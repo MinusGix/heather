@@ -11,7 +11,7 @@ import super::room;
 
 // What one writes.
 fn squares(n: u64) → Vec<u64> {
-    let mut v: Vec<u64> := Vec::new;
+    let mut v: Vec<u64> := Vec::new();
     for i in n {
         v.push(i * i);
     }
@@ -46,7 +46,7 @@ theorem squares_same(n, room: u64): Same(n.toNat(), squares_in_room(n, room), sq
         have more: Countable(v) := by omega;
         have next: (v.len + 1).toNat() = Succ(i.toNat()) := by omega;
         Same::mk((cong(λ(n: u64) => n.toNat(), _, _, push_len(v, i * i, more))).trans(next), (push_view(v, i * i, more)).trans(cong(λ(w: Vec<u64>) => Vec::push(w, i * i), _, _, so_far.view)))
-    }, n.toNat(), 0, RoomVec::with_room(room), Vec::new, by omega, Same::mk(Refl(), Refl()))
+    }, n.toNat(), 0, RoomVec::with_room(room), Vec::new(), by omega, Same::mk(Refl(), Refl()))
 }
 
 // **Both say the same for all arguments.**

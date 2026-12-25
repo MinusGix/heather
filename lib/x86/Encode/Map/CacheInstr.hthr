@@ -43,12 +43,12 @@ namespace CacheInstr {
     // PREFETCHRST2
     fn cacheForms(x: CacheInstr) → List<Form> {
         match x {
-            sfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::sse)], Nil) ++ Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::mmxExt)], Nil),
-            lfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(5), When::has(Feature::sse2)], Nil),
-            mfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(6), When::has(Feature::sse2)], Nil),
-            serialize => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xE8), When::has(Feature::serialize)], Nil),
-            mcommit => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFA), When::has(Feature::mcommit)], Nil),
-            pause => Form::op(0x90, [When::mandatory(MandatoryPrefix::pF3)], Nil),
+            sfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::sse)], []) ++ Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::mmxExt)], []),
+            lfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(5), When::has(Feature::sse2)], []),
+            mfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(6), When::has(Feature::sse2)], []),
+            serialize => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xE8), When::has(Feature::serialize)], []),
+            mcommit => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFA), When::has(Feature::mcommit)], []),
+            pause => Form::op(0x90, [When::mandatory(MandatoryPrefix::pF3)], []),
             prefetch(none, target) => Form::op(0x0F0D, [When::memory], [Field::mem(target)]),
             prefetch(t0, target) => Form::op(0x0F18, [When::memory, When::digit(1)], [Field::mem(target)]),
             prefetch(t1, target) => Form::op(0x0F18, [When::memory, When::digit(2)], [Field::mem(target)]),

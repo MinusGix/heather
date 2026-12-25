@@ -29,64 +29,64 @@ import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter, List::foldl };
 
-theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
+theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q { eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl()) }
 
 namespace RightCopies {
     // Copies that say no more are right as well.
-    theorem fewer({ own: Rights }, { f: Frames }, { xs, ys: List<Prefetched> }, h: RightCopies(own, f, xs), sub: (y: Prefetched) → Member<_>(y, ys) → Member<_>(y, xs)): RightCopies(own, f, ys) { |x, a, b, la, c, held, byte, code, here| h(x, a, b, la, c, sub(x, held), byte, code, here) }
+    theorem fewer({ own: Rights }, { f: Frames }, { xs, ys: List<Prefetched> }, h: RightCopies(own, f, xs), sub: (y: Prefetched) → Member<_>(y, ys) → Member<_>(y, xs)): RightCopies(own, f, ys) { λ x a b la c held byte code here => h(x, a, b, la, c, sub(x, held), byte, code, here) }
 
     // Missing a write changes no byte of a copy.
-    theorem missed({ own: Rights }, { f: Frames }, { xs: List<Prefetched> }, h: RightCopies(own, f, xs), loc: Loc): RightCopies(own, f, List::map(|x| Prefetched::miss(x, loc), xs)) {
-        |x, a, b, la, c, held, byte, code, here| {
-            let w = Member::of_map(|x| Prefetched::miss(x, loc), xs, held);
-            h(w.from, a, b, la, c, w.held, eq_subst_r(|x: Prefetched| Member<_>((a, b), Prefetched::bytes(x)), w.is, byte), code, here)
+    theorem missed({ own: Rights }, { f: Frames }, { xs: List<Prefetched> }, h: RightCopies(own, f, xs), loc: Loc): RightCopies(own, f, List::map(λ x => x.miss(loc), xs)) {
+        λ x a b la c held byte code here => {
+            let w := Member::of_map(λ x => x.miss(loc), xs, held);
+            h(w.from, a, b, la, c, w.held, eq_subst_r(λ(x: Prefetched) => Member<_>((a, b), x.bytes()), w.is, byte), code, here)
         }
     }
 }
 
 namespace Holding {
     // Contents that change where the thread doesn't look, with the same stores waiting at `j`.
-    theorem changed({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), m': Memory<Fin(n)>, change: Change(own, f, t, m.contents, m'.contents), waiting: Table::get(m'.buffer, Agent::processor(j)) == Table::get(m.buffer, Agent::processor(j)), others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → AllAvoid(own, f, t, Table::get(m'.buffer, a)), copies: RightCopies(own, f, Table::get(m'.prefetched, Agent::processor(j)))): Holding(_, own, f, t, j, m', mem) {
-        kept(h, change.entries, |la, owned| {
-            let p = Frames::place(f, la);
-            let start = |b: Byte, q: List<BufferEntry>| List::foldl(Address::byteAfter(p), b, List::map(BufferEntry::bytes, q));
-            same_image(|b| start(b, Table::get(m'.buffer, Agent::processor(j))), change.bytes(la, owned)).trans(same_image(start(Table::get(m.contents, p)), waiting))
-        }, others, eq_subst_l(AllAvoid(Rights::fixed(own), f, t), waiting, h.pending), copies)
+    theorem changed({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), m': Memory<Fin(n)>, change: Change(own, f, t, m.contents, m'.contents), waiting: m'.buffer.get(Agent::processor(j)) = m.buffer.get(Agent::processor(j)), others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) = false → AllAvoid(own, f, t, m'.buffer.get(a)), copies: RightCopies(own, f, m'.prefetched.get(Agent::processor(j)))): Holding(_, own, f, t, j, m', mem) {
+        kept(h, change.entries, λ la owned => {
+            let p := f.place(la);
+            let start := λ(b: Byte, q: List<BufferEntry>) => List::foldl(Address::byteAfter(p), b, List::map(BufferEntry::bytes, q));
+            same_image(λ b => start(b, m'.buffer.get(Agent::processor(j))), change.bytes(la, owned)).trans(same_image(start(m.contents.get(p)), waiting))
+        }, others, eq_subst_l(AllAvoid(own.fixed(), f, t), waiting, h.pending), copies)
     }
 
-    theorem unchanged(own: Rights, f: Frames, t: Tables, m: Contents): Change(own, f, t, m, m) { Change(entries = |a, e, here, h| h, bytes = |la, owned| Refl()) }
+    theorem unchanged(own: Rights, f: Frames, t: Tables, m: Contents): Change(own, f, t, m, m) { Change(entries = λ a e here h => h, bytes = λ la owned => Refl()) }
 
     // A new buffer of somebody else that avoids the thread.
-    theorem others_set({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, q: List<BufferEntry>, new: AllAvoid(own, f, t, q), a: Agent<Fin(n)>, other: beq(a, Agent::processor(j)) == false): AllAvoid(own, f, t, Table::get(Table::set(m.buffer, i, q), a)) {
-        match Bool::decide(beq(a, i)) {
-            Inl(same) => eq_subst_l(|a: Agent<Fin(n)>| AllAvoid(own, f, t, Table::get(Table::set(m.buffer, i, q), a)), Agent::same_agent(same), eq_subst_l(AllAvoid(own, f, t), same_key(m.buffer, i, q), new)),
+    theorem others_set({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, q: List<BufferEntry>, new: AllAvoid(own, f, t, q), a: Agent<Fin(n)>, other: beq(a, Agent::processor(j)) = false): AllAvoid(own, f, t, m.buffer.set(i, q).get(a)) {
+        match beq(a, i).decide() {
+            Inl(same) => eq_subst_l(λ(a: Agent<Fin(n)>) => AllAvoid(own, f, t, m.buffer.set(i, q).get(a)), Agent::same_agent(same), eq_subst_l(AllAvoid(own, f, t), same_key(m.buffer, i, q), new)),
             Inr(apart) => eq_subst_l(AllAvoid(own, f, t), other_key(m.buffer, i, q, a, apart), h.others(a, other))
         }
     }
 
     // Copies that processor `j` holds after a write reaches memory.
-    theorem landed_copies({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), noticed: Bool, bytes: Bytes): RightCopies(own, f, Table::get(Memory::land(m, noticed, bytes).prefetched, Agent::processor(j))) {
+    theorem landed_copies({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), noticed: Bool, bytes: Bytes): RightCopies(own, f, m.land(noticed, bytes).prefetched.get(Agent::processor(j))) {
         match noticed {
             true => h.copies,
-            false => RightCopies::missed(h.copies, Bytes::loc(List::filter(|y| bne(y.snd, Table::get(m.contents, y.fst)), bytes)))
+            false => RightCopies::missed(h.copies, Bytes::loc(List::filter(λ y => bne(y.snd, m.contents.get(y.fst)), bytes)))
         }
     }
 
     // A write that changes nothing of the thread reaches memory.
-    theorem landed({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), noticed: Bool, bytes: Bytes, change: Change(own, f, t, m.contents, Contents::write(m.contents, bytes))): Holding(_, own, f, t, j, Memory::land(m, noticed, bytes), mem) { changed(h, Memory::land(m, noticed, bytes), change, Refl(), h.others, landed_copies(h, noticed, bytes)) }
+    theorem landed({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), noticed: Bool, bytes: Bytes, change: Change(own, f, t, m.contents, m.contents.write(bytes))): Holding(_, own, f, t, j, m.land(noticed, bytes), mem) { changed(h, m.land(noticed, bytes), change, Refl(), h.others, landed_copies(h, noticed, bytes)) }
 
     // Somebody else's copies of code.
-    theorem others_copies({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, other: beq(i, Agent::processor(j)) == false, xs: List<Prefetched>): Holding(_, own, f, t, j, Memory::setPrefetched(m, i, xs), mem) { changed(h, Memory::setPrefetched(m, i, xs), unchanged(own, f, t, m.contents), Refl(), h.others, eq_subst_l(RightCopies(own, f), other_key(m.prefetched, i, xs, Agent::processor(j), Agent::turned(i, Agent::processor(j), other)), h.copies)) }
+    theorem others_copies({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, other: beq(i, Agent::processor(j)) = false, xs: List<Prefetched>): Holding(_, own, f, t, j, m.setPrefetched(i, xs), mem) { changed(h, m.setPrefetched(i, xs), unchanged(own, f, t, m.contents), Refl(), h.others, eq_subst_l(RightCopies(own, f), other_key(m.prefetched, i, xs, Agent::processor(j), Agent::turned(i, Agent::processor(j), other)), h.copies)) }
 
     // Somebody else's store waits.
-    theorem others_enqueue({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, other: beq(i, Agent::processor(j)) == false, e: BufferEntry, avoid: Avoids(own, f, t, BufferEntry::bytes(e))): Holding(_, own, f, t, j, Memory::enqueue(m, i, e), mem) {
-        have all: AllAvoid(own, f, t, Table::get(m.buffer, i) ++ [e]) = |x, held| match Member::split(Table::get(m.buffer, i), [e], held) {
+    theorem others_enqueue({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, other: beq(i, Agent::processor(j)) = false, e: BufferEntry, avoid: Avoids(own, f, t, e.bytes())): Holding(_, own, f, t, j, m.enqueue(i, e), mem) {
+        have all: AllAvoid(own, f, t, m.buffer.get(i) ++ [e]) := λ x held => match Member::split(m.buffer.get(i), [e], held) {
             Inl(held) => h.others(i, other, x, held),
             Inr(held) => match Member::cases(held) {
-                Inl(here) => eq_subst_l(|x: BufferEntry| Avoids(own, f, t, BufferEntry::bytes(x)), here, avoid),
+                Inl(here) => eq_subst_l(λ(x: BufferEntry) => Avoids(own, f, t, x.bytes()), here, avoid),
                 Inr(held) => Member::none(held)
             }
         };
-        changed(h, Memory::enqueue(m, i, e), unchanged(own, f, t, m.contents), other_key(m.buffer, i, Table::get(m.buffer, i) ++ [e], Agent::processor(j), Agent::turned(i, Agent::processor(j), other)), |a, k| others_set(h, i, Table::get(m.buffer, i) ++ [e], all, a, k), h.copies)
+        changed(h, m.enqueue(i, e), unchanged(own, f, t, m.contents), other_key(m.buffer, i, m.buffer.get(i) ++ [e], Agent::processor(j), Agent::turned(i, Agent::processor(j), other)), λ a k => others_set(h, i, m.buffer.get(i) ++ [e], all, a, k), h.copies)
     }
 }

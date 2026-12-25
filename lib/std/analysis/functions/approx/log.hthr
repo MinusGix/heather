@@ -248,7 +248,7 @@ fn Approx::Scale::of({ x: CReal }, up: ℕ, y: Approx(x * CReal::field.of_nat(po
 }
 
 fn Approx::scale({ x: CReal }, way: Approx(x), h: 0 < x) → Approx::Scale(x) {
-    let small := below(way, h, 1000, 0);
+    let small := way.below(h, 1000, 0);
     Scale::of(5 + small.witness, Approx::mul(wx = way, wy = Approx::numeral), CReal::times_large(small.proof))
 }
 
@@ -290,19 +290,19 @@ fn log::near_one({ z: CReal }, way: Approx(z), h: NearOne(z)) → Approx(log(z, 
     Approx::doubling(first(h), next_digits(h.pos, λ p => Approx::mul(wx = way, wy = Approx::of_exp(wx = Approx::rational))))
 }
 
-theorem Approx::Scale::split({ x: CReal }, s: Approx::Scale(x)): ofRat(s.factor) ≈ CReal::field.of_nat(pow(2, s.up)) * ofRat(inv_pow2(s.down)) {
+theorem Approx::Scale::split({ x: CReal }, s: Approx::Scale(x)): ofRat(s.factor()) ≈ CReal::field.of_nat(pow(2, s.up)) * ofRat(inv_pow2(s.down)) {
     CReal::field.trans(ofRat::mul(_, _), CReal::field.mul_congr(ofRat::of_nat(_), CReal::field.refl(_)))
 }
 
-theorem Approx::Scale::facts({ x: CReal }, s: Approx::Scale(x)): NearOne(x * ofRat(s.factor)) ∧ x * CReal::field.of_nat(pow(2, s.up)) ≈ x * ofRat(s.factor) * CReal::field.of_nat(pow(2, s.down)) {
+theorem Approx::Scale::facts({ x: CReal }, s: Approx::Scale(x)): NearOne(x * ofRat(s.factor())) ∧ x * CReal::field.of_nat(pow(2, s.up)) ≈ x * ofRat(s.factor()) * CReal::field.of_nat(pow(2, s.down)) {
     Bound::scaled(CReal::pow2_pos(s.down), CReal::pow_two(s.down), CReal::field.mul_congr(CReal::field.refl(x), split(s)), s.low, s.high)
 }
 
 fn Approx::log_scaled({ x: CReal }, h: 0 < x, way: Approx(x), s: Approx::Scale(x)) → Approx(log(x, h)) {
     let ⟨near, same⟩ := Scale::facts(s);
-    let z := log::near_one(mul(wx = way, wy = rational(q = s.factor)), near);
+    let z := log::near_one(mul(wx = way, wy = rational(q = s.factor())), near);
     let twos := add(wx = mul(wx = numeral(n = s.down), wy = log::two), wy = neg(wx = mul(wx = numeral(n = s.up), wy = log::two)));
-    of_same(add(wx = z, wy = twos), log_of_scaled(h, near.pos, same))
+    add(wx = z, wy = twos).of_same(log_of_scaled(h, near.pos, same))
 }
 
-inst fn Approx::of_log({ x: CReal }, { h: 0 < x }, inst wx: Approx(x)) → Approx(log(x, h)) { log_scaled(h, wx, scale(wx, h)) }
+inst fn Approx::of_log({ x: CReal }, { h: 0 < x }, inst wx: Approx(x)) → Approx(log(x, h)) { log_scaled(h, wx, wx.scale(h)) }

@@ -37,20 +37,20 @@ struct CatEquiv.[u, v](C: Category.[u], D: Category.[v]): Sort(max(u, v)) {
 // A left and a right inverse already coincide, even if neither
 // is given with a second triangle.
 theorem inverse_unique.[u](C: Category.[u], x, y: C.obj, f: C.hom(x, y), g, h: C.hom(y, x), gf: C.eqv(y, y, C.comp(y, x, y, g, f), C.ident(y)), fh: C.eqv(x, x, C.comp(x, y, x, f, h), C.ident(x))): C.eqv(y, x, g, h) {
-    let gf0 = C.comp(y, x, y, g, f);
-    let fh0 = C.comp(x, y, x, f, h);
-    let a = C.comp(y, x, x, g, C.ident(x));
-    let b = C.comp(y, x, x, g, fh0);
-    let c = C.comp(y, y, x, gf0, h);
-    let d = C.comp(y, y, x, C.ident(y), h);
+    let gf0 := C.comp(y, x, y, g, f);
+    let fh0 := C.comp(x, y, x, f, h);
+    let a := C.comp(y, x, x, g, C.ident(x));
+    let b := C.comp(y, x, x, g, fh0);
+    let c := C.comp(y, y, x, gf0, h);
+    let d := C.comp(y, y, x, C.ident(y), h);
     C.htrans(y, x, g, a, h, C.hsym(y, x, a, g, C.rid(y, x, g)), C.htrans(y, x, a, b, h, C.resp(y, x, x, g, g, C.ident(x), fh0, C.hrefl(y, x, g), C.hsym(x, x, fh0, C.ident(x), fh)), C.htrans(y, x, b, c, h, C.hsym(y, x, c, b, C.assoc(y, x, y, x, g, f, h)), C.htrans(y, x, c, d, h, C.resp(y, y, x, gf0, C.ident(y), h, h, gf, C.hrefl(y, x, h)), C.lid(y, x, h)))))
 }
 
 theorem map_retraction.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, f: C.hom(x, y), g: C.hom(y, x), p: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x))): D.eqv(F.fobj(x), F.fobj(x), D.comp(F.fobj(x), F.fobj(y), F.fobj(x), F.fmap(x, y, f), F.fmap(y, x, g)), D.ident(F.fobj(x))) {
-    let a = F.fobj(x);
-    let b = F.fobj(y);
-    let k = D.comp(a, b, a, F.fmap(x, y, f), F.fmap(y, x, g));
-    let l = F.fmap(x, x, C.comp(x, y, x, f, g));
+    let a := F.fobj(x);
+    let b := F.fobj(y);
+    let k := D.comp(a, b, a, F.fmap(x, y, f), F.fmap(y, x, g));
+    let l := F.fmap(x, x, C.comp(x, y, x, f, g));
     D.htrans(a, a, k, l, D.ident(a), D.hsym(a, a, l, k, F.fcomp(x, y, x, f, g)), D.htrans(a, a, l, F.fmap(x, x, C.ident(x)), D.ident(a), F.fresp(x, x, C.comp(x, y, x, f, g), C.ident(x), p), F.fid(x)))
 }
 
@@ -60,10 +60,10 @@ fn iso_component.[u, v](C: Category.[u], D: Category.[v], F, G: Functor(C, D), i
 
 // Postcomposing with a split mono can be undone on every hom setoid.
 theorem cancel_section.[u](C: Category.[u], x, y, z: C.obj, f: C.hom(x, y), g: C.hom(y, x), e: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x)), k: C.hom(z, x)): C.eqv(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), k) {
-    let fg = C.comp(x, y, x, f, g);
-    let a = C.comp(z, y, x, C.comp(z, x, y, k, f), g);
-    let b = C.comp(z, x, x, k, fg);
-    let c = C.comp(z, x, x, k, C.ident(x));
+    let fg := C.comp(x, y, x, f, g);
+    let a := C.comp(z, y, x, C.comp(z, x, y, k, f), g);
+    let b := C.comp(z, x, x, k, fg);
+    let c := C.comp(z, x, x, k, C.ident(x));
     C.htrans(z, x, a, b, k, C.assoc(z, x, y, x, k, f, g), C.htrans(z, x, b, c, k, C.resp(z, x, x, k, k, fg, C.ident(x), C.hrefl(z, x, k), e), C.rid(z, x, k)))
 }
 

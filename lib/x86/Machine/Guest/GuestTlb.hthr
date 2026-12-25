@@ -32,49 +32,49 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter };
 
 record GuestTlb {
-    linear: List<Pair<WalkOwner, Walk>>,
+    linear: List<WalkOwner × Walk>,
     nested: List<NestedWalk>,
     // The pages marked dirty since the entry, latest first, if the host logs them.
     log: List<PAddr>
 }
 
 namespace GuestTlb {
-    fn empty → GuestTlb { GuestTlb(linear = Nil, nested = Nil, log = Nil) }
+    fn empty → GuestTlb { GuestTlb(linear = [], nested = [], log = []) }
 
     fn pdpteWalks(r: Paging) → Tlb {
-        let entries = Option::getD(Option::map(|x| x.pdptes, Paging::space(r)), Nil);
-        if Paging::holdsPdptes(r) { List::map(|k| Walk::ofPdpte(r, List::getD(entries, k, bv(0, 64)), k), List::range(4)) } else { Nil }
+        let entries := Option::map(λ x => x.pdptes, r.space()).getD([]);
+        if r.holdsPdptes() { List::map(λ k => Walk::ofPdpte(r, entries.getD(k, bv(0, 64)), k), List::range(4)) } else { [] }
     }
 
     // The walks of the running guest.
-    fn walks(g: GuestTlb, r: Paging) → Tlb { pdpteWalks(r) ++ List::map(|x| x.snd, List::filter(|x| beq(x.fst, Paging::owner(r)), g.linear)) }
+    fn walks(g: GuestTlb, r: Paging) → Tlb { pdpteWalks(r) ++ List::map(λ x => x.snd, List::filter(λ x => beq(x.fst, r.owner()), g.linear)) }
 
     fn setWalks(g: GuestTlb, r: Paging, t: Tlb) → GuestTlb {
-        let kept = List::filter(|w| ! (Paging::holdsPdptes(r) && Walk::pinned(w, r)), t);
-        g with { linear = List::map(|w| (Paging::owner(r), w), kept) ++ List::filter(|x| bne(x.fst, Paging::owner(r)), g.linear) }
+        let kept := List::filter(λ w => ! (r.holdsPdptes() && w.pinned(r)), t);
+        g with { linear = List::map(λ w => (r.owner(), w), kept) ++ List::filter(λ x => bne(x.fst, r.owner()), g.linear) }
     }
 
-    fn add(g: GuestTlb, w: NestedWalk) → GuestTlb { g with { nested = Cons(w, g.nested) } }
+    fn add(g: GuestTlb, w: NestedWalk) → GuestTlb { g with { nested = [w, ..g.nested] } }
 
-    fn logFull(g: GuestTlb, r: Paging) → Bool { Option::any(|x| ble(x, List::length(g.log)), Option::bind(Paging::space(r), |x| x.logRoom)) }
+    fn logFull(g: GuestTlb, r: Paging) → Bool { Option::any(λ x => ble(x, g.log.length()), r.space().bind(λ x => x.logRoom)) }
 
     // Flags are set from the top down, and not while the log is full. SDM 3C 31.3.6.
-    fn marksBelow(g: GuestTlb, r: Paging, w: NestedWalk) → Bool { w.permissions.accessed && (! logFull(g, r)) }
+    fn marksBelow(g: GuestTlb, r: Paging, w: NestedWalk) → Bool { w.permissions.accessed && (! g.logFull(r)) }
 
     // As `marksBelow`, but AMD sets accessed flags even while the log is full. APM 2 15.25.15.
-    fn accessesBelow(g: GuestTlb, r: Paging, w: NestedWalk) → Bool { if NestedOwner::isEpt(w.owner) { marksBelow(g, r, w) } else { w.permissions.accessed } }
+    fn accessesBelow(g: GuestTlb, r: Paging, w: NestedWalk) → Bool { if w.owner.isEpt() { g.marksBelow(r, w) } else { w.permissions.accessed } }
 
-    fn logging(g: GuestTlb, r: Paging, x: GuestAccess, page: Page) → GuestTlb { if page.dirty || Option::isNone(Option::bind(Paging::space(r), |y| y.logRoom)) { g } else { g with { log = Cons(x.address - (x.address % Address::pageBytes), g.log) } } }
+    fn logging(g: GuestTlb, r: Paging, x: GuestAccess, page: Page) → GuestTlb { if page.dirty || r.space().bind(λ y => y.logRoom).isNone() { g } else { g with { log = [x.address - (x.address % Address::pageBytes), ..g.log] } } }
 
-    fn faultCause(g: GuestTlb, r: Paging, w: NestedWalk, x: GuestAccess, site: GuestUse) → Option<NestedFaultCause> { Option::or(NestedWalk::faultCause(w, x, site), if logFull(g, r) && NestedWalk::lacksFlag(w, GuestAccess::asWrite(x, r)) { Some(NestedFaultCause::logFull) } else { None }) }
+    fn faultCause(g: GuestTlb, r: Paging, w: NestedWalk, x: GuestAccess, site: GuestUse) → Option<NestedFaultCause> { w.faultCause(x, site).or(if g.logFull(r) && w.lacksFlag(x.asWrite(r)) { Some(NestedFaultCause::logFull) } else { None }) }
 
-    fn drop(g: GuestTlb, r: Paging, v: TlbOp) → GuestTlb { g with { linear = List::filter(|x| ! WalkOwner::drops(x.fst, x.snd, r, v), g.linear), nested = List::filter(|w| ! NestedWalk::droppedBy(w, v), g.nested) } }
+    fn drop(g: GuestTlb, r: Paging, v: TlbOp) → GuestTlb { g with { linear = List::filter(λ x => ! x.fst.drops(x.snd, r, v), g.linear), nested = List::filter(λ w => ! w.droppedBy(v), g.nested) } }
 
-    fn reread(g: GuestTlb, r: Paging) → GuestTlb { setWalks(g, r, Tlb::change(walks(g, r), r, TlbOp::newControls)) }
+    fn reread(g: GuestTlb, r: Paging) → GuestTlb { g.setWalks(r, g.walks(r).change(r, TlbOp::newControls)) }
 
     fn adopt(g: GuestTlb, y: Option<NestedWalk>) → GuestTlb {
         match y {
-            Some(root) => g with { nested = List::map(|x| NestedWalk::adopted(x, root.owner), g.nested) },
+            Some(root) => g with { nested = List::map(λ x => x.adopted(root.owner), g.nested) },
             None => g
         }
     }
@@ -82,96 +82,96 @@ namespace GuestTlb {
     // After a change of the APIC-access page walks pass to the new owner, but for those that end on
     // the new page. SDM 3C 31.4.3.3, 31.4.3.4 and 32.4.5.
     fn followApic(g: GuestTlb, r: Paging) → GuestTlb {
-        let moves: Pair<WalkOwner, Walk> → Bool = |x| beq(x.fst with { apicPage = Paging::owner(r).apicPage }, Paging::owner(r)) && (! Walk::endsOnApic(x.snd, r));
-        g with { linear = List::map(|x| if moves(x) { (Paging::owner(r), x.snd) } else { x }, g.linear) }
+        let moves: WalkOwner × Walk → Bool := λ x => beq(x.fst with { apicPage = r.owner().apicPage }, r.owner()) && (! x.snd.endsOnApic(r));
+        g with { linear = List::map(λ x => if moves(x) { (r.owner(), x.snd) } else { x }, g.linear) }
     }
 
     fn apply(g: GuestTlb, r: Paging, v: TlbOp) → GuestTlb {
         match v {
-            newControls => reread(drop(g, r, TlbOp::newControls), r),
-            addPdptes(top) => if r.inGuest { setWalks(g, r, Tlb::change(walks(g, r), r, TlbOp::addPdptes(top))) } else { g },
-            faulted(la, acc) => if r.inGuest { setWalks(g, r, Tlb::afterFault(walks(g, r), r, la, acc)) } else { g },
+            newControls => g.drop(r, TlbOp::newControls).reread(r),
+            addPdptes(top) => if r.inGuest { g.setWalks(r, g.walks(r).change(r, TlbOp::addPdptes(top))) } else { g },
+            faulted(la, acc) => if r.inGuest { g.setWalks(r, g.walks(r).afterFault(r, la, acc)) } else { g },
             vmEntry => {
-                let kept = drop(drop(followApic(g, r), r, TlbOp::dropPdptes), r, TlbOp::dropFailedWalks);
-                adopt(reread(kept, r), NestedWalk::root(r))
+                let kept := g.followApic(r).drop(r, TlbOp::dropPdptes).drop(r, TlbOp::dropFailedWalks);
+                kept.reread(r).adopt(NestedWalk::root(r))
             },
-            settle(site) => g with { linear = List::map(|x| (x.fst, WalkOwner::settle(x.fst, x.snd, r, site)), g.linear), nested = List::map(|x| NestedWalk::settle(x, site), g.nested) },
-            _ => drop(g, r, v)
+            settle(site) => g with { linear = List::map(λ x => (x.fst, x.fst.settle(x.snd, r, site)), g.linear), nested = List::map(λ x => x.settle(site), g.nested) },
+            _ => g.drop(r, v)
         }
     }
 
     // One walk stands for what a guest caches while its paging is off.
-    fn change(g: GuestTlb, r: Paging, v: TlbOp) → GuestTlb { if ! r.inGuest { apply(g, r, v) with { log = Nil } } else if r.cr0.pg { apply(g, r, v) } else { setWalks(apply(g, r, v), r, [Walk::root(r)]) } }
+    fn change(g: GuestTlb, r: Paging, v: TlbOp) → GuestTlb { if ! r.inGuest { g.apply(r, v) with { log = [] } } else if r.cr0.pg { g.apply(r, v) } else { g.apply(r, v).setWalks(r, [Walk::root(r)]) } }
 
     // Something is held under the current ASID or root that was made in another mode.
     // SDM 3C 31.4.3.4, APM 2 15.16.
-    fn clashes(g: GuestTlb, r: Paging) → Bool { List::any(g.linear, |x| WalkOwner::sameKey(x.fst, Paging::owner(r)) && bne(x.fst, Paging::owner(r))) || Option::any(|root| List::any(g.nested, |w| NestedOwner::sameKey(w.owner, root.owner) && bne(w.owner, root.owner)), NestedWalk::root(r)) }
+    fn clashes(g: GuestTlb, r: Paging) → Bool { g.linear.any(λ x => x.fst.sameKey(r.owner()) && bne(x.fst, r.owner())) || Option::any(λ root => g.nested.any(λ w => w.owner.sameKey(root.owner) && bne(w.owner, root.owner)), NestedWalk::root(r)) }
 
-    fn current(g: GuestTlb, r: Paging) → List<NestedWalk> { List::flatMap(|root| List::filter(|x| beq(x.owner, root.owner), Cons(root, g.nested)), List::ofOption(NestedWalk::root(r))) }
+    fn current(g: GuestTlb, r: Paging) → List<NestedWalk> { List::flatMap(λ root => List::filter(λ x => beq(x.owner, root.owner), [root, ..g.nested]), List::ofOption(NestedWalk::root(r))) }
 
-    fn lookup(g: GuestTlb, r: Paging, a: PAddr) → List<NestedWalk> { List::filter(|x| NestedWalk::covers(x, a), current(g, r)) }
+    fn lookup(g: GuestTlb, r: Paging, a: PAddr) → List<NestedWalk> { List::filter(λ x => x.covers(a), g.current(r)) }
 
     // Where an access to a guest's table may land.
     fn places(g: GuestTlb, r: Paging, e: MemEvent) → List<MemEvent> {
-        let x = MemEvent::tableAccess(r, e);
-        if Option::isNone(Paging::nested(r)) { [e] } else { List::filterMap(|w| Option::map(|page| MemEvent::moved(NestedWalk::target(w, page), e), NestedWalk::serves(w, x)), lookup(g, r, x.address)) }
+        let x := MemEvent::tableAccess(r, e);
+        if r.nested().isNone() { [e] } else { List::filterMap(λ w => Option::map(λ page => MemEvent::moved(w.target(page), e), w.serves(x)), g.lookup(r, x.address)) }
     }
 
     // Under EPT, the guest's entry for a page lacks a flag. To set it, Intel's processors write to
     // every table on the way.
-    fn setsFlag(r: Paging, needs: List<NestedAccess>) → Bool { Paging::usesEpt(r) && List::any(needs, |x| (! x.final) && (! GuestAccessKind::isTable(x.target.purpose))) }
+    fn setsFlag(r: Paging, needs: List<NestedAccess>) → Bool { r.usesEpt() && needs.any(λ x => (! x.final) && (! x.target.purpose.isTable())) }
 
-    fn tableWrites(r: Paging, needs: List<NestedAccess>) → List<NestedAccess> { List::map(|x| NestedAccess(target = GuestAccess::asWrite(x.target, r), final = false), List::filter(|x| GuestAccessKind::isTable(x.target.purpose) && setsFlag(r, needs), needs)) }
+    fn tableWrites(r: Paging, needs: List<NestedAccess>) → List<NestedAccess> { List::map(λ x => NestedAccess(target = x.target.asWrite(r), final = false), List::filter(λ x => x.target.purpose.isTable() && setsFlag(r, needs), needs)) }
 
     fn nestedAccesses(g: GuestTlb, cpu: CpuModel, r: Paging, u: Lookup) → List<NestedAccess> {
         match u {
             physical(a, kind) => [NestedAccess(target = GuestAccess(address = a, access = Access(kind = kind, privilege = Privilege::implicit_, width = Size32Up::b64), purpose = GuestAccessKind::direct, type = Walk::writeBackType), final = true)],
             linear(la, acc) => {
-                let needs = List::filterMap(|x| Walk::nestedAccess(x, cpu, r, la, acc), Tlb::lookup(walks(g, r), r, la));
-                if r.cr0.pg { needs ++ tableWrites(r, needs) } else { [NestedAccess(target = GuestAccess(address = Bits::toNat(la), access = acc, purpose = GuestAccessKind::page(true, true, true), type = Walk::writeBackType), final = true)] }
+                let needs := List::filterMap(λ x => x.nestedAccess(cpu, r, la, acc), g.walks(r).lookup(r, la));
+                if r.cr0.pg { needs ++ tableWrites(r, needs) } else { [NestedAccess(target = GuestAccess(address = la.toNat(), access = acc, purpose = GuestAccessKind::page(true, true, true), type = Walk::writeBackType), final = true)] }
             }
         }
     }
 
     // The accesses for which a page of the second table may be marked dirty.
-    fn uses(g: GuestTlb, cpu: CpuModel, r: Paging, q: Lookup) → List<GuestAccess> { List::map(|x| GuestAccess::asWrite(x.target, r), nestedAccesses(g, cpu, r, q)) }
+    fn uses(g: GuestTlb, cpu: CpuModel, r: Paging, q: Lookup) → List<GuestAccess> { List::map(λ x => x.target.asWrite(r), g.nestedAccesses(cpu, r, q)) }
 
-    fn mustWrite(g: GuestTlb, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access, w: Walk, e: PageEntry) → Bool { w.permissions.accessed && bne(w.level, PageLevel::paePdpt) && (Walk::unmarked(Walk::next(w, cpu, r, la, e), r, acc) || setsFlag(r, nestedAccesses(g, cpu, r, Lookup::linear(la, acc)))) }
+    fn mustWrite(g: GuestTlb, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access, w: Walk, e: PageEntry) → Bool { w.permissions.accessed && bne(w.level, PageLevel::paePdpt) && (w.next(cpu, r, la, e).unmarked(r, acc) || setsFlag(r, g.nestedAccesses(cpu, r, Lookup::linear(la, acc)))) }
 
     fn placesOf(g: GuestTlb, r: Paging, needs: List<NestedAccess>, u: Option<MemEvent>) → List<Option<MemEvent>> {
         match u {
-            Some(e) => if List::any(needs, |x| beq(x.target.address, MemEvent::tableAccess(r, e).address)) { List::map(Some, places(g, r, e)) } else { Nil },
+            Some(e) => if needs.any(λ x => beq(x.target.address, MemEvent::tableAccess(r, e).address)) { List::map(Some, g.places(r, e)) } else { [] },
             None => [None]
         }
     }
 
     fn executable(g: GuestTlb, isRam: PAddr → Bool, r: Paging, a: PAddr) → Bool {
-        let sources = if Option::isNone(Paging::nested(r)) { [a] } else { List::filterMap(|x| NestedWalk::source(x, a), current(g, r)) };
-        isRam(a) && List::any(sources, Tlb::executable(walks(g, r), |_| true, r))
+        let sources := if r.nested().isNone() { [a] } else { List::filterMap(λ x => x.source(a), g.current(r)) };
+        isRam(a) && sources.any(g.walks(r).executable(λ _ => true, r))
     }
 
     // The cacheable addresses at which a guest-physical one may lie.
-    fn hostAddresses(g: GuestTlb, r: Paging, a: PAddr) → List<Pair<Option<NestedWalk>, PAddr>> {
-        if Option::isNone(Paging::nested(r)) { [(None, a)] } else {
-            List::filterMap(|w| match w.result {
-                page(page) => if w.permissions.accessed && page.writeBack { Some((Some(w), NestedWalk::target(w, page, a))) } else { None },
+    fn hostAddresses(g: GuestTlb, r: Paging, a: PAddr) → List<Option<NestedWalk> × PAddr> {
+        if r.nested().isNone() { [(None, a)] } else {
+            List::filterMap(λ w => match w.result {
+                page(page) => if w.permissions.accessed && page.writeBack { Some((Some(w), w.target(page, a))) } else { None },
                 _ => None
-            }, lookup(g, r, a))
+            }, g.lookup(r, a))
         }
     }
 
-    fn nestedEntries(g: GuestTlb, r: Paging, a: PAddr) → List<Pair<PAddr, PageLevel>> {
-        List::filterMap(|w| match w.result {
-            table(table) => Some((NestedWalk::entryAddress(w, table, a), w.level)),
+    fn nestedEntries(g: GuestTlb, r: Paging, a: PAddr) → List<PAddr × PageLevel> {
+        List::filterMap(λ w => match w.result {
+            table(table) => Some((w.entryAddress(table, a), w.level)),
             _ => None
-        }, lookup(g, r, a))
+        }, g.lookup(r, a))
     }
 
     // As `Tlb.entries`, in both tables.
-    fn entries(g: GuestTlb, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access) → List<Pair<PAddr, PageLevel>> { List::flatMap(|x| List::map(|y| (y.snd, x.snd), hostAddresses(g, r, x.fst)), Tlb::entries(walks(g, r), r, la)) ++ List::flatMap(|x| nestedEntries(g, r, x.target.address), nestedAccesses(g, cpu, r, Lookup::linear(la, acc))) }
+    fn entries(g: GuestTlb, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access) → List<PAddr × PageLevel> { List::flatMap(λ x => List::map(λ y => (y.snd, x.snd), g.hostAddresses(r, x.fst)), g.walks(r).entries(r, la)) ++ List::flatMap(λ x => g.nestedEntries(r, x.target.address), g.nestedAccesses(cpu, r, Lookup::linear(la, acc))) }
 
-    fn targets(g: GuestTlb, r: Paging, la: Bits(64)) → List<Pair<WalkPair, PAddr>> {
-        let paged: List<Pair<Option<Walk>, PAddr>> = List::map(|x| (Some(x.fst), x.snd), Tlb::targets(walks(g, r), r, la));
-        List::flatMap(|x| List::map(|y| (WalkPair(first = x.fst, second = y.fst), y.snd), hostAddresses(g, r, x.snd)), if r.cr0.pg { paged } else { [(None, Bits::toNat(la))] })
+    fn targets(g: GuestTlb, r: Paging, la: Bits(64)) → List<WalkPair × PAddr> {
+        let paged: List<Option<Walk> × PAddr> := List::map(λ x => (Some(x.fst), x.snd), g.walks(r).targets(r, la));
+        List::flatMap(λ x => List::map(λ y => (WalkPair(first = x.fst, second = y.fst), y.snd), g.hostAddresses(r, x.snd)), if r.cr0.pg { paged } else { [(None, la.toNat())] })
     }
 }

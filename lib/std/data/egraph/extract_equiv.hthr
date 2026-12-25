@@ -1,57 +1,57 @@
 import self::extract_wave;
 
-theorem eg_carry_step<Op>(t: DataNatMap<EChoice<Op>>, i, c: Nat, ne: i == c → Empty, f: DataNatMap<EChoice<Op>> → DataNatMap<EChoice<Op>>, keeps: Pi(|u: DataNatMap<EChoice<Op>>| nat_map_get(f(u), c) == nat_map_get(u, c)), o: Option<EChoice<Op>>): nat_map_get((match o {
+theorem eg_carry_step<Op>(t: DataNatMap<EChoice<Op>>, i, c: ℕ, ne: i = c → Empty, f: DataNatMap<EChoice<Op>> → DataNatMap<EChoice<Op>>, keeps: ∀ u: DataNatMap<EChoice<Op>>, nat_map_get(f(u), c) = nat_map_get(u, c), o: Option<EChoice<Op>>): nat_map_get((match o {
     None => f(t),
     Some(x) => f(eg_offer(t, i, x)),
-}), c) == nat_map_get(t, c) {
+}), c) = nat_map_get(t, c) {
     match o {
         None => keeps(t),
         Some(x) => keeps(eg_offer(t, i, x)).trans(eg_offer_other(t, i, x, c, ne)),
     }
 }
 
-theorem eg_carry_other<Op, R>(ids: List<Nat>, g, b: EGraph<Op, R>, prev, t: DataNatMap<EChoice<Op>>, c: Nat): (Pi(|i: Nat| Mem(i, ids) → eg_find(b, i) == c → Empty)) → nat_map_get(eg_carry(ids, g, b, prev, t), c) == nat_map_get(t, c) {
+theorem eg_carry_other<Op, R>(ids: List<ℕ>, g, b: EGraph<Op, R>, prev, t: DataNatMap<EChoice<Op>>, c: ℕ): (∀ i: ℕ, Mem(i, ids) → eg_find(b, i) = c → Empty) → nat_map_get(eg_carry(ids, g, b, prev, t), c) = nat_map_get(t, c) {
     match ids generalizing (t) {
-        Nil => |h: Pi(|i: Nat| Mem(i, Nil) → eg_find(b, i) == c → Empty)| Refl(),
-        Cons(i, rest) with (ih) => |h: Pi(|j: Nat| Mem(j, Cons(i, rest)) → eg_find(b, j) == c → Empty)| {
-            let tail := |j: Nat, m: Mem(j, rest)| h(j, mem_cons(j, i, rest, m));
-            eg_carry_step(t, eg_find(b, i), c, h(i, mem_head(i, rest)), eg_carry(rest, g, b, prev), |u: DataNatMap<EChoice<Op>>| ih(u, tail), nat_map_get(prev, eg_find(g, i)))
+        [] => λ(h: (i: ℕ) → Mem(i, []) → eg_find(b, i) = c → Empty) => Refl(),
+        [i, ..rest] with (ih) => λ(h: (j: ℕ) → Mem(j, [i, ..rest]) → eg_find(b, j) = c → Empty) => {
+            let tail := λ(j: ℕ, m: Mem(j, rest)) => h(j, mem_cons(j, i, rest, m));
+            eg_carry_step(t, eg_find(b, i), c, h(i, mem_head(i, rest)), eg_carry(rest, g, b, prev), λ(u: DataNatMap<EChoice<Op>>) => ih(u, tail), nat_map_get(prev, eg_find(g, i)))
         },
     }
 }
 
-fn EgMinimumPrice(possible: Nat → Sort, p: Option<Nat>) → Sort {
+fn EgMinimumPrice(possible: ℕ → Sort, p: Option<ℕ>) → Sort {
     match p {
-        None => Pi(|v: Nat| possible(v) → Empty),
-        Some(m) => Pair<possible(m), Pi(|v: Nat| possible(v) → m <= v)>,
+        None => (v: ℕ) → possible(v) → Empty,
+        Some(m) => possible(m) × ∀ v: ℕ, possible(v) → m <= v,
     }
 }
 
-theorem eg_exact_agree(possible: Nat → Sort, x, y: Option<Nat>): EgMinimumPrice(possible, x) → EgMinimumPrice(possible, y) → x == y {
+theorem eg_exact_agree(possible: ℕ → Sort, x, y: Option<ℕ>): EgMinimumPrice(possible, x) → EgMinimumPrice(possible, y) → x = y {
     match x {
         None => match y {
-            None => |l, r: EgMinimumPrice(possible, None)| Refl(),
-            Some(b) => |l: EgMinimumPrice(possible, None), r: EgMinimumPrice(possible, Some(b))| data_false_elim(l(b, r.fst)),
+            None => λ(l, r: EgMinimumPrice(possible, None)) => Refl(),
+            Some(b) => λ(l: EgMinimumPrice(possible, None), r: EgMinimumPrice(possible, Some(b))) => data_false_elim(l(b, r.fst)),
         },
         Some(a) => match y {
-            None => |l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, None)| data_false_elim(r(a, l.fst)),
-            Some(b) => |l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, Some(b))| cong(|v: Nat| Some(v), a, b, le_antisym(a, b, l.snd(b, r.fst), r.snd(a, l.fst))),
+            None => λ(l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, None)) => data_false_elim(r(a, l.fst)),
+            Some(b) => λ(l: EgMinimumPrice(possible, Some(a)), r: EgMinimumPrice(possible, Some(b))) => cong(λ(v: ℕ) => Some(v), a, b, le_antisym(a, b, l.snd(b, r.fst), r.snd(a, l.fst))),
         },
     }
 }
 
-theorem eg_update_equivalent<Op, R>(g, b: EGraph<Op, R>, w: Op → Nat, prev: DataNatMap<EChoice<Op>>, i: Nat, possible: Nat → Sort, updated: EgMinimumPrice(possible, eg_choice_price(nat_map_get(eg_update_costs(g, b, w, prev).table, eg_find(b, i)))), full: EgMinimumPrice(possible, eg_choice_price(eg_extract(b, w, i)))): eg_choice_price(nat_map_get(eg_update_costs(g, b, w, prev).table, eg_find(b, i))) == eg_choice_price(eg_extract(b, w, i)) { eg_exact_agree(possible, eg_choice_price(nat_map_get(eg_update_costs(g, b, w, prev).table, eg_find(b, i))), eg_choice_price(eg_extract(b, w, i)), updated, full) }
+theorem eg_update_equivalent<Op, R>(g, b: EGraph<Op, R>, w: Op → ℕ, prev: DataNatMap<EChoice<Op>>, i: ℕ, possible: ℕ → Sort, updated: EgMinimumPrice(possible, eg_choice_price(nat_map_get(eg_update_costs(g, b, w, prev).table, eg_find(b, i)))), full: EgMinimumPrice(possible, eg_choice_price(eg_extract(b, w, i)))): eg_choice_price(nat_map_get(eg_update_costs(g, b, w, prev).table, eg_find(b, i))) = eg_choice_price(eg_extract(b, w, i)) { eg_exact_agree(possible, eg_choice_price(nat_map_get(eg_update_costs(g, b, w, prev).table, eg_find(b, i))), eg_choice_price(eg_extract(b, w, i)), updated, full) }
 
-theorem eg_propagate_fallback<Op, R>(fuel: Nat, b: EGraph<Op, R>, w: Op → Nat, ids: List<Nat>, t: DataNatMap<EChoice<Op>>, visits: Nat): eg_propagate(fuel, b, w, ids, t, visits).fallback == true → eg_propagate(fuel, b, w, ids, t, visits).table == eg_extract_table(eg_size(b), b, w) {
+theorem eg_propagate_fallback<Op, R>(fuel: ℕ, b: EGraph<Op, R>, w: Op → ℕ, ids: List<ℕ>, t: DataNatMap<EChoice<Op>>, visits: ℕ): eg_propagate(fuel, b, w, ids, t, visits).fallback → eg_propagate(fuel, b, w, ids, t, visits).table = eg_extract_table(eg_size(b), b, w) {
     match fuel generalizing (ids, t, visits) {
-        Zero => match ids {
-            Nil => |h: false == true| impossible(h),
-            Cons(i, rest) => |h: true == true| Refl(),
+        0 => match ids {
+            [] => λ(h: false = true) => impossible(h),
+            [i, ..rest] => λ(h: true = true) => Refl(),
         },
-        Succ(k) with (ih) => match ids {
-            Nil => |h: false == true| impossible(h),
-            Cons(i, rest) => {
-                let wave := Cons(i, rest);
+        k + 1 with (ih) => match ids {
+            [] => λ(h: false = true) => impossible(h),
+            [i, ..rest] => {
+                let wave := [i, ..rest];
                 let next := eg_extract_round(wave, b, w, t, t);
                 ih(eg_wake(b, wave, t, next), next, visits + wave.len())
             },
@@ -59,4 +59,4 @@ theorem eg_propagate_fallback<Op, R>(fuel: Nat, b: EGraph<Op, R>, w: Op → Nat,
     }
 }
 
-theorem eg_update_fallback<Op, R>(g, b: EGraph<Op, R>, w: Op → Nat, prev: DataNatMap<EChoice<Op>>, h: eg_update_costs(g, b, w, prev).fallback == true): eg_update_costs(g, b, w, prev).table == eg_extract_table(eg_size(b), b, w) { eg_propagate_fallback(Succ(eg_size(b)), b, w, eg_node_ids(b), eg_carry(eg_node_ids(g), g, b, prev, prev), 0, h) }
+theorem eg_update_fallback<Op, R>(g, b: EGraph<Op, R>, w: Op → ℕ, prev: DataNatMap<EChoice<Op>>, h: eg_update_costs(g, b, w, prev).fallback): eg_update_costs(g, b, w, prev).table = eg_extract_table(eg_size(b), b, w) { eg_propagate_fallback(Succ(eg_size(b)), b, w, eg_node_ids(b), eg_carry(eg_node_ids(g), g, b, prev, prev), 0, h) }

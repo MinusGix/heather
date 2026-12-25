@@ -17,73 +17,73 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::Words;
 
-theorem below_one(a: Nat, h: a < 1): a == 0 { by omega }
+theorem below_one(a: ℕ, h: a < 1): a = 0 { by omega }
 
 theorem one_fits: Le(1, pow(2, 64)) { le_of_leb(1, pow(2, 64), Refl()) }
 
-theorem one_later(d, i: Nat, h: d < i): d < Succ(i) { by omega }
+theorem one_later(d, i: ℕ, h: d < i): d < Succ(i) { by omega }
 
 namespace Bytewise {
     // `m` with the `n` bytes from `from` on copied to `to`.
-    fn copy(m: Bytewise, to, from: Linear, n: Nat) → Bytewise { |a| if blt(Bits::toNat(a - to), n) { m(from + (a - to)) } else { m(a) } }
+    fn copy(m: Bytewise, to, from: Linear, n: ℕ) → Bytewise { λ a => if blt(Bits::toNat(a - to), n) { m(from + (a - to)) } else { m(a) } }
 
-    theorem copy_outside(m: Bytewise, to, from: Linear, n: Nat, a: Linear, h: Range::Has(Range::mk(to, n), a) → Empty): copy(m, to, from, n)(a) == m(a) {
-        have either: (c: Bool) → blt(Bits::toNat(a - to), n) == c → (if c { m(from + (a - to)) } else { m(a) }) == m(a) = |c| match c {
-            true => |e| false_elim(h(le_of_leb(Succ(Bits::toNat(a - to)), n, e))),
-            false => |_| Refl()
+    theorem copy_outside(m: Bytewise, to, from: Linear, n: ℕ, a: Linear, h: Range::Has(Range::mk(to, n), a) → Empty): copy(m, to, from, n)(a) = m(a) {
+        have either: (c: Bool) → blt(Bits::toNat(a - to), n) = c → (if c { m(from + (a - to)) } else { m(a) }) = m(a) := λ c => match c {
+            true => λ e => false_elim(h(le_of_leb(Succ(Bits::toNat(a - to)), n, e))),
+            false => λ _ => Refl()
         };
         either(blt(Bits::toNat(a - to), n), Refl())
     }
 
-    theorem copy_inside(m: Bytewise, to, from: Linear, n: Nat, a: Linear, h: Range::Has(Range::mk(to, n), a)): copy(m, to, from, n)(a) == m(from + (a - to)) { eq_subst_r(|c: Bool| (if c { m(from + (a - to)) } else { m(a) }) == m(from + (a - to)), leb_true(Succ(Bits::toNat(a - to)), n, h).symm, Refl()) }
+    theorem copy_inside(m: Bytewise, to, from: Linear, n: ℕ, a: Linear, h: Range::Has(Range::mk(to, n), a)): copy(m, to, from, n)(a) = m(from + (a - to)) { eq_subst_r(λ(c: Bool) => (if c { m(from + (a - to)) } else { m(a) }) = m(from + (a - to)), leb_true(Succ(Bits::toNat(a - to)), n, h).symm, Refl()) }
 
     // Writing one byte is a matter of one address.
-    theorem write_here(m: Bytewise, la: Linear, x: Byte): write(m, 1, la, x)(la) == x { Eq::trans(one_byte(write(m, 1, la, x), la), word_written(m, 8, 1, la, x, Refl(), one_fits())) }
+    theorem write_here(m: Bytewise, la: Linear, x: Byte): m.write(1, la, x)(la) = x { Eq::trans(one_byte(m.write(1, la, x), la), word_written(m, 8, 1, la, x, Refl(), one_fits)) }
 
-    theorem write_there(m: Bytewise, la: Linear, x: Byte, a: Linear, h: a == la → Empty): write(m, 1, la, x)(a) == m(a) {
-        have either: (c: Bool) → blt(Bits::toNat(a - la), 1) == c → (if c { Bits::lane(x, 8, Bits::toNat(a - la)) } else { m(a) }) == m(a) = |c| match c {
-            true => |e| {
-                have none: Bits::toNat(a - la) == 0 = below_one(_, le_of_leb(Succ(Bits::toNat(a - la)), 1, e));
-                false_elim(h(Eq::trans(Linear::reach(la, a), map_eq(|k: Nat| la + bv(k, 64), _, _, none).trans(Linear::plus_zero(la)))))
+    theorem write_there(m: Bytewise, la: Linear, x: Byte, a: Linear, h: a = la → Empty): write(m, 1, la, x)(a) = m(a) {
+        have either: (c: Bool) → blt(Bits::toNat(a - la), 1) = c → (if c { Bits::lane(x, 8, Bits::toNat(a - la)) } else { m(a) }) = m(a) := λ c => match c {
+            true => λ e => {
+                have none: Bits::toNat(a - la) = 0 := below_one(_, le_of_leb(Succ(Bits::toNat(a - la)), 1, e));
+                false_elim(h(Eq::trans(Linear::reach(la, a), map_eq(λ(k: ℕ) => la + bv(k, 64), _, _, none).trans(Linear::plus_zero(la)))))
             },
-            false => |_| Refl()
+            false => λ _ => Refl()
         };
         either(blt(Bits::toNat(a - la), 1), Refl())
     }
 
     // Two bytes written alike in memories that are alike.
-    theorem write_same({ w: Nat }, m, m': Bytewise, n: Nat, la: Linear, { x, y: Bits(w) }, e: x == y, a: Linear, h: m(a) == m'(a)): write(m, n, la, x)(a) == write(m', n, la, y)(a) {
-        have either: (c: Bool) → (if c { Bits::lane(x, 8, Bits::toNat(a - la)) } else { m(a) }) == (if c { Bits::lane(y, 8, Bits::toNat(a - la)) } else { m'(a) }) = |c| match c {
-            true => map_eq(|x: Bits(w)| Bits::lane(x, 8, Bits::toNat(a - la)), _, _, e),
+    theorem write_same({ w: ℕ }, m, m': Bytewise, n: ℕ, la: Linear, { x, y: Bits(w) }, e: x = y, a: Linear, h: m(a) = m'(a)): write(m, n, la, x)(a) = write(m', n, la, y)(a) {
+        have either: (c: Bool) → (if c { Bits::lane(x, 8, Bits::toNat(a - la)) } else { m(a) }) = (if c { Bits::lane(y, 8, Bits::toNat(a - la)) } else { m'(a) }) := λ c => match c {
+            true => map_eq(λ(x: Bits(w)) => Bits::lane(x, 8, Bits::toNat(a - la)), _, _, e),
             false => h
         };
         either(blt(Bits::toNat(a - la), n))
     }
 
     // To copy one more byte, write it.
-    theorem copy_next(m: Bytewise, to, from: Linear, i: Nat, small: Bits::toNat(bv(i, 64)) == i, a: Linear): write(copy(m, to, from, i), 1, to + bv(i, 64), m(from + bv(i, 64)))(a) == copy(m, to, from, Succ(i))(a) {
-        let here = to + bv(i, 64);
-        let x = m(from + bv(i, 64));
-        have at: here - to == bv(i, 64) = map_eq(|x: Linear| x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
-        have either: (c: Bool) → same(Bits::toNat(a - to), i) == c → write(copy(m, to, from, i), 1, here, x)(a) == copy(m, to, from, Succ(i))(a) = |c| match c {
-            true => |e| {
-                have is: a == here = Eq::trans(Linear::reach(to, a), map_eq(|k: Nat| to + bv(k, 64), _, _, same_sound(_, _, e)));
-                have there: copy(m, to, from, Succ(i))(here) == x = copy_inside(m, to, from, Succ(i), here, Range::at(to, Succ(i), i, below_next(i))).trans(map_eq(|d: Linear| m(from + d), _, _, at));
-                eq_subst_r(|a: Linear| write(copy(m, to, from, i), 1, here, x)(a) == copy(m, to, from, Succ(i))(a), is, Eq::trans(write_here(copy(m, to, from, i), here, x), there))
+    theorem copy_next(m: Bytewise, to, from: Linear, i: ℕ, small: Bits::toNat(bv(i, 64)) = i, a: Linear): write(copy(m, to, from, i), 1, to + bv(i, 64), m(from + bv(i, 64)))(a) = copy(m, to, from, Succ(i))(a) {
+        let here := to + bv(i, 64);
+        let x := m(from + bv(i, 64));
+        have at: here - to = bv(i, 64) := map_eq(λ(x: Linear) => x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
+        have either: (c: Bool) → same(Bits::toNat(a - to), i) = c → write(copy(m, to, from, i), 1, here, x)(a) = copy(m, to, from, Succ(i))(a) := λ c => match c {
+            true => λ e => {
+                have is: a = here := Eq::trans(Linear::reach(to, a), map_eq(λ(k: ℕ) => to + bv(k, 64), _, _, same_sound(_, _, e)));
+                have there: copy(m, to, from, Succ(i))(here) = x := copy_inside(m, to, from, Succ(i), here, Range::at(to, Succ(i), i, below_next(i))).trans(map_eq(λ(d: Linear) => m(from + d), _, _, at));
+                eq_subst_r(λ(a: Linear) => write(copy(m, to, from, i), 1, here, x)(a) = copy(m, to, from, Succ(i))(a), is, Eq::trans(write_here(copy(m, to, from, i), here, x), there))
             },
-            false => |e| {
-                have other: Bits::toNat(a - to) == i → Empty = |q| impossible_ft(Eq::trans(e, eq_subst_r(|k: Nat| same(k, i) == true, q.symm, self_nat(i))));
-                have near: (c: Bool) → blt(Bits::toNat(a - to), i) == c → copy(m, to, from, i)(a) == copy(m, to, from, Succ(i))(a) = |c| match c {
-                    true => |b| {
-                        have in_: Range::Has(Range::mk(to, i), a) = le_of_leb(_, _, b);
+            false => λ e => {
+                have other: Bits::toNat(a - to) = i → Empty := λ q => impossible_ft(Eq::trans(e, eq_subst_r(λ(k: ℕ) => same(k, i), q.symm, self_nat(i))));
+                have near: (c: Bool) → blt(Bits::toNat(a - to), i) = c → copy(m, to, from, i)(a) = copy(m, to, from, Succ(i))(a) := λ c => match c {
+                    true => λ b => {
+                        have in_: Range::Has(Range::mk(to, i), a) := le_of_leb(_, _, b);
                         Eq::trans(copy_inside(m, to, from, i, a, in_), copy_inside(m, to, from, Succ(i), a, one_later(_, i, in_)))
                     },
-                    false => |b| {
-                        have out: Range::Has(Range::mk(to, i), a) → Empty = |in_| impossible_ft(Eq::trans(b, leb_true(_, _, in_)));
-                        Eq::trans(copy_outside(m, to, from, i, a, out), copy_outside(m, to, from, Succ(i), a, |in_| out(last_or_before(_, i, in_, other))))
+                    false => λ b => {
+                        have out: Range::Has(Range::mk(to, i), a) → Empty := λ in_ => impossible_ft(Eq::trans(b, leb_true(_, _, in_)));
+                        Eq::trans(copy_outside(m, to, from, i, a, out), copy_outside(m, to, from, Succ(i), a, λ in_ => out(last_or_before(_, i, in_, other))))
                     }
                 };
-                write_there(copy(m, to, from, i), here, x, a, |q| other(map_eq(|a: Linear| Bits::toNat(a - to), _, _, q).trans(map_eq(|x: Linear| Bits::toNat(x), _, _, at).trans(small)))).trans(near(blt(Bits::toNat(a - to), i), Refl()))
+                write_there(copy(m, to, from, i), here, x, a, λ q => other(map_eq(λ(a: Linear) => Bits::toNat(a - to), _, _, q).trans(map_eq(λ(x: Linear) => Bits::toNat(x), _, _, at).trans(small)))).trans(near(blt(Bits::toNat(a - to), i), Refl()))
             }
         };
         either(same(Bits::toNat(a - to), i), Refl())

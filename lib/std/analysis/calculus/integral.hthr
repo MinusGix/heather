@@ -5,7 +5,7 @@
 export import std::analysis::closed_interval;
 export import std::analysis::halves;
 
-fn riemann_sum<K: OrderedField>(f: K → K, n: Nat, x, y: K) → K {
+fn riemann_sum<K: OrderedField>(f: K → K, n: ℕ, x, y: K) → K {
     match n generalizing (x, y) {
         0 => f(x) * (y - x),
         _ + 1 with (ih) => ih(x, mid(x, y)) + ih(mid(x, y), y),
@@ -24,7 +24,7 @@ theorem riemann_sum_near<K: OrderedField>(
     { x, y, e: K },
     xy: x <= y,
     rect: ∀ u, v: K, x <= u → u <= v → v <= y → |f(u) * (v - u) - (g(v) - g(u))| <= e * (v - u),
-    n: Nat,
+    n: ℕ,
 ): |riemann_sum(f, n, x, y) - (g(y) - g(x))| <= e * (y - x)
 {
     match n generalizing (x, y, xy, rect) {
@@ -43,7 +43,7 @@ namespace SumNear<K: OrderedField>({ f: K → K }, { e: K }) {
     // One cut more, so that both halves are far enough.
     theorem join({ x, y, a, b, c: K }, left: SumNear(f, e, x, mid(x, y), a), right: SumNear(f, e, mid(x, y), y, b), total: a + b ≈ c): SumNear(f, e, x, y, c) {
         let ⟨j, near⟩ := left.and(right);
-        ⟨Succ(j), λ n hn => match n generalizing (hn) {
+        ⟨Succ(j), λ n hn => match n {
             0 => {
                 have never: Empty := by omega;
                 false_elim(never)
@@ -97,7 +97,7 @@ theorem uniform_integral<K: OrderedField + Archimedean + CauchyComplete>(
 }
 
 namespace riemann_sum<K: OrderedField>({ f, g: K → K }) {
-    theorem mono({ a, b, x, y: K }, h: ∀ u: K, Interval(a, b, u) → f(u) <= g(u), n: Nat, ax: a <= x, xy: x <= y, yb: y <= b): riemann_sum(f, n, x, y) <= riemann_sum(g, n, x, y) {
+    theorem mono({ a, b, x, y: K }, h: ∀ u: K, Interval(a, b, u) → f(u) <= g(u), n: ℕ, ax: a <= x, xy: x <= y, yb: y <= b): riemann_sum(f, n, x, y) <= riemann_sum(g, n, x, y) {
         match n generalizing (x, y, ax, xy, yb) {
             0 => K.mul_le(h(x, by linarith), K.sub_nonneg(xy)),
             _ + 1 with (ih) => {
@@ -107,7 +107,7 @@ namespace riemann_sum<K: OrderedField>({ f, g: K → K }) {
         }
     }
 
-    theorem add(n: Nat, x, y: K): riemann_sum(f + g, n, x, y) ≈ riemann_sum(f, n, x, y) + riemann_sum(g, n, x, y) {
+    theorem add(n: ℕ, x, y: K): riemann_sum(f + g, n, x, y) ≈ riemann_sum(f, n, x, y) + riemann_sum(g, n, x, y) {
         match n generalizing (x, y) {
             0 => by ring,
             _ + 1 with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),
@@ -115,14 +115,14 @@ namespace riemann_sum<K: OrderedField>({ f, g: K → K }) {
     }
 }
 
-theorem riemann_sum::scale<K: OrderedField>(f: K → K, c: K, n: Nat, x, y: K): riemann_sum(c * f, n, x, y) ≈ c * riemann_sum(f, n, x, y) {
+theorem riemann_sum::scale<K: OrderedField>(f: K → K, c: K, n: ℕ, x, y: K): riemann_sum(c * f, n, x, y) ≈ c * riemann_sum(f, n, x, y) {
     match n generalizing (x, y) {
         0 => by ring,
         _ + 1 with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),
     }
 }
 
-theorem riemann_sum::constant<K: OrderedField>(c: K, n: Nat, x, y: K): riemann_sum(λ _ => c, n, x, y) ≈ c * (y - x) {
+theorem riemann_sum::constant<K: OrderedField>(c: K, n: ℕ, x, y: K): riemann_sum(λ _ => c, n, x, y) ≈ c * (y - x) {
     match n generalizing (x, y) {
         0 => by ring,
         _ + 1 with (ih) => by ring(ih(x, mid(x, y)), ih(mid(x, y), y)),

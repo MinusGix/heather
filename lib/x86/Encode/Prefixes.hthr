@@ -19,15 +19,15 @@ import x86::Std::Option;
 import x86::Syntax::Operand;
 
 namespace Prefixes {
-    fn byte(n: Nat) → Byte { Bits::ofNat(8, n) }
+    fn byte(n: ℕ) → Byte { Bits::ofNat(8, n) }
 
-    fn flag(b: Bool) → Nat { if b { 1 } else { 0 } }
+    fn flag(b: Bool) → ℕ { if b { 1 } else { 0 } }
 
-    fn bit3(n: Nat) → Nat { (n / 8) % 2 }
+    fn bit3(n: ℕ) → ℕ { (n / 8) % 2 }
 
-    fn bit4(n: Nat) → Nat { (n / 16) % 2 }
+    fn bit4(n: ℕ) → ℕ { (n / 16) % 2 }
 
-    fn byteIf(b: Bool, c: Byte) → List<Byte> { if b { [c] } else { Nil } }
+    fn byteIf(b: Bool, c: Byte) → List<Byte> { if b { [c] } else { [] } }
 
     fn segPrefix(x: Seg) → Byte {
         match x {
@@ -40,7 +40,7 @@ namespace Prefixes {
         }
     }
 
-    fn ppBits(x: MandatoryPrefix) → Nat {
+    fn ppBits(x: MandatoryPrefix) → ℕ {
         match x {
             np => 0,
             p66 => 1,
@@ -53,19 +53,19 @@ namespace Prefixes {
 
     fn legacyPrefixes(h: Head) → List<Byte> { ((byteIf(h.lock, bv(0xF0, 8)) ++ byteIf(h.prefix66, bv(0x66, 8))) ++ byteIf(beq(h.rep, Rep::rep), bv(0xF3, 8))) ++ byteIf(beq(h.rep, Rep::repne), bv(0xF2, 8)) }
 
-    fn wrxb(h: Head) → Nat { (8 * flag(h.w)) + (4 * bit3(h.r)) + (2 * bit3(h.x)) + bit3(h.b) }
+    fn wrxb(h: Head) → ℕ { (8 * flag(h.w)) + (4 * bit3(h.r)) + (2 * bit3(h.x)) + bit3(h.b) }
 
-    fn legacyEscape(h: Head) → List<Byte> { if h.rex2 { [bv(0xD5, 8), byte((128 * h.map) + (64 * bit4(h.r)) + (32 * bit4(h.x4)) + (16 * bit4(h.b)) + wrxb(h))] } else { byteIf(h.rex, byte(0x40 + wrxb(h))) ++ List::getD([Nil, [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]], h.map, [bv(0x0F, 8), bv(0x3A, 8)]) } }
+    fn legacyEscape(h: Head) → List<Byte> { if h.rex2 { [bv(0xD5, 8), byte((128 * h.map) + (64 * bit4(h.r)) + (32 * bit4(h.x4)) + (16 * bit4(h.b)) + wrxb(h))] } else { byteIf(h.rex, byte(0x40 + wrxb(h))) ++ [Nil, [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]].getD(h.map, [bv(0x0F, 8), bv(0x3A, 8)]) } }
 
     // The inverted R, X and B that start three-byte VEX and EVEX.
-    fn notRxb(h: Head) → Nat { (128 * (1 - bit3(h.r))) + (64 * (1 - bit3(h.x))) + (32 * (1 - bit3(h.b))) }
+    fn notRxb(h: Head) → ℕ { (128 * (1 - bit3(h.r))) + (64 * (1 - bit3(h.x))) + (32 * (1 - bit3(h.b))) }
 
     // The byte with vvvv. VEX and EVEX differ in bits 7 and 2.
-    fn vvvvByte(h: Head, top, middle: Nat) → Byte { byte((128 * top) + (8 * (15 - h.vvvv)) + (4 * middle) + ppBits(h.pp)) }
+    fn vvvvByte(h: Head, top, middle: ℕ) → Byte { byte((128 * top) + (8 * (15 - h.vvvv)) + (4 * middle) + ppBits(h.pp)) }
 
-    fn vexEscape(h: Head) → List<Byte> { if beq(h.map, 1) && (! h.w) && beq(h.x, 0) && beq(h.b, 0) { [bv(0xC5, 8), vvvvByte(h, 1 - bit3(h.r), Bits::toNat(h.ll))] } else { [bv(0xC4, 8), byte(notRxb(h) + h.map), vvvvByte(h, flag(h.w), Bits::toNat(h.ll))] } }
+    fn vexEscape(h: Head) → List<Byte> { if beq(h.map, 1) && (! h.w) && beq(h.x, 0) && beq(h.b, 0) { [bv(0xC5, 8), vvvvByte(h, 1 - bit3(h.r), h.ll.toNat())] } else { [bv(0xC4, 8), byte(notRxb(h) + h.map), vvvvByte(h, flag(h.w), h.ll.toNat())] } }
 
-    fn evexEscape(h: Head) → List<Byte> { [bv(0x62, 8), byte(notRxb(h) + (16 * (1 - bit4(h.r))) + (8 * bit4(h.b)) + h.map), vvvvByte(h, flag(h.w), 1 - bit4(h.x4)), byte((128 * flag(h.z)) + (32 * Bits::toNat(h.ll)) + (16 * flag(h.evexB || h.nd)) + (8 * (1 - bit4(h.v4))) + Bits::toNat(h.aaa))] }
+    fn evexEscape(h: Head) → List<Byte> { [bv(0x62, 8), byte(notRxb(h) + (16 * (1 - bit4(h.r))) + (8 * bit4(h.b)) + h.map), vvvvByte(h, flag(h.w), 1 - bit4(h.x4)), byte((128 * flag(h.z)) + (32 * h.ll.toNat()) + (16 * flag(h.evexB || h.nd)) + (8 * (1 - bit4(h.v4))) + h.aaa.toNat())] }
 
     fn escape(h: Head) → List<Byte> {
         match h.encoding {
@@ -81,12 +81,12 @@ namespace Prefixes {
 
     fn escapeValid(d: Dialect, h: Head) → Bool {
         match h.encoding {
-            legacy => noEvexFields(h) && beq(h.vvvv, 0) && beq(h.ll, bv(0, 2)) && ((! h.rex) || Dialect::is64Bit(d)) && ((! h.rex2) || (Dialect::apx(d) && blt(h.map, 2) && Head::allowsRex2(h))),
-            vex => noEvexFields(h) && Mode::hasVex(d.mode) && (! h.lock) && blt(Bits::toNat(h.ll), 2) && blt(h.r, 16) && blt(h.b, 16) && beq(h.x4, 0),
-            evex => Mode::hasVex(d.mode) && (! h.lock) && (! (if beq(h.map, 4) { h.evexB } else { h.nd })) && (Dialect::apx(d) || (CpuModel::has(d.cpu, Feature::avx512f) && bne(h.map, 4) && blt(h.b, 16) && beq(h.x4, 0)))
+            legacy => noEvexFields(h) && beq(h.vvvv, 0) && beq(h.ll, bv(0, 2)) && ((! h.rex) || d.is64Bit()) && ((! h.rex2) || (d.apx() && blt(h.map, 2) && h.allowsRex2())),
+            vex => noEvexFields(h) && d.mode.hasVex() && (! h.lock) && blt(h.ll.toNat(), 2) && blt(h.r, 16) && blt(h.b, 16) && beq(h.x4, 0),
+            evex => d.mode.hasVex() && (! h.lock) && (! (if beq(h.map, 4) { h.evexB } else { h.nd })) && (d.apx() || (d.cpu.has(Feature::avx512f) && bne(h.map, 4) && blt(h.b, 16) && beq(h.x4, 0)))
         }
     }
 
     // The dialect has every prefix that the head needs.
-    fn headValid(d: Dialect, h: Head) → Bool { escapeValid(d, h) && (if Dialect::is64Bit(d) { d.allSegments || beq(h.seg, None) || beq(h.seg, Some(Seg::fs)) || beq(h.seg, Some(Seg::gs)) } else { beq(h.r + h.x + h.b + h.v4, 0) && blt(h.vvvv, 8) }) }
+    fn headValid(d: Dialect, h: Head) → Bool { escapeValid(d, h) && (if d.is64Bit() { d.allSegments || beq(h.seg, None) || beq(h.seg, Some(Seg::fs)) || beq(h.seg, Some(Seg::gs)) } else { beq(h.r + h.x + h.b + h.v4, 0) && blt(h.vvvv, 8) }) }
 }

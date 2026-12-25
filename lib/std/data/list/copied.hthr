@@ -9,33 +9,33 @@ import std::word;
 // `to` with its first items from `from`, for as long as both have some. It stays as long as it was.
 fn copied<A>(to, from: List<A>) → List<A> {
     match to generalizing (from) {
-        Nil => Nil,
-        Cons(y, to) with (rest) => match from {
-            Nil => Cons(y, to),
-            Cons(x, from) => Cons(x, rest(from))
+        [] => [],
+        [y, ..to] with (rest) => match from {
+            [] => [y, ..to],
+            [x, ..from] => [x, ..rest(from)]
         }
     }
 }
 
-theorem copied_length<A>(to, from: List<A>): copied(to, from).len() == to.len() {
+theorem copied_length<A>(to, from: List<A>): copied(to, from).len() = to.len() {
     match to generalizing (from) {
-        Nil => Refl(),
-        Cons(_, _) with (rest) => match from {
-            Nil => Refl(),
-            Cons(_, from) => map_eq(|n: Nat| Succ(n), _, _, rest(from))
+        [] => Refl(),
+        [_, .._] with (rest) => match from {
+            [] => Refl(),
+            [_, ..from] => map_eq(λ(n: ℕ) => Succ(n), _, _, rest(from))
         }
     }
 }
 
 // What was copied.
-theorem copied_at<A>(to, from: List<A>, k: Nat, there: k < to.len(), some: k < from.len()): copied(to, from).get(k) == from.get(k) {
+theorem copied_at<A>(to, from: List<A>, k: ℕ, there: k < to.len(), some: k < from.len()): copied(to, from).get(k) = from.get(k) {
     match to generalizing (from, k, there, some) {
-        Nil => false_elim(below_zero(k, there)),
-        Cons(_, to) with (rest) => match from generalizing (some) {
-            Nil => false_elim(below_zero(k, some)),
-            Cons(_, from) => match k generalizing (there, some) {
-                Zero => Refl(),
-                Succ(k) => rest(from, k, by omega, by omega)
+        [] => false_elim(below_zero(k, there)),
+        [_, ..to] with (rest) => match from {
+            [] => false_elim(below_zero(k, some)),
+            [_, ..from] => match k {
+                0 => Refl(),
+                k + 1 => rest(from, k, by omega, by omega)
             }
         }
     }
@@ -43,26 +43,26 @@ theorem copied_at<A>(to, from: List<A>, k: Nat, there: k < to.len(), some: k < f
 
 theorem copied_whole<A>(to, from: List<A>, same: to.len() = from.len()): copied(to, from) = from {
     match to generalizing (from, same) {
-        Nil => match from generalizing (same) {
-            Nil => Refl(),
-            Cons(_, _) => false_elim(by omega)
+        [] => match from {
+            [] => Refl(),
+            [_, .._] => false_elim(by omega)
         },
-        Cons(_, to) with (rest) => match from generalizing (same) {
-            Nil => false_elim(by omega),
-            Cons(x, from) => map_eq(λ(t: List<A>) => Cons(x, t), _, _, rest(from, by omega))
+        [_, ..to] with (rest) => match from {
+            [] => false_elim(by omega),
+            [x, ..from] => map_eq(λ(t: List<A>) => [x, ..t], _, _, rest(from, by omega))
         }
     }
 }
 
 // And what stayed.
-theorem copied_past<A>(to, from: List<A>, k: Nat, past: from.len() <= k): copied(to, from).get(k) == to.get(k) {
+theorem copied_past<A>(to, from: List<A>, k: ℕ, past: from.len() <= k): copied(to, from).get(k) = to.get(k) {
     match to generalizing (from, k, past) {
-        Nil => Refl(),
-        Cons(_, _) with (rest) => match from generalizing (past) {
-            Nil => Refl(),
-            Cons(x, from) => match k generalizing (past) {
-                Zero => false_elim(by omega),
-                Succ(k) => rest(from, k, by omega)
+        [] => Refl(),
+        [_, .._] with (rest) => match from {
+            [] => Refl(),
+            [x, ..from] => match k {
+                0 => false_elim(by omega),
+                k + 1 => rest(from, k, by omega)
             }
         }
     }

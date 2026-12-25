@@ -17,21 +17,21 @@ inductive Asm {
     AsmStore(store: WordStore),
     LoadByte(load: ByteLoad),
     AsmStoreByte(store: ByteStore),
-    Jcc(cc: ConditionCode, target: Nat),
-    Jmp(target: Nat),
-    JccShort(cc: ConditionCode, target: Nat),
-    JmpShort(target: Nat),
+    Jcc(cc: ConditionCode, target: ℕ),
+    Jmp(target: ℕ),
+    JccShort(cc: ConditionCode, target: ℕ),
+    JmpShort(target: ℕ),
     AsmSyscall,
-    Proved(index: Nat, bytes: List<BitVec(8)>, size: Nat, measured: bytes.len() == size),
-    CallTo(target: Nat),
+    Proved(index: ℕ, bytes: List<BitVec(8)>, size: ℕ, measured: bytes.len() = size),
+    CallTo(target: ℕ),
     AsmRet,
     Spill(store: StackStore),
     Reload(load: StackLoad),
     AsmSpillFar(store: StackStoreFar),
     AsmReloadFar(load: StackLoadFar),
-    AsmPiece(bytes: List<BitVec(8)>, size: Nat, measured: bytes.len() == size),
-    Refer(bytes: (Nat → Nat) → Nat → List<BitVec(8)>, size: Nat, measured: (labels: Nat → Nat) → (here: Nat) → bytes(labels, here).len() == size),
-    Hole(index: Nat, len: Nat),
+    AsmPiece(bytes: List<BitVec(8)>, size: ℕ, measured: bytes.len() = size),
+    Refer(bytes: (ℕ → ℕ) → ℕ → List<BitVec(8)>, size: ℕ, measured: (labels: ℕ → ℕ) → (here: ℕ) → bytes(labels, here).len() = size),
+    Hole(index: ℕ, len: ℕ),
 }
 
 // A program read from its end: the program before its last item, the
@@ -39,16 +39,16 @@ inductive Asm {
 // is a program, the one up to and with its item.
 inductive Prog {
     Start,
-    At(before: Prog, name: Nat, item: Asm)
+    At(before: Prog, name: ℕ, item: Asm)
 }
 
 fn Prog::then(before: Prog, item: Asm) → Prog { At(before, 0, item) }
 
-fn block_length(instructions: List<Instruction>) → Nat { canonical_block_bytes(instructions).len() }
+fn block_length(instructions: List<Instruction>) → ℕ { canonical_block_bytes(instructions).len() }
 
-theorem block_length_is(instructions: List<Instruction>): canonical_block_bytes(instructions).len() == block_length(instructions) { Refl() }
+theorem block_length_is(instructions: List<Instruction>): canonical_block_bytes(instructions).len() = block_length(instructions) { Refl() }
 
-fn asm_len(item: Asm) → Nat {
+fn asm_len(item: Asm) → ℕ {
     match item {
         Block(instructions) => block_length(instructions),
         Guarded(instructions) => block_length(instructions),
@@ -76,14 +76,14 @@ fn asm_len(item: Asm) → Nat {
 }
 
 // The program's length, and label `l`'s offset: where its item starts.
-fn prog_len(p: Prog) → Nat {
+fn prog_len(p: Prog) → ℕ {
     match p {
         Start => 0,
         At(before, _, item) with (ih) => ih + asm_len(item)
     }
 }
 
-fn asm_at(l: Prog) → Nat {
+fn asm_at(l: Prog) → ℕ {
     match l {
         Start => 0,
         At(before, _, _) => prog_len(before)
@@ -91,7 +91,7 @@ fn asm_at(l: Prog) → Nat {
 }
 
 // The offset of the label named `name` (nonzero), the last one so named.
-fn asm_target(p: Prog, name: Nat) → Nat {
+fn asm_target(p: Prog, name: ℕ) → ℕ {
     match p {
         Start => 0,
         At(before, m, _) with (ih) => match same(m, name) {
@@ -101,11 +101,11 @@ fn asm_target(p: Prog, name: Nat) → Nat {
     }
 }
 
-fn asm_labels(p: Prog) → Nat → Nat { λ name => asm_target(p, name) }
+fn asm_labels(p: Prog) → ℕ → ℕ { λ name => asm_target(p, name) }
 
 // An item's bytes at `here`, the holes filled from `fills` and the labels at
 // `labels`.
-fn asm_bytes(fills: Nat → List<BitVec(8)>, labels: Nat → Nat, here: Nat, item: Asm) → List<BitVec(8)> {
+fn asm_bytes(fills: ℕ → List<BitVec(8)>, labels: ℕ → ℕ, here: ℕ, item: Asm) → List<BitVec(8)> {
     match item {
         Block(instructions) => canonical_block_bytes(instructions),
         Guarded(instructions) => canonical_block_bytes(instructions),
@@ -120,12 +120,12 @@ fn asm_bytes(fills: Nat → List<BitVec(8)>, labels: Nat → Nat, here: Nat, ite
         JmpShort(target) => short_control_bytes(Jump(short_rel(here + 2, labels(target)))),
         AsmSyscall => syscall_bytes(),
         Proved(_, bytes, _, _) => bytes,
-        CallTo(target) => Cons(BitVec::ofNat(232), rel32_bytes(near_rel(here + 5, labels(target)))),
+        CallTo(target) => [BitVec::ofNat(232), ..rel32_bytes(near_rel(here + 5, labels(target)))],
         AsmRet => [BitVec::ofNat(195)],
-        Spill(store) => StackStore::bytes(store),
-        Reload(load) => StackLoad::bytes(load),
-        AsmSpillFar(store) => StackStoreFar::bytes(store),
-        AsmReloadFar(load) => StackLoadFar::bytes(load),
+        Spill(store) => store.bytes(),
+        Reload(load) => load.bytes(),
+        AsmSpillFar(store) => store.bytes(),
+        AsmReloadFar(load) => load.bytes(),
         AsmPiece(bytes, _, _) => bytes,
         Refer(bytes, _, _) => bytes(labels, here),
         Hole(index, _) => fills(index),
@@ -133,29 +133,29 @@ fn asm_bytes(fills: Nat → List<BitVec(8)>, labels: Nat → Nat, here: Nat, ite
 }
 
 // The bytes of label `l`'s item, and of the program.
-fn item_bytes(fills: Nat → List<BitVec(8)>, labels: Nat → Nat, l: Prog) → List<BitVec(8)> {
+fn item_bytes(fills: ℕ → List<BitVec(8)>, labels: ℕ → ℕ, l: Prog) → List<BitVec(8)> {
     match l {
-        Start => Nil,
+        Start => [],
         At(before, _, item) => asm_bytes(fills, labels, prog_len(before), item)
     }
 }
 
-fn asm_code(fills: Nat → List<BitVec(8)>, labels: Nat → Nat, p: Prog) → List<BitVec(8)> {
+fn asm_code(fills: ℕ → List<BitVec(8)>, labels: ℕ → ℕ, p: Prog) → List<BitVec(8)> {
     match p {
-        Start => Nil,
+        Start => [],
         At(before, _, item) with (ih) => ih ++ asm_bytes(fills, labels, prog_len(before), item)
     }
 }
 
 // The code: the program, its holes filled, then `last`, the open-ended piece
 // nothing is placed after.
-fn assemble(fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>) → List<BitVec(8)> { asm_code(fills, asm_labels(p), p) ++ last }
+fn assemble(fills: ℕ → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>) → List<BitVec(8)> { asm_code(fills, asm_labels(p), p) ++ last }
 
 // A program with no holes is assembled with nothing.
-fn no_fills() → Nat → List<BitVec(8)> { λ _ => Nil }
+fn no_fills() → ℕ → List<BitVec(8)> { λ _ => [] }
 
 // The jump at label `l`: its displacement.
-fn asm_jump_of(labels: Nat → Nat, here: Nat, item: Asm) → BitVec(32) {
+fn asm_jump_of(labels: ℕ → ℕ, here: ℕ, item: Asm) → BitVec(32) {
     match item {
         Jcc(_, target) => near_rel(here + 6, labels(target)),
         Jmp(target) => near_rel(here + 5, labels(target)),
@@ -165,7 +165,7 @@ fn asm_jump_of(labels: Nat → Nat, here: Nat, item: Asm) → BitVec(32) {
 }
 
 // A short jump's displacement, as `asm_jump_of` a near one's.
-fn asm_short_of(labels: Nat → Nat, here: Nat, item: Asm) → BitVec(8) {
+fn asm_short_of(labels: ℕ → ℕ, here: ℕ, item: Asm) → BitVec(8) {
     match item {
         JccShort(_, target) => short_rel(here + 2, labels(target)),
         JmpShort(target) => short_rel(here + 2, labels(target)),
@@ -174,11 +174,11 @@ fn asm_short_of(labels: Nat → Nat, here: Nat, item: Asm) → BitVec(8) {
 }
 
 // A short jump item's landing, ahead or behind, as `asm_item_lands`.
-fn asm_short_lands(labels: Nat → Nat, here: Nat, item: Asm, to: Nat) → Bool { short_check_forward(here, asm_short_of(labels, here, item), to) }
+fn asm_short_lands(labels: ℕ → ℕ, here: ℕ, item: Asm, to: ℕ) → Bool { short_check_forward(here, asm_short_of(labels, here, item), to) }
 
-fn asm_short_lands_back(labels: Nat → Nat, here: Nat, item: Asm, to: Nat) → Bool { short_check_back(here, asm_short_of(labels, here, item), to) }
+fn asm_short_lands_back(labels: ℕ → ℕ, here: ℕ, item: Asm, to: ℕ) → Bool { short_check_back(here, asm_short_of(labels, here, item), to) }
 
-fn asm_jump(labels: Nat → Nat, l: Prog) → BitVec(32) {
+fn asm_jump(labels: ℕ → ℕ, l: Prog) → BitVec(32) {
     match l {
         Start => BitVec::ofNat(0),
         At(before, _, item) => asm_jump_of(labels, prog_len(before), item)
@@ -187,30 +187,30 @@ fn asm_jump(labels: Nat → Nat, l: Prog) → BitVec(32) {
 
 // A jump item's own landing, its offset evaluated once (`here` is shared
 // by the jump's start and its displacement).
-fn asm_item_lands(labels: Nat → Nat, here, size: Nat, item: Asm, to: Nat) → Bool { near_check_forward(here, size, asm_jump_of(labels, here, item), to) }
+fn asm_item_lands(labels: ℕ → ℕ, here, size: ℕ, item: Asm, to: ℕ) → Bool { near_check_forward(here, size, asm_jump_of(labels, here, item), to) }
 
-fn asm_lands(labels: Nat → Nat, l: Prog, size, to: Nat) → Bool {
+fn asm_lands(labels: ℕ → ℕ, l: Prog, size, to: ℕ) → Bool {
     match l {
         Start => false,
         At(before, _, item) => asm_item_lands(labels, prog_len(before), size, item, to)
     }
 }
 
-fn prog_depth(p: Prog) → Nat {
+fn prog_depth(p: Prog) → ℕ {
     match p {
         Start => 0,
         At(_, _, _) with (ih) => Succ(ih)
     }
 }
 
-fn asm_back(p: Prog, k: Nat) → Prog {
+fn asm_back(p: Prog, k: ℕ) → Prog {
     match k generalizing (p) {
-        Zero => p,
-        Succ(_) with (ih) => match p {
+        0 => p,
+        _ + 1 with (ih) => match p {
             Start => Start,
             At(q, _, _) => ih(q)
         }
     }
 }
 
-theorem asm_len_step(p: Prog, n: Nat, i: Asm): prog_len(At(p, n, i)) == prog_len(p) + asm_len(i) { Refl() }
+theorem asm_len_step(p: Prog, n: ℕ, i: Asm): prog_len(At(p, n, i)) = prog_len(p) + asm_len(i) { Refl() }

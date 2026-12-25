@@ -19,13 +19,13 @@ import x86::Virt::Vmx::Swap;
 namespace VmxRoot {
     fn access → SystemAccess {
         SystemAccess::direct with {
-            writeCr = |cr, v| {
+            writeCr = λ cr v => {
                 <- ControlReg::checkFixed(Masks::everyBit, v, cr);
                 SystemAccess::direct.writeCr(cr, v)
-            }, changeCr0 = |f, v| {
-                <- ControlReg::checkFixed(Masks::everyBit, Cr0::toBits(f((<- Sem::regs).cr0)), ControlReg::cr0);
+            }, changeCr0 = λ f v => {
+                <- ControlReg::checkFixed(Masks::everyBit, f((<- Sem::regs).cr0).toBits(), ControlReg::cr0);
                 SystemAccess::direct.changeCr0(f, v)
-            }, writeMsr = |index, v| {
+            }, writeMsr = λ index v => {
                 <- Swap::checkTracing(index);
                 SystemAccess::direct.writeMsr(index, v)
             }
@@ -34,9 +34,9 @@ namespace VmxRoot {
 
     fn dispatch(i: Instr) → Sem(Unit) {
         match i {
-            privileged(k) => Privileged::runWith(k, access),
+            privileged(k) => k.runWith(access),
             confidential(tdcall) => Fault::ud,
-            _ => Instr::dispatch(i)
+            _ => i.dispatch()
         }
     }
 }

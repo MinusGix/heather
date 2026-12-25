@@ -31,7 +31,7 @@ struct Found {
     trouble: Option<Error>,
 }
 
-fn Found::is_whole(file: Found) → Bool { file.trouble.is_none }
+fn Found::is_whole(file: Found) → Bool { file.trouble.is_none() }
 
 namespace Files {
     fn find<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Found {
@@ -49,10 +49,10 @@ namespace Files {
     // The same for each of these names, one after the other.
     fn found<R: Read, D: Files<R>>(disk: D, names: List<Text>) → List<Found> {
         match names {
-            Nil => Nil,
-            Cons(name, rest) => {
+            [] => [],
+            [name, ..rest] => {
                 let (file, disk) := find(disk, name);
-                Cons(file, found(disk, rest))
+                [file, ..found(disk, rest)]
             },
         }
     }
@@ -60,11 +60,11 @@ namespace Files {
     // The texts, if all of them can be read.
     fn texts(files: List<Found>) → Result<List<Text>, Error> {
         match files {
-            Nil => Ok([]),
-            Cons(file, rest) => match file.trouble {
+            [] => Ok([]),
+            [file, ..rest] => match file.trouble {
                 Some(why) => Err(why),
                 None => match texts(rest) {
-                    Ok(more) => Ok(Cons(file.text, more)),
+                    Ok(more) => Ok([file.text, ..more]),
                     Err(why) => Err(why),
                 },
             },
@@ -93,7 +93,7 @@ namespace Files {
         match D.open(disk, name) {
             (Ok(from), _) => λ fresh => {
                 have reads := Input::reads(from.inner);
-                match from generalizing (fresh, reads) {
+                match from {
                     Input::mk(_, true) => impossible_tf(fresh),
                     Input::mk(_, false) => reads,
                 }
@@ -106,31 +106,31 @@ namespace Files {
 // # A small disk, for examples
 // Files that only hold text. Nothing goes wrong but a name that isn't there.
 struct Disk {
-    files: List<Pair<Text, Text>>,
+    files: List<Text × Text>,
 }
 
 // A text is read in one go.
 fn taken(t: &mut Text) → Got {
     match t {
-        Nil => Got::end,
-        Cons(c, rest) => {
+        [] => Got::end,
+        [c, ..rest] => {
             t := b"";
-            Got::some(Cons(c, rest))
+            Got::some([c, ..rest])
         },
     }
 }
 
 theorem taken_less(t: Text): Got::Less(λ t => t.len(), t, taken(t)) {
     match t {
-        Nil => (),
-        Cons(_, rest) => by ground(taken, Got::Less, List::len),
+        [] => (),
+        [_, ..rest] => by ground(taken, Got::Less, List::len),
     }
 }
 
 theorem taken_comes(t: Text): Got::Comes(λ t => t, t, taken(t)) {
     match t {
-        Nil => Refl(),
-        Cons(_, _) => append_nil(_),
+        [] => Refl(),
+        [_, .._] => append_nil(_),
     }
 }
 
@@ -146,17 +146,17 @@ instance Fetches<Text> {
 }
 
 namespace Disk {
-    fn find(files: List<Pair<Text, Text>>, name: Text) → Option<Text> {
+    fn find(files: List<Text × Text>, name: Text) → Option<Text> {
         match files {
-            Nil => None,
-            Cons((other, text), rest) => if other == name { Some(text) } else { find(rest, name) },
+            [] => None,
+            [(other, text), ..rest] => if other == name { Some(text) } else { find(rest, name) },
         }
     }
 
     fn holds(self: Disk, name: Text) → Option<Text> { find(self.files, name) }
 
     fn open(disk: &mut Disk, name: Text) → Result<Input<Text>, Error> {
-        match holds(disk, name) {
+        match disk.holds(name) {
             Some(text) => Ok(Input::new(text)),
             None => Err(Error::missing),
         }

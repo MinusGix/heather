@@ -14,7 +14,7 @@ inductive Domain {
 
 // Signed NaN occupies the negative zero code. Unsigned NaN uses the top
 // code, immediately above positive infinity in an extended domain.
-fn reserved(d: Domain, s: Signedness) → Nat {
+fn reserved(d: Domain, s: Signedness) → ℕ {
     match s {
         Signed => match d {
             FiniteDomain => 0,
@@ -34,37 +34,37 @@ fn domain_specials(d: Domain) → Specials {
     }
 }
 
-fn p3109_bias(K, P: Nat, s: Signedness) → Nat {
+fn p3109_bias(K, P: ℕ, s: Signedness) → ℕ {
     match s {
-        Signed => pow(2, Nat::pred(sub(K, P))),
+        Signed => pow(2, sub(K, P).pred()),
         Unsigned => pow(2, sub(K, P))
     }
 }
 
-fn p3109_codes(K: Nat, s: Signedness) → Nat {
+fn p3109_codes(K: ℕ, s: Signedness) → ℕ {
     match s {
-        Signed => pow(2, Nat::pred(K)),
+        Signed => pow(2, K.pred()),
         Unsigned => pow(2, K)
     }
 }
 
-fn p3109_top_code(K: Nat, s: Signedness, d: Domain) → Nat { sub(Nat::pred(p3109_codes(K, s)), reserved(d, s)) }
+fn p3109_top_code(K: ℕ, s: Signedness, d: Domain) → ℕ { sub(p3109_codes(K, s).pred(), reserved(d, s)) }
 
-fn p3109_cut(h, n: Nat) → Nat { sub(Nat::pred(h), mod(n, h)) }
+fn p3109_cut(h, n: ℕ) → ℕ { sub(h.pred(), mod(n, h)) }
 
-theorem p3109_cut_ok(P, n: Nat): Succ(p3109_cut(pow(2, Nat::pred(P)), n)) <= pow(2, Nat::pred(P)) {
-    let h = pow(2, Nat::pred(P));
-    let bound = nat_lift_le(p3109_cut(h, n), Nat::pred(h), sub_le(Nat::pred(h), mod(n, h)));
-    let eq = power_den(Nat::pred(P));
-    le_cast(Succ(p3109_cut(h, n)), Succ(p3109_cut(h, n)), Succ(Nat::pred(h)), h, Refl(), eq, bound)
+theorem p3109_cut_ok(P, n: ℕ): Succ(p3109_cut(pow(2, P.pred()), n)) <= pow(2, P.pred()) {
+    let h := pow(2, P.pred());
+    let bound := nat_lift_le(p3109_cut(h, n), h.pred(), sub_le(h.pred(), mod(n, h)));
+    let eq := power_den(P.pred());
+    le_cast(Succ(p3109_cut(h, n)), Succ(p3109_cut(h, n)), Succ(h.pred()), h, Refl(), eq, bound)
 }
 
 // The quotient of the last finite code by 2^(P-1) is its biased
 // exponent. The remainder determines how much of the top binade is cut.
-fn p3109(K, P: Nat, s: Signedness, d: Domain) → Format {
-    let h = pow(2, Nat::pred(P));
-    let n = p3109_top_code(K, s, d);
-    Format::mk(Nat::pred(P), isub(OfNat(1), OfNat(p3109_bias(K, P, s))), Nat::pred(div(n, h)), p3109_cut(h, n), domain_specials(d), p3109_cut_ok(P, n))
+fn p3109(K, P: ℕ, s: Signedness, d: Domain) → Format {
+    let h := pow(2, P.pred());
+    let n := p3109_top_code(K, s, d);
+    Format::mk(P.pred(), isub(OfNat(1), OfNat(p3109_bias(K, P, s))), div(n, h).pred(), p3109_cut(h, n), domain_specials(d), p3109_cut_ok(P, n))
 }
 
 fn binary8p1se() → Format { p3109(8, 1, Signed, ExtendedDomain) }

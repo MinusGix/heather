@@ -19,7 +19,7 @@ fn main_on<M: Memory>(h: &mut M, limit: u64, out: &mut Output, errors: &mut Erro
 theorem primes_or_out_of_memory(linux: Thing, limit: u64, out: Output, errors: Errors): let ran := main_on(Growing::new(linux), limit, out, errors); AllOrOutOfMemory((0, (print_primes(out, limit), errors)), (ran.fst, ran.snd.snd), ∃ n: u64, Linux_refused(linux, n)) {
     have h := all_or_refused(linux, limit, out);
     rw(main_on);
-    match print_primes_on(Growing::new(linux), out, limit) generalizing (h) {
+    match print_primes_on(Growing::new(linux), out, limit) {
         (true, (_, printed)) => ends_so(true, _, printed, errors, h),
         (false, (_, printed)) => ends_so(false, _, printed, errors, h),
     }

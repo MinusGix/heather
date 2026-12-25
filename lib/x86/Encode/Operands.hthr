@@ -18,20 +18,20 @@ import x86::Syntax::Operand;
 import x86::Init::Basic::{ List::foldr };
 
 inductive RegField {
-    gpr(n: Nat),
+    gpr(n: ℕ),
     // SPL, BPL, SIL and DIL need REX; AH, CH, DH and BH exclude it.
-    withRex(n: Nat),
-    noRex(n: Nat),
-    vec(n: Nat),
+    withRex(n: ℕ),
+    noRex(n: ℕ),
+    vec(n: ℕ),
     // A number written as is, with no further rule.
-    plain(n: Nat)
+    plain(n: ℕ)
 }
 
 inductive RmField {
     inOpcode(r: RegField),
     reg(r: RegField),
     mem(origin: AddrOrigin, disp: Bits(64), sib: Bool),
-    vsib(base: Option<Gpr>, index: Nat, scale: Scale, disp: Bits(64))
+    vsib(base: Option<Gpr>, index: ℕ, scale: Scale, disp: Bits(64))
 }
 
 // What an operand asks of the rest of the instruction.
@@ -57,7 +57,7 @@ record Operands {
     seg: Option<Seg>,
     rep: Option<Rep>,
     // Added to the opcode.
-    low: Nat,
+    low: ℕ,
     reg: Option<RegField>,
     vvvv: Option<RegField>,
     rm: Option<RmField>,
@@ -77,16 +77,16 @@ record Operands {
 }
 
 namespace Operands {
-    fn blank → Operands { Operands(size = None, addressSize = None, seg = None, rep = None, low = 0, reg = None, vvvv = None, rm = None, length = None, rounding = None, mask = None, w = false, lock = false, noTrack = false, zeroing = false, broadcast = false, nd = false, recorded = None, imm = Nil, needs = Nil) }
+    fn blank → Operands { Operands(size = None, addressSize = None, seg = None, rep = None, low = 0, reg = None, vvvv = None, rm = None, length = None, rounding = None, mask = None, w = false, lock = false, noTrack = false, zeroing = false, broadcast = false, nd = false, recorded = None, imm = [], needs = []) }
 
     // If both set an optional field, the first wins.
-    fn merge(a, b: Operands) → Operands { Operands(size = Option::or(a.size, b.size), addressSize = Option::or(a.addressSize, b.addressSize), seg = Option::or(a.seg, b.seg), rep = Option::or(a.rep, b.rep), low = a.low + b.low, reg = Option::or(a.reg, b.reg), vvvv = Option::or(a.vvvv, b.vvvv), rm = Option::or(a.rm, b.rm), length = Option::or(a.length, b.length), rounding = Option::or(a.rounding, b.rounding), mask = Option::or(a.mask, b.mask), w = a.w || b.w, lock = a.lock || b.lock, noTrack = a.noTrack || b.noTrack, zeroing = a.zeroing || b.zeroing, broadcast = a.broadcast || b.broadcast, nd = a.nd || b.nd, recorded = Option::or(a.recorded, b.recorded), imm = a.imm ++ b.imm, needs = a.needs ++ b.needs) }
+    fn merge(a, b: Operands) → Operands { Operands(size = a.size.or(b.size), addressSize = a.addressSize.or(b.addressSize), seg = a.seg.or(b.seg), rep = a.rep.or(b.rep), low = a.low + b.low, reg = a.reg.or(b.reg), vvvv = a.vvvv.or(b.vvvv), rm = a.rm.or(b.rm), length = a.length.or(b.length), rounding = a.rounding.or(b.rounding), mask = a.mask.or(b.mask), w = a.w || b.w, lock = a.lock || b.lock, noTrack = a.noTrack || b.noTrack, zeroing = a.zeroing || b.zeroing, broadcast = a.broadcast || b.broadcast, nd = a.nd || b.nd, recorded = a.recorded.or(b.recorded), imm = a.imm ++ b.imm, needs = a.needs ++ b.needs) }
 
     fn join(parts: List<Operands>) → Operands { List::foldr(merge, blank, parts) }
 }
 
 namespace RegField {
-    fn number(x: RegField) → Nat {
+    fn number(x: RegField) → ℕ {
         match x {
             gpr(n) => n,
             withRex(n) => n,
@@ -105,7 +105,7 @@ namespace RegField {
 
     fn fits(d: Dialect, h: Head, z: RegField) → Bool {
         match z {
-            gpr(n) => blt(n, 16) || Dialect::apx(d),
+            gpr(n) => blt(n, 16) || d.apx(),
             withRex(_) => h.rex,
             noRex(_) => ! h.rex,
             vec(n) => blt(n, 16) || beq(h.encoding, Encoding::evex),
@@ -147,20 +147,20 @@ namespace RmField {
     }
 
     // The number whose upper bits are B3 and B4.
-    fn baseNumber(rm: RmField) → Nat {
+    fn baseNumber(rm: RmField) → ℕ {
         match rm {
             reg(vec(n)) => n % 16,
-            inOpcode(r) => RegField::number(r),
-            reg(r) => RegField::number(r),
-            _ => Option::getD(Option::map(Gpr::number, base(rm)), 0)
+            inOpcode(r) => r.number(),
+            reg(r) => r.number(),
+            _ => Option::map(Gpr::number, rm.base()).getD(0)
         }
     }
 
     // The number whose upper bits are X3 and X4. X3 is the fifth bit of a vector register.
-    fn indexNumber(x: RmField) → Nat {
+    fn indexNumber(x: RmField) → ℕ {
         match x {
             reg(vec(n)) => (n / 16) * 8,
-            mem(origin, _, _) => Option::getD(Option::map(Gpr::number, Address::indexOf(origin)), 0),
+            mem(origin, _, _) => Option::map(Gpr::number, Address::indexOf(origin)).getD(0),
             vsib(_, index, _, _) => index % 16,
             _ => 0
         }

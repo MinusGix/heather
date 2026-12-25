@@ -29,7 +29,7 @@ fn divided(primes: Vec<u64>, n: u64) → Bool { list_any_bit(primes.items, λ p 
 
 // Each prime below `limit`, found by dividing by those before it.
 fn print_primes(out: &mut Output, limit: u64) {
-    let mut primes: Vec<u64> := Vec::new;
+    let mut primes: Vec<u64> := Vec::new();
     for n in limit {
         if 2 <= n && ! divided(primes, n) {
             primes.push(n);

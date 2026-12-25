@@ -11,7 +11,7 @@ import std::memory::heap::contents;
 // The words from `b` on, if the heap has so many.
 fn inside(b, n, all: u64) → Bool { b <= all && n <= all - b }
 
-theorem inside_is({ b, n, all: u64 }, yes: inside(b, n, all) = true): b.toNat() + n.toNat() <= all.toNat() {
+theorem inside_is({ b, n, all: u64 }, yes: inside(b, n, all)): b.toNat() + n.toNat() <= all.toNat() {
     rw(inside) in yes;
     have ⟨first, more⟩ := Bool::and_true_split(_, _, yes);
     have first: b <= all := by ground(first);
@@ -19,7 +19,7 @@ theorem inside_is({ b, n, all: u64 }, yes: inside(b, n, all) = true): b.toNat() 
     by omega
 }
 
-theorem inside_yes({ b, n, all: u64 }, fits: b.toNat() + n.toNat() <= all.toNat()): inside(b, n, all) = true {
+theorem inside_yes({ b, n, all: u64 }, fits: b.toNat() + n.toNat() <= all.toNat()): inside(b, n, all) {
     have first: b <= all := by omega;
     have more: n <= all - b := by omega;
     rw(inside);
@@ -27,12 +27,12 @@ theorem inside_yes({ b, n, all: u64 }, fits: b.toNat() + n.toNat() <= all.toNat(
 }
 
 // The beginning of a part.
-theorem List::part_part<A>(xs: List<A>, b, n, m: Nat, less: n <= m): List::part(xs, b, n) = List::part(xs, b, m).take(n) { take_take(xs.drop(b), m, n, less) }
+theorem List::part_part<A>(xs: List<A>, b, n, m: ℕ, less: n <= m): xs.part(b, n) = xs.part(b, m).take(n) { take_take(xs.drop(b), m, n, less) }
 
-theorem in_all({ b, n, m, k, all: Nat }, room: b + m <= all, less: n <= k, size: k = m): b + n <= all { by omega }
+theorem in_all({ b, n, m, k, all: ℕ }, room: b + m <= all, less: n <= k, size: k = m): b + n <= all { by omega }
 
 // One block changed, and the others didn't.
-theorem Contents::goes_on({ bs, cs, ds: Contents }, b: Nat, now: Option<List<u64>>, here: ds(b) = now, others: ∀ c: Nat, ¬(c = b) → ds(c) = cs(c), same: ∀ c: Nat, cs(c) = bs(c), c: Nat): ds(c) = (bs.with (b, now))(c) {
+theorem Contents::goes_on({ bs, cs, ds: Contents }, b: ℕ, now: Option<List<u64>>, here: ds(b) = now, others: ∀ c: ℕ, ¬(c = b) → ds(c) = cs(c), same: ∀ c: ℕ, cs(c) = bs(c), c: ℕ): ds(c) = (bs.with (b, now))(c) {
     match eq_dec(c, b) {
         Inl(is) => {
             rw(is);

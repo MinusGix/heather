@@ -32,24 +32,24 @@ namespace MmxOperand {
         let r <- Sem::regs;
         <- Fault::udIf(r.cr0.em);
         <- Fault::nmIf(r.cr0.ts);
-        <- Sem::whenShownIf(Choice::errorSignalFree, X87::pending(r.x87) && (! r.cr0.ne), Sem::raise(Exception::x87Error));
+        <- Sem::whenShownIf(Choice::errorSignalFree, r.x87.pending() && (! r.cr0.ne), Sem::raise(Exception::x87Error));
         <- Wait::x87Wait;
         Sem::modifyRegs(enterMmx)
     }
 
     // A load that succeeds may be made again, and then fault with the stack top reset.
     fn loadForMmx<α>(m: Sem(α)) → Sem(α) {
-        let moved = bne((<- Sem::regs).x87.status.top, (<- Sem::startRegs).x87.status.top);
+        let moved := bne((<- Sem::regs).x87.status.top, (<- Sem::startRegs).x87.status.top);
         <- Sem::whenShownIf(Choice::mmxResetsTopFirst, moved, {
-            <- Sem::void(m);
+            <- m.void();
             Sem::persist(resetTop)
         });
         m
     }
 
-    fn readMmx(m: MReg) → Sem(Bits(64)) { Sem::pure(Bits::zext(64, Table::get((<- Sem::regs).x87.reg, m.number))) }
+    fn readMmx(m: MReg) → Sem(Bits(64)) { Sem::pure(Bits::zext(64, (<- Sem::regs).x87.reg.get(m.number))) }
 
-    fn writeMmx(m: MReg, x: Bits(64)) → Sem(Unit) { Sem::modifyRegs(|r| r with { x87 = r.x87 with { reg = Table::set(r.x87.reg, m.number, BitVec::append(Bits::allOnes(16), x)) } }) }
+    fn writeMmx(m: MReg, x: Bits(64)) → Sem(Unit) { Sem::modifyRegs(λ r => r with { x87 = r.x87 with { reg = r.x87.reg.set(m.number, Bits::allOnes(16).append(x)) } }) }
 }
 
 namespace MmxMem {
@@ -67,7 +67,7 @@ namespace OrMmx {
             vec(v) => Operands::run(operands(v), source, f),
             mmx(dst, src) => {
                 let old <- MmxOperand::readMmx(dst);
-                MmxOperand::writeMmx(dst, f(64, old, old, (<- MmxMem::read(src))))
+                MmxOperand::writeMmx(dst, f(64, old, old, (<- src.read())))
             }
         }
     }

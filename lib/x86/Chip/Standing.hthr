@@ -21,24 +21,24 @@ record Standing {
 }
 
 namespace Standing {
-    fn onBoth → Standing { Standing(intel = Policy::may, amd = Policy::may, neverOn = Nil, alwaysOn = Nil) }
+    fn onBoth → Standing { Standing(intel = Policy::may, amd = Policy::may, neverOn = [], alwaysOn = []) }
 
-    fn onIntel → Standing { Standing(intel = Policy::may, amd = Policy::never, neverOn = Nil, alwaysOn = Nil) }
+    fn onIntel → Standing { Standing(intel = Policy::may, amd = Policy::never, neverOn = [], alwaysOn = []) }
 
-    fn onAmd → Standing { Standing(intel = Policy::never, amd = Policy::may, neverOn = Nil, alwaysOn = Nil) }
+    fn onAmd → Standing { Standing(intel = Policy::never, amd = Policy::may, neverOn = [], alwaysOn = []) }
 
-    fn onNeither → Standing { Standing(intel = Policy::never, amd = Policy::never, neverOn = Nil, alwaysOn = Nil) }
+    fn onNeither → Standing { Standing(intel = Policy::never, amd = Policy::never, neverOn = [], alwaysOn = []) }
 
-    fn intelChips → List<Chip> { Vendor::chips(Vendor::intel) }
+    fn intelChips → List<Chip> { Vendor::intel.chips() }
 
-    fn amdChips → List<Chip> { Vendor::chips(Vendor::amd) }
+    fn amdChips → List<Chip> { Vendor::amd.chips() }
 
     fn everyChip → List<Chip> { intelChips ++ amdChips }
 
     // The Intel chips from Sapphire Rapids on, which have shadow stacks and branch tracking.
     fn fromSapphireRapids → List<Chip> { [Chip::sapphireRapids, Chip::emeraldRapids, Chip::graniteRapids] }
 
-    fn fromIceLake → List<Chip> { Cons(Chip::iceLake, fromSapphireRapids) }
+    fn fromIceLake → List<Chip> { [Chip::iceLake, ..fromSapphireRapids] }
 
     // The AMD chips that were also tested in kernel mode.
     fn kernelAmdChips → List<Chip> { [Chip::zen3, Chip::zen4, Chip::zen5] }
@@ -129,7 +129,7 @@ namespace ChipResult {
 namespace Choice {
     fn standing(x: Choice) → Standing {
         match x {
-            free(f) => ChipResult::standing(f),
+            free(f) => f.standing(),
             // ## Store buffers
             partialForwarding => Standing::onBoth,
             nonTemporalStoresReorder => Standing::onBoth,
@@ -689,8 +689,8 @@ namespace Choice {
 namespace Vendor {
     fn profile(x: Vendor) → Profile {
         match x {
-            intel => |d| Choice::standing(d).intel,
-            amd => |d| Choice::standing(d).amd
+            intel => λ d => d.standing().intel,
+            amd => λ d => d.standing().amd
         }
     }
 }
@@ -698,7 +698,7 @@ namespace Vendor {
 namespace Standing {
     fn settle(s: Standing, c: Chip, x: Policy) → Policy {
         match x {
-            may => if List::contains(s.neverOn, c) { Policy::never } else if List::contains(s.alwaysOn, c) { Policy::always } else { Policy::may },
+            may => if s.neverOn.contains(c) { Policy::never } else if s.alwaysOn.contains(c) { Policy::always } else { Policy::may },
             _ => x
         }
     }
@@ -706,5 +706,5 @@ namespace Standing {
 
 namespace Profile {
     // The profile, settled for each choice that the chip never or always shows.
-    fn seenOn(p: Profile, c: Chip) → Profile { |d| Standing::settle(Choice::standing(d), c, p(d)) }
+    fn seenOn(p: Profile, c: Chip) → Profile { λ d => d.standing().settle(c, p(d)) }
 }

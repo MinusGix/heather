@@ -25,8 +25,8 @@ theorem joined_iff<V: Compare>(u, v, x, y: V): joined(u, v, x) = joined(u, v, y)
 // One node of the part of the graph that `x` is in. An edge from `a` to `b` gives the part of `b` the label of `a`.
 fn List::label<V: Compare>(f: List<Link<V>>, x: V) → V {
     match f generalizing (x) {
-        Nil => x,
-        Cons(e, _) with (label) => joined(label(e.a), label(e.b), label(x)),
+        [] => x,
+        [e, .._] with (label) => joined(label(e.a), label(e.b), label(x)),
     }
 }
 
@@ -53,8 +53,8 @@ namespace Link<V: Compare> {
 
     theorem label_mem({ f: List<Link<V>> }, { e: Link<V> }): e ∈ f → f.label(e.a) = f.label(e.b) {
         match f {
-            Nil => λ none => match none {},
-            Cons(d, t) with (ih) => λ m => match m {
+            [] => λ none => match none {},
+            [d, ..t] with (ih) => λ m => match m {
                 Inl(same) => {
                     rw(same);
                     joins_self(d, t)
@@ -66,8 +66,8 @@ namespace Link<V: Compare> {
 
     theorem keeps_of({ f, g: List<Link<V>> }): Covers(g, f) → Keeps(f, g) {
         match f {
-            Nil => λ _ x y h => cong(g.label, _, _, h),
-            Cons(e, t) with (ih) => λ all => keeps_cons(ih(λ d m => all(d, Inr(m))), all(e, Inl(Refl()))),
+            [] => λ _ x y h => cong(g.label, _, _, h),
+            [e, ..t] with (ih) => λ all => keeps_cons(ih(λ d m => all(d, Inr(m))), all(e, Inl(Refl()))),
         }
     }
 }
@@ -98,8 +98,8 @@ namespace Link<V: Compare> {
 
     theorem graph_undirected(f: List<Link<V>>, nodes: FinSet<V>): Undirected(f.graph(nodes)) {
         have turn: (∀ x, y: V, f.any(λ e => e.joins(x, y)) = f.any(λ e => e.joins(y, x))) := λ x y => match f {
-            Nil => Refl(),
-            Cons(e, t) with (ih) => by ground(joins, List::any, ih)
+            [] => Refl(),
+            [e, ..t] with (ih) => by ground(joins, List::any, ih)
         };
         have edge: (∀ x, y: V, f.graph(nodes).edge(x, y) = (nodes.has(x) && nodes.has(y) && f.any(λ e => e.joins(x, y)))) := Graph::edge_of(nodes, λ x y => f.any(λ e => e.joins(x, y)));
         Graph::ext(Refl(), λ x y => by ground(Graph::edge_reverse(f.graph(nodes), x, y), edge(x, y), edge(y, x), turn(x, y)))
@@ -108,8 +108,8 @@ namespace Link<V: Compare> {
     // In an undirected graph that has the edges of `f`, there is a way from each node to its label.
     theorem to_label({ g: Graph<V> }, turn: Undirected(g), f: List<Link<V>>): (∀ e ∈ f, g.edge(e.a, e.b)) → ∀ x: V, Reaches(g, x, f.label(x)) {
         match f {
-            Nil => λ _ x => Reaches::refl(g, x),
-            Cons(e, t) with (ih) => λ all x => {
+            [] => λ _ x => Reaches::refl(g, x),
+            [e, ..t] with (ih) => λ all x => {
                 have there := ih(λ d m => all(d, Inr(m)));
                 have here: [e, ..t].label(x) = joined(t.label(e.a), t.label(e.b), t.label(x)) := Refl();
                 rw(here);
@@ -143,8 +143,8 @@ namespace Link<V: Compare> {
 // Each edge connected something new when it came, so there are no circles.
 fn List::Free<V: Compare>(f: List<Link<V>>) → Sort {
     match f {
-        Nil => Unit,
-        Cons(e, t) with (rest) => ¬(t.label(e.a) = t.label(e.b)) ∧ rest,
+        [] => Unit,
+        [e, ..t] with (rest) => ¬(t.label(e.a) = t.label(e.b)) ∧ rest,
     }
 }
 
@@ -156,8 +156,8 @@ namespace Link<V: Compare> {
 
     theorem bridge(f: List<Link<V>>, x, y: V): f.Free() → (∃ e ∈ f, e.joins(x, y)) → ¬(without(f, x, y).label(x) = without(f, x, y).label(y)) {
         match f {
-            Nil => λ _ some => match some.proof.left {},
-            Cons(d, t) with (ih) => λ free some same => {
+            [] => λ _ some => match some.proof.left {},
+            [d, ..t] with (ih) => λ free some same => {
                 let rest := without(t, x, y);
                 let keep := keeps_without(t, x, y);
                 if here: d.joins(x, y) {
@@ -202,8 +202,8 @@ namespace Link<V: Compare> {
 // Each edge without a circle makes one part of two. `s.image(f.label)` has one node of each part.
 theorem Link::count_parts<V: Compare>(f: List<Link<V>>, s: FinSet<V>): f.Free() → Link::Within(f, s) → f.len() + s.image(f.label).size() = s.size() {
     match f {
-        Nil => λ _ _ => FinSet::size_image(s, λ x => x, λ _ _ _ _ e => e),
-        Cons(e, t) with (ih) => λ free within => {
+        [] => λ _ _ => FinSet::size_image(s, λ x => x, λ _ _ _ _ e => e),
+        [e, ..t] with (ih) => λ free within => {
             let parts := s.image(t.label);
             let a := t.label(e.a);
             let b := t.label(e.b);

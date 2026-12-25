@@ -28,53 +28,53 @@ namespace Virt {
     fn misusedIf(b: Bool) → Sem(Unit) { Sem::when(b, Sem::stuck(Unmodelled::controlBlock)) }
 
     // Bytes within one page of ordinary memory.
-    fn physical(a: PAddr, bytes: Nat) → Sem(Loc) {
-        let onApic = Paging::onApicAccessPage(Regs::paging((<- Sem::regs)), a);
+    fn physical(a: PAddr, bytes: ℕ) → Sem(Loc) {
+        let onApic := Regs::paging((<- Sem::regs)).onApicAccessPage(a);
         <- misusedIf(onApic || blt(Address::pageBytes, (a % Address::pageBytes) + bytes) || (! (<- Sem::ask(Req::virt(VirtReq::isRam(a))))));
         Sem::pure(List::range'(a, bytes))
     }
 
-    fn loadPhysical(n: Nat, a: PAddr) → Sem(Bits(n)) { Sem::lift(Physical::loadPiece(n, Piece(offset = 0, loc = (<- physical(a, n / 8))))) }
+    fn loadPhysical(n: ℕ, a: PAddr) → Sem(Bits(n)) { Sem::lift(Physical::loadPiece(n, Piece(offset = 0, loc = (<- physical(a, n / 8))))) }
 
-    fn storePhysical({ n: Nat }, a: PAddr, v: Bits(n)) → Sem(Unit) { Sem::lift(Physical::storePiece(StoreKind::plain, v, Piece(offset = 0, loc = (<- physical(a, n / 8))))) }
+    fn storePhysical({ n: ℕ }, a: PAddr, v: Bits(n)) → Sem(Unit) { Sem::lift(Physical::storePiece(StoreKind::plain, v, Piece(offset = 0, loc = (<- physical(a, n / 8))))) }
 
     // Atomic, and need not wait for older stores. Returns the old value.
-    fn updatePhysical({ n: Nat }, a: PAddr, f: Bits(n) → Bits(n)) → Sem(Bits(n)) { Access::implicitRmw((<- physical(a, n / 8)), f) }
+    fn updatePhysical({ n: ℕ }, a: PAddr, f: Bits(n) → Bits(n)) → Sem(Bits(n)) { Access::implicitRmw((<- physical(a, n / 8)), f) }
 
     fn anyPart(x: Lease) → Sem(Loc) {
         let skipped <- Sem::anyUpTo(x.size - 1);
         physical(x.start + skipped, (<- Sem::anyUpTo(x.size - skipped)))
     }
 
-    fn setLeases(f: List<Lease> → List<Lease>) → Sem(Unit) { Virt::persistVirt(|v| v with { leases = f(v.leases) }) }
+    fn setLeases(f: List<Lease> → List<Lease>) → Sem(Unit) { Virt::persistVirt(λ v => v with { leases = f(v.leases) }) }
 
-    fn release(pages: List<PAddr>) → Sem(Unit) { setLeases(List::filter(|x| ! List::contains(pages, x.start - (x.start % Address::pageBytes)))) }
+    fn release(pages: List<PAddr>) → Sem(Unit) { setLeases(List::filter(λ x => ! pages.contains(x.start - (x.start % Address::pageBytes)))) }
 
     // Write any bytes to occupied memory, then remember any part of the lease. A store to any byte
     // is then noticed in some run.
     fn renew(x: Lease) → Sem(Unit) {
         <- Sem::when(x.occupied, {
             let loc <- anyPart(x);
-            Sem::ask(Req::store(StoreKind::plain, Loc::place(loc, (<- Sem::anyBits(8 * List::length(loc))))))
+            Sem::ask(Req::store(StoreKind::plain, loc.place((<- Sem::anyBits(8 * loc.length())))))
         });
         let loc <- anyPart(x);
-        let seen = Loc::place(loc, (<- Sem::ask(Req::load(loc))));
-        setLeases(|xs| Cons(x with { seen = seen }, List::filter(|y| bne(y.start, x.start), xs)))
+        let seen := loc.place((<- Sem::ask(Req::load(loc))));
+        setLeases(λ xs => [x with { seen = seen }, ..List::filter(λ y => bne(y.start, x.start), xs)])
     }
 
-    fn lease(start: PAddr, size: Nat) → Sem(Unit) { renew(Lease(start = start, size = size, occupied = false, seen = Nil)) }
+    fn lease(start: PAddr, size: ℕ) → Sem(Unit) { renew(Lease(start = start, size = size, occupied = false, seen = [])) }
 
-    fn occupy(start: PAddr, size: Nat) → Sem(Unit) { renew(Lease(start = start, size = size, occupied = true, seen = Nil)) }
+    fn occupy(start: PAddr, size: ℕ) → Sem(Unit) { renew(Lease(start = start, size = size, occupied = true, seen = [])) }
 
     // What follows a store to leased memory is undefined. SDM 3C 27.11, APM 2 15.5.1.
-    fn checkLeases → Sem(Unit) { Sem::forM(|x| { misusedIf(bne(Loc::place(Bytes::loc(x.seen), (<- Sem::ask(Req::load(Bytes::loc(x.seen))))), x.seen)) }, (<- Sem::regs).virt.leases) }
+    fn checkLeases → Sem(Unit) { Sem::forM(λ x => { misusedIf(bne(x.seen.loc().place((<- Sem::ask(Req::load(x.seen.loc())))), x.seen)) }, (<- Sem::regs).virt.leases) }
 
     // The leases may go unchecked, since loading them would hold back later loads.
-    fn mapBit(map: Bits(64), i: Nat) → Sem(Bool) {
-        let byte <- loadPhysical(8, Bits::toNat(map) + (i / 8));
-        <- Sem::maySkip(checkLeases);
-        Sem::pure(Bits::bit(byte, i % 8))
+    fn mapBit(map: Bits(64), i: ℕ) → Sem(Bool) {
+        let byte <- loadPhysical(8, map.toNat() + (i / 8));
+        <- checkLeases.maySkip();
+        Sem::pure(byte.bit(i % 8))
     }
 
-    fn anyMapBit(map: Bits(64), bits: List<Nat>) → Sem(Bool) { Sem::pure(List::any((<- Sem::parAll(List::map(mapBit(map), bits))), |x| x)) }
+    fn anyMapBit(map: Bits(64), bits: List<ℕ>) → Sem(Bool) { Sem::pure((<- Sem::parAll(List::map(mapBit(map), bits))).any(λ x => x)) }
 }

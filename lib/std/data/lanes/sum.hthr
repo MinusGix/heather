@@ -17,13 +17,13 @@ namespace Lanes<A: AddCommMonoid> {
     // Two lists added item by item have the sum of both.
     theorem sum_pairwise(xs, ys: List<A>, h: xs.len() = ys.len()): (∑ x ∈ pairwise(λ a b => a + b, xs, ys), x) ≈ (∑ x ∈ xs, x) + (∑ y ∈ ys, y) {
         match xs generalizing (ys, h) {
-            Nil => match ys generalizing (h) {
-                Nil => A.symm(A.zero_add(0)),
-                Cons(_, _) => false_elim(by omega)
+            [] => match ys {
+                [] => A.symm(A.zero_add(0)),
+                [_, .._] => false_elim(by omega)
             },
-            Cons(x, xs) with (rest) => match ys generalizing (h) {
-                Nil => false_elim(by omega),
-                Cons(y, ys) => A.trans(A.add_congr(A.refl(_), rest(ys, by omega)), AddCommMonoid::add_add_comm(x, y, _, _))
+            [x, ..xs] with (rest) => match ys {
+                [] => false_elim(by omega),
+                [y, ..ys] => A.trans(A.add_congr(A.refl(_), rest(ys, by omega)), AddCommMonoid::add_add_comm(x, y, _, _))
             }
         }
     }
@@ -37,7 +37,7 @@ namespace Lanes<A: AddCommMonoid> {
         }
     }
 
-    theorem sum_start({ n: ℕ }, { xs: List<A> }): (Lanes::all(n, (0: A))).sum() + (∑ x ∈ xs.drop(0), x) ≈ ∑ x ∈ xs, x { A.trans(A.add_congr(sum_zeros(n), A.refl(_)), List::sum_start()) }
+    theorem sum_start({ n: ℕ }, { xs: List<A> }): (Lanes::all(n, (0: A))).sum() + (∑ x ∈ xs.drop(0), x) ≈ ∑ x ∈ xs, x { A.trans(A.add_congr(sum_zeros(n), A.refl(_)), List::sum_start) }
 
     theorem sum_next({ n: ℕ }, { sums: Lanes<A, n> }, { xs: List<A> }, { i, next: ℕ }, { there: i + n <= xs.len() }, { all: A }, so_far: sums.sum() + (∑ x ∈ xs.drop(i), x) ≈ all, step: next = i + n := by omega):
         (Lanes::both(λ a b => a + b, sums, Lanes::load(xs, i, n, there))).sum() + (∑ x ∈ xs.drop(next), x) ≈ all

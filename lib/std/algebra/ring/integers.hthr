@@ -7,7 +7,7 @@ import std::num::int;
 
 namespace Semiring<K: Semiring> {
     // What the numeral `n` means: `0` and `1` are the `0` and `1` of the ring.
-    fn count(n: Nat) → K {
+    fn count(n: ℕ) → K {
         match n {
             0 => 0,
             m + 1 => match m {
@@ -21,7 +21,7 @@ namespace Semiring<K: Semiring> {
         K.trans(K.of_nat_succ(0), K.trans(K.add_congr(K.of_nat_zero, K.refl(1)), K.zero_add(1)))
     }
 
-    theorem count_eq(n: Nat): K.count(n) ≈ K.of_nat(n) {
+    theorem count_eq(n: ℕ): K.count(n) ≈ K.of_nat(n) {
         match n {
             0 => K.symm(K.of_nat_zero),
             m + 1 => match m {
@@ -31,12 +31,12 @@ namespace Semiring<K: Semiring> {
         }
     }
 
-    theorem of_nat_congr({ m, n: Nat }, h: m = n): K.of_nat(m) ≈ K.of_nat(n) {
+    theorem of_nat_congr({ m, n: ℕ }, h: m = n): K.of_nat(m) ≈ K.of_nat(n) {
         rw(h);
         K.refl(_)
     }
 
-    theorem of_nat_add(m, n: Nat): K.of_nat(m + n) ≈ K.of_nat(m) + K.of_nat(n) {
+    theorem of_nat_add(m, n: ℕ): K.of_nat(m + n) ≈ K.of_nat(m) + K.of_nat(n) {
         let b := K.of_nat(n);
         match m {
             0 => K.symm(K.trans(K.add_congr(K.of_nat_zero, K.refl(b)), K.zero_add(b))),
@@ -54,7 +54,7 @@ namespace Semiring<K: Semiring> {
         }
     }
 
-    theorem of_nat_mul(m, n: Nat): K.of_nat(mul(m, n)) ≈ K.of_nat(m) * K.of_nat(n) {
+    theorem of_nat_mul(m, n: ℕ): K.of_nat(mul(m, n)) ≈ K.of_nat(m) * K.of_nat(n) {
         let b := K.of_nat(n);
         match m {
             0 => K.trans(K.of_nat_zero, K.symm(K.trans(K.mul_congr(K.of_nat_zero, K.refl(b)), K.zero_mul(b)))),
@@ -75,20 +75,20 @@ namespace Semiring<K: Semiring> {
     // `by ring` uses these for exponents that aren't numbers.
     theorem pow_zero(x: K): x ^ 0 ≈ 1 { K.refl(1) }
 
-    theorem pow_succ(x: K, n: Nat): x ^ Succ(n) ≈ x ^ n * x { K.refl(_) }
+    theorem pow_succ(x: K, n: ℕ): x ^ Succ(n) ≈ x ^ n * x { K.refl(_) }
 
     theorem pow_one(x: K): x ^ 1 ≈ x { K.one_mul(x) }
 
     theorem pow_two(x: K): x ^ 2 ≈ x * x { K.mul_congr(K.one_mul(x), K.refl(x)) }
 
-    theorem pow_comm(x: K, n: Nat): x ^ n * x ≈ x * x ^ n {
+    theorem pow_comm(x: K, n: ℕ): x ^ n * x ≈ x * x ^ n {
         match n {
             0 => K.trans(K.one_mul(x), K.symm(K.mul_one(x))),
             k + 1 with (ih) => K.trans(K.mul_congr(ih, K.refl(x)), K.mul_assoc(x, x ^ k, x)),
         }
     }
 
-    theorem pow_add(x: K, m, n: Nat): x ^ (m + n) ≈ x ^ m * x ^ n {
+    theorem pow_add(x: K, m, n: ℕ): x ^ (m + n) ≈ x ^ m * x ^ n {
         let b := x ^ n;
         match m {
             0 => K.symm(K.one_mul(b)),
@@ -104,7 +104,7 @@ namespace Semiring<K: Semiring> {
         }
     }
 
-    theorem pow_mul(x: K, m, n: Nat): x ^ mul(m, n) ≈ (x ^ n) ^ m {
+    theorem pow_mul(x: K, m, n: ℕ): x ^ mul(m, n) ≈ (x ^ n) ^ m {
         match m {
             0 => K.refl(1),
             k + 1 with (ih) => {
@@ -127,9 +127,9 @@ namespace Ring<K: Ring> {
         }
     }
 
-    theorem of_int_nat(n: Nat): K.of_int(OfNat(n)) ≈ K.of_nat(n) { K.count_eq(n) }
+    theorem of_int_nat(n: ℕ): K.of_int(OfNat(n)) ≈ K.of_nat(n) { K.count_eq(n) }
 
-    theorem of_int_neg_nat(n: Nat): K.of_int(negOfNat(n)) ≈ -K.of_nat(n) {
+    theorem of_int_neg_nat(n: ℕ): K.of_int(negOfNat(n)) ≈ -K.of_nat(n) {
         match n {
             0 => K.trans(K.symm(K.neg_zero), K.neg_congr(K.symm(K.of_nat_zero))),
             m + 1 => K.neg_congr(K.count_eq(Succ(m))),
@@ -143,7 +143,7 @@ namespace Ring<K: Ring> {
         }
     }
 
-    theorem of_int_diff(m, n: Nat): K.of_int(subNatNat(m, n)) ≈ K.of_nat(m) - K.of_nat(n) {
+    theorem of_int_diff(m, n: ℕ): K.of_int(subNatNat(m, n)) ≈ K.of_nat(m) - K.of_nat(n) {
         match m generalizing (n) {
             0 => K.trans(K.of_int_neg_nat(n), K.symm(K.trans(K.add_congr(K.of_nat_zero, K.refl(_)), K.zero_add(-K.of_nat(n))))),
             i + 1 with (ih) => match n {
@@ -210,7 +210,7 @@ namespace Ring<K: Ring> {
         }
     }
 
-    theorem count_mul(m, n: Nat): K.count(mul(m, n)) ≈ K.count(m) * K.count(n) {
+    theorem count_mul(m, n: ℕ): K.count(mul(m, n)) ≈ K.count(m) * K.count(n) {
         calc {
             K.count(mul(m, n)) ≈ K.of_nat(mul(m, n)) := K.count_eq(mul(m, n)),
             ≈ K.of_nat(m) * K.of_nat(n) := K.of_nat_mul(m, n),

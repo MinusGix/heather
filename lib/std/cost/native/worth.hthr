@@ -104,7 +104,7 @@ namespace Native {
                 rw(none);
                 le_refl(_)
             },
-            Succ(n) with (ih) => λ h => if last: m = Succ(n) {
+            n + 1 with (ih) => λ h => if last: m = Succ(n) {
                 rw(last);
                 le_refl(_)
             } else {
@@ -129,12 +129,12 @@ namespace Native {
         g: ∀ i: ℕ, amount(value(i)(again)) <= amount(value(i)(again2)), first: ∀ i: ℕ, amount(value(i)(again)) <= amount(value(i)(more(again2, last2))), both: ∀ i: ℕ, amount(value(i)(more(again, last))) <= amount(value(i)(more(again2, last2)))
     ): rounds_sum(most, once, value, none, more, again, last) <= rounds_sum(most, once2, value, none2, more, again2, last2)
     {
-        match none generalizing (less) {
+        match none {
             true => match none2 {
                 true => sum_up(λ i => total_mono(_, _, _, _, g(i), h), most),
                 false => le_trans(_, _, _, sum_up(λ i => total_mono(_, _, _, _, first(i), h), most), sum_further(λ i => total(once2, value(i)(more(again2, last2))), most, Succ(most), le_add_r(1, most))),
             },
-            false => match none2 generalizing (less) {
+            false => match none2 {
                 true => {
                     impossible_ft(less(Refl()))
                 },
@@ -148,10 +148,10 @@ namespace Native {
         sum_nothing(λ i => total(once, value(i)(again)), λ i => total_nothing(once, _, g, all(i)), most)
     }
 
-    fn loops_amount(outs: Ways(), ts: Scope(), c: Code(outs, ts), K: Sort(1), m: Said(outs, ts, c)(K)) → Loops(outs, ts, c) → ℕ { λ x => amount(worth(outs, ts, c)(K, m, x)) }
+    fn loops_amount(outs: Ways, ts: Scope, c: Code(outs, ts), K: Sort(1), m: Said(outs, ts, c)(K)) → Loops(outs, ts, c) → ℕ { λ x => amount(worth(outs, ts, c)(K, m, x)) }
 
     // Each entry is at most as dear as the one of `y`.
-    fn Under(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Loops(outs, ts, c) → Loops(outs, ts, c) → Sort {
+    fn Under(outs: Ways, ts: Scope, c: Code(outs, ts)) → Loops(outs, ts, c) → Loops(outs, ts, c) → Sort {
         match c {
             jump(_, _, _, _, _) => λ x y => Unit,
             set(_, _, _, _, _) with (rest) => rest,
@@ -162,7 +162,7 @@ namespace Native {
         }
     }
 
-    theorem under_self(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x: Loops(outs, ts, c), Under(outs, ts, c)(x, x) {
+    theorem under_self(outs: Ways, ts: Scope, c: Code(outs, ts)): ∀ x: Loops(outs, ts, c), Under(outs, ts, c)(x, x) {
         match c {
             jump(_, _, _, _, _) => λ x => (),
             set(_, _, _, _, _) with (rest) => rest,
@@ -173,7 +173,7 @@ namespace Native {
         }
     }
 
-    theorem under_dearer(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, dearer_loops(outs, ts, c)(x, y)) ∧ Under(outs, ts, c)(y, dearer_loops(outs, ts, c)(x, y)) {
+    theorem under_dearer(outs: Ways, ts: Scope, c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, dearer_loops(outs, ts, c)(x, y)) ∧ Under(outs, ts, c)(y, dearer_loops(outs, ts, c)(x, y)) {
         match c {
             jump(_, _, _, _, _) => λ x y => ⟨(), ()⟩,
             set(_, _, _, _, _) with (rest) => rest,
@@ -196,7 +196,7 @@ namespace Native {
         }
     }
 
-    theorem dearer_under(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x, y, u, v: Loops(outs, ts, c), Under(outs, ts, c)(x, u) → Under(outs, ts, c)(y, v) → Under(outs, ts, c)(dearer_loops(outs, ts, c)(x, y), dearer_loops(outs, ts, c)(u, v)) {
+    theorem dearer_under(outs: Ways, ts: Scope, c: Code(outs, ts)): ∀ x, y, u, v: Loops(outs, ts, c), Under(outs, ts, c)(x, u) → Under(outs, ts, c)(y, v) → Under(outs, ts, c)(dearer_loops(outs, ts, c)(x, y), dearer_loops(outs, ts, c)(u, v)) {
         match c {
             jump(_, _, _, _, _) => λ x y u v h g => (),
             set(_, _, _, _, _) with (rest) => rest,
@@ -210,7 +210,7 @@ namespace Native {
         }
     }
 
-    theorem without_under(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, y) → without_loops(outs, ts, c)(y) = true → without_loops(outs, ts, c)(x) = true {
+    theorem without_under(outs: Ways, ts: Scope, c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, y) → without_loops(outs, ts, c)(y) = true → without_loops(outs, ts, c)(x) = true {
         match c {
             jump(_, _, _, _, _) => λ x y h none => Refl(),
             set(_, _, _, _, _) with (rest) => rest,
@@ -233,7 +233,7 @@ namespace Native {
                     Refl()
                 }, body(_, _, h.left.right, round.right)⟩), body(_, _, h.right, split.right)⟩)
             },
-            call(_, _, _, _, _) => λ x y h none => match x generalizing (h) {
+            call(_, _, _, _, _) => λ x y h none => match x {
                 true => {
                     rw(h(Refl())) in none;
                     none
@@ -243,7 +243,7 @@ namespace Native {
         }
     }
 
-    theorem without_worth(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x: Loops(outs, ts, c), without_loops(outs, ts, c)(x) = true → ∀ K: Sort(1), ∀ m: Said(outs, ts, c)(K), loops_amount(outs, ts, c, K, m)(x) = 0 {
+    theorem without_worth(outs: Ways, ts: Scope, c: Code(outs, ts)): ∀ x: Loops(outs, ts, c), without_loops(outs, ts, c)(x) = true → ∀ K: Sort(1), ∀ m: Said(outs, ts, c)(K), loops_amount(outs, ts, c, K, m)(x) = 0 {
         match c {
             jump(_, _, _, _, _) => λ x none K m => Refl(),
             set(_, _, _, _, _) with (rest) => rest,
@@ -268,7 +268,7 @@ namespace Native {
                     each(most, _, m, _) => rounds_sum_nothing(most, _, _, _, _, _, split.right, once, λ i => body(_, round.right, End, m(i))),
                 }
             },
-            call(_, _, _, _, _) => λ x none K m => match x generalizing (none) {
+            call(_, _, _, _, _) => λ x none K m => match x {
                 true => {
                     impossible_ft(none)
                 },
@@ -277,7 +277,7 @@ namespace Native {
         }
     }
 
-    theorem worth_mono(outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, y) → ∀ K: Sort(1), ∀ m: Said(outs, ts, c)(K), loops_amount(outs, ts, c, K, m)(x) <= loops_amount(outs, ts, c, K, m)(y) {
+    theorem worth_mono(outs: Ways, ts: Scope, c: Code(outs, ts)): ∀ x, y: Loops(outs, ts, c), Under(outs, ts, c)(x, y) → ∀ K: Sort(1), ∀ m: Said(outs, ts, c)(K), loops_amount(outs, ts, c, K, m)(x) <= loops_amount(outs, ts, c, K, m)(y) {
         match c {
             jump(_, _, _, _, _) => λ x y h K m => le_refl(_),
             set(_, _, _, _, _) with (rest) => rest,
@@ -294,7 +294,7 @@ namespace Native {
                     )
                 },
             },
-            call(_, _, _, _, _) => λ x y h K m => match x generalizing (h) {
+            call(_, _, _, _, _) => λ x y h K m => match x {
                 true => {
                     rw(h(Refl()));
                     le_refl(_)
@@ -307,7 +307,7 @@ namespace Native {
     // `more` gives something that is worth at least as much as both.
     fn Dearer<L>(w: L → ℕ, more: L → L → L) → Sort { ∀ x, y: L, w(x) <= w(more(x, y)) ∧ w(y) <= w(more(x, y)) }
 
-    theorem dearer_right(outs: Ways(), ts: Scope(), c: Code(outs, ts), K: Sort(1), m: Said(outs, ts, c)(K)): Dearer(loops_amount(outs, ts, c, K, m), dearer_loops(outs, ts, c)) {
+    theorem dearer_right(outs: Ways, ts: Scope, c: Code(outs, ts), K: Sort(1), m: Said(outs, ts, c)(K)): Dearer(loops_amount(outs, ts, c, K, m), dearer_loops(outs, ts, c)) {
         λ x y => {
             let both := under_dearer(outs, ts, c)(x, y);
             ⟨worth_mono(outs, ts, c)(_, _, both.left, K, m), worth_mono(outs, ts, c)(_, _, both.right, K, m)⟩

@@ -89,15 +89,15 @@ namespace Map0F38 {
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::unsigned), Widths::bw, (<- Field::vecDest))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3811, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], { // VPSRAVW
             DecodeM::pure(Instr::simdInt(SimdInt::binary(PackedOp::shiftv(ShiftOp::sar), Size::b16, (<- Field::orMmx(Field::packed(Field::vecSource))))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3811, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], { // VPMOVUSDB
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3811, [Line::evex([], WBit::w0, TupleType::quarterMem)], { // VPMOVUSDB
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::unsigned), Widths::bd, (<- Field::vecDest))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3812, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], { // VPSLLVW
             DecodeM::pure(Instr::simdInt(SimdInt::binary(PackedOp::shiftv(ShiftOp::shl), Size::b16, (<- Field::orMmx(Field::packed(Field::vecSource))))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3812, [Line::evex(Nil, WBit::w0, TupleType::eighthMem)], { // VPMOVUSQB
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3812, [Line::evex([], WBit::w0, TupleType::eighthMem)], { // VPMOVUSQB
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::unsigned), Widths::bq, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3813, [Line::vex([Feature::f16c], WBit::w0), Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // VCVTPH2PS
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3813, [Line::vex([Feature::f16c], WBit::w0), Line::evex([], WBit::w0, TupleType::halfMem)], { // VCVTPH2PS
             DecodeM::pure(Instr::simdConvert(SimdConvert::vcvtph2ps((<- Field::unary(Field::floatScalar(Field::sae))))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3813, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // VPMOVUSDW
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3813, [Line::evex([], WBit::w0, TupleType::halfMem)], { // VPMOVUSDW
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::unsigned), Widths::wd, (<- Field::vecDest))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3814, [Line::evex32], { // VPRORVD
             DecodeM::pure(Instr::simdInt(SimdInt::binary(PackedOp::shiftv(ShiftOp::ror), Size::b32, (<- Field::orMmx(Field::packed(Field::vecSource))))))
@@ -105,7 +105,7 @@ namespace Map0F38 {
             DecodeM::pure(Instr::simdInt(SimdInt::binary(PackedOp::shiftv(ShiftOp::ror), Size::b64, (<- Field::orMmx(Field::packed(Field::vecSource))))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3814, [Line::sse([Feature::sse41])], { // BLENDVPS
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::blendv(Size::b32, SignBlend::legacy((<- Field::vecReg), (<- Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3814, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], { // VPMOVUSQW
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3814, [Line::evex([], WBit::w0, TupleType::quarterMem)], { // VPMOVUSQW
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::unsigned), Widths::wq, (<- Field::vecDest))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3815, [Line::evex32], { // VPROLVD
             DecodeM::pure(Instr::simdInt(SimdInt::binary(PackedOp::shiftv(ShiftOp::rol), Size::b32, (<- Field::orMmx(Field::packed(Field::vecSource))))))
@@ -113,11 +113,11 @@ namespace Map0F38 {
             DecodeM::pure(Instr::simdInt(SimdInt::binary(PackedOp::shiftv(ShiftOp::rol), Size::b64, (<- Field::orMmx(Field::packed(Field::vecSource))))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3815, [Line::sse([Feature::sse41])], { // BLENDVPD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::blendv(Size::b64, SignBlend::legacy((<- Field::vecReg), (<- Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3815, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // VPMOVUSQD
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3815, [Line::evex([], WBit::w0, TupleType::halfMem)], { // VPMOVUSQD
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::unsigned), Widths::dq, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3816, [Line::evex256Up(Nil, WBit::w0, TupleType::full(4))], { // VPERMPS
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3816, [Line::evex256Up([], WBit::w0, TupleType::full(4))], { // VPERMPS
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vperm(VpermOp::vperm, Lane::single, (<- Field::packed(Field::vecSource)))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3816, [Line::evex256Up(Nil, WBit::w1, TupleType::full(8))], { // VPERMPD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3816, [Line::evex256Up([], WBit::w1, TupleType::full(8))], { // VPERMPD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vperm(VpermOp::vperm, Lane::double, (<- Field::packed(Field::vecSource)))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3816, [Line::vex256([Feature::avx2], WBit::w0)], { // VPERMPS
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vperm(VpermOp::vperm, Lane::single, (<- Field::packed(Field::vecSource)))))
@@ -127,24 +127,24 @@ namespace Map0F38 {
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast(Lane::single, (<- Field::unary(Field::vecMem)))))
         })), Line::given([When::register], Line::vector(MandatoryPrefix::p66, 0x0F3818, [Line::vex([Feature::avx2], WBit::w0)], { // VBROADCASTSS
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast(Lane::single, (<- Field::unary(Field::vecMem)))))
-        })), Line::vector(MandatoryPrefix::p66, 0x0F3818, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VBROADCASTSS
+        })), Line::vector(MandatoryPrefix::p66, 0x0F3818, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VBROADCASTSS
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast(Lane::single, (<- Field::unary(Field::vecMem)))))
         }), Line::given([When::memory], Line::vector(MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx], WBit::w0)], { // VBROADCASTSD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast(Lane::double, (<- Field::unary(Field::vecMem)))))
         })), Line::given([When::register], Line::vector(MandatoryPrefix::p66, 0x0F3819, [Line::vex256([Feature::avx2], WBit::w0)], { // VBROADCASTSD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast(Lane::double, (<- Field::unary(Field::vecMem)))))
-        })), Line::vector(MandatoryPrefix::p66, 0x0F3819, [Line::evex256Up(Nil, WBit::w1, TupleType::bytes(8))], { // VBROADCASTSD
+        })), Line::vector(MandatoryPrefix::p66, 0x0F3819, [Line::evex256Up([], WBit::w1, TupleType::bytes(8))], { // VBROADCASTSD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast(Lane::double, (<- Field::unary(Field::vecMem)))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3819, [Line::evex256Up([Feature::avx512dq], WBit::w0, TupleType::bytes(8))], { // VBROADCASTF32X2
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast32x2(Domain::float, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vecMem))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F381A, [Line::evex256Up(Nil, WBit::w0, TupleType::bytes(16))], { // VBROADCASTF32X4
+        }), Line::vector(MandatoryPrefix::p66, 0x0F381A, [Line::evex256Up([], WBit::w0, TupleType::bytes(16))], { // VBROADCASTF32X4
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcastBlock(Lane32Up::single, VexLength::v128, (<- Field::form(Field::masking)), (<- Field::vecReg), (<- DecodeM::mem))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F381A, [Line::vex256([
             // VBROADCASTF128 VBROADCASTF64X2
             Feature::avx
         ], WBit::w0), Line::evex256Up([Feature::avx512dq], WBit::w1, TupleType::bytes(16))], { DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcastBlock(Lane32Up::double, VexLength::v128, (<- Field::form(Field::masking)), (<- Field::vecReg), (<- DecodeM::mem)))) }), Line::vector(MandatoryPrefix::p66, 0x0F381B, [Line::evex512([Feature::avx512dq], WBit::w0, TupleType::bytes(32))], { // VBROADCASTF32X8
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcastBlock(Lane32Up::single, VexLength::v256, (<- Field::form(Field::masking)), (<- Field::vecReg), (<- DecodeM::mem))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F381B, [Line::evex512(Nil, WBit::w1, TupleType::bytes(32))], { // VBROADCASTF64X4
+        }), Line::vector(MandatoryPrefix::p66, 0x0F381B, [Line::evex512([], WBit::w1, TupleType::bytes(32))], { // VBROADCASTF64X4
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcastBlock(Lane32Up::double, VexLength::v256, (<- Field::form(Field::masking)), (<- Field::vecReg), (<- DecodeM::mem))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F381C, [Line::sinceSsse3, Line::evexBw], { // PABSB
             DecodeM::pure(Instr::simdInt(SimdInt::unary(PackedUnaryOp::pabs, Size::b8, (<- Field::orMmx(Field::unary(Field::vecSource))))))
@@ -162,25 +162,25 @@ namespace Map0F38 {
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::signed, Widths::bw, (<- Field::unary(Field::vecMem)))))
         }), Line::vector(MandatoryPrefix::pF3, 0x0F3820, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::halfMem)], { // VPMOVSWB
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::signed), Widths::bw, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3821, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::quarterMem)], { // PMOVSXBD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3821, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::quarterMem)], { // PMOVSXBD
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::signed, Widths::bd, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3821, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], { // VPMOVSDB
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3821, [Line::evex([], WBit::w0, TupleType::quarterMem)], { // VPMOVSDB
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::signed), Widths::bd, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3822, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::eighthMem)], { // PMOVSXBQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3822, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::eighthMem)], { // PMOVSXBQ
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::signed, Widths::bq, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3822, [Line::evex(Nil, WBit::w0, TupleType::eighthMem)], { // VPMOVSQB
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3822, [Line::evex([], WBit::w0, TupleType::eighthMem)], { // VPMOVSQB
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::signed), Widths::bq, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3823, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::halfMem)], { // PMOVSXWD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3823, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::halfMem)], { // PMOVSXWD
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::signed, Widths::wd, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3823, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // VPMOVSDW
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3823, [Line::evex([], WBit::w0, TupleType::halfMem)], { // VPMOVSDW
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::signed), Widths::wd, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3824, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::quarterMem)], { // PMOVSXWQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3824, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::quarterMem)], { // PMOVSXWQ
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::signed, Widths::wq, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3824, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], { // VPMOVSQW
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3824, [Line::evex([], WBit::w0, TupleType::quarterMem)], { // VPMOVSQW
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::signed), Widths::wq, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3825, [Line::sinceSse41, Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // PMOVSXDQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3825, [Line::sinceSse41, Line::evex([], WBit::w0, TupleType::halfMem)], { // PMOVSXDQ
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::signed, Widths::dq, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3825, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // VPMOVSQD
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3825, [Line::evex([], WBit::w0, TupleType::halfMem)], { // VPMOVSQD
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::saturate(Sign::signed), Widths::dq, (<- Field::vecDest))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3826, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], { // VPTESTMB
             DecodeM::pure(Instr::simdCompare(SimdCompare::vpcmp(IntPredicate::overlap, Size::b8, (<- Field::maskOperands(Field::vecSource)))))
@@ -212,7 +212,7 @@ namespace Map0F38 {
             DecodeM::pure(Instr::opmask(Opmask::signsToMask(Size::b8, (<- DecodeM::length), (<- Field::maskReg), (<- Field::vecRm))))
         }), Line::vector(MandatoryPrefix::pF3, 0x0F3829, [Line::evex([Feature::avx512bw], WBit::w1, TupleType::fullMem)], { // VPMOVW2M
             DecodeM::pure(Instr::opmask(Opmask::signsToMask(Size::b16, (<- DecodeM::length), (<- Field::maskReg), (<- Field::vecRm))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F382A, [Line::sinceSse41, Line::evex(Nil, WBit::w0, TupleType::fullMem)], { // MOVNTDQA
+        }), Line::vector(MandatoryPrefix::p66, 0x0F382A, [Line::sinceSse41, Line::evex([], WBit::w0, TupleType::fullMem)], { // MOVNTDQA
             DecodeM::pure(Instr::simdMove(SimdMove::movntdqa((<- Field::form(DecodeM::pure(()))), (<- Field::vecReg), (<- DecodeM::mem))))
         }), Line::vector(MandatoryPrefix::pF3, 0x0F382A, [Line::evex([Feature::avx512cd], WBit::w1, TupleType::fullMem)], { // VPBROADCASTMB2Q
             DecodeM::pure(Instr::opmask(Opmask::vpbroadcastmb2q((<- DecodeM::length), (<- Field::vecReg), (<- Field::maskRm))))
@@ -242,29 +242,29 @@ namespace Map0F38 {
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::unsigned, Widths::bw, (<- Field::unary(Field::vecMem)))))
         }), Line::vector(MandatoryPrefix::pF3, 0x0F3830, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::halfMem)], { // VPMOVWB
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::truncate, Widths::bw, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3831, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::quarterMem)], { // PMOVZXBD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3831, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::quarterMem)], { // PMOVZXBD
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::unsigned, Widths::bd, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3831, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], { // VPMOVDB
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3831, [Line::evex([], WBit::w0, TupleType::quarterMem)], { // VPMOVDB
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::truncate, Widths::bd, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3832, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::eighthMem)], { // PMOVZXBQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3832, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::eighthMem)], { // PMOVZXBQ
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::unsigned, Widths::bq, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3832, [Line::evex(Nil, WBit::w0, TupleType::eighthMem)], { // VPMOVQB
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3832, [Line::evex([], WBit::w0, TupleType::eighthMem)], { // VPMOVQB
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::truncate, Widths::bq, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3833, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::halfMem)], { // PMOVZXWD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3833, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::halfMem)], { // PMOVZXWD
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::unsigned, Widths::wd, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3833, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // VPMOVDW
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3833, [Line::evex([], WBit::w0, TupleType::halfMem)], { // VPMOVDW
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::truncate, Widths::wd, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3834, [Line::sinceSse41, Line::evex(Nil, WBit::wig, TupleType::quarterMem)], { // PMOVZXWQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3834, [Line::sinceSse41, Line::evex([], WBit::wig, TupleType::quarterMem)], { // PMOVZXWQ
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::unsigned, Widths::wq, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3834, [Line::evex(Nil, WBit::w0, TupleType::quarterMem)], { // VPMOVQW
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3834, [Line::evex([], WBit::w0, TupleType::quarterMem)], { // VPMOVQW
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::truncate, Widths::wq, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3835, [Line::sinceSse41, Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // PMOVZXDQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3835, [Line::sinceSse41, Line::evex([], WBit::w0, TupleType::halfMem)], { // PMOVZXDQ
             DecodeM::pure(Instr::simdMove(SimdMove::widen(Sign::unsigned, Widths::dq, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0F3835, [Line::evex(Nil, WBit::w0, TupleType::halfMem)], { // VPMOVQD
+        }), Line::vector(MandatoryPrefix::pF3, 0x0F3835, [Line::evex([], WBit::w0, TupleType::halfMem)], { // VPMOVQD
             DecodeM::pure(Instr::simdMove(SimdMove::narrow(Narrowing::truncate, Widths::dq, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3836, [Line::evex256Up(Nil, WBit::w0, TupleType::full(4))], { // VPERMD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3836, [Line::evex256Up([], WBit::w0, TupleType::full(4))], { // VPERMD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vperm(VpermOp::vperm, Lane::b32, (<- Field::packed(Field::vecSource)))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3836, [Line::evex256Up(Nil, WBit::w1, TupleType::full(8))], { // VPERMQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3836, [Line::evex256Up([], WBit::w1, TupleType::full(8))], { // VPERMQ
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vperm(VpermOp::vperm, Lane::b64, (<- Field::packed(Field::vecSource)))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3836, [Line::vex256([Feature::avx2], WBit::w0)], { // VPERMD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vperm(VpermOp::vperm, Lane::b32, (<- Field::packed(Field::vecSource)))))
@@ -416,20 +416,20 @@ namespace Map0F38 {
             DecodeM::pure(Instr::simdInt(SimdInt::unary(PackedUnaryOp::vpopcnt, Size::b32, (<- Field::orMmx(Field::unary(Field::vecSource))))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3855, [Line::evex([Feature::avx512vpopcntdq], WBit::w1, TupleType::full(8))], { // VPOPCNTQ
             DecodeM::pure(Instr::simdInt(SimdInt::unary(PackedUnaryOp::vpopcnt, Size::b64, (<- Field::orMmx(Field::unary(Field::vecSource))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3858, [Line::vex([Feature::avx2], WBit::w0), Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VPBROADCASTD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3858, [Line::vex([Feature::avx2], WBit::w0), Line::evex([], WBit::w0, TupleType::bytes(4))], { // VPBROADCASTD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast(Lane::b32, (<- Field::unary(Field::vecMem)))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3859, [Line::vex([Feature::avx2], WBit::w0), Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VPBROADCASTQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3859, [Line::vex([Feature::avx2], WBit::w0), Line::evex([], WBit::w1, TupleType::bytes(8))], { // VPBROADCASTQ
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast(Lane::b64, (<- Field::unary(Field::vecMem)))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3859, [Line::evex([Feature::avx512dq], WBit::w0, TupleType::bytes(8))], { // VBROADCASTI32X2
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcast32x2(Domain::int, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vecMem))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F385A, [Line::evex256Up(Nil, WBit::w0, TupleType::bytes(16))], { // VBROADCASTI32X4
+        }), Line::vector(MandatoryPrefix::p66, 0x0F385A, [Line::evex256Up([], WBit::w0, TupleType::bytes(16))], { // VBROADCASTI32X4
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcastBlock(Lane32Up::b32, VexLength::v128, (<- Field::form(Field::masking)), (<- Field::vecReg), (<- DecodeM::mem))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F385A, [Line::vex256([
             // VBROADCASTI128 VBROADCASTI64X2
             Feature::avx2
         ], WBit::w0), Line::evex256Up([Feature::avx512dq], WBit::w1, TupleType::bytes(16))], { DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcastBlock(Lane32Up::b64, VexLength::v128, (<- Field::form(Field::masking)), (<- Field::vecReg), (<- DecodeM::mem)))) }), Line::vector(MandatoryPrefix::p66, 0x0F385B, [Line::evex512([Feature::avx512dq], WBit::w0, TupleType::bytes(32))], { // VBROADCASTI32X8
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcastBlock(Lane32Up::b32, VexLength::v256, (<- Field::form(Field::masking)), (<- Field::vecReg), (<- DecodeM::mem))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F385B, [Line::evex512(Nil, WBit::w1, TupleType::bytes(32))], { // VBROADCASTI64X4
+        }), Line::vector(MandatoryPrefix::p66, 0x0F385B, [Line::evex512([], WBit::w1, TupleType::bytes(32))], { // VBROADCASTI64X4
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vbroadcastBlock(Lane32Up::b64, VexLength::v256, (<- Field::form(Field::masking)), (<- Field::vecReg), (<- DecodeM::mem))))
         }), Line::given([When::only64], Line::vector(MandatoryPrefix::pF3, 0x0F385C, [Line::vex128([Feature::amxTile, Feature::amxBf16], WBit::w0)], { // TDPBF16PS
             DecodeM::pure(Instr::amx(Amx::multiplyAdd(TileProduct::tdpbf16ps, (<- SimdField::tileReg), (<- SimdField::tileRm), (<- SimdField::vvvvTile))))
@@ -541,9 +541,9 @@ namespace Map0F38 {
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vpbroadcastGpr(Size::b8, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vectorGpr))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F387B, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::unscaled)], { // VPBROADCASTW
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vpbroadcastGpr(Size::b16, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vectorGpr))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F387C, [Line::evex(Nil, WBit::size32, TupleType::unscaled)], { // VPBROADCASTD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F387C, [Line::evex([], WBit::size32, TupleType::unscaled)], { // VPBROADCASTD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vpbroadcastGpr(Size::b32, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vectorGpr))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F387C, [Line::evex(Nil, WBit::size64, TupleType::unscaled)], { // VPBROADCASTQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F387C, [Line::evex([], WBit::size64, TupleType::unscaled)], { // VPBROADCASTQ
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vpbroadcastGpr(Size::b64, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vectorGpr))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F387D, [Line::evex([Feature::avx512vbmi], WBit::w0, TupleType::fullMem)], { // VPERMT2B
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vperm(VpermOp::vpermt2, Lane::b8, (<- Field::packed(Field::vecSource)))))
@@ -569,23 +569,23 @@ namespace Map0F38 {
             DecodeM::pure(Instr::privileged(Privileged::invpcid((<- Field::regGpr), (<- DecodeM::mem))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3883, [Line::evex([Feature::avx512vbmi], WBit::w1, TupleType::full(8))], { // VPMULTISHIFTQB
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vpmultishiftqb((<- Field::packed(Field::vecSource)))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3888, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VEXPANDPS
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3888, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VEXPANDPS
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vexpand(Lane::single, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vecMem))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3888, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VEXPANDPD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3888, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VEXPANDPD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vexpand(Lane::double, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vecMem))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3889, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VPEXPANDD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3889, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VPEXPANDD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vexpand(Lane::b32, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vecMem))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3889, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VPEXPANDQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3889, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VPEXPANDQ
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vexpand(Lane::b64, (<- DecodeM::length), (<- Field::masking), (<- Field::vecReg), (<- Field::vecMem))))
         }), Line::ops(0x0F388A, 2, [When::only64, When::noRep, When::has(Feature::movrs)], { // MOVRS
             DecodeM::pure(Instr::move(Move::movrs((<- DecodeM::opSizeOrByte), (<- Field::reg), (<- DecodeM::mem))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F388A, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VCOMPRESSPS
+        }), Line::vector(MandatoryPrefix::p66, 0x0F388A, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VCOMPRESSPS
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vcompress(Lane::single, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F388A, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VCOMPRESSPD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F388A, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VCOMPRESSPD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vcompress(Lane::double, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F388B, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VPCOMPRESSD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F388B, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VPCOMPRESSD
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vcompress(Lane::b32, (<- Field::vecDest))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F388B, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VPCOMPRESSQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F388B, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VPCOMPRESSQ
             DecodeM::pure(Instr::simdShuffle(SimdShuffle::vcompress(Lane::b64, (<- Field::vecDest))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F388C, [Line::vex([Feature::avx2], WBit::w0)], { // VPMASKMOVD
             DecodeM::pure(Instr::simdMove(SimdMove::vmaskmovLoad(Lane32Up::b32, (<- DecodeM::vexLength), (<- Field::vecReg), (<- Field::vvvvVec), (<- DecodeM::mem))))
@@ -607,35 +607,35 @@ namespace Map0F38 {
     fn row0F389x → List<Line> {
         [Line::vector(MandatoryPrefix::p66, 0x0F3890, [Line::vex([Feature::avx2], WBit::w0)], { // VPGATHERDD
             DecodeM::pure(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::b32, Size32Up::b32, (<- DecodeM::vexLength), (<- Field::vecReg), (<- DecodeM::vsib), (<- Field::vvvvVec))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3890, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VPGATHERDD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3890, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VPGATHERDD
             DecodeM::pure(Instr::simdMove(SimdMove::vgather(Lane32Up::b32, Size32Up::b32, (<- DecodeM::length), (<- Field::vecReg), (<- DecodeM::vsib), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3890, [Line::vex([Feature::avx2], WBit::w1)], { // VPGATHERDQ
             DecodeM::pure(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::b64, Size32Up::b32, (<- DecodeM::vexLength), (<- Field::vecReg), (<- DecodeM::vsib), (<- Field::vvvvVec))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3890, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VPGATHERDQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3890, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VPGATHERDQ
             DecodeM::pure(Instr::simdMove(SimdMove::vgather(Lane32Up::b64, Size32Up::b32, (<- DecodeM::length), (<- Field::vecReg), (<- DecodeM::vsib), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3891, [Line::vex([Feature::avx2], WBit::w0)], { // VPGATHERQD
             DecodeM::pure(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::b32, Size32Up::b64, (<- DecodeM::vexLength), (<- Field::vecReg), (<- DecodeM::vsib), (<- Field::vvvvVec))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3891, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VPGATHERQD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3891, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VPGATHERQD
             DecodeM::pure(Instr::simdMove(SimdMove::vgather(Lane32Up::b32, Size32Up::b64, (<- DecodeM::length), (<- Field::vecReg), (<- DecodeM::vsib), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3891, [Line::vex([Feature::avx2], WBit::w1)], { // VPGATHERQQ
             DecodeM::pure(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::b64, Size32Up::b64, (<- DecodeM::vexLength), (<- Field::vecReg), (<- DecodeM::vsib), (<- Field::vvvvVec))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3891, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VPGATHERQQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3891, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VPGATHERQQ
             DecodeM::pure(Instr::simdMove(SimdMove::vgather(Lane32Up::b64, Size32Up::b64, (<- DecodeM::length), (<- Field::vecReg), (<- DecodeM::vsib), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3892, [Line::vex([Feature::avx2], WBit::w0)], { // VGATHERDPS
             DecodeM::pure(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::single, Size32Up::b32, (<- DecodeM::vexLength), (<- Field::vecReg), (<- DecodeM::vsib), (<- Field::vvvvVec))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3892, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VGATHERDPS
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3892, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VGATHERDPS
             DecodeM::pure(Instr::simdMove(SimdMove::vgather(Lane32Up::single, Size32Up::b32, (<- DecodeM::length), (<- Field::vecReg), (<- DecodeM::vsib), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3892, [Line::vex([Feature::avx2], WBit::w1)], { // VGATHERDPD
             DecodeM::pure(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::double, Size32Up::b32, (<- DecodeM::vexLength), (<- Field::vecReg), (<- DecodeM::vsib), (<- Field::vvvvVec))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3892, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VGATHERDPD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3892, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VGATHERDPD
             DecodeM::pure(Instr::simdMove(SimdMove::vgather(Lane32Up::double, Size32Up::b32, (<- DecodeM::length), (<- Field::vecReg), (<- DecodeM::vsib), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3893, [Line::vex([Feature::avx2], WBit::w0)], { // VGATHERQPS
             DecodeM::pure(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::single, Size32Up::b64, (<- DecodeM::vexLength), (<- Field::vecReg), (<- DecodeM::vsib), (<- Field::vvvvVec))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3893, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VGATHERQPS
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3893, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VGATHERQPS
             DecodeM::pure(Instr::simdMove(SimdMove::vgather(Lane32Up::single, Size32Up::b64, (<- DecodeM::length), (<- Field::vecReg), (<- DecodeM::vsib), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3893, [Line::vex([Feature::avx2], WBit::w1)], { // VGATHERQPD
             DecodeM::pure(Instr::simdMove(SimdMove::vgatherVex(Lane32Up::double, Size32Up::b64, (<- DecodeM::vexLength), (<- Field::vecReg), (<- DecodeM::vsib), (<- Field::vvvvVec))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F3893, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VGATHERQPD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F3893, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VGATHERQPD
             DecodeM::pure(Instr::simdMove(SimdMove::vgather(Lane32Up::double, Size32Up::b64, (<- DecodeM::length), (<- Field::vecReg), (<- DecodeM::vsib), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F3896, [Line::vex([Feature::avx, Feature::fma], WBit::w0), Line::evex32], { // VFMADDSUB132PS
             DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmaddsub, FmaOrder::o132, IeeePrecision::single, (<- Field::packed(Field::floatSource(Field::er))))))
@@ -681,21 +681,21 @@ namespace Map0F38 {
     }
 
     fn row0F38Ax → List<Line> {
-        [Line::vector(MandatoryPrefix::p66, 0x0F38A0, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VPSCATTERDD
+        [Line::vector(MandatoryPrefix::p66, 0x0F38A0, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VPSCATTERDD
             DecodeM::pure(Instr::simdMove(SimdMove::vscatter(Lane32Up::b32, Size32Up::b32, (<- DecodeM::length), (<- DecodeM::vsib), (<- Field::vecReg), (<- SimdField::neededMask))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F38A0, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VPSCATTERDQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F38A0, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VPSCATTERDQ
             DecodeM::pure(Instr::simdMove(SimdMove::vscatter(Lane32Up::b64, Size32Up::b32, (<- DecodeM::length), (<- DecodeM::vsib), (<- Field::vecReg), (<- SimdField::neededMask))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F38A1, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VPSCATTERQD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F38A1, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VPSCATTERQD
             DecodeM::pure(Instr::simdMove(SimdMove::vscatter(Lane32Up::b32, Size32Up::b64, (<- DecodeM::length), (<- DecodeM::vsib), (<- Field::vecReg), (<- SimdField::neededMask))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F38A1, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VPSCATTERQQ
+        }), Line::vector(MandatoryPrefix::p66, 0x0F38A1, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VPSCATTERQQ
             DecodeM::pure(Instr::simdMove(SimdMove::vscatter(Lane32Up::b64, Size32Up::b64, (<- DecodeM::length), (<- DecodeM::vsib), (<- Field::vecReg), (<- SimdField::neededMask))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F38A2, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VSCATTERDPS
+        }), Line::vector(MandatoryPrefix::p66, 0x0F38A2, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VSCATTERDPS
             DecodeM::pure(Instr::simdMove(SimdMove::vscatter(Lane32Up::single, Size32Up::b32, (<- DecodeM::length), (<- DecodeM::vsib), (<- Field::vecReg), (<- SimdField::neededMask))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F38A2, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VSCATTERDPD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F38A2, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VSCATTERDPD
             DecodeM::pure(Instr::simdMove(SimdMove::vscatter(Lane32Up::double, Size32Up::b32, (<- DecodeM::length), (<- DecodeM::vsib), (<- Field::vecReg), (<- SimdField::neededMask))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F38A3, [Line::evex(Nil, WBit::w0, TupleType::bytes(4))], { // VSCATTERQPS
+        }), Line::vector(MandatoryPrefix::p66, 0x0F38A3, [Line::evex([], WBit::w0, TupleType::bytes(4))], { // VSCATTERQPS
             DecodeM::pure(Instr::simdMove(SimdMove::vscatter(Lane32Up::single, Size32Up::b64, (<- DecodeM::length), (<- DecodeM::vsib), (<- Field::vecReg), (<- SimdField::neededMask))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0F38A3, [Line::evex(Nil, WBit::w1, TupleType::bytes(8))], { // VSCATTERQPD
+        }), Line::vector(MandatoryPrefix::p66, 0x0F38A3, [Line::evex([], WBit::w1, TupleType::bytes(8))], { // VSCATTERQPD
             DecodeM::pure(Instr::simdMove(SimdMove::vscatter(Lane32Up::double, Size32Up::b64, (<- DecodeM::length), (<- DecodeM::vsib), (<- Field::vecReg), (<- SimdField::neededMask))))
         }), Line::vector(MandatoryPrefix::p66, 0x0F38A6, [Line::vex([Feature::avx, Feature::fma], WBit::w0), Line::evex32], { // VFMADDSUB213PS
             DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmaddsub, FmaOrder::o213, IeeePrecision::single, (<- Field::packed(Field::floatSource(Field::er))))))

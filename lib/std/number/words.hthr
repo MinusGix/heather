@@ -180,9 +180,9 @@ theorem barrett_word_exact({ w, i: ℕ }, { n, factor: BitVec(w) }, { t: BitVec(
 
 // A product and a shift, in a word of `v` bits that holds the product.
 theorem Word::scale({ w: ℕ }, x: BitVec(w), v, m, k: ℕ, wide: w <= v, fits: x.toNat() * m < 2 ^ v): (x.resize(v) * BitVec::ofNat(m) >> k).toNat() = x.toNat() * m / 2 ^ k {
-    have factor: BitVec::toNat(BitVec::ofNat(m, n := v)) = m % 2 ^ v := BitVec::toNat_ofNat_mod(v, m);
+    have factor: BitVec::ofNat(m, n := v).toNat() = m % 2 ^ v := BitVec::toNat_ofNat_mod(v, m);
     have product: (x.resize(v) * BitVec::ofNat(m)).toNat() = x.toNat() * m := calc {
-        (x.resize(v) * BitVec::ofNat(m)).toNat() = (x.resize(v).toNat() * BitVec::toNat(BitVec::ofNat(m, n := v))) % 2 ^ v := BitVec::toNat_mul_mod(_, _),
+        (x.resize(v) * BitVec::ofNat(m)).toNat() = (x.resize(v).toNat() * BitVec::ofNat(m, n := v).toNat()) % 2 ^ v := BitVec::toNat_mul_mod(_, _),
         _ = (x.toNat() * (m % 2 ^ v)) % 2 ^ v := by rw(BitVec::resize_toNat(w, v, wide, x), factor),
         _ = (x.toNat() * m) % 2 ^ v := Nat::mul_mod(x.toNat(), m, 2 ^ v),
         _ = x.toNat() * m := mod_of_lt(_, _, fits),

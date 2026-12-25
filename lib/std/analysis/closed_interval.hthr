@@ -35,11 +35,11 @@ theorem Image::sup<K: OrderedField + OrderComplete>({ d: K → Sort }, { f: K �
 }
 
 // Intervals inside each other that get as narrow as we like.
-fn Nested<K: OrderedField>(lo, hi: Nat → K) → Sort {
-    ∀ e: K, 0 < e → ∃ j: Nat, ∀ n: Nat, j <= n → lo(j) <= lo(n) ∧ lo(n) <= hi(n) ∧ hi(n) <= hi(j) ∧ hi(j) - lo(j) <= e
+fn Nested<K: OrderedField>(lo, hi: ℕ → K) → Sort {
+    ∀ e: K, 0 < e → ∃ j: ℕ, ∀ n: ℕ, j <= n → lo(j) <= lo(n) ∧ lo(n) <= hi(n) ∧ hi(n) <= hi(j) ∧ hi(j) - lo(j) <= e
 }
 
-theorem Nested::cauchy<K: OrderedField>({ lo, hi: Nat → K }, h: Nested(lo, hi)): CauchySeq(lo) {
+theorem Nested::cauchy<K: OrderedField>({ lo, hi: ℕ → K }, h: Nested(lo, hi)): CauchySeq(lo) {
     λ e he => {
         let ⟨j, near⟩ := h(e, he);
         ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn))⟩
@@ -50,11 +50,11 @@ theorem Nested::cauchy<K: OrderedField>({ lo, hi: Nat → K }, h: Nested(lo, hi)
 theorem UnifCont::zero_of_nested<K: OrderedField + CauchyComplete>(
     { a, b: K },
     { f: K → K },
-    { lo, hi: Nat → K },
+    { lo, hi: ℕ → K },
     hf: UnifCont(Interval(a, b), f),
     close: Nested(lo, hi),
-    inside: ∀ n: Nat, Interval(a, b, lo(n)) ∧ Interval(a, b, hi(n)),
-    signs: ∀ n: Nat, f(lo(n)) <= 0 ∧ 0 <= f(hi(n)),
+    inside: ∀ n: ℕ, Interval(a, b, lo(n)) ∧ Interval(a, b, hi(n)),
+    signs: ∀ n: ℕ, f(lo(n)) <= 0 ∧ 0 <= f(hi(n)),
 ): ∃ x: K, Interval(a, b, x) ∧ f(x) ≈ 0
 {
     let ⟨x, hx⟩ := K.cauchy_limit(close.cauchy);
@@ -75,7 +75,7 @@ theorem UnifCont::zero_of_nested<K: OrderedField + CauchyComplete>(
 
 // What is left after `n` cuts: `f` changes sign from `lo` to `hi`, and the
 // width is at most `(3 / 4)^n` times the first one.
-struct Bracket<K: OrderedField>(a, b: K, f: K → K, n: Nat) {
+struct Bracket<K: OrderedField>(a, b: K, f: K → K, n: ℕ) {
     lo: K,
     hi: K,
     inside: a <= lo ∧ lo < hi ∧ hi <= b,
@@ -86,7 +86,7 @@ struct Bracket<K: OrderedField>(a, b: K, f: K → K, n: Nat) {
 namespace Bracket<K: OrderedField>({ a, b: K }, { f: K → K }) {
     // Look at the middle half. A point `z` there with `f(z)` apart from zero
     // becomes one of the ends, and at least a quarter of the interval goes.
-    theorem cut({ n: Nat }, h: Bracket(a, b, f, n), hf: LocallyNonconst(Interval(a, b), f)):
+    theorem cut({ n: ℕ }, h: Bracket(a, b, f, n), hf: LocallyNonconst(Interval(a, b), f)):
         ∃ g: Bracket(a, b, f, Succ(n)), h.lo <= g.lo ∧ g.hi <= h.hi
     {
         let ⟨lo, hi, inside, signs, narrow⟩ := h;
@@ -99,16 +99,16 @@ namespace Bracket<K: OrderedField>({ a, b: K }, { f: K → K }) {
         }
     }
 
-    theorem ends({ n: Nat }, h: Bracket(a, b, f, n)): Interval(a, b, h.lo) ∧ Interval(a, b, h.hi) { by linarith(h.inside) }
+    theorem ends({ n: ℕ }, h: Bracket(a, b, f, n)): Interval(a, b, h.lo) ∧ Interval(a, b, h.hi) { by linarith(h.inside) }
 
-    fn after(hf: LocallyNonconst(Interval(a, b), f), first: Bracket(a, b, f, 0), n: Nat) → Bracket(a, b, f, n) {
+    fn after(hf: LocallyNonconst(Interval(a, b), f), first: Bracket(a, b, f, 0), n: ℕ) → Bracket(a, b, f, n) {
         match n {
             0 => first,
             _ + 1 with (ih) => ih.cut(hf).witness,
         }
     }
 
-    theorem nested(hf: LocallyNonconst(Interval(a, b), f), first: Bracket(a, b, f, 0), { n, m: Nat }, h: n <= m):
+    theorem nested(hf: LocallyNonconst(Interval(a, b), f), first: Bracket(a, b, f, 0), { n, m: ℕ }, h: n <= m):
         after(hf, first, n).lo <= after(hf, first, m).lo ∧ after(hf, first, m).hi <= after(hf, first, n).hi
     {
         let g := after(hf, first);

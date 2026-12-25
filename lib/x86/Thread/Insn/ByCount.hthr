@@ -62,28 +62,28 @@ import x86::Thread::Words;
 
 namespace Follows {
     // A processor may leave out the store of an update that changes nothing.
-    theorem skip_store(cx: Running, sz: Size, a: Address, f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), h: (x: Bits(Size::bits(sz))) → f(x) == x): Follows(cx, false, true, ReadWrite::readMem(sz, a), |_| Act::update(RegMem::mem(a), f)) {
-        |v, p, s, m, w, same, clean, met| {
-            let v' = (Act::address(a)(v)).view;
-            let at = (Act::address(a)(v)).value;
-            let old = Bytewise::word(v'.mem, Size::bits(sz), Size::bytes(sz), at);
-            have needs: Meets(cx.own, (Act::readMem(sz, a)(v)).needs) = {
-                let k = each_append((Act::address(a)(v)).needs, _, met(Undefined::some));
+    theorem skip_store(cx: Running, sz: Size, a: Address, f: Bits(sz.bits()) → Bits(sz.bits()), h: (x: Bits(sz.bits())) → f(x) = x): Follows(cx, false, true, ReadWrite::readMem(sz, a), λ _ => Act::update(RegMem::mem(a), f)) {
+        λ v p s m w same clean met => {
+            let v' := (Act::address(a)(v)).view;
+            let at := (Act::address(a)(v)).value;
+            let old := v'.mem.word(sz.bits(), sz.bytes(), at);
+            have needs: Meets(cx.own, (Act::readMem(sz, a)(v)).needs) := {
+                let k := each_append((Act::address(a)(v)).needs, _, met(Undefined::some));
                 each_join((Act::address(a)(v)).needs, _, k.fst, (k.snd.fst, ()))
             };
-            Prog::runs_mono(own := cx.own, |x, s', m', k| {
-                let g = k.snd;
-                have mem: SameBytes(m', Bytewise::write(v'.mem, Size::bytes(sz), at, f(old))) = |la| g.mem(la).trans(Eq::trans(Bytewise::write_back(v'.mem, Size::bits(sz), Size::bytes(sz), at, eight_bytes(sz), la), map_eq(|x: Bits(Size::bits(sz))| Bytewise::write(v'.mem, Size::bytes(sz), at, x, la), _, _, h(old).symm)));
-                (k.fst, Good(value = g.value, regs = working_mem(cx, v', x.snd, g.regs, Bytewise::write(v'.mem, Size::bytes(sz), at, f(old))), mem = mem, clean = |e| impossible_tf(e)))
-            }, |e, s', m', k| k, ReadWrite::readMem(sz, a)(cx.env, p), s, m, read_mem(cx, sz, a)(v, p, s, m, w, same, clean, |_| needs))
+            Prog::runs_mono(own := cx.own, λ x s' m' k => {
+                let g := k.snd;
+                have mem: SameBytes(m', v'.mem.write(sz.bytes(), at, f(old))) := λ la => g.mem(la).trans(Eq::trans(Bytewise::write_back(v'.mem, sz.bits(), sz.bytes(), at, eight_bytes(sz), la), map_eq(λ(x: Bits(sz.bits())) => v'.mem.write(sz.bytes(), at, x, la), _, _, h(old).symm)));
+                (k.fst, Good(value = g.value, regs = working_mem(cx, v', x.snd, g.regs, v'.mem.write(sz.bytes(), at, f(old))), mem = mem, clean = λ e => impossible_tf(e)))
+            }, λ e s' m' k => k, ReadWrite::readMem(sz, a)(cx.env, p), s, m, read_mem(cx, sz, a)(v, p, s, m, w, same, clean, λ _ => needs))
         }
     }
 
     // Without a count of zero, the store is never left out.
-    theorem shift_by_zero(cx: Running, sz: Size, d: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), h: (x: Bits(Size::bits(sz))) → f(x) == x): Follows(cx, false, true, Shift::shiftBy(0, f, Ndd::inPlace(d)), |_| Act::update(d, f)) {
+    theorem shift_by_zero(cx: Running, sz: Size, d: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits()), h: (x: Bits(sz.bits())) → f(x) = x): Follows(cx, false, true, Shift::shiftBy(0, f, Ndd::inPlace(d)), λ _ => Act::update(d, f)) {
         match d {
             reg(r) => modify(cx, RegMem::reg(r), f),
-            mem(a) => |v| shown(cx := cx, a := false, b := true, Choice::shiftByZeroSkipsStore, |skips| if skips { ReadWrite::readMem(sz, a) } else { ReadWrite::modifyMem(Lock::unlocked, a, f) }, |_| Act::update(RegMem::mem(a), f), v, |skips| match skips {
+            mem(a) => λ v => shown(cx := cx, a := false, b := true, Choice::shiftByZeroSkipsStore, λ skips => if skips { ReadWrite::readMem(sz, a) } else { ReadWrite::modifyMem(Lock::unlocked, a, f) }, λ _ => Act::update(RegMem::mem(a), f), v, λ skips => match skips {
                 true => skip_store(cx, sz, a, f, h)(v),
                 false => modify(cx, RegMem::mem(a), f)(v)
             })
@@ -91,13 +91,13 @@ namespace Follows {
     }
 
     // A shift by a known count. One by zero changes neither the operand nor the flags.
-    theorem shift_with_flags(cx: Running, { sz: Size }, d: RegMem(sz), c: ShiftCount, k: Nat, f: Nat → Bits(Size::bits(sz)) → Bits(Size::bits(sz)), none: (x: Bits(Size::bits(sz))) → f(0, x) == x, flags: Nat → (old, new: Bits(Size::bits(sz))) → Sem(Unit), g: Nat → Undefined → Bits(Size::bits(sz)) → Flags → Flags, h: (b: Bool, old: Bits(Size::bits(sz))) → Follows(cx, b, b, flags(k, old, f(k, old)), |u| Act::setFlags(g(k, u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::bind(Act::update(d, f(k)), |a| if beq(k, 0) { Act::pure(()) } else { Act::setFlags(g(k, u, a)) })(v)).view.flags)): From(cx, false, true, v, Shift::shiftWithFlags(c, k, f(k), Ndd::inPlace(d), flags(k)), |u| Act::bind(Act::update(d, f(k)), |a| if beq(k, 0) { Act::pure(()) } else { Act::setFlags(g(k, u, a)) })) {
-        match k generalizing (h, keeps) {
-            Zero => then(cx := cx, a := false, b := true, c := true, Shift::shiftBy(0, f(0), Ndd::inPlace(d)), |_| Sem::pure(()), Act::update(d, f(0)), |_, _| Act::pure(()), shift_by_zero(cx, sz, d, f(0), none), |_| pure(cx := cx, b := true, ()))(v),
-            Succ(j) => {
-                let k = Succ(j);
-                have done: From(cx, false, true, v, Sem::bind(Sem::when(ShiftCount::isConstant(c), RmwDest::flagsFirst(|a| flags(k, a, f(k, a)), RegMem::rmwDest(Lock::unlocked, d))), |_| Sem::bind(RmwDest::modify(RegMem::rmwDest(Lock::unlocked, d), f(k)), |a| flags(k, a, f(k, a)))), |u| Act::updateFlags(u, d, f(k), g(k))) = modify_flags_when(cx, ShiftCount::isConstant(c), d, f(k), flags(k), g(k), h, v, keeps);
-                match d generalizing (done) {
+    theorem shift_with_flags(cx: Running, { sz: Size }, d: RegMem(sz), c: ShiftCount, k: ℕ, f: ℕ → Bits(sz.bits()) → Bits(sz.bits()), none: (x: Bits(sz.bits())) → f(0, x) = x, flags: ℕ → (old, new: Bits(sz.bits())) → Sem(Unit), g: ℕ → Undefined → Bits(sz.bits()) → Flags → Flags, h: (b: Bool, old: Bits(sz.bits())) → Follows(cx, b, b, flags(k, old, f(k, old)), λ u => Act::setFlags(g(k, u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::update(d, f(k)).bind(λ a => if beq(k, 0) { Act::pure(()) } else { Act::setFlags(g(k, u, a)) })(v)).view.flags)): From(cx, false, true, v, Shift::shiftWithFlags(c, k, f(k), Ndd::inPlace(d), flags(k)), λ u => Act::update(d, f(k)).bind(λ a => if beq(k, 0) { Act::pure(()) } else { Act::setFlags(g(k, u, a)) })) {
+        match k {
+            0 => then(cx := cx, a := false, b := true, c := true, Shift::shiftBy(0, f(0), Ndd::inPlace(d)), λ _ => Sem::pure(()), Act::update(d, f(0)), λ _ _ => Act::pure(()), shift_by_zero(cx, sz, d, f(0), none), λ _ => pure(cx := cx, b := true, ()))(v),
+            j + 1 => {
+                let k := Succ(j);
+                have done: From(cx, false, true, v, Sem::when(c.isConstant(), RmwDest::flagsFirst(λ a => flags(k, a, f(k, a)), RegMem::rmwDest(Lock::unlocked, d))).bind(λ _ => RegMem::rmwDest(Lock::unlocked, d).modify(f(k)).bind(λ a => flags(k, a, f(k, a)))), λ u => Act::updateFlags(u, d, f(k), g(k))) := modify_flags_when(cx, c.isConstant(), d, f(k), flags(k), g(k), h, v, keeps);
+                match d {
                     reg(r) => done,
                     mem(a) => done
                 }
@@ -105,7 +105,7 @@ namespace Follows {
         }
     }
 
-    theorem count(cx: Running, { b: Bool }, c: ShiftCount): Follows(cx, b, b, ShiftCount::read(c), |_| Act::count(c)) {
+    theorem count(cx: Running, { b: Bool }, c: ShiftCount): Follows(cx, b, b, c.read(), λ _ => Act::count(c)) {
         match c {
             cl => read_gpr(cx := cx, b := b, Size::b8, Gpr::rcx),
             imm(k) => pure(cx := cx, b := b, k)

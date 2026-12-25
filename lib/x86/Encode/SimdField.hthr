@@ -27,7 +27,7 @@ import x86::Syntax::Simd;
 import x86::Encode::Field::{ Field::encoding, Field::er, Field::ignoredEr, Field::imm8, Field::immSource, Field::masking, Field::mergeMask, Field::mmxRm, Field::noEr, Field::vecRm, Field::vecSource, Field::vvvvGpr, Field::vvvvVec };
 
 namespace SimdField {
-    fn bfloat16Op(p: MandatoryPrefix, code: Nat, parts: List<Operands>) → List<Form> { Form::vector(p, code, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(2))], Cons(Field::needing(Need::noRounding), parts)) }
+    fn bfloat16Op(p: MandatoryPrefix, code: ℕ, parts: List<Operands>) → List<Form> { Form::vector(p, code, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(2))], [Field::needing(Need::noRounding), ..parts]) }
 
     fn scalarForm<α>(mask: α → Operands, y: ScalarForm<α>) → Operands {
         match y {
@@ -78,16 +78,16 @@ namespace SimdField {
         }
     }
 
-    fn maskPair(pair: Bits(2)) → Operands { Field::inReg(RegField::plain(2 * Bits::toNat(pair))) }
+    fn maskPair(pair: Bits(2)) → Operands { Field::inReg(RegField::plain(2 * pair.toNat())) }
 
-    fn charBit(x: Size16Down) → Nat {
+    fn charBit(x: Size16Down) → ℕ {
         match x {
             b8 => 0,
             b16 => 1
         }
     }
 
-    fn aggregationBits(x: Aggregation) → Nat {
+    fn aggregationBits(x: Aggregation) → ℕ {
         match x {
             equalAny => 0,
             ranges(unsigned) => 4,
@@ -97,7 +97,7 @@ namespace SimdField {
         }
     }
 
-    fn polarityBits(x: Polarity) → Nat {
+    fn polarityBits(x: Polarity) → ℕ {
         match x {
             positive => 0,
             negative => 0x10,
@@ -105,7 +105,7 @@ namespace SimdField {
         }
     }
 
-    fn outputBit(x: StrOutput) → Nat {
+    fn outputBit(x: StrOutput) → ℕ {
         match x {
             firstIndex => 0,
             bitMask => 0,
@@ -135,14 +135,14 @@ namespace SimdField {
     }
 
     // Undoes `FloatPredicate.ofByte`.
-    fn predicateCode(q: FloatPredicate) → Nat {
-        let less = bne(q.less, q.greater);
+    fn predicateCode(q: FloatPredicate) → ℕ {
+        let less := bne(q.less, q.greater);
         {
-            let bit0 = beq(q.equal, q.greater);
+            let bit0 := beq(q.equal, q.greater);
             {
-                let bit1 = bne(bit0, less);
+                let bit1 := bne(bit0, less);
                 {
-                    let flipped = bne(q.unordered, bne(bit0 && bit1, q.greater));
+                    let flipped := bne(q.unordered, bne(bit0 && bit1, q.greater));
                     Prefixes::flag(bit0) + (2 * Prefixes::flag(bit1)) + (4 * Prefixes::flag(q.greater)) + (8 * Prefixes::flag(flipped)) + (16 * Prefixes::flag(bne(less, signals(q.kind))))
                 }
             }
@@ -160,12 +160,12 @@ namespace SimdField {
 
     fn grid(x: Precision, g: RoundGrid) → Operands {
         match x {
-            bfloat16 => Operands::join([Field::imm8(Prefixes::byte(16 * Bits::toNat(g.places))), Field::require(beq(g.mode, Some(RoundMode::nearest)) && suppresses(g.inexact))]),
-            _ => Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, Field::imm8(Prefixes::byte((16 * Bits::toNat(g.places)) + (8 * Prefixes::flag(suppresses(g.inexact)))) + Field::modeByte(g.mode))])
+            bfloat16 => Operands::join([Field::imm8(Prefixes::byte(16 * g.places.toNat())), Field::require(beq(g.mode, Some(RoundMode::nearest)) && suppresses(g.inexact))]),
+            _ => Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, Field::imm8(Prefixes::byte((16 * g.places.toNat()) + (8 * Prefixes::flag(suppresses(g.inexact)))) + Field::modeByte(g.mode))])
         }
     }
 
-    fn intervalBits(x: Interval) → Nat {
+    fn intervalBits(x: Interval) → ℕ {
         match x {
             oneToTwo => 0,
             halfToTwo => 1,
@@ -174,14 +174,14 @@ namespace SimdField {
         }
     }
 
-    fn signBit(x: SignKept) → Nat {
+    fn signBit(x: SignKept) → ℕ {
         match x {
             kept => 0,
             cleared => 4
         }
     }
 
-    fn negativesBit(x: Negatives) → Nat {
+    fn negativesBit(x: Negatives) → ℕ {
         match x {
             allowed => 0,
             invalid => 8
@@ -190,7 +190,7 @@ namespace SimdField {
 
     fn getmantOp(interval: Interval, sign: SignKept, negatives: Negatives) → Operands { Field::imm8(Prefixes::byte(intervalBits(interval) + signBit(sign) + negativesBit(negatives))) }
 
-    fn rangeBits(x: RangeOp) → Nat {
+    fn rangeBits(x: RangeOp) → ℕ {
         match x {
             min => 0,
             max => 1,
@@ -199,7 +199,7 @@ namespace SimdField {
         }
     }
 
-    fn rangeSignBits(x: RangeSign) → Nat {
+    fn rangeSignBits(x: RangeSign) → ℕ {
         match x {
             left => 0,
             selected => 4,
@@ -208,7 +208,7 @@ namespace SimdField {
         }
     }
 
-    fn nanBit(x: NanRule) → Nat {
+    fn nanBit(x: NanRule) → ℕ {
         match x {
             nan => 0,
             number => 16
@@ -237,11 +237,11 @@ namespace SimdField {
         }
     }
 
-    fn tileReg(t: TReg) → Operands { Field::inReg(RegField::plain(Bits::toNat(t.number))) }
+    fn tileReg(t: TReg) → Operands { Field::inReg(RegField::plain(t.number.toNat())) }
 
-    fn tileRm(t: TReg) → Operands { Field::inRm(RegField::plain(Bits::toNat(t.number))) }
+    fn tileRm(t: TReg) → Operands { Field::inRm(RegField::plain(t.number.toNat())) }
 
-    fn vvvvTile(t: TReg) → Operands { Field::inVvvv(RegField::plain(Bits::toNat(t.number))) }
+    fn vvvvTile(t: TReg) → Operands { Field::inVvvv(RegField::plain(t.number.toNat())) }
 
     fn evexTileRm → TReg → Operands { tileRm }
 
@@ -249,7 +249,7 @@ namespace SimdField {
 
     fn rowInReg(x: RegImm(Size::b32)) → Operands {
         match x {
-            reg(low(_, r)) => Operands::join([Field::vvvvGpr(r), Field::require(blt(Gpr::number(r), 16))]),
+            reg(low(_, r)) => Operands::join([Field::vvvvGpr(r), Field::require(blt(r.number(), 16))]),
             imm(_) => Field::impossible
         }
     }

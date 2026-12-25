@@ -9,7 +9,7 @@ import self::big_operator;
 import std::num::int;
 
 struct Hurwitz<A> {
-    coeff: Nat → A,
+    coeff: ℕ → A,
 }
 
 namespace Hurwitz {
@@ -28,7 +28,7 @@ namespace Hurwitz {
 }
 
 namespace Hurwitz<K: CommRing> {
-    fn Same(f, g: Hurwitz<K>) → Sort { ∀ n: Nat, f.coeff(n) ≈ g.coeff(n) }
+    fn Same(f, g: Hurwitz<K>) → Sort { ∀ n: ℕ, f.coeff(n) ≈ g.coeff(n) }
 
     fn constant(c: K) → Hurwitz<K> { cons(c, Hurwitz { coeff: λ _ => 0 }) }
 
@@ -39,13 +39,13 @@ namespace Hurwitz<K: CommRing> {
         Hurwitz { coeff: λ n => K.binomial(n, Succ(n), λ i => f.coeff(i) * g.coeff(sub(n, i))) }
     }
 
-    theorem mul_zero_coeff(f, g: Hurwitz<K>): mul(f, g).coeff(0) ≈ f.coeff(0) * g.coeff(0) { by ring }
+    theorem mul_zero_coeff(f, g: Hurwitz<K>): f.mul(g).coeff(0) ≈ f.coeff(0) * g.coeff(0) { by ring }
 
     // `(f * g)' = f' * g + f * g'`. All the laws of `*` come from this one, by
     // induction on the coefficient.
-    theorem mul_succ_coeff(f, g: Hurwitz<K>, n: Nat): mul(f, g).coeff(Succ(n)) ≈ mul(d(f), g).coeff(n) + mul(f, d(g)).coeff(n) {
-        let h: Nat → K := λ i => f.coeff(i) * g.coeff(sub(Succ(n), i));
-        have shift: K.binomial(n, Succ(n), h) ≈ mul(f, d(g)).coeff(n) := K.sum_congr(Succ(n), λ i hi => {
+    theorem mul_succ_coeff(f, g: Hurwitz<K>, n: ℕ): f.mul(g).coeff(Succ(n)) ≈ f.d().mul(g).coeff(n) + f.mul(g.d()).coeff(n) {
+        let h: ℕ → K := λ i => f.coeff(i) * g.coeff(sub(Succ(n), i));
+        have shift: K.binomial(n, Succ(n), h) ≈ f.mul(g.d()).coeff(n) := K.sum_congr(Succ(n), λ i hi => {
             have same: g.coeff(sub(Succ(n), i)) = g.coeff(Succ(sub(n, i))) := by rw(range_row_length(n, i, hi));
             K.mul_congr(K.refl(_), K.mul_congr(K.refl(f.coeff(i)), K.same_of_eq(same)))
         });
@@ -53,69 +53,69 @@ namespace Hurwitz<K: CommRing> {
     }
 
     // The coefficients up to `n` of a product need those of the factors.
-    theorem mul_congr_up_to(n: Nat, { f, f2, g, g2: Hurwitz<K> }, hf: ∀ i: Nat, i <= n → f.coeff(i) ≈ f2.coeff(i), hg: ∀ i: Nat, i <= n → g.coeff(i) ≈ g2.coeff(i)):
-        mul(f, g).coeff(n) ≈ mul(f2, g2).coeff(n)
+    theorem mul_congr_up_to(n: ℕ, { f, f2, g, g2: Hurwitz<K> }, hf: ∀ i <= n, f.coeff(i) ≈ f2.coeff(i), hg: ∀ i <= n, g.coeff(i) ≈ g2.coeff(i)):
+        f.mul(g).coeff(n) ≈ f2.mul(g2).coeff(n)
     {
         K.sum_congr(Succ(n), λ i hi => K.mul_congr(K.refl(_), K.mul_congr(hf(i, by omega), hg(sub(n, i), sub_le(n, i)))))
     }
 
-    theorem add_mul_coeff(n: Nat, f, g, h: Hurwitz<K>): mul(add(f, g), h).coeff(n) ≈ mul(f, h).coeff(n) + mul(g, h).coeff(n) {
+    theorem add_mul_coeff(n: ℕ, f, g, h: Hurwitz<K>): f.add(g).mul(h).coeff(n) ≈ f.mul(h).coeff(n) + g.mul(h).coeff(n) {
         match n generalizing (f, g, h) {
-            0 => by ring(mul_zero_coeff(add(f, g), h), mul_zero_coeff(f, h), mul_zero_coeff(g, h)),
+            0 => by ring(mul_zero_coeff(f.add(g), h), mul_zero_coeff(f, h), mul_zero_coeff(g, h)),
             m + 1 with (ih) => by ring(
-                mul_succ_coeff(add(f, g), h, m),
+                mul_succ_coeff(f.add(g), h, m),
                 mul_succ_coeff(f, h, m),
                 mul_succ_coeff(g, h, m),
-                ih(d(f), d(g), h),
-                ih(f, g, d(h)),
+                ih(f.d(), g.d(), h),
+                ih(f, g, h.d()),
             ),
         }
     }
 
-    theorem mul_comm_coeff(n: Nat, f, g: Hurwitz<K>): mul(f, g).coeff(n) ≈ mul(g, f).coeff(n) {
+    theorem mul_comm_coeff(n: ℕ, f, g: Hurwitz<K>): f.mul(g).coeff(n) ≈ g.mul(f).coeff(n) {
         match n generalizing (f, g) {
             0 => by ring(mul_zero_coeff(f, g), mul_zero_coeff(g, f)),
-            m + 1 with (ih) => by ring(mul_succ_coeff(f, g, m), mul_succ_coeff(g, f, m), ih(d(f), g), ih(f, d(g))),
+            m + 1 with (ih) => by ring(mul_succ_coeff(f, g, m), mul_succ_coeff(g, f, m), ih(f.d(), g), ih(f, g.d())),
         }
     }
 
-    theorem zero_mul_coeff(n: Nat, f, z: Hurwitz<K>, hz: ∀ i: Nat, z.coeff(i) ≈ 0): mul(z, f).coeff(n) ≈ 0 {
+    theorem zero_mul_coeff(n: ℕ, f, z: Hurwitz<K>, hz: ∀ i: ℕ, z.coeff(i) ≈ 0): z.mul(f).coeff(n) ≈ 0 {
         K.sum_zero(Succ(n), λ i _ => by ring(hz(i)))
     }
 
-    theorem one_mul_coeff(n: Nat, f: Hurwitz<K>): mul(constant(1), f).coeff(n) ≈ f.coeff(n) {
+    theorem one_mul_coeff(n: ℕ, f: Hurwitz<K>): mul(constant(1), f).coeff(n) ≈ f.coeff(n) {
         match n generalizing (f) {
             0 => by ring(mul_zero_coeff(constant(1), f)),
-            m + 1 with (ih) => by ring(mul_succ_coeff(constant(1), f, m), ih(d(f)), zero_mul_coeff(m, f, d(constant(1)), λ i => K.refl(0))),
+            m + 1 with (ih) => by ring(mul_succ_coeff(constant(1), f, m), ih(f.d()), zero_mul_coeff(m, f, d(constant(1)), λ i => K.refl(0))),
         }
     }
 
-    theorem mul_assoc_coeff(n: Nat, f, g, h: Hurwitz<K>): mul(mul(f, g), h).coeff(n) ≈ mul(f, mul(g, h)).coeff(n) {
+    theorem mul_assoc_coeff(n: ℕ, f, g, h: Hurwitz<K>): f.mul(g).mul(h).coeff(n) ≈ f.mul(g.mul(h)).coeff(n) {
         match n generalizing (f, g, h) {
             0 => by ring(
-                mul_zero_coeff(mul(f, g), h),
-                mul_zero_coeff(f, mul(g, h)),
+                mul_zero_coeff(f.mul(g), h),
+                mul_zero_coeff(f, g.mul(h)),
                 mul_zero_coeff(f, g),
                 mul_zero_coeff(g, h),
             ),
             m + 1 with (ih) => {
-                let fg := add(mul(d(f), g), mul(f, d(g)));
-                let gh := add(mul(d(g), h), mul(g, d(h)));
-                have left: mul(d(mul(f, g)), h).coeff(m) ≈ mul(fg, h).coeff(m) := mul_congr_up_to(m, λ i _ => mul_succ_coeff(f, g, i), λ i _ => K.refl(_));
-                have right: mul(f, d(mul(g, h))).coeff(m) ≈ mul(gh, f).coeff(m) :=
+                let fg := f.d().mul(g).add(f.mul(g.d()));
+                let gh := g.d().mul(h).add(g.mul(h.d()));
+                have left: f.mul(g).d().mul(h).coeff(m) ≈ fg.mul(h).coeff(m) := mul_congr_up_to(m, λ i _ => mul_succ_coeff(f, g, i), λ i _ => K.refl(_));
+                have right: f.mul(g.mul(h).d()).coeff(m) ≈ gh.mul(f).coeff(m) :=
                     K.trans(mul_congr_up_to(m, λ i _ => K.refl(_), λ i _ => mul_succ_coeff(g, h, i)), mul_comm_coeff(m, f, gh));
                 by ring(
-                    mul_succ_coeff(mul(f, g), h, m),
-                    mul_succ_coeff(f, mul(g, h), m),
+                    mul_succ_coeff(f.mul(g), h, m),
+                    mul_succ_coeff(f, g.mul(h), m),
                     left,
                     right,
-                    add_mul_coeff(m, mul(d(f), g), mul(f, d(g)), h),
-                    add_mul_coeff(m, mul(d(g), h), mul(g, d(h)), f),
-                    mul_comm_coeff(m, mul(d(g), h), f),
-                    mul_comm_coeff(m, mul(g, d(h)), f),
-                    ih(d(f), g, h),
-                    ih(f, d(g), h),
-                    ih(f, g, d(h)),
+                    add_mul_coeff(m, f.d().mul(g), f.mul(g.d()), h),
+                    add_mul_coeff(m, g.d().mul(h), g.mul(h.d()), f),
+                    mul_comm_coeff(m, g.d().mul(h), f),
+                    mul_comm_coeff(m, g.mul(h.d()), f),
+                    ih(f.d(), g, h),
+                    ih(f, g.d(), h),
+                    ih(f, g, h.d()),
                 )
             },
         }
@@ -154,7 +154,7 @@ inst fn Hurwitz::ring<K: CommRing> → CommRing<Hurwitz<K>> {
         mul_zero: λ f n => K.trans(Hurwitz::mul_comm_coeff(n, f, _), Hurwitz::zero_mul_coeff(n, f, Hurwitz { coeff: λ _ => 0 }, λ _ => K.refl(0))),
         add_mul: λ f g h n => Hurwitz::add_mul_coeff(n, f, g, h),
         mul_add: λ f g h n => K.trans(
-            Hurwitz::mul_comm_coeff(n, f, Hurwitz::add(g, h)),
+            Hurwitz::mul_comm_coeff(n, f, g.add(h)),
             K.trans(Hurwitz::add_mul_coeff(n, g, h, f), K.add_congr(Hurwitz::mul_comm_coeff(n, g, f), Hurwitz::mul_comm_coeff(n, h, f))),
         ),
         add_neg: λ f n => K.add_neg(f.coeff(n)),
@@ -164,12 +164,12 @@ inst fn Hurwitz::ring<K: CommRing> → CommRing<Hurwitz<K>> {
 
 namespace Hurwitz<K: CommRing> {
     // As equations between series, where `by ring` can use them.
-    theorem d_mul(f, g: Hurwitz<K>): d(f * g) ≈ d(f) * g + f * d(g) { λ n => mul_succ_coeff(f, g, n) }
+    theorem d_mul(f, g: Hurwitz<K>): (f * g).d() ≈ f.d() * g + f * g.d() { λ n => mul_succ_coeff(f, g, n) }
 
-    theorem constant_mul_coeff(n: Nat, c: K, f: Hurwitz<K>): (constant(c) * f).coeff(n) ≈ c * f.coeff(n) {
+    theorem constant_mul_coeff(n: ℕ, c: K, f: Hurwitz<K>): (constant(c) * f).coeff(n) ≈ c * f.coeff(n) {
         match n generalizing (f) {
             0 => mul_zero_coeff(constant(c), f),
-            m + 1 with (ih) => by ring(mul_succ_coeff(constant(c), f, m), ih(d(f)), zero_mul_coeff(m, f, d(constant(c)), λ i => K.refl(0))),
+            m + 1 with (ih) => by ring(mul_succ_coeff(constant(c), f, m), ih(f.d()), zero_mul_coeff(m, f, d(constant(c)), λ i => K.refl(0))),
         }
     }
 
@@ -188,17 +188,17 @@ namespace Hurwitz<K: CommRing> {
     }
 
     // A series is known from its value at zero and its derivative.
-    theorem ext({ f, g: Hurwitz<K> }, start: f.coeff(0) ≈ g.coeff(0), hd: d(f) ≈ d(g)): f ≈ g {
+    theorem ext({ f, g: Hurwitz<K> }, start: f.coeff(0) ≈ g.coeff(0), hd: f.d() ≈ g.d()): f ≈ g {
         λ n => match n {
             0 => start,
             m + 1 => hd(m),
         }
     }
 
-    theorem constant_of_d(f: Hurwitz<K>, hd: d(f) ≈ 0): f ≈ constant(f.coeff(0)) { ext(K.refl(_), hd) }
+    theorem constant_of_d(f: Hurwitz<K>, hd: f.d() ≈ 0): f ≈ constant(f.coeff(0)) { ext(K.refl(_), hd) }
 
     // `f' = c * f` has one solution for each value at zero.
-    theorem linear_unique({ c: K }, { f, g: Hurwitz<K> }, hf: d(f) ≈ constant(c) * f, hg: d(g) ≈ constant(c) * g, start: f.coeff(0) ≈ g.coeff(0)): f ≈ g {
+    theorem linear_unique({ c: K }, { f, g: Hurwitz<K> }, hf: f.d() ≈ constant(c) * f, hg: g.d() ≈ constant(c) * g, start: f.coeff(0) ≈ g.coeff(0)): f ≈ g {
         λ n => match n {
             0 => start,
             m + 1 with (ih) => by ring(hf(m), hg(m), constant_mul_coeff(m, c, f), constant_mul_coeff(m, c, g), ih),
@@ -212,12 +212,12 @@ namespace Hurwitz<K: CommRing> {
 
     theorem exp_add(a, b: K): exp(a) * exp(b) ≈ exp(a + b) {
         let product := exp(a) * exp(b);
-        have derivative: d(product) ≈ constant(a + b) * product := by ring(d_mul(exp(a), exp(b)), d_exp(a), d_exp(b), constant_add(a, b));
+        have derivative: product.d() ≈ constant(a + b) * product := by ring(d_mul(exp(a), exp(b)), d_exp(a), d_exp(b), constant_add(a, b));
         linear_unique(derivative, d_exp(a + b), K.trans(mul_zero_coeff(exp(a), exp(b)), K.one_mul(1)))
     }
 
     // `sin' = cos` and `cos' = -sin`.
-    fn sin_cos(n: Nat) → Pair<K, K> {
+    fn sin_cos(n: ℕ) → K × K {
         match n {
             0 => (0, 1),
             _ + 1 with (ih) => (ih.snd, -ih.fst),
@@ -231,10 +231,10 @@ namespace Hurwitz<K: CommRing> {
     theorem sin_sq_add_cos_sq: sin<K> * sin + cos<K> * cos ≈ 1 {
         let s: Hurwitz<K> := sin;
         let c: Hurwitz<K> := cos;
-        have flat: d(s * s + c * c) ≈ 0 := {
-            have ds: d(s) ≈ c := λ n => K.refl(_);
-            have dc: d(c) ≈ -s := λ n => K.refl(_);
-            have sum: d(s * s + c * c) ≈ d(s * s) + d(c * c) := λ n => K.refl(_);
+        have flat: (s * s + c * c).d() ≈ 0 := {
+            have ds: s.d() ≈ c := λ n => K.refl(_);
+            have dc: c.d() ≈ -s := λ n => K.refl(_);
+            have sum: (s * s + c * c).d() ≈ (s * s).d() + (c * c).d() := λ n => K.refl(_);
             by ring(sum, d_mul(s, s), d_mul(c, c), ds, dc)
         };
         ext(by ring(mul_zero_coeff(s, s), mul_zero_coeff(c, c)), flat)
@@ -244,13 +244,13 @@ namespace Hurwitz<K: CommRing> {
 // Newton's method for `1 / f`: each step doubles the number of coefficients
 // that are right.
 namespace Hurwitz<K: CommRing> {
-    fn Vanishes(m: Nat, f: Hurwitz<K>) → Sort { ∀ n: Nat, n < m → f.coeff(n) ≈ 0 }
+    fn Vanishes(m: ℕ, f: Hurwitz<K>) → Sort { ∀ n < m, f.coeff(n) ≈ 0 }
 
-    theorem vanishes_congr({ m: Nat }, { f, g: Hurwitz<K> }, h: f ≈ g, hf: Vanishes(m, f)): Vanishes(m, g) {
+    theorem vanishes_congr({ m: ℕ }, { f, g: Hurwitz<K> }, h: f ≈ g, hf: Vanishes(m, f)): Vanishes(m, g) {
         λ n hn => K.trans(K.symm(h(n)), hf(n, hn))
     }
 
-    theorem mul_vanishes({ a, b: Nat }, { f, g: Hurwitz<K> }, hf: Vanishes(a, f), hg: Vanishes(b, g)): Vanishes(a + b, f * g) {
+    theorem mul_vanishes({ a, b: ℕ }, { f, g: Hurwitz<K> }, hf: Vanishes(a, f), hg: Vanishes(b, g)): Vanishes(a + b, f * g) {
         λ n hn => K.sum_zero(Succ(n), λ i hi => {
             let j := sub(n, i);
             have total: j + i = n := sub_add_cancel(i, n, by omega);
@@ -263,21 +263,21 @@ namespace Hurwitz<K: CommRing> {
 
     fn error(f, g: Hurwitz<K>) → Hurwitz<K> { 1 - f * g }
 
-    fn newton_step(f, g: Hurwitz<K>) → Hurwitz<K> { g + g * error(f, g) }
+    fn newton_step(f, g: Hurwitz<K>) → Hurwitz<K> { g + g * f.error(g) }
 
-    fn newton_inverse(k: Nat, f, g: Hurwitz<K>) → Hurwitz<K> {
+    fn newton_inverse(k: ℕ, f, g: Hurwitz<K>) → Hurwitz<K> {
         match k {
             0 => g,
-            _ + 1 with (ih) => newton_step(f, ih),
+            _ + 1 with (ih) => f.newton_step(ih),
         }
     }
 
-    theorem newton_step_error(f, g: Hurwitz<K>): error(f, newton_step(f, g)) ≈ error(f, g) * error(f, g) { by ring }
+    theorem newton_step_error(f, g: Hurwitz<K>): f.error(f.newton_step(g)) ≈ f.error(g) * f.error(g) { by ring }
 
     // From `u * f(0) ≈ 1`, the first `2^k` coefficients are right after `k` steps.
-    theorem newton_inverse_error(k: Nat, f: Hurwitz<K>, { u: K }, hu: u * f.coeff(0) ≈ 1): Vanishes(pow(2, k), error(f, newton_inverse(k, f, constant(u)))) {
+    theorem newton_inverse_error(k: ℕ, f: Hurwitz<K>, { u: K }, hu: u * f.coeff(0) ≈ 1): Vanishes(pow(2, k), f.error(newton_inverse(k, f, constant(u)))) {
         match k {
-            0 => λ n hn => match n generalizing (hn) {
+            0 => λ n hn => match n {
                 0 => by ring(mul_zero_coeff(f, constant(u)), hu),
                 m + 1 => {
                     have small: Succ(m) < 1 := hn;
@@ -287,7 +287,7 @@ namespace Hurwitz<K: CommRing> {
             },
             j + 1 with (ih) => {
                 let g := newton_inverse(j, f, constant(u));
-                have doubled: Vanishes(pow(2, j) + pow(2, j), error(f, newton_step(f, g))) :=
+                have doubled: Vanishes(pow(2, j) + pow(2, j), f.error(f.newton_step(g))) :=
                     vanishes_congr(Hurwitz::ring.symm(newton_step_error(f, g)), mul_vanishes(ih, ih));
                 have twice: pow(2, Succ(j)) = pow(2, j) + pow(2, j) := pow_two_succ_add(j);
                 λ n hn => doubled(n, by omega)

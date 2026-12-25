@@ -14,31 +14,31 @@ import x86::Std::Nat;
 import x86::Std::List::{ List::foldl };
 
 namespace Lanes {
-    fn setLanes({ n, w: Nat }, x: Bits(n), lanes: List<Pair<Nat, Bits(w)>>) → Bits(n) { List::foldl(|y, l| Bits::splice(y, w * l.fst, l.snd), x, lanes) }
+    fn setLanes({ n, w: ℕ }, x: Bits(n), lanes: List<ℕ × Bits(w)>) → Bits(n) { List::foldl(λ y l => y.splice(w * l.fst, l.snd), x, lanes) }
 
     // An index counts lanes modulo their number.
-    fn laneAt({ n: Nat }, w, i: Nat, x: Bits(n)) → Bits(w) { Bits::slice(x, (w * i) % n, w) }
+    fn laneAt({ n: ℕ }, w, i: ℕ, x: Bits(n)) → Bits(w) { x.slice((w * i) % n, w) }
 
-    fn setLaneAt({ n, w: Nat }, i: Nat, x: Bits(n), y: Bits(w)) → Bits(n) { Bits::splice(x, (w * i) % n, y) }
+    fn setLaneAt({ n, w: ℕ }, i: ℕ, x: Bits(n), y: Bits(w)) → Bits(n) { x.splice((w * i) % n, y) }
 
-    fn mapLanes({ n: Nat }, w: Nat, f: Bits(w) → Bits(w), x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| f(Bits::lane(x, w, i))) }
+    fn mapLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w), x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(x.lane(w, i))) }
 
-    fn zipLanes({ n: Nat }, w: Nat, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| f(Bits::lane(x, w, i), Bits::lane(y, w, i))) }
+    fn zipLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(x.lane(w, i), y.lane(w, i))) }
 
-    fn zipLanes3({ n: Nat }, w: Nat, f: Bits(w) → Bits(w) → Bits(w) → Bits(w), x, y, z: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| f(Bits::lane(x, w, i), Bits::lane(y, w, i), Bits::lane(z, w, i))) }
+    fn zipLanes3({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w) → Bits(w), x, y, z: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(x.lane(w, i), y.lane(w, i), z.lane(w, i))) }
 
-    fn reverseLanes({ n: Nat }, w: Nat, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| Bits::lane(x, w, (n / w) - 1 - i)) }
+    fn reverseLanes({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => x.lane(w, (n / w) - 1 - i)) }
 
     // The width of the blocks that most shuffles stay inside.
-    fn blockBits(n: Nat) → Nat { min(n, 128) }
+    fn blockBits(n: ℕ) → ℕ { min(n, 128) }
 
     fn clamp(low, high, v: Int) → Int { if blt(v, low) { low } else if blt(high, v) { high } else { v } }
 
-    fn saturateSigned(w: Nat, v: Int) → Bits(w) { Bits::ofInt(w, clamp(int_neg(OfNat(pow(2, w - 1))), OfNat(pow(2, w - 1) - 1), v)) }
+    fn saturateSigned(w: ℕ, v: Int) → Bits(w) { Bits::ofInt(w, clamp(int_neg(OfNat(pow(2, w - 1))), OfNat(pow(2, w - 1) - 1), v)) }
 
-    fn saturateUnsigned(w: Nat, v: Int) → Bits(w) { Bits::ofInt(w, clamp(OfNat(0), OfNat(pow(2, w) - 1), v)) }
+    fn saturateUnsigned(w: ℕ, v: Int) → Bits(w) { Bits::ofInt(w, clamp(OfNat(0), OfNat(pow(2, w) - 1), v)) }
 
-    fn trailingZeros({ n: Nat }, x: Bits(n)) → Nat { List::headD(Bits::onePositions(x), n) }
+    fn trailingZeros({ n: ℕ }, x: Bits(n)) → ℕ { x.onePositions().headD(n) }
 
-    fn leadingZeros({ n: Nat }, x: Bits(n)) → Nat { if beq(x, bv(0, n)) { n } else { n - 1 - Nat::log2(Bits::toNat(x)) } }
+    fn leadingZeros({ n: ℕ }, x: Bits(n)) → ℕ { if beq(x, bv(0, n)) { n } else { n - 1 - x.toNat().log2() } }
 }

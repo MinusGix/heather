@@ -10,8 +10,8 @@ import x86::Std::Nat;
 fn Lts(Label, State: Sort) → Sort(1) { State → Label → State → Sort }
 
 inductive Steps<L, σ>(S: Lts(L, σ)): σ → List<L> → σ → Sort {
-    nil(s: σ): Steps(S, s, Nil, s),
-    cons(s, t, u: σ, l: L, ls: List<L>, step: S(s, l, t), rest: Steps(S, t, ls, u)): Steps(S, s, Cons(l, ls), u)
+    nil(s: σ): Steps(S, s, [], s),
+    cons(s, t, u: σ, l: L, ls: List<L>, step: S(s, l, t), rest: Steps(S, t, ls, u)): Steps(S, s, [l, ..ls], u)
 }
 
 namespace Lts {
@@ -25,18 +25,18 @@ namespace Lts {
 fn Always<L, σ>(S: Lts(L, σ), s: σ, P: σ → Sort) → Sort { (t: σ) → Lts::Reachable<_, _>(S, s, t) → P(t) }
 
 // The events of a finite run, where each step has an agent and shows an event or is silent.
-inductive Trace<σ, A, E>(S: Lts(Pair<A, Option<E>>, σ)): σ → List<Pair<A, E>> → σ → Sort {
-    nil(s: σ): Trace(S, s, Nil, s),
-    event(s, t, u: σ, i: A, e: E, h: List<Pair<A, E>>, step: S(s, (i, Some(e)), t), rest: Trace(S, t, h, u)): Trace(S, s, Cons((i, e), h), u),
-    silent(s, t, u: σ, i: A, h: List<Pair<A, E>>, step: S(s, (i, None), t), rest: Trace(S, t, h, u)): Trace(S, s, h, u)
+inductive Trace<σ, A, E>(S: Lts(A × Option<E>, σ)): σ → List<A × E> → σ → Sort {
+    nil(s: σ): Trace(S, s, [], s),
+    event(s, t, u: σ, i: A, e: E, h: List<A × E>, step: S(s, (i, Some(e)), t), rest: Trace(S, t, h, u)): Trace(S, s, [(i, e), ..h], u),
+    silent(s, t, u: σ, i: A, h: List<A × E>, step: S(s, (i, None), t), rest: Trace(S, t, h, u)): Trace(S, s, h, u)
 }
 
 namespace Lts {
     // An infinite run.
     record Run<L, σ>(S: Lts(L, σ)) {
-        state: Nat → σ,
-        label: Nat → L,
-        step: (t: Nat) → S(state(t), label(t), state(t + 1))
+        state: ℕ → σ,
+        label: ℕ → L,
+        step: (t: ℕ) → S(state(t), label(t), state(t + 1))
     }
 
     // Every step of `S` is a step of `T`.

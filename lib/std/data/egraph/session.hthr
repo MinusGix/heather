@@ -3,27 +3,27 @@ import self::search;
 
 struct ESession<Op, R> {
     g: EGraph<Op, R>,
-    weight: Op → Nat,
+    weight: Op → ℕ,
     table: DataNatMap<EChoice<Op>>,
 }
 
-fn eg_start_search<Op, R>(g: EGraph<Op, R>, w: Op → Nat) → ESession<Op, R> { ESession::mk(g, w, eg_extract_table(eg_size(g), g, w)) }
+fn eg_start_search<Op, R>(g: EGraph<Op, R>, w: Op → ℕ) → ESession<Op, R> { ESession::mk(g, w, eg_extract_table(eg_size(g), g, w)) }
 
-fn eg_session_extract<Op, R>(s: ESession<Op, R>, i: Nat) → Option<EChoice<Op>> { nat_map_get(s.table, eg_find(s.g, i)) }
+fn eg_session_extract<Op, R>(s: ESession<Op, R>, i: ℕ) → Option<EChoice<Op>> { nat_map_get(s.table, eg_find(s.g, i)) }
 
 fn eg_advance<Op, R>(s: ESession<Op, R>, b: EGraph<Op, R>) → ESession<Op, R> { ESession::mk(b, s.weight, eg_update_costs(s.g, b, s.weight, s.table).table) }
 
-fn eg_prices<Op, R>(s: ESession<Op, R>) → EPrices<Op, R> { EPrices::mk<Op, R>(eg_session_extract(s), |b: EGraph<Op, R>, i: Nat| eg_session_extract(eg_advance(s, b), i)) }
+fn eg_prices<Op, R>(s: ESession<Op, R>) → EPrices<Op, R> { EPrices::mk<Op, R>(eg_session_extract(s), λ(b: EGraph<Op, R>, i: ℕ) => eg_session_extract(eg_advance(s, b), i)) }
 
-fn eg_session_search<Op, R, D>(s: ESession<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: Nat) → ESearch<Op, R, D> { eg_search(s.g, eq, rules, guards, root, eg_prices(s)) }
+fn eg_session_search<Op, R, D>(s: ESession<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: ℕ) → ESearch<Op, R, D> { eg_search(s.g, eq, rules, guards, root, eg_prices(s)) }
 
-fn eg_session_step<Op, R, D>(s: ESession<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: Nat) → ESession<Op, R> {
+fn eg_session_step<Op, R, D>(s: ESession<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: ℕ) → ESession<Op, R> {
     match eg_winner(eg_session_search(s, eq, rules, guards, root)) {
         None => s,
         Some(x) => eg_advance(s, x.branch),
     }
 }
 
-theorem eg_initial_price<Op, R>(g: EGraph<Op, R>, w: Op → Nat, i: Nat): eg_session_extract(eg_start_search(g, w), i) == eg_extract(g, w, i) { Refl() }
+theorem eg_initial_price<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, i: ℕ): eg_session_extract(eg_start_search(g, w), i) = eg_extract(g, w, i) { Refl() }
 
-theorem eg_session_idle<Op, R, D>(s: ESession<Op, R>, eq: Op → Op → Bool, guards: List<UfEdge<D>>, root: Nat): eg_session_step(s, eq, Nil, guards, root) == s { Refl() }
+theorem eg_session_idle<Op, R, D>(s: ESession<Op, R>, eq: Op → Op → Bool, guards: List<UfEdge<D>>, root: ℕ): eg_session_step(s, eq, [], guards, root) = s { Refl() }

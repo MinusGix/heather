@@ -27,7 +27,7 @@ namespace Native {
     // Without the optimizer, which takes the store away, since nobody can see it.
     fn mark_program → Compiled { compile(Target::usual, plain_convention, [mark_and_wait]) }
 
-    theorem mark_compiles: mark_program.ok = true { Refl() }
+    theorem mark_compiles: mark_program.ok { Refl() }
 
     // The callers know that it changes the first buffer.
     theorem mark_tells: (mark_program.layout.sums(mark_and_wait.f)).wrote = [first_own] { Refl() }

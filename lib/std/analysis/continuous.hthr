@@ -33,7 +33,7 @@ namespace UnifCont<K: OrderedField>({ d: K → Sort }, { f: K → K }) {
 
     theorem of_deriv({ p: K → K }, { m: K }, hf: Deriv(d, f, p), bp: Bounded(d, p, m)): UnifCont(d, f) { λ e he => hf.close(bp, he) }
 
-    theorem converges({ xs: Nat → K }, { x: K }, hf: UnifCont(d, f), dx: d(x), dxs: ∀ n: Nat, d(xs(n)), hx: SeqConverges(xs, x)): SeqConverges(f ∘ xs, f(x)) {
+    theorem converges({ xs: ℕ → K }, { x: K }, hf: UnifCont(d, f), dx: d(x), dxs: ∀ n: ℕ, d(xs(n)), hx: SeqConverges(xs, x)): SeqConverges(f ∘ xs, f(x)) {
         λ e he => {
             let ⟨t, ht, near⟩ := hf(e, he);
             hx(t, ht).map(λ n close => near(x, xs(n), t, ⟨dx, dxs(n), close⟩, K.le_refl(t)))

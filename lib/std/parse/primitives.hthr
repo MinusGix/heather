@@ -58,7 +58,7 @@ namespace Parser<T> {
     theorem recognize_reads<A>({ pick: T → Option<A> }, { expected: String }, { x: T }, { a: A }, picked: pick(x) = Some(a), more: List<T>): recognize(pick, expected).Reads([x], a, more) {
         λ _ begin here => {
             have ⟨item, later⟩ := Cursor::rest_iff.mp(here);
-            rw(recognize, item, (picked: Option::bind(Some(x), pick) = Some(a)));
+            rw(recognize, item, (picked: Some(x).bind(pick) = Some(a)));
             ⟨_, Refl(), Refl(), later⟩
         }
     }

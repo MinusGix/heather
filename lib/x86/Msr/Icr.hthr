@@ -29,7 +29,7 @@ inductive Shorthand {
 }
 
 namespace Shorthand {
-    fn position(x: Shorthand) → Nat {
+    fn position(x: Shorthand) → ℕ {
         match x {
             none => 0,
             self => 1,
@@ -40,21 +40,21 @@ namespace Shorthand {
 }
 
 instance DecidableEq<Shorthand> {
-    beq := |a, b| beq(Shorthand::position(a), Shorthand::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Icr {
-    fn vector(v: Bits(64)) → Bits(8) { Bits::slice(v, 0, 8) }
+    fn vector(v: Bits(64)) → Bits(8) { v.slice(0, 8) }
 
-    fn logical(v: Bits(64)) → Bool { Bits::bit(v, 11) }
+    fn logical(v: Bits(64)) → Bool { v.bit(11) }
 
-    fn asserts(v: Bits(64)) → Bool { Bits::bit(v, 14) }
+    fn asserts(v: Bits(64)) → Bool { v.bit(14) }
 
-    fn levelTriggered(v: Bits(64)) → Bool { Bits::bit(v, 15) }
+    fn levelTriggered(v: Bits(64)) → Bool { v.bit(15) }
 
-    fn toAll(v: Bits(64)) → Bool { Bits::bit(v, 19) }
+    fn toAll(v: Bits(64)) → Bool { v.bit(19) }
 
-    fn target(v: Bits(64)) → Bits(32) { Bits::slice(v, 32, 32) }
+    fn target(v: Bits(64)) → Bits(32) { v.slice(32, 32) }
 
     fn shorthand_match(x, y: Bool) → Shorthand {
         match (x, y) {
@@ -65,7 +65,7 @@ namespace Icr {
         }
     }
 
-    fn shorthand(v: Bits(64)) → Shorthand { shorthand_match(toAll(v), Bits::bit(v, 18)) }
+    fn shorthand(v: Bits(64)) → Shorthand { shorthand_match(toAll(v), v.bit(18)) }
 
     fn destination(own: Bits(32), v: Bits(64)) → Destination {
         match shorthand(v) {
@@ -76,17 +76,17 @@ namespace Icr {
         }
     }
 
-    fn toSelf(v: Bits(64)) → Bits(64) { Bits::setBit(v, 18, true) }
+    fn toSelf(v: Bits(64)) → Bits(64) { v.setBit(18, true) }
 
     fn post(s: ApicSignal, d: Destination) → Sem(Unit) { Sem::askPlatform(PlatformReq::ipi(ApicMessage(signal = s, dest = d))) }
 
-    fn report(e: ApicError) → Sem(Unit) { Registers::writeApic(|x| Apic::fail(x, e)) }
+    fn report(e: ApicError) → Sem(Unit) { Registers::writeApic(λ x => x.fail(e)) }
 
     // A level-triggered command usually acts as an edge, or sends nothing if it lowers the level.
     // Broadcasts and rarer modes may differ.
     fn oddLevel(v: Bits(64)) → Sem(Bool) {
-        let broadcast = toAll(v) || beq(target(v), Bits::allOnes(32));
-        if (! broadcast) && List::contains([DeliveryMode::fixed, DeliveryMode::nmi], DeliveryMode::of(v)) { Sem::showsBare(Choice::apicCornersFree) } else { Sem::anyBool }
+        let broadcast := toAll(v) || beq(target(v), Bits::allOnes(32));
+        if (! broadcast) && [DeliveryMode::fixed, DeliveryMode::nmi].contains(DeliveryMode::of(v)) { Sem::showsBare(Choice::apicCornersFree) } else { Sem::anyBool }
     }
 
     // A request for level triggering is followed or, as Intel documents, ignored.
@@ -94,34 +94,34 @@ namespace Icr {
 
     // A disabled controller may still take its own interrupt. An illegal vector may stay unsent.
     fn sendFixed(v: Bits(64)) → Sem(Unit) {
-        let own = CpuModel::apicId((<- Sem::cpu));
-        let dest = destination(own, v);
+        let own := (<- Sem::cpu).apicId();
+        let dest := destination(own, v);
         let t <- trigger(v);
-        <- Sem::when(Destination::includes(own, dest) && (! (<- Sem::ask(Req::readApic)).enabled), Sem::maybe(Registers::writeApic(|x| Apic::admit(x, vector(v), t))));
+        <- Sem::when(Destination::includes(own, dest) && (! (<- Sem::ask(Req::readApic)).enabled), Registers::writeApic(λ x => x.admit(vector(v), t)).maybe());
         if Apic::legalVector(vector(v)) { post(ApicSignal::fixed(vector(v), t), dest) } else {
             <- report(ApicError::sentIllegal);
-            Sem::maybe(post(ApicSignal::fixed(vector(v), t), dest))
+            post(ApicSignal::fixed(vector(v), t), dest).maybe()
         }
     }
 
     // The short forms that include the sender are valid only for ordinary interrupts.
     fn sendSpecial(v: Bits(64), s: ApicSignal) → Sem(Unit) {
-        let own = CpuModel::apicId((<- Sem::cpu));
+        let own := (<- Sem::cpu).apicId();
         if beq(shorthand(v), Shorthand::none) || beq(shorthand(v), Shorthand::allExcludingSelf) { post(s, destination(own, v)) } else {
-            <- Sem::maybe(Fault::gp);
-            <- Sem::maybe(post(s, Destination::one(own)));
-            Sem::when(beq(shorthand(v), Shorthand::allIncludingSelf), Sem::maybe(post(s, Destination::allBut(own))))
+            <- Fault::gp.maybe();
+            <- post(s, Destination::one(own)).maybe();
+            Sem::when(beq(shorthand(v), Shorthand::allIncludingSelf), post(s, Destination::allBut(own)).maybe())
         }
     }
 
     // A mode that x2APIC reserves. At most one destination is reached; after a broadcast it may be
     // the sender.
     fn sendToLowest(v: Bits(64)) → Sem(Unit) {
-        <- Sem::maybe(Fault::gp);
-        <- Sem::when(! Apic::legalVector(vector(v)), Sem::maybe(report(ApicError::sentIllegal)));
+        <- Fault::gp.maybe();
+        <- Sem::when(! Apic::legalVector(vector(v)), report(ApicError::sentIllegal).maybe());
         let chosen <- Sem::anyBits(32);
-        <- Sem::when(! (<- Sem::quirk(Quirk::amdApic)), Sem::maybe(report(ApicError::lowestRefused)));
-        Sem::when(beq(shorthand(v), Shorthand::allExcludingSelf) || Destination::includes(chosen, destination(CpuModel::apicId((<- Sem::cpu)), v)), post(ApicSignal::fixed(vector(v), (<- trigger(v))), Destination::one(chosen)))
+        <- Sem::when(! (<- Sem::quirk(Quirk::amdApic)), report(ApicError::lowestRefused).maybe());
+        Sem::when(beq(shorthand(v), Shorthand::allExcludingSelf) || Destination::includes(chosen, destination((<- Sem::cpu).apicId(), v)), post(ApicSignal::fixed(vector(v), (<- trigger(v))), Destination::one(chosen)))
     }
 
     // The vector of INIT must be zero. A startup signal may be lost.
@@ -142,8 +142,8 @@ namespace Icr {
     // cluster's number. Intel reserves the largest ID, so it and its cluster count as wide too.
     // SDM 3A 13.12.1.3 and 13.12.10.1.
     fn wideTarget(amd: Bool, v: Bits(64)) → Bool {
-        let first = if amd { bv(0x2000000, 32) } else if logical(v) { bv(0x7FF0000, 32) } else { bv(0x7FFF, 32) };
-        beq(shorthand(v), Shorthand::none) && bne(target(v), Bits::allOnes(32)) && (! Bits::ult(target(v), first))
+        let first := if amd { bv(0x2000000, 32) } else if logical(v) { bv(0x7FF0000, 32) } else { bv(0x7FFF, 32) };
+        beq(shorthand(v), Shorthand::none) && bne(target(v), Bits::allOnes(32)) && (! target(v).ult(first))
     }
 
     // A command to lower a level may send nothing.
@@ -155,8 +155,8 @@ namespace Icr {
     // The request is recorded at once. SDM 3A 13.12.11, APM 2 16.15. A disabled controller may
     // refuse it.
     fn sendToSelf(x: Bits(8)) → Sem(Unit) {
-        let enabled = (<- Sem::ask(Req::readApic)).enabled;
+        let enabled := (<- Sem::ask(Req::readApic)).enabled;
         <- Sem::when(! enabled, { Fault::gpIf((<- Sem::showsBare(Choice::apicCornersFree))) });
-        if enabled && Apic::legalVector(x) { Registers::writeApic(|y| Apic::request(y, x, Trigger::edge)) } else { sendFixed(toSelf(Bits::zext(64, x))) }
+        if enabled && Apic::legalVector(x) { Registers::writeApic(λ y => y.request(x, Trigger::edge)) } else { sendFixed(toSelf(Bits::zext(64, x))) }
     }
 }

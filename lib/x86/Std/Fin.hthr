@@ -1,23 +1,23 @@
 // Numbers below a bound. This file is ours.
 import x86::Std::Nat;
 
-record Fin(n: Nat) {
-    val: Nat,
+record Fin(n: ℕ) {
+    val: ℕ,
     isLt: Lt(val, n)
 }
 
 namespace Fin {
-    theorem above_zero(n: Nat): Lt(0, Succ(n)) { by omega }
+    theorem above_zero(n: ℕ): Lt(0, Succ(n)) { by omega }
 
-    theorem both_up(a, n: Nat, h: Lt(a, n)): Lt(Succ(a), Succ(n)) { by omega }
+    theorem both_up(a, n: ℕ, h: Lt(a, n)): Lt(Succ(a), Succ(n)) { by omega }
 
-    fn first(n: Nat) → Fin(Succ(n)) { Fin(val = 0, isLt = above_zero(n)) }
+    fn first(n: ℕ) → Fin(Succ(n)) { Fin(val = 0, isLt = above_zero(n)) }
 
-    fn succ({ n: Nat }, i: Fin(n)) → Fin(Succ(n)) { Fin(val = Succ(i.val), isLt = both_up(i.val, n, i.isLt)) }
+    fn succ({ n: ℕ }, i: Fin(n)) → Fin(Succ(n)) { Fin(val = Succ(i.val), isLt = both_up(i.val, n, i.isLt)) }
 
-    fn same({ n: Nat }, i, j: Fin(n)) → Bool { beq(i.val, j.val) }
+    fn same({ n: ℕ }, i, j: Fin(n)) → Bool { beq(i.val, j.val) }
 }
 
-instance({ n: Nat }) DecidableEq<Fin(n)> {
+instance({ n: ℕ }) DecidableEq<Fin(n)> {
     beq := Fin::same
 }

@@ -18,21 +18,21 @@ theorem functor_preserves_inverse.[u, v](C: Category.[u], D: Category.[v], G: Gr
 
 // Compose by induction on the second path. Thus the right unit computes
 // and the other laws are higher paths obtained by ordinary based induction.
-fn path_sym<A>(x, y: A, p: x == y) → y == x { J(|z: A, q: x == z| z == x, Refl(), p) }
+fn path_sym<A>(x, y: A, p: x = y) → y = x { J(λ(z: A, q: x = z) => z = x, Refl(), p) }
 
-fn path_trans<A>(x, y, z: A, p: x == y, q: y == z) → x == z { J(|t: A, r: y == t| x == t, p, q) }
+fn path_trans<A>(x, y, z: A, p: x = y, q: y = z) → x = z { J(λ(t: A, r: y = t) => x = t, p, q) }
 
-theorem path_lid<A>(x, y: A, p: x == y): path_trans(x, x, y, Refl(), p) == p { J(|t: A, q: x == t| path_trans(x, x, t, Refl(), q) == q, Refl(), p) }
+theorem path_lid<A>(x, y: A, p: x = y): path_trans(x, x, y, Refl(), p) = p { J(λ(t: A, q: x = t) => path_trans(x, x, t, Refl(), q) = q, Refl(), p) }
 
-theorem path_rid<A>(x, y: A, p: x == y): path_trans(x, y, y, p, Refl()) == p { Refl() }
+theorem path_rid<A>(x, y: A, p: x = y): path_trans(x, y, y, p, Refl()) = p { Refl() }
 
-theorem path_assoc<A>(w, x, y, z: A, p: w == x, q: x == y, r: y == z): path_trans(w, y, z, path_trans(w, x, y, p, q), r) == path_trans(w, x, z, p, path_trans(x, y, z, q, r)) { J(|t: A, s: y == t| path_trans(w, y, t, path_trans(w, x, y, p, q), s) == path_trans(w, x, t, p, path_trans(x, y, t, q, s)), Refl(), r) }
+theorem path_assoc<A>(w, x, y, z: A, p: w = x, q: x = y, r: y = z): path_trans(w, y, z, path_trans(w, x, y, p, q), r) = path_trans(w, x, z, p, path_trans(x, y, z, q, r)) { J(λ(t: A, s: y = t) => path_trans(w, y, t, path_trans(w, x, y, p, q), s) = path_trans(w, x, t, p, path_trans(x, y, t, q, s)), Refl(), r) }
 
-theorem path_retr<A>(x, y: A, p: x == y): path_trans(x, y, x, p, path_sym(x, y, p)) == Refl() { J(|t: A, q: x == t| path_trans(x, t, x, q, path_sym(x, t, q)) == Refl(), Refl(), p) }
+theorem path_retr<A>(x, y: A, p: x = y): path_trans(x, y, x, p, path_sym(x, y, p)) = Refl() { J(λ(t: A, q: x = t) => path_trans(x, t, x, q, path_sym(x, t, q)) = Refl(), Refl(), p) }
 
-theorem path_sect<A>(x, y: A, p: x == y): path_trans(y, x, y, path_sym(x, y, p), p) == Refl() { J(|t: A, q: x == t| path_trans(t, x, t, path_sym(x, t, q), q) == Refl(), Refl(), p) }
+theorem path_sect<A>(x, y: A, p: x = y): path_trans(y, x, y, path_sym(x, y, p), p) = Refl() { J(λ(t: A, q: x = t) => path_trans(t, x, t, path_sym(x, t, q), q) = Refl(), Refl(), p) }
 
-theorem composition_congr<A, B, T>(m: A → B → T, f, f2: A, g, g2: B, p: f == f2, q: g == g2): m(f, g) == m(f2, g2) { J(|t: A, s: f == t| m(f, g) == m(t, g2), J(|b: B, r: g == b| m(f, g) == m(f, b), Refl(), q), p) }
+theorem composition_congr<A, B, T>(m: A → B → T, f, f2: A, g, g2: B, p: f = f2, q: g = g2): m(f, g) = m(f2, g2) { J(λ(t: A, s: f = t) => m(f, g) = m(t, g2), J(λ(b: B, r: g = b) => m(f, g) = m(f, b), Refl(), q), p) }
 
 fn path_category(A: Sort) → Category.[0] { Category::mk(A, λ x y => x == y, λ x y f g => f == g, λ x => Refl(), λ x y z f g => path_trans(x, y, z, f, g), λ x y f => Refl(), λ x y f g p => path_sym(f, g, p), λ x y f g h p q => path_trans(f, g, h, p, q), λ x y z f f2 g g2 p q => composition_congr(path_trans(x, y, z), f, f2, g, g2, p, q), λ x y f => path_lid(x, y, f), λ x y f => path_rid(x, y, f), λ w x y z f g h => path_assoc(w, x, y, z, f, g, h)) }
 
@@ -41,7 +41,7 @@ fn path_groupoid(A: Sort) → Groupoid(path_category(A)) { Groupoid::mk(λ x y f
 // The nonidentity loop here is a groupoid arrow, not a path in Unit.
 fn BZ2() → Category.[0] { Category::mk(Unit, λ x y => Bool, λ x y f g => f == g, λ x => false, λ x y z => Bool::xor, λ x y f => Refl(), λ x y f g p => path_sym(f, g, p), λ x y f g h p q => path_trans(f, g, h, p, q), λ x y z f f2 g g2 p q => composition_congr(Bool::xor, f, f2, g, g2, p, q), λ x y f => Refl(), λ x y f => Bool::xor_false_r(f), λ w x y z => Bool::xor_assoc) }
 
-theorem xor_self_identity(f: Bool): Bool::xor(f, f) == false {
+theorem xor_self_identity(f: Bool): f.xor(f) = false {
     match f {
         false => Refl(),
         true => Refl()
@@ -63,16 +63,16 @@ fn product_groupoid(C, D: Category.[0], G: Groupoid(C), H: Groupoid(D)) → Grou
 theorem inverse_involutive.[u](C: Category.[u], G: Groupoid(C), x, y: C.obj, f: C.hom(x, y)): C.eqv(x, y, G.inverse(y, x, G.inverse(x, y, f)), f) { inverse_unique(C, y, x, G.inverse(x, y, f), G.inverse(y, x, G.inverse(x, y, f)), f, G.inv_sect(y, x, G.inverse(x, y, f)), G.inv_sect(x, y, f)) }
 
 theorem inverse_respects.[u](C: Category.[u], G: Groupoid(C), x, y: C.obj, f, g: C.hom(x, y), p: C.eqv(x, y, f, g)): C.eqv(y, x, G.inverse(x, y, f), G.inverse(x, y, g)) {
-    let b = G.inverse(x, y, g);
+    let b := G.inverse(x, y, g);
     inverse_unique(C, x, y, f, G.inverse(x, y, f), b, G.inv_sect(x, y, f), C.htrans(x, x, C.comp(x, y, x, f, b), C.comp(x, y, x, g, b), C.ident(x), C.resp(x, y, x, f, g, b, b, p, C.hrefl(y, x, b)), G.inv_retr(x, y, g)))
 }
 
 theorem inverse_composite.[u](C: Category.[u], G: Groupoid(C), x, y, z: C.obj, f: C.hom(x, y), g: C.hom(y, z)): C.eqv(z, x, G.inverse(x, z, C.comp(x, y, z, f, g)), C.comp(z, y, x, G.inverse(y, z, g), G.inverse(x, y, f))) {
-    let a = G.inverse(x, y, f);
-    let b = G.inverse(y, z, g);
-    let fg = C.comp(x, y, z, f, g);
-    let ba = C.comp(z, y, x, b, a);
-    let t = C.comp(x, z, x, fg, ba);
-    let u = C.comp(x, y, x, C.comp(x, z, y, fg, b), a);
+    let a := G.inverse(x, y, f);
+    let b := G.inverse(y, z, g);
+    let fg := C.comp(x, y, z, f, g);
+    let ba := C.comp(z, y, x, b, a);
+    let t := C.comp(x, z, x, fg, ba);
+    let u := C.comp(x, y, x, C.comp(x, z, y, fg, b), a);
     inverse_unique(C, x, z, fg, G.inverse(x, z, fg), ba, G.inv_sect(x, z, fg), C.htrans(x, x, t, u, C.ident(x), C.hsym(x, x, u, t, C.assoc(x, z, y, x, fg, b, a)), C.htrans(x, x, u, C.comp(x, y, x, f, a), C.ident(x), C.resp(x, y, x, C.comp(x, z, y, fg, b), f, a, a, cancel_section(C, y, z, x, g, b, G.inv_retr(y, z, g), f), C.hrefl(y, x, a)), G.inv_retr(x, y, f))))
 }
