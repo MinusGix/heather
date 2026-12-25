@@ -254,6 +254,13 @@ forms = ["add_big", "add_big_to"]
 why = """As fast as gcc, and the carry comes without a jump. gcc has four instructions fewer, and that costs nothing here, since each word waits for the carry of the last. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two."""
 instructions = 16.34
 
+[mul_25519]
+asks = "Products of two words that need two words"
+item = "product"
+forms = ["mul_25519"]
+why = """"""
+instructions = 0
+
 [queens]
 asks = "A function that calls itself in a loop"
 item = "queen"

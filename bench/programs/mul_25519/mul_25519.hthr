@@ -1,0 +1,60 @@
+import std::word;
+import std::data::vec::array;
+import native::native;
+
+struct Fe {
+    x0: u64,
+    x1: u64,
+    x2: u64,
+    x3: u64,
+    x4: u64,
+}
+
+fn both(x, y: u64) → u64 × u64 { (x * y, Native::high_half(x, y)) }
+
+fn low(a, b: u64) → u64 { a * b >> 13 }
+
+fn high(a, b: u64) → u64 { Native::high_half(a, b) }
+
+fn mul(x, y: Fe) → Fe {
+    let a0 := x.x0 << 6;
+    let a1 := x.x1 << 6;
+    let a2 := x.x2 << 6;
+    let a3 := x.x3 << 6;
+    let a4 := x.x4 << 6;
+    let b0 := y.x0 << 7;
+    let b1 := y.x1 << 7;
+    let b2 := y.x2 << 7;
+    let b3 := y.x3 << 7;
+    let b4 := y.x4 << 7;
+    let t0 := low(a0, b0);
+    let t1 := high(a0, b0) + low(a0, b1) + low(a1, b0);
+    let t2 := high(a0, b1) + high(a1, b0) + low(a0, b2) + low(a1, b1) + low(a2, b0);
+    let t3 := high(a0, b2) + high(a1, b1) + high(a2, b0) + low(a0, b3) + low(a1, b2) + low(a2, b1) + low(a3, b0);
+    let t4 := high(a0, b3) + high(a1, b2) + high(a2, b1) + high(a3, b0) + low(a0, b4) + low(a1, b3) + low(a2, b2) + low(a3, b1) + low(a4, b0);
+    let t5 := high(a0, b4) + high(a1, b3) + high(a2, b2) + high(a3, b1) + high(a4, b0) + low(a1, b4) + low(a2, b3) + low(a3, b2) + low(a4, b1);
+    let t6 := high(a1, b4) + high(a2, b3) + high(a3, b2) + high(a4, b1) + low(a2, b4) + low(a3, b3) + low(a4, b2);
+    let t7 := high(a2, b4) + high(a3, b3) + high(a4, b2) + low(a3, b4) + low(a4, b3);
+    let t8 := high(a3, b4) + high(a4, b3) + low(a4, b4);
+    let t9 := high(a4, b4);
+    let r0 := t0 + 19 * t5;
+    let r1 := t1 + 19 * t6;
+    let r2 := t2 + 19 * t7;
+    let r3 := t3 + 19 * t8;
+    let r4 := t4 + 19 * t9;
+    let mask := 0x7FFFFFFFFFFFF;
+    Fe {
+        x0: (r0 & mask) + 19 * (r4 >> 51),
+        x1: (r1 & mask) + (r0 >> 51),
+        x2: (r2 & mask) + (r1 >> 51),
+        x3: (r3 & mask) + (r2 >> 51),
+        x4: (r4 & mask) + (r3 >> 51),
+    }
+}
+
+fn load(x: [u64; 5]) → Fe { Fe { x0: x[0], x1: x[1], x2: x[2], x3: x[3], x4: x[4] } }
+
+fn mul_25519(to, x, y: [u64; 5]) → [u64; 5] {
+    let z := mul(load(x), load(y));
+    to.set(0, z.x0).set(1, z.x1).set(2, z.x2).set(3, z.x3).set(4, z.x4)
+}
