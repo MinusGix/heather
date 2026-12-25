@@ -6,7 +6,7 @@ fn mid<K: OrderedField>(x, y: K) → K { (x + y) / 2 }
 
 theorem mid_inside<K: OrderedField>({ x, y: K }, h: x <= y): Interval(x, y, mid(x, y)) { by linarith }
 
-theorem of_nat_lt_two_pow<K: OrderedField>(n: Nat): K.of_nat(n) + 1 <= 2 ^ n {
+theorem of_nat_lt_two_pow<K: OrderedField>(n: ℕ): K.of_nat(n) + 1 <= 2 ^ n {
     match n {
         0 => by linarith,
         m + 1 with (ih) => by linarith(K.of_nat_nonneg(m)),
@@ -20,7 +20,7 @@ theorem halve_until<K: OrderedField>(
     cv: Convex(d),
     short: ∀ x, y: K, d(x) → d(y) → x <= y → y - x <= t → R(x, y),
     join: ∀ x, y: K, d(x) → d(y) → x <= y → R(x, mid(x, y)) → R(mid(x, y), y) → R(x, y),
-    n: Nat,
+    n: ℕ,
     { x, y: K },
     dx: d(x),
     dy: d(y),

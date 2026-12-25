@@ -28,7 +28,7 @@ namespace Cycle {
 
     // The fault for a virtual interrupt comes after a trap that is due.
     fn beforeFetch(r: Regs) → Sem(Unit) {
-        let trapFirst = Regs::trapDue(r) && beq(r.interruptShadow, InterruptShadow::none);
+        let trapFirst := Regs::trapDue(r) && beq(r.interruptShadow, InterruptShadow::none);
         <- Sem::whenShownIf(virtualInterruptChoice(r), virtualInterruptDue(r) && (! trapFirst), Fault::gp);
         Breakpoint::checkBreakpoints
     }
@@ -40,19 +40,19 @@ namespace Cycle {
 namespace Instr {
     // Run a fetched instruction as `m`. The instruction pointer is past its last byte.
     fn runWithTrapsAs(start: Regs, i: Instr, m: Sem(Unit)) → Sem(Unit) {
-        <- Sem::modifyRegs(|r| r with { rip = Size32Up::wrap(Regs::addressWidth(r), r.rip), interruptShadow = InterruptShadow::none, systemFlags = r.systemFlags with { rf = false } });
-        <- Breakpoint::watchingAccesses(Instr::trapChoice(i), m);
+        <- Sem::modifyRegs(λ r => r with { rip = Regs::addressWidth(r).wrap(r.rip), interruptShadow = InterruptShadow::none, systemFlags = r.systemFlags with { rf = false } });
+        <- Breakpoint::watchingAccesses(i.trapChoice(), m);
         Cycle::singleStep(i, start)
     }
 
-    fn runWithTraps(start: Regs, i: Instr) → Sem(Unit) { runWithTrapsAs(start, i, Instr::run(i)) }
+    fn runWithTraps(start: Regs, i: Instr) → Sem(Unit) { runWithTrapsAs(start, i, i.run()) }
 }
 
 namespace Cycle {
     // Run what was fetched, or end the cycle with nothing done so that the next fetches again.
     fn runFetched(start: Regs, y: Option<Instr>) → Sem(Unit) {
         match y {
-            None => Sem::modifyRegs(|r| r with { rip = start.rip }),
+            None => Sem::modifyRegs(λ r => r with { rip = start.rip }),
             Some(i) => Instr::runWithTraps(start, i)
         }
     }
@@ -67,10 +67,10 @@ namespace Cycle {
     fn cycleWith(run: Regs → Option<Instr> → Sem(Unit), subset: InstrSet) → Sem(Unit) {
         let start <- Sem::regs;
         <- beforeFetch(start);
-        run(start, (<- Fetch::fetch(subset(start), Nil, Nil, Decoder::decode((<- Fetch::dialectOf(start))))))
+        run(start, (<- Fetch::fetch(subset(start), [], [], Decoder::decode((<- Fetch::dialectOf(start))))))
     }
 
     fn cycleWithin(subset: InstrSet) → Sem(Unit) { cycleWith(runFetched, subset) }
 
-    fn instructionCycle → Sem(Unit) { cycleWithin(|_, _, _| true) }
+    fn instructionCycle → Sem(Unit) { cycleWithin(λ _ _ _ => true) }
 }

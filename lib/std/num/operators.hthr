@@ -38,8 +38,8 @@ namespace Operator {
 
     // `x << n` and `x >> n`. The count is a number, or has a `Position`.
     class Shift<A: Sort> {
-        left: A → Nat → A,
-        right: A → Nat → A,
+        left: A → ℕ → A,
+        right: A → ℕ → A,
     }
 
     // `x < y` and `x <= y`, which are propositions.
@@ -51,22 +51,22 @@ namespace Operator {
     // Numbers of a type that isn't a ring, or that has a largest one. A number that is
     // written where an `A` is expected has to be below `limit`.
     class Literal<A: Sort> {
-        limit: Option<Nat>,
-        literal as 2: Nat → A,
+        limit: Option<ℕ>,
+        literal as 2: ℕ → A,
     }
 
     // A type whose values count something, such as an index.
     class Position<A: Sort> {
-        position: A → Nat
+        position: A → ℕ
     }
 
     // `for i in n`, which counts from `first` up to `n`.
     class Count<A: Sort> {
-        number: A → Nat,
+        number: A → ℕ,
         first: A,
         next: A → A,
-        starts: number(first) == 0,
-        steps: (i, n: A) → number(i) < number(n) → number(next(i)) == number(i) + 1,
+        starts: number(first) = 0,
+        steps: (i, n: A) → number(i) < number(n) → number(next(i)) = number(i) + 1,
     }
 
     // `xs[i]`. `omega` finds that `i` is in range. The proof is in bars, so `xs[i]` is one term, whatever
@@ -82,19 +82,19 @@ namespace Operator {
         put: (xs: C) → (i: I) → A → ∥room(xs, i)∥ → C,
     }
 
-    inst fn nat_add → Add<Nat> { Add::mk(λ x y => x + y) }
+    inst fn nat_add → Add<ℕ> { Add::mk(λ x y => x + y) }
 
-    inst fn nat_sub → Sub<Nat> { Sub::mk(λ x y => x - y) }
+    inst fn nat_sub → Sub<ℕ> { Sub::mk(λ x y => x - y) }
 
-    inst fn nat_mul → Mul<Nat> { Mul::mk(λ x y => x * y) }
+    inst fn nat_mul → Mul<ℕ> { Mul::mk(λ x y => x * y) }
 
-    inst fn nat_div → Div<Nat> { Div::mk(λ x y => x / y) }
+    inst fn nat_div → Div<ℕ> { Div::mk(λ x y => x / y) }
 
-    inst fn nat_rem → Rem<Nat> { Rem::mk(λ x y => x % y) }
+    inst fn nat_rem → Rem<ℕ> { Rem::mk(λ x y => x % y) }
 
-    inst fn nat_order → Order<Nat> { Order::mk(λ x y => x < y, λ x y => x <= y) }
+    inst fn nat_order → Order<ℕ> { Order::mk(λ x y => x < y, λ x y => x <= y) }
 
-    inst fn nat_literal → Literal<Nat> { Literal::mk(None, λ x => x) }
+    inst fn nat_literal → Literal<ℕ> { Literal::mk(None, λ x => x) }
 
-    inst fn nat_position → Position<Nat> { Position::mk(λ x => x) }
+    inst fn nat_position → Position<ℕ> { Position::mk(λ x => x) }
 }

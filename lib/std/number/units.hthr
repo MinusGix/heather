@@ -5,7 +5,7 @@ export import self::prime;
 fn Invertible({ n: ℕ }, x: Mod(n)) → Sort { ∃ y: Mod(n), x * y = 1 }
 
 // The inverse of `x` when it has one.
-fn Mod::inverse({ n: ℕ }, x: Mod(n)) → Mod(n) { Mod::of(bezout(x.remainder, n).fst) }
+fn Mod::inverse({ n: ℕ }, x: Mod(n)) → Mod(n) { Mod::of(bezout(x.remainder(), n).fst) }
 
 theorem inverse_computes: Mod::inverse((3: Mod(7))) = 5 { Refl() }
 
@@ -47,18 +47,18 @@ namespace Invertible {
     }
 }
 
-theorem Mod::mul_inverse({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): x * x.inverse = 1 {
-    have same: ↑x.remainder = x := Mod::of_nat_remainder(pos, x);
+theorem Mod::mul_inverse({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): x * x.inverse() = 1 {
+    have same: ↑x.remainder() = x := Mod::of_nat_remainder(pos, x);
     rw(-same) in h;
-    have one: ↑x.remainder * x.inverse = 1 := Coprime::mul_bezout(Invertible::coprime(h));
+    have one: ↑x.remainder() * x.inverse() = 1 := Coprime::mul_bezout(Invertible::coprime(h));
     rw(same) in one;
     one
 }
 
 namespace Prime {
     theorem invertible({ p: ℕ }, h: Prime(p), { x: Mod(p) }, g: ¬(x = 0)): Invertible(x) {
-        have same: ↑x.remainder = x := Mod::of_nat_remainder(h.pos, x);
-        have apart: ¬(p ∣ x.remainder) := λ divides => g(?zero);
+        have same: ↑x.remainder() = x := Mod::of_nat_remainder(h.pos, x);
+        have apart: ¬(p ∣ x.remainder()) := λ divides => g(?zero);
         rw(-same);
         Coprime::invertible(Coprime::symm(h.coprime(apart)));
         ?zero := {

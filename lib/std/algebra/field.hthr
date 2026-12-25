@@ -10,7 +10,7 @@ class OrderedField<A> extends OrderedRing<A> {
 
 // Every number is below some natural number.
 class Archimedean<A: OrderedField> {
-    below_nat: ∀ x: A, ∃ n: Nat, x < A.of_nat(n),
+    below_nat: ∀ x: A, ∃ n: ℕ, x < A.of_nat(n),
 }
 
 // A field in which a program can divide: it finds the inverse of a number, or that the number is 0. The real numbers aren't one.

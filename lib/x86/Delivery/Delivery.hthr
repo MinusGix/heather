@@ -49,8 +49,8 @@ namespace Delivery {
     fn raiseDuring(e: Interrupt, fault: Exception) → Sem(Unit) {
         match fault {
             alignmentCheck(_) => {
-                <- Sem::when(Interrupt::isDoubleFault(e), Sem::maybe(Sem::stuck(Unmodelled::system)));
-                Sem::raise(Exception::alignmentCheck(Interrupt::setsExt(e) && (<- Sem::anyBool)))
+                <- Sem::when(e.isDoubleFault(), Sem::stuck(Unmodelled::system).maybe());
+                Sem::raise(Exception::alignmentCheck(e.setsExt() && (<- Sem::anyBool)))
             },
             _ => Sem::raise(fault)
         }
@@ -66,7 +66,7 @@ namespace Delivery {
     // A debug handler also receives the trap that a load of SS held back.
     fn enter(e: Interrupt) → Sem(Unit) {
         <- Sem::notifyHost(GuestNotice::delivering(e, (<- Sem::regs).rip));
-        <- Sem::onFault(enterByMode(e), raiseDuring(e));
+        <- enterByMode(e).onFault(raiseDuring(e));
         <- Sem::when(isDebug(e), Sem::modifyRegs(Breakpoint::setDue(PendingBreakpoint::no)));
         Sem::notifyHost(GuestNotice::delivered)
     }
@@ -83,7 +83,7 @@ namespace Delivery {
             exception(pageFault(address, _, _)) => {
                 Sem::when((<- losesTag(address)), {
                     let tag <- Sem::anyBits(7);
-                    Sem::persist(|r| r with { cr2 = Bits::splice(r.cr2, 57, tag) })
+                    Sem::persist(λ r => r with { cr2 = r.cr2.splice(57, tag) })
                 })
             },
             _ => Sem::pure(())
@@ -102,32 +102,32 @@ namespace Delivery {
     fn run(e: Interrupt) → Sem(Unit) {
         <- Breakpoint::reportDebug(e);
         <- forgetTag(e);
-        let dropped = Regs::trapDue((<- Sem::regs)) && (! (<- Sem::showsIf(Choice::heldTrapFree, Regs::trapDue((<- Sem::regs)))));
-        <- Sem::persist(|r| Breakpoint::resetDue(Regs::trapPending(r) && beq(r.interruptShadow, InterruptShadow::movSs) && (! dropped), r) with { interruptShadow = InterruptShadow::none, nmiBlocked = r.nmiBlocked || Interrupt::isNmi(e), delivering = Some(Interrupt::exceptionClass(e)) });
-        let drain = Sem::unlessShown(keepsBuffer(e), Access::fence(Fence::drain));
+        let dropped := Regs::trapDue((<- Sem::regs)) && (! (<- Sem::showsIf(Choice::heldTrapFree, Regs::trapDue((<- Sem::regs)))));
+        <- Sem::persist(λ r => Breakpoint::resetDue(Regs::trapPending(r) && beq(r.interruptShadow, InterruptShadow::movSs) && (! dropped), r) with { interruptShadow = InterruptShadow::none, nmiBlocked = r.nmiBlocked || e.isNmi(), delivering = Some(e.exceptionClass()) });
+        let drain := Sem::unlessShown(keepsBuffer(e), Access::fence(Fence::drain));
         <- drain;
         <- Sem::unlessShown(Choice::interruptKeepsPrefetch, Access::fence(Fence::discardPrefetch));
         <- Breakpoint::watchingAccesses(Choice::systemTrapsInexact, enter(e));
-        <- Sem::modifyRegs(|r| r with { delivering = None });
+        <- Sem::modifyRegs(λ r => r with { delivering = None });
         <- Sem::unlessShown(Choice::interruptKeepsPrefetch, {
             <- drain;
             Access::discardPrefetch
         });
-        let stepping = (<- Sem::startRegs).systemFlags.tf && (<- Sem::regs).debug.debugCtl.btf;
+        let stepping := (<- Sem::startRegs).systemFlags.tf && (<- Sem::regs).debug.debugCtl.btf;
         Sem::whenShownIf(Choice::kernelBranchStepFree, stepping && (<- Sem::quirk(Quirk::interruptIsBranch)), Breakpoint::singleStepTrap)
     }
 
     // An exit to a hypervisor may have left RF set. SDM 3C 30.3.3.
-    fn afterHiddenExit → Sem(Unit) { Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor), Sem::maybe(Progress::persistResumeFlag)) }
+    fn afterHiddenExit → Sem(Unit) { Sem::when((<- Sem::cpu).has(Feature::hypervisor), Progress::persistResumeFlag.maybe()) }
 
     // Deliver the exception or a double fault, or shut down, which may set RF. SDM 3C 30.3.3.
     fn afterRaise(e: Exception) → Sem(Unit) {
         <- PageRoot::dropFaulted(e);
-        <- Sem::persist(|r| Exception::report(r, e));
-        match Exception::escalate(e, Option::getD((<- Sem::regs).delivering, ExceptionClass::benign)) {
+        <- Sem::persist(λ r => Exception::report(r, e));
+        match e.escalate((<- Sem::regs).delivering.getD(ExceptionClass::benign)) {
             Some(next) => run(Interrupt::exception(next)),
             None => {
-                <- Sem::maybe(Progress::persistResumeFlag);
+                <- Progress::persistResumeFlag.maybe();
                 Sem::stop(Stop::shutdown)
             }
         }

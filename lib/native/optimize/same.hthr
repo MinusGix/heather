@@ -11,14 +11,14 @@ import native::op;
 namespace Native {
     namespace Optimize {
         // Values of a type with a few constructors are compared by their numbers.
-        fn same_lane_ty<K>(number: K → Nat, back: Nat → K, right: (k: K) → back(number(k)) == k, a, b: K) → Option<a == b> {
+        fn same_lane_ty<K>(number: K → ℕ, back: ℕ → K, right: (k: K) → back(number(k)) = k, a, b: K) → Option<(a = b)> {
             match eq_dec(number(a), number(b)) {
                 Inl(p) => Some(right(a).symm.trans(mapped(back, p).trans(right(b)))),
                 Inr(_) => None
             }
         }
 
-        fn arith_number(k: Arith) → Nat {
+        fn arith_number(k: Arith) → ℕ {
             match k {
                 plus => 0,
                 minus => 1,
@@ -29,7 +29,7 @@ namespace Native {
             }
         }
 
-        fn arith_back(n: Nat) → Arith {
+        fn arith_back(n: ℕ) → Arith {
             match n {
                 0 => Arith::plus,
                 1 => Arith::minus,
@@ -40,13 +40,13 @@ namespace Native {
             }
         }
 
-        theorem arith_right(k: Arith): arith_back(arith_number(k)) == k {
+        theorem arith_right(k: Arith): arith_back(arith_number(k)) = k {
             match k {
                 _ => Refl()
             }
         }
 
-        fn unary_number(k: Unary) → Nat {
+        fn unary_number(k: Unary) → ℕ {
             match k {
                 flip_bits => 0,
                 negate => 1,
@@ -56,7 +56,7 @@ namespace Native {
             }
         }
 
-        fn unary_back(n: Nat) → Unary {
+        fn unary_back(n: ℕ) → Unary {
             match n {
                 0 => Unary::flip_bits,
                 1 => Unary::negate,
@@ -66,13 +66,13 @@ namespace Native {
             }
         }
 
-        theorem unary_right(k: Unary): unary_back(unary_number(k)) == k {
+        theorem unary_right(k: Unary): unary_back(unary_number(k)) = k {
             match k {
                 _ => Refl()
             }
         }
 
-        fn compare_number(k: Compare) → Nat {
+        fn compare_number(k: Compare) → ℕ {
             match k {
                 equal => 0,
                 below => 1,
@@ -81,7 +81,7 @@ namespace Native {
             }
         }
 
-        fn compare_back(n: Nat) → Compare {
+        fn compare_back(n: ℕ) → Compare {
             match n {
                 0 => Compare::equal,
                 1 => Compare::below,
@@ -90,13 +90,13 @@ namespace Native {
             }
         }
 
-        theorem compare_right(k: Compare): compare_back(compare_number(k)) == k {
+        theorem compare_right(k: Compare): compare_back(compare_number(k)) = k {
             match k {
                 _ => Refl()
             }
         }
 
-        fn shift_number(k: Shift) → Nat {
+        fn shift_number(k: Shift) → ℕ {
             match k {
                 left => 0,
                 right => 1,
@@ -105,7 +105,7 @@ namespace Native {
             }
         }
 
-        fn shift_back(n: Nat) → Shift {
+        fn shift_back(n: ℕ) → Shift {
             match n {
                 0 => Shift::left,
                 1 => Shift::right,
@@ -114,13 +114,13 @@ namespace Native {
             }
         }
 
-        theorem shift_right(k: Shift): shift_back(shift_number(k)) == k {
+        theorem shift_right(k: Shift): shift_back(shift_number(k)) = k {
             match k {
                 _ => Refl()
             }
         }
 
-        fn divide_number(k: Divide) → Nat {
+        fn divide_number(k: Divide) → ℕ {
             match k {
                 quotient => 0,
                 remainder => 1,
@@ -129,7 +129,7 @@ namespace Native {
             }
         }
 
-        fn divide_back(n: Nat) → Divide {
+        fn divide_back(n: ℕ) → Divide {
             match n {
                 0 => Divide::quotient,
                 1 => Divide::remainder,
@@ -138,13 +138,13 @@ namespace Native {
             }
         }
 
-        theorem divide_right(k: Divide): divide_back(divide_number(k)) == k {
+        theorem divide_right(k: Divide): divide_back(divide_number(k)) = k {
             match k {
                 _ => Refl()
             }
         }
 
-        fn logic_number(k: Logic) → Nat {
+        fn logic_number(k: Logic) → ℕ {
             match k {
                 and => 0,
                 or => 1,
@@ -152,7 +152,7 @@ namespace Native {
             }
         }
 
-        fn logic_back(n: Nat) → Logic {
+        fn logic_back(n: ℕ) → Logic {
             match n {
                 0 => Logic::and,
                 1 => Logic::or,
@@ -160,13 +160,13 @@ namespace Native {
             }
         }
 
-        theorem logic_right(k: Logic): logic_back(logic_number(k)) == k {
+        theorem logic_right(k: Logic): logic_back(logic_number(k)) = k {
             match k {
                 _ => Refl()
             }
         }
 
-        fn width_number(k: Width) → Nat {
+        fn width_number(k: Width) → ℕ {
             match k {
                 w8 => 0,
                 w16 => 1,
@@ -175,7 +175,7 @@ namespace Native {
             }
         }
 
-        fn width_back(n: Nat) → Width {
+        fn width_back(n: ℕ) → Width {
             match n {
                 0 => Width::w8,
                 1 => Width::w16,
@@ -184,13 +184,13 @@ namespace Native {
             }
         }
 
-        theorem width_right(k: Width): width_back(width_number(k)) == k {
+        theorem width_right(k: Width): width_back(width_number(k)) = k {
             match k {
                 _ => Refl()
             }
         }
 
-        fn same_bit(a, b: Bool) → Option<a == b> {
+        fn same_bit(a, b: Bool) → Option<(a = b)> {
             match a {
                 true => match b {
                     true => Some(Refl()),
@@ -204,28 +204,28 @@ namespace Native {
         }
 
         // ## Operations
-        fn same_word(v, w: Width, x: BitVec(bits(v)), y: BitVec(bits(w)), p: Option<v == w>) → Option<Op::word(v, x) == Op::word(w, y)> {
+        fn same_word(v, w: Width, x: BitVec(bits(v)), y: BitVec(bits(w)), p: Option<(v = w)>) → Option<Op::word(v, x) = Op::word(w, y)> {
             match p {
                 None => None,
-                Some(p) => J(|w: Width, _: v == w| (y: BitVec(bits(w))) → Option<Op::word(v, x) == Op::word(w, y)>, |y| match BitVec::eq_dec(x, y) {
-                    Inl(q) => Some(mapped(|y: BitVec(bits(v))| Op::word(v, y), q)),
+                Some(p) => J(λ(w: Width, _: v = w) => (y: BitVec(bits(w))) → Option<Op::word(v, x) = Op::word(w, y)>, λ y => match x.eq_dec(y) {
+                    Inl(q) => Some(mapped(λ(y: BitVec(bits(v))) => Op::word(v, y), q)),
                     Inr(_) => None
                 }, p)(y)
             }
         }
 
-        fn same_items({ n: Nat }, xs, ys: List<BitVec(n)>) → Option<xs == ys> {
+        fn same_items({ n: ℕ }, xs, ys: List<BitVec(n)>) → Option<(xs = ys)> {
             match xs {
-                Nil => match ys {
-                    Nil => Some(Refl()),
-                    Cons(_, _) => None
+                [] => match ys {
+                    [] => Some(Refl()),
+                    [_, .._] => None
                 },
-                Cons(x, xs) => match ys {
-                    Nil => None,
-                    Cons(y, ys) => match BitVec::eq_dec(x, y) {
+                [x, ..xs] => match ys {
+                    [] => None,
+                    [y, ..ys] => match x.eq_dec(y) {
                         Inl(p) => match same_items(xs, ys) {
                             None => None,
-                            Some(q) => Some(cong_args(|x: BitVec(n), xs: List<BitVec(n)>| Cons(x, xs), p, q))
+                            Some(q) => Some(cong_args(λ(x: BitVec(n), xs: List<BitVec(n)>) => [x, ..xs], p, q))
                         },
                         Inr(_) => None
                     }
@@ -233,17 +233,17 @@ namespace Native {
             }
         }
 
-        fn same_table(v, w: Width, xs: List<BitVec(bits(v))>, ys: List<BitVec(bits(w))>, p: Option<v == w>) → Option<Op::data(v, xs) == Op::data(w, ys)> {
+        fn same_table(v, w: Width, xs: List<BitVec(bits(v))>, ys: List<BitVec(bits(w))>, p: Option<(v = w)>) → Option<Op::data(v, xs) = Op::data(w, ys)> {
             match p {
                 None => None,
-                Some(p) => J(|w: Width, _: v == w| (ys: List<BitVec(bits(w))>) → Option<Op::data(v, xs) == Op::data(w, ys)>, |ys| match same_items(xs, ys) {
+                Some(p) => J(λ(w: Width, _: v = w) => (ys: List<BitVec(bits(w))>) → Option<Op::data(v, xs) = Op::data(w, ys)>, λ ys => match same_items(xs, ys) {
                     None => None,
-                    Some(q) => Some(mapped(|ys: List<BitVec(bits(v))>| Op::data(v, ys), q))
+                    Some(q) => Some(mapped(λ(ys: List<BitVec(bits(v))>) => Op::data(v, ys), q))
                 }, p)(ys)
             }
         }
 
-        fn same_with<A, B, C>(make: A → B → C, { a, c: A }, { b, d: B }, p: Option<a == c>, q: Option<b == d>) → Option<make(a, b) == make(c, d)> {
+        fn same_with<A, B, C>(make: A → B → C, { a, c: A }, { b, d: B }, p: Option<(a = c)>, q: Option<(b = d)>) → Option<make(a, b) = make(c, d)> {
             match p {
                 None => None,
                 Some(p) => match q {
@@ -253,26 +253,26 @@ namespace Native {
             }
         }
 
-        fn same_one<A, C>(make: A → C, { a, b: A }, p: Option<a == b>) → Option<make(a) == make(b)> {
+        fn same_one<A, C>(make: A → C, { a, b: A }, p: Option<(a = b)>) → Option<make(a) = make(b)> {
             match p {
                 None => None,
                 Some(p) => Some(mapped(make, p))
             }
         }
 
-        fn same_shifts({ k, l: Shift }, { c, d: Nat }, { v, w: Width }, p: Option<k == l>, q: Option<c == d>, r: Option<v == w>) → Option<LaneOp::shift_lanes(k, c, v) == LaneOp::shift_lanes(l, d, w)> {
+        fn same_shifts({ k, l: Shift }, { c, d: ℕ }, { v, w: Width }, p: Option<(k = l)>, q: Option<(c = d)>, r: Option<(v = w)>) → Option<LaneOp::shift_lanes(k, c, v) = LaneOp::shift_lanes(l, d, w)> {
             match p {
                 None => None,
                 Some(p) => match same_with(LaneOp::shift_lanes(l), q, r) {
                     None => None,
-                    Some(e) => Some(mapped(|k| LaneOp::shift_lanes(k, c, v), p).trans(e))
+                    Some(e) => Some(mapped(λ k => LaneOp::shift_lanes(k, c, v), p).trans(e))
                 }
             }
         }
 
-        fn widths(a, b: Width) → Option<a == b> { same_lane_ty(width_number, width_back, width_right, a, b) }
+        fn widths(a, b: Width) → Option<(a = b)> { same_lane_ty(width_number, width_back, width_right, a, b) }
 
-        fn same_lane_op(a, b: LaneOp) → Option<a == b> {
+        fn same_lane_op(a, b: LaneOp) → Option<(a = b)> {
             match a {
                 each_lane(k, v) => match b {
                     each_lane(l, w) => same_with(LaneOp::each_lane, same_lane_ty(arith_number, arith_back, arith_right, k, l), widths(v, w)),
@@ -345,7 +345,7 @@ namespace Native {
             }
         }
 
-        fn same_op(a, b: Op) → Option<a == b> {
+        fn same_op(a, b: Op) → Option<(a = b)> {
             match a {
                 // `same_width` gives a proof that computes, which the values are carried along.
                 word(v, x) => match b {
@@ -464,7 +464,7 @@ namespace Native {
             }
         }
 
-        fn lane_op_number(o: LaneOp) → Nat {
+        fn lane_op_number(o: LaneOp) → ℕ {
             match o {
                 each_lane(k, w) => mul(8, arith_number(k)) + width_number(w),
                 every_lane(w) => 80 + width_number(w),
@@ -487,9 +487,9 @@ namespace Native {
         }
 
         // Different operations may have the same number, but few do.
-        fn op_number(o: Op) → Nat {
+        fn op_number(o: Op) → ℕ {
             match o {
-                word(w, v) => mul(8, BitVec::toNat(v)) + width_number(w),
+                word(w, v) => mul(8, v.toNat()) + width_number(w),
                 flag(b) => 4 + of_bit(b),
                 data(_, _) => 6,
                 arith(k, w) => 100 + mul(8, arith_number(k)) + width_number(w),

@@ -3,34 +3,34 @@
 import self::session;
 import self::extract_equiv;
 
-fn eg_exact<Op, R>(s: ESession<Op, R>) → Sort { (i: Nat) → eg_choice_price(eg_session_extract(s, i)) == eg_choice_price(eg_extract(s.g, s.weight, i)) }
+fn eg_exact<Op, R>(s: ESession<Op, R>) → Sort { (i: ℕ) → eg_choice_price(eg_session_extract(s, i)) = eg_choice_price(eg_extract(s.g, s.weight, i)) }
 
-theorem eg_start_exact<Op, R>(g: EGraph<Op, R>, w: Op → Nat): eg_exact(eg_start_search(g, w)) { |i: Nat| Refl() }
+theorem eg_start_exact<Op, R>(g: EGraph<Op, R>, w: Op → ℕ): eg_exact(eg_start_search(g, w)) { λ(i: ℕ) => Refl() }
 
-theorem eg_extract_equivalent<Op, R>(s: ESession<Op, R>, h: eg_exact(s), i: Nat): eg_choice_price(eg_prices(s).before(i)) == eg_choice_price(eg_extract(s.g, s.weight, i)) { h(i) }
+theorem eg_extract_equivalent<Op, R>(s: ESession<Op, R>, h: eg_exact(s), i: ℕ): eg_choice_price(eg_prices(s).before(i)) = eg_choice_price(eg_extract(s.g, s.weight, i)) { h(i) }
 
-theorem eg_session_class<Op, R>(s: ESession<Op, R>, i, j: Nat, h: eg_find(s.g, i) == eg_find(s.g, j)): eg_session_extract(s, i) == eg_session_extract(s, j) { cong(nat_map_get(s.table), eg_find(s.g, i), eg_find(s.g, j), h) }
+theorem eg_session_class<Op, R>(s: ESession<Op, R>, i, j: ℕ, h: eg_find(s.g, i) = eg_find(s.g, j)): eg_session_extract(s, i) = eg_session_extract(s, j) { cong(nat_map_get(s.table), eg_find(s.g, i), eg_find(s.g, j), h) }
 
 // A report either has no offers or chooses an actual minimum. This lemma
 // covers arbitrary sibling lists, including ties and duplicate rules.
 fn eg_minimum<Op, R>(xs: List<EWinner<Op, R>>, pick: Option<EWinner<Op, R>>) → Sort {
     match pick {
         None => (z: EWinner<Op, R>) → Mem(z, xs) → Empty,
-        Some(y) => Pair<Mem(y, xs), (z: EWinner<Op, R>) → Mem(z, xs) → y.after.cost <= z.after.cost>,
+        Some(y) => Mem(y, xs) × (z: EWinner<Op, R>) → Mem(z, xs) → y.after.cost <= z.after.cost,
     }
 }
 
-theorem eg_lower_cons<Op, R>(x: EWinner<Op, R>, xs: List<EWinner<Op, R>>, k: Nat, head: k <= x.after.cost, tail: (z: EWinner<Op, R>) → Mem(z, xs) → k <= z.after.cost, z: EWinner<Op, R>, m: Mem(z, Cons(x, xs))): k <= z.after.cost {
+theorem eg_lower_cons<Op, R>(x: EWinner<Op, R>, xs: List<EWinner<Op, R>>, k: ℕ, head: k <= x.after.cost, tail: (z: EWinner<Op, R>) → Mem(z, xs) → k <= z.after.cost, z: EWinner<Op, R>, m: Mem(z, [x, ..xs])): k <= z.after.cost {
     match m {
-        Inl(e) => le_cast(k, k, x.after.cost, z.after.cost, Refl(), cong(|w: EWinner<Op, R>| w.after.cost, x, z, e), head),
+        Inl(e) => le_cast(k, k, x.after.cost, z.after.cost, Refl(), cong(λ(w: EWinner<Op, R>) => w.after.cost, x, z, e), head),
         Inr(p) => tail(z, p),
     }
 }
 
-theorem eg_minimum_pick<Op, R>(x, y: EWinner<Op, R>, xs: List<EWinner<Op, R>>, valid: eg_minimum(xs, Some(y)), c: Bool): leb(x.after.cost, y.after.cost) == c → eg_minimum(Cons(x, xs), choose(c, Some(x), Some(y))) {
+theorem eg_minimum_pick<Op, R>(x, y: EWinner<Op, R>, xs: List<EWinner<Op, R>>, valid: eg_minimum(xs, Some(y)), c: Bool): leb(x.after.cost, y.after.cost) = c → eg_minimum([x, ..xs], choose(c, Some(x), Some(y))) {
     match c {
-        true => |h: leb(x.after.cost, y.after.cost) == true| (mem_head(x, xs), eg_lower_cons(x, xs, x.after.cost, le_refl(x.after.cost), |z: EWinner<Op, R>, m: Mem(z, xs)| le_trans(x.after.cost, y.after.cost, z.after.cost, le_of_leb(x.after.cost, y.after.cost, h), valid.snd(z, m)))),
-        false => |h: leb(x.after.cost, y.after.cost) == false| (mem_cons(y, x, xs, valid.fst), eg_lower_cons(x, xs, y.after.cost, le_of_not_le(x.after.cost, y.after.cost, leb_reflects(x.after.cost, y.after.cost).no(h)), valid.snd)),
+        true => λ(h: leb(x.after.cost, y.after.cost)) => (mem_head(x, xs), eg_lower_cons(x, xs, x.after.cost, le_refl(x.after.cost), λ(z: EWinner<Op, R>, m: Mem(z, xs)) => le_trans(x.after.cost, y.after.cost, z.after.cost, le_of_leb(x.after.cost, y.after.cost, h), valid.snd(z, m)))),
+        false => λ(h: leb(x.after.cost, y.after.cost) = false) => (mem_cons(y, x, xs, valid.fst), eg_lower_cons(x, xs, y.after.cost, le_of_not_le(x.after.cost, y.after.cost, leb_reflects(x.after.cost, y.after.cost).no(h)), valid.snd)),
     }
 }
 
@@ -41,17 +41,17 @@ fn eg_challenge<Op, R>(x: EWinner<Op, R>, pick: Option<EWinner<Op, R>>) → Opti
     }
 }
 
-theorem eg_challenge_minimum<Op, R>(x: EWinner<Op, R>, xs: List<EWinner<Op, R>>, pick: Option<EWinner<Op, R>>): eg_minimum(xs, pick) → eg_minimum(Cons(x, xs), eg_challenge(x, pick)) {
+theorem eg_challenge_minimum<Op, R>(x: EWinner<Op, R>, xs: List<EWinner<Op, R>>, pick: Option<EWinner<Op, R>>): eg_minimum(xs, pick) → eg_minimum([x, ..xs], eg_challenge(x, pick)) {
     match pick {
-        None => |h: eg_minimum(xs, None<EWinner<Op, R>>)| (mem_head(x, xs), eg_lower_cons(x, xs, x.after.cost, le_refl(x.after.cost), |z: EWinner<Op, R>, m: Mem(z, xs)| false_elim(h(z, m)))),
-        Some(y) => |h: eg_minimum(xs, Some(y))| eg_minimum_pick(x, y, xs, h, leb(x.after.cost, y.after.cost), Refl()),
+        None => λ(h: eg_minimum(xs, None<EWinner<Op, R>>)) => (mem_head(x, xs), eg_lower_cons(x, xs, x.after.cost, le_refl(x.after.cost), λ(z: EWinner<Op, R>, m: Mem(z, xs)) => false_elim(h(z, m)))),
+        Some(y) => λ(h: eg_minimum(xs, Some(y))) => eg_minimum_pick(x, y, xs, h, leb(x.after.cost, y.after.cost), Refl()),
     }
 }
 
 theorem eg_best_offer_minimum<Op, R>(xs: List<EWinner<Op, R>>): eg_minimum(xs, eg_best_offer(xs)) {
     match xs {
-        Nil => |z: EWinner<Op, R>| not_mem_nil(z),
-        Cons(x, rest) with (ih) => eg_challenge_minimum(x, rest, eg_best_offer(rest), ih),
+        [] => λ(z: EWinner<Op, R>) => not_mem_nil(z),
+        [x, ..rest] with (ih) => eg_challenge_minimum(x, rest, eg_best_offer(rest), ih),
     }
 }
 
@@ -59,6 +59,6 @@ theorem eg_winner_minimum<Op, R, D>(report: ESearch<Op, R, D>): eg_minimum(eg_of
 
 // Exhaustion forces a full refresh, irrespective of stale carried prices
 // and independently of the parent worklist or previous visit count.
-theorem eg_refreshed_exact<Op, R>(s: ESession<Op, R>, h: s.table == eg_extract_table(eg_size(s.g), s.g, s.weight)): eg_exact(s) { |i: Nat| cong(|t: DataNatMap<EChoice<Op>>| eg_choice_price(nat_map_get(t, eg_find(s.g, i))), s.table, eg_extract_table(eg_size(s.g), s.g, s.weight), h) }
+theorem eg_refreshed_exact<Op, R>(s: ESession<Op, R>, h: s.table = eg_extract_table(eg_size(s.g), s.g, s.weight)): eg_exact(s) { λ(i: ℕ) => cong(λ(t: DataNatMap<EChoice<Op>>) => eg_choice_price(nat_map_get(t, eg_find(s.g, i))), s.table, eg_extract_table(eg_size(s.g), s.g, s.weight), h) }
 
-theorem eg_advance_exact<Op, R>(s: ESession<Op, R>, b: EGraph<Op, R>, h: eg_update_costs(s.g, b, s.weight, s.table).fallback == true): eg_exact(eg_advance(s, b)) { eg_refreshed_exact(eg_advance(s, b), eg_update_fallback(s.g, b, s.weight, s.table, h)) }
+theorem eg_advance_exact<Op, R>(s: ESession<Op, R>, b: EGraph<Op, R>, h: eg_update_costs(s.g, b, s.weight, s.table).fallback): eg_exact(eg_advance(s, b)) { eg_refreshed_exact(eg_advance(s, b), eg_update_fallback(s.g, b, s.weight, s.table, h)) }

@@ -3,7 +3,7 @@
 // so the invariant requires no assumptions about incremental updates.
 import self::session_sound;
 
-fn eg_full_prices<Op, R>(s: ESession<Op, R>) → EPrices<Op, R> { EPrices::mk<Op, R>(eg_session_extract(s), |b: EGraph<Op, R>, i: Nat| eg_extract(b, s.weight, i)) }
+fn eg_full_prices<Op, R>(s: ESession<Op, R>) → EPrices<Op, R> { EPrices::mk<Op, R>(eg_session_extract(s), λ(b: EGraph<Op, R>, i: ℕ) => eg_extract(b, s.weight, i)) }
 
 fn eg_verified_advance<Op, R>(s: ESession<Op, R>, pick: Option<EWinner<Op, R>>) → ESession<Op, R> {
     match pick {
@@ -12,8 +12,8 @@ fn eg_verified_advance<Op, R>(s: ESession<Op, R>, pick: Option<EWinner<Op, R>>) 
     }
 }
 
-fn eg_verified_step<Op, R, D>(s: ESession<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: Nat) → ESession<Op, R> {
-    let report = eg_search(s.g, eq, rules, guards, root, eg_full_prices(s));
+fn eg_verified_step<Op, R, D>(s: ESession<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: ℕ) → ESession<Op, R> {
+    let report := eg_search(s.g, eq, rules, guards, root, eg_full_prices(s));
     eg_verified_advance(s, eg_winner(report))
 }
 
@@ -26,16 +26,16 @@ theorem eg_advance_verified<Op, R>(s: ESession<Op, R>, pick: Option<EWinner<Op, 
 
 // A search policy can use the full-price report or another selection
 // strategy. Cache exactness is independent of which candidate wins.
-fn eg_verified_run<Op, R>(s: ESession<Op, R>, select_rule: ESession<Op, R> → Option<EWinner<Op, R>>, rounds: Nat) → ESession<Op, R> {
+fn eg_verified_run<Op, R>(s: ESession<Op, R>, select_rule: ESession<Op, R> → Option<EWinner<Op, R>>, rounds: ℕ) → ESession<Op, R> {
     match rounds generalizing (s) {
-        Zero => s,
-        Succ(k) with (ih) => ih(eg_verified_advance(s, select_rule(s))),
+        0 => s,
+        k + 1 with (ih) => ih(eg_verified_advance(s, select_rule(s))),
     }
 }
 
-theorem eg_run_exact<Op, R>(s: ESession<Op, R>, select_rule: ESession<Op, R> → Option<EWinner<Op, R>>, rounds: Nat, h: eg_exact(s)): eg_exact(eg_verified_run(s, select_rule, rounds)) {
+theorem eg_run_exact<Op, R>(s: ESession<Op, R>, select_rule: ESession<Op, R> → Option<EWinner<Op, R>>, rounds: ℕ, h: eg_exact(s)): eg_exact(eg_verified_run(s, select_rule, rounds)) {
     match rounds generalizing (s, h) {
-        Zero => h,
-        Succ(k) with (ih) => ih(eg_verified_advance(s, select_rule(s)), eg_advance_verified(s, select_rule(s), h)),
+        0 => h,
+        k + 1 with (ih) => ih(eg_verified_advance(s, select_rule(s)), eg_advance_verified(s, select_rule(s), h)),
     }
 }

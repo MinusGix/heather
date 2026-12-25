@@ -10,12 +10,12 @@ import std::num::below;
 fn List::build<A>(n: ℕ, f: (k: ℕ) → k < n → A) → List<A> {
     match n {
         0 => [],
-        m + 1 with (ih) => Cons(f(0, first_low(m)), ih(λ k low => f(Succ(k), next_low(low)))),
+        m + 1 with (ih) => [f(0, first_low(m)), ..ih(λ k low => f(Succ(k), next_low(low)))],
     }
 }
 
 theorem List::len_build<A>(n: ℕ, f: (k: ℕ) → k < n → A): List::build(n, f).len() = n {
-    match n generalizing (f) {
+    match n {
         0 => Refl(),
         m + 1 with (ih) => cong_fn(λ n => Succ(n), ih(_)),
     }

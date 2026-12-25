@@ -59,33 +59,33 @@ import native::machine::guarded;
 
 namespace Elf {
     // ## The checks before the program is made
-    struct CanCall(start: Nat, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) {
-        plain: only_data(g.params) = true,
+    struct CanCall(start: ℕ, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params)) {
+        plain: only_data(g.params),
         few: Native::args_count(g) <= 6,
         fits: Native::results_count(g) <= 9,
-        encoded: Native::well_encoded(Native::Target::usual, lines_for(start, g, vs)) = true,
-        separate: Native::pairs_apart(Native::word_at(words_for(g, vs)), Native::mixable(o, g)) = true,
+        encoded: Native::well_encoded(Native::Target::usual, lines_for(start, g, vs)),
+        separate: Native::pairs_apart(Native::word_at(words_for(g, vs)), Native::mixable(o, g)),
         kept: Native::within(0, (o.sums(g)).wrote) = false
     }
 
-    theorem all_six(a, b, c, d, e, f: Bool, h: (a && b && c && d && e && (! f)) = true): Pair<a = true, Pair<b = true, Pair<c = true, Pair<d = true, Pair<e = true, f = false>>>>> { by ground(h) }
+    theorem all_six(a, b, c, d, e, f: Bool, h: (a && b && c && d && e && (! f)) = true): (a = true) × (b = true) × (c = true) × (d = true) × (e = true) × (f = false) { by ground(h) }
 
-    theorem can_be_called(start: Nat, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params), h: can_call(start, o, g, vs) = true): CanCall(start, o, g, vs) {
+    theorem can_be_called(start: ℕ, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params), h: can_call(start, o, g, vs)): CanCall(start, o, g, vs) {
         let t := all_six(_, _, _, _, _, _, h);
         CanCall::mk(t.fst, le_of_leb(_, _, t.snd.fst), le_of_leb(_, _, t.snd.snd.fst), t.snd.snd.snd.fst, t.snd.snd.snd.snd.fst, t.snd.snd.snd.snd.snd)
     }
 
     // ## The same test on the same words
-    theorem starts_below(i, n: Nat, h: i + 2 <= n): i < n { by omega }
+    theorem starts_below(i, n: ℕ, h: i + 2 <= n): i < n { by omega }
 
-    theorem count_below(i, n: Nat, h: i + 2 <= n): i + 1 < n { by omega }
+    theorem count_below(i, n: ℕ, h: i + 2 <= n): i + 1 < n { by omega }
 
-    theorem range_same(at_, by_: Nat → Bits(64), n: Nat, each: (i: Nat) → i < n → at_(i) = by_(i), s: Native::Span, h: s.at_ + 2 <= n): Native::span_range(at_, s) = Native::span_range(by_, s) { cong_args(λ(p, k: Bits(64)) => Range::mk(p, BitVec::toNat(BitVec::mul(k, BitVec::ofNat(Native::bytes_of(s.width))))), each(_, starts_below(_, n, h)), each(_, count_below(_, n, h))) }
+    theorem range_same(at_, by_: ℕ → Bits(64), n: ℕ, each: ∀ i < n, at_(i) = by_(i), s: Native::Span, h: s.at_ + 2 <= n): Native::span_range(at_, s) = Native::span_range(by_, s) { cong_args(λ(p, k: Bits(64)) => Range::mk(p, k.mul(BitVec::ofNat(Native::bytes_of(s.width))).toNat()), each(_, starts_below(_, n, h)), each(_, count_below(_, n, h))) }
 
-    theorem pairs_same(at_, by_: Nat → Bits(64), n: Nat, each: (i: Nat) → i < n → at_(i) = by_(i), ps: List<Pair<Native::Span, Native::Span>>): Native::PairsOk(n, ps) → Native::pairs_apart(at_, ps) = Native::pairs_apart(by_, ps) {
+    theorem pairs_same(at_, by_: ℕ → Bits(64), n: ℕ, each: ∀ i < n, at_(i) = by_(i), ps: List<Native::Span × Native::Span>): Native::PairsOk(n, ps) → Native::pairs_apart(at_, ps) = Native::pairs_apart(by_, ps) {
         match ps {
-            Nil => λ _ => Refl(),
-            Cons(p, ps) with (ih) => λ h => cong_args(λ(b, c: Bool) => if b { c } else { false }, cong_args(Native::clear_ranges, range_same(at_, by_, n, each, p.fst, h.fst.first), range_same(at_, by_, n, each, p.snd, h.fst.second)), ih(h.snd))
+            [] => λ _ => Refl(),
+            [p, ..ps] with (ih) => λ h => cong_args(λ(b, c: Bool) => if b { c } else { false }, cong_args(Native::clear_ranges, range_same(at_, by_, n, each, p.fst, h.fst.first), range_same(at_, by_, n, each, p.snd, h.fst.second)), ih(h.snd))
         }
     }
 
@@ -97,13 +97,13 @@ namespace Elf {
         gives: Native::ForEach(6, λ i => s.at(Native::nth_place([4, 3, 2, 1, 5, 6])(i)) = Native::word_at(ws, i))
     }
 
-    fn first_size(ws: List<Bits(64)>) → Nat { Native::code_size(ins_lines(give_words(ws))) }
+    fn first_size(ws: List<Bits(64)>) → ℕ { Native::code_size(ins_lines(give_words(ws))) }
 
-    theorem whole_size(n, m, k: Nat): n + (5 + m) + k = n + (5 + m + k) { by omega }
+    theorem whole_size(n, m, k: ℕ): n + (5 + m) + k = n + (5 + m + k) { by omega }
 
     // Where the call goes to: `start` bytes after all of this code.
-    theorem up_to_call({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under: Nat }, g: Native::Routine, few: Native::args_count(g) <= 6, fits: Native::results_count(g) <= 9, { x: View }, h: Ready(own, tables, base, buffers, under, call_slots(facts, tables, g), x), ws: List<Bits(64)>, size, start: Nat, la: Linear, at_: x.rip = la, there: Native::Lines(own, la, start_lines(ws, home, size, start)), low: Native::Low(Native::after_bytes(Native::after_bytes(la, Native::code_size(start_lines(ws, home, size, start))), start)), Q: Views, then: (s: Native::Mach) → (w: View) → AtCall(own, h.outer, x.mem, ws, s, w) → Native::Lines(own, Native::after_bytes(Native::after_bytes(la, first_size(ws)), 5), after_call(home, size)) → Eventually(own, Q, View::called(w, Native::after_bytes(Native::after_bytes(la, first_size(ws)), 5), Native::after_bytes(Native::after_bytes(la, Native::code_size(start_lines(ws, home, size, start))), start)))): Eventually(own, Q, x) {
-        let f := h.outer;
+    theorem up_to_call({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, { base: Linear }, { buffers: List<u8> }, { under: ℕ }, g: Native::Routine, few: Native::args_count(g) <= 6, fits: Native::results_count(g) <= 9, { x: View }, h: Ready(own, tables, base, buffers, under, call_slots(facts, tables, g), x), ws: List<Bits(64)>, size, start: ℕ, la: Linear, at_: x.rip = la, there: Native::Lines(own, la, start_lines(ws, home, size, start)), low: Native::Low(Native::after_bytes(Native::after_bytes(la, Native::code_size(start_lines(ws, home, size, start))), start)), Q: Views, then: (s: Native::Mach) → (w: View) → AtCall(own, h.outer(), x.mem, ws, s, w) → Native::Lines(own, Native::after_bytes(Native::after_bytes(la, first_size(ws)), 5), after_call(home, size)) → Eventually(own, Q, w.called(Native::after_bytes(Native::after_bytes(la, first_size(ws)), 5), Native::after_bytes(Native::after_bytes(la, Native::code_size(start_lines(ws, home, size, start))), start)))): Eventually(own, Q, x) {
+        let f := h.outer();
         let first := ins_lines(give_words(ws));
         let last := after_call(home, size);
         let n := first_size(ws);
@@ -113,21 +113,21 @@ namespace Elf {
         let one := Native::lines_append(own, la, first, [Native::call_line(by_)] ++ last, there);
         let two := Native::lines_append(own, Native::after_bytes(la, n), [Native::call_line(by_)], last, one.snd);
         have sized: Native::code_size(start_lines(ws, home, size, start)) = n + (5 + Native::code_size(last)) := Native::size_append(first, [Native::call_line(by_)] ++ last);
-        have goes: Native::after_bytes(la, goal) = to := Eq::trans(Native::after_two(la, _, start), map_eq(λ(k: Nat) => Native::after_bytes(Native::after_bytes(la, k), start), _, _, sized.symm));
+        have goes: Native::after_bytes(la, goal) = to := Eq::trans(Native::after_two(la, _, start), map_eq(λ(k: ℕ) => Native::after_bytes(Native::after_bytes(la, k), start), _, _, sized.symm));
         let s := Native::after_all(give_words(ws))(seen(x));
         have runs: OwnRuns(own, f, give_words(ws), seen(x)) := OwnRuns::mk(Refl(), ((), ((), ((), ((), ((), ((), ())))))));
         Eventually::then(ins_run(f, give_words(ws))(la, seen(x), x, runs, seen_holds(h), at_, one.fst), λ w g_ => {
-            have room: Rights::Writes(own, Range::mk(View::down(w), 8)) := λ a in_ => h.stack(a, Native::slot_inside(h.inner, facts.slots, Native::return_slot(facts.slots, ((facts.layout(tables)).conv(g)).over), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_there(facts, g, few, fits, h, w, g_.fst.sp), in_)));
+            have room: own.Writes(Range::mk(w.down(), 8)) := λ a in_ => h.stack(a, Native::slot_inside(h.inner(), facts.slots, Native::return_slot(facts.slots, ((facts.layout(tables)).conv(g)).over), a, eq_subst_r(λ(p: Linear) => Range::mk(p, 8).Has(a), down_there(facts, g, few, fits, h, w, g_.fst.sp), in_)));
             Native::call_on(h.sound, w, Native::after_bytes(la, n), by_, to, g_.snd, two.fst, Native::jump_there(la, n, 5, goal).trans(goes), low, room, then(s, w, AtCall::mk(g_.fst, Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), two.snd))
         })
     }
 
     // ## The whole of it
     // The tables and the code of all functions come right after the start code.
-    fn code_at(la: Linear, start: Nat, g: Native::Routine, vs: Native::Vals(g.params)) → Linear { Native::after_bytes(la, Native::code_size(lines_for(start, g, vs))) }
+    fn code_at(la: Linear, start: ℕ, g: Native::Routine, vs: Native::Vals(g.params)) → Linear { Native::after_bytes(la, Native::code_size(lines_for(start, g, vs))) }
 
     // The program is about to start, and the code of the function is `start` bytes after `code_at`.
-    struct Begins(own: Rights, facts: Native::Facts, tables: List<u8>, g: Native::Routine, vs: Native::Vals(g.params), start, under: Nat, la: Linear, x: View) {
+    struct Begins(own: Rights, facts: Native::Facts, tables: List<u8>, g: Native::Routine, vs: Native::Vals(g.params), start, under: ℕ, la: Linear, x: View) {
         ready: Ready(own, tables, code_at(la, start, g, vs), buffer_bytes(g.params)(vs), under, call_slots(facts, tables, g), x),
         ok: CanCall(start, facts.layout(tables), g, vs),
         at_: x.rip = la,
@@ -139,24 +139,24 @@ namespace Elf {
     theorem data_size(g: Native::Routine, vs: Native::Vals(g.params)): kept_size + buffer_bytes(g.params)(vs).len() = data_of(g, vs).len() { Native::len_append(List::replicate(kept_size, 0), buffer_bytes(g.params)(vs)) }
 
     // **The program writes what the function returns.**
-    theorem writes_it({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, g: Native::Routine, { vs: Native::Vals(g.params) }, { start, under: Nat }, { la: Linear }, { x: View }, h: Begins(own, facts, tables, g, vs, start, under, la, x), r: Native::Left(g.ways), words: Nat, enough: words <= under, does: Native::Handles(own, facts.layout(tables), words, code_at(la, start, g, vs), Native::after_bytes(code_at(la, start, g, vs), start), g, vs, r)): Eventually(own, λ w => Writes(own, g, r, Range::mk(code_at(la, start, g, vs), tables.len()), data_of(g, vs).len(), w), x) {
+    theorem writes_it({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, g: Native::Routine, { vs: Native::Vals(g.params) }, { start, under: ℕ }, { la: Linear }, { x: View }, h: Begins(own, facts, tables, g, vs, start, under, la, x), r: Native::Left(g.ways), words: ℕ, enough: words <= under, does: Native::Handles(own, facts.layout(tables), words, code_at(la, start, g, vs), Native::after_bytes(code_at(la, start, g, vs), start), g, vs, r)): Eventually(own, λ w => Writes(own, g, r, Range::mk(code_at(la, start, g, vs), tables.len()), data_of(g, vs).len(), w), x) {
         let few := h.ok.few;
         let ws := words_for(g, vs);
         let size := data_of(g, vs).len();
         let o := facts.layout(tables);
-        let f := h.ready.inner;
+        let f := h.ready.inner();
         up_to_call(facts, g, few, h.ok.fits, h.ready, ws, size, start, la, h.at_, h.there, h.low, _, λ s w c there => {
             let back := Native::after_bytes(Native::after_bytes(la, first_size(ws)), 5);
             let over := hands_over(facts, g, few, h.ok.fits, vs, h.ready, h.ok.kept, s, w, c.now, h.ok.plain, c.mem, c.gives, back, Native::after_bytes(code_at(la, start, g, vs), start), h.back);
-            let v := View::called(w, back, Native::after_bytes(code_at(la, start, g, vs), start));
-            have found: ((i: Nat) → i < Native::args_count(g) → Native::passed(f, o, g, s.at, v.mem)(i) = Native::word_at(ws, i)) := λ i small => word_found(ws, s.at, c.gives, f, facts.slots, _, v.mem, i, lt_of_lt_of_le(_, _, _, small, few));
+            let v := w.called(back, Native::after_bytes(code_at(la, start, g, vs), start));
+            have found: (∀ i < Native::args_count(g), Native::passed(f, o, g, s.at, v.mem)(i) = Native::word_at(ws, i)) := λ i small => word_found(ws, s.at, c.gives, f, facts.slots, _, v.mem, i, lt_of_lt_of_le(_, _, _, small, few));
             have separate: Native::HandedSeparate(f, o, g, s.at, v.mem) := Native::found_separate(f, o, g, s.at, v.mem, pairs_same(_, _, _, found, Native::mixable(o, g), Native::pairs_ok(Native::args_count(g), Native::spans(g.params)(0), Native::changes(o, g), Native::spans_ok(g.params)(0))).trans(h.ok.separate));
             let comes := (does(f, Refl(), enough, back, s.at, v, over)).separate(separate);
-            have first: Range::Inside(comes.areas.at_(0), Range::mk(code_at(la, start, g, vs), tables.len())) := λ a in_ => eq_subst_r(λ(r: Range) => Range::Has(r, a), cong_args(Range::mk, comes.constants.home, comes.areas.full.trans(map_eq(λ(all: List<u8>) => all.len(), _, _, comes.constants.same_))), in_);
+            have first: comes.areas.at_(0).Inside(Range::mk(code_at(la, start, g, vs), tables.len())) := λ a in_ => eq_subst_r(λ(r: Range) => r.Has(a), cong_args(Range::mk, comes.constants.home, comes.areas.full.trans(map_eq(λ(all: List<u8>) => all.len(), _, _, comes.constants.same_))), in_);
             // A thing of the outside world has no bytes, and a buffer has those that the program gives it.
             let data := Range::mk(buffers_at, buffer_bytes(g.params)(vs).len());
-            have ranges: ((i: Nat) → Range::Inside(Native::all_ranges(comes.areas.at_(0), Native::handed_ranges(f, o, g, s.at, v.mem))(Succ(i)), data)) := λ i => Native::by_number(λ i r => leb(1, i) = true → Range::Inside(r, data), comes.areas.at_(0), _, λ no => impossible_ft(no), λ _ _ a bad => false_elim(Native::not_nowhere(a, bad)), λ i _ => Native::handed_inside(over, i))(Succ(i))(Refl());
-            have later: ((i: Nat) → Range::Inside(comes.areas.at_(Succ(i)), data)) := λ i => eq_subst_l(λ(r: Range) => Range::Inside(r, data), comes.exact(Succ(i)), ranges(i));
+            have ranges: ((i: ℕ) → Native::all_ranges(comes.areas.at_(0), Native::handed_ranges(f, o, g, s.at, v.mem))(Succ(i)).Inside(data)) := λ i => Native::by_number(λ i r => leb(1, i) → r.Inside(data), comes.areas.at_(0), _, λ no => impossible_ft(no), λ _ _ a bad => false_elim(Native::not_nowhere(a, bad)), λ i _ => Native::handed_inside(over, i))(Succ(i))(Refl());
+            have later: ((i: ℕ) → comes.areas.at_(Succ(i)).Inside(data)) := λ i => eq_subst_l(λ(r: Range) => r.Inside(data), comes.exact(Succ(i)), ranges(i));
             Eventually::then(comes.comes, λ w came => {
                 let t := came.proof;
                 writes_answer(facts, g, few, h.ok.fits, h.ready, size, data_size(g, vs), r, comes.areas, first, later, λ grows => Native::nowhere_grows(map_eq(λ(r: Range) => r.start, _, _, comes.exact(6)).symm.trans(grows)), back, there, w, came.witness, t.witness, t.proof)
@@ -165,12 +165,12 @@ namespace Elf {
     }
 
     // **If a precondition doesn't hold, the program gets to the instruction that stops it.**
-    theorem stops_it({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, g: Native::Routine, { vs: Native::Vals(g.params) }, { start, under: Nat }, { la: Linear }, { x: View }, h: Begins(own, facts, tables, g, vs, start, under, la, x), words: Nat, enough: words <= under, does: Native::Refuses(own, facts.layout(tables), words, code_at(la, start, g, vs), Native::after_bytes(code_at(la, start, g, vs), start), g, vs)): Eventually(own, λ w => Native::Lines(own, w.rip, Native::stop_lines), x) {
+    theorem stops_it({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, g: Native::Routine, { vs: Native::Vals(g.params) }, { start, under: ℕ }, { la: Linear }, { x: View }, h: Begins(own, facts, tables, g, vs, start, under, la, x), words: ℕ, enough: words <= under, does: Native::Refuses(own, facts.layout(tables), words, code_at(la, start, g, vs), Native::after_bytes(code_at(la, start, g, vs), start), g, vs)): Eventually(own, λ w => Native::Lines(own, w.rip, Native::stop_lines), x) {
         let few := h.ok.few;
         up_to_call(facts, g, few, h.ok.fits, h.ready, words_for(g, vs), data_of(g, vs).len(), start, la, h.at_, h.there, h.low, _, λ s w c _ => {
             let back := Native::after_bytes(Native::after_bytes(la, first_size(words_for(g, vs))), 5);
             let over := hands_over(facts, g, few, h.ok.fits, vs, h.ready, h.ok.kept, s, w, c.now, h.ok.plain, c.mem, c.gives, back, Native::after_bytes(code_at(la, start, g, vs), start), h.back);
-            Eventually::weaken(does(h.ready.inner, Refl(), enough, back, s.at, _, over), λ _ g => g.there)
+            Eventually::weaken(does(h.ready.inner(), Refl(), enough, back, s.at, _, over), λ _ g => g.there)
         })
     }
 }

@@ -46,13 +46,13 @@ namespace SystemInstr {
 
     fn systemForms(x: SystemInstr) → List<Form> {
         match x {
-            cpuid => Form::op(0x0FA2, Nil, Nil),
-            rdtsc => Form::op(0x0F31, Nil, Nil),
-            rdtscp => Form::op(0x0F01, [When::modrm(0xF9), When::has(Feature::rdtscp)], Nil),
-            rdpmc => Form::op(0x0F33, Nil, Nil),
-            rdpru => Form::op(0x0F01, [When::noRep, When::modrm(0xFD), When::has(Feature::rdpru)], Nil),
-            rdpkru => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xEE), When::has(Feature::pku)], Nil),
-            wrpkru => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xEF), When::has(Feature::pku)], Nil),
+            cpuid => Form::op(0x0FA2, [], []),
+            rdtsc => Form::op(0x0F31, [], []),
+            rdtscp => Form::op(0x0F01, [When::modrm(0xF9), When::has(Feature::rdtscp)], []),
+            rdpmc => Form::op(0x0F33, [], []),
+            rdpru => Form::op(0x0F01, [When::noRep, When::modrm(0xFD), When::has(Feature::rdpru)], []),
+            rdpkru => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xEE), When::has(Feature::pku)], []),
+            wrpkru => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xEF), When::has(Feature::pku)], []),
             rdpid(dst) => Form::op(0x0FC7, [When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(7), When::has(Feature::rdpid)], [Field::rmGpr(dst)]),
             random(rdrand, sz, dst) => Form::op(0x0FC7, [When::noRep, When::register, When::digit(6), When::has(Feature::rdrand)], [Field::opSize(sz), Field::rmGpr(dst)]),
             random(rdseed, sz, dst) => Form::op(0x0FC7, [When::noRep, When::register, When::digit(7), When::has(Feature::rdseed)], [Field::opSize(sz), Field::rmGpr(dst)]),
@@ -64,7 +64,7 @@ namespace SystemInstr {
             urdmsr(dst, index) => userMsr(MandatoryPrefix::pF2, dst, index),
             uwrmsr(index, src) => userMsr(MandatoryPrefix::pF3, src, index),
             ptwrite(sz, src) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::pF3), When::digit(4), When::has(Feature::ptwrite)], [Field::opSize32or64(sz), Field::rm(src)]),
-            rsm => Form::op(0x0FAA, Nil, Nil)
+            rsm => Form::op(0x0FAA, [], [])
         }
     }
 }

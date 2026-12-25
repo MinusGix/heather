@@ -17,18 +17,18 @@ import x86::Std::Option;
 namespace Regs {
     fn route(r: Regs, timer: PreemptionTimer, x: Arrival) → Route {
         match r.virt.mode {
-            bare => Route::unless(Route::deliver, ! r.virt.gif),
-            vmxRoot(_) => Route::unless(Route::deliver, beq(x, Arrival::init)),
-            vmxGuest(g) => VmxGuest::route(g, r, timer, x),
+            bare => Route::deliver.unless(! r.virt.gif),
+            vmxRoot(_) => Route::deliver.unless(beq(x, Arrival::init)),
+            vmxGuest(g) => g.route(r, timer, x),
             vmxAborted => Route::block,
-            svmGuest(g) => Route::unless(SvmGuest::route(g, r, x), g.owesEvent || (! r.virt.gif))
+            svmGuest(g) => g.route(r, x).unless(g.owesEvent || (! r.virt.gif))
         }
     }
 
     // The flag that holds back external interrupts.
     fn interruptFlag(r: Regs) → Bool {
         match r.virt.mode {
-            svmGuest(g) => SvmGuest::interruptFlag(g, r),
+            svmGuest(g) => g.interruptFlag(r),
             _ => r.systemFlags.ie
         }
     }
@@ -36,7 +36,7 @@ namespace Regs {
     // The vector notifies this guest of posted interrupts.
     fn postedBy(r: Regs, vector: Bits(8)) → Bool {
         match r.virt.mode {
-            vmxGuest(g) => VmxGuest::notifies(g, vector),
+            vmxGuest(g) => g.notifies(vector),
             _ => false
         }
     }
@@ -44,7 +44,7 @@ namespace Regs {
     // A guest waits in a state so deep that the preemption timer may stand still.
     fn waitsDeeply(r: Regs) → Bool {
         match r.virt.mode {
-            vmxGuest(g) => Option::isSome(g.deepWait),
+            vmxGuest(g) => g.deepWait.isSome(),
             _ => false
         }
     }

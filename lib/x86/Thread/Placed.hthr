@@ -28,13 +28,13 @@ import x86::Thread::Shows;
 
 // The bytes of each line encode its instruction, and there are some.
 record AsmLine::Right(l: AsmLine) {
-    some: Lt(0, AsmLine::size(l)),
+    some: Lt(0, l.size()),
     decodes: Decodes(l.bytes, l.instr)
 }
 
 // The same for a processor with these features.
 record AsmLine::RightWith(features: List<Feature>, l: AsmLine) {
-    some: Lt(0, AsmLine::size(l)),
+    some: Lt(0, l.size()),
     decodes: DecodesWith(features, l.bytes, l.instr)
 }
 
@@ -46,55 +46,55 @@ namespace Code {
     fn RightWith(features: List<Feature>, lines: List<AsmLine>) → Sort { Each(AsmLine::RightWith(features), lines) }
 
     theorem right_with(features: List<Feature>, lines: List<AsmLine>, h: AllRight(lines)): RightWith(features, lines) {
-        match lines generalizing (h) {
-            Nil => (),
-            Cons(l, rest) => (AsmLine::RightWith::of(features, l, h.fst), right_with(features, rest, h.snd))
+        match lines {
+            [] => (),
+            [l, ..rest] => (AsmLine::RightWith::of(features, l, h.fst), right_with(features, rest, h.snd))
         }
     }
 
     // The program has this lines from `la` on.
     fn Placed(own: Rights, la: Linear, lines: List<AsmLine>) → Sort {
         match lines {
-            Nil => Unit,
-            Cons(l, rest) => Pair<Rights::Holds(own, la, l.bytes), Placed(own, la + bv(AsmLine::size(l), 64), rest)>
+            [] => Unit,
+            [l, ..rest] => own.Holds(la, l.bytes) × Placed(own, la + bv(l.size(), 64), rest)
         }
     }
 
-    theorem right_from(features: List<Feature>, lines: List<AsmLine>, k: Nat, h: RightWith(features, lines)): RightWith(features, from(lines, k)) {
-        match lines generalizing (k, h) {
-            Nil => (),
-            Cons(l, rest) => {
-                have inside: (c: Bool) → RightWith(features, if c { Nil } else { from(rest, k - AsmLine::size(l)) }) = |c| match c {
+    theorem right_from(features: List<Feature>, lines: List<AsmLine>, k: ℕ, h: RightWith(features, lines)): RightWith(features, from(lines, k)) {
+        match lines {
+            [] => (),
+            [l, ..rest] => {
+                have inside: (c: Bool) → RightWith(features, if c { [] } else { from(rest, k - l.size()) }) := λ c => match c {
                     true => (),
-                    false => right_from(features, rest, k - AsmLine::size(l), h.snd)
+                    false => right_from(features, rest, k - l.size(), h.snd)
                 };
-                have here: (c: Bool) → RightWith(features, if c { Cons(l, rest) } else { if blt(k, AsmLine::size(l)) { Nil } else { from(rest, k - AsmLine::size(l)) } }) = |c| match c {
+                have here: (c: Bool) → RightWith(features, if c { [l, ..rest] } else { if blt(k, l.size()) { [] } else { from(rest, k - l.size()) } }) := λ c => match c {
                     true => h,
-                    false => inside(blt(k, AsmLine::size(l)))
+                    false => inside(blt(k, l.size()))
                 };
                 here(beq(k, 0))
             }
         }
     }
 
-    theorem placed_from(own: Rights, la: Linear, lines: List<AsmLine>, k: Nat, h: Placed(own, la, lines)): Placed(own, la + bv(k, 64), from(lines, k)) {
-        match lines generalizing (la, k, h) {
-            Nil => (),
-            Cons(l, rest) => {
-                let n = AsmLine::size(l);
-                have inside: (c: Bool) → blt(k, n) == c → Placed(own, la + bv(k, 64), if c { Nil } else { from(rest, k - n) }) = |c| match c {
-                    true => |_| (),
-                    false => |e| {
-                        have there: (la + bv(n, 64)) + bv(k - n, 64) == la + bv(k, 64) = Linear::plus_plus(la, n, k - n).trans(map_eq(|k: Nat| la + bv(k, 64), _, _, split_at(n, k, le_of_not_lt(k, n, not_le_of_leb(Succ(k), n, e)))));
-                        eq_subst_r(|a: Linear| Placed(own, a, from(rest, k - n)), there, placed_from(own, la + bv(n, 64), rest, k - n, h.snd))
+    theorem placed_from(own: Rights, la: Linear, lines: List<AsmLine>, k: ℕ, h: Placed(own, la, lines)): Placed(own, la + bv(k, 64), from(lines, k)) {
+        match lines {
+            [] => (),
+            [l, ..rest] => {
+                let n := l.size();
+                have inside: (c: Bool) → blt(k, n) = c → Placed(own, la + bv(k, 64), if c { [] } else { from(rest, k - n) }) := λ c => match c {
+                    true => λ _ => (),
+                    false => λ e => {
+                        have there: (la + bv(n, 64)) + bv(k - n, 64) = la + bv(k, 64) := Linear::plus_plus(la, n, k - n).trans(map_eq(λ(k: ℕ) => la + bv(k, 64), _, _, split_at(n, k, le_of_not_lt(k, n, not_le_of_leb(Succ(k), n, e)))));
+                        eq_subst_r(λ(a: Linear) => Placed(own, a, from(rest, k - n)), there, placed_from(own, la + bv(n, 64), rest, k - n, h.snd))
                     }
                 };
-                have here: (c: Bool) → beq(k, 0) == c → Placed(own, la + bv(k, 64), if c { Cons(l, rest) } else { if blt(k, n) { Nil } else { from(rest, k - n) } }) = |c| match c {
-                    true => |e| {
-                        have there: la == la + bv(k, 64) = Eq::trans(Linear::plus_zero(la), map_eq(|k: Nat| la + bv(k, 64), _, _, same_sound(k, 0, e).symm));
-                        eq_subst_r(|a: Linear| Placed(own, a, Cons(l, rest)), there, h)
+                have here: (c: Bool) → beq(k, 0) = c → Placed(own, la + bv(k, 64), if c { [l, ..rest] } else { if blt(k, n) { [] } else { from(rest, k - n) } }) := λ c => match c {
+                    true => λ e => {
+                        have there: la = la + bv(k, 64) := Eq::trans(Linear::plus_zero(la), map_eq(λ(k: ℕ) => la + bv(k, 64), _, _, same_sound(k, 0, e).symm));
+                        eq_subst_r(λ(a: Linear) => Placed(own, a, [l, ..rest]), there, h)
                     },
-                    false => |_| inside(blt(k, n), Refl())
+                    false => λ _ => inside(blt(k, n), Refl())
                 };
                 here(beq(k, 0), Refl())
             }
@@ -102,13 +102,13 @@ namespace Code {
     }
 
     // A place that holds a line is one that a jump may go to.
-    theorem lands(own: Rights, sound: Rights::Sound(own), la: Linear, rest: List<AsmLine>, h: Placed(own, la, rest), right: RightWith(own.features, rest), met: Meets(own, Path::landing(la, rest))): Lt(Bits::toNat(la), pow(2, 47)) {
-        match rest generalizing (h, right, met) {
-            Nil => met.fst,
-            Cons(l, more) => match l generalizing (h, right) {
-                AsmLine::mk(bytes, i) => match bytes generalizing (h, right) {
-                    Nil => false_elim(no_index(0, right.fst.some)),
-                    Cons(b, _) => sound.low(la, Inr((b, h.fst.fst)))
+    theorem lands(own: Rights, sound: Rights::Sound(own), la: Linear, rest: List<AsmLine>, h: Placed(own, la, rest), right: RightWith(own.features, rest), met: Meets(own, Path::landing(la, rest))): Lt(la.toNat(), pow(2, 47)) {
+        match rest {
+            [] => met.fst,
+            [l, ..more] => match l {
+                AsmLine::mk(bytes, i) => match bytes {
+                    [] => false_elim(no_index(0, right.fst.some)),
+                    [b, .._] => sound.low(la, Inr((b, h.fst.fst)))
                 }
             }
         }

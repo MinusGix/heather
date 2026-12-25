@@ -6,16 +6,16 @@ export import self::crypto::sha2_lanes;
 export import self::crypto::sha2_schedule;
 export import self::crypto::sha2_stream;
 
-theorem sha224_words(): Sha2::sha224().output == 7 { Refl() }
+theorem sha224_words(): Sha2::sha224().output = 7 { Refl() }
 
-theorem sha256_round_count(): Sha2::rounds(Sha2::sha256()) == 64 { Refl() }
+theorem sha256_round_count(): Sha2::sha256().rounds() = 64 { Refl() }
 
-theorem sha384_words(): Sha2::sha384().output == 6 { Refl() }
+theorem sha384_words(): Sha2::sha384().output = 6 { Refl() }
 
-theorem sha512_round_count(): Sha2::rounds(Sha2::sha512()) == 80 { Refl() }
+theorem sha512_round_count(): Sha2::sha512().rounds() = 80 { Refl() }
 
-theorem sha256_block_size(): Sha2::block_bytes(Sha2::sha256()) == 64 { Refl() }
+theorem sha256_block_size(): Sha2::sha256().block_bytes() = 64 { Refl() }
 
-theorem sha512_block_size(): Sha2::block_bytes(Sha2::sha512()) == 128 { Refl() }
+theorem sha512_block_size(): Sha2::sha512().block_bytes() = 128 { Refl() }
 
-theorem sha256_length_size(): Sha2::length_bytes(Sha2::sha256()) == 8 { Refl() }
+theorem sha256_length_size(): Sha2::sha256().length_bytes() = 8 { Refl() }

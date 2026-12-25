@@ -4,20 +4,20 @@ import self::extract;
 import std::data::uf::backtrack;
 
 inductive ERight<Op> {
-    EReuse(id: Nat),
-    EMakeNode(op: Op, kids: List<Nat>),
+    EReuse(id: ℕ),
+    EMakeNode(op: Op, kids: List<ℕ>),
 }
 
 struct ERewrite<Op, R> {
-    lhs: Nat,
+    lhs: ℕ,
     rhs: ERight<Op>,
     reason: R,
 }
 
-fn eg_live<Op>(r: ERight<Op>, size: Nat) → Bool {
+fn eg_live<Op>(r: ERight<Op>, size: ℕ) → Bool {
     match r {
         EReuse(i) => leb(Succ(i), size),
-        EMakeNode(op, ids) => list_all_bit(ids, |i: Nat| leb(Succ(i), size)),
+        EMakeNode(op, ids) => list_all_bit(ids, λ(i: ℕ) => leb(Succ(i), size)),
     }
 }
 
@@ -37,7 +37,7 @@ fn eg_clash<Op, R, D>(g: EGraph<Op, R>, h: UfEdge<D>) → Bool { eg_same_class(g
 
 fn eg_violated<Op, R, D>(g: EGraph<Op, R>, guards: List<UfEdge<D>>) → Option<UfEdge<D>> { guards.find(eg_clash<Op, R, D>(g)) }
 
-theorem eg_violated_sound<Op, R, D>(g: EGraph<Op, R>, guards: List<UfEdge<D>>, h: UfEdge<D>, p: eg_violated(g, guards) == Some(h)): Pair<Mem(h, guards), eg_same_class(g, h.a, h.b) == true> { list_find_sound(guards, eg_clash<Op, R, D>(g), h, p) }
+theorem eg_violated_sound<Op, R, D>(g: EGraph<Op, R>, guards: List<UfEdge<D>>, h: UfEdge<D>, p: eg_violated(g, guards) = Some(h)): Mem(h, guards) × eg_same_class(g, h.a, h.b) { list_find_sound(guards, eg_clash<Op, R, D>(g), h, p) }
 
 inductive EStop {
     EDirtyBase,
@@ -78,8 +78,8 @@ fn eg_compare_terms<Op, R, D>(branch: EGraph<Op, R>, old, next: Option<EChoice<O
 }
 
 struct EPrices<Op, R> {
-    before: Nat → Option<EChoice<Op>>,
-    after: EGraph<Op, R> → Nat → Option<EChoice<Op>>,
+    before: ℕ → Option<EChoice<Op>>,
+    after: EGraph<Op, R> → ℕ → Option<EChoice<Op>>,
 }
 
 fn eg_judge<Op, R, D>(b: EGraph<Op, R>, hit: Option<UfEdge<D>>, old, next: Option<EChoice<Op>>) → EDecision<Op, R, D> {
@@ -89,7 +89,7 @@ fn eg_judge<Op, R, D>(b: EGraph<Op, R>, hit: Option<UfEdge<D>>, old, next: Optio
     }
 }
 
-fn eg_preflight<Op, R, D>(dirty: Option<Pair<Nat, Nat>>, live: Bool, conflict: Option<UfEdge<D>>, result: EDecision<Op, R, D>) → EDecision<Op, R, D> {
+fn eg_preflight<Op, R, D>(dirty: Option<ℕ × ℕ>, live: Bool, conflict: Option<UfEdge<D>>, result: EDecision<Op, R, D>) → EDecision<Op, R, D> {
     match dirty {
         Some(p) => EStopped(EDirtyBase),
         None => match live {
@@ -102,37 +102,37 @@ fn eg_preflight<Op, R, D>(dirty: Option<Pair<Nat, Nat>>, live: Bool, conflict: O
     }
 }
 
-fn eg_review<Op, R, D>(dirty: Option<Pair<Nat, Nat>>, live: Bool, conflict: Option<UfEdge<D>>, b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>) → EDecision<Op, R, D> { eg_preflight(dirty, live, conflict, eg_judge(b, eg_violated(b, guards), old, next)) }
+fn eg_review<Op, R, D>(dirty: Option<ℕ × ℕ>, live: Bool, conflict: Option<UfEdge<D>>, b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>) → EDecision<Op, R, D> { eg_preflight(dirty, live, conflict, eg_judge(b, eg_violated(b, guards), old, next)) }
 
-fn eg_preview<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>, guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>) → EDecision<Op, R, D> {
+fn eg_preview<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>, guards: List<UfEdge<D>>, root: ℕ, prices: EPrices<Op, R>) → EDecision<Op, R, D> {
     let live := both(leb(Succ(root), eg_size(g)), both(leb(Succ(rule.lhs), eg_size(g)), eg_live(rule.rhs, eg_size(g))));
     let b := eg_rebuild_with(g, eq, rule);
     eg_review(eg_pending(g, eq), live, eg_violated(g, guards), b, guards, prices.before(root), prices.after(b, root))
 }
 
-theorem eg_blocked_rollback<Op, R, D>(g, b: EGraph<Op, R>, h: UfEdge<D>): eg_finish(ETrial::mk(g, EBlocked(b, h))) == g { Refl() }
+theorem eg_blocked_rollback<Op, R, D>(g, b: EGraph<Op, R>, h: UfEdge<D>): eg_finish(ETrial::mk(g, EBlocked(b, h))) = g { Refl() }
 
-fn eg_guards_hold<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>) → Sort { (h: UfEdge<D>) → Mem(h, guards) → eg_same_class(b, h.a, h.b) == false }
+fn eg_guards_hold<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>) → Sort { (h: UfEdge<D>) → Mem(h, guards) → eg_same_class(b, h.a, h.b) = false }
 
-theorem eg_clear_guards<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, p: eg_violated(b, guards) == None<UfEdge<D>>): eg_guards_hold(b, guards) { list_find_none(guards, eg_clash<Op, R, D>(b), p) }
+theorem eg_clear_guards<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, p: eg_violated(b, guards) = None<UfEdge<D>>): eg_guards_hold(b, guards) { list_find_none(guards, eg_clash<Op, R, D>(b), p) }
 
 // Only improvements may commit. An actual guard from the input witnesses
 // every block, and the reported terms come from the supplied price oracle.
 fn eg_decision_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>, d: EDecision<Op, R, D>) → Sort {
     match d {
         EStopped(c) => Unit,
-        EBlocked(g, h) => Pair<g == b, Pair<Mem(h, guards), eg_same_class(b, h.a, h.b) == true>>,
-        EUnhelpful(x, y) => Pair<x.cost <= y.cost, Pair<old == Some(x), next == Some(y)>>,
-        EImproved(g, x, y) => Pair<g == b, Pair<eg_guards_hold(g, guards), Pair<y.cost < x.cost, Pair<old == Some(x), next == Some(y)>>>>,
+        EBlocked(g, h) => (g = b) × Mem(h, guards) × eg_same_class(b, h.a, h.b),
+        EUnhelpful(x, y) => (x.cost <= y.cost) × (old = Some(x)) × (next = Some(y)),
+        EImproved(g, x, y) => (g = b) × eg_guards_hold(g, guards) × (y.cost < x.cost) × (old = Some(x)) × (next = Some(y)),
     }
 }
 
-theorem eg_identity<A>(a: A): a == a { Refl() }
+theorem eg_identity<A>(a: A): a = a { Refl() }
 
-theorem eg_compare_cost_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, x, y: EChoice<Op>, safe: eg_guards_hold(b, guards), cheap: Bool): leb(Succ(y.cost), x.cost) == cheap → eg_decision_spec(b, guards, Some(x), Some(y), choose(cheap, EImproved<Op, R, D>(b, x, y), EUnhelpful(x, y))) {
+theorem eg_compare_cost_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, x, y: EChoice<Op>, safe: eg_guards_hold(b, guards), cheap: Bool): leb(Succ(y.cost), x.cost) = cheap → eg_decision_spec(b, guards, Some(x), Some(y), choose(cheap, EImproved<Op, R, D>(b, x, y), EUnhelpful(x, y))) {
     match cheap {
-        true => |h: leb(Succ(y.cost), x.cost) == true| (eg_identity(b), (safe, (le_of_leb(Succ(y.cost), x.cost, h), Pair::mk<Some(x) == Some(x), Some(y) == Some(y)>(Refl(), Refl())))),
-        false => |h: leb(Succ(y.cost), x.cost) == false| (le_of_not_lt(y.cost, x.cost, leb_reflects(Succ(y.cost), x.cost).no(h)), Pair::mk<Some(x) == Some(x), Some(y) == Some(y)>(Refl(), Refl())),
+        true => λ(h: leb(Succ(y.cost), x.cost)) => (eg_identity(b), (safe, (le_of_leb(Succ(y.cost), x.cost, h), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())))),
+        false => λ(h: leb(Succ(y.cost), x.cost) = false) => (le_of_not_lt(y.cost, x.cost, leb_reflects(Succ(y.cost), x.cost).no(h)), Pair::mk<Some(x) = Some(x), Some(y) = Some(y)>(Refl(), Refl())),
     }
 }
 
@@ -146,14 +146,14 @@ theorem eg_compare_terms_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>
     }
 }
 
-theorem eg_judge_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>, hit: Option<UfEdge<D>>): eg_violated(b, guards) == hit → eg_decision_spec(b, guards, old, next, eg_judge(b, hit, old, next)) {
+theorem eg_judge_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>, hit: Option<UfEdge<D>>): eg_violated(b, guards) = hit → eg_decision_spec(b, guards, old, next, eg_judge(b, hit, old, next)) {
     match hit {
-        None => |p: eg_violated(b, guards) == None<UfEdge<D>>| eg_compare_terms_spec(b, guards, old, next, eg_clear_guards(b, guards, p)),
-        Some(h) => |p: eg_violated(b, guards) == Some(h)| (eg_identity(b), eg_violated_sound(b, guards, h, p)),
+        None => λ(p: eg_violated(b, guards) = None<UfEdge<D>>) => eg_compare_terms_spec(b, guards, old, next, eg_clear_guards(b, guards, p)),
+        Some(h) => λ(p: eg_violated(b, guards) = Some(h)) => (eg_identity(b), eg_violated_sound(b, guards, h, p)),
     }
 }
 
-theorem eg_preflight_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>, dirty: Option<Pair<Nat, Nat>>, live: Bool, conflict: Option<UfEdge<D>>, d: EDecision<Op, R, D>, valid: eg_decision_spec(b, guards, old, next, d)): eg_decision_spec(b, guards, old, next, eg_preflight(dirty, live, conflict, d)) {
+theorem eg_preflight_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>, dirty: Option<ℕ × ℕ>, live: Bool, conflict: Option<UfEdge<D>>, d: EDecision<Op, R, D>, valid: eg_decision_spec(b, guards, old, next, d)): eg_decision_spec(b, guards, old, next, eg_preflight(dirty, live, conflict, d)) {
     match dirty {
         Some(p) => Triv,
         None => match live {
@@ -166,9 +166,9 @@ theorem eg_preflight_spec<Op, R, D>(b: EGraph<Op, R>, guards: List<UfEdge<D>>, o
     }
 }
 
-theorem eg_review_spec<Op, R, D>(dirty: Option<Pair<Nat, Nat>>, live: Bool, conflict: Option<UfEdge<D>>, b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>): eg_decision_spec(b, guards, old, next, eg_review(dirty, live, conflict, b, guards, old, next)) { eg_preflight_spec(b, guards, old, next, dirty, live, conflict, eg_judge(b, eg_violated(b, guards), old, next), eg_judge_spec(b, guards, old, next, eg_violated(b, guards), Refl())) }
+theorem eg_review_spec<Op, R, D>(dirty: Option<ℕ × ℕ>, live: Bool, conflict: Option<UfEdge<D>>, b: EGraph<Op, R>, guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>): eg_decision_spec(b, guards, old, next, eg_review(dirty, live, conflict, b, guards, old, next)) { eg_preflight_spec(b, guards, old, next, dirty, live, conflict, eg_judge(b, eg_violated(b, guards), old, next), eg_judge_spec(b, guards, old, next, eg_violated(b, guards), Refl())) }
 
-theorem eg_preview_spec<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>, guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>): eg_decision_spec(eg_rebuild_with(g, eq, rule), guards, prices.before(root), prices.after(eg_rebuild_with(g, eq, rule), root), eg_preview(g, eq, rule, guards, root, prices)) {
+theorem eg_preview_spec<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>, guards: List<UfEdge<D>>, root: ℕ, prices: EPrices<Op, R>): eg_decision_spec(eg_rebuild_with(g, eq, rule), guards, prices.before(root), prices.after(eg_rebuild_with(g, eq, rule), root), eg_preview(g, eq, rule, guards, root, prices)) {
     let b := eg_rebuild_with(g, eq, rule);
     let live := both(leb(Succ(root), eg_size(g)), both(leb(Succ(rule.lhs), eg_size(g)), eg_live(rule.rhs, eg_size(g))));
     eg_review_spec<Op, R, D>(eg_pending(g, eq), live, eg_violated(g, guards), b, guards, prices.before(root), prices.after(b, root))
@@ -177,16 +177,16 @@ theorem eg_preview_spec<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule
 // A rewrite has to justify the new equation and the interned node (if any).
 // Congruence closure then preserves that interpretation without further
 // obligations on generated edges.
-theorem eg_rebuild_agrees<Op, R, A>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>, den: Nat → A, valid: eg_classes_agree<Op, R, A>(eg_intern(rule.rhs, g, eq).g, den), nodes: eg_nodes_agree<Op, A>(eg_intern(rule.rhs, g, eq).g.nodes, eq, den), justified: den(rule.lhs) == den(eg_intern(rule.rhs, g, eq).id)): eg_classes_agree<Op, R, A>(eg_rebuild_with(g, eq, rule), den) {
+theorem eg_rebuild_agrees<Op, R, A>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>, den: ℕ → A, valid: eg_classes_agree<Op, R, A>(eg_intern(rule.rhs, g, eq).g, den), nodes: eg_nodes_agree<Op, A>(eg_intern(rule.rhs, g, eq).g.nodes, eq, den), justified: den(rule.lhs) = den(eg_intern(rule.rhs, g, eq).id)): eg_classes_agree<Op, R, A>(eg_rebuild_with(g, eq, rule), den) {
     let rhs := eg_intern(rule.rhs, g, eq);
     eg_close_agrees<Op, R, A>(eg_union(rhs.g, rule.lhs, rhs.id, rule.reason), eq, den, eg_union_agrees<Op, R, A>(rhs.g, den, rule.lhs, rhs.id, rule.reason, valid, justified), eg_merge_nodes_agree<Op, R, A>(rhs.g, eq, den, rule.lhs, rhs.id, EGiven(rule.reason), nodes))
 }
 
-theorem eg_finish_agrees<Op, R, D, A>(g, b: EGraph<Op, R>, den: Nat → A, base: eg_classes_agree<Op, R, A>(g, den), branch: eg_classes_agree<Op, R, A>(b, den), guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>, d: EDecision<Op, R, D>, spec: eg_decision_spec(b, guards, old, next, d)): eg_classes_agree<Op, R, A>(eg_finish(ETrial::mk(g, d)), den) {
-    match d generalizing (spec) {
+theorem eg_finish_agrees<Op, R, D, A>(g, b: EGraph<Op, R>, den: ℕ → A, base: eg_classes_agree<Op, R, A>(g, den), branch: eg_classes_agree<Op, R, A>(b, den), guards: List<UfEdge<D>>, old, next: Option<EChoice<Op>>, d: EDecision<Op, R, D>, spec: eg_decision_spec(b, guards, old, next, d)): eg_classes_agree<Op, R, A>(eg_finish(ETrial::mk(g, d)), den) {
+    match d {
         EStopped(c) => base,
         EBlocked(t, h) => base,
         EUnhelpful(x, y) => base,
-        EImproved(t, x, y) => J(|v: EGraph<Op, R>, h: b == v| eg_classes_agree<Op, R, A>(v, den), branch, spec.fst.symm),
+        EImproved(t, x, y) => J(λ(v: EGraph<Op, R>, h: b = v) => eg_classes_agree<Op, R, A>(v, den), branch, spec.fst.symm),
     }
 }

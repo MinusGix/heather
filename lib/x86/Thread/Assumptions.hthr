@@ -33,35 +33,35 @@ import x86::Thread::View;
 import std::num;
 
 // The processor turns to the kernel: it takes an interrupt or an exception.
-fn EntersKernel({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Or::<Sigma(|e: Accepted| l == Label::processor(j, ProcessorEvent::interrupt(e))), Sigma(|e: Exception| l == Label::processor(j, ProcessorEvent::raise(e)))> }
+fn EntersKernel({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { Sigma(λ(e: Accepted) => l = Label::processor(j, ProcessorEvent::interrupt(e))) ∨ Sigma(λ(e: Exception) => l = Label::processor(j, ProcessorEvent::raise(e))) }
 
 // It completes an instruction that takes it out of user code: SYSCALL. The kernel goes on from there.
-fn LeavesUser({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Sigma(|r: Regs| Pair<l == Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r)), beq(r.cpl, Segment::ring3) == false>) }
+fn LeavesUser({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { Sigma(λ(r: Regs) => (l = Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r))) × (beq(r.cpl, Segment::ring3) = false)) }
 
 // Neither of the two: the processor stays with the thread.
-fn Remains({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Pair<¬EntersKernel(j, l), ¬LeavesUser(j, l)> }
+fn Remains({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { (¬EntersKernel(j, l)) × ¬LeavesUser(j, l) }
 
 // It completes an instruction. A string instruction with a repeat prefix also gives up the processor
 // when it is only partly done, with the resume flag, RF, set. Then it has not completed.
-fn Completes({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { Sigma(|r: Regs| Pair<l == Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r)), r.systemFlags.rf == false>) }
+fn Completes({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { Sigma(λ(r: Regs) => (l = Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r))) × (r.systemFlags.rf = false)) }
 
 // If the event is an exception, it is a page fault on an access that the thread may make.
-fn Allowed({ n: Nat }, own: Rights, j: Fin(n), l: Label(n)) → Sort { (e: Exception) → l == Label::processor(j, ProcessorEvent::raise(e)) → Sigma(|la: Linear| Sigma(|kind: AccessKind| Sigma(|cause: PageFaultCause| Pair<e == Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause), Rights::Permits(own, kind, la)>))) }
+fn Allowed({ n: ℕ }, own: Rights, j: Fin(n), l: Label(n)) → Sort { (e: Exception) → l = Label::processor(j, ProcessorEvent::raise(e)) → Sigma(λ(la: Linear) => Sigma(λ(kind: AccessKind) => Sigma(λ(cause: PageFaultCause) => (e = Exception::pageFault(la, Access(kind = kind, privilege = Privilege::user, width = Size32Up::b64), cause)) × own.Permits(kind, la)))) }
 
 // What a run of the machine must respect.
-record Undisturbed(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg))) {
+record Undisturbed(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg))) {
     // Where the thread is while it runs, and none while the kernel has it.
-    runs: Nat → Option<Home(n)>,
+    runs: ℕ → Option<Home(n)>,
     // Nobody else writes the thread's memory or its page tables while it runs.
-    alone: (t: Nat, h: Home(n), a: Agent<Fin(n)>, e: MemEvent) → runs(t) == Some(h) → Label::access(run.label(t)) == Some((a, e)) → beq(a, Agent::processor(h.processor)) == false → Harmless(own, h.frames, h.tables, e),
+    alone: (t: ℕ, h: Home(n), a: Agent<Fin(n)>, e: MemEvent) → runs(t) = Some(h) → run.label(t).access() = Some((a, e)) → beq(a, Agent::processor(h.processor)) = false → Harmless(own, h.frames, h.tables, e),
     // Only an interrupt, an exception or a system call takes the processor away or moves the thread.
-    stays: (t: Nat, h: Home(n)) → runs(t) == Some(h) → Remains(h.processor, run.label(t)) → runs(t + 1) == Some(h),
+    stays: (t: ℕ, h: Home(n)) → runs(t) = Some(h) → Remains(h.processor, run.label(t)) → runs(t + 1) = Some(h),
     // The kernel handles it, and later the thread is back with the same view, perhaps on another
     // processor, in other frames and with other page tables.
-    returns: (t: Nat, h: Home(n), v: View) → runs(t) == Some(h) → Shows(_, cfg, own, run.state(t), h, v) → EntersKernel(h.processor, run.label(t)) → Allowed(own, h.processor, run.label(t)) → Sigma(|u: Nat| Pair<Pair<Lt(t, u), (w: Nat) → Lt(t, w) → Lt(w, u) → runs(w) == None>, Sigma(|g: Home(n)| Pair<runs(u) == Some(g), Pair<Shows(_, cfg, own, run.state(u), g, v), Table::get(run.state(u).processors, g.processor).status == Status::ready>>)>),
+    returns: (t: ℕ, h: Home(n), v: View) → runs(t) = Some(h) → Shows(_, cfg, own, run.state(t), h, v) → EntersKernel(h.processor, run.label(t)) → Allowed(own, h.processor, run.label(t)) → Sigma(λ(u: ℕ) => (Lt(t, u) × (w: ℕ) → Lt(t, w) → Lt(w, u) → runs(w) = None) × Sigma(λ(g: Home(n)) => (runs(u) = Some(g)) × Shows(_, cfg, own, run.state(u), g, v) × (run.state(u).processors.get(g.processor).status = Status::ready))),
     // Interrupts and page faults don't stop an instruction forever: from some later time on, the kernel
     // is entered only after an instruction has completed.
-    settles: (t: Nat) → Sigma(|u: Nat| Pair<Le(t, u), (w: Nat, h: Home(n)) → Le(u, w) → runs(w) == Some(h) → EntersKernel(h.processor, run.label(w)) → Sigma(|x: Nat| Pair<Pair<Le(u, x), Lt(x, w)>, Sigma(|g: Home(n)| Pair<runs(x) == Some(g), Completes(g.processor, run.label(x))>)>)>),
+    settles: (t: ℕ) → Sigma(λ(u: ℕ) => Le(t, u) × (w: ℕ, h: Home(n)) → Le(u, w) → runs(w) = Some(h) → EntersKernel(h.processor, run.label(w)) → Sigma(λ(x: ℕ) => (Le(u, x) × Lt(x, w)) × Sigma(λ(g: Home(n)) => (runs(x) = Some(g)) × Completes(g.processor, run.label(x))))),
     // Processors keep running.
     fair: Fair(n, run.state, run.label)
 }

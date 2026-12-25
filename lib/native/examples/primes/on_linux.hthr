@@ -49,20 +49,20 @@ fn number::native → Native(Output::number) { by read }
 register native number::native;
 
 // # The list is in the memory that Linux gave
-fn space_divided(s: Space, start, n, m: u64, there: Space::Has(s, start, n)) → Bool { s.see(start, n, there, λ ws _ => divided_in(ws, m)) }
+fn space_divided(s: Space, start, n, m: u64, there: s.Has(start, n)) → Bool { s.see(start, n, there, λ ws _ => divided_in(ws, m)) }
 
-fn space_divided_types(s: Space, start, n, m: u64, there: Space::Has(s, start, n)) → Bool { false }
+fn space_divided_types(s: Space, start, n, m: u64, there: s.Has(start, n)) → Bool { false }
 
 fn space_divided_types::native → Native(space_divided_types) { by read }
 
 namespace Native {
     fn space_divided_routine → Routine { Routine::mk(2010, space_divided_types::native.routine.params, space_divided_types::native.routine.ways) }
 
-    fn space_divided_code → Code(space_divided_routine.ways, Table::of_list(space_divided_routine.params)) { Code::call(_, _, Entrance::outside(through(divided::native, [w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here(Nil, _), ())) }
+    fn space_divided_code → Code(space_divided_routine.ways, Table::of_list(space_divided_routine.params)) { Code::call(_, _, through(divided::native, [w]).outside(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here([], _), ())) }
 
     fn space_divided::native → Native(space_divided) {
         NativeCode::mk(space_divided_routine, space_divided_types::native.how, space_divided_code, Entered(divided::native, [w]), λ p found needs => λ s _ at_ _ n _ m _ there => {
-            let ws := Space::part(s, at_, n);
+            let ws := s.part(at_, n);
             let b := divided_in(ws, m);
             one_call(p, space_divided_routine, space_divided_code, found, through(divided::native, [w]), needs.fst, Refl(), (s, (at_, (n, (m, ())))), _, (s, (at_, (n, (m, ())))), Inl((b, ())), (ws, (m, ())), Inl((b, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, divided::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), m, ((), ())))
         })
@@ -72,7 +72,7 @@ namespace Native {
 register native Native::space_divided::native;
 
 fn growing_divides(primes: VecAt, h: Growing, n: u64) → Bool {
-    if there: inside(primes.start, primes.len, h.long) { space_divided(h.space, primes.start, primes.len, n, h.has(inside_is(there))) } else { divided_in(Nil, n) }
+    if there: inside(primes.start, primes.len, h.long) { space_divided(h.space, primes.start, primes.len, n, h.has(inside_is(there))) } else { divided_in([], n) }
 }
 
 fn growing_divides::native → Native(growing_divides) { by read }

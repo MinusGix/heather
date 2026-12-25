@@ -36,20 +36,20 @@ namespace MmxMove {
     }
 
     fn run(instr: MmxMove) → Sem(Unit) {
-        <- beforeStore(instr);
+        <- instr.beforeStore();
         match instr {
             movFromInt(size, dst, src) => { // MOVD MOVQ
-                MmxOperand::writeMmx(dst, Bits::zext(64, (<- MmxOperand::loadForMmx(GprMem::read(Size32Up::size(size), src)))))
+                MmxOperand::writeMmx(dst, Bits::zext(64, (<- MmxOperand::loadForMmx(GprMem::read(size.size(), src)))))
             },
             movToInt(size, dst, src) => { // MOVD MOVQ
-                GprMem::write(Size32Up::size(size), dst, Bits::zext(Size32Up::bits(size), (<- MmxOperand::readMmx(src))))
+                GprMem::write(size.size(), dst, Bits::zext(size.bits(), (<- MmxOperand::readMmx(src))))
             },
             movq(dst, src) => { MmxOperand::writeMmx(dst, (<- MmxOperand::readMmx(src))) },
             movq2dq(dst, src) => { VecOperand::writeVec(Encoding::legacy, dst, Bits::zext(128, (<- MmxOperand::readMmx(src)))) },
             movdq2q(dst, src) => { MmxOperand::writeMmx(dst, (<- VecOperand::readVec(64, src))) },
             movntq(dst, src) => { SimdMove::streamTo(dst, (<- MmxOperand::readMmx(src))) },
-            pinsrw(dst, src, index) => { MmxOperand::writeMmx(dst, Lanes::setLaneAt(Bits::toNat(index), (<- MmxOperand::readMmx(dst)), (<- MmxOperand::loadForMmx(GprMem::read(Size::b16, src))))) },
-            pextrw(dst, src, index) => { ReadWrite::writeGprZx(dst, Lanes::laneAt(16, Bits::toNat(index), (<- MmxOperand::readMmx(src)))) },
+            pinsrw(dst, src, index) => { MmxOperand::writeMmx(dst, Lanes::setLaneAt(index.toNat(), (<- MmxOperand::readMmx(dst)), (<- MmxOperand::loadForMmx(GprMem::read(Size::b16, src))))) },
+            pextrw(dst, src, index) => { ReadWrite::writeGprZx(dst, Lanes::laneAt(16, index.toNat(), (<- MmxOperand::readMmx(src)))) },
             pmovmskb(dst, src) => { Registers::setGpr(dst, Packed::signBits(8, (<- MmxOperand::readMmx(src)))) },
             maskmovq(seg, addressSize, src, mask) => { MaskedMove::streamSelectedBytes(seg, addressSize, (<- MmxOperand::readMmx(src)), (<- MmxOperand::readMmx(mask))) }
         }

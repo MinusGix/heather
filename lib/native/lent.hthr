@@ -32,24 +32,24 @@ namespace Native {
     fn writing(k: Sink) → Given { Given::asks(LinuxCall::write(k)) }
 
     // What it asks for, and what is there afterwards.
-    fn sent(k: Sink, before: Thing, t: List<BitVec(8)>) → Left(Given::ways(writing(k))) {
-        let got = Thing::ask(before, Linux::Request::write(BitVec::ofNat(Sink::file(k)), t));
-        Inl((got.fst.word, (Sink::lend(k)(got.snd), ())))
+    fn sent(k: Sink, before: Thing, t: List<BitVec(8)>) → Left(writing(k).ways()) {
+        let got := Thing::ask(before, Linux::Request::write(BitVec::ofNat(k.file()), t));
+        Inl((got.fst.word, (k.lend()(got.snd), ())))
     }
 
     // Their numbers come after that of `copy_routine` (`copies`).
-    fn sends(k: Sink) → Routine { Routine::mk(16 + Sink::file(k), Given::params(writing(k)), Given::ways(writing(k))) }
+    fn sends(k: Sink) → Routine { Routine::mk(16 + k.file(), writing(k).params(), writing(k).ways()) }
 
     fn sends_code(k: Sink) → Code((sends(k)).ways, Table::of_list((sends(k)).params)) {
         match k {
-            output => Code::call(_, _, Given::routine(writing(Sink::output)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ())),
-            errors => Code::call(_, _, Given::routine(writing(Sink::errors)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ()))
+            output => Code::call(_, _, writing(Sink::output).routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here([], _), ())),
+            errors => Code::call(_, _, writing(Sink::errors).routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here([], _), ()))
         }
     }
 
     // Its arguments are the routine's own.
-    theorem sends_right(k: Sink, p: Program(), found: p(sends(k)) == Some(sends_code(k)), left: Leaves(p, writing(k)), before: Thing, t: List<BitVec(8)>): Returns(p)(sends(k), (Sink::lend(k)(before), (t, ())), sent(k, before, t)) {
-        match k generalizing (found, left) {
+    theorem sends_right(k: Sink, p: Program, found: p(sends(k)) = Some(sends_code(k)), left: Leaves(p, writing(k)), before: Thing, t: List<BitVec(8)>): Returns(p)(sends(k), (k.lend()(before), (t, ())), sent(k, before, t)) {
+        match k {
             output => returns_right(p, sends(Sink::output), sends_code(Sink::output), found, (before, (t, ())), sent(Sink::output, before, t), ⟨sent(Sink::output, before, t), (given_returns(writing(Sink::output), p, left, (before, (t, ())), _, Refl()), Refl())⟩),
             errors => returns_right(p, sends(Sink::errors), sends_code(Sink::errors), found, (before, (t, ())), sent(Sink::errors, before, t), ⟨sent(Sink::errors, before, t), (given_returns(writing(Sink::errors), p, left, (before, (t, ())), _, Refl()), Refl())⟩)
         }
@@ -57,25 +57,25 @@ namespace Native {
 
     // ## For `read`
     // It passes the thing and the text. It gets back the answer and the thing.
-    fn passed_on({ F: Sort }, k: Sink, thing: F → Thing) → Passing(F → List<BitVec(8)> → Pair<u64, F>, (sends(k)).params, (sends(k)).ways) {
-        Passing::takes(F, [Ty::thing(Sink::lent(k))], |out| (Sink::lend(k)(thing(out)), ()), _, _, _, |_| Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], |t| (t, ()), _, _, _, |_| Passing::gives(Pair<u64, F>, _, |r| Inl((r.fst, (Sink::lend(k)(thing(r.snd)), ()))))))
+    fn passed_on({ F: Sort }, k: Sink, thing: F → Thing) → Passing(F → List<BitVec(8)> → u64 × F, (sends(k)).params, (sends(k)).ways) {
+        Passing::takes(F, [Ty::thing(k.lent())], λ out => (k.lend()(thing(out)), ()), _, _, _, λ _ => Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], λ t => (t, ()), _, _, _, λ _ => Passing::gives(u64 × F, _, λ r => Inl((r.fst, (k.lend()(thing(r.snd)), ()))))))
     }
 
-    fn write::native → Native(Output::call) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, |out| out.thing), sends_code(Sink::output), |p| Leaves(p, writing(Sink::output)), |p, found, left, out, _, t, _| sends_right(Sink::output, p, found, left, out.thing, t)) }
+    fn write::native → Native(Output::call) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, λ out => out.thing), sends_code(Sink::output), λ p => Leaves(p, writing(Sink::output)), λ p found left out _ t _ => sends_right(Sink::output, p, found, left, out.thing, t)) }
 
-    fn write_errors::native → Native(Errors::call) { NativeCode::mk(sends(Sink::errors), passed_on(Sink::errors, |out| out.thing), sends_code(Sink::errors), |p| Leaves(p, writing(Sink::errors)), |p, found, left, out, _, t, _| sends_right(Sink::errors, p, found, left, out.thing, t)) }
+    fn write_errors::native → Native(Errors::call) { NativeCode::mk(sends(Sink::errors), passed_on(Sink::errors, λ out => out.thing), sends_code(Sink::errors), λ p => Leaves(p, writing(Sink::errors)), λ p found left out _ t _ => sends_right(Sink::errors, p, found, left, out.thing, t)) }
 
     // ## Reading
     // The page goes in, and comes back with what is in it then.
-    fn fills → Routine { Routine::mk(19, Given::params(Given::asks(LinuxCall::receive)), Given::ways(Given::asks(LinuxCall::receive))) }
+    fn fills → Routine { Routine::mk(19, Given::asks(LinuxCall::receive).params(), Given::asks(LinuxCall::receive).ways()) }
 
-    fn fills_code → Code(fills.ways, Table::of_list(fills.params)) { Code::call(_, _, Given::routine(Given::asks(LinuxCall::receive)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(Nil, _), ())) }
+    fn fills_code → Code(fills.ways, Table::of_list(fills.params)) { Code::call(_, _, Given::asks(LinuxCall::receive).routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here([], _), ())) }
 
-    fn passes_input → Passing(StandardInput → Pair<u64, StandardInput>, fills.params, fills.ways) { Passing::takes(StandardInput, [Ty::thing(Lent::input), Ty::buffer(Width::w8)], |input| (input.thing, (input.page, ())), _, _, _, |_| Passing::gives(Pair<u64, StandardInput>, _, |r| Inl((r.fst, (r.snd.thing, (r.snd.page, ())))))) }
+    fn passes_input → Passing(StandardInput → u64 × StandardInput, fills.params, fills.ways) { Passing::takes(StandardInput, [Ty::thing(Lent::input), Ty::buffer(Width::w8)], λ input => (input.thing, (input.page, ())), _, _, _, λ _ => Passing::gives(u64 × StandardInput, _, λ r => Inl((r.fst, (r.snd.thing, (r.snd.page, ())))))) }
 
     fn fill::native → Native(StandardInput::fill) {
         let k := Given::asks(LinuxCall::receive);
-        NativeCode::mk(fills, passes_input, fills_code, |p| Leaves(p, k), |p, found, left, input, _| {
+        NativeCode::mk(fills, passes_input, fills_code, λ p => Leaves(p, k), λ p found left input _ => {
             let v := (input.thing, (input.page, ()));
             returns_right(p, fills, fills_code, found, v, _, ⟨_, (given_returns(k, p, left, v, _, Refl()), Refl())⟩)
         })

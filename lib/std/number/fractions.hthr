@@ -12,16 +12,16 @@ fn Rat::divided(x: Rat, g: ℕ) → Rat {
             OfNat(n) => OfNat(n / g),
             NegSucc(n) => -OfNat(Succ(n) / g),
         },
-        denominator_index: Nat::pred(x.den() / g),
+        denominator_index: (x.den() / g).pred(),
     }
 }
 
 fn Rat::reduced(x: Rat) → Rat { x.divided(gcd(x.num.natAbs(), x.den())) }
 
-theorem Rat::reduced_example: (Rat::mk(-12, 17)).reduced = Rat::mk(-2, 2) { Refl() }
+theorem Rat::reduced_example: (Rat::mk(-12, 17)).reduced() = Rat::mk(-2, 2) { Refl() }
 
 namespace Divides {
-    theorem not_zero({ g, d: ℕ }, r: ℕ, whole: g * r = Succ(d)): Succ(Nat::pred(r)) = r {
+    theorem not_zero({ g, d: ℕ }, r: ℕ, whole: g * r = Succ(d)): Succ(r.pred()) = r {
         match r {
             0 => false_elim(by omega),
             k + 1 => Refl(),
@@ -29,12 +29,12 @@ namespace Divides {
     }
 
     // A `Rat` stores its denominator minus one.
-    theorem quotient_succ({ g, d: ℕ }, h: g ∣ Succ(d)): Succ(Nat::pred(Succ(d) / g)) = Succ(d) / g { not_zero(_, h.times_quotient) }
+    theorem quotient_succ({ g, d: ℕ }, h: g ∣ Succ(d)): Succ((Succ(d) / g).pred()) = Succ(d) / g { not_zero(_, h.times_quotient) }
 
     // workaround: [[k1-ring-opaque-atoms]]. `ring` doesn't take `n / g` as an unknown, so this step is about any `q` and `r`.
     theorem move_factor(q, g, r: ℕ): q * (g * r) = g * q * r { by ring }
 
-    theorem same_fraction({ g, n, d: ℕ }, top: g ∣ n, bottom: g ∣ Succ(d)): (n / g) * Succ(d) = n * Succ(Nat::pred(Succ(d) / g)) {
+    theorem same_fraction({ g, n, d: ℕ }, top: g ∣ n, bottom: g ∣ Succ(d)): (n / g) * Succ(d) = n * Succ((Succ(d) / g).pred()) {
         have moved: (n / g) * (g * (Succ(d) / g)) = g * (n / g) * (Succ(d) / g) := move_factor(n / g, g, Succ(d) / g);
         rw(top.times_quotient, bottom.times_quotient) in moved;
         rw(bottom.quotient_succ);
@@ -49,7 +49,7 @@ theorem Rat::divided_same(x: Rat, g: ℕ, top: g ∣ x.num.natAbs(), bottom: g �
             OfNat(n) => cong_fn(λ n => OfNat(n), Divides::same_fraction(top, bottom)),
             NegSucc(n) => {
                 let q := OfNat(Succ(n) / g);
-                let e := OfNat(Succ(Nat::pred(Succ(d) / g)));
+                let e := OfNat(Succ((Succ(d) / g).pred()));
                 have same: q * OfNat(Succ(d)) = OfNat(Succ(n)) * e := cong_fn(λ n => OfNat(n), Divides::same_fraction(top, bottom));
                 calc {
                     -q * OfNat(Succ(d)) = -(q * OfNat(Succ(d))) := by ring,
@@ -72,13 +72,13 @@ theorem Rat::divided_num(x: Rat, g: ℕ): (x.divided(g)).num.natAbs() = x.num.na
 
 theorem Rat::divided_den(x: Rat, g: ℕ, bottom: g ∣ x.den()): x.divided(g).den() = x.den() / g { bottom.quotient_succ }
 
-theorem Rat::reduced_same(x: Rat): x.reduced ≈ x {
+theorem Rat::reduced_same(x: Rat): x.reduced() ≈ x {
     have ⟨top, bottom⟩ := gcd_divides(x.num.natAbs(), x.den());
     x.divided_same(_, top, bottom)
 }
 
 // Nothing divides both sides of the fraction any more.
-theorem Rat::reduced_shortest(x: Rat): Coprime(x.reduced.num.natAbs(), x.reduced.den()) {
+theorem Rat::reduced_shortest(x: Rat): Coprime(x.reduced().num.natAbs(), x.reduced().den()) {
     have ⟨_, bottom⟩ := gcd_divides(x.num.natAbs(), x.den());
     rw(Rat::reduced, x.divided_num(_), x.divided_den(_, bottom));
     Coprime::quotients(by omega)
@@ -91,6 +91,6 @@ inst fn Rat::decidable_field → DecidableField<Rat> {
             Inl(zero) => Inl(zero),
             Inr(other) => Inr(⟨x.recip(), mul_recip(x, other)⟩),
         },
-        short: λ x => ⟨x.reduced, x.reduced_same⟩,
+        short: λ x => ⟨x.reduced(), x.reduced_same⟩,
     }
 }

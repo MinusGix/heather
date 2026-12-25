@@ -67,8 +67,8 @@ class GroupRel<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A) {
 
 fn MonoidRel::fold<A>(rel: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), xs: List<A>) → A {
     match xs {
-        Nil => m.unit,
-        Cons(x, t) with (ih) => x ⋄ ih
+        [] => m.unit,
+        [x, ..t] with (ih) => x ⋄ ih
     }
 }
 
@@ -77,8 +77,8 @@ theorem MonoidRel::fold_single<A>(rel as ≈: A → A → Sort, op: A → A → 
 theorem MonoidRel::fold_append<A>(rel as ≈: A → A → Sort, op as ⋄: A → A → A, m: MonoidRel<A>(rel, op), xs, ys: List<A>): MonoidRel::fold(rel, op, m, xs ++ ys) ≈ MonoidRel::fold(rel, op, m, xs) ⋄ MonoidRel::fold(rel, op, m, ys) {
     let fold := MonoidRel::fold(rel, op, m);
     match xs {
-        Nil => m.sym(m.unit ⋄ fold(ys), fold(ys), m.unit_l(fold(ys))),
-        Cons(x, t) with (ih) => m.trans(x ⋄ fold(t ++ ys), x ⋄ (fold(t) ⋄ fold(ys)), x ⋄ fold(t) ⋄ fold(ys), m.cong(x, x, fold(t ++ ys), fold(t) ⋄ fold(ys), m.refl(x), ih), m.sym(x ⋄ fold(t) ⋄ fold(ys), x ⋄ (fold(t) ⋄ fold(ys)), m.assoc(x, fold(t), fold(ys))))
+        [] => m.sym(m.unit ⋄ fold(ys), fold(ys), m.unit_l(fold(ys))),
+        [x, ..t] with (ih) => m.trans(x ⋄ fold(t ++ ys), x ⋄ (fold(t) ⋄ fold(ys)), x ⋄ fold(t) ⋄ fold(ys), m.cong(x, x, fold(t ++ ys), fold(t) ⋄ fold(ys), m.refl(x), ih), m.sym(x ⋄ fold(t) ⋄ fold(ys), x ⋄ (fold(t) ⋄ fold(ys)), m.assoc(x, fold(t), fold(ys))))
     }
 }
 
@@ -92,8 +92,8 @@ theorem CommMonoidRel::fold_map_op<A, B>(rel as ≈: A → A → Sort, op as ⋄
     let m := c.monoid;
     let fold := MonoidRel::fold(rel, op, m);
     match xs {
-        Nil => m.sym(m.unit ⋄ m.unit, m.unit, m.unit_l(m.unit)),
-        Cons(x, t) with (ih) => {
+        [] => m.sym(m.unit ⋄ m.unit, m.unit, m.unit_l(m.unit)),
+        [x, ..t] with (ih) => {
             let a := fold(t.map(f));
             let b := fold(t.map(g));
             let z := fold(t.map(λ(y: B) => f(y) ⋄ g(y)));

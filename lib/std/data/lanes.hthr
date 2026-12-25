@@ -23,7 +23,7 @@ export import self::lanes::write;
 
 // # Adding up
 fn Bytes::sum(xs: List<u8>) → u8 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x;
     }
@@ -31,14 +31,14 @@ fn Bytes::sum(xs: List<u8>) → u8 {
 }
 
 // `n` totals side by side, which are added at the end.
-fn Bytes::sum_by(n: Nat, xs: List<u8>) → u8 { 0 + Lanes::fold_list(n, BitVec::word_add(8), 0, λ x => x, xs) }
+fn Bytes::sum_by(n: ℕ, xs: List<u8>) → u8 { 0 + Lanes::fold_list(n, BitVec::word_add(8), 0, λ x => x, xs) }
 
-theorem Bytes::sum_by_same(n: Nat, xs: List<u8>): Bytes::sum_by(n, xs) = Bytes::sum(xs) { Lanes::fold_list_same(n, BitVec::word_add(8), λ x => x, xs, 0) }
+theorem Bytes::sum_by_same(n: ℕ, xs: List<u8>): Bytes::sum_by(n, xs) = Bytes::sum(xs) { Lanes::fold_list_same(n, BitVec::word_add(8), λ x => x, xs, 0) }
 
 // # Finding
 // The first place of `c`, or the length of the list. C calls it `memchr`.
-fn Bytes::find(xs: List<u8>, c: u8) → Nat {
-    let mut i = 0;
+fn Bytes::find(xs: List<u8>, c: u8) → ℕ {
+    let mut i := 0;
     while i < xs.len() && xs[i] != c {
         i := i + 1;
     }
@@ -46,89 +46,89 @@ fn Bytes::find(xs: List<u8>, c: u8) → Nat {
 }
 
 // Compares `n` bytes with `c` at once.
-fn Bytes::find_by(n: Nat, xs: List<u8>, c: u8) → Nat { Lanes::first(n, xs.len(), λ i h => xs[i] == c, λ i there => Lanes::each(λ x => x == c, Lanes::load(xs, i, n, there))) }
+fn Bytes::find_by(n: ℕ, xs: List<u8>, c: u8) → ℕ { Lanes::first(n, xs.len(), λ i h => xs[i] == c, λ i there => Lanes::each(λ x => x = c, Lanes::load(xs, i, n, there))) }
 
-theorem Bytes::find_by_same(n: Nat, xs: List<u8>, c: u8): Bytes::find_by(n, xs, c) = Bytes::find(xs, c) { Lanes::first_same(n, xs.len(), Gives::each(λ x => x == c, Gives::load(n, xs.len(), xs))) }
+theorem Bytes::find_by_same(n: ℕ, xs: List<u8>, c: u8): Bytes::find_by(n, xs, c) = Bytes::find(xs, c) { Lanes::first_same(n, xs.len(), Gives::each(λ x => x = c, Gives::load(n, xs.len(), xs))) }
 
 // # Writing
-fn Bytes::add(m: Nat, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), q: m <= ys.len()) → Buffer(u8, m) {
-    let mut out = out;
+fn Bytes::add(m: ℕ, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), q: m <= ys.len()) → Buffer(u8, m) {
+    let mut out := out;
     for i in m {
         out[i] := xs[i] + ys[i];
     }
     out
 }
 
-fn Bytes::add_by(n, m: Nat, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), q: m <= ys.len()) → Buffer(u8, m) {
+fn Bytes::add_by(n, m: ℕ, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), q: m <= ys.len()) → Buffer(u8, m) {
     Lanes::write(n, m, λ i h _ => xs[i] + ys[i], λ i there _ => Lanes::both(λ x y => x + y, Lanes::load(xs, i, n, by omega), Lanes::load(ys, i, n, by omega)), out)
 }
 
-theorem Bytes::add_by_same(n, m: Nat, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), q: m <= ys.len()): Bytes::add_by(n, m, xs, ys, out, p, q) = Bytes::add(m, xs, ys, out, p, q) {
+theorem Bytes::add_by_same(n, m: ℕ, xs, ys: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), q: m <= ys.len()): Bytes::add_by(n, m, xs, ys, out, p, q) = Bytes::add(m, xs, ys, out, p, q) {
     Lanes::write_same(n, m, λ _ => Gives::both(λ x y => x + y, Gives::load(n, m, xs), Gives::load(n, m, ys)), out)
 }
 
 // A place may look at what it had.
-fn Bytes::mask(m: Nat, key: u8, out: Buffer(u8, m)) → Buffer(u8, m) {
-    let mut out = out;
+fn Bytes::mask(m: ℕ, key: u8, out: Buffer(u8, m)) → Buffer(u8, m) {
+    let mut out := out;
     for i in m {
         out[i] := out[i] ⊕ key;
     }
     out
 }
 
-fn Bytes::mask_by(n, m: Nat, key: u8, out: Buffer(u8, m)) → Buffer(u8, m) { Lanes::write(n, m, λ _ _ x => x ⊕ key, λ _ _ x => Lanes::each(λ x => x ⊕ key, x), out) }
+fn Bytes::mask_by(n, m: ℕ, key: u8, out: Buffer(u8, m)) → Buffer(u8, m) { Lanes::write(n, m, λ _ _ x => x ⊕ key, λ _ _ x => Lanes::each(λ x => x ⊕ key, x), out) }
 
-theorem Bytes::mask_by_same(n, m: Nat, key: u8, out: Buffer(u8, m)): Bytes::mask_by(n, m, key, out) = Bytes::mask(m, key, out) { Lanes::write_same(n, m, λ b => Gives::each(λ x => x ⊕ key, Gives::load(n, m, b.items)), out) }
+theorem Bytes::mask_by_same(n, m: ℕ, key: u8, out: Buffer(u8, m)): Bytes::mask_by(n, m, key, out) = Bytes::mask(m, key, out) { Lanes::write_same(n, m, λ b => Gives::each(λ x => x ⊕ key, Gives::load(n, m, b.items)), out) }
 
 // # Totals that are wider than the items
 fn Words::sum(xs: List<u32>) → u64 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x.resize(64);
     }
     total
 }
 
-fn Words::sum_by(n: Nat, xs: List<u32>) → u64 { 0 + Lanes::fold_list(n, BitVec::word_add(64), 0, λ x => x.resize(64), xs) }
+fn Words::sum_by(n: ℕ, xs: List<u32>) → u64 { 0 + Lanes::fold_list(n, BitVec::word_add(64), 0, λ x => x.resize(64), xs) }
 
-theorem Words::sum_by_same(n: Nat, xs: List<u32>): Words::sum_by(n, xs) = Words::sum(xs) { Lanes::fold_list_same(n, BitVec::word_add(64), λ x => x.resize(64), xs, 0) }
+theorem Words::sum_by_same(n: ℕ, xs: List<u32>): Words::sum_by(n, xs) = Words::sum(xs) { Lanes::fold_list_same(n, BitVec::word_add(64), λ x => x.resize(64), xs, 0) }
 
-fn Words::dot(m: Nat, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()) → u64 {
-    let mut total = 0;
+fn Words::dot(m: ℕ, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()) → u64 {
+    let mut total := 0;
     for i in m {
         total := total + xs[i].resize(64) * ys[i].resize(64);
     }
     total
 }
 
-fn Words::dot_by(n, m: Nat, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()) → u64 {
+fn Words::dot_by(n, m: ℕ, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()) → u64 {
     0 + Lanes::fold(n, m, BitVec::word_add(64), 0, λ i h => xs[i].resize(64) * ys[i].resize(64), λ i there => Lanes::both(λ x y => x.resize(64) * y.resize(64), Lanes::load(xs, i, n, by omega), Lanes::load(ys, i, n, by omega)))
 }
 
-theorem Words::dot_by_same(n, m: Nat, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()): Words::dot_by(n, m, xs, ys, p, q) = Words::dot(m, xs, ys, p, q) {
+theorem Words::dot_by_same(n, m: ℕ, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()): Words::dot_by(n, m, xs, ys, p, q) = Words::dot(m, xs, ys, p, q) {
     Lanes::fold_same(n, m, BitVec::word_add(64), Gives::both(λ x y => x.resize(64) * y.resize(64), Gives::load(n, m, xs), Gives::load(n, m, ys)), 0)
 }
 
 // Bytes into 64 bits. With `n` totals of 64 bits a round takes `n * 8` bytes, and eight neighbours
 // are added up at once. x86-64 has PSADBW for that.
 fn Bytes::total(xs: List<u8>) → u64 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x.resize(64);
     }
     total
 }
 
-fn Bytes::total_by(n: Nat, xs: List<u8>) → u64 { 0 + Lanes::fold_list_groups(n, 8, BitVec::word_add(64), 0, λ x => x.resize(64), xs) }
+fn Bytes::total_by(n: ℕ, xs: List<u8>) → u64 { 0 + Lanes::fold_list_groups(n, 8, BitVec::word_add(64), 0, λ x => x.resize(64), xs) }
 
-theorem Bytes::total_by_same(n: Nat, xs: List<u8>): Bytes::total_by(n, xs) = Bytes::total(xs) { Lanes::fold_list_groups_same(n, 8, BitVec::word_add(64), λ x => x.resize(64), xs, 0) }
+theorem Bytes::total_by_same(n: ℕ, xs: List<u8>): Bytes::total_by(n, xs) = Bytes::total(xs) { Lanes::fold_list_groups_same(n, 8, BitVec::word_add(64), λ x => x.resize(64), xs, 0) }
 
 // # Two things in one loop
 // `Widened::both` puts them together. The type of a body says what the plain loop does, and its value how
 // that is done `n` places at a time.
-fn Words::sums(xs: List<u64>) → Pair<u64, u64> {
-    let mut total = 0;
-    let mut squares = 0;
+fn Words::sums(xs: List<u64>) → u64 × u64 {
+    let mut total := 0;
+    let mut squares := 0;
     for x in xs {
         total := total + x;
         squares := squares + x * x;
@@ -136,22 +136,22 @@ fn Words::sums(xs: List<u64>) → Pair<u64, u64> {
     (total, squares)
 }
 
-fn Words::sums_body(n: Nat, xs: List<u64>) → @Widened(u64 × u64, n, xs.len(), λ i s h => (s.fst + at(xs, i, h), s.snd + at(xs, i, h) * at(xs, i, h)), (0, 0)) {
+fn Words::sums_body(n: ℕ, xs: List<u64>) → @Widened(u64 × u64, n, xs.len(), λ i s h => (s.fst + at(xs, i, h), s.snd + at(xs, i, h) * at(xs, i, h)), (0, 0)) {
     Widened::both(Widened::add(Gives::read(n, xs.len(), xs), 0), Widened::add(Gives::each(λ x => x * x, Gives::read(n, xs.len(), xs)), 0))
 }
 
-fn Words::sums_by(n: Nat, some: 0 < n, xs: List<u64>, fits: xs.len() < pow(2, 64)) → Pair<u64, u64> {
+fn Words::sums_by(n: ℕ, some: 0 < n, xs: List<u64>, fits: xs.len() < pow(2, 64)) → u64 × u64 {
     (Words::sums_body(n, xs)).run(some, fits)
 }
 
-theorem Words::sums_by_same(n: Nat, some: 0 < n, xs: List<u64>, fits: xs.len() < pow(2, 64)): Words::sums_by(n, some, xs, fits) = Words::sums(xs) {
+theorem Words::sums_by_same(n: ℕ, some: 0 < n, xs: List<u64>, fits: xs.len() < pow(2, 64)): Words::sums_by(n, some, xs, fits) = Words::sums(xs) {
     Loop::each_widened(some, xs, fits, Words::sums_body(n, xs))
 }
 
 // Copies, and adds up what it copies.
-fn Bytes::copy_sum(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len()) → Pair<Buffer(u8, m), u8> {
-    let mut out = out;
-    let mut total = 0;
+fn Bytes::copy_sum(m: ℕ, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len()) → Buffer(u8, m) × u8 {
+    let mut out := out;
+    let mut total := 0;
     for i in m {
         out[i] := xs[i];
         total := total + xs[i];
@@ -159,23 +159,23 @@ fn Bytes::copy_sum(m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len()) �
     (out, total)
 }
 
-fn Bytes::copy_sum_body(n, m: Nat, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len()) → @Widened(Buffer(u8, m) × u8, n, m, λ i s h => (Buffer::set(m, s.fst, i, xs[i], h), s.snd + xs[i]), (out, 0)) {
+fn Bytes::copy_sum_body(n, m: ℕ, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len()) → @Widened(Buffer(u8, m) × u8, n, m, λ i s h => (Buffer::set(m, s.fst, i, xs[i], h), s.snd + xs[i]), (out, 0)) {
     Widened::both(Widened::write(Gives::read(n, m, xs), out), Widened::add(Gives::read(n, m, xs), 0))
 }
 
-fn Bytes::copy_sum_by(n, m: Nat, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)) → Pair<Buffer(u8, m), u8> {
+fn Bytes::copy_sum_by(n, m: ℕ, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)) → Buffer(u8, m) × u8 {
     (Bytes::copy_sum_body(n, m, xs, out, p)).run(some, fits)
 }
 
-theorem Bytes::copy_sum_by_same(n, m: Nat, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)): Bytes::copy_sum_by(n, m, some, xs, out, p, fits) = Bytes::copy_sum(m, xs, out, p) {
+theorem Bytes::copy_sum_by_same(n, m: ℕ, some: 0 < n, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)): Bytes::copy_sum_by(n, m, some, xs, out, p, fits) = Bytes::copy_sum(m, xs, out, p) {
     Loop::count_widened(some, fits, Bytes::copy_sum_body(n, m, xs, out, p)).symm
 }
 
 // # Writing until a test
 // Copies up to the byte `stop`, and says how many. With 0 that is `strlcpy` of C without the 0 at the end.
-fn Bytes::copy_until(m: Nat, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64), start: u64) → Pair<u64, Buffer(u8, m)> {
-    let mut i = start;
-    let mut out = out;
+fn Bytes::copy_until(m: ℕ, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64), start: u64) → u64 × Buffer(u8, m) {
+    let mut i := start;
+    let mut out := out;
     while i.toNat() < m && xs[i] != stop decreases m - i.toNat() {
         out[i] := xs[i];
         i := i + 1;
@@ -183,18 +183,18 @@ fn Bytes::copy_until(m: Nat, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <=
     (i, out)
 }
 
-fn Bytes::goes(m: Nat, stop: u8, xs: List<u8>, p: m <= xs.len(), i: u64, h: There(m, i) = true) → Bool {
-    have there: i.toNat() < m := Condition::yes(Nat::le_decide(), h);
+fn Bytes::goes(m: ℕ, stop: u8, xs: List<u8>, p: m <= xs.len(), i: u64, h: There(m, i)) → Bool {
+    have there: i.toNat() < m := Condition::yes(Nat::le_decide, h);
     xs[i] != stop
 }
 
 // Goes over the blocks without `stop`, and then does the rest one by one.
-fn Bytes::copy_until_by(n, m: Nat, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)) → Pair<u64, Buffer(u8, m)> {
+fn Bytes::copy_until_by(n, m: ℕ, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)) → u64 × Buffer(u8, m) {
     let s := Lanes::rounds_while(n, m, some, fits, Bytes::goes(m, stop, xs, p), λ i there out => Lanes::store(out, i, Lanes::load(xs, i, n, le_trans(_, _, _, there, p)), there), 0, out);
     Bytes::copy_until(m, stop, xs, s.snd, p, fits, s.fst)
 }
 
-theorem Bytes::copy_until_by_same(n, m: Nat, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)): Bytes::copy_until_by(n, m, some, stop, xs, out, p, fits) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
+theorem Bytes::copy_until_by_same(n, m: ℕ, some: 0 < n, stop: u8, xs: List<u8>, out: Buffer(u8, m), p: m <= xs.len(), fits: m < pow(2, 64)): Bytes::copy_until_by(n, m, some, stop, xs, out, p, fits) = Bytes::copy_until(m, stop, xs, out, p, fits, 0) {
     let loop := Bytes::copy_until::loop(m, stop, xs, out, p, fits);
     Loop::while_widened(some, fits, loop, Refl(), λ i out => (i, out), Bytes::goes(m, stop, xs, p), Widened::write(Gives::read(n, m, xs, one = λ i h => lt_of_lt_of_le(_, _, _, h, p)), out), 0,
         λ i v h g => Condition::also_yes(_, _, h, Eq::trans(cong_fn(λ there => at(xs, i.toNat(), there) != stop, le_unique(_, _, _, _)), g)),

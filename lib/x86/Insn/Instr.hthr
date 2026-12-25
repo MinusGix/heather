@@ -60,59 +60,59 @@ namespace Instr {
             cet(endbr32) => ! Regs::in64BitMode(r),
             far(int3) => true,
             far(int1) => true,
-            confidential(enclu) => beq(Bits::slice(Table::get(r.gpr, Gpr::rax), 0, 32), Confidential::eresume) && Regs::inUserMode(r) && (! r.cr0.ts),
+            confidential(enclu) => beq(r.gpr.get(Gpr::rax).slice(0, 32), Confidential::eresume) && Regs::inUserMode(r) && (! r.cr0.ts),
             _ => false
         }
     }
 
     fn exec(x: Instr) → Sem(Unit) {
         match x {
-            move(i) => Move::run(i),
-            exchange(i) => Exchange::run(i),
-            stack(i) => StackInstr::run(i),
-            arithmetic(i) => Arithmetic::run(i),
-            shift(i) => Shift::run(i),
-            bitOps(i) => BitOps::run(i),
-            branch(i) => Branch::run(i),
-            far(i) => FarInstr::run(i),
-            string(i) => StringInstr::run(i),
-            port(i) => PortInstr::run(i),
-            flag(i) => FlagInstr::run(i),
-            segment(i) => SegmentInstr::run(i),
-            cache(i) => CacheInstr::run(i),
-            x87(i) => X87Instr::run(i),
-            mmxMove(i) => MmxMove::run(i),
-            simdMove(i) => SimdMove::run(i),
-            simdInt(i) => SimdInt::run(i),
-            simdCompare(i) => SimdCompare::run(i),
-            simdShuffle(i) => SimdShuffle::run(i),
-            opmask(i) => Opmask::run(i),
-            simdFloat(i) => SimdFloat::run(i),
-            simdMath(i) => SimdMath::run(i),
-            simdConvert(i) => SimdConvert::run(i),
-            crypto(i) => Crypto::run(i),
-            amx(i) => Amx::run(i),
-            state(i) => StateInstr::run(i),
-            system(i) => SystemInstr::run(i),
-            privileged(i) => Privileged::run(i),
-            wait(i) => WaitInstr::run(i),
-            tsx(i) => TsxInstr::run(i),
-            cet(i) => CetInstr::run(i),
-            uintr(i) => UintrInstr::run(i),
-            vmx(i) => VmxOp::run(i),
-            svm(i) => SvmOp::run(i),
-            confidential(i) => Confidential::run(i)
+            move(i) => i.run(),
+            exchange(i) => i.run(),
+            stack(i) => i.run(),
+            arithmetic(i) => i.run(),
+            shift(i) => i.run(),
+            bitOps(i) => i.run(),
+            branch(i) => i.run(),
+            far(i) => i.run(),
+            string(i) => i.run(),
+            port(i) => i.run(),
+            flag(i) => i.run(),
+            segment(i) => i.run(),
+            cache(i) => i.run(),
+            x87(i) => i.run(),
+            mmxMove(i) => i.run(),
+            simdMove(i) => i.run(),
+            simdInt(i) => i.run(),
+            simdCompare(i) => i.run(),
+            simdShuffle(i) => i.run(),
+            opmask(i) => i.run(),
+            simdFloat(i) => i.run(),
+            simdMath(i) => i.run(),
+            simdConvert(i) => i.run(),
+            crypto(i) => i.run(),
+            amx(i) => i.run(),
+            state(i) => i.run(),
+            system(i) => i.run(),
+            privileged(i) => i.run(),
+            wait(i) => i.run(),
+            tsx(i) => i.run(),
+            cet(i) => i.run(),
+            uintr(i) => i.run(),
+            vmx(i) => i.run(),
+            svm(i) => i.run(),
+            confidential(i) => i.run()
         }
     }
 
     // Check that the x87, vector, mask or tile registers are enabled, then execute.
     fn dispatch(i: Instr) → Sem(Unit) {
-        <- ExecUnit::enter(Instr::unit(i));
-        exec(i)
+        <- i.unit().enter();
+        i.exec()
     }
 
     fn run(i: Instr) → Sem(Unit) {
         <- Sem::when(! isBranchTarget((<- Sem::regs), i), ControlFlow::checkEndbranch);
-        dispatch(i)
+        i.dispatch()
     }
 }

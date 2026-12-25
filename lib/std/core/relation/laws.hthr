@@ -26,6 +26,6 @@ inst fn iff_imp() → Trans<Sort>(Iff, λ p q => p → q, λ p q => p → q) { T
 
 inst fn imp_iff() → Trans<Sort>(λ p q => p → q, Iff, λ p q => p → q) { Trans::mk(λ p q r f g x => g.mp(f(x))) }
 
-inst fn iff_iff() → RelTransitive<Sort>(Iff) { RelTransitive::mk(λ p q r f g => iff_trans(f, g)) }
+inst fn iff_iff() → RelTransitive<Sort>(Iff) { RelTransitive::mk(λ p q r f g => f.trans(g)) }
 
-inst fn iff_back() → Symmetric<Sort>(Iff) { Symmetric::mk(λ p q f => iff_sym(f)) }
+inst fn iff_back() → Symmetric<Sort>(Iff) { Symmetric::mk(λ p q f => f.symm) }

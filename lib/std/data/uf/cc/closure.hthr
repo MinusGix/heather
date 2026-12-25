@@ -104,17 +104,17 @@ namespace IncrementalCC {
         })
     }
 
-    theorem connected<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, { todo: List<ℕ> }, right: Right(n, s, given, todo), { a, b: ℕ }, in_a: a < n, in_b: b < n): uf_connected(s.uf(), a, b) = true ↔ s.root(a) = s.root(b) {
+    theorem connected<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, { todo: List<ℕ> }, right: Right(n, s, given, todo), { a, b: ℕ }, in_a: a < n, in_b: b < n): uf_connected(s.uf(), a, b) ↔ s.root(a) = s.root(b) {
         let ⟨size, _⟩ := UnionFind::made_forest(right.made);
         rw(-size) in in_a;
         rw(-size) in in_b;
         UnionFind::connected_iff(s.uf(), in_a, in_b)
     }
 
-    theorem link_needed<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, { todo: List<ℕ> }, right: Right(n, s, given, todo), { a, b: ℕ }, in_a: a < n, in_b: b < n): cc_link_needed(s.uf(), a, b) = true ↔ ¬(s.root(a) = s.root(b)) {
+    theorem link_needed<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, { todo: List<ℕ> }, right: Right(n, s, given, todo), { a, b: ℕ }, in_a: a < n, in_b: b < n): cc_link_needed(s.uf(), a, b) ↔ ¬(s.root(a) = s.root(b)) {
         let ⟨size, _⟩ := UnionFind::made_forest(right.made);
-        have at_a: uf_inside(s.uf(), a) = true := leb_true(Succ(a), _, by omega);
-        have at_b: uf_inside(s.uf(), b) = true := leb_true(Succ(b), _, by omega);
+        have at_a: uf_inside(s.uf(), a) := leb_true(Succ(a), _, by omega);
+        have at_b: uf_inside(s.uf(), b) := leb_true(Succ(b), _, by omega);
         by ground(cc_link_needed, at_a, at_b, connected(right, in_a, in_b))
     }
 
@@ -182,7 +182,7 @@ namespace IncrementalCC {
                                 have same: x = z := Option::some_inj(_, _, is.trans(still));
                                 rw(-same);
                                 table.moved_settles(move, is, hit, now)
-                            })), Step::mk(Refl(), Inr(move.fewer()))⟩
+                            })), Step::mk(Refl(), Inr(move.fewer))⟩
                         }
                     }
                 },
@@ -208,10 +208,10 @@ namespace IncrementalCC {
         })
     }
 
-    theorem step_batch<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, todo: List<ℕ>, right: Right(n, s, given, todo), derive: CCCong → R): Right(n, cc_batch(todo, derive, s), given, Nil) ∧ Step(n, s, cc_batch(todo, derive, s)) {
+    theorem step_batch<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, todo: List<ℕ>, right: Right(n, s, given, todo), derive: CCCong → R): Right(n, cc_batch(todo, derive, s), given, []) ∧ Step(n, s, cc_batch(todo, derive, s)) {
         match todo generalizing (s, right) {
-            Nil => ⟨right, step_none(n, s)⟩,
-            Cons(i, rest) with (ih) => {
+            [] => ⟨right, step_none(n, s)⟩,
+            [i, ..rest] with (ih) => {
                 let ⟨here, first⟩ := step_visit(right, derive);
                 let ⟨after, more⟩ := ih(cc_visit(s, derive, i), here);
                 ⟨after, step_then(first, more)⟩
@@ -220,12 +220,12 @@ namespace IncrementalCC {
     }
 
     // A round leaves new work only if two classes have become one.
-    theorem step_round<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), derive: CCCong → R): {
+    theorem step_round<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), derive: CCCong → R): {
         let after := cc_round(s, derive);
-        Right(n, after, given, Nil) ∧ after.tables.apps = s.tables.apps ∧ (after.tables.pending = Nil ∨ tops(uf_find(after.uf()), n) < tops(uf_find(s.uf()), n))
+        Right(n, after, given, []) ∧ after.tables.apps = s.tables.apps ∧ (after.tables.pending = [] ∨ tops(uf_find(after.uf()), n) < tops(uf_find(s.uf()), n))
     } {
         let t := s.tables;
-        let start := s with { tables = t with { pending = Nil } };
+        let start := s with { tables = t with { pending = [] } };
         have ready: Right(n, start, given, t.pending) := Right::mk(right.made, Tabled::mk(right.tabled.inside, right.tabled.used, right.tabled.known, λ i x is_x => {
             match right.tabled.settled(i, x, is_x) {
                 Inl(waits) => Inr(Inl(waits)),
@@ -241,24 +241,24 @@ namespace IncrementalCC {
     }
 
     // `t` came from `s`, and has no work left.
-    fn Closed<R>(n: ℕ, s: IncrementalCC<R>, given: List<UfEdge<R>>, t: IncrementalCC<R>) → Sort { Right(n, t, given, Nil) ∧ t.tables.apps = s.tables.apps ∧ t.tables.pending = Nil }
+    fn Closed<R>(n: ℕ, s: IncrementalCC<R>, given: List<UfEdge<R>>, t: IncrementalCC<R>) → Sort { Right(n, t, given, []) ∧ t.tables.apps = s.tables.apps ∧ t.tables.pending = [] }
 
-    theorem rounds_done<R>(k: ℕ, s: IncrementalCC<R>, derive: CCCong → R, none: s.tables.pending = Nil): cc_rounds(k, derive, s) = s {
+    theorem rounds_done<R>(k: ℕ, s: IncrementalCC<R>, derive: CCCong → R, none: s.tables.pending = []): cc_rounds(k, derive, s) = s {
         match k {
             0 => Refl(),
             i + 1 => by ground(cc_rounds, cc_rounds_by, none),
         }
     }
 
-    theorem rounds_end<R>(fuel: ℕ, { n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), derive: CCCong → R, enough: tops(uf_find(s.uf()), n) < fuel): Closed(n, s, given, cc_rounds(fuel, derive, s)) {
+    theorem rounds_end<R>(fuel: ℕ, { n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), derive: CCCong → R, enough: tops(uf_find(s.uf()), n) < fuel): Closed(n, s, given, cc_rounds(fuel, derive, s)) {
         match fuel generalizing (s, right, enough) {
             0 => {
                 have no: Empty := by omega;
                 false_elim(no)
             },
             k + 1 with (ih) => match work: s.tables.pending {
-                Nil => ⟨right, Refl(), work⟩,
-                Cons(i, rest) => {
+                [] => ⟨right, Refl(), work⟩,
+                [i, ..rest] => {
                     let ⟨after, apps, less⟩ := step_round(right, derive);
                     match less {
                         Inl(none) => {
@@ -279,7 +279,7 @@ namespace IncrementalCC {
     }
 
     // `cc_close` takes at most one round for each element, and that is enough.
-    theorem close_ends<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), derive: CCCong → R): Closed(n, s, given, cc_close(s, derive)) {
+    theorem close_ends<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), derive: CCCong → R): Closed(n, s, given, cc_close(s, derive)) {
         let ⟨size, _⟩ := UnionFind::made_forest(right.made);
         have enough: tops(uf_find(s.uf()), n) < Succ(s.uf().n) := {
             rw(size);
@@ -288,7 +288,7 @@ namespace IncrementalCC {
         rounds_end(Succ(s.uf().n), right, derive, enough)
     }
 
-    theorem all_settled<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), none: s.tables.pending = Nil, { i: ℕ }, { x: CCApp }, is_x: s.tables.app(i) = Some(x)): Settled(uf_find(s.uf()), s.tables, i, x) {
+    theorem all_settled<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), none: s.tables.pending = [], { i: ℕ }, { x: CCApp }, is_x: s.tables.app(i) = Some(x)): Settled(uf_find(s.uf()), s.tables, i, x) {
         match right.tabled.settled(i, x, is_x) {
             Inl(waits) => {
                 rw(none) in waits;
@@ -300,7 +300,7 @@ namespace IncrementalCC {
     }
 
     // Once there is no work left, two applications with equal parts are equal.
-    theorem alike<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), none: s.tables.pending = Nil, { a, b: ℕ }, { x, y: CCApp }, is_x: s.tables.app(a) = Some(x), is_y: s.tables.app(b) = Some(y), fns: s.root(x.fn_id) = s.root(y.fn_id), args: s.root(x.arg) = s.root(y.arg)): s.root(a) = s.root(b) {
+    theorem alike<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), none: s.tables.pending = [], { a, b: ℕ }, { x, y: CCApp }, is_x: s.tables.app(a) = Some(x), is_y: s.tables.app(b) = Some(y), fns: s.root(x.fn_id) = s.root(y.fn_id), args: s.root(x.arg) = s.root(y.arg)): s.root(a) = s.root(b) {
         let ⟨j, at_x, one⟩ := all_settled(right, none, is_x);
         let ⟨k, at_y, two⟩ := all_settled(right, none, is_y);
         have same: j = k := Option::some_inj(_, _, Eq::trans(at_x, cong(λ f => s.tables.lookup(f, s.root(x.arg)), _, _, fns).trans(cong(λ f => s.tables.lookup(s.root(y.fn_id), f), _, _, args).trans(at_y))));
@@ -310,7 +310,7 @@ namespace IncrementalCC {
 
     // So the classes are a model of all applications, which is what `grind` counts on
     // (`incremental_complete`).
-    theorem indexed<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), none: s.tables.pending = Nil): CCIndexed(s.tables, s.uf()) {
+    theorem indexed<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), none: s.tables.pending = []): CCIndexed(s.tables, s.uf()) {
         λ i x is_x => {
             let ⟨j, hit, one⟩ := all_settled(right, none, is_x);
             let read := λ(o: Option<ℕ>) => match o {
@@ -321,7 +321,7 @@ namespace IncrementalCC {
         }
     }
 
-    theorem finds<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), none: s.tables.pending = Nil, { a, b: ℕ }, h: Follows(s.tables.apps, given, a, b)): s.root(a) = s.root(b) {
+    theorem finds<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), none: s.tables.pending = [], { a, b: ℕ }, h: Follows(s.tables.apps, given, a, b)): s.root(a) = s.root(b) {
         match h {
             Given(e, m) => (right.holds(e, m)).right.right,
             Same(a) => Refl(),
@@ -333,7 +333,7 @@ namespace IncrementalCC {
 
     // After `cc_close`, two elements are connected exactly if that follows from what was
     // given: nothing is missed, and nothing else is said.
-    theorem close_iff<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), derive: CCCong → R, { a, b: ℕ }, in_a: a < n, in_b: b < n): uf_connected((cc_close(s, derive)).uf(), a, b) = true ↔ Follows(s.tables.apps, given, a, b) {
+    theorem close_iff<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), derive: CCCong → R, { a, b: ℕ }, in_a: a < n, in_b: b < n): uf_connected((cc_close(s, derive)).uf(), a, b) ↔ Follows(s.tables.apps, given, a, b) {
         let ⟨after, apps, none⟩ := close_ends(right, derive);
         rw(-apps);
         ⟨λ yes => after.sound(a, b, in_a, in_b, (connected(after, in_a, in_b)).mp(yes)), λ h => (connected(after, in_a, in_b)).mpr(finds(after, none, h))⟩
@@ -342,10 +342,10 @@ namespace IncrementalCC {
 
 // Every step that builds a state keeps it right. So `close_iff` holds for all of them.
 namespace IncrementalCC {
-    theorem right_new<R>(atoms: ℕ): Right(atoms, cc_new<R>(atoms), Nil, Nil) {
+    theorem right_new<R>(atoms: ℕ): Right(atoms, cc_new<R>(atoms), [], []) {
         have none: (∀ i: ℕ, nat_map_get(MEmpty<CCApp>, i) = None) := λ i => nat_map_get_empty<CCApp>(i);
         have free: (∀ l, r: ℕ, (cc_new<R>(atoms)).tables.lookup(l, r) = None) := λ l r => {
-            cong(λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(Option::unwrap_or(o, MEmpty), r), _, _, nat_map_get_empty<DataNatMap<ℕ>>(l)).trans(nat_map_get_empty<ℕ>(r))
+            cong(λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), r), _, _, nat_map_get_empty<DataNatMap<ℕ>>(l)).trans(nat_map_get_empty<ℕ>(r))
         };
         have no_app: (∀ i: ℕ, ∀ x: CCApp, (cc_new<R>(atoms)).tables.app(i) = Some(x) → Empty) := λ i x is_x => Option::none_ne_some(x, Eq::trans(none(i), is_x), Empty);
         Right::mk(UnionFind::New(atoms), Tabled::mk(λ i x is_x => false_elim(no_app(i, x, is_x)), λ i x is_x => false_elim(no_app(i, x, is_x)), λ l r j hit => Option::none_ne_some(j, Eq::trans(free(l, r), hit), _), λ i x is_x => false_elim(no_app(i, x, is_x))), λ e m => false_elim(m), λ i j in_i in_j same => {
@@ -356,9 +356,9 @@ namespace IncrementalCC {
     }
 
     // The next number is a new element.
-    theorem right_atom<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil)): (cc_push_atom(s)).snd = n ∧ Right(Succ(n), (cc_push_atom(s)).fst, given, Nil) {
+    theorem right_atom<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, [])): (cc_push_atom(s)).snd = n ∧ Right(Succ(n), (cc_push_atom(s)).fst, given, []) {
         let ⟨size, _⟩ := UnionFind::made_forest(right.made);
-        have kept: (∀ i: ℕ, i < n → uf_find(uf_push(s.uf()).fst, i) = uf_find(s.uf(), i)) := λ i in_i => UnionFind::push_finds(right.made, in_i);
+        have kept: (∀ i < n, uf_find(uf_push(s.uf()).fst, i) = uf_find(s.uf(), i)) := λ i in_i => UnionFind::push_finds(right.made, in_i);
         let alone := UnionFind::push_alone(right.made);
         let roots := UnionFind::roots(right.made);
         ⟨size, Right::mk(UnionFind::Push(n, s.uf(), right.made), right.tabled.pushed(roots, kept), λ e m => {
@@ -371,7 +371,7 @@ namespace IncrementalCC {
                 still
             }⟩
         }, λ i j in_i in_j same => {
-            have below: (∀ k: ℕ, k < n → uf_find(uf_push(s.uf()).fst, k) < n) := λ k in_k => {
+            have below: (∀ k < n, uf_find(uf_push(s.uf()).fst, k) < n) := λ k in_k => {
                 rw(kept(k, in_k));
                 (roots(k, in_k)).left
             };
@@ -401,20 +401,20 @@ namespace IncrementalCC {
     }
 
     // So is an application of two elements. The answer is there exactly if both are.
-    theorem right_app<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), { a, b: ℕ }, in_a: a < n, in_b: b < n): ∃ t: IncrementalCC<R>, cc_push_app(s, a, b) = Some((t, n)) ∧ t.tables.app(n) = Some(CCApp::mk(a, b)) ∧ Right(Succ(n), t, given, Nil) {
+    theorem right_app<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), { a, b: ℕ }, in_a: a < n, in_b: b < n): ∃ t: IncrementalCC<R>, cc_push_app(s, a, b) = Some((t, n)) ∧ t.tables.app(n) = Some(CCApp::mk(a, b)) ∧ Right(Succ(n), t, given, []) {
         let ⟨size, _⟩ := UnionFind::made_forest(right.made);
         let ⟨_, atom⟩ := right_atom(right);
         let app := CCApp::mk(a, b);
-        have kept: (∀ i: ℕ, i < n → uf_find(uf_push(s.uf()).fst, i) = uf_find(s.uf(), i)) := λ i in_i => UnionFind::push_finds(right.made, in_i);
+        have kept: (∀ i < n, uf_find(uf_push(s.uf()).fst, i) = uf_find(s.uf(), i)) := λ i in_i => UnionFind::push_finds(right.made, in_i);
         have free: s.tables.app(n) = None := match is: s.tables.app(n) {
             None => Refl(),
             Some(x) => false_elim(lt_irrefl(n, (right.tabled.inside(n, x, is)).left)),
         };
         let tables := cc_register(s.tables, n, app, uf_find(s.uf(), a), uf_find(s.uf(), b));
         let after := IncrementalCC::mk(buf_push(s.forest), tables, s.saved);
-        have table: Tabled(Succ(n), uf_find(uf_push(s.uf()).fst), tables, Nil) := {
+        have table: Tabled(Succ(n), uf_find(uf_push(s.uf()).fst), tables, []) := {
             let made := atom.tabled.registered(n, app, by omega, by omega, by omega, free);
-            have made: Tabled(Succ(n), uf_find(uf_push(s.uf()).fst), cc_register(s.tables, n, app, uf_find(uf_push(s.uf()).fst, a), uf_find(uf_push(s.uf()).fst, b)), Nil) := made;
+            have made: Tabled(Succ(n), uf_find(uf_push(s.uf()).fst), cc_register(s.tables, n, app, uf_find(uf_push(s.uf()).fst, a), uf_find(uf_push(s.uf()).fst, b)), []) := made;
             rw(kept(a, in_a), kept(b, in_b)) in made;
             made
         };
@@ -423,8 +423,8 @@ namespace IncrementalCC {
             rw(-e) in in_i;
             lt_irrefl(n, in_i)
         }).trans(is_x);
-        have yes_a: uf_inside(s.uf(), a) = true := leb_true(Succ(a), _, by omega);
-        have yes_b: uf_inside(s.uf(), b) = true := leb_true(Succ(b), _, by omega);
+        have yes_a: uf_inside(s.uf(), a) := leb_true(Succ(a), _, by omega);
+        have yes_b: uf_inside(s.uf(), b) := leb_true(Succ(b), _, by omega);
         have made: cc_push_app(s, a, b) = Some((after, n)) := {
             let f := s.uf();
             have pushed: cc_push_app(s, a, b) = Some((IncrementalCC::mk(buf_push(s.forest), cc_register(s.tables, f.n, app, uf_find(f, a), uf_find(f, b)), s.saved), f.n)) := by ground(cc_push_app, both, yes_a, yes_b);
@@ -434,7 +434,7 @@ namespace IncrementalCC {
         ⟨after, made, nat_map_get_set_same(s.tables.apps, n, app), Right::mk(atom.made, table, atom.holds, λ i j in_i in_j same => Follows::more(wider, λ e m => m, atom.sound(i, j, in_i, in_j, same)))⟩
     }
 
-    theorem right_union<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), { a, b: ℕ }, reason: R, in_a: a < n, in_b: b < n): Right(n, cc_union(s, a, b, reason), [UfEdge::mk(a, b, reason), ..given], Nil) {
+    theorem right_union<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), { a, b: ℕ }, reason: R, in_a: a < n, in_b: b < n): Right(n, cc_union(s, a, b, reason), [UfEdge::mk(a, b, reason), ..given], []) {
         let new := UfEdge::mk(a, b, reason);
         if one: s.root(a) = s.root(b) {
             rw(union_known(right, reason, in_a, in_b, one));
@@ -464,5 +464,5 @@ namespace IncrementalCC {
         }
     }
 
-    theorem right_close<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), derive: CCCong → R): Right(n, cc_close(s, derive), given, Nil) { (close_ends(right, derive)).left }
+    theorem right_close<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, []), derive: CCCong → R): Right(n, cc_close(s, derive), given, []) { (close_ends(right, derive)).left }
 }

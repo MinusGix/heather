@@ -4,116 +4,116 @@ import self::ring;
 import self::signed;
 
 // The same digits with signed comparison, division and right shift.
-struct SInt(n: Nat) {
+struct SInt(n: ℕ) {
     bits: BitVec(n)
 }
 
-fn i(n: Nat) → Sort { SInt(n) }
+fn i(n: ℕ) → Sort { SInt(n) }
 
 namespace BitVec {
-    fn as_signed({ n: Nat }, x: BitVec(n)) → SInt(n) { SInt::mk(x) }
+    fn as_signed({ n: ℕ }, x: BitVec(n)) → SInt(n) { SInt::mk(x) }
 }
 
 namespace SInt {
-    fn as_unsigned({ n: Nat }, x: SInt(n)) → BitVec(n) { x.bits }
+    fn as_unsigned({ n: ℕ }, x: SInt(n)) → BitVec(n) { x.bits }
 
-    fn ofNat({ n: Nat }, k: Nat) → SInt(n) { SInt::mk(BitVec::ofNat(k)) }
+    fn ofNat({ n: ℕ }, k: ℕ) → SInt(n) { SInt::mk(BitVec::ofNat(k)) }
 
-    fn ofInt({ n: Nat }, z: Int) → SInt(n) { SInt::mk(BitVec::ofInt(z)) }
+    fn ofInt({ n: ℕ }, z: Int) → SInt(n) { SInt::mk(BitVec::ofInt(z)) }
 
-    fn toInt({ n: Nat }, x: SInt(n)) → Int { BitVec::toInt(x.bits) }
+    fn toInt({ n: ℕ }, x: SInt(n)) → Int { x.bits.toInt() }
 
-    fn zero({ n: Nat }) → SInt(n) { SInt::mk(BitVec::zero()) }
+    fn zero({ n: ℕ }) → SInt(n) { SInt::mk(BitVec::zero) }
 
-    fn one({ n: Nat }) → SInt(n) { SInt::mk(BitVec::one()) }
+    fn one({ n: ℕ }) → SInt(n) { SInt::mk(BitVec::one) }
 
-    fn minus_one({ n: Nat }) → SInt(n) { SInt::mk(BitVec::all_ones()) }
+    fn minus_one({ n: ℕ }) → SInt(n) { SInt::mk(BitVec::all_ones) }
 
-    fn neg({ n: Nat }, a: SInt(n)) → SInt(n) { SInt::mk(BitVec::neg(a.bits)) }
+    fn neg({ n: ℕ }, a: SInt(n)) → SInt(n) { SInt::mk(a.bits.neg()) }
 
-    fn complement({ n: Nat }, a: SInt(n)) → SInt(n) { SInt::mk(BitVec::complement(a.bits)) }
+    fn complement({ n: ℕ }, a: SInt(n)) → SInt(n) { SInt::mk(a.bits.complement()) }
 
-    fn add({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::add(a.bits, b.bits)) }
+    fn add({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.add(b.bits)) }
 
-    fn sub({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::sub(a.bits, b.bits)) }
+    fn sub({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.sub(b.bits)) }
 
-    fn mul({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::mul(a.bits, b.bits)) }
+    fn mul({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.mul(b.bits)) }
 
-    fn band({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::band(a.bits, b.bits)) }
+    fn band({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.band(b.bits)) }
 
-    fn bor({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::bor(a.bits, b.bits)) }
+    fn bor({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.bor(b.bits)) }
 
-    fn bxor({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::bxor(a.bits, b.bits)) }
+    fn bxor({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.bxor(b.bits)) }
 
-    fn shift_left({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { SInt::mk(BitVec::shift_left(a.bits, count)) }
+    fn shift_left({ n: ℕ }, a: SInt(n), count: ℕ) → SInt(n) { SInt::mk(a.bits.shift_left(count)) }
 
-    fn shift_right({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { SInt::mk(BitVec::arithmetic_shift_right(a.bits, count)) }
+    fn shift_right({ n: ℕ }, a: SInt(n), count: ℕ) → SInt(n) { SInt::mk(a.bits.arithmetic_shift_right(count)) }
 
-    fn logical_shift_right({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { SInt::mk(BitVec::shift_right(a.bits, count)) }
+    fn logical_shift_right({ n: ℕ }, a: SInt(n), count: ℕ) → SInt(n) { SInt::mk(a.bits.shift_right(count)) }
 
-    fn sign_bit({ n: Nat }, a: SInt(n)) → Bool { BitVec::sign_bit(a.bits) }
+    fn sign_bit({ n: ℕ }, a: SInt(n)) → Bool { a.bits.sign_bit() }
 
-    fn is_negative({ n: Nat }, a: SInt(n)) → Bool { sign_bit(a) }
+    fn is_negative({ n: ℕ }, a: SInt(n)) → Bool { a.sign_bit() }
 
-    fn Lt({ n: Nat }, a, b: SInt(n)) → Sort { BitVec::signed_lt(a.bits, b.bits) }
+    fn Lt({ n: ℕ }, a, b: SInt(n)) → Sort { a.bits.signed_lt(b.bits) }
 
-    fn Le({ n: Nat }, a, b: SInt(n)) → Sort { BitVec::signed_le(a.bits, b.bits) }
+    fn Le({ n: ℕ }, a, b: SInt(n)) → Sort { a.bits.signed_le(b.bits) }
 
-    fn lt_bit({ n: Nat }, a, b: SInt(n)) → Bool { BitVec::signed_lt_bit(a.bits, b.bits) }
+    fn lt_bit({ n: ℕ }, a, b: SInt(n)) → Bool { a.bits.signed_lt_bit(b.bits) }
 
-    fn le_bit({ n: Nat }, a, b: SInt(n)) → Bool { Bool::not(lt_bit(b, a)) }
+    fn le_bit({ n: ℕ }, a, b: SInt(n)) → Bool { ! b.lt_bit(a) }
 
-    fn eq_bit({ n: Nat }, a, b: SInt(n)) → Bool { BitVec::eq_bit(a.bits, b.bits) }
+    fn eq_bit({ n: ℕ }, a, b: SInt(n)) → Bool { a.bits.eq_bit(b.bits) }
 
-    fn min({ n: Nat }, a, b: SInt(n)) → SInt(n) {
-        match lt_bit(a, b) {
+    fn min({ n: ℕ }, a, b: SInt(n)) → SInt(n) {
+        match a.lt_bit(b) {
             true => a,
             false => b
         }
     }
 
-    fn max({ n: Nat }, a, b: SInt(n)) → SInt(n) {
-        match lt_bit(a, b) {
+    fn max({ n: ℕ }, a, b: SInt(n)) → SInt(n) {
+        match a.lt_bit(b) {
             true => b,
             false => a
         }
     }
 
-    theorem eta(n: Nat, a: SInt(n)): SInt::mk(a.bits) == a = Refl();
+    theorem eta(n: ℕ, a: SInt(n)): SInt::mk(a.bits) = a { Refl() }
 
-    theorem eq_of_bits(n: Nat, a, b: SInt(n), h: a.bits == b.bits): a == b { eta(n, a).trans(map_eq(|x: BitVec(n)| BitVec::as_signed(x), a.bits, b.bits, h).trans(eta(n, b))) }
+    theorem eq_of_bits(n: ℕ, a, b: SInt(n), h: a.bits = b.bits): a = b { eta(n, a).trans(map_eq(λ(x: BitVec(n)) => x.as_signed(), a.bits, b.bits, h).trans(eta(n, b))) }
 
-    theorem bits_of_eq(n: Nat, a, b: SInt(n), h: a == b): a.bits == b.bits { by rw(h) }
+    theorem bits_of_eq(n: ℕ, a, b: SInt(n), h: a = b): a.bits = b.bits { by rw(h) }
 
-    theorem as_signed_as_unsigned(n: Nat, a: SInt(n)): BitVec::as_signed(as_unsigned(a)) == a { eta(n, a) }
+    theorem as_signed_as_unsigned(n: ℕ, a: SInt(n)): a.as_unsigned().as_signed() = a { eta(n, a) }
 
-    theorem as_unsigned_as_signed(n: Nat, x: BitVec(n)): as_unsigned(BitVec::as_signed(x)) == x { Refl() }
+    theorem as_unsigned_as_signed(n: ℕ, x: BitVec(n)): x.as_signed().as_unsigned() = x { Refl() }
 
-    theorem bits_ne_zero(n: Nat, d: SInt(n), nz: ¬(d == zero())): ¬(d.bits == BitVec::zero()) { |h: d.bits == BitVec::zero()| nz(eq_of_bits(n, d, zero(), h)) }
+    theorem bits_ne_zero(n: ℕ, d: SInt(n), nz: ¬(d = zero)): ¬(d.bits = BitVec::zero) { λ(h: d.bits = BitVec::zero) => nz(eq_of_bits(n, d, zero, h)) }
 }
 
 namespace SInt {
-    fn overflows_add({ n: Nat }, a, b: SInt(n)) → Bool { BitVec::signed_overflow_add(a.bits, b.bits) }
+    fn overflows_add({ n: ℕ }, a, b: SInt(n)) → Bool { a.bits.signed_overflow_add(b.bits) }
 
-    fn overflows_sub({ n: Nat }, a, b: SInt(n)) → Bool { BitVec::signed_overflow_sub(a.bits, b.bits) }
+    fn overflows_sub({ n: ℕ }, a, b: SInt(n)) → Bool { a.bits.signed_overflow_sub(b.bits) }
 
-    fn extend({ n: Nat }, extra: Nat, a: SInt(Succ(n))) → SInt(Succ(n) + extra) { SInt::mk(BitVec::sign_extend(extra, a.bits)) }
+    fn extend({ n: ℕ }, extra: ℕ, a: SInt(Succ(n))) → SInt(Succ(n) + extra) { SInt::mk(BitVec::sign_extend(extra, a.bits)) }
 
-    fn truncate(n, extra: Nat, a: SInt(n + extra)) → SInt(n) { SInt::mk(BitVec::truncate(n, extra, a.bits)) }
+    fn truncate(n, extra: ℕ, a: SInt(n + extra)) → SInt(n) { SInt::mk(BitVec::truncate(n, extra, a.bits)) }
 
-    theorem truncate_extend(n, extra: Nat, a: SInt(Succ(n))): truncate(Succ(n), extra, extend(extra, a)) == a { eq_of_bits(Succ(n), truncate(Succ(n), extra, extend(extra, a)), a, BitVec::take_low_concat(a.bits, BitVec::repeat_bit(sign_bit(a), n := extra))) }
+    theorem truncate_extend(n, extra: ℕ, a: SInt(Succ(n))): truncate(Succ(n), extra, extend(extra, a)) = a { eq_of_bits(Succ(n), truncate(Succ(n), extra, extend(extra, a)), a, BitVec::take_low_concat(a.bits, BitVec::repeat_bit(a.sign_bit(), n := extra))) }
 }
 
-struct WordRepr<A>(n: Nat) {
+struct WordRepr<A>(n: ℕ) {
     encode: A → BitVec(n),
     decode: BitVec(n) → A,
-    roundtrip: Pi(|x: A| decode(encode(x)) == x),
+    roundtrip: ∀ x: A, decode(encode(x)) = x,
 }
 
 namespace SInt {
-    fn word_repr(n: Nat) → WordRepr<SInt(n)>(n) { WordRepr::mk(|a: SInt(n)| a.bits, |x: BitVec(n)| SInt::mk(x), eta(n)) }
+    fn word_repr(n: ℕ) → WordRepr<SInt(n)>(n) { WordRepr::mk(λ(a: SInt(n)) => a.bits, λ(x: BitVec(n)) => SInt::mk(x), eta(n)) }
 
-    theorem word_repr_exact(n: Nat, x: BitVec(n)): word_repr(n).encode(word_repr(n).decode(x)) == x { Refl() }
+    theorem word_repr_exact(n: ℕ, x: BitVec(n)): word_repr(n).encode(word_repr(n).decode(x)) = x { Refl() }
 
     fn i8_repr() → WordRepr<SInt(8)>(8) { word_repr(8) }
 
@@ -125,161 +125,161 @@ namespace SInt {
 }
 
 namespace SInt {
-    fn magnitude({ n: Nat }, a: SInt(n)) → BitVec(n) { BitVec::magnitude(a.bits) }
+    fn magnitude({ n: ℕ }, a: SInt(n)) → BitVec(n) { a.bits.magnitude() }
 
-    fn div({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::sdiv(a.bits, b.bits)) }
+    fn div({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.sdiv(b.bits)) }
 
-    fn rem({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::srem(a.bits, b.bits)) }
+    fn rem({ n: ℕ }, a, b: SInt(n)) → SInt(n) { SInt::mk(a.bits.srem(b.bits)) }
 
-    theorem eq_of_eq_bit(n: Nat, a, b: SInt(n), h: eq_bit(a, b) == true): a == b { eq_of_bits(n, a, b, BitVec::toNat_inj(a.bits, b.bits, same_sound(BitVec::toNat(a.bits), BitVec::toNat(b.bits), h))) }
+    theorem eq_of_eq_bit(n: ℕ, a, b: SInt(n), h: a.eq_bit(b)): a = b { eq_of_bits(n, a, b, BitVec::toNat_inj(a.bits, b.bits, same_sound(a.bits.toNat(), b.bits.toNat(), h))) }
 
-    theorem ne_of_eq_bit(n: Nat, a, b: SInt(n), h: eq_bit(a, b) == false): ¬(a == b) { |e: a == b| ne_of_same(BitVec::toNat(a.bits), BitVec::toNat(b.bits), h, map_eq(|x: SInt(n)| BitVec::toNat(x.bits), a, b, e)) }
+    theorem ne_of_eq_bit(n: ℕ, a, b: SInt(n), h: a.eq_bit(b) = false): ¬(a = b) { λ(e: a = b) => ne_of_same(a.bits.toNat(), b.bits.toNat(), h, map_eq(λ(x: SInt(n)) => x.bits.toNat(), a, b, e)) }
 
-    fn eq_dec({ n: Nat }, a, b: SInt(n)) → Or::<a == b, ¬(a == b)> {
-        match std::num::nat::eq_dec(BitVec::toNat(a.bits), BitVec::toNat(b.bits)) {
+    fn eq_dec({ n: ℕ }, a, b: SInt(n)) → a = b ∨ ¬(a = b) {
+        match std::num::nat::eq_dec(a.bits.toNat(), b.bits.toNat()) {
             Inl(h) => Inl(eq_of_bits(n, a, b, BitVec::toNat_inj(a.bits, b.bits, h))),
-            Inr(h) => Inr(|e: a == b| h(map_eq(|x: SInt(n)| BitVec::toNat(x.bits), a, b, e))),
+            Inr(h) => Inr(λ(e: a = b) => h(map_eq(λ(x: SInt(n)) => x.bits.toNat(), a, b, e))),
         }
     }
 }
 
 // Addition uses the same ring regardless of how the top bit is read.
 namespace SInt {
-    theorem reflects_lt({ n: Nat }, a, b: SInt(n)): NatReflects::<Lt(a, b)>(lt_bit(a, b)) { BitVec::reflects_signed_lt(a.bits, b.bits) }
+    theorem reflects_lt({ n: ℕ }, a, b: SInt(n)): NatReflects::<a.Lt(b)>(a.lt_bit(b)) { BitVec::reflects_signed_lt(a.bits, b.bits) }
 
-    theorem add_assoc(n: Nat, a, b, c: SInt(n)): add(add(a, b), c) == add(a, add(b, c)) { eq_of_bits(n, add(add(a, b), c), add(a, add(b, c)), BitVec::add_assoc(a.bits, b.bits, c.bits)) }
+    theorem add_assoc(n: ℕ, a, b, c: SInt(n)): a.add(b).add(c) = a.add(b.add(c)) { eq_of_bits(n, a.add(b).add(c), a.add(b.add(c)), BitVec::add_assoc(a.bits, b.bits, c.bits)) }
 
-    theorem add_comm(n: Nat, a, b: SInt(n)): add(a, b) == add(b, a) { eq_of_bits(n, add(a, b), add(b, a), BitVec::add_comm(a.bits, b.bits)) }
+    theorem add_comm(n: ℕ, a, b: SInt(n)): a.add(b) = b.add(a) { eq_of_bits(n, a.add(b), b.add(a), BitVec::add_comm(a.bits, b.bits)) }
 
-    theorem zero_add(n: Nat, a: SInt(n)): add(ofNat(0), a) == a { eq_of_bits(n, add(ofNat(0), a), a, BitVec::zero_add(a.bits)) }
+    theorem zero_add(n: ℕ, a: SInt(n)): add(ofNat(0), a) = a { eq_of_bits(n, add(ofNat(0), a), a, BitVec::zero_add(a.bits)) }
 
-    theorem add_zero(n: Nat, a: SInt(n)): add(a, ofNat(0)) == a { eq_of_bits(n, add(a, ofNat(0)), a, BitVec::add_zero(a.bits)) }
+    theorem add_zero(n: ℕ, a: SInt(n)): a.add(ofNat(0)) = a { eq_of_bits(n, a.add(ofNat(0)), a, BitVec::add_zero(a.bits)) }
 
-    theorem add_sub_cancel(n: Nat, a, b: SInt(n)): sub(add(a, b), b) == a { eq_of_bits(n, sub(add(a, b), b), a, BitVec::add_sub_cancel(a.bits, b.bits)) }
+    theorem add_sub_cancel(n: ℕ, a, b: SInt(n)): a.add(b).sub(b) = a { eq_of_bits(n, a.add(b).sub(b), a, BitVec::add_sub_cancel(a.bits, b.bits)) }
 
-    fn word_add(n: Nat, a, b: SInt(n)) → SInt(n) { add(a, b) }
+    fn word_add(n: ℕ, a, b: SInt(n)) → SInt(n) { a.add(b) }
 
-    inst fn add_monoid(implicit n: Nat) → CommMonoid<SInt(n)>(word_add(n)) { identity_comm_monoid(word_add(n), ofNat(0), add_assoc(n), zero_add(n), add_comm(n)) }
+    inst fn add_monoid(implicit n: ℕ) → CommMonoid<SInt(n)>(word_add(n)) { identity_comm_monoid(word_add(n), ofNat(0), add_assoc(n), zero_add(n), add_comm(n)) }
 }
 
 namespace SInt {
-    theorem toInt_inj(n: Nat, a, b: SInt(n), h: toInt(a) == toInt(b)): a == b { eq_of_bits(n, a, b, BitVec::toInt_inj(n, h, a := a.bits, b := b.bits)) }
+    theorem toInt_inj(n: ℕ, a, b: SInt(n), h: a.toInt() = b.toInt()): a = b { eq_of_bits(n, a, b, BitVec::toInt_inj(n, h, a := a.bits, b := b.bits)) }
 }
 
 namespace SInt {
-    theorem rem_natAbs_lt(k: Nat, a, d: SInt(Succ(k)), nz: ¬(d == zero())): toInt(rem(a, d)).natAbs() < toInt(d).natAbs() { BitVec::srem_natAbs_lt(k, a.bits, d.bits, bits_ne_zero(Succ(k), d, nz)) }
+    theorem rem_natAbs_lt(k: ℕ, a, d: SInt(Succ(k)), nz: ¬(d = zero)): a.rem(d).toInt().natAbs() < d.toInt().natAbs() { BitVec::srem_natAbs_lt(k, a.bits, d.bits, bits_ne_zero(Succ(k), d, nz)) }
 }
 
 namespace SInt {
-    theorem div_rem_toInt(k: Nat, a, d: SInt(Succ(k)), nz: ¬(d == zero()), away: BitVec::NoSignedOverflow(k, a.bits, d.bits)): toInt(a) == iadd(imul(toInt(div(a, d)), toInt(d)), toInt(rem(a, d))) { BitVec::sdiv_srem_toInt(k, a.bits, d.bits, bits_ne_zero(Succ(k), d, nz), away) }
+    theorem div_rem_toInt(k: ℕ, a, d: SInt(Succ(k)), nz: ¬(d = zero), away: BitVec::NoSignedOverflow(k, a.bits, d.bits)): a.toInt() = iadd(imul(a.div(d).toInt(), d.toInt()), a.rem(d).toInt()) { BitVec::sdiv_srem_toInt(k, a.bits, d.bits, bits_ne_zero(Succ(k), d, nz), away) }
 }
 
 namespace SInt {
-    theorem rem_nonneg(k: Nat, a, d: SInt(Succ(k)), h: iLe(OfNat(0), toInt(a))): iLe(OfNat(0), toInt(rem(a, d))) { BitVec::srem_nonneg(k, a.bits, d.bits, h) }
+    theorem rem_nonneg(k: ℕ, a, d: SInt(Succ(k)), h: iLe(OfNat(0), a.toInt())): iLe(OfNat(0), a.rem(d).toInt()) { BitVec::srem_nonneg(k, a.bits, d.bits, h) }
 
-    theorem rem_nonpos(k: Nat, a, d: SInt(Succ(k)), h: iLt(toInt(a), OfNat(0))): iLe(toInt(rem(a, d)), OfNat(0)) { BitVec::srem_nonpos(k, a.bits, d.bits, h) }
+    theorem rem_nonpos(k: ℕ, a, d: SInt(Succ(k)), h: iLt(a.toInt(), OfNat(0))): iLe(a.rem(d).toInt(), OfNat(0)) { BitVec::srem_nonpos(k, a.bits, d.bits, h) }
 }
 
 namespace SInt {
-    theorem reflects_le({ n: Nat }, a, b: SInt(n)): NatReflects::<Le(a, b)>(le_bit(a, b)) = BitVec::reflects_signed_le(a.bits, b.bits);
+    theorem reflects_le({ n: ℕ }, a, b: SInt(n)): NatReflects::<a.Le(b)>(a.le_bit(b)) { BitVec::reflects_signed_le(a.bits, b.bits) }
 
-    fn word_le(n: Nat, x, y: SInt(n)) → Sort { Le(x, y) }
+    fn word_le(n: ℕ, x, y: SInt(n)) → Sort { x.Le(y) }
 
-    inst fn linear_order(implicit n: Nat) → Relation::LinearOrder<SInt(n)>(word_le(n)) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(λ x => ile_refl(toInt(x)), λ x y z h k => ile_trans(toInt(x), toInt(y), toInt(z), h, k)), λ x y h k => toInt_inj(n, x, y, ile_antisym(toInt(x), toInt(y), h, k))), λ x y => ile_total(toInt(x), toInt(y))) }
+    inst fn linear_order(implicit n: ℕ) → Relation::LinearOrder<SInt(n)>(word_le(n)) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(λ x => ile_refl(x.toInt()), λ x y z h k => ile_trans(x.toInt(), y.toInt(), z.toInt(), h, k)), λ x y h k => toInt_inj(n, x, y, ile_antisym(x.toInt(), y.toInt(), h, k))), λ x y => ile_total(x.toInt(), y.toInt())) }
 }
 
 // Positive values must be strictly below the sign bit. Negative magnitudes
 // may reach it, including the most negative representable integer.
-theorem bv_half_bound(a, p, q: Nat, h: a <= p, pos: 0 < p, e: q == p + p): a < q = by omega;
+theorem bv_half_bound(a, p, q: ℕ, h: a <= p, pos: 0 < p, e: q = p + p): a < q { by omega }
 
-theorem bv_negative_bound(p, m: Nat, h: iLe(int_neg(OfNat(p)), NegSucc(m))): Succ(m) <= p = le_respects(int_neg(NegSucc(m)), OfNat(Succ(m)), int_neg(int_neg(OfNat(p))), OfNat(p), Refl(), neg_neg(OfNat(p)), le_neg(int_neg(OfNat(p)), NegSucc(m), h));
+theorem bv_negative_bound(p, m: ℕ, h: iLe(int_neg(OfNat(p)), NegSucc(m))): Succ(m) <= p { le_respects(int_neg(NegSucc(m)), OfNat(Succ(m)), int_neg(int_neg(OfNat(p))), OfNat(p), Refl(), neg_neg(OfNat(p)), le_neg(int_neg(OfNat(p)), NegSucc(m), h)) }
 
 namespace BitVec {
-    theorem toInt_ofNat_small(k, m: Nat, h: m < bv_limit(k)): toInt(ofNat(m, n := Succ(k))) == OfNat(m) {
-        let x = ofNat(m, n := Succ(k));
-        let p = bv_limit(k);
-        let e = toNat_ofNat(Succ(k), m, bv_half_bound(m, p, bv_limit(Succ(k)), le_of_lt(m, p, h), pow_two_pos(k), bv_limit_step(k)));
-        toInt_small(k, x, lt_cast(m, toNat(x), p, p, nflip(e), Refl(), h)).trans(cong_ofnat(toNat(x), m, e))
+    theorem toInt_ofNat_small(k, m: ℕ, h: m < bv_limit(k)): ofNat(m, n := Succ(k)).toInt() = OfNat(m) {
+        let x := ofNat(m, n := Succ(k));
+        let p := bv_limit(k);
+        let e := toNat_ofNat(Succ(k), m, bv_half_bound(m, p, bv_limit(Succ(k)), le_of_lt(m, p, h), pow_two_pos(k), bv_limit_step(k)));
+        toInt_small(k, x, lt_cast(m, x.toNat(), p, p, nflip(e), Refl(), h)).trans(cong_ofnat(x.toNat(), m, e))
     }
 
-    theorem toInt_neg_ofNat_le(k, m: Nat, h: m <= bv_limit(k)): toInt(neg(ofNat(m, n := Succ(k)))) == negOfNat(m) {
-        let x = ofNat(m, n := Succ(k));
-        let p = bv_limit(k);
-        let e = toNat_ofNat(Succ(k), m, bv_half_bound(m, p, bv_limit(Succ(k)), h, pow_two_pos(k), bv_limit_step(k)));
-        toInt_neg_le(k, x, le_cast(m, toNat(x), p, p, nflip(e), Refl(), h)).trans(cong_of(negOfNat, toNat(x), m, e))
+    theorem toInt_neg_ofNat_le(k, m: ℕ, h: m <= bv_limit(k)): ofNat(m, n := Succ(k)).neg().toInt() = negOfNat(m) {
+        let x := ofNat(m, n := Succ(k));
+        let p := bv_limit(k);
+        let e := toNat_ofNat(Succ(k), m, bv_half_bound(m, p, bv_limit(Succ(k)), h, pow_two_pos(k), bv_limit_step(k)));
+        toInt_neg_le(k, x, le_cast(m, x.toNat(), p, p, nflip(e), Refl(), h)).trans(cong_of(negOfNat, x.toNat(), m, e))
     }
 
-    fn signed_range(k: Nat, z: Int) → Sort { And<iLe(int_neg(OfNat(bv_limit(k))), z), iLt(z, OfNat(bv_limit(k)))> }
+    fn signed_range(k: ℕ, z: Int) → Sort { iLe(int_neg(OfNat(bv_limit(k))), z) ∧ iLt(z, OfNat(bv_limit(k))) }
 
-    theorem toInt_ofInt_of_fits(k: Nat, z: Int): signed_range(k, z) → toInt(ofInt(z, n := Succ(k))) == z {
+    theorem toInt_ofInt_of_fits(k: ℕ, z: Int): signed_range(k, z) → ofInt(z, n := Succ(k)).toInt() = z {
         match z {
-            OfNat(m) => |h: signed_range(k, OfNat(m))| toInt_ofNat_small(k, m, h.right),
-            NegSucc(m) => |h: signed_range(k, NegSucc(m))| toInt_neg_ofNat_le(k, Succ(m), bv_negative_bound(bv_limit(k), m, h.left)),
+            OfNat(m) => λ(h: signed_range(k, OfNat(m))) => toInt_ofNat_small(k, m, h.right),
+            NegSucc(m) => λ(h: signed_range(k, NegSucc(m))) => toInt_neg_ofNat_le(k, Succ(m), bv_negative_bound(bv_limit(k), m, h.left)),
         }
     }
 }
 
 namespace BitVec {
-    theorem toInt_of_rep(k: Nat, x: BitVec(Succ(k)), z: Int, h: signed_range(k, z), e: ofInt(z, n := Succ(k)) == x): toInt(x) == z {
-        let y = ofInt(z, n := Succ(k));
-        map_eq(|w: BitVec(Succ(k))| toInt(w), x, y, e).trans(toInt_ofInt_of_fits(k, z, h))
+    theorem toInt_of_rep(k: ℕ, x: BitVec(Succ(k)), z: Int, h: signed_range(k, z), e: ofInt(z, n := Succ(k)) = x): x.toInt() = z {
+        let y := ofInt(z, n := Succ(k));
+        map_eq(λ(w: BitVec(Succ(k))) => w.toInt(), x, y, e).trans(toInt_ofInt_of_fits(k, z, h))
     }
 
-    theorem toInt_neg_of_fits(k: Nat, x: BitVec(Succ(k)), h: signed_range(k, int_neg(toInt(x)))): toInt(neg(x)) == int_neg(toInt(x)) {
-        let z = int_neg(toInt(x));
-        let y = ofInt(toInt(x), n := Succ(k));
-        toInt_of_rep(k, neg(x), z, h, ofInt_neg(Succ(k), toInt(x)).trans(map_eq(|w: BitVec(Succ(k))| neg(w), y, x, ofInt_toInt(k, x))))
+    theorem toInt_neg_of_fits(k: ℕ, x: BitVec(Succ(k)), h: signed_range(k, int_neg(x.toInt()))): x.neg().toInt() = int_neg(x.toInt()) {
+        let z := int_neg(x.toInt());
+        let y := ofInt(x.toInt(), n := Succ(k));
+        toInt_of_rep(k, x.neg(), z, h, ofInt_neg(Succ(k), x.toInt()).trans(map_eq(λ(w: BitVec(Succ(k))) => w.neg(), y, x, ofInt_toInt(k, x))))
     }
 
-    theorem toInt_add_of_fits(k: Nat, x, y: BitVec(Succ(k)), h: signed_range(k, iadd(toInt(x), toInt(y)))): toInt(add(x, y)) == iadd(toInt(x), toInt(y)) {
-        let z = iadd(toInt(x), toInt(y));
-        let a = ofInt(toInt(x), n := Succ(k));
-        let b = ofInt(toInt(y), n := Succ(k));
-        toInt_of_rep(k, add(x, y), z, h, ofInt_add(Succ(k), toInt(x), toInt(y)).trans(binary(|u, v: BitVec(Succ(k))| add(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
+    theorem toInt_add_of_fits(k: ℕ, x, y: BitVec(Succ(k)), h: signed_range(k, iadd(x.toInt(), y.toInt()))): x.add(y).toInt() = iadd(x.toInt(), y.toInt()) {
+        let z := iadd(x.toInt(), y.toInt());
+        let a := ofInt(x.toInt(), n := Succ(k));
+        let b := ofInt(y.toInt(), n := Succ(k));
+        toInt_of_rep(k, x.add(y), z, h, ofInt_add(Succ(k), x.toInt(), y.toInt()).trans(binary(λ(u, v: BitVec(Succ(k))) => u.add(v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
     }
 
-    theorem toInt_sub_of_fits(k: Nat, x, y: BitVec(Succ(k)), h: signed_range(k, isub(toInt(x), toInt(y)))): toInt(sub(x, y)) == isub(toInt(x), toInt(y)) {
-        let z = isub(toInt(x), toInt(y));
-        let a = ofInt(toInt(x), n := Succ(k));
-        let b = ofInt(toInt(y), n := Succ(k));
-        toInt_of_rep(k, sub(x, y), z, h, ofInt_sub(Succ(k), toInt(x), toInt(y)).trans(binary(|u, v: BitVec(Succ(k))| sub(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
+    theorem toInt_sub_of_fits(k: ℕ, x, y: BitVec(Succ(k)), h: signed_range(k, isub(x.toInt(), y.toInt()))): x.sub(y).toInt() = isub(x.toInt(), y.toInt()) {
+        let z := isub(x.toInt(), y.toInt());
+        let a := ofInt(x.toInt(), n := Succ(k));
+        let b := ofInt(y.toInt(), n := Succ(k));
+        toInt_of_rep(k, x.sub(y), z, h, ofInt_sub(Succ(k), x.toInt(), y.toInt()).trans(binary(λ(u, v: BitVec(Succ(k))) => u.sub(v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
     }
 
-    theorem toInt_mul_of_fits(k: Nat, x, y: BitVec(Succ(k)), h: signed_range(k, imul(toInt(x), toInt(y)))): toInt(mul(x, y)) == imul(toInt(x), toInt(y)) {
-        let z = imul(toInt(x), toInt(y));
-        let a = ofInt(toInt(x), n := Succ(k));
-        let b = ofInt(toInt(y), n := Succ(k));
-        toInt_of_rep(k, mul(x, y), z, h, ofInt_mul(Succ(k), toInt(x), toInt(y)).trans(binary(|u, v: BitVec(Succ(k))| mul(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
+    theorem toInt_mul_of_fits(k: ℕ, x, y: BitVec(Succ(k)), h: signed_range(k, imul(x.toInt(), y.toInt()))): x.mul(y).toInt() = imul(x.toInt(), y.toInt()) {
+        let z := imul(x.toInt(), y.toInt());
+        let a := ofInt(x.toInt(), n := Succ(k));
+        let b := ofInt(y.toInt(), n := Succ(k));
+        toInt_of_rep(k, x.mul(y), z, h, ofInt_mul(Succ(k), x.toInt(), y.toInt()).trans(binary(λ(u, v: BitVec(Succ(k))) => u.mul(v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
     }
 }
 
 namespace BitVec {
-    theorem ofNat_sign_clear(k, m: Nat, h: m < bv_limit(k)): sign_bit(ofNat(m, n := Succ(k))) == false {
-        let x = ofNat(m, n := Succ(k));
-        let p = bv_limit(k);
-        let e = toNat_ofNat(Succ(k), m, bv_half_bound(m, p, bv_limit(Succ(k)), le_of_lt(m, p, h), pow_two_pos(k), bv_limit_step(k)));
-        sign_bit_small(k, x, lt_cast(m, toNat(x), p, p, nflip(e), Refl(), h))
+    theorem ofNat_sign_clear(k, m: ℕ, h: m < bv_limit(k)): ofNat(m, n := Succ(k)).sign_bit() = false {
+        let x := ofNat(m, n := Succ(k));
+        let p := bv_limit(k);
+        let e := toNat_ofNat(Succ(k), m, bv_half_bound(m, p, bv_limit(Succ(k)), le_of_lt(m, p, h), pow_two_pos(k), bv_limit_step(k)));
+        sign_bit_small(k, x, lt_cast(m, x.toNat(), p, p, nflip(e), Refl(), h))
     }
 
-    theorem neg_ofNat_sign_set(k, m: Nat, pos: 0 < m, h: m <= bv_limit(k)): sign_bit(neg(ofNat(m, n := Succ(k)))) == true {
-        let x = ofNat(m, n := Succ(k));
-        let p = bv_limit(k);
-        let q = bv_limit(Succ(k));
-        let hi = bv_half_bound(m, p, q, h, pow_two_pos(k), bv_limit_step(k));
-        let e = toNat_ofNat(Succ(k), m, hi);
-        let d = neg_toNat(x, lt_cast(0, 0, m, toNat(x), Refl(), nflip(e), pos));
-        let l = sign_lower_value(toNat(x), q, p, bv_limit_step(k), le_cast(m, toNat(x), p, p, nflip(e), Refl(), h), toNat_lt_pow(x));
-        sign_bit_large(k, neg(x), le_cast(p, p, bv_magnitude(toNat(x), q), toNat(neg(x)), Refl(), nflip(d), l))
+    theorem neg_ofNat_sign_set(k, m: ℕ, pos: 0 < m, h: m <= bv_limit(k)): ofNat(m, n := Succ(k)).neg().sign_bit() {
+        let x := ofNat(m, n := Succ(k));
+        let p := bv_limit(k);
+        let q := bv_limit(Succ(k));
+        let hi := bv_half_bound(m, p, q, h, pow_two_pos(k), bv_limit_step(k));
+        let e := toNat_ofNat(Succ(k), m, hi);
+        let d := neg_toNat(x, lt_cast(0, 0, m, x.toNat(), Refl(), nflip(e), pos));
+        let l := sign_lower_value(x.toNat(), q, p, bv_limit_step(k), le_cast(m, x.toNat(), p, p, nflip(e), Refl(), h), toNat_lt_pow(x));
+        sign_bit_large(k, x.neg(), le_cast(p, p, bv_magnitude(x.toNat(), q), x.neg().toNat(), Refl(), nflip(d), l))
     }
 }
 
-theorem bv_negative_test(z: Int, x, p: Nat, h: z == OfNat(0), hi: x < p, b: Bool): ileb(isucc(select(b, subNatNat(x, p), OfNat(x))), z) == b {
-    let f = |i: Int| ileb(isucc(i), z);
+theorem bv_negative_test(z: Int, x, p: ℕ, h: z = OfNat(0), hi: x < p, b: Bool): ileb(isucc(select(b, subNatNat(x, p), OfNat(x))), z) = b {
+    let f := λ(i: Int) => ileb(isucc(i), z);
     match b {
         true => {
-            let d = bv_magnitude(x, p);
-            let e = map_eq(f, subNatNat(x, p), negOfNat(d), bv_sub_negative(x, p, hi));
-            let r = ileb_reflects(isucc(negOfNat(d)), OfNat(0));
+            let d := bv_magnitude(x, p);
+            let e := map_eq(f, subNatNat(x, p), negOfNat(d), bv_sub_negative(x, p, hi));
+            let r := ileb_reflects(isucc(negOfNat(d)), OfNat(0));
             e.trans(map_eq(ileb(isucc(negOfNat(d))), z, OfNat(0), h).trans(reflected_true(ileb(isucc(negOfNat(d)), OfNat(0)), r, neg_ofNat_lt_zero(d, bv_difference_pos(x, p, hi)))))
         },
         false => map_eq(ileb(isucc(OfNat(x))), z, OfNat(0), h),
@@ -287,5 +287,5 @@ theorem bv_negative_test(z: Int, x, p: Nat, h: z == OfNat(0), hi: x < p, b: Bool
 }
 
 namespace BitVec {
-    theorem signed_lt_zero(k: Nat, x: BitVec(Succ(k))): signed_lt_bit(x, ofNat(0)) == sign_bit(x) = bv_negative_test(toInt(ofNat(0, n := Succ(k))), toNat(x), bv_limit(Succ(k)), toInt_ofNat_small(k, 0, pow_two_pos(k)), toNat_lt_pow(x), sign_bit(x));
+    theorem signed_lt_zero(k: ℕ, x: BitVec(Succ(k))): x.signed_lt_bit(ofNat(0)) = x.sign_bit() { bv_negative_test(ofNat(0, n := Succ(k)).toInt(), x.toNat(), bv_limit(Succ(k)), toInt_ofNat_small(k, 0, pow_two_pos(k)), toNat_lt_pow(x), x.sign_bit()) }
 }

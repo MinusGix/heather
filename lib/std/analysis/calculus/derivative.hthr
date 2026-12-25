@@ -182,20 +182,20 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
 }
 
 // The derivative of `x^n`, which is `n * x^(n - 1)`.
-fn pow_slope<K: OrderedField>(x: K, n: Nat) → K {
+fn pow_slope<K: OrderedField>(x: K, n: ℕ) → K {
     match n {
         0 => 0,
         m + 1 => K.of_nat(Succ(m)) * x ^ m,
     }
 }
 
-theorem pow_slope_step<K: OrderedField>(x: K, n: Nat): x ^ n * 1 + x * pow_slope(x, n) ≈ pow_slope(x, Succ(n)) {
+theorem pow_slope_step<K: OrderedField>(x: K, n: ℕ): x ^ n * 1 + x * pow_slope(x, n) ≈ pow_slope(x, Succ(n)) {
     match n {
         _ => by ring
     }
 }
 
-theorem Bounded::pow_slope<K: OrderedField>({ d: K → Sort }, { m: K }, small: Bounded(d, λ x => x, m), n: Nat): Bounded(d, λ x => std::analysis::calculus::derivative::pow_slope(x, n), std::analysis::calculus::derivative::pow_slope(m, n)) {
+theorem Bounded::pow_slope<K: OrderedField>({ d: K → Sort }, { m: K }, small: Bounded(d, λ x => x, m), n: ℕ): Bounded(d, λ x => std::analysis::calculus::derivative::pow_slope(x, n), std::analysis::calculus::derivative::pow_slope(m, n)) {
     match n {
         0 => ⟨K.le_refl(0), λ _ _ => by linarith⟩,
         i + 1 => {
@@ -206,21 +206,21 @@ theorem Bounded::pow_slope<K: OrderedField>({ d: K → Sort }, { m: K }, small: 
 }
 
 namespace Deriv<K: OrderedField>({ d: K → Sort }) {
-    theorem pow({ m: K }, small: Bounded(d, λ x => x, m), n: Nat): Deriv(d, λ x => x ^ n, λ x => pow_slope(x, n)) {
+    theorem pow({ m: K }, small: Bounded(d, λ x => x, m), n: ℕ): Deriv(d, λ x => x ^ n, λ x => pow_slope(x, n)) {
         match n {
             0 => constant(1),
             i + 1 => pow(small, i).mul(id, small.pow(i), small, small.pow_slope(i), Bounded::constant(1)).congr(λ x _ => K.refl, λ x _ => pow_slope_step(x, i)),
         }
     }
 
-    theorem sum(f, p: Nat → K → K, n: Nat, h: ∀ i: Nat, Deriv(d, f(i), p(i))): Deriv(d, λ x => ∑ i < n, f(i, x), λ x => ∑ i < n, p(i, x)) {
+    theorem sum(f, p: ℕ → K → K, n: ℕ, h: ∀ i: ℕ, Deriv(d, f(i), p(i))): Deriv(d, λ x => ∑ i < n, f(i, x), λ x => ∑ i < n, p(i, x)) {
         match n {
             0 => constant(0),
             m + 1 => sum(f, p, m, h).add(h(m)),
         }
     }
 
-    theorem poly({ m: K }, small: Bounded(d, λ x => x, m), c: Nat → K, n: Nat): Deriv(d, λ x => ∑ i < n, c(i) * x ^ i, λ x => ∑ i < n, c(i) * pow_slope(x, i)) {
+    theorem poly({ m: K }, small: Bounded(d, λ x => x, m), c: ℕ → K, n: ℕ): Deriv(d, λ x => ∑ i < n, c(i) * x ^ i, λ x => ∑ i < n, c(i) * pow_slope(x, i)) {
         sum(λ i x => c(i) * x ^ i, λ i x => c(i) * pow_slope(x, i), n, λ i => pow(small, i).scale(c(i)))
     }
 }
@@ -239,9 +239,9 @@ namespace Deriv<K: OrderedField> {
         hf.on_part(λ x hx => by linarith)
     }
 
-    theorem pow_on_interval(a, b: K, n: Nat): Deriv(Interval(a, b), λ x => x ^ n, λ x => pow_slope(x, n)) { pow(Bounded::interval) }
+    theorem pow_on_interval(a, b: K, n: ℕ): Deriv(Interval(a, b), λ x => x ^ n, λ x => pow_slope(x, n)) { pow(Bounded::interval) }
 
-    theorem poly_on_interval(a, b: K, c: Nat → K, n: Nat): Deriv(Interval(a, b), λ x => ∑ i < n, c(i) * x ^ i, λ x => ∑ i < n, c(i) * pow_slope(x, i)) {
+    theorem poly_on_interval(a, b: K, c: ℕ → K, n: ℕ): Deriv(Interval(a, b), λ x => ∑ i < n, c(i) * x ^ i, λ x => ∑ i < n, c(i) * pow_slope(x, i)) {
         poly(Bounded::interval)
     }
 }

@@ -23,7 +23,7 @@ namespace Divides {
     }
 
     theorem of({ d, n: ℕ }, k: ℕ, h: n = d * k): d ∣ n {
-        match d generalizing (h) {
+        match d {
             0 => by omega,
             c + 1 => {
                 have parts: n = Succ(c) * k + 0 := by omega;
@@ -114,7 +114,7 @@ namespace Divides {
     }
 
     theorem antisymm({ m, n: ℕ }, h: m ∣ n, g: n ∣ m): m = n {
-        match n generalizing (h, g) {
+        match n {
             0 => of_zero(g),
             k + 1 => {
                 have some: 0 < Succ(k) := by omega;
@@ -140,7 +140,7 @@ namespace Divides {
     }
 
     theorem mod_eq({ d, n, a, b: ℕ }, h: d ∣ n, same: a % n = b % n): a % d = b % d {
-        match d generalizing (h) {
+        match d {
             0 => {
                 have none: n = 0 := of_zero(h);
                 rw(none) in same;

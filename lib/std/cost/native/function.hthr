@@ -43,7 +43,7 @@ namespace Native {
     fn Body(f: Routine) → Sort { Code(f.ways, Table::of_list(f.params)) }
 
     // An `R` for each choice of arguments.
-    fn For({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways), R: Sort) → Sort {
+    fn For({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways), R: Sort) → Sort {
         match how {
             takes(T, _, _, _, _, _, _) with (rest) => ∀ x: T, rest(x),
             knows(T, _, _, _, _) with (rest) => ∀ x: T, rest(x),
@@ -51,9 +51,9 @@ namespace Native {
         }
     }
 
-    fn Bound({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → Sort { For(how, ℕ) }
+    fn Bound({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)) → Sort { For(how, ℕ) }
 
-    fn Each.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → Bound(how) → (Vals(ps) → ℕ → Sort(u)) → Sort(u) {
+    fn Each.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)) → Bound(how) → (Vals(ps) → ℕ → Sort(u)) → Sort(u) {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ most K => ∀ x: T, small_all(us)(put(x)) → rest(x)(most(x), λ v n => K(joined(us, ps)(put(x), v), n)),
             knows(T, _, _, _, _) with (rest) => λ most K => ∀ x: T, rest(x)(most(x), K),
@@ -63,7 +63,7 @@ namespace Native {
 
     // However this code gets from these arguments to an end, it takes no longer than this.
     fn Takes(p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) → Sort(1) {
-        ∀ D: Does(), ∀ clock: Clock(D), ∀ r: Left(f.ways), ∀ h: Goes(D, f.ways, _, c)(start(f.params, v), r), time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= most
+        ∀ D: Does, ∀ clock: Clock(D), ∀ r: Left(f.ways), ∀ h: Goes(D, f.ways, _, c)(start(f.params, v), r), time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= most
     }
 
     // `c` is any code that computes `f`, so it can be what the optimizer makes of it.
@@ -75,16 +75,16 @@ namespace Native {
     // What one says of the loops for these arguments, that it is so, and that the bound follows.
     struct Account(p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) {
         says: Said(f.ways, Table::of_list(f.params), c)(End),
-        holds: ∀ D: Does(), ∀ clock: Clock(D), Ensures(D, clock, f.ways, Table::of_list(f.params), c)(End, says, start(f.params, v), λ _ => Unit),
+        holds: ∀ D: Does, ∀ clock: Clock(D), Ensures(D, clock, f.ways, Table::of_list(f.params), c)(End, says, start(f.params, v), λ _ => Unit),
         bound: dearest_way(p, f.ways, Table::of_list(f.params), c)(says) <= most
     }
 
-    theorem each_from.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)):
+    theorem each_from.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
         ∀ most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(u), ∀ L: Vals(ps) → ℕ → Sort(w), (∀ v: Vals(ps), ∀ n: ℕ, K(v, n) → L(v, n)) → Each(how)(most, K) → Each(how)(most, L)
     {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ most K L f h x small => {
-                let all = λ(v: Vals(ps)) => joined(us, ps)(put(x), v);
+                let all := λ(v: Vals(ps)) => joined(us, ps)(put(x), v);
                 rest(x)(most(x), λ v => K(all(v)), λ v => L(all(v)), λ v => f(all(v)), h(x, small))
             },
             knows(T, _, _, _, _) with (rest) => λ most K L f h x => rest(x)(most(x), K, L, f, h(x)),
@@ -100,7 +100,7 @@ namespace Native {
 
     // ## A bound that is easier to say
     // For all arguments, `less` is at most `most`.
-    fn Smaller({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → Bound(how) → Bound(how) → Sort {
+    fn Smaller({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)) → Bound(how) → Bound(how) → Sort {
         match how {
             takes(T, _, _, _, _, _, _) with (rest) => λ less most => ∀ x: T, rest(x)(less(x), most(x)),
             knows(T, _, _, _, _) with (rest) => λ less most => ∀ x: T, rest(x)(less(x), most(x)),
@@ -108,7 +108,7 @@ namespace Native {
         }
     }
 
-    theorem each_smaller({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)):
+    theorem each_smaller({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
         ∀ less, most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(1), (∀ v: Vals(ps), ∀ m, n: ℕ, m <= n → K(v, m) → K(v, n)) → Smaller(how)(less, most) → Each(how)(less, K) → Each(how)(most, K)
     {
         match how {
@@ -127,12 +127,12 @@ namespace Native {
     // At the start it is known of each argument that it is at most itself.
     fn arguments(us: List<Ty>) → ℕ → Notes(us) {
         match us {
-            Nil => λ _ => (),
-            Cons(_, _) with (rest) => λ n => (only_most(Some(argument(n))), rest(Succ(n))),
+            [] => λ _ => (),
+            [_, .._] with (rest) => λ n => (only_most(Some(argument(n))), rest(Succ(n))),
         }
     }
 
-    fn formula_for(p: Prices, f: Routine, c: Body(f)) → Option<List<Term>> { formula(p, f.ways, Table::of_list(f.params), c, push_notes(f.params)(Table::empty(), arguments(f.params)(0))) }
+    fn formula_for(p: Prices, f: Routine, c: Body(f)) → Option<List<Term>> { formula(p, f.ways, Table::of_list(f.params), c, push_notes(f.params)(Table::empty, arguments(f.params)(0))) }
 
     fn counted_bound(p: Prices, f: Routine, c: Body(f), v: Vals(f.params)) → Option<ℕ> {
         match formula_for(p, f, c) {
@@ -153,25 +153,25 @@ namespace Native {
 
     theorem arguments_fit(V: View, us: List<Ty>): ∀ v: Vals(us), ∀ n: ℕ, (∀ m: ℕ, V.args(m + n) = numbers(us)(v)(m)) → Fit(V, us)(arguments(us)(n), v) {
         match us {
-            Nil => λ _ _ _ => (),
-            Cons(_, _) with (ih) => λ v n h => ⟨only_most_holds(_, _, λ t is => at_most_itself(mapped(λ(t: Top) => t.worth(V.args), Option::some_inj(_, _, is).symm).trans(h(0)))), ih(v.snd, Succ(n), λ m => mapped(V.args, (by omega: m + Succ(n) = Succ(m) + n)).trans(h(Succ(m))))⟩,
+            [] => λ _ _ _ => (),
+            [_, .._] with (ih) => λ v n h => ⟨only_most_holds(_, _, λ t is => at_most_itself(mapped(λ(t: Top) => t.worth(V.args), Option::some_inj(_, _, is).symm).trans(h(0)))), ih(v.snd, Succ(n), λ m => mapped(V.args, (by omega: m + Succ(n) = Succ(m) + n)).trans(h(Succ(m))))⟩,
         }
     }
 
-    theorem noted_nothing(args: ℕ → ℕ): Noted(Table::empty(), args, Table::empty(), no_facts(), no_values()) { Noted { size: Refl(), each: λ n a no => Option::none_ne_some(a, (mapped(number_held, Table::get_empty::<Value>(n))).symm.trans(no), _), facts: all_none() } }
+    theorem noted_nothing(args: ℕ → ℕ): Noted(Table::empty, args, Table::empty, no_facts, no_values) { Noted { size: Refl(), each: λ n a no => Option::none_ne_some(a, (mapped(number_held, Table::get_empty::<Value>(n))).symm.trans(no), _), facts: all_none } }
 
-    theorem noted_start(us: List<Ty>, v: Vals(us)): Noted(Table::of_list(us), numbers(us)(v), push_notes(us)(Table::empty(), arguments(us)(0)), no_facts(), start(us, v)) {
+    theorem noted_start(us: List<Ty>, v: Vals(us)): Noted(Table::of_list(us), numbers(us)(v), push_notes(us)(Table::empty, arguments(us)(0)), no_facts, start(us, v)) {
         noted_push_all(us, _)(_, _, _, _, _, v, noted_nothing(_), arguments_fit(_, us)(v, 0, λ m => mapped(numbers(us)(v), (by omega: m + 0 = m))))
     }
 
     theorem counted_account(p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ, is: counted_bound(p, f, c, v) = Some(most)): Account(p, f, c, v, most) {
         rw(counted_bound) in is;
-        match found: formula_for(p, f, c) generalizing (is) {
+        match found: formula_for(p, f, c) {
             None => match Option::none_ne_some(most, is, Empty) {},
             Some(ts) => {
                 let ⟨ok, same⟩ := formula_is(numbers(f.params)(v), p, f.ways, _, c, _, ts, found);
                 Account {
-                    says: says(numbers(f.params)(v), f.ways, _, c)(End, done, _, no_facts()), holds: λ D clock => counted(_, D, clock, f.ways, _, c)(End, done, _, _, _, _, noted_start(f.params, v), ok, λ _ _ => ()),
+                    says: says(numbers(f.params)(v), f.ways, _, c)(End, done, _, no_facts), holds: λ D clock => counted(_, D, clock, f.ways, _, c)(End, done, _, _, _, _, noted_start(f.params, v), ok, λ _ _ => ()),
                     bound: {
                         rw(same, Option::some_inj(_, _, is));
                         le_refl(_)
@@ -182,7 +182,7 @@ namespace Native {
     }
 
     // The same bound, as a function of the arguments.
-    fn for_all({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways), { R: Sort }) → (Vals(ps) → R) → For(how, R) {
+    fn for_all({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways), { R: Sort }) → (Vals(ps) → R) → For(how, R) {
         match how {
             takes(_, us, put, _, ps, _, _) with (rest) => λ g x => rest(x)(λ v => g(joined(us, ps)(put(x), v))),
             knows(_, _, _, _, _) with (rest) => λ g x => rest(x)(g),
@@ -190,7 +190,7 @@ namespace Native {
         }
     }
 
-    fn some_for({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways), { R: Sort }) → For(how, R) → For(how, Option<R>) {
+    fn some_for({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways), { R: Sort }) → For(how, R) → For(how, Option<R>) {
         match how {
             takes(_, _, _, _, _, _, _) with (rest) => λ g x => rest(x)(g(x)),
             knows(_, _, _, _, _) with (rest) => λ g x => rest(x)(g(x)),
@@ -198,7 +198,7 @@ namespace Native {
         }
     }
 
-    theorem each_is({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)): ∀ g: Vals(ps) → Option<ℕ>, ∀ most: Bound(how), for_all(how)(g) = some_for(how)(most) → Each(how)(most, λ v n => g(v) = Some(n)) {
+    theorem each_is({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)): ∀ g: Vals(ps) → Option<ℕ>, ∀ most: Bound(how), for_all(how)(g) = some_for(how)(most) → Each(how)(most, λ v n => g(v) = Some(n)) {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ g most same x _ => rest(x)(λ v => g(joined(us, ps)(put(x), v)), most(x), mapped(λ f => f(x), same)),
             knows(T, _, _, _, _) with (rest) => λ g most same x => rest(x)(g, most(x), mapped(λ f => f(x), same)),
@@ -224,5 +224,5 @@ namespace Native {
 
     // What the code tests is a bit.
     // workaround: [[omega-closes-arbitrary-goal-by-contradiction]]. `up_goes_on` could take the bit.
-    theorem is_below({ a, b: u64 }, on: a.unsigned_lt_bit(b) = true): a < b { le_of_leb(_, _, on) }
+    theorem is_below({ a, b: u64 }, on: a.unsigned_lt_bit(b)): a < b { le_of_leb(_, _, on) }
 }

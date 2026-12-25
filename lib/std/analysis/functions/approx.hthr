@@ -67,10 +67,10 @@ namespace Approx {
         CReal { at: way.at, regular: λ m n => Rat::abs_iff(_, _).mp(ofRat::near_of(way.near(m).ends(way.near(n), ofRat::add(_, _)))) }
     }
 
-    theorem same({ x: CReal }, way: Approx(x)): x ≈ real(way) {
-        have close: ∀ e: CReal, 0 < e → |x - real(way)| <= 0 + e := λ e he => {
+    theorem same({ x: CReal }, way: Approx(x)): x ≈ way.real() {
+        have close: ∀ e: CReal, 0 < e → |x - way.real()| <= 0 + e := λ e he => {
             have ⟨n, small⟩ := CReal::small_pow2(he);
-            have near: |x - real(way)| <= ofRat(inv_pow2(n)) := way.near(n + 1).via(Bound::back(CReal::near_at(real(way), n + 1)), CReal::halves(n));
+            have near: |x - way.real()| <= ofRat(inv_pow2(n)) := way.near(n + 1).via(Bound::back(CReal::near_at(way.real(), n + 1)), CReal::halves(n));
             near.wider(by linarith(small))
         };
         CReal::same_of_none(Bound::of_close(close))
@@ -83,13 +83,13 @@ namespace Approx {
     inst fn rational({ q: Rat }) → Approx(ofRat(q)) { of_real(ofRat(q), CReal::field.refl(_)) }
 
     inst fn add({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y)) → Approx(x + y) {
-        of_real(cadd(real(wx), real(wy)), CReal::field.trans(CReal::field.add_congr(same(wx), same(wy)), CReal::add_eq(_, _)))
+        of_real(cadd(wx.real(), wy.real()), CReal::field.trans(CReal::field.add_congr(same(wx), same(wy)), CReal::add_eq(_, _)))
     }
 
-    inst fn neg({ x: CReal }, inst wx: Approx(x)) → Approx(-x) { of_real(real_neg(real(wx)), CReal::field.trans(by linarith(same(wx)), CReal::neg_eq(_))) }
+    inst fn neg({ x: CReal }, inst wx: Approx(x)) → Approx(-x) { of_real(real_neg(wx.real()), CReal::field.trans(by linarith(same(wx)), CReal::neg_eq(_))) }
 
     inst fn mul({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y)) → Approx(x * y) {
-        of_real(cmul(real(wx), real(wy)), CReal::field.trans(CReal::field.mul_congr(same(wx), same(wy)), CReal::mul_eq(_, _)))
+        of_real(cmul(wx.real(), wy.real()), CReal::field.trans(CReal::field.mul_congr(same(wx), same(wy)), CReal::mul_eq(_, _)))
     }
 
     inst fn numeral({ n: ℕ }) → Approx(CReal::field.of_nat(n)) { of_real(ofRat(Rat::of_nat(n)), CReal::field.symm(ofRat::of_nat(n))) }
@@ -102,7 +102,7 @@ namespace Approx {
 // The same with denominators that stay small. A calculation with many steps needs this.
 fn Approx::short({ x: CReal }, way: Approx(x)) → Approx(x) {
     Approx {
-        at: λ n => Rat::round(way.at(n + 1), n + 1),
+        at: λ n => way.at(n + 1).round(n + 1),
         near: λ n => way.near(n + 1).via(ofRat::near(Rat::round_near(way.at(n + 1), n + 1)), CReal::halves(n)),
     }
 }
@@ -118,7 +118,7 @@ fn Approx::through(
     steep: ∀ q: Rat, ∀ n: ℕ, |x - ofRat(q)| <= ofRat(inv_pow2(n + k)) → |f(x) - f(ofRat(q))| <= ofRat(inv_pow2(n)),
 ) → Approx(f(x))
 {
-    let input := short(way);
+    let input := way.short();
     Approx {
         at: λ n => at_rat(input.at(n + 1 + k)).at(n + 1),
         near: λ n => steep(_, n + 1, input.near(n + 1 + k)).via(at_rat(input.at(n + 1 + k)).near(n + 1), CReal::halves(n)),
@@ -133,7 +133,7 @@ fn Approx::digits({ x: CReal }, way: Approx(x), n: ℕ) → Digits(x, n) { Digit
 // rounded terms were too large after all, the exact partial sum is the answer.
 fn Approx::series({ x: CReal }, s: Series, extra: ℕ, h: x ≈ series_real(s)) → Approx(x) {
     let slow := of_real(series_real(s), h);
-    of_digits(λ n => RoundedSum::pick(RoundedSum::of(s, n + n.width() + extra), h, slow.digits(n)))
+    of_digits(λ n => RoundedSum::of(s, n + n.width() + extra).pick(h, slow.digits(n)))
 }
 
 // The terms of `exp(q)` first grow, up to `4^|q|`.
@@ -188,7 +188,7 @@ namespace Circle({ x, y: CReal }, { p: ℕ }) {
     fn double(c: Circle(x, p)) → Circle(x + x, p) {
         let product := c.sine.mul(c.cosine);
         let square := c.sine.mul(c.sine);
-        Circle { sine: product.add(product).of_same(sin::twice(x)), cosine: Rounded::one.add(square.add(square).neg).of_same(cos::twice(x)) }
+        Circle { sine: product.add(product).of_same(sin::twice(x)), cosine: Rounded::one.add(square.add(square).neg()).of_same(cos::twice(x)) }
     }
 }
 
@@ -196,7 +196,7 @@ namespace Approx {
     // A natural number that `x` and whatever is within `1` of it stay below.
     fn size({ x: CReal }, way: Approx(x)) → ℕ { Succ(Succ(abs_ceil(way.at(0)))) }
 
-    theorem below_size({ x, y: CReal }, way: Approx(x), h: |x - y| <= 1): y <= CReal::field.of_nat(size(way)) {
+    theorem below_size({ x, y: CReal }, way: Approx(x), h: |x - y| <= 1): y <= CReal::field.of_nat(way.size()) {
         let n := abs_ceil(way.at(0));
         way.near(0).below(CReal::pow2_le_one(0), h, ofRat::le_ceil(way.at(0)), CReal::field.of_nat_succ(n), CReal::field.of_nat_succ(Succ(n)))
     }
@@ -208,7 +208,7 @@ namespace Approx {
     fn by_halving({ x: CReal }, k: ℕ, direct: Approx(x), rounded: ∀ p: ℕ, Rounded(x, p), extra: ℕ) → Approx(x) {
         match k {
             0 => direct,
-            Succ(_) => of_digits(λ n => rounded(n + extra).digits(direct.digits(n))),
+            _ + 1 => of_digits(λ n => rounded(n + extra).digits(direct.digits(n))),
         }
     }
 
@@ -233,7 +233,7 @@ namespace Approx {
     fn circle(k, p: ℕ) → ∀ q: Rat, Circle(ofRat(q), p) {
         match k {
             0 => λ q => Circle { sine: Rounded::of_digits(sin_series_at(q).digits(p)), cosine: Rounded::of_digits(cos_series_at(q).digits(p)) },
-            j + 1 with (half) => λ q => half(q * inv_pow2(1)).double.of_same(ofRat::twice_half(q)),
+            j + 1 with (half) => λ q => half(q * inv_pow2(1)).double().of_same(ofRat::twice_half(q)),
         }
     }
 
@@ -242,7 +242,7 @@ namespace Approx {
     fn cos_at(q: Rat) → Approx(cos(ofRat(q))) { by_halving(halvings(q), cos_series_at(q), λ p => circle(halvings(q), p, q).cosine, halvings(q) + halvings(q) + 4) }
 
     inst fn of_exp({ x: CReal }, inst wx: Approx(x)) → Approx(exp(x)) {
-        let m := size(wx);
+        let m := wx.size();
         through(f = exp, wx, exp_at, m + m, λ q n h => {
             have close: |x - ofRat(q)| <= 1 := by linarith(h, CReal::pow2_le_one(n + (m + m)));
             have few: |exp(x) - exp(ofRat(q))| <= 4 ^ m * ofRat(inv_pow2(n + (m + m))) := exp::steady(below_size(wx, by linarith(CReal::field.zero_lt_one)), below_size(wx, close), h);
@@ -311,7 +311,7 @@ inst fn Approx::of_sqrt({ x: CReal }, { h: 0 <= x }, inst wx: Approx(x)) → App
 // Whether `n` places are enough to see that `x` is below `y`.
 fn approx::below(x, y: CReal, inst wx: Approx(x), inst wy: Approx(y), n: ℕ) → Bool { lt_bool(approx(x, n) + inv_pow2(n), approx(y, n) - inv_pow2(n)) }
 
-theorem approx::lt_of_below({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y), { n: ℕ }, check: below(x, y, n) = true): x < y {
+theorem approx::lt_of_below({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y), { n: ℕ }, check: below(x, y, n)): x < y {
     let e := inv_pow2(n);
     near(x, n).apart(near(y, n), ofRat::lt(lt_of_bool(_, _, check)), ofRat::add(approx(x, n), e), ofRat::sub(approx(y, n), e))
 }
@@ -326,7 +326,7 @@ fn approx::places(x, y: CReal, inst wx: Approx(x), inst wy: Approx(y), tries: �
 
 // An inequality between two numbers follows by computing them, with more and more places
 // until they tell the numbers apart: `approx::lt(Refl())` proves `exp(1) < 3`.
-theorem approx::lt({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y), check: below(x, y, places(x, y, 12, 1)) = true): x < y { lt_of_below(check) }
+theorem approx::lt({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y), check: below(x, y, places(x, y, 12, 1))): x < y { lt_of_below(check) }
 
 // `1, 2, 4, 8, …`
 fn doubled(k: ℕ) → ℕ {

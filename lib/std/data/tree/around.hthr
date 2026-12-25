@@ -9,29 +9,29 @@ import std::core::condition;
 import std::tactic::ground;
 
 // The entries with another key than `k`.
-fn List::without<K: Compare, V>(xs: List<Pair<K, V>>, k: K) → List<Pair<K, V>> { xs.filter(λ e => if e.fst = k { false } else { true }) }
+fn List::without<K: Compare, V>(xs: List<K × V>, k: K) → List<K × V> { xs.filter(λ e => if e.fst = k { false } else { true }) }
 
-theorem List::without_append<K: Compare, V>(xs, ys: List<Pair<K, V>>, k: K): (xs ++ ys).without(k) = xs.without(k) ++ ys.without(k) { filter_append(xs, ys, _) }
+theorem List::without_append<K: Compare, V>(xs, ys: List<K × V>, k: K): (xs ++ ys).without(k) = xs.without(k) ++ ys.without(k) { filter_append(xs, ys, _) }
 
-theorem List::lookup_without<K: Compare, V>(xs: List<Pair<K, V>>, k, a: K): xs.without(k).lookup(a) = (if a = k { None } else { xs.lookup(a) }) {
+theorem List::lookup_without<K: Compare, V>(xs: List<K × V>, k, a: K): xs.without(k).lookup(a) = (if a = k { None } else { xs.lookup(a) }) {
     rw(List::lookup_filter(xs, λ b => if b = k { false } else { true }, a));
     by ground()
 }
 
-theorem List::keys_without<K: Compare, V>(xs: List<Pair<K, V>>, k: K): xs.without(k).keys() = xs.keys().filter(λ a => if a = k { false } else { true }) { filter_map(xs, _, _) }
+theorem List::keys_without<K: Compare, V>(xs: List<K × V>, k: K): xs.without(k).keys() = xs.keys().filter(λ a => if a = k { false } else { true }) { filter_map(xs, _, _) }
 
 // The keys from left to right, each one larger than the ones before.
-fn InOrder<K: Compare, V>(xs: List<Pair<K, V>>) → Sort { Increasing(xs.keys()) }
+fn InOrder<K: Compare, V>(xs: List<K × V>) → Sort { Increasing(xs.keys()) }
 
 namespace InOrder<K: Compare, V: Type> {
-    fn Below(xs: List<Pair<K, V>>, k: K) → Sort { ∀ a: K, Mem(a, xs.keys()) → a < k }
+    fn Below(xs: List<K × V>, k: K) → Sort { ∀ a: K, Mem(a, xs.keys()) → a < k }
 
-    fn Above(xs: List<Pair<K, V>>, k: K) → Sort { ∀ a: K, Mem(a, xs.keys()) → k < a }
+    fn Above(xs: List<K × V>, k: K) → Sort { ∀ a: K, Mem(a, xs.keys()) → k < a }
 
-    theorem split({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys])): InOrder(xs) ∧ Below(xs, k) ∧ InOrder(ys) ∧ Above(ys, k) {
-        match xs generalizing (h) {
-            Nil => ⟨Triv, λ a none => match none {}, h.snd, h.fst⟩,
-            Cons(e, t) with (ih) => {
+    theorem split({ xs, ys: List<K × V> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys])): InOrder(xs) ∧ Below(xs, k) ∧ InOrder(ys) ∧ Above(ys, k) {
+        match xs {
+            [] => ⟨Triv, λ a none => match none {}, h.snd, h.fst⟩,
+            [e, ..t] with (ih) => {
                 let ⟨left, below, right, above⟩ := ih(h.snd);
                 have first: (∀ a: K, Mem(a, t.keys() ++ [k, ..ys.keys()]) → e.fst < a) := {
                     rw(-map_append(t, [(k, v), ..ys], λ e => e.fst));
@@ -49,20 +49,20 @@ namespace InOrder<K: Compare, V: Type> {
     }
 
     // Looking for a key, or leaving it out, does nothing where it doesn't occur.
-    theorem lookup_new(xs: List<Pair<K, V>>, a: K): ¬Mem(a, xs.keys()) → xs.lookup(a) = None {
+    theorem lookup_new(xs: List<K × V>, a: K): ¬Mem(a, xs.keys()) → xs.lookup(a) = None {
         match xs {
-            Nil => λ _ => Refl(),
-            Cons(e, t) with (ih) => λ new => {
+            [] => λ _ => Refl(),
+            [e, ..t] with (ih) => λ new => {
                 have other: ¬(a = e.fst) := λ same => new(Inl(same));
                 by ground(ih(λ m => new(Inr(m))), other, K.eq_bit(a, e.fst))
             }
         }
     }
 
-    theorem without_new(xs: List<Pair<K, V>>, a: K): ¬Mem(a, xs.keys()) → xs.without(a) = xs {
+    theorem without_new(xs: List<K × V>, a: K): ¬Mem(a, xs.keys()) → xs.without(a) = xs {
         match xs {
-            Nil => λ _ => Refl(),
-            Cons(e, t) with (ih) => λ new => {
+            [] => λ _ => Refl(),
+            [e, ..t] with (ih) => λ new => {
                 have other: ¬(e.fst = a) := λ same => new(Inl(same.symm));
                 by ground(List::without, ih(λ m => new(Inr(m))), other, K.eq_bit(e.fst, a))
             }
@@ -70,16 +70,16 @@ namespace InOrder<K: Compare, V: Type> {
     }
 
     // At most one side of `k` can have the key `a`.
-    theorem not_right({ ys: List<Pair<K, V>> }, { k, a: K }, above: Above(ys, k), le: a <= k): ¬Mem(a, ys.keys()) { λ m => K.not_lt_of_le(le, above(a, m)) }
+    theorem not_right({ ys: List<K × V> }, { k, a: K }, above: Above(ys, k), le: a <= k): ¬Mem(a, ys.keys()) { λ m => K.not_lt_of_le(le, above(a, m)) }
 
-    theorem not_left({ xs: List<Pair<K, V>> }, { k, a: K }, below: Below(xs, k), gt: ¬(a <= k)): ¬Mem(a, xs.keys()) { λ m => gt(K.le_of_lt(below(a, m))) }
+    theorem not_left({ xs: List<K × V> }, { k, a: K }, below: Below(xs, k), gt: ¬(a <= k)): ¬Mem(a, xs.keys()) { λ m => gt(K.le_of_lt(below(a, m))) }
 
-    theorem not_beside({ xs: List<Pair<K, V>> }, { k: K }, below: Below(xs, k)): ¬Mem(k, xs.keys()) { λ m => K.lt_irrefl(k, below(k, m)) }
+    theorem not_beside({ xs: List<K × V> }, { k: K }, below: Below(xs, k)): ¬Mem(k, xs.keys()) { λ m => K.lt_irrefl(k, below(k, m)) }
 }
 
 // Each step at the middle entry.
 namespace InOrder<K: Compare, V: Type> {
-    theorem lookup_around({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K):
+    theorem lookup_around({ xs, ys: List<K × V> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K):
         (xs ++ [(k, v), ..ys]).lookup(a) = (if a = k { Some(v) } else { if a <= k { xs.lookup(a) } else { ys.lookup(a) } })
     {
         let ⟨_, below, _, above⟩ := split(h);
@@ -92,7 +92,7 @@ namespace InOrder<K: Compare, V: Type> {
         }
     }
 
-    theorem without_around({ xs, ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K):
+    theorem without_around({ xs, ys: List<K × V> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K):
         (xs ++ [(k, v), ..ys]).without(a) = (if a = k { xs ++ ys } else { if a <= k { xs.without(a) ++ [(k, v), ..ys] } else { xs ++ [(k, v), ..ys.without(a)] } })
     {
         let ⟨_, below, _, above⟩ := split(h);
@@ -105,16 +105,16 @@ namespace InOrder<K: Compare, V: Type> {
         }
     }
 
-    theorem put_around(xs: List<Pair<K, V>>, { ys: List<Pair<K, V>> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K, w: V):
+    theorem put_around(xs: List<K × V>, { ys: List<K × V> }, { k: K }, { v: V }, h: InOrder(xs ++ [(k, v), ..ys]), a: K, w: V):
         (xs ++ [(k, v), ..ys]).put(a, w) = (if a = k { xs ++ [(a, w), ..ys] } else { if a <= k { xs.put(a, w) ++ [(k, v), ..ys] } else { xs ++ [(k, v), ..ys.put(a, w)] } })
     {
-        match xs generalizing (h) {
-            Nil => Refl(),
-            Cons(e, t) with (ih) => {
+        match xs {
+            [] => Refl(),
+            [e, ..t] with (ih) => {
                 have before: e.fst < k := (split(h)).right.left(e.fst, Inl(Refl()));
                 if le: a <= e.fst {
                     have low: a < k := K.lt_of_le_of_lt(le, before);
-                    have before_k: K.is_le(a, k) = true := decide_bit_of(K.le_decide(a, k), K.le_of_lt(low));
+                    have before_k: K.is_le(a, k) := decide_bit_of(K.le_decide(a, k), K.le_of_lt(low));
                     by ground(List::put, ih(h.snd), le, K.ne_of_lt(low), before_k, K.eq_bit(a, k))
                 } else { by ground(List::put, ih(h.snd), le, K.eq_bit(a, e.fst), K.le_refl(e.fst)) }
             }
@@ -128,22 +128,22 @@ theorem InOrder::in_each_case<K: Compare, A, B>(a, k: K, f: A → B, { x, y, z: 
 }
 
 namespace InOrder<K: Compare, V: Type> {
-    theorem put(xs: List<Pair<K, V>>, k: K, v: V, h: InOrder(xs)): InOrder(xs.put(k, v)) {
+    theorem put(xs: List<K × V>, k: K, v: V, h: InOrder(xs)): InOrder(xs.put(k, v)) {
         rw(List::keys_put(xs, k, v));
         Increasing::insert_new(xs.keys(), k, h)
     }
 
-    theorem without(xs: List<Pair<K, V>>, k: K, h: InOrder(xs)): InOrder(xs.without(k)) {
+    theorem without(xs: List<K × V>, k: K, h: InOrder(xs)): InOrder(xs.without(k)) {
         rw(List::keys_without(xs, k));
         pairwise_filter(xs.keys(), _, _, h)
     }
 }
 
 // A lookup finds what is in the list. `List::mem_of_lookup` is the other direction.
-theorem InOrder::lookup_mem<K: Compare, V>(xs: List<Pair<K, V>>, a: K, v: V): InOrder(xs) → Mem((a, v), xs) → xs.lookup(a) = Some(v) {
+theorem InOrder::lookup_mem<K: Compare, V>(xs: List<K × V>, a: K, v: V): InOrder(xs) → Mem((a, v), xs) → xs.lookup(a) = Some(v) {
     match xs {
-        Nil => λ _ none => match none {},
-        Cons(e, t) with (ih) => λ h m => match m {
+        [] => λ _ none => match none {},
+        [e, ..t] with (ih) => λ h m => match m {
             Inl(same) => {
                 rw(-same);
                 by ground(K.eq_bit(a, a))

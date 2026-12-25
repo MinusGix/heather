@@ -3,52 +3,52 @@ import std::core::fintype;
 
 namespace BitVec {
     // Enumerate words with the least significant bit outermost, false first.
-    fn with_head(n: Nat, b: Bool, x: BitVec(n)) → BitVec(Succ(n)) { BCons(n, b, x) }
+    fn with_head(n: ℕ, b: Bool, x: BitVec(n)) → BitVec(Succ(n)) { BCons(n, b, x) }
 
-    fn high_heads(n: Nat, xs: List<BitVec(n)>) → List<BitVec(Succ(n))> { prepend(xs, with_head(n, true), Nil) }
+    fn high_heads(n: ℕ, xs: List<BitVec(n)>) → List<BitVec(Succ(n))> { prepend(xs, with_head(n, true), []) }
 
-    fn both_heads(n: Nat, xs: List<BitVec(n)>) → List<BitVec(Succ(n))> { prepend(xs, with_head(n, false), high_heads(n, xs)) }
+    fn both_heads(n: ℕ, xs: List<BitVec(n)>) → List<BitVec(Succ(n))> { prepend(xs, with_head(n, false), high_heads(n, xs)) }
 
-    fn all(n: Nat) → List<BitVec(n)> {
+    fn all(n: ℕ) → List<BitVec(n)> {
         match n {
-            Zero => [BNil],
-            Succ(k) with (ih) => both_heads(k, ih)
+            0 => [BNil],
+            k + 1 with (ih) => both_heads(k, ih)
         }
     }
 
-    theorem in_both_heads(n: Nat, b: Bool, x: BitVec(n), xs: List<BitVec(n)>, m: Mem(x, xs)): Mem(BCons(n, b, x), both_heads(n, xs)) {
+    theorem in_both_heads(n: ℕ, b: Bool, x: BitVec(n), xs: List<BitVec(n)>, m: Mem(x, xs)): Mem(BCons(n, b, x), both_heads(n, xs)) {
         match b {
             false => before(xs, with_head(n, false), high_heads(n, xs), x, m),
-            true => after(xs, with_head(n, false), high_heads(n, xs), BCons(n, true, x), before(xs, with_head(n, true), Nil, x, m)),
+            true => after(xs, with_head(n, false), high_heads(n, xs), BCons(n, true, x), before(xs, with_head(n, true), [], x, m)),
         }
     }
 
-    theorem all_complete({ n: Nat }, x: BitVec(n)): Mem(x, all(n)) {
+    theorem all_complete({ n: ℕ }, x: BitVec(n)): Mem(x, all(n)) {
         match x {
-            BNil => Inl<BNil == BNil, Empty>(Refl()),
+            BNil => Inl<(BNil = BNil), Empty>(Refl()),
             BCons(k, b, t) with (ih) => in_both_heads(k, b, t, all(k), ih),
         }
     }
 
-    fn drop_head({ n: Nat }, x: BitVec(n)) → BitVec(Nat::pred(n)) {
+    fn drop_head({ n: ℕ }, x: BitVec(n)) → BitVec(n.pred()) {
         match x {
             BNil => BNil,
             BCons(k, b, t) => t
         }
     }
 
-    theorem cons_bit_inj(n: Nat, b: Bool, x, y: BitVec(n), e: BCons(n, b, x) == BCons(n, b, y)): x == y { cong(|z: BitVec(Succ(n))| drop_head(z), BCons(n, b, x), BCons(n, b, y), e) }
+    theorem cons_bit_inj(n: ℕ, b: Bool, x, y: BitVec(n), e: BCons(n, b, x) = BCons(n, b, y)): x = y { cong(λ(z: BitVec(Succ(n))) => z.drop_head(), BCons(n, b, x), BCons(n, b, y), e) }
 
-    theorem separate_bits(n: Nat, x, y: BitVec(n), e: BCons(n, false, x) == BCons(n, true, y)): Empty { impossible(cong(|z: BitVec(Succ(n))| get_or_zero(z, 0), BCons(n, false, x), BCons(n, true, y), e)) }
+    theorem separate_bits(n: ℕ, x, y: BitVec(n), e: BCons(n, false, x) = BCons(n, true, y)): Empty { impossible(cong(λ(z: BitVec(Succ(n))) => z.get_or_zero(0), BCons(n, false, x), BCons(n, true, y), e)) }
 
-    theorem heads_nodup(n: Nat, xs: List<BitVec(n)>, h: NoDup(xs)): NoDup(both_heads(n, xs)) { fresh(xs, with_head(n, false), high_heads(n, xs), fresh(xs, with_head(n, true), Nil, Triv, cons_bit_inj(n, true), h, |x: BitVec(n), p: Mem(x, xs), e: Empty| e), cons_bit_inj(n, false), h, |x: BitVec(n), p: Mem(x, xs)| exclude(xs, with_head(n, true), Nil, BCons(n, false, x), |e: Empty| e, |y: BitVec(n), q: Mem(y, xs)| separate_bits(n, x, y))) }
+    theorem heads_nodup(n: ℕ, xs: List<BitVec(n)>, h: NoDup(xs)): NoDup(both_heads(n, xs)) { fresh(xs, with_head(n, false), high_heads(n, xs), fresh(xs, with_head(n, true), [], Triv, cons_bit_inj(n, true), h, λ(x: BitVec(n), p: Mem(x, xs), e: Empty) => e), cons_bit_inj(n, false), h, λ(x: BitVec(n), p: Mem(x, xs)) => exclude(xs, with_head(n, true), [], BCons(n, false, x), λ(e: Empty) => e, λ(y: BitVec(n), q: Mem(y, xs)) => separate_bits(n, x, y))) }
 
-    theorem all_nodup(n: Nat): NoDup(all(n)) {
+    theorem all_nodup(n: ℕ): NoDup(all(n)) {
         match n {
-            Zero => Pair::mk<Empty → Empty, Unit>(|e: Empty| e, Triv),
-            Succ(k) with (ih) => heads_nodup(k, all(k), ih),
+            0 => Pair::mk<Empty → Empty, Unit>(λ(e: Empty) => e, Triv),
+            k + 1 with (ih) => heads_nodup(k, all(k), ih),
         }
     }
 
-    inst fn finite(implicit n: Nat) → Fintype<BitVec(n)> { Fintype::mk(all(n), |x: BitVec(n)| all_complete(x), all_nodup(n)) }
+    inst fn finite(implicit n: ℕ) → Fintype<BitVec(n)> { Fintype::mk(all(n), λ(x: BitVec(n)) => all_complete(x), all_nodup(n)) }
 }

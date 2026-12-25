@@ -1,7 +1,7 @@
-fn pred(n: Nat) → Nat {
+fn pred(n: ℕ) → ℕ {
     match n {
-        Zero => 0,
-        Succ(k) => k
+        0 => 0,
+        k + 1 => k
     }
 }
 
@@ -15,28 +15,28 @@ inductive Or<P, Q> {
     Inr(q: Q)
 }
 
-theorem sym<A>({ x, y: A }, h: x == y): y == x = by rw(h);
+theorem sym<A>({ x, y: A }, h: x = y): y = x { by rw(h) }
 
-theorem trans<A>({ x, y, z: A }, h: x == y, g: y == z): x == z {
+theorem trans<A>({ x, y, z: A }, h: x = y, g: y = z): x = z {
     rw(-g);
     h
 }
 
-theorem cong_fn<A, B>(f: A → B, { a, b: A }, h: a == b): f(a) == f(b) = by rw(h);
+theorem cong_fn<A, B>(f: A → B, { a, b: A }, h: a = b): f(a) = f(b) { by rw(h) }
 
-theorem nn(n: Nat): 0 <= n = omega();
+theorem nn(n: ℕ): 0 <= n { omega() }
 
-theorem up(n, m: Nat, h: n <= m): Succ(n) <= Succ(m) = omega();
+theorem up(n, m: ℕ, h: n <= m): Succ(n) <= Succ(m) { omega() }
 
-fn lt_or_ge(n, m: Nat) → Or::<n < m, m <= n> {
+fn lt_or_ge(n, m: ℕ) → Or::<n < m, m <= n> {
     match n generalizing (m) {
-        Zero => match m {
-            Zero => Inr(nn(0)),
-            Succ(k) => Inl(up(0, k, nn(k)))
+        0 => match m {
+            0 => Inr(nn(0)),
+            k + 1 => Inl(up(0, k, nn(k)))
         },
-        Succ(k) with (ih) => match m {
-            Zero => Inr(nn(Succ(k))),
-            Succ(j) => match ih(j) {
+        k + 1 with (ih) => match m {
+            0 => Inr(nn(Succ(k))),
+            j + 1 => match ih(j) {
                 Inl(h) => Inl(up(Succ(k), j, h)),
                 Inr(h) => Inr(up(j, k, h)),
             },
@@ -45,9 +45,9 @@ fn lt_or_ge(n, m: Nat) → Or::<n < m, m <= n> {
 }
 
 inductive K0Expr {
-    K0Var(i: Nat),
-    K0Const(id: Nat),
-    K0Sort(l: Nat),
+    K0Var(i: ℕ),
+    K0Const(id: ℕ),
+    K0Sort(l: ℕ),
     // Dependent functions (β, η)
     K0Pi(dom: K0Expr, cod: K0Expr),
     K0Lam(dom: K0Expr, body: K0Expr),
@@ -58,9 +58,9 @@ inductive K0Expr {
     K0Fst(p: K0Expr),
     K0Snd(p: K0Expr),
     // Unit (η) and Empty
-    K0Unit(l: Nat),
-    K0Triv(l: Nat),
-    K0Empty(l: Nat),
+    K0Unit(l: ℕ),
+    K0Triv(l: ℕ),
+    K0Empty(l: ℕ),
     K0ElimEmpty(motive: K0Expr, scrut: K0Expr),
     // Binary sums (positive, ι)
     K0Sum(lhs: K0Expr, rhs: K0Expr),
@@ -70,7 +70,7 @@ inductive K0Expr {
     // Natural numbers (ι); Vec and Fin are derived
     K0Nat,
     K0Zero,
-    K0NatLit(n: Nat),
+    K0NatLit(n: ℕ),
     K0Succ(n: K0Expr),
     K0ElimNat(motive: K0Expr, base: K0Expr, step: K0Expr, scrut: K0Expr),
     // Proof-relevant identity (Paulin-Mohring J, no K)
@@ -80,7 +80,7 @@ inductive K0Expr {
     // Irrelevant / strict formers
     K0SEq(ty: K0Expr, lhs: K0Expr, rhs: K0Expr),
     K0SRefl(ty: K0Expr, tm: K0Expr),
-    K0SEmpty(l: Nat),
+    K0SEmpty(l: ℕ),
     K0ElimSEmpty(motive: K0Expr, scrut: K0Expr),
     K0Squash(ty: K0Expr),
     K0MkSquash(ty: K0Expr, tm: K0Expr),
@@ -90,52 +90,52 @@ inductive K0Expr {
     K0W(shape: K0Expr, pos: K0Expr),
     K0Sup(shape: K0Expr, pos: K0Expr, label: K0Expr, children: K0Expr),
     K0ElimW(motive: K0Expr, step: K0Expr, scrut: K0Expr),
-    K0Wf(l: Nat, shape: K0Expr, arity: K0Expr),
-    K0Supf(l: Nat, shape: K0Expr, arity: K0Expr, label: K0Expr, children: K0Expr),
+    K0Wf(l: ℕ, shape: K0Expr, arity: K0Expr),
+    K0Supf(l: ℕ, shape: K0Expr, arity: K0Expr, label: K0Expr, children: K0Expr),
     K0ElimWf(motive: K0Expr, step: K0Expr, scrut: K0Expr),
 }
 
-fn maxN(a, b: Nat) → Nat {
+fn maxN(a, b: ℕ) → ℕ {
     match a generalizing (b) {
-        Zero => b,
-        Succ(i) with (ih) => match b {
-            Zero => Succ(i),
-            Succ(j) => Succ(ih(j))
+        0 => b,
+        i + 1 with (ih) => match b {
+            0 => Succ(i),
+            j + 1 => Succ(ih(j))
         },
     }
 }
 
-theorem sameLe(a: Nat): a <= a = omega();
+theorem sameLe(a: ℕ): a <= a { omega() }
 
-theorem boundL(a, b: Nat): a <= maxN(a, b) {
+theorem boundL(a, b: ℕ): a <= maxN(a, b) {
     match a generalizing (b) {
-        Zero => nn(b),
-        Succ(i) with (ih) => match b {
-            Zero => sameLe(Succ(i)),
-            Succ(j) => up(i, maxN(i, j), ih(j))
+        0 => nn(b),
+        i + 1 with (ih) => match b {
+            0 => sameLe(Succ(i)),
+            j + 1 => up(i, maxN(i, j), ih(j))
         },
     }
 }
 
-theorem boundR(a, b: Nat): b <= maxN(a, b) {
+theorem boundR(a, b: ℕ): b <= maxN(a, b) {
     match a generalizing (b) {
-        Zero => sameLe(b),
-        Succ(i) with (ih) => match b {
-            Zero => nn(Succ(i)),
-            Succ(j) => up(j, maxN(i, j), ih(j))
+        0 => sameLe(b),
+        i + 1 with (ih) => match b {
+            0 => nn(Succ(i)),
+            j + 1 => up(j, maxN(i, j), ih(j))
         },
     }
 }
 
-theorem below(a, b, d: Nat, h: a <= b, q: b <= d): a <= d = omega();
+theorem below(a, b, d: ℕ, h: a <= b, q: b <= d): a <= d { omega() }
 
-theorem nat_max_le_l_inv(a, b, d: Nat, h: maxN(a, b) <= d): a <= d { below(a, maxN(a, b), d, boundL(a, b), h) }
+theorem nat_max_le_l_inv(a, b, d: ℕ, h: maxN(a, b) <= d): a <= d { below(a, maxN(a, b), d, boundL(a, b), h) }
 
-theorem nat_max_le_r_inv(a, b, d: Nat, h: maxN(a, b) <= d): b <= d { below(b, maxN(a, b), d, boundR(a, b), h) }
+theorem nat_max_le_r_inv(a, b, d: ℕ, h: maxN(a, b) <= d): b <= d { below(b, maxN(a, b), d, boundR(a, b), h) }
 
-theorem unbind(n, d: Nat, h: pred(n) <= d): n <= 1 + d = omega();
+theorem unbind(n, d: ℕ, h: pred(n) <= d): n <= 1 + d { omega() }
 
-fn k0_loose_bvars(e: K0Expr) → Nat {
+fn k0_loose_bvars(e: K0Expr) → ℕ {
     match e {
         K0Var(i) => 1 + i,
         K0Const(id) => 0,
@@ -197,20 +197,20 @@ fn bind<A, B>(o: Option<A>, k: A → Option<B>) → Option<B> {
     }
 }
 
-fn nth<A>(xs: List<A>, i: Nat) → Option<A> {
+fn nth<A>(xs: List<A>, i: ℕ) → Option<A> {
     match xs generalizing (i) {
-        Nil => None,
-        Cons(x, rest) with (ih) => match i {
-            Zero => Some(x),
-            Succ(j) => ih(j)
+        [] => None,
+        [x, ..rest] with (ih) => match i {
+            0 => Some(x),
+            j + 1 => ih(j)
         },
     }
 }
 
 fn snoc<A>(xs: List<A>, x: A) → List<A> {
     match xs {
-        Nil => [x],
-        Cons(y, rest) with (ih) => Cons(y, ih)
+        [] => [x],
+        [y, ..rest] with (ih) => [y, ..ih]
     }
 }
 
@@ -219,34 +219,34 @@ struct K0Decl {
     body: Option<K0Expr>
 }
 
-theorem rebuild(d: K0Decl): d == K0Decl::mk(d.ty, d.body) { Refl() }
+theorem rebuild(d: K0Decl): d = K0Decl::mk(d.ty, d.body) { Refl() }
 
 fn K0Ctx → Sort { List<K0Expr> }
 
 fn K0Env → Sort { List<Option<K0Decl>> }
 
-fn k0_env_get(env: K0Env, id: Nat) → Option<K0Decl> {
+fn k0_env_get(env: K0Env, id: ℕ) → Option<K0Decl> {
     let slot <- nth(env, id);
     slot
 }
 
-fn k0_env_body(env: K0Env, id: Nat) → Option<K0Expr> {
+fn k0_env_body(env: K0Env, id: ℕ) → Option<K0Expr> {
     let decl <- k0_env_get(env, id);
     decl.body
 }
 
 fn k0_env_push(env: K0Env, slot: Option<K0Decl>) → K0Env { snoc(env, slot) }
 
-fn k0_ctx_push(ctx: K0Ctx, ty: K0Expr) → K0Ctx { Cons(ty, ctx) }
+fn k0_ctx_push(ctx: K0Ctx, ty: K0Expr) → K0Ctx { [ty, ..ctx] }
 
-fn k0_nat_ltb(a, b: Nat) → Bool {
+fn k0_nat_ltb(a, b: ℕ) → Bool {
     match lt_or_ge(a, b) {
         Inl(_) => True,
         Inr(_) => False
     }
 }
 
-fn k0_nat_eqb(a, b: Nat) → Bool {
+fn k0_nat_eqb(a, b: ℕ) → Bool {
     match lt_or_ge(a, b) {
         Inl(_) => False,
         Inr(_) => match lt_or_ge(b, a) {

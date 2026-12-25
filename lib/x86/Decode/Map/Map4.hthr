@@ -43,55 +43,55 @@ import x86::Decode::GeneralField::{ GeneralField::dfv, GeneralField::registerPai
 
 namespace Map4 {
     fn row040x → List<Line> {
-        [Line::promoted(0x0400, 2, Nil, { // ADD
+        [Line::promoted(0x0400, 2, [], { // ADD
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands((<- Field::rmOperands(Field::regSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x0402, 2, Nil, { // ADD
+        }), Line::promoted(0x0402, 2, [], { // ADD
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands(TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x0408, 2, Nil, { // OR
+        }), Line::promoted(0x0408, 2, [], { // OR
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands((<- Field::rmOperands(Field::regSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x040A, 2, Nil, { // OR
+        }), Line::promoted(0x040A, 2, [], { // OR
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands(TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))), (<- Field::flagEffect))))
         })]
     }
 
     fn row041x → List<Line> {
-        [Line::promoted(0x0410, 2, Nil, { // ADC
+        [Line::promoted(0x0410, 2, [], { // ADC
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands((<- Field::rmOperands(Field::regSource)))))))
-        }), Line::promoted(0x0412, 2, Nil, { // ADC
+        }), Line::promoted(0x0412, 2, [], { // ADC
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands(TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))))))
-        }), Line::promoted(0x0418, 2, Nil, { // SBB
+        }), Line::promoted(0x0418, 2, [], { // SBB
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands((<- Field::rmOperands(Field::regSource)))))))
-        }), Line::promoted(0x041A, 2, Nil, { // SBB
+        }), Line::promoted(0x041A, 2, [], { // SBB
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands(TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))))))
         })]
     }
 
     fn row042x → List<Line> {
-        [Line::promoted(0x0420, 2, Nil, { // AND
+        [Line::promoted(0x0420, 2, [], { // AND
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands((<- Field::rmOperands(Field::regSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x0422, 2, Nil, { // AND
+        }), Line::promoted(0x0422, 2, [], { // AND
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands(TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x0424, 1, Nil, { // SHLD
+        }), Line::promoted(0x0424, 1, [], { // SHLD
             DecodeM::pure(Instr::shift(Shift::doubleShift(Direction::left, (<- DecodeM::opSize), (<- Field::ndd(Field::rm)), (<- Field::regGpr), ShiftCount::imm((<- Field::imm8)), (<- Field::flagEffect))))
-        }), Line::promoted(0x0428, 2, Nil, { // SUB
+        }), Line::promoted(0x0428, 2, [], { // SUB
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands((<- Field::rmOperands(Field::regSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x042A, 2, Nil, { // SUB
+        }), Line::promoted(0x042A, 2, [], { // SUB
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands(TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x042C, 1, Nil, { // SHRD
+        }), Line::promoted(0x042C, 1, [], { // SHRD
             DecodeM::pure(Instr::shift(Shift::doubleShift(Direction::right, (<- DecodeM::opSize), (<- Field::ndd(Field::rm)), (<- Field::regGpr), ShiftCount::imm((<- Field::imm8)), (<- Field::flagEffect))))
         })]
     }
 
     fn row043x → List<Line> {
-        [Line::promoted(0x0430, 2, Nil, { // XOR
+        [Line::promoted(0x0430, 2, [], { // XOR
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands((<- Field::rmOperands(Field::regSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x0432, 2, Nil, { // XOR
+        }), Line::promoted(0x0432, 2, [], { // XOR
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, (<- DecodeM::opSizeOrByte), (<- Field::nddOperands(TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))), (<- Field::flagEffect))))
-        }), Line::promoted(0x0438, 2, Nil, { // CCMPscc
+        }), Line::promoted(0x0438, 2, [], { // CCMPscc
             let sz <- DecodeM::opSizeOrByte;
             let v <- Field::rmOperands(Field::regSource);
             DecodeM::pure(Instr::arithmetic(Arithmetic::ccmp((<- GeneralField::dfv), sz, v)))
-        }), Line::promoted(0x043A, 2, Nil, { // CCMPscc
+        }), Line::promoted(0x043A, 2, [], { // CCMPscc
             let sz <- DecodeM::opSizeOrByte;
             let left <- Field::reg;
             let right <- Field::rmSource;
@@ -100,7 +100,7 @@ namespace Map4 {
     }
 
     fn row044x → List<Line> {
-        [Line::promoted(0x0440, 16, Nil, { // CFCMOVcc CMOVcc
+        [Line::promoted(0x0440, 16, [], { // CFCMOVcc CMOVcc
             DecodeM::pure(Instr::move((<- GeneralField::promotedMove((<- Field::cond), (<- DecodeM::opSize)))))
         }), Line::map4(0x0440, 16, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::apxNciNddNf)], { // SETcc
             DecodeM::pure(Instr::bitOps((<- GeneralField::setOrSetzu)))
@@ -120,9 +120,9 @@ namespace Map4 {
             DecodeM::pure(Instr::arithmetic(Arithmetic::adx(AdxOp::adox, (<- DecodeM::opSize32or64), (<- Field::gprDest), (<- Field::rm))))
         }), Line::map4(0x0466, 1, [When::mandatory(MandatoryPrefix::np), When::memory, When::has(Feature::cetSs)], { // WRSS
             DecodeM::pure(Instr::cet(CetInstr::wrss((<- DecodeM::opSize32or64), (<- DecodeM::mem), (<- Field::regGpr))))
-        }), Line::promoted(0x0469, 1, Nil, { // IMUL
+        }), Line::promoted(0x0469, 1, [], { // IMUL
             DecodeM::pure(Instr::arithmetic((<- GeneralField::multiplyBy(Field::imm, (<- DecodeM::opSize)))))
-        }), Line::promoted(0x046B, 1, Nil, { // IMUL
+        }), Line::promoted(0x046B, 1, [], { // IMUL
             DecodeM::pure(Instr::arithmetic((<- GeneralField::multiplyBy(Field::signedImm8, (<- DecodeM::opSize)))))
         })]
     }
@@ -147,24 +147,24 @@ namespace Map4 {
             let v <- Field::rmOperands(Field::fullImm);
             DecodeM::pure(Instr::arithmetic(Arithmetic::ccmp((<- GeneralField::dfv), sz, v)))
         }), Line::promoted(0x0483, 1, [When::digit(0)], { // ADD
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, Size16Up::size((<- DecodeM::opSize)), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, (<- DecodeM::opSize).size(), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
         }), Line::promoted(0x0483, 1, [When::digit(1)], { // OR
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, Size16Up::size((<- DecodeM::opSize)), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, (<- DecodeM::opSize).size(), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
         }), Line::promoted(0x0483, 1, [When::digit(2)], { // ADC
-            DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, Size16Up::size((<- DecodeM::opSize)), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, (<- DecodeM::opSize).size(), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))))))
         }), Line::promoted(0x0483, 1, [When::digit(3)], { // SBB
-            DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, Size16Up::size((<- DecodeM::opSize)), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, (<- DecodeM::opSize).size(), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))))))
         }), Line::promoted(0x0483, 1, [When::digit(4)], { // AND
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, Size16Up::size((<- DecodeM::opSize)), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, (<- DecodeM::opSize).size(), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
         }), Line::promoted(0x0483, 1, [When::digit(5)], { // SUB
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, Size16Up::size((<- DecodeM::opSize)), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, (<- DecodeM::opSize).size(), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
         }), Line::promoted(0x0483, 1, [When::digit(6)], { // XOR
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, Size16Up::size((<- DecodeM::opSize)), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, (<- DecodeM::opSize).size(), (<- Field::nddOperands((<- Field::rmOperands(Field::byteImm)))), (<- Field::flagEffect))))
         }), Line::promoted(0x0483, 1, [When::digit(7)], { // CCMPscc
             let sz <- DecodeM::opSize;
             let v <- Field::rmOperands(Field::byteImm);
-            DecodeM::pure(Instr::arithmetic(Arithmetic::ccmp((<- GeneralField::dfv), Size16Up::size(sz), v)))
-        }), Line::promoted(0x0484, 2, Nil, { // CTESTscc
+            DecodeM::pure(Instr::arithmetic(Arithmetic::ccmp((<- GeneralField::dfv), sz.size(), v)))
+        }), Line::promoted(0x0484, 2, [], { // CTESTscc
             let sz <- DecodeM::opSizeOrByte;
             let left <- Field::rm;
             let right <- Field::regSource;
@@ -175,7 +175,7 @@ namespace Map4 {
             DecodeM::pure(Instr::move(Move::movrs((<- DecodeM::opSizeOrByte), (<- Field::reg), (<- DecodeM::mem))))
         }), Line::map4(0x048B, 1, [When::only64, When::noRep, When::has(Feature::movrs)], { // MOVRS
             DecodeM::pure(Instr::move(Move::movrs((<- DecodeM::opSizeOrByte), (<- Field::reg), (<- DecodeM::mem))))
-        }), Line::given([When::mandatory(MandatoryPrefix::np), When::register, When::digit(0)], Line::map4(0x048F, 1, Nil, { // POP2
+        }), Line::given([When::mandatory(MandatoryPrefix::np), When::register, When::digit(0)], Line::map4(0x048F, 1, [], { // POP2
             let pair <- GeneralField::registerPair;
             <- DecodeM::require(bne(pair.fst, pair.snd));
             DecodeM::pure(Instr::stack(StackInstr::pop2(pair.fst, pair.snd)))
@@ -183,11 +183,11 @@ namespace Map4 {
     }
 
     fn row04Ax → List<Line> {
-        [Line::promoted(0x04A5, 1, Nil, { // SHLD
+        [Line::promoted(0x04A5, 1, [], { // SHLD
             DecodeM::pure(Instr::shift(Shift::doubleShift(Direction::left, (<- DecodeM::opSize), (<- Field::ndd(Field::rm)), (<- Field::regGpr), ShiftCount::cl, (<- Field::flagEffect))))
-        }), Line::promoted(0x04AD, 1, Nil, { // SHRD
+        }), Line::promoted(0x04AD, 1, [], { // SHRD
             DecodeM::pure(Instr::shift(Shift::doubleShift(Direction::right, (<- DecodeM::opSize), (<- Field::ndd(Field::rm)), (<- Field::regGpr), ShiftCount::cl, (<- Field::flagEffect))))
-        }), Line::promoted(0x04AF, 1, Nil, { // IMUL
+        }), Line::promoted(0x04AF, 1, [], { // IMUL
             DecodeM::pure(Instr::arithmetic(Arithmetic::imul((<- DecodeM::opSize), (<- Field::gprDest), (<- Field::rm), (<- Field::flagEffect))))
         })]
     }
@@ -308,7 +308,7 @@ namespace Map4 {
             DecodeM::pure(Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, (<- DecodeM::opSizeOrByte), (<- Field::ndd(Field::rmwDest)), (<- Field::flagEffect))))
         }), Line::promoted(0x04FE, 2, [When::digit(1)], { // DEC
             DecodeM::pure(Instr::arithmetic(Arithmetic::unary(UnaryOp::dec, (<- DecodeM::opSizeOrByte), (<- Field::ndd(Field::rmwDest)), (<- Field::flagEffect))))
-        }), Line::given([When::mandatory(MandatoryPrefix::np), When::register, When::digit(6)], Line::map4(0x04FF, 1, Nil, { // PUSH2
+        }), Line::given([When::mandatory(MandatoryPrefix::np), When::register, When::digit(6)], Line::map4(0x04FF, 1, [], { // PUSH2
             let pair <- GeneralField::registerPair;
             DecodeM::pure(Instr::stack(StackInstr::push2(pair.fst, pair.snd)))
         }))]

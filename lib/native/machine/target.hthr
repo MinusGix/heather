@@ -37,12 +37,12 @@ namespace Native {
         // compiler writes is one that this processor can read.
         fn least(t: Target) → Dialect {
             match t {
-                x86_64 => Portable::baseline(Mode::long64, features(Target::x86_64))
+                x86_64 => Portable::baseline(Mode::long64, Target::x86_64.features())
             }
         }
 
         // Who may use these features may use all that the target has.
-        fn Offered(t: Target, may: List<Feature>) → Sort { (f: Feature) → List::contains(features(t), f) = true → List::contains(may, f) = true }
+        fn Offered(t: Target, may: List<Feature>) → Sort { (f: Feature) → t.features().contains(f) → may.contains(f) }
 
         // What a command that compiles has to print.
         fn assumed(t: Target) → String {

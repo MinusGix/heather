@@ -13,9 +13,9 @@ struct Location<S, A> {
 // permits describing architecture-specific/custom locations first and makes
 // the point at which their laws are available explicit.
 struct LocationLaws<S, A>(location: Location<S, A>) {
-    get_put: Pi(|state: S| location.write(state, location.read(state)) == state),
-    put_get: Pi(|state: S| Pi(|value: A| location.read(location.write(state, value)) == value)),
-    put_put: Pi(|state: S| Pi(|first: A| Pi(|second: A| location.write(location.write(state, first), second) == location.write(state, second)))),
+    get_put: ∀ state: S, location.write(state, location.read(state)) = state,
+    put_get: ∀ state: S, ∀ value: A, location.read(location.write(state, value)) = value,
+    put_put: ∀ state: S, ∀ first: A, ∀ second: A, location.write(location.write(state, first), second) = location.write(state, second),
 }
 
 fn read_at<S, A>(location: Location<S, A>, state: S) → A { location.read(state) }
@@ -25,20 +25,20 @@ fn write_at<S, A>(location: Location<S, A>, state: S, value: A) → S { location
 // Locations compose from an outer field to a field inside it. Composition of
 // their law records is a follow-up proof surface; the data operation itself
 // neither assumes nor fabricates those laws.
-fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) → Location<S, B> { Location::mk<S, B>(|state: S| inner.read(outer.read(state)), |state: S| |value: B| outer.write(state, inner.write(outer.read(state), value))) }
+fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) → Location<S, B> { Location::mk<S, B>(λ(state: S) => inner.read(outer.read(state)), λ(state: S) => λ(value: B) => outer.write(state, inner.write(outer.read(state), value))) }
 
-theorem lawful_get_put<S, A>(location: Location<S, A>, laws: LocationLaws<S, A>(location), state: S): location.write(state, location.read(state)) == state { laws.get_put(state) }
+theorem lawful_get_put<S, A>(location: Location<S, A>, laws: LocationLaws<S, A>(location), state: S): location.write(state, location.read(state)) = state { laws.get_put(state) }
 
 // Two locations are disjoint when writes commute and either write preserves
 // what the other reads. Overlapping bit slices therefore cannot acquire this
 // evidence unless their overlap is empty or a stronger side condition is
 // supplied by the client.
 struct Disjoint<S, A, B>(left: Location<S, A>, right: Location<S, B>) {
-    left_after_right: Pi(|state: S| Pi(|value: B| left.read(right.write(state, value)) == left.read(state))),
-    right_after_left: Pi(|state: S| Pi(|value: A| right.read(left.write(state, value)) == right.read(state))),
-    writes_commute: Pi(|state: S| Pi(|a: A| Pi(|b: B| left.write(right.write(state, b), a) == right.write(left.write(state, a), b)))),
+    left_after_right: ∀ state: S, ∀ value: B, left.read(right.write(state, value)) = left.read(state),
+    right_after_left: ∀ state: S, ∀ value: A, right.read(left.write(state, value)) = right.read(state),
+    writes_commute: ∀ state: S, ∀ a: A, ∀ b: B, left.write(right.write(state, b), a) = right.write(left.write(state, a), b),
 }
 
-theorem disjoint_read_left<S, A, B>(left: Location<S, A>, right: Location<S, B>, apart: Disjoint<S, A, B>(left, right), state: S, value: B): left.read(right.write(state, value)) == left.read(state) { apart.left_after_right(state, value) }
+theorem disjoint_read_left<S, A, B>(left: Location<S, A>, right: Location<S, B>, apart: Disjoint<S, A, B>(left, right), state: S, value: B): left.read(right.write(state, value)) = left.read(state) { apart.left_after_right(state, value) }
 
-theorem disjoint_read_right<S, A, B>(left: Location<S, A>, right: Location<S, B>, apart: Disjoint<S, A, B>(left, right), state: S, value: A): right.read(left.write(state, value)) == right.read(state) { apart.right_after_left(state, value) }
+theorem disjoint_read_right<S, A, B>(left: Location<S, A>, right: Location<S, B>, apart: Disjoint<S, A, B>(left, right), state: S, value: A): right.read(left.write(state, value)) = right.read(state) { apart.right_after_left(state, value) }

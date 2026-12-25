@@ -22,7 +22,7 @@ inductive SaveOp {
 }
 
 namespace SaveOp {
-    fn position(x: SaveOp) → Nat {
+    fn position(x: SaveOp) → ℕ {
         match x {
             xsave => 0,
             xsaveopt => 1,
@@ -33,7 +33,7 @@ namespace SaveOp {
 }
 
 instance DecidableEq<SaveOp> {
-    beq := |a, b| beq(SaveOp::position(a), SaveOp::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 inductive RestoreOp {
@@ -42,7 +42,7 @@ inductive RestoreOp {
 }
 
 namespace RestoreOp {
-    fn position(x: RestoreOp) → Nat {
+    fn position(x: RestoreOp) → ℕ {
         match x {
             xrstor => 0,
             xrstors => 1
@@ -51,7 +51,7 @@ namespace RestoreOp {
 }
 
 instance DecidableEq<RestoreOp> {
-    beq := |a, b| beq(RestoreOp::position(a), RestoreOp::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // `pointers` is the width of the two x87 pointers in memory. EDX:EAX selects the groups of
@@ -94,7 +94,7 @@ inductive SystemInstr {
     str(dst: RegMem16),
     urdmsr(dst: Gpr, index: RegImm(Size::b64)),
     uwrmsr(index: RegImm(Size::b64), src: Gpr),
-    ptwrite(size: Size32Up, src: RegMem(Size32Up::size(size))),
+    ptwrite(size: Size32Up, src: RegMem(size.size())),
     rsm
 }
 
@@ -183,8 +183,8 @@ inductive VmxOp {
     vmclear(pointer: Address),
     vmptrld(pointer: Address),
     vmptrst(dst: Address),
-    vmread(size: Size32Up, dst: RegMem(Size32Up::size(size)), field: Gpr),
-    vmwrite(size: Size32Up, field: Gpr, src: RegMem(Size32Up::size(size))),
+    vmread(size: Size32Up, dst: RegMem(size.size()), field: Gpr),
+    vmwrite(size: Size32Up, field: Gpr, src: RegMem(size.size())),
     invept(kind: Gpr, descriptor: Address),
     invvpid(kind: Gpr, descriptor: Address),
     vmxoff,

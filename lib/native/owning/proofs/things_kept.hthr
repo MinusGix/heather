@@ -5,90 +5,90 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // Of the things that are ours, those of the kind `k` are `a` or later.
-            fn Ours_since(k: Lent, a: Value, now: Now, vals: Table<Value>) → Sort { (v: Nat) → (x: Value) → Table::get(vals, v) == Some(x) → Places::has(now.ours, v) == true → Since(k, a)(x) }
+            fn Ours_since(k: Lent, a: Value, now: Now, vals: Table<Value>) → Sort { (v: ℕ) → (x: Value) → vals.get(v) = Some(x) → Places::has(now.ours, v) → Since(k, a)(x) }
 
             // # What goes away
-            theorem once_since(k: Lent, a: Value, now: Now, vals: Table<Value>, h: Ours_since(k, a, now, vals), us: List<Ty>): (xs: List<Nat>) → (v: Vals(us)) → vals_at(vals, xs) == Some(listed(us)(v)) → ((u: Nat) → Places::has(once_in(us)(xs), u) == true → Places::has(now.ours, u) == true) → All_since(k, a, listed(us)(v)) {
+            theorem once_since(k: Lent, a: Value, now: Now, vals: Table<Value>, h: Ours_since(k, a, now, vals), us: List<Ty>): (xs: List<ℕ>) → (v: Vals(us)) → vals_at(vals, xs) = Some(listed(us)(v)) → ((u: ℕ) → Places::has(once_in(us)(xs), u) → Places::has(now.ours, u)) → All_since(k, a, listed(us)(v)) {
                 match us {
-                    Nil => |_, _, _, _| (),
-                    Cons(u, us) with (ih) => |xs| match xs {
-                        Nil => |v, is| false_elim(cons_ne_nil(_, _, (Option::some_inj(_, _, is)).symm)),
-                        Cons(x, xs) => |v, is, ours| {
-                            let p = vals_split(is);
-                            let eq = cons_inj(_, _, _, _, p.is_);
-                            have one: Since(k, a)(Value::mk(u, v.fst)) = match b: used_once(u) {
+                    [] => λ _ _ _ _ => (),
+                    [u, ..us] with (ih) => λ xs => match xs {
+                        [] => λ v is => false_elim(cons_ne_nil(_, _, (Option::some_inj(_, _, is)).symm)),
+                        [x, ..xs] => λ v is ours => {
+                            let p := vals_split(is);
+                            let eq := cons_inj(_, _, _, _, p.is_);
+                            have one: Since(k, a)(Value::mk(u, v.fst)) := match b: used_once(u) {
                                 false => since_other(k, a, _, plain_no_thing(u)(b)),
-                                true => h(x, _, p.one.trans(mapped(|x: Value| Some(x), eq.fst)), ours(x, (mapped(|b: Bool| Places::has(also(b, x, once_in(us)(xs)), x), b)).trans(has_cons_here(x, _))))
+                                true => h(x, _, p.one.trans(mapped(λ(x: Value) => Some(x), eq.fst)), ours(x, (mapped(λ(b: Bool) => Places::has(also(b, x, once_in(us)(xs)), x), b)).trans(has_cons_here(x, _))))
                             };
-                            (one, ih(xs, v.snd, p.more.trans(mapped(|xs: List<Value>| Some(xs), eq.snd)), |y, in_| ours(y, also_in(used_once(u), x, once_in(us)(xs), y, in_))))
+                            (one, ih(xs, v.snd, p.more.trans(mapped(λ(xs: List<Value>) => Some(xs), eq.snd)), λ y in_ => ours(y, also_in(used_once(u), x, once_in(us)(xs), y, in_))))
                         }
                     }
                 }
             }
 
-            theorem thing_goes(u: Ty, k: Bool): is_thing(u) == true → goes_too(true, u, k) == true {
+            theorem thing_goes(u: Ty, k: Bool): is_thing(u) → goes_too(true, u, k) {
                 match u {
-                    thing(_) => |_| Refl(),
-                    _ => |no| impossible_tf(no.symm)
+                    thing(_) => λ _ => Refl(),
+                    _ => λ no => impossible_tf(no.symm)
                 }
             }
 
-            theorem sent_since(k: Lent, a: Value, now: Now, vals: Table<Value>, h: Ours_since(k, a, now, vals), us: List<Ty>): (takes: List<Bool>) → (xs: List<Nat>) → (v: Vals(us)) → vals_at(vals, xs) == Some(listed(us)(v)) → ((u: Nat) → Places::has(sent_in(true, us)(takes, xs), u) == true → Places::has(now.ours, u) == true) → All_since(k, a, listed(us)(v)) {
+            theorem sent_since(k: Lent, a: Value, now: Now, vals: Table<Value>, h: Ours_since(k, a, now, vals), us: List<Ty>): (takes: List<Bool>) → (xs: List<ℕ>) → (v: Vals(us)) → vals_at(vals, xs) = Some(listed(us)(v)) → ((u: ℕ) → Places::has(sent_in(true, us)(takes, xs), u) → Places::has(now.ours, u)) → All_since(k, a, listed(us)(v)) {
                 match us {
-                    Nil => |_, _, _, _, _| (),
-                    Cons(u, us) with (ih) => |takes, xs| match xs {
-                        Nil => |v, is| false_elim(cons_ne_nil(_, _, (Option::some_inj(_, _, is)).symm)),
-                        Cons(x, xs) => |v, is, ours| {
-                            let p = vals_split(is);
-                            let eq = cons_inj(_, _, _, _, p.is_);
-                            let goes = sent_in(true, us)(Places::Short::tail(takes), xs);
-                            let g = goes_too(true, u, Places::at_or(takes, false)(0));
-                            have one: Since(k, a)(Value::mk(u, v.fst)) = match b: is_thing(u) {
+                    [] => λ _ _ _ _ _ => (),
+                    [u, ..us] with (ih) => λ takes xs => match xs {
+                        [] => λ v is => false_elim(cons_ne_nil(_, _, (Option::some_inj(_, _, is)).symm)),
+                        [x, ..xs] => λ v is ours => {
+                            let p := vals_split(is);
+                            let eq := cons_inj(_, _, _, _, p.is_);
+                            let goes := sent_in(true, us)(Places::Short::tail(takes), xs);
+                            let g := goes_too(true, u, Places::at_or(takes, false)(0));
+                            have one: Since(k, a)(Value::mk(u, v.fst)) := match b: is_thing(u) {
                                 false => since_other(k, a, _, b),
-                                true => h(x, _, p.one.trans(mapped(|x: Value| Some(x), eq.fst)), ours(x, (mapped(|b: Bool| Places::has(also(b, x, goes), x), thing_goes(u, Places::at_or(takes, false)(0))(b))).trans(has_cons_here(x, goes))))
+                                true => h(x, _, p.one.trans(mapped(λ(x: Value) => Some(x), eq.fst)), ours(x, (mapped(λ(b: Bool) => Places::has(also(b, x, goes), x), thing_goes(u, Places::at_or(takes, false)(0))(b))).trans(has_cons_here(x, goes))))
                             };
-                            (one, ih(Places::Short::tail(takes), xs, v.snd, p.more.trans(mapped(|xs: List<Value>| Some(xs), eq.snd)), |y, in_| ours(y, also_in(g, x, goes, y, in_))))
+                            (one, ih(Places::Short::tail(takes), xs, v.snd, p.more.trans(mapped(λ(xs: List<Value>) => Some(xs), eq.snd)), λ y in_ => ours(y, also_in(g, x, goes, y, in_))))
                         }
                     }
                 }
             }
 
             // If a routine is lent a thing of this kind, one of ours goes to it.
-            struct Sent_kind(k: Lent, vals: Table<Value>, goes: List<Nat>) {
-                u: Nat,
+            struct Sent_kind(k: Lent, vals: Table<Value>, goes: List<ℕ>) {
+                u: ℕ,
                 x: Value,
-                in_: Places::has(goes, u) == true,
-                is_: Table::get(vals, u) == Some(x),
-                kind: x.ty == Ty::thing(k)
+                in_: Places::has(goes, u),
+                is_: vals.get(u) = Some(x),
+                kind: x.ty = Ty::thing(k)
             }
 
-            theorem kind_sent(k: Lent, vals: Table<Value>, us: List<Ty>): (takes: List<Bool>) → (xs: List<Nat>) → (v: Vals(us)) → vals_at(vals, xs) == Some(listed(us)(v)) → is_kind(k, things_of(us)) == true → Sent_kind(k, vals, sent_in(true, us)(takes, xs)) {
+            theorem kind_sent(k: Lent, vals: Table<Value>, us: List<Ty>): (takes: List<Bool>) → (xs: List<ℕ>) → (v: Vals(us)) → vals_at(vals, xs) = Some(listed(us)(v)) → is_kind(k, things_of(us)) → Sent_kind(k, vals, sent_in(true, us)(takes, xs)) {
                 match us {
-                    Nil => |_, _, _, _, no| impossible_tf(no.symm),
-                    Cons(u, us) with (ih) => |takes, xs| match xs {
-                        Nil => |v, is| false_elim(cons_ne_nil(_, _, (Option::some_inj(_, _, is)).symm)),
-                        Cons(x, xs) => |v, is, has_| {
-                            let p = vals_split(is);
-                            let eq = cons_inj(_, _, _, _, p.is_);
-                            let goes = sent_in(true, us)(Places::Short::tail(takes), xs);
-                            let g = goes_too(true, u, Places::at_or(takes, false)(0));
-                            let later = |yes: is_kind(k, things_of(us)) == true| {
-                                let r = ih(Places::Short::tail(takes), xs, v.snd, p.more.trans(mapped(|xs: List<Value>| Some(xs), eq.snd)), yes);
+                    [] => λ _ _ _ _ no => impossible_tf(no.symm),
+                    [u, ..us] with (ih) => λ takes xs => match xs {
+                        [] => λ v is => false_elim(cons_ne_nil(_, _, (Option::some_inj(_, _, is)).symm)),
+                        [x, ..xs] => λ v is has_ => {
+                            let p := vals_split(is);
+                            let eq := cons_inj(_, _, _, _, p.is_);
+                            let goes := sent_in(true, us)(Places::Short::tail(takes), xs);
+                            let g := goes_too(true, u, Places::at_or(takes, false)(0));
+                            let later := λ(yes: is_kind(k, things_of(us))) => {
+                                let r := ih(Places::Short::tail(takes), xs, v.snd, p.more.trans(mapped(λ(xs: List<Value>) => Some(xs), eq.snd)), yes);
                                 Sent_kind::mk(r.u, r.x, also_in(g, x, goes, r.u, r.in_), r.is_, r.kind)
                             };
-                            have by_type: (w: Ty) → u == w → is_kind(k, match w {
-                                thing(l) => Cons(l, things_of(us)),
+                            have by_type: (w: Ty) → u = w → is_kind(k, match w {
+                                thing(l) => [l, ..things_of(us)],
                                 _ => things_of(us)
-                            }) == true → Sent_kind(k, vals, also(g, x, goes)) = |w| match w {
-                                thing(l) => |ty, has_| match b: Option::is_some(Lent::same_(k, l)) {
+                            }) → Sent_kind(k, vals, also(g, x, goes)) := λ w => match w {
+                                thing(l) => λ ty has_ => match b: k.same_(l).is_some() {
                                     true => {
-                                        have kind: u == Ty::thing(k) = ty.trans(mapped(|l: Lent| Ty::thing(l), (same_kind(k, l, b)).symm));
-                                        let goes_ = thing_goes(u, Places::at_or(takes, false)(0))((mapped(is_thing, kind)).trans(Refl()));
-                                        Sent_kind::mk(x, Value::mk(u, v.fst), (mapped(|b: Bool| Places::has(also(b, x, goes), x), goes_)).trans(has_cons_here(x, goes)), p.one.trans(mapped(|x: Value| Some(x), eq.fst)), kind)
+                                        have kind: u = Ty::thing(k) := ty.trans(mapped(λ(l: Lent) => Ty::thing(l), (same_kind(k, l, b)).symm));
+                                        let goes_ := thing_goes(u, Places::at_or(takes, false)(0))((mapped(is_thing, kind)).trans(Refl()));
+                                        Sent_kind::mk(x, Value::mk(u, v.fst), (mapped(λ(b: Bool) => Places::has(also(b, x, goes), x), goes_)).trans(has_cons_here(x, goes)), p.one.trans(mapped(λ(x: Value) => Some(x), eq.fst)), kind)
                                     },
-                                    false => later((mapped(|c: Bool| Bool::or(c, is_kind(k, things_of(us))), b)).symm.trans(has_))
+                                    false => later((mapped(λ(c: Bool) => c || is_kind(k, things_of(us)), b)).symm.trans(has_))
                                 },
-                                _ => |_, has_| later(has_)
+                                _ => λ _ has_ => later(has_)
                             };
                             by_type(u, Refl(), has_)
                         }
@@ -98,11 +98,11 @@ namespace Native {
 
             // # Where the program can run out
             // All things of ours are the newest ones there.
-            theorem newest_one(ts: Scope(), now: Now, ours: List<Nat>, v: Nat): all_newest(ts, now, ours) == true → Places::has(ours, v) == true → is_newest(ts, now, v) == true {
+            theorem newest_one(ts: Scope, now: Now, ours: List<ℕ>, v: ℕ): all_newest(ts, now, ours) → Places::has(ours, v) → is_newest(ts, now, v) {
                 match ours {
-                    Nil => |_, no| impossible_tf(no.symm),
-                    Cons(x, ours) with (ih) => |all, in_| {
-                        let b = and_both(is_newest(ts, now, x), all_newest(ts, now, ours), all);
+                    [] => λ _ no => impossible_tf(no.symm),
+                    [x, ..ours] with (ih) => λ all in_ => {
+                        let b := and_both(is_newest(ts, now, x), all_newest(ts, now, ours), all);
                         match in_cons(x, ours, v, in_) {
                             Inl(here) => (mapped(is_newest(ts, now), here)).trans(b.fst),
                             Inr(later) => ih(b.snd, later)
@@ -111,9 +111,9 @@ namespace Native {
                 }
             }
 
-            theorem type_there({ ts: Scope() }, e: Env(ts), v: Nat, x: Value, is: Table::get(e.vals, v) == Some(x)): Table::get(ts, v) == Some(x.ty) { found_some(_, _, squash_map(e.fits, |h: Native::Fits(ts, e.vals)| (h.types(v)).symm.trans(mapped(ty_of, is)))) }
+            theorem type_there({ ts: Scope }, e: Env(ts), v: ℕ, x: Value, is: e.vals.get(v) = Some(x)): ts.get(v) = Some(x.ty) { found_some(_, _, squash_map(e.fits, λ(h: Native::Fits(ts, e.vals)) => (h.types(v)).symm.trans(mapped(ty_of, is)))) }
 
-            fn newest_is(o: Option<Ty>, now: Now, v: Nat) → Bool {
+            fn newest_is(o: Option<Ty>, now: Now, v: ℕ) → Bool {
                 match o {
                     None => true,
                     Some(u) => match u {
@@ -126,65 +126,65 @@ namespace Native {
                 }
             }
 
-            theorem newest_number({ ts: Scope() }, e: Env(ts), now: Now, v: Nat, x: Value, is: Table::get(e.vals, v) == Some(x), k: Lent, kind: x.ty == Ty::thing(k), yes: is_newest(ts, now, v) == true): newest(now.things, k) == Some(v) {
-                have ty: Table::get(ts, v) == Some(Ty::thing(k)) = (type_there(e, v, x, is)).trans(mapped(|u: Ty| Some(u), kind));
-                have yes2: newest_is(Some(Ty::thing(k)), now, v) == true = (mapped(|o: Option<Ty>| newest_is(o, now, v), ty)).symm.trans(yes);
-                have by_side: (o: Option<Nat>) → newest(now.things, k) == o → (match o {
+            theorem newest_number({ ts: Scope }, e: Env(ts), now: Now, v: ℕ, x: Value, is: e.vals.get(v) = Some(x), k: Lent, kind: x.ty = Ty::thing(k), yes: is_newest(ts, now, v)): newest(now.things, k) = Some(v) {
+                have ty: ts.get(v) = Some(Ty::thing(k)) := (type_there(e, v, x, is)).trans(mapped(λ(u: Ty) => Some(u), kind));
+                have yes2: newest_is(Some(Ty::thing(k)), now, v) := (mapped(λ(o: Option<Ty>) => newest_is(o, now, v), ty)).symm.trans(yes);
+                have by_side: (o: Option<ℕ>) → newest(now.things, k) = o → (match o {
                     None => false,
                     Some(n) => same(n, v)
-                }) == true → newest(now.things, k) == Some(v) = |o| match o {
-                    None => |_, no| impossible_tf(no.symm),
-                    Some(n) => |is, same_| is.trans(mapped(|n: Nat| Some(n), same_sound(n, v, same_)))
+                }) = true → newest(now.things, k) = Some(v) := λ o => match o {
+                    None => λ _ no => impossible_tf(no.symm),
+                    Some(n) => λ is same_ => is.trans(mapped(λ(n: ℕ) => Some(n), same_sound(n, v, same_)))
                 };
                 by_side(newest(now.things, k), Refl(), yes2)
             }
 
             // So what is ours of the kind `k` is what `outside` says.
-            theorem ours_newest({ ts: Scope() }, e: Env(ts), now: Now, right: Things_right(now, e.vals), all: all_newest(ts, now, now.ours) == true, k: Lent, a: Value, is: outside(e)(k) == Some(a)): Ours_since(k, a, now, e.vals) {
-                |v, x, there, mine, kind| {
-                    let n = newest_number(e, now, v, x, there, k, kind, newest_one(ts, now, now.ours, v)(all, mine));
-                    let y = right(k, v, n);
-                    have same_: a == x = Option::some_inj(_, _, is.symm.trans((mapped(newest_in(e.vals, k), env_size(e))).symm.trans(y.proof.snd.trans(y.proof.fst.symm.trans(there)))));
-                    ⟨Nil, (append_nil(asked_of(a))).trans(mapped(asked_of, same_))⟩
+            theorem ours_newest({ ts: Scope }, e: Env(ts), now: Now, right: Things_right(now, e.vals), all: all_newest(ts, now, now.ours), k: Lent, a: Value, is: outside(e)(k) = Some(a)): Ours_since(k, a, now, e.vals) {
+                λ v x there mine kind => {
+                    let n := newest_number(e, now, v, x, there, k, kind, newest_one(ts, now, now.ours, v)(all, mine));
+                    let y := right(k, v, n);
+                    have same_: a = x := Option::some_inj(_, _, is.symm.trans((mapped(newest_in(e.vals, k), env_size(e))).symm.trans(y.proof.snd.trans(y.proof.fst.symm.trans(there)))));
+                    ⟨[], (append_nil(asked_of(a))).trans(mapped(asked_of, same_))⟩
                 }
             }
 
             // # Behind a label
-            theorem start_ours(C: Heap_code, keeps: List<Nat>, heap: Option<List<Nat>>, now: Now): Pair<(start_behind(C, Label::mk(keeps, heap), now)).ours == keeps, (start_behind(C, Label::mk(keeps, heap), now)).things == now.things> {
+            theorem start_ours(C: Heap_code, keeps: List<ℕ>, heap: Option<List<ℕ>>, now: Now): ((start_behind(C, Label::mk(keeps, heap), now)).ours = keeps) × ((start_behind(C, Label::mk(keeps, heap), now)).things = now.things) {
                 match heap {
                     None => (Refl(), Refl()),
                     Some(_) => (Refl(), Refl())
                 }
             }
 
-            theorem behind_ours(C: Heap_code, keeps: List<Nat>, heap: Option<List<Nat>>, us: List<Ty>, n: Nat, now: Now, v: Nat, low: v < n): Places::has((behind(C, Label::mk(keeps, heap), us, n, now)).ours, v) == Places::has(keeps, v) { (come_ours(us)(n, start_behind(C, Label::mk(keeps, heap), now), v, low)).trans(mapped(|xs: List<Nat>| Places::has(xs, v), (start_ours(C, keeps, heap, now)).fst)) }
+            theorem behind_ours(C: Heap_code, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, n: ℕ, now: Now, v: ℕ, low: v < n): Places::has((behind(C, Label::mk(keeps, heap), us, n, now)).ours, v) = Places::has(keeps, v) { (come_ours(us)(n, start_behind(C, Label::mk(keeps, heap), now), v, low)).trans(mapped(λ(xs: List<ℕ>) => Places::has(xs, v), (start_ours(C, keeps, heap, now)).fst)) }
 
             // A value is one from before, or one of those that came.
-            theorem old_or_new(zs: List<Value>): (vals: Table<Value>) → (v: Nat) → (x: Value) → Table::get(Table::push_all(zs)(vals), v) == Some(x) → Or<Pair<v < vals.size, Table::get(vals, v) == Some(x)>, Exists<Nat>(|i| zs.get(i) == Some(x))> {
+            theorem old_or_new(zs: List<Value>): (vals: Table<Value>) → (v: ℕ) → (x: Value) → Table::push_all(zs)(vals).get(v) = Some(x) → (v < vals.size) × (vals.get(v) = Some(x)) ∨ ∃ i: ℕ, zs.get(i) = Some(x) {
                 match zs {
-                    Nil => |vals, v, x, is| Inl((Table::get_below(vals, v, x, is), is)),
-                    Cons(z, zs) with (ih) => |vals, v, x, is| match ih(Table::push(vals, z), v, x, is) {
+                    [] => λ vals v x is => Inl((Table::get_below(vals, v, x, is), is)),
+                    [z, ..zs] with (ih) => λ vals v x is => match ih(vals.push(z), v, x, is) {
                         Inr(later) => Inr(⟨Succ(later.witness), later.proof⟩),
                         Inl(before) => match newest_or_old(vals, z, v, x, before.snd) {
-                            Inl(here) => Inr(⟨0, mapped(|z: Value| Some(z), here.snd)⟩),
+                            Inl(here) => Inr(⟨0, mapped(λ(z: Value) => Some(z), here.snd)⟩),
                             Inr(old) => Inl(old)
                         }
                     }
                 }
             }
 
-            theorem behind_since(k: Lent, a: Value, C: Heap_code, keeps: List<Nat>, heap: Option<List<Nat>>, us: List<Ty>, ts: Scope(), e: Env(ts), now: Now, v: Vals(us), kept: (u: Nat) → (x: Value) → Table::get(e.vals, u) == Some(x) → Places::has(keeps, u) == true → Since(k, a)(x), new: All_since(k, a, listed(us)(v))): Ours_since(k, a, behind(C, Label::mk(keeps, heap), us, ts.size, now), (push_vals(us)(ts, e, v)).vals) {
-                |u, x, is, mine| match old_or_new(listed(us)(v))(e.vals, u, x, (mapped(|t: Table<Value>| Table::get(t, u), pushed_vals(us)(ts, e, v))).symm.trans(is)) {
+            theorem behind_since(k: Lent, a: Value, C: Heap_code, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, ts: Scope, e: Env(ts), now: Now, v: Vals(us), kept: (u: ℕ) → (x: Value) → e.vals.get(u) = Some(x) → Places::has(keeps, u) → Since(k, a)(x), new: All_since(k, a, listed(us)(v))): Ours_since(k, a, behind(C, Label::mk(keeps, heap), us, ts.size, now), (push_vals(us)(ts, e, v)).vals) {
+                λ u x is mine => match old_or_new(listed(us)(v))(e.vals, u, x, (mapped(λ(t: Table<Value>) => t.get(u), pushed_vals(us)(ts, e, v))).symm.trans(is)) {
                     Inr(came) => since_at(k, a, listed(us)(v))(new, came.witness, x, came.proof),
-                    Inl(old) => kept(u, x, old.snd, (behind_ours(C, keeps, heap, us, ts.size, now, u, carry(|n: Nat| u < n, _, _, env_size(e), old.fst))).symm.trans(mine))
+                    Inl(old) => kept(u, x, old.snd, (behind_ours(C, keeps, heap, us, ts.size, now, u, carry(λ(n: ℕ) => u < n, _, _, env_size(e), old.fst))).symm.trans(mine))
                 }
             }
 
-            theorem one_comes(now: Now, vals: Table<Value>, z: Value, h: Things_right(now, vals)): Things_right(come_one(z.ty, vals.size, now), Table::push(vals, z)) {
+            theorem one_comes(now: Now, vals: Table<Value>, z: Value, h: Things_right(now, vals)): Things_right(come_one(z.ty, vals.size, now), vals.push(z)) {
                 match z {
-                    mk(u, x) => match u generalizing (x) {
-                        owning(o) => match o generalizing (x) {
-                            block(_) => things_same(now, _, vals, _, Refl(), |_| Refl(), h),
+                    mk(u, x) => match u {
+                        owning(o) => match o {
+                            block(_) => things_same(now, _, vals, _, Refl(), λ _ => Refl(), h),
                             _ => things_one(now, _, vals, _, came_plain(_, vals.size, now)(Refl()), h)
                         },
                         _ => things_one(now, _, vals, _, came_plain(_, vals.size, now)(Refl()), h)
@@ -195,34 +195,34 @@ namespace Native {
             // The step still knows the newest things.
             theorem come_things(zs: List<Value>): (now: Now) → (vals: Table<Value>) → Things_right(now, vals) → Things_right(come(types(zs))(vals.size, now), Table::push_all(zs)(vals)) {
                 match zs {
-                    Nil => |_, _, h| h,
-                    Cons(z, zs) with (ih) => |now, vals, h| {
-                        have one: Things_right(come_one(z.ty, vals.size, now), Table::push(vals, z)) = one_comes(now, vals, z, h);
-                        carry(|n: Nat| Things_right(come(types(zs))(n, come_one(z.ty, vals.size, now)), Table::push_all(zs)(Table::push(vals, z))), _, _, next_is(vals.size), ih(come_one(z.ty, vals.size, now), Table::push(vals, z), one))
+                    [] => λ _ _ h => h,
+                    [z, ..zs] with (ih) => λ now vals h => {
+                        have one: Things_right(come_one(z.ty, vals.size, now), vals.push(z)) := one_comes(now, vals, z, h);
+                        carry(λ(n: ℕ) => Things_right(come(types(zs))(n, come_one(z.ty, vals.size, now)), Table::push_all(zs)(vals.push(z))), _, _, next_is(vals.size), ih(come_one(z.ty, vals.size, now), vals.push(z), one))
                     }
                 }
             }
 
-            theorem things_as(now, next: Now, vals: Table<Value>, same_: next.things == now.things, h: Things_right(now, vals)): Things_right(next, vals) { |k, n, is| h(k, n, (mapped(|ts: List<Pair<Lent, Nat>>| newest(ts, k), same_)).symm.trans(is)) }
+            theorem things_as(now, next: Now, vals: Table<Value>, same_: next.things = now.things, h: Things_right(now, vals)): Things_right(next, vals) { λ k n is => h(k, n, (mapped(λ(ts: List<Lent × ℕ>) => newest(ts, k), same_)).symm.trans(is)) }
 
-            theorem behind_things(C: Heap_code, keeps: List<Nat>, heap: Option<List<Nat>>, us: List<Ty>, ts: Scope(), e: Env(ts), now, now2: Now, same_: now2.things == now.things, v: Vals(us), h: Things_right(now, e.vals)): Things_right(behind(C, Label::mk(keeps, heap), us, ts.size, now2), (push_vals(us)(ts, e, v)).vals) {
-                let l = Label::mk(keeps, heap);
-                let one = come_things(listed(us)(v))(start_behind(C, l, now2), e.vals, things_as(now, _, e.vals, (start_ours(C, keeps, heap, now2)).snd.trans(same_), h));
-                let two = carry(|w: List<Ty>| Things_right(come(w)(e.vals.size, start_behind(C, l, now2)), Table::push_all(listed(us)(v))(e.vals)), _, _, types_listed(us)(v), one);
-                let three = carry(|n: Nat| Things_right(come(us)(n, start_behind(C, l, now2)), Table::push_all(listed(us)(v))(e.vals)), _, _, env_size(e), two);
-                carry(|vals: Table<Value>| Things_right(come(us)(ts.size, start_behind(C, l, now2)), vals), _, _, (pushed_vals(us)(ts, e, v)).symm, three)
+            theorem behind_things(C: Heap_code, keeps: List<ℕ>, heap: Option<List<ℕ>>, us: List<Ty>, ts: Scope, e: Env(ts), now, now2: Now, same_: now2.things = now.things, v: Vals(us), h: Things_right(now, e.vals)): Things_right(behind(C, Label::mk(keeps, heap), us, ts.size, now2), (push_vals(us)(ts, e, v)).vals) {
+                let l := Label::mk(keeps, heap);
+                let one := come_things(listed(us)(v))(start_behind(C, l, now2), e.vals, things_as(now, _, e.vals, (start_ours(C, keeps, heap, now2)).snd.trans(same_), h));
+                let two := carry(λ(w: List<Ty>) => Things_right(come(w)(e.vals.size, start_behind(C, l, now2)), Table::push_all(listed(us)(v))(e.vals)), _, _, types_listed(us)(v), one);
+                let three := carry(λ(n: ℕ) => Things_right(come(us)(n, start_behind(C, l, now2)), Table::push_all(listed(us)(v))(e.vals)), _, _, env_size(e), two);
+                carry(λ(vals: Table<Value>) => Things_right(come(us)(ts.size, start_behind(C, l, now2)), vals), _, _, (pushed_vals(us)(ts, e, v)).symm, three)
             }
 
             // # Leaving
             // What a label keeps is still ours where control goes there.
-            theorem leave_keeps(C: Heap_code, ls: List<Label>, up, l: Nat, ns: List<Nat>, h: Now, d: Raw, is: leave_to(C, ls, up, l, ns, h) == Out::ok(d), v: Nat, in_: Places::has((label_at(ls, l)).keeps, v) == true): Places::has(h.ours, v) == true {
-                let to = label_at(ls, l);
-                have by_side: (o: Option<Nat>) → first_gone(to.keeps, h.ours) == o → (match o {
+            theorem leave_keeps(C: Heap_code, ls: List<Label>, up, l: ℕ, ns: List<ℕ>, h: Now, d: Raw, is: leave_to(C, ls, up, l, ns, h) = Out::ok(d), v: ℕ, in_: Places::has((label_at(ls, l)).keeps, v)): Places::has(h.ours, v) {
+                let to := label_at(ls, l);
+                have by_side: (o: Option<ℕ>) → first_gone(to.keeps, h.ours) = o → (match o {
                     Some(v) => Out::no(gone_(h, v)),
                     None => give_back(C, without(h.ours, to.keeps))(h, jump_with(to.heap, up + l, ns))
-                }) == Out::ok(d) → Places::has(h.ours, v) == true = |o| match o {
-                    Some(_) => |_, no| out_no(no, _),
-                    None => |all, _| all_kept(to.keeps, h.ours, v, all, in_)
+                }) = Out::ok(d) → Places::has(h.ours, v) := λ o => match o {
+                    Some(_) => λ _ no => out_no(no, _),
+                    None => λ all _ => all_kept(to.keeps, h.ours, v, all, in_)
                 };
                 by_side(first_gone(to.keeps, h.ours), Refl(), is)
             }

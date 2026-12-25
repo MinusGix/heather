@@ -79,12 +79,12 @@ namespace FinSet<A: Compare, B: AddCommMonoid> {
 // The list in place of a set may have more, and some of it twice.
 theorem FinSet::sum_le_list<A: Compare>(xs: List<A>, f: A → ℕ): ∀ s: FinSet<A>, (∀ a ∈ s, a ∈ xs) → s.sum(f) <= xs.sum(f) {
     match xs {
-        Nil => λ s none => {
+        [] => λ s none => {
             have gone: s = [] := FinSet::ext(λ a => by ground(none(a), Mem, FinSet::has_empty(a)));
             rw(gone);
             by omega
         },
-        Cons(x, t) with (ih) => λ s all => if here: x ∈ s {
+        [x, ..t] with (ih) => λ s all => if here: x ∈ s {
             let rest: FinSet<A> := s ∖ [x];
             have parts: s = [x] ∪ rest := FinSet::ext(λ a => by ground(FinSet::has_union(FinSet::of([x]), rest, a), FinSet::has_diff(s, [x], a), FinSet::has_single(x, a), A.eq_bit(a, x), here));
             have new: x ∉ rest := by ground(FinSet::has_diff(s, [x], x), FinSet::has_single(x, x), A.eq_bit(x, x));
