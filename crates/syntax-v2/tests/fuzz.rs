@@ -90,7 +90,7 @@ fn round_trip(src: &str, a: Ast<'_>) {
 #[test]
 fn grammar() {
     let a = parse_file("fn id() → T { // comment\n (x,) }");
-    assert_eq!(format_ast(&a), "fn id -> T {\n    (x,)\n}\n");
+    assert_eq!(format_ast(&a), "fn id() -> T {\n    (x,)\n}\n");
     for src in [include_str!("module.htr"), r#"
         namespace Foo { namespace Bar {
             fn id<A, B: Sort>({x, y: A}, a, b: B) -> List<Option<A>> { f<A>(x) }
