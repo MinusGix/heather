@@ -179,10 +179,6 @@ std::data::uf::examples::because
 std::data::uf::examples::follows
 std::data::uf::examples::no_reason
 std::data::uf::examples::why
-std::data::vec::sorted_vec::SortedVec::gap_for::loop_eq
-std::data::vec::sorted_vec::SortedVec::gap_for_around
-std::data::vec::sorted_vec::SortedVec::search
-std::data::vec::sorted_vec::in_order_once
 # std::finite: an example that computes, and theorems about pairs and sets (issues/small-kernel-opens-structures-first.md)
 std::finite::product::FinSet::has_lists
 std::finite::product::List::has_row

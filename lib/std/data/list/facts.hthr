@@ -79,3 +79,15 @@ theorem pairwise_split<A>({ xs, ys: List<A> }, { r: A → A → Sort }):
         },
     }
 }
+
+// What holds of the start and is kept by each step holds of a fold.
+theorem List::foldr_keeps<A, B>(
+    xs: List<A>, f: A → B → B, z: B, Keeps: List<A> → B → Sort,
+    start: Keeps([], z),
+    step: ∀ x: A, ∀ t: List<A>, ∀ b: B, Keeps(t, b) → Keeps([x, ..t], f(x, b)),
+): Keeps(xs, xs.foldr(f, z)) {
+    match xs {
+        [] => start,
+        [x, ..t] with (ih) => step(x, t, t.foldr(f, z), ih),
+    }
+}

@@ -1,0 +1,66 @@
+// The first number below `n` for which something stops being true, by halving what is left.
+//
+//     bisect(100, λ i => i * i < 50)     // 8
+//
+// `p` has to be true up to some place, and false from there on.
+import std::core::loop;
+import std::loop;
+import std::num;
+import std::tactic::ground;
+
+fn bisect(n: ℕ, p: ℕ → Bool) → ℕ {
+    let mut lo := 0;
+    let mut hi := n;
+    while lo < hi {
+        let m := (lo + hi) / 2;
+        if p(m) {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
+    }
+    lo
+}
+
+theorem bisect_at_most(n: ℕ, p: ℕ → Bool): bisect(n, p) <= n {
+    rw(bisect);
+    apply Loop::keeps(bisect::loop(p), λ now => now.lo <= now.hi ∧ now.hi <= n);
+    ?start := by omega;
+    ?round := λ now more known => {
+        if _ { by omega } else { by omega }
+    };
+    ?end := λ now over known => by omega;
+}
+
+register omega bisect_at_most;
+
+// `p` is true below `lo`, and false from `hi` up to `n`.
+struct Bisected(n: ℕ, p: ℕ → Bool, lo, hi: ℕ) {
+    before: ∀ i < lo, p(i),
+    behind: ∀ i: ℕ, hi <= i → i < n → p(i) = false,
+    order: lo <= hi,
+    inside: hi <= n,
+}
+
+theorem bisect_finds(
+    n: ℕ, p: ℕ → Bool,
+    falls: ∀ i, j: ℕ, i <= j → j < n → p(j) → p(i),
+): Bisected(n, p, bisect(n, p), bisect(n, p)) {
+    rw(bisect);
+    apply Loop::keeps(bisect::loop(p), λ now => Bisected(n, p, now.lo, now.hi));
+    ?start := Bisected { before: λ i none => false_elim(by omega), behind: λ i past low => false_elim(by omega), order: by omega, inside: by omega };
+    ?round := λ now more known => {
+        let ⟨before, behind, order, inside⟩ := known;
+        let m := (now.lo + now.hi) / 2;
+        if yes: _ {
+            Bisected { before: λ i early => falls(i, m, by omega, by omega, yes), behind: behind, order: by omega, inside: inside }
+        } else {
+            Bisected { before: before, behind: λ i past low => by ground(falls(m, i, past, low), yes), order: by omega, inside: by omega }
+        }
+    };
+    ?end := λ now over known => {
+        let ⟨_, _, order, _⟩ := known;
+        rw((by omega: now.hi = now.lo)) in known;
+        known
+    };
+}

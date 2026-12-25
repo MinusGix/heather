@@ -4,7 +4,7 @@ status: open
 labels: [kernel,performance,sharing]
 area: kernel
 created: 2026-12-23
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 `crates/k1` infers the type of a subterm again each time it meets it, even when it is the same node in the same
@@ -59,3 +59,16 @@ kernel's documentation.
 - 2026-12-24: AES, GCM and GHASH (std/crypto/aes, gcm, ghash) add 92 proofs that the small kernel doesn't finish in 5 million steps, and the loops with lanes that count with a u64 add 19, so the limit of the_rest_of_std went from 558 to 669. In AES these are the examples of FIPS 197, facts about all 256 bytes that are computed one by one, loops, and what is proved with them, such as that decrypting undoes encrypting. In GHASH they are about words of 128 bits.
 - 2026-12-24: Terminals in `std/world` (`terminal`, `console`, and what `linux` proves about a file that one reads and writes) add 19 proofs that the small kernel doesn't finish in 5 million steps. They are in `crates/k1-cli/tests/unfinished/std.txt`. Most rest on the equation of `ask_until`, which stops when a measure gets smaller, and on proofs that a line leaves less to read. Before the last merge, `std::world::pretend` and its imports left 84, and 49 with 50 million steps.
 - 2026-12-24: `omega` over a chain no longer grows too fast in the small kernel: 295,065 steps for 16 facts, 3.2 times as much as for 8. It compared terms with themselves by evaluating them ([[small-kernel-opens-numbers-under-succ]]). So its cause was another one. `lets used twice` is still here, and `costs_in_the_small_kernel` leaves 14 in place of 31.
+- 2026-12-25: A binary search in a list, `SortedVec::gap_for` (`lib/std/data/vec/sorted_vec.hthr`), whose equation `loop_eq` stopped two tests that let the small kernel check all of `std::std`. What makes it dear, in steps for this one equation:
+
+  | The loop | Steps |
+  | --- | --- |
+  | asks `p(m)`, for any `p: ℕ → Bool` | below 5 million |
+  | asks `q(m) < x`, in any order | below 5 million |
+  | asks `p(xs[m])`, so it has to keep `hi <= xs.len()` | below 100 million |
+  | asks `xs[m] < x` | not done at 100 million |
+
+  So the claim that a loop keeps, with its proof, costs about twenty times as much, and each further use of `m` multiplies that. Variables of type `Gap(xs)`, which have the proof inside, are no better. The search is `bisect(n, p)` in `lib/std/num/bisect.hthr` now, which keeps nothing, and all of
+  `std::data` finishes in 5 million steps for each declaration. `lower_bound` in `std::cost` has the same shape and is on the list still.
+
+  Computing is dear for the same loop: a `SortedVec` with one item is made and asked in below 5 million steps, and one with two items isn't in 50 million.
