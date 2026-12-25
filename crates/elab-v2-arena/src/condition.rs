@@ -3,6 +3,7 @@
 //! Each arm can use what the condition told: the proposition or its negation,
 //! taken apart where it is a compound.
 use super::*;
+use super::print::with_bound;
 
 const HOME: &str = "std::core::condition";
 pub(super) const BOOL: &str = "std::core::bool";
@@ -449,8 +450,8 @@ impl Elab<'_, '_> {
             args.first().is_some_and(|&x| self.a.get(x) == self.a.get(ty)) && order.is_some_and(|order| self.module.gives(id, order))
         });
         let other = match &*sign {
-            "<" | "<=" | "=" if ordered => format!(", or write `{name}: Compare`"),
-            "=" => format!(", or write `{name}: DecEq`"),
+            "<" | "<=" | "=" if ordered => format!(", or write `{}`", with_bound(&name, "Compare")),
+            "=" => format!(", or write `{}`", with_bound(&name, "DecEq")),
             _ => String::new(),
         };
         Some(format!("Add `Decidable({sign})` to `{name}`{other}"))

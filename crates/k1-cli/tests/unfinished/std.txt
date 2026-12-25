@@ -663,6 +663,7 @@ std::memory::vec::room::programs::squares_same
 std::memory::vec::room::room_is_new
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
 std::number::barrett::barrett_computes
+std::number::certificate::seventeen
 std::number::chinese::sun_tzu
 std::number::chinese::three_and_five
 std::number::coprime::nine_and_sixteen
@@ -673,6 +674,14 @@ std::number::fractions::Rat::reduced_example
 std::number::gcd::bezout_computes
 std::number::gcd::gcd_computes
 std::number::gcd::lcm_computes
+std::number::known_primes::Prime::curve25519
+std::number::known_primes::Prime::ed25519_order
+std::number::known_primes::Prime::goldilocks
+std::number::known_primes::Prime::mersenne_127
+std::number::known_primes::Prime::mersenne_61
+std::number::known_primes::Prime::nist_p256
+std::number::known_primes::Prime::poly1305
+std::number::known_primes::Prime::secp256k1
 std::number::limbs::add_limbs_value
 std::number::limbs::carry_limbs_value
 std::number::limbs::mul_1305
@@ -700,6 +709,8 @@ std::number::rsa::SecretKey::example
 std::number::rsa::SecretKey::example_back
 std::number::rsa::SecretKey::example_sent
 std::number::sieve::primes_below_30
+std::number::word_ring::half_is_open
+std::number::word_ring::third
 std::number::words::u32_barrett
 std::number::words::u32_div_ten
 std::number::words::u32_montgomery
@@ -791,12 +802,25 @@ std::text::edit_row_is::EditRow::outer
 std::text::edit_row_is::EditRow::outer_round
 std::text::edit_row_is::kitten
 std::text::find::in_a_rose
+std::text::find_word::WordPlaces::next_after
+std::text::find_word::WordPlaces::next_stays
+std::text::find_word::WordPlaces::stands::loop_eq
+std::text::find_word::WordPlaces::stands_right
+std::text::find_word::find_word::loop_eq
+std::text::find_word::find_word_finds
+std::text::lines::Text::cut_line
+std::text::lines::Text::cut_none
+std::text::lines::Text::cut_plain
+std::text::lines::line_start_is
 std::text::literal_escapes
 std::text::literal_escapes_len
-std::text::regex::bytes::ByteTable::class_is
+std::text::regex::bytes::ByteTable::of_right
 std::text::regex::bytes::ByteTable::step_is
 std::text::regex::bytes::ByteTable::step_loads
+std::text::regex::bytes::Dfa::table_is
 std::text::regex::core::Regex::parse_digits
+std::text::regex::grep::count_lines::loop_eq
+std::text::regex::grep::count_lines_is
 std::text::regex::line_search::SearchTable::length
 std::text::regex::line_search::SearchTable::next
 std::text::regex::line_search::SearchTable::next_right
@@ -804,7 +828,6 @@ std::text::regex::line_search::SearchTable::stop_right
 std::text::regex::search::answer_right
 std::text::regex::search::find_line::loop_eq
 std::text::regex::search::letters_plain
-std::text::regex::search::line_start_is
 std::text::regex::search::plain_has_none
 std::text::regex::search::plain_more
 std::text::regex::search::reads_next
@@ -856,6 +879,10 @@ std::text::utf8_check::Utf8::valid_iff
 std::text::utf8_check::Utf8::valid_up_to::loop
 std::text::utf8_check::Utf8::valid_up_to::loop_eq
 std::text::utf8_check::Utf8::valid_up_to_is
+std::text::word_lines::WordLines::next
+std::text::word_lines::WordLines::right
+std::text::word_lines::next_line_with
+std::text::word_lines::word_example
 # std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::world::answer::reads_registers
 std::world::blocks::Blocks::gather#agrees
@@ -904,6 +931,17 @@ std::world::line_disk::lines_end_inside
 std::world::line_disk::next_end_finds
 std::world::line_disk::next_end_next
 std::world::line_disk::next_shows
+std::world::line_disk_right::Filling::keeps
+std::world::line_disk_right::Filling::one_call
+std::world::line_disk_right::LineDisk::reads
+std::world::line_disk_right::LineFile::comes
+std::world::line_disk_right::LineFile::more_comes
+std::world::line_disk_right::LineFile::piece_comes
+std::world::line_disk_right::LineFile::reads
+std::world::line_disk_right::Linux::sent_by_one
+std::world::line_disk_right::next_end_loses
+std::world::line_disk_right::next_loses
+std::world::line_disk_right::to_front_is
 std::world::lines::Lines::come
 std::world::lines::Lines::gather#agrees
 std::world::lines::Lines::gather_eq

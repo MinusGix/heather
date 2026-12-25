@@ -243,3 +243,13 @@ struct Tested {
 
 // There is a test for what `x.below` says, so it can be used here.
 theorem tested_is_small(x: Tested, n: ℕ, same: x.n = n, no: small(n) = false): 0 = 1 { by ground(x.below, same, no) }
+
+// A rule needs a value of `f.kept(i)`, which can be a claim or data. One in scope will do.
+struct Way(b: ℕ) {
+    kept: ℕ → Sort,
+    back: ∀ i: ℕ, kept(i) → b = i
+}
+
+theorem Way::moved({ b: ℕ }, i: ℕ, f: Way(b), kept: f.kept(i)): b = i { f.back(i, kept) }
+
+theorem rule_with_a_value_from_scope({ b: ℕ }, i: ℕ, f: Way(b), kept: f.kept(i)): b = i { by ground(Way::moved(i, f)) }

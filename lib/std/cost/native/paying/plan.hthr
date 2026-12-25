@@ -1,0 +1,260 @@
+// The time of a function whose loops pay: from a plan to a theorem.
+//
+// A plan (`Plan`) has the rules for each loop, and a bound. Nobody has to believe it. If the walk through the
+// code has no trouble with it (`problems`), then each run takes at most the bound (`plan_right`).
+//
+// The bound is a sum of the arguments, and it may also speak of the answer. For `find_byte(xs, n, c)`, the
+// arguments are `#0`, `#1` and `#2`, and what comes back is `#3`. So `5 * #3 + 4` says that the search stops where the byte is.
+import self::right;
+import self::rules;
+import self::sums;
+import self::values;
+import self::walk;
+import std::core;
+import std::core::loop;
+import std::cost::native::formula;
+import std::cost::native::function;
+import std::cost::native::notes;
+import std::cost::native::time;
+import std::data::list::list;
+import std::num;
+import std::num::facts;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import native::native;
+
+namespace Native {
+    struct Plan {
+        rules: List<List<Rule>>,
+        bound: List<Term>
+    }
+
+    fn rules_of(plan: Plan, n: ℕ) → List<Rule> { Option::unwrap_or(nth(plan.rules, n), []) }
+
+    // ## The bound as a rule
+    // The first `m` numbers are the arguments, and then comes the answer, if it may be used.
+    fn source_of(m: ℕ, answers: Bool, t: Top) → Option<Source> {
+        match t {
+            argument(k) => if leb(Succ(k), m) { Some(first(k)) } else {
+                if answers { Some(now(k - m)) } else { None }
+            },
+            _ => None,
+        }
+    }
+
+    fn counted_in(k: ℕ, s: Option<Source>, rest: Option<List<Pair<ℕ, Source>>>) → Option<List<Pair<ℕ, Source>>> {
+        match s {
+            None => None,
+            Some(s) => match rest {
+                None => None,
+                Some(xs) => Some(Cons((k, s), xs)),
+            },
+        }
+    }
+
+    // One factor, or none.
+    fn single(m: ℕ, answers: Bool, xs: List<Top>) → Option<Source> {
+        match xs {
+            Nil => Some(constant),
+            Cons(x, more) => match more {
+                Nil => source_of(m, answers, x),
+                Cons(_, _) => None,
+            },
+        }
+    }
+
+    // Only sums, and no products.
+    fn linear(m: ℕ, answers: Bool, ts: List<Term>) → Option<List<Pair<ℕ, Source>>> {
+        match ts {
+            Nil => Some([]),
+            Cons(t, _) with (rest) => counted_in(t.times, single(m, answers, t.of), rest),
+        }
+    }
+
+    // `args` gives the numbers of the arguments, and those of the answer after them.
+    struct Read_as(args: ℕ → ℕ, m: ℕ, answers: Bool, value: Source → ℕ) {
+        arguments: ∀ k: ℕ, k < m → args(k) = value(first(k)),
+        answer: answers = true → ∀ k: ℕ, args(m + k) = value(now(k)),
+        one: value(constant) = 1
+    }
+
+    theorem source_is({ args: ℕ → ℕ }, { m: ℕ }, { answers: Bool }, { value: Source → ℕ }, h: Read_as(args, m, answers, value), t: Top): ∀ s: Source, source_of(m, answers, t) = Some(s) → value(s) = t.worth(args) {
+        match t {
+            argument(k) => λ s => {
+                rw(source_of);
+                match small: leb(Succ(k), m) {
+                    true => λ is => {
+                        rw(-(Option::some_inj(_, _, is)));
+                        (h.arguments(k, le_of_leb(_, _, small))).symm
+                    },
+                    false => match use: answers {
+                        true => λ is => {
+                            rw(-(Option::some_inj(_, _, is)));
+                            have there := h.answer(use, k - m);
+                            have over: ¬(Succ(k) <= m) := not_le_of_leb(_, _, small);
+                            rw((by omega: m + (k - m) = k)) in there;
+                            there.symm
+                        },
+                        false => λ no => Option::none_ne_some(s, no, _),
+                    },
+                }
+            },
+            literal(_) => λ s no => Option::none_ne_some(s, no, _),
+            plus_top(_, _) => λ s no => Option::none_ne_some(s, no, _),
+            times_top(_, _) => λ s no => Option::none_ne_some(s, no, _),
+            over_top(_, _) => λ s no => Option::none_ne_some(s, no, _),
+        }
+    }
+
+    theorem single_is({ args: ℕ → ℕ }, { m: ℕ }, { answers: Bool }, { value: Source → ℕ }, h: Read_as(args, m, answers, value), xs: List<Top>): ∀ s: Source, single(m, answers, xs) = Some(s) → value(s) = factors_worth(args, xs) {
+        match xs {
+            Nil => λ s is => {
+                rw(-(Option::some_inj(_, _, is)));
+                h.one
+            },
+            Cons(x, more) => match more {
+                Nil => λ s is => (source_is(h, x, s, is)).trans((by omega: x.worth(args) = x.worth(args) * 1)),
+                Cons(_, _) => λ s no => Option::none_ne_some(s, no, _),
+            },
+        }
+    }
+
+    theorem linear_is({ args: ℕ → ℕ }, { m: ℕ }, { answers: Bool }, { value: Source → ℕ }, h: Read_as(args, m, answers, value), ts: List<Term>): ∀ xs: List<Pair<ℕ, Source>>, linear(m, answers, ts) = Some(xs) → total_of(value, xs) = terms_worth(args, ts) {
+        match ts {
+            Nil => λ xs is => {
+                rw(-(Option::some_inj(_, _, is)));
+                Refl()
+            },
+            Cons(t, rest) with (ih) => λ xs is => {
+                have is: counted_in(t.times, single(m, answers, t.of), linear(m, answers, rest)) = Some(xs) := is;
+                match one: single(m, answers, t.of) generalizing (is) {
+                    None => Option::none_ne_some(xs, is, _),
+                    Some(s) => match others: linear(m, answers, rest) generalizing (is) {
+                        None => Option::none_ne_some(xs, is, _),
+                        Some(ys) => {
+                            rw(-(Option::some_inj(_, _, is)), total_of, single_is(h, t.of, s, one), ih(ys, others));
+                            Refl()
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    // ## At the end
+    fn enough(params, us: List<Ty>, ks: Each_known(us), seen: Seen, bound: Option<List<Pair<ℕ, Source>>>) → List<Trouble> {
+        match bound {
+            None => [called],
+            Some(xs) => check(0, None, seen, seen_at(params, us, Table::empty(), just(0), opened(params)(0), ks, seen.spent), [Rule { low: [(1, spent)], high: xs }])(0),
+        }
+    }
+
+    // At each way out, what was spent is at most the bound.
+    fn at_the_end(params: List<Ty>, answers: Bool, bound: List<Term>, outs: Ways()) → Ahead(outs) {
+        match outs {
+            Nil => (),
+            Cons(us, _) with (rest) => (λ ks seen => enough(params, us, ks, seen, linear(len(params), answers, bound)), rest),
+        }
+    }
+
+    fn problems(p: Prices, f: Routine, c: Body(f), answers: Bool, plan: Plan) → List<Trouble> {
+        walk(p, rules_of(plan), f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, at_the_end(f.params, answers, plan.bound, f.ways))
+    }
+
+    // What `args` has to be for this way out.
+    fn Ends_as(args: ℕ → ℕ, params: List<Ty>, answers: Bool, v: Vals(params), outs: Ways()) → Left(outs) → Sort {
+        match outs {
+            Nil => λ _ => Unit,
+            Cons(us, _) with (rest) => λ x => match x {
+                Inl(w) => Read_as(args, len(params), answers, values_at(params, us, no_values(), 0, v, w, 0)),
+                Inr(y) => rest(y),
+            },
+        }
+    }
+
+    theorem knows_nothing(b: Open()): Knows(Table::empty(), b, Table::empty(), no_values()) { Knows { size: Refl(), each: λ n a no => Option::none_ne_some(a, (mapped(number_held, Table::get_empty::<Value>(n))).symm.trans(no), _) } }
+
+    // The arguments are the first open numbers.
+    fn with_arguments(params: List<Ty>, v: Vals(params)) → Open() { put_all(params)(λ _ => 0, 0, v) }
+
+    theorem arguments_mean(params: List<Ty>, v: Vals(params), b: Open(), agree: Agree(len(params), with_arguments(params, v), b)): All_mean(b, params)(opened(params)(0), v) ∧ All_hold(b, bounds(params)(0)) { opened_mean(params, λ _ => 0, 0, v, b, agree) }
+
+    theorem not_more(t, most, b: ℕ, h: 1 * t + 0 <= most, is: most = b): t <= b { by omega }
+
+    theorem end_works(args: ℕ → ℕ, params: List<Ty>, answers: Bool, v: Vals(params), bound: List<Term>, outs: Ways()):
+        Works(with_arguments(params, v), len(params), outs)(at_the_end(params, answers, bound, outs), λ x t => Ends_as(args, params, answers, v, outs)(x) → t <= terms_worth(args, bound))
+    {
+        match outs {
+            Nil => (),
+            Cons(us, _) with (ih) => ⟨λ ks w seen b t agree _ arrived none reads => {
+                let here := arrived(b, agree_self(_, b));
+                have none: enough(params, us, ks, seen, linear(len(params), answers, bound)) = [] := none;
+                match is: linear(len(params), answers, bound) generalizing (none) {
+                    None => match cons_ne_nil(_, _, none) {},
+                    Some(xs) => {
+                        let says := seen_right(params, us, knows_nothing(b), worth_just(b, 0), (arguments_mean(params, v, b, agree)).left, here.values, here.spent);
+                        let ⟨kept, _⟩ := check_right(says, 0, None, seen, here.facts, [Rule { low: [(1, spent)], high: xs }], 0, none);
+                        let same: Read_as(args, len(params), answers, values_at(params, us, no_values(), 0, v, w, t)) := Read_as { arguments: reads.arguments, answer: reads.answer, one: Refl() };
+                        not_more(t, _, _, kept, linear_is(same, bound, xs, is))
+                    },
+                }
+            }, ih⟩,
+        }
+    }
+
+    theorem plan_right(
+        p: Prices, f: Routine, c: Body(f), answers: Bool, plan: Plan, none: problems(p, f, c, answers, plan) = [], args: ℕ → ℕ, v: Vals(f.params), D: Does(), clock: Clock(D), r: Left(f.ways), h: Goes(D, f.ways, _, c)(start(f.params, v), r),
+        reads: Ends_as(args, f.params, answers, v, f.ways)(r)
+    ): time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= sum_worth(args, plan.bound)
+    {
+        rw(sum_is(args, plan.bound));
+        walk_right(p, rules_of(plan), D, clock, f.ways, _, c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, _, _, with_arguments(f.params, v), start(f.params, v), 0, λ b agree => {
+            let ⟨values, types⟩ := arguments_mean(f.params, v, b, agree);
+            Stands { values: knows_push_all(b, f.params)(_, _, no_values(), _, v, knows_nothing(b), values), facts: types, spent: worth_just(b, 0) }
+        }, end_works(args, f.params, answers, v, plan.bound, f.ways), none, r, h, reads)
+    }
+
+    // ## For a function
+    fn if_none<A>(xs: List<A>, n: ℕ) → Option<ℕ> {
+        match xs {
+            Nil => Some(n),
+            Cons(_, _) => None,
+        }
+    }
+
+    fn planned(p: Prices, f: Routine, c: Body(f), plan: Plan, v: Vals(f.params)) → Option<ℕ> { if_none(problems(p, f, c, false, plan), sum_worth(numbers(f.params)(v), plan.bound)) }
+
+    theorem ends_plainly(params: List<Ty>, v: Vals(params), outs: Ways()): ∀ x: Left(outs), Ends_as(numbers(params)(v), params, false, v, outs)(x) {
+        match outs {
+            Nil => λ _ => (),
+            Cons(us, _) with (ih) => λ x => match x {
+                Inl(w) => Read_as { arguments: λ _ _ => Refl(), answer: λ no => impossible_ft(no), one: Refl() },
+                Inr(y) => ih(y),
+            },
+        }
+    }
+
+    theorem planned_right(p: Prices, f: Routine, c: Body(f), plan: Plan, v: Vals(f.params), most: ℕ, is: planned(p, f, c, plan, v) = Some(most)): Takes(p, f, c, v, most) {
+        λ D clock r h => {
+            have is: if_none(problems(p, f, c, false, plan), sum_worth(numbers(f.params)(v), plan.bound)) = Some(most) := is;
+            match none: problems(p, f, c, false, plan) generalizing (is) {
+                Nil => {
+                    rw(-(Option::some_inj(_, _, is)));
+                    plan_right(p, f, c, false, plan, none, _, v, D, clock, r, h, ends_plainly(f.params, v, f.ways)(r))
+                },
+                Cons(_, _) => Option::none_ne_some(most, is, _),
+            }
+        }
+    }
+
+    theorem NativeCode::code_time_by_plan({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) }, plan: Plan, is: for_all(n.how)(planned(p, n.routine, c, plan)) = some_for(n.how)(most)): n.code_time_le(p, c, most) {
+        each_from(n.how)(most, _, _, λ v b is => planned_right(p, n.routine, c, plan, v, b, is), each_is(n.how)(_, most, is))
+    }
+
+    theorem NativeCode::time_by_plan({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, plan: Plan, is: for_all(n.how)(planned(p, n.routine, n.code, plan)) = some_for(n.how)(most)): n.time_le(p, most) { n.code_time_by_plan(plan, is) }
+}
