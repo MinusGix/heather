@@ -106,7 +106,7 @@ namespace Automaton {
     theorem goes_up::sorted(changes: List<u32>): goes_up(changes) → Sorted(changes) {
         match changes {
             [] => λ _ => (),
-            [first, ..rest] with (ih) => λ up => match rest generalizing (up, ih) {
+            [first, ..rest] with (ih) => λ up => match rest {
                 [] => ⟨λ _ m => match m {}, ()⟩,
                 [second, ..more] => {
                     have ⟨less, later⟩ := Bool::and_true_iff(_, _).mp(up);

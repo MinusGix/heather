@@ -107,7 +107,7 @@ namespace Automaton {
     }
 
     theorem second_fails(a, b: Bool, no: b → Empty): (a && b) = false {
-        match b generalizing (no) {
+        match b {
             true => false_elim(no(Refl())),
             false => match a {
                 _ => Refl()
@@ -442,7 +442,7 @@ namespace Automaton {
         have nothing: out.items.take((0: u64).toNat()).map(entry) = [] := cong(λ xs => xs.map(entry), _, _, take_zero(out.items));
         rw(nothing) in found;
         rw(lex);
-        match (lex::loop(Utf8::encode(text), n, out, fits, room)).run((out, 0, Nest { bits: 0, depth: 0 }, 0)) generalizing (found) {
+        match (lex::loop(Utf8::encode(text), n, out, fits, room)).run((out, 0, Nest { bits: 0, depth: 0 }, 0)) {
             Leave(answer) => match answer {
                 (None, _) => (),
                 (Some(_), _) => by ground(found),
