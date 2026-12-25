@@ -611,6 +611,8 @@ namespace Native {
             suffix(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             // It has no lanes either.
             lanes(_, _) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            peek => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
+            poke => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             // Places have a check of their own, in `lib/native/owning`.
             owning(_) => Effect::mk(Some(Refused::no_place(v)), Nil, Nil),
             _ => Effect::mk(None, Nil, [Held::other])
@@ -1524,6 +1526,9 @@ namespace Native {
         first(w: Width): Kind(may, h, v, Op::prefix(w)),
         last(w: Width): Kind(may, h, v, Op::suffix(w)),
         side(n: Nat, o: LaneOp): Kind(may, h, v, Op::lanes(n, o)),
+        // One word of the memory from Linux.
+        looks: Kind(may, h, v, Op::peek),
+        writes: Kind(may, h, v, Op::poke),
         places(o: Owning::Op): Kind(may, h, v, Op::owning(o))
     }
 
@@ -1535,6 +1540,8 @@ namespace Native {
             suffix(w) => Kind::last(w),
             lanes(n, o) => Kind::side(n, o),
             owning(o) => Kind::places(o),
+            peek => Kind::looks,
+            poke => Kind::writes,
             _ => Kind::keeps(_, Refl(), Refl(), Refl())
         }
     }
@@ -1586,6 +1593,8 @@ namespace Native {
             first(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             side(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            looks => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            writes => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             places(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _))
         }
     }
