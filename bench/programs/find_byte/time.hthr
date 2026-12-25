@@ -8,7 +8,6 @@ import native::native;
 import std::cost::native::adding_up;
 import std::cost::native::function;
 import std::cost::native::model;
-import std::cost::native::paying::answer;
 import std::cost::native::time;
 import std::cost::native::visits;
 import std::num;

@@ -734,7 +734,7 @@ impl Elab<'_, '_> {
                 self.check(arg, dom, d)?
             } else if matches!(param.kind.mode, Mode::Explicit | Mode::Mut) {
                 match self.recursive_defaults.iter().find(|(j, _)| *j == i).ok_or("missing recursive argument")?.1.clone() {
-                    defaults::Given::Value(default) => self.a.apply(default, &values)?,
+                    defaults::Given::Value(default) => self.a.default_after(default, &values)?,
                     defaults::Given::Tactic(name) => {
                         let hole = self.implicit(dom)?;
                         self.leave_open(at, dom, hole, self.proving, Some(name));
@@ -937,7 +937,7 @@ impl Elab<'_, '_> {
                 self.proof_from_scope(at, (a, left.after(b)), modes.get(i).and_then(Parameter::label))?
             } else {
                 let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
-                self.a.apply(default, &prefix)?
+                self.a.default_after(default, &prefix)?
             };
             if defaults.is_some() {
                 prefix.push(arg)

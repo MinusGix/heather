@@ -52,17 +52,17 @@ import self::x86;
 namespace Native {
     // ## The code
 
-    // The address of the first word there can be, and the one of the word that the caller means.
+    // The address of the first word there can be, and the one of the item that the caller means.
     fn load_first → Instr { Asm::movImm(Size::b64, Gpr::r11, 0x10_0000_0000) }
 
-    fn from_number → Instr {
-        Instr::move(Move::lea(Size16Up::b64, Gpr::rdi, Does::scaled(Gpr::r11, Gpr::rdi, Scale::x8, BitVec::ofNat(0))))
+    fn from_number(item: Width) → Instr {
+        Instr::move(Move::lea(Size16Up::b64, Gpr::rdi, Does::scaled(Gpr::r11, Gpr::rdi, scale_of(item), BitVec::ofNat(0))))
     }
 
-    fn entrance_code → List<Instr> { [load_first, from_number] }
+    fn entrance_code(item: Width) → List<Instr> { [load_first, from_number(item)] }
 
     // The jump goes so far on.
-    fn entrance_lines(by_: Bits(64)) → List<AsmLine> { lines_of(entrance_code) ++ [jmp_line(by_)] }
+    fn entrance_lines(item: Width, by_: Bits(64)) → List<AsmLine> { lines_of(entrance_code(item)) ++ [jmp_line(by_)] }
 
     // The two registers that the entrance changes aren't this one.
     struct Spared(p: ℕ) {
@@ -254,7 +254,7 @@ namespace Native {
     }
 
     fn same_entrance(a, b: Entrance) → Bool {
-        and_then(same(a.name, b.name), and_then(both_same(same_all(same_ty, a.rest)(b.rest)), both_same(same_all(same_all(same_ty), a.ways)(b.ways))))
+        and_then(both_same(same_width(a.item, b.item)), and_then(same(a.name, b.name), and_then(both_same(same_all(same_ty, a.rest)(b.rest)), both_same(same_all(same_all(same_ty), a.ways)(b.ways)))))
     }
 
     theorem same_from<A>({ a, b: A }, o: Option<a = b>, h: both_same(o)): a = b {
@@ -267,7 +267,8 @@ namespace Native {
     theorem same_entrance_is(a, b: Entrance, h: same_entrance(a, b)): a = b {
         let x := both_true(_, _, h);
         let y := both_true(_, _, x.snd);
-        cong_args(λ(n: ℕ) (us: List<Ty> × Ways) => Entrance::mk(n, us.fst, us.snd), same_sound(_, _, x.fst), cong_args(λ(r: List<Ty>) (w: Ways) => (r, w), same_from(_, y.fst), same_from(_, y.snd)))
+        let z := both_true(_, _, y.snd);
+        cong_args(λ(i: Width × ℕ) (us: List<Ty> × Ways) => Entrance::mk(i.fst, i.snd, us.fst, us.snd), cong_args(λ(i: Width) (n: ℕ) => (i, n), same_from(_, x.fst), same_sound(_, _, y.fst)), cong_args(λ(r: List<Ty>) (w: Ways) => (r, w), same_from(_, z.fst), same_from(_, z.snd)))
     }
 
     fn has_entrance(e: Entrance, es: List<Entrance>) → Bool {
@@ -309,23 +310,30 @@ namespace Native {
         match es {
             [] => λ _ => [],
             [e, .._] with (rest) =>
-                λ at_ => entrance_lines(jump_from(at_, to(e.inside()))) ++ rest(at_ + entrance_size),
+                λ at_ => entrance_lines(e.item, jump_from(at_, to(e.inside()))) ++ rest(at_ + entrance_size),
         }
     }
 
-    theorem entrance_sized(by_: Bits(64)): code_size(entrance_lines(by_)) = entrance_size { Refl() }
+    theorem entrance_sized(item: Width, by_: Bits(64)): code_size(entrance_lines(item, by_)) = entrance_size {
+        match item {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
 
-    theorem entrance_parts(la: Linear, by_: Bits(64)):
-        past_lines(la, entrance_lines(by_)) = after_bytes(after_bytes(la, 14), 5)
+    theorem entrance_parts(item: Width, la: Linear, by_: Bits(64)):
+        past_lines(la, entrance_lines(item, by_)) = after_bytes(after_bytes(la, 14), 5)
     {
-        past_size(la, entrance_lines(by_)).trans(after_two(la, 14, 5).symm)
+        past_size(la, entrance_lines(item, by_)).trans(map_eq(after_bytes(la), _, _, entrance_sized(item, by_)).trans(after_two(la, 14, 5).symm))
     }
 
     // Where it is, it jumps to the routine.
-    theorem entrance_goes(base: Linear, at_, to: ℕ):
-        past_lines(after_bytes(base, at_), entrance_lines(jump_from(at_, to))).add(jump_from(at_, to)) = after_bytes(base, to)
+    theorem entrance_goes(item: Width, base: Linear, at_, to: ℕ):
+        past_lines(after_bytes(base, at_), entrance_lines(item, jump_from(at_, to))).add(jump_from(at_, to)) = after_bytes(base, to)
     {
-        map_eq(λ(a: Linear) => a.add(jump_from(at_, to)), _, _, entrance_parts(_, _).trans(map_eq(λ(a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to))
+        map_eq(λ(a: Linear) => a.add(jump_from(at_, to)), _, _, entrance_parts(item, _, _).trans(map_eq(λ(a: Linear) => after_bytes(a, 5), _, _, after_two(base, at_, 14)))).trans(jump_there(base, at_ + 14, 5, to))
     }
 
     // The code of one of them is where the layout says.
@@ -335,18 +343,18 @@ namespace Native {
     ):
         (at_: ℕ)
             → Lines(own, after_bytes(base, at_), entrances_code(to, es)(at_))
-            → Lines(own, after_bytes(base, entrance_start(es)(at_, e)), entrance_lines(jump_from(entrance_start(es)(at_, e), to(e.inside()))))
+            → Lines(own, after_bytes(base, entrance_start(es)(at_, e)), entrance_lines(e.item, jump_from(entrance_start(es)(at_, e), to(e.inside()))))
     {
         match es {
             [] => impossible_ft(in_),
             [x, ..es] with (ih) => λ at_ h => {
-                let mine := entrance_lines(jump_from(at_, to(x.inside())));
+                let mine := entrance_lines(x.item, jump_from(at_, to(x.inside())));
                 let two := lines_append(own, _, mine, entrances_code(to, es)(at_ + entrance_size), h);
                 match bool_dec(same_entrance(x, e)) {
                     Inl(yes) =>
-                        eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), yes, eq_subst_r(λ(e: Entrance) => Lines(own, after_bytes(base, at_), entrance_lines(jump_from(at_, to(e.inside())))), same_entrance_is(x, e, yes), two.fst)),
+                        eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(e.item, jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), yes, eq_subst_r(λ(e: Entrance) => Lines(own, after_bytes(base, at_), entrance_lines(e.item, jump_from(at_, to(e.inside())))), same_entrance_is(x, e, yes), two.fst)),
                     Inr(no) =>
-                        eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), no, ih(map_eq(λ(b: Bool) => either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ(a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd))),
+                        eq_subst_l(λ(b: Bool) => Lines(own, after_bytes(base, way(b, at_, entrance_start(es)(at_ + entrance_size, e))), entrance_lines(e.item, jump_from(way(b, at_, entrance_start(es)(at_ + entrance_size, e)), to(e.inside())))), no, ih(map_eq(λ(b: Bool) => either(b, has_entrance(e, es)), _, _, no).symm.trans(in_))(at_ + entrance_size, eq_subst_r(λ(a: Linear) => Lines(own, a, entrances_code(to, es)(at_ + entrance_size)), after_two(base, at_, entrance_size), two.snd))),
                 }
             },
         }
@@ -357,7 +365,7 @@ namespace Native {
     }
 
     theorem same_entrance_self(e: Entrance): same_entrance(e, e) {
-        both_hold(_, _, same_self(e.name), both_hold(_, _, some_same_(same_all_self(same_ty, same_ty_self, e.rest)), some_same_(same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), e.ways))))
+        both_hold(_, _, some_same_(same_width_self(e.item)), both_hold(_, _, same_self(e.name), both_hold(_, _, some_same_(same_all_self(same_ty, same_ty_self, e.rest)), some_same_(same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), e.ways)))))
     }
 
     theorem either_first_(a, b: Bool, h: a = true): either(a, b) { eq_subst_l(λ(a: Bool) => either(a, b), h, Refl()) }
@@ -412,8 +420,8 @@ namespace Native {
     {
         match es {
             [] => λ _ => (),
-            [_, .._] with (ih) =>
-                λ at_ => encoded_both(_, _, encoded_both(_, _, encoded_lines(entrance_code), (Inl(Refl()), ())), ih(_)),
+            [e, .._] with (ih) =>
+                λ at_ => encoded_both(_, _, encoded_both(_, _, encoded_lines(entrance_code(e.item)), (Inl(Refl()), ())), ih(_)),
         }
     }
 

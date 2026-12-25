@@ -739,7 +739,7 @@ fn dot_member_at(source: &str, pos: u32) -> Option<String> {
 /// `Option<Nat>` or `std::core::option::Option<A>`.
 pub fn type_head_name(ty: &str) -> Option<String> {
     let s = ty.trim();
-    let end = s.find(|c: char| !c.is_alphanumeric() && c != '_' && c != ':').unwrap_or(s.len());
+    let end = s.find(|c: char| !heather_syntax_v2::in_name(c) && c != ':').unwrap_or(s.len());
     let short = s[..end].trim_matches(':').rsplit("::").next()?;
     (!short.is_empty()).then(|| short.to_owned())
 }

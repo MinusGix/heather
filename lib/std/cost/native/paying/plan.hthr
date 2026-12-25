@@ -1,4 +1,12 @@
-// The time of a function whose loops pay: from a plan to a theorem.
+// The time of a function whose loops share a way: from a plan to a theorem.
+//
+// `json_scan` has a loop over the text, and in it one that looks for the end of a string and one for the end of a number.
+// Each of the three can take `n` rounds. Counted one by one (counting.hthr), that is `n²`. But where an inner loop
+// stops, the outer one goes on, so all of them share one way of `n` bytes. Here each byte pays for the
+// rounds that go past it, and no byte pays twice.
+//
+// It is the method of amortized costs, with the places in the text as what is saved. Heather finds who pays (find.hthr),
+// and checks it (walk.hthr). That the check is right is proved (right.hthr).
 //
 // A plan (`Plan`) has the rules for each loop, and a bound. Nobody has to believe it. If the walk through the
 // code has no trouble with it (`problems`), then each run takes at most the bound (`plan_right`).
@@ -13,7 +21,7 @@ import self::walk;
 import std::core;
 import std::core::loop;
 import std::cost::native::formula;
-import std::cost::native::function;
+import std::cost::native::claim;
 import std::cost::native::notes;
 import std::cost::native::time;
 import std::data::list::list;
@@ -329,5 +337,22 @@ namespace Native {
         is: for_all(n.how)(planned(p, n.routine, n.code, plan)) = some_for(n.how)(most),
     ): n.time_le(p, most) {
         n.code_time_by_plan(plan, is)
+    }
+
+    fn paid_by(p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params)) → Option<ℕ> {
+        match plan {
+            None => None,
+            Some(plan) => planned(p, f, c, plan, v),
+        }
+    }
+
+    theorem paid_right(
+        p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), most: ℕ,
+        is: paid_by(p, f, c, plan, v) = Some(most),
+    ): Takes(p, f, c, v, most) {
+        λ D clock r h => match plan {
+            None => Option::none_ne_some(most, is, _),
+            Some(plan) => planned_right(p, f, c, plan, v, most, is)(D, clock, r, h),
+        }
     }
 }

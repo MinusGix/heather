@@ -7,7 +7,7 @@ import std::core::relation::laws;
 // input error without a final rounding step.
 fn cLe(x, y: CReal) → Sort { real_le(x.at, y.at) }
 
-fn cLt(x, y: CReal) → Sort { Gap(x.at, y.at) }
+fn cLt(x, y: CReal) → Sort { CReal::Gap(x.at, y.at) }
 
 fn cApart(x, y: CReal) → Sort { cLt(x, y) ∨ cLt(y, x) }
 
@@ -118,7 +118,7 @@ theorem clt_sample(x, y: CReal, h: cLt(x, y), n: ℕ, p: h.start <= n): rLt(x.at
 }
 
 theorem clt_trans(x, y, z: CReal, h: cLt(x, y), g: cLt(y, z)): cLt(x, z) {
-    Gap::mk(h.k, h.start + g.start, λ(n: ℕ, p: h.start + g.start <= n) => rle_trans(radd(x.at(n), inv_succ(h.k)), y.at(n), z.at(n), h.persists(n, le_trans(h.start, h.start + g.start, n, le_add_l(h.start, g.start), p)), rle_of_lt(y.at(n), z.at(n), clt_sample(y, z, g, n, le_trans(g.start, h.start + g.start, n, le_add_r(h.start, g.start), p)))))
+    CReal::Gap::mk(h.k, h.start + g.start, λ(n: ℕ, p: h.start + g.start <= n) => rle_trans(radd(x.at(n), inv_succ(h.k)), y.at(n), z.at(n), h.persists(n, le_trans(h.start, h.start + g.start, n, le_add_l(h.start, g.start), p)), rle_of_lt(y.at(n), z.at(n), clt_sample(y, z, g, n, le_trans(g.start, h.start + g.start, n, le_add_r(h.start, g.start), p)))))
 }
 
 theorem cle_of_lt(x, y: CReal, h: cLt(x, y)): cLe(x, y) { λ(g: cLt(y, x)) => clt_irrefl(x, clt_trans(x, y, x, h, g)) }
@@ -126,7 +126,7 @@ theorem cle_of_lt(x, y: CReal, h: cLt(x, y)): cLe(x, y) { λ(g: cLt(y, x)) => cl
 theorem ofRat_lt(x, y: Rat, h: rLt(x, y)): cLt(ofRat(x), ofRat(y)) {
     let d := rsub(y, x);
     let k := d.den();
-    Gap::mk(k, 0, λ(n: ℕ, p: 0 <= n) => le_of_le_of_same(radd(x, inv_succ(k)), radd(x, d), y, radd_le_mono_l(inv_succ(k), d, x, rle_of_lt(inv_succ(k), d, small_step(d, sub_pos(y, x, h)))), add_sub_self(x, y)))
+    CReal::Gap::mk(k, 0, λ(n: ℕ, p: 0 <= n) => le_of_le_of_same(radd(x, inv_succ(k)), radd(x, d), y, radd_le_mono_l(inv_succ(k), d, x, rle_of_lt(inv_succ(k), d, small_step(d, sub_pos(y, x, h)))), add_sub_self(x, y)))
 }
 
 theorem lt_of_ofRat_lt(x, y: Rat, h: cLt(ofRat(x), ofRat(y))): rLt(x, y) {
@@ -164,7 +164,7 @@ theorem cneg_at(x: CReal, n: ℕ): rSame(real_neg(x).at(n), rneg(x.at(n))) {
 }
 
 theorem cgap(x, y: CReal, k, s: ℕ, p: (n: ℕ) → s <= n → rLe(radd(x.at(n), inv_succ(k)), y.at(n))): cLt(x, y) {
-    Gap::mk(k, s, p)
+    CReal::Gap::mk(k, s, p)
 }
 
 theorem cneg_lt(x, y: CReal, h: cLt(x, y)): cLt(real_neg(y), real_neg(x)) {

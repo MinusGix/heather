@@ -159,6 +159,14 @@ std::data::uf::constraints::Constraints::joined
 std::data::uf::constraints::Watched::joined
 std::data::uf::examples::apart
 std::data::uf::examples::$test
+std::data::uf::examples::because
+std::data::uf::examples::follows
+std::data::uf::examples::no_reason
+std::data::uf::examples::why
+std::data::vec::sorted_vec::SortedVec::gap_for::loop_eq
+std::data::vec::sorted_vec::SortedVec::gap_for_around
+std::data::vec::sorted_vec::SortedVec::search
+std::data::vec::sorted_vec::in_order_once
 # std::finite: an example that computes, and theorems about pairs and sets (issues/small-kernel-opens-structures-first.md)
 std::finite::product::FinSet::has_lists
 std::finite::product::List::has_row
@@ -801,8 +809,11 @@ std::text::regex::line_search::SearchTable::next
 std::text::regex::line_search::SearchTable::next_right
 std::text::regex::line_search::SearchTable::stop_right
 std::text::regex::marks::Marks::takes_letter
+std::text::regex::near::few_walks::loop_eq
+std::text::regex::near::few_walks_find
 std::text::regex::near::find_near_finds
 std::text::regex::near::goes_near_is
+std::text::regex::near::line_has_is
 std::text::regex::near::next_line_near
 std::text::regex::near::side_of_line
 std::text::regex::near_tables::Pattern::count_near_is
@@ -902,6 +913,7 @@ std::world::console::Screen::write_true
 std::world::console::cut_parts
 std::world::copy::copy_next
 std::world::copy_lines::Finds::print_next
+std::world::copy_lines::copy_lines::drains
 std::world::copy_lines::copy_lines::loop_is
 std::world::copy_lines::copy_lines::tells
 std::world::disk::LinuxDisk::read
@@ -911,6 +923,8 @@ std::world::disk::OpenedFile::less
 std::world::disk::StandardDisk::less
 std::world::disk::StandardDisk::opened
 std::world::disk::Thing::asked_less
+std::world::each_file::EachFile::gives_from
+std::world::each_file::EachFile::round
 std::world::error::Error::known
 std::world::error::$test
 std::world::error::says_number

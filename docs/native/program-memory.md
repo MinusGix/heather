@@ -144,7 +144,8 @@ Most of that is the proof. It says something about each of the 45 routines *in t
 | --- | --- |
 | The old vector is used after a `push`: `let old := all; all.push(1); old[0]` | works. The code reads `old[0]` before the `push`. If both are changed, it makes two vectors, each with its own items |
 | The same, and the vector came from whoever called the function | refused, with the place in the source: nothing says there how to make a second one |
-| The items are something else than a `u64` | not yet: `RoomVec<u8>` and a vector of vectors |
+| The items are `u8`, `u16` or `u32` | works. They lie packed, so a `RoomVec<u8>` with a million items has about a million bytes. The program gets the memory's routines for the widths that it uses, four for each |
+| The items are vectors | not yet |
 | One function does much with vectors, such as two of them and two loops that print | can be over the 100 million steps that one proof may take. The message says to split it into shorter functions |
 | It prints much | it works, and it is slow: [each digit is a request to Linux](../../issues/write-number-asks-linux-for-each-digit.md). Of the 1.4 s for two million numbers into `/dev/null`, more than half is that |
 | `main` computes for long with a number that stands in the source: `squares(1000)` | [can't be compiled](../../issues/constant-in-main-is-computed-by-the-kernel.md), with or without a vector. The kernel computes it too while it checks the proof |

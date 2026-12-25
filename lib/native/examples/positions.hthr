@@ -1,0 +1,37 @@
+// A position that is known to be inside of a buffer: `Index(xs, u64)` is one word in machine code.
+//
+// Whoever has one reads `xs[i]` without a test, and needs no proof for it.
+import native::forms;
+import native::native;
+import std::data::list::index;
+import std::word;
+import native::examples::once;
+
+// The first place of a byte.
+fn place_of(xs: List<u8>, n: u64, x: u8, fits: n.toNat() <= xs.len()) → Option<Index(xs, u64)> {
+    let mut i := 0;
+    while i < n {
+        if xs[i] = x {
+            return Some(Index { at: i, inside: by omega });
+        }
+        i := i + 1;
+    }
+    None
+}
+
+fn place_of::native → Native(place_of) { by read }
+
+fn byte_at(xs: List<u8>, i: Index(xs, u64)) → u8 { xs[i] }
+
+fn byte_at::native → Native(byte_at) { by read }
+
+fn clear_at(xs: List<u8>, i: Index(xs, u64)) → List<u8> {
+    let mut xs := xs;
+    xs[i] := 0;
+    xs
+}
+
+fn clear_at::native → Native(clear_at) { by read }
+
+// No loop, call, branch or store.
+theorem byte_at_once: Native::counts(byte_at::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }

@@ -1,6 +1,7 @@
 // How a program writes a text with values in it, `errors.write(f"cat: {name}: {why}")`, if it has no place for it: one part
 // after the other. The equations say that this is the same, call for call.
 import std::word;
+import std::world::each_file;
 import std::world::error;
 import std::world::in_bytes;
 import std::world::output;
@@ -59,3 +60,20 @@ fn Errors::told_in_bytes::native → Native(Errors::told_in_bytes) { by read }
 register native Errors::told_in_bytes::native;
 
 register native Errors::told_in_bytes_is;
+
+// The line about a file that can't be read, for every program that goes through files.
+fn Errors::complains(self: &mut InBytes<Errors>, program, name: Text, why: Error) → Result<Unit, Error> {
+    complain(&mut self, program, name, why)
+}
+
+theorem Errors::complains_is(out: InBytes<Errors>, program, name: Text, why: Error):
+    complain(out, program, name, why) = Errors::complains(out, program, name, why)
+{
+    Refl()
+}
+
+fn Errors::complains::native → Native(Errors::complains) { by read }
+
+register native Errors::complains::native;
+
+register native Errors::complains_is;

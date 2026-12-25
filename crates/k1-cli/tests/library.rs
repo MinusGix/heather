@@ -130,7 +130,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         functor_preserves_inverse BZ2::loop_ne_refl path_assoc Yoneda::fully_faithful Yoneda::eta Yoneda::beta \
         Yoneda::natural_obj Yoneda::natural_functor curry_adjunction product_associativity pullback_pasting \
         list_join_assoc option_join_assoc nat_comp_example"),
-    ("std", "std::data", "XorFilter::no_false_negatives uf_find_is_root uf_find_compress_valid uf_union_parents \
+    ("std", "std::data", "XorFilter::no_false_negatives SortedVec::has_iff_mem SortedVec::mem_insert SortedVec::mem_remove Index::followed uf_find_is_root uf_find_compress_valid uf_union_parents \
         eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
         cc_rollback_close FenwickTree::prefix_add FenwickTree::prefix_of nth_window nth_put_window seg_lookup_modify_other seg_query_modify SummaryMap::get_insert \
         SummaryMap::get_remove SummaryMap::to_map_insert SummaryMap::to_map_remove SummaryMap::depth_bound SummaryMap::mem_overlapping SummaryMap::overlaps_iff \

@@ -367,12 +367,11 @@ namespace Pattern {
         }
     }
 
-    // **Whether it is somewhere in the line.**
-    theorem in_line_iff(p: Pattern, line: List<ℕ>): p.in_line().run(line) ↔ p.Within(line) {
-        have run :=
-            follow_iff([p], Open::at(Nothing, [p]), line)([], Open::at(Nothing, [p]), Open::at_knows([p], Place { behind: [], ahead: line }));
-        have places := later_iff(line)([]);
-        run.trans(iff_or_congr(one_begins_iff, Iff::refl).trans(places)).trans(⟨
+    // It is in a line if the line can be cut in two and it begins there.
+    theorem within_iff({ p: Pattern }, { line: List<ℕ> }):
+        (∃ u, v: List<ℕ>, line = u ++ v ∧ p.Begins(Place { behind: u.rev() ++ [], ahead: v })) ↔ p.Within(line)
+    {
+        ⟨
             λ ⟨u, v, whole, begins⟩ => ⟨
                 Place { behind: u.rev() ++ [], ahead: v },
                 {
@@ -385,7 +384,15 @@ namespace Pattern {
                 rw(rev_involutive(a.behind), append_nil(a.behind));
                 begins
             }⟩,
-        ⟩)
+        ⟩
+    }
+
+    // **Whether it is somewhere in the line.**
+    theorem in_line_iff(p: Pattern, line: List<ℕ>): p.in_line().run(line) ↔ p.Within(line) {
+        have run :=
+            follow_iff([p], Open::at(Nothing, [p]), line)([], Open::at(Nothing, [p]), Open::at_knows([p], Place { behind: [], ahead: line }));
+        have places := later_iff(line)([]);
+        run.trans(iff_or_congr(one_begins_iff, Iff::refl).trans(places)).trans(within_iff)
     }
 
     theorem never_later(ahead: List<ℕ>): ∀ behind: List<ℕ>, ¬(Later([], ahead)(behind)) {
@@ -463,26 +470,6 @@ namespace Regex {
         }
     }
 
-    theorem alike_refl(r: Regex, c: ℕ): r.alike(c, c) {
-        match r {
-            Range(_, _) => same_bit_iff(_, _).mpr(Refl()),
-            Seq(_, _) with (f, g) => by ground(f, g, alike),
-            Alt(_, _) with (f, g) => by ground(f, g, alike),
-            Star(_) with (f) => f,
-            _ => Refl(),
-        }
-    }
-
-    theorem alike_trans(r: Regex, { c, d, e: ℕ }): r.alike(c, d) → r.alike(d, e) → r.alike(c, e) {
-        match r {
-            Range(_, _) => λ h g => same_bit_iff(_, _).mpr(same_bit_iff(_, _).mp(h).trans(same_bit_iff(_, _).mp(g))),
-            Seq(_, _) with (f, g) => λ h k => by ground(f, g, h, k, alike),
-            Alt(_, _) with (f, g) => λ h k => by ground(f, g, h, k, alike),
-            Star(_) with (f) => f,
-            _ => λ _ _ => Refl(),
-        }
-    }
-
     // One of them leads where the other does.
     theorem deriv_alike(r: Regex, { c, e: ℕ }): r.alike(c, e) → r.deriv_simp(c) = r.deriv_simp(e) {
         match r {
@@ -528,31 +515,93 @@ namespace Regex {
         }
     }
 
-    // Where the ranges start, and where they are over.
-    fn cuts(r: Regex) → List<ℕ> {
+    // Its ranges of letters. Nothing else in it looks at a letter.
+    fn ranges(r: Regex) → List<Span()> {
         match r {
-            Range(lo, hi) => [lo, hi + 1],
-            Seq(a, b) => a.cuts() ++ b.cuts(),
-            Alt(a, b) => a.cuts() ++ b.cuts(),
-            Star(s) => s.cuts(),
+            Range(lo, hi) => [(lo, hi)],
+            Seq(a, b) => a.ranges() ++ b.ranges(),
+            Alt(a, b) => a.ranges() ++ b.ranges(),
+            Star(s) => s.ranges(),
             _ => [],
         }
     }
 
-    theorem cuts_alike(r: Regex, { c, e: ℕ }): SameClass(r.cuts(), c, e) → r.alike(c, e) {
+    // Each of the ranges has both letters or none.
+    fn SameIn(ranges: List<Span()>, c, e: ℕ) → Sort {
+        ∀ r ∈ ranges, in_range(r.fst, r.snd, c) = in_range(r.fst, r.snd, e)
+    }
+
+    theorem ranges_alike(r: Regex, { c, e: ℕ }): SameIn(r.ranges(), c, e) → r.alike(c, e) {
         match r {
-            Range(lo, hi) => λ same => {
-                have low := same(lo, Inl(Refl()));
-                have high := same(hi + 1, Inr(Inl(Refl())));
-                have same: in_range(lo, hi, c) = in_range(lo, hi, e) := by ground(low, high, in_range);
-                same_bit_iff(_, _).mpr(same)
-            },
+            Range(lo, hi) => λ same => same_bit_iff(_, _).mpr(same((lo, hi), Inl(Refl()))),
             Seq(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Alt(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Star(_) with (f) => f,
             _ => λ _ => Refl(),
+        }
+    }
+
+    // Where a range starts, and where one is over.
+    fn ends(ranges: List<Span()>) → List<ℕ> { ranges.flat_map(λ r => [r.fst, r.snd + 1]) }
+
+    theorem ends_tell(
+        { ranges: List<Span()> }, { c, e: ℕ },
+        same: SameClass(ends(ranges), c, e),
+    ): SameIn(ranges, c, e) {
+        λ r m => {
+            have low := same(r.fst, List::mem_flat_map.mpr(⟨r, m, Inl(Refl())⟩));
+            have high := same(r.snd + 1, List::mem_flat_map.mpr(⟨r, m, Inr(Inl(Refl()))⟩));
+            by ground(low, high, in_range)
+        }
+    }
+
+    // Which of the ranges have the letter, as a number with a bit for each.
+    fn key(ranges: List<Span()>, c: ℕ) → ℕ {
+        match ranges {
+            [] => 0,
+            [r, ..rest] => 2 * key(rest, c) + if in_range(r.fst, r.snd, c) { 1 } else { 0 },
+        }
+    }
+
+    theorem key_is({ ranges: List<Span()> }, { c, e: ℕ }): SameIn(ranges, c, e) → key(ranges, c) = key(ranges, e) {
+        match ranges {
+            [] => λ _ => Refl(),
+            [r, .._] with (ih) => λ same => {
+                have first := same(r, Inl(Refl()));
+                have rest := ih(λ x m => same(x, Inr(m)));
+                rw(key, first, rest);
+                Refl()
+            },
+        }
+    }
+
+    theorem key_tells(ranges: List<Span()>, { c, e: ℕ }): key(ranges, c) = key(ranges, e) → SameIn(ranges, c, e) {
+        match ranges {
+            [] => λ _ _ m => match m {},
+            [r, ..rest] with (ih) => λ same x m => {
+                have both: in_range(r.fst, r.snd, c) = in_range(r.fst, r.snd, e) ∧ key(rest, c) = key(rest, e) := {
+                    rw(key) in same;
+                    match in_range(r.fst, r.snd, c) {
+                        true => match in_range(r.fst, r.snd, e) {
+                            true => ⟨Refl(), by omega⟩,
+                            false => false_elim(by omega),
+                        },
+                        false => match in_range(r.fst, r.snd, e) {
+                            true => false_elim(by omega),
+                            false => ⟨Refl(), by omega⟩,
+                        },
+                    }
+                };
+                match m {
+                    Inl(first) => {
+                        rw(first);
+                        both.left
+                    },
+                    Inr(m) => ih(both.right, x, m),
+                }
+            },
         }
     }
 }
@@ -572,26 +621,6 @@ namespace Pattern {
             Seq(p, q) => p.alike(c, e) && q.alike(c, e),
             Alt(p, q) => p.alike(c, e) && q.alike(c, e),
             Star(p) => p.alike(c, e),
-        }
-    }
-
-    theorem alike_refl(p: Pattern, c: ℕ): p.alike(c, c) {
-        match p {
-            Plain(r) => r.alike_refl(c),
-            At(_) => same_side_iff.mpr(Refl()),
-            Seq(_, _) with (f, g) => by ground(f, g, alike),
-            Alt(_, _) with (f, g) => by ground(f, g, alike),
-            Star(_) with (f) => f,
-        }
-    }
-
-    theorem alike_trans(p: Pattern, { c, d, e: ℕ }): p.alike(c, d) → p.alike(d, e) → p.alike(c, e) {
-        match p {
-            Plain(r) => r.alike_trans,
-            At(_) => λ h g => same_side_iff.mpr(same_side_iff.mp(h).trans(same_side_iff.mp(g))),
-            Seq(_, _) with (f, g) => λ h k => by ground(f, g, h, k, alike),
-            Alt(_, _) with (f, g) => λ h k => by ground(f, g, h, k, alike),
-            Star(_) with (f) => f,
         }
     }
 
@@ -706,39 +735,27 @@ namespace Pattern {
         }
     }
 
-    // Where one side stops and another begins.
-    fn side_cuts → List<ℕ> { word_letters.flat_map(λ r => [r.lo, r.hi + 1]) }
-
-    fn cuts(p: Pattern) → List<ℕ> {
+    fn ranges(p: Pattern) → List<Regex::Span()> {
         match p {
-            Plain(r) => r.cuts(),
-            At(_) => side_cuts,
-            Seq(p, q) => p.cuts() ++ q.cuts(),
-            Alt(p, q) => p.cuts() ++ q.cuts(),
-            Star(p) => p.cuts(),
+            Plain(r) => r.ranges(),
+            At(_) => word_letters,
+            Seq(p, q) => p.ranges() ++ q.ranges(),
+            Alt(p, q) => p.ranges() ++ q.ranges(),
+            Star(p) => p.ranges(),
         }
     }
 
-    theorem side_cuts_alike({ c, e: ℕ }, same: Regex::SameClass(side_cuts, c, e)): same_side(c, e) {
-        have each: ∀ r ∈ word_letters, (r.lo <= c && c <= r.hi) = (r.lo <= e && e <= r.hi) := λ r m => {
-            have low := same(r.lo, List::mem_flat_map.mpr(⟨r, m, Inl(Refl())⟩));
-            have high := same(r.hi + 1, List::mem_flat_map.mpr(⟨r, m, Inr(Inl(Refl()))⟩));
-            by ground(low, high)
-        };
-        same_side_iff.mpr({
-            rw(Side::of, any_same(word_letters, each));
-            Refl()
-        })
-    }
-
-    theorem cuts_alike(p: Pattern, { c, e: ℕ }): Regex::SameClass(p.cuts(), c, e) → p.alike(c, e) {
+    theorem ranges_alike(p: Pattern, { c, e: ℕ }): Regex::SameIn(p.ranges(), c, e) → p.alike(c, e) {
         match p {
-            Plain(r) => r.cuts_alike,
-            At(_) => side_cuts_alike,
+            Plain(r) => r.ranges_alike,
+            At(_) => λ same => same_side_iff.mpr({
+                rw(Side::of, any_same(word_letters, same));
+                Refl()
+            }),
             Seq(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Alt(_, _) with (f, g) =>
-                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ cut m => same(cut, Mem::append.mpr(Inl(m)))), g(λ cut m => same(cut, Mem::append.mpr(Inr(m))))⟩),
+                λ same => Bool::and_true_iff(_, _).mpr(⟨f(λ x m => same(x, Mem::append.mpr(Inl(m)))), g(λ x m => same(x, Mem::append.mpr(Inr(m))))⟩),
             Star(_) with (f) => f,
         }
     }
