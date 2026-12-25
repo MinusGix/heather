@@ -39,35 +39,35 @@ import x86::Init::Basic::{ List::map };
 
 namespace Conversion {
     // Convert the given lanes of `x` and put the results into `rest`.
-    fn lanes({ n, m: Nat }, k: Conversion, rounding: Rounding, lanes: List<Nat>, x: Bits(n), rest: Bits(m)) → Sem(Bits(m)) { FloatEnv::computeLanes(Conversion::reporting(rounding, k), lanes, rest, |c, i| Conversion::apply(c, Size::bits(Conversion::target(k)), Bits::lane(x, Size::bits(Conversion::source(k)), i), k)) }
+    fn lanes({ n, m: ℕ }, k: Conversion, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), rest: Bits(m)) → Sem(Bits(m)) { FloatEnv::computeLanes(Conversion::reporting(rounding, k), lanes, rest, λ c i => Conversion::apply(c, k.target().bits(), x.lane(k.source().bits(), i), k)) }
 
     // The same for a source that may be read twice.
-    fn lanesFrom({ n, m: Nat }, k: Conversion, rounding: Rounding, lanes: List<Nat>, read: VecSource → Sem(Bits(n)), src: VecSource, rest: Bits(m)) → Sem(Bits(m)) { FloatEnv::computeFrom(Conversion::reporting(rounding, k), lanes, rest, read, src, |x, c, i| Conversion::apply(c, Size::bits(Conversion::target(k)), Bits::lane(x, Size::bits(Conversion::source(k)), i), k)) }
+    fn lanesFrom({ n, m: ℕ }, k: Conversion, rounding: Rounding, lanes: List<ℕ>, read: VecSource → Sem(Bits(n)), src: VecSource, rest: Bits(m)) → Sem(Bits(m)) { FloatEnv::computeFrom(Conversion::reporting(rounding, k), lanes, rest, read, src, λ x c i => Conversion::apply(c, k.target().bits(), x.lane(k.source().bits(), i), k)) }
 }
 
 namespace Unary {
     fn convert(operands: Unary<FloatSource>, k: Conversion) → Sem(Unit) {
-        let v = Unary::operands(FloatSource::source, Conversion::target(k), operands);
-        let count = Conversion::count(k, Shape::bits(v.shape));
-        let read = VecOperand::readSource(v.shape with { lane = Conversion::source(k) }, count * Size::bits(Conversion::source(k)));
+        let v := Unary::operands(FloatSource::source, k.target(), operands);
+        let count := k.count(Shape::bits(v.shape));
+        let read := VecOperand::readSource(v.shape with { lane = k.source() }, count * k.source().bits());
         let lanes <- VecMemory::activeAmong(List::range(count), v.shape.masking);
-        let rounding = Unary::rounding(FloatSource::rounding, operands);
-        VecOperand::writeLanes(v.shape, v.dst, (<- Conversion::lanesFrom(k, rounding, lanes, read, v.right, bv(0, count * Size::bits(Conversion::target(k))))))
+        let rounding := Unary::rounding(FloatSource::rounding, operands);
+        VecOperand::writeLanes(v.shape, v.dst, (<- k.lanesFrom(rounding, lanes, read, v.right, bv(0, count * k.target().bits()))))
     }
 }
 
 namespace SimdConvert {
-    fn convertInteger(sz: Size, k: Conversion, encoding: Encoding, rounding: Rounding, dst, left: VReg, src: GprMem) → Sem(Unit) { VecOperand::writeVec(encoding, dst, (<- Conversion::lanes(k, rounding, [0], (<- GprMem::read(sz, src)), (<- VecOperand::readVec(128, left))))) }
+    fn convertInteger(sz: Size, k: Conversion, encoding: Encoding, rounding: Rounding, dst, left: VReg, src: GprMem) → Sem(Unit) { VecOperand::writeVec(encoding, dst, (<- k.lanes(rounding, [0], (<- GprMem::read(sz, src)), (<- VecOperand::readVec(128, left))))) }
 }
 
 namespace Merged {
-    fn convert(sz: Size, k: Conversion, v: Merged<Unit, GprMem>) → Sem(Unit) { SimdConvert::convertInteger(sz, k, Merged::encoding(v), Rounding::mxcsr, Merged::dst(v), Merged::left(v), Merged::src(v)) }
+    fn convert(sz: Size, k: Conversion, v: Merged<Unit, GprMem>) → Sem(Unit) { SimdConvert::convertInteger(sz, k, v.encoding(), Rounding::mxcsr, v.dst(), v.left(), v.src()) }
 }
 
 namespace SimdConvert {
     fn convertToGpr(k: Conversion, dst: Gpr, src: ScalarSource) → Sem(Unit) {
-        let s = ScalarSource::shape(Conversion::source(k), src);
-        Registers::setGpr(dst, (<- Conversion::lanes(k, ScalarSource::rounding(src), [0], (<- VecOperand::readScalar(s, ScalarSource::source(src))), bv(0, 64))))
+        let s := ScalarSource::shape(k.source(), src);
+        Registers::setGpr(dst, (<- k.lanes(src.rounding(), [0], (<- VecOperand::readScalar(s, src.source())), bv(0, 64))))
     }
 
     // A memory access, which Intel exempts from alignment checking.
@@ -75,15 +75,15 @@ namespace SimdConvert {
 
     // Denormal sources are not reported.
     fn execVcvtph2ps(v: VecShape::Operands, rounding: Rounding) → Sem(Unit) {
-        let s = v.shape;
+        let s := v.shape;
         let x <- halfAccess(VecOperand::readSource(s with { lane = Size::b16 }, Shape::bits(s) / 2, v.right));
-        VecOperand::writeLanes(s, v.dst, (<- FloatEnv::computeLanes(rounding, (<- VecMemory::activeLanes(s)), bv(0, Shape::bits(s)), |c, i| FloatResult::without(Convert::convertFloat(Precision::half, Precision::single, c, Bits::lane(x, 16, i)), [FloatException::denormal]))))
+        VecOperand::writeLanes(s, v.dst, (<- FloatEnv::computeLanes(rounding, (<- VecMemory::activeLanes(s)), bv(0, Shape::bits(s)), λ c i => Convert::convertFloat(Precision::half, Precision::single, c, x.lane(16, i)).without([FloatException::denormal]))))
     }
 }
 
 namespace VecDest {
     // Fault if writing `n` bits would.
-    fn probe(s: VecShape::Shape, n: Nat, z: VecDest) → Sem(Unit) {
+    fn probe(s: VecShape::Shape, n: ℕ, z: VecDest) → Sem(Unit) {
         match z {
             reg(_, _, _) => Sem::pure(()),
             mem(evex(_, Some(_)), dst, _) => {
@@ -91,9 +91,9 @@ namespace VecDest {
                 let dst <- VecMemory::opmaskBase(dst);
                 let lanes <- VecMemory::maskedAccess(s, n, dst, AccessKind::write);
                 <- VecMemory::probeEnds(s.lane, dst, lanes);
-                Sem::void(VecMemory::lanePieces(s.lane, dst, AccessKind::write, lanes))
+                VecMemory::lanePieces(s.lane, dst, AccessKind::write, lanes).void()
             },
-            mem(_, dst, _) => Sem::void(ReadWrite::locateMem(dst, n / 8, AccessKind::write))
+            mem(_, dst, _) => ReadWrite::locateMem(dst, n / 8, AccessKind::write).void()
         }
     }
 }
@@ -101,11 +101,11 @@ namespace VecDest {
 namespace SimdConvert {
     // The store may fault before or after exceptions are recorded. SDM 3A 7.9.
     fn execVcvtps2ph(v: VecDest, rounding: Rounding, mode: Option<RoundMode>) → Sem(Unit) {
-        let s = VecDest::shape(Size::b16, v);
+        let s := VecDest::shape(Size::b16, v);
         let probes <- Sem::shows(Choice::halfStoreFaultsFirst);
         <- Sem::when(probes, halfAccess(VecDest::probe(s, Shape::bits(s) / 2, v)));
-        let x <- VecOperand::readVec(Shape::bits(s), VecDest::src(v));
-        let y <- FloatEnv::computeLanesOn(true, rounding, (<- VecMemory::activeLanes(VecDest::shape(Size::b32, v))), bv(0, Shape::bits(s) / 2), |c, i| Convert::convertFloat(Precision::single, Precision::half, c with { mode = Option::getD(mode, c.mode) }, Bits::lane(x, 32, i)));
+        let x <- VecOperand::readVec(Shape::bits(s), v.src());
+        let y <- FloatEnv::computeLanesOn(true, rounding, (<- VecMemory::activeLanes(VecDest::shape(Size::b32, v))), bv(0, Shape::bits(s) / 2), λ c i => Convert::convertFloat(Precision::single, Precision::half, c with { mode = mode.getD(c.mode) }, x.lane(32, i)));
         <- Sem::when((! probes) || (<- Sem::anyBool), Progress::commitProgress);
         match v {
             reg(_, dst, _) => VecOperand::writeLanes(s, dst, y),
@@ -114,20 +114,20 @@ namespace SimdConvert {
     }
 
     fn execVcvt2ps2phx(v: VecShape::Operands, rounding: Rounding) → Sem(Unit) {
-        let source = if (<- Sem::shows(Choice::vcvt2ps2phxReadsAll)) { Shape::noFaultSuppression(v.shape) } else { v.shape };
+        let source := if (<- Sem::shows(Choice::vcvt2ps2phxReadsAll)) { Shape::noFaultSuppression(v.shape) } else { v.shape };
         let low <- VecOperand::readSource(source with { lane = Size::b32 }, Shape::bits(v.shape), v.right);
         let high <- VecOperand::readVec(Shape::bits(v.shape), v.left);
         let quiet <- Sem::shows(Choice::vcvt2ps2phxNeverFaults);
-        let reporting = if quiet { Rounding::neverFaulting(rounding) } else { rounding };
-        VecOperand::writeLanes(v.shape, v.dst, (<- Conversion::lanes(Conversion::float(IeeePrecision::single, IeeePrecision::half), reporting, (<- VecMemory::activeLanes(v.shape)), BitVec::append(high, low), high)))
+        let reporting := if quiet { rounding.neverFaulting() } else { rounding };
+        VecOperand::writeLanes(v.shape, v.dst, (<- Conversion::float(IeeePrecision::single, IeeePrecision::half).lanes(reporting, (<- VecMemory::activeLanes(v.shape)), high.append(low), high)))
     }
 }
 
 namespace Operands {
     // Lane `i` of the right source gives byte `i` of a result half as long.
-    fn narrowToBytes(v: VecShape::Operands, f: Nat → Bits(16) → Bits(8)) → Sem(Unit) {
+    fn narrowToBytes(v: VecShape::Operands, f: ℕ → Bits(16) → Bits(8)) → Sem(Unit) {
         let x <- VecOperand::readSource(Shape::noFaultSuppression(v.shape), Shape::bits(v.shape), v.right);
-        let bytes = List::map(|i| f(i, Bits::lane(x, 16, i)), Shape::lanes(v.shape));
+        let bytes := List::map(λ i => f(i, x.lane(16, i)), Shape::lanes(v.shape));
         VecOperand::writeLanes(v.shape with { lane = Size::b8 }, v.dst, Bits::ofList(Shape::bits(v.shape) / 2, bytes))
     }
 }
@@ -143,8 +143,8 @@ namespace Format8 {
 
 namespace TooLarge {
     fn forInput(tooLarge: TooLarge, format: Format8) → Sem(Bits(16) → TooLarge) {
-        let infinite = if (<- FloatEnv::follows(Format8::sparesInfinity(format))) { TooLarge::notFinite } else { tooLarge };
-        Sem::pure(|x| if Ieee::isInfinity(Ieee::half, x) { infinite } else { tooLarge })
+        let infinite := if (<- FloatEnv::follows(format.sparesInfinity())) { TooLarge::notFinite } else { tooLarge };
+        Sem::pure(λ x => if Ieee::isInfinity(Ieee::half, x) { infinite } else { tooLarge })
     }
 }
 
@@ -152,13 +152,13 @@ namespace SimdConvert {
     // The biases are bytes of `left`.
     fn convertBiased(format: Format8, rule: Bits(16) → TooLarge, v: VecShape::Operands) → Sem(Unit) {
         let biases <- VecOperand::readVec(Shape::bits(v.shape), v.left);
-        let stride = if (<- FloatEnv::follows(ChipResult::biasesAdjacent)) { 1 } else { 2 };
+        let stride := if (<- FloatEnv::follows(ChipResult::biasesAdjacent)) { 1 } else { 2 };
         let skips <- FloatEnv::follows(ChipResult::biasSkipsDenormal);
-        Operands::narrowToBytes(v, |i, x| {
-            let biased = Format8::biased(format, rule(x), Bits::lane(biases, 8, stride * i), x);
+        Operands::narrowToBytes(v, λ i x => {
+            let biased := format.biased(rule(x), biases.lane(8, stride * i), x);
             {
-                let denormal = Ieee::subnormal(Ieee::half, Ieee::unpack(Ieee::half, Mxcsr::initial, x));
-                if skips && denormal { Format8::nearest(format, rule(x), x) } else { biased }
+                let denormal := Ieee::subnormal(Ieee::half, Ieee::unpack(Ieee::half, Mxcsr::initial, x));
+                if skips && denormal { format.nearest(rule(x), x) } else { biased }
             }
         })
     }
@@ -174,8 +174,8 @@ namespace Elements {
 
     fn pick(x: Bits(32), y: Elements) → Bits(16) {
         match y {
-            odd => Bits::lane(x, 16, 1),
-            _ => Bits::lane(x, 16, 0)
+            odd => x.lane(16, 1),
+            _ => x.lane(16, 0)
         }
     }
 }
@@ -184,54 +184,54 @@ namespace SimdConvert {
     // VCVTNEE VCVTNEO VBCSTNE
     fn run(x: SimdConvert) → Sem(Unit) {
         match x {
-            packed(k, v) => Unary::convert(v, k),
+            packed(k, v) => v.convert(k),
             scalar(src, dst, operands) => {
-                let v = Scalar::operands(FloatScalar::source, Precision::lane(IeeePrecision::precision(dst)), operands);
-                let read = VecOperand::readScalar(v.shape with { lane = Precision::lane(IeeePrecision::precision(src)) });
+                let v := Scalar::operands(FloatScalar::source, dst.precision().lane(), operands);
+                let read := VecOperand::readScalar(v.shape with { lane = src.precision().lane() });
                 let lanes <- VecMemory::activeAmong([0], v.shape.masking);
-                VecOperand::writeScalar(v.shape, v.dst, (<- Conversion::lanesFrom(Conversion::float(src, dst), Scalar::rounding(operands), lanes, read, v.right, (<- VecOperand::readVec(128, v.left)))))
+                VecOperand::writeScalar(v.shape, v.dst, (<- Conversion::float(src, dst).lanesFrom(operands.rounding(), lanes, read, v.right, (<- VecOperand::readVec(128, v.left)))))
             },
-            fromGpr(sign, size, p, v) => Merged::convert(Size32Up::size(size), Conversion::fromInt(sign, Size32Up::embed(size), p), v),
-            fromGprStatic(sign, size, p, mode, dst, left, src) => convertInteger(Size32Up::size(size), Conversion::fromInt(sign, Size32Up::embed(size), p), Encoding::evex, Rounding::static(mode), dst, left, src),
-            toGpr(fraction, p, sign, size, dst, src) => convertToGpr(Conversion::toInt(fraction, p, sign, Size32Up::embed(size)), dst, src),
+            fromGpr(sign, size, p, v) => Merged::convert(size.size(), Conversion::fromInt(sign, size.embed(), p), v),
+            fromGprStatic(sign, size, p, mode, dst, left, src) => convertInteger(size.size(), Conversion::fromInt(sign, size.embed(), p), Encoding::evex, Rounding::static(mode), dst, left, src),
+            toGpr(fraction, p, sign, size, dst, src) => convertToGpr(Conversion::toInt(fraction, p, sign, size.embed()), dst, src),
             toGprSaturated(p, sign, size, dst, src) => convertToGpr(Conversion::toSaturated(p, sign, size), dst, ScalarSource::evex(src)),
             fromMmx(p, dst, src) => {
-                let x <- MmxMem::read(src);
-                VecOperand::writeVec(Encoding::legacy, dst, (<- Conversion::lanes(Conversion::fromInt(Sign::signed, Size16Up::b32, SsePrecision::ieee(p)), Rounding::mxcsr, [0, 1], x, (<- VecOperand::readVec(128, dst)))))
+                let x <- src.read();
+                VecOperand::writeVec(Encoding::legacy, dst, (<- Conversion::fromInt(Sign::signed, Size16Up::b32, p.ieee()).lanes(Rounding::mxcsr, [0, 1], x, (<- VecOperand::readVec(128, dst)))))
             },
             toMmx(fraction, p, dst, src) => {
-                let lane = Precision::lane(SsePrecision::precision(p));
-                let x <- MmxOperand::loadForMmx(VecOperand::readSource(Shape::whole(Encoding::legacy, Length::v128, lane), 2 * Size::bits(lane), VecMem::source(src)));
-                MmxOperand::writeMmx(dst, (<- Conversion::lanes(Conversion::toInt(fraction, SsePrecision::ieee(p), Sign::signed, Size16Up::b32), Rounding::mxcsr, [0, 1], x, bv(0, 64))))
+                let lane := p.precision().lane();
+                let x <- MmxOperand::loadForMmx(VecOperand::readSource(Shape::whole(Encoding::legacy, Length::v128, lane), 2 * lane.bits(), src.source()));
+                MmxOperand::writeMmx(dst, (<- Conversion::toInt(fraction, p.ieee(), Sign::signed, Size16Up::b32).lanes(Rounding::mxcsr, [0, 1], x, bv(0, 64))))
             },
             vcvtph2ps(v) => execVcvtph2ps(Unary::operands(FloatScalar::source, Size::b32, v), Unary::rounding(FloatScalar::rounding, v)),
             vcvtps2ph(v, mode) => execVcvtps2ph(v, Rounding::mxcsr, mode),
             vcvtps2phSae(masking, dst, src, mode) => execVcvtps2ph(VecDest::reg(VecForm::evex(Length::v512, masking), dst, src), Rounding::sae, mode),
             vcvtneps2bf16(operands) => {
-                let v = Unary::operands(|x| x, Size::b32, operands);
+                let v := Unary::operands(λ x => x, Size::b32, operands);
                 let x <- VecOperand::readSource(v.shape, Shape::bits(v.shape), v.right);
                 VecOperand::writeLanes(v.shape with { lane = Size::b16 }, v.dst, Convert::toBfloat16Lanes(Shape::bits(v.shape) / 2, x))
             },
-            vcvtne2ps2bf16(v) => Operands::run(Packed::operands(|x| x, Size::b16, v), Shape::allLanesOf(Size::b32), |n, _, high, low| Convert::toBfloat16Lanes(n, BitVec::append(high, low))),
-            vcvt2ps2phx(v) => execVcvt2ps2phx(Packed::operands(FloatSource::source, Size::b16, v), Packed::rounding(v)),
+            vcvtne2ps2bf16(v) => Operands::run(Packed::operands(λ x => x, Size::b16, v), Shape::allLanesOf(Size::b32), λ n _ high low => Convert::toBfloat16Lanes(n, high.append(low))),
+            vcvt2ps2phx(v) => execVcvt2ps2phx(Packed::operands(FloatSource::source, Size::b16, v), v.rounding()),
             halfToFp8(format, tooLarge, v) => {
-                let rule <- TooLarge::forInput(tooLarge, format);
-                Operands::narrowToBytes(Unary::operands(|x| x, Size::b16, v), |_, x| Format8::nearest(format, rule(x), x))
+                let rule <- tooLarge.forInput(format);
+                Operands::narrowToBytes(Unary::operands(λ x => x, Size::b16, v), λ _ x => format.nearest(rule(x), x))
             },
             halfPairToFp8(format, tooLarge, v) => {
-                let rule <- TooLarge::forInput(tooLarge, format);
-                Operands::run(Packed::operands(|x| x, Size::b8, v), Shape::allLanesOf(Size::b16), |n, _, high, low| Bits::ofLanes(n, 8, |i| {
-                    let x = Bits::lane(BitVec::append(high, low), 16, i);
-                    Format8::nearest(format, rule(x), x)
+                let rule <- tooLarge.forInput(format);
+                Operands::run(Packed::operands(λ x => x, Size::b8, v), Shape::allLanesOf(Size::b16), λ n _ high low => Bits::ofLanes(n, 8, λ i => {
+                    let x := Bits::lane(high.append(low), 16, i);
+                    format.nearest(rule(x), x)
                 }))
             },
-            biasedToFp8(format, tooLarge, v) => { convertBiased(format, (<- TooLarge::forInput(tooLarge, format)), Packed::operands(|x| x, Size::b16, v)) },
+            biasedToFp8(format, tooLarge, v) => { convertBiased(format, (<- tooLarge.forInput(format)), Packed::operands(λ x => x, Size::b16, v)) },
             vcvthf82ph(operands) => {
-                let v = Unary::operands(VecMem::source, Size::b16, operands);
+                let v := Unary::operands(VecMem::source, Size::b16, operands);
                 let x <- VecOperand::readSource(v.shape with { lane = Size::b8 }, Shape::bits(v.shape) / 2, v.right);
-                VecOperand::writeLanes(v.shape, v.dst, Bits::ofLanes(Shape::bits(v.shape), 16, |i| Format8::toHalf(Bits::lane(x, 8, i), Format8::hf8)))
+                VecOperand::writeLanes(v.shape, v.dst, Bits::ofLanes(Shape::bits(v.shape), 16, λ i => Format8::toHalf(x.lane(8, i), Format8::hf8)))
             },
-            loadSingles(format, elements, length, dst, src) => Operands::run(VecShape::Operands(shape = Shape::whole(Encoding::vex, VexLength::length(length), Size::b16), dst = dst, left = dst, right = Elements::source(src, elements)), Shape::faultSuppression, |_, _, _, x| Lanes::mapLanes(32, |pair| Format16::toSingle(Elements::pick(pair, elements), format), x))
+            loadSingles(format, elements, length, dst, src) => Operands::run(VecShape::Operands(shape = Shape::whole(Encoding::vex, length.length(), Size::b16), dst = dst, left = dst, right = Elements::source(src, elements)), Shape::faultSuppression, λ _ _ _ x => Lanes::mapLanes(32, λ pair => Format16::toSingle(Elements::pick(pair, elements), format), x))
         }
     }
 }

@@ -32,8 +32,8 @@ class Bitwise<A> {
     and: A → A → A,
     or: A → A → A,
     xor: A → A → A,
-    shl: A → Nat → A,
-    shr: A → Nat → A
+    shl: A → ℕ → A,
+    shr: A → ℕ → A
 }
 
 class Logic<A> {
@@ -113,12 +113,12 @@ namespace DecidableEq {
         }
     }
 
-    fn pair<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>, a, b: Pair<A, B>) → Bool { beq(a.fst, b.fst) && beq(a.snd, b.snd) }
+    fn pair<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>, a, b: A × B) → Bool { beq(a.fst, b.fst) && beq(a.snd, b.snd) }
 
     fn list<A>(inst d: DecidableEq<A>, a, b: List<A>) → Bool {
         match (a, b) {
-            (Cons(x, xs), Cons(y, ys)) => beq(x, y) && list(xs, ys),
-            (Nil, Nil) => true,
+            ([x, ..xs], [y, ..ys]) => beq(x, y) && list(xs, ys),
+            ([], []) => true,
             (_, _) => false
         }
     }
@@ -132,7 +132,7 @@ instance<A>(inst d: DecidableEq<A>) DecidableEq<Option<A>> {
     beq := DecidableEq::option
 }
 
-instance<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>) DecidableEq<Pair<A, B>> {
+instance<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>) DecidableEq<A × B> {
     beq := DecidableEq::pair
 }
 
@@ -145,26 +145,26 @@ instance<A>(inst d: DecidableEq<A>) DecidableEq<List<A>> {
 namespace List {
     fn map<A, B>(f: A → B, xs: List<A>) → List<B> {
         match xs {
-            Nil => Nil,
-            Cons(x, rest) => Cons(f(x), map(f, rest))
+            [] => [],
+            [x, ..rest] => [f(x), ..map(f, rest)]
         }
     }
 
     fn foldr<A, B>(f: A → B → B, b: B, xs: List<A>) → B {
         match xs {
-            Nil => b,
-            Cons(x, rest) => f(x, foldr(f, b, rest))
+            [] => b,
+            [x, ..rest] => f(x, foldr(f, b, rest))
         }
     }
 
     fn reverse_onto<A>(xs, done: List<A>) → List<A> {
         match xs {
-            Nil => done,
-            Cons(x, rest) => reverse_onto(rest, Cons(x, done))
+            [] => done,
+            [x, ..rest] => reverse_onto(rest, [x, ..done])
         }
     }
 
-    fn reverse<A>(xs: List<A>) → List<A> { reverse_onto(xs, Nil) }
+    fn reverse<A>(xs: List<A>) → List<A> { xs.reverse_onto([]) }
 }
 
 namespace Option {

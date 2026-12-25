@@ -24,11 +24,11 @@ import x86::Syntax::General;
 import x86::Syntax::Operand;
 
 namespace Arithmetic {
-    fn logicFlags({ n: Nat }, x: Bits(n)) → FlagChange { FlagChange::leaving(|f| Scalar::resultFlags(x, f) with { cf = false, of = false }, [Flag::af], ChipResult::logic, _, [x]) }
+    fn logicFlags({ n: ℕ }, x: Bits(n)) → FlagChange { FlagChange::leaving(λ f => Scalar::resultFlags(x, f) with { cf = false, of = false }, [Flag::af], ChipResult::logic, _, [x]) }
 }
 
 namespace AluOp {
-    fn flags({ n: Nat }, a, b, x: Bits(n), x': AluOp) → FlagChange {
+    fn flags({ n: ℕ }, a, b, x: Bits(n), x': AluOp) → FlagChange {
         match x' {
             add => FlagChange::exact(Scalar::addFlags(a, b, x)),
             sub => FlagChange::exact(Scalar::subFlags(a, b, x)),
@@ -41,30 +41,30 @@ namespace AluOp {
 
 namespace Arithmetic {
     fn comparePair({ size: Size }, p: TwoOperands(size)) → Sem(Unit) {
-        let a <- RegMem::read(TwoOperands::left(p));
-        let b <- TwoOperands::readRight(p);
+        let a <- p.left().read();
+        let b <- p.readRight();
         Registers::setFlags(Scalar::compareFlags(a, b))
     }
 
-    fn testPair({ size: Size }, left: RegMem(size), right: RegImm(size)) → Sem(Unit) { FlagChange::write(logicFlags((<- RegMem::read(left)) & (<- RegImm::read(right)))) }
+    fn testPair({ size: Size }, left: RegMem(size), right: RegImm(size)) → Sem(Unit) { logicFlags((<- left.read()) & (<- right.read())).write() }
 }
 
 namespace Guard {
     // The operands are read even if the condition fails. APX 3.1.3.2.1.
     fn over(g: Guard, comparison: Sem(Unit)) → Sem(Unit) {
-        let holds = SourceCond::holds((<- Sem::regs).flags, g.cond);
+        let holds := SourceCond::holds((<- Sem::regs).flags, g.cond);
         <- comparison;
-        Sem::when(! holds, Registers::setFlags(|f| f with { of = g.of, sf = g.sf, zf = g.zf, cf = g.cf, pf = g.cf, af = false }))
+        Sem::when(! holds, Registers::setFlags(λ f => f with { of = g.of, sf = g.sf, zf = g.zf, cf = g.cf, pf = g.cf, af = false }))
     }
 }
 
 namespace Arithmetic {
-    fn productFlags({ n: Nat }, u: ChipResult, a, b: Bits(n), overflows: Bool) → FlagChange { FlagChange::leaving(|f: Flags| f with { cf = overflows, of = overflows }, [Flag::pf, Flag::af, Flag::zf, Flag::sf], u, _, [a, b]) }
+    fn productFlags({ n: ℕ }, u: ChipResult, a, b: Bits(n), overflows: Bool) → FlagChange { FlagChange::leaving(λ(f: Flags) => f with { cf = overflows, of = overflows }, [Flag::pf, Flag::af, Flag::zf, Flag::sf], u, _, [a, b]) }
 
-    fn lowProduct({ n: Nat }, effect: FlagEffect, a, b: Bits(n)) → Sem(Bits(n)) {
-        let product = Sign::product(Sign::signed, a, b);
-        <- FlagEffect::write(productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, n, product)), effect);
-        Sem::pure(Bits::slice(product, 0, n))
+    fn lowProduct({ n: ℕ }, effect: FlagEffect, a, b: Bits(n)) → Sem(Bits(n)) {
+        let product := Sign::signed.product(a, b);
+        <- FlagEffect::write(productFlags(ChipResult::imul, a, b, Sign::signed.overflows(n, product)), effect);
+        Sem::pure(product.slice(0, n))
     }
 
     // The upper half of a product or dividend.
@@ -78,71 +78,71 @@ namespace Arithmetic {
     fn run(x: Arithmetic) → Sem(Unit) {
         match x {
             alu(op, _, operands, effect) => {
-                let b <- Ndd::readSource(operands);
-                Ndd::modifyWithFlags(Ndd::dest(operands), |a| AluOp::apply(a, b, op), |a, x| FlagEffect::write(AluOp::flags(a, b, x, op), effect))
+                let b <- operands.readSource();
+                operands.dest().modifyWithFlags(λ a => AluOp::apply(a, b, op), λ a x => FlagEffect::write(AluOp::flags(a, b, x, op), effect))
             },
             withCarry(op, _, operands) => {
-                let carry = (<- Sem::regs).flags.cf;
-                let b <- Ndd::readSource(operands);
-                let a <- Ndd::modify(Ndd::dest(operands), |a| CarryOp::apply(carry, a, b, op));
-                Registers::setFlags(|f| CarryOp::flags(a, b, CarryOp::apply(carry, a, b, op), f, op))
+                let carry := (<- Sem::regs).flags.cf;
+                let b <- operands.readSource();
+                let a <- operands.dest().modify(λ a => CarryOp::apply(carry, a, b, op));
+                Registers::setFlags(λ f => CarryOp::flags(a, b, CarryOp::apply(carry, a, b, op), f, op))
             },
             adx(op, size, dst, src) => {
-                let flags = (<- Sem::regs).flags;
-                let a <- ReadWrite::readGpr(Size32Up::size(size), Ndd::left(dst));
-                let b <- RegMem::read(src);
-                let x = CarryOp::apply(AdxOp::read(flags, op), a, b, CarryOp::adc);
-                <- Ndd::write(Size32Up::size(size), x, dst);
-                Registers::setFlag(AdxOp::flag(op), Scalar::addFlags(a, b, x, flags).cf)
+                let flags := (<- Sem::regs).flags;
+                let a <- ReadWrite::readGpr(size.size(), dst.left());
+                let b <- src.read();
+                let x := CarryOp::apply(AdxOp::read(flags, op), a, b, CarryOp::adc);
+                <- Ndd::write(size.size(), x, dst);
+                Registers::setFlag(op.flag(), Scalar::addFlags(a, b, x, flags).cf)
             },
-            unary(op, _, dst, effect) => Ndd::modifyWithFlags(dst, |a| UnaryOp::apply(a, op), |a, x| FlagEffect::write(FlagChange::exact(|f| UnaryOp::flags(a, x, f, op)), effect)),
-            not(_, dst) => Sem::void(Ndd::modify(dst, |a| BitVec::complement(a))),
+            unary(op, _, dst, effect) => dst.modifyWithFlags(λ a => UnaryOp::apply(a, op), λ a x => FlagEffect::write(FlagChange::exact(λ f => UnaryOp::flags(a, x, f, op)), effect)),
+            not(_, dst) => dst.modify(λ a => a.complement()).void(),
             cmp(_, p) => comparePair(p),
             test(_, left, right) => testPair(left, right),
-            ccmp(guard, _, p) => Guard::over(guard, comparePair(p)),
-            ctest(guard, _, left, right) => Guard::over(guard, testPair(left, right)),
+            ccmp(guard, _, p) => guard.over(comparePair(p)),
+            ctest(guard, _, left, right) => guard.over(testPair(left, right)),
             mul(sign, size, src, effect) => { // MUL IMUL
                 let a <- ReadWrite::readGpr(size, Gpr::rax);
-                let b <- RegMem::read(src);
-                let product = Sign::product(sign, a, b);
-                <- ReadWrite::writeGpr(size, Gpr::rax, Bits::slice(product, 0, Size::bits(size)));
-                <- ReadWrite::writeReg(upperHalf(size), Bits::slice(product, Size::bits(size), Size::bits(size)));
-                FlagEffect::write(productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, Sign::overflows(sign, Size::bits(size), product)), effect)
+                let b <- src.read();
+                let product := sign.product(a, b);
+                <- ReadWrite::writeGpr(size, Gpr::rax, product.slice(0, size.bits()));
+                <- ReadWrite::writeReg(upperHalf(size), product.slice(size.bits(), size.bits()));
+                FlagEffect::write(productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, sign.overflows(size.bits(), product)), effect)
             },
-            imul(size, dst, src, effect) => { Ndd::write(Size16Up::size(size), (<- lowProduct(effect, (<- ReadWrite::readGpr(Size16Up::size(size), Ndd::left(dst))), (<- RegMem::read(src)))), dst) },
-            imulImm(size, dst, src, factor, effect) => { ReadWrite::writeGpr(Size16Up::size(size), dst, (<- lowProduct(effect, (<- RegMem::read(src)), factor))) },
-            imulzu(dst, src, factor, effect) => { ReadWrite::writeGprZx(dst, (<- lowProduct(effect, (<- RegMem::read(src)), factor))) },
+            imul(size, dst, src, effect) => { Ndd::write(size.size(), (<- lowProduct(effect, (<- ReadWrite::readGpr(size.size(), dst.left())), (<- src.read()))), dst) },
+            imulImm(size, dst, src, factor, effect) => { ReadWrite::writeGpr(size.size(), dst, (<- lowProduct(effect, (<- src.read()), factor))) },
+            imulzu(dst, src, factor, effect) => { ReadWrite::writeGprZx(dst, (<- lowProduct(effect, (<- src.read()), factor))) },
             mulx(size, high, low, src) => {
-                let product = Sign::product(Sign::unsigned, (<- ReadWrite::readGpr(Size32Up::size(size), Gpr::rdx)), (<- RegMem::read(src)));
-                ReadWrite::writeGprPair(Size32Up::size(size), high, low, product)
+                let product := Sign::unsigned.product((<- ReadWrite::readGpr(size.size(), Gpr::rdx)), (<- src.read()));
+                ReadWrite::writeGprPair(size.size(), high, low, product)
             },
             div(sign, size, src, effect) => { // DIV IDIV
-                let a = BitVec::append((<- ReadWrite::readReg(upperHalf(size))), (<- ReadWrite::readGpr(size, Gpr::rax)));
-                let b <- RegMem::read(src);
-                let dividend = Sign::magnitude(sign, (2 * Size::bits(size)) + 1, a);
-                let divisor = Sign::magnitude(sign, (2 * Size::bits(size)) + 1, b);
-                let quotient = Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
-                let remainder = Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
-                <- Sem::raiseIf(beq(Bits::toNat(b), 0) || Sign::overflows(sign, Size::bits(size), quotient), Exception::divideError);
-                <- ReadWrite::writeGpr(size, Gpr::rax, Bits::zext(Size::bits(size), quotient));
-                <- ReadWrite::writeReg(upperHalf(size), Bits::zext(Size::bits(size), remainder));
-                FlagEffect::write(FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(size) + Size::bits(size), b)]), effect)
+                let a := (<- ReadWrite::readReg(upperHalf(size))).append((<- ReadWrite::readGpr(size, Gpr::rax)));
+                let b <- src.read();
+                let dividend := sign.magnitude((2 * size.bits()) + 1, a);
+                let divisor := sign.magnitude((2 * size.bits()) + 1, b);
+                let quotient := Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
+                let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+                <- Sem::raiseIf(beq(b.toNat(), 0) || sign.overflows(size.bits(), quotient), Exception::divideError);
+                <- ReadWrite::writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient));
+                <- ReadWrite::writeReg(upperHalf(size), Bits::zext(size.bits(), remainder));
+                FlagEffect::write(FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(size.bits() + size.bits(), b)]), effect)
             },
             asciiAdjust(result) => { // AAA AAS
                 let old <- ReadWrite::readGpr(Size::b16, Gpr::rax);
-                let carry <- Adjusted::carries(result);
-                <- ReadWrite::writeGpr(Size::b16, Gpr::rax, (<- Adjusted::digits(result, carry)) & bv(0xFF0F, 16));
-                <- Registers::setFlags(|f| f with { cf = carry, af = carry });
+                let carry <- result.carries();
+                <- ReadWrite::writeGpr(Size::b16, Gpr::rax, (<- result.digits(carry)) & bv(0xFF0F, 16));
+                <- Registers::setFlags(λ f => f with { cf = carry, af = carry });
                 Registers::undefine(Adjusted::pick(ChipResult::aaa, ChipResult::aas, result), [old], [Flag::pf, Flag::zf, Flag::sf, Flag::of])
             },
             decimalAdjust(result) => { // DAA DAS
                 let a <- ReadWrite::readGpr(Size::b8, Gpr::rax);
                 let low <- Decimal::lowDigitCarries;
-                let high = blt(0x99, Bits::toNat(a)) || (<- Sem::regs).flags.cf;
-                let correction = (if low { bv(0x06, 9) } else { bv(0, 9) }) + (if high { bv(0x60, 9) } else { bv(0, 9) });
-                let x = Adjusted::apply(Bits::zext(9, a), correction, result);
+                let high := blt(0x99, a.toNat()) || (<- Sem::regs).flags.cf;
+                let correction := (if low { bv(0x06, 9) } else { bv(0, 9) }) + (if high { bv(0x60, 9) } else { bv(0, 9) });
+                let x := Adjusted::apply(Bits::zext(9, a), correction, result);
                 <- ReadWrite::writeGpr(Size::b8, Gpr::rax, Bits::zext(8, x));
-                <- Registers::setFlags(|f| Scalar::resultFlags(Bits::zext(8, x), f) with { cf = high || Bits::msb(x), af = low });
+                <- Registers::setFlags(λ f => Scalar::resultFlags(Bits::zext(8, x), f) with { cf = high || x.msb(), af = low });
                 Registers::undefine(Adjusted::pick(ChipResult::daa, ChipResult::das, result), [a], [Flag::of])
             },
             aam(base) => {

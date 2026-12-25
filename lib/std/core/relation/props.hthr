@@ -17,13 +17,13 @@ class Irreflexive<A>(R: A → A → Sort) {
 }
 
 class Total<A>(R: A → A → Sort) {
-    rel_total: (x, y: A) → Or<R(x, y), R(y, x)>,
+    rel_total: (x, y: A) → R(x, y) ∨ R(y, x),
 }
 
 // Identity is an equivalence on every carrier. Register it for Nat below.
 fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) { Equivalence::mk(Reflexive::mk(λ x => Refl()), Symmetric::mk(λ x y h => h.symm), RelTransitive::mk(λ x y z hxy hyz => hxy.trans(hyz))) }
 
-inst fn relid_nat_equivalence() → Equivalence<Nat>(RelId<Nat>) { relid_equivalence<Nat>() }
+inst fn relid_nat_equivalence() → Equivalence<ℕ>(RelId<ℕ>) { relid_equivalence<ℕ>() }
 
 // A map pulls a relation and its laws back to the domain.
 fn Pullback<A, B>(f: A → B, R: B → B → Sort) → A → A → Sort { λ x y => R(f(x), f(y)) }

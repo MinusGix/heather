@@ -3,24 +3,24 @@ import std::num::nat;
 
 // As in FIPS 180-4 §3.2, a rotation is the OR of two shifts. Counts
 // are unmasked and the complementary shift uses natural subtraction.
-fn rotation_rest(n, count: Nat) → Nat { sub(n, count) }
+fn rotation_rest(n, count: ℕ) → ℕ { sub(n, count) }
 
 namespace BitVec {
-    fn rotr({ n: Nat }, x: BitVec(n), count: Nat) → BitVec(n) { x.shift_right(count).bor(x.shift_left(rotation_rest(n, count))) }
+    fn rotr({ n: ℕ }, x: BitVec(n), count: ℕ) → BitVec(n) { x.shift_right(count).bor(x.shift_left(rotation_rest(n, count))) }
 
-    fn rotl({ n: Nat }, x: BitVec(n), count: Nat) → BitVec(n) { x.shift_left(count).bor(x.shift_right(rotation_rest(n, count))) }
+    fn rotl({ n: ℕ }, x: BitVec(n), count: ℕ) → BitVec(n) { x.shift_left(count).bor(x.shift_right(rotation_rest(n, count))) }
 
-    theorem rotr_shifts(n: Nat, x: BitVec(n), count: Nat): x.rotr(count) == x.shift_right(count).bor(x.shift_left(rotation_rest(n, count))) { Refl() }
+    theorem rotr_shifts(n: ℕ, x: BitVec(n), count: ℕ): x.rotr(count) = x.shift_right(count).bor(x.shift_left(rotation_rest(n, count))) { Refl() }
 
-    theorem rotl_shifts(n: Nat, x: BitVec(n), count: Nat): x.rotl(count) == x.shift_left(count).bor(x.shift_right(rotation_rest(n, count))) { Refl() }
+    theorem rotl_shifts(n: ℕ, x: BitVec(n), count: ℕ): x.rotl(count) = x.shift_left(count).bor(x.shift_right(rotation_rest(n, count))) { Refl() }
 
-    theorem rotl_eq_rotr(n: Nat, x: BitVec(n), count: Nat, fits: count <= n): x.rotl(count) == x.rotr(rotation_rest(n, count)) {
-        let r = rotation_rest(n, count);
-        J(|c: Nat, e: count == c| x.rotl(count) == x.shift_right(r).bor(x.shift_left(c)), bor_comm(x.shift_left(count), x.shift_right(r)), sub_sub_self(n, count, fits).symm)
+    theorem rotl_eq_rotr(n: ℕ, x: BitVec(n), count: ℕ, fits: count <= n): x.rotl(count) = x.rotr(rotation_rest(n, count)) {
+        let r := rotation_rest(n, count);
+        J(λ(c: ℕ, e: count = c) => x.rotl(count) = x.shift_right(r).bor(x.shift_left(c)), bor_comm(x.shift_left(count), x.shift_right(r)), sub_sub_self(n, count, fits).symm)
     }
 
-    theorem rotr_eq_rotl(n: Nat, x: BitVec(n), count: Nat, fits: count <= n): x.rotr(count) == x.rotl(rotation_rest(n, count)) {
-        let r = rotation_rest(n, count);
-        J(|c: Nat, e: count == c| x.rotr(count) == x.shift_left(r).bor(x.shift_right(c)), bor_comm(x.shift_right(count), x.shift_left(r)), sub_sub_self(n, count, fits).symm)
+    theorem rotr_eq_rotl(n: ℕ, x: BitVec(n), count: ℕ, fits: count <= n): x.rotr(count) = x.rotl(rotation_rest(n, count)) {
+        let r := rotation_rest(n, count);
+        J(λ(c: ℕ, e: count = c) => x.rotr(count) = x.shift_left(r).bor(x.shift_right(c)), bor_comm(x.shift_right(count), x.shift_left(r)), sub_sub_self(n, count, fits).symm)
     }
 }

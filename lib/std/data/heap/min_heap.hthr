@@ -18,8 +18,8 @@ import std::tactic::ground;
 
 struct MinHeap<A: Compare> {
     tree: HeapTree<A>,
-    ordered: ∥HeapTree::Ordered(tree)∥,
-    leaning: ∥HeapTree::Leaning(tree)∥,
+    ordered: ∥tree.Ordered()∥,
+    leaning: ∥tree.Leaning()∥,
 }
 
 namespace MinHeap<A: Compare> {
@@ -61,22 +61,22 @@ namespace MinHeap<A: Compare> {
 
 fn MinHeap::of<A: Compare>(xs: List<A>) → MinHeap<A> {
     match xs {
-        Nil => MinHeap::empty,
-        Cons(x, _) with (rest) => rest.insert(x)
+        [] => MinHeap::empty,
+        [x, .._] with (rest) => rest.insert(x)
     }
 }
 
 fn Option::before<A>(first: Option<A>, rest: List<A>) → List<A> {
     match first {
-        None => Nil,
-        Some(x) => Cons(x, rest),
+        None => [],
+        Some(x) => [x, ..rest],
     }
 }
 
 // The first `n` items, smallest first.
 fn MinHeap::take<A: Compare>(n: ℕ, h: MinHeap<A>) → List<A> {
     match n generalizing (h) {
-        0 => Nil,
+        0 => [],
         _ + 1 with (more) => h.first().before(more(h.rest())),
     }
 }
@@ -97,8 +97,8 @@ namespace MinHeap<A: Compare> {
 
     theorem items_of(xs: List<A>): (of(xs)).items() = Multiset::of(xs) {
         match xs {
-            Nil => Refl(),
-            Cons(x, t) with (ih) => Eq::trans(items_insert(of(t), x), by rw(ih, Multiset::of_cons(x, t))),
+            [] => Refl(),
+            [x, ..t] with (ih) => Eq::trans(items_insert(of(t), x), by rw(ih, Multiset::of_cons(x, t))),
         }
     }
 
@@ -143,7 +143,7 @@ namespace MinHeap<A: Compare> {
                     match none {}
                 },
             },
-            Succ(m) with (ih) => match Option::cases(h.first()) {
+            m + 1 with (ih) => match Option::cases(h.first()) {
                 Inl(none) => {
                     rw(take_succ(m, h), none);
                     ⟨Triv, λ a => by rw(first_none(none))⟩

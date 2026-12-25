@@ -35,31 +35,31 @@ import x86::Thread::VecSteps;
 import x86::Init::Basic::{ List::map };
 
 namespace Recipe {
-    fn part({ rest: List<Step> }, w: Span, r: VReg, next: Bits(Span::bits(w)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::part(w, r))), rest)) { Recipe::ask(Ask::vector(VecAsk::part(w, r)), rest, (), next) }
+    fn part({ rest: List<Step> }, w: Span, r: VReg, next: Bits(w.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::vector(VecAsk::part(w, r))), ..rest]) { Recipe::ask(Ask::vector(VecAsk::part(w, r)), rest, (), next) }
 
-    fn source({ rest: List<Step> }, s: VecShape::Shape, w: Span, x: VecSource, next: Bits(Span::bits(w)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::source(s, w, x))), rest)) { Recipe::ask(Ask::vector(VecAsk::source(s, w, x)), rest, (), next) }
+    fn source({ rest: List<Step> }, s: VecShape::Shape, w: Span, x: VecSource, next: Bits(w.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::vector(VecAsk::source(s, w, x))), ..rest]) { Recipe::ask(Ask::vector(VecAsk::source(s, w, x)), rest, (), next) }
 
-    fn pair({ rest: List<Step> }, s: VecShape::Shape, left: VReg, right: VecSource, next: Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))> → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::pair(s, left, right))), rest)) { Recipe::ask(Ask::vector(VecAsk::pair(s, left, right)), rest, (), next) }
+    fn pair({ rest: List<Step> }, s: VecShape::Shape, left: VReg, right: VecSource, next: Bits(Shape::bits(s)) × Bits(Shape::bits(s)) → Recipe(rest)) → Recipe([Step::ask(Ask::vector(VecAsk::pair(s, left, right))), ..rest]) { Recipe::ask(Ask::vector(VecAsk::pair(s, left, right)), rest, (), next) }
 
-    fn alignment({ rest: List<Step> }, x: Alignment, s: VecShape::Shape, a: Address, next: Atomicity → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::alignment(x, s, a))), rest)) { Recipe::ask(Ask::vector(VecAsk::alignment(x, s, a)), rest, (), next) }
+    fn alignment({ rest: List<Step> }, x: Alignment, s: VecShape::Shape, a: Address, next: Atomicity → Recipe(rest)) → Recipe([Step::ask(Ask::vector(VecAsk::alignment(x, s, a))), ..rest]) { Recipe::ask(Ask::vector(VecAsk::alignment(x, s, a)), rest, (), next) }
 
-    fn load({ rest: List<Step> }, s: VecShape::Shape, atomicity: Atomicity, a: Address, next: Bits(Shape::bits(s)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::load(s, a))), rest)) { Recipe::ask(Ask::vector(VecAsk::load(s, a)), rest, atomicity, next) }
+    fn load({ rest: List<Step> }, s: VecShape::Shape, atomicity: Atomicity, a: Address, next: Bits(Shape::bits(s)) → Recipe(rest)) → Recipe([Step::ask(Ask::vector(VecAsk::load(s, a))), ..rest]) { Recipe::ask(Ask::vector(VecAsk::load(s, a)), rest, atomicity, next) }
 
-    fn scalar({ rest: List<Step> }, s: VecShape::Shape, x: VecSource, next: Bits(Size::bits(s.lane)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::scalar(s, x))), rest)) { Recipe::ask(Ask::vector(VecAsk::scalar(s, x)), rest, (), next) }
+    fn scalar({ rest: List<Step> }, s: VecShape::Shape, x: VecSource, next: Bits(s.lane.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::vector(VecAsk::scalar(s, x))), ..rest]) { Recipe::ask(Ask::vector(VecAsk::scalar(s, x)), rest, (), next) }
 
-    fn shaSource({ rest: List<Step> }, x: VecMem, next: Bits(128) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::shaSource(x))), rest)) { Recipe::ask(Ask::vector(VecAsk::shaSource(x)), rest, (), next) }
+    fn shaSource({ rest: List<Step> }, x: VecMem, next: Bits(128) → Recipe(rest)) → Recipe([Step::ask(Ask::vector(VecAsk::shaSource(x))), ..rest]) { Recipe::ask(Ask::vector(VecAsk::shaSource(x)), rest, (), next) }
 
-    fn general({ rest: List<Step> }, sz: Size, x: GprMem, next: Bits(Size::bits(sz)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::general(sz, x))), rest)) { Recipe::ask(Ask::vector(VecAsk::general(sz, x)), rest, (), next) }
+    fn general({ rest: List<Step> }, sz: Size, x: GprMem, next: Bits(sz.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::vector(VecAsk::general(sz, x))), ..rest]) { Recipe::ask(Ask::vector(VecAsk::general(sz, x)), rest, (), next) }
 
     fn lanes(s: VecShape::Shape, r: VReg, x: Bits(Shape::bits(s))) → Recipe([Step::tell(Tell::vector(VecTell::lanes(s, r)))]) { Recipe::last(Tell::vector(VecTell::lanes(s, r)), x) }
 
-    fn whole(e: Encoding, l: Length, r: VReg, x: Bits(Length::bits(l))) → Recipe([Step::tell(Tell::vector(VecTell::whole(e, l, r)))]) { Recipe::last(Tell::vector(VecTell::whole(e, l, r)), x) }
+    fn whole(e: Encoding, l: Length, r: VReg, x: Bits(l.bits())) → Recipe([Step::tell(Tell::vector(VecTell::whole(e, l, r)))]) { Recipe::last(Tell::vector(VecTell::whole(e, l, r)), x) }
 
     fn setScalar(s: VecShape::Shape, r: VReg, x: Bits(128)) → Recipe([Step::tell(Tell::vector(VecTell::scalar(s, r)))]) { Recipe::last(Tell::vector(VecTell::scalar(s, r)), x) }
 
     fn store(s: VecShape::Shape, atomicity: Atomicity, a: Address, x: Bits(Shape::bits(s))) → Recipe([Step::tell(Tell::vector(VecTell::store(s, a)))]) { Recipe::last(Tell::vector(VecTell::store(s, a)), (atomicity, x)) }
 
-    fn setGeneral(sz: Size, d: GprMem, x: Bits(Size::bits(sz))) → Recipe([Step::tell(Tell::vector(VecTell::general(sz, d)))]) { Recipe::last(Tell::vector(VecTell::general(sz, d)), x) }
+    fn setGeneral(sz: Size, d: GprMem, x: Bits(sz.bits())) → Recipe([Step::tell(Tell::vector(VecTell::general(sz, d)))]) { Recipe::last(Tell::vector(VecTell::general(sz, d)), x) }
 
     fn setGpr(g: Gpr, x: Bits(64)) → Recipe([Step::tell(Tell::vector(VecTell::gpr(g)))]) { Recipe::last(Tell::vector(VecTell::gpr(g)), x) }
 
@@ -74,18 +74,18 @@ namespace Shape {
 namespace Operands {
     // The function of an instruction, on the old destination and its two operands. The right one may
     // have another width.
-    fn applied(f: VecFn, n, k: Nat) → Words([n, n, k]) → Bits(n) { |w| f(n, w.fst, w.snd.fst, Bits::zext(n, w.snd.snd.fst)) }
+    fn applied(f: VecFn, n, k: ℕ) → Words([n, n, k]) → Bits(n) { λ w => f(n, w.fst, w.snd.fst, Bits::zext(n, w.snd.snd.fst)) }
 
     fn recipe(v: VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn) → Option<Described> {
-        let s = v.shape;
-        let s' = source(s);
-        let w = Span::vec(s.length);
-        Recipe::told(Recipe::source(s', Span::vec(s'.length), v.right, |right| Recipe::part(w, v.dst, |old| Recipe::part(w, v.left, |left| Recipe::made(applied(f, Shape::bits(s), Shape::bits(s')), (old, (left, (right, ()))), |x| Recipe::lanes(s, v.dst, x))))))
+        let s := v.shape;
+        let s' := source(s);
+        let w := Span::vec(s.length);
+        Recipe::source(s', Span::vec(s'.length), v.right, λ right => Recipe::part(w, v.dst, λ old => Recipe::part(w, v.left, λ left => Recipe::made(applied(f, Shape::bits(s), Shape::bits(s')), (old, (left, (right, ()))), λ x => Recipe::lanes(s, v.dst, x))))).told()
     }
 }
 
 // What an instruction with this function makes, from the old destination and two operands.
-theorem Operands::applied_is({ n: Nat }, f: VecFn, old, left, right: Bits(n)): Made::by (Operands::applied(f, n, n), (old, (left, (right, ())))) == f(n, old, left, right) { Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))).trans(map_eq(|x: Bits(n)| f(n, old, left, x), _, _, BitVec::ofNat_toNat(right))) }
+theorem Operands::applied_is({ n: ℕ }, f: VecFn, old, left, right: Bits(n)): Made::by (Operands::applied(f, n, n), (old, (left, (right, ())))) = f(n, old, left, right) { Made::is(Operands::applied(f, n, n), (old, (left, (right, ())))).trans(map_eq(λ(x: Bits(n)) => f(n, old, left, x), _, _, BitVec::ofNat_toNat(right))) }
 
 namespace OrMmx {
     // The view has no MMX registers.
@@ -99,34 +99,34 @@ namespace OrMmx {
 
 namespace VecOperand {
     // An instruction with one vector length.
-    fn recipeAt(encoding: Encoding, length: Length, dst, left: VReg, right: VecMem, f: (old, left, right: Bits(Length::bits(length))) → Bits(Length::bits(length))) → Option<Described> {
-        let w = Span::vec(length);
-        let n = Length::bits(length);
-        Recipe::told(Recipe::source(Shape::whole(encoding, length, Size::b64), w, VecMem::source(right), |y| Recipe::part(w, dst, |old| Recipe::part(w, left, |x| Recipe::made(widths := [n, n, n], n := n, |w| f(w.fst, w.snd.fst, w.snd.snd.fst), (old, (x, (y, ()))), |z| Recipe::whole(encoding, length, dst, z))))))
+    fn recipeAt(encoding: Encoding, length: Length, dst, left: VReg, right: VecMem, f: (old, left, right: Bits(length.bits())) → Bits(length.bits())) → Option<Described> {
+        let w := Span::vec(length);
+        let n := length.bits();
+        Recipe::source(Shape::whole(encoding, length, Size::b64), w, right.source(), λ y => Recipe::part(w, dst, λ old => Recipe::part(w, left, λ x => Recipe::made(widths := [n, n, n], n := n, λ w => f(w.fst, w.snd.fst, w.snd.snd.fst), (old, (x, (y, ()))), λ z => Recipe::whole(encoding, length, dst, z))))).told()
     }
 }
 
 // ## Integers
 namespace SimdInt {
-    fn ternary(lane: Size, v: Packed<VecSource>, f: (old, left, right: Bits(Size::bits(lane))) → Bits(Size::bits(lane))) → Option<Described> { Operands::recipe(Packed::operands(|x| x, lane, v), Shape::faultSuppression, |_| Lanes::zipLanes3(Size::bits(lane), f)) }
+    fn ternary(lane: Size, v: Packed<VecSource>, f: (old, left, right: Bits(lane.bits())) → Bits(lane.bits())) → Option<Described> { Operands::recipe(Packed::operands(λ x => x, lane, v), Shape::faultSuppression, λ _ => Lanes::zipLanes3(lane.bits(), f)) }
 
     fn recipe(i: SimdInt) → Option<Described> {
         match i {
-            binary(op, lane, v) => OrMmx::recipe(Packed::operands(|x| x, lane), Shape::faultSuppression, |_, _| Lanes::zipLanes(Size::bits(lane), |a, b| PackedOp::apply(a, b, op)), v),
-            floatLogic(op, p, v) => Operands::recipe(Packed::operands(|x| x, Precision::lane(SsePrecision::precision(p)), v), Shape::faultSuppression, |_, _| Lanes::zipLanes(Size::bits(Precision::lane(SsePrecision::precision(p))), |a, b| PackedOp::apply(a, b, LogicOp::packedOp(op)))),
-            unary(op, lane, v) => OrMmx::recipe(Unary::operands(|x| x, lane), Shape::faultSuppression, |_, _, _| Lanes::mapLanes(Size::bits(lane), |a| PackedUnaryOp::apply(a, op)), v),
-            horizontal(pair, v) => OrMmx::recipe(Packed::operands(Bottom::elim, PairwiseOp::lane(pair)), Shape::faultSuppression, |n, _| Lanes::zipLanes(Lanes::blockBits(n), Packed::pairwise(Size::bits(PairwiseOp::lane(pair)), |a, b| PackedOp::apply(a, b, PairwiseOp::op(pair)))), v),
+            binary(op, lane, v) => OrMmx::recipe(Packed::operands(λ x => x, lane), Shape::faultSuppression, λ _ _ => Lanes::zipLanes(lane.bits(), λ a b => PackedOp::apply(a, b, op)), v),
+            floatLogic(op, p, v) => Operands::recipe(Packed::operands(λ x => x, p.precision().lane(), v), Shape::faultSuppression, λ _ _ => Lanes::zipLanes(p.precision().lane().bits(), λ a b => PackedOp::apply(a, b, op.packedOp()))),
+            unary(op, lane, v) => OrMmx::recipe(Unary::operands(λ x => x, lane), Shape::faultSuppression, λ _ _ _ => Lanes::mapLanes(lane.bits(), λ a => PackedUnaryOp::apply(a, op)), v),
+            horizontal(pair, v) => OrMmx::recipe(Packed::operands(Bottom::elim, pair.lane()), Shape::faultSuppression, λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Packed::pairwise(pair.lane().bits(), λ a b => PackedOp::apply(a, b, pair.op()))), v),
             // An SSE form with its count in memory may read only half of the operand.
-            shift(op, lane, vec(legacy(dst, reg(r)))) => OrMmx::recipe(Packed::operands(VecMem::source, Size16Up::size(lane)), Shape::mem128, |_, _| Packed::shiftLanes(op, Size16Up::size(lane)), OrMmx::vec(Packed::legacy(dst, VecMem::reg(r)))),
-            shift(op, lane, vec(vex(length, dst, left, right))) => OrMmx::recipe(Packed::operands(VecMem::source, Size16Up::size(lane)), Shape::mem128, |_, _| Packed::shiftLanes(op, Size16Up::size(lane)), OrMmx::vec(Packed::vex(length, dst, left, right))),
-            shiftImm(op, lane, legacy(dst), count) => OrMmx::recipe(Unary::operands(|x| x, Size16Up::size(lane)), Shape::faultSuppression, |_, _, _| Lanes::mapLanes(Size16Up::bits(lane), |a| ShiftOp::apply(a, Bits::toNat(count), op)), Shifted::embed(Shifted::legacy(dst))),
-            shiftImm(op, lane, vex(length, dst, src), count) => OrMmx::recipe(Unary::operands(|x| x, Size16Up::size(lane)), Shape::faultSuppression, |_, _, _| Lanes::mapLanes(Size16Up::bits(lane), |a| ShiftOp::apply(a, Bits::toNat(count), op)), Shifted::embed(Shifted::vex(length, dst, src))),
-            pmadd(op, v) => OrMmx::recipe(Packed::operands(VecMem::source, PmaddOp::lane(op)), Shape::noFaultSuppression, |_, _| Lanes::zipLanes(Size::bits(PmaddOp::lane(op)), |a, b| PmaddOp::apply(a, b, op)), v),
-            psadbw(v) => OrMmx::recipe(Unmasked::operands, Shape::faultSuppression, |_, _| Lanes::zipLanes(64, Packed::byteDistance(64)), v),
-            slidingSum(op, v, control) => Operands::recipe(Packed::operands(VecMem::source, Size::b16, v), Shape::noFaultSuppression, |n, _, x, y| Bits::ofLanes(n, 128, |i| SlidingSumOp::apply(control, i, Bits::lane(x, 128, i), Bits::lane(y, 128, i), op))),
-            vpdp(element, left, right, overflow, v) => ternary(Size::b32, v, |old, a, b| Overflow::add(Sign::times(left, right), old, Packed::dotProduct(Size::bits(Size16Down::size(element)), left, right, a, b), overflow)),
-            vpmadd52(half, v) => ternary(Size::b64, v, |old, a, b| old + Bits::zext(64, Bits::lane(Packed::product52(a, b), 52, Half::index(half)))),
-            phminposuw(encoding, dst, src) => VecOperand::recipeAt(encoding, Length::v128, dst, dst, src, |_, _| Packed::minimumWord),
+            shift(op, lane, vec(legacy(dst, reg(r)))) => OrMmx::recipe(Packed::operands(VecMem::source, lane.size()), Shape::mem128, λ _ _ => Packed::shiftLanes(op, lane.size()), OrMmx::vec(Packed::legacy(dst, VecMem::reg(r)))),
+            shift(op, lane, vec(vex(length, dst, left, right))) => OrMmx::recipe(Packed::operands(VecMem::source, lane.size()), Shape::mem128, λ _ _ => Packed::shiftLanes(op, lane.size()), OrMmx::vec(Packed::vex(length, dst, left, right))),
+            shiftImm(op, lane, legacy(dst), count) => OrMmx::recipe(Unary::operands(λ x => x, lane.size()), Shape::faultSuppression, λ _ _ _ => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.toNat(), op)), Shifted::legacy(dst).embed()),
+            shiftImm(op, lane, vex(length, dst, src), count) => OrMmx::recipe(Unary::operands(λ x => x, lane.size()), Shape::faultSuppression, λ _ _ _ => Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.toNat(), op)), Shifted::vex(length, dst, src).embed()),
+            pmadd(op, v) => OrMmx::recipe(Packed::operands(VecMem::source, op.lane()), Shape::noFaultSuppression, λ _ _ => Lanes::zipLanes(op.lane().bits(), λ a b => PmaddOp::apply(a, b, op)), v),
+            psadbw(v) => OrMmx::recipe(Unmasked::operands, Shape::faultSuppression, λ _ _ => Lanes::zipLanes(64, Packed::byteDistance(64)), v),
+            slidingSum(op, v, control) => Operands::recipe(Packed::operands(VecMem::source, Size::b16, v), Shape::noFaultSuppression, λ n _ x y => Bits::ofLanes(n, 128, λ i => SlidingSumOp::apply(control, i, x.lane(128, i), y.lane(128, i), op))),
+            vpdp(element, left, right, overflow, v) => ternary(Size::b32, v, λ old a b => Overflow::add(left.times(right), old, Packed::dotProduct(element.size().bits(), left, right, a, b), overflow)),
+            vpmadd52(half, v) => ternary(Size::b64, v, λ old a b => old + Bits::zext(64, Packed::product52(a, b).lane(52, half.index()))),
+            phminposuw(encoding, dst, src) => VecOperand::recipeAt(encoding, Length::v128, dst, dst, src, λ _ _ => Packed::minimumWord),
             _ => None
         }
     }
@@ -134,7 +134,7 @@ namespace SimdInt {
 
 // ## Comparisons
 namespace SimdCompare {
-    fn compared(predicate: IntPredicate, lane: Size, v: OrMmx<Packed<Bottom>>) → Option<Described> { OrMmx::recipe(Packed::operands(Bottom::elim, lane), Shape::faultSuppression, |_, _, a, b| Lanes::zipLanes(Size::bits(lane), |x, y| Packed::filled(Size::bits(lane), IntPredicate::holds(x, y, predicate)), a, b), v) }
+    fn compared(predicate: IntPredicate, lane: Size, v: OrMmx<Packed<Bottom>>) → Option<Described> { OrMmx::recipe(Packed::operands(Bottom::elim, lane), Shape::faultSuppression, λ _ _ a b => Lanes::zipLanes(lane.bits(), λ x y => Packed::filled(lane.bits(), IntPredicate::holds(x, y, predicate)), a, b), v) }
 
     fn zeroCarry(zf, cf: Bool, f: Flags) → Flags { f with { zf = zf, cf = cf, pf = false, af = false, sf = false, of = false } }
 
@@ -143,13 +143,13 @@ namespace SimdCompare {
             pcmpeq(lane, v) => compared(IntPredicate::equal, lane, v),
             pcmpgt(lane, v) => compared(IntPredicate::greater, lane, v),
             ptest(form, left, right) => {
-                let s = VecForm::shape(Bottom::elim, Size::b64, form);
-                Recipe::told(Recipe::pair(s, left, VecMem::source(right), |x| Recipe::setFlags(zeroCarry(beq(x.fst & x.snd, bv(0, Shape::bits(s))), beq(x.fst & x.snd, x.snd)))))
+                let s := VecForm::shape(Bottom::elim, Size::b64, form);
+                Recipe::pair(s, left, right.source(), λ x => Recipe::setFlags(zeroCarry(beq(x.fst & x.snd, bv(0, Shape::bits(s))), beq(x.fst & x.snd, x.snd)))).told()
             },
             vtest(lane, length, left, right) => {
-                let s = Shape::whole(Encoding::vex, VexLength::length(length), Size32Up::size(lane));
-                let signs: Words([Shape::bits(s)]) → Bits(64) = |x| Packed::signBits(Size32Up::bits(lane), x.fst);
-                Recipe::told(Recipe::pair(s, left, VecMem::source(right), |x| Recipe::made(signs, (x.fst, ()), |a| Recipe::made(signs, (x.snd, ()), |b| Recipe::setFlags(zeroCarry(beq(a & b, bv(0, 64)), beq(a & b, b)))))))
+                let s := Shape::whole(Encoding::vex, length.length(), lane.size());
+                let signs: Words([Shape::bits(s)]) → Bits(64) := λ x => Packed::signBits(lane.bits(), x.fst);
+                Recipe::pair(s, left, right.source(), λ x => Recipe::made(signs, (x.fst, ()), λ a => Recipe::made(signs, (x.snd, ()), λ b => Recipe::setFlags(zeroCarry(beq(a & b, bv(0, 64)), beq(a & b, b)))))).told()
             },
             _ => None
         }
@@ -160,31 +160,31 @@ namespace SimdCompare {
 namespace SimdShuffle {
     fn recipe(i: SimdShuffle) → Option<Described> {
         match i {
-            pack(sign, size, v) => OrMmx::recipe(Packed::operands(|x| x, PackSize::narrow(size)), Shape::allLanesOf(PackSize::wide(size)), |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::packBlock(sign, size)), v),
+            pack(sign, size, v) => OrMmx::recipe(Packed::operands(λ x => x, size.narrow()), Shape::allLanesOf(size.wide()), λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::packBlock(sign, size)), v),
             // An SSE form with an operand in memory may read only half of it.
-            unpck(half, lane, vec(legacy(dst, reg(r)))) => OrMmx::recipe(Packed::operands(|x| x, Lane::size(lane)), Shape::noFaultSuppression, |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, Lane::bits(lane))), OrMmx::vec(Packed::legacy(dst, VecMem::reg(r)))),
-            unpck(half, lane, vec(vex(length, dst, left, right))) => OrMmx::recipe(Packed::operands(|x| x, Lane::size(lane)), Shape::noFaultSuppression, |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, Lane::bits(lane))), OrMmx::vec(Packed::vex(length, dst, left, right))),
-            shuffle(op, v, control) => OrMmx::recipe(Unary::operands(|x| x, ShuffleOp::lane(op)), Shape::noFaultSuppression, |_, _, _, x| ShuffleOp::apply(control, x, op), v),
-            shufp(lane, v, control) => Operands::recipe(Packed::operands(|x| x, Size32Up::size(lane), v), Shape::noFaultSuppression, |_, _| Shuffle::shuffleGroups(Size32Up::bits(lane), 128 / Size32Up::bits(lane), control)),
-            vperm2(_, dst, left, right, control) => VecOperand::recipeAt(Encoding::vex, Length::v256, dst, left, right, |_| Shuffle::chooseBlocks(control)),
-            pshufb(v) => OrMmx::recipe(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, |_, _| Shuffle::shuffleBytes, v),
-            vpermil(lane, v) => Operands::recipe(Packed::operands(|x| x, Size32Up::size(lane), v), Shape::noFaultSuppression, |_, _, a, b| Shuffle::pickInBlocks(a, b, lane)),
-            vperm(op, lane, v) => Operands::recipe(Packed::operands(|x| x, Lane::size(lane), v), Shape::noFaultSuppression, |_, old, a, b| VpermOp::apply(Lane::bits(lane), old, a, b, op)),
-            palignr(v, count) => OrMmx::recipe(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::alignRight(8 * Bits::toNat(count))), v),
-            shiftBytes(direction, v, count) => OrMmx::recipe(Unary::operands(|x| x, Size::b8), Shape::noFaultSuppression, |n, _, _| Lanes::mapLanes(Lanes::blockBits(n), |x| Direction::shift(x, 8 * Bits::toNat(count), direction)), Shifted::embed(v)),
-            blend(lane, v, control) => Operands::recipe(Packed::operands(Bottom::elim, Lane::size(lane), v), Shape::faultSuppression, |_, _| Shuffle::blendLanes(Lane::bits(lane), |i| Bits::bit(control, i % 8))),
+            unpck(half, lane, vec(legacy(dst, reg(r)))) => OrMmx::recipe(Packed::operands(λ x => x, lane.size()), Shape::noFaultSuppression, λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, lane.bits())), OrMmx::vec(Packed::legacy(dst, VecMem::reg(r)))),
+            unpck(half, lane, vec(vex(length, dst, left, right))) => OrMmx::recipe(Packed::operands(λ x => x, lane.size()), Shape::noFaultSuppression, λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, lane.bits())), OrMmx::vec(Packed::vex(length, dst, left, right))),
+            shuffle(op, v, control) => OrMmx::recipe(Unary::operands(λ x => x, op.lane()), Shape::noFaultSuppression, λ _ _ _ x => ShuffleOp::apply(control, x, op), v),
+            shufp(lane, v, control) => Operands::recipe(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ _ _ => Shuffle::shuffleGroups(lane.bits(), 128 / lane.bits(), control)),
+            vperm2(_, dst, left, right, control) => VecOperand::recipeAt(Encoding::vex, Length::v256, dst, left, right, λ _ => Shuffle::chooseBlocks(control)),
+            pshufb(v) => OrMmx::recipe(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, λ _ _ => Shuffle::shuffleBytes, v),
+            vpermil(lane, v) => Operands::recipe(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ _ _ a b => Shuffle::pickInBlocks(a, b, lane)),
+            vperm(op, lane, v) => Operands::recipe(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ _ old a b => VpermOp::apply(lane.bits(), old, a, b, op)),
+            palignr(v, count) => OrMmx::recipe(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::alignRight(8 * count.toNat())), v),
+            shiftBytes(direction, v, count) => OrMmx::recipe(Unary::operands(λ x => x, Size::b8), Shape::noFaultSuppression, λ n _ _ => Lanes::mapLanes(Lanes::blockBits(n), λ x => Direction::shift(x, 8 * count.toNat(), direction)), v.embed()),
+            blend(lane, v, control) => Operands::recipe(Packed::operands(Bottom::elim, lane.size(), v), Shape::faultSuppression, λ _ _ => Shuffle::blendLanes(lane.bits(), λ i => control.bit(i % 8))),
             blendv(lane, v) => {
-                let v' = Unmasked::operands(SignBlend::sources(v));
-                let s = v'.shape;
-                let n = Shape::bits(s);
-                let w = Span::vec(s.length);
-                Recipe::told(Recipe::part(Span::vec(Length::v256), SignBlend::selector(v), |signs| Recipe::source(s, w, v'.right, |right| Recipe::part(w, v'.dst, |_| Recipe::part(w, v'.left, |left| Recipe::made(widths := [256, n, n], n := n, |x| Shuffle::blendLanes(Size::bits(lane), Shuffle::laneSign(Size::bits(lane), x.fst), x.snd.fst, Bits::zext(n, x.snd.snd.fst)), (signs, (left, (right, ()))), |x| Recipe::lanes(s, v'.dst, x)))))))
+                let v' := v.sources().operands();
+                let s := v'.shape;
+                let n := Shape::bits(s);
+                let w := Span::vec(s.length);
+                Recipe::part(Span::vec(Length::v256), v.selector(), λ signs => Recipe::source(s, w, v'.right, λ right => Recipe::part(w, v'.dst, λ _ => Recipe::part(w, v'.left, λ left => Recipe::made(widths := [256, n, n], n := n, λ x => Shuffle::blendLanes(lane.bits(), Shuffle::laneSign(lane.bits(), x.fst), x.snd.fst, Bits::zext(n, x.snd.snd.fst)), (signs, (left, (right, ()))), λ x => Recipe::lanes(s, v'.dst, x)))))).told()
             },
             // One element of a register, in every lane.
             vbroadcast(lane, operands) => {
-                let v = Unary::operands(VecMem::source, Lane::size(lane), operands);
+                let v := Unary::operands(VecMem::source, lane.size(), operands);
                 match v.right {
-                    reg(r) => Recipe::told(Recipe::part(Span::low(v.shape.lane), r, |x| Recipe::made(widths := [Size::bits(v.shape.lane)], n := Shape::bits(v.shape), |x| Shuffle::replicate(Shape::bits(v.shape), x.fst), (x, ()), |x| Recipe::lanes(v.shape, v.dst, x)))),
+                    reg(r) => Recipe::part(Span::low(v.shape.lane), r, λ x => Recipe::made(widths := [v.shape.lane.bits()], n := Shape::bits(v.shape), λ x => Shuffle::replicate(Shape::bits(v.shape), x.fst), (x, ()), λ x => Recipe::lanes(v.shape, v.dst, x))).told(),
                     _ => None
                 }
             },
@@ -196,7 +196,7 @@ namespace SimdShuffle {
 // ## Moves
 namespace Merged {
     // `x` in lane `i` of the left operand.
-    fn placed(w, i: Nat) → Words([w, 128]) → Bits(128) { |x| Lanes::setLaneAt(i, x.snd.fst, x.fst) }
+    fn placed(w, i: ℕ) → Words([w, 128]) → Bits(128) { λ x => Lanes::setLaneAt(i, x.snd.fst, x.fst) }
 }
 
 namespace Widths {
@@ -232,73 +232,73 @@ namespace Widths {
 }
 
 namespace SimdMove {
-    fn signs(s: VecShape::Shape, dst: Gpr, src: VReg) → Option<Described> { Recipe::told(Recipe::part(Span::vec(s.length), src, |x| Recipe::made(widths := [Shape::bits(s)], n := 64, |x| Packed::signBits(Size::bits(s.lane), x.fst), (x, ()), |x| Recipe::setGpr(dst, x)))) }
+    fn signs(s: VecShape::Shape, dst: Gpr, src: VReg) → Option<Described> { Recipe::part(Span::vec(s.length), src, λ x => Recipe::made(widths := [Shape::bits(s)], n := 64, λ x => Packed::signBits(s.lane.bits(), x.fst), (x, ()), λ x => Recipe::setGpr(dst, x))).told() }
 
-    fn extracted(lane: Size, dst: GprMem, src: VReg, index: Bits(8)) → Option<Described> { Recipe::told(Recipe::part(Span::vec(Length::v128), src, |x| Recipe::made(widths := [128], n := Size::bits(lane), |x| Lanes::laneAt(Size::bits(lane), Bits::toNat(index), x.fst), (x, ()), |x| Recipe::setGeneral(lane, dst, x)))) }
+    fn extracted(lane: Size, dst: GprMem, src: VReg, index: Bits(8)) → Option<Described> { Recipe::part(Span::vec(Length::v128), src, λ x => Recipe::made(widths := [128], n := lane.bits(), λ x => Lanes::laneAt(lane.bits(), index.toNat(), x.fst), (x, ()), λ x => Recipe::setGeneral(lane, dst, x))).told() }
 
     fn recipe(i: SimdMove) → Option<Described> {
-        let s = shape(i);
-        let low = Shape::of(s, Length::v128);
+        let s := i.shape();
+        let low := Shape::of(s, Length::v128);
         match i {
-            mov(_, _, _, dst, reg(r)) => Recipe::told(Recipe::part(Span::vec(s.length), r, |x| Recipe::lanes(s, dst, x))),
-            mov(alignment, _, _, dst, mem(a)) => Recipe::told(Recipe::alignment(alignment, s, a, |at| Recipe::load(s, at, a, |x| Recipe::lanes(s, dst, x)))),
-            movStore(alignment, _, _, dst, src) => Recipe::told(Recipe::alignment(alignment, s, dst, |at| Recipe::part(Span::vec(s.length), src, |x| Recipe::store(s, at, dst, x)))),
-            lddqu(_, dst, src) => Recipe::told(Recipe::load(s, Atomicity::move, src, |x| Recipe::lanes(s, dst, x))),
+            mov(_, _, _, dst, reg(r)) => Recipe::part(Span::vec(s.length), r, λ x => Recipe::lanes(s, dst, x)).told(),
+            mov(alignment, _, _, dst, mem(a)) => Recipe::alignment(alignment, s, a, λ at => Recipe::load(s, at, a, λ x => Recipe::lanes(s, dst, x))).told(),
+            movStore(alignment, _, _, dst, src) => Recipe::alignment(alignment, s, dst, λ at => Recipe::part(Span::vec(s.length), src, λ x => Recipe::store(s, at, dst, x))).told(),
+            lddqu(_, dst, src) => Recipe::load(s, Atomicity::move, src, λ x => Recipe::lanes(s, dst, x)).told(),
             movFromInt(encoding, lane, dst, src) => {
-                let sz = Size16Up::size(lane);
-                Recipe::told(Recipe::general(sz, src, |x| Recipe::made(widths := [Size::bits(sz)], n := 128, |x| Bits::zext(128, x.fst), (x, ()), |x| Recipe::whole(encoding, Length::v128, dst, x))))
+                let sz := lane.size();
+                Recipe::general(sz, src, λ x => Recipe::made(widths := [sz.bits()], n := 128, λ x => Bits::zext(128, x.fst), (x, ()), λ x => Recipe::whole(encoding, Length::v128, dst, x))).told()
             },
-            movToInt(_, lane, dst, src) => Recipe::told(Recipe::part(Span::low(Size16Up::size(lane)), src, |x| Recipe::setGeneral(Size16Up::size(lane), dst, x))),
+            movToInt(_, lane, dst, src) => Recipe::part(Span::low(lane.size()), src, λ x => Recipe::setGeneral(lane.size(), dst, x)).told(),
             movLowest(encoding, lane, dst, src) => {
-                let sz = Size16Up::size(lane);
-                Recipe::told(Recipe::part(Span::low(sz), src, |x| Recipe::made(widths := [Size::bits(sz)], n := 128, |x| Bits::zext(128, x.fst), (x, ()), |x| Recipe::whole(encoding, Length::v128, dst, x))))
+                let sz := lane.size();
+                Recipe::part(Span::low(sz), src, λ x => Recipe::made(widths := [sz.bits()], n := 128, λ x => Bits::zext(128, x.fst), (x, ()), λ x => Recipe::whole(encoding, Length::v128, dst, x))).told()
             },
             movScalar(lane, v) => {
-                let sz = Size16Up::size(lane);
-                Recipe::told(Recipe::part(Span::low(sz), Merged::src(v), |x| Recipe::part(Span::vec(Length::v128), Merged::left(v), |left| Recipe::made(Merged::placed(Size::bits(sz), 0), (x, (left, ())), |x| Recipe::setScalar(s, Merged::dst(v), x)))))
+                let sz := lane.size();
+                Recipe::part(Span::low(sz), v.src(), λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(Merged::placed(sz.bits(), 0), (x, (left, ())), λ x => Recipe::setScalar(s, v.dst(), x)))).told()
             },
-            movScalarLoad(_, _, dst, src) => Recipe::told(Recipe::scalar(s, VecSource::mem(src), |x| Recipe::made(widths := [Size::bits(s.lane)], n := 128, |x| Bits::zext(128, x.fst), (x, ()), |x| Recipe::setScalar(s, dst, x)))),
-            movScalarStore(lane, legacy, dst, src) => Recipe::told(Recipe::part(Span::low(Size16Up::size(lane)), src, |x| Recipe::setGeneral(Size16Up::size(lane), GprMem::mem(dst), x))),
-            movScalarStore(lane, vex, dst, src) => Recipe::told(Recipe::part(Span::low(Size16Up::size(lane)), src, |x| Recipe::setGeneral(Size16Up::size(lane), GprMem::mem(dst), x))),
-            movHalf(_, half, v) => match Merged::src(v) {
-                reg(r) => Recipe::told(Recipe::part(Span::vec(Length::v128), r, |x| Recipe::part(Span::vec(Length::v128), Merged::left(v), |left| Recipe::made(widths := [128, 128], n := 128, |x| Lanes::setLaneAt(Half::index(half), x.snd.fst, Bits::lane(x.fst, 64, 1 - Half::index(half))), (x, (left, ())), |x| Recipe::lanes(low, Merged::dst(v), x))))),
-                mem(a) => Recipe::told(Recipe::general(Size::b64, GprMem::mem(a), |x| Recipe::part(Span::vec(Length::v128), Merged::left(v), |left| Recipe::made(Merged::placed(64, Half::index(half)), (x, (left, ())), |x| Recipe::lanes(low, Merged::dst(v), x)))))
+            movScalarLoad(_, _, dst, src) => Recipe::scalar(s, VecSource::mem(src), λ x => Recipe::made(widths := [s.lane.bits()], n := 128, λ x => Bits::zext(128, x.fst), (x, ()), λ x => Recipe::setScalar(s, dst, x))).told(),
+            movScalarStore(lane, legacy, dst, src) => Recipe::part(Span::low(lane.size()), src, λ x => Recipe::setGeneral(lane.size(), GprMem::mem(dst), x)).told(),
+            movScalarStore(lane, vex, dst, src) => Recipe::part(Span::low(lane.size()), src, λ x => Recipe::setGeneral(lane.size(), GprMem::mem(dst), x)).told(),
+            movHalf(_, half, v) => match v.src() {
+                reg(r) => Recipe::part(Span::vec(Length::v128), r, λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(widths := [128, 128], n := 128, λ x => Lanes::setLaneAt(half.index(), x.snd.fst, x.fst.lane(64, 1 - half.index())), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),
+                mem(a) => Recipe::general(Size::b64, GprMem::mem(a), λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(Merged::placed(64, half.index()), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told()
             },
-            movHalfStore(_, half, _, dst, src) => Recipe::told(Recipe::part(Span::vec(Length::v128), src, |x| Recipe::made(widths := [128], n := 64, |x| Bits::lane(x.fst, 64, Half::index(half)), (x, ()), |x| Recipe::setGeneral(Size::b64, GprMem::mem(dst), x)))),
+            movHalfStore(_, half, _, dst, src) => Recipe::part(Span::vec(Length::v128), src, λ x => Recipe::made(widths := [128], n := 64, λ x => x.fst.lane(64, half.index()), (x, ()), λ x => Recipe::setGeneral(Size::b64, GprMem::mem(dst), x))).told(),
             movddup(v) => {
-                let w = Unary::operands(VecMem::source, Size::b64, v);
-                let n = Shape::bits(s);
+                let w := Unary::operands(VecMem::source, Size::b64, v);
+                let n := Shape::bits(s);
                 match w.right {
-                    reg(r) => Recipe::told(Recipe::part(Span::vec(s.length), r, |x| Recipe::made(widths := [n], n := n, |x| Shuffle::duplicate(64, Half::low, x.fst), (x, ()), |x| Recipe::lanes(s, w.dst, x)))),
+                    reg(r) => Recipe::part(Span::vec(s.length), r, λ x => Recipe::made(widths := [n], n := n, λ x => Shuffle::duplicate(64, Half::low, x.fst), (x, ()), λ x => Recipe::lanes(s, w.dst, x))).told(),
                     _ => None
                 }
             },
-            duplicateHalf(half, v) => Operands::recipe(Unary::operands(VecMem::source, Size::b32, v), Shape::noFaultSuppression, |_, _, _, x| Shuffle::duplicate(32, half, x)),
-            pinsr(lane, v, index) => Recipe::told(Recipe::general(lane, Merged::src(v), |x| Recipe::part(Span::vec(Length::v128), Merged::left(v), |left| Recipe::made(Merged::placed(Size::bits(lane), Bits::toNat(index)), (x, (left, ())), |x| Recipe::lanes(low, Merged::dst(v), x))))),
+            duplicateHalf(half, v) => Operands::recipe(Unary::operands(VecMem::source, Size::b32, v), Shape::noFaultSuppression, λ _ _ _ x => Shuffle::duplicate(32, half, x)),
+            pinsr(lane, v, index) => Recipe::general(lane, v.src(), λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(Merged::placed(lane.bits(), index.toNat()), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),
             pextr(_, lane, dst, src, index) => extracted(lane, dst, src, index),
             extractps(_, dst, src, index) => extracted(Size::b32, dst, src, index),
             insertps(v, srcIndex, dstIndex, zeroed) => {
-                let make: (w: Nat) → (Bits(w) → Bits(32)) → Words([w, 128]) → Bits(128) = |w, pick, x| Lanes::setLanes(Lanes::setLaneAt(Bits::toNat(dstIndex), x.snd.fst, pick(x.fst)), List::map(|i| (i, bv(0, 32)), Bits::onePositions(zeroed)));
-                match Merged::src(v) {
-                    reg(r) => Recipe::told(Recipe::part(Span::vec(Length::v128), r, |x| Recipe::part(Span::vec(Length::v128), Merged::left(v), |left| Recipe::made(make(128, |x| Bits::lane(x, 32, Bits::toNat(srcIndex))), (x, (left, ())), |x| Recipe::lanes(low, Merged::dst(v), x))))),
-                    mem(a) => Recipe::told(Recipe::general(Size::b32, GprMem::mem(a), |x| Recipe::part(Span::vec(Length::v128), Merged::left(v), |left| Recipe::made(make(32, |x| x), (x, (left, ())), |x| Recipe::lanes(low, Merged::dst(v), x)))))
+                let make: (w: ℕ) → (Bits(w) → Bits(32)) → Words([w, 128]) → Bits(128) := λ w pick x => Lanes::setLanes(Lanes::setLaneAt(dstIndex.toNat(), x.snd.fst, pick(x.fst)), List::map(λ i => (i, bv(0, 32)), zeroed.onePositions()));
+                match v.src() {
+                    reg(r) => Recipe::part(Span::vec(Length::v128), r, λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(make(128, λ x => x.lane(32, srcIndex.toNat())), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),
+                    mem(a) => Recipe::general(Size::b32, GprMem::mem(a), λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(make(32, λ x => x), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told()
                 }
             },
-            vinsert(lane, block, v, index) => Operands::recipe(Packed::operands(VecMem::source, Lane32Up::size(lane), v), |s: VecShape::Shape| Shape::noFaultSuppression(s) with { length = VexLength::length(block) }, |_, _, left, x| Lanes::setLaneAt(Bits::toNat(index), left, Bits::zext(Length::bits(VexLength::length(block)), x))),
+            vinsert(lane, block, v, index) => Operands::recipe(Packed::operands(VecMem::source, lane.size(), v), λ(s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.toNat(), left, Bits::zext(block.length().bits(), x))),
             vextract(_, block, v, index) => {
-                let l = VexLength::length(block);
-                let half: Words([Shape::bits(s)]) → Bits(Length::bits(l)) = |x| Lanes::laneAt(Length::bits(l), Bits::toNat(index), x.fst);
+                let l := block.length();
+                let half: Words([Shape::bits(s)]) → Bits(l.bits()) := λ x => Lanes::laneAt(l.bits(), index.toNat(), x.fst);
                 match v {
-                    reg(_, dst, src) => Recipe::told(Recipe::part(Span::vec(s.length), src, |x| Recipe::made(half, (x, ()), |x| Recipe::lanes(Shape::of(s, l), dst, x)))),
-                    mem(vex(_), dst, src) => Recipe::told(Recipe::part(Span::vec(s.length), src, |x| Recipe::made(half, (x, ()), |x| Recipe::store(Shape::of(s, l), Atomicity::ordinary, dst, x)))),
+                    reg(_, dst, src) => Recipe::part(Span::vec(s.length), src, λ x => Recipe::made(half, (x, ()), λ x => Recipe::lanes(Shape::of(s, l), dst, x))).told(),
+                    mem(vex(_), dst, src) => Recipe::part(Span::vec(s.length), src, λ x => Recipe::made(half, (x, ()), λ x => Recipe::store(Shape::of(s, l), Atomicity::ordinary, dst, x))).told(),
                     _ => None
                 }
             },
             widen(sign, widths, v) => {
-                let w = Unary::operands(VecMem::source, Widths::narrow(widths), v);
-                let part = Widths::span(widths, s.length);
-                let n = Shape::bits(s);
-                Recipe::told(Recipe::source(w.shape, part, w.right, |x| Recipe::made(widths := [Span::bits(part)], n := n, |x| Bits::ofLanes(n, Size::bits(Widths::wide(widths)), |i| Sign::extend(Size::bits(Widths::wide(widths)), Bits::lane(x.fst, Size::bits(Widths::narrow(widths)), i), sign)), (x, ()), |x| Recipe::lanes(s, w.dst, x))))
+                let w := Unary::operands(VecMem::source, widths.narrow(), v);
+                let part := widths.span(s.length);
+                let n := Shape::bits(s);
+                Recipe::source(w.shape, part, w.right, λ x => Recipe::made(widths := [part.bits()], n := n, λ x => Bits::ofLanes(n, widths.wide().bits(), λ i => Sign::extend(widths.wide().bits(), x.fst.lane(widths.narrow().bits(), i), sign)), (x, ()), λ x => Recipe::lanes(s, w.dst, x))).told()
             },
             movmsk(_, _, dst, src) => signs(s, dst, src),
             pmovmskb(_, dst, src) => signs(s, dst, src),
@@ -308,13 +308,13 @@ namespace SimdMove {
 }
 
 // ## The steps are in an order that the general theorems allow
-theorem OrMmx::recipe_fits<α>(operands: α → VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn, v: OrMmx<α>): Described::fit(OrMmx::recipe(operands, source, f, v)) == true {
+theorem OrMmx::recipe_fits<α>(operands: α → VecShape::Operands, source: VecShape::Shape → VecShape::Shape, f: VecFn, v: OrMmx<α>): Described::fit(OrMmx::recipe(operands, source, f, v)) {
     match v {
         _ => Refl()
     }
 }
 
-theorem SimdInt::recipe_fits(i: SimdInt): Described::fit(SimdInt::recipe(i)) == true {
+theorem SimdInt::recipe_fits(i: SimdInt): Described::fit(i.recipe()) {
     match i {
         binary(_, _, v) => OrMmx::recipe_fits(_, _, _, v),
         unary(_, _, v) => OrMmx::recipe_fits(_, _, _, v),
@@ -337,7 +337,7 @@ theorem SimdInt::recipe_fits(i: SimdInt): Described::fit(SimdInt::recipe(i)) == 
     }
 }
 
-theorem SimdCompare::recipe_fits(i: SimdCompare): Described::fit(SimdCompare::recipe(i)) == true {
+theorem SimdCompare::recipe_fits(i: SimdCompare): Described::fit(i.recipe()) {
     match i {
         pcmpeq(_, v) => OrMmx::recipe_fits(_, _, _, v),
         pcmpgt(_, v) => OrMmx::recipe_fits(_, _, _, v),
@@ -345,7 +345,7 @@ theorem SimdCompare::recipe_fits(i: SimdCompare): Described::fit(SimdCompare::re
     }
 }
 
-theorem SimdShuffle::recipe_fits(i: SimdShuffle): Described::fit(SimdShuffle::recipe(i)) == true {
+theorem SimdShuffle::recipe_fits(i: SimdShuffle): Described::fit(i.recipe()) {
     match i {
         pack(_, _, v) => OrMmx::recipe_fits(_, _, _, v),
         unpck(_, _, v) => match v {
@@ -360,7 +360,7 @@ theorem SimdShuffle::recipe_fits(i: SimdShuffle): Described::fit(SimdShuffle::re
         shuffle(_, v, _) => OrMmx::recipe_fits(_, _, _, v),
         pshufb(v) => OrMmx::recipe_fits(_, _, _, v),
         palignr(v, _) => OrMmx::recipe_fits(_, _, _, v),
-        shiftBytes(_, v, _) => OrMmx::recipe_fits(_, _, _, Shifted::embed(v)),
+        shiftBytes(_, v, _) => OrMmx::recipe_fits(_, _, _, v.embed()),
         vbroadcast(_, v) => match v {
             legacy(_, src) => match src {
                 _ => Refl()
@@ -376,7 +376,7 @@ theorem SimdShuffle::recipe_fits(i: SimdShuffle): Described::fit(SimdShuffle::re
     }
 }
 
-theorem SimdMove::recipe_fits(i: SimdMove): Described::fit(SimdMove::recipe(i)) == true {
+theorem SimdMove::recipe_fits(i: SimdMove): Described::fit(i.recipe()) {
     match i {
         mov(_, _, _, _, src) => match src {
             _ => Refl()

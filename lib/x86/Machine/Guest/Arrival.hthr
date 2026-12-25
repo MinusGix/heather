@@ -25,7 +25,7 @@ inductive Arrival {
 }
 
 namespace Arrival {
-    fn position(x: Arrival) → Nat {
+    fn position(x: Arrival) → ℕ {
         match x {
             init => 0,
             sipi => 1,
@@ -41,7 +41,7 @@ namespace Arrival {
 }
 
 instance DecidableEq<Arrival> {
-    beq := |a, b| beq(Arrival::position(a), Arrival::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Arrival {
@@ -58,7 +58,7 @@ inductive Route {
 }
 
 namespace Route {
-    fn position(x: Route) → Nat {
+    fn position(x: Route) → ℕ {
         match x {
             deliver => 0,
             block => 1,
@@ -68,7 +68,7 @@ namespace Route {
 }
 
 instance DecidableEq<Route> {
-    beq := |a, b| beq(Route::position(a), Route::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Route {

@@ -46,26 +46,26 @@ record X87 {
 
 namespace X87Control {
     fn toBits(c: X87Control) → Bits(16) {
-        let switches = Bits::ofFlags(16, [(6, true), (12, c.infinity)]);
-        Bits::splice(Bits::splice(Bits::splice(switches, 0, FloatExceptions::toBits(c.masked)), 8, c.precision), 10, RoundMode::toBits(c.mode))
+        let switches := Bits::ofFlags(16, [(6, true), (12, c.infinity)]);
+        switches.splice(0, c.masked.toBits()).splice(8, c.precision).splice(10, c.mode.toBits())
     }
 
-    fn ofBits(x: Bits(16)) → X87Control { X87Control(masked = FloatExceptions::ofBits(Bits::slice(x, 0, 6)), precision = Bits::slice(x, 8, 2), mode = RoundMode::ofBits(Bits::slice(x, 10, 2)), infinity = Bits::bit(x, 12)) }
+    fn ofBits(x: Bits(16)) → X87Control { X87Control(masked = FloatExceptions::ofBits(x.slice(0, 6)), precision = x.slice(8, 2), mode = RoundMode::ofBits(x.slice(10, 2)), infinity = x.bit(12)) }
 }
 
 namespace X87Status {
-    fn ofBits(x: Bits(16)) → X87Status { X87Status(raised = FloatExceptions::ofBits(Bits::slice(x, 0, 6)), stackFault = Bits::bit(x, 6), c0 = Bits::bit(x, 8), c1 = Bits::bit(x, 9), c2 = Bits::bit(x, 10), c3 = Bits::bit(x, 14), top = Bits::slice(x, 11, 3)) }
+    fn ofBits(x: Bits(16)) → X87Status { X87Status(raised = FloatExceptions::ofBits(x.slice(0, 6)), stackFault = x.bit(6), c0 = x.bit(8), c1 = x.bit(9), c2 = x.bit(10), c3 = x.bit(14), top = x.slice(11, 3)) }
 }
 
 namespace X87 {
     // An unmasked exception waits to be reported.
-    fn pending(f: X87) → Bool { bne(FloatExceptions::toBits(f.status.raised) & (BitVec::complement(FloatExceptions::toBits(f.control.masked))), bv(0, 6)) }
+    fn pending(f: X87) → Bool { bne(f.status.raised.toBits() & (f.control.masked.toBits().complement()), bv(0, 6)) }
 
     fn statusWord(f: X87) → Bits(16) {
-        let s = f.status;
+        let s := f.status;
         {
-            let switches = Bits::ofFlags(16, [(6, s.stackFault), (7, pending(f)), (8, s.c0), (9, s.c1), (10, s.c2), (14, s.c3), (15, pending(f))]);
-            Bits::splice(Bits::splice(switches, 0, FloatExceptions::toBits(s.raised)), 11, s.top)
+            let switches := Bits::ofFlags(16, [(6, s.stackFault), (7, f.pending()), (8, s.c0), (9, s.c1), (10, s.c2), (14, s.c3), (15, f.pending())]);
+            switches.splice(0, s.raised.toBits()).splice(11, s.top)
         }
     }
 }
@@ -85,32 +85,32 @@ namespace X87 {
     fn physical(f: X87, i: StackPos) → Bits(3) { f.status.top + i.depth }
 
     // One bit per register, set if it is in use.
-    fn shortTags(f: X87) → Bits(8) { Bits::ofLanes(8, 1, |r| Bits::ofBool(1, Table::get(f.inUse, Bits::ofNat(3, r)))) }
+    fn shortTags(f: X87) → Bits(8) { Bits::ofLanes(8, 1, λ r => Bits::ofBool(1, f.inUse.get(Bits::ofNat(3, r)))) }
 
-    fn withShortTags(f: X87, x: Bits(8)) → X87 { f with { inUse = Table::ofFn(|r| Bits::bit(x, Bits::toNat(r))) } }
+    fn withShortTags(f: X87, x: Bits(8)) → X87 { f with { inUse = Table::ofFn(λ r => x.bit(r.toNat())) } }
 
     // 0 for a normal number, 1 for zero, 2 for any other contents, 3 if empty. SDM 1 8.1.7.
     fn tag(f: X87, r: Bits(3)) → Bits(2) {
-        let x = Table::get(f.reg, r);
+        let x := f.reg.get(r);
         {
-            let exponent = Bits::slice(x, 64, 15);
-            if ! Table::get(f.inUse, r) { bv(3, 2) } else if beq(Bits::slice(x, 0, 79), bv(0, 79)) { bv(1, 2) } else if Bits::bit(x, 63) && bne(exponent, bv(0, 15)) && bne(exponent, Bits::allOnes(15)) { bv(0, 2) } else { bv(2, 2) }
+            let exponent := x.slice(64, 15);
+            if ! f.inUse.get(r) { bv(3, 2) } else if beq(x.slice(0, 79), bv(0, 79)) { bv(1, 2) } else if x.bit(63) && bne(exponent, bv(0, 15)) && bne(exponent, Bits::allOnes(15)) { bv(0, 2) } else { bv(2, 2) }
         }
     }
 
-    fn tagWord(f: X87) → Bits(16) { Bits::ofLanes(16, 2, |r| tag(f, Bits::ofNat(3, r))) }
+    fn tagWord(f: X87) → Bits(16) { Bits::ofLanes(16, 2, λ r => f.tag(Bits::ofNat(3, r))) }
 
-    fn withTagWord(f: X87, x: Bits(16)) → X87 { f with { inUse = Table::ofFn(|r| bne(Bits::lane(x, 2, Bits::toNat(r)), bv(3, 2))) } }
+    fn withTagWord(f: X87, x: Bits(16)) → X87 { f with { inUse = Table::ofFn(λ r => bne(x.lane(2, r.toNat()), bv(3, 2))) } }
 
     fn initial → X87 { X87(reg = Table::const_(bv(0, 80)), inUse = Table::const_(false), control = X87Control::ofBits(bv(0x37F, 16)), status = X87Status::ofBits(bv(0, 16)), lastOpcode = bv(0, 11), lastIp = bv(0, 64), lastData = bv(0, 64), lastCs = bv(0, 16), lastDs = bv(0, 16)) }
 
-    fn holds(f: X87, i: StackPos) → Bool { Table::get(f.inUse, physical(f, i)) }
+    fn holds(f: X87, i: StackPos) → Bool { f.inUse.get(f.physical(i)) }
 
-    fn st(f: X87, i: StackPos) → Bits(80) { Table::get(f.reg, physical(f, i)) }
+    fn st(f: X87, i: StackPos) → Bits(80) { f.reg.get(f.physical(i)) }
 
     // One of these exceptions is raised and unmasked.
-    fn stopped(f: X87, stops: List<FloatException>) → Bool { List::any(stops, |e| Table::get(f.status.raised, e) && (! Table::get(f.control.masked, e))) }
+    fn stopped(f: X87, stops: List<FloatException>) → Bool { stops.any(λ e => f.status.raised.get(e) && (! f.control.masked.get(e))) }
 
     // Keep the old control word if an exception is pending.
-    fn keepingControl(f, old: X87) → X87 { if pending(f) { f with { control = old.control } } else { f } }
+    fn keepingControl(f, old: X87) → X87 { if f.pending() { f with { control = old.control } } else { f } }
 }

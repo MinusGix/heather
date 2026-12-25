@@ -30,7 +30,7 @@ import x86::Std::Option;
 
 namespace ApicMsr {
     // The higher of the task priority and the class in service. SDM 3A 13.8.3.1, APM 2 16.6.4.
-    fn processorPriority(task: Bits(8), busy: Bits(4)) → Bits(8) { if Bits::ult(Apic::priorityClass(task), busy) { BitVec::append(busy, bv(0, 4)) } else { task } }
+    fn processorPriority(task: Bits(8), busy: Bits(4)) → Bits(8) { if Apic::priorityClass(task).ult(busy) { busy.append(bv(0, 4)) } else { task } }
 }
 
 inductive ApicMsr {
@@ -59,12 +59,12 @@ inductive ApicMsr {
 
 namespace ApicMsr {
     fn ofIndex(index: Bits(32)) → Option<ApicMsr> {
-        let word = Bits::slice(index, 0, 3);
+        let word := index.slice(0, 3);
         {
-            let blocks: List<Pair<Bits(32), ApicMsr>> = [(bv(0x810, 32), ApicMsr::isr(word)), (bv(0x818, 32), ApicMsr::tmr(word)), (bv(0x820, 32), ApicMsr::irr(word)), (bv(0x850, 32), ApicMsr::lvt(LvtSource::extended(word)))];
+            let blocks: List<Bits(32) × ApicMsr> := [(bv(0x810, 32), ApicMsr::isr(word)), (bv(0x818, 32), ApicMsr::tmr(word)), (bv(0x820, 32), ApicMsr::irr(word)), (bv(0x850, 32), ApicMsr::lvt(LvtSource::extended(word)))];
             {
-                let single: List<Pair<Bits(32), ApicMsr>> = [(bv(0x1B, 32), ApicMsr::base), (bv(0x6E0, 32), ApicMsr::tscDeadline), (bv(0x802, 32), ApicMsr::id), (bv(0x803, 32), ApicMsr::version), (bv(0x808, 32), ApicMsr::tpr), (bv(0x80A, 32), ApicMsr::ppr), (bv(0x80B, 32), ApicMsr::eoi), (bv(0x80D, 32), ApicMsr::ldr), (bv(0x80F, 32), ApicMsr::svr), (bv(0x828, 32), ApicMsr::esr), (bv(0x82F, 32), ApicMsr::lvt(LvtSource::cmci)), (bv(0x830, 32), ApicMsr::icr), (bv(0x832, 32), ApicMsr::lvtTimer), (bv(0x833, 32), ApicMsr::lvt(LvtSource::thermal)), (bv(0x834, 32), ApicMsr::lvt(LvtSource::counters)), (bv(0x835, 32), ApicMsr::lvt(LvtSource::lint0)), (bv(0x836, 32), ApicMsr::lvt(LvtSource::lint1)), (bv(0x837, 32), ApicMsr::lvt(LvtSource::error)), (bv(0x838, 32), ApicMsr::initialCount), (bv(0x839, 32), ApicMsr::currentCount), (bv(0x83E, 32), ApicMsr::divConf), (bv(0x83F, 32), ApicMsr::selfIpi)];
-                Option::or(List::lookup(index & (BitVec::complement(bv(7, 32))), blocks), List::lookup(index, single))
+                let single: List<Bits(32) × ApicMsr> := [(bv(0x1B, 32), ApicMsr::base), (bv(0x6E0, 32), ApicMsr::tscDeadline), (bv(0x802, 32), ApicMsr::id), (bv(0x803, 32), ApicMsr::version), (bv(0x808, 32), ApicMsr::tpr), (bv(0x80A, 32), ApicMsr::ppr), (bv(0x80B, 32), ApicMsr::eoi), (bv(0x80D, 32), ApicMsr::ldr), (bv(0x80F, 32), ApicMsr::svr), (bv(0x828, 32), ApicMsr::esr), (bv(0x82F, 32), ApicMsr::lvt(LvtSource::cmci)), (bv(0x830, 32), ApicMsr::icr), (bv(0x832, 32), ApicMsr::lvtTimer), (bv(0x833, 32), ApicMsr::lvt(LvtSource::thermal)), (bv(0x834, 32), ApicMsr::lvt(LvtSource::counters)), (bv(0x835, 32), ApicMsr::lvt(LvtSource::lint0)), (bv(0x836, 32), ApicMsr::lvt(LvtSource::lint1)), (bv(0x837, 32), ApicMsr::lvt(LvtSource::error)), (bv(0x838, 32), ApicMsr::initialCount), (bv(0x839, 32), ApicMsr::currentCount), (bv(0x83E, 32), ApicMsr::divConf), (bv(0x83F, 32), ApicMsr::selfIpi)];
+                List::lookup(index & (bv(7, 32).complement()), blocks).or(List::lookup(index, single))
             }
         }
     }
@@ -74,13 +74,13 @@ namespace ApicMsr {
 
     // Numbers in range, except AMD's 809H and 840H to 84FH. APM 2 16.11.1 lists those, apart from 843H
     // to 847H. Named registers are found by `ofIndex` first.
-    fn reserved(c: CpuModel, index: Bits(32)) → Bool { inRange(index) && (! (CpuModel::hasQuirk(c, Quirk::amdApic) && (beq(index, bv(0x809, 32)) || beq(index >> 4, bv(0x84, 32))))) }
+    fn reserved(c: CpuModel, index: Bits(32)) → Bool { inRange(index) && (! (c.hasQuirk(Quirk::amdApic) && (beq(index, bv(0x809, 32)) || beq(index >> 4, bv(0x84, 32))))) }
 
     fn implemented(c: CpuModel, y: ApicMsr) → Bool {
         match y {
-            tscDeadline => CpuModel::has(c, Feature::tscDeadline),
-            lvt(cmci) => (! CpuModel::hasQuirk(c, Quirk::amdApic)) && (! c.lacksMsr(bv(0x82F, 32))),
-            lvt(extended(n)) => CpuModel::hasQuirk(c, Quirk::amdApic) && (! c.lacksMsr(bv(0x850, 32) + Bits::zext(32, n))),
+            tscDeadline => c.has(Feature::tscDeadline),
+            lvt(cmci) => (! c.hasQuirk(Quirk::amdApic)) && (! c.lacksMsr(bv(0x82F, 32))),
+            lvt(extended(n)) => c.hasQuirk(Quirk::amdApic) && (! c.lacksMsr(bv(0x850, 32) + Bits::zext(32, n))),
             _ => true
         }
     }
@@ -102,33 +102,33 @@ namespace ApicMsr {
     fn svrBits(a: Apic) → Bits(64) { Bits::zext(64, a.spuriousVector) | Bits::ofFlags(64, [(8, a.enabled), (9, a.focusOff), (12, a.suppressEoiBroadcast)]) }
 
     // TPR may read as anything after MOV to CR8, whose old value and arrival are untracked.
-    fn readTpr(a: Apic) → Sem(Bits(8)) { if (<- Sem::showsIf(Choice::tprReadPassesCr8, a.priorityMoved)) { Sem::anyBits(8) } else { Sem::pure(BitVec::append((<- Sem::regs).cr8, a.subPriority)) } }
+    fn readTpr(a: Apic) → Sem(Bits(8)) { if (<- Sem::showsIf(Choice::tprReadPassesCr8, a.priorityMoved)) { Sem::anyBits(8) } else { Sem::pure((<- Sem::regs).cr8.append(a.subPriority)) } }
 
     // If the task priority's class equals the class in service, the low half is usually zero
     // (SDM 3A 13.8.3.1, against APM 2 16.6.4).
     fn readPpr(a: Apic) → Sem(Bits(64)) {
         let seen <- readTpr(a);
-        let task = Apic::priorityClass(seen);
-        let top = Apic::priorityClass(Option::getD(VectorSet::highest(a.isr), bv(0, 8)));
+        let task := Apic::priorityClass(seen);
+        let top := Apic::priorityClass(a.isr.highest().getD(bv(0, 8)));
         let kept <- if beq(task, top) { Sem::showsBare(Choice::apicCornersFree) } else { Sem::pure(true) };
-        let low = if kept { Bits::slice(seen, 0, 4) } else { bv(0, 4) };
-        Sem::pure(Bits::zext(64, processorPriority(BitVec::append(task, low), top)))
+        let low := if kept { seen.slice(0, 4) } else { bv(0, 4) };
+        Sem::pure(Bits::zext(64, processorPriority(task.append(low), top)))
     }
 
     // On AMD later loads stay behind the read, except perhaps under a hypervisor.
-    fn read_match(a: Req::Ans(Req::readApic), y: ApicMsr, countdown: Countdown) → Sem(Bits(64)) {
+    fn read_match(a: Req::readApic.Ans(), y: ApicMsr, countdown: Countdown) → Sem(Bits(64)) {
         match (y, countdown) {
             (base, _) => Sem::pure(baseBits(a.bsp, a.x2Mode)),
-            (id, _) => { Sem::pure(Bits::zext(64, CpuModel::apicId((<- Sem::cpu)))) },
+            (id, _) => { Sem::pure(Bits::zext(64, (<- Sem::cpu).apicId())) },
             (version, _) => readVersion,
             (tpr, _) => { Sem::pure(Bits::zext(64, (<- readTpr(a)))) },
             (ppr, _) => readPpr(a),
-            (ldr, _) => { Sem::pure(Bits::zext(64, Apic::logicalId(CpuModel::apicId((<- Sem::cpu))))) },
+            (ldr, _) => { Sem::pure(Bits::zext(64, Apic::logicalId((<- Sem::cpu).apicId()))) },
             (svr, _) => Sem::pure(svrBits(a)),
             (esr, _) => Sem::pure(Bits::zext(64, a.esr)),
-            (isr(word), _) => Sem::pure(Bits::zext(64, Bits::lane(a.isr, 32, Bits::toNat(word)))),
-            (tmr(word), _) => Sem::pure(Bits::zext(64, Bits::lane(a.tmr, 32, Bits::toNat(word)))),
-            (irr(word), _) => Sem::pure(Bits::zext(64, Bits::lane(a.irr, 32, Bits::toNat(word)))),
+            (isr(word), _) => Sem::pure(Bits::zext(64, a.isr.lane(32, word.toNat()))),
+            (tmr(word), _) => Sem::pure(Bits::zext(64, a.tmr.lane(32, word.toNat()))),
+            (irr(word), _) => Sem::pure(Bits::zext(64, a.irr.lane(32, word.toNat()))),
             (icr, _) => Masks::anyWithin(icrBits),
             (lvt(s), _) => Lvt::read(a, s),
             (lvtTimer, counting(periodic, _, _)) => Sem::pure(Lvt::timerBits(a, periodic, false)),
@@ -146,18 +146,18 @@ namespace ApicMsr {
 
     fn read(reg: ApicMsr) → Sem(Bits(64)) {
         let a <- Sem::ask(Req::readApic);
-        let virtual <- Sem::anyBoolIf(CpuModel::has((<- Sem::cpu), Feature::hypervisor));
+        let virtual <- Sem::anyBoolIf((<- Sem::cpu).has(Feature::hypervisor));
         <- Sem::when((<- Sem::quirk(Quirk::amdApic)) && (! virtual), Access::orderLoads);
         read_match(a, reg, a.timer.countdown)
     }
 
     // The bits a write may set, or `none` if the register is read-only.
     fn writable(c: CpuModel, reg: ApicMsr) → Option<Bits(64)> {
-        let amd: Bits(64) → Bits(64) = |bits| if CpuModel::hasQuirk(c, Quirk::amdApic) { bits } else { bv(0, 64) };
+        let amd: Bits(64) → Bits(64) := λ bits => if c.hasQuirk(Quirk::amdApic) { bits } else { bv(0, 64) };
         match reg {
             base => {
-                let unused = Masks::bitsBelow(8) | Bits::ofFlags(64, [(9, true), (10, ! CpuModel::has(c, Feature::x2apic))]);
-                Some((Masks::bitsBelow(CpuModel::physBits(c)) | amd(Masks::bitsBelow(52))) & (BitVec::complement(unused)))
+                let unused := Masks::bitsBelow(8) | Bits::ofFlags(64, [(9, true), (10, ! c.has(Feature::x2apic))]);
+                Some((Masks::bitsBelow(c.physBits()) | amd(Masks::bitsBelow(52))) & (unused.complement()))
             },
             eoi => Some(bv(0, 64)),
             esr => Some(bv(0, 64)),
@@ -169,7 +169,7 @@ namespace ApicMsr {
             lvt(lint1) => Some(Lvt::basicBits | Lvt::modeBits | Lvt::pinBits),
             lvt(error) => Some(Lvt::basicBits | amd(Lvt::modeBits)),
             lvt(_) => Some(Lvt::basicBits | Lvt::modeBits),
-            lvtTimer => Some(Lvt::basicBits | amd(Lvt::modeBits) | Bits::ofFlags(64, [(17, true), (18, CpuModel::has(c, Feature::tscDeadline))])),
+            lvtTimer => Some(Lvt::basicBits | amd(Lvt::modeBits) | Bits::ofFlags(64, [(17, true), (18, c.has(Feature::tscDeadline))])),
             initialCount => Some(Masks::bitsBelow(32)),
             divConf => Some(Masks::bitsAt([0, 1, 3])),
             tscDeadline => Some(Masks::everyBit),
@@ -180,10 +180,10 @@ namespace ApicMsr {
     // Bits that the processor's manual reserves in one place, or only for some models.
     fn doubtful(c: CpuModel, y: ApicMsr) → Bits(64) {
         match y {
-            svr => Bits::ofFlags(64, [(9, ! CpuModel::hasQuirk(c, Quirk::amdApic))]),
+            svr => Bits::ofFlags(64, [(9, ! c.hasQuirk(Quirk::amdApic))]),
             icr => Masks::bitsAt([12]),
-            lvt(lint0) => Bits::ofFlags(64, [(13, CpuModel::hasQuirk(c, Quirk::amdApic))]),
-            lvt(lint1) => Bits::ofFlags(64, [(13, CpuModel::hasQuirk(c, Quirk::amdApic))]),
+            lvt(lint0) => Bits::ofFlags(64, [(13, c.hasQuirk(Quirk::amdApic))]),
+            lvt(lint1) => Bits::ofFlags(64, [(13, c.hasQuirk(Quirk::amdApic))]),
             _ => bv(0, 64)
         }
     }
@@ -191,70 +191,70 @@ namespace ApicMsr {
     // A doubtful bit faults, is kept or is dropped.
     fn keptOf(v, bits: Bits(64)) → Sem(Bits(64)) {
         if beq(v & bits, bv(0, 64)) { Sem::pure(v) } else {
-            <- Sem::maybe(Fault::gp);
-            Sem::anyOf(v, [v & (BitVec::complement(bits))])
+            <- Fault::gp.maybe();
+            Sem::anyOf(v, [v & (bits.complement())])
         }
     }
 
     // x2APIC mode is left only by turning the controller off. That, and moving it, are not
     // modelled. AMD calls BSP read-only. SDM 3A 13.4.4 and 13.12.5, APM 2 16.9.
     fn writeBase(a: Apic, v: Bits(64)) → Sem(Unit) {
-        let bsp = Bits::bit(v, 8);
-        let extd = Bits::bit(v, 10);
-        let en = Bits::bit(v, 11);
+        let bsp := v.bit(8);
+        let extd := v.bit(10);
+        let en := v.bit(11);
         <- Fault::gpIf(if en { a.x2Mode && (! extd) } else { extd });
         <- Fault::stuckUnless(beq(v, baseBits(bsp, extd)));
         <- Fault::mayGpIf(bne(bsp, a.bsp));
-        let bootstrap <- Sem::anyOf(bsp, if (<- Sem::quirk(Quirk::amdApic)) { [a.bsp] } else { Nil });
-        Registers::writeApic(|b| b with { bsp = bootstrap, x2Mode = extd })
+        let bootstrap <- Sem::anyOf(bsp, if (<- Sem::quirk(Quirk::amdApic)) { [a.bsp] } else { [] });
+        Registers::writeApic(λ b => b with { bsp = bootstrap, x2Mode = extd })
     }
 
-    fn softwareEnabled(v: Bits(64)) → Bool { Bits::bit(v, 8) }
+    fn softwareEnabled(v: Bits(64)) → Bool { v.bit(8) }
 
-    fn suppressesEoi(v: Bits(64)) → Bool { Bits::bit(v, 12) }
+    fn suppressesEoi(v: Bits(64)) → Bool { v.bit(12) }
 
     // Disabling masks the timer and every source.
     fn setSvr(v: Bits(64), a: Apic) → Apic {
-        let enabled = softwareEnabled(v);
-        a with { enabled = enabled, spuriousVector = Bits::slice(v, 0, 8), focusOff = Bits::bit(v, 9), suppressEoiBroadcast = suppressesEoi(v), timer = a.timer with { masked = a.timer.masked || (! enabled) }, timerPending = if enabled { a.timerPending } else { None }, lvt = Table::ofFn(|s| Lvt::maskIf(! enabled, Table::get(a.lvt, s))) }
+        let enabled := softwareEnabled(v);
+        a with { enabled = enabled, spuriousVector = v.slice(0, 8), focusOff = v.bit(9), suppressEoiBroadcast = suppressesEoi(v), timer = a.timer with { masked = a.timer.masked || (! enabled) }, timerPending = if enabled { a.timerPending } else { None }, lvt = Table::ofFn(λ s => Lvt::maskIf(! enabled, a.lvt.get(s))) }
     }
 
     // Disabling completes a timer interrupt on its way (SDM 3A 13.4.7.2), which AMD may drop.
     // Bit 24 of the version offers EOI-broadcast suppression; without it AMD may drop the request.
     fn writeSvr(v: Bits(64)) → Sem(Unit) {
         let amd <- Sem::quirk(Quirk::amdApic);
-        let refused <- if suppressesEoi(v) { Sem::pure(! Bits::bit((<- readVersion), 24)) } else { Sem::pure(false) };
+        let refused <- if suppressesEoi(v) { Sem::pure(! (<- readVersion).bit(24)) } else { Sem::pure(false) };
         <- if amd { Fault::mayGpIf(refused) } else { Fault::gpIf(refused) };
-        let kept = if refused { Bits::setBit(v, 12, false) } else { v };
+        let kept := if refused { v.setBit(12, false) } else { v };
         let completes <- if amd { Sem::anyBool } else { Sem::pure(true) };
-        Registers::writeApic(|a| setSvr(kept, if completes && (! softwareEnabled(v)) { Apic::admitTimer(a) } else { a }))
+        Registers::writeApic(λ a => setSvr(kept, if completes && (! softwareEnabled(v)) { a.admitTimer() } else { a }))
     }
 
     // An illegal vector may have come from the timer, or for a disabled controller.
     fn missedIllegal(a: Apic) → Bool { (! a.enabled) || ((! a.timer.masked) && (! Apic::legalVector(a.timer.vector))) }
 
     // Record it before a write that may mask the timer or enable the controller.
-    fn noteMissed(a: Apic) → Sem(Unit) { Sem::when(missedIllegal(a), Sem::maybe(Icr::report(ApicError::receivedIllegal))) }
+    fn noteMissed(a: Apic) → Sem(Unit) { Sem::when(missedIllegal(a), Icr::report(ApicError::receivedIllegal).maybe()) }
 
     // A write shows the new errors. Some may be untracked: AMD's refused messages and bad addresses,
     // and missed illegal vectors. SDM 3A 13.5.3, APM 2 16.4.6.
     fn writeEsr(a: Apic) → Sem(Unit) {
         let free <- Sem::shows(Choice::apicErrorsFree);
         let untracked <- Masks::anyWithin(Bits::ofFlags(64, [(2, free), (3, free), (6, missedIllegal(a)), (7, free)]));
-        Registers::writeApic(|b| b with { esr = b.newErrors | Bits::slice(untracked, 0, 8), newErrors = bv(0, 8) })
+        Registers::writeApic(λ b => b with { esr = b.newErrors | untracked.slice(0, 8), newErrors = bv(0, 8) })
     }
 
     // On AMD an untracked error may follow and use up the error interrupt, which counts as a
     // device's. APM 2 16.4.6.
     fn expectErrors → Sem(Unit) {
-        <- Sem::when((<- Sem::quirk(Quirk::amdApic)) && missedIllegal((<- Sem::ask(Req::readApic))), Sem::maybe(Registers::writeApic(|x| Apic::note(x, ApicError::receivedIllegal))));
-        Sem::whenShown(Choice::apicErrorsFree, Registers::writeApic(|x| Apic::note(x, ApicError::notAccepted)))
+        <- Sem::when((<- Sem::quirk(Quirk::amdApic)) && missedIllegal((<- Sem::ask(Req::readApic))), Registers::writeApic(λ x => x.note(ApicError::receivedIllegal)).maybe());
+        Sem::whenShown(Choice::apicErrorsFree, Registers::writeApic(λ x => x.note(ApicError::notAccepted)))
     }
 
     // A message that the sender does not take itself may be reported as not accepted.
     fn writeIcr(a: Apic, v: Bits(64)) → Sem(Unit) {
-        let own = CpuModel::apicId((<- Sem::cpu));
-        let taken = beq(Icr::shorthand(v), Shorthand::self) || (a.enabled && Destination::includes(own, Icr::destination(own, v)));
+        let own := (<- Sem::cpu).apicId();
+        let taken := beq(Icr::shorthand(v), Shorthand::self) || (a.enabled && Destination::includes(own, Icr::destination(own, v)));
         <- Icr::send(v);
         Sem::whenShownIf(Choice::apicErrorsFree, ! taken, Icr::report(ApicError::notAccepted))
     }
@@ -262,7 +262,7 @@ namespace ApicMsr {
     fn assign(a: Apic, v: Bits(64), z: ApicMsr) → Sem(Unit) {
         match z {
             base => writeBase(a, v),
-            tpr => Registers::setTpr(Bits::slice(v, 0, 8)),
+            tpr => Registers::setTpr(v.slice(0, 8)),
             eoi => Registers::writeEoi,
             svr => {
                 <- noteMissed(a);
@@ -274,7 +274,7 @@ namespace ApicMsr {
                 expectErrors
             },
             icr => writeIcr(a, v),
-            selfIpi => Icr::sendToSelf(Bits::slice(v, 0, 8)),
+            selfIpi => Icr::sendToSelf(v.slice(0, 8)),
             lvt(s) => Lvt::write(v, s),
             lvtTimer => {
                 <- noteMissed(a);
@@ -283,7 +283,7 @@ namespace ApicMsr {
             },
             initialCount => Lvt::setCountdown(Lvt::startCount(Bits::zext(32, v))),
             tscDeadline => Lvt::writeDeadline(v),
-            divConf => Lvt::writeDivider(Bits::slice(v, 0, 4)),
+            divConf => Lvt::writeDivider(v.slice(0, 4)),
             _ => Sem::pure(())
         }
     }
@@ -291,8 +291,8 @@ namespace ApicMsr {
     fn write(reg: ApicMsr, v: Bits(64)) → Sem(Unit) {
         let c <- Sem::cpu;
         let a <- Sem::ask(Req::readApic);
-        <- Fault::gpIf(! Option::any(Bits::subsetOf(v), writable(c, reg)));
-        <- Sem::when(bne(v & doubtful(c, reg), bv(0, 64)) && CpuModel::hasQuirk(c, Quirk::amdApic), { Fault::gpIf(! (<- Sem::showsBare(Choice::apicCornersFree))) });
+        <- Fault::gpIf(! Option::any(v.subsetOf(), writable(c, reg)));
+        <- Sem::when(bne(v & doubtful(c, reg), bv(0, 64)) && c.hasQuirk(Quirk::amdApic), { Fault::gpIf(! (<- Sem::showsBare(Choice::apicCornersFree))) });
         let kept <- keptOf(v, doubtful(c, reg));
         <- Sem::unlessShown(Choice::apicWriteKeepsBuffer, Access::fence(Fence::drain));
         assign(a, kept, reg)
@@ -313,5 +313,5 @@ namespace ApicMsr {
         }
     }
 
-    fn spec(reg: ApicMsr) → MsrSpec { MsrSpec(implemented = |x| implemented(x, reg), read = |_| read(reg), write = write(reg), needsX2Mode = needsX2Mode(reg), afterWrite = afterWrite(reg)) }
+    fn spec(reg: ApicMsr) → MsrSpec { MsrSpec(implemented = λ x => implemented(x, reg), read = λ _ => reg.read(), write = reg.write(), needsX2Mode = reg.needsX2Mode(), afterWrite = reg.afterWrite()) }
 }

@@ -17,26 +17,26 @@ import x86::Init::Basic::{ List::map };
 
 namespace CpuModel {
     // The bits whose feature is present.
-    fn bitsFor(c: CpuModel, bits: List<Pair<Nat, Feature>>) → Bits(64) { Bits::ofFlags(64, List::map(|x| (x.fst, CpuModel::has(c, x.snd)), bits)) }
+    fn bitsFor(c: CpuModel, bits: List<ℕ × Feature>) → Bits(64) { Bits::ofFlags(64, List::map(λ x => (x.fst, c.has(x.snd)), bits)) }
 
     // A physical address whose low `zeros` bits are clear.
-    fn aligned(c: CpuModel, zeros: Nat, a: Bits(64)) → Bool { beq(Bits::field(a, 0, zeros), 0) && beq(a >> CpuModel::physBits(c), bv(0, 64)) }
+    fn aligned(c: CpuModel, zeros: ℕ, a: Bits(64)) → Bool { beq(a.field(0, zeros), 0) && beq(a >> c.physBits(), bv(0, 64)) }
 }
 
 namespace Masks {
     // Clear the `unused` bits of a value written to an MSR; Intel faults if any is set.
     fn dropUnused(v, unused: Bits(64)) → Sem(Bits(64)) {
         <- Fault::gpIf(bne(v & unused, bv(0, 64)) && (<- Sem::quirk(Quirk::msrBitsReserved)));
-        Sem::pure(v & (BitVec::complement(unused)))
+        Sem::pure(v & (unused.complement()))
     }
 
     fn everyBit → Bits(64) { Bits::allOnes(64) }
 
     fn high32 → Bits(64) { everyBit << 32 }
 
-    fn bitsBelow(n: Nat) → Bits(64) { BitVec::complement(everyBit << n) }
+    fn bitsBelow(n: ℕ) → Bits(64) { BitVec::complement(everyBit << n) }
 
-    fn bitsAt(positions: List<Nat>) → Bits(64) { Bits::ofFlags(64, List::map(|i| (i, true), positions)) }
+    fn bitsAt(positions: List<ℕ>) → Bits(64) { Bits::ofFlags(64, List::map(λ i => (i, true), positions)) }
 
     fn anyWithin(bits: Bits(64)) → Sem(Bits(64)) { Sem::pure((<- Sem::anyBits(64)) & bits) }
 

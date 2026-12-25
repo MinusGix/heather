@@ -8,7 +8,7 @@ fn all_below_or_not({ n: ℕ }, { P: (k: ℕ) → k < n → Sort }, test: ∀ k:
     match n generalizing (P, test) {
         0 => Inl(λ k low => false_elim(by omega)),
         m + 1 with (before) => {
-            let first: (k: ℕ) → k < m → Sort := λ k low => P(k, wider(low));
+            let first: ∀ k < m, Sort := λ k low => P(k, wider(low));
             have test_first: (∀ k: ℕ, ∀ low: k < m, first(k, low) ∨ ¬first(k, low)) := λ k low => test(k, wider(low));
             match before(first, test_first) {
                 Inr(no) => Inr(λ all => no(λ k low => all(k, wider(low)))),

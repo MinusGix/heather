@@ -21,21 +21,21 @@ import x86::Std::BitVec;
 import x86::Std::Nat;
 
 namespace ControlFlow {
-    fn setTracker(t: Tracker) → Sem(Unit) { Sem::when(Regs::tracking((<- Sem::regs)), Sem::modifyRegs(|x| Regs::withTracker(x, t))) }
+    fn setTracker(t: Tracker) → Sem(Unit) { Sem::when(Regs::tracking((<- Sem::regs)), Sem::modifyRegs(λ x => Regs::withTracker(x, t))) }
 
     fn waitUnlessSuppressed → Sem(Unit) { Sem::when(bne(Regs::cetControl((<- Sem::regs)).tracker, Tracker::suppressed), setTracker(Tracker::waiting)) }
 
     // Whether the legacy map marks the page of this instruction. SDM 1 18.3.6.
     fn onLegacyPage → Sem(Bool) {
         let r <- Sem::startRegs;
-        let page = Bits::field(Segmentation::instructionStart(r), 12, Cr4::linearBits(r.cr4) - 12);
-        let width = Regs::systemWidth(r);
-        let la = Size32Up::wrap(width, BitVec::append(Regs::cetControl(r).legacyMap, bv(0, 12)) + Bits::ofNat(64, page / 8));
-        let explicit = Privilege::supervisor(r.systemFlags.ac);
-        let kernel = if (<- Sem::shows(Choice::legacyMapIgnoresAc)) { Privilege::implicit_ } else { explicit };
-        let privilege = if Regs::inUserMode(r) { Privilege::user } else { kernel };
+        let page := Segmentation::instructionStart(r).field(12, r.cr4.linearBits() - 12);
+        let width := Regs::systemWidth(r);
+        let la := width.wrap(Regs::cetControl(r).legacyMap.append(bv(0, 12)) + Bits::ofNat(64, page / 8));
+        let explicit := Privilege::supervisor(r.systemFlags.ac);
+        let kernel := if (<- Sem::shows(Choice::legacyMapIgnoresAc)) { Privilege::implicit_ } else { explicit };
+        let privilege := if Regs::inUserMode(r) { Privilege::user } else { kernel };
         let loc <- Access::locateLinear(r, la, 1, Access(kind = AccessKind::read, privilege = privilege, width = width), Fault::gp);
-        Sem::pure(Bits::bit((<- Access::load(8, loc)), page % 8))
+        Sem::pure((<- Access::load(8, loc)).bit(page % 8))
     }
 
     // For an instruction that is not ENDBR. On a legacy page the wait ends and the instruction
@@ -45,33 +45,33 @@ namespace ControlFlow {
         Sem::when(Regs::awaitsEndbranch(r), {
             let admitted <- if Regs::cetControl(r).legIwEn { onLegacyPage } else { Sem::pure(false) };
             <- Sem::raiseIf(! admitted, Exception::controlProtection(ControlFault::endbranch));
-            <- Sem::persist(|x| Regs::withTracker(x, if Regs::cetControl(r).suppressDis { Tracker::idle } else { Tracker::suppressed }));
-            Sem::forM(|rip| Sem::maybe(Access::checkFetch(rip)), [r.rip, Size32Up::wrap(Regs::addressWidth(r), (<- Sem::regs).rip - bv(1, 64))])
+            <- Sem::persist(λ x => Regs::withTracker(x, if Regs::cetControl(r).suppressDis { Tracker::idle } else { Tracker::suppressed }));
+            Sem::forM(λ rip => Access::checkFetch(rip).maybe(), [r.rip, Regs::addressWidth(r).wrap((<- Sem::regs).rip - bv(1, 64))])
         })
     }
 
     // CR4.LASS reads the AC flag, which a transfer may change before or after this access.
-    fn locateShadow(la: Bits(64), size: Nat, kind: AccessKind) → Sem(Loc) {
+    fn locateShadow(la: Bits(64), size: ℕ, kind: AccessKind) → Sem(Loc) {
         let r <- Sem::regs;
-        let everSet = r.systemFlags.ac || (<- Sem::startRegs).systemFlags.ac;
+        let everSet := r.systemFlags.ac || (<- Sem::startRegs).systemFlags.ac;
         let ac <- Sem::anyBoolIf(r.cr4.lass && everSet);
-        let privilege = if Regs::inUserMode(r) { Privilege::user } else { Privilege::supervisor(ac) };
-        <- Sem::whenShownIf(Choice::shadowAlignmentChecked, Access::checksAlignment(r) && bne(Bits::toNat(la) % size, 0), {
-            <- Sem::whenShownIf(Choice::endBeforeAlignment, ! Segmentation::canonicalRange(r, la, size), Sem::maybe(Fault::gp));
+        let privilege := if Regs::inUserMode(r) { Privilege::user } else { Privilege::supervisor(ac) };
+        <- Sem::whenShownIf(Choice::shadowAlignmentChecked, Access::checksAlignment(r) && bne(la.toNat() % size, 0), {
+            <- Sem::whenShownIf(Choice::endBeforeAlignment, ! Segmentation::canonicalRange(r, la, size), Fault::gp.maybe());
             Fault::alignmentFault
         });
-        Access::locateLinear(r, Size32Up::wrap(Regs::addressWidth(r), la), size, Access(kind = kind, privilege = privilege, width = Regs::addressWidth(r)), Fault::gp)
+        Access::locateLinear(r, Regs::addressWidth(r).wrap(la), size, Access(kind = kind, privilege = privilege, width = Regs::addressWidth(r)), Fault::gp)
     }
 
-    fn loadShadow(n: Nat, la: Bits(64)) → Sem(Bits(n)) { Access::load(n, (<- locateShadow(la, n / 8, AccessKind::shadowRead))) }
+    fn loadShadow(n: ℕ, la: Bits(64)) → Sem(Bits(n)) { Access::load(n, (<- locateShadow(la, n / 8, AccessKind::shadowRead))) }
 
-    fn storeShadow({ n: Nat }, la: Bits(64), v: Bits(n)) → Sem(Unit) { Access::store((<- locateShadow(la, n / 8, AccessKind::shadowWrite)), v) }
+    fn storeShadow({ n: ℕ }, la: Bits(64), v: Bits(n)) → Sem(Unit) { Access::store((<- locateShadow(la, n / 8, AccessKind::shadowWrite)), v) }
 
-    fn setSsp(ssp: Bits(64)) → Sem(Unit) { Sem::modifyRegs(|r| r with { ssp = ssp }) }
+    fn setSsp(ssp: Bits(64)) → Sem(Unit) { Sem::modifyRegs(λ r => r with { ssp = ssp }) }
 
     // Where no check catches a pointer that is too high, its upper half stays or is cleared.
     fn mayNarrow(ssp: Bits(64)) → Sem(Bits(64)) {
-        let low = Size32Up::wrap(Regs::addressWidth((<- Sem::regs)), ssp);
+        let low := Regs::addressWidth((<- Sem::regs)).wrap(ssp);
         if beq(low, ssp) { Sem::pure(ssp) } else { Sem::anyOf(ssp, [low]) }
     }
 
@@ -81,7 +81,7 @@ namespace ControlFlow {
     }
 
     fn addSsp(delta: Bits(64)) → Sem(Unit) {
-        <- Sem::modifyRegs(|r| r with { ssp = Bits::splice(r.ssp, 0, Bits::zext(Size::bits(Size32Up::size(Regs::addressWidth(r))), r.ssp + delta)) });
+        <- Sem::modifyRegs(λ r => r with { ssp = r.ssp.splice(0, Bits::zext(Regs::addressWidth(r).size().bits(), r.ssp + delta)) });
         narrowSsp
     }
 }

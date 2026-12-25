@@ -23,7 +23,7 @@ inductive Unmodelled {
 }
 
 namespace Unmodelled {
-    fn position(x: Unmodelled) → Nat {
+    fn position(x: Unmodelled) → ℕ {
         match x {
             instruction => 0,
             memory => 1,
@@ -35,7 +35,7 @@ namespace Unmodelled {
 }
 
 instance DecidableEq<Unmodelled> {
-    beq := |a, b| beq(Unmodelled::position(a), Unmodelled::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // Why a processor runs nothing.
@@ -64,7 +64,7 @@ inductive Exit {
 inductive Prog<α> {
     ret(a: α),
     exit(x: Exit),
-    ask(q: Req, k: Req::Ans(q) → Prog<α>)
+    ask(q: Req, k: q.Ans() → Prog<α>)
 }
 
 namespace Prog {
@@ -72,15 +72,15 @@ namespace Prog {
         match x {
             ret(a) => f(a),
             exit(x) => Prog::exit(x),
-            ask(q, k) => Prog::ask(q, |a| bind(k(a), f))
+            ask(q, k) => Prog::ask(q, λ a => bind(k(a), f))
         }
     }
 
     fn pure<α> → α → Prog<α> { Prog::ret }
 
-    fn request(q: Req) → Prog<Req::Ans(q)> { Prog::ask(q, Prog::ret) }
+    fn request(q: Req) → Prog<q.Ans()> { Prog::ask(q, Prog::ret) }
 
-    fn anyUpTo(bound: Nat) → Prog<Nat> { if beq(bound, 0) { pure(0) } else { request(Req::any(bound)) } }
+    fn anyUpTo(bound: ℕ) → Prog<ℕ> { if beq(bound, 0) { pure(0) } else { request(Req::any(bound)) } }
 
     fn anyBool → Prog<Bool> { pure(bne((<- anyUpTo(1)), 0)) }
 
@@ -91,19 +91,19 @@ namespace Prog {
 
     fn mapM<α, β>(f: α → Prog<β>, y: List<α>) → Prog<List<β>> {
         match y {
-            Nil => pure(Nil),
-            Cons(a, rest) => {
+            [] => pure([]),
+            [a, ..rest] => {
                 let b <- f(a);
                 let bs <- mapM(f, rest);
-                pure(Cons(b, bs))
+                pure([b, ..bs])
             }
         }
     }
 
     fn forM<α>(f: α → Prog<Unit>, y: List<α>) → Prog<Unit> {
         match y {
-            Nil => pure(()),
-            Cons(a, rest) => {
+            [] => pure(()),
+            [a, ..rest] => {
                 <- f(a);
                 forM(f, rest)
             }
@@ -116,7 +116,7 @@ namespace Prog {
             ret(a) => Prog::ret(Sum::inr(a)),
             exit(raise(e)) => Prog::ret(Sum::inl(e)),
             exit(x) => Prog::exit(x),
-            ask(q, k) => Prog::ask(q, |a| attempt(k(a)))
+            ask(q, k) => Prog::ask(q, λ a => attempt(k(a)))
         }
     }
 
@@ -127,7 +127,7 @@ namespace Prog {
             exit(raise(_)) => Prog::ret(None),
             exit(stuck(_)) => Prog::ret(None),
             exit(x) => Prog::exit(x),
-            ask(q, k) => Prog::ask(q, |a| toOption(k(a)))
+            ask(q, k) => Prog::ask(q, λ a => toOption(k(a)))
         }
     }
 }

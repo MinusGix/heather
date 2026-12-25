@@ -73,83 +73,83 @@ import x86::Machine::Step;
 import x86::Machine::Fair;
 
 // At time `x`, processor `j` shows a view in `V`.
-fn AtTime(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), V: Views, x: Nat, j: Home(n)) → Sort { At(_, cfg.cpu(j.processor), Config::isRam(cfg), own, V, j.frames, j.tables, j.processor, Table::get((run.state(x)).processors, j.processor), (run.state(x)).mem) }
+fn AtTime(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), V: Views, x: ℕ, j: Home(n)) → Sort { At(_, cfg.cpu(j.processor), cfg.isRam(), own, V, j.frames, j.tables, j.processor, (run.state(x)).processors.get(j.processor), (run.state(x)).mem) }
 
-fn statusAt({ n: Nat }, s: X86Machine(n), j: Fin(n)) → Status { (Table::get(s.processors, j)).status }
+fn statusAt({ n: ℕ }, s: X86Machine(n), j: Fin(n)) → Status { (s.processors.get(j)).status }
 
 // The resume flag of processor `j`.
-fn resumeAt({ n: Nat }, s: X86Machine(n), j: Fin(n)) → Bool { (Table::get(s.processors, j)).regs.systemFlags.rf }
+fn resumeAt({ n: ℕ }, s: X86Machine(n), j: Fin(n)) → Bool { (s.processors.get(j)).regs.systemFlags.rf }
 
 // At time `x`, processor `j` has `rest` left of an instruction.
-fn RunningTime(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), I, K, A: Views, resumed: Bool, x: Nat, j: Home(n), rest: Prog<Regs>) → Sort { Running(_, cfg.cpu(j.processor), Config::isRam(cfg), own, I, K, A, resumed, j.frames, j.tables, j.processor, Table::get((run.state(x)).processors, j.processor), (run.state(x)).mem, rest) }
+fn RunningTime(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), I, K, A: Views, resumed: Bool, x: ℕ, j: Home(n), rest: Prog<Regs>) → Sort { Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumed, j.frames, j.tables, j.processor, (run.state(x)).processors.get(j.processor), (run.state(x)).mem, rest) }
 
 // At time `u`, the thread is between instructions at a view in `V`.
-record Back(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), V: Views, u: Nat) {
+record Back(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), V: Views, u: ℕ) {
     home: Home(n),
-    runs: calm.runs(u) == Some(home),
+    runs: calm.runs(u) = Some(home),
     at: AtTime(_, isa, cfg, own, run, V, u, home),
-    ready: statusAt(run.state(u), home.processor) == Status::ready
+    ready: statusAt(run.state(u), home.processor) = Status::ready
 }
 
 // The kernel takes over at time `x`, and gives the thread back at time `u`.
-record Away(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), V: Views, x: Nat, j: Home(n)) {
+record Away(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), V: Views, x: ℕ, j: Home(n)) {
     enters: EntersKernel(j.processor, run.label(x)),
-    until: Nat,
+    until: ℕ,
     later: Lt(x, until),
-    none: (w: Nat) → Lt(x, w) → Lt(w, until) → calm.runs(w) == None,
+    none: (w: ℕ) → Lt(x, w) → Lt(w, until) → calm.runs(w) = None,
     back: Back(_, isa, cfg, own, run, calm, V, until)
 }
 
 // At time `x`, a SYSCALL of the thread completes, at a view in `A`.
-record AsksAt(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), A: Views, x: Nat) {
+record AsksAt(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), A: Views, x: ℕ) {
     home: Home(n),
-    runs: calm.runs(x) == Some(home),
+    runs: calm.runs(x) = Some(home),
     regs: Regs,
-    label: run.label(x) == Label::processor(home.processor, ProcessorEvent::commit(EntryPoint::instruction, regs)),
+    label: run.label(x) = Label::processor(home.processor, ProcessorEvent::commit(EntryPoint::instruction, regs)),
     asks: Asks(_, own, A, home.frames, home.processor, regs, (run.state(x + 1)).mem)
 }
 
 // The label is no step that processor `j` executes.
-fn Idles({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { (e: ProcessorEvent) → l == Label::processor(j, e) → ProcessorEvent::executes(e) == false }
+fn Idles({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { (e: ProcessorEvent) → l = Label::processor(j, e) → e.executes() = false }
 
 // The label ends nothing on processor `j`.
-fn Goes({ n: Nat }, j: Fin(n), l: Label(n)) → Sort { (e: ProcessorEvent) → l == Label::processor(j, e) → ProcessorEvent::ends(e) == false }
+fn Goes({ n: ℕ }, j: Fin(n), l: Label(n)) → Sort { (e: ProcessorEvent) → l = Label::processor(j, e) → e.ends() = false }
 
-inductive MidStep(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, x: Nat, j: Home(n), rest: Prog<Regs>) {
+inductive MidStep(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, x: ℕ, j: Home(n), rest: Prog<Regs>) {
     idle(now: RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x + 1, j, rest), idles: Idles(j.processor, run.label(x))),
-    replied(q: Req, k: Req::Ans(q) → Prog<Regs>, a: Req::Ans(q), asked: rest == Prog::ask(q, k), now: RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x + 1, j, k(a)), goes: Goes(j.processor, run.label(x))),
-    finished(now: AtTime(_, isa, cfg, own, run, K, x + 1, j), ready: statusAt(run.state(x + 1), j.processor) == Status::ready, stays: Remains(j.processor, run.label(x))),
-    stalled(r: Regs, label: run.label(x) == Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r)), fresh: resumed == false, resumes: r.systemFlags.rf == true, flag: resumeAt(run.state(x + 1), j.processor) == true, now: AtTime(_, isa, cfg, own, run, I, x + 1, j), ready: statusAt(run.state(x + 1), j.processor) == Status::ready, stays: Remains(j.processor, run.label(x))),
+    replied(q: Req, k: q.Ans() → Prog<Regs>, a: q.Ans(), asked: rest = Prog::ask(q, k), now: RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x + 1, j, k(a)), goes: Goes(j.processor, run.label(x))),
+    finished(now: AtTime(_, isa, cfg, own, run, K, x + 1, j), ready: statusAt(run.state(x + 1), j.processor) = Status::ready, stays: Remains(j.processor, run.label(x))),
+    stalled(r: Regs, label: run.label(x) = Label::processor(j.processor, ProcessorEvent::commit(EntryPoint::instruction, r)), fresh: resumed = false, resumes: r.systemFlags.rf, flag: resumeAt(run.state(x + 1), j.processor), now: AtTime(_, isa, cfg, own, run, I, x + 1, j), ready: statusAt(run.state(x + 1), j.processor) = Status::ready, stays: Remains(j.processor, run.label(x))),
     asked(asks: AsksAt(_, isa, cfg, own, run, calm, A, x)),
     away(away: Away(_, isa, cfg, own, run, calm, I, x, j))
 }
 
-inductive FirstStep(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, x: Nat, j: Home(n)) {
-    idle(now: AtTime(_, isa, cfg, own, run, I, x + 1, j), ready: statusAt(run.state(x + 1), j.processor) == Status::ready, flag: resumeAt(run.state(x + 1), j.processor) == resumeAt(run.state(x), j.processor), idles: Idles(j.processor, run.label(x))),
+inductive FirstStep(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, x: ℕ, j: Home(n)) {
+    idle(now: AtTime(_, isa, cfg, own, run, I, x + 1, j), ready: statusAt(run.state(x + 1), j.processor) = Status::ready, flag: resumeAt(run.state(x + 1), j.processor) = resumeAt(run.state(x), j.processor), idles: Idles(j.processor, run.label(x))),
     begun(rest: Prog<Regs>, now: RunningTime(_, isa, cfg, own, run, I, K, A, resumeAt(run.state(x), j.processor), x + 1, j, rest), goes: Goes(j.processor, run.label(x))),
     away(away: Away(_, isa, cfg, own, run, calm, I, x, j))
 }
 
 namespace Label {
-    fn eventOf({ n: Nat }, l: Label(n), d: ProcessorEvent) → ProcessorEvent {
+    fn eventOf({ n: ℕ }, l: Label(n), d: ProcessorEvent) → ProcessorEvent {
         match l {
             processor(_, e) => e,
             _ => d
         }
     }
 
-    theorem same_event({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, { e, e': ProcessorEvent }, h: l == Label::processor(j, e), k: l == Label::processor(j, e')): e == e' { same_image(|l: Label(n)| eventOf(l, e), h).symm.trans(same_image(|l: Label(n)| eventOf(l, e), k)) }
+    theorem same_event({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, { e, e': ProcessorEvent }, h: l = Label::processor(j, e), k: l = Label::processor(j, e')): e = e' { same_image(λ(l: Label(n)) => l.eventOf(e), h).symm.trans(same_image(λ(l: Label(n)) => l.eventOf(e), k)) }
 
-    theorem known({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, { e: ProcessorEvent }, p: ProcessorEvent → Bool, is: l == Label::processor(j, e), no: p(e) == false, e': ProcessorEvent, is': l == Label::processor(j, e')): p(e') == false { eq_subst_r(|e: ProcessorEvent| p(e) == false, same_event(is, is'), no) }
+    theorem known({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, { e: ProcessorEvent }, p: ProcessorEvent → Bool, is: l = Label::processor(j, e), no: p(e) = false, e': ProcessorEvent, is': l = Label::processor(j, e')): p(e') = false { eq_subst_r(λ(e: ProcessorEvent) => p(e) = false, same_event(is, is'), no) }
 
-    theorem idles_goes({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, h: Idles(j, l)): Goes(j, l) { |e, is| ProcessorEvent::idle_goes(e, h(e, is)) }
+    theorem idles_goes({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, h: Idles(j, l)): Goes(j, l) { λ e is => ProcessorEvent::idle_goes(e, h(e, is)) }
 
     // A step that ends nothing leaves the processor with the thread.
-    theorem goes_stays({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, h: Goes(j, l)): Remains(j, l) {
-        (|enters| match enters {
+    theorem goes_stays({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, h: Goes(j, l)): Remains(j, l) {
+        (λ enters => match enters {
             Inl(w) => impossible_tf(h(ProcessorEvent::interrupt(w.fst), w.snd)),
             Inr(w) => impossible_tf(h(ProcessorEvent::raise(w.fst), w.snd))
-        }, |leaves| impossible_tf(h(ProcessorEvent::commit(EntryPoint::instruction, leaves.fst), leaves.snd.fst)))
+        }, λ leaves => impossible_tf(h(ProcessorEvent::commit(EntryPoint::instruction, leaves.fst), leaves.snd.fst)))
     }
 
     fn enters(e: ProcessorEvent) → Bool {
@@ -161,7 +161,7 @@ namespace Label {
     }
 
     // What completes an instruction is no visit to the kernel.
-    theorem commit_no_visit({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, { entry: EntryPoint }, { r: Regs }, is: l == Label::processor(j, ProcessorEvent::commit(entry, r)), h: EntersKernel(j, l)): Empty {
+    theorem commit_no_visit({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, { entry: EntryPoint }, { r: Regs }, is: l = Label::processor(j, ProcessorEvent::commit(entry, r)), h: EntersKernel(j, l)): Empty {
         match h {
             Inl(w) => impossible_tf(known(enters, is, Refl(), ProcessorEvent::interrupt(w.fst), w.snd)),
             Inr(w) => impossible_tf(known(enters, is, Refl(), ProcessorEvent::raise(w.fst), w.snd))
@@ -169,7 +169,7 @@ namespace Label {
     }
 
     // And the other way round.
-    theorem visit_no_call({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, enters: EntersKernel(j, l), leaves: LeavesUser(j, l)): Empty { commit_no_visit(leaves.snd.fst, enters) }
+    theorem visit_no_call({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, enters: EntersKernel(j, l), leaves: LeavesUser(j, l)): Empty { commit_no_visit(leaves.snd.fst, enters) }
 
     fn atUser(e: ProcessorEvent) → Bool {
         match e {
@@ -179,48 +179,48 @@ namespace Label {
     }
 
     // An instruction that ends in user code leaves the processor with the thread.
-    theorem commit_stays({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, { entry: EntryPoint }, { r: Regs }, is: l == Label::processor(j, ProcessorEvent::commit(entry, r)), user: InUser(r)): Remains(j, l) {
-        have ring: beq(r.cpl, Segment::ring3) == true = same_image(|r: Regs| beq(r.cpl, Segment::ring3), user.switches);
-        (commit_no_visit(is), |leaves| impossible_tf(Eq::trans(ring, same_image(atUser, same_event(is, leaves.snd.fst)).trans(leaves.snd.snd))))
+    theorem commit_stays({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, { entry: EntryPoint }, { r: Regs }, is: l = Label::processor(j, ProcessorEvent::commit(entry, r)), user: InUser(r)): Remains(j, l) {
+        have ring: beq(r.cpl, Segment::ring3) := same_image(λ(r: Regs) => beq(r.cpl, Segment::ring3), user.switches);
+        (commit_no_visit(is), λ leaves => impossible_tf(Eq::trans(ring, same_image(atUser, same_event(is, leaves.snd.fst)).trans(leaves.snd.snd))))
     }
 }
 
 namespace Running {
-    theorem untroubled({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K, A: Views }, { resumed: Bool }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { rest: Prog<Regs> }, h: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest), i: Untroubled(_, cpu, isRam, own, f, t, j, c, h.mem, c', m')): Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c', m', rest) { Running(start = h.start, mem = h.mem, backed = i.backed, plain = eq_subst_l(|r: Regs| Plain(Regs::paging(r)), i.regs, h.plain), status = i.status.trans(h.status), flag = h.flag, switches = same_image(Regs::switches, i.regs).trans(h.switches), runs = eq_subst_l(|r: Regs| Prog::Runs(own, Frames::place(f), |r', _, m| SysCall::Comes(I, K, A, h.start, r', m), |e, r', m| Refused(own, I, h.start, e, r', m), rest, r, h.mem), i.regs, h.runs)) }
+    theorem untroubled({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K, A: Views }, { resumed: Bool }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { rest: Prog<Regs> }, h: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest), i: Untroubled(_, cpu, isRam, own, f, t, j, c, h.mem, c', m')): Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c', m', rest) { Running(start = h.start, mem = h.mem, backed = i.backed, plain = eq_subst_l(λ(r: Regs) => Plain(Regs::paging(r)), i.regs, h.plain), status = i.status.trans(h.status), flag = h.flag, switches = same_image(Regs::switches, i.regs).trans(h.switches), runs = eq_subst_l(λ(r: Regs) => Prog::Runs(own, f.place(), λ r' _ m => SysCall::Comes(I, K, A, h.start, r', m), λ e r' m => Refused(own, I, h.start, e, r', m), rest, r, h.mem), i.regs, h.runs)) }
 }
 
 namespace At {
-    theorem untroubled({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { V: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, h: At(_, cpu, isRam, own, V, f, t, j, c, m), i: Untroubled(_, cpu, isRam, own, f, t, j, c, h.view.mem, c', m')): At(_, cpu, isRam, own, V, f, t, j, c', m') { At(view = h.view, backed = i.backed, regs = eq_subst_l(View::Registers(h.view), i.regs, h.regs), holds = h.holds) }
+    theorem untroubled({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { V: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, h: At(_, cpu, isRam, own, V, f, t, j, c, m), i: Untroubled(_, cpu, isRam, own, f, t, j, c, h.view.mem, c', m')): At(_, cpu, isRam, own, V, f, t, j, c', m') { At(view = h.view, backed = i.backed, regs = eq_subst_l(View::Registers(h.view), i.regs, h.regs), holds = h.holds) }
 }
 
 namespace Undisturbed {
     // The kernel's visit ends back at the view it began at.
-    theorem visits({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { V: Views }, x: Nat, j: Home(n), runs: calm.runs(x) == Some(j), h: AtTime(_, isa, cfg, own, run, V, x, j), enters: EntersKernel(j.processor, run.label(x)), allowed: Allowed(own, j.processor, run.label(x))): Away(_, isa, cfg, own, run, calm, V, x, j) {
-        let w = calm.returns(x, j, h.view, runs, Shows(backed = h.backed, regs = h.regs), enters, allowed);
-        let on = w.snd.snd;
-        let shows = on.snd.snd.fst;
+    theorem visits({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { V: Views }, x: ℕ, j: Home(n), runs: calm.runs(x) = Some(j), h: AtTime(_, isa, cfg, own, run, V, x, j), enters: EntersKernel(j.processor, run.label(x)), allowed: Allowed(own, j.processor, run.label(x))): Away(_, isa, cfg, own, run, calm, V, x, j) {
+        let w := calm.returns(x, j, h.view, runs, Shows(backed = h.backed, regs = h.regs), enters, allowed);
+        let on := w.snd.snd;
+        let shows := on.snd.snd.fst;
         Away(enters = enters, until = w.fst, later = w.snd.fst.fst, none = w.snd.fst.snd, back = Back(home = on.fst, runs = on.snd.fst, at = At(view = h.view, backed = shows.backed, regs = shows.regs, holds = h.holds), ready = on.snd.snd.snd))
     }
 
-    theorem raised({ e, e': Exception }, h: ProcessorEvent::raise(e) == ProcessorEvent::raise(e')): e == e' {
-        eq_subst_r(|x: ProcessorEvent| e == (match x {
+    theorem raised({ e, e': Exception }, h: ProcessorEvent::raise(e) = ProcessorEvent::raise(e')): e = e' {
+        eq_subst_r(λ(x: ProcessorEvent) => e = (match x {
             raise(y) => y,
             _ => e
         }), h, Refl())
     }
 
-    theorem mid_step({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { I, K, A: Views }, { resumed: Bool }, x: Nat, j: Home(n), { rest: Prog<Regs> }, runs: calm.runs(x) == Some(j), h: RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x, j, rest)): MidStep(_, isa, cfg, own, run, calm, I, K, A, resumed, x, j, rest) {
-        match Around::steps(h.backed, |a, e| calm.alone(x, j, a, e, runs), run.step(x)) {
-            outside(same, not) => MidStep::idle(Running::untroubled(h, same), |e, is| false_elim(not(e, is))),
+    theorem mid_step({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { I, K, A: Views }, { resumed: Bool }, x: ℕ, j: Home(n), { rest: Prog<Regs> }, runs: calm.runs(x) = Some(j), h: RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x, j, rest)): MidStep(_, isa, cfg, own, run, calm, I, K, A, resumed, x, j, rest) {
+        match Around::steps(h.backed, λ a e => calm.alone(x, j, a, e, runs), run.step(x)) {
+            outside(same, not) => MidStep::idle(Running::untroubled(h, same), λ e is => false_elim(not(e, is))),
             mine(e, c', is, step, now, served) => match Running::steps(h, step, served) {
-                idle(next', quiet) => MidStep::idle(eq_subst_l(|c: Processor| Running(_, cfg.cpu(j.processor), Config::isRam(cfg), own, I, K, A, resumed, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem, rest), now, next'), Label::known(ProcessorEvent::executes, is, quiet)),
-                replied(q1, k1, a1, asked, next', goes) => MidStep::replied(q1, k1, a1, asked, eq_subst_l(|c: Processor| Running(_, cfg.cpu(j.processor), Config::isRam(cfg), own, I, K, A, resumed, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem, k1(a1)), now, next'), Label::known(ProcessorEvent::ends, is, goes)),
-                finished(r1, what', next', ready', user') => MidStep::finished(eq_subst_l(|c: Processor| At(_, cfg.cpu(j.processor), Config::isRam(cfg), own, K, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem), now, next'), same_image(|c: Processor| c.status, now).trans(ready'), Label::commit_stays(is.trans(same_image(|e: ProcessorEvent| Label::processor(j.processor, e), what')), user')),
-                stalled(r1, what', fresh', resumes', regs', next', ready', user') => MidStep::stalled(r1, is.trans(same_image(|e: ProcessorEvent| Label::processor(j.processor, e), what')), fresh', resumes', same_image(|c: Processor| c.regs.systemFlags.rf, now).trans(same_image(|r: Regs| r.systemFlags.rf, regs').trans(resumes')), eq_subst_l(|c: Processor| At(_, cfg.cpu(j.processor), Config::isRam(cfg), own, I, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem), now, next'), same_image(|c: Processor| c.status, now).trans(ready'), Label::commit_stays(is.trans(same_image(|e: ProcessorEvent| Label::processor(j.processor, e), what')), user')),
-                asked(r1, what', asks') => MidStep::asked(AsksAt(home = j, runs = runs, regs = r1, label = is.trans(same_image(|e: ProcessorEvent| Label::processor(j.processor, e), what')), asks = asks')),
+                idle(next', quiet) => MidStep::idle(eq_subst_l(λ(c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumed, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem, rest), now, next'), Label::known(ProcessorEvent::executes, is, quiet)),
+                replied(q1, k1, a1, asked, next', goes) => MidStep::replied(q1, k1, a1, asked, eq_subst_l(λ(c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumed, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem, k1(a1)), now, next'), Label::known(ProcessorEvent::ends, is, goes)),
+                finished(r1, what', next', ready', user') => MidStep::finished(eq_subst_l(λ(c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, K, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem), now, next'), same_image(λ(c: Processor) => c.status, now).trans(ready'), Label::commit_stays(is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what')), user')),
+                stalled(r1, what', fresh', resumes', regs', next', ready', user') => MidStep::stalled(r1, is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what')), fresh', resumes', same_image(λ(c: Processor) => c.regs.systemFlags.rf, now).trans(same_image(λ(r: Regs) => r.systemFlags.rf, regs').trans(resumes')), eq_subst_l(λ(c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, I, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem), now, next'), same_image(λ(c: Processor) => c.status, now).trans(ready'), Label::commit_stays(is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what')), user')),
+                asked(r1, what', asks') => MidStep::asked(AsksAt(home = j, runs = runs, regs = r1, label = is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what')), asks = asks')),
                 refused(fault', what', la1, kind1, cause1, fault'', may1, was1) => {
-                    have label: run.label(x) == Label::processor(j.processor, ProcessorEvent::raise(fault')) = is.trans(same_image(|e: ProcessorEvent| Label::processor(j.processor, e), what'));
-                    MidStep::away(visits(calm, x, j, runs, was1, Inr((fault', label)), |e', is'| (la1, (kind1, (cause1, (raised(Label::same_event(is', label)).trans(fault''), may1))))))
+                    have label: run.label(x) = Label::processor(j.processor, ProcessorEvent::raise(fault')) := is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what'));
+                    MidStep::away(visits(calm, x, j, runs, was1, Inr((fault', label)), λ e' is' => (la1, (kind1, (cause1, (raised(Label::same_event(is', label)).trans(fault''), may1))))))
                 }
             }
         }
@@ -233,15 +233,15 @@ namespace Undisturbed {
         }
     }
 
-    theorem first_step({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { I, K, A: Views }, x: Nat, j: Home(n), leads: At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), runs: calm.runs(x) == Some(j), h: AtTime(_, isa, cfg, own, run, I, x, j), ready: statusAt(run.state(x), j.processor) == Status::ready): FirstStep(_, isa, cfg, own, run, calm, I, K, A, x, j) {
-        match Around::steps(h.backed, |a, e| calm.alone(x, j, a, e, runs), run.step(x)) {
-            outside(same, not) => FirstStep::idle(At::untroubled(h, same), same.status.trans(ready), same_image(|r: Regs| r.systemFlags.rf, same.regs), |e, is| false_elim(not(e, is))),
+    theorem first_step({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { I, K, A: Views }, x: ℕ, j: Home(n), leads: At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), runs: calm.runs(x) = Some(j), h: AtTime(_, isa, cfg, own, run, I, x, j), ready: statusAt(run.state(x), j.processor) = Status::ready): FirstStep(_, isa, cfg, own, run, calm, I, K, A, x, j) {
+        match Around::steps(h.backed, λ a e => calm.alone(x, j, a, e, runs), run.step(x)) {
+            outside(same, not) => FirstStep::idle(At::untroubled(h, same), same.status.trans(ready), same_image(λ(r: Regs) => r.systemFlags.rf, same.regs), λ e is => false_elim(not(e, is))),
             mine(e, c', is, step, now, served) => match At::steps(leads, h, ready, step, served) {
-                idle(next', ready', regs', quiet) => FirstStep::idle(eq_subst_l(|c: Processor| At(_, cfg.cpu(j.processor), Config::isRam(cfg), own, I, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem), now, next'), same_image(|c: Processor| c.status, now).trans(ready'), same_image(|c: Processor| c.regs.systemFlags.rf, now).trans(same_image(|r: Regs| r.systemFlags.rf, regs')), Label::known(ProcessorEvent::executes, is, quiet)),
-                begun(rest, next', goes) => FirstStep::begun(rest, eq_subst_l(|c: Processor| Running(_, cfg.cpu(j.processor), Config::isRam(cfg), own, I, K, A, resumeAt(run.state(x), j.processor), j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem, rest), now, next'), Label::known(ProcessorEvent::ends, is, goes)),
+                idle(next', ready', regs', quiet) => FirstStep::idle(eq_subst_l(λ(c: Processor) => At(_, cfg.cpu(j.processor), cfg.isRam(), own, I, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem), now, next'), same_image(λ(c: Processor) => c.status, now).trans(ready'), same_image(λ(c: Processor) => c.regs.systemFlags.rf, now).trans(same_image(λ(r: Regs) => r.systemFlags.rf, regs')), Label::known(ProcessorEvent::executes, is, quiet)),
+                begun(rest, next', goes) => FirstStep::begun(rest, eq_subst_l(λ(c: Processor) => Running(_, cfg.cpu(j.processor), cfg.isRam(), own, I, K, A, resumeAt(run.state(x), j.processor), j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem, rest), now, next'), Label::known(ProcessorEvent::ends, is, goes)),
                 interrupted(e', what') => {
-                    have label: run.label(x) == Label::processor(j.processor, ProcessorEvent::interrupt(e')) = is.trans(same_image(|e: ProcessorEvent| Label::processor(j.processor, e), what'));
-                    FirstStep::away(visits(calm, x, j, runs, h, Inl((e', label)), |x', is'| impossible_ft(same_image(isRaise, Label::same_event(label, is')))))
+                    have label: run.label(x) = Label::processor(j.processor, ProcessorEvent::interrupt(e')) := is.trans(same_image(λ(e: ProcessorEvent) => Label::processor(j.processor, e), what'));
+                    FirstStep::away(visits(calm, x, j, runs, h, Inl((e', label)), λ x' is' => impossible_ft(same_image(isRaise, Label::same_event(label, is')))))
                 }
             }
         }

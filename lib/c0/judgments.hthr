@@ -1,14 +1,14 @@
 import k0_subst;
 
 // 2^64 - 1 without constructing a unary literal.
-fn ones64(n: Nat) → Nat {
+fn ones64(n: ℕ) → ℕ {
     match n {
-        Zero => 0,
-        Succ(i) with (ih) => Succ(ih + ih)
+        0 => 0,
+        i + 1 with (ih) => Succ(ih + ih)
     }
 }
 
-fn k0_max_level → Nat { ones64(64) }
+fn k0_max_level → ℕ { ones64(64) }
 
 inductive K0Judge {
     JCtxWF,
@@ -22,8 +22,8 @@ struct K0PairData {
     bT: K0Expr,
     x: K0Expr,
     y: K0Expr,
-    l1: Nat,
-    l2: Nat,
+    l1: ℕ,
+    l2: ℕ,
 }
 
 struct K0CaseData {
@@ -33,9 +33,9 @@ struct K0CaseData {
     s: K0Expr,
     lTy: K0Expr,
     rTy: K0Expr,
-    l1: Nat,
-    l2: Nat,
-    lm: Nat,
+    l1: ℕ,
+    l2: ℕ,
+    lm: ℕ,
 }
 
 struct K0ElimNatData {
@@ -43,8 +43,8 @@ struct K0ElimNatData {
     base: K0Expr,
     st: K0Expr,
     s: K0Expr,
-    lm: Nat,
-    n: Nat,
+    lm: ℕ,
+    n: ℕ,
 }
 
 struct K0JData {
@@ -54,8 +54,8 @@ struct K0JData {
     aTy: K0Expr,
     lhs: K0Expr,
     rhs: K0Expr,
-    l: Nat,
-    lm: Nat,
+    l: ℕ,
+    lm: ℕ,
 }
 
 struct K0ElimSquashData {
@@ -63,7 +63,7 @@ struct K0ElimSquashData {
     c: K0Expr,
     s: K0Expr,
     srcTy: K0Expr,
-    lm: Nat,
+    lm: ℕ,
 }
 
 struct K0WData {
@@ -74,13 +74,13 @@ struct K0WData {
     pos: K0Expr,
     x: K0Expr,
     f: K0Expr,
-    l1: Nat,
-    l2: Nat,
-    lm: Nat,
+    l1: ℕ,
+    l2: ℕ,
+    lm: ℕ,
 }
 
 struct K0WfData {
-    l: Nat,
+    l: ℕ,
     m: K0Expr,
     st: K0Expr,
     s: K0Expr,
@@ -88,7 +88,7 @@ struct K0WfData {
     arity: K0Expr,
     x: K0Expr,
     cs: K0Expr,
-    lm: Nat,
+    lm: ℕ,
 }
 
 struct K0BetaAppData {
@@ -96,7 +96,7 @@ struct K0BetaAppData {
     body: K0Expr,
     arg: K0Expr,
     cod: K0Expr,
-    l1: Nat,
+    l1: ℕ,
 }
 
 struct K0CongBinData {
@@ -104,8 +104,8 @@ struct K0CongBinData {
     d2: K0Expr,
     c1: K0Expr,
     c2: K0Expr,
-    l1: Nat,
-    l2: Nat,
+    l1: ℕ,
+    l2: ℕ,
 }
 
 struct K0CongEqData {
@@ -115,7 +115,7 @@ struct K0CongEqData {
     l2: K0Expr,
     r1: K0Expr,
     r2: K0Expr,
-    lv: Nat,
+    lv: ℕ,
 }
 
 struct K0CongAppData {
@@ -152,7 +152,7 @@ struct K0CongSupData {
 }
 
 struct K0CongSupfData {
-    l: Nat,
+    l: ℕ,
     shape: K0Expr,
     arity: K0Expr,
     s1: K0Expr,
@@ -170,8 +170,8 @@ struct K0CongEmptyData {
     m2: K0Expr,
     s1: K0Expr,
     s2: K0Expr,
-    ls: Nat,
-    lm: Nat,
+    ls: ℕ,
+    lm: ℕ,
 }
 
 struct K0CongCaseData {
@@ -185,9 +185,9 @@ struct K0CongCaseData {
     s2: K0Expr,
     lTy: K0Expr,
     rTy: K0Expr,
-    l1: Nat,
-    l2: Nat,
-    lm: Nat,
+    l1: ℕ,
+    l2: ℕ,
+    lm: ℕ,
 }
 
 struct K0CongElimNatData {
@@ -199,7 +199,7 @@ struct K0CongElimNatData {
     b2: K0Expr,
     st2: K0Expr,
     s2: K0Expr,
-    lm: Nat,
+    lm: ℕ,
 }
 
 struct K0CongJData {
@@ -212,8 +212,8 @@ struct K0CongJData {
     aTy: K0Expr,
     lhs: K0Expr,
     rhs: K0Expr,
-    la: Nat,
-    lm: Nat,
+    la: ℕ,
+    lm: ℕ,
 }
 
 struct K0CongElimWData {
@@ -225,13 +225,13 @@ struct K0CongElimWData {
     s2: K0Expr,
     shape: K0Expr,
     pos: K0Expr,
-    l1: Nat,
-    l2: Nat,
-    lm: Nat,
+    l1: ℕ,
+    l2: ℕ,
+    lm: ℕ,
 }
 
 struct K0CongElimWfData {
-    l: Nat,
+    l: ℕ,
     m1: K0Expr,
     st1: K0Expr,
     s1: K0Expr,
@@ -240,7 +240,7 @@ struct K0CongElimWfData {
     s2: K0Expr,
     shape: K0Expr,
     arity: K0Expr,
-    lm: Nat,
+    lm: ℕ,
 }
 
 // Context well-formedness step (`Declarative.CtxWF`).
@@ -326,9 +326,9 @@ fn DECongElimEmptyTy(d: K0CongEmptyData) → K0Expr { k0_subst(d.m1, d.s1) }
 
 fn DECongAppTy(d: K0CongAppData) → K0Expr { k0_subst(d.cod, d.a1) }
 
-fn wfChildren(l: Nat, t, n, x: K0Expr) → K0Expr { k0_mk_nth(l, k0_lift(t, 1, 0), k0_lift(n, 1, 0), k0_lift(x, 1, 0), K0Var(0)) }
+fn wfChildren(l: ℕ, t, n, x: K0Expr) → K0Expr { k0_mk_nth(l, k0_lift(t, 1, 0), k0_lift(n, 1, 0), k0_lift(x, 1, 0), K0Var(0)) }
 
-fn wfBranch(l: Nat, t, n, x, m, st: K0Expr) → K0Expr { K0Lam(k0_mk_fin(n), K0ElimWf(k0_lift(m, 1, 1), k0_lift(st, 1, 3), wfChildren(l, t, n, x))) }
+fn wfBranch(l: ℕ, t, n, x, m, st: K0Expr) → K0Expr { K0Lam(k0_mk_fin(n), K0ElimWf(k0_lift(m, 1, 1), k0_lift(st, 1, 3), wfChildren(l, t, n, x))) }
 
 fn wfRecBody(d: K0WfData) → K0Expr { wfBranch(d.l, K0Wf(d.l, d.shape, d.arity), k0_subst(d.arity, d.x), d.cs, d.m, d.st) }
 
@@ -367,78 +367,78 @@ fn literalStep(d: K0ElimNatData) → K0Expr { k0_subst2(d.st, k0_nat_lit_pred(d.
 fn literalType(d: K0ElimNatData) → K0Expr { k0_subst(d.m, K0NatLit(d.n)) }
 
 inductive CtxWFStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>) {
-    CWNil(eq_ctx: ctx == Nil),
-    CWCons(base: List<K0Expr>, a: K0Expr, l: Nat, eq_ctx: ctx == k0_ctx_push(base, a), wf: R(base, JCtxWF), ty_ok: R(base, JHasType(a, K0Sort(l)))),
+    CWNil(eq_ctx: ctx = []),
+    CWCons(base: List<K0Expr>, a: K0Expr, l: ℕ, eq_ctx: ctx = k0_ctx_push(base, a), wf: R(base, JCtxWF), ty_ok: R(base, JHasType(a, K0Sort(l)))),
 }
 
 // Declarative typing step (`Declarative.HasType`, all 39 rules, grouped into <= 8-ctor unions
 // so K0 elaboration stays O(1) per constructor).
 inductive HasTypeBaseStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, e: K0Expr, ty: K0Expr) {
-    HTVar(i: Nat, eq_e: e == K0Var(i), wf: R(ctx, JCtxWF), lk: k0_ctx_lookup(ctx, i) == Some(ty)),
-    HTConst(id: Nat, d: K0Decl, eq_e: e == K0Const(id), eq_ty: ty == d.ty, wf: R(ctx, JCtxWF), get: k0_env_get(env, id) == Some(d)),
-    HTSort(l: Nat, eq_e: e == K0Sort(l), eq_ty: ty == K0Sort(l + 1), wf: R(ctx, JCtxWF), lt_max: l < k0_max_level),
+    HTVar(i: ℕ, eq_e: e = K0Var(i), wf: R(ctx, JCtxWF), lk: k0_ctx_lookup(ctx, i) = Some(ty)),
+    HTConst(id: ℕ, d: K0Decl, eq_e: e = K0Const(id), eq_ty: ty = d.ty, wf: R(ctx, JCtxWF), get: k0_env_get(env, id) = Some(d)),
+    HTSort(l: ℕ, eq_e: e = K0Sort(l), eq_ty: ty = K0Sort(l + 1), wf: R(ctx, JCtxWF), lt_max: l < k0_max_level),
     // Dependent functions
-    HTPi(dom: K0Expr, cod: K0Expr, l1: Nat, l2: Nat, eq_e: e == K0Pi(dom, cod), eq_ty: ty == K0Sort(maxN(l1, l2)), h1: R(ctx, JHasType(dom, K0Sort(l1))), h2: R(k0_ctx_push(ctx, dom), JHasType(cod, K0Sort(l2)))),
-    HTLam(dom: K0Expr, body: K0Expr, cod: K0Expr, l1: Nat, eq_e: e == K0Lam(dom, body), eq_ty: ty == K0Pi(dom, cod), h1: R(ctx, JHasType(dom, K0Sort(l1))), h2: R(k0_ctx_push(ctx, dom), JHasType(body, cod))),
-    HTApp(fun_: K0Expr, arg: K0Expr, dom: K0Expr, cod: K0Expr, eq_e: e == K0App(fun_, arg), eq_ty: ty == k0_subst(cod, arg), h1: R(ctx, JHasType(fun_, K0Pi(dom, cod))), h2: R(ctx, JHasType(arg, dom))),
+    HTPi(dom: K0Expr, cod: K0Expr, l1: ℕ, l2: ℕ, eq_e: e = K0Pi(dom, cod), eq_ty: ty = K0Sort(maxN(l1, l2)), h1: R(ctx, JHasType(dom, K0Sort(l1))), h2: R(k0_ctx_push(ctx, dom), JHasType(cod, K0Sort(l2)))),
+    HTLam(dom: K0Expr, body: K0Expr, cod: K0Expr, l1: ℕ, eq_e: e = K0Lam(dom, body), eq_ty: ty = K0Pi(dom, cod), h1: R(ctx, JHasType(dom, K0Sort(l1))), h2: R(k0_ctx_push(ctx, dom), JHasType(body, cod))),
+    HTApp(fun_: K0Expr, arg: K0Expr, dom: K0Expr, cod: K0Expr, eq_e: e = K0App(fun_, arg), eq_ty: ty = k0_subst(cod, arg), h1: R(ctx, JHasType(fun_, K0Pi(dom, cod))), h2: R(ctx, JHasType(arg, dom))),
 }
 
 inductive HasTypePairUnitStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, e: K0Expr, ty: K0Expr) {
     // Dependent pairs
-    HTSigma(a: K0Expr, b: K0Expr, l1: Nat, l2: Nat, eq_e: e == K0Sigma(a, b), eq_ty: ty == K0Sort(maxN(l1, l2)), h1: R(ctx, JHasType(a, K0Sort(l1))), h2: R(k0_ctx_push(ctx, a), JHasType(b, K0Sort(l2)))),
-    HTPair(d: K0PairData, eq_e: e == K0Pair(d.aT, d.bT, d.x, d.y), eq_ty: ty == K0Sigma(d.aT, d.bT), h1: R(ctx, JHasType(d.aT, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.aT)), h4: R(ctx, K0PairGoal11(d))),
-    HTFst(p: K0Expr, aT: K0Expr, bT: K0Expr, eq_e: e == K0Fst(p), eq_ty: ty == aT, h1: R(ctx, JHasType(p, K0Sigma(aT, bT)))),
-    HTSnd(p: K0Expr, aT: K0Expr, bT: K0Expr, eq_e: e == K0Snd(p), eq_ty: ty == k0_subst(bT, K0Fst(p)), h1: R(ctx, JHasType(p, K0Sigma(aT, bT)))),
+    HTSigma(a: K0Expr, b: K0Expr, l1: ℕ, l2: ℕ, eq_e: e = K0Sigma(a, b), eq_ty: ty = K0Sort(maxN(l1, l2)), h1: R(ctx, JHasType(a, K0Sort(l1))), h2: R(k0_ctx_push(ctx, a), JHasType(b, K0Sort(l2)))),
+    HTPair(d: K0PairData, eq_e: e = K0Pair(d.aT, d.bT, d.x, d.y), eq_ty: ty = K0Sigma(d.aT, d.bT), h1: R(ctx, JHasType(d.aT, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.aT)), h4: R(ctx, K0PairGoal11(d))),
+    HTFst(p: K0Expr, aT: K0Expr, bT: K0Expr, eq_e: e = K0Fst(p), eq_ty: ty = aT, h1: R(ctx, JHasType(p, K0Sigma(aT, bT)))),
+    HTSnd(p: K0Expr, aT: K0Expr, bT: K0Expr, eq_e: e = K0Snd(p), eq_ty: ty = k0_subst(bT, K0Fst(p)), h1: R(ctx, JHasType(p, K0Sigma(aT, bT)))),
     // Unlike Lean's UInt64 levels, Nat also contains values above the
     // top sort. The primitive annotations must fit in a machine word.
     // Unit and Empty
-    HTUnit(l: Nat, bound: l <= k0_max_level, eq_e: e == K0Unit(l), eq_ty: ty == K0Sort(l), wf: R(ctx, JCtxWF)),
-    HTTriv(l: Nat, bound: l <= k0_max_level, eq_e: e == K0Triv(l), eq_ty: ty == K0Unit(l), wf: R(ctx, JCtxWF)),
-    HTEmpty(l: Nat, bound: l <= k0_max_level, eq_e: e == K0Empty(l), eq_ty: ty == K0Sort(l), wf: R(ctx, JCtxWF)),
-    HTElimEmpty(m: K0Expr, s: K0Expr, ls: Nat, lm: Nat, eq_e: e == K0ElimEmpty(m, s), eq_ty: ty == k0_subst(m, s), h1: R(ctx, JHasType(s, K0Empty(ls))), h2: R(k0_ctx_push(ctx, K0Empty(ls)), JHasType(m, K0Sort(lm)))),
+    HTUnit(l: ℕ, bound: l <= k0_max_level, eq_e: e = K0Unit(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
+    HTTriv(l: ℕ, bound: l <= k0_max_level, eq_e: e = K0Triv(l), eq_ty: ty = K0Unit(l), wf: R(ctx, JCtxWF)),
+    HTEmpty(l: ℕ, bound: l <= k0_max_level, eq_e: e = K0Empty(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
+    HTElimEmpty(m: K0Expr, s: K0Expr, ls: ℕ, lm: ℕ, eq_e: e = K0ElimEmpty(m, s), eq_ty: ty = k0_subst(m, s), h1: R(ctx, JHasType(s, K0Empty(ls))), h2: R(k0_ctx_push(ctx, K0Empty(ls)), JHasType(m, K0Sort(lm)))),
 }
 
 inductive HasTypeSumStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, e: K0Expr, ty: K0Expr) {
     // Binary sums
-    HTSum(a: K0Expr, b: K0Expr, l1: Nat, l2: Nat, eq_e: e == K0Sum(a, b), eq_ty: ty == K0Sort(maxN(l1, l2)), h1: R(ctx, JHasType(a, K0Sort(l1))), h2: R(ctx, JHasType(b, K0Sort(l2)))),
-    HTInl(a: K0Expr, b: K0Expr, x: K0Expr, l1: Nat, l2: Nat, eq_e: e == K0Inl(a, b, x), eq_ty: ty == K0Sum(a, b), h1: R(ctx, JHasType(a, K0Sort(l1))), h2: R(ctx, JHasType(b, K0Sort(l2))), h3: R(ctx, JHasType(x, a))),
-    HTInr(a: K0Expr, b: K0Expr, y: K0Expr, l1: Nat, l2: Nat, eq_e: e == K0Inr(a, b, y), eq_ty: ty == K0Sum(a, b), h1: R(ctx, JHasType(a, K0Sort(l1))), h2: R(ctx, JHasType(b, K0Sort(l2))), h3: R(ctx, JHasType(y, b))),
-    HTCase(d: K0CaseData, eq_e: e == K0Case(d.m, d.cl, d.cr, d.s), eq_ty: ty == k0_subst(d.m, d.s), h1: R(ctx, JHasType(d.s, K0Sum(d.lTy, d.rTy))), h2: R(k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JHasType(d.m, K0Sort(d.lm))), h3: R(k0_ctx_push(ctx, d.lTy), K0CaseLeft(d)), h4: R(k0_ctx_push(ctx, d.rTy), K0CaseRight(d))),
+    HTSum(a: K0Expr, b: K0Expr, l1: ℕ, l2: ℕ, eq_e: e = K0Sum(a, b), eq_ty: ty = K0Sort(maxN(l1, l2)), h1: R(ctx, JHasType(a, K0Sort(l1))), h2: R(ctx, JHasType(b, K0Sort(l2)))),
+    HTInl(a: K0Expr, b: K0Expr, x: K0Expr, l1: ℕ, l2: ℕ, eq_e: e = K0Inl(a, b, x), eq_ty: ty = K0Sum(a, b), h1: R(ctx, JHasType(a, K0Sort(l1))), h2: R(ctx, JHasType(b, K0Sort(l2))), h3: R(ctx, JHasType(x, a))),
+    HTInr(a: K0Expr, b: K0Expr, y: K0Expr, l1: ℕ, l2: ℕ, eq_e: e = K0Inr(a, b, y), eq_ty: ty = K0Sum(a, b), h1: R(ctx, JHasType(a, K0Sort(l1))), h2: R(ctx, JHasType(b, K0Sort(l2))), h3: R(ctx, JHasType(y, b))),
+    HTCase(d: K0CaseData, eq_e: e = K0Case(d.m, d.cl, d.cr, d.s), eq_ty: ty = k0_subst(d.m, d.s), h1: R(ctx, JHasType(d.s, K0Sum(d.lTy, d.rTy))), h2: R(k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JHasType(d.m, K0Sort(d.lm))), h3: R(k0_ctx_push(ctx, d.lTy), K0CaseLeft(d)), h4: R(k0_ctx_push(ctx, d.rTy), K0CaseRight(d))),
 }
 
 inductive HasTypeNatIdStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, e: K0Expr, ty: K0Expr) {
     // Natural numbers
-    HTNat(eq_e: e == K0Nat, eq_ty: ty == K0Sort(0), wf: R(ctx, JCtxWF)),
-    HTZero(eq_e: e == K0Zero, eq_ty: ty == K0Nat, wf: R(ctx, JCtxWF)),
-    HTNatLit(n: Nat, eq_e: e == K0NatLit(n), eq_ty: ty == K0Nat, wf: R(ctx, JCtxWF)),
-    HTSucc(n: K0Expr, eq_e: e == K0Succ(n), eq_ty: ty == K0Nat, h1: R(ctx, JHasType(n, K0Nat))),
-    HTElimNat(d: K0ElimNatData, eq_e: e == K0ElimNat(d.m, d.base, d.st, d.s), eq_ty: ty == k0_subst(d.m, d.s), h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d)), h4: R(ctx, JHasType(d.s, K0Nat))),
+    HTNat(eq_e: e = K0Nat, eq_ty: ty = K0Sort(0), wf: R(ctx, JCtxWF)),
+    HTZero(eq_e: e = K0Zero, eq_ty: ty = K0Nat, wf: R(ctx, JCtxWF)),
+    HTNatLit(n: ℕ, eq_e: e = K0NatLit(n), eq_ty: ty = K0Nat, wf: R(ctx, JCtxWF)),
+    HTSucc(n: K0Expr, eq_e: e = K0Succ(n), eq_ty: ty = K0Nat, h1: R(ctx, JHasType(n, K0Nat))),
+    HTElimNat(d: K0ElimNatData, eq_e: e = K0ElimNat(d.m, d.base, d.st, d.s), eq_ty: ty = k0_subst(d.m, d.s), h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d)), h4: R(ctx, JHasType(d.s, K0Nat))),
     // Proof-relevant identity
-    HTId(aTy: K0Expr, lhs: K0Expr, rhs: K0Expr, l: Nat, eq_e: e == K0Id(aTy, lhs, rhs), eq_ty: ty == K0Sort(l), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(lhs, aTy)), h3: R(ctx, JHasType(rhs, aTy))),
-    HTRefl(aTy: K0Expr, a: K0Expr, l: Nat, eq_e: e == K0Refl(aTy, a), eq_ty: ty == K0Id(aTy, a, a), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(a, aTy))),
-    HTJ(d: K0JData, eq_e: e == K0J(d.m, d.base, d.eq), eq_ty: ty == k0_subst2(d.m, d.rhs, d.eq), h1: R(ctx, JHasType(d.eq, K0Id(d.aTy, d.lhs, d.rhs))), h2: R(k0_ctx_push(k0_ctx_push(ctx, d.aTy), K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0))), JHasType(d.m, K0Sort(d.lm))), h3: R(ctx, K0JGoal8(d))),
+    HTId(aTy: K0Expr, lhs: K0Expr, rhs: K0Expr, l: ℕ, eq_e: e = K0Id(aTy, lhs, rhs), eq_ty: ty = K0Sort(l), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(lhs, aTy)), h3: R(ctx, JHasType(rhs, aTy))),
+    HTRefl(aTy: K0Expr, a: K0Expr, l: ℕ, eq_e: e = K0Refl(aTy, a), eq_ty: ty = K0Id(aTy, a, a), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(a, aTy))),
+    HTJ(d: K0JData, eq_e: e = K0J(d.m, d.base, d.eq), eq_ty: ty = k0_subst2(d.m, d.rhs, d.eq), h1: R(ctx, JHasType(d.eq, K0Id(d.aTy, d.lhs, d.rhs))), h2: R(k0_ctx_push(k0_ctx_push(ctx, d.aTy), K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0))), JHasType(d.m, K0Sort(d.lm))), h3: R(ctx, K0JGoal8(d))),
 }
 
 inductive HasTypeIrrStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, e: K0Expr, ty: K0Expr) {
     // Irrelevant / strict formers
-    HTSEq(aTy: K0Expr, lhs: K0Expr, rhs: K0Expr, l: Nat, eq_e: e == K0SEq(aTy, lhs, rhs), eq_ty: ty == K0Sort(l), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(lhs, aTy)), h3: R(ctx, JHasType(rhs, aTy))),
-    HTSRefl(aTy: K0Expr, a: K0Expr, l: Nat, eq_e: e == K0SRefl(aTy, a), eq_ty: ty == K0SEq(aTy, a, a), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(a, aTy))),
-    HTSEmpty(l: Nat, bound: l <= k0_max_level, eq_e: e == K0SEmpty(l), eq_ty: ty == K0Sort(l), wf: R(ctx, JCtxWF)),
-    HTElimSEmpty(m: K0Expr, s: K0Expr, ls: Nat, lm: Nat, eq_e: e == K0ElimSEmpty(m, s), eq_ty: ty == k0_subst(m, s), h1: R(ctx, JHasType(s, K0SEmpty(ls))), h2: R(k0_ctx_push(ctx, K0SEmpty(ls)), JHasType(m, K0Sort(lm)))),
-    HTSquash(aTy: K0Expr, l: Nat, eq_e: e == K0Squash(aTy), eq_ty: ty == K0Sort(l), h1: R(ctx, JHasType(aTy, K0Sort(l)))),
-    HTMkSquash(aTy: K0Expr, a: K0Expr, l: Nat, eq_e: e == K0MkSquash(aTy, a), eq_ty: ty == K0Squash(aTy), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(a, aTy))),
-    HTElimSquash(d: K0ElimSquashData, eq_e: e == K0ElimSquash(d.m, d.c, d.s), eq_ty: ty == K0Squash(k0_subst(d.m, d.s)), h1: R(ctx, JHasType(d.s, K0Squash(d.srcTy))), h2: R(k0_ctx_push(ctx, K0Squash(d.srcTy)), JHasType(d.m, K0Sort(d.lm))), h3: R(k0_ctx_push(ctx, d.srcTy), K0ElimSquashPremise12(d))),
-    HTUnsquashEmpty(s: K0Expr, l: Nat, eq_e: e == K0UnsquashEmpty(s), eq_ty: ty == K0Empty(l), h1: R(ctx, JHasType(s, K0Squash(K0Empty(l))))),
+    HTSEq(aTy: K0Expr, lhs: K0Expr, rhs: K0Expr, l: ℕ, eq_e: e = K0SEq(aTy, lhs, rhs), eq_ty: ty = K0Sort(l), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(lhs, aTy)), h3: R(ctx, JHasType(rhs, aTy))),
+    HTSRefl(aTy: K0Expr, a: K0Expr, l: ℕ, eq_e: e = K0SRefl(aTy, a), eq_ty: ty = K0SEq(aTy, a, a), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(a, aTy))),
+    HTSEmpty(l: ℕ, bound: l <= k0_max_level, eq_e: e = K0SEmpty(l), eq_ty: ty = K0Sort(l), wf: R(ctx, JCtxWF)),
+    HTElimSEmpty(m: K0Expr, s: K0Expr, ls: ℕ, lm: ℕ, eq_e: e = K0ElimSEmpty(m, s), eq_ty: ty = k0_subst(m, s), h1: R(ctx, JHasType(s, K0SEmpty(ls))), h2: R(k0_ctx_push(ctx, K0SEmpty(ls)), JHasType(m, K0Sort(lm)))),
+    HTSquash(aTy: K0Expr, l: ℕ, eq_e: e = K0Squash(aTy), eq_ty: ty = K0Sort(l), h1: R(ctx, JHasType(aTy, K0Sort(l)))),
+    HTMkSquash(aTy: K0Expr, a: K0Expr, l: ℕ, eq_e: e = K0MkSquash(aTy, a), eq_ty: ty = K0Squash(aTy), h1: R(ctx, JHasType(aTy, K0Sort(l))), h2: R(ctx, JHasType(a, aTy))),
+    HTElimSquash(d: K0ElimSquashData, eq_e: e = K0ElimSquash(d.m, d.c, d.s), eq_ty: ty = K0Squash(k0_subst(d.m, d.s)), h1: R(ctx, JHasType(d.s, K0Squash(d.srcTy))), h2: R(k0_ctx_push(ctx, K0Squash(d.srcTy)), JHasType(d.m, K0Sort(d.lm))), h3: R(k0_ctx_push(ctx, d.srcTy), K0ElimSquashPremise12(d))),
+    HTUnsquashEmpty(s: K0Expr, l: ℕ, eq_e: e = K0UnsquashEmpty(s), eq_ty: ty = K0Empty(l), h1: R(ctx, JHasType(s, K0Squash(K0Empty(l))))),
 }
 
 inductive HasTypeTreeStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, e: K0Expr, ty: K0Expr) {
     // Well-founded trees (W) and finitary branching trees (Wf)
-    HTW(shape: K0Expr, pos: K0Expr, l1: Nat, l2: Nat, eq_e: e == K0W(shape, pos), eq_ty: ty == K0Sort(maxN(l1, l2)), h1: R(ctx, JHasType(shape, K0Sort(l1))), h2: R(k0_ctx_push(ctx, shape), JHasType(pos, K0Sort(l2)))),
-    HTSup(d: K0WData, eq_e: e == K0Sup(d.shape, d.pos, d.x, d.f), eq_ty: ty == K0W(d.shape, d.pos), h1: R(ctx, JHasType(d.shape, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.pos, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WPremise12(d))),
-    HTElimW(d: K0WData, eq_e: e == K0ElimW(d.m, d.st, d.s), eq_ty: ty == k0_subst(d.m, d.s), h1: R(ctx, JHasType(d.s, K0W(d.shape, d.pos))), h2: R(k0_ctx_push(ctx, K0W(d.shape, d.pos)), JHasType(d.m, K0Sort(d.lm))), h3: R(typingWCtx(ctx, d), typingWGoal(d))),
-    HTWf(l: Nat, shape: K0Expr, arity: K0Expr, eq_e: e == K0Wf(l, shape, arity), eq_ty: ty == K0Sort(l), lt_max: l < k0_max_level, h1: R(ctx, JHasType(shape, K0Sort(l))), h2: R(k0_ctx_push(ctx, shape), JHasType(arity, K0Nat))),
-    HTSupf(d: K0WfData, eq_e: e == K0Supf(d.l, d.shape, d.arity, d.x, d.cs), eq_ty: ty == K0Wf(d.l, d.shape, d.arity), lt_max: d.l < k0_max_level, h1: R(ctx, JHasType(d.shape, K0Sort(d.l))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.arity, K0Nat)), h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WfPremise12(d))),
-    HTElimWf(d: K0WfData, eq_e: e == K0ElimWf(d.m, d.st, d.s), eq_ty: ty == k0_subst(d.m, d.s), h1: R(ctx, JHasType(d.s, K0Wf(d.l, d.shape, d.arity))), h2: R(k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), JHasType(d.m, K0Sort(d.lm))), h3: R(typingWfCtx(ctx, d), typingWfGoal(d))),
+    HTW(shape: K0Expr, pos: K0Expr, l1: ℕ, l2: ℕ, eq_e: e = K0W(shape, pos), eq_ty: ty = K0Sort(maxN(l1, l2)), h1: R(ctx, JHasType(shape, K0Sort(l1))), h2: R(k0_ctx_push(ctx, shape), JHasType(pos, K0Sort(l2)))),
+    HTSup(d: K0WData, eq_e: e = K0Sup(d.shape, d.pos, d.x, d.f), eq_ty: ty = K0W(d.shape, d.pos), h1: R(ctx, JHasType(d.shape, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.pos, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WPremise12(d))),
+    HTElimW(d: K0WData, eq_e: e = K0ElimW(d.m, d.st, d.s), eq_ty: ty = k0_subst(d.m, d.s), h1: R(ctx, JHasType(d.s, K0W(d.shape, d.pos))), h2: R(k0_ctx_push(ctx, K0W(d.shape, d.pos)), JHasType(d.m, K0Sort(d.lm))), h3: R(typingWCtx(ctx, d), typingWGoal(d))),
+    HTWf(l: ℕ, shape: K0Expr, arity: K0Expr, eq_e: e = K0Wf(l, shape, arity), eq_ty: ty = K0Sort(l), lt_max: l < k0_max_level, h1: R(ctx, JHasType(shape, K0Sort(l))), h2: R(k0_ctx_push(ctx, shape), JHasType(arity, K0Nat))),
+    HTSupf(d: K0WfData, eq_e: e = K0Supf(d.l, d.shape, d.arity, d.x, d.cs), eq_ty: ty = K0Wf(d.l, d.shape, d.arity), lt_max: d.l < k0_max_level, h1: R(ctx, JHasType(d.shape, K0Sort(d.l))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.arity, K0Nat)), h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WfPremise12(d))),
+    HTElimWf(d: K0WfData, eq_e: e = K0ElimWf(d.m, d.st, d.s), eq_ty: ty = k0_subst(d.m, d.s), h1: R(ctx, JHasType(d.s, K0Wf(d.l, d.shape, d.arity))), h2: R(k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), JHasType(d.m, K0Sort(d.lm))), h3: R(typingWfCtx(ctx, d), typingWfGoal(d))),
 }
 
 inductive HasTypeStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, e: K0Expr, ty: K0Expr) {
@@ -453,91 +453,91 @@ inductive HasTypeStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge →
 
 // Declarative typed type-conversion step (`Declarative.DefEqTy`, all 5 rules).
 inductive DefEqTyStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, a: K0Expr, b: K0Expr) {
-    DETyOfSort(l: Nat, h1: R(ctx, JDefEq(K0Sort(l), a, b))),
-    DETyTopSort(eq_a: a == K0Sort(k0_max_level), eq_b: b == K0Sort(k0_max_level), wf: R(ctx, JCtxWF)),
-    DETyTopPi(l1: Nat, d1: K0Expr, d2: K0Expr, c1: K0Expr, c2: K0Expr, eq_a: a == K0Pi(d1, c1), eq_b: b == K0Pi(d2, c2), h1: R(ctx, JDefEq(K0Sort(l1), d1, d2)), h2: R(k0_ctx_push(ctx, d1), JDefEqTy(c1, c2)), h3: R(k0_ctx_push(ctx, d2), JDefEqTy(c2, c2))),
+    DETyOfSort(l: ℕ, h1: R(ctx, JDefEq(K0Sort(l), a, b))),
+    DETyTopSort(eq_a: a = K0Sort(k0_max_level), eq_b: b = K0Sort(k0_max_level), wf: R(ctx, JCtxWF)),
+    DETyTopPi(l1: ℕ, d1: K0Expr, d2: K0Expr, c1: K0Expr, c2: K0Expr, eq_a: a = K0Pi(d1, c1), eq_b: b = K0Pi(d2, c2), h1: R(ctx, JDefEq(K0Sort(l1), d1, d2)), h2: R(k0_ctx_push(ctx, d1), JDefEqTy(c1, c2)), h3: R(k0_ctx_push(ctx, d2), JDefEqTy(c2, c2))),
     DETySymm(h1: R(ctx, JDefEqTy(b, a))),
     DETyTrans(mid: K0Expr, h1: R(ctx, JDefEqTy(a, mid)), h2: R(ctx, JDefEqTy(mid, b))),
 }
 
 // Declarative term-conversion core rules split into <= 7-ctor unions.
 inductive DefEqEquivStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
-    DERefl(eq_ab: a == b, h1: R(ctx, JHasType(a, ty))),
+    DERefl(eq_ab: a = b, h1: R(ctx, JHasType(a, ty))),
     DESymm(h1: R(ctx, JDefEq(ty, b, a))),
     DETrans(mid: K0Expr, h1: R(ctx, JDefEq(ty, a, mid)), h2: R(ctx, JDefEq(ty, mid, b))),
     DEConv(t1: K0Expr, h1: R(ctx, JDefEq(t1, a, b)), h2: R(ctx, JDefEqTy(t1, ty))),
-    DEDelta(id: Nat, d: K0Decl, eq_ty: ty == d.ty, eq_a: a == K0Const(id), wf: R(ctx, JCtxWF), get: k0_env_get(env, id) == Some(d), body_eq: d.body == Some(b), body_ok: R(Nil, JHasType(b, d.ty))),
-    DEBetaApp(d: K0BetaAppData, eq_ty: ty == DEBetaAppTy(d), eq_a: a == K0App(K0Lam(d.dom, d.body), d.arg), eq_b: b == DEBetaAppRhs(d), h1: R(ctx, JHasType(d.dom, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.dom), JHasType(d.body, d.cod)), h3: R(ctx, JHasType(d.arg, d.dom))),
+    DEDelta(id: ℕ, d: K0Decl, eq_ty: ty = d.ty, eq_a: a = K0Const(id), wf: R(ctx, JCtxWF), get: k0_env_get(env, id) = Some(d), body_eq: d.body = Some(b), body_ok: R([], JHasType(b, d.ty))),
+    DEBetaApp(d: K0BetaAppData, eq_ty: ty = DEBetaAppTy(d), eq_a: a = K0App(K0Lam(d.dom, d.body), d.arg), eq_b: b = DEBetaAppRhs(d), h1: R(ctx, JHasType(d.dom, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.dom), JHasType(d.body, d.cod)), h3: R(ctx, JHasType(d.arg, d.dom))),
 }
 
 inductive DefEqBetaNatStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
-    DEBetaFst(d: K0PairData, eq_ty: ty == d.aT, eq_a: a == K0Fst(K0Pair(d.aT, d.bT, d.x, d.y)), eq_b: b == d.x, h1: R(ctx, JHasType(d.aT, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.aT)), h4: R(ctx, K0PairGoal11(d))),
-    DEBetaSnd(d: K0PairData, eq_ty: ty == DEBetaSndTy(d), eq_a: a == K0Snd(K0Pair(d.aT, d.bT, d.x, d.y)), eq_b: b == d.y, h1: R(ctx, JHasType(d.aT, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.aT)), h4: R(ctx, K0PairGoal11(d))),
-    DENatLitZero(eq_ty: ty == K0Nat, eq_a: a == K0NatLit(0), eq_b: b == K0Zero, wf: R(ctx, JCtxWF)),
-    DENatLitSucc(n: Nat, nz: 0 < n, eq_ty: ty == K0Nat, eq_a: a == K0NatLit(n), eq_b: b == K0Succ(k0_nat_lit_pred(n)), wf: R(ctx, JCtxWF)),
-    DEIotaNatZero(d: K0ElimNatData, eq_ty: ty == DEIotaNatZeroTy(d), eq_a: a == K0ElimNat(d.m, d.base, d.st, K0Zero), eq_b: b == d.base, h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d))),
-    DEIotaNatLitZero(d: K0ElimNatData, eq_ty: ty == DEIotaNatLitZeroTy(d), eq_a: a == K0ElimNat(d.m, d.base, d.st, K0NatLit(0)), eq_b: b == d.base, h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d))),
-    DEIotaNatLitSucc(d: K0ElimNatData, nz: 0 < d.n, eq_ty: ty == literalType(d), eq_a: a == K0ElimNat(d.m, d.base, d.st, K0NatLit(d.n)), eq_b: b == literalStep(d), h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d))),
+    DEBetaFst(d: K0PairData, eq_ty: ty = d.aT, eq_a: a = K0Fst(K0Pair(d.aT, d.bT, d.x, d.y)), eq_b: b = d.x, h1: R(ctx, JHasType(d.aT, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.aT)), h4: R(ctx, K0PairGoal11(d))),
+    DEBetaSnd(d: K0PairData, eq_ty: ty = DEBetaSndTy(d), eq_a: a = K0Snd(K0Pair(d.aT, d.bT, d.x, d.y)), eq_b: b = d.y, h1: R(ctx, JHasType(d.aT, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.aT), JHasType(d.bT, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.aT)), h4: R(ctx, K0PairGoal11(d))),
+    DENatLitZero(eq_ty: ty = K0Nat, eq_a: a = K0NatLit(0), eq_b: b = K0Zero, wf: R(ctx, JCtxWF)),
+    DENatLitSucc(n: ℕ, nz: 0 < n, eq_ty: ty = K0Nat, eq_a: a = K0NatLit(n), eq_b: b = K0Succ(k0_nat_lit_pred(n)), wf: R(ctx, JCtxWF)),
+    DEIotaNatZero(d: K0ElimNatData, eq_ty: ty = DEIotaNatZeroTy(d), eq_a: a = K0ElimNat(d.m, d.base, d.st, K0Zero), eq_b: b = d.base, h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d))),
+    DEIotaNatLitZero(d: K0ElimNatData, eq_ty: ty = DEIotaNatLitZeroTy(d), eq_a: a = K0ElimNat(d.m, d.base, d.st, K0NatLit(0)), eq_b: b = d.base, h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d))),
+    DEIotaNatLitSucc(d: K0ElimNatData, nz: 0 < d.n, eq_ty: ty = literalType(d), eq_a: a = K0ElimNat(d.m, d.base, d.st, K0NatLit(d.n)), eq_b: b = literalStep(d), h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d))),
 }
 
 inductive DefEqIotaStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
-    DEIotaNatSucc(d: K0ElimNatData, eq_ty: ty == DEIotaNatSuccTy(d), eq_a: a == K0ElimNat(d.m, d.base, d.st, K0Succ(d.s)), eq_b: b == DEIotaNatSuccRhs(d), h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d)), h4: R(ctx, JHasType(d.s, K0Nat))),
-    DEIotaCaseInl(d: K0CaseData, eq_ty: ty == DEIotaCaseInlTy(d), eq_a: a == K0Case(d.m, d.cl, d.cr, K0Inl(d.lTy, d.rTy, d.s)), eq_b: b == DEIotaCaseInlRhs(d), h1: R(ctx, JHasType(d.lTy, K0Sort(d.l1))), h2: R(ctx, JHasType(d.rTy, K0Sort(d.l2))), h3: R(ctx, JHasType(d.s, d.lTy)), h4: R(k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JHasType(d.m, K0Sort(d.lm))), h5: R(k0_ctx_push(ctx, d.lTy), K0CaseLeft(d)), h6: R(k0_ctx_push(ctx, d.rTy), K0CaseRight(d))),
-    DEIotaCaseInr(d: K0CaseData, eq_ty: ty == DEIotaCaseInrTy(d), eq_a: a == K0Case(d.m, d.cl, d.cr, K0Inr(d.lTy, d.rTy, d.s)), eq_b: b == DEIotaCaseInrRhs(d), h1: R(ctx, JHasType(d.lTy, K0Sort(d.l1))), h2: R(ctx, JHasType(d.rTy, K0Sort(d.l2))), h3: R(ctx, JHasType(d.s, d.rTy)), h4: R(k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JHasType(d.m, K0Sort(d.lm))), h5: R(k0_ctx_push(ctx, d.lTy), K0CaseLeft(d)), h6: R(k0_ctx_push(ctx, d.rTy), K0CaseRight(d))),
-    DEIotaJ(d: K0JData, eq_ty: ty == DEIotaJTy(d), eq_a: a == K0J(d.m, d.base, K0Refl(d.aTy, d.lhs)), eq_b: b == d.base, h1: R(ctx, JHasType(d.aTy, K0Sort(d.l))), h2: R(ctx, JHasType(d.lhs, d.aTy)), h3: R(k0_ctx_push(k0_ctx_push(ctx, d.aTy), K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0))), JHasType(d.m, K0Sort(d.lm))), h4: R(ctx, K0JGoal8(d))),
-    DEIotaUnsquashEmpty(x: K0Expr, l: Nat, eq_ty: ty == K0Empty(l), eq_a: a == K0UnsquashEmpty(K0MkSquash(K0Empty(l), x)), eq_b: b == x, h1: R(ctx, JHasType(x, K0Empty(l)))),
-    DEIotaW(d: K0WData, eq_ty: ty == DEIotaWTy(d), eq_a: a == K0ElimW(d.m, d.st, K0Sup(d.shape, d.pos, d.x, d.f)), eq_b: b == DEIotaWRhs(d), h1: R(ctx, JHasType(d.shape, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.pos, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WPremise12(d)), h5: R(k0_ctx_push(ctx, K0W(d.shape, d.pos)), JHasType(d.m, K0Sort(d.lm))), h6: R(typingWCtx(ctx, d), typingWGoal(d))),
-    DEIotaWf(d: K0WfData, lt_max: d.l < k0_max_level, eq_ty: ty == DEIotaWfTy(d), eq_a: a == K0ElimWf(d.m, d.st, K0Supf(d.l, d.shape, d.arity, d.x, d.cs)), eq_b: b == k0_subst3(d.st, d.x, d.cs, wfRecBody(d)), h1: R(ctx, JHasType(d.shape, K0Sort(d.l))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.arity, K0Nat)), h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WfPremise12(d)), h5: R(k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), JHasType(d.m, K0Sort(d.lm))), h6: R(typingWfCtx(ctx, d), typingWfGoal(d))),
+    DEIotaNatSucc(d: K0ElimNatData, eq_ty: ty = DEIotaNatSuccTy(d), eq_a: a = K0ElimNat(d.m, d.base, d.st, K0Succ(d.s)), eq_b: b = DEIotaNatSuccRhs(d), h1: R(k0_ctx_push(ctx, K0Nat), JHasType(d.m, K0Sort(d.lm))), h2: R(ctx, K0ElimNatGoal10(d)), h3: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m), K0ElimNatGoal9(d)), h4: R(ctx, JHasType(d.s, K0Nat))),
+    DEIotaCaseInl(d: K0CaseData, eq_ty: ty = DEIotaCaseInlTy(d), eq_a: a = K0Case(d.m, d.cl, d.cr, K0Inl(d.lTy, d.rTy, d.s)), eq_b: b = DEIotaCaseInlRhs(d), h1: R(ctx, JHasType(d.lTy, K0Sort(d.l1))), h2: R(ctx, JHasType(d.rTy, K0Sort(d.l2))), h3: R(ctx, JHasType(d.s, d.lTy)), h4: R(k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JHasType(d.m, K0Sort(d.lm))), h5: R(k0_ctx_push(ctx, d.lTy), K0CaseLeft(d)), h6: R(k0_ctx_push(ctx, d.rTy), K0CaseRight(d))),
+    DEIotaCaseInr(d: K0CaseData, eq_ty: ty = DEIotaCaseInrTy(d), eq_a: a = K0Case(d.m, d.cl, d.cr, K0Inr(d.lTy, d.rTy, d.s)), eq_b: b = DEIotaCaseInrRhs(d), h1: R(ctx, JHasType(d.lTy, K0Sort(d.l1))), h2: R(ctx, JHasType(d.rTy, K0Sort(d.l2))), h3: R(ctx, JHasType(d.s, d.rTy)), h4: R(k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JHasType(d.m, K0Sort(d.lm))), h5: R(k0_ctx_push(ctx, d.lTy), K0CaseLeft(d)), h6: R(k0_ctx_push(ctx, d.rTy), K0CaseRight(d))),
+    DEIotaJ(d: K0JData, eq_ty: ty = DEIotaJTy(d), eq_a: a = K0J(d.m, d.base, K0Refl(d.aTy, d.lhs)), eq_b: b = d.base, h1: R(ctx, JHasType(d.aTy, K0Sort(d.l))), h2: R(ctx, JHasType(d.lhs, d.aTy)), h3: R(k0_ctx_push(k0_ctx_push(ctx, d.aTy), K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0))), JHasType(d.m, K0Sort(d.lm))), h4: R(ctx, K0JGoal8(d))),
+    DEIotaUnsquashEmpty(x: K0Expr, l: ℕ, eq_ty: ty = K0Empty(l), eq_a: a = K0UnsquashEmpty(K0MkSquash(K0Empty(l), x)), eq_b: b = x, h1: R(ctx, JHasType(x, K0Empty(l)))),
+    DEIotaW(d: K0WData, eq_ty: ty = DEIotaWTy(d), eq_a: a = K0ElimW(d.m, d.st, K0Sup(d.shape, d.pos, d.x, d.f)), eq_b: b = DEIotaWRhs(d), h1: R(ctx, JHasType(d.shape, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.pos, K0Sort(d.l2))), h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WPremise12(d)), h5: R(k0_ctx_push(ctx, K0W(d.shape, d.pos)), JHasType(d.m, K0Sort(d.lm))), h6: R(typingWCtx(ctx, d), typingWGoal(d))),
+    DEIotaWf(d: K0WfData, lt_max: d.l < k0_max_level, eq_ty: ty = DEIotaWfTy(d), eq_a: a = K0ElimWf(d.m, d.st, K0Supf(d.l, d.shape, d.arity, d.x, d.cs)), eq_b: b = k0_subst3(d.st, d.x, d.cs, wfRecBody(d)), h1: R(ctx, JHasType(d.shape, K0Sort(d.l))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.arity, K0Nat)), h3: R(ctx, JHasType(d.x, d.shape)), h4: R(ctx, K0WfPremise12(d)), h5: R(k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), JHasType(d.m, K0Sort(d.lm))), h6: R(typingWfCtx(ctx, d), typingWfGoal(d))),
 }
 
 // Declarative η and proof-irrelevance rules (`Declarative.DefEq`).
 inductive DefEqEtaStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
-    DEUnitEta(l: Nat, eq_ty: ty == K0Unit(l), h1: R(ctx, JHasType(a, K0Unit(l))), h2: R(ctx, JHasType(b, K0Unit(l)))),
-    DESEqIrr(eTy: K0Expr, x: K0Expr, y: K0Expr, eq_ty: ty == K0SEq(eTy, x, y), h1: R(ctx, JHasType(a, K0SEq(eTy, x, y))), h2: R(ctx, JHasType(b, K0SEq(eTy, x, y)))),
-    DESEmptyIrr(l: Nat, eq_ty: ty == K0SEmpty(l), h1: R(ctx, JHasType(a, K0SEmpty(l))), h2: R(ctx, JHasType(b, K0SEmpty(l)))),
-    DESquashIrr(eTy: K0Expr, eq_ty: ty == K0Squash(eTy), h1: R(ctx, JHasType(a, K0Squash(eTy))), h2: R(ctx, JHasType(b, K0Squash(eTy)))),
-    DEPiEta(dom: K0Expr, cod: K0Expr, l1: Nat, eq_ty: ty == K0Pi(dom, cod), h1: R(ctx, JHasType(dom, K0Sort(l1))), h2: R(ctx, JHasType(a, K0Pi(dom, cod))), h3: R(ctx, JHasType(b, K0Pi(dom, cod))), h4: R(k0_ctx_push(ctx, dom), JDefEq(cod, K0App(k0_lift(a, 1, 0), K0Var(0)), K0App(k0_lift(b, 1, 0), K0Var(0))))),
-    DESigmaEta(fstTy: K0Expr, sndTy: K0Expr, l1: Nat, l2: Nat, eq_ty: ty == K0Sigma(fstTy, sndTy), h1: R(ctx, JHasType(fstTy, K0Sort(l1))), h2: R(k0_ctx_push(ctx, fstTy), JHasType(sndTy, K0Sort(l2))), h3: R(ctx, JHasType(a, K0Sigma(fstTy, sndTy))), h4: R(ctx, JHasType(b, K0Sigma(fstTy, sndTy))), h5: R(ctx, JDefEq(fstTy, K0Fst(a), K0Fst(b))), h6: R(ctx, JDefEq(k0_subst(sndTy, K0Fst(a)), K0Snd(a), K0Snd(b)))),
+    DEUnitEta(l: ℕ, eq_ty: ty = K0Unit(l), h1: R(ctx, JHasType(a, K0Unit(l))), h2: R(ctx, JHasType(b, K0Unit(l)))),
+    DESEqIrr(eTy: K0Expr, x: K0Expr, y: K0Expr, eq_ty: ty = K0SEq(eTy, x, y), h1: R(ctx, JHasType(a, K0SEq(eTy, x, y))), h2: R(ctx, JHasType(b, K0SEq(eTy, x, y)))),
+    DESEmptyIrr(l: ℕ, eq_ty: ty = K0SEmpty(l), h1: R(ctx, JHasType(a, K0SEmpty(l))), h2: R(ctx, JHasType(b, K0SEmpty(l)))),
+    DESquashIrr(eTy: K0Expr, eq_ty: ty = K0Squash(eTy), h1: R(ctx, JHasType(a, K0Squash(eTy))), h2: R(ctx, JHasType(b, K0Squash(eTy)))),
+    DEPiEta(dom: K0Expr, cod: K0Expr, l1: ℕ, eq_ty: ty = K0Pi(dom, cod), h1: R(ctx, JHasType(dom, K0Sort(l1))), h2: R(ctx, JHasType(a, K0Pi(dom, cod))), h3: R(ctx, JHasType(b, K0Pi(dom, cod))), h4: R(k0_ctx_push(ctx, dom), JDefEq(cod, K0App(k0_lift(a, 1, 0), K0Var(0)), K0App(k0_lift(b, 1, 0), K0Var(0))))),
+    DESigmaEta(fstTy: K0Expr, sndTy: K0Expr, l1: ℕ, l2: ℕ, eq_ty: ty = K0Sigma(fstTy, sndTy), h1: R(ctx, JHasType(fstTy, K0Sort(l1))), h2: R(k0_ctx_push(ctx, fstTy), JHasType(sndTy, K0Sort(l2))), h3: R(ctx, JHasType(a, K0Sigma(fstTy, sndTy))), h4: R(ctx, JHasType(b, K0Sigma(fstTy, sndTy))), h5: R(ctx, JDefEq(fstTy, K0Fst(a), K0Fst(b))), h6: R(ctx, JDefEq(k0_subst(sndTy, K0Fst(a)), K0Snd(a), K0Snd(b)))),
 }
 
 // Declarative structural congruence rules split into <= 8-ctor unions.
 inductive DefEqCongFormStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
-    DECongPi(d: K0CongBinData, eq_ty: ty == K0Sort(maxN(d.l1, d.l2)), eq_a: a == K0Pi(d.d1, d.c1), eq_b: b == K0Pi(d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(k0_ctx_push(ctx, d.d1), JDefEq(K0Sort(d.l2), d.c1, d.c2)), h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Sort(d.l2)))),
-    DECongSigma(d: K0CongBinData, eq_ty: ty == K0Sort(maxN(d.l1, d.l2)), eq_a: a == K0Sigma(d.d1, d.c1), eq_b: b == K0Sigma(d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(k0_ctx_push(ctx, d.d1), JDefEq(K0Sort(d.l2), d.c1, d.c2)), h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Sort(d.l2)))),
-    DECongW(d: K0CongBinData, eq_ty: ty == K0Sort(maxN(d.l1, d.l2)), eq_a: a == K0W(d.d1, d.c1), eq_b: b == K0W(d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(k0_ctx_push(ctx, d.d1), JDefEq(K0Sort(d.l2), d.c1, d.c2)), h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Sort(d.l2)))),
-    DECongSum(d: K0CongBinData, eq_ty: ty == K0Sort(maxN(d.l1, d.l2)), eq_a: a == K0Sum(d.d1, d.c1), eq_b: b == K0Sum(d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(ctx, JDefEq(K0Sort(d.l2), d.c1, d.c2))),
-    DECongId(d: K0CongEqData, eq_ty: ty == K0Sort(d.lv), eq_a: a == K0Id(d.t1, d.l1, d.r1), eq_b: b == K0Id(d.t2, d.l2, d.r2), h1: R(ctx, JDefEq(K0Sort(d.lv), d.t1, d.t2)), h2: R(ctx, JDefEq(d.t1, d.l1, d.l2)), h3: R(ctx, JDefEq(d.t1, d.r1, d.r2))),
-    DECongSEq(d: K0CongEqData, eq_ty: ty == K0Sort(d.lv), eq_a: a == K0SEq(d.t1, d.l1, d.r1), eq_b: b == K0SEq(d.t2, d.l2, d.r2), h1: R(ctx, JDefEq(K0Sort(d.lv), d.t1, d.t2)), h2: R(ctx, JDefEq(d.t1, d.l1, d.l2)), h3: R(ctx, JDefEq(d.t1, d.r1, d.r2))),
-    DECongSquash(t1: K0Expr, t2: K0Expr, lv: Nat, eq_ty: ty == K0Sort(lv), eq_a: a == K0Squash(t1), eq_b: b == K0Squash(t2), h1: R(ctx, JDefEq(K0Sort(lv), t1, t2))),
-    DECongWf(d: K0CongBinData, lt_max: d.l1 < k0_max_level, eq_ty: ty == K0Sort(d.l1), eq_a: a == K0Wf(d.l1, d.d1, d.c1), eq_b: b == K0Wf(d.l1, d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(k0_ctx_push(ctx, d.d1), JDefEq(K0Nat, d.c1, d.c2)), h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Nat))),
+    DECongPi(d: K0CongBinData, eq_ty: ty = K0Sort(maxN(d.l1, d.l2)), eq_a: a = K0Pi(d.d1, d.c1), eq_b: b = K0Pi(d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(k0_ctx_push(ctx, d.d1), JDefEq(K0Sort(d.l2), d.c1, d.c2)), h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Sort(d.l2)))),
+    DECongSigma(d: K0CongBinData, eq_ty: ty = K0Sort(maxN(d.l1, d.l2)), eq_a: a = K0Sigma(d.d1, d.c1), eq_b: b = K0Sigma(d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(k0_ctx_push(ctx, d.d1), JDefEq(K0Sort(d.l2), d.c1, d.c2)), h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Sort(d.l2)))),
+    DECongW(d: K0CongBinData, eq_ty: ty = K0Sort(maxN(d.l1, d.l2)), eq_a: a = K0W(d.d1, d.c1), eq_b: b = K0W(d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(k0_ctx_push(ctx, d.d1), JDefEq(K0Sort(d.l2), d.c1, d.c2)), h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Sort(d.l2)))),
+    DECongSum(d: K0CongBinData, eq_ty: ty = K0Sort(maxN(d.l1, d.l2)), eq_a: a = K0Sum(d.d1, d.c1), eq_b: b = K0Sum(d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(ctx, JDefEq(K0Sort(d.l2), d.c1, d.c2))),
+    DECongId(d: K0CongEqData, eq_ty: ty = K0Sort(d.lv), eq_a: a = K0Id(d.t1, d.l1, d.r1), eq_b: b = K0Id(d.t2, d.l2, d.r2), h1: R(ctx, JDefEq(K0Sort(d.lv), d.t1, d.t2)), h2: R(ctx, JDefEq(d.t1, d.l1, d.l2)), h3: R(ctx, JDefEq(d.t1, d.r1, d.r2))),
+    DECongSEq(d: K0CongEqData, eq_ty: ty = K0Sort(d.lv), eq_a: a = K0SEq(d.t1, d.l1, d.r1), eq_b: b = K0SEq(d.t2, d.l2, d.r2), h1: R(ctx, JDefEq(K0Sort(d.lv), d.t1, d.t2)), h2: R(ctx, JDefEq(d.t1, d.l1, d.l2)), h3: R(ctx, JDefEq(d.t1, d.r1, d.r2))),
+    DECongSquash(t1: K0Expr, t2: K0Expr, lv: ℕ, eq_ty: ty = K0Sort(lv), eq_a: a = K0Squash(t1), eq_b: b = K0Squash(t2), h1: R(ctx, JDefEq(K0Sort(lv), t1, t2))),
+    DECongWf(d: K0CongBinData, lt_max: d.l1 < k0_max_level, eq_ty: ty = K0Sort(d.l1), eq_a: a = K0Wf(d.l1, d.d1, d.c1), eq_b: b = K0Wf(d.l1, d.d2, d.c2), h1: R(ctx, JDefEq(K0Sort(d.l1), d.d1, d.d2)), h2: R(k0_ctx_push(ctx, d.d1), JDefEq(K0Nat, d.c1, d.c2)), h3: R(k0_ctx_push(ctx, d.d2), JHasType(d.c2, K0Nat))),
 }
 
 fn sndEquality(bT, p2, p1: K0Expr) → K0Judge { JDefEqTy(k0_subst(bT, K0Fst(p2)), k0_subst(bT, K0Fst(p1))) }
 
 inductive DefEqCongProjStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
-    DECongApp(d: K0CongAppData, eq_ty: ty == DECongAppTy(d), eq_a: a == K0App(d.f1, d.a1), eq_b: b == K0App(d.f2, d.a2), h1: R(ctx, JDefEq(K0Pi(d.dom, d.cod), d.f1, d.f2)), h2: R(ctx, JDefEq(d.dom, d.a1, d.a2)), h3: R(ctx, K0CongAppGoal7(d))),
-    DECongFst(p1: K0Expr, p2: K0Expr, aT: K0Expr, bT: K0Expr, eq_ty: ty == aT, eq_a: a == K0Fst(p1), eq_b: b == K0Fst(p2), h1: R(ctx, JDefEq(K0Sigma(aT, bT), p1, p2))),
-    DECongSnd(p1: K0Expr, p2: K0Expr, aT: K0Expr, bT: K0Expr, eq_ty: ty == k0_subst(bT, K0Fst(p1)), eq_a: a == K0Snd(p1), eq_b: b == K0Snd(p2), h1: R(ctx, JDefEq(K0Sigma(aT, bT), p1, p2)), h2: R(ctx, sndEquality(bT, p2, p1))),
-    DECongSucc(x: K0Expr, y: K0Expr, eq_ty: ty == K0Nat, eq_a: a == K0Succ(x), eq_b: b == K0Succ(y), h1: R(ctx, JDefEq(K0Nat, x, y))),
-    DECongInl(d: K0CongCtor3Data, eq_ty: ty == K0Sum(d.t1, d.t2), eq_a: a == K0Inl(d.a1, d.b1, d.x1), eq_b: b == K0Inl(d.a2, d.b2, d.x2), h1: R(ctx, JDefEq(d.t1, d.x1, d.x2)), h2: R(ctx, JHasType(K0Inl(d.a1, d.b1, d.x1), K0Sum(d.t1, d.t2))), h3: R(ctx, JHasType(K0Inl(d.a2, d.b2, d.x2), K0Sum(d.t1, d.t2)))),
-    DECongInr(d: K0CongCtor3Data, eq_ty: ty == K0Sum(d.t1, d.t2), eq_a: a == K0Inr(d.a1, d.b1, d.x1), eq_b: b == K0Inr(d.a2, d.b2, d.x2), h1: R(ctx, JDefEq(d.t2, d.x1, d.x2)), h2: R(ctx, JHasType(K0Inr(d.a1, d.b1, d.x1), K0Sum(d.t1, d.t2))), h3: R(ctx, JHasType(K0Inr(d.a2, d.b2, d.x2), K0Sum(d.t1, d.t2)))),
-    DECongRefl(d: K0CongCtor3Data, eq_ty: ty == K0Id(d.t1, d.t2, d.b1), eq_a: a == K0Refl(d.a1, d.x1), eq_b: b == K0Refl(d.a2, d.x2), h1: R(ctx, JDefEq(d.t1, d.x1, d.x2)), h2: R(ctx, JHasType(K0Refl(d.a1, d.x1), K0Id(d.t1, d.t2, d.b1))), h3: R(ctx, JHasType(K0Refl(d.a2, d.x2), K0Id(d.t1, d.t2, d.b1)))),
+    DECongApp(d: K0CongAppData, eq_ty: ty = DECongAppTy(d), eq_a: a = K0App(d.f1, d.a1), eq_b: b = K0App(d.f2, d.a2), h1: R(ctx, JDefEq(K0Pi(d.dom, d.cod), d.f1, d.f2)), h2: R(ctx, JDefEq(d.dom, d.a1, d.a2)), h3: R(ctx, K0CongAppGoal7(d))),
+    DECongFst(p1: K0Expr, p2: K0Expr, aT: K0Expr, bT: K0Expr, eq_ty: ty = aT, eq_a: a = K0Fst(p1), eq_b: b = K0Fst(p2), h1: R(ctx, JDefEq(K0Sigma(aT, bT), p1, p2))),
+    DECongSnd(p1: K0Expr, p2: K0Expr, aT: K0Expr, bT: K0Expr, eq_ty: ty = k0_subst(bT, K0Fst(p1)), eq_a: a = K0Snd(p1), eq_b: b = K0Snd(p2), h1: R(ctx, JDefEq(K0Sigma(aT, bT), p1, p2)), h2: R(ctx, sndEquality(bT, p2, p1))),
+    DECongSucc(x: K0Expr, y: K0Expr, eq_ty: ty = K0Nat, eq_a: a = K0Succ(x), eq_b: b = K0Succ(y), h1: R(ctx, JDefEq(K0Nat, x, y))),
+    DECongInl(d: K0CongCtor3Data, eq_ty: ty = K0Sum(d.t1, d.t2), eq_a: a = K0Inl(d.a1, d.b1, d.x1), eq_b: b = K0Inl(d.a2, d.b2, d.x2), h1: R(ctx, JDefEq(d.t1, d.x1, d.x2)), h2: R(ctx, JHasType(K0Inl(d.a1, d.b1, d.x1), K0Sum(d.t1, d.t2))), h3: R(ctx, JHasType(K0Inl(d.a2, d.b2, d.x2), K0Sum(d.t1, d.t2)))),
+    DECongInr(d: K0CongCtor3Data, eq_ty: ty = K0Sum(d.t1, d.t2), eq_a: a = K0Inr(d.a1, d.b1, d.x1), eq_b: b = K0Inr(d.a2, d.b2, d.x2), h1: R(ctx, JDefEq(d.t2, d.x1, d.x2)), h2: R(ctx, JHasType(K0Inr(d.a1, d.b1, d.x1), K0Sum(d.t1, d.t2))), h3: R(ctx, JHasType(K0Inr(d.a2, d.b2, d.x2), K0Sum(d.t1, d.t2)))),
+    DECongRefl(d: K0CongCtor3Data, eq_ty: ty = K0Id(d.t1, d.t2, d.b1), eq_a: a = K0Refl(d.a1, d.x1), eq_b: b = K0Refl(d.a2, d.x2), h1: R(ctx, JDefEq(d.t1, d.x1, d.x2)), h2: R(ctx, JHasType(K0Refl(d.a1, d.x1), K0Id(d.t1, d.t2, d.b1))), h3: R(ctx, JHasType(K0Refl(d.a2, d.x2), K0Id(d.t1, d.t2, d.b1)))),
 }
 
 inductive DefEqCongTreeStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
-    DECongSup(d: K0CongSupData, eq_ty: ty == K0W(d.shape, d.pos), eq_a: a == K0Sup(d.s1, d.p1, d.a1, d.f1), eq_b: b == K0Sup(d.s2, d.p2, d.a2, d.f2), h1: R(ctx, JDefEq(d.shape, d.a1, d.a2)), h2: R(ctx, K0CongSupPremise7(d)), h3: R(ctx, JHasType(K0Sup(d.s1, d.p1, d.a1, d.f1), K0W(d.shape, d.pos))), h4: R(ctx, JHasType(K0Sup(d.s2, d.p2, d.a2, d.f2), K0W(d.shape, d.pos)))),
-    DECongSupf(d: K0CongSupfData, eq_ty: ty == K0Wf(d.l, d.shape, d.arity), eq_a: a == K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1), eq_b: b == K0Supf(d.l, d.s2, d.n2, d.a2, d.cs2), h1: R(ctx, JDefEq(d.shape, d.a1, d.a2)), h2: R(ctx, K0CongSupfPremise6(d)), h3: R(ctx, K0CongSupfPremise5(d)), h4: R(ctx, K0CongSupfPremise4(d))),
-    DECongElimEmpty(d: K0CongEmptyData, eq_ty: ty == DECongElimEmptyTy(d), eq_a: a == K0ElimEmpty(d.m1, d.s1), eq_b: b == K0ElimEmpty(d.m2, d.s2), h1: R(ctx, JDefEq(K0Empty(d.ls), d.s1, d.s2)), h2: R(k0_ctx_push(ctx, K0Empty(d.ls)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h3: R(ctx, K0CongEmptyGoal6(d))),
-    DECongElimSEmpty(d: K0CongEmptyData, eq_ty: ty == DECongElimSEmptyTy(d), eq_a: a == K0ElimSEmpty(d.m1, d.s1), eq_b: b == K0ElimSEmpty(d.m2, d.s2), h1: R(ctx, JHasType(d.s1, K0SEmpty(d.ls))), h2: R(ctx, JHasType(d.s2, K0SEmpty(d.ls))), h3: R(k0_ctx_push(ctx, K0SEmpty(d.ls)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h4: R(ctx, K0CongEmptyGoal6(d))),
-    DECongUnsquashEmpty(s1: K0Expr, s2: K0Expr, l: Nat, eq_ty: ty == K0Empty(l), eq_a: a == K0UnsquashEmpty(s1), eq_b: b == K0UnsquashEmpty(s2), h1: R(ctx, JHasType(s1, K0Squash(K0Empty(l)))), h2: R(ctx, JHasType(s2, K0Squash(K0Empty(l))))),
+    DECongSup(d: K0CongSupData, eq_ty: ty = K0W(d.shape, d.pos), eq_a: a = K0Sup(d.s1, d.p1, d.a1, d.f1), eq_b: b = K0Sup(d.s2, d.p2, d.a2, d.f2), h1: R(ctx, JDefEq(d.shape, d.a1, d.a2)), h2: R(ctx, K0CongSupPremise7(d)), h3: R(ctx, JHasType(K0Sup(d.s1, d.p1, d.a1, d.f1), K0W(d.shape, d.pos))), h4: R(ctx, JHasType(K0Sup(d.s2, d.p2, d.a2, d.f2), K0W(d.shape, d.pos)))),
+    DECongSupf(d: K0CongSupfData, eq_ty: ty = K0Wf(d.l, d.shape, d.arity), eq_a: a = K0Supf(d.l, d.s1, d.n1, d.a1, d.cs1), eq_b: b = K0Supf(d.l, d.s2, d.n2, d.a2, d.cs2), h1: R(ctx, JDefEq(d.shape, d.a1, d.a2)), h2: R(ctx, K0CongSupfPremise6(d)), h3: R(ctx, K0CongSupfPremise5(d)), h4: R(ctx, K0CongSupfPremise4(d))),
+    DECongElimEmpty(d: K0CongEmptyData, eq_ty: ty = DECongElimEmptyTy(d), eq_a: a = K0ElimEmpty(d.m1, d.s1), eq_b: b = K0ElimEmpty(d.m2, d.s2), h1: R(ctx, JDefEq(K0Empty(d.ls), d.s1, d.s2)), h2: R(k0_ctx_push(ctx, K0Empty(d.ls)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h3: R(ctx, K0CongEmptyGoal6(d))),
+    DECongElimSEmpty(d: K0CongEmptyData, eq_ty: ty = DECongElimSEmptyTy(d), eq_a: a = K0ElimSEmpty(d.m1, d.s1), eq_b: b = K0ElimSEmpty(d.m2, d.s2), h1: R(ctx, JHasType(d.s1, K0SEmpty(d.ls))), h2: R(ctx, JHasType(d.s2, K0SEmpty(d.ls))), h3: R(k0_ctx_push(ctx, K0SEmpty(d.ls)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h4: R(ctx, K0CongEmptyGoal6(d))),
+    DECongUnsquashEmpty(s1: K0Expr, s2: K0Expr, l: ℕ, eq_ty: ty = K0Empty(l), eq_a: a = K0UnsquashEmpty(s1), eq_b: b = K0UnsquashEmpty(s2), h1: R(ctx, JHasType(s1, K0Squash(K0Empty(l)))), h2: R(ctx, JHasType(s2, K0Squash(K0Empty(l))))),
 }
 
 inductive DefEqCongElimStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
-    DECongCase(d: K0CongCaseData, eq_ty: ty == DECongCaseTy(d), eq_a: a == K0Case(d.m1, d.cl1, d.cr1, d.s1), eq_b: b == K0Case(d.m2, d.cl2, d.cr2, d.s2), h1: R(ctx, JHasType(d.lTy, K0Sort(d.l1))), h2: R(ctx, JHasType(d.rTy, K0Sort(d.l2))), h3: R(ctx, JDefEq(K0Sum(d.lTy, d.rTy), d.s1, d.s2)), h4: R(k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h5: R(k0_ctx_push(ctx, d.lTy), K0CongCasePremise3(d)), h6: R(k0_ctx_push(ctx, d.rTy), K0CongCasePremise2(d)), h7: R(ctx, K0CongCaseGoal5(d))),
-    DECongElimNat(d: K0CongElimNatData, eq_ty: ty == DECongElimNatTy(d), eq_a: a == K0ElimNat(d.m1, d.b1, d.st1, d.s1), eq_b: b == K0ElimNat(d.m2, d.b2, d.st2, d.s2), h1: R(ctx, JDefEq(K0Nat, d.s1, d.s2)), h2: R(k0_ctx_push(ctx, K0Nat), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h3: R(ctx, K0CongElimNatGoal4(d)), h4: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m1), K0CongElimNatPremise1(d)), h5: R(ctx, K0CongElimNatPremise0(d))),
-    DECongJ(d: K0CongJData, eq_ty: ty == DECongJTy(d), eq_a: a == K0J(d.m1, d.c1, d.eq1), eq_b: b == K0J(d.m2, d.c2, d.eq2), h1: R(ctx, JHasType(d.aTy, K0Sort(d.la))), h2: R(ctx, JHasType(d.lhs, d.aTy)), h3: R(ctx, JDefEq(K0Id(d.aTy, d.lhs, d.rhs), d.eq1, d.eq2)), h4: R(k0_ctx_push(k0_ctx_push(ctx, d.aTy), K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0))), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h5: R(ctx, K0CongJGoal3(d)), h6: R(ctx, K0CongJGoal2(d))),
-    DECongElimW(d: K0CongElimWData, eq_ty: ty == DECongElimWTy(d), eq_a: a == K0ElimW(d.m1, d.st1, d.s1), eq_b: b == K0ElimW(d.m2, d.st2, d.s2), h1: R(ctx, JHasType(d.shape, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.pos, K0Sort(d.l2))), h3: R(ctx, JDefEq(K0W(d.shape, d.pos), d.s1, d.s2)), h4: R(k0_ctx_push(ctx, K0W(d.shape, d.pos)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h5: R(congWCtx(ctx, d), congWGoal(d)), h6: R(ctx, K0CongElimWGoal1(d))),
-    DECongElimWf(d: K0CongElimWfData, lt_max: d.l < k0_max_level, eq_ty: ty == DECongElimWfTy(d), eq_a: a == K0ElimWf(d.m1, d.st1, d.s1), eq_b: b == K0ElimWf(d.m2, d.st2, d.s2), h1: R(ctx, JHasType(d.shape, K0Sort(d.l))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.arity, K0Nat)), h3: R(ctx, JDefEq(K0Wf(d.l, d.shape, d.arity), d.s1, d.s2)), h4: R(k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h5: R(congWfCtx(ctx, d), congWfGoal(d)), h6: R(ctx, K0CongElimWfGoal0(d))),
+    DECongCase(d: K0CongCaseData, eq_ty: ty = DECongCaseTy(d), eq_a: a = K0Case(d.m1, d.cl1, d.cr1, d.s1), eq_b: b = K0Case(d.m2, d.cl2, d.cr2, d.s2), h1: R(ctx, JHasType(d.lTy, K0Sort(d.l1))), h2: R(ctx, JHasType(d.rTy, K0Sort(d.l2))), h3: R(ctx, JDefEq(K0Sum(d.lTy, d.rTy), d.s1, d.s2)), h4: R(k0_ctx_push(ctx, K0Sum(d.lTy, d.rTy)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h5: R(k0_ctx_push(ctx, d.lTy), K0CongCasePremise3(d)), h6: R(k0_ctx_push(ctx, d.rTy), K0CongCasePremise2(d)), h7: R(ctx, K0CongCaseGoal5(d))),
+    DECongElimNat(d: K0CongElimNatData, eq_ty: ty = DECongElimNatTy(d), eq_a: a = K0ElimNat(d.m1, d.b1, d.st1, d.s1), eq_b: b = K0ElimNat(d.m2, d.b2, d.st2, d.s2), h1: R(ctx, JDefEq(K0Nat, d.s1, d.s2)), h2: R(k0_ctx_push(ctx, K0Nat), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h3: R(ctx, K0CongElimNatGoal4(d)), h4: R(k0_ctx_push(k0_ctx_push(ctx, K0Nat), d.m1), K0CongElimNatPremise1(d)), h5: R(ctx, K0CongElimNatPremise0(d))),
+    DECongJ(d: K0CongJData, eq_ty: ty = DECongJTy(d), eq_a: a = K0J(d.m1, d.c1, d.eq1), eq_b: b = K0J(d.m2, d.c2, d.eq2), h1: R(ctx, JHasType(d.aTy, K0Sort(d.la))), h2: R(ctx, JHasType(d.lhs, d.aTy)), h3: R(ctx, JDefEq(K0Id(d.aTy, d.lhs, d.rhs), d.eq1, d.eq2)), h4: R(k0_ctx_push(k0_ctx_push(ctx, d.aTy), K0Id(k0_lift(d.aTy, 1, 0), k0_lift(d.lhs, 1, 0), K0Var(0))), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h5: R(ctx, K0CongJGoal3(d)), h6: R(ctx, K0CongJGoal2(d))),
+    DECongElimW(d: K0CongElimWData, eq_ty: ty = DECongElimWTy(d), eq_a: a = K0ElimW(d.m1, d.st1, d.s1), eq_b: b = K0ElimW(d.m2, d.st2, d.s2), h1: R(ctx, JHasType(d.shape, K0Sort(d.l1))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.pos, K0Sort(d.l2))), h3: R(ctx, JDefEq(K0W(d.shape, d.pos), d.s1, d.s2)), h4: R(k0_ctx_push(ctx, K0W(d.shape, d.pos)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h5: R(congWCtx(ctx, d), congWGoal(d)), h6: R(ctx, K0CongElimWGoal1(d))),
+    DECongElimWf(d: K0CongElimWfData, lt_max: d.l < k0_max_level, eq_ty: ty = DECongElimWfTy(d), eq_a: a = K0ElimWf(d.m1, d.st1, d.s1), eq_b: b = K0ElimWf(d.m2, d.st2, d.s2), h1: R(ctx, JHasType(d.shape, K0Sort(d.l))), h2: R(k0_ctx_push(ctx, d.shape), JHasType(d.arity, K0Nat)), h3: R(ctx, JDefEq(K0Wf(d.l, d.shape, d.arity), d.s1, d.s2)), h4: R(k0_ctx_push(ctx, K0Wf(d.l, d.shape, d.arity)), JDefEq(K0Sort(d.lm), d.m1, d.m2)), h5: R(congWfCtx(ctx, d), congWfGoal(d)), h6: R(ctx, K0CongElimWfGoal0(d))),
 }
 
 inductive DefEqRuleStep(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: List<K0Expr>, ty: K0Expr, a: K0Expr, b: K0Expr) {
@@ -571,16 +571,16 @@ fn K0Step(env: List<Option<K0Decl>>, R: List<K0Expr> → K0Judge → Sort, ctx: 
 }
 
 // Step-indexed declarative validity (`n`-depth derivation tree).
-fn K0Valid(n: Nat, env: List<Option<K0Decl>>) → List<K0Expr> → K0Judge → Sort {
+fn K0Valid(n: ℕ, env: List<Option<K0Decl>>) → List<K0Expr> → K0Judge → Sort {
     match n {
-        Zero => |ctx: K0Ctx, j: K0Judge| Empty,
-        Succ(k) with (ih) => |ctx: K0Ctx, j: K0Judge| K0Step(env, ih, ctx, j),
+        0 => λ(ctx: K0Ctx, j: K0Judge) => Empty,
+        k + 1 with (ih) => λ(ctx: K0Ctx, j: K0Judge) => K0Step(env, ih, ctx, j),
     }
 }
 
 // Public step-free declarative judgment types.
 struct Derivation(env: K0Env, ctx: K0Ctx, j: K0Judge) {
-    witness: Nat,
+    witness: ℕ,
     proof: K0Valid(witness, env, ctx, j),
 }
 
@@ -594,8 +594,8 @@ fn K0DefEq(env: K0Env, ctx: K0Ctx, ty, a, b: K0Expr) → Sort { Derivation(env, 
 
 fn K0IsType(env: K0Env, ctx: K0Ctx, a: K0Expr) → Sort { K0DefEqTy(env, ctx, a, a) }
 
-theorem k0_ctx_wf_nil(env: K0Env): Derivation(env, Nil, JCtxWF) {
-    let cw: CtxWFStep(env, K0Valid(0, env), Nil) = CWNil(Refl());
+theorem k0_ctx_wf_nil(env: K0Env): Derivation(env, [], JCtxWF) {
+    let cw: CtxWFStep(env, K0Valid(0, env), []) := CWNil(Refl());
     Derivation::mk(1, cw)
 }
 

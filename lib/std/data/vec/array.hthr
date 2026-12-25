@@ -20,39 +20,39 @@ fn Array<A, n: ℕ> → Sort { Restricted<List<A>>(has_length<A>(n)) }
 // # Facts about lists
 fn List::tail<A>(xs: List<A>) → List<A> {
     match xs {
-        Nil => Nil,
-        Cons(x, t) => t
+        [] => [],
+        [x, ..t] => t
     }
 }
 
-theorem List::nth_tail<A>(xs: List<A>, j: ℕ): List::tail(xs).get(j) = xs.get(Succ(j)) {
+theorem List::nth_tail<A>(xs: List<A>, j: ℕ): xs.tail().get(j) = xs.get(Succ(j)) {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) => Refl()
+        [] => Refl(),
+        [x, ..t] => Refl()
     }
 }
 
 theorem List::update_twice<A>(xs: List<A>, i: ℕ, a, b: A): xs.update(i, λ _ => a).update(i, λ _ => b) = xs.update(i, λ _ => b) {
     match xs generalizing (i) {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => match i {
-            Zero => Refl(),
-            Succ(j) => cong_fn(Cons<A>(x), ih(j))
+        [] => Refl(),
+        [x, ..t] with (ih) => match i {
+            0 => Refl(),
+            j + 1 => cong_fn(Cons<A>(x), ih(j))
         },
     }
 }
 
 theorem List::update_comm<A>(xs: List<A>, i, k: ℕ, a, b: A): (i = k → Empty) → xs.update(i, λ _ => a).update(k, λ _ => b) = xs.update(k, λ _ => b).update(i, λ _ => a) {
     match xs generalizing (i, k) {
-        Nil => λ ne => Refl(),
-        Cons(x, t) with (ih) => match i {
-            Zero => match k {
-                Zero => λ ne => false_elim(ne(Refl())),
-                Succ(j) => λ ne => Refl(),
+        [] => λ ne => Refl(),
+        [x, ..t] with (ih) => match i {
+            0 => match k {
+                0 => λ ne => false_elim(ne(Refl())),
+                j + 1 => λ ne => Refl(),
             },
-            Succ(j) => match k {
-                Zero => λ ne => Refl(),
-                Succ(l) => λ ne => cong_fn(Cons<A>(x), ih(j, l, λ e => ne(next_eq(e)))),
+            j + 1 => match k {
+                0 => λ ne => Refl(),
+                l + 1 => λ ne => cong_fn(Cons<A>(x), ih(j, l, λ e => ne(next_eq(e)))),
             },
         },
     }
@@ -73,7 +73,7 @@ namespace Array<A, n: ℕ> {
 
     // `x` in front of the others. The length is `Succ(n)` and not `n + 1`, so that a function can make an array by
     // recursion on its length.
-    fn cons(x: A, v: [A; n]) → [A; Succ(n)] { of(Cons(x, v.value), next_eq(v.len_value)) }
+    fn cons(x: A, v: [A; n]) → [A; Succ(n)] { of([x, ..v.value], next_eq(v.len_value)) }
 
     // `x` behind the others.
     fn push(v: [A; n], x: A) → [A; n + 1] { of(v.value ++ [x], len_append(v.value, [x]).trans(cong(λ k => k + 1, v.value.len(), n, v.len_value))) }
@@ -148,7 +148,7 @@ namespace Array<A, n: ℕ> {
 
     theorem at_push_last(v: [A; n], x: A): v.push(x)[n] = x {
         have size: v.value.len() = n := v.len_value;
-        at_of_nth(v.push(x).value, n, v.push(x).inside(by omega), x, cong(List::get(v.value ++ [x]), n, v.value.len() + 0, by omega).trans(nth_append_r(v.value, [x], 0)))
+        at_of_nth(v.push(x).value, n, v.push(x).inside(by omega), x, cong((v.value ++ [x]).get(), n, v.value.len() + 0, by omega).trans(nth_append_r(v.value, [x], 0)))
     }
 
     theorem at_push_before(v: [A; n], x: A, i: ℕ, h: i < n): v.push(x)[i] = v[i] { at_of_nth_eq(v.value ++ [x], v.value, i, i, v.push(x).inside(by omega), v.inside(h), nth_append_lt(v.value, [x], i, v.inside(h))) }
@@ -178,35 +178,35 @@ namespace Array<A, n: ℕ> {
 // The first `n` items of a list. If there are fewer, `pad` stands for the rest.
 fn Array::padded<A>(xs: List<A>, n: ℕ, pad: A) → [A; n] {
     match n generalizing (xs) {
-        Zero => Array::empty(),
-        Succ(j) with (ih) => Array::cons(or_pad(xs.get(0), pad), ih(List::tail(xs))),
+        0 => Array::empty,
+        j + 1 with (ih) => Array::cons(or_pad(xs.get(0), pad), ih(xs.tail())),
     }
 }
 
 namespace Array<A> {
     theorem padded_succ(xs: List<A>, n: ℕ, pad: A): padded(xs, Succ(n), pad) = cons(or_pad(xs.get(0), pad), padded(xs.drop(1), n, pad)) {
         match xs {
-            Nil => Refl(),
-            Cons(x, t) => cong(λ u => cons(x, padded(u, n, pad)), t, t.drop(0), drop_zero(t)),
+            [] => Refl(),
+            [x, ..t] => cong(λ u => cons(x, padded(u, n, pad)), t, t.drop(0), drop_zero(t)),
         }
     }
 
     theorem padded_append(n: ℕ, pad: A, xs, ys: List<A>): n <= xs.len() → padded(xs ++ ys, n, pad) = padded(xs, n, pad) {
         match n generalizing (xs) {
-            Zero => λ h => Refl(),
-            Succ(j) with (ih) => match xs {
-                Nil => λ h => false_elim(list_bad_zero(j, h)),
-                Cons(x, t) => λ h => cong(λ v => cons(x, v), padded(t ++ ys, j, pad), padded(t, j, pad), ih(t, list_le_pred(j, t.len(), h))),
+            0 => λ h => Refl(),
+            j + 1 with (ih) => match xs {
+                [] => λ h => false_elim(list_bad_zero(j, h)),
+                [x, ..t] => λ h => cong(λ v => cons(x, v), padded(t ++ ys, j, pad), padded(t, j, pad), ih(t, list_le_pred(j, t.len(), h))),
             },
         }
     }
 
     theorem padded_take(n: ℕ, pad: A, xs: List<A>): padded(xs.take(n), n, pad) = padded(xs, n, pad) {
         match n generalizing (xs) {
-            Zero => Refl(),
-            Succ(j) with (ih) => match xs {
-                Nil => Refl(),
-                Cons(x, t) => cong(λ v => cons(x, v), padded(t.take(j), j, pad), padded(t, j, pad), ih(t)),
+            0 => Refl(),
+            j + 1 with (ih) => match xs {
+                [] => Refl(),
+                [x, ..t] => cong(λ v => cons(x, v), padded(t.take(j), j, pad), padded(t, j, pad), ih(t)),
             },
         }
     }
@@ -214,13 +214,13 @@ namespace Array<A> {
     // A list of the right length needs no padding.
     theorem value_padded(n: ℕ, pad: A, xs: List<A>): xs.len() = n → padded(xs, n, pad).value = xs {
         match n generalizing (xs) {
-            Zero => match xs {
-                Nil => λ e => Refl(),
-                Cons(x, t) => λ e => false_elim(succ_ne_zero(t.len(), e)),
+            0 => match xs {
+                [] => λ e => Refl(),
+                [x, ..t] => λ e => false_elim(succ_ne_zero(t.len(), e)),
             },
-            Succ(j) with (ih) => match xs {
-                Nil => λ e => false_elim(succ_ne_zero(j, e)),
-                Cons(x, t) => λ e => cong(λ u => Cons(x, u), padded(t, j, pad).value, t, ih(t, list_succ_inj(t.len(), j, e))),
+            j + 1 with (ih) => match xs {
+                [] => λ e => false_elim(succ_ne_zero(j, e)),
+                [x, ..t] => λ e => cong(λ u => [x, ..u], padded(t, j, pad).value, t, ih(t, list_succ_inj(t.len(), j, e))),
             },
         }
     }
@@ -234,10 +234,10 @@ namespace Array<A, n: ℕ> {
 
 theorem Array::get_or_padded<A>(xs: List<A>, pad: A, n, i: ℕ): i < n → Array::padded(xs, n, pad).get_or(i, pad) = or_pad(xs.get(i), pad) {
     match n generalizing (xs, i) {
-        Zero => λ h => false_elim(list_bad_zero(i, h)),
-        Succ(m) with (ih) => match i {
-            Zero => λ h => Refl(),
-            Succ(j) => λ h => ih(List::tail(xs), j, list_le_pred(Succ(j), m, h)).trans(cong(λ o => or_pad(o, pad), List::tail(xs).get(j), xs.get(Succ(j)), List::nth_tail(xs, j))),
+        0 => λ h => false_elim(list_bad_zero(i, h)),
+        m + 1 with (ih) => match i {
+            0 => λ h => Refl(),
+            j + 1 => λ h => ih(xs.tail(), j, list_le_pred(Succ(j), m, h)).trans(cong(λ o => or_pad(o, pad), xs.tail().get(j), xs.get(Succ(j)), List::nth_tail(xs, j))),
         },
     }
 }

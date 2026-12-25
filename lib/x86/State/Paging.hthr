@@ -31,14 +31,14 @@ namespace Paging {
     fn pcid(r: Paging) → Bits(12) { if r.cr4.pcide { r.cr3.low } else { bv(0, 12) } }
 
     // The index of the memory type of the root page table.
-    fn rootType(r: Paging) → Nat { if r.cr4.pcide || usesPae(r) { 0 } else { Bits::toNat(Cr3::cacheBits(r.cr3)) } }
+    fn rootType(r: Paging) → ℕ { if r.cr4.pcide || r.usesPae() { 0 } else { r.cr3.cacheBits().toNat() } }
 
     fn space(r: Paging) → Option<GuestSpace> { if r.inGuest { Some(r.guest) } else { None } }
 
-    fn nested(r: Paging) → Option<NestedPaging> { Option::bind(space(r), |x| x.nested) }
+    fn nested(r: Paging) → Option<NestedPaging> { r.space().bind(λ x => x.nested) }
 
     fn usesNpt(r: Paging) → Bool {
-        match nested(r) {
+        match r.nested() {
             Some(npt(_, _)) => true,
             _ => false
         }

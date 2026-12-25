@@ -27,10 +27,10 @@ namespace Processor {
     // `r` supplies the registers that INIT keeps. The APIC is in xAPIC mode, as Intel's is at
     // power-on and AMD's once firmware has turned it on. SDM 3A 13.12.5.1, APM 2 16.10.
     fn reset(cpu: CpuModel, bootstrap: Bool, r: Regs) → Processor {
-        let regs = Regs::afterInit(r, cpu) with { virt = Virt::initial, hidden = HiddenRegs::initial };
+        let regs := Regs::afterInit(r, cpu) with { virt = Virt::initial, hidden = HiddenRegs::initial };
         {
-            let boot = Status::running(EntryPoint::accepted(Accepted::init, None), Sem::run(Startup::begin, cpu, regs));
-            Processor(regs = regs, status = if bootstrap { boot } else { Status::stopped(Stop::waitForSipi) }, mmu = Mmu::empty, apic = Apic::afterInit(Apic::idle with { bsp = bootstrap, x2Mode = false }), readAhead = None)
+            let boot := Status::running(EntryPoint::accepted(Accepted::init, None), Startup::begin.run(cpu, regs));
+            Processor(regs = regs, status = if bootstrap { boot } else { Status::stopped(Stop::waitForSipi) }, mmu = Mmu::empty, apic = (Apic::idle with { bsp = bootstrap, x2Mode = false }).afterInit(), readAhead = None)
         }
     }
 }
@@ -39,5 +39,5 @@ namespace Machine {
     // INIT on every processor: `boot` starts at the reset address and the others wait for a startup
     // signal. `regs` gives what INIT keeps. The first fetch is stuck if CR0.CD is set, as at power-on,
     // or if the reset address is not RAM, as on real boards. SDM 3A 11.4 and 12.1, APM 2 14.1.
-    fn reset({ n: Nat }, cfg: Config(n), boot: Fin(n), regs: Fin(n) → Regs, contents: Contents, platform: Platform(n)) → X86Machine(n) { Machine(processors = Table::ofFn(|i| Processor::reset(cfg.cpu(i), beq(i, boot), regs(i))), mem = Memory::initial(contents), platform = platform with { inFlight = Nil, shootdowns = Nil }) }
+    fn reset({ n: ℕ }, cfg: Config(n), boot: Fin(n), regs: Fin(n) → Regs, contents: Contents, platform: Platform(n)) → X86Machine(n) { Machine(processors = Table::ofFn(λ i => Processor::reset(cfg.cpu(i), beq(i, boot), regs(i))), mem = Memory::initial(contents), platform = platform with { inFlight = [], shootdowns = [] }) }
 }

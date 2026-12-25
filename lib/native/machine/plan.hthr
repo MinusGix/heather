@@ -85,12 +85,12 @@ namespace Native {
     // How many registers these take for themselves, beside those of the words that they use: one
     // for each constant that has to be loaded, and one for a word that has to move out of
     // register 1.
-    fn own_registers(ws: List<Want>) → List<Arg> → Nat {
+    fn own_registers(ws: List<Want>) → List<Arg> → ℕ {
         match ws {
-            Nil => λ _ => 0,
-            Cons(w, _) with (rest) => λ xs => match xs {
-                Nil => 0,
-                Cons(x, xs) => match w {
+            [] => λ _ => 0,
+            [w, .._] with (rest) => λ xs => match xs {
+                [] => 0,
+                [x, ..xs] => match w {
                     count => Succ(rest(xs)),
                     in_reg => match x {
                         imm(_) => Succ(rest(xs)),
@@ -108,21 +108,21 @@ namespace Native {
 
     // ## Words that are needed
     // The ones that are used soonest come first.
-    fn Needs → Sort { List<Nat> }
+    fn Needs → Sort { List<ℕ> }
 
-    fn without(xs: Needs(), k: Nat) → Needs() {
+    fn without(xs: Needs, k: ℕ) → Needs {
         match xs {
-            Nil => Nil,
-            Cons(x, _) with (rest) => way(same(x, k), rest, Cons(x, rest))
+            [] => [],
+            [x, .._] with (rest) => way(same(x, k), rest, [x, ..rest])
         }
     }
 
-    fn sooner(k: Nat, xs: Needs()) → Needs() { Cons(k, without(xs, k)) }
+    fn sooner(k: ℕ, xs: Needs) → Needs { [k, ..without(xs, k)] }
 
-    fn arg_needs(xs: List<Arg>, rest: Needs()) → Needs() {
+    fn arg_needs(xs: List<Arg>, rest: Needs) → Needs {
         match xs {
-            Nil => rest,
-            Cons(x, _) with (more) => match x {
+            [] => rest,
+            [x, .._] with (more) => match x {
                 at_(k) => sooner(k, more),
                 imm(_) => more
             }
@@ -130,30 +130,30 @@ namespace Native {
     }
 
     // One from each in turn.
-    fn mixed(xs: Needs()) → Needs() → Needs() {
+    fn mixed(xs: Needs) → Needs → Needs {
         match xs {
-            Nil => λ ys => ys,
-            Cons(x, _) with (rest) => λ ys => match ys {
-                Nil => Cons(x, rest(Nil)),
-                Cons(y, ys) => way(same(x, y), Cons(x, rest(ys)), Cons(x, Cons(y, rest(ys))))
+            [] => λ ys => ys,
+            [x, .._] with (rest) => λ ys => match ys {
+                [] => [x, ..rest([])],
+                [y, ..ys] => way(same(x, y), [x, ..rest(ys)], [x, y, ..rest(ys)])
             }
         }
     }
 
-    fn once(xs: Needs()) → Needs() → Needs() {
+    fn once(xs: Needs) → Needs → Needs {
         match xs {
-            Nil => λ _ => Nil,
-            Cons(x, _) with (rest) => λ seen => way(within(x, seen), rest(seen), Cons(x, rest(Cons(x, seen))))
+            [] => λ _ => [],
+            [x, .._] with (rest) => λ seen => way(within(x, seen), rest(seen), [x, ..rest([x, ..seen])])
         }
     }
 
-    fn joined_needs(xs, ys: Needs()) → Needs() { once(mixed(xs)(ys))(Nil) }
+    fn joined_needs(xs, ys: Needs) → Needs { once(mixed(xs)(ys))([]) }
 
     // Before the moves, in place of each word the one that it gets.
-    fn needs_moved(ms: List<Pair<Nat, Arg>>, xs: Needs()) → Needs() {
+    fn needs_moved(ms: List<ℕ × Arg>, xs: Needs) → Needs {
         match xs {
-            Nil => Nil,
-            Cons(x, _) with (rest) => match move_for(ms, x) {
+            [] => [],
+            [x, .._] with (rest) => match move_for(ms, x) {
                 None => sooner(x, rest),
                 Some(at_(k)) => sooner(k, rest),
                 Some(imm(_)) => rest
@@ -161,43 +161,43 @@ namespace Native {
         }
     }
 
-    fn or_zero(p: Option<Nat>) → Nat {
+    fn or_zero(p: Option<ℕ>) → ℕ {
         match p {
             None => 0,
             Some(p) => p
         }
     }
 
-    fn those(xs: List<Nat>, test: Nat → Bool) → List<Nat> {
+    fn those(xs: List<ℕ>, test: ℕ → Bool) → List<ℕ> {
         match xs {
-            Nil => Nil,
-            Cons(x, _) with (rest) => way(test(x), Cons(x, rest), rest)
+            [] => [],
+            [x, .._] with (rest) => way(test(x), [x, ..rest], rest)
         }
     }
 
-    fn up_from(n: Nat) → Nat → Needs() {
+    fn up_from(n: ℕ) → ℕ → Needs {
         match n {
-            Zero => λ _ => Nil,
-            Succ(_) with (rest) => λ k => Cons(k, rest(Succ(k)))
+            0 => λ _ => [],
+            _ + 1 with (rest) => λ k => [k, ..rest(Succ(k))]
         }
     }
 
     // ## Finding places
-    fn places(hs: Know(), a: Arg) → List<Nat> {
+    fn places(hs: Know, a: Arg) → List<ℕ> {
         match hs {
-            Nil => Nil,
-            Cons(h, _) with (rest) => way(same_arg(h.snd, a), Cons(h.fst, rest), rest)
+            [] => [],
+            [h, .._] with (rest) => way(same_arg(h.snd, a), [h.fst, ..rest], rest)
         }
     }
 
-    fn find_first(ps: List<Nat>, test: Nat → Bool) → Option<Nat> {
+    fn find_first(ps: List<ℕ>, test: ℕ → Bool) → Option<ℕ> {
         match ps {
-            Nil => None,
-            Cons(p, _) with (rest) => way(test(p), Some(p), rest)
+            [] => None,
+            [p, .._] with (rest) => way(test(p), Some(p), rest)
         }
     }
 
-    fn or_else(a, b: Option<Nat>) → Option<Nat> {
+    fn or_else(a, b: Option<ℕ>) → Option<ℕ> {
         match a {
             None => b,
             Some(_) => a
@@ -205,19 +205,19 @@ namespace Native {
     }
 
     // A register if there is one.
-    fn place_for(hs: Know(), a: Arg) → Option<Nat> {
+    fn place_for(hs: Know, a: Arg) → Option<ℕ> {
         let ps := places(hs, a);
         or_else(find_first(ps, is_reg), find_first(ps, λ _ => true))
     }
 
     // Nothing that is needed is only here.
-    fn free(hs: Know(), needs: Needs(), p: Nat) → Bool {
+    fn free(hs: Know, needs: Needs, p: ℕ) → Bool {
         let all := hs;
         match hs {
-            Nil => true,
-            Cons(h, _) with (rest) => and_then(rest, match h.snd {
+            [] => true,
+            [h, .._] with (rest) => and_then(rest, match h.snd {
                 imm(_) => true,
-                at_(k) => way(same(h.fst, p), way(within(k, needs), match find_first(places(all, Arg::at_(k)), λ q => Bool::not(same(q, p))) {
+                at_(k) => way(same(h.fst, p), way(within(k, needs), match find_first(places(all, Arg::at_(k)), λ q => same(q, p).not()) {
                     None => false,
                     Some(_) => true
                 }, true), true)
@@ -226,21 +226,21 @@ namespace Native {
     }
 
     // Those that a function may change come first.
-    fn registers → List<Nat> { [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] }
+    fn registers → List<ℕ> { [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] }
 
-    fn free_slot(hs: Know(), needs: Needs(), taken: List<Nat>) → Nat → Nat → Nat {
+    fn free_slot(hs: Know, needs: Needs, taken: List<ℕ>) → ℕ → ℕ → ℕ {
         λ fuel => match fuel {
-            Zero => λ p => p,
-            Succ(_) with (later) => λ p => way(and_then(Bool::not(within(p, taken)), free(hs, needs, p)), p, later(Succ(p)))
+            0 => λ p => p,
+            _ + 1 with (later) => λ p => way(and_then(within(p, taken).not(), free(hs, needs, p)), p, later(Succ(p)))
         }
     }
 
-    fn any_may_change → List<Nat> { [0, 1, 2, 3, 4, 5, 6, 7, 8] }
+    fn any_may_change → List<ℕ> { [0, 1, 2, 3, 4, 5, 6, 7, 8] }
 
-    fn holds_needed(hs: Know(), needs: Needs(), p: Nat) → Bool {
+    fn holds_needed(hs: Know, needs: Needs, p: ℕ) → Bool {
         match hs {
-            Nil => false,
-            Cons(h, _) with (rest) => either(rest, match h.snd {
+            [] => false,
+            [h, .._] with (rest) => either(rest, match h.snd {
                 imm(_) => false,
                 at_(k) => and_then(same(h.fst, p), within(k, needs))
             })
@@ -248,40 +248,40 @@ namespace Native {
     }
 
     // A slot that is free. The first `up` are for the arguments of calls.
-    fn slot_for(up: Nat, hs: Know(), needs: Needs(), taken: List<Nat>) → Nat { free_slot(hs, needs, taken)(Succ(hs.len() + taken.len()))(15 + up) }
+    fn slot_for(up: ℕ, hs: Know, needs: Needs, taken: List<ℕ>) → ℕ { free_slot(hs, needs, taken)(Succ(hs.len() + taken.len()))(15 + up) }
 
     // Copies, and what is known after them.
     struct Moved {
-        cs: List<Pair<Nat, Arg>>,
-        hs: Know(),
-        at_: Nat
+        cs: List<ℕ × Arg>,
+        hs: Know,
+        at_: ℕ
     }
 
-    fn copy_to(hs: Know(), p: Nat, a: Arg) → Moved { Moved::mk([(p, a)], copied(hs, p, a), p) }
+    fn copy_to(hs: Know, p: ℕ, a: Arg) → Moved { Moved::mk([(p, a)], copied(hs, p, a), p) }
 
     fn and_copies(x, y: Moved) → Moved { Moved::mk(x.cs ++ y.cs, y.hs, y.at_) }
 
     // The register whose word is needed last.
-    fn last_used(hs: Know(), needs: Needs(), taken: List<Nat>) → Option<Nat> {
+    fn last_used(hs: Know, needs: Needs, taken: List<ℕ>) → Option<ℕ> {
         match needs {
-            Nil => None,
-            Cons(k, _) with (rest) => or_else(rest, find_first(places(hs, Arg::at_(k)), λ p => and_then(is_reg(p), Bool::not(within(p, taken)))))
+            [] => None,
+            [k, .._] with (rest) => or_else(rest, find_first(places(hs, Arg::at_(k)), λ p => and_then(is_reg(p), within(p, taken).not())))
         }
     }
 
     // A register to write to. If all are in use, a word goes to a slot.
-    fn some_register(up: Nat, hs: Know(), needs: Needs(), taken: List<Nat>, hint: Option<Nat>) → Moved {
-        let good := λ(p: Nat) => and_then(is_reg(p), and_then(Bool::not(within(p, taken)), free(hs, needs, p)));
+    fn some_register(up: ℕ, hs: Know, needs: Needs, taken: List<ℕ>, hint: Option<ℕ>) → Moved {
+        let good := λ(p: ℕ) => and_then(is_reg(p), and_then(within(p, taken).not(), free(hs, needs, p)));
         let hinted := match hint {
             None => None,
             Some(p) => way(good(p), Some(p), None)
         };
         // One that is empty is better than a second place of a word that is needed again.
-        let empty := λ(p: Nat) => and_then(good(p), Bool::not(holds_needed(hs, needs, p)));
-        match or_else(hinted, or_else(find_first(any_may_change(), empty), find_first(registers(), good))) {
-            Some(p) => Moved::mk(Nil, hs, p),
+        let empty := λ(p: ℕ) => and_then(good(p), holds_needed(hs, needs, p).not());
+        match or_else(hinted, or_else(find_first(any_may_change, empty), find_first(registers, good))) {
+            Some(p) => Moved::mk([], hs, p),
             None => match last_used(hs, needs, taken) {
-                None => Moved::mk(Nil, hs, 0),
+                None => Moved::mk([], hs, 0),
                 Some(p) => {
                     let s := slot_for(up, hs, needs, taken);
                     Moved::mk([(s, Arg::at_(p))], copied(hs, s, Arg::at_(p)), p)
@@ -290,7 +290,7 @@ namespace Native {
         }
     }
 
-    fn source(hs: Know(), a: Arg) → Arg {
+    fn source(hs: Know, a: Arg) → Arg {
         match a {
             imm(_) => a,
             at_(_) => match place_for(hs, a) {
@@ -301,7 +301,7 @@ namespace Native {
     }
 
     // Bring a word or a constant to some register.
-    fn bring(up: Nat, hs: Know(), a: Arg, needs: Needs(), taken: List<Nat>, hint: Option<Nat>) → Moved {
+    fn bring(up: ℕ, hs: Know, a: Arg, needs: Needs, taken: List<ℕ>, hint: Option<ℕ>) → Moved {
         let r := some_register(up, hs, needs, taken, hint);
         and_copies(r, copy_to(r.hs, r.at_, source(r.hs, a)))
     }
@@ -309,57 +309,57 @@ namespace Native {
     // ## Values of 128 bits
     // `vecs` are the first words of those that are needed. The places of such a value are those of its
     // first half, where the other half is in the next one.
-    fn wide_registers → List<Nat> { up_from(16)(0).map(λ i => first_wide() + 2 * i) }
+    fn wide_registers → List<ℕ> { up_from(16)(0).map(λ i => first_wide + 2 * i) }
 
-    fn vec_places(hs: Know(), x: Nat) → List<Nat> { those(places(hs, Arg::at_(x)), λ p => has(hs, Succ(p), Arg::at_(Succ(x)))) }
+    fn vec_places(hs: Know, x: ℕ) → List<ℕ> { those(places(hs, Arg::at_(x)), λ p => has(hs, Succ(p), Arg::at_(Succ(x)))) }
 
-    fn vec_place(hs: Know(), x: Nat) → Option<Nat> {
+    fn vec_place(hs: Know, x: ℕ) → Option<ℕ> {
         let ps := vec_places(hs, x);
         or_else(find_first(ps, is_xmm), find_first(ps, λ _ => true))
     }
 
-    fn vec_free(hs: Know(), needs: Needs(), p: Nat) → Bool { and_then(free(hs, needs, p), free(hs, needs, Succ(p))) }
+    fn vec_free(hs: Know, needs: Needs, p: ℕ) → Bool { and_then(free(hs, needs, p), free(hs, needs, Succ(p))) }
 
     // Whether a word is the second half of one.
-    fn second_half(vecs: Needs(), k: Nat) → Bool {
+    fn second_half(vecs: Needs, k: ℕ) → Bool {
         match k {
-            Zero => false,
-            Succ(k) => within(k, vecs)
+            0 => false,
+            k + 1 => within(k, vecs)
         }
     }
 
-    fn a_half(vecs: Needs(), k: Nat) → Bool { either(within(k, vecs), second_half(vecs, k)) }
+    fn a_half(vecs: Needs, k: ℕ) → Bool { either(within(k, vecs), second_half(vecs, k)) }
 
-    fn both_needs(x: Nat, rest: Needs()) → Needs() { sooner(x, sooner(Succ(x), rest)) }
+    fn both_needs(x: ℕ, rest: Needs) → Needs { sooner(x, sooner(Succ(x), rest)) }
 
-    fn free_pair(test: Nat → Bool) → Nat → Nat → Nat {
+    fn free_pair(test: ℕ → Bool) → ℕ → ℕ → ℕ {
         λ fuel => match fuel {
-            Zero => λ p => p,
-            Succ(_) with (later) => λ p => way(and_then(test(p), test(Succ(p))), p, later(2 + p))
+            0 => λ p => p,
+            _ + 1 with (later) => λ p => way(and_then(test(p), test(Succ(p))), p, later(2 + p))
         }
     }
 
     // Two free slots next to each other. They start at every second slot, so two pairs are the same or apart.
-    fn pair_for(up: Nat, hs: Know(), needs: Needs(), taken: List<Nat>) → Nat {
+    fn pair_for(up: ℕ, hs: Know, needs: Needs, taken: List<ℕ>) → ℕ {
         let some := Succ(hs.len() + taken.len());
-        free_pair(λ p => and_then(Bool::not(within(p, taken)), free(hs, needs, p)))(some + some)(15 + up)
+        free_pair(λ p => and_then(within(p, taken).not(), free(hs, needs, p)))(some + some)(15 + up)
     }
 
     // The vector register whose value is needed last.
-    fn last_vector(hs: Know(), needs: Needs(), taken: List<Nat>) → Option<Nat> {
+    fn last_vector(hs: Know, needs: Needs, taken: List<ℕ>) → Option<ℕ> {
         match needs {
-            Nil => None,
-            Cons(k, _) with (rest) => or_else(rest, find_first(vec_places(hs, k), λ p => and_then(is_xmm(p), Bool::not(within(p, taken)))))
+            [] => None,
+            [k, .._] with (rest) => or_else(rest, find_first(vec_places(hs, k), λ p => and_then(is_xmm(p), within(p, taken).not())))
         }
     }
 
     // As for words: a vector register to write to. If all are in use, a value goes to two slots.
-    fn some_vector(up: Nat, hs: Know(), needs: Needs(), taken: List<Nat>, hints: List<Nat>) → Moved {
-        let good := λ(p: Nat) => and_then(is_xmm(p), and_then(Bool::not(within(p, taken)), vec_free(hs, needs, p)));
-        match or_else(find_first(hints, good), find_first(wide_registers(), good)) {
-            Some(p) => Moved::mk(Nil, hs, p),
+    fn some_vector(up: ℕ, hs: Know, needs: Needs, taken: List<ℕ>, hints: List<ℕ>) → Moved {
+        let good := λ(p: ℕ) => and_then(is_xmm(p), and_then(within(p, taken).not(), vec_free(hs, needs, p)));
+        match or_else(find_first(hints, good), find_first(wide_registers, good)) {
+            Some(p) => Moved::mk([], hs, p),
             None => match last_vector(hs, needs, taken) {
-                None => Moved::mk(Nil, hs, first_wide()),
+                None => Moved::mk([], hs, first_wide),
                 Some(p) => {
                     let s := pair_for(up, hs, needs, taken);
                     Moved::mk([(s, Arg::at_(p))], both_copied(hs, s, p), p)
@@ -368,53 +368,53 @@ namespace Native {
         }
     }
 
-    fn vec_to(m: Moved, p, q: Nat) → Moved { and_copies(m, Moved::mk([(p, Arg::at_(q))], both_copied(m.hs, p, q), p)) }
+    fn vec_to(m: Moved, p, q: ℕ) → Moved { and_copies(m, Moved::mk([(p, Arg::at_(q))], both_copied(m.hs, p, q), p)) }
 
-    fn hint_list(p: Option<Nat>) → List<Nat> {
+    fn hint_list(p: Option<ℕ>) → List<ℕ> {
         match p {
-            None => Nil,
+            None => [],
             Some(p) => [p]
         }
     }
 
     // A copy of the value `x` in some vector register, which may be written over.
-    fn vec_bring(up: Nat, hs: Know(), x: Nat, needs: Needs(), taken: List<Nat>, hints: List<Nat>) → Moved {
+    fn vec_bring(up: ℕ, hs: Know, x: ℕ, needs: Needs, taken: List<ℕ>, hints: List<ℕ>) → Moved {
         let r := some_vector(up, hs, needs, taken, hints);
         vec_to(r, r.at_, or_zero(vec_place(r.hs, x)))
     }
 
     // The value in a vector register, where it is if it is in one.
-    fn vec_here(up: Nat, hs: Know(), x: Nat, needs: Needs()) → Moved {
+    fn vec_here(up: ℕ, hs: Know, x: ℕ, needs: Needs) → Moved {
         match find_first(vec_places(hs, x), is_xmm) {
-            Some(p) => Moved::mk(Nil, hs, p),
-            None => vec_bring(up, hs, x, needs, Nil, Nil)
+            Some(p) => Moved::mk([], hs, p),
+            None => vec_bring(up, hs, x, needs, [], [])
         }
     }
 
     // ## Operands
     struct Set_ {
-        cs: List<Pair<Nat, Arg>>,
-        hs: Know(),
+        cs: List<ℕ × Arg>,
+        hs: Know,
         xs: List<Arg>,
-        taken: List<Nat>
+        taken: List<ℕ>
     }
 
-    fn with_arg(m: Moved, x: Arg, rest: Set_) → Set_ { Set_::mk(m.cs ++ rest.cs, rest.hs, Cons(x, rest.xs), rest.taken) }
+    fn with_arg(m: Moved, x: Arg, rest: Set_) → Set_ { Set_::mk(m.cs ++ rest.cs, rest.hs, [x, ..rest.xs], rest.taken) }
 
     // The count goes first, because it has to be in one register.
-    fn count_first(up: Nat, ws: List<Want>, xs: List<Arg>, hs: Know(), needs: Needs()) → Moved {
+    fn count_first(up: ℕ, ws: List<Want>, xs: List<Arg>, hs: Know, needs: Needs) → Moved {
         let one := nth_arg(xs)(1);
         match ws {
-            Cons(_, Cons(count, _)) => way(has(hs, 1, one), Moved::mk(Nil, hs, 1), way(free(hs, needs, 1), copy_to(hs, 1, source(hs, one)), {
+            [_, count, .._] => way(has(hs, 1, one), Moved::mk([], hs, 1), way(free(hs, needs, 1), copy_to(hs, 1, source(hs, one)), {
                 let away := some_register(up, hs, needs, [1], None);
                 let out := and_copies(away, copy_to(away.hs, away.at_, Arg::at_(1)));
                 and_copies(out, copy_to(out.hs, 1, source(out.hs, one)))
             })),
-            _ => Moved::mk(Nil, hs, 15)
+            _ => Moved::mk([], hs, 15)
         }
     }
 
-    fn only_reg(p: Option<Nat>) → Option<Nat> {
+    fn only_reg(p: Option<ℕ>) → Option<ℕ> {
         match p {
             None => None,
             Some(p) => way(is_reg(p), Some(p), None)
@@ -422,33 +422,33 @@ namespace Native {
     }
 
     // All operands but the first one that is to be written over.
-    fn set_up(up: Nat, ws: List<Want>) → List<Arg> → Know() → Needs() → List<Nat> → Set_ {
+    fn set_up(up: ℕ, ws: List<Want>) → List<Arg> → Know → Needs → List<ℕ> → Set_ {
         match ws {
-            Nil => λ xs hs needs taken => Set_::mk(Nil, hs, Nil, taken),
-            Cons(w, _) with (rest) => λ xs hs needs taken => match xs {
-                Nil => Set_::mk(Nil, hs, Nil, taken),
-                Cons(x, xs) => {
+            [] => λ xs hs needs taken => Set_::mk([], hs, [], taken),
+            [w, .._] with (rest) => λ xs hs needs taken => match xs {
+                [] => Set_::mk([], hs, [], taken),
+                [x, ..xs] => {
                     let into_reg := match only_reg(place_for(hs, x)) {
-                        Some(p) => with_arg(Moved::mk(Nil, hs, p), Arg::at_(p), rest(xs, hs, needs, Cons(p, taken))),
+                        Some(p) => with_arg(Moved::mk([], hs, p), Arg::at_(p), rest(xs, hs, needs, [p, ..taken])),
                         None => {
                             let m := bring(up, hs, x, needs, taken, None);
-                            with_arg(m, Arg::at_(m.at_), rest(xs, m.hs, needs, Cons(m.at_, taken)))
+                            with_arg(m, Arg::at_(m.at_), rest(xs, m.hs, needs, [m.at_, ..taken]))
                         }
                     };
                     match w {
-                        own => with_arg(Moved::mk(Nil, hs, 0), x, rest(xs, hs, needs, taken)),
+                        own => with_arg(Moved::mk([], hs, 0), x, rest(xs, hs, needs, taken)),
                         in_reg => into_reg,
-                        count => with_arg(Moved::mk(Nil, hs, 1), Arg::at_(1), rest(xs, hs, needs, taken)),
+                        count => with_arg(Moved::mk([], hs, 1), Arg::at_(1), rest(xs, hs, needs, taken)),
                         given => match x {
-                            imm(_) => with_arg(Moved::mk(Nil, hs, 0), x, rest(xs, hs, needs, taken)),
+                            imm(_) => with_arg(Moved::mk([], hs, 0), x, rest(xs, hs, needs, taken)),
                             at_(_) => match place_for(hs, x) {
                                 None => into_reg,
-                                Some(p) => with_arg(Moved::mk(Nil, hs, p), Arg::at_(p), rest(xs, hs, needs, Cons(p, taken)))
+                                Some(p) => with_arg(Moved::mk([], hs, p), Arg::at_(p), rest(xs, hs, needs, [p, ..taken]))
                             }
                         },
                         anywhere => match place_for(hs, x) {
                             None => into_reg,
-                            Some(p) => with_arg(Moved::mk(Nil, hs, p), Arg::at_(p), rest(xs, hs, needs, Cons(p, taken)))
+                            Some(p) => with_arg(Moved::mk([], hs, p), Arg::at_(p), rest(xs, hs, needs, [p, ..taken]))
                         }
                     }
                 }
@@ -457,45 +457,45 @@ namespace Native {
     }
 
     struct Ready {
-        cs: List<Pair<Nat, Arg>>,
+        cs: List<ℕ × Arg>,
         xs: List<Arg>,
-        d: Nat,
-        hs: Know()
+        d: ℕ,
+        hs: Know
     }
 
     fn owns_first(ws: List<Want>) → Bool {
         match ws {
-            Cons(own, _) => true,
+            [own, .._] => true,
             _ => false
         }
     }
 
     fn put_first(xs: List<Arg>, x: Arg) → List<Arg> {
         match xs {
-            Nil => Nil,
-            Cons(_, xs) => Cons(x, xs)
+            [] => [],
+            [_, ..xs] => [x, ..xs]
         }
     }
 
-    fn first_place(xs: List<Arg>) → List<Nat> {
+    fn first_place(xs: List<Arg>) → List<ℕ> {
         match xs {
-            Cons(at_(p), _) => [p],
-            _ => Nil
+            [at_(p), .._] => [p],
+            _ => []
         }
     }
 
     // The place that is hoped for, and then the one of the first operand.
-    fn good_places(hint: Option<Nat>, xs: List<Arg>) → List<Nat> {
+    fn good_places(hint: Option<ℕ>, xs: List<Arg>) → List<ℕ> {
         match hint {
             None => first_place(xs),
-            Some(p) => Cons(p, first_place(xs))
+            Some(p) => [p, ..first_place(xs)]
         }
     }
 
     fn can_turn(o: WordOp) → Bool {
         match o {
             alu(o, size, _, _) => turns(o, size),
-            times(size, _, _) => no_rest(Size16Up::size(size)),
+            times(size, _, _) => no_rest(size.size()),
             _ => false
         }
     }
@@ -509,15 +509,15 @@ namespace Native {
 
     // The first operand is needed later. Then the result can go over the second one, or a sum
     // to a register of its own. Neither takes a copy.
-    fn no_copy(up: Nat, o: WordOp, x, y: Arg, s: Set_, later: Needs(), hint: Option<Nat>) → Option<Ready> {
+    fn no_copy(up: ℕ, o: WordOp, x, y: Arg, s: Set_, later: Needs, hint: Option<ℕ>) → Option<Ready> {
         match y {
             imm(_) => None,
             at_(q) => match place_for(s.hs, x) {
                 None => None,
                 Some(p) => {
                     let xs := put_first(s.xs, Arg::at_(p));
-                    way(and_then(can_turn(o), and_then(is_reg(q), free(s.hs, later, q))), Some(Ready::mk(Nil, xs, q, s.hs)), way(and_then(can_be_address(o), and_then(is_reg(p), is_reg(q))), {
-                        let r := some_register(up, s.hs, later, Nil, hint);
+                    way(and_then(can_turn(o), and_then(is_reg(q), free(s.hs, later, q))), Some(Ready::mk([], xs, q, s.hs)), way(and_then(can_be_address(o), and_then(is_reg(p), is_reg(q))), {
+                        let r := some_register(up, s.hs, later, [], hint);
                         Some(Ready::mk(r.cs, xs, r.at_, r.hs))
                     }, None))
                 }
@@ -527,13 +527,13 @@ namespace Native {
 
     // The result can't go where an operand is that is read after the first one was put in its
     // place. So a constant or a copy to start with takes a register more.
-    fn op_registers(o: WordOp, later: Needs()) → Nat {
+    fn op_registers(o: WordOp, later: Needs) → ℕ {
         let ws := op_wants(o);
         let xs := op_args(o);
         let starts := match xs {
-            Cons(x, Cons(_, _)) => and_then(owns_first(ws), match x {
+            [x, _, .._] => and_then(owns_first(ws), match x {
                 imm(_) => true,
-                at_(k) => and_then(within(k, later), Bool::not(can_turn(o)))
+                at_(k) => and_then(within(k, later), can_turn(o).not())
             }),
             _ => false
         };
@@ -541,7 +541,7 @@ namespace Native {
     }
 
     // `later` are the words that are needed after the operation.
-    fn ready(up: Nat, o: WordOp, hs: Know(), later: Needs(), hint: Option<Nat>) → Ready {
+    fn ready(up: ℕ, o: WordOp, hs: Know, later: Needs, hint: Option<ℕ>) → Ready {
         let ws := op_wants(o);
         let xs := op_args(o);
         let needs := arg_needs(xs, later);
@@ -552,7 +552,7 @@ namespace Native {
             let x := nth_arg(xs)(0);
             let there := match x {
                 imm(_) => None,
-                at_(_) => find_first(places(s.hs, x), λ p => and_then(is_reg(p), and_then(free(s.hs, later, p), Bool::not(and_then(within(p, s.taken), same(p, c.at_))))))
+                at_(_) => find_first(places(s.hs, x), λ p => and_then(is_reg(p), and_then(free(s.hs, later, p), and_then(within(p, s.taken), same(p, c.at_)).not())))
             };
             match there {
                 Some(p) => Ready::mk(start, put_first(s.xs, Arg::at_(p)), p, s.hs),
@@ -566,30 +566,30 @@ namespace Native {
             }
         }, {
             // In place of the first operand, if it isn't needed any more and no place is better.
-            let good := λ(p: Nat) => and_then(is_reg(p), free(s.hs, later, p));
-            let r := some_register(up, s.hs, later, Nil, find_first(good_places(hint, s.xs), good));
+            let good := λ(p: ℕ) => and_then(is_reg(p), free(s.hs, later, p));
+            let r := some_register(up, s.hs, later, [], find_first(good_places(hint, s.xs), good));
             Ready::mk(start ++ r.cs, s.xs, r.at_, r.hs)
         })
     }
 
     // ## Division
-    fn after_copies(cs: List<Pair<Nat, Arg>>) → Know() → Know() {
+    fn after_copies(cs: List<ℕ × Arg>) → Know → Know {
         match cs {
-            Nil => λ hs => hs,
-            Cons(c, _) with (rest) => λ hs => rest(copied(hs, c.fst, c.snd))
+            [] => λ hs => hs,
+            [c, .._] with (rest) => λ hs => rest(copied(hs, c.fst, c.snd))
         }
     }
 
     // What is still there after the registers 0 and 2 are used up.
-    fn outside(hs: Know()) → Know() { dropped(dropped(hs, 0), 2) }
+    fn outside(hs: Know) → Know { dropped(dropped(hs, 0), 2) }
 
     // Words that are needed later get another place if they are only in those two. A
     // register is free for this if what it has is in a place that stays, so a copy in
     // register 0 doesn't count.
-    fn saved(up: Nat, ks: Needs(), needs: Needs(), taken: List<Nat>) → Know() → Moved {
+    fn saved(up: ℕ, ks: Needs, needs: Needs, taken: List<ℕ>) → Know → Moved {
         match ks {
-            Nil => λ hs => Moved::mk(Nil, hs, 0),
-            Cons(k, _) with (rest) => λ hs => {
+            [] => λ hs => Moved::mk([], hs, 0),
+            [k, .._] with (rest) => λ hs => {
                 let kept := outside(hs);
                 match place_for(kept, Arg::at_(k)) {
                     Some(_) => rest(hs),
@@ -608,10 +608,10 @@ namespace Native {
     }
 
     // One operand goes to register 0, and the other one stays out of registers 0 and 2.
-    fn ready_to_pair(up: Nat, x, y: Arg, hs: Know(), later: Needs()) → Ready {
+    fn ready_to_pair(up: ℕ, x, y: Arg, hs: Know, later: Needs) → Ready {
         let needs := arg_needs([x, y], later);
-        let by_ := match find_first(places(hs, y), λ p => Bool::not(within(p, [0, 2]))) {
-            Some(p) => Moved::mk(Nil, hs, p),
+        let by_ := match find_first(places(hs, y), λ p => within(p, [0, 2]).not()) {
+            Some(p) => Moved::mk([], hs, p),
             None => bring(up, hs, y, needs, [0, 2], None)
         };
         let a := saved(up, later, needs, [0, 2, by_.at_])(by_.hs);
@@ -620,68 +620,68 @@ namespace Native {
     }
 
     // ## Getting words to where a label wants them
-    fn missing(want, hs: Know()) → Know() {
+    fn missing(want, hs: Know) → Know {
         match want {
-            Nil => Nil,
-            Cons(h, _) with (rest) => way(has(hs, h.fst, h.snd), rest, Cons(h, rest))
+            [] => [],
+            [h, .._] with (rest) => way(has(hs, h.fst, h.snd), rest, [h, ..rest])
         }
     }
 
-    fn wanted(want: Know()) → Needs() {
+    fn wanted(want: Know) → Needs {
         match want {
-            Nil => Nil,
-            Cons(h, _) with (rest) => arg_needs([h.snd], rest)
+            [] => [],
+            [h, .._] with (rest) => arg_needs([h.snd], rest)
         }
     }
 
-    fn wanted_places(want: Know()) → List<Nat> {
+    fn wanted_places(want: Know) → List<ℕ> {
         match want {
-            Nil => Nil,
-            Cons(h, _) with (rest) => Cons(h.fst, rest)
+            [] => [],
+            [h, .._] with (rest) => [h.fst, ..rest]
         }
     }
 
-    fn first_move(todo: Know(), test: Nat → Bool) → Option<Pair<Nat, Arg>> {
+    fn first_move(todo: Know, test: ℕ → Bool) → Option<ℕ × Arg> {
         match todo {
-            Nil => None,
-            Cons(h, _) with (rest) => way(test(h.fst), Some(h), rest)
+            [] => None,
+            [h, .._] with (rest) => way(test(h.fst), Some(h), rest)
         }
     }
 
     // A move whose target has nothing that is still needed. Slots go first, while there are
     // more registers to go through.
-    fn next_move(todo, hs: Know(), needs: Needs()) → Option<Pair<Nat, Arg>> {
-        let first := λ(test: Nat → Bool) => first_move(todo, λ p => and_then(test(p), free(hs, needs, p)));
-        match first(λ p => Bool::not(is_reg(p))) {
+    fn next_move(todo, hs: Know, needs: Needs) → Option<ℕ × Arg> {
+        let first := λ(test: ℕ → Bool) => first_move(todo, λ p => and_then(test(p), free(hs, needs, p)));
+        match first(λ p => is_reg(p).not()) {
             Some(h) => Some(h),
             None => first(is_reg)
         }
     }
 
-    fn only_slots(ps: List<Nat>) → List<Nat> {
+    fn only_slots(ps: List<ℕ>) → List<ℕ> {
         match ps {
-            Nil => Nil,
-            Cons(p, _) with (rest) => way(is_reg(p), rest, Cons(p, rest))
+            [] => [],
+            [p, .._] with (rest) => way(is_reg(p), rest, [p, ..rest])
         }
     }
 
     // A register that nothing wants and that has nothing that is needed.
-    fn idle(hs: Know(), needs: Needs(), wanted: List<Nat>) → Option<Nat> { find_first(registers(), λ p => and_then(Bool::not(within(p, wanted)), free(hs, needs, p))) }
+    fn idle(hs: Know, needs: Needs, wanted: List<ℕ>) → Option<ℕ> { find_first(registers, λ p => and_then(within(p, wanted).not(), free(hs, needs, p))) }
 
     // To a slot from a constant or another slot, through a register. If they are all in
     // use, one is saved, and gets its word back by a later move. What the slot has now
     // doesn't count as a copy, since it is written over.
-    fn through(up: Nat, hs: Know(), needs: Needs(), wanted: List<Nat>, p: Nat, a: Arg) → Moved {
+    fn through(up: ℕ, hs: Know, needs: Needs, wanted: List<ℕ>, p: ℕ, a: Arg) → Moved {
         let others := dropped(hs, p);
         let r := match idle(others, needs, wanted) {
-            Some(r) => Moved::mk(Nil, others, r),
-            None => some_register(up, others, needs, Cons(p, only_slots(wanted)), None)
+            Some(r) => Moved::mk([], others, r),
+            None => some_register(up, others, needs, [p, ..only_slots(wanted)], None)
         };
         let m := and_copies(r, copy_to(r.hs, r.at_, a));
         and_copies(m, copy_to(m.hs, p, Arg::at_(m.at_)))
     }
 
-    fn one_move(up: Nat, hs: Know(), needs: Needs(), wanted: List<Nat>, p: Nat, a: Arg) → Moved {
+    fn one_move(up: ℕ, hs: Know, needs: Needs, wanted: List<ℕ>, p: ℕ, a: Arg) → Moved {
         let straight := way(is_reg(p), true, match a {
             at_(q) => is_reg(q),
             imm(_) => false
@@ -690,7 +690,7 @@ namespace Native {
     }
 
     // The words wait for each other in a circle, so the one at `p` steps aside.
-    fn step_aside(up: Nat, hs: Know(), needs: Needs(), wanted: List<Nat>, p: Nat) → Moved {
+    fn step_aside(up: ℕ, hs: Know, needs: Needs, wanted: List<ℕ>, p: ℕ) → Moved {
         match idle(hs, needs, wanted) {
             Some(r) => copy_to(hs, r, Arg::at_(p)),
             None => one_move(up, hs, needs, wanted, slot_for(up, hs, needs, wanted), Arg::at_(p))
@@ -698,10 +698,10 @@ namespace Native {
     }
 
     // The first entry for a vector value whose two places are free.
-    fn vec_move(vecs: Needs(), todo, hs: Know(), needs: Needs()) → Option<Pair<Nat, Nat>> {
+    fn vec_move(vecs: Needs, todo, hs: Know, needs: Needs) → Option<ℕ × ℕ> {
         match todo {
-            Nil => None,
-            Cons(h, _) with (rest) => match h.snd {
+            [] => None,
+            [h, .._] with (rest) => match h.snd {
                 imm(_) => rest,
                 at_(k) => way(and_then(within(k, vecs), vec_free(hs, needs, h.fst)), Some((h.fst, k)), rest)
             }
@@ -709,15 +709,15 @@ namespace Native {
     }
 
     // From one pair of slots to another through a register.
-    fn vec_between(up: Nat, hs: Know(), needs: Needs(), wanted: List<Nat>, p, q: Nat) → Moved {
-        way(either(is_xmm(p), is_xmm(q)), vec_to(Moved::mk(Nil, hs, 0), p, q), {
-            let r := some_vector(up, hs, needs, Cons(p, wanted), Nil);
+    fn vec_between(up: ℕ, hs: Know, needs: Needs, wanted: List<ℕ>, p, q: ℕ) → Moved {
+        way(either(is_xmm(p), is_xmm(q)), vec_to(Moved::mk([], hs, 0), p, q), {
+            let r := some_vector(up, hs, needs, [p, ..wanted], []);
             vec_to(vec_to(r, r.at_, q), p, r.at_)
         })
     }
 
-    fn vec_aside(up: Nat, hs: Know(), needs: Needs(), wanted: List<Nat>, p: Nat) → Moved {
-        let to := match find_first(wide_registers(), λ p => and_then(Bool::not(within(p, wanted)), vec_free(hs, needs, p))) {
+    fn vec_aside(up: ℕ, hs: Know, needs: Needs, wanted: List<ℕ>, p: ℕ) → Moved {
+        let to := match find_first(wide_registers, λ p => and_then(within(p, wanted).not(), vec_free(hs, needs, p))) {
             Some(r) => r,
             None => pair_for(up, hs, needs, wanted)
         };
@@ -725,21 +725,21 @@ namespace Native {
     }
 
     // Whether a vector value has its first half here.
-    fn vector_at(vecs: Needs(), hs: Know(), p: Nat) → Bool {
+    fn vector_at(vecs: Needs, hs: Know, p: ℕ) → Bool {
         match vecs {
-            Nil => false,
-            Cons(x, _) with (rest) => either(within(p, vec_places(hs, x)), rest)
+            [] => false,
+            [x, .._] with (rest) => either(within(p, vec_places(hs, x)), rest)
         }
     }
 
-    fn words_only(vecs: Needs(), todo: Know()) → Know() {
+    fn words_only(vecs: Needs, todo: Know) → Know {
         match todo {
-            Nil => Nil,
-            Cons(h, _) with (rest) => way(within(place_of(h.snd), vecs), rest, Cons(h, rest))
+            [] => [],
+            [h, .._] with (rest) => way(within(place_of(h.snd), vecs), rest, [h, ..rest])
         }
     }
 
-    fn word_round(up: Nat, hs: Know(), needs: Needs(), wanted: List<Nat>, todo: Know(), p: Nat) → Moved {
+    fn word_round(up: ℕ, hs: Know, needs: Needs, wanted: List<ℕ>, todo: Know, p: ℕ) → Moved {
         match next_move(todo, hs, needs) {
             Some(h) => one_move(up, hs, needs, wanted, h.fst, source(hs, h.snd)),
             None => step_aside(up, hs, needs, wanted, p)
@@ -747,29 +747,29 @@ namespace Native {
     }
 
     // Without the second halves, which come with the first ones.
-    fn firsts(vecs: Needs(), todo: Know()) → Know() {
+    fn firsts(vecs: Needs, todo: Know) → Know {
         match todo {
-            Nil => Nil,
-            Cons(h, _) with (rest) => way(second_half(vecs, place_of(h.snd)), rest, Cons(h, rest))
+            [] => [],
+            [h, .._] with (rest) => way(second_half(vecs, place_of(h.snd)), rest, [h, ..rest])
         }
     }
 
     // Each round puts one word or one vector value where it is wanted, or frees such a place.
-    fn arrange(up: Nat, vecs: Needs(), want: Know()) → Nat → Know() → Moved {
+    fn arrange(up: ℕ, vecs: Needs, want: Know) → ℕ → Know → Moved {
         let needs := wanted(want);
         let ps := wanted_places(want);
         λ fuel => match fuel {
-            Zero => λ hs => Moved::mk(Nil, hs, 0),
-            Succ(_) with (more) => λ hs => {
+            0 => λ hs => Moved::mk([], hs, 0),
+            _ + 1 with (more) => λ hs => {
                 let todo := match vecs {
-                    Nil => missing(want, hs),
+                    [] => missing(want, hs),
                     _ => firsts(vecs, missing(want, hs))
                 };
                 match todo {
-                    Nil => Moved::mk(Nil, hs, 0),
-                    Cons(h, _) => {
+                    [] => Moved::mk([], hs, 0),
+                    [h, .._] => {
                         let m := match vecs {
-                            Nil => word_round(up, hs, needs, ps, todo, h.fst),
+                            [] => word_round(up, hs, needs, ps, todo, h.fst),
                             _ => match vec_move(vecs, todo, hs, needs) {
                                 Some(h) => vec_between(up, hs, needs, ps, h.fst, or_zero(vec_place(hs, h.snd))),
                                 None => way(vector_at(vecs, hs, h.fst), vec_aside(up, hs, needs, ps, h.fst), word_round(up, hs, needs, ps, words_only(vecs, todo), way(free(hs, needs, h.fst), Succ(h.fst), h.fst)))
@@ -790,67 +790,67 @@ namespace Native {
         // In a register, if there is one.
         register,
         // In one of these registers, since calls keep them.
-        one_of(ps: List<Nat>),
+        one_of(ps: List<ℕ>),
         // In a slot, so that others can have its register.
         slot
     }
 
     // Where a vector value is, if it is in a register, or in another register, or in two slots.
-    fn vec_choice(up: Nat, hs: Know(), hint: Option<Nat>, k: Nat, used, kept: List<Nat>) → Nat {
-        let open := λ(p: Nat) => and_then(Bool::not(within(p, used)), Bool::not(within(Succ(p), used)));
-        let unused := λ(p: Nat) => and_then(is_xmm(p), and_then(open(p), Bool::not(within(p, kept))));
+    fn vec_choice(up: ℕ, hs: Know, hint: Option<ℕ>, k: ℕ, used, kept: List<ℕ>) → ℕ {
+        let open := λ(p: ℕ) => and_then(within(p, used).not(), within(Succ(p), used).not());
+        let unused := λ(p: ℕ) => and_then(is_xmm(p), and_then(open(p), within(p, kept).not()));
         let ps := vec_places(hs, k);
-        match or_else(find_first(ps, λ p => and_then(is_xmm(p), open(p))), or_else(find_first(hint_list(hint), unused), or_else(find_first(wide_registers(), unused), find_first(ps, open)))) {
+        match or_else(find_first(ps, λ p => and_then(is_xmm(p), open(p))), or_else(find_first(hint_list(hint), unused), or_else(find_first(wide_registers, unused), find_first(ps, open)))) {
             Some(p) => p,
-            None => pair_for(up, Nil, Nil, used ++ kept)
+            None => pair_for(up, [], [], used ++ kept)
         }
     }
 
-    fn choose_places(up: Nat, vecs: Needs(), needs: Needs(), hs: Know(), hints: Nat → Option<Nat>, like: Nat → Liking) → List<Nat> → List<Nat> → Know() {
+    fn choose_places(up: ℕ, vecs: Needs, needs: Needs, hs: Know, hints: ℕ → Option<ℕ>, like: ℕ → Liking) → List<ℕ> → List<ℕ> → Know {
         match needs {
-            Nil => λ _ _ => Nil,
-            Cons(k, _) with (rest) => λ used kept => way(second_half(vecs, k), rest(used, kept), way(within(k, vecs), {
+            [] => λ _ _ => [],
+            [k, .._] with (rest) => λ used kept => way(second_half(vecs, k), rest(used, kept), way(within(k, vecs), {
                 let p := vec_choice(up, hs, hints(k), k, used, kept);
-                Cons((p, Arg::at_(k)), Cons((Succ(p), Arg::at_(Succ(k))), rest(Cons(p, Cons(Succ(p), used)), kept)))
+                [(p, Arg::at_(k)), (Succ(p), Arg::at_(Succ(k))), ..rest([p, Succ(p), ..used], kept)]
             }, {
-                let open := λ(p: Nat) => Bool::not(within(p, used));
-                let unused := λ(p: Nat) => and_then(open(p), Bool::not(within(p, kept)));
+                let open := λ(p: ℕ) => within(p, used).not();
+                let unused := λ(p: ℕ) => and_then(open(p), within(p, kept).not());
                 let ps := places(hs, Arg::at_(k));
                 let hinted := match hints(k) {
                     None => None,
                     Some(p) => way(unused(p), Some(p), None)
                 };
-                let new_register := λ(_: Bool) => or_else(hinted, find_first(registers(), unused));
+                let new_register := λ(_: Bool) => or_else(hinted, find_first(registers, unused));
                 let as_now := or_else(find_first(ps, λ p => and_then(is_reg(p), open(p))), find_first(ps, open));
                 let p := match match like(k) {
                     stay => or_else(as_now, new_register(true)),
                     register => or_else(find_first(ps, λ p => and_then(is_reg(p), open(p))), or_else(new_register(true), as_now)),
                     one_of(keeps) => or_else(find_first(ps, λ p => and_then(within(p, keeps), open(p))), or_else(find_first(keeps, unused), or_else(as_now, new_register(true)))),
-                    slot => find_first(ps, λ p => and_then(Bool::not(is_reg(p)), open(p)))
+                    slot => find_first(ps, λ p => and_then(is_reg(p).not(), open(p)))
                 } {
                     Some(p) => p,
-                    None => slot_for(up, Nil, Nil, used ++ kept)
+                    None => slot_for(up, [], [], used ++ kept)
                 };
-                Cons((p, Arg::at_(k)), rest(Cons(p, used), kept))
+                [(p, Arg::at_(k)), ..rest([p, ..used], kept)]
             }))
         }
     }
 
     // The places of the words that stay where they are.
-    fn staying_places(needs: Needs(), hs: Know(), like: Nat → Liking) → List<Nat> {
+    fn staying_places(needs: Needs, hs: Know, like: ℕ → Liking) → List<ℕ> {
         match needs {
-            Nil => Nil,
-            Cons(k, _) with (rest) => {
+            [] => [],
+            [k, .._] with (rest) => {
                 let here := λ(_: Bool) => match place_for(hs, Arg::at_(k)) {
                     None => rest,
-                    Some(p) => Cons(p, rest)
+                    Some(p) => [p, ..rest]
                 };
                 match like(k) {
                     stay => here(true),
                     register => here(true),
                     one_of(ps) => match find_first(places(hs, Arg::at_(k)), λ p => within(p, ps)) {
                         None => rest,
-                        Some(p) => Cons(p, rest)
+                        Some(p) => [p, ..rest]
                     },
                     slot => rest
                 }
@@ -858,35 +858,35 @@ namespace Native {
         }
     }
 
-    fn label_places(up: Nat, vecs: Needs(), needs: Needs(), hs: Know(), hints: Nat → Option<Nat>, like: Nat → Liking) → Know() { choose_places(up, vecs, needs, hs, hints, like)(Nil)(staying_places(needs, hs, like)) }
+    fn label_places(up: ℕ, vecs: Needs, needs: Needs, hs: Know, hints: ℕ → Option<ℕ>, like: ℕ → Liking) → Know { choose_places(up, vecs, needs, hs, hints, like)([])(staying_places(needs, hs, like)) }
 
-    fn larger(a, b: Nat) → Nat { way(leb(a, b), b, a) }
+    fn larger(a, b: ℕ) → ℕ { way(leb(a, b), b, a) }
 
     // The last `n`.
-    fn last_ones(xs: List<Nat>, n: Nat) → List<Nat> {
+    fn last_ones(xs: List<ℕ>, n: ℕ) → List<ℕ> {
         match xs {
-            Nil => Nil,
-            Cons(x, xs) with (rest) => way(leb(Succ(xs.len()), n), Cons(x, xs), rest)
+            [] => [],
+            [x, ..xs] with (rest) => way(leb(Succ(xs.len()), n), [x, ..xs], rest)
         }
     }
 
     // ## Hints
     // Where a word is wanted later on.
-    fn hint_in(want: Know(), k: Nat) → Option<Nat> {
+    fn hint_in(want: Know, k: ℕ) → Option<ℕ> {
         match want {
-            Nil => None,
-            Cons(h, _) with (rest) => way(owns(h.snd, k), Some(h.fst), rest)
+            [] => None,
+            [h, .._] with (rest) => way(owns(h.snd, k), Some(h.fst), rest)
         }
     }
 
-    fn moved_hint(ms: List<Pair<Nat, Arg>>, k: Nat, later: Nat → Option<Nat>) → Option<Nat> {
+    fn moved_hint(ms: List<ℕ × Arg>, k: ℕ, later: ℕ → Option<ℕ>) → Option<ℕ> {
         match ms {
-            Nil => None,
-            Cons(m, _) with (rest) => way(owns(m.snd, k), or_else(later(m.fst), rest), rest)
+            [] => None,
+            [m, .._] with (rest) => way(owns(m.snd, k), or_else(later(m.fst), rest), rest)
         }
     }
 
-    fn away_from(ps: List<Nat>, p: Option<Nat>) → Option<Nat> {
+    fn away_from(ps: List<ℕ>, p: Option<ℕ>) → Option<ℕ> {
         match p {
             None => None,
             Some(p) => way(within(p, ps), None, Some(p))
@@ -895,41 +895,41 @@ namespace Native {
 
     // ## Plans
     struct Made_ {
-        hints: Nat → Option<Nat>,
-        plan: Know() → Plan
+        hints: ℕ → Option<ℕ>,
+        plan: Know → Plan
     }
 
     // What is known of code before anyone has chosen its places.
     struct Later {
-        needs: Needs(),
+        needs: Needs,
         // The most registers that are in use at one point.
-        most: Nat,
+        most: ℕ,
         // The words that are needed after a call from before it, and the registers that all
         // calls keep. A division counts as a call that uses up the registers 0 and 2, and a shift
         // by a word as one that uses up register 1.
-        across: Needs(),
-        keeps: List<Nat>,
+        across: Needs,
+        keeps: List<ℕ>,
         // Which word gets which one's value, as at the end of a round.
-        moved: List<Pair<Nat, Arg>>,
+        moved: List<ℕ × Arg>,
         // The first words of the values of 128 bits that are needed.
-        vecs: Needs(),
-        given_: (Nat → Know()) → Made_
+        vecs: Needs,
+        given_: (ℕ → Know) → Made_
     }
 
     // Words that aren't halves of a vector value.
-    fn word_count(needs, vecs: Needs()) → Nat { sub(needs.len(), vecs.len() + vecs.len()) }
+    fn word_count(needs, vecs: Needs) → ℕ { sub(needs.len(), vecs.len() + vecs.len()) }
 
-    fn before_vec(r: Later, needs, vecs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later { Later::mk(needs, larger(word_count(needs, vecs) + more, r.most), r.across, r.keeps, r.moved, vecs, given_) }
+    fn before_vec(r: Later, needs, vecs: Needs, more: ℕ, given_: (ℕ → Know) → Made_) → Later { Later::mk(needs, larger(word_count(needs, vecs) + more, r.most), r.across, r.keeps, r.moved, vecs, given_) }
 
     // One instruction more, that takes `more` registers for itself.
-    fn before(r: Later, needs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later { before_vec(r, needs, r.vecs, more, given_) }
+    fn before(r: Later, needs: Needs, more: ℕ, given_: (ℕ → Know) → Made_) → Later { before_vec(r, needs, r.vecs, more, given_) }
 
     // The words that get the value of one of these.
-    fn given_by(ms: List<Pair<Nat, Arg>>, ks: List<Nat>) → List<Nat> {
+    fn given_by(ms: List<ℕ × Arg>, ks: List<ℕ>) → List<ℕ> {
         match ms {
-            Nil => Nil,
-            Cons(m, _) with (rest) => match m.snd {
-                at_(k) => way(within(k, ks), Cons(m.fst, rest), rest),
+            [] => [],
+            [m, .._] with (rest) => match m.snd {
+                at_(k) => way(within(k, ks), [m.fst, ..rest], rest),
                 imm(_) => rest
             }
         }
@@ -937,18 +937,18 @@ namespace Native {
 
     // What lives through a call or a division, if `later` are the words that are needed after it. A word that gets its
     // value from one of these at the end of a round counts, too: *example:* `i`, if `i + 1` waits.
-    fn lives_through(r: Later, later, vecs: Needs()) → Needs() {
-        let ks := those(later, λ k => Bool::not(a_half(vecs, k)));
+    fn lives_through(r: Later, later, vecs: Needs) → Needs {
+        let ks := those(later, λ k => a_half(vecs, k).not());
         ks ++ given_by(r.moved, ks) ++ r.across
     }
 
     // A division or a long product.
-    fn before_pair(r: Later, needs, later: Needs(), given_: (Nat → Know()) → Made_) → Later {
-        Later::mk(needs, larger(2 + word_count(needs, r.vecs), r.most), lives_through(r, later, r.vecs), those(r.keeps, λ p => Bool::not(within(p, [0, 2]))), r.moved, r.vecs, given_)
+    fn before_pair(r: Later, needs, later: Needs, given_: (ℕ → Know) → Made_) → Later {
+        Later::mk(needs, larger(2 + word_count(needs, r.vecs), r.most), lives_through(r, later, r.vecs), those(r.keeps, λ p => within(p, [0, 2]).not()), r.moved, r.vecs, given_)
     }
 
     // The word that says how far to shift. It has to be in register 1.
-    fn count_of(o: WordOp) → Option<Nat> {
+    fn count_of(o: WordOp) → Option<ℕ> {
         match o {
             shift_by(_, _, _, y) => match y {
                 at_(k) => Some(k),
@@ -959,34 +959,34 @@ namespace Native {
     }
 
     // A shift by a word. The word itself can stay where it is.
-    fn before_shift(r: Later, needs, later: Needs(), more, count: Nat, given_: (Nat → Know()) → Made_) → Later { Later::mk(needs, larger(word_count(needs, r.vecs) + more, r.most), lives_through(r, without(later, count), r.vecs), those(r.keeps, λ p => Bool::not(same(p, 1))), r.moved, r.vecs, given_) }
+    fn before_shift(r: Later, needs, later: Needs, more, count: ℕ, given_: (ℕ → Know) → Made_) → Later { Later::mk(needs, larger(word_count(needs, r.vecs) + more, r.most), lives_through(r, without(later, count), r.vecs), those(r.keeps, λ p => same(p, 1).not()), r.moved, r.vecs, given_) }
 
-    fn both_ways(a, b: Later, needs: Needs(), more: Nat, given_: (Nat → Know()) → Made_) → Later {
+    fn both_ways(a, b: Later, needs: Needs, more: ℕ, given_: (ℕ → Know) → Made_) → Later {
         let vecs := joined_needs(a.vecs, b.vecs);
         Later::mk(needs, larger(word_count(needs, vecs) + more, larger(a.most, b.most)), a.across ++ b.across, those(a.keeps, λ p => within(p, b.keeps)), a.moved ++ b.moved, vecs, given_)
     }
 
     // What later code can use: the words that it needs, and constants that a register happens
     // to hold. Such a register is free all the same.
-    fn only(hs: Know(), needs: Needs()) → Know() {
+    fn only(hs: Know, needs: Needs) → Know {
         match hs {
-            Nil => Nil,
-            Cons(h, _) with (rest) => match h.snd {
-                imm(_) => Cons(h, rest),
-                at_(k) => way(within(k, needs), Cons(h, rest), rest)
+            [] => [],
+            [h, .._] with (rest) => match h.snd {
+                imm(_) => [h, ..rest],
+                at_(k) => way(within(k, needs), [h, ..rest], rest)
             }
         }
     }
 
     // Constants that a moved word gets need a place first.
-    fn place_constants(up: Nat, ms: List<Pair<Nat, Arg>>, needs: Needs(), before: Needs(), hint: Nat → Option<Nat>) → Know() → List<Nat> → Moved {
+    fn place_constants(up: ℕ, ms: List<ℕ × Arg>, needs: Needs, before: Needs, hint: ℕ → Option<ℕ>) → Know → List<ℕ> → Moved {
         match ms {
-            Nil => λ hs _ => Moved::mk(Nil, hs, 0),
-            Cons(m, _) with (rest) => λ hs taken => match m.snd {
+            [] => λ hs _ => Moved::mk([], hs, 0),
+            [m, .._] with (rest) => λ hs taken => match m.snd {
                 at_(_) => rest(hs, taken),
                 imm(_) => way(within(m.fst, needs), {
                     let x := bring(up, hs, m.snd, before, taken, hint(m.fst));
-                    and_copies(x, rest(x.hs, Cons(x.at_, taken)))
+                    and_copies(x, rest(x.hs, [x.at_, ..taken]))
                 }, rest(hs, taken))
             }
         }
@@ -994,38 +994,38 @@ namespace Native {
 
     // What is needed at a label: all words, and the first words of the vector values among them.
     struct Live {
-        words: Needs(),
-        vecs: Needs()
+        words: Needs,
+        vecs: Needs
     }
 
-    fn with_live(xs: Live, of: Nat → Live) → Nat → Live {
+    fn with_live(xs: Live, of: ℕ → Live) → ℕ → Live {
         λ l => match l {
-            Zero => xs,
-            Succ(l) => of(l)
+            0 => xs,
+            l + 1 => of(l)
         }
     }
 
-    fn fuel_for(want: Know()) → Nat { 4 + (want.len() + want.len() + want.len()) }
+    fn fuel_for(want: Know) → ℕ { 4 + (want.len() + want.len() + want.len()) }
 
     // ## Calls
     // The words from before `d`.
-    fn older(xs: Needs(), d: Nat) → Needs() {
+    fn older(xs: Needs, d: ℕ) → Needs {
         match xs {
-            Nil => Nil,
-            Cons(x, _) with (rest) => way(leb(Succ(x), d), Cons(x, rest), rest)
+            [] => [],
+            [x, .._] with (rest) => way(leb(Succ(x), d), [x, ..rest], rest)
         }
     }
 
     // Without the `n` words from `base` on.
-    fn without_these(xs: Needs(), base, n: Nat) → Needs() {
+    fn without_these(xs: Needs, base, n: ℕ) → Needs {
         match xs {
-            Nil => Nil,
-            Cons(x, _) with (rest) => way(and_then(leb(base, x), leb(Succ(x), base + n)), rest, Cons(x, rest))
+            [] => [],
+            [x, .._] with (rest) => way(and_then(leb(base, x), leb(Succ(x), base + n)), rest, [x, ..rest])
         }
     }
 
     // A place is only worth asking for before a call if the callee keeps it.
-    fn staying(v: Convention, p: Option<Nat>) → Option<Nat> {
+    fn staying(v: Convention, p: Option<ℕ>) → Option<ℕ> {
         match p {
             None => None,
             Some(p) => way(stays_put(v, p), Some(p), None)
@@ -1033,8 +1033,8 @@ namespace Native {
     }
 
     // No call keeps a vector register, so a vector value waits in two slots.
-    fn kept_pair(up: Nat, v: Convention, hs: Know(), needs: Needs(), k: Nat, used: List<Nat>) → Nat {
-        let good := λ(p: Nat) => and_then(stays_put(v, p), Bool::not(within(p, used)));
+    fn kept_pair(up: ℕ, v: Convention, hs: Know, needs: Needs, k: ℕ, used: List<ℕ>) → ℕ {
+        let good := λ(p: ℕ) => and_then(stays_put(v, p), within(p, used).not());
         match find_first(vec_places(hs, k), λ p => and_then(good(p), good(Succ(p)))) {
             Some(p) => p,
             None => pair_for(up, hs, needs, used)
@@ -1044,45 +1044,45 @@ namespace Native {
     // Where the words that are needed after a call are during it: where they are now, if
     // the callee keeps that place, and otherwise in a free register that it keeps, or in a
     // slot.
-    fn keep_words(up: Nat, v: Convention, vecs, ks: Needs(), needs: Needs(), hs: Know()) → List<Nat> → Know() {
+    fn keep_words(up: ℕ, v: Convention, vecs, ks: Needs, needs: Needs, hs: Know) → List<ℕ> → Know {
         match ks {
-            Nil => λ _ => Nil,
-            Cons(k, _) with (rest) => λ used => way(second_half(vecs, k), rest(used), way(within(k, vecs), {
+            [] => λ _ => [],
+            [k, .._] with (rest) => λ used => way(second_half(vecs, k), rest(used), way(within(k, vecs), {
                 let p := kept_pair(up, v, hs, needs, k, used);
-                Cons((p, Arg::at_(k)), Cons((Succ(p), Arg::at_(Succ(k))), rest(Cons(p, Cons(Succ(p), used)))))
+                [(p, Arg::at_(k)), (Succ(p), Arg::at_(Succ(k))), ..rest([p, Succ(p), ..used])]
             }, {
-                let open := λ(p: Nat) => Bool::not(within(p, used));
+                let open := λ(p: ℕ) => within(p, used).not();
                 let there := find_first(places(hs, Arg::at_(k)), λ p => and_then(stays_put(v, p), open(p)));
                 let p := match or_else(there, find_first(v.kept, λ p => and_then(open(p), free(hs, needs, p)))) {
                     Some(p) => p,
                     None => slot_for(up, hs, needs, used)
                 };
-                Cons((p, Arg::at_(k)), rest(Cons(p, used)))
+                [(p, Arg::at_(k)), ..rest([p, ..used])]
             }))
         }
     }
 
     // Both words of a value of 128 bits.
-    fn both_args(x: Nat, rest: List<Arg>) → List<Arg> { Cons(Arg::at_(x), Cons(Arg::at_(Succ(x)), rest)) }
+    fn both_args(x: ℕ, rest: List<Arg>) → List<Arg> { [Arg::at_(x), Arg::at_(Succ(x)), ..rest] }
 
     fn vec_reads(v: VecIns) → List<Arg> {
         match v {
             vec_def(_, o) => match o {
-                vec_two(_, x, y) => both_args(x, both_args(y, Nil)),
-                vec_shuffle(x, _) => both_args(x, Nil),
+                vec_two(_, x, y) => both_args(x, both_args(y, [])),
+                vec_shuffle(x, _) => both_args(x, []),
                 vec_from(x) => [x],
                 vec_load(r) => at_args(r)
             },
-            vec_to(_, x) => both_args(x, Nil),
-            vec_signs(_, x) => both_args(x, Nil),
+            vec_to(_, x) => both_args(x, []),
+            vec_signs(_, x) => both_args(x, []),
             vec_store(r, x) => both_args(x, at_args(r))
         }
     }
 
     // ## Vector instructions
     // What is needed before one.
-    fn vec_live(v: VecIns, needs, vecs: Needs()) → Live {
-        let gone := λ(d: Nat) => without(without(needs, d), Succ(d));
+    fn vec_live(v: VecIns, needs, vecs: Needs) → Live {
+        let gone := λ(d: ℕ) => without(without(needs, d), Succ(d));
         match v {
             vec_def(d, o) => {
                 let words := gone(d);
@@ -1101,7 +1101,7 @@ namespace Native {
     }
 
     // The first operand is best where the result is wanted.
-    fn vec_hint(v: VecIns, k: Nat, later: Nat → Option<Nat>) → Option<Nat> {
+    fn vec_hint(v: VecIns, k: ℕ, later: ℕ → Option<ℕ>) → Option<ℕ> {
         match v {
             vec_def(d, vec_two(_, x, _)) => way(same(k, x), later(d), None),
             _ => None
@@ -1109,28 +1109,28 @@ namespace Native {
     }
 
     // An operation on lanes writes over its first operand.
-    fn lanes_ready(up: Nat, x, y: Nat, hs: Know(), needs, later: Needs(), hint: Option<Nat>) → Ready {
+    fn lanes_ready(up: ℕ, x, y: ℕ, hs: Know, needs, later: Needs, hint: Option<ℕ>) → Ready {
         let b := vec_here(up, hs, y, needs);
         let a := match find_first(vec_places(b.hs, x), λ p => and_then(is_xmm(p), vec_free(b.hs, later, p))) {
-            Some(p) => and_copies(b, Moved::mk(Nil, b.hs, p)),
+            Some(p) => and_copies(b, Moved::mk([], b.hs, p)),
             None => and_copies(b, vec_bring(up, b.hs, x, needs, [b.at_], hint_list(hint)))
         };
         Ready::mk(a.cs, [Arg::at_(a.at_), Arg::at_(b.at_)], a.at_, a.hs)
     }
 
     // The register for a result, once the operands are in place.
-    fn vec_result(up: Nat, s: Set_, later: Needs(), hints: List<Nat>) → Ready {
-        let r := some_vector(up, s.hs, later, Nil, hints);
+    fn vec_result(up: ℕ, s: Set_, later: Needs, hints: List<ℕ>) → Ready {
+        let r := some_vector(up, s.hs, later, [], hints);
         Ready::mk(s.cs ++ r.cs, s.xs, r.at_, r.hs)
     }
 
-    fn words_ready(up: Nat, xs: List<Arg>, hs: Know(), needs: Needs()) → Set_ { set_up(up, [Want::in_reg, Want::in_reg])(xs)(hs)(needs)(Nil) }
+    fn words_ready(up: ℕ, xs: List<Arg>, hs: Know, needs: Needs) → Set_ { set_up(up, [Want::in_reg, Want::in_reg])(xs)(hs)(needs)([]) }
 
     // What is known afterwards, too.
-    fn vec_ready(up: Nat, v: VecIns, hs: Know(), needs, after: Needs(), hints: Nat → Option<Nat>) → Ready {
-        let word_result := λ(d, x: Nat) => {
+    fn vec_ready(up: ℕ, v: VecIns, hs: Know, needs, after: Needs, hints: ℕ → Option<ℕ>) → Ready {
+        let word_result := λ(d, x: ℕ) => {
             let m := vec_here(up, hs, x, needs);
-            let r := and_copies(m, some_register(up, m.hs, without(after, d), Nil, hints(d)));
+            let r := and_copies(m, some_register(up, m.hs, without(after, d), [], hints(d)));
             Ready::mk(r.cs, [Arg::at_(m.at_)], r.at_, one_new(r.hs, d, r.at_))
         };
         match v {
@@ -1140,7 +1140,7 @@ namespace Native {
                     vec_two(_, x, y) => lanes_ready(up, x, y, hs, needs, later, hints(d)),
                     vec_shuffle(x, _) => {
                         let m := vec_here(up, hs, x, needs);
-                        vec_result(up, Set_::mk(m.cs, m.hs, [Arg::at_(m.at_)], Nil), later, hint_list(hints(d)) ++ [m.at_])
+                        vec_result(up, Set_::mk(m.cs, m.hs, [Arg::at_(m.at_)], []), later, hint_list(hints(d)) ++ [m.at_])
                     },
                     vec_from(x) => vec_result(up, words_ready(up, [x], hs, needs), later, hint_list(hints(d))),
                     vec_load(r) => vec_result(up, words_ready(up, at_args(r), hs, needs), later, hint_list(hints(d)))
@@ -1152,46 +1152,46 @@ namespace Native {
             vec_store(r, x) => {
                 let m := vec_here(up, hs, x, needs);
                 let s := words_ready(up, at_args(r), m.hs, needs);
-                Ready::mk(m.cs ++ s.cs, Cons(Arg::at_(m.at_), s.xs), 0, s.hs)
+                Ready::mk(m.cs ++ s.cs, [Arg::at_(m.at_), ..s.xs], 0, s.hs)
             }
         }
     }
 
     // ## Loops
-    fn step_reads(i: WordStep()) → List<Arg> {
+    fn step_reads(i: WordStep) → List<Arg> {
         match i {
             call(c) => up_from(args_count(c.c.f))(c.base).map(λ k => Arg::at_(k)),
-            address(_, _) => Nil,
+            address(_, _) => [],
             simple(i) => match i {
                 def(_, o) => op_args(o),
                 moves(ms) => ms.map(λ m => m.snd),
-                store(_, a, v) => Cons(v, at_args(a)),
+                store(_, a, v) => [v, ..at_args(a)],
                 pair(_, _, _, x, y) => [x, y],
                 vector(v) => vec_reads(v)
             }
         }
     }
 
-    fn words_among(xs: List<Arg>, ks: List<Nat>) → List<Nat> {
+    fn words_among(xs: List<Arg>, ks: List<ℕ>) → List<ℕ> {
         match xs {
-            Nil => ks,
-            Cons(x, _) with (rest) => match x {
-                at_(k) => Cons(k, rest),
+            [] => ks,
+            [x, .._] with (rest) => match x {
+                at_(k) => [k, ..rest],
                 imm(_) => rest
             }
         }
     }
 
     // Labels in a part that can also go to `here`.
-    fn or_here(here: Bool, goal: Nat → Bool) → Nat → Bool {
+    fn or_here(here: Bool, goal: ℕ → Bool) → ℕ → Bool {
         λ l => match l {
-            Zero => here,
-            Succ(l) => goal(l)
+            0 => here,
+            l + 1 => goal(l)
         }
     }
 
     // Can this code go to a label of these?
-    fn comes_to(c: WordFlow()) → (Nat → Bool) → Bool {
+    fn comes_to(c: WordFlow) → (ℕ → Bool) → Bool {
         match c {
             go(l) => λ goal => goal(l),
             run(_, _) with (rest) => rest,
@@ -1204,7 +1204,7 @@ namespace Native {
     // The words that code uses, and not only passes on, on its way to a label of these. Some
     // are in it several times. The code after a loop can stand in the loop, where it is left,
     // and what is used there isn't used in a round.
-    fn reads(c: WordFlow()) → (Nat → Bool) → List<Nat> → List<Nat> {
+    fn reads(c: WordFlow) → (ℕ → Bool) → List<ℕ> → List<ℕ> {
         match c {
             go(_) => λ _ ks => ks,
             run(i, next) with (rest) => λ goal ks => way(comes_to(next)(goal), words_among(step_reads(i), rest(goal)(ks)), ks),
@@ -1215,14 +1215,14 @@ namespace Native {
     }
 
     // The words that say in this code how far to shift.
-    fn shift_counts(c: WordFlow()) → List<Nat> {
+    fn shift_counts(c: WordFlow) → List<ℕ> {
         match c {
-            go(_) => Nil,
+            go(_) => [],
             run(i, _) with (rest) => match i {
                 simple(i) => match i {
                     def(_, o) => match count_of(o) {
                         None => rest,
-                        Some(k) => Cons(k, rest)
+                        Some(k) => [k, ..rest]
                     },
                     _ => rest
                 },
@@ -1234,7 +1234,7 @@ namespace Native {
         }
     }
 
-    fn has_register_among(hs: Know(), ps: List<Nat>, k: Nat) → Bool {
+    fn has_register_among(hs: Know, ps: List<ℕ>, k: ℕ) → Bool {
         match find_first(places(hs, Arg::at_(k)), λ p => within(p, ps)) {
             None => false,
             Some(_) => true
@@ -1242,10 +1242,10 @@ namespace Native {
     }
 
     // Whether the word gets a new value at the end of a round.
-    fn gets_value(ms: List<Pair<Nat, Arg>>, k: Nat) → Bool {
+    fn gets_value(ms: List<ℕ × Arg>, k: ℕ) → Bool {
         match ms {
-            Nil => false,
-            Cons(m, _) with (rest) => either(same(m.fst, k), rest)
+            [] => false,
+            [m, .._] with (rest) => either(same(m.fst, k), rest)
         }
     }
 
@@ -1253,50 +1253,50 @@ namespace Native {
     // registers than there are, the words that only wait for the end of the loop go to slots
     // before it starts. One of these is what the caller has in `rbx`. The words that the
     // loop uses, and that have to live through a call in it, get the registers that calls keep.
-    fn in_loop(again: Needs(), a: Later, body: WordFlow(), hs: Know()) → Nat → Liking {
-        let used := reads(body)(or_here(true, λ _ => false))(Nil);
-        let has_register := λ(k: Nat) => match place_for(hs, Arg::at_(k)) {
+    fn in_loop(again: Needs, a: Later, body: WordFlow, hs: Know) → ℕ → Liking {
+        let used := reads(body)(or_here(true, λ _ => false))([]);
+        let has_register := λ(k: ℕ) => match place_for(hs, Arg::at_(k)) {
             None => false,
             Some(p) => is_reg(p)
         };
         let calls := match a.across {
-            Nil => false,
-            Cons(_, _) => true
+            [] => false,
+            [_, .._] => true
         };
-        let waits := those(again, λ k => Bool::not(either(within(k, used), a_half(a.vecs, k))));
-        let away := those(waits, λ k => Bool::not(has_register(k)));
-        let living := way(calls, once(those(a.across, λ k => within(k, used)))(Nil), Nil);
+        let waits := those(again, λ k => either(within(k, used), a_half(a.vecs, k)).not());
+        let away := those(waits, λ k => has_register(k).not());
+        let living := way(calls, once(those(a.across, λ k => within(k, used)))([]), []);
         let through := those(again, λ k => within(k, living));
         // Two of them would get in each other's way, and then both are elsewhere.
         let counts := shift_counts(body);
-        let count_here := λ(k: Nat) => and_then(within(k, counts), Bool::not(within(k, living)));
+        let count_here := λ(k: ℕ) => and_then(within(k, counts), within(k, living).not());
         let kept_now := has_register_among(hs, a.keeps);
         // Those that a call in the loop would send away go first.
-        let lost := way(calls, those(waits, λ k => and_then(has_register(k), Bool::not(within(or_zero(place_for(hs, Arg::at_(k))), a.keeps)))), Nil);
-        let could := those(waits, λ k => and_then(has_register(k), Bool::not(within(k, lost))));
+        let lost := way(calls, those(waits, λ k => and_then(has_register(k), within(or_zero(place_for(hs, Arg::at_(k))), a.keeps).not())), []);
+        let could := those(waits, λ k => and_then(has_register(k), within(k, lost).not()));
         let missing_ := sub(a.most, 15 + (away.len() + lost.len()));
         let free_ones := those(a.keeps, λ p => free(hs, again, p));
         // Those that the loop makes itself, too.
-        let to_move := those(living, λ k => Bool::not(kept_now(k)));
+        let to_move := those(living, λ k => kept_now(k).not());
         let more := larger(missing_, sub(to_move.len(), free_ones.len()));
         // Around a division there may be registers enough for these, too, and they cost nothing.
-        let enough := and_then(same(more, 0), leb(to_move.len() + lost.len(), those(free_ones, λ p => within(p, any_may_change())).len()));
-        let out := way(enough, Nil, lost) ++ last_ones(could, more);
+        let enough := and_then(same(more, 0), leb(to_move.len() + lost.len(), those(free_ones, λ p => within(p, any_may_change)).len()));
+        let out := way(enough, [], lost) ++ last_ones(could, more);
         let room := leb(missing_, could.len());
         // If there are still too few that calls keep, some of the words that are the same in all rounds go to slots.
         // They are stored once, and each round only reads them.
         let given_up := those(out, λ k => has_register_among(hs, a.keeps, k));
         let left_over := sub(to_move.len(), free_ones.len() + given_up.len());
-        let constant := those(through, λ k => Bool::not(either(gets_value(a.moved, k), count_here(k))));
+        let constant := those(through, λ k => either(gets_value(a.moved, k), count_here(k)).not());
         let stored := last_ones(constant, left_over);
-        λ k => way(count_here(k), Liking::one_of([1]), way(either(within(k, out), within(k, stored)), Liking::slot, way(either(within(k, through), within(k, lost)), Liking::one_of(a.keeps), way(and_then(room, and_then(Bool::not(has_register(k)), within(k, used))), Liking::register, Liking::stay))))
+        λ k => way(count_here(k), Liking::one_of([1]), way(either(within(k, out), within(k, stored)), Liking::slot, way(either(within(k, through), within(k, lost)), Liking::one_of(a.keeps), way(and_then(room, and_then(has_register(k).not(), within(k, used))), Liking::register, Liking::stay))))
     }
 
-    fn plan_flow(up: Nat, conv: Routine → Convention, c: WordFlow()) → (Nat → Live) → Later {
+    fn plan_flow(up: ℕ, conv: Routine → Convention, c: WordFlow) → (ℕ → Live) → Later {
         match c {
             go(l) => λ of => {
                 let x := of(l);
-                Later::mk(x.words, word_count(x.words, x.vecs), Nil, registers(), Nil, x.vecs, λ ends => Made_::mk(hint_in(ends(l)), λ hs => Plan::go(arrange(up, x.vecs, ends(l))(fuel_for(ends(l)))(hs).cs)))
+                Later::mk(x.words, word_count(x.words, x.vecs), [], registers, [], x.vecs, λ ends => Made_::mk(hint_in(ends(l)), λ hs => Plan::go(arrange(up, x.vecs, ends(l))(fuel_for(ends(l)))(hs).cs)))
             },
             run(i, _) with (rest) => λ of => {
                 let r := rest(of);
@@ -1313,7 +1313,7 @@ namespace Native {
                                 let args := from_word(v.args)(count)(c.base);
                                 let want := args ++ keep_words(up, v, vecs, later, needs, hs)(wanted_places(args));
                                 let x := arrange(up, vecs, want)(fuel_for(want))(hs);
-                                Plan::run(x.cs, Nil, 0, m.plan(only(after_call(v, c, x.hs), r.needs)))
+                                Plan::run(x.cs, [], 0, m.plan(only(after_call(v, c, x.hs), r.needs)))
                             })
                         })
                     },
@@ -1322,8 +1322,8 @@ namespace Native {
                         before(r, later, 0, λ ends => {
                             let m := r.given_(ends);
                             Made_::mk(m.hints, λ hs => {
-                                let x := some_register(up, hs, later, Nil, m.hints(d));
-                                Plan::run(x.cs, Nil, x.at_, m.plan(only(Cons((x.at_, Arg::at_(d)), renewed(x.hs, d, x.at_)), r.needs)))
+                                let x := some_register(up, hs, later, [], m.hints(d));
+                                Plan::run(x.cs, [], x.at_, m.plan(only([(x.at_, Arg::at_(d)), ..renewed(x.hs, d, x.at_)], r.needs)))
                             })
                         })
                     },
@@ -1332,10 +1332,10 @@ namespace Native {
                             let later := without(r.needs, d);
                             let needs := arg_needs(op_args(o), later);
                             let more := op_registers(o, later);
-                            let first := way(owns_first(op_wants(o)), nth_arg(op_args(o))(0), zero_arg());
-                            let run_ := λ(m: Made_)(hs: Know()) => {
+                            let first := way(owns_first(op_wants(o)), nth_arg(op_args(o))(0), zero_arg);
+                            let run_ := λ(m: Made_)(hs: Know) => {
                                 let x := ready(up, o, hs, later, m.hints(d));
-                                Plan::run(x.cs, x.xs, x.d, m.plan(only(Cons((x.d, Arg::at_(d)), renewed(x.hs, d, x.d)), r.needs)))
+                                Plan::run(x.cs, x.xs, x.d, m.plan(only([(x.d, Arg::at_(d)), ..renewed(x.hs, d, x.d)], r.needs)))
                             };
                             match count_of(o) {
                                 None => before(r, needs, more, λ ends => {
@@ -1354,18 +1354,18 @@ namespace Native {
                             Later::mk(old, larger(word_count(old, vecs), r.most), r.across, r.keeps, ms ++ r.moved, vecs, λ ends => {
                                 let m := r.given_(ends);
                                 Made_::mk(λ k => or_else(moved_hint(ms, k, m.hints), m.hints(k)), λ hs => {
-                                    let x := place_constants(up, ms, r.needs, old, m.hints)(hs)(Nil);
-                                    Plan::run(x.cs, Nil, 0, m.plan(only(moved_know(ms, x.hs), r.needs)))
+                                    let x := place_constants(up, ms, r.needs, old, m.hints)(hs)([]);
+                                    Plan::run(x.cs, [], 0, m.plan(only(moved_know(ms, x.hs), r.needs)))
                                 })
                             })
                         },
                         store(size, a, v) => {
-                            let xs := Cons(v, at_args(a));
+                            let xs := [v, ..at_args(a)];
                             let needs := arg_needs(xs, r.needs);
                             before(r, needs, own_registers([stored(size, v)])([v]), λ ends => {
                                 let m := r.given_(ends);
                                 Made_::mk(m.hints, λ hs => {
-                                    let x := set_up(up, [stored(size, v), Want::in_reg, Want::in_reg])(xs)(hs)(needs)(Nil);
+                                    let x := set_up(up, [stored(size, v), Want::in_reg, Want::in_reg])(xs)(hs)(needs)([]);
                                     Plan::run(x.cs, x.xs, 0, m.plan(only(x.hs, r.needs)))
                                 })
                             })
@@ -1376,7 +1376,7 @@ namespace Native {
                                 let m := r.given_(ends);
                                 Made_::mk(λ k => or_else(away_from([0, 2], m.hints(k)), way(owns(x, k), Some(0), None)), λ hs => {
                                     let z := ready_to_pair(up, x, y, hs, later);
-                                    Plan::run(z.cs, z.xs, 0, m.plan(only(Cons((way(rest, 2, 0), Arg::at_(d)), renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))), r.needs)))
+                                    Plan::run(z.cs, z.xs, 0, m.plan(only([(way(rest, 2, 0), Arg::at_(d)), ..renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))], r.needs)))
                                 })
                             })
                         },
@@ -1402,7 +1402,7 @@ namespace Native {
                     let x := a.given_(ends);
                     let y := b.given_(ends);
                     Made_::mk(λ k => or_else(x.hints(k), y.hints(k)), λ hs => {
-                        let s := set_up(up, [Want::in_reg, given_or_reg(q.size, q.right)])([q.left, q.right])(hs)(needs)(Nil);
+                        let s := set_up(up, [Want::in_reg, given_or_reg(q.size, q.right)])([q.left, q.right])(hs)(needs)([]);
                         Plan::branch(s.cs, s.xs, x.plan(only(s.hs, a.needs)), y.plan(only(s.hs, b.needs)))
                     })
                 })
@@ -1413,7 +1413,7 @@ namespace Native {
                 both_ways(a, b, a.needs, 0, λ ends => {
                     let y := b.given_(ends);
                     // Hints for what comes before, when it isn't known yet where the words will be at the label.
-                    let early := a.given_(with_know(Nil, ends));
+                    let early := a.given_(with_know([], ends));
                     Made_::mk(λ k => or_else(early.hints(k), y.hints(k)), λ hs => {
                         let want := label_places(up, b.vecs, b.needs, hs, y.hints, λ _ => Liking::stay);
                         let x := a.given_(with_know(want, ends));
@@ -1422,7 +1422,7 @@ namespace Native {
                 })
             },
             repeat(inside) with (body) => λ of => {
-                let first := body(with_live(Live::mk(Nil, Nil), of));
+                let first := body(with_live(Live::mk([], []), of));
                 let again := first.needs;
                 let vecs := first.vecs;
                 let a := body(with_live(Live::mk(again, vecs), of));
@@ -1438,19 +1438,19 @@ namespace Native {
     // ## Slots
     // While the plan is made, the routine has this many slots of its own, so that there are
     // always more. Then those that nothing uses are left out.
-    fn plenty → Nat { pow(2, 24) }
+    fn plenty → ℕ { pow(2, 24) }
 
-    fn more_slots(p, n: Nat) → Nat { way(is_reg(p), n, way(leb(15 + plenty(), p), n, way(leb(Succ(sub(p, 15)), n), n, Succ(sub(p, 15))))) }
+    fn more_slots(p, n: ℕ) → ℕ { way(is_reg(p), n, way(leb(15 + plenty, p), n, way(leb(Succ(sub(p, 15)), n), n, Succ(sub(p, 15))))) }
 
-    fn copy_slots(cs: List<Pair<Nat, Arg>>, n: Nat) → Nat {
+    fn copy_slots(cs: List<ℕ × Arg>, n: ℕ) → ℕ {
         match cs {
-            Nil => n,
-            Cons(c, _) with (rest) => more_slots(way(leb(first_wide(), place_of(c.snd)), Succ(c.fst), c.fst), rest)
+            [] => n,
+            [c, .._] with (rest) => more_slots(way(leb(first_wide, place_of(c.snd)), Succ(c.fst), c.fst), rest)
         }
     }
 
     // How many slots of its own a plan uses. A word is only read from where it was put.
-    fn plan_slots(p: Plan) → Nat → Nat {
+    fn plan_slots(p: Plan) → ℕ → ℕ {
         match p {
             go(cs) => λ n => copy_slots(cs, n),
             run(cs, _, _, _) with (rest) => λ n => rest(copy_slots(cs, n)),
@@ -1463,20 +1463,20 @@ namespace Native {
 
     // The places above the routine's own slots move down to the `n` that are left. The vector
     // registers come after all slots, and stay.
-    fn lower(n: Nat, p: Nat) → Nat { way(leb(15 + plenty(), p), way(leb(first_wide(), p), p, sub(p, plenty()) + n), p) }
+    fn lower(n: ℕ, p: ℕ) → ℕ { way(leb(15 + plenty, p), way(leb(first_wide, p), p, sub(p, plenty) + n), p) }
 
-    fn lower_arg(n: Nat, a: Arg) → Arg {
+    fn lower_arg(n: ℕ, a: Arg) → Arg {
         match a {
             imm(_) => a,
             at_(p) => Arg::at_(lower(n, p))
         }
     }
 
-    fn lower_copies(n: Nat, cs: List<Pair<Nat, Arg>>) → List<Pair<Nat, Arg>> { cs.map(λ c => (lower(n, c.fst), lower_arg(n, c.snd))) }
+    fn lower_copies(n: ℕ, cs: List<ℕ × Arg>) → List<ℕ × Arg> { cs.map(λ c => (lower(n, c.fst), lower_arg(n, c.snd))) }
 
-    fn lower_known(n: Nat, hs: Know()) → Know() { hs.map(λ h => (lower(n, h.fst), h.snd)) }
+    fn lower_known(n: ℕ, hs: Know) → Know { hs.map(λ h => (lower(n, h.fst), h.snd)) }
 
-    fn lowered(n: Nat, p: Plan) → Plan {
+    fn lowered(n: ℕ, p: Plan) → Plan {
         match p {
             go(cs) => Plan::go(lower_copies(n, cs)),
             run(cs, xs, d, _) with (rest) => Plan::run(lower_copies(n, cs), xs.map(lower_arg(n)), d, rest),

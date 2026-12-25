@@ -6,29 +6,29 @@ namespace Native {
     namespace Owning {
         // # A list of words as a number
         // Division takes the first digit off again.
-        theorem one_digit(n, k: Nat, x: BitVec(n)): And::<div(BitVec::toNat(x) + k * bv_limit(n), bv_limit(n)) == k, mod(BitVec::toNat(x) + k * bv_limit(n), bv_limit(n)) == BitVec::toNat(x)> { div_mod_unique(_, bv_limit(n), k, BitVec::toNat(x), add_comm(_, _), BitVec::toNat_lt_pow(x)) }
+        theorem one_digit(n, k: ℕ, x: BitVec(n)): div(x.toNat() + k * bv_limit(n), bv_limit(n)) = k ∧ mod(x.toNat() + k * bv_limit(n), bv_limit(n)) = x.toNat() { div_mod_unique(_, bv_limit(n), k, x.toNat(), add_comm(_, _), BitVec::toNat_lt_pow(x)) }
 
-        theorem low_digit(n, k: Nat, x: BitVec(n)): BitVec::ofNat(BitVec::toNat(x) + k * bv_limit(n), n := n) == x { BitVec::toNat_inj(_, _, BitVec::toNat_ofNat_mod(n, _).trans((one_digit(n, k, x)).right)) }
+        theorem low_digit(n, k: ℕ, x: BitVec(n)): BitVec::ofNat(x.toNat() + k * bv_limit(n), n := n) = x { BitVec::toNat_inj(_, _, BitVec::toNat_ofNat_mod(n, _).trans((one_digit(n, k, x)).right)) }
 
-        theorem has_word(m, b: Nat, h: m < b): 1 <= b { by omega }
+        theorem has_word(m, b: ℕ, h: m < b): 1 <= b { by omega }
 
-        theorem fuel_left(x, d, e, f, most: Nat, one: e == d, more: e <= f, le: Succ(x + f) <= Succ(most)): d <= most { by omega }
+        theorem fuel_left(x, d, e, f, most: ℕ, one: e = d, more: e <= f, le: Succ(x + f) <= Succ(most)): d <= most { by omega }
 
-        theorem fuel(x, d, b, most: Nat, h: 1 <= b, le: Succ(x + d * b) <= Succ(most)): d <= most {
+        theorem fuel(x, d, b, most: ℕ, h: 1 <= b, le: Succ(x + d * b) <= Succ(most)): d <= most {
             have more: d * 1 <= d * b := mul_le_mono_l(d, 1, b, h);
             fuel_left(x, d, d * 1, d * b, most, mul_comm(d, 1).trans(mul_left_one(d)), more, le)
         }
 
-        theorem never_low(n: Nat, h: Succ(n) <= 0): Empty { by omega }
+        theorem never_low(n: ℕ, h: Succ(n) <= 0): Empty { by omega }
 
-        theorem digits_back(n: Nat, xs: List<BitVec(n)>): (most: Nat) → digits(n)(xs) <= most → undigits(n, most)(digits(n)(xs)) == xs {
+        theorem digits_back(n: ℕ, xs: List<BitVec(n)>): (most: ℕ) → digits(n)(xs) <= most → undigits(n, most)(digits(n)(xs)) = xs {
             match xs {
-                Nil => |most, _| match most {
+                [] => λ most _ => match most {
                     _ => Refl()
                 },
-                Cons(x, xs) with (ih) => |most, le| match most generalizing (le) {
-                    Zero => false_elim(never_low(_, le)),
-                    Succ(most) => cong_cons(_, x, _, xs, low_digit(n, _, x), {
+                [x, ..xs] with (ih) => λ most le => match most {
+                    0 => false_elim(never_low(_, le)),
+                    most + 1 => cong_cons(_, x, _, xs, low_digit(n, _, x), {
                         rw((one_digit(n, digits(n)(xs), x)).left);
                         ih(most, fuel(_, _, _, most, has_word(_, _, BitVec::toNat_lt_pow(x)), le))
                     })
@@ -47,13 +47,13 @@ namespace Native {
 
         fn All_numeric(us: List<Ty>) → Sort {
             match us {
-                Nil => Unit,
-                Cons(u, _) with (ih) => Pair<Numeric(u), ih>
+                [] => Unit,
+                [u, .._] with (ih) => Numeric(u) × ih
             }
         }
 
-        theorem lane_back(k: LaneTy, v: In_lane(k)): to_lane(k)(from_lane(k)(v)) == v {
-            match k generalizing (v) {
+        theorem lane_back(k: LaneTy, v: In_lane(k)): to_lane(k)(from_lane(k)(v)) = v {
+            match k {
                 word(_) => Refl(),
                 bit => match v {
                     _ => Refl()
@@ -61,60 +61,60 @@ namespace Native {
             }
         }
 
-        theorem lanes_there(k: LaneTy, xs: List<In_lane(k)>): xs.map(from_lane(k)).map(to_lane(k)) == xs {
+        theorem lanes_there(k: LaneTy, xs: List<In_lane(k)>): xs.map(from_lane(k)).map(to_lane(k)) = xs {
             match xs {
-                Nil => Refl(),
-                Cons(x, xs) with (ih) => cong_cons(_, x, _, xs, lane_back(k, x), ih)
+                [] => Refl(),
+                [x, ..xs] with (ih) => cong_cons(_, x, _, xs, lane_back(k, x), ih)
             }
         }
 
-        theorem count_found(m, n: Nat, e: m == n): Exists<m == n>(|p| same_count(m)(n) == Some(p)) { J(|n: Nat, _: m == n| Exists<m == n>(|p| same_count(m)(n) == Some(p)), ⟨Refl(), same_count_self(m)⟩, e) }
+        theorem count_found(m, n: ℕ, e: m = n): ∃ p: m = n, same_count(m)(n) = Some(p) { J(λ(n: ℕ, _: m = n) => ∃ p: m = n, same_count(m)(n) = Some(p), ⟨Refl(), same_count_self(m)⟩, e) }
 
-        theorem lanes_back<A>(n: Nat, other: A, x: Lanes<A, n>, ys: List<A>, e: ys == x.items): as_lanes(n, other, ys) == x {
-            let ⟨p, found⟩ = count_found(ys.len(), n, Places::mapped(|xs: List<A>| xs.len(), e).trans(x.full));
+        theorem lanes_back<A>(n: ℕ, other: A, x: Lanes<A, n>, ys: List<A>, e: ys = x.items): as_lanes(n, other, ys) = x {
+            let ⟨p, found⟩ := count_found(ys.len(), n, Places::mapped(λ(xs: List<A>) => xs.len(), e).trans(x.full));
             Places::mapped(lanes_if(n, other, ys), found).trans(Lanes::same_items(x, e, p).symm)
         }
 
-        theorem value_back(t: Ty, h: Numeric(t), v: Val(t)): valued(t)(number(t)(v)) == v {
-            match t generalizing (h, v) {
+        theorem value_back(t: Ty, h: Numeric(t), v: Val(t)): valued(t)(number(t)(v)) = v {
+            match t {
                 word(w) => BitVec::ofNat_toNat(v),
                 bit => match v {
                     _ => Refl()
                 },
                 buffer(w) => digits_back(bits(w), v)(_, le_refl(_)),
-                lanes(n, k) => lanes_back(n, _, v, _, Places::mapped(|xs: List<BitVec(lane_bits(k))>| xs.map(to_lane(k)), digits_back(lane_bits(k), v.items.map(from_lane(k)))(_, le_refl(_))).trans(lanes_there(k, v.items))),
+                lanes(n, k) => lanes_back(n, _, v, _, Places::mapped(λ(xs: List<BitVec(lane_bits(k))>) => xs.map(to_lane(k)), digits_back(lane_bits(k), v.items.map(from_lane(k)))(_, le_refl(_))).trans(lanes_there(k, v.items))),
                 thing(_) => false_elim(h),
                 owning(_) => false_elim(h)
             }
         }
 
-        fn codes(us: List<Ty>) → Vals(us) → List<Nat> {
+        fn codes(us: List<Ty>) → Vals(us) → List<ℕ> {
             match us {
-                Nil => |_| Nil,
-                Cons(u, _) with (ih) => |vs| Cons(number(u)(vs.fst), ih(vs.snd))
+                [] => λ _ => [],
+                [u, .._] with (ih) => λ vs => [number(u)(vs.fst), ..ih(vs.snd)]
             }
         }
 
-        theorem same_pair<A, B>(a, x: A, b, y: B, p: a == x, q: b == y): (a, b) == (x, y) { by rw(p, q) }
+        theorem same_pair<A, B>(a, x: A, b, y: B, p: a = x, q: b = y): (a, b) = (x, y) { by rw(p, q) }
 
-        theorem values_back(us: List<Ty>): All_numeric(us) → (vs: Vals(us)) → valued_all(us)(codes(us)(vs)) == vs {
+        theorem values_back(us: List<Ty>): All_numeric(us) → (vs: Vals(us)) → valued_all(us)(codes(us)(vs)) = vs {
             match us {
-                Nil => |_, _| Refl(),
-                Cons(u, _) with (ih) => |h, vs| same_pair(_, _, _, _, value_back(u, h.fst, vs.fst), ih(h.snd, vs.snd))
+                [] => λ _ _ => Refl(),
+                [u, .._] with (ih) => λ h vs => same_pair(_, _, _, _, value_back(u, h.fst, vs.fst), ih(h.snd, vs.snd))
             }
         }
 
-        theorem same_numbers(o: Native::Op, h: All_numeric(Native::takes(o)), vs: Vals(Native::takes(o))): on_numbers(o)(codes(Native::takes(o))(vs)) == number(Native::gives(o))(Native::compute(o)(vs)) { Places::mapped(|vs: Vals(Native::takes(o))| number(Native::gives(o))(Native::compute(o)(vs)), values_back(Native::takes(o))(h, vs)) }
+        theorem same_numbers(o: Native::Op, h: All_numeric(Native::takes(o)), vs: Vals(Native::takes(o))): on_numbers(o)(codes(Native::takes(o))(vs)) = number(Native::gives(o))(Native::compute(o)(vs)) { Places::mapped(λ(vs: Vals(Native::takes(o))) => number(Native::gives(o))(Native::compute(o)(vs)), values_back(Native::takes(o))(h, vs)) }
 
         // Lanes are made from as many words.
-        theorem words_numeric(w: Width, n: Nat): All_numeric(List::replicate(n, Ty::word(w))) {
+        theorem words_numeric(w: Width, n: ℕ): All_numeric(List::replicate(n, Ty::word(w))) {
             match n {
-                Zero => (),
-                Succ(_) with (ih) => ((), ih)
+                0 => (),
+                _ + 1 with (ih) => ((), ih)
             }
         }
 
-        theorem lanes_numeric(n: Nat, k: Native::LaneOp): All_numeric(Native::takes(Native::Op::lanes(n, k))) {
+        theorem lanes_numeric(n: ℕ, k: Native::LaneOp): All_numeric(Native::takes(Native::Op::lanes(n, k))) {
             match k {
                 gather_lanes(w) => words_numeric(w, n),
                 _ => by ground
@@ -122,8 +122,8 @@ namespace Native {
         }
 
         // All operations but the ones on places, and on the memory from Linux.
-        theorem plain_types(o: Native::Op, no_peek: (w: Native::Width) → o == Native::Op::peek(w) → Empty, no_poke: (w: Native::Width) → o == Native::Op::poke(w) → Empty): Or<All_numeric(Native::takes(o)), Exists<Op>(|p| o == Native::Op::owning(p))> {
-            match o generalizing (no_peek, no_poke) {
+        theorem plain_types(o: Native::Op, no_peek: (w: Native::Width) → o = Native::Op::peek(w) → Empty, no_poke: (w: Native::Width) → o = Native::Op::poke(w) → Empty): All_numeric(Native::takes(o)) ∨ ∃ p: Op, o = Native::Op::owning(p) {
+            match o {
                 owning(p) => Inr(⟨p, Refl()⟩),
                 peek(w) => false_elim(no_peek(w, Refl())),
                 poke(w) => false_elim(no_poke(w, Refl())),

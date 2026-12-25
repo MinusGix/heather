@@ -35,19 +35,19 @@ import x86::Std::List::{ List::filter, List::foldl };
 
 namespace CpuModel {
     // The bits of MXCSR that may be set.
-    fn mxcsrMask(c: CpuModel) → Bits(32) { if CpuModel::has(c, Feature::misalignedSse) { bv(0x2FFFF, 32) } else { bv(0xFFFF, 32) } }
+    fn mxcsrMask(c: CpuModel) → Bits(32) { if c.has(Feature::misalignedSse) { bv(0x2FFFF, 32) } else { bv(0xFFFF, 32) } }
 
     // An x87 selector as it is saved.
-    fn savedSelector(c: CpuModel, s: Bits(16)) → Bits(16) { if CpuModel::has(c, Feature::x87NoSelectors) { bv(0, 16) } else { s } }
+    fn savedSelector(c: CpuModel, s: Bits(16)) → Bits(16) { if c.has(Feature::x87NoSelectors) { bv(0, 16) } else { s } }
 }
 
 fn RegUpdate → Sort { Regs → Regs }
 
 record XsaveField {
-    offset: Nat,
-    bytes: Nat,
+    offset: ℕ,
+    bytes: ℕ,
     // Bytes above this many are reserved.
-    used: Nat,
+    used: ℕ,
     get: Regs → Bits(512),
     // The effect of restoring a value, which may be refused.
     parse: Bits(512) → Sem(RegUpdate)
@@ -77,7 +77,7 @@ inductive XsaveComponent {
 }
 
 namespace XsaveComponent {
-    fn position(x: XsaveComponent) → Nat {
+    fn position(x: XsaveComponent) → ℕ {
         match x {
             x87 => 0,
             sse => 1,
@@ -104,7 +104,7 @@ namespace XsaveComponent {
 }
 
 instance DecidableEq<XsaveComponent> {
-    beq := |a, b| beq(XsaveComponent::position(a), XsaveComponent::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // How one instruction sees a save area.
@@ -117,107 +117,107 @@ record XsaveView {
 
 namespace Fields {
     fn parseMxcsr(x: Bits(32)) → Sem(RegUpdate) {
-        <- Fault::gpIf(bne(x & (BitVec::complement(CpuModel::mxcsrMask((<- Sem::cpu)))), bv(0, 32)));
-        Sem::pure(|r| r with { mxcsr = Mxcsr::ofBits(x) })
+        <- Fault::gpIf(bne(x & ((<- Sem::cpu).mxcsrMask().complement()), bv(0, 32)));
+        Sem::pure(λ r => r with { mxcsr = Mxcsr::ofBits(x) })
     }
 
     // R16 to R31.
-    fn extendedGpr(i: Nat) → Gpr { Gpr::ofNumber(16 + i) }
+    fn extendedGpr(i: ℕ) → Gpr { Gpr::ofNumber(16 + i) }
 }
 
 namespace XsaveField {
-    fn plain({ n: Nat }, offset, bytes: Nat, get: Regs → Bits(n), set: Bits(n) → RegUpdate) → XsaveField { XsaveField(offset = offset, bytes = bytes, used = bytes, get = |r| Bits::zext(512, get(r)), parse = |x| Sem::pure(set(Bits::zext(n, x)))) }
+    fn plain({ n: ℕ }, offset, bytes: ℕ, get: Regs → Bits(n), set: Bits(n) → RegUpdate) → XsaveField { XsaveField(offset = offset, bytes = bytes, used = bytes, get = λ r => Bits::zext(512, get(r)), parse = λ x => Sem::pure(set(Bits::zext(n, x)))) }
 
-    fn ofX87({ n: Nat }, offset, bytes, used: Nat, get: X87 → Bits(n), set: Bits(n) → X87 → X87) → XsaveField { plain(offset, bytes, |r| get(r.x87), |x, r| r with { x87 = set(x, r.x87) }) with { used = used } }
+    fn ofX87({ n: ℕ }, offset, bytes, used: ℕ, get: X87 → Bits(n), set: Bits(n) → X87 → X87) → XsaveField { plain(offset, bytes, λ r => get(r.x87), λ x r => r with { x87 = set(x, r.x87) }) with { used = used } }
 
-    fn x87Words → XsaveField { ofX87(0, 6, 5, |f| BitVec::append(BitVec::append(X87::shortTags(f), X87::statusWord(f)), X87Control::toBits(f.control)), |x, f| X87::withShortTags(f, Bits::lane(x, 8, 4)) with { control = X87Control::ofBits(Bits::lane(x, 16, 0)), status = X87Status::ofBits(Bits::lane(x, 16, 1)) }) }
+    fn x87Words → XsaveField { ofX87(0, 6, 5, λ f => f.shortTags().append(f.statusWord()).append(f.control.toBits()), λ x f => f.withShortTags(x.lane(8, 4)) with { control = X87Control::ofBits(x.lane(16, 0)), status = X87Status::ofBits(x.lane(16, 1)) }) }
 
     // The width of an address (SDM 3A 4.5.3), which may be 57 bits even if that is not reported.
-    fn addressBits → Sem(Nat) { Sem::pure(if CpuModel::has((<- Sem::cpu), Feature::la57) || (<- Sem::shows(Choice::pointersWide)) { 57 } else { 48 }) }
+    fn addressBits → Sem(ℕ) { Sem::pure(if (<- Sem::cpu).has(Feature::la57) || (<- Sem::shows(Choice::pointersWide)) { 57 } else { 48 }) }
 
-    fn dataPointerBits → Sem(Nat) { if (<- Sem::quirk(Quirk::dataPointerKeptWhole)) { Sem::pure(64) } else { addressBits } }
+    fn dataPointerBits → Sem(ℕ) { if (<- Sem::quirk(Quirk::dataPointerKeptWhole)) { Sem::pure(64) } else { addressBits } }
 
     // An offset with its selector, or a 64-bit offset alone, of which a restore sign-extends the low
     // `kept` bits. On AMD it may clear the selector or keep all 64 bits. SDM 1 8.1.8, 3A 4.5.3.
-    fn pointer(a: XsaveView, offset: Nat, kept: Sem(Nat), address: X87 → Bits(64), selector: X87 → Bits(16), set: Bits(64) → Bits(16) → X87 → X87) → XsaveField {
+    fn pointer(a: XsaveView, offset: ℕ, kept: Sem(ℕ), address: X87 → Bits(64), selector: X87 → Bits(16), set: Bits(64) → Bits(16) → X87 → X87) → XsaveField {
         match a.pointers {
             b32 => {
-                let shown: X87 → Bits(16) = |f| CpuModel::savedSelector(a.cpu, selector(f));
-                XsaveField(offset = offset, bytes = 8, used = 6, get = |r| Bits::zext(512, BitVec::append(shown(r.x87), Bits::zext(32, address(r.x87)))), parse = |x| {
-                    let dropped <- Sem::showsIf(Choice::restoreClearsSelectors, Mode::is64Bit(a.mode) && bne(Bits::slice(x, 32, 16), bv(0, 16)));
-                    let s = if dropped { bv(0, 16) } else { Bits::slice(x, 32, 16) };
-                    Sem::pure(|r| r with { x87 = set(Bits::zext(64, Bits::slice(x, 0, 32)), s, r.x87) })
+                let shown: X87 → Bits(16) := λ f => a.cpu.savedSelector(selector(f));
+                XsaveField(offset = offset, bytes = 8, used = 6, get = λ r => Bits::zext(512, shown(r.x87).append(Bits::zext(32, address(r.x87)))), parse = λ x => {
+                    let dropped <- Sem::showsIf(Choice::restoreClearsSelectors, a.mode.is64Bit() && bne(x.slice(32, 16), bv(0, 16)));
+                    let s := if dropped { bv(0, 16) } else { x.slice(32, 16) };
+                    Sem::pure(λ r => r with { x87 = set(Bits::zext(64, x.slice(0, 32)), s, r.x87) })
                 })
             },
-            b64 => XsaveField(offset = offset, bytes = 8, used = 8, get = |r| Bits::zext(512, address(r.x87)), parse = |x| {
+            b64 => XsaveField(offset = offset, bytes = 8, used = 8, get = λ r => Bits::zext(512, address(r.x87)), parse = λ x => {
                 let width <- kept;
-                let cut = Bits::sext(64, Bits::zext(width, x));
+                let cut := Bits::sext(64, Bits::zext(width, x));
                 let whole <- Sem::showsIf(Choice::restoreKeepsPointers, bne(cut, Bits::zext(64, x)));
-                Sem::pure(|r| r with { x87 = set(if whole { Bits::zext(64, x) } else { cut }, bv(0, 16), r.x87) })
+                Sem::pure(λ r => r with { x87 = set(if whole { Bits::zext(64, x) } else { cut }, bv(0, 16), r.x87) })
             })
         }
     }
 
-    fn x87Last(a: XsaveView) → List<XsaveField> { [ofX87(6, 2, 2, |x| x.lastOpcode, |x, f| f with { lastOpcode = x }), pointer(a, 8, addressBits, |x| x.lastIp, |x| x.lastCs, |p, s, f| f with { lastIp = p, lastCs = s }), pointer(a, 16, dataPointerBits, |x| x.lastData, |x| x.lastDs, |p, s, f| f with { lastData = p, lastDs = s })] }
+    fn x87Last(a: XsaveView) → List<XsaveField> { [ofX87(6, 2, 2, λ x => x.lastOpcode, λ x f => f with { lastOpcode = x }), pointer(a, 8, addressBits, λ x => x.lastIp, λ x => x.lastCs, λ p s f => f with { lastIp = p, lastCs = s }), pointer(a, 16, dataPointerBits, λ x => x.lastData, λ x => x.lastDs, λ p s f => f with { lastData = p, lastDs = s })] }
 
-    fn stack(i: Nat) → XsaveField { ofX87(32 + (16 * i), 16, 10, |x| X87::st(x, StackPos(depth = Bits::ofNat(3, i))), |x, f| f with { reg = Table::set(f.reg, X87::physical(f, StackPos(depth = Bits::ofNat(3, i))), x) }) }
+    fn stack(i: ℕ) → XsaveField { ofX87(32 + (16 * i), 16, 10, λ x => x.st(StackPos(depth = Bits::ofNat(3, i))), λ x f => f with { reg = f.reg.set(f.physical(StackPos(depth = Bits::ofNat(3, i))), x) }) }
 
-    fn mxcsr(c: CpuModel) → XsaveField { XsaveField(offset = XsaveOffsets::mxcsrStart, bytes = 8, used = 8, get = |r| Bits::zext(512, BitVec::append(CpuModel::mxcsrMask(c), Mxcsr::toBits(r.mxcsr))), parse = |x| Fields::parseMxcsr(Bits::zext(32, x))) }
+    fn mxcsr(c: CpuModel) → XsaveField { XsaveField(offset = XsaveOffsets::mxcsrStart, bytes = 8, used = 8, get = λ r => Bits::zext(512, c.mxcsrMask().append(r.mxcsr.toBits())), parse = λ x => Fields::parseMxcsr(Bits::zext(32, x))) }
 
     // The `len` bits from bit `lo` of `count` registers, starting with register `first`.
-    fn vectors(start, first, count, lo, len: Nat) → List<XsaveField> {
-        List::map(|i| {
-            let v = Bits::ofNat(5, first + i);
-            plain(start + (i * (len / 8)), len / 8, |r| Bits::slice(Table::get(r.vec, v), lo, len), |x, r| r with { vec = Table::set(r.vec, v, Bits::splice(Table::get(r.vec, v), lo, x)) })
+    fn vectors(start, first, count, lo, len: ℕ) → List<XsaveField> {
+        List::map(λ i => {
+            let v := Bits::ofNat(5, first + i);
+            plain(start + (i * (len / 8)), len / 8, λ r => r.vec.get(v).slice(lo, len), λ x r => r with { vec = r.vec.set(v, r.vec.get(v).splice(lo, x)) })
         }, List::range(count))
     }
 
     // Registers the model does not hold. Restoring a value that is not `modelled` is stuck.
-    fn absent(bytes: Nat, modelled: Bits(512) → Bool) → XsaveField {
-        XsaveField(offset = 0, bytes = bytes, used = bytes, get = |_| bv(0, 512), parse = |x| {
+    fn absent(bytes: ℕ, modelled: Bits(512) → Bool) → XsaveField {
+        XsaveField(offset = 0, bytes = bytes, used = bytes, get = λ _ => bv(0, 512), parse = λ x => {
             <- Fault::stuckUnless(modelled(x));
-            Sem::pure(|r| r)
+            Sem::pure(λ r => r)
         })
     }
 
-    fn mask(i: Nat) → XsaveField { plain(8 * i, 8, |r| Table::get(r.mask, KReg(number = Bits::ofNat(3, i))), |x, r| r with { mask = Table::set(r.mask, KReg(number = Bits::ofNat(3, i)), x) }) }
+    fn mask(i: ℕ) → XsaveField { plain(8 * i, 8, λ r => r.mask.get(KReg(number = Bits::ofNat(3, i))), λ x r => r with { mask = r.mask.set(KReg(number = Bits::ofNat(3, i)), x) }) }
 
     // Refuses what a write to the MSR refuses.
-    fn ofMsr(offset: Nat, admit: CpuModel → Bits(64) → Sem(Unit), get: Regs → Bits(64), set: Bits(64) → RegUpdate) → XsaveField {
-        XsaveField(offset = offset, bytes = 8, used = 8, get = |r| Bits::zext(512, get(r)), parse = |x| {
+    fn ofMsr(offset: ℕ, admit: CpuModel → Bits(64) → Sem(Unit), get: Regs → Bits(64), set: Bits(64) → RegUpdate) → XsaveField {
+        XsaveField(offset = offset, bytes = 8, used = 8, get = λ r => Bits::zext(512, get(r)), parse = λ x => {
             <- admit((<- Sem::cpu), Bits::zext(64, x));
             Sem::pure(set(Bits::zext(64, x)))
         })
     }
 
-    fn ofCet(offset: Nat, reg: CetMsr) → XsaveField { ofMsr(offset, |c, x| CetMsr::admit(c, x, reg), |x| CetMsr::read(x.cet, reg), |x, r| r with { cet = CetMsr::assign(r.cet, x, reg) }) }
+    fn ofCet(offset: ℕ, reg: CetMsr) → XsaveField { ofMsr(offset, λ c x => CetMsr::admit(c, x, reg), λ x => CetMsr::read(x.cet, reg), λ x r => r with { cet = CetMsr::assign(r.cet, x, reg) }) }
 
-    fn ofUintr(offset: Nat, reg: UintrMsr) → XsaveField { ofMsr(offset, |c, x| UintrMsr::admit(c, x, reg), |x| UintrMsr::read(x.uintr, reg), |x, r| r with { uintr = UintrMsr::assign(r.uintr, x, reg) }) }
+    fn ofUintr(offset: ℕ, reg: UintrMsr) → XsaveField { ofMsr(offset, λ c x => UintrMsr::admit(c, x, reg), λ x => UintrMsr::read(x.uintr, reg), λ x r => r with { uintr = UintrMsr::assign(r.uintr, x, reg) }) }
 
     // The top bit of the word it shares with a 5-byte register.
     fn uintrFlag → XsaveField {
-        XsaveField(offset = 21, bytes = 3, used = 3, get = |r| Bits::ofFlags(512, [(23, r.uintr.uif)]), parse = |x| {
-            <- Fault::gpIf(bne(Bits::slice(x, 0, 23), bv(0, 23)));
-            Sem::pure(|r| r with { uintr = r.uintr with { uif = Bits::bit(x, 23) } })
+        XsaveField(offset = 21, bytes = 3, used = 3, get = λ r => Bits::ofFlags(512, [(23, r.uintr.uif)]), parse = λ x => {
+            <- Fault::gpIf(bne(x.slice(0, 23), bv(0, 23)));
+            Sem::pure(λ r => r with { uintr = r.uintr with { uif = x.bit(23) } })
         })
     }
 
     // An unsupported configuration restores as the initial one. SDM 1 13.5.14.
-    fn tileShapes → XsaveField { plain(0, 64, |r| Tiles::config(r.tiles), |x, r| r with { tiles = Tiles::withConfig(r.tiles, if Tiles::configures(x) { x } else { bv(0, 512) }) }) }
+    fn tileShapes → XsaveField { plain(0, 64, λ r => r.tiles.config(), λ x r => r with { tiles = r.tiles.withConfig(if Tiles::configures(x) { x } else { bv(0, 512) }) }) }
 
-    fn tileRow(i: Nat) → XsaveField {
-        let t: TReg = TReg(number = Bits::ofNat(3, i / 16));
+    fn tileRow(i: ℕ) → XsaveField {
+        let t: TReg := TReg(number = Bits::ofNat(3, i / 16));
         {
-            let tile: Regs → Tile = |r| Table::get(r.tiles.tile, t);
-            plain(64 * i, 64, |r| Table::get(tile(r).row, Bits::ofNat(4, i)), |x, r| r with { tiles = Tiles::withRows(r.tiles, t, Table::set(tile(r).row, Bits::ofNat(4, i), x)) })
+            let tile: Regs → Tile := λ r => r.tiles.tile.get(t);
+            plain(64 * i, 64, λ r => tile(r).row.get(Bits::ofNat(4, i)), λ x r => r with { tiles = r.tiles.withRows(t, tile(r).row.set(Bits::ofNat(4, i), x)) })
         }
     }
 
-    fn extended(i: Nat) → XsaveField { plain(8 * i, 8, |r| Table::get(r.gpr, Fields::extendedGpr(i)), |x, r| r with { gpr = Table::set(r.gpr, Fields::extendedGpr(i), x) }) }
+    fn extended(i: ℕ) → XsaveField { plain(8 * i, 8, λ r => r.gpr.get(Fields::extendedGpr(i)), λ x r => r with { gpr = r.gpr.set(Fields::extendedGpr(i), x) }) }
 }
 
 namespace XsaveComponent {
-    fn number(x: XsaveComponent) → Nat {
+    fn number(x: XsaveComponent) → ℕ {
         match x {
             x87 => 0,
             sse => 1,
@@ -242,36 +242,36 @@ namespace XsaveComponent {
         }
     }
 
-    fn isIn(k: XsaveComponent, set: Bits(64)) → Bool { Bits::bit(set, number(k)) }
+    fn isIn(k: XsaveComponent, set: Bits(64)) → Bool { set.bit(k.number()) }
 
-    fn among(set: Bits(64)) → List<XsaveComponent> { List::filter(|x| isIn(x, set), [XsaveComponent::x87, XsaveComponent::sse, XsaveComponent::avx, XsaveComponent::bndregs, XsaveComponent::bndcsr, XsaveComponent::opmask, XsaveComponent::zmmHi256, XsaveComponent::hi16Zmm, XsaveComponent::pt, XsaveComponent::pkru, XsaveComponent::pasid, XsaveComponent::cetU, XsaveComponent::cetS, XsaveComponent::hdc, XsaveComponent::uintr, XsaveComponent::lbr, XsaveComponent::hwp, XsaveComponent::tilecfg, XsaveComponent::tiledata, XsaveComponent::apx]) }
+    fn among(set: Bits(64)) → List<XsaveComponent> { List::filter(λ x => x.isIn(set), [XsaveComponent::x87, XsaveComponent::sse, XsaveComponent::avx, XsaveComponent::bndregs, XsaveComponent::bndcsr, XsaveComponent::opmask, XsaveComponent::zmmHi256, XsaveComponent::hi16Zmm, XsaveComponent::pt, XsaveComponent::pkru, XsaveComponent::pasid, XsaveComponent::cetU, XsaveComponent::cetS, XsaveComponent::hdc, XsaveComponent::uintr, XsaveComponent::lbr, XsaveComponent::hwp, XsaveComponent::tilecfg, XsaveComponent::tiledata, XsaveComponent::apx]) }
 
-    fn toBits(ks: List<XsaveComponent>) → Bits(64) { Bits::ofFlags(64, List::map(|k| (number(k), true), ks)) }
+    fn toBits(ks: List<XsaveComponent>) → Bits(64) { Bits::ofFlags(64, List::map(λ k => (k.number(), true), ks)) }
 
     // The model keeps the component's state. It keeps none for monitoring and power controls.
-    fn tracked(k: XsaveComponent) → Bool { ! List::contains([XsaveComponent::pt, XsaveComponent::hdc, XsaveComponent::lbr, XsaveComponent::hwp], k) }
+    fn tracked(k: XsaveComponent) → Bool { ! [XsaveComponent::pt, XsaveComponent::hdc, XsaveComponent::lbr, XsaveComponent::hwp].contains(k) }
 
     // Offsets are from the start of the component. The x87 stack is restored after the word that
     // gives its top. Only the compacted layout treats MXCSR like the rest of its component.
     // The retired MPX registers stay zero and tracing stays off.
     fn contents(a: XsaveView, y: XsaveComponent) → List<XsaveField> {
         match y {
-            x87 => Cons(XsaveField::x87Words, XsaveField::x87Last(a)) ++ List::map(XsaveField::stack, List::range(8)),
-            sse => (if XsaveFormat::isCompacted(a.format) { [XsaveField::mxcsr(a.cpu)] } else { Nil }) ++ XsaveField::vectors(160, 0, Mode::lowVectors(a.mode), 0, 128),
-            avx => XsaveField::vectors(0, 0, Mode::lowVectors(a.mode), 128, 128),
-            bndregs => [XsaveField::absent(64, |x| beq(x, bv(0, 512)))],
-            bndcsr => [XsaveField::absent(16, |x| beq(x, bv(0, 512)))],
+            x87 => [XsaveField::x87Words, ..XsaveField::x87Last(a)] ++ List::map(XsaveField::stack, List::range(8)),
+            sse => (if a.format.isCompacted() { [XsaveField::mxcsr(a.cpu)] } else { [] }) ++ XsaveField::vectors(160, 0, a.mode.lowVectors(), 0, 128),
+            avx => XsaveField::vectors(0, 0, a.mode.lowVectors(), 128, 128),
+            bndregs => [XsaveField::absent(64, λ x => beq(x, bv(0, 512)))],
+            bndcsr => [XsaveField::absent(16, λ x => beq(x, bv(0, 512)))],
             opmask => List::map(XsaveField::mask, List::range(8)),
-            zmmHi256 => XsaveField::vectors(0, 0, Mode::lowVectors(a.mode), 256, 256),
-            hi16Zmm => if Mode::is64Bit(a.mode) { XsaveField::vectors(0, 16, 16, 0, 512) } else { Nil },
-            pkru => [XsaveField::plain(0, 4, |x| x.pkru, |x, r| r with { pkru = x })],
-            pasid => [XsaveField::ofMsr(0, |x, y| MiscMsr::admit(x, y, MiscMsr::pasid), |x| x.pasid, |x, r| r with { pasid = x })],
-            pt => [XsaveField::absent(8, |x| ! Bits::bit(x, 0))],
-            hdc => [XsaveField::absent(8, |_| true)],
-            lbr => [XsaveField::absent(8, |_| true)],
-            hwp => [XsaveField::absent(8, |_| true)],
+            zmmHi256 => XsaveField::vectors(0, 0, a.mode.lowVectors(), 256, 256),
+            hi16Zmm => if a.mode.is64Bit() { XsaveField::vectors(0, 16, 16, 0, 512) } else { [] },
+            pkru => [XsaveField::plain(0, 4, λ x => x.pkru, λ x r => r with { pkru = x })],
+            pasid => [XsaveField::ofMsr(0, λ x y => MiscMsr::admit(x, y, MiscMsr::pasid), λ x => x.pasid, λ x r => r with { pasid = x })],
+            pt => [XsaveField::absent(8, λ x => ! x.bit(0))],
+            hdc => [XsaveField::absent(8, λ _ => true)],
+            lbr => [XsaveField::absent(8, λ _ => true)],
+            hwp => [XsaveField::absent(8, λ _ => true)],
             cetU => [XsaveField::ofCet(0, CetMsr::uCet), XsaveField::ofCet(8, CetMsr::plSsp(Segment::ring3))],
-            cetS => List::map(|i| XsaveField::ofCet(8 * i, CetMsr::plSsp(Bits::ofNat(2, i))), List::range(3)),
+            cetS => List::map(λ i => XsaveField::ofCet(8 * i, CetMsr::plSsp(Bits::ofNat(2, i))), List::range(3)),
             uintr => [XsaveField::ofUintr(0, UintrMsr::handler), XsaveField::ofUintr(8, UintrMsr::stackAdjust), XsaveField::ofUintr(16, UintrMsr::misc) with { bytes = 5 }, XsaveField::uintrFlag, XsaveField::ofUintr(24, UintrMsr::upid), XsaveField::ofUintr(32, UintrMsr::uirr), XsaveField::ofUintr(40, UintrMsr::uitt)],
             tilecfg => [XsaveField::tileShapes],
             tiledata => List::map(XsaveField::tileRow, List::range(128)),
@@ -279,21 +279,21 @@ namespace XsaveComponent {
         }
     }
 
-    fn start(a: XsaveView, k: XsaveComponent) → Nat { XsaveFormat::offset(a.format, a.cpu, number(k)) }
+    fn start(a: XsaveView, k: XsaveComponent) → ℕ { a.format.offset(a.cpu, k.number()) }
 
-    fn fields(a: XsaveView, k: XsaveComponent) → List<XsaveField> { List::map(|c: XsaveField| c with { offset = start(a, k) + c.offset }, contents(a, k)) }
+    fn fields(a: XsaveView, k: XsaveComponent) → List<XsaveField> { List::map(λ(c: XsaveField) => c with { offset = start(a, k) + c.offset }, contents(a, k)) }
 
-    fn agrees(a: XsaveView, r, s: Regs, k: XsaveComponent) → Bool { List::all(contents(a with { pointers = Size32Up::b32 }, k) ++ contents(a with { pointers = Size32Up::b64 }, k), |c| beq(c.get(r), c.get(s))) }
+    fn agrees(a: XsaveView, r, s: Regs, k: XsaveComponent) → Bool { (contents(a with { pointers = Size32Up::b32 }, k) ++ contents(a with { pointers = Size32Up::b64 }, k)).all(λ c => beq(c.get(r), c.get(s))) }
 }
 
 namespace XsaveView {
-    fn extent(a: XsaveView, set: Bits(64)) → Nat { XsaveFormat::extent(a.format, a.cpu, set) }
+    fn extent(a: XsaveView, set: Bits(64)) → ℕ { a.format.extent(a.cpu, set) }
 
     // The standard layout moves MXCSR whenever SSE or AVX state is requested.
-    fn looseFields(a: XsaveView, requested: List<XsaveComponent>) → List<XsaveField> { if (! XsaveFormat::isCompacted(a.format)) && List::any(requested, List::contains([XsaveComponent::sse, XsaveComponent::avx])) { [XsaveField::mxcsr(a.cpu)] } else { Nil } }
+    fn looseFields(a: XsaveView, requested: List<XsaveComponent>) → List<XsaveField> { if (! a.format.isCompacted()) && requested.any([XsaveComponent::sse, XsaveComponent::avx].contains()) { [XsaveField::mxcsr(a.cpu)] } else { [] } }
 }
 
 namespace Regs {
     // Every component in its initial state. SDM 1 13.6.
-    fn xsaveInitial(r: Regs) → Regs { r with { gpr = List::foldl(|t, i| Table::set(t, Fields::extendedGpr(i), bv(0, 64)), r.gpr, List::range(16)), vec = Table::const_(bv(0, 512)), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial, pkru = bv(0, 32), pasid = bv(0, 64), cet = Cet::initial, uintr = Uintr::initial } }
+    fn xsaveInitial(r: Regs) → Regs { r with { gpr = List::foldl(λ t i => t.set(Fields::extendedGpr(i), bv(0, 64)), r.gpr, List::range(16)), vec = Table::const_(bv(0, 512)), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial, pkru = bv(0, 32), pasid = bv(0, 64), cet = Cet::initial, uintr = Uintr::initial } }
 }

@@ -19,10 +19,10 @@ import std::tactic::ground;
 // `seen`, the last finished node first. It goes at most `n` nodes deep.
 fn Graph::explore<V: Compare>(g: Graph<V>, n: ℕ, seen, todo: List<V>) → List<V> {
     match n generalizing (seen, todo) {
-        0 => Nil,
+        0 => [],
         _ + 1 with (deeper) => match todo generalizing (seen) {
-            Nil => Nil,
-            Cons(x, _) with (rest) => if seen.has(x) { rest(seen) } else {
+            [] => [],
+            [x, .._] with (rest) => if seen.has(x) { rest(seen) } else {
                 let below := [x, ..deeper([x, ..seen], g.next(x).elems)];
                 rest(below ++ seen) ++ below
             }
@@ -33,7 +33,7 @@ fn Graph::explore<V: Compare>(g: Graph<V>, n: ℕ, seen, todo: List<V>) → List
 // The same as a relation, without a bound: nothing is left to do, the next node was
 // `seen`, or it is new.
 inductive Search<V: Compare>(g: Graph<V>): List<V> → List<V> → List<V> → Sort {
-    Done(seen: List<V>): Search(g, seen, Nil, Nil),
+    Done(seen: List<V>): Search(g, seen, [], []),
     Skip(seen, todo, found: List<V>, x: V, old: seen.has(x), rest: Search(g, seen, todo, found)): Search(g, seen, [x, ..todo], found),
     Visit(
         seen, todo, inner, later: List<V>,
@@ -64,8 +64,8 @@ namespace Graph<V: Compare> {
         match n generalizing (seen, todo) {
             0 => λ none => false_elim(by omega),
             m + 1 with (deeper) => match todo generalizing (seen) {
-                Nil => λ _ _ => Search::Done(seen),
-                Cons(x, t) with (rest) => λ enough inside => {
+                [] => λ _ _ => Search::Done(seen),
+                [x, ..t] with (rest) => λ enough inside => {
                     have here: x ∈ g.nodes := inside(x, by ground(V.eq_bit(x, x)));
                     have others: (∀ y: V, t.has(y) → y ∈ g.nodes) := λ y m => inside(y, by ground(V.eq_bit(y, x)));
                     if old: seen.has(x) {
@@ -160,16 +160,16 @@ namespace Search<V: Compare> {
 // Each node of `xs` has an edge from an earlier one, or from one in `seen`.
 fn Led<V: Compare>(g: Graph<V>, seen, xs: List<V>) → Sort {
     match xs generalizing (seen) {
-        Nil => Unit,
-        Cons(x, _) with (rest) => (∃ a ∈ seen, g.edge(a, x)) ∧ rest([x, ..seen])
+        [] => Unit,
+        [x, .._] with (rest) => (∃ a ∈ seen, g.edge(a, x)) ∧ rest([x, ..seen])
     }
 }
 
 namespace Led<V: Compare> {
     theorem more(g: Graph<V>, xs, seen, all: List<V>): (∀ a ∈ seen, a ∈ all) → Led(g, seen, xs) → Led(g, all, xs) {
         match xs generalizing (seen, all) {
-            Nil => λ _ h => h,
-            Cons(x, _) with (ih) => λ le h => {
+            [] => λ _ h => h,
+            [x, .._] with (ih) => λ le h => {
                 let ⟨⟨a, m, e⟩, rest⟩ := h;
                 ⟨⟨a, le(a, m), e⟩, ih([x, ..seen], [x, ..all], λ b m => match m {
                     Inl(e) => Inl(e),
@@ -181,8 +181,8 @@ namespace Led<V: Compare> {
 
     theorem join(g: Graph<V>, xs, ys, seen: List<V>): Led(g, seen, xs) → Led(g, seen, ys) → Led(g, seen, xs ++ ys) {
         match xs generalizing (seen) {
-            Nil => λ _ k => k,
-            Cons(x, _) with (ih) => λ h k => ⟨h.left, ih([x, ..seen], h.right, more(g, ys, seen, [x, ..seen], λ _ m => Inr(m), k))⟩
+            [] => λ _ k => k,
+            [x, .._] with (ih) => λ h k => ⟨h.left, ih([x, ..seen], h.right, more(g, ys, seen, [x, ..seen], λ _ m => Inr(m), k))⟩
         }
     }
 }
@@ -192,8 +192,8 @@ theorem Led::earlier<V: Compare>(g: Graph<V>, seen, xs: List<V>, b: V):
     Led(g, seen, xs) → xs.has(b) → seen.has(b) = false → (∃ a: V, g.edge(a, b) ∧ (seen.has(a) ∨ (xs.has(a) ∧ xs.place(a) < xs.place(b))))
 {
     match xs generalizing (seen) {
-        Nil => λ _ none => impossible_ft(none),
-        Cons(x, t) with (ih) => λ led m new => if here: b = x {
+        [] => λ _ none => impossible_ft(none),
+        [x, ..t] with (ih) => λ led m new => if here: b = x {
             let ⟨a, there, e⟩ := led.left;
             rw(here);
             ⟨a, e, Inl(List::has_iff_mem(_, _).mpr(there))⟩
@@ -233,7 +233,7 @@ namespace Graph<V: Compare> {
         let xs := g.reverse_postorder(s);
         have out: (∀ a, b: V, xs.has(a) → g.edge(a, b) → xs.has(b)) := λ a b m e => by ground(Search::closed_below(search, m, e));
         ⟨λ m => match m {
-            Inl(e) => ⟨Nil, e.symm⟩,
+            Inl(e) => ⟨[], e.symm⟩,
             Inr(m) => Search::reaches(search, b, List::has_iff_mem(_, b).mpr(m)),
         }, λ h => List::has_iff_mem(xs, b).mp(Reaches::keeps(λ a => xs.has(a), out, by ground(V.eq_bit(s, s)), h))⟩
     }

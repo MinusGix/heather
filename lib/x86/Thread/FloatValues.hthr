@@ -26,48 +26,48 @@ import x86::Std::List::{ List::zip };
 
 namespace Lanes {
     // Lane `j` of `y` is `f(j)`, for the first `s` lanes.
-    fn Filled({ n: Nat }, w, s: Nat, f: Nat → Bits(w), y: Bits(n)) → Sort { (j, i: Nat) → Lt(j, s) → Lt(i, w) → Lt(w * j + i, n) → Bits::bit(y, w * j + i) == Bits::bit(f(j), i) }
+    fn Filled({ n: ℕ }, w, s: ℕ, f: ℕ → Bits(w), y: Bits(n)) → Sort { (j, i: ℕ) → Lt(j, s) → Lt(i, w) → Lt(w * j + i, n) → y.bit(w * j + i) = f(j).bit(i) }
 
-    theorem last_lane(j, s: Nat, h: j < Succ(s), past: s <= j): s == j { by omega }
+    theorem last_lane(j, s: ℕ, h: j < Succ(s), past: s <= j): s = j { by omega }
 
-    theorem in_next(a, b, c, i, w: Nat, next: b == a + w, h: b <= c, in': i < w): a + i < c { by omega }
+    theorem in_next(a, b, c, i, w: ℕ, next: b = a + w, h: b <= c, in': i < w): a + i < c { by omega }
 
-    theorem before_lane(w, j, s, i: Nat, h: j < s, in': i < w): w * j + i < w * s { in_next(w * j, w * Succ(j), w * s, i, w, mul_succ(w, j).trans(add_comm(w, w * j)), mul_le_mono_l(w, Succ(j), s, h), in') }
+    theorem before_lane(w, j, s, i: ℕ, h: j < s, in': i < w): w * j + i < w * s { in_next(w * j, w * Succ(j), w * s, i, w, mul_succ(w, j).trans(add_comm(w, w * j)), mul_le_mono_l(w, Succ(j), s, h), in') }
 
-    theorem filled_next({ n: Nat }, w, s: Nat, f: Nat → Bits(w), y: Bits(n), h: Filled(w, s, f, y)): Filled(w, Succ(s), f, Bits::splice(y, w * s, f(s))) {
-        |j, i, below, small, in'| match lt_or_ge(j, s) {
-            Inr(past) => eq_subst_r(|j: Nat| Lt(w * j + i, n) → Bits::bit(Bits::splice(y, w * s, f(s)), w * j + i) == Bits::bit(f(j), i), last_lane(j, s, below, past), |in'| Bits::splice_in(y, w * s, f(s), i, small, in'), in'),
+    theorem filled_next({ n: ℕ }, w, s: ℕ, f: ℕ → Bits(w), y: Bits(n), h: Filled(w, s, f, y)): Filled(w, Succ(s), f, y.splice(w * s, f(s))) {
+        λ j i below small in' => match lt_or_ge(j, s) {
+            Inr(past) => eq_subst_r(λ(j: ℕ) => Lt(w * j + i, n) → y.splice(w * s, f(s)).bit(w * j + i) = f(j).bit(i), last_lane(j, s, below, past), λ in' => Bits::splice_in(y, w * s, f(s), i, small, in'), in'),
             Inl(old) => Bits::splice_below(y, w * s, f(s), w * j + i, before_lane(w, j, s, i, old, small), in').trans(h(j, i, old, small, in'))
         }
     }
 
-    theorem filled_all({ n: Nat }, w, k, s: Nat, f: Nat → Bits(w), y: Bits(n), h: Filled(w, s, f, y)): Filled(w, s + k, f, setLanes(y, List::zip(List::range'(s, k), List::map(f, List::range'(s, k))))) {
-        match k generalizing (s, y, h) {
-            Zero => eq_subst_r(|t: Nat| Filled(w, t, f, y), index_here(s), h),
-            Succ(k') => eq_subst_r(|t: Nat| Filled(w, t, f, setLanes(Bits::splice(y, w * s, f(s)), List::zip(List::range'(Succ(s), k'), List::map(f, List::range'(Succ(s), k'))))), succ_moves(s, k'), filled_all(w, k', Succ(s), f, Bits::splice(y, w * s, f(s)), filled_next(w, s, f, y, h)))
+    theorem filled_all({ n: ℕ }, w, k, s: ℕ, f: ℕ → Bits(w), y: Bits(n), h: Filled(w, s, f, y)): Filled(w, s + k, f, setLanes(y, List::range'(s, k).zip(List::map(f, List::range'(s, k))))) {
+        match k {
+            0 => eq_subst_r(λ(t: ℕ) => Filled(w, t, f, y), index_here(s), h),
+            k' + 1 => eq_subst_r(λ(t: ℕ) => Filled(w, t, f, setLanes(y.splice(w * s, f(s)), List::range'(Succ(s), k').zip(List::map(f, List::range'(Succ(s), k'))))), succ_moves(s, k'), filled_all(w, k', Succ(s), f, y.splice(w * s, f(s)), filled_next(w, s, f, y, h)))
         }
     }
 
     // Lane `j` of a vector whose first `k` lanes were set, whatever the others hold.
-    theorem lane_set({ n: Nat }, w, k: Nat, f: Nat → Bits(w), y: Bits(n), j: Nat, h: Lt(j, k), room: Le(w * k, n)): Bits::lane(setLanes(y, List::zip(List::range(k), List::map(f, List::range(k)))), w, j) == f(j) { BitVec::ext_bit_at(w, _, _, |i, small| Bits::slice_bit(setLanes(y, List::zip(List::range(k), List::map(f, List::range(k)))), w * j, w, i, small).trans(filled_all(w, k, 0, f, y, |j, i, none, _, _| false_elim(empty_below(j, none)), j, i, eq_subst_r(|t: Nat| Lt(j, t), from_zero(k), h), small, lt_of_lt_of_le(w * j + i, w * k, n, before_lane(w, j, k, i, h, small), room)))) }
+    theorem lane_set({ n: ℕ }, w, k: ℕ, f: ℕ → Bits(w), y: Bits(n), j: ℕ, h: Lt(j, k), room: Le(w * k, n)): setLanes(y, List::range(k).zip(List::map(f, List::range(k)))).lane(w, j) = f(j) { BitVec::ext_bit_at(w, _, _, λ i small => Bits::slice_bit(setLanes(y, List::range(k).zip(List::map(f, List::range(k)))), w * j, w, i, small).trans(filled_all(w, k, 0, f, y, λ j i none _ _ => false_elim(empty_below(j, none)), j, i, eq_subst_r(λ(t: ℕ) => Lt(j, t), from_zero(k), h), small, lt_of_lt_of_le(w * j + i, w * k, n, before_lane(w, j, k, i, h, small), room)))) }
 
     // What reads the lowest lane as a number takes it from the bottom of the register.
-    theorem lowest_set({ n: Nat }, w: Nat, x: Bits(w), y: Bits(n), room: Le(w, n)): Bits::zext(w, setLanes(y, [(0, x)])) == x {
-        have start: Bits::splice(y, w * 0, x) == Bits::splice(y, 0, x) = map_eq(|t: Nat| Bits::splice(y, t, x), _, _, nothing(w));
-        eq_subst_r(|z: Bits(n)| Bits::zext(w, z) == x, start, BitVec::ext_bit_at(w, _, _, |i, small| Bits::zext_bit(w, Bits::splice(y, 0, x), i, small).trans(map_eq(Bits::bit(Bits::splice(y, 0, x)), _, _, from_zero(i)).trans(Bits::splice_in(y, 0, x, i, small, eq_subst_r(|t: Nat| Lt(t, n), from_zero(i), lt_of_lt_of_le(i, w, n, small, room)))))))
+    theorem lowest_set({ n: ℕ }, w: ℕ, x: Bits(w), y: Bits(n), room: Le(w, n)): Bits::zext(w, setLanes(y, [(0, x)])) = x {
+        have start: y.splice(w * 0, x) = y.splice(0, x) := map_eq(λ(t: ℕ) => y.splice(t, x), _, _, nothing(w));
+        eq_subst_r(λ(z: Bits(n)) => Bits::zext(w, z) = x, start, BitVec::ext_bit_at(w, _, _, λ i small => Bits::zext_bit(w, y.splice(0, x), i, small).trans(map_eq(y.splice(0, x).bit(), _, _, from_zero(i)).trans(Bits::splice_in(y, 0, x, i, small, eq_subst_r(λ(t: ℕ) => Lt(t, n), from_zero(i), lt_of_lt_of_le(i, w, n, small, room)))))))
     }
 }
 
 namespace FloatLanes {
     // The number that a scalar instruction computed.
-    theorem lowest({ widths: List<Nat> }, { n, w, k: Nat }, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(k) → Mxcsr → Nat → FloatResult(w), c: Mxcsr, y: Bits(k), t: Words(widths), room: Le(w, n)): Bits::zext(w, Made::by (widths := Cons(k, widths), result([0], rest, each, c), (y, t))) == (each(t, y, c, 0)).value { map_eq(|z: Bits(n)| Bits::zext(w, z), _, _, Made::is(widths := Cons(k, widths), result([0], rest, each, c), (y, t))).trans(Lanes::lowest_set(w, (each(t, y, c, 0)).value, rest(t), room)) }
+    theorem lowest({ widths: List<ℕ> }, { n, w, k: ℕ }, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(k) → Mxcsr → ℕ → FloatResult(w), c: Mxcsr, y: Bits(k), t: Words(widths), room: Le(w, n)): Bits::zext(w, Made::by (widths := [k, ..widths], result([0], rest, each, c), (y, t))) = (each(t, y, c, 0)).value { map_eq(λ(z: Bits(n)) => Bits::zext(w, z), _, _, Made::is(widths := [k, ..widths], result([0], rest, each, c), (y, t))).trans(Lanes::lowest_set(w, (each(t, y, c, 0)).value, rest(t), room)) }
 
     // Number `j` of those that a packed instruction computed.
-    theorem lane({ widths: List<Nat> }, { n, w, k: Nat }, count: Nat, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(k) → Mxcsr → Nat → FloatResult(w), c: Mxcsr, y: Bits(k), t: Words(widths), j: Nat, h: Lt(j, count), room: Le(w * count, n)): Bits::lane(Made::by (widths := Cons(k, widths), result(List::range(count), rest, each, c), (y, t)), w, j) == (each(t, y, c, j)).value { map_eq(|z: Bits(n)| Bits::lane(z, w, j), _, _, Made::is(widths := Cons(k, widths), result(List::range(count), rest, each, c), (y, t))).trans(Lanes::lane_set(w, count, |i| (each(t, y, c, i)).value, rest(t), j, h, room)) }
+    theorem lane({ widths: List<ℕ> }, { n, w, k: ℕ }, count: ℕ, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(k) → Mxcsr → ℕ → FloatResult(w), c: Mxcsr, y: Bits(k), t: Words(widths), j: ℕ, h: Lt(j, count), room: Le(w * count, n)): Made::by (widths := [k, ..widths], result(List::range(count), rest, each, c), (y, t)).lane(w, j) = (each(t, y, c, j)).value { map_eq(λ(z: Bits(n)) => z.lane(w, j), _, _, Made::is(widths := [k, ..widths], result(List::range(count), rest, each, c), (y, t))).trans(Lanes::lane_set(w, count, λ i => (each(t, y, c, i)).value, rest(t), j, h, room)) }
 }
 
 namespace FloatAsk {
-    theorem lowest_room(sz: Size): Le(Size::bits(sz), 128) {
+    theorem lowest_room(sz: Size): Le(sz.bits(), 128) {
         match sz {
             _ => le_of_leb(_, 128, Refl())
         }
@@ -75,30 +75,30 @@ namespace FloatAsk {
 
     // The lowest number of a register after a scalar instruction. `old` is what it held before, and
     // `x` and `y` are the operands.
-    theorem lowest_value(sz: Size, wide: beq(Size::bits(sz), 16) == false, f: Lanewise(Size::bits(sz)), e: Encoding, right: VecMem, c: Mxcsr, old, x, y: Bits(Size::bits(sz)), rest: Bits(128)): Bits::zext(Size::bits(sz), value(FloatAsk::lowest(sz, wide, f, e, right), c, y, (old, (x, (rest, ()))))) == (f.at(0, c, old, x, y)).value {
-        let a = FloatAsk::lowest(sz, wide, f, e, right);
-        FloatLanes::lowest(widths := a.widths, a.rest, a.each, c, y, (old, (x, (rest, ()))), lowest_room(sz)).trans(map_eq(|y: Bits(Size::bits(sz))| (f.at(0, c, old, x, y)).value, _, _, BitVec::ofNat_toNat(y)))
+    theorem lowest_value(sz: Size, wide: beq(sz.bits(), 16) = false, f: Lanewise(sz.bits()), e: Encoding, right: VecMem, c: Mxcsr, old, x, y: Bits(sz.bits()), rest: Bits(128)): Bits::zext(sz.bits(), FloatAsk::lowest(sz, wide, f, e, right).value(c, y, (old, (x, (rest, ()))))) = (f.at(0, c, old, x, y)).value {
+        let a := FloatAsk::lowest(sz, wide, f, e, right);
+        FloatLanes::lowest(widths := a.widths, a.rest, a.each, c, y, (old, (x, (rest, ()))), lowest_room(sz)).trans(map_eq(λ(y: Bits(sz.bits())) => (f.at(0, c, old, x, y)).value, _, _, BitVec::ofNat_toNat(y)))
     }
 
     // Number `j` of a register after a packed instruction.
-    theorem packed_value(sz: Size, wide: beq(Size::bits(sz), 16) == false, f: Lanewise(Size::bits(sz)), e: Encoding, l: Length, right: VecMem, c: Mxcsr, old, x, y: Bits(Length::bits(l)), j: Nat, h: Lt(j, Length::bits(l) / Size::bits(sz))): Bits::lane(value(FloatAsk::packed(sz, wide, f, e, l, right), c, y, (old, (x, ()))), Size::bits(sz), j) == (f.at(j, c, Bits::lane(old, Size::bits(sz), j), Bits::lane(x, Size::bits(sz), j), Bits::lane(y, Size::bits(sz), j))).value {
-        let a = FloatAsk::packed(sz, wide, f, e, l, right);
-        FloatLanes::lane(widths := a.widths, Length::bits(l) / Size::bits(sz), a.rest, a.each, c, y, (old, (x, ())), j, h, eq_subst_r(|t: Nat| Le(t, Length::bits(l)), Lanes::count(l, sz), le_refl(Length::bits(l))))
+    theorem packed_value(sz: Size, wide: beq(sz.bits(), 16) = false, f: Lanewise(sz.bits()), e: Encoding, l: Length, right: VecMem, c: Mxcsr, old, x, y: Bits(l.bits()), j: ℕ, h: Lt(j, l.bits() / sz.bits())): FloatAsk::packed(sz, wide, f, e, l, right).value(c, y, (old, (x, ()))).lane(sz.bits(), j) = (f.at(j, c, old.lane(sz.bits(), j), x.lane(sz.bits(), j), y.lane(sz.bits(), j))).value {
+        let a := FloatAsk::packed(sz, wide, f, e, l, right);
+        FloatLanes::lane(widths := a.widths, l.bits() / sz.bits(), a.rest, a.each, c, y, (old, (x, ())), j, h, eq_subst_r(λ(t: ℕ) => Le(t, l.bits()), Lanes::count(l, sz), le_refl(l.bits())))
     }
 }
 
 namespace FloatOp {
-    theorem same_as(p: Precision, op: FloatOp, c: Mxcsr): Sigma(|g: (x, y: Bits(FloatFormat::width(Precision::format(p)))) → Bits(FloatFormat::width(Precision::format(p)))| (x, y: Bits(FloatFormat::width(Precision::format(p)))) → g(x, y) == (apply(p, op, c, x, x, y)).value) { (|x, y| (apply(p, op, c, x, x, y)).value, |_, _| Refl()) }
+    theorem same_as(p: Precision, op: FloatOp, c: Mxcsr): Sigma(λ(g: (x, y: Bits(p.format().width())) → Bits(p.format().width())) => (x, y: Bits(p.format().width())) → g(x, y) = (apply(p, op, c, x, x, y)).value) { (λ x y => (apply(p, op, c, x, x, y)).value, λ _ _ => Refl()) }
 
     // What the model makes of two numbers, where `c` is MXCSR. It is folded as in `Made`, so a proof
     // never computes with it, and `on_is` says what it is.
-    fn on(p: Precision, op: FloatOp, c: Mxcsr, x, y: Bits(FloatFormat::width(Precision::format(p)))) → Bits(FloatFormat::width(Precision::format(p))) { (same_as(p, op, c)).fst(x, y) }
+    fn on(p: Precision, op: FloatOp, c: Mxcsr, x, y: Bits(p.format().width())) → Bits(p.format().width()) { (same_as(p, op, c)).fst(x, y) }
 
-    theorem on_is(p: Precision, op: FloatOp, c: Mxcsr, x, y: Bits(FloatFormat::width(Precision::format(p)))): on(p, op, c, x, y) == (apply(p, op, c, x, x, y)).value { (same_as(p, op, c)).snd(x, y) }
+    theorem on_is(p: Precision, op: FloatOp, c: Mxcsr, x, y: Bits(p.format().width())): on(p, op, c, x, y) = (apply(p, op, c, x, x, y)).value { (same_as(p, op, c)).snd(x, y) }
 
     // It ignores what the destination held.
-    theorem computed(p: Precision, op: FloatOp, c: Mxcsr, old, x, y: Bits(FloatFormat::width(Precision::format(p)))): (apply(p, op, c, old, x, y)).value == on(p, op, c, x, y) {
-        have same: (apply(p, op, c, old, x, y)).value == (apply(p, op, c, x, x, y)).value = match op {
+    theorem computed(p: Precision, op: FloatOp, c: Mxcsr, old, x, y: Bits(p.format().width())): (apply(p, op, c, old, x, y)).value = on(p, op, c, x, y) {
+        have same: (apply(p, op, c, old, x, y)).value = (apply(p, op, c, x, x, y)).value := match op {
             _ => Refl()
         };
         same.trans(on_is(p, op, c, x, y).symm)
@@ -106,7 +106,7 @@ namespace FloatOp {
 }
 
 namespace View {
-    fn xmm(v: View, x: Xmm) → Bits(128) { Ymm::low(Vecs::get(v.vec, x)) }
+    fn xmm(v: View, x: Xmm) → Bits(128) { v.vec.get(x).low() }
 }
 
 namespace Double {
@@ -118,14 +118,14 @@ namespace Double {
 
     // The XMM register `r` after ADDSD, MULSD and the like, whose operand held `y`. In AVX `left` is
     // the other operand, and in SSE it is `r`.
-    fn after(op: FloatOp, e: Encoding, right: VecMem, c: Mxcsr, r, left: Bits(128), y: Bits(64)) → Bits(128) { FloatAsk::value(FloatAsk::lowest(Size::b64, Refl(), Lanewise::arith(op, SsePrecision::double), e, right), c, y, (of(r), (of(left), (left, ())))) }
+    fn after(op: FloatOp, e: Encoding, right: VecMem, c: Mxcsr, r, left: Bits(128), y: Bits(64)) → Bits(128) { FloatAsk::lowest(Size::b64, Refl(), Lanewise::arith(op, SsePrecision::double), e, right).value(c, y, (of(r), (of(left), (left, ())))) }
 
     // Its lowest lane is what the operation makes of `x` and `y`. A chain of operations is a chain of
     // these: `h` says what the operation before left in `left`.
-    theorem after_is(op: FloatOp, e: Encoding, right: VecMem, c: Mxcsr, r, left: Bits(128), x, y: Bits(64), h: of(left) == x): of(after(op, e, right, c, r, left, y)) == on(op, c, x, y) { FloatAsk::lowest_value(Size::b64, Refl(), Lanewise::arith(op, SsePrecision::double), e, right, c, of(r), of(left), y, left).trans(FloatOp::computed(Precision::double, op, c, of(r), of(left), y).trans(map_eq(|x: Bits(64)| on(op, c, x, y), _, _, h))) }
+    theorem after_is(op: FloatOp, e: Encoding, right: VecMem, c: Mxcsr, r, left: Bits(128), x, y: Bits(64), h: of(left) = x): of(after(op, e, right, c, r, left, y)) = on(op, c, x, y) { FloatAsk::lowest_value(Size::b64, Refl(), Lanewise::arith(op, SsePrecision::double), e, right, c, of(r), of(left), y, left).trans(FloatOp::computed(Precision::double, op, c, of(r), of(left), y).trans(map_eq(λ(x: Bits(64)) => on(op, c, x, y), _, _, h))) }
 }
 
 // How the ABI starts a program. So a program that never changes MXCSR has every exception masked.
-theorem Mxcsr::usual_masks: Mxcsr::masksAll(Mxcsr::ofBits(bv(0x1F80, 32))) == true { Refl() }
+theorem Mxcsr::usual_masks: Mxcsr::ofBits(bv(0x1F80, 32)).masksAll() { Refl() }
 
-theorem Mxcsr::unmasked_faults: Mxcsr::masksAll(Mxcsr::ofBits(bv(0x1F00, 32))) == false { Refl() }
+theorem Mxcsr::unmasked_faults: Mxcsr::ofBits(bv(0x1F00, 32)).masksAll() = false { Refl() }

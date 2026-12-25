@@ -78,7 +78,7 @@ namespace Field {
 
     fn length(l: Length) → Operands { Operands::blank with { length = Some(l) } }
 
-    fn vexLength(l: VexLength) → Operands { length(VexLength::length(l)) }
+    fn vexLength(l: VexLength) → Operands { length(l.length()) }
 
     fn addressSize(x: Size16Up) → Operands {
         match x {
@@ -92,9 +92,9 @@ namespace Field {
 
     fn mem(a: Address) → Operands { addressSize(a.addressSize) with { seg = Some(a.seg), rm = Some(RmField::mem(a.origin, a.disp, false)) } }
 
-    fn vsib(a: Vsib) → Operands { Operands::join([require(bne(a.addressSize, b16)), addressSize(a.addressSize)]) with { seg = Some(a.seg), rm = Some(RmField::vsib(a.base, Bits::toNat(a.index), a.scale, a.disp)) } }
+    fn vsib(a: Vsib) → Operands { Operands::join([require(bne(a.addressSize, b16)), addressSize(a.addressSize)]) with { seg = Some(a.seg), rm = Some(RmField::vsib(a.base, a.index.toNat(), a.scale, a.disp)) } }
 
-    fn signed({ n: Nat }, bits: Nat, v: Bits(n)) → Operands {
+    fn signed({ n: ℕ }, bits: ℕ, v: Bits(n)) → Operands {
         match Address::signedBytes(bits, v) {
             Some(bytes) => Operands::blank with { imm = bytes },
             None => impossible
@@ -103,7 +103,7 @@ namespace Field {
 
     fn moffs(a: Address) → Operands {
         match a.origin {
-            regs(None, None) => Operands::join([addressSize(a.addressSize), dataSeg(a.seg), signed(Size16Up::bits(a.addressSize), a.disp)]),
+            regs(None, None) => Operands::join([addressSize(a.addressSize), dataSeg(a.seg), signed(a.addressSize.bits(), a.disp)]),
             _ => impossible
         }
     }
@@ -121,11 +121,11 @@ namespace Field {
 
     fn inVvvv(r: RegField) → Operands { Operands::blank with { vvvv = Some(r) } }
 
-    fn inOpcode(r: RegField) → Operands { Operands::blank with { rm = Some(RmField::inOpcode(r)), low = RegField::number(r) % 8 } }
+    fn inOpcode(r: RegField) → Operands { Operands::blank with { rm = Some(RmField::inOpcode(r)), low = r.number() % 8 } }
 
-    fn gpr(r: Gpr) → RegField { RegField::gpr(Gpr::number(r)) }
+    fn gpr(r: Gpr) → RegField { RegField::gpr(r.number()) }
 
-    fn highNumber(x: HighByte) → Nat {
+    fn highNumber(x: HighByte) → ℕ {
         match x {
             ah => 4,
             ch => 5,
@@ -137,7 +137,7 @@ namespace Field {
     fn register({ sz: Size }, x: Reg(sz)) → RegField {
         match x {
             high(r) => RegField::noRex(highNumber(r)),
-            low(sz', r) => if bne(sz', Size::b8) { gpr(r) } else if beq(Gpr::number(r) / 4, 1) { RegField::withRex(Gpr::number(r)) } else { RegField::plain(Gpr::number(r)) }
+            low(sz', r) => if bne(sz', Size::b8) { gpr(r) } else if beq(r.number() / 4, 1) { RegField::withRex(r.number()) } else { RegField::plain(r.number()) }
         }
     }
 
@@ -193,18 +193,18 @@ namespace Field {
         }
     }
 
-    fn unsigned({ n: Nat }, v: Bits(n)) → Operands { Operands::blank with { imm = Bits::toBytes(v) } }
+    fn unsigned({ n: ℕ }, v: Bits(n)) → Operands { Operands::blank with { imm = v.toBytes() } }
 
     // The low bits of `v`, if the others are clear.
-    fn narrowed({ n: Nat }, bits: Nat, v: Bits(n)) → Operands { Operands::join([unsigned(Bits::zext(bits, v)), require(beq(Bits::zext(n, Bits::zext(bits, v)), v))]) }
+    fn narrowed({ n: ℕ }, bits: ℕ, v: Bits(n)) → Operands { Operands::join([unsigned(Bits::zext(bits, v)), require(beq(Bits::zext(n, Bits::zext(bits, v)), v))]) }
 
     fn imm8(v: Byte) → Operands { unsigned(v) }
 
-    fn signedFor(sz: Size, v: Bits(64)) → Operands { signed(min(Size::bits(sz), 32), v) }
+    fn signedFor(sz: Size, v: Bits(64)) → Operands { signed(min(sz.bits(), 32), v) }
 
-    fn imm(sz: Size, v: Bits(Size::bits(sz))) → Operands { signed(min(Size::bits(sz), 32), v) }
+    fn imm(sz: Size, v: Bits(sz.bits())) → Operands { signed(min(sz.bits(), 32), v) }
 
-    fn signedImm8(sz: Size, v: Bits(Size::bits(sz))) → Operands { signed(8, v) }
+    fn signedImm8(sz: Size, v: Bits(sz.bits())) → Operands { signed(8, v) }
 
     fn regSource({ sz: Size }, x: RegImm(sz)) → Operands {
         match x {
@@ -213,7 +213,7 @@ namespace Field {
         }
     }
 
-    fn immSource({ sz: Size }, write: Bits(Size::bits(sz)) → Operands, y: RegImm(sz)) → Operands {
+    fn immSource({ sz: Size }, write: Bits(sz.bits()) → Operands, y: RegImm(sz)) → Operands {
         match y {
             reg(_) => impossible,
             imm(v) => write(v)
@@ -242,7 +242,7 @@ namespace Field {
         }
     }
 
-    fn condCode(x: Cond) → Nat {
+    fn condCode(x: Cond) → ℕ {
         match x {
             overflow => 0,
             noOverflow => 1,
@@ -321,13 +321,13 @@ namespace Field {
         }
     }
 
-    fn vecReg(v: VReg) → Operands { inReg(RegField::vec(Bits::toNat(v))) }
+    fn vecReg(v: VReg) → Operands { inReg(RegField::vec(v.toNat())) }
 
-    fn vvvvVec(v: VReg) → Operands { inVvvv(RegField::vec(Bits::toNat(v))) }
+    fn vvvvVec(v: VReg) → Operands { inVvvv(RegField::vec(v.toNat())) }
 
-    fn vecRm(v: VReg) → Operands { inRm(RegField::vec(Bits::toNat(v))) }
+    fn vecRm(v: VReg) → Operands { inRm(RegField::vec(v.toNat())) }
 
-    fn is4(v: VReg) → Operands { Operands::join([imm8(Prefixes::byte(16 * Bits::toNat(v))), require(blt(Bits::toNat(v), 16)), if blt(Bits::toNat(v), 8) { Operands::blank } else { needing(Need::holds(When::only64)) }]) }
+    fn is4(v: VReg) → Operands { Operands::join([imm8(Prefixes::byte(16 * v.toNat())), require(blt(v.toNat(), 16)), if blt(v.toNat(), 8) { Operands::blank } else { needing(Need::holds(When::only64)) }]) }
 
     fn vecMem(x: VecMem) → Operands {
         match x {
@@ -336,9 +336,9 @@ namespace Field {
         }
     }
 
-    fn mmxReg(m: MReg) → Operands { inReg(RegField::plain(Bits::toNat(m.number))) }
+    fn mmxReg(m: MReg) → Operands { inReg(RegField::plain(m.number.toNat())) }
 
-    fn mmxRm(m: MReg) → Operands { inRm(RegField::plain(Bits::toNat(m.number))) }
+    fn mmxRm(m: MReg) → Operands { inRm(RegField::plain(m.number.toNat())) }
 
     fn mmxMem(x: MmxMem) → Operands {
         match x {
@@ -347,13 +347,13 @@ namespace Field {
         }
     }
 
-    fn maskReg(k: KReg) → Operands { inReg(RegField::plain(Bits::toNat(k.number))) }
+    fn maskReg(k: KReg) → Operands { inReg(RegField::plain(k.number.toNat())) }
 
-    fn vvvvMask(k: KReg) → Operands { inVvvv(RegField::plain(Bits::toNat(k.number))) }
+    fn vvvvMask(k: KReg) → Operands { inVvvv(RegField::plain(k.number.toNat())) }
 
-    fn maskRm(k: KReg) → Operands { inRm(RegField::plain(Bits::toNat(k.number))) }
+    fn maskRm(k: KReg) → Operands { inRm(RegField::plain(k.number.toNat())) }
 
-    fn mergeMask(k: Option<Writemask>) → Operands { Operands::blank with { mask = Option::map(|x| Writemask::reg(x).number, k) } }
+    fn mergeMask(k: Option<Writemask>) → Operands { Operands::blank with { mask = Option::map(λ x => x.reg().number, k) } }
 
     fn masking(x: Masking) → Operands {
         match x {
@@ -398,7 +398,7 @@ namespace Field {
 
     fn modeByte(x: Option<RoundMode>) → Byte {
         match x {
-            Some(mode) => Bits::zext(8, RoundMode::toBits(mode)),
+            Some(mode) => Bits::zext(8, mode.toBits()),
             None => bv(4, 8)
         }
     }

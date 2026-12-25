@@ -13,8 +13,8 @@ theorem gcd_computes: gcd(1071, 462) = 21 { Refl() }
 
 // Also in a type: `h` is an equation once `gcd` has its value.
 theorem gcd_computes_in_a_type(h: match gcd(9, 6) {
-    Zero => Unit,
-    Succ(n) => n = 5,
+    0 => Unit,
+    n + 1 => n = 5,
 }): 2 = 5 { h }
 
 theorem gcd_zero(a: ℕ): gcd(a, 0) = a { Refl() }
@@ -28,7 +28,7 @@ theorem gcd_step(a, b: ℕ, h: 0 < b): gcd(a, b) = gcd(b, a % b) {
 // for all pairs. Proofs about `gcd` go the way that the algorithm goes.
 theorem euclid(P: ℕ → ℕ → Sort, base: ∀ a: ℕ, P(a, 0), step: ∀ a, b: ℕ, 0 < b → P(b, a % b) → P(a, b), a, b: ℕ): P(a, b) {
     let claim: ℕ → Sort := λ n => ∀ a: ℕ, P(a, n);
-    let all := Nat::strong_induction(claim, λ n smaller a => match n generalizing (smaller) {
+    let all := Nat::strong_induction(claim, λ n smaller a => match n {
         0 => base(a),
         k + 1 => step(a, Succ(k), by omega, smaller(a % Succ(k), by omega, Succ(k))),
     });
@@ -175,7 +175,7 @@ theorem lcm_divides({ a, b, m: ℕ }, h: a ∣ m, g: b ∣ m): lcm(a, b) ∣ m {
 }
 
 // The two numbers of Bézout's identity, found on the way.
-fn bezout(a, b: ℕ) → Pair<Int, Int> decreases b {
+fn bezout(a, b: ℕ) → Int × Int decreases b {
     if b = 0 { (1, 0) } else {
         let ⟨x, y⟩ := bezout(b, a % b);
         (y, x - OfNat(a / b) * y)

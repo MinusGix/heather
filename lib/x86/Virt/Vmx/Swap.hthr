@@ -45,38 +45,38 @@ import x86::Std::List::{ List::filter };
 
 namespace Swap {
     // Bit 48 is for metrics.
-    fn counterEnables(c: CpuModel) → Sem(Pair<Bits(64), Bits(64)>) {
-        let sure = Bits::setBit(IntelMsr::counterBits(c), 48, (<- PlatformMsr::hasMetrics));
-        Sem::pure((sure, if CpuModel::hidesCounters(c) { Masks::bitsBelow(49) } else { sure }))
+    fn counterEnables(c: CpuModel) → Sem(Bits(64) × Bits(64)) {
+        let sure := IntelMsr::counterBits(c).setBit(48, (<- PlatformMsr::hasMetrics));
+        Sem::pure((sure, if c.hidesCounters() { Masks::bitsBelow(49) } else { sure }))
     }
 
     // Leaf 1CH lists the filters by privilege, by kind of branch and for calls. SDM 1 21.3,
     // 3B 21.1.2.
-    fn branchFilterBits(c: CpuModel) → Pair<Bits(64), Bits(64)> {
-        let filters: List<Pair<Nat, List<Nat>>> = [(0, [1, 2]), (1, List::range'(16, 7)), (2, [3])];
+    fn branchFilterBits(c: CpuModel) → Bits(64) × Bits(64) {
+        let filters: List<ℕ × List<ℕ>> := [(0, [1, 2]), (1, List::range'(16, 7)), (2, [3])];
         {
-            let sure = Masks::bitsAt(Cons(0, List::flatMap(|x| x.snd, List::filter(|x| Bits::bit(c.cpuid(0x1C, 0).ebx, x.fst), filters))));
-            (sure, if CpuModel::has(c, Feature::hypervisor) { bv(0x7F000F, 64) } else { sure })
+            let sure := Masks::bitsAt([0, ..List::flatMap(λ x => x.snd, List::filter(λ x => c.cpuid(0x1C, 0).ebx.bit(x.fst), filters))]);
+            (sure, if c.has(Feature::hypervisor) { bv(0x7F000F, 64) } else { sure })
         }
     }
 
     // Bits that are accepted wherever they are defined, and the bits that may be defined.
     // SDM 3C Table 36-6, 4 Table 2-2.
-    fn loadableBits(c: CpuModel) → Sem(List<Pair<Nat, Pair<Bits(64), Bits(64)>>>) { Sem::pure([(IntelMsr::perfGlobalCtrl, (<- counterEnables(c))), (IntelMsr::bndcfgs, (Masks::everyBit, BitVec::complement(bv(0xFFC, 64)))), (IntelMsr::rtitCtl, (Masks::bitsAt([0, 2, 3, 10, 11, 13]), bv(0x180FFFF8F7BFFFF, 64))), (IntelMsr::lbrCtl, branchFilterBits(c))]) }
+    fn loadableBits(c: CpuModel) → Sem(List<ℕ × Bits(64) × Bits(64)>) { Sem::pure([(IntelMsr::perfGlobalCtrl, (<- counterEnables(c))), (IntelMsr::bndcfgs, (Masks::everyBit, bv(0xFFC, 64).complement())), (IntelMsr::rtitCtl, (Masks::bitsAt([0, 2, 3, 10, 11, 13]), bv(0x180FFFF8F7BFFFF, 64))), (IntelMsr::lbrCtl, branchFilterBits(c))]) }
 
-    fn keptInMsr(c: CpuModel, index: Nat, v: Bits(64)) → Bits(64) { if beq(index, IntelMsr::bndcfgs) { CpuModel::signExtend(c, v) } else { v } }
+    fn keptInMsr(c: CpuModel, index: ℕ, v: Bits(64)) → Bits(64) { if beq(index, IntelMsr::bndcfgs) { c.signExtend(v) } else { v } }
 
     // The `defined` bits of the value last written, unless hardware cleared them; it keeps
     // PERF_GLOBAL_CTRL from counter version 4 on, but for bit 3 where transactions may use counter 3.
     // Writes to RTIT_CTL and LBR_CTL, and those of XRSTORS, are not tracked. SDM 3B 20.4.7.
-    fn lastWritten(index: Nat, defined: Bits(64)) → Sem(Bits(64)) {
+    fn lastWritten(index: ℕ, defined: Bits(64)) → Sem(Bits(64)) {
         let rule <- Fault::orStuck((<- PlatformMsr::described(Bits::ofNat(32, index))));
-        let tracked = ! List::contains([IntelMsr::rtitCtl, IntelMsr::lbrCtl], index);
-        let v <- Virt::orAny(Option::filter(|_| tracked, (<- PlatformMsr::held(Bits::ofNat(32, index)))));
+        let tracked := ! [IntelMsr::rtitCtl, IntelMsr::lbrCtl].contains(index);
+        let v <- Virt::orAny(Option::filter(λ _ => tracked, (<- PlatformMsr::held(Bits::ofNat(32, index)))));
         let c <- Sem::cpu;
-        let kept = keptInMsr(c, index, v & defined & (BitVec::complement(rule.unmodelled)));
-        let stays = beq(index, IntelMsr::perfGlobalCtrl) && blt(3, CpuModel::counterVersion(c));
-        let shared = if c.lacksMsr(Bits::ofNat(32, IntelMsr::tsxForceAbort)) { bv(0, 64) } else { Masks::bitsAt([3]) };
+        let kept := keptInMsr(c, index, v & defined & (rule.unmodelled.complement()));
+        let stays := beq(index, IntelMsr::perfGlobalCtrl) && blt(3, c.counterVersion());
+        let shared := if c.lacksMsr(Bits::ofNat(32, IntelMsr::tsxForceAbort)) { bv(0, 64) } else { Masks::bitsAt([3]) };
         if stays { Masks::disturb(shared, kept) } else { Sem::anyOf(bv(0, 64), [kept]) }
     }
 }
@@ -91,16 +91,16 @@ inductive VmcsRegister {
     uinv,
     cet(reg: CetMsr),
     fred(reg: FredMsr),
-    platform(index: Nat)
+    platform(index: ℕ)
 }
 
 namespace VmcsRegister {
     fn read(x: VmcsRegister) → Sem(Bits(64)) {
         match x {
-            dr7 => { Sem::pure(Dr7::toBits((<- Sem::regs).debug.dr7)) },
+            dr7 => { Sem::pure((<- Sem::regs).debug.dr7.toBits()) },
             debugCtl => { DebugMsr::read((<- Sem::regs).debug, DebugMsr::debugCtl) },
             pat => { Sem::pure((<- Sem::regs).pat) },
-            efer => { Sem::pure(Efer::toBits((<- Sem::regs).efer)) },
+            efer => { Sem::pure((<- Sem::regs).efer.toBits()) },
             pkrs => { Sem::pure(Bits::zext(64, (<- Sem::regs).pkrs)) },
             ssp => { Sem::pure((<- Sem::regs).ssp) },
             uinv => { Sem::pure(Bits::zext(64, (<- Sem::regs).uintr.uinv)) },
@@ -118,22 +118,22 @@ namespace VmcsRegister {
     // Unlike WRMSR this never faults. NXE may be loaded though disabled (Intel erratum SKX56).
     fn write(v: Bits(64), y: VmcsRegister) → Sem(Unit) {
         match y {
-            dr7 => Sem::modifyRegs(|r| r with { debug = r.debug with { dr7 = Dr7::ofBits(v) } }),
+            dr7 => Sem::modifyRegs(λ r => r with { debug = r.debug with { dr7 = Dr7::ofBits(v) } }),
             debugCtl => {
                 <- Fault::stuckUnless(beq(v & DebugMsr::debugCtlRule((<- Sem::cpu)).unmodelled, bv(0, 64)));
-                Sem::modifyRegs(|r| r with { debug = r.debug with { debugCtl = DebugCtl::ofBits(v) } })
+                Sem::modifyRegs(λ r => r with { debug = r.debug with { debugCtl = DebugCtl::ofBits(v) } })
             },
-            pat => Sem::modifyRegs(|r| r with { pat = v }),
+            pat => Sem::modifyRegs(λ r => r with { pat = v }),
             efer => {
-                let dropped <- if Efer::known(v).nxe { MsrSwitch::applies(MsrSwitch::noExecuteOff) } else { Sem::pure(false) };
-                <- Sem::modifyRegs(|r| r with { efer = Efer::known(v) });
-                Sem::when(dropped, Sem::maybe(Sem::modifyRegs(|r| r with { efer = r.efer with { nxe = false } })))
+                let dropped <- if Efer::known(v).nxe { MsrSwitch::noExecuteOff.applies() } else { Sem::pure(false) };
+                <- Sem::modifyRegs(λ r => r with { efer = Efer::known(v) });
+                Sem::when(dropped, Sem::modifyRegs(λ r => r with { efer = r.efer with { nxe = false } }).maybe())
             },
-            pkrs => Sem::modifyRegs(|r| r with { pkrs = Bits::zext(32, v) }),
-            ssp => Sem::modifyRegs(|r| r with { ssp = v }),
-            uinv => Registers::setUintr(|u| u with { uinv = Bits::zext(8, v) }),
-            cet(reg) => Sem::modifyRegs(|r| r with { cet = CetMsr::assign(r.cet, v, reg) }),
-            fred(reg) => Sem::modifyRegs(FredDelivery::setFred(|f| FredMsr::assign(v, f, reg))),
+            pkrs => Sem::modifyRegs(λ r => r with { pkrs = Bits::zext(32, v) }),
+            ssp => Sem::modifyRegs(λ r => r with { ssp = v }),
+            uinv => Registers::setUintr(λ u => u with { uinv = Bits::zext(8, v) }),
+            cet(reg) => Sem::modifyRegs(λ r => r with { cet = CetMsr::assign(r.cet, v, reg) }),
+            fred(reg) => Sem::modifyRegs(FredDelivery::setFred(λ f => FredMsr::assign(v, f, reg))),
             platform(index) => {
                 let rule <- Fault::orStuck((<- PlatformMsr::described(Bits::ofNat(32, index))));
                 <- Fault::stuckUnless(beq(v & rule.unmodelled, bv(0, 64)));
@@ -142,11 +142,11 @@ namespace VmcsRegister {
         }
     }
 
-    fn Places → Sort { List<Pair<Nat, VmcsRegister>> }
+    fn Places → Sort { List<ℕ × VmcsRegister> }
 
-    fn fredIn(field: Nat → Nat) → Places { List::map(|x| (field(x.snd), VmcsRegister::fred(x.fst)), List::zipIdx([FredMsr::config, FredMsr::rsp(bv(1, 2)), FredMsr::rsp(bv(2, 2)), FredMsr::rsp(bv(3, 2)), FredMsr::stklvls, FredMsr::ssp1, FredMsr::ssp2, FredMsr::ssp3])) }
+    fn fredIn(field: ℕ → ℕ) → Places { List::map(λ x => (field(x.snd), VmcsRegister::fred(x.fst)), [FredMsr::config, FredMsr::rsp(bv(1, 2)), FredMsr::rsp(bv(2, 2)), FredMsr::rsp(bv(3, 2)), FredMsr::stklvls, FredMsr::ssp1, FredMsr::ssp2, FredMsr::ssp3].zipIdx()) }
 
-    fn cetFrom(field: Nat) → Places { [(field, VmcsRegister::cet(CetMsr::sCet)), (field + 2, VmcsRegister::ssp), (field + 4, VmcsRegister::cet(CetMsr::isstAddr))] }
+    fn cetFrom(field: ℕ) → Places { [(field, VmcsRegister::cet(CetMsr::sCet)), (field + 2, VmcsRegister::ssp), (field + 4, VmcsRegister::cet(CetMsr::isstAddr))] }
 
     fn debugControls → Places { [(Vmcs::guestDr7, VmcsRegister::dr7), (Vmcs::guestDebugCtl, VmcsRegister::debugCtl)] }
 
@@ -161,69 +161,69 @@ namespace VmcsRegister {
     fn speculation → VmcsRegister { VmcsRegister::platform(MsrRule::specCtrl) }
 
     // An exit saves these wherever their fields exist.
-    fn alwaysSaved → List<Pair<VmxControl, Places>> { [(VmxControl::loadBndcfgs, [(Vmcs::guestBndcfgs, bounds)]), (VmxControl::loadRtitCtl, [(Vmcs::guestRtitCtl, trace)]), (VmxControl::loadLbrCtl, [(Vmcs::guestLbrCtl, branches)]), (VmxControl::loadUinv, [(Vmcs::guestUinv, VmcsRegister::uinv)]), (VmxControl::loadGuestCet, cetFrom(Vmcs::guestCet)), (VmxControl::loadGuestPkrs, [(Vmcs::guestPkrs, VmcsRegister::pkrs)]), (VmxControl::loadGuestSpecCtrl, [(Vmcs::guestSpecCtrl, speculation)])] }
+    fn alwaysSaved → List<VmxControl × Places> { [(VmxControl::loadBndcfgs, [(Vmcs::guestBndcfgs, bounds)]), (VmxControl::loadRtitCtl, [(Vmcs::guestRtitCtl, trace)]), (VmxControl::loadLbrCtl, [(Vmcs::guestLbrCtl, branches)]), (VmxControl::loadUinv, [(Vmcs::guestUinv, VmcsRegister::uinv)]), (VmxControl::loadGuestCet, cetFrom(Vmcs::guestCet)), (VmxControl::loadGuestPkrs, [(Vmcs::guestPkrs, VmcsRegister::pkrs)]), (VmxControl::loadGuestSpecCtrl, [(Vmcs::guestSpecCtrl, speculation)])] }
 
     // Loaded at entry, and not reset by every exit.
-    fn outlastingEntry → List<Pair<VmxControl, Places>> { [(VmxControl::loadGuestPerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::loadGuestPat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::loadGuestEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::loadGuestFred, fredIn(Vmcs::guestFred))] ++ alwaysSaved }
+    fn outlastingEntry → List<VmxControl × Places> { [(VmxControl::loadGuestPerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::loadGuestPat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::loadGuestEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::loadGuestFred, fredIn(Vmcs::guestFred))] ++ alwaysSaved }
 
-    fn loadedAtEntry → List<Pair<VmxControl, Places>> { Cons((VmxControl::loadDebug, debugControls), outlastingEntry) }
+    fn loadedAtEntry → List<VmxControl × Places> { [(VmxControl::loadDebug, debugControls), ..outlastingEntry] }
 
-    fn savedAtExit → List<Pair<VmxControl, Places>> { [(VmxControl::saveDebug, debugControls), (VmxControl::savePerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::savePat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::saveEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::saveFred, fredIn(Vmcs::guestFred))] }
+    fn savedAtExit → List<VmxControl × Places> { [(VmxControl::saveDebug, debugControls), (VmxControl::savePerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::savePat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::saveEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::saveFred, fredIn(Vmcs::guestFred))] }
 
-    fn loadedAtExit → List<Pair<VmxControl, Places>> { [(VmxControl::loadHostPerf, [(Vmcs::hostPerfControl, perf)]), (VmxControl::loadHostPat, [(Vmcs::hostPat, VmcsRegister::pat)]), (VmxControl::loadHostEfer, [(Vmcs::hostEfer, VmcsRegister::efer)]), (VmxControl::loadHostCet, cetFrom(Vmcs::hostCet)), (VmxControl::loadHostPkrs, [(Vmcs::hostPkrs, VmcsRegister::pkrs)]), (VmxControl::loadHostFred, fredIn(Vmcs::hostFred)), (VmxControl::loadHostSpecCtrl, [(Vmcs::hostSpecCtrl, speculation)])] }
+    fn loadedAtExit → List<VmxControl × Places> { [(VmxControl::loadHostPerf, [(Vmcs::hostPerfControl, perf)]), (VmxControl::loadHostPat, [(Vmcs::hostPat, VmcsRegister::pat)]), (VmxControl::loadHostEfer, [(Vmcs::hostEfer, VmcsRegister::efer)]), (VmxControl::loadHostCet, cetFrom(Vmcs::hostCet)), (VmxControl::loadHostPkrs, [(Vmcs::hostPkrs, VmcsRegister::pkrs)]), (VmxControl::loadHostFred, fredIn(Vmcs::hostFred)), (VmxControl::loadHostSpecCtrl, [(Vmcs::hostSpecCtrl, speculation)])] }
 
-    fn clearedAtExit → List<Pair<VmxControl, List<VmcsRegister>>> { [(VmxControl::clearBndcfgs, [bounds]), (VmxControl::clearRtitCtl, [trace]), (VmxControl::clearLbrCtl, [branches]), (VmxControl::clearUinv, [VmcsRegister::uinv])] }
+    fn clearedAtExit → List<VmxControl × List<VmcsRegister>> { [(VmxControl::clearBndcfgs, [bounds]), (VmxControl::clearRtitCtl, [trace]), (VmxControl::clearLbrCtl, [branches]), (VmxControl::clearUinv, [VmcsRegister::uinv])] }
 }
 
 namespace Swap {
     // SDM 3C 26.8.
-    fn checkTracing(index: Bits(32)) → Sem(Unit) { Fault::gpIf(beq(Bits::toNat(index), IntelMsr::rtitCtl) && (! VmxSupport::tracesInVmx((<- Sem::cpu).vmx))) }
+    fn checkTracing(index: Bits(32)) → Sem(Unit) { Fault::gpIf(beq(index.toNat(), IntelMsr::rtitCtl) && (! (<- Sem::cpu).vmx.tracesInVmx())) }
 }
 
 namespace Vmcs {
     // The last exit said that the guest should not be resumed. SDM 3C 30.2.1.
-    fn lostGuest(v: Vmcs) → Bool { beq(Bits::field(Vmcs::get(v, Vmcs::exitReason), 0, 16), VmxExit::instructionTimeout) && Bits::bit(Vmcs::get(v, Vmcs::exitQualification), 0) }
+    fn lostGuest(v: Vmcs) → Bool { beq(v.get(Vmcs::exitReason).field(0, 16), VmxExit::instructionTimeout) && v.get(Vmcs::exitQualification).bit(0) }
 
-    fn select<α>(v: Vmcs, rows: List<Pair<VmxControl, List<α>>>) → List<α> { List::flatMap(|x| x.snd, List::filter(|x| Vmcs::has(v, x.fst), rows)) }
+    fn select<α>(v: Vmcs, rows: List<VmxControl × List<α>>) → List<α> { List::flatMap(λ x => x.snd, List::filter(λ x => v.has(x.fst), rows)) }
 
-    fn loadPlace(v: Vmcs, x: Pair<Nat, VmcsRegister>) → Sem(Unit) { VmcsRegister::write(Vmcs::get(v, x.fst), x.snd) }
+    fn loadPlace(v: Vmcs, x: ℕ × VmcsRegister) → Sem(Unit) { VmcsRegister::write(v.get(x.fst), x.snd) }
 
-    fn sysenter(v: Vmcs, cs, rsp, rip: Nat) → Sysenter { Sysenter(cs = Selector::ofBits(Bits::slice(Vmcs::get(v, cs), 0, 16)), rsp = Vmcs::get(v, rsp), rip = Vmcs::get(v, rip), spare = Bits::slice(Vmcs::get(v, cs), 16, 16)) }
+    fn sysenter(v: Vmcs, cs, rsp, rip: ℕ) → Sysenter { Sysenter(cs = Selector::ofBits(v.get(cs).slice(0, 16)), rsp = v.get(rsp), rip = v.get(rip), spare = v.get(cs).slice(16, 16)) }
 
     // The addresses of the 16-byte entries. A list longer than advised has no defined effect.
     // SDM 3D A.6.
-    fn msrEntries(v: Vmcs, area, count: Nat) → Sem(List<PAddr>) {
-        let n = Bits::toNat(Vmcs::get(v, count));
-        <- Fault::stuckUnless(ble(n, VmxSupport::msrListLimit((<- Sem::cpu).vmx)));
-        Sem::pure(List::map(|x| Bits::toNat(Vmcs::get(v, area)) + (16 * x), List::range(n)))
+    fn msrEntries(v: Vmcs, area, count: ℕ) → Sem(List<PAddr>) {
+        let n := v.get(count).toNat();
+        <- Fault::stuckUnless(ble(n, (<- Sem::cpu).vmx.msrListLimit()));
+        Sem::pure(List::map(λ x => v.get(area).toNat() + (16 * x), List::range(n)))
     }
 
     // The microcode registers may be refused. SDM 4 Table 2-2.
-    fn listedMsr(refused: List<Nat>, a: PAddr) → Sem(Bits(32)) {
+    fn listedMsr(refused: List<ℕ>, a: PAddr) → Sem(Bits(32)) {
         let index <- Virt::loadPhysical(64, a);
-        <- Fault::gpIf(bne(index >> 32, bv(0, 64)) || beq(index >> 8, bv(8, 64)) || List::contains(refused, Bits::toNat(index)));
+        <- Fault::gpIf(bne(index >> 32, bv(0, 64)) || beq(index >> 8, bv(8, 64)) || refused.contains(index.toNat()));
         <- Fault::gpIf((<- Sem::showsIf(Choice::listsRefusePastApic, beq(index >> 11, bv(1, 64)))));
-        <- Fault::mayGpIf(List::contains([IntelMsr::biosUpdateTrigger, IntelMsr::biosSignId], Bits::toNat(index)));
+        <- Fault::mayGpIf([IntelMsr::biosUpdateTrigger, IntelMsr::biosSignId].contains(index.toNat()));
         Sem::pure(Bits::zext(32, index))
     }
 
-    fn shadowsMsr(v: Vmcs, index: Bits(32)) → Bool { Vmcs::has(v, VmxControl::virtualSpecCtrl) && beq(Bits::toNat(index), MsrRule::specCtrl) }
+    fn shadowsMsr(v: Vmcs, index: Bits(32)) → Bool { v.has(VmxControl::virtualSpecCtrl) && beq(index.toNat(), MsrRule::specCtrl) }
 
     fn storeMsr(v: Vmcs, a: PAddr) → Sem(Unit) {
         let index <- listedMsr([IntelMsr::smbase], a);
-        let seen <- Msr::read(Msr::ofIndex(index));
-        let x <- if beq(Bits::toNat(index), IntelMsr::perfGlobalCtrl) { VmcsRegister::read(VmcsRegister::perf) } else { Sem::pure(seen) };
-        Virt::storePhysical(a + 8, (<- if shadowsMsr(v, index) { Sem::anyBits(64) } else { Sem::pure(x) }))
+        let seen <- Msr::ofIndex(index).read();
+        let x <- if beq(index.toNat(), IntelMsr::perfGlobalCtrl) { VmcsRegister::perf.read() } else { Sem::pure(seen) };
+        Virt::storePhysical(a + 8, (<- if v.shadowsMsr(index) { Sem::anyBits(64) } else { Sem::pure(x) }))
     }
 
     fn loadMsr(a: PAddr) → Sem(Bits(32)) {
         let index <- listedMsr([IntelMsr::smmMonitorCtl, 0xC0000100, 0xC0000101], a);
-        let msr = Msr::ofIndex(index);
+        let msr := Msr::ofIndex(index);
         <- Swap::checkTracing(index);
-        <- Fault::stuckIf((<- Sem::showsIf(Choice::missingListedMsrFatal, ! Msr::spec(msr).implemented(CpuModel::asReported((<- Sem::cpu))))));
-        <- Msr::write(msr, (<- Virt::loadPhysical(64, a + 8)));
+        <- Fault::stuckIf((<- Sem::showsIf(Choice::missingListedMsrFatal, ! msr.spec().implemented((<- Sem::cpu).asReported()))));
+        <- msr.write((<- Virt::loadPhysical(64, a + 8)));
         Sem::pure(index)
     }
 
-    fn loadGuestMsr(v: Vmcs, a: PAddr) → Sem(Unit) { Sem::when(shadowsMsr(v, (<- loadMsr(a))), { VmcsRegister::write((<- Sem::anyBits(64)), VmcsRegister::speculation) }) }
+    fn loadGuestMsr(v: Vmcs, a: PAddr) → Sem(Unit) { Sem::when(v.shadowsMsr((<- loadMsr(a))), { VmcsRegister::write((<- Sem::anyBits(64)), VmcsRegister::speculation) }) }
 }

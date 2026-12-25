@@ -15,30 +15,30 @@ record VmxRoot {
     region: PAddr,
     current: Option<PAddr>,
     // The structures held on the chip until VMCLEAR.
-    active: List<Pair<PAddr, Vmcs>>,
+    active: List<PAddr × Vmcs>,
     // Each of them as its last exit left it. VMRESUME may skip checks of fields unchanged since.
-    left: List<Pair<PAddr, Vmcs>>
+    left: List<PAddr × Vmcs>
 }
 
 // When a loop of PAUSE instructions began, and when it last paused.
 record PauseLoop {
-    first: Nat,
-    last: Nat
+    first: ℕ,
+    last: ℕ
 }
 
 // When a deep wait began, and when the preemption timer was then due.
 record DeepWait {
-    since: Nat,
-    due: Nat
+    since: ℕ,
+    due: ℕ
 }
 
 // When the present instruction may time out, when a chain of exceptions is sure to, how long
 // the chain is, and how many exceptions and restarts there have been since the time started.
 record Timeout {
-    earliest: Nat,
-    latest: Nat,
-    chained: Nat,
-    retries: Nat
+    earliest: ℕ,
+    latest: ℕ,
+    chained: ℕ,
+    retries: ℕ
 }
 
 namespace Timeout {
@@ -70,7 +70,7 @@ record VmxGuest {
     // The virtual PPR. The page need not show it before the exit.
     priority: Bits(8),
     // The register of the virtual APIC that was written, until the write takes effect.
-    apicWrite: Option<Nat>,
+    apicWrite: Option<ℕ>,
     // A string instruction reached the APIC-access page, and does one element next.
     oneElement: Bool,
     pauses: Option<PauseLoop>,

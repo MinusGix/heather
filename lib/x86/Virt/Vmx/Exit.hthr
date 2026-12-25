@@ -51,7 +51,7 @@ import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
     // The lease is on a VMXON region or an active VMCS, and so outlasts the guest's run.
-    fn makes(x: VmxRoot, y: Lease) → Bool { List::any(Cons(x.region, List::map(|z| z.fst, x.active)), |a| ble(a, y.start) && ble(y.start, a + 8)) }
+    fn makes(x: VmxRoot, y: Lease) → Bool { [x.region, ..List::map(λ z => z.fst, x.active)].any(λ a => ble(a, y.start) && ble(y.start, a + 8)) }
 }
 
 namespace Exit {
@@ -63,31 +63,31 @@ namespace VmxGuest {
     // The processor touches memory no more, so it keeps no leases and walks no tables.
     fn abort<α>(g: VmxGuest, indicator: Bits(32)) → Sem(α) {
         <- Virt::storePhysical(g.address + 4, indicator);
-        <- Virt::setLeases(|_| Nil);
+        <- Virt::setLeases(λ _ => []);
         <- Virt::setMode(VirtMode::vmxAborted);
-        <- Sem::modifyRegs(|r| r with { cr0 = r.cr0 with { pg = false } });
+        <- Sem::modifyRegs(λ r => r with { cr0 = r.cr0 with { pg = false } });
         Virt::resume(ActivityState::shutdown)
     }
 
-    fn selectorIn(v: Vmcs, field: Nat) → Selector { Selector::ofBits(Bits::zext(16, Vmcs::get(v, field))) }
+    fn selectorIn(v: Vmcs, field: ℕ) → Selector { Selector::ofBits(Bits::zext(16, v.get(field))) }
 
     fn hostRegs(v: Vmcs, r: Regs) → Regs {
-        let long = Vmcs::has(v, VmxControl::host64);
+        let long := v.has(VmxControl::host64);
         {
-            let cr4 = Cr4::ofBits(Vmcs::get(v, Vmcs::hostCr4));
+            let cr4 := Cr4::ofBits(v.get(Vmcs::hostCr4));
             {
-                let code = selectorIn(v, Vmcs::hostSelector(Seg::cs));
-                Breakpoint::resetDue(false, r) with { cr0 = Cr0::ofBits(Vmcs::get(v, Vmcs::hostCr0)) with { cd = r.cr0.cd, nw = r.cr0.nw }, cr3 = Cr3::ofBits(Vmcs::get(v, Vmcs::hostCr3)), cr4 = cr4 with { pae = cr4.pae || long, pcide = cr4.pcide && long, fred = cr4.fred && long }, efer = r.efer with { lma = long, lme = long }, debug = r.debug with { dr7 = Dr7::ofBits(bv(0, 64)), debugCtl = DebugCtl::ofBits(bv(0, 64)) }, sysenter = Vmcs::sysenter(v, Vmcs::hostSysenterCs, Vmcs::hostSysenterEsp, Vmcs::hostSysenterEip), cs = if long { Segment::flatCode64(code, Segment::ring0) } else { Segment::flatCode32(code, Segment::ring0) }, cpl = Segment::ring0, tr = Tss(toSystemSegment = SystemSegment(selector = selectorIn(v, Vmcs::hostTrSelector), table = SystemTable(base = Vmcs::get(v, Vmcs::hostTrBase), limit = bv(0x67, 32)), accessRights = bv(0x8B, 16)), size = Size16To32::b32), ldtr = SystemSegment::empty(Selector::null(Segment::ring0)), gdtr = TableRegister(base = Vmcs::get(v, Vmcs::hostGdtrBase), limit = bv(0xFFFF, 16)), idtr = TableRegister(base = Vmcs::get(v, Vmcs::hostIdtrBase), limit = bv(0xFFFF, 16)), gpr = Table::set(r.gpr, Gpr::rsp, Vmcs::get(v, Vmcs::hostRsp)), rip = Vmcs::get(v, Vmcs::hostRip), flags = Flags::ofBits(bv(0, 64)), systemFlags = SystemFlags::ofBits(bv(0, 64)), interruptShadow = InterruptShadow::none, delivering = None, monitored = Nil }
+                let code := selectorIn(v, Vmcs::hostSelector(Seg::cs));
+                Breakpoint::resetDue(false, r) with { cr0 = Cr0::ofBits(v.get(Vmcs::hostCr0)) with { cd = r.cr0.cd, nw = r.cr0.nw }, cr3 = Cr3::ofBits(v.get(Vmcs::hostCr3)), cr4 = cr4 with { pae = cr4.pae || long, pcide = cr4.pcide && long, fred = cr4.fred && long }, efer = r.efer with { lma = long, lme = long }, debug = r.debug with { dr7 = Dr7::ofBits(bv(0, 64)), debugCtl = DebugCtl::ofBits(bv(0, 64)) }, sysenter = v.sysenter(Vmcs::hostSysenterCs, Vmcs::hostSysenterEsp, Vmcs::hostSysenterEip), cs = if long { Segment::flatCode64(code, Segment::ring0) } else { Segment::flatCode32(code, Segment::ring0) }, cpl = Segment::ring0, tr = Tss(toSystemSegment = SystemSegment(selector = selectorIn(v, Vmcs::hostTrSelector), table = SystemTable(base = v.get(Vmcs::hostTrBase), limit = bv(0x67, 32)), accessRights = bv(0x8B, 16)), size = Size16To32::b32), ldtr = SystemSegment::empty(Selector::null(Segment::ring0)), gdtr = TableRegister(base = v.get(Vmcs::hostGdtrBase), limit = bv(0xFFFF, 16)), idtr = TableRegister(base = v.get(Vmcs::hostIdtrBase), limit = bv(0xFFFF, 16)), gpr = r.gpr.set(Gpr::rsp, v.get(Vmcs::hostRsp)), rip = v.get(Vmcs::hostRip), flags = Flags::ofBits(bv(0, 64)), systemFlags = SystemFlags::ofBits(bv(0, 64)), interruptShadow = InterruptShadow::none, delivering = None, monitored = [] }
             }
         }
     }
 
     fn loadHostData(v: Vmcs, seg: Seg) → Sem(Unit) {
-        let s = selectorIn(v, Vmcs::hostSelector(seg));
-        let given = Option::map(Vmcs::get(v), List::lookup(seg, [(Seg::fs, Vmcs::hostFsBase), (Seg::gs, Vmcs::hostGsBase)]));
-        if ! Selector::isNull(s) { SegmentLoad::setSegment(seg, Segment::flatData(s, Segment::ring0) with { base = Option::getD(given, bv(0, 64)) }) } else {
-            let other = CpuModel::signExtend((<- Sem::cpu), (<- Sem::anyBits(64)));
-            let x <- Exit::anyUnusable(s, Option::getD(Option::filter(|_| Vmcs::has(v, VmxControl::host64), given), other));
+        let s := selectorIn(v, Vmcs::hostSelector(seg));
+        let given := Option::map(v.get(), List::lookup(seg, [(Seg::fs, Vmcs::hostFsBase), (Seg::gs, Vmcs::hostGsBase)]));
+        if ! s.isNull() { SegmentLoad::setSegment(seg, Segment::flatData(s, Segment::ring0) with { base = given.getD(bv(0, 64)) }) } else {
+            let other := (<- Sem::cpu).signExtend((<- Sem::anyBits(64)));
+            let x <- Exit::anyUnusable(s, Option::filter(λ _ => v.has(VmxControl::host64), given).getD(other));
             SegmentLoad::setSegment(seg, if beq(seg, Seg::ss) { x with { dpl = Segment::ring0 } } else { x })
         }
     }
@@ -97,73 +97,73 @@ namespace VmxGuest {
         let r <- Sem::regs;
         <- PageRoot::checkShortRoot(Regs::paging(r));
         let bad <- PageRoot::badPdptes(Regs::paging(r), (<- PageRoot::pdptes(Regs::paging(r))));
-        let same = Paging::usesPae(Regs::paging(before)) && beq(Cr3::toBits(before.cr3), Cr3::toBits(r.cr3));
-        let fail = abort(g, VmxAbort::pdptes);
-        Sem::when(List::any(bad, PageEntry::present), if same { Sem::maybe(fail) } else { fail })
+        let same := Regs::paging(before).usesPae() && beq(before.cr3.toBits(), r.cr3.toBits());
+        let fail := g.abort(VmxAbort::pdptes);
+        Sem::when(bad.any(PageEntry::present), if same { fail.maybe() } else { fail })
     }
 
-    fn withLog(v: Vmcs) → Sem(Vmcs) { if Vmcs::has(v, VmxControl::pml) { Sem::pure(Vmcs::set(v, Vmcs::pmlIndex, (<- Virt::closeLog(Vmcs::get(v, Vmcs::pmlAddress), Vmcs::get(v, Vmcs::pmlIndex))))) } else { Sem::pure(v) } }
+    fn withLog(v: Vmcs) → Sem(Vmcs) { if v.has(VmxControl::pml) { Sem::pure(v.set(Vmcs::pmlIndex, (<- Virt::closeLog(v.get(Vmcs::pmlAddress), v.get(Vmcs::pmlIndex))))) } else { Sem::pure(v) } }
 
     // Also ends an entry that fails. SDM 3C 29.8.
     fn loadHost<α>(g: VmxGuest, saved: Vmcs) → Sem(α) {
         let v <- withLog(saved);
         let before <- Sem::regs;
-        <- Virt::setLeases(List::filter(VmxRoot::makes(g.root)));
-        <- Registers::writeApic(|a| a with { preemptionTimer = PreemptionTimer::stopped });
+        <- Virt::setLeases(List::filter(g.root.makes()));
+        <- Registers::writeApic(λ a => a with { preemptionTimer = PreemptionTimer::stopped });
         <- Sem::modifyRegs(hostRegs(v));
         <- Sem::forM(loadHostData(v), [Seg::es, Seg::ss, Seg::ds, Seg::fs, Seg::gs]);
-        <- Sem::forM(Vmcs::loadPlace(v), Vmcs::select(v, VmcsRegister::loadedAtExit));
-        <- Sem::forM(VmcsRegister::write(bv(0, 64)), Vmcs::select(v, VmcsRegister::clearedAtExit));
-        <- Virt::setVirt(|s| s with { mode = VirtMode::vmxRoot(VmxRoot::hold(g.root, g.address, v)), injected = None });
-        <- Virt::leaveSpace(Some(Vmcs::space(v, (<- Sem::startRegs), VmxSupport::eptVpid((<- Sem::cpu).vmx))));
-        <- checkHostPdptes(g, before);
-        <- Sem::forM(|a| Sem::onFault(Sem::void(Vmcs::loadMsr(a)), |_| abort(g, VmxAbort::loadingMsrs)), (<- Vmcs::msrEntries(v, Vmcs::exitMsrLoad, Vmcs::exitMsrLoadCount)));
+        <- Sem::forM(v.loadPlace(), v.select(VmcsRegister::loadedAtExit));
+        <- Sem::forM(VmcsRegister::write(bv(0, 64)), v.select(VmcsRegister::clearedAtExit));
+        <- Virt::setVirt(λ s => s with { mode = VirtMode::vmxRoot(g.root.hold(g.address, v)), injected = None });
+        <- Virt::leaveSpace(Some(v.space((<- Sem::startRegs), (<- Sem::cpu).vmx.eptVpid())));
+        <- g.checkHostPdptes(before);
+        <- Sem::forM(λ a => Vmcs::loadMsr(a).void().onFault(λ _ => g.abort(VmxAbort::loadingMsrs)), (<- v.msrEntries(Vmcs::exitMsrLoad, Vmcs::exitMsrLoadCount)));
         Virt::resume(ActivityState::active)
     }
 
-    fn apic(g: VmxGuest) → VirtualApic { Bits::toNat(Vmcs::get(g.vmcs, Vmcs::virtualApic)) }
+    fn apic(g: VmxGuest) → VirtualApic { g.vmcs.get(Vmcs::virtualApic).toNat() }
 
-    fn delivers(g: VmxGuest) → Bool { Vmcs::has(g.vmcs, VmxControl::interruptDelivery) }
+    fn delivers(g: VmxGuest) → Bool { g.vmcs.has(VmxControl::interruptDelivery) }
 
-    fn savePpr(g: VmxGuest) → Sem(Unit) { VirtualApic::write(apic(g), VirtualApic::ppr, Bits::zext(32, g.priority)) }
+    fn savePpr(g: VmxGuest) → Sem(Unit) { g.apic().write(VirtualApic::ppr, Bits::zext(32, g.priority)) }
 
     // The guest's own write to the virtual APIC breaks no lease.
-    fn excuseWrite(g: VmxGuest, during: Virt::ExitContext) → Sem(Unit) { Sem::when(Option::isSome(during.apicWrite), Virt::release([apic(g)])) }
+    fn excuseWrite(g: VmxGuest, during: Virt::ExitContext) → Sem(Unit) { Sem::when(during.apicWrite.isSome(), Virt::release([g.apic()])) }
 
     // FRED 11.6.3 says that a delivery cut short changes no state, unlike SDM 3C 30.1. While stepping,
     // blocking by STI is not restored, as the exit need not save the pending step that goes with it.
     fn mayUndoBlocking → Sem(Unit) {
         let start <- Sem::startRegs;
-        <- Sem::when(beq(start.interruptShadow, InterruptShadow::sti) && (! Regs::stepsInstructions(start)), Sem::maybe(Sem::modifyRegs(|r| r with { interruptShadow = InterruptShadow::sti })));
-        Sem::maybe(Sem::modifyRegs(|r| r with { nmiBlocked = start.nmiBlocked }))
+        <- Sem::when(beq(start.interruptShadow, InterruptShadow::sti) && (! Regs::stepsInstructions(start)), Sem::modifyRegs(λ r => r with { interruptShadow = InterruptShadow::sti }).maybe());
+        Sem::modifyRegs(λ r => r with { nmiBlocked = start.nmiBlocked }).maybe()
     }
 
     // After a time-out that reports the guest as lost, the guest fields that the exit writes and the
     // general registers hold any value. SDM 3C 30.2.1.
     fn loseGuest(fields: VmcsFields) → Sem(VmcsFields) {
-        <- Sem::forM(|k| { Registers::setGpr(Gpr::ofNumber(k), (<- Sem::anyBits(64))) }, List::range(32));
-        VmxGuest::anyFields(List::filter(Vmcs::holdsGuest, List::map(|x| x.fst, fields)))
+        <- Sem::forM(λ k => { Registers::setGpr(Gpr::ofNumber(k), (<- Sem::anyBits(64))) }, List::range(32));
+        VmxGuest::anyFields(List::filter(Vmcs::holdsGuest, List::map(λ x => x.fst, fields)))
     }
 
     // An instruction that exits clears RF. A delivery or #MF ends the delay after STI or MOV SS.
     fn exit<α>(g: VmxGuest, x: VmxExit, during: Virt::ExitContext) → Sem(α) {
-        <- excuseWrite(g, during);
+        <- g.excuseWrite(during);
         <- Virt::checkLeases;
-        <- Sem::when(delivers(g), savePpr(g));
-        <- Sem::when(Option::isSome(x.nextRip), Progress::clearResumeFlag);
-        let delivering = Option::isSome(during.event) || Option::isSome((<- Sem::regs).delivering);
-        <- Sem::when(delivering || VmxExit::byVector(x, VectorOf::x87Error), Sem::modifyRegs(|r| r with { interruptShadow = InterruptShadow::none }));
+        <- Sem::when(g.delivers(), g.savePpr());
+        <- Sem::when(x.nextRip.isSome(), Progress::clearResumeFlag);
+        let delivering := during.event.isSome() || (<- Sem::regs).delivering.isSome();
+        <- Sem::when(delivering || x.byVector(VectorOf::x87Error), Sem::modifyRegs(λ r => r with { interruptShadow = InterruptShadow::none }));
         <- Sem::when(delivering && (<- Sem::regs).cr4.fred, mayUndoBlocking);
         <- Sem::when(! Regs::in64BitMode((<- Sem::regs)), Registers::usuallyKeepUpperHalves(Choice::exitLosesUpperHalves));
         <- SegmentLoad::mayDropUpperRsp;
-        let kept = (<- Sem::cpu).vmx.kept;
-        let fields = ((<- VmxGuest::report(g, x, during)) ++ (<- VmxGuest::guestState(g, x, during))) ++ x.details;
-        let lost <- if Vmcs::lostGuest(Vmcs::setAll(g.vmcs, fields)) { loseGuest(fields) } else { Sem::pure(Nil) };
-        let v = Vmcs::setAll(g.vmcs, List::map(|f| (f.fst, f.snd & kept(f.fst)), fields ++ lost));
-        <- Sem::forM(|a| Sem::onFault(Vmcs::storeMsr(v, a), |_| abort(g, VmxAbort::storingMsrs)), (<- Vmcs::msrEntries(v, Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount)));
-        <- Sem::when((<- Sem::regs).efer.lma && (! Vmcs::has(v, VmxControl::host64)), { abort(g, (<- Sem::anyOf(VmxAbort::pdptes, [VmxAbort::leavingLongMode]))) });
-        <- Sem::modifyRegs(|r| r with { nmiBlocked = VmxExit::byVector(x, VectorOf::nmi) || (r.nmiBlocked && (! Vmcs::has(v, VmxControl::virtualNmis))) });
-        let left = Cons((g.address, v), List::filter(|y| bne(y.fst, g.address), g.root.left));
-        loadHost(g with { root = g.root with { left = left } }, v)
+        let kept := (<- Sem::cpu).vmx.kept;
+        let fields := ((<- g.report(x, during)) ++ (<- g.guestState(x, during))) ++ x.details;
+        let lost <- if g.vmcs.setAll(fields).lostGuest() { loseGuest(fields) } else { Sem::pure([]) };
+        let v := g.vmcs.setAll(List::map(λ f => (f.fst, f.snd & kept(f.fst)), fields ++ lost));
+        <- Sem::forM(λ a => v.storeMsr(a).onFault(λ _ => g.abort(VmxAbort::storingMsrs)), (<- v.msrEntries(Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount)));
+        <- Sem::when((<- Sem::regs).efer.lma && (! v.has(VmxControl::host64)), { g.abort((<- Sem::anyOf(VmxAbort::pdptes, [VmxAbort::leavingLongMode]))) });
+        <- Sem::modifyRegs(λ r => r with { nmiBlocked = x.byVector(VectorOf::nmi) || (r.nmiBlocked && (! v.has(VmxControl::virtualNmis))) });
+        let left := [(g.address, v), ..List::filter(λ y => bne(y.fst, g.address), g.root.left)];
+        (g with { root = g.root with { left = left } }).loadHost(v)
     }
 }

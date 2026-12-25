@@ -18,12 +18,12 @@ namespace Native {
 
             // 0: the room, then the n arguments, of which k are things, n + 1: how many pages, n + 2: the heap. What `main` returns comes behind n + 3, the heap as it is
             // then. `at_` says which of the things are the errors.
-            fn did_end(n, k: Nat) → Raw { Raw::jump(1, Outline::from_on(n + 4, Succ(k))) }
+            fn did_end(n, k: ℕ) → Raw { Raw::jump(1, Outline::from_on(n + 4, Succ(k))) }
 
             // The things are n + 4 and so on. Then come the status and the errors.
-            fn ran_end(n, k, at_: Nat) → Raw {
-                let m = n + 4 + k;
-                Raw::block([Ty::word(Width::w8), Ty::thing(Lent::errors)], Raw::call(Errors::out_of_memory::native.routine, [n + 4 + at_], [0]), Raw::jump(0, Cons(m, Outline::from_on(n + 4, k).replace(at_, m + 1))))
+            fn ran_end(n, k, at_: ℕ) → Raw {
+                let m := n + 4 + k;
+                Raw::block([Ty::word(Width::w8), Ty::thing(Lent::errors)], Raw::call(Errors::out_of_memory::native.routine, [n + 4 + at_], [0]), Raw::jump(0, [m, ..Outline::from_on(n + 4, k).replace(at_, m + 1)]))
             }
 
             // # What it does, on lists of values
@@ -32,107 +32,107 @@ namespace Native {
             fn count_value(count: u64) → Value { Value::mk(Ty::word(Width::w64), count) }
 
             // The table when the routine starts.
-            fn first_table(mem: List<u64>, vs: List<Value>) → Table<Value> { Table::push_all(Cons(words_value(mem), vs))(Table::empty()) }
+            fn first_table(mem: List<u64>, vs: List<Value>) → Table<Value> { Table::push_all([words_value(mem), ..vs])(Table::empty) }
 
-            fn heap_table(mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>) → Table<Value> { Table::push(Table::push(first_table(mem, vs), count_value(count)), words_value(words)) }
+            fn heap_table(mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>) → Table<Value> { first_table(mem, vs).push(count_value(count)).push(words_value(words)) }
 
-            struct Heap_table(n: Nat, mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>) {
-                size: (heap_table(mem, vs, count, words)).size == n + 3,
-                args: vals_at(heap_table(mem, vs, count, words), Cons(n + 1, Cons(n + 2, Outline::from_on(1, n)))) == Some(Cons(count_value(count), Cons(words_value(words), vs)))
+            struct Heap_table(n: ℕ, mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>) {
+                size: (heap_table(mem, vs, count, words)).size = n + 3,
+                args: vals_at(heap_table(mem, vs, count, words), [n + 1, n + 2, ..Outline::from_on(1, n)]) = Some([count_value(count), words_value(words), ..vs])
             }
 
-            theorem and_one({ n, x: Nat }, k: Nat, is: x == n + k): x + 1 == n + Succ(k) { by omega }
+            theorem and_one({ n, x: ℕ }, k: ℕ, is: x = n + k): x + 1 = n + Succ(k) { by omega }
 
-            theorem one_first(n: Nat): 0 + Succ(n) == n + 1 { by omega }
+            theorem one_first(n: ℕ): 0 + Succ(n) = n + 1 { by omega }
 
             theorem heap_there(mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>): Heap_table(vs.len(), mem, vs, count, words) {
-                let n = vs.len();
-                let t0 = first_table(mem, vs);
-                let t1 = Table::push(t0, count_value(count));
-                let t2 = Table::push(t1, words_value(words));
-                have s0: t0.size == n + 1 = (size_all(Cons(words_value(mem), vs))(Table::empty())).trans(one_first(n));
-                have s1: t1.size == n + 2 = and_one(1, s0);
-                have things: vals_at(t0, Outline::from_on(1, n)) == Some(vs) = newest_all(vs)(Table::push(Table::empty(), words_value(mem)));
-                have c: Table::get(t2, n + 1) == Some(count_value(count)) = grows_one(t1, words_value(words))(n + 1, _, (mapped(Table::get(t1), s0.symm)).trans(Table::get_newest(t0, count_value(count))));
-                have w: Table::get(t2, n + 2) == Some(words_value(words)) = (mapped(Table::get(t2), s1.symm)).trans(Table::get_newest(t1, words_value(words)));
-                Heap_table::mk(and_one(2, s1), vals_cons(c, vals_cons(w, vals_grow(|x, y, is| grows_one(t1, words_value(words))(x, y, grows_one(t0, count_value(count))(x, y, is)), Outline::from_on(1, n))(vs, things))))
+                let n := vs.len();
+                let t0 := first_table(mem, vs);
+                let t1 := t0.push(count_value(count));
+                let t2 := t1.push(words_value(words));
+                have s0: t0.size = n + 1 := (size_all([words_value(mem), ..vs])(Table::empty)).trans(one_first(n));
+                have s1: t1.size = n + 2 := and_one(1, s0);
+                have things: vals_at(t0, Outline::from_on(1, n)) = Some(vs) := newest_all(vs)(Table::push(Table::empty, words_value(mem)));
+                have c: t2.get(n + 1) = Some(count_value(count)) := grows_one(t1, words_value(words))(n + 1, _, (mapped(t1.get(), s0.symm)).trans(Table::get_newest(t0, count_value(count))));
+                have w: t2.get(n + 2) = Some(words_value(words)) := (mapped(t2.get(), s1.symm)).trans(Table::get_newest(t1, words_value(words)));
+                Heap_table::mk(and_one(2, s1), vals_cons(c, vals_cons(w, vals_grow(λ x y is => grows_one(t1, words_value(words))(x, y, grows_one(t0, count_value(count))(x, y, is)), Outline::from_on(1, n))(vs, things))))
             }
 
             // First the heap is made.
-            fn made_heap(D: Does(), Q: End(), mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>, made: Does_so(D, fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]), ends: Raw, on: Ends(D, ends, heap_table(mem, vs, count, words), Q)) → Ends(D, Raw::set(Native::Op::word(Width::w64, count), Nil, Raw::block([Buf], Raw::call(fixed_new::native.routine, [vs.len() + 1, 0], [0]), ends)), first_table(mem, vs), Q) {
-                let n = vs.len();
-                let t0 = first_table(mem, vs);
-                let t1 = Table::push(t0, count_value(count));
-                have s0: t0.size == n + 1 = (size_all(Cons(words_value(mem), vs))(Table::empty())).trans(one_first(n));
-                have c: Table::get(t1, n + 1) == Some(count_value(count)) = (mapped(Table::get(t1), s0.symm)).trans(Table::get_newest(t0, count_value(count)));
-                have room: Table::get(t1, 0) == Some(words_value(mem)) = grows_one(t0, count_value(count))(0, _, grows_all(vs)(Table::push(Table::empty(), words_value(mem)))(0, _, Table::get_newest(Table::empty(), words_value(mem))));
-                ends_set(D, Native::Op::word(Width::w64, count), Nil, (), Refl(), (), ends_block(D, [Buf], ends_call(D, fixed_new::native.routine, [n + 1, 0], [0], [count_value(count), words_value(mem)], vals_cons(c, vals_cons(room, Refl())), 0, 0, [words_value(words)], made, Refl(), on)))
+            fn made_heap(D: Does, Q: End, mem: List<u64>, vs: List<Value>, count: u64, words: List<u64>, made: Does_so(D, fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]), ends: Raw, on: Ends(D, ends, heap_table(mem, vs, count, words), Q)) → Ends(D, Raw::set(Native::Op::word(Width::w64, count), [], Raw::block([Buf], Raw::call(fixed_new::native.routine, [vs.len() + 1, 0], [0]), ends)), first_table(mem, vs), Q) {
+                let n := vs.len();
+                let t0 := first_table(mem, vs);
+                let t1 := t0.push(count_value(count));
+                have s0: t0.size = n + 1 := (size_all([words_value(mem), ..vs])(Table::empty)).trans(one_first(n));
+                have c: t1.get(n + 1) = Some(count_value(count)) := (mapped(t1.get(), s0.symm)).trans(Table::get_newest(t0, count_value(count)));
+                have room: t1.get(0) = Some(words_value(mem)) := grows_one(t0, count_value(count))(0, _, grows_all(vs)(Table::push(Table::empty, words_value(mem)))(0, _, Table::get_newest(Table::empty, words_value(mem))));
+                ends_set(D, Native::Op::word(Width::w64, count), [], (), Refl(), (), ends_block(D, [Buf], ends_call(D, fixed_new::native.routine, [n + 1, 0], [0], [count_value(count), words_value(mem)], vals_cons(c, vals_cons(room, Refl())), 0, 0, [words_value(words)], made, Refl(), on)))
             }
 
-            theorem both_numbers<A>(f: Nat → Nat → A, { a, b, c, d: Nat }, p: a == b, q: c == d): f(a, c) == f(b, d) { (mapped(|a: Nat| f(a, c), p)).trans(mapped(f(b), q)) }
+            theorem both_numbers<A>(f: ℕ → ℕ → A, { a, b, c, d: ℕ }, p: a = b, q: c = d): f(a, c) = f(b, d) { (mapped(λ(a: ℕ) => f(a, c), p)).trans(mapped(f(b), q)) }
 
             // `main` came back.
-            fn did_ends(D: Does(), mem: List<u64>, vs: List<Value>, count: u64, words, after: List<u64>, ys: List<Value>, k: Nat, long: ys.len() == Succ(k), f: Native::Routine, us, ws: List<Ty>, ran: Raw, does_: Does_so(D, f, Cons(count_value(count), Cons(words_value(words), vs)), 0, Cons(words_value(after), ys))) → Ends(D, Raw::block(us, Raw::block(ws, Raw::call(f, Cons(vs.len() + 1, Cons(vs.len() + 2, Outline::from_on(1, vs.len()))), [0, 1]), did_end(vs.len(), k)), ran), heap_table(mem, vs, count, words), |j, zs| Pair<j == 0, zs == ys>) {
-                let n = vs.len();
-                let h = heap_there(mem, vs, count, words);
-                let t2 = heap_table(mem, vs, count, words);
-                let t3 = Table::push(t2, words_value(after));
-                have s3: t3.size == n + 4 = and_one(3, h.size);
-                have there: vals_at(Table::push_all(ys)(t3), Outline::from_on(n + 4, Succ(k))) == Some(ys) = (both_numbers(|a: Nat, b: Nat| vals_at(Table::push_all(ys)(t3), Outline::from_on(a, b)), s3.symm, long.symm)).trans(newest_all(ys)(t3));
-                ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, h.args, 0, 0, Cons(words_value(after), ys), does_, Refl(), ends_jump(D, 1, Outline::from_on(n + 4, Succ(k)), ys, there, (Refl(), Refl())))))
+            fn did_ends(D: Does, mem: List<u64>, vs: List<Value>, count: u64, words, after: List<u64>, ys: List<Value>, k: ℕ, long: ys.len() = Succ(k), f: Native::Routine, us, ws: List<Ty>, ran: Raw, does_: Does_so(D, f, [count_value(count), words_value(words), ..vs], 0, [words_value(after), ..ys])) → Ends(D, Raw::block(us, Raw::block(ws, Raw::call(f, [vs.len() + 1, vs.len() + 2, ..Outline::from_on(1, vs.len())], [0, 1]), did_end(vs.len(), k)), ran), heap_table(mem, vs, count, words), λ j zs => (j = 0) × (zs = ys)) {
+                let n := vs.len();
+                let h := heap_there(mem, vs, count, words);
+                let t2 := heap_table(mem, vs, count, words);
+                let t3 := t2.push(words_value(after));
+                have s3: t3.size = n + 4 := and_one(3, h.size);
+                have there: vals_at(Table::push_all(ys)(t3), Outline::from_on(n + 4, Succ(k))) = Some(ys) := (both_numbers(λ(a: ℕ, b: ℕ) => vals_at(Table::push_all(ys)(t3), Outline::from_on(a, b)), s3.symm, long.symm)).trans(newest_all(ys)(t3));
+                ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, h.args, 0, 0, [words_value(after), ..ys], does_, Refl(), ends_jump(D, 1, Outline::from_on(n + 4, Succ(k)), ys, there, (Refl(), Refl())))))
             }
 
-            theorem value_at(t: Table<Value>, xs: List<Nat>): (vs: List<Value>) → vals_at(t, xs) == Some(vs) → (i: Nat) → (v: Value) → (x: Nat) → vs.get(i) == Some(v) → xs.get(i) == Some(x) → Table::get(t, x) == Some(v) {
+            theorem value_at(t: Table<Value>, xs: List<ℕ>): (vs: List<Value>) → vals_at(t, xs) = Some(vs) → (i: ℕ) → (v: Value) → (x: ℕ) → vs.get(i) = Some(v) → xs.get(i) = Some(x) → t.get(x) = Some(v) {
                 match xs {
-                    Nil => |_, _, _, _, x, _, no| Option::none_ne_some(x, no, _),
-                    Cons(y, xs) with (ih) => |vs, is, i, v, x, there| {
-                        let s = vals_split(is);
-                        have there2: Cons(s.v, s.rest).get(i) == Some(v) = (mapped(|vs: List<Value>| vs.get(i), s.is_)).trans(there);
-                        match i generalizing (there2) {
-                            Zero => |here| (mapped(Table::get(t), (Option::some_inj(_, _, here)).symm)).trans(s.one.trans(there2)),
-                            Succ(i) => |later| ih(s.rest, s.more, i, v, x, there2, later)
+                    [] => λ _ _ _ _ x _ no => Option::none_ne_some(x, no, _),
+                    [y, ..xs] with (ih) => λ vs is i v x there => {
+                        let s := vals_split(is);
+                        have there2: Cons(s.v, s.rest).get(i) = Some(v) := (mapped(λ(vs: List<Value>) => vs.get(i), s.is_)).trans(there);
+                        match i {
+                            0 => λ here => (mapped(t.get(), (Option::some_inj(_, _, here)).symm)).trans(s.one.trans(there2)),
+                            i + 1 => λ later => ih(s.rest, s.more, i, v, x, there2, later)
                         }
                     }
                 }
             }
 
-            theorem values_replaced(t: Table<Value>, x: Nat, v: Value, there: Table::get(t, x) == Some(v), xs: List<Nat>): (vs: List<Value>) → (i: Nat) → vals_at(t, xs) == Some(vs) → vals_at(t, xs.replace(i, x)) == Some(vs.replace(i, v)) {
+            theorem values_replaced(t: Table<Value>, x: ℕ, v: Value, there: t.get(x) = Some(v), xs: List<ℕ>): (vs: List<Value>) → (i: ℕ) → vals_at(t, xs) = Some(vs) → vals_at(t, xs.replace(i, x)) = Some(vs.replace(i, v)) {
                 match xs {
-                    Nil => |vs, i, is| carry(|vs: List<Value>| vals_at(t, (Nil::<Nat>).replace(i, x)) == Some(vs.replace(i, v)), _, _, Option::some_inj(_, _, is), Refl()),
-                    Cons(y, xs) with (ih) => |vs, i, is| {
-                        let s = vals_split(is);
-                        have one: vals_at(t, Cons(y, xs).replace(i, x)) == Some(Cons(s.v, s.rest).replace(i, v)) = match i {
-                            Zero => vals_cons(there, s.more),
-                            Succ(i) => vals_cons(s.one, ih(s.rest, i, s.more))
+                    [] => λ vs i is => carry(λ(vs: List<Value>) => vals_at(t, (Nil::<ℕ>).replace(i, x)) = Some(vs.replace(i, v)), _, _, Option::some_inj(_, _, is), Refl()),
+                    [y, ..xs] with (ih) => λ vs i is => {
+                        let s := vals_split(is);
+                        have one: vals_at(t, Cons(y, xs).replace(i, x)) = Some(Cons(s.v, s.rest).replace(i, v)) := match i {
+                            0 => vals_cons(there, s.more),
+                            i + 1 => vals_cons(s.one, ih(s.rest, i, s.more))
                         };
-                        one.trans(mapped(|vs: List<Value>| Some(vs.replace(i, v)), s.is_))
+                        one.trans(mapped(λ(vs: List<Value>) => Some(vs.replace(i, v)), s.is_))
                     }
                 }
             }
 
             // It ran out. `e` are the errors then, and `out_of_memory` returned `bad` and `e2`.
-            fn ran_ends(D: Does(), mem: List<u64>, vs: List<Value>, count: u64, words, after: List<u64>, ts: List<Value>, k: Nat, long: ts.len() == k, at_: Nat, e, e2, bad: Value, there: ts.get(at_) == Some(e), f: Native::Routine, us, ws: List<Ty>, does_: Does_so(D, f, Cons(count_value(count), Cons(words_value(words), vs)), 1, Cons(words_value(after), ts)), writes: Does_so(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2])) → Ends(D, Raw::block(us, Raw::block(ws, Raw::call(f, Cons(vs.len() + 1, Cons(vs.len() + 2, Outline::from_on(1, vs.len()))), [0, 1]), did_end(vs.len(), k)), ran_end(vs.len(), k, at_)), heap_table(mem, vs, count, words), |j, zs| Pair<j == 0, zs == Cons(bad, ts.replace(at_, e2))>) {
-                let n = vs.len();
-                let m = n + 4 + k;
-                let h = heap_there(mem, vs, count, words);
-                let t2 = heap_table(mem, vs, count, words);
-                let th = Table::push(t2, words_value(after));
-                let t3 = Table::push_all(ts)(th);
-                let t4 = Table::push(t3, bad);
-                let t5 = Table::push(t4, e2);
-                let xs = Outline::from_on(n + 4, k);
-                have sh: th.size == n + 4 = and_one(3, h.size);
-                have s3: t3.size == m = (size_all(ts)(th)).trans(both_numbers(|a: Nat, b: Nat| a + b, sh, long));
-                have s4: t4.size == m + 1 = mapped(|k: Nat| k + 1, s3);
-                have things: vals_at(t3, xs) == Some(ts) = (both_numbers(|a: Nat, b: Nat| vals_at(t3, Outline::from_on(a, b)), sh.symm, long.symm)).trans(newest_all(ts)(th));
-                have low: at_ < k = carry(|k: Nat| at_ < k, _, _, long, nth_some_below(ts, at_, e, there));
-                have e_there: Table::get(t3, n + 4 + at_) == Some(e) = value_at(t3, xs)(ts, things, at_, e, n + 4 + at_, there, nth_from(k)(n + 4, at_, low));
-                have e2_there: Table::get(t5, m + 1) == Some(e2) = (mapped(Table::get(t5), s4.symm)).trans(Table::get_newest(t4, e2));
-                have bad_there: Table::get(t5, m) == Some(bad) = grows_one(t4, e2)(m, bad, (mapped(Table::get(t4), s3.symm)).trans(Table::get_newest(t3, bad)));
-                have back: vals_at(t5, xs.replace(at_, m + 1)) == Some(ts.replace(at_, e2)) = values_replaced(t5, m + 1, e2, e2_there, xs)(ts, at_, vals_grow(|x, y, is| grows_one(t4, e2)(x, y, grows_one(t3, bad)(x, y, is)), xs)(ts, things));
-                let Q = |k: Nat, zs: List<Value>| Pair<k == 0, zs == Cons(bad, ts.replace(at_, e2))>;
-                let last: Ends(D, Raw::jump(0, Cons(m, xs.replace(at_, m + 1))), t5, Q) = ends_jump(D, 0, Cons(m, xs.replace(at_, m + 1)), Cons(bad, ts.replace(at_, e2)), vals_cons(bad_there, back), (Refl(), Refl()));
-                ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, h.args, 1, 1, Cons(words_value(after), ts), does_, Refl(), ends_block(D, [Ty::word(Width::w8), Ty::thing(Lent::errors)], ends_call(D, Errors::out_of_memory::native.routine, [n + 4 + at_], [0], [e], vals_cons(e_there, Refl()), 0, 0, [bad, e2], writes, Refl(), last)))))
+            fn ran_ends(D: Does, mem: List<u64>, vs: List<Value>, count: u64, words, after: List<u64>, ts: List<Value>, k: ℕ, long: ts.len() = k, at_: ℕ, e, e2, bad: Value, there: ts.get(at_) = Some(e), f: Native::Routine, us, ws: List<Ty>, does_: Does_so(D, f, [count_value(count), words_value(words), ..vs], 1, [words_value(after), ..ts]), writes: Does_so(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2])) → Ends(D, Raw::block(us, Raw::block(ws, Raw::call(f, [vs.len() + 1, vs.len() + 2, ..Outline::from_on(1, vs.len())], [0, 1]), did_end(vs.len(), k)), ran_end(vs.len(), k, at_)), heap_table(mem, vs, count, words), λ j zs => (j = 0) × (zs = [bad, ..ts.replace(at_, e2)])) {
+                let n := vs.len();
+                let m := n + 4 + k;
+                let h := heap_there(mem, vs, count, words);
+                let t2 := heap_table(mem, vs, count, words);
+                let th := t2.push(words_value(after));
+                let t3 := Table::push_all(ts)(th);
+                let t4 := t3.push(bad);
+                let t5 := t4.push(e2);
+                let xs := Outline::from_on(n + 4, k);
+                have sh: th.size = n + 4 := and_one(3, h.size);
+                have s3: t3.size = m := (size_all(ts)(th)).trans(both_numbers(λ(a: ℕ, b: ℕ) => a + b, sh, long));
+                have s4: t4.size = m + 1 := mapped(λ(k: ℕ) => k + 1, s3);
+                have things: vals_at(t3, xs) = Some(ts) := (both_numbers(λ(a: ℕ, b: ℕ) => vals_at(t3, Outline::from_on(a, b)), sh.symm, long.symm)).trans(newest_all(ts)(th));
+                have low: at_ < k := carry(λ(k: ℕ) => at_ < k, _, _, long, nth_some_below(ts, at_, e, there));
+                have e_there: t3.get(n + 4 + at_) = Some(e) := value_at(t3, xs)(ts, things, at_, e, n + 4 + at_, there, nth_from(k)(n + 4, at_, low));
+                have e2_there: t5.get(m + 1) = Some(e2) := (mapped(t5.get(), s4.symm)).trans(Table::get_newest(t4, e2));
+                have bad_there: t5.get(m) = Some(bad) := grows_one(t4, e2)(m, bad, (mapped(t4.get(), s3.symm)).trans(Table::get_newest(t3, bad)));
+                have back: vals_at(t5, xs.replace(at_, m + 1)) = Some(ts.replace(at_, e2)) := values_replaced(t5, m + 1, e2, e2_there, xs)(ts, at_, vals_grow(λ x y is => grows_one(t4, e2)(x, y, grows_one(t3, bad)(x, y, is)), xs)(ts, things));
+                let Q := λ(k: ℕ, zs: List<Value>) => (k = 0) × (zs = [bad, ..ts.replace(at_, e2)]);
+                let last: Ends(D, Raw::jump(0, [m, ..xs.replace(at_, m + 1)]), t5, Q) := ends_jump(D, 0, [m, ..xs.replace(at_, m + 1)], [bad, ..ts.replace(at_, e2)], vals_cons(bad_there, back), (Refl(), Refl()));
+                ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, h.args, 1, 1, [words_value(after), ..ts], does_, Refl(), ends_block(D, [Ty::word(Width::w8), Ty::thing(Lent::errors)], ends_call(D, Errors::out_of_memory::native.routine, [n + 4 + at_], [0], [e], vals_cons(e_there, Refl()), 0, 0, [bad, e2], writes, Refl(), last)))))
             }
         }
     }

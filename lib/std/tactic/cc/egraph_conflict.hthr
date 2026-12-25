@@ -7,33 +7,33 @@ import self::incremental_grind;
 // enter ids, so a child cannot refer to a partially applied operator.
 struct EHead<Op> {
     op: Op,
-    arity: Nat,
-    id: Nat
+    arity: ℕ,
+    id: ℕ
 }
 
 struct EEncoding<Op> {
     heads: List<EHead<Op>>,
-    ids: List<Nat>,
+    ids: List<ℕ>,
     rev: List<HGNode>,
-    count: Nat,
+    count: ℕ,
 }
 
-fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: Nat) → Option<Nat> {
+fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: ℕ) → Option<ℕ> {
     match hs {
-        Nil => None,
-        Cons(h, t) with (ih) => choose(both(same(h.arity, arity), eq(h.op, op)), Some(h.id), ih),
+        [] => None,
+        [h, ..t] with (ih) => choose(both(same(h.arity, arity), eq(h.op, op)), Some(h.id), ih),
     }
 }
 
-fn encoding_emit<Op>(t: EEncoding<Op>, kind, a, b: Nat) → EEncoding<Op> {
-    let n := HGNode::mk(kind, a, b, 0, 0, 0, None, None, false, Nil, false, false, Nil, 0);
-    t with { rev = Cons(n, t.rev), count = Succ(t.count) }
+fn encoding_emit<Op>(t: EEncoding<Op>, kind, a, b: ℕ) → EEncoding<Op> {
+    let n := HGNode::mk(kind, a, b, 0, 0, 0, None, None, false, [], false, false, [], 0);
+    t with { rev = [n, ..t.rev], count = Succ(t.count) }
 }
 
-fn encode_args<Op>(kids: List<Nat>, t: EEncoding<Op>, f: Nat) → Option<EEncoding<Op>> {
+fn encode_args<Op>(kids: List<ℕ>, t: EEncoding<Op>, f: ℕ) → Option<EEncoding<Op>> {
     match kids generalizing (t, f) {
-        Nil => Some(t with { ids = t.ids ++ [f] }),
-        Cons(i, rest) with (ih) => match t.ids.get(i) {
+        [] => Some(t with { ids = t.ids ++ [f] }),
+        [i, ..rest] with (ih) => match t.ids.get(i) {
             None => None,
             Some(a) => ih(encoding_emit(t, 1, f, a), t.count),
         },
@@ -42,14 +42,14 @@ fn encode_args<Op>(kids: List<Nat>, t: EEncoding<Op>, f: Nat) → Option<EEncodi
 
 fn encode_nodes<Op>(ns: List<ENode<Op>>, eq: Op → Op → Bool, t: EEncoding<Op>) → Option<EEncoding<Op>> {
     match ns generalizing (t) {
-        Nil => Some(t),
-        Cons(n, rest) with (ih) => {
+        [] => Some(t),
+        [n, ..rest] with (ih) => {
             let arity := n.kids.len();
             let next := match encoded_head(t.heads, eq, n.op, arity) {
                 Some(i) => encode_args(n.kids, t, i),
                 None => {
                     let u := encoding_emit(t, 0, 0, 0);
-                    let hs := Cons(EHead::mk(n.op, arity, t.count), t.heads);
+                    let hs := [EHead::mk(n.op, arity, t.count), ..t.heads];
                     encode_args(n.kids, u with { heads = hs }, t.count)
                 },
             };
@@ -65,24 +65,24 @@ fn encode_nodes<Op>(ns: List<ENode<Op>>, eq: Op → Op → Bool, t: EEncoding<Op
 // remove the very rewrite that made two applications equal.
 fn rewrite_facts<R>(edges: List<EEdge<R>>) → List<UfEdge<R>> {
     match edges {
-        Nil => Nil,
-        Cons(e, rest) with (ih) => match e.why {
-            EGiven(j) => Cons(UfEdge::mk(e.u, e.v, j), ih),
+        [] => [],
+        [e, ..rest] with (ih) => match e.why {
+            EGiven(j) => [UfEdge::mk(e.u, e.v, j), ..ih],
             ECong => ih,
         },
     }
 }
 
-fn encode_facts<R>(facts: List<UfEdge<R>>, ids: List<Nat>) → Option<List<HGEq>> {
+fn encode_facts<R>(facts: List<UfEdge<R>>, ids: List<ℕ>) → Option<List<HGEq>> {
     match facts {
-        Nil => Some(Nil),
-        Cons(h, rest) with (ih) => match ids.get(h.a) {
+        [] => Some([]),
+        [h, ..rest] with (ih) => match ids.get(h.a) {
             None => None,
             Some(a) => match ids.get(h.b) {
                 None => None,
                 Some(b) => match ih {
                     None => None,
-                    Some(t) => Some(Cons(HGEq::mk(a, b, None), t)),
+                    Some(t) => Some([HGEq::mk(a, b, None), ..t]),
                 },
             },
         },
@@ -106,7 +106,7 @@ fn egraph_problem<Op, R, D>(g: EGraph<Op, R>, h: UfEdge<D>, enc: EEncoding<Op>) 
                 None => None,
                 Some(b) => {
                     let apart := HGNeq::mk(a, b, None);
-                    let graph := CCGraph::mk(hg_rev(enc.rev), enc.ids, es, [apart], Nil, Nil, Nil);
+                    let graph := CCGraph::mk(hg_rev(enc.rev), enc.ids, es, [apart], [], [], []);
                     Some(EProblem::mk(graph, facts, h, apart))
                 },
             },
@@ -116,7 +116,7 @@ fn egraph_problem<Op, R, D>(g: EGraph<Op, R>, h: UfEdge<D>, enc: EEncoding<Op>) 
 
 fn trial_problem<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Option<EProblem<R, D>> {
     match t.decision {
-        EBlocked(g, h) => match encode_nodes(g.nodes, eq, EEncoding::mk<Op>(Nil, Nil, Nil, 0)) {
+        EBlocked(g, h) => match encode_nodes(g.nodes, eq, EEncoding::mk<Op>([], [], [], 0)) {
             None => None,
             Some(enc) => egraph_problem(g, h, enc),
         },
@@ -150,24 +150,24 @@ fn ecore_clash<R, D>(p: EProblem<R, D>, fs: List<UfEdge<R>>) → Bool {
 // the remaining edges and reassign proof indices by replaying from scratch.
 fn ecore_shrink<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → List<UfEdge<R>> {
     match todo generalizing (kept) {
-        Nil => kept,
-        Cons(e, t) with (ih) => ih(choose(ecore_clash(p, kept ++ t), kept, kept ++ [e])),
+        [] => kept,
+        [e, ..t] with (ih) => ih(choose(ecore_clash(p, kept ++ t), kept, kept ++ [e])),
     }
 }
 
 // Check single-deletion minimality directly, independently of the search.
 fn ecore_essential<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → Bool {
     match todo generalizing (kept) {
-        Nil => true,
-        Cons(e, t) with (ih) => both(neg(ecore_clash(p, kept ++ t)), ih(kept ++ [e])),
+        [] => true,
+        [e, ..t] with (ih) => both(neg(ecore_clash(p, kept ++ t)), ih(kept ++ [e])),
     }
 }
 
-fn ecore_check<R, D>(c: ECore<R, D>) → Bool { both(ecore_clash(c.problem, c.assumptions), ecore_essential(c.problem, Nil, c.assumptions)) }
+fn ecore_check<R, D>(c: ECore<R, D>) → Bool { both(ecore_clash(c.problem, c.assumptions), ecore_essential(c.problem, [], c.assumptions)) }
 
 fn ecore_accept<R, D>(c: ECore<R, D>) → Option<ECore<R, D>> { choose(ecore_check(c), Some(c), None) }
 
-fn ecore_candidate<R, D>(p: EProblem<R, D>) → ECore<R, D> { ECore::mk(p, ecore_shrink(p, Nil, p.facts)) }
+fn ecore_candidate<R, D>(p: EProblem<R, D>) → ECore<R, D> { ECore::mk(p, ecore_shrink(p, [], p.facts)) }
 
 fn eproblem_solve<R, D>(p: EProblem<R, D>) → Option<ECore<R, D>> { ecore_accept(ecore_candidate(p)) }
 
@@ -178,30 +178,30 @@ fn ecore_validate<R, D>(candidate: Option<ECore<R, D>>) → Option<ECore<R, D>> 
     }
 }
 
-fn minimal_conflict<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Option<ECore<R, D>> { ecore_validate(Option::map(trial_problem(t, eq), ecore_candidate<R, D>)) }
+fn minimal_conflict<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Option<ECore<R, D>> { ecore_validate(trial_problem(t, eq).map(ecore_candidate<R, D>)) }
 
-theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool): check(candidate) == v → choose(v, Some(candidate), None) == Some(c) → check(c) == true {
+theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool): check(candidate) = v → choose(v, Some(candidate), None) = Some(c) → check(c) {
     match v {
-        false => |b: check(candidate) == false, bad: None<A> == Some(c)| false_elim(lookup_none_ne_some(c, bad)),
-        true => |b: check(candidate) == true, hit: Some(candidate) == Some(c)| {
+        false => λ(b: check(candidate) = false, bad: None<A> = Some(c)) => false_elim(lookup_none_ne_some(c, bad)),
+        true => λ(b: check(candidate), hit: Some(candidate) = Some(c)) => {
             let e := lookup_some_injective(candidate, c, hit);
             cong(check, c, candidate, e).trans(b)
         },
     }
 }
 
-theorem eproblem_solve_sound<R, D>(k, c: ECore<R, D>): ecore_accept(k) == Some(c) → ecore_check(c) == true { ecore_accept_sound(ecore_check<R, D>, k, c, ecore_check(k), Refl()) }
+theorem eproblem_solve_sound<R, D>(k, c: ECore<R, D>): ecore_accept(k) = Some(c) → ecore_check(c) { ecore_accept_sound(ecore_check<R, D>, k, c, ecore_check(k), Refl()) }
 
 // Even an arbitrary candidate must pass the independent clash and
 // deletion checks. The search strategy is irrelevant to this guarantee.
-theorem minimal_conflict_sound<R, D>(candidate: Option<ECore<R, D>>, c: ECore<R, D>): ecore_validate(candidate) == Some(c) → ecore_check(c) == true {
+theorem minimal_conflict_sound<R, D>(candidate: Option<ECore<R, D>>, c: ECore<R, D>): ecore_validate(candidate) = Some(c) → ecore_check(c) {
     match candidate {
-        None => |bad: None<ECore<R, D>> == Some(c)| false_elim(lookup_none_ne_some(c, bad)),
+        None => λ(bad: None<ECore<R, D>> = Some(c)) => false_elim(lookup_none_ne_some(c, bad)),
         Some(k) => eproblem_solve_sound(k, c),
     }
 }
 
 // An induced application edge is not a second explanation of its premise.
-theorem rewrite_facts_sample(): rewrite_facts([EEdge::mk(0, 1, EGiven(7)), EEdge::mk(2, 3, ECong)]) == [UfEdge::mk(0, 1, 7)] = Refl();
+theorem rewrite_facts_sample(): rewrite_facts([EEdge::mk(0, 1, EGiven(7)), EEdge::mk(2, 3, ECong)]) = [UfEdge::mk(0, 1, 7)] { Refl() }
 
-theorem encoded_head_arity(): encoded_head([EHead::mk(3, 0, 1)], same, 3, 1) == None<Nat> = Refl();
+theorem encoded_head_arity(): encoded_head([EHead::mk(3, 0, 1)], same, 3, 1) = None<ℕ> { Refl() }

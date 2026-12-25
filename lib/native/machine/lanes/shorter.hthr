@@ -21,14 +21,14 @@ import self::recut;
 namespace Native {
     namespace Spread {
         // ## What fits stays as it is
-        theorem fitting_stays(size: PackSize, y: Bits(narrow_bits(size))): Sign::saturate(narrow_bits(size), Bits::toInt(y), Sign::signed) = y {
+        theorem fitting_stays(size: PackSize, y: Bits(narrow_bits(size))): Sign::saturate(narrow_bits(size), y.toInt(), Sign::signed) = y {
             match size {
                 wb => Saturate::stays(7, y, _, Refl()),
                 dw => Saturate::stays(15, y, _, Refl())
             }
         }
 
-        theorem copies_packed(size: PackSize, to: Nat, fits: to <= narrow_bits(size), c: Bits(to)): packed_to(size, BitVec::sresize(c, wide_bits(size))) = BitVec::sresize(c, narrow_bits(size)) {
+        theorem copies_packed(size: PackSize, to: ℕ, fits: to <= narrow_bits(size), c: Bits(to)): packed_to(size, c.sresize(wide_bits(size))) = c.sresize(narrow_bits(size)) {
             have more: narrow_bits(size) <= wide_bits(size) := match size {
                 _ => le_of_leb(_, _, Refl())
             };
@@ -36,29 +36,29 @@ namespace Native {
         }
 
         // The lanes are the words `c` with copies of their highest bit above.
-        fn copies(to: Width) → (w: Nat) → Bits(bits(to)) → Bits(w) { λ w c => BitVec::sresize(c, w) }
+        fn copies(to: Width) → (w: ℕ) → Bits(bits(to)) → Bits(w) { λ w c => c.sresize(w) }
 
         theorem packs_copies(to: Width): ∀ w: Width, 2 <= steps(w) → steps(w) < steps(to) → Packs(_, pack_for(w), _, _, copies(to)(bits(w)), copies(to)(bits(slimmer(w))), lanes_in(w)) {
             λ w few more => {
-                have fits: bits(to) <= bits(slimmer(w)) := match w generalizing (few, more) {
-                    w8 => match to generalizing (more) {
+                have fits: bits(to) <= bits(slimmer(w)) := match w {
+                    w8 => match to {
                         _ => false_elim(by omega)
                     },
                     w64 => false_elim(by omega),
-                    w16 => match to generalizing (more) {
+                    w16 => match to {
                         w8 => le_of_leb(_, _, Refl()),
                         _ => false_elim(by omega)
                     },
-                    w32 => match to generalizing (more) {
+                    w32 => match to {
                         w8 => le_of_leb(_, _, Refl()),
                         w16 => le_of_leb(_, _, Refl()),
                         _ => false_elim(by omega)
                     }
                 };
-                match w generalizing (few, more, fits) {
+                match w {
                     w16 => packs_each(PackSize::wb, _, _, λ c => copies_packed(PackSize::wb, bits(to), fits, c)),
                     w32 => packs_each(PackSize::dw, _, _, λ c => copies_packed(PackSize::dw, bits(to), fits, c)),
-                    w8 => match to generalizing (more) {
+                    w8 => match to {
                         _ => false_elim(by omega)
                     },
                     w64 => false_elim(by omega)
@@ -67,18 +67,18 @@ namespace Native {
         }
 
         // ## The two shifts
-        theorem two_shifts(from, to: Width, few: 2 <= steps(from), more: steps(from) < steps(to)): Pair<CanDo(1, fit_recipe(from, sub(bits(from), bits(to)))), LanesDo(fit_recipe(from, sub(bits(from), bits(to))), bits(from), λ u => BitVec::sresize(BitVec::resize(u(0), bits(to)), bits(from)))> {
-            match from generalizing (few, more) {
-                w16 => match to generalizing (more) {
+        theorem two_shifts(from, to: Width, few: 2 <= steps(from), more: steps(from) < steps(to)): CanDo(1, fit_recipe(from, sub(bits(from), bits(to)))) × LanesDo(fit_recipe(from, sub(bits(from), bits(to))), bits(from), λ u => u(0).resize(bits(to)).sresize(bits(from))) {
+            match from {
+                w16 => match to {
                     w8 => (CanDo::mk(Refl(), by omega), by_part(16, 1, _, Refl(), Refl(), _, λ u => by bv_decide)),
                     _ => false_elim(by omega)
                 },
-                w32 => match to generalizing (more) {
+                w32 => match to {
                     w8 => (CanDo::mk(Refl(), by omega), by_part(32, 1, _, Refl(), Refl(), _, λ u => by bv_decide)),
                     w16 => (CanDo::mk(Refl(), by omega), by_part(32, 1, _, Refl(), Refl(), _, λ u => by bv_decide)),
                     _ => false_elim(by omega)
                 },
-                w8 => match to generalizing (more) {
+                w8 => match to {
                     _ => false_elim(by omega)
                 },
                 w64 => false_elim(by omega)
@@ -93,7 +93,7 @@ namespace Native {
 
         // ## All registers
         // From lanes that `g` makes to a value of lanes, if they fill their registers.
-        theorem drawn_whole<A>({ m, w, p, count: Nat }, { g: A → Bits(w) }, { x: Lanes<A, m> }, { r: Registers }, { s: Mach }, whole_: mul(count, p) = m, h: Draws(m, w, p, count, g, x, r, s)): Shows(m, w, p, count, Lanes::each(g, x), r, s) {
+        theorem drawn_whole<A>({ m, w, p, count: ℕ }, { g: A → Bits(w) }, { x: Lanes<A, m> }, { r: Registers }, { s: Mach }, whole_: mul(count, p) = m, h: Draws(m, w, p, count, g, x, r, s)): Shows(m, w, p, count, Lanes::each(g, x), r, s) {
             λ q less j small => {
                 have up: mul(Succ(q), p) <= mul(count, p) := mul_le_mono_r(p, Succ(q), count, less);
                 have next_: mul(Succ(q), p) = p + mul(q, p) := Refl();
@@ -103,25 +103,25 @@ namespace Native {
         }
 
         // The other way.
-        theorem whole_drawn<A>({ n, w, p, count: Nat }, { f: A → Bits(w) }, { x: Lanes<A, n> }, { y: Lanes<Bits(w), n> }, { r: Registers }, { s: Mach }, h: Shows(n, w, p, count, y, r, s), same_: ∀ j: Nat, ∀ inside: j < n, y.lane(j, inside) = f(x.lane(j, inside))): Draws(n, w, p, count, f, x, r, s) {
+        theorem whole_drawn<A>({ n, w, p, count: ℕ }, { f: A → Bits(w) }, { x: Lanes<A, n> }, { y: Lanes<Bits(w), n> }, { r: Registers }, { s: Mach }, h: Shows(n, w, p, count, y, r, s), same_: ∀ j: ℕ, ∀ inside: j < n, y.lane(j, inside) = f(x.lane(j, inside))): Draws(n, w, p, count, f, x, r, s) {
             λ q less j small inside => Eq::trans(lane_there_(h(q, less), j, small, inside), same_(_, inside))
         }
 
-        struct Shorter(own: Rights, f: Frame(own), m: Nat, from, to: Width, x: Lanes<Bits(bits(from)), m>, d: Nat, c: Cut, s: Mach) {
+        struct Shorter(own: Rights, f: Frame(own), m: ℕ, from, to: Width, x: Lanes<Bits(bits(from)), m>, d: ℕ, c: Cut, s: Mach) {
             made: Made(own, f, d, c.code, c.next, s),
-            shows: Shows(m, bits(to), lanes_in(to), registers_for(m, to), Lanes::each(λ a => BitVec::resize(a, bits(to)), x), c.at_, run_all(c.code)(s)),
+            shows: Shows(m, bits(to), lanes_in(to), registers_for(m, to), Lanes::each(λ a => a.resize(bits(to)), x), c.at_, run_all(c.code)(s)),
             low: Low(c.at_, registers_for(m, to), c.next)
         }
 
         // **PACK makes lanes of 32 or 16 bits as short as they should be.**
-        theorem shorter_right({ own: Rights }, f: Frame(own), { m: Nat }, from, to: Width, few: 2 <= steps(from), more: steps(from) < steps(to), { x: Lanes<Bits(bits(from)), m> }, a: Registers, d: Nat, s: Mach, low: Low(a, registers_for(m, from), d), whole_: mul(registers_for(m, from), lanes_in(from)) = m, into: mul(registers_for(m, to), lanes_in(to)) = m, h: Shows(m, bits(from), lanes_in(from), registers_for(m, from), x, a, s)): Shorter(own, f, m, from, to, x, d, shorter_code(from, to, a, registers_for(m, from), d), s) {
+        theorem shorter_right({ own: Rights }, f: Frame(own), { m: ℕ }, from, to: Width, few: 2 <= steps(from), more: steps(from) < steps(to), { x: Lanes<Bits(bits(from)), m> }, a: Registers, d: ℕ, s: Mach, low: Low(a, registers_for(m, from), d), whole_: mul(registers_for(m, from), lanes_in(from)) = m, into: mul(registers_for(m, to), lanes_in(to)) = m, h: Shows(m, bits(from), lanes_in(from), registers_for(m, from), x, a, s)): Shorter(own, f, m, from, to, x, d, shorter_code(from, to, a, registers_for(m, from), d), s) {
             let count := registers_for(m, from);
             let ts := fit_recipe(from, sub(bits(from), bits(to)));
-            let short := Lanes::each(λ a => BitVec::resize(a, bits(to)), x);
+            let short := Lanes::each(λ a => a.resize(bits(to)), x);
             let two := two_shifts(from, to, few, more);
             let r := recipe_right(f, λ _ => a, 1, d, count, λ _ _ => low, ts, two.fst.ok, two.fst.some, s);
             let t := run_all(recipe_code(λ _ => a, d, count, ts)(0))(s);
-            have shifted_: Shows(m, bits(from), lanes_in(from), count, Lanes::each(λ a => BitVec::sresize(BitVec::resize(a, bits(to)), bits(from)), x), recipe_place(d, count, ts), t) := recipe_shows_one(r, h, lanes_fit(from), _, two.snd);
+            have shifted_: Shows(m, bits(from), lanes_in(from), count, Lanes::each(λ a => a.resize(bits(to)).sresize(bits(from)), x), recipe_place(d, count, ts), t) := recipe_shows_one(r, h, lanes_fit(from), _, two.snd);
             have start: Draws(m, bits(from), lanes_in(from), count, copies(to)(bits(from)), short, recipe_place(d, count, ts), t) := whole_drawn(shifted_, λ j inside => Lanes::lane_each(_, x, j, inside).trans(cong_fn(copies(to)(bits(from)), Lanes::lane_each(_, x, j, inside).symm)));
             let c := cut_down(sub(steps(to), steps(from)))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, ts.len()));
             have cut_: Recut(_, own, f, copies(to), _, short, to, step_base(d, count, ts.len()), c, t) := eq_subst_r(λ(v: Width) => Recut(_, own, f, copies(to), _, short, v, step_base(d, count, ts.len()), c, t), slimmed_to(from, to, by omega), cut_down_right(f, first := 2, last := steps(to), up_to_four_steps(to), packs_copies(to), sub(steps(to), steps(from)))(from, recipe_place(d, count, ts), count, step_base(d, count, ts.len()), t, few, by omega, r.low, le_of_eq_nat(_, _, Eq::symm(whole_)), start));
@@ -132,33 +132,33 @@ namespace Native {
         }
 
         // ## From 64 bits to 32
-        theorem lower_sides(v: Bits(128)): Pair<Bits::lane(Bits::lane(turned(8, v), 64, 0), 32, 0) = BitVec::resize(Bits::lane(v, 64, 0), 32), Bits::lane(Bits::lane(turned(8, v), 64, 0), 32, 1) = BitVec::resize(Bits::lane(v, 64, 1), 32)> { (by bv_decide, by bv_decide) }
+        theorem lower_sides(v: Bits(128)): (turned(8, v).lane(64, 0).lane(32, 0) = v.lane(64, 0).resize(32)) × (turned(8, v).lane(64, 0).lane(32, 1) = v.lane(64, 1).resize(32)) { (by bv_decide, by bv_decide) }
 
         // Two lanes of each register, the first two and then the others.
-        theorem halves_lanes(u: Nat → Bits(128)): ∀ i, r: Nat, i < 2 → r < 2 → Bits::lane(recipe_gives(lower_halves(), u), 32, 2 * i + r) = BitVec::resize(Bits::lane(u(i), 64, r), 32) {
-            have beside: recipe_gives(lower_halves(), u) = two_value(VecTwo::two_mixed(Half::low, Lane::b64), turned(8, u(0)), turned(8, u(1))) := Refl();
-            have whole_: ∀ i: Nat, i < 2 → Bits::lane(recipe_gives(lower_halves(), u), 64, i) = Bits::lane(turned(8, u(i)), 64, 0) := λ i less => match i generalizing (less) {
-                Zero => cong_fn(λ(z: Bits(128)) => Bits::lane(z, 64, 0), beside).trans(mixed_lane(Half::low, Lane::b64, _, _, 0, by omega)),
-                Succ(i) => match i generalizing (less) {
-                    Zero => cong_fn(λ(z: Bits(128)) => Bits::lane(z, 64, 1), beside).trans(mixed_lane(Half::low, Lane::b64, _, _, 1, by omega)),
-                    Succ(_) => false_elim(by omega)
+        theorem halves_lanes(u: ℕ → Bits(128)): ∀ i, r: ℕ, i < 2 → r < 2 → recipe_gives(lower_halves, u).lane(32, 2 * i + r) = u(i).lane(64, r).resize(32) {
+            have beside: recipe_gives(lower_halves, u) = two_value(VecTwo::two_mixed(Half::low, Lane::b64), turned(8, u(0)), turned(8, u(1))) := Refl();
+            have whole_: ∀ i < 2, recipe_gives(lower_halves, u).lane(64, i) = turned(8, u(i)).lane(64, 0) := λ i less => match i {
+                0 => cong_fn(λ(z: Bits(128)) => z.lane(64, 0), beside).trans(mixed_lane(Half::low, Lane::b64, _, _, 0, by omega)),
+                i + 1 => match i {
+                    0 => cong_fn(λ(z: Bits(128)) => z.lane(64, 1), beside).trans(mixed_lane(Half::low, Lane::b64, _, _, 1, by omega)),
+                    _ + 1 => false_elim(by omega)
                 }
             };
-            λ i r less small => Eq::trans(Lanes::inner(_, 64, 32, 2, i, r, Refl(), small), Eq::trans(cong_fn(λ(z: Bits(64)) => Bits::lane(z, 32, r), whole_(i, less)), match r generalizing (small) {
-                Zero => (lower_sides(u(i))).fst,
-                Succ(r) => match r generalizing (small) {
-                    Zero => (lower_sides(u(i))).snd,
-                    Succ(_) => false_elim(by omega)
+            λ i r less small => Eq::trans(Lanes::inner(_, 64, 32, 2, i, r, Refl(), small), Eq::trans(cong_fn(λ(z: Bits(64)) => z.lane(32, r), whole_(i, less)), match r {
+                0 => (lower_sides(u(i))).fst,
+                r + 1 => match r {
+                    0 => (lower_sides(u(i))).snd,
+                    _ + 1 => false_elim(by omega)
                 }
             }))
         }
 
-        theorem other_register(a: Registers, i, q: Nat): register(every_other(a, i), q) = register(a, 2 * q + i) { by ring }
+        theorem other_register(a: Registers, i, q: ℕ): register(every_other(a, i), q) = register(a, 2 * q + i) { by ring }
 
-        theorem others_low(a: Registers, count, d: Nat, low: Low(a, 2 * count, d)): AllLow(every_other(a), 2, count, d) { λ i few q less => eq_subst_l(λ(r: Nat) => Succ(r) < d, other_register(a, i, q), low(2 * q + i, by omega)) }
+        theorem others_low(a: Registers, count, d: ℕ, low: Low(a, 2 * count, d)): AllLow(every_other(a), 2, count, d) { λ i few q less => eq_subst_l(λ(r: ℕ) => Succ(r) < d, other_register(a, i, q), low(2 * q + i, by omega)) }
 
-        theorem halves_right({ own: Rights }, f: Frame(own), { m: Nat }, { x: Lanes<Bits(64), m> }, a: Registers, count, d: Nat, s: Mach, low: Low(a, 2 * count, d), h: Shows(m, 64, 2, 2 * count, x, a, s)): Pair<Follows(own, f, every_other(a), d, count, lower_halves(), s), Shows(m, 32, 4, count, Lanes::each(λ a => BitVec::resize(a, 32), x), recipe_place(d, count, lower_halves()), run_all(recipe_code(every_other(a), d, count, lower_halves())(0))(s))> {
-            let r := recipe_right(f, every_other(a), 2, d, count, others_low(a, count, d, low), lower_halves(), Refl(), by omega, s);
+        theorem halves_right({ own: Rights }, f: Frame(own), { m: ℕ }, { x: Lanes<Bits(64), m> }, a: Registers, count, d: ℕ, s: Mach, low: Low(a, 2 * count, d), h: Shows(m, 64, 2, 2 * count, x, a, s)): Follows(own, f, every_other(a), d, count, lower_halves, s) × Shows(m, 32, 4, count, Lanes::each(λ a => a.resize(32), x), recipe_place(d, count, lower_halves), run_all(recipe_code(every_other(a), d, count, lower_halves)(0))(s)) {
+            let r := recipe_right(f, every_other(a), 2, d, count, others_low(a, count, d, low), lower_halves, Refl(), by omega, s);
             (r, λ q less j small => {
                 let i := div(j, 2);
                 let l := std::num::nat::mod(j, 2);
@@ -168,13 +168,13 @@ namespace Native {
                 have place: mul(q, 4) + j = mul(2 * q + i, 2) + l := by omega;
                 let c := 2 * q + i;
                 have there: c < 2 * count := by omega;
-                nth_map_some(x.items, λ a => BitVec::resize(a, 32), mul(q, 4) + j, _, cong_fn(List::get(x.items), place).trans(h(c, there)(l, one_))).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(λ(z: Bits(128)) => Bits::lane(z, 32, j), r.gives(q, less)), Eq::trans(cong_fn(Bits::lane(recipe_gives(lower_halves(), λ i => both_at(s.at, register(every_other(a, i), q))), 32), parts), Eq::trans(halves_lanes(_, i, l, few, one_), cong_fn(λ(k: Nat) => BitVec::resize(Bits::lane(both_at(s.at, k), 64, l), 32), other_register(a, i, q))))).symm))
+                nth_map_some(x.items, λ a => a.resize(32), mul(q, 4) + j, _, cong_fn(x.items.get(), place).trans(h(c, there)(l, one_))).trans(cong_fn(λ v => Some(v), Eq::trans(cong_fn(λ(z: Bits(128)) => z.lane(32, j), r.gives(q, less)), Eq::trans(cong_fn(recipe_gives(lower_halves, λ i => both_at(s.at, register(every_other(a, i), q))).lane(32), parts), Eq::trans(halves_lanes(_, i, l, few, one_), cong_fn(λ(k: ℕ) => both_at(s.at, k).lane(64, l).resize(32), other_register(a, i, q))))).symm))
             })
         }
 
         // ## From any width to any that is shorter
-        theorem fills_wider(m: Nat, from, to: Width, more: steps(from) <= steps(to), all: mul(registers_for(m, to), lanes_in(to)) = m): mul(registers_for(m, from), lanes_in(from)) = m {
-            match to generalizing (more, all) {
+        theorem fills_wider(m: ℕ, from, to: Width, more: steps(from) <= steps(to), all: mul(registers_for(m, to), lanes_in(to)) = m): mul(registers_for(m, from), lanes_in(from)) = m {
+            match to {
                 w8 => {
                     have all: mul(div(m, 16), 16) = m := all;
                     match from {
@@ -186,7 +186,7 @@ namespace Native {
                 },
                 w16 => {
                     have all: mul(div(m, 8), 8) = m := all;
-                    match from generalizing (more) {
+                    match from {
                         w8 => false_elim(by omega),
                         w16 => all,
                         w32 => (by omega: mul(div(m, 4), 4) = m),
@@ -195,35 +195,35 @@ namespace Native {
                 },
                 w32 => {
                     have all: mul(div(m, 4), 4) = m := all;
-                    match from generalizing (more) {
+                    match from {
                         w32 => all,
                         w64 => (by omega: mul(div(m, 2), 2) = m),
                         _ => false_elim(by omega)
                     }
                 },
-                w64 => match from generalizing (more) {
+                w64 => match from {
                     w64 => all,
                     _ => false_elim(by omega)
                 }
             }
         }
 
-        theorem halved_again(to: Width, less: 2 <= steps(to), a: Bits(64)): BitVec::resize(a, bits(to)) = BitVec::resize(BitVec::resize(a, 32), bits(to)) {
-            match to generalizing (less) {
+        theorem halved_again(to: Width, less: 2 <= steps(to), a: Bits(64)): a.resize(bits(to)) = a.resize(32).resize(bits(to)) {
+            match to {
                 w64 => false_elim(by omega),
                 _ => by bv_decide
             }
         }
 
-        theorem halved_then({ own: Rights }, f: Frame(own), { m: Nat }, to: Width, less: 2 <= steps(to), { x: Lanes<Bits(64), m> }, { d, e: Nat }, { is_: List<WordIns> }, { c: Cut }, { s: Mach }, first_: Made(own, f, d, is_, e, s), rest: Shorter(own, f, m, Width::w32, to, Lanes::each(λ a => BitVec::resize(a, 32), x), e, c, run_all(is_)(s))): Shorter(own, f, m, Width::w64, to, x, d, Cut::mk(is_ ++ c.code, c.at_, c.count, c.next), s) {
+        theorem halved_then({ own: Rights }, f: Frame(own), { m: ℕ }, to: Width, less: 2 <= steps(to), { x: Lanes<Bits(64), m> }, { d, e: ℕ }, { is_: List<WordIns> }, { c: Cut }, { s: Mach }, first_: Made(own, f, d, is_, e, s), rest: Shorter(own, f, m, Width::w32, to, Lanes::each(λ a => a.resize(32), x), e, c, run_all(is_)(s))): Shorter(own, f, m, Width::w64, to, x, d, Cut::mk(is_ ++ c.code, c.at_, c.count, c.next), s) {
             let shown := λ(y: Lanes<Bits(bits(to)), m>)(t: Mach) => Shows(m, bits(to), lanes_in(to), registers_for(m, to), y, c.at_, t);
-            have same_: Lanes::each(λ a => BitVec::resize(a, bits(to)), x) = Lanes::each(λ a => BitVec::resize(a, bits(to)), Lanes::each(λ a => BitVec::resize(a, 32), x)) := Lanes::apart::alike_one(_, _, halved_again(to, less), x).trans(Lanes::apart::one_of_one(λ(a: Bits(32)) => BitVec::resize(a, bits(to)), λ a => BitVec::resize(a, 32), x));
+            have same_: Lanes::each(λ a => a.resize(bits(to)), x) = Lanes::each(λ a => a.resize(bits(to)), Lanes::each(λ a => a.resize(32), x)) := Lanes::apart::alike_one(_, _, halved_again(to, less), x).trans(Lanes::apart::one_of_one(λ(a: Bits(32)) => a.resize(bits(to)), λ a => a.resize(32), x));
             Shorter::mk(made_then(first_, rest.made), eq_subst_l(λ y => shown(y)(run_all(is_ ++ c.code)(s)), same_, eq_subst_l(shown(_), run_append(is_, c.code)(s), rest.shows)), rest.low)
         }
 
-        theorem shorter_cut_right({ own: Rights }, f: Frame(own), { m: Nat }, from, to: Width, more: steps(from) < steps(to), { x: Lanes<Bits(bits(from)), m> }, a: Registers, d: Nat, s: Mach, low: Low(a, registers_for(m, from), d), into: mul(registers_for(m, to), lanes_in(to)) = m, h: Shows(m, bits(from), lanes_in(from), registers_for(m, from), x, a, s)): Shorter(own, f, m, from, to, x, d, shorter_cut(m, from, to, a, d), s) {
+        theorem shorter_cut_right({ own: Rights }, f: Frame(own), { m: ℕ }, from, to: Width, more: steps(from) < steps(to), { x: Lanes<Bits(bits(from)), m> }, a: Registers, d: ℕ, s: Mach, low: Low(a, registers_for(m, from), d), into: mul(registers_for(m, to), lanes_in(to)) = m, h: Shows(m, bits(from), lanes_in(from), registers_for(m, from), x, a, s)): Shorter(own, f, m, from, to, x, d, shorter_cut(m, from, to, a, d), s) {
             have whole_: mul(registers_for(m, from), lanes_in(from)) = m := fills_wider(m, from, to, by omega, into);
-            match from generalizing (more, x, low, h, whole_) {
+            match from {
                 w8 => shorter_right(f, Width::w8, to, by omega, more, a, d, s, low, whole_, into, h),
                 w16 => shorter_right(f, Width::w16, to, by omega, more, a, d, s, low, whole_, into, h),
                 w32 => shorter_right(f, Width::w32, to, by omega, more, a, d, s, low, whole_, into, h),
@@ -231,10 +231,10 @@ namespace Native {
                     let count := registers_for(m, Width::w32);
                     have all: mul(count, 4) = m := fills_wider(m, Width::w32, to, more, into);
                     have twice: registers_for(m, Width::w64) = 2 * count := twice_as_many(Width::w32, Refl(), m, all);
-                    let r := halves_right(f, a, count, d, s, eq_subst_r(λ(c: Nat) => Low(a, c, d), twice, low), eq_subst_r(λ(c: Nat) => Shows(m, 64, 2, c, x, a, s), twice, h));
-                    let place := recipe_place(d, count, lower_halves());
-                    let t := run_all(recipe_code(every_other(a), d, count, lower_halves())(0))(s);
-                    match to generalizing (more, into) {
+                    let r := halves_right(f, a, count, d, s, eq_subst_r(λ(c: ℕ) => Low(a, c, d), twice, low), eq_subst_r(λ(c: ℕ) => Shows(m, 64, 2, c, x, a, s), twice, h));
+                    let place := recipe_place(d, count, lower_halves);
+                    let t := run_all(recipe_code(every_other(a), d, count, lower_halves)(0))(s);
+                    match to {
                         w32 => Shorter::mk(r.fst.made, r.snd, r.fst.low),
                         w64 => false_elim(by omega),
                         w8 => halved_then(f, Width::w8, by omega, r.fst.made, shorter_right(f, Width::w32, Width::w8, by omega, by omega, place, step_base(d, count, 3), t, r.fst.low, all, into, r.snd)),

@@ -2,30 +2,30 @@ import self::support;
 
 // Parameterize the decider by its denotation. The soundness field ties
 // that predicate to the executable test in the first projection.
-struct Decider<S, T>(denote: (Nat → T) → S → Sort) {
-    decide: (Nat → T) → S → Bool,
-    sound: (env: Nat → T) → (s: S) → decide(env, s) == true → denote(env, s),
+struct Decider<S, T>(denote: (ℕ → T) → S → Sort) {
+    decide: (ℕ → T) → S → Bool,
+    sound: (env: ℕ → T) → (s: S) → decide(env, s) → denote(env, s),
 }
 
-theorem close<S, T>(denote: (Nat → T) → S → Sort, d: Decider<S, T>(denote), env: Nat → T, s: S, ok: d.decide(env, s) == true): denote(env, s) { d.sound(env, s, ok) }
+theorem close<S, T>(denote: (ℕ → T) → S → Sort, d: Decider<S, T>(denote), env: ℕ → T, s: S, ok: d.decide(env, s)): denote(env, s) { d.sound(env, s, ok) }
 
-fn env_at<T>(xs: List<T>, d: T, i: Nat) → T { unwrap(xs.get(i), d) }
+fn env_at<T>(xs: List<T>, d: T, i: ℕ) → T { unwrap(xs.get(i), d) }
 
-fn env_cons<T>(x: T, xs: List<T>) → List<T> { Cons(x, xs) }
+fn env_cons<T>(x: T, xs: List<T>) → List<T> { [x, ..xs] }
 
-fn env_nil<T>(u: Unit) → List<T> { Nil }
+fn env_nil<T>(u: Unit) → List<T> { [] }
 
-theorem env_at_zero<T>(x: T, xs: List<T>, d: T): env_at(Cons(x, xs), d, 0) == x = Refl();
+theorem env_at_zero<T>(x: T, xs: List<T>, d: T): env_at([x, ..xs], d, 0) = x { Refl() }
 
-theorem env_at_succ<T>(x: T, xs: List<T>, d: T, i: Nat): env_at(Cons(x, xs), d, Succ(i)) == env_at(xs, d, i) = Refl();
+theorem env_at_succ<T>(x: T, xs: List<T>, d: T, i: ℕ): env_at([x, ..xs], d, Succ(i)) = env_at(xs, d, i) { Refl() }
 
 // Closed snapshot interface. Handles, interned names and global references
 // occupy separate tables; equality compares ids only within a table.
 inductive SHead {
-    SGlobal(id: Nat),
-    SCtor(owner: Nat, index: Nat),
-    SLocal(id: Nat),
-    SLit(n: Nat),
+    SGlobal(id: ℕ),
+    SCtor(owner: ℕ, index: ℕ),
+    SLocal(id: ℕ),
+    SLit(n: ℕ),
     SEq,
     SOpaque,
     SCut,
@@ -33,65 +33,65 @@ inductive SHead {
 
 struct SNode {
     head: SHead,
-    args: List<Nat>,
-    handle: Nat
+    args: List<ℕ>,
+    handle: ℕ
 }
 
 struct LocalInfo {
-    id: Nat,
-    ty: Nat
+    id: ℕ,
+    ty: ℕ
 }
 
 struct SnapInfo {
     nodes: List<SNode>,
     locals: List<LocalInfo>,
-    target: Nat
+    target: ℕ
 }
 
 inductive Expr {
-    Global(id: Nat),
-    Hd(handle: Nat),
-    NatLit(n: Nat),
+    Global(id: ℕ),
+    Hd(handle: ℕ),
+    NatLit(n: ℕ),
     Blank,
     App(f: Expr, x: Expr),
-    PiExpr(local: Nat, body: Expr),
-    LamExpr(local: Nat, body: Expr),
+    PiExpr(local: ℕ, body: Expr),
+    LamExpr(local: ℕ, body: Expr),
     Equation(lhs: Expr, rhs: Expr),
 }
 
-fn node(s: SnapInfo, i: Nat) → Option<SNode> { s.nodes.get(i) }
+fn node(s: SnapInfo, i: ℕ) → Option<SNode> { s.nodes.get(i) }
 
-fn head_of(s: SnapInfo, i: Nat) → SHead {
+fn head_of(s: SnapInfo, i: ℕ) → SHead {
     match node(s, i) {
         Some(n) => n.head,
         None => SCut
     }
 }
 
-fn args_of(s: SnapInfo, i: Nat) → List<Nat> {
+fn args_of(s: SnapInfo, i: ℕ) → List<ℕ> {
     match node(s, i) {
         Some(n) => n.args,
-        None => Nil
+        None => []
     }
 }
 
-fn handle_of(s: SnapInfo, i: Nat) → Nat {
+fn handle_of(s: SnapInfo, i: ℕ) → ℕ {
     match node(s, i) {
         Some(n) => n.handle,
         None => 0
     }
 }
 
-fn local_types(s: SnapInfo) → List<Nat> { s.locals.map(|l: LocalInfo| l.ty) }
+fn local_types(s: SnapInfo) → List<ℕ> { s.locals.map(λ(l: LocalInfo) => l.ty) }
 
-fn id_matches(i: Nat, g: Option<Nat>) → Bool {
+fn id_matches(i: ℕ, g: Option<ℕ>) → Bool {
     match g {
         None => false,
         Some(k) => same(i, k)
     }
 }
 
-fn is_global(h: SHead, g: Option<Nat>) → Bool {
+fn is_global(h: SHead, g: Option<ℕ>) → Bool {
     match h {
         SGlobal(i) => id_matches(i, g),
         SCtor(_, _) => false,
@@ -103,7 +103,7 @@ fn is_global(h: SHead, g: Option<Nat>) → Bool {
     }
 }
 
-fn is_ctor(h: SHead, ty: Option<Nat>, c: Nat) → Bool {
+fn is_ctor(h: SHead, ty: Option<ℕ>, c: ℕ) → Bool {
     match h {
         SCtor(i, j) => both(id_matches(i, ty), same(j, c)),
         SGlobal(_) => false,
@@ -127,49 +127,49 @@ fn is_equation(h: SHead) → Bool {
     }
 }
 
-fn one_arg(xs: List<Nat>) → Option<Nat> {
+fn one_arg(xs: List<ℕ>) → Option<ℕ> {
     match xs {
-        Nil => None,
-        Cons(a, t) => match t {
-            Nil => Some(a),
-            Cons(_, _) => None
+        [] => None,
+        [a, ..t] => match t {
+            [] => Some(a),
+            [_, .._] => None
         },
     }
 }
 
-fn two_args(xs: List<Nat>) → Option<Pair<Nat, Nat>> {
+fn two_args(xs: List<ℕ>) → Option<ℕ × ℕ> {
     match xs {
-        Nil => None,
-        Cons(a, t) => match one_arg(t) {
+        [] => None,
+        [a, ..t] => match one_arg(t) {
             None => None,
             Some(b) => Some((a, b)),
         },
     }
 }
 
-fn lookup_refs(lookup: NatMap<Nat>, names: List<Nat>) → List<Option<Nat>> { names.map(lookup) }
+fn lookup_refs(lookup: NatMap<ℕ>, names: List<ℕ>) → List<Option<ℕ>> { names.map(lookup) }
 
-fn ref_at(rs: List<Option<Nat>>, i: Nat) → Option<Nat> { unwrap(rs.get(i), None) }
+fn ref_at(rs: List<Option<ℕ>>, i: ℕ) → Option<ℕ> { unwrap(rs.get(i), None) }
 
 // Stable numbering is by node identity, not by the order of global ids.
 // A second visit returns the original table, including all earlier handles.
 struct AtomTable {
-    nodes: List<Nat>,
-    handles: List<Nat>,
-    count: Nat
+    nodes: List<ℕ>,
+    handles: List<ℕ>,
+    count: ℕ
 }
 
 struct Interned {
     table: AtomTable,
-    id: Nat
+    id: ℕ
 }
 
-fn empty_atoms() → AtomTable { AtomTable::mk(Nil, Nil, 0) }
+fn empty_atoms() → AtomTable { AtomTable::mk([], [], 0) }
 
-fn atom_index_of(xs: List<Nat>, x: Nat) → Option<Nat> {
+fn atom_index_of(xs: List<ℕ>, x: ℕ) → Option<ℕ> {
     match xs {
-        Nil => None,
-        Cons(y, t) with (ih) => match same(y, x) {
+        [] => None,
+        [y, ..t] with (ih) => match same(y, x) {
             true => Some(0),
             false => match ih {
                 Some(i) => Some(Succ(i)),
@@ -179,48 +179,48 @@ fn atom_index_of(xs: List<Nat>, x: Nat) → Option<Nat> {
     }
 }
 
-fn intern_at(t: AtomTable, s: SnapInfo, i: Nat, index: Option<Nat>) → Interned {
+fn intern_at(t: AtomTable, s: SnapInfo, i: ℕ, index: Option<ℕ>) → Interned {
     match index {
         Some(k) => Interned::mk(t, k),
         None => Interned::mk(AtomTable::mk(tactic_append(t.nodes, [i]), tactic_append(t.handles, [handle_of(s, i)]), Succ(t.count)), t.count),
     }
 }
 
-fn intern(t: AtomTable, s: SnapInfo, i: Nat) → Interned { intern_at(t, s, i, atom_index_of(t.nodes, i)) }
+fn intern(t: AtomTable, s: SnapInfo, i: ℕ) → Interned { intern_at(t, s, i, atom_index_of(t.nodes, i)) }
 
-theorem index_head(i: Nat, t: List<Nat>): atom_index_of(Cons(i, t), i) == Some(0) {
-    J(|b: Bool, e: true == b| (match b {
+theorem index_head(i: ℕ, t: List<ℕ>): atom_index_of([i, ..t], i) = Some(0) {
+    J(λ(b: Bool, e: true = b) => (match b {
         true => Some(0),
         false => match atom_index_of(t, i) {
             Some(k) => Some(Succ(k)),
-            None => None<Nat>,
+            None => None<ℕ>,
         },
-    }) == Some(0), Refl(), same_self(i).symm)
+    }) = Some(0), Refl(), same_self(i).symm)
 }
 
-theorem first_atom(s: SnapInfo, i: Nat): intern(empty_atoms(), s, i).id == 0 = Refl();
+theorem first_atom(s: SnapInfo, i: ℕ): intern(empty_atoms(), s, i).id = 0 { Refl() }
 
-theorem repeated_atom(s: SnapInfo, i: Nat): intern(intern(empty_atoms(), s, i).table, s, i).id == 0 {
+theorem repeated_atom(s: SnapInfo, i: ℕ): intern(intern(empty_atoms(), s, i).table, s, i).id = 0 {
     let t := AtomTable::mk([i], [handle_of(s, i)], 1);
-    cong(|o: Option<Nat>| intern_at(t, s, i, o).id, atom_index_of([i], i), Some(0), index_head(i, Nil))
+    cong(λ(o: Option<ℕ>) => intern_at(t, s, i, o).id, atom_index_of([i], i), Some(0), index_head(i, []))
 }
 
-fn atoms_expr(hs: List<Nat>, ty: Expr, cons, nil: Nat, triv: Expr) → Expr {
+fn atoms_expr(hs: List<ℕ>, ty: Expr, cons, nil: ℕ, triv: Expr) → Expr {
     match hs {
-        Nil => App(App(Global(nil), ty), triv),
-        Cons(h, t) with (ih) => App(App(App(Global(cons), ty), Hd(h)), ih),
+        [] => App(App(Global(nil), ty), triv),
+        [h, ..t] with (ih) => App(App(App(Global(cons), ty), Hd(h)), ih),
     }
 }
 
 struct KitRefs {
-    cons: Nat,
-    nil: Nat,
-    rfl: Nat,
-    triv: Nat
+    cons: ℕ,
+    nil: ℕ,
+    rfl: ℕ,
+    triv: ℕ
 }
 
 // These four lookups are mandatory. The last one resolves a local handle.
-fn kit_refs(lookup: NatMap<Nat>, cons, nil, rfl: Nat, triv: Option<Nat>) → Option<KitRefs> {
+fn kit_refs(lookup: NatMap<ℕ>, cons, nil, rfl: ℕ, triv: Option<ℕ>) → Option<KitRefs> {
     match lookup(cons) {
         None => None,
         Some(c) => match lookup(nil) {
@@ -240,9 +240,9 @@ fn env_expr(t: AtomTable, k: KitRefs, ty: Expr) → Expr { atoms_expr(t.handles,
 
 fn apply_all(f: Expr, args: List<Expr>) → Expr {
     match args generalizing (f) {
-        Nil => f,
-        Cons(a, t) with (ih) => ih(App(f, a)),
+        [] => f,
+        [a, ..t] with (ih) => ih(App(f, a)),
     }
 }
 
-fn reflect_close(k: KitRefs, sound: Nat, args: List<Expr>) → Expr { App(apply_all(Global(sound), args), App(App(Global(k.rfl), Blank), Blank)) }
+fn reflect_close(k: KitRefs, sound: ℕ, args: List<Expr>) → Expr { App(apply_all(Global(sound), args), App(App(Global(k.rfl), Blank), Blank)) }
