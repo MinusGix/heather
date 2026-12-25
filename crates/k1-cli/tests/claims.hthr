@@ -85,3 +85,23 @@ theorem sides(i: ℕ): i = i {
     };
     Refl()
 }
+
+// In a case that the numbers rule out, `by omega` proves whatever is asked for.
+theorem ruled_out(f: ℕ → Bool, n: ℕ, h: n < 3): ∀ k: ℕ, n + k = 4 → k < 2 → f(k) = true { λ k sum less => by omega }
+
+theorem ruled_out_by_a_name(f: ℕ → Bool, n: ℕ, h: n < 3): ¬(n < 3) → f(n) = true {
+    λ no => {
+        have low: 3 <= n := by omega;
+        by omega
+    }
+}
+
+fn only_below(n: ℕ, h: n < 2) → Bool {
+    match n {
+        0 => true,
+        1 => false,
+        _ + 2 => by omega,
+    }
+}
+
+theorem only_below_is: only_below(1, by omega) = false { Refl() }

@@ -4,7 +4,7 @@ status: open
 labels: [tactics,diagnostics]
 area: tactics
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 If `ground` makes a wrong proof inside of a larger one, `heather check` says "K1 rejected declaration" and underlines the whole theorem:
@@ -28,3 +28,7 @@ It costs nothing for what checks. [[ground-proof-that-the-kernel-refuses]] and [
 ## Done when
 
 A refused proof by a tactic names the tactic and underlines its call.
+
+## Log
+
+- 2026-12-25: What found five such mistakes in `ground` in a day: after a refusal, take the finished proof and look for the smallest part that the kernel refuses by itself. Go down into the parts of a term as long as one of them has no type in its context, and print that one with the types of its parts and of the variables. The kernel in `crates/k1-arena` answers for an open term if `infer_value` gets a `pub` door as `evaluate` has (`crates/k1-arena/src/check.rs`); the small kernel in `crates/k1` runs out of steps on 64-bit words. It took 40 lines in `ground::run`. With a switch of `heather check`, whoever meets a refused proof could send that in place of a whole file.

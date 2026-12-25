@@ -159,61 +159,24 @@ namespace Lines {
         Read::induct(
             Gathers,
             λ from later line held whole => {
-                have together := line.cut_append(held);
-                rw(whole) in together;
+                have together: Text::cut(line ++ held) = match held.cut() {
+                    None => None,
+                    Some((end, rest)) => Some((line ++ end, rest)),
+                } := by rw(Text::cut_append, whole);
                 let all := Read::all(from).fst;
-                have first := Reading::lines_split(all.after(line ++ held));
-                have found: Text::cut((line ++ held) ++ all.text) = match held.cut() {
-                    Some((end, rest)) => Some((line ++ end, rest ++ all.text)),
-                    None => match all.text.cut() {
-                        None => None,
-                        Some((more, rest)) => Some(((line ++ held) ++ more, rest)),
-                    },
-                } := {
-                    rw(Text::cut_append(line ++ held, all.text), together);
-                    match held.cut() {
-                        None => Refl(),
-                        Some((_, _)) => Refl(),
-                    }
-                };
                 rw(gather_next(from, line, held));
                 match is: held.cut() {
-                    Some((end, rest)) => {
-                        have parts := held.cut_some;
-                        rw(is) in parts;
-                        rw(Reading::after, found) in first;
-                        ⟨
-                            first,
-                            Refl(),
-                            {
-                                rw(Reading::after, parts.left, append_assoc(line, end ++ rest, all.text), append_assoc(end, rest, all.text), append_assoc(line, end, rest ++ all.text));
-                                Refl()
-                            },
-                            by ground(len_append(line, end), parts.right),
-                        ⟩
-                    },
+                    Some((end, rest)) =>
+                        by ground(First, Reading::after, rest, Reading::lines_split(all.after(line ++ held)), together, is, Text::cut_append, Text::cut_some(held), append_assoc, len_append),
                     None => {
                         rw(Read::all_next(from));
                         match R.next(from) {
-                            (None, after) => {
-                                rw(Reading::after, append_nil(line ++ held));
-                                last_first(line ++ held, after, together)
-                            },
-                            (Some(piece), after) => match piece {
-                                Ok(piece) => {
-                                    have more := later(line ++ held, piece, together);
-                                    rw(Reading::after, append_assoc(line ++ held, piece, _)) in more;
-                                    more
-                                },
-                                Err(why) => {
-                                    let broken := Reading { text: line ++ held, trouble: Some(why) };
-                                    have none: broken.text.cut() = None := together;
-                                    have split := Reading::lines_split(broken);
-                                    rw(none) in split;
-                                    rw(Reading::after, append_nil(line ++ held));
-                                    ⟨split, Refl(), Refl()⟩
-                                },
-                            },
+                            (None, after) =>
+                                by ground(last_first(line ++ held, after, together), Reading::after, append_nil(line ++ held)),
+                            (Some(Ok(piece)), after) =>
+                                by ground(later(line ++ held, piece, together), Reading::after, append_assoc),
+                            (Some(Err(why)), after) =>
+                                by ground(First, Reading::after, append_nil(line ++ held), Reading::lines_split(Reading { text: line ++ held, trouble: Some(why) }), together),
                         }
                     },
                 }

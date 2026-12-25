@@ -256,3 +256,40 @@ theorem window_window<A>(xs: List<A>, start, end, low, high: ℕ, h: start + hig
         _ = xs.window(start + low, start + high) := cong(xs.drop(start + low).take(), _, _, same),
     }
 }
+
+theorem window_is<A>(xs: List<A>, a, b: ℕ): xs.window(a, b) = xs.drop(a).take(b - a) {
+    by rw(List::window, index_sub_is)
+}
+
+// Two windows next to each other are one.
+theorem window_append<A>(
+    { xs: List<A> }, { a, b, c: ℕ },
+    low: a <= b,
+    high: b <= c,
+): xs.window(a, b) ++ xs.window(b, c) = xs.window(a, c) {
+    have next: xs.drop(a).window(b - a, c - a) = xs.window(b, c) :=
+        by rw(window_is, drop_drop, (by omega: a + (b - a) = b), (by omega: c - a - (b - a) = c - b), window_is);
+    by rw(-next, window_is, take_window(xs.drop(a), b - a, c - a, by omega), window_is)
+}
+
+// A window up to `b` ends with what is before `b`.
+theorem window_ends<A>(
+    { xs: List<A> }, { a, b: ℕ }, { x: A },
+    some: a < b,
+    last: xs.get(b - 1) = Some(x),
+): xs.window(a, b) = xs.window(a, b - 1) ++ [x] {
+    have there: xs.drop(a).get(b - 1 - a) = Some(x) := by rw(nth_from, (by omega: a + (b - 1 - a) = b - 1), last);
+    by rw(window_is, (by omega: b - a = b - 1 - a + 1), take_next(_, _, there), window_is)
+}
+
+// What is in a window has a place there.
+theorem window_mem<A>(
+    { xs: List<A> }, { a, b: ℕ }, { x: A },
+    fits: b <= xs.len(),
+    m: x ∈ xs.window(a, b),
+): ∃ k: ℕ, a <= k ∧ k < b ∧ xs.get(k) = Some(x) {
+    have ⟨i, less, here⟩ := mem_to_nth(_, _, m);
+    rw(len_window(xs, a, b, fits)) in less;
+    rw(nth_window(xs, (by omega: a + i < b))) in here;
+    ⟨a + i, by omega, by omega, here⟩
+}

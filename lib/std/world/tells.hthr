@@ -87,7 +87,7 @@ theorem digit_sent(d: ℕ, small: d < 10): b"0123456789".drop(d).take(1) = [digi
         7 => Refl(),
         8 => Refl(),
         9 => Refl(),
-        _ => false_elim(by omega),
+        _ => by omega,
     }
 }
 

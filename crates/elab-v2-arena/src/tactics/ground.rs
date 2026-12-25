@@ -33,8 +33,8 @@ const DEEP: usize = 3;
 const LEMMAS: &[&str] = &[
     "Ground::and_right", "Ground::apart", "Ground::at_most", "Ground::bit", "Ground::both", "Ground::differ",
     "Ground::distinct", "Ground::divided", "Ground::last", "Ground::more", "Ground::neither",
-    "Ground::not_false", "Ground::not_true", "Ground::or_right", "Ground::positive",
-    "Ground::rest", "Ground::same_after_all", "Ground::word_apart", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
+    "Ground::not_false", "Ground::not_true", "Ground::one_more", "Ground::or_right", "Ground::positive",
+    "Ground::rest", "Ground::same_after_all", "Ground::word_apart", "Word::difference_fits", "Word::literal_value", "Word::sum_fits", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
     "DecidableEq", "mul_comm", "BitVec::toNat_inj", "BitVec::toNat_lt_pow", "BitVec::toNat_ofNat_mod",
     "std::num::nat::div_div", "std::num::nat::div_mod_eq_mod_div", "std::num::nat::div_mod_unique",
     "std::num::nat::mod_mul_mod", "std::num::nat::sub_add_cancel", "std::num::nat::sub_le",
@@ -157,6 +157,8 @@ struct Ground<'e, 'a, 'b> {
     rooted: Table<bool>,
     /// What a test was last found to be from its parts. See [Ground::value_from_parts].
     became: Table<Local>,
+    /// Whether a sum of words was met that isn't known to fit yet.
+    waiting_sums: bool,
     values: Table<Local>,
     /// For a call up to a proof in bars, the first one that it was seen with.
     first: HashMap<Local, Local>,
@@ -456,7 +458,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
             el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], sides: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], whole: false, copies: Table::default(),
-            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(), became: Table::default(),
+            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(), became: Table::default(), waiting_sums: false,
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
             blocked: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, path: vec![], steps: 0, stuck: None,
@@ -798,7 +800,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn abstract_at(&mut self, x: Local, cut: u32, vars: &[Local], bits: (u128, u128), memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
         let open = self.open(x)?;
-        if open == 0 || open & bits.0 == 0 && (bits.1 == 0 || self.mask(x)? & bits.1 == 0) { return Ok(x) }
+        // A constant such as `page` can be one of those that stand for a term, without a variable in it.
+        if open & bits.0 == 0 && (bits.1 == 0 || self.mask(x)? & bits.1 == 0) { return Ok(x) }
         if let Some(i) = vars.iter().rev().position(|&v| v == x) { return self.el.a.put(N::Var(cut + i as u32)) }
         if let Some(&y) = memo.get(&(x, cut)) { return Ok(y) }
         self.el.a.tick(0)?;
@@ -826,7 +829,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let old = self.el.a.get(x);
         let y = if self.is_fixed(x, s.from)? { x } else if let N::App(f, p) = old && self.carries(x)? {
             let g = self.swap_at(f, s, memo)?;
-            let q = self.carried(f, p, s)?;
+            // Its type can show `from` where the call has it in another form, and so keeps it.
+            let q = if g == f { p } else { self.carried(f, p, s)? };
             if (g, q) == (f, p) { x } else { self.el.a.put(N::App(g, q))? }
         } else {
             let node = old.map(|y, _| self.swap_at(y, s, memo))?;
@@ -954,6 +958,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// to wait until it is no longer below the binder.
     fn has_fixed_proof(&mut self, x: Local, part: Local) -> Result<bool> {
         let Some(p) = self.proof_below_binder(x) else { return Ok(false) };
+        // A proof can have it in another form, which nothing would replace.
+        if !matches!(self.el.a.get(part), N::Meta(_)) { return self.occurs(if let N::MkSquash(..) = self.el.a.get(p) { p } else { x }, part) }
         if let Some(&b) = self.fixed.get(&(x, part)) { return Ok(b) }
         let found = self.has_fixed_part(p, part)?;
         self.fixed.insert((x, part), found);

@@ -4,7 +4,7 @@ status: open
 labels: [tactics,omega,ergonomics]
 area: language
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 In a case that can't happen, the facts in scope contradict each other, and then every goal holds. `omega` only looks at goals about numbers. For any other goal it
@@ -30,3 +30,10 @@ values for which the hypotheses hold. `linarith` does this already for goals wit
 ## Log
 
 - 2026-12-24: Minus, on `have absurd: Empty := by omega; match absurd {}` in `solve.hthr`: omega should see by itself that the case is impossible. `False` already is a name for `Empty`, and until this is built `false_elim(by omega)` is the shortest form.
+- 2026-12-25: Built. `by omega` proves any goal if what is known about numbers contradicts itself, and otherwise the message says for which numbers it doesn't. Both spellings are gone from `lib/std/text` and `lib/std/world`. For the other folders it is one line, and then `heather fmt --write` on the changed files:
+
+    ```bash
+    grep -rlE "false_elim\(by omega\)|match \(by omega: Empty\) \{\}" lib | xargs sed -i 's/false_elim(by omega)/by omega/g; s/match (by omega: Empty) {}/by omega/g'
+    ```
+
+    I tried it on all of `lib`: 288 places in 131 files, and two don't take it. `lib/native/examples/own_vector.hthr:22` runs out of steps, and an arm of a `match` whose type nothing says, as in `lib/std/text/word_lines.hthr`, needs `false_elim`.

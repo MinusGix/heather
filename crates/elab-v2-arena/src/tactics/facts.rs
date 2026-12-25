@@ -719,7 +719,7 @@ impl Problem<'_> {
             Err(OmegaError::Fuel) => Err(Error::kernel(k::Error::Fuel, "omega: exhausted fuel or structural limit").into()),
             Err(OmegaError::Overflow) => Err(Error::kernel(k::Error::Overflow, "omega: arithmetic overflow").into()),
             Err(OmegaError::Nonlinear) => Err(err("omega: nonlinear Nat multiplication").into()),
-            Err(OmegaError::Unsupported) => Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)").into()),
+            Err(OmegaError::Unsupported) => Err(err(NOT_NUMBERS).into()),
         }
     }
 }
@@ -873,7 +873,7 @@ impl Elab<'_, '_> {
         }));
         let mut p = Problem { laws, env, signature, rules, domains, universes: el.a.levels.tactic_params(),
             unknowns: vec![], values: vec![], module: el.module, fields, cases: 0, how };
-        let unsupported = || err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)");
+        let unsupported = || err(NOT_NUMBERS);
         // Read every assumption, and keep those that share an unknown with
         // the goal, directly or through others.
         let read_all = |p: &mut Problem<'_>| -> Result<Vec<Reading>> {

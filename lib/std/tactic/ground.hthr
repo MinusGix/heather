@@ -114,6 +114,9 @@ namespace Ground {
 
     theorem zero_right(a: ℕ): a + 0 = a { by omega }
 
+    // `+` goes by its first argument, so a match doesn't see that `n + 1` isn't zero.
+    theorem one_more(a, b: ℕ): a + Succ(b) = Succ(a + b) { by omega }
+
     theorem turned(a, b: ℕ): a * b = b * a { by ring }
 
     theorem divided_step(x, y, r, n: ℕ, h: x + r = n, e: x = y): y + r = n { by omega }

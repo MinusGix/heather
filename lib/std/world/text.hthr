@@ -140,6 +140,36 @@ namespace Text {
         }
     }
 
+    // What ends with a newline is all lines, whatever comes after it.
+    theorem lines_append(
+        { a, b: Text },
+        h: a = [] ∨ ∃ w: Text, a = w ++ [newline()],
+    ): lines(a ++ b) = a.lines() ++ b.lines() {
+        have ended: ∀ w: Text, lines(w ++ [newline()] ++ b) = lines(w ++ [newline()]) ++ b.lines() := λ w => match w {
+            [] => Refl(),
+            [c, ..more] with (ih) => match first: lines(more ++ [newline()]) {
+                [] => by ground(lines_flatten(more ++ [newline()]), first, List::flatten),
+                [_, .._] => by ground(lines, onto, ih, first),
+            },
+        };
+        match h {
+            Inl(none) => by rw(none),
+            Inr(⟨w, ends⟩) => by rw(ends, append_assoc, ended),
+        }
+    }
+
+    // A newline only at the end makes one line.
+    theorem one_line({ line: Text }):
+        0 < line.len() → (∀ j: ℕ, j + 1 < line.len() → ¬(line.get(j) = Some(newline()))) → line.lines() = [line]
+    {
+        match line {
+            [] => by ground,
+            [_] => by ground(lines, onto),
+            [_, _, .._] with (ih) =>
+                λ _ one => by ground(lines, onto, ih(by omega, λ j less => one(Succ(j), by omega)), one(0, by omega)),
+        }
+    }
+
     // So the text gets shorter with each line.
     theorem shorter({ all, line, rest: Text }, h: all.lines() = [line, ..rest.lines()]): rest.len() < all.len() {
         have parts: all = line ++ rest := calc {
@@ -271,7 +301,7 @@ theorem take_whole(t: Text, n: ℕ, enough: t.len() <= n): t.take(n) = t {
     match t generalizing (n, enough) {
         [] => by ground(List::take),
         [c, ..t] with (later) => match n {
-            0 => false_elim(by omega),
+            0 => by omega,
             n + 1 => map_eq(λ rest => [c, ..rest], _, _, later(n, by omega)),
         },
     }
@@ -281,7 +311,7 @@ theorem drop_whole(t: Text, n: ℕ, enough: t.len() <= n): t.drop(n) = b"" {
     match t generalizing (n, enough) {
         [] => Refl(),
         [_, ..t] with (later) => match n {
-            0 => false_elim(by omega),
+            0 => by omega,
             n + 1 => later(n, by omega),
         },
     }

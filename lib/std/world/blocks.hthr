@@ -27,100 +27,63 @@ namespace Text {
 
     theorem half_a_rose: split_lines(b"a rose\nis\na ro") = (b"a rose\nis\n", b"a ro") { Refl() }
 
-    // One more letter in front of some lines.
-    theorem more_lines(
-        c: u8, w, more: Text,
-        some: w.lines() != [],
-        all: lines(w ++ more) = w.lines() ++ more.lines(),
-    ): lines([c, ..w ++ more]) = lines([c, ..w]) ++ more.lines() {
-        have next: ∀ t: Text, lines([c, ..t]) = if c == newline() { [[c], ..t.lines()] } else { onto(c, t.lines()) } :=
-            λ _ => Refl();
-        rw(next(w ++ more), next(w), all);
-        match w.lines() {
-            [] => false_elim(some(Refl())),
-            [_, .._] => if c == newline() { Refl() } else { Refl() },
+    // The same for `whole_lines`. See [[lines_append]].
+    theorem whole_lines_append({ w, more: Text }):
+        whole_lines(w ++ [newline()] ++ more) = lines(w ++ [newline()]) ++ whole_lines(more)
+    {
+        match w {
+            [] => Refl(),
+            [c, ..rest] with (ih) => match first: lines(rest ++ [newline()]) {
+                [] => by ground(lines_flatten(rest ++ [newline()]), first, List::flatten),
+                [_, .._] => by ground(lines, whole_lines, onto, ih, first),
+            },
         }
     }
 
-    theorem more_whole_lines(
-        c: u8, w, more: Text,
-        some: w.lines() != [],
-        all: whole_lines(w ++ more) = w.lines() ++ more.whole_lines(),
-    ): whole_lines([c, ..w ++ more]) = lines([c, ..w]) ++ more.whole_lines() {
-        have next: ∀ t: Text, lines([c, ..t]) = if c == newline() { [[c], ..t.lines()] } else { onto(c, t.lines()) } :=
-            λ _ => Refl();
-        have whole: ∀ t: Text, whole_lines([c, ..t]) = if c == newline() {
-            [[c], ..t.whole_lines()]
-        } else {
-            match t.whole_lines() {
-                [] => [],
-                [line, ..more] => [[c, ..line], ..more],
-            }
-        } := λ _ => Refl();
-        rw(whole(w ++ more), next(w), all);
-        match w.lines() {
-            [] => false_elim(some(Refl())),
-            [_, .._] => if c == newline() { Refl() } else { Refl() },
-        }
+    // Whatever comes behind this text begins a new line.
+    fn Full(t: Text) → Sort {
+        ∀ more: Text, lines(t ++ more) = t.lines() ++ more.lines() ∧ whole_lines(t ++ more) = t.lines() ++ more.whole_lines()
     }
 
-    theorem some_line(d: u8, t: Text): lines([d, ..t]) != [] {
-        rw(lines);
-        match t.lines() {
-            [] => λ no => by ground(no, onto),
-            [_, .._] => λ no => by ground(no, onto),
+    theorem full_newline(t: Text): Full(t ++ [newline()]) {
+        λ more => ⟨lines_append(Inr(⟨t, Refl()⟩)), by rw(append_assoc, whole_lines_append)⟩
+    }
+
+    theorem split_is(t: Text): {
+        let (whole, rest) := t.split_lines();
+        t = whole ++ rest ∧ (whole = [] ∨ ∃ w: Text, whole = w ++ [newline()]) ∧ rest.cut() = None
+    } {
+        match t {
+            [] => ⟨Refl(), Inl(Refl()), Refl()⟩,
+            [c, ..more] with (ih) => by ground(split_lines, cut, ih),
         }
     }
 
     // What comes behind whole lines doesn't change them.
-    theorem split_then(t, more: Text): {
-        let (whole, rest) := t.split_lines();
-        t = whole ++ rest
-            ∧ Text::lines(whole ++ more) = whole.lines() ++ more.lines()
-            ∧ Text::whole_lines(whole ++ more) = whole.lines() ++ more.whole_lines()
-            ∧ (whole = [] → rest.cut() = None)
-    } {
-        match t {
-            [] => ⟨Refl(), Refl(), Refl(), λ _ => Refl()⟩,
-            [c, ..others] => {
-                have later := split_then(others, more);
-                rw(split_lines);
-                match split_lines(others) {
-                    ([], rest) => if end: c == newline() {
-                        ⟨by rw(later.left), by ground(end, lines), by ground(end, whole_lines, lines), by ground(end)⟩
-                    } else {
-                        ⟨by rw(later.left), Refl(), Refl(), λ _ => by ground(end, cut, later.right.right.right(Refl()))⟩
-                    },
-                    ([d, ..whole], rest) => {
-                        let ⟨parts, all, full, _⟩ := later;
-                        have some := some_line(d, whole);
-                        ⟨by rw(parts), more_lines(c, [d, ..whole], more, some, all), more_whole_lines(c, [d, ..whole], more, some, full), λ no => by ground(no)⟩
-                    },
-                }
+    theorem split_full(t: Text): t.split_lines().whole.Full() {
+        match t.split_is.right.left {
+            Inl(none) => {
+                rw(none);
+                λ _ => ⟨Refl(), Refl()⟩
+            },
+            Inr(⟨w, ends⟩) => {
+                rw(ends);
+                full_newline(w)
             },
         }
     }
 }
 
-theorem Reading::lines_then(
-    whole, more: Text, trouble: Option<Error>,
-    all: Text::lines(whole ++ more) = whole.lines() ++ more.lines(),
-    full: Text::whole_lines(whole ++ more) = whole.lines() ++ more.whole_lines(),
-):
+theorem Reading::lines_then({ whole: Text }, full: whole.Full(), more: Text, trouble: Option<Error>):
     (Reading { text: whole ++ more, trouble: trouble }).lines() = whole.lines() ++ (Reading { text: more, trouble: trouble }).lines()
 {
     match trouble {
-        None => all,
-        Some(_) => full,
+        None => full(more).left,
+        Some(_) => full(more).right,
     }
 }
 
 // # Inputs that come in whole lines
-
-// Whatever comes behind this text begins a new line.
-fn Text::Full(t: Text) → Sort {
-    ∀ more: Text, Text::lines(t ++ more) = t.lines() ++ more.lines() ∧ Text::whole_lines(t ++ more) = t.lines() ++ more.whole_lines()
-}
 
 fn Text::EndsWell<R>(got: Option<Result<Text, Error>> × R, Last: R → Sort) → Sort {
     match got {
@@ -158,27 +121,15 @@ theorem lines_in_pieces<R: WholeLines>(from: R):
             rw(coming_next(from), Read::all_next(from));
             match R.next(from) {
                 (None, _) => Refl(),
-                (Some(piece), after) => match piece {
-                    Err(_) => Refl(),
-                    Ok(t) => {
-                        let rest := Read::all(after).fst;
-                        have lines: texts_of([Ok(t), ..coming(after)]).flat_map(Text::lines) = t.lines() ++ rest.lines() :=
-                            cong(λ more => t.lines() ++ more, _, _, later);
-                        match ends {
-                            Inl(full) =>
-                                lines.trans(Reading::lines_then(t, rest.text, rest.trouble, full(rest.text).left, full(rest.text).right).symm),
-                            Inr(last) => {
-                                have nothing := nothing_left(after, last);
-                                have read: rest.after(t) = Reading::mk(t, None) := {
-                                    rw(nothing, Reading::after, append_nil(t));
-                                    Refl()
-                                };
-                                have none: rest.lines() = [] := by rw(nothing);
-                                rw(none) in lines;
-                                lines.trans(append_nil(t.lines()).trans(cong(λ(r: Reading) => r.lines(), _, _, read.symm)))
-                            },
-                        }
-                    },
+                (Some(Err(_)), _) => Refl(),
+                (Some(Ok(t)), after) => {
+                    let rest := Read::all(after).fst;
+                    match ends {
+                        Inl(full) =>
+                            by ground(later, List::flat_map, texts_of, Reading::after, Reading::lines_then(full, rest.text, rest.trouble)),
+                        Inr(last) =>
+                            by ground(later, nothing_left(after, last), List::flat_map, texts_of, Reading::after, append_nil),
+                    }
                 },
             }
         },
@@ -261,41 +212,21 @@ namespace Blocks {
             λ(from: R) => ∀ held: Text, First(Read::all(from).fst.after(held), gather(from, held)),
             λ from later held => {
                 let all := Read::all(from).fst;
-                have parts := held.split_then(held.split_lines().rest ++ all.text);
+                have ⟨is, _, half⟩ := held.split_is;
+                have full := held.split_full;
                 rw(gather_next(from, held));
                 match held.split_lines() {
                     ([c, ..whole], rest) => {
-                        let ⟨is, lines, full, _⟩ := parts;
-                        have is: held = [c, ..whole] ++ rest := is;
-                        have same: held ++ all.text = [c, ..whole] ++ (rest ++ all.text) :=
-                            by rw(is, append_assoc([c, ..whole], rest, all.text));
-                        rw(Reading::after, same);
-                        ⟨Reading::lines_then([c, ..whole], rest ++ all.text, all.trouble, lines, full), Refl(), by ground(len_append([c, ..whole], rest ++ all.text), List::len)⟩
+                        have lines := Reading::lines_then(full, rest ++ all.text, all.trouble);
+                        by ground(First, Reading::after, Blocks::rest, lines, is, append_assoc, len_append, List::len)
                     },
-                    ([], rest) => {
+                    ([], _) => {
                         rw(Read::all_next(from));
                         match R.next(from) {
-                            (None, after) => {
-                                rw(Reading::after, append_nil(held));
-                                match held {
-                                    [] => ⟨Refl(), Refl()⟩,
-                                    [_, .._] => ⟨append_nil(_).symm, Refl(), by ground(List::len)⟩,
-                                }
-                            },
-                            (Some(piece), after) => match piece {
-                                Ok(piece) => {
-                                    have more := later(held ++ piece);
-                                    rw(Reading::after, append_assoc(held, piece, _)) in more;
-                                    more
-                                },
-                                Err(why) => {
-                                    have none: held.cut() = None := by ground(parts);
-                                    rw(Reading::after, append_nil(held));
-                                    have half := held.whole_lines_cut;
-                                    rw(none) in half;
-                                    ⟨half, Refl(), Refl()⟩
-                                },
-                            },
+                            (None, after) => by ground(First, unless_empty, Reading::after, append_nil, List::len),
+                            (Some(Ok(piece)), _) => by ground(later(held ++ piece), Reading::after, append_assoc),
+                            (Some(Err(why)), _) =>
+                                by ground(First, Reading::after, append_nil, held.whole_lines_cut, is, half),
                         }
                     },
                 }
@@ -374,13 +305,7 @@ namespace Blocks {
         Read::induct(
             λ(from: R) => ∀ held: Text, Ends(gather(from, held)),
             λ from later held => {
-                have full: ∀ more: Text, {
-                    let whole := held.split_lines().whole;
-                    Text::lines(whole ++ more) = whole.lines() ++ more.lines() ∧ Text::whole_lines(whole ++ more) = whole.lines() ++ more.whole_lines()
-                } := λ more => {
-                    let ⟨_, lines, all, _⟩ := held.split_then(more);
-                    ⟨lines, all⟩
-                };
+                have full := held.split_full;
                 rw(gather_next(from, held));
                 match held.split_lines() {
                     ([_, .._], _) => Inl(full),
@@ -389,10 +314,8 @@ namespace Blocks {
                             [] => (),
                             [_, .._] => Inr(Refl()),
                         },
-                        (Some(piece), _) => match piece {
-                            Ok(piece) => later(held ++ piece),
-                            Err(_) => (),
-                        },
+                        (Some(Ok(piece)), _) => later(held ++ piece),
+                        (Some(Err(_)), _) => (),
                     },
                 }
             },

@@ -13,60 +13,36 @@ import std::world::text;
 namespace Text {
     theorem Has::wider({ t, word: Text }, h: t.Has(word), a, b: Text): Has(a ++ t ++ b, word) {
         let ⟨before, after, is⟩ := h;
-        ⟨a ++ before, after ++ b, by rw(is, append_assoc(a, before, word ++ after ++ b), append_assoc(before, word ++ after, b), append_assoc(word, after, b))⟩
+        ⟨a ++ before, after ++ b, by rw(is, append_assoc, append_assoc, append_assoc)⟩
     }
 
     theorem has_from_stands(
-        word, xs: Text, start, stop, k: ℕ,
+        { word, xs: Text }, { start, stop, k: ℕ },
         fits: stop <= xs.len(),
         after: start <= k,
         inside: k + word.len() <= stop,
         stands: WordPlaces::Stands(word, xs, word.len(), k),
     ): Has(xs.window(start, stop), word) {
-        let t := xs.window(start, stop);
-        have ⟨p, place⟩ := Nat::apart(after);
-        have size: start + t.len() = stop := {
-            have width := len_window(xs, start, stop, fits);
-            by omega
+        have here: xs.window(k, k + word.len()) = word := {
+            have width := len_window(xs, k, k + word.len(), by omega);
+            ext_nth(_, _, by omega, λ j less => by rw(nth_window(xs, (by omega: k + j < k + word.len())), stands(j, by omega)))
         };
-        have here: t.drop(p).take(word.len()) = word := {
-            have left: word.len() <= t.drop(p).len() := {
-                rw(len_rest(t, p));
-                by omega
-            };
-            have same := take_same(t.drop(p), word, word.len(), left, le_refl(_), λ j less => {
-                have there: start + (p + j) < stop := by omega;
-                have sum: start + (p + j) = k + j := by omega;
-                have letter := nth_window(xs, there);
-                rw(sum) in letter;
-                std::data::list::window::nth_from(t, p, j).trans(letter.trans(stands(j, less)))
-            });
-            same.trans(take_len(word))
-        };
-        ⟨t.take(p), t.drop(p).drop(word.len()), {
-            have two := take_append_drop(t.drop(p), word.len());
-            rw(here) in two;
-            rw(two);
-            take_append_drop(t, p).symm
-        }⟩
+        ⟨xs.window(start, k), xs.window(k + word.len(), stop), by rw(-window_append(after, (by omega: k <= stop)), -window_append((by omega: k <= k + word.len()), inside), here)⟩
     }
 
     theorem stands_from_has(
-        word, xs: Text, start, stop: ℕ,
+        { word, xs: Text }, { start, stop: ℕ },
         fits: stop <= xs.len(),
         some: 0 < word.len(),
         h: Has(xs.window(start, stop), word),
     ): ∃ k: ℕ, start <= k ∧ k + word.len() <= stop ∧ WordPlaces::Stands(word, xs, word.len(), k) {
         let ⟨before, after, is⟩ := h;
-        have parts: xs.window(start, stop).len() = before.len() + (word.len() + after.len()) :=
-            cong_fn(λ t => t.len(), is).trans(len_append(before, word ++ after).trans(cong_fn(λ k => before.len() + k, len_append(word, after))));
         have width := len_window(xs, start, stop, fits);
+        rw(is, len_append, len_append) in width;
         ⟨start + before.len(), by omega, by omega, λ j less => {
-            have there: start + (before.len() + j) < stop := by omega;
-            have sum: start + (before.len() + j) = start + before.len() + j := by omega;
-            have letter := nth_window(xs, there);
-            rw(sum) in letter;
-            letter.symm.trans(cong_fn(λ t => t.get(before.len() + j), is).trans(nth_append_r(before, word ++ after, j).trans(nth_append_lt(word, after, j, less))))
+            have letter: xs.window(start, stop).get(before.len() + j) = xs.get(start + (before.len() + j)) :=
+                nth_window(xs, by omega);
+            by rw(add_assoc, -letter, is, nth_append_r, nth_append_lt(word, after, j, less))
         }⟩
     }
 
@@ -131,46 +107,45 @@ theorem next_line_with(
 {
     let i := find_word(word, xs, m, n, from, some, all, fits);
     let has := λ(line: Text) => line.contains(word);
-    have some_word: 0 < word.len() := by omega;
     have ⟨before, here⟩ := find_word_finds(word, xs, m, n, from, some, all, fits);
     // Where nothing is found before `stop`, no line has the word.
     have nothing: ∀ stop <= n.toNat(), stop <= i.toNat() → Text::fitting(xs.window(from.toNat(), stop), has) = [] := λ stop inside early => Text::none_fit(_, word, λ h => {
-        have ⟨k, after, ends, stands⟩ := Text::stands_from_has(word, xs, from.toNat(), stop, by omega, some_word, h);
-        rw(whole.symm) in stands;
+        have ⟨k, after, ends, stands⟩ := Text::stands_from_has(by omega, by omega, h);
+        rw(-whole) in stands;
         have first := before(k, after, by omega, stands);
-        false_elim(by omega)
+        by omega
     });
     if there: i.toNat() < n.toNat() {
         have ⟨on, inside, stands⟩ := match here {
             Inl(last) => false_elim(by omega),
             Inr(found) => found,
         };
-        have ⟨lines, _, begun, _, within, ends, _, _, _, _, _, _⟩ := line_around(xs, from, n, i, fits, on, there);
+        have l := line_around(xs, from, n, i, fits, on, there);
         let start := line_start(xs, from, i + 1, next_fits(fits, there)).toNat();
         let stop := line_stop(xs, n, i, fits).toNat();
+        have begun := l.before;
+        have after := l.after;
+        have within := l.inside;
         // The word has no newline in it, so all of it is in the line.
         have all_in: i.toNat() + m.toNat() <= stop := if over: i.toNat() + m.toNat() <= stop {
             over
         } else {
-            match ends {
-                Inl(last) => false_elim(by omega),
-                Inr(newline) => {
-                    have ⟨j, place⟩ := Nat::apart((by omega: i.toNat() <= stop - 1));
-                    have letter := stands(j, by omega);
-                    rw(place, newline) in letter;
-                    false_elim(plain(nth_mem(word, j, Text::newline(), letter.symm)))
-                },
-            }
+            have newline: xs.get(stop - 1) = Some(Text::newline()) := match l.ends {
+                Inl(last) => by omega,
+                Inr(newline) => newline,
+            };
+            have ⟨j, place⟩ := Nat::apart((by omega: i.toNat() <= stop - 1));
+            have letter := stands(j, by omega);
+            rw(place, newline) in letter;
+            false_elim(plain(nth_mem(word, j, Text::newline(), letter.symm)))
         };
-        have early: i.toNat() <= n.toNat() := by omega;
-        have first: Text::fitting(xs.window(from.toNat(), start), has) = [] :=
-            nothing(start, le_trans(_, _, _, begun, early), begun);
+        have first: Text::fitting(xs.window(from.toNat(), start), has) = [] := nothing(start, by omega, begun);
         rw(whole) in stands;
         have this: has(xs.window(start, stop)) :=
-            Text::contains_iff.mpr(Text::has_from_stands(word, xs, start, stop, i.toNat(), by omega, begun, by omega, stands));
-        cong_fn(λ ls => ls.filter(has), lines).trans(first_kept(has, _, _, _, first, this))
+            Text::contains_iff.mpr(Text::has_from_stands(by omega, begun, by omega, stands));
+        cong_fn(λ ls => ls.filter(has), l.lines).trans(first_kept(has, _, _, _, first, this))
     } else {
-        nothing(n.toNat(), le_refl(_), by omega)
+        nothing(n.toNat(), by omega, by omega)
     }
 }
 

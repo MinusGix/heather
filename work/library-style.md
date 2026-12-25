@@ -9,7 +9,7 @@ Minus has read files from each folder of `lib/std` and finds in them what the st
 - [regex](../lib/std/text/regex/language.hthr) is written anew: 912 lines and not 1,830. For Minus to read, with [languages](../lib/std/data/list/language.hthr) and [grep.hthr](../examples/compiler-sketch/grep.hthr).
 
 ## Resume
-`scripts/list-names` moves the list functions, `len(xs)` to `xs.len()` and 24 others. It is ready, and the coordinator picks the moment. Then folder by folder: the rest of `std/text`, `std/parse`, `std/core`, `std/data/list`, `std/num`.
+The move of the list functions is on `master`. The longest proofs in `std/text` and `std/world` are done but for `world/paged` and `world/in_bytes`, which another session has (section 5 says what helped). Then folder by folder: `std/core`, `std/data/list`, `std/num`.
 
 
 From the style thread, 2026-12-24, evening. The task is Minus's, in their words in [the style guide, section 5](../docs/library/program-and-proof-style.md#5-what-a-finished-file-reads-like), with
@@ -30,7 +30,9 @@ the same, so a script can change them anywhere: the terms stay the same (`script
 
 `mem_filter_of` has five users in files of other sessions (`graph`, `number`, `data/tree`), so it stays until those are read through. The proofs of the old `mem_…` lemmas can become one line each then, or go.
 
-## 2. `List::map` and the others: a script
+## 2. `List::map` and the others: a script, and done
+
+It is on `master` since 2026-12-24. What follows is how it was planned.
 
 `scripts/list-names` does the move for a whole checkout in a minute and a half, and its first lines say what a branch does. It is a move in one commit, since the language has no alias, and a second function
 that calls the first would be another term, so lemmas wouldn't fit.
@@ -70,7 +72,7 @@ Mended on the way: `ground` with functions that give a function, `omega` where m
 - `decimal(n)` goes down on `n / 10` and not on a `fuel`. 279 lines became 60, and the loop of `cat` in `lib/x86` has a shorter proof too.
 - `tens` and `places` stood between two ways to write a number. That the digits from the front are the same is one induction (`Digits::last` in `std/world/tells.hthr`).
 
-Left there: `utf8.hthr`, `utf8_check.hthr`, `edit_row_is.hthr`, `regex/search.hthr` and `regex/table.hthr`.
+Left there: `edit_row_is.hthr`, `regex/search.hthr` and `regex/table.hthr`.
 
 ## 4. `↔` as a rule
 
@@ -84,3 +86,21 @@ Asked: what does it cost that `by simp` takes `Mem::append`?
 - `by ground` has no `↔` in it either. A fact `P ↔ Q` could be read there as `P → Q` and `Q → P`.
 
 This is the area of the notation session, so I did nothing about it.
+
+## 5. The longest proofs in `std/text` and `std/world` (2026-12-25)
+
+17 files, 50,000 characters less of 315,000. `lines.hthr`, `terminal.hthr` and `find_word.hthr` changed most. What helped:
+
+- **Say what a loop finds by places, not by three lists.** `line_start_finds` says which places of `xs` have a newline. What that means for the text as `before ++ line ++ rest` is one theorem after both loops,
+  with `window_append` and `Text::lines_append`. Before, each loop carried the three lists through every round.
+- **`Loop::keeps` with one claim** in place of `repeat_rule` with two, and functions that say one round again aren't needed.
+- **`decreases` on a theorem** in place of `measure_induction`. That needed the statement twice, a size, and pairs where two things change. There is none left in these folders.
+- **`match is: f(x)` and a lemma that takes `is`** in place of a type that carries the reason along. `ask_until` lost 100 lines that way.
+- **One theorem with an `if` for what stands at a place after a write** (`with_byte_get`) is what `ground` needs. Two theorems with conditions aren't.
+- **`by ground` with the definitions and one or two facts** did most cases of an induction over an input, where the old proof went step by step with `rw`, `trans` and `cong_fn`. Where it unfolds too much
+  (`width` in `utf8.hthr`, a table of 256 values), `by rw(…)` is better.
+- `have x: T := e; x` at the end of a proof, to change how a goal is written, is hardly ever needed now.
+
+Mended in `ground` and `omega` on the way, each because a loop over words needed it: rules that find a proof in bars, `if h: a && b` where a part is known, `(i + j).toNat()`, matches on `n + 1`,
+`¬(a != b)`, cases that the numbers rule out, and five ways in which `ground` could make a proof that the kernel refuses.
+Left: [[untyped-have-from-the-equation-of-an-arm]], and `xs ++ []`, which `ground` knows only if it gets `append_nil`.

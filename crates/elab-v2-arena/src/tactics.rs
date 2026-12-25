@@ -107,6 +107,8 @@ pub(super) fn is_tactic(name: &str) -> bool {
 }
 
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
+/// What `omega` says of a goal that it can't read.
+const NOT_NUMBERS: &str = "omega: unsupported goal or hypothesis (expected linear Nat arithmetic)";
 
 /// A named hole with what was around it.
 pub(super) struct Passed { name: s::SymId, i: Index, ty: Local, ctx: Vec<(Option<s::SymId>, Local)>, lets: Vec<(Option<s::SymId>, usize, Local, Local)>, starts: Vec<(usize, s::SymId)>, kept: Vec<super::kept::Known> }
@@ -186,6 +188,7 @@ impl Elab<'_, '_> {
             });
             match found {
                 Ok(None) => {}
+                Err(e) if e.message == NOT_NUMBERS => return self.impossible(goal, e, d),
                 found => return found.map(Option::unwrap),
             }
         }
@@ -200,12 +203,35 @@ impl Elab<'_, '_> {
         // What was proved with a name before can be what is missing.
         let mut facts = self.claims_in_scope(d)?;
         facts.extend(self.kept_facts(goal)?);
-        if facts.is_empty() { return Err(failed) }
-        let goal = self.a.shift(goal, facts.len() as u32)?;
-        self.assuming(&facts, None, |el| {
-            let proof = el.tactic(name, goal, args, d)?;
-            el.a.proof(el.module, &proof, &mut Default::default(), d)
-        })
+        let failed = if facts.is_empty() { failed } else {
+            let goal = self.a.shift(goal, facts.len() as u32)?;
+            let found = self.assuming(&facts, None, |el| {
+                let proof = el.tactic(name, goal, args, d)?;
+                el.a.proof(el.module, &proof, &mut Default::default(), d)
+            });
+            match found { Err(e) if !e.is_resource_error() => e, found => return found }
+        };
+        if failed.message != NOT_NUMBERS { return Err(failed) }
+        self.impossible(goal, failed, d)
+    }
+
+    /// Any goal, if what is known about numbers contradicts itself.
+    fn impossible(&mut self, goal: Local, mut failed: Box<Error>, d: usize) -> Result<Local> {
+        use super::solve::Node as S;
+        let empty = self.a.put(S::Empty(0))?;
+        match self.tried(|el| el.run_tactic("omega", &[], empty, d + 1))? {
+            Ok(proof) => {
+                let goal = self.a.shift(goal, 1)?;
+                let motive = self.a.put(S::Lam(empty, goal))?;
+                self.a.put(S::ElimEmpty(motive, proof))
+            }
+            Err(e) => {
+                if let Some((_, values)) = e.message.split_once(" [") {
+                    failed.message += &format!(". What is known about numbers can be: [{values}");
+                }
+                Err(failed)
+            }
+        }
     }
 
     /// Both sides of an equation come to the same value. The kernel finds out when it
@@ -1354,7 +1380,7 @@ impl Elab<'_, '_> {
                 atoms.relation(&t)
             }).collect::<k::Result<Vec<_>>>()?;
             let wanted = match atoms.relation(goal) {
-                Err(k::Error::Mismatch) => return Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)")),
+                Err(k::Error::Mismatch) => return Err(err(NOT_NUMBERS)),
                 x => x?,
             };
             let (unknowns, telescope, wanted) = atoms.telescope(hyp_types, wanted)?;
@@ -1378,7 +1404,7 @@ impl Elab<'_, '_> {
         }
         let decl = proof.map_err(|e| match e {
             OmegaError::Unsupported | OmegaError::Unproved(_) if skipped_order => incompatible_order(),
-            OmegaError::Unsupported => err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"),
+            OmegaError::Unsupported => err(NOT_NUMBERS),
             OmegaError::Nonlinear => err("omega: nonlinear Nat multiplication"),
             OmegaError::Overflow => Error::kernel(k::Error::Overflow,"omega: arithmetic overflow"),
             OmegaError::Fuel => Error::kernel(k::Error::Fuel,"omega: exhausted fuel or structural limit"),

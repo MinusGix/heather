@@ -48,181 +48,39 @@ fn ask<T: Terminal>(terminal: &mut T, question: Text) → Result<Option<Text>, E
     terminal.line()
 }
 
-// The answer, with the reason why one can't go on asking for ever.
-inductive Asked<T>(left: T → ℕ, terminal: T) {
-    typed(line: Text, after: T, less: left(after) < left(terminal)),
-    gone(after: T),
-    failed(why: Error, after: T),
-}
-
-theorem asked_less(a, b, c: ℕ, less: a < b, quiet: b <= c): a < c { by omega }
-
-fn Asked::of<T>(
-    left: T → ℕ,
-    terminal, shown: T,
-    quiet: left(shown) <= left(terminal),
-    got: Line × T,
-) → Line::Less(left, shown, got) → Asked<T>(left, terminal) {
-    match got {
-        (Ok(line), after) => match line {
-            Some(line) => λ less => Asked::typed(line, after, asked_less(_, _, _, less, quiet)),
-            None => λ _ => Asked::gone(after),
-        },
-        (Err(why), after) => λ _ => Asked::failed(why, after),
-    }
-}
-
-fn Asked::written<T: Terminal>(
-    terminal: T,
-    got: Result<Unit, Error> × T,
-) → T.left(got.snd) <= T.left(terminal) → Asked<T>(T.left, terminal) {
-    match got {
-        (Ok(_), shown) => λ quiet => Asked::of(T.left, terminal, shown, quiet, T.line(shown), T.less(shown)),
-        (Err(why), after) => λ _ => Asked::failed(why, after),
-    }
-}
-
-fn asked<T: Terminal>(terminal: T, question: Text) → Asked<T>(T.left, terminal) {
-    Asked::written(terminal, T.write(terminal, question), T.quiet(terminal, question))
-}
-
-fn asks_on<T: Terminal>(got: Result<Unit, Error> × T) → Line × T {
-    match got {
-        (Ok(_), shown) => T.line(shown),
-        (Err(why), after) => (Err(why), after),
-    }
-}
-
-theorem ask_is<T: Terminal>(terminal: T, question: Text):
-    ask(terminal, question) = asks_on(T.write(terminal, question))
-{
+// Whoever types an answer has fewer left to type.
+theorem ask_less<T: Terminal>(
+    { terminal: T }, { question, line: Text },
+    is: ask(terminal, question).fst = Ok(Some(line)),
+): T.left(ask(terminal, question).snd) < T.left(terminal) {
+    have quiet := T.quiet(terminal, question);
+    rw(ask) in is;
     rw(ask);
     match T.write(terminal, question) {
-        (Ok(_), _) => Refl(),
-        (Err(_), _) => Refl(),
+        (Err(_), _) => by ground(is),
+        (Ok(_), shown) => by ground(Line::Less, T.less(shown), quiet, is),
     }
 }
 
-// The same as `ask`, for proofs.
-theorem asked_is<T: Terminal, X>(
-    terminal: T, question: Text, typed: Text → T → X, gone: T → X, failed: Error → T → X,
-): (match asked(terminal, question) {
-    typed(line, after, _) => typed(line, after),
-    gone(after) => gone(after),
-    failed(why, after) => failed(why, after),
-}) = match ask(terminal, question) {
-    (Ok(line), after) => match line {
-        Some(line) => typed(line, after),
-        None => gone(after),
-    },
-    (Err(why), after) => failed(why, after),
-} {
-    have line: ∀ shown: T, ∀ quiet: T.left(shown) <= T.left(terminal), ∀ got: Line × T, ∀ less: Line::Less(T.left, shown, got), (match Asked::of(T.left, terminal, shown, quiet, got, less) {
-        typed(line, after, _) => typed(line, after),
-        gone(after) => gone(after),
-        failed(why, after) => failed(why, after),
-    }) = match got {
-        (Ok(line), after) => match line {
-            Some(line) => typed(line, after),
-            None => gone(after),
-        },
-        (Err(why), after) => failed(why, after),
-    } := λ shown quiet got => match got {
-        (Ok(line), after) => match line {
-            Some(_) => λ _ => Refl(),
-            None => λ _ => Refl(),
-        },
-        (Err(_), _) => λ _ => Refl(),
-    };
-    have written: ∀ got: Result<Unit, Error> × T, ∀ quiet: T.left(got.snd) <= T.left(terminal), (match Asked::written(terminal, got, quiet) {
-        typed(line, after, _) => typed(line, after),
-        gone(after) => gone(after),
-        failed(why, after) => failed(why, after),
-    }) = match asks_on(got) {
-        (Ok(line), after) => match line {
-            Some(line) => typed(line, after),
-            None => gone(after),
-        },
-        (Err(why), after) => failed(why, after),
-    } := λ got => match got {
-        (Ok(_), shown) => λ quiet => line(shown, quiet, T.line(shown), T.less(shown)),
-        (Err(_), _) => λ _ => Refl(),
-    };
-    rw(asked, ask_is);
-    written(T.write(terminal, question), T.quiet(terminal, question))
-}
-
-// Asks again until it can read the answer.
 fn ask_until<T: Terminal, A>(
     terminal: &mut T,
     question: Text,
     reads: Text → Option<A>,
     again: Text,
 ) → Result<Option<A>, Error> decreases T.left(terminal) {
-    match asked(terminal, question) {
-        failed(why, after) => {
-            terminal := after;
-            Err(why)
-        },
-        gone(after) => {
-            terminal := after;
-            Ok(None)
-        },
-        typed(line, after, less) => {
-            have fewer: T.left(T.write(after, again).snd) < T.left(terminal) := {
-                have quiet := T.quiet(after, again);
-                by omega
-            };
-            terminal := after;
+    let was := terminal;
+    match is: ask(&mut terminal, question) {
+        Err(why) => Err(why),
+        Ok(None) => Ok(None),
+        Ok(Some(line)) => {
+            // workaround: [[untyped-have-from-the-equation-of-an-arm]]. Without its type, this isn't seen below.
+            have less: T.left(terminal) < T.left(was) := ask_less(is);
             if let Some(a) := reads(line) {
                 return Ok(Some(a));
             }
+            have quiet := T.quiet(terminal, again);
             terminal.write(again)?;
             ask_until(&mut terminal, question, reads, again)
-        },
-    }
-}
-
-// The same with `ask`, for proofs.
-theorem ask_until_next<T: Terminal, A>(
-    terminal: T, question: Text, reads: Text → Option<A>, again: Text,
-): ask_until(terminal, question, reads, again) = match ask(terminal, question) {
-    (Ok(line), after) => match line {
-        Some(line) => match reads(line) {
-            Some(a) => (Ok(Some(a)), after),
-            None => match T.write(after, again) {
-                (Ok(_), after) => ask_until(after, question, reads, again),
-                (Err(why), after) => (Err(why), after),
-            },
-        },
-        None => (Ok(None), after),
-    },
-    (Err(why), after) => (Err(why), after),
-} {
-    rw(ask_until_eq(terminal, question, reads, again));
-    have same := asked_is(
-        terminal,
-        question,
-        λ line after => match reads(line) {
-            Some(a) => (Ok(Some(a)), after),
-            None => match T.write(after, again) {
-                (Ok(_), after) => ask_until(after, question, reads, again),
-                (Err(why), after) => (Err(why), after),
-            },
-        },
-        λ after => (Ok(None<A>), after),
-        λ why after => (Err(why), after),
-    );
-    rw(-same);
-    match asked(terminal, question) {
-        failed(_, _) => Refl(),
-        gone(_) => Refl(),
-        typed(line, after, _) => match reads(line) {
-            Some(_) => Refl(),
-            None => match T.write(after, again) {
-                (Ok(_), _) => Refl(),
-                (Err(_), _) => Refl(),
-            },
         },
     }
 }
@@ -252,26 +110,6 @@ class Talks<T: Terminal> {
     hears: ∀ terminal: T, said(T.line(terminal).snd) = said(terminal) ++ Said::answer(T.line(terminal).fst),
 }
 
-theorem ask_less<T: Terminal>(terminal: T, question: Text): Line::Less(T.left, terminal, ask(terminal, question)) {
-    have quiet := T.quiet(terminal, question);
-    rw(ask_is);
-    match T.write(terminal, question) {
-        (Err(_), _) => (),
-        (Ok(_), shown) => {
-            have less := T.less(shown);
-            have quiet: T.left(shown) <= T.left(terminal) := quiet;
-            have it: Line::Less(T.left, terminal, T.line(shown)) := match T.line(shown) {
-                (Err(_), _) => (),
-                (Ok(line), after) => match line {
-                    None => (),
-                    Some(_) => asked_less(_, _, _, less, quiet),
-                },
-            };
-            it
-        },
-    }
-}
-
 // The question, and then the answer.
 theorem ask_says<T: Talks>(terminal: T, question: Text): {
     let was := terminal.said();
@@ -279,13 +117,9 @@ theorem ask_says<T: Talks>(terminal: T, question: Text): {
     terminal.said() = was ++ [Said::shown(question)] ++ Said::answer(answer)
 } {
     have shown := T.shows(terminal, question);
-    rw(ask_is);
+    rw(ask);
     match T.write(terminal, question) {
-        (Ok(_), after) => {
-            have heard := T.hears(after);
-            rw(shown, append_assoc(T.said(terminal), [Said::shown(question)], _)) in heard;
-            heard
-        },
+        (Ok(_), after) => by rw(T.hears(after), shown, append_assoc),
         (Err(_), _) => shown,
     }
 }
@@ -306,63 +140,33 @@ theorem ask_until_says<T: Talks, A>(terminal: T, question: Text, reads: Text →
     let was := terminal.said();
     let got := ask_until(&mut terminal, question, reads, again);
     ∃ happened: List<Said>, terminal.said() = was ++ happened ∧ Said::Until(question, reads, again, got, happened)
-} {
-    let Says :=
-        λ(terminal: T) => ∃ happened: List<Said>, T.said(ask_until(terminal, question, reads, again).snd) = T.said(terminal) ++ happened ∧ Said::Until(question, reads, again, ask_until(terminal, question, reads, again).fst, happened);
-    measure_induction(
-        T.left,
-        Says,
-        λ terminal later => {
-            have says: T.said(ask(terminal, question).snd) = T.said(terminal) ++ [Said::shown(question)] ++ Said::answer(ask(terminal, question).fst) :=
-                ask_says(terminal, question);
-            have less: Line::Less(T.left, terminal, ask(terminal, question)) := ask_less(terminal, question);
-            rw(ask_until_next(terminal, question, reads, again));
-            match ask(terminal, question) {
-                (Err(why), _) => ⟨[Said::shown(question)], says, Said::Until::failed(why)⟩,
-                (Ok(line), after) => match line {
-                    None => ⟨[Said::shown(question)], says, Said::Until::gone⟩,
-                    Some(line) => match is: reads(line) {
-                        Some(a) => {
-                            have can: reads(line) = Some(a) := is;
-                            ⟨[Said::shown(question), Said::typed(line)], says, Said::Until::answered(line, a, can)⟩
+} decreases T.left(terminal) {
+    have says := ask_says(terminal, question);
+    rw(ask_until);
+    match is: ask(terminal, question) {
+        (Err(why), _) => ⟨[Said::shown(question)], says, Said::Until::failed(why)⟩,
+        (Ok(None), _) => ⟨[Said::shown(question)], says, Said::Until::gone⟩,
+        (Ok(Some(line)), after) => {
+            have less: T.left(after) < T.left(terminal) :=
+                by ground(ask_less(terminal = terminal, question = question, line = line), is);
+            match can: reads(line) {
+                Some(a) => ⟨[Said::shown(question), Said::typed(line)], says, Said::Until::answered(line, a, can)⟩,
+                None => {
+                    have quiet := T.quiet(after, again);
+                    have shown: T.said(T.write(after, again).snd) = T.said(terminal) ++ [Said::shown(question), Said::typed(line), Said::shown(again)] :=
+                        by rw(T.shows, says, append_assoc);
+                    match T.write(after, again) {
+                        (Err(why), _) =>
+                            ⟨[Said::shown(question), Said::typed(line), Said::shown(again)], shown, Said::Until::failed_again(line, can, why)⟩,
+                        (Ok(_), last) => {
+                            let ⟨happened, then, asked⟩ := ask_until_says(last, question, reads, again);
+                            ⟨[Said::shown(question), Said::typed(line), Said::shown(again)] ++ happened, by rw(then, shown, append_assoc), Said::Until::once_more(line, can, _, happened, asked)⟩
                         },
-                        None => {
-                            have no: reads(line) = None := is;
-                            have shown := T.shows(after, again);
-                            have fewer: T.left(T.write(after, again).snd) < T.left(terminal) := {
-                                have one: T.left(after) < T.left(terminal) := less;
-                                have two := T.quiet(after, again);
-                                by omega
-                            };
-                            rw(says) in shown;
-                            have shown: T.said(T.write(after, again).snd) = T.said(terminal) ++ [Said::shown(question), Said::typed(line), Said::shown(again)] := {
-                                rw(shown);
-                                append_assoc(_, _, _)
-                            };
-                            match T.write(after, again) {
-                                (Err(why), _) =>
-                                    ⟨[Said::shown(question), Said::typed(line), Said::shown(again)], shown, Said::Until::failed_again(line, no, why)⟩,
-                                (Ok(_), after) => {
-                                    let ⟨happened, then, asked⟩ := later(after, fewer);
-                                    ⟨
-                                        [Said::shown(question), Said::typed(line), Said::shown(again)] ++ happened,
-                                        {
-                                            rw(then, shown);
-                                            append_assoc(_, _, _)
-                                        },
-                                        Said::Until::once_more(line, no, _, happened, asked),
-                                    ⟩
-                                },
-                            }
-                        },
-                    },
+                    }
                 },
             }
         },
-        Succ(T.left(terminal)),
-        terminal,
-        below_next(T.left(terminal)),
-    )
+    }
 }
 
 // # Someone at a terminal, for tests

@@ -15,6 +15,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `a * b = b * a` doesn't compute. Use `by ring`. `by compute` proves the same as `Refl()`, and
   can be the default of a parameter: `h: n % 2 = 0 := by compute`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
+  If the numbers in scope can't be, it proves any goal: `_ + 3 => by omega` in a case that can't happen.
 - `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
   size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
   the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and

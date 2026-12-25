@@ -383,3 +383,22 @@ theorem other_words_in_a_case<A>(
 ): (∃ x, y: List<A>, [c, ..t] = x ++ w ++ y) → (f([c, ..t]) || g(t)) = true {
     by ground(k, ih)
 }
+
+// `+` goes by its first argument, so a match can wait for `j + 1`.
+theorem match_on_a_sum(j: ℕ, f: ℕ → ℕ): (match j + 1 {
+    0 => 5,
+    k + 1 => f(k),
+}) = f(j) { by ground }
+
+theorem past_the_first(c: ℕ, xs: List<ℕ>, j: ℕ): [c, ..xs].get(j + 1) = xs.get(j) { by ground }
+
+theorem past_two_of_four(c: ℕ, xs: List<ℕ>, j: ℕ, h: [c, c, ..xs].get(j + 4) = Some(4)): xs.get(j + 2) = Some(4) {
+    by ground(h)
+}
+
+theorem more_than_one(xs: List<ℕ>, j: ℕ, h: xs.get(j + 1) = Some(4)): 1 < xs.len() { by ground(h) }
+
+// A constant is a number like any other.
+fn page → ℕ { 4096 }
+
+theorem about_a_constant(f: Bool → ℕ, h: 0 < page, k: page < 1): f(true) = 5 { by ground(h, k) }

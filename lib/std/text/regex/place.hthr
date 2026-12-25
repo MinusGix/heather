@@ -140,7 +140,7 @@ namespace InLine {
     theorem at({ text: Text }, { p: ℕ }, l: LineAt(text, p)):
         ∃ u, v, end: Text, l.line = u ++ v ++ end ∧ InLine(text, l.before, u, v, end, l.rest) ∧ p = l.before.len() + u.len()
     {
-        let ⟨before, line, rest, whole, _, after, inside, _, fresh, ends⟩ := l;
+        let ⟨before, line, rest, whole, after, inside, fresh, ends⟩ := l;
         have ⟨r, place⟩ := Nat::apart(after);
         have split: ∀ w: Text, r <= w.len() → ¬(Text::newline() ∈ w) → w = w.take(r) ++ w.drop(r) ∧ ¬(Text::newline() ∈ w.take(r) ++ w.drop(r)) ∧ p = before.len() + w.take(r).len() := λ w fits none => {
             have two := take_append_drop(w, r);
