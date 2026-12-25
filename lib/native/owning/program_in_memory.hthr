@@ -237,7 +237,7 @@ namespace Native {
 
             // # The program that Linux starts
             // Its room has zeros at first, and `Succ(k)` words. `code` is what the compiler made of its routines.
-            fn program_with(m: Main_there, G: Plans(), olds: List<Part>, k: Nat, code: Compiled) → Standalone { Standalone { parts: memory_parts(m, G, olds), code: code, name: m.name, room: Room::mk(Width::w64, Succ(k), m.args), lent: m.ks, status: true } }
+            fn program_with(m: Main_there, G: Plans(), olds: List<Part>, k: Nat, code: Compiled) → Standalone { Standalone { parts: memory_parts(m, G, olds), code: code, name: m.name, room: Room::mk(Width::w64, Succ(k), m.args, 0), lent: m.ks, status: true } }
 
             // What has to be known of the old `main`: what it does with the arguments `texts` and the things of the program, `main(texts, o)`.
             // `stack` is where the arguments are. If it doesn't take them, that can be anything.
@@ -257,7 +257,7 @@ namespace Native {
 
             // **Whatever Linux puts into memory, the program returns what `main` does, or it ends early.** With `args`, whether it runs out may
             // depend on more of the stack than the texts, as far as anybody has proved. So this says only that there is such a result.
-            theorem starts_in_memory({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, code: Compiled, h: Old_main(m, G, olds, k), o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, Succ(k), m.args), texts)):
+            theorem starts_in_memory({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, code: Compiled, h: Old_main(m, G, olds, k), o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, Succ(k), m.args, 0), texts)):
                 Exists<Vals(back_types(true, m.ks))>(|r| Pair<Returns(program_of(memory_parts(m, G, olds)))((program_with(m, G, olds, k, code)).routine, main_given((program_with(m, G, olds, k, code)).room, m.ks, filled, o), Inl(r)), Ends_so(m, Inl(h.main(texts, o)), r, Room_short(m, olds, args_given(m.args, m.ks, filled.from, filled.stack, o)))>)
             {
                 let r = runs_with_zeros(h, texts, o, filled.from, filled.stack, filled.few, |_| filled.has);
@@ -293,7 +293,7 @@ namespace Native {
 
             // **And the program that Linux starts does that.** From here on it is a program as any other: `Standalone::made` says what its file does.
             theorem does_in_memory({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, code: Compiled, h: Old_main(m, G, olds, k), none: m.args == false): (program_with(m, G, olds, k, code)).Does(new_main(code, h, none)) {
-                let returns = |o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, Succ(k), m.args), texts)| {
+                let returns = |o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, Succ(k), m.args, 0), texts)| {
                     let r = runs_with_zeros(h, texts, o, 0, Nil, empty_stack, |yes| not_both_args(m.args, none, yes));
                     let R = |xs: List<u64>, v: Vals(args_types(m.args, m.ks))| Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (xs, v), Inl(r.witness));
                     carry(|xs: List<u64>| R(xs, args_given(m.args, m.ks, filled.from, filled.stack, o)), _, _, filled.zeros.symm, carry(R(replicate(Succ(k), 0)), _, _, no_args_given(m.args, none, m.ks, 0, filled.from, Nil, filled.stack, o), r.proof.fst))

@@ -55,7 +55,10 @@ namespace Native {
     fn room_stored(r: Room) → List<Elf::Stored> {
         match r.count {
             Zero => Nil,
-            Succ(_) => [Elf::Stored::mk(room_at, Elf::May::write, Nil, r.bytes)]
+            Succ(_) => match r.behind {
+                Zero => [Elf::Stored::mk(room_at, Elf::May::write, Nil, r.bytes)],
+                Succ(_) => [Elf::Stored::mk(second_at, Elf::May::write, Nil, r.behind), Elf::Stored::mk(room_at, Elf::May::write, Nil, r.bytes)]
+            }
         }
     }
 
@@ -68,9 +71,15 @@ namespace Native {
 
     theorem room_is(r: Room): map(map(room_stored(r), Elf::Stored::segment), Part::of) = room_part(r) {
         match r {
-            Room::mk(w, count, args) => match count {
+            Room::mk(w, count, args, behind) => match count {
                 Zero => Refl(),
-                Succ(n) => map_eq(λ(bytes: List<u8>) => [x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: bytes }], _, _, only_zeros((Room::mk(w, Succ(n), args)).bytes))
+                Succ(n) => {
+                    let part := λ(start: Nat)(bytes: List<u8>) => x86::Thread::Image::Part { start: start, use: Use::write, bytes: bytes };
+                    match behind {
+                        Zero => map_eq(λ(bytes: List<u8>) => [part(room_at, bytes)], _, _, only_zeros((Room::mk(w, Succ(n), args, 0)).bytes)),
+                        Succ(j) => cong_args(λ(second, first: List<u8>) => [part(second_at, second), part(room_at, first)], only_zeros(Succ(j)), only_zeros((Room::mk(w, Succ(n), args, 0)).bytes))
+                    }
+                }
             }
         }
     }

@@ -125,14 +125,20 @@ namespace Native {
 
             theorem bare_front(r: Room): Bare(front_of(r)) {
                 match r {
-                    Room::mk(_, count, args) => match count {
+                    Room::mk(_, count, args, behind) => match count {
                         Zero => match args {
                             true => Bare::mk(Refl(), Refl()),
                             false => Bare::mk(Refl(), Refl())
                         },
-                        Succ(_) => match args {
-                            true => Bare::mk(Refl(), Refl()),
-                            false => Bare::mk(Refl(), Refl())
+                        Succ(_) => match behind {
+                            Zero => match args {
+                                true => Bare::mk(Refl(), Refl()),
+                                false => Bare::mk(Refl(), Refl())
+                            },
+                            Succ(_) => match args {
+                                true => Bare::mk(Refl(), Refl()),
+                                false => Bare::mk(Refl(), Refl())
+                            },
                         },
                     }
                 }
@@ -208,14 +214,20 @@ namespace Native {
                 ∃ y: Back_on(ks), Returns(q)(main_routine(name, r, with_memory(ks), true), main_given(r, with_memory(ks), m, o), Inl(y)) ∧ Ends_on(ks, at_, memory_of(o), x, y)
             {
                 match r generalizing (go, m, ran) {
-                    Room::mk(_, count, args) => match count generalizing (go, m, ran) {
+                    Room::mk(_, count, args, behind) => match count generalizing (go, m, ran) {
                         Zero => match args generalizing (go, m, ran) {
                             false => go(memory_of(o), (), lent_from(o, ks), x, ran),
                             true => go(memory_of(o), (m.from, (m.stack, ())), lent_from(o, ks), x, ran),
                         },
-                        Succ(_) => match args generalizing (go, m, ran) {
-                            false => go(memory_of(o), (m.xs, ()), lent_from(o, ks), x, ran),
-                            true => go(memory_of(o), (m.xs, (m.from, (m.stack, ()))), lent_from(o, ks), x, ran),
+                        Succ(_) => match behind generalizing (go, m, ran) {
+                            Zero => match args generalizing (go, m, ran) {
+                                false => go(memory_of(o), (m.xs, ()), lent_from(o, ks), x, ran),
+                                true => go(memory_of(o), (m.xs, (m.from, (m.stack, ()))), lent_from(o, ks), x, ran),
+                            },
+                            Succ(_) => match args generalizing (go, m, ran) {
+                                false => go(memory_of(o), (m.xs, (m.second, ())), lent_from(o, ks), x, ran),
+                                true => go(memory_of(o), (m.xs, (m.second, (m.stack, ()))), lent_from(o, ks), x, ran),
+                            },
                         },
                     }
                 }
@@ -223,14 +235,20 @@ namespace Native {
 
             theorem same_part(r: Room, name: ℕ, ks: List<Lent>, parts: List<Part>, there: IsPart(parts, start_on(name, front_of(r), ks))): IsPart(parts, main_routine(name, r, with_memory(ks), true)) {
                 match r generalizing (there) {
-                    Room::mk(_, count, args) => match count generalizing (there) {
+                    Room::mk(_, count, args, behind) => match count generalizing (there) {
                         Zero => match args generalizing (there) {
                             true => there,
                             false => there
                         },
-                        Succ(_) => match args generalizing (there) {
-                            true => there,
-                            false => there
+                        Succ(_) => match behind generalizing (there) {
+                            Zero => match args generalizing (there) {
+                                true => there,
+                                false => there
+                            },
+                            Succ(_) => match args generalizing (there) {
+                                true => there,
+                                false => there
+                            },
                         },
                     }
                 }

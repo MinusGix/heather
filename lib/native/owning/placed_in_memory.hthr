@@ -106,7 +106,7 @@ namespace Native {
             }
 
             // # What Linux starts
-            fn placed_with(m: Main_there, G: Plans(), olds: List<Part>, k: Nat, code: Compiled) → Standalone { Standalone { parts: file_parts(m, G, olds), code: code, name: m.name, room: Room::mk(Width::w64, Succ(k), m.args), lent: m.ks, status: true } }
+            fn placed_with(m: Main_there, G: Plans(), olds: List<Part>, k: Nat, code: Compiled) → Standalone { Standalone { parts: file_parts(m, G, olds), code: code, name: m.name, room: Room::mk(Width::w64, Succ(k), m.args, 0), lent: m.ks, status: true } }
 
             fn placed_main({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, code: Compiled, h: Old_main(m, G, olds, k), none: m.args == false) → (placed_with(m, G, olds, k, code)).Main { new_main(code, h, none) }
 
