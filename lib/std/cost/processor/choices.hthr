@@ -92,17 +92,15 @@ namespace Processor {
     theorem from_which_guess: (golden_cove.pays_from(search_by_jump, search_by_choice), golden_cove.pays_from(merge_by_jump, merge_by_choice)) = (30, 40) { by decide }
 
     // ## What the compiler does with it
-    // The answers to the questions 306, 307 and 308 as they are recommended. Each is one line to change.
-
-    // 306. The processor to choose for, unless a project names another one. It is never the one that compiles.
+    // The processor to choose for, unless a project names another one. It is the same wherever one compiles (question 306).
     fn usual_processor → Speeds { golden_cove }
 
-    // 307. How many of 100 guesses are wrong, if nobody knows the data: a loop that halves what is left goes
-    // either way each time, and most other tests are easy.
+    // How many of 100 guesses are wrong, if nobody knows the data: a loop that halves what is left goes
+    // either way each time, and most other tests are easy (question 307).
     fn wrong_guesses(halves: Bool) → ℕ { if halves { 50 } else { 10 } }
 
-    // 308. Something unusual has to be a fifth faster, since the model is off by about as much.
-    fn Speeds::is_worth(self v: Speeds, usual, unusual: List<Step>) → Bool { v.for_100(unusual) * 5 <= v.for_100(usual) * 4 }
+    // Something unusual has to be faster by more than the model is off on this processor (question 308).
+    fn Speeds::is_worth(self v: Speeds, usual, unusual: List<Step>) → Bool { v.for_100(unusual) * (100 + v.off) <= v.for_100(usual) * 100 }
 
     // Whether a test is better made without a jump. `halves` says whether each round halves what is left.
     fn Speeds::wants_choice(self v: Speeds, by_jump: ℕ → List<Step>, by_choice: List<Step>, halves: Bool) → Bool { v.is_worth(by_jump(wrong_guesses(halves)), by_choice) }
@@ -110,5 +108,10 @@ namespace Processor {
     // A binary search gets a choice and a merge a jump, as it was measured: 52 cycles in place of 214, and 2.7 in place of 11.1.
     theorem what_it_decides:
         (usual_processor.wants_choice(search_by_jump, search_by_choice, true), usual_processor.wants_choice(merge_by_jump, merge_by_choice, false)) = (true, false)
+    { by decide }
+
+    // The same on Zen 3.
+    theorem what_it_decides_there:
+        (zen3.wants_choice(search_by_jump, search_by_choice, true), zen3.wants_choice(merge_by_jump, merge_by_choice, false)) = (true, false)
     { by decide }
 }

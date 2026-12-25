@@ -48,7 +48,9 @@ namespace Processor {
         wrong: ℕ
     }
 
-    // How many of each it does in a cycle, and how long nothing begins after a wrong guess.
+    // How many of each it does in a cycle, how long nothing begins after a wrong guess, and how far off
+    // this model is on real programs, in percent. `heather processor` measures one's own, and
+    // profiles/golden_cove.toml has the same numbers, with many more for `scripts/clock`.
     struct Speeds {
         all: ℕ,
         simple: ℕ,
@@ -56,12 +58,17 @@ namespace Processor {
         multiply: ℕ,
         load: ℕ,
         store: ℕ,
-        wrong_guess: ℕ
+        wrong_guess: ℕ,
+        off: ℕ
     }
 
     // Intel's Golden Cove, as measured. The 20 are 14 for the guess, and what the next jumps take
     // that the processor has to look up again.
-    fn golden_cove → Speeds { Speeds { all: 6, simple: 5, shift: 2, multiply: 1, load: 3, store: 2, wrong_guess: 20 } }
+    fn golden_cove → Speeds { Speeds { all: 6, simple: 5, shift: 2, multiply: 1, load: 3, store: 2, wrong_guess: 20, off: 23 } }
+
+    // AMD's Zen 3, from AMD's guide and an earlier measurement (profiles/zen3.toml). Nobody has compared the model with
+    // programs there yet, so `off` is a guess.
+    fn zen3 → Speeds { Speeds { all: 6, simple: 4, shift: 2, multiply: 1, load: 3, store: 2, wrong_guess: 17, off: 30 } }
 
     // ## The crowd
     fn count(ss: List<Step>, each: Step → ℕ) → ℕ {
