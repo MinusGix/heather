@@ -771,7 +771,7 @@ std::tactic::ext::ext_defer
 std::tactic::ground::tests::large_constants
 std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
-std::text::decimal::decimal_digits_are
+std::text::decimal::decimal_is_digits
 std::text::decimal::digit_is
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
