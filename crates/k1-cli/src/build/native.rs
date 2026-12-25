@@ -108,6 +108,8 @@ pub(crate) struct Compiled<'a> {
     remarks: Vec<String>,
     /// The native code that it calls itself, by its place in [`Code::called`].
     calls: Vec<usize>,
+    /// See [`Called::asks`].
+    asks: bool,
     guard: Option<Guard>,
     /// Which of the routines for buffers tests its own, if they can be mixed up.
     separate: Option<usize>,
@@ -170,10 +172,20 @@ struct Called {
     leaves: bool,
     /// Whether it calls the routine through its second entrance (lib/native/entrance.hthr).
     enters: bool,
+    /// Whether it may ask for more memory than a word can count: `Native::Asking` (lib/native/asking.hthr).
+    asks: bool,
 }
 
 impl Called {
-    fn part(&self) -> String { format!("Native::part({})", self.name) }
+    fn part(&self) -> String { part(&self.name, self.asks) }
+
+    /// The theorem that a `program` has this code, if `needs` says so of what it calls.
+    fn linked(&self, k: usize) -> String {
+        let needs = if self.leaves { "Refl()".into() } else if self.enters { format!("(Refl(), called_{})", self.calls[0]) } else { linked(&self.calls) };
+        let name = &self.name;
+        if self.asks { return format!("    theorem called_{k}: Native::LinkedAsking(_, _, {name}, program) {{ Native::LinkedAsking::mk(Refl(), {needs}) }}\n") }
+        format!("    theorem called_{k}: Native::LinkedCode(_, _, {name}, program) {{ Native::link({name}, program, Refl(), {needs}) }}\n")
+    }
 }
 
 /// The function that a report is about, and the names of its parameters, for the compiler and
@@ -482,7 +494,7 @@ impl Questions {
             let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({term}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
+        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, asks: false, guard, separate: None, answer: Answer::default() })
     }
 
     /// The source of a question.
@@ -665,7 +677,7 @@ fn natives(f: &Compiled<'_>, code: &Code) -> String {
     let tests = if f.guard.is_some() { format!("    fn {name}::tests → Guard({name}::native) {{ by read }}\n\n") } else { String::new() };
     // What calls `main` for a program was written for it, and takes something.
     let path = if before.is_empty() { asked(path, signature) } else { path.clone() };
-    native_of(name, before, &path, code.native(f)) + after + &tests
+    native_of(name, before, &path, code.native(f), f.asks) + after + &tests
 }
 
 /// Whether a function is declared as `fn seven() → u8`, so that `seven()` is what it gives. `fn seven → u8` is
@@ -675,7 +687,13 @@ fn takes_brackets(source: &str) -> bool { source.split(['→', '{']).next().unwr
 /// How the reader is asked about a function.
 fn asked(path: &str, signature: &str) -> String { if takes_brackets(signature) { format!("{path}()") } else { path.to_owned() } }
 
-fn native_of(name: &str, before: &str, path: &str, by: &str) -> String { format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {by} }}\n\n") }
+fn native_of(name: &str, before: &str, path: &str, by: &str, asks: bool) -> String {
+    let kind = if asks { "Native::Asking" } else { "Native" };
+    format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → {kind}({path}) {{ {by} }}\n\n")
+}
+
+/// The routine of some native code, as the proof writes it.
+fn part(native: &str, asks: bool) -> String { format!("Native::{}({native})", if asks { "asking_part" } else { "part" }) }
 
 impl Routine {
     /// What others have to know of it, as the proof writes it.
@@ -834,7 +852,7 @@ impl Code {
         // A function calls only what has code already, so this ends.
         let (needs, leaves, enters) = (needs(trial, &code, NEEDS)?, leaves(trial, &code), enters(trial, &code).is_some());
         let calls = needs.into_iter().map(|need| self.callee(trial, need)).collect::<Option<_>>()?;
-        self.called.push(Called { id, name, of, number: number(&code), calls, leaves, enters });
+        self.called.push(Called { id, name, of, number: number(&code), calls, leaves, enters, asks: asks(trial, &code) });
         Some(self.called.len() - 1)
     }
 }
@@ -994,11 +1012,14 @@ fn bits(trial: &Elaborated<'_>, term: &Expr, field: usize) -> Option<Vec<bool>> 
 const NO_HEAP: &str = "it takes blocks of memory, as `Slots::new` does. A program with a `main` gets memory from Linux for them, and an object file has none";
 
 /// Whether the code in a term made by `by read` takes blocks, changes them or reads them: the operation is `Op::owning`.
-fn takes_blocks(trial: &Elaborated<'_>, code: &Expr) -> bool {
+fn takes_blocks(trial: &Elaborated<'_>, code: &Expr) -> bool { takes(trial, code, "Native::owning") }
+
+/// Whether code has an operation of this kind.
+fn takes(trial: &Elaborated<'_>, code: &Expr, operation: &str) -> bool {
     let (mut todo, mut seen) = (code.spine().1.get(CODE).cloned().into_iter().collect::<Vec<_>>(), HashSet::default());
     while let Some(e) = todo.pop() {
         if !seen.insert(&raw const *e) { continue }
-        if let Node::Const(id, _) = &*e && trial.import(*id).is_some_and(|s| s.module == "native::op" && s.name == "Native::owning") { return true }
+        if let Node::Const(id, _) = &*e && trial.import(*id).is_some_and(|s| s.module.ends_with("::op") && s.name == operation) { return true }
         let _ = e.map(&mut todo, |todo, x, _| { todo.push(x.clone()); Ok(x.clone()) }, |_, l| Ok(l.clone()));
     }
     false
@@ -1014,6 +1035,11 @@ fn number(code: &Expr) -> Option<u64> {
 /// Native code that other code calls: the number and the name of its constant,
 /// and the function that it is the code of.
 struct Need { id: u32, name: String, of: String }
+
+/// Whether it is `Native::Asking`, by its constructor.
+fn asks(trial: &Elaborated<'_>, code: &Expr) -> bool {
+    matches!(&**code.spine().0, Node::Const(id, _) if trial.import(*id).is_some_and(|s| s.name == "Native::AskingCode::mk"))
+}
 
 /// What a term made by `by read` calls. `needs` is a function of the program,
 /// and gives pairs that say of each one that the program has it.
@@ -1219,10 +1245,7 @@ fn linked(calls: &[usize]) -> String { format!("{}(){}", calls.iter().map(|c| fo
 
 /// The same for each function that others call. The theorems speak of a `program`.
 fn links(code: &Code) -> String {
-    code.called.iter().enumerate().map(|(k, Called { name, calls, leaves, enters, .. })| {
-        let needs = if *leaves { "Refl()".into() } else if *enters { format!("(Refl(), called_{})", calls[0]) } else { linked(calls) };
-        format!("\n    theorem called_{k}: Native::LinkedCode(_, _, {name}, program) {{ Native::link({name}, program, Refl(), {needs}) }}\n")
-    }).collect()
+    code.called.iter().enumerate().map(|(k, c)| format!("\n{}", c.linked(k))).collect()
 }
 
 fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], code: &Code, object: &[u8], program: Option<&[u8]>) -> String {
@@ -1306,7 +1329,7 @@ impl Compiled<'_> {
         format!("[{}]", all.map(|name| short_literal(&name)).collect::<Vec<_>>().join(", "))
     }
 
-    fn part(&self) -> String { format!("Native::part({}::native)", self.name) }
+    fn part(&self) -> String { part(&format!("{}::native", self.name), self.asks) }
 
     /// The function as other files can call it, once it is compiled.
     fn exported(&self) -> String {

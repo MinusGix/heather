@@ -42,9 +42,10 @@ pub(super) enum Stuck {
     CallsItself(String, String),
 }
 
-/// A function with a routine of its own, and why.
+/// A function with a routine of its own, and why. It can be declared with `()`. And if it lets a vector grow, it `asks`
+/// for memory (lib/native/asking.hthr).
 #[derive(Clone)]
-pub(super) struct Chosen { pub path: String, pub why: String, called: bool }
+pub(super) struct Chosen { pub path: String, pub why: String, called: bool, asks: bool }
 
 /// The function, without the types that it is given: `twice` of `twice<Output>`.
 fn function(path: &str) -> &str { path.split_once('<').map_or(path, |(f, _)| f) }
@@ -83,7 +84,7 @@ pub(super) struct Choice {
 pub(super) fn import() -> String { format!("import {MODULE};\n") }
 
 pub(super) fn declarations(chosen: &[Chosen]) -> String {
-    chosen.iter().zip(names(chosen)).map(|(Chosen { path, called, .. }, name)| format!("fn {name}::native → Native({path}{}) {{ by read }}\n\nregister native {name}::native;\n\n", if *called { "()" } else { "" })).collect()
+    chosen.iter().zip(names(chosen)).map(|(Chosen { path, called, asks, .. }, name)| format!("fn {name}::native → {}({path}{}) {{ by read }}\n\nregister native {name}::native;\n\n", if *asks { "Native::Asking" } else { "Native" }, if *called { "()" } else { "" })).collect()
 }
 
 /// Try, and choose other routines as long as something says that this could be better. `memory` is for what
@@ -110,6 +111,13 @@ pub(super) fn choosing<T>(memory: &Path, questions: impl Fn(&Choice) -> Result<Q
         match (stuck, newest) {
             // It isn't as it was.
             _ if choice.settled => choice = Choice::default(),
+            // It may be code for one that asks for memory.
+            (None, Some(new)) if !q.opened.get() && q.written.is_some() && choice.chosen.iter().any(|c| c.path == new && !c.asks) => {
+                choice.chosen.iter_mut().filter(|c| c.path == new).for_each(|c| c.asks = true);
+                (choice.newest, choice.trial) = (Some(new), trial);
+                q = questions(&choice)?;
+                continue
+            }
             // The reader can't make code for the newest one by itself, for example since it takes a `Nat`.
             (None, Some(bad)) if !q.opened.get() => choice.refuse(bad),
             (Some(Stuck::NoHelp), Some(bad)) => choice.refuse(bad),
@@ -177,13 +185,16 @@ impl Memory {
         let text = fs::read_to_string(&self.file).ok()?;
         let mut lines = text.lines();
         if lines.next() != Some(&self.key) { return None }
-        let chosen = lines.map(|line| line.split_once('\t').map(|(path, why)| Chosen { path: path.trim_end_matches("()").into(), why: why.into(), called: path.ends_with("()") })).collect::<Option<_>>()?;
+        let chosen = lines.map(|line| {
+            let [path, how, why] = line.splitn(3, '\t').collect::<Vec<_>>().try_into().ok()?;
+            Some(Chosen { path: path.trim_end_matches("()").into(), why: why.into(), called: path.ends_with("()"), asks: how == "asks" })
+        }).collect::<Option<_>>()?;
         Some(Choice { chosen, settled: true, ..Choice::default() })
     }
 
     /// Failing to write it is no reason to fail a build.
     fn write(&self, choice: &Choice) {
-        let text: String = std::iter::once(self.key.clone()).chain(choice.chosen.iter().map(|c| format!("{}{}\t{}", c.path, if c.called { "()" } else { "" }, c.why))).map(|line| line + "\n").collect();
+        let text: String = std::iter::once(self.key.clone()).chain(choice.chosen.iter().map(|c| format!("{}{}\t{}\t{}", c.path, if c.called { "()" } else { "" }, if c.asks { "asks" } else { "" }, c.why))).map(|line| line + "\n").collect();
         let new = self.file.with_extension(std::process::id().to_string());
         let _ = fs::create_dir_all(self.file.parent().unwrap()).and_then(|()| fs::write(&new, text)).and_then(|()| fs::rename(&new, &self.file));
     }
@@ -327,7 +338,7 @@ impl Functions {
         let path = found?;
         let mut next = Choice { newest: Some(path.clone()), trial, ..choice.clone() };
         let called = self.at(&path).is_some_and(|at| super::takes_brackets(&self.0[at].source));
-        next.chosen.push(Chosen { path, why, called });
+        next.chosen.push(Chosen { path, why, called, asks: false });
         let order = self.in_order(&next.chosen.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
         next.chosen.sort_by_key(|c| order.iter().position(|path| *path == c.path));
         Some(next)
