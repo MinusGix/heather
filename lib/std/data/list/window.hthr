@@ -105,6 +105,10 @@ theorem index_sub_is(n, k: ℕ): index_sub(n, k) = n - k {
     }
 }
 
+theorem window_empty<A>(xs: List<A>, i: ℕ): window(xs, i, i) = [] { cong_fn(λ k => take(drop(xs, i), k), (index_sub_is(i, i)).trans(sub_self(i))).trans(take_zero(drop(xs, i))) }
+
+theorem window_from_start<A>(xs: List<A>, n: ℕ): window(xs, 0, n) = take(xs, n) { cong_args(λ(ys: List<A>, k: ℕ) => take(ys, k), drop_zero(xs), index_sub_zero(n)) }
+
 theorem nth_window<A>(xs: List<A>, { start, end, i: ℕ }, h: start + i < end): nth(window(xs, start, end), i) = nth(xs, start + i) {
     let size := index_sub_is(end, start);
     nth_of_take(drop(xs, start), index_sub(end, start), i, by omega).trans(nth_from(xs, start, i))
