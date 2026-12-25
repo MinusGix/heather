@@ -3,7 +3,7 @@
 *This is the answer to [push-to-memory.md](push-to-memory.md), from 2026-12-24, before anything of it was built.*
 
 *Since 2026-12-25, `Slots<u64, n>` in the source is a block, and [section 7 of the design](compiler-design.md#7-reading-a-function) says how it is read. **Point 1 below turned out simpler:** `Slots::new` needs no number, and an expression is known by its term as before. A block that was changed isn't known any more, so where the program needs that value again, the
-reader makes another block. `turns` below gets two that way, as soon as `a` and `b` are both changed. Points 2 to 4 are open.*
+reader makes another block. `turns` below gets two that way, as soon as `a` and `b` are both changed. Point 2 is built, with a field in ℕ and a proof beside it. `room` could stay a field. For running out there are theorems of their own, and the meaning of code is as it was ([both](compiler-design.md#7-reading-a-function)). Point 3 is how `RawVec` is written now, and point 4 is [`by through`](push-to-memory.md#by-through).*
 
 **In short:** the way is right, and a block fits into the reader. It is one more kind of value, next to words and buffers, and goes through loops, structs, `Option`s and both arms of an `if` as a buffer does today. Four things have to be different from the page. The first one would make its own example wrong.
 

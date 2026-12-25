@@ -83,7 +83,8 @@ impl Reader<'_, '_, '_> {
         let out = self.t.leave(out)?;
         let gone = Rc::default();
         let to = To::Or { other: 0, gone: Rc::clone(&gone), done: Rc::new(self.inner(dest, &[vec![]])?) };
-        let to = self.dest_of(outs, to, out)?;
+        let mut to = self.dest_of(outs, to, out)?;
+        to.last = self.last_shared(option, &line.scope, dest)?;
         let e = self.t.exp(x);
         let first = self.tail(e, option, line.scope.clone(), &to)?;
         let mark = self.log.len();
@@ -95,9 +96,23 @@ impl Reader<'_, '_, '_> {
         let (p, ts, env, out) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?, self.t.at(dest.out)?);
         let (h, g, none) = (self.t.at(first.proof)?, self.t.at(then.proof)?, self.t.tys(&[])?);
         let code = self.t.call("Code::block", &[dest.ways, ts, none, first.code, then.code])?;
-        let proof = self.t.call("read_shared", &[ty, p, dest.ways, ts, first.code, then.code, env, out, x, n, h, g])?;
         let value = self.t.call("or_shared", &[ty, x, n])?;
-        self.done(code, proof, value, dest)
+        let of = [ty, p, dest.ways, ts, first.code, then.code, env, out, x, n];
+        let stops = first.stops || then.stops;
+        let proof = if stops {
+            let claim = self.claim(dest, value)?;
+            // The claim for any result: that of the arm is about `n`, and that of the whole about `or_shared(x, n)`.
+            self.t.ctx.push(ty);
+            let z = self.t.var(0)?;
+            let each = self.claim(dest, z)?;
+            let each = self.t.leave(each)?;
+            let left = self.t.at(first.left)?;
+            let (q, up) = if first.stops { (self.claim(&to, x)?, self.adds_or_shared(&to, dest, x, option, ty, n)?) } else { (claim, self.same_claim(claim)?) };
+            let h = self.or(first.stops, [p, to.ways, ts, first.code, env, left], q, h)?;
+            let g = if then.stops { g } else { self.arm_or(&then, dest, &line.scope)? };
+            self.t.call("or_with_shared", &[&of[..], &[q, each, h, g, up]].concat())?
+        } else { self.t.call("read_shared", &[&of[..], &[h, g]].concat())? };
+        self.done_or(stops, code, proof, value, dest)
     }
 
     /// `x` as a match whose arms are written out.
@@ -281,7 +296,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// Whether a function, or the type of one, uses what it takes after `before` other things.
-    fn takes(&mut self, mut f: Local, before: usize) -> Result<bool> {
+    pub(super) fn takes(&mut self, mut f: Local, before: usize) -> Result<bool> {
         for i in 0..=before {
             let (N::Lam(_, b) | N::Pi(_, b)) = self.t.el.a.get(f) else { unreachable!() };
             if i == before { return self.uses_inner(b, 1) }

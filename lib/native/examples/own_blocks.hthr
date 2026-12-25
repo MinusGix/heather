@@ -305,6 +305,11 @@ fn next_get(s: Slots<u64, 8>, i: u64, h: s.Written(i.toNat() + 1)) → u64 { s.g
 
 fn next_get::native → Native(next_get) { by read }
 
+// The memory knows how many places a block has.
+fn places_of(n: u64, s: Slots<u64, n.toNat()>) → u64 { BitVec::ofNat(s.slots.len()) }
+
+fn places_of::native → Native(places_of) { by read }
+
 namespace Native {
     theorem fill_two_has(): blocks(fill_two::native) = BlockCounts::mk(2, 2, 0) { Refl() }
 

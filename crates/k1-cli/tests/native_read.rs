@@ -88,7 +88,7 @@ const REFUSED_WITHIN: &[(&str, &str, &str, &str)] = &[
 /// Goals that aren't a function to read, and what the message says.
 const GOALS: &[(&str, &str)] = &[
     ("fn all(n: Nat) → u8 → u8 {\n    match n {\n        Zero => |x| x,\n        Succ(_) with (rest) => |x| rest(x * x + 1)\n    }\n}\n\nfn f(x: u8) → u8 { all(1000000)(x) }\n\nfn f::native → Native(f) { by read }", "more than 4,000 steps in a row"),
-    ("theorem t: 0 == 0 { by read }", "`read` proves `Native(f)` for a function `f`"),
+    ("theorem t: 0 == 0 { by read }", "`read` proves `Native(f)` or `Native::Asking(f)` for a function `f`"),
     ("fn t → Native(|x: BitVec(8)| x) { by read }", "it has no name. Define the function first"),
     ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
     ("fn again<A>(x: A, n: Nat, f: A → A) → A decreases n { match n { Zero => x, Succ(m) => again(f(x), m, f) } }\nfn f(x: u64, n: u64) → u64 { again(x, n.toNat(), λ x => x + 1) }\nfn t → Native(f) { by read }", "this function calls itself. Read it on its own, and `register native` the result"),
@@ -161,8 +161,6 @@ const BLOCKS: &[(&str, &str, &str)] = &[
         fn f(s: Slots<u64, 4>, x: u64) → Slots<u64, 4> × Slots<u64, 4> {\n    let t := put(s, x);\n    let mut b := s;\n    b[1] := x;\n    (t, b)\n}", "b)", "this block was changed or handed on before, and here the one from before is used"),
     // Each round would change it.
     ("fn f(n: u64, s: Slots<u64, 4>) → u64 {\n    let mut sum := 0;\n    for i in n {\n        let mut t := s;\n        t[0] := i;\n        sum := sum + t.get(0, Slots::written_set(s, 0, i, by omega));\n    }\n    sum\n}", "t.get(0", "this block comes from outside of the loop, and each round would change it"),
-    // Its length is in its type, and no operation tells it.
-    ("fn f(n: u64, s: Slots<u64, n.toNat()>) → u64 { BitVec::ofNat(s.slots.len()) }", "s.slots", "this goes through a block, place by place"),
     ("fn f(n: Nat) → Slots<u64, n> { Slots::new<u64, n>() }", "n>()", "no word holds this number"),
     ("fn f(n: u64) → Slots<Bool, n.toNat()> { Slots::new<Bool, n.toNat()>() }", "Slots<Bool", "so far each place of a block holds a word"),
 ];
@@ -176,6 +174,27 @@ fn a_block_is_used_up_by_a_change() {
     sources.push(imports("") + &read("fn f(x: u64) → u64 {\n    let mut s := Slots::new<u64, 3>();\n    s[0] := x;\n    s.get(0, by ground())\n}").replace("by ground()", "Slots::written_set(_, 0, x, by omega)"));
     let cases = BLOCKS.iter().copied().chain([("without the import", "Slots::new<u64, 3>()", "come with `import native::slots;`")]);
     for (((f, place, why), source), (ok, text)) in cases.zip(&sources).zip(check("blocks", &sources)) {
+        assert!(!ok && text.contains(why) && points_at(source, &text, place), "{f}\n{text}");
+    }
+}
+
+/// Numbers in ℕ in a struct, and blocks of a size in ℕ, as `lib/native/examples/raw_vec.hthr` has them: a function `f`, its goal,
+/// where the message points and why.
+const NUMBERS: &[(&str, &str, &str, &str)] = &[
+    // Nothing says how large it is, and a proof that says nothing of that doesn't help.
+    ("struct Reading { text: List<u8>, at_: Nat }\n\nfn f(r: Reading) → u64 { BitVec::ofNat(r.at_) }", "Native(f)", "r.at_)", "nothing in `Reading` says how large this number is"),
+    ("struct Reading { text: List<u8>, at_: Nat, some: 0 < at_ }\n\nfn f(r: Reading) → u64 { BitVec::ofNat(r.at_) }", "Native(f)", "r.at_)", "nothing in `Reading` says how large this number is"),
+    ("fn f(v: &mut RawVec<u64>, x: u64) { v.push(x); }", "Native(f)", "v.push(x)", "a word may not be able to count so many places, and then the code can't go on. `Native::Asking(f)` in the place of `Native(f)`"),
+    ("fn f(v: RawVec<u64>, n: u64) → RawVec<u64> { RawVec::with_room(v.room * n.toNat()) }", "Native::Asking(f)", "v.room * n", "a product of two numbers that are only known when the program runs"),
+    // What it had printed when it stops has to be a beginning of what it prints. A loop shows that, and so does what follows a push.
+    ("fn f(n: u64, v: &mut RawVec<u64>, out: &mut Output) → Unit { if some: 0 < n { v.push(n); let _ := out.send(b\".\"); f(n - 1, &mut v, &mut out); } }", "Native::Asking(f)", "Unit", "it calls itself, it is lent something from outside, such as an output, and it may ask for more memory than there can be"),
+    ("fn f(v: &mut RawVec<u64>, a: Output, b: &mut Output) → Output { v.push(1); let x := b; b := a; x }", "Native::Asking(f)", "f(v", "what was printed until then has to be a beginning of what the function prints. So the rest may only add to `b.thing`"),
+];
+
+#[test]
+fn a_struct_has_to_say_how_large_its_numbers_are() {
+    let sources: Vec<_> = NUMBERS.iter().map(|(f, goal, ..)| format!("import std::memory::vec::raw;\nimport std::world::output;\nimport native::asking;\nimport native::lent;\nimport native::sending;\nimport native::slots;\n\n{f}\n\nfn f::native → {goal} {{ by read }}")).collect();
+    for ((&(f, _, place, why), source), (ok, text)) in NUMBERS.iter().zip(&sources).zip(check("numbers", &sources)) {
         assert!(!ok && text.contains(why) && points_at(source, &text, place), "{f}\n{text}");
     }
 }

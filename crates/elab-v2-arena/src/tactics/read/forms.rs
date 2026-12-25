@@ -39,7 +39,7 @@ enum Kind {
 
 /// Why a rule applies, given that the buffers in scope fit in memory.
 #[derive(Clone)]
-pub(super) enum Reason { Is(Fun), Small(usize, Ty, Fun), By(Local, Rc<Vec<Reason>>) }
+pub(super) enum Reason { Is(Fun), Small(usize, Ty, Fun), By(Local, Rc<Vec<Reason>>), Of(Fun, Rc<Vec<Reason>>) }
 
 pub(super) type Found = Vec<Option<Src>>;
 
@@ -73,6 +73,9 @@ impl Rule {
     pub fn asks(&self) -> bool { self.binders.iter().any(Binder::asks) }
 }
 
+/// Whether there is a rule that finds a word for what this function gives.
+pub(super) fn holds_numbers(rules: &HashMap<u32, Vec<Rc<Rule>>>, id: u32) -> bool { rules.get(&id).is_some_and(|rules| rules.iter().any(|r| matches!(r.does, Does::Holds { .. }))) }
+
 impl Reader<'_, '_, '_> {
     pub(super) fn load(&mut self) -> Result<()> {
         for table in ["native", "spec"] { self.t.el.module.reads.borrow_mut().record_table(table); }
@@ -81,8 +84,9 @@ impl Reader<'_, '_, '_> {
             let (domains, ty) = self.statement(id)?;
             let opened = if matches!(self.t.el.a.get(ty), N::Id(..)) || !domains.is_empty() { ty } else { self.t.whnf(ty)? };
             let (head, args) = self.t.el.a.head_args(opened);
-            let native = self.t.id("NativeCode");
-            if matches!(head, N::Global(i, _) if i == native) {
+            let [native, asking] = [Some(self.t.id("NativeCode")), self.t.optional("AskingCode")];
+            if let N::Global(i, _) = head && (Some(i) == native || Some(i) == asking) {
+                if Some(i) == asking { self.askers.insert(id); }
                 // A generic function is given its types: `Native(f<Output>)`.
                 if domains.is_empty() && let (N::Global(f, _), given) = self.t.el.a.head_args(args[1]) {
                     let all = self.natives.entry(f).or_default();
@@ -103,7 +107,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// What a theorem takes, and what it says about that.
-    fn statement(&mut self, id: u32) -> Result<(Vec<Local>, Local)> {
+    pub(super) fn statement(&mut self, id: u32) -> Result<(Vec<Local>, Local)> {
         let ls = vec![0; self.t.el.module.arity(id).into()];
         let ls = self.t.el.a.levels.list(ls)?;
         let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid rule")?;
@@ -682,8 +686,85 @@ impl Reader<'_, '_, '_> {
 
     pub(super) fn operation(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<Held> { self.operation_as(rule, found, None, line) }
 
+    /// A new block, if its size is a sum in ℕ. For `Asking(f)` that can be more than a word can count. Then both words
+    /// that the code asks with are the largest word, and it asks for too much, as the source does.
+    fn new_block(&mut self, rule: &Rule, found: &Found, line: &mut Line) -> Result<Option<Held>> {
+        let Does::Op { e, .. } = &rule.does else { unreachable!() };
+        let (Some(w), Some(m)) = (found[0].clone(), found[3].clone()) else { return Ok(None) };
+        let (w, m) = (self.t.term(&w)?, self.t.term(&m)?);
+        let Err(sum) = self.count_of(m, line)? else { return Ok(None) };
+        let parts = match self.parts_of_sum(sum)? { None | Some(Parts::Product) => return Ok(None), Some(parts) => parts };
+        if !self.t.asks { return self.refuse(m, "a word may not be able to count so many places, and then the code can't go on. `Native::Asking(f)` in the place of `Native(f)` allows that: the program has run out of memory then") }
+        if self.asking != Asking::No { return Err(err("this takes more than operations")) }
+        let env = self.with(&[w, Local::NAT, Local::NAT, m, Local::NAT, Local::NAT]);
+        let x = self.t.term(&Src { x: *e, ..env })?;
+        if let Some(held) = self.look(x)? { return Ok(Some(held)) }
+        let (words, why) = if let Parts::Plus([a, b]) = parts {
+            let ((x, m, p), (y, n, q)) = (self.or_most(a, line)?, self.or_most(b, line)?);
+            let words = [self.t.call("first_places", &[x, y])?, self.t.call("second_places", &[x, y])?];
+            (words, self.by_words("enough_places", &[x, y, m, n], [p, q])?)
+        } else {
+            let (x, m, p) = self.or_most(sum, line)?;
+            ([x, self.t.call("no_more_places", &[x])?], self.by_words("enough_alone", &[x, m], [p])?)
+        };
+        let word = self.t.word_type(Width::W64)?;
+        let mut xs = vec![];
+        for x in words {
+            let at = self.value(&self.t.exp(x), word, line)?.at[0];
+            xs.push((at, self.placed[at.0]));
+        }
+        if line.scope.size >= MOST { return self.refuse(x, TOO_LONG) }
+        let bits = self.t.call("bits", &[w])?;
+        let w = self.width(bits)?.ok_or("`read`: a block of this isn't built yet")?;
+        let (value, m, before) = (self.t.name(x)?, self.t.name(m)?, line.scope.clone());
+        line.scope = self.grow(&line.scope, Ty::Block(w), x)?;
+        line.steps.push(Step::Take { w, xs, value, m, why, before });
+        let key = self.key(x)?;
+        let held = Held { term: key, at: vec![(line.scope.size - 1, Ty::Block(w))] };
+        self.note(key, held.clone());
+        Ok(Some(held))
+    }
+
+    /// A word that holds the number `m`, or is the largest one. With the number as it was read, and why.
+    fn or_most(&mut self, m: Local, line: &mut Line) -> Result<(Local, Local, Reason)> {
+        let parts = match self.count_of(m, line)? { Ok(_) => None, Err(sum) => self.parts_of_sum(sum)? };
+        let (made, m, why) = match parts {
+            Some(Parts::Plus([a, b])) => {
+                let ((x, m, p), (y, n, q)) = (self.or_most(a, line)?, self.or_most(b, line)?);
+                let (made, add) = (self.t.call("more_places", &[x, y])?, self.t.global("add")?);
+                (made, self.t.apply(add, &[m, n])?, self.by_words("holds_more", &[x, y, m, n], [p, q])?)
+            }
+            Some(parts @ (Parts::Times(times, k, a) | Parts::Timed(times, a, k))) if self.literal(k)?.is_some_and(|k| k > 0) => {
+                let first = matches!(parts, Parts::Times(..));
+                let ((x, m, p), times) = (self.or_most(a, line)?, self.t.global_id(times)?);
+                // `1 <= k`, and that a word holds it.
+                let yes = Reason::Is({ let yes = self.small_data()?; self.t.name(yes)? });
+                let made = self.t.call("times_places", &[k, x])?;
+                (made, self.t.apply(times, &if first { [k, m] } else { [m, k] })?, self.by_words(if first { "holds_times" } else { "holds_timed" }, &[k, x, m], [p, yes.clone(), yes])?)
+            }
+            // [Self::number] refuses a product, and says why.
+            _ => {
+                let src = self.t.src(m);
+                let found = self.reading(&src, |me| me.number(&src, Some(Width::W64), line))?;
+                return Ok((found.x, found.m, self.by_words("holds_exactly", &[found.x, found.m], [found.why])?))
+            }
+        };
+        let word = self.t.word_type(Width::W64)?;
+        let held = self.value(&self.t.exp(made), word, line)?;
+        Ok((self.held(held.term)?, m, why))
+    }
+
+    /// A theorem for these terms, and then for these reasons.
+    fn by_words<const N: usize>(&mut self, name: &'static str, terms: &[Local], whys: [Reason; N]) -> Result<Reason> {
+        let mut all = vec![];
+        for &x in terms { all.push(Reason::Is(self.t.name(x)?)); }
+        all.extend(whys);
+        Ok(Reason::By(self.t.global(name)?, all.into()))
+    }
+
     /// The same, for a value that is this one by an equation.
     pub(super) fn operation_as(&mut self, rule: &Rule, found: Found, given: Option<(Local, Same)>, line: &mut Line) -> Result<Held> {
+        if Some(rule.id) == self.new_block && given.is_none() && let Some(held) = self.new_block(rule, &found, line)? { return Ok(held) }
         let (terms, reasons, places) = self.fill(rule, found, line)?;
         let Does::Op { op, xs, e } = &rule.does else { unreachable!() };
         let env = self.with(&terms);
@@ -707,7 +788,11 @@ impl Reader<'_, '_, '_> {
         let small = self.t.call("Small", &[line.scope.ts, env])?;
         self.t.ctx.push(small);
         let small = self.t.var(0)?;
-        let terms = reasons.iter().map(|why| self.reason(why, &line.scope, small)).collect::<Result<Vec<_>>>()?;
+        let terms = reasons.iter().map(|why| match why {
+            // In `ofNat(v.used)` on the other side, `v.used` is spelled as everywhere.
+            &Reason::Is(x) if self.is_path(self.t.inside(x)) => self.held(Key::Fun(x)),
+            why => self.reason(why, &line.scope, small),
+        }).collect::<Result<Vec<_>>>()?;
         let Does::Same { ty, e, f, .. } = rule.does else { unreachable!() };
         if rule.sums() {
             // The rule's own test takes a step for each number here. Only the kernel
@@ -766,6 +851,7 @@ impl Reader<'_, '_, '_> {
         match why {
             Reason::Is(x) | Reason::Small(_, _, x) => x.level <= level,
             Reason::By(_, whys) => whys.iter().all(|why| self.is_within(why, level)),
+            Reason::Of(f, whys) => f.level <= level && whys.iter().all(|why| self.is_within(why, level)),
         }
     }
 
@@ -779,8 +865,7 @@ impl Reader<'_, '_, '_> {
             if self.is_one_less(x) { return Ok(Some(Width::W64)) }
             let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { break };
             if id == self.to_nat { return self.width(args[0]) }
-            if let Some(rules) = self.rules.get(&id)
-                && rules.iter().any(|r| matches!(r.does, Does::Holds { .. })) { return Ok(Some(Width::W64)) }
+            if holds_numbers(&self.rules, id) { return Ok(Some(Width::W64)) }
             let Some(&Some(body)) = self.t.el.module.definitions.get(id as usize) else { break };
             let ls = vec![0; self.t.el.module.arity(id).into()];
             let ls = self.t.el.a.levels.list(ls)?;
@@ -803,8 +888,24 @@ impl Reader<'_, '_, '_> {
 
     /// Find or make a word that holds the number `m`.
     pub(super) fn number(&mut self, m: &Src, want: Option<Width>, line: &mut Line) -> Result<Number> {
-        // Reading further would open the sum or the product, down to the bits of a word.
         let x = self.t.term(m)?;
+        let have = match self.count_of(x, line)? { Ok(have) => have, Err(x) => { let m = if x == self.t.term(m)? { m.clone() } else { self.t.src(x) }; self.plain_number(&m, x, want, line)? } };
+        let Some(w) = want.filter(|&w| w > have.width) else { return Ok(have) };
+        let (from, to) = (self.t.width(have.width)?, self.t.width(w)?);
+        let yes = self.small_data()?;
+        let f = self.t.global("Form::widened")?;
+        let (x, _) = self.holds("Form::widened", &[from, to, have.x, have.m, Local::NAT, yes])?;
+        let word = self.t.word_type(w)?;
+        let held = self.value(&self.t.exp(x), word, line)?;
+        let mut args = vec![];
+        for y in [from, to, have.x, have.m] { args.push(Reason::Is(self.t.name(y)?)); }
+        args.extend([have.why, Reason::Is(self.t.name(yes)?)]);
+        Ok(Number { m: have.m, x, width: w, at: held.at[0].0, why: Reason::By(f, args.into()) })
+    }
+
+    /// The same for a number that isn't one of a struct.
+    fn plain_number(&mut self, m: &Src, x: Local, want: Option<Width>, line: &mut Line) -> Result<Number> {
+        // Reading further would open the sum or the product, down to the bits of a word.
         match self.parts_of_sum(x)? {
             Some(Parts::Product) => return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them"),
             Some(_) => return self.refuse(x, "a sum of numbers that are only known when the program runs can be larger than every word. Add words, and use `toNat` for what is said about them"),
@@ -813,7 +914,7 @@ impl Reader<'_, '_, '_> {
         // The length of a list that is known, such as a table, is counted at once.
         let of_list = matches!(self.t.el.a.head_args(x).0, N::Global(id, _) if Some(id) == self.t.el.module.counts_lists());
         let view = if of_list && self.is_known(x)? { View::Number(x) } else { self.view(Exp { head: m.clone(), args: vec![] }, line)? };
-        let have = match view {
+        Ok(match view {
             View::ToNat(n, x) => {
                 let Some(w) = self.width(n)? else { return self.refuse(n, "a word of this width has no register") };
                 let word = self.t.word_type(w)?;
@@ -851,28 +952,26 @@ impl Reader<'_, '_, '_> {
             }
             _ => {
                 let x = self.t.term(m)?;
+                if let Some(of) = self.counted_in(x) {
+                    return self.refuse(x, &format!("nothing in `{of}` says how large this number is. If the struct has a proof of it, such as `n <= xs.len()`, a word holds the number"))
+                }
                 return self.refuse(x, "no word holds this number, and there is no form for it. Compute with words, and use `toNat` for what is said about them")
             }
-        };
-        let Some(w) = want.filter(|&w| w > have.width) else { return Ok(have) };
-        let (from, to) = (self.t.width(have.width)?, self.t.width(w)?);
-        let yes = self.small_data()?;
-        let f = self.t.global("Form::widened")?;
-        let (x, _) = self.holds("Form::widened", &[from, to, have.x, have.m, Local::NAT, yes])?;
-        let word = self.t.word_type(w)?;
-        let held = self.value(&self.t.exp(x), word, line)?;
-        let mut args = vec![];
-        for y in [from, to, have.x, have.m] { args.push(Reason::Is(self.t.name(y)?)); }
-        args.extend([have.why, Reason::Is(self.t.name(yes)?)]);
-        Ok(Number { m: have.m, x, width: w, at: held.at[0].0, why: Reason::By(f, args.into()) })
+        })
+    }
+
+    /// The functions `+`, `*` and `toNat`.
+    pub(super) fn sums_and_words(&self) -> [Option<u32>; 3] {
+        let laws = self.t.el.state().omega.as_ref();
+        [laws.map(|laws| laws.add), laws.map(|laws| laws.mul), Some(self.to_nat)]
     }
 
     /// How a number is written, if it is a sum or a product. It isn't a constant itself,
     /// and no word holds it as it is.
     fn parts_of_sum(&mut self, m: Local) -> Result<Option<Parts>> {
-        let (plus, times) = self.t.el.state().omega.as_ref().map(|laws| (laws.add, laws.mul)).unzip();
-        let (to_nat, rules) = (self.to_nat, &self.rules);
-        let stop = |id: u32| Some(id) == plus || Some(id) == times || id == to_nat || rules.get(&id).is_some_and(|rs| rs.iter().any(|r| matches!(r.does, Does::Holds { .. })));
+        let sums @ [plus, times, _] = self.sums_and_words();
+        let rules = &self.rules;
+        let stop = |id: u32| sums.contains(&Some(id)) || holds_numbers(rules, id);
         let open = self.t.el.a.expose(self.t.el.module, m, &stop, self.t.d)?;
         let open = self.t.copy(open)?;
         let parts = match self.t.el.a.head_args(open) {
@@ -976,6 +1075,11 @@ impl Reader<'_, '_, '_> {
             Reason::By(f, args) => {
                 let args = args.iter().map(|a| self.reason(a, s, small)).collect::<Result<Vec<_>>>()?;
                 self.t.apply(*f, &args)
+            }
+            Reason::Of(f, args) => {
+                let args = args.iter().map(|a| self.reason(a, s, small)).collect::<Result<Vec<_>>>()?;
+                let f = self.t.at(*f)?;
+                self.t.apply(f, &args)
             }
         }
     }
