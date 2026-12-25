@@ -34,7 +34,29 @@ register native WordLines::next::native;
 
 register native Text::some_of;
 
-fn LineFile::copy_with(word: Text, label: Label, from: &mut LineFile, to: &mut Noted<Paged<Output>>) → Result<Unit, CopyError> {
+// One line, with the name of its file in front or without.
+fn Output::prints(label: Label, line: Text, out: &mut Noted<Paged<Output>>) → Result<Unit, Error> {
+    label.print(line, &mut out)
+}
+
+theorem Output::prints_is(label: Label, line: Text, out: Noted<Paged<Output>>):
+    Label::print(label, line, out) = Output::prints(label, line, out)
+{
+    Refl()
+}
+
+fn Output::prints::native → Native(Output::prints) { by read }
+
+register native Output::prints::native;
+
+register native Output::prints_is;
+
+fn LineFile::copy_with(
+    word: Text,
+    label: Label,
+    from: &mut LineFile,
+    to: &mut Noted<Paged<Output>>,
+) → Result<Unit, CopyError> {
     copy_lines(LineSearch::word(word), label, &mut from, &mut to)
 }
 

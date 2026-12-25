@@ -19,6 +19,11 @@ import std::data::list::flatten;
 import std::tactic::ground;
 import std::text::search;
 
+// What a person is told about a file: `cat: lilies: no such file`.
+fn complain<E: Write>(errors: &mut E, program, name: Text, why: Error) → Result<Unit, Error> {
+    errors.write(f"{program}: {name}: {why}\n")
+}
+
 // `one` is what the program does with a file, such as `copy_file`: `fn(disk: &mut D, name: Text, out: &mut W)`.
 fn each_file<D: Type, W: Type, E: Write>(
     program: Text,
@@ -36,7 +41,7 @@ fn each_file<D: Type, W: Type, E: Write>(
         match answer {
             Ok(_) => {},
             Err(CopyError::reading(why)) => {
-                errors.write(f"{program}: {name}: {why}\n")?;
+                complain(&mut errors, program, name, why)?;
                 fine := false;
             },
             Err(CopyError::writing(why)) => {
@@ -72,6 +77,32 @@ fn Found::complaint(self: Found, program: Text) → Text {
     }
 }
 
+// If all could be read, nobody complains.
+theorem no_complaints(
+    files: List<Found>, program: Text,
+    whole: files.all(λ file => file.is_whole()),
+): files.flat_map(λ file => file.complaint(program)) = b"" {
+    match files {
+        [] => Refl(),
+        [file, ..rest] with (later) => {
+            have both: (file.is_whole() && rest.all(λ file => file.is_whole())) = true := whole;
+            let ⟨first, others⟩ := Bool::and_true_iff(_, _).mp(both);
+            have none: file.complaint(program) = b"" := {
+                rw(Found::complaint);
+                rw(Found::is_whole) in first;
+                match file.trouble {
+                    None => Refl(),
+                    Some(_) => by ground(first, Option::is_none),
+                }
+            };
+            have parts: [file, ..rest].flat_map(λ file => file.complaint(program)) = file.complaint(program) ++ rest.flat_map(λ file => file.complaint(program)) :=
+                Refl();
+            rw(parts, none);
+            later(others)
+        },
+    }
+}
+
 namespace EachFile {
     // What both outputs were given. This is about any `Write`, also a buffer, and the parts of a program put together give
     // the whole. What people ask about follows from it.
@@ -95,8 +126,8 @@ namespace EachFile {
 
     // One file, and then the others.
     theorem next<W: Write, E: Write>(
-        { program: Text }, { shown: Found → Text }, { was, mid, now: (out: W, errors: E) }, { fine: Bool },
-        file: Found, { rest: List<Found> }, { answer: Result<Bool, Error> },
+        { program: Text }, { shown: Found → Text }, { was, mid, now: (out: W, errors: E) }, { fine: Bool }, file: Found,
+        { rest: List<Found> }, { answer: Result<Bool, Error> },
         first: Given(was.out, shown(file), mid.out, Ok(())),
         said: Given(was.errors, file.complaint(program), mid.errors, Ok(())),
         later: Gives(program, shown, fine && file.is_whole(), rest, mid, now, answer),
@@ -149,7 +180,7 @@ namespace EachFile {
             (Err(why), errors) => (Err(why), (disk, (out, errors))),
         },
     } {
-        by ground(from, each_file::loop_eq)
+        by ground(from, each_file::loop_eq, complain)
     }
 
     theorem gives_from<R: Read, D: Files<R>, W: Write, E: Write>(
@@ -269,6 +300,7 @@ fn copying_files<R: Read, D: Files<R>, W: Write> → EachFile<R, D, W> {
 }
 
 // # The lines of each file that fit
+
 // `say` says what stands in front of the lines of a file.
 fn copying_lines<R: WholeLines, D: Files<R>, W: Write>(search: LineSearch, say: Text → Label) → EachFile<R, D, W> {
     EachFile {

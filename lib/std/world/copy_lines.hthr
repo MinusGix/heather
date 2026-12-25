@@ -21,35 +21,67 @@ import std::data::list::flatten;
 import std::tactic::ground;
 import std::text::search;
 
-// What stands in front of each line.
+// What stands in front of each line: the name of its file and a colon, or nothing.
 struct Label {
     name: Text,
-    sep: Text,
+    shown: Bool,
 }
 
 fn ends_line(line: Text) → Bool { if some: 0 < line.len() { line[line.len() - 1] = b'\n' } else { false } }
 
+// The newline that a line needs, if it has none.
+fn line_end(line: Text) → Text { if ends_line(line) { b"" } else { b"\n" } }
+
 namespace Label {
-    fn none → Label { Label { name: b"", sep: b"" } }
+    fn none → Label { Label { name: b"", shown: false } }
 
-    fn file(name: Text) → Label { Label { name: name, sep: b":" } }
+    fn file(name: Text) → Label { Label { name: name, shown: true } }
 
-    fn says(self: Label, line: Text) → Text { self.name ++ self.sep ++ line ++ if ends_line(line) { b"" } else { b"\n" } }
+    fn says(self: Label, line: Text) → Text {
+        if self.shown { f"{self.name}:{line}{line_end(line)}" } else { f"{line}{line_end(line)}" }
+    }
 
-    // It ends with a newline, or the line itself does.
-    theorem never_nothing(label: Label, line: Text): label.says(line) != b"" {
-        let end := if ends_line(line) { b"" } else { b"\n" };
-        have some: 0 < line.len() + end.len() := match line {
+    fn print<W: Write>(self: Label, line: Text, out: &mut W) → Result<Unit, Error> {
+        if self.shown {
+            out.write(f"{self.name}:{line}{line_end(line)}")
+        } else {
+            out.write(f"{line}{line_end(line)}")
+        }
+    }
+
+    theorem print_is<W: Write>(label: Label, line: Text, out: W):
+        label.print(line, out) = W.write(out, label.says(line))
+    {
+        rw(print, says);
+        if label.shown { Refl() } else { Refl() }
+    }
+
+    // Without a newline a line isn't empty, and else there is that.
+    theorem some_line(line: Text): 0 < line.len() + line_end(line).len() {
+        match line {
             [] => by omega,
             [c, ..rest] => {
                 have long: [c, ..rest].len() = rest.len() + 1 := by omega;
                 by omega
             },
-        };
-        λ no => {
-            have none: (label.name ++ label.sep ++ line ++ end).len() = 0 := cong(List::len<u8>, _, _, no);
-            rw(len_append, len_append, len_append) in none;
-            by omega
+        }
+    }
+
+    theorem never_nothing(label: Label, line: Text): label.says(line) != b"" {
+        have some := some_line(line);
+        rw(says);
+        if label.shown {
+            λ no => {
+                have none: (label.name ++ b":" ++ line ++ line_end(line)).len() = 0 := cong(List::len<u8>, _, _, no);
+                rw(len_append, len_append, len_append) in none;
+                by omega
+            }
+        } else {
+            λ no => {
+                have none: (line ++ line_end(line)).len() = 0 := cong(List::len<u8>, _, _, no);
+                rw(len_append) in none;
+                by omega
+            }
         }
     }
 }
@@ -62,7 +94,7 @@ fn Finds::print<W: Write>(
     out: &mut W,
 ) → Result<Unit, Error> {
     for line in &mut self {
-        out.write(label.says(line))?;
+        label.print(line, &mut out)?;
     }
     Ok(())
 }
@@ -110,7 +142,7 @@ theorem Finds::print_next<W: Write>(
         (Err(why), out) => (Err(why), (found, out)),
     },
 } {
-    by ground(Finds::print, Finds::print::loop_eq)
+    by ground(Finds::print, Finds::print::loop_eq, Label::print_is)
 }
 
 theorem Finds::prints<W: Write>({ search: LineSearch }, found: Finds(search), label: Label, out: W): {
@@ -145,7 +177,9 @@ theorem Finds::prints<W: Write>({ search: LineSearch }, found: Finds(search), la
 
 namespace copy_lines {
     // What it writes for a piece.
-    fn shown(search: LineSearch, label: Label, text: Text) → Text { text.fitting(search.fits).map(label.says).flatten() }
+    fn shown(search: LineSearch, label: Label, text: Text) → Text {
+        text.fitting(search.fits).map(label.says).flatten()
+    }
 
     theorem prints<W: Write>(search: LineSearch, label: Label, out: W, text: Text):
         Given(out, shown(search, label, text), print_lines(search, label, out, text).snd, print_lines(search, label, out, text).fst)
@@ -221,7 +255,9 @@ namespace copy_lines_of {
     }
 
     // The lines of the file that fit, or of what could be read of it. The disk is left as reading leaves it.
-    theorem tells<R: WholeLines, D: Files<R>, W: Write>(search: LineSearch, label: Label, disk: D, name: Text, out: W): {
+    theorem tells<R: WholeLines, D: Files<R>, W: Write>(
+        search: LineSearch, label: Label, disk: D, name: Text, out: W,
+    ): {
         let (file, after) := Files::find(disk, name);
         let (answer, (disk, now)) := copy_lines_of(search, label, disk, name, out);
         Outcome(file.trouble, file.lines().filter(search.fits).map(label.says).flatten(), out, now, answer) ∧ match answer {
