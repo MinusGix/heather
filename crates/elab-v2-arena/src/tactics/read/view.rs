@@ -513,7 +513,12 @@ impl Reader<'_, '_, '_> {
             if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
             let all = e.args.iter().rev().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
             let apart = if name == "Lanes::together" { None } else { self.apart(takes - 1, &all)? };
-            let (rule, found) = match apart { Some(found) => found, None => self.alone(name, &all)? };
+            let (rule, found) = match apart {
+                Some(found) => found,
+                // Nobody asked for lanes here. One by one, the plain loop is better.
+                None if self.for_speed && name != "Lanes::together" => return self.refuse(args[2], "no instruction does this with all lanes at once"),
+                None => self.alone(name, &all)?,
+            };
             return Ok(Some(View::Run(key, Run::Same(rule, found))))
         }
         // A loop that no theorem puts in another form.

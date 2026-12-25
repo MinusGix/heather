@@ -463,15 +463,18 @@ There is one equation for all loops that count with a number, and one for those 
 
 The right side is what the second one has found, and the reader reads that as if it stood in the source. [parts.hthr](../../lib/std/data/lanes/parts.hthr) has the instances: a total, a buffer, both together, and what goes into them.
 
-**If the right side can't be read, the reader takes the step back** and reads the loop as it stands. With other forms this can't happen, since their right side always has code. Here it can: `total + k * x` has a `Round`, but no instruction of 2003 multiplies four words of 32 bits. `heather build --report=scaled` tells it:
+**If the right side can't be read, the reader takes the step back** and reads the loop as it stands. With other forms this can't happen, since their right side always has code. Here it can: `total + x / 3` has a `Round`, but no instruction divides four words at once. `heather build --report=thirds` tells it:
 
 ```text
   stays one by one
-    `Native::count_in_lanes` could read `Loop::run(Loop::count(…), (0, 0))`, but what it gives can't be read. `read` can't make code for `BitVec::mul<32>`: no instruction does this with all lanes at once. …
+    `Native::count_in_lanes` could read `Loop::run(Loop::count(…), (0, 0))`, but what it gives can't be read. `read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once. …
 ```
 
 For a loop like `h := (h ⊕ x) * 16777619` it names the instance that is missing. Lanes are only for speed, so the reader refuses nothing with the import that it reads without it.
 A search for an instance that finds two, or takes too many steps, counts as "none", and the same line says so.
+
+Lanes that somebody *wrote* are never refused for this. There the reader takes each lane out, divides it, and puts it back. For a loop that is plain in the source, that would be eight
+divisions in a round, where one by one a multiplication is enough. So here an operation without an instruction counts as a refusal.
 
 *Decided against:* instances only for what the processor can do. Then the library would have the list of instructions a second time, and each new instruction would have to be written down in both places.
 

@@ -327,9 +327,10 @@ impl Reader<'_, '_, '_> {
         let View::Run(key, view::Run::Same(rule, _)) = &view else { return read(self, view, line).map(Ok) };
         let (rule, key) = (rule.clone(), *key);
         let x = self.view_term(&view)?;
-        let (before, chosen) = (self.before(line), self.chosen.replace((rule.id, key)));
+        let (before, chosen, for_speed) = (self.before(line), self.chosen.replace((rule.id, key)), self.for_speed);
+        self.for_speed |= rule.head == self.t.id("Loop::run");
         let out = read(self, view, line);
-        self.chosen = chosen;
+        (self.chosen, self.for_speed) = (chosen, for_speed);
         let e = match out { Ok(out) => return Ok(Ok(out)), Err(e) => e };
         if !self.t.el.module.cant_read(&e) { return Err(e) }
         self.take_back(before, line);

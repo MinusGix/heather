@@ -107,6 +107,18 @@ fn scaled(k: u32, xs: List<u32>) → u32 {
 
 fn scaled::native → Native(scaled) { by read }
 
+// No instruction divides all lanes at once. With each lane on its own there would be eight divisions in a round, and
+// one by one it is a multiplication for each word.
+fn thirds(xs: List<u32>) → u32 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x / 3;
+    }
+    total
+}
+
+fn thirds::native → Native(thirds) { by read }
+
 // Each round needs the hash of the one before it.
 fn hash(xs: List<u32>) → u32 {
     let mut h = 0;
@@ -136,6 +148,8 @@ namespace Native {
     theorem places_stays: counts(places::native).loops = 1 { Refl() }
 
     theorem scaled_in_lanes: counts(scaled::native).loops = 2 { Refl() }
+
+    theorem thirds_stays: counts(thirds::native).loops = 1 { Refl() }
 
     theorem hash_stays: counts(hash::native).loops = 1 { Refl() }
 }

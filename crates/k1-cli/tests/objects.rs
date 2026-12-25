@@ -370,14 +370,15 @@ fn the_report_says_why_a_loop_stays_plain() {
 import std::data::lanes;
 import native::vectors;
 fn total(xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + x; } sum }
-fn scaled(k: u32, xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + k * x; } sum }
+fn thirds(xs: List<u32>) → u32 { let mut sum = 0; for x in xs { sum := sum + x / 3; } sum }
 fn hash(xs: List<u32>) → u32 { let mut h = 0; for x in xs { h := (h ⊕ x) * 16777619; } h }
 ");
-    let build = ["build", "sums.hthr", "--export", "total", "--export", "scaled", "--export", "hash", "--obj", "sums.o"];
+    let build = ["build", "sums.hthr", "--export", "total", "--export", "thirds", "--export", "hash", "--obj", "sums.o"];
     let why = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once("  stays one by one\n").map(|said| said.1.to_owned());
     assert_eq!(why("total"), None);
-    let scaled = why("scaled").unwrap();
-    assert!(scaled.starts_with("    `Native::count_in_lanes` could read `Loop::run(") && scaled.contains("`read` can't make code for `BitVec::mul<32>`: no instruction does this with all lanes at once."), "{scaled}");
+    // Lanes that somebody wrote would be divided one by one. That is no gain for a loop that is plain in the source.
+    let thirds = why("thirds").unwrap();
+    assert!(thirds.starts_with("    `Native::count_in_lanes` could read `Loop::run(") && thirds.contains("`read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once"), "{thirds}");
     let hash = why("hash").unwrap();
     assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, len(arg1), |n, x, h| (x ⊕ arg1[n]) * 16777619, 0)`"), "{hash}");
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();

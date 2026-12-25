@@ -110,6 +110,8 @@ struct Reader<'e, 'a, 'b> {
     /// The rules with instances that led to a refusal, and for which expression. And the last one that was chosen.
     barred: HashSet<(u32, Key)>,
     chosen: Option<(u32, Key)>,
+    /// Whether this is a plain loop that a rule with instances puts into lanes. It has code without them too.
+    for_speed: bool,
     /// The classes that a rule asked for in vain, for which expression, and whether that was for
     /// another form of it. See [Self::same_in_vain].
     in_vain: Vec<(Key, Vec<u32>, bool)>,
@@ -194,7 +196,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
+            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
