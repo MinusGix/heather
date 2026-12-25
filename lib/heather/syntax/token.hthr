@@ -105,9 +105,12 @@ inductive Kind {
 // # The table
 //
 // In an expression, `λ` stands for every letter outside of ASCII, `²` for every numeral there, and a space for
-// all white space that doesn't end a line. `ᵀ` isn't among the letters: `Aᵀ` is the transpose of `A`.
+// all white space that doesn't end a line. `ᵀ` isn't among the letters: `Aᵀ` is the transpose of `A`. A character
+// that no rule speaks of reads as `#`, which none speaks of either.
+fn Kind::signs_outside_ascii → String { "¬←→↔∃∘∣∥∧∨≈≠≤≥≫⊢⊥⟨⟩" }
+
 fn Char::stands_for(c: Char) → ℕ {
-    if c.code < 0x80 || c = 'ᵀ' { if c.code = 11 || c.code = 12 { ' '.code } else { c.code } } else if c.is_letter() { 'λ'.code } else if c.is_numeral() { '²'.code } else if c.is_white() { ' '.code } else { c.code }
+    if c.code < 0x80 { if c.code = 11 || c.code = 12 { ' '.code } else { c.code } } else if c.is_letter() && c != 'ᵀ' { 'λ'.code } else if c.is_numeral() { '²'.code } else if c.is_white() { ' '.code } else if c ∈ Kind::signs_outside_ascii.chars { c.code } else { '#'.code }
 }
 
 namespace Kind {
@@ -181,35 +184,37 @@ namespace Kind {
     // `"…"`, `b"…"`, `'c'` and `b'c'`.
     fn texts → Rules(Kind) {
         [
-            (Text, Regex::row([["\"", "b\""], inside(), ["\""]])),
-            (Text, Regex::row([["'", "b'"], character(), ["'"]])),
+            (Text, Regex::row([["\"", "b\""], inside, ["\""]])),
+            (Text, Regex::row([["'", "b'"], character, ["'"]])),
             // One without an end goes up to the end of the line.
-            (Broken, Regex::row([["\"", "b\""], inside(), ["", "\\"]])),
+            (Broken, Regex::row([["\"", "b\""], inside, ["", "\\"]])),
         ]
     }
 
     // `f"…"`, up to the first value or up to the end.
     fn formats → Rules(Kind) {
         [
-            (Format, Regex::row([["f\""], between(), ["\""]])),
-            (FormatStart, Regex::row([["f\""], between(), ["{", "\\{"]])),
-            (Broken, Regex::row([["f\""], between(), ["", "\\"]])),
+            (Format, Regex::row([["f\""], between, ["\""]])),
+            (FormatStart, Regex::row([["f\""], between, ["{", "\\{"]])),
+            (Broken, Regex::row([["f\""], between, ["", "\\"]])),
         ]
     }
 
     // What the `}` begins that ends a value. Any other `}` is a sign.
     fn after_value → Rules(Kind) {
         [
-            (FormatEnd, Regex::row([["}"], between(), ["\""]])),
-            (FormatMiddle, Regex::row([["}"], between(), ["{", "\\{"]])),
-            (Broken, Regex::row([["}"], between(), ["", "\\"]])),
+            (FormatEnd, Regex::row([["}"], between, ["\""]])),
+            (FormatMiddle, Regex::row([["}"], between, ["{", "\\{"]])),
+            (Broken, Regex::row([["}"], between, ["", "\\"]])),
         ]
     }
 
     // White space, and `// …` up to the end of the line.
     fn blanks → Rules(Kind) { [(Space, Regex::of("[ \t]+")), (NewLine, ["\n", "\r"]), (Comment, Regex::of("//[^\n\r]*"))] }
 
-    // All of them. The order matters for the few texts that two kinds have: `fn` is a word before it is a name,
+    // All but `}`. The order matters for the few texts that two kinds have: `fn` is a word before it is a name,
     // `b'a'` is a text before it is a name, and `12` is a number before it is something broken.
-    fn table(ends_value: Bool) → Rules(Kind) { words() ++ texts() ++ formats() ++ names() ++ numbers() ++ signs() ++ blanks() ++ (if ends_value { after_value() } else { [(RBrace, ["}"])] }) }
+    fn everywhere → Rules(Kind) { words ++ texts ++ formats ++ names ++ numbers ++ signs ++ blanks }
+
+    fn table(ends_value: Bool) → Rules(Kind) { everywhere ++ (if ends_value { after_value } else { [(RBrace, ["}"])] }) }
 }
