@@ -102,7 +102,7 @@ namespace Native {
             // # What the program does
             // Why it ran out: with what it was lent, the old program comes to a point where it asks for `n` places, and a room of
             // `count` pages didn't have so many then. Or no word can count them.
-            fn Too_little(p: Program(), main: Nat, args: Bool, ks: List<Lent>, count: u64, v: Vals(args_types(args, ks))) → Sort { Exists<Nat>(|depth| Exists<Nat>(|n| Exists<Outside()>(|w| Pair<Asks_to(p, depth)(main_is(main, args, ks), v, n, w), Or<pow(2, 64) <= n, Exists<Fixed(count)>(|new| Exists<Fixed(count)>(|then| native::owning::heap_in_code::no_more(new, then, n)))>>))) }
+            fn Too_little(p: Program(), main: Nat, args: Bool, ks: List<Lent>, count: u64, v: Vals(args_types(args, ks))) → Sort { Exists<Nat>(|depth| Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<Asks_to(p, depth)(main_is(main, args, ks), v, n, w), Or<Beyond(n), Exists<Fixed(count)>(|new| Exists<Fixed(count)>(|then| native::owning::heap_in_code::no_more(new, then, n)))>>))) }
 
             // It ran out. `ts` are the things as they were at that point, and each is a beginning of what `x` says. Then the
             // line `out of memory` is written to the errors, `e`, and the status is 71.

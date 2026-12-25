@@ -31,11 +31,11 @@ namespace Native {
                 match k {
                     none => |no| impossible_tf(no.symm),
                     same_value(_, _, _, _, _, _) with (ih) => ih,
-                    block(_, at_, _, _, _, later_, _, _, lies, _) with (ih) => |in_| match in_cons(BitVec::toNat(at_), there_are(later_), c, in_) {
+                    block(_, _, at_, _, _, _, later_, _, _, lies, _) with (ih) => |in_| match in_cons(BitVec::toNat(at_), there_are(later_), c, in_) {
                         Inl(here) => some_there((mapped(bs, here)).trans(lies.here)),
                         Inr(later) => ih(later)
                     },
-                    no_places(_, _, _, _, _) with (ih) => ih
+                    no_places(_, _, _, _, _, _) with (ih) => ih
                 }
             }
 
@@ -44,11 +44,11 @@ namespace Native {
                 match k {
                     none => |_, _, no| impossible_tf(no.symm),
                     same_value(z, old, _, blocks, plain, _) with (ih) => |n, c, in_| carry(There::<Nat>, _, _, (names_plain(z, old, blocks, n, c, plain)).symm, ih(Succ(n), c, in_)),
-                    block(slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => |n, c, in_| match is_or_not(c, BitVec::toNat(at_)) {
+                    block(_, slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => |n, c, in_| match is_or_not(c, BitVec::toNat(at_)) {
                         Inl(here) => some_there((mapped(put_in(new_names(old)(blocks, Succ(n)), BitVec::toNat(at_), Some(n)), here)).trans(put_here(_, _, _))),
                         Inr(other) => carry(There::<Nat>, _, _, (put_else(_, _, _, c, other)).symm, ih(Succ(n), c, (has_cons_else(_, _, c, other)).symm.trans(in_)))
                     },
-                    no_places(_, _, _, _, _) with (ih) => |n, c, in_| ih(Succ(n), c, in_)
+                    no_places(_, _, _, _, _, _) with (ih) => |n, c, in_| ih(Succ(n), c, in_)
                 }
             }
 
@@ -139,7 +139,7 @@ namespace Native {
                         Inl(comes) => kept_lies(h.kept, c)(names_in(zs)(h.blocks, n, c, v, comes)),
                         Inr(stays) => {
                             let k = h.from(c, v, stays.snd);
-                            carry(There::<List<u64>>, _, _, (h.still(c, v, k.fst, k.snd)).snd.symm, s.tidy.ours(c, some_there(k.snd)))
+                            carry(There::<Items>, _, _, (h.still(c, v, k.fst, k.snd)).snd.symm, s.tidy.ours(c, some_there(k.snd)))
                         }
                     }
                 }, |c, there| match h.no_more(c, there) {
@@ -161,7 +161,7 @@ namespace Native {
             theorem unread_stands({ now, next: Now }, { t, u: Table<Value> }, { was: Contents() }, { given: List<Nat> }, { who, names: Names() }, { bs, after: Contents() }, { v: Nat }, { x: Value }, g: Grows(t, u), free: is_spent(next, v) == false → is_spent(now, v) == false, no: readable(next, v) == false, w: Where): Stands_at(now, t, was, given, who, bs, v, x, w) → Stands_at(next, u, was, given, names, after, v, x, w) {
                 match w {
                     here(m) => |s| (s.fst, |is| g(m, x, s.snd(free(is)))),
-                    block(_, _) => |s| ⟨s.witness, (s.proof.fst, |yes| impossible_tf(yes.symm.trans(no)))⟩
+                    block(_, _, _) => |s| ⟨s.witness, (s.proof.fst, |yes| impossible_tf(yes.symm.trans(no)))⟩
                 }
             }
 
@@ -227,7 +227,7 @@ namespace Native {
                         Inr(old) => {
                             let k = h.from(c, v, old.snd);
                             let o = s.owned(c, v, k.snd);
-                            Inl(Owned::mk(o.start, o.size, o.slots, o.at_, (place(v)).trans(o.placed), (ours(v)).trans(k.fst), o.value, o.some, g(_, _, o.begins), o.is_))
+                            Inl(Owned::mk(o.start, o.size, o.wide, o.slots, o.at_, (place(v)).trans(o.placed), (ours(v)).trans(k.fst), o.value, o.some, g(_, _, o.begins), o.is_))
                         }
                     },
                     |c, v, is| new_first(new, h.names, c, v, is), h.apart,
