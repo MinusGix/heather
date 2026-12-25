@@ -358,7 +358,7 @@ theorem next_end_loses(file: Input<File<Filling>>):
                         let ⟨on, inside, shows, total⟩ := next;
                         if some: lines_end(text) != 0 {
                             have low: lines_end(text).toNat() <= after.inner.raw.used.toNat() := {
-                                have inside := lines_end_inside(text);
+                                have inside := lines_end_finds(text).left;
                                 have short: text.len() <= after.inner.raw.used.toNat() := {
                                     rw(shows, Filling::text);
                                     by omega
