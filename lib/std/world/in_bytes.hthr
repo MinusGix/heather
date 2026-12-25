@@ -1,0 +1,106 @@
+// An output that gets a text byte by byte.
+//
+// To write two joined texts is to write one and then the other, call for call. So a program needs no place for
+// `f"cat: {name}: {why}"`: each part goes out from where it is. That is as slow as it sounds, and right for a line
+// that says what went wrong. For more there is `Paged`.
+import self::error;
+import self::tell;
+import self::tells;
+import self::text;
+import self::write;
+import std::core::loop;
+import std::core::option_result;
+import std::core::result;
+import std::data::list::list;
+import std::num;
+import std::tactic::ground;
+import std::text::show;
+import std::word;
+
+struct InBytes<W> {
+    inner: W
+}
+
+namespace InBytes {
+    fn write<W: Write>(self: &mut InBytes<W>, t: Text) → Result<Unit, Error> {
+        let mut rest := t;
+        while 0 < len(rest) decreasing len(rest) {
+            self.inner.write(take(rest, 1))?;
+            rest := drop(rest, 1);
+        }
+        Ok(())
+    }
+}
+
+instance<W: Write> Write<InBytes<W>> { write := InBytes::write }
+
+namespace InBytes {
+    theorem write_none<W: Write>(p: InBytes<W>): write(p, b"") = (Ok(()), p) { by ground(write, write::loop_eq) }
+
+    theorem write_next<W: Write>(p: InBytes<W>, c: u8, t: Text): write(p, [c, ..t]) = match W.write(p.inner, [c]) {
+        (Ok(_), w) => write(InBytes { inner: w }, t),
+        (Err(why), w) => (Err(why), InBytes { inner: w }),
+    } {
+        have first: take([c, ..t], 1) = [c] := cong(λ(rest: Text) => [c, ..rest], _, _, take_zero(t));
+        have front: drop([c, ..t], 1) = t := drop_zero(t);
+        have round: write(p, [c, ..t]) = match W.write(p.inner, take([c, ..t], 1)) {
+            (Ok(_), w) => write(InBytes { inner: w }, drop([c, ..t], 1)),
+            (Err(why), w) => (Err(why), InBytes { inner: w }),
+        } := {
+            rw(write, write::loop_eq(p, [c, ..t]));
+            if some: 0 < len([c, ..t]) {
+                match (W.write(p.inner, take([c, ..t], 1))).fst {
+                    Ok(_) => Refl(),
+                    Err(_) => Refl(),
+                }
+            } else { false_elim(some(by omega)) }
+        };
+        rw(round, first, front);
+        Refl()
+    }
+
+    // **To write two texts is to write them joined.**
+    theorem write_append<W: Write>(p: InBytes<W>, s, t: Text): write(p, s ++ t) = match write(p, s) {
+        (Ok(_), p) => write(p, t),
+        (Err(why), p) => (Err(why), p),
+    } {
+        match s generalizing (p) {
+            [] => by rw(write_none(p)),
+            [c, ..rest] with (later) => {
+                rw(write_next(p, c, rest ++ t), write_next(p, c, rest));
+                match W.write(p.inner, [c]) {
+                    (Ok(_), w) => later(InBytes { inner: w }),
+                    (Err(_), _) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem write_pieces<W: Write>(p: InBytes<W>, pieces: List<Text>): write_all(p, pieces) = write(p, pieces.flatten()) {
+        match pieces generalizing (p) {
+            [] => (write_none(p)).symm,
+            [t, ..rest] with (later) => {
+                have one: write_all(p, [t, ..rest]) = match write(p, t) {
+                    (Ok(_), p) => write_all(p, rest),
+                    (Err(why), p) => (Err(why), p),
+                } := Refl();
+                rw(one, List::flatten, write_append(p, t, rest.flatten()));
+                match write(p, t) {
+                    (Ok(_), p) => later(p),
+                    (Err(_), _) => Refl(),
+                }
+            },
+        }
+    }
+
+    // So it doesn't matter in which pieces a text was written.
+    theorem given_is<W: Write>({ was, out: InBytes<W> }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): write(was, t) = (answer, out) {
+        let ⟨pieces, is, wrote⟩ := given;
+        rw(-is, -write_pieces(was, pieces));
+        wrote
+    }
+
+    theorem says_error<W: Write>(p: InBytes<W>, why: Error): write(p, f"{why}") = write_error(p, why) { given_is(writes_error(p, why)) }
+
+    theorem says_number<W: Write>(p: InBytes<W>, n: u64): write(p, f"{n}") = write_number(p, n) { given_is(writes_number(p, n)) }
+}

@@ -1,0 +1,215 @@
+// What the tokens of Heather look like: for each kind the texts that it stands for.
+//
+// A token is the longest text that some kind has, and of two kinds with the same text the one that stands first
+// in `table`. The lexer that everyone uses, `crates/syntax-v2/src/lex.rs`, cuts by the same rule.
+import std::text::letters;
+import std::text::regex::munch;
+import std::text::regex::written;
+
+inductive Kind {
+    // Words
+    Import,
+    Pub,
+    Fn,
+    Theorem,
+    Axiom,
+    Inductive,
+    Coinductive,
+    Mutual,
+    Struct,
+    Namespace,
+    Implicit,
+    Inst,
+    Mut,
+    Let,
+    Const,
+    Var,
+    Return,
+    For,
+    While,
+    If,
+    Else,
+    Match,
+    Corec,
+    By,
+    Where,
+    Universe,
+    Hole,
+    // Signs
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    LAngle,
+    RAngle,
+    Dot,
+    Comma,
+    Semi,
+    Colon,
+    Scope,
+    Question,
+    At,
+    Pipe,
+    Define,
+    Assign,
+    Arrow,
+    LeftArrow,
+    FatArrow,
+    Turnstile,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Approx,
+    Divides,
+    Not,
+    Conj,
+    Disj,
+    Iff,
+    Exists,
+    Squash,
+    Bang,
+    And,
+    Or,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Concat,
+    Then,
+    Compose,
+    // With many texts
+    Name,
+    Number,
+    Text,
+    // `f"…"` without a value in it, or its pieces: `f"…{`, `}…{` and `}…"`
+    Format,
+    FormatStart,
+    FormatMiddle,
+    FormatEnd,
+    // A character that begins nothing else. Some mean something where they stand, such as `∀` and `^`
+    Other,
+    // A number or a text with a mistake in it
+    Broken,
+    // Between the tokens
+    Space,
+    NewLine,
+    Comment,
+}
+
+// # The table
+//
+// In an expression, `λ` stands for every letter outside of ASCII, `²` for every numeral there, and a space for
+// all white space that doesn't end a line. `ᵀ` isn't among the letters: `Aᵀ` is the transpose of `A`.
+fn Char::stands_for(c: Char) → ℕ {
+    if c.code < 0x80 || c = 'ᵀ' { if c.code = 11 || c.code = 12 { ' '.code } else { c.code } } else if c.is_letter() { 'λ'.code } else if c.is_numeral() { '²'.code } else if c.is_white() { ' '.code } else { c.code }
+}
+
+namespace Kind {
+    fn words → Rules(Kind) {
+        [
+            (Import, ["import"]), (Pub, ["pub"]), (Fn, ["fn"]), (Theorem, ["theorem"]), (Axiom, ["axiom"]),
+            (Inductive, ["inductive"]), (Coinductive, ["coinductive"]), (Mutual, ["mutual"]), (Struct, ["struct"]),
+            (Namespace, ["namespace"]), (Implicit, ["implicit"]), (Inst, ["inst"]), (Mut, ["mut"]), (Let, ["let"]),
+            (Const, ["const"]), (Var, ["var"]), (Return, ["return"]), (For, ["for"]), (While, ["while"]), (If, ["if"]),
+            (Else, ["else"]), (Match, ["match"]), (Corec, ["corec"]), (By, ["by"]), (Where, ["where"]), (Universe, ["Sort"]),
+            (Hole, ["_"]),
+        ]
+    }
+
+    fn signs → Rules(Kind) {
+        [
+            (LParen, ["("]), (RParen, [")"]), (LBrace, ["{"]), (LBracket, ["["]), (RBracket, ["]"]),
+            (LAngle, ["⟨"]), (RAngle, ["⟩"]), (Dot, ["."]), (Comma, [","]), (Semi, [";"]), (Colon, [":"]), (Scope, ["::"]),
+            (Question, ["?"]), (At, ["@"]), (Pipe, ["|"]), (Define, [":="]), (Assign, ["="]), (Arrow, ["->", "→"]),
+            (LeftArrow, ["←"]), (FatArrow, ["=>"]), (Turnstile, ["⊢"]), (Eq, ["=="]), (Ne, ["!=", "≠"]), (Lt, ["<"]),
+            (Le, ["<=", "≤"]), (Gt, [">"]), (Ge, [">=", "≥"]), (Approx, ["≈"]), (Divides, ["∣"]), (Not, ["¬"]), (Conj, ["∧"]),
+            (Disj, ["∨"]), (Iff, ["↔"]), (Exists, ["∃"]), (Squash, ["∥"]), (Bang, ["!"]), (And, ["&&"]), (Or, ["||"]),
+            (Plus, ["+"]), (Minus, ["-"]), (Star, ["*"]), (Slash, ["/"]), (Percent, ["%"]), (Concat, ["++"]), (Then, ["≫"]),
+            (Compose, ["∘"]),
+        ]
+    }
+
+    // `x`, `b'` and `λ`, and `⊥`.
+    fn names → Rules(Kind) { [(Name, Regex::of("[A-Za-z_λ][A-Za-z0-9_'λ²]*")), (Name, ["⊥"])] }
+
+    // `1_000`, `8u16`, `1.5` and `2e-3`, and the same in base 16, 8 and 2. The power in base 16 begins with `p`.
+    fn numbers → Rules(Kind) {
+        [
+            (Number, Regex::of("[0-9](_?[0-9])*([ui][0-9]+)?")),
+            (Number, Regex::of("[0-9](_?[0-9])*(\\.[0-9](_?[0-9])*)?([eE][+-]?[0-9]+)?")),
+            (Number, Regex::of("0[xX][0-9a-fA-F](_?[0-9a-fA-F])*([ui][0-9]+)?")),
+            (Number, Regex::of("0[xX][0-9a-fA-F](_?[0-9a-fA-F])*(\\.[0-9](_?[0-9a-fA-F])*)?([pP][+-]?[0-9]+)?")),
+            (Number, Regex::of("0[oO][0-7](_?[0-7])*([ui][0-9]+)?")),
+            (Number, Regex::of("0[bB][01](_?[01])*([ui][0-9]+)?")),
+            // Digits and `_` that go on further than a number, such as `1__2` and `0b12`.
+            (Broken, Regex::of("[0-9][0-9_]*")),
+            (Broken, Regex::of("0[xXoObB][A-Za-z0-9_]*")),
+        ]
+    }
+
+    // What stands between the quotes of a text. After a `\` comes any character.
+    fn inside → Regex { Regex::of("([^\"\\\n\r]|\\\\[^\n\r])*") }
+
+    // One character: any but the quote, or a `\` and what it can stand before. `\u{…}` has the code of a
+    // character, which are the numbers up to 0x10ffff without those from 0xd800 to 0xdfff.
+    fn character → Regex {
+        let hex := Regex::of("[0-9a-fA-F]");
+        let code := Regex::any_of([
+            Regex::of("[0-9a-fA-F][0-9a-fA-F]?[0-9a-fA-F]?"),
+            Regex::row([Regex::of("0?0?[0-9a-cA-CeEfF]"), hex, hex, hex]),
+            Regex::row([Regex::of("0?0?[dD][0-7]"), hex, hex]),
+            Regex::row([Regex::of("0?[1-9a-fA-F]"), hex, hex, hex, hex]),
+            Regex::row([Regex::of("10"), hex, hex, hex, hex]),
+        ]);
+        Regex::any_of([
+            Regex::of("[^'\\\n\r\0]"),
+            Regex::of("\\\\[nrt0\\'\"]"),
+            Regex::row([Regex::of("\\\\x"), hex, hex]),
+            Regex::row([["\\u{"], code, ["}"]]),
+        ])
+    }
+
+    // The same as `inside` in `f"…"`, where a brace begins a value and two of them are a brace.
+    fn between → Regex { Regex::of("([^\"\\{\n\r]|\\\\[^{\n\r]|\\\\?{{)*") }
+
+    // `"…"`, `b"…"`, `'c'` and `b'c'`.
+    fn texts → Rules(Kind) {
+        [
+            (Text, Regex::row([["\"", "b\""], inside(), ["\""]])),
+            (Text, Regex::row([["'", "b'"], character(), ["'"]])),
+            // One without an end goes up to the end of the line.
+            (Broken, Regex::row([["\"", "b\""], inside(), ["", "\\"]])),
+        ]
+    }
+
+    // `f"…"`, up to the first value or up to the end.
+    fn formats → Rules(Kind) {
+        [
+            (Format, Regex::row([["f\""], between(), ["\""]])),
+            (FormatStart, Regex::row([["f\""], between(), ["{", "\\{"]])),
+            (Broken, Regex::row([["f\""], between(), ["", "\\"]])),
+        ]
+    }
+
+    // What the `}` begins that ends a value. Any other `}` is a sign.
+    fn after_value → Rules(Kind) {
+        [
+            (FormatEnd, Regex::row([["}"], between(), ["\""]])),
+            (FormatMiddle, Regex::row([["}"], between(), ["{", "\\{"]])),
+            (Broken, Regex::row([["}"], between(), ["", "\\"]])),
+        ]
+    }
+
+    // White space, and `// …` up to the end of the line.
+    fn blanks → Rules(Kind) { [(Space, Regex::of("[ \t]+")), (NewLine, ["\n", "\r"]), (Comment, Regex::of("//[^\n\r]*"))] }
+
+    // All of them. The order matters for the few texts that two kinds have: `fn` is a word before it is a name,
+    // `b'a'` is a text before it is a name, and `12` is a number before it is something broken.
+    fn table(ends_value: Bool) → Rules(Kind) { words() ++ texts() ++ formats() ++ names() ++ numbers() ++ signs() ++ blanks() ++ (if ends_value { after_value() } else { [(RBrace, ["}"])] }) }
+}

@@ -34,10 +34,10 @@ namespace Native {
     }
 
     // The bound of `n` for all arguments, or `None`.
-    fn NativeCode::paid({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → For(n.how, Option<ℕ>) { for_all(n.how)(paid_by(p, n.routine, c, plan_for(p, n.routine, c))) }
+    fn NativeCode::paid({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → For(n.how, Option<ℕ>) { for_all(n.how)(paid_by(p, n.routine, c, plan_for(p, n.routine, c, false))) }
 
     fn NativeCode::paid_with({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → List<Part<ℕ>> {
-        match plan_for(p, n.routine, c) {
+        match plan_for(p, n.routine, c, false) {
             None => [Part::text("nobody pays for a loop in this function: no variable moves on by the same way in each round, or the code doesn't show where it ends. Say how many rounds are left of each loop, with time_by")],
             Some(plan) => [Part::text("the bound that the code gives is ")] ++ say_sum(plan.bound) ++ [Part::text(", where #0 is the first argument")],
         }

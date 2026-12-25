@@ -142,19 +142,32 @@ namespace Native {
                 have k: ((at': Nat → Bits(64)) → Below(n, s.at, at') → BitVec::toNat(arg_value(Mach::mk(at', s.mem), word_arg(at_(1)))) = BitVec::toNat(v.snd.fst)) := λ at' below => map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_stays(A, who, next, n, Width::w64, _, _, s, h.snd.fst, c.fst)(at', below));
                 stores_right(A, who, next, n, now, ahead, _, w, buf_of(at_(0)), touch((buf_of(at_(0))).area), word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst), k, word_stays(A, who, next, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, low, stores.allowed(_, low, d.fst), λ j below free => stores.others(_, j, low, below, free), d.snd)
             },
-            peek => {
+            load_item(w) => {
+                let b := both_true(_, _, ok);
+                let r := load_item_right(A, who, w, buf_of(at_(0)), word_arg(at_(1)), v.fst, v.snd.fst, s, buffer_right(A, who, next, n, Width::w64, v.fst, at_(0), s, h.fst, b.fst)(s.at, λ _ _ => Refl()), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd), fine);
+                new_word(A, who, next, n, now, _, _, w, _, s, r.fst, r.snd)
+            },
+            store_item(w) => {
+                let a := both_true(_, _, ok);
+                let b := both_true(_, _, a.fst);
+                let c := both_true(_, _, a.snd);
+                let d := both_true(_, _, b.snd);
+                let low := buffer_known(next, now, at_(0), b.fst, olds(0));
+                store_item_right(A, who, next, n, now, _, w, buf_of(at_(0)), touch((buf_of(at_(0))).area), word_arg(at_(1)), word_arg(at_(2)), v.fst, v.snd.fst, v.snd.snd.fst, s, buffer_right(A, who, next, n, Width::w64, v.fst, at_(0), s, h.fst, b.fst), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, c.fst), word_right(A, who, next, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, low, stores.allowed(_, low, d.fst), λ j below free => stores.others(_, j, low, below, free), d.snd)
+            },
+            peek(w) => {
                 let b := both_true(_, _, ok);
                 let there := memory_there(_, v.fst, at_(0), s, b.fst, h.fst(s.at, λ _ _ => Refl()));
                 have grows: Grows(A.at_) := (map_eq(λ(i: Nat) => (A.at_(i)).start, _, _, stores.common)).symm.trans(there.grows);
-                let r := peek_right(A, grows, v.fst, word_arg(at_(1)), BitVec::toNat(v.snd.fst), s, there, map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd)), fine);
-                new_word(A, who, next, n, now, _, _, Width::w64, _, s, r.fst, r.snd)
+                let r := peek_right(A, grows, v.fst, w, word_arg(at_(1)), v.snd.fst, s, there, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, b.snd), fine);
+                new_word(A, who, next, n, now, _, _, w, _, s, r.fst, r.snd)
             },
-            poke => {
+            poke(w) => {
                 let b := both_true(_, _, ok);
                 let one := both_true(_, _, b.fst);
                 let two := both_true(_, _, b.snd);
                 let there := memory_there(_, v.fst, at_(0), s, one.fst, h.fst(s.at, λ _ _ => Refl()));
-                poke_right(A, who, next, n, now, stores, _, word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, there, map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, two.fst)), word_right(A, who, next, n, Width::w64, _, _, s, h.snd.snd.fst, two.snd), fine, one.snd)
+                poke_right(A, who, next, n, now, stores, _, w, word_arg(at_(1)), word_arg(at_(2)), v.fst, v.snd.fst, v.snd.snd.fst, s, there, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, two.fst), word_right(A, who, next, n, w, _, _, s, h.snd.snd.fst, two.snd), fine, one.snd)
             },
             size(w) => no_code(A, who, next, n, now, _, _, Ty::word(Width::w64), _, s, size_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, ok), ()),
             prefix(w) => {

@@ -615,7 +615,7 @@ v9 = add v8 v5
 What goes first is the smallest expression with a value for registers that has a meaning in that place. That can be a call, or a whole loop that adds up the old block. If the test of an `if` uses the changed block and an arm the old one, it goes before the `if`.
 
 Two blocks remain where both values are changed or kept, as in `(a, old)`. Then the program has two of them, too. If the block came from outside, as a parameter, or from before a loop that would change it in each round, then no expression makes it again, and the function is refused.
-The [examples](../../lib/native/examples/own_blocks.hthr) have theorems about how many blocks each function takes, writes and reads. [own_vector.hthr](../../lib/native/examples/own_vector.hthr) is a vector on such a block that grows by itself.
+The [examples](../../lib/native/examples/own_blocks.hthr) have theorems about how many blocks each function takes, writes and reads. [own_vector.hthr](../../lib/native/examples/own_vector.hthr) is a vector on such a block that grows by itself. The one of the library, [`RoomVec`](../../lib/std/memory/vec/room.hthr), is read the same way ([squares_in_room.hthr](../../lib/native/examples/squares_in_room.hthr)). Where the memory comes from is on [another page](program-memory.md#a-program-that-says-nothing-about-memory).
 
 *What we decided against:*
 
@@ -1204,11 +1204,11 @@ A function that another one calls is written into it. That is the fastest, and t
 1. **One that calls itself.** It can't be written into anything.
 2. **One that is too much.** If all in one takes more than 100 million steps, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
 3. **One that makes the proof much smaller.** If a routine takes more than half of that, the build tries the same with one function cut out, or two if the first didn't help. It stays out if the largest proof then takes at most two thirds.
-   What is called in a loop is only tried if it has a loop itself.
+   What is called in a loop is only tried if it has a loop itself. The kernel stops a trial where it has taken those two thirds.
 
 **A generic function** gets a routine for each list of types that the program calls it with. The source of a call doesn't say them, but the elaborated term does: the build starts at the function that it compiles, whose types are all known, and goes into each function with the types that it is given there ([given.rs](../../crates/elab-v2-arena/src/given.rs)). For `cat` of any disk and any output that gives `print_file<Input<File<OpenedFile>>, StandardDisk, Output>`. Somebody can write the same by hand, as `Native(twice<Output>)`.
 
-The third rule is about time, and about room: a proof just below the limit is too much after the next small change. It never asks how fast the code is, but it has two reasons to think that a call costs little: what takes a third of the steps is large, and what has a loop runs for a while. This is what it did in the race, when it was built. (The steps are fewer by now.)
+The third rule is about time, and about room: a proof just below the limit is too much after the next small change. It never asks how fast the code is, but it has two reasons to think that a call costs little: what takes a third of the steps is large, and what has a loop runs for a while. This is what it did in the race when it was built. By now a proof takes fewer steps, so `heapsort` and `json_scan` are one routine again:
 
 | | Largest proof, in million steps | Cycles for an item | |
 | --- | --- | --- | --- |
@@ -1216,6 +1216,8 @@ The third rule is about time, and about room: a proof just below the limit is to
 | `heapsort` without `sink` | 55 → 11 | the same | cut out |
 | `lz4` without `part` | 56 → 49 | 3.1 → 3.7 | not worth it |
 | `utf8_valid` without `width` | 51 → 18 | 1.7 → 8.0 | `width` has no loop, and there would be a call for each byte |
+
+*A mistake that the test of a block found:* the search for something to cut went through all that a function reaches, again and again, and that is a lot for the routines of the heap in `lib/native`. A build with them didn't come to an end. Now it looks up each call once, and only in files that the caller imports.
 
 What was chosen goes into a module, as if somebody had written it: `fn f::native → Native(f) { by read }` and `register native f::native` for each. (For a generic one it is `f::for_1::native`, `f::for_2::native` and so on.) So there is nothing new in any proof, and a bad choice makes slow code, or none. A file from `--proof` has these lines in it. `--report` names the routines with the reason:
 

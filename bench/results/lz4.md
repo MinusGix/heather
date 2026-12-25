@@ -1,7 +1,7 @@
 # lz4: loops in a loop, lengths from the data, and copies that overlap
 
-2026-12-25 01:23 UTC, commit 6254266ab  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 02:33 UTC, commit ffca562f7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 In the first cache gcc is 1.6 times as fast. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. Larger data is 1.1 times gcc's, and as fast as Rust's. [Which functions are routines](../../docs/native/compiler-design.md#which-functions-are-routines) matters: now it's all one, and with four routines it took 5.8 cycles. The first form gives back the length too, and C can't receive that.
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 3.01 (2.61–3.27) | 1.75 (1.63–2.67) | 1.88 (1.83–2.60) | 3.32 (3.14–3.89) |
-| 262,144 | 6.41 (6.23–6.49) | 6.40 (6.14–6.72) | 6.27 (6.15–6.44) | 7.55 (7.54–7.65) |
-| 8,388,608 | 6.55 (6.51–6.61) | 6.40 (6.27–6.80) | 6.42 (6.33–6.50) | 7.74 (7.29–7.88) |
+| 16,384 | 3.05 (2.63–3.17) | 1.83 (1.59–2.41) | 1.86 (1.81–2.61) | 3.47 (3.34–3.93) |
+| 262,144 | 6.44 (6.40–6.49) | 6.32 (6.09–6.48) | 6.25 (6.19–6.28) | 7.48 (7.30–7.56) |
+| 8,388,608 | 6.54 (6.51–6.62) | 6.44 (6.32–6.69) | 6.45 (6.31–6.51) | 7.81 (7.56–7.92) |
 | instructions | 9.97 | 4.11 | 4.30 | 6.40 |
 | bytes of code | 835 | 640 | 1306 | 600 |
 

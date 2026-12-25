@@ -130,6 +130,7 @@ namespace Native {
         match o {
             data(_, _) => |_, h, _| h,
             store(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst).symm, h.fst),
+            store_item(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, (length_replace(_, _, _)).symm, h.fst),
             owning(o) => small_owning(o),
             prefix(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, len_take(v.fst, _, f), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
             suffix(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, len_drop(v.fst, _).trans(index_sub_is(_, _)).symm, less_left(_, _, _, h.fst)),
