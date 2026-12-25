@@ -5,6 +5,7 @@ mod block;
 mod leave;
 mod condition;
 mod loops;
+mod kept;
 mod lend;
 pub use lend::Lends;
 mod bridge;
@@ -381,6 +382,8 @@ pub struct Module {
     plan: Option<recursion::Plan>,
     /// Look whether a measure works, and declare nothing.
     dry: bool,
+    /// What is guessed about the loops of this declaration. See [Self::retry_kept].
+    kept: std::cell::RefCell<kept::Found>,
     /// A refusal that belongs where the source of a function is, and the
     /// expressions of the function that is looked at for that.
     blamed: std::cell::RefCell<Option<blame::Blamed>>,
@@ -461,6 +464,7 @@ impl Module {
             restate: false,
             plan: None,
             dry: false,
+            kept: Default::default(),
             blamed: Default::default(),
             written: Default::default(),
         }
@@ -720,6 +724,7 @@ impl Module {
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
             .or_else(|e| self.retry_forward(ast, root, accept, scratch, e))
             .or_else(|e| self.retry_certain(ast, root, accept, scratch, e))
+            .or_else(|e| self.retry_kept(ast, root, accept, scratch, e))
             .or_else(|e| self.explain(ast, root, accept, scratch, e))
     }
 
@@ -926,6 +931,7 @@ impl Module {
             resolved?;
             el.all_filled()?;
             el.link_universes()?;
+            el.settle_kept()?;
             if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
                 let term = el.a.zonk(term)?;
                 body = Some(el.a.close_recursive_fold(el.module, term, parent)?);
@@ -1187,6 +1193,10 @@ struct Elab<'a, 'b> {
     values: heather_k1::hash::HashSet<Index>,
     /// Where the context has the variables of a loop as a round starts.
     starts: Vec<(usize, SymId)>,
+    /// Where it has the proofs of what the loops around this place keep, and
+    /// what those before it kept.
+    kept_at: Vec<kept::Known>,
+    after: Vec<kept::After>,
     notes: Vec<info::RawNote>,
     block_end: u32,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
@@ -1241,6 +1251,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             leaves: false,
             passed: vec![],
             starts: vec![],
+            kept_at: vec![],
+            after: vec![],
             points: vec![],
             values: heather_k1::hash::HashSet::default(),
         }
@@ -1619,7 +1631,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len()];
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
@@ -1651,6 +1663,8 @@ impl<'a> Elab<'a, '_> {
             self.arms.truncate(sizes[16]);
             self.passed.truncate(sizes[17]);
             self.facts.truncate(sizes[18]);
+            self.kept_at.truncate(sizes[19]);
+            self.after.truncate(sizes[20]);
             self.a.rollback(mark);
         }
         Ok(result)

@@ -1455,7 +1455,8 @@ impl Elab<'_, '_> {
             let values = xs.iter().map(|&x| self.infer(x, d)).collect::<Result<Vec<_>>>()?;
             return self.several(scrutinee, &values, (None, false), arms, expected, d);
         }
-        let (x, ty) = self.infer(scrutinee, d)?;
+        let (mut x, mut ty) = self.infer(scrutinee, d)?;
+        if let [arm] = &arms[..] && matches!(ast[arm.kind.pat].kind, Pattern::Tuple(_)) && let Some(variables) = self.without_kept(x, ty)? { (x, ty) = variables; }
         if apart && let Some(found) = self.named_parts((x, ty), &arms[0].kind, expected, d)? { return Ok(found) }
         for arm in arms { self.order_parts(arm.kind.pat, ty)?; }
         let ty = self.a.whnf(self.module, ty, d)?;

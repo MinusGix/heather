@@ -120,9 +120,10 @@ impl Elab<'_, '_> {
             })
         }
         let _phase = trace::phase_of("tactic", name);
-        if !trace::watched() { return self.call_tactic(name, args, goal, d) }
         let steps = self.a.levels.steps();
         let result = self.call_tactic(name, args, goal, d);
+        if let Ok(proof) = result { self.note_kept(proof)?; }
+        if !trace::watched() { return result }
         let outcome = if result.is_err() { trace::Outcome::Failed } else { trace::Outcome::Done };
         trace::annotate(name.into(), 0, outcome, self.a.levels.steps() - steps);
         result
@@ -185,13 +186,20 @@ impl Elab<'_, '_> {
         if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, d)? { return Ok(proof) }
         if name != "omega" || failed.is_resource_error() { return Err(failed) }
         // What was proved with a name before can be what is missing.
-        let facts = self.claims_in_scope(d)?;
-        if facts.is_empty() { return Err(failed) }
-        let goal = self.a.shift(goal, facts.len() as u32)?;
-        self.assuming(&facts, None, |el| {
+        let mut facts = self.claims_in_scope(d)?;
+        facts.extend(self.kept_facts()?);
+        let prove = |el: &mut Self, goal| {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
-        })
+        };
+        let mut failed = failed;
+        if !facts.is_empty() {
+            let goal = self.a.shift(goal, facts.len() as u32)?;
+            let found = self.assuming(&facts, None, |el| prove(el, goal));
+            match found { Err(e) if !e.is_resource_error() => failed = e, found => return found }
+        }
+        // And what the loops before this place kept.
+        self.with_after(goal, prove)?.ok_or(failed)
     }
 
     /// Both sides of an equation come to the same value. The kernel finds out when it
