@@ -1076,8 +1076,9 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 
 ### `hgrep` as a program
 
-`heather build examples/world/hgrep.hthr` makes a file of about 14 KB from the source as it stands, and proves it. It prints what `grep` prints, and there are two differences on purpose: a last line without a newline stays without one, and a line longer than a page is an error, `line too long`, with the status 2.
+`heather build examples/world/hgrep.hthr` makes a file of about 14 KB from the source as it stands, and proves it. It prints what `grep` prints, and there are two differences on purpose: a last line without a newline stays without one, and a line of more than 16 MiB is an error, `line too long`, with the status 2.
 
+- **The page has 16 MiB, and most of it is never touched.** It is memory that Linux gives when it is used, and `LineDisk` asks for at most 64 KiB at a time. So a line may be as long as it likes to be in practice, and an ordinary file takes no more than before.
 - **One page is enough** ([`line_disk.hthr`](../../lib/std/world/line_disk.hthr)). The beginning of a line waits at the front of the page, and Linux puts the next bytes behind it: `LinuxDisk::read_into(number, at, most, page)`. So no line is cut, and nothing is joined. *Instead of* a second page for the lines, or memory that grows, which a program that only looks at lines shouldn't need. [`LineDisk::reads`](../../lib/std/world/line_disk_right.hthr) says that nothing is lost: for any answers of Linux, what one reads out of a file is what Linux sent, all of it and in order, or a beginning of it and then a trouble. That is where such code goes wrong, when bytes move inside a buffer.
 - **`heather build` lends this disk if `main` asks for `R: WholeLines`.** The program doesn't name it. In the examples the same `main` runs on a list of files.
 - **A search is a value in the source, and gone in the program.** The type of what goes through a text carries the search, `Finds(search)`, so that no loop has to keep a function in a register.
