@@ -789,7 +789,7 @@ fn applied(rule: &Rule, t: &E, proof: Option<&E>) -> Result<Option<(E, E)>> {
 
 impl Elab<'_, '_> {
     /// Prove a goal that needs to know more about its terms than arithmetic.
-    pub(super) fn omega_facts(&mut self, goal: &E) -> Result<E> {
+    pub(super) fn omega_facts(&mut self, goal: &E, domains: Vec<E>) -> Result<E> {
         self.module.reads.borrow_mut().record_table("omega");
         let ids = self.module.facts();
         self.module.settled()?;
@@ -800,7 +800,6 @@ impl Elab<'_, '_> {
             let ty = db.export(db.decl_type(id)?)?;
             rules.push(signature.rule(id, usize::from(self.module.arity(id)), &ty)?);
         }
-        let domains = self.domains()?;
         // An equality of words is one of the numbers they hold.
         let shown = self.stated(goal, &domains)?;
         for rule in rules.iter().filter(|r| r.kind == Use::Goal) {

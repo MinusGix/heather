@@ -597,3 +597,26 @@ theorem among_others: fold_pairs(λ (a, b) n (c, d) => a * c + b * d + n) = 21 {
 fn Half(n: ℕ) → Sort { ∃ k: ℕ, k + k = n }
 
 theorem half_double: ∀ n: ℕ, Half(n) → Half(n + n) { λ n ⟨k, twice⟩ => ⟨n, Refl()⟩ }
+
+// ## The equation of an arm says what an implicit argument is
+
+class Asks<T: Type> {
+    size: T → ℕ,
+    once: T → Option<ℕ> × T,
+    less: ∀ t: T, ∀ n: ℕ, once(t).fst = Some(n) → size(once(t).snd) < size(t),
+}
+
+fn ask_once<T: Asks>(t: T) → Option<ℕ> × T { T.once(t) }
+
+theorem asked_less<T: Asks>({ t: T }, { n: ℕ }, is: ask_once(t).fst = Some(n)): T.size(ask_once(t).snd) < T.size(t) { T.less(t, n, is) }
+
+// So the reason why it ends is known without its type.
+fn ask_all<T: Asks>(t: T) → ℕ decreases T.size(t) {
+    match is: ask_once(t).fst {
+        None => 0,
+        Some(_) => {
+            have less := asked_less(is);
+            ask_all(ask_once(t).snd) + 1
+        },
+    }
+}

@@ -68,51 +68,26 @@ theorem to_front_is(page: Text, from, to: u64, low: from.toNat() <= to.toNat(), 
 } {
     rw(to_front);
     apply Loop::keeps(to_front::loop(to), λ now => Moves(page, from, to, now));
-    ?start := Moves {
-        length: Refl(),
-        place: (by omega: from.toNat() = from.toNat() + 0),
-        inside: low,
-        moved: λ k no => false_elim(below_zero(k, no)),
-        rest: λ _ _ => Refl(),
-    };
-    ?round := λ now more so_far => {
-        let (page', i, j) := now;
-        have places := so_far.place;
-        have length := so_far.length;
-        have here: i.toNat() < page'.len() ∧ j.toNat() < page'.len() := ⟨by omega, by omega⟩;
-        have next_i: (i + 1).toNat() = i.toNat() + 1 := by omega;
-        have next_j: (j + 1).toNat() = j.toNat() + 1 := by omega;
+    ?start := Moves { length: Refl(), place: by omega, inside: low, moved: λ k no => by ground(no), rest: λ _ _ => Refl() };
+    ?round := λ (page', i, j) more so_far => {
+        let ⟨length, places, _, moved, rest⟩ := so_far;
         if there: i.toNat() < page'.len() && j.toNat() < page'.len() {
             Moves {
                 length: len_put_at(_, _, _, _).trans(length),
                 place: by omega,
                 inside: by omega,
-                moved: λ k low => if last: k = i.toNat() {
-                    have same: from.toNat() + k = j.toNat() := by omega;
-                    rw(last, nth_put_at_same(_, _, _, _), -at_nth(page', j.toNat(), there.right), so_far.rest(j.toNat(), le_refl(_)), places);
-                    Refl()
-                } else {
-                    unchanged(page', i.toNat(), k, _)(last).trans(so_far.moved(k, by omega))
-                },
-                rest: λ k high => unchanged(page', i.toNat(), k, _)(λ same => by omega).trans(so_far.rest(k, by omega)),
+                moved: λ k low => if last: k = i.toNat() { by rw(last, nth_put_at_same, -at_nth(page', j.toNat(), there.right), rest(j.toNat(), le_refl(_)), places) } else { unchanged(page', i.toNat(), k, _)(last).trans(moved(k, by omega)) },
+                rest: λ k high => unchanged(page', i.toNat(), k, _)(λ same => by omega).trans(rest(k, by omega)),
             }
         } else {
-            false_elim(there(here))
+            by omega
         }
     };
-    ?end := λ now stop so_far => {
-        have places := so_far.place;
-        have inside := so_far.inside;
-        have all: (to - from).toNat() = to.toNat() - from.toNat() := by omega;
-        have moved: now.i.toNat() = to.toNat() - from.toNat() := by omega;
-        let count := to.toNat() - from.toNat();
-        have length := so_far.length;
-        have behind: page.drop(from.toNat()).len() = page.len() - from.toNat() :=
-            len_drop(page, from.toNat()).trans(std::data::list::window::index_sub_is(_, _));
-        have taken :=
-            take_same(now.page, page.drop(from.toNat()), count, by omega, by omega, λ k low => so_far.moved(k, by omega).trans(nth_from(page, from.toNat(), k).symm));
-        rw(all, List::window, std::data::list::window::index_sub_is(to.toNat(), from.toNat()));
-        ⟨length, taken⟩
+    ?end := λ (page', i, _) over so_far => {
+        let ⟨length, places, inside, moved, _⟩ := so_far;
+        have count: (to - from).toNat() = i.toNat() ∧ from.toNat() + i.toNat() = to.toNat() := by omega;
+        have width := len_window(page, from.toNat(), to.toNat(), high);
+        ⟨length, ext_nth(_, _, by omega, λ k inside => by rw(nth_of_take(page', _, k, (by omega: k < (to - from).toNat())), nth_window(page, (by omega: from.toNat() + k < to.toNat())), moved(k, by omega)))⟩
     };
 }
 

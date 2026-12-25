@@ -372,6 +372,8 @@ impl Elab<'_, '_> {
         let (says, wanted) = (self.a.zonk(says)?, self.a.whnf(self.module, t, d)?);
         let wanted = self.a.zonk(wanted)?;
         let (Id(_, x, value), Id(ty, a, b)) = (self.a.get(says), self.a.get(wanted)) else { return Ok(None) };
+        // `f(?y) = C` fits `C = C` until `y` is known, and `x = C` says what it is.
+        if self.a.unsolved(a)? != 0 { return Ok(None) }
         if self.a.alike(x, value)? || self.tried(|el| { el.equate(a, value)?; el.equate(b, value) })?.is_err() { return Ok(None) }
         Ok(Some(self.a.put(Refl(ty, a))?))
     }

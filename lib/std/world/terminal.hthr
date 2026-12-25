@@ -68,13 +68,11 @@ fn ask_until<T: Terminal, A>(
     reads: Text → Option<A>,
     again: Text,
 ) → Result<Option<A>, Error> decreases T.left(terminal) {
-    let was := terminal;
     match is: ask(&mut terminal, question) {
         Err(why) => Err(why),
         Ok(None) => Ok(None),
         Ok(Some(line)) => {
-            // workaround: [[untyped-have-from-the-equation-of-an-arm]]. Without its type, this isn't seen below.
-            have less: T.left(terminal) < T.left(was) := ask_less(is);
+            have less := ask_less(is);
             if let Some(a) := reads(line) {
                 return Ok(Some(a));
             }
