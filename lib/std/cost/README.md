@@ -76,13 +76,13 @@ error: the bound that the code gives is 17 * #1 * #1 + 10 * #1 + 1, where #0 is 
 
 It has this form: products first, with the most factors in front, and the number last. For a large function there may be no message, only that the bound is refused ([an issue](../../../issues/compute-a-goal-on-request.md)).
 
-**A loop doesn't count,** says the message? Then try `time_paid`. In `json_scan`, the loop over the text goes on where a loop inside of it stopped. So nobody can say how many rounds it has, but together they go past each byte once:
+**Loops that share a way** are found too. In `json_scan`, the loop over the text goes on where a loop inside of it stopped. So nobody can say how many rounds each has, but together they go past each byte once:
 
 ```heather
-theorem json_scan_time: json_scan::native.time_le(operations, λ xs n _ => 68 * n.toNat() + 3) { json_scan::native.time_paid(Refl()) }
+theorem json_scan_time: json_scan::native.time_le(operations, λ xs n _ => 68 * n.toNat() + 3) { json_scan::native.time_counted(Refl()) }
 ```
 
-It is for loops that share a way, for two counters of which one moves, as in a merge, and for steps of a length that only the run knows. The bound is a sum, without products. [How it works](../../../docs/library/cost-design.md#loops-that-share-a-way).
+So are two counters of which one moves, as in a merge, and steps of a length that only the run knows. Such a bound is a sum, without products. [How it works](../../../docs/library/cost-design.md#loops-that-share-a-way).
 
 **The answer in the bound:** a search stops where it finds something, and `time_by_answer` can say so:
 
@@ -92,7 +92,7 @@ theorem find_byte_time: find_byte::native.time_le(operations, λ xs n c fits => 
 
 The `()` stands for the functions that `find_byte` calls. It calls none, and has to.
 
-**By hand:** if none of them finds it, one says how many rounds are left at the start of each loop, as in `lower_bound_time`:
+**By hand:** if the message says that nobody pays for a loop, one says how many rounds are left at the start of each loop, as in `lower_bound_time`:
 
 ```heather
 theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
@@ -123,14 +123,15 @@ And what it is made of:
 | [native/bill](native/bill.hthr) | the dearest way through the code, computed |
 | [native/worth](native/worth.hthr) | a dearer bill is worth more, whatever the rounds are |
 | [native/bound](native/bound.hthr) | no run takes longer than that |
-| [native/function](native/function.hthr) | the same for a function and its arguments, and what a proof is made of |
+| [native/claim](native/claim.hthr) | the same for a function and its arguments, and what a proof is made of |
+| [native/function](native/function.hthr) | `time_counted`, which tries counting and then paying. Import this one |
 | [native/counting](native/counting.hthr) | finds the loops that count, with [facts](native/facts.hthr), [notes](native/notes.hthr), [steps](native/steps.hthr) and [labels](native/labels.hthr) |
 | [native/priced](native/priced.hthr) | writes their bill as a [formula](native/formula.hthr) in the arguments, such as `6 * n + 38 * (n / 8) + 24` |
-| [native/paying/function](native/paying/function.hthr) and [answer](native/paying/answer.hthr) | `time_paid` and `time_by_answer`. They are made of the next four |
+| [native/paying/plan](native/paying/plan.hthr) and [answer](native/paying/answer.hthr) | from a plan of who pays to the time of a function, and to one with its answer in it |
 | [native/paying/sums](native/paying/sums.hthr) | sums of numbers that stay open, and what follows from inequalities between them |
 | [native/paying/walk](native/paying/walk.hthr) | goes through the code with the [value](native/paying/values.hthr) of each place as such a sum, and checks the [rules](native/paying/rules.hthr) of each loop |
 | [native/paying/right](native/paying/right.hthr) | if nothing is wrong, each run is as the rules say |
-| [native/paying/find](native/paying/find.hthr) | finds the rules, and with them a [plan](native/paying/plan.hthr) |
+| [native/paying/find](native/paying/find.hthr) | finds the rules, and with them a plan |
 | [native/calls](native/calls.hthr) | the time of a call |
 | [native/model](native/model.hthr) | models with a state |
 | [processor](processor.hthr) | about how many cycles a loop takes on a processor that does several instructions at once. [Choices](processor/choices.hthr) uses it: is a jump faster here, or a choice without one? |
