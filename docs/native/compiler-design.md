@@ -2144,8 +2144,10 @@ It is the same code behind it, so a loop over such a part is as fast as over any
 A caller has to show three things (`ThroughAs`):
 
 - **Each part is there** (`Part_in`).
-- **A part that changes overlaps no other one** (`All_apart`). Two that are only read may.
+- **A part that changes overlaps no other one** (`All_apart`). Two that are only read may. Parts that lie one behind the other never do, which is one step for each and not one for each two (`apart_in_order`).
 - **What comes back is at least as long as its part.** It can't be longer, and nobody has to show that: a buffer lies in its room, so the machine proof knows it (`no_longer`).
+
+What comes back is written to its part and to nothing behind it. So each other run of items in the memory is as it was, also one of another width: a list of bytes beside a table of `u16` ([`run_elsewhere`](../../lib/native/runs_apart.hthr)).
 
 **In the proofs,** the rights of a thread can grow (`Rights::having` in `lib/x86/Thread/More`): `World.given` has the ranges that Linux said yes to. Whatever holds with fewer rights holds with more, so nothing that was proved about code without memory changed.
 

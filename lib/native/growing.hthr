@@ -297,7 +297,7 @@ namespace Native {
             let now := piece_new(ws, count, region, long).snd;
             have as_many := kept_long(piece_new_long(ws, count, region, long), is);
             have keeps: n.toNat() <= now.len() := by omega;
-            one_call(p, space_new_routine, space_new_code, found, through(piece_new::native, changes_words(1)), needs.fst, Refl(), (s, (at_, (n, (count, ())))), _, (s, (Space::address(at_), (n, (count, ())))), Inl((s.holding(at_, now), ())), (ws, (count, ())), Inl((now, ())), λ D h => ⟨(at_, (n, (count, ()))), ⟨_, ThroughAs::mk(Refl(), (there, ()), ((), ()), h, (keeps, ()), Refl())⟩⟩, λ D h => ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))), piece_new::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), region, long))
+            one_call(p, space_new_routine, space_new_code, found, through(piece_new::native, changes_words(1)), needs.fst, Refl(), (s, (at_, (n, (count, ())))), _, (s, (Space::address(at_), (n, (count, ())))), Inl((s.holding(at_, now), ())), (ws, (count, ())), Inl((now, ())), λ D h => ⟨(at_, (n, (count, ()))), ⟨_, ThroughAs::mk(Refl(), (there, ()), ((), ()), h, (keeps, ()), cong(λ(ys: List<u64>) => Inl((s.holding(at_, ys), ())), _, _, take_whole(as_many)))⟩⟩, λ D h => ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))), piece_new::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), region, long))
         })
     }
 
@@ -317,7 +317,7 @@ namespace Native {
             let got := piece_take(ws, count, k, region, long);
             have as_many := kept_long(piece_take_long(ws, count, k, region, long), is);
             have keeps: n.toNat() <= got.snd.len() := by omega;
-            one_call(p, space_take_routine, space_take_code, found, through(piece_take::native, changes_words(2)), needs.fst, Refl(), (s, (at_, (n, (count, (k, ()))))), _, (s, (Space::address(at_), (n, (count, (k, ()))))), Inl((is_there(got.fst), (or_none(got.fst), (s.holding(at_, got.snd), ())))), (ws, (count, (k, ()))), Inl((is_there(got.fst), (or_none(got.fst), (got.snd, ())))), λ D h => ⟨(at_, (n, (count, (k, ())))), ⟨_, ThroughAs::mk(Refl(), (there, ()), ((), ()), h, (keeps, ()), Refl())⟩⟩, λ D h => ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))), piece_take::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), k, ((), ()), region, long))
+            one_call(p, space_take_routine, space_take_code, found, through(piece_take::native, changes_words(2)), needs.fst, Refl(), (s, (at_, (n, (count, (k, ()))))), _, (s, (Space::address(at_), (n, (count, (k, ()))))), Inl((is_there(got.fst), (or_none(got.fst), (s.holding(at_, got.snd), ())))), (ws, (count, (k, ()))), Inl((is_there(got.fst), (or_none(got.fst), (got.snd, ())))), λ D h => ⟨(at_, (n, (count, (k, ())))), ⟨_, ThroughAs::mk(Refl(), (there, ()), ((), ()), h, (keeps, ()), cong(λ(ys: List<u64>) => Inl((is_there(got.fst), (or_none(got.fst), (s.holding(at_, ys), ())))), _, _, take_whole(as_many)))⟩⟩, λ D h => ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))), piece_take::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), k, ((), ()), region, long))
         })
     }
 
@@ -337,7 +337,7 @@ namespace Native {
             let now := piece_give(ws, count, b, k, region, long).snd;
             have as_many := kept_long(piece_give_long(ws, count, b, k, region, long), is);
             have keeps: n.toNat() <= now.len() := by omega;
-            one_call(p, space_give_routine, space_give_code, found, through(piece_give::native, changes_words(3)), needs.fst, Refl(), (s, (at_, (n, (count, (b, (k, ())))))), _, (s, (Space::address(at_), (n, (count, (b, (k, ())))))), Inl((s.holding(at_, now), ())), (ws, (count, (b, (k, ())))), Inl((now, ())), λ D h => ⟨(at_, (n, (count, (b, (k, ()))))), ⟨_, ThroughAs::mk(Refl(), (there, ()), ((), ()), h, (keeps, ()), Refl())⟩⟩, λ D h => ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))), piece_give::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), b, ((), ()), k, ((), ()), region, long))
+            one_call(p, space_give_routine, space_give_code, found, through(piece_give::native, changes_words(3)), needs.fst, Refl(), (s, (at_, (n, (count, (b, (k, ())))))), _, (s, (Space::address(at_), (n, (count, (b, (k, ())))))), Inl((s.holding(at_, now), ())), (ws, (count, (b, (k, ())))), Inl((now, ())), λ D h => ⟨(at_, (n, (count, (b, (k, ()))))), ⟨_, ThroughAs::mk(Refl(), (there, ()), ((), ()), h, (keeps, ()), cong(λ(ys: List<u64>) => Inl((s.holding(at_, ys), ())), _, _, take_whole(as_many)))⟩⟩, λ D h => ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))), piece_give::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), b, ((), ()), k, ((), ()), region, long))
         })
     }
 }

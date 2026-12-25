@@ -64,7 +64,7 @@ fn halves_run(s: &mut Space, from, lows, highs, n: u64, there: Halves_there(s, f
     let was := s;
     let (low, high) :=
         halves(n.toNat(), Native::Space::run(was, Native::w8, from, n), part_of(there.lows_there), part_of(there.highs_there), n, part_room(there.from_there), le_refl(_));
-    s := Native::Space::with_run(Native::Space::with_run(was, Native::w8, lows)(low.items), Native::w8, highs)(high.items);
+    s := Native::Space::with_run(Native::Space::with_run(was, Native::w8, lows)(low.items.take(n.toNat())), Native::w8, highs)(high.items.take(n.toNat()));
 }
 
 fn halves_run_types(s: &mut Space, from, lows, highs, n: u64, there: Halves_there(s, from, lows, highs, n)) {}
@@ -92,13 +92,10 @@ namespace Native {
     ): All_apart(parts_of(halves_gets)((from, (n, (lows, (n, (highs, (n, (n, ()))))))))) {
         have before := there.before;
         have between := there.between;
-        let first: Two_apart(Bytes_of::mk(1 * from.toNat(), 1 * n.toNat(), false), Bytes_of::mk(1 * lows.toNat(), 1 * n.toNat(), true)) :=
-            λ _ => Inl((by omega: 1 * from.toNat() + 1 * n.toNat() <= 1 * lows.toNat()));
-        let second: Two_apart(Bytes_of::mk(1 * from.toNat(), 1 * n.toNat(), false), Bytes_of::mk(1 * highs.toNat(), 1 * n.toNat(), true)) :=
-            λ _ => Inl((by omega: 1 * from.toNat() + 1 * n.toNat() <= 1 * highs.toNat()));
-        let third: Two_apart(Bytes_of::mk(1 * lows.toNat(), 1 * n.toNat(), true), Bytes_of::mk(1 * highs.toNat(), 1 * n.toNat(), true)) :=
-            λ _ => Inl((by omega: 1 * lows.toNat() + 1 * n.toNat() <= 1 * highs.toNat()));
-        ((first, (second, ())), ((third, ()), ((), ())))
+        apart_in_order(_, (
+            (by omega: 1 * from.toNat() + 1 * n.toNat() <= 1 * lows.toNat()),
+            ((by omega: 1 * lows.toNat() + 1 * n.toNat() <= 1 * highs.toNat()), ()),
+        ))
     }
 
     fn halves_run::native → Native(halves_run) {
@@ -107,7 +104,7 @@ namespace Native {
             let ls := part_of(there.lows_there);
             let hs := part_of(there.highs_there);
             let got := halves(n.toNat(), xs, ls, hs, n, part_room(there.from_there), le_refl(_));
-            one_call(p, halves_run_routine, halves_run_code, found, through(halves::native, halves_gets), needs.fst, Refl(), (s, (from, (lows, (highs, (n, ()))))), _, (s, (item_address(w8, from), (n, (item_address(w8, lows), (n, (item_address(w8, highs), (n, (n, ())))))))), Inl((s.with_run(w8, lows)(got.fst.items).with_run(w8, highs)(got.snd.items), ())), (xs, (ls.items, (hs.items, (n, ())))), Inl((got.fst.items, (got.snd.items, ()))), λ D h => ⟨(from, (n, (lows, (n, (highs, (n, (n, ()))))))), ⟨_, ThroughAs::mk(Refl(), (there.from_there, (there.lows_there, (there.highs_there, ()))), halves_apart(s, from, lows, highs, n, there), h, (got.fst.room, (got.snd.room, ())), Refl())⟩⟩, λ D h => ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))))))))))), halves::native.right(p, needs.snd.found, needs.snd.needs)(n.toNat(), xs, (run_small(s, w8, from, n, there.from_there.there), ()), ls, (run_small(s, w8, lows, n, there.lows_there.there), ()), hs, (run_small(s, w8, highs, n, there.highs_there.there), ()), n, ((), ()), part_room(there.from_there), le_refl(_)))
+            one_call(p, halves_run_routine, halves_run_code, found, through(halves::native, halves_gets), needs.fst, Refl(), (s, (from, (lows, (highs, (n, ()))))), _, (s, (item_address(w8, from), (n, (item_address(w8, lows), (n, (item_address(w8, highs), (n, (n, ())))))))), Inl((s.with_run(w8, lows)(got.fst.items.take(n.toNat())).with_run(w8, highs)(got.snd.items.take(n.toNat())), ())), (xs, (ls.items, (hs.items, (n, ())))), Inl((got.fst.items, (got.snd.items, ()))), λ D h => ⟨(from, (n, (lows, (n, (highs, (n, (n, ()))))))), ⟨_, ThroughAs::mk(Refl(), (there.from_there, (there.lows_there, (there.highs_there, ()))), halves_apart(s, from, lows, highs, n, there), h, (got.fst.room, (got.snd.room, ())), Refl())⟩⟩, λ D h => ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))))))))))), halves::native.right(p, needs.snd.found, needs.snd.needs)(n.toNat(), xs, (run_small(s, w8, from, n, there.from_there.there), ()), ls, (run_small(s, w8, lows, n, there.lows_there.there), ()), hs, (run_small(s, w8, highs, n, there.highs_there.there), ()), n, ((), ()), part_room(there.from_there), le_refl(_)))
         })
     }
 }

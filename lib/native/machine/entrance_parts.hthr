@@ -14,6 +14,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::data::bitvec::core;
 import std::data::list::list;
+import std::data::list::list::{ List::take };
 import std::num::nat;
 import std::memory::space;
 import x86::Base::Address;
@@ -699,6 +700,17 @@ namespace Native {
         }
     }
 
+    // One that is just as long goes back whole.
+    theorem back_there(
+        w: Width, p: Goes_back, xs: List<BitVec(bits(w))>, s: Space,
+        long: xs.len() = p.count,
+        there: p.start.toNat() + p.count <= items_in(w, s.words.len()),
+    ):
+        s.with_run(w, p.start)(xs.take(p.count)) = Space { words: put_items(w, s.words, p.start.toNat(), xs), linux: s.linux }
+    {
+        Eq::trans(cong(s.with_run(w, p.start), _, _, take_whole(long)), with_run_is(s, w, p.start)(xs, eq_subst_l(λ(k: ℕ) => p.start.toNat() + k <= items_in(w, s.words.len()), long, there)))
+    }
+
     theorem back_long(us: List<Ty>):
         (vs: Vals(us))
             → (ps: List<Goes_back>)
@@ -715,7 +727,7 @@ namespace Native {
                     [p, ..ps] => {
                         let ys := put_items(w, s.words, p.start.toNat(), vs.fst);
                         have is_ :=
-                            with_run_is(s, w, p.start)(vs.fst, eq_subst_l(λ(k: ℕ) => p.start.toNat() + k <= items_in(w, s.words.len()), long.fst, h.fst));
+                            back_there(w, p, vs.fst, s, long.fst, h.fst);
                         have size: ys.len() = s.words.len() := put_items_long(w, vs.fst, s.words, p.start.toNat());
                         have more :=
                             ih(vs.snd, ps, Space { words: ys, linux: s.linux }, eq_subst_l(λ(n: ℕ) => places_there(us)(ps)(n), size, h.snd), long.snd);
@@ -778,7 +790,7 @@ namespace Native {
                             run_left(w, old, mix, s.words, p.start.toNat(), p.count, there.fst, most, lies, _, vs.fst, long.fst, now, λ a _ out => mixed_out(part, new, old, a, out));
                         have size: ys.len() = s.words.len() := put_items_long(w, vs.fst, s.words, p.start.toNat());
                         have is_ :=
-                            with_run_is(s, w, p.start)(vs.fst, eq_subst_l(λ(k: ℕ) => p.start.toNat() + k <= items_in(w, s.words.len()), long.fst, there.fst));
+                            back_there(w, p, vs.fst, s, long.fst, there.fst);
                         have rest: Lies(Width::w64, new, space_range(put_back(us)(vs.snd, ps, Space { words: ys, linux: s.linux }).words), later_start, put_back(us)(vs.snd, ps, Space { words: ys, linux: s.linux }).words) :=
                             ih(vs.snd, ps, Space { words: ys, linux: s.linux }, mix, base + 2, Succ(few), eq_subst_l(λ(n: ℕ) => n <= Space::most, size, most), next, eq_subst_l(λ(n: ℕ) => places_there(us)(ps)(n), size, there.snd), long.snd, λ m low => Eq::trans(map_eq(area, _, _, shifted(few, m)), at_(Succ(m), one_further(_, _, low))), h.snd, λ a later out => match bool_dec(Linux::Fills::within(part.start, part.size, a)) {
                                 Inl(yes) => Eq::symm(mixed_in(part, new, old, a, le_of_leb(_, _, yes))),
