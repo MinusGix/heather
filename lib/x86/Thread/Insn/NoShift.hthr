@@ -11,8 +11,8 @@ import x86::Std::Nat;
 import x86::Syntax::General;
 
 // A shift by zero gives the same word.
-theorem shift_none(sz: Size, op: ShiftOp, a: Bits(Size::bits(sz))): ShiftOp::apply(a, 0, op) == a {
-    match sz generalizing (a) {
+theorem shift_none(sz: Size, op: ShiftOp, a: Bits(sz.bits())): ShiftOp::apply(a, 0, op) = a {
+    match sz {
         b8 => match op {
             _ => by bv_decide
         },
@@ -28,8 +28,8 @@ theorem shift_none(sz: Size, op: ShiftOp, a: Bits(Size::bits(sz))): ShiftOp::app
     }
 }
 
-theorem shift_in_none(size: Size16Up, direction: Direction, fill, a: Bits(Size16Up::bits(size))): Direction::shiftIn(a, fill, 0, direction) == a {
-    match size generalizing (fill, a) {
+theorem shift_in_none(size: Size16Up, direction: Direction, fill, a: Bits(size.bits())): Direction::shiftIn(a, fill, 0, direction) = a {
+    match size {
         b16 => match direction {
             _ => by bv_decide
         },

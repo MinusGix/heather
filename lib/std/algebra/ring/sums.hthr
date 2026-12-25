@@ -54,7 +54,7 @@ namespace AddCommMonoid<K: AddCommMonoid> {
 
     // The first term, and the others.
     theorem sum_first(n: ℕ, f: (k: ℕ) → k < Succ(n) → K): ∑ k < Succ(n), f(k, _) ≈ f(0, first_low(n)) + ∑ k < n, f(Succ(k), next_low(_)) {
-        match n generalizing (f) {
+        match n {
             0 => K.trans(K.add_comm(0, _), K.add_congr(K.same_of_eq(same_term(f, Refl())), K.refl)),
             m + 1 with (ih) => calc {
                 K.sum(Succ(Succ(m)), f)
@@ -67,7 +67,7 @@ namespace AddCommMonoid<K: AddCommMonoid> {
 
     // The first `m` terms, and the others.
     theorem sum_append(m, n: ℕ, f: (i: ℕ) → i < m + n → K): ∑ i < m + n, f(i, _) ≈ (∑ i < m, f(i, in_front(_))) + ∑ i < n, f(m + i, behind(m, _)) {
-        match m generalizing (f) {
+        match m {
             0 => K.trans(K.sum_congr(n, λ i low => K.same_of_eq(same_term(f, by omega))), K.symm(K.zero_add)),
             k + 1 with (rest) => {
                 // It doesn't matter which proof a term gets.

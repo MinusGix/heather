@@ -45,41 +45,41 @@ inductive Msr {
 
 namespace Msr {
     fn ofIndex(index: Bits(32)) → Msr {
-        let named: List<Option<Msr>> = [Option::map(Msr::apic, ApicMsr::ofIndex(index)), Option::map(Msr::cet, CetMsr::ofIndex(index)), Option::map(Msr::tsc, TscMsr::ofIndex(index)), Option::map(Msr::debug, DebugMsr::ofIndex(index)), Option::map(Msr::syscall, SyscallMsr::ofIndex(index)), Option::map(Msr::misc, MiscMsr::ofIndex(index)), Option::map(Msr::fred, FredMsr::ofIndex(index)), Option::map(Msr::paging, PagingMsr::ofIndex(index)), Option::map(Msr::uintr, UintrMsr::ofIndex(index)), Option::map(Msr::xsave, XsaveMsr::ofIndex(index))];
-        Option::getD(List::findSome_opt(|x| x, named), Msr::platform(index))
+        let named: List<Option<Msr>> := [Option::map(Msr::apic, ApicMsr::ofIndex(index)), Option::map(Msr::cet, CetMsr::ofIndex(index)), Option::map(Msr::tsc, TscMsr::ofIndex(index)), Option::map(Msr::debug, DebugMsr::ofIndex(index)), Option::map(Msr::syscall, SyscallMsr::ofIndex(index)), Option::map(Msr::misc, MiscMsr::ofIndex(index)), Option::map(Msr::fred, FredMsr::ofIndex(index)), Option::map(Msr::paging, PagingMsr::ofIndex(index)), Option::map(Msr::uintr, UintrMsr::ofIndex(index)), Option::map(Msr::xsave, XsaveMsr::ofIndex(index))];
+        List::findSome_opt(λ x => x, named).getD(Msr::platform(index))
     }
 
-    fn platformExists(index: Bits(32), c: CpuModel) → Bool { if CpuModel::describesVmx(c, index) { CpuModel::has(c, Feature::vmx) && VmxSupport::hasCapability(c.vmx, Bits::toNat(index)) } else { (! ApicMsr::reserved(c, index)) && (! c.lacksMsr(index)) } }
+    fn platformExists(index: Bits(32), c: CpuModel) → Bool { if c.describesVmx(index) { c.has(Feature::vmx) && c.vmx.hasCapability(index.toNat()) } else { (! ApicMsr::reserved(c, index)) && (! c.lacksMsr(index)) } }
 
     fn spec(x: Msr) → MsrSpec {
         match x {
-            apic(reg) => ApicMsr::spec(reg),
-            cet(reg) => CetMsr::spec(reg),
-            tsc(reg) => TscMsr::spec(reg),
-            debug(reg) => DebugMsr::spec(reg),
-            syscall(reg) => SyscallMsr::spec(reg),
-            misc(reg) => MiscMsr::spec(reg),
-            fred(reg) => FredMsr::spec(reg),
-            paging(reg) => PagingMsr::spec(reg),
-            uintr(reg) => UintrMsr::spec(reg),
-            xsave(reg) => XsaveMsr::spec(reg),
-            platform(index) => MsrSpec(implemented = platformExists(index), read = |_| PlatformMsr::read(index), write = PlatformMsr::write(index), needsX2Mode = ApicMsr::inRange(index), afterWrite = Sem::pure(()))
+            apic(reg) => reg.spec(),
+            cet(reg) => reg.spec(),
+            tsc(reg) => reg.spec(),
+            debug(reg) => reg.spec(),
+            syscall(reg) => reg.spec(),
+            misc(reg) => reg.spec(),
+            fred(reg) => reg.spec(),
+            paging(reg) => reg.spec(),
+            uintr(reg) => reg.spec(),
+            xsave(reg) => reg.spec(),
+            platform(index) => MsrSpec(implemented = platformExists(index), read = λ _ => PlatformMsr::read(index), write = PlatformMsr::write(index), needsX2Mode = ApicMsr::inRange(index), afterWrite = Sem::pure(()))
         }
     }
 
     fn checkPresent(msr: Msr) → Sem(Unit) {
-        <- Fault::gpIf(! spec(msr).implemented((<- Sem::cpu)));
-        <- Fault::mayGpIf(! spec(msr).implemented(CpuModel::asReported((<- Sem::cpu))));
-        Sem::when(spec(msr).needsX2Mode, { Fault::gpIf(! (<- Sem::ask(Req::readApic)).x2Mode) })
+        <- Fault::gpIf(! msr.spec().implemented((<- Sem::cpu)));
+        <- Fault::mayGpIf(! msr.spec().implemented((<- Sem::cpu).asReported()));
+        Sem::when(msr.spec().needsX2Mode, { Fault::gpIf(! (<- Sem::ask(Req::readApic)).x2Mode) })
     }
 
     fn read(msr: Msr) → Sem(Bits(64)) {
-        <- checkPresent(msr);
-        spec(msr).read((<- Sem::regs))
+        <- msr.checkPresent();
+        msr.spec().read((<- Sem::regs))
     }
 
     fn write(msr: Msr, v: Bits(64)) → Sem(Unit) {
-        <- checkPresent(msr);
-        spec(msr).write(v)
+        <- msr.checkPresent();
+        msr.spec().write(v)
     }
 }

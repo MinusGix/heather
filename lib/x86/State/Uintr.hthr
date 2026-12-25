@@ -30,7 +30,7 @@ record Uintr {
 namespace Uintr {
     fn initial → Uintr { Uintr(uirr = bv(0, 64), uif = false, handler = bv(0, 64), stackAdjust = bv(0, 64), uinv = bv(0, 8), upidAddr = bv(0, 64), uittAddr = bv(0, 64), uittSize = bv(0, 32)) }
 
-    fn maySend(u: Uintr) → Bool { Bits::bit(u.uittAddr, 0) }
+    fn maySend(u: Uintr) → Bool { u.uittAddr.bit(0) }
 
     fn pending(u: Uintr) → Bool { bne(u.uirr, bv(0, 64)) }
 }

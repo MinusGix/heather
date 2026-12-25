@@ -47,9 +47,9 @@ namespace Native {
                 }
             }
 
-            fn item_in(w: Width, word, k: u64) → BitVec(bits(w)) { BitVec::resize(word >> below(w, k), bits(w)) }
+            fn item_in(w: Width, word, k: u64) → BitVec(bits(w)) { (word >> below(w, k)).resize(bits(w)) }
 
-            fn with_item(w: Width, word, k: u64, x: BitVec(bits(w))) → u64 { (word & BitVec::complement(all_ones(w) << below(w, k))) | (BitVec::resize(x, 64) << below(w, k)) }
+            fn with_item(w: Width, word, k: u64, x: BitVec(bits(w))) → u64 { (word & (all_ones(w) << below(w, k)).complement()) | (x.resize(64) << below(w, k)) }
         }
     }
 }

@@ -5,9 +5,9 @@ import self::core;
 import self::facts;
 
 namespace BitVec {
-    theorem starts(n: Nat): toNat(ofNat(0, n := n)) == 0 { by omega }
+    theorem starts(n: ℕ): ofNat(0, n := n).toNat() = 0 { by omega }
 
-    theorem steps(n: Nat, i, m: BitVec(n), h: toNat(i) < toNat(m)): toNat(add(i, ofNat(1))) == toNat(i) + 1 { by omega }
+    theorem steps(n: ℕ, i, m: BitVec(n), h: i.toNat() < m.toNat()): i.add(ofNat(1)).toNat() = i.toNat() + 1 { by omega }
 
-    inst fn op_count(implicit n: Nat) → Operator::Count<BitVec(n)> { Operator::Count::mk(λ x => toNat(x), ofNat(0), λ x => add(x, ofNat(1)), starts(n), λ i m h => steps(n, i, m, h)) }
+    inst fn op_count(implicit n: ℕ) → Operator::Count<BitVec(n)> { Operator::Count::mk(λ x => x.toNat(), ofNat(0), λ x => x.add(ofNat(1)), starts(n), λ i m h => steps(n, i, m, h)) }
 }

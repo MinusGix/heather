@@ -34,7 +34,7 @@ namespace View {
     fn saved(v: View) → Saved { Saved(rbx = v.gpr.rbx, rbp = v.gpr.rbp, r12 = v.gpr.r12, r13 = v.gpr.r13, r14 = v.gpr.r14, r15 = v.gpr.r15) }
 
     // The address on top of the stack, where a function returns to.
-    fn returnTo(v: View) → Linear { Bytewise::word(v.mem, 64, 8, v.gpr.rsp) }
+    fn returnTo(v: View) → Linear { v.mem.word(64, 8, v.gpr.rsp) }
 
     // The bytes that hold it.
     fn top(v: View) → Range { Range::mk(v.gpr.rsp, 8) }
@@ -42,70 +42,70 @@ namespace View {
 
 // The return address is there to be read, and is an address of ordinary code.
 record Called(own: Rights, v: View) {
-    readable: Rights::Reads(own, View::top(v)),
-    lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47)),
+    readable: own.Reads(v.top()),
+    lands: Lt(v.returnTo().toNat(), pow(2, 47)),
     // The direction flag is clear, so `rep movsb` copies upwards. The calling
     // rules promise it.
-    up: v.flags.df == false
+    up: v.flags.df = false
 }
 
 // `w` is `v` after the function returned.
 record HasReturned(v, w: View) {
-    rip: w.rip == View::returnTo(v),
-    rsp: w.gpr.rsp == v.gpr.rsp + bv(8, 64),
-    saved: View::saved(w) == View::saved(v),
-    kept: w.kept == v.kept,
-    up: w.flags.df == false
+    rip: w.rip = v.returnTo(),
+    rsp: w.gpr.rsp = v.gpr.rsp + bv(8, 64),
+    saved: w.saved() = v.saved(),
+    kept: w.kept = v.kept,
+    up: w.flags.df = false
 }
 
 namespace Bits {
     // A number that is at most some word's is itself a word.
-    theorem small(i: Nat, x: Bits(64), h: Le(i, toNat(x))): toNat(bv(i, 64)) == i { BitVec::toNat_ofNat(64, i, within(i, toNat(x), _, h, BitVec::toNat_lt_pow(x))) }
+    theorem small(i: ℕ, x: Bits(64), h: Le(i, x.toNat())): toNat(bv(i, 64)) = i { BitVec::toNat_ofNat(64, i, within(i, x.toNat(), _, h, BitVec::toNat_lt_pow(x))) }
 
-    theorem counted(i: Nat, x: Bits(64), h: Le(i, toNat(x)), e: bv(i, 64) == x): i == toNat(x) { Eq::trans(small(i, x, h), map_eq(|y: Bits(64)| toNat(y), _, _, e)) }
+    theorem counted(i: ℕ, x: Bits(64), h: Le(i, x.toNat()), e: bv(i, 64) = x): i = x.toNat() { Eq::trans(small(i, x, h), map_eq(λ(y: Bits(64)) => y.toNat(), _, _, e)) }
 
-    theorem count_up(i: Nat): bv(i, 64) + bv(1, 64) == bv(Succ(i), 64) { Eq::trans(BitVec::ofNat_add(64, i, 1), map_eq(|k: Nat| bv(k, 64), _, _, plus_one(i))) }
+    theorem count_up(i: ℕ): bv(i, 64) + bv(1, 64) = bv(Succ(i), 64) { Eq::trans(BitVec::ofNat_add(64, i, 1), map_eq(λ(k: ℕ) => bv(k, 64), _, _, plus_one(i))) }
 }
 
 namespace Bytewise {
-    theorem one_byte(m: Bytewise, la: Linear): word(m, 8, 1, la) == m(la) { Eq::trans(Bits::only_lane(word(m, 8, 1, la)), word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)).trans(map_eq(m, _, _, Linear::plus_zero(la)))) }
+    theorem one_byte(m: Bytewise, la: Linear): m.word(8, 1, la) = m(la) { Eq::trans(Bits::only_lane(m.word(8, 1, la)), word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)).trans(map_eq(m, _, _, Linear::plus_zero(la)))) }
 }
 
 theorem eight_fits: Le(8, pow(2, 64)) { le_of_leb(8, pow(2, 64), Refl()) }
 
 // A stored word is what a load at the same place reads.
-theorem Bytewise::word_kept(m: Bytewise, la: Linear, x: Bits(64)): Bytewise::word(Bytewise::write(m, 8, la, x), 64, 8, la) == x { Bytewise::word_written(m, 64, 8, la, x, Refl(), eight_fits()) }
+theorem Bytewise::word_kept(m: Bytewise, la: Linear, x: Bits(64)): m.write(8, la, x).word(64, 8, la) = x { Bytewise::word_written(m, 64, 8, la, x, Refl(), eight_fits) }
 
-theorem Bits::down_up(x: Bits(64)): (x + BitVec::neg(bv(8, 64))) + bv(8, 64) == x { by bv_decide }
+theorem Bits::down_up(x: Bits(64)): (x + bv(8, 64).neg()) + bv(8, 64) = x { by bv_decide }
 
 namespace View {
     // The view after `x` was pushed at `sp` and the code went to `la`.
-    fn pushed(v: View, sp: Linear, x, la: Linear) → View { v with { gpr = v.gpr with { rsp = sp }, rip = la, mem = Bytewise::write(v.mem, 8, sp, x) } }
+    fn pushed(v: View, sp: Linear, x, la: Linear) → View { v with { gpr = v.gpr with { rsp = sp }, rip = la, mem = v.mem.write(8, sp, x) } }
 
     // The place that a call pushes its return address to.
-    fn down(v: View) → Linear { v.gpr.rsp + BitVec::neg(bv(8, 64)) }
+    fn down(v: View) → Linear { v.gpr.rsp + bv(8, 64).neg() }
 
     // The view in which a function begins that was called from `v`, to return to `back`.
-    fn called(v: View, back, to: Linear) → View { pushed(v, down(v), back, to) }
+    fn called(v: View, back, to: Linear) → View { v.pushed(v.down(), back, to) }
 
-    theorem called_returns(v: View, back, to: Linear): returnTo(called(v, back, to)) == back { Bytewise::word_kept(v.mem, down(v), back) }
+    theorem called_returns(v: View, back, to: Linear): v.called(back, to).returnTo() = back { Bytewise::word_kept(v.mem, v.down(), back) }
 
     // Pushing the return address leaves the bytes apart from it.
-    theorem called_keeps(v: View, back, to: Linear, r: Range, h: Range::Apart(Range::mk(down(v), 8), r)): Bytewise::Agree((called(v, back, to)).mem, v.mem, r) { Bytewise::write_elsewhere(v.mem, 8, down(v), back, r, h) }
+    theorem called_keeps(v: View, back, to: Linear, r: Range, h: Range::mk(v.down(), 8).Apart(r)): (v.called(back, to)).mem.Agree(v.mem, r) { Bytewise::write_elsewhere(v.mem, 8, v.down(), back, r, h) }
 }
 
 // `w` is back from a call that `v` made: at `back`, with the stack and the kept registers as before.
 record Resumed(v: View, back: Linear, w: View) {
-    rip: w.rip == back,
-    rsp: w.gpr.rsp == v.gpr.rsp,
-    saved: View::saved(w) == View::saved(v),
-    kept: w.kept == v.kept,
-    up: w.flags.df == false
+    rip: w.rip = back,
+    rsp: w.gpr.rsp = v.gpr.rsp,
+    saved: w.saved() = v.saved(),
+    kept: w.kept = v.kept,
+    up: w.flags.df = false
 }
 
 namespace View {
     // A caller that may write the 8 bytes below its stack gives its function what `Called` says.
-    theorem calls({ own: Rights }, v: View, back, to: Linear, room: Rights::Writes(own, Range::mk(down(v), 8)), lands: Lt(Bits::toNat(back), pow(2, 47)), up: v.flags.df == false): Called(own, called(v, back, to)) { Called(readable = |a, at| Inr(room(a, at)), lands = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), called_returns(v, back, to), lands), up = up) }
+    theorem calls({ own: Rights }, v: View, back, to: Linear, room: own.Writes(Range::mk(v.down(), 8)), lands: Lt(back.toNat(), pow(2, 47)), up: v.flags.df = false): Called(own, v.called(back, to)) { Called(readable = λ a at => Inr(room(a, at)), lands = eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), called_returns(v, back, to), lands), up = up) }
 
-    theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(called(v, back, to), w)): Resumed(v, back, w) { Resumed(rip = h.rip.trans(called_returns(v, back, to)), rsp = h.rsp.trans(Bits::down_up(v.gpr.rsp)), saved = h.saved, kept = h.kept, up = h.up) }
+    theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(v.called(back, to), w)): Resumed(v, back, w) { Resumed(rip = h.rip.trans(called_returns(v, back, to)), rsp = h.rsp.trans(Bits::down_up(v.gpr.rsp)), saved = h.saved, kept = h.kept, up = h.up) }
 }

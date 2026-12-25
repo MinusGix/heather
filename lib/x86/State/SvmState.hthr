@@ -16,9 +16,9 @@ fn Vmcb → Sort { Bits(16384) }
 // The pages that identify a virtual processor under AVIC: the guest's table of processors and
 // nested root, and its own backing page.
 record AvicPages {
-    table: Nat,
-    root: Nat,
-    backing: Nat
+    table: ℕ,
+    root: ℕ,
+    backing: ℕ
 }
 
 namespace AvicPages {
@@ -45,9 +45,9 @@ record SvmGuest {
     // A hypervisor lets interrupts exit in an interrupt shadow, and NMIs even if blocked.
     exitsEarly: Bool,
     // PAUSE instructions left before one exits.
-    pauses: Nat,
+    pauses: ℕ,
     // The offset and loaded value of each field that VMRUN could not load as written.
-    adjusted: List<Pair<Nat, Bits(64)>>,
+    adjusted: List<ℕ × Bits(64)>,
     // The highest request at AVIC's last look, and the interrupt that it found deliverable.
     seen: Option<Bits(8)>,
     offered: Option<Bits(8)>,

@@ -52,10 +52,10 @@ fn Held::ended(p: ℕ, h: Held) → Bool { leb(h.range.iv.hi + 1, p) }
 fn Held::lasts(p: ℕ, h: Held) → Bool { ! Held::ended(p, h) }
 
 // The value that ends last, and the others.
-fn Held::last(first: Held, others: List<Held>) → Pair<Held, List<Held>> {
+fn Held::last(first: Held, others: List<Held>) → Held × List<Held> {
     match others generalizing (first) {
-        Nil => (first, Nil),
-        Cons(h, _) with (rest) => if h.range.iv.hi <= first.range.iv.hi {
+        [] => (first, []),
+        [h, .._] with (rest) => if h.range.iv.hi <= first.range.iv.hi {
             let (last, others) := rest(first);
             (last, [h, ..others])
         } else {
@@ -74,7 +74,7 @@ struct Scan {
 }
 
 namespace Scan {
-    fn start(k: ℕ) → Scan { Scan { free: BitTree::of(k, k.range()), active: Nil, done: Nil, slots: 0 } }
+    fn start(k: ℕ) → Scan { Scan { free: BitTree::of(k, k.range()), active: [], done: [], slots: 0 } }
 
     // Everything that has a place.
     fn entries(s: Scan) → List<AllocEntry> { s.active.map(Held::entry) ++ s.done }
@@ -95,9 +95,9 @@ namespace Scan {
         match s.free.min() {
             Some(r) => s with { free = s.free.remove(r), active = [Held { range: x, reg: r }, ..s.active] },
             None => match s.active {
-                Nil => s.spill(x),
-                Cons(first, others) => {
-                    let (last, others) := Held::last(first, others);
+                [] => s.spill(x),
+                [first, ..others] => {
+                    let (last, others) := first.last(others);
                     if last.range.iv.hi <= x.iv.hi { s.spill(x) } else { (s with { active = [Held { range: x, reg: last.reg }, ..others] }).spill(last.range) }
                 },
             },
@@ -106,8 +106,8 @@ namespace Scan {
 
     fn run(s: Scan, xs: List<LiveRange>) → Scan {
         match xs generalizing (s) {
-            Nil => s,
-            Cons(x, _) with (rest) => rest(s.expire(x.iv.lo).place(x)),
+            [] => s,
+            [x, .._] with (rest) => rest(s.expire(x.iv.lo).place(x)),
         }
     }
 }
@@ -116,7 +116,7 @@ fn LeStart(a, b: LiveRange) → Sort { a.iv.lo <= b.iv.lo }
 
 fn start_dec → Decidable<LiveRange>(LeStart) { λ a b => Decide::of(le_decb(a.iv.lo, b.iv.lo)) }
 
-fn by_start(xs: List<LiveRange>) → List<LiveRange> { insertion_sort(LeStart, start_dec(), xs) }
+fn by_start(xs: List<LiveRange>) → List<LiveRange> { insertion_sort(LeStart, start_dec, xs) }
 
 fn regalloc(k: ℕ, xs: List<LiveRange>) → List<AllocEntry> { ((Scan::start(k)).run(by_start(xs))).entries() }
 
@@ -126,8 +126,8 @@ fn regalloc(k: ℕ, xs: List<LiveRange>) → List<AllocEntry> { ((Scan::start(k)
 // there. The tree has those seen so far, so each one is compared with only a few.
 fn clear_of(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>) → Bool {
     match xs generalizing (seen) {
-        Nil => true,
-        Cons(x, _) with (rest) => match x.loc {
+        [] => true,
+        [x, .._] with (rest) => match x.loc {
             Spill(_) => rest(seen),
             Reg(i) => if i = r { if seen.overlaps(x.range.iv) { false } else { rest(seen.insert(x.range.iv, x.range.vreg)) } } else { rest(seen) },
         },
@@ -141,7 +141,7 @@ fn ApartIn(r: ℕ, x, y: AllocEntry) → Sort { x.loc = Reg(r) → y.loc = Reg(r
 // No entry in register `r` overlaps one that was seen.
 fn ApartFrom(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>) → Sort { ∀ i: Interval, ∀ v: ℕ, seen.get(i) = Some(v) → ∀ x: AllocEntry, Mem(x, xs) → x.loc = Reg(r) → i.overlaps(x.range.iv) = false }
 
-theorem apart_from_skip({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ }, { seen: IntervalTree<ℕ> }, other: ¬(x.loc = Reg(r))): ApartFrom(xs, r, seen) ∧ Pairwise(xs, ApartIn(r)) ↔ ApartFrom(Cons(x, xs), r, seen) ∧ Pairwise(Cons(x, xs), ApartIn(r)) {
+theorem apart_from_skip({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ }, { seen: IntervalTree<ℕ> }, other: ¬(x.loc = Reg(r))): ApartFrom(xs, r, seen) ∧ Pairwise(xs, ApartIn(r)) ↔ ApartFrom([x, ..xs], r, seen) ∧ Pairwise([x, ..xs], ApartIn(r)) {
     ⟨λ h => ⟨λ i v there y m => match m {
         Inl(same) => {
             rw(same);
@@ -151,8 +151,8 @@ theorem apart_from_skip({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ },
     }, ⟨λ y m here => false_elim(other(here)), h.right⟩⟩, λ h => ⟨λ i v there y m => h.left(i, v, there, y, Inr(m)), h.right.snd⟩⟩
 }
 
-theorem apart_from_insert({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ }, { seen: IntervalTree<ℕ> }, here: x.loc = Reg(r), fits: ¬(seen.overlaps(x.range.iv) = true)):
-    ApartFrom(xs, r, seen.insert(x.range.iv, x.range.vreg)) ∧ Pairwise(xs, ApartIn(r)) ↔ ApartFrom(Cons(x, xs), r, seen) ∧ Pairwise(Cons(x, xs), ApartIn(r))
+theorem apart_from_insert({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ }, { seen: IntervalTree<ℕ> }, here: x.loc = Reg(r), fits: ¬(seen.overlaps(x.range.iv))):
+    ApartFrom(xs, r, seen.insert(x.range.iv, x.range.vreg)) ∧ Pairwise(xs, ApartIn(r)) ↔ ApartFrom([x, ..xs], r, seen) ∧ Pairwise([x, ..xs], ApartIn(r))
 {
     ⟨λ h => ⟨λ i v there y m in_r => match m {
         Inl(same) => {
@@ -169,11 +169,11 @@ theorem apart_from_insert({ x: AllocEntry }, { xs: List<AllocEntry> }, { r: ℕ 
     } else { h.left(i, v, SummaryMap::get_insert_other(seen, x.range.vreg, new).symm.trans(there), y, Inr(m), in_r) }, h.right.snd⟩⟩
 }
 
-theorem clear_of_iff(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>): clear_of(xs, r, seen) = true ↔ ApartFrom(xs, r, seen) ∧ Pairwise(xs, ApartIn(r)) {
+theorem clear_of_iff(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>): clear_of(xs, r, seen) ↔ ApartFrom(xs, r, seen) ∧ Pairwise(xs, ApartIn(r)) {
     match xs generalizing (seen) {
-        Nil => ⟨λ _ => ⟨λ _ _ _ _ none => match none {}, Triv⟩, λ _ => Refl()⟩,
-        Cons(x, t) with (ih) => match place: x.loc {
-            Spill(_) => iff_trans(ih(seen), apart_from_skip(λ here => by ground(place, here))),
+        [] => ⟨λ _ => ⟨λ _ _ _ _ none => match none {}, Triv⟩, λ _ => Refl()⟩,
+        [x, ..t] with (ih) => match place: x.loc {
+            Spill(_) => ih(seen).trans(apart_from_skip(λ here => by ground(place, here))),
             Reg(i) => if same: i = r {
                 have here: x.loc = Reg(r) := by rw(place, same);
                 if hit: seen.overlaps(x.range.iv) = true {
@@ -186,14 +186,14 @@ theorem clear_of_iff(xs: List<AllocEntry>, r: ℕ, seen: IntervalTree<ℕ>): cle
                 } else {
                     have fits: seen.overlaps(x.range.iv) = false := by ground(hit);
                     rw(fits);
-                    iff_trans(ih(seen.insert(x.range.iv, x.range.vreg)), apart_from_insert(here, hit))
+                    ih(seen.insert(x.range.iv, x.range.vreg)).trans(apart_from_insert(here, hit))
                 }
-            } else { iff_trans(ih(seen), apart_from_skip(λ here => by ground(place, here, same))) },
+            } else { ih(seen).trans(apart_from_skip(λ here => by ground(place, here, same))) },
         },
     }
 }
 
-theorem verify_reg_iff(xs: List<AllocEntry>, r: ℕ): verify_reg(xs, r) = true ↔ Pairwise(xs, ApartIn(r)) {
+theorem verify_reg_iff(xs: List<AllocEntry>, r: ℕ): verify_reg(xs, r) ↔ Pairwise(xs, ApartIn(r)) {
     let all := clear_of_iff(xs, r, IntervalTree::empty);
     ⟨λ h => (all.mp(h)).right, λ h => all.mpr(⟨λ _ v none => Option::none_ne_some(v, none, _), h⟩)⟩
 }
@@ -213,7 +213,7 @@ theorem apart_symm(a, b: AllocEntry, h: Apart(a, b)): Apart(b, a) {
 struct Scan::Right(k, now: ℕ, s: Scan) {
     room: k <= s.free.room(),
     // A register is free or somebody has it, and never two of them.
-    free: ∀ r: ℕ, s.free.has(r) = true ↔ r < k ∧ ¬Mem(r, s.active.map(λ h => h.reg)),
+    free: ∀ r: ℕ, s.free.has(r) ↔ r < k ∧ ¬Mem(r, s.active.map(λ h => h.reg)),
     distinct: NoDup(s.active.map(λ h => h.reg)),
     below: ∀ h: Held, Mem(h, s.active) → h.reg < k,
     begun: ∀ h: Held, Mem(h, s.active) → h.range.iv.lo <= now,
@@ -226,9 +226,9 @@ struct Scan::Right(k, now: ℕ, s: Scan) {
 // Two facts about lists: `filter` splits one into two, and what is in no part twice is in only one.
 theorem filter_split<A>(xs: List<A>, p: A → Bool): Perm(A, xs.filter(λ x => ! p(x)) ++ xs.filter(p), xs) {
     match xs {
-        Nil => PNil,
-        Cons(x, t) with (ih) => {
-            have goal: (∀ b: Bool, Perm(A, choose(! b, Cons(x, t.filter(λ x => ! p(x))), t.filter(λ x => ! p(x))) ++ choose(b, Cons(x, t.filter(p)), t.filter(p)), Cons(x, t))) := λ b => match b {
+        [] => PNil,
+        [x, ..t] with (ih) => {
+            have goal: (∀ b: Bool, Perm(A, choose(! b, [x, ..t.filter(λ x => ! p(x))], t.filter(λ x => ! p(x))) ++ choose(b, [x, ..t.filter(p)], t.filter(p)), [x, ..t])) := λ b => match b {
                 true => PTrans(_, _, _, perm_sym(_, _, perm_middle(x, _, _)), PCons(x, _, _, ih)),
                 false => PCons(x, _, _, ih),
             };
@@ -239,8 +239,8 @@ theorem filter_split<A>(xs: List<A>, p: A → Bool): Perm(A, xs.filter(λ x => !
 
 theorem nodup_parts<A>(xs, ys: List<A>): NoDup(xs ++ ys) → NoDup(xs) ∧ NoDup(ys) ∧ (∀ a: A, Mem(a, xs) → ¬Mem(a, ys)) {
     match xs {
-        Nil => λ h => ⟨Triv, h, λ _ nowhere => match nowhere {}⟩,
-        Cons(x, t) with (ih) => λ h => {
+        [] => λ h => ⟨Triv, h, λ _ nowhere => match nowhere {}⟩,
+        [x, ..t] with (ih) => λ h => {
             let ⟨left, right, apart⟩ := ih(h.snd);
             ⟨⟨λ m => h.fst(mem_append_l(x, t, ys, m)), left⟩, right, λ a m there => match m {
                 Inl(same) => {
@@ -307,8 +307,8 @@ namespace Scan {
         let gone := s.active.filter(Held::ended(p));
         have old: (∀ x: Held, Mem(x, keep) → Mem(x, s.active)) := λ x m => mem_filter(s.active, x, Held::lasts(p), m);
         have regs_split: NoDup(regs(keep) ++ regs(gone)) := {
-            rw(-map_append(keep, gone, |h: Held| h.reg));
-            perm_nodup(_, _, perm_map(_, |h: Held| h.reg, _, perm_sym(_, _, split(s, p))), h.distinct)
+            rw(-map_append(keep, gone, λ(h: Held) => h.reg));
+            perm_nodup(_, _, perm_map(_, λ(h: Held) => h.reg, _, perm_sym(_, _, split(s, p))), h.distinct)
         };
         let ⟨distinct, _, others⟩ := nodup_parts(_, _, regs_split);
         ⟨Right {
@@ -358,7 +358,7 @@ namespace Scan {
                 Inl(m) => {
                     let ⟨x, there, same⟩ := mem_map_inv(gone, Held::entry, e, m);
                     have small := h.below(x, mem_filter(s.active, x, Held::ended(p), there));
-                    have ended: Held::ended(p, x) = true := mem_filter_holds(s.active, x, Held::ended(p), there);
+                    have ended: Held::ended(p, x) := mem_filter_holds(s.active, x, Held::ended(p), there);
                     rw(-same) in reg;
                     rw(-same);
                     have is: x.reg = r := by ground(reg);
@@ -380,7 +380,7 @@ namespace Scan {
             },
             apart: perm_pairwise_sym(_, Apart, apart_symm, _, entries_expire(s, p), h.apart),
         }, λ x m => {
-            have lasts: Held::lasts(p, x) = true := mem_filter_holds(s.active, x, Held::lasts(p), m);
+            have lasts: Held::lasts(p, x) := mem_filter_holds(s.active, x, Held::lasts(p), m);
             by ground(Held::lasts, Held::ended, lasts)
         }⟩
     }
@@ -394,10 +394,10 @@ namespace Scan {
         }
     }
 
-    theorem last_perm(first: Held, others: List<Held>): Perm(Held, [(Held::last(first, others)).fst, ..(Held::last(first, others)).snd], [first, ..others]) {
+    theorem last_perm(first: Held, others: List<Held>): Perm(Held, [(first.last(others)).fst, ..(first.last(others)).snd], [first, ..others]) {
         match others generalizing (first) {
-            Nil => perm_refl([first]),
-            Cons(h, t) with (ih) => {
+            [] => perm_refl([first]),
+            [h, ..t] with (ih) => {
                 rw(Held::last);
                 if le: h.range.iv.hi <= first.range.iv.hi { PTrans(_, _, _, PSwap(_, h, _), PTrans(_, _, _, PCons(h, _, _, ih(first)), PSwap(h, first, t))) } else { PTrans(_, _, _, PSwap(_, first, _), PCons(first, _, _, ih(h))) }
             },
@@ -405,7 +405,7 @@ namespace Scan {
     }
 
     // A register that nobody has goes to `x`.
-    theorem right_give({ k: ℕ }, { s: Scan }, { x: LiveRange }, h: Right(k, x.iv.lo, s), { r: ℕ }, free: s.free.has(r) = true):
+    theorem right_give({ k: ℕ }, { s: Scan }, { x: LiveRange }, h: Right(k, x.iv.lo, s), { r: ℕ }, free: s.free.has(r)):
         Right(k, x.iv.lo, s with { free = s.free.remove(r), active = [Held { range: x, reg: r }, ..s.active] })
     {
         let y := Held { range: x, reg: r };
@@ -508,12 +508,12 @@ namespace Scan {
         Right(k, x.iv.lo, (s with { active = [Held { range: x, reg: last.reg }, ..others] }).spill(last.range))
     {
         let y := Held { range: x, reg: last.reg };
-        have regs_same: Perm(ℕ, regs([y, ..others]), regs(s.active)) := perm_map(_, |h: Held| h.reg, _, same);
+        have regs_same: Perm(ℕ, regs([y, ..others]), regs(s.active)) := perm_map(_, λ(h: Held) => h.reg, _, same);
         have distinct: NoDup(regs([y, ..others])) := perm_nodup(_, _, perm_sym(_, _, regs_same), h.distinct);
         have entries_same: Perm(AllocEntry, [last.entry(), ..(others.map(Held::entry) ++ s.done)], s.entries()) := perm_append_l(_, _, s.done, perm_map(_, Held::entry, _, same));
         have old: Pairwise([last.entry(), ..(others.map(Held::entry) ++ s.done)], Apart) := perm_pairwise_sym(_, Apart, apart_symm, _, perm_sym(_, _, entries_same), h.apart);
         let now := s with { active = [y, ..others] };
-        have free: (∀ q: ℕ, s.free.has(q) = true ↔ q < k ∧ ¬Mem(q, regs(now.active))) := λ q => ⟨λ yes => {
+        have free: (∀ q: ℕ, s.free.has(q) ↔ q < k ∧ ¬Mem(q, regs(now.active))) := λ q => ⟨λ yes => {
             let ⟨small, nobody⟩ := (h.free(q)).mp(yes);
             ⟨small, λ m => nobody(perm_mem(q, _, _, regs_same, m))⟩
         }, λ now => (h.free(q)).mpr(⟨now.left, λ m => now.right(perm_mem(q, _, _, perm_sym(_, _, regs_same), m))⟩)⟩;
@@ -558,9 +558,9 @@ namespace Scan {
         match found: s.free.min() {
             Some(r) => right_give(h, (BitTree::min_some(found)).left),
             None => match active: s.active {
-                Nil => right_spill(h, x),
-                Cons(first, others) => {
-                    let last := (Held::last(first, others)).fst;
+                [] => right_spill(h, x),
+                [first, ..others] => {
+                    let last := (first.last(others)).fst;
                     if le: last.range.iv.hi <= x.iv.hi {
                         right_spill(h, x)
                     } else {
@@ -576,20 +576,20 @@ namespace Scan {
 
     theorem right_run({ k: ℕ }, xs: List<LiveRange>): ∀ now: ℕ, ∀ s: Scan, Right(k, now, s) → Sorted(xs, LeStart) → (∀ x: LiveRange, Mem(x, xs) → now <= x.iv.lo) → ∃ then: ℕ, Right(k, then, s.run(xs)) {
         match xs {
-            Nil => λ now s h _ _ => ⟨now, h⟩,
-            Cons(x, t) with (ih) => λ now s h sorted later => ih(x.iv.lo, _, right_place((right_expire(h, later(x, Inl(Refl())))).left), sorted.snd, λ y m => sorted_below(LeStart, λ a b c => le_trans(a.iv.lo, b.iv.lo, c.iv.lo), x, t, sorted, y, m)),
+            [] => λ now s h _ _ => ⟨now, h⟩,
+            [x, ..t] with (ih) => λ now s h sorted later => ih(x.iv.lo, _, right_place((right_expire(h, later(x, Inl(Refl())))).left), sorted.snd, λ y m => sorted_below(LeStart, λ a b c => le_trans(a.iv.lo, b.iv.lo, c.iv.lo), x, t, sorted, y, m)),
         }
     }
 }
 
 // # Every value keeps its place in the list of entries
-fn AllocEntry::ranges(xs: List<AllocEntry>) → List<LiveRange> { xs.map(|e: AllocEntry| e.range) }
+fn AllocEntry::ranges(xs: List<AllocEntry>) → List<LiveRange> { xs.map(λ(e: AllocEntry) => e.range) }
 
 namespace Scan {
-    theorem ranges_expire(s: Scan, p: ℕ): Perm(LiveRange, AllocEntry::ranges((s.expire(p)).entries()), AllocEntry::ranges(s.entries())) { perm_map(_, |e: AllocEntry| e.range, _, perm_sym(_, _, entries_expire(s, p))) }
+    theorem ranges_expire(s: Scan, p: ℕ): Perm(LiveRange, AllocEntry::ranges((s.expire(p)).entries()), AllocEntry::ranges(s.entries())) { perm_map(_, λ(e: AllocEntry) => e.range, _, perm_sym(_, _, entries_expire(s, p))) }
 
     theorem ranges_spill(s: Scan, x: LiveRange): Perm(LiveRange, AllocEntry::ranges((s.spill(x)).entries()), [x, ..AllocEntry::ranges(s.entries())]) {
-        perm_map(_, |e: AllocEntry| e.range, [AllocEntry { range: x, loc: Spill(s.slots) }, ..s.entries()], perm_sym(_, _, perm_middle(_, s.active.map(Held::entry), s.done)))
+        perm_map(_, λ(e: AllocEntry) => e.range, [AllocEntry { range: x, loc: Spill(s.slots) }, ..s.entries()], perm_sym(_, _, perm_middle(_, s.active.map(Held::entry), s.done)))
     }
 
     theorem ranges_place(s: Scan, x: LiveRange): Perm(LiveRange, AllocEntry::ranges((s.place(x)).entries()), [x, ..AllocEntry::ranges(s.entries())]) {
@@ -597,9 +597,9 @@ namespace Scan {
         match s.free.min() {
             Some(r) => perm_refl(_),
             None => match active: s.active {
-                Nil => ranges_spill(s, x),
-                Cons(first, others) => {
-                    let last := Held::last(first, others);
+                [] => ranges_spill(s, x),
+                [first, ..others] => {
+                    let last := first.last(others);
                     if le: last.fst.range.iv.hi <= x.iv.hi {
                         ranges_spill(s, x)
                     } else {
@@ -609,7 +609,7 @@ namespace Scan {
                             last_perm(first, others)
                         };
                         have others_same: Perm(LiveRange, [last.fst.range, ..AllocEntry::ranges(last.snd.map(Held::entry) ++ s.done)], AllocEntry::ranges(s.entries())) :=
-                            perm_map(_, |e: AllocEntry| e.range, _, perm_append_l(_, _, s.done, perm_map(_, Held::entry, _, same)));
+                            perm_map(_, λ(e: AllocEntry) => e.range, _, perm_append_l(_, _, s.done, perm_map(_, Held::entry, _, same)));
                         PTrans(_, _, _, ranges_spill(now, last.fst.range), PTrans(_, _, _, PSwap(last.fst.range, x, _), PCons(x, _, _, others_same)))
                     }
                 },
@@ -619,15 +619,15 @@ namespace Scan {
 
     theorem ranges_run(xs: List<LiveRange>): ∀ s: Scan, Perm(LiveRange, AllocEntry::ranges((s.run(xs)).entries()), xs ++ AllocEntry::ranges(s.entries())) {
         match xs {
-            Nil => λ s => perm_refl(_),
-            Cons(x, t) with (ih) => λ s => PTrans(_, _, _, ih((s.expire(x.iv.lo)).place(x)), PTrans(_, _, _, perm_append_r(t, _, _, PTrans(_, _, _, ranges_place(s.expire(x.iv.lo), x), PCons(x, _, _, ranges_expire(s, x.iv.lo)))), perm_sym(_, _, perm_middle(x, t, AllocEntry::ranges(s.entries()))))),
+            [] => λ s => perm_refl(_),
+            [x, ..t] with (ih) => λ s => PTrans(_, _, _, ih((s.expire(x.iv.lo)).place(x)), PTrans(_, _, _, perm_append_r(t, _, _, PTrans(_, _, _, ranges_place(s.expire(x.iv.lo), x), PCons(x, _, _, ranges_expire(s, x.iv.lo)))), perm_sym(_, _, perm_middle(x, t, AllocEntry::ranges(s.entries()))))),
         }
     }
 }
 
-theorem by_start_perm(xs: List<LiveRange>): Perm(LiveRange, xs, by_start(xs)) { insertion_sort_perm(LeStart, start_dec(), xs) }
+theorem by_start_perm(xs: List<LiveRange>): Perm(LiveRange, xs, by_start(xs)) { insertion_sort_perm(LeStart, start_dec, xs) }
 
-theorem by_start_sorted(xs: List<LiveRange>): Sorted(by_start(xs), LeStart) { insertion_sort_sorted(LeStart, start_dec(), Total::mk(λ a b => le_total(a.iv.lo, b.iv.lo)), xs) }
+theorem by_start_sorted(xs: List<LiveRange>): Sorted(by_start(xs), LeStart) { insertion_sort_sorted(LeStart, start_dec, Total::mk(λ a b => le_total(a.iv.lo, b.iv.lo)), xs) }
 
 // # What the result promises
 theorem regalloc_ranges(k: ℕ, xs: List<LiveRange>): Perm(LiveRange, AllocEntry::ranges(regalloc(k, xs)), xs) {
@@ -687,14 +687,14 @@ namespace Scan {
         };
         have taken: k <= s.active.len() := {
             have few := nodup_sub_len(_, _, List::nodup_range(k), held);
-            rw(len_range(k), len_map(s.active, |h: Held| h.reg)) in few;
+            rw(len_range(k), len_map(s.active, λ(h: Held) => h.reg)) in few;
             few
         };
-        let values := s.active.map(|y: Held| y.range);
+        let values := s.active.map(λ(y: Held) => y.range);
         have parts: AllocEntry::ranges(s.entries()) = values ++ AllocEntry::ranges(s.done) :=
-            Eq::trans(map_append(s.active.map(Held::entry), s.done, |e: AllocEntry| e.range), by rw(map_map(s.active, Held::entry, |e: AllocEntry| e.range)));
+            Eq::trans(map_append(s.active.map(Held::entry), s.done, λ(e: AllocEntry) => e.range), by rw(map_map(s.active, Held::entry, λ(e: AllocEntry) => e.range)));
         have everyone: values.filter(lives) = values := filter_all(values, lives, λ z m => {
-            let ⟨y, there, same⟩ := mem_map_inv(s.active, |y: Held| y.range, z, m);
+            let ⟨y, there, same⟩ := mem_map_inv(s.active, λ(y: Held) => y.range, z, m);
             have first: y.range.iv.lo <= p := h.begun(y, there);
             have last: p <= y.range.iv.hi := live(y, there);
             rw(-same);
@@ -702,8 +702,8 @@ namespace Scan {
         });
         have count := perm_len(_, _, perm_filter(_, lives, _, same));
         rw(parts, filter_append(values ++ AllocEntry::ranges(s.done), [x, ..rest], lives), filter_append(values, AllocEntry::ranges(s.done), lives), everyone) in count;
-        rw(len_append(values ++ AllocEntry::ranges(s.done).filter(lives), [x, ..rest].filter(lives)), len_append(values, AllocEntry::ranges(s.done).filter(lives)), len_map(s.active, |y: Held| y.range)) in count;
-        have here: lives(x) = true := by ground(LiveRange::lives_at, proper);
+        rw(len_append(values ++ AllocEntry::ranges(s.done).filter(lives), [x, ..rest].filter(lives)), len_append(values, AllocEntry::ranges(s.done).filter(lives)), len_map(s.active, λ(y: Held) => y.range)) in count;
+        have here: lives(x) := by ground(LiveRange::lives_at, proper);
         have one: [x, ..rest].filter(lives).len() = 1 + rest.filter(lives).len() := Eq::trans(len_filter_cons(x, rest, lives), by rw(here));
         have goal: k < all.filter(lives).len() := by omega;
         goal
@@ -723,8 +723,8 @@ namespace Scan {
         ∀ now: ℕ, ∀ s: Scan, Right(k, now, s) → Sorted(xs, LeStart) → (∀ x: LiveRange, Mem(x, xs) → now <= x.iv.lo) → Perm(LiveRange, AllocEntry::ranges(s.entries()) ++ xs, all) → AllocEntry::InRegisters(s.done) → AllocEntry::InRegisters((s.run(xs)).done)
     {
         match xs {
-            Nil => λ _ s _ _ _ _ h => h,
-            Cons(x, t) with (ih) => λ now s right sorted later same h => {
+            [] => λ _ s _ _ _ _ h => h,
+            [x, ..t] with (ih) => λ now s right sorted later same h => {
                 let here := s.expire(x.iv.lo);
                 let ⟨right, live⟩ := right_expire(right, later(x, Inl(Refl())));
                 have same: Perm(LiveRange, AllocEntry::ranges(here.entries()) ++ [x, ..t], all) := PTrans(_, _, _, perm_append_l(_, _, [x, ..t], ranges_expire(s, x.iv.lo)), same);
@@ -768,11 +768,11 @@ fn RegLoc::number(l: RegLoc) → ℕ {
     }
 }
 
-theorem numbers_apart(p: ℕ, ys: List<AllocEntry>): AllocEntry::InRegisters(ys) → (∀ e: AllocEntry, Mem(e, ys) → LiveRange::lives_at(p, e.range) = true) → Pairwise(ys, Apart) → NoDup(ys.map(|e: AllocEntry| e.loc.number())) {
+theorem numbers_apart(p: ℕ, ys: List<AllocEntry>): AllocEntry::InRegisters(ys) → (∀ e: AllocEntry, Mem(e, ys) → LiveRange::lives_at(p, e.range)) → Pairwise(ys, Apart) → NoDup(ys.map(λ(e: AllocEntry) => e.loc.number())) {
     match ys {
-        Nil => λ _ _ _ => Triv,
-        Cons(x, t) with (ih) => λ regs live apart => ⟨λ m => {
-            let ⟨y, there, same⟩ := mem_map_inv(t, |e: AllocEntry| e.loc.number(), x.loc.number(), m);
+        [] => λ _ _ _ => Triv,
+        [x, ..t] with (ih) => λ regs live apart => ⟨λ m => {
+            let ⟨y, there, same⟩ := mem_map_inv(t, λ(e: AllocEntry) => e.loc.number(), x.loc.number(), m);
             let ⟨r, at_x⟩ := regs(x, Inl(Refl()));
             let ⟨q, at_y⟩ := regs(y, Inr(there));
             have is: q = r := by ground(RegLoc::number, same, at_x, at_y);
@@ -789,16 +789,16 @@ theorem few_live({ k: ℕ }, ys: List<AllocEntry>, regs: AllocEntry::InRegisters
     let here := ys.filter(λ e => LiveRange::lives_at(p, e.range));
     have in_ys: (∀ e: AllocEntry, Mem(e, here) → Mem(e, ys)) := λ e m => mem_filter(ys, e, _, m);
     have distinct := numbers_apart(p, here, λ e m => regs(e, in_ys(e, m)), λ e m => mem_filter_holds(ys, e, _, m), pairwise_filter(ys, Apart, _, apart));
-    have small: Included(here.map(|e: AllocEntry| e.loc.number()), k.range()) := λ n m => {
-        let ⟨e, there, same⟩ := mem_map_inv(here, |e: AllocEntry| e.loc.number(), n, m);
+    have small: Included(here.map(λ(e: AllocEntry) => e.loc.number()), k.range()) := λ n m => {
+        let ⟨e, there, same⟩ := mem_map_inv(here, λ(e: AllocEntry) => e.loc.number(), n, m);
         let ⟨r, reg⟩ := regs(e, in_ys(e, there));
         have is: r = n := by ground(RegLoc::number, same, reg);
         rw(-is);
         (List::mem_range(k, r)).mpr(below(e, in_ys(e, there), r, reg))
     };
     have count := nodup_sub_len(_, _, distinct, small);
-    rw(len_map(here, |e: AllocEntry| e.loc.number()), len_range(k)) in count;
-    have same: LiveRange::live(AllocEntry::ranges(ys), p) = here.len() := cong(|xs: List<LiveRange>| xs.len(), _, _, filter_map(ys, |e: AllocEntry| e.range, LiveRange::lives_at(p))).trans(len_map(here, |e: AllocEntry| e.range));
+    rw(len_map(here, λ(e: AllocEntry) => e.loc.number()), len_range(k)) in count;
+    have same: LiveRange::live(AllocEntry::ranges(ys), p) = here.len() := cong(λ(xs: List<LiveRange>) => xs.len(), _, _, filter_map(ys, λ(e: AllocEntry) => e.range, LiveRange::lives_at(p))).trans(len_map(here, λ(e: AllocEntry) => e.range));
     rw(same);
     count
 }
@@ -820,7 +820,7 @@ theorem spills_only_if_needed({ k: ℕ }, { xs: List<LiveRange> }, proper: ∀ x
 // Three values. The second and the third live at the same time as the first, and not together.
 fn three_values → List<LiveRange> { [LiveRange { vreg: 0, iv: ⟨0, 9⟩ }, LiveRange { vreg: 1, iv: ⟨1, 3⟩ }, LiveRange { vreg: 2, iv: ⟨4, 6⟩ }] }
 
-fn places(xs: List<AllocEntry>) → List<Pair<ℕ, RegLoc>> { xs.map(|e: AllocEntry| (e.range.vreg, e.loc)) }
+fn places(xs: List<AllocEntry>) → List<ℕ × RegLoc> { xs.map(λ(e: AllocEntry) => (e.range.vreg, e.loc)) }
 
 theorem two_registers: places(regalloc(2, three_values)) = [(2, Reg(1)), (0, Reg(0)), (1, Reg(1))] { Refl() }
 

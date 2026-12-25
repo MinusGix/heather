@@ -13,15 +13,15 @@ import std::tactic::ground;
 namespace List<A: Compare, B: Compare> {
     theorem has_row(x: A, ys: List<B>, a: A, b: B): ys.map(λ y => (x, y)).has((a, b)) = (if a = x { ys.has(b) } else { false }) {
         match ys {
-            Nil => by ground(),
-            Cons(y, t) with (ih) => by ground(ih, A.eq_bit(a, x), B.eq_bit(b, y), Compare::eq_bit((a, b), (x, y)))
+            [] => by ground(),
+            [y, ..t] with (ih) => by ground(ih, A.eq_bit(a, x), B.eq_bit(b, y), Compare::eq_bit((a, b), (x, y)))
         }
     }
 
     theorem has_product(xs: List<A>, ys: List<B>, a: A, b: B): xs.product(ys).has((a, b)) = (xs.has(a) && ys.has(b)) {
         match xs {
-            Nil => Refl(),
-            Cons(x, t) with (ih) => {
+            [] => Refl(),
+            [x, ..t] with (ih) => {
                 rw(List::has_append(ys.map(λ y => (x, y)), t.product(ys), (a, b)));
                 by ground(ih, has_row(x, ys, a, b), A.eq_bit(a, x))
             }
@@ -31,8 +31,8 @@ namespace List<A: Compare, B: Compare> {
 
 theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() = xs.len() * ys.len() {
     match xs {
-        Nil => Refl(),
-        Cons(x, t) with (ih) => calc {
+        [] => Refl(),
+        [x, ..t] with (ih) => calc {
             (ys.map(pair_with(x)) ++ t.product(ys)).len() = ys.map(pair_with(x)).len() + t.product(ys).len() := len_append(_, _),
             = ys.len() + t.len() * ys.len() := by rw(len_map(ys, pair_with<A, B>(x)), ih),
         }
@@ -41,13 +41,13 @@ theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): xs.product(ys).len() = 
 
 theorem Increasing::nodup<A: Compare>(xs: List<A>): Increasing(xs) → NoDup(xs) {
     match xs {
-        Nil => λ _ => Triv,
-        Cons(x, t) with (ih) => λ h => ⟨λ again => A.lt_irrefl(x, h.fst(x, again)), ih(h.snd)⟩
+        [] => λ _ => Triv,
+        [x, ..t] with (ih) => λ h => ⟨λ again => A.lt_irrefl(x, h.fst(x, again)), ih(h.snd)⟩
     }
 }
 
 namespace FinSet<A: Compare, B: Compare> {
-    fn product(s: FinSet<A>, t: FinSet<B>) → FinSet<Pair<A, B>> { FinSet::of(s.elems.product(t.elems)) }
+    fn product(s: FinSet<A>, t: FinSet<B>) → FinSet<A × B> { FinSet::of(s.elems.product(t.elems)) }
 
     theorem has_product(s: FinSet<A>, t: FinSet<B>, a: A, b: B): s.product(t).has((a, b)) = (s.has(a) && t.has(b)) {
         FinSet::has_of(_, (a, b)).trans(List::has_product(s.elems, t.elems, a, b))
@@ -92,15 +92,15 @@ theorem FinSet::le_insert<A: Compare>(x: A, s, u: FinSet<A>): u ⊆ [x] ∪ s �
 // the elements of a set need an order, and sets have none.)
 fn List::subsets<A: Compare>(xs: List<A>) → List<FinSet<A>> {
     match xs {
-        Nil => [[]],
-        Cons(x, t) with (ih) => ih ++ ih.map(λ u => [x] ∪ u)
+        [] => [[]],
+        [x, ..t] with (ih) => ih ++ ih.map(λ u => [x] ∪ u)
     }
 }
 
 theorem List::nodup_map_on<A, B>(xs: List<A>, f: A → B): (∀ a, b: A, a ∈ xs → b ∈ xs → f(a) = f(b) → a = b) → NoDup(xs) → NoDup(xs.map(f)) {
     match xs {
-        Nil => λ _ _ => Triv,
-        Cons(x, t) with (ih) => λ inj once => ⟨λ again => {
+        [] => λ _ _ => Triv,
+        [x, ..t] with (ih) => λ inj once => ⟨λ again => {
             let ⟨a, m, e⟩ := mem_map_inv(t, f, f(x), again);
             have same: a = x := inj(a, x, Inr(m), Inl(Refl()), e);
             rw(same) in m;
@@ -112,14 +112,14 @@ theorem List::nodup_map_on<A, B>(xs: List<A>, f: A → B): (∀ a, b: A, a ∈ x
 namespace List<A: Compare> {
     theorem mem_subsets(xs: List<A>): ∀ u: FinSet<A>, u ∈ xs.subsets() ↔ u ⊆ FinSet::of(xs) {
         match xs {
-            Nil => λ u => ⟨λ h => match h {
+            [] => λ u => ⟨λ h => match h {
                 Inl(e) => {
                     rw(e);
                     FinSet::le_refl(_)
                 },
                 Inr(none) => match none {},
             }, λ h => Inl(FinSet::le_antisymm(h, λ a none => impossible_ft(none)))⟩,
-            Cons(x, t) with (ih) => λ u => {
+            [x, ..t] with (ih) => λ u => {
                 let cases := FinSet::le_insert(x, FinSet::of(t), u);
                 let add: FinSet<A> → FinSet<A> := λ v => [x] ∪ v;
                 rw(FinSet::of_cons(x, t));
@@ -142,8 +142,8 @@ namespace List<A: Compare> {
 
     theorem len_subsets(xs: List<A>): xs.subsets().len() = 2 ^ xs.len() {
         match xs {
-            Nil => Refl(),
-            Cons(x, t) with (ih) => {
+            [] => Refl(),
+            [x, ..t] with (ih) => {
                 let add: FinSet<A> → FinSet<A> := λ u => [x] ∪ u;
                 calc {
                     (t.subsets() ++ t.subsets().map(add)).len() = t.subsets().len() + t.subsets().map(add).len() := len_append(_, _),
@@ -156,8 +156,8 @@ namespace List<A: Compare> {
 
     theorem nodup_subsets(xs: List<A>): Increasing(xs) → NoDup(xs.subsets()) {
         match xs {
-            Nil => λ _ => ⟨λ none => none, Triv⟩,
-            Cons(x, t) with (ih) => λ h => {
+            [] => λ _ => ⟨λ none => none, Triv⟩,
+            [x, ..t] with (ih) => λ h => {
                 have out: (∀ u ∈ t.subsets(), x ∉ u) := λ u m => {
                     have le: u ⊆ FinSet::of(t) := mem_subsets(t, u).mp(m);
                     by ground(le(x), FinSet::has_of(t, x), Increasing::head_new(h))
@@ -195,7 +195,7 @@ namespace FinSet<A: Compare> {
     // The lists of length `n` with elements from `s`.
     fn lists(s: FinSet<A>, n: ℕ) → FinSet<List<A>> {
         match n {
-            0 => FinSet::of([Nil]),
+            0 => FinSet::of([[]]),
             m + 1 with (ih) => s.product(ih).image(λ p => [p.fst, ..p.snd])
         }
     }
@@ -204,7 +204,7 @@ namespace FinSet<A: Compare> {
         match n {
             0 => Refl(),
             m + 1 with (ih) => {
-                let cons: Pair<A, List<A>> → List<A> := λ p => [p.fst, ..p.snd];
+                let cons: A × List<A> → List<A> := λ p => [p.fst, ..p.snd];
                 calc {
                     s.product(s.lists(m)).image(cons).size() = s.product(s.lists(m)).size() := FinSet::size_image(_, cons, λ p q _ _ e => {
                         let ⟨first, rest⟩ := cons_inj(p.fst, q.fst, p.snd, q.snd, e);
@@ -221,11 +221,11 @@ namespace FinSet<A: Compare> {
     theorem has_lists(s: FinSet<A>, n: ℕ): ∀ xs: List<A>, xs ∈ s.lists(n) ↔ xs.len() = n ∧ xs.all(s.has) {
         match n {
             0 => λ xs => match xs {
-                Nil => ⟨λ _ => ⟨Refl(), Refl()⟩, λ _ => Refl()⟩,
-                Cons(_, _) => ⟨λ h => impossible_ft(h), λ h => by ground()⟩,
+                [] => ⟨λ _ => ⟨Refl(), Refl()⟩, λ _ => Refl()⟩,
+                [_, .._] => ⟨λ h => impossible_ft(h), λ h => by ground()⟩,
             },
             m + 1 with (ih) => λ xs => {
-                let cons: Pair<A, List<A>> → List<A> := λ p => [p.fst, ..p.snd];
+                let cons: A × List<A> → List<A> := λ p => [p.fst, ..p.snd];
                 let image := FinSet::has_image(s.product(s.lists(m)), cons);
                 ⟨λ h => {
                     let ⟨p, there, e⟩ := image(xs).mp(h);
@@ -234,8 +234,8 @@ namespace FinSet<A: Compare> {
                     rw(-e);
                     ⟨next_eq(size), by ground(parts, there, all)⟩
                 }, match xs {
-                    Nil => λ h => by ground(),
-                    Cons(x, t) => λ h => {
+                    [] => λ h => by ground(),
+                    [x, ..t] => λ h => {
                         have rest: t ∈ s.lists(m) := ih(t).mpr(⟨by ground(), by ground()⟩);
                         image([x, ..t]).mpr(⟨(x, t), by ground(FinSet::has_product(s, s.lists(m), x, t), rest), Refl()⟩)
                     },

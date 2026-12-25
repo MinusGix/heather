@@ -26,10 +26,10 @@ import x86::Std::Nat;
 namespace Segment {
     fn allows(s: Segment, y: AccessKind) → Bool {
         match y {
-            read => Segment::readable(s),
-            shadowRead => Segment::readable(s),
-            write => Segment::writable(s),
-            shadowWrite => Segment::writable(s),
+            read => s.readable(),
+            shadowRead => s.readable(),
+            write => s.writable(),
+            shadowWrite => s.writable(),
             execute => true
         }
     }
@@ -37,24 +37,24 @@ namespace Segment {
 
 namespace Segmentation {
     // The address fits the width that CR4.LA57 selects.
-    fn canonical(r: Regs, la: Bits(64)) → Bool { Address::canonicalAt(Cr4::linearBits(r.cr4), la) }
+    fn canonical(r: Regs, la: Bits(64)) → Bool { Address::canonicalAt(r.cr4.linearBits(), la) }
 
-    fn lastByte(la: Bits(64), size: Nat) → Bits(64) { la + Bits::ofNat(64, size - 1) }
+    fn lastByte(la: Bits(64), size: ℕ) → Bits(64) { la + Bits::ofNat(64, size - 1) }
 
-    fn canonicalRange(r: Regs, la: Bits(64), size: Nat) → Bool { canonical(r, la) && canonical(r, lastByte(la, size)) }
+    fn canonicalRange(r: Regs, la: Bits(64), size: ℕ) → Bool { canonical(r, la) && canonical(r, lastByte(la, size)) }
 
     // CR4.LA57 widens a base only in long mode.
     fn canonicalBase(r: Regs, base: Bits(64)) → Bool { if r.efer.lma { canonical(r, base) } else { Address::canonicalAt(48, base) } }
 
     // The bit below the tag is copied over it. Intel keeps bit 63; AMD's tag is the top seven bits.
-    fn untag(r: Regs, la: Bits(64)) → Bits(64) { if r.efer.uaie { Bits::sext(64, Bits::slice(la, 0, 57)) } else { Bits::setBit(Bits::sext(64, Bits::slice(la, 0, Regs::tagStart(r, la))), 63, Bits::msb(la)) } }
+    fn untag(r: Regs, la: Bits(64)) → Bits(64) { if r.efer.uaie { Bits::sext(64, la.slice(0, 57)) } else { Bits::sext(64, la.slice(0, Regs::tagStart(r, la))).setBit(63, la.msb()) } }
 
     fn tagged(r: Regs, la: Bits(64)) → Bool { Regs::ignoresTags(r) && bne(untag(r, la), la) }
 
     // CR4.LASS gives the lower half of the addresses to user code and the upper half to the kernel.
-    fn wrongHalf(r: Regs, acc: Access, la: Bits(64)) → Bool { if Access::isUser(acc) { Bits::msb(la) } else { (! Bits::msb(la)) && (Access::isFetch(acc) || Walk::guardsUserPages(Regs::paging(r), acc)) } }
+    fn wrongHalf(r: Regs, acc: Access, la: Bits(64)) → Bool { if acc.isUser() { la.msb() } else { (! la.msb()) && (acc.isFetch() || Walk::guardsUserPages(Regs::paging(r), acc)) } }
 
-    fn lassViolation(r: Regs, acc: Access, la: Bits(64), size: Nat) → Bool { r.cr4.lass && r.efer.lma && List::any([la, lastByte(la, size)], wrongHalf(r, acc)) }
+    fn lassViolation(r: Regs, acc: Access, la: Bits(64), size: ℕ) → Bool { r.cr4.lass && r.efer.lma && [la, lastByte(la, size)].any(wrongHalf(r, acc)) }
 
     fn fault(x: Seg) → Exception {
         match x {
@@ -77,28 +77,28 @@ namespace Segmentation {
     }
 
     // The linear address of `offset`, before any check.
-    fn start(r: Regs, seg: Seg, offset: Bits(64)) → Bits(64) { Size32Up::wrap(Regs::addressWidth(r), (if Regs::in64BitMode(r) { longModeBase(r, seg) } else { Regs::segment(r, seg).base }) + offset) }
+    fn start(r: Regs, seg: Seg, offset: Bits(64)) → Bits(64) { Regs::addressWidth(r).wrap((if Regs::in64BitMode(r) { longModeBase(r, seg) } else { Regs::segment(r, seg).base }) + offset) }
 
     fn instructionStart(r: Regs) → Bits(64) { start(r, Seg::cs, r.rip) }
 
     // Base and offset are negative, and the last byte is not.
-    fn wrapsUp(base, offset: Bits(64), size: Nat) → Bool { Bits::msb(base) && Bits::msb(offset) && (! Bits::msb(lastByte(base + offset, size))) }
+    fn wrapsUp(base, offset: Bits(64), size: ℕ) → Bool { base.msb() && offset.msb() && (! lastByte(base + offset, size).msb()) }
 
-    fn checked(r: Regs, seg: Seg, la: Bits(64), size: Nat) → Prog<Bits(64)> { if canonicalRange(r, la, size) { Prog::ret(la) } else { refuse(seg) } }
+    fn checked(r: Regs, seg: Seg, la: Bits(64), size: ℕ) → Prog<Bits(64)> { if canonicalRange(r, la, size) { Prog::ret(la) } else { refuse(seg) } }
 
     // A data address under Intel's tags. The address of the last byte may be untagged and checked on
     // its own. An access that wraps to address zero may fault (Intel erratum SRF41).
-    fn checkedData(r: Regs, seg: Seg, la: Bits(64), size: Nat) → Prog<Bits(64)> {
+    fn checkedData(r: Regs, seg: Seg, la: Bits(64), size: ℕ) → Prog<Bits(64)> {
         let first <- checked(r, seg, untag(r, la), size);
-        let last = lastByte(la, size);
-        let refused <- if canonical(r, untag(r, last)) && Bits::ule(la, last) { Prog::pure(false) } else { Prog::shows(Choice::lastByteChecked) };
+        let last := lastByte(la, size);
+        let refused <- if canonical(r, untag(r, last)) && la.ule(last) { Prog::pure(false) } else { Prog::shows(Choice::lastByteChecked) };
         if refused { refuse(seg) } else { Prog::pure(first) }
     }
 
     // A data address under AMD's tags, which only DS and ES accept. SS may raise #GP instead of #SS.
     // APM 2 5.10.2, AMD erratum 1453.
-    fn checkedUpper(r: Regs, seg: Seg, la: Bits(64), size: Nat) → Prog<Bits(64)> {
-        let valid: Bool = List::all([la, lastByte(la, size)], |x| canonical(r, untag(r, x)));
+    fn checkedUpper(r: Regs, seg: Seg, la: Bits(64), size: ℕ) → Prog<Bits(64)> {
+        let valid: Bool := [la, lastByte(la, size)].all(λ x => canonical(r, untag(r, x)));
         if canonicalRange(r, la, size) || (! valid) { checked(r, seg, la, size) } else if beq(seg, Seg::ds) || beq(seg, Seg::es) {
             let refused <- if canonicalRange(r, untag(r, la), size) { Prog::pure(false) } else { Prog::shows(Choice::lastByteChecked) };
             if refused { refuse(seg) } else { Prog::pure(untag(r, la)) }
@@ -106,24 +106,24 @@ namespace Segmentation {
     }
 
     // In 64-bit mode.
-    fn flat(r: Regs, seg: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Prog<Bits(64)> {
-        let la = start(r, seg, offset);
+    fn flat(r: Regs, seg: Seg, offset: Bits(64), size: ℕ, kind: AccessKind) → Prog<Bits(64)> {
+        let la := start(r, seg, offset);
         if beq(kind, AccessKind::execute) || (! Regs::ignoresTags(r)) { checked(r, seg, la, size) } else if r.efer.uaie { checkedUpper(r, seg, la, size) } else { checkedData(r, seg, la, size) }
     }
 
     // Outside 64-bit mode. The 8086 modes read any code segment, and write code through CS.
-    fn segmented(r: Regs, seg: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Prog<Bits(64)> {
-        let s = Regs::segment(r, seg);
-        let inside = Segment::contains(s, Bits::toNat(offset), Bits::toNat(offset) + (size - 1));
-        let loose = (! inside) && Segment::contains(s, 0, pow(2, 32) - 1);
-        let based = bne(Bits::field(s.base, 0, 32), 0) && bne(kind, AccessKind::execute);
+    fn segmented(r: Regs, seg: Seg, offset: Bits(64), size: ℕ, kind: AccessKind) → Prog<Bits(64)> {
+        let s := Regs::segment(r, seg);
+        let inside := s.contains(offset.toNat(), offset.toNat() + (size - 1));
+        let loose := (! inside) && s.contains(0, pow(2, 32) - 1);
+        let based := bne(s.base.field(0, 32), 0) && bne(kind, AccessKind::execute);
         let excused <- Prog::showsIf(if based { Choice::basedLimitWraps } else { Choice::largestLimitWraps }, loose);
-        let allowed = Segment::allows(s, kind) || (Regs::in8086Mode(r) && Segment::isCode(s) && (beq(seg, Seg::cs) || beq(kind, AccessKind::read)));
-        if allowed && (inside || excused) { Prog::pure(start(r, seg, offset)) } else if bne(seg, Seg::ss) || Segment::readable(s) { refuse(seg) } else { refuseUnder(Choice::nullSsRaisesGp, seg) }
+        let allowed := s.allows(kind) || (Regs::in8086Mode(r) && s.isCode() && (beq(seg, Seg::cs) || beq(kind, AccessKind::read)));
+        if allowed && (inside || excused) { Prog::pure(start(r, seg, offset)) } else if bne(seg, Seg::ss) || s.readable() { refuse(seg) } else { refuseUnder(Choice::nullSsRaisesGp, seg) }
     }
 
     // The linear address of the `size` bytes at `offset` in `seg`.
-    fn linear(r: Regs, seg: Seg, offset: Bits(64), size: Nat, kind: AccessKind) → Prog<Bits(64)> {
+    fn linear(r: Regs, seg: Seg, offset: Bits(64), size: ℕ, kind: AccessKind) → Prog<Bits(64)> {
         match Regs::mode(r) {
             long64 => flat(r, seg, offset, size, kind),
             _ => segmented(r, seg, offset, size, kind)

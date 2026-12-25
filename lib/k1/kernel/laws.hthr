@@ -3,85 +3,85 @@ import self::decoder;
 namespace Kernel {
     // Relate the checker comparison to the arithmetic library. The checker
     // uses pred outside the recursive call to keep strict evaluation bounded.
-    theorem kernel_le_leb(a, b: Nat): le(a, b) == leb(a, b) {
+    theorem kernel_le_leb(a, b: ℕ): le(a, b) = leb(a, b) {
         match a generalizing (b) {
-            Zero => Refl(),
-            Succ(i) with (ih) => match b {
-                Zero => Refl(),
-                Succ(j) => ih(j)
+            0 => Refl(),
+            i + 1 with (ih) => match b {
+                0 => Refl(),
+                j + 1 => ih(j)
             },
         }
     }
 
-    theorem kernel_le_true(a, b: Nat, h: a <= b): le(a, b) == true { by rw(kernel_le_leb(a, b), leb_true(a, b, h)) }
+    theorem kernel_le_true(a, b: ℕ, h: a <= b): le(a, b) { by rw(kernel_le_leb(a, b), leb_true(a, b, h)) }
 
-    theorem larger_max(a, b: Nat): larger(a, b) == max(a, b) { cong(|x: Bool| select(x, b, a), le(a, b), leb(a, b), kernel_le_leb(a, b)) }
+    theorem larger_max(a, b: ℕ): larger(a, b) = max(a, b) { cong(λ(x: Bool) => select(x, b, a), le(a, b), leb(a, b), kernel_le_leb(a, b)) }
 
     // The semantic preorder is pointwise in an arbitrary universe assignment,
     // independently of width limits and canonical encodings on the wire.
-    fn LevelLe(a, b: LevelExpr, v: Nat → Nat) → Sort { Le(level_eval(a, v), level_eval(b, v)) }
+    fn LevelLe(a, b: LevelExpr, v: ℕ → ℕ) → Sort { Le(level_eval(a, v), level_eval(b, v)) }
 
-    theorem level_refl(a: LevelExpr, v: Nat → Nat): LevelLe(a, a, v) { le_refl(level_eval(a, v)) }
+    theorem level_refl(a: LevelExpr, v: ℕ → ℕ): LevelLe(a, a, v) { le_refl(level_eval(a, v)) }
 
-    theorem level_trans(a, b, c: LevelExpr, v: Nat → Nat, ab: LevelLe(a, b, v), bc: LevelLe(b, c, v)): LevelLe(a, c, v) { le_trans(level_eval(a, v), level_eval(b, v), level_eval(c, v), ab, bc) }
+    theorem level_trans(a, b, c: LevelExpr, v: ℕ → ℕ, ab: LevelLe(a, b, v), bc: LevelLe(b, c, v)): LevelLe(a, c, v) { le_trans(level_eval(a, v), level_eval(b, v), level_eval(c, v), ab, bc) }
 
-    theorem level_max_left(a, b: LevelExpr, v: Nat → Nat): LevelLe(a, Max(a, b), v) { eq_subst_l(|n: Nat| level_eval(a, v) <= n, larger_max(level_eval(a, v), level_eval(b, v)), le_max_l(level_eval(a, v), level_eval(b, v))) }
+    theorem level_max_left(a, b: LevelExpr, v: ℕ → ℕ): LevelLe(a, Max(a, b), v) { eq_subst_l(λ(n: ℕ) => level_eval(a, v) <= n, larger_max(level_eval(a, v), level_eval(b, v)), le_max_l(level_eval(a, v), level_eval(b, v))) }
 
-    theorem level_max_right(a, b: LevelExpr, v: Nat → Nat): LevelLe(b, Max(a, b), v) { eq_subst_l(|n: Nat| level_eval(b, v) <= n, larger_max(level_eval(a, v), level_eval(b, v)), le_max_r(level_eval(a, v), level_eval(b, v))) }
+    theorem level_max_right(a, b: LevelExpr, v: ℕ → ℕ): LevelLe(b, Max(a, b), v) { eq_subst_l(λ(n: ℕ) => level_eval(b, v) <= n, larger_max(level_eval(a, v), level_eval(b, v)), le_max_r(level_eval(a, v), level_eval(b, v))) }
 
-    theorem level_max_le(a, b, c: LevelExpr, v: Nat → Nat, ac: LevelLe(a, c, v), bc: LevelLe(b, c, v)): LevelLe(Max(a, b), c, v) { eq_subst_l(|n: Nat| n <= level_eval(c, v), larger_max(level_eval(a, v), level_eval(b, v)), max_le(level_eval(a, v), level_eval(b, v), level_eval(c, v), ac, bc)) }
+    theorem level_max_le(a, b, c: LevelExpr, v: ℕ → ℕ, ac: LevelLe(a, c, v), bc: LevelLe(b, c, v)): LevelLe(Max(a, b), c, v) { eq_subst_l(λ(n: ℕ) => n <= level_eval(c, v), larger_max(level_eval(a, v), level_eval(b, v)), max_le(level_eval(a, v), level_eval(b, v), level_eval(c, v), ac, bc)) }
 
-    theorem specialize_max(a, b: LevelExpr, ls: Levels): specialize(Max(a, b), ls) == Max(specialize(a, ls), specialize(b, ls)) { Refl() }
+    theorem specialize_max(a, b: LevelExpr, ls: Levels): specialize(Max(a, b), ls) = Max(specialize(a, ls), specialize(b, ls)) { Refl() }
 
-    theorem specialize_atom(p: Nat, k: Digits, ls: Levels): specialize(Atom(p, k), ls) == offset(argument(ls, p), k) { Refl() }
+    theorem specialize_atom(p: ℕ, k: Digits, ls: Levels): specialize(Atom(p, k), ls) = offset(argument(ls, p), k) { Refl() }
 
-    theorem specialize_arity(ls, args: Levels): arity(map_levels(ls, |a: LevelExpr| specialize(a, args))) == arity(ls) {
+    theorem specialize_arity(ls, args: Levels): arity(map_levels(ls, λ(a: LevelExpr) => specialize(a, args))) = arity(ls) {
         match ls {
             NoneL => Refl(),
-            MoreL(_, rest) with (ih) => nat_cong(|n: Nat| Succ(n), arity(map_levels(rest, |a: LevelExpr| specialize(a, args))), arity(rest), ih),
+            MoreL(_, rest) with (ih) => nat_cong(λ(n: ℕ) => Succ(n), arity(map_levels(rest, λ(a: LevelExpr) => specialize(a, args))), arity(rest), ih),
         }
     }
 
-    theorem specialize_argument(ls, args: Levels, i: Nat): argument(map_levels(ls, |x: LevelExpr| specialize(x, args)), i) == specialize(argument(ls, i), args) {
+    theorem specialize_argument(ls, args: Levels, i: ℕ): argument(map_levels(ls, λ(x: LevelExpr) => specialize(x, args)), i) = specialize(argument(ls, i), args) {
         match ls generalizing (i) {
             NoneL => Refl(),
             MoreL(_, _) with (ih) => match i {
-                Zero => Refl(),
-                Succ(j) => ih(j)
+                0 => Refl(),
+                j + 1 => ih(j)
             },
         }
     }
 
     // Reflexivity of the executable comparison, including sparse maxima
     // and the arbitrary byte spines retained by the decoder.
-    theorem subtract_succ(a, b: Nat): subtract(Succ(a), Succ(b)) == subtract(a, b) {
+    theorem subtract_succ(a, b: ℕ): subtract(Succ(a), Succ(b)) = subtract(a, b) {
         match b {
-            Zero => Refl(),
-            Succ(j) with (ih) => nat_cong(Nat::pred, subtract(Succ(a), Succ(j)), subtract(a, j), ih),
+            0 => Refl(),
+            j + 1 with (ih) => nat_cong(Nat::pred, subtract(Succ(a), Succ(j)), subtract(a, j), ih),
         }
     }
 
-    theorem subtract_self(a: Nat): subtract(a, a) == 0 {
+    theorem subtract_self(a: ℕ): subtract(a, a) = 0 {
         match a {
-            Zero => Refl(),
-            Succ(i) with (ih) => trans(subtract(Succ(i), Succ(i)), subtract(i, i), 0, subtract_succ(i, i), ih),
+            0 => Refl(),
+            i + 1 with (ih) => trans(subtract(Succ(i), Succ(i)), subtract(i, i), 0, subtract_succ(i, i), ih),
         }
     }
 
-    theorem at_most_self(a: Nat): at_most(a, a) == true { by rw(subtract_self(a)) }
+    theorem at_most_self(a: ℕ): at_most(a, a) { by rw(subtract_self(a)) }
 
-    theorem digits_refl(x: Digits): compare_digits(x, x, true) == true {
+    theorem digits_refl(x: Digits): compare_digits(x, x, true) {
         match x {
             Done => Refl(),
-            Digit(b, h) with (ih) => eq_subst_l(|z: Bool| compare_digits(h, h, z) == true, at_most_self(b), ih),
+            Digit(b, h) with (ih) => eq_subst_l(λ(z: Bool) => compare_digits(h, h, z), at_most_self(b), ih),
         }
     }
 
-    theorem both_true(a, b: Bool, ha: a == true, hb: b == true): both(a, b) == true { by rw(ha, hb) }
+    theorem both_true(a, b: Bool, ha: a = true, hb: b = true): both(a, b) { by rw(ha, hb) }
 
-    theorem either_from(a, b: Bool, side: Bool, h: choose(side, a, b) == true): either(a, b) == true {
-        match side generalizing (h) {
-            true => eq_subst_l(|z: Bool| either(z, b) == true, h, Refl()),
+    theorem either_from(a, b: Bool, side: Bool, h: choose(side, a, b)): either(a, b) {
+        match side {
+            true => eq_subst_l(λ(z: Bool) => either(z, b), h, Refl()),
             false => match a {
                 false => h,
                 true => Refl()
@@ -89,17 +89,17 @@ namespace Kernel {
         }
     }
 
-    theorem level_weaken(x, a, b: LevelExpr, side: Bool, h: level_le(x, choose(side, a, b)) == true): level_le(x, Max(a, b)) == true {
-        match x generalizing (h) {
-            Lit(n) => match side generalizing (h) {
+    theorem level_weaken(x, a, b: LevelExpr, side: Bool, h: level_le(x, choose(side, a, b))): level_le(x, Max(a, b)) {
+        match x {
+            Lit(n) => match side {
                 true => either_from(literal_le(n, a), literal_le(n, b), true, h),
                 false => either_from(literal_le(n, a), literal_le(n, b), false, h),
             },
-            Wide(k) => match side generalizing (h) {
+            Wide(k) => match side {
                 true => either_from(wide_le(k, a), wide_le(k, b), true, h),
                 false => either_from(wide_le(k, a), wide_le(k, b), false, h),
             },
-            Atom(p, k) => match side generalizing (h) {
+            Atom(p, k) => match side {
                 true => either_from(covers(a, p, k), covers(b, p, k), true, h),
                 false => either_from(covers(a, p, k), covers(b, p, k), false, h),
             },
@@ -107,7 +107,7 @@ namespace Kernel {
         }
     }
 
-    theorem level_le_refl(x: LevelExpr): level_le(x, x) == true {
+    theorem level_le_refl(x: LevelExpr): level_le(x, x) {
         match x {
             Lit(n) => literal_le_refl(n),
             Wide(k) => digits_refl(k),
@@ -117,31 +117,31 @@ namespace Kernel {
     }
 
     // The traversal maps universe arguments even when the action is pure lifting.
-    theorem levels_id(ls: Levels): map_levels(ls, |l: LevelExpr| l) == ls {
+    theorem levels_id(ls: Levels): map_levels(ls, λ(l: LevelExpr) => l) = ls {
         match ls {
             NoneL => Refl(),
-            MoreL(l, r) with (ih) => cong(|s: Levels| MoreL(l, s), map_levels(r, |x: LevelExpr| x), r, ih),
+            MoreL(l, r) with (ih) => cong(λ(s: Levels) => MoreL(l, s), map_levels(r, λ(x: LevelExpr) => x), r, ih),
         }
     }
 
-    theorem const_id(i: Nat, ls: Levels): Const(i, map_levels(ls, |l: LevelExpr| l)) == Const(i, ls) { by rw(levels_id(ls)) }
+    theorem const_id(i: ℕ, ls: Levels): Const(i, map_levels(ls, λ(l: LevelExpr) => l)) = Const(i, ls) { by rw(levels_id(ls)) }
 
-    theorem congr1(k: Expr → Expr, { a, a1: Expr }, ha: a == a1): k(a) == k(a1) { by rw(ha) }
+    theorem congr1(k: Expr → Expr, { a, a1: Expr }, ha: a = a1): k(a) = k(a1) { by rw(ha) }
 
-    theorem congr2(k: Expr → Expr → Expr, { a, b, a1, b1: Expr }, ha: a == a1, hb: b == b1): k(a, b) == k(a1, b1) { by rw(ha, hb) }
+    theorem congr2(k: Expr → Expr → Expr, { a, b, a1, b1: Expr }, ha: a = a1, hb: b = b1): k(a, b) = k(a1, b1) { by rw(ha, hb) }
 
-    theorem congr3(k: Expr → Expr → Expr → Expr, { a, b, c, a1, b1, c1: Expr }, ha: a == a1, hb: b == b1, hc: c == c1): k(a, b, c) == k(a1, b1, c1) { by rw(ha, hb, hc) }
+    theorem congr3(k: Expr → Expr → Expr → Expr, { a, b, c, a1, b1, c1: Expr }, ha: a = a1, hb: b = b1, hc: c = c1): k(a, b, c) = k(a1, b1, c1) { by rw(ha, hb, hc) }
 
-    theorem congr4(k: Expr → Expr → Expr → Expr → Expr, { a, b, c, d, a1, b1, c1, d1: Expr }, ha: a == a1, hb: b == b1, hc: c == c1, hd: d == d1): k(a, b, c, d) == k(a1, b1, c1, d1) { by rw(ha, hb, hc, hd) }
+    theorem congr4(k: Expr → Expr → Expr → Expr → Expr, { a, b, c, d, a1, b1, c1, d1: Expr }, ha: a = a1, hb: b = b1, hc: c = c1, hd: d = d1): k(a, b, c, d) = k(a1, b1, c1, d1) { by rw(ha, hb, hc, hd) }
 
-    theorem choose_var(b: Bool, i: Nat): choose(b, Var(i), Var(i)) == Var(i) {
+    theorem choose_var(b: Bool, i: ℕ): choose(b, Var(i), Var(i)) = Var(i) {
         match b {
             true => Refl(),
             false => Refl()
         }
     }
 
-    theorem shift_zero(e: Expr, d: Nat): shift(e, 0, d) == e {
+    theorem shift_zero(e: Expr, d: ℕ): shift(e, 0, d) = e {
         match e generalizing (d) {
             Var(i) => choose_var(le(d, i), i),
             Pi(_, _) with (f, g) => congr2(Pi, f(d), g(Succ(d))),
@@ -166,38 +166,38 @@ namespace Kernel {
         }
     }
 
-    theorem kernel_plus_assoc(i, a, b: Nat): plus(plus(i, a), b) == plus(i, plus(a, b)) {
+    theorem kernel_plus_assoc(i, a, b: ℕ): plus(plus(i, a), b) = plus(i, plus(a, b)) {
         match b {
-            Zero => Refl(),
-            Succ(k) with (ih) => nat_cong(|n: Nat| Succ(n), plus(plus(i, a), k), plus(i, plus(a, k)), ih),
+            0 => Refl(),
+            k + 1 with (ih) => nat_cong(λ(n: ℕ) => Succ(n), plus(plus(i, a), k), plus(i, plus(a, k)), ih),
         }
     }
 
-    theorem kernel_plus_le(i, a: Nat): i <= plus(i, a) {
+    theorem kernel_plus_le(i, a: ℕ): i <= plus(i, a) {
         match a {
-            Zero => le_refl(i),
-            Succ(k) with (ih) => le_succ_r(i, plus(i, k), ih)
+            0 => le_refl(i),
+            k + 1 with (ih) => le_succ_r(i, plus(i, k), ih)
         }
     }
 
-    theorem shift_above(d, i, a: Nat, h: le(d, i) == true): shift_var(a, d, i) == Var(plus(i, a)) { cong(|b: Bool| choose(b, Var(plus(i, a)), Var(i)), le(d, i), true, h) }
+    theorem shift_above(d, i, a: ℕ, h: le(d, i)): shift_var(a, d, i) = Var(plus(i, a)) { cong(λ(b: Bool) => choose(b, Var(plus(i, a)), Var(i)), le(d, i), true, h) }
 
-    theorem shift_below(d, i, a: Nat, h: le(d, i) == false): shift_var(a, d, i) == Var(i) { cong(|b: Bool| choose(b, Var(plus(i, a)), Var(i)), le(d, i), false, h) }
+    theorem shift_below(d, i, a: ℕ, h: le(d, i) = false): shift_var(a, d, i) = Var(i) { cong(λ(b: Bool) => choose(b, Var(plus(i, a)), Var(i)), le(d, i), false, h) }
 
-    theorem shift_above_add(d, i, a, b: Nat, h: d <= i): shift(Var(plus(i, a)), b, d) == Var(plus(i, plus(a, b))) { trans(shift_var(b, d, plus(i, a)), Var(plus(plus(i, a), b)), Var(plus(i, plus(a, b))), shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a), le_trans(d, i, plus(i, a), h, kernel_plus_le(i, a)))), cong(Var, plus(plus(i, a), b), plus(i, plus(a, b)), kernel_plus_assoc(i, a, b))) }
+    theorem shift_above_add(d, i, a, b: ℕ, h: d <= i): shift(Var(plus(i, a)), b, d) = Var(plus(i, plus(a, b))) { trans(shift_var(b, d, plus(i, a)), Var(plus(plus(i, a), b)), Var(plus(i, plus(a, b))), shift_above(d, plus(i, a), b, kernel_le_true(d, plus(i, a), le_trans(d, i, plus(i, a), h, kernel_plus_le(i, a)))), cong(Var, plus(plus(i, a), b), plus(i, plus(a, b)), kernel_plus_assoc(i, a, b))) }
 
-    theorem kernel_le_false(d, i: Nat, h: d <= i → Empty): le(d, i) == false { by rw(kernel_le_leb(d, i), reflected_false(leb(d, i), leb_reflects(d, i), h)) }
+    theorem kernel_le_false(d, i: ℕ, h: d <= i → Empty): le(d, i) = false { by rw(kernel_le_leb(d, i), reflected_false(leb(d, i), leb_reflects(d, i), h)) }
 
-    theorem shift_var_below(d, i, a: Nat, h: le(d, i) == false): shift(Var(i), a, d) == Var(i) { shift_below(d, i, a, h) }
+    theorem shift_var_below(d, i, a: ℕ, h: le(d, i) = false): shift(Var(i), a, d) = Var(i) { shift_below(d, i, a, h) }
 
-    theorem shift_var_add(d, i, a, b: Nat): shift(shift_var(a, d, i), b, d) == shift_var(plus(a, b), d, i) {
+    theorem shift_var_add(d, i, a, b: ℕ): shift(shift_var(a, d, i), b, d) = shift_var(plus(a, b), d, i) {
         match le_decb(d, i) {
             Inl(p) => by rw(shift_above(d, i, a, kernel_le_true(d, i, p)), shift_above(d, i, plus(a, b), kernel_le_true(d, i, p)), shift_above_add(d, i, a, b, p)),
             Inr(p) => by rw(shift_below(d, i, a, kernel_le_false(d, i, p)), shift_below(d, i, plus(a, b), kernel_le_false(d, i, p)), shift_var_below(d, i, b, kernel_le_false(d, i, p))),
         }
     }
 
-    theorem shift_add(e: Expr, a, b, d: Nat): shift(shift(e, a, d), b, d) == shift(e, plus(a, b), d) {
+    theorem shift_add(e: Expr, a, b, d: ℕ): shift(shift(e, a, d), b, d) = shift(e, plus(a, b), d) {
         match e generalizing (d) {
             Var(i) => shift_var_add(d, i, a, b),
             Pi(_, _) with (f, g) => congr2(Pi, f(d), g(Succ(d))),
@@ -217,41 +217,41 @@ namespace Kernel {
             EUnsquashEmpty(_) with (f) => congr1(EUnsquashEmpty, f(d)),
             ESucc(_) with (f) => congr1(ESucc, f(d)),
             ElimNat(_, _, _, _) with (f, g, h, j) => congr4(ElimNat, f(d), g(d), h(d), j(d)),
-            Const(i, ls) => const_id(i, map_levels(ls, |l: LevelExpr| l)),
+            Const(i, ls) => const_id(i, map_levels(ls, λ(l: LevelExpr) => l)),
             _ => Refl(),
         }
     }
 
     // A variable is in scope precisely when its index is below the current
     // binder depth. The other constructors require closure of every child.
-    fn ClosedAt(e: Expr, d: Nat) → Sort {
+    fn ClosedAt(e: Expr, d: ℕ) → Sort {
         match e generalizing (d) {
             Var(i) => i < d,
-            Pi(_, _) with (f, g) => And<f(d), g(Succ(d))>,
-            Lam(_, _) with (f, g) => And<f(d), g(Succ(d))>,
-            Sigma(_, _) with (f, g) => And<f(d), g(Succ(d))>,
-            App(_, _) with (f, g) => And<f(d), g(d)>,
-            EPair(_, _, _) with (f, g, h) => And<f(d), And<g(d), h(d)>>,
+            Pi(_, _) with (f, g) => f(d) ∧ g(Succ(d)),
+            Lam(_, _) with (f, g) => f(d) ∧ g(Succ(d)),
+            Sigma(_, _) with (f, g) => f(d) ∧ g(Succ(d)),
+            App(_, _) with (f, g) => f(d) ∧ g(d),
+            EPair(_, _, _) with (f, g, h) => f(d) ∧ g(d) ∧ h(d),
             Fst(_) with (f) => f(d),
             Snd(_) with (f) => f(d),
-            EId(_, _, _) with (f, g, h) => And<f(d), And<g(d), h(d)>>,
-            ERefl(_, _) with (f, g) => And<f(d), g(d)>,
-            EJ(_, _, _) with (f, g, h) => And<f(d), And<g(d), h(d)>>,
+            EId(_, _, _) with (f, g, h) => f(d) ∧ g(d) ∧ h(d),
+            ERefl(_, _) with (f, g) => f(d) ∧ g(d),
+            EJ(_, _, _) with (f, g, h) => f(d) ∧ g(d) ∧ h(d),
             ESquash(_) with (f) => f(d),
-            EMkSquash(_, _) with (f, g) => And<f(d), g(d)>,
-            EElimEmpty(_, _) with (f, g) => And<f(d), g(d)>,
-            EElimSquash(_, _, _) with (f, g, h) => And<f(d), And<g(d), h(d)>>,
+            EMkSquash(_, _) with (f, g) => f(d) ∧ g(d),
+            EElimEmpty(_, _) with (f, g) => f(d) ∧ g(d),
+            EElimSquash(_, _, _) with (f, g, h) => f(d) ∧ g(d) ∧ h(d),
             EUnsquashEmpty(_) with (f) => f(d),
             ESucc(_) with (f) => f(d),
-            ElimNat(_, _, _, _) with (f, g, h, j) => And<f(d), And<g(d), And<h(d), j(d)>>>,
+            ElimNat(_, _, _, _) with (f, g, h, j) => f(d) ∧ g(d) ∧ h(d) ∧ j(d),
             Const(i, ls) => Unit,
             _ => Unit,
         }
     }
 
-    theorem subst_bound(arg: Expr, d, i: Nat, h: i < d): subst_var(arg, d, i) == Var(i) { by rw(reflected_false(same(d, i), same_reflects(d, i), ne_of_gt(d, i, h)), kernel_le_true(i, d, le_of_lt(i, d, h))) }
+    theorem subst_bound(arg: Expr, d, i: ℕ, h: i < d): subst_var(arg, d, i) = Var(i) { by rw(reflected_false(same(d, i), same_reflects(d, i), ne_of_gt(d, i, h)), kernel_le_true(i, d, le_of_lt(i, d, h))) }
 
-    theorem subst_closed_at(e, arg: Expr, d: Nat, h: ClosedAt(e, d)): walk(e, |l: LevelExpr| l, subst_var(arg), d) == e {
+    theorem subst_closed_at(e, arg: Expr, d: ℕ, h: ClosedAt(e, d)): walk(e, λ(l: LevelExpr) => l, subst_var(arg), d) = e {
         match e generalizing (d, h) {
             Var(i) => subst_bound(arg, d, i, h),
             Pi(_, _) with (f, g) => congr2(Pi, f(d, h.left), g(Succ(d), h.right)),
@@ -276,9 +276,9 @@ namespace Kernel {
         }
     }
 
-    theorem subst_closed(e, arg: Expr, h: ClosedAt(e, 0)): subst(e, arg) == e { subst_closed_at(e, arg, 0, h) }
+    theorem subst_closed(e, arg: Expr, h: ClosedAt(e, 0)): subst(e, arg) = e { subst_closed_at(e, arg, 0, h) }
 
-    theorem subst_closed_id(arg: Expr): subst(Lam(ENat, Var(0)), arg) == Lam(ENat, Var(0)) { subst_closed(Lam(ENat, Var(0)), arg, ⟨Triv, le_refl(1)⟩) }
+    theorem subst_closed_id(arg: Expr): subst(Lam(ENat, Var(0)), arg) = Lam(ENat, Var(0)) { subst_closed(Lam(ENat, Var(0)), arg, ⟨Triv, le_refl(1)⟩) }
 
     // Soundness relative to inference and kernel conversion. A successful
     // check supplies an inferred type convertible to the annotation.
@@ -299,7 +299,7 @@ namespace Kernel {
     theorem checked_bit(b: Bool, t: Expr): succeeds::<Expr>(match b {
         true => Ok::<Expr, CheckErr>(t),
         false => Err::<Expr, CheckErr>(Mismatch)
-    }) == b {
+    }) = b {
         match b {
             false => Refl(),
             true => Refl()
@@ -312,7 +312,7 @@ namespace Kernel {
             true => Ok(t),
             false => Err(Mismatch)
         },
-    }) == (match r {
+    }) = (match r {
         Ok(a) => test(a, t),
         Err(_) => false
     }) {
@@ -322,14 +322,14 @@ namespace Kernel {
         }
     }
 
-    theorem expect_spec(env: Table, r: Result<Expr, CheckErr>, t: Expr): succeeds(expect(env, r, t, Ok(t))) == converts(env, r, t) { expect_bit(conv(env, 32), r, t) }
+    theorem expect_spec(env: Table, r: Result<Expr, CheckErr>, t: Expr): succeeds(expect(env, r, t, Ok(t))) = converts(env, r, t) { expect_bit(conv(env, 32), r, t) }
 
-    theorem expect_sound(env: Table, r: Result<Expr, CheckErr>, t, out: Expr, h: expect(env, r, t, Ok(t)) == Ok(out)): converts(env, r, t) == true { trans(converts(env, r, t), succeeds(expect(env, r, t, Ok(t))), true, sym(succeeds(expect(env, r, t, Ok(t))), converts(env, r, t), expect_spec(env, r, t)), cong(succeeds::<Expr>, expect(env, r, t, Ok(t)), Ok(out), h)) }
+    theorem expect_sound(env: Table, r: Result<Expr, CheckErr>, t, out: Expr, h: expect(env, r, t, Ok(t)) = Ok(out)): converts(env, r, t) { trans(converts(env, r, t), succeeds(expect(env, r, t, Ok(t))), true, sym(succeeds(expect(env, r, t, Ok(t))), converts(env, r, t), expect_spec(env, r, t)), cong(succeeds::<Expr>, expect(env, r, t, Ok(t)), Ok(out), h)) }
 
-    theorem check_sound(u: Nat, e, t: Expr, c: Ctx): succeeds(check(u, e, t, c)) == converts(Vacant, infer(Vacant, u, e, c), t) { expect_spec(Vacant, infer(Vacant, u, e, c), t) }
+    theorem check_sound(u: ℕ, e, t: Expr, c: Ctx): succeeds(check(u, e, t, c)) = converts(Vacant, infer(Vacant, u, e, c), t) { expect_spec(Vacant, infer(Vacant, u, e, c), t) }
 
     // The decoder rejects over-depth DAG nodes before inserting them.
-    fn depth_ok(limit: Nat, n: NodeRead) → Bool {
+    fn depth_ok(limit: ℕ, n: NodeRead) → Bool {
         match n {
             BadNode => true,
             ReadNode(_, d, _) => at_most(d, limit)
@@ -339,17 +339,17 @@ namespace Kernel {
     theorem guarded_bit(b: Bool): (match b {
         false => true,
         true => b
-    }) == true {
+    }) = true {
         match b {
             false => Refl(),
             true => Refl()
         }
     }
 
-    theorem guard_commutes(limit: Nat, e: Expr, d: Nat, tail: Cursor, b: Bool): depth_ok(limit, match b {
+    theorem guard_commutes(limit: ℕ, e: Expr, d: ℕ, tail: Cursor, b: Bool): depth_ok(limit, match b {
         false => BadNode,
         true => ReadNode(e, d, tail)
-    }) == (match b {
+    }) = (match b {
         false => true,
         true => at_most(d, limit)
     }) {
@@ -359,10 +359,10 @@ namespace Kernel {
         }
     }
 
-    theorem depth_guard(limit: Nat, e: Expr, d: Nat, tail: Cursor): depth_ok(limit, match at_most(d, limit) {
+    theorem depth_guard(limit: ℕ, e: Expr, d: ℕ, tail: Cursor): depth_ok(limit, match at_most(d, limit) {
         false => BadNode,
         true => ReadNode(e, d, tail)
-    }) == true {
+    }) {
         trans(depth_ok(limit, match at_most(d, limit) {
             false => BadNode,
             true => ReadNode(e, d, tail)
@@ -372,18 +372,18 @@ namespace Kernel {
         }, true, guard_commutes(limit, e, d, tail, at_most(d, limit)), guarded_bit(at_most(d, limit)))
     }
 
-    theorem node_bound(limit: Nat, n: NodeRead): depth_ok(limit, match n {
+    theorem node_bound(limit: ℕ, n: NodeRead): depth_ok(limit, match n {
         BadNode => BadNode,
         ReadNode(e, d, tail) => match at_most(d, limit) {
             false => BadNode,
             true => ReadNode(e, d, tail),
         },
-    }) == true {
+    }) {
         match n {
             BadNode => Refl(),
             ReadNode(e, d, tail) => depth_guard(limit, e, d, tail)
         }
     }
 
-    theorem decoder_sound(tab: Dag, xs: Cursor): depth_ok(160, checked_node(tab, xs)) == true { node_bound(160, node(tab, xs)) }
+    theorem decoder_sound(tab: Dag, xs: Cursor): depth_ok(160, checked_node(tab, xs)) { node_bound(160, node(tab, xs)) }
 }

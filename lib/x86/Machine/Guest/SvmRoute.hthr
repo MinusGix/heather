@@ -17,33 +17,33 @@ import x86::State::Vmcb;
 import x86::Std::Option;
 
 namespace SvmGuest {
-    fn interruptFlag(g: SvmGuest, r: Regs) → Bool { if Vmcb::flag(g.vmcb, Vmcb::vIntrMasking) { SystemFlags::ofBits(Vmcb::word(g.host, Save::rflags)).ie } else { r.systemFlags.ie } }
+    fn interruptFlag(g: SvmGuest, r: Regs) → Bool { if g.vmcb.flag(Vmcb::vIntrMasking) { SystemFlags::ofBits(g.host.word(Save::rflags)).ie } else { r.systemFlags.ie } }
 
     fn acceptsEvents(r: Regs) → Bool { r.virt.gif && beq(r.interruptShadow, InterruptShadow::none) && (! Regs::trapDue(r)) }
 
-    fn takesVirtual(g: SvmGuest, r: Regs) → Bool { acceptsEvents(r) && ((! Vmcb::flag(g.vmcb, Vmcb::vGifEnable)) || Vmcb::flag(g.vmcb, Vmcb::vGif)) }
+    fn takesVirtual(g: SvmGuest, r: Regs) → Bool { acceptsEvents(r) && ((! g.vmcb.flag(Vmcb::vGifEnable)) || g.vmcb.flag(Vmcb::vGif)) }
 
-    fn nmiPending(g: SvmGuest) → Bool { Vmcb::flag(g.vmcb, Vmcb::vNmiEnable) && Vmcb::flag(g.vmcb, Vmcb::vNmi) }
+    fn nmiPending(g: SvmGuest) → Bool { g.vmcb.flag(Vmcb::vNmiEnable) && g.vmcb.flag(Vmcb::vNmi) }
 
-    fn nmiDue(g: SvmGuest, r: Regs) → Bool { nmiPending(g) && (! Vmcb::flag(g.vmcb, Vmcb::vNmiMask)) && takesVirtual(g, r) }
+    fn nmiDue(g: SvmGuest, r: Regs) → Bool { g.nmiPending() && (! g.vmcb.flag(Vmcb::vNmiMask)) && g.takesVirtual(r) }
 
-    fn requested(g: SvmGuest) → Bool { if Vmcb::flag(g.vmcb, Vmcb::avicEnable) { Option::isSome(g.offered) } else { Vmcb::flag(g.vmcb, Vmcb::vIrq) } }
+    fn requested(g: SvmGuest) → Bool { if g.vmcb.flag(Vmcb::avicEnable) { g.offered.isSome() } else { g.vmcb.flag(Vmcb::vIrq) } }
 
-    fn interruptOffered(g: SvmGuest) → Bool { if Vmcb::flag(g.vmcb, Vmcb::avicEnable) { Option::any(|x| blt(Vmcb::vTpr(g.vmcb), Bits::field(x, 4, 4)), g.offered) } else { Vmcb::flag(g.vmcb, Vmcb::vIrq) && (Vmcb::flag(g.vmcb, Vmcb::vIgnTpr) || blt(Vmcb::vTpr(g.vmcb), Vmcb::vIntrPrio(g.vmcb))) } }
+    fn interruptOffered(g: SvmGuest) → Bool { if g.vmcb.flag(Vmcb::avicEnable) { Option::any(λ x => blt(g.vmcb.vTpr(), x.field(4, 4)), g.offered) } else { g.vmcb.flag(Vmcb::vIrq) && (g.vmcb.flag(Vmcb::vIgnTpr) || blt(g.vmcb.vTpr(), g.vmcb.vIntrPrio())) } }
 
-    fn interruptDue(g: SvmGuest, r: Regs) → Bool { interruptOffered(g) && r.systemFlags.ie && takesVirtual(g, r) }
+    fn interruptDue(g: SvmGuest, r: Regs) → Bool { g.interruptOffered() && r.systemFlags.ie && g.takesVirtual(r) }
 
     fn route(g: SvmGuest, r: Regs, z: Arrival) → Route {
         match z {
             init => Route::divert,
-            nmi => Route::unless(Route::divertIf(Vmcb::intercepts(g.vmcb, SvmExit::nmi)), ((r.nmiBlocked || beq(r.interruptShadow, InterruptShadow::movSs)) && (! g.exitsEarly)) || Regs::trapDue(r)),
-            interrupt => Route::unless(Route::divertIf(Vmcb::intercepts(g.vmcb, SvmExit::intr)), ! (interruptFlag(g, r) && (acceptsEvents(r) || (g.exitsEarly && (! Regs::trapDue(r)))))),
+            nmi => Route::divertIf(g.vmcb.intercepts(SvmExit::nmi)).unless(((r.nmiBlocked || beq(r.interruptShadow, InterruptShadow::movSs)) && (! g.exitsEarly)) || Regs::trapDue(r)),
+            interrupt => Route::divertIf(g.vmcb.intercepts(SvmExit::intr)).unless(! (g.interruptFlag(r) && (acceptsEvents(r) || (g.exitsEarly && (! Regs::trapDue(r)))))),
             sipi => Route::deliver,
             user => Route::deliver,
             preemption => Route::deliver,
-            doorbell => Route::unless(Route::divert, ! Vmcb::flag(g.vmcb, Vmcb::avicEnable)),
-            virtualNmi => Route::unless(Route::divert, ! nmiDue(g, r)),
-            owed => Route::unless(Route::divert, ! interruptDue(g, r))
+            doorbell => Route::divert.unless(! g.vmcb.flag(Vmcb::avicEnable)),
+            virtualNmi => Route::divert.unless(! g.nmiDue(r)),
+            owed => Route::divert.unless(! g.interruptDue(r))
         }
     }
 }

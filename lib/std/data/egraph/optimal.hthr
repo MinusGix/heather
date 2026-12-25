@@ -2,40 +2,40 @@ import self::extract;
 
 // A forest fits a list of classes if each term is backed by a live
 // node with the same operation and recursively matching children.
-fn EgFits<Op, R>(ts: ETerms<Op>, g: EGraph<Op, R>, ids: List<Nat>) → Sort {
+fn EgFits<Op, R>(ts: ETerms<Op>, g: EGraph<Op, R>, ids: List<ℕ>) → Sort {
     match ts generalizing (ids) {
-        NoTerms => ids == Nil<Nat>,
+        NoTerms => ids = Nil<ℕ>,
         MoreTerms(op, kids, rest) with (ik, ir) => match ids {
-            Nil => Empty,
-            Cons(r, rs) => ∃ i: Nat, ∃ ks: List<Nat>, Pair<Mem(i, eg_node_ids(g)), Pair<eg_node(g, i) == Some(ENode::mk(op, ks)), Pair<eg_find(g, i) == eg_find(g, r), Pair<ik(ks), ir(rs)>>>>,
+            [] => Empty,
+            [r, ..rs] => ∃ i: ℕ, ∃ ks: List<ℕ>, Mem(i, eg_node_ids(g)) × (eg_node(g, i) = Some(ENode::mk(op, ks))) × (eg_find(g, i) = eg_find(g, r)) × ik(ks) × ir(rs),
         },
     }
 }
 
-fn EgTreeAt<Op, R>(g: EGraph<Op, R>, w: Op → Nat, x: EChoice<Op>, c: Nat) → Sort { Pair<x.cost == w(x.op) + eg_weight(x.kids, w), ∃ i: Nat, ∃ ks: List<Nat>, Pair<Mem(i, eg_node_ids(g)), Pair<eg_node(g, i) == Some(ENode::mk(x.op, ks)), Pair<eg_find(g, i) == c, EgFits(x.kids, g, ks)>>>> }
+fn EgTreeAt<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, x: EChoice<Op>, c: ℕ) → Sort { (x.cost = w(x.op) + eg_weight(x.kids, w)) × ∃ i: ℕ, ∃ ks: List<ℕ>, Mem(i, eg_node_ids(g)) × (eg_node(g, i) = Some(ENode::mk(x.op, ks))) × (eg_find(g, i) = c) × EgFits(x.kids, g, ks) }
 
-fn EgAffordable<Op>(t: DataNatMap<EChoice<Op>>, c, cost: Nat) → Sort { ∃ x: EChoice<Op>, Pair<nat_map_get(t, c) == Some(x), x.cost <= cost> }
+fn EgAffordable<Op>(t: DataNatMap<EChoice<Op>>, c, cost: ℕ) → Sort { ∃ x: EChoice<Op>, (nat_map_get(t, c) = Some(x)) × (x.cost <= cost) }
 
-fn EgImproves<Op>(b, a: DataNatMap<EChoice<Op>>) → Sort { (c: Nat) → (cost: Nat) → EgAffordable(a, c, cost) → EgAffordable(b, c, cost) }
+fn EgImproves<Op>(b, a: DataNatMap<EChoice<Op>>) → Sort { (c: ℕ) → (cost: ℕ) → EgAffordable(a, c, cost) → EgAffordable(b, c, cost) }
 
-fn EgOptimal<Op, R>(g: EGraph<Op, R>, w: Op → Nat, t: DataNatMap<EChoice<Op>>) → Sort { (r: Nat) → (x: EChoice<Op>) → EgTreeAt(g, w, x, eg_find(g, r)) → EgAffordable(t, eg_find(g, r), x.cost) }
+fn EgOptimal<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, t: DataNatMap<EChoice<Op>>) → Sort { (r: ℕ) → (x: EChoice<Op>) → EgTreeAt(g, w, x, eg_find(g, r)) → EgAffordable(t, eg_find(g, r), x.cost) }
 
-theorem eg_cost_weaken<Op>(t: DataNatMap<EChoice<Op>>, c, a, b: Nat, h: a <= b, p: EgAffordable(t, c, a)): EgAffordable(t, c, b) { ⟨p.witness, (p.proof.fst, le_trans(p.witness.cost, a, b, p.proof.snd, h))⟩ }
+theorem eg_cost_weaken<Op>(t: DataNatMap<EChoice<Op>>, c, a, b: ℕ, h: a <= b, p: EgAffordable(t, c, a)): EgAffordable(t, c, b) { ⟨p.witness, (p.proof.fst, le_trans(p.witness.cost, a, b, p.proof.snd, h))⟩ }
 
-theorem eg_optimal_improved<Op, R>(g: EGraph<Op, R>, w: Op → Nat, a, b: DataNatMap<EChoice<Op>>, h: EgOptimal(g, w, a), p: EgImproves(b, a)): EgOptimal(g, w, b) { |r: Nat, x: EChoice<Op>, e: EgTreeAt(g, w, x, eg_find(g, r))| p(eg_find(g, r), x.cost, h(r, x, e)) }
+theorem eg_optimal_improved<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, a, b: DataNatMap<EChoice<Op>>, h: EgOptimal(g, w, a), p: EgImproves(b, a)): EgOptimal(g, w, b) { λ(r: ℕ, x: EChoice<Op>, e: EgTreeAt(g, w, x, eg_find(g, r))) => p(eg_find(g, r), x.cost, h(r, x, e)) }
 
-theorem eg_offer_bound_if<Op>(t: DataNatMap<EChoice<Op>>, i: Nat, x, old: EChoice<Op>, hit: nat_map_get(t, i) == Some(old), b: Bool): leb(old.cost, x.cost) == b → EgAffordable(choose(b, t, nat_map_set(t, i, x)), i, x.cost) {
+theorem eg_offer_bound_if<Op>(t: DataNatMap<EChoice<Op>>, i: ℕ, x, old: EChoice<Op>, hit: nat_map_get(t, i) = Some(old), b: Bool): leb(old.cost, x.cost) = b → EgAffordable(choose(b, t, nat_map_set(t, i, x)), i, x.cost) {
     match b {
-        true => |h: leb(old.cost, x.cost) == true| ⟨old, (hit, le_of_leb(old.cost, x.cost, h))⟩,
-        false => |h: leb(old.cost, x.cost) == false| ⟨x, (nat_map_get_set_same(t, i, x), le_refl(x.cost))⟩,
+        true => λ(h: leb(old.cost, x.cost)) => ⟨old, (hit, le_of_leb(old.cost, x.cost, h))⟩,
+        false => λ(h: leb(old.cost, x.cost) = false) => ⟨x, (nat_map_get_set_same(t, i, x), le_refl(x.cost))⟩,
     }
 }
 
-theorem eg_offer_bound_at<Op>(t: DataNatMap<EChoice<Op>>, i: Nat, x: EChoice<Op>, o: Option<EChoice<Op>>): nat_map_get(t, i) == o → EgAffordable(eg_offer_at(t, i, x, o), i, x.cost) {
+theorem eg_offer_bound_at<Op>(t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, o: Option<EChoice<Op>>): nat_map_get(t, i) = o → EgAffordable(eg_offer_at(t, i, x, o), i, x.cost) {
     match o {
-        None => |h: nat_map_get(t, i) == None<EChoice<Op>>| ⟨x, (nat_map_get_set_same(t, i, x), le_refl(x.cost))⟩,
-        Some(old) => |h: nat_map_get(t, i) == Some(old)| eg_offer_bound_if(t, i, x, old, h, leb(old.cost, x.cost), Refl()),
+        None => λ(h: nat_map_get(t, i) = None<EChoice<Op>>) => ⟨x, (nat_map_get_set_same(t, i, x), le_refl(x.cost))⟩,
+        Some(old) => λ(h: nat_map_get(t, i) = Some(old)) => eg_offer_bound_if(t, i, x, old, h, leb(old.cost, x.cost), Refl()),
     }
 }
 
-theorem eg_offer_bound<Op>(t: DataNatMap<EChoice<Op>>, i: Nat, x: EChoice<Op>): EgAffordable(eg_offer(t, i, x), i, x.cost) { eg_offer_bound_at(t, i, x, nat_map_get(t, i), Refl()) }
+theorem eg_offer_bound<Op>(t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>): EgAffordable(eg_offer(t, i, x), i, x.cost) { eg_offer_bound_at(t, i, x, nat_map_get(t, i), Refl()) }

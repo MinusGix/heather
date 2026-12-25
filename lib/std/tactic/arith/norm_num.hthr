@@ -8,21 +8,21 @@ fn norm_num_yes() → Bool { true }
 
 fn norm_num_no() → Bool { false }
 
-theorem norm_num_true(): norm_num_yes() == true = Refl();
+theorem norm_num_true(): norm_num_yes() { Refl() }
 
-theorem norm_num_false(): norm_num_no() == false = Refl();
+theorem norm_num_false(): norm_num_no() = false { Refl() }
 
-fn norm_num_nat_ltb(n, m: Nat) → Bool { leb(Succ(n), m) }
+fn norm_num_nat_ltb(n, m: ℕ) → Bool { leb(Succ(n), m) }
 
-theorem norm_num_nat_lt(n, m: Nat, h: norm_num_nat_ltb(n, m) == true): n < m = le_of_leb(Succ(n), m, h);
+theorem norm_num_nat_lt(n, m: ℕ, h: norm_num_nat_ltb(n, m)): n < m { le_of_leb(Succ(n), m, h) }
 
-theorem norm_num_nat_not_lt(n, m: Nat, h: norm_num_nat_ltb(n, m) == false): n < m → Empty = not_le_of_leb(Succ(n), m, h);
+theorem norm_num_nat_not_lt(n, m: ℕ, h: norm_num_nat_ltb(n, m) = false): n < m → Empty { not_le_of_leb(Succ(n), m, h) }
 
 fn norm_num_int_ltb(a, b: Int) → Bool { ileb(isucc(a), b) }
 
-theorem norm_num_int_lt(a, b: Int, h: norm_num_int_ltb(a, b) == true): iLt(a, b) = ile_of_leb(isucc(a), b, h);
+theorem norm_num_int_lt(a, b: Int, h: norm_num_int_ltb(a, b)): iLt(a, b) { ile_of_leb(isucc(a), b, h) }
 
-theorem norm_num_int_not_lt(a, b: Int, h: norm_num_int_ltb(a, b) == false): iLt(a, b) → Empty = inot_le_of_leb(isucc(a), b, h);
+theorem norm_num_int_not_lt(a, b: Int, h: norm_num_int_ltb(a, b) = false): iLt(a, b) → Empty { inot_le_of_leb(isucc(a), b, h) }
 
 // One alternative requires every verdict to have the requested value.
 // A stuck verdict refutes neither branch.
@@ -41,8 +41,8 @@ inductive NormNumResult {
 
 struct NormNumEval {
     test: Expr → Option<Bool>,
-    yes: Nat,
-    no: Nat
+    yes: ℕ,
+    no: ℕ
 }
 
 fn norm_num_matches(ev: NormNumEval, v: Expr, want: Bool) → Bool {
@@ -54,24 +54,24 @@ fn norm_num_matches(ev: NormNumEval, v: Expr, want: Bool) → Bool {
 
 fn norm_num_all(ev: NormNumEval, vs: List<Expr>, want: Bool) → Bool {
     match vs {
-        Nil => true,
-        Cons(v, t) with (ih) => both(norm_num_matches(ev, v, want), ih)
+        [] => true,
+        [v, ..t] with (ih) => both(norm_num_matches(ev, v, want), ih)
     }
 }
 
 fn norm_num_any(ev: NormNumEval, vs: List<Expr>, want: Bool) → Bool {
     match vs {
-        Nil => false,
-        Cons(v, t) with (ih) => either(norm_num_matches(ev, v, want), ih)
+        [] => false,
+        [v, ..t] with (ih) => either(norm_num_matches(ev, v, want), ih)
     }
 }
 
-fn norm_num_proofs(vs: List<Expr>, proof: Expr) → List<Expr> { vs.map(|v: Expr| proof) }
+fn norm_num_proofs(vs: List<Expr>, proof: Expr) → List<Expr> { vs.map(λ(v: Expr) => proof) }
 
 fn norm_num_first(ev: NormNumEval, cs: List<NormNumCheck>) → NormNumResult {
     match cs {
-        Nil => NNRefuted,
-        Cons(c, t) with (ih) => match norm_num_all(ev, c.verdicts, c.want) {
+        [] => NNRefuted,
+        [c, ..t] with (ih) => match norm_num_all(ev, c.verdicts, c.want) {
             true => NNProof(apply_all(c.closer, norm_num_proofs(c.verdicts, Global(choose(c.want, ev.yes, ev.no))))),
             false => match norm_num_any(ev, c.verdicts, neg(c.want)) {
                 true => ih,
@@ -108,15 +108,15 @@ struct NormNumAt {
 }
 
 struct NormNumLaw {
-    test: Nat,
-    positive: Nat,
-    negative: Nat
+    test: ℕ,
+    positive: ℕ,
+    negative: ℕ
 }
 
 struct NormNumApart {
-    below: Nat,
-    above: Nat,
-    neither: Nat
+    below: ℕ,
+    above: ℕ,
+    neither: ℕ
 }
 
 struct NormNumNames {
@@ -132,11 +132,11 @@ struct NormNumSides {
     args: List<Expr>
 }
 
-fn norm_num_call(g: Nat, args: List<Expr>) → Expr { apply_all(Global(g), args) }
+fn norm_num_call(g: ℕ, args: List<Expr>) → Expr { apply_all(Global(g), args) }
 
 fn norm_num_one(law: NormNumLaw, negative: Bool, sides: NormNumSides) → List<NormNumCheck> {
-    let verdict = norm_num_call(law.test, [sides.left, sides.right]);
-    let closer = norm_num_call(choose(negative, law.negative, law.positive), sides.args);
+    let verdict := norm_num_call(law.test, [sides.left, sides.right]);
+    let closer := norm_num_call(choose(negative, law.negative, law.positive), sides.args);
     [NormNumCheck::mk([verdict], neg(negative), closer)]
 }
 
@@ -146,10 +146,10 @@ fn norm_num_checks(names: NormNumNames, rel: NormNumRel, negative: Bool, sides: 
         NNLe => norm_num_one(names.le, negative, sides),
         NNLt => norm_num_one(names.lt, negative, sides),
         NNApart => match names.apart {
-            None => Nil,
+            None => [],
             Some(a) => {
-                let lo = norm_num_call(names.lt.test, [sides.left, sides.right]);
-                let hi = norm_num_call(names.lt.test, [sides.right, sides.left]);
+                let lo := norm_num_call(names.lt.test, [sides.left, sides.right]);
+                let hi := norm_num_call(names.lt.test, [sides.right, sides.left]);
                 match negative {
                     false => [NormNumCheck::mk([lo], true, norm_num_call(a.below, sides.args)), NormNumCheck::mk([hi], true, norm_num_call(a.above, sides.args))],
                     true => [NormNumCheck::mk([lo, hi], false, norm_num_call(a.neither, sides.args))],
@@ -168,48 +168,48 @@ struct NormNumRead {
 }
 
 struct NormNumRealHeads {
-    rational: Nat,
-    leaf: Nat,
-    two: Nat,
-    at: Nat,
-    refl: Nat,
-    value: Nat
+    rational: ℕ,
+    leaf: ℕ,
+    two: ℕ,
+    at: ℕ,
+    refl: ℕ,
+    value: ℕ
 }
 
 inductive NormNumOp {
     NNEmbed(q: Expr),
-    NNUnary(op: Nat, arg: Nat, exponent: Option<Expr>),
-    NNBinary(op: Nat, a: Nat, b: Nat),
-    NNPartial(op: Nat, arg: Nat, value: Expr, params: List<Expr>),
-    NNRange(op: Nat, unit: Expr, terms: List<Nat>),
+    NNUnary(op: ℕ, arg: ℕ, exponent: Option<Expr>),
+    NNBinary(op: ℕ, a: ℕ, b: ℕ),
+    NNPartial(op: ℕ, arg: ℕ, value: Expr, params: List<Expr>),
+    NNRange(op: ℕ, unit: Expr, terms: List<ℕ>),
     NNOpaque,
 }
 
 fn norm_num_exact(h: NormNumRealHeads, q: Expr) → NormNumRead { NormNumRead::mk(App(Global(h.rational), q), Global(h.leaf)) }
 
-fn norm_num_two(h: NormNumRealHeads, op: Nat, a, b: NormNumRead) → NormNumRead { NormNumRead::mk(norm_num_call(op, [a.tree, b.tree]), norm_num_call(h.two, [a.tree, b.tree, a.wf, b.wf])) }
+fn norm_num_two(h: NormNumRealHeads, op: ℕ, a, b: NormNumRead) → NormNumRead { NormNumRead::mk(norm_num_call(op, [a.tree, b.tree]), norm_num_call(h.two, [a.tree, b.tree, a.wf, b.wf])) }
 
-fn norm_num_at_real(h: NormNumRealHeads, op: Nat, a: NormNumRead, x: Expr, params: List<Expr>) → NormNumRead { NormNumRead::mk(norm_num_call(op, Cons(a.tree, Cons(x, params))), norm_num_call(h.at, [a.tree, x, App(Global(h.refl), x), a.wf])) }
+fn norm_num_at_real(h: NormNumRealHeads, op: ℕ, a: NormNumRead, x: Expr, params: List<Expr>) → NormNumRead { NormNumRead::mk(norm_num_call(op, [a.tree, x, ..params]), norm_num_call(h.at, [a.tree, x, App(Global(h.refl), x), a.wf])) }
 
-fn norm_num_terms(h: NormNumRealHeads, read: Nat → Option<NormNumRead>, op: Nat, terms: List<Nat>, acc: NormNumRead) → Option<NormNumRead> {
+fn norm_num_terms(h: NormNumRealHeads, read: ℕ → Option<NormNumRead>, op: ℕ, terms: List<ℕ>, acc: NormNumRead) → Option<NormNumRead> {
     match terms generalizing (acc) {
-        Nil => Some(acc),
-        Cons(i, t) with (ih) => match read(i) {
+        [] => Some(acc),
+        [i, ..t] with (ih) => match read(i) {
             None => None,
             Some(a) => ih(norm_num_two(h, op, acc, a)),
         },
     }
 }
 
-fn norm_num_reify(h: NormNumRealHeads, view: Nat → NormNumOp, fuel, i: Nat) → Option<NormNumRead> {
+fn norm_num_reify(h: NormNumRealHeads, view: ℕ → NormNumOp, fuel, i: ℕ) → Option<NormNumRead> {
     match fuel generalizing (i) {
-        Zero => None,
-        Succ(k) with (ih) => match view(i) {
+        0 => None,
+        k + 1 with (ih) => match view(i) {
             NNEmbed(q) => Some(norm_num_exact(h, q)),
             NNUnary(op, arg, exponent) => match ih(arg) {
                 None => None,
                 Some(a) => {
-                    let f = App(Global(op), a.tree);
+                    let f := App(Global(op), a.tree);
                     Some(NormNumRead::mk(match exponent {
                         None => f,
                         Some(e) => App(f, e)
@@ -233,7 +233,7 @@ fn norm_num_reify(h: NormNumRealHeads, view: Nat → NormNumOp, fuel, i: Nat) �
     }
 }
 
-fn norm_num_real_sides(h: NormNumRealHeads, view: Nat → NormNumOp, fuel, l, r: Nat) → Option<NormNumSides> {
+fn norm_num_real_sides(h: NormNumRealHeads, view: ℕ → NormNumOp, fuel, l, r: ℕ) → Option<NormNumSides> {
     match norm_num_reify(h, view, fuel, l) {
         None => None,
         Some(a) => match norm_num_reify(h, view, fuel, r) {
@@ -249,23 +249,23 @@ fn norm_num_real_sides(h: NormNumRealHeads, view: Nat → NormNumOp, fuel, l, r:
 struct NormNumContext {
     ev: NormNumEval,
     names: NormNumCarrier → Option<NormNumNames>,
-    relation: Nat → Option<NormNumAt>,
-    type_of: Nat → Option<NormNumCarrier>,
-    not_id: Option<Nat>,
-    open_eq: Nat → Option<Pair<Nat, Nat>>,
-    dyadic: Option<Nat>,
-    finite: Option<Nat>,
-    format: Nat → Option<Expr>,
-    real: Nat → Nat → Option<NormNumSides>,
+    relation: ℕ → Option<NormNumAt>,
+    type_of: ℕ → Option<NormNumCarrier>,
+    not_id: Option<ℕ>,
+    open_eq: ℕ → Option<ℕ × ℕ>,
+    dyadic: Option<ℕ>,
+    finite: Option<ℕ>,
+    format: ℕ → Option<Expr>,
+    real: ℕ → ℕ → Option<NormNumSides>,
 }
 
 fn norm_num_values(a, b: Expr) → NormNumSides { NormNumSides::mk(a, b, [a, b]) }
 
 fn norm_num_project(f, a, b: Expr) → NormNumSides { norm_num_values(App(f, a), App(f, b)) }
 
-fn norm_num_sides(ctx: NormNumContext, carrier: NormNumCarrier, s: SnapInfo, l, r: Nat) → Option<NormNumSides> {
-    let a = Hd(handle_of(s, l));
-    let b = Hd(handle_of(s, r));
+fn norm_num_sides(ctx: NormNumContext, carrier: NormNumCarrier, s: SnapInfo, l, r: ℕ) → Option<NormNumSides> {
+    let a := Hd(handle_of(s, l));
+    let b := Hd(handle_of(s, r));
     match carrier {
         NCNat => Some(norm_num_values(a, b)),
         NCInt => Some(norm_num_values(a, b)),
@@ -285,23 +285,23 @@ fn norm_num_sides(ctx: NormNumContext, carrier: NormNumCarrier, s: SnapInfo, l, 
     }
 }
 
-fn norm_num_rel(ctx: NormNumContext, s: SnapInfo, at: NormNumAt, negative: Bool, pair: Pair<Nat, Nat>) → NormNumResult {
-    match both(Option::is_some(node(s, pair.fst)), Option::is_some(node(s, pair.snd))) {
+fn norm_num_rel(ctx: NormNumContext, s: SnapInfo, at: NormNumAt, negative: Bool, pair: ℕ × ℕ) → NormNumResult {
+    match both(node(s, pair.fst).is_some(), node(s, pair.snd).is_some()) {
         false => NNUnsupported,
         true => match ctx.names(at.carrier) {
             None => NNUnsupported,
             Some(names) => match norm_num_sides(ctx, at.carrier, s, pair.fst, pair.snd) {
                 None => NNStuck,
                 Some(sides) => match norm_num_checks(names, at.rel, negative, sides) {
-                    Nil => NNUnsupported,
-                    Cons(c, cs) => norm_num_first(ctx.ev, Cons(c, cs)),
+                    [] => NNUnsupported,
+                    [c, ..cs] => norm_num_first(ctx.ev, [c, ..cs]),
                 },
             },
         },
     }
 }
 
-fn norm_num_eq(ctx: NormNumContext, s: SnapInfo, pair: Pair<Nat, Nat>, negative: Bool) → NormNumResult {
+fn norm_num_eq(ctx: NormNumContext, s: SnapInfo, pair: ℕ × ℕ, negative: Bool) → NormNumResult {
     match ctx.type_of(pair.fst) {
         None => NNUnsupported,
         Some(carrier) => match carrier {
@@ -315,7 +315,7 @@ fn norm_num_eq(ctx: NormNumContext, s: SnapInfo, pair: Pair<Nat, Nat>, negative:
     }
 }
 
-fn norm_num_plan(ctx: NormNumContext, s: SnapInfo, target: Nat, negative: Bool) → NormNumResult {
+fn norm_num_plan(ctx: NormNumContext, s: SnapInfo, target: ℕ, negative: Bool) → NormNumResult {
     match two_args(args_of(s, target)) {
         None => NNUnsupported,
         Some(pair) => match head_of(s, target) {
@@ -334,14 +334,14 @@ fn norm_num_plan(ctx: NormNumContext, s: SnapInfo, target: Nat, negative: Bool) 
 }
 
 // A coded equality may only be visible after opening the negation binder.
-fn norm_num_negated_eq(ctx: NormNumContext, s: SnapInfo, target: Nat) → NormNumResult {
+fn norm_num_negated_eq(ctx: NormNumContext, s: SnapInfo, target: ℕ) → NormNumResult {
     match ctx.open_eq(target) {
         None => NNUnsupported,
         Some(pair) => norm_num_eq(ctx, s, pair, true)
     }
 }
 
-fn norm_num_at(ctx: NormNumContext, s: SnapInfo, target: Nat) → NormNumResult {
+fn norm_num_at(ctx: NormNumContext, s: SnapInfo, target: ℕ) → NormNumResult {
     match is_global(head_of(s, target), ctx.not_id) {
         false => norm_num_plan(ctx, s, target, false),
         true => match one_arg(args_of(s, target)) {
@@ -359,17 +359,17 @@ fn norm_num_at(ctx: NormNumContext, s: SnapInfo, target: Nat) → NormNumResult 
 fn norm_num(ctx: NormNumContext, s: SnapInfo) → NormNumResult { norm_num_at(ctx, s, s.target) }
 
 // Check applications of the four strict-order closers at closed expressions.
-theorem norm_num_nat_example(): mul(2, 3) < 7 = norm_num_nat_lt(mul(2, 3), 7, norm_num_true());
+theorem norm_num_nat_example(): mul(2, 3) < 7 { norm_num_nat_lt(mul(2, 3), 7, norm_num_true) }
 
-theorem norm_num_nat_neg_example(): 5 < 5 → Empty = norm_num_nat_not_lt(5, 5, norm_num_false());
+theorem norm_num_nat_neg_example(): 5 < 5 → Empty { norm_num_nat_not_lt(5, 5, norm_num_false) }
 
-theorem norm_num_int_example(): iLt(iadd(NegSucc(2), OfNat(1)), OfNat(0)) = norm_num_int_lt(iadd(NegSucc(2), OfNat(1)), OfNat(0), norm_num_true());
+theorem norm_num_int_example(): iLt(iadd(NegSucc(2), OfNat(1)), OfNat(0)) { norm_num_int_lt(iadd(NegSucc(2), OfNat(1)), OfNat(0), norm_num_true) }
 
-theorem norm_num_int_neg_example(): iLt(OfNat(0), NegSucc(0)) → Empty = norm_num_int_not_lt(OfNat(0), NegSucc(0), norm_num_false());
+theorem norm_num_int_neg_example(): iLt(OfNat(0), NegSucc(0)) → Empty { norm_num_int_not_lt(OfNat(0), NegSucc(0), norm_num_false) }
 
-theorem norm_num_rat_example(): rSame(inv_succ(1), Rat::mk(OfNat(2), 3)) = same_of_bool(inv_succ(1), Rat::mk(OfNat(2), 3), norm_num_true());
+theorem norm_num_rat_example(): rSame(inv_succ(1), Rat::mk(OfNat(2), 3)) { same_of_bool(inv_succ(1), Rat::mk(OfNat(2), 3), norm_num_true) }
 
-theorem norm_num_not_apart_example(): Apart(inv_succ(1), Rat::mk(OfNat(2), 3)) → Empty = not_apart_of_bool(inv_succ(1), Rat::mk(OfNat(2), 3), norm_num_false(), norm_num_false());
+theorem norm_num_not_apart_example(): Apart(inv_succ(1), Rat::mk(OfNat(2), 3)) → Empty { not_apart_of_bool(inv_succ(1), Rat::mk(OfNat(2), 3), norm_num_false, norm_num_false) }
 
 // Two ways to prove apartness. A stuck first alternative must not hide a
 // successful second one. The single negated check needs both verdicts.
@@ -386,19 +386,19 @@ fn norm_num_example_eval(v: Expr) → Option<Bool> {
     }
 }
 
-theorem norm_num_retry(): norm_num_first(NormNumEval::mk(norm_num_example_eval, 1, 2), [NormNumCheck::mk([Blank], true, Global(3)), NormNumCheck::mk([Hd(4)], true, Global(5))]) == NNProof(App(Global(5), Global(1))) = Refl();
+theorem norm_num_retry(): norm_num_first(NormNumEval::mk(norm_num_example_eval, 1, 2), [NormNumCheck::mk([Blank], true, Global(3)), NormNumCheck::mk([Hd(4)], true, Global(5))]) = NNProof(App(Global(5), Global(1))) { Refl() }
 
-theorem norm_num_stuck(): norm_num_first(NormNumEval::mk(norm_num_example_eval, 1, 2), [NormNumCheck::mk([Blank, Global(3)], false, Global(4))]) == NNStuck = Refl();
+theorem norm_num_stuck(): norm_num_first(NormNumEval::mk(norm_num_example_eval, 1, 2), [NormNumCheck::mk([Blank, Global(3)], false, Global(4))]) = NNStuck { Refl() }
 
-theorem norm_num_refuted(): norm_num_first(NormNumEval::mk(norm_num_example_eval, 1, 2), [NormNumCheck::mk([Blank, Hd(3)], false, Global(4))]) == NNRefuted = Refl();
+theorem norm_num_refuted(): norm_num_first(NormNumEval::mk(norm_num_example_eval, 1, 2), [NormNumCheck::mk([Blank, Hd(3)], false, Global(4))]) = NNRefuted { Refl() }
 
 // Exercise the snapshot adapter with handles 5 and 6 bound to the two
 // numerals. Global 7 is strict comparison, 8 is its positive closer.
 fn norm_num_example_ctx() → NormNumContext {
-    let names = NormNumNames::mk(NormNumLaw::mk(1, 2, 3), NormNumLaw::mk(4, 5, 6), NormNumLaw::mk(7, 8, 9), None);
-    NormNumContext::mk(NormNumEval::mk(|v: Expr| Some(norm_num_nat_ltb(2, 3)), 10, 11), |c: NormNumCarrier| Some(names), |g: Nat| Some(NormNumAt::mk(NCNat, NNLt)), |i: Nat| Some(NCNat), None, |i: Nat| None<Pair<Nat, Nat>>, None, None, |i: Nat| None<Expr>, |l, r: Nat| None<NormNumSides>)
+    let names := NormNumNames::mk(NormNumLaw::mk(1, 2, 3), NormNumLaw::mk(4, 5, 6), NormNumLaw::mk(7, 8, 9), None);
+    NormNumContext::mk(NormNumEval::mk(λ(v: Expr) => Some(norm_num_nat_ltb(2, 3)), 10, 11), λ(c: NormNumCarrier) => Some(names), λ(g: ℕ) => Some(NormNumAt::mk(NCNat, NNLt)), λ(i: ℕ) => Some(NCNat), None, λ(i: ℕ) => None<ℕ × ℕ>, None, None, λ(i: ℕ) => None<Expr>, λ(l, r: ℕ) => None<NormNumSides>)
 }
 
-fn norm_num_example_snapshot() → SnapInfo { SnapInfo::mk([SNode::mk(SGlobal(7), [1, 2], 4), SNode::mk(SLit(2), Nil, 5), SNode::mk(SLit(3), Nil, 6)], Nil, 0) }
+fn norm_num_example_snapshot() → SnapInfo { SnapInfo::mk([SNode::mk(SGlobal(7), [1, 2], 4), SNode::mk(SLit(2), [], 5), SNode::mk(SLit(3), [], 6)], [], 0) }
 
-theorem norm_num_snapshot_example(): norm_num(norm_num_example_ctx(), norm_num_example_snapshot()) == NNProof(App(App(App(Global(8), Hd(5)), Hd(6)), Global(10))) = Refl();
+theorem norm_num_snapshot_example(): norm_num(norm_num_example_ctx(), norm_num_example_snapshot()) = NNProof(App(App(App(Global(8), Hd(5)), Hd(6)), Global(10))) { Refl() }

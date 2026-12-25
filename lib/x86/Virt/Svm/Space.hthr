@@ -25,36 +25,36 @@ import x86::Virt::Space;
 namespace Vmcb {
     // APM 2 15.25.5, 15.25.13 and 15.25.14.
     fn space(v: Vmcb, host: Regs) → GuestSpace {
-        let controls: NptControls = NptControls(rogpt = Vmcb::control(v, Vmcb::rogptEnable), gmet = Vmcb::control(v, Vmcb::gmetEnable), sss = Vmcb::control(v, Vmcb::sssEnable) && host.cr4.pae && host.efer.nxe);
-        GuestSpace(asid = Vmcb::guestAsid(v), nested = if Vmcb::nests(v) { Some(NestedPaging::npt(Vmcb::word(v, Vmcb::nestedCr3), controls)) } else { None }, host = Regs::hostPaging(host), pdptes = Nil, refused = None, logRoom = if Vmcb::logs(v) { Some(Space::logRoom(Vmcb::logIndex(v))) } else { None }, sharesMisses = false, apicPage = if Vmcb::xAvic(v) { Some(ApicPage::guest(Vmcb::frame(v, Vmcb::apicBar), Vmcb::frame(v, Vmcb::backingPage))) } else { None })
+        let controls: NptControls := NptControls(rogpt = v.control(Vmcb::rogptEnable), gmet = v.control(Vmcb::gmetEnable), sss = v.control(Vmcb::sssEnable) && host.cr4.pae && host.efer.nxe);
+        GuestSpace(asid = v.guestAsid(), nested = if v.nests() { Some(NestedPaging::npt(v.word(Vmcb::nestedCr3), controls)) } else { None }, host = Regs::hostPaging(host), pdptes = [], refused = None, logRoom = if v.logs() { Some(Space::logRoom(v.logIndex())) } else { None }, sharesMisses = false, apicPage = if v.xAvic() { Some(ApicPage::guest(v.frame(Vmcb::apicBar), v.frame(Vmcb::backingPage))) } else { None })
     }
 
     // NW, CD, PG, CR3, PSE, PAE, PGE, LME, LMA and NXE are the same. APM 2 15.16.
-    fn samePaging(v, old: Vmcb) → Bool { List::all(A = Pair<Nat, Bits(64)>, [(Save::cr0, Masks::bitsAt([29, 30, 31])), (Save::cr3, Masks::everyBit), (Save::cr4, Masks::bitsAt([4, 5, 7])), (Save::efer, Masks::bitsAt([8, 10, 11]))], |x| beq((Vmcb::word(v, x.fst) ⊕ Vmcb::word(old, x.fst)) & x.snd, bv(0, 64))) }
+    fn samePaging(v, old: Vmcb) → Bool { List::all(A = ℕ × Bits(64), [(Save::cr0, Masks::bitsAt([29, 30, 31])), (Save::cr3, Masks::everyBit), (Save::cr4, Masks::bitsAt([4, 5, 7])), (Save::efer, Masks::bitsAt([8, 10, 11]))], λ x => beq((v.word(x.fst) ⊕ old.word(x.fst)) & x.snd, bv(0, 64))) }
 
     // What TLB control asks for, or `none` for a reserved value. APM 2 15.16.1.
     fn flushes(v: Vmcb) → Option<List<TlbFlush>> {
-        let asid = Vmcb::guestAsid(v);
-        List::lookup(Vmcb::tlbCommand(v), [(0, Nil), (1, [TlbFlush::allAsids]), (3, [TlbFlush::oneAsid(asid)]), (7, [TlbFlush::asidKeepGlobals(asid)])])
+        let asid := v.guestAsid();
+        List::lookup(v.tlbCommand(), [(0, []), (1, [TlbFlush::allAsids]), (3, [TlbFlush::oneAsid(asid)]), (7, [TlbFlush::asidKeepGlobals(asid)])])
     }
 }
 
 namespace NestedFault {
     // A fetch may report only its page.
-    fn reported(f: NestedFault) → Sem(Bits(64)) { if Access::isFetch(f.target.access) { Sem::anyOf(NestedFault::physical(f), [Bits::splice(NestedFault::physical(f), 0, bv(0, 12))]) } else { Sem::pure(NestedFault::physical(f)) } }
+    fn reported(f: NestedFault) → Sem(Bits(64)) { if f.target.access.isFetch() { Sem::anyOf(f.physical(), [f.physical().splice(0, bv(0, 12))]) } else { Sem::pure(f.physical()) } }
 
     // The accesses that GMET and SSS check keep the guest's privilege. The SSS mark of a guest's table
     // is usually left out. APM 2 15.25.6.
     fn errorCode(f: NestedFault, r: Paging) → Sem(Bits(64)) {
-        let acc = f.target.access;
-        let byLevel: Bool = match Paging::nested(r) {
-            Some(npt(_, c)) => (c.gmet && Access::isFetch(acc)) || (c.sss && Access::isShadow(acc)),
+        let acc := f.target.access;
+        let byLevel: Bool := match r.nested() {
+            Some(npt(_, c)) => (c.gmet && acc.isFetch()) || (c.sss && acc.isShadow()),
             _ => false
         };
         let wrong <- Sem::showsIf(Choice::trappedFetchLooksUser, byLevel);
-        let table = GuestAccessKind::isTable(f.target.purpose);
+        let table := f.target.purpose.isTable();
         let unmarked <- if table && f.shadow { Sem::pure(! (<- Sem::shows(Choice::svmReportsFree))) } else { Sem::showsIf(Choice::absentEntryUnmarked, f.shadow && bne(f.cause, NestedFaultCause::permissions)) };
-        let fetch <- if r.guest.host.pae && r.guest.host.nxe { Sem::pure(Access::isFetch(acc)) } else { Sem::shows(Choice::nestedFetchMarked) };
-        Sem::pure(Bits::ofFlags(64, [(0, bne(f.cause, NestedFaultCause::notPresent)), (1, Access::stores(acc)), (2, Access::isUser(acc) || (! byLevel) || wrong), (3, beq(f.cause, NestedFaultCause::misconfigured)), (4, fetch), (6, Access::isShadow(acc)), (32, ! table), (33, table), (37, f.shadow && (! unmarked))]))
+        let fetch <- if r.guest.host.pae && r.guest.host.nxe { Sem::pure(acc.isFetch()) } else { Sem::shows(Choice::nestedFetchMarked) };
+        Sem::pure(Bits::ofFlags(64, [(0, bne(f.cause, NestedFaultCause::notPresent)), (1, acc.stores()), (2, acc.isUser() || (! byLevel) || wrong), (3, beq(f.cause, NestedFaultCause::misconfigured)), (4, fetch), (6, acc.isShadow()), (32, ! table), (33, table), (37, f.shadow && (! unmarked))]))
     }
 }

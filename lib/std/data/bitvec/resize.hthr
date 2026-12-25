@@ -4,258 +4,258 @@ import self::nat;
 // Keep the low w digits. Re-encoding at the target width simultaneously
 // implements truncation and unsigned extension.
 namespace BitVec {
-    fn resize({ n: Nat }, x: BitVec(n), w: Nat) → BitVec(w) { ofNat(toNat(x)) }
+    fn resize({ n: ℕ }, x: BitVec(n), w: ℕ) → BitVec(w) { ofNat(x.toNat()) }
 
     // `↑x`, where a word that is at least as long is expected. The value is `x.resize(m)`.
-    fn widen as ↑({ n, m: Nat }, x: BitVec(n), fits: n <= m := by omega) → BitVec(m) { resize(x, m) }
+    fn widen as ↑({ n, m: ℕ }, x: BitVec(n), fits: n <= m := by omega) → BitVec(m) { x.resize(m) }
 
-    fn as_u8({ n: Nat }, x: BitVec(n)) → BitVec(8) { resize(x, 8) }
+    fn as_u8({ n: ℕ }, x: BitVec(n)) → BitVec(8) { x.resize(8) }
 
-    fn as_u16({ n: Nat }, x: BitVec(n)) → BitVec(16) { resize(x, 16) }
+    fn as_u16({ n: ℕ }, x: BitVec(n)) → BitVec(16) { x.resize(16) }
 
-    fn as_u32({ n: Nat }, x: BitVec(n)) → BitVec(32) { resize(x, 32) }
+    fn as_u32({ n: ℕ }, x: BitVec(n)) → BitVec(32) { x.resize(32) }
 
-    fn as_u64({ n: Nat }, x: BitVec(n)) → BitVec(64) { resize(x, 64) }
+    fn as_u64({ n: ℕ }, x: BitVec(n)) → BitVec(64) { x.resize(64) }
 
-    fn zeros_over(n, extra: Nat, x: BitVec(n)) → BitVec(n + extra) { zero_extend(extra, x) }
+    fn zeros_over(n, extra: ℕ, x: BitVec(n)) → BitVec(n + extra) { zero_extend(extra, x) }
 
-    fn zeros_under(n, extra: Nat, x: BitVec(n)) → BitVec(extra + n) { concat(zero(n := extra), x) }
+    fn zeros_under(n, extra: ℕ, x: BitVec(n)) → BitVec(extra + n) { zero(n := extra).concat(x) }
 
-    theorem resize_eq_ofNat_toNat(n, w: Nat, x: BitVec(n)): resize(x, w) == ofNat(toNat(x), n := w) = Refl();
+    theorem resize_eq_ofNat_toNat(n, w: ℕ, x: BitVec(n)): x.resize(w) = ofNat(x.toNat(), n := w) { Refl() }
 
-    theorem resize_self(n: Nat, x: BitVec(n)): resize(x, n) == x = ofNat_toNat(x);
+    theorem resize_self(n: ℕ, x: BitVec(n)): x.resize(n) = x { ofNat_toNat(x) }
 
-    theorem resize_toNat(n, m: Nat, fits: n <= m, x: BitVec(n)): toNat(resize(x, m)) == toNat(x) = toNat_ofNat(m, toNat(x), lt_of_lt_of_le(toNat(x), bv_limit(n), bv_limit(m), toNat_lt_pow(x), pow_le_pow_r(2, n, m, self_succ(1), fits)));
+    theorem resize_toNat(n, m: ℕ, fits: n <= m, x: BitVec(n)): x.resize(m).toNat() = x.toNat() { toNat_ofNat(m, x.toNat(), lt_of_lt_of_le(x.toNat(), bv_limit(n), bv_limit(m), toNat_lt_pow(x), pow_le_pow_r(2, n, m, self_succ(1), fits))) }
 
-    theorem resize_widened(n, m: Nat, fits: n <= m, x: BitVec(n), w: Nat): resize(resize(x, m), w) == resize(x, w) = map_eq(|v: Nat| ofNat(v, n := w), toNat(resize(x, m)), toNat(x), resize_toNat(n, m, fits, x));
+    theorem resize_widened(n, m: ℕ, fits: n <= m, x: BitVec(n), w: ℕ): x.resize(m).resize(w) = x.resize(w) { map_eq(λ(v: ℕ) => ofNat(v, n := w), x.resize(m).toNat(), x.toNat(), resize_toNat(n, m, fits, x)) }
 
-    theorem resize_round_trip(n, m: Nat, fits: n <= m, x: BitVec(n)): resize(resize(x, m), n) == x = resize_widened(n, m, fits, x, n).trans(resize_self(n, x));
+    theorem resize_round_trip(n, m: ℕ, fits: n <= m, x: BitVec(n)): x.resize(m).resize(n) = x { resize_widened(n, m, fits, x, n).trans(resize_self(n, x)) }
 
-    theorem ofNat_narrowed(n, m: Nat, fits: n <= m, v: Nat): resize(ofNat(v, n := m), n) == ofNat(v, n := n) = toNat_inj(resize(ofNat(v, n := m), n), ofNat(v, n := n), nchain(toNat_ofNat_mod(n, toNat(ofNat(v, n := m))), nchain(nunder(|a: Nat| mod(a, bv_limit(n)), toNat_ofNat_mod(m, v)), nchain(mod_mod_of_dvd(v, bv_limit(m), bv_limit(n), pow_two_pos(n), pow_dvd_pow_of_le(2, n, m, self_succ(1), fits)), nflip(toNat_ofNat_mod(n, v))))));
+    theorem ofNat_narrowed(n, m: ℕ, fits: n <= m, v: ℕ): ofNat(v, n := m).resize(n) = ofNat(v, n := n) { toNat_inj(ofNat(v, n := m).resize(n), ofNat(v, n := n), nchain(toNat_ofNat_mod(n, ofNat(v, n := m).toNat()), nchain(nunder(λ(a: ℕ) => mod(a, bv_limit(n)), toNat_ofNat_mod(m, v)), nchain(mod_mod_of_dvd(v, bv_limit(m), bv_limit(n), pow_two_pos(n), pow_dvd_pow_of_le(2, n, m, self_succ(1), fits)), nflip(toNat_ofNat_mod(n, v)))))) }
 
-    theorem resize_narrowed(n, m: Nat, fits: n <= m, { k: Nat }, x: BitVec(k)): resize(resize(x, m), n) == resize(x, n) = ofNat_narrowed(n, m, fits, toNat(x));
+    theorem resize_narrowed(n, m: ℕ, fits: n <= m, { k: ℕ }, x: BitVec(k)): x.resize(m).resize(n) = x.resize(n) { ofNat_narrowed(n, m, fits, x.toNat()) }
 
-    theorem take_low_ofNat(n, m, v: Nat): take_low(n, m, ofNat(v, n := n + m)) == ofNat(v, n := n) {
+    theorem take_low_ofNat(n, m, v: ℕ): take_low(n, m, ofNat(v, n := n + m)) = ofNat(v, n := n) {
         match n generalizing (v) {
-            Zero => Refl(),
-            Succ(k) with (ih) => map_eq(BCons(k, odd_bit(v)), take_low(k, m, ofNat(high_bits(v), n := k + m)), ofNat(high_bits(v), n := k), ih(high_bits(v))),
+            0 => Refl(),
+            k + 1 with (ih) => map_eq(BCons(k, odd_bit(v)), take_low(k, m, ofNat(high_bits(v), n := k + m)), ofNat(high_bits(v), n := k), ih(high_bits(v))),
         }
     }
 
-    theorem resize_truncate(n, extra: Nat, x: BitVec(n + extra)): resize(x, n) == truncate(n, extra, x) = Eq::trans(take_low_ofNat(n, extra, toNat(x)), map_eq(take_low(n, extra), ofNat(toNat(x), n := n + extra), x, ofNat_toNat(x)));
+    theorem resize_truncate(n, extra: ℕ, x: BitVec(n + extra)): x.resize(n) = truncate(n, extra, x) { Eq::trans(take_low_ofNat(n, extra, x.toNat()), map_eq(take_low(n, extra), ofNat(x.toNat(), n := n + extra), x, ofNat_toNat(x))) }
 
-    theorem zeros_over_toNat(n: Nat, x: BitVec(n), extra: Nat): toNat(zeros_over(n, extra, x)) == toNat(x) {
+    theorem zeros_over_toNat(n: ℕ, x: BitVec(n), extra: ℕ): zeros_over(n, extra, x).toNat() = x.toNat() {
         match x {
             BNil => toNat_zero(extra),
-            BCons(k, b, t) with (ih) => nunder(|v: Nat| v + v + of_bit(b), ih),
+            BCons(k, b, t) with (ih) => nunder(λ(v: ℕ) => v + v + of_bit(b), ih),
         }
     }
 
-    theorem resize_zero_extend(n, extra: Nat, x: BitVec(n)): resize(x, n + extra) == zero_extend(extra, x) = toNat_inj(resize(x, n + extra), zero_extend(extra, x), nchain(resize_toNat(n, n + extra, le_add_l(n, extra), x), nflip(zeros_over_toNat(n, x, extra))));
+    theorem resize_zero_extend(n, extra: ℕ, x: BitVec(n)): x.resize(n + extra) = zero_extend(extra, x) { toNat_inj(x.resize(n + extra), zero_extend(extra, x), nchain(resize_toNat(n, n + extra, le_add_l(n, extra), x), nflip(zeros_over_toNat(n, x, extra)))) }
 
-    theorem zeros_over_resize(n, extra: Nat, x: BitVec(n)): zeros_over(n, extra, x) == resize(x, n + extra) = resize_zero_extend(n, extra, x).symm;
+    theorem zeros_over_resize(n, extra: ℕ, x: BitVec(n)): zeros_over(n, extra, x) = x.resize(n + extra) { resize_zero_extend(n, extra, x).symm }
 
-    theorem resize_eq_bit(n, m: Nat, fits: n <= m, a, b: BitVec(n)): eq_bit(resize(a, m), resize(b, m)) == eq_bit(a, b) = cong_args(same, resize_toNat(n, m, fits, a), resize_toNat(n, m, fits, b));
+    theorem resize_eq_bit(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).eq_bit(b.resize(m)) = a.eq_bit(b) { cong_args(same, resize_toNat(n, m, fits, a), resize_toNat(n, m, fits, b)) }
 
-    theorem resize_unsigned_lt_bit(n, m: Nat, fits: n <= m, a, b: BitVec(n)): unsigned_lt_bit(resize(a, m), resize(b, m)) == unsigned_lt_bit(a, b) = cong_args(leb, nunder(|v: Nat| Succ(v), resize_toNat(n, m, fits, a)), resize_toNat(n, m, fits, b));
+    theorem resize_unsigned_lt_bit(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).unsigned_lt_bit(b.resize(m)) = a.unsigned_lt_bit(b) { cong_args(leb, nunder(λ(v: ℕ) => Succ(v), resize_toNat(n, m, fits, a)), resize_toNat(n, m, fits, b)) }
 }
 
-fn bv_product(a, b: Nat) → Nat { mul(a, b) }
+fn bv_product(a, b: ℕ) → ℕ { mul(a, b) }
 
-fn bv_extra(m, n: Nat) → Nat { sub(m, n) }
+fn bv_extra(m, n: ℕ) → ℕ { sub(m, n) }
 
 namespace BitVec {
-    fn low_bits(n, extra: Nat, x: BitVec(n + extra)) → BitVec(n) { take_low(n, extra, x) }
+    fn low_bits(n, extra: ℕ, x: BitVec(n + extra)) → BitVec(n) { take_low(n, extra, x) }
 
-    theorem resize_low_bits(n, extra: Nat, x: BitVec(n + extra)): resize(x, n) == low_bits(n, extra, x) = resize_truncate(n, extra, x);
+    theorem resize_low_bits(n, extra: ℕ, x: BitVec(n + extra)): x.resize(n) = low_bits(n, extra, x) { resize_truncate(n, extra, x) }
 
-    theorem resize_residue(n, m: Nat, fits: n <= m, x: BitVec(m), y: BitVec(n), u, v: Nat, h: toNat(x) == mod(u, bv_limit(m)), e: u == v, g: toNat(y) == mod(v, bv_limit(n))): resize(x, n) == y {
-        let reduce = |a: Nat| mod(a, bv_limit(n));
-        let p = mod_mod_of_dvd(u, bv_limit(m), bv_limit(n), pow_two_pos(n), pow_dvd_pow_of_le(2, n, m, self_succ(1), fits));
-        toNat_inj(resize(x, n), y, nchain(toNat_ofNat_mod(n, toNat(x)), nchain(nunder(reduce, h), nchain(p, nchain(nunder(reduce, e), nflip(g))))))
+    theorem resize_residue(n, m: ℕ, fits: n <= m, x: BitVec(m), y: BitVec(n), u, v: ℕ, h: x.toNat() = mod(u, bv_limit(m)), e: u = v, g: y.toNat() = mod(v, bv_limit(n))): x.resize(n) = y {
+        let reduce := λ(a: ℕ) => mod(a, bv_limit(n));
+        let p := mod_mod_of_dvd(u, bv_limit(m), bv_limit(n), pow_two_pos(n), pow_dvd_pow_of_le(2, n, m, self_succ(1), fits));
+        toNat_inj(x.resize(n), y, nchain(toNat_ofNat_mod(n, x.toNat()), nchain(nunder(reduce, h), nchain(p, nchain(nunder(reduce, e), nflip(g))))))
     }
 
-    theorem toNat_mul_mod({ n: Nat }, a, b: BitVec(n)): toNat(mul(a, b)) == mod(bv_product(toNat(a), toNat(b)), bv_limit(n)) = toNat_ofNat_mod(n, bv_product(toNat(a), toNat(b)));
+    theorem toNat_mul_mod({ n: ℕ }, a, b: BitVec(n)): a.mul(b).toNat() = mod(bv_product(a.toNat(), b.toNat()), bv_limit(n)) { toNat_ofNat_mod(n, bv_product(a.toNat(), b.toNat())) }
 
-    theorem resize_add(n, m: Nat, fits: n <= m, a, b: BitVec(n)): resize(add(resize(a, m), resize(b, m)), n) == add(a, b) {
-        let x = resize(a, m);
-        let y = resize(b, m);
-        resize_residue(n, m, fits, add(x, y), add(a, b), toNat(x) + toNat(y), toNat(a) + toNat(b), toNat_add_mod(x, y), cong_args(|i, j: Nat| i + j, resize_toNat(n, m, fits, a), resize_toNat(n, m, fits, b)), toNat_add_mod(a, b))
+    theorem resize_add(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).add(b.resize(m)).resize(n) = a.add(b) {
+        let x := a.resize(m);
+        let y := b.resize(m);
+        resize_residue(n, m, fits, x.add(y), a.add(b), x.toNat() + y.toNat(), a.toNat() + b.toNat(), toNat_add_mod(x, y), cong_args(λ(i, j: ℕ) => i + j, resize_toNat(n, m, fits, a), resize_toNat(n, m, fits, b)), toNat_add_mod(a, b))
     }
 
-    theorem resize_mul(n, m: Nat, fits: n <= m, a, b: BitVec(n)): resize(mul(resize(a, m), resize(b, m)), n) == mul(a, b) {
-        let x = resize(a, m);
-        let y = resize(b, m);
-        resize_residue(n, m, fits, mul(x, y), mul(a, b), bv_product(toNat(x), toNat(y)), bv_product(toNat(a), toNat(b)), toNat_mul_mod(x, y), cong_args(bv_product, resize_toNat(n, m, fits, a), resize_toNat(n, m, fits, b)), toNat_mul_mod(a, b))
+    theorem resize_mul(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).mul(b.resize(m)).resize(n) = a.mul(b) {
+        let x := a.resize(m);
+        let y := b.resize(m);
+        resize_residue(n, m, fits, x.mul(y), a.mul(b), bv_product(x.toNat(), y.toNat()), bv_product(a.toNat(), b.toNat()), toNat_mul_mod(x, y), cong_args(bv_product, resize_toNat(n, m, fits, a), resize_toNat(n, m, fits, b)), toNat_mul_mod(a, b))
     }
 
-    theorem resize_shift_left(n, m: Nat, fits: n <= m, a: BitVec(n), count: Nat): resize(shift_left(resize(a, m), count), n) == shift_left(a, count) {
-        let x = resize(a, m);
-        resize_residue(n, m, fits, shift_left(x, count), shift_left(a, count), doubled(toNat(x), count), doubled(toNat(a), count), toNat_shift_left_mod(m, x, count), nunder(|i: Nat| doubled(i, count), resize_toNat(n, m, fits, a)), toNat_shift_left_mod(n, a, count))
+    theorem resize_shift_left(n, m: ℕ, fits: n <= m, a: BitVec(n), count: ℕ): a.resize(m).shift_left(count).resize(n) = a.shift_left(count) {
+        let x := a.resize(m);
+        resize_residue(n, m, fits, x.shift_left(count), a.shift_left(count), doubled(x.toNat(), count), doubled(a.toNat(), count), toNat_shift_left_mod(m, x, count), nunder(λ(i: ℕ) => doubled(i, count), resize_toNat(n, m, fits, a)), toNat_shift_left_mod(n, a, count))
     }
 
-    theorem resize_shift_right(n, m: Nat, fits: n <= m, a: BitVec(n), count: Nat): shift_right(resize(a, m), count) == resize(shift_right(a, count), m) {
-        let x = resize(a, m);
-        toNat_inj(shift_right(x, count), resize(shift_right(a, count), m), nchain(toNat_shift_right_shr(m, x, count), nchain(nunder(|i: Nat| shr(i, count), resize_toNat(n, m, fits, a)), nchain(nflip(toNat_shift_right_shr(n, a, count)), nflip(resize_toNat(n, m, fits, shift_right(a, count)))))))
+    theorem resize_shift_right(n, m: ℕ, fits: n <= m, a: BitVec(n), count: ℕ): a.resize(m).shift_right(count) = a.shift_right(count).resize(m) {
+        let x := a.resize(m);
+        toNat_inj(x.shift_right(count), a.shift_right(count).resize(m), nchain(toNat_shift_right_shr(m, x, count), nchain(nunder(λ(i: ℕ) => shr(i, count), resize_toNat(n, m, fits, a)), nchain(nflip(toNat_shift_right_shr(n, a, count)), nflip(resize_toNat(n, m, fits, a.shift_right(count)))))))
     }
 
-    theorem truncate_sub_bits(n, extra: Nat, x, y: BitVec(n + extra), c: Bool): truncate(n, extra, sub_bits(x, y, c)) == sub_bits(truncate(n, extra, x), truncate(n, extra, y), c) {
+    theorem truncate_sub_bits(n, extra: ℕ, x, y: BitVec(n + extra), c: Bool): truncate(n, extra, x.sub_bits(y, c)) = truncate(n, extra, x).sub_bits(truncate(n, extra, y), c) {
         match n generalizing (x, y, c) {
-            Zero => Refl(),
-            Succ(k) with (ih) => {
-                let a = tail_bits(x);
-                let b = tail_bits(y);
-                let d = borrow_next(head_bit(x), head_bit(y), c);
-                let f = |v: BitVec(Succ(k + extra))| truncate(Succ(k), extra, sub_bits(v, y, c));
-                let u = BCons(k + extra, head_bit(x), a);
-                map_eq(f, x, u, cons_head_tail(x)).trans(map_eq(BCons(k, sum_bit(head_bit(x), head_bit(y), c)), truncate(k, extra, sub_bits(a, b, d)), sub_bits(truncate(k, extra, a), truncate(k, extra, b), d), ih(a, b, d)))
+            0 => Refl(),
+            k + 1 with (ih) => {
+                let a := x.tail_bits();
+                let b := y.tail_bits();
+                let d := borrow_next(x.head_bit(), y.head_bit(), c);
+                let f := λ(v: BitVec(Succ(k + extra))) => truncate(Succ(k), extra, v.sub_bits(y, c));
+                let u := BCons(k + extra, x.head_bit(), a);
+                map_eq(f, x, u, cons_head_tail(x)).trans(map_eq(BCons(k, sum_bit(x.head_bit(), y.head_bit(), c)), truncate(k, extra, a.sub_bits(b, d)), truncate(k, extra, a).sub_bits(truncate(k, extra, b), d), ih(a, b, d)))
             },
         }
     }
 
-    theorem truncate_sub(n, extra: Nat, x, y: BitVec(n + extra)): truncate(n, extra, sub(x, y)) == sub(truncate(n, extra, x), truncate(n, extra, y)) = truncate_sub_bits(n, extra, x, y, false);
+    theorem truncate_sub(n, extra: ℕ, x, y: BitVec(n + extra)): truncate(n, extra, x.sub(y)) = truncate(n, extra, x).sub(truncate(n, extra, y)) { truncate_sub_bits(n, extra, x, y, false) }
 
-    theorem resize_sub_extra(n, k: Nat, a, b: BitVec(n)): resize(sub(resize(a, n + k), resize(b, n + k)), n) == sub(a, b) {
-        let x = resize(a, n + k);
-        let y = resize(b, n + k);
-        let u = truncate(n, k, x);
-        let v = truncate(n, k, y);
-        let ax = resize_truncate(n, k, x).symm.trans(resize_round_trip(n, n + k, le_add_l(n, k), a));
-        let byy = resize_truncate(n, k, y).symm.trans(resize_round_trip(n, n + k, le_add_l(n, k), b));
-        resize_truncate(n, k, sub(x, y)).trans(truncate_sub(n, k, x, y).trans(cong_args(|r, s: BitVec(n)| sub(r, s), ax, byy)))
+    theorem resize_sub_extra(n, k: ℕ, a, b: BitVec(n)): a.resize(n + k).sub(b.resize(n + k)).resize(n) = a.sub(b) {
+        let x := a.resize(n + k);
+        let y := b.resize(n + k);
+        let u := truncate(n, k, x);
+        let v := truncate(n, k, y);
+        let ax := resize_truncate(n, k, x).symm.trans(resize_round_trip(n, n + k, le_add_l(n, k), a));
+        let byy := resize_truncate(n, k, y).symm.trans(resize_round_trip(n, n + k, le_add_l(n, k), b));
+        resize_truncate(n, k, x.sub(y)).trans(truncate_sub(n, k, x, y).trans(cong_args(λ(r, s: BitVec(n)) => r.sub(s), ax, byy)))
     }
 
-    theorem resize_sub(n, m: Nat, fits: n <= m, a, b: BitVec(n)): resize(sub(resize(a, m), resize(b, m)), n) == sub(a, b) {
-        let k = bv_extra(m, n);
-        J(|v: Nat, e: n + k == v| resize(sub(resize(a, v), resize(b, v)), n) == sub(a, b), resize_sub_extra(n, k, a, b), le_add(n, m, fits))
+    theorem resize_sub(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).sub(b.resize(m)).resize(n) = a.sub(b) {
+        let k := bv_extra(m, n);
+        J(λ(v: ℕ, e: n + k = v) => a.resize(v).sub(b.resize(v)).resize(n) = a.sub(b), resize_sub_extra(n, k, a, b), le_add(n, m, fits))
     }
 }
 
 // Below the target width, reading a resized word agrees with reading the
 // source using the usual out-of-range value false.
 namespace BitVec {
-    theorem bit_at_ofNat_zero(w, i: Nat): bit_at(ofNat(0, n := w), i) == false {
+    theorem bit_at_ofNat_zero(w, i: ℕ): ofNat(0, n := w).bit_at(i) = false {
         match w generalizing (i) {
-            Zero => Refl(),
-            Succ(j) with (ih) => match i {
-                Zero => Refl(),
-                Succ(l) => ih(l)
+            0 => Refl(),
+            j + 1 with (ih) => match i {
+                0 => Refl(),
+                l + 1 => ih(l)
             },
         }
     }
 
-    theorem bit_at_resize({ n: Nat }, x: BitVec(n), w, i: Nat): i < w → bit_at(resize(x, w), i) == bit_at(x, i) {
+    theorem bit_at_resize({ n: ℕ }, x: BitVec(n), w, i: ℕ): i < w → x.resize(w).bit_at(i) = x.bit_at(i) {
         match x generalizing (w, i) {
             BNil => λ h => bit_at_ofNat_zero(w, i),
             BCons(k, b, t) with (ih) => match w {
-                Zero => λ h => false_elim(nat_succ_not_le_zero(i, h)),
-                Succ(j) => match i {
-                    Zero => λ h => odd_bit_cons(toNat(t), b),
-                    Succ(l) => λ h => {
-                        let f = |v: Nat| bit_at(ofNat(v, n := j), l);
-                        let a = high_bits(toNat(BCons(k, b, t)));
-                        map_eq(f, a, toNat(t), high_bits_cons(toNat(t), b)).trans(ih(j, l, nat_lower_le(Succ(l), j, h)))
+                0 => λ h => false_elim(nat_succ_not_le_zero(i, h)),
+                j + 1 => match i {
+                    0 => λ h => odd_bit_cons(t.toNat(), b),
+                    l + 1 => λ h => {
+                        let f := λ(v: ℕ) => ofNat(v, n := j).bit_at(l);
+                        let a := high_bits(BCons(k, b, t).toNat());
+                        map_eq(f, a, t.toNat(), high_bits_cons(t.toNat(), b)).trans(ih(j, l, nat_lower_le(Succ(l), j, h)))
                     },
                 },
             },
         }
     }
 
-    theorem resize_binary(n, m: Nat, f: Bool → Bool → Bool, z: f(false, false) == false, a, b: BitVec(n)): zip_with(f, resize(a, m), resize(b, m)) == resize(zip_with(f, a, b), m) {
-        let x = resize(a, m);
-        let y = resize(b, m);
-        let u = zip_with(f, x, y);
-        let v = zip_with(f, a, b);
-        ext_bit_at(m, u, resize(v, m), λ i h => {
-            let p = f(bit_at(x, i), bit_at(y, i));
-            let q = f(bit_at(a, i), bit_at(b, i));
+    theorem resize_binary(n, m: ℕ, f: Bool → Bool → Bool, z: f(false, false) = false, a, b: BitVec(n)): zip_with(f, a.resize(m), b.resize(m)) = zip_with(f, a, b).resize(m) {
+        let x := a.resize(m);
+        let y := b.resize(m);
+        let u := zip_with(f, x, y);
+        let v := zip_with(f, a, b);
+        ext_bit_at(m, u, v.resize(m), λ i h => {
+            let p := f(x.bit_at(i), y.bit_at(i));
+            let q := f(a.bit_at(i), b.bit_at(i));
             bit_at_zip(m, f, x, y, i, h).trans(cong_args(f, bit_at_resize(a, m, i, h), bit_at_resize(b, m, i, h)).trans(bit_at_resize(v, m, i, h).trans(bit_at_zip_total(n, f, z, a, b, i)).symm))
         })
     }
 
-    theorem resize_band(n, m: Nat, fits: n <= m, a, b: BitVec(n)): band(resize(a, m), resize(b, m)) == resize(band(a, b), m) = resize_binary(n, m, Bool::and, Refl(), a, b);
+    theorem resize_band(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).band(b.resize(m)) = a.band(b).resize(m) { resize_binary(n, m, Bool::and, Refl(), a, b) }
 
-    theorem band_zero_extend(n, k: Nat, a, b: BitVec(n)): band(zero_extend(k, a), zero_extend(k, b)) == zero_extend(k, band(a, b)) {
-        let f = |x, y: BitVec(n + k)| band(x, y);
-        let r = f(resize(a, n + k), resize(b, n + k));
-        let s = f(zero_extend(k, a), zero_extend(k, b));
-        let t = resize(band(a, b), n + k);
-        Eq::trans(cong_args(f, resize_zero_extend(n, k, a), resize_zero_extend(n, k, b)), resize_band(n, n + k, le_add_l(n, k), a, b).trans(resize_zero_extend(n, k, band(a, b))))
+    theorem band_zero_extend(n, k: ℕ, a, b: BitVec(n)): zero_extend(k, a).band(zero_extend(k, b)) = zero_extend(k, a.band(b)) {
+        let f := λ(x, y: BitVec(n + k)) => x.band(y);
+        let r := f(a.resize(n + k), b.resize(n + k));
+        let s := f(zero_extend(k, a), zero_extend(k, b));
+        let t := a.band(b).resize(n + k);
+        Eq::trans(cong_args(f, resize_zero_extend(n, k, a), resize_zero_extend(n, k, b)), resize_band(n, n + k, le_add_l(n, k), a, b).trans(resize_zero_extend(n, k, a.band(b))))
     }
 
-    theorem resize_bor(n, m: Nat, fits: n <= m, a, b: BitVec(n)): bor(resize(a, m), resize(b, m)) == resize(bor(a, b), m) = resize_binary(n, m, Bool::or, Refl(), a, b);
+    theorem resize_bor(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).bor(b.resize(m)) = a.bor(b).resize(m) { resize_binary(n, m, Bool::or, Refl(), a, b) }
 
-    theorem bor_zero_extend(n, k: Nat, a, b: BitVec(n)): bor(zero_extend(k, a), zero_extend(k, b)) == zero_extend(k, bor(a, b)) {
-        let f = |x, y: BitVec(n + k)| bor(x, y);
-        let r = f(resize(a, n + k), resize(b, n + k));
-        let s = f(zero_extend(k, a), zero_extend(k, b));
-        let t = resize(bor(a, b), n + k);
-        Eq::trans(cong_args(f, resize_zero_extend(n, k, a), resize_zero_extend(n, k, b)), resize_bor(n, n + k, le_add_l(n, k), a, b).trans(resize_zero_extend(n, k, bor(a, b))))
+    theorem bor_zero_extend(n, k: ℕ, a, b: BitVec(n)): zero_extend(k, a).bor(zero_extend(k, b)) = zero_extend(k, a.bor(b)) {
+        let f := λ(x, y: BitVec(n + k)) => x.bor(y);
+        let r := f(a.resize(n + k), b.resize(n + k));
+        let s := f(zero_extend(k, a), zero_extend(k, b));
+        let t := a.bor(b).resize(n + k);
+        Eq::trans(cong_args(f, resize_zero_extend(n, k, a), resize_zero_extend(n, k, b)), resize_bor(n, n + k, le_add_l(n, k), a, b).trans(resize_zero_extend(n, k, a.bor(b))))
     }
 
-    theorem resize_bxor(n, m: Nat, fits: n <= m, a, b: BitVec(n)): bxor(resize(a, m), resize(b, m)) == resize(bxor(a, b), m) = resize_binary(n, m, Bool::xor, Refl(), a, b);
+    theorem resize_bxor(n, m: ℕ, fits: n <= m, a, b: BitVec(n)): a.resize(m).bxor(b.resize(m)) = a.bxor(b).resize(m) { resize_binary(n, m, Bool::xor, Refl(), a, b) }
 
-    theorem bxor_zero_extend(n, k: Nat, a, b: BitVec(n)): bxor(zero_extend(k, a), zero_extend(k, b)) == zero_extend(k, bxor(a, b)) {
-        let f = |x, y: BitVec(n + k)| bxor(x, y);
-        let r = f(resize(a, n + k), resize(b, n + k));
-        let s = f(zero_extend(k, a), zero_extend(k, b));
-        let t = resize(bxor(a, b), n + k);
-        Eq::trans(cong_args(f, resize_zero_extend(n, k, a), resize_zero_extend(n, k, b)), resize_bxor(n, n + k, le_add_l(n, k), a, b).trans(resize_zero_extend(n, k, bxor(a, b))))
+    theorem bxor_zero_extend(n, k: ℕ, a, b: BitVec(n)): zero_extend(k, a).bxor(zero_extend(k, b)) = zero_extend(k, a.bxor(b)) {
+        let f := λ(x, y: BitVec(n + k)) => x.bxor(y);
+        let r := f(a.resize(n + k), b.resize(n + k));
+        let s := f(zero_extend(k, a), zero_extend(k, b));
+        let t := a.bxor(b).resize(n + k);
+        Eq::trans(cong_args(f, resize_zero_extend(n, k, a), resize_zero_extend(n, k, b)), resize_bxor(n, n + k, le_add_l(n, k), a, b).trans(resize_zero_extend(n, k, a.bxor(b))))
     }
 
-    theorem resize_bor_narrow(n, m: Nat, fits: n <= m, x, y: BitVec(m)): resize(bor(x, y), n) == bor(resize(x, n), resize(y, n)) = resize_binary(m, n, Bool::or, Refl(), x, y).symm;
+    theorem resize_bor_narrow(n, m: ℕ, fits: n <= m, x, y: BitVec(m)): x.bor(y).resize(n) = x.resize(n).bor(y.resize(n)) { resize_binary(m, n, Bool::or, Refl(), x, y).symm }
 }
 
 // Shift counts compose before or after a single step.
 namespace BitVec {
-    theorem shift_left_one_first(n: Nat, x: BitVec(n), count: Nat): shift_left(shift_left_one(x), count) == shift_left_one(shift_left(x, count)) {
+    theorem shift_left_one_first(n: ℕ, x: BitVec(n), count: ℕ): x.shift_left_one().shift_left(count) = x.shift_left(count).shift_left_one() {
         match count {
-            Zero => Refl(),
-            Succ(k) with (ih) => map_eq(|v: BitVec(n)| shift_left_one(v), shift_left(shift_left_one(x), k), shift_left_one(shift_left(x, k)), ih),
+            0 => Refl(),
+            k + 1 with (ih) => map_eq(λ(v: BitVec(n)) => v.shift_left_one(), x.shift_left_one().shift_left(k), x.shift_left(k).shift_left_one(), ih),
         }
     }
 
-    theorem shift_right_one_first(n: Nat, x: BitVec(n), count: Nat): shift_right(shift_right_one(x), count) == shift_right_one(shift_right(x, count)) {
+    theorem shift_right_one_first(n: ℕ, x: BitVec(n), count: ℕ): x.shift_right_one().shift_right(count) = x.shift_right(count).shift_right_one() {
         match count {
-            Zero => Refl(),
-            Succ(k) with (ih) => map_eq(|v: BitVec(n)| shift_right_one(v), shift_right(shift_right_one(x), k), shift_right_one(shift_right(x, k)), ih),
+            0 => Refl(),
+            k + 1 with (ih) => map_eq(λ(v: BitVec(n)) => v.shift_right_one(), x.shift_right_one().shift_right(k), x.shift_right(k).shift_right_one(), ih),
         }
     }
 
-    theorem shift_right_add({ n: Nat }, x: BitVec(n), a, b: Nat): shift_right(x, a + b) == shift_right(shift_right(x, a), b) {
+    theorem shift_right_add({ n: ℕ }, x: BitVec(n), a, b: ℕ): x.shift_right(a + b) = x.shift_right(a).shift_right(b) {
         match a {
-            Zero => Refl(),
-            Succ(k) with (ih) => {
-                let y = shift_right(x, k);
-                map_eq(|v: BitVec(n)| shift_right_one(v), shift_right(x, k + b), shift_right(y, b), ih).trans(shift_right_one_first(n, y, b).symm)
+            0 => Refl(),
+            k + 1 with (ih) => {
+                let y := x.shift_right(k);
+                map_eq(λ(v: BitVec(n)) => v.shift_right_one(), x.shift_right(k + b), y.shift_right(b), ih).trans(shift_right_one_first(n, y, b).symm)
             },
         }
     }
 
-    theorem shift_left_add({ n: Nat }, x: BitVec(n), a, b: Nat): shift_left(x, a + b) == shift_left(shift_left(x, a), b) {
+    theorem shift_left_add({ n: ℕ }, x: BitVec(n), a, b: ℕ): x.shift_left(a + b) = x.shift_left(a).shift_left(b) {
         match a {
-            Zero => Refl(),
-            Succ(k) with (ih) => {
-                let y = shift_left(x, k);
-                map_eq(|v: BitVec(n)| shift_left_one(v), shift_left(x, k + b), shift_left(y, b), ih).trans(shift_left_one_first(n, y, b).symm)
+            0 => Refl(),
+            k + 1 with (ih) => {
+                let y := x.shift_left(k);
+                map_eq(λ(v: BitVec(n)) => v.shift_left_one(), x.shift_left(k + b), y.shift_left(b), ih).trans(shift_left_one_first(n, y, b).symm)
             },
         }
     }
 
-    theorem low_bits_bor(n, extra: Nat, x, y: BitVec(n + extra)): low_bits(n, extra, bor(x, y)) == bor(low_bits(n, extra, x), low_bits(n, extra, y)) {
-        let a = resize(x, n);
-        let b = resize(y, n);
-        let z = bor(x, y);
-        let u = low_bits(n, extra, x);
-        let v = low_bits(n, extra, y);
-        Eq::trans(resize_low_bits(n, extra, z), resize_bor_narrow(n, n + extra, le_add_l(n, extra), x, y).trans(cong_args(|s, t: BitVec(n)| bor(s, t), resize_low_bits(n, extra, x), resize_low_bits(n, extra, y))))
+    theorem low_bits_bor(n, extra: ℕ, x, y: BitVec(n + extra)): low_bits(n, extra, x.bor(y)) = low_bits(n, extra, x).bor(low_bits(n, extra, y)) {
+        let a := x.resize(n);
+        let b := y.resize(n);
+        let z := x.bor(y);
+        let u := low_bits(n, extra, x);
+        let v := low_bits(n, extra, y);
+        Eq::trans(resize_low_bits(n, extra, z), resize_bor_narrow(n, n + extra, le_add_l(n, extra), x, y).trans(cong_args(λ(s, t: BitVec(n)) => s.bor(t), resize_low_bits(n, extra, x), resize_low_bits(n, extra, y))))
     }
 
-    theorem low_bits_shift_left(n: Nat, a: BitVec(n), count, extra: Nat): low_bits(n, extra, shift_left(zeros_over(n, extra, a), count)) == shift_left(a, count) {
-        let m = n + extra;
-        let f = |v: BitVec(m)| resize(shift_left(v, count), n);
-        let x = zeros_over(n, extra, a);
-        let y = shift_left(x, count);
-        Eq::trans(resize_low_bits(n, extra, y), map_eq(f, x, resize(a, m), zeros_over_resize(n, extra, a)).trans(resize_shift_left(n, m, le_add_l(n, extra), a, count)))
+    theorem low_bits_shift_left(n: ℕ, a: BitVec(n), count, extra: ℕ): low_bits(n, extra, zeros_over(n, extra, a).shift_left(count)) = a.shift_left(count) {
+        let m := n + extra;
+        let f := λ(v: BitVec(m)) => v.shift_left(count).resize(n);
+        let x := zeros_over(n, extra, a);
+        let y := x.shift_left(count);
+        Eq::trans(resize_low_bits(n, extra, y), map_eq(f, x, a.resize(m), zeros_over_resize(n, extra, a)).trans(resize_shift_left(n, m, le_add_l(n, extra), a, count)))
     }
 }

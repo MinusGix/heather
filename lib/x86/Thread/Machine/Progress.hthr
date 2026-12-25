@@ -73,57 +73,57 @@ import x86::Machine::Step;
 import x86::Machine::Fair;
 
 // From `t` up to `x`, the thread's processor is never stuck, and the thread makes no system call.
-fn Safe(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), t, x: Nat) → Sort { (y: Nat, k: Home(n)) → Le(t, y) → Lt(y, x) → calm.runs(y) == Some(k) → Pair<Status::runnable(statusAt(run.state(y), k.processor)) == true, ¬LeavesUser(k.processor, run.label(y))> }
+fn Safe(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), t, x: ℕ) → Sort { (y: ℕ, k: Home(n)) → Le(t, y) → Lt(y, x) → calm.runs(y) = Some(k) → statusAt(run.state(y), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(y)) }
 
 // From `u` up to `x`, the thread completes no instruction.
-fn Quiet(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), u, x: Nat) → Sort { (y: Nat, k: Home(n)) → Le(u, y) → Lt(y, x) → calm.runs(y) == Some(k) → Completes(k.processor, run.label(y)) → Empty }
+fn Quiet(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), u, x: ℕ) → Sort { (y: ℕ, k: Home(n)) → Le(u, y) → Lt(y, x) → calm.runs(y) = Some(k) → Completes(k.processor, run.label(y)) → Empty }
 
 // From `u` on, the kernel takes over only after the thread has completed an instruction.
-fn Settled(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), u: Nat) → Sort { (w: Nat, j: Home(n)) → Le(u, w) → calm.runs(w) == Some(j) → EntersKernel(j.processor, run.label(w)) → Sigma(|x: Nat| Pair<Pair<Le(u, x), Lt(x, w)>, Sigma(|k: Home(n)| Pair<calm.runs(x) == Some(k), Completes(k.processor, run.label(x))>)>) }
+fn Settled(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), u: ℕ) → Sort { (w: ℕ, j: Home(n)) → Le(u, w) → calm.runs(w) = Some(j) → EntersKernel(j.processor, run.label(w)) → Sigma(λ(x: ℕ) => (Le(u, x) × Lt(x, w)) × Sigma(λ(k: Home(n)) => (calm.runs(x) = Some(k)) × Completes(k.processor, run.label(x)))) }
 
 // At some time from `t` on, the thread is between instructions at a view in `V`, and it is never stuck
 // before.
-record Reached(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), V: Views, t: Nat) {
-    until: Nat,
+record Reached(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), V: Views, t: ℕ) {
+    until: ℕ,
     from: Le(t, until),
     safe: Safe(_, isa, cfg, own, run, calm, t, until),
     back: Back(_, isa, cfg, own, run, calm, V, until)
 }
 
 // From `t` on the thread first gets to a SYSCALL, at a view in `A`.
-record Asked(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), A: Views, t: Nat) {
-    until: Nat,
+record Asked(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), A: Views, t: ℕ) {
+    until: ℕ,
     from: Le(t, until),
     safe: Safe(_, isa, cfg, own, run, calm, t, until),
     asks: AsksAt(_, isa, cfg, own, run, calm, A, until)
 }
 
 // It gets to a view in `K`, or to a SYSCALL at a view in `A`.
-fn Gets(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), K, A: Views, t: Nat) → Sort { Or::<Reached(_, isa, cfg, own, run, calm, K, t), Asked(_, isa, cfg, own, run, calm, A, t)> }
+fn Gets(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), K, A: Views, t: ℕ) → Sort { Reached(_, isa, cfg, own, run, calm, K, t) ∨ Asked(_, isa, cfg, own, run, calm, A, t) }
 
-record Onward(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), t, u, x: Nat, j: Home(n)) {
+record Onward(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), t, u, x: ℕ, j: Home(n)) {
     from: Le(t, x),
     after: Le(u, x),
     quiet: Quiet(_, isa, cfg, own, run, calm, u, x),
     safe: Safe(_, isa, cfg, own, run, calm, t, x),
-    runs: calm.runs(x) == Some(j)
+    runs: calm.runs(x) = Some(j)
 }
 
 // The instruction has stopped before it got anywhere, and will start again with the resume flag.
-record Stalled(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I: Views, t, u: Nat, j: Home(n)) {
-    until: Nat,
+record Stalled(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I: Views, t, u: ℕ, j: Home(n)) {
+    until: ℕ,
     onward: Onward(_, isa, cfg, own, run, calm, t, u, until, j),
     at: AtTime(_, isa, cfg, own, run, I, until, j),
-    ready: statusAt(run.state(until), j.processor) == Status::ready,
-    flag: resumeAt(run.state(until), j.processor) == true
+    ready: statusAt(run.state(until), j.processor) = Status::ready,
+    flag: resumeAt(run.state(until), j.processor)
 }
 
 // How an instruction in progress gets on. It stalls only if it started without the resume flag.
-fn Settles(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: Nat, j: Home(n)) → Sort { Or::<Gets(_, isa, cfg, own, run, calm, K, A, t), Pair<resumed == false, Stalled(_, isa, cfg, own, run, calm, I, t, u, j)>> }
+fn Settles(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: ℕ, j: Home(n)) → Sort { Gets(_, isa, cfg, own, run, calm, K, A, t) ∨ (resumed = false) × Stalled(_, isa, cfg, own, run, calm, I, t, u, j) }
 
 namespace Label {
     // A step that ends nothing completes nothing.
-    theorem goes_on({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, h: Goes(j, l), done: Completes(j, l)): Empty { impossible_tf(h(ProcessorEvent::commit(EntryPoint::instruction, done.fst), done.snd.fst)) }
+    theorem goes_on({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, h: Goes(j, l), done: Completes(j, l)): Empty { impossible_tf(h(ProcessorEvent::commit(EntryPoint::instruction, done.fst), done.snd.fst)) }
 
     fn flagOf(e: ProcessorEvent) → Bool {
         match e {
@@ -133,15 +133,15 @@ namespace Label {
     }
 
     // A stall doesn't complete the instruction.
-    theorem stall_on({ n: Nat }, { l: Label(n) }, { j: Fin(n) }, { r: Regs }, is: l == Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r)), flag: r.systemFlags.rf == true, done: Completes(j, l)): Empty { impossible_tf(Eq::trans(flag, same_image(flagOf, same_event(is, done.snd.fst)).trans(done.snd.snd))) }
+    theorem stall_on({ n: ℕ }, { l: Label(n) }, { j: Fin(n) }, { r: Regs }, is: l = Label::processor(j, ProcessorEvent::commit(EntryPoint::instruction, r)), flag: r.systemFlags.rf, done: Completes(j, l)): Empty { impossible_tf(Eq::trans(flag, same_image(flagOf, same_event(is, done.snd.fst)).trans(done.snd.snd))) }
 }
 
 namespace Running {
-    theorem runnable({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K, A: Views }, { resumed: Bool }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { rest: Prog<Regs> }, h: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest)): Status::runnable(c.status) == true {
-        have left: Status::runnable(Status::running(EntryPoint::instruction, rest)) == true = match rest generalizing (h) {
+    theorem runnable({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K, A: Views }, { resumed: Bool }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c: Processor }, { m: Memory<Fin(n)> }, { rest: Prog<Regs> }, h: Running(_, cpu, isRam, own, I, K, A, resumed, f, t, j, c, m, rest)): c.status.runnable() {
+        have left: Status::running(EntryPoint::instruction, rest).runnable() := match rest {
             ret(_) => Refl(),
             ask(_, _) => Refl(),
-            exit(x) => match x generalizing (h) {
+            exit(x) => match x {
                 stuck(_) => false_elim(h.runs),
                 _ => Refl()
             }
@@ -152,81 +152,81 @@ namespace Running {
 
 namespace Undisturbed {
     // Safety up to `x`, and at `x`.
-    theorem safe_next({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), t, x: Nat, h: Safe(_, isa, cfg, own, run, calm, t, x), here: (k: Home(n)) → calm.runs(x) == Some(k) → Pair<Status::runnable(statusAt(run.state(x), k.processor)) == true, ¬LeavesUser(k.processor, run.label(x))>): Safe(_, isa, cfg, own, run, calm, t, x + 1) {
-        |y, k, from, before, runs| match last_or_before(y, x, before) {
+    theorem safe_next({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), t, x: ℕ, h: Safe(_, isa, cfg, own, run, calm, t, x), here: (k: Home(n)) → calm.runs(x) = Some(k) → statusAt(run.state(x), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(x))): Safe(_, isa, cfg, own, run, calm, t, x + 1) {
+        λ y k from before runs => match last_or_before(y, x, before) {
             Inl(before) => h(y, k, from, before, runs),
-            Inr(last) => eq_subst_l(|y: Nat| Pair<Status::runnable(statusAt(run.state(y), k.processor)) == true, ¬LeavesUser(k.processor, run.label(y))>, last, here(k, eq_subst_r(|y: Nat| calm.runs(y) == Some(k), last, runs)))
+            Inr(last) => eq_subst_l(λ(y: ℕ) => statusAt(run.state(y), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(y)), last, here(k, eq_subst_r(λ(y: ℕ) => calm.runs(y) = Some(k), last, runs)))
         }
     }
 
-    theorem same_runs({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { x: Nat }, { j, k: Home(n) }, h: calm.runs(x) == Some(j), g: calm.runs(x) == Some(k)): j == k { Holding::some_same(Eq::trans(h, g)) }
+    theorem same_runs({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { x: ℕ }, { j, k: Home(n) }, h: calm.runs(x) = Some(j), g: calm.runs(x) = Some(k)): j = k { Holding::some_same(Eq::trans(h, g)) }
 
-    theorem able({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), x: Nat, j: Home(n), runs: calm.runs(x) == Some(j), h: Status::runnable(statusAt(run.state(x), j.processor)) == true, stays: ¬LeavesUser(j.processor, run.label(x)), k: Home(n), g: calm.runs(x) == Some(k)): Pair<Status::runnable(statusAt(run.state(x), k.processor)) == true, ¬LeavesUser(k.processor, run.label(x))> { eq_subst_r(|k: Home(n)| Pair<Status::runnable(statusAt(run.state(x), k.processor)) == true, ¬LeavesUser(k.processor, run.label(x))>, same_runs(calm, runs, g), (h, stays)) }
+    theorem able({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), x: ℕ, j: Home(n), runs: calm.runs(x) = Some(j), h: statusAt(run.state(x), j.processor).runnable(), stays: ¬LeavesUser(j.processor, run.label(x)), k: Home(n), g: calm.runs(x) = Some(k)): statusAt(run.state(x), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(x)) { eq_subst_r(λ(k: Home(n)) => statusAt(run.state(x), k.processor).runnable() × ¬LeavesUser(k.processor, run.label(x)), same_runs(calm, runs, g), (h, stays)) }
 
-    theorem onward({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { t, u: Nat }, x: Nat, j: Home(n), o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), on: Completes(j.processor, run.label(x)) → Empty, stays: Remains(j.processor, run.label(x)), able': Status::runnable(statusAt(run.state(x), j.processor)) == true): Onward(_, isa, cfg, own, run, calm, t, u, x + 1, j) {
-        Onward(from = up_one(o.from), after = up_one(o.after), quiet = |y, k, from, before, runs, completes| match last_or_before(y, x, before) {
+    theorem onward({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { t, u: ℕ }, x: ℕ, j: Home(n), o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), on: Completes(j.processor, run.label(x)) → Empty, stays: Remains(j.processor, run.label(x)), able': statusAt(run.state(x), j.processor).runnable()): Onward(_, isa, cfg, own, run, calm, t, u, x + 1, j) {
+        Onward(from = up_one(o.from), after = up_one(o.after), quiet = λ y k from before runs completes => match last_or_before(y, x, before) {
             Inl(before) => o.quiet(y, k, from, before, runs, completes),
             Inr(last) => {
-                have who: j == k = same_runs(calm, o.runs, eq_subst_r(|y: Nat| calm.runs(y) == Some(k), last, runs));
-                have done: Completes(j.processor, run.label(x)) = eq_subst_l(|k: Home(n)| Completes(k.processor, run.label(x)), who, eq_subst_r(|y: Nat| Completes(k.processor, run.label(y)), last, completes));
+                have who: j = k := same_runs(calm, o.runs, eq_subst_r(λ(y: ℕ) => calm.runs(y) = Some(k), last, runs));
+                have done: Completes(j.processor, run.label(x)) := eq_subst_l(λ(k: Home(n)) => Completes(k.processor, run.label(x)), who, eq_subst_r(λ(y: ℕ) => Completes(k.processor, run.label(y)), last, completes));
                 false_elim(on(done))
             }
         }, safe = safe_next(calm, t, x, o.safe, able(calm, x, j, o.runs, able', stays.snd)), runs = calm.stays(x, j, o.runs, stays))
     }
 
     // The same after a step that ends nothing.
-    theorem goes_onward({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { t, u: Nat }, x: Nat, j: Home(n), o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), goes: Goes(j.processor, run.label(x)), able': Status::runnable(statusAt(run.state(x), j.processor)) == true): Onward(_, isa, cfg, own, run, calm, t, u, x + 1, j) { onward(calm, x, j, o, Label::goes_on(goes), Label::goes_stays(goes), able') }
+    theorem goes_onward({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { t, u: ℕ }, x: ℕ, j: Home(n), o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), goes: Goes(j.processor, run.label(x)), able': statusAt(run.state(x), j.processor).runnable()): Onward(_, isa, cfg, own, run, calm, t, u, x + 1, j) { onward(calm, x, j, o, Label::goes_on(goes), Label::goes_stays(goes), able') }
 
     // Whatever holds until processor `j` executes leads to what its step brings.
-    theorem waits({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), j: Home(n), Here: Nat → Sort, D: Sort, able: (x: Nat) → Here(x) → Status::runnable(statusAt(run.state(x), j.processor)) == true, move: (x: Nat) → Here(x) → Or::<Pair<Here(x + 1), Idles(j.processor, run.label(x))>, D>, d, x, u: Nat, at: x + d == u, acts: Sum<Status::runnable(statusAt(run.state(u), j.processor)) == false, Sigma(|e: ProcessorEvent| Pair<run.label(u) == Label::processor(j.processor, e), ProcessorEvent::executes(e) == true>)>, h: Here(x)): D {
-        match d generalizing (x, at, h) {
-            Zero => match move(x, h) {
+    theorem waits({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), j: Home(n), Here: ℕ → Sort, D: Sort, able: (x: ℕ) → Here(x) → statusAt(run.state(x), j.processor).runnable(), move: (x: ℕ) → Here(x) → Here(x + 1) × Idles(j.processor, run.label(x)) ∨ D, d, x, u: ℕ, at: x + d = u, acts: Sum<statusAt(run.state(u), j.processor).runnable() = false, Sigma(λ(e: ProcessorEvent) => (run.label(u) = Label::processor(j.processor, e)) × e.executes())>, h: Here(x)): D {
+        match d {
+            0 => match move(x, h) {
                 Inr(done) => done,
                 Inl(more) => {
-                    have here: Here(u) = eq_subst_r(Here, no_later(at), h);
-                    have idles: Idles(j.processor, run.label(u)) = eq_subst_r(|x: Nat| Idles(j.processor, run.label(x)), no_later(at), more.snd);
+                    have here: Here(u) := eq_subst_r(Here, no_later(at), h);
+                    have idles: Idles(j.processor, run.label(u)) := eq_subst_r(λ(x: ℕ) => Idles(j.processor, run.label(x)), no_later(at), more.snd);
                     match acts {
                         inl(no) => impossible_tf(Eq::trans(able(u, here), no)),
                         inr(w) => impossible_tf(Eq::trans(w.snd.snd, idles(w.fst, w.snd.fst)))
                     }
                 }
             },
-            Succ(d) => match move(x, h) {
+            d + 1 => match move(x, h) {
                 Inr(done) => done,
                 Inl(more) => waits(calm, j, Here, D, able, move, d, x + 1, u, one_later(x, d).trans(at), acts, more.fst)
             }
         }
     }
 
-    theorem advances({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), j: Home(n), Here: Nat → Sort, D: Sort, able: (x: Nat) → Here(x) → Status::runnable(statusAt(run.state(x), j.processor)) == true, move: (x: Nat) → Here(x) → Or::<Pair<Here(x + 1), Idles(j.processor, run.label(x))>, D>, x: Nat, h: Here(x)): D {
-        let w = calm.fair.executes(j.processor)(x);
+    theorem advances({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), j: Home(n), Here: ℕ → Sort, D: Sort, able: (x: ℕ) → Here(x) → statusAt(run.state(x), j.processor).runnable(), move: (x: ℕ) → Here(x) → Here(x + 1) × Idles(j.processor, run.label(x)) ∨ D, x: ℕ, h: Here(x)): D {
+        let w := calm.fair.executes(j.processor)(x);
         waits(calm, j, Here, D, able, move, sub(w.fst, x), x, w.fst, gap(x, w.fst, w.snd.fst), w.snd.snd, h)
     }
 
     // An instruction in progress completes or stalls, once the kernel no longer interferes.
-    fn Finishes(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: Nat, j: Home(n), rest: Prog<Regs>) → Sort { (x: Nat) → Onward(_, isa, cfg, own, run, calm, t, u, x, j) → RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x, j, rest) → Settles(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j) }
+    fn Finishes(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: ℕ, j: Home(n), rest: Prog<Regs>) → Sort { (x: ℕ) → Onward(_, isa, cfg, own, run, calm, t, u, x, j) → RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x, j, rest) → Settles(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j) }
 
     // What is left after any answer finishes.
-    fn Below(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: Nat, j: Home(n), rest: Prog<Regs>) → Sort {
+    fn Below(n: ℕ, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: ℕ, j: Home(n), rest: Prog<Regs>) → Sort {
         match rest {
-            ask(q, k) => (a: Req::Ans(q)) → Finishes(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, k(a)),
+            ask(q, k) => (a: q.Ans()) → Finishes(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, k(a)),
             _ => Unit
         }
     }
 
-    theorem too_early({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { t, u: Nat }, settled: Settled(_, isa, cfg, own, run, calm, u), x: Nat, j: Home(n), o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), enters: EntersKernel(j.processor, run.label(x))): Empty {
-        let w = settled(x, j, o.after, o.runs, enters);
+    theorem too_early({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { t, u: ℕ }, settled: Settled(_, isa, cfg, own, run, calm, u), x: ℕ, j: Home(n), o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), enters: EntersKernel(j.processor, run.label(x))): Empty {
+        let w := settled(x, j, o.after, o.runs, enters);
         o.quiet(w.fst, w.snd.snd.fst, w.snd.fst.fst, w.snd.fst.snd, w.snd.snd.snd.fst, w.snd.snd.snd.snd)
     }
 
-    theorem finishes_from({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: Nat, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), rest: Prog<Regs>, below: Below(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, rest)): Finishes(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, rest) {
-        |x, o, h| advances(calm, j, |x| Pair<Onward(_, isa, cfg, own, run, calm, t, u, x, j), RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x, j, rest)>, Settles(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j), |x, h| Running::runnable(h.snd), |x, h| {
-            let o = h.fst;
-            have able': Status::runnable(statusAt(run.state(x), j.processor)) == true = Running::runnable(h.snd);
+    theorem finishes_from({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: ℕ, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), rest: Prog<Regs>, below: Below(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, rest)): Finishes(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, rest) {
+        λ x o h => advances(calm, j, λ x => Onward(_, isa, cfg, own, run, calm, t, u, x, j) × RunningTime(_, isa, cfg, own, run, I, K, A, resumed, x, j, rest), Settles(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j), λ x h => Running::runnable(h.snd), λ x h => {
+            let o := h.fst;
+            have able': statusAt(run.state(x), j.processor).runnable() := Running::runnable(h.snd);
             match mid_step(calm, x, j, o.runs, h.snd) {
                 idle(now, idles) => Inl(((goes_onward(calm, x, j, o, Label::idles_goes(idles), able'), now), idles)),
                 replied(q1, k1, a1, asked, now, goes) => {
-                    have smaller: Below(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, Prog::ask(q1, k1)) = eq_subst_r(Below(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j), asked, below);
+                    have smaller: Below(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, Prog::ask(q1, k1)) := eq_subst_r(Below(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j), asked, below);
                     Inr(smaller(a1, x + 1, goes_onward(calm, x, j, o, goes, able'), now))
                 },
                 finished(now, ready', stays) => Inr(Inl(Inl(Reached(until = x + 1, from = up_one(o.from), safe = safe_next(calm, t, x, o.safe, able(calm, x, j, o.runs, able', stays.snd)), back = Back(home = j, runs = calm.stays(x, j, o.runs, stays), at = now, ready = ready'))))),
@@ -237,29 +237,29 @@ namespace Undisturbed {
         }, x, (o, h))
     }
 
-    theorem finishes({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: Nat, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), rest: Prog<Regs>): Finishes(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, rest) {
+    theorem finishes({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, resumed: Bool, t, u: ℕ, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), rest: Prog<Regs>): Finishes(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j, rest) {
         match rest {
             ret(r) => finishes_from(calm, I, K, A, resumed, t, u, settled, j, Prog::ret(r), ()),
             exit(x) => finishes_from(calm, I, K, A, resumed, t, u, settled, j, Prog::exit(x), ()),
-            ask(q, k) => finishes_from(calm, I, K, A, resumed, t, u, settled, j, Prog::ask(q, k), |a| finishes(calm, I, K, A, resumed, t, u, settled, j, k(a)))
+            ask(q, k) => finishes_from(calm, I, K, A, resumed, t, u, settled, j, Prog::ask(q, k), λ a => finishes(calm, I, K, A, resumed, t, u, settled, j, k(a)))
         }
     }
 
     // The next instruction begins, and completes or stalls.
-    theorem begins_from({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), resumed: Bool, t, u: Nat, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), x: Nat, o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), h: AtTime(_, isa, cfg, own, run, I, x, j), ready': statusAt(run.state(x), j.processor) == Status::ready, flag: resumeAt(run.state(x), j.processor) == resumed): Settles(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j) {
-        advances(calm, j, |x| Pair<Onward(_, isa, cfg, own, run, calm, t, u, x, j), Pair<AtTime(_, isa, cfg, own, run, I, x, j), Pair<statusAt(run.state(x), j.processor) == Status::ready, resumeAt(run.state(x), j.processor) == resumed>>>, Settles(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j), |x, h| same_image(Status::runnable, h.snd.snd.fst), |x, h| {
-            let o = h.fst;
-            have able': Status::runnable(statusAt(run.state(x), j.processor)) == true = same_image(Status::runnable, h.snd.snd.fst);
+    theorem begins_from({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), resumed: Bool, t, u: ℕ, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), x: ℕ, o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), h: AtTime(_, isa, cfg, own, run, I, x, j), ready': statusAt(run.state(x), j.processor) = Status::ready, flag: resumeAt(run.state(x), j.processor) = resumed): Settles(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j) {
+        advances(calm, j, λ x => Onward(_, isa, cfg, own, run, calm, t, u, x, j) × AtTime(_, isa, cfg, own, run, I, x, j) × (statusAt(run.state(x), j.processor) = Status::ready) × (resumeAt(run.state(x), j.processor) = resumed), Settles(_, isa, cfg, own, run, calm, I, K, A, resumed, t, u, j), λ x h => same_image(Status::runnable, h.snd.snd.fst), λ x h => {
+            let o := h.fst;
+            have able': statusAt(run.state(x), j.processor).runnable() := same_image(Status::runnable, h.snd.snd.fst);
             match first_step(calm, x, j, leads(j), o.runs, h.snd.fst, h.snd.snd.fst) {
                 idle(now, ready', same, idles) => Inl(((goes_onward(calm, x, j, o, Label::idles_goes(idles), able'), (now, (ready', same.trans(h.snd.snd.snd)))), idles)),
-                begun(rest, now, goes) => Inr(finishes(calm, I, K, A, resumed, t, u, settled, j, rest)(x + 1, goes_onward(calm, x, j, o, goes, able'), eq_subst_r(|b: Bool| RunningTime(_, isa, cfg, own, run, I, K, A, b, x + 1, j, rest), h.snd.snd.snd, now))),
+                begun(rest, now, goes) => Inr(finishes(calm, I, K, A, resumed, t, u, settled, j, rest)(x + 1, goes_onward(calm, x, j, o, goes, able'), eq_subst_r(λ(b: Bool) => RunningTime(_, isa, cfg, own, run, I, K, A, b, x + 1, j, rest), h.snd.snd.snd, now))),
                 away(w) => false_elim(too_early(calm, settled, x, j, o, w.enters))
             }
         }, x, (o, (h, (ready', flag))))
     }
 
     // After a stall it completes.
-    theorem again({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), t, u: Nat, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), s: Stalled(_, isa, cfg, own, run, calm, I, t, u, j)): Gets(_, isa, cfg, own, run, calm, K, A, t) {
+    theorem again({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), t, u: ℕ, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), s: Stalled(_, isa, cfg, own, run, calm, I, t, u, j)): Gets(_, isa, cfg, own, run, calm, K, A, t) {
         match begins_from(calm, I, K, A, leads, true, t, u, settled, j, s.until, s.onward, s.at, s.ready, s.flag) {
             Inl(done) => done,
             Inr(w) => impossible_tf(w.fst)
@@ -267,7 +267,7 @@ namespace Undisturbed {
     }
 
     // It completes, for it stalls at most once.
-    theorem begins({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), t, u: Nat, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), x: Nat, o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), h: AtTime(_, isa, cfg, own, run, I, x, j), ready': statusAt(run.state(x), j.processor) == Status::ready): Gets(_, isa, cfg, own, run, calm, K, A, t) {
+    theorem begins({ n: ℕ }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K, A: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K, A), t, u: ℕ, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), x: ℕ, o: Onward(_, isa, cfg, own, run, calm, t, u, x, j), h: AtTime(_, isa, cfg, own, run, I, x, j), ready': statusAt(run.state(x), j.processor) = Status::ready): Gets(_, isa, cfg, own, run, calm, K, A, t) {
         match begins_from(calm, I, K, A, leads, resumeAt(run.state(x), j.processor), t, u, settled, j, x, o, h, ready', Refl()) {
             Inl(done) => done,
             Inr(w) => again(calm, I, K, A, leads, t, u, settled, j, w.snd)

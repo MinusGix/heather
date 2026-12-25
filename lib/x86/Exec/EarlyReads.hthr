@@ -24,40 +24,40 @@ import x86::Std::Nat;
 import x86::Std::Option;
 
 inductive ReadAheadOracle {
-    watch(entry: Nat, e: PageEntry),
+    watch(entry: ℕ, e: PageEntry),
     fill(e: PageEntry, a: FillOracle),
     guestFill(e: PageEntry, a: GuestFillOracle),
     dirty(e: PageEntry, a: GuestDirtyOracle),
-    read(target: Nat, la: Bits(64), values: List<Byte>, missed: Nat, code: Bool)
+    read(target: ℕ, la: Bits(64), values: List<Byte>, missed: ℕ, code: Bool)
 }
 
 namespace ReadAhead {
-    fn step(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, waiting: Bits(64), acc: Access, m: Mmu, old: Option<ReadAhead>, x: ReadAheadOracle) → Option<Pair<MemEvent, Pair<Mmu, ReadAhead>>> {
+    fn step(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, waiting: Bits(64), acc: Access, m: Mmu, old: Option<ReadAhead>, x: ReadAheadOracle) → Option<MemEvent × Mmu × ReadAhead> {
         match x {
             watch(k, e) => {
-                let x <- List::get_opt(Mmu::entries(cpu, r, m, waiting, acc), k);
-                Option::pure((Tlb::read(false, List::range'(x.fst, PageLevel::entryBytes(x.snd)), e), (m, ReadAhead::see(x.fst, PageEntry::trim(e, x.snd), old))))
+                let x <- Mmu::entries(cpu, r, m, waiting, acc).get_opt(k);
+                Option::pure((Tlb::read(false, List::range'(x.fst, x.snd.entryBytes()), e), (m, ReadAhead::see(x.fst, e.trim(x.snd), old))))
             },
             fill(e, a) => {
                 let x <- old;
                 let y <- Tlb::fill(p, cpu, r, m.tlb, e, a);
-                Paging::guardThen(! r.inGuest, (y.fst, (m with { tlb = y.snd }, ReadAhead::note(x, y.fst))))
+                Paging::guardThen(! r.inGuest, (y.fst, (m with { tlb = y.snd }, x.note(y.fst))))
             },
             guestFill(e, a) => {
                 let x <- old;
                 let y <- GuestTlb::fill(p, cpu, r, m.guestTlb, e, a);
-                Paging::guardThen(r.inGuest, (y.fst, (m with { guestTlb = y.snd }, ReadAhead::note(x, y.fst))))
+                Paging::guardThen(r.inGuest, (y.fst, (m with { guestTlb = y.snd }, x.note(y.fst))))
             },
             dirty(e, a) => {
                 let x <- old;
                 let y <- GuestTlb::setDirty(p, cpu, r, m.guestTlb, e, Lookup::linear(waiting, acc), a);
-                Paging::guardThen(r.inGuest && GuestDirtyOracle::isNested(a), (y.fst, (m with { guestTlb = y.snd }, ReadAhead::note(x, y.fst))))
+                Paging::guardThen(r.inGuest && a.isNested(), (y.fst, (m with { guestTlb = y.snd }, x.note(y.fst))))
             },
             read(k, la, values, missed, code) => {
                 let x <- old;
-                let a <- List::get_opt(Mmu::sources(m, isRam, r, la), k);
-                let inPage = (! List::isEmpty(values)) && ble((Bits::toNat(la) % Address::pageBytes) + List::length(values), Address::pageBytes);
-                Paging::guardThen(inPage, (Bytes::read(Bytes::from(a.snd, values), code), (m, ReadAhead::push(x, EarlyRead(walks = a.fst, la = la, user = false, claimed = false, code = code, bytes = Bytes::from(a.snd, values)), missed))))
+                let a <- m.sources(isRam, r, la).get_opt(k);
+                let inPage := (! values.isEmpty()) && ble((la.toNat() % Address::pageBytes) + values.length(), Address::pageBytes);
+                Paging::guardThen(inPage, (Bytes::from(a.snd, values).read(code), (m, x.push(EarlyRead(walks = a.fst, la = la, user = false, claimed = false, code = code, bytes = Bytes::from(a.snd, values)), missed))))
             }
         }
     }

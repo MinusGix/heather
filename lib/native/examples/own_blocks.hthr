@@ -15,9 +15,9 @@ import native::examples::once;
 namespace Native {
     // What the code does with blocks, written once for each place where it stands.
     struct BlockCounts {
-        taken: Nat,
-        written: Nat,
-        read: Nat
+        taken: ℕ,
+        written: ℕ,
+        read: ℕ
     }
 
     fn BlockCounts::plus(a, b: BlockCounts) → BlockCounts { BlockCounts::mk(a.taken + b.taken, a.written + b.written, a.read + b.read) }
@@ -34,12 +34,12 @@ namespace Native {
         }
     }
 
-    fn blocks_in({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → BlockCounts {
+    fn blocks_in({ outs: Ways }, { ts: Scope }, c: Code(outs, ts)) → BlockCounts {
         match c {
             jump(_, _, _, _, _) => BlockCounts::mk(0, 0, 0),
-            set(_, _, o, _, _) with (rest) => BlockCounts::plus(block_op(o), rest),
-            branch(_, _, _, _, _) with (yes, no) => BlockCounts::plus(yes, no),
-            block(_, _, _, _, _) with (first, then) => BlockCounts::plus(first, then),
+            set(_, _, o, _, _) with (rest) => block_op(o).plus(rest),
+            branch(_, _, _, _, _) with (yes, no) => yes.plus(no),
+            block(_, _, _, _, _) with (first, then) => first.plus(then),
             repeat(_, _, _, _, _) with (body) => body,
             call(_, _, _, _, _) => BlockCounts::mk(0, 0, 0)
         }

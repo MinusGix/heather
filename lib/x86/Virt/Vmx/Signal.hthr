@@ -31,69 +31,69 @@ import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Timer;
 
 namespace VmxGuest {
-    fn notification(g: VmxGuest) → Bits(8) { Bits::zext(8, Vmcs::get(g.vmcs, Vmcs::notificationVector)) }
+    fn notification(g: VmxGuest) → Bits(8) { Bits::zext(8, g.vmcs.get(Vmcs::notificationVector)) }
 
-    fn withoutNotification(g: VmxGuest, a: Apic) → Apic { if ! VmxGuest::notifies(g, notification(g)) { a } else { a with { irr = Bits::setBit(a.irr, Bits::toNat(notification(g)), false) } } }
+    fn withoutNotification(g: VmxGuest, a: Apic) → Apic { if ! g.notifies(g.notification()) { a } else { a with { irr = a.irr.setBit(g.notification().toNat(), false) } } }
 
     // Take an interrupt from the APIC or an external controller. The notification vector stays
     // pending for its own arrival, and hides lower vectors only if an ExtINT is pending.
     fn acknowledge(g: VmxGuest) → Sem(Interrupt) {
         let a <- Sem::ask(Req::readApic);
         let r <- Sem::regs;
-        let earlier = if Option::isSome(a.extIntPending) { a } else { withoutNotification(g, a) };
-        let offered = Option::filter(|v| (! Regs::masks(r, v)) && (! VmxGuest::notifies(g, v)), Apic::deliverable(earlier));
-        let fromApic = Option::isSome(offered) || (Option::any(Regs::masks(r), Apic::deliverable(a)) && a.priorityRaced);
+        let earlier := if a.extIntPending.isSome() { a } else { g.withoutNotification(a) };
+        let offered := Option::filter(λ v => (! Regs::masks(r, v)) && (! g.notifies(v)), earlier.deliverable());
+        let fromApic := offered.isSome() || (Option::any(Regs::masks(r), a.deliverable()) && a.priorityRaced);
         let direct <- if fromApic { Sem::anyOf(None, [a.extIntPending]) } else { Sem::pure(a.extIntPending) };
-        let vector = Option::getD(Option::or(direct, offered), a.spuriousVector);
-        <- Registers::writeApic(|b| if Option::isSome(direct) { b with { extIntPending = None } } else if Option::isSome(offered) { Apic::dispatch(b, vector) } else { b with { priorityRaced = false } });
+        let vector := direct.or(offered).getD(a.spuriousVector);
+        <- Registers::writeApic(λ b => if direct.isSome() { b with { extIntPending = None } } else if offered.isSome() { b.dispatch(vector) } else { b with { priorityRaced = false } });
         Sem::pure(Interrupt::external(vector))
     }
 
     // The notification of posted interrupts does not exit, and does not end HLT.
     fn processPosted<α>(g: VmxGuest, began: ActivityState) → Sem(α) {
-        let awake <- VmxGuest::awoken(g);
-        <- VmxGuest::setGuest((<- VmxGuest::changingApic(awake, VmxGuest::takePosted(awake))));
+        let awake <- g.awoken();
+        <- (<- awake.changingApic(awake.takePosted())).setGuest();
         Virt::resume(began)
     }
 
     // An ExtINT or a spurious interrupt may have the notification's vector.
     fn exitingInterrupt(g: VmxGuest, began: ActivityState) → Sem(Interrupt) {
-        let e <- acknowledge(g);
-        <- Sem::when(VmxGuest::notifies(g, Interrupt::vector(e)), processPosted(g, began));
+        let e <- g.acknowledge();
+        <- Sem::when(g.notifies(e.vector()), g.processPosted(began));
         Sem::pure(e)
     }
 
     fn exitOnArrival(g: VmxGuest, began: ActivityState, z: Arrival) → Sem(VmxExit) {
         match z {
             init => {
-                <- Registers::writeApic(|a| a with { initPending = false });
+                <- Registers::writeApic(λ a => a with { initPending = false });
                 Sem::pure(VmxExit::plain(VmxExit::init))
             },
             sipi => {
-                let page = (<- Sem::ask(Req::readApic)).sipiVector;
-                <- Sem::when(Option::isNone(page), Virt::resume(began));
-                <- Registers::writeApic(|a| a with { sipiVector = None });
-                <- Sem::unlessShown(Choice::parkedInitKept, Registers::writeApic(|a| a with { initPending = false }));
+                let page := (<- Sem::ask(Req::readApic)).sipiVector;
+                <- Sem::when(page.isNone(), Virt::resume(began));
+                <- Registers::writeApic(λ a => a with { sipiVector = None });
+                <- Sem::unlessShown(Choice::parkedInitKept, Registers::writeApic(λ a => a with { initPending = false }));
                 Sem::pure(VmxExit::plain(VmxExit::sipi) with { qualification = Option::map(Bits::zext(64), page) })
             },
             nmi => {
-                let sources = (<- Sem::ask(Req::readApic)).nmiSources;
-                <- Registers::writeApic(|a| {
-                    let later = a.nmiSources & (BitVec::complement(sources));
+                let sources := (<- Sem::ask(Req::readApic)).nmiSources;
+                <- Registers::writeApic(λ a => {
+                    let later := a.nmiSources & (sources.complement());
                     a with { nmiPending = bne(later, bv(0, 16)), nmiSources = later }
                 });
-                Sem::pure(VmxExit::qualified(VmxExit::exception, (<- Fred::eventData(Interrupt::nmi(sources)))) with { event = (<- VmxGuest::signalWord(g, Interrupt::nmi(sources))) })
+                Sem::pure(VmxExit::qualified(VmxExit::exception, (<- Fred::eventData(Interrupt::nmi(sources)))) with { event = (<- g.signalWord(Interrupt::nmi(sources))) })
             },
             user => Sem::stuck(Unmodelled::system),
             virtualNmi => Sem::stuck(Unmodelled::system),
             owed => Sem::stuck(Unmodelled::system),
             preemption => Sem::stuck(Unmodelled::system),
             doorbell => {
-                <- Registers::writeApic(|x| Apic::dispatch(x, notification(g)));
-                processPosted(g, began)
+                <- Registers::writeApic(λ x => x.dispatch(g.notification()));
+                g.processPosted(began)
             },
             interrupt => {
-                let event <- if Vmcs::has(g.vmcs, VmxControl::acknowledge) { VmxGuest::signalWord(g, (<- exitingInterrupt(g, began))) } else { Sem::pure(None) };
+                let event <- if g.vmcs.has(VmxControl::acknowledge) { g.signalWord((<- g.exitingInterrupt(began))) } else { Sem::pure(None) };
                 Sem::pure(VmxExit::plain(VmxExit::interrupt) with { event = event })
             }
         }

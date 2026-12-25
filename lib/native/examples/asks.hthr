@@ -29,15 +29,15 @@ import native::machine::compiled;
 import native::compile;
 
 namespace Native {
-    fn send_text(out: Thing, text: List<BitVec(8)>) → Pair<Linux::Reply, Thing> { Thing::ask(out, Linux::Request::write(1, text)) }
+    fn send_text(out: Thing, text: List<BitVec(8)>) → Linux::Reply × Thing { Thing::ask(out, Linux::Request::write(1, text)) }
 
     // `out.send(text)` twice. It gives back both answers together.
     fn two_sends → Part {
         let W := [Ty::word(Width::w64), Ty::thing(Lent::output)];
         let f := Routine::mk(1000, [Ty::thing(Lent::output), Ty::buffer(Width::w8)], [W]);
         let ts := Table::of_list(f.params);
-        let send := Given::routine(Given::asks(LinuxCall::write(Sink::output)));
-        let out := In::here(Nil, W);
+        let send := Given::asks(LinuxCall::write(Sink::output)).routine();
+        let out := In::here([], W);
         let once := Table::push_all(W)(ts);
         let again := Table::push_all(W)(once);
         Part::mk(f, Native::Code::block([W], ts, W, Optimize::call_at([W, W], ts, send, [0, 1], (In::here([W], W), ())),
@@ -45,13 +45,13 @@ namespace Native {
                 Optimize::set_at([W], again, Op::arith(Arith::plus, Width::w64), [2, 4], Optimize::jump_at([W], _, W, out, [6, 5])))))
     }
 
-    theorem sends_compile: (compile_native(Target::usual, usual_rules, [two_sends])).ok = true { Refl() }
+    theorem sends_compile: (compile_native(Target::usual, usual_rules, [two_sends])).ok { Refl() }
 
     // What it returns: both counts together, and the output after both.
     fn both_sent(out: Thing, text: List<BitVec(8)>) → Left([[Ty::word(Width::w64), Ty::thing(Lent::output)]]) {
         let first := send_text(out, text);
         let second := send_text(first.snd, text);
-        Inl((BitVec::add(first.fst.word, second.fst.word), (second.snd, ())))
+        Inl((first.fst.word.add(second.fst.word), (second.snd, ())))
     }
 
     theorem sends_run(out: Thing, text: List<BitVec(8)>): RunsTo(program_of([two_sends]), 2)(two_sends.f, (out, (text, ())), both_sent(out, text)) {

@@ -77,14 +77,14 @@ namespace VecAsk {
 
     fn Out(a: VecAsk) → Sort {
         match a {
-            part(w, _) => Bits(Span::bits(w)),
-            source(_, w, _) => Bits(Span::bits(w)),
-            pair(s, _, _) => Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>,
+            part(w, _) => Bits(w.bits()),
+            source(_, w, _) => Bits(w.bits()),
+            pair(s, _, _) => Bits(Shape::bits(s)) × Bits(Shape::bits(s)),
             alignment(_, _, _) => Atomicity,
             load(s, _) => Bits(Shape::bits(s)),
-            scalar(s, _) => Bits(Size::bits(s.lane)),
+            scalar(s, _) => Bits(s.lane.bits()),
             shaSource(_) => Bits(128),
-            general(sz, _) => Bits(Size::bits(sz)),
+            general(sz, _) => Bits(sz.bits()),
             float(a) => Bits(a.n),
             order(_, _, _, _, _) => FloatOrder
         }
@@ -95,7 +95,7 @@ namespace VecAsk {
         match a {
             part(_, _) => false,
             alignment(_, _, _) => false,
-            float(a) => FloatRead::faults(a.from),
+            float(a) => a.from.faults(),
             _ => true
         }
     }
@@ -105,11 +105,11 @@ namespace VecTell {
     fn In(t: VecTell) → Sort {
         match t {
             lanes(s, _) => Bits(Shape::bits(s)),
-            whole(_, l, _) => Bits(Length::bits(l)),
+            whole(_, l, _) => Bits(l.bits()),
             scalar(_, _) => Bits(128),
             half(_, _) => Bits(64),
-            store(s, _) => Pair<Atomicity, Bits(Shape::bits(s))>,
-            general(sz, _) => Bits(Size::bits(sz)),
+            store(s, _) => Atomicity × Bits(Shape::bits(s)),
+            general(sz, _) => Bits(sz.bits()),
             gpr(_) => Bits(64),
             clearUpper => Unit
         }

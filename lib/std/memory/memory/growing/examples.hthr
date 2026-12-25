@@ -6,11 +6,11 @@ import std::memory::space;
 import std::memory::memory::growing;
 import std::world::thing;
 
-fn no → Linux::Reply { Linux::Reply { word: -12, bytes: Nil } }
+fn no → Linux::Reply { Linux::Reply { word: -12, bytes: [] } }
 
 fn blocks(answers: List<Linux::Reply>, sizes: List<u64>) → List<Option<u64>> {
-    let mut h := Growing::new(Thing { answers: answers, asked: Nil });
-    let mut out := Nil;
+    let mut h := Growing::new(Thing { answers: answers, asked: [] });
+    let mut out := [];
     for n in sizes {
         let b := h.take(n);
         out := out ++ [b];

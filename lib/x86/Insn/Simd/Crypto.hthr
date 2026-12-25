@@ -24,25 +24,25 @@ import x86::Syntax::VecShape;
 
 namespace Unmasked {
     // Each 128-bit block is computed on its own.
-    fn runBlocks(v: Unmasked, f: (left, right: Bits(128)) → Bits(128)) → Sem(Unit) { Operands::run(Unmasked::operands(v), Shape::faultSuppression, |_, _, left, right| Lanes::zipLanes(128, f, left, right)) }
+    fn runBlocks(v: Unmasked, f: (left, right: Bits(128)) → Bits(128)) → Sem(Unit) { Operands::run(v.operands(), Shape::faultSuppression, λ _ _ left right => Lanes::zipLanes(128, f, left, right)) }
 }
 
 namespace Crypto {
-    fn readShaSource(src: VecMem) → Sem(Bits(128)) { if (<- Sem::quirk(Quirk::shaAcceptsMisaligned)) { VecOperand::readUnaligned(128, src) } else { VecOperand::readSource(Shape::whole(Encoding::legacy, Length::v128, Size::b64), 128, VecMem::source(src)) } }
+    fn readShaSource(src: VecMem) → Sem(Bits(128)) { if (<- Sem::quirk(Quirk::shaAcceptsMisaligned)) { VecOperand::readUnaligned(128, src) } else { VecOperand::readSource(Shape::whole(Encoding::legacy, Length::v128, Size::b64), 128, src.source()) } }
 
     fn run(x: Crypto) → Sem(Unit) {
         match x {
-            aes(round, v) => Unmasked::runBlocks(v, |state, key| AesRound::apply(state, round) ⊕ key),
-            aesimc(encoding, dst, src) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, |_, _, x| Aes::invMixColumns(x)),
-            aeskeygenassist(encoding, dst, src, roundConstant) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, |_, _, x| Lanes::mapLanes(64, Aes::keyWords(roundConstant), x)),
+            aes(round, v) => v.runBlocks(λ state key => AesRound::apply(state, round) ⊕ key),
+            aesimc(encoding, dst, src) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, λ _ _ x => Aes::invMixColumns(x)),
+            aeskeygenassist(encoding, dst, src, roundConstant) => VecOperand::runAt(encoding, Length::v128, dst, dst, src, λ _ _ x => Lanes::mapLanes(64, Aes::keyWords(roundConstant), x)),
             sha(op, dst, src) => { VecOperand::writeVec(Encoding::legacy, dst, ShaOp::apply((<- VecOperand::readVec(128, dst)), (<- readShaSource(src)), (<- VecOperand::readVec(128, VecShape::xmm0)), op)) },
-            sha512msg(step, dst, src) => VecOperand::runAt(Encoding::vex, Length::v256, dst, dst, VecMem::reg(src), |old, _, x| Sha2::schedule(Sha::sha512, old, x, step)),
-            sha512rnds2(dst, left, right) => VecOperand::runAt(Encoding::vex, Length::v256, dst, left, VecMem::reg(right), Sha2::twoRounds(Sha::sha512)),
-            sm3(op, dst, left, right) => VecOperand::runAt(Encoding::vex, Length::v128, dst, left, right, |old, x, y| Sm3Op::apply(old, x, y, op)),
-            sm4(op, v) => Unmasked::runBlocks(v, Words::recurrence(Sm4Op::round(op))),
-            pclmulqdq(v, leftHalf, rightHalf) => Unmasked::runBlocks(v, |x, y| Polynomial::mul(Bits::lane(x, 64, Half::index(leftHalf)), Bits::lane(y, 64, Half::index(rightHalf)))),
-            gf2p8mulb(v) => Operands::run(Packed::operands(VecMem::source, Size::b8, v), Shape::faultSuppression, |_, _, x, y| Lanes::zipLanes(8, Aes::mul, x, y)),
-            gf2p8affine(input, v, constant) => Operands::run(Packed::operands(|x| x, Size::b8, v), Shape::allLanesOf(Size::b64), |_, _, xs, matrices| Lanes::zipLanes(64, AffineInput::transform(input, constant), xs, matrices))
+            sha512msg(step, dst, src) => VecOperand::runAt(Encoding::vex, Length::v256, dst, dst, VecMem::reg(src), λ old _ x => Sha::sha512.schedule(old, x, step)),
+            sha512rnds2(dst, left, right) => VecOperand::runAt(Encoding::vex, Length::v256, dst, left, VecMem::reg(right), Sha::sha512.twoRounds()),
+            sm3(op, dst, left, right) => VecOperand::runAt(Encoding::vex, Length::v128, dst, left, right, λ old x y => Sm3Op::apply(old, x, y, op)),
+            sm4(op, v) => v.runBlocks(Words::recurrence(op.round())),
+            pclmulqdq(v, leftHalf, rightHalf) => v.runBlocks(λ x y => Polynomial::mul(x.lane(64, leftHalf.index()), y.lane(64, rightHalf.index()))),
+            gf2p8mulb(v) => Operands::run(Packed::operands(VecMem::source, Size::b8, v), Shape::faultSuppression, λ _ _ x y => Lanes::zipLanes(8, Aes::mul, x, y)),
+            gf2p8affine(input, v, constant) => Operands::run(Packed::operands(λ x => x, Size::b8, v), Shape::allLanesOf(Size::b64), λ _ _ xs matrices => Lanes::zipLanes(64, input.transform(constant), xs, matrices))
         }
     }
 }

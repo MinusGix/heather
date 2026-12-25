@@ -40,7 +40,7 @@ namespace ofRat {
     }
 
     // `q` rounded to a whole number.
-    theorem floor_near(q: Rat): |ofRat(q) - ofRat(Rat::round(q, 0))| <= 1 { by linarith(near(Rat::round_near(q, 0)), one) }
+    theorem floor_near(q: Rat): |ofRat(q) - ofRat(q.round(0))| <= 1 { by linarith(near(Rat::round_near(q, 0)), one) }
 }
 
 // The algebra of the theorems below, for any numbers.
@@ -90,7 +90,7 @@ theorem lost::le_ceil(o, r, m, n: ℕ, u: Rat):
     )
 }
 
-theorem ofRat::product_near(v, w, u: Rat): |ofRat(v) * ofRat(w) * ofRat(u) - ofRat(Rat::round(v * w * u, 0))| <= 1 {
+theorem ofRat::product_near(v, w, u: Rat): |ofRat(v) * ofRat(w) * ofRat(u) - ofRat((v * w * u).round(0))| <= 1 {
     Bound::whole_product(floor_near(v * w * u), mul(v * w, u), mul(v, w))
 }
 
@@ -102,7 +102,7 @@ namespace Rounded({ x, y: CReal }, { p: ℕ }) {
     fn of_same(a: Rounded(x, p), h: x ≈ y) → Rounded(y, p) { Rounded { count: a.count, off: a.off, near: Bound::moved(a.near, h) } }
 
     fn of_digits(d: Digits(x, p)) → Rounded(x, p) {
-        let count := ofInt(iquot(Rat::round_step(d.value, p)));
+        let count := ofInt(iquot(d.value.round_step(p)));
         Rounded { count: count, off: 2, near: Bound::twice_rounded(d.near, ofRat::near(Rat::round_near(d.value, p)), ofRat::mul(count, inv_pow2(p))) }
     }
 
@@ -133,7 +133,7 @@ namespace Rounded({ x, y: CReal }, { p: ℕ }) {
         let u := inv_pow2(p);
         let off := abs_ceil(lost(a.off, b.off, abs_ceil(a.count), abs_ceil(b.count), u));
         Rounded {
-            count: Rat::round(a.count * b.count * u, 0),
+            count: (a.count * b.count * u).round(0),
             off: Succ(off),
             near: Bound::product_near(
                 Order::le_of_lt(CReal::pow2_pos(p)),

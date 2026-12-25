@@ -33,7 +33,7 @@ inductive VirtMode {
 // region, AMD's host save area, or a VMCB, bitmap, list, log or virtual APIC register in use.
 record Lease {
     start: PAddr,
-    size: Nat,
+    size: ℕ,
     // The processor may write anything there.
     occupied: Bool,
     // Some of the bytes, as the processor last saw them.
@@ -43,9 +43,9 @@ record Lease {
 namespace Lease {
     fn admits(x: Lease, a: PAddr) → Bool { x.occupied && ble(x.start, a) && blt(a, x.start + x.size) }
 
-    fn afterWrite(x: Lease, y: ByteUpdate) → Lease { if admits(x, y.addr) { x with { seen = [(y.addr, y.new)] } } else { x } }
+    fn afterWrite(x: Lease, y: ByteUpdate) → Lease { if x.admits(y.addr) { x with { seen = [(y.addr, y.new)] } } else { x } }
 
-    fn brokenBy(x: Lease, bytes: Bytes) → Bool { beq(Bytes::loc(x.seen), Bytes::loc(bytes)) && bne(x.seen, bytes) }
+    fn brokenBy(x: Lease, bytes: Bytes) → Bool { beq(x.seen.loc(), bytes.loc()) && bne(x.seen, bytes) }
 }
 
 // What a host adds to the FRED frame of an event that it injects. SDM 3C 29.6.1.
@@ -61,7 +61,7 @@ record Virt {
     leases: List<Lease>,
     // Each VMCB as its last exit under each ASID left it, latest first. INIT on the host keeps
     // them. APM 2 15.15.
-    vmcbCache: List<Pair<PAddr, Vmcb>>,
+    vmcbCache: List<PAddr × Vmcb>,
     // The virtual processors entered since their guest was last flushed. INIT keeps them.
     entered: List<AvicPages>,
     // The processor tried to enter a guest before the run began. An entry under EPT, or any on AMD,
@@ -77,7 +77,7 @@ record Virt {
 }
 
 namespace Virt {
-    fn initial → Virt { Virt(mode = VirtMode::bare, gif = true, leases = Nil, vmcbCache = Nil, entered = Nil, pastUnknown = false, saveAreaUnknown = false, injected = None, branches = Nil, space = GuestSpace::blank) }
+    fn initial → Virt { Virt(mode = VirtMode::bare, gif = true, leases = [], vmcbCache = [], entered = [], pastUnknown = false, saveAreaUnknown = false, injected = None, branches = [], space = GuestSpace::blank) }
 
     fn isBare(v: Virt) → Bool {
         match v.mode {
@@ -108,7 +108,7 @@ namespace Virt {
         }
     }
 
-    fn afterInit(v: Virt) → Virt { initial with { vmcbCache = if inGuest(v) { Nil } else { v.vmcbCache }, entered = v.entered, pastUnknown = v.pastUnknown, saveAreaUnknown = v.saveAreaUnknown } }
+    fn afterInit(v: Virt) → Virt { initial with { vmcbCache = if v.inGuest() { [] } else { v.vmcbCache }, entered = v.entered, pastUnknown = v.pastUnknown, saveAreaUnknown = v.saveAreaUnknown } }
 }
 
 inductive VmExit {

@@ -80,9 +80,9 @@ class Distrib<A: Setoid + Add + Mul> {
 // A numeral from `2` up is `of_nat` of it. It is a field so that a type can say how
 // it makes a number, as `Rat` does without adding up ones.
 class Semiring<A> extends Setoid<A>, AddCommMonoid<A>, MulMonoid<A>, Distrib<A> {
-    of_nat as 2: Nat → A,
+    of_nat as 2: ℕ → A,
     of_nat_zero: of_nat(0) ≈ 0,
-    of_nat_succ: ∀ n: Nat, of_nat(Succ(n)) ≈ of_nat(n) + 1,
+    of_nat_succ: ∀ n: ℕ, of_nat(Succ(n)) ≈ of_nat(n) + 1,
     zero_mul: ∀ x: A, 0 * x ≈ 0,
     mul_zero: ∀ x: A, x * 0 ≈ 0,
 }
@@ -94,7 +94,7 @@ class CommSemiring<A: Semiring> {
 
 namespace Semiring<K: Semiring> {
     // The power `x * … * x`, and the product `f(0) * … * f(n - 1)`.
-    fn pow as ^(x: K, n: Nat) → K {
+    fn pow as ^(x: K, n: ℕ) → K {
         match n {
             0 => 1,
             m + 1 => pow(x, m) * x
@@ -108,7 +108,7 @@ namespace Semiring<K: Semiring> {
         }
     }
 
-    theorem pow_congr({ x, y: K }, h: x ≈ y, n: Nat): x ^ n ≈ y ^ n {
+    theorem pow_congr({ x, y: K }, h: x ≈ y, n: ℕ): x ^ n ≈ y ^ n {
         match n {
             0 => K.refl(1),
             _ + 1 with (ih) => K.mul_congr(ih, h)

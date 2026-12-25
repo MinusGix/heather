@@ -117,7 +117,7 @@ namespace Native {
                 }
             }
 
-            fn growing_code_for(use8, use16, use32: Bool) → Heap_code { Heap_code::mk(Nil, [Ty::thing(Lent::memory), w64_], growing_items(use8, use16, use32)) }
+            fn growing_code_for(use8, use16, use32: Bool) → Heap_code { Heap_code::mk([], [Ty::thing(Lent::memory), w64_], growing_items(use8, use16, use32)) }
 
             fn growing_code → Heap_code { growing_code_for(false, false, false) }
 
@@ -136,7 +136,7 @@ namespace Native {
 fn growing_moving(h: Growing) → List<Native::Value> { [Native::Value::mk(Native::Ty::thing(Native::Lent::memory), h.space), Native::Owning::InHeap::word_value(h.long)] }
 
 // **They do in the code what the functions say.** The code needs nothing of the memory for that.
-fn growing_do(use8, use16, use32: Bool, q: Native::Program(), take_: Linked(growing_block_take::native, q), give_: Linked(growing_block_give::native, q), word_: Linked(growing_word::native, q), set_: Linked(growing_set_word::native, q)) → WordsDo(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), Nil, growing_moving, λ(_: Growing) => Unit) {
+fn growing_do(use8, use16, use32: Bool, q: Native::Program, take_: Linked(growing_block_take::native, q), give_: Linked(growing_block_give::native, q), word_: Linked(growing_word::native, q), set_: Linked(growing_set_word::native, q)) → WordsDo(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, λ(_: Growing) => Unit) {
     WordsDo::mk(
         λ h a b _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_block_take::native, q, take_)(h, ((), ((), ())))(a, ((), ()))(b, ((), ())))⟩⟩⟩,
         λ h b n _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_block_give::native, q, give_)(h, ((), ((), ())))(b, ((), ()))(n, ((), ())))⟩⟩⟩,
@@ -145,14 +145,14 @@ fn growing_do(use8, use16, use32: Bool, q: Native::Program(), take_: Linked(grow
     )
 }
 
-struct Growing_linked_8(q: Native::Program()) {
+struct Growing_linked_8(q: Native::Program) {
     take_: Linked(growing_take_8::native, q),
     give_: Linked(growing_give_8::native, q),
     read_: Linked(growing_read_8::native, q),
     write_: Linked(growing_write_8::native, q)
 }
 
-fn growing_do_8(use16, use32: Bool, q: Native::Program(), l: Growing_linked_8(q)) → RoutinesDo(Native::Owning::InHeap::growing_code_for(true, use16, use32), Native::Returns(q), Native::w8, Nil, growing_moving, λ(_: Growing) => Unit) {
+fn growing_do_8(use16, use32: Bool, q: Native::Program, l: Growing_linked_8(q)) → RoutinesDo(Native::Owning::InHeap::growing_code_for(true, use16, use32), Native::Returns(q), Native::w8, [], growing_moving, λ(_: Growing) => Unit) {
     RoutinesDo::mk(
         λ h a b _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_take_8::native, q, l.take_)(h, ((), ((), ())))(a, ((), ()))(b, ((), ())))⟩⟩⟩,
         λ h b n _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_give_8::native, q, l.give_)(h, ((), ((), ())))(b, ((), ()))(n, ((), ())))⟩⟩⟩,
@@ -161,14 +161,14 @@ fn growing_do_8(use16, use32: Bool, q: Native::Program(), l: Growing_linked_8(q)
     )
 }
 
-struct Growing_linked_16(q: Native::Program()) {
+struct Growing_linked_16(q: Native::Program) {
     take_: Linked(growing_take_16::native, q),
     give_: Linked(growing_give_16::native, q),
     read_: Linked(growing_read_16::native, q),
     write_: Linked(growing_write_16::native, q)
 }
 
-fn growing_do_16(use8, use32: Bool, q: Native::Program(), l: Growing_linked_16(q)) → RoutinesDo(Native::Owning::InHeap::growing_code_for(use8, true, use32), Native::Returns(q), Native::w16, Nil, growing_moving, λ(_: Growing) => Unit) {
+fn growing_do_16(use8, use32: Bool, q: Native::Program, l: Growing_linked_16(q)) → RoutinesDo(Native::Owning::InHeap::growing_code_for(use8, true, use32), Native::Returns(q), Native::w16, [], growing_moving, λ(_: Growing) => Unit) {
     RoutinesDo::mk(
         λ h a b _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_take_16::native, q, l.take_)(h, ((), ((), ())))(a, ((), ()))(b, ((), ())))⟩⟩⟩,
         λ h b n _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_give_16::native, q, l.give_)(h, ((), ((), ())))(b, ((), ()))(n, ((), ())))⟩⟩⟩,
@@ -177,14 +177,14 @@ fn growing_do_16(use8, use32: Bool, q: Native::Program(), l: Growing_linked_16(q
     )
 }
 
-struct Growing_linked_32(q: Native::Program()) {
+struct Growing_linked_32(q: Native::Program) {
     take_: Linked(growing_take_32::native, q),
     give_: Linked(growing_give_32::native, q),
     read_: Linked(growing_read_32::native, q),
     write_: Linked(growing_write_32::native, q)
 }
 
-fn growing_do_32(use8, use16: Bool, q: Native::Program(), l: Growing_linked_32(q)) → RoutinesDo(Native::Owning::InHeap::growing_code_for(use8, use16, true), Native::Returns(q), Native::w32, Nil, growing_moving, λ(_: Growing) => Unit) {
+fn growing_do_32(use8, use16: Bool, q: Native::Program, l: Growing_linked_32(q)) → RoutinesDo(Native::Owning::InHeap::growing_code_for(use8, use16, true), Native::Returns(q), Native::w32, [], growing_moving, λ(_: Growing) => Unit) {
     RoutinesDo::mk(
         λ h a b _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_take_32::native, q, l.take_)(h, ((), ((), ())))(a, ((), ()))(b, ((), ())))⟩⟩⟩,
         λ h b n _ => ⟨(), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(growing_give_32::native, q, l.give_)(h, ((), ((), ())))(b, ((), ()))(n, ((), ())))⟩⟩⟩,
@@ -194,8 +194,8 @@ fn growing_do_32(use8, use16: Bool, q: Native::Program(), l: Growing_linked_32(q
 }
 
 // **The memory that asks Linux is a heap that the step may have.** `s` is the memory when the program began.
-fn growing_in_code_for(use8, use16, use32: Bool, s: Growing, q: Native::Program(), take_: Linked(growing_block_take::native, q), give_: Linked(growing_block_give::native, q), word_: Linked(growing_word::native, q), set_: Linked(growing_set_word::native, q), l8: If_used(use8, Growing_linked_8(q)), l16: If_used(use16, Growing_linked_16(q)), l32: If_used(use32, Growing_linked_32(q))) → Native::Owning::InHeap::In_code::<Growing>(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q)) {
-    remembers_in_code(s, Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), Nil, growing_moving, Refl(), λ _ => Refl(), λ(_: Growing) => Unit, λ w => match w {
+fn growing_in_code_for(use8, use16, use32: Bool, s: Growing, q: Native::Program, take_: Linked(growing_block_take::native, q), give_: Linked(growing_block_give::native, q), word_: Linked(growing_word::native, q), set_: Linked(growing_set_word::native, q), l8: If_used(use8, Growing_linked_8(q)), l16: If_used(use16, Growing_linked_16(q)), l32: If_used(use32, Growing_linked_32(q))) → Native::Owning::InHeap::In_code::<Growing>(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q)) {
+    remembers_in_code(s, Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, Refl(), λ _ => Refl(), λ(_: Growing) => Unit, λ w => match w {
         w8 => match use8 generalizing (l8) {
             true => λ _ => growing_do_8(use16, use32, q, l8),
             false => λ no => impossible_ft(no)
@@ -208,8 +208,8 @@ fn growing_in_code_for(use8, use16, use32: Bool, s: Growing, q: Native::Program(
             true => λ _ => growing_do_32(use8, use16, q, l32),
             false => λ no => impossible_ft(no)
         },
-        w64 => λ _ => whole_words(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), Nil, growing_moving, λ(_: Growing) => Unit, growing_do(use8, use16, use32, q, take_, give_, word_, set_))
+        w64 => λ _ => whole_words(Native::Owning::InHeap::growing_code_for(use8, use16, use32), Native::Returns(q), [], growing_moving, λ(_: Growing) => Unit, growing_do(use8, use16, use32, q, take_, give_, word_, set_))
     })
 }
 
-fn growing_in_code(s: Growing, q: Native::Program(), take_: Linked(growing_block_take::native, q), give_: Linked(growing_block_give::native, q), word_: Linked(growing_word::native, q), set_: Linked(growing_set_word::native, q)) → Native::Owning::InHeap::In_code::<Growing>(Native::Owning::InHeap::growing_code, Native::Returns(q)) { growing_in_code_for(false, false, false, s, q, take_, give_, word_, set_, (), (), ()) }
+fn growing_in_code(s: Growing, q: Native::Program, take_: Linked(growing_block_take::native, q), give_: Linked(growing_block_give::native, q), word_: Linked(growing_word::native, q), set_: Linked(growing_set_word::native, q)) → Native::Owning::InHeap::In_code::<Growing>(Native::Owning::InHeap::growing_code, Native::Returns(q)) { growing_in_code_for(false, false, false, s, q, take_, give_, word_, set_, (), (), ()) }

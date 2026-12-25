@@ -49,40 +49,40 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem false_of_sum({ l, r: K }, h: l < r, same: l ≈ r): Empty { K.lt_irrefl(r, K.lt_congr(h, same, K.refl(r))) }
 
-    theorem of_nat_nonneg(n: Nat): 0 <= K.of_nat(n) {
+    theorem of_nat_nonneg(n: ℕ): 0 <= K.of_nat(n) {
         match n {
             0 => by linarith,
             _ + 1 with (ih) => by linarith,
         }
     }
 
-    theorem of_nat_succ_pos(n: Nat): 0 < K.of_nat(Succ(n)) { by linarith(K.of_nat_nonneg(n)) }
+    theorem of_nat_succ_pos(n: ℕ): 0 < K.of_nat(Succ(n)) { by linarith(K.of_nat_nonneg(n)) }
 
-    theorem of_nat_le({ m, n: Nat }, h: m <= n): K.of_nat(m) <= K.of_nat(n) {
+    theorem of_nat_le({ m, n: ℕ }, h: m <= n): K.of_nat(m) <= K.of_nat(n) {
         have parts: m + (n - m) = n := by omega;
         by linarith(K.of_nat_nonneg(n - m), K.of_nat_add(m, n - m), K.of_nat_congr(parts))
     }
 
-    theorem of_nat_lt({ m, n: Nat }, h: m < n): K.of_nat(m) < K.of_nat(n) { by linarith(of_nat_le((h: Succ(m) <= n))) }
+    theorem of_nat_lt({ m, n: ℕ }, h: m < n): K.of_nat(m) < K.of_nat(n) { by linarith(of_nat_le((h: Succ(m) <= n))) }
 
     // What `<=` says of the images in `K`, it says of the numbers.
-    theorem le_of_of_nat({ m, n: Nat }, h: K.of_nat(m) <= K.of_nat(n)): m <= n {
+    theorem le_of_of_nat({ m, n: ℕ }, h: K.of_nat(m) <= K.of_nat(n)): m <= n {
         le_of_not_lt(n, m, λ more => K.not_lt_of_le(h, K.of_nat_lt(more)))
     }
 
-    theorem le_mul_of_of_nat({ k, m, n: Nat }, h: K.of_nat(k) <= K.of_nat(m) * K.of_nat(n)): k <= m * n {
+    theorem le_mul_of_of_nat({ k, m, n: ℕ }, h: K.of_nat(k) <= K.of_nat(m) * K.of_nat(n)): k <= m * n {
         let bound: k <= mul(m, n) := K.le_of_of_nat(by linarith(h, K.of_nat_mul(m, n)));
         by omega
     }
 
-    theorem le_of_sums(n: Nat, { x, y, l, r: K }, h: l <= r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x <= y {
+    theorem le_of_sums(n: ℕ, { x, y, l, r: K }, h: l <= r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x <= y {
         K.le_of_not_lt(λ back => {
             have gap: 0 < x - y := by linarith;
             by linarith(K.mul_pos(K.of_nat_succ_pos(n), gap))
         })
     }
 
-    theorem lt_of_sums(n: Nat, { x, y, l, r: K }, h: l < r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x < y {
+    theorem lt_of_sums(n: ℕ, { x, y, l, r: K }, h: l < r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x < y {
         have more: 0 < K.of_nat(Succ(n)) * (y - x) := by linarith;
         by linarith(K.pos_of_mul_pos(K.of_nat_succ_pos(n), more))
     }
@@ -125,11 +125,11 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     // `by linarith` uses these to take a fact many times at once.
-    theorem le_times(n: Nat, { x, y: K }, h: x <= y): K.of_nat(n) * x <= K.of_nat(n) * y {
+    theorem le_times(n: ℕ, { x, y: K }, h: x <= y): K.of_nat(n) * x <= K.of_nat(n) * y {
         by linarith(K.mul_nonneg(K.of_nat_nonneg(n), K.sub_nonneg(h)))
     }
 
-    theorem lt_times(n: Nat, { x, y: K }, h: x < y): K.of_nat(Succ(n)) * x < K.of_nat(Succ(n)) * y {
+    theorem lt_times(n: ℕ, { x, y: K }, h: x < y): K.of_nat(Succ(n)) * x < K.of_nat(Succ(n)) * y {
         by linarith(K.mul_pos(K.of_nat_succ_pos(n), K.sub_pos(h)))
     }
 
@@ -147,14 +147,14 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem pow_two_nonneg(x: K): 0 <= x ^ 2 { by linarith(K.square_nonneg(x)) }
 
-    theorem pow_nonneg({ x: K }, hx: 0 <= x, n: Nat): 0 <= x ^ n {
+    theorem pow_nonneg({ x: K }, hx: 0 <= x, n: ℕ): 0 <= x ^ n {
         match n {
             0 => K.le_of_lt(K.zero_lt_one),
             m + 1 => K.mul_nonneg(pow_nonneg(hx, m), hx),
         }
     }
 
-    theorem pow_le({ x, y: K }, hx: 0 <= x, h: x <= y, n: Nat): x ^ n <= y ^ n {
+    theorem pow_le({ x, y: K }, hx: 0 <= x, h: x <= y, n: ℕ): x ^ n <= y ^ n {
         match n {
             0 => K.le_refl(1),
             m + 1 with (ih) => by linarith(K.mul_le(ih, hx), K.mul_le(h, K.pow_nonneg(K.le_trans(hx, h), m))),
@@ -162,14 +162,14 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     // Powers of a number below one get smaller.
-    theorem pow_add_le({ x: K }, hx: 0 <= x, h1: x <= 1, m, d: Nat): x ^ (d + m) <= x ^ m {
+    theorem pow_add_le({ x: K }, hx: 0 <= x, h1: x <= 1, m, d: ℕ): x ^ (d + m) <= x ^ m {
         match d {
             0 => K.le_refl(_),
             e + 1 with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, e + m))),
         }
     }
 
-    theorem pow_le_one({ x: K }, hx: 0 <= x, h1: x <= 1, n: Nat): x ^ n <= 1 {
+    theorem pow_le_one({ x: K }, hx: 0 <= x, h1: x <= 1, n: ℕ): x ^ n <= 1 {
         match n {
             0 => K.le_refl(1),
             m + 1 with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, m))),
@@ -228,7 +228,7 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem nonneg_add_pos({ x, y: K }, hx: 0 <= x, hy: 0 < y): 0 < x + y { by linarith }
 
-    theorem pow_pos({ x: K }, hx: 0 < x, n: Nat): 0 < x ^ n {
+    theorem pow_pos({ x: K }, hx: 0 < x, n: ℕ): 0 < x ^ n {
         match n {
             0 => K.zero_lt_one,
             m + 1 => K.mul_pos(pow_pos(hx, m), hx),
@@ -237,20 +237,20 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem pow_two_pos({ x: K }, h: x < 0 ∨ 0 < x): 0 < x ^ 2 { by linarith(K.square_pos(h)) }
 
-    theorem pow_apart({ x: K }, h: x < 0 ∨ 0 < x, n: Nat): x ^ n < 0 ∨ 0 < x ^ n {
+    theorem pow_apart({ x: K }, h: x < 0 ∨ 0 < x, n: ℕ): x ^ n < 0 ∨ 0 < x ^ n {
         match n {
             0 => Inr(K.zero_lt_one),
             m + 1 => K.mul_apart(pow_apart(h, m), h),
         }
     }
 
-    theorem of_nat_pos({ n: Nat }, h: 0 < n): 0 < K.of_nat(n) {
+    theorem of_nat_pos({ n: ℕ }, h: 0 < n): 0 < K.of_nat(n) {
         match (n, h) {
             (0, h) => {
                 have never: Empty := by omega;
                 match never {}
             },
-            (Succ(m), _) => K.of_nat_succ_pos(m),
+            (m + 1, _) => K.of_nat_succ_pos(m),
         }
     }
 }

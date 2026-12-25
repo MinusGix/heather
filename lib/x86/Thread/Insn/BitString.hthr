@@ -68,17 +68,17 @@ import x86::Thread::Insn::BitTest;
 
 namespace Prog {
     // Three parts, nested the other way.
-    theorem runs_nested<α, β, γ>({ own: Rights }, { place: Placement }, { done: γ → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, t: Prog<α>, f: α → Prog<β>, g: β → Prog<γ>, both: α → Prog<γ>, each: (a: α, r: Regs, m: Bytewise) → Runs(own, place, done, fault, both(a), r, m) → Runs(own, place, done, fault, bind(f(a), g), r, m), r: Regs, m: Bytewise, h: Runs(own, place, done, fault, bind(t, both), r, m)): Runs(own, place, done, fault, bind(bind(t, f), g), r, m) {
+    theorem runs_nested<α, β, γ>({ own: Rights }, { place: Placement }, { done: γ → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, t: Prog<α>, f: α → Prog<β>, g: β → Prog<γ>, both: α → Prog<γ>, each: (a: α, r: Regs, m: Bytewise) → Runs(own, place, done, fault, both(a), r, m) → Runs(own, place, done, fault, f(a).bind(g), r, m), r: Regs, m: Bytewise, h: Runs(own, place, done, fault, t.bind(both), r, m)): Runs(own, place, done, fault, t.bind(f).bind(g), r, m) {
         match t generalizing (r, m, h) {
             ret(a) => each(a, r, m, h),
-            exit(x) => match x generalizing (h) {
+            exit(x) => match x {
                 raise(e) => h,
                 _ => h
             },
-            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
-                any(bound) => |n, le| rec(n, r, m, h(n, le)),
-                choice(_) => |b| rec(b, r, m, h(b)),
-                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+            ask(q, k) with (rec) => match q {
+                any(bound) => λ n le => rec(n, r, m, h(n, le)),
+                choice(_) => λ b => rec(b, r, m, h(b)),
+                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), λ c => rec(_, r, m, h.snd.snd(c)))),
                 fetch(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
@@ -94,16 +94,16 @@ namespace BitString {
     // The outcome of an address computation that reaches byte `j` of a word.
     fn further(o: Outcome<Linear>, d: Bits(64)) → Outcome<Linear> { Outcome(value = o.value + d, view = o.view, needs = o.needs) }
 
-    theorem sum_nested(x, disp, s, d: Bits(64)): x + (disp + (s + d)) == (x + (disp + s)) + d { Eq::trans(map_eq(|y: Bits(64)| x + y, _, _, BitVec::add_assoc(disp, s, d).symm), BitVec::add_assoc(x, disp + s, d)) }
+    theorem sum_nested(x, disp, s, d: Bits(64)): x + (disp + (s + d)) = (x + (disp + s)) + d { Eq::trans(map_eq(λ(y: Bits(64)) => x + y, _, _, BitVec::add_assoc(disp, s, d).symm), BitVec::add_assoc(x, disp + s, d)) }
 
-    theorem further_sum(x, disp, s, d: Bits(64)): Act::moved(x, disp + (s + d)) == Act::moved(x, disp + s) + d { Eq::trans(Follows::moved_sum(x, disp + (s + d)), sum_nested(x, disp, s, d).trans(map_eq(|y: Bits(64)| y + d, _, _, Follows::moved_sum(x, disp + s)))) }
+    theorem further_sum(x, disp, s, d: Bits(64)): Act::moved(x, disp + (s + d)) = Act::moved(x, disp + s) + d { Eq::trans(Follows::moved_sum(x, disp + (s + d)), sum_nested(x, disp, s, d).trans(map_eq(λ(y: Bits(64)) => y + d, _, _, Follows::moved_sum(x, disp + s)))) }
 
-    theorem byte_offset({ own: Rights }, flat: Bool, sz: Size, k: Bits(64), seg: Seg, origin: AddrOrigin, disp: Bits(64), size: Size16Up, v: View, met: Meets(own, (Act::addressOf(flat, word(sz, k, Address(seg = seg, origin = origin, disp = disp, addressSize = size)))(v)).needs)): Act::addressOf(flat, word(Size::b8, k, Address(seg = seg, origin = origin, disp = disp, addressSize = size)))(v) == further(Act::addressOf(flat, word(sz, k, Address(seg = seg, origin = origin, disp = disp, addressSize = size)))(v), inside(sz, k)) {
-        match flat generalizing (met) {
-            true => match size generalizing (met) {
+    theorem byte_offset({ own: Rights }, flat: Bool, sz: Size, k: Bits(64), seg: Seg, origin: AddrOrigin, disp: Bits(64), size: Size16Up, v: View, met: Meets(own, (Act::addressOf(flat, word(sz, k, Address(seg = seg, origin = origin, disp = disp, addressSize = size)))(v)).needs)): Act::addressOf(flat, word(Size::b8, k, Address(seg = seg, origin = origin, disp = disp, addressSize = size)))(v) = further(Act::addressOf(flat, word(sz, k, Address(seg = seg, origin = origin, disp = disp, addressSize = size)))(v), inside(sz, k)) {
+        match flat {
+            true => match size {
                 b64 => {
-                    let o = Act::origin(origin)(v);
-                    map_eq(|x: Bits(64)| Outcome(value = x, view = o.view, needs = o.needs ++ Nil), _, _, map_eq(|s: Bits(64)| Act::moved(o.value, disp + s), _, _, split(sz, k)).trans(further_sum(o.value, disp, Bits::sshiftRight(k, 3) & BitVec::neg(Bits::ofNat(64, Size::bytes(sz))), inside(sz, k))))
+                    let o := Act::origin(origin)(v);
+                    map_eq(λ(x: Bits(64)) => Outcome(value = x, view = o.view, needs = o.needs ++ []), _, _, map_eq(λ(s: Bits(64)) => Act::moved(o.value, disp + s), _, _, split(sz, k)).trans(further_sum(o.value, disp, k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg(), inside(sz, k))))
                 },
                 _ => false_elim(met.fst)
             },
@@ -111,21 +111,21 @@ namespace BitString {
         }
     }
 
-    theorem byte_address({ own: Rights }, sz: Size, k: Bits(64), a: Address, v: View, met: Meets(own, (Act::address(word(sz, k, a))(v)).needs)): Act::address(word(Size::b8, k, a))(v) == further(Act::address(word(sz, k, a))(v), inside(sz, k)) { byte_offset(Act::flat(a.seg), sz, k, a.seg, a.origin, a.disp, a.addressSize, v, met) }
+    theorem byte_address({ own: Rights }, sz: Size, k: Bits(64), a: Address, v: View, met: Meets(own, (Act::address(word(sz, k, a))(v)).needs)): Act::address(word(Size::b8, k, a))(v) = further(Act::address(word(sz, k, a))(v), inside(sz, k)) { byte_offset(Act::flat(a.seg), sz, k, a.seg, a.origin, a.disp, a.addressSize, v, met) }
 }
 
 // The access by the byte, given the outcome `o` of the address of the word.
 namespace BitString {
-    fn low(k: Bits(64)) → Nat { Bits::toNat(k) % 8 }
+    fn low(k: Bits(64)) → ℕ { k.toNat() % 8 }
 
-    theorem low_small(k: Bits(64)): Lt(low(k), 8) { mod_lt(Bits::toNat(k), 8, by omega) }
+    theorem low_small(k: Bits(64)): Lt(low(k), 8) { mod_lt(k.toNat(), 8, by omega) }
 
-    theorem in_word(sz: Size, k: Bits(64)): Lt(Bits::toNat(inside(sz, k)), Size::bytes(sz)) { le_of_leb(_, _, inside_small(sz, k)) }
+    theorem in_word(sz: Size, k: Bits(64)): Lt(inside(sz, k).toNat(), sz.bytes()) { le_of_leb(_, _, inside_small(sz, k)) }
 
-    theorem further_at(la: Linear, sz: Size, k: Bits(64)): la + inside(sz, k) == la + bv(Bits::toNat(inside(sz, k)), 64) { map_eq(|x: Bits(64)| la + x, _, _, BitVec::ofNat_toNat(inside(sz, k))) }
+    theorem further_at(la: Linear, sz: Size, k: Bits(64)): la + inside(sz, k) = la + bv(inside(sz, k).toNat(), 64) { map_eq(λ(x: Bits(64)) => la + x, _, _, BitVec::ofNat_toNat(inside(sz, k))) }
 
     // The bit in its byte is the bit in its word.
-    theorem same_bit(sz: Size, k: Bits(64), m: Bytewise, la: Linear): Bits::bit(Bytewise::word(m, 8, 1, la + inside(sz, k)), low(k)) == Bits::bit(Bytewise::word(m, Size::bits(sz), Size::bytes(sz), la), place(sz, k)) { eq_subst_r(|a: Linear| Bits::bit(Bytewise::word(m, 8, 1, a), low(k)) == Bits::bit(Bytewise::word(m, Size::bits(sz), Size::bytes(sz), la), place(sz, k)), further_at(la, sz, k), eq_subst_r(|i: Nat| Bits::bit(Bytewise::word(m, 8, 1, la + bv(Bits::toNat(inside(sz, k)), 64)), low(k)) == Bits::bit(Bytewise::word(m, Size::bits(sz), Size::bytes(sz), la), i), place_split(sz, k), Bytewise::byte_bit(m, Size::bits(sz), Size::bytes(sz), la, eight_bytes(sz), _, low(k), in_word(sz, k), low_small(k)))) }
+    theorem same_bit(sz: Size, k: Bits(64), m: Bytewise, la: Linear): m.word(8, 1, la + inside(sz, k)).bit(low(k)) = m.word(sz.bits(), sz.bytes(), la).bit(place(sz, k)) { eq_subst_r(λ(a: Linear) => m.word(8, 1, a).bit(low(k)) = m.word(sz.bits(), sz.bytes(), la).bit(place(sz, k)), further_at(la, sz, k), eq_subst_r(λ(i: ℕ) => m.word(8, 1, la + bv(inside(sz, k).toNat(), 64)).bit(low(k)) = m.word(sz.bits(), sz.bytes(), la).bit(i), place_split(sz, k), Bytewise::byte_bit(m, sz.bits(), sz.bytes(), la, eight_bytes(sz), _, low(k), in_word(sz, k), low_small(k)))) }
 
     fn next(op: BtOp, old: Bool) → Bool {
         match op {
@@ -135,113 +135,113 @@ namespace BitString {
         }
     }
 
-    theorem apply_next({ n: Nat }, op: BtOp, w: Bits(n), i: Nat): BtOp::apply(w, i, op) == Bits::setBit(w, i, next(op, Bits::bit(w, i))) {
+    theorem apply_next({ n: ℕ }, op: BtOp, w: Bits(n), i: ℕ): BtOp::apply(w, i, op) = w.setBit(i, next(op, w.bit(i))) {
         match op {
             _ => Refl()
         }
     }
 
     // Changing the byte is changing the word.
-    theorem same_change(op: BtOp, sz: Size, k: Bits(64), m: Bytewise, la: Linear, a: Linear): Bytewise::write(m, 1, la + inside(sz, k), BtOp::apply(Bytewise::word(m, 8, 1, la + inside(sz, k)), low(k), op))(a) == Bytewise::write(m, Size::bytes(sz), la, BtOp::apply(Bytewise::word(m, Size::bits(sz), Size::bytes(sz), la), place(sz, k), op))(a) {
-        let j = Bits::toNat(inside(sz, k));
-        let at = la + bv(j, 64);
-        let n = Size::bytes(sz);
-        let word = Bytewise::word(m, Size::bits(sz), n, la);
-        let byte = Bytewise::word(m, 8, 1, at);
-        have bits: Bits::bit(byte, low(k)) == Bits::bit(word, 8 * j + low(k)) = Bytewise::byte_bit(m, Size::bits(sz), n, la, eight_bytes(sz), j, low(k), in_word(sz, k), low_small(k));
-        have here: Bytewise::write(m, 1, at, BtOp::apply(byte, low(k), op))(a) == Bytewise::write(m, n, la, BtOp::apply(word, 8 * j + low(k), op))(a) = Eq::trans(map_eq(|x: Bits(8)| Bytewise::write(m, 1, at, x, a), _, _, apply_next(op, byte, low(k)).trans(map_eq(|b| Bits::setBit(byte, low(k), next(op, b)), _, _, bits))), Eq::trans(Bytewise::byte_set(m, Size::bits(sz), n, la, eight_bytes(sz), le_trans(n, 4096, pow(2, 64), few_bytes(sz), le_of_leb(4096, pow(2, 64), Refl())), j, low(k), in_word(sz, k), low_small(k), next(op, Bits::bit(word, 8 * j + low(k))), a), map_eq(|x: Bits(Size::bits(sz))| Bytewise::write(m, n, la, x, a), _, _, apply_next(op, word, 8 * j + low(k)))));
-        eq_subst_r(|b: Linear| Bytewise::write(m, 1, b, BtOp::apply(Bytewise::word(m, 8, 1, b), low(k), op))(a) == Bytewise::write(m, n, la, BtOp::apply(word, place(sz, k), op))(a), further_at(la, sz, k), eq_subst_r(|i: Nat| Bytewise::write(m, 1, at, BtOp::apply(byte, low(k), op))(a) == Bytewise::write(m, n, la, BtOp::apply(word, i, op))(a), place_split(sz, k), here))
+    theorem same_change(op: BtOp, sz: Size, k: Bits(64), m: Bytewise, la: Linear, a: Linear): m.write(1, la + inside(sz, k), BtOp::apply(m.word(8, 1, la + inside(sz, k)), low(k), op))(a) = m.write(sz.bytes(), la, BtOp::apply(m.word(sz.bits(), sz.bytes(), la), place(sz, k), op))(a) {
+        let j := inside(sz, k).toNat();
+        let at := la + bv(j, 64);
+        let n := sz.bytes();
+        let word := m.word(sz.bits(), n, la);
+        let byte := m.word(8, 1, at);
+        have bits: byte.bit(low(k)) = word.bit(8 * j + low(k)) := Bytewise::byte_bit(m, sz.bits(), n, la, eight_bytes(sz), j, low(k), in_word(sz, k), low_small(k));
+        have here: m.write(1, at, BtOp::apply(byte, low(k), op))(a) = m.write(n, la, BtOp::apply(word, 8 * j + low(k), op))(a) := Eq::trans(map_eq(λ(x: Bits(8)) => m.write(1, at, x, a), _, _, apply_next(op, byte, low(k)).trans(map_eq(λ b => byte.setBit(low(k), next(op, b)), _, _, bits))), Eq::trans(Bytewise::byte_set(m, sz.bits(), n, la, eight_bytes(sz), le_trans(n, 4096, pow(2, 64), few_bytes(sz), le_of_leb(4096, pow(2, 64), Refl())), j, low(k), in_word(sz, k), low_small(k), next(op, word.bit(8 * j + low(k))), a), map_eq(λ(x: Bits(sz.bits())) => m.write(n, la, x, a), _, _, apply_next(op, word, 8 * j + low(k)))));
+        eq_subst_r(λ(b: Linear) => m.write(1, b, BtOp::apply(m.word(8, 1, b), low(k), op))(a) = m.write(n, la, BtOp::apply(word, place(sz, k), op))(a), further_at(la, sz, k), eq_subst_r(λ(i: ℕ) => m.write(1, at, BtOp::apply(byte, low(k), op))(a) = m.write(n, la, BtOp::apply(word, i, op))(a), place_split(sz, k), here))
     }
 
     // The outcome of reading the bit, and of changing it.
-    fn readAt(sz: Size, k: Bits(64), o: Outcome<Linear>) → Outcome<Bool> { Outcome(value = Bits::bit(Bytewise::word(o.view.mem, Size::bits(sz), Size::bytes(sz), o.value), place(sz, k)), view = o.view, needs = (o.needs ++ [Need::reads(o.value, Size::bytes(sz))]) ++ Nil) }
+    fn readAt(sz: Size, k: Bits(64), o: Outcome<Linear>) → Outcome<Bool> { Outcome(value = o.view.mem.word(sz.bits(), sz.bytes(), o.value).bit(place(sz, k)), view = o.view, needs = (o.needs ++ [Need::reads(o.value, sz.bytes())]) ++ []) }
 
     fn changeAt(op: BtOp, sz: Size, k: Bits(64), own: Flags, o: Outcome<Linear>) → Outcome<Unit> {
-        let v = o.view;
-        let old = Bytewise::word(v.mem, Size::bits(sz), Size::bytes(sz), o.value);
-        Outcome(value = (), view = v with { mem = Bytewise::write(v.mem, Size::bytes(sz), o.value, BtOp::apply(old, place(sz, k), op)), flags = Act::bitTested(own, Bits::bit(old, place(sz, k)), v.flags) }, needs = (o.needs ++ [Need::reads(o.value, Size::bytes(sz)), Need::writes(o.value, Size::bytes(sz))]) ++ Nil)
+        let v := o.view;
+        let old := v.mem.word(sz.bits(), sz.bytes(), o.value);
+        Outcome(value = (), view = v with { mem = v.mem.write(sz.bytes(), o.value, BtOp::apply(old, place(sz, k), op)), flags = Act::bitTested(own, old.bit(place(sz, k)), v.flags) }, needs = (o.needs ++ [Need::reads(o.value, sz.bytes()), Need::writes(o.value, sz.bytes())]) ++ [])
     }
 
-    theorem reads_as(sz: Size, a: Address, k: Bits(64), v: View): Act::asked(Ask::bitAt(sz, a), k)(v) == readAt(sz, k, Act::address(word(sz, k, a))(v)) { Refl() }
+    theorem reads_as(sz: Size, a: Address, k: Bits(64), v: View): Act::asked(Ask::bitAt(sz, a), k)(v) = readAt(sz, k, Act::address(word(sz, k, a))(v)) { Refl() }
 
-    theorem changes_as(op: BtOp, sz: Size, a: Address, k: Bits(64), u: Undefined, v: View): Act::told(u, Tell::bitChange(op, sz, a), k)(v) == changeAt(op, sz, k, u.flags, Act::address(word(sz, k, a))(v)) { Refl() }
+    theorem changes_as(op: BtOp, sz: Size, a: Address, k: Bits(64), u: Undefined, v: View): Act::told(u, Tell::bitChange(op, sz, a), k)(v) = changeAt(op, sz, k, u.flags, Act::address(word(sz, k, a))(v)) { Refl() }
 
     // The one address that the access by the byte uses.
-    theorem only(la, d: Linear, j: Nat, l: Lt(j, 1)): la + d == (la + d) + bv(j, 64) {
-        match j generalizing (l) {
-            Zero => Linear::plus_zero(la + d),
-            Succ(i) => false_elim(no_index(i, below_pred(i, 0, l)))
+    theorem only(la, d: Linear, j: ℕ, l: Lt(j, 1)): la + d = (la + d) + bv(j, 64) {
+        match j {
+            0 => Linear::plus_zero(la + d),
+            i + 1 => false_elim(no_index(i, below_pred(i, 0, l)))
         }
     }
 
-    theorem byte_place(sz: Size, k: Bits(64), la: Linear, j: Nat, l: Lt(j, 1)): la + bv(Bits::toNat(inside(sz, k)), 64) == (la + inside(sz, k)) + bv(j, 64) { Eq::trans(further_at(la, sz, k), only(la, inside(sz, k), j, l)) }
+    theorem byte_place(sz: Size, k: Bits(64), la: Linear, j: ℕ, l: Lt(j, 1)): la + bv(inside(sz, k).toNat(), 64) = (la + inside(sz, k)) + bv(j, 64) { Eq::trans(further_at(la, sz, k), only(la, inside(sz, k), j, l)) }
 
-    theorem reads_part({ own: Rights }, sz: Size, k: Bits(64), la: Linear, h: Need::Met(own, Need::reads(la, Size::bytes(sz)))): Need::Met(own, Need::reads(la + inside(sz, k), 1)) { |j, l| eq_subst_r(|a: Linear| Rights::Readable(own, a), byte_place(sz, k, la, j, l), h(Bits::toNat(inside(sz, k)), in_word(sz, k))) }
+    theorem reads_part({ own: Rights }, sz: Size, k: Bits(64), la: Linear, h: Need::Met(own, Need::reads(la, sz.bytes()))): Need::Met(own, Need::reads(la + inside(sz, k), 1)) { λ j l => eq_subst_r(λ(a: Linear) => own.Readable(a), byte_place(sz, k, la, j, l), h(inside(sz, k).toNat(), in_word(sz, k))) }
 
-    theorem writes_part({ own: Rights }, sz: Size, k: Bits(64), la: Linear, h: Need::Met(own, Need::writes(la, Size::bytes(sz)))): Need::Met(own, Need::writes(la + inside(sz, k), 1)) { |j, l| eq_subst_r(|a: Linear| own.writes(a) == true, byte_place(sz, k, la, j, l), h(Bits::toNat(inside(sz, k)), in_word(sz, k))) }
+    theorem writes_part({ own: Rights }, sz: Size, k: Bits(64), la: Linear, h: Need::Met(own, Need::writes(la, sz.bytes()))): Need::Met(own, Need::writes(la + inside(sz, k), 1)) { λ j l => eq_subst_r(λ(a: Linear) => own.writes(a), byte_place(sz, k, la, j, l), h(inside(sz, k).toNat(), in_word(sz, k))) }
 }
 
 namespace Follows {
-    theorem read_at({ cx: Running }, sz: Size, a: Address, k: Bits(64)): Follows(cx, false, false, Sem::bind(ReadWrite::readMem(sz, BitString::word(sz, k, a)), |w| Sem::pure(Bits::bit(w, BitString::place(sz, k)))), |_| Act::asked(Ask::bitAt(sz, a), k)) { then(cx := cx, a := false, b := false, c := false, ReadWrite::readMem(sz, BitString::word(sz, k, a)), |w| Sem::pure(Bits::bit(w, BitString::place(sz, k))), Act::readMem(sz, BitString::word(sz, k, a)), |w, _| Act::pure(Bits::bit(w, BitString::place(sz, k))), read_mem(cx, sz, BitString::word(sz, k, a)), |w| pure(cx := cx, b := false, Bits::bit(w, BitString::place(sz, k)))) }
+    theorem read_at({ cx: Running }, sz: Size, a: Address, k: Bits(64)): Follows(cx, false, false, ReadWrite::readMem(sz, BitString::word(sz, k, a)).bind(λ w => Sem::pure(w.bit(BitString::place(sz, k)))), λ _ => Act::asked(Ask::bitAt(sz, a), k)) { then(cx := cx, a := false, b := false, c := false, ReadWrite::readMem(sz, BitString::word(sz, k, a)), λ w => Sem::pure(w.bit(BitString::place(sz, k))), Act::readMem(sz, BitString::word(sz, k, a)), λ w _ => Act::pure(w.bit(BitString::place(sz, k))), read_mem(cx, sz, BitString::word(sz, k, a)), λ w => pure(cx := cx, b := false, w.bit(BitString::place(sz, k)))) }
 
-    theorem read_byte(cx: Running, sz: Size, a: Address, k: Bits(64), v: View): From(cx, false, false, v, Sem::bind(ReadWrite::readMem(Size::b8, BitString::word(Size::b8, k, a)), |w| Sem::pure(Bits::bit(w, BitString::place(Size::b8, k)))), |_| Act::asked(Ask::bitAt(sz, a), k)) {
-        |p, s, m, w, same, clean, met| {
-            let o = Act::address(BitString::word(sz, k, a))(v);
-            let met = met(Undefined::some);
-            let needs = each_append(o.needs ++ [Need::reads(o.value, Size::bytes(sz))], Nil, met);
-            let parts = each_append(o.needs, _, needs.fst);
-            have at: Act::address(BitString::word(Size::b8, k, a))(v) == BitString::further(o, BitString::inside(sz, k)) = BitString::byte_address(sz, k, a, v, parts.fst);
-            have as_byte: Act::asked(Ask::bitAt(Size::b8, a), k)(v) == BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k))) = map_eq(BitString::readAt(Size::b8, k), _, _, at);
-            have needs': Meets(cx.own, (BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k)))).needs) = each_nil(_, each_join(o.needs, _, parts.fst, (BitString::reads_part(sz, k, o.value, parts.snd.fst), ())));
-            Prog::runs_mono(own := cx.own, |z, s', m', g| (Undefined::some, relabel(BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k))), BitString::readAt(sz, k, o), BitString::same_bit(sz, k, o.view.mem, o.value), Refl(), eq_subst_r(|x: Outcome<Bool>| Good<_>(cx, false, x, z, s', m'), as_byte, g.snd))), |e, s', m', g| g, _, s, m, read_at(cx := cx, Size::b8, a, k)(v, p, s, m, w, same, clean, |_| eq_subst_r(|x: Outcome<Bool>| Meets(cx.own, x.needs), as_byte.symm, needs')))
+    theorem read_byte(cx: Running, sz: Size, a: Address, k: Bits(64), v: View): From(cx, false, false, v, ReadWrite::readMem(Size::b8, BitString::word(Size::b8, k, a)).bind(λ w => Sem::pure(w.bit(BitString::place(Size::b8, k)))), λ _ => Act::asked(Ask::bitAt(sz, a), k)) {
+        λ p s m w same clean met => {
+            let o := Act::address(BitString::word(sz, k, a))(v);
+            let met := met(Undefined::some);
+            let needs := each_append(o.needs ++ [Need::reads(o.value, sz.bytes())], [], met);
+            let parts := each_append(o.needs, _, needs.fst);
+            have at: Act::address(BitString::word(Size::b8, k, a))(v) = BitString::further(o, BitString::inside(sz, k)) := BitString::byte_address(sz, k, a, v, parts.fst);
+            have as_byte: Act::asked(Ask::bitAt(Size::b8, a), k)(v) = BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k))) := map_eq(BitString::readAt(Size::b8, k), _, _, at);
+            have needs': Meets(cx.own, (BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k)))).needs) := each_nil(_, each_join(o.needs, _, parts.fst, (BitString::reads_part(sz, k, o.value, parts.snd.fst), ())));
+            Prog::runs_mono(own := cx.own, λ z s' m' g => (Undefined::some, relabel(BitString::readAt(Size::b8, k, BitString::further(o, BitString::inside(sz, k))), BitString::readAt(sz, k, o), BitString::same_bit(sz, k, o.view.mem, o.value), Refl(), eq_subst_r(λ(x: Outcome<Bool>) => Good<_>(cx, false, x, z, s', m'), as_byte, g.snd))), λ e s' m' g => g, _, s, m, read_at(cx := cx, Size::b8, a, k)(v, p, s, m, w, same, clean, λ _ => eq_subst_r(λ(x: Outcome<Bool>) => Meets(cx.own, x.needs), as_byte.symm, needs')))
         }
     }
 
-    theorem read_bit(cx: Running, sz: Size, a: Address, k: Bits(64)): Follows(cx, false, false, BitOps::readBit(k, RegMem::mem::<sz>(a)), |_| Act::asked(Ask::bitAt(sz, a), k)) {
-        |v, p, s, m, w, same, clean, met| |c| match c {
+    theorem read_bit(cx: Running, sz: Size, a: Address, k: Bits(64)): Follows(cx, false, false, BitOps::readBit(k, RegMem::mem::<sz>(a)), λ _ => Act::asked(Ask::bitAt(sz, a), k)) {
+        λ v p s m w same clean met => λ c => match c {
             true => read_byte(cx, sz, a, k, v)(p, s, m, w, same, clean, met),
             false => read_at(cx := cx, sz, a, k)(v)(p, s, m, w, same, clean, met)
         }
     }
 
-    theorem change_at({ cx: Running }, op: BtOp, sz: Size, a: Address, k: Bits(64), v: View, keeps: (u: Undefined) → Persists(cx, (Act::told(u, Tell::bitChange(op, sz, a), k)(v)).view.flags)): From(cx, false, true, v, Sem::bind(BtOp::inWord(op, k, sz, RmwDest::mem(Lock::unlocked, BitString::word(sz, k, a))), BitOps::setBitTestFlags), |u| Act::told(u, Tell::bitChange(op, sz, a), k)) {
-        let i = BitString::place(sz, k);
-        let t = RegMem::mem::<sz>(BitString::word(sz, k, a));
-        let to = RmwDest::mem::<sz>(Lock::unlocked, BitString::word(sz, k, a));
-        let f = |w: Bits(Size::bits(sz))| BtOp::apply(w, i, op);
-        let flags = |old: Bits(Size::bits(sz))| BitOps::setBitTestFlags(Bits::bit(old, i));
-        let change = RmwDest::modify(to, f);
-        have h: From(cx, false, true, v, Sem::bind(RmwDest::flagsFirst(flags, to), |_| Sem::bind(change, flags)), |u| Act::told(u, Tell::bitChange(op, sz, a), k)) = modify_flags(cx, t, f, |old, _| flags(old), |u, w| Act::bitTested(u.flags, Bits::bit(w, i)), |b, old| bit_test(cx := cx, b := b, Bits::bit(old, i)), v, keeps);
-        |p, s, m, w, same, clean, met| {
-            let read = |r: Pair<Bits(Size::bits(sz)), Regs>| Prog::ret((Bits::bit(r.fst, i), r.snd));
-            let last = |r: Pair<Bool, Regs>| BitOps::setBitTestFlags(r.fst, cx.env, r.snd);
-            Prog::runs_nested(RmwDest::flagsFirst(flags, to)(cx.env, p), |r| Prog::bind(change(cx.env, r.snd), read), last, |r| Prog::bind(change(cx.env, r.snd), |r| flags(r.fst, cx.env, r.snd)), |r, s, m, h| Prog::runs_nested(change(cx.env, r.snd), read, last, |r| flags(r.fst, cx.env, r.snd), |_, _, _, h| h, s, m, h), s, m, h(p, s, m, w, same, clean, met))
+    theorem change_at({ cx: Running }, op: BtOp, sz: Size, a: Address, k: Bits(64), v: View, keeps: (u: Undefined) → Persists(cx, (Act::told(u, Tell::bitChange(op, sz, a), k)(v)).view.flags)): From(cx, false, true, v, op.inWord(k, sz, RmwDest::mem(Lock::unlocked, BitString::word(sz, k, a))).bind(BitOps::setBitTestFlags), λ u => Act::told(u, Tell::bitChange(op, sz, a), k)) {
+        let i := BitString::place(sz, k);
+        let t := RegMem::mem::<sz>(BitString::word(sz, k, a));
+        let to := RmwDest::mem::<sz>(Lock::unlocked, BitString::word(sz, k, a));
+        let f := λ(w: Bits(sz.bits())) => BtOp::apply(w, i, op);
+        let flags := λ(old: Bits(sz.bits())) => BitOps::setBitTestFlags(old.bit(i));
+        let change := to.modify(f);
+        have h: From(cx, false, true, v, RmwDest::flagsFirst(flags, to).bind(λ _ => change.bind(flags)), λ u => Act::told(u, Tell::bitChange(op, sz, a), k)) := modify_flags(cx, t, f, λ old _ => flags(old), λ u w => Act::bitTested(u.flags, w.bit(i)), λ b old => bit_test(cx := cx, b := b, old.bit(i)), v, keeps);
+        λ p s m w same clean met => {
+            let read := λ(r: Bits(sz.bits()) × Regs) => Prog::ret((r.fst.bit(i), r.snd));
+            let last := λ(r: Bool × Regs) => BitOps::setBitTestFlags(r.fst, cx.env, r.snd);
+            Prog::runs_nested(RmwDest::flagsFirst(flags, to)(cx.env, p), λ r => change(cx.env, r.snd).bind(read), last, λ r => change(cx.env, r.snd).bind(λ r => flags(r.fst, cx.env, r.snd)), λ r s m h => Prog::runs_nested(change(cx.env, r.snd), read, last, λ r => flags(r.fst, cx.env, r.snd), λ _ _ _ h => h, s, m, h), s, m, h(p, s, m, w, same, clean, met))
         }
     }
 
-    theorem change_byte(cx: Running, op: BtOp, sz: Size, a: Address, k: Bits(64), v: View, keeps: (u: Undefined) → Persists(cx, (Act::told(u, Tell::bitChange(op, sz, a), k)(v)).view.flags)): From(cx, false, true, v, Sem::bind(BtOp::inWord(op, k, Size::b8, RmwDest::mem(Lock::unlocked, BitString::word(Size::b8, k, a))), BitOps::setBitTestFlags), |u| Act::told(u, Tell::bitChange(op, sz, a), k)) {
-        |p, s, m, w, same, clean, met| {
-            let o = Act::address(BitString::word(sz, k, a))(v);
-            let o' = BitString::further(o, BitString::inside(sz, k));
-            let needs = each_append(o.needs ++ [Need::reads(o.value, Size::bytes(sz)), Need::writes(o.value, Size::bytes(sz))], Nil, met(Undefined::some));
-            let parts = each_append(o.needs, _, needs.fst);
-            have at: Act::address(BitString::word(Size::b8, k, a))(v) == o' = BitString::byte_address(sz, k, a, v, parts.fst);
-            let part = |u: Undefined| BitString::changeAt(op, Size::b8, k, u.flags, o');
-            let whole = |u: Undefined| BitString::changeAt(op, sz, k, u.flags, o);
-            have as_byte: (u: Undefined) → Act::told(u, Tell::bitChange(op, Size::b8, a), k)(v) == part(u) = |u| map_eq(BitString::changeAt(op, Size::b8, k, u.flags), _, _, at);
-            have flags: (u: Undefined) → (part(u)).view.flags == (whole(u)).view.flags = |u| map_eq(|b| Act::bitTested(u.flags, b, o.view.flags), _, _, BitString::same_bit(sz, k, o.view.mem, o.value));
-            have needs': Meets(cx.own, (part(Undefined::some)).needs) = each_nil(_, each_join(o.needs, _, parts.fst, (BitString::reads_part(sz, k, o.value, parts.snd.fst), (BitString::writes_part(sz, k, o.value, parts.snd.snd.fst), ()))));
-            Prog::runs_mono(own := cx.own, |z, s', m', g| {
-                let u = g.fst;
-                have g: Good<_>(cx, true, part(u), z, s', m') = eq_subst_r(|x: Outcome<Unit>| Good<_>(cx, true, x, z, s', m'), as_byte(u), g.snd);
-                have regs: Working(cx, (part(u)).view with { mem = (whole(u)).view.mem }, z.snd) = working_mem(cx, (part(u)).view, z.snd, g.regs, (whole(u)).view.mem);
-                (u, Good(value = Refl(), regs = eq_subst_r(|f: Flags| Working(cx, o.view with { mem = (whole(u)).view.mem, flags = f }, z.snd), flags(u), regs), mem = |la| g.mem(la).trans(BitString::same_change(op, sz, k, o.view.mem, o.value, la)), clean = |e| impossible_tf(e)))
-            }, |e, s', m', g| g, _, s, m, change_at(cx := cx, op, Size::b8, a, k, v, |u| eq_subst_r(|f: Flags| Persists(cx, f), Eq::trans(flags(u), map_eq(|x: Outcome<Unit>| x.view.flags, _, _, as_byte(u)).symm), keeps(u)))(p, s, m, w, same, clean, |u| eq_subst_r(|x: Outcome<Unit>| Meets(cx.own, x.needs), as_byte(u).symm, needs')))
+    theorem change_byte(cx: Running, op: BtOp, sz: Size, a: Address, k: Bits(64), v: View, keeps: (u: Undefined) → Persists(cx, (Act::told(u, Tell::bitChange(op, sz, a), k)(v)).view.flags)): From(cx, false, true, v, op.inWord(k, Size::b8, RmwDest::mem(Lock::unlocked, BitString::word(Size::b8, k, a))).bind(BitOps::setBitTestFlags), λ u => Act::told(u, Tell::bitChange(op, sz, a), k)) {
+        λ p s m w same clean met => {
+            let o := Act::address(BitString::word(sz, k, a))(v);
+            let o' := BitString::further(o, BitString::inside(sz, k));
+            let needs := each_append(o.needs ++ [Need::reads(o.value, sz.bytes()), Need::writes(o.value, sz.bytes())], [], met(Undefined::some));
+            let parts := each_append(o.needs, _, needs.fst);
+            have at: Act::address(BitString::word(Size::b8, k, a))(v) = o' := BitString::byte_address(sz, k, a, v, parts.fst);
+            let part := λ(u: Undefined) => BitString::changeAt(op, Size::b8, k, u.flags, o');
+            let whole := λ(u: Undefined) => BitString::changeAt(op, sz, k, u.flags, o);
+            have as_byte: (u: Undefined) → Act::told(u, Tell::bitChange(op, Size::b8, a), k)(v) = part(u) := λ u => map_eq(BitString::changeAt(op, Size::b8, k, u.flags), _, _, at);
+            have flags: (u: Undefined) → (part(u)).view.flags = (whole(u)).view.flags := λ u => map_eq(λ b => Act::bitTested(u.flags, b, o.view.flags), _, _, BitString::same_bit(sz, k, o.view.mem, o.value));
+            have needs': Meets(cx.own, (part(Undefined::some)).needs) := each_nil(_, each_join(o.needs, _, parts.fst, (BitString::reads_part(sz, k, o.value, parts.snd.fst), (BitString::writes_part(sz, k, o.value, parts.snd.snd.fst), ()))));
+            Prog::runs_mono(own := cx.own, λ z s' m' g => {
+                let u := g.fst;
+                have g: Good<_>(cx, true, part(u), z, s', m') := eq_subst_r(λ(x: Outcome<Unit>) => Good<_>(cx, true, x, z, s', m'), as_byte(u), g.snd);
+                have regs: Working(cx, (part(u)).view with { mem = (whole(u)).view.mem }, z.snd) := working_mem(cx, (part(u)).view, z.snd, g.regs, (whole(u)).view.mem);
+                (u, Good(value = Refl(), regs = eq_subst_r(λ(f: Flags) => Working(cx, o.view with { mem = (whole(u)).view.mem, flags = f }, z.snd), flags(u), regs), mem = λ la => g.mem(la).trans(BitString::same_change(op, sz, k, o.view.mem, o.value, la)), clean = λ e => impossible_tf(e)))
+            }, λ e s' m' g => g, _, s, m, change_at(cx := cx, op, Size::b8, a, k, v, λ u => eq_subst_r(λ(f: Flags) => Persists(cx, f), Eq::trans(flags(u), map_eq(λ(x: Outcome<Unit>) => x.view.flags, _, _, as_byte(u)).symm), keeps(u)))(p, s, m, w, same, clean, λ u => eq_subst_r(λ(x: Outcome<Unit>) => Meets(cx.own, x.needs), as_byte(u).symm, needs')))
         }
     }
 
-    theorem change_bit(cx: Running, op: BtOp, sz: Size, a: Address, k: Bits(64), v: View, keeps: (u: Undefined) → Persists(cx, (Act::told(u, Tell::bitChange(op, sz, a), k)(v)).view.flags)): From(cx, false, true, v, Sem::bind(BtOp::run(op, k, RmwDest::mem::<sz>(Lock::unlocked, a)), BitOps::setBitTestFlags), |u| Act::told(u, Tell::bitChange(op, sz, a), k)) {
-        |p, s, m, w, same, clean, met| |c| match c {
+    theorem change_bit(cx: Running, op: BtOp, sz: Size, a: Address, k: Bits(64), v: View, keeps: (u: Undefined) → Persists(cx, (Act::told(u, Tell::bitChange(op, sz, a), k)(v)).view.flags)): From(cx, false, true, v, op.run(k, RmwDest::mem::<sz>(Lock::unlocked, a)).bind(BitOps::setBitTestFlags), λ u => Act::told(u, Tell::bitChange(op, sz, a), k)) {
+        λ p s m w same clean met => λ c => match c {
             true => change_byte(cx, op, sz, a, k, v, keeps)(p, s, m, w, same, clean, met),
             false => change_at(cx := cx, op, sz, a, k, v, keeps)(p, s, m, w, same, clean, met)
         }

@@ -25,28 +25,28 @@ import std::num;
 import std::num::facts;
 import std::algebra;
 
-fn Pass::watched<S, R, M>({ measure: S → ℕ }, { s: S }, pass: Pass<S, R>(measure, s), { before: M }, after: M) → Pass<Pair<S, M>, Pair<R, M>>(λ p => measure(p.fst), (s, before)) {
+fn Pass::watched<S, R, M>({ measure: S → ℕ }, { s: S }, pass: Pass<S, R>(measure, s), { before: M }, after: M) → Pass<S × M, R × M>(λ p => measure(p.fst), (s, before)) {
     match pass {
         Again(next) => Again(Lower { next: (next.next, after), less: next.less }),
         Done(r) => Done((r, before)),
     }
 }
 
-fn Loop::watched<S, R, M>(l: Loop<S, R>, watch: S → M → M) → Loop<Pair<S, M>, Pair<R, M>> {
+fn Loop::watched<S, R, M>(l: Loop<S, R>, watch: S → M → M) → Loop<S × M, R × M> {
     Loop {
         measure: λ p => l.measure(p.fst),
         step: λ p => match p {
-            (s, seen) => Pass::watched(l.step(s), watch(s, seen))
+            (s, seen) => l.step(s).watched(watch(s, seen))
         },
     }
 }
 
 theorem Pass::watched_keeps<S, R, M>(
-    { measure: S → ℕ }, { s: S }, pass: Pass<S, R>(measure, s), before, after: M, I: Pair<S, M> → Sort, Q: Pair<R, M> → Sort,
+    { measure: S → ℕ }, { s: S }, pass: Pass<S, R>(measure, s), before, after: M, I: S × M → Sort, Q: R × M → Sort,
     h: Pass::Keeps(measure, s, pass, λ t => I((t, after)), λ r => Q((r, before)))
-): Pass::Keeps(λ p => measure(p.fst), (s, before), Pass::watched(pass, after), I, Q)
+): Pass::Keeps(λ p => measure(p.fst), (s, before), pass.watched(after), I, Q)
 {
-    match pass generalizing (h) {
+    match pass {
         Again(_) => h,
         Done(_) => h,
     }
@@ -57,11 +57,11 @@ theorem Loop::watched_rule<S, R, M>(
     l: Loop<S, R>, watch: S → M → M, I: S → M → Sort, Q: R → M → Sort,
     keeps: ∀ s: S, ∀ seen: M, I(s, seen) → Pass::Keeps(l.measure, s, l.step(s), λ t => I(t, watch(s, seen)), λ r => Q(r, seen)),
     s: S, seen: M, start: I(s, seen)
-): Q(Loop::run(Loop::watched(l, watch), (s, seen)).fst, Loop::run(Loop::watched(l, watch), (s, seen)).snd)
+): Q(l.watched(watch).run((s, seen)).fst, l.watched(watch).run((s, seen)).snd)
 {
-    let before = λ(p: Pair<S, M>) => I(p.fst, p.snd);
-    let after = λ(p: Pair<R, M>) => Q(p.fst, p.snd);
-    Loop::rule(Loop::watched(l, watch), before, after, λ p h => match p generalizing (h) {
+    let before := λ(p: S × M) => I(p.fst, p.snd);
+    let after := λ(p: R × M) => Q(p.fst, p.snd);
+    Loop::rule(l.watched(watch), before, after, λ p h => match p {
         (s, seen) => Pass::watched_keeps(l.step(s), seen, watch(s, seen), before, after, keeps(s, seen, h)),
     }, (s, seen), start)
 }
@@ -70,24 +70,24 @@ theorem Pass::fold_keeps<S, R>(
     { measure: S → ℕ }, { s: S }, pass: Pass<S, R>(measure, s), run: S → R, { r: R }, h: Pass::fold(measure, s, pass, λ t _ => run(t)) = r
 ): Pass::Keeps(measure, s, pass, λ t => run(t) = r, λ q => q = r)
 {
-    match pass generalizing (h) {
+    match pass {
         Again(_) => h,
         Done(_) => h,
     }
 }
 
-theorem Loop::watched_result<S, R, M>(l: Loop<S, R>, watch: S → M → M, s: S, seen: M): Loop::run(Loop::watched(l, watch), (s, seen)).fst = Loop::run(l, s) {
-    let result = Loop::run(l, s);
+theorem Loop::watched_result<S, R, M>(l: Loop<S, R>, watch: S → M → M, s: S, seen: M): l.watched(watch).run((s, seen)).fst = l.run(s) {
+    let result := l.run(s);
     Loop::watched_rule(
-        l, watch, λ t _ => Loop::run(l, t) = result, λ r _ => r = result,
-        λ t _ h => Pass::fold_keeps(l.step(t), Loop::run(l), Loop::run_unfold(l, t).symm.trans(h)),
+        l, watch, λ t _ => l.run(t) = result, λ r _ => r = result,
+        λ t _ h => Pass::fold_keeps(l.step(t), l.run(), Loop::run_unfold(l, t).symm.trans(h)),
         s, seen, Refl()
     )
 }
 
-fn Loop::round_count<S, R>(l: Loop<S, R>, s: S) → ℕ { Loop::run(Loop::watched(l, λ _ seen => Succ(seen)), (s, 0)).snd }
+fn Loop::round_count<S, R>(l: Loop<S, R>, s: S) → ℕ { l.watched(λ _ seen => Succ(seen)).run((s, 0)).snd }
 
-fn Loop::work<S, R, K: Semiring>(l: Loop<S, R>, price: S → K, s: S) → K { Loop::run(Loop::watched(l, λ s(spent: K) => spent + price(s)), (s, 0)).snd }
+fn Loop::work<S, R, K: Semiring>(l: Loop<S, R>, price: S → K, s: S) → K { l.watched(λ s(spent: K) => spent + price(s)).run((s, 0)).snd }
 
 theorem Pass::each_less<S, R>({ measure: S → ℕ }, { s: S }, pass: Pass<S, R>(measure, s), { n, seen: ℕ }, h: seen + measure(s) <= n): Pass::Keeps(measure, s, pass, λ t => Succ(seen) + measure(t) <= n, λ _ => seen <= n) {
     match pass {
@@ -100,8 +100,8 @@ theorem Pass::each_less<S, R>({ measure: S → ℕ }, { s: S }, pass: Pass<S, R>
 }
 
 // Every round makes the measure smaller, so no loop makes more rounds than that.
-theorem Loop::round_count_le_measure<S, R>(l: Loop<S, R>, s: S): Loop::round_count(l, s) <= l.measure(s) {
-    let most = l.measure(s);
+theorem Loop::round_count_le_measure<S, R>(l: Loop<S, R>, s: S): l.round_count(s) <= l.measure(s) {
+    let most := l.measure(s);
     Loop::watched_rule(
         l, λ _ seen => Succ(seen), λ t seen => seen + l.measure(t) <= most, λ _ seen => seen <= most,
         λ t seen h => Pass::each_less(l.step(t), h),
@@ -116,10 +116,10 @@ theorem Loop::round_count_le<S, R>(
     l: Loop<S, R>, same: l = Loop::repeat(m, P, test, after, less, result), left: S → ℕ, I: S → Sort,
     round: ∀ s: S, ∀ h: P(s), I(s) → I(after(s, h)) ∧ left(after(s, h)) < left(s),
     s: S, start: I(s)
-): Loop::round_count(l, s) <= left(s)
+): l.round_count(s) <= left(s)
 {
     rw(same);
-    let most = left(s);
+    let most := left(s);
     Loop::watched_rule(
         Loop::repeat(m, P, test, after, less, result), λ _ seen => Succ(seen),
         λ t seen => I(t) ∧ seen + left(t) <= most, λ _ seen => seen <= most,
@@ -147,7 +147,7 @@ theorem Loop::round_count_is<S, R>(
     round: ∀ s: S, ∀ h: P(s), I(s) → I(after(s, h)) ∧ left(after(s, h)) + 1 = left(s),
     done: ∀ s: S, ¬P(s) → I(s) → left(s) = 0,
     s: S, start: I(s)
-): Loop::round_count(l, s) = left(s)
+): l.round_count(s) = left(s)
 {
     rw(same);
     let all := left(s);
@@ -179,10 +179,10 @@ theorem Loop::work_le<S, R, K: OrderedRing>(
     round: ∀ s: S, ∀ h: P(s), I(s) → I(after(s, h)) ∧ price(s) + left(after(s, h)) <= left(s),
     done: ∀ s: S, ¬P(s) → I(s) → 0 <= left(s),
     s: S, start: I(s)
-): Loop::work(l, price, s) <= left(s)
+): l.work(price, s) <= left(s)
 {
     rw(same);
-    let most = left(s);
+    let most := left(s);
     Loop::watched_rule(
         Loop::repeat(m, P, test, after, less, result), λ s(spent: K) => spent + price(s),
         λ t spent => I(t) ∧ spent + left(t) <= most, λ _ spent => spent <= most,
@@ -201,14 +201,14 @@ theorem Loop::work_le<S, R, K: OrderedRing>(
 
 // A `for i in n` whose round `i` costs at most `f(i)` costs at most `∑ i < n, f(i)`.
 theorem Loop::count_work_le<S, K: OrderedRing>(
-    { n: ℕ }, { body: ∀ i: ℕ, S → i < n → S }, l: Loop<Pair<ℕ, S>, S>, same: l = Loop::count(n, body), price: Pair<ℕ, S> → K, f: ℕ → K, I: ℕ → S → Sort,
+    { n: ℕ }, { body: ∀ i: ℕ, S → i < n → S }, l: Loop<ℕ × S, S>, same: l = Loop::count(n, body), price: ℕ × S → K, f: ℕ → K, I: ℕ → S → Sort,
     round: ∀ i: ℕ, ∀ s: S, ∀ h: i < n, I(i, s) → I(Succ(i), body(i, s, h)) ∧ price((i, s)) <= f(i),
     s: S, start: I(0, s)
-): Loop::work(l, price, (0, s)) <= ∑ i < n, f(i)
+): l.work(price, (0, s)) <= ∑ i < n, f(i)
 {
-    let left = λ(p: Pair<ℕ, S>) => (∑ i < n, f(i)) - ∑ i < p.fst, f(i);
+    let left := λ(p: ℕ × S) => (∑ i < n, f(i)) - ∑ i < p.fst, f(i);
     let bound := @Loop::work_le(
-        Pair<ℕ, S>, S, K, _, λ p => sub(n, p.fst), λ p => p.fst < n, λ p => Nat::le_decide(), λ p h => (p.fst + 1, body(p.fst, p.snd, h)), λ p h => count_less(p.fst, n, h), λ p => p.snd,
+        ℕ × S, S, K, _, λ p => sub(n, p.fst), λ p => p.fst < n, λ p => Nat::le_decide, λ p h => (p.fst + 1, body(p.fst, p.snd, h)), λ p h => count_less(p.fst, n, h), λ p => p.snd,
         l, same, price, left, λ p => p.fst <= n ∧ I(p.fst, p.snd),
         λ p some h => {
             let ⟨kept, paid⟩ := round(p.fst, p.snd, some, h.right);

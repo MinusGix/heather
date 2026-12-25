@@ -9,26 +9,26 @@ fn copy_high_load → WordLoad { WordLoad::mk(Rcx, Rsi) }
 fn copy_high_store → WordStore { WordStore::mk(Rdi, Rcx) }
 
 fn copy_pair_after<M>(writes: ByteWrites<M>, low, high: BitVec(64), s: MachineState<M>) → MachineState<M> {
-    let a := word_load_after(copy_load(), low, s);
+    let a := word_load_after(copy_load, low, s);
     let b := execute_block_normal(copy_bump(Rsi), a);
-    let c := word_load_after(copy_high_load(), high, b);
-    let d := word_store_after(writes, copy_store(), c);
+    let c := word_load_after(copy_high_load, high, b);
+    let d := word_store_after(writes, copy_store, c);
     let e := execute_block_normal(copy_bump(Rdi), d);
-    word_store_after(writes, copy_high_store(), e)
+    word_store_after(writes, copy_high_store, e)
 }
 
-fn exact_state<M>(s: MachineState<M>) → MachineState<M> → Sort { |a: MachineState<M>| a == s }
+fn exact_state<M>(s: MachineState<M>) → MachineState<M> → Sort { λ(a: MachineState<M>) => a == s }
 
-theorem copy_pair_sources<M>(low, high: BitVec(64), s: MachineState<M>): word_load_after(copy_high_load(), high, execute_block_normal(copy_bump(Rsi), word_load_after(copy_load(), low, s))).memory == s.memory { Refl() }
+theorem copy_pair_sources<M>(low, high: BitVec(64), s: MachineState<M>): word_load_after(copy_high_load, high, execute_block_normal(copy_bump(Rsi), word_load_after(copy_load, low, s))).memory = s.memory { Refl() }
 
-fn copy_loaded(p: Prog) → Prog { Prog::then(p, Load(copy_load())) }
+fn copy_loaded(p: Prog) → Prog { p.then(Load(copy_load)) }
 
-fn copy_word(p: Prog) → Prog { Prog::then(copy_loaded(p), AsmStore(copy_store())) }
+fn copy_word(p: Prog) → Prog { copy_loaded(p).then(AsmStore(copy_store)) }
 
 fn copy_pair(p: Prog) → Prog {
-    let b := Prog::then(copy_loaded(p), Block(copy_bump(Rsi)));
-    let c := Prog::then(b, Load(copy_high_load()));
-    let d := Prog::then(c, AsmStore(copy_store()));
-    let e := Prog::then(d, Block(copy_bump(Rdi)));
-    Prog::then(e, AsmStore(copy_high_store()))
+    let b := copy_loaded(p).then(Block(copy_bump(Rsi)));
+    let c := b.then(Load(copy_high_load));
+    let d := c.then(AsmStore(copy_store));
+    let e := d.then(Block(copy_bump(Rdi)));
+    e.then(AsmStore(copy_high_store))
 }

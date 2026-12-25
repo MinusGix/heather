@@ -59,4 +59,4 @@ theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): �
 }
 
 // The two ways from 0 to 1 in the example of matrix.hthr. Now one sees which they are.
-theorem example_ways: ways(3, λ i j => or_pad(or_pad(Matrix::example_roads.rows.get(i), []).get(j), 0) = 1, 3, 0, 1) = [[0, 1, 0, 1], [0, 2, 0, 1]] { Refl() }
+theorem example_ways: ways(3, λ i j => or_pad(or_pad(Matrix::example_roads.rows().get(i), []).get(j), 0) = 1, 3, 0, 1) = [[0, 1, 0, 1], [0, 2, 0, 1]] { Refl() }

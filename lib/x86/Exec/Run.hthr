@@ -45,24 +45,24 @@ import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter, List::foldl };
 
-fn Schedule(n: Nat) → Sort { (step: Nat) → X86Machine(n) → List<Action(n)> }
+fn Schedule(n: ℕ) → Sort { (step: ℕ) → X86Machine(n) → List<Action(n)> }
 
 // What the scheduler decides in one step.
 record Pick {
-    processor: Nat,
+    processor: ℕ,
     // Try this background action first.
-    background: Option<Nat>,
+    background: Option<ℕ>,
     // Answers `any`, `choice`, `random` and port input, and aims other actions.
-    value: Nat
+    value: ℕ
 }
 
 namespace Interp {
     // Take up to `fuel` steps, numbered from `step`. Stop early at a final outcome, or if no proposed
     // action is legal.
-    fn run({ n: Nat }, isa: Isa, cfg: Config(n), schedule: Schedule(n), step, fuel: Nat, s: X86Machine(n)) → X86Machine(n) {
+    fn run({ n: ℕ }, isa: Isa, cfg: Config(n), schedule: Schedule(n), step, fuel: ℕ, s: X86Machine(n)) → X86Machine(n) {
         match fuel {
-            Zero => s,
-            Succ(fuel) => match bne(Machine::outcome(s), Outcome::running) {
+            0 => s,
+            fuel + 1 => match bne(s.outcome(), Outcome::running) {
                 true => s,
                 false => match List::findSome_opt(Interp::next(isa, cfg, s), schedule(step, s)) {
                     Some(y) => run(isa, cfg, schedule, step + 1, fuel, y.snd),
@@ -72,99 +72,99 @@ namespace Interp {
         }
     }
 
-    fn oracle(number: Nat, flag: Bool) → Oracle { Oracle(number = number, flag = flag, code = None, register = None, entry = bv(0, 64), lookup = TranslateOracle::noWalk) }
+    fn oracle(number: ℕ, flag: Bool) → Oracle { Oracle(number = number, flag = flag, code = None, register = None, entry = bv(0, 64), lookup = TranslateOracle::noWalk) }
 
-    fn lookUp({ n: Nat }, i: Fin(n), e: PageEntry, choice: TranslateOracle) → Action(n) { Action::processor(i, ProcessorAction::execute(oracle(0, false) with { entry = e, lookup = choice }), 0) }
+    fn lookUp({ n: ℕ }, i: Fin(n), e: PageEntry, choice: TranslateOracle) → Action(n) { Action::processor(i, ProcessorAction::execute(oracle(0, false) with { entry = e, lookup = choice }), 0) }
 
     // The held tables for `la`, by position, each with the address of its entry.
-    fn tables({ n: Nat }, s: X86Machine(n), i: Fin(n), la: Bits(64)) → List<Pair<Walk, Pair<Nat, PAddr>>> {
-        let c = Table::get(s.processors, i);
-        List::filterMap(|x| Option::map(|table| (x.fst, (x.snd, Walk::entryAddress(x.fst, table, la))), WalkResult::table_opt(x.fst.result)), List::zipIdx(Tlb::lookup(c.tlb, Regs::paging(c.regs), la)))
+    fn tables({ n: ℕ }, s: X86Machine(n), i: Fin(n), la: Bits(64)) → List<Walk × ℕ × PAddr> {
+        let c := s.processors.get(i);
+        List::filterMap(λ x => Option::map(λ table => (x.fst, (x.snd, x.fst.entryAddress(table, la))), x.fst.result.table_opt()), c.tlb.lookup(Regs::paging(c.regs), la).zipIdx())
     }
 
-    fn entry(memory: Contents, a: PAddr) → PageEntry { Contents::read(memory, 64, List::range'(a, 8)) }
+    fn entry(memory: Contents, a: PAddr) → PageEntry { memory.read(64, List::range'(a, 8)) }
 
-    fn deeper(x, y: Pair<Walk, Pair<Nat, PAddr>>) → Pair<Walk, Pair<Nat, PAddr>> { if blt(Walk::shift(y.fst), Walk::shift(x.fst)) { y } else { x } }
+    fn deeper(x, y: Walk × ℕ × PAddr) → Walk × ℕ × PAddr { if blt(y.fst.shift(), x.fst.shift()) { y } else { x } }
 
     // Continue from the lowest table reached through marked entries.
-    fn walkOn({ n: Nat }, s: X86Machine(n), i: Fin(n), la: Bits(64)) → List<Action(n)> {
-        match List::filter(|x| x.fst.permissions.accessed, tables(s, i, la)) {
-            Nil => Nil,
-            Cons(first, rest) => {
-                let x = List::foldl(deeper, first, rest);
+    fn walkOn({ n: ℕ }, s: X86Machine(n), i: Fin(n), la: Bits(64)) → List<Action(n)> {
+        match List::filter(λ x => x.fst.permissions.accessed, tables(s, i, la)) {
+            [] => [],
+            [first, ..rest] => {
+                let x := List::foldl(deeper, first, rest);
                 {
-                    let e = entry(Memory::view(s.mem, Agent::processor(i)), x.snd.snd);
+                    let e := entry(s.mem.view(Agent::processor(i)), x.snd.snd);
                     [lookUp(i, e, TranslateOracle::setDirty(x.snd.fst)), lookUp(i, e, TranslateOracle::fault(x.snd.fst)), Action::propagate(Agent::processor(i), 0), Action::processor(i, ProcessorAction::walk(e, FillOracle::setAccessed(x.snd.fst, la)), 0), Action::processor(i, ProcessorAction::walk(e, FillOracle::extend(x.snd.fst, la)), 0)]
                 }
             }
         }
     }
 
-    fn lowest<α>(shift: α → Nat, xs: List<α>) → List<α> { List::filter(|x| List::all(xs, |y| ble(shift(x), shift(y))), xs) }
+    fn lowest<α>(shift: α → ℕ, xs: List<α>) → List<α> { List::filter(λ x => xs.all(λ y => ble(shift(x), shift(y))), xs) }
 
     // Answer need `j` of a guest, or continue in the second table.
-    fn resolveOn({ n: Nat }, s: X86Machine(n), i: Fin(n), x: GuestAccess, j: Nat) → List<Action(n)> {
-        let c = Table::get(s.processors, i);
+    fn resolveOn({ n: ℕ }, s: X86Machine(n), i: Fin(n), x: GuestAccess, j: ℕ) → List<Action(n)> {
+        let c := s.processors.get(i);
         {
-            let held = List::zipIdx(GuestTlb::lookup(c.guestTlb, Regs::paging(c.regs), x.address));
+            let held := c.guestTlb.lookup(Regs::paging(c.regs), x.address).zipIdx();
             {
-                let tables = List::filter(|y| y.fst.permissions.accessed && Option::isSome(WalkResult::table_opt(y.fst.result)) && List::isEmpty(y.fst.settled), held);
-                Cons(lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::noWalk)), List::map(|y| lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::cached(y.snd))), held)) ++ List::flatMap(|y| List::flatMap(|table| {
-                    let e = entry(Memory::view(s.mem, Agent::processor(i)), List::headD(NestedWalk::entry(y.fst, table, x.address), 0));
+                let tables := List::filter(λ y => y.fst.permissions.accessed && y.fst.result.table_opt().isSome() && y.fst.settled.isEmpty(), held);
+                [lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::noWalk)), ..List::map(λ y => lookUp(i, bv(0, 64), TranslateOracle::nested(j, TranslateOracle::cached(y.snd))), held)] ++ List::flatMap(λ y => List::flatMap(λ table => {
+                    let e := entry(s.mem.view(Agent::processor(i)), y.fst.entry(table, x.address).headD(0));
                     [lookUp(i, e, TranslateOracle::nested(j, TranslateOracle::fault(y.snd))), Action::propagate(Agent::processor(i), 0), Action::processor(i, ProcessorAction::guestSetDirty(e, GuestDirtyOracle::nested(j, DirtyOracle::mark(y.snd))), 0), Action::processor(i, ProcessorAction::guestWalk(e, GuestFillOracle::setAccessed(y.snd, x.address)), 0), Action::processor(i, ProcessorAction::guestWalk(e, GuestFillOracle::extend(y.snd, x.address)), 0)]
-                }, List::ofOption(WalkResult::table_opt(y.fst.result))), lowest(|y| NestedWalk::shift(y.fst), tables))
+                }, List::ofOption(y.fst.result.table_opt())), lowest(λ y => y.fst.shift(), tables))
             }
         }
     }
 
     // Where a guest's table entry is, if a held walk says so.
-    fn served({ n: Nat }, s: X86Machine(n), i: Fin(n), x: GuestAccess) → Option<PAddr> {
-        let c = Table::get(s.processors, i);
-        if Option::isNone(Paging::nested(Regs::paging(c.regs))) { Some(x.address) } else { List::findSome_opt(|w| Option::map(|y| NestedWalk::target(w, y, x.address), NestedWalk::serves(w, x)), GuestTlb::lookup(c.guestTlb, Regs::paging(c.regs), x.address)) }
+    fn served({ n: ℕ }, s: X86Machine(n), i: Fin(n), x: GuestAccess) → Option<PAddr> {
+        let c := s.processors.get(i);
+        if Regs::paging(c.regs).nested().isNone() { Some(x.address) } else { List::findSome_opt(λ w => Option::map(λ y => w.target(y, x.address), w.serves(x)), c.guestTlb.lookup(Regs::paging(c.regs), x.address)) }
     }
 
-    fn guestWalkOn({ n: Nat }, cfg: Config(n), s: X86Machine(n), i: Fin(n), needs: List<Pair<NestedAccess, Nat>>, la: Bits(64), acc: Access) → List<Action(n)> {
-        let c = Table::get(s.processors, i);
+    fn guestWalkOn({ n: ℕ }, cfg: Config(n), s: X86Machine(n), i: Fin(n), needs: List<NestedAccess × ℕ>, la: Bits(64), acc: Access) → List<Action(n)> {
+        let c := s.processors.get(i);
         {
-            let held = List::zipIdx(Tlb::lookup(GuestTlb::walks(c.guestTlb, Regs::paging(c.regs)), Regs::paging(c.regs), la));
+            let held := c.guestTlb.walks(Regs::paging(c.regs)).lookup(Regs::paging(c.regs), la).zipIdx();
             {
-                let tables = List::filter(|y| y.fst.permissions.accessed && Option::isSome(WalkResult::table_opt(y.fst.result)), held);
-                List::map(|y| lookUp(i, bv(0, 64), TranslateOracle::placed(TranslateOracle::cached(y.snd), 0)), held) ++ List::flatMap(|y| List::flatMap(|table| List::flatMap(|x| List::flatMap(|a| {
-                    let e = entry(Memory::view(s.mem, Agent::processor(i)), a);
-                    [Action::processor(i, ProcessorAction::guestSetDirty(e, GuestDirtyOracle::guest(TranslateOracle::setDirty(y.snd), 0)), 0), lookUp(i, e, TranslateOracle::placed(TranslateOracle::fault(y.snd), 0)), Action::propagate(Agent::processor(i), 0), Action::processor(i, ProcessorAction::guestWalk(e, GuestFillOracle::guest(FillOracle::setAccessed(y.snd, la), 0)), 0), if Walk::unmarked(Walk::next(y.fst, cfg.cpu(i), Regs::paging(c.regs), la, e), Regs::paging(c.regs), acc) { lookUp(i, e, TranslateOracle::markRefused(y.snd, 1)) } else { Action::processor(i, ProcessorAction::guestWalk(e, GuestFillOracle::guest(FillOracle::extend(y.snd, la), 0)), 0) }]
-                }, List::ofOption(served(s, i, x.fst.target))) ++ resolveOn(s, i, x.fst.target, x.snd), List::filter(|x| beq(x.fst.target.address, Walk::entryAddress(y.fst, table, la)), needs)), List::ofOption(WalkResult::table_opt(y.fst.result))), lowest(|x| Walk::shift(x.fst), tables))
+                let tables := List::filter(λ y => y.fst.permissions.accessed && y.fst.result.table_opt().isSome(), held);
+                List::map(λ y => lookUp(i, bv(0, 64), TranslateOracle::placed(TranslateOracle::cached(y.snd), 0)), held) ++ List::flatMap(λ y => List::flatMap(λ table => List::flatMap(λ x => List::flatMap(λ a => {
+                    let e := entry(s.mem.view(Agent::processor(i)), a);
+                    [Action::processor(i, ProcessorAction::guestSetDirty(e, GuestDirtyOracle::guest(TranslateOracle::setDirty(y.snd), 0)), 0), lookUp(i, e, TranslateOracle::placed(TranslateOracle::fault(y.snd), 0)), Action::propagate(Agent::processor(i), 0), Action::processor(i, ProcessorAction::guestWalk(e, GuestFillOracle::guest(FillOracle::setAccessed(y.snd, la), 0)), 0), if y.fst.next(cfg.cpu(i), Regs::paging(c.regs), la, e).unmarked(Regs::paging(c.regs), acc) { lookUp(i, e, TranslateOracle::markRefused(y.snd, 1)) } else { Action::processor(i, ProcessorAction::guestWalk(e, GuestFillOracle::guest(FillOracle::extend(y.snd, la), 0)), 0) }]
+                }, List::ofOption(served(s, i, x.fst.target))) ++ resolveOn(s, i, x.fst.target, x.snd), List::filter(λ x => beq(x.fst.target.address, y.fst.entryAddress(table, la)), needs)), List::ofOption(y.fst.result.table_opt())), lowest(λ x => x.fst.shift(), tables))
             }
         }
     }
 
     // A page that may stay clean is marked first.
-    fn guestLookUp({ n: Nat }, cfg: Config(n), s: X86Machine(n), i: Fin(n), q: Lookup) → List<Action(n)> {
-        let c = Table::get(s.processors, i);
+    fn guestLookUp({ n: ℕ }, cfg: Config(n), s: X86Machine(n), i: Fin(n), q: Lookup) → List<Action(n)> {
+        let c := s.processors.get(i);
         {
-            let needs = List::zipIdx(GuestTlb::nestedAccesses(c.guestTlb, cfg.cpu(i), Regs::paging(c.regs), q));
+            let needs := c.guestTlb.nestedAccesses(cfg.cpu(i), Regs::paging(c.regs), q).zipIdx();
             {
-                let marked = (! Regs::paging(c.regs).cr0.pg) || Option::all(|x| List::any(Tlb::lookup(GuestTlb::walks(c.guestTlb, Regs::paging(c.regs)), Regs::paging(c.regs), x.fst), |w| Option::isSome(WalkResult::page_opt(w.result)) && (! Walk::unmarked(w, Regs::paging(c.regs), x.snd))), Lookup::linear_opt(q));
-                List::flatMap(|x| resolveOn(s, i, x.fst.target, x.snd), List::filter(|x| x.fst.final && marked, needs)) ++ List::flatMap(|x| guestWalkOn(cfg, s, i, needs, x.fst, x.snd), List::ofOption(Lookup::linear_opt(q)))
+                let marked := (! Regs::paging(c.regs).cr0.pg) || Option::all(λ x => c.guestTlb.walks(Regs::paging(c.regs)).lookup(Regs::paging(c.regs), x.fst).any(λ w => w.result.page_opt().isSome() && (! w.unmarked(Regs::paging(c.regs), x.snd))), q.linear_opt());
+                List::flatMap(λ x => resolveOn(s, i, x.fst.target, x.snd), List::filter(λ x => x.fst.final && marked, needs)) ++ List::flatMap(λ x => guestWalkOn(cfg, s, i, needs, x.fst, x.snd), List::ofOption(q.linear_opt()))
             }
         }
     }
 
-    fn oneOf<α>(xs: List<α>, k: Nat) → Option<α> { List::get_opt(xs, k % List::length(xs)) }
+    fn oneOf<α>(xs: List<α>, k: ℕ) → Option<α> { xs.get_opt(k % xs.length()) }
 
     // An odd `value` draws `value / 2`; an even one finds no random number ready.
-    fn draw(value: Nat) → Option<Bits(64)> { Paging::guardThen(beq(value % 2, 1), Bits::ofNat(64, value / 2)) }
+    fn draw(value: ℕ) → Option<Bits(64)> { Paging::guardThen(beq(value % 2, 1), Bits::ofNat(64, value / 2)) }
 
-    fn respond({ n: Nat }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: Nat, q: Req) → List<Action(n)> {
+    fn respond({ n: ℕ }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: ℕ, q: Req) → List<Action(n)> {
         match q {
             any(bound) => [Action::processor(i, ProcessorAction::execute(oracle(value % (bound + 1), false)), 0)],
-            choice(d) => [Action::processor(i, ProcessorAction::execute(oracle(0, Policy::pick(cfg.profile(d), beq(value % 2, 1)))), 0)],
+            choice(d) => [Action::processor(i, ProcessorAction::execute(oracle(0, cfg.profile(d).pick(beq(value % 2, 1)))), 0)],
             translate(la, acc) => {
-                let c = Table::get(s.processors, i);
-                if Virt::inGuest(c.regs.virt) { guestLookUp(cfg, s, i, Lookup::linear(la, acc)) } else {
-                    let usable = List::filter(|x| Option::isSome(Tlb::consult(cfg.profile, cfg.cpu(i), Config::isRam(cfg), Regs::paging(c.regs), la, acc, c.tlb, x.fst)), List::zipIdx(Tlb::lookup(c.tlb, Regs::paging(c.regs), la)));
+                let c := s.processors.get(i);
+                if c.regs.virt.inGuest() { guestLookUp(cfg, s, i, Lookup::linear(la, acc)) } else {
+                    let usable := List::filter(λ x => Tlb::consult(cfg.profile, cfg.cpu(i), cfg.isRam(), Regs::paging(c.regs), la, acc, c.tlb, x.fst).isSome(), c.tlb.lookup(Regs::paging(c.regs), la).zipIdx());
                     match oneOf(usable, value) {
                         Some(x) => [lookUp(i, bv(0, 64), TranslateOracle::cached(x.snd))],
-                        None => Cons(lookUp(i, bv(0, 64), TranslateOracle::noWalk), walkOn(s, i, la))
+                        None => [lookUp(i, bv(0, 64), TranslateOracle::noWalk), ..walkOn(s, i, la)]
                     }
                 }
             },
@@ -174,81 +174,81 @@ namespace Interp {
         }
     }
 
-    fn receives({ n: Nat }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> { List::map(|x| Action::processor(i, ProcessorAction::receive(x.fst.snd), x.snd), List::filter(|x| beq(x.fst.fst, i), List::zipIdx(s.platform.inFlight))) }
+    fn receives({ n: ℕ }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> { List::map(λ x => Action::processor(i, ProcessorAction::receive(x.fst.snd), x.snd), List::filter(λ x => beq(x.fst.fst, i), s.platform.inFlight.zipIdx())) }
 
-    fn shootdowns({ n: Nat }, s: X86Machine(n), i: Fin(n), keepCode: Bool) → List<Action(n)> { List::map(|x| Action::shootdown(x.snd, keepCode), List::filter(|x| beq(x.fst.target, i), List::zipIdx(s.platform.shootdowns))) }
+    fn shootdowns({ n: ℕ }, s: X86Machine(n), i: Fin(n), keepCode: Bool) → List<Action(n)> { List::map(λ x => Action::shootdown(x.snd, keepCode), List::filter(λ x => beq(x.fst.target, i), s.platform.shootdowns.zipIdx())) }
 
     // One time in four take a shootdown, or drain a store that holds it up.
-    fn shootdownSometimes({ n: Nat }, s: X86Machine(n), i: Fin(n), value: Nat) → List<Action(n)> { if bne(value % 4, 0) || List::isEmpty(shootdowns(s, i, false)) { Nil } else { shootdowns(s, i, false) ++ [Action::propagate(Agent::processor(i), 0)] } }
+    fn shootdownSometimes({ n: ℕ }, s: X86Machine(n), i: Fin(n), value: ℕ) → List<Action(n)> { if bne(value % 4, 0) || shootdowns(s, i, false).isEmpty() { [] } else { shootdowns(s, i, false) ++ [Action::propagate(Agent::processor(i), 0)] } }
 
     // Keep the buffer and the held walks to about 16 entries.
-    fn makeRoom({ n: Nat }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> { (if blt(16, List::length(Table::get(s.mem.buffer, Agent::processor(i)))) { [Action::propagate(Agent::processor(i), 0)] } else { Nil }) ++ [Action::processor(i, ProcessorAction::evict(16), 0)] }
+    fn makeRoom({ n: ℕ }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> { (if blt(16, s.mem.buffer.get(Agent::processor(i)).length()) { [Action::propagate(Agent::processor(i), 0)] } else { [] }) ++ [Action::processor(i, ProcessorAction::evict(16), 0)] }
 
-    fn interrupt({ n: Nat }, i: Fin(n), a: AcceptOracle) → Action(n) { Action::processor(i, ProcessorAction::interrupt(a), 0) }
+    fn interrupt({ n: ℕ }, i: Fin(n), a: AcceptOracle) → Action(n) { Action::processor(i, ProcessorAction::interrupt(a), 0) }
 
     // Some vector in the class of the highest request.
-    fn rival({ n: Nat }, s: X86Machine(n), i: Fin(n), value: Nat) → Bits(8) { BitVec::append(Apic::priorityClass(Option::getD(Apic::deliverable(Table::get(s.processors, i).apic), bv(0, 8))), Bits::ofNat(4, value)) }
+    fn rival({ n: ℕ }, s: X86Machine(n), i: Fin(n), value: ℕ) → Bits(8) { Apic::priorityClass(s.processors.get(i).apic.deliverable().getD(bv(0, 8))).append(Bits::ofNat(4, value)) }
 
     // The events to try, most urgent first.
-    fn events({ n: Nat }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: Nat) → List<AcceptOracle> {
-        let rivals: List<Bits(8)> = if Profile::allows(cfg.profile, Choice::earlierVectorFirst) { [rival(s, i, value)] } else { Nil };
+    fn events({ n: ℕ }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: ℕ) → List<AcceptOracle> {
+        let rivals: List<Bits(8)> := if cfg.profile.allows(Choice::earlierVectorFirst) { [rival(s, i, value)] } else { [] };
         ([AcceptOracle::init, AcceptOracle::sipi, AcceptOracle::nmi, AcceptOracle::extInt] ++ List::map(AcceptOracle::earlier, rivals)) ++ [AcceptOracle::vector, AcceptOracle::user]
     }
 
     // What only a guest needs between instructions.
-    fn tendGuest({ n: Nat }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> { if ! Virt::inGuest(Table::get(s.processors, i).regs.virt) { Nil } else { [Action::processor(i, ProcessorAction::evictLinear(16), 0), Action::processor(i, ProcessorAction::evictNested(32), 0)] ++ List::map(|x| interrupt(i, AcceptOracle::diverted(x)), Arrival::all) } }
+    fn tendGuest({ n: ℕ }, s: X86Machine(n), i: Fin(n)) → List<Action(n)> { if ! s.processors.get(i).regs.virt.inGuest() { [] } else { [Action::processor(i, ProcessorAction::evictLinear(16), 0), Action::processor(i, ProcessorAction::evictNested(32), 0)] ++ List::map(λ x => interrupt(i, AcceptOracle::diverted(x)), Arrival::all) } }
 
-    fn chooseTimer({ n: Nat }, s: X86Machine(n), i: Fin(n), value: Nat) → Action(n) {
-        let running = bne(Table::get(s.processors, i).apic.preemptionTimer, PreemptionTimer::stopped);
+    fn chooseTimer({ n: ℕ }, s: X86Machine(n), i: Fin(n), value: ℕ) → Action(n) {
+        let running := bne(s.processors.get(i).apic.preemptionTimer, PreemptionTimer::stopped);
         Action::timer(i, if running && blt(value % 4, 2) { TimerKind::preemption } else { TimerKind::apic })
     }
 
     // Move processor `i` forward, or else its buffer, its messages or its clock.
-    fn progress({ n: Nat }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: Nat) → List<Action(n)> {
-        let work: List<Action(n)> = match Table::get(s.processors, i).status {
+    fn progress({ n: ℕ }, cfg: Config(n), s: X86Machine(n), i: Fin(n), value: ℕ) → List<Action(n)> {
+        let work: List<Action(n)> := match s.processors.get(i).status {
             running(_, ask(q, _)) => respond(cfg, s, i, value, q),
             _ => (((makeRoom(s, i) ++ shootdownSometimes(s, i, value)) ++ List::map(interrupt(i), events(cfg, s, i, value))) ++ tendGuest(s, i)) ++ [Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0)]
         };
-        (work ++ Cons(Action::propagate(Agent::processor(i), 0), receives(s, i))) ++ [if beq(value % 2, 0) { Action::tick(i) } else { chooseTimer(s, i, value) }]
+        (work ++ [Action::propagate(Agent::processor(i), 0), ..receives(s, i)]) ++ [if beq(value % 2, 0) { Action::tick(i) } else { chooseTimer(s, i, value) }]
     }
 
-    fn walks({ n: Nat }, s: X86Machine(n), i: Fin(n), memory: Contents, la: Bits(64)) → List<Action(n)> {
-        List::flatMap(|x| {
-            let e = entry(memory, x.snd.snd);
+    fn walks({ n: ℕ }, s: X86Machine(n), i: Fin(n), memory: Contents, la: Bits(64)) → List<Action(n)> {
+        List::flatMap(λ x => {
+            let e := entry(memory, x.snd.snd);
             [Action::processor(i, ProcessorAction::walk(e, FillOracle::extend(x.snd.fst, la)), 0), Action::processor(i, ProcessorAction::walk(e, FillOracle::setAccessed(x.snd.fst, la)), 0)]
-        }, List::ofOption(oneOf(tables(s, i, la), Bits::toNat(la))))
+        }, List::ofOption(oneOf(tables(s, i, la), la.toNat())))
     }
 
     // Look at one lease, or write a byte of it.
-    fn leaseUses({ n: Nat }, s: X86Machine(n), i: Fin(n), value: Nat) → List<Action(n)> {
-        List::flatMap(|x| {
-            let now = List::map(|a| (a, Table::get(Memory::view(s.mem, Agent::processor(i)), a)), Bytes::loc(x.seen));
+    fn leaseUses({ n: ℕ }, s: X86Machine(n), i: Fin(n), value: ℕ) → List<Action(n)> {
+        List::flatMap(λ x => {
+            let now := List::map(λ a => (a, s.mem.view(Agent::processor(i)).get(a)), x.seen.loc());
             {
-                let a = x.start + ((value / 256) % x.size);
+                let a := x.start + ((value / 256) % x.size);
                 {
-                    let change: ByteUpdate = ByteUpdate(addr = a, old = Table::get(s.mem.contents, a), new = Bits::ofNat(8, value));
+                    let change: ByteUpdate := ByteUpdate(addr = a, old = s.mem.contents.get(a), new = Bits::ofNat(8, value));
                     [Action::processor(i, ProcessorAction::lease(MemEvent::load(now)), 0), Action::processor(i, ProcessorAction::lease(MemEvent::rmw(RmwKind::implicit_, [change])), 0)]
                 }
             }
-        }, List::ofOption(oneOf(Processor::leases(Table::get(s.processors, i)), value)))
+        }, List::ofOption(oneOf(Processor::leases(s.processors.get(i)), value)))
     }
 
     // Steps around processor `i` that may come before its `progress`. At most 64 bytes are
     // prefetched.
-    fn background({ n: Nat }, s: X86Machine(n), i: Fin(n), value: Nat) → List<Action(n)> {
-        let slot = value % List::length(Table::get(s.mem.buffer, Agent::processor(i)));
+    fn background({ n: ℕ }, s: X86Machine(n), i: Fin(n), value: ℕ) → List<Action(n)> {
+        let slot := value % s.mem.buffer.get(Agent::processor(i)).length();
         {
-            let la = Bits::ofNat(64, value);
-            ((((([Action::propagate(Agent::processor(i), 0), Action::propagate(Agent::processor(i), slot), Action::repeatStore(Agent::processor(i), slot), Action::processor(i, ProcessorAction::evict(value % List::length(Table::get(s.processors, i).tlb)), 0), Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0), Action::tick(i), chooseTimer(s, i, value)] ++ receives(s, i)) ++ shootdowns(s, i, beq(value % 2, 1))) ++ leaseUses(s, i, value)) ++ walks(s, i, Memory::view(s.mem, Agent::processor(i)), la)) ++ walks(s, i, s.mem.contents, la)) ++ (if blt(List::length(Table::get(s.mem.prefetched, Agent::processor(i))), 64) { [Action::processor(i, ProcessorAction::prefetch(value), 0)] } else { Nil })
+            let la := Bits::ofNat(64, value);
+            ((((([Action::propagate(Agent::processor(i), 0), Action::propagate(Agent::processor(i), slot), Action::repeatStore(Agent::processor(i), slot), Action::processor(i, ProcessorAction::evict(value % s.processors.get(i).tlb.length()), 0), Action::processor(i, ProcessorAction::execute(oracle(0, false)), 0), Action::tick(i), chooseTimer(s, i, value)] ++ receives(s, i)) ++ shootdowns(s, i, beq(value % 2, 1))) ++ leaseUses(s, i, value)) ++ walks(s, i, s.mem.view(Agent::processor(i)), la)) ++ walks(s, i, s.mem.contents, la)) ++ (if blt(s.mem.prefetched.get(Agent::processor(i)).length(), 64) { [Action::processor(i, ProcessorAction::prefetch(value), 0)] } else { [] })
         }
     }
 
-    fn scheduleBy({ n: Nat }, cfg: Config(n), picks: Nat → Pick) → Schedule(n) {
-        |step, s| {
-            let pick = picks(step);
+    fn scheduleBy({ n: ℕ }, cfg: Config(n), picks: ℕ → Pick) → Schedule(n) {
+        λ step s => {
+            let pick := picks(step);
             match oneOf(List::finRange(n), pick.processor) {
-                None => Nil,
-                Some(i) => List::ofOption(Option::bind(pick.background, |k| oneOf(background(s, i, pick.value), k))) ++ progress(cfg, s, i, pick.value)
+                None => [],
+                Some(i) => List::ofOption(pick.background.bind(λ k => oneOf(background(s, i, pick.value), k))) ++ progress(cfg, s, i, pick.value)
             }
         }
     }

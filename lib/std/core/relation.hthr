@@ -2,10 +2,10 @@
 export import self::relation::function;
 export import self::relation::labelled;
 
-theorem relation_choice_identity(b: Bool, x, y: Nat): choose(b, x, y) = choose(b, x, y) { choose_respects<Nat>(RelId<Nat>, b, b, Refl(), x, x, Refl(), y, y, Refl()) }
+theorem relation_choice_identity(b: Bool, x, y: ℕ): choose(b, x, y) = choose(b, x, y) { choose_respects<ℕ>(RelId<ℕ>, b, b, Refl(), x, x, Refl(), y, y, Refl()) }
 
 theorem relation_two_steps<A>(R: A → A → Sort, x, y, z: A, first: R(x, y), second: R(y, z)): StarN<A>(R, 2, x, z) { StarN::append<A>(R, 1, 1, x, y, z, StarN::one<A>(R, x, y, first), StarN::one<A>(R, y, z, second)) }
 
 theorem relation_silent_event<A, E>(R: A → Option<E> → A → Sort, x, y, z: A, e: E, quiet: R(x, None, y), emit: R(y, Some(e), z)): StarT<A, E>(R, [e], x, z) { StarT::star_then<A, E>(R, [e], x, y, z, Star::one<A>(Silent<A, E>(R), x, y, quiet), StarT::event<A, E>(R, e, y, z, emit)) }
 
-theorem relation_closed_run(): StarN<Nat>(RelId<Nat>, 2, 7, 7) { relation_two_steps<Nat>(RelId<Nat>, 7, 7, 7, Refl(), Refl()) }
+theorem relation_closed_run(): StarN<ℕ>(RelId<ℕ>, 2, 7, 7) { relation_two_steps<ℕ>(RelId<ℕ>, 7, 7, 7, Refl(), Refl()) }

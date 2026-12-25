@@ -13,77 +13,77 @@
 import std::core::condition;
 import self::lists;
 
-struct Slots<A, n: Nat> {
+struct Slots<A, n: ℕ> {
     slots: List<Option<A>>,
     size: ∥slots.len() = n∥
 }
 
-fn Slots::new<A, n: Nat>() → Slots<A, n> { Slots { slots: List::replicate(n, None), size: Squash::mk(len_replicate(n, None)) } }
+fn Slots::new<A, n: ℕ>() → Slots<A, n> { Slots { slots: List::replicate(n, None), size: Squash::mk(len_replicate(n, None)) } }
 
 // What `omega` knows about slots.
-theorem Slots::has_size<A, n: Nat>(s: Slots<A, n>): s.slots.len() = n { Squash::recover_with(s.size, eq_dec(_, _)) }
+theorem Slots::has_size<A, n: ℕ>(s: Slots<A, n>): s.slots.len() = n { Squash::recover_with(s.size, eq_dec(_, _)) }
 
 register omega Slots::has_size;
 
 namespace Slots<A, n: Nat> {
-    fn look(self: Slots<A, n>, i: Nat) → Option<A> { self.slots.slot(i) }
+    fn look(self: Slots<A, n>, i: ℕ) → Option<A> { self.slots.slot(i) }
 
-    fn Written(self: Slots<A, n>, i: Nat) → Sort { Bool::IsTrue(self.look(i).is_some()) }
+    fn Written(self: Slots<A, n>, i: ℕ) → Sort { self.look(i).is_some().IsTrue() }
 
-    fn get(self: Slots<A, n>, i: Nat, h: self.Written(i)) → A { Option::get(self.look(i), h) }
+    fn get(self: Slots<A, n>, i: ℕ, h: self.Written(i)) → A { self.look(i).get(h) }
 
-    fn set(self: &mut Slots<A, n>, i: Nat, x: A, h: ∥i < n∥ := by omega) {
-        have size := self.has_size();
+    fn set(self: &mut Slots<A, n>, i: ℕ, x: A, h: ∥i < n∥ := by omega) {
+        have size := self.has_size;
         self := Slots { slots: put_at(self.slots, i, Some(x), by omega), size: Squash::mk(List::size_replace(self.slots, i, Some(x), size)) };
     }
 
     // Moves the item out. After that the slot counts as not written.
-    fn take(self: &mut Slots<A, n>, i: Nat, h: self.Written(i)) → A {
+    fn take(self: &mut Slots<A, n>, i: ℕ, h: self.Written(i)) → A {
         let x := self.get(i, h);
-        self := Slots { slots: self.slots.replace(i, None), size: Squash::mk(List::size_replace(self.slots, i, None, self.has_size())) };
+        self := Slots { slots: self.slots.replace(i, None), size: Squash::mk(List::size_replace(self.slots, i, None, self.has_size)) };
         x
     }
 }
 
 // `s[i] := x`.
-instance<A, n: Nat, I: Operator::Position> Operator::Store<Slots<A, n>, I, A> {
+instance<A, n: ℕ, I: Operator::Position> Operator::Store<Slots<A, n>, I, A> {
     room := λ s i => I.position(i) < n,
     put := λ s i x h => Slots::set(s, I.position(i), x, h)
 }
 
 // # What each operation does
-theorem Slots::look_new<A>(n, i: Nat): Slots::new<A, n>().look(i) = None { List::slot_replicate(n, i) }
+theorem Slots::look_new<A>(n, i: ℕ): Slots::new<A, n>().look(i) = None { List::slot_replicate(n, i) }
 
-theorem Slots::look_set<A, n: Nat>(s: Slots<A, n>, i: Nat, x: A, h: i < n, j: Nat): {
+theorem Slots::look_set<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, h: i < n, j: ℕ): {
     let was := s;
     s[i] := x;
     s.look(j) = if j = i { Some(x) } else { was.look(j) }
 } { List::slot_replace(s.slots, Some(x), i, j, by omega) }
 
-theorem Slots::look_get<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i)): s.look(i) = Some(s.get(i, h)) { Option::some_get(s.look(i), h) }
+theorem Slots::look_get<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: s.Written(i)): s.look(i) = Some(s.get(i, h)) { Option::some_get(s.look(i), h) }
 
-theorem Slots::written_below<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i)): i < n {
+theorem Slots::written_below<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: s.Written(i)): i < n {
     have below: i < s.slots.len() := List::slot_below(s.slots, i, h);
     by omega
 }
 
 // A slot is written if one can say what is in it.
-theorem Slots::written_of<A, n: Nat>(s: Slots<A, n>, i: Nat, x: A, is: s.look(i) = Some(x)): s.Written(i) {
-    have sure: Bool::IsTrue((Some(x)).is_some()) := Bool::is_true_of_eq(true, Refl());
-    eq_subst_r(λ(o: Option<A>) => Bool::IsTrue(o.is_some()), is, sure)
+theorem Slots::written_of<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, is: s.look(i) = Some(x)): s.Written(i) {
+    have sure: (Some(x)).is_some().IsTrue() := Bool::is_true_of_eq(true, Refl());
+    eq_subst_r(λ(o: Option<A>) => o.is_some().IsTrue(), is, sure)
 }
 
-theorem Slots::written_set<A, n: Nat>(s: Slots<A, n>, i: Nat, x: A, h: i < n): (Slots::set(s, i, x, h)).Written(i) { Slots::written_of(_, i, x, (Slots::look_set(s, i, x, h, i)).trans(Condition::taken((Refl(): i = i)))) }
+theorem Slots::written_set<A, n: ℕ>(s: Slots<A, n>, i: ℕ, x: A, h: i < n): (Slots::set(s, i, x, h)).Written(i) { Slots::written_of(_, i, x, (Slots::look_set(s, i, x, h, i)).trans(Condition::taken((Refl(): i = i)))) }
 
 // Beyond the last slot there is nothing.
-theorem Slots::look_past<A, n: Nat>(s: Slots<A, n>, i: Nat, h: n <= i): s.look(i) = None {
+theorem Slots::look_past<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: n <= i): s.look(i) = None {
     Option::not_some(_, Condition::is_false(_, λ some => {
         have below: i < n := s.written_below(i, Bool::is_true_of_eq(_, some));
         by omega
     }))
 }
 
-theorem Slots::look_take<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i), j: Nat): {
+theorem Slots::look_take<A, n: ℕ>(s: Slots<A, n>, i: ℕ, h: s.Written(i), j: ℕ): {
     let was := s;
     let _ := s.take(i, h);
     s.look(j) = if j = i { None } else { was.look(j) }
@@ -93,7 +93,7 @@ theorem Slots::look_take<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i), j: 
 }
 
 // Slots are known by what `look` says.
-theorem Slots::ext<A, n: Nat>({ s, t: Slots<A, n> }, same: ∀ i: Nat, s.look(i) = t.look(i)): s = t {
-    have slots: s.slots = t.slots := List::slots_ext(s.slots, t.slots, s.has_size().trans(t.has_size().symm), same);
+theorem Slots::ext<A, n: ℕ>({ s, t: Slots<A, n> }, same: ∀ i: ℕ, s.look(i) = t.look(i)): s = t {
+    have slots: s.slots = t.slots := List::slots_ext(s.slots, t.slots, s.has_size.trans(t.has_size.symm), same);
     eq_subst_r(λ xs => ∀ size: ∥xs.len() = n∥, s = Slots::mk(xs, size), slots, λ _ => Refl())(t.size)
 }

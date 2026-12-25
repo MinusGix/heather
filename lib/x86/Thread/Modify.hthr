@@ -49,28 +49,28 @@ import x86::Init::Basic::{ List::map };
 
 namespace Act {
     // What an update needs, without the update.
-    fn ready({ sz: Size }, t: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))) → Act(Unit) { |v| Outcome(value = (), view = v, needs = (update(t, f)(v)).needs) }
+    fn ready({ sz: Size }, t: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits())) → Act(Unit) { λ v => Outcome(value = (), view = v, needs = (update(t, f)(v)).needs) }
 
     // Update an operand, then change the flags in a way that depends on the old value.
-    fn updateFlags({ sz: Size }, u: Undefined, t: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), g: Undefined → Bits(Size::bits(sz)) → Flags → Flags) → Act(Unit) { bind(update(t, f), |a| setFlags(g(u, a))) }
+    fn updateFlags({ sz: Size }, u: Undefined, t: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits()), g: Undefined → Bits(sz.bits()) → Flags → Flags) → Act(Unit) { update(t, f).bind(λ a => setFlags(g(u, a))) }
 }
 
 namespace Follows {
-    theorem read_reg_mem(cx: Running, { sz: Size }, x: RegMem(sz)): Follows(cx, false, false, RegMem::read(x), |_| Act::readRegMem(x)) {
+    theorem read_reg_mem(cx: Running, { sz: Size }, x: RegMem(sz)): Follows(cx, false, false, x.read(), λ _ => Act::readRegMem(x)) {
         match x {
             reg(r) => read_reg(r),
             mem(a) => read_mem(cx, sz, a)
         }
     }
 
-    theorem read_reg_imm(cx: Running, { b: Bool }, { sz: Size }, x: RegImm(sz)): Follows(cx, b, b, RegImm::read(x), |_| Act::readRegImm(x)) {
+    theorem read_reg_imm(cx: Running, { b: Bool }, { sz: Size }, x: RegImm(sz)): Follows(cx, b, b, x.read(), λ _ => Act::readRegImm(x)) {
         match x {
             reg(r) => read_reg(cx := cx, b := b, r),
             imm(v) => pure(cx := cx, b := b, v)
         }
     }
 
-    theorem read_reg_mem_imm(cx: Running, { sz: Size }, x: RegMemImm(sz)): Follows(cx, false, false, RegMemImm::read(x), |_| Act::readRegMemImm(x)) {
+    theorem read_reg_mem_imm(cx: Running, { sz: Size }, x: RegMemImm(sz)): Follows(cx, false, false, x.read(), λ _ => Act::readRegMemImm(x)) {
         match x {
             reg(r) => read_reg(r),
             mem(a) => read_mem(cx, sz, a),
@@ -78,54 +78,54 @@ namespace Follows {
         }
     }
 
-    theorem read_right(cx: Running, { sz: Size }, x: TwoOperands(sz)): Follows(cx, false, false, TwoOperands::readRight(x), |_| Act::readRight(x)) {
+    theorem read_right(cx: Running, { sz: Size }, x: TwoOperands(sz)): Follows(cx, false, false, x.readRight(), λ _ => Act::readRight(x)) {
         match x {
             reg(_, s) => read_reg_mem_imm(cx, s),
             mem(_, s) => read_reg_imm(cx, s)
         }
     }
 
-    theorem write_reg_mem(cx: Running, { sz: Size }, x: RegMem(sz), k: Bits(Size::bits(sz))): Follows(cx, false, true, RegMem::write(x, k), |_| Act::writeRegMem(x, k)) {
+    theorem write_reg_mem(cx: Running, { sz: Size }, x: RegMem(sz), k: Bits(sz.bits())): Follows(cx, false, true, x.write(k), λ _ => Act::writeRegMem(x, k)) {
         match x {
-            reg(r) => later(cx := cx, a := false, code := ReadWrite::writeReg(r, k), x := |_| Act::writeReg(r, k), write_reg(cx := cx, b := false, r, k)),
+            reg(r) => later(cx := cx, a := false, code := ReadWrite::writeReg(r, k), x := λ _ => Act::writeReg(r, k), write_reg(cx := cx, b := false, r, k)),
             mem(a) => write_mem(cx, sz, a, k)
         }
     }
 
-    theorem modify(cx: Running, { sz: Size }, t: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))): Follows(cx, false, true, RmwDest::modify(RegMem::rmwDest(Lock::unlocked, t), f), |_| Act::update(t, f)) {
+    theorem modify(cx: Running, { sz: Size }, t: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits())): Follows(cx, false, true, RegMem::rmwDest(Lock::unlocked, t).modify(f), λ _ => Act::update(t, f)) {
         match t {
-            reg(r) => then(cx := cx, a := false, b := false, c := true, ReadWrite::readReg(r), |old| Sem::bind(ReadWrite::writeReg(r, f(old)), |_| Sem::pure(old)), Act::readReg(r), |old, _| Act::bind(Act::writeReg(r, f(old)), |_| Act::pure(old)), read_reg(cx := cx, b := false, r), |old| later(cx := cx, a := false, code := Sem::bind(ReadWrite::writeReg(r, f(old)), |_| Sem::pure(old)), x := |_| Act::bind(Act::writeReg(r, f(old)), |_| Act::pure(old)), then(cx := cx, a := false, b := false, c := false, ReadWrite::writeReg(r, f(old)), |_| Sem::pure(old), Act::writeReg(r, f(old)), |_, _| Act::pure(old), write_reg(cx := cx, b := false, r, f(old)), |_| pure(cx := cx, b := false, old)))),
+            reg(r) => then(cx := cx, a := false, b := false, c := true, ReadWrite::readReg(r), λ old => ReadWrite::writeReg(r, f(old)).bind(λ _ => Sem::pure(old)), Act::readReg(r), λ old _ => Act::writeReg(r, f(old)).bind(λ _ => Act::pure(old)), read_reg(cx := cx, b := false, r), λ old => later(cx := cx, a := false, code := ReadWrite::writeReg(r, f(old)).bind(λ _ => Sem::pure(old)), x := λ _ => Act::writeReg(r, f(old)).bind(λ _ => Act::pure(old)), then(cx := cx, a := false, b := false, c := false, ReadWrite::writeReg(r, f(old)), λ _ => Sem::pure(old), Act::writeReg(r, f(old)), λ _ _ => Act::pure(old), write_reg(cx := cx, b := false, r, f(old)), λ _ => pure(cx := cx, b := false, old)))),
             mem(a) => update_mem(cx, sz, a, f)
         }
     }
 
-    theorem ready_needs({ own: Rights }, xs, ys: List<Need>, r, w, w': Need, e: ys == xs, e': w' == w, h: Meets(own, xs ++ [r, w])): Meets(own, xs ++ [w, r] ++ ys ++ [w']) {
-        let s = each_append(xs, [r, w], h);
-        have again: Meets(own, ys ++ [w']) = each_join(ys, [w'], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), e, s.fst), (eq_subst_r(Need::Met(own), e', s.snd.snd.fst), ()));
+    theorem ready_needs({ own: Rights }, xs, ys: List<Need>, r, w, w': Need, e: ys = xs, e': w' = w, h: Meets(own, xs ++ [r, w])): Meets(own, xs ++ [w, r] ++ ys ++ [w']) {
+        let s := each_append(xs, [r, w], h);
+        have again: Meets(own, ys ++ [w']) := each_join(ys, [w'], eq_subst_r(λ(zs: List<Need>) => Each(Need::Met(own), zs), e, s.fst), (eq_subst_r(Need::Met(own), e', s.snd.snd.fst), ()));
         each_join(xs, [w, r] ++ ys ++ [w'], s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
     // `memFlagsFirst`, with the number of bytes written apart.
-    fn flagsFirstAt(bytes, n: Nat, a: Address, flags: Bits(n) → Sem(Unit)) → Sem(Unit) {
+    fn flagsFirstAt(bytes, n: ℕ, a: Address, flags: Bits(n) → Sem(Unit)) → Sem(Unit) {
         let loc <- ReadWrite::locateMem(a, bytes, AccessKind::write);
         let old <- Access::load(n, loc);
-        ReadWrite::faultLate(a, bytes, AccessKind::write, Sem::bind(flags(old), |_| ReadWrite::persistFlags))
+        ReadWrite::faultLate(a, bytes, AccessKind::write, flags(old).bind(λ _ => ReadWrite::persistFlags))
     }
 
-    theorem mem_flags_first(cx: Running, sz: Size, a: Address, f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), flags: Bits(Size::bits(sz)) → Sem(Unit), g: Undefined → Bits(Size::bits(sz)) → Flags → Flags, h: (old: Bits(Size::bits(sz))) → Follows(cx, false, false, flags(old), |u| Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, RegMem::mem(a), f, g)(v)).view.flags)): From(cx, false, false, v, flagsFirstAt(Size::bytes(sz), Size::bits(sz), a, flags), |_| Act::ready(RegMem::mem(a), f)) {
-        let n = Size::bytes(sz);
-        let v' = (Act::address(a)(v)).view;
-        have same: v' == v = address_view(a, v);
-        let at = (Act::address(a)(v)).value;
-        let place = |la: Linear| List::map(Frames::place(cx.frames), Linear::span(la, n));
-        let late = |old: Bits(Size::bits(sz))| ReadWrite::faultLate(a, n, AccessKind::write, Sem::bind(flags(old), |_| ReadWrite::persistFlags));
-        let body = |loc: Loc| Sem::bind(Access::load(Size::bits(sz), loc), late);
-        let does = |la: Linear| Act::bind(Act::load(sz, la), |_| writable(sz, a));
-        let old = Bytewise::word(v'.mem, Size::bits(sz), n, at);
-        let long = Act::bind(Act::address(a), |la| Act::bind(Act::find(cx.frames, AccessKind::write, la, n), |_| does(la)));
-        have next: From(cx, false, false, v', body(place(at)), |_| does(at)) = step(cx := cx, a := false, b := false, c := false, Access::load(Size::bits(sz), place(at)), late, Act::load(sz, at), |_, _| writable(sz, a), v', loaded(cx, sz, at)(v'), fault_late(cx, sz, a, v', flags(old), |u| g(u, old), h(old), keeps));
-        have h': From(cx, false, false, v, flagsFirstAt(n, Size::bits(sz), a, flags), |_| long) = at_operand_from(cx := cx, c := false, v, a, sz, AccessKind::write, body, does, |la, here| eq_subst_r(|la: Linear| From(cx, false, false, v', body(place(la)), |_| does(la)), here, next));
-        covered_from(cx := cx, a := false, b := false, v, flagsFirstAt(n, Size::bits(sz), a, flags), |_| long, |_| Act::ready(RegMem::mem(a), f), |_| covers(long(v), Act::ready(RegMem::mem(a), f)(v), Refl(), address_view(a, v').trans(same), |met| ready_needs((Act::address(a)(v)).needs, (Act::address(a)(v')).needs, Need::reads((Act::address(a)(v)).value, n), Need::writes((Act::address(a)(v)).value, n), Need::writes((Act::address(a)(v')).value, n), map_eq(|w: View| (Act::address(a)(w)).needs, _, _, same), map_eq(|w: View| Need::writes((Act::address(a)(w)).value, n), _, _, same), met)), h')
+    theorem mem_flags_first(cx: Running, sz: Size, a: Address, f: Bits(sz.bits()) → Bits(sz.bits()), flags: Bits(sz.bits()) → Sem(Unit), g: Undefined → Bits(sz.bits()) → Flags → Flags, h: (old: Bits(sz.bits())) → Follows(cx, false, false, flags(old), λ u => Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, RegMem::mem(a), f, g)(v)).view.flags)): From(cx, false, false, v, flagsFirstAt(sz.bytes(), sz.bits(), a, flags), λ _ => Act::ready(RegMem::mem(a), f)) {
+        let n := sz.bytes();
+        let v' := (Act::address(a)(v)).view;
+        have same: v' = v := address_view(a, v);
+        let at := (Act::address(a)(v)).value;
+        let place := λ(la: Linear) => List::map(cx.frames.place(), la.span(n));
+        let late := λ(old: Bits(sz.bits())) => ReadWrite::faultLate(a, n, AccessKind::write, flags(old).bind(λ _ => ReadWrite::persistFlags));
+        let body := λ(loc: Loc) => Access::load(sz.bits(), loc).bind(late);
+        let does := λ(la: Linear) => Act::load(sz, la).bind(λ _ => writable(sz, a));
+        let old := v'.mem.word(sz.bits(), n, at);
+        let long := Act::address(a).bind(λ la => Act::find(cx.frames, AccessKind::write, la, n).bind(λ _ => does(la)));
+        have next: From(cx, false, false, v', body(place(at)), λ _ => does(at)) := step(cx := cx, a := false, b := false, c := false, Access::load(sz.bits(), place(at)), late, Act::load(sz, at), λ _ _ => writable(sz, a), v', loaded(cx, sz, at)(v'), fault_late(cx, sz, a, v', flags(old), λ u => g(u, old), h(old), keeps));
+        have h': From(cx, false, false, v, flagsFirstAt(n, sz.bits(), a, flags), λ _ => long) := at_operand_from(cx := cx, c := false, v, a, sz, AccessKind::write, body, does, λ la here => eq_subst_r(λ(la: Linear) => From(cx, false, false, v', body(place(la)), λ _ => does(la)), here, next));
+        covered_from(cx := cx, a := false, b := false, v, flagsFirstAt(n, sz.bits(), a, flags), λ _ => long, λ _ => Act::ready(RegMem::mem(a), f), λ _ => covers(long(v), Act::ready(RegMem::mem(a), f)(v), Refl(), address_view(a, v').trans(same), λ met => ready_needs((Act::address(a)(v)).needs, (Act::address(a)(v')).needs, Need::reads((Act::address(a)(v)).value, n), Need::writes((Act::address(a)(v)).value, n), Need::writes((Act::address(a)(v')).value, n), map_eq(λ(w: View) => (Act::address(a)(w)).needs, _, _, same), map_eq(λ(w: View) => Need::writes((Act::address(a)(w)).value, n), _, _, same), met)), h')
     }
 
     theorem when_so({ cx: Running }, { a, b: Bool }, c: Bool, code: Sem(Unit), y: Undefined → Act(Unit), v: View, does: From(cx, a, b, v, code, y), skips: From(cx, a, b, v, Sem::pure(()), y)): From(cx, a, b, v, Sem::when(c, code), y) {
@@ -135,36 +135,36 @@ namespace Follows {
         }
     }
 
-    theorem when_shown({ cx: Running }, { a, b: Bool }, d: Choice, code: Sem(Unit), y: Undefined → Act(Unit), v: View, does: From(cx, a, b, v, code, y), skips: From(cx, a, b, v, Sem::pure(()), y)): From(cx, a, b, v, Sem::whenShown(d, code), y) { shown(cx := cx, a := a, b := b, d, |c| Sem::when(c, code), y, v, |c| when_so(cx := cx, a := a, b := b, c, code, y, v, does, skips)) }
+    theorem when_shown({ cx: Running }, { a, b: Bool }, d: Choice, code: Sem(Unit), y: Undefined → Act(Unit), v: View, does: From(cx, a, b, v, code, y), skips: From(cx, a, b, v, Sem::pure(()), y)): From(cx, a, b, v, Sem::whenShown(d, code), y) { shown(cx := cx, a := a, b := b, d, λ c => Sem::when(c, code), y, v, λ c => when_so(cx := cx, a := a, b := b, c, code, y, v, does, skips)) }
 
-    theorem no_flags_first({ cx: Running }, { sz: Size }, t: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), v: View): From(cx, false, false, v, Sem::pure(()), |_| Act::ready(t, f)) { covered_from(cx := cx, a := false, b := false, v, Sem::pure(()), |_| Act::pure(()), |_| Act::ready(t, f), |_| covers(Act::pure(())(v), Act::ready(t, f)(v), Refl(), Refl(), |_| ()), pure(cx := cx, b := false, ())(v)) }
+    theorem no_flags_first({ cx: Running }, { sz: Size }, t: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits()), v: View): From(cx, false, false, v, Sem::pure(()), λ _ => Act::ready(t, f)) { covered_from(cx := cx, a := false, b := false, v, Sem::pure(()), λ _ => Act::pure(()), λ _ => Act::ready(t, f), λ _ => covers(Act::pure(())(v), Act::ready(t, f)(v), Refl(), Refl(), λ _ => ()), pure(cx := cx, b := false, ())(v)) }
 
-    theorem mem_flags_shown(cx: Running, sz: Size, bytes: Nat, e: Size::bytes(sz) == bytes, a: Address, f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), flags: Bits(Size::bits(sz)) → Sem(Unit), g: Undefined → Bits(Size::bits(sz)) → Flags → Flags, h: (old: Bits(Size::bits(sz))) → Follows(cx, false, false, flags(old), |u| Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, RegMem::mem(a), f, g)(v)).view.flags)): From(cx, false, false, v, Sem::whenShown(Choice::flagsBeforeStore, flagsFirstAt(bytes, Size::bits(sz), a, flags)), |_| Act::ready(RegMem::mem(a), f)) {
-        have first: From(cx, false, false, v, flagsFirstAt(bytes, Size::bits(sz), a, flags), |_| Act::ready(RegMem::mem(a), f)) = eq_subst_r(|k: Nat| From(cx, false, false, v, flagsFirstAt(k, Size::bits(sz), a, flags), |_| Act::ready(RegMem::mem(a), f)), e, mem_flags_first(cx, sz, a, f, flags, g, h, v, keeps));
-        when_shown(cx := cx, a := false, b := false, Choice::flagsBeforeStore, flagsFirstAt(bytes, Size::bits(sz), a, flags), |_| Act::ready(RegMem::mem(a), f), v, first, no_flags_first(RegMem::mem(a), f, v))
+    theorem mem_flags_shown(cx: Running, sz: Size, bytes: ℕ, e: sz.bytes() = bytes, a: Address, f: Bits(sz.bits()) → Bits(sz.bits()), flags: Bits(sz.bits()) → Sem(Unit), g: Undefined → Bits(sz.bits()) → Flags → Flags, h: (old: Bits(sz.bits())) → Follows(cx, false, false, flags(old), λ u => Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, RegMem::mem(a), f, g)(v)).view.flags)): From(cx, false, false, v, Sem::whenShown(Choice::flagsBeforeStore, flagsFirstAt(bytes, sz.bits(), a, flags)), λ _ => Act::ready(RegMem::mem(a), f)) {
+        have first: From(cx, false, false, v, flagsFirstAt(bytes, sz.bits(), a, flags), λ _ => Act::ready(RegMem::mem(a), f)) := eq_subst_r(λ(k: ℕ) => From(cx, false, false, v, flagsFirstAt(k, sz.bits(), a, flags), λ _ => Act::ready(RegMem::mem(a), f)), e, mem_flags_first(cx, sz, a, f, flags, g, h, v, keeps));
+        when_shown(cx := cx, a := false, b := false, Choice::flagsBeforeStore, flagsFirstAt(bytes, sz.bits(), a, flags), λ _ => Act::ready(RegMem::mem(a), f), v, first, no_flags_first(RegMem::mem(a), f, v))
     }
 
     // Before an update a processor may save the new flags, if a page fault then comes. The update
     // itself has not begun.
-    theorem flags_first(cx: Running, { sz: Size }, t: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), flags: Bits(Size::bits(sz)) → Sem(Unit), g: Undefined → Bits(Size::bits(sz)) → Flags → Flags, h: (old: Bits(Size::bits(sz))) → Follows(cx, false, false, flags(old), |u| Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, t, f, g)(v)).view.flags)): From(cx, false, false, v, RmwDest::flagsFirst(flags, RegMem::rmwDest(Lock::unlocked, t)), |_| Act::ready(t, f)) {
-        match t generalizing (keeps) {
+    theorem flags_first(cx: Running, { sz: Size }, t: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits()), flags: Bits(sz.bits()) → Sem(Unit), g: Undefined → Bits(sz.bits()) → Flags → Flags, h: (old: Bits(sz.bits())) → Follows(cx, false, false, flags(old), λ u => Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, t, f, g)(v)).view.flags)): From(cx, false, false, v, RmwDest::flagsFirst(flags, RegMem::rmwDest(Lock::unlocked, t)), λ _ => Act::ready(t, f)) {
+        match t {
             reg(r) => no_flags_first(RegMem::reg(r), f, v),
-            mem(a) => mem_flags_shown(cx, sz, Size::bits(sz) / 8, whole_bytes(sz), a, f, flags, g, h, v, keeps)
+            mem(a) => mem_flags_shown(cx, sz, sz.bits() / 8, whole_bytes(sz), a, f, flags, g, h, v, keeps)
         }
     }
 
     // An update that sets the flags from the old value. `early` tells whether they may be saved before a
     // page fault.
-    theorem modify_flags_when(cx: Running, { sz: Size }, early: Bool, t: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), flags: (old, new: Bits(Size::bits(sz))) → Sem(Unit), g: Undefined → Bits(Size::bits(sz)) → Flags → Flags, h: (b: Bool, old: Bits(Size::bits(sz))) → Follows(cx, b, b, flags(old, f(old)), |u| Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, t, f, g)(v)).view.flags)): From(cx, false, true, v, Sem::bind(Sem::when(early, RmwDest::flagsFirst(|old| flags(old, f(old)), RegMem::rmwDest(Lock::unlocked, t))), |_| Sem::bind(RmwDest::modify(RegMem::rmwDest(Lock::unlocked, t), f), |old| flags(old, f(old)))), |u| Act::updateFlags(u, t, f, g)) {
-        let save = RmwDest::flagsFirst(|old| flags(old, f(old)), RegMem::rmwDest(Lock::unlocked, t));
-        let first = Sem::when(early, save);
-        let update = RmwDest::modify(RegMem::rmwDest(Lock::unlocked, t), f);
-        let rest = Sem::bind(update, |old| flags(old, f(old)));
-        let long = |u: Undefined| Act::bind(Act::ready(t, f), |_| Act::updateFlags(u, t, f, g));
-        have then_flags: From(cx, false, true, v, rest, |u| Act::updateFlags(u, t, f, g)) = then(cx := cx, a := false, b := true, c := true, update, |old| flags(old, f(old)), Act::update(t, f), |old, u| Act::setFlags(g(u, old)), modify(cx, t, f), |old| h(true, old))(v);
-        have both: From(cx, false, true, v, Sem::bind(first, |_| rest), long) = step(cx := cx, a := false, b := false, c := true, first, |_| rest, Act::ready(t, f), |_, u| Act::updateFlags(u, t, f, g), v, when_so(cx := cx, a := false, b := false, early, save, |_| Act::ready(t, f), v, flags_first(cx, t, f, |old| flags(old, f(old)), g, |old| h(false, old), v, keeps), no_flags_first(t, f, v)), then_flags);
-        covered_from(cx := cx, a := false, b := true, v, Sem::bind(first, |_| rest), long, |u| Act::updateFlags(u, t, f, g), |u| covers(long(u)(v), Act::updateFlags(u, t, f, g)(v), Refl(), Refl(), |met| each_join((Act::update(t, f)(v)).needs, _, each_append((Act::update(t, f)(v)).needs, _, met).fst, met)), both)
+    theorem modify_flags_when(cx: Running, { sz: Size }, early: Bool, t: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits()), flags: (old, new: Bits(sz.bits())) → Sem(Unit), g: Undefined → Bits(sz.bits()) → Flags → Flags, h: (b: Bool, old: Bits(sz.bits())) → Follows(cx, b, b, flags(old, f(old)), λ u => Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, t, f, g)(v)).view.flags)): From(cx, false, true, v, Sem::when(early, RmwDest::flagsFirst(λ old => flags(old, f(old)), RegMem::rmwDest(Lock::unlocked, t))).bind(λ _ => RegMem::rmwDest(Lock::unlocked, t).modify(f).bind(λ old => flags(old, f(old)))), λ u => Act::updateFlags(u, t, f, g)) {
+        let save := RmwDest::flagsFirst(λ old => flags(old, f(old)), RegMem::rmwDest(Lock::unlocked, t));
+        let first := Sem::when(early, save);
+        let update := RegMem::rmwDest(Lock::unlocked, t).modify(f);
+        let rest := update.bind(λ old => flags(old, f(old)));
+        let long := λ(u: Undefined) => Act::ready(t, f).bind(λ _ => Act::updateFlags(u, t, f, g));
+        have then_flags: From(cx, false, true, v, rest, λ u => Act::updateFlags(u, t, f, g)) := then(cx := cx, a := false, b := true, c := true, update, λ old => flags(old, f(old)), Act::update(t, f), λ old u => Act::setFlags(g(u, old)), modify(cx, t, f), λ old => h(true, old))(v);
+        have both: From(cx, false, true, v, first.bind(λ _ => rest), long) := step(cx := cx, a := false, b := false, c := true, first, λ _ => rest, Act::ready(t, f), λ _ u => Act::updateFlags(u, t, f, g), v, when_so(cx := cx, a := false, b := false, early, save, λ _ => Act::ready(t, f), v, flags_first(cx, t, f, λ old => flags(old, f(old)), g, λ old => h(false, old), v, keeps), no_flags_first(t, f, v)), then_flags);
+        covered_from(cx := cx, a := false, b := true, v, first.bind(λ _ => rest), long, λ u => Act::updateFlags(u, t, f, g), λ u => covers(long(u)(v), Act::updateFlags(u, t, f, g)(v), Refl(), Refl(), λ met => each_join((Act::update(t, f)(v)).needs, _, each_append((Act::update(t, f)(v)).needs, _, met).fst, met)), both)
     }
 
-    theorem modify_flags(cx: Running, { sz: Size }, t: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), flags: (old, new: Bits(Size::bits(sz))) → Sem(Unit), g: Undefined → Bits(Size::bits(sz)) → Flags → Flags, h: (b: Bool, old: Bits(Size::bits(sz))) → Follows(cx, b, b, flags(old, f(old)), |u| Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, t, f, g)(v)).view.flags)): From(cx, false, true, v, Ndd::modifyWithFlags(Ndd::inPlace(RegMem::rmwDest(Lock::unlocked, t)), f, flags), |u| Act::updateFlags(u, t, f, g)) { modify_flags_when(cx, true, t, f, flags, g, h, v, keeps) }
+    theorem modify_flags(cx: Running, { sz: Size }, t: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits()), flags: (old, new: Bits(sz.bits())) → Sem(Unit), g: Undefined → Bits(sz.bits()) → Flags → Flags, h: (b: Bool, old: Bits(sz.bits())) → Follows(cx, b, b, flags(old, f(old)), λ u => Act::setFlags(g(u, old))), v: View, keeps: (u: Undefined) → Persists(cx, (Act::updateFlags(u, t, f, g)(v)).view.flags)): From(cx, false, true, v, Ndd::modifyWithFlags(Ndd::inPlace(RegMem::rmwDest(Lock::unlocked, t)), f, flags), λ u => Act::updateFlags(u, t, f, g)) { modify_flags_when(cx, true, t, f, flags, g, h, v, keeps) }
 }

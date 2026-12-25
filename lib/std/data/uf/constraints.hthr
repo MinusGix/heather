@@ -17,10 +17,10 @@ import self::class_values;
 import std::tactic::ground;
 
 // The list of a class of lists. A number outside has none.
-fn ClassValues::items<R, A>(s: ClassValues<R, List<A>>, i: ℕ) → List<A> { Option::unwrap_or(s.get(i), Nil) }
+fn ClassValues::items<R, A>(s: ClassValues<R, List<A>>, i: ℕ) → List<A> { s.get(i).unwrap_or([]) }
 
-theorem ClassValues::items_empty<R, A>(n, i: ℕ): (ClassValues::of<R, List<A>>(List::replicate(n, Nil))).items(i) = Nil {
-    Eq::trans(cong(λ o => Option::unwrap_or(o, Nil), _, _, ClassValues::get_of<R, List<A>>(List::replicate(n, Nil), i)), {
+theorem ClassValues::items_empty<R, A>(n, i: ℕ): (ClassValues::of<R, List<A>>(List::replicate(n, []))).items(i) = [] {
+    Eq::trans(cong(λ o => o.unwrap_or([]), _, _, ClassValues::get_of<R, List<A>>(List::replicate(n, []), i)), {
         if inside: i < n {
             by rw(nth_replicate(Nil<A>, n, i, inside))
         } else {
@@ -32,9 +32,9 @@ theorem ClassValues::items_empty<R, A>(n, i: ℕ): (ClassValues::of<R, List<A>>(
     })
 }
 
-theorem ClassValues::items_set_same<R, A>(s: ClassValues<R, List<A>>, { i, j: ℕ }, v: List<A>, same: s.classes.equal(i, j) = true): s.set(i, v).items(j) = v { cong(λ o => Option::unwrap_or(o, Nil), _, _, s.get_set_same(v, same)) }
+theorem ClassValues::items_set_same<R, A>(s: ClassValues<R, List<A>>, { i, j: ℕ }, v: List<A>, same: s.classes.equal(i, j)): s.set(i, v).items(j) = v { cong(λ o => o.unwrap_or([]), _, _, s.get_set_same(v, same)) }
 
-theorem ClassValues::items_set_other<R, A>(s: ClassValues<R, List<A>>, { i, j: ℕ }, v: List<A>, in_i: i < s.size(), other: s.classes.equal(i, j) = false): s.set(i, v).items(j) = s.items(j) { cong(λ o => Option::unwrap_or(o, Nil), _, _, s.get_set_other(v, in_i, other)) }
+theorem ClassValues::items_set_other<R, A>(s: ClassValues<R, List<A>>, { i, j: ℕ }, v: List<A>, in_i: i < s.size(), other: s.classes.equal(i, j) = false): s.set(i, v).items(j) = s.items(j) { cong(λ o => o.unwrap_or([]), _, _, s.get_set_other(v, in_i, other)) }
 
 // Every pair is apart, and stands in the lists of both of its ends.
 struct Watched<R, D>(rows: ClassValues<R, List<UfEdge<D>>>, pairs: List<UfEdge<D>>) {
@@ -52,7 +52,7 @@ namespace ClassValues<R, D> {
 
     fn list_pair(rows: ClassValues<R, List<UfEdge<D>>>, d: UfEdge<D>) → ClassValues<R, List<UfEdge<D>>> { rows.set(d.a, [d, ..rows.items(d.a)]).set(d.b, [d, ..rows.items(d.b)]) }
 
-    theorem items_equal(rows: ClassValues<R, List<UfEdge<D>>>, { i, j: ℕ }, same: rows.classes.equal(i, j) = true): rows.items(i) = rows.items(j) { cong(λ o => Option::unwrap_or(o, Nil), _, _, rows.get_equal(same)) }
+    theorem items_equal(rows: ClassValues<R, List<UfEdge<D>>>, { i, j: ℕ }, same: rows.classes.equal(i, j)): rows.items(i) = rows.items(j) { cong(λ o => o.unwrap_or([]), _, _, rows.get_equal(same)) }
 
     theorem items_join(rows: ClassValues<R, List<UfEdge<D>>>, { a, b: ℕ }, reason: R, in_a: a < rows.size(), in_b: b < rows.size(), i: ℕ): (rows.join_items(a, b, reason)).items(i) = if rows.classes.equal(a, i) || rows.classes.equal(b, i) { rows.both_items(a, b) } else { rows.items(i) } {
         rw(rows.get_join(reason, rows.both_items(a, b), in_a, in_b, i));
@@ -138,7 +138,7 @@ namespace Watched<R, D> {
         }
     }
 
-    theorem empty(n: ℕ): Watched(ClassValues::of<R, List<UfEdge<D>>>(List::replicate(n, Nil)), Nil) {
+    theorem empty(n: ℕ): Watched(ClassValues::of<R, List<UfEdge<D>>>(List::replicate(n, [])), []) {
         Watched {
             inside: λ _ none => match none {},
             apart: λ _ none => match none {},
@@ -178,8 +178,8 @@ namespace Watched<R, D> {
                 false => m,
             }
         };
-        have self_a: rows.classes.equal(d.a, d.a) = true := (rows.classes.equal_iff(in_a, in_a)).mpr(Refl());
-        have self_b: rows.classes.equal(d.b, d.b) = true := (rows.classes.equal_iff(in_b, in_b)).mpr(Refl());
+        have self_a: rows.classes.equal(d.a, d.a) := (rows.classes.equal_iff(in_a, in_a)).mpr(Refl());
+        have self_b: rows.classes.equal(d.b, d.b) := (rows.classes.equal_iff(in_b, in_b)).mpr(Refl());
         Watched {
             inside: λ x m => match m {
                 Inl(here) => {
@@ -216,9 +216,9 @@ namespace Watched<R, D> {
     }
 }
 
-theorem Result::ok_inj<A, E>({ x, y: A }, h: Ok<A, E>(x) = Ok(y)): x = y { cong(λ r => Result::fold(r, λ v => v, λ _ => x), _, _, h) }
+theorem Result::ok_inj<A, E>({ x, y: A }, h: Ok<A, E>(x) = Ok(y)): x = y { cong(λ r => r.fold(λ v => v, λ _ => x), _, _, h) }
 
-theorem Result::err_inj<A, E>({ x, y: E }, h: Err<A, E>(x) = Err(y)): x = y { cong(λ r => Result::fold(r, λ _ => x, λ e => e), _, _, h) }
+theorem Result::err_inj<A, E>({ x, y: E }, h: Err<A, E>(x) = Err(y)): x = y { cong(λ r => r.fold(λ _ => x, λ e => e), _, _, h) }
 
 theorem Result::ok_ne_err<A, E>({ x: A }, { e: E }, h: Ok<A, E>(x) = Err(e)): Empty { by ground(h) }
 
@@ -231,7 +231,7 @@ struct Constraints<R, D> {
 
 namespace Constraints<R, D> {
     // `n` numbers, without equalities and pairs.
-    fn new(n: ℕ) → Constraints<R, D> { Constraints { rows: ClassValues::of(List::replicate(n, Nil)), pairs: Nil, right: Squash::mk(Watched::empty(n)) } }
+    fn new(n: ℕ) → Constraints<R, D> { Constraints { rows: ClassValues::of(List::replicate(n, [])), pairs: [], right: Squash::mk(Watched::empty(n)) } }
 
     fn size(s: Constraints<R, D>) → ℕ { s.rows.size() }
 
@@ -239,7 +239,7 @@ namespace Constraints<R, D> {
     fn classes(s: Constraints<R, D>) → Equalities<R> { s.rows.classes }
 
     // Why `a` and `b` are equal, if they are.
-    fn why(s: Equalities<R>, a, b: ℕ) → List<UfStep<R>> { Option::unwrap_or(s.explain(a, b), Nil) }
+    fn why(s: Equalities<R>, a, b: ℕ) → List<UfStep<R>> { s.explain(a, b).unwrap_or([]) }
 
     fn watch(s: Constraints<R, D>, d: UfEdge<D>, in_a: d.a < s.size(), in_b: d.b < s.size(), apart: s.classes().equal(d.a, d.b) = false) → Constraints<R, D> { Constraints { rows: s.rows.list_pair(d), pairs: [d, ..s.pairs], right: squash_map(s.right, λ w => Watched::listed_too(w, d, in_a, in_b, apart)) } }
 
@@ -280,7 +280,7 @@ namespace Constraints<R, D> {
     // that was said.
     theorem stays_apart(s: Constraints<R, D>, d: UfEdge<D>, m: Mem(d, s.pairs)): s.classes().equal(d.a, d.b) = false { Squash::recover(Decide::eq_dec, squash_map(s.right, λ w => w.apart(d, m))) }
 
-    theorem why_right(s: Equalities<R>, { a, b: ℕ }, same: s.equal(a, b) = true): Walk(why(s, a, b), a, b) ∧ ∥OfLinks(why(s, a, b), s.given)∥ {
+    theorem why_right(s: Equalities<R>, { a, b: ℕ }, same: s.equal(a, b)): Walk(why(s, a, b), a, b) ∧ ∥OfLinks(why(s, a, b), s.given)∥ {
         let ⟨path, found⟩ := s.explain_some(same);
         have is_path: why(s, a, b) = path := by rw(found);
         rw(is_path);

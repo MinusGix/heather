@@ -73,21 +73,21 @@ namespace partial_sum<K: OrderedField>({ c, d: ℕ → K }) {
     theorem congr(same: ∀ n: ℕ, c(n) ≈ d(n), { x, y: K }, h: x ≈ y, n: ℕ): partial_sum(c, n, x) ≈ partial_sum(d, n, y) {
         match n {
             0 => K.refl(_),
-            Succ(m) with (ih) => K.add_congr(ih, K.mul_congr(same(m), K.mul_congr(K.refl(_), K.pow_congr(h, m)))),
+            m + 1 with (ih) => K.add_congr(ih, K.mul_congr(same(m), K.mul_congr(K.refl(_), K.pow_congr(h, m)))),
         }
     }
 
     theorem neg(opposite: ∀ n: ℕ, c(n) ≈ -d(n), x: K, n: ℕ): partial_sum(c, n, x) ≈ -partial_sum(d, n, x) {
         match n {
             0 => (by ring: K.zero ≈ -K.zero),
-            Succ(m) with (ih) => by ring(ih, opposite(m), next(c = c, m, x), next(c = d, m, x)),
+            m + 1 with (ih) => by ring(ih, opposite(m), next(c = c, m, x), next(c = d, m, x)),
         }
     }
 
     theorem bound(hc: SmallCoef(c), { x, y: K }, h: |x| <= y, n: ℕ): |partial_sum(c, n, x)| <= partial_sum(exp_coef, n, y) {
         match n {
             0 => by linarith,
-            Succ(m) with (ih) => ih.add(hc(m).mul(exp_term::bound(h, m))),
+            m + 1 with (ih) => ih.add(hc(m).mul(exp_term::bound(h, m))),
         }
     }
 }
@@ -98,7 +98,7 @@ theorem exp_term::small<K: OrderedField + Archimedean>({ r, e: K }, hr: 0 <= r, 
     let w := 2 * exp_term(n, r);
     have powers: ∀ k: ℕ, 2 * exp_term(k + n, r) <= (K.one / 2) ^ k * w := λ k => match k {
         0 => by linarith,
-        Succ(j) with (ih) => {
+        j + 1 with (ih) => {
             have step: exp_term(Succ(j + n), r) + exp_term(Succ(j + n), r) <= exp_term(j + n, r) := exp_term::halves(hr, j + n, K.le_of_lt(K.lt_of_lt_of_le(big, K.of_nat_le(by omega))));
             by linarith(step, ih)
         },
@@ -152,7 +152,7 @@ namespace exp_sum<K: OrderedField + Archimedean + CauchyComplete>({ c: ℕ → K
         let lower: ℕ → K := λ n => c(Succ(n));
         have terms: ∀ n: ℕ, Deriv(Interval(-r, r), partial_sum(c, Succ(n)), partial_sum(lower, n)) := λ n => match n {
             0 => Deriv::constant(c(0)).congr(λ x _ => K.symm(partial_sum::first(x)), λ x _ => K.refl(0)),
-            Succ(m) with (ih) => ih.add(exp_term::deriv(hr, m).scale(c(Succ(m)))),
+            m + 1 with (ih) => ih.add(exp_term::deriv(hr, m).scale(c(Succ(m)))),
         };
         have later: UnifConverges(Interval(-r, r), λ n => partial_sum(c, Succ(n)), exp_sum(c, hc)) := λ e he => {
             let ⟨n, near⟩ := even(hc, hr)(e, he);

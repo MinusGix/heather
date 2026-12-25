@@ -31,26 +31,26 @@ import self::arrives;
 
 namespace Native {
     // These lines are in memory, from the address `la` on.
-    fn Lines(own: Rights, la: Linear, ls: Code) → Sort { Pair<Code::RightWith(own.features, ls), Code::Placed(own, la, ls)> }
+    fn Lines(own: Rights, la: Linear, ls: Code) → Sort { Code::RightWith(own.features, ls) × Code::Placed(own, la, ls) }
 
-    fn code_size(ls: Code) → Nat {
+    fn code_size(ls: Code) → ℕ {
         match ls {
-            Nil => 0,
-            Cons(l, _) with (rest) => AsmLine::size(l) + rest
+            [] => 0,
+            [l, .._] with (rest) => l.size() + rest
         }
     }
 
-    fn past_line(la: Linear, bytes: List<Byte>) → Linear { BitVec::add(la, BitVec::ofNat(List::length(bytes))) }
+    fn past_line(la: Linear, bytes: List<Byte>) → Linear { la.add(BitVec::ofNat(bytes.length())) }
 
     fn past_lines(la: Linear, ls: Code) → Linear {
         match ls generalizing (la) {
-            Nil => la,
-            Cons(l, rest) => past_lines(past_line(la, l.bytes), rest)
+            [] => la,
+            [l, ..rest] => past_lines(past_line(la, l.bytes), rest)
         }
     }
 
     // User code lies in the lower half of the addresses.
-    fn Low(la: Linear) → Sort { Lt(Bits::toNat(la), pow(2, 47)) }
+    fn Low(la: Linear) → Sort { Lt(la.toNat(), pow(2, 47)) }
 
     // No jump sees that the flags aren't the same.
     fn Alike(f, g: Flags) → Sort { (c: Cond) → Cond::holds(f, c) = Cond::holds(g, c) }
@@ -59,9 +59,9 @@ namespace Native {
     // `rip` isn't part of this.
     struct Shown<S>(own: Rights) {
         holds: S → View → Sort,
-        moved: (s: S) → (v: View) → (la: Linear) → holds(s, v) → holds(s, View::at(v, la)),
+        moved: (s: S) → (v: View) → (la: Linear) → holds(s, v) → holds(s, v.at(la)),
         // Some view shows it, wherever the thread is and whichever conditions hold.
-        some: (s: S) → (v: View) → Exists<View>(λ w => Pair<holds(s, w), Pair<w.rip = v.rip, Alike(w.flags, v.flags)>>),
+        some: (s: S) → (v: View) → ∃ w: View, holds(s, w) × (w.rip = v.rip) × Alike(w.flags, v.flags),
         // What the outside will answer from here on, and whether the program can ask it.
         world: S → World,
         asks: Bool
@@ -71,10 +71,10 @@ namespace Native {
     fn Comes_to<S>(own: Rights, shown: Shown<S>(own), R: S → Views, s: S, v: View) → Sort(1) { Arrives(own, shown.asks, shown.world, R, s, v) }
 
     // The end of a line of code, in a state where `Q` holds.
-    fn Past<S>(own: Rights, shown: Shown<S>(own), Q: S → Sort, to: Linear) → S → Views { λ t w => Pair<Q(t), Pair<shown.holds(t, w), w.rip = to>> }
+    fn Past<S>(own: Rights, shown: Shown<S>(own), Q: S → Sort, to: Linear) → S → Views { λ t w => Q(t) × shown.holds(t, w) × (w.rip = to) }
 
     // From `la` the thread gets to `to`, and has `s`.
-    fn Gets<S>(own: Rights, shown: Shown<S>(own), v: View, to: Linear, s: S) → Sort(1) { Eventually(own, λ w => Pair<shown.holds(s, w), w.rip = to>, v) }
+    fn Gets<S>(own: Rights, shown: Shown<S>(own), v: View, to: Linear, s: S) → Sort(1) { Eventually(own, λ w => shown.holds(s, w) × (w.rip = to), v) }
 
     fn opposite(c: Cond) → Cond {
         match c {
@@ -108,17 +108,17 @@ namespace Native {
         test: C → Code,
         cond: C → Cond,
         runs: (i: I) → (la: Linear) → (ls: Code) → writes(i, la, ls) → (s: S) → (v: View) → (Q: S → Sort) → m.Runs(i, s)(Q) → shown.holds(s, v) → v.rip = la → Lines(own, la, ls) → Low(past_lines(la, ls)) → Comes_to(own, shown, Past(own, shown, Q, past_lines(la, ls)), s, v),
-        tests: (c: C) → (la: Linear) → (s: S) → (b: Bool) → (v: View) → m.Test(c, s, b) → shown.holds(s, v) → v.rip = la → Lines(own, la, test(c)) → Eventually(own, λ w => Pair<Pair<shown.holds(s, w), w.rip = past_lines(la, test(c))>, Cond::holds(w.flags, cond(c)) = b>, v)
+        tests: (c: C) → (la: Linear) → (s: S) → (b: Bool) → (v: View) → m.Test(c, s, b) → shown.holds(s, v) → v.rip = la → Lines(own, la, test(c)) → Eventually(own, λ w => (shown.holds(s, w) × (w.rip = past_lines(la, test(c)))) × (Cond::holds(w.flags, cond(c)) = b), v)
     }
 
     // ## The view at the other end
-    theorem gets_some<S>({ own: Rights }, shown: Shown<S>(own), s: S, v: View, to: Linear): Exists<View>(λ w => Pair<shown.holds(s, w), w.rip = to>) {
-        let some := shown.some(s, View::at(v, to));
+    theorem gets_some<S>({ own: Rights }, shown: Shown<S>(own), s: S, v: View, to: Linear): ∃ w: View, shown.holds(s, w) × (w.rip = to) {
+        let some := shown.some(s, v.at(to));
         ⟨some.witness, (some.proof.fst, some.proof.snd.fst)⟩
     }
 
     // Each condition can be true, and each can be false.
-    theorem some_flags(c: Cond, b: Bool): Exists<Flags>(λ g => Cond::holds(g, c) = b) {
+    theorem some_flags(c: Cond, b: Bool): ∃ g: Flags, Cond::holds(g, c) = b {
         // SF, and OF together with it for the conditions that compare the two.
         let on := λ(x: Bool) => Flags(cf = x, pf = x, af = false, zf = x, sf = x, of = false, df = false);
         let over := λ(x: Bool) => Flags(cf = false, pf = false, af = false, zf = false, sf = false, of = x, df = false);
@@ -150,16 +150,16 @@ namespace Native {
         }
     }
 
-    theorem tests_some<S>({ own: Rights }, shown: Shown<S>(own), s: S, v: View, to: Linear, c: Cond, b: Bool): Exists<View>(λ w => Pair<Pair<shown.holds(s, w), w.rip = to>, Cond::holds(w.flags, c) = b>) {
+    theorem tests_some<S>({ own: Rights }, shown: Shown<S>(own), s: S, v: View, to: Linear, c: Cond, b: Bool): ∃ w: View, (shown.holds(s, w) × (w.rip = to)) × (Cond::holds(w.flags, c) = b) {
         let g := some_flags(c, b);
-        let some := shown.some(s, View::at(v, to) with { flags = g.witness });
+        let some := shown.some(s, v.at(to) with { flags = g.witness });
         ⟨some.witness, ((some.proof.fst, some.proof.snd.fst), some.proof.snd.snd(c).trans(g.proof))⟩
     }
 
     // The code at `la` goes on at `to`: it is there already, or a jump is.
     inductive Joins(own: Rights, la, to: Linear) {
         here(p: la = to),
-        jump(bytes: List<Byte>, by_: Bits(64), there: Lines(own, la, [AsmLine::mk(bytes, Asm::jmp(by_))]), p: BitVec::add(past_line(la, bytes), by_) = to)
+        jump(bytes: List<Byte>, by_: Bits(64), there: Lines(own, la, [AsmLine::mk(bytes, Asm::jmp(by_))]), p: past_line(la, bytes).add(by_) = to)
     }
 
     // A conditional jump at `la`: to `yes` when the condition holds, and otherwise on
@@ -168,36 +168,36 @@ namespace Native {
         bytes: List<Byte>,
         by_: Bits(64),
         there: Lines(own, la, [AsmLine::mk(bytes, Asm::jcc(c, by_))]),
-        p: BitVec::add(past_line(la, bytes), by_) = yes,
+        p: past_line(la, bytes).add(by_) = yes,
         on: Joins(own, past_line(la, bytes), no)
     }
 
     // The places of label 0, and then those further out.
-    fn with_label(ks: List<Linear>, to: Nat → List<Linear>) → Nat → List<Linear> {
+    fn with_label(ks: List<Linear>, to: ℕ → List<Linear>) → ℕ → List<Linear> {
         λ l => match l {
-            Zero => ks,
-            Succ(l) => to(l)
+            0 => ks,
+            l + 1 => to(l)
         }
     }
 
     // The code at `la` goes on at one of these places.
-    fn Joins_one(own: Rights, la: Linear, ks: List<Linear>) → Sort { Exists<Linear>(λ k => Pair<Member(k, ks), Joins(own, la, k)>) }
+    fn Joins_one(own: Rights, la: Linear, ks: List<Linear>) → Sort { ∃ k: Linear, Member(k, ks) × Joins(own, la, k) }
 
     // The code is in memory at `la`, and `to` says where each label is. That can be several
     // places, since code can be there more than once.
-    fn Laid<I, C, S>(own: Rights, { m: Machine<I, C, S> }, w: Written<I, C, S>(own, m), f: Native::Flow<I, C>) → Linear → (Nat → List<Linear>) → Sort {
+    fn Laid<I, C, S>(own: Rights, { m: Machine<I, C, S> }, w: Written<I, C, S>(own, m), f: Native::Flow<I, C>) → Linear → (ℕ → List<Linear>) → Sort {
         match f {
             go(l) => λ la to => Joins_one(own, la, to(l)),
-            run(i, _) with (rest) => λ la to => Exists<Code>(λ ls => Pair<Pair<w.writes(i, la, ls), Pair<Lines(own, la, ls), Low(past_lines(la, ls))>>, rest(past_lines(la, ls), to)>),
-            branch(c, _, _) with (yes, no) => λ la to => Pair<Lines(own, la, w.test(c)), Exists<Linear>(λ a => Exists<Linear>(λ b => Pair<Pair<Low(a), Low(b)>, Pair<Or::<Forks(own, past_lines(la, w.test(c)), w.cond(c), a, b), Forks(own, past_lines(la, w.test(c)), opposite(w.cond(c)), b, a)>, Pair<yes(a, to), no(b, to)>>>))>,
-            block(_, _) with (first, then) => λ la to => Exists<List<Linear>>(λ ks => Pair<(k: Linear) → Member(k, ks) → Pair<Low(k), then(k, to)>, first(la, with_label(ks, to))>),
-            repeat(_) with (body) => λ la to => Exists<List<Linear>>(λ ks => Pair<(k: Linear) → Member(k, ks) → Pair<Low(k), body(k, with_label(ks, to))>, Joins_one(own, la, ks)>)
+            run(i, _) with (rest) => λ la to => ∃ ls: Code, (w.writes(i, la, ls) × Lines(own, la, ls) × Low(past_lines(la, ls))) × rest(past_lines(la, ls), to),
+            branch(c, _, _) with (yes, no) => λ la to => Lines(own, la, w.test(c)) × ∃ a: Linear, ∃ b: Linear, (Low(a) × Low(b)) × (Forks(own, past_lines(la, w.test(c)), w.cond(c), a, b) ∨ Forks(own, past_lines(la, w.test(c)), opposite(w.cond(c)), b, a)) × yes(a, to) × no(b, to),
+            block(_, _) with (first, then) => λ la to => ∃ ks: List<Linear>, ((k: Linear) → Member(k, ks) → Low(k) × then(k, to)) × first(la, with_label(ks, to)),
+            repeat(_) with (body) => λ la to => ∃ ks: List<Linear>, ((k: Linear) → Member(k, ks) → Low(k) × body(k, with_label(ks, to))) × Joins_one(own, la, ks)
         }
     }
 }
 
 namespace Native {
-    theorem step_lines(own: Rights, sound: Rights::Sound(own), Q: Views, v: View, la: Linear, bytes: List<Byte>, i: Instr, at_: v.rip = la, h: Lines(own, la, [AsmLine::mk(bytes, i)]), all: (u: Undefined) → Pair<Meets(own, (AsmLine::after(AsmLine::mk(bytes, i), v, u)).needs), Eventually(own, Q, (AsmLine::after(AsmLine::mk(bytes, i), v, u)).view)>): Eventually(own, Q, v) { AsmLine::step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, i), AsmLine::HereWith::mk(h.fst.fst, eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, bytes), at_, h.snd.fst)), all) }
+    theorem step_lines(own: Rights, sound: Rights::Sound(own), Q: Views, v: View, la: Linear, bytes: List<Byte>, i: Instr, at_: v.rip = la, h: Lines(own, la, [AsmLine::mk(bytes, i)]), all: (u: Undefined) → Meets(own, (AsmLine::mk(bytes, i).after(v, u)).needs) × Eventually(own, Q, (AsmLine::mk(bytes, i).after(v, u)).view)): Eventually(own, Q, v) { AsmLine::step_with(own := own, sound, Q := Q, v, AsmLine::mk(bytes, i), AsmLine::HereWith::mk(h.fst.fst, eq_subst_l(λ(a: Linear) => own.Holds(a, bytes), at_, h.snd.fst)), all) }
 
     theorem low_at(a, b: Linear, p: a = b, h: Low(b)): Low(a) { eq_subst_l(Low, p, h) }
 
@@ -205,7 +205,7 @@ namespace Native {
         match h {
             here(p) => Eventually::now(v, (now, at_.trans(p))),
             jump(bytes, by_, there, p) => {
-                have goes: BitVec::add(past_line(v.rip, bytes), by_) = to := map_eq(λ(a: Linear) => BitVec::add(past_line(a, bytes), by_), _, _, at_).trans(p);
+                have goes: past_line(v.rip, bytes).add(by_) = to := map_eq(λ(a: Linear) => past_line(a, bytes).add(by_), _, _, at_).trans(p);
                 step_lines(own, sound, _, v, la, bytes, Asm::jmp(by_), at_, there, λ u => ((low_at(_, _, goes, low), ()), Eventually::now(_, (shown.moved(s, v, _, now), goes))))
             }
         }
@@ -213,30 +213,30 @@ namespace Native {
 }
 
 namespace Native {
-    theorem bool_dec(b: Bool): Or<b = true, b = false> {
+    theorem bool_dec(b: Bool): b = true ∨ b = false {
         match b {
             true => Inl(Refl()),
             false => Inr(Refl())
         }
     }
 
-    theorem twice(b: Bool): b = Bool::not(Bool::not(b)) {
+    theorem twice(b: Bool): b = b.not().not() {
         match b {
             true => Refl(),
             false => Refl()
         }
     }
 
-    theorem not_greater(z, d: Bool): Bool::and(Bool::not(z), d) = Bool::not(Bool::or(z, Bool::not(d))) {
+    theorem not_greater(z, d: Bool): z.not().and(d) = z.or(d.not()).not() {
         match z {
             true => Refl(),
             false => twice(d)
         }
     }
 
-    theorem mapped_not({ a, b: Bool }, p: a = b): Bool::not(a) = Bool::not(b) { map_eq(Bool::not, _, _, p) }
+    theorem mapped_not({ a, b: Bool }, p: a = b): a.not() = b.not() { map_eq(Bool::not, _, _, p) }
 
-    theorem opposite_right(f: Flags, c: Cond): Cond::holds(f, opposite(c)) = Bool::not(Cond::holds(f, c)) {
+    theorem opposite_right(f: Flags, c: Cond): Cond::holds(f, opposite(c)) = Cond::holds(f, c).not() {
         match c {
             overflow => Refl(),
             noOverflow => twice(f.of),
@@ -276,11 +276,11 @@ namespace Native {
     theorem way_false<A>(b: Bool, x, y: A, h: b = false): way(b, x, y) = y { map_eq(λ(b: Bool) => way(b, x, y), _, _, h) }
 
     theorem forks_right<S>(own: Rights, sound: Rights::Sound(own), shown: Shown<S>(own), s: S, v: View, la: Linear, c: Cond, yes, no: Linear, at_: v.rip = la, low_yes: Low(yes), low_no: Low(no), h: Forks(own, la, c, yes, no), now: shown.holds(s, v)): Gets(own, shown, v, way(Cond::holds(v.flags, c), yes, no), s) {
-        have goes: BitVec::add(past_line(v.rip, h.bytes), h.by_) = yes := map_eq(λ(a: Linear) => BitVec::add(past_line(a, h.bytes), h.by_), _, _, at_).trans(h.p);
+        have goes: past_line(v.rip, h.bytes).add(h.by_) = yes := map_eq(λ(a: Linear) => past_line(a, h.bytes).add(h.by_), _, _, at_).trans(h.p);
         have after: past_line(v.rip, h.bytes) = past_line(la, h.bytes) := map_eq(λ(a: Linear) => past_line(a, h.bytes), _, _, at_);
         let pc := past_line(v.rip, h.bytes);
-        let o := λ(b: Bool) => (Act::bind(Act::flags, λ _ => Path::turn(h.by_, b)))(View::at(v, pc));
-        have either: (b: Bool) → Pair<Meets(own, (o(b)).needs), Gets(own, shown, (o(b)).view, way(b, yes, no), s)> := λ b => match b {
+        let o := λ(b: Bool) => (Act::flags.bind(λ _ => Path::turn(h.by_, b)))(v.at(pc));
+        have either: (b: Bool) → Meets(own, (o(b)).needs) × Gets(own, shown, (o(b)).view, way(b, yes, no), s) := λ b => match b {
             true => ((low_at(_, _, goes, low_yes), ()), Eventually::now(_, (shown.moved(s, v, _, now), goes))),
             false => ((), joins_right(own, sound, shown, s, _, _, no, after, low_no, h.on, shown.moved(s, v, _, now)))
         };
@@ -289,20 +289,20 @@ namespace Native {
 }
 
 namespace Native {
-    fn LowLabels(to: Nat → List<Linear>) → Sort { (l: Nat) → (k: Linear) → Member(k, to(l)) → Low(k) }
+    fn LowLabels(to: ℕ → List<Linear>) → Sort { (l: ℕ) → (k: Linear) → Member(k, to(l)) → Low(k) }
 
-    theorem low_with(ks: List<Linear>, to: Nat → List<Linear>, low: (k: Linear) → Member(k, ks) → Low(k), h: LowLabels(to)): LowLabels(with_label(ks, to)) {
+    theorem low_with(ks: List<Linear>, to: ℕ → List<Linear>, low: (k: Linear) → Member(k, ks) → Low(k), h: LowLabels(to)): LowLabels(with_label(ks, to)) {
         λ l => match l {
-            Zero => low,
-            Succ(l) => h(l)
+            0 => low,
+            l + 1 => h(l)
         }
     }
 
     theorem gets_same<S>(own: Rights, shown: Shown<S>(own), s: S, v: View, a, b: Linear, p: a = b, h: Gets(own, shown, v, a, s)): Gets(own, shown, v, b, s) { Eventually::weaken(h, λ w g => (g.fst, g.snd.trans(p))) }
 
     // Both ways to write a branch go where the test says.
-    theorem branch_right<S>(own: Rights, sound: Rights::Sound(own), shown: Shown<S>(own), s: S, v: View, la: Linear, c: Cond, a, b: Linear, taken: Bool, at_: v.rip = la, low_a: Low(a), low_b: Low(b), h: Or::<Forks(own, la, c, a, b), Forks(own, la, opposite(c), b, a)>, now: shown.holds(s, v), is_: Cond::holds(v.flags, c) = taken): Gets(own, shown, v, way(taken, a, b), s) {
-        have turned: ((c: Bool) → way(Bool::not(c), b, a) = way(c, a, b)) := λ c => match c {
+    theorem branch_right<S>(own: Rights, sound: Rights::Sound(own), shown: Shown<S>(own), s: S, v: View, la: Linear, c: Cond, a, b: Linear, taken: Bool, at_: v.rip = la, low_a: Low(a), low_b: Low(b), h: Forks(own, la, c, a, b) ∨ Forks(own, la, opposite(c), b, a), now: shown.holds(s, v), is_: Cond::holds(v.flags, c) = taken): Gets(own, shown, v, way(taken, a, b), s) {
+        have turned: ((c: Bool) → way(c.not(), b, a) = way(c, a, b)) := λ c => match c {
             true => Refl(),
             false => Refl()
         };
@@ -314,27 +314,27 @@ namespace Native {
     }
 
     // At a label where `Q` holds, with a state that agrees.
-    fn Reached<S>(own: Rights, shown: Shown<S>(own), to: Nat → List<Linear>, Q: Nat → S → Sort) → S → Views { λ t w => Exists<Nat>(λ l => Pair<Q(l)(t), Pair<shown.holds(t, w), Member(w.rip, to(l))>>) }
+    fn Reached<S>(own: Rights, shown: Shown<S>(own), to: ℕ → List<Linear>, Q: ℕ → S → Sort) → S → Views { λ t w => ∃ l: ℕ, Q(l)(t) × shown.holds(t, w) × Member(w.rip, to(l)) }
 
     // From `la` on, code that ends with `Q` gets to such a label.
-    fn Arriving<S>(own: Rights, shown: Shown<S>(own), E: (Nat → S → Sort) → S → Sort, L: Linear → (Nat → List<Linear>) → Sort) → Sort(1) { (Q: Nat → S → Sort) → (s: S) → E(Q)(s) → (la: Linear) → (to: Nat → List<Linear>) → (v: View) → L(la, to) → LowLabels(to) → shown.holds(s, v) → v.rip = la → Comes_to(own, shown, Reached(own, shown, to, Q), s, v) }
+    fn Arriving<S>(own: Rights, shown: Shown<S>(own), E: (ℕ → S → Sort) → S → Sort, L: Linear → (ℕ → List<Linear>) → Sort) → Sort(1) { (Q: ℕ → S → Sort) → (s: S) → E(Q)(s) → (la: Linear) → (to: ℕ → List<Linear>) → (v: View) → L(la, to) → LowLabels(to) → shown.holds(s, v) → v.rip = la → Comes_to(own, shown, Reached(own, shown, to, Q), s, v) }
 
-    theorem turns_run<S>(own: Rights, shown: Shown<S>(own), E: (Nat → S → Sort) → S → Sort, L: Linear → (Nat → List<Linear>) → Sort, round: Arriving(own, shown, E, L), ks: List<Linear>, to: Nat → List<Linear>, laid: (k: Linear) → Member(k, ks) → Pair<Low(k), L(k, with_label(ks, to))>, low: LowLabels(to), Q: Nat → S → Sort, n: Nat): (s: S) → (v: View) → Turns(E, Q, n)(s) → shown.holds(s, v) → Member(v.rip, ks) → Comes_to(own, shown, Reached(own, shown, to, Q), s, v) {
+    theorem turns_run<S>(own: Rights, shown: Shown<S>(own), E: (ℕ → S → Sort) → S → Sort, L: Linear → (ℕ → List<Linear>) → Sort, round: Arriving(own, shown, E, L), ks: List<Linear>, to: ℕ → List<Linear>, laid: (k: Linear) → Member(k, ks) → Low(k) × L(k, with_label(ks, to)), low: LowLabels(to), Q: ℕ → S → Sort, n: ℕ): (s: S) → (v: View) → Turns(E, Q, n)(s) → shown.holds(s, v) → Member(v.rip, ks) → Comes_to(own, shown, Reached(own, shown, to, Q), s, v) {
         match n {
-            Zero => λ _ _ no => false_elim(no),
-            Succ(n) with (more) => λ s v h now at_ => Arrives::then(s, v, round(with_first(Turns(E, Q, n), Q), s, h, v.rip, with_label(ks, to), v, (laid(v.rip, at_)).snd, low_with(ks, to, λ k in_ => (laid(k, in_)).fst, low), now, Refl()), λ t x g => match g {
-                ⟨l, e⟩ => match l generalizing (e) {
-                    Zero => more(t, x, e.fst, e.snd.fst, e.snd.snd),
-                    Succ(l) => Arrives::now(t, x, ⟨l, e⟩)
+            0 => λ _ _ no => false_elim(no),
+            n + 1 with (more) => λ s v h now at_ => Arrives::then(s, v, round(with_first(Turns(E, Q, n), Q), s, h, v.rip, with_label(ks, to), v, (laid(v.rip, at_)).snd, low_with(ks, to, λ k in_ => (laid(k, in_)).fst, low), now, Refl()), λ t x g => match g {
+                ⟨l, e⟩ => match l {
+                    0 => more(t, x, e.fst, e.snd.fst, e.snd.snd),
+                    l + 1 => Arrives::now(t, x, ⟨l, e⟩)
                 }
             })
         }
     }
 
     // One of these places is where the thread is then.
-    theorem joins_one<S>(own: Rights, sound: Rights::Sound(own), shown: Shown<S>(own), s: S, v: View, la: Linear, ks: List<Linear>, at_: v.rip = la, low: (k: Linear) → Member(k, ks) → Low(k), h: Joins_one(own, la, ks), now: shown.holds(s, v)): Eventually(own, λ w => Pair<shown.holds(s, w), Member(w.rip, ks)>, v) { Eventually::weaken(joins_right(own, sound, shown, s, v, la, h.witness, at_, low(_, h.proof.fst), h.proof.snd, now), λ _ g => (g.fst, eq_subst_l(λ(k: Linear) => Member(k, ks), g.snd, h.proof.fst))) }
+    theorem joins_one<S>(own: Rights, sound: Rights::Sound(own), shown: Shown<S>(own), s: S, v: View, la: Linear, ks: List<Linear>, at_: v.rip = la, low: (k: Linear) → Member(k, ks) → Low(k), h: Joins_one(own, la, ks), now: shown.holds(s, v)): Eventually(own, λ w => shown.holds(s, w) × Member(w.rip, ks), v) { Eventually::weaken(joins_right(own, sound, shown, s, v, la, h.witness, at_, low(_, h.proof.fst), h.proof.snd, now), λ _ g => (g.fst, eq_subst_l(λ(k: Linear) => Member(k, ks), g.snd, h.proof.fst))) }
 
-    theorem one_some<S>({ own: Rights }, shown: Shown<S>(own), s: S, v: View, ks: List<Linear>, k: Linear, in_: Member(k, ks)): Exists<View>(λ w => Pair<shown.holds(s, w), Member(w.rip, ks)>) {
+    theorem one_some<S>({ own: Rights }, shown: Shown<S>(own), s: S, v: View, ks: List<Linear>, k: Linear, in_: Member(k, ks)): ∃ w: View, shown.holds(s, w) × Member(w.rip, ks) {
         let some := gets_some(shown, s, v, k);
         ⟨some.witness, (some.proof.fst, eq_subst_l(λ(k: Linear) => Member(k, ks), some.proof.snd, in_))⟩
     }
@@ -353,9 +353,9 @@ namespace Native {
                 }
             },
             block(_, b) with (first, then) => λ Q s h la to v laid low now at_ => Arrives::then(s, v, first(with_first(Ends(m, b)(Q), Q), s, h, la, _, v, laid.proof.snd, low_with(laid.witness, to, λ k in_ => (laid.proof.fst(k, in_)).fst, low), now, at_), λ t x g => match g {
-                ⟨l, e⟩ => match l generalizing (e) {
-                    Zero => then(Q, t, e.fst, x.rip, to, x, (laid.proof.fst(x.rip, e.snd.snd)).snd, low, e.snd.fst, Refl()),
-                    Succ(l) => Arrives::now(t, x, ⟨l, e⟩)
+                ⟨l, e⟩ => match l {
+                    0 => then(Q, t, e.fst, x.rip, to, x, (laid.proof.fst(x.rip, e.snd.snd)).snd, low, e.snd.fst, Refl()),
+                    l + 1 => Arrives::now(t, x, ⟨l, e⟩)
                 }
             }),
             repeat(a) with (body) => λ Q s h la to v laid low now at_ => Arrives::runs(s, v, one_some(w.shown, s, v, _, _, laid.proof.snd.proof.fst), joins_one(own, sound, w.shown, s, v, la, laid.witness, at_, λ k in_ => (laid.proof.fst(k, in_)).fst, laid.proof.snd, now), λ x g => turns_run(own, w.shown, Ends(m, a), Laid(own, w, a), body, laid.witness, to, laid.proof.fst, low, Q, h.witness)(s, x, h.proof, g.fst, g.snd))

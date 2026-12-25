@@ -5,43 +5,43 @@ import std::core::option;
 // f(a,b) and f(a)(b) have a common representation. SNullary preserves
 // explicit empty argument lists, e.g. Refl().
 inductive STerm {
-    SName(n: List<Nat>),
-    SNum(n: Nat),
+    SName(n: List<ℕ>),
+    SNum(n: ℕ),
     SCall(f: STerm, x: STerm),
     SNullary(f: STerm),
-    SLam(n: List<Nat>, a: STerm, b: STerm),
-    SPi(n: List<Nat>, a: STerm, b: STerm),
+    SLam(n: List<ℕ>, a: STerm, b: STerm),
+    SPi(n: List<ℕ>, a: STerm, b: STerm),
     SEq(a: STerm, b: STerm),
-    SBinary(op: Nat, lhs: STerm, rhs: STerm),
+    SBinary(op: ℕ, lhs: STerm, rhs: STerm),
     SMatch(x: STerm, arms: STerm),
     SArm(pattern: STerm, body: STerm, rest: STerm),
-    SField(n: List<Nat>, ty: STerm, rest: STerm),
+    SField(n: List<ℕ>, ty: STerm, rest: STerm),
     SEnd,
     // Generics prefix the declaration's parameter or member spine.
-    SGeneric(n: List<Nat>, rest: STerm),
+    SGeneric(n: List<ℕ>, rest: STerm),
     STypeArg(f: STerm, x: STerm),
-    SLet(n: List<Nat>, ty: STerm, value: STerm, body: STerm),
-    SProj(x: STerm, n: List<Nat>),
+    SLet(n: List<ℕ>, ty: STerm, value: STerm, body: STerm),
+    SProj(x: STerm, n: List<ℕ>),
     // SField spines without types carry names in source order.
     SWith(p: STerm, names: STerm),
     SGeneral(x: STerm, names: STerm),
-    SImplicit(n: List<Nat>, ty: STerm, rest: STerm),
-    SInstParam(n: List<Nat>, ty: STerm, rest: STerm),
+    SImplicit(n: List<ℕ>, ty: STerm, rest: STerm),
+    SInstParam(n: List<ℕ>, ty: STerm, rest: STerm),
     SBy(tactic: STerm),
-    SNamed(n: List<Nat>, x: STerm),
+    SNamed(n: List<ℕ>, x: STerm),
 }
 
 // Field and arm spines terminate in SEnd, keeping the tree directly
 // recursive. Constructor fields contain their own parameter spine.
 inductive SDecl {
-    SFn(n: List<Nat>, params: STerm, ty: STerm, body: STerm),
-    STheorem(n: List<Nat>, params: STerm, ty: STerm, body: STerm),
-    SInductive(n: List<Nat>, ctors: STerm),
-    SStruct(n: List<Nat>, fields: STerm),
-    SCodata(n: List<Nat>, fields: STerm),
-    SImport(path: List<List<Nat>>),
-    SNamespace(n: List<Nat>, decl: SDecl),
+    SFn(n: List<ℕ>, params: STerm, ty: STerm, body: STerm),
+    STheorem(n: List<ℕ>, params: STerm, ty: STerm, body: STerm),
+    SInductive(n: List<ℕ>, ctors: STerm),
+    SStruct(n: List<ℕ>, fields: STerm),
+    SCodata(n: List<ℕ>, fields: STerm),
+    SImport(path: List<List<ℕ>>),
+    SNamespace(n: List<ℕ>, decl: SDecl),
     SSeq(a: SDecl, b: SDecl),
     SInstance(d: SDecl),
-    SClass(n: List<Nat>, ty: STerm, fields: STerm),
+    SClass(n: List<ℕ>, ty: STerm, fields: STerm),
 }

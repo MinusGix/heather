@@ -22,56 +22,56 @@ import x86::Std::Option;
 import x86::Init::Basic::{ List::map };
 
 namespace Registers {
-    fn gpr(g: Gpr) → Sem(Bits(64)) { Sem::pure(Table::get((<- Sem::regs).gpr, g)) }
+    fn gpr(g: Gpr) → Sem(Bits(64)) { Sem::pure((<- Sem::regs).gpr.get(g)) }
 
-    fn setGpr(g: Gpr, v: Bits(64)) → Sem(Unit) { Sem::modifyRegs(|r| r with { gpr = Table::set(r.gpr, g, v) }) }
+    fn setGpr(g: Gpr, v: Bits(64)) → Sem(Unit) { Sem::modifyRegs(λ r => r with { gpr = r.gpr.set(g, v) }) }
 
-    fn setFlags(f: Flags → Flags) → Sem(Unit) { Sem::modifyRegs(|r| r with { flags = f(r.flags) }) }
+    fn setFlags(f: Flags → Flags) → Sem(Unit) { Sem::modifyRegs(λ r => r with { flags = f(r.flags) }) }
 
-    fn setFlag(flag: Flag, b: Bool) → Sem(Unit) { setFlags(|f| Flags::set(f, b, flag)) }
+    fn setFlag(flag: Flag, b: Bool) → Sem(Unit) { setFlags(λ f => f.set(b, flag)) }
 
     // Give `flags` any values, or the processor's own function of the old flags, the width and the
     // operands.
-    fn undefine(u: ChipResult, { n: Nat }, operands: List<Bits(n)>, flags: List<Flag>) → Sem(Unit) {
-        if (<- Sem::shows(Choice::free(u))) { Sem::forM(|flag| { setFlag(flag, (<- Sem::anyBool)) }, flags) } else {
-            let inputs = Cons(Bits::toNat(Flags::toBits((<- Sem::startRegs).flags)), Cons(n, List::map(Bits::toNat, operands)));
-            let own = Flags::ofBits((<- Sem::cpu).result(u, 64, inputs));
-            Sem::forM(|flag| setFlag(flag, Flags::get(own, flag)), flags)
+    fn undefine(u: ChipResult, { n: ℕ }, operands: List<Bits(n)>, flags: List<Flag>) → Sem(Unit) {
+        if (<- Sem::shows(Choice::free(u))) { Sem::forM(λ flag => { setFlag(flag, (<- Sem::anyBool)) }, flags) } else {
+            let inputs := [(<- Sem::startRegs).flags.toBits().toNat(), n, ..List::map(Bits::toNat, operands)];
+            let own := Flags::ofBits((<- Sem::cpu).result(u, 64, inputs));
+            Sem::forM(λ flag => setFlag(flag, own.get(flag)), flags)
         }
     }
 
     fn setOnlyFlag(flag: Flag, b: Bool) → Sem(Unit) { setFlags(Flags::only(flag, b)) }
 
-    fn forgetUpperHalf(g: Gpr) → Sem(Unit) { setGpr(g, Bits::splice((<- gpr(g)), 32, (<- Sem::anyBits(32)))) }
+    fn forgetUpperHalf(g: Gpr) → Sem(Unit) { setGpr(g, (<- gpr(g)).splice(32, (<- Sem::anyBits(32)))) }
 
     fn usuallyKeepUpperHalves(d: Choice) → Sem(Unit) { Sem::whenShown(d, Sem::forM(forgetUpperHalf, [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi])) }
 
-    fn setSystemFlags(f: SystemFlags → SystemFlags) → Sem(Unit) { Sem::modifyRegs(|r| r with { systemFlags = f(r.systemFlags) }) }
+    fn setSystemFlags(f: SystemFlags → SystemFlags) → Sem(Unit) { Sem::modifyRegs(λ r => r with { systemFlags = f(r.systemFlags) }) }
 
-    fn setRflags(v: Bits(64)) → Sem(Unit) { Sem::modifyRegs(|r| r with { flags = Flags::ofBits(v), systemFlags = SystemFlags::ofBits(v) }) }
+    fn setRflags(v: Bits(64)) → Sem(Unit) { Sem::modifyRegs(λ r => r with { flags = Flags::ofBits(v), systemFlags = SystemFlags::ofBits(v) }) }
 
-    fn setUintr(f: Uintr → Uintr) → Sem(Unit) { Sem::modifyRegs(|r| r with { uintr = f(r.uintr) }) }
+    fn setUintr(f: Uintr → Uintr) → Sem(Unit) { Sem::modifyRegs(λ r => r with { uintr = f(r.uintr) }) }
 
     fn writeApic(f: Apic → Apic) → Sem(Unit) { Sem::ask(Req::writeApic(f)) }
 
     fn writeEoi → Sem(Unit) {
         let a <- Sem::ask(Req::readApic);
         <- writeApic(Apic::eoi);
-        let level = Option::filter(|vector| Bits::bit(a.tmr, Bits::toNat(vector)), VectorSet::highest(a.isr));
-        Sem::when(! a.suppressEoiBroadcast, Sem::forM(|vector| Sem::askPlatform(PlatformReq::eoi(vector)), List::ofOption(level)))
+        let level := Option::filter(λ vector => a.tmr.bit(vector.toNat()), a.isr.highest());
+        Sem::when(! a.suppressEoiBroadcast, Sem::forM(λ vector => Sem::askPlatform(PlatformReq::eoi(vector)), List::ofOption(level)))
     }
 
-    fn setMonitored(line: Loc) → Sem(Unit) { Sem::modifyRegs(|r| r with { monitored = line }) }
+    fn setMonitored(line: Loc) → Sem(Unit) { Sem::modifyRegs(λ r => r with { monitored = line }) }
 
     // Write the task priority. The write races with an offered interrupt that it newly masks.
     fn setTpr(v: Bits(8)) → Sem(Unit) {
-        let old = (<- Sem::regs).cr8;
-        <- Sem::modifyRegs(|r| r with { cr8 = Apic::priorityClass(v) });
-        writeApic(|a| {
-            let offered = Option::map(Apic::priorityClass, Apic::deliverable(a));
+        let old := (<- Sem::regs).cr8;
+        <- Sem::modifyRegs(λ r => r with { cr8 = Apic::priorityClass(v) });
+        writeApic(λ a => {
+            let offered := Option::map(Apic::priorityClass, a.deliverable());
             {
-                let raced = (Apic::raced(a) || Option::any(Bits::ult(old), offered)) && Option::all(|x| Bits::ule(x, Apic::priorityClass(v)), offered);
-                a with { subPriority = Bits::slice(v, 0, 4), priorityRaced = raced, priorityReset = false, priorityMoved = false }
+                let raced := (a.raced() || Option::any(old.ult(), offered)) && Option::all(λ x => x.ule(Apic::priorityClass(v)), offered);
+                a with { subPriority = v.slice(0, 4), priorityRaced = raced, priorityReset = false, priorityMoved = false }
             }
         })
     }
