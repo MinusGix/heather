@@ -1,0 +1,105 @@
+// What a block of one's own becomes. `Slots<u64, n>` is a list of `n` places and a proof of its size, so all that
+// the reader needs is the four things that are done with such a list. It isn't about `Slots`: another type
+// with a list of places in it gets the same, if it takes, writes and reads them by these functions.
+//
+// Nobody can use a block from before a write. The reader sees to that (docs/native/compiler-design.md,
+// section 7), and the step that puts the memory in checks it.
+import std::core;
+import std::memory::lists;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import self::forms;
+import self::value;
+import self::scope;
+import self::op;
+import self::read;
+import self::owning::op;
+
+namespace Native {
+    // The two ways to say what is at a place: the library's, and the one of the operations.
+    theorem slot_is_place<A>(xs: List<Option<A>>, i: Nat): Owning::place_at(xs, i) = xs.slot(i) {
+        // Both ask `xs.get(i)`.
+        have same: ∀ o: Option<Option<A>>, Option::bind(o, λ x => x) = (match o {
+            None => None,
+            Some(place) => place
+        }) := λ o => match o {
+            None => Refl(),
+            Some(_) => Refl()
+        };
+        same(xs.get(i))
+    }
+
+    theorem or_zero_get({ n: Nat }, o: Option<BitVec(n)>): ∀ h: Bool::IsTrue(o.is_some()), Owning::or_zero(o) = Option::get(o, h) {
+        match o {
+            None => λ h => false_elim(h),
+            Some(_) => λ _ => Refl()
+        }
+    }
+
+    // Which proof there is that something is there makes no difference.
+    theorem get_either<A>(o: Option<A>): ∀ g, h: Bool::IsTrue(o.is_some()), Option::get(o, g) = Option::get(o, h) {
+        match o {
+            None => λ g _ => false_elim(g),
+            Some(_) => λ _ _ => Refl()
+        }
+    }
+
+    theorem is_there<A>(o: Option<A>): Bool::IsTrue(o.is_some()) → Option::IsSome(o) {
+        match o {
+            None => λ h => h,
+            Some(_) => λ _ => ()
+        }
+    }
+
+    namespace Form {
+        // `m` places, and nobody has written to them. A block has as many as two numbers have together, and here the
+        // second one is 0.
+        theorem new_block(w: Width, a, b: u64, m: Nat, p: BitVec::toNat(a) == m, q: BitVec::toNat(b) == 0): Computes(Op::owning(Owning::take_block(w)), (a, (b, ())), List::replicate(m, None<BitVec(bits(w))>)) {
+            have few: BitVec::toNat(a) + BitVec::toNat(b) < pow(2, 64) := by omega;
+            have all: BitVec::toNat(a) + BitVec::toNat(b) = m := by omega;
+            (few, mapped(λ n => List::replicate(n, None<BitVec(bits(w))>), all))
+        }
+
+        theorem write_place(w: Width, xs: List<Option<BitVec(bits(w))>>, k: u64, x: BitVec(bits(w)), i: Nat, h: ∥i < xs.len()∥, p: BitVec::toNat(k) == i): Computes(Op::owning(Owning::write_block(w)), (xs, (k, (x, ()))), std::data::list::words::put_at(xs, i, Some(x), h)) {
+            have there: BitVec::toNat(k) < xs.len() := by omega;
+            (there, mapped(λ i => xs.replace(i, Some(x)), p))
+        }
+
+        // A sum of numbers is a word too where it is a place, since a block has fewer places than words have numbers.
+        theorem place_is_word(w: Width, xs: List<Option<BitVec(bits(w))>>, n: Nat, h: n < xs.len(), s: small(Owning::block_ty(w))(xs)): n = BitVec::toNat(BitVec::ofNat(n, n := 64)) {
+            have fits: xs.len() < pow(2, 64) := s;
+            BitVec::toNat_ofNat(64, n, by omega).symm
+        }
+
+        theorem word_is_place(w: Width, xs: List<Option<BitVec(bits(w))>>, n: Nat, h: ∥n < xs.len()∥, s: small(Owning::block_ty(w))(xs)): ∥BitVec::toNat(BitVec::ofNat(n, n := 64)) < xs.len()∥ {
+            have is := place_is_word(w, xs, n, by omega, s);
+            by omega
+        }
+
+        theorem write_place_sum(w: Width, xs: List<Option<BitVec(bits(w))>>, n: Nat, x: Option<BitVec(bits(w))>, h: ∥n < xs.len()∥, s: small(Owning::block_ty(w))(xs)): std::data::list::words::put_at(xs, n, x, h) = std::data::list::words::put_at(xs, BitVec::toNat(BitVec::ofNat(n, n := 64)), x, word_is_place(w, xs, n, h, s)) {
+            mapped(λ k => xs.replace(k, x), place_is_word(w, xs, n, by omega, s))
+        }
+
+        fn there_too<A>(xs: List<Option<A>>, i, k: Nat, e: i = k, h: Bool::IsTrue((xs.slot(i)).is_some())) → Bool::IsTrue((xs.slot(k)).is_some()) { along(λ k => Bool::IsTrue((xs.slot(k)).is_some()), e, h) }
+
+        theorem get_there<A>(xs: List<Option<A>>, i, k: Nat, e: i = k, h: Bool::IsTrue((xs.slot(i)).is_some())): Option::get(xs.slot(i), h) = Option::get(xs.slot(k), there_too(xs, i, k, e, h)) { J(λ k e => Option::get(xs.slot(i), h) = Option::get(xs.slot(k), there_too(xs, i, k, e, h)), get_either(_, h, _), e) }
+
+        theorem read_place_sum(w: Width, xs: List<Option<BitVec(bits(w))>>, n: Nat, h: Bool::IsTrue((xs.slot(n)).is_some()), s: small(Owning::block_ty(w))(xs)): Option::get(xs.slot(n), h) = Option::get(xs.slot(BitVec::toNat(BitVec::ofNat(n, n := 64))), there_too(xs, _, _, place_is_word(w, xs, n, List::slot_below(xs, n, h), s), h)) { get_there(xs, _, _, _, h) }
+
+        theorem read_place(w: Width, xs: List<Option<BitVec(bits(w))>>, k: u64, i: Nat, h: Bool::IsTrue((xs.slot(i)).is_some()), p: BitVec::toNat(k) == i): Computes(Op::owning(Owning::read_block(w)), (xs, (k, ())), Option::get(xs.slot(i), h)) {
+            have same: Owning::place_at(xs, BitVec::toNat(k)) = xs.slot(i) := (slot_is_place(xs, _)).trans(mapped(λ i => xs.slot(i), p));
+            have there: Option::IsSome(Owning::place_at(xs, BitVec::toNat(k))) := eq_subst_r(λ(o: Option<BitVec(bits(w))>) => Option::IsSome(o), same, is_there(_, h));
+            (there, (mapped(λ o => Owning::or_zero(o), same)).trans(or_zero_get(_, h)))
+        }
+    }
+}
+
+register native Native::Form::new_block;
+
+register native Native::Form::write_place;
+
+register native Native::Form::read_place;
+
+register native Native::Form::write_place_sum;
+
+register native Native::Form::read_place_sum;

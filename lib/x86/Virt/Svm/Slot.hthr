@@ -26,6 +26,8 @@ import x86::Std::Nat;
 import x86::Virt::Common;
 import x86::Virt::ControlMemory;
 import x86::Virt::Rights;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 namespace Vmcb {
     fn injected(v: Vmcb) → EventWord { Vmcb::word(v, Vmcb::eventInj) }
@@ -91,7 +93,7 @@ namespace Vmcb {
     // the level, size and busy bit of tables.
     fn unobserved(x: Slot) → Sem(Slot) {
         let own: List<Pair<Nat, List<Nat>>> = [(Save::es, [0]), (Save::ss, [0, 5, 6]), (Save::ds, [0]), (Save::fs, [0]), (Save::gs, [0]), (Save::ldtr, [5, 6, 10]), (Save::tr, [1, 5, 6, 10])];
-        let bits = List::lookup(x.offset, List::map(|y| (Vmcb::attrib(y.fst), Masks::bitsAt(append([8, 9, 11], y.snd))), own));
+        let bits = List::lookup(x.offset, List::map(|y| (Vmcb::attrib(y.fst), Masks::bitsAt(List::append([8, 9, 11], y.snd))), own));
         Sem::pure(x with { value = (<- Option::getD(Option::map(usual(x.value), bits), Sem::pure(x.value))) })
     }
 

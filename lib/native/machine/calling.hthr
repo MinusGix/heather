@@ -85,14 +85,14 @@ namespace Native {
     theorem less_both(n, m: Nat, h: Succ(n) <= Succ(m)): n <= m { by omega }
 
     // The words from `k` on are in these places.
-    theorem from_word_gives(ps: List<Nat>, w, s: Mach): (n, k: Nat) → n <= len(ps) → Known(from_word(ps)(n)(k), w, s) → (i: Nat) → i < n → s.at(nth_place(ps)(i)) = w.at(k + i) {
+    theorem from_word_gives(ps: List<Nat>, w, s: Mach): (n, k: Nat) → n <= ps.len() → Known(from_word(ps)(n)(k), w, s) → (i: Nat) → i < n → s.at(nth_place(ps)(i)) = w.at(k + i) {
         match ps {
             Nil => λ n k le h i small => false_elim(nothing_below(i, n, small, le)),
             Cons(p, ps) with (ih) => λ n k le h i small => match n generalizing (le, h, small) {
                 Zero => false_elim(below_zero(i, small)),
                 Succ(n) => match i generalizing (small) {
                     Zero => Eq::trans(h.fst, map_eq(w.at, _, _, no_step(k))),
-                    Succ(i) => Eq::trans(ih(n, Succ(k), less_both(n, len(ps), le), h.snd, i, below_pred(i, n, small)), map_eq(w.at, _, _, step_over(k, i)))
+                    Succ(i) => Eq::trans(ih(n, Succ(k), less_both(n, ps.len(), le), h.snd, i, below_pred(i, n, small)), map_eq(w.at, _, _, step_over(k, i)))
                 }
             }
         }
@@ -107,7 +107,7 @@ namespace Native {
         }
     }
 
-    fn after_call(v: Convention, c: WordCall, hs: Know()) → Know() { append(from_word(result_places(v, c.c.f.ways))(results_count(c.c.f))(c.d), survivors(v, c.d, hs)) }
+    fn after_call(v: Convention, c: WordCall, hs: Know()) → Know() { from_word(result_places(v, c.c.f.ways))(results_count(c.c.f))(c.d) ++ survivors(v, c.d, hs) }
 
     // The arguments are where the callee wants them.
     fn call_ok(n: Nat, v: Convention, c: WordCall, hs: Know()) → Bool { and_then(call_fits_in(n, v, c.c.f), all_in(from_word(v.args)(args_count(c.c.f))(c.base), hs)) }
@@ -144,7 +144,7 @@ namespace Native {
         }
     }
 
-    theorem known_append(hs, gs: Know(), w, s: Mach, h: Known(hs, w, s), g: Known(gs, w, s)): Known(append(hs, gs), w, s) {
+    theorem known_append(hs, gs: Know(), w, s: Mach, h: Known(hs, w, s), g: Known(gs, w, s)): Known(hs ++ gs, w, s) {
         match hs generalizing (h) {
             Nil => g,
             Cons(_, _) with (ih) => (h.fst, ih(h.snd))

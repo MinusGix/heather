@@ -52,6 +52,7 @@ import x86::Virt::Svm::Insn;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Swap;
 import x86::Virt::VirtualApic;
+import x86::Init::Basic::{ List::map };
 
 namespace SvmOp {
     fn checks(op: SvmOp) → Sem(Unit) { Virt::faultsOf(Req::isCheck, SvmOp::exec(op)) }

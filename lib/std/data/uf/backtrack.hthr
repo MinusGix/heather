@@ -55,15 +55,15 @@ struct BacktrackUnionFind<R> {
     saved: List<UfImage<R>>,
 }
 
-fn buf_new<R>(n: Nat) → BacktrackUnionFind<R> { BacktrackUnionFind::mk(UfImage::mk(uf_new(n), map(count_from(0, n), |x: Nat| UfLeaf<R>(x))), Nil) }
+fn buf_new<R>(n: Nat) → BacktrackUnionFind<R> { BacktrackUnionFind::mk(UfImage::mk(uf_new(n), count_from(0, n).map(|x: Nat| UfLeaf<R>(x))), Nil) }
 
 // One more element, which is alone. Its number is the size from before.
-fn UfImage::push<R>(v: UfImage<R>) → UfImage<R> { UfImage::mk(uf_push(v.forest).fst, append(v.trees, [UfLeaf(v.forest.n)])) }
+fn UfImage::push<R>(v: UfImage<R>) → UfImage<R> { UfImage::mk(uf_push(v.forest).fst, v.trees ++ [UfLeaf(v.forest.n)]) }
 
 fn buf_push<R>(u: BacktrackUnionFind<R>) → BacktrackUnionFind<R> { BacktrackUnionFind::mk(u.current.push(), u.saved) }
 
 // The tree at the root of `a` has the elements of its class.
-fn buf_proof<R>(v: UfImage<R>, a: Nat) → ProofTree<R> { Option::unwrap_or(nth(v.trees, uf_find(v.forest, a)), UfLeaf<R>(a)) }
+fn buf_proof<R>(v: UfImage<R>, a: Nat) → ProofTree<R> { Option::unwrap_or(v.trees.get(uf_find(v.forest, a)), UfLeaf<R>(a)) }
 
 // A path of links from `a` to `b`, if they are in one class.
 fn UfImage::explain<R>(v: UfImage<R>, a, b: Nat) → Option<List<UfStep<R>>> {
@@ -79,7 +79,7 @@ fn buf_explain<R>(u: BacktrackUnionFind<R>, a, b: Nat) → Option<List<UfStep<R>
 fn UfImage::join<R>(v: UfImage<R>, a, b: Nat, reason: R) → UfImage<R> {
     let g := uf_union(v.forest, a, b);
     let tree := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
-    UfImage::mk(g, update(v.trees, uf_find(g, a), |old: ProofTree<R>| tree))
+    UfImage::mk(g, v.trees.update(uf_find(g, a), |old: ProofTree<R>| tree))
 }
 
 fn buf_union<R>(u: BacktrackUnionFind<R>, a, b: Nat, reason: R) → BacktrackUnionFind<R> {

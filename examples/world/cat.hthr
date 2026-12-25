@@ -1,5 +1,5 @@
 // `cat a b c`: the files one after the other. One that can't be read doesn't stop it.
-// `lib/x86/Thread/Programs/Cat.hthr` has the same program in machine code, with its theorem.
+// `heather build` makes such a program, down to the machine code: `cat` in crates/k1-cli/tests/objects.rs.
 import std::world;
 import std::world::pretend;
 import std::core::result;
@@ -267,7 +267,7 @@ theorem all_whole(files: List<Found>, texts: List<Text>, readable: Files::texts(
     ∧ files.flat_map(complaint) = b""
 {
     match files generalizing (readable) {
-        Nil => by ground(Files::texts, readable, List::flatten, List::flat_map, map, List::all),
+        Nil => by ground(Files::texts, readable, List::flatten, List::flat_map, List::map, List::all),
         Cons(file, rest) => match one: file.trouble {
             Some(_) => by ground(Files::texts, readable, one),
             None => match more: Files::texts(rest) {
@@ -276,7 +276,7 @@ theorem all_whole(files: List<Found>, texts: List<Text>, readable: Files::texts(
                     have same: texts = Cons(file.text, others) := by ground(Files::texts, readable, one, more);
                     let ⟨whole, shown, said⟩ := all_whole(rest, others, more);
                     rw(same);
-                    ⟨by ground(one, whole, List::all, Found::is_whole, Option::is_none), map_eq(λ t => file.text ++ t, _, _, shown), by ground(one, said, complaint, List::flat_map, List::flatten, map)⟩
+                    ⟨by ground(one, whole, List::all, Found::is_whole, Option::is_none), map_eq(λ t => file.text ++ t, _, _, shown), by ground(one, said, complaint, List::flat_map, List::flatten, List::map)⟩
                 },
             },
         },

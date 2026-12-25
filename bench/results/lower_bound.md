@@ -1,7 +1,7 @@
 # lower_bound: branches that nobody can predict
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 02:33 UTC, commit ffca562f7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The same steps as gcc's, and the test `hi <= n` of the source is gone, since the optimizer finds that it holds in every round. Both jump on the comparison, and nobody can predict that. [By hand, without this jump](../what-if/steers/lower_bound.s), a search in the first cache takes 50 cycles, but in other programs such a choice makes it slower. The compiler can't see which it is. **This was written for older machine code, with 125.91 instructions.**
@@ -10,9 +10,9 @@ Cycles for one search: the middle of four places for the code, and from the best
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 209.51 (208.83–219.91) | 216.27 (214.85–227.58) | 214.64 (214.32–229.87) | 209.16 (207.27–210.98) |
-| 131,072 | 366.48 (357.24–375.92) | 366.90 (361.93–383.25) | 355.46 (348.42–363.49) | 359.05 (356.06–365.99) |
-| 4,194,304 | 1323.72 (1296.61–1434.98) | 1358.37 (1299.28–1440.31) | 1328.53 (1283.73–1425.05) | 1400.01 (1327.03–1492.24) |
+| 4,096 | 210.44 (201.82–218.17) | 219.56 (214.00–229.36) | 218.40 (213.96–229.40) | 209.29 (206.82–211.94) |
+| 131,072 | 368.03 (325.78–371.46) | 368.75 (362.98–383.06) | 368.95 (362.48–384.12) | 358.64 (355.88–365.07) |
+| 4,194,304 | 1185.17 (1165.57–1197.78) | 1185.63 (1148.37–1196.93) | 1143.90 (1119.67–1161.48) | 1177.87 (1131.67–1215.34) |
 | instructions | 111.34 | 100.91 | 100.91 | 120.91 |
 | bytes of code | 148 | 46 | 46 | 72 |
 

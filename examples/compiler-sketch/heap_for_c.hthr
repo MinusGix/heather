@@ -10,11 +10,11 @@ import std::memory::heap::table;
 fn region → Region(32) { Region::mk(by omega, by omega) }
 
 // All pages but those of the table are free.
-fn empty_heap(mem: List<u64>, size: u64, is: size.toNat() <= len(mem)) → List<u64> { if room: 16384 <= size { (Pages::new(mem, by omega, region())).words } else { mem } }
+fn empty_heap(mem: List<u64>, size: u64, is: size.toNat() <= mem.len()) → List<u64> { if room: 16384 <= size { (Pages::new(mem, by omega, region())).words } else { mem } }
 
 // C can receive two words, and the memory is two already. So the answer goes behind the
 // region, and 0 is "no", since the first page has the table.
-fn take(mem: List<u64>, size, n: u64, is: size.toNat() <= len(mem)) → List<u64> {
+fn take(mem: List<u64>, size, n: u64, is: size.toNat() <= mem.len()) → List<u64> {
     if room: 16384 < size {
         let mut h: Pages(32) := Pages::mk(mem, by omega, region());
         let b: u64 := match h.take(n) {
@@ -22,11 +22,11 @@ fn take(mem: List<u64>, size, n: u64, is: size.toNat() <= len(mem)) → List<u64
             Some(b) => b
         };
         let out := h.words;
-        if back: 16384 < len(out) { put_at(out, 16384, b, back) } else { out }
+        if back: 16384 < out.len() { put_at(out, 16384, b, back) } else { out }
     } else { mem }
 }
 
-fn give(mem: List<u64>, size, b, n: u64, is: size.toNat() <= len(mem)) → List<u64> {
+fn give(mem: List<u64>, size, b, n: u64, is: size.toNat() <= mem.len()) → List<u64> {
     if room: 16384 <= size {
         let mut h: Pages(32) := Pages::mk(mem, by omega, region());
         h.give(b, n);

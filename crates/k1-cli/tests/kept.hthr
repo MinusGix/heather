@@ -1,0 +1,148 @@
+// What a loop keeps is found where a proof needs it, and nothing in these programs says it.
+import std::std;
+import std::word;
+import std::loop;
+import std::tactic::ground;
+import std::data::list::buffer;
+
+// `hi <= xs.len()`. In a proof, `now` is still the pair of the two variables.
+fn search(xs: List<u32>, key: u32) → ℕ {
+    let mut lo := 0;
+    let mut hi := xs.len();
+    while lo < hi {
+        let m := (lo + hi) / 2;
+        if xs[m] < key { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+
+fn left(now: (lo: ℕ, hi: ℕ)) → ℕ { now.hi - now.lo }
+
+theorem search_ends(xs: List<u32>, key: u32): search(xs, key) <= xs.len() {
+    rw(search);
+    apply Loop::keeps(search::loop(xs, key), λ now => now.lo <= now.hi);
+    ?round := λ now more so_far => {
+        let (lo, hi) := now;
+        if less: _ { (by omega: (lo + hi) / 2 + 1 <= hi) } else { (by omega: lo <= (lo + hi) / 2) }
+    };
+    // What the loop keeps is known here too.
+    ?end := λ now over so_far => (by omega: now.lo <= xs.len());
+}
+
+// A state can be written as the pair, and a function of the pair is one of states.
+fn first_measure<S, R>(l: Loop<S, R>, start: S, measure: S → ℕ) → ℕ { measure(start) }
+
+theorem search_runs(xs: List<u32>, key: u32): (Loop::run(search::loop(xs, key), (0, xs.len()))).lo = search(xs, key) { Refl() }
+
+theorem search_starts(xs: List<u32>, key: u32): first_measure(search::loop(xs, key), (0, xs.len()), left) = xs.len() { Refl() }
+
+theorem search_left(xs: List<u32>, key: u32): first_measure(search::loop(xs, key), (0, xs.len()), λ(now: (lo: ℕ, hi: ℕ)) => now.hi) = xs.len() { Refl() }
+
+// The only variable of a loop is its state. Here `i <= n` is needed after the loop, and only there.
+fn count(n: ℕ) → ℕ {
+    let mut i := 0;
+    while i < n { i := i + 1; }
+    have most: i <= n := by omega;
+    i
+}
+
+theorem count_is(n: ℕ): count(n) = n {
+    rw(count);
+    apply Loop::keeps(count::loop(n), λ i => 0 <= i);
+    ?round := λ i more so_far => by omega;
+    ?end := λ i over so_far => by omega;
+}
+
+// One number more than `xs` has. The second loop starts with what the first one kept.
+fn shifted(to: List<u32>, xs: List<u32>, room: xs.len() < to.len(), small: Fits<u64>(to.len())) → List<u32> {
+    let mut out: Buffer(u32, Succ(xs.len())) = Buffer::mk(to, room);
+    let mut i: u64 = 0;
+    while i.toNat() < xs.len() {
+        out[i] := xs[i];
+        i := i + 1;
+    }
+    out[i] := 0;
+    let mut j = i;
+    while 0 < j {
+        out[j] := out[j - 1];
+        j := j - 1;
+    }
+    out.items
+}
+
+// A loop in a loop. The inner one keeps `j < n`, and needs `1 < i` for it, which the outer one keeps.
+fn cross_out(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → List<u8> {
+    let mut a = Buffer::mk(xs, fits);
+    let mut i = 2;
+    while i < n && i * i < n {
+        let mut j = i * i;
+        while i < n - j {
+            a[j] := 1;
+            j := j + i;
+        }
+        a[j] := 1;
+        i := i + 1;
+    }
+    a.items
+}
+
+// `for`, and a variable that goes down.
+fn backwards(xs: List<u32>) → u32 {
+    let mut k := xs.len();
+    let mut s: u32 := 0;
+    for x in xs {
+        if 0 < k {
+            k := k - 1;
+            s := s * 31 + xs[k];
+        }
+    }
+    s
+}
+
+// Left early, by `return` and by `continue`.
+fn find(xs: List<u32>, key: u32) → Option<ℕ> {
+    let mut lo := 0;
+    let mut hi := xs.len();
+    while lo < hi {
+        let m := (lo + hi) / 2;
+        if xs[m] == key { return Some(m); }
+        if xs[m] < key {
+            lo := m + 1;
+            continue;
+        }
+        hi := m;
+    }
+    None
+}
+
+// The test only says `!=`, and each round keeps `i <= n`.
+fn total(xs: List<u8>, n: u64, h: n.toNat() <= xs.len()) → u8 {
+    let mut i: u64 := 0;
+    let mut t: u8 := 0;
+    while i != n {
+        t := t + xs[i];
+        i := i + 1;
+    }
+    t
+}
+
+// This ends because `1 <= i`. Nothing else is shown with it.
+fn doubled(cap: u64) → u64 {
+    let mut i: u64 := 1;
+    while i < cap && i < 1000000 { i := i + i; }
+    i
+}
+
+// Nothing around the loop is a variable here.
+fn seven() → u32 {
+    let xs: List<u32> := [1, 2, 4];
+    let mut k := xs.len();
+    let mut s: u32 := 0;
+    while 0 < k {
+        k := k - 1;
+        s := s + xs[k];
+    }
+    s
+}
+
+theorem seven_is: seven() = 7 { Refl() }

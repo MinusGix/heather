@@ -34,6 +34,7 @@ import x86::Virt::Vmx::Apic;
 import x86::Virt::Vmx::Exit;
 import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Report;
+import x86::Init::Basic::{ List::map };
 
 namespace ControlReg {
     // SDM 3C 26.8.

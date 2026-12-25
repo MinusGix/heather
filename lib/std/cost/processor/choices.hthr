@@ -30,10 +30,10 @@ namespace Processor {
     fn middle → List<Step> { [step(simple, 1, [0, 1], 2), step(shift, 1, [2], 2), step(simple, 1, [0, 2], 2), step(load, 5, [2], 3)] }
 
     // `if xs[m] < c { lo := m + 1; } else { hi := m; }`. After the guess, `lo` is there as soon as `m` is.
-    fn search_by_jump(wrong: ℕ) → List<Step> { append(middle, [jump(wrong, [3]), step(free, 0, [2], 0), jump(0, [0, 1])]) }
+    fn search_by_jump(wrong: ℕ) → List<Step> { middle ++ [jump(wrong, [3]), step(free, 0, [2], 0), jump(0, [0, 1])] }
 
     // The same with two choices, and value 4 for the answer.
-    fn search_by_choice → List<Step> { append(middle, [step(simple, 1, [3], 4), step(shift, 1, [4, 0, 2], 0), step(shift, 1, [4, 1, 2], 1), jump(0, [0, 1])]) }
+    fn search_by_choice → List<Step> { middle ++ [step(simple, 1, [3], 4), step(shift, 1, [4, 0, 2], 0), step(shift, 1, [4, 1, 2], 1), jump(0, [0, 1])] }
 
     // ## A merge
     // i is value 0 and j is 1, a[i] is 2 and b[j] is 3, and k is 5. One of the two goes to `out`, and one of i and j moves on.
@@ -63,11 +63,11 @@ namespace Processor {
     // x is 1 and t is 2.
     fn body → List<Step> { [step(simple, 1, [2, 1], 2), step(shift, 1, [2], 5), step(simple, 1, [5, 2], 2), step(simple, 1, [2], 2), step(free, 0, [0], 0), jump(0, [0])] }
 
-    fn either_by_two_jumps(wrong: ℕ) → List<Step> { append([step(load, 5, [0], 1), jump(wrong, [1]), jump(0, [1])], body) }
+    fn either_by_two_jumps(wrong: ℕ) → List<Step> { [step(load, 5, [0], 1), jump(wrong, [1]), jump(0, [1])] ++ body }
 
     // Both are computed into 3 and 4, and there is one jump, which is easy to guess.
     fn either_by_one_jump → List<Step> {
-        append([step(load, 5, [0], 1), step(simple, 1, [1], 3), step(shift, 1, [3], 3), step(simple, 1, [1], 4), step(shift, 1, [4], 4), step(simple, 1, [3, 4], 3), jump(0, [3])], body)
+        [step(load, 5, [0], 1), step(simple, 1, [1], 3), step(shift, 1, [3], 3), step(simple, 1, [1], 4), step(shift, 1, [4], 4), step(simple, 1, [3, 4], 3), jump(0, [3])] ++ body
     }
 
     // ## What an optimizer asks
@@ -90,4 +90,25 @@ namespace Processor {
     theorem either_wants_one_jump: golden_cove.for_100(either_by_one_jump) < golden_cove.for_100(either_by_two_jumps(50)) { by decide }
 
     theorem from_which_guess: (golden_cove.pays_from(search_by_jump, search_by_choice), golden_cove.pays_from(merge_by_jump, merge_by_choice)) = (30, 40) { by decide }
+
+    // ## What the compiler does with it
+    // The answers to the questions 306, 307 and 308 as they are recommended. Each is one line to change.
+
+    // 306. The processor to choose for, unless a project names another one. It is never the one that compiles.
+    fn usual_processor → Speeds { golden_cove }
+
+    // 307. How many of 100 guesses are wrong, if nobody knows the data: a loop that halves what is left goes
+    // either way each time, and most other tests are easy.
+    fn wrong_guesses(halves: Bool) → ℕ { if halves { 50 } else { 10 } }
+
+    // 308. Something unusual has to be a fifth faster, since the model is off by about as much.
+    fn Speeds::is_worth(self v: Speeds, usual, unusual: List<Step>) → Bool { v.for_100(unusual) * 5 <= v.for_100(usual) * 4 }
+
+    // Whether a test is better made without a jump. `halves` says whether each round halves what is left.
+    fn Speeds::wants_choice(self v: Speeds, by_jump: ℕ → List<Step>, by_choice: List<Step>, halves: Bool) → Bool { v.is_worth(by_jump(wrong_guesses(halves)), by_choice) }
+
+    // A binary search gets a choice and a merge a jump, as it was measured: 52 cycles in place of 214, and 2.7 in place of 11.1.
+    theorem what_it_decides:
+        (usual_processor.wants_choice(search_by_jump, search_by_choice, true), usual_processor.wants_choice(merge_by_jump, merge_by_choice, false)) = (true, false)
+    { by decide }
 }

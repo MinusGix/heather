@@ -1,6 +1,6 @@
 ---
 title: Object files with proved code that C can link
-reviewed: 2026-12-24
+reviewed: 2026-12-25
 ---
 ## Done when
 `heather build` gives a C program every function that the new compiler can compile, with a proof about the exact file, and nothing goes through C.
@@ -22,11 +22,11 @@ reviewed: 2026-12-24
 - `fn main(args: List<Text>, out: &mut Output)` gets the arguments of the command line, and nothing is copied. Tests give it none, empty ones, one of 100,000 bytes, and 3000 of them.
 
 - A `main` that returns `Result<Unit, Error>` or `Result<u8, Error>` writes its error as one line and ends with status 1. That the line is `why.text` is a theorem (`lib/std/world/tells.hthr`).
+- `heather build` finds the functions that have to be routines, generic ones too: one for each list of types that the program calls them with. So `cat` for any disk and any outputs compiles as it is written.
 
 ## Remaining
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
-- A called function needs `register native` in Heather first, as the reader says.
 - `heather run` takes 1.5 seconds and a build of five functions 4. Most of it is opening all modules and loading the model of x86: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
 - When `heather run` calls a function, the theorem ends at the system call that writes the answer. A `main` has the whole way, but no files yet: [[executables-without-a-linker]].
 - The proof about a program is made of one for each routine (`object/placed`). So only a single long routine can take more steps than a proof may.
@@ -36,7 +36,7 @@ reviewed: 2026-12-24
 Numbers in ℕ kept in words [wait](../docs/native/numbers-in-words.md) until a real program asks for them. Questions 25, 26 and 29 to 31 at the end of [section 12 of the design](../docs/native/compiler-design.md#questions-about-object-files), and 27 and 28 in [representations](../docs/native/representations-design.md#questions-for-minus), each with a recommendation. The answers to 20 to 24 are there too.
 
 ## Resume
-`cat a b c` compiles, with arguments, a disk and a `Result`. [What a compiled program has](../docs/language/outside-world-design.md#what-a-compiled-program-has).
+The generic `cat a b c` compiles, with arguments, a disk and a `Result`. [What a compiled program has](../docs/language/outside-world-design.md#what-a-compiled-program-has).
 `examples/world/cat.hthr` as it stands: [[executables-without-a-linker]] lists what is missing. The first is a page in front of the outputs, so that texts can be joined.
 After that, tables of constants in a section that nobody may run: describe it in `Elf::read` first, then add it to `Linked`.
 

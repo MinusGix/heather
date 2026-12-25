@@ -55,11 +55,11 @@ theorem set_any_step<A>(x: A, b: Bool, u, v: Option<A>, z: Bool, h: present(u) =
     }
 }
 
-theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): list_any_bit(append(xs, ys), p) == either(list_any_bit(xs, p), list_any_bit(ys, p)) {
+theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): list_any_bit(xs ++ ys, p) == either(list_any_bit(xs, p), list_any_bit(ys, p)) {
     match xs {
         Nil => Refl(),
-        Cons(x, t) with (ih) => set_any_step(x, p(x), find(append(t, ys), p), find(t, p), list_any_bit(ys, p), ih),
+        Cons(x, t) with (ih) => set_any_step(x, p(x), (t ++ ys).find(p), t.find(p), list_any_bit(ys, p), ih),
     }
 }
 
-fn list_set_union<A>(d: DataDecEq<A>) → SetUnion<List<A>, A>(list_has(d), append<A>) { SetUnion::mk(|xs: List<A>, ys: List<A>, x: A| set_any_append(xs, ys, d.eq_bit(x))) }
+fn list_set_union<A>(d: DataDecEq<A>) → SetUnion<List<A>, A>(list_has(d), List::append<A>) { SetUnion::mk(|xs: List<A>, ys: List<A>, x: A| set_any_append(xs, ys, d.eq_bit(x))) }

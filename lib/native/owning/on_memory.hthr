@@ -11,7 +11,7 @@ namespace Native {
             struct Ran_out_before<X>(C: Heap_code, p: Program(), D: Does(), K: In_code::<X>(C, D), f: Native::Routine, v: Vals(f.params), x: Left(f.ways), m: X, was: Contents(), given: List<Nat>, new: List<Value>) {
                 depth: Nat,
                 out: Ran_out(C, D, K, Asks_to(p, depth)(f, v), f, m, was, given, new),
-                begins: (k: Lent) → (a, b: Value) → out.w(k) == Some(a) → (i: Nat) → nth((returned(f.ways)(x)).snd, i) == Some(b) → b.ty == Ty::thing(k) → Earlier(a, b)
+                begins: (k: Lent) → (a, b: Value) → out.w(k) == Some(a) → (i: Nat) → (returned(f.ways)(x)).snd.get(i) == Some(b) → b.ty == Ty::thing(k) → Earlier(a, b)
             }
 
             // With any heap `m` that has the blocks `was`, and with `new` in place of the old arguments.

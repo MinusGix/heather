@@ -101,7 +101,7 @@ fn dag_build(depth: Nat, g: CCGraph, f: BacktrackUnionFind<ProofEdge>, d: DagBui
 }
 
 fn dag_from_path(g: CCGraph, f: BacktrackUnionFind<ProofEdge>, a, b: Nat) → Option<List<DagLine>> {
-    match dag_build(Succ(len(g.nodes)), g, f, DagBuild::mk(Nil, dag_empty<Bool>), a, b) {
+    match dag_build(Succ(g.nodes.len()), g, f, DagBuild::mk(Nil, dag_empty<Bool>), a, b) {
         None => None,
         Some(d) => Some(hg_rev(d.rev)),
     }
@@ -125,7 +125,7 @@ fn dag_trial(ids: List<Nat>, skip: Nat, g: CCGraph, u: IncrementalCC<ProofEdge>)
         Nil => Some(cc_close(u, inc_cong)),
         Cons(i, t) with (ih) => match same(i, skip) {
             true => ih(u),
-            false => match nth(g.eqs, i) {
+            false => match g.eqs.get(i) {
                 None => None,
                 Some(e) => match inc_given(u, e, i) {
                     None => None,
@@ -166,7 +166,7 @@ fn dag_shrink(fuel: Nat, seed: IncrementalCC<ProofEdge>, g: CCGraph, ps: List<Da
             match dag_try(ids, ids, seed, g, a, b) {
                 DagBad => None,
                 DagMinimal => Some(ps),
-                DagSmaller(qs) => match leb(Succ(len(dag_support(qs))), len(ids)) {
+                DagSmaller(qs) => match leb(Succ(dag_support(qs).len()), ids.len()) {
                     true => ih(qs),
                     false => None,
                 },
@@ -226,7 +226,7 @@ fn dag_line(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, t: DagTa
     match both(dag_endpoints(g, p.a, p.b), neg(dag_known(t, p.a, p.b))) {
         false => None,
         true => match p.rule {
-            DagGiven(i) => match nth(g.eqs, i) {
+            DagGiven(i) => match g.eqs.get(i) {
                 None => None,
                 Some(e) => match both(same(e.lhs, p.a), same(e.rhs, p.b)) {
                     false => None,
@@ -291,7 +291,7 @@ fn dag_prove(h: ReplayHost, r: HGRefs, s: List<EngineSNode>, g: CCGraph, f: Back
         None => None,
         Some(ps) => match inc_nodes(g.nodes, cc_new<ProofEdge>(0)) {
             None => None,
-            Some(seed) => match dag_shrink(Succ(len(dag_support(ps))), seed, g, ps, a, b) {
+            Some(seed) => match dag_shrink(Succ(dag_support(ps).len()), seed, g, ps, a, b) {
                 None => None,
                 Some(qs) => dag_replay(qs, h, r, s, g, dag_uses(qs, g), dag_empty<HGExpr>, a, b),
             },

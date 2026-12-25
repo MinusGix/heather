@@ -31,11 +31,11 @@ namespace Native {
                 match k {
                     none => |no| impossible_tf(no.symm),
                     same_value(_, _, _, _, _, _) with (ih) => ih,
-                    block(_, at_, _, _, _, later_, _, _, lies, _) with (ih) => |in_| match in_cons(BitVec::toNat(at_), there_are(later_), c, in_) {
+                    block(_, _, at_, _, _, _, later_, _, _, lies, _) with (ih) => |in_| match in_cons(BitVec::toNat(at_), there_are(later_), c, in_) {
                         Inl(here) => some_there((mapped(bs, here)).trans(lies.here)),
                         Inr(later) => ih(later)
                     },
-                    no_places(_, _, _, _, _) with (ih) => ih
+                    no_places(_, _, _, _, _, _) with (ih) => ih
                 }
             }
 
@@ -44,16 +44,16 @@ namespace Native {
                 match k {
                     none => |_, _, no| impossible_tf(no.symm),
                     same_value(z, old, _, blocks, plain, _) with (ih) => |n, c, in_| carry(There::<Nat>, _, _, (names_plain(z, old, blocks, n, c, plain)).symm, ih(Succ(n), c, in_)),
-                    block(slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => |n, c, in_| match is_or_not(c, BitVec::toNat(at_)) {
+                    block(_, slots, at_, _, old, _, blocks, _, _, _, _) with (ih) => |n, c, in_| match is_or_not(c, BitVec::toNat(at_)) {
                         Inl(here) => some_there((mapped(put_in(new_names(old)(blocks, Succ(n)), BitVec::toNat(at_), Some(n)), here)).trans(put_here(_, _, _))),
                         Inr(other) => carry(There::<Nat>, _, _, (put_else(_, _, _, c, other)).symm, ih(Succ(n), c, (has_cons_else(_, _, c, other)).symm.trans(in_)))
                     },
-                    no_places(_, _, _, _, _) with (ih) => |n, c, in_| ih(Succ(n), c, in_)
+                    no_places(_, _, _, _, _, _) with (ih) => |n, c, in_| ih(Succ(n), c, in_)
                 }
             }
 
             // # Where the heap is behind the label
-            theorem push_append(xs, ys: List<Value>): (t: Table<Value>) → Table::push_all(append(xs, ys))(t) == Table::push_all(ys)(Table::push_all(xs)(t)) {
+            theorem push_append(xs, ys: List<Value>): (t: Table<Value>) → Table::push_all(xs ++ ys)(t) == Table::push_all(ys)(Table::push_all(xs)(t)) {
                 match xs {
                     Nil => |_| Refl(),
                     Cons(x, xs) with (ih) => |t| ih(Table::push(t, x))
@@ -67,10 +67,10 @@ namespace Native {
             }
 
             struct Landed<X>(C: Heap_code, H: Heap_is::<X>(C), now: Now, keeps: List<Nat>, start_: Now, u: Table<Value>, m: X, new: List<Value>) {
-                size: u.size == start_.size + len(new),
+                size: u.size == start_.size + new.len(),
                 heap: vals_at(u, start_.heap) == Some(H.moving(m)),
-                heap_long: len(start_.heap) == len(C.moving),
-                there: vals_at(u, Outline::from_on(start_.size, len(new))) == Some(new),
+                heap_long: start_.heap.len() == C.moving.len(),
+                there: vals_at(u, Outline::from_on(start_.size, new.len())) == Some(new),
                 ours: start_.ours == keeps,
                 places: start_.places == now.places,
                 lent: start_.lent == now.lent,
@@ -78,18 +78,18 @@ namespace Native {
                 spent: start_.spent == now.spent
             }
 
-            theorem landed<X>(C: Heap_code, H: Heap_is::<X>(C), now: Now, t: Table<Value>, size: t.size == now.size, long2: len(now.heap) == len(C.moving), m: X, long: len(H.moving(m)) == len(C.moving), keeps: List<Nat>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now.heap, new, ys: List<Value>): Heap_comes(C, H, t, heap, m, new, ys) → Landed(C, H, now, keeps, start_behind(C, Label::mk(keeps, heap), now), Table::push_all(ys)(t), m, new) {
+            theorem landed<X>(C: Heap_code, H: Heap_is::<X>(C), now: Now, t: Table<Value>, size: t.size == now.size, long2: now.heap.len() == C.moving.len(), m: X, long: H.moving(m).len() == C.moving.len(), keeps: List<Nat>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now.heap, new, ys: List<Value>): Heap_comes(C, H, t, heap, m, new, ys) → Landed(C, H, now, keeps, start_behind(C, Label::mk(keeps, heap), now), Table::push_all(ys)(t), m, new) {
                 match heap {
                     None => |is| {
                         let h = heap_after(C, H, t, m, long);
                         let u = Table::push_all(H.moving(m))(t);
                         have eq: Table::push_all(ys)(t) == Table::push_all(new)(u) = (mapped(|ys: List<Value>| Table::push_all(ys)(t), is)).trans(push_append(_, new)(t));
-                        have size2: u.size == now.size + len(C.moving) = h.size.trans(mapped(|n: Nat| n + len(C.moving), size));
-                        carry(|w: Table<Value>| Landed(C, H, now, keeps, start_behind(C, Label::mk(keeps, None), now), w, m, new), _, _, eq.symm, Landed::mk((size_all(new)(u)).trans(mapped(|n: Nat| n + len(new), size2)), vals_grow(grows_all(new)(u), _)(_, (mapped(|n: Nat| vals_at(u, Outline::from_on(n, len(C.moving))), size.symm)).trans(h.heap)), from_on_long(_, _), (mapped(|n: Nat| vals_at(Table::push_all(new)(u), Outline::from_on(n, len(new))), size2.symm)).trans(newest_all(new)(u)), Refl(), Refl(), Refl(), Refl(), Refl()))
+                        have size2: u.size == now.size + C.moving.len() = h.size.trans(mapped(|n: Nat| n + C.moving.len(), size));
+                        carry(|w: Table<Value>| Landed(C, H, now, keeps, start_behind(C, Label::mk(keeps, None), now), w, m, new), _, _, eq.symm, Landed::mk((size_all(new)(u)).trans(mapped(|n: Nat| n + new.len(), size2)), vals_grow(grows_all(new)(u), _)(_, (mapped(|n: Nat| vals_at(u, Outline::from_on(n, C.moving.len())), size.symm)).trans(h.heap)), from_on_long(_, _), (mapped(|n: Nat| vals_at(Table::push_all(new)(u), Outline::from_on(n, new.len())), size2.symm)).trans(newest_all(new)(u)), Refl(), Refl(), Refl(), Refl(), Refl()))
                     },
                     Some(h) => |is| {
                         let eq = mapped(|ys: List<Value>| Table::push_all(ys)(t), is.fst);
-                        carry(|w: Table<Value>| Landed(C, H, now, keeps, start_behind(C, Label::mk(keeps, Some(h)), now), w, m, new), _, _, eq.symm, Landed::mk((size_all(new)(t)).trans(mapped(|n: Nat| n + len(new), size)), vals_grow(grows_all(new)(t), _)(_, (mapped(vals_at(t), (own(h, Refl())).symm)).trans(is.snd)), long2, (mapped(|n: Nat| vals_at(Table::push_all(new)(t), Outline::from_on(n, len(new))), size.symm)).trans(newest_all(new)(t)), Refl(), Refl(), Refl(), Refl(), Refl()))
+                        carry(|w: Table<Value>| Landed(C, H, now, keeps, start_behind(C, Label::mk(keeps, Some(h)), now), w, m, new), _, _, eq.symm, Landed::mk((size_all(new)(t)).trans(mapped(|n: Nat| n + new.len(), size)), vals_grow(grows_all(new)(t), _)(_, (mapped(vals_at(t), (own(h, Refl())).symm)).trans(is.snd)), long2, (mapped(|n: Nat| vals_at(Table::push_all(new)(t), Outline::from_on(n, new.len())), size.symm)).trans(newest_all(new)(t)), Refl(), Refl(), Refl(), Refl(), Refl()))
                     }
                 }
             }
@@ -139,7 +139,7 @@ namespace Native {
                         Inl(comes) => kept_lies(h.kept, c)(names_in(zs)(h.blocks, n, c, v, comes)),
                         Inr(stays) => {
                             let k = h.from(c, v, stays.snd);
-                            carry(There::<List<u64>>, _, _, (h.still(c, v, k.fst, k.snd)).snd.symm, s.tidy.ours(c, some_there(k.snd)))
+                            carry(There::<Items>, _, _, (h.still(c, v, k.fst, k.snd)).snd.symm, s.tidy.ours(c, some_there(k.snd)))
                         }
                     }
                 }, |c, there| match h.no_more(c, there) {
@@ -161,7 +161,7 @@ namespace Native {
             theorem unread_stands({ now, next: Now }, { t, u: Table<Value> }, { was: Contents() }, { given: List<Nat> }, { who, names: Names() }, { bs, after: Contents() }, { v: Nat }, { x: Value }, g: Grows(t, u), free: is_spent(next, v) == false → is_spent(now, v) == false, no: readable(next, v) == false, w: Where): Stands_at(now, t, was, given, who, bs, v, x, w) → Stands_at(next, u, was, given, names, after, v, x, w) {
                 match w {
                     here(m) => |s| (s.fst, |is| g(m, x, s.snd(free(is)))),
-                    block(_, _) => |s| ⟨s.witness, (s.proof.fst, |yes| impossible_tf(yes.symm.trans(no)))⟩
+                    block(_, _, _) => |s| ⟨s.witness, (s.proof.fst, |yes| impossible_tf(yes.symm.trans(no)))⟩
                 }
             }
 
@@ -176,7 +176,7 @@ namespace Native {
                 grows: Grows(t, u)
             }
 
-            theorem more_all(zs: List<Value>, vals: Table<Value>): vals.size <= (Table::push_all(zs)(vals)).size { carry(|n: Nat| vals.size <= n, _, _, (size_all(zs)(vals)).symm, first_le(vals.size, len(zs))) }
+            theorem more_all(zs: List<Value>, vals: Table<Value>): vals.size <= (Table::push_all(zs)(vals)).size { carry(|n: Nat| vals.size <= n, _, _, (size_all(zs)(vals)).symm, first_le(vals.size, zs.len())) }
 
             // **What comes at a label puts the new code in step behind it.** `now` is what the step knew where the label was made, and
             // `now2` differs from it only in what is used up.
@@ -184,7 +184,7 @@ namespace Native {
                 let n = vals.size;
                 let new = new_names(zs)(h.blocks, n);
                 let who = all_names(new, h.names);
-                let l = landed(C, H, now2, t, s.size.trans(size.symm), (mapped(|xs: List<Nat>| len(xs), same_heap)).trans(s.heap_long), h.m, h.long, keeps, heap, |x, is| (own(x, is)).trans(same_heap.symm), h.new, ys)(h.heap);
+                let l = landed(C, H, now2, t, s.size.trans(size.symm), (mapped(|xs: List<Nat>| xs.len(), same_heap)).trans(s.heap_long), h.m, h.long, keeps, heap, |x, is| (own(x, is)).trans(same_heap.symm), h.new, ys)(h.heap);
                 let start_ = start_behind(C, Label::mk(keeps, heap), now2);
                 let u = Table::push_all(ys)(t);
                 let g = grows_all(ys)(t);
@@ -227,7 +227,7 @@ namespace Native {
                         Inr(old) => {
                             let k = h.from(c, v, old.snd);
                             let o = s.owned(c, v, k.snd);
-                            Inl(Owned::mk(o.start, o.size, o.slots, o.at_, (place(v)).trans(o.placed), (ours(v)).trans(k.fst), o.value, o.some, g(_, _, o.begins), o.is_))
+                            Inl(Owned::mk(o.start, o.size, o.wide, o.slots, o.at_, (place(v)).trans(o.placed), (ours(v)).trans(k.fst), o.value, o.some, g(_, _, o.begins), o.is_))
                         }
                     },
                     |c, v, is| new_first(new, h.names, c, v, is), h.apart,

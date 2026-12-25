@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""How fast Heather searches text, next to ripgrep and GNU grep.
+
+    scripts/search-race              everything, then write bench/search/results.md
+    scripts/search-race english log  only these texts, printed and not written
+    scripts/search-race --check      do our finders print the same lines as rg? No times
+    scripts/search-race --rounds N   take turns N times (15)
+
+bench/search/README.md says how to read the results. The first run builds rg from crates.io, for the names of its functions,
+and that needs the network. It takes about five minutes. Nothing else should run meanwhile.
+"""
+import argparse, collections, datetime, hashlib, json, os, re, shutil, statistics, subprocess, sys, time, tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HERE, OUT = ROOT / "bench/search", ROOT / "target/search"
+HEATHER = Path(os.environ.get("HEATHER", ROOT / "target/release/heather"))
+CACHE = os.environ.get("HEATHER_CACHE", ROOT / "target/k1-cache")
+RG_VERSION = "16.0.0"
+RG = OUT / "rg/bin/rg"
+FRAME = OUT / "frame"
+# Files in memory, so that no disk takes part.
+SHARED = Path("/dev/shm/heather-search")
+PLAIN = {"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+
+
+def sh(*args, **more):
+    done = subprocess.run([str(a) for a in args], capture_output=True, text=True, **more)
+    if done.returncode: sys.exit(f"{' '.join(map(str, args))}\n{done.stdout}{done.stderr}")
+    return done.stdout
+
+
+# ## The texts
+
+def git(*args, **more): return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True, **more).stdout
+
+
+def make_texts(commit):
+    """All from one commit, so that they are the same in each run, whatever the repository has become."""
+    made = OUT / f"texts-{commit[:12]}"
+    if not (made / "done").exists():
+        made.mkdir(parents=True, exist_ok=True)
+        if subprocess.run(["git", "cat-file", "-e", commit], cwd=ROOT, capture_output=True).returncode: sys.exit(f"commit {commit} isn't here. Fetch it: git fetch origin {commit}")
+        rows = [(about.split(), name) for about, name in (l.split(b"\t", 1) for l in git("ls-tree", "-r", "-z", commit).split(b"\0") if l)]
+        names = [(name, about[2]) for about, name in rows if about[1] == b"blob"]
+        said, at, files = git("cat-file", "--batch", input=b"\n".join(h for _, h in names) + b"\n"), 0, []
+        for name, _ in names:
+            line = said.index(b"\n", at)
+            size = int(said[at:line].split()[2])
+            files.append((name, said[line + 1:line + 1 + size]))
+            at = line + size + 2
+        # rg and grep stop at a zero byte, since a file with one isn't text.
+        files = [(name, text if text.endswith(b"\n") else text + b"\n") for name, text in files if text and b"\0" not in text]
+        log = git("log", "--date=iso-strict", "--format=%ad %h %s", "--numstat", commit)
+        texts = {"source": b"".join(t for _, t in files), "english": b"".join(t for n, t in files if n.endswith(b".md")), "log": log * 8, "empty": b""}
+        for name, text in texts.items(): (made / f"{name}.txt").write_bytes(text)
+        (made / "done").touch()
+    SHARED.mkdir(exist_ok=True)
+    for f in made.glob("*.txt"):
+        if not (SHARED / f.name).exists() or (SHARED / f.name).stat().st_size != f.stat().st_size: shutil.copy(f, SHARED)
+    return {f.stem: SHARED / f.name for f in made.glob("*.txt")}
+
+
+# ## Building
+
+def build():
+    OUT.mkdir(parents=True, exist_ok=True)
+    if "HEATHER" not in os.environ: subprocess.run(["cargo", "build", "--release", "-q", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
+    if not RG.exists() or RG_VERSION not in sh(RG, "--version"):
+        print(f"building rg {RG_VERSION}", file=sys.stderr)
+        sh("cargo", "install", "ripgrep", "--version", RG_VERSION, "--locked", "--root", OUT / "rg", "-q", cwd=OUT, env={**os.environ, "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"})
+    sh("cargo", "build", "--release", "-q", "--locked", cwd=HERE / "rust", env={**os.environ, "CARGO_TARGET_DIR": str(OUT / "crates")})
+    place = OUT / "project"
+    shutil.rmtree(place, ignore_errors=True)
+    (place / "src").mkdir(parents=True)
+    for f in ROOT / "bench/programs/find_word/find_word.hthr", ROOT / "bench/programs/find_in_lanes/find_in_lanes.hthr", HERE / "parts.hthr": shutil.copy(f, place / "src")
+    (place / "heather.toml").write_text('[package]\nname = "search"\n\n[build]\nexports = ["find_word::find_word", "find_in_lanes::find_in_lanes", "parts::table_line", "parts::table_from", "parts::back"]\n')
+    sh(ROOT / "scripts/capped", HEATHER, "build", "--cache", CACHE, cwd=place, env={**os.environ, "CPU_SECONDS": "900"})
+    sh(ROOT / "scripts/capped", HEATHER, "build", HERE / "cat.hthr", "--out", OUT / "cat", "--cache", CACHE, env={**os.environ, "CPU_SECONDS": "900"})
+    sh("gcc", "-O2", "-g1", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-I", place / "target", HERE / "frame.c", place / "target/search.o", OUT / "crates/release/libsearch_with_crates.a", "-Wl,-z,noexecstack", "-o", FRAME)
+
+
+# ## Whole programs
+
+def what_near(case): return case["what"] == r"[0-9]+\.[0-9]+"
+
+
+def commands(what, pattern):
+    """Each program with the same question. `{}` is the file."""
+    f = ["--no-unicode"] if pattern else ["-F"]
+    rg = [RG, "--no-config", "-j1", "--color", "never", *f]
+    ours = "heather-both" if pattern else "heather-word"
+    return {
+        "rg": [*rg, "--", what, "{}"],
+        "rg, pieces": [*rg, "--no-mmap", "--", what, "{}"],
+        "grep": ["grep", "-E" if pattern else "-F", "--", what, "{}"],
+        "ours": [FRAME, "map", ours, what, "{}"],
+        "ours, pieces": [FRAME, "256", ours, what, "{}"],
+        "ours, 4 KB": [FRAME, "4", ours, what, "{}"],
+        **({v: [FRAME, "256", f, what, "{}"] for v, f in (("ours, table", "heather-table"), ("ours, start", "heather-skip"))} if pattern else {}),
+        "rust, pieces": [FRAME, "256", "rust-regex" if pattern else "rust-word", what, "{}"],
+    }
+
+
+def run(command, file, out):
+    """Milliseconds from the start to the end. The output goes over what the last run wrote, so no page is new."""
+    os.lseek(out, 0, 0)
+    args = [str(file) if a == "{}" else str(a) for a in command]
+    begin = time.perf_counter_ns()
+    pid = os.posix_spawnp(args[0], args, PLAIN, file_actions=[(os.POSIX_SPAWN_DUP2, out, 1)])
+    _, status = os.waitpid(pid, 0)
+    took = (time.perf_counter_ns() - begin) / 1e6
+    if os.waitstatus_to_exitcode(status) not in (0, 1): sys.exit(f"{args} ended with {os.waitstatus_to_exitcode(status)}")
+    return took
+
+
+def printed(command, file):
+    """How many bytes and lines come out, and a number for all of them."""
+    with open(SHARED / "out", "w+b") as f:
+        run(command, file, f.fileno())
+        f.seek(0)
+        text = f.read()
+    return len(text), text.count(b"\n"), hashlib.sha256(text).hexdigest()[:12]
+
+
+# ## Where the time goes
+
+def perf():
+    found = [os.environ.get("PERF"), shutil.which("perf"), *sorted(Path("/usr/lib").glob("linux-tools-*/perf"))]
+    return next((p for p in found if p and subprocess.run([p, "record", "-e", "cpu-clock", "-o", "/dev/null", "true"], capture_output=True).returncode == 0), None)
+
+
+# The first that fits a frame, from the innermost on, says what a sample was for. `kernel` ones are looked for first.
+KERNEL = [("printing", r"ksys_write|vfs_write|do_writev"), ("reading", r"ksys_read|vfs_read|filemap_map_pages|filemap_fault|do_read_fault|do_fault_around|madvise"), ("unmapping", r"exit_mmap|unmap_vmas|zap_p|__x64_sys_munmap|tlb_finish"),
+          ("starting", r".")]
+USER = [("finding the word", r"memmem|packedpair|find_word|heather_word|libc_word|memchr3|teddy"), ("the table", r"table_line|heather_table|hybrid|dfa|onepass|pikevm|backtrack"),
+        ("ends of lines", r"memchr|memrchr|find_in_lanes|\bback\b|lines::"), ("printing", r"grep_printer|termcolor|grep_cli|memmove|memcpy|\bprint\b|\bflush\b|io5Write|BufWriter|LineWriter"),
+        ("around each line", r"grep_searcher|grep_regex|grep_matcher|regex_automata|\bsearch\b|\bpieces\b"), ("starting", r".")]
+
+
+def profile(tool, command, file, runs):
+    """The share of the time in each part, from samples of many runs. `-g` has the frames of the kernel, which say what a page fault was for."""
+    data = OUT / "perf.data"
+    args = " ".join("'" + (str(file) if a == "{}" else str(a)) + "'" for a in command)
+    sh(tool, "record", "-q", "-e", "cpu-clock", "-F", "20000", "-g", "-o", data, "--", "sh", "-c", f"i=0; while [ $i -lt {runs} ]; do {args} > {SHARED / 'out'}; i=$((i+1)); done")
+    name = Path(command[0]).name
+    # The shell's own samples, before it becomes the program, have its name.
+    said = sh(tool, "script", "-i", data, "--comm", name, "-F", "ip,sym,dso", "--demangle")
+    parts, symbols = collections.Counter(), collections.Counter()
+    for sample in said.split("\n\n"):
+        frames = [l.split(None, 1)[1] for l in sample.strip().split("\n") if l.strip()]
+        if not frames: continue
+        kernel = [f for f in frames if "kernel" in f.rsplit("(", 1)[-1]]
+        part = next(p for p, r in KERNEL if re.search(r, "\n".join(kernel))) if kernel else next(p for p, r in USER if re.search(r, frames[0]))
+        parts[part] += 1
+        symbols[part, frames[0]] += 1
+    whole = sum(parts.values())
+    return {p: k / whole for p, k in parts.items()}, symbols, whole
+
+
+def main():
+    args = argparse.ArgumentParser(usage=__doc__)
+    args.add_argument("texts", nargs="*")
+    args.add_argument("--check", action="store_true")
+    args.add_argument("--rounds", type=int, default=15)
+    args.add_argument("--symbols", action="store_true", help="also print which functions each part is made of")
+    args = args.parse_args()
+    about = tomllib.loads((HERE / "cases.toml").read_text())
+    build()
+    files = make_texts(about["commit"])
+    cases = [(c["text"], c.get("word") or c["pattern"], "pattern" in c, c["asks"]) for c in about["case"] if not args.texts or c["text"] in args.texts]
+    found = [{"text": t, "what": w, "pattern": p, "asks": a} for t, w, p, a in cases]
+    for case in found:
+        file, all_ = files[case["text"]], commands(case["what"], case["pattern"])
+        said = {v: printed(c, file) for v, c in all_.items()}
+        if len(set(said.values())) > 1: sys.exit(f"{case['text']}, {case['what']}: they don't print the same: {said}")
+        case["bytes"], case["lines"], _ = said["rg"]
+        case["size"] = file.stat().st_size
+    print(f"{len(found)} questions, and all programs print the same lines")
+    if args.check: return
+
+    out = os.open(SHARED / "out", os.O_RDWR | os.O_CREAT)
+    for case in found:
+        file, all_ = files[case["text"]], commands(case["what"], case["pattern"])
+        times = collections.defaultdict(list)
+        for _ in range(args.rounds):
+            for v, c in all_.items(): times[v].append(run(c, file, out))
+        case["ms"] = {v: statistics.median(t) for v, t in times.items()}
+        # Without the program around it.
+        finders = ["heather-both", "heather-table", "heather-skip", "c-table", "c-skip", "rust-regex", *(["c-near"] if what_near(case) else [])] if case["pattern"] else ["heather-word", "libc-word", "rust-word", "heather-table"]
+        case["cycles"] = {}
+        answers = set()
+        for f in finders:
+            words = sh(FRAME, "time", f, 400, case["what"], file).split()
+            case["cycles"][f] = float(words[5])
+            answers.add((words[1], words[3]))
+        if len(answers) > 1: sys.exit(f"{case}: other lines")
+    copies = {t: {v: statistics.median(run([exe, "{}"], files[t], out) for _ in range(args.rounds)) for v, exe in (("cat", "cat"), ("ours", OUT / "cat"))} for t in files if t != "empty"}
+    nothing = {v: statistics.median(run(c, files["empty"], out) for _ in range(args.rounds * 3)) for v, c in commands("ferret", False).items()}
+    if tool := perf():
+        for case in found:
+            for v in "rg", "ours, pieces":
+                runs = max(20, int(2000 / case["ms"][v]))
+                shares, symbols, _ = profile(tool, commands(case["what"], case["pattern"])[v], files[case["text"]], runs)
+                case.setdefault("parts", {})[v] = {p: s * case["ms"][v] for p, s in shares.items()}
+                if args.symbols:
+                    print(f"\n{case['text']}, {case['what']}, {v}")
+                    for (p, f), k in symbols.most_common(25): print(f"    {k / symbols.total():6.1%} {p:18} {f[:150]}")
+    else: print("no perf here, so nothing is said about where the time goes")
+    said = tables(found, nothing, copies)
+    if args.texts: print(said)
+    else: write(said, found, nothing, copies, about["commit"], files)
+
+
+def tables(found, nothing, copies):
+    def table(head, rows): return f"| {' | '.join(head)} |\n|{'|'.join('---' if h in ('text', 'looked for', '') else '--:' for h in head)}|\n" + "".join(f"| {' | '.join(r)} |\n" for r in rows)
+    ask = lambda c: [c["text"], "`" + c["what"].replace("|", "\\|") + "`"]
+    ms = lambda c, v: f"{c['ms'][v]:.1f}" if v in c["ms"] else ""
+    out = ["## Whole programs, in milliseconds\n", table(["text", "looked for", "", "lines", "rg", "grep", "ours", "ours ÷ rg"],
+        [[*ask(c), c["asks"], f"{c['lines']:,}", ms(c, "rg"), ms(c, "grep"), ms(c, "ours, pieces"), f"**{c['ms']['ours, pieces'] / c['ms']['rg']:.1f}**"] for c in found]
+        + [["an empty file", "", "only starting", "", *(f"{nothing[v]:.1f}" for v in ("rg", "grep", "ours, pieces")), ""]])]
+    more = [("rg, pieces", "rg without `mmap`"), ("ours", "ours with `mmap`"), ("ours, 4 KB", "ours, 4 KB at a time"), ("rust, pieces", "our frame, with what rg searches with"), ("ours, table", "ours, the table alone"), ("ours, start", "the table with a loop for its start")]
+    out += ["The same with other choices:\n", table(["text", "looked for", *(name for _, name in more)], [[*ask(c), *(ms(c, v) for v, _ in more)] for c in found])]
+    out += ["Only reading and printing, all of the text, 4 KB at a time ([cat.hthr](cat.hthr)) or 128 KB (`cat`):\n", table(["text", "`cat`", "ours, all in Heather"], [[t, f"{c['cat']:.1f}", f"{c['ours']:.1f}"] for t, c in copies.items()])]
+    out += ["## Only the search, in cycles for a byte\n", "The text is in memory already, and nothing is printed.\n"]
+    words = [("heather-word", "`find_word`"), ("rust-word", "Rust's `memchr`"), ("libc-word", "C's `memmem`"), ("heather-table", "a table for the word")]
+    patterns = [("heather-both", "a word, then the table"), ("heather-table", "the table alone"), ("heather-skip", "with a loop for its start"), ("c-near", "only around the dot"), ("rust-regex", "Rust's `regex`"), ("c-table", "the table in C"), ("c-skip", "its start too, in C")]
+    for finders, some in (words, [c for c in found if not c["pattern"]]), (patterns, [c for c in found if c["pattern"]]):
+        if some: out.append(table(["text", "looked for", *(name for _, name in finders)], [[*ask(c), *(f"{c['cycles'][v]:.2f}" if v in c["cycles"] else "" for v, _ in finders)] for c in some]))
+    if all("parts" in c for c in found):
+        parts = ["starting", "reading", "unmapping", "finding the word", "the table", "around each line", "ends of lines", "printing"]
+        out += ["## Where the time goes, in milliseconds\n", "From about 40,000 samples for each line. The first number is rg's, the second ours.\n",
+            table(["text", "looked for", *parts], [[*ask(c), *(" / ".join(f"{c['parts'][v].get(p, 0):.1f}" for v in ("rg", "ours, pieces")) for p in parts)] for c in found])]
+    return "\n".join(out)
+
+
+def write(said, found, nothing, copies, commit, files):
+    now = git("rev-parse", "--short=9", "HEAD").decode().strip()
+    cpu = next(l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name"))
+    sizes = ", ".join(f"`{t}` {files[t].stat().st_size / 1e6:.0f} MB" for t in ("source", "english", "log"))
+    date = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    (HERE / "results.md").write_text(f"""# Heather's search next to ripgrep
+
+Written by `scripts/search-race`. [What each number is](README.md).
+
+{date}, commit {now}  
+{cpu}, one thread  
+rg {RG_VERSION}, {sh("grep", "--version").splitlines()[0]}
+
+The texts are made from commit {commit[:9]}: {sizes}.
+
+{said}""")
+    (HERE / "results.json").write_text(json.dumps({"date": date, "commit": now, "texts": commit, "starting": nothing, "copies": copies, "cases": found}, indent=1, ensure_ascii=False) + "\n")
+    print("wrote bench/search/results.md")
+
+
+if __name__ == "__main__": main()

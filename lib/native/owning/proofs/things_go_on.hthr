@@ -24,7 +24,7 @@ namespace Native {
             // The step takes no code that writes to the memory from Linux itself.
             theorem not_poke(C: Heap_code, o: Native::Op, n: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out, d: Raw): set_out(C, o, n, ns, ls, mine, now, more) == Out::ok(d) → is_poke(o) == false {
                 match o {
-                    poke => |no| out_no(no, _),
+                    poke(_) => |no| out_no(no, _),
                     _ => |_| Refl()
                 }
             }
@@ -54,8 +54,8 @@ namespace Native {
                             part_of_block(_) => |no| out_no(no, _),
                             _ => impossible_tf(b.symm)
                         },
-                        peek => |no| out_no(no, _),
-                        poke => |no| out_no(no, _),
+                        peek(_) => |no| out_no(no, _),
+                        poke(_) => |no| out_no(no, _),
                         _ => impossible_tf(b.symm)
                     }
                 }
@@ -117,17 +117,17 @@ namespace Native {
 
             // ## A call
             // Whatever way it returns, what the label there keeps was still ours.
-            theorem ways_keep(C: Heap_code, ls: List<Label>, given: Bool, ways: Ways()): (to: List<Nat>) → (up: Nat) → (now: Now) → (c: Out) → (d: Raw) → ways_back(C, ls, given, ways)(to, up, now, c) == Out::ok(d) → (j: Nat) → j < len(ways) → (v: Nat) → Places::has((label_at(ls, Places::at_or(to, 0)(j))).keeps, v) == true → Places::has(now.ours, v) == true {
+            theorem ways_keep(C: Heap_code, ls: List<Label>, given: Bool, ways: Ways()): (to: List<Nat>) → (up: Nat) → (now: Now) → (c: Out) → (d: Raw) → ways_back(C, ls, given, ways)(to, up, now, c) == Out::ok(d) → (j: Nat) → j < ways.len() → (v: Nat) → Places::has((label_at(ls, Places::at_or(to, 0)(j))).keeps, v) == true → Places::has(now.ours, v) == true {
                 match ways {
                     Nil => |_, _, _, _, _, _, j, no| false_elim(below_empty(j, no)),
                     Cons(us, more) with (ih) => |to, up, now, c, d, is, j| {
                         let back = on_side(given, new_heap(C, now), now);
-                        let next = now_with(back, back.size + len(flat(us)), back.heap, back.ours, back.places);
+                        let next = now_with(back, back.size + flat(us).len(), back.heap, back.ours, back.places);
                         have ours: next.ours == now.ours = match given {
                             true => Refl(),
                             false => Refl()
                         };
-                        let there = leave_to(C, ls, up, Places::at_or(to, 0)(0), Outline::from_on(back.size, len(flat(us))), next);
+                        let there = leave_to(C, ls, up, Places::at_or(to, 0)(0), Outline::from_on(back.size, flat(us).len()), next);
                         let f = Raw::block(with_heap(C, given, us));
                         match j {
                             Zero => |_, v, in_| {
@@ -141,7 +141,7 @@ namespace Native {
                                 let x = by_side(_, Refl());
                                 (mapped(|xs: List<Nat>| Places::has(xs, v), ours)).symm.trans(leave_keeps(C, ls, up, _, _, next, x.witness, x.proof, v, in_))
                             },
-                            Succ(j) => |low, v, in_| ih(Places::Short::tail(to), up - 1, now, _, d, is, j, below_pred(j, len(more), low), v, (mapped(|l: Nat| Places::has((label_at(ls, l)).keeps, v), next_label(to, j))).trans(in_))
+                            Succ(j) => |low, v, in_| ih(Places::Short::tail(to), up - 1, now, _, d, is, j, below_pred(j, more.len(), low), v, (mapped(|l: Nat| Places::has((label_at(ls, l)).keeps, v), next_label(to, j))).trans(in_))
                         }
                     }
                 }
@@ -151,7 +151,7 @@ namespace Native {
             struct Called(ls: List<Label>, f: Native::Routine, xs, to: List<Nat>, now: Now, takes: List<Bool>) {
                 after: Now,
                 on: Handed_on(now, after, sent_in(true, f.params)(takes, xs)),
-                keeps: (j: Nat) → j < len(f.ways) → (v: Nat) → Places::has((label_at(ls, Places::at_or(to, 0)(j))).keeps, v) == true → Places::has(after.ours, v) == true
+                keeps: (j: Nat) → j < f.ways.len() → (v: Nat) → Places::has((label_at(ls, Places::at_or(to, 0)(j))).keeps, v) == true → Places::has(after.ours, v) == true
             }
 
             fn or_none(plan: Option<List<Bool>>) → List<Bool> {
@@ -165,16 +165,16 @@ namespace Native {
                 match plan {
                     None => |is| {
                         let h = hand_on_ok(sent_in(true, f.params)(Nil, xs))(_, _, d, (with_found_ok(_, _, d, side_ok(_, _, _, d)(is))).went);
-                        Called::mk(h.after, h.on, ways_keep(C, ls, false, f.ways)(to, len(f.ways) - 1, h.after, _, d, h.went))
+                        Called::mk(h.after, h.on, ways_keep(C, ls, false, f.ways)(to, f.ways.len() - 1, h.after, _, d, h.went))
                     },
                     Some(takes) => |is| {
                         let found = with_found_ok(_, _, d, is);
                         let h = hand_on_ok(sent_in(true, f.params)(takes, xs))(_, _, d, found.went);
-                        have by_side: (o: Option<Nat>) → planned(C, ls, mine, f, found.ns, to, h.after, o) == Out::ok(d) → (j: Nat) → j < len(f.ways) → (v: Nat) → Places::has((label_at(ls, Places::at_or(to, 0)(j))).keeps, v) == true → Places::has(h.after.ours, v) == true = |o| match o {
+                        have by_side: (o: Option<Nat>) → planned(C, ls, mine, f, found.ns, to, h.after, o) == Out::ok(d) → (j: Nat) → j < f.ways.len() → (v: Nat) → Places::has((label_at(ls, Places::at_or(to, 0)(j))).keeps, v) == true → Places::has(h.after.ours, v) == true = |o| match o {
                             Some(_) => |no| out_no(no, _),
                             None => |is| {
                                 let two = both_went(_, _, _, d, is);
-                                ways_keep(C, ls, true, f.ways)(to, len(f.ways), h.after, _, two.first, two.one)
+                                ways_keep(C, ls, true, f.ways)(to, f.ways.len(), h.after, _, two.first, two.one)
                             }
                         };
                         Called::mk(h.after, h.on, by_side(_, h.went))
@@ -183,7 +183,7 @@ namespace Native {
             }
 
             // Where control goes after a call, if we know it of what came back and of what is kept.
-            theorem call_since({ k: Lent }, { a: Value }, { ls: List<Label> }, D: Does(), { outs: Ways() }, { ts: Scope() }, f: Native::Routine, xs: Native::Places(ts, f.params), to: Native::Routes(outs, f.ways), e: Env(ts), x: Left(f.ways), all: All_since(k, a, (returned(f.ways)(x)).snd), kept: (j: Nat) → j < len(f.ways) → (v: Nat) → (y: Value) → Table::get(e.vals, v) == Some(y) → Places::has((label_at(ls, Places::at_or(Outline::routes(outs, f.ways)(to), 0)(j))).keeps, v) == true → Since(k, a)(y)): On_since(k, a, ls, e.vals, returned(outs)(route(outs, f.ways)(to, x))) {
+            theorem call_since({ k: Lent }, { a: Value }, { ls: List<Label> }, D: Does(), { outs: Ways() }, { ts: Scope() }, f: Native::Routine, xs: Native::Places(ts, f.params), to: Native::Routes(outs, f.ways), e: Env(ts), x: Left(f.ways), all: All_since(k, a, (returned(f.ways)(x)).snd), kept: (j: Nat) → j < f.ways.len() → (v: Nat) → (y: Value) → Table::get(e.vals, v) == Some(y) → Places::has((label_at(ls, Places::at_or(Outline::routes(outs, f.ways)(to), 0)(j))).keeps, v) == true → Since(k, a)(y)): On_since(k, a, ls, e.vals, returned(outs)(route(outs, f.ways)(to, x))) {
                 let r = returned(f.ways)(x);
                 carry(On_since(k, a, ls, e.vals), _, _, (routes_say(outs, f.ways)(to, x, r.fst, r.snd, Refl())).symm, On_since::mk(all, |v, y, there, in_| kept(r.fst, (way_types(f.ways)(x)(r.fst, r.snd, Refl())).snd, v, y, there, in_)))
             }
@@ -198,16 +198,23 @@ namespace Native {
                 things: next.things == now.things
             }
 
+            theorem either_done(b: Bool, { x, y: Out }, { d: Raw }): on_side(b, x, y) == Out::ok(d) → Or<x == Out::ok(d), y == Out::ok(d)> {
+                match b {
+                    true => |is| Inl(is),
+                    false => |is| Inr(is)
+                }
+            }
+
             theorem given_first(C: Heap_code, vs: List<Nat>): (now: Now) → (more: Now → Out) → (d: Raw) → give_back(C, vs)(now, more) == Out::ok(d) → Given_first(now, more) {
                 match vs {
                     Nil => |now, more, d, is| Given_first::mk(now, d, is, |_, in_| in_, Refl()),
                     Cons(v, vs) with (ih) => |now, more, d, is| {
                         have by_place: (w: Where) → give_at(C, now, v, |now| give_back(C, vs)(now, more), w) == Out::ok(d) → Given_first(now, more) = |w| match w {
                             here(_) => |is| ih(now, more, d, is),
-                            block(start, size) => |is| match b: Places::has(now.ours, v) {
-                                false => ih(now, more, d, (mapped(|b: Bool| on_side(b, on_code(give_back(C, vs)(now_given(C, now, v), more), call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving)), give_back(C, vs)(now, more)), b)).symm.trans(is)),
-                                true => {
-                                    let o = on_code_ok(_, _, d, (mapped(|b: Bool| on_side(b, on_code(give_back(C, vs)(now_given(C, now, v), more), call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving)), give_back(C, vs)(now, more)), b)).symm.trans(is));
+                            block(start, size, wide) => |is| match either_done(Places::has(now.ours, v), is) {
+                                Inr(skipped) => ih(now, more, d, skipped),
+                                Inl(gave) => {
+                                    let o = on_code_ok(_, _, d, (if_done(gave)).snd);
                                     let g = ih(now_given(C, now, v), more, o.inner, o.went);
                                     Given_first::mk(g.next, g.c, g.went, |u, in_| (without_in(now.ours, [v], u, g.ours(u, in_))).fst, g.things)
                                 }

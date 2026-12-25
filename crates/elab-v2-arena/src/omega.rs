@@ -66,6 +66,7 @@ impl Module {
     pub fn copy(&self) -> Self {
         Self {
             grind: self.grind.clone(),
+            kept: Default::default(),
             registrations: self.registrations.clone(),
             producers: self.producers.clone(),
             late: self.late.clone(),
@@ -87,6 +88,8 @@ impl Module {
             scope: self.scope.clone(),
             defaults: self.defaults.clone(),
             lends: self.lends.clone(),
+            called: self.called.clone(),
+            warnings: Default::default(),
             equations: self.equations.clone(),
             constructors: self.constructors.clone(),
             modes: self.modes.clone(),

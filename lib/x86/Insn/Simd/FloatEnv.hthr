@@ -28,6 +28,8 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::zip };
 
 namespace FloatEnv {
     // Record exceptions in MXCSR, and fault if one is unmasked. An unmasked operand exception
@@ -66,7 +68,7 @@ namespace FloatEnv {
         };
         let doubtful = if beq(w, 16) && (! List::contains(raised, FloatException::inexact)) { lanes } else { Nil };
         let more = List::map(f(Mxcsr::allMasked(c)), List::flatten((<- Sem::mapM(asMasked, doubtful))));
-        <- raiseSimdExceptions(append(raised, List::flatMap(|y| y.raised, more)), rounding);
+        <- raiseSimdExceptions(raised ++ List::flatMap(|y| y.raised, more), rounding);
         Sem::pure(Lanes::setLanes(x, List::zip(lanes, List::map(|y| y.value, results))))
     }
 

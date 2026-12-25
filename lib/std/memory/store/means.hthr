@@ -73,13 +73,13 @@ theorem read_is(there, key, val, h, k: u64, home: ¬(h = 0)): value_for(there, k
 namespace Marked<P: Compare + Home, V, n: Nat> {
     theorem write_nothing(s: Marked<Pair<P, V>, n>, i: Nat, old: Option<V>, p: P, v: V, past: ¬(i < n)): Marked::write(s, i, old, p, v) = s { Bool::if_skipped(Condition::off(past)) }
 
-    theorem list_stored(s: Marked<Pair<P, V>, n>, i: Nat, p: P, v: V, h: i < n, w: V): (Marked::write(s, i, Some(w), p, v)).list() = replace(s.list(), i, Some((p, v))) { cong(Marked::list, _, _, s.write_stores(i, p, v, h, w)).trans(s.list_set(i, (p, v), h)) }
+    theorem list_stored(s: Marked<Pair<P, V>, n>, i: Nat, p: P, v: V, h: i < n, w: V): (Marked::write(s, i, Some(w), p, v)).list() = s.list().replace(i, Some((p, v))) { cong(Marked::list, _, _, s.write_stores(i, p, v, h, w)).trans(s.list_set(i, (p, v), h)) }
 
     // What `remove_at` does if there is an entry.
     theorem remove_closes(s: Marked<Pair<P, V>, n>, i: Nat, w: V): (Marked::remove_at(s, i, Some(w))).list() = s.list().change_from(i, λ t => t.close_here(Entry::home, i)) {
         have here: i = i := Refl();
-        have size: len(s.list()) = n := s.list_len();
-        have taken: (Marked::take(s, i)).snd.list() = replace(s.list(), i, None) := s.list_take(i);
+        have size: s.list().len() = n := s.list_len();
+        have taken: (Marked::take(s, i)).snd.list() = s.list().replace(i, None) := s.list_take(i);
         have gap: (Marked::take(s, i)).snd.list().slot(i) = None := match lt_or_ge(i, n) {
             Inl(h) => {
                 rw(taken, List::slot_replace(s.list(), None, i, i, by omega));
@@ -100,7 +100,7 @@ namespace Rows({ n: u64 }) {
 }
 
 namespace Rows({ n: u64 }, { homes, room: Nat }) {
-    theorem same_size(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t)): n.toNat() = homes + room { Eq::trans(r.has_slots(), cong(len, _, _, same).trans(t.slots.list_len())) }
+    theorem same_size(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t)): n.toNat() = homes + room { Eq::trans(r.has_slots(), cong(List::len, _, _, same).trans(t.slots.list_len())) }
 
     theorem past_too(r: Rows(n), t: Table<u64, u64, homes, room>, same: r.Shows(t), i: u64, past: ¬(i < n)): homes + room <= i.toNat() {
         have size: n.toNat() = homes + room := r.same_size(t, same);
@@ -173,8 +173,8 @@ namespace Rows({ n: u64 }, { homes, room: Nat }) {
         match below_or_not(i, n) {
             Inl(low) => {
                 have inside: i.toNat() < homes + room := r.inside_too(t, same, i, low);
-                have mine: (Rows::write(r, i, Some(w), h, k, v)).slots() = replace(t.slots.list(), i.toNat(), Some((p, v))) := r.write_there(i, w, h, k, v, low).trans(cong(λ xs => replace(xs, i.toNat(), entry(h, k, v)), _, _, same).trans(cong(λ e => replace(t.slots.list(), i.toNat(), e), _, _, entry_some(h, k, v, home))));
-                have theirs: (Marked::write(t.slots, i.toNat(), Some(w), p, v)).list() = replace(t.slots.list(), i.toNat(), Some((p, v))) := t.slots.list_stored(i.toNat(), p, v, inside, w);
+                have mine: (Rows::write(r, i, Some(w), h, k, v)).slots() = t.slots.list().replace(i.toNat(), Some((p, v))) := r.write_there(i, w, h, k, v, low).trans(cong(λ xs => xs.replace(i.toNat(), entry(h, k, v)), _, _, same).trans(cong(λ e => t.slots.list().replace(i.toNat(), e), _, _, entry_some(h, k, v, home))));
+                have theirs: (Marked::write(t.slots, i.toNat(), Some(w), p, v)).list() = t.slots.list().replace(i.toNat(), Some((p, v))) := t.slots.list_stored(i.toNat(), p, v, inside, w);
                 mine.trans(theirs.symm)
             },
             Inr(past) => {
@@ -325,8 +325,8 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }, { m: FinMap<u6
         let t := h.table;
         let p := place(homes.toNat(), k);
         have found: t.entries().lookup(p).is_some() = true := cong(λ(o: Option<u64>) => o.is_some(), _, _, t.read_entries(k).symm.trans(t.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means)))).trans(there);
-        have length: len(t.entries()) = Succ(len(t.entries().without(p))) := List::len_without(p, t.entries(), t.ordered()).trans(cong(λ(b: Bool) => if b { Succ(len(t.entries().without(p))) } else { len(t.entries().without(p)) }, _, _, found));
-        have size: m.size() = Succ(len(t.entries().without(p))) := h.count().symm.trans(t.size().symm.trans(length));
+        have length: t.entries().len() = Succ(t.entries().without(p).len()) := by rw(List::len_without(p, t.entries(), t.ordered()), found);
+        have size: m.size() = Succ(t.entries().without(p).len()) := h.count().symm.trans(t.size().symm.trans(length));
         rw(size);
         by omega
     }

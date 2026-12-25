@@ -25,6 +25,13 @@ struct Lower<S>(m: S → Nat, s: S) {
     less: Squash(m(next) < m(s))
 }
 
+// The variables of a loop, with a proof of what every round keeps. Heather makes this of the state
+// where a proof needs such a claim, and nobody writes it: `now.lo` works without `now`.
+struct Loop::KeptState<S>(keeps: S → Sort) {
+    now: S,
+    kept: keeps(now)
+}
+
 inductive Pass<S, R>(m: S → Nat, s: S) {
     Again(next: Lower<S>(m, s)),
     Done(r: R)
@@ -257,21 +264,21 @@ theorem Loop::count_rule<S>({ n: Nat }, { body: (i: Nat) → S → i < n → S }
 
 theorem Loop::count_done<S>(n: Nat, body: (i: Nat) → S → i < n → S, i: Nat, s: S, stop: ¬(i < n)): Loop::run(Loop::count(n, body), (i, s)) == s { chain(Loop::count_unfold(n, body, Loop::count(n, body), Refl(), i, s), Condition::choose_no(Nat::le_decide(m = Succ(i), n = n), λ h => Loop::run(Loop::count(n, body), (i + 1, body(i, s, h))), s, stop)) }
 
-fn Pass::each<A, S>(body: A → S → S, rest: List<A>, s: S) → Pass<Pair<List<A>, S>, S>(λ p => len(p.fst), (rest, s)) {
+fn Pass::each<A, S>(body: A → S → S, rest: List<A>, s: S) → Pass<Pair<List<A>, S>, S>(λ p => p.fst.len(), (rest, s)) {
     match rest {
         Nil => Done(s),
-        Cons(a, more) => Again(Lower::mk((more, body(a, s)), Squash::mk(below_next(len(more)))))
+        Cons(a, more) => Again(Lower::mk((more, body(a, s)), Squash::mk(below_next(more.len()))))
     }
 }
 
-fn Pass::each_state<A, S>(body: A → S → S, p: Pair<List<A>, S>) → Pass<Pair<List<A>, S>, S>(λ p => len(p.fst), p) {
+fn Pass::each_state<A, S>(body: A → S → S, p: Pair<List<A>, S>) → Pass<Pair<List<A>, S>, S>(λ p => p.fst.len(), p) {
     match p {
         (rest, s) => Pass::each(body, rest, s)
     }
 }
 
 // The loop that `for a in list` stands for.
-fn Loop::each<A, S>(body: A → S → S) → Loop<Pair<List<A>, S>, S> { Loop::mk(λ p => len(p.fst), λ p => Pass::each_state(body, p)) }
+fn Loop::each<A, S>(body: A → S → S) → Loop<Pair<List<A>, S>, S> { Loop::mk(λ p => p.fst.len(), λ p => Pass::each_state(body, p)) }
 
 theorem Loop::each_unfold<A, S>(body: A → S → S, l: Loop<Pair<List<A>, S>, S>, known: l == Loop::each(body), a: A, rest: List<A>, s: S): Loop::run(l, (Cons(a, rest), s)) == Loop::run(l, (rest, body(a, s))) { eq_subst_l(λ l => Loop::run(l, (Cons(a, rest), s)) == Loop::run(l, (rest, body(a, s))), known, Loop::run_unfold(Loop::each(body), (Cons(a, rest), s))) }
 
@@ -445,26 +452,26 @@ theorem Loop::count_until_rule<S, R>({ n: Nat }, { body: (i: Nat) → S → i < 
         λ p stop i => done(p.snd, eq_subst_l(λ k => I(k, p.snd), flip(count_end(p.fst, n, i.left, stop)), i.right)), (0, s), ⟨nat_nonneg(n), start⟩)
 }
 
-fn Pass::each_until<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, rest: List<A>, s: S) → Pass<Pair<List<A>, S>, R>(λ p => len(p.fst), (rest, s)) {
+fn Pass::each_until<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, rest: List<A>, s: S) → Pass<Pair<List<A>, S>, R>(λ p => p.fst.len(), (rest, s)) {
     match rest {
         Nil => Done(result(s)),
         Cons(a, more) => match body(a, s) {
-            Stay(t) => Again(Lower::mk((more, t), Squash::mk(below_next(len(more))))),
+            Stay(t) => Again(Lower::mk((more, t), Squash::mk(below_next(more.len())))),
             Leave(r) => Done(r)
         }
     }
 }
 
-fn Pass::each_until_state<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, p: Pair<List<A>, S>) → Pass<Pair<List<A>, S>, R>(λ p => len(p.fst), p) {
+fn Pass::each_until_state<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, p: Pair<List<A>, S>) → Pass<Pair<List<A>, S>, R>(λ p => p.fst.len(), p) {
     match p {
         (rest, s) => Pass::each_until(body, result, rest, s)
     }
 }
 
 // The `for a in list` that can be left.
-fn Loop::each_until<A, S, R>(body: A → S → Leaving<S, R>, result: S → R) → Loop<Pair<List<A>, S>, R> { Loop::mk(λ p => len(p.fst), λ p => Pass::each_until_state(body, result, p)) }
+fn Loop::each_until<A, S, R>(body: A → S → Leaving<S, R>, result: S → R) → Loop<Pair<List<A>, S>, R> { Loop::mk(λ p => p.fst.len(), λ p => Pass::each_until_state(body, result, p)) }
 
-theorem Loop::each_until_step<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, run: Pair<List<A>, S> → R, a: A, rest: List<A>, s: S): Pass::fold(λ p => len(p.fst), (Cons(a, rest), s), Pass::each_until(body, result, Cons(a, rest), s), λ t p => run(t)) = Leaving::then(body(a, s), λ t => run((rest, t))) {
+theorem Loop::each_until_step<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, run: Pair<List<A>, S> → R, a: A, rest: List<A>, s: S): Pass::fold(λ p => p.fst.len(), (Cons(a, rest), s), Pass::each_until(body, result, Cons(a, rest), s), λ t p => run(t)) = Leaving::then(body(a, s), λ t => run((rest, t))) {
     match body(a, s) {
         Stay(_) => Refl(),
         Leave(_) => Refl()

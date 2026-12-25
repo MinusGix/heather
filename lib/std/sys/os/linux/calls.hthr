@@ -81,11 +81,11 @@ fn LinuxCmd::Resp<Size>(c: LinuxCmd<Size>) → Sort {
 fn LinuxCmd::Answers(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → Sort {
     match c {
         ReadCmd(_, max) => λ(r: ReadResult) => match r {
-            ReadBytes(bytes) => len(bytes) <= max,
+            ReadBytes(bytes) => bytes.len() <= max,
             ReadFailed(errno) => Errno(errno),
         },
         WriteCmd(_, bytes) => λ(r: WriteResult) => match r {
-            Wrote(count) => count <= len(bytes),
+            Wrote(count) => count <= bytes.len(),
             WriteFailed(errno) => Errno(errno),
         },
         OpenCmd(_) => λ(r: OpenResult) => match r {
@@ -97,7 +97,7 @@ fn LinuxCmd::Answers(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → Sort {
             CloseFailed(errno) => Errno(errno),
         },
         StatCmd(_) => λ(r: StatResult) => match r {
-            Stated(st) => len(st) = stat_length(),
+            Stated(st) => st.len() = stat_length(),
             StatFailed(errno) => Errno(errno),
         },
     }
@@ -119,7 +119,7 @@ fn descriptor(word: BitVec(64)) → BitVec(32) {
 fn WriteResult::bytes(to, fd: BitVec(64), bytes: List<BitVec(8)>, r: WriteResult) → List<BitVec(8)> {
     match BitVec::eq_dec(descriptor(to), descriptor(fd)) {
         Inl(_) => match r {
-            Wrote(count) => take(bytes, count),
+            Wrote(count) => bytes.take(count),
             WriteFailed(_) => Nil
         },
         Inr(_) => Nil,
@@ -172,7 +172,7 @@ fn sent_to(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
     match events {
         Nil => Nil,
         Cons(event, rest) => match event {
-            CallEvent(c, a) => append(LinuxCmd::sent(c, fd, a), sent_to(fd, rest)),
+            CallEvent(c, a) => LinuxCmd::sent(c, fd, a) ++ sent_to(fd, rest),
             ExitEvent(_) => sent_to(fd, rest),
         },
     }
@@ -182,7 +182,7 @@ fn received_from(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
     match events {
         Nil => Nil,
         Cons(event, rest) => match event {
-            CallEvent(c, a) => append(LinuxCmd::received(c, fd, a), received_from(fd, rest)),
+            CallEvent(c, a) => LinuxCmd::received(c, fd, a) ++ received_from(fd, rest),
             ExitEvent(_) => received_from(fd, rest),
         },
     }

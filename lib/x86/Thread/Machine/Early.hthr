@@ -46,6 +46,7 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Std::List::{ List::filter };
 
 // An access that the hardware makes unasked while the thread runs.
 inductive Unasked(t: Tables, e: MemEvent) {
@@ -125,8 +126,8 @@ namespace EarlyRight {
     theorem mark_place(a: PAddr, old, new: PageEntry, z: ByteUpdate, held: Member<_>(z, Loc::change(List::range'(a, 8), old, new))): Pair<Le(a, z.addr), Lt(z.addr, a + 8)> { Bytes::in_run(a, bytesOf(new), eq_subst_r(|bs: Bytes| Member<_>((z.addr, z.new), bs), mark_bytes(a, old, new), Member::map(|c: ByteUpdate| (c.addr, c.new), Loc::change(List::range'(a, 8), old, new), held))) }
 
     // Changes away from the thread's bytes may be added to the marks.
-    theorem marked_more({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), changes: List<ByteUpdate>, away: (z: ByteUpdate, la: Linear) → Member<_>(z, changes) → Rights::Owned(own, la) → Frames::place(f, la) == z.addr → Empty): EarlyRight(own, f, mem, x with { marked = append(List::filter(|y| bne(y.new, y.old), changes), x.marked) }) {
-        of_reads(x with { marked = append(List::filter(|y| bne(y.new, y.old), changes), x.marked) }, |z, la, held, owned, at| match Member::split(List::filter(|y: ByteUpdate| bne(y.new, y.old), changes), x.marked, held) {
+    theorem marked_more({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), changes: List<ByteUpdate>, away: (z: ByteUpdate, la: Linear) → Member<_>(z, changes) → Rights::Owned(own, la) → Frames::place(f, la) == z.addr → Empty): EarlyRight(own, f, mem, x with { marked = List::filter(|y| bne(y.new, y.old), changes) ++ x.marked }) {
+        of_reads(x with { marked = List::filter(|y| bne(y.new, y.old), changes) ++ x.marked }, |z, la, held, owned, at| match Member::split(List::filter(|y: ByteUpdate| bne(y.new, y.old), changes), x.marked, held) {
             Inr(was) => h.marks(z, la, was, owned, at),
             Inl(new') => away(z, la, Member::of_filter(|y: ByteUpdate| bne(y.new, y.old), changes, new').fst, owned, at)
         }, |y, held| read(h, y, held))

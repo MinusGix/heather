@@ -69,7 +69,7 @@ fn From<α>(cx: Running, before, after: Bool, v: View, code: Sem(α), x: Undefin
 
 fn Follows<α>(cx: Running, before, after: Bool, code: Sem(α), x: Undefined → Act(α)) → Sort { (v: View) → From(cx, before, after, v, code, x) }
 
-theorem each_append<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, append(xs, ys))): Pair<Each(P, xs), Each(P, ys)> {
+theorem each_append<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, xs ++ ys)): Pair<Each(P, xs), Each(P, ys)> {
     match xs generalizing (h) {
         Nil => ((), h),
         Cons(x, rest) => {

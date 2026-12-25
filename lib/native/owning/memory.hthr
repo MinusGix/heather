@@ -50,7 +50,31 @@ namespace Native {
             // Where a value is in the new code, by the numbers there.
             inductive Where {
                 here(n: Nat),
-                block(start, size: Nat)
+                // Where it begins, how many items it has, and how wide they are.
+                block(start, size: Nat, w: Width)
+            }
+
+            // The width of the items, if they are words.
+            fn width_of(u: Ty) → Width {
+                match u {
+                    owning(k) => match k {
+                        block(i) => match i {
+                            word(n) => on_side(same(n, 8), Width::w8, on_side(same(n, 16), Width::w16, on_side(same(n, 32), Width::w32, Width::w64))),
+                            _ => Width::w64
+                        },
+                        _ => Width::w64
+                    },
+                    _ => Width::w64
+                }
+            }
+
+            theorem width_is(w: Width): width_of(block_ty(w)) == w {
+                match w {
+                    w8 => Refl(),
+                    w16 => Refl(),
+                    w32 => Refl(),
+                    w64 => Refl()
+                }
             }
 
             struct Now {
@@ -84,28 +108,50 @@ namespace Native {
             fn w64_ → Ty { Ty::word(Width::w64) }
 
             // # The heap
-            // What the new code has to know of a heap: the types of its value, and the names of four routines. What never changes
-            // of it, such as its size, is `steady`, and what each change gives anew is `moving`. A heap of one size is a number
-            // and a buffer. One that asks Linux is a thing from outside, and a number.
+            // Four routines for the blocks whose items have one width: take, give back, read an item, write one.
+            struct Item_names {
+                take_: Nat,
+                give_: Nat,
+                read_: Nat,
+                write_: Nat
+            }
+
+            // What the new code has to know of a heap: the types of its value, and the names of four routines for each width of items that
+            // it has blocks for. What never changes of it, such as its size, is `steady`, and what each change gives anew is `moving`.
+            // A heap of one size is a number and a buffer. One that asks Linux is a thing from outside, and a number.
             struct Heap_code {
                 steady: List<Ty>,
                 moving: List<Ty>,
-                take_: Nat,
-                give_: Nat,
-                word_: Nat,
-                set_word_: Nat
+                items_: Width → Option<Item_names>
+            }
+
+            fn has_width(C: Heap_code, w: Width) → Bool { Option::is_some(C.items_(w)) }
+
+            fn names_for(C: Heap_code, w: Width) → Item_names {
+                match C.items_(w) {
+                    None => Item_names::mk(0, 0, 0, 0),
+                    Some(names) => names
+                }
+            }
+
+            // Only blocks of 64-bit words.
+            fn only_words(names: Item_names, w: Width) → Option<Item_names> {
+                match w {
+                    w64 => Some(names),
+                    _ => None
+                }
             }
 
             // It gets `a` and `b`, and takes `a + b` places. First it says if there were so many, and then where they begin.
-            fn take_routine(C: Heap_code) → Native::Routine { Native::Routine::mk(C.take_, append(C.steady, append(C.moving, [w64_, w64_])), [Cons(Ty::bit, Cons(w64_, C.moving))]) }
+            fn take_routine(C: Heap_code, w: Width) → Native::Routine { Native::Routine::mk((names_for(C, w)).take_, C.steady ++ C.moving ++ [w64_, w64_], [Cons(Ty::bit, Cons(w64_, C.moving))]) }
 
             // Where a block begins, and how many places it has.
-            fn give_routine(C: Heap_code) → Native::Routine { Native::Routine::mk(C.give_, append(C.steady, append(C.moving, [w64_, w64_])), [C.moving]) }
+            fn give_routine(C: Heap_code, w: Width) → Native::Routine { Native::Routine::mk((names_for(C, w)).give_, C.steady ++ C.moving ++ [w64_, w64_], [C.moving]) }
 
             // Where it begins, and which place.
-            fn word_routine(C: Heap_code) → Native::Routine { Native::Routine::mk(C.word_, append(C.steady, append(C.moving, [w64_, w64_])), [[w64_]]) }
+            fn read_routine(C: Heap_code, w: Width) → Native::Routine { Native::Routine::mk((names_for(C, w)).read_, C.steady ++ C.moving ++ [w64_, w64_], [[Ty::word(w)]]) }
 
-            fn set_word_routine(C: Heap_code) → Native::Routine { Native::Routine::mk(C.set_word_, append(C.steady, append(C.moving, [w64_, w64_, w64_])), [C.moving]) }
+            fn write_routine(C: Heap_code, w: Width) → Native::Routine { Native::Routine::mk((names_for(C, w)).write_, C.steady ++ C.moving ++ [w64_, w64_, Ty::word(w)], [C.moving]) }
 
             // # Types
             fn is_block(u: Ty) → Bool {
@@ -130,7 +176,7 @@ namespace Native {
             fn flat(us: List<Ty>) → List<Ty> {
                 match us {
                     Nil => Nil,
-                    Cons(u, _) with (ih) => on_side(is_block(u), append([w64_, w64_], ih), Cons(u, ih))
+                    Cons(u, _) with (ih) => on_side(is_block(u), [w64_, w64_] ++ ih, Cons(u, ih))
                 }
             }
 
@@ -144,13 +190,13 @@ namespace Native {
                 }
             }
 
-            fn with_heap(C: Heap_code, b: Bool, us: List<Ty>) → List<Ty> { on_side(b, append(C.moving, flat(us)), flat(us)) }
+            fn with_heap(C: Heap_code, b: Bool, us: List<Ty>) → List<Ty> { on_side(b, C.moving ++ flat(us), flat(us)) }
 
             // How a routine returns that has run out: with the heap, and what it was lent from outside.
-            fn ran_out(C: Heap_code, params: List<Ty>) → List<Ty> { append(C.moving, map(things_of(params), |k| Ty::thing(k))) }
+            fn ran_out(C: Heap_code, params: List<Ty>) → List<Ty> { C.moving ++ things_of(params).map(|k| Ty::thing(k)) }
 
             // First the heap, and then what it had.
-            fn routine_with(C: Heap_code, f: Native::Routine) → Native::Routine { Native::Routine::mk(f.name, append(C.steady, append(C.moving, flat(f.params))), append(map(f.ways, with_heap(C, true)), [ran_out(C, f.params)])) }
+            fn routine_with(C: Heap_code, f: Native::Routine) → Native::Routine { Native::Routine::mk(f.name, C.steady ++ C.moving ++ flat(f.params), f.ways.map(with_heap(C, true)) ++ [ran_out(C, f.params)]) }
 
             // # Numbers
             fn same_bit(a, b: Bool) → Bool { on_side(a, b, Bool::not(b)) }
@@ -210,9 +256,9 @@ namespace Native {
                         },
                         _ => rest
                     },
-                    branch(_, _, _, _, _) with (yes, no) => append(yes, no),
-                    block(_, _, _, _, _) with (first, then) => append(first, then),
-                    repeat(_, _, us, start_, _) with (body) => append(once_in(us)(number_in(us, start_)), body),
+                    branch(_, _, _, _, _) with (yes, no) => yes ++ no,
+                    block(_, _, _, _, _) with (first, then) => first ++ then,
+                    repeat(_, _, us, start_, _) with (body) => once_in(us)(number_in(us, start_)) ++ body,
                     call(_, _, f, xs, _) => match G(f.name) {
                         None => sent_in(true, f.params)(Nil, number_in(f.params, xs)),
                         Some(takes) => sent_in(true, f.params)(takes, number_in(f.params, xs))
@@ -224,7 +270,7 @@ namespace Native {
             // in the source, takes nothing from the code that it doesn't get to.
             fn Ways_used → Sort { List<Option<List<Nat>>> }
 
-            fn after_used(used: List<Nat>, ways: Ways_used()) → Ways_used() { map(ways, |w| Option::bind(w, |more| Some(append(used, more)))) }
+            fn after_used(used: List<Nat>, ways: Ways_used()) → Ways_used() { ways.map(|w| Option::bind(w, |more| Some(used ++ more))) }
 
             fn either_way(a: Ways_used()) → Ways_used() → Ways_used() {
                 match a {
@@ -235,7 +281,7 @@ namespace Native {
                             None => y,
                             Some(xs) => match y {
                                 None => x,
-                                Some(ys) => Some(append(xs, ys))
+                                Some(ys) => Some(xs ++ ys)
                             }
                         }, ih(more))
                     }
@@ -267,7 +313,7 @@ namespace Native {
                 }
             }
 
-            fn only_to(l: Nat, used: List<Nat>) → Ways_used() { append(replicate(l, None), [Some(used)]) }
+            fn only_to(l: Nat, used: List<Nat>) → Ways_used() { List::replicate(l, None) ++ [Some(used)] }
 
             fn all_to(to: List<Nat>, used: List<Nat>) → Ways_used() {
                 match to {
@@ -289,7 +335,7 @@ namespace Native {
                     branch(_, _, _, _, _) with (yes, no) => either_way(yes)(no),
                     block(_, _, _, _, _) with (first, then) => one_then(first, then),
                     // Each round goes to label 0 again, and that is used up as well when it ends.
-                    repeat(_, _, us, start_, _) with (body) => after_used(append(once_in(us)(number_in(us, start_)), way_used(body, 0)), without_first(body)),
+                    repeat(_, _, us, start_, _) with (body) => after_used(once_in(us)(number_in(us, start_)) ++ way_used(body, 0), without_first(body)),
                     call(_, _, f, xs, to) => all_to(Outline::routes(_, f.ways)(to), sent_in(true, f.params)(match G(f.name) {
                         None => Nil,
                         Some(takes) => takes
@@ -372,7 +418,7 @@ namespace Native {
 
             fn gone_(now: Now, v: Nat) → Refused { Refused::gone(v, spent_by(now.spent, v), now.at) }
 
-            fn is_spent(now: Now, v: Nat) → Bool { Places::has(map(now.spent, |x: Pair<Nat, Nat>| x.fst), v) }
+            fn is_spent(now: Now, v: Nat) → Bool { Places::has(now.spent.map(|x: Pair<Nat, Nat>| x.fst), v) }
 
             fn readable(now: Now, v: Nat) → Bool { Bool::or(Places::has(now.ours, v), Places::has(now.lent, v)) }
 
@@ -380,7 +426,7 @@ namespace Native {
             fn find_one(now: Now, n: Nat) → Found {
                 match now.places(n) {
                     here(m) => on_side(is_spent(now, n), Found::no(gone_(now, n)), Found::ok([m])),
-                    block(start, size) => on_side(readable(now, n), Found::ok([start, size]), Found::no(gone_(now, n)))
+                    block(start, size, _) => on_side(readable(now, n), Found::ok([start, size]), Found::no(gone_(now, n)))
                 }
             }
 
@@ -389,7 +435,7 @@ namespace Native {
                     no(w) => Found::no(w),
                     ok(a) => match b {
                         no(w) => Found::no(w),
-                        ok(b) => Found::ok(append(a, b))
+                        ok(b) => Found::ok(a ++ b)
                     }
                 }
             }
@@ -410,10 +456,10 @@ namespace Native {
 
             // ## The four routines
             // The numbers of the heap, and then these.
-            fn heap_and(C: Heap_code, now: Now, ns: List<Nat>) → List<Nat> { append(Outline::from_on(0, len(C.steady)), append(now.heap, ns)) }
+            fn heap_and(C: Heap_code, now: Now, ns: List<Nat>) → List<Nat> { Outline::from_on(0, C.steady.len()) ++ now.heap ++ ns }
 
             // The heap is what comes next.
-            fn new_heap(C: Heap_code, now: Now) → Now { now_with(now, now.size + len(C.moving), Outline::from_on(now.size, len(C.moving)), now.ours, now.places) }
+            fn new_heap(C: Heap_code, now: Now) → Now { now_with(now, now.size + C.moving.len(), Outline::from_on(now.size, C.moving.len()), now.ours, now.places) }
 
             // ## Handing on and giving back
             // These blocks go away for good. The value that is being made has them.
@@ -425,14 +471,14 @@ namespace Native {
             }
 
             // As it is when `v` was given back.
-            fn now_given(C: Heap_code, now: Now, v: Nat) → Now { now_with(now, now.size + len(C.moving), Outline::from_on(now.size, len(C.moving)), without(now.ours, [v]), now.places) }
+            fn now_given(C: Heap_code, now: Now, v: Nat) → Now { now_with(now, now.size + C.moving.len(), Outline::from_on(now.size, C.moving.len()), without(now.ours, [v]), now.places) }
 
             // Those of them that are ours and blocks.
             fn give_back(C: Heap_code, vs: List<Nat>) → Now → (Now → Out) → Out {
                 match vs {
                     Nil => |now, more| more(now),
                     Cons(v, _) with (ih) => |now, more| match now.places(v) {
-                        block(start, size) => on_side(Places::has(now.ours, v), on_code(ih(now_given(C, now, v), more), call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving)), ih(now, more)),
+                        block(start, size, w) => on_side(Places::has(now.ours, v), on_side(has_width(C, w), on_code(ih(now_given(C, now, v), more), call_then(give_routine(C, w), heap_and(C, now, [start, size]), C.moving)), Out::no(Refused::other_items(now.at))), ih(now, more)),
                         here(_) => ih(now, more)
                     }
                 }
@@ -463,7 +509,7 @@ namespace Native {
             // With the heap, or without it, if it is still the one that the label has.
             fn jump_with(heap: Option<List<Nat>>, l: Nat, ns: List<Nat>) → Now → Out {
                 match heap {
-                    None => |now| Out::ok(Raw::jump(l, append(now.heap, ns))),
+                    None => |now| Out::ok(Raw::jump(l, now.heap ++ ns)),
                     Some(h) => |now| on_side(same_numbers(now.heap, h), Out::ok(Raw::jump(l, ns)), Out::no(Refused::other_heap))
                 }
             }
@@ -504,7 +550,7 @@ namespace Native {
 
             // The way out when there is no memory left. It is behind all other labels. Nothing is given back: today
             // the program ends there. If the program has dropped its output, there is none to return.
-            fn leave_ran_out(ls: List<Label>, mine: List<Lent>, back: List<Pair<Lent, Nat>>, now: Now) → Out { with_found(things_now(now, back, mine), |ns| Out::ok(Raw::jump(len(ls), append(now.heap, ns)))) }
+            fn leave_ran_out(ls: List<Label>, mine: List<Lent>, back: List<Pair<Lent, Nat>>, now: Now) → Out { with_found(things_now(now, back, mine), |ns| Out::ok(Raw::jump(ls.len(), now.heap ++ ns))) }
 
             // ## New values
             // One value of this type comes, and it is number `n` in the old code.
@@ -512,7 +558,7 @@ namespace Native {
                 let one = now_with(now, now.size + 1, now.heap, now.ours, put_at(now.places, n, Where::here(now.size)));
                 match u {
                     owning(k) => match k {
-                        block(_) => now_with(now, now.size + 2, now.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(now.size, now.size + 1))),
+                        block(_) => now_with(now, now.size + 2, now.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(now.size, now.size + 1, width_of(u)))),
                         _ => one
                     },
                     thing(k) => Now::mk(one.size, one.heap, Cons(n, now.ours), one.lent, one.places, Cons((k, n), now.things), now.spent, now.at),
@@ -529,18 +575,18 @@ namespace Native {
             }
 
             // A block comes that is only lent for reading.
-            fn come_lent(n: Nat, now: Now) → Now { Now::mk(now.size + 2, now.heap, now.ours, Cons(n, now.lent), put_at(now.places, n, Where::block(now.size, now.size + 1)), now.things, now.spent, now.at) }
+            fn come_lent(u: Ty, n: Nat, now: Now) → Now { Now::mk(now.size + 2, now.heap, now.ours, Cons(n, now.lent), put_at(now.places, n, Where::block(now.size, now.size + 1, width_of(u))), now.things, now.spent, now.at) }
 
             // The arguments of a routine. `takes` says which blocks it gets for good.
             fn come_in(us: List<Ty>) → List<Bool> → (n: Nat) → Now → Now {
                 match us {
                     Nil => |_, _, now| now,
-                    Cons(u, _) with (ih) => |takes, n, now| ih(Places::Short::tail(takes), Succ(n), on_side(Bool::and(is_block(u), Bool::not(Places::at_or(takes, false)(0))), come_lent(n, now), come_one(u, n, now)))
+                    Cons(u, _) with (ih) => |takes, n, now| ih(Places::Short::tail(takes), Succ(n), on_side(Bool::and(is_block(u), Bool::not(Places::at_or(takes, false)(0))), come_lent(u, n, now), come_one(u, n, now)))
                 }
             }
 
             // These are gone, and what stands at `by` is why.
-            fn spends(now: Now, vs: List<Nat>, by: Nat) → Now { Now::mk(now.size, now.heap, now.ours, now.lent, now.places, now.things, append(map(vs, |v| (v, by)), now.spent), now.at) }
+            fn spends(now: Now, vs: List<Nat>, by: Nat) → Now { Now::mk(now.size, now.heap, now.ours, now.lent, now.places, now.things, vs.map(|v| (v, by)) ++ now.spent, now.at) }
 
             fn takes_heap(l: Label) → Bool {
                 match l.heap {
@@ -561,34 +607,27 @@ namespace Native {
             // An operation that has nothing to do with blocks. `n` is the number of its result.
             fn ordinary(o: Native::Op, n: Nat, xs: List<Nat>, now: Now, more: Now → Out) → Out { with_found(find_all(now, xs), |ns| on_code(more(now_with(now, now.size + 1, now.heap, now.ours, put_at(now.places, n, Where::here(now.size)))), Raw::set(o, ns))) }
 
-            fn is_w64(w: Width) → Bool {
-                match w {
-                    w64 => true,
-                    _ => false
-                }
-            }
-
             // The size of a new block.
             fn sum_ → Native::Op { Native::Op::arith(Arith::plus, Width::w64) }
 
             // `mine` are the things that this routine is lent. A block among the arguments is two numbers: `x(0)` is where it
             // begins, and `x(1)` how many places it has.
             fn on_block(C: Heap_code, o: Op, n: Nat, xs: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out) → Out {
-                let args = |w: Width, go: (Nat → Nat) → Out| on_side(is_w64(w), with_found(find_all(now, xs), |ns| go(|i| Places::at_or(ns, 0)(i))), Out::no(Refused::other_items(now.at)));
+                let args = |w: Width, go: (Nat → Nat) → Out| on_side(has_width(C, w), with_found(find_all(now, xs), |ns| go(|i| Places::at_or(ns, 0)(i))), Out::no(Refused::other_items(now.at)));
                 match o {
                     take_block(w) => args(w, |x| {
                         // The size, the answer, where it begins, and then the heap.
                         let size = now.size;
                         let next = new_heap(C, now_with(now, size + 3, now.heap, now.ours, now.places));
-                        let after = now_with(next, next.size, next.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(size + 2, size)));
-                        both(more(after), leave_ran_out(ls, mine, Nil, after), |more, out| Raw::set(sum_, [x(0), x(1)], call_then(take_routine(C), heap_and(C, now, [x(0), x(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(size + 1, more, out))))
+                        let after = now_with(next, next.size, next.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(size + 2, size, w)));
+                        both(more(after), leave_ran_out(ls, mine, Nil, after), |more, out| Raw::set(sum_, [x(0), x(1)], call_then(take_routine(C, w), heap_and(C, now, [x(0), x(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(size + 1, more, out))))
                     }),
                     write_block(w) => args(w, |x| hand_on([Places::at_or(xs, 0)(0)])(now, |now| {
                         let next = new_heap(C, now);
-                        let after = now_with(next, next.size, next.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(x(0), x(1))));
-                        on_code(more(after), call_then(set_word_routine(C), heap_and(C, now, [x(0), x(2), x(3)]), C.moving))
+                        let after = now_with(next, next.size, next.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(x(0), x(1), w)));
+                        on_code(more(after), call_then(write_routine(C, w), heap_and(C, now, [x(0), x(2), x(3)]), C.moving))
                     })),
-                    read_block(w) => args(w, |x| on_code(more(now_with(now, now.size + 1, now.heap, now.ours, put_at(now.places, n, Where::here(now.size)))), call_then(word_routine(C), heap_and(C, now, [x(0), x(2)]), [w64_]))),
+                    read_block(w) => args(w, |x| on_code(more(now_with(now, now.size + 1, now.heap, now.ours, put_at(now.places, n, Where::here(now.size)))), call_then(read_routine(C, w), heap_and(C, now, [x(0), x(2)]), [Ty::word(w)]))),
                     size_of_block(w) => args(w, |x| more(now_with(now, now.size, now.heap, now.ours, put_at(now.places, n, Where::here(x(1)))))),
                     part_of_block(_) => Out::no(Refused::not_yet),
                     _ => ordinary(Native::Op::owning(o), n, xs, now, more)
@@ -600,8 +639,8 @@ namespace Native {
                 match o {
                     owning(o) => on_block(C, o, n, ns, ls, mine, now, more),
                     // The memory that Linux gives belongs to the heap, and only its routines look into it.
-                    peek => Out::no(Refused::not_yet),
-                    poke => Out::no(Refused::not_yet),
+                    peek(_) => Out::no(Refused::not_yet),
+                    poke(_) => Out::no(Refused::not_yet),
                     _ => ordinary(o, n, ns, now, more)
                 }
             }
@@ -614,7 +653,7 @@ namespace Native {
                     Nil => |_, _, _, c| c,
                     Cons(us, more) with (ih) => |to, up, now, c| {
                         let back = on_side(given, new_heap(C, now), now);
-                        let then = leave_to(C, ls, up, Places::at_or(to, 0)(0), Outline::from_on(back.size, len(flat(us))), now_with(back, back.size + len(flat(us)), back.heap, back.ours, back.places));
+                        let then = leave_to(C, ls, up, Places::at_or(to, 0)(0), Outline::from_on(back.size, flat(us).len()), now_with(back, back.size + flat(us).len(), back.heap, back.ours, back.places));
                         ih(Places::Short::tail(to), up - 1, now, both(c, then, Raw::block(with_heap(C, given, us))))
                     }
                 }
@@ -647,16 +686,16 @@ namespace Native {
                 match gone {
                     Some(v) => Out::no(gone_(now, v)),
                     None => {
-                        let call_ = Raw::call(routine_with(C, f), heap_and(C, now, ns), Outline::from_on(0, Succ(len(f.ways))));
-                        both(ways_back(C, ls, true, f.ways)(to, len(f.ways), now, Out::ok(call_)), leave_ran_out(ls, mine, numbered(things_of(f.params))(now.size + len(C.moving)), new_heap(C, now)), Raw::block(ran_out(C, f.params)))
+                        let call_ = Raw::call(routine_with(C, f), heap_and(C, now, ns), Outline::from_on(0, Succ(f.ways.len())));
+                        both(ways_back(C, ls, true, f.ways)(to, f.ways.len(), now, Out::ok(call_)), leave_ran_out(ls, mine, numbered(things_of(f.params))(now.size + C.moving.len()), new_heap(C, now)), Raw::block(ran_out(C, f.params)))
                     }
                 }
             }
 
             fn call_with(C: Heap_code, ls: List<Label>, mine: List<Lent>, f: Native::Routine, xs, to: List<Nat>, now: Now, plan: Option<List<Bool>>) → Out {
                 match plan {
-                    None => on_side(is_as_it_was(f), with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(Nil, xs))(now, |now| ways_back(C, ls, false, f.ways)(to, len(f.ways) - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, len(f.ways))))))), Out::no(Refused::not_yet)),
-                    Some(takes) => with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(takes, xs))(now, |now| planned(C, ls, mine, f, ns, to, now, first_gone(sent_in(false, f.params)(takes, xs), append(now.ours, now.lent)))))
+                    None => on_side(is_as_it_was(f), with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(Nil, xs))(now, |now| ways_back(C, ls, false, f.ways)(to, f.ways.len() - 1, now, Out::ok(Raw::call(f, ns, Outline::from_on(0, f.ways.len())))))), Out::no(Refused::not_yet)),
+                    Some(takes) => with_found(find_all(now, xs), |ns| hand_on(sent_in(true, f.params)(takes, xs))(now, |now| planned(C, ls, mine, f, ns, to, now, first_gone(sent_in(false, f.params)(takes, xs), now.ours ++ now.lent))))
                 }
             }
 
@@ -688,7 +727,7 @@ namespace Native {
             fn takes_memory(o: Native::Op) → Bool {
                 match o {
                     owning(o) => match o {
-                        take_block(w) => is_w64(w),
+                        take_block(_) => true,
                         _ => false
                     },
                     _ => false
@@ -727,7 +766,7 @@ namespace Native {
 
             fn is_at_block(now: Now, v: Nat) → Bool {
                 match now.places(v) {
-                    block(_, _) => true,
+                    block(_, _, _) => true,
                     here(_) => false
                 }
             }
@@ -787,7 +826,7 @@ namespace Native {
                     let now = at_value(size, now);
                     with_found(find_all(now, xs), |ns| hand_on(once_in(us)(xs))(now, |now| {
                         let l = Label::mk(now.ours, heap_for(Bool::or(some_block(us), changes_), now));
-                        on_code(body(Cons(l, ls), behind(C, l, us, size, now)), Raw::repeat(with_heap(C, takes_heap(l), us), on_side(takes_heap(l), append(now.heap, ns), ns)))
+                        on_code(body(Cons(l, ls), behind(C, l, us, size, now)), Raw::repeat(with_heap(C, takes_heap(l), us), on_side(takes_heap(l), now.heap ++ ns, ns)))
                     }))
                 }
             }
@@ -812,8 +851,8 @@ namespace Native {
             // # A routine
             // Its blocks are its own, or lent to it.
             fn at_start(C: Heap_code, us: List<Ty>, takes: List<Bool>) → Now {
-                let first = len(C.steady);
-                let heap = len(C.moving);
+                let first = C.steady.len();
+                let heap = C.moving.len();
                 come_in(us)(takes, 0, Now::mk(first + heap, Outline::from_on(first, heap), Nil, Nil, |_| Where::here(0), Nil, Nil, 0))
             }
 
@@ -832,7 +871,7 @@ namespace Native {
             }
 
             fn routine(C: Heap_code, G: Plans(), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params))) → Out {
-                on_side(one_of_each(append(things_of(C.moving), things_of(f.params))), place(C, G, things_of(f.params), f.ways, Table::of_list(f.params), c)(map(f.ways, |_| Label::mk(Nil, None)), at_start(C, f.params, takes)), Out::no(Refused::two_of_a_kind))
+                on_side(one_of_each(things_of(C.moving) ++ things_of(f.params)), place(C, G, things_of(f.params), f.ways, Table::of_list(f.params), c)(f.ways.map(|_| Label::mk(Nil, None)), at_start(C, f.params, takes)), Out::no(Refused::two_of_a_kind))
             }
 
             fn code_in(o: Out) → Option<Raw> {

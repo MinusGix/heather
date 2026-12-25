@@ -154,37 +154,39 @@ theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ =>
 
 `width(k)` is how many binary digits `k` has. `halves` is the idea of binary search: both halves of a part have fewer digits than the part. It has 5 lines, and `width_at_first` has 4. A search that asks twice gets other numbers here, since its code is different.
 
-A loop that counts up needs none of this. The compiler's code shows what counts and up to what, so the whole proof is one line:
+A loop that counts needs none of this. The compiler's code shows what counts and up to what, so the whole proof is one line:
 
 ```heather
-theorem sort_time: sort::native.time_le(operations, λ xs n _ => (17 * n.toNat() + 10) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
+theorem sort_time: sort::native.time_le(operations, λ xs n _ => 17 * n.toNat() * n.toNat() + 10 * n.toNat() + 1) { sort::native.time_counted(Refl()) }
 ```
 
 | Program | At most | The proof |
 | --- | --- | --- |
 | `memcpy` | `4 * n + 1` | inferred |
 | `memchr` | `5 * n + 5` | inferred |
-| insertion sort | `(17 * n + 10) * n + 1` | inferred |
-| [the same, after the optimizer](../../lib/std/cost/native/optimized.hthr) | `(9 * n + 8) * n + 1` | inferred |
+| insertion sort | `17 * n * n + 10 * n + 1` | inferred |
+| [the same, after the optimizer](../../lib/std/cost/native/optimized.hthr) | `9 * n * n + 8 * n + 1` | inferred |
 | `lower_bound` | `9 * (log2(n) + 1) + 3` | 9 lines, and 9 for the idea: both halves are smaller |
 | [sieve](../../lib/std/cost/native/sieve.hthr), from the race | `(6 * log2(n) + 21) * n + 6` | by hand, with the sum `n/2 + n/3 + … <= n * (log2(n) + 1)` |
 | [`twice`](../../lib/std/cost/native/calling.hthr), which calls `mix` two times | `9` | 12 lines, with the theorem about `mix` |
 | [`fibonacci`](../../lib/std/cost/native/calling.hthr), which calls itself | `10 * fib(n + 1) - 6` | a recurrence |
 
-**What is inferred:** a `while` or `for` that goes up in steps of 1, to anything that is known at the start or below something that is: `n`, `len(xs)`, `n / 2`, `n * m`, `100`, or the counter of the loop around it. The test may have `&&` and `||` in it, and be computed before.
-**What isn't:** loops that go down, or in other steps, and loops around a call.
+**What is inferred by counting** (`time_counted`): a `while` or `for` that goes up to anything that is known at the start or below something that is: `n`, `len(xs)`, `n / 2`, `n * m`, `100`, or the counter of the loop around it. It may go in steps, and different ones: with 1 or 2 in a round there are at most `n` rounds, and with 64 at most `n / 64`. Or it goes down. The test may have `&&` and `||` in it, and be computed before.
+**What is inferred by [paying](#loops-that-share-a-way)** (`time_paid`): loops where an inner one goes on from where the outer one is, loops with two counters of which one moves, and steps whose length only the run knows.
+**What isn't:** loops that halve what is left, and loops around a call.
 
-**What is still in the way:** one doesn't see what is left to show. For a loop that one does by hand, `?goal` prints code of the compiler and not `n - (i + 1) < n - i`. If the number in a bound is wrong, the error doesn't say which one is right, though it was computed. And the number has to be exact: if the optimizer gets better, the line fails until somebody writes the smaller one. A guard should let that pass. All of it needs the elaborator ([issue](../../issues/compute-a-goal-on-request.md)).
-Until then one [asks for the number with arguments of one's own](../../lib/std/cost/README.md#running-time).
+**A wrong number is told the right one:** "the bound that the code gives is `4 * #0 + 2`, where `#0` is the first argument".
+
+**What is still in the way:** one doesn't see what is left to show. For a loop that one does by hand, `?goal` prints code of the compiler and not `n - (i + 1) < n - i`. And the number has to be exact: if the optimizer gets better, the line fails until somebody writes the smaller one. A guard should let that pass. Both need the elaborator ([issue](../../issues/compute-a-goal-on-request.md)).
 
 ### How it is made
 
 1. **The time is a number computed from a run.** [`Goes`](../../lib/native/code.hthr) says that code goes from these values to that end. A proof of it has every value and every round in it, so [`time`](../../lib/std/cost/native/time.hthr) goes through the proof and adds up prices. It isn't a function of the arguments, so the theorem speaks of every run: `time_le` says that however the code gets to an end, it takes no longer.
-2. **The bill comes from the code alone.** [`dearest`](../../lib/std/cost/native/bill.hthr) computes "3 once, and 9 for a round". The rounds are put in at the very end. My first version put them in at once, and then a loop with two ways out had the bound `max(5 * n, 5 * n)`, which doesn't compute for a variable `n`. [`bound.hthr`](../../lib/std/cost/native/bound.hthr) proves that no run costs more than the bill, once for all code.
+2. **The bill comes from the code alone.** [`dearest`](../../lib/std/cost/native/bill.hthr) computes "3 once, and 9 for a round". For loops that count, [`formula`](../../lib/std/cost/native/priced.hthr) writes it as a sum of products of the arguments. Sixteen loops one after the other then have the bound `108 * n + 8224`, and not a sum with sixteen parts. The rounds are put in at the very end. My first version put them in at once, and then a loop with two ways out had the bound `max(5 * n, 5 * n)`, which doesn't compute for a variable `n`. [`bound.hthr`](../../lib/std/cost/native/bound.hthr) proves that no run costs more than the bill, once for all code.
 3. **The rounds are those of the code's loop.** I looked for the link to the source's loop, and it can't be made from outside. The reader's proof says only that the results are the same, and a proof that is finished can't be taken apart in K1. The reader would have to hand out one more fact for each loop: that a round of the code goes where a round of the source goes. It has that inside. But nothing here needed it. The measure is the same one, about the same `lo` and `hi`. What one loses is that a theorem about `Loop::round_count` can't be used again.
 4. **After the optimizer** the same theorem holds for the new code: `code_time_le` takes any code. Insertion sort goes from 17 operations a round to 9. Only the bound is written down, and the kernel compares it with what it computes. An earlier version had what is left to show written out by hand, and [broke with the next change of the optimizer](../../issues/insertion-sort-time-out-of-steps.md).
    A theorem "the optimizer never makes a run longer" would be better, and isn't true as it stands: work that it moves in front of a loop is done even if the loop makes no round.
-5. **What counts up is found by going through the code once,** forwards, with [notes](../../lib/std/cost/native/notes.hthr): what is known if this bit is `true`, what this word is at most, which place it is one more than. `counted` computes the bound with it, and one theorem says that it is right for all code. So nothing is searched for, and no tactic is needed.
+5. **What counts is found by going through the code once,** forwards, with [notes](../../lib/std/cost/native/notes.hthr): what is known if this bit is `true`, what this word is at most, which place it is 64 more than. `counted` computes the bound with it, and one theorem says that it is right for all code. So nothing is searched for, and no tactic is needed.
 6. **Rounds that differ are added up.** `rounds` counts each round as much as the dearest. `each` gives them growing numbers and says something about round `i` alone, and the bill has `∑ i < most, …`.
 7. **Calls.** `call_time_le` is about every program that has the function and what it calls, and about runs whose calls go at most `depth` deep, for each depth. The proof is by induction on the depth, so the claim itself is there for the calls inside. One rule does for `twice` and for `fibonacci`.
 
@@ -192,9 +194,9 @@ Until then one [asks for the number with arguments of one's own](../../lib/std/c
 
 - *Machine code.* An operation of the code is one or a few instructions, and nothing says so yet. Then the bound would hold for the bytes ([what it needs](../../issues/time-of-the-bytes.md)).
 - *A processor.* There is a [first model](#a-machine-that-remembers) with a cache of one line, and nothing yet about cycles.
-- *A call inside of a loop that counts up.* One says it by hand.
+- *A call inside of a loop.* One says it by hand.
 
-**What it costs to keep.** About 4,300 lines with the examples. Nearly half are for the loops that count up, and a program with such loops costs one line for that. `std` now imports `native` in this one folder. If this becomes what running time means, the folder belongs into `lib/native`. The small kernel doesn't check it, as with everything about `native`.
+**What it costs to keep.** About 8,700 lines with the examples. 3,200 are for the loops that count, and 2,700 for those that share a way. A program with such loops costs one line for that. `std` now imports `native` in this one folder. If this becomes what running time means, the folder belongs into `lib/native`. The small kernel doesn't check it, as with everything about `native`.
 
 **What it can't do.** A function that isn't compiled has no running time. That is most of the library today: everything on ℕ and on linked lists. I think that is honest, because whether `xs[i]` is one step depends on how `xs` is kept. For such functions there are only the rounds of their loops and the calls of what they are handed. Functions that call themselves
 need a recurrence, which can be made from the code as in §4, and there with a proof.
@@ -203,12 +205,18 @@ need a recurrence, which can be made from the code as in §4, and there with a p
 
 ### The programs of the race
 
-The [race](../../bench/README.md) has 39 programs, and none was written for this. **For 17 of them Heather finds the time by itself**, among them SHA-256, the Levenshtein distance and base64. Two of the seven larger ones are there, each with the time beside the program:
+The [race](../../bench/README.md) has 40 programs, and none was written for this. **For 31 of them Heather finds the time by itself**, among them SHA-256, the Levenshtein distance and base64. These have it in a file beside the program:
 
-| Program | At most, after the optimizer | |
+| Program | At most, as the code is read | |
 | --- | --- | --- |
-| [a regular expression](../../bench/programs/automaton/time.hthr), as a table | `12 * n + 3` operations | `n` is the length of the text. It is the same for every expression |
-| [counting words](../../bench/programs/count_words/time.hthr) with a hash table | `(10 * mask + 21) * n + 1` | The worst case: each of the `n` words goes past the whole table |
+| [a regular expression](../../bench/programs/automaton/time.hthr), as a table | `16 * n + 6` operations, and `12 * n + 3` after the optimizer | `n` is the length of the text. It is the same for every expression |
+| [counting words](../../bench/programs/count_words/time.hthr) with a hash table | `17 * n * mask + 27 * n + 1` | The worst case: each of the `n` words goes past the whole table |
+| [an interpreter](../../bench/programs/interpreter/time.hthr) | `32 * steps + 3` | whatever the program is that it runs |
+| [a radix sort](../../bench/programs/radix_sort/time.hthr) | `108 * n + 8224` | sixteen loops, one after the other |
+| [going through JSON](../../bench/programs/json_scan/time.hthr) | `68 * n + 3` | three loops that share the `n` bytes |
+| [a merge](../../bench/programs/merge/time.hthr) | `11 * len(xs) + 11 * len(ys) + 15`, and 8 in place of 11 after the optimizer | each round is paid by the list that it takes a word from |
+| [is it UTF-8?](../../bench/programs/utf8_valid/time.hthr) | `37 * n + 1` | a round goes past one to four bytes |
+| [finding a byte](../../bench/programs/find_byte/time.hthr) | `5 * find_byte(xs, n, c) + 4` | the answer is in the bound: it stops where the byte is |
 
 **What people ask is often simpler: does a search look at each byte only once?** That is a claim about each place `k`. So there is a [model that pays for place `k` only](../../lib/std/cost/native/visits.hthr), and the theorem holds for every `k`:
 
@@ -218,16 +226,53 @@ theorem looks_at_each_byte_once(k: ℕ): find_byte::native.cost_le(visits(k), λ
 
 "At most `n` bytes in all" would be less: that could be one byte, `n` times. [`find_in_lanes`](../../bench/programs/find_in_lanes/time.hthr), which reads 64 bytes in a round, has a 2 there. It reads the block with the answer once more, to see where in it the byte is.
 
-**What the other five larger programs need:**
+**The other nine:**
 
-| Program | Why not yet |
+| Program | Why not |
 | --- | --- |
-| `interpreter` | It counts down. By hand that is one sentence for each of its ten instructions, and [Heather could see it](../../issues/time-of-loops-in-other-steps.md) |
-| `radix_sort` | Its loops go up to a `u32`, and [the widened numbers aren't recognized](../../issues/time-of-loops-in-other-steps.md). Then four calls, by hand |
-| `json_scan`, `lz4` | They call functions that go on from a place and say where they stopped. A good bound needs [the time as a function of the answer](../../issues/time-that-knows-the-answer.md). Without it one gets `n²` |
-| `queens` | It calls itself as often as there are ways to begin a solution. A bound is a recurrence as for `fibonacci`, and nobody has a short formula for it |
+| `lower_bound`, `sieve` | Their rounds are `log₂ n`, or get shorter and shorter. Both have [a proof by hand](../../lib/std/cost/native/examples.hthr) |
+| `heapsort` | It is `n * log₂ n`: from a place, `sink` goes on to one more than twice as far |
+| `lz4` | A round copies as many bytes as a number says that it has read. The place in the output pays for that, and the search [doesn't get there yet](../../issues/times-that-are-still-by-hand.md) |
+| `find_word` | At each place where the first and the last byte fit, it compares the whole word. So `n * m`. Not looked into yet |
+| `queens`, `quicksort` | They call themselves. A bound is a recurrence as for `fibonacci` |
+| `copy`, `kruskal` | `by read` makes no code for them without help |
 
-Of the smaller ones, six go in steps of 8, 16 or 64, since they use the vector registers. This is what would bring the most: with steps and counting down, eight more of the 39 would need no word from anybody.
+### Loops that share a way
+
+`json_scan` goes through a text. Inside, one loop looks for the end of a string, and one for the end of a number:
+
+```heather
+while i < n {
+    …
+    if b == 34 {
+        let end = string_end(xs, n, i + 1, fits);        // a loop of its own
+        …
+        i := end + 1;
+    }
+    …
+}
+```
+
+There are at most `n` rounds outside, and each may have `n` inside. That gives `n²`, and it's true and far too much: the outer loop goes on where the inner one stopped, so no byte is gone past twice.
+
+**The idea is old, and is called amortized costs:** what is cheap saves something for what is dear. Here a *place* pays. Each byte that `i` goes past brings 68, and a round has to live on that. A round that skips a space goes past one byte, and must not cost more than 68. One that skips a string of 10 bytes goes past 12, so it has 816. Looking for the end of the string takes 9 of them for each byte. So nothing is ever owed, and after `n` bytes at most `68 * n` is spent, and 3 for the start and the end.
+
+**How Heather does that:**
+
+1. *It goes through the code once, with sums in place of numbers.* The place after a string is `j + 1`, where `j` is open: it is where the inner loop stopped. Of `j` it is known that `i + 1 <= j` and `j < n`, and of the time that `spent <= before + 9 * (j - (i + 1)) + …` ([walk.hthr](../../lib/std/cost/native/paying/walk.hthr)).
+2. *At the end of each round there is one question:* does `spent <= before + 68 * (new i - old i)` follow? That is an inequality between sums, and [a small solver](../../lib/std/cost/native/paying/sums.hthr) answers it. It removes the newest open number again and again, until none is left.
+3. *The 68 is searched for,* from the innermost loop outwards, and also which variable pays ([find.hthr](../../lib/std/cost/native/paying/find.hthr)). In a merge it is `i` in some rounds and `j` in the others. The search proves nothing and needs no proof, since what it finds is checked in step 2.
+4. *That the check is right is a theorem,* once for all code ([right.hthr](../../lib/std/cost/native/paying/right.hthr)).
+
+**A bound can have the answer in it.** `find_byte` stops where the byte is:
+
+```heather
+theorem find_byte_time: find_byte::native.time_le(operations, λ xs n c fits => 5 * (find_byte(xs, n, c, fits)).toNat() + 4) { find_byte::native.time_by_answer((), Refl()) }
+```
+
+At the end, the variable of the loop is what comes back. So the bound may speak of it, in place of `n`. That a run gives back what `find_byte` says is what `Native(find_byte)` is about, so the bound is a function of the arguments as always.
+
+**When which?** Counting multiplies: rounds times rounds, as in `9 * n * n`. Paying only adds up, and finds no products. Both take one line, so one tries the first and then the second.
 
 ## Several cost models
 
@@ -262,7 +307,7 @@ fn byte_comparisons → Prices {
     Prices { op: λ o => match o { compare(_, w) => match w { w8 => 1, _ => 0 }, _ => 0 }, test: 0, call: 0 }
 }
 
-theorem sort_comparisons: sort::native.time_le(byte_comparisons, λ xs n _ => (1 * n.toNat() + 1) * n.toNat()) { sort::native.time_counted(Refl()) }
+theorem sort_comparisons: sort::native.time_le(byte_comparisons, λ xs n _ => n.toNat() * n.toNat() + n.toNat()) { sort::native.time_counted(Refl()) }
 ```
 
 **The names.** What belongs to a function stands below its name: `fn add_up::native → Native(add_up) { by read }`, and then `add_up::native.time_le(…)`. This works today, and the new files use it. The old programs still have `lower_bound::native`.
@@ -329,7 +374,7 @@ Its time is inferred as `3 * n + 1`, for the code as it is read, and after today
 **Candidate 1: how the number grows.** The number is computed from the code, and one says only how it grows: "there is a `c` with `time <= c * (log₂ n + 1)`".
 
 - *What a person writes:* next to nothing, once the number is there. [`lower_bound_log`](../../lib/std/cost/native/examples.hthr) says that `9 * (log₂ n + 1) + 3` is `O(log n)`.
-- *True and misleading:* **on words everything is O(1).** `n` is below 2⁶⁴, so insertion sort never takes more than `(13 * 2 ^ 64 + 8) * 2 ^ 64 + 1`. That is a constant, and [`sort_constant`](../../lib/std/cost/native/examples.hthr) proves it. "There is a `c`" is true of each program on words that always ends, with any growth one likes.
+- *True and misleading:* **on words everything is O(1).** `n` is below 2⁶⁴, so insertion sort never takes more than `17 * 2 ^ 64 * 2 ^ 64 + 10 * 2 ^ 64 + 1`. That is a constant, and [`sort_constant`](../../lib/std/cost/native/examples.hthr) proves it. "There is a `c`" is true of each program on words that always ends, with any growth one likes.
 - *When the compiler changes:* `gauss` goes from `O(n)` to `O(1)`, and nobody touched the method.
 
 **Candidate 2: what the program does as it is written,** its rounds and its comparisons, as in [§3](#3-loops-counted-from-outside) and [§4](#4-a-function-beside-the-program).
@@ -367,7 +412,7 @@ Each has a recommendation, and `operations` does it that way today, where it can
 **195. How does something grow if a word has 64 bits?** See `sort_constant` above.
 
 - *A textbook* lets a word grow with the input: it has at least `log₂ n` bits, so that it can hold a place in the list. For each input size that is another machine.
-- *(a)* Theorems about compiled code say the number. *Recommended.* `(17 * n + 10) * n + 1` means something for `n = 1000`, and "O(n²)" doesn't.
+- *(a)* Theorems about compiled code say the number. *Recommended.* `17 * n * n + 10 * n + 1` means something for `n = 1000`, and "O(n²)" doesn't.
 - *(b)* The program is read once for each size of a word, and the theorem is about all of them. But then it's about programs that nobody runs, and the compiler has only words of 8, 16, 32 and 64 bits.
 
 **196. What does an addition of numbers of any size cost?** Take the millionth Fibonacci number, with a loop on ℕ: a million additions. But the result has 694,241 binary digits, or 10,848 words, and the numbers on the way are half as long. So about 5 billion words are added.

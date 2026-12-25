@@ -7,14 +7,10 @@ import std::world::text;
 import std::tactic::ground;
 
 // A table with what is known of it: it goes where the automaton `d` goes (`next_line`).
-struct SearchTable<S: DecEq>(d: Dfa<S>) {
+struct SearchTable<S>(d: Dfa<S>) {
     table: ByteTable,
     start: u64,
-    cuts: List<ℕ>,
-    even: S → Bool,
-    others: List<S>,
-    right: table.searches(d, cuts, even, others),
-    tells: Dfa::EvenOn(d, cuts, even),
+    right: table.Searches(d),
     first: start.toNat() = table.width,
 }
 
@@ -22,50 +18,50 @@ struct SearchTable<S: DecEq>(d: Dfa<S>) {
 fn Dfa::fits<S>(d: Dfa<S>, line: Text) → Bool { d.run(letters(line)) }
 
 namespace SearchTable {
-    theorem length(text: Text, small: len(text) < 2 ^ 64): (BitVec::ofNat(len(text)): u64).toNat() = len(text) { BitVec::toNat_ofNat(64, len(text), small) }
+    theorem length(text: Text, small: text.len() < 2 ^ 64): (BitVec::ofNat(text.len()): u64).toNat() = text.len() { BitVec::toNat_ofNat(64, text.len(), small) }
 
-    theorem fits(text: Text, small: len(text) < 2 ^ 64): (BitVec::ofNat(len(text)): u64).toNat() <= len(text) {
+    theorem fits(text: Text, small: text.len() < 2 ^ 64): (BitVec::ofNat(text.len()): u64).toNat() <= text.len() {
         have same := length(text, small);
         by omega
     }
 
     // Where the first line that fits ends, or 0 if there is none.
-    fn stop<S: DecEq>({ d: Dfa<S> }, t: SearchTable(d), text: Text, small: len(text) < 2 ^ 64) → u64 {
-        find_line(t.table.class, t.table.next, t.start, text, BitVec::ofNat(len(text)), 0, fits(text, small))
+    fn stop<S>({ d: Dfa<S> }, t: SearchTable(d), text: Text, small: text.len() < 2 ^ 64) → u64 {
+        find_line(t.table.class, t.table.next, t.start, text, BitVec::ofNat(text.len()), 0, fits(text, small))
     }
 
     // The table finds the next line. A text that is longer than all memory isn't its business.
-    fn next<S: DecEq>({ d: Dfa<S> }, t: SearchTable(d), text: Text) → Option<(line: Text, rest: Text)> {
-        if small: len(text) < 2 ^ 64 {
+    fn next<S>({ d: Dfa<S> }, t: SearchTable(d), text: Text) → Option<(line: Text, rest: Text)> {
+        if small: text.len() < 2 ^ 64 {
             let stop := t.stop(text, small);
-            if there: stop.toNat() <= len(text) {
-                if stop = 0 { None } else { Some((window(text, line_start(text, 0, stop, there).toNat(), stop.toNat()), window(text, stop.toNat(), len(text)))) }
+            if there: stop.toNat() <= text.len() {
+                if stop = 0 { None } else { Some((text.window(line_start(text, 0, stop, there).toNat(), stop.toNat()), text.window(stop.toNat(), text.len()))) }
             } else { first_line(d.fits, text) }
         } else { first_line(d.fits, text) }
     }
 
     // `next_line` for a whole text.
-    theorem stop_right<S: DecEq>({ d: Dfa<S> }, t: SearchTable(d), text: Text, small: len(text) < 2 ^ 64, there: t.stop(text, small).toNat() <= len(text)):
+    theorem stop_right<S>({ d: Dfa<S> }, t: SearchTable(d), text: Text, small: text.len() < 2 ^ 64, there: t.stop(text, small).toNat() <= text.len()):
         let stop := t.stop(text, small);
-    text.fitting(d.fits) = if stop = 0 { [] } else { [window(text, line_start(text, 0, stop, there).toNat(), stop.toNat()), ..Text::fitting(window(text, stop.toNat(), len(text)), d.fits)] }
+    text.fitting(d.fits) = if stop = 0 { [] } else { [text.window(line_start(text, 0, stop, there).toNat(), stop.toNat()), ..Text::fitting(text.window(stop.toNat(), text.len()), d.fits)] }
     {
-        have found := next_line(t.right, t.tells, t.start, t.first, text, BitVec::ofNat(len(text)), 0, fits(text, small), by omega, there);
+        have found := next_line(t.right, t.start, t.first, text, BitVec::ofNat(text.len()), 0, fits(text, small), by omega, there);
         rw(length(text, small)) in found;
-        have whole: window(text, 0, len(text)) = text := {
-            rw(window, index_sub_zero(len(text)), drop_zero(text));
+        have whole: text.window(0, text.len()) = text := {
+            rw(List::window, index_sub_zero(text.len()), drop_zero(text));
             take_len(text)
         };
         rw(whole) in found;
         found
     }
 
-    theorem next_right<S: DecEq>({ d: Dfa<S> }, t: SearchTable(d), text: Text): text.fitting(d.fits) = match t.next(text) {
+    theorem next_right<S>({ d: Dfa<S> }, t: SearchTable(d), text: Text): text.fitting(d.fits) = match t.next(text) {
         None => [],
         Some((line, rest)) => [line, ..rest.fitting(d.fits)],
     } {
         rw(next);
-        if small: len(text) < 2 ^ 64 {
-            if there: t.stop(text, small).toNat() <= len(text) {
+        if small: text.len() < 2 ^ 64 {
+            if there: t.stop(text, small).toNat() <= text.len() {
                 rw(t.stop_right(text, small, there));
                 if t.stop(text, small) = 0 { Refl() } else { Refl() }
             } else { first_line_right(d.fits, text) }
@@ -73,5 +69,5 @@ namespace SearchTable {
     }
 
     // **So it is a search like any other,** for the lines that `d` accepts.
-    fn search<S: DecEq>({ d: Dfa<S> }, t: SearchTable(d)) → LineSearch { LineSearch { fits: d.fits, next: t.next, right: t.next_right } }
+    fn search<S>({ d: Dfa<S> }, t: SearchTable(d)) → LineSearch { LineSearch { fits: d.fits, next: t.next, right: t.next_right } }
 }

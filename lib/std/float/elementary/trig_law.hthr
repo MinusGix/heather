@@ -20,14 +20,14 @@ fn trig_gamma(n: Nat) → Rat { trig_pattern(n).c }
 
 theorem pattern_step(n: Nat): And::<rSame(trig_sigma(Succ(n)), trig_gamma(n)), rSame(trig_gamma(Succ(n)), rneg(trig_sigma(n)))> = ⟨same_refl(trig_gamma(n)), same_refl(rneg(trig_sigma(n)))⟩;
 
-theorem pattern_bound(n: Nat): And::<rLe(rabs(trig_sigma(n)), rone()), rLe(rabs(trig_gamma(n)), rone())> {
+theorem pattern_bound(n: Nat): And::<rLe(trig_sigma(n).abs(), rone()), rLe(trig_gamma(n).abs(), rone())> {
     match n {
         Zero => ⟨ofNat_nonneg(1), rle_refl(rone())⟩,
-        Succ(i) with (ih) => ⟨ih.right, le_of_same_of_le(rabs(rneg(trig_sigma(i))), rabs(trig_sigma(i)), rone(), rabs_neg(trig_sigma(i)), ih.left)⟩,
+        Succ(i) with (ih) => ⟨ih.right, le_of_same_of_le(rneg(trig_sigma(i)).abs(), trig_sigma(i).abs(), rone(), rabs_neg(trig_sigma(i)), ih.left)⟩,
     }
 }
 
-fn sin_reach(B: Rat) → Rat { rmul(rabs(B), exp_reach(rabs(B))) }
+fn sin_reach(B: Rat) → Rat { rmul(B.abs(), exp_reach(B.abs())) }
 
 fn cos_reach(B: Rat) → Rat { radd(rone(), sin_reach(B)) }
 
@@ -94,7 +94,7 @@ theorem cos_term_respects(a, b: Rat, h: rSame(a, b), n: Nat): rSame(series_term(
     }
 }
 
-theorem series_neg_samples(s, t: Series, h: Pi(|k: Nat| rSame(series_sum(s, k), rneg(series_sum(t, k)))), m, n: Nat): rLe(rabs(rsub(series_sample(s, m), rneg(series_sample(t, n)))), radd(rzero(), errsum(m, n))) {
+theorem series_neg_samples(s, t: Series, h: Pi(|k: Nat| rSame(series_sum(s, k), rneg(series_sum(t, k)))), m, n: Nat): rLe(rsub(series_sample(s, m), rneg(series_sample(t, n))).abs(), radd(rzero(), errsum(m, n))) {
     let i = series_index(s, m);
     let j = series_index(t, n);
     let a = series_sample(s, m);
@@ -103,7 +103,7 @@ theorem series_neg_samples(s, t: Series, h: Pi(|k: Nat| rSame(series_sum(s, k), 
     let v = series_sum(t, i + j);
     let p = dist_reverse(u, a, inv_pow2(m), series_after(s, m, i + j, le_add_l(i, j)));
     let q = cdist_respects(u, rneg(b), rneg(v), rneg(b), inv_pow2(n), h(i + j), same_refl(rneg(b)), neg_samples(v, b, inv_pow2(n), series_after(t, n, i + j, le_add_r(i, j))));
-    le_of_same_r(rabs(rsub(a, rneg(b))), errsum(m, n), radd(rzero(), errsum(m, n)), rzero_add(errsum(m, n)), dist_join(a, u, rneg(b), inv_pow2(m), inv_pow2(n), p, q))
+    le_of_same_r(rsub(a, rneg(b)).abs(), errsum(m, n), radd(rzero(), errsum(m, n)), rzero_add(errsum(m, n)), dist_join(a, u, rneg(b), inv_pow2(m), inv_pow2(n), p, q))
 }
 
 theorem series_neg_of_sums(s, t: Series, h: Pi(|k: Nat| rSame(series_sum(s, k), rneg(series_sum(t, k))))): RealSame(series_real(s), real_neg(series_real(t))) = real_equal(series_real(s), real_neg(series_real(t)), series_neg_samples(s, t, h));

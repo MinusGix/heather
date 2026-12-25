@@ -47,7 +47,7 @@ fn sink(n: Nat, a: &mut Buffer(u32, n), start, m: u64, fits: m.toNat() <= n) →
 // Functions that others call need these two lines to be compiled.
 
 
-fn heapsort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
+fn heapsort(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
     let mut a = Buffer::mk(xs, fits);
     let mut i = n >> 1;
     while 0 < i {
@@ -55,7 +55,7 @@ fn heapsort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
         sink(n.toNat(), &mut a, i, n, by omega);
     }
     let mut m = n;
-    while 1 < m && m <= n {
+    while 1 < m {
         m := m - 1;
         let x = a[0];
         a[0] := a[m];

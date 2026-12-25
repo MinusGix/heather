@@ -6,16 +6,14 @@ import std::text::edit_row;
 
 fn smaller(a, b: u32) → u32 { if a < b { a } else { b } }
 
-fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))) → u32 {
-    let mut r: Buffer(u32, Succ(len(ys))) = Buffer::mk(row, room);
+fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: ys.len() < row.len(), small: Fits<u64>(row.len())) → u32 {
+    let mut r: Buffer(u32, Succ(ys.len())) = Buffer::mk(row, room);
     let mut k: u64 = 0;
-    while k.toNat() < len(ys) {
+    while k.toNat() < ys.len() {
         r[k] := k.resize(32);
         k := k + 1;
     }
-    if k.toNat() < Succ(len(ys)) {
-        r[k] := k.resize(32);
-    }
+    r[k] := k.resize(32);
     let mut i: u32 = 0;
     for x in xs {
         let mut corner = i;
@@ -23,7 +21,7 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
         let mut left = i;
         r[0] := i;
         let mut j: u64 = 0;
-        while j.toNat() < len(ys) {
+        while j.toNat() < ys.len() {
             let above = r[j + 1];
             left := smaller(smaller(above, left) + 1, corner + if x == ys[j] { 0 } else { 1 });
             r[j + 1] := left;
@@ -31,8 +29,8 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small
             j := j + 1;
         }
     }
-    if k.toNat() < Succ(len(ys)) { r[k] } else { 0 }
+    r[k]
 }
 
 // It is the library's `EditRow::distance`. `EditRow::distance_is` proves that this is the least number of edits.
-theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: len(ys) < len(row), small: Fits<u64>(len(row))): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
+theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: ys.len() < row.len(), small: Fits<u64>(row.len())): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }

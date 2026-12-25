@@ -15,7 +15,6 @@ Tested: f65710212, which has claude/style-d71c8c 872f4c5c8 in it. `scripts/test`
 
 ## Remaining
 - Spaces, bases and the dimension are a [trial](../docs/library/matrices/4-spaces.hthr), and go into the library when Minus has read it (question 236).
-- [[rw-computes-before-it-says-no]]: the main reason why proofs about places in a matrix cost more than they should ([table](../docs/library/matrices-design.md#what-it-costs)).
 - [[read-an-array-whose-size-is-a-word]], so that the program for any size compiles without writing down the size.
 - Blocks, and the backwards pass of a linear layer as a user.
 

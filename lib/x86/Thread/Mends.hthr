@@ -86,9 +86,9 @@ namespace Unread {
     theorem bind({ α, β: Sort }, x: Act(α), y: α → Act(β), h: Unread<_>(x), g: (a: α) → Unread<_>(y(a))): Unread<_>(Act::bind(x, y)) {
         let after = |o: Outcome<α>| {
             let b = y(o.value, o.view);
-            Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+            Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
         };
-        Unread(reads = |v, m| map_eq(after, _, _, h.reads(v, m)).trans(map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, (g((x(v)).value)).reads((x(v)).view, m))), writes = |v| (g((x(v)).value)).writes((x(v)).view).trans(h.writes(v)))
+        Unread(reads = |v, m| map_eq(after, _, _, h.reads(v, m)).trans(map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = (x(v)).needs ++ b.needs), _, _, (g((x(v)).value)).reads((x(v)).view, m))), writes = |v| (g((x(v)).value)).writes((x(v)).view).trans(h.writes(v)))
     }
 
     theorem gpr(g: Gpr): Unread<_>(Act::gpr(g)) {
@@ -295,10 +295,10 @@ namespace Mends {
             let o = x(v);
             let after = |o: Outcome<α>| {
                 let b = y(o.value, u', o.view);
-                Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+                Outcome(value = b.value, view = b.view, needs = o.needs ++ b.needs)
             };
             have k: Outcome::Alike(y(o.value, u', o.view with { mem = m }), y(o.value, u', o.view)) = g(o.value)(u, u', o.view, m, |la| eq_subst_r(|old: Bytewise| Or::<m(la) == old(la), m(la) == (y(o.value, u, o.view)).view.mem(la)>, h.writes(v).symm, between(la)));
-            eq_subst_r(|z: Outcome<Unit>| Outcome::Alike(z, after(o)), map_eq(after, _, _, h.reads(v, m)).symm, Outcome::Alike(view = k.view, needs = map_eq(append(o.needs), _, _, k.needs)))
+            eq_subst_r(|z: Outcome<Unit>| Outcome::Alike(z, after(o)), map_eq(after, _, _, h.reads(v, m)).symm, Outcome::Alike(view = k.view, needs = map_eq(List::append(o.needs), _, _, k.needs)))
         }
     }
 

@@ -1,0 +1,116 @@
+// **A program with the memory that asks Linux.** Its routines, in Heather and compiled, and what follows if a program has them:
+// `In_code`, all that the step asks of a heap. `fixed_in_program` has the same for a room of a fixed size.
+import native::native::{ Linked };
+import self::growing_code;
+import self::parts_in_memory;
+import self::fixed_in_program;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // Each after those that it calls.
+            fn growing_parts → List<Part> { [part(growing_at::native), part(heap_run::native), part(heap_mark::native), part(heap_take_run::native), part(heap_take::native), part(room_take::native), part(piece_take::native), part(Native::space_take::native), part(growing_take_in::native), part(growing_take_any::native), part(Native::space_ask::native), part(growing_grow::native), part(growing_put::native), part(growing_begin::native), part(new_heap::native), part(piece_new::native), part(Native::space_new::native), part(growing_add::native), part(growing_add_large::native), part(growing_take_more::native), part(growing_take_new::native), part(growing_take::native), part(heap_give::native), part(heap_give_run::native), part(room_give::native), part(piece_give::native), part(Native::space_give::native), part(growing_give::native), part(growing_block_take::native), part(growing_block_give::native), part(growing_word::native), part(growing_set_word::native)] }
+
+            // Some of them work on a part of the memory, and are called through a second entrance. These have names of their own, and no
+            // routine of the program may have one. The compiler doesn't make the last one: it asks Linux for more.
+            fn entered → List<Native::Routine> { [Entrance::outside(through(piece_take::native, [w, w])), Entrance::outside(through(piece_new::native, [w])), Entrance::outside(through(piece_give::native, [w, w, w])), Given::routine(asks_more)] }
+
+            // None of these names is one of a routine in the program.
+            fn none_named(parts: List<Part>, fs: List<Native::Routine>) → Bool {
+                match fs {
+                    Nil => true,
+                    Cons(f, _) with (rest) => Bool::and(Bool::not(is_named(parts, f.name)), rest),
+                }
+            }
+
+            theorem not_named(parts: List<Part>, fs: List<Native::Routine>, f: Native::Routine): none_named(parts, fs) = true → ∀ i: ℕ, fs.get(i) = Some(f) → program_of(parts)(f) = None {
+                match fs {
+                    Nil => λ _ _ no => Option::none_ne_some(_, no, _),
+                    Cons(g, _) with (rest) => λ all i => {
+                        let b := and_both(_, _, all);
+                        match i {
+                            Zero => λ is => not_there(parts, f)((mapped(λ(g: Native::Routine) => is_named(parts, g.name), (Option::some_inj(_, _, is)).symm)).trans(not_true(_)(b.fst))),
+                            Succ(i) => λ is => rest(b.snd, i, is),
+                        }
+                    }
+                }
+            }
+
+            // What is known of a program that has them.
+            struct Has_growing(parts: List<Part>) {
+                all: ∀ x: Part, ∀ i: ℕ, growing_parts.get(i) = Some(x) → program_of(parts)(x.f) = Some(x.code),
+                doors: none_named(parts, entered) = true
+            }
+
+            fn has_growing_at(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_at::native, program_of(parts)) { Native::link(growing_at::native, program_of(parts), h.all(_, 0, Refl()), ()) }
+
+            fn has_heap_run(parts: List<Part>, h: Has_growing(parts)) → Linked(heap_run::native, program_of(parts)) { Native::link(heap_run::native, program_of(parts), h.all(_, 1, Refl()), ()) }
+
+            fn has_heap_mark(parts: List<Part>, h: Has_growing(parts)) → Linked(heap_mark::native, program_of(parts)) { Native::link(heap_mark::native, program_of(parts), h.all(_, 2, Refl()), ()) }
+
+            fn has_heap_take_run(parts: List<Part>, h: Has_growing(parts)) → Linked(heap_take_run::native, program_of(parts)) { Native::link(heap_take_run::native, program_of(parts), h.all(_, 3, Refl()), (has_heap_mark(parts, h), ())) }
+
+            fn has_heap_take(parts: List<Part>, h: Has_growing(parts)) → Linked(heap_take::native, program_of(parts)) { Native::link(heap_take::native, program_of(parts), h.all(_, 4, Refl()), (has_heap_mark(parts, h), ())) }
+
+            fn has_room_take(parts: List<Part>, h: Has_growing(parts)) → Linked(room_take::native, program_of(parts)) { Native::link(room_take::native, program_of(parts), h.all(_, 5, Refl()), (has_heap_run(parts, h), (has_heap_take_run(parts, h), (has_heap_take(parts, h), ())))) }
+
+            fn has_piece_take(parts: List<Part>, h: Has_growing(parts)) → Linked(piece_take::native, program_of(parts)) { Native::link(piece_take::native, program_of(parts), h.all(_, 6, Refl()), (has_room_take(parts, h), ())) }
+
+            fn has_space_take(parts: List<Part>, h: Has_growing(parts)) → Linked(Native::space_take::native, program_of(parts)) { Native::link(Native::space_take::native, program_of(parts), h.all(_, 7, Refl()), (not_named(parts, entered, _)(h.doors, 0, Refl()), has_piece_take(parts, h))) }
+
+            fn has_growing_take_in(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_take_in::native, program_of(parts)) { Native::link(growing_take_in::native, program_of(parts), h.all(_, 8, Refl()), (has_growing_at(parts, h), (has_space_take(parts, h), ()))) }
+
+            fn has_growing_take_any(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_take_any::native, program_of(parts)) { Native::link(growing_take_any::native, program_of(parts), h.all(_, 9, Refl()), (has_growing_at(parts, h), (has_growing_take_in(parts, h), ()))) }
+
+            fn has_space_ask(parts: List<Part>, h: Has_growing(parts)) → Linked(Native::space_ask::native, program_of(parts)) { Native::link(Native::space_ask::native, program_of(parts), h.all(_, 10, Refl()), not_named(parts, entered, _)(h.doors, 3, Refl())) }
+
+            fn has_growing_grow(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_grow::native, program_of(parts)) { Native::link(growing_grow::native, program_of(parts), h.all(_, 11, Refl()), (has_space_ask(parts, h), ())) }
+
+            fn has_growing_put(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_put::native, program_of(parts)) { Native::link(growing_put::native, program_of(parts), h.all(_, 12, Refl()), ()) }
+
+            fn has_growing_begin(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_begin::native, program_of(parts)) { Native::link(growing_begin::native, program_of(parts), h.all(_, 13, Refl()), (has_growing_grow(parts, h), (has_growing_put(parts, h), ()))) }
+
+            fn has_new_heap(parts: List<Part>, h: Has_growing(parts)) → Linked(new_heap::native, program_of(parts)) { Native::link(new_heap::native, program_of(parts), h.all(_, 14, Refl()), ()) }
+
+            fn has_piece_new(parts: List<Part>, h: Has_growing(parts)) → Linked(piece_new::native, program_of(parts)) { Native::link(piece_new::native, program_of(parts), h.all(_, 15, Refl()), (has_new_heap(parts, h), ())) }
+
+            fn has_space_new(parts: List<Part>, h: Has_growing(parts)) → Linked(Native::space_new::native, program_of(parts)) { Native::link(Native::space_new::native, program_of(parts), h.all(_, 16, Refl()), (not_named(parts, entered, _)(h.doors, 1, Refl()), has_piece_new(parts, h))) }
+
+            fn has_growing_add(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_add::native, program_of(parts)) { Native::link(growing_add::native, program_of(parts), h.all(_, 17, Refl()), (has_growing_grow(parts, h), (has_growing_at(parts, h), (has_space_new(parts, h), (has_growing_put(parts, h), ()))))) }
+
+            fn has_growing_add_large(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_add_large::native, program_of(parts)) { Native::link(growing_add_large::native, program_of(parts), h.all(_, 18, Refl()), (has_growing_add(parts, h), ())) }
+
+            fn has_growing_take_more(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_take_more::native, program_of(parts)) { Native::link(growing_take_more::native, program_of(parts), h.all(_, 19, Refl()), (has_growing_at(parts, h), (has_growing_add_large(parts, h), (has_growing_take_in(parts, h), ())))) }
+
+            fn has_growing_take_new(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_take_new::native, program_of(parts)) { Native::link(growing_take_new::native, program_of(parts), h.all(_, 20, Refl()), (has_growing_begin(parts, h), (has_growing_take_more(parts, h), ()))) }
+
+            fn has_growing_take(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_take::native, program_of(parts)) { Native::link(growing_take::native, program_of(parts), h.all(_, 21, Refl()), (has_growing_take_any(parts, h), (has_growing_take_new(parts, h), ()))) }
+
+            fn has_heap_give(parts: List<Part>, h: Has_growing(parts)) → Linked(heap_give::native, program_of(parts)) { Native::link(heap_give::native, program_of(parts), h.all(_, 22, Refl()), (has_heap_mark(parts, h), ())) }
+
+            fn has_heap_give_run(parts: List<Part>, h: Has_growing(parts)) → Linked(heap_give_run::native, program_of(parts)) { Native::link(heap_give_run::native, program_of(parts), h.all(_, 23, Refl()), (has_heap_give(parts, h), ())) }
+
+            fn has_room_give(parts: List<Part>, h: Has_growing(parts)) → Linked(room_give::native, program_of(parts)) { Native::link(room_give::native, program_of(parts), h.all(_, 24, Refl()), (has_heap_give(parts, h), (has_heap_give_run(parts, h), ()))) }
+
+            fn has_piece_give(parts: List<Part>, h: Has_growing(parts)) → Linked(piece_give::native, program_of(parts)) { Native::link(piece_give::native, program_of(parts), h.all(_, 25, Refl()), (has_room_give(parts, h), ())) }
+
+            fn has_space_give(parts: List<Part>, h: Has_growing(parts)) → Linked(Native::space_give::native, program_of(parts)) { Native::link(Native::space_give::native, program_of(parts), h.all(_, 26, Refl()), (not_named(parts, entered, _)(h.doors, 2, Refl()), has_piece_give(parts, h))) }
+
+            fn has_growing_give(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_give::native, program_of(parts)) { Native::link(growing_give::native, program_of(parts), h.all(_, 27, Refl()), (has_growing_at(parts, h), (has_space_give(parts, h), ()))) }
+
+            fn has_growing_block_take(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_block_take::native, program_of(parts)) { Native::link(growing_block_take::native, program_of(parts), h.all(_, 28, Refl()), (has_growing_take(parts, h), ())) }
+
+            fn has_growing_block_give(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_block_give::native, program_of(parts)) { Native::link(growing_block_give::native, program_of(parts), h.all(_, 29, Refl()), (has_growing_give(parts, h), ())) }
+
+            fn has_growing_word(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_word::native, program_of(parts)) { Native::link(growing_word::native, program_of(parts), h.all(_, 30, Refl()), (has_growing_at(parts, h), ())) }
+
+            fn has_growing_set_word(parts: List<Part>, h: Has_growing(parts)) → Linked(growing_set_word::native, program_of(parts)) { Native::link(growing_set_word::native, program_of(parts), h.all(_, 31, Refl()), (has_growing_put(parts, h), ())) }
+
+            // A heap that has asked for nothing yet. `linux` is what Linux will answer.
+            fn growing_heap(linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts)) → In_code::<Growing>(growing_code, Returns(program_of(parts))) { growing_in_code(Growing::new(linux), program_of(parts), has_growing_block_take(parts, h), has_growing_block_give(parts, h), has_growing_word(parts, h), has_growing_set_word(parts, h)) }
+
+            // It has no blocks.
+            theorem growing_is_new(linux: std::world::thing::Thing, parts: List<Part>, h: Has_growing(parts)): (growing_heap(linux, parts, h)).is_.Holds(Growing::new(linux), no_blocks) { ⟨(), HasBlocks::mk(Nil, _, Growing::begins(linux), λ _ => Refl())⟩ }
+        }
+    }
+}

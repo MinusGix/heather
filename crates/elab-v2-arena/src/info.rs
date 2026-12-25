@@ -57,6 +57,8 @@ pub(super) struct RawNote {
     ty: Option<E>,
     ctx: Vec<(Option<SymId>, E)>,
     lets: Vec<(Option<SymId>, usize, E, E)>,
+    /// What the loops around this place are called by, and what they keep.
+    around: (Vec<(usize, SymId)>, Vec<kept::Known>),
 }
 
 impl Elab<'_, '_> {
@@ -71,6 +73,7 @@ impl Elab<'_, '_> {
             ty: Some(expected),
             ctx: self.ctx.clone(),
             lets: self.lets.clone(),
+            around: (self.starts.clone(), self.kept_at.clone()),
         });
     }
 
@@ -85,6 +88,7 @@ impl Elab<'_, '_> {
             ty: Some(ty),
             ctx: self.ctx.clone(),
             lets: Vec::new(),
+            around: (self.starts.clone(), Vec::new()),
         });
     }
 
@@ -99,12 +103,13 @@ impl Elab<'_, '_> {
             ty: None,
             ctx: self.ctx.clone(),
             lets: self.lets.clone(),
+            around: (self.starts.clone(), self.kept_at.clone()),
         });
     }
 
     #[cold]
     pub(super) fn note_member(&mut self, span: s::Span, id: u32) {
-        self.notes.push(RawNote { kind: InfoKind::Member(id), span, ty: None, ctx: Vec::new(), lets: Vec::new() });
+        self.notes.push(RawNote { kind: InfoKind::Member(id), span, ty: None, ctx: Vec::new(), lets: Vec::new(), around: Default::default() });
     }
 
     /// Record parameter types on their header names and the full Pi-closed
@@ -119,6 +124,7 @@ impl Elab<'_, '_> {
                 ty: Some(self.ctx[i].1),
                 ctx: self.ctx[..i].to_vec(),
                 lets: Vec::new(),
+                around: Default::default(),
             });
         }
         // Build the full Pi-closed type in an aside so recording never mutates
@@ -163,6 +169,7 @@ impl Elab<'_, '_> {
         }
         let saved_ctx = std::mem::take(self.ctx);
         let saved_lets = std::mem::take(&mut self.lets);
+        let saved_around = (std::mem::take(&mut self.starts), std::mem::take(&mut self.kept_at));
         #[allow(clippy::type_complexity)]
         let mut seen: BTreeSet<(InfoKind, u32, u32, Option<String>, Vec<(String, String)>)> =
             BTreeSet::new();
@@ -170,6 +177,7 @@ impl Elab<'_, '_> {
         for note in notes {
             *self.ctx = note.ctx;
             self.lets = note.lets;
+            (self.starts, self.kept_at) = note.around;
             let ty = match note.kind {
                 InfoKind::Member(id) => Some(self.module.global_name(id)),
                 _ => note.ty.map(|t| {
@@ -196,6 +204,7 @@ impl Elab<'_, '_> {
         }
         *self.ctx = saved_ctx;
         self.lets = saved_lets;
+        (self.starts, self.kept_at) = saved_around;
         self.module.extend_info(items);
     }
     /// Run `f` and harvest recorded info items on both `Ok` and `Err` before

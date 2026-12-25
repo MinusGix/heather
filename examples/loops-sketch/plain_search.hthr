@@ -7,12 +7,12 @@ import std::loop;
 import std::finite::compare;
 import std::tactic::ground;
 
-// The first place in a sorted list that doesn't go before `key`. The test says `hi <= len(xs)` only because `omega` has no
-// other way to know it: a loop can't say yet what it keeps.
+// The first place in a sorted list that doesn't go before `key`. Each round keeps
+// `hi <= xs.len()`, so `xs[m]` is in the list. Heather finds that by itself.
 fn lower_bound<A: Compare>(xs: List<A>, key: A) → ℕ {
     let mut lo := 0;
-    let mut hi := len(xs);
-    while lo < hi && hi <= len(xs) {
+    let mut hi := xs.len();
+    while lo < hi {
         let m := (lo + hi) / 2;
         if xs[m] < key {
             lo := m + 1;
@@ -23,23 +23,23 @@ fn lower_bound<A: Compare>(xs: List<A>, key: A) → ℕ {
     lo
 }
 
-fn Sorted<A: Compare>(xs: List<A>) → Sort { ∀ j < len(xs), ∀ i <= j, xs[i] <= xs[j] }
+fn Sorted<A: Compare>(xs: List<A>) → Sort { ∀ j < xs.len(), ∀ i <= j, xs[i] <= xs[j] }
 
 // What is known while the places from `lo` up to `hi` are left.
 struct Found<A: Compare>(xs: List<A>, key: A, from, to: ℕ) {
     order: from <= to,
-    inside: to <= len(xs),
+    inside: to <= xs.len(),
     left: ∀ i < from, xs[i] < key,
-    right: ∀ i < len(xs), to <= i → key <= xs[i],
+    right: ∀ i < xs.len(), to <= i → key <= xs[i],
 }
 
 // The middle goes before `key`, so all up to it do.
-theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m: ℕ }, { here: m < len(xs) }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), high: m < hi, less: xs[m] < key): Found(xs, key, m + 1, hi) {
+theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m: ℕ }, { here: m < xs.len() }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), high: m < hi, less: xs[m] < key): Found(xs, key, m + 1, hi) {
     Found { order: by omega, inside: known.inside, left: λ i early => A.lt_of_le_of_lt(sorted(m, here, i, by omega), less), right: known.right }
 }
 
 // It doesn't, and neither does what stands after it.
-theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m: ℕ }, { here: m < len(xs) }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), low: lo <= m, high: m < hi, no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
+theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m: ℕ }, { here: m < xs.len() }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), low: lo <= m, high: m < hi, no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
     Found { order: low, inside: by omega, left: known.left, right: λ i h late => A.le_trans(A.le_of_not_lt(no), sorted(i, h, m, late)) }
 }
 

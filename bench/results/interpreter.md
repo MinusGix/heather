@@ -1,7 +1,7 @@
 # interpreter: one of ten things in each round, and nobody knows which
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-25 02:33 UTC, commit ffca562f7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The compiler makes a tree of the ten tests, so there are at most four of them ([how](../../docs/native/compiler-design.md#one-word-against-many-numbers)). gcc jumps through a table. One after the other it was 10.3 cycles.
@@ -10,9 +10,9 @@ Cycles for one instruction: the middle of four places for the code, and from the
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 7.47 (7.13–8.19) | 7.19 (6.88–7.77) | 7.16 (7.01–8.27) | 6.63 (6.40–6.76) |
-| 65,536 | 7.69 (7.37–8.41) | 7.40 (7.30–8.10) | 7.46 (7.32–8.82) | 6.99 (6.90–7.11) |
-| 1,048,576 | 7.99 (7.57–8.72) | 7.66 (7.50–8.30) | 7.69 (7.52–9.48) | 7.15 (7.01–7.30) |
+| 4,096 | 7.74 (7.21–8.19) | 7.18 (6.88–7.85) | 7.19 (7.04–8.62) | 6.76 (6.52–6.87) |
+| 65,536 | 8.18 (7.53–8.37) | 7.49 (6.93–7.93) | 7.33 (7.27–8.82) | 7.01 (6.87–7.15) |
+| 1,048,576 | 8.54 (7.72–9.15) | 7.66 (7.51–8.43) | 7.64 (7.51–10.46) | 7.22 (7.05–7.28) |
 | instructions | 24.42 | 23.23 | 23.23 | 18.65 |
 | bytes of code | 878 | 288 | 288 | 233 |
 

@@ -20,6 +20,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Tree;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::take };
 
 // The memory that a program may look at, and the addresses that it may load from. A program that is
 // known to load only from some of them can run while the others change.
@@ -232,7 +234,7 @@ namespace Prog {
     // The two lists have the same elements, some perhaps more often.
     fn SameMembers<α>(xs, ys: List<α>) → Sort { (x: α) → Iff::<Member<_>(x, xs), Member<_>(x, ys)> }
 
-    theorem member_insert<α>(x, a: α, i: Nat, xs: List<α>): Iff::<Member<_>(x, append(List::take(i, xs), Cons(a, List::drop(i, xs)))), Member<_>(x, Cons(a, xs))> {
+    theorem member_insert<α>(x, a: α, i: Nat, xs: List<α>): Iff::<Member<_>(x, List::take(i, xs) ++ Cons(a, List::drop(i, xs))), Member<_>(x, Cons(a, xs))> {
         match i generalizing (xs) {
             Zero => ⟨λ h => h, λ h => h⟩,
             Succ(j) => match xs {

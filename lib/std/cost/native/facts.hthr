@@ -1,6 +1,7 @@
-// Which of two values is less, as the code has tested it.
+// How far apart two values are at least, as the code has tested it.
 //
-// A fact is about two places: `(4, 2)` says that place 4 holds less than place 2. Where control
+// A fact is about two places and a number: `4 + 1 <= 2` says that place 4 holds at least 1 less than
+// place 2, so it is what `i < n` tests. `i <= n` is the same with 0, and `¬(i <= n)` is `n + 1 <= i`. Where control
 // can come from two sides, only what both say is known (`common`). A side that is never taken
 // says everything, so it takes nothing away.
 import std::core;
@@ -10,38 +11,42 @@ import native::scope;
 
 namespace Native {
     // ## Facts
-    // The place with the first number holds less than the place with the second.
-    fn Less → Sort { Pair<ℕ, ℕ> }
+    // Place `low` holds at least `gap` less than place `high`.
+    struct Apart {
+        low: ℕ,
+        high: ℕ,
+        gap: ℕ
+    }
 
     // `None` is every fact at once: what cannot be true implies it.
-    fn Facts → Sort { Option<List<Less()>> }
+    fn Facts → Sort { Option<List<Apart>> }
 
     fn no_facts → Facts() { Some([]) }
 
-    fn same_fact(x, y: Less()) → Bool { same(x.fst, y.fst) && same(x.snd, y.snd) }
+    fn same_fact(x, y: Apart) → Bool { same(x.low, y.low) && same(x.high, y.high) && same(x.gap, y.gap) }
 
-    fn among(xs: List<Less()>, x: Less()) → Bool {
+    fn among(xs: List<Apart>, x: Apart) → Bool {
         match xs {
             Nil => false,
             Cons(y, _) with (rest) => same_fact(x, y) || rest,
         }
     }
 
-    fn with_if(b: Bool, x: Less(), xs: List<Less()>) → List<Less()> {
+    fn with_if(b: Bool, x: Apart, xs: List<Apart>) → List<Apart> {
         match b {
             true => Cons(x, xs),
             false => xs,
         }
     }
 
-    fn kept(p: Less() → Bool, xs: List<Less()>) → List<Less()> {
+    fn kept(p: Apart → Bool, xs: List<Apart>) → List<Apart> {
         match xs {
             Nil => [],
             Cons(x, _) with (rest) => with_if(p(x), x, rest),
         }
     }
 
-    fn Facts::filter(f: Facts(), p: Less() → Bool) → Facts() {
+    fn Facts::filter(f: Facts(), p: Apart → Bool) → Facts() {
         match f {
             None => None,
             Some(xs) => Some(kept(p, xs)),
@@ -65,24 +70,33 @@ namespace Native {
             None => None,
             Some(xs) => match g {
                 None => None,
-                Some(ys) => Some(append(kept(λ y => ! among(xs, y), ys), xs)),
+                Some(ys) => Some(kept(λ y => ! among(xs, y), ys) ++ xs),
             },
         }
     }
 
-    fn All(P: Less() → Sort, f: Facts()) → Sort {
+    fn All(P: Apart → Sort, f: Facts()) → Sort {
         match f {
             None => Empty,
-            Some(xs) => ∀ x: Less(), among(xs, x) = true → P(x),
+            Some(xs) => ∀ x: Apart, among(xs, x) = true → P(x),
         }
     }
 
-    theorem same_fact_is({ x, y: Less() }, h: same_fact(x, y) = true): x = y {
-        let both := Bool::and_true_split(_, _, h);
-        both_same(same_sound(_, _, both.left), same_sound(_, _, both.right))
+    theorem same_fact_is({ x, y: Apart }, h: same_fact(x, y) = true): x = y {
+        let ⟨both, gap⟩ := Bool::and_true_split(_, _, h);
+        let ⟨low, high⟩ := Bool::and_true_split(_, _, both);
+        match (x, y) {
+            (Apart::mk(a, b, c), Apart::mk(d, e, f)) => {
+                have low: a = d := same_sound(_, _, low);
+                have high: b = e := same_sound(_, _, high);
+                have gap: c = f := same_sound(_, _, gap);
+                rw(low, high, gap);
+                Refl()
+            },
+        }
     }
 
-    theorem among_with_if(b: Bool, y: Less(), xs: List<Less()>, x: Less()): among(with_if(b, y, xs), x) = true → (x = y ∧ b = true) ∨ among(xs, x) = true {
+    theorem among_with_if(b: Bool, y: Apart, xs: List<Apart>, x: Apart): among(with_if(b, y, xs), x) = true → (x = y ∧ b = true) ∨ among(xs, x) = true {
         match b {
             true => λ h => match Bool::or_true_split(same_fact(x, y), _, h) {
                 Inl(is) => Inl(⟨same_fact_is(is), Refl()⟩),
@@ -92,9 +106,9 @@ namespace Native {
         }
     }
 
-    theorem same_fact_self(x: Less()): same_fact(x, x) = true { (Bool::and_true_iff(_, _)).mpr(⟨same_self(_), same_self(_)⟩) }
+    theorem same_fact_self(x: Apart): same_fact(x, x) = true { (Bool::and_true_iff(_, _)).mpr(⟨(Bool::and_true_iff(_, _)).mpr(⟨same_self(_), same_self(_)⟩), same_self(_)⟩) }
 
-    theorem among_kept(p: Less() → Bool, xs: List<Less()>, x: Less()): among(kept(p, xs), x) = true → among(xs, x) = true ∧ p(x) = true {
+    theorem among_kept(p: Apart → Bool, xs: List<Apart>, x: Apart): among(kept(p, xs), x) = true → among(xs, x) = true ∧ p(x) = true {
         match xs {
             Nil => λ h => impossible_ft(h),
             Cons(y, xs) with (ih) => λ h => match among_with_if(p(y), y, kept(p, xs), x, h) {
@@ -110,7 +124,7 @@ namespace Native {
         }
     }
 
-    theorem among_append(xs, ys: List<Less()>, x: Less()): among(append(xs, ys), x) = true → among(xs, x) = true ∨ among(ys, x) = true {
+    theorem among_append(xs, ys: List<Apart>, x: Apart): among(xs ++ ys, x) = true → among(xs, x) = true ∨ among(ys, x) = true {
         match xs {
             Nil => λ h => Inr(h),
             Cons(y, xs) with (ih) => λ h => match Bool::or_true_split(same_fact(x, y), _, h) {
@@ -123,14 +137,14 @@ namespace Native {
         }
     }
 
-    theorem all_map({ P, Q: Less() → Sort }, f: ∀ x: Less(), P(x) → Q(x), g: Facts(), h: All(P, g)): All(Q, g) {
+    theorem all_map({ P, Q: Apart → Sort }, f: ∀ x: Apart, P(x) → Q(x), g: Facts(), h: All(P, g)): All(Q, g) {
         match g generalizing (h) {
             None => h,
             Some(_) => λ x is => f(x, h(x, is)),
         }
     }
 
-    theorem all_filter({ P, Q: Less() → Sort }, p: Less() → Bool, f: ∀ x: Less(), P(x) → p(x) = true → Q(x), g: Facts(), h: All(P, g)): All(Q, g.filter(p)) {
+    theorem all_filter({ P, Q: Apart → Sort }, p: Apart → Bool, f: ∀ x: Apart, P(x) → p(x) = true → Q(x), g: Facts(), h: All(P, g)): All(Q, g.filter(p)) {
         match g generalizing (h) {
             None => h,
             Some(xs) => λ x is => {
@@ -140,7 +154,7 @@ namespace Native {
         }
     }
 
-    theorem common_left(P: Less() → Sort, f, g: Facts(), h: All(P, f)): All(P, f.common(g)) {
+    theorem common_left(P: Apart → Sort, f, g: Facts(), h: All(P, f)): All(P, f.common(g)) {
         match f generalizing (h) {
             None => match h {},
             Some(xs) => match g {
@@ -150,7 +164,7 @@ namespace Native {
         }
     }
 
-    theorem common_right(P: Less() → Sort, f, g: Facts(), h: All(P, g)): All(P, f.common(g)) {
+    theorem common_right(P: Apart → Sort, f, g: Facts(), h: All(P, g)): All(P, f.common(g)) {
         match f {
             None => h,
             Some(xs) => match g generalizing (h) {
@@ -160,7 +174,7 @@ namespace Native {
         }
     }
 
-    theorem all_together(P: Less() → Sort, f, g: Facts(), h: All(P, f), k: All(P, g)): All(P, f.together(g)) {
+    theorem all_together(P: Apart → Sort, f, g: Facts(), h: All(P, f), k: All(P, g)): All(P, f.together(g)) {
         match f generalizing (h) {
             None => h,
             Some(xs) => match g generalizing (k) {
@@ -173,7 +187,7 @@ namespace Native {
         }
     }
 
-    theorem all_one({ P: Less() → Sort }, x: Less(), h: P(x)): All(P, Some([x])) {
+    theorem all_one({ P: Apart → Sort }, x: Apart, h: P(x)): All(P, Some([x])) {
         λ y is => match Bool::or_true_split(same_fact(y, x), false, is) {
             Inl(is) => {
                 rw(same_fact_is(is));
@@ -183,5 +197,5 @@ namespace Native {
         }
     }
 
-    theorem all_none({ P: Less() → Sort }): All(P, no_facts()) { λ x is => impossible_ft(is) }
+    theorem all_none({ P: Apart → Sort }): All(P, no_facts()) { λ x is => impossible_ft(is) }
 }

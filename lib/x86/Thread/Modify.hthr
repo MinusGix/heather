@@ -45,6 +45,7 @@ import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::Update;
 import x86::Thread::View::{ View };
+import x86::Init::Basic::{ List::map };
 
 namespace Act {
     // What an update needs, without the update.
@@ -98,10 +99,10 @@ namespace Follows {
         }
     }
 
-    theorem ready_needs({ own: Rights }, xs, ys: List<Need>, r, w, w': Need, e: ys == xs, e': w' == w, h: Meets(own, append(xs, [r, w]))): Meets(own, append(xs, append([w, r], append(ys, [w'])))) {
+    theorem ready_needs({ own: Rights }, xs, ys: List<Need>, r, w, w': Need, e: ys == xs, e': w' == w, h: Meets(own, xs ++ [r, w])): Meets(own, xs ++ [w, r] ++ ys ++ [w']) {
         let s = each_append(xs, [r, w], h);
-        have again: Meets(own, append(ys, [w'])) = each_join(ys, [w'], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), e, s.fst), (eq_subst_r(Need::Met(own), e', s.snd.snd.fst), ()));
-        each_join(xs, append([w, r], append(ys, [w'])), s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
+        have again: Meets(own, ys ++ [w']) = each_join(ys, [w'], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), e, s.fst), (eq_subst_r(Need::Met(own), e', s.snd.snd.fst), ()));
+        each_join(xs, [w, r] ++ ys ++ [w'], s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
     // `memFlagsFirst`, with the number of bytes written apart.

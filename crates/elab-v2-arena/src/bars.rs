@@ -145,7 +145,8 @@ struct Level { id: usize, ty: Option<E>, found: heather_k1::hash::HashMap<E, E> 
 
 impl Elab<'_, '_> {
     /// Run a tactic on a goal and hypotheses in which `f(i, p)` and `f(i, q)`
-    /// are one term, for proofs `p` and `q` in bars. The kernel sees no difference.
+    /// are one term, for proofs `p` and `q` in bars, and so are `(x: T)` and `x`.
+    /// The kernel sees no difference.
     pub(super) fn with_first_proofs<T>(&mut self, goal: E, run: impl FnOnce(&mut Self, E) -> Result<T>) -> Result<T> {
         if self.first.is_some() { return run(self, goal) }
         self.first = Some(First { base: self.ctx.len(), levels: vec![Level::default()], ..First::default() });
@@ -204,6 +205,8 @@ impl Elab<'_, '_> {
         if let Some(&y) = first.done.get(&key) { return Ok(y) }
         let node = self.a.get(x);
         let y = match node {
+            // `(p: T)`. A fact about `p` is about this, too.
+            App(f, p) if matches!(self.a.get(f), Lam(_, b) if self.a.get(b) == Var(0)) => self.with_first(p, first)?,
             App(f, p) => {
                 let g = self.with_first(f, first)?;
                 let q = if self.takes_bars(g, first) { self.first_proof(g, p, first)? } else { self.with_first(p, first)? };
@@ -390,7 +393,7 @@ impl Elab<'_, '_> {
     }
 
     /// A proof of `claim` from one with bars, if `claim` has a test.
-    fn recover(&mut self, x: E, claim: E, d: usize) -> Result<Option<(E, E)>> {
+    pub(super) fn recover(&mut self, x: E, claim: E, d: usize) -> Result<Option<(E, E)>> {
         let claim = self.a.zonk(claim)?;
         let ty = self.a.put(Squash(claim))?;
         if self.a.unsolved(claim)? != 0 || !self.is_claim(claim, d)? || self.module.library(BOOL, "Squash::recover").is_none() { return Ok(None) }

@@ -192,7 +192,7 @@ namespace Native {
         fn zip_code(count, t: Nat) → Registers → Nat → List<WordIns> {
             match t {
                 Zero => λ _ _ => Nil,
-                Succ(t) with (rest) => λ a d => append(zip_one(zip_lane(t), a, d, doubled_from(count, t)), rest(from_(d))(d + 2 * doubled_from(count, t)))
+                Succ(t) with (rest) => λ a d => zip_one(zip_lane(t), a, d, doubled_from(count, t)) ++ rest(from_(d))(d + 2 * doubled_from(count, t))
             }
         }
 
@@ -211,7 +211,7 @@ namespace Native {
         }
 
         // Each word goes to a register of its own first. There are `count` registers in the end.
-        fn gather_from(x: Nat → Arg, w: Width, count, d: Nat) → List<WordIns> { append(code_for(λ q => VecOp::vec_from(x(q)), d, doubled_from(count, steps(w))), zip_code(count, steps(w))(from_(d))(d + 2 * doubled_from(count, steps(w)))) }
+        fn gather_from(x: Nat → Arg, w: Width, count, d: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_from(x(q)), d, doubled_from(count, steps(w))) ++ zip_code(count, steps(w))(from_(d))(d + 2 * doubled_from(count, steps(w))) }
 
         fn gathered(w: Width, count, d: Nat) → Registers { zip_end(count, steps(w))(from_(d))(d + 2 * doubled_from(count, steps(w))) }
 
@@ -242,7 +242,7 @@ namespace Native {
 
         fn lane_code(w: Width, i: Nat, a: Registers, d: Nat) → List<WordIns> {
             let j := std::num::nat::mod(i, lanes_in(w));
-            append(half_code(upper_lane(w, j), register(a, std::num::nat::div(i, lanes_in(w))), d), down_code(w, lane_of_half(w, j), d + 2))
+            half_code(upper_lane(w, j), register(a, std::num::nat::div(i, lanes_in(w))), d) ++ down_code(w, lane_of_half(w, j), d + 2)
         }
 
         fn lane_place(w: Width, i, d: Nat) → Nat { down_place(lane_of_half(w, std::num::nat::mod(i, lanes_in(w))), d + 2) }
@@ -308,7 +308,7 @@ namespace Native {
         fn wide_code(o: VecTwo, more, t: Nat) → Registers → Nat → List<WordIns> {
             match t {
                 Zero => λ a d => join_code(o, a, more)(1)(register(a, 0))(d),
-                Succ(t) with (rest) => λ a d => append(both_code(o, a, rest_of(a, doubled_from(Succ(more), t)), d, doubled_from(Succ(more), t)), rest(from_(d))(d + 2 * doubled_from(Succ(more), t)))
+                Succ(t) with (rest) => λ a d => both_code(o, a, rest_of(a, doubled_from(Succ(more), t)), d, doubled_from(Succ(more), t)) ++ rest(from_(d))(d + 2 * doubled_from(Succ(more), t))
             }
         }
 
@@ -382,7 +382,7 @@ namespace Native {
         fn together_code(o: VecTwo, w: Width, more, t: Nat, a: Registers, d: Nat) → List<WordIns> {
             let x := wide_end(more, t)(a)(d);
             let e := wide_next(more, t)(d);
-            append(wide_code(o, more, t)(a)(d), append(fold_code(o, parts_of(w), steps(w))(x)(e), [WordIns::vector(VecIns::vec_to(fold_next(steps(w))(e), fold_place(steps(w))(x)(e)))]))
+            wide_code(o, more, t)(a)(d) ++ fold_code(o, parts_of(w), steps(w))(x)(e) ++ [WordIns::vector(VecIns::vec_to(fold_next(steps(w))(e), fold_place(steps(w))(x)(e)))]
         }
 
         // Where that word is.
@@ -393,7 +393,7 @@ namespace Native {
         fn joined_to → VecTwo { VecTwo::two_lanes(PackedOp::por, Size::b64) }
 
         // The registers `a` on top of each other, and then a bit of each byte. The word isn't 0 if a lane passes.
-        fn any_code(a: Registers, more, d: Nat) → List<WordIns> { append(join_code(joined_to(), a, more)(1)(register(a, 0))(d), [WordIns::vector(VecIns::vec_signs(d + 2 * more, join_place(more)(register(a, 0))(d)))]) }
+        fn any_code(a: Registers, more, d: Nat) → List<WordIns> { join_code(joined_to(), a, more)(1)(register(a, 0))(d) ++ [WordIns::vector(VecIns::vec_signs(d + 2 * more, join_place(more)(register(a, 0))(d)))] }
 
         // ## The answers as one word
         // PACKSSDW and PACKSSWB make every lane half as wide, and all ones stay all ones. So two registers
@@ -437,7 +437,7 @@ namespace Native {
                 Succ(_) with (rest) => λ w a count d => {
                     let c := half_of(count);
                     let r := rest(slimmer(w))(from_(d))(c)(d + 2 * c);
-                    Cut::mk(append(narrow_code(pack_for(w), a, count, d), r.code), r.at_, r.count, r.next)
+                    Cut::mk(narrow_code(pack_for(w), a, count, d) ++ r.code, r.at_, r.count, r.next)
                 }
             }
         }
@@ -448,7 +448,7 @@ namespace Native {
                 Zero => λ _ a count d => Cut::mk(Nil, a, count, d),
                 Succ(_) with (rest) => λ w a count d => {
                     let r := rest(wider(w))(from_(d))(2 * count)(d + 2 * (2 * count));
-                    Cut::mk(append(pairs_code(w, a, a, d, count), r.code), r.at_, r.count, r.next)
+                    Cut::mk(pairs_code(w, a, a, d, count) ++ r.code, r.at_, r.count, r.next)
                 }
             }
         }
@@ -467,7 +467,7 @@ namespace Native {
         fn gather_code(n: Nat, a: Registers, count: Nat) → Nat → Nat → Nat → List<WordIns> {
             match count {
                 Zero => λ _ _ _ => Nil,
-                Succ(_) with (rest) => λ q acc d => append(part_code(n, register(a, q), q, d), Cons(WordIns::def(d + 2, WordOp::shift(ShiftOp::shl, Size::b64, Arg::at_(part_place(n, q, d)), BitVec::ofNat(16 * q))), Cons(WordIns::def(d + 3, WordOp::alu(AluOp::or, Size::b64, Arg::at_(acc), Arg::at_(d + 2))), rest(Succ(q))(d + 3)(d + 4))))
+                Succ(_) with (rest) => λ q acc d => part_code(n, register(a, q), q, d) ++ Cons(WordIns::def(d + 2, WordOp::shift(ShiftOp::shl, Size::b64, Arg::at_(part_place(n, q, d)), BitVec::ofNat(16 * q))), Cons(WordIns::def(d + 3, WordOp::alu(AluOp::or, Size::b64, Arg::at_(acc), Arg::at_(d + 2))), rest(Succ(q))(d + 3)(d + 4)))
             }
         }
 
@@ -479,7 +479,7 @@ namespace Native {
         }
 
         // The answers of `n` lanes of one byte each.
-        fn bits_code(n: Nat, a: Registers, more, d: Nat) → List<WordIns> { append(part_code(n, register(a, 0), 0, d), gather_code(n, a, more)(1)(part_place(n, 0, d))(d + 2)) }
+        fn bits_code(n: Nat, a: Registers, more, d: Nat) → List<WordIns> { part_code(n, register(a, 0), 0, d) ++ gather_code(n, a, more)(1)(part_place(n, 0, d))(d + 2) }
 
         fn bits_place(n, more, d: Nat) → Nat { gather_place(more)(part_place(n, 0, d))(d + 2) }
 

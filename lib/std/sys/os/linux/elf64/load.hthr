@@ -46,7 +46,7 @@ theorem elf_low_nat_take_low(n, m: Nat, x: BitVec(n + m)): elf_low_nat(x, n) == 
 
 fn static_elf64_offset(address: BitVec(64)) → Nat { elf_low_nat(address, 16) }
 
-fn static_elf64_read(file: List<BitVec(8)>, address: BitVec(64)) → Option<BitVec(8)> { choose(static_elf64_page(address), nth(file, static_elf64_offset(address)), None) }
+fn static_elf64_read(file: List<BitVec(8)>, address: BitVec(64)) → Option<BitVec(8)> { choose(static_elf64_page(address), file.get(static_elf64_offset(address)), None) }
 
 fn static_elf64_present(b: Option<BitVec(8)>) → Bool {
     match b {
@@ -57,13 +57,13 @@ fn static_elf64_present(b: Option<BitVec(8)>) → Bool {
 
 fn static_elf64_executable(file: List<BitVec(8)>, address: BitVec(64)) → Bool { static_elf64_present(static_elf64_read(file, address)) }
 
-theorem elf_read_at(header, code: List<BitVec(8)>, count, index: Nat, mapped: Bool, position: Nat, byte: BitVec(8), length: len(header) == count, page: mapped == true, offset: position == index + count, found: nth(code, index) == Some(byte)): choose(mapped, nth(append(header, code), position), None) == Some(byte) {
-    let pos = offset.trans(add_comm(index, count).trans(cong(|n: Nat| n + index, count, len(header), length)));
-    let read = |b: Bool| choose(b, nth(append(header, code), position), None);
-    cong(read, mapped, true, page).trans(cong_fn(nth(append(header, code)), pos).trans(nth_append_r(header, code, index).trans(found)))
+theorem elf_read_at(header, code: List<BitVec(8)>, count, index: Nat, mapped: Bool, position: Nat, byte: BitVec(8), length: header.len() == count, page: mapped == true, offset: position == index + count, found: code.get(index) == Some(byte)): choose(mapped, (header ++ code).get(position), None) == Some(byte) {
+    let pos = offset.trans(add_comm(index, count).trans(cong(|n: Nat| n + index, count, header.len(), length)));
+    let read = |b: Bool| choose(b, (header ++ code).get(position), None);
+    cong(read, mapped, true, page).trans(cong_fn(List::get(header ++ code), pos).trans(nth_append_r(header, code, index).trans(found)))
 }
 
-theorem static_elf64_read_split(header, code: List<BitVec(8)>, count, index: Nat, address: BitVec(64), byte: BitVec(8), length: len(header) == count, page: static_elf64_page(address) == true, offset: static_elf64_offset(address) == index + count, found: nth(code, index) == Some(byte)): static_elf64_read(append(header, code), address) == Some(byte) { elf_read_at(header, code, count, index, static_elf64_page(address), static_elf64_offset(address), byte, length, page, offset, found) }
+theorem static_elf64_read_split(header, code: List<BitVec(8)>, count, index: Nat, address: BitVec(64), byte: BitVec(8), length: header.len() == count, page: static_elf64_page(address) == true, offset: static_elf64_offset(address) == index + count, found: code.get(index) == Some(byte)): static_elf64_read(header ++ code, address) == Some(byte) { elf_read_at(header, code, count, index, static_elf64_page(address), static_elf64_offset(address), byte, length, page, offset, found) }
 
 // The byte-level interface is independent of an instruction decoder.
 struct FetchAccess<M> {

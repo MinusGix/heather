@@ -18,12 +18,12 @@ import self::format;
 namespace Elf {
     fn Segment::start(s: Segment) → Linear { BitVec::ofNat(s.address) }
 
-    fn Segment::range(s: Segment) → Range { Range::mk(s.start, len(s.content)) }
+    fn Segment::range(s: Segment) → Range { Range::mk(s.start, s.content.len()) }
 
     // The segment is in memory `m`, and the program may do with it what the file says and no more.
     struct Mapped(own: Rights, m: Bytewise, s: Segment) {
         reads: Rights::Reads(own, s.range),
-        bytes: (i: Nat) → i < len(s.content) → nth(s.content, i) = Some(m(BitVec::add(s.start, BitVec::ofNat(i)))),
+        bytes: (i: Nat) → i < s.content.len() → s.content.get(i) = Some(m(BitVec::add(s.start, BitVec::ofNat(i)))),
         runs: s.may = May::run → Loaded(own, s.start, s.content),
         writes: s.may = May::write → Rights::Writes(own, s.range),
         fixed: (s.may = May::write → Empty) → (a: Linear) → Range::Has(s.range, a) → own.writes(a) = true → Empty

@@ -17,19 +17,19 @@ namespace Native {
     namespace Owning {
         namespace InHeap {
             // Routines that return don't ask for so much either.
-            fn Few(D: Does(), C: Comes()) → Sort { (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → (n: Nat) → (w: Outside()) → D(f, v, x) → C(f, v, n, w) → n < pow(2, 64) }
+            fn Few(D: Does(), C: Comes()) → Sort { (f: Native::Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → (n: Wanted) → (w: Outside()) → D(f, v, x) → C(f, v, n, w) → n.count < pow(2, 64) }
 
-            theorem op_few(o: Native::Op): (v: Vals(native::op::Native::takes(o))) → (n: Nat) → native::op::Native::Fine(o)(v) → asks_here(o)(v)(n) → n < pow(2, 64) {
+            theorem op_few(o: Native::Op): (v: Vals(native::op::Native::takes(o))) → (n: Wanted) → native::op::Native::Fine(o)(v) → asks_here(o)(v)(n) → n.count < pow(2, 64) {
                 match o {
                     owning(o) => match o {
-                        take_block(_) => |v, n, fine, is| carry(|n: Nat| n < pow(2, 64), _, _, is, fine),
+                        take_block(_) => |v, n, fine, is| carry(|n: Wanted| n.count < pow(2, 64), _, _, is, fine),
                         _ => |_, _, _, no| false_elim(no)
                     },
                     _ => |_, _, _, no| false_elim(no)
                 }
             }
 
-            theorem taken_few(b: Bool, { a, c, p, q: Sort }, { n: Nat }, f: a → p → n < pow(2, 64), g: c → q → n < pow(2, 64)): Taken(b, a, c) → Taken(b, p, q) → n < pow(2, 64) {
+            theorem taken_few(b: Bool, { a, c, p, q: Sort }, { n: Wanted }, f: a → p → n.count < pow(2, 64), g: c → q → n.count < pow(2, 64)): Taken(b, a, c) → Taken(b, p, q) → n.count < pow(2, 64) {
                 match b {
                     true => f,
                     false => g
@@ -50,7 +50,7 @@ namespace Native {
                 }
             }
 
-            theorem code_few(D: Does(), C: Comes(), one: OneWay(D), few: Few(D, C), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → (n: Nat) → (w: Outside()) → Native::Goes(D, outs, ts, c)(e, r) → Asks(D, C, outs, ts, c)(e, n, w) → n < pow(2, 64) {
+            theorem code_few(D: Does(), C: Comes(), one: OneWay(D), few: Few(D, C), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → (n: Wanted) → (w: Outside()) → Native::Goes(D, outs, ts, c)(e, r) → Asks(D, C, outs, ts, c)(e, n, w) → n.count < pow(2, 64) {
                 match c {
                     jump(_, _, _, _, _) => |_, _, _, _, _, no| false_elim(no),
                     set(outs, ts, o, xs, _) with (rest) => |e, r, n, w, h, a| match a {
@@ -80,7 +80,7 @@ namespace Native {
                 match depth {
                     Zero => |_, _, _, _, _, no, _| false_elim(no),
                     Succ(d) with (ih) => |f, v, x, n, w| {
-                        have body: (b: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(RunsTo(p, d), f, b, v, x) → Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w) → n < pow(2, 64) = |b| match b {
+                        have body: (b: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(RunsTo(p, d), f, b, v, x) → Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w) → n.count < pow(2, 64) = |b| match b {
                             None => |_, no| false_elim(no),
                             Some(c) => code_few(RunsTo(p, d), Asks_to(p, d), runs_one_way(p, d), ih, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, n, w)
                         };
@@ -89,7 +89,7 @@ namespace Native {
                 }
             }
 
-            theorem not_both(n: Nat, few: n < pow(2, 64), many: pow(2, 64) <= n): Empty { by omega }
+            theorem not_both(n: Wanted, few: n.count < pow(2, 64), many: Beyond(n)): Empty { by omega }
         }
     }
 }

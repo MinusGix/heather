@@ -116,7 +116,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   [what it reads and what it costs](tactics/bv-decide-design.md).
 - `by ground(facts, functions, …)` evaluates, rewrites with the facts, splits on what
   computations wait for, and leaves numbers to `omega`. List the functions that it may
-  unfold and the lemmas that it needs. If it fails, it shows the case that is left. Put
+  unfold and the lemmas that it needs. A function with `decreases` is replaced by what its equation `f_eq`
+  says, in each call that is written, and the calls inside of that stay. If it fails, it shows the case that is left. Put
   `import std::tactic::ground;` in the file. See
   [how it works and what it can't do](tactics/ground-design.md).
 - `by read` proves `Native(f)`: it finds code for an ordinary function `f`, with the proof that the code computes
@@ -128,6 +129,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   [which theorems can be rules](native/compiler-design.md#rules).
 - `rw(h); p` changes `a` to `b` everywhere in the goal, where `h: a = b` or `h: a ≈ b`, and `p`
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
+  A rule with variables, as `h: ∀ n: ℕ, f(n) = n`, takes the first place that is written like that, and changes all with the same `n`.
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
   `register rw name;`. The parts can have other types than the whole, each with its own `≈`, as in `f(a, c)` with
@@ -140,7 +142,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls
   inside stay calls of `f`. A function with `decreases` changes by its equation `f_eq`.
 - `by rw(h, k)` proves an equation with equations, and `x ≈ y` if both sides are the same after the
-  steps, as `(A * B) * C ≈ A * (B * C)` by `rw(Matrix::mul_assoc)`. What a type is called doesn't
+  steps, as `(A * B) * C ≈ A * (B * C)` by `rw(Matrix::mul_assoc)`. Proofs in bars go along, so
+  `entry(i, p) = entry(j, q)` is `by rw(h)` with `h: i = j`. What a type is called doesn't
   matter: a fact about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
@@ -226,6 +229,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
+- A function that is called has its `()`, `xs.len()`, and a proof or a field has none. `heather check` warns where it is
+  otherwise: "`len` is a function: write `xs.len()`". `fn origin → Point` has no `()` in its declaration, so `origin` is
+  how to use it.
 - `∀ i < n, P(i)` is `∀ i: ℕ, i < n → P(i)`, and `∃ i < n, P(i)` is `∃ i: ℕ, i < n ∧ P(i)`, or `∃ i: ℕ, ∃ inside: i < n, P(i)` if `P(i)` uses the proof: the same terms, so a proof is `λ i inside => …` or `⟨i, inside, h⟩`. `<=` and
   `∈` work too, as in `∀ x ∈ xs, P(x)`. The variable has the type of its bound, or of what is in the set. `P(i)` knows that `i` is inside, so `∀ i < len(xs), xs[i] = 0` and
   `∃ i < len(xs), xs[i] = 0` find the proof for `xs[i]`. Where the proof is an argument, `_` finds it: `∀ i < n, f(i, _) = g(i, _)`. Goals show all of this as it is written.
@@ -298,6 +304,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `Circle(3)`, `Point { x: 1, y: 2 }` ([examples](../crates/k1-cli/tests/format.hthr)).
 - `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
   values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
+- `out: &mut impl Write` takes anything that can be written to. It means the same as `<W: Write>(out: &mut W)`, and each `impl` is a type of its own. Write the name where you need it: for two parameters of one type, for the result, or for `W.write(w, t)`.
+  It stands in the types of the parameters of a `fn` or `theorem`, also inside of another type, as in `List<impl Show>` ([examples](../crates/k1-cli/tests/opaque.hthr)).
 - A function that tests `x < y` on a type that can be any says so: `fn larger<A: Order + Decidable(<)>(x, y: A) → A { if x < y { y } else { x } }`.
   `Decidable(R)` says that `R(x, y)` can be tested for all `x` and `y`. It works for every relation: `Decidable(<=)`, `Decidable(=)`, `Decidable(≈)`, `Decidable(∣)`, or one of your own, and is there for a type
   as soon as it has an `inst fn T::test({ x, y: T }) → Decide<R(x, y)>`. `Compare` is short for an order with all its tests. Without the bound the message says what to add, and the editor adds it.
@@ -416,6 +424,12 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   their declarations, and the parts have their names: `now.total`, and in a type `(i: u64, total: ℕ)`. Of two variables with
   the same name the later one has it. One variable is the state by itself. A `for` puts the round's number, or the rest of
   the list, in front: `(i, state)`. An `if` or a `match` that assigns several variables gives the same tuple.
+- **What the program needs, a loop finds.** In `while lo < hi { let m := (lo + hi) / 2; … xs[m] … }` each round keeps `hi <= len(xs)`,
+  and nobody has to write that. If `omega` can't show something in a function with a loop, Heather compares the variables with their start values
+  and with what the tests in the loop compare, and keeps the claims that the program needs. A `?goal` in the loop shows them. `omega` knows them
+  after the loop, and in `?round` and `?end` of a proof. A message says `It would follow if each round of the loop kept …` if a round breaks one.
+  What your theorem needs, say in its own claim: the program could stop needing it. Only `<=` and `<` between a variable and something that stays the same
+  is found. For the length of a list that you write to, use `Buffer(A, n)`.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.

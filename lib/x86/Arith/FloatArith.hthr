@@ -13,6 +13,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
+import x86::Init::Basic::{ List::map };
 
 namespace Rounding {
     // MXCSR as one instruction sees it.
@@ -153,7 +154,7 @@ namespace ComplexOp {
             let step = if beq(i, subtractingPart(op)) { FmaOp::fnmadd } else { FmaOp::fmadd };
             {
                 let second = FmaOp::apply(step, Ieee::half, c, Bits::lane(x, 16, 1 - i), Bits::lane(y, 16, 1), first.value);
-                FloatResult(value = second.value, raised = append(first.raised, second.raised))
+                FloatResult(value = second.value, raised = first.raised ++ second.raised)
             }
         }
     }

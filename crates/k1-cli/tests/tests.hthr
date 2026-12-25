@@ -1,0 +1,46 @@
+import std::std;
+import std::number::gcd;
+import std::data::list::list;
+import std::tactic::bv_decide;
+
+test gcd(1071, 462) = 21;
+
+struct Point {
+    x: ℕ,
+    names: List<ℕ>
+}
+
+fn even(n: ℕ) → Bool { n % 2 = 0 }
+
+// Both parts of `∧` are computed, `even(4)` stands for `even(4) = true`, and anything else is decided.
+test even(4);
+test 1 + 1 = 2 ∧ 2 < 3 ∧ 3 ∈ [1, 2, 3];
+test ¬(2 = 3);
+test (3: u8) + 254 = 1;
+
+// Two can say the same, and one can stand in a namespace.
+test even(4);
+namespace Inside {
+    test even(6);
+}
+
+// `let`, and changes of a variable, as in a program.
+test {
+    let mut p := Point { x: 1, names: [] };
+    p.x := p.x + 1;
+    p.names := [3, 2, 1];
+    p.x = 2 ∧ p.names = [3, 2, 1]
+}
+
+// With a proof it can say something about every value.
+test (n: ℕ): n + 1 = 1 + n { by omega }
+test (x: u8): x ⊕ x = 0 { by bv_decide }
+test <A>(x: A, xs: List<A>): Cons(x, xs) = [x, ..xs];
+test (x, y: ℕ, h: x < y): x <= y {
+    let more := h;
+    by omega
+}
+
+// `test` is still a name.
+fn test(test: ℕ) → ℕ { test + 1 }
+test test(1) = 2;

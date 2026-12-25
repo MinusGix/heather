@@ -126,10 +126,10 @@ theorem near_power_of_two<K: OrderedField>(
     large: 32 <= y,
     above: r <= K.of_nat(n),
     close: K.of_nat(n) <= r + 1,
-): 4 * K.of_nat(pow(2, width(n))) <= 9 * y ∧ y <= K.of_nat(pow(2, width(n)))
+): 4 * K.of_nat(pow(2, n.width())) <= 9 * y ∧ y <= K.of_nat(pow(2, n.width()))
 {
-    have low: K.of_nat(Succ(n)) <= K.of_nat(pow(2, width(n))) := K.of_nat_le(lt_pow_width(n));
-    have high: K.of_nat(pow(2, width(n))) <= K.of_nat(n + n) := K.of_nat_le(pow_width_le(n, hn));
+    have low: K.of_nat(Succ(n)) <= K.of_nat(pow(2, n.width())) := K.of_nat_le(lt_pow_width(n));
+    have high: K.of_nat(pow(2, n.width())) <= K.of_nat(n + n) := K.of_nat_le(pow_width_le(n, hn));
     ⟨by linarith(high, K.of_nat_add(n, n)), by linarith(low, K.of_nat_succ(n))⟩
 }
 
@@ -225,16 +225,16 @@ theorem Approx::power_above(
     { q: Rat },
     h: |y - ofRat(q)| <= 1,
     large: 32 <= y,
-): 4 * CReal::field.of_nat(pow(2, width(abs_ceil(q)))) <= 9 * y ∧ y <= CReal::field.of_nat(pow(2, width(abs_ceil(q))))
+): 4 * CReal::field.of_nat(pow(2, abs_ceil(q).width())) <= 9 * y ∧ y <= CReal::field.of_nat(pow(2, abs_ceil(q).width()))
 {
     let K := CReal::field;
-    have ⟨k, whole⟩ := (⟨quot(ldiv(natAbs(q.num), den(q))), Refl()⟩: ∃ k: ℕ, Succ(k) = abs_ceil(q));
+    have ⟨k, whole⟩ := (⟨quot(ldiv(q.num.natAbs(), q.den())), Refl()⟩: ∃ k: ℕ, Succ(k) = abs_ceil(q));
     let n := Succ(k);
-    have above: ofRat(rabs(q)) <= K.of_nat(n) := {
+    have above: ofRat(q.abs()) <= K.of_nat(n) := {
         rw(whole);
         Order::le_congr(ofRat::le(abs_le_abs_ceil(q)), K.refl(_), ofRat::of_nat(_))
     };
-    have close: K.of_nat(n) <= ofRat(rabs(q)) + 1 := {
+    have close: K.of_nat(n) <= ofRat(q.abs()) + 1 := {
         rw(whole);
         Order::le_congr(ofRat::le(Rat::ceil_le_add_one(q)), ofRat::of_nat(_), K.trans(ofRat::add(_, _), K.add_congr(K.refl(_), ofRat::one)))
     };
@@ -244,7 +244,7 @@ theorem Approx::power_above(
 
 fn Approx::Scale::of({ x: CReal }, up: ℕ, y: Approx(x * CReal::field.of_nat(pow(2, up))), large: 32 <= x * CReal::field.of_nat(pow(2, up))) → Approx::Scale(x) {
     let powers := power_above(y.near(0).wider(CReal::pow2_le_one(0)), large);
-    Approx::Scale { up: up, down: width(abs_ceil(y.at(0))), low: powers.left, high: powers.right }
+    Approx::Scale { up: up, down: abs_ceil(y.at(0)).width(), low: powers.left, high: powers.right }
 }
 
 fn Approx::scale({ x: CReal }, way: Approx(x), h: 0 < x) → Approx::Scale(x) {

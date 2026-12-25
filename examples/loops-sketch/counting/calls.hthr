@@ -97,8 +97,8 @@ theorem gcd::calls_eq(a, b: ℕ): gcd(a, b) = Calls::result(gcd::calls.calls((a,
 }
 
 // How often `gcd` is called, with the first time.
-theorem gcd_calls(a, b: ℕ, h: b <= a): Recursion::work(gcd::calls, λ now => gcd(now.a, now.b), λ _ => 1, (a, b)) <= width(a) + width(b) + 1 {
-    apply Recursion::work_le(gcd::calls, _, _, λ now => width(now.a) + width(now.b) + 1, λ now => now.b <= now.a);
+theorem gcd_calls(a, b: ℕ, h: b <= a): Recursion::work(gcd::calls, λ now => gcd(now.a, now.b), λ _ => 1, (a, b)) <= a.width() + b.width() + 1 {
+    apply Recursion::work_le(gcd::calls, _, _, λ now => now.a.width() + now.b.width() + 1, λ now => now.b <= now.a);
     ?start := h;
     ?step := λ now known => {
         rw(gcd::calls);
@@ -115,7 +115,7 @@ theorem gcd_calls_example: Recursion::work(gcd::calls, λ now => gcd(now.a, now.
 // ## merge sort
 fn merge::calls<A, K: Compare>(key: A → K) → Recursion<(xs: List<A>, ys: List<A>), List<A>> {
     Recursion {
-        size: λ now => len(now.xs) + len(now.ys),
+        size: λ now => now.xs.len() + now.ys.len(),
         calls: λ now => match now {
             (Nil, ys) => Calls::done(ys),
             (Cons(x, more), Nil) => Calls::done([x, ..more]),
@@ -126,24 +126,24 @@ fn merge::calls<A, K: Compare>(key: A → K) → Recursion<(xs: List<A>, ys: Lis
 
 fn merge_sort::calls<A, K: Compare>(key: A → K) → Recursion<List<A>, List<A>> {
     Recursion {
-        size: λ xs => len(xs),
-        calls: λ xs => if few: len(xs) < 2 { Calls::done(xs) } else {
-            let half := len(xs) / 2;
-            Calls::call(take(xs, half), (by omega: len(take(xs, half)) < len(xs)), λ left => Calls::call(drop(xs, half), (by omega: len(drop(xs, half)) < len(xs)), λ right => Calls::done(merge(key, left, right))))
+        size: λ xs => xs.len(),
+        calls: λ xs => if few: xs.len() < 2 { Calls::done(xs) } else {
+            let half := xs.len() / 2;
+            Calls::call(xs.take(half), (by omega: xs.take(half).len() < xs.len()), λ left => Calls::call(xs.drop(half), (by omega: xs.drop(half).len() < xs.len()), λ right => Calls::done(merge(key, left, right))))
         }
     }
 }
 
-theorem merge_sort_calls<A, K: Compare>(key: A → K, xs: List<A>): Recursion::work(merge_sort::calls(key), λ xs => merge_sort(key, xs), λ xs => if len(xs) < 2 { 0 } else { len(xs) }, xs) <= len(xs) * len(xs).log2_up() {
-    apply Recursion::work_le(merge_sort::calls(key), _, _, λ xs => len(xs) * len(xs).log2_up(), λ _ => 0 = 0);
+theorem merge_sort_calls<A, K: Compare>(key: A → K, xs: List<A>): Recursion::work(merge_sort::calls(key), λ xs => merge_sort(key, xs), λ xs => if xs.len() < 2 { 0 } else { xs.len() }, xs) <= xs.len() * xs.len().log2_up() {
+    apply Recursion::work_le(merge_sort::calls(key), _, _, λ xs => xs.len() * xs.len().log2_up(), λ _ => 0 = 0);
     ?start := Refl();
     ?step := λ xs _ => {
         rw(merge_sort::calls);
         if few: _ { ⟨by omega, Refl()⟩ } else {
-            let a := len(take(xs, len(xs) / 2));
-            let b := len(drop(xs, len(xs) / 2));
-            have level := Nat::halves_log2_up(n = len(xs), a = a, b = b, by omega, by omega, by omega, by omega);
-            have both_halves: len(xs) + (a * a.log2_up() + (b * b.log2_up() + 0)) <= len(xs) * len(xs).log2_up() := by omega;
+            let a := xs.take(xs.len() / 2).len();
+            let b := xs.drop(xs.len() / 2).len();
+            have level := Nat::halves_log2_up(n = xs.len(), a = a, b = b, by omega, by omega, by omega, by omega);
+            have both_halves: xs.len() + (a * a.log2_up() + (b * b.log2_up() + 0)) <= xs.len() * xs.len().log2_up() := by omega;
             ⟨both_halves, ⟨Refl(), ⟨Refl(), Refl()⟩⟩⟩
         }
     };

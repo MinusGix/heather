@@ -6,7 +6,7 @@ export import self::elab::pipeline;
 export import self::elab::examples;
 
 // Bridge the scalar stream to the validated std text representation.
-fn sourceCodes(s: String) → List<Nat> { map(s.chars, |c: Char| c.code) }
+fn sourceCodes(s: String) → List<Nat> { s.chars.map(|c: Char| c.code) }
 
 fn lexString(s: String) → List<Token> { lex(sourceCodes(s)) }
 

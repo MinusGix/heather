@@ -2,18 +2,16 @@
 import std::word;
 import std::data::list::buffer;
 
-fn insertion_sort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
+fn insertion_sort(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
     let mut a = Buffer::mk(xs, fits);
     for i in n {
         let x = a[i];
         let mut j = i;
-        while j <= i && j > 0 && a[j - 1] > x {
+        while j > 0 && a[j - 1] > x {
             a[j] := a[j - 1];
             j := j - 1;
         }
-        if j < n {
-            a[j] := x;
-        }
+        a[j] := x;
     }
     a.items
 }

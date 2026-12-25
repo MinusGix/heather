@@ -23,7 +23,7 @@ fn place(letters: List<Nat>, h: Nat) → Option<Nat> {
 fn read_letter(k: Names, h: Nat, letters: List<Nat>) → Read {
     match place(letters, h) {
         Some(i) => Read::mk(App(Global(k.letter), NatLit(i)), letters),
-        None => Read::mk(App(Global(k.letter), NatLit(len(letters))), append(letters, [h])),
+        None => Read::mk(App(Global(k.letter), NatLit(letters.len())), letters ++ [h]),
     }
 }
 

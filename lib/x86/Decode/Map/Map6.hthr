@@ -207,5 +207,5 @@ namespace Map6 {
         })]
     }
 
-    fn map6Lines → List<Line> { append(row061x, append(row062x, append(row064x, append(row065x, append(row068x, append(row069x, append(row06Ax, append(row06Bx, row06Dx)))))))) }
+    fn map6Lines → List<Line> { row061x ++ row062x ++ row064x ++ row065x ++ row068x ++ row069x ++ row06Ax ++ row06Bx ++ row06Dx }
 }

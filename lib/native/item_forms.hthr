@@ -1,0 +1,64 @@
+// Items that lie packed in words (`owning/packed`), as the reader finds them. Each function here is one instruction.
+//
+//   word_item(w, ws, i)          `movzx eax, byte ptr [r + i]`
+//   word_put_item(w, ws, i, x)   `mov byte ptr [r + i], x`
+//
+// and the same for the memory from Linux.
+import std::core;
+import std::core::loop;
+import std::word;
+import std::num;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::memory::space;
+import self::native::{ Native };
+import self::native;
+import self::forms;
+import self::value;
+import self::op;
+import self::owning::packed;
+
+// The words have item `i`.
+fn Has_item(w: Native::Width, ws: List<u64>, i: u64) → Sort { (i >> Native::Owning::InHeap::word_shift(w)).toNat() < ws.len() }
+
+fn word_item(w: Native::Width, ws: List<u64>, i: u64, there: Has_item(w, ws, i)) → BitVec(Native::bits(w)) { Native::Owning::InHeap::item_in(w, ws[i >> Native::Owning::InHeap::word_shift(w)], i & Native::Owning::InHeap::last_in(w)) }
+
+fn word_put_item(w: Native::Width, ws: List<u64>, i: u64, x: BitVec(Native::bits(w)), there: Has_item(w, ws, i)) → List<u64> {
+    let j := i >> Native::Owning::InHeap::word_shift(w);
+    put_at(ws, j.toNat(), Native::Owning::InHeap::with_item(w, ws[j], i & Native::Owning::InHeap::last_in(w), x), there)
+}
+
+theorem word_item_is(w: Native::Width, ws: List<u64>, i: u64, there: Has_item(w, ws, i)): Native::Computes(Native::Op::load_item(w), (ws, (i, ())), word_item(w, ws, i, there)) { (there, cong(λ(word: u64) => Native::Owning::InHeap::item_in(w, word, i & Native::Owning::InHeap::last_in(w)), _, _, Native::word_at_right(ws, _, there))) }
+
+theorem word_put_item_is(w: Native::Width, ws: List<u64>, i: u64, x: BitVec(Native::bits(w)), there: Has_item(w, ws, i)): Native::Computes(Native::Op::store_item(w), (ws, (i, (x, ()))), word_put_item(w, ws, i, x, there)) { (there, cong(λ(word: u64) => ws.replace((i >> Native::Owning::InHeap::word_shift(w)).toNat(), Native::Owning::InHeap::with_item(w, word, i & Native::Owning::InHeap::last_in(w), x)), _, _, Native::word_at_right(ws, _, there))) }
+
+register native word_item_is;
+
+register native word_put_item_is;
+
+// # In the memory from Linux
+fn space_item(w: Native::Width, s: Space, i: u64, there: Has_item(w, s.words, i)) → BitVec(Native::bits(w)) { word_item(w, s.words, i, there) }
+
+fn space_put_item(w: Native::Width, s: Space, i: u64, x: BitVec(Native::bits(w)), there: Has_item(w, s.words, i)) → Space { Space { words: word_put_item(w, s.words, i, x, there), linux: s.linux } }
+
+theorem space_item_is(w: Native::Width, s: Space, i: u64, there: Has_item(w, s.words, i)): Native::Computes(Native::Op::peek(w), (s, (i, ())), space_item(w, s, i, there)) { word_item_is(w, s.words, i, there) }
+
+theorem space_put_item_is(w: Native::Width, s: Space, i: u64, x: BitVec(Native::bits(w)), there: Has_item(w, s.words, i)): Native::Computes(Native::Op::poke(w), (s, (i, (x, ()))), space_put_item(w, s, i, x, there)) {
+    let ⟨_, is_⟩ := word_put_item_is(w, s.words, i, x, there);
+    (there, cong(λ(ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, is_))
+}
+
+register native space_item_is;
+
+register native space_put_item_is;
+
+// # A whole word
+// It is the only item of width `w64` in it.
+theorem same_place(i: u64): i >> Native::Owning::InHeap::word_shift(Native::w64) = i { by bv_decide }
+
+theorem Native::whole_word_at(ws: List<u64>, i: u64): Native::word_of_item(Native::w64, i) = i.toNat() ∧ Native::item_at(Native::w64, ws, i) = Native::word_at(ws, i.toNat()) {
+    have is_: Native::word_of_item(Native::w64, i) = i.toNat() := cong(λ(x: u64) => x.toNat(), _, _, same_place(i));
+    ⟨is_, (Native::Owning::InHeap::whole_item(_, _)).trans(cong(λ(n: Nat) => Native::word_at(ws, n), _, _, is_))⟩
+}
+
+theorem Native::whole_put(ws: List<u64>, i, x: u64): Native::put_item(Native::w64, ws, i, x) = ws.replace(i.toNat(), x) { cong_args(λ(n: Nat)(y: u64) => ws.replace(n, y), (Native::whole_word_at(ws, i)).left, Native::Owning::InHeap::whole_put(_, _, _)) }

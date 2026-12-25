@@ -927,6 +927,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 } else { Vec::new() };
                 self.takes_impl = matches!(head, Fn | Theorem | Axiom);
                 let params = self.params(true)?;
+                let before = |n: u32| self.pos.0.checked_sub(n).map(|i| self.ast[TokId(i)].kind);
+                if (before(2), before(1)) == (Some(LParen), Some(RParen)) { self.ast.syntax.push(Surface::Brackets(name)); }
                 let header = Header { name, universes, params };
                 if modifier.is_some_and(|m| self.ast[m.kind] == "meta") && self.eat(For) {
                     let at = self.start();
@@ -1381,7 +1383,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 // block belongs to the existential, even after a proof '='.
                 LBrace if goal && (depth > 0 && pending == 0 || i > 0 && rest[i-1].kind == Comma) => braces = 1,
                 // Require an update field: 'with' can itself be a name before a proof.
-                LBrace if goal && i >= 2 && !matches!(rest[i-2].kind, Dot | Scope) && rest[i-1].kind == Ident
+                LBrace if i >= 2 && !matches!(rest[i-2].kind, Dot | Scope) && rest[i-1].kind == Ident
                     && &self.source[rest[i-1].span] == "with"
                     && matches!(&rest[i+1..], [Token { kind: Ident | Inst, .. },
                         Token { kind: Assign, .. }, ..]) => braces = 1,

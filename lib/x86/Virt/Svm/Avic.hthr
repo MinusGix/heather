@@ -33,6 +33,8 @@ import x86::Virt::ControlMemory;
 import x86::Virt::Svm::Check;
 import x86::Virt::Svm::Swap;
 import x86::Virt::VirtualApic;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::take };
 
 namespace SvmGuest {
     fn apic(g: SvmGuest) → VirtualApic { Bits::toNat(SvmGuest::page(g, Vmcb::backingPage)) }

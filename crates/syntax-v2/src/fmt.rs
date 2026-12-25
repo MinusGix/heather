@@ -29,6 +29,7 @@ struct Annotations<'a> {
     outputs: HashSet<u32>,
     methods: HashMap<u32, &'a Surface>,
     specs: HashSet<u32>,
+    brackets: HashSet<u32>,
 }
 
 impl<'a> From<&'a [Surface]> for Annotations<'a> {
@@ -62,6 +63,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Require(id, _) | Invert(id, _) => { a.statements.insert(id, entry); }
                 Character(_) => {} // Literal symbols include their quotes.
                 Arguments(..) => {} // Only made after the text is read.
+                Brackets(n) => { a.brackets.insert(n.span.start); }
                 DotHole(id) | BorrowMut(id) | PrefixCapture(id) | WithinFor(id, _, _) |
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
@@ -204,6 +206,7 @@ impl<'a> Printer<'a> {
             self.text("]");
         }
         self.parameters(&h.params);
+        if h.params.iter().all(|p| p.kind.generic) && self.notes.brackets.contains(&h.name.span.start) { self.text("()"); }
     }
 
     fn parameters(&mut self, params: &[Node<Param>]) {
@@ -1055,6 +1058,10 @@ fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<S
         }).collect::<Vec<_>>()
     };
     if *rules != Rules::NOW {
+        if rules.joins { next::join_heads(&ast, source, &mut layout); }
+        // How long the line of a head is depends on what is open in it.
+        spread(source, tokens, &mut layout, rules);
+        while next::open_more(&ast, rules, &mut layout) { spread(source, tokens, &mut layout, rules); }
         if rules.chains { next::break_chains(&ast, &mut layout); }
         if rules.bodies || rules.heads.is_some() || rules.claims.is_some() || rules.width.is_some() {
             let flat = flat(&layout);

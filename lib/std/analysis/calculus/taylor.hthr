@@ -7,7 +7,7 @@ export import std::analysis::calculus::mean_value;
 // the entire tail, including for negative x.
 fn exp_taylor(x: Rat, n: Nat) → Rat { series_sum(exp_series(x), Succ(n)) }
 
-theorem taylor_tail(x: CReal, a, b: Rat, k: Nat, h: (∀ i: Nat, k <= i → rLe(rabs(rsub(x.at(i), a)), b))): cLe(cabs(csub(x, ofRat(a))), ofRat(b)) { series_eventual_le(cabs(csub(x, ofRat(a))), ofRat(b), k, λ(i: Nat, hi: k <= i) => h(Succ(i), le_trans(k, i, Succ(i), hi, cnext(i)))) }
+theorem taylor_tail(x: CReal, a, b: Rat, k: Nat, h: (∀ i: Nat, k <= i → rLe(rsub(x.at(i), a).abs(), b))): cLe(cabs(csub(x, ofRat(a))), ofRat(b)) { series_eventual_le(cabs(csub(x, ofRat(a))), ofRat(b), k, λ(i: Nat, hi: k <= i) => h(Succ(i), le_trans(k, i, Succ(i), hi, cnext(i)))) }
 
 theorem series_taylor_remainder(s: Series, k: Nat, h: s.start <= k): cLe(cabs(csub(series_real(s), ofRat(series_sum(s, k)))), ofRat(series_err(s, k))) { taylor_tail(series_real(s), series_sum(s, k), series_err(s, k), k, λ(i: Nat, hi: k <= i) => series_sum_close(s, k, series_index(s, i), h, series_index_le(s, k, i, hi))) }
 
@@ -21,17 +21,17 @@ theorem exp_taylor_remainder(x: Rat, n: Nat, h: exp_series(x).start <= Succ(n)):
 
 // Replacing the Taylor polynomial by p/q costs a computable rational
 // correction. This can be checked before evaluating the real limit.
-theorem series_rational_remainder(s: Series, k: Nat, b: Rat, h: s.start <= k): cLe(cabs(csub(series_real(s), ofRat(b))), ofRat(radd(series_err(s, k), rabs(rsub(series_sum(s, k), b))))) {
+theorem series_rational_remainder(s: Series, k: Nat, b: Rat, h: s.start <= k): cLe(cabs(csub(series_real(s), ofRat(b))), ofRat(radd(series_err(s, k), rsub(series_sum(s, k), b).abs()))) {
     let a := series_sum(s, k);
-    let t := rabs(rsub(a, b));
+    let t := rsub(a, b).abs();
     taylor_tail(series_real(s), b, radd(series_err(s, k), t), k, λ(i: Nat, hi: k <= i) => {
         let v := series_sample(s, i);
-        rle_trans(rabs(rsub(v, b)), radd(rabs(rsub(v, a)), t), radd(series_err(s, k), t), dist_triangle(v, a, b), radd_le_mono_r(rabs(rsub(v, a)), series_err(s, k), t, series_sum_close(s, k, series_index(s, i), h, series_index_le(s, k, i, hi))))
+        rle_trans(rsub(v, b).abs(), radd(rsub(v, a).abs(), t), radd(series_err(s, k), t), dist_triangle(v, a, b), radd_le_mono_r(rsub(v, a).abs(), series_err(s, k), t, series_sum_close(s, k, series_index(s, i), h, series_index_le(s, k, i, hi))))
     })
 }
 
 struct RationalTail(s: Series, k: Nat, b: Rat) {
-    bound: cLe(cabs(csub(series_real(s), ofRat(b))), ofRat(radd(series_err(s, k), rabs(rsub(series_sum(s, k), b))))),
+    bound: cLe(cabs(csub(series_real(s), ofRat(b))), ofRat(radd(series_err(s, k), rsub(series_sum(s, k), b).abs()))),
 }
 
 theorem series_rational_tail(s: Series, k: Nat, b: Rat, h: s.start <= k): RationalTail(s, k, b) { RationalTail::mk(series_rational_remainder(s, k, b, h)) }
@@ -53,14 +53,14 @@ theorem taylor_polynomial_split(f: Nat → Rat, n, j: Nat): rSame(rat_sum(j + n,
 }
 
 // A polynomial with j terms beyond degree n has an exact finite tail.
-theorem taylor_polynomial_remainder(c: Nat → Rat, x: Rat, n, j: Nat): rLe(rabs(rsub(rat_sum(j + Succ(n), taylor_monomial(c, x)), rat_sum(Succ(n), taylor_monomial(c, x)))), rat_sum(j, λ(i: Nat) => rabs(taylor_monomial(c, x, i + Succ(n))))) {
+theorem taylor_polynomial_remainder(c: Nat → Rat, x: Rat, n, j: Nat): rLe(rsub(rat_sum(j + Succ(n), taylor_monomial(c, x)), rat_sum(Succ(n), taylor_monomial(c, x))).abs(), rat_sum(j, λ(i: Nat) => taylor_monomial(c, x, i + Succ(n)).abs())) {
     let f := taylor_monomial(c, x);
     let k := Succ(n);
     let a := rat_sum(k, f);
     let g := λ(i: Nat) => f(i + k);
     let b := rat_sum(j, g);
     let p := rat_sum(j + k, f);
-    le_of_same_of_le(rabs(rsub(p, a)), rabs(b), rat_sum(j, λ(i: Nat) => rabs(g(i))), abs_respects(rsub(p, a), b, same_trans(rsub(p, a), rsub(radd(a, b), a), b, rsub_respects(p, radd(a, b), a, a, taylor_polynomial_split(f, k, j), same_refl(a)), add_sub_cancel_l(a, b))), sum_abs_le(j, g))
+    le_of_same_of_le(rsub(p, a).abs(), b.abs(), rat_sum(j, λ(i: Nat) => g(i).abs()), abs_respects(rsub(p, a), b, same_trans(rsub(p, a), rsub(radd(a, b), a), b, rsub_respects(p, radd(a, b), a, a, taylor_polynomial_split(f, k, j), same_refl(a)), add_sub_cancel_l(a, b))), sum_abs_le(j, g))
 }
 
 // Finite geometric expansion. The identity is valid even outside

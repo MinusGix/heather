@@ -64,6 +64,7 @@ import x86::Thread::Operands;
 import x86::Insn::Instr;
 import x86::Insn::StepTrap;
 import x86::Sem::Breakpoint;
+import x86::Std::List::{ List::foldl };
 
 // From view `v`, every way to run one instruction of the full model asks the kernel for something at a view
 // in `A`, unless a page fault first sends the thread back to a view in `I`.

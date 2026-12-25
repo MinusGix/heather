@@ -36,7 +36,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
     fn entries(t: Tree<K, V, M>) → List<Pair<K, V>> {
         match t {
             leaf => Nil,
-            node(_, _, _, k, v, _) with (left, right) => append(left, [(k, v), ..right])
+            node(_, _, _, k, v, _) with (left, right) => left ++ [(k, v), ..right]
         }
     }
 
@@ -90,7 +90,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
 }
 
 namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
-    theorem entries_turn_right(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.turn_right(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
+    theorem entries_turn_right(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.turn_right(k, v, r).entries() = l.entries() ++ [(k, v), ..r.entries()] {
         match l {
             leaf => Refl(),
             node(_, _, _, _, _, leaf) => by ground(turn_right, branch, entries, append_assoc),
@@ -98,7 +98,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
         }
     }
 
-    theorem entries_turn_left(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.turn_left(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
+    theorem entries_turn_left(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.turn_left(k, v, r).entries() = l.entries() ++ [(k, v), ..r.entries()] {
         match r {
             leaf => Refl(),
             node(_, _, leaf, _, _, _) => by ground(turn_left, branch, entries, append_assoc),
@@ -106,7 +106,7 @@ namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
         }
     }
 
-    theorem entries_balance(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.balance(k, v, r).entries() = append(l.entries(), [(k, v), ..r.entries()]) {
+    theorem entries_balance(l: Tree<K, V, M>, k: K, v: V, r: Tree<K, V, M>): l.balance(k, v, r).entries() = l.entries() ++ [(k, v), ..r.entries()] {
         by ground(balance, branch, entries, entries_turn_left(l, k, v, r), entries_turn_right(l, k, v, r))
     }
 }
@@ -237,7 +237,7 @@ namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
         }
     }
 
-    theorem entries_glue(l, r: Tree<K, V, M>): l.glue(r).entries() = append(l.entries(), r.entries()) { by ground(glue, followed_by, entries_pop_first(r), entries_balance, append_nil(l.entries())) }
+    theorem entries_glue(l, r: Tree<K, V, M>): l.glue(r).entries() = l.entries() ++ r.entries() { by ground(glue, followed_by, entries_pop_first(r), entries_balance, append_nil(l.entries())) }
 
     theorem entries_remove(t: Tree<K, V, M>, a: K): InOrder(t.entries()) → t.remove(a).entries() = t.entries().without(a) {
         match t {
@@ -363,7 +363,7 @@ namespace Tree<K: Compare, V: Type, M: Summary<K, V>> {
 }
 
 namespace Tree<K: Type, V: Type, M: Summary<K, V>> {
-    theorem len_entries(t: Tree<K, V, M>): Balanced(t) → len(t.entries()) = t.size() {
+    theorem len_entries(t: Tree<K, V, M>): Balanced(t) → t.entries().len() = t.size() {
         match t {
             leaf => λ _ => Refl(),
             node(_, _, l, k, v, r) with (left, right) => λ h => by ground(left(h.right.right.left), right(h.right.right.right), h.left.left, len_append(l.entries(), [(k, v), ..r.entries()]))

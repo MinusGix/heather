@@ -27,6 +27,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace PageRoot {
     // The low bits of CR3 that count without context identifiers: two cache controls, and under PAE

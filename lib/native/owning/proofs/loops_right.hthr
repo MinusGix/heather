@@ -46,21 +46,21 @@ namespace Native {
             fn Next_round(us: List<Ty>, outs: Ways(), goes: Vals(us) → Left(Cons(us, outs)) → Sort) → Vals(us) → Vals(us) → Sort { |v, w| goes(v)(Inl(w)) }
 
             // The loop is left in this round, or it asks for too much.
-            fn Last_round(us: List<Ty>, outs: Ways(), goes: Vals(us) → Left(Cons(us, outs)) → Sort, asks: Vals(us) → Nat → Outside() → Sort) → Vals(us) → Sort { |v| Or<Exists<Left(outs)>(|r| goes(v)(Inr(r))), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<pow(2, 64) <= n, asks(v)(n, w)>))> }
+            fn Last_round(us: List<Ty>, outs: Ways(), goes: Vals(us) → Left(Cons(us, outs)) → Sort, asks: Vals(us) → Wanted → Outside() → Sort) → Vals(us) → Sort { |v| Or<Exists<Left(outs)>(|r| goes(v)(Inr(r))), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<Beyond(n), asks(v)(n, w)>))> }
 
             fn Loop_goes(us: List<Ty>, outs: Ways(), goes: Vals(us) → Left(Cons(us, outs)) → Sort, v: Vals(us)) → Left(outs) → Sort { |r| Rounds::<Vals(us), Left(outs)>(|s, x| goes(s)(x), v, r) }
 
-            fn Loop_asks(us: List<Ty>, outs: Ways(), goes: Vals(us) → Left(Cons(us, outs)) → Sort, asks: Vals(us) → Nat → Outside() → Sort, v: Vals(us)) → Nat → Outside() → Sort { |n, w| Exists<Vals(us)>(|x| Pair<Some_rounds::<Vals(us)>(|s, t| goes(s)(Inl(t)), v, x), asks(x)(n, w)>) }
+            fn Loop_asks(us: List<Ty>, outs: Ways(), goes: Vals(us) → Left(Cons(us, outs)) → Sort, asks: Vals(us) → Wanted → Outside() → Sort, v: Vals(us)) → Wanted → Outside() → Sort { |n, w| Exists<Vals(us)>(|x| Pair<Some_rounds::<Vals(us)>(|s, t| goes(s)(Inl(t)), v, x), asks(x)(n, w)>) }
 
             // What a round may end with.
-            fn Round_end<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), now: Now, t: Table<Value>, who: Names(), bs: Contents(), l: Label, ls: List<Label>, us: List<Ty>, outs: Ways(), goes: Vals(us) → Left(Cons(us, outs)) → Sort, asks: Vals(us) → Nat → Outside() → Sort, v: Vals(us)) → End() {
+            fn Round_end<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), now: Now, t: Table<Value>, who: Names(), bs: Contents(), l: Label, ls: List<Label>, us: List<Ty>, outs: Ways(), goes: Vals(us) → Left(Cons(us, outs)) → Sort, asks: Vals(us) → Wanted → Outside() → Sort, v: Vals(us)) → End() {
                 |k, ys| match k {
                     Zero => Exists<Vals(us)>(|w| Pair<goes(v)(Inl(w)), Handed(C, A.K.is_, A.was, A.given, now, t, who, bs, l, listed(us)(w), ys)>),
                     Succ(j) => Good_end(A, now, t, who, bs, ls, outs, Loop_goes(us, outs, goes, v), Loop_asks(us, outs, goes, asks, v))(j, ys)
                 }
             }
 
-            theorem round_end<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now: Now }, { t: Table<Value> }, { who: Names() }, { bs: Contents() }, { l: Label }, { ls: List<Label> }, { us: List<Ty> }, { outs: Ways() }, { goes: Vals(us) → Left(Cons(us, outs)) → Sort }, { asks: Vals(us) → Nat → Outside() → Sort }, { v: Vals(us) }, k: Nat, ys: List<Value>): Good_end(A, now, t, who, bs, Cons(l, ls), Cons(us, outs), goes(v), asks(v))(k, ys) → Round_end(A, now, t, who, bs, l, ls, us, outs, goes, asks, v)(k, ys) {
+            theorem round_end<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now: Now }, { t: Table<Value> }, { who: Names() }, { bs: Contents() }, { l: Label }, { ls: List<Label> }, { us: List<Ty> }, { outs: Ways() }, { goes: Vals(us) → Left(Cons(us, outs)) → Sort }, { asks: Vals(us) → Wanted → Outside() → Sort }, { v: Vals(us) }, k: Nat, ys: List<Value>): Good_end(A, now, t, who, bs, Cons(l, ls), Cons(us, outs), goes(v), asks(v))(k, ys) → Round_end(A, now, t, who, bs, l, ls, us, outs, goes, asks, v)(k, ys) {
                 match k {
                     Zero => |h| match h {
                         Inl(left) => {
@@ -80,7 +80,7 @@ namespace Native {
             }
 
             // The label's name for the loop doesn't matter outside.
-            theorem loop_from_value<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now: Now }, { vals, t: Table<Value> }, { who: Names() }, { bs: Contents() }, { ls: List<Label> }, { outs: Ways() }, { goes: Left(outs) → Sort }, { asks: Nat → Outside() → Sort }, n: Nat, fits: Labels_fit(ls, vals, t), k: Nat, ys: List<Value>, h: Good_end(A, at_value(n, now), t, who, bs, ls, outs, goes, asks)(k, ys)): Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) { good_back(|_, _, is| is, fits, stayed_same(now, at_value(n, now), who, bs, vals.size, |_, _, is| is), k, ys, h) }
+            theorem loop_from_value<X>({ C: Heap_code }, { D: Does() }, { A: Around::<X>(C, D) }, { now: Now }, { vals, t: Table<Value> }, { who: Names() }, { bs: Contents() }, { ls: List<Label> }, { outs: Ways() }, { goes: Left(outs) → Sort }, { asks: Wanted → Outside() → Sort }, n: Nat, fits: Labels_fit(ls, vals, t), k: Nat, ys: List<Value>, h: Good_end(A, at_value(n, now), t, who, bs, ls, outs, goes, asks)(k, ys)): Good_end(A, now, t, who, bs, ls, outs, goes, asks)(k, ys) { good_back(|_, _, is| is, fits, stayed_same(now, at_value(n, now), who, bs, vals.size, |_, _, is| is), k, ys, h) }
 
             theorem ends_over<S>({ Next: S → S → Sort }, { Over, Over2: S → Sort }, f: (s: S) → Over(s) → Over2(s), { s: S }, h: Comes_to_end::<S>(Next, Over, s)): Comes_to_end::<S>(Next, Over2, s) {
                 match h {
@@ -90,9 +90,9 @@ namespace Native {
             }
 
             // The values that the loop starts with: with the heap, or without it.
-            theorem start_vals<X>(C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, m: X, keeps, now_heap, ns: List<Nat>, new: List<Value>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now_heap, there: vals_at(t, ns) == Some(new), has_: vals_at(t, now_heap) == Some(H.moving(m))): Exists<List<Value>>(|ys| Pair<vals_at(t, on_side(takes_heap(Label::mk(keeps, heap)), append(now_heap, ns), ns)) == Some(ys), Heap_comes(C, H, t, heap, m, new, ys)>) {
+            theorem start_vals<X>(C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, m: X, keeps, now_heap, ns: List<Nat>, new: List<Value>, heap: Option<List<Nat>>, own: (h: List<Nat>) → heap == Some(h) → h == now_heap, there: vals_at(t, ns) == Some(new), has_: vals_at(t, now_heap) == Some(H.moving(m))): Exists<List<Value>>(|ys| Pair<vals_at(t, on_side(takes_heap(Label::mk(keeps, heap)), now_heap ++ ns, ns)) == Some(ys), Heap_comes(C, H, t, heap, m, new, ys)>) {
                 match heap {
-                    None => ⟨append(H.moving(m), new), (vals_append(now_heap, ns, new, there)(_, has_), Refl())⟩,
+                    None => ⟨H.moving(m) ++ new, (vals_append(now_heap, ns, new, there)(_, has_), Refl())⟩,
                     Some(h) => ⟨new, (there, (Refl(), (mapped(vals_at(t), own(h, Refl()))).trans(has_)))⟩
                 }
             }
@@ -157,7 +157,7 @@ namespace Native {
                                 Succ(j) => |r| r
                             })
                         }, v0, old)(ys0, same0);
-                    let whole = ends_loop(D, with_heap(C, takes_heap(l), us), on_side(takes_heap(l), append(h.after.heap, f.ns), f.ns), ys0, start2.proof.fst, rounds);
+                    let whole = ends_loop(D, with_heap(C, takes_heap(l), us), on_side(takes_heap(l), h.after.heap ++ f.ns, f.ns), ys0, start2.proof.fst, rounds);
                     let q = Code::repeat(outs, ts, us, start_, body);
                     carry(|d: Raw| Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, c.is_, ends_as(whole, loop_from_value(ts.size, fits)))
                 }

@@ -32,6 +32,7 @@ import x86::Thread::Made;
 import x86::Thread::Recipe;
 import x86::Thread::Spans;
 import x86::Thread::VecSteps;
+import x86::Init::Basic::{ List::map };
 
 namespace Recipe {
     fn part({ rest: List<Step> }, w: Span, r: VReg, next: Bits(Span::bits(w)) → Recipe(rest)) → Recipe(Cons(Step::ask(Ask::vector(VecAsk::part(w, r))), rest)) { Recipe::ask(Ask::vector(VecAsk::part(w, r)), rest, (), next) }

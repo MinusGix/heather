@@ -90,6 +90,25 @@ fn opaque_cutoff_and_trivia() {
     checked(&c.diamond(CORE), &[]);
 }
 
+/// Only the module itself is checked again when a test comes, goes or changes.
+#[test]
+fn a_test_is_not_in_the_interface() {
+    let c = Cache::new();
+    let load = |test: &str| build(&c.0, &[("a", &format!("fn one -> Nat {{ 1 }} {test} fn two -> Nat {{ 2 }}")), ("b", "import a; theorem t: two == 2 = Refl();")]).unwrap();
+    let without = load("");
+    checked(&without, &["a", "b"]);
+    for test in ["test one = 1;", "test two = one; ", "test 2 = 2; test 1 + 1 = 2;", ""] {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load(test)));
+        // `two` stands below it.
+        if test.contains("two") { assert!(result.is_err()); continue }
+        let now = result.unwrap();
+        checked(&now, if test.is_empty() { &[] } else { &["a"] });
+        assert_eq!(without.modules["a"].interface(), now.modules["a"].interface());
+        now.verify_segment_arena("b", 10_000_000).unwrap();
+        now.verify_project_k1(FUEL).unwrap();
+    }
+}
+
 #[test]
 fn transparent_and_signature_edits() {
     let c = Cache::new();
@@ -172,9 +191,9 @@ fn k1db_rows_and_wrong_source_recovery() {
     let db = heather_k1_store::Segment::open(&bytes).unwrap();
     assert_eq!(db.len(), 3);
     // The key, that it read no registrations, that it loaded nothing, that it asked
-    // whether an import has another `Nat`, and that nobody learned anything.
+    // whether an import has another `Nat`, that nobody learned anything, and no warnings.
     let header = db.get(0).unwrap().interface().unwrap().to_vec();
-    assert_eq!(header.len(), 32 + (32 + 4 + 4 + 32) + (4 + 32) + (4 + 8 + 3 + 4) + 4);
+    assert_eq!(header.len(), 32 + (32 + 4 + 4 + 32) + (4 + 32) + (4 + 8 + 3 + 4) + 4 + 4);
     assert_eq!(header[32 + 72 + 36..][..4 + 8 + 3], *b"\x01\0\0\0\x03\0\0\0\0\0\0\0Nat");
     assert!(db.get(1).unwrap().body().unwrap().is_empty());
     assert!(!db.get(2).unwrap().body().unwrap().is_empty());
@@ -694,7 +713,7 @@ fn tactic_cache_rejects_corrupt_counts() {
         let mut header = rows[0].interface.to_vec();
         match case {
             0 => {
-                // After the key, what it read, what it loaded, what it asked for, a count
+                // After the key, what it read, what it loaded, what it asked for, two counts
                 // and the first offset comes the producer width.
                 let number = |at: usize| u32::from_le_bytes(header[at..][..4].try_into().unwrap()) as usize;
                 let mut width = 32 + 32 + 4 + 4 + 32 + 4 + 32;
@@ -704,7 +723,7 @@ fn tactic_cache_rejects_corrupt_counts() {
                     width += 8 + number(width);
                     width += 4 + 4 * number(width);
                 }
-                width += 4 + 4;
+                width += 4 + 4 + 4;
                 assert_eq!(header[width], 60);
                 header[width] -= 1;
                 rows[0].interface = &header;
@@ -1493,7 +1512,7 @@ fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
             let xs = Cons(units(), Nil);
-            Pair::swap(Pair::mk(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
+            Pair::swap(Pair::mk(default_selected(), Cons(same(xs.len(), 1), Nil).get(0)))
         }
         theorem combined_ok(): combined().fst == Some(true) = Refl();")
 }
@@ -1772,8 +1791,8 @@ fn measured_functions_keep_their_parameters() {
 #[test]
 fn unnamed_needs_are_loaded() {
     let facts = "import std::num; import std::data::list::list;
-        struct Row<A>(n: Nat) { items: List<A>, size: len(items) = n }
-        theorem Row::has_size<A>({ n: Nat }, r: Row<A>(n)): len(r.items) = n { r.size }
+        struct Row<A>(n: Nat) { items: List<A>, size: items.len() = n }
+        theorem Row::has_size<A>({ n: Nat }, r: Row<A>(n)): r.items.len() = n { r.size }
         register omega Row::has_size;";
     let loops = "import std::core; import std::num;
         fn up({ n: Nat }, f: Nat → Bool, least: n = n) → Nat {
@@ -1783,7 +1802,7 @@ fn unnamed_needs_are_loaded() {
         }";
     let cache = Cache::new();
     for (base, text, app) in [
-        ("facts", facts, "import self::facts; import std::num; theorem below({ n: Nat }, r: Row<Nat>(n), i: Nat, h: i < n): i < len(r.items) { by omega }"),
+        ("facts", facts, "import self::facts; import std::num; theorem below({ n: Nat }, r: Row<Nat>(n), i: Nat, h: i < n): i < r.items.len() { by omega }"),
         ("loops", loops, "import self::loops; fn high(n: Nat, f: Nat → Bool) → Nat { up(f, Refl(n)) }"),
     ] {
         std_project(&cache, base, text);

@@ -14,7 +14,7 @@ import std::word;
 
 // The digit of `n` at `place`, which is 1, 10, 100 and so on. Zeros in front are left out.
 fn write_digit<W: Write>(out: &mut W, n, place: u64) → Result<Unit, Error> {
-    if place <= n || place = 1 { out.write(take(drop(b"0123456789", (n / place % 10).toNat()), 1)) } else { Ok(()) }
+    if place <= n || place = 1 { out.write(b"0123456789".drop((n / place % 10).toNat()).take(1)) } else { Ok(()) }
 }
 
 // All of `n`, as `show` writes it.
@@ -29,7 +29,7 @@ fn write_number<W: Write>(out: &mut W, n: u64) → Result<Unit, Error> {
 
 // The words for an error, or none if it is told with its number (`Error::told`).
 fn Error::words(self: Error) → Text {
-    if self.number = 0 { b"impossible answer" } else if self.number = 2 { b"no such file" } else if self.number = 13 { b"permission denied" } else if self.number = 17 { b"exists already" } else if self.number = 21 { b"is a directory" } else if self.number = 28 { b"no space left" } else { b"" }
+    if self.number = 0 { b"impossible answer" } else if self.number = 2 { b"no such file" } else if self.number = 13 { b"permission denied" } else if self.number = 17 { b"exists already" } else if self.number = 21 { b"is a directory" } else if self.number = 28 { b"no space left" } else if self.number = 90 { b"line too long" } else { b"" }
 }
 
 // What `why.text` says.
@@ -51,24 +51,25 @@ fn Errors::line(self: &mut Errors, name: Text, why: Error) {
     let _ := self.write(b"\n");
 }
 
-// The exit status of a `main` that may fail. `name` is what the program was called by.
-fn Errors::status(self: &mut Errors, name: Text, answer: Result<u8, Error>) → u8 {
+// The exit status of a `main` that may fail. `name` is what the program was called by, and `failed` the status for an `Err`:
+// 1, or what `main::failed()` says.
+fn Errors::status(self: &mut Errors, name: Text, failed: u8, answer: Result<u8, Error>) → u8 {
     match answer {
         Ok(status) => status,
         Err(why) => {
             self.line(name, why);
-            1
+            failed
         },
     }
 }
 
 // The same for one that has no status of its own.
-fn Errors::status_of(self: &mut Errors, name: Text, answer: Result<Unit, Error>) → u8 {
+fn Errors::status_of(self: &mut Errors, name: Text, failed: u8, answer: Result<Unit, Error>) → u8 {
     match answer {
         Ok(_) => 0,
         Err(why) => {
             self.line(name, why);
-            1
+            failed
         },
     }
 }

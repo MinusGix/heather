@@ -11,9 +11,10 @@ import std::tactic::bv_decide;
 import std::tactic::ground;
 import std::text::find;
 import std::text::search;
+import std::text::word_lines;
 
 // # The program
-// The search is a value. A faster one can take the place of this one, or one for a pattern, and all else stays.
+// The search is a value. One for a pattern can take the place of this one, and all else stays.
 fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     args: List<Text>,
     out: &mut O,
@@ -42,14 +43,16 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     }
 }
 
+// The status for an `Err`. Not 1, which says that no line has the word.
+fn main::failed() → u8 { 2 }
+
 fn started<I: Type, R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>) → Program<I, O, E, D> {
     Program {
         main: λ input out errors disk => {
             let (said, (out, (errors, disk))) := main(args, out, errors, disk);
             (said, (input, (out, (errors, disk))))
         },
-        // Not 1, which says that no line has the word.
-        failed: 2,
+        failed: main::failed(),
     }
 }
 
@@ -136,7 +139,7 @@ namespace verdict {
     }
 
     // No line is empty, so there is one if something was written.
-    theorem of_some({ some: Bool }, lines: List<Text>, full: ∀ line ∈ lines, line != [], is: some = (0 < len(lines.flatten()))): verdict(lines) = if some { 0 } else { 1 } {
+    theorem of_some({ some: Bool }, lines: List<Text>, full: ∀ line ∈ lines, line != [], is: some = (0 < lines.flatten().len())): verdict(lines) = if some { 0 } else { 1 } {
         rw(is);
         match lines generalizing (full) {
             [] => Refl(),
@@ -150,9 +153,9 @@ namespace verdict {
 
 namespace main {
     // The lines of the file that have the word.
-    fn found<R: Read, D: Files<R>>(disk: D, name, word: Text) → List<Text> { filter((Files::find(disk, name)).fst.text.lines(), λ line => line.contains(word)) }
+    fn found<R: Read, D: Files<R>>(disk: D, name, word: Text) → List<Text> { (Files::find(disk, name)).fst.text.lines().filter(λ line => line.contains(word)) }
 
-    theorem no_empty_line(text, word: Text): ∀ line ∈ filter(text.lines(), λ line => line.contains(word)), line != [] { λ line here => Text::line_not_empty((Mem::filter.mp(here)).left) }
+    theorem no_empty_line(text, word: Text): ∀ line ∈ text.lines().filter(λ line => line.contains(word)), line != [] { λ line here => Text::line_not_empty((Mem::filter.mp(here)).left) }
 
     theorem gives<R: WholeLines, D: Files<R>, O: Write, E: Write>(word, name: Text, out: O, errors: E, disk: D): {
         let was := out;
@@ -214,7 +217,7 @@ namespace main {
 // `hgrep WORD FILE > arrived`, with any disk whose files come in whole lines, whatever Linux answers.
 theorem hgrep_promises<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Write>(word, name: Text, input: I, out: O, errors: E, disk: D): {
     let file := (Files::find(disk, name)).fst;
-    let lines := filter(file.text.lines(), λ line => line.contains(word));
+    let lines := file.text.lines().filter(λ line => line.contains(word));
     let mut to := File { raw: out };
     let status := run(started([word, name]), b"hgrep", input, &mut to, &mut errors, &mut disk);
     let arrived := O.sent(to.raw);

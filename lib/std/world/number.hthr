@@ -17,7 +17,7 @@ fn before_newline(line: Text) → Text {
 // Digits and nothing else, except for the end of the line.
 fn number(line: Text) → Option<ℕ> {
     let digits := before_newline(line);
-    if ! is_nil(digits) && digits.all(BitVec::is_digit) { Some(decimal_value(digits)) } else { None }
+    if ! digits.is_nil() && digits.all(BitVec::is_digit) { Some(decimal_value(digits)) } else { None }
 }
 
 theorem number_seven: number(b"7\n") = Some(7) { Refl() }
@@ -41,11 +41,11 @@ theorem number_of_digits(ds: Text, some: ¬(ds = []), all: ds.all(BitVec::is_dig
     have line := before_newline_digits(ds, all);
     match ds {
         [] => match some(Refl()) {},
-        [_, .._] => by ground(number, line, all, is_nil),
+        [_, .._] => by ground(number, line, all, List::is_nil),
     }
 }
 
-theorem number_of_decimal(n: ℕ): number(decimal(n) ++ b"\n") = Some(n) {
+theorem number_of_decimal(n: ℕ): number(n.decimal() ++ b"\n") = Some(n) {
     have ⟨some, all⟩ := decimal_is_digits(n);
-    (number_of_digits(decimal(n), some, all)).trans(cong(Some, _, _, decimal_roundtrip(n)))
+    (number_of_digits(n.decimal(), some, all)).trans(cong(Some, _, _, decimal_roundtrip(n)))
 }

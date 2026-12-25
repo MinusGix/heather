@@ -21,10 +21,10 @@ namespace Regex {
     fn SameClass(cuts: List<ℕ>, c, d: ℕ) → Sort { ∀ cut ∈ cuts, cut <= c ↔ cut <= d }
 
     // The number of a class.
-    fn class_of(cuts: List<ℕ>, c: ℕ) → ℕ { len(filter(cuts, λ cut => cut <= c)) }
+    fn class_of(cuts: List<ℕ>, c: ℕ) → ℕ { cuts.filter(λ cut => cut <= c).len() }
 
     theorem class_same({ cuts: List<ℕ> }, { c, d: ℕ }, same: SameClass(cuts, c, d)): class_of(cuts, c) = class_of(cuts, d) {
-        have kept: filter(cuts, λ cut => cut <= c) = filter(cuts, λ cut => cut <= d) := filter_cong_mem(cuts, _, _, λ cut m => by ground(same(cut, m)));
+        have kept: cuts.filter(λ cut => cut <= c) = cuts.filter(λ cut => cut <= d) := filter_cong_mem(cuts, _, _, λ cut m => by ground(same(cut, m)));
         rw(class_of);
         by rw(kept)
     }
@@ -82,14 +82,14 @@ namespace Regex {
 // # The table as an automaton
 namespace RegexTable {
     fn next(T: RegexTable, s, c: ℕ) → ℕ {
-        match nth(T.rows, s) {
+        match T.rows.get(s) {
             None => s,
-            Some(row) => (nth(row.next, Regex::class_of(T.cuts, c))).unwrap_or(s),
+            Some(row) => (row.next.get(Regex::class_of(T.cuts, c))).unwrap_or(s),
         }
     }
 
     fn accepting(T: RegexTable, s: ℕ) → Bool {
-        match nth(T.rows, s) {
+        match T.rows.get(s) {
             None => false,
             Some(row) => row.accept,
         }
@@ -99,7 +99,7 @@ namespace RegexTable {
 
     // Whether state `s` is there for `r`.
     fn is_for(T: RegexTable, s: ℕ, r: Regex) → Bool {
-        match nth(T.rows, s) {
+        match T.rows.get(s) {
             None => false,
             Some(row) => row.expr == r,
         }
@@ -107,7 +107,7 @@ namespace RegexTable {
 
     // Whether the class of `p` leads where the derivative says.
     fn leads_right(T: RegexTable, row: Row, p: ℕ) → Bool {
-        match nth(row.next, Regex::class_of(T.cuts, p)) {
+        match row.next.get(Regex::class_of(T.cuts, p)) {
             None => false,
             Some(to) => T.is_for(to, row.expr.deriv_simp(p)),
         }
@@ -117,9 +117,9 @@ namespace RegexTable {
 
     fn check(T: RegexTable, r: Regex) → Bool { T.is_for(0, r.simplify()) && T.rows.all(T.row_is_right) }
 
-    theorem is_for_iff({ T: RegexTable }, { s: ℕ }, { r: Regex }): T.is_for(s, r) ↔ ∃ row: Row, nth(T.rows, s) = Some(row) ∧ row.expr = r {
+    theorem is_for_iff({ T: RegexTable }, { s: ℕ }, { r: Regex }): T.is_for(s, r) ↔ ∃ row: Row, T.rows.get(s) = Some(row) ∧ row.expr = r {
         rw(is_for);
-        match nth(T.rows, s) {
+        match T.rows.get(s) {
             None => ⟨λ h => impossible(h), λ h => by ground(h.proof.left)⟩,
             Some(row) => if same: row.expr = r { ⟨λ _ => ⟨row, Refl(), same⟩, λ _ => Refl()⟩ } else { ⟨λ h => impossible(h), λ h => by ground(same, h.proof)⟩ },
         }
@@ -127,7 +127,7 @@ namespace RegexTable {
 
     // The words that lead from `s` to an end, by what the row says.
     fn Accepts(T: RegexTable, s: ℕ, w: List<ℕ>) → Sort {
-        match nth(T.rows, s) {
+        match T.rows.get(s) {
             None => Empty,
             Some(row) => row.expr.Denotes(w),
         }
@@ -141,7 +141,7 @@ namespace RegexTable {
 
     theorem end_iff({ T: RegexTable }, right: T.rows.all(T.row_is_right), s: ℕ): T.accepting(s) ↔ T.Accepts(s, []) {
         rw(accepting, Accepts);
-        match there: nth(T.rows, s) {
+        match there: T.rows.get(s) {
             None => ⟨λ h => impossible(h), λ h => match h {}⟩,
             Some(row) => {
                 have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
@@ -153,7 +153,7 @@ namespace RegexTable {
     }
 
     theorem step_iff({ T: RegexTable }, right: T.rows.all(T.row_is_right), s, c: ℕ, w: List<ℕ>): T.Accepts(T.next(s, c), w) ↔ T.Accepts(s, [c, ..w]) {
-        match there: nth(T.rows, s) {
+        match there: T.rows.get(s) {
             None => {
                 rw(Accepts, there);
                 Iff::refl
@@ -167,7 +167,7 @@ namespace RegexTable {
                 have goes: T.is_for(T.next(s, c), row.expr.deriv_simp(c)) := {
                     rw(-as_well, next, there, -Regex::class_same(same));
                     rw(leads_right) in leads;
-                    match nth(row.next, Regex::class_of(T.cuts, p)) {
+                    match row.next.get(Regex::class_of(T.cuts, p)) {
                         None => impossible(leads),
                         Some(_) => leads,
                     }
@@ -206,16 +206,16 @@ namespace Regex {
     }
 
     // One character of each class, in the order of the classes.
-    fn samples(cuts: List<ℕ>) → List<ℕ> { map(range(len(cuts) + 1), λ k => find([0, ..cuts], λ p => class_of(cuts, p) == k).unwrap_or(0)) }
+    fn samples(cuts: List<ℕ>) → List<ℕ> { (cuts.len() + 1).range().map(λ k => [0, ..cuts].find(λ p => class_of(cuts, p) == k).unwrap_or(0)) }
 
     // All states that can be reached, each once. Those before `i` were followed already.
     fn states(samples: List<ℕ>, fuel: ℕ) → List<Regex> → ℕ → List<Regex> {
         match fuel {
             0 => λ known _ => known,
-            Succ(fuel) => λ known i => match nth(known, i) {
+            Succ(fuel) => λ known i => match known.get(i) {
                 None => known,
                 Some(r) => {
-                    let known := foldl(samples, λ known p => {
+                    let known := samples.foldl(λ known p => {
                         let to := r.deriv_simp(p);
                         if to ∈ known { known } else { known ++ [to] }
                     }, known);
@@ -237,7 +237,7 @@ namespace Regex {
         let cuts := r.with_cuts([]);
         let samples := samples(cuts);
         let states := states(samples, fuel)([r.simplify()], 0);
-        RegexTable { cuts: cuts, rows: map(states, λ r => RegexTable::Row { expr: r, accept: r.nullable(), next: map(samples, λ p => r.deriv_simp(p).place(states)) }) }
+        RegexTable { cuts: cuts, rows: states.map(λ r => RegexTable::Row { expr: r, accept: r.nullable(), next: samples.map(λ p => r.deriv_simp(p).place(states)) }) }
     }
 
     theorem table_of_eps: Eps.table(2).check(Eps) { Refl() }

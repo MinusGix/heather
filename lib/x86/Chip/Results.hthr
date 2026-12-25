@@ -20,6 +20,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
 
 namespace Results {
     fn cleared(f: Flags) → Flags { Flags::ofBits(bv(0, 64)) with { df = f.df } }
