@@ -818,7 +818,6 @@ std::text::utf8_check::Utf8::valid_up_to::loop_eq
 std::text::utf8_check::Utf8::valid_up_to_is
 # std::world: texts, a `match` on error numbers, and equations of loops (issues/small-kernel-repeats-shared-terms.md)
 std::world::answer::reads_registers
-std::world::console::Screen::gather_apart
 std::world::console::Screen::gathers
 std::world::console::Screen::write_true
 std::world::console::cut_parts
@@ -845,7 +844,7 @@ std::world::lines::Text::whole_lines_cut
 std::world::linux::File::send_all#agrees
 std::world::linux::File::send_all_eq
 std::world::linux::drop_shorter
-std::world::main::ends_zero
+std::world::main::talk_says
 std::world::number::before_newline_digits
 std::world::number::number_empty
 std::world::number::number_maybe

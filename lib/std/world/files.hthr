@@ -15,7 +15,7 @@ import std::text::decimal;
 import std::tactic::ground;
 
 // `R` is an opened file.
-class Files<D, R> {
+class Files<D: Type, R: Type> {
     open: &mut D → Text → Result<R, Error>,
     // Gives it back. What goes wrong then is of no use to a reader.
     close: &mut D → R → Unit,
