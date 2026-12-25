@@ -39,6 +39,8 @@ of the first part.
 | **`heather build`** | | |
 | one function, `(x + y) / 2` | 2.0 | 3.9 |
 | the program that writes `Hello!` | 2.2 | 4.3 |
+| `cat` with error messages, 15 routines ([objects.rs](../../crates/k1-cli/tests/objects.rs)), nothing changed. It was 23 | 0.2 | 0.4 |
+| the same after a change in `main`, in a text, or in a function that it calls. It was 23 | 10 to 11 | 17 to 18 |
 | a function with a type error | 1.2 | 2.7 |
 | **A test while working on the checker** | | |
 | `scripts/test -p heather-k1-cli --test ground`, after a change in the elaborator | 24 | 61 |
@@ -51,13 +53,19 @@ of the first part.
    ([what a module saw](../../crates/k1-modules/README.md#what-a-module-saw)). The 2 s that are left go to opening all the modules
    that import it, to ask that question. A receipt doesn't know enough to answer it. An empty cache takes as many instructions as before
    (+0.1% for `list.hthr` with its imports).
-2. **Opening the library, for each build.** With `--timings` on one core, 3.0 of the 4.8 s for one function go there, and 1.4 to the
+2. **For a program, the kernel's work, and not opening the library.** Of the 23 s for `cat`, 8 went to reading `main` 17 times for questions about other
+   routines, 8 to running the compiler for 15 routines, one after another, and 8 to checking a theorem for each of them, on one core. Only 2 were for the library.
+   **Built:** the function is read once. Each routine is compiled by itself and the build links them, so answers can be kept, and only what changed is compiled.
+   The theorems are checked on all cores. And a build in which nothing changed takes its files from the cache.
+   Of the 10 s that are left after an edit, about 3 are for the proof, which says something about the whole program in each theorem
+   ([issue](../../issues/proofs-about-routines-name-the-whole-program.md)), 3 for loading what the questions mention, 1.3 for opening the library, and the rest for the routines that changed.
+3. **For one function, opening the library.** With `--timings` on one core, 3.0 of the 4.8 s for one function go there, and 1.4 to the
    five questions to the compiler. The kernel's check of the proof about the bytes is under 0.1 s. A build asks the
    compiler, so it needs its modules, and for that all modules behind them are opened: each text is parsed (1.35 s), and for each
    module all that it imports is listed once more (1.9 s), only to compute the name of its cache file. Its receipt has said before
    that nothing changed. The same happens in `heather run`, in the editor, and for each file that a check looks at again. A type error is
    found only after that, too.
-3. **Compiling the checker.** 23 of the 24 s are for that, the crate of the elaborator above all.
+4. **Compiling the checker.** 23 of the 24 s are for that, the crate of the elaborator above all.
 
 **What the tests spend.** One full run takes 3,170 CPU seconds in 136 files. These have 77% of it:
 
