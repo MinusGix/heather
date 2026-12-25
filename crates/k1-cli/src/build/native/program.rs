@@ -150,7 +150,7 @@ impl Shape {
     fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "out_page: List<u8>", "name: List<u8>", "args: List<List<u8>>")));
         if !self.asks_words() { return (started, "started".into()) }
         if self.behind() > 0 {
-            let words = "Arguments::word(behind, 0), stack";
+            let words = "Native::stack_from(behind), stack";
             return (format!("{started}    // The name and the arguments are on the stack. The address of that is in front of the output's page.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
                 list("page: List<u8>, behind: List<u8>, stack: List<u8>, ".into()), self.first("page", "Native::out_page(behind)", &format!("Arguments::name({words})"), &format!("arguments({words})"))), "start".into())
