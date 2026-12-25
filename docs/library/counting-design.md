@@ -264,7 +264,7 @@ Minus, a little later: is it a fundamental issue, that compiling and complexity 
 **What can be proved of an elaborator in Heather, down to its machine code.** Its input is a text, and its output is what the kernel gets: a list of declarations.
 - *The machine code does what the Heather function says.* `heather build` proves this for each program, so also for that one.
 - *A text gives these declarations* is then a theorem about a function: `elaborate(text) = declarations`.
-- *The one in Rust gives the same.* Nobody can prove that, since Rust has no meaning in Heather. But both write the same bytes for the kernel or they don't, for every file of the library, and that is a test. When it holds, the one in Rust isn't needed any more.
+- *The one in Rust gives the same.* Rust has no meaning in Heather, but its machine code has: the bytes of the compiled program run on our model of the processor. So this can be a theorem about two programs in machine code, or about the bytes of one and a function in Heather. Minus, 2026-12-24: "compile the Rust down to the assembly, since we have a detailed model of assembly […] Compare behavior with proofs. An initial implementation can more closely match Rust and provide similar API surface to make this easier." [The design](../native/verified-drop-in-equivalence-design.md) is older than this compiler, and [the note](../../work/linux-replacement.md) says where to begin. For something as large as the elaborator it goes routine by routine. Until then both can be run on every file of the library, and give the same bytes to the kernel or not.
 - *The gap that stays* is what the first machine code was made with. If the new elaborator reads its own text and gives its own declarations again, and the small kernel checks them, little is left of it.
 
 It needs programs that change large tables in place, with memory that grows, so it comes after `Vec` and the hash table.
@@ -290,7 +290,7 @@ It needs programs that change large tables in place, with memory that grows, so 
 2. **Don't build the second.** Where a proof wants a recurrence, [recurrence.hthr](../../lib/std/cost/recurrence.hthr) has the theorems, and `merge_sort::comparisons` fits into them.
 3. **Keep the fourth** for "nothing better exists".
 
-**How it fits with the rest:** the complexity of a method is counted in the program as it is written, by this. What a compiled program costs is counted in its machine code, by `time_le`. Neither is derived from the other.
+**How it fits with the rest:** the complexity of a method is counted in the program as it is written, by this. What a compiled program costs is counted in the code that the compiler has for it, by `time_le`. ([Not yet in the bytes](../../issues/time-of-the-bytes.md).) Neither is derived from the other.
 
 ## 8. How others do it
 

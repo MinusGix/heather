@@ -9,6 +9,8 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
+165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../examples/compiler-sketch/parse.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
+
 204: Heather writes no function that counts, for now. With [an elaborator in Heather](library/counting-design.md#what-connects-a-program-with-its-function) a text is a value, and "this text compares at most so often" is a theorem about it, which is neater.
 
 431: a `λ` may take a pattern that always fits, `λ ⟨u, v⟩ => …`. "Though sometimes that much tearing apart is a sign of weirdness" ([what to do then](library/program-and-proof-style.md#5-what-a-finished-file-reads-like)).
@@ -21,6 +23,22 @@ goes on with the recommendation, since it can be undone later. Look there only f
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
+
+#### 164. Are `^`, `$` and `\b` in the type `Regex`, or in one around it?
+
+`^` is the start of a line, `$` its end, and `\b` the edge of a word. They take no letter, and look at what stands beside them. So `\bcat\b` is in `the cat` and not in `concat`, although the letters `cat` are the same.
+What `Regex` means today is a set of words, and a word has no neighbours.
+
+```heather
+inductive Pattern { Plain(r: Regex), At(a: Anchor), Seq(a, b: Pattern), Alt(a, b: Pattern), Star(p: Pattern) }   // (a)
+inductive Regex { …, At(a: Anchor) }                                                                             // (b)
+```
+
+- (a) A type around it, for searching. A lexer keeps `Regex` and all that is proved about it. `Seq`, `Alt` and `Star` exist twice. *Recommended.*
+- (b) One type. "`Seq(a, b)` is a word of `a` and then one of `b`" then needs the neighbours in every theorem, also for a lexer.
+
+Read: [searching text for a pattern](library/text-search-design.md), sections 1 and 2.
+Waits: the proof that the derivatives are right for `^`, `$` and `\b`. The table and the vector registers go on.
 
 #### 111. May `attempt` change what it is lent?
 
@@ -235,12 +253,12 @@ Files that show the style of new library code. The others will be written like t
 - [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
 - [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
 - [write.hthr](../lib/std/world/write.hthr): writing, buffers and failures, and
-  [grep.hthr](../examples/world/grep.hthr), a program down to Linux
+  [hgrep.hthr](../examples/world/hgrep.hthr), a program down to Linux. Its last theorem says what each exit status promises
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 - [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 234 and 235 are about how they are written
-- [solve.hthr](../lib/std/linear/solve.hthr): `solve(A, b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
+- [solve.hthr](../lib/std/linear/solve.hthr): `A.solve(b)` finds an `x` with `A * x ≈ b`, or the reason that there is none
 - [4-spaces.hthr](library/matrices/4-spaces.hthr): spaces, bases, the dimension, and that a linear map is a matrix. Question 236 is about it
-- [determinant.hthr](../lib/std/linear/determinant.hthr): the determinant, `det(A * B) ≈ det(A) * det(B)`, and that `A` has an inverse exactly if `det(A)` isn't 0
+- [determinant.hthr](../lib/std/linear/determinant.hthr): the determinant, `(A * B).det() ≈ A.det() * B.det()`, and that `A` has an inverse exactly if `A.det()` isn't 0
 - [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
 - [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 

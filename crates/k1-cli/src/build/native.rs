@@ -151,6 +151,8 @@ struct Called {
     calls: Vec<usize>,
     /// Whether it calls a routine that the compiler doesn't make. That is no part of the program.
     leaves: bool,
+    /// Whether it calls the routine through its second entrance (lib/native/entrance.hthr).
+    enters: bool,
 }
 
 impl Called {
@@ -211,7 +213,7 @@ struct Code {
     /// The tables of constants that they use, which are before them in the file.
     tables: Vec<u8>,
     /// After the tables: the numbers of the routines whose code the compiler doesn't make, such as
-    /// `copy`, and the size of all of them.
+    /// `copy`, and the size of all of them and of the entrances.
     given: Vec<u8>,
     given_size: usize,
     /// Each one once, in the order of the file.
@@ -455,7 +457,7 @@ impl Questions {
         for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i) { declarations += &natives(f, code) } }
         for (i, r) in routines.iter().enumerate() {
             let before: Vec<_> = r.calls.iter().filter_map(|&c| Some(code.called(c)?.written("Nil"))).collect();
-            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, others, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
+            declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, others, doors, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
         }
         let mut trial = ask(client, "compile a routine", &self.question(&declarations))?;
         let first = trial.len() - routines.len();
@@ -599,7 +601,9 @@ impl Code {
     fn front(&self) -> String {
         let tables = if self.tables.is_empty() { "Nil".into() } else { literal(&self.tables) };
         let others = if self.given.is_empty() { "Nil".into() } else { format!("Native::Given::numbered({:?})", self.given) };
-        format!("    // The tables of constants, which come first in the code.\n    fn tables → List<u8> {{ {tables} }}\n\n    // Then come the routines that have code of their own.\n    fn others → List<Native::Given> {{ {others} }}\n\n")
+        let enter: Vec<_> = self.called.iter().filter(|c| c.enters).map(Called::part).collect();
+        let doors = if enter.is_empty() { "Nil".into() } else { format!("Native::entrances_in([{}])", enter.join(", ")) };
+        format!("    // The tables of constants, which come first in the code.\n    fn tables → List<u8> {{ {tables} }}\n\n    // Then come the routines that have code of their own.\n    fn others → List<Native::Given> {{ {others} }}\n\n    // Then the second entrances of routines that work on a part of the memory.\n    fn doors → List<Native::Entrance> {{ {doors} }}\n\n")
     }
     fn called(&self, c: usize) -> Option<&Routine> { find(&self.routines, &self.called[c].part(), self.called[c].number) }
     fn routine(&self, f: &Compiled<'_>) -> Option<&Routine> { find(&self.routines, &f.part(), f.number) }
@@ -641,9 +645,9 @@ impl Code {
         if let Some(at) = self.called.iter().position(|c| c.id == id) { return Some(at) }
         let code = trial.imported_value(id, &mut Fuel::new(STEPS)).ok()?;
         // A function calls only what has code already, so this ends.
-        let (needs, leaves) = (needs(trial, &code, NEEDS)?, leaves(trial, &code));
+        let (needs, leaves, enters) = (needs(trial, &code, NEEDS)?, leaves(trial, &code), enters(trial, &code).is_some());
         let calls = needs.into_iter().map(|need| self.callee(trial, need)).collect::<Option<_>>()?;
-        self.called.push(Called { id, name, of, number: number(&code), calls, leaves });
+        self.called.push(Called { id, name, of, number: number(&code), calls, leaves, enters });
         Some(self.called.len() - 1)
     }
 }
@@ -783,6 +787,11 @@ fn needs(trial: &Elaborated<'_>, code: &Expr, field: usize) -> Option<Vec<Need>>
         let symbol = trial.import(*id)?;
         Some((*id, format!("{}::{}", symbol.module, symbol.name)))
     };
+    if let Some(inside) = enters(trial, code) {
+        let (id, name) = named(&inside[2])?;
+        let of = named(&inside[1]).map_or_else(|| name.clone(), |f| f.1);
+        return Some(vec![Need { id, name, of }])
+    }
     let (_, args) = code.spine();
     let Node::Lam(_, all) = &**args.get(field)? else { return None };
     let (mut rest, mut out) = (all.clone(), Vec::new());
@@ -797,6 +806,15 @@ fn needs(trial: &Elaborated<'_>, code: &Expr, field: usize) -> Option<Vec<Need>>
         out.push(Need { id, name, of });
         rest = more.clone();
     }
+}
+
+/// What native code says of the routine that it calls through its second entrance, if it is such a
+/// call: its type, the function, and its code (`Entered` in lib/native/growing.hthr).
+fn enters(trial: &Elaborated<'_>, code: &Expr) -> Option<Vec<Expr>> {
+    let needs = code.spine().1.get(NEEDS)?.clone();
+    let (head, args) = needs.spine();
+    let Node::Const(id, _) = &**head else { return None };
+    (trial.import(*id)?.name == "Native::Entered").then_some(args)
 }
 
 /// Whether native code only asks that the program has no routine of its own in the place of one that
@@ -941,7 +959,7 @@ fn routines(functions: &[Compiled<'_>], code: &Code) -> String {
     out += "    // ## The routines\n    // Each one has the place where it starts, what others have to know of it, and its code.\n";
     for (k, r) in code.routines.iter().enumerate() { out += &format!("    // {}\n    fn routine_{k} → Native::Placed {{ {} }}\n\n", r.about, r.written(&literal(&r.code))) }
     let all: Vec<_> = (0..code.routines.len()).map(|k| format!("routine_{k}")).collect();
-    out + &format!("    fn all → Native::Contents {{ Native::Contents::mk(tables, others, [{}]) }}\n\n", all.join(", "))
+    out + &format!("    fn all → Native::Contents {{ Native::Contents::mk(tables, others, [{}], doors) }}\n\n", all.join(", "))
 }
 
 /// The same with the names that other files can use.
@@ -954,7 +972,7 @@ fn definitions(functions: &[Compiled<'_>], code: &Code) -> String {
 /// routines make none of these longer. `asks`: whether they may ask the system.
 fn made(code: &Code, asks: bool) -> (String, String) {
     let count = code.routines.len();
-    let each = (0..count).map(|k| format!("    theorem made_{k}: Native::made(rules, others, Native::layout_in({asks}, all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n")).collect();
+    let each = (0..count).map(|k| format!("    theorem made_{k}: Native::made(Native::Optimize::in_program(rules, Native::routines(all)), others, all.entrances, Native::layout_in({asks}, all), routine_{k}) = true {{ chain(Refl(), Refl()) }}\n\n")).collect();
     (each, format!("{}(){}", (0..count).map(|k| format!("(made_{k}, ")).collect::<String>(), ")".repeat(count)))
 }
 
@@ -963,8 +981,8 @@ fn linked(calls: &[usize]) -> String { format!("{}(){}", calls.iter().map(|c| fo
 
 /// The same for each function that others call. The theorems speak of a `program`.
 fn links(code: &Code) -> String {
-    code.called.iter().enumerate().map(|(k, Called { name, calls, leaves, .. })| {
-        let needs = if *leaves { "Refl()".into() } else { linked(calls) };
+    code.called.iter().enumerate().map(|(k, Called { name, calls, leaves, enters, .. })| {
+        let needs = if *leaves { "Refl()".into() } else if *enters { format!("(Refl(), called_{})", calls[0]) } else { linked(calls) };
         format!("\n    theorem called_{k}: Native::LinkedCode(_, _, {name}, program) {{ Native::link({name}, program, Refl(), {needs}) }}\n")
     }).collect()
 }

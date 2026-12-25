@@ -1,7 +1,7 @@
 # count_words: a hash table with insertion and lookup in one buffer
 
-2026-12-24 23:54 UTC, commit ecc394e5a  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 23:34 UTC, commit 227e91c1b  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, with half as many instructions more. Those are the masks and the doubled places, and nothing waits for them. Rust is faster in the first cache. It doesn't have fewer instructions, but only 1.3 of its jumps are taken for a word, and 3.5 of gcc's, and [the model](../clock/README.md) says the same.
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 4.72 (4.26–5.72) | 5.19 (4.94–5.23) | 5.10 (4.89–5.15) | 2.99 (2.94–3.51) |
-| 65,536 | 12.70 (10.02–13.56) | 12.87 (12.52–13.61) | 13.19 (12.89–13.42) | 10.52 (10.17–10.94) |
-| 2,097,152 | 30.77 (30.27–30.87) | 29.94 (29.43–30.68) | 29.07 (28.64–29.74) | 25.77 (24.52–26.01) |
+| 4,096 | 4.71 (4.22–5.69) | 5.11 (4.94–5.14) | 5.07 (4.89–5.24) | 2.92 (2.89–3.00) |
+| 65,536 | 12.94 (12.44–13.66) | 12.80 (12.74–13.18) | 13.24 (12.92–13.40) | 10.18 (9.76–10.37) |
+| 2,097,152 | 36.10 (33.97–36.98) | 31.15 (31.10–34.62) | 30.75 (29.78–32.90) | 29.22 (27.05–30.71) |
 | instructions | 27.73 | 18.53 | 18.53 | 18.79 |
 | bytes of code | 404 | 98 | 96 | 187 |
 

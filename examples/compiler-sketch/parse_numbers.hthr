@@ -1,7 +1,9 @@
 // A grammar of a user, to see how `parse.hthr` reads from outside: a list of numbers, `[1, 2, 30]`,
-// with spaces after any part. The theorem is the last one, `written_reads`: whatever is written
-// reads as the same list again.
+// with spaces after any part. There are two theorems for people:
+// - `written_reads`: whatever is written reads as the same list again.
+// - `only_lists`: whatever is read as a list is one. `IsList` says which texts are.
 import std::core;
+import std::data::bitvec::byte;
 import std::data::list::list;
 import std::data::list::mem;
 import std::tactic::ground;
@@ -12,8 +14,6 @@ import self::parse;
 // # The grammar
 
 fn is_space(c: u8) → Bool { c == b' ' }
-
-fn is_digit(c: u8) → Bool { b'0' <= c && c <= b'9' }
 
 // `p`, and the spaces after it.
 fn word<A>(p: Parser<u8, A>) → Parser<u8, A> { p.before((Parser::one_of(is_space, "a space")).many()) }
@@ -27,7 +27,7 @@ fn comma() → Parser<u8, u8> { sign(b',', "`,`") }
 fn close() → Parser<u8, u8> { sign(b']', "`]`") }
 
 fn number() → Parser<u8, ℕ> {
-    let digits <- word((Parser::one_of(is_digit, "a digit")).some());
+    let digits <- word((Parser::one_of(BitVec::is_digit, "a digit")).some());
     Parser::pure(decimal_value(digits))
 }
 
@@ -54,45 +54,12 @@ fn written(ns: List<ℕ>) → Text {
 
 theorem written_so: written([1, 2, 30]) = b"[1, 2, 30]" { Refl() }
 
-// ## Digits
-//
-// These belong into decimal.hthr, and the first one beside `List::all`.
-
-theorem List::all_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).all(p) = (xs.all(p) && ys.all(p)) {
-    match xs {
-        [] => Refl(),
-        [x, ..rest] => by ground(List::all, append, List::all_append(rest, ys, p)),
-    }
-}
-
-theorem digit_is({ d: ℕ }, small: d <= 9): is_digit(digit(d)) {
-    have value := digit_value(d, by omega);
-    by ground(value, small, is_digit)
-}
-
-// A number has at least one digit, and nothing but digits.
-theorem decimal_is(fuel, n: ℕ, room: n <= fuel): ¬(decimal_digits(fuel, n) = []) ∧ (decimal_digits(fuel, n)).all(is_digit) {
-    if small: n <= 9 {
-        ⟨λ h => by ground(h), by ground(digit_is(small), List::all)⟩
-    } else {
-        match fuel {
-            0 => match (by omega: Empty) {},
-            k + 1 => {
-                have ⟨some, all⟩ := decimal_is(k, n / 10, by omega);
-                have last: is_digit(digit(n % 10)) := digit_is(by omega);
-                rw(List::all_append);
-                ⟨λ h => some((append_nil_parts(_, _, h)).fst), by ground(all, last, List::all)⟩
-            },
-        }
-    }
-}
-
-// So no space comes next in front of a number.
+// No space comes next in front of a number, since a number is digits.
 theorem decimal_starts(n: ℕ, more: Text): ¬(decimal(n) ++ more).starts(is_space) {
-    have is: ¬(decimal(n) = []) ∧ (decimal(n)).all(is_digit) := decimal_is(n, n, le_refl(n));
+    have is := decimal_is_digits(n);
     match decimal(n) {
         [] => match is.left(Refl()) {},
-        [_, .._] => by ground(is.right, List::all, List::starts, is_digit, is_space, append),
+        [_, .._] => by ground(is.right, List::all, List::starts, BitVec::is_digit_iff, is_space, append),
     }
 }
 
@@ -105,18 +72,18 @@ theorem sign_reads({ c: u8 }, { name: String }, spaces: Text, { more: Text }, al
 theorem sign_refuses({ c: u8 }, { name: String }, { more: Text }, no: ¬more.starts(λ d => d == c)): (sign(c, name)).Refuses(more) { Parser::bind_refuses(_, Parser::one_refuses(no)) }
 
 // What could go on with a number that ends here.
-fn goes_on(c: u8) → Bool { is_digit(c) || is_space(c) }
+fn goes_on(c: u8) → Bool { c.is_digit() || is_space(c) }
 
 theorem number_reads(n: ℕ, { more: Text }, end: ¬more.starts(goes_on)): number().Reads(decimal(n), n, more) {
-    have ⟨some, all⟩ := decimal_is(n, n, le_refl(n));
-    have digits: ¬more.starts(is_digit) := by ground(end, List::starts, goes_on);
+    have ⟨some, all⟩ := decimal_is_digits(n);
+    have digits: ¬more.starts(BitVec::is_digit) := by ground(end, List::starts, goes_on);
     have spaces: ¬more.starts(is_space) := by ground(end, List::starts, goes_on);
     have h: number().Reads(decimal(n) ++ [], decimal_value(decimal(n)), more) := Parser::pure_last(word_reads([], Parser::some_items(some, all, digits), Refl(), spaces));
     rw(append_nil(decimal(n)), decimal_roundtrip(n)) in h;
     h
 }
 
-theorem number_refuses({ more: Text }, no: ¬more.starts(is_digit)): number().Refuses(more) { Parser::bind_refuses(_, Parser::bind_refuses(_, Parser::bind_refuses(_, Parser::one_refuses(no)))) }
+theorem number_refuses({ more: Text }, no: ¬more.starts(BitVec::is_digit)): number().Refuses(more) { Parser::bind_refuses(_, Parser::bind_refuses(_, Parser::bind_refuses(_, Parser::one_refuses(no)))) }
 
 // After a number comes a comma or the end of the list.
 theorem others_start(ns: List<ℕ>): ¬(others_written(ns) ++ b"]").starts(goes_on) {
@@ -151,3 +118,67 @@ theorem numbers_read(ns: List<ℕ>): numbers().Reads(written(ns), ns, []) {
 
 // Whatever is written reads as the same list.
 theorem written_reads(ns: List<ℕ>): numbers().parse(written(ns)) = Ok(ns) { Parser::parse_reads(numbers_read(ns)) }
+
+// # Which texts are a list of numbers
+
+// `w`, and then spaces.
+fn Spaced(w, t: Text) → Type { ∃ spaces: Text, t = w ++ spaces ∧ spaces.all(is_space) }
+
+// Digits with the value `n`, and then spaces.
+fn IsNumber(t: Text, n: ℕ) → Type { ∃ digits: Text, Spaced(digits, t) ∧ ¬(digits = []) ∧ digits.all(BitVec::is_digit) ∧ n = decimal_value(digits) }
+
+// A comma and a number.
+fn IsNext(t: Text, n: ℕ) → Type { ∃ u, v: Text, t = u ++ v ∧ Spaced(b",", u) ∧ IsNumber(v, n) }
+
+fn IsList(t: Text, ns: List<ℕ>) → Type { ∃ u, v, w: Text, t = u ++ v ++ w ∧ Spaced(b"[", u) ∧ Parser::Separated(IsNumber, IsNext, v, ns) ∧ Spaced(b"]", w) }
+
+// # Nothing else is read
+
+theorem word_only<A>({ p: Parser<u8, A> }, { W: Text → A → Type }, h: p.Only(W)): (word(p)).Only(λ t a => ∃ w: Text, Spaced(w, t) ∧ W(w, a)) {
+    Parser::Only::mono(Parser::before_only(h, Parser::many_only(Parser::one_only(_))), λ _ _ so => {
+        have ⟨u, v, same, left, values, right⟩ := so;
+        have ⟨all, spaces⟩ := Parser::each_item(v, values, right);
+        have clean: v.all(is_space) := {
+            rw(all);
+            spaces
+        };
+        ⟨u, ⟨v, same, clean⟩, left⟩
+    })
+}
+
+theorem sign_only(c: u8, name: String): (sign(c, name)).Only(λ t _ => Spaced([c], t)) {
+    Parser::Only::mono(word_only(Parser::one_only(name)), λ _ _ so => {
+        have ⟨w, spaced, one, is⟩ := so;
+        have same: w = [c] := by ground(one, is);
+        rw(same) in spaced;
+        spaced
+    })
+}
+
+theorem number_only: number().Only(IsNumber) {
+    Parser::Only::mono(Parser::last_only(decimal_value, word_only(Parser::some_only(Parser::one_only("a digit")))), λ _ _ so => {
+        have ⟨values, value, digits, spaced, some⟩ := so;
+        have ⟨more, same, all⟩ := Parser::some_items_only(some);
+        rw(same) in spaced;
+        ⟨values, spaced, more, all, value⟩
+    })
+}
+
+theorem next_only: (comma().then(number())).Only(IsNext) {
+    Parser::Only::mono(Parser::then_only(sign_only(_, _), number_only), λ _ _ so => {
+        have ⟨u, v, same, ⟨_, left⟩, right⟩ := so;
+        ⟨u, v, same, left, right⟩
+    })
+}
+
+theorem numbers_only: numbers().Only(IsList) {
+    rw(numbers);
+    Parser::Only::mono(Parser::bind_only(sign_only(_, _), λ _ => Parser::bind_only(Parser::separated_only(number_only, next_only), λ ns => Parser::last_only(λ _ => ns, sign_only(_, _)))), λ _ _ so => {
+        have ⟨_, u, _, same, open, ns, v, w, inner, inside, _, value, close⟩ := so;
+        rw(value);
+        ⟨u, v, w, by ground(same, inner), open, inside, close⟩
+    })
+}
+
+// What is read as a list is one, up to where it ends.
+theorem only_lists({ t: Text }, { ns: List<ℕ> }, h: numbers().parse(t) = Ok(ns)): ∃ list, rest: Text, t = list ++ rest ∧ IsList(list, ns) { Parser::parse_only(numbers_only, h) }

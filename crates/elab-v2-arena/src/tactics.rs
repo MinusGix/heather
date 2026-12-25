@@ -47,6 +47,27 @@ fn mentions(t: &E, depth: u32) -> bool {
     found
 }
 
+/// `domains` with `Nat` for each that `terms` don't depend on. The kernel checks a
+/// scope before it computes in it, and pays for that with the same steps.
+pub(super) fn needed_scope(domains: &[E], terms: &[&E]) -> Vec<E> {
+    // `i` variables of `t` are bound in it, and the first `len` of `keep` are in scope.
+    fn mark(t: &E, i: usize, len: usize, keep: &mut [bool], seen: &mut heather_k1::hash::HashSet<(E, usize)>) {
+        if t.loose_bvars() <= i as u64 { return }
+        if let Var(x) = **t {
+            if let Some(level) = (len + i).checked_sub(x as usize + 1) { keep[level] = true }
+            return
+        }
+        if !seen.insert((t.clone(), i)) { return }
+        let _ = t.map(&mut (), |_, x, d| { mark(x, i + d as usize, len, keep, seen); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    }
+    let mut keep = vec![false; domains.len()];
+    for t in terms { mark(t, 0, domains.len(), &mut keep, &mut Default::default()) }
+    for level in (0..domains.len()).rev() {
+        if keep[level] { mark(&domains[level], 0, level, &mut keep, &mut Default::default()) }
+    }
+    domains.iter().zip(keep).map(|(t, keep)| if keep { t.clone() } else { Nat.expr() }).collect()
+}
+
 /// Whether `t` has the variable `depth`, but only as a proof in bars.
 fn only_in_bars(t: &E, depth: u32) -> bool {
     fn bare(t: &E, depth: u32) -> bool {
@@ -572,7 +593,8 @@ impl Elab<'_, '_> {
         for (idx, name) in names.into_iter().enumerate() {
             if self.ctx[idx].0.is_none() { continue }
             let ty = self.format_plain(self.ctx[idx].1, idx);
-            lines.push((name.ends_with('✝'), name, ty));
+            // The parser gives names that begin with `#` to what has none.
+            lines.push((name.ends_with('✝') || name.starts_with('#'), name, ty));
         }
         for id in 0..self.lets.len() {
             let Some(sym) = self.lets[id].0 else { continue };

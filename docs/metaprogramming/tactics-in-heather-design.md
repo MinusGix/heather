@@ -543,7 +543,7 @@ theorem le_of_mul_le({ c, x, y: K }, hc: 0 < c, h: c * x <= c * y): x <= y {
 | `apply f; ?up := …; ?down := …;` | `f(up, down)` | a call whose arguments are written below it |
 
 These are control flow. Nothing is searched, each one is an ordinary expression, and there is no theorem to prove about them: the type of the rest says it all. They are the "metafunctions", since they look at the type that is wanted. They belong to the *language*
-and exist today in proofs. Whether each also works in the body of a function, with the same words, was tried later: `rw` does and [`apply` doesn't](#what-building-it-showed).
+and exist today in proofs. Whether each also works in the body of a function, with the same words, was tried later: `rw` did, and `apply` does [since 2026-12-24](#what-building-it-showed).
 
 ### Solvers compute a result
 
@@ -593,15 +593,30 @@ One thing stays outside of all functions: *reading*, that is, how the argument w
 
 So the plan holds. Four things in it were wrong or missing:
 
-**1. `apply` doesn't work in programs yet.** The table of steps above says that `apply f; rest` is `f(rest)` everywhere. This is an error today, in a `fn` and in a theorem:
+**1. `apply` didn't work in programs, and now it does** (question 430). `apply Some; n + 1` was an error, in a `fn` and in a theorem. `apply` looked for proofs that a call leaves out, and a value was only ever *found*, from the goal or from what is in scope. In `apply le_trans` that is what one
+wants, since nobody wants to be asked for the number in the middle if the goal says it. In a program the value is the point. So there is one rule for both:
+
+- What a call leaves out is left for what stands below, proof or value.
+- A value is left only if nothing else determines it: not the goal, not what is in scope, and not a proof given below.
+- Several are given by name: `apply over; ?a := n; ?b := 1;`. A value given by name goes first, so a proof can be about it.
+- `e?` and `return` leave the whole function, also below an `apply`.
+
+It pays where the rest has several ends. `Some` stands there once, and each branch says only its number:
 
 ```heather
-fn a(n: Nat) → Option<Nat> { apply Some; n + 1 }           // expected Option<Nat>, found ?0 → Option<?0>
+fn price(kind: Kind, n: ℕ) → Option<ℕ> {
+    apply Some;
+    match kind {
+        ticket => if n < 10 { n * 5 } else { n * 4 },
+        weight => lookup(n)? + 2,
+        gift => 0,
+    }
+}
 ```
 
-`apply` divides the arguments of `f` in two. A proof can be left for the rest of the block. A value, such as a number, is only ever *found*, from the goal or from what is in scope. For proofs that is what one wants: in `apply le_trans` nobody wants to be asked for the number in the middle if the goal says it.
-In a program the value is the point. A rule that would do for both: a value that nothing determines is left for the rest, like a proof. The [plan for `apply` with loops](../../issues/apply-finds-what-the-goal-says-about-a-value.md) has that as its first step, so this is one piece of work.
-`rw(h); x` works on data already, and computes.
+It doesn't pay for one line. `Some(n + 1)` reads better than `apply Some; n + 1`, and `Point { x: 1, y: 2 }` better than `apply Point::mk;` with two names below it. Inside of an argument, as in `Some({ … })`, `e?` and `return` are refused, and the message says to put the call first.
+
+Two mistakes came up on the way. `return 7` in a statement inside of an argument once gave the variables of that statement the value 7, and nobody said so. And `?h := …` didn't work for an imported theorem without implicit parameters, since a module didn't tell the names of its parameters.
 
 **2. A refusal is a result too.** "What does it compute?" has a second half: what does it compute when the answer is no? `ring` knows by how much the sides differ, a comparison of lists knows the first place where they do. The theorem says it, next to the condition:
 

@@ -30,6 +30,7 @@ mod reference;
 pub use reference::{Report, reference, reference_where};
 mod receipt;
 mod schedule;
+mod seen;
 mod storage;
 mod together;
 pub use registry::{
@@ -38,6 +39,7 @@ pub use registry::{
 use content::Contents;
 use receipt::Receipt;
 use schedule::Finished;
+use seen::Seen;
 use sha::{Sha256, digest};
 use together::{Crew, Turn, Walker};
 pub use storage::{Linked, Segment, prune_registry_sidecars};
@@ -332,9 +334,8 @@ impl<'a> Unit<'a> {
             digest(&facts)
         };
         let given = |h: &s::Header| -> Vec<s::ExprId> { h.params.iter().filter_map(|p| defaults.get(&p.kind.ty).copied()).collect() };
-        let form_of = |h: &s::Header, function: bool, lends, instance, private| {
-            let plain = function && h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given(h).is_empty();
-            let params = if plain { vec![] } else { h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect() };
+        let form_of = |h: &s::Header, lends, instance, private| {
+            let params = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect();
             Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance, private, equation: None, notation: Module::notation_of(&ast, h) }
         };
         for &id in &ast.roots {
@@ -396,7 +397,7 @@ impl<'a> Unit<'a> {
                         let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
                         if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
                         let own: String = Module::qualifier(&ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect();
-                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, false, hidden)));
+                        members.push((format!("{scope}{own}{}", ast[h.name.kind]), tag, facts, form_of(h, lends, false, hidden)));
                     }
                     let (theorem, count) = (members[0].1 == 2, members.len() as u32);
                     // What they share is hidden if all of them are.
@@ -477,7 +478,8 @@ impl<'a> Unit<'a> {
             };
             let name = if decl.kind.instance && ast[h.name.kind] == "instance"
                 && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(root) if *root == id)) {
-                format!("$instance{}", rows.len())
+                // Another declaration before it is no reason for another name.
+                format!("$instance{}", rows.iter().filter(|row| row.0.starts_with("$instance")).count())
             } else { format!("{scope}{}", ast[h.name.kind]) };
             if hidden { private.insert(name.clone()); }
             let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, h, lends.as_ref());
@@ -494,7 +496,7 @@ impl<'a> Unit<'a> {
             let measured = ast.has_equation(id);
             let tactics: Vec<_> = given(h).into_iter().filter_map(|x| Some(default_tactic(&ast, x)?.to_owned())).collect();
             if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
-            forms.insert(widths.len(), Shape::Terms(form_of(h, matches!(decl.kind.item, Item::Fn(..)), lends, decl.kind.instance, hidden), measured));
+            forms.insert(widths.len(), Shape::Terms(form_of(h, lends, decl.kind.instance, hidden), measured));
             if measured {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
@@ -513,12 +515,6 @@ impl<'a> Unit<'a> {
             }
         }
         Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, symbols: ast.symbols, imports, filters, private, rows, widths, forms, tokens, derives, runs })
-    }
-
-    /// Whether each row is a declaration of its own that no search finds.
-    fn is_flat(&self) -> bool {
-        self.forms.len() == self.rows.len()
-            && self.forms.values().all(|form| matches!(form, Shape::Terms(form, _) if !form.instance))
     }
 
     fn ast(&self) -> s::Ast<'a> {
@@ -622,17 +618,11 @@ struct Import<'a> {
     segment: &'a Segment,
     roots: std::ops::Range<usize>,
     rows: Vec<usize>,
-    /// Rows that it would have too, if another import didn't have them already.
-    dropped: Vec<usize>,
     phase: u8,
 }
 impl Import<'_> {
     fn new<'a>(unit: &'a Unit<'a>, segment: &'a Segment, roots: std::ops::Range<usize>, rows: std::ops::Range<usize>, phase: u8) -> Import<'a> {
-        Import { unit, segment, roots, rows: rows.collect(), dropped: vec![], phase }
-    }
-    fn range(&self) -> std::ops::Range<usize> {
-        let ends = |f: fn(&[usize]) -> Option<&usize>| [f(&self.rows), f(&self.dropped)].into_iter().flatten().copied();
-        ends(|rows| rows.first()).min().unwrap_or(0)..ends(|rows| rows.last()).max().map_or(0, |i| i + 1)
+        Import { unit, segment, roots, rows: rows.collect(), phase }
     }
 }
 
@@ -676,6 +666,7 @@ struct Pass {
     roots: Vec<Output>,
     delta: RegistryDelta,
     reads: RegistryReads,
+    asked: BTreeSet<Arc<str>>,
     /// What each root declares, apart from proofs of theorems. Empty for a
     /// pass that no other has to agree with.
     prints: Vec<Hash>,
@@ -691,6 +682,7 @@ struct Compiled {
     layout: Vec<u8>,
     delta: RegistryDelta,
     reads: RegistryReads,
+    asked: BTreeSet<Arc<str>>,
 }
 
 fn access(open: bool, private: bool) -> Access {
@@ -736,18 +728,26 @@ struct Fork {
 /// Do one step. If it asked for more imports, do just that step again, and also
 /// if its error could say more.
 fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Module) -> Result<T>) -> Result<T> {
-    let (start, reads) = (m.len(), m.registry_reads());
+    let start = m.len();
     let mut explain = false;
     loop {
+        let (before, count) = (m.registry_reads(), m.asked_count());
         m.told_less();
         if explain { m.set_format_on_demand(true); }
         let result = step(m);
         if explain { m.set_format_on_demand(false); }
+        // The next attempt asks again. What is asked while imports are loaded has to stay,
+        // since they are loaded only once.
+        let (reads, asked) = (m.registry_reads(), m.take_asked(count));
+        m.restore_reads(before);
         if !load.supply(m, m.len() != start)? {
-            if result.is_ok() || !m.told_less() { return result }
+            if result.is_ok() || !m.told_less() {
+                m.restore_reads(reads);
+                m.restore_asked(&asked);
+                return result
+            }
             explain = true;
         }
-        m.restore_reads(reads.clone());
     }
 }
 
@@ -789,7 +789,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
         let _phase = trace::phase("compare walkers");
         roots[first..].iter().map(print).collect::<Result<_>>()?
     };
-    Ok(Pass { first, roots, delta, reads, prints })
+    Ok(Pass { first, roots, delta, reads, asked: m.asked().into_iter().collect(), prints })
 }
 
 /// What a root declares, without how its theorem is proved.
@@ -832,7 +832,7 @@ fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restar
         let found = m.learned((first + i) as u32).map_err(rejected)?;
         if found != Learned::default() { learned.insert(i, found); }
     }
-    Ok(Compiled { output, layout, learned, delta: pass.delta, reads: pass.reads, touched, restarts })
+    Ok(Compiled { output, layout, learned, delta: pass.delta, reads: pass.reads, asked: pass.asked, touched, restarts })
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -858,8 +858,7 @@ fn relocate(owner: &Segment, slots: &[Symbol], term: &Expr) -> Result<Expr> {
 
 // Canonicalize sharing and number references by first use. Bind those
 // numbers to persistent names, so unrelated local slot shifts are invisible.
-// Also returns the constants in it.
-fn term_hash(term: &Expr, slots: &[Symbol], arity: u16) -> Result<(Hash, Vec<u32>)> {
+fn term_hash(term: &Expr, slots: &[Symbol], arity: u16) -> Result<Hash> {
     let mut refs = Vec::new();
     let mut indices = HashMap::default();
     let ty = remap(term, |id| Ok(*indices.entry(id).or_insert_with(|| {
@@ -872,7 +871,7 @@ fn term_hash(term: &Expr, slots: &[Symbol], arity: u16) -> Result<(Hash, Vec<u32
         field(&mut bytes, s.module.as_bytes());
         field(&mut bytes, s.name.as_bytes());
     }
-    Ok((digest(&bytes), refs))
+    Ok(digest(&bytes))
 }
 
 /// Part of every key in the cache: a hash of the checker's own sources, which
@@ -926,7 +925,7 @@ fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut Symbols) {
             if owner.local_symbol(start + i) == sym {
                 selected.extend((ctor..end).map(|i| *owner.local_symbol(i)));
                 let prefix = format!("{}::", sym.name);
-                selected.extend(owner.slots[owner.import_count()..].iter()
+                selected.extend(owner.visible[owner.imported().len()..].iter()
                     .filter(|s| s.name.starts_with(&prefix)).cloned());
                 return
             }
@@ -975,7 +974,7 @@ fn visibility_of(
         let mut found = Symbols::new();
         let all = if let Some(names) = &filter.selection {
             let mut missing = names.clone();
-            for sym in parent.slots.iter().filter(|s| names.contains(&s.name) && parent.public().contains(s)) {
+            for sym in parent.visible.iter().filter(|s| names.contains(&s.name) && parent.public().contains(s)) {
                 missing.remove(&sym.name);
                 found.insert(*sym);
                 select_family(done, sym, &mut found);
@@ -1051,9 +1050,7 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Fi
         let seg = part.segment;
         part.rows.retain(|&i| {
             let name = &seg.declarations()[i].name;
-            let new = !name.starts_with('#') || helpers.insert(name);
-            if !new { part.dropped.push(i) }
-            new
+            !name.starts_with('#') || helpers.insert(name)
         });
         slots.extend(part.rows.iter().map(|&i| *seg.local_symbol(i)));
     }
@@ -1079,25 +1076,15 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
         field(&mut context, dep.as_bytes());
     }
     let (slots, deps) = import_plan(&order, project, done)?;
-    context.extend((deps.len() as u64).to_le_bytes());
-    for part in &deps { part.segment.offer(part.range(), &part.dropped, &mut context); }
-    // Ordinary flat imports have no implicit registrations, generated
-    // blocks or default arguments. Pin only the rows consulted by the
-    // consumer. Keep aggregate dependencies for changes in a forwarded
-    // namespace, including a parent's own imported environment.
-    let selective = !slots.is_empty()
-        && deps.iter().all(|part| {
-            let seg = part.segment;
-            seg.registry_delta.is_empty() && seg.hidden.is_empty()
-                && part.unit.is_flat()
-                && seg.declarations().len() == part.unit.rows.len()
-                && (seg.import_count() == 0 || seg.declarations().is_empty())
-        });
+    // What each module rests on decides which of two equal instances is taken.
+    let mut behind: Vec<_> = order.iter().map(|dep| (dep, done[dep.as_str()].rests())).collect();
+    behind.sort_unstable();
+    for (dep, rests) in behind { field(&mut context, dep.as_bytes()); context.extend(rests); }
+    // The arithmetic that is installed decides what `+` is made of.
+    for s in slots.iter().filter(|s| s.name.starts_with('#')) { field(&mut context, s.name.as_bytes()) }
+    context.push(slots.iter().map(|s| phase_of(&s.name)).max().unwrap_or(0));
     let mut forwarded = Vec::new();
     for dep in &unit.imports { forwarded.extend(done[dep.as_str()].interface()); }
-    context.push(selective as u8);
-    if selective { field(&mut context, b"flat-reads/v1"); }
-    else { context.extend(&forwarded); }
     // Imported names are available only after planning the dependency slots.
     let mut resolved;
     let unit = if !unit.derives.is_empty() && !slots.is_empty() {
@@ -1106,51 +1093,41 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
         resolved.label.clone_from(&unit.label);
         &resolved
     } else { unit };
-    let mut registry = registry_cache::Imports::collect(&order, done, &slots, unit, &mut context)?;
-    if selective {
-        registry.flat = Some((forwarded, deps.iter().flat_map(|dep|
-            dep.rows.iter().map(|&i| &dep.segment.declarations()[i])).collect()));
-    }
+    let registry = registry_cache::Imports::collect(&order, done, &slots, &mut context)?;
+    // The tactics that it can run, also by calls that don't mention them.
+    let symbols: HashSet<&str> = unit.symbols.iter().copied().chain(["/"]).collect();
+    let implied: BTreeSet<_> = deps.iter().flat_map(|d| &d.unit.runs).filter(|run| symbols.contains(run.0)).flat_map(|run| &run.1).map(String::as_str).collect();
+    let runs = |name: &str| symbols.contains(name) || implied.contains(name);
+    let tactics: BTreeSet<_> = registry.view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).filter(|name| runs(name)).collect();
+    for name in implied.iter().chain(&tactics) { field(&mut context, name.as_bytes()) }
+    // `grind` tries all that is there, and nobody knows what a tactic of the library asks for.
+    let whole = runs("grind") || !tactics.is_empty();
     // An opaque proof can acquire an assumption without changing its type.
     // Live producers audit the original proof closure, so a project with
     // axioms must also pin the opaque inputs to that audit.
-    if !registry.view.table("tactic").is_empty()
-        && deps.iter().any(|d| d.unit.rows.iter().any(|r| r.1 == 0))
-    {
-        let ast = unit.ast();
-        let implied = implied(&ast, &deps);
-        if registry.view.table("tactic").iter().any(|row| row.tactic()
-            .is_some_and(|(_, name)| { let name = name.rsplit("::").next().unwrap(); ast.symbols.contains(&name) || implied.contains(name) })) {
-            field(&mut context, b"live-assumptions/v1");
-            for part in &deps {
-                for &i in &part.rows {
-                    if let Some(proof) = part.segment.declarations()[i].proof { context.extend(proof); }
-                }
+    if !tactics.is_empty() && deps.iter().any(|d| d.unit.rows.iter().any(|r| r.1 == 0)) {
+        field(&mut context, b"live-assumptions/v1");
+        for part in &deps {
+            for &i in &part.rows {
+                if let Some(proof) = part.segment.declarations()[i].proof { context.extend(proof); }
             }
         }
     }
-    // Resolve imported blocks in the generator's numbering. An instance
-    // insertion may move a global inside a field without changing its name.
     let (scope, mut hidden) = visibility(unit, done, &slots)?;
     let mut targets = BTreeMap::new();
-    if !unit.derives.is_empty() { field(&mut context, b"k1-derive/v2"); }
     for req in &unit.derives {
         if unit.rows.iter().any(|row| row.0 == req.target) { continue }
         if let Some(sym) = slots.iter().find(|s| s.name == req.target
             && scope.as_ref().is_none_or(|open| open.contains(s))) {
             let seg = &done[sym.module.as_str()];
-            let local = seg.declarations().iter().position(|s| s.name == sym.name)
-                .ok_or_else(|| invalid("missing derivation target"))?;
-            let block = seg.blocks.get(&local).ok_or_else(|| invalid("expected inductive target"))?;
-            let Decl::IndBlock(b) = nominal::map(block, |e| relocate(seg, &slots, e))?
-                else { return Err(invalid("expected inductive target")) };
-            let hash = derive_wire::payload(&b).map_err(invalid)?;
+            let hash = seg.declarations().iter().find(|s| s.name == sym.name)
+                .ok_or_else(|| invalid("missing derivation target"))?.content;
             context.extend(hash);
             targets.insert(req.target.clone(), hash);
         }
     }
     drop(planning);
-    let (mut seg, checked) = storage::materialize(dir, name, unit, context, &Contents::new(&deps, &slots), (order, registry, targets), |slots, view| {
+    let (mut seg, checked) = storage::materialize(dir, name, unit, (context, forwarded, whole), (&Contents::new(&deps, &slots), scope.as_ref()), (order, registry, targets), |slots, view| {
         let indexing = trace::phase("index imports");
         let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
         drop(indexing);

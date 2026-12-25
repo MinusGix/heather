@@ -504,8 +504,7 @@ Four faults were hiding behind these features, and are repaired:
 - A lambda is now checked against a goal whose name stands for a `∀`.
 - Goals and errors showed lambdas that were applied but not reduced.
 
-**What isn't there.** A pattern in a lambda, `λ x y h ⟨dx, dy, near⟩ => …`, isn't parsed, and
-would help with every bundle. A lambda like `λ x => g(f(x))` isn't shown as `g ∘ f` in a goal.
+**What isn't there.** A lambda like `λ x => g(f(x))` isn't shown as `g ∘ f` in a goal.
 
 # Older notes that this goes against
 

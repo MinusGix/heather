@@ -143,6 +143,14 @@ if [[ $scope == full || $scope == checks || $scope == library ]]; then
     rm -rf "$CARGO_TARGET_DIR/k1-cache"
     exit 1
   fi
+  # What a module writes down about its imports has to be true of those same imports.
+  # If not, it is correct, and is checked again each time for nothing.
+  if refused=$(grep -o '"not kept","[^"]*"' "$profile"); then
+    echo "The cache can't keep these modules, because their own record of what they saw doesn't fit (crates/k1-modules/src/seen.rs):"
+    cut -d'"' -f4 <<< "$refused" | sort
+    rm -rf "$CARGO_TARGET_DIR/k1-cache"
+    exit 1
+  fi
   step=
   if [[ $scope == library ]]; then exit; fi
   if [[ $scope == checks ]]; then

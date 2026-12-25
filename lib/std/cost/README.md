@@ -92,6 +92,9 @@ theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ =>
 | [native/sieve](native/sieve.hthr) | a program from the race, with its text, its code and its time in one file. Its rounds get shorter, and they are added up |
 | [native/calling](native/calling.hthr) | functions that call others, and themselves |
 | [native/adding_up](native/adding_up.hthr) | a machine with a cache: a bound that is inferred, and a better one by hand |
+| [native/visits](native/visits.hthr) | how often a program looks at one place of a list. [`find_byte`](../../../bench/programs/find_byte/time.hthr) looks at each byte at most once |
+
+Programs of the [race](../../../bench/README.md) have their time beside them, in `time.hthr`: [a regular expression](../../../bench/programs/automaton/time.hthr) and [a hash table](../../../bench/programs/count_words/time.hthr).
 
 And what it is made of:
 

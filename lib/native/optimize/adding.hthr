@@ -24,6 +24,7 @@ import native::scope::{ Native::Alike };
 import native::op;
 import native::code;
 import native::code::{ Native::Does };
+import native::entrance;
 import native::move;
 import native::program;
 import self::join;
@@ -939,7 +940,10 @@ namespace Native {
                             }
                         };
                         let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == o → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(summed(f), o), v, x) := λ o => match o {
-                            None => λ _ h => h,
+                            None => λ _ h => match h {
+                                Inl(gives) => Inl(gives),
+                                Inr(opens) => Inr((opens.fst, opens_within(D, E, ih.same, f, v, x)(opens.snd)))
+                            },
                             Some(c) => λ found h => by_ways(f.ways, c, found, x, h)
                         };
                         go(_, Refl())

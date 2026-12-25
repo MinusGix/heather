@@ -186,11 +186,19 @@ namespace Native {
                 }
             }
 
+            // What a routine returns that the compiler doesn't make.
+            fn outside(f: Native::Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params)) → Option<Left(f.ways)> {
+                match d {
+                    None => None,
+                    Some(d) => d(v)
+                }
+            }
+
             fn runs(checks: Bool, p: Program(), fuel, depth: Nat) → Runs_to() {
                 match depth {
                     Zero => |_, _| None,
                     Succ(_) with (deeper) => |f, v| match p(f) {
-                        None => Option::map(given(f), |d| d(v)),
+                        None => outside(f, given(f), v),
                         Some(c) => run(checks, deeper, fuel, f.ways, Table::of_list(f.params), c)(start(f.params, v))
                     }
                 }
@@ -261,10 +269,10 @@ namespace Native {
                 }
             }
 
-            theorem gives_so(f: Native::Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x: Left(f.ways)): Option::map(d, |d| d(v)) == Some(x) → Gives(f, d, v, x) {
+            theorem gives_so(f: Native::Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways)): outside(f, d, v) == Some(x) → Gives(f, d, v, x) {
                 match d {
                     None => |h| Option::none_ne_some(x, h, _),
-                    Some(_) => |h| Option::some_inj(_, _, h)
+                    Some(_) => |h| h
                 }
             }
 
@@ -274,10 +282,10 @@ namespace Native {
                     Zero => |f, v, x, h| Option::none_ne_some(x, h, _),
                     Succ(depth) with (deeper) => |f, v, x| {
                         let on: (b: Option<Code(f.ways, Table::of_list(f.params))>) → (match b {
-                            None => Option::map(given(f), |d| d(v)),
+                            None => outside(f, given(f), v),
                             Some(c) => run(true, runs(true, p, fuel, depth), fuel, f.ways, Table::of_list(f.params), c)(start(f.params, v))
                         }) == Some(x) → RunsOnce(RunsTo(p, depth), f, b, v, x) = |b| match b {
-                            None => gives_so(f, given(f), v, x),
+                            None => |h| Inl(gives_so(f, given(f), v, x)(h)),
                             Some(c) => run_right(runs(true, p, fuel, depth), RunsTo(p, depth), deeper, fuel, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
                         };
                         on(p(f))
@@ -366,6 +374,35 @@ namespace Native {
                 match ps {
                     Nil => None,
                     Cons(q, _) with (rest) => on_side(same(q.self_.name, n), Some(q.takes), rest)
+                }
+            }
+
+            theorem is_false(b: Bool): Bool::not(b) == true → b == false {
+                match b {
+                    true => |no| no.symm,
+                    false => |_| Refl()
+                }
+            }
+
+            fn small_names(ps: List<Part>) → Bool {
+                match ps {
+                    Nil => true,
+                    Cons(q, _) with (rest) => Bool::and(Bool::not(leb(pow(2, 64), q.self_.name)), rest)
+                }
+            }
+
+            // So none is the name of a second entrance.
+            theorem small_plans(ps: List<Part>, small: small_names(ps) == true): (n: Nat) → (takes: List<Bool>) → plan_in(ps, n) == Some(takes) → leb(pow(2, 64), n) == false {
+                match ps {
+                    Nil => |_, takes, no| Option::none_ne_some(takes, no, _),
+                    Cons(q, rest) with (ih) => |n, takes| {
+                        let two = Bool::and_true_split(_, _, small);
+                        have by_side: (b: Bool) → same(q.self_.name, n) == b → on_side(b, Some(q.takes), plan_in(rest, n)) == Some(takes) → leb(pow(2, 64), n) == false = |b| match b {
+                            true => |is, _| carry(|n: Nat| leb(pow(2, 64), n) == false, _, _, same_sound(_, _, is), is_false(_)(two.left)),
+                            false => |_| ih(two.right)(n, takes)
+                        };
+                        by_side(_, Refl())
+                    }
                 }
             }
 

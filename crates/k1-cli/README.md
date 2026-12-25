@@ -133,6 +133,7 @@ heather build hello.hthr && ./hello
 In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build` writes `target/<name>`.
 
 - `main` is lent what it takes, and the type says which one it is: `out: &mut Output`, `errors: &mut Errors`, `input: &mut Input<File<StandardInput>>` from `std::world::input` and `disk: &mut StandardDisk` from `std::world::disk`, each once at most.
+  Also `memory: &mut Growing` from `std::memory::memory::growing`: the memory that asks Linux when it has no room left. [An example](../../lib/native/examples/primes/on_linux.hthr).
 - `disk.open(name)` opens a file to read it, and `disk.close(file)` gives it back. `main` can also be written for any disk: `fn main<R: Read, D: Files<R>>(disk: &mut D, …)`. One file can be open at a time, and a program that forgets to close one is refused. A program has memory for one page, so it can't have an input and a disk yet.
 - `for piece in &mut input { … }` gets what comes, in pieces of up to 4096 bytes, until there is no more. If that is all `main` does with it, any `R: Read` will do: `fn main<R: Read>(input: &mut R, …)`. A piece is a `Result<Text, Error>`, so `out.write(piece?)?` copies it, or leaves the function with what went wrong. The loop has to stand in a function that returns a `Result`, and `main` can't yet.
 - If it returns a `u8`, that is the exit status. Otherwise the status is 0.
@@ -140,7 +141,7 @@ In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build
 - `out.write(text)` writes all of the text or says why it couldn't. The program above ends with 1 if its disk is full.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
-- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) { for a in args { let _ := out.write(a); } }`.
+- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> { for a in args { out.write(a)?; } Ok(()) }`.
 - Not there yet: files to write to. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object

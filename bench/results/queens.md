@@ -1,7 +1,7 @@
 # queens: a function that calls itself in a loop
 
-2026-12-24 23:54 UTC, commit ecc394e5a  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 23:34 UTC, commit 227e91c1b  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The second call is a loop with a sum in our code, as in gcc's. Before the first call, the words that it gets are moved into the registers for its arguments one by one, where gcc computes them there.
@@ -10,9 +10,9 @@ Cycles for one queen: the middle of four places for the code, and from the best 
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 8 | 9.17 (8.77–9.21) | 7.52 (7.48–7.54) | 4.50 (4.49–4.50) | 7.80 (7.65–7.91) |
-| 10 | 22.14 (22.01–22.98) | 20.93 (20.72–21.07) | 16.22 (15.96–16.51) | 21.25 (20.72–22.26) |
-| 12 | 24.93 (24.79–25.69) | 24.14 (24.05–24.19) | 19.90 (19.75–20.11) | 24.89 (24.65–25.43) |
+| 8 | 9.18 (8.95–9.18) | 7.49 (7.45–7.54) | 4.37 (4.31–4.43) | 7.97 (7.86–7.97) |
+| 10 | 22.07 (21.60–22.84) | 20.92 (20.55–21.12) | 16.15 (15.73–16.57) | 20.87 (19.48–22.22) |
+| 12 | 25.03 (24.94–25.85) | 24.15 (24.09–24.25) | 19.91 (19.57–20.18) | 24.89 (24.71–25.50) |
 | instructions | 57.98 | 48.57 | 28.93 | 48.82 |
 | bytes of code | 286 | 27 | 114 | 26 |
 

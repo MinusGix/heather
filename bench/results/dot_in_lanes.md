@@ -1,7 +1,7 @@
 # dot_in_lanes: a multiplication in the vector registers
 
-2026-12-24 23:54 UTC, commit ecc394e5a  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 23:34 UTC, commit 227e91c1b  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 `dot` with the library's loop over two lists, eight words in a round, and a line of proof. Each half of a register becomes two words of 64 bits, and PMULUDQ multiplies two of them at once. It is twice as fast as the plain loop and as fast as rustc's, which makes nearly the same code. With AVX2 gcc's takes two thirds of the time. **This was written for older machine code, with 3.79 instructions.**
@@ -10,10 +10,10 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.73 (0.72–0.73) | 1.00 (0.78–1.03) | 0.52 (0.49–0.53) | 0.73 (0.71–0.74) |
-| 65,536 | 0.70 (0.69–0.71) | 1.03 (1.01–1.04) | 0.50 (0.50–0.50) | 0.70 (0.67–0.71) |
-| 2,097,152 | 1.02 (1.00–1.03) | 1.35 (1.28–1.42) | 1.02 (0.97–1.03) | 1.03 (1.01–1.05) |
-| instructions | 3.54 | 7.03 | 1.72 | 3.82 |
+| 4,096 | 0.73 (0.71–0.73) | 1.01 (0.99–1.03) | 0.52 (0.52–0.52) | 0.73 (0.69–0.73) |
+| 65,536 | 0.71 (0.71–0.71) | 1.02 (1.00–1.04) | 0.50 (0.49–0.50) | 0.70 (0.66–0.71) |
+| 2,097,152 | 1.06 (0.97–1.15) | 1.54 (1.41–1.65) | 0.93 (0.92–0.95) | 1.14 (1.10–1.15) |
+| instructions | 3.54 | 7.03 | 1.97 | 3.82 |
 | bytes of code | 361 | 55 | 373 | 159 |
 
 ## Heather

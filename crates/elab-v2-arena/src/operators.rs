@@ -336,6 +336,10 @@ impl Elab<'_, '_> {
         if symbol == "|" && self.declared("∣", carrier).is_ok_and(|found| found.is_some()) {
             return tactics::err(format!("`|` joins bits, and `{ty}` has none. For \"divides\" write `∣` (U+2223)"))
         }
+        // Nobody can declare an instance for a type that can be any.
+        if class == "Order" && matches!(self.a.get(carrier), Var(_)) && self.module.known("Order").is_some() {
+            return tactics::err(format!("`{symbol}` has no meaning on `{ty}`. Add `Order` to `{ty}`"))
+        }
         tactics::err(format!("`{symbol}` has no meaning on `{ty}`. Give it one with an instance of `Operator::{class}` from `{HOME}`"))
     }
 

@@ -38,7 +38,25 @@ pub(super) struct Demand {
     loaded: Vec<bool>,
     wanted: RefCell<BTreeSet<u32>>,
     searched: RefCell<heather_k1::hash::HashSet<Vec<instance::Head>>>,
+    asked: RefCell<Asked>,
 }
+
+/// The names that a module asked for, in order. While these mean the same, and
+/// what is loaded is the same, the module would come out the same again.
+#[derive(Clone, Default)]
+struct Asked { all: heather_k1::hash::HashSet<Arc<str>>, list: Vec<Arc<str>> }
+
+impl Asked {
+    fn note(&mut self, name: &str) {
+        if self.all.contains(name) { return }
+        let name: Arc<str> = name.into();
+        self.all.insert(name.clone());
+        self.list.push(name);
+    }
+}
+
+/// Before the name of a member, in [Module::asked]: which classes have one?
+pub const MEMBER: &str = "*::";
 
 impl Demand {
     fn want(&self, slot: u32) {
@@ -47,9 +65,15 @@ impl Demand {
 
     /// Ask even for a name that is known. Another import could have it too,
     /// and then using it is an error.
-    pub fn name(&self, name: &str) { self.offer.named(name, &mut |slot| self.want(slot)) }
+    pub fn name(&self, name: &str) {
+        self.asked.borrow_mut().note(name);
+        self.offer.named(name, &mut |slot| self.want(slot))
+    }
 
-    pub fn classes_with(&self, member: &str) { self.offer.classes_with(member, &mut |slot| self.want(slot)) }
+    pub fn classes_with(&self, member: &str) {
+        self.asked.borrow_mut().note(&format!("{MEMBER}{member}"));
+        self.offer.classes_with(member, &mut |slot| self.want(slot))
+    }
 
     /// How to enter a name that is imported.
     pub fn access(&self, id: u32) -> Option<Access> { ((id as usize) < self.loaded.len()).then(|| self.offer.access(id)) }
@@ -197,8 +221,28 @@ impl Module {
     pub fn expect(&mut self, module: &str, runs: Vec<(u32, String)>, slots: usize, offer: Arc<dyn Imports>) {
         assert!(self.is_empty());
         self.names.expect(module, runs, Demand {
-            offer, loaded: vec![false; slots], wanted: Default::default(), searched: Default::default(),
+            offer, loaded: vec![false; slots], wanted: Default::default(), searched: Default::default(), asked: Default::default(),
         });
+    }
+
+    /// Every name that this module asked its imports for.
+    pub fn asked(&self) -> Vec<Arc<str>> { self.names.demand.as_ref().map(|d| d.asked.borrow().list.clone()).unwrap_or_default() }
+
+    /// How many there are now, for [Self::take_asked].
+    pub fn asked_count(&self) -> usize { self.names.demand.as_ref().map_or(0, |d| d.asked.borrow().list.len()) }
+
+    /// Take back all but the first `count`, for an attempt that may be made again.
+    pub fn take_asked(&mut self, count: usize) -> Vec<Arc<str>> {
+        let Some(d) = &mut self.names.demand else { return vec![] };
+        let asked = d.asked.get_mut();
+        let taken: Vec<_> = asked.list.drain(count..).collect();
+        for name in &taken { asked.all.remove(name); }
+        taken
+    }
+
+    /// These count after all.
+    pub fn restore_asked(&mut self, names: &[Arc<str>]) {
+        if let Some(d) = &mut self.names.demand { for name in names { d.asked.get_mut().note(name) } }
     }
 
     /// Begin the module's own declarations, after all slots of imports.
@@ -431,12 +475,12 @@ impl Module {
         if derived { return domains.iter().map(|d| Parameter::unnamed(if d.tag == Tag::Sort { Mode::Implicit } else { Mode::Inst })).collect() }
         let excess = domains.len().saturating_sub(params.len());
         for (i, &domain) in domains.iter().enumerate().skip(generic).take(excess) {
-            let (mut head, mut first) = (domain, None);
+            let (mut head, mut first, mut count) = (domain, None, 0);
             while head.tag == Tag::App {
                 let [f, x] = pair(head).map(|x| db.view(x).unwrap());
-                (head, first) = (f, Some(x));
+                (head, first, count) = (f, Some(x), count + 1);
             }
-            if head.tag != Tag::Const || !self.families.get(&head.operands[0]).is_some_and(|f| f.class) { break }
+            if head.tag != Tag::Const || !self.families.get(&head.operands[0]).is_some_and(|f| f.class) && !self.is_for_all(head.operands[0], count) { break }
             let Some(slot) = first.filter(|x| x.tag == Tag::Var).and_then(|x| i.checked_sub(x.operands[0] as usize + 1)) else { break };
             if slot >= generic || params[slot].0 != Mode::Annotated || domains[slot].tag != Tag::Sort { break }
             modes.insert(i, Parameter::unnamed(Mode::Inst));

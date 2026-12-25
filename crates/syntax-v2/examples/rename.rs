@@ -8,7 +8,9 @@
 //! - `Regex` moves each `Regex_name` into the namespace, as `Regex::name`,
 //! - `Step=LoopStep` moves each `Step_name` to `LoopStep::name`,
 //! - `H=fH_` replaces the prefix, giving `fH_name`,
-//! - `Old_name=New::name` renames one declaration.
+//! - `Old_name=New::name` renames one declaration,
+//! - `map==List::map` renames the declaration `map` that stands in no namespace, and not `map_id`.
+//!   The word can be anything in a comment, so comments stay as they are.
 //!
 //! `@path` after a rule limits it to the declarations of modules whose name
 //! contains `path`. `--also` adds a file outside the root whose uses should
@@ -67,6 +69,8 @@ struct Rule {
     old: String,
     new: String,
     whole: bool,
+    /// The name is all there is, without a namespace around it.
+    alone: bool,
     within: String,
 }
 
@@ -402,13 +406,15 @@ fn main() {
             "--list" => list = true,
             _ => {
                 let (rule, within) = a.split_once('@').unwrap_or((&a, ""));
+                let alone = rule.contains("==");
                 let (old, new) = match rule.split_once('=') {
+                    Some((old, new)) if alone => (old.to_owned(), new[1..].to_owned()),
                     Some((old, new)) if old.contains('_') => (old.to_owned(), new.to_owned()),
                     Some((old, new)) if new.ends_with('_') => (format!("{old}_"), new.to_owned()),
                     Some((old, new)) => (format!("{old}_"), format!("{new}::")),
                     None => (format!("{rule}_"), format!("{rule}::")),
                 };
-                rules.push(Rule { whole: rule.split('=').next().unwrap().contains('_'), old, new, within: within.into() });
+                rules.push(Rule { alone, whole: alone || rule.split('=').next().unwrap().contains('_'), old, new, within: within.into() });
             }
         }
     }
@@ -442,6 +448,7 @@ fn main() {
         for (j, d) in f.declared.iter().enumerate() {
             let (scope, last) = d.name.rsplit_once("::").map_or(("", d.name.as_str()), |(s, l)| (s, l));
             let Some(rule) = rules.iter().find(|r| f.module.contains(&r.within)
+                && (!r.alone || scope.is_empty())
                 && if r.whole { last == r.old || last == format!("{}_eq", r.old) } else { last.len() > r.old.len() && last.starts_with(&r.old) })
             else { continue };
             if d.header.is_none() && !d.name.ends_with("_eq") { continue }
@@ -476,6 +483,8 @@ fn main() {
     // Comments can only follow names that mean one thing.
     let mut words: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     for (&(i, j), new) in &p.renamed { words.entry(&p.files[i].declared[j].name).or_default().insert(new); }
+    let mut spoken = words.clone();
+    spoken.retain(|word, _| !rules.iter().any(|r| r.alone && r.old == *word));
     let mut ids = vec![];
     for (i, f) in p.files.iter().enumerate() { ids.extend((0..f.declared.len()).map(|j| (i, j))) }
     let (mut changed, mut longer) = (0, 0);
@@ -549,7 +558,7 @@ fn main() {
             at = end as usize;
         }
         out.push_str(&f.text[at..]);
-        let out = comments(&out, &words);
+        let out = comments(&out, &spoken);
         if out != f.text {
             changed += 1;
             std::fs::write(&f.path, out).unwrap();

@@ -73,6 +73,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   Like other theorems that take nothing more, `h.symm` has no `()`.
 - Where `b = a` is expected, `h: a = b` is enough, if both sides are known at that point. Only a whole equation
   is turned, and not one inside of what is expected. `rw(h)` keeps its direction, and `rw(-h)` goes backwards.
+  In `same_sound(_, _, h)` the expected equation says first what each `_` is, so there write `same_sound(_, _, h).symm`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
@@ -101,6 +102,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `∧`, and `let ⟨x, hx, hy⟩ := h;` takes one apart. What is left over for the last
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
   is for plain pairs.
+- A `λ` can take its parameters apart in the same way: `λ ⟨x, hx, hy⟩ => ⟨x, hy, hx⟩` proves
+  `(∃ x: Nat, P(x) ∧ Q(x)) → ∃ x: Nat, Q(x) ∧ P(x)`, and `map(ps, λ (a, b) => a + b)` adds up pairs.
+  The pattern has to fit every value. What has several cases needs a `match`, and the message
+  names a case that is left. `λ n (a, b) => …` has two parameters, and `λ Some(x) => …` one.
 - `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
 - `by decide` computes the answer of a question without variables, such as `7 < 100 ∧ ¬([1, 2] = [1, 3])`. It
   uses the test that `if` uses, and says whether the claim is false or has no test.
@@ -137,6 +142,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
   more, prove them by name: `apply f; ?up := …; ?down := …;`. The names are those of the parameters.
   `apply f;` alone prints what `f` needs. A proof that you write counts, also if `f` has a default for it.
+  A value is left in the same way if neither the goal nor a proof says what it is. So `apply Some; rest` is
+  `Some(rest)`, in functions too, and `e?` and `return` in `rest` leave the whole function. That is for a `rest` with
+  several ends. For one line, `Some(n + 1)` reads better.
 - `if h: _ { … } else { … }` is about the next test that the goal takes, so a proof doesn't repeat a test of the program.
   In each branch, `h` says it, and the goal has taken its step. If the test is inside of a function, `rw(f);` first.
 - If `f` ends in `Q(t)` for a `Q` that it takes, as an induction does, `apply` finds `t` in the goal, and `Q` is the
@@ -287,6 +295,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `Circle(3)`, `Point { x: 1, y: 2 }` ([examples](../crates/k1-cli/tests/format.hthr)).
 - `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
   values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
+- A function that tests `x < y` on a type that can be any says so: `fn larger<A: Order + Decidable(<)>(x, y: A) → A { if x < y { y } else { x } }`.
+  `Decidable(R)` says that `R(x, y)` can be tested for all `x` and `y`. It works for every relation: `Decidable(<=)`, `Decidable(=)`, `Decidable(≈)`, `Decidable(∣)`, or one of your own, and is there for a type
+  as soon as it has an `inst fn T::test({ x, y: T }) → Decide<R(x, y)>`. `Compare` is short for an order with all its tests. Without the bound the message says what to add, and the editor adds it.
+  An operator in parentheses is a function: `foldr(xs, (+), 0)`. As the only argument it needs no more of them, `Decidable(<)` ([examples](../crates/k1-cli/tests/decidable.hthr)).
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
 

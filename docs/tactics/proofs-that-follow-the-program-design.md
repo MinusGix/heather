@@ -570,7 +570,7 @@ Each of the four is needed. With the start values alone, 10 of the 16 kinds of l
 ### What it costs
 
 - **Nothing for a program that checks today.** In all of `lib/std` and `lib/native`, `omega` runs 145 times in the body of a loop, and never once fails there with a counterexample. (131 more runs stop because an import isn't loaded yet, and are repeated. Those must not start a search.)
-- **About 30 ms where it is needed.** An `omega` call for such a claim takes 0.7 ms, and a loop needs 37 on average, up to about 100 for `partition`. A program with a real mistake pays that too, before its error.
+- **A few tenths of a second where it is needed.** The `omega` calls are about 30 ms: 0.7 ms each, 37 for a loop on average, up to about 100 for `partition`. But the body has to be read again in each pass, with the guesses that are left, since only the body says what a round makes of the variables. The functions of the table take 50 to 215 ms to check today, all in all, and there are up to three passes. A program with a real mistake pays that too, before its error.
 - **The program doesn't get faster.** I wrote in 429 that the second comparison costs something in each round. For compiled code that is mostly wrong: [the optimizer makes the same guesses](../../lib/native/optimize/holding.hthr) and drops `hi <= n` already. The gain is for the reader, and in the 11 `if`s.
 
 ### What a proof sees
@@ -610,4 +610,4 @@ So there is one real example for the word today. *Recommended:* build the guessi
 
 ### Not known yet
 
-I wrote the 16 kinds of loop down by hand, with what their bodies do to the numbers. In a real body the claim is needed while the body is being read, so the loop has to be read again once it is found, and a loop inside another one may need a claim of its own first. The trial says nothing about how hard that is.
+I wrote the 16 kinds of loop down by hand, with what their bodies do to the numbers. How a real body would be read again is worked out [in the issue](../../issues/what-a-loop-keeps-is-found.md#how-it-could-be-built), from the code, and not tried.

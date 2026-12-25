@@ -29,6 +29,8 @@ Three things, on 2026-12-24:
 - **Two bounds that can't share are an error** (Minus: "if they conflict that should be an error"): "`<=` would have two meanings on `K`, one from `Other`, and one from `Pre`, which `Low` needs. A
   class that extends both has one." If one bound has all of the other, it says which one to leave out. No file of `lib/` needed a change.
 
+`DecideLe` is `Decidable(<=)` today, and what isn't a class comes after all classes, whichever is written first.
+
 The old checker refused `trap<K: Low + Join>` with "expected: `$bound.low <= x`, found: `$bound.low <= x`". That a goal says `$bound` is [[goals-show-class-operations-as-numbers]].
 
 ## Done when

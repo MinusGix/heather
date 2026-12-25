@@ -11,6 +11,7 @@ import native::table;
 import native::value;
 import native::scope;
 import native::code;
+import native::entrance;
 import native::program;
 import native::native;
 import native::machine::parts;
@@ -94,7 +95,7 @@ namespace Native {
             }
         }
 
-        fn calls_no_more(t: Tools(facts()), x: Part) → Bool { is_there(all_in(calls_in((improved_part(t, x)).code), calls_in(x.code))) }
+        fn calls_no_more(i: Improver, x: Part) → Bool { is_there(all_in(calls_in((improved_part(i, x)).code), calls_in(x.code))) }
 
         // ## The stack
         theorem most_under(fs: List<Routine>, room: Routine → Nat, n: Nat): ((f: Routine) → Member(f, fs) → room(f) <= n) → most(fs, room) <= n {
@@ -119,13 +120,33 @@ namespace Native {
             }
         }
 
+        fn called_by(parts: List<Part>, f: Routine, x: Option<Code(f.ways, Table::of_list(f.params))>) → List<Routine> {
+            match x {
+                None => calls_behind(parts, entrance_of(f)),
+                Some(c) => calls_in(c)
+            }
+        }
+
         // What passed the test calls less, in every routine of the program.
-        theorem callees_improved(t: Tools(facts()), parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) == Some(c) → calls_no_more(t, Part::mk(f, c)) == true, f: Routine): AllIn(callees(map(parts, improved_part(t)))(f), callees(parts)(f)) {
-            have by_code: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(calls_of(f, then_some(improved_code(t, f), x)), calls_of(f, x)) := |x| match x {
+        theorem callees_improved(i: Improver, parts: List<Part>, tested: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(parts)(f) == Some(c) → calls_no_more(i, Part::mk(f, c)) == true, f: Routine): AllIn(callees(map(parts, improved_part(i)))(f), callees(parts)(f)) {
+            let better = map(parts, improved_part(i));
+            have by_code: (f: Routine) → (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(calls_of(f, then_some(improved_code(i, f), x)), calls_of(f, x)) := |f, x| match x {
                 None => |_| |_, h| h,
                 Some(c) => |found| what_is_there(_, tested(f, c, found))
             };
-            carry(|x: Option<Code(f.ways, Table::of_list(f.params))>| AllIn(calls_of(f, x), callees(parts)(f)), _, _, program_improved(t, f, parts).symm, by_code(program_of(parts)(f), Refl()))
+            // An entrance calls what the routine behind it calls.
+            have behind: (o: Option<Entrance>) → AllIn(calls_behind(better, o), calls_behind(parts, o)) := |o| match o {
+                None => |_, h| h,
+                Some(e) => {
+                    let g = Entrance::inside(e);
+                    carry(|x: Option<Code(g.ways, Table::of_list(g.params))>| AllIn(calls_of(g, x), calls_behind(parts, Some(e))), _, _, flip(program_improved(i, g, parts)), by_code(g, program_of(parts)(g), Refl()))
+                }
+            };
+            have either_way: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → AllIn(called_by(better, f, then_some(improved_code(i, f), x)), called_by(parts, f, x)) := |x| match x {
+                None => |_| behind(entrance_of(f)),
+                Some(c) => |found| what_is_there(_, tested(f, c, found))
+            };
+            carry(|x: Option<Code(f.ways, Table::of_list(f.params))>| AllIn(called_by(better, f, x), callees(parts)(f)), _, _, flip(program_improved(i, f, parts)), either_way(program_of(parts)(f), Refl()))
         }
     }
 }

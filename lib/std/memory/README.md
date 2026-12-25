@@ -23,6 +23,7 @@ The last line is an equation of two tables, slot by slot. [examples.hthr](exampl
 | File | Its value | |
 | --- | --- | --- |
 | [vec.hthr](vec.hthr) | a list | grows at its end. How much room it has can't be seen: `Vec::with_room(100) = Vec::new` |
+| [vec/room.hthr](vec/room.hthr) | a block, its room and a length | the same vector as it lies in memory. The compiler takes it in place of `Vec`, and a program that cares about room can use it itself: `squares_ask_once` in [programs.hthr](vec/room/programs.hthr) |
 | [buffer.hthr](buffer.hthr) | a list with at most `n` items | `b.push(x)` takes a proof that there is room, which `omega` finds after `if b.len() < n` |
 | [slots.hthr](slots.hthr) | `n` slots, each written or not | written in any order. Reading one takes a proof that it was written, since nobody remembers |
 | [marked.hthr](marked.hthr) | the same | with a mark for each slot, so a program can ask |
@@ -37,10 +38,11 @@ A program that is written for any `M: Memory` ([memory.hthr](memory.hthr)) doesn
 | | What it is | When it says no |
 | --- | --- | --- |
 | [growing](memory/growing.hthr) | asks Linux when it has no room left | Linux refused (`Out_of_memory`) |
+| [watched](memory/watched.hthr) | any of these, and it writes down what it is asked for. For theorems about how often a program asks | as the one in it |
 | [fixed](memory/fixed.hthr) | a room whose size never changes | the requests need more pages than there are (`Fixed::Short`) |
 | [arena](memory/arena.hthr) | each block right behind the last one, and nothing is given back before the end | all that was ever taken is more than the room |
 
-How a `Vec` lies there, and what `push` does, is in [vec](vec): `Lies::push` in [right.hthr](vec/right.hthr) is the theorem, for any of them. [The primes](examples/primes.hthr) are a program with such a list. In a room of 16 pages it always has enough ([in_room](examples/primes/in_room.hthr)). With Linux it prints all of them, or the beginning, and then Linux refused ([from_linux](examples/primes/from_linux.hthr)).
+How a `Vec` lies there, and what `push` does, is in [vec](vec): `Lies::push` in [right.hthr](vec/right.hthr) is the theorem, for any of them. [The primes](examples/primes.hthr) are a program with such a list. In a room of 16 pages it always has enough ([in_room](examples/primes/in_room.hthr)). With Linux it prints all of them, or the beginning, and then Linux refused ([from_linux](examples/primes/from_linux.hthr)). [Another one](examples/backwards.hthr) keeps all that it reads and prints it backwards.
 
 A program with more than one list needs to know that the others are still there when one grows. [among.hthr](vec/among.hthr) says it: `Now::push`, `Now::give_back`, and `Pushed::other` for another list.
 
