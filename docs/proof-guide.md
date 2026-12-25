@@ -431,7 +431,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   and with what the tests in the loop compare, and keeps the claims that the program needs. A `?goal` in the loop shows them. `omega` knows them
   after the loop, and in `?round` and `?end` of a proof. A message says `It would follow if each round of the loop kept …` if a round breaks one.
   What your theorem needs, say in its own claim: the program could stop needing it. Only `<=` and `<` between a variable and something that stays the same
-  is found. For the length of a list that you write to, use `Buffer(A, n)`.
+  is found, also `i <= max(from, n)` for a loop that starts at any `from`. For the length of a list that you write to, use `Buffer(A, n)`.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
