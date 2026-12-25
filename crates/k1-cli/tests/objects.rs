@@ -1685,7 +1685,7 @@ fn main<O: Write>(args: List<Text>, out: &mut O) → Result<u8, Error> {
                 out.write(word)?;
                 out.write(name)?;
             }
-            for name in drop(args, 2) { out.write(name)?; }
+            for name in args.drop(2) { out.write(name)?; }
             Ok(0)
         },
         _ => Ok(2),
