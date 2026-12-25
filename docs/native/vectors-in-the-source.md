@@ -681,7 +681,7 @@ That is two registers. It was measured on `Lanes::each_by` with `+`, as compiled
 
 - *With words,* 8 lanes lose at most 3 cycles where the list is shorter than a block, and nothing from there on.
 - *With bytes,* 32 lanes lose 5 cycles for mixed lengths up to 16, and up to 13 for a length that is always the same and just below the block. From 64 on they win. 16 lanes would be the better choice for short texts and half as fast for long ones.
-- *What costs on short lists* is probably a jump that is guessed wrong, where the lengths differ, and surely the plain loop at the end, which takes up to a block's items one by one. So a smaller block after the large one would help more than another number here. That isn't built.
+- *What costs on short lists* is probably a jump that is guessed wrong, where the lengths differ, and surely the plain loop at the end, which takes up to a block's items one by one. So a smaller block after the large one helps more than another number here. Measured with bytes, 32 and then one block of 16 is as good as 16 up to 64 bytes, as good as 32 above, and nowhere worse than today. [It isn't in the library yet](../../issues/lanes-a-smaller-block-after-the-large-one.md).
 
 *Not measured:* `u16` and `u64`, loops that write, and how these numbers of lanes compare outside of the first cache. [The race](../../bench/results/checksum.md) has 16 lanes of `u32` there: twice as fast as the plain loop with 16 MB.
 

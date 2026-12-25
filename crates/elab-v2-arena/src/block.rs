@@ -307,7 +307,10 @@ impl Elab<'_, '_> {
                             .and_then(|head| el.library_loop(id, head, body, inner, None, d + 1))
                             .map_err(|e| e.at(stmt.span))))?;
                 }
-                Stmt::Eval(i) => self.effect(i, slots, false, d)?,
+                Stmt::Eval(i) => {
+                    self.stays_here(i)?;
+                    self.effect(i, slots, false, d)?;
+                }
             }
         }
         Ok(())

@@ -1,6 +1,7 @@
 // Lists in order without repetitions. For every list there is one with the same
 // elements, `xs.distinct()`. Finite sets and the keys of finite maps are such lists.
 export import self::sorted;
+export import std::data::list::mem;
 import std::core::condition;
 import std::core::loop;
 import std::tactic::ground;
@@ -188,53 +189,6 @@ namespace Increasing<A: Compare> {
 
     // A hidden proof can be found again.
     theorem recover({ xs: List<A> }, h: ∥Increasing(xs)∥): Increasing(xs) { Squash::recover_with(h, dec(xs)) }
-}
-
-// Whether `p` holds for each element, and for some element.
-fn List::all<A>(xs: List<A>, p: A → Bool) → Bool {
-    match xs {
-        Nil => true,
-        Cons(x, t) with (ih) => p(x) && ih
-    }
-}
-
-fn List::any<A>(xs: List<A>, p: A → Bool) → Bool {
-    match xs {
-        Nil => false,
-        Cons(x, t) with (ih) => p(x) || ih
-    }
-}
-
-theorem List::all_iff<A>(xs: List<A>, p: A → Bool): xs.all(p) ↔ (∀ a ∈ xs, p(a)) {
-    match xs {
-        Nil => ⟨λ _ a none => match none {}, λ _ => Refl()⟩,
-        Cons(x, t) with (ih) => ⟨λ h a m => match m {
-            Inl(e) => by ground(),
-            Inr(m) => ih.mp(by ground())(a, m),
-        }, λ h => {
-            have rest: t.all(p) := ih.mpr(λ a m => h(a, Inr(m)));
-            by ground(h(x, Inl(Refl())), rest)
-        }⟩
-    }
-}
-
-theorem List::any_iff<A>(xs: List<A>, p: A → Bool): xs.any(p) ↔ (∃ a ∈ xs, p(a)) {
-    match xs {
-        Nil => ⟨λ h => by ground(), λ h => match h.proof.left {}⟩,
-        Cons(x, t) with (ih) => ⟨λ h => if here: p(x) { ⟨x, Inl(Refl()), here⟩ } else {
-            let ⟨a, m, yes⟩ := ih.mp(by ground());
-            ⟨a, Inr(m), yes⟩
-        }, λ h => {
-            let ⟨a, m, yes⟩ := h;
-            match m {
-                Inl(e) => by ground(),
-                Inr(m) => {
-                    have rest: t.any(p) := ih.mpr(⟨a, m, yes⟩);
-                    by ground()
-                },
-            }
-        }⟩
-    }
 }
 
 // Lists of any type in which nothing occurs twice, turned around and taken apart.

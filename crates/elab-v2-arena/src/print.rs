@@ -151,6 +151,17 @@ impl Elab<'_, '_> {
         printer.show(t, length)
     }
 
+    /// The sign of a relation, given as a function of two values.
+    pub(super) fn format_sign(&mut self, relation: E) -> Option<String> {
+        let relation = self.a.zonk(relation).ok()?;
+        let depth = self.ctx.len();
+        let names = self.context_names(depth);
+        let types = self.ctx.iter().map(|x| x.1).enumerate().collect();
+        let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
+        (printer.message, printer.types, printer.left, printer.max) = (true, types, LENGTH, k::nesting::limit());
+        printer.sign(relation).map(|sign| if sign == "==" { "=".into() } else { sign })
+    }
+
     /// Where the context has the parameters that have a symbol.
     fn signs_shown(&self) -> HashMap<usize, &'static str> {
         self.signs.iter().filter_map(|&(sign, at)| {
@@ -660,7 +671,25 @@ impl<'a> Printer<'a> {
         (ATOM, self.term(body, ATOM, true))
     }
 
+    /// `<` for `λ x y => x < y`.
+    fn sign(&mut self, t: E) -> Option<String> {
+        let Lam(first, inner) = self.a.get(t) else { return None };
+        let Lam(second, body) = self.a.get(inner) else { return None };
+        let (x, y) = match self.a.get(body) {
+            Id(_, x, y) => (x, y),
+            _ => match self.a.head_args(body).1[..] { [.., x, y] => (x, y), _ => return None },
+        };
+        if self.a.get(x) != Var(1) || self.a.get(y) != Var(0) { return None }
+        let start = self.scope.len();
+        let [x, y] = [first, second].map(|ty| self.bind(None, ty, true));
+        let text = self.value(body, 0, true);
+        self.scope.truncate(start);
+        let sign = text.strip_prefix(&format!("{x} "))?.strip_suffix(&format!(" {y}"))?;
+        (!sign.contains(|c: char| c.is_whitespace() || c.is_alphanumeric())).then(|| sign.to_owned())
+    }
+
     fn lambda(&mut self, mut t: E, known: bool) -> String {
+        if known && let Some(sign) = self.sign(t) { return format!("({sign})") }
         let start = self.scope.len();
         let mut binders = vec![];
         while let Lam(ty, body) = self.a.get(t) {
@@ -900,6 +929,7 @@ impl<'a> Printer<'a> {
 
     fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
         if args.is_empty() { return head }
+        if let &[(x, true)] = args && let Some(sign) = self.sign(x) { return format!("{head}({sign})") }
         // Any proof in bars does as well as another. Whoever reads a statement again needs one that is found.
         let hidden = |p: &Self, x| !p.full && !p.statement && !matches!(p.a.get(p.a.solved(x)), Meta(_)) && p.a.in_bars(p.m, x);
         let args: Vec<_> = args.iter().map(|&(x, known)| if hidden(self, x) { "_".into() } else { self.value(x, 0, known) }).collect();
@@ -1020,6 +1050,8 @@ impl<'a> Printer<'a> {
                 shown.push((j, true));
                 continue
             }
+            // `(<)` doesn't say of which type.
+            if !mentioned.is_empty() && self.sign(args[j]).is_some() { shown.push((j, true)); continue }
             shown.push((j, mentioned.is_empty()));
             gives.push((j, mentioned.last().copied()));
             open.retain(|i| !mentioned.contains(i) || !self.determines(domain, (j - 1 - i) as u32));

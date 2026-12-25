@@ -63,6 +63,7 @@ Proofs, library and tests:
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
 - [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`. [Counting in a function that calls itself](library/counting-design.md) compares four ways to do that without writing the program twice.
 - [Matrices](library/matrices-design.md): the function for proofs and the rows for programs, sizes in the type, and what the language lacks for them.
+- [Searching text for a pattern](library/text-search-design.md): what `^`, `$` and `\b` mean, a table of bytes for any automaton, and a search with vector registers, with one theorem for all of them.
 - [What the surface is getting](library/surface-plan.md): the notation, tactics and names being brought back or improved, and where each stands.
 - [The spelling pass](library/spelling-pass.md): the plan for writing all of `lib/` in the agreed spelling at once, and how to show that nothing else changed.
 - [Testing generated terms](testing-generated-terms.md): the axes a test of generated terms varies.

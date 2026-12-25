@@ -124,7 +124,10 @@ impl Elab<'_, '_> {
         if !self.unfilled.is_empty() {
             for group in self.groups()? { stuck |= !matches!(self.fill(&group, false)?, Found::One); }
         }
-        if self.a.open_count() != 0 { self.a.match_waiting(self.module)?; }
+        if self.a.open_count() != 0 && let Err(e) = self.a.match_waiting(self.module) {
+            let about = self.a.failed.take().filter(|_| e.message == "type mismatch" && self.module.tells_all());
+            return Err(match about { Some(about) => self.mismatch_at(e, &about), None => e })
+        }
         if stuck {
             for group in self.groups()? {
                 match self.fill(&group, false)? {
@@ -566,7 +569,7 @@ impl Elab<'_, '_> {
         if !self.says_something(goal)? { return Ok((x, ty)) }
         // A name can stand for a function too, so try that first.
         if matches!(self.a.get(shape), Pi(..)) && self.peeked(|el| Ok(el.equate(ty, goal).is_ok()))? { return Ok((x, ty)) }
-        self.fill_rest(i, (x, ty))
+        self.fill_rest(i, (x, ty), usize::MAX)
     }
 
     /// Whether this may stand for a call of it: `len` never means `len(_)`.
@@ -578,16 +581,18 @@ impl Elab<'_, '_> {
     }
 
     /// Give a theorem the arguments that it still takes, to be found in scope.
-    pub(super) fn fill_rest(&mut self, i: Index, (mut x, mut ty): (E, E)) -> Result<(E, E)> {
+    /// Of a function, `apply` leaves the first `most` for what comes below it.
+    pub(super) fn fill_rest(&mut self, i: Index, (mut x, mut ty): (E, E), most: usize) -> Result<(E, E)> {
         ty = self.a.zonk(ty)?;
         let (head, given) = self.a.head_args(x);
         let tactics = if let Global(id, _) = head { self.module.defaults.get(&id) } else { None };
+        let proof = self.leaves_out(x);
         let mut at = given.len();
-        while let Pi(dom, rest) = self.a.get(ty) {
+        while at - given.len() < most && let Pi(dom, rest) = self.a.get(ty) {
             let hole = self.implicit(dom)?;
             let tactic = tactics.and_then(|ps| ps.get(at)).and_then(|p| p.tactic.as_deref()).map(Rc::from);
             at += 1;
-            self.leave_open(i, dom, hole, true, tactic);
+            self.leave_open(i, dom, hole, proof, tactic);
             let name = self.label(head, at - 1);
             if let Some(left) = self.unfilled.last_mut().filter(|l| l.hole == hole) { left.name = name; }
             x = self.a.put(App(x, hole))?;

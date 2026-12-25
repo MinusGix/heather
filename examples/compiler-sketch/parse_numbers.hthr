@@ -1,0 +1,145 @@
+// A grammar as a user of `std::parse` writes it: a list of numbers, `[1, 2, 30]`, with spaces after
+// any part.
+//
+// The theorem for people is `numbers_whole`: a text is read as these numbers if it is a list of
+// them, and `IsList` says which texts are. What each part reads, and what may not come after it,
+// is found by itself (lib/std/parse/reader.hthr), so no proof here speaks of parsers.
+import std::core;
+import std::data::bitvec::byte;
+import std::data::list::list;
+import std::data::list::mem;
+import std::parse;
+import std::tactic::ground;
+import std::text::decimal;
+import std::world::text;
+
+// # The grammar
+
+fn is_space(c: u8) → Bool { c == b' ' }
+
+// `p`, and the spaces after it.
+fn word<A>(p: Parser<u8, A>) → Parser<u8, A> { p.before((Parser::one_of(is_space, "a space")).many().quiet()) }
+
+fn sign(c: u8, name: String) → Parser<u8, u8> { word(Parser::one_of(λ d => d == c, name)) }
+
+fn open() → Parser<u8, u8> { sign(b'[', "`[`") }
+
+fn comma() → Parser<u8, u8> { sign(b',', "`,`") }
+
+fn close() → Parser<u8, u8> { sign(b']', "`]`") }
+
+fn number() → Parser<u8, ℕ> {
+    let digits <- word((Parser::one_of(BitVec::is_digit, "a digit")).some());
+    Parser::pure(decimal_value(digits))
+}
+
+fn numbers() → Parser<u8, List<ℕ>> {
+    let _ <- open();
+    let ns <- number().separated(comma());
+    let _ <- close();
+    Parser::pure(ns)
+}
+
+theorem try_it: numbers().whole(b"[1, 2 ,30 ]") = Ok([1, 2, 30]) { Refl() }
+
+// Where it stopped, and what could have stood there.
+fn says(text: Text) → Option<Pair<ℕ, List<String>>> {
+    match numbers().whole(text) {
+        Ok(_) => None,
+        Err(e) => Some((e.at.offset, e.expected)),
+    }
+}
+
+theorem says_which: says(b"[1 2]") = Some((3, ["`,`", "`]`"])) ∧ says(b"[1, x]") = Some((4, ["a digit"])) ∧ says(b"[1] 2") = Some((4, ["the end"])) { ⟨Refl(), Refl(), Refl()⟩ }
+
+// # Which texts are a list of numbers
+
+// `w`, and then spaces.
+fn Spaced(w, t: Text) → Type { ∃ spaces: Text, t = w ++ spaces ∧ spaces.all(is_space) }
+
+// Digits with the value `n`, and then spaces.
+fn IsNumber(t: Text, n: ℕ) → Type { ∃ digits: Text, Spaced(digits, t) ∧ ¬(digits = []) ∧ digits.all(BitVec::is_digit) ∧ n = decimal_value(digits) }
+
+// A comma and a number.
+fn IsNext(t: Text, n: ℕ) → Type { ∃ u, v: Text, t = u ++ v ∧ Spaced(b",", u) ∧ IsNumber(v, n) }
+
+fn IsList(t: Text, ns: List<ℕ>) → Type { ∃ u, v, w: Text, t = u ++ v ++ w ∧ Spaced(b"[", u) ∧ Parser::Separated(IsNumber, IsNext, v, ns) ∧ Spaced(b"]", w) }
+
+// # The grammar reads these and nothing else
+
+theorem sign_words({ c: u8 }, name: String, { t: Text }, { x: u8 }): (sign(c, name)).Word(t, x) ↔ x = c ∧ Spaced([c], t) {
+    ⟨λ ⟨u, v, same, one, spaces, all⟩ => ⟨by ground(one), spaces, by ground(same, one, all), all.right⟩, λ ⟨value, spaces, same, all⟩ => ⟨[c], spaces, same, by ground(value), spaces, Refl(), all⟩⟩
+}
+
+theorem number_words({ t: Text }, { n: ℕ }): number().Word(t, n) ↔ IsNumber(t, n) {
+    ⟨λ ⟨digits, value, _, _, same, ⟨is, some, all⟩, spaces, rest⟩ => ⟨digits, ⟨spaces, by ground(same, is, rest), rest.right⟩, some, all, value⟩,
+        λ ⟨digits, ⟨spaces, same, clean⟩, some, all, value⟩ => ⟨digits, value, digits, spaces, same, ⟨Refl(), some, all⟩, spaces, Refl(), clean⟩⟩
+}
+
+theorem next_words({ t: Text }, { n: ℕ }): (comma().then(number())).Word(t, n) ↔ IsNext(t, n) {
+    ⟨λ ⟨u, v, same, ⟨_, left⟩, right⟩ => ⟨u, v, same, (sign_words("").mp(left)).right, number_words.mp(right)⟩,
+        λ ⟨u, v, same, left, right⟩ => ⟨u, v, same, ⟨b',', sign_words("").mpr(⟨Refl(), left⟩)⟩, number_words.mpr(right)⟩⟩
+}
+
+theorem inside_words({ t: Text }, { ns: List<ℕ> }): (number().separated(comma())).Word(t, ns) ↔ Parser::Separated(IsNumber, IsNext, t, ns) {
+    ⟨λ h => match h {
+        Inl(⟨_, u, v, same, one, _, value, more⟩) => {
+            rw(value);
+            Inr(⟨u, v, same, number_words.mp(one), Parser::Each::mono(λ _ _ => next_words.mp, more)⟩)
+        },
+        Inr(none) => Inl(none),
+    }, λ h => match h {
+        Inl(none) => Inr(none),
+        Inr(h) => match ns {
+            [] => match h {},
+            [n, ..others] => {
+                have ⟨u, v, same, one, more⟩ := h;
+                Inl(⟨n, u, v, same, number_words.mpr(one), others, Refl(), Parser::Each::mono(λ _ _ => next_words.mpr, more)⟩)
+            },
+        },
+    }⟩
+}
+
+// A text is read as these numbers if it is a list of them.
+theorem numbers_whole(t: Text, ns: List<ℕ>): numbers().whole(t) = Ok(ns) ↔ IsList(t, ns) {
+    Parser::reads_only(by ground(Reader::Apart, Reader::either_of, Reader::only_if, Reader::nothing, is_space, BitVec::is_digit_iff), ⟨
+        λ ⟨u, _, same, ⟨_, open⟩, v, w, inner, inside, _, close⟩ => ⟨u, v, w, by ground(same, inner), (sign_words("").mp(open)).right, inside_words.mp(inside), (sign_words("").mp(close)).right⟩,
+        λ ⟨u, v, w, same, open, inside, close⟩ => ⟨u, v ++ w, same, ⟨b'[', sign_words("").mpr(⟨Refl(), open⟩)⟩, v, w, Refl(), inside_words.mpr(inside), b']', sign_words("").mpr(⟨Refl(), close⟩)⟩
+        ⟩)
+}
+
+// # What is written
+
+// The numbers after the first one.
+fn others_written(ns: List<ℕ>) → Text { ns.flat_map(λ n => b", " ++ decimal(n)) }
+
+fn written(ns: List<ℕ>) → Text {
+    match ns {
+        [] => b"[]",
+        [n, ..rest] => b"[" ++ (decimal(n) ++ others_written(rest)) ++ b"]",
+    }
+}
+
+theorem written_so: written([1, 2, 30]) = b"[1, 2, 30]" { Refl() }
+
+theorem written_number(n: ℕ): IsNumber(decimal(n), n) {
+    have ⟨some, all⟩ := decimal_is_digits(n);
+    ⟨decimal(n), ⟨[], (append_nil(decimal(n))).symm, Refl()⟩, some, all, (decimal_roundtrip(n)).symm⟩
+}
+
+theorem written_others(ns: List<ℕ>): Parser::Each(IsNext, others_written(ns), ns) {
+    match ns {
+        [] => Refl(),
+        [n, ..rest] => ⟨b", " ++ decimal(n), others_written(rest), by ground(append_assoc), ⟨b", ", decimal(n), Refl(), ⟨b" ", Refl(), Refl()⟩, written_number(n)⟩, written_others(rest)⟩,
+    }
+}
+
+theorem written_is(ns: List<ℕ>): IsList(written(ns), ns) {
+    match ns {
+        [] => ⟨b"[", [], b"]", Refl(), ⟨[], Refl(), Refl()⟩, Inl(⟨Refl(), Refl()⟩), ⟨[], Refl(), Refl()⟩⟩,
+        [n, ..rest] => ⟨b"[", decimal(n) ++ others_written(rest), b"]", Refl(), ⟨[], Refl(), Refl()⟩, Inr(⟨decimal(n), others_written(rest), Refl(), written_number(n), written_others(rest)⟩), ⟨[], Refl(), Refl()⟩⟩,
+    }
+}
+
+// Whatever is written reads as the same list.
+theorem written_whole(ns: List<ℕ>): numbers().whole(written(ns)) = Ok(ns) { (numbers_whole(_, ns)).mpr(written_is(ns)) }

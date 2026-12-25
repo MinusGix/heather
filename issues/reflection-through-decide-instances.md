@@ -115,7 +115,7 @@ kernel reduces only the certificate.
 
 - **[[decide-class]]** (closed) supplies the class and value-generic
   instances.
-- **[[decidable-relations-and-comparison]]** owns the `DecidableRel`/`Cmp`
+- **[[decidable-relations-and-comparison]]** owns the `Decidable`/`Cmp`
   factoring and instance precedence.
 - **[[bitvec-width-bounded-defaults]]** makes the executable bits cheap
   over computed operands; without it the fast instance is fast only over

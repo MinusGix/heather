@@ -1,20 +1,20 @@
 # queens: a function that calls itself in a loop
 
-2026-12-24 20:32 UTC, commit 72f2826f6  
+2026-12-24 23:34 UTC, commit 227e91c1b  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One queen after the other is tried with a call, where gcc has a loop. So we make twice as many calls, and each saves and fetches up to eight words. [A loop around the recursion](../../issues/loop-around-a-call-of-the-function-itself.md) is refused today. [A jump for the last call](../../issues/optimizer-last-call-is-a-jump.md) takes 9.3 cycles by hand, in place of 12.8.
+The second call is a loop with a sum in our code, as in gcc's. Before the first call, the words that it gets are moved into the registers for its arguments one by one, where gcc computes them there.
 
 Cycles for one queen: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 8 | 13.17 (11.14–15.26) | 7.50 (7.46–7.52) | 4.49 (4.38–4.49) | 7.98 (7.95–8.19) |
-| 10 | 26.66 (25.65–28.22) | 20.86 (20.78–20.87) | 16.04 (15.63–16.67) | 21.22 (20.58–22.04) |
-| 12 | 29.47 (28.41–32.67) | 24.22 (24.10–24.26) | 20.00 (19.92–20.39) | 25.00 (24.82–25.44) |
-| instructions | 60.94 | 48.57 | 28.93 | 48.82 |
-| bytes of code | 293 | 27 | 114 | 26 |
+| 8 | 9.18 (8.95–9.18) | 7.49 (7.45–7.54) | 4.37 (4.31–4.43) | 7.97 (7.86–7.97) |
+| 10 | 22.07 (21.60–22.84) | 20.92 (20.55–21.12) | 16.15 (15.73–16.57) | 20.87 (19.48–22.22) |
+| 12 | 25.03 (24.94–25.85) | 24.15 (24.09–24.25) | 19.91 (19.57–20.18) | 24.89 (24.71–25.50) |
+| instructions | 57.98 | 48.57 | 28.93 | 48.82 |
+| bytes of code | 286 | 27 | 114 | 26 |
 
 ## Heather
 
@@ -22,8 +22,6 @@ Cycles for one queen: the middle of four places for the code, and from the best 
 // In how many ways can `n` queens stand on a board of `n` rows, so that none attacks another?
 // Each row is a word with a bit for each place.
 import std::word;
-import native::native;
-import native::forms;
 
 // workaround: [[loop-around-a-call-of-the-function-itself]]. The second call is the loop over the free places.
 // All ways to fill the rows from here on. `down`, `left` and `right` are the places that the queens above attack, and
@@ -45,9 +43,7 @@ fn place(all, down, left, right, free, rows: u32) → u64 decreases rows.toNat()
     }
 }
 
-fn place::native → Native(place) { by read }
 
-register native place::native;
 
 fn queens(n: u32) → u64 {
     let all: u32 = (1 << n) - 1;
@@ -77,70 +73,72 @@ uint64_t queens(uint32_t n) { return place((1u << n) - 1, 0, 0, 0, n); }
 In front of each instruction is how often it runs for one queen. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                      gcc -O2
-L1:                                              0.01  mov r8d,edi
-    1.98  sub rsp,0x40                           0.01  mov edi,0x1
-    1.98  cmp r8d,0x0                            0.01  xor edx,edx
-    1.98  jne L2                                 0.01  xor esi,esi
-    0.98  mov eax,0x0                            0.01  mov ecx,r8d
-    0.98  jmp L5                                 0.01  shl edi,cl
-L2:                                              0.01  xor ecx,ecx
-    1.00  cmp r9d,0x1                            0.01  sub edi,0x1
-    1.00  jbe L3                                 0.01  jmp <place>
-    0.97  mov eax,0x0                                  nop DWORD PTR [rax+rax*1+0x0]
-    0.97  sub eax,r8d                           48.51  in place
-    0.97  and eax,r8d
-    0.97  mov r10,rsi
-    0.97  or r10d,eax
-    0.97  mov r11,rdx
-    0.97  or r11d,eax
-    0.97  shl r11d,1
-    0.97  or eax,ecx
+Heather                                   gcc -O2
+L1:                                           0.01  mov r8d,edi
+    0.98  sub rsp,0x40                        0.01  mov edi,0x1
+    0.98  mov rax,r9                          0.01  xor edx,edx
+    0.98  sub eax,0x1                         0.01  xor esi,esi
+    0.98  mov r10d,0x0                        0.01  mov ecx,r8d
+    0.98  mov QWORD PTR [rsp],rbx             0.01  shl edi,cl
+    0.98  mov QWORD PTR [rsp+0x8],rbp         0.01  xor ecx,ecx
+    0.98  mov QWORD PTR [rsp+0x10],r12        0.01  sub edi,0x1
+    0.98  mov QWORD PTR [rsp+0x18],r13        0.01  jmp <place>
+    0.98  mov QWORD PTR [rsp+0x20],r14              nop DWORD PTR [rax+rax*1+0x0]
+    0.98  mov QWORD PTR [rsp+0x28],r15       48.51  in place
+    0.98  mov QWORD PTR [rsp+0x30],rdi
+    0.98  mov QWORD PTR [rsp+0x38],rax
+    0.98  mov rbx,r8
+    0.98  mov rbp,r9
+    0.98  mov r12,r10
+    0.98  mov r13,rsi
+    0.98  mov r14,rdx
+    0.98  mov r15,rcx
+    0.98  cmp ebx,0x0
+    0.98  je L5
+L2:
+    1.00  cmp ebp,0x1
+    1.00  jbe L3
+    0.97  mov eax,0x0
+    0.97  sub eax,ebx
+    0.97  and eax,ebx
+    0.97  mov rcx,r13
+    0.97  or ecx,eax
+    0.97  mov rdx,r14
+    0.97  or edx,eax
+    0.97  shl edx,1
+    0.97  or eax,r15d
     0.97  shr eax,1
-    0.97  mov QWORD PTR [rsp+0x8],r15
-    0.97  mov r15,r10
-    0.97  or r15d,r11d
-    0.97  or r15d,eax
-    0.97  not r15d
-    0.97  and r15d,edi
-    0.97  mov QWORD PTR [rsp+0x10],r14
-    0.97  mov r14,r9
-    0.97  sub r14d,0x1
-    0.97  mov QWORD PTR [rsp],r8
-    0.97  mov QWORD PTR [rsp+0x18],rdi
-    0.97  mov QWORD PTR [rsp+0x20],rsi
-    0.97  mov QWORD PTR [rsp+0x28],rdx
-    0.97  mov QWORD PTR [rsp+0x30],rcx
-    0.97  mov QWORD PTR [rsp+0x38],r9
-    0.97  mov rsi,r10
-    0.97  mov rdx,r11
+    0.97  mov rsi,rcx
+    0.97  or esi,edx
+    0.97  or esi,eax
+    0.97  not esi
+    0.97  and esi,DWORD PTR [rsp+0x30]
+    0.97  mov rdi,QWORD PTR [rsp+0x30]
+    0.97  mov r8,rsi
+    0.97  mov rsi,rcx
     0.97  mov rcx,rax
-    0.97  mov r8,r15
-    0.97  mov r9,r14
-    0.97  call L1
-    0.97  mov r8,QWORD PTR [rsp]
-    0.97  mov rdi,QWORD PTR [rsp+0x18]
-    0.97  mov rsi,QWORD PTR [rsp+0x20]
-    0.97  mov rdx,QWORD PTR [rsp+0x28]
-    0.97  mov rcx,QWORD PTR [rsp+0x30]
     0.97  mov r9,QWORD PTR [rsp+0x38]
-    0.97  mov r14,QWORD PTR [rsp+0x10]
-    0.97  mov r15,QWORD PTR [rsp+0x8]
+    0.97  call L1
     0.97  jmp L4
 L3:
     0.03  mov eax,0x1
 L4:
-    1.00  mov r10,r8
-    1.00  sub r10d,0x1
-    1.00  and r8d,r10d
-    1.00  mov QWORD PTR [rsp],rax
-    1.00  call L1
-    1.00  mov rcx,rax
-    1.00  mov rax,QWORD PTR [rsp]
-    1.00  add rax,rcx
+    1.00  add r12,rax
+    1.00  mov rax,rbx
+    1.00  sub eax,0x1
+    1.00  and ebx,eax
+    1.00  cmp ebx,0x0
+    1.00  jne L2
 L5:
-    1.98  add rsp,0x40
-    1.98  ret
+    0.98  mov rbx,QWORD PTR [rsp]
+    0.98  mov rbp,QWORD PTR [rsp+0x8]
+    0.98  mov r13,QWORD PTR [rsp+0x18]
+    0.98  mov r14,QWORD PTR [rsp+0x20]
+    0.98  mov r15,QWORD PTR [rsp+0x28]
+    0.98  mov rax,r12
+    0.98  mov r12,QWORD PTR [rsp+0x10]
+    0.98  add rsp,0x40
+    0.98  ret
 a call starts here:
     0.01  mov eax,edi
     0.01  cmp rax,0x20
@@ -161,8 +159,7 @@ L7:
     0.01  mov rdi,rax
     0.01  call L1
     0.01  ret
-          cs nop WORD PTR [rax+rax*1+0x0]
-          nop
+          xchg ax,ax
 ```
 
-`instructions` in bench/programs.toml is 60.94 for this machine code.
+`instructions` in bench/programs.toml is 57.98 for this machine code.

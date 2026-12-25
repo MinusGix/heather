@@ -148,7 +148,8 @@ impl Arena {
     pub fn key(&mut self, module: &Module, t: E) -> Result<Key> {
         let t = self.whnf(module, t, 0)?;
         let (Global(class, _), args) = self.head_args(t) else {
-            return Err("expected instance class".into());
+            return Err(if matches!(self.get(t), Pi(..)) { tactics::err("an instance is for a class, and this is a function type. Leave the `∀` out, and take its variables as \
+                parameters: `inst fn f({ x, y: T }) → Decide<R(x, y)>` is a test for every `x` and `y`, and so gives `Decidable<T>(R)`") } else { "expected instance class".into() });
         };
         let mut key = vec![Head::Global(class)];
         for arg in args.into_iter().take(7) {
@@ -238,6 +239,25 @@ impl Arena {
         self.size_by(t, |a, e| Ok((1, a.get(e).children().collect())))
     }
 
+    /// The same with all that is known by now. After a loop, a variable stands for the whole
+    /// loop, and that has the ones before it in it many times.
+    fn whole_weight(&mut self, t: E) -> Result<usize> { let t = self.zonk(t)?; Ok(self.weight(t)?.0) }
+
+    /// Whether two goals are the same but for what isn't known in them.
+    fn looks_like(&mut self, x: E, y: E) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![(self.zonk(x)?, self.zonk(y)?)], HashSet::default());
+        while let Some((x, y)) = todo.pop() {
+            if x == y || !seen.insert((x, y)) || self.open_head(x) && self.open_head(y) { continue }
+            self.tick(0)?;
+            match (self.get(x), self.get(y)) {
+                (App(f, a), App(g, b)) | (Pi(f, a), Pi(g, b)) | (Lam(f, a), Lam(g, b)) => todo.extend([(f, g), (a, b)]),
+                (Global(f, _), Global(g, _)) | (Rec(f, _), Rec(g, _)) if f == g => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
     /// Whether the head of `t` is a name for types, as in `Text` or `Buffer(u8, n)`.
     fn is_named_type(&mut self, module: &Module, t: E) -> Result<bool> {
         let Global(id, ls) = self.head_of(t) else { return Ok(false) };
@@ -304,15 +324,19 @@ impl Elab<'_, '_> {
             search.alike = &alike;
             let found = search.run(self.module, self.a, ty);
             let (used, conflict) = (search.used.into_inner(), search.conflict.into_inner());
-            let Some(Conflict { class, ids, terms }) = conflict else { return found.map(|x| (x, used)) };
-            if let Some([x, y]) = terms && self.differ_in_proofs(class, x, y, 0)? {
+            let Some(Conflict { class, ids, terms, under }) = conflict else { return found.map(|x| (x, used)) };
+            // The search can have dropped the part where they met. Then the message shows what was looked for.
+            let (class, under) = if self.a.holds(class) && under.iter().all(|&x| self.a.holds(x)) { (class, under) } else { (ty, vec![]) };
+            let outer = self.ctx.len();
+            self.ctx.extend(under.into_iter().map(|ty| (None, ty)));
+            let same = match terms { Some([x, y]) => self.differ_in_proofs(class, x, y, 0), None => Ok(false) };
+            let shown = if matches!(same, Ok(false)) { self.format_local(class, self.ctx.len()) } else { String::new() };
+            self.ctx.truncate(outer);
+            if same? {
                 self.a.rollback(mark);
                 alike.push(ids);
                 continue
             }
-            // The search can have dropped the part where they met.
-            let class = if self.a.holds(class) { class } else { ty };
-            let shown = self.format_local(class, self.ctx.len());
             let [first, second] = ids.map(|id| self.instance_name(id));
             return Err(two_meanings(match terms {
                 Some(_) => format!("two instances of `{shown}` fit here, {first} and {second}, and they aren't equal by computing. To choose one, declare an instance in this file"),
@@ -418,6 +442,13 @@ impl Elab<'_, '_> {
         if counts && let Some((_, Some(number))) = goal.call && let X::Nat(n) = self.ast[number].kind {
             let n = self.ast[n];
             text.push_str(&format!(". Nothing says which type `{n}` has here, so it is a `Nat`. Write the type, as in `({n}: T)`"));
+        }
+        if let (Global(id, _), args) = self.a.head_args(ty) && let [of, relation] = args[..] && self.module.is_for_all(id, 2) {
+            let advice = self.in_scope(goal, |el| {
+                let advice = el.bound_for(of, relation);
+                advice.or_else(|| Some(format!("Nothing decides `{}` on `{}`", el.format_sign(relation)?, el.format_local(of, el.ctx.len()))))
+            });
+            if let Some(advice) = advice { text.push_str(&format!(". {advice}")); }
         }
         if !deep && let Ok(key) = self.a.key(self.module, ty)
             && let Some(home) = self.module.instances.candidates(key).find_map(|x| self.module.keeper(x.0))
@@ -628,7 +659,7 @@ struct Search<'a> {
     asking: Cell<bool>,
     /// Instances that differ in their proofs alone.
     alike: &'a [[u32; 2]],
-    conflict: Cell<Option<Conflict>>,
+    conflict: RefCell<Option<Conflict>>,
     /// Whether the candidate that is tried next is from [Module::about_relations].
     relation: Cell<bool>,
 }
@@ -694,16 +725,24 @@ impl Ways {
     }
 }
 /// Two instances that fit and differ. Without the terms, they would say
-/// different things about a type that isn't known.
-#[derive(Clone, Copy)]
-struct Conflict { class: E, ids: [u32; 2], terms: Option<[E; 2]> }
+/// different things about a type that isn't known. `under` has the types of the
+/// variables that the search itself went under.
+struct Conflict { class: E, ids: [u32; 2], terms: Option<[E; 2]>, under: Vec<E> }
 
-/// The searches that a search is part of, each with its class and its size.
-type Path = Vec<(Head, Size, E)>;
+/// An instance `x` as it `says` what a goal asks for, and what it still `needs`. If the goal could
+/// only be compared without its own instances, that is `late`.
+struct Concluded { x: E, says: E, needs: std::collections::VecDeque<(E, E)>, late: Option<E> }
+
+/// The searches that a search is part of.
+type Path = Vec<Within>;
+/// A goal with its class and its size, and what the candidate that is tried for it says.
+/// That can be larger than the goal, if the goal has a name for something long. The goal
+/// is `under` so many variables.
+struct Within { class: Head, size: Size, goal: E, said: Option<E>, under: usize }
 
 impl<'a> Search<'a> {
     fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self {
-        Self { ctx, locals, deep: Cell::new(false), ways: None, used: RefCell::default(), asking: Cell::new(false), alike: &[], conflict: Cell::new(None), relation: Cell::new(false) }
+        Self { ctx, locals, deep: Cell::new(false), ways: None, used: RefCell::default(), asking: Cell::new(false), alike: &[], conflict: RefCell::default(), relation: Cell::new(false) }
     }
 
     fn run(&self, module: &Module, a: &mut Arena, ty: E) -> Result<E> {
@@ -780,7 +819,9 @@ impl<'a> Search<'a> {
     ) -> Result<E> {
         a.tick(path.len())?;
         let ty = a.zonk(ty)?;
-        let key = a.key(module, ty)?;
+        let shown = a.whnf(module, ty, 0)?;
+        if matches!(a.get(shown), Pi(..)) { return self.below(module, a, (ty, shown), path, hit_cycle) }
+        let key = a.key(module, shown)?;
         let claim = match self.ways {
             Some(ways) if matches!(key[0], Head::Global(id) if Some(id) == ways.borrow().class) && a.unsolved(ty)? == 0 => a.pattern_key(ty),
             _ => None,
@@ -805,6 +846,91 @@ impl<'a> Search<'a> {
         found
     }
 
+    /// Whether a goal is smaller than the first one of these, if names count as what they stand
+    /// for. A name was unfolded to what an instance says, and so a part of that can be much
+    /// larger than the name.
+    ///
+    /// An instance about `mark(P)`, where that is `P`, fits any `P` too. It says more than the
+    /// goal and leads back to it, so a goal that was there before is never smaller.
+    fn is_part_of(&self, a: &mut Arena, goal: E, path: &[Within]) -> Result<bool> {
+        for w in path {
+            let before = a.shift(w.goal, (self.ctx.len() - w.under) as u32)?;
+            if a.looks_like(before, goal)? { return Ok(false) }
+        }
+        let mut room = a.whole_weight(path[0].goal)?;
+        for w in path {
+            let Some(said) = w.said else { continue };
+            room = room.saturating_add(a.whole_weight(said)?.saturating_sub(a.whole_weight(w.goal)?));
+        }
+        Ok(a.whole_weight(goal)? < room)
+    }
+
+    /// An instance for each `x` and `y`, for a goal such as `∀ x, y: A, Decide<x < y>`,
+    /// which `Decidable<A>(<)` stands for. `shown` is the goal with the `∀` in front.
+    fn below(&self, module: &Module, a: &mut Arena, (ty, shown): (E, E), path: &mut Path, hit_cycle: &mut bool) -> Result<E> {
+        if let Some(x) = self.given(module, a, ty)? { return Ok(x) }
+        let mut ctx = self.ctx.to_vec();
+        let mut rest = shown;
+        while let Pi(dom, body) = a.get(rest) {
+            ctx.push((None, dom));
+            rest = a.whnf(module, body, 0)?;
+        }
+        let under: Vec<_> = ctx[self.ctx.len()..].iter().map(|x| x.1).collect();
+        let inner = Search { ctx: &ctx, deep: Cell::new(false), used: RefCell::default(), asking: self.asking.clone(), conflict: RefCell::default(), relation: self.relation.clone(), ..*self };
+        let found = inner.search(module, a, rest, path, &mut HashSet::default(), hit_cycle);
+        self.deep.set(self.deep.get() | inner.deep.get());
+        self.used.borrow_mut().extend(inner.used.into_inner());
+        if let Some(mut conflict) = inner.conflict.into_inner() {
+            conflict.under.splice(0..0, under.iter().copied());
+            self.conflict.replace(Some(conflict));
+        }
+        let mut found = a.zonk(found?)?;
+        for dom in under.into_iter().rev() {
+            // `λ x => f(x)` is `f`.
+            found = if let App(f, x) = a.get(found) && a.get(x) == Var(0) && !a.depends_on(f, 0, 0)? { a.sub(f, E::NAT)? }
+                else { a.put(Lam(dom, found))? };
+        }
+        Ok(found)
+    }
+
+    /// The nearest instance in scope with this type.
+    fn given(&self, module: &Module, a: &mut Arena, ty: E) -> Result<Option<E>> {
+        for &i in self.locals.iter().rev() {
+            let lift = (self.ctx.len() - i) as u32;
+            let t = a.shift(self.ctx[i].1, lift)?;
+            match a.attempt(module, t, ty, false) {
+                Ok(()) => return a.put(Var(lift - 1)).map(Some),
+                Err(e) if e.is_resource_error() => return Err(e),
+                Err(_) => (),
+            }
+        }
+        Ok(None)
+    }
+
+    /// An instance in scope that is for all `x` and `y`, at those in the goal.
+    fn given_for_all(&self, module: &Module, a: &mut Arena, ty: E) -> Result<Option<E>> {
+        for &i in self.locals.iter().rev() {
+            if let Global(id, _) = a.head_of(self.ctx[i].1) && module.families.contains_key(&id) { continue }
+            let lift = (self.ctx.len() - i) as u32;
+            let mark = a.mark();
+            let mut x = a.put(Var(lift - 1))?;
+            let mut t = a.shift(self.ctx[i].1, lift)?;
+            loop {
+                t = a.whnf(module, t, 0)?;
+                let Pi(dom, rest) = a.get(t) else { break };
+                let arg = a.fresh(self.ctx, dom)?;
+                x = a.put(App(x, arg))?;
+                t = a.sub(rest, arg)?;
+            }
+            match a.attempt(module, t, ty, false) {
+                Ok(()) if a.solved_since(&mark) => return a.zonk(x).map(Some),
+                Err(e) if e.is_resource_error() => return Err(e),
+                _ => a.rollback(mark),
+            }
+        }
+        Ok(None)
+    }
+
     fn search_with(
         &self,
         module: &Module,
@@ -817,15 +943,8 @@ impl<'a> Search<'a> {
         module.request_instances(&key);
         module.reads.borrow_mut().record_class(module.head_name(key[0]));
         // Check local dictionary hypotheses before consulting negative memoization.
-        for &i in self.locals.iter().rev() {
-            let lift = (self.ctx.len() - i) as u32;
-            let t = a.shift(self.ctx[i].1, lift)?;
-            match a.attempt(module, t, ty, false) {
-                Ok(()) => return a.put(Var(lift - 1)),
-                Err(e) if e.is_resource_error() => return Err(e),
-                Err(_) => (),
-            }
-        }
+        if let Some(x) = self.given(module, a, ty)? { return Ok(x) }
+        if let Some(x) = self.given_for_all(module, a, ty)? { return Ok(x) }
         // An inherited local dictionary outranks a global default.
         if module.has_parents {
             for &i in self.locals.iter().rev() {
@@ -843,7 +962,7 @@ impl<'a> Search<'a> {
         }
         // Every instance fits a need such as `Compare<?>`, also `Compare<List<?>>`,
         // which has the same need again, without end.
-        if path.iter().any(|&(head, ..)| head == key[0]) && a.is_vague(module, ty)? {
+        if path.iter().any(|w| w.class == key[0]) && a.is_vague(module, ty)? {
             *hit_cycle = true;
             return Err("the type of an instance isn't known".into())
         }
@@ -854,17 +973,19 @@ impl<'a> Search<'a> {
         let weight = a.weight(ty)?;
         let mut decreases = path.len() < DEPTH;
         if !decreases { self.deep.set(true); }
-        for &(head, w, outer) in path.iter() {
+        for i in 0..path.len() {
             if !decreases { break }
-            decreases = head != key[0] || weight < w
-                || a.unfolded_weight(module, ty)? < a.unfolded_weight(module, outer)?;
+            let &Within { class, size, goal, .. } = &path[i];
+            decreases = class != key[0] || weight < size
+                || a.unfolded_weight(module, ty)? < a.unfolded_weight(module, goal)?
+                || self.is_part_of(a, ty, &path[i..])?;
         }
         if !decreases {
             *hit_cycle = true;
             return Err("non-decreasing instance search".into());
         }
         let start = self.start();
-        path.push((key[0], weight, ty));
+        path.push(Within { class: key[0], size: weight, goal: ty, said: None, under: self.ctx.len() });
         let direct = self.candidates(module, a, ty, key.clone());
         let mut found = self.first(module, a, ty, &direct, None, path, failed);
         if let Ok((None, cycle)) = found && a.unsolved(ty)? == 0 && let others = module.about_relations(&key) && !others.is_empty() {
@@ -895,7 +1016,7 @@ impl<'a> Search<'a> {
         // Whoever asks for all ways to decide something takes any.
         let several = !self.asking.get() && self.ways.is_none() && candidates.len() > 1;
         // What was found says which type this is. So ask before that.
-        let open = if several && a.unsolved(ty)? != 0 { Some(self.fitting(module, a, ty, candidates, path)?) } else { None };
+        let open = if several && a.unsolved(ty)? != 0 { Some(self.fitting(module, a, ty, candidates, relation, path)?) } else { None };
         let mut cycle = false;
         // Those before this one were tried in an earlier search.
         for (i, entry) in candidates.iter().enumerate().skip(self.start().unwrap_or(0).saturating_sub(after)) {
@@ -911,7 +1032,7 @@ impl<'a> Search<'a> {
                         Ok(oldest) => oldest,
                         Err(e) => {
                             // Show an unknown type as it was, and not as the first one that fits.
-                            if self.conflict.get().is_some_and(|c| c.terms.is_none()) { a.rollback(mark); }
+                            if self.conflict.borrow().as_ref().is_some_and(|c| c.terms.is_none()) { a.rollback(mark); }
                             return Err(e)
                         }
                     };
@@ -947,36 +1068,43 @@ impl<'a> Search<'a> {
         found
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn fit_once(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, relation: bool, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
-        -> Result<E>
-    {
-        let mark = a.mark();
+    /// Take an instance for a goal by what it says, without what it needs for that.
+    fn conclude(&self, module: &Module, a: &mut Arena, ty: E, (id, modes, ..): &Entry, relation: bool) -> Result<Concluded> {
         let ls = a.levels.fresh_args(module.arity(*id))?;
         let mut x = a.put(Global(*id, ls))?;
-        let mut t = a.import(module, module.db.borrow().decl_type(*id).map_err(|_| "missing instance")?, ls, 0)?;
+        let mut says = a.import(module, module.db.borrow().decl_type(*id).map_err(|_| "missing instance")?, ls, 0)?;
         let mut needs = std::collections::VecDeque::new();
         for mode in modes {
-            let Pi(dom, cod) = a.get(t) else { return Err("instance arity".into()) };
+            let Pi(dom, cod) = a.get(says) else { return Err("instance arity".into()) };
             let arg = a.fresh(self.ctx, dom)?;
             if *mode == Mode::Inst { needs.push_back((arg, dom)) } else if matches!(a.get(dom), Pi(..)) { a.is_asked(arg); }
             x = a.put(App(x, arg))?;
-            t = a.sub(cod, arg)?;
+            says = a.sub(cod, arg)?;
         }
         // A candidate says `Order<K>(the ≈ of K's ring)`, and which ring
         // that is can't be read off an `≈` that is given by its fields.
         // So find the ring first, and then compare.
-        let late = match a.attempt(module, t, ty, false) {
+        let late = match a.attempt(module, says, ty, false) {
             Ok(()) => None,
             Err(e) if e.is_resource_error() => return Err(e),
-            Err(_) if relation && a.is_relation(module, t, ty)? => Some(t),
+            Err(_) if relation && a.is_relation(module, says, ty)? => Some(says),
             Err(e) => {
                 let Some(open) = self.without_needs(module, a, ty)? else { return Err(e) };
-                a.attempt(module, t, open, false)?;
+                a.attempt(module, says, open, false)?;
                 Some(open)
             }
         };
-        self.used.borrow_mut().push(*id);
+        Ok(Concluded { x, says, needs, late })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fit_once(&self, module: &Module, a: &mut Arena, ty: E, entry: &Entry, relation: bool, path: &mut Path, failed: &mut HashSet<Vec<u64>>, cycle: &mut bool)
+        -> Result<E>
+    {
+        let mark = a.mark();
+        let Concluded { x, says, mut needs, late } = self.conclude(module, a, ty, entry, relation)?;
+        self.used.borrow_mut().push(entry.0);
+        if let Some(within) = path.last_mut() { within.said = Some(says); }
         while let Some((hole, dom)) = a.next_known(&mut needs, |g| g.1)? {
             let value = self.search(module, a, dom, path, failed, cycle)?;
             a.attempt(module, hole, value, false)?;
@@ -1007,10 +1135,23 @@ impl<'a> Search<'a> {
 
     /// The candidates that fit a type that isn't known, and how much each leaves
     /// open. One that comes with an earlier one in any case isn't counted.
-    fn fitting(&self, module: &Module, a: &mut Arena, ty: E, candidates: &[&Entry], path: &mut Path) -> Result<Vec<(usize, usize)>> {
+    fn fitting(&self, module: &Module, a: &mut Arena, ty: E, candidates: &[&Entry], relation: bool, path: &mut Path) -> Result<Vec<(usize, usize)>> {
+        // Whether one fits can take a long search for what it needs. What it says is quickly
+        // compared, and mostly there is only one that says the right thing.
+        let mut said = vec![];
+        for (i, entry) in candidates.iter().enumerate() {
+            let mark = a.mark();
+            match self.conclude(module, a, ty, entry, relation) {
+                Err(e) if e.is_resource_error() => return Err(e),
+                found => if found.is_ok() { said.push(i) },
+            }
+            a.rollback(mark);
+        }
+        if said.len() < 2 { return Ok(vec![]) }
         let about = module.homes(&a.mentioned(ty)?);
         let (mut found, mut homes) = (vec![], Vec::<Vec<&str>>::new());
-        for (i, entry) in candidates.iter().enumerate() {
+        for i in said {
+            let entry = candidates[i];
             let Some((left, home)) = self.ask(module, a, ty, entry, path, |a, _, used| Ok((a.unsolved(ty)?, module.homes(used))))? else { continue };
             if homes.iter().any(|h| module.come_together(&about, h, &home)) { continue }
             homes.push(home);
@@ -1029,7 +1170,7 @@ impl<'a> Search<'a> {
         let mut homes = vec![module.homes(&self.used.borrow()[used..])];
         let mut best = (module.age_of(&self.used.borrow()[used..]), i);
         let conflict = |other: usize, terms| {
-            self.conflict.set(Some(Conflict { class: ty, ids: [candidates[i].0, candidates[other].0], terms }));
+            self.conflict.replace(Some(Conflict { class: ty, ids: [candidates[i].0, candidates[other].0], terms, under: vec![] }));
             // This ends the search. If it went on, it would take back the terms in the conflict.
             two_meanings(TWO.into())
         };

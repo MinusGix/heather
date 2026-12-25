@@ -63,7 +63,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
-                View(id) | NamedTuple(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
+                View(id) | NamedTuple(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) | Sign(id) => {
                     a.extra.insert(id, entry);
                 }
                 Varies(id, n) => { a.varies.insert(id, n); }
@@ -170,6 +170,25 @@ impl<'a> Printer<'a> {
         } else {
             self.text(if lambda { "| " } else { ")" });
         }
+    }
+
+    /// The parameters of a `λ` with patterns among them, and its body.
+    fn parameter_patterns(&mut self, params: &[Node<Param>], mut body: ExprId) -> ExprId {
+        self.text("λ ");
+        for group in params.chunk_by(|a, b| [a, b].iter().all(|p| self.ast[p.kind.name.kind] != PART)) {
+            if self.ast[group[0].kind.name.kind] == PART && let Expr::Match(_, _, _, arms) = &self.ast[body].kind {
+                match &self.ast[arms[0].kind.pat].kind {
+                    Pattern::Tuple(xs) if !xs.iter().any(|&x| matches!(self.ast[x].kind, Pattern::Field(..))) => {
+                        self.text("⟨"); self.list(xs, ", ", |p, &x| p.pattern(x)); self.text("⟩");
+                    }
+                    _ => self.pattern(arms[0].kind.pat),
+                }
+                body = arms[0].kind.body;
+            } else { self.params(group, false); }
+            self.text(" ");
+        }
+        self.text("=> ");
+        body
     }
 
     fn header(&mut self, keyword: &str, h: &Header) {
@@ -796,6 +815,15 @@ impl<'a> Printer<'a> {
                     }
                     todo.push(S(if generic { ">" } else { ")" }));
                 }
+                Lambda(ps, x) if ps.iter().any(|p| self.ast[p.kind.name.kind] == PART) => {
+                    let body = self.parameter_patterns(ps, *x);
+                    todo.push(E(body));
+                }
+                Lambda(_, x) if matches!(self.notes.extra.get(&id), Some(Surface::Sign(_))) => match &self.ast[*x].kind {
+                    Binary(op, ..) => self.text(operator(*op).trim()),
+                    Call(f, _) if let Path(name) = &self.ast[*f].kind => self.text(match self.ast[name[0].kind] { "Same" => "≈", "Concat" => "++", name => name }),
+                    _ => unreachable!(),
+                },
                 Lambda(ps, x) => { self.params(ps, true); todo.push(E(*x)); }
                 By(x) => { self.text("by "); self.expr(*x); }
                 If { cond, capture, yes, no } => {
@@ -1111,6 +1139,8 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         }
     }
     for stmt in &ast.stmts {
+        // What stands below an `apply` that can be left isn't a statement in the source.
+        if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == PART) { continue }
         // `(e: T)` is a `let` with a colon for a name. It begins a line only
         // where the author made it.
         if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == ":") {
@@ -1138,6 +1168,14 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
             // The parser also lowers if-let and destructuring into matches.
             Expr::Match(_, _, _, arms) if tokens[index(expr.span.start)].kind == Match => {
                 for arm in arms { layout[index(arm.span.start)].lines = 1; }
+            }
+            // `n (a, b)` are two parameters, and `n(a, b)` is one that has to be an `n`.
+            Expr::Lambda(ps, _) if ps.iter().any(|p| ast[p.kind.name.kind] == PART) => {
+                for p in ps {
+                    let at = index(p.span.start);
+                    let group = ast[p.kind.name.kind] != PART && matches!(tokens[at-1].kind, LParen | LBrace);
+                    layout[if group { at - 1 } else { at }].space = Some(true);
+                }
             }
             Expr::Lambda(_, body) if tokens[index(expr.span.start)].kind == Pipe => {
                 let open = index(expr.span.start);

@@ -21,15 +21,16 @@ Input is there: `for piece in &mut input { … }`, with a page of the program fo
 
 1. *The design is in [output-with-a-page](output-with-a-page.md).* A buffer in front of the output, `Buffered`. It joins texts (`waiting ++ t`), and code can't make one. A page and a count can stand for it: `t` is copied behind what is there, and the page is sent when it is full. *Example:* `complain` writes five short texts, which is one call instead of five.
 2. **Done on 2026-12-24:** files by name. `main` is lent a [`StandardDisk`](../lib/std/world/disk.hthr), and `print_file` of `cat.hthr` compiles as it stands. The disk has one page, for the name and then for what comes, so one file can be open at a time. *Left:* more than one page for a program (`Native::Room`), so that it can have its input and a disk.
-3. `main` for any types that it asks for (`O: Write`, `D: Files<R>`), started by `run` of `std::world::main`. `run` puts the name of the program in front of an `Err` of `main`, and makes the status 1 if the end of the output couldn't be written. Today a program writes `no space left` without its name.
-4. Texts that are computed, such as `f"{name}: {why}"`. The design in 1 covers them. (The line for an `Err` of `main` is sent in pieces, and a number digit by digit: `lib/std/world/tell.hthr`.)
+3. **Done on 2026-12-24:** the arguments, a `main` with a `Result`, and any outputs, `O: Write` and `E: Write`. So `cat a b c` is a program of 4621 bytes ([the test](../crates/k1-cli/tests/objects.rs) has its source). `main` of `examples/world/cat.hthr` is read up to its message, which is 4.
+4. Texts that are computed and joined. `errors.write(f"cat: {name}: {why}\n")` makes one text of five pieces, and there is no memory for it. Today one writes the pieces one by one, with `write_error(&mut errors, why)` for the last. With a page in front of `errors`, which 1 is about, `write(s ++ t)` is the same as two writes (`Paged::write_append`).
+5. A function that is generic isn't made a routine, and the generic `print_file` of `cat.hthr` is what makes the proof too long: [[routines-for-generic-functions]]. With types written out, `cat` compiles as it is.
 
-Three other pieces of work touch this. `write` returns a `Result` now, and `out.write(piece?)?` in a loop compiles, as do `return`, `break` and `e?` in a function that is lent things ([out of two loops at once](native-return-out-of-two-loops.md) not yet). [The design](../docs/language/outside-world-design.md) says what each promises.
+`write` returns a `Result`, and `out.write(piece?)?` in a loop compiles, as do `return`, `break` and `e?` in a function that is lent things ([out of two loops at once](native-return-out-of-two-loops.md) not yet). [The design](../docs/language/outside-world-design.md) says what each promises.
 
 And apart from `cat`:
 
-5. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
-6. A program that calls itself is refused, as nobody knows how much stack it needs. A bound that follows from the arguments would do, or a test of the stack.
+6. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
+7. A program that calls itself is refused, as nobody knows how much stack it needs. A bound that follows from the arguments would do, or a test of the stack.
 
 **Done when** `cat` with arguments, written as an ordinary function, becomes a program this way.
 

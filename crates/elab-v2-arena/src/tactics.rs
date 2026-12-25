@@ -47,6 +47,27 @@ fn mentions(t: &E, depth: u32) -> bool {
     found
 }
 
+/// `domains` with `Nat` for each that `terms` don't depend on. The kernel checks a
+/// scope before it computes in it, and pays for that with the same steps.
+pub(super) fn needed_scope(domains: &[E], terms: &[&E]) -> Vec<E> {
+    // `i` variables of `t` are bound in it, and the first `len` of `keep` are in scope.
+    fn mark(t: &E, i: usize, len: usize, keep: &mut [bool], seen: &mut heather_k1::hash::HashSet<(E, usize)>) {
+        if t.loose_bvars() <= i as u64 { return }
+        if let Var(x) = **t {
+            if let Some(level) = (len + i).checked_sub(x as usize + 1) { keep[level] = true }
+            return
+        }
+        if !seen.insert((t.clone(), i)) { return }
+        let _ = t.map(&mut (), |_, x, d| { mark(x, i + d as usize, len, keep, seen); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    }
+    let mut keep = vec![false; domains.len()];
+    for t in terms { mark(t, 0, domains.len(), &mut keep, &mut Default::default()) }
+    for level in (0..domains.len()).rev() {
+        if keep[level] { mark(&domains[level], 0, level, &mut keep, &mut Default::default()) }
+    }
+    domains.iter().zip(keep).map(|(t, keep)| if keep { t.clone() } else { Nat.expr() }).collect()
+}
+
 /// Whether `t` has the variable `depth`, but only as a proof in bars.
 fn only_in_bars(t: &E, depth: u32) -> bool {
     fn bare(t: &E, depth: u32) -> bool {
@@ -363,11 +384,31 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn mismatch(&mut self, mut e: Box<Error>, expected: Local, found: Local) -> Box<Error> {
-        if e.message == "type mismatch" && self.module.tells_all() {
+        if e.message == "type mismatch" && e.shown.is_none() && self.module.tells_all() {
+            // It can be another expression that doesn't fit, now that this one
+            // says what the holes in its type are.
+            let mark = self.a.mark();
+            self.a.scope = self.ctx.iter().map(|&(_, ty)| ty).collect();
+            let awaited = self.a.tell(self.module, found, expected);
+            if let Some(about) = &awaited { e = self.mismatch_at(e, about); }
+            self.a.scope.clear();
+            self.a.rollback(mark);
+            if awaited.is_some() { return e }
             let found = self.a.beta(found).unwrap_or(found);
             let [expected, found] = self.format_both(expected, found);
             e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
         }
+        e
+    }
+
+    /// The message for a comparison that had to wait, at its own expression.
+    #[cold]
+    pub(super) fn mismatch_at(&mut self, mut e: Box<Error>, about: &super::solve::Awaited) -> Box<Error> {
+        let ctx = std::mem::replace(self.ctx, about.ctx.clone());
+        let [expected, found] = self.format_both(about.expected, about.found);
+        *self.ctx = ctx;
+        e.span = about.span;
+        e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
         e
     }
 
@@ -572,7 +613,8 @@ impl Elab<'_, '_> {
         for (idx, name) in names.into_iter().enumerate() {
             if self.ctx[idx].0.is_none() { continue }
             let ty = self.format_plain(self.ctx[idx].1, idx);
-            lines.push((name.ends_with('✝'), name, ty));
+            // The parser gives names that begin with `#` to what has none.
+            lines.push((name.ends_with('✝') || name.starts_with('#'), name, ty));
         }
         for id in 0..self.lets.len() {
             let Some(sym) = self.lets[id].0 else { continue };

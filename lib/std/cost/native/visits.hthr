@@ -1,0 +1,113 @@
+// How often a program looks at one place of a list.
+//
+// "A search looks at each byte at most once" is a claim about every place `k`: among all that the
+// program loads and stores, place `k` is there at most once. So the machine here pays for place `k`
+// only, and the theorem is for any `k`:
+//
+//     find_byte::native.cost_le(visits(k), λ xs n c _ => 1)
+//
+// `n` bytes read in all would be a weaker claim: that could be one byte, `n` times.
+//
+// To prove it one says how often `k` still comes from a state on (model.hthr). For a loop that goes up from
+// `i` that is `to_come(k, i)`: once if `k` isn't behind yet. A round that reads place `i` takes from it what it pays
+// (`next_place`), and so does one that reads many places at once.
+//
+// A place is counted in words of its list, and it isn't said of which list. So this is for programs that
+// have one.
+import self::adding_up;
+import self::function;
+import self::model;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::word;
+import native::op::{ Native::Op, Native::LaneOp, Native::takes };
+import native::value;
+
+namespace Native {
+    // Is place `k` among the `n` places from `i` on?
+    fn among_places(k, i, n: ℕ) → ℕ { if i <= k ∧ k < i + n { 1 } else { 0 } }
+
+    // Whatever else uses memory counts as if it were at place `k`.
+    fn visited(k: ℕ, o: Op) → Vals(takes(o)) → ℕ {
+        match o {
+            load(_) => λ v => among_places(k, v.snd.fst.toNat(), 1),
+            store(_) => λ v => among_places(k, v.snd.fst.toNat(), 1),
+            lanes(n, p) => match p {
+                load_lanes(_) => λ v => among_places(k, v.snd.fst.toNat(), n),
+                store_lanes(_) => λ v => among_places(k, v.snd.fst.toNat(), n),
+                q => λ _ => lane_accesses(n, q),
+            },
+            p => λ v => match uses(p, λ _ => 0, v) {
+                no_memory => 0,
+                one_line(_) => 1,
+                anywhere(times) => times,
+            },
+        }
+    }
+
+    // Loading the byte at 3 looks at place 3, and not at place 4. A round of 64 bytes from 64 on looks at place 100.
+    theorem visited_is: {
+        let xs: List<u8> := [];
+        visited(3, load(w8))((xs, ((3: u64), ()))) = 1 ∧ visited(4, load(w8))((xs, ((3: u64), ()))) = 0 ∧ visited(100, lanes(64, load_lanes(w8)))((xs, ((64: u64), ()))) = 1
+    } {
+        ⟨Refl(), ⟨Refl(), Refl()⟩⟩
+    }
+
+    fn visits(k: ℕ) → CostModel<Unit> { CostModel { step: λ _ o _ v => ((), visited(k, o, v)), test: 0, constant: λ _ => 0 } }
+
+    // How often place `k` comes in a loop that goes up and is at `i`.
+    fn to_come(k, i: ℕ) → ℕ { if i <= k { 1 } else { 0 } }
+
+    theorem to_come_once(k, i: ℕ): to_come(k, i) <= 1 {
+        rw(to_come);
+        if _ { le_refl(1) } else { by omega }
+    }
+
+    // The next `n` places are read, and are behind then.
+    theorem next_places(k, i, n: ℕ): among_places(k, i, n) + to_come(k, i + n) <= to_come(k, i) {
+        rw(among_places, to_come);
+        if here: i <= k ∧ k < i + n {
+            if _ { by omega } else {
+                if _ { by omega } else { by omega }
+            }
+        } else {
+            if _ {
+                if _ { by omega } else { by omega }
+            } else { by omega }
+        }
+    }
+
+    // A round of the loop: what was spent before it and what is still to come stay within `total`.
+    theorem round_goes_on(k, i, j, n: ℕ, { spent, total: ℕ }, up: j = i + n, so: spent + to_come(k, i) <= total): added(spent, among_places(k, i, n)) + to_come(k, j) <= total {
+        let next := next_places(k, i, n);
+        rw(added_is, up);
+        by omega
+    }
+
+    theorem round_leaves(k, i, n: ℕ, { spent, total: ℕ }, so: spent + to_come(k, i) <= total): added(spent, among_places(k, i, n)) <= total {
+        let next := next_places(k, i, n);
+        rw(added_is);
+        by omega
+    }
+
+    theorem up_one(i, n: u64, below: i < n): (i + 1).toNat() = i.toNat() + 1 { by omega }
+
+    // `m` more places are there.
+    theorem up_block(i, m, n: u64, on: (m <= n && i <= n - m) = true): (i + m).toNat() = i.toNat() + m.toNat() {
+        let ⟨fits, room⟩ := Bool::and_true_split(_, _, on);
+        have fits: m <= n := le_of_leb(_, _, fits);
+        have room: i <= n - m := le_of_leb(_, _, room);
+        by omega
+    }
+
+    // The same places again.
+    theorem once_more(k, i, n: ℕ, { spent, most: ℕ }, h: spent <= most): added(spent, among_places(k, i, n)) <= most + 1 {
+        have one: among_places(k, i, n) <= 1 := {
+            rw(among_places);
+            if _ { le_refl(1) } else { by omega }
+        };
+        rw(added_is);
+        by omega
+    }
+}

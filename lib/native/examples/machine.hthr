@@ -160,7 +160,7 @@ namespace Native {
 
     theorem twice_ends: no_recursion(compile_native(Target::usual, usual_rules, twice_parts), twice_parts, twice::native().routine) = true { Refl() }
 
-    theorem twice_room: room(compile_native(Target::usual, usual_rules, twice_parts), 3)(twice::native().routine) = 1 { Refl() }
+    theorem twice_room: room(compile_native(Target::usual, usual_rules, twice_parts), 3)(twice::native().routine) = 0 { Refl() }
 
     theorem twice_returns: Runs(twice::native(), program_of(twice_parts)) { runs(twice::native(), program_of(twice_parts), link(twice::native(), program_of(twice_parts), Refl(), (link(mix::native(), program_of(twice_parts), Refl(), ()), ()))) }
 
@@ -192,8 +192,8 @@ namespace Native {
 // with the sum in `rax`. No stack is needed.
 theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::sum_only), 0, sum::native.routine, (xs, ()), Inl((sum(xs), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::sum_only, sum::native.routine, ⟨_, Refl()⟩, 0, Native::sum_compiles, Native::sum_alone, Native::sum_room, (xs, ()), Inl((sum(xs), ())), Native::sum_returns(xs, (small, ()))) }
 
-// `twice` calls `mix`. There has to be one word of stack for that, the address to return to.
-theorem twice_right(a, b: u64): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::twice_parts), 1, twice::native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::twice_parts, twice::native().routine, ⟨_, Refl()⟩, 1, Native::twice_compiles, Native::twice_ends, Native::twice_room, (a, (b, ())), Inl((twice(a, b), ())), Native::twice_returns(a, ((), ()), b, ((), ()))) }
+// `twice` calls `mix`. That is tiny, so its code stands in `twice`, and no stack is needed.
+theorem twice_right(a, b: u64): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::twice_parts), 0, twice::native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::twice_parts, twice::native().routine, ⟨_, Refl()⟩, 0, Native::twice_compiles, Native::twice_ends, Native::twice_room, (a, (b, ())), Inl((twice(a, b), ())), Native::twice_returns(a, ((), ()), b, ((), ()))) }
 
 // ## Arguments on the stack
 // Eleven words: a buffer takes two. The last five are on the stack.

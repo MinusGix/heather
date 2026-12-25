@@ -247,6 +247,25 @@ theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::
 3. **Theorems about all programs of a language,** such as "no program needs fewer", want a program as data. `Method` (§5) is that, and leads to every other language. How the two fit together isn't written down.
 4. **Who writes `merge::program`?** `by read` goes through a function in the same way, and what to do with each part is said by theorems of the library (`register native`). It knows one language. Rules for each language would be the general form. That is large, and by hand one can learn first what it has to do.
 
+### A class can work it out from the parts
+
+Tried on parsers on 24 December, and it carried further than expected. A class says what there is to know of a program, and there is one instance for each way to put programs together. The search for instances reads the program as it is written, also through names, and works out the data and the proof at the same time. [instances.hthr](../../crates/k1-cli/tests/instances.hthr) has it for a small machine that asks and goes on with the answer:
+
+```heather
+class Costs(m: Machine, steps: ℕ) { }
+
+inst fn costs_then({ m: Machine }, { next: ℕ → Machine }, { a, b: ℕ },
+    inst first: Costs(m, a), inst rest: ∀ n: ℕ, Costs(next(n), b)) → Costs(then(m, next), a + b)
+
+theorem names_are_seen_through: cost(six()) = 6 { Refl() }
+```
+
+Nobody writes the 6. There `Costs` has no field, so nothing says that the number is right. In [reader.hthr](../../lib/std/parse/reader.hthr) the class has the proofs too. For a grammar it finds which texts are read, and proves that these are read and no others.
+
+- **What that gives for question 4.** "This function has a program in `L`, and it costs at most this" can be such a class, with rules for `if`, for a call and for `then`. The rules belong to the language, and nobody writes the program. That isn't tried.
+- **It goes by the text,** and that's no contradiction to the section below. What it finds is a statement about the function, as `Native(merge)` is. The text only decides whether it is found.
+- **What it can't do yet:** a loop or a function that calls itself needs a rule with an induction, and parsers don't have one either. And what a class tells has to be the same for every answer, so a cost that depends on the data needs a bound, or a function in place of the number.
+
 ### What connects a program with its function
 
 Minus, a little later: is it a fundamental issue, that compiling and complexity relate to an embedding, and not to the program itself? And would an elaborator in Heather resolve it?
@@ -264,7 +283,7 @@ Minus, a little later: is it a fundamental issue, that compiling and complexity 
 **What can be proved of an elaborator in Heather, down to its machine code.** Its input is a text, and its output is what the kernel gets: a list of declarations.
 - *The machine code does what the Heather function says.* `heather build` proves this for each program, so also for that one.
 - *A text gives these declarations* is then a theorem about a function: `elaborate(text) = declarations`.
-- *The one in Rust gives the same.* Nobody can prove that, since Rust has no meaning in Heather. But both write the same bytes for the kernel or they don't, for every file of the library, and that is a test. When it holds, the one in Rust isn't needed any more.
+- *The one in Rust gives the same.* Rust has no meaning in Heather, but its machine code has: the bytes of the compiled program run on our model of the processor. So this can be a theorem about two programs in machine code, or about the bytes of one and a function in Heather. Minus, 2026-12-24: "compile the Rust down to the assembly, since we have a detailed model of assembly […] Compare behavior with proofs. An initial implementation can more closely match Rust and provide similar API surface to make this easier." [The design](../native/verified-drop-in-equivalence-design.md) is older than this compiler, and [the note](../../work/linux-replacement.md) says where to begin. For something as large as the elaborator it goes routine by routine. Until then both can be run on every file of the library, and give the same bytes to the kernel or not.
 - *The gap that stays* is what the first machine code was made with. If the new elaborator reads its own text and gives its own declarations again, and the small kernel checks them, little is left of it.
 
 It needs programs that change large tables in place, with memory that grows, so it comes after `Vec` and the hash table.
@@ -290,7 +309,7 @@ It needs programs that change large tables in place, with memory that grows, so 
 2. **Don't build the second.** Where a proof wants a recurrence, [recurrence.hthr](../../lib/std/cost/recurrence.hthr) has the theorems, and `merge_sort::comparisons` fits into them.
 3. **Keep the fourth** for "nothing better exists".
 
-**How it fits with the rest:** the complexity of a method is counted in the program as it is written, by this. What a compiled program costs is counted in its machine code, by `time_le`. Neither is derived from the other.
+**How it fits with the rest:** the complexity of a method is counted in the program as it is written, by this. What a compiled program costs is counted in the code that the compiler has for it, by `time_le`. ([Not yet in the bytes](../../issues/time-of-the-bytes.md).) Neither is derived from the other.
 
 ## 8. How others do it
 

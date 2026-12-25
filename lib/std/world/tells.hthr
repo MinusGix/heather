@@ -1,8 +1,6 @@
 // What arrives when a program says a number or an error digit by digit (`tell.hthr`): the same as `show` writes, or a
 // beginning of it if there was trouble.
 import self::error;
-import self::linux;
-import self::output;
 import self::tell;
 import self::text;
 import self::write;
@@ -172,81 +170,123 @@ theorem Digits::left_out(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, h
     }
 }
 
-theorem File::sends_digit<F: TakesPart>(file: F, n, place: u64, before_it: Result<Unit, Error>, k: ℕ, there: place.toNat() = 10 ^ k, all: Text, before: Told(F.sent(file), all, before_it)): {
-    let mut out := file;
-    let answer := File::send_digit(&mut out, n, place, before_it);
-    Told(F.sent(out), all ++ Digits::at(k, n.toNat()), answer)
-} {
-    match before_it generalizing (before) {
-        Err(_) => Begins::more(before, _),
-        Ok(()) => {
-            if h: place <= n || place = 1 {
-                have sent := File::sends_all(take(drop(b"0123456789", (n / place % 10).toNat()), 1), file);
-                have before: F.sent(file) = all := before;
-                have text := Digits::written(n, place, k, there, h);
-                rw(before) in sent;
-                eq_subst_r(λ t => Told(F.sent((File::send_all(file, take(drop(b"0123456789", (n / place % 10).toNat()), 1))).snd), all ++ t, (File::send_all(file, take(drop(b"0123456789", (n / place % 10).toNat()), 1))).fst), text, sent)
-            } else {
-                have before: F.sent(file) = all := before;
-                rw(Digits::left_out(n, place, k, there, h));
-                before.trans(append_nil(all).symm)
-            }
-        },
+// What `write_number` gives, if the loop ends like this.
+fn Digits::ends<W>(got: Leaving<(out: W, place: u64), Pair<Result<Unit, Error>, W>>) → Pair<Result<Unit, Error>, W> {
+    match got {
+        Stay(state) => (Ok(()), state.out),
+        Leave(result) => result,
     }
 }
 
-theorem File::sends_from<F: TakesPart>(n: u64, k: ℕ): ∀ file: F, ∀ place: u64, ∀ answer: Result<Unit, Error>, ∀ all: Text, place.toNat() = 10 ^ k → Told(F.sent(file), all, answer) → {
-    let end := Loop::run(File::send_number::loop(F := F, n), (file, (place, answer)));
-    Told(F.sent(end.fst), all ++ Digits::from(k, n.toNat()), end.snd.snd)
+// The rest of the digits, from `place` on.
+fn Digits::left<W: Write>(n, place: u64, out: W) → Pair<Result<Unit, Error>, W> { Digits::ends(Loop::run(write_number::loop(W := W, n), (out, place))) }
+
+theorem Digits::left_is<W: Write>(n, place: u64, out: W): Digits::left(n, place, out) = if 0 < place {
+    match write_digit(out, n, place) {
+        (Ok(_), after) => Digits::left(n, place / 10, after),
+        (Err(why), after) => (Err(why), after),
+    }
+} else { (Ok(()), out) } {
+    rw(Digits::left, write_number::loop_eq(W := W, n, out, place));
+    if 0 < place {
+        match (write_digit(out, n, place)).fst {
+            Ok(_) => Refl(),
+            Err(_) => Refl(),
+        }
+    } else { Refl() }
+}
+
+theorem Digits::not_zero({ place: u64 }, k: ℕ, there: place.toNat() = 10 ^ k, h: place = 0): Empty {
+    have some := ten_pow_positive(k);
+    by omega
+}
+
+theorem writes_digit<W: Write>(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, out: W): {
+    let end := write_digit(out, n, place);
+    Given(out, Digits::at(k, n.toNat()), end.snd, end.fst)
+} {
+    rw(write_digit);
+    if h: place <= n || place = 1 {
+        rw(Digits::written(n, place, k, there, h));
+        Given::one(out, Digits::at(k, n.toNat()))
+    } else {
+        rw(Digits::left_out(n, place, k, there, h));
+        Given::nothing(out)
+    }
+}
+
+// One place. `rest` is what comes after it.
+theorem Digits::goes_on<W: Write>(n, place: u64, k: ℕ, there: place.toNat() = 10 ^ k, out: W, rest: Text, then: ∀ out: W, {
+    let end := Digits::left(n, place / 10, out);
+    Given(out, rest, end.snd, end.fst)
+}): {
+    let end := Digits::left(n, place, out);
+    Given(out, Digits::at(k, n.toNat()) ++ rest, end.snd, end.fst)
+} {
+    have one := writes_digit(n, place, k, there, out);
+    rw(Digits::left_is(n, place, out));
+    if some: 0 < place {
+        match write_digit(out, n, place) generalizing (one) {
+            (Ok(_), after) => Given::then(one, then(after)),
+            (Err(_), _) => Given::stop(one, rest),
+        }
+    } else { false_elim(Digits::not_zero(k, there, by omega)) }
+}
+
+theorem Digits::given<W: Write>(n: u64, k: ℕ): ∀ place: u64, place.toNat() = 10 ^ k → ∀ out: W, {
+    let end := Digits::left(n, place, out);
+    Given(out, Digits::from(k, n.toNat()), end.snd, end.fst)
 } {
     match k {
-        0 => λ file place answer all there before => {
+        0 => λ place there out => {
             have one: place = 1 := Digits::first(there);
-            rw(File::send_number::loop_eq(F := F, n, file, place, answer), one, File::send_number::loop_eq(F := F, n, _, 1 / 10, _));
-            have next := File::sends_digit(file, n, 1, answer, 0, Refl(), all, before);
-            next
+            have last := Digits::goes_on(n, place, 0, there, out, b"", λ out => {
+                rw(one, Digits::left_is(n, 1 / 10, out));
+                Given::nothing(out)
+            });
+            rw(append_nil(Digits::at(0, n.toNat()))) in last;
+            last
         },
-        Succ(j) with (ih) => λ file place answer all there before => {
-            rw(File::send_number::loop_eq(F := F, n, file, place, answer));
-            have some: place != 0 := λ none => {
-                have more := tenfold(j);
-                have some := ten_pow_positive(j);
-                by omega
-            };
-            if h: place != 0 {
-                have next := File::sends_digit(file, n, place, answer, Succ(j), there, all, before);
-                have rest := ih((File::send_digit(file, n, place, answer)).snd, place / 10, (File::send_digit(file, n, place, answer)).fst, all ++ Digits::at(Succ(j), n.toNat()), Digits::tenth(j, there), next);
-                rw(append_assoc(all, Digits::at(Succ(j), n.toNat()), Digits::from(j, n.toNat())), -Digits::at_next(j, n.toNat())) in rest;
-                rest
-            } else { false_elim(h(some)) }
+        Succ(j) with (ih) => λ place there out => {
+            rw(Digits::at_next(j, n.toNat()));
+            Digits::goes_on(n, place, Succ(j), there, out, Digits::from(j, n.toNat()), ih(place / 10, Digits::tenth(j, there)))
         },
     }
 }
 
-theorem File::sends_number<F: TakesPart>(file: F, n: u64): {
-    let mut out := file;
-    let answer := File::send_number(&mut out, n);
-    Told(F.sent(out), F.sent(file) ++ n.shown, answer)
+// **A number arrives as `show` writes it.**
+theorem writes_number<W: Write>(out: W, n: u64): {
+    let was := out;
+    let answer := write_number(&mut out, n);
+    Given(was, n.shown, out, answer)
 } {
     have start: (10_000_000_000_000_000_000: u64).toNat() = 10 ^ 19 := {
         have here: (10_000_000_000_000_000_000: u64).toNat() = 10_000_000_000_000_000_000 := by omega;
         here.trans(Refl())
     };
-    have all := File::sends_from(n, 19, file, 10_000_000_000_000_000_000, Ok(()), F.sent(file), start, Refl());
+    have all := Digits::given(n, 19, 10_000_000_000_000_000_000, start, out);
     rw(Digits::whole(19, n.toNat(), le_trans(_, _, _, BitVec::toNat_lt_pow(n), le_of_leb(2 ^ 64, 10 ^ 20, Refl())))) in all;
+    have same: write_number(out, n) = Digits::left(n, 10_000_000_000_000_000_000, out) := {
+        rw(write_number, Digits::left);
+        match Loop::run(write_number::loop(W := W, n), (out, 10_000_000_000_000_000_000)) {
+            Stay(_) => Refl(),
+            Leave(_) => Refl(),
+        }
+    };
+    rw(same);
     all
 }
 
-// # The line of an error
+// # What went wrong
 theorem Error::says_by_number(number: u64, a: ¬(number = 0), b: ¬(number = 2), c: ¬(number = 13), d: ¬(number = 17), e: ¬(number = 21), f: ¬(number = 28)): Error::told(number.toNat()) = b"error " ++ number.shown {
     says_number(number.toNat(), λ h => a(by omega), λ h => b(by omega), λ h => c(by omega), λ h => d(by omega), λ h => e(by omega), λ h => f(by omega))
 }
 
-theorem File::words_are(number: u64): {
-    let words := File::words(number);
+theorem Error::words_are(number: u64): {
+    let words := Error::words(Error { number: number });
     if words = b"" { Error::told(number.toNat()) = b"error " ++ number.shown } else { Error::told(number.toNat()) = words }
 } {
-    rw(File::words);
+    rw(Error::words);
     if a: number = 0 {
         rw(a);
         Refl()
@@ -270,54 +310,29 @@ theorem File::words_are(number: u64): {
     }
 }
 
-theorem File::sends_numbered<F: TakesPart>(file: F, number: u64): {
-    let mut out := file;
-    let answer := File::send_numbered(&mut out, number);
-    Told(F.sent(out), F.sent(file) ++ b"error " ++ number.shown, answer)
+// **An error is told with `why.text`,** as in every other program.
+theorem writes_error<W: Write>(out: W, why: Error): {
+    let was := out;
+    let answer := write_error(&mut out, why);
+    Given(was, why.text, out, answer)
 } {
-    have first := File::sends_all(b"error ", file);
-    rw(File::send_numbered, -append_assoc(F.sent(file), b"error ", number.shown));
-    match File::send_all(file, b"error ") generalizing (first) {
-        (Err(_), _) => Begins::more(first, _),
-        (Ok(_), out) => {
-            have second := File::sends_number(out, number);
-            rw(first) in second;
-            second
+    match why {
+        Error::mk(number) => {
+            have words := Error::words_are(number);
+            rw(write_error);
+            if none: Error::words(Error { number: number }) = b"" {
+                have words: Error::told(number.toNat()) = b"error " ++ number.shown := words;
+                have first := Given::one(out, b"error ");
+                rw(Error::text, words);
+                match W.write(out, b"error ") generalizing (first) {
+                    (Ok(_), after) => Given::then(first, writes_number(after, number)),
+                    (Err(_), _) => Given::stop(first, number.shown),
+                }
+            } else {
+                have words: Error::told(number.toNat()) = Error::words(Error::mk(number)) := words;
+                rw(Error::text, words);
+                Given::one(out, _)
+            }
         },
-    }
-}
-
-// The end comes if all before it has arrived.
-theorem File::ends_line<F: TakesPart>(file: F, before: Result<Unit, Error>, all: Text, there: Told(F.sent(file), all, before)): {
-    let mut out := file;
-    let answer := File::end_line(&mut out, before);
-    Told(F.sent(out), all ++ b"\n", answer)
-} {
-    match before {
-        Err(_) => Begins::more(there, _),
-        Ok(_) => {
-            have sent := File::sends_all(b"\n", file);
-            rw(there) in sent;
-            sent
-        },
-    }
-}
-
-theorem File::sends_error<F: TakesPart>(file: F, why: Error): {
-    let mut out := file;
-    let answer := File::send_error(&mut out, why);
-    Told(F.sent(out), F.sent(file) ++ why.text ++ b"\n", answer)
-} {
-    have words := File::words_are(why.number);
-    let was := F.sent(file);
-    rw(File::send_error, -append_assoc(was, why.text, b"\n"));
-    if none: File::words(why.number) = b"" {
-        have words: why.text = b"error " ++ why.number.shown := words;
-        rw(words);
-        File::ends_line(_, _, _, File::sends_numbered(file, why.number))
-    } else {
-        have words: why.text = File::words(why.number) := words;
-        rw(words);
-        File::ends_line(_, _, _, File::sends_all(File::words(why.number), file))
     }
 }

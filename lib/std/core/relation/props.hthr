@@ -20,11 +20,6 @@ class Total<A>(R: A → A → Sort) {
     rel_total: (x, y: A) → Or<R(x, y), R(y, x)>,
 }
 
-// A decision procedure gives evidence for or against each pair.
-class DecidableRel<A>(R: A → A → Sort) {
-    rel_dec: (x, y: A) → Or<R(x, y), ¬R(x, y)>,
-}
-
 // Identity is an equivalence on every carrier. Register it for Nat below.
 fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) { Equivalence::mk(Reflexive::mk(λ x => Refl()), Symmetric::mk(λ x y h => h.symm), RelTransitive::mk(λ x y z hxy hyz => hxy.trans(hyz))) }
 

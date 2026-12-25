@@ -1,166 +1,110 @@
+// Parsers for one item, and for the end of the text.
 import self::combinators;
+import self::contracts;
+import self::core;
+import std::core;
 import std::core::option;
-import std::core::result;
 import std::data::list::list;
-import std::num::nat;
+import std::data::list::mem;
+import std::tactic::ground;
+import std::text::string;
 
-// Fail retryably at begin with the supplied expected-token codes.
-fn fail_at<T, A>(source: List<T>, begin: Cursor<T>(source), expected: List<Nat>) → ParserReply<T, A>(source, begin) { Err(ParserFailure::mk(begin, expected, Retryable)) }
+namespace Parser<T> {
+    // The next item, if `pick` takes it.
+    fn recognize<A>(pick: T → Option<A>, expected: String) → Parser<T, A> {
+        Parser {
+            run: λ _ begin => match begin.item().bind(pick) {
+                None => Err(Failure { at: begin, expected: [expected], retry: Retryable }),
+                Some(a) => Ok(Success { value: a, end: begin.next(), stopped: None, forward: begin.next_later }),
+            }
+        }
+    }
 
-// Always fail retryably at the current cursor with one expected-token code.
-fn Parser::fail<T, A>(expected: Nat) → Parser<T, A> { Parser::mk(λ source begin => fail_at(source, begin, [expected])) }
+    // The next item, if `takes` holds for it. `expected` is what a message calls it.
+    fn one_of(takes: T → Bool, expected: String) → Parser<T, T> { recognize(λ x => if takes(x) { Some(x) } else { None }, expected) }
 
-// The input has a head token which pick maps to Some(value).
-fn Selects<T, A>(pick: T → Option<A>, input: List<T>, value: A) → Sort {
-    match input {
-        Nil => Empty,
-        Cons(head, _) => pick(head) = Some(value)
+    fn any(expected: String) → Parser<T, T> { one_of(λ _ => true, expected) }
+
+    // The end of the text.
+    fn end() → Parser<T, Unit> {
+        Parser {
+            run: λ _ begin => match begin.item() {
+                None => Ok(Success { value: (), end: begin, stopped: None, forward: by omega }),
+                Some(_) => Err(Failure { at: begin, expected: ["the end"], retry: Retryable }),
+            }
+        }
+    }
+
+    // The whole text, with nothing after it.
+    fn whole<A>(p: Parser<T, A>, text: List<T>) → Result<A, Failure(text)> { p.before(end()).parse(text) }
+}
+
+// # What they promise
+
+namespace Parser<T> {
+    theorem recognize_sound<A>(pick: T → Option<A>, expected: String): recognize(pick, expected).Sound(λ before a after => ∃ x: T, before = [x, ..after] ∧ pick(x) = Some(a)) {
+        λ text begin => {
+            rw(recognize);
+            match found: begin.item().bind(pick) {
+                None => (),
+                Some(_) => {
+                    let ⟨x, here, picked⟩ := Option::bind_some(_, _, _, found);
+                    ⟨x, Cursor::rest_iff.mpr(⟨here, Refl()⟩), picked⟩
+                },
+            }
+        }
+    }
+
+    theorem recognize_reads<A>({ pick: T → Option<A> }, { expected: String }, { x: T }, { a: A }, picked: pick(x) = Some(a), more: List<T>): recognize(pick, expected).Reads([x], a, more) {
+        λ _ begin here => {
+            have ⟨item, later⟩ := Cursor::rest_iff.mp(here);
+            rw(recognize, item, (picked: Option::bind(Some(x), pick) = Some(a)));
+            ⟨_, Refl(), Refl(), later⟩
+        }
+    }
+
+    // What `pick` doesn't take, or the end of the text.
+    theorem recognize_refuses<A>({ pick: T → Option<A> }, { expected: String }, { more: List<T> }, h: ∀ x: T, ∀ later: List<T>, more = [x, ..later] → pick(x) = None): recognize(pick, expected).Refuses(more) {
+        λ _ begin here => {
+            have none: begin.item().bind(pick) = None := match more {
+                [] => by rw(Cursor::rest_empty_iff.mp(here)),
+                [x, ..later] => {
+                    rw((Cursor::rest_iff.mp(here)).left);
+                    h(x, later, Refl())
+                },
+            };
+            rw(recognize, none);
+            ⟨_, Refl(), Refl()⟩
+        }
+    }
+
+    theorem one_only({ takes: T → Bool }, expected: String): (one_of(takes, expected)).Only(λ word x => word = [x] ∧ takes(x)) {
+        Sound::mono(recognize_sound(_, expected), λ _ x _ h => {
+            have ⟨y, same, picked⟩ := h;
+            match taken: takes(y) {
+                true => ⟨[y], same, by ground(picked, taken), by ground(picked, taken)⟩,
+                false => by ground(picked, taken),
+            }
+        })
+    }
+
+    theorem one_reads({ takes: T → Bool }, { expected: String }, { x: T }, h: takes(x), more: List<T>): (one_of(takes, expected)).Reads([x], x, more) { recognize_reads(by rw(h), more) }
+
+    theorem one_refuses({ takes: T → Bool }, { expected: String }, { more: List<T> }, no: ¬more.starts(takes)): (one_of(takes, expected)).Refuses(more) { recognize_refuses(λ x _ same => by ground(no, same, List::starts)) }
+
+    // The whole text is read if `p` reads it and stops at its end.
+    theorem whole_ok<A>({ p: Parser<T, A> }, { text: List<T> }, { a: A }): p.whole(text) = Ok(a) ↔ ∃ s: Success(text, Cursor::start(text)), p.run(Cursor::start(text)) = Ok(s) ∧ s.value = a ∧ s.end.rest = [] {
+        rw(whole, parse, before, bind);
+        match p.run(Cursor::start(text)) {
+            Err(_) => ⟨λ h => by ground(h), λ ⟨_, run, _⟩ => by ground(run)⟩,
+            Ok(s) => {
+                have over: s.end.rest = [] ↔ s.end.item() = None := Cursor::rest_empty_iff;
+                rw(Reply::then, bind, end);
+                match here: s.end.item() {
+                    None => ⟨λ h => ⟨s, Refl(), by ground((h: Ok(s.value) = Ok(a))), over.mpr(Refl())⟩, λ ⟨_, same, value, _⟩ => by ground(same, value, (Refl(): Ok<A, Failure(text)>(s.value) = Ok(s.value)))⟩,
+                    Some(_) => ⟨λ h => by ground(h, from), λ ⟨_, same, _, rest⟩ => by ground(same, rest, over.mp)⟩,
+                }
+            },
+        }
     }
 }
-
-// Recognition advanced one offset and selected value from the original remainder's head.
-fn Recognized<T, A>(pick: T → Option<A>, source: List<T>, begin, end: Cursor<T>(source), value: A) → Sort { And::<end.offset == Succ(begin.offset), Selects(pick, rest(source, begin), value)> }
-
-// Remember which value the picker returned so the evidence survives both matches.
-struct Picked<A>(answer: Option<A>) {
-    value: A,
-    selected: answer == Some(value)
-}
-
-fn remember_pick<A>(answer: Option<A>) → Option<Picked<A>(answer)> {
-    match answer {
-        None => None,
-        Some(a) => Some(Picked::mk(a, Refl()))
-    }
-}
-
-struct Selection<T, A>(pick: T → Option<A>, input: List<T>) {
-    value: A,
-    selected: Selects(pick, input, value),
-}
-
-fn selected_cons<T, A>(pick: T → Option<A>, head: T, tail: List<T>, p: Picked<A>(pick(head))) → Selection<T, A>(pick, Cons(head, tail)) { Selection::mk(p.value, p.selected) }
-
-fn select_head<T, A>(pick: T → Option<A>, input: List<T>) → Option<Selection<T, A>(pick, input)> {
-    match input {
-        Nil => None,
-        Cons(head, tail) => match remember_pick(pick(head)) {
-            None => None,
-            Some(p) => Some(selected_cons(pick, head, tail, p)),
-        },
-    }
-}
-
-// Construct the evidence at the same time as the successful reply.
-fn recognize_certified<T, A>(pick: T → Option<A>, expected: Nat, source: List<T>, begin: Cursor<T>(source)) → Result<Certified<T, A>(source, begin, Recognized<T, A>(pick)), ParserFailure<T>(source)> {
-    match nat_le_dec(Succ(begin.offset), len(source)) {
-        Inl(room) => match select_head(pick, rest(source, begin)) {
-            None => Err(ParserFailure::mk(begin, [expected], Retryable)),
-            Some(p) => Ok(Certified::mk(p.value, Cursor::advance(source, begin, room), self_succ(begin.offset), ⟨Refl(Succ(begin.offset)), p.selected⟩)),
-        },
-        Inr(_) => Err(ParserFailure::mk(begin, [expected], Retryable)),
-    }
-}
-
-fn recognize_at<T, A>(pick: T → Option<A>, expected: Nat, source: List<T>, begin: Cursor<T>(source)) → ParserReply<T, A>(source, begin) { forget_at(source, begin, Recognized<T, A>(pick), recognize_certified(pick, expected, source, begin)) }
-
-// Recognize and transform one token using pick, reporting expected if no token is accepted.
-// For example, a digit picker returns Some(n) for a digit token and None for punctuation.
-fn recognize<T, A>(pick: T → Option<A>, expected: Nat) → Parser<T, A> { Parser::mk(λ source begin => recognize_at(pick, expected, source, begin)) }
-
-// Accept any single token; expected is a diagnostic code, not the token to match.
-fn token<T>(expected: Nat) → Parser<T, T> { recognize(|t: T| Some(t), expected) }
-
-fn eof_input<T>(expected: Nat, source: List<T>, begin: Cursor<T>(source), input: List<T>) → ParserReply<T, Nat>(source, begin) {
-    match input {
-        Nil => pure_at(source, begin, 0),
-        Cons(_, _) => fail_at(source, begin, [expected]),
-    }
-}
-
-// Succeed with zero exactly when the remainder is empty; otherwise fail retryably.
-fn eof_at<T>(expected: Nat, source: List<T>, begin: Cursor<T>(source)) → ParserReply<T, Nat>(source, begin) { eof_input(expected, source, begin, rest(source, begin)) }
-
-// Check end-of-input without consuming, returning zero on success.
-fn eof<T>(expected: Nat) → Parser<T, Nat> { Parser::mk(λ source begin => eof_at(expected, source, begin)) }
-
-// Require p to consume the whole remainder, retaining its value.
-// For example, complete(number, expected_end) rejects a number followed by extra tokens.
-fn complete<T, A>(p: Parser<T, A>, expected: Nat) → Parser<T, A> { Parser::before(p, eof<T>(expected)) }
-
-theorem recognize_post<T, A>(pick: T → Option<A>, expected: Nat, source: List<T>, begin: Cursor<T>(source)): Post<T, A>(source, begin, Recognized<T, A>(pick), recognize_at(pick, expected, source, begin)) { forget_post(source, begin, Recognized<T, A>(pick), recognize_certified(pick, expected, source, begin)) }
-
-theorem recognized_progress<T, A>(pick: T → Option<A>, source: List<T>, begin, end: Cursor<T>(source), value: A, proof: Recognized<T, A>(pick, source, begin, end, value)): begin.offset < end.offset { le_cast(Succ(begin.offset), Succ(begin.offset), Succ(begin.offset), end.offset, Refl(), nflip(proof.left), le_refl(Succ(begin.offset))) }
-
-theorem single_step_bound(start, finish: Nat, h: start < finish): start + 1 <= finish { by omega }
-
-theorem recognized_bound<T, A>(pick: T → Option<A>, source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): Post<T, A>(source, begin, Recognized<T, A>(pick), r) → ParserBound(source, begin, 1, r) {
-    match r {
-        Err(_) => λ h => Triv,
-        Ok(s) => λ h => single_step_bound(begin.offset, s.end.offset, recognized_progress(pick, source, begin, s.end, s.value, h)),
-    }
-}
-
-// A successful recognition advances exactly one step, hence at least one token.
-theorem recognize_bound<T, A>(pick: T → Option<A>, expected: Nat, source: List<T>, begin: Cursor<T>(source)): ParserBound(source, begin, 1, recognize_at(pick, expected, source, begin)) { recognized_bound(pick, source, begin, recognize_at(pick, expected, source, begin), recognize_post(pick, expected, source, begin)) }
-
-// Supply the one-token progress certificate for recognition.
-fn recognize_consumes<T, A>(pick: T → Option<A>, expected: Nat) → Consumes<T, A>(recognize(pick, expected), 1) { Consumes::mk(λ source begin => recognize_bound(pick, expected, source, begin)) }
-
-// Supply the one-token progress certificate for accepting any token.
-fn token_consumes<T>(expected: Nat) → Consumes<T, T>(token<T>(expected), 1) { recognize_consumes(λ(t: T) => Some(t), expected) }
-
-// Certify the selected value and one-step offset change of recognition.
-fn recognize_sound<T, A>(pick: T → Option<A>, expected: Nat) → Sound<T, A>(recognize(pick, expected), Recognized<T, A>(pick)) { Sound::mk(λ source begin => recognize_post(pick, expected, source, begin)) }
-
-// An always-failing parser satisfies every success-only consumption bound vacuously.
-fn fail_consumes<T, A>(expected, amount: Nat) → Consumes<T, A>(Parser::fail<T, A>(expected), amount) { Consumes::mk(λ source begin => Triv) }
-
-// Recognition exposes a head token and an exact suffix boundary, so clients
-// can connect token predicates to independent grammar productions.
-struct SelectedHead<T, A>(pick: T → Option<A>, input: List<T>, value: A) {
-    head: T,
-    selected: pick(head) = Some(value),
-    suffix: input = Cons(head, drop(input, 1)),
-}
-
-// Expose the selected head token and exact tail boundary from a selection proof.
-theorem selected_head<T, A>(pick: T → Option<A>, input: List<T>, value: A): Selects(pick, input, value) → SelectedHead<T, A>(pick, input, value) {
-    match input {
-        Nil => λ h => false_elim(h),
-        Cons(head, tail) => λ h => SelectedHead::mk(head, h, cong_cons(head, head, tail, drop(tail, 0), Refl(), parser_flip(drop_zero(tail)))),
-    }
-}
-
-// An accepted token with a proof that removing it leaves the ending remainder.
-struct RecognizedHead<T, A>(pick: T → Option<A>, source: List<T>, begin, end: Cursor<T>(source), value: A) {
-    head: T,
-    selected: pick(head) = Some(value),
-    suffix: rest(source, begin) = Cons(head, rest(source, end)),
-}
-
-// Turn recognition evidence into a head-token witness and exact source-span boundary.
-// Grammar proofs use this to prepend the recognized token to a continuation's spelling.
-theorem recognized_head<T, A>(pick: T → Option<A>, source: List<T>, begin, end: Cursor<T>(source), value: A, proof: Recognized<T, A>(pick, source, begin, end, value)): RecognizedHead<T, A>(pick, source, begin, end, value) {
-    let selected = selected_head(pick, rest(source, begin), value, proof.right);
-    let boundary = cong(|n: Nat| drop(source, n), end.offset, Succ(begin.offset), proof.left).trans(drop_succ(source, begin.offset));
-    RecognizedHead::mk(selected.head, selected.selected, selected.suffix.trans(cong_cons(selected.head, selected.head, drop(rest(source, begin), 1), rest(source, end), Refl(), parser_flip(boundary))))
-}
-
-theorem complete_success<T, A>(source: List<T>, begin: Cursor<T>(source), s: Success<T, A>(source, begin), expected: Nat, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, h: relation(source, begin, s.end, s.value), input: List<T>): rest(source, s.end) == input → Post<T, A>(source, begin, CompleteSpec<T, A>(relation), rebase<T, A>(source, begin, s.end, s.forward, map_at<T, Nat, A>(source, s.end, eof_input(expected, source, s.end, input), |n: Nat| s.value))) {
-    match input {
-        Nil => λ shape => ⟨h, shape⟩,
-        Cons(_, _) => λ shape => Triv
-    }
-}
-
-// Strengthen a successful reply's relation with end-of-input after the eof check.
-theorem complete_post<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin), expected: Nat, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort): Post<T, A>(source, begin, relation, r) → Post<T, A>(source, begin, CompleteSpec<T, A>(relation), bind_at<T, A, A>(source, begin, r, λ value middle forward => map_at<T, Nat, A>(source, middle, eof_at(expected, source, middle), λ(ignored: Nat) => value))) {
-    match r {
-        Err(_) => λ h => Triv,
-        Ok(s) => λ h => complete_success(source, begin, s, expected, relation, h, rest(source, s.end), Refl()),
-    }
-}
-
-// Certify that complete establishes both p's relation and an empty remainder.
-fn complete_sound<T, A>(p: Parser<T, A>, expected: Nat, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, proof: Sound<T, A>(p, relation)) → Sound<T, A>(complete(p, expected), CompleteSpec<T, A>(relation)) { Sound::mk(λ source begin => complete_post(source, begin, p.run(source, begin), expected, relation, proof.law(source, begin))) }

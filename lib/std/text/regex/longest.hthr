@@ -70,4 +70,4 @@ namespace Dfa {
     theorem longest_is<S>(d: Dfa<S>, w: List<ℕ>): IsLongest(λ u => d.run(u), w, d.longest(w)) { d.longest_from_is(w, d.start) }
 }
 
-theorem RegexTable::longest_is({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): IsLongest(r.Denotes, w, T.dfa.longest(w)) { IsLongest::of_iff(RegexTable::check_accepts(ok), T.dfa.longest_is(w)) }
+theorem RegexTable::longest_is({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): IsLongest(r.Denotes(), w, T.dfa().longest(w)) { IsLongest::of_iff(RegexTable::check_accepts(ok), T.dfa().longest_is(w)) }

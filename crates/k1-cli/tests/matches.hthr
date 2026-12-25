@@ -480,7 +480,10 @@ theorem value_at_this_point: from_the_first([7, 7, 2], 7) = [2] ∧ with_a_fact(
 fn named_again(xs: List<ℕ>, f: (ℕ → ℕ) → ℕ) → ℕ {
     match xs {
         Nil => f(λ xs => xs),
-        Cons(xs, _) with (more) => if xs = 0 { more } else { let xs := more; xs + 1 }
+        Cons(xs, _) with (more) => if xs = 0 { more } else {
+            let xs := more;
+            xs + 1
+        }
     }
 }
 
@@ -514,7 +517,9 @@ fn weight(t: Tree) → ℕ {
 
 theorem left_of_pair(l, r: Tree): weight((l, r).fst) < weight(node(l, 3, r)) { by omega }
 
-struct Is(n: ℕ) { any: ℕ }
+struct Is(n: ℕ) {
+    any: ℕ
+}
 
 theorem doubles(k: ℕ → ℕ, x: ℕ, h: Is(k(x)), one: k(1) = 2, two: k(2) = 4): k(2) = 4 { two }
 
@@ -535,7 +540,13 @@ fn first_and_last(xs: List<ℕ>) → ℕ {
 theorem first_and_last_is: first_and_last([]) = 0 ∧ first_and_last([7]) = 7 ∧ first_and_last([3, 4]) = 7 ∧ first_and_last([1, 2, 3, 4]) = 5 { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
 
 // A pattern is the same thing as the constructor, and builds the same list.
-theorem same_thing(xs: List<ℕ>): (match xs { [] => 0, [x, .._] => x }) = (match xs { Nil => 0, Cons(x, _) => x }) { Refl() }
+theorem same_thing(xs: List<ℕ>): (match xs {
+    [] => 0,
+    [x, .._] => x
+}) = (match xs {
+    Nil => 0,
+    Cons(x, _) => x
+}) { Refl() }
 
 fn heads(xss: List<List<ℕ>>) → List<ℕ> {
     match xss {
@@ -563,3 +574,26 @@ theorem total_append(xs, ys: List<ℕ>): total(xs ++ ys) = total(xs) + total(ys)
         }
     }
 }
+
+// A `λ` takes its parameter apart as `let` does, if the pattern always fits.
+theorem both(P, Q: ℕ → Type): (∃ x: ℕ, P(x) ∧ Q(x)) ↔ ∃ x: ℕ, Q(x) ∧ P(x) { ⟨λ ⟨x, p, q⟩ => ⟨x, q, p⟩, λ ⟨x, q, p⟩ => ⟨x, p, q⟩⟩ }
+
+fn sums(xs: List<Pair<ℕ, Pair<ℕ, ℕ>>>) → List<ℕ> { map(xs, λ (a, (b, _)) => a + b) }
+
+theorem sums_is: sums([(1, (2, 3)), (4, (5, 6))]) = [3, 9] { Refl() }
+
+struct Range {
+    from: ℕ,
+    to: ℕ
+}
+
+theorem ranges: map([Range { from: 1, to: 4 }], λ ⟨a, b⟩ => b - a) = map([Range { from: 0, to: 3 }], λ { to, .. } => to) { Refl() }
+
+fn fold_pairs(g: Pair<ℕ, ℕ> → ℕ → Pair<ℕ, ℕ> → ℕ) → ℕ { g((1, 2), 10, (3, 4)) }
+
+theorem among_others: fold_pairs(λ (a, b) n (c, d) => a * c + b * d + n) = 21 { Refl() }
+
+// The type is the one that the goal has, also if it has a name.
+fn Half(n: ℕ) → Sort { ∃ k: ℕ, k + k = n }
+
+theorem half_double: ∀ n: ℕ, Half(n) → Half(n + n) { λ n ⟨k, twice⟩ => ⟨n, Refl()⟩ }

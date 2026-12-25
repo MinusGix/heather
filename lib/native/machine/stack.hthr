@@ -2,7 +2,7 @@
 //
 //   On_stack        a text of the list, seen from the stack pointer
 //   Texts_on_stack  all of them, within so many bytes from the stack pointer on
-//   arguments_are   these bytes as a buffer have the arguments of the program
+//   words_are   these bytes as a buffer have the name of the program and its arguments
 //
 // lib/native/arguments.hthr has the way back, from the buffer to the texts.
 import std::core;
@@ -119,8 +119,23 @@ namespace Native {
         }
     }
 
-    // **The buffer from the stack pointer on has the arguments,** if it is long enough.
-    theorem arguments_are({ m: Bytewise }, { sp: Linear }, { size: Nat }, { name: List<Byte> }, { args: List<List<Byte>> }, h: AllOnStack(m, sp, size, Cons(name, args))): arguments(sp, bytes_at(m, sp, size)) = args {
+    // The text whose address is in word `i + 1`.
+    theorem text_there({ m: Bytewise }, { sp: Linear }, { size: Nat }, { all: List<List<Byte>> }, h: AllOnStack(m, sp, size, all), i: Nat, t: List<Byte>, there: nth(all, i) = Some(t), place: u64, where_: place.toNat() = 8 * i + 8): Arguments::text_at(sp, bytes_at(m, sp, size), place) = t {
+        have few: 8 * List::length(all) + 8 <= size := h.few;
+        have small: size <= pow(2, 47) := h.small;
+        have low: i < List::length(all) := nth_some_below(all, i, t)(there);
+        let xs := bytes_at(m, sp, size);
+        let one := h.each(i, t, there);
+        have fits: place.toNat() + 8 <= size := by omega;
+        have address: Arguments::word(xs, place) = sp + bv(one.off, 64) := word_there(m, sp, size, _, fits, small).trans(map_eq(λ(k: Nat) => Bytewise::word(m, 64, 8, sp + bv(k, 64)), _, _, where_).trans(one.address));
+        let off := one.off;
+        have ends: off + Succ(List::length(t)) <= size := one.ends;
+        have rest: off + (sub(size, off)) = size := by omega;
+        Arguments::text_is(sp, xs, place, off, by omega, address).trans(Eq::trans(map_eq(λ(k: Nat) => Arguments::marked(drop(bytes_at(m, sp, k), off)), _, _, rest), map_eq(Arguments::marked, _, _, bytes_later(m, off)(sp, sub(size, off))).trans(marked_there(m, t)(sp + bv(off, 64), sub(size, off), by omega, one.text))))
+    }
+
+    // **The buffer from the stack pointer on has all words that the program was started with,** if it is long enough.
+    theorem words_are({ m: Bytewise }, { sp: Linear }, { size: Nat }, { name: List<Byte> }, { args: List<List<Byte>> }, h: AllOnStack(m, sp, size, Cons(name, args))): Arguments::words(sp, bytes_at(m, sp, size)) = Cons(name, args) {
         let n := List::length(args);
         have all: 8 * Succ(n) + 8 <= size := h.few;
         have small: size <= pow(2, 47) := h.small;
@@ -129,19 +144,11 @@ namespace Native {
         have many: (Arguments::count(xs)).toNat() = len(args) := Arguments::count_is(xs, n, first, by omega);
         have texts: (i: Nat) → (t: List<Byte>) → nth(args, i) = Some(t) → Arguments::text(sp, xs, BitVec::ofNat(i)) = t := λ i t there => {
             have low: i < n := nth_some_below(args, i, t)(there);
-            let one := h.each(Succ(i), t, there);
             have where_: (8 * (BitVec::ofNat(i): u64) + 16).toNat() = 8 * i + 16 := Arguments::address_at(i, by omega);
-            have fits: (8 * (BitVec::ofNat(i): u64) + 16).toNat() + 8 <= size := {
-                rw(where_);
-                by omega
-            };
-            have address: Arguments::word(xs, 8 * BitVec::ofNat(i) + 16) = sp + bv(one.off, 64) := word_there(m, sp, size, _, fits, small).trans(map_eq(λ(k: Nat) => Bytewise::word(m, 64, 8, sp + bv(k, 64)), _, _, where_.trans((by omega: 8 * i + 16 = 8 * Succ(i) + 8))).trans(one.address));
-            let off := one.off;
-            have ends: off + Succ(List::length(t)) <= size := one.ends;
-            have rest: off + (sub(size, off)) = size := by omega;
-            Arguments::text_is(sp, xs, BitVec::ofNat(i), off, by omega, address).trans(Eq::trans(map_eq(λ(k: Nat) => Arguments::marked(drop(bytes_at(m, sp, k), off)), _, _, rest), map_eq(Arguments::marked, _, _, bytes_later(m, off)(sp, sub(size, off))).trans(marked_there(m, t)(sp + bv(off, 64), sub(size, off), by omega, one.text))))
+            text_there(h, Succ(i), t, there, _, where_.trans((by omega: 8 * i + 16 = 8 * Succ(i) + 8)))
         };
-        map_eq(λ(k: Nat) => List::tabulate(k, λ i => Arguments::text(sp, xs, BitVec::ofNat(i))), _, _, many).trans(tabulated(_, args, texts))
+        have called: Arguments::name(sp, xs) = name := text_there(h, 0, name, Refl(), 8, by omega);
+        cong_args(λ(name: Text)(args: List<Text>) => Cons(name, args), called, map_eq(λ(k: Nat) => List::tabulate(k, λ i => Arguments::text(sp, xs, BitVec::ofNat(i))), _, _, many).trans(tabulated(_, args, texts)))
     }
 
     // ## What Linux says at the start
@@ -199,7 +206,7 @@ namespace Native {
         }
     }
 
-    theorem text_marked({ own: Rights }, m: Bytewise, t: List<Byte>): (p: Linear) → Linux::Text(own, m, p, t ++ [bv(0, 8)]) → List::any(t, λ b => beq(b, bv(0, 8))) = false → Reads_text(m, p, t) {
+    theorem text_marked({ own: Rights }, m: Bytewise, t: List<Byte>): (p: Linear) → Linux::Text(own, m, p, t ++ [bv(0, 8)]) → x86::Std::List::List::any(t, λ b => beq(b, bv(0, 8))) = false → Reads_text(m, p, t) {
         match t {
             Nil => λ p h _ => h.fst.snd,
             Cons(b, t) with (ih) => λ p h whole => {
