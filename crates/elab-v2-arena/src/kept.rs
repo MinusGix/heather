@@ -107,13 +107,18 @@ impl Module {
             || self.library(LOOP, KEPT).is_none() { return Err(original) }
         *self.kept.get_mut() = Found { on: true, searching: true, ..Found::default() };
         let mut result = Err(original);
+        // The editor shows the last try, and nothing of what was only guessed.
+        let (noted, span) = (self.info.get_mut().clone(), ast[root].span);
+        let around: Vec<_> = noted.iter().filter(|i| i.span.start < span.start || span.end < i.span.end).cloned().collect();
+        let mut solved = false;
         for _ in 0..TRIES {
+            self.info.get_mut().clone_from(&around);
             let found = self.kept.get_mut();
             (found.used, found.needs, found.lost, found.proved, found.open) = (vec![], vec![], vec![], vec![], 0);
             let found = self.item(ast, root, accept, scratch)
                 .or_else(|e| if e.message == AGAIN { Err(e) } else { self.retry_tactics(ast, root, accept, scratch, e) });
             match found {
-                Ok(()) => { result = Ok(()); break }
+                Ok(()) => { (result, solved) = (Ok(()), true); break }
                 Err(e) if e.message == AGAIN => {}
                 Err(e) if e.wants_more() => { result = Err(e); break }
                 // A proof can fail without something that it didn't use.
@@ -128,13 +133,14 @@ impl Module {
                     }
                     let Some(all) = found.all.take() else {
                         // The first error is solved if this is after the loop, or about something else.
-                        if behind || !unproved(&e) && !e.resource { result = Err(e); }
+                        if behind || !unproved(&e) && !e.resource { (result, solved) = (Err(e), true); }
                         break
                     };
                     (found.loops, found.settled) = (all, true);
                 }
             }
         }
+        if !solved { *self.info.get_mut() = noted; }
         if let (Err(e), Some(claim)) = (&mut result, self.kept.get_mut().near.take()) && unproved(e) {
             let more = format!("\nIt would follow if each round of the loop kept `{claim}`, which is true at the start");
             if let Some(shown) = &mut e.shown { *shown = format!("{shown}{more}").into() }
