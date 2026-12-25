@@ -113,7 +113,7 @@ namespace Native {
             }
 
             // # What all calls have in common
-            fn Call_gets(f: Native::Routine, D: Does(), C: Comes(), v: Vals(f.params)) → Sort { Or<Exists<Left(f.ways)>(|x| D(f, v, x)), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<pow(2, 64) <= n, C(f, v, n, w)>))> }
+            fn Call_gets(f: Native::Routine, D: Does(), C: Comes(), v: Vals(f.params)) → Sort { Or<Exists<Left(f.ways)>(|x| D(f, v, x)), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<Beyond(n), C(f, v, n, w)>))> }
 
             theorem call_gets(D: Does(), C: Comes(), outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), e: Env(ts), gets: Gets_there(outs, Native::Goes(D, outs, ts, Code::call(outs, ts, f, xs, to))(e), Asks(D, C, outs, ts, Code::call(outs, ts, f, xs, to))(e))): Call_gets(f, D, C, Native::read(f.params, e)(xs)) {
                 match gets {

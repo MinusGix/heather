@@ -21,7 +21,7 @@ An instruction that a page fault starts again counts each time that it starts, s
 
 [The model of a processor](../docs/native/processor-model-design.md) then says how instructions become cycles. That is a model and no theorem.
 
-The first two are in `lib/x86` and `lib/native`.
+The first two are in `lib/x86` and `lib/native`. [The plan](../docs/native/counting-instructions-design.md) goes through all stages of the compiler with one example, and says which files each step touches.
 
 ## Done when
 

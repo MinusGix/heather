@@ -1,0 +1,348 @@
+// The bill of a program as a formula.
+//
+// If all loops count (counting.hthr), the numbers of their rounds are made of the arguments, and so is the whole bill.
+// `bill_top` puts it together, as `worth` does with numbers (bill.hthr), and `bill_top_is` says that both are the same. So the
+// formula is known from the code alone. `formula` simplifies it.
+import self::bill;
+import self::counting;
+import self::facts;
+import self::formula;
+import self::labels;
+import self::loops;
+import self::notes;
+import self::steps;
+import self::time;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+
+namespace Native {
+    // ## The rounds of a loop
+    fn steps_top(t: Top, d: ℕ) → Top {
+        match d {
+            0 => t,
+            e + 1 => match e {
+                0 => t,
+                _ + 1 => over_top(t, d),
+            },
+        }
+    }
+
+    theorem steps_top_is(args: ℕ → ℕ, t: Top, d: ℕ): in_steps(t.worth(args), d) = (steps_top(t, d)).worth(args) {
+        match d {
+            0 => Refl(),
+            e + 1 => match e {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+        }
+    }
+
+    // As `way_along`, `counter` and `way_of`, but only how many rounds there are.
+    fn rounds_along(step: Option<Step>, start: Option<Top>) → Option<Top> {
+        match step {
+            None => None,
+            Some(x) => match x.end {
+                Some(end) => Some(steps_top(end, x.far)),
+                None => match start {
+                    None => None,
+                    Some(top) => Some(steps_top(top, x.far)),
+                },
+            },
+        }
+    }
+
+    fn rounds_counted(us: List<Ty>) → Tops(us) → Notes(us) → ℕ → Option<Top> {
+        match us {
+            Nil => λ _ _ _ => None,
+            Cons(_, _) with (rest) => λ tops next n => either_top(rounds_along(step_of(next.fst.links.next, n), tops.fst), rest(tops.snd, next.snd, n + 1)),
+        }
+    }
+
+    fn rounds_of(us: List<Ty>, size: ℕ, tops: Tops(us), next: Option<Arrival(us)>) → Option<Top> {
+        match next {
+            None => Some(literal(0)),
+            Some(a) => rounds_counted(us)(tops, a.notes, size),
+        }
+    }
+
+    // The same number of rounds, or none for both.
+    fn Same_rounds<W>(args: ℕ → ℕ, way: Option<Pair<ℕ, W>>, top: Option<Top>) → Sort {
+        match way {
+            None => top = None,
+            Some(w) => ∃ t: Top, top = Some(t) ∧ w.fst = t.worth(args),
+        }
+    }
+
+    theorem rounds_along_is(args: ℕ → ℕ, step: Option<Step>, start: Option<Top>): Same_rounds(args, way_along(args, step, start), rounds_along(step, start)) {
+        match step {
+            None => Refl(),
+            Some(x) => match x {
+                Step::mk(from, far, end) => match end {
+                    Some(end) => ⟨_, ⟨Refl(), steps_top_is(args, end, far)⟩⟩,
+                    None => match start {
+                        None => Refl(),
+                        Some(top) => ⟨_, ⟨Refl(), steps_top_is(args, top, far)⟩⟩,
+                    },
+                },
+            },
+        }
+    }
+
+    theorem first_rounds(args: ℕ → ℕ, t: Ty, us: List<Ty>, along: Option<Pair<ℕ, ℕ → ℕ>>, others: Option<Way(us)>, a, b: Option<Top>, h: Same_rounds(args, along, a), g: Same_rounds(args, others, b)): Same_rounds(args, first_way(t, us, along, others), either_top(a, b)) {
+        match along generalizing (h) {
+            Some(way) => {
+                let ⟨top, ⟨is, same⟩⟩ := h;
+                rw(is);
+                ⟨top, ⟨Refl(), same⟩⟩
+            },
+            None => {
+                rw(h);
+                match others generalizing (g) {
+                    None => g,
+                    Some(way) => g,
+                }
+            },
+        }
+    }
+
+    theorem rounds_counted_is(args: ℕ → ℕ, us: List<Ty>): ∀ tops: Tops(us), ∀ next: Notes(us), ∀ n: ℕ, Same_rounds(args, counter(args, us)(tops, next, n), rounds_counted(us)(tops, next, n)) {
+        match us {
+            Nil => λ _ _ _ => Refl(),
+            Cons(t, us) with (ih) => λ tops next n => first_rounds(args, t, us, _, _, _, _, rounds_along_is(args, _, _), ih(tops.snd, next.snd, n + 1)),
+        }
+    }
+
+    theorem rounds_of_is(args: ℕ → ℕ, us: List<Ty>, size: ℕ, tops: Tops(us), next: Option<Arrival(us)>): Same_rounds(args, way_of(args, us, size, tops, next), rounds_of(us, size, tops, next)) {
+        match next {
+            None => ⟨literal(0), ⟨Refl(), Refl()⟩⟩,
+            Some(a) => rounds_counted_is(args, us)(tops, a.notes, size),
+        }
+    }
+
+    // Does every loop count?
+    fn countable(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Table<Note> → Facts() → Bool {
+        match c {
+            jump(_, _, _, _, _) => λ notes facts => true,
+            set(_, _, o, xs, _) with (rest) => λ notes facts => rest(Table::push(notes, note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+            branch(_, _, c, _, _) with (yes, no) => λ notes facts => {
+                let test = note_at(notes, c.n);
+                yes(notes, facts.together(test.yes)) && no(notes, facts.together(test.no))
+            },
+            block(_, ts, us, a, _) with (first, then) => λ notes facts => {
+                let at = entry(ts.size, (exits(_, _, a)(notes, facts)).fst);
+                first(notes, facts) && then(push_notes(us)(notes, at.notes), facts.together(at.facts))
+            },
+            repeat(_, ts, us, start, b) with (body) => λ notes facts => {
+                let inside = push_notes(us)(notes, blank(us));
+                Option::is_some(rounds_of(us, ts.size, tops_of(notes, facts, us)(start), (exits(_, _, b)(inside, facts)).fst)) && body(inside, facts)
+            },
+            call(_, _, _, _, _) => λ notes facts => false,
+        }
+    }
+
+    theorem same_some<W>(args: ℕ → ℕ, way: Option<Pair<ℕ, W>>, top: Option<Top>, h: Same_rounds(args, way, top)): Option::is_some(way) = Option::is_some(top) {
+        match way generalizing (h) {
+            None => {
+                rw(h);
+                Refl()
+            },
+            Some(w) => {
+                let ⟨t, ⟨is, _⟩⟩ := h;
+                rw(is);
+                Refl()
+            },
+        }
+    }
+
+    theorem countable_is(args: ℕ → ℕ, outs: Ways(), ts: Scope(), c: Code(outs, ts)): ∀ notes: Table<Note>, ∀ facts: Facts(), counts(args, outs, ts, c)(notes, facts) = countable(outs, ts, c)(notes, facts) {
+        match c {
+            jump(_, _, _, _, _) => λ notes facts => Refl(),
+            set(_, _, o, xs, _) with (rest) => λ notes facts => rest(_, _),
+            branch(_, _, c, _, _) with (yes, no) => λ notes facts => cong_args(λ(a, b: Bool) => a && b, yes(_, _), no(_, _)),
+            block(_, ts, us, a, _) with (first, then) => λ notes facts => cong_args(λ(a, b: Bool) => a && b, first(_, _), then(_, _)),
+            repeat(_, ts, us, start, b) with (body) => λ notes facts => cong_args(λ(a, b: Bool) => a && b, same_some(args, _, _, rounds_of_is(args, us, _, _, _)), body(_, _)),
+            call(_, _, _, _, _) => λ notes facts => Refl(),
+        }
+    }
+
+    // ## The bill
+    fn sum_top(a, b: Option<Top>) → Option<Top> {
+        match a {
+            None => b,
+            Some(m) => match b {
+                None => Some(m),
+                Some(n) => Some(plus_top(m, n)),
+            },
+        }
+    }
+
+    fn added_top(m: Top, n: ℕ) → Top {
+        match n {
+            0 => m,
+            _ + 1 => plus_top(m, literal(n)),
+        }
+    }
+
+    fn rounds_priced(n: Top, once: ℕ, loops: Option<Top>) → Option<Top> {
+        match loops {
+            None => match once {
+                0 => None,
+                _ + 1 => Some(times_top(literal(once), n)),
+            },
+            Some(m) => Some(times_top(added_top(m, once), n)),
+        }
+    }
+
+    fn total_top(once: ℕ, loops: Option<Top>) → Top {
+        match loops {
+            None => literal(once),
+            Some(n) => added_top(n, once),
+        }
+    }
+
+    fn bill_top(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Table<Note> → Facts() → Loops(outs, ts, c) → Option<Top> {
+        match c {
+            jump(_, _, _, _, _) => λ notes facts x => None,
+            set(_, _, o, xs, _) with (rest) => λ notes facts => rest(Table::push(notes, note_of(notes, facts, o, xs)), facts_after(notes, facts, o, xs)),
+            branch(_, _, c, _, _) with (yes, no) => λ notes facts x => {
+                let test = note_at(notes, c.n);
+                sum_top(yes(notes, facts.together(test.yes), x.fst), no(notes, facts.together(test.no), x.snd))
+            },
+            block(_, ts, us, a, _) with (first, then) => λ notes facts x => {
+                let at = entry(ts.size, (exits(_, _, a)(notes, facts)).fst);
+                sum_top(first(notes, facts, x.fst), then(push_notes(us)(notes, at.notes), facts.together(at.facts), x.snd))
+            },
+            repeat(_, ts, us, start, b) with (body) => λ notes facts x => {
+                let inside = push_notes(us)(notes, blank(us));
+                let n = Option::unwrap_or(rounds_of(us, ts.size, tops_of(notes, facts, us)(start), (exits(_, _, b)(inside, facts)).fst), literal(0));
+                sum_top(rounds_priced(n, x.fst.once, body(inside, facts, x.fst.loops)), body(inside, facts, x.snd))
+            },
+            call(_, _, _, _, _) => λ notes facts x => match x {
+                true => Some(literal(0)),
+                false => None,
+            },
+        }
+    }
+
+    fn top_worth(args: ℕ → ℕ, t: Option<Top>) → Option<ℕ> {
+        match t {
+            None => None,
+            Some(t) => Some(t.worth(args)),
+        }
+    }
+
+    theorem sum_top_is(args: ℕ → ℕ, a, b: Option<Top>): top_worth(args, sum_top(a, b)) = sum_of(top_worth(args, a), top_worth(args, b)) {
+        match a {
+            None => Refl(),
+            Some(_) => match b {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem added_top_is(args: ℕ → ℕ, m: Top, n: ℕ): (added_top(m, n)).worth(args) = added(m.worth(args), n) {
+        match n {
+            0 => Refl(),
+            _ + 1 => Refl(),
+        }
+    }
+
+    theorem rounds_priced_is(args: ℕ → ℕ, n: Top, once: ℕ, loops: Option<Top>): top_worth(args, rounds_priced(n, once, loops)) = rounds_worth(n.worth(args), once, top_worth(args, loops)) {
+        match loops {
+            None => match once {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            Some(m) => mapped(λ k => Some(k * n.worth(args)), added_top_is(args, m, once)),
+        }
+    }
+
+    theorem total_top_is(args: ℕ → ℕ, once: ℕ, loops: Option<Top>): (total_top(once, loops)).worth(args) = total(once, top_worth(args, loops)) {
+        match loops {
+            None => Refl(),
+            Some(n) => added_top_is(args, n, once),
+        }
+    }
+
+    theorem same_or_zero(args: ℕ → ℕ, us: List<Ty>, way: Option<Way(us)>, top: Option<Top>, h: Same_rounds(args, way, top)): (Option::unwrap_or(way, (0, always(us, 0)))).fst = (Option::unwrap_or(top, literal(0))).worth(args) {
+        match way generalizing (h) {
+            None => {
+                rw(h);
+                Refl()
+            },
+            Some(w) => {
+                let ⟨t, ⟨is, same⟩⟩ := h;
+                rw(is);
+                same
+            },
+        }
+    }
+
+    theorem bill_top_is(args: ℕ → ℕ, outs: Ways(), ts: Scope(), c: Code(outs, ts)):
+        ∀ K: Sort(1), ∀ k: K, ∀ notes: Table<Note>, ∀ facts: Facts(), ∀ x: Loops(outs, ts, c), worth(outs, ts, c)(K, says(args, outs, ts, c)(K, k, notes, facts), x) = top_worth(args, bill_top(outs, ts, c)(notes, facts, x))
+    {
+        match c {
+            jump(_, _, _, _, _) => λ K k notes facts x => Refl(),
+            set(_, _, _, _, _) with (rest) => λ K k notes facts x => rest(K, k, _, _, x),
+            branch(outs, ts, _, a, b) with (yes, no) => λ K k notes facts x => {
+                let second := (mapped(λ m => worth(outs, ts, b)(K, m, x.snd), others_says(args, outs, ts, a)(_, _, _, _))).trans(no(K, k, _, _, x.snd));
+                (cong_args(sum_of, yes(_, _, _, _, x.fst), second)).trans((sum_top_is(args, _, _)).symm)
+            },
+            block(outs, ts, us, a, b) with (first, then) => λ K k notes facts x => {
+                let second := (mapped(λ m => worth(_, _, b)(K, m, x.snd), others_says(args, _, _, a)(_, _, _, _))).trans(then(K, k, _, _, x.snd));
+                (cong_args(sum_of, first(_, _, _, _, x.fst), second)).trans((sum_top_is(args, _, _)).symm)
+            },
+            repeat(outs, ts, us, start, b) with (body) => λ K k notes facts x => {
+                let most := same_or_zero(args, us, _, _, rounds_of_is(args, us, ts.size, _, _));
+                let rounds := (cong_args(λ(n: ℕ, w: Option<ℕ>) => rounds_worth(n, x.fst.once, w), most, body(K, k, _, _, x.fst.loops))).trans((rounds_priced_is(args, _, _, _)).symm);
+                (cong_args(sum_of, rounds, body(K, k, _, _, x.snd))).trans((sum_top_is(args, _, _)).symm)
+            },
+            call(_, _, _, _, _) => λ K k notes facts x => match x {
+                true => Refl(),
+                false => Refl(),
+            },
+        }
+    }
+
+    // ## The formula
+    // The formula for code that starts with these notes, or `None` if a loop in it doesn't count.
+    fn formula(p: Prices, outs: Ways(), ts: Scope(), c: Code(outs, ts), notes: Table<Note>) → Option<List<Term>> {
+        match countable(outs, ts, c)(notes, no_facts()) {
+            true => match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs)) {
+                None => Some([]),
+                Some(x) => Some(simple(total_top(x.once, bill_top(outs, ts, c)(notes, no_facts(), x.loops)))),
+            },
+            false => None,
+        }
+    }
+
+    // All loops count, and the formula is what the dearest way costs.
+    theorem formula_is(args: ℕ → ℕ, p: Prices, outs: Ways(), ts: Scope(), c: Code(outs, ts), notes: Table<Note>, ts': List<Term>): formula(p, outs, ts, c, notes) = Some(ts') → counts(args, outs, ts, c)(notes, no_facts()) = true ∧ dearest_way(p, outs, ts, c)(says(args, outs, ts, c)(End, done, notes, no_facts())) = sum_worth(args, ts') {
+        rw(formula);
+        match ok: countable(outs, ts, c)(notes, no_facts()) {
+            false => λ no => Option::none_ne_some(ts', no, _),
+            true => λ is => ⟨(countable_is(args, outs, ts, c)(notes, no_facts())).trans(ok), {
+                rw(dearest_way);
+                match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs)) generalizing (is) {
+                    None => {
+                        rw(-(Option::some_inj(_, _, is)));
+                        Refl()
+                    },
+                    Some(x) => {
+                        rw(-(Option::some_inj(_, _, is)));
+                        let bill := bill_top_is(args, outs, ts, c)(End, done, notes, no_facts(), x.loops);
+                        (mapped(λ w => total(x.once, w), bill)).trans((total_top_is(args, x.once, _)).symm.trans((simple_is(args, _)).symm))
+                    },
+                }
+            }⟩,
+        }
+    }
+}

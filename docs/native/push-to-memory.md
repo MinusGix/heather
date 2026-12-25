@@ -245,22 +245,22 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 ### One theorem for a whole program
 
 ```heather
-fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4) }
+fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4, InHeap::uses_of(olds)) }
 fn olds → List<Part> { [part(write_errors::native), …, part(square_of::native), part(main::native)] }     // with blocks
 fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
 theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl())) }
 ```
 
-**This is all that has to be written for a program,** whatever its functions are. `there` has the number of `main`, the number of the new start, what `main` is lent, which of these are the errors, whether it takes the arguments of the command line, and how many pages there are. The numbers of all other routines and what they call are in the parts already, so nobody writes them out. `olds` is in the order in which `heather build` has it: each routine after those that it calls. `last_words` is the usual `link` for `Errors::out_of_memory::native`, which has to be among them.
+**This is all that has to be written for a program,** whatever its functions are. `there` has the number of `main`, the number of the new start, what `main` is lent, which of these are the errors, whether it takes the arguments of the command line, how many pages there are, and which items its blocks have beside `u64` (`uses_of` finds that). The numbers of all other routines and what they call are in the parts already, so nobody writes them out. `olds` is in the order in which `heather build` has it: each routine after those that it calls. `last_words` is the usual `link` for `Errors::out_of_memory::native`, which has to be among them.
 
-`InHeap::memory_parts(there, plans, olds)` is then what is compiled: the start, the 14 routines of the heap, and each old routine, with a heap if it needs one. For every program that passes, [`program_in_memory.hthr`](../../lib/native/owning/program_in_memory.hthr) says:
+`InHeap::memory_parts(there, plans, olds)` is then what is compiled: the start, the 14 routines of the heap, four more for each other width of items that is used, and each old routine, with a heap if it needs one. For every program that passes, [`program_in_memory.hthr`](../../lib/native/owning/program_in_memory.hthr) says:
 
 | Theorem | |
 | --- | --- |
 | `runs_in_memory` | With anything in the room, the start returns what `main` returns. **Or it ends early:** each thing that `main` was lent is as it was at that point, and that is a beginning of what `main` says. Then the errors got the line `out of memory`, and the status is 71 |
 | `starts_in_memory` | The same for all that Linux can put into memory at the start, with or without `args`: there is such a result |
 | `does_in_memory` | Without `args` and with a room of zeros this is `Standalone::Does`, all that `Standalone::made` needs for the file. `new_main` is what the program does |
-| `all_or_out_of_memory` | For an output and errors: `AllOrOutOfMemory(main, new_main, why)`, the promise in the words of `std::world::tell`. The reason is `Too_little`: at that point the old program asks for `n` places, and the room didn't have so many |
+| `all_or_out_of_memory` | For an output and errors: `AllOrOutOfMemory(main, new_main, why)`, the promise in the words of `std::world::tell`. The reason is `Too_little`: at that point the old program asks for so many items of some width, and the room didn't have the words for them |
 
 - **The start** makes the heap, calls `main`, and has the other way back. It is one piece of code for any list of things that `main` is lent, and proved once for all of them.
 - **Which routine needs a heap is found by `plans_of`,** and also which blocks a routine gets for good. That is only a proposal: if it is wrong, the program doesn't pass.
@@ -282,9 +282,34 @@ The room is a word too, and it isn't stored: it is the size of the block. `grow`
 
 The step needs nothing for either choice. What would speak for a `ℕ` that is kept in a word is a program that has to carry this condition about, although it has no loop over a word to give it. That would be the case that question 32 in [the questions](../questions.md) waits for, and then it is written down there with the program.
 
+### Blocks of `u8`, `u16` and `u32`
+
+They lie packed: a block of 1001 bytes takes 126 words of 8 bytes, not 1001. Nobody writes anything for it. The code says `take_block(w8)`, and the step does the rest.
+
+**The memory stays one of 64-bit words.** An item is a part of a word:
+
+```heather
+item_in(w, word, k)      = word >> (k * bits(w)), cut to bits(w)
+with_item(w, word, k, x) = (word & !(ones(w) << (k * bits(w)))) | (x << (k * bits(w)))
+```
+
+So neither the heaps nor what is proved about them changed. `Remembers` still speaks of words. [`packed.hthr`](../../lib/native/owning/packed.hthr) says once, for all widths, what it means that the words `ws` are the items `xs` (`Packed`): item `i` lies in word `i / per(w)`, as number `i % per(w)`. Reading, writing and a new block are proved from this. `u64` is a case of it, and its code is the same as before.
+
+| | |
+| --- | --- |
+| [`items.hthr`](../../lib/native/owning/items.hthr) | the four functions, for any memory and any width: `items_take`, `items_give`, `item_read`, `item_write` |
+| [`heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | **any memory with `Remembers` has blocks of every width that it has routines for** (`remembers_in_code`) |
+| `fixed_code_for`, `growing_code_for` | the room of one size, and the memory that asks Linux. A program chooses the widths, and one with `u64` only gets nothing new |
+| [`bytes_program.hthr`](../../lib/native/owning/examples/bytes_program.hthr) | a whole program with blocks of `u8`, `u16` and `u32` in two pages. It meets every condition |
+| [`bytes_in_memory.hthr`](../../lib/native/owning/examples/bytes_in_memory.hthr) | compiled code, with a [test](../../crates/k1-cli/tests/blocks.rs): C sees its own arrays in the memory, and the bytes behind the last item are untouched |
+
+**"Ran out" says what was asked for:** so many items, and how wide (`Wanted`). The reason that the memory gives is about the words for them (`words_for`).
+
+**What it costs.** Reading an item is a load and a shift. *Writing* one is about 20 instructions, 1.6 ns a byte in a plain loop, since the word is loaded, changed and stored. One instruction of the machine can store a byte. For that the compiler's language needs an operation that stores an item of width `w` at place `i` in a buffer of words, and its value has to be `with_item`. Then only `item_write` changes, and no proof about blocks. See [the issue](../../issues/store-one-item-in-a-buffer-of-words.md).
+
 ### What isn't in it
 
-- **Only words of 64 bits** in a block. The type has blocks of blocks and rows too, and the step refuses all of these and says so (`other_items`). A byte for each word would be simple, but it takes eight times the room and is thrown away again. So bytes come packed, as a step of their own after `Step_right`: a block of elements of a width, with `u8`, `u32` and `u64` as its cases. The first program that needs it is [grep](../../issues/grep-in-heather.md).
+- **Blocks of blocks and rows.** The type has them, and the step refuses them and says so (`other_items`).
 - **On "ran out" nothing is given back.** The program ends there. For `attempt` that has to change, and the statement gets a third sentence in case 2.
 - **A call through the second entrance of a routine** is refused (`is_as_it_was`), in code with a plan and without one. No program with blocks has one: they come with the memory that asks Linux, and so after the step.
 - **A block that a routine only reads can't go around a loop.** It is refused as `only_lent`.
@@ -401,4 +426,4 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 4. ✓ The reader's form for a block, and a program on [`RoomVec`](../../lib/native/examples/last_first.hthr) from its source to a file.
 5. The rule of step 2, and `remember` as you wrote it.
 6. ✓ A block goes back [right after its last use](#when-a-block-goes-back).
-7. Blocks of `u8`, `u32` and `u64`, packed.
+7. *Done.* [Blocks of `u8`, `u16` and `u32`](#blocks-of-u8-u16-and-u32), packed.

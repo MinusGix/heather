@@ -416,6 +416,12 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   their declarations, and the parts have their names: `now.total`, and in a type `(i: u64, total: ℕ)`. Of two variables with
   the same name the later one has it. One variable is the state by itself. A `for` puts the round's number, or the rest of
   the list, in front: `(i, state)`. An `if` or a `match` that assigns several variables gives the same tuple.
+- **What the program needs, a loop finds.** In `while lo < hi { let m := (lo + hi) / 2; … xs[m] … }` each round keeps `hi <= len(xs)`,
+  and nobody has to write that. If `omega` can't show something in a function with a loop, Heather compares the variables with their start values
+  and with what the tests in the loop compare, and keeps the claims that the program needs. A `?goal` in the loop shows them. `omega` knows them
+  after the loop, and in `?round` and `?end` of a proof. A message says `It would follow if each round of the loop kept …` if a round breaks one.
+  What your theorem needs, say in its own claim: the program could stop needing it. Only `<=` and `<` between a variable and something that stays the same
+  is found. For the length of a list that you write to, use `Buffer(A, n)`.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
