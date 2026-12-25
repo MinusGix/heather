@@ -26,6 +26,9 @@ The first larger program. It needs nearly everything that is being built: argume
 | The loop of an automaton | `bench/programs/automaton`: as fast as gcc's, about 7 cycles a byte. Its table comes from C, and no theorem says which pattern it is for |
 | The compiler before K1 | had matchers with proofs, `lib/std/text/regex/matcher.hthr` and `native.hthr` in `legacy-final-2026-12`, with `docs/native/regex-benchmarks.md` against RE2 |
 
+**Measured beside `rg`** ([the race for searching](../bench/search/README.md), 2026-12-25). In a frame of C that reads and prints, `find_word` takes 0.6 to 1.1 times as long as `rg` on Heather's files, English text and a log. With the table for every byte, a pattern takes 1.1 to 6 times as long.
+A word first and then the table takes 1.5 times for `\btheorem\b`. [What would help most](../bench/what-would-help.md#searching-beside-ripgrep) has the five next steps with what each is worth, and the first is steps 1 and 3 of section 4 in the design.
+
 **Missing in patterns:** `.`, `^`, `$`, `\d`, `\w`, `\b`, `[^a]`, `{2,5}`, and `-i`. A `.` stands for itself today.
 
 The design for patterns, steps 2 and 3, is [text-search-design.md](../docs/library/text-search-design.md), with the functions in [search.hthr](../examples/compiler-sketch/search.hthr).
@@ -58,7 +61,7 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 **What's next, in this order** (2026-12-25, from "files, terminal and clock"):
 
 1. An output with a page, also for the errors, which go out byte by byte now: the second page of a program, or blocks from Linux.
-2. A line longer than the page. In Heather's own repository there are 86. The memory from Linux is there for it.
+2. [A line longer than the page](a-line-that-is-longer-than-the-page.md). It is an error now, `line too long` with status 2. In Heather's own repository there are 86. The memory from Linux is there for it.
 3. `find_word` in place of `next_with`, once it says where its line begins and ends.
 
 ## Done when

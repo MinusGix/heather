@@ -39,15 +39,24 @@ The second one is what to ask, since it needs no knowledge of the data. [choices
 **What to do in the optimizer:**
 
 1. A function from `Op` to a `Step`, beside `usual_price`. The design has [the table](../docs/native/processor-model-design.md#the-two-sizes).
-2. For a test whose arms are straight: the steps of the round with a jump, and those with a choice. Then `pays_from`, against a guess of how often the test goes wrong: 50 if the loop halves what is left, 10 otherwise, and 50 with the mark. That gives a choice for `lower_bound` and a jump for `merge`.
+2. For a test whose arms are straight: the steps of the round with a jump, and those with a choice. Then ask this, which is in [choices.hthr](../lib/std/cost/processor/choices.hthr) since 2026-12-25:
+
+   ```heather
+   usual_processor.wants_choice(by_jump, by_choice, halves)     // : Bool
+   ```
+
+   `halves` says whether each round halves what is left, or whether the mark is there. It has the questions 306 to 308 in it as they are recommended, and each is one line to change: `usual_processor` is Golden Cove, `wrong_guesses` is 50 of 100 or 10, and `is_worth` asks for a fifth.
+   `what_it_decides` proves that `lower_bound` gets a choice and `merge` a jump. For anything else that is unusual, there is `usual_processor.is_worth(usual, unusual)`.
 3. The same for the second part of `a || b`, in place of `apart_enough`.
 4. The report: both numbers with "about", and the last column as advice.
 
 It takes 2 to 3 ms in the checker for a loop of 10 steps, and up to 20 ms for one of 70. So ask it for loops, and not for every test.
 
-**Don't ask it** about differences below a fifth. It is off by 18% on average. And it is wrong about two things: a merge that nobody can guess (it says that a choice wins, and there is no difference), and the next point.
+**It says no** to differences below a fifth. It is off by 18% on average. And it is wrong about two things: a merge that nobody can guess (it says that a choice wins, and there is no difference), and the next point.
 
-## Two findings from the race for the optimizer
+## Findings from the race for the optimizer
+
+- **`add_add` costs something in `heapsort`**: 1.9 cycles in a round, and up to 0.8 of that can be where the code lies ([gains.md](../bench/results/gains.md), 2026-12-25). Without the rule it even has half an instruction fewer. It is the only rule of 46 changes where a loss is clearer than the noise.
 
 - **A test that never fails isn't free.** `partition` in [quicksort](../bench/programs/quicksort/quicksort.hthr) asks `lo <= i && i <= j` in each round, for `omega`. Without `i <= j` ([by hand](../bench/what-if/never_false/quicksort.s)), a word takes 163 to 166 cycles in place of 179, and 161 without both. gcc needs 145. So half of the distance is there. In `lower_bound`, the optimizer finds that such a test holds, and leaves it out.
   Here it would have to see that `i` and `j` start equal, that `j` grows in each round, and `i` by at most as much.

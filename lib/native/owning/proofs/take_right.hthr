@@ -104,7 +104,7 @@ namespace Native {
                         true => |no| found_no(no, _),
                         false => |is| ⟨m, ((found_ok(_, _, is)).symm, g(_, _, s.snd(free(e))))⟩
                     },
-                    block(_, _) => |s, _, _| impossible_tf((mapped(|x: Value| is_block(x.ty), s.proof.fst)).symm.trans(plain))
+                    block(_, _, _) => |s, _, _| impossible_tf((mapped(|x: Value| is_block(x.ty), s.proof.fst)).symm.trans(plain))
                 }
             }
 
@@ -126,14 +126,15 @@ namespace Native {
             }
 
             // # Taking
-            theorem take_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [index(), index()]), rest: Code(outs, Table::push(ts, block_ty(Width::w64))), b: Right_for(A, outs, Table::push(ts, block_ty(Width::w64)), rest)): Right_at(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::take_block(Width::w64)), xs, rest), set_step(A, outs, ts, Native::Op::owning(Op::take_block(Width::w64)), xs, rest)) {
+            theorem take_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), wide: Width, outs: Ways(), ts: Scope(), xs: Native::Places(ts, [index(), index()]), rest: Code(outs, Table::push(ts, block_ty(wide))), b: Right_for(A, outs, Table::push(ts, block_ty(wide)), rest)): Right_at(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::take_block(wide)), xs, rest), set_step(A, outs, ts, Native::Op::owning(Op::take_block(wide)), xs, rest)) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
-                    let o = Native::Op::owning(Op::take_block(Width::w64));
+                    let o = Native::Op::owning(Op::take_block(wide));
                     let now1 = at_value(ts.size, now);
                     let s1 = at_step(s, ts.size);
                     let x = Native::look(e, xs.fst);
                     let y = Native::look(e, xs.snd.fst);
-                    let f = with_found_ok(_, _, d, (asked_ok(_, _, _, _, d)(is)).fst);
+                    let can = if_done((asked_ok(_, _, _, _, d)(is)).fst);
+                    let f = with_found_ok(_, _, d, can.snd);
                     let two = both_went(_, _, _, d, f.went);
                     let first = find_next(s1, xs.fst.n, _, look_held(e, xs.fst), Refl(), _, f.ns, f.found);
                     let second = find_next(s1, xs.snd.fst.n, _, look_held(e, xs.snd.fst), Refl(), Nil, first.rest, first.more);
@@ -142,18 +143,20 @@ namespace Native {
                     let q = Code::set(outs, ts, o, xs, rest);
                     let goes = Native::Goes(A.does_, outs, ts, q)(e);
                     let asks = Asks(A.does_, A.asks, outs, ts, q)(e);
-                    let went = carry(|n: Nat| on(now_taken(C, now1, n)) == Out::ok(two.first), _, _, (env_size(e)).symm, two.one);
-                    let run = take_ends(C, D, A.K, s1, first.n, second.n, x, y, first.there, second.there, |fit, u, m2, g, s2, stayed| after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fit, |n, asks| carry(|n: Nat| n < pow(2, 64), _, _, asks, fit), now_taken(C, now1, e.vals.size), two.first, went, u, m2, g, s2, stayed),
+                    let went = carry(|n: Nat| on(now_taken(C, wide, now1, n)) == Out::ok(two.first), _, _, (env_size(e)).symm, two.one);
+                    let run = take_ends(C, D, A.K, wide, can.fst, s1, first.n, second.n, x, y, first.there, second.there, |fit, u, m2, g, s2, stayed| after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fit, |n, asks| carry(|n: Wanted| n.count < pow(2, 64), _, _, asks, fit), now_taken(C, wide, now1, e.vals.size), two.first, went, u, m2, g, s2, stayed),
                         |u, m2, at_, v, holds, why| {
-                            let after = now_taken(C, now1, ts.size);
+                            let after = now_taken(C, wide, now1, ts.size);
                             let w = with_found_ok(_, _, _, two.two);
                             let h = things_found(after, Nil, u, outside(e), |k, ns| own_thing(e, s1, after, u, v.grows, Refl(), |n, low| place_else(now1.places, ts.size, _, n, |is| lt_irrefl(ts.size, carry(|n: Nat| n < ts.size, _, _, is, carry(|k: Nat| n < k, _, _, env_size(e), low)))), |_, free| free, k, ns), A.mine)(w.ns, w.found);
                             have heap: vals_at(u, after.heap) == Some(A.K.is_.moving(m2)) = (mapped(|n: Nat| vals_at(u, Outline::from_on(n + 3, len(C.moving))), s1.size)).symm.trans(v.heap);
-                            let out = Out_of::mk(m2, s1.bs, h.things, why, holds, Refl(), h.then, |c, no, there| (s1.tidy.theirs(c, no, there)).snd);
-                            have ran: Ends(D, Raw::jump(len(ls), append(after.heap, w.ns)), u, Good_end(A, now1, t, s1.who, s1.bs, ls, outs, goes, asks)) = ends_jump(D, len(ls), _, append(A.K.is_.moving(m2), h.things), vals_append(after.heap, w.ns, h.things, h.there)(_, heap), Inr((Refl(), ⟨both_(x, y), ⟨outside(e), (Inl((Refl(), |_| Refl())), out)⟩⟩)));
+                            let asked = Wanted::mk(wide, both_(x, y));
+                            have why2: Or<Beyond(asked), A.K.No(m2, asked)> = why;
+                            let out = Out_of::mk(m2, s1.bs, h.things, why2, holds, Refl(), h.then, |c, no, there| (s1.tidy.theirs(c, no, there)).snd);
+                            have ran: Ends(D, Raw::jump(len(ls), append(after.heap, w.ns)), u, Good_end(A, now1, t, s1.who, s1.bs, ls, outs, goes, asks)) = ends_jump(D, len(ls), _, append(A.K.is_.moving(m2), h.things), vals_append(after.heap, w.ns, h.things, h.there)(_, heap), Inr((Refl(), ⟨asked, ⟨outside(e), (Inl((Refl(), |_| Refl())), out)⟩⟩)));
                             carry(|c: Raw| Ends(D, c, u, Good_end(A, now1, t, s1.who, s1.bs, ls, outs, goes, asks)), _, _, out_ok(_, _, w.went), ran)
                         });
-                    let code_of = |ns: List<Nat>| Raw::set(sum_, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1)], call_then(take_routine(C), heap_and(C, now1, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(now1.size + 1, two.first, two.second)));
+                    let code_of = |ns: List<Nat>| Raw::set(sum_, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1)], call_then(take_routine(C, wide), heap_and(C, now1, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(now1.size + 1, two.first, two.second)));
                     let code = (mapped(code_of, ns)).symm.trans(two.is_);
                     carry(|d: Raw| Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, goes, asks)), _, _, code, ends_as(run, loop_from_value(ts.size, fits)))
                 }
@@ -172,22 +175,10 @@ namespace Native {
             theorem set_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op): (xs: Native::Places(ts, native::op::Native::takes(o))) → (rest: Code(outs, Table::push(ts, native::op::Native::gives(o)))) → Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest) → Right_at(A, outs, ts, Code::set(outs, ts, o, xs, rest), set_step(A, outs, ts, o, xs, rest)) {
                 match o {
                     owning(o) => match o {
-                        take_block(w) => match w {
-                            w64 => |xs, rest, b| take_right(A, outs, ts, xs, rest, b),
-                            _ => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩)
-                        },
-                        write_block(w) => match w {
-                            w64 => |xs, rest, b| write_right(A, outs, ts, xs, rest, b),
-                            _ => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩)
-                        },
-                        read_block(w) => match w {
-                            w64 => |xs, rest, b| read_right(A, outs, ts, xs, rest, b),
-                            _ => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩)
-                        },
-                        size_of_block(w) => match w {
-                            w64 => |xs, rest, b| size_right(A, outs, ts, xs, rest, b),
-                            _ => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩)
-                        },
+                        take_block(w) => |xs, rest, b| take_right(A, w, outs, ts, xs, rest, b),
+                        write_block(w) => |xs, rest, b| write_right(A, w, outs, ts, xs, rest, b),
+                        read_block(w) => |xs, rest, b| read_right(A, w, outs, ts, xs, rest, b),
+                        size_of_block(w) => |xs, rest, b| size_right(A, w, outs, ts, xs, rest, b),
                         part_of_block(_) => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩),
                         _ => |xs, rest, b| ordinary_right(A, outs, ts, _, xs, rest, b, Refl())
                     },

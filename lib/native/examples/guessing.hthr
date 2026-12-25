@@ -5,6 +5,7 @@ import native::forms;
 
 // The first place in a sorted list that isn't below `c`. Each test in the loop halves what is left,
 // so for a random `c` it goes either way. With the mark there is no jump for it.
+// `hi <= n` always holds, and is there for the optimizer too, which says so in its report.
 fn search(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
     let mut lo = 0;
     let mut hi = n;
