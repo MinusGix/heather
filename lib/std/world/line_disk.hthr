@@ -1,0 +1,514 @@
+// Files by name that come in whole lines, as Linux gives them to a program.
+//
+// `StandardDisk` fills its page anew with each call, and a piece ends wherever that ends. Here the beginning of a
+// line stays in the page, and the next bytes come behind it. So a line is never cut, nothing is joined, and one
+// page is enough. A line that has no room in the page is an error.
+//
+//   fn main(args: List<Text>, disk: &mut LineDisk, …)
+import self::blocks;
+import self::disk;
+import self::error;
+import self::files;
+import self::input;
+import self::linux;
+import self::output;
+import self::read;
+import self::text;
+import self::thing;
+import std::core::loop;
+import std::core::option_result;
+import std::core::result;
+import std::core::source;
+import std::data::list::buffer;
+import std::data::list::list;
+import std::data::list::window;
+import std::num;
+import std::word;
+
+// 90 is EMSGSIZE for Linux, which no call about a file answers.
+fn Error::long_line → Error { Error { number: 90 } }
+
+// # More bytes behind those that are there
+struct Filling {
+    raw: LinuxDisk,
+    number: u64,
+    page: Text,
+    // So many bytes at the beginning of the page are from the file.
+    used: u64,
+}
+
+namespace Filling {
+    theorem has_room(page: Text, used: u64, room: used < BitVec::ofNat(len(page))): used.toNat() + ((BitVec::ofNat(len(page)): u64) - used).toNat() <= len(page) {
+        have small := BitVec::toNat_ofNat_le(64, len(page));
+        let all: u64 := BitVec::ofNat(len(page));
+        have parts: used.toNat() + (all - used).toNat() = all.toNat() := by omega;
+        by omega
+    }
+
+    // What this answer says about the page. If something came, it gives all that is there of the file now.
+    fn came(self: &mut Filling, most: u64, answer: Answer<u64>) → Answer<Text> {
+        match answer {
+            Answer::did(n) => if n = 0 { Answer::did(b"") } else {
+                if n <= most {
+                    self.used := self.used + n;
+                    Answer::did(take(self.page, self.used.toNat()))
+                } else { Answer::failed(Error::impossible) }
+            },
+            Answer::interrupted => Answer::interrupted,
+            Answer::failed(why) => Answer::failed(why),
+        }
+    }
+
+    // One call. Nothing is the end of the file.
+    fn receive(self: &mut Filling) → Answer<Text> {
+        let all: u64 := BitVec::ofNat(len(self.page));
+        if room: self.used < all {
+            let most := all - self.used;
+            let word := self.raw.read_into(self.number, self.used, most, &mut self.page, has_room(self.page, self.used, room));
+            self.came(most, Answer::of(word))
+        } else { Answer::failed(Error::long_line) }
+    }
+
+    fn left(file: Filling) → Nat { file.raw.thing.left }
+
+    // Nothing came, or there is one answer less.
+    fn Once(before, after: Nat, answer: Answer<u64>) → Sort {
+        match answer {
+            Answer::did(n) => n = 0 ∨ after < before,
+            Answer::interrupted => after < before,
+            Answer::failed(_) => Unit,
+        }
+    }
+
+    theorem asks_once(thing: Thing, r: Linux::Request): Once(thing.left, (Thing::ask(thing, r)).snd.left, Answer::of((Thing::ask(thing, r)).fst.word)) {
+        match thing {
+            Thing::mk(answers, asked) => match answers {
+                [] => Inl(Refl()),
+                [a, ..rest] => {
+                    have less: len(rest) < len([a, ..rest]) := le_refl(Succ(len(rest)));
+                    have any: ∀ answer: Answer<u64>, Once(len([a, ..rest]), len(rest), answer) := λ answer => match answer {
+                        Answer::did(_) => Inr(less),
+                        Answer::interrupted => less,
+                        Answer::failed(_) => (),
+                    };
+                    any(Answer::of(a.word))
+                },
+            },
+        }
+    }
+
+    theorem came_less(before, after: Filling, most: u64, answer: Answer<u64>, once: Once(left(before), left(after), answer)): Received::Less(left, before, came(after, most, answer)) {
+        match answer generalizing (once) {
+            Answer::did(n) => {
+                rw(came);
+                if zero: n = 0 { () } else {
+                    if n <= most {
+                        match once {
+                            Inl(no) => false_elim(zero(no)),
+                            Inr(less) => match take(after.page, (after.used + n).toNat()) {
+                                [] => (),
+                                [_, .._] => less,
+                            },
+                        }
+                    } else { () }
+                }
+            },
+            Answer::interrupted => once,
+            Answer::failed(_) => (),
+        }
+    }
+
+    theorem less(file: Filling): Received::Less(left, file, receive(file)) {
+        let all: u64 := BitVec::ofNat(len(file.page));
+        rw(receive);
+        if room: file.used < all {
+            rw(LinuxDisk::read_into);
+            if there: 3 <= file.number.toNat() {
+                came_less(file, _, all - file.used, _, asks_once(file.raw.thing, _))
+            } else { () }
+        } else { () }
+    }
+}
+
+instance Receive<Filling> {
+    receive := Filling::receive,
+    left := Filling::left,
+    less := Filling::less,
+}
+
+// # Lines in the page
+// Where the last line in a text ends, or 0 if none does.
+fn lines_end(t: Text) → u64 {
+    let all: u64 := BitVec::ofNat(len(t));
+    let mut i := all;
+    while 0 < i && i <= all && t[i - 1] != 10 {
+        i := i - 1;
+    }
+    i
+}
+
+// What stands from `from` to `to`, at the beginning of the page. The rest stays as it is.
+fn to_front(page: Text, from, to: u64) → Text {
+    let mut page := page;
+    let mut i: u64 := 0;
+    let mut j := from;
+    while j < to {
+        if there: i.toNat() < len(page) && j.toNat() < len(page) {
+            page[i] := page[j];
+        }
+        i := i + 1;
+        j := j + 1;
+    }
+    page
+}
+
+struct LineFile {
+    file: Input<File<Filling>>,
+    // Where the piece ends that was given last. What stands behind it is the beginning of a line.
+    given: u64,
+}
+
+// Reads on until a line ends. Where the last one ends then, or 0 at the end of the file.
+fn next_end(file: &mut Input<File<Filling>>) → Result<u64, Error> {
+    for text in &mut file {
+        let end := lines_end(text?);
+        if end != 0 {
+            return Ok(end);
+        }
+    }
+    Ok(0)
+}
+
+namespace LineFile {
+    // The beginning of a line moves to the beginning of the page.
+    fn keep_rest(self: &mut LineFile) {
+        let mut filling := self.file.inner.raw;
+        filling.page := to_front(filling.page, self.given, filling.used);
+        filling.used := filling.used - self.given;
+        self.file.inner.raw := filling;
+        self.given := 0;
+    }
+
+    // What to give, if the last line ends there. At the end of the file that is 0, and the last line has no newline.
+    fn piece(self: &mut LineFile, end: u64) → Option<Result<Text, Error>> {
+        let filling := self.file.inner.raw;
+        if end != 0 {
+            self.given := end;
+            Some(Ok(take(filling.page, end.toNat())))
+        } else {
+            if filling.used = 0 { None } else { Some(Ok(take(filling.page, filling.used.toNat()))) }
+        }
+    }
+
+    fn next(self: &mut LineFile) → Option<Result<Text, Error>> {
+        if self.file.stopped {
+            return None;
+        }
+        self.keep_rest();
+        match next_end(&mut self.file) {
+            Ok(end) => self.piece(end),
+            Err(why) => Some(Err(why)),
+        }
+    }
+}
+
+// # What it promises
+theorem next_end_next(file: Input<File<Filling>>): next_end(file) = match Input::next(file) {
+    (None, after) => (Ok(0), after),
+    (Some(text), after) => match text {
+        Err(why) => (Err(why), after),
+        Ok(text) => if lines_end(text) != 0 { (Ok(lines_end(text)), after) } else { next_end(after) },
+    },
+} { by ground(next_end, next_end::loop_eq) }
+
+// A text that ends with a newline is whole lines.
+theorem Text::full_newline(t: Text): Text::Full(t ++ [10]) {
+    λ more => match t {
+        [] => ⟨Refl(), Refl()⟩,
+        [c, ..rest] with (ih) => {
+            have some: Text::lines(rest ++ [10]) != [] := match rest {
+                [] => Text::some_line(10, []),
+                [d, ..rest] => Text::some_line(d, rest ++ [10]),
+            };
+            ⟨Text::more_lines(c, rest ++ [10], more, some, ih.left), Text::more_whole_lines(c, rest ++ [10], more, some, ih.right)⟩
+        },
+    }
+}
+
+theorem lines_end_full(t: Text): lines_end(t) != 0 → Text::Full(take(t, (lines_end(t)).toNat())) {
+    let all: u64 := BitVec::ofNat(len(t));
+    have small := BitVec::toNat_ofNat_le(64, len(t));
+    rw(lines_end);
+    apply Loop::repeat_rule(lines_end::loop(t), Refl(), λ(i: u64) => i.toNat() <= all.toNat(), λ(i: u64) => i != 0 → Text::Full(take(t, i.toNat())));
+    ?start := le_refl(_);
+    ?keeps := λ i more so_far => {
+        have ⟨some, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
+        have some := le_of_leb(_, _, some);
+        have less: (i - 1).toNat() = i.toNat() - 1 := by omega;
+        rw(less);
+        by omega
+    };
+    ?done := λ i stop so_far some => {
+        have some: 0 < i.toNat() := by omega;
+        have ⟨_, ten⟩ := Condition::also_fails(_, _, stop, (Bool::and_true_iff(_, _)).mpr(⟨leb_true(_, _, some), leb_true(_, _, so_far)⟩));
+        have ten := BitVec::eq_of_eq_bit(_, _, _, data_flip_no(_, ten));
+        have less: (i - 1).toNat() + 1 = i.toNat() := by omega;
+        have there: nth(t, (i - 1).toNat()) = Some(10) := at_nth(t, (i - 1).toNat(), by omega).trans(cong_fn(λ c => Some(c), ten));
+        rw(-less, take_next(t, (i - 1).toNat(), there));
+        Text::full_newline(_)
+    };
+}
+
+// What comes is all that the page has of the file.
+fn Filling::text(self: Filling) → Text { take(self.page, self.used.toNat()) }
+
+namespace Filling {
+    // A beginning of it is a beginning of the page.
+    theorem begins(file: Filling, { t: Text }, { n: Nat }, is: t = file.text(), inside: n <= len(t)): take(t, n) = take(file.page, n) {
+        have short: n <= file.used.toNat() := {
+            rw(is, text) in inside;
+            by omega
+        };
+        rw(is);
+        take_take(file.page, file.used.toNat(), n, short)
+    }
+
+    fn Shows(_: Filling, got: Pair<Result<Text, Error>, Filling>) → Sort {
+        match got {
+            (Ok(t), after) => t = [] ∨ t = after.text(),
+            (Err(_), _) => Unit,
+        }
+    }
+
+    theorem came_shows(before, after: Filling, most: u64, answer: Answer<u64>): Insist(Shows, before, came(after, most, answer)) {
+        rw(came);
+        match answer {
+            Answer::did(n) => if n = 0 { Inl(Refl()) } else {
+                if n <= most { Inr(Refl()) } else { () }
+            },
+            Answer::interrupted => λ _ later => later,
+            Answer::failed(_) => (),
+        }
+    }
+
+    theorem receive_shows(file: Filling): Insist(Shows, file, receive(file)) {
+        rw(receive);
+        if file.used < BitVec::ofNat(len(file.page)) { came_shows(file, _, _, _) } else { () }
+    }
+}
+
+// The same for the file with its end and its signals.
+theorem next_shows(file: Input<File<Filling>>): match Input::next(file) {
+    (None, after) => after.stopped = true,
+    (Some(text), after) => match text {
+        Ok(t) => t = after.inner.raw.text(),
+        Err(_) => Unit,
+    },
+} {
+    let signals := λ(file: Filling) => Received::signals(Filling::left, file, Filling::receive(file), Filling::less(file));
+    have shows := insist_rule(Filling::left, Filling::receive, signals, Filling::Shows, Filling::receive_shows, file.inner.raw);
+    let all := Got::of(insist(Filling::left, Filling::receive, signals, file.inner.raw));
+    have fetched: File<Filling>.fetch(file.inner) = (all.fst, File::mk(all.snd)) := Refl();
+    rw(Input::next);
+    if stopped: file.stopped { stopped } else {
+        rw(fetched);
+        match insist(Filling::left, Filling::receive, signals, file.inner.raw) generalizing (shows) {
+            (Ok(t), _) => match t generalizing (shows) {
+                [] => Refl(),
+                [_, .._] => match shows {
+                    Inl(no) => by ground(no),
+                    Inr(is) => is,
+                },
+            },
+            (Err(_), _) => (),
+        }
+    }
+}
+
+// What `next_end` answers: a place where whole lines end, or that this was all.
+fn FoundEnd(before: Nat, got: Pair<Result<u64, Error>, Input<File<Filling>>>) → Sort {
+    match got {
+        (Ok(end), after) => (end = 0 → after.stopped = true) ∧ (end != 0 → Text::Full(take(after.inner.raw.page, end.toNat())) ∧ Input::left(after) < before),
+        (Err(_), after) => Input::left(after) < before,
+    }
+}
+
+theorem FoundEnd::earlier({ before, more: Nat }, { got: Pair<Result<u64, Error>, Input<File<Filling>>> }, found: FoundEnd(before, got), less: before < more): FoundEnd(more, got) {
+    match got generalizing (found) {
+        (Ok(_), _) => ⟨found.left, λ some => {
+            let ⟨full, fewer⟩ := found.right(some);
+            ⟨full, lt_trans(_, _, _, fewer, less)⟩
+        }⟩,
+        (Err(_), _) => lt_trans(_, _, _, found, less),
+    }
+}
+
+theorem lines_end_inside(t: Text): (lines_end(t)).toNat() <= len(t) {
+    let all: u64 := BitVec::ofNat(len(t));
+    have small := BitVec::toNat_ofNat_le(64, len(t));
+    rw(lines_end);
+    apply Loop::repeat_rule(lines_end::loop(t), Refl(), λ(i: u64) => i.toNat() <= all.toNat(), λ(i: u64) => i.toNat() <= len(t));
+    ?start := le_refl(_);
+    ?keeps := λ i more so_far => {
+        have ⟨some, _⟩ := Bool::and_true_iff(_, _).mp(Condition::also_left(_, _, more));
+        have some := le_of_leb(_, _, some);
+        have less: (i - 1).toNat() = i.toNat() - 1 := by omega;
+        rw(less);
+        by omega
+    };
+    ?done := λ i _ so_far => by omega;
+}
+
+theorem next_end_finds(file: Input<File<Filling>>): FoundEnd(Input::left(file), next_end(file)) {
+    Read::induct(λ(file: Input<File<Filling>>) => FoundEnd(Input::left(file), next_end(file)), λ file later => {
+        have shows := next_shows(file);
+        have less := Input::less(file);
+        rw(next_end_next(file));
+        match Input::next(file) generalizing (later, shows, less) {
+            (None, _) => ⟨λ _ => shows, λ no => false_elim(no(Refl()))⟩,
+            (Some(text), after) => match text generalizing (shows) {
+                Err(_) => less,
+                Ok(text) => if some: lines_end(text) != 0 {
+                    have inside := lines_end_inside(text);
+                    have full := lines_end_full(text, some);
+                    rw(after.inner.raw.begins(shows, inside)) in full;
+                    ⟨λ no => false_elim(some(no)), λ _ => ⟨full, less⟩⟩
+                } else { FoundEnd::earlier(later, less) },
+            },
+        }
+    }, file)
+}
+
+namespace LineFile {
+    fn left(self: LineFile) → Nat { Input::left(self.file) }
+
+    theorem keeps_left(file: LineFile): left(keep_rest(file)) = left(file) { by ground(left, keep_rest, Input::left) }
+
+    // Nothing comes from a file that has stopped.
+    theorem nothing(file: LineFile, stopped: file.file.stopped = true): (LineFile::next(file)).fst = None {
+        rw(LineFile::next);
+        if on: file.file.stopped { Refl() } else { by ground(stopped, on) }
+    }
+
+    // A piece ends where a line does, or it is the last one. And something is used up.
+    fn Fine(before: Nat, got: Pair<Option<Result<Text, Error>>, LineFile>) → Sort {
+        Text::EndsWell(got, λ(after: LineFile) => after.file.stopped = true) ∧ match got {
+            (None, _) => Unit,
+            (Some(_), after) => left(after) < before,
+        }
+    }
+
+    theorem piece_fine(file: LineFile, end: u64, before: Nat, found: FoundEnd(before, (Ok(end), file.file)), some: 0 < before): Fine(before, piece(file, end)) {
+        rw(piece);
+        if last: end = 0 {
+            have stopped := found.left(last);
+            have none: left(file) = 0 := by ground(left, Input::left, stopped);
+            have less: left(file) < before := {
+                rw(none);
+                some
+            };
+            if file.file.inner.raw.used = 0 { ⟨(), ()⟩ } else { ⟨Inr(stopped), less⟩ }
+        } else {
+            let ⟨full, less⟩ := found.right(last);
+            ⟨Inl(full), less⟩
+        }
+    }
+
+    theorem next_fine(file: LineFile): Fine(left(file), LineFile::next(file)) {
+        rw(LineFile::next);
+        if on: file.file.stopped { ⟨(), ()⟩ } else {
+            have some: 0 < left(file) := by ground(left, Input::left, on);
+            have finds: FoundEnd(left(keep_rest(file)), next_end((keep_rest(file)).file)) := next_end_finds((keep_rest(file)).file);
+            rw(keeps_left(file)) in finds;
+            match next_end((keep_rest(file)).file) generalizing (finds) {
+                (Ok(end), after) => piece_fine((keep_rest(file)) with { file = after }, end, left(file), finds, some),
+                (Err(_), _) => ⟨(), finds⟩,
+            }
+        }
+    }
+
+    theorem less(file: LineFile): Source::Less(left, file, LineFile::next(file)) {
+        have fine := next_fine(file);
+        match LineFile::next(file) generalizing (fine) {
+            (None, _) => (),
+            (Some(_), _) => fine.right,
+        }
+    }
+
+    theorem ends(file: LineFile): Text::EndsWell(LineFile::next(file), λ after => (LineFile::next(after)).fst = None) {
+        have fine := next_fine(file);
+        match LineFile::next(file) generalizing (fine) {
+            (None, _) => (),
+            (Some(piece), after) => match piece generalizing (fine) {
+                Ok(_) => match fine.left {
+                    Inl(full) => Inl(full),
+                    Inr(stopped) => Inr(nothing(after, stopped)),
+                },
+                Err(_) => (),
+            },
+        }
+    }
+}
+
+instance Read<LineFile> {
+    next := LineFile::next,
+    left := LineFile::left,
+    less := LineFile::less,
+}
+
+instance WholeLines<LineFile> { whole := LineFile::ends }
+
+// # The disk
+struct LineDisk {
+    inner: StandardDisk,
+}
+
+namespace LineDisk {
+    fn new(raw: LinuxDisk, page: Text) → LineDisk { LineDisk { inner: StandardDisk::new(raw, page) } }
+
+    fn open(self: &mut LineDisk, name: Text) → Result<LineFile, Error> {
+        let mut disk := self.inner;
+        match disk.number_of(name) {
+            Ok(number) => {
+                disk.busy := true;
+                self.inner := disk;
+                Ok(LineFile { file: Input::new(File { raw: Filling { raw: disk.raw, number: number, page: disk.page, used: 0 } }), given: 0 })
+            },
+            Err(why) => {
+                self.inner := disk;
+                Err(why)
+            },
+        }
+    }
+
+    fn close(self: &mut LineDisk, file: LineFile) {
+        let filling := file.file.inner.raw;
+        let mut disk := StandardDisk::new(filling.raw, filling.page);
+        let _ := disk.raw.close(filling.number);
+        self.inner := disk;
+    }
+}
+
+instance Files<LineDisk, LineFile> {
+    open := LineDisk::open,
+    close := LineDisk::close,
+}
+
+// # Two files, in a page of 8 bytes and one of 4
+namespace InSmallPages {
+    fn gave(texts: List<Text>) → List<Linux::Reply> {
+        match texts {
+            [] => [],
+            [t, ..rest] => [Linux::Reply { word: BitVec::ofNat(len(t)), bytes: t }, ..gave(rest)]
+        }
+    }
+
+    fn read(room: Nat, texts: List<Text>) → Reading {
+        let raw := LinuxDisk { thing: Thing { answers: gave(texts), asked: [] } };
+        (Read::all(LineFile { file: Input::new(File { raw: Filling { raw: raw, number: 3, page: replicate(room, 0), used: 0 } }), given: 0 })).fst
+    }
+
+    theorem whole_lines: read(8, [b"a b", b"c\nde", b"\nfgh", b"ij", b""]) = Reading { text: b"a bc\nde\nfghij", trouble: None } { Refl() }
+
+    theorem no_room: read(4, [b"ab\nc", b"de", b"f"]) = Reading { text: b"ab\n", trouble: Some(Error::long_line) } { Refl() }
+}
