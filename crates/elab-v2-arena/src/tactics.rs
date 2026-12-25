@@ -395,8 +395,7 @@ impl Elab<'_, '_> {
             self.a.rollback(mark);
             if awaited.is_some() { return e }
             let found = self.a.beta(found).unwrap_or(found);
-            let [expected, found] = self.format_both(expected, found);
-            e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
+            e.shown = Some(super::print::mismatched(self.format_both(expected, found)).into());
         }
         e
     }
@@ -405,10 +404,10 @@ impl Elab<'_, '_> {
     #[cold]
     pub(super) fn mismatch_at(&mut self, mut e: Box<Error>, about: &super::solve::Awaited) -> Box<Error> {
         let ctx = std::mem::replace(self.ctx, about.ctx.clone());
-        let [expected, found] = self.format_both(about.expected, about.found);
+        let both = self.format_both(about.expected, about.found);
         *self.ctx = ctx;
         e.span = about.span;
-        e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
+        e.shown = Some(super::print::mismatched(both).into());
         e
     }
 
@@ -611,7 +610,7 @@ impl Elab<'_, '_> {
         let names = self.context_names(self.ctx.len());
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
-            if self.ctx[idx].0.is_none() { continue }
+            if self.ctx[idx].0.is_none() || super::print::said_by_impl(&name) { continue }
             let ty = self.format_plain(self.ctx[idx].1, idx);
             // The parser gives names that begin with `#` to what has none.
             lines.push((name.ends_with('✝') || name.starts_with('#'), name, ty));
