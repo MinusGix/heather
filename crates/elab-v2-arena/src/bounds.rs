@@ -65,10 +65,48 @@ impl Module {
             let X::Path(path) = &ast[head].kind else { return None };
             let name = path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
             let id = self.call_head(&name)?;
-            if !self.families.get(&id)?.class { return None }
+            let count = match &ast[i].kind { X::Generic(_, args, _) | X::Call(_, args) => args.len(), _ => 0 };
+            if !self.families.get(&id).is_some_and(|f| f.class) && !self.is_for_all(id, count + 1) { return None }
             bounds.push((id, i));
         }
         Some((bounds, small))
+    }
+
+    /// `<A: Order + Decidable(<)>` where `Decidable` isn't imported.
+    #[cold]
+    fn unknown_bound(&self, ast: &s::Ast<'_>, ty: Index) -> Option<Box<Error>> {
+        let (mut todo, mut known, mut error) = (vec![ty], false, None);
+        if !matches!(ast[ty].kind, X::Binary(Binary::Add, ..)) { return None }
+        while let Some(i) = todo.pop() {
+            let head = match &ast[i].kind {
+                X::Binary(Binary::Add, a, b) => { todo.extend([*b, *a]); continue }
+                X::Generic(f, ..) | X::Call(f, _) => *f,
+                _ => i,
+            };
+            let X::Path(path) = &ast[head].kind else { continue };
+            let name = path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
+            match self.call_head(&name) {
+                Some(id) => known |= self.families.get(&id).is_some_and(|f| f.class),
+                None => error = error.or_else(|| self.withheld(&name).map(|e| e.at(ast[head].span))),
+            }
+        }
+        error.filter(|_| known)
+    }
+
+    /// Whether this is a name for instances of a class, one for each `x` and `y`, as
+    /// `Decidable(R)` is for `∀ x, y: A, Decide<R(x, y)>`.
+    pub(super) fn is_for_all(&self, id: u32, args: usize) -> bool {
+        let Some(&Some(body)) = self.definitions.get(id as usize) else { return false };
+        let db = self.db.borrow();
+        let mut at = db.view(body);
+        let mut inside = |tag| {
+            let mut n = 0;
+            while let Some(node) = at.filter(|n| n.tag == tag) { n += 1; at = node.children().nth(1).and_then(|t| db.view(t)); }
+            n
+        };
+        if inside(k1_arena::Tag::Lam) != args || inside(k1_arena::Tag::Pi) == 0 { return false }
+        while let Some(node) = at.filter(|n| n.tag == k1_arena::Tag::App) { at = node.children().next().and_then(|t| db.view(t)); }
+        at.is_some_and(|n| n.tag == k1_arena::Tag::Const && self.families.get(&n.operands[0]).is_some_and(|f| f.class))
     }
 
     /// The classes that this one needs, as in `class Order<A: Setoid>`. The list
@@ -110,7 +148,7 @@ impl Module {
     }
 
     /// Whether a class is this one, or extends it.
-    fn gives(&self, class: u32, wanted: u32) -> bool {
+    pub(super) fn gives(&self, class: u32, wanted: u32) -> bool {
         let mut todo = vec![class];
         while let Some(id) = todo.pop() {
             if id == wanted { return true }
@@ -122,11 +160,14 @@ impl Module {
     /// The bounds in an order where each one comes after what it needs. A need
     /// that no bound gives is a bound too, so `K: Order` has an `≈`.
     ///
-    /// One need can give another. `DecideLe` needs a `Preorder` and
+    /// One need can give another. `Compare` needs an `Order` and
     /// `JoinSemilattice` a `PartialOrder`, which is one. Then only the larger is
     /// added, so that `K` has one `<=`, whichever bound is written first.
-    fn with_needs(&self, mut bounds: Vec<Bound>) -> Vec<Bound> {
+    ///
+    /// What isn't a class comes last. The `<` in `Decidable(<)` is that of the others.
+    fn with_needs(&self, bounds: Vec<Bound>) -> Vec<Bound> {
         let mut out: Vec<Bound> = vec![];
+        let (mut bounds, last): (Vec<_>, Vec<_>) = bounds.into_iter().partition(|b| self.families.contains_key(&b.class));
         while !bounds.is_empty() {
             let missing = |b: &Bound| self.needs(b.class).into_iter().filter(|(n, _)| !out.iter().any(|b| self.gives(b.class, *n))).collect::<Vec<_>>();
             if let Some(i) = bounds.iter().position(|b| missing(b).is_empty()) {
@@ -151,6 +192,7 @@ impl Module {
                 None => out.push(bounds.remove(0)),
             }
         }
+        out.extend(last);
         out
     }
 
@@ -216,6 +258,9 @@ impl Module {
             }).collect();
             Some((i, p.kind.name, self.with_needs(bounds), small))
         }).collect();
+        for p in h.params[..n].iter().filter(|p| p.kind.mode == Mode::Annotated && resolved.iter().all(|r| r.1.span != p.kind.name.span)) {
+            if let Some(e) = self.unknown_bound(ast, p.kind.ty) { return Err(e) }
+        }
         if resolved.is_empty() { return Ok(()) }
         for (_, name, bounds, _) in &resolved { self.one_meaning_each(ast, *name, bounds)?; }
         let mut params = h.params.clone();

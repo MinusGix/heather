@@ -55,12 +55,12 @@ namespace Matrix<K>({ m, n: ℕ }) {
 }
 
 // `solve` for several right sides at once, the columns of `B`.
-fn solve_all<K: CommRing + DecidableField>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, m, p>) →
+fn Matrix::solve_all<K: CommRing + DecidableField>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, m, p>) →
     (∃ X: Matrix<K, n, p>, A * X ≈ B) ∨ (∃ y: Vector<K, m>, Aᵀ * y ≈ 0 ∧ ∃ j: ℕ, ∃ inside: j < p, B.column(j).dot(y) ≈ 1)
 {
     match p generalizing (B) {
         0 => Inl(⟨0, λ i j row column => false_elim(by omega)⟩),
-        k + 1 with (before) => match solve(A, B.column(k)) {
+        k + 1 with (before) => match A.solve(B.column(k)) {
             none(y, gone, one) => Inr(⟨y, gone, k, by omega, one⟩),
             solution(x, right) => match before(B.before_last) {
                 Inr(⟨y, gone, j, inside, one⟩) => Inr(⟨y, gone, j, by omega, by rw(-Matrix::before_last_column, one)⟩),
@@ -100,7 +100,7 @@ theorem only_zero<K: CommRing>(collapse: (1: K) ≈ 0, x: K): x ≈ 0 {
 
 // If `A * B` is the identity, `B * A` is, too.
 theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<K, n, n>, right: A * B ≈ Matrix::identity): B * A ≈ Matrix::identity {
-    match solve_all(B, Matrix::identity) {
+    match B.solve_all(Matrix::identity) {
         // Then `C` is `A`, since `A * (B * C)` is both.
         Inl(⟨C, inverse⟩) => {
             have same: A * (B * C) ≈ C := by rw(-Matrix::mul_assoc(A, B, C), right, Matrix::identity_mul);
@@ -139,7 +139,7 @@ inductive Inverse<K: CommRing, n: ℕ>(A: Matrix<K, n, n>) {
 }
 
 fn Matrix::inverse<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>) → Inverse<K, n>(A) {
-    match solve_all(A, Matrix::identity) {
+    match A.solve_all(Matrix::identity) {
         Inl(⟨B, right⟩) => Inverse::found(B, right, A.other_side(B, right)),
         Inr(⟨y, gone, j, inside, one⟩) => Inverse::none(y, gone, j, inside, K.trans(K.symm(y.unit_dot(j, inside)), one)),
     }
@@ -158,9 +158,9 @@ theorem Matrix::solution_iff<K: CommRing + DecidableField>({ n: ℕ }, A, B: Mat
 
 // # An example
 
-fn Inverse::finds<K: CommRing>({ n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<K, n, n> }, s: Inverse<K, n>(A), B: Matrix<K, n, n>) → Bool {
+fn Inverse::finds<K: CommRing + Decidable(≈)>({ n: ℕ }, { A: Matrix<K, n, n> }, s: Inverse<K, n>(A), B: Matrix<K, n, n>) → Bool {
     match s {
-        found(C, _, _) => or_bit(Matrix::same_or_not(test, C, B)),
+        found(C, _, _) => if C ≈ B { true } else { false },
         none(_, _, _, _, _) => false,
     }
 }

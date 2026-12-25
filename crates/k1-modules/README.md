@@ -127,9 +127,9 @@ declaration, and `Contents::check` compares:
 - **Every kernel that has imports**, once a module is done and before anything is
   taken from it. That is each thread on its own, and the editor.
   It doesn't matter how an import got there.
-- **Every module from the cache.** Its segment names the imports that its statements,
-  definitions and proofs mention, with one hash for what they were. If that isn't what they
-  are now, the module is checked again, whatever its key says.
+- **Every module from the cache.** Its segment names the imports that it loaded, with one
+  hash for what they were. If that isn't what they are now, the module is checked again,
+  whatever its key says.
 
 The keys below use the same hashes. The library takes as long to check as without all this.
 
@@ -141,6 +141,8 @@ hash of what its imports offered, what it offers itself, and how many
 declarations and axioms it has. If both hashes are the same as before, the
 module is still correct and offers the same, so it is neither parsed nor
 opened. An edit of a proof or a comment therefore stops at the edited module.
+If only what the imports offer has changed, the module is opened, and its segment says whether
+it has to be checked again ([below](#what-a-module-saw)).
 A module that has to be checked again needs the declarations of its imports,
 so those are opened from their segments. What a module offers includes its
 proofs only if there is an axiom among them or their imports.
@@ -229,11 +231,40 @@ The value of a default means what its own module says, and the parameters of
 (`Learned` in `crates/elab-v2-arena/src/hydration.rs`), and they count for the
 interface of the declaration. So no import is ever elaborated again.
 
-Independent flat dependencies and their empty forwarding facades support per-slot
-read validation. The slots that a client reads include all that its imports can
-unfold to. Other graphs retain aggregate interface dependencies
-and registry read stamps. A live tactic client with imported axioms also
-pins opaque proof hashes to prevent stale assumption audits.
+### What a module saw
+
+A new theorem in a basic module concerns nobody yet, so its importers stay as they are:
+
+```heather
+// list.hthr
+theorem new_one(xs: List<A>): xs ++ [] = xs { … }     // new
+// user.hthr, which imports list.hthr
+theorem t(xs: List<A>): len(xs) = len(xs) { … }       // not checked again
+```
+
+The elaborator asks its imports for every name, also for one that it knows, and gets nothing
+that it didn't ask for. So the segment of a module says what it asked and what it saw
+([`seen.rs`](src/seen.rs)), and it is used again while all of that is the same:
+
+- the declarations that it loaded, their order, and whether they are private or unselected,
+- what each name meant, also a name that meant nothing: `Inner::f` before `f` in
+  `namespace Inner`. So a new name that hides another one or makes it ambiguous counts,
+- the instances of each class that it searched, and each table of rules that it read.
+
+The key has only what a module depends on without asking: its own text, the names of its
+imports and what they rest on, operators, installed arithmetic, and the rules for laws. A
+module that uses `grind` or a tactic written in Heather has all that its imports offer in its key,
+since nobody knows what those look at.
+
+Inside a segment, declarations are numbered by what it loaded. So no number changes when an
+import has one more. A new check could still give other numbers, if it guesses from the text
+that a new name might be needed and loads it early. They stand for the same. If the imports did change something, the new result takes the place of the
+old one, and that one stays as `*.old.k1s`. An edit that is undone costs nothing, and neither does
+going back and forth between two branches.
+
+A module that imports another one that it didn't before still changes the keys of all that come after it.
+A live tactic client with imported axioms also pins opaque proof hashes to prevent stale
+assumption audits.
 
 Every key in the cache starts with `KEY` (`src/lib.rs`), a hash of the checker's own sources.
 `build.rs` computes it, so nobody has to change it by hand, and two branches can't

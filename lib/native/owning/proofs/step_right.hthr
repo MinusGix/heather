@@ -1,4 +1,5 @@
 // **`Step_right`: the new program does what the old one does, or it runs out.**
+import native::entrance;
 import self::starting;
 
 namespace Native {
@@ -90,7 +91,7 @@ namespace Native {
             }
 
             // It calls only routines that are as they were, so it does the same.
-            theorem still_goes(D0, D: Does(), plans: Plans(), same_: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (x: Left(f.ways)) → D0(f, v, x) → D(f, v, x), outs: Ways(), ts: Scope(), c: Code(outs, ts)): changes(plans, outs, ts, c) == false → (e: Env(ts)) → (r: Left(outs)) → Native::Goes(D0, outs, ts, c)(e, r) → Native::Goes(D, outs, ts, c)(e, r) {
+            theorem still_goes(D0, D: Does(), plans: Plans(), same_: (f: Native::Routine) → plans(f.name) == None → is_door(f) == false → (v: Vals(f.params)) → (x: Left(f.ways)) → D0(f, v, x) → D(f, v, x), outs: Ways(), ts: Scope(), c: Code(outs, ts)): changes(plans, outs, ts, c) == false → (e: Env(ts)) → (r: Left(outs)) → Native::Goes(D0, outs, ts, c)(e, r) → Native::Goes(D, outs, ts, c)(e, r) {
                 match c {
                     jump(_, _, _, _, _) => |_, e, r, h| h,
                     set(outs, ts, o, xs, _) with (rest) => |no, e, r, h| (h.fst, rest((set_changes(o, _)(no)).fst, _, r, h.snd)),
@@ -106,7 +107,10 @@ namespace Native {
                         let b = both_false(_, _, none);
                         rounds_same(_, _, |s, x| body(b.snd, push_vals(us)(ts, e, s), x), _, r, h)
                     },
-                    call(outs, ts, f, xs, ls) => |none, e, r, h| ⟨h.witness, (same_(f, no_plan(_)(none), _, h.witness, h.proof.fst), h.proof.snd)⟩
+                    call(outs, ts, f, xs, ls) => |none, e, r, h| {
+                        let b = both_false(_, _, none);
+                        ⟨h.witness, (same_(f, no_plan(_)(b.fst), b.snd, _, h.witness, h.proof.fst), h.proof.snd)⟩
+                    }
                 }
             }
 
@@ -142,13 +146,13 @@ namespace Native {
                         let b = both_false(_, _, none);
                         body(b.snd, push_vals(us)(ts, e, a.witness), n, w, a.proof.snd)
                     },
-                    call(_, _, f, _, _) => |none, e, n, w, a| quiet(f, no_plan(_)(none), _, n, a.witness, a.proof.fst)
+                    call(_, _, f, _, _) => |none, e, n, w, a| quiet(f, no_plan(_)((both_false(_, _, none)).fst), _, n, a.witness, a.proof.fst)
                 }
             }
 
             // # Routines without a plan, for calls that go so deep
             struct Same_there(p, q: Program(), plans: Plans(), depth: Nat) {
-                same_: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → Returns(q)(f, v, x),
+                same_: (f: Native::Routine) → plans(f.name) == None → is_door(f) == false → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → Returns(q)(f, v, x),
                 quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → Asks_to(p, depth)(f, v, n, w) → Empty
             }
 
@@ -160,9 +164,9 @@ namespace Native {
                 }
             }
 
-            theorem given_runs(p, q: Program(), f: Native::Routine, q_none: q(f) == None, v: Vals(f.params), x: Left(f.ways), h: Gives(f, given(f), v, x)): Returns(q)(f, v, x) { ⟨1, carry(|b: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, 0), f, b, v, x), _, _, q_none.symm, h)⟩ }
+            theorem given_runs(p, q: Program(), f: Native::Routine, q_none: q(f) == None, v: Vals(f.params), x: Left(f.ways), h: Gives(f, given(f), v, x)): Returns(q)(f, v, x) { ⟨1, carry(|b: Option<Code(f.ways, Table::of_list(f.params))>| RunsOnce(RunsTo(q, 0), f, b, v, x), _, _, q_none.symm, Inl(h))⟩ }
 
-            theorem gives_some(f: Native::Routine, d: Option<Vals(f.params) → Left(f.ways)>, v: Vals(f.params), x: Left(f.ways)): Gives(f, d, v, x) → Option::IsSome(d) {
+            theorem gives_some(f: Native::Routine, d: Option<Vals(f.params) → Option<Left(f.ways)>>, v: Vals(f.params), x: Left(f.ways)): Gives(f, d, v, x) → Option::IsSome(d) {
                 match d {
                     None => |no| false_elim(no),
                     Some(_) => |_| ()
@@ -171,10 +175,13 @@ namespace Native {
 
             theorem same_there(C: Heap_code, p, q: Program(), plans: Plans(), step_: Step_of(C, p, q, plans), depth: Nat): Same_there(p, q, plans, depth) {
                 match depth {
-                    Zero => Same_there::mk(|_, _, _, _, no| false_elim(no), |_, _, _, _, _, no| no),
-                    Succ(d) with (ih) => Same_there::mk(|f, none, v, x| {
+                    Zero => Same_there::mk(|_, _, _, _, _, no| false_elim(no), |_, _, _, _, _, no| no),
+                    Succ(d) with (ih) => Same_there::mk(|f, none, no_door, v, x| {
                         have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → RunsOnce(RunsTo(p, d), f, b, v, x) → Returns(q)(f, v, x) = |b| match b {
-                            None => |is, h| given_runs(p, q, f, (step_.outside_(f, is, gives_some(f, given(f), v, x, h))).snd, v, x, h),
+                            None => |is, h| match h {
+                                Inl(h) => given_runs(p, q, f, (step_.outside_(f, is, gives_some(f, given(f), v, x, h))).snd, v, x, h),
+                                Inr(h) => impossible_tf((opens_door(RunsTo(p, d), f, v, x, h.snd)).symm.trans(no_door))
+                            },
                             Some(c) => |is, h| {
                                 let made = made_plain(plans(f.name), none)(step_.code_(f, c, is));
                                 returns_right(q, f, c, made.fst, v, x, still_goes(RunsTo(p, d), Returns(q), plans, ih.same_, f.ways, Table::of_list(f.params), c)(made.snd, start(f.params, v), x, h))
@@ -347,7 +354,10 @@ namespace Native {
                         let sent = sent_blocks(true, f.params)(takes, blocks);
                         have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → Or<Exists<Left(f.ways)>(|x| RunsOnce(RunsTo(p, d), f, b, v, x)), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<pow(2, 64) <= n, Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w)>))> → Or<Exists<Left(f.ways)>(|x| Pair<RunsOnce(RunsTo(p, d), f, b, v, x), Came_back(C, Returns(q), K.is_, f, m, was, sent, new, x)>), Ran_out(C, Returns(q), K, Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v), f, m, was, sent, new)> = |b| match b {
                             None => |is, gets| match gets {
-                                Inl(x) => Option::none_ne_some(takes, (step_.outside_(f, is, gives_some(f, given(f), v, x.witness, x.proof))).fst.symm.trans(plan), _),
+                                Inl(x) => match x.proof {
+                                    Inl(h) => Option::none_ne_some(takes, (step_.outside_(f, is, gives_some(f, given(f), v, x.witness, h))).fst.symm.trans(plan), _),
+                                    Inr(h) => impossible_tf((opens_door(RunsTo(p, d), f, v, x.witness, h.snd)).symm.trans(step_.names_(f.name, takes, plan)))
+                                },
                                 Inr(no) => false_elim(no.proof.proof.snd)
                             },
                             Some(c) => |is, gets| routine_right(C, p, q, plans, K, step_, d, calls, f, takes, c, made(plans(f.name), takes, plan)(step_.code_(f, c, is)), v, gets, m, was, holds, new, blocks, k, apart)

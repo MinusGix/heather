@@ -25,6 +25,20 @@ pub(super) struct Shape { family: u32, levels: u32, params: Vec<Local>, pub cons
 /// are fields.
 type Built = (Local, Vec<(Local, Local)>, usize);
 
+/// A term that the search for a place for an equation is in.
+struct Walked {
+    term: Local,
+    /// How much there is left to do after it.
+    rest: usize,
+    /// The innermost guard around it, and how many guards there were before it.
+    around: usize,
+    guards: usize,
+    /// Whether it is in a use of a theorem, where only equations count.
+    theorem: bool,
+    /// The outermost guard that kept something in it.
+    kept_by: usize,
+}
+
 impl Ground<'_, '_, '_> {
     // Types.
 
@@ -426,65 +440,47 @@ impl Ground<'_, '_, '_> {
         // whether one of them is a theorem.
         let mut guards: Vec<(Local, usize)> = vec![];
         let mut todo = vec![(x, 0, false)];
-        // The terms that the walk is in, and what is left to do after each.
-        let mut within: Vec<(Local, usize)> = vec![];
-        let mut guarded = HashSet::default();
+        // The terms that the walk is in.
+        let mut within: Vec<Walked> = vec![];
+        // For what was looked at under a guard, the outermost guard that kept something in it.
+        let mut guarded: HashMap<(Local, usize), usize> = HashMap::default();
         loop {
-            while let Some(&(x, rest)) = within.last() && rest == todo.len() { done.insert(x); within.pop(); }
+            while let Some(w) = within.last() && w.rest == todo.len() {
+                // If all that is kept here is kept by a guard inside, the ones around change nothing.
+                if !w.theorem && w.kept_by > w.guards { done.insert(w.term); }
+                let kept_by = w.kept_by;
+                if w.around != 0 { guarded.insert((w.term, w.around), kept_by); }
+                within.pop();
+                if let Some(outer) = within.last_mut() { outer.kept_by = outer.kept_by.min(kept_by); }
+            }
             let Some((x, around, theorem)) = todo.pop() else { break };
             // What has no place for an equation has none under a guard either.
-            if done.contains(&x) || around != 0 && !guarded.insert((x, around)) { continue }
-            if around == 0 { within.push((x, todo.len())); }
+            if done.contains(&x) { continue }
+            if around != 0 && let Some(&kept_by) = guarded.get(&(x, around)) {
+                if let Some(outer) = within.last_mut() { outer.kept_by = outer.kept_by.min(kept_by); }
+                continue
+            }
+            within.push(Walked { term: x, rest: todo.len(), around, theorem, guards: guards.len(), kept_by: usize::MAX });
             self.el.a.tick(0)?;
-            if let Some(&i) = s.index.get(&x) {
+            let found = match s.index.get(&x) {
+                Some(&i) => Some(s.equations[i]),
+                None if theorem => None,
+                None => self.law_at(s, x)?,
+            };
+            if let Some(e) = found {
                 let mut at = around;
                 while at > 0 {
                     let (call, next) = guards[at - 1];
                     if self.is_fixed(call, x)? { break }
                     at = next;
                 }
-                if at == 0 { return Ok(Some(s.equations[i])) }
+                if at == 0 { return Ok(Some(e)) }
+                if let Some(w) = within.last_mut() { w.kept_by = w.kept_by.min(at); }
             }
             if theorem {
                 todo.extend(self.el.a.get(x).children().map(|y| (y, around, true)));
                 continue;
             }
-            if self.el.a.is_closed(x) && let N::App(..) = self.el.a.get(x) {
-                let (h, args) = self.el.a.head_args(x);
-                if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Beq) && let [ty, test, a, b] = args[..] && a == b
-                    && let Some(proof) = self.law_field("same", ty, test, &[a])?
-                {
-                    return Ok(Some(Equation { ty: self.boolean, left: x, right: self.truth[1], proof }));
-                }
-                if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Plus) && let [a, b] = args[..] {
-                    let zero = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(0));
-                    let found = if zero(self, a) { Some((b, "Ground::zero_left")) } else if zero(self, b) { Some((a, "Ground::zero_right")) } else { None };
-                    if let Some((right, law)) = found {
-                        let ty = self.el.a.put(N::Nat)?;
-                        return Ok(Some(Equation { ty, left: x, right, proof: self.call(law, &[right])? }));
-                    }
-                }
-                // A constant factor comes first.
-                if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Times) && let [a, b] = args[..] {
-                    let constant = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(_) | N::Big(_));
-                    if constant(self, b) && !constant(self, a) {
-                        let ty = self.el.a.put(N::Nat)?;
-                        let turned = self.operation(Known::Times, &[b, a])?;
-                        return Ok(Some(Equation { ty, left: x, right: self.value(turned)?, proof: self.call("Ground::turned", &[a, b])? }));
-                    }
-                }
-                // Both compute on the first bit. The second can be the known one.
-                if let N::Global(id, _) = h && let Some(k @ (Known::Or | Known::And)) = self.known.get(&id).copied()
-                    && let [a, b] = args[..] && self.truth.contains(&b)
-                {
-                    let right = if (b == self.truth[1]) == (k == Known::Or) { b } else { a };
-                    let proof = self.call(if k == Known::Or { "Ground::or_right" } else { "Ground::and_right" }, &[a, b])?;
-                    return Ok(Some(Equation { ty: self.boolean, left: x, right, proof }));
-                }
-            }
-            if self.el.a.is_closed(x) && let Some(e) = self.number_of_word(x)? { return Ok(Some(e)) }
-            if self.el.a.is_closed(x) && let Some(e) = self.digits(s, x)? { return Ok(Some(e)) }
-            if !self.rules.is_empty() && self.el.a.is_closed(x) && let Some(e) = self.rule_at(s, x)? { return Ok(Some(e)) }
             let mut inner = around;
             if self.is_guarded(x)? {
                 guards.push((x, around));
@@ -495,6 +491,67 @@ impl Ground<'_, '_, '_> {
             todo.extend(self.telling(x)?.map(|y| (y, inner, theorem)));
         }
         Ok(None)
+    }
+
+    /// An equation for `x` that isn't one of the facts: a law of the numbers
+    /// or tests, or a rule.
+    fn law_at(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
+        if !self.el.a.is_closed(x) { return Ok(None) }
+        if let N::App(..) = self.el.a.get(x) {
+            let (h, args) = self.el.a.head_args(x);
+            if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Beq) && let [ty, test, a, b] = args[..] && a == b
+                && let Some(proof) = self.law_field("same", ty, test, &[a])?
+            {
+                return Ok(Some(Equation { ty: self.boolean, left: x, right: self.truth[1], proof }));
+            }
+            if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Plus) && let [a, b] = args[..] {
+                let zero = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(0));
+                let found = if zero(self, a) { Some((b, "Ground::zero_left")) } else if zero(self, b) { Some((a, "Ground::zero_right")) } else { None };
+                if let Some((right, law)) = found {
+                    let ty = self.el.a.put(N::Nat)?;
+                    return Ok(Some(Equation { ty, left: x, right, proof: self.call(law, &[right])? }));
+                }
+            }
+            // A constant factor comes first.
+            if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Times) && let [a, b] = args[..] {
+                let constant = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(_) | N::Big(_));
+                if constant(self, b) && !constant(self, a) {
+                    let ty = self.el.a.put(N::Nat)?;
+                    let turned = self.operation(Known::Times, &[b, a])?;
+                    return Ok(Some(Equation { ty, left: x, right: self.value(turned)?, proof: self.call("Ground::turned", &[a, b])? }));
+                }
+            }
+            // Both compute on the first bit. The second can be the known one.
+            if let N::Global(id, _) = h && let Some(k @ (Known::Or | Known::And)) = self.known.get(&id).copied()
+                && let [a, b] = args[..] && self.truth.contains(&b)
+            {
+                let right = if (b == self.truth[1]) == (k == Known::Or) { b } else { a };
+                let proof = self.call(if k == Known::Or { "Ground::or_right" } else { "Ground::and_right" }, &[a, b])?;
+                return Ok(Some(Equation { ty: self.boolean, left: x, right, proof }));
+            }
+        }
+        if let Some(e) = self.told_value(s, x)? { return Ok(Some(e)) }
+        if let Some(e) = self.number_of_word(x)? { return Ok(Some(e)) }
+        if let Some(e) = self.digits(s, x)? { return Ok(Some(e)) }
+        if !self.rules.is_empty() && let Some(e) = self.rule_at(s, x)? { return Ok(Some(e)) }
+        Ok(None)
+    }
+
+    /// `if h: c` for a `c` with a known value. The proof of that is `h`.
+    fn told_value(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
+        let Some(c) = self.told(x)? else { return Ok(None) };
+        let Some(e) = s.index.get(&c).map(|&i| s.equations[i]) else { return Ok(None) };
+        let (N::App(call, _), Some(ty)) = (self.el.a.get(x), self.type_of(x)?) else { return Ok(None) };
+        let (N::App(f, _), (N::Rec(id, _), _)) = (self.el.a.get(call), self.el.a.head_args(call)) else { return Ok(None) };
+        let Some((_, family)) = self.recursion(id) else { return Ok(None) };
+        if self.made(family, e.right)?.is_none() { return Ok(None) }
+        let motive = self.motive_of(e.ty, c, |g, y, path| {
+            let there = g.el.a.apply(f, &[y, path])?;
+            g.equal(ty, x, there)
+        })?;
+        let same = self.el.a.put(N::Refl(ty, x))?;
+        let right = self.el.a.apply(f, &[e.right, e.proof])?;
+        Ok(Some(Equation { ty, left: x, right: self.value(right)?, proof: self.el.a.put(N::J(motive, same, e.proof))? }))
     }
 
     /// The number of a word that was made from a number.
@@ -782,7 +839,12 @@ impl Ground<'_, '_, '_> {
         let (mut left, mut right) = (x, y);
         let mut proof = proof;
         // Replace a variable first, and never a value.
-        let flip = ry > rx;
+        let mut flip = ry > rx;
+        // Of two that are as simple, keep the one that the type of a third value needs.
+        if rx.0 != 0 && (rx.0, rx.1) == (ry.0, ry.1) {
+            let (from, to) = if flip { (y, x) } else { (x, y) };
+            if self.is_in_types(from)? && !self.is_in_types(to)? { flip = !flip }
+        }
         if flip { proof = self.turned(ty, x, proof)?; (left, right) = (y, x); }
         // A call that waits for the left side brings it back when it is opened.
         if self.touches(right, left)? {
@@ -830,13 +892,25 @@ impl Ground<'_, '_, '_> {
         Ok(None)
     }
 
+    /// Whether the type of a value that isn't a proof has `part` in it.
+    fn is_in_types(&mut self, part: Local) -> Result<bool> {
+        for v in self.context.iter().chain(&self.scope).copied().collect::<Vec<_>>() {
+            let N::Meta(m) = self.el.a.get(v) else { continue };
+            let ty = self.el.a.meta_type(m);
+            if self.occurs(ty, part)? && !self.el.a.one_value(self.el.module, ty) && !self.claims(ty)? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
     /// Whether `x` mentions `part`, or a call in it waits for something that does.
     fn touches(&mut self, x: Local, part: Local) -> Result<bool> {
         let mut todo = vec![x];
         let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
             if x == part { return Ok(true) }
-            if !self.may_wait_for(x, part)? || !seen.insert(x) || self.is_fixed(x, part)? { continue }
+            if !self.may_wait_for(x, part)? || !seen.insert(x) { continue }
+            if self.told(x)? == Some(part) { return Ok(true) }
+            if self.is_fixed(x, part)? { continue }
             self.el.a.tick(0)?;
             todo.extend(self.telling(x)?);
             todo.extend(self.blocked.get(&x));

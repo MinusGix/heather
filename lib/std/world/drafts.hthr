@@ -13,7 +13,7 @@ import std::core::result;
 import std::tactic::ground;
 
 // `F` is a draft.
-class Drafts<D, F> {
+class Drafts<D: Type, F: Type> {
     // It starts empty. The name says where it will go.
     draft: &mut D → Text → Result<F, Error>,
     // From now on the name stands for what was written, if this works.

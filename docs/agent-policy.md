@@ -12,6 +12,16 @@ compare it with the one before and look for the rule that covers both. After the
 
 At the end, write down what works now, with an example, what doesn't yet, and where to go on.
 
+## Take the initiative
+
+Minus, 2026-12-24: "we really should make so these sessions can take more initiative […] Raising things is very valuable, but manual affirmation not always."
+
+- **Go on with what you'd recommend, and say so.** Raise the question with your answer to it, write both into [the questions](questions.md), and build. What is in a commit of its own can be taken back.
+- **An answer in [questions.md](questions.md) is Minus's answer.** The session that coordinates writes it down there with the words. Nobody has to hear it again in their own chat.
+- **Stop and ask only for** a change of the kernels, a new rule of the language that no question has settled, deleting what somebody else made, and anything outside of this repository. Also when two ways are so different that the wrong one costs a day. Then do what doesn't depend on it.
+- **Merging is the coordinator's part.** Push your own branch, say "ready" with what you ran, and go on with the next piece, without waiting for the merge.
+- **A new kind of work gets a new session,** with a brief that says the goal, where to begin, who has the files beside it, and this section. A session that has finished its piece and has a long history behind it isn't the best place for the next one.
+
 ## 1. Build foundations before they are missing
 
 The language, the kernel and the tooling get their proper general design before other work is stuck without it. Start

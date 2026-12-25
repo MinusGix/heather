@@ -1,6 +1,6 @@
 ---
 title: A new theorem shouldn't make every importer be checked again
-status: open
+status: closed
 labels: [tooling, caching, performance, lost-in-cutover]
 area: infrastructure
 created: 2026-10-24
@@ -43,3 +43,13 @@ In the example only `a.hthr` is checked again, and a theorem that makes a name a
 gets that importer checked.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/early-cutoff-registry-and-order-granularity.md`.
+
+## Log
+
+- 2026-12-24: Built, see "What a module saw" in `crates/k1-modules/README.md`. A new theorem in `data/list/list.hthr` has 2 of 1,220 modules
+  checked again, where it was 1,048 (54 s before, 2.1 s now). In `num/nat.hthr` it is 4, from 1,159. With new names in 40 modules at once, all 2,639 files that a check
+  from an empty cache writes were the same. Random edits (`a_module_that_sees_the_same_is_the_same`) and direct cases
+  (`a_new_name_reaches_who_asked_for_it`) compare with an empty cache too. Of five mistakes that I put in on purpose, those two tests find each one.
+  What still has more checked than needed: a module that uses `grind` or a tactic written in Heather depends on all that its
+  imports offer, and a module that imports one more changes the key of all that come after it.
+  Those and the opening itself are in [[importers-open-to-see-that-nothing-changed]].

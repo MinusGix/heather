@@ -27,10 +27,6 @@ inst fn nat_linear_order() → Relation::LinearOrder<Nat>(Le) { Relation::Linear
 
 inst fn int_linear_order() → Relation::LinearOrder<Int>(iLe) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(ile_refl, ile_trans), ile_antisym), ile_total) }
 
-inst fn nat_le_decidable() → DecidableRel<Nat>(Le) { DecidableRel::mk(le_decb) }
-
-inst fn int_le_decidable() → DecidableRel<Int>(iLe) { DecidableRel::mk(ile_dec) }
-
 fn eq_then_rel<A>(r: A → A → Sort) → Trans<A>(RelId<A>, r, r) { Trans::mk(λ x y z h p => J(|a: A, e: y == a| r(a, z), p, h.symm)) }
 
 fn rel_then_eq<A>(r: A → A → Sort) → Trans<A>(r, RelId<A>, r) { Trans::mk(λ x y z h p => J(|a: A, e: y == a| r(x, a), h, p)) }

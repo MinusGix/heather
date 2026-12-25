@@ -38,3 +38,22 @@ theorem Loop::words_done<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }
 theorem Loop::words_keep<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<Pair<u64, S>, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), Holds: S → Sort, keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(s) → Holds(body(i, s, low)), i: u64, s: S, start: Holds(s)): Holds(Loop::run(l, (i, s))) {
     Loop::repeat_rule(l, same, λ p => Holds(p.snd), Holds, λ p low held => keeps(p.fst, p.snd, low, held), λ _ _ held => held, (i, s), start)
 }
+
+// **Two loops over the same numbers, side by side.** If each round keeps `Both`, it holds at the end. So a program with one
+// kind of value does what the one with another kind does.
+theorem Loop::words_both<S, T>({ n: u64 }, { f: (i: u64) → S → i < n → S }, { g: (i: u64) → T → i < n → T }, l: Loop<Pair<u64, S>, S>, is_f: l = Loop::count_by(BitVec::op_count(n := 64), n, f), m: Loop<Pair<u64, T>, T>, is_g: m = Loop::count_by(BitVec::op_count(n := 64), n, g), Both: Nat → S → T → Sort, round: ∀ i: u64, ∀ s: S, ∀ t: T, ∀ low: i < n, Both(i.toNat(), s, t) → Both(Succ(i.toNat()), f(i, s, low), g(i, t, low)), left: Nat): ∀ i: u64, ∀ s: S, ∀ t: T, i.toNat() + left = n.toNat() → Both(i.toNat(), s, t) → Both(n.toNat(), Loop::run(l, (i, s)), Loop::run(m, (i, t))) {
+    match left {
+        Zero => λ i s t last both => {
+            have over: ¬(i < n) := λ no => by omega;
+            have all: i.toNat() = n.toNat() := by omega;
+            rw(Loop::words_done(l, is_f, i, s, over), Loop::words_done(m, is_g, i, t, over), -all);
+            both
+        },
+        Succ(left) with (ih) => λ i s t more both => {
+            have low: i < n := by omega;
+            have next: (i + 1).toNat() = Succ(i.toNat()) := by omega;
+            rw(Loop::words_next(l, is_f, i, s, low), Loop::words_next(m, is_g, i, t, low));
+            ih(i + 1, _, _, by omega, eq_subst_l(λ(k: Nat) => Both(k, f(i, s, low), g(i, t, low)), next.symm, round(i, s, t, low, both)))
+        }
+    }
+}

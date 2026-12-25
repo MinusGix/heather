@@ -49,6 +49,10 @@ impl<'a> Contents<'a> {
         Self { names, rows }
     }
 
+    pub fn interface(&self, slot: usize) -> Hash { let row = &self.rows[slot]; row.segment.declarations()[row.local].interface }
+
+    pub fn is_private(&self, slot: usize) -> bool { self.rows[slot].segment.private.contains(&self.names[slot].name) }
+
     /// Compare all imports that a module has loaded. Whoever takes something
     /// from the kernel of that module has to ask this first.
     pub fn check(&self, m: &Module) -> Result<()> {
@@ -77,27 +81,19 @@ impl<'a> Contents<'a> {
     }
 
     /// The content of what a module declares itself, in the slots after its
-    /// imports, and the imports that are mentioned there. `rows` has their
-    /// names and kinds.
-    pub fn own(&self, m: &Module, names: &[Symbol], rows: &[super::Row]) -> Result<(Vec<Hash>, BTreeSet<u32>)> {
+    /// imports. `rows` has the names and kinds.
+    pub fn own(&self, m: &Module, names: &[Symbol], rows: &[super::Row]) -> Result<Vec<Hash>> {
         let arena = m.arena();
         let mut speller = arena.speller();
         let first = self.rows.len();
         let mut found: Vec<Hash> = Vec::with_capacity(rows.len());
-        let mut used = BTreeSet::new();
         while let Some((_, tag, _)) = rows.get(found.len()) {
             let i = found.len();
             let width = 1 + rows[i + 1..].iter().take_while(|row| row.1 == nominal::GENERATED).count();
             write(&mut speller, first + i..first + i + width, *tag == MODULE_OPAQUE, names,
                 |id| if id < first { self.rows[id].hash() } else { found[id - first] })?;
             found.extend(hashes(&speller.bytes, width));
-            used.extend(speller.constants().iter().filter(|&&id| (id as usize) < first));
         }
-        Ok((found, used))
-    }
-
-    /// One hash for the content of some imports.
-    pub fn of<'s>(&self, slots: impl IntoIterator<Item = &'s u32>) -> Hash {
-        digest(&slots.into_iter().flat_map(|&i| self.rows[i as usize].hash()).collect::<Vec<_>>())
+        Ok(found)
     }
 }
