@@ -440,7 +440,8 @@ impl Questions {
         let advice = if mentions_nat { "\nA `Nat` can be larger than any register. Use a word, such as `u64`" } else { "" };
         // The module can have a name that nobody wrote.
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(self.unread(client, module, "", &path, said(e)) + advice)))?;
+        let term = asked(&path, &signature);
+        let mut trial = ask(client, "read the function", &self.question(&format!("    fn code → Native({term}) {{ by read }}\n    fn guard → Guard(code) {{ by read }}\n"))).map_err(|e| refuse(&(self.unread(client, module, "", &term, said(e)) + advice)))?;
         // issues/native-reader-long-functions.md
         if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
@@ -467,7 +468,7 @@ impl Questions {
         let names: String = params.iter().enumerate().map(|(i, p)| if p.name == "_" { format!(", arg{}", i + 1) } else { format!(", {}", p.name) }).collect();
         for (i, p) in params.iter_mut().enumerate() {
             let Proofs::Assumed(reason) = &mut p.proofs else { continue };
-            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
+            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({term}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
         Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
@@ -649,10 +650,19 @@ fn refusal(export: &Export<'_>, why: &str) -> io::Error { io::Error::other((expo
 
 /// A function in the compiler's language, and the tests of its preconditions.
 fn natives(f: &Compiled<'_>, code: &Code) -> String {
-    let Compiled { name, before, after, path, .. } = f;
+    let Compiled { name, before, after, path, signature, .. } = f;
     let tests = if f.guard.is_some() { format!("    fn {name}::tests → Guard({name}::native) {{ by read }}\n\n") } else { String::new() };
-    native_of(name, before, path, code.native(f)) + after + &tests
+    // What calls `main` for a program was written for it, and takes something.
+    let path = if before.is_empty() { asked(path, signature) } else { path.clone() };
+    native_of(name, before, &path, code.native(f)) + after + &tests
 }
+
+/// Whether a function is declared as `fn seven() → u8`, so that `seven()` is what it gives. `fn seven → u8` is
+/// a value, and with parameters it is the function itself that is meant.
+fn takes_brackets(source: &str) -> bool { source.split(['→', '{']).next().unwrap_or_default().split("->").next().unwrap_or_default().trim_end().ends_with("()") }
+
+/// How the reader is asked about a function.
+fn asked(path: &str, signature: &str) -> String { if takes_brackets(signature) { format!("{path}()") } else { path.to_owned() } }
 
 fn native_of(name: &str, before: &str, path: &str, by: &str) -> String { format!("{before}    // `{path}` in the compiler's language.\n    fn {name}::native → Native({path}) {{ {by} }}\n\n") }
 
@@ -854,7 +864,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
 fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Made<'a>, String> {
     routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         if let Some(name) = wishes.without {
-            let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (rules.len() + 1) }}\n    fn all → Nat {{ 1 * ((by rules: Native::Optimize::Rules()).len() + 1) }}\n", questions.rules)))?;
+            let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (rules.len() + 1) }}\n    fn all → Nat {{ 1 * ((by rules: Native::Optimize::Rules).len() + 1) }}\n", questions.rules)))?;
             let last = trial.len() - 1;
             if text(&mut trial, last).map_err(io::Error::other)? == text(&mut trial, last - 1).map_err(io::Error::other)? { return Err(io::Error::other(format!("--without={name}: no rule has this name. `--report=NAME` prints the whole names of those that were used"))) }
         }
@@ -1209,7 +1219,7 @@ fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], c
     let (each, made) = made(code, false);
     out += &each;
     out += &format!("    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok(all, exports, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMade(all, exports, file) {{ Native::file_made(rules, all, exports, file, {made}, file_right) }}\n\n", literal(object));
-    out += "    fn program → Native::Program() { Native::program_of(Native::routines(all)) }\n";
+    out += "    fn program → Native::Program { Native::program_of(Native::routines(all)) }\n";
     out += &links(code);
     for (i, f) in functions.iter().enumerate() {
         let name = f.name;

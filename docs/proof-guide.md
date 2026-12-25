@@ -231,7 +231,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
-- A function that is called has its `()`, `xs.len()`, and a proof or a field has none. `heather check` warns where it is
+- A function that is called has its `()`, `xs.len()`, and a proof or a field has none. `heather check` refuses it where it is
   otherwise: "`len` is a function: write `xs.len()`". `fn origin → Point` has no `()` in its declaration, so `origin` is
   how to use it.
 - `∀ i < n, P(i)` is `∀ i: ℕ, i < n → P(i)`, and `∃ i < n, P(i)` is `∃ i: ℕ, i < n ∧ P(i)`, or `∃ i: ℕ, ∃ inside: i < n, P(i)` if `P(i)` uses the proof: the same terms, so a proof is `λ i inside => …` or `⟨i, inside, h⟩`. `<=` and

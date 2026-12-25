@@ -531,7 +531,6 @@ impl<'env, W: Write> Worker<'_, 'env, W> {
         let mut items: Vec<Value> = diags.iter().map(|d| {
             let severity = match d.severity {
                 Severity::Error => 1,
-                Severity::Warning => 2,
                 Severity::Hint => 4,
             };
             json!({ "range": range(text, d.span), "severity": severity, "source": "heather", "message": d.message })
