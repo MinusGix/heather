@@ -253,7 +253,7 @@ namespace Native {
 
     theorem the_last(j, n: ℕ, h: j < Succ(n), g: n <= j): n = j { by omega }
 
-    theorem slots_out({ own: Rights }, f: Frame(own), s: Mach, a: Linear, out: Range::Has(frame_range(f), a) → Empty, n: ℕ): n <= f.slots → (with_slots(f, s, n))(a) = s.mem.bytes(a) {
+    theorem slots_out({ own: Rights }, f: Frame(own), s: Mach, a: Linear, out: frame_range(f).Has(a) → Empty, n: ℕ): n <= f.slots → (with_slots(f, s, n))(a) = s.mem.bytes(a) {
         match n {
             0 => λ _ => Refl(),
             n + 1 with (ih) => λ few => Bytewise::write_out(with_slots(f, s, n), 8, slot_at(f, n), s.at(15 + n), a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, n, few, a, in_))))).trans(ih(le_of_lt(n, f.slots, few)))
@@ -306,8 +306,8 @@ namespace Native {
 
     theorem read_outside({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), w, n: ℕ, la: Linear, out: Outside(f, Range::mk(la, n))): v.mem.word(w, n, la) = s.mem.bytes.word(w, n, la) { Bytewise::same_word(v.mem, s.mem.bytes, w, n, la, λ a in_ => h.mem(a, λ bad => out(a, bad, in_))) }
 
-    theorem holds_store({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), { w: ℕ }, n: ℕ, la: Linear, x: Bits(w), out: Outside(f, Range::mk(la, n))): Holds(own, f, Mach::mk(s.at, Memory::write(s.mem, n, la, x)), v with { mem = Bytewise::write(v.mem, n, la, x) }) {
-        have byte: ((a: Linear) → (b: Bool) → v.mem(a) = s.mem.bytes(a) → (if b { Bits::lane(x, 8, Bits::toNat(BitVec::sub(a, la))) } else { v.mem(a) }) = (if b { Bits::lane(x, 8, Bits::toNat(BitVec::sub(a, la))) } else { s.mem.bytes(a) })) := λ a b p => match b {
+    theorem holds_store({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), { w: ℕ }, n: ℕ, la: Linear, x: Bits(w), out: Outside(f, Range::mk(la, n))): Holds(own, f, Mach::mk(s.at, s.mem.write(n, la, x)), v with { mem = v.mem.write(n, la, x) }) {
+        have byte: ((a: Linear) → (b: Bool) → v.mem(a) = s.mem.bytes(a) → (if b { x.lane(8, Bits::toNat(a.sub(la))) } else { v.mem(a) }) = (if b { x.lane(8, Bits::toNat(a.sub(la))) } else { s.mem.bytes(a) })) := λ a b p => match b {
             true => Refl(),
             false => p
         };

@@ -50,12 +50,12 @@ namespace Native {
     }
 
     // Byte `i` of those that Linux put at `p`.
-    theorem laid_at(m: Bytewise, p: Bits(64), n: ℕ, bytes: List<Byte>, i: ℕ, small: n < pow(2, 64), low: i < n): Bytewise::word(Linux::overlay(m, p, n, bytes), 8, 1, BitVec::add(p, BitVec::ofNat(i))) = word_at(Linux::in_buffer(bytes, n), i) {
-        let a := BitVec::add(p, BitVec::ofNat(i));
+    theorem laid_at(m: Bytewise, p: Bits(64), n: ℕ, bytes: List<Byte>, i: ℕ, small: n < pow(2, 64), low: i < n): Linux::overlay(m, p, n, bytes).word(8, 1, p.add(BitVec::ofNat(i))) = word_at(Linux::in_buffer(bytes, n), i) {
+        let a := p.add(BitVec::ofNat(i));
         let all := Linux::overlay(m, p, n, bytes);
         have within_: Linux::Fills::within(p, n, a) := leb_true(_, _, Range::at(p, n, i, low));
-        have place: Bits::toNat(BitVec::sub(a, p)) = i := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, Linux::offset(p, BitVec::ofNat(i))).trans(BitVec::toNat_ofNat(64, i, lt_trans(i, n, pow(2, 64), low, small)));
-        byte_word(all, a).trans(map_eq(λ(b: Bool) => if b { List::getD(bytes, Bits::toNat(BitVec::sub(a, p)), BitVec::ofNat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ(k: ℕ) => List::getD(bytes, k, BitVec::ofNat(0)), _, _, place).trans(filled_at(bytes, n, i, low).symm)))
+        have place: Bits::toNat(a.sub(p)) = i := map_eq(λ(x: Bits(64)) => x.toNat(), _, _, Linux::offset(p, BitVec::ofNat(i))).trans(BitVec::toNat_ofNat(64, i, lt_trans(i, n, pow(2, 64), low, small)));
+        byte_word(all, a).trans(map_eq(λ(b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::ofNat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ(k: ℕ) => bytes.getD(k, BitVec::ofNat(0)), _, _, place).trans(filled_at(bytes, n, i, low).symm)))
     }
 
     // An item of one byte stands at its number.

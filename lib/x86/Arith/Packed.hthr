@@ -32,8 +32,8 @@ namespace Narrowing {
     fn apply({ n: ℕ }, w: ℕ, x: Bits(n), z: Narrowing) → Bits(w) {
         match z {
             truncate => Bits::zext(w, x),
-            saturate(signed) => Lanes::saturateSigned(w, Bits::toInt(x)),
-            saturate(unsigned) => Lanes::saturateUnsigned(w, OfNat(Bits::toNat(x)))
+            saturate(signed) => Lanes::saturateSigned(w, x.toInt()),
+            saturate(unsigned) => Lanes::saturateUnsigned(w, OfNat(x.toNat()))
         }
     }
 }
@@ -44,20 +44,20 @@ namespace PackedOp {
             padd => a + b,
             psub => a - b,
             pand => a & b,
-            pandn => (BitVec::complement(a)) & b,
+            pandn => (a.complement()) & b,
             por => a | b,
             pxor => a ⊕ b,
-            pavg => Bits::ofNat(n, (Bits::toNat(a) + Bits::toNat(b) + 1) / 2),
+            pavg => Bits::ofNat(n, (a.toNat() + b.toNat() + 1) / 2),
             pmull => a * b,
             padds(sign) => Sign::saturate(n, Sign::toInt(a, sign) + Sign::toInt(b, sign), sign),
             psubs(sign) => Sign::saturate(n, Sign::toInt(a, sign) - Sign::toInt(b, sign), sign),
             pmin(sign) => if blt(Sign::toInt(a, sign), Sign::toInt(b, sign)) { a } else { b },
             pmax(sign) => if blt(Sign::toInt(a, sign), Sign::toInt(b, sign)) { b } else { a },
-            pmulh(sign) => Bits::slice(Sign::product(sign, a, b), n, n),
-            pmulhrs => Bits::slice(Sign::product(Sign::signed, a, b) + Bits::ofNat(2 * n, pow(2, n - 2)), n - 1, n),
-            pmuldq(sign) => Bits::zext(n, Sign::product(sign, Bits::zext(n / 2, a), Bits::zext(n / 2, b))),
-            psign => if beq(b, bv(0, n)) { bv(0, n) } else { Scalar::negateIf(Bits::msb(b), a) },
-            shiftv(op) => ShiftOp::apply(a, Bits::toNat(b), op)
+            pmulh(sign) => sign.product(a, b).slice(n, n),
+            pmulhrs => Bits::slice(Sign::signed.product(a, b) + Bits::ofNat(2 * n, pow(2, n - 2)), n - 1, n),
+            pmuldq(sign) => Bits::zext(n, sign.product(Bits::zext(n / 2, a), Bits::zext(n / 2, b))),
+            psign => if beq(b, bv(0, n)) { bv(0, n) } else { Scalar::negateIf(b.msb(), a) },
+            shiftv(op) => ShiftOp::apply(a, b.toNat(), op)
         }
     }
 }
@@ -76,9 +76,9 @@ namespace LogicOp {
 namespace PackedUnaryOp {
     fn apply({ n: ℕ }, a: Bits(n), y: PackedUnaryOp) → Bits(n) {
         match y {
-            pabs => Scalar::negateIf(Bits::msb(a), a),
+            pabs => Scalar::negateIf(a.msb(), a),
             vplzcnt => Bits::ofNat(n, Lanes::leadingZeros(a)),
-            vpopcnt => Bits::ofNat(n, List::length(Bits::onePositions(a))),
+            vpopcnt => Bits::ofNat(n, a.onePositions().length()),
             vbitrev => Lanes::reverseLanes(1, a)
         }
     }
@@ -99,14 +99,14 @@ namespace PairwiseOp {
 
 namespace Packed {
     // `f` on each pair of neighbouring lanes of `a`, then of `b`.
-    fn pairwise({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w), a, b: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(Bits::lane(BitVec::append(b, a), w, 2 * i), Bits::lane(BitVec::append(b, a), w, (2 * i) + 1))) }
+    fn pairwise({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w), a, b: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => f(Bits::lane(b.append(a), w, 2 * i), Bits::lane(b.append(a), w, (2 * i) + 1))) }
 
-    fn sumLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Int, a, b: Bits(n)) → Int { List::foldl(λ total i => total + f(Bits::lane(a, w, i), Bits::lane(b, w, i)), OfNat(0), List::range(n / w)) }
+    fn sumLanes({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Int, a, b: Bits(n)) → Int { List::foldl(λ total i => total + f(a.lane(w, i), b.lane(w, i)), OfNat(0), List::range(n / w)) }
 
     fn dotProduct({ n: ℕ }, w: ℕ, left, right: Sign, a, b: Bits(n)) → Int { sumLanes(w, λ x y => Sign::toInt(x, left) * Sign::toInt(y, right), a, b) }
 
     // The sum of the absolute differences of unsigned bytes.
-    fn byteDistance({ n: ℕ }, w: ℕ, a, b: Bits(n)) → Bits(w) { Bits::ofInt(w, sumLanes(8, λ x y => OfNat(max(Bits::toNat(x), Bits::toNat(y)) - min(Bits::toNat(x), Bits::toNat(y))), a, b)) }
+    fn byteDistance({ n: ℕ }, w: ℕ, a, b: Bits(n)) → Bits(w) { Bits::ofInt(w, sumLanes(8, λ x y => OfNat(max(x.toNat(), y.toNat()) - min(x.toNat(), y.toNat())), a, b)) }
 }
 
 namespace PmaddOp {
@@ -124,15 +124,15 @@ namespace SlidingSumOp {
     fn apply(control: Bits(8), block: ℕ, a, b: Bits(128), v: SlidingSumOp) → Bits(128) {
         match v {
             mpsadbw => {
-                let select := Bits::slice(control, 3 * (block % 2), 3);
+                let select := control.slice(3 * (block % 2), 3);
                 {
-                    let fixed := Bits::lane(b, 32, Bits::field(select, 0, 2));
-                    Bits::ofLanes(128, 16, λ i => Packed::byteDistance(16, Bits::slice(a, (32 * Bits::field(select, 2, 1)) + (8 * i), 32), fixed))
+                    let fixed := b.lane(32, select.field(0, 2));
+                    Bits::ofLanes(128, 16, λ i => Packed::byteDistance(16, a.slice((32 * select.field(2, 1)) + (8 * i), 32), fixed))
                 }
             },
             vdbpsadbw => {
-                let shuffled := Bits::ofLanes(128, 32, λ i => Bits::lane(b, 32, Bits::field(control, 2 * i, 2)));
-                Bits::ofLanes(128, 16, λ i => Packed::byteDistance(16, Bits::lane(a, 32, i / 2), Bits::slice(shuffled, (64 * (i / 4)) + (8 * (i % 4)), 32)))
+                let shuffled := Bits::ofLanes(128, 32, λ i => b.lane(32, control.field(2 * i, 2)));
+                Bits::ofLanes(128, 16, λ i => Packed::byteDistance(16, a.lane(32, i / 2), shuffled.slice((64 * (i / 4)) + (8 * (i % 4)), 32)))
             }
         }
     }
@@ -158,7 +158,7 @@ namespace Overflow {
 }
 
 namespace Packed {
-    fn product52(a, b: Bits(64)) → Bits(104) { Sign::product(Sign::unsigned, Bits::zext(52, a), Bits::zext(52, b)) }
+    fn product52(a, b: Bits(64)) → Bits(104) { Sign::unsigned.product(Bits::zext(52, a), Bits::zext(52, b)) }
 }
 
 namespace BitSum {
@@ -170,20 +170,20 @@ namespace BitSum {
     }
 
     // Rows are 16-bit lanes. The set bits of a left row pick the right rows to add.
-    fn multiplyAdd(sum: BitSum, old, left, right: Bits(256)) → Bits(256) { Lanes::zipLanes(16, λ row picks => List::foldl(λ total k => apply(total, Bits::lane(right, 16, k), sum), row, Bits::onePositions(picks)), old, left) }
+    fn multiplyAdd(sum: BitSum, old, left, right: Bits(256)) → Bits(256) { Lanes::zipLanes(16, λ row picks => List::foldl(λ total k => apply(total, right.lane(16, k), sum), row, picks.onePositions()), old, left) }
 }
 
 namespace Packed {
     // The smallest unsigned word, then the first position that holds it.
     fn minimumWord(x: Bits(128)) → Bits(128) {
-        let better: ℕ → ℕ → ℕ := λ best i => if Bits::ult(Bits::lane(x, 16, i), Bits::lane(x, 16, best)) { i } else { best };
+        let better: ℕ → ℕ → ℕ := λ best i => if x.lane(16, i).ult(x.lane(16, best)) { i } else { best };
         {
             let best := List::foldl(better, 0, List::range(8));
-            Bits::ofList(128, [Bits::lane(x, 16, best), Bits::ofNat(16, best)])
+            Bits::ofList(128, [x.lane(16, best), Bits::ofNat(16, best)])
         }
     }
 
-    fn shiftLanes({ n: ℕ }, shift: PlainShift, lane: Size, x, count: Bits(n)) → Bits(n) { Lanes::mapLanes(Size::bits(lane), λ a => ShiftOp::apply(a, Bits::field(count, 0, 64), PlainShift::op(shift)), x) }
+    fn shiftLanes({ n: ℕ }, shift: PlainShift, lane: Size, x, count: Bits(n)) → Bits(n) { Lanes::mapLanes(lane.bits(), λ a => ShiftOp::apply(a, count.field(0, 64), shift.op()), x) }
 }
 
 namespace MaskOp {
@@ -191,7 +191,7 @@ namespace MaskOp {
         match z {
             kadd => a + b,
             kand => a & b,
-            kandn => (BitVec::complement(a)) & b,
+            kandn => (a.complement()) & b,
             kor => a | b,
             kxnor => BitVec::complement(a ⊕ b),
             kxor => a ⊕ b
@@ -204,14 +204,14 @@ namespace IntPredicate {
         match z {
             equal => beq(a, b),
             notEqual => bne(a, b),
-            less => Bits::slt(a, b),
-            lessOrEqual => Bits::sle(a, b),
-            greater => Bits::slt(b, a),
-            greaterOrEqual => Bits::sle(b, a),
-            below => Bits::ult(a, b),
-            belowOrEqual => Bits::ule(a, b),
-            above => Bits::ult(b, a),
-            aboveOrEqual => Bits::ule(b, a),
+            less => a.slt(b),
+            lessOrEqual => a.sle(b),
+            greater => b.slt(a),
+            greaterOrEqual => b.sle(a),
+            below => a.ult(b),
+            belowOrEqual => a.ule(b),
+            above => b.ult(a),
+            aboveOrEqual => b.ule(a),
             never => false,
             always => true,
             overlap => bne(a & b, bv(0, n)),
@@ -227,11 +227,11 @@ namespace Packed {
     fn gatherBits(m, count: ℕ, bit: ℕ → Bool) → Bits(m) { Bits::ofFlags(m, List::map(λ i => (i, bit(i)), List::range(count))) }
 
     // The top bit of each lane.
-    fn signBits({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(64) { gatherBits(64, n / w, λ i => Bits::msb(Bits::lane(x, w, i))) }
+    fn signBits({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(64) { gatherBits(64, n / w, λ i => x.lane(w, i).msb()) }
 
     // Each lane lists the lower lanes equal to it.
-    fn conflicts({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => gatherBits(w, i, λ j => beq(Bits::lane(x, w, j), Bits::lane(x, w, i)))) }
+    fn conflicts({ n: ℕ }, w: ℕ, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, λ i => gatherBits(w, i, λ j => beq(x.lane(w, j), x.lane(w, i)))) }
 
     // The lanes of `x` that equal some lane of `y`.
-    fn occursIn({ n: ℕ }, w: ℕ, x, y: Bits(n)) → Bits(64) { gatherBits(64, n / w, λ i => List::any(List::range(n / w), λ j => beq(Bits::lane(x, w, i), Bits::lane(y, w, j)))) }
+    fn occursIn({ n: ℕ }, w: ℕ, x, y: Bits(n)) → Bits(64) { gatherBits(64, n / w, λ i => List::range(n / w).any(λ j => beq(x.lane(w, i), y.lane(w, j)))) }
 }

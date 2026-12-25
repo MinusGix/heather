@@ -178,7 +178,7 @@ namespace Bytewise {
         }
     }
 
-    theorem front(la: Linear, n, m: ℕ, h: Le(m, n)): Range::Inside(Range::mk(la, m), Range::mk(la, n)) { λ _ x => lt_of_lt_of_le(_, m, n, x, h) }
+    theorem front(la: Linear, n, m: ℕ, h: Le(m, n)): Range::mk(la, m).Inside(Range::mk(la, n)) { λ _ x => lt_of_lt_of_le(_, m, n, x, h) }
 
     // The words after the first one are apart from what all of them are apart from.
     theorem others_apart(la: Linear, k, n: ℕ, r: Range, h: Range::mk(la + bv(k, 64), 8 + n).Apart(r)): Range::mk(la + bv(8 + k, 64), n).Apart(r) { λ a x y => h(a, Range::part(la + bv(k, 64), 8 + n, 8, n, le_refl(8 + n), a, eq_subst_r(λ(s: Linear) => Range::mk(s, n).Has(a), eight_on(la, k), x)), y) }
