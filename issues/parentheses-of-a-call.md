@@ -35,7 +35,7 @@ warning: `Scope` is a value and takes nothing: write `Scope`
 - Only the files that a check names have warnings, and it shows ten. They are kept with the results, so a file from the cache has them too.
 - Goals print the `()` of a function that is declared with one.
 
-`lib/` has 8,599 places: 799 calls without `()`, 411 theorems with one, and 7,389 values with one, most of them types in `lib/native` such as `Path()`. `scripts/respell` changes them ([the pass](../docs/library/spelling-pass.md)).
+`lib/` has 8,561 places: 799 calls without `()`, 411 theorems with one, and 7,351 values with one, most of them types in `lib/native` such as `Path()`. `scripts/respell` changes them ([the pass](../docs/library/spelling-pass.md)).
 
 ## Done when
 

@@ -13,7 +13,7 @@ On a branch with changes in `lib/`, before it merges the pass, or on all of it:
 ```bash
 cargo build --release -p heather-k1-cli
 cargo build --release -p heather-syntax-v2 --example respell
-cargo build --release -p heather-k1-modules --example same_terms
+cargo build --release -p heather-k1-modules --example same_terms --example brackets
 scripts/respell lib/std lib/k1 lib/native lib/x86        # or only the folders with changes
 scripts/respell --root lib/c0 --without logic lib/c0     # it has an `And` of its own
 scripts/respell --without bool lib/x86/Thread/SendAll.hthr
@@ -38,6 +38,17 @@ Everything checks afterwards, and no declaration of any file is another term. Th
 - **`Bool::and(a, b)`** in `x86` and `native`. `designation && := Logic::and;` in `x86/Init/Basic.hthr` links the sign to a class there, for modules that import it.
 - **`= true`** between two values of a type that computes to `Bool`. Without it the term says `Bool`, and before it said the longer name of the type.
 - `x86/Thread/SendAll.hthr` came out unchanged, because the proof that breaks isn't the one with the `&&`. With `--without bool` it works.
+
+**The `()` of calls** came last, and was tried alone, with `--only-calls`, on `lib/` of 747776e17 with `std/text`: 471 files, 11 minutes on 2 cores, nothing left out, and no other term.
+It works by itself, before or after the others.
+
+| Rule | From | To | Places |
+|---|---|---|---|
+| `calls` | `r.nullable`, `buttons.size` | `r.nullable()`, `buttons.size()` | 799 |
+| `calls` | `two_positive()`, `hf.neg()` | `two_positive`, `hf.neg` | 411 |
+| `values` | `t: Scope()`, `BitVec::zero()` | `t: Scope`, `BitVec::zero` | 7351 |
+
+The checker says which is which ([[parentheses-of-a-call]]). `values` is a rule of its own, since one could also want `fn zero()` in the declaration. Most of its places are types in `lib/native`.
 
 **Five files have a second reader.** The parser written in Heather (`lib/k1`) reads `std/core/logic`, `bool`, `option`, `pair` and `result`, and `core_in_order` in `crates/k1-corpus` compares what it finds. Each rule was tried
 alone on them. The parser reads `=`, and none of the others that apply there. So the script leaves these files out, until that parser knows the forms ([[parser-in-heather-reads-the-notation]]).
