@@ -562,6 +562,16 @@ while lo < hi {
 2. each side of the tests: that of the `while`, and those of the `if`s in the body. For a `for`, what it goes over
 3. the names in those sides, such as `n` in `i < n - j`
 
+**If that isn't enough,** there is a second round, for a loop that starts at any place:
+
+```heather
+let mut i := from;
+while i < n && xs[i] != 10 { i := i + 1; }
+if from < i { xs[i - 1] } else { 0 }          // keeps `i <= max(from, n)`
+```
+
+`i <= n` isn't true at the start, since `from` can be larger. So a variable is also compared with the bound of its own test or its start, if that is farther, and downwards with `min`. That is always true at the start. Only a variable that stands alone on one side of a test gets such a guess, and only if the other side stays the same.
+
 **What it keeps.**
 
 1. What isn't true at the start goes. Usually fewer than ten are left.
@@ -569,7 +579,7 @@ while lo < hi {
 3. Only what was used has to be kept, and what those proofs use in turn. What a round breaks goes, and what had used it gets another proof.
 4. The function is read a second time, with just the claims that are needed, and without one that follows from the others. In nearly all cases that is one for each loop. For `partition` in quicksort it is `i <= j ∧ j < hi`.
 
-If something *after* the loop needs a claim, or a loop around it does, step 2 runs once more with that claim on the list. There is no order of loops to choose: all loops of a function are guessed about at once.
+If something *after* the loop needs a claim, or a loop around it does, step 2 runs once more with that claim on the list. If the claim turns out wrong, the few others are settled at the end of the loop, so that what comes after it only sees those that are kept. There is no order of loops to choose: all loops of a function are guessed about at once.
 
 ### What a proof sees
 
@@ -595,6 +605,8 @@ The claim has to be a part of the loop's state, with its proof, since `xs[m]` in
   ```
 
 - **After a loop,** a message says `i < len(xs) [len(xs) = 0, i = 0]`, where it used to print the whole loop in the place of `i`.
+
+**A narrower state.** A theorem about the loop from *any* state, as `Loop::run(f::loop(…), (row, i)) = …` for all `row` and `i`, needs the claim for `i` as a hypothesis as soon as the loop keeps one. Most proofs start where the program does and don't notice. [parts.hthr](../../bench/search/parts.hthr) has two that would, about `find_line`. So a test in a function that others prove things about is better left there until they agree.
 
 **The danger** is a proof beside the program that uses such a fact without saying so. If the program stops needing `xs[m]`, the fact goes, and an `omega` in the proof fails. So the rule of 426 stays: what the theorem needs, it says itself, in its own claim.
 

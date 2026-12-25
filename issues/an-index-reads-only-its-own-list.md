@@ -1,6 +1,6 @@
 ---
 title: "`ys[i]` accepts a place of another list, if the number is still inside"
-status: open
+status: closed
 labels: [elaborator,ergonomics,design]
 area: language
 created: 2026-12-25
@@ -42,3 +42,7 @@ The message then has to be a better one, such as: "`i` is a place in `xs`, and t
 ## Done when
 
 `still_inside` is refused with such a message, and the sketch checks.
+
+## Log
+
+- 2026-12-25: Done (Minus agreed, question 252). `in_range` takes an equation between two containers if both sides are the same by computing, and says otherwise which list the position is for, and that there is `i.follow()`. The type is in `lib/std/data/list/index.hthr`, and the whole library checks. The refusals are in `crates/k1-cli/tests/words.rs`, `positions_belong_to_one_list`.

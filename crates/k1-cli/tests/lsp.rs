@@ -296,13 +296,7 @@ fn lsp_and_heather_check_agree_on_good_and_broken_files() {
         let uri = uri_of(path);
         client.open(&uri, &text);
         let diags = client.diagnostics(&uri);
-        // Both have the same warnings.
-        let warned = String::from_utf8_lossy(&out.stderr).matches(": warning: ").count();
-        assert!(
-            diags.len() == warned && diags.iter().all(|d| d["severity"] == 2),
-            "LSP disagreed with heather check on good file {}, with {warned} warnings: {diags:?}",
-            path.display()
-        );
+        assert!(diags.is_empty(), "LSP disagreed with heather check on good file {}: {diags:?}", path.display());
         client.close(&uri);
         let _ = client.diagnostics(&uri);
     }
@@ -1202,9 +1196,9 @@ fn a_text_with_values_uses_its_import() {
     assert_eq!((&found[0]["code"], &found[0]["range"]["start"]["line"]), (&json!("unused-import"), &json!(1)));
 }
 
-/// What `heather check` warns about, the editor shows too, and each place once.
+/// The editor shows each place once.
 #[test]
-fn a_call_without_its_brackets_is_a_warning() {
+fn a_call_without_its_brackets_is_an_error() {
     let dir = temp_dir("brackets");
     fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.hthr");
@@ -1224,8 +1218,8 @@ namespace Two(t: Point()) {
     let found: Vec<_> = client.diagnostics(&uri).iter()
         .map(|d| (d["severity"].as_u64().unwrap(), d["range"]["start"]["line"].as_u64().unwrap(), d["message"].as_str().unwrap().to_owned())).collect();
     assert_eq!(found, [
-        (2, 3, "`Point` is a value and takes nothing: write `Point`".to_owned()),
-        (2, 4, "`sum` is a function: write `t.sum()`".to_owned()),
+        (1, 3, "`Point` is a value and takes nothing: write `Point`".to_owned()),
+        (1, 4, "`sum` is a function: write `t.sum()`".to_owned()),
     ]);
 }
 

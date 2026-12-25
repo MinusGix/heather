@@ -439,11 +439,14 @@ impl Ground<'_, '_, '_> {
 
     /// The same, if nothing is to be found in the `done` terms, which grow by
     /// what this walk finishes. They only hold for as long as `s` stays as it is.
-    pub(super) fn next_redex(&mut self, s: &State, x: Local, done: &mut Seen) -> Result<Option<Equation>> {
+    pub(super) fn next_redex(&mut self, s: &State, x: Local, done: &mut Seen) -> Result<Option<Equation>> { self.redex_within(s, x, None, done) }
+
+    /// The same for a part of `whole`, where it may have to stay.
+    fn redex_within(&mut self, s: &State, x: Local, whole: Option<Local>, done: &mut Seen) -> Result<Option<Equation>> {
         // With the calls around each part in which it may have to stay, and
         // whether one of them is a theorem.
-        let mut guards: Vec<(Local, usize)> = vec![];
-        let mut todo = vec![(x, 0, false)];
+        let mut guards: Vec<(Local, usize)> = whole.map(|w| (w, 0)).into_iter().collect();
+        let mut todo = vec![(x, guards.len(), false)];
         // The terms that the walk is in.
         let mut within: Vec<Walked> = vec![];
         // For what was looked at under a guard, the outermost guard that kept something in it.
@@ -547,7 +550,7 @@ impl Ground<'_, '_, '_> {
     /// `if h: c` for a `c` with a known value. The proof of that is `h`.
     fn told_value(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
         let Some(c) = self.told(x)? else { return Ok(None) };
-        let Some(e) = s.index.get(&c).map(|&i| s.equations[i]) else { return Ok(None) };
+        let e = match s.index.get(&c) { Some(&i) => s.equations[i], None => match self.value_from_parts(s, c)? { Some(e) => e, None => return Ok(None) } };
         let (N::App(call, _), Some(ty)) = (self.el.a.get(x), self.type_of(x)?) else { return Ok(None) };
         let (N::App(f, _), (N::Rec(id, _), _)) = (self.el.a.get(call), self.el.a.head_args(call)) else { return Ok(None) };
         let Some((_, family)) = self.recursion(id) else { return Ok(None) };
@@ -559,6 +562,20 @@ impl Ground<'_, '_, '_> {
         let same = self.el.a.put(N::Refl(ty, x))?;
         let right = self.el.a.apply(f, &[e.right, e.proof])?;
         Ok(Some(Equation { ty, left: x, right: self.value(right)?, proof: self.el.a.put(N::J(motive, same, e.proof))? }))
+    }
+
+    /// What `x` is once everything known is put into its parts, as `a && b` for known `a` and `b`.
+    fn value_from_parts(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
+        if self.redex(s, x)?.is_none() { return Ok(None) }
+        let Some(ty) = self.type_of(x)? else { return Ok(None) };
+        let left = self.variable(ty)?;
+        let (prop, same) = (self.equal(ty, left, x)?, self.el.a.put(N::Refl(ty, x))?);
+        let (prop, proof) = self.settled(s, prop, same)?;
+        let N::Id(_, l, right) = self.el.a.get(prop) else { return Ok(None) };
+        if l != left || right == x { return Ok(None) }
+        let proof = self.filled(proof, &HashMap::from_iter([(left, x)]))?;
+        self.became.insert(x, right);
+        Ok(Some(Equation { ty, left: x, right, proof }))
     }
 
     /// The number of a word that was made from a number.
@@ -665,7 +682,7 @@ impl Ground<'_, '_, '_> {
         for i in 0..s.equations.len() {
             let Equation { ty, left, right, proof } = s.equations[i];
             let mut fits = self.next_redex(s, right, &mut done)?.is_some();
-            for x in self.el.a.get(left).children().collect::<Vec<_>>() { fits = fits || self.next_redex(s, x, &mut done)?.is_some(); }
+            for x in self.el.a.get(left).children().collect::<Vec<_>>() { fits = fits || self.redex_within(s, x, Some(left), &mut done)?.is_some(); }
             fits = fits || self.rule_at(s, left)?.is_some_and(|e| e.right != right);
             if !fits { continue }
             s.equations.remove(i);
@@ -753,6 +770,7 @@ impl Ground<'_, '_, '_> {
             _ => {}
         }
         if let Some(parts) = self.parts_of(prop, proof)? { s.queue.extend(parts); return Ok(None) }
+        if let Some(same) = self.same_after_all(prop, proof)? { s.queue.push_back(same); return Ok(None) }
         if self.inductive(prop).is_some_and(|s| s.constructors == 0) {
             let shape = self.shape(prop)?;
             let empty = self.el.a.put(N::Empty(0))?;
@@ -938,7 +956,10 @@ impl Ground<'_, '_, '_> {
         while let Some(x) = todo.pop() {
             if x == part { return Ok(true) }
             if !self.may_wait_for(x, part)? || !seen.insert(x) { continue }
-            if self.told(x)? == Some(part) { return Ok(true) }
+            if let Some(c) = self.told(x)? {
+                if self.occurs(c, part)? { return Ok(true) }
+                if let Some(&now) = self.became.get(&c) && self.occurs(now, part)? { return Ok(true) }
+            }
             if self.is_fixed(x, part)? { continue }
             self.el.a.tick(0)?;
             todo.extend(self.telling(x)?);
@@ -1013,6 +1034,33 @@ impl Ground<'_, '_, '_> {
             _ => {}
         }
         Ok(())
+    }
+
+    /// `a = b` for numbers or words, from `¬(a != b)`.
+    fn same_after_all(&mut self, prop: Local, proof: Local) -> Result<Option<Fact>> {
+        let N::Pi(not, empty) = self.el.a.get(prop) else { return Ok(None) };
+        let N::Pi(same, inner) = self.el.a.get(not) else { return Ok(None) };
+        let N::Id(ty, a, b) = self.el.a.get(same) else { return Ok(None) };
+        if inner != empty || !matches!(self.el.a.get(empty), N::Empty(0)) { return Ok(None) }
+        if matches!(self.el.a.get(ty), N::Nat) { return Ok(Some(Fact { prop: same, proof: self.call("Ground::same_after_all", &[a, b, proof])? })) }
+        if !self.is_word(ty) { return Ok(None) }
+        let Some(law) = self.el.module.known("BitVec::toNat_inj") else { return Ok(None) };
+        let width = *self.el.a.head_args(ty).1.last().unwrap();
+        let (nat, law) = (self.el.a.put(N::Nat)?, self.global(law)?);
+        let (x, y) = (self.operation(Known::Number, &[width, a])?, self.operation(Known::Number, &[width, b])?);
+        // If the numbers were different, the words would be.
+        let path = self.equal(nat, x, y)?;
+        let differ = self.el.a.put(N::Pi(path, empty))?;
+        let (h, e) = (self.variable(differ)?, self.variable(same)?);
+        let motive = self.motive_of(ty, a, |g, z, _| { let z = g.operation(Known::Number, &[width, z])?; g.equal(nat, x, z) })?;
+        let refl = self.el.a.put(N::Refl(nat, x))?;
+        let numbers = self.el.a.put(N::J(motive, refl, e))?;
+        let bad = self.el.a.put(N::App(h, numbers))?;
+        let bad = self.lambda(same, e, bad)?;
+        let bad = self.el.a.put(N::App(proof, bad))?;
+        let not = self.lambda(differ, h, bad)?;
+        let numbers = self.call("Ground::same_after_all", &[x, y, not])?;
+        Ok(Some(Fact { prop: same, proof: self.el.a.apply(law, &[width, a, b, numbers])? }))
     }
 
     fn learn_distinct(&mut self, s: &mut State, a: Local, b: Local, proof: Local) -> Result<()> {
@@ -1193,6 +1241,8 @@ impl Ground<'_, '_, '_> {
                 N::Global(id, _) if !self.listed.contains(&id) => UNLISTED,
                 _ => 0,
             };
+            // `if h: a && b` keeps `a` when that is known, and waits for `b`.
+            if self.told(x)? == Some(t) && let Some(e) = self.value_from_parts(s, t)? { t = e.right }
             let mut call = None;
             while let Some(inner) = self.waiting(t)? { call = Some(t); t = inner }
             if !self.el.a.is_closed(t) { continue }
@@ -1207,6 +1257,8 @@ impl Ground<'_, '_, '_> {
                 (t, ty, shape, recursive) = (call, answer, few, false);
             }
             if recursive && s.depth >= DEEP { continue }
+            // This branch has its value already, and it didn't help.
+            if self.path.contains(&t) { continue }
             order += 1;
             let w = Wait { term: t, ty, rank: (recursive, away, shape.constructors, order) };
             if best.is_none_or(|b| w.rank < b.rank) { best = Some(w) }

@@ -174,11 +174,19 @@ impl Reader<'_, '_, '_> {
         if later.value.is_none() && !self.is_used(later.body)? && self.runs(ty)? { return self.t.term(arg) }
         // A choice that is only matched on, right away, needs no tag.
         if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
-            let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
-            let x = self.held(held.term)?;
-            self.has_facts(x, ty, &mut line.scope)?;
-            self.say_facts(line)?;
-            return Ok(x)
+            let before = if matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { Some(self.before(line)) } else { None };
+            match (self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line), before) {
+                (Ok(held), _) => {
+                    let x = self.held(held.term)?;
+                    self.has_facts(x, ty, &mut line.scope)?;
+                    self.say_facts(line)?;
+                    return Ok(x)
+                }
+                // A joined text has no place. It stays as it is written, for an equation about such texts. If there is none
+                // where it is used, that is where it's refused.
+                (Err(e), Some(before)) if !e.resource => self.take_back(before, line),
+                (Err(e), _) => return Err(e),
+            }
         }
         let x = self.t.term(arg)?;
         self.has_facts(x, ty, &mut line.scope)?;

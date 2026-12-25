@@ -92,13 +92,16 @@ impl Ground<'_, '_, '_> {
             if set.len() < 2 || set[0].prop != facts[i].prop { continue }
             if let Some(proof) = self.linear(s, empty, set, false)? { return self.absurd(s.goal, proof).map(Some) }
         }
-        let mut sets: Vec<Vec<Fact>> = vec![];
+        let mut sets: Vec<(Vec<Fact>, bool)> = vec![];
         let mut taken = vec![false; facts.len()];
         let mut near: HashSet<Local> = HashSet::default();
         let mut seed = 0;
+        // First what is near the goal, and then what is about other numbers: `i < n` and
+        // `n < i + 1` can't both be, whatever the goal says.
+        let mut own_now = own;
         if own { near.extend(self.numbers(goal)?) }
         loop {
-            if !own {
+            if !own_now {
                 while taken.get(seed) == Some(&true) { seed += 1; }
                 if seed == facts.len() { break }
                 near = numbers[seed].iter().copied().collect();
@@ -107,23 +110,24 @@ impl Ground<'_, '_, '_> {
             for step in 0.. {
                 let next: Vec<usize> = (0..facts.len()).filter(|&i| !taken[i] && numbers[i].iter().any(|x| near.contains(x))).collect();
                 if next.is_empty() { break }
-                if own && NEAR.contains(&step) { sets.push(set.iter().map(|&i| facts[i]).collect()); }
+                if own_now && NEAR.contains(&step) { sets.push((set.iter().map(|&i| facts[i]).collect(), true)); }
                 for &i in &next { taken[i] = true; near.extend(numbers[i].iter()); }
                 set.extend(next);
             }
-            if !own && set.is_empty() { taken[seed] = true; set.push(seed) }
+            if !own_now && set.is_empty() { taken[seed] = true; set.push(seed) }
             set.sort_unstable();
-            sets.push(set.iter().map(|&i| facts[i]).collect());
-            if own { break }
+            sets.push((set.iter().map(|&i| facts[i]).collect(), own_now));
+            own_now = false;
         }
         let mut open = vec![];
-        for set in sets {
+        for (set, own) in sets {
+            let goal = if own { goal } else { empty };
             let about: Vec<Local> = set.iter().map(|f| f.prop).chain([goal]).collect();
             if let Some(proof) = self.linear(s, goal, set, true)? {
                 if own { self.keep(goal, proof)?; return Ok(Some(proof)) }
                 return self.absurd(s.goal, proof).map(Some);
             }
-            if self.gap { open = if own { vec![goal] } else { about } }
+            if self.gap && (own || open.is_empty()) { open = if own { vec![goal] } else { about } }
         }
         self.doubts = open;
         Ok(None)

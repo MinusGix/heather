@@ -13,14 +13,16 @@ pub(super) struct Rule {
     proof: Local,
     /// Universes that each use tells.
     loose: Vec<u16>,
+    /// Whether each use has to find a proof in bars.
+    finds: bool,
 }
 
 /// Rewriting stops after this many steps.
 const STEPS: usize = 2000;
 
 impl Rule {
-    fn none(x: Local) -> Rule { Rule { vars: vec![], conditions: vec![], ty: x, left: x, right: x, proof: x, loose: vec![] } }
-    pub(super) fn is_conditional(&self) -> bool { !self.conditions.is_empty() }
+    fn none(x: Local) -> Rule { Rule { vars: vec![], conditions: vec![], ty: x, left: x, right: x, proof: x, loose: vec![], finds: false } }
+    pub(super) fn is_conditional(&self) -> bool { self.finds || !self.conditions.is_empty() }
 }
 
 impl Ground<'_, '_, '_> {
@@ -102,7 +104,7 @@ impl Ground<'_, '_, '_> {
         let (left, right) = (self.value(left)?, self.value(right)?);
         if vars.is_empty() || left == right || vars.contains(&left) { return Ok(None) }
         for &x in &vars { if !self.mentions(left, x)? { return Ok(None) } }
-        Ok(Some(Rule { vars, conditions, ty: prop, left, right, proof, loose }))
+        Ok(Some(Rule { vars, conditions, ty: prop, left, right, proof, loose, finds: false }))
     }
 
     /// `P` and `Q`, and the proofs of `P → Q` and `Q → P`, from one of `P ↔ Q`.
@@ -160,6 +162,13 @@ impl Ground<'_, '_, '_> {
     /// to find, also if its type is a variable and so could be a claim.
     fn is_condition(&mut self, a: Local, b: Local) -> Result<bool> { Ok(self.el.a.is_closed(b) && self.claims(a)?) }
 
+    /// Whether a variable stands for a proof in bars.
+    fn is_barred(&mut self, x: Local) -> Result<bool> {
+        let N::Meta(m) = self.el.a.get(x) else { return Ok(false) };
+        let ty = self.value(self.el.a.meta_type(m))?;
+        Ok(matches!(self.el.a.get(ty), N::Squash(_)))
+    }
+
     fn offer_from(&mut self, f: Fact, loose: Vec<u16>) -> Result<Option<Rule>> {
         let (mut vars, mut conditions, mut memo) = (vec![], vec![], HashMap::default());
         let (mut prop, mut proof) = (self.unfilled(f.prop, &mut vars, &mut memo)?, self.unfilled(f.proof, &mut vars, &mut memo)?);
@@ -173,7 +182,7 @@ impl Ground<'_, '_, '_> {
         let left = self.value(prop)?;
         if matches!(self.el.a.head_of(left), N::Meta(_)) { return Ok(None) }
         for &x in &vars { if !self.mentions(left, x)? { return Ok(None) } }
-        Ok(Some(Rule { vars, conditions, ty: left, left, right: left, proof, loose }))
+        Ok(Some(Rule { vars, conditions, ty: left, left, right: left, proof, loose, finds: false }))
     }
 
     /// A given claim that says what the goal does, for some values.
@@ -246,8 +255,16 @@ impl Ground<'_, '_, '_> {
                         start
                     } else { right };
                     let right = self.value(right)?;
-                    for &x in &vars { if !self.mentions(left, x)? && self.mentions(right, x)? { return Ok(None) } }
-                    return Ok(Some(Rule { vars, conditions, ty, left, right, proof, loose }));
+                    // What the left side doesn't say has to be found, and that goes for a proof in bars, as
+                    // the one in `xs.get(i) = Some(at(xs, i, h))`: any will do.
+                    let mut finds = false;
+                    for &x in &vars {
+                        if self.mentions(left, x)? { continue }
+                        let barred = self.is_barred(x)?;
+                        if !barred && self.mentions(right, x)? { return Ok(None) }
+                        finds |= barred;
+                    }
+                    return Ok(Some(Rule { vars, conditions, ty, left, right, proof, loose, finds }));
                 }
                 _ => {
                     let shape = self.exposed(prop)?;
@@ -345,14 +362,19 @@ impl Ground<'_, '_, '_> {
             let x = self.rules[i].vars[k];
             if fit.contains_key(&x) { continue }
             let N::Meta(m) = self.el.a.get(x) else { continue };
-            let claim = self.filled(self.el.a.meta_type(m), fit)?;
+            let mut claim = self.filled(self.el.a.meta_type(m), fit)?;
+            if !levels.is_empty() { claim = self.with_levels(claim, levels, &mut HashMap::default())?; }
             let is_claim = self.claims(claim)?;
             let claim = self.value(claim)?;
             // `f.kept(i)` can be a claim or a type of data. Something of this type in scope will do.
-            let found = if is_claim { self.evident(s, claim)? } else { self.in_context(claim)? };
+            let barred = if let N::Squash(inner) = self.el.a.get(claim) { Some(inner) } else { None };
+            let mut found = if is_claim { self.evident(s, claim)? } else { self.in_context(claim)? };
+            if found.is_none() && let Some(inner) = barred && let Some(proof) = self.evident(s, inner)? {
+                found = Some(self.el.a.put(N::MkSquash(inner, proof))?);
+            }
             match found {
                 Some(proof) => { fit.insert(x, proof); }
-                None if is_claim || self.mentions(self.rules[i].proof, x)? => return Ok(None),
+                None if is_claim || barred.is_some() || self.mentions(self.rules[i].proof, x)? => return Ok(None),
                 None => {}
             }
         }
