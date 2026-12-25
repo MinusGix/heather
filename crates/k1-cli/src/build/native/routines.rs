@@ -7,7 +7,7 @@
 //! - A function calls itself. It can't be written into anything.
 //! - A function is too much for one proof, or to read. Then the largest one that it calls becomes a routine, outside of
 //!   loops if there is one.
-//! - A function takes more than half of what one proof may take, and with another one cut out the largest
+//! - A function takes more than nine tenths of what one proof may take, and with another one cut out the largest
 //!   proof takes at most two thirds. What helps less isn't cut out, since code without the call is faster.
 //!   And what is called in a loop is only cut out if it has a loop itself, so that a call is little beside
 //!   it. Without that, `utf8_valid` in the race takes five times as long, with a call for each byte.
@@ -25,7 +25,7 @@ use std::{cmp::Reverse, collections::{BTreeMap, BTreeSet}, hash::{DefaultHasher,
 pub(super) const MODULE: &str = "chosen_routines";
 
 /// From here on a proof is so much that a smaller one is looked for.
-const MUCH: u64 = STEPS / 2;
+const MUCH: u64 = STEPS / 10 * 9;
 /// How many functions are tried for that. Each one costs as much as a build.
 const TRIED: usize = 2;
 
