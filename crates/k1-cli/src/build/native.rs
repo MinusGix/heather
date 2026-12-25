@@ -391,6 +391,7 @@ impl Questions {
         if trial.body(0).is_some_and(|body| wire::encode(&[Decl::Def { univ_params: 0, ty: Node::Nat.expr(), body: body.clone(), reducible: true }]).is_err()) {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
         }
+        if trial.body(0).is_some_and(|body| takes_blocks(&trial, body)) { return Err(refuse(NO_HEAP)) }
         let odd = || refuse("the reader's answer isn't code");
         self.learn(&trial, 0);
         let (calls, remarks) = (code.callees(&mut trial, 0, NEEDS).ok_or_else(odd)?, trial.remarks());
@@ -769,6 +770,7 @@ impl Answer {
 
 // Where the terms made by `by read` have these fields. The types come first.
 const ROUTINE: usize = 2;
+const CODE: usize = 4;
 const NEEDS: usize = 5;
 const GUARD_NEEDS: usize = 6;
 const TESTED: usize = 8;
@@ -784,6 +786,20 @@ fn bits(trial: &Elaborated<'_>, term: &Expr, field: usize) -> Option<Vec<bool>> 
         out.push(trial.import(*id)?.name.ends_with("true"));
         rest = more.clone();
     }
+}
+
+// The step that puts a heap in is written (lib/native/owning/program_in_memory.hthr), and nothing uses it here so far.
+const NO_HEAP: &str = "it takes blocks of memory, as `Slots::new` does, and what `heather build` makes has no heap for them yet";
+
+/// Whether the code in a term made by `by read` takes blocks, changes them or reads them: the operation is `Op::owning`.
+fn takes_blocks(trial: &Elaborated<'_>, code: &Expr) -> bool {
+    let (mut todo, mut seen) = (code.spine().1.get(CODE).cloned().into_iter().collect::<Vec<_>>(), HashSet::default());
+    while let Some(e) = todo.pop() {
+        if !seen.insert(&raw const *e) { continue }
+        if let Node::Const(id, _) = &*e && trial.import(*id).is_some_and(|s| s.module == "native::op" && s.name == "Native::owning") { return true }
+        let _ = e.map(&mut todo, |todo, x, _| { todo.push(x.clone()); Ok(x.clone()) }, |_, l| Ok(l.clone()));
+    }
+    false
 }
 
 /// The number of the routine in a term made by `by read`.

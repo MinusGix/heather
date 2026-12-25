@@ -93,10 +93,15 @@ pub fn add_bound(uri: &str, source: &str, message: &str, at: u32) -> Option<Valu
         _ => None,
     });
     let around = ast.syntax.iter().filter_map(|note| match note { Surface::Section(id, params) => Some((ast[*id].span, params)), _ => None });
+    let named = |params: &'_ Vec<heather_syntax_v2::Node<heather_syntax_v2::Param>>| params.iter().filter(|p| ast[p.kind.name.kind] == of).count();
     let (_, param) = declared.chain(around).filter(|(span, _)| span.start <= at && at <= span.end)
         .filter_map(|(span, params)| Some((span.end - span.start, params.iter().find(|p| ast[p.kind.name.kind] == of)?))).min_by_key(|x| x.0)?;
     let name = param.kind.name.span.end as usize;
-    let written = source[name..].trim_start().starts_with(':');
+    // `x: impl Order` has the type at the parameter, where the class is written too. With two of
+    // them, the message doesn't say which one it is about.
+    let opaque = of.starts_with("impl ");
+    if opaque && ast.decls.iter().any(|d| d.span.start <= at && at <= d.span.end && matches!(&d.kind.item, Item::Fn(h, ..) | Item::Theorem(h, ..) if named(&h.params) > 1)) { return None }
+    let written = opaque || source[name..].trim_start().starts_with(':');
     let (at, text) = match &ast[param.kind.ty].kind {
         _ if !written => (name, format!(": {bound}")),
         Expr::Sort(_) => return None,
@@ -147,6 +152,13 @@ mod tests {
             assert_eq!(edit["range"]["start"], edit["range"]["end"]);
             Some(format!("{}{}{}", &source[..at], edit["newText"].as_str()?, &source[at..]))
         };
+        let message = message.replace("to `A`", "to `impl Order`");
+        let one = "fn f(x, y: impl Order) -> Bool { x < y }";
+        let action = add_bound("u", one, &message, one.find("x < y").unwrap() as u32).unwrap();
+        assert_eq!(action["edit"]["changes"]["u"][0]["newText"], " + Decidable(<)");
+        assert_eq!(action["edit"]["changes"]["u"][0]["range"]["start"]["character"], 21);
+        let two = "fn f(x, y: impl Order, z: impl Order) -> Bool { x < y }";
+        assert!(add_bound("u", two, &message, two.find("x < y").unwrap() as u32).is_none());
         assert_eq!(fixed("fn f<A: Order>(x, y: A) -> A { if x < y { y } else { x } }").unwrap(),
             "fn f<A: Order + Decidable(<)>(x, y: A) -> A { if x < y { y } else { x } }");
         assert_eq!(fixed("fn f<A>(x, y: A) -> A { if x < y { y } else { x } }").unwrap(),

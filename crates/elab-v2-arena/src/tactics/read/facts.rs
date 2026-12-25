@@ -26,6 +26,8 @@ pub(super) struct Facts {
     /// so a later one is known by the place of the first.
     tests: Rc<HashMap<(Key, Vec<usize>), usize>>,
     same: Rc<HashMap<usize, usize>>,
+    /// Where the bits are that are `false`, whatever happens.
+    never: Rc<Vec<usize>>,
 }
 
 /// Whether a hypothesis is read, and what the code has to compute before it can be.
@@ -159,6 +161,16 @@ impl Reader<'_, '_, '_> {
         let xs: Vec<_> = xs.iter().map(|x| facts.first(x.0.0)).collect();
         if self.is_op(op, "Op::logic") && let (_, args) = self.t.el.a.head_args(op) && self.is_op(args[0], "Logic::and") {
             Rc::make_mut(&mut facts.both).insert(at, [xs[0], xs[1]]);
+        }
+        // `¬P` is decided as `¬P || false`, and that is the test of `¬P` once more.
+        if self.is_op(op, "Op::logic") && let (_, args) = self.t.el.a.head_args(op) && self.is_op(args[0], "Logic::or")
+            && let [a, b] = xs[..] && let Some(i) = [b, a].iter().position(|x| facts.never.contains(x))
+        {
+            Rc::make_mut(&mut facts.same).insert(at, [a, b][i]);
+            return Ok(())
+        }
+        if self.is_op(op, "Op::flag") && let (_, args) = self.t.el.a.head_args(op) && args[0] == self.bit(false)? {
+            Rc::make_mut(&mut facts.never).push(at);
         }
         let test = (self.key(op)?, xs);
         match facts.tests.get(&test) {
