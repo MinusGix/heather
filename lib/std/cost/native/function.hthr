@@ -132,17 +132,6 @@ namespace Native {
         }
     }
 
-    // The number of the argument in place `n`.
-    fn numbers(us: List<Ty>) → Vals(us) → ℕ → ℕ {
-        match us {
-            Nil => λ _ _ => 0,
-            Cons(t, _) with (rest) => λ v n => match n {
-                0 => as_number(t)(v.fst),
-                m + 1 => rest(v.snd)(m),
-            },
-        }
-    }
-
     fn formula_for(p: Prices, f: Routine, c: Body(f)) → Option<List<Term>> { formula(p, f.ways, Table::of_list(f.params), c, push_notes(f.params)(Table::empty(), arguments(f.params)(0))) }
 
     fn counted_bound(p: Prices, f: Routine, c: Body(f), v: Vals(f.params)) → Option<ℕ> {

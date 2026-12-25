@@ -31,6 +31,17 @@ namespace Native {
         }
     }
 
+    // The number of the value in place `n` of several.
+    fn numbers(us: List<Ty>) → Vals(us) → ℕ → ℕ {
+        match us {
+            Nil => λ _ _ => 0,
+            Cons(t, _) with (rest) => λ v n => match n {
+                0 => as_number(t)(v.fst),
+                m + 1 => rest(v.snd)(m),
+            },
+        }
+    }
+
     // Every number of this type is less than that, if it is a word.
     fn limit(t: Ty) → ℕ {
         match t {
