@@ -52,14 +52,14 @@ record Seen {
     encoding: v.encoding = h.encoding,
     holds: (c: When) → Member<_>(c, v.conditions) → Select::test(d, h, m, c),
     scale: Member<_>(DecodeM::dispScale(h, v.tuple), Address::scales),
-    first: Sigma(λ(read: DecodeM(Instr)) => List::find_opt(λ x => x.fst.conditions.all(Select::test(d, h, m)), Select::linesAt(h.opcodeKey(), h.encoding)) = Some((v, read)))
+    first: Sigma(λ(read: DecodeM(Instr)) => List::find_opt(λ x => x.fst.conditions.all(Select::test(d, h, m)), Select::linesAt(h.opcodeKey(), h.encoding)) = Some((v, read))),
 }
 
 inductive Stage {
     start,
     modrm,
     address,
-    bare
+    bare,
 }
 
 namespace Stage {
@@ -68,13 +68,13 @@ namespace Stage {
             start => 0,
             modrm => 1,
             address => 2,
-            bare => 3
+            bare => 3,
         }
     }
 }
 
 instance DecidableEq<Stage> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 fn Stage_at(n: ℕ) → Stage { [Stage::start, Stage::modrm, Stage::address, Stage::bare].get_opt(n).getD(Stage::start) }
@@ -84,31 +84,37 @@ theorem Stage_back(x: Stage): Stage_at(x.position()) = x {
         start => Refl(),
         modrm => Refl(),
         address => Refl(),
-        bare => Refl()
+        bare => Refl(),
     }
 }
 
-theorem Stage_sound(a, b: Stage, h: beq(a, b)): a = b { by ground(Stage_back(a), Stage_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Stage_sound(a, b: Stage, h: beq(a, b)): a = b {
+    by ground(Stage_back(a), Stage_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Stage_same(a: Stage): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Stage> {
     sound := Stage_sound,
-    same := Stage_same
+    same := Stage_same,
 }
 
 // How far reading is, and the bytes needed for the address and constants so far.
 record Spot {
     stage: Stage,
-    spent: ℕ
+    spent: ℕ,
 }
 
 namespace Spot {
-    fn sawModrm(p: Spot) → Spot { p with { stage = if beq(p.stage, Stage::address) { Stage::address } else { Stage::modrm } } }
+    fn sawModrm(p: Spot) → Spot {
+        p with { stage = if beq(p.stage, Stage::address) { Stage::address } else { Stage::modrm } }
+    }
 
     fn sawRm(p: Spot, n: ℕ) → Spot { Spot(stage = Stage::address, spent = p.spent + n) }
 
-    fn sawImm(p: Spot, n: ℕ) → Spot { Spot(stage = if beq(p.stage, Stage::start) { Stage::bare } else { p.stage }, spent = p.spent + n) }
+    fn sawImm(p: Spot, n: ℕ) → Spot {
+        Spot(stage = if beq(p.stage, Stage::start) { Stage::bare } else { p.stage }, spent = p.spent + n)
+    }
 
     fn hasModrm(p: Spot) → Bool { beq(p.stage, Stage::modrm) || beq(p.stage, Stage::address) }
 }
@@ -119,91 +125,147 @@ record At(d: Dialect, h: Head, m: Byte, t: TupleType, p: Spot, s: DecodeState, b
     tuple: s.tuple = t,
     fresh: ¬(p.stage = Stage::address) → s.address = None,
     modrm: Sum::<s.head.modrm = Some(m), (s.head.modrm = None) × (p.hasModrm() = false) × (p.stage = Stage::start → bs.head_opt().getD(m) = m)>,
-    room: Le(Parsed::headLength(h) + Prefixes::flag(s.head.modrm.isSome()) + p.spent + bs.length(), Head::maxLength)
+    room: Le(Parsed::headLength(h) + Prefixes::flag(s.head.modrm.isSome()) + p.spent + bs.length(), Head::maxLength),
 }
 
 record Yields<α>(w: Seen, m: DecodeM(α), p: Spot, Q: α → Spot → Sort) {
-    out: (s: DecodeState, bs: List<Byte>, a: α, s': DecodeState, bs': List<Byte>) → At(w.d, w.h, w.m, w.v.tuple, p, s, bs) → Address::run(m, s, bs) = Some(((a, s'), bs')) → Sigma(λ(q: Spot) => At(w.d, w.h, w.m, w.v.tuple, q, s', bs') × Q(a, q))
+    out: (s: DecodeState, bs: List<Byte>, a: α, s': DecodeState, bs': List<Byte>) → At(w.d, w.h, w.m, w.v.tuple, p, s, bs) → Address::run(m, s, bs) = Some(((a, s'), bs')) → Sigma(λ(q: Spot) => At(w.d, w.h, w.m, w.v.tuple, q, s', bs') × Q(a, q)),
 }
 
 namespace Yields {
     // A reader that takes no bytes.
-    theorem of<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(α) }, f: DecodeState → α × DecodeState, r: (s: DecodeState, bs: List<Byte>) → Address::run(m, s, bs) = Some((f(s), bs)), k: (s: DecodeState, bs: List<Byte>) → At(w.d, w.h, w.m, w.v.tuple, p, s, bs) → At(w.d, w.h, w.m, w.v.tuple, p, f(s).snd, bs) × Q(f(s).fst, p)): Yields<_>(w, m, p, Q) { Yields(out = λ s bs a s' bs' t e => (p, Path::carry(λ x => At(w.d, w.h, w.m, w.v.tuple, p, x.fst.snd, x.snd) × Q(x.fst.fst, p), Feed::some_inj(Path::then(Path::back(r(s, bs)), e)), k(s, bs, t)))) }
+    theorem of<α>(
+        { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(α) }, f: DecodeState → α × DecodeState,
+        r: (s: DecodeState, bs: List<Byte>) → Address::run(m, s, bs) = Some((f(s), bs)),
+        k: (s: DecodeState, bs: List<Byte>) → At(w.d, w.h, w.m, w.v.tuple, p, s, bs) → At(w.d, w.h, w.m, w.v.tuple, p, f(s).snd, bs) × Q(f(s).fst, p),
+    ): Yields<_>(w, m, p, Q) {
+        Yields(out = λ s bs a s' bs' t e => (p, Path::carry(λ x => At(w.d, w.h, w.m, w.v.tuple, p, x.fst.snd, x.snd) × Q(x.fst.fst, p), Feed::some_inj(Path::then(Path::back(r(s, bs)), e)), k(s, bs, t))))
+    }
 
-    theorem none<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(α) }, r: (s: DecodeState, bs: List<Byte>) → Address::run(m, s, bs) = None): Yields<_>(w, m, p, Q) { Yields(out = λ s bs a s' bs' t e => Feed::none_ne(by ground(r(s, bs), e))) }
+    theorem none<α>(
+        { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(α) },
+        r: (s: DecodeState, bs: List<Byte>) → Address::run(m, s, bs) = None,
+    ): Yields<_>(w, m, p, Q) {
+        Yields(out = λ s bs a s' bs' t e => Feed::none_ne(by ground(r(s, bs), e)))
+    }
 
-    theorem run_unread(s: DecodeState, bs: List<Byte>, e: s.head.modrm = None): Address::run(DecodeM::modrm, s, bs) = Option::map(λ b => ((b, s with { head = s.head with { modrm = Some(b) } }), List::drop(1, bs)), bs.head_opt()) {
+    theorem run_unread(s: DecodeState, bs: List<Byte>, e: s.head.modrm = None):
+        Address::run(DecodeM::modrm, s, bs) = Option::map(λ b => ((b, s with { head = s.head with { modrm = Some(b) } }), List::drop(1, bs)), bs.head_opt())
+    {
         match bs {
-            [] => by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::modrm, List::drop, List::head_opt),
-            [b, ..bs] => by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::modrm, List::drop, List::head_opt)
+            [] =>
+                by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::modrm, List::drop, List::head_opt),
+            [b, ..bs] =>
+                by ground(e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::modrm, List::drop, List::head_opt),
         }
     }
 }
 
 namespace At {
     // By hand.
-    theorem read_start(x: Stage, h: (beq(x, Stage::modrm) || beq(x, Stage::address)) = false, n: ¬(x = Stage::bare)): x = Stage::start {
+    theorem read_start(
+        x: Stage,
+        h: (beq(x, Stage::modrm) || beq(x, Stage::address)) = false, n: ¬(x = Stage::bare),
+    ): x = Stage::start {
         match x {
             start => Refl(),
             modrm => false_elim(Ground::differ(Path::back(h))),
             address => false_elim(Ground::differ(Path::back(h))),
-            bare => false_elim(n(Refl()))
+            bare => false_elim(n(Refl())),
         }
     }
 
-    theorem read_length(bs: List<Byte>, b: Byte, c: bs.head_opt() = Some(b)): bs.length() = 1 + List::drop(1, bs).length() {
+    theorem read_length(
+        bs: List<Byte>, b: Byte,
+        c: bs.head_opt() = Some(b),
+    ): bs.length() = 1 + List::drop(1, bs).length() {
         match bs {
             [] => Feed::none_ne(c),
-            [x, ..xs] => by ground(List::length, List::drop)
+            [x, ..xs] => by ground(List::length, List::drop),
         }
     }
 
-    theorem read_stage(x: Stage, c: ¬((if beq(x, Stage::address) { Stage::address } else { Stage::modrm }) = Stage::address)): ¬(x = Stage::address) {
+    theorem read_stage(
+        x: Stage,
+        c: ¬((if beq(x, Stage::address) { Stage::address } else { Stage::modrm }) = Stage::address),
+    ): ¬(x = Stage::address) {
         λ e => c(Path::along(λ(y: Stage) => if beq(y, Stage::address) { Stage::address } else { Stage::modrm }, e))
     }
 
-    theorem read_room(a, f, s, n, k, max: ℕ, x: Le(a + f + s + n, max), none: f = 0, l: n = 1 + k): Le(a + 1 + s + k, max) { by ground(x, none, l) }
+    theorem read_room(
+        a, f, s, n, k, max: ℕ,
+        x: Le(a + f + s + n, max),
+        none: f = 0,
+        l: n = 1 + k,
+    ): Le(a + 1 + s + k, max) {
+        by ground(x, none, l)
+    }
 
-    theorem read_after({ d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, { p: Spot }, { s: DecodeState }, { bs: List<Byte> }, x: At(d, h, m, t, p, s, bs), b: Byte,
-        head: (s.head with { modrm = Some(b) }) = (h with { modrm = Some(b) }), seen: Some(b) = Some(m), fresh: ¬(p.sawModrm().stage = Stage::address) → s.address = None,
-        room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::drop(1, bs).length(), Head::maxLength)): At(d, h, m, t, p.sawModrm(), s with { head = s.head with { modrm = Some(b) } }, List::drop(1, bs))
-    {
+    theorem read_after(
+        { d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, { p: Spot }, { s: DecodeState }, { bs: List<Byte> },
+        x: At(d, h, m, t, p, s, bs),
+        b: Byte, head: (s.head with { modrm = Some(b) }) = (h with { modrm = Some(b) }),
+        seen: Some(b) = Some(m),
+        fresh: ¬(p.sawModrm().stage = Stage::address) → s.address = None,
+        room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::drop(1, bs).length(), Head::maxLength),
+    ): At(d, h, m, t, p.sawModrm(), s with { head = s.head with { modrm = Some(b) } }, List::drop(1, bs)) {
         At(dialect = x.dialect, head = head, tuple = x.tuple, fresh = fresh, modrm = Sum::inl(seen), room = room)
     }
 
-    theorem read({ d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, { p: Spot }, { s: DecodeState }, { bs: List<Byte> }, { a: Byte }, { s': DecodeState }, { bs': List<Byte> }, x: At(d, h, m, t, p, s, bs), n: ¬(p.stage = Stage::bare), e: Address::run(DecodeM::modrm, s, bs) = Some(((a, s'), bs'))): (a = m) × At(d, h, m, t, p.sawModrm(), s', bs') {
-        let P: (Byte × DecodeState) × List<Byte> → Sort := λ z => (z.fst.fst = m) × At(d, h, m, t, p.sawModrm(), z.fst.snd, z.snd);
+    theorem read(
+        { d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, { p: Spot }, { s: DecodeState }, { bs: List<Byte> },
+        { a: Byte }, { s': DecodeState }, { bs': List<Byte> },
+        x: At(d, h, m, t, p, s, bs),
+        n: ¬(p.stage = Stage::bare),
+        e: Address::run(DecodeM::modrm, s, bs) = Some(((a, s'), bs')),
+    ): (a = m) × At(d, h, m, t, p.sawModrm(), s', bs') {
+        let P: (Byte × DecodeState) × List<Byte> → Sort :=
+            λ z => (z.fst.fst = m) × At(d, h, m, t, p.sawModrm(), z.fst.snd, z.snd);
         let fresh: ¬(p.sawModrm().stage = Stage::address) → s.address = None := λ c => x.fresh(read_stage(p.stage, c));
         match x.modrm {
             inl(k) => {
-                let at: At(d, h, m, t, p.sawModrm(), s, bs) := At(dialect = x.dialect, head = x.head, tuple = x.tuple, fresh = fresh, modrm = Sum::inl(k), room = x.room);
+                let at: At(d, h, m, t, p.sawModrm(), s, bs) :=
+                    At(dialect = x.dialect, head = x.head, tuple = x.tuple, fresh = fresh, modrm = Sum::inl(k), room = x.room);
                 Path::carry(P, Feed::some_inj(Path::then(Path::back(Address::run_modrm(s, bs, m, k)), e)), (Refl(), at))
             },
-            inr(k) => Basics::by_option(bs.head_opt(),
+            inr(k) => Basics::by_option(
+                bs.head_opt(),
                 λ c => {
-                    let ran: Address::run(DecodeM::modrm, s, bs) = None := by ground(c, Yields::run_unread(s, bs, k.fst), Option::map);
+                    let ran: Address::run(DecodeM::modrm, s, bs) = None :=
+                        by ground(c, Yields::run_unread(s, bs, k.fst), Option::map);
                     Feed::none_ne(Path::then(Path::back(ran), e))
                 },
                 λ b c => {
-                    let q: b = m := Path::then(Path::along(λ(o: Option<Byte>) => o.getD(m), Path::back(c)), k.snd.snd(read_start(p.stage, k.snd.fst, n)));
+                    let q: b = m :=
+                        Path::then(Path::along(λ(o: Option<Byte>) => o.getD(m), Path::back(c)), k.snd.snd(read_start(p.stage, k.snd.fst, n)));
                     let after: DecodeState := s with { head = s.head with { modrm = Some(b) } };
-                    let ran: Address::run(DecodeM::modrm, s, bs) = Some(((b, after), List::drop(1, bs))) := by ground(c, Yields::run_unread(s, bs, k.fst), Option::map);
-                    let none: Prefixes::flag(s.head.modrm.isSome()) = 0 := Path::along(λ(o: Option<Byte>) => Prefixes::flag(o.isSome()), k.fst);
+                    let ran: Address::run(DecodeM::modrm, s, bs) = Some(((b, after), List::drop(1, bs))) :=
+                        by ground(c, Yields::run_unread(s, bs, k.fst), Option::map);
+                    let none: Prefixes::flag(s.head.modrm.isSome()) = 0 :=
+                        Path::along(λ(o: Option<Byte>) => Prefixes::flag(o.isSome()), k.fst);
                     let long := read_length(bs, b, c);
-                    let room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::drop(1, bs).length(), Head::maxLength) := read_room(_, _, _, _, _, _, x.room, none, long);
-                    let head: after.head = (h with { modrm = after.head.modrm }) := Path::along(λ(h: Head) => h with { modrm = Some(b) }, x.head);
+                    let room: Le(Parsed::headLength(h) + Prefixes::flag(true) + p.spent + List::drop(1, bs).length(), Head::maxLength) :=
+                        read_room(_, _, _, _, _, _, x.room, none, long);
+                    let head: after.head = (h with { modrm = after.head.modrm }) :=
+                        Path::along(λ(h: Head) => h with { modrm = Some(b) }, x.head);
                     let seen: after.head.modrm = Some(m) := Path::along(λ(z: Byte) => Some(z), q);
-                    let at: At(d, h, m, t, p.sawModrm(), after, List::drop(1, bs)) := read_after(x, b, head, seen, fresh, room);
+                    let at: At(d, h, m, t, p.sawModrm(), after, List::drop(1, bs)) :=
+                        read_after(x, b, head, seen, fresh, room);
                     Path::carry(P, Feed::some_inj(Path::then(Path::back(ran), e)), (q, at))
-                })
+                },
+            ),
         }
     }
 }
 
 namespace Yields {
-    theorem bind<α, β>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(β) }, k: β → DecodeM(α), x: Yields<_>(w, m, p, λ a q => Yields<_>(w, k(a), q, Q))): Yields<_>(w, m.bind(k), p, Q) {
+    theorem bind<α, β>(
+        { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(β) }, k: β → DecodeM(α),
+        x: Yields<_>(w, m, p, λ a q => Yields<_>(w, k(a), q, Q)),
+    ): Yields<_>(w, m.bind(k), p, Q) {
         Yields(out = λ s bs a s' bs' t e => {
-            let pair := Feed::of_bind(Address::run(m, s, bs), λ x => Address::run(k(x.fst.fst), x.fst.snd, x.snd), by ground(Address::run_bind(s, bs, m, k), e));
+            let pair :=
+                Feed::of_bind(Address::run(m, s, bs), λ x => Address::run(k(x.fst.fst), x.fst.snd, x.snd), by ground(Address::run_bind(s, bs, m, k), e));
             {
                 let z := x.out(s, bs, pair.fst.fst.fst, pair.fst.fst.snd, pair.fst.snd, t, pair.snd.fst);
                 z.snd.snd.out(pair.fst.fst.snd, pair.fst.snd, a, s', bs', z.snd.fst, pair.snd.snd)
@@ -211,44 +273,91 @@ namespace Yields {
         })
     }
 
-    theorem pure<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, a: α, k: Q(a, p)): Yields<_>(w, DecodeM::pure(a), p, Q) { of(λ s => (a, s), λ s bs => Address::run_pure(s, bs, a), λ _ _ t => (t, k)) }
+    theorem pure<α>(
+        { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, a: α,
+        k: Q(a, p),
+    ): Yields<_>(w, DecodeM::pure(a), p, Q) {
+        of(λ s => (a, s), λ s bs => Address::run_pure(s, bs, a), λ _ _ t => (t, k))
+    }
 
-    theorem map<α, β>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(β) }, g: β → α, x: Yields<_>(w, m, p, λ a q => Q(g(a), q))): Yields<_>(w, m.bind(λ x1 => DecodeM::pure(g(x1))), p, Q) {
+    theorem map<α, β>(
+        { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(β) }, g: β → α,
+        x: Yields<_>(w, m, p, λ a q => Q(g(a), q)),
+    ): Yields<_>(w, m.bind(λ x1 => DecodeM::pure(g(x1))), p, Q) {
         bind(_, Yields(out = λ s bs a s' bs' t e => {
             let y := x.out(s, bs, a, s', bs', t, e);
             (y.fst, (y.snd.fst, pure(g(a), y.snd.snd)))
         }))
     }
 
-    theorem invalid<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }): Yields<_>(w, DecodeM::invalid, p, Q) { none(Address::run_invalid) }
+    theorem invalid<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }): Yields<_>(w, DecodeM::invalid, p, Q) {
+        none(Address::run_invalid)
+    }
 
-    theorem ite<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { b: Bool }, { x, y: DecodeM(α) }, yes': b = true → Yields<_>(w, x, p, Q), no': b = false → Yields<_>(w, y, p, Q)): Yields<_>(w, if b { x } else { y }, p, Q) {
+    theorem ite<α>(
+        { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { b: Bool }, { x, y: DecodeM(α) },
+        yes': b = true → Yields<_>(w, x, p, Q),
+        no': b = false → Yields<_>(w, y, p, Q),
+    ): Yields<_>(w, if b { x } else { y }, p, Q) {
         match b {
             false => no'(Refl()),
-            true => yes'(Refl())
+            true => yes'(Refl()),
         }
     }
 
-    theorem state({ w: Seen }, { p: Spot }, { Q: DecodeState → Spot → Sort }, k: (o: Option<Byte>, a: Option<ModrmAddress>, u: List<PrefixField>) → Q(DecodeState(
-        dialect = w.d,
-        head = w.h with { modrm = o },
-        tuple = w.v.tuple,
-        address = a,
-        unused = u
-    ), p)): Yields<_>(w, DecodeM::state, p, Q)
-    { of(λ s => (s, s), Address::run_state, λ s _ t => (t, Path::carry(λ x => Q(x, p), Path::back(by ground(t.dialect, t.head, t.tuple)), k(s.head.modrm, s.address, s.unused)))) }
+    theorem state(
+        { w: Seen }, { p: Spot }, { Q: DecodeState → Spot → Sort },
+        k: (o: Option<Byte>, a: Option<ModrmAddress>, u: List<PrefixField>) → Q(DecodeState(
+            dialect = w.d,
+            head = w.h with { modrm = o },
+            tuple = w.v.tuple,
+            address = a,
+            unused = u,
+        ), p),
+    ): Yields<_>(w, DecodeM::state, p, Q) {
+        of(λ s => (s, s), Address::run_state, λ s _ t => (t, Path::carry(λ x => Q(x, p), Path::back(by ground(t.dialect, t.head, t.tuple)), k(s.head.modrm, s.address, s.unused))))
+    }
 
-    theorem head({ w: Seen }, { p: Spot }, { Q: Head → Spot → Sort }, k: (o: Option<Byte>) → Q(w.h with { modrm = o }, p)): Yields<_>(w, DecodeM::head, p, Q) { map(_, state(λ o1 _ _ => k(o1))) }
+    theorem head(
+        { w: Seen }, { p: Spot }, { Q: Head → Spot → Sort },
+        k: (o: Option<Byte>) → Q(w.h with { modrm = o }, p),
+    ): Yields<_>(w, DecodeM::head, p, Q) {
+        map(_, state(λ o1 _ _ => k(o1)))
+    }
 
-    theorem dialect({ w: Seen }, { p: Spot }, { Q: Dialect → Spot → Sort }, k: Q(w.d, p)): Yields<_>(w, DecodeM::dialect, p, Q) { map(_, state(λ _ _ _ => k)) }
+    theorem dialect(
+        { w: Seen }, { p: Spot }, { Q: Dialect → Spot → Sort },
+        k: Q(w.d, p),
+    ): Yields<_>(w, DecodeM::dialect, p, Q) {
+        map(_, state(λ _ _ _ => k))
+    }
 
-    theorem long({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, k: Q(w.d.is64Bit(), p)): Yields<_>(w, DecodeM::in64BitMode, p, Q) { map(Dialect::is64Bit, dialect(k)) }
+    theorem long(
+        { w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort },
+        k: Q(w.d.is64Bit(), p),
+    ): Yields<_>(w, DecodeM::in64BitMode, p, Q) {
+        map(Dialect::is64Bit, dialect(k))
+    }
 
-    theorem require({ w: Seen }, { p: Spot }, { b: Bool }, { Q: Unit → Spot → Sort }, k: b = true → Q((), p)): Yields<_>(w, DecodeM::require(b), p, Q) { ite(λ e => pure((), k(e)), λ _ => invalid) }
+    theorem require(
+        { w: Seen }, { p: Spot }, { b: Bool }, { Q: Unit → Spot → Sort },
+        k: b = true → Q((), p),
+    ): Yields<_>(w, DecodeM::require(b), p, Q) {
+        ite(λ e => pure((), k(e)), λ _ => invalid)
+    }
 
-    theorem consume({ w: Seen }, { p: Spot }, g: PrefixField, { Q: Unit → Spot → Sort }, k: Q((), p)): Yields<_>(w, DecodeM::consume(g), p, Q) { of(λ s => ((), s with { unused = List::filter(λ x => bne(x, g), s.unused) }), λ s bs => Address::run_change(s, bs, _), λ _ _ t => (by ground(t, DecodeM::consume, List::filter), k)) }
+    theorem consume(
+        { w: Seen }, { p: Spot }, g: PrefixField, { Q: Unit → Spot → Sort },
+        k: Q((), p),
+    ): Yields<_>(w, DecodeM::consume(g), p, Q) {
+        of(λ s => ((), s with { unused = List::filter(λ x => bne(x, g), s.unused) }), λ s bs => Address::run_change(s, bs, _), λ _ _ t => (by ground(t, DecodeM::consume, List::filter), k))
+    }
 
-    theorem modrm({ w: Seen }, { p: Spot }, { Q: Byte → Spot → Sort }, n: ¬(p.stage = Stage::bare), k: Q(w.m, p.sawModrm())): Yields<_>(w, DecodeM::modrm, p, Q) {
+    theorem modrm(
+        { w: Seen }, { p: Spot }, { Q: Byte → Spot → Sort },
+        n: ¬(p.stage = Stage::bare),
+        k: Q(w.m, p.sawModrm()),
+    ): Yields<_>(w, DecodeM::modrm, p, Q) {
         Yields(out = λ _ _ _ _ _ t e => {
             let x := At::read(t, n, e);
             (p.sawModrm(), (x.snd, by ground(x.fst, k)))
@@ -257,7 +366,14 @@ namespace Yields {
 
     theorem saw(p: Spot): ¬(p.sawModrm().stage = Stage::bare) { by ground(Spot::sawModrm) }
 
-    theorem isRegister<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { x, y: DecodeM(α) }, n: ¬(p.stage = Stage::bare), yes': beq(w.m.field(6, 2), 3) → Yields<_>(w, x, p.sawModrm(), Q), no': beq(w.m.field(6, 2), 3) = false → Yields<_>(w, y, p.sawModrm(), Q)): Yields<_>(w, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), p, Q) { bind(_, map(_, modrm(n, ite(yes', no')))) }
+    theorem isRegister<α>(
+        { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { x, y: DecodeM(α) },
+        n: ¬(p.stage = Stage::bare),
+        yes': beq(w.m.field(6, 2), 3) → Yields<_>(w, x, p.sawModrm(), Q),
+        no': beq(w.m.field(6, 2), 3) = false → Yields<_>(w, y, p.sawModrm(), Q),
+    ): Yields<_>(w, DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), p, Q) {
+        bind(_, map(_, modrm(n, ite(yes', no'))))
+    }
 
     // ModRM may be read, and no address was.
     fn Early(p: Spot) → Sort { (beq(p.stage, Stage::start) || beq(p.stage, Stage::modrm)) = true }
@@ -266,9 +382,15 @@ namespace Yields {
 
     theorem Early_saw(p: Spot, e: Early(p)): Early(p.sawModrm()) { by ground(Spot::sawModrm) }
 
-    theorem narrow(w: Seen, l: w.d.is64Bit() = false): w.h.x4 = 0 { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, w.parsed.valid, Head::long_of_apx(w.d), w.parsed.tidy.legacy, w.parsed.tidy.rex2, Prefixes::headValid, Prefixes::escapeValid, Bits::toNat) }
+    theorem narrow(w: Seen, l: w.d.is64Bit() = false): w.h.x4 = 0 {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, w.parsed.valid, Head::long_of_apx(w.d), w.parsed.tidy.legacy, w.parsed.tidy.rex2, Prefixes::headValid, Prefixes::escapeValid, Bits::toNat)
+    }
 
-    theorem mono<α>({ w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(α) }, { R: α → Spot → Sort }, x: Yields<_>(w, m, p, R), k: (a: α, q: Spot) → R(a, q) → Q(a, q)): Yields<_>(w, m, p, Q) {
+    theorem mono<α>(
+        { w: Seen }, { p: Spot }, { Q: α → Spot → Sort }, { m: DecodeM(α) }, { R: α → Spot → Sort },
+        x: Yields<_>(w, m, p, R),
+        k: (a: α, q: Spot) → R(a, q) → Q(a, q),
+    ): Yields<_>(w, m, p, Q) {
         Yields(out = λ s bs a s' bs' t e => {
             let y := x.out(s, bs, a, s', bs', t, e);
             (y.fst, (y.snd.fst, k(a, y.fst, y.snd.snd)))
@@ -276,7 +398,13 @@ namespace Yields {
     }
 
     // By hand.
-    theorem At_take_room(a, f, s, n, b, k, max: ℕ, x: Le(a + f + s + b, max), l: b = n + k): Le(a + f + (s + n) + k, max) { by ground(x, l) }
+    theorem At_take_room(
+        a, f, s, n, b, k, max: ℕ,
+        x: Le(a + f + s + b, max),
+        l: b = n + k,
+    ): Le(a + f + (s + n) + k, max) {
+        by ground(x, l)
+    }
 
     theorem At_take_seen(x: Stage, h: (beq(x, Stage::modrm) || beq(x, Stage::address)) = false): {
         let y := if beq(x, Stage::start) { Stage::bare } else { x };
@@ -286,7 +414,7 @@ namespace Yields {
             start => Refl(),
             modrm => h,
             address => h,
-            bare => Refl()
+            bare => Refl(),
         }
     }
 
@@ -295,24 +423,36 @@ namespace Yields {
             start => by ground(h),
             modrm => by ground(h),
             address => by ground(h),
-            bare => by ground(h)
+            bare => by ground(h),
         }
     }
 
-    theorem At_take({ p: Spot }, { d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, { s: DecodeState }, { bs, bs': List<Byte> }, n: ℕ, x: At(d, h, m, t, p, s, bs), e: bs.length() = (n + bs'.length())): At(d, h, m, t, p.sawImm(n), s, bs') {
-        At(dialect = x.dialect, head = x.head, tuple = x.tuple,
+    theorem At_take(
+        { p: Spot }, { d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, { s: DecodeState },
+        { bs, bs': List<Byte> }, n: ℕ,
+        x: At(d, h, m, t, p, s, bs),
+        e: bs.length() = (n + bs'.length()),
+    ): At(d, h, m, t, p.sawImm(n), s, bs') {
+        At(
+            dialect = x.dialect,
+            head = x.head,
+            tuple = x.tuple,
             fresh = λ c => x.fresh(λ q => c(Path::along(λ(y: Stage) => if beq(y, Stage::start) { Stage::bare } else { y }, q))),
             modrm = match x.modrm {
                 inl(k) => Sum::inl(k),
-                inr(k) => Sum::inr((k.fst, (At_take_seen(p.stage, k.snd.fst), λ q => false_elim(At_take_start(p.stage, q)))))
+                inr(k) =>
+                    Sum::inr((k.fst, (At_take_seen(p.stage, k.snd.fst), λ q => false_elim(At_take_start(p.stage, q))))),
             },
-            room = At_take_room(_, _, _, _, _, _, _, x.room, e))
+            room = At_take_room(_, _, _, _, _, _, _, x.room, e),
+        )
     }
 }
 
 fn RegOk(w: Seen, r: RegField) → Sort { RegField::fits(w.d, w.h, r) × Within(r.number(), w.h.r) }
 
-fn VvvvOk(w: Seen, r: RegField) → Sort { RegField::fits(w.d, w.h, r) × Le(Prefixes::bit4(r.number()), Prefixes::bit4(w.h.v4)) × (w.h.encoding = Encoding::legacy → (r.number() % 16) = 0) × (w.d.is64Bit() = false → Lt(r.number() % 16, 8)) × (r.needsRex() = false) }
+fn VvvvOk(w: Seen, r: RegField) → Sort {
+    RegField::fits(w.d, w.h, r) × Le(Prefixes::bit4(r.number()), Prefixes::bit4(w.h.v4)) × (w.h.encoding = Encoding::legacy → (r.number() % 16) = 0) × (w.d.is64Bit() = false → Lt(r.number() % 16, 8)) × (r.needsRex() = false)
+}
 
 namespace Yields {
     fn rmBytes(long: Bool, size: Size16Up, how: Bool → Writing, a: RmField) → Option<RmBytes> {
@@ -320,7 +460,7 @@ namespace Yields {
             inOpcode(r) => Some(RmBytes(modBits = 3, rm = r.number() % 8, rest = [])),
             reg(r1) => Some(RmBytes(modBits = 3, rm = r1.number() % 8, rest = [])),
             mem(origin, disp, sib) => Address::addressBytes(long, size, how(sib), disp, origin),
-            vsib(base, index, scale, disp1) => Address::withSib(how(true), scale, index, disp1, base)
+            vsib(base, index, scale, disp1) => Address::withSib(how(true), scale, index, disp1, base),
         }
     }
 }
@@ -334,7 +474,7 @@ record RmOk(w: Seen, loose: Bool, size: Size16Up, x: RmField, n: ℕ) {
     vector: (r: RegField) → x.vectorIndex() = Some(r) → VvvvOk(w, r),
     short: Sigma(λ(rb: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), size, λ x1 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = x1), x) = Some(rb)) × Le(rb.rest.length(), n)),
     kind: loose = false → x.bare() = false → beq(w.m.field(6, 2), 3) = x.isRegister(),
-    exact: loose = false → x.bare() = false → Sigma(λ(rb1: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), size, λ x2 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = x2 || beq(w.m.field(0, 3), 4)), x) = Some(rb1)) × Le(rb1.rest.length(), n) × (rb1.modBits = w.m.field(6, 2)) × (rb1.rm = w.m.field(0, 3)))
+    exact: loose = false → x.bare() = false → Sigma(λ(rb1: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), size, λ x2 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = x2 || beq(w.m.field(0, 3), 4)), x) = Some(rb1)) × Le(rb1.rest.length(), n) × (rb1.modBits = w.m.field(6, 2)) × (rb1.rm = w.m.field(0, 3))),
 }
 
 namespace Yields {
@@ -349,7 +489,7 @@ namespace Yields {
             has(_) => true,
             amd => true,
             intel => true,
-            _ => false
+            _ => false,
         }
     }
 }
@@ -358,14 +498,15 @@ fn Granted(w: Seen, T: Slots, a: Need) → Sort {
     match a {
         holds(c) => Yields::lasting(c) × Select::test(w.d, w.h, w.m, c),
         fails(c1) => Yields::lasting(c1) × (¬(c1 = When::w(WBit::size32))) × (Select::test(w.d, w.h, w.m, c1) = false),
-        either(c2, d) => Yields::lasting(c2) × Yields::lasting(d) × Sum::<Select::test(w.d, w.h, w.m, c2), Select::test(w.d, w.h, w.m, d) >,
+        either(c2, d) =>
+            Yields::lasting(c2) × Yields::lasting(d) × Sum::<Select::test(w.d, w.h, w.m, c2), Select::test(w.d, w.h, w.m, d) >,
         encoding(e) => w.h.encoding = e,
         notEncoding(e1) => ¬(w.h.encoding = e1),
         mmx => Form::isMmx(w.h),
         notMmx => (Form::isMmx(w.h) = false) × T.contains(Slots::Slot::split),
         noRounding => ¬w.h.evexB × (w.m.field(6, 2) = 3),
         tracked => ¬w.h.prefix3E × (w.h.seg.getD(Seg::ds) = Seg::ds),
-        impossible => Void
+        impossible => Void,
     }
 }
 
@@ -388,7 +529,7 @@ record Ok(w: Seen, T: Slots, o: Operands, n: ℕ) {
     broadcast: T.contains(Slots::Slot::broadcast) → o.broadcast = (Option::any(λ x2 => x2.isMemory(), o.rm) && (w.h.evexB && DecodeM::broadcastBytes(w.v.tuple).isSome())),
     nd: o.nd → w.h.nd,
     recorded: (x3: Bits(11)) → o.recorded = Some(x3) → x3 = Bits::zext(3, w.h.opcode).append(w.m),
-    needs: (x4: Need) → Member<_>(x4, o.needs) → Granted(w, T, x4)
+    needs: (x4: Need) → Member<_>(x4, o.needs) → Granted(w, T, x4),
 }
 
 // What the line must ensure.
@@ -397,74 +538,107 @@ record Allows(w: Seen, T: Slots, p: Spot) {
     vexOnly: T.contains(Slots::Slot::vexOnly) → ¬(w.h.encoding = Encoding::evex),
     modrm: T.contains(Slots::Slot::modrm) → ¬(p.stage = Stage::bare),
     early: T.contains(Slots::Slot::rm) → T.contains(Slots::Slot::modrm) → Yields::Early(p),
-    isReg: T.contains(Slots::Slot::isReg) → w.m.field(6, 2) = 3
+    isReg: T.contains(Slots::Slot::isReg) → w.m.field(6, 2) = 3,
 }
 
 record Leaves(T: Slots, p, q: Spot) {
     modrm: T.contains(Slots::Slot::immFirst) = false → ¬(p.stage = Stage::bare) → ¬(q.stage = Stage::bare),
     early: T.contains(Slots::Slot::immFirst) = false → T.contains(Slots::Slot::operand) = false → Yields::Early(p) → Yields::Early(q),
-    seen: (p.hasModrm() || T.contains(Slots::Slot::operand)) = true → q.hasModrm()
+    seen: (p.hasModrm() || T.contains(Slots::Slot::operand)) = true → q.hasModrm(),
 }
 
-fn Arrives<α>(w: Seen, T: Slots, R: α → Operands → Sort, p: Spot, a: α, q: Spot) → Sort { Sigma(λ(o: Operands) => Sigma(λ(n: ℕ) => R(a, o) × Only(T, o) × Ok(w, T, o, n) × Le(p.spent + n, q.spent) × Leaves(T, p, q))) }
+fn Arrives<α>(w: Seen, T: Slots, R: α → Operands → Sort, p: Spot, a: α, q: Spot) → Sort {
+    Sigma(λ(o: Operands) => Sigma(λ(n: ℕ) => R(a, o) × Only(T, o) × Ok(w, T, o, n) × Le(p.spent + n, q.spent) × Leaves(T, p, q)))
+}
 
 // Whatever the reader yields is related by `R` to operands that can be written.
 record Gets<α>(w: Seen, T: Slots, m: DecodeM(α), R: α → Operands → Sort) {
-    out: (p: Spot) → Allows(w, T, p) → Yields<_>(w, m, p, Arrives(w, T, R, p))
+    out: (p: Spot) → Allows(w, T, p) → Yields<_>(w, m, p, Arrives(w, T, R, p)),
 }
 
 record Undoes<α>(w: Seen, T: Slots, m: DecodeM(α), write: α → Operands) {
-    gets: Gets<_>(w, T, m, λ a o => o == write(a))
+    gets: Gets<_>(w, T, m, λ a o => o == write(a)),
 }
 
 // Operands that can be written in `n` bytes after ModRM.
 record Gives(w: Seen, T: Slots, o: Operands, n: ℕ) {
     only: Only(T, o),
-    ok: Ok(w, T, o, n)
+    ok: Ok(w, T, o, n),
 }
 
 namespace Yields {
-    theorem not_both(T, U: Slots, k: T.follows(U), s: Slots::Slot): Slots::fieldSlots.contains(s) → (! (T.contains(s) && U.contains(s))) = true { Slots::all_has(_, λ t => ! (T.contains(t) && U.contains(t)), s, Basics::and_left(_, _, k)) }
+    theorem not_both(T, U: Slots, k: T.follows(U), s: Slots::Slot):
+        Slots::fieldSlots.contains(s) → (! (T.contains(s) && U.contains(s))) = true
+    {
+        Slots::all_has(_, λ t => ! (T.contains(t) && U.contains(t)), s, Basics::and_left(_, _, k))
+    }
 
     theorem not_never(w: Seen, T: Slots, x: Need, g: Granted(w, T, x)): x.never() = false {
         match x {
             impossible => by ground(g, Need::never, List::contains, List::any),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem possible(w: Seen, T: Slots, xs: List<Need>, g: (x: Need) → Member<_>(x, xs) → Granted(w, T, x)): xs.any(Need::never) = false {
+    theorem possible(
+        w: Seen, T: Slots, xs: List<Need>,
+        g: (x: Need) → Member<_>(x, xs) → Granted(w, T, x),
+    ): xs.any(Need::never) = false {
         match xs {
             [] => Refl(),
-            [x, ..xs] => by ground(not_never(w, T, x, g(x, Member::head(_))), List::any, List::contains, then = possible(w, T, xs, λ y m => g(y, Member::tail(_, _, m))))
+            [x, ..xs] =>
+                by ground(not_never(w, T, x, g(x, Member::head(_))), List::any, List::contains, then = possible(w, T, xs, λ y m => g(y, Member::tail(_, _, m)))),
         }
     }
 
     // An operand in memory comes with its slots.
-    theorem memory_of({ w: Seen }, { T: Slots }, { a: Operands }, { n: ℕ }, x: Ok(w, T, a, n), l: Only(T, a), e: Option::any(λ r => r.isMemory(), a.rm)): T.contains(Slots::Slot::memory) × T.contains(Slots::Slot::seg) × T.contains(Slots::Slot::addr) {
-        let m := by ground(possible(w, T, a.needs, x.needs), Slots::marked, Slots::wellFormed, Slots::implies, List::contains, List::all, List::any, Option::any, Option::all, Option::isNone, Option::isSome, at = l.marked);
+    theorem memory_of(
+        { w: Seen }, { T: Slots }, { a: Operands }, { n: ℕ },
+        x: Ok(w, T, a, n),
+        l: Only(T, a),
+        e: Option::any(λ r => r.isMemory(), a.rm),
+    ): T.contains(Slots::Slot::memory) × T.contains(Slots::Slot::seg) × T.contains(Slots::Slot::addr) {
+        let m :=
+            by ground(possible(w, T, a.needs, x.needs), Slots::marked, Slots::wellFormed, Slots::implies, List::contains, List::all, List::any, Option::any, Option::all, Option::isNone, Option::isSome, at = l.marked);
         {
-            let c: T.contains(Slots::Slot::memory) := by ground(Slots::marked, Slots::wellFormed, Slots::implies, List::contains, List::all, List::any, Option::any, Option::all, Option::isNone, Option::isSome);
+            let c: T.contains(Slots::Slot::memory) :=
+                by ground(Slots::marked, Slots::wellFormed, Slots::implies, List::contains, List::all, List::any, Option::any, Option::all, Option::isNone, Option::isSome);
             by ground(l.formed, Slots::marked, Slots::wellFormed, Slots::implies, List::contains, List::all, List::any, Option::any, Option::all, Option::isNone, Option::isSome)
         }
     }
 
-    theorem formed(T: Slots, k: T.wellFormed()): (T.contains(Slots::Slot::operand) → T.contains(Slots::Slot::rm) × T.contains(Slots::Slot::modrm)) × (T.contains(Slots::Slot::broadcast) → T.contains(Slots::Slot::rm)) × ((T.contains(Slots::Slot::low8) || T.contains(Slots::Slot::low16)) = true → T.contains(Slots::Slot::low)) { by ground(Slots::wellFormed, Slots::implies, List::contains, List::all, List::any) }
+    theorem formed(T: Slots, k: T.wellFormed()):
+        (T.contains(Slots::Slot::operand) → T.contains(Slots::Slot::rm) × T.contains(Slots::Slot::modrm)) × (T.contains(Slots::Slot::broadcast) → T.contains(Slots::Slot::rm)) × ((T.contains(Slots::Slot::low8) || T.contains(Slots::Slot::low16)) = true → T.contains(Slots::Slot::low))
+    {
+        by ground(Slots::wellFormed, Slots::implies, List::contains, List::all, List::any)
+    }
 
-    theorem no_base(o: Option<RmField>, e: ¬(Option::any(λ r => r.isMemory(), o))): o.bind(λ r => r.base()) = None { by ground(RmField::isMemory, RmField::base, Option::any, Option::bind) }
+    theorem no_base(o: Option<RmField>, e: ¬(Option::any(λ r => r.isMemory(), o))): o.bind(λ r => r.base()) = None {
+        by ground(RmField::isMemory, RmField::base, Option::any, Option::bind)
+    }
 
-    theorem resize(l: Bool, s, s': Size16Up, h: Bool → Writing, x: RmField, e: x.isMemory() → s = s'): rmBytes(l, s', h, x) = rmBytes(l, s, h, x) {
+    theorem resize(
+        l: Bool, s, s': Size16Up, h: Bool → Writing, x: RmField,
+        e: x.isMemory() → s = s',
+    ): rmBytes(l, s', h, x) = rmBytes(l, s, h, x) {
         match x {
             mem(_, _, _) => by ground(e(Refl()), RmField::isMemory, rmBytes),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 }
 
 namespace RmOk {
     // By hand.
-    theorem move({ w: Seen }, { l, l': Bool }, { s, s': Size16Up }, { x: RmField }, { n, n': ℕ }, r: RmOk(w, l, s, x, n), f: l' = false → l = false, e: x.isMemory() → s = s', k: Le(n, n')): RmOk(w, l', s', x, n') {
-        let size: (h: Bool → Writing) → Yields::rmBytes(w.d.is64Bit(), s', h, x) = Yields::rmBytes(w.d.is64Bit(), s, h, x) := λ h => Yields::resize(_, s, s', h, x, e);
+    theorem move(
+        { w: Seen }, { l, l': Bool }, { s, s': Size16Up }, { x: RmField }, { n, n': ℕ },
+        r: RmOk(w, l, s, x, n),
+        f: l' = false → l = false,
+        e: x.isMemory() → s = s',
+        k: Le(n, n'),
+    ): RmOk(w, l', s', x, n') {
+        let size: (h: Bool → Writing) → Yields::rmBytes(w.d.is64Bit(), s', h, x) = Yields::rmBytes(w.d.is64Bit(), s, h, x) :=
+            λ h => Yields::resize(_, s, s', h, x, e);
         let short: Sigma(λ(rb: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), s', λ x1 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = x1), x) = Some(rb)) × Le(rb.rest.length(), n')) :=
             (r.short.fst, (Path::then(size(_), r.short.snd.fst), le_trans(_, _, _, r.short.snd.snd, k)));
         let exact: l' = false → x.bare() = false → Sigma(λ(rb1: RmBytes) => (Yields::rmBytes(w.d.is64Bit(), s', λ x2 => Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = w.m.field(6, 2), sib = x2 || beq(w.m.field(0, 3), 4)), x) = Some(rb1)) × Le(rb1.rest.length(), n') × (rb1.modBits = w.m.field(6, 2)) × (rb1.rm = w.m.field(0, 3))) := λ a b => {
@@ -474,43 +648,68 @@ namespace RmOk {
         RmOk(fits = r.fits, base = r.base, index = r.index, vector = r.vector, short = short, kind = λ a => r.kind(f(a)), exact = exact)
     }
 
-    theorem mono({ w: Seen }, { n: ℕ }, { a, b: Bool }, { s: Size16Up }, { x: RmField }, h: RmOk(w, a, s, x, n), l: b = false → a = false): RmOk(w, b, s, x, n) { move(h, l, λ _ => Refl(), by ground()) }
+    theorem mono(
+        { w: Seen }, { n: ℕ }, { a, b: Bool }, { s: Size16Up }, { x: RmField },
+        h: RmOk(w, a, s, x, n),
+        l: b = false → a = false,
+    ): RmOk(w, b, s, x, n) {
+        move(h, l, λ _ => Refl(), by ground())
+    }
 }
 
 namespace Granted {
-    theorem move(w: Seen, T, U: Slots, f: T.contains(Slots::Slot::split) → U.contains(Slots::Slot::split), x: Need, g: Granted(w, T, x)): Granted(w, U, x) {
+    theorem move(
+        w: Seen, T, U: Slots,
+        f: T.contains(Slots::Slot::split) → U.contains(Slots::Slot::split),
+        x: Need,
+        g: Granted(w, T, x),
+    ): Granted(w, U, x) {
         match x {
             notMmx => (g.fst, f(g.snd)),
-            _ => g
+            _ => g,
         }
     }
 }
 
 namespace Yields {
     // By hand.
-    theorem forall_append<α>({ P: α → Sort }, xs, ys: List<α>, f: (x: α) → Member<_>(x, xs) → P(x), g: (x: α) → Member<_>(x, ys) → P(x), x: α, m: Member<_>(x, xs ++ ys)): P(x) {
+    theorem forall_append<α>(
+        { P: α → Sort }, xs, ys: List<α>,
+        f: (x: α) → Member<_>(x, xs) → P(x),
+        g: (x: α) → Member<_>(x, ys) → P(x),
+        x: α,
+        m: Member<_>(x, xs ++ ys),
+    ): P(x) {
         match Members::apart(xs, ys, m) {
             inl(k) => f(x, k),
-            inr(k) => g(x, k)
+            inr(k) => g(x, k),
         }
     }
 
-    theorem either<α>({ P: α → Sort }, { a, b: Option<α> }, f: (x: α) → a = Some(x) → P(x), g: (x: α) → b = Some(x) → P(x)): (x: α) → a.or(b) = Some(x) → P(x) {
+    theorem either<α>(
+        { P: α → Sort }, { a, b: Option<α> },
+        f: (x: α) → a = Some(x) → P(x),
+        g: (x: α) → b = Some(x) → P(x),
+    ): (x: α) → a.or(b) = Some(x) → P(x) {
         match a {
             Some(_) => f,
-            None => g
+            None => g,
         }
     }
 
     theorem both<P>({ a, b: Bool }, f: a = true → P, g: b = true → P): (a || b) = true → P {
         match a {
             true => f,
-            false => g
+            false => g,
         }
     }
 
     // What a slot that is left out says of its field.
-    theorem kept({ T: Slots }, { a: Operands }, l: Only(T, a)): (T.contains(Slots::Slot::seg) = false → a.seg = None) × (T.contains(Slots::Slot::addr) = false → a.addressSize = None) × (T.contains(Slots::Slot::rm) = false → a.rm = None) × (T.contains(Slots::Slot::broadcast) = false → a.broadcast = false) { (λ e => by ground(e, l.within, Slots::fields, Slots::keep, List::contains, List::any), (λ e => by ground(e, l.within, Slots::fields, Slots::keep, List::contains, List::any), (λ e => by ground(e, l.within, Slots::fields, Slots::keep, List::contains, List::any), λ e => by ground(e, l.within, Slots::fields, Slots::keep, List::contains, List::any)))) }
+    theorem kept({ T: Slots }, { a: Operands }, l: Only(T, a)):
+        (T.contains(Slots::Slot::seg) = false → a.seg = None) × (T.contains(Slots::Slot::addr) = false → a.addressSize = None) × (T.contains(Slots::Slot::rm) = false → a.rm = None) × (T.contains(Slots::Slot::broadcast) = false → a.broadcast = false)
+    {
+        (λ e => by ground(e, l.within, Slots::fields, Slots::keep, List::contains, List::any), (λ e => by ground(e, l.within, Slots::fields, Slots::keep, List::contains, List::any), (λ e => by ground(e, l.within, Slots::fields, Slots::keep, List::contains, List::any), λ e => by ground(e, l.within, Slots::fields, Slots::keep, List::contains, List::any))))
+    }
 }
 
 namespace Ok {
@@ -519,73 +718,95 @@ namespace Ok {
         match p {
             true => match q {
                 true => false_elim(Ground::differ(h)),
-                false => (λ _ => Refl(), λ e => false_elim(Ground::differ(e)))
+                false => (λ _ => Refl(), λ e => false_elim(Ground::differ(e))),
             },
-            false => (λ e => false_elim(Ground::differ(e)), λ _ => Refl())
+            false => (λ e => false_elim(Ground::differ(e)), λ _ => Refl()),
         }
     }
 
     theorem merge_held<α>(p: Bool, o: Option<α>, { a: α }, h: p = false → o = None, e: o = Some(a)): p = true {
         match p {
             true => Refl(),
-            false => Feed::none_ne(Path::then(Path::back(h(Refl())), e))
+            false => Feed::none_ne(Path::then(Path::back(h(Refl())), e)),
         }
     }
 
     theorem merge_left<α>(a, b: Option<α>, h: b = None): a.or(b) = a {
         match a {
             Some(x) => Refl(),
-            None => h
+            None => h,
         }
     }
 
     theorem merge_right<α>(a, b: Option<α>, h: a = None): a.or(b) = b { Path::along(λ(o: Option<α>) => o.or(b), h) }
 
-    theorem merge_base_left(a, b: Option<RmField>, h: b.bind(λ r => r.base()) = None): a.bind(λ r => r.base()) = a.or(b).bind(λ r => r.base()) {
+    theorem merge_base_left(
+        a, b: Option<RmField>,
+        h: b.bind(λ r => r.base()) = None,
+    ): a.bind(λ r => r.base()) = a.or(b).bind(λ r => r.base()) {
         match a {
             Some(x) => Refl(),
-            None => Path::back(h)
+            None => Path::back(h),
         }
     }
 
-    theorem merge_base_right(a, b: Option<RmField>, p, q: Bool, h: a.bind(λ r => r.base()) = None, other: (! (p && q)) = true, x: p = false → a = None, y: q = false → b = None): b.bind(λ r => r.base()) = a.or(b).bind(λ r => r.base()) {
+    theorem merge_base_right(
+        a, b: Option<RmField>, p, q: Bool,
+        h: a.bind(λ r => r.base()) = None,
+        other: (! (p && q)) = true,
+        x: p = false → a = None,
+        y: q = false → b = None,
+    ): b.bind(λ r => r.base()) = a.or(b).bind(λ r => r.base()) {
         match a {
             None => Refl(),
             Some(r) => {
-                let none: b = None := y((merge_other(p, q, other)).fst(merge_held(p, _, x, Refl())));
+                let none: b = None := y(merge_other(p, q, other).fst(merge_held(p, _, x, Refl())));
                 Path::then(Path::along(λ(o: Option<RmField>) => o.bind(λ r => r.base()), none), Path::back(h))
-            }
+            },
         }
     }
 
     // No memory operand on the side that does not set the segment.
-    theorem merge_memory(p, q, m: Bool, other: (! (p && q)) = true, set: p = true, h: m = true → q = true): ¬(m = true) {
-        λ e => Ground::differ(Path::then(Path::back((merge_other(p, q, other)).fst(set)), h(e)))
+    theorem merge_memory(
+        p, q, m: Bool,
+        other: (! (p && q)) = true,
+        set: p = true,
+        h: m = true → q = true,
+    ): ¬(m = true) {
+        λ e => Ground::differ(Path::then(Path::back(merge_other(p, q, other).fst(set)), h(e)))
     }
 
-    theorem merge_low_left(op: ℕ, t, t8, t16, u, u8, u16: Bool, a, b: ℕ, x: a = op % (if t16 { 16 } else if t8 { 8 } else if t { 2 } else { 1 }), y: b = op % (if u16 { 16 } else if u8 { 8 } else if u { 2 } else { 1 }), none: u = false, g: (u8 || u16) = true → u = true):
-        a + b = op % (if t16 || u16 { 16 } else if t8 || u8 { 8 } else if t || u { 2 } else { 1 })
-    {
+    theorem merge_low_left(
+        op: ℕ, t, t8, t16, u, u8, u16: Bool, a, b: ℕ,
+        x: a = op % (if t16 { 16 } else if t8 { 8 } else if t { 2 } else { 1 }),
+        y: b = op % (if u16 { 16 } else if u8 { 8 } else if u { 2 } else { 1 }),
+        none: u = false,
+        g: (u8 || u16) = true → u = true,
+    ): a + b = op % (if t16 || u16 { 16 } else if t8 || u8 { 8 } else if t || u { 2 } else { 1 }) {
         let small: (u8 = false) × (u16 = false) := match u8 {
             true => false_elim(Ground::differ(Path::then(Path::back(none), g(Refl())))),
             false => match u16 {
                 true => false_elim(Ground::differ(Path::then(Path::back(none), g(Refl())))),
-                false => (Refl(), Refl())
-            }
+                false => (Refl(), Refl()),
+            },
         };
         let zero: b = 0 := by ground(y, none, small.fst, small.snd);
         by ground(x, zero, none, small.fst, small.snd, Slots::or_false)
     }
 
-    theorem merge_low_right(op: ℕ, t, t8, t16, u, u8, u16: Bool, a, b: ℕ, x: a = op % (if t16 { 16 } else if t8 { 8 } else if t { 2 } else { 1 }), y: b = op % (if u16 { 16 } else if u8 { 8 } else if u { 2 } else { 1 }), none: t = false, g: (t8 || t16) = true → t = true):
-        a + b = op % (if t16 || u16 { 16 } else if t8 || u8 { 8 } else if t || u { 2 } else { 1 })
-    {
+    theorem merge_low_right(
+        op: ℕ, t, t8, t16, u, u8, u16: Bool, a, b: ℕ,
+        x: a = op % (if t16 { 16 } else if t8 { 8 } else if t { 2 } else { 1 }),
+        y: b = op % (if u16 { 16 } else if u8 { 8 } else if u { 2 } else { 1 }),
+        none: t = false,
+        g: (t8 || t16) = true → t = true,
+    ): a + b = op % (if t16 || u16 { 16 } else if t8 || u8 { 8 } else if t || u { 2 } else { 1 }) {
         let small: (t8 = false) × (t16 = false) := match t8 {
             true => false_elim(Ground::differ(Path::then(Path::back(none), g(Refl())))),
             false => match t16 {
                 true => false_elim(Ground::differ(Path::then(Path::back(none), g(Refl())))),
-                false => (Refl(), Refl())
-            }
+                false => (Refl(), Refl()),
+            },
         };
         let zero: a = 0 := by ground(x, none, small.fst, small.snd);
         by ground(y, zero, none, small.fst, small.snd)
@@ -594,50 +815,71 @@ namespace Ok {
     theorem merge_some<α, P>(a, b: Option<α>, f: a.isSome() → P, g: b.isSome() → P): a.or(b).isSome() → P {
         match a {
             Some(x) => f,
-            None => g
+            None => g,
         }
     }
 
-    theorem merge_mask<P>(a, b: Option<Bits(3)>, p, q: Bool, f: Sum::<¬(Option::getD(a, bv(0, 3)) = bv(0, 3)), (p = true)> → P, g: Sum::<¬(Option::getD(b, bv(0, 3)) = bv(0, 3)), (q = true)> → P): Sum::<¬(Option::getD(Option::or(a, b), bv(0, 3)) = bv(0, 3)), (p || q) = true> → P {
+    theorem merge_mask<P>(
+        a, b: Option<Bits(3)>, p, q: Bool,
+        f: Sum::<¬(Option::getD(a, bv(0, 3)) = bv(0, 3)), (p = true)> → P,
+        g: Sum::<¬(Option::getD(b, bv(0, 3)) = bv(0, 3)), (q = true)> → P,
+    ): Sum::<¬(Option::getD(Option::or(a, b), bv(0, 3)) = bv(0, 3)), (p || q) = true> → P {
         λ s => match s {
             inl(n) => match a {
                 Some(x) => f(Sum::inl(n)),
-                None => g(Sum::inl(n))
+                None => g(Sum::inl(n)),
             },
-            inr(e) => Yields::both(λ e => f(Sum::inr(e)), λ e => g(Sum::inr(e)), e)
+            inr(e) => Yields::both(λ e => f(Sum::inr(e)), λ e => g(Sum::inr(e)), e),
         }
     }
 
     // The side that broadcasts has the operand.
-    theorem merge_broadcast(a, b: Option<RmField>, t, u, r, s, p, q, k: Bool, x: t = true → p = (Option::any(λ x => x.isMemory(), a) && k), y: u = true → q = (Option::any(λ x => x.isMemory(), b) && k),
-        h: t = true → r = true, i: u = true → s = true, other: (! (r && s)) = true, na: r = false → a = None, nb: s = false → b = None, np: t = false → p = false, nq: u = false → q = false):
-        (t || u) = true → (p || q) = (Option::any(λ x => x.isMemory(), a.or(b)) && k)
-    {
+    theorem merge_broadcast(
+        a, b: Option<RmField>, t, u, r, s, p, q, k: Bool, x: t = true → p = (Option::any(λ x => x.isMemory(), a) && k),
+        y: u = true → q = (Option::any(λ x => x.isMemory(), b) && k),
+        h: t = true → r = true,
+        i: u = true → s = true,
+        other: (! (r && s)) = true,
+        na: r = false → a = None,
+        nb: s = false → b = None,
+        np: t = false → p = false,
+        nq: u = false → q = false,
+    ): (t || u) = true → (p || q) = (Option::any(λ x => x.isMemory(), a.or(b)) && k) {
         let no: s = false → u = false := λ e => match u {
             true => Path::then(Path::back(i(Refl())), e),
-            false => Refl()
+            false => Refl(),
         };
         match t {
             true => λ _ => {
-                let s': s = false := (merge_other(r, s, other)).fst(h(Refl()));
+                let s': s = false := merge_other(r, s, other).fst(h(Refl()));
                 Path::then(Path::along(λ(z: Bool) => p || z, nq(no(s'))), Path::then(Slots::or_false(p), Path::then(x(Refl()), Path::along(λ(o: Option<RmField>) => Option::any(λ x => x.isMemory(), o) && k, Path::back(merge_left(a, b, nb(s')))))))
             },
             false => λ e => {
-                let r': r = false := (merge_other(r, s, other)).snd(i(e));
+                let r': r = false := merge_other(r, s, other).snd(i(e));
                 Path::then(Path::along(λ(z: Bool) => z || q, np(Refl())), Path::then(y(e), Path::along(λ(o: Option<RmField>) => Option::any(λ x => x.isMemory(), o) && k, Path::back(merge_right(a, b, na(r'))))))
-            }
+            },
         }
     }
 
-    theorem merge_any(o: Option<RmField>, { r: RmField }, e: o = Some(r), m: r.isMemory()): Option::any(λ r => r.isMemory(), o) {
+    theorem merge_any(
+        o: Option<RmField>, { r: RmField },
+        e: o = Some(r),
+        m: r.isMemory(),
+    ): Option::any(λ r => r.isMemory(), o) {
         Path::then(Path::along(λ(o: Option<RmField>) => Option::any(λ r => r.isMemory(), o), e), m)
     }
 
-    theorem merge_room(p, q, n, k: ℕ, a, b: List<Byte>, x: Le(p + a.length(), n), y: Le(q + b.length(), k)): Le((p + q) + (a ++ b).length(), n + k) {
+    theorem merge_room(
+        p, q, n, k: ℕ, a, b: List<Byte>,
+        x: Le(p + a.length(), n),
+        y: Le(q + b.length(), k),
+    ): Le((p + q) + (a ++ b).length(), n + k) {
         by ground(x, y, Feed::length_append(a, b))
     }
 
-    theorem merge_align(T, U: Slots): T.seq(U).align() = (if T.contains(Slots::Slot::low16) || U.contains(Slots::Slot::low16) { 16 } else if T.contains(Slots::Slot::low8) || U.contains(Slots::Slot::low8) { 8 } else if T.contains(Slots::Slot::low) || U.contains(Slots::Slot::low) { 2 } else { 1 }) {
+    theorem merge_align(T, U: Slots):
+        T.seq(U).align() = (if T.contains(Slots::Slot::low16) || U.contains(Slots::Slot::low16) { 16 } else if T.contains(Slots::Slot::low8) || U.contains(Slots::Slot::low8) { 8 } else if T.contains(Slots::Slot::low) || U.contains(Slots::Slot::low) { 2 } else { 1 })
+    {
         let one := Slots::has_seq(T, U, Slots::Slot::low);
         let eight := Slots::has_seq(T, U, Slots::Slot::low8);
         let sixteen := Slots::has_seq(T, U, Slots::Slot::low16);
@@ -646,27 +888,36 @@ namespace Ok {
                 Path::along(λ(z: Bool) => if T.contains(Slots::Slot::low16) || U.contains(Slots::Slot::low16) { 16 } else if T.contains(Slots::Slot::low8) || U.contains(Slots::Slot::low8) { 8 } else if z { 2 } else { 1 }, one)))
     }
 
-    theorem merge({ w: Seen }, { T, U: Slots }, { a, b: Operands }, { n, k: ℕ }, x: Ok(w, T, a, n), y: Ok(w, U, b, k), l: Only(T, a), l': Only(U, b), ok: T.follows(U)): Ok(w, T.seq(U), a.merge(b), n + k) {
+    theorem merge(
+        { w: Seen }, { T, U: Slots }, { a, b: Operands }, { n, k: ℕ },
+        x: Ok(w, T, a, n),
+        y: Ok(w, U, b, k),
+        l: Only(T, a),
+        l': Only(U, b),
+        ok: T.follows(U),
+    ): Ok(w, T.seq(U), a.merge(b), n + k) {
         let seg := Yields::not_both(T, U, ok, Slots::Slot::seg, Refl());
-        let seg': (! (U.contains(Slots::Slot::seg) && T.contains(Slots::Slot::seg))) = true := Path::then(Path::along(λ(z: Bool) => ! z, Ground::and_right(_, _)), seg);
+        let seg': (! (U.contains(Slots::Slot::seg) && T.contains(Slots::Slot::seg))) = true :=
+            Path::then(Path::along(λ(z: Bool) => ! z, Ground::and_right(_, _)), seg);
         let addr := Yields::not_both(T, U, ok, Slots::Slot::addr, Refl());
         let rm := Yields::not_both(T, U, ok, Slots::Slot::rm, Refl());
         let low := Yields::not_both(T, U, ok, Slots::Slot::low, Refl());
-        let align: T.seq(U).align() = (if T.contains(Slots::Slot::low16) || U.contains(Slots::Slot::low16) { 16 } else if T.contains(Slots::Slot::low8) || U.contains(Slots::Slot::low8) { 8 } else if T.contains(Slots::Slot::low) || U.contains(Slots::Slot::low) { 2 } else { 1 }) := merge_align(T, U);
+        let align: T.seq(U).align() = (if T.contains(Slots::Slot::low16) || U.contains(Slots::Slot::low16) { 16 } else if T.contains(Slots::Slot::low8) || U.contains(Slots::Slot::low8) { 8 } else if T.contains(Slots::Slot::low) || U.contains(Slots::Slot::low) { 2 } else { 1 }) :=
+            merge_align(T, U);
         let formed := Yields::formed(T, l.formed);
         let formed' := Yields::formed(U, l'.formed);
         let nosegs := Yields::kept(l);
         let nosegs' := Yields::kept(l');
         let lows: a.low + b.low = w.h.opcode.toNat() % T.seq(U).align() := Path::carry(λ(n: ℕ) => a.low + b.low = w.h.opcode.toNat() % n, Path::back(align),
             Basics::by_cases(T.contains(Slots::Slot::low),
-                λ t => merge_low_left(_, _, _, _, _, _, _, _, _, x.low, y.low, (merge_other(_, _, low)).fst(t), formed'.snd.snd),
+                λ t => merge_low_left(_, _, _, _, _, _, _, _, _, x.low, y.low, merge_other(_, _, low).fst(t), formed'.snd.snd),
                 λ t => merge_low_right(_, _, _, _, _, _, _, _, _, x.low, y.low, t, formed.snd.snd)));
         Ok(
             size = Yields::either(x.size, y.size),
             addr = Yields::either(x.addr, y.addr),
             seg = Yields::either(
-                λ s e => Path::then(x.seg(s, e), Path::along(λ(o: Option<Gpr>) => w.h.seg.getD(DecodeM::usualSeg(o)), merge_base_left(a.rm, b.rm, Yields::no_base(b.rm, merge_memory(_, _, _, seg, merge_held(_, _, nosegs.fst, e), λ m => (Yields::memory_of(y, l', m)).snd.fst))))),
-                λ s e => Path::then(y.seg(s, e), Path::along(λ(o: Option<Gpr>) => w.h.seg.getD(DecodeM::usualSeg(o)), merge_base_right(a.rm, b.rm, _, _, Yields::no_base(a.rm, merge_memory(_, _, _, seg', merge_held(_, _, nosegs'.fst, e), λ m => (Yields::memory_of(x, l, m)).snd.fst)), rm, nosegs.snd.snd.fst, nosegs'.snd.snd.fst)))
+                λ s e => Path::then(x.seg(s, e), Path::along(λ(o: Option<Gpr>) => w.h.seg.getD(DecodeM::usualSeg(o)), merge_base_left(a.rm, b.rm, Yields::no_base(b.rm, merge_memory(_, _, _, seg, merge_held(_, _, nosegs.fst, e), λ m => Yields::memory_of(y, l', m).snd.fst))))),
+                λ s e => Path::then(y.seg(s, e), Path::along(λ(o: Option<Gpr>) => w.h.seg.getD(DecodeM::usualSeg(o)), merge_base_right(a.rm, b.rm, _, _, Yields::no_base(a.rm, merge_memory(_, _, _, seg', merge_held(_, _, nosegs'.fst, e), λ m => Yields::memory_of(x, l, m).snd.fst)), rm, nosegs.snd.snd.fst, nosegs'.snd.snd.fst))),
             ),
             rep = Yields::either(x.rep, y.rep),
             low = lows,
@@ -674,11 +925,11 @@ namespace Ok {
             vvvv = Yields::either(x.vvvv, y.vvvv),
             rm = (x.rm.fst + y.rm.fst, (merge_room(_, _, _, _, a.imm, b.imm, x.rm.snd.fst, y.rm.snd.fst), Yields::either(
                 λ r e => RmOk::move(x.rm.snd.snd(r, e), Only::both_left(T, U, Slots::Slot::loose),
-                    λ m => Path::along(λ(o: Option<Size16Up>) => o.getD(w.d.mode.codeSize()), Path::back(merge_left(a.addressSize, b.addressSize, nosegs'.snd.fst((merge_other(_, _, addr)).fst((Yields::memory_of(x, l, merge_any(_, e, m))).snd.snd))))),
+                    λ m => Path::along(λ(o: Option<Size16Up>) => o.getD(w.d.mode.codeSize()), Path::back(merge_left(a.addressSize, b.addressSize, nosegs'.snd.fst(merge_other(_, _, addr).fst(Yields::memory_of(x, l, merge_any(_, e, m)).snd.snd))))),
                     std::num::nat::le_add_l(x.rm.fst, y.rm.fst)),
                 λ r e => RmOk::move(y.rm.snd.snd(r, e), Only::both_right(T, U, Slots::Slot::loose, Refl()),
-                    λ m => Path::along(λ(o: Option<Size16Up>) => o.getD(w.d.mode.codeSize()), Path::back(merge_right(a.addressSize, b.addressSize, nosegs.snd.fst((merge_other(_, _, addr)).snd((Yields::memory_of(y, l', merge_any(_, e, m))).snd.snd))))),
-                    std::num::nat::le_add_r(x.rm.fst, y.rm.fst))
+                    λ m => Path::along(λ(o: Option<Size16Up>) => o.getD(w.d.mode.codeSize()), Path::back(merge_right(a.addressSize, b.addressSize, nosegs.snd.fst(merge_other(_, _, addr).snd(Yields::memory_of(y, l', merge_any(_, e, m)).snd.snd))))),
+                    std::num::nat::le_add_r(x.rm.fst, y.rm.fst)),
             ))),
             length = Yields::either(x.length, y.length),
             rounding = merge_some(a.rounding, b.rounding, x.rounding, y.rounding),
@@ -691,25 +942,56 @@ namespace Ok {
             recorded = Yields::either(x.recorded, y.recorded),
             needs = Yields::forall_append(a.needs, b.needs,
                 λ c m => Granted::move(w, T, T.seq(U), Slots::seq_left(T, U, Slots::Slot::split), c, x.needs(c, m)),
-                λ c m => Granted::move(w, U, T.seq(U), Slots::seq_right(T, U, Slots::Slot::split, Refl()), c, y.needs(c, m)))
+                λ c m => Granted::move(w, U, T.seq(U), Slots::seq_right(T, U, Slots::Slot::split, Refl()), c, y.needs(c, m))),
         )
     }
 }
 
 namespace Gives {
-    theorem merge({ w: Seen }, { T, U: Slots }, { o, o': Operands }, { n, k: ℕ }, g: Gives(w, T, o, n), h: Gives(w, U, o', k), ok: T.follows(U)): Gives(w, T.seq(U), o.merge(o'), n + k) { Gives(only = Only::merge(g.only, h.only, ok), ok = Ok::merge(g.ok, h.ok, g.only, h.only, ok)) }
+    theorem merge(
+        { w: Seen }, { T, U: Slots }, { o, o': Operands }, { n, k: ℕ },
+        g: Gives(w, T, o, n),
+        h: Gives(w, U, o', k),
+        ok: T.follows(U),
+    ): Gives(w, T.seq(U), o.merge(o'), n + k) {
+        Gives(only = Only::merge(g.only, h.only, ok), ok = Ok::merge(g.ok, h.ok, g.only, h.only, ok))
+    }
 }
 
 namespace Ok {
     // By hand.
-    theorem start({ w: Seen }, { T: Slots }, { n, l: ℕ }, e: l = (w.h.opcode.toNat() % T.align())): Ok(w, T, Operands::blank with { low = l }, n) {
-        Ok(size = λ _ => Feed::none_ne, addr = λ _ => Feed::none_ne, seg = λ _ => Feed::none_ne, rep = λ _ => Feed::none_ne, low = e, reg = λ _ => Feed::none_ne, vvvv = λ _ => Feed::none_ne, rm = (0, (le_of_leb(0, n, Refl()), λ _ => Feed::none_ne)), length = λ _ => Feed::none_ne, rounding = λ a => false_elim(Ground::differ(a)), mask = λ a => match a {
-            inl(no) => false_elim(no(Refl())),
-            inr(b) => false_elim(Ground::differ(b))
-        }, wide = λ a => false_elim(Ground::differ(a)), lock = λ a => false_elim(Ground::differ(a)), noTrack = λ a => false_elim(Ground::differ(a)), broadcast = λ _ => Refl(), nd = λ a => false_elim(Ground::differ(a)), recorded = λ _ => Feed::none_ne, needs = λ x m => by ground(m))
+    theorem start(
+        { w: Seen }, { T: Slots }, { n, l: ℕ },
+        e: l = (w.h.opcode.toNat() % T.align()),
+    ): Ok(w, T, Operands::blank with { low = l }, n) {
+        Ok(
+            size = λ _ => Feed::none_ne,
+            addr = λ _ => Feed::none_ne,
+            seg = λ _ => Feed::none_ne,
+            rep = λ _ => Feed::none_ne,
+            low = e,
+            reg = λ _ => Feed::none_ne,
+            vvvv = λ _ => Feed::none_ne,
+            rm = (0, (le_of_leb(0, n, Refl()), λ _ => Feed::none_ne)),
+            length = λ _ => Feed::none_ne,
+            rounding = λ a => false_elim(Ground::differ(a)),
+            mask = λ a => match a {
+                inl(no) => false_elim(no(Refl())),
+                inr(b) => false_elim(Ground::differ(b)),
+            },
+            wide = λ a => false_elim(Ground::differ(a)),
+            lock = λ a => false_elim(Ground::differ(a)),
+            noTrack = λ a => false_elim(Ground::differ(a)),
+            broadcast = λ _ => Refl(),
+            nd = λ a => false_elim(Ground::differ(a)),
+            recorded = λ _ => Feed::none_ne,
+            needs = λ x m => by ground(m),
+        )
     }
 
-    theorem blank({ w: Seen }, { T: Slots }, { n: ℕ }, e: T.align() = 1): Ok(w, T, Operands::blank, n) { start(by ground(e, Operands::blank)) }
+    theorem blank({ w: Seen }, { T: Slots }, { n: ℕ }, e: T.align() = 1): Ok(w, T, Operands::blank, n) {
+        start(by ground(e, Operands::blank))
+    }
 }
 
 namespace Gives {
@@ -721,23 +1003,33 @@ namespace Yields {
     theorem all_one<α>(P: α → Sort, { a: α }, g: P(a), x: α, u: Member<_>(x, [a])): P(x) {
         match Members::parts(u) {
             inl(e) => Path::carry(P, Path::back(e), g),
-            inr(k) => match Members::parts(k) {}
+            inr(k) => match Members::parts(k) {},
         }
     }
 }
 
 namespace Gives {
     // By hand.
-    theorem need({ w: Seen }, c: Need, g: Granted(w, [], c), e: Slots::marked([], Field::needing(c))): Gives(w, [], Field::needing(c), 0) {
+    theorem need(
+        { w: Seen }, c: Need,
+        g: Granted(w, [], c),
+        e: Slots::marked([], Field::needing(c)),
+    ): Gives(w, [], Field::needing(c), 0) {
         let base: Ok(w, [], Operands::blank, 0) := Ok::blank(Refl());
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Path::carry(λ(b: Bool) => ([c].any(Need::never) || b) = true, Path::back(e), Basics::or_true(_))), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, []), g)))
     }
 }
 
 namespace Yields {
-    theorem evexOnly(w: Seen, e: ¬(w.h.encoding = Encoding::evex)): (w.h.aaa = bv(0, 3)) × (w.h.z = false) × (w.h.evexB = false) × Lt(w.h.ll.toNat(), 2) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, w.parsed.valid, Basics::eq_of_beq(w.h.aaa, bv(0, 3)), Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
+    theorem evexOnly(w: Seen, e: ¬(w.h.encoding = Encoding::evex)):
+        (w.h.aaa = bv(0, 3)) × (w.h.z = false) × (w.h.evexB = false) × Lt(w.h.ll.toNat(), 2)
+    {
+        by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, w.parsed.valid, Basics::eq_of_beq(w.h.aaa, bv(0, 3)), Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat)
+    }
 
-    theorem widens_back(e: Option<Encoding>, T, U: Slots, k: Slots::widens(e, T, U)): U.wellFormed() × (U.contains(Slots::Slot::operand) → T.contains(Slots::Slot::operand)) × (T.align() = U.align()) × (U.contains(Slots::Slot::broadcast) → T.contains(Slots::Slot::broadcast) = false → T.contains(Slots::Slot::memory) → Option::any(λ x => bne(x, Encoding::evex), e)) {
+    theorem widens_back(e: Option<Encoding>, T, U: Slots, k: Slots::widens(e, T, U)):
+        U.wellFormed() × (U.contains(Slots::Slot::operand) → T.contains(Slots::Slot::operand)) × (T.align() = U.align()) × (U.contains(Slots::Slot::broadcast) → T.contains(Slots::Slot::broadcast) = false → T.contains(Slots::Slot::memory) → Option::any(λ x => bne(x, Encoding::evex), e))
+    {
         let f := λ(s: Slots::Slot) => Slots::widens_has(e, T, U, s, k);
         (by ground(Slots::widens, Slots::align, List::contains, List::any, List::all, Option::any), (by ground(Slots::widens, Slots::align, List::contains, List::any, List::all, Option::any), (by ground(f(Slots::Slot::low), f(Slots::Slot::low8), f(Slots::Slot::low16), Slots::widens, Slots::align, List::contains, List::any, List::all, Option::any), by ground(Slots::widens, Slots::align, List::contains, List::any, List::all, Option::any))))
     }
@@ -748,13 +1040,17 @@ namespace Ok {
     theorem widen_has(u: Bool, z: Bool, h: ((u || false) || (false && z)) = true): u = true {
         match u {
             true => Refl(),
-            false => h
+            false => h,
         }
     }
 
-    theorem widen_broadcast(e: Option<Encoding>, a: Encoding, t, o, any, set, known: Bool, x: t = true → o = (any && (set && known)), none: t = false → o = false, only: t = false → any = true → Option::any(λ x => bne(x, Encoding::evex), e), c: e.getD(a) = a, clear: ¬(a = Encoding::evex) → set = false):
-        o = (any && (set && known))
-    {
+    theorem widen_broadcast(
+        e: Option<Encoding>, a: Encoding, t, o, any, set, known: Bool, x: t = true → o = (any && (set && known)),
+        none: t = false → o = false,
+        only: t = false → any = true → Option::any(λ x => bne(x, Encoding::evex), e),
+        c: e.getD(a) = a,
+        clear: ¬(a = Encoding::evex) → set = false,
+    ): o = (any && (set && known)) {
         match t {
             true => x(Refl()),
             false => match any {
@@ -765,18 +1061,26 @@ namespace Ok {
                         Some(v) => {
                             let v': v = Encoding::evex := Path::then(c, q);
                             false_elim(Ground::differ(Path::then(Path::along(λ(x: Encoding) => bne(x, Encoding::evex), Path::back(v')), only(Refl(), Refl()))))
-                        }
+                        },
                     };
                     Path::then(none(Refl()), Path::along(λ(b: Bool) => b && known, Path::back(clear(other))))
-                }
-            }
+                },
+            },
         }
     }
 
-    theorem widen({ w: Seen }, { T: Slots }, { o: Operands }, { n: ℕ }, U: Slots, e: Option<Encoding>, x: Ok(w, T, o, n), l: Only(T, o), k: Slots::widens(e, T, U), c: e.getD(w.h.encoding) = w.h.encoding): Ok(w, U, o, n) {
+    theorem widen(
+        { w: Seen }, { T: Slots }, { o: Operands }, { n: ℕ }, U: Slots, e: Option<Encoding>,
+        x: Ok(w, T, o, n),
+        l: Only(T, o),
+        k: Slots::widens(e, T, U),
+        c: e.getD(w.h.encoding) = w.h.encoding,
+    ): Ok(w, U, o, n) {
         let g := Yields::widens_back(e, T, U, k);
-        let loose: U.contains(Slots::Slot::loose) = false → T.contains(Slots::Slot::loose) = false := λ u => Basics::false_of_not(_, λ h => Ground::differ(Path::then(Path::back(u), widen_has(_, beq(e, Some(Encoding::vex)), Slots::widens_has(e, T, U, Slots::Slot::loose, k, h)))));
-        let split: T.contains(Slots::Slot::split) → U.contains(Slots::Slot::split) := λ h => widen_has(_, beq(e, Some(Encoding::vex)), Slots::widens_has(e, T, U, Slots::Slot::split, k, h));
+        let loose: U.contains(Slots::Slot::loose) = false → T.contains(Slots::Slot::loose) = false :=
+            λ u => Basics::false_of_not(_, λ h => Ground::differ(Path::then(Path::back(u), widen_has(_, beq(e, Some(Encoding::vex)), Slots::widens_has(e, T, U, Slots::Slot::loose, k, h)))));
+        let split: T.contains(Slots::Slot::split) → U.contains(Slots::Slot::split) :=
+            λ h => widen_has(_, beq(e, Some(Encoding::vex)), Slots::widens_has(e, T, U, Slots::Slot::split, k, h));
         let same: Le(x.rm.fst, x.rm.fst) := std::num::nat::le_refl(x.rm.fst);
         Ok(
             size = x.size,
@@ -796,7 +1100,7 @@ namespace Ok {
             broadcast = λ u => widen_broadcast(e, w.h.encoding, _, _, _, _, _, x.broadcast, Yields::kept(l).snd.snd.snd, λ t m => g.snd.snd.snd(u, t, Yields::memory_of(x, l, m).fst), c, λ v => Yields::evexOnly(w, v).snd.snd.fst),
             nd = x.nd,
             recorded = x.recorded,
-            needs = λ y m => Granted::move(w, T, U, split, y, x.needs(y, m))
+            needs = λ y m => Granted::move(w, T, U, split, y, x.needs(y, m)),
         )
     }
 }
@@ -805,30 +1109,47 @@ namespace Yields {
     theorem named({ a: Encoding }, e: Option<Encoding>, l: (x: Encoding) → e = Some(x) → a = x): e.getD(a) = a {
         match e {
             None => Refl(),
-            Some(x) => by ground(l(x, Refl()))
+            Some(x) => by ground(l(x, Refl())),
         }
     }
 }
 
 namespace Allows {
-    theorem widen({ w: Seen }, { p: Spot }, { T, U: Slots }, { e: Option<Encoding> }, j: Slots::widens(e, T, U), l: (x: Encoding) → e = Some(x) → w.h.encoding = x, a: Allows(w, U, p)): Allows(w, T, p) {
+    theorem widen(
+        { w: Seen }, { p: Spot }, { T, U: Slots }, { e: Option<Encoding> },
+        j: Slots::widens(e, T, U),
+        l: (x: Encoding) → e = Some(x) → w.h.encoding = x,
+        a: Allows(w, U, p),
+    ): Allows(w, T, p) {
         let f := λ(s: Slots::Slot) => Slots::widens_has(e, T, U, s, j);
         Allows(
             length = λ s => a.length(by ground(f(Slots::Slot::length))),
             vexOnly = by ground(f(Slots::Slot::vexOnly), a.vexOnly, Yields::named(e, l)),
             modrm = λ s => a.modrm(by ground(f(Slots::Slot::modrm))),
             early = λ s t => a.early(by ground(f(Slots::Slot::rm)), by ground(f(Slots::Slot::modrm))),
-            isReg = λ s => a.isReg(by ground(f(Slots::Slot::isReg)))
+            isReg = λ s => a.isReg(by ground(f(Slots::Slot::isReg))),
         )
     }
 }
 
 namespace Gives {
-    theorem widen({ w: Seen }, { T, U: Slots }, { o: Operands }, { n: ℕ }, { e: Option<Encoding> }, j: Slots::widens(e, T, U), l: (x: Encoding) → e = Some(x) → w.h.encoding = x, g: Gives(w, T, o, n), c: e = Some(Encoding::legacy) → o.needs.any(Need::legacy)): Gives(w, U, o, n) { Gives(only = Only::widen(g.only, j, c), ok = Ok::widen(U, e, g.ok, g.only, j, Yields::named(e, l))) }
+    theorem widen(
+        { w: Seen }, { T, U: Slots }, { o: Operands }, { n: ℕ }, { e: Option<Encoding> },
+        j: Slots::widens(e, T, U),
+        l: (x: Encoding) → e = Some(x) → w.h.encoding = x,
+        g: Gives(w, T, o, n),
+        c: e = Some(Encoding::legacy) → o.needs.any(Need::legacy),
+    ): Gives(w, U, o, n) {
+        Gives(only = Only::widen(g.only, j, c), ok = Ok::widen(U, e, g.ok, g.only, j, Yields::named(e, l)))
+    }
 }
 
 namespace Leaves {
-    theorem widen({ p: Spot }, { T, U: Slots }, { q: Spot }, e: Option<Encoding>, j: Slots::widens(e, T, U), a: Leaves(T, p, q)): Leaves(U, p, q) {
+    theorem widen(
+        { p: Spot }, { T, U: Slots }, { q: Spot }, e: Option<Encoding>,
+        j: Slots::widens(e, T, U),
+        a: Leaves(T, p, q),
+    ): Leaves(U, p, q) {
         let f := λ(s: Slots::Slot) => Slots::widens_has(e, T, U, s, j);
         Leaves(modrm = λ s => a.modrm(by ground(f(Slots::Slot::immFirst))), early = λ s t => a.early(by ground(f(Slots::Slot::immFirst)), by ground(f(Slots::Slot::operand))), seen = λ s => a.seen(by ground(Yields::widens_back(e, T, U, j).snd.fst)))
     }
@@ -842,17 +1163,27 @@ namespace Allows {
             vexOnly = λ s => a.vexOnly(by ground(f, s)),
             modrm = λ s => a.modrm(by ground(f, s)),
             early = λ s t => a.early(by ground(f, s), by ground(f, t)),
-            isReg = λ s => a.isReg(by ground(f, s))
+            isReg = λ s => a.isReg(by ground(f, s)),
         )
     }
 }
 
 namespace Yields {
-    theorem first(T, U: Slots): T.follows(U) → (! (T.contains(Slots::Slot::immFirst) && U.contains(Slots::Slot::modrm))) = true { Basics::and_right(_, _) }
+    theorem first(T, U: Slots):
+        T.follows(U) → (! (T.contains(Slots::Slot::immFirst) && U.contains(Slots::Slot::modrm))) = true
+    {
+        Basics::and_right(_, _)
+    }
 }
 
 namespace Allows {
-    theorem right({ w: Seen }, { p: Spot }, { T, U: Slots }, { q: Spot }, a: Allows(w, T.seq(U), p), l: Leaves(T, p, q), f: T.wellFormed(), ok: T.follows(U)): Allows(w, U, q) {
+    theorem right(
+        { w: Seen }, { p: Spot }, { T, U: Slots }, { q: Spot },
+        a: Allows(w, T.seq(U), p),
+        l: Leaves(T, p, q),
+        f: T.wellFormed(),
+        ok: T.follows(U),
+    ): Allows(w, U, q) {
         let c := Slots::has_seq(T, U);
         {
             let i := Yields::first(T, U, ok);
@@ -861,7 +1192,7 @@ namespace Allows {
                 vexOnly = λ s => a.vexOnly(by ground(c, s, Basics::or_true, Slots::fieldSlots)),
                 modrm = λ s => l.modrm(by ground(i, Slots::fieldSlots), a.modrm(by ground(c, s, Basics::or_true, Slots::fieldSlots))),
                 early = λ s t => l.early(by ground(i, Slots::fieldSlots), by ground(Yields::formed(T, f).fst, Yields::not_both(T, U, ok, Slots::Slot::rm, Refl()), Slots::fieldSlots), a.early(by ground(c, s, Basics::or_true, Slots::fieldSlots), by ground(c, t, Basics::or_true, Slots::fieldSlots))),
-                isReg = λ s => a.isReg(by ground(c, s, Basics::or_true, Slots::fieldSlots))
+                isReg = λ s => a.isReg(by ground(c, s, Basics::or_true, Slots::fieldSlots)),
             )
         }
     }
@@ -872,30 +1203,53 @@ namespace Allows {
             vexOnly = a.vexOnly,
             modrm = λ _ => Yields::saw(p),
             early = λ s u => Yields::Early_saw(p, a.early(s, u)),
-            isReg = a.isReg
+            isReg = a.isReg,
         )
     }
 }
 
 namespace Leaves {
-    theorem trans({ p: Spot }, { T, U: Slots }, { q, r: Spot }, a: Leaves(T, p, q), b: Leaves(U, q, r)): Leaves(T.seq(U), p, r) {
+    theorem trans(
+        { p: Spot }, { T, U: Slots }, { q, r: Spot },
+        a: Leaves(T, p, q),
+        b: Leaves(U, q, r),
+    ): Leaves(T.seq(U), p, r) {
         let f := Slots::has_seq(T, U);
         Leaves(modrm = by ground(f(Slots::Slot::immFirst), a.modrm, b.modrm, a.seen, b.seen, Spot::hasModrm), early = by ground(f(Slots::Slot::immFirst), f(Slots::Slot::operand), a.early, b.early, Spot::hasModrm), seen = by ground(f(Slots::Slot::operand), a.seen, b.seen, Spot::hasModrm))
     }
 
-    theorem same({ p: Spot }, { T: Slots }, e: T.contains(Slots::Slot::operand) = false): Leaves(T, p, p) { by ground(List::contains, List::any) }
+    theorem same({ p: Spot }, { T: Slots }, e: T.contains(Slots::Slot::operand) = false): Leaves(T, p, p) {
+        by ground(List::contains, List::any)
+    }
 
     theorem saw({ p: Spot }, { T: Slots }): Leaves(T, p, p.sawModrm()) { by ground(Spot::sawModrm, Spot::hasModrm) }
 
-    theorem later({ p: Spot }, { T: Slots }, { q: Spot }, a: Leaves(T, p.sawModrm(), q)): Leaves(T, p, q) { Leaves(modrm = λ s _ => a.modrm(s, Yields::saw(p)), early = λ s u e => a.early(s, u, Yields::Early_saw(p, e)), seen = λ s => a.seen(by ground(saw(T = T).seen(s)))) }
+    theorem later({ p: Spot }, { T: Slots }, { q: Spot }, a: Leaves(T, p.sawModrm(), q)): Leaves(T, p, q) {
+        Leaves(modrm = λ s _ => a.modrm(s, Yields::saw(p)), early = λ s u e => a.early(s, u, Yields::Early_saw(p, e)), seen = λ s => a.seen(by ground(saw(T = T).seen(s))))
+    }
 }
 
 namespace Arrives {
-    theorem same<α>({ w: Seen }, p: Spot, { T: Slots }, R: α → Operands → Sort, { o: Operands }, a: α, r: R(a, o), g: Gives(w, T, o, 0), e: T.contains(Slots::Slot::operand) = false): Arrives(w, T, R, p, a, p) { (_, (0, (r, (g.only, (g.ok, (by ground(List::contains, List::any), Leaves::same(e))))))) }
+    theorem same<α>(
+        { w: Seen }, p: Spot, { T: Slots }, R: α → Operands → Sort, { o: Operands }, a: α,
+        r: R(a, o),
+        g: Gives(w, T, o, 0),
+        e: T.contains(Slots::Slot::operand) = false,
+    ): Arrives(w, T, R, p, a, p) {
+        (_, (0, (r, (g.only, (g.ok, (by ground(List::contains, List::any), Leaves::same(e)))))))
+    }
 
-    theorem saw<α>({ w: Seen }, p: Spot, { T: Slots }, R: α → Operands → Sort, { o: Operands }, a: α, r: R(a, o), g: Gives(w, T, o, 0)): Arrives(w, T, R, p, a, p.sawModrm()) { (_, (0, (r, (g.only, (g.ok, (by ground(Spot::sawModrm), Leaves::saw)))))) }
+    theorem saw<α>(
+        { w: Seen }, p: Spot, { T: Slots }, R: α → Operands → Sort, { o: Operands }, a: α,
+        r: R(a, o),
+        g: Gives(w, T, o, 0),
+    ): Arrives(w, T, R, p, a, p.sawModrm()) {
+        (_, (0, (r, (g.only, (g.ok, (by ground(Spot::sawModrm), Leaves::saw))))))
+    }
 
-    theorem later<α>({ w: Seen }, p: Spot, { T: Slots }, R: α → Operands → Sort, { q: Spot }, a: α): Arrives(w, T, R, p.sawModrm(), a, q) → Arrives(w, T, R, p, a, q) {
+    theorem later<α>(
+        { w: Seen }, p: Spot, { T: Slots }, R: α → Operands → Sort, { q: Spot }, a: α,
+    ): Arrives(w, T, R, p.sawModrm(), a, q) → Arrives(w, T, R, p, a, q) {
         λ tuple1 => {
             let pair := tuple1;
             (pair.fst, (pair.snd.fst, (pair.snd.snd.fst, (pair.snd.snd.snd.fst, (pair.snd.snd.snd.snd.fst, (pair.snd.snd.snd.snd.snd.fst, Leaves::later(pair.snd.snd.snd.snd.snd.snd)))))))
@@ -904,9 +1258,18 @@ namespace Arrives {
 }
 
 namespace Gets {
-    theorem pure<α>({ w: Seen }, { R: α → Operands → Sort }, a: α, h: R(a, Operands::blank)): Gets<_>(w, [], DecodeM::pure(a), R) { Gets(out = λ p _ => Yields::pure(a, Arrives::same(p, R, a, h, Gives::blank, Refl()))) }
+    theorem pure<α>(
+        { w: Seen }, { R: α → Operands → Sort }, a: α,
+        h: R(a, Operands::blank),
+    ): Gets<_>(w, [], DecodeM::pure(a), R) {
+        Gets(out = λ p _ => Yields::pure(a, Arrives::same(p, R, a, h, Gives::blank, Refl())))
+    }
 
-    theorem bind<α, β>({ w: Seen }, { T, U: Slots }, { R: α → Operands → Sort }, { m: DecodeM(β) }, k: β → DecodeM(α), h: Gets<_>(w, T, m, λ a o => Gets<_>(w, U, k(a), λ b o' => R(b, o.merge(o')))), ok: T.follows(U)): Gets<_>(w, T.seq(U), m.bind(k), R) {
+    theorem bind<α, β>(
+        { w: Seen }, { T, U: Slots }, { R: α → Operands → Sort }, { m: DecodeM(β) }, k: β → DecodeM(α),
+        h: Gets<_>(w, T, m, λ a o => Gets<_>(w, U, k(a), λ b o' => R(b, o.merge(o')))),
+        ok: T.follows(U),
+    ): Gets<_>(w, T.seq(U), m.bind(k), R) {
         Gets(out = λ p a => Yields::bind(k, Yields::mono(h.out(p, Allows::left(U, a)), λ _ q tuple1 => {
             let pair := tuple1;
             Yields::mono(pair.snd.snd.fst.out(q, Allows::right(a, pair.snd.snd.snd.snd.snd.snd, pair.snd.snd.snd.fst.formed, ok)), λ _ _ tuple2 => {
@@ -916,61 +1279,169 @@ namespace Gets {
         })))
     }
 
-    theorem mono<α>({ w: Seen }, { T: Slots }, { m: DecodeM(α) }, { R, Q: α → Operands → Sort }, h: Gets<_>(w, T, m, Q), k: (a: α, o: Operands) → Q(a, o) → R(a, o)): Gets<_>(w, T, m, R) { Gets(out = λ p x => Yields::mono(h.out(p, x), λ a q y => (y.fst, (y.snd.fst, (k(a, y.fst, y.snd.snd.fst), y.snd.snd.snd))))) }
+    theorem mono<α>(
+        { w: Seen }, { T: Slots }, { m: DecodeM(α) }, { R, Q: α → Operands → Sort },
+        h: Gets<_>(w, T, m, Q),
+        k: (a: α, o: Operands) → Q(a, o) → R(a, o),
+    ): Gets<_>(w, T, m, R) {
+        Gets(out = λ p x => Yields::mono(h.out(p, x), λ a q y => (y.fst, (y.snd.fst, (k(a, y.fst, y.snd.snd.fst), y.snd.snd.snd)))))
+    }
 
-    theorem undoes<α>({ w: Seen }, { T: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, { write: α → Operands }, h: Undoes<_>(w, T, m, write), r: (a: α) → R(a, write(a))): Gets<_>(w, T, m, R) { mono(h.gets, λ a o e => by ground(e, r(a))) }
+    theorem undoes<α>(
+        { w: Seen }, { T: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, { write: α → Operands },
+        h: Undoes<_>(w, T, m, write),
+        r: (a: α) → R(a, write(a)),
+    ): Gets<_>(w, T, m, R) {
+        mono(h.gets, λ a o e => by ground(e, r(a)))
+    }
 
-    theorem step<α, β>({ w: Seen }, { T, U: Slots }, { R: α → Operands → Sort }, { m: DecodeM(β) }, k: β → DecodeM(α), { write: β → Operands }, h: Undoes<_>(w, T, m, write), r: (a: β) → Gets<_>(w, U, k(a), λ b o => R(b, write(a).merge(o)))): (ok: T.follows(U)) → Gets<_>(w, T.seq(U), m.bind(k), R) { bind(k, undoes(h, r)) }
+    theorem step<α, β>(
+        { w: Seen }, { T, U: Slots }, { R: α → Operands → Sort }, { m: DecodeM(β) }, k: β → DecodeM(α),
+        { write: β → Operands },
+        h: Undoes<_>(w, T, m, write),
+        r: (a: β) → Gets<_>(w, U, k(a), λ b o => R(b, write(a).merge(o))),
+    ): (ok: T.follows(U)) → Gets<_>(w, T.seq(U), m.bind(k), R) {
+        bind(k, undoes(h, r))
+    }
 
     // A reader for which nothing is written.
-    theorem skip<α, β>({ w: Seen }, { T, U: Slots }, { R: α → Operands → Sort }, { m: DecodeM(β) }, k: β → DecodeM(α), h: Gets<_>(w, T, m, λ a o => (o = Operands::blank) × Gets<_>(w, U, k(a), R))): (ok: T.follows(U)) → Gets<_>(w, T.seq(U), m.bind(k), R) { bind(k, mono(h, λ a o e => mono(e.snd, λ b o' r => by ground(e.fst, Slots::blank_merge(o'), then = r)))) }
+    theorem skip<α, β>(
+        { w: Seen }, { T, U: Slots }, { R: α → Operands → Sort }, { m: DecodeM(β) }, k: β → DecodeM(α),
+        h: Gets<_>(w, T, m, λ a o => (o = Operands::blank) × Gets<_>(w, U, k(a), R)),
+    ): (ok: T.follows(U)) → Gets<_>(w, T.seq(U), m.bind(k), R) {
+        bind(k, mono(h, λ a o e => mono(e.snd, λ b o' r => by ground(e.fst, Slots::blank_merge(o'), then = r))))
+    }
 
-    theorem map<α, β>({ w: Seen }, { T: Slots }, { R: α → Operands → Sort }, { m: DecodeM(β) }, g: β → α, h: Gets<_>(w, T, m, λ a => R(g(a)))): Gets<_>(w, T, m.bind(λ x => DecodeM::pure(g(x))), R) { Gets(out = λ p a => Yields::map(g, h.out(p, a))) }
+    theorem map<α, β>(
+        { w: Seen }, { T: Slots }, { R: α → Operands → Sort }, { m: DecodeM(β) }, g: β → α,
+        h: Gets<_>(w, T, m, λ a => R(g(a))),
+    ): Gets<_>(w, T, m.bind(λ x => DecodeM::pure(g(x))), R) {
+        Gets(out = λ p a => Yields::map(g, h.out(p, a)))
+    }
 
-    theorem last<α>({ w: Seen }, { T: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, h: Gets<_>(w, T, m, λ a o => R(a, o.merge(Operands::blank)))): Gets<_>(w, T, m, R) { mono(h, λ a o r => Path::carry(R(a), Slots::merge_blank(o), r)) }
+    theorem last<α>(
+        { w: Seen }, { T: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort },
+        h: Gets<_>(w, T, m, λ a o => R(a, o.merge(Operands::blank))),
+    ): Gets<_>(w, T, m, R) {
+        mono(h, λ a o r => Path::carry(R(a), Slots::merge_blank(o), r))
+    }
 
-    theorem widenIn<α>({ w: Seen }, { T, U: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, { e: Option<Encoding> }, h: Gets<_>(w, T, m, λ a o => R(a, o) × (e = Some(Encoding::legacy) → o.needs.any(Need::legacy))), l: (x: Encoding) → e = Some(x) → w.h.encoding = x, k: Slots::widens(e, T, U)): Gets<_>(w, U, m, R) {
+    theorem widenIn<α>(
+        { w: Seen }, { T, U: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, { e: Option<Encoding> },
+        h: Gets<_>(w, T, m, λ a o => R(a, o) × (e = Some(Encoding::legacy) → o.needs.any(Need::legacy))),
+        l: (x: Encoding) → e = Some(x) → w.h.encoding = x,
+        k: Slots::widens(e, T, U),
+    ): Gets<_>(w, U, m, R) {
         Gets(out = λ p a => Yields::mono(h.out(p, Allows::widen(k, l, a)), λ _ q tuple1 => {
             let pair := tuple1;
             {
-                let g := Gives::widen(k, l, Gives(only = pair.snd.snd.snd.fst, ok = pair.snd.snd.snd.snd.fst), pair.snd.snd.fst.snd);
+                let g :=
+                    Gives::widen(k, l, Gives(only = pair.snd.snd.snd.fst, ok = pair.snd.snd.snd.snd.fst), pair.snd.snd.fst.snd);
                 (pair.fst, (pair.snd.fst, (pair.snd.snd.fst.fst, (g.only, (g.ok, (pair.snd.snd.snd.snd.snd.fst, Leaves::widen(e, k, pair.snd.snd.snd.snd.snd.snd)))))))
             }
         }))
     }
 
-    theorem widen<α>({ w: Seen }, { T, U: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, h: Gets<_>(w, T, m, R), k: Slots::widens(None, T, U)): Gets<_>(w, U, m, R) { widenIn(mono(h, λ _ _ r => (r, Feed::none_ne)), λ _ => Feed::none_ne, k) }
+    theorem widen<α>(
+        { w: Seen }, { T, U: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort },
+        h: Gets<_>(w, T, m, R),
+        k: Slots::widens(None, T, U),
+    ): Gets<_>(w, U, m, R) {
+        widenIn(mono(h, λ _ _ r => (r, Feed::none_ne)), λ _ => Feed::none_ne, k)
+    }
 
     // A part for which nothing more is read.
-    theorem add<α>({ w: Seen }, { T, U: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, { o: Operands }, g: Gives(w, T, o, 0), h: Gets<_>(w, U, m, λ a o' => R(a, o.merge(o'))), ok: ((! T.contains(Slots::Slot::operand)) && T.follows(U)) = true): Gets<_>(w, T.seq(U), m, R) { bind(m = DecodeM::pure(()), λ _ => m, Gets(out = λ p _ => Yields::pure((), Arrives::same(p, λ _ o => Gets<_>(w, U, m, λ a o' => R(a, o.merge(o'))), (), h, g, by ground(Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, List::contains, List::any)))), Basics::and_right(_, _, ok)) }
+    theorem add<α>(
+        { w: Seen }, { T, U: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, { o: Operands },
+        g: Gives(w, T, o, 0),
+        h: Gets<_>(w, U, m, λ a o' => R(a, o.merge(o'))),
+        ok: ((! T.contains(Slots::Slot::operand)) && T.follows(U)) = true,
+    ): Gets<_>(w, T.seq(U), m, R) {
+        bind(m = DecodeM::pure(()), λ _ => m, Gets(out = λ p _ => Yields::pure((), Arrives::same(p, λ _ o => Gets<_>(w, U, m, λ a o' => R(a, o.merge(o'))), (), h, g, by ground(Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, List::contains, List::any)))), Basics::and_right(_, _, ok))
+    }
 
-    theorem invalid<α>({ w: Seen }, { T: Slots }, { R: α → Operands → Sort }): Gets<_>(w, T, DecodeM::invalid, R) { Gets(out = λ _ _ => Yields::invalid) }
+    theorem invalid<α>({ w: Seen }, { T: Slots }, { R: α → Operands → Sort }): Gets<_>(w, T, DecodeM::invalid, R) {
+        Gets(out = λ _ _ => Yields::invalid)
+    }
 
-    theorem unmodelled<α>({ w: Seen }, { T: Slots }, { R: α → Operands → Sort }): Gets<_>(w, T, DecodeM::unmodelled, R) { Gets(out = λ _ _ => Yields::none(λ _ _ => Refl())) }
+    theorem unmodelled<α>(
+        { w: Seen }, { T: Slots }, { R: α → Operands → Sort },
+    ): Gets<_>(w, T, DecodeM::unmodelled, R) {
+        Gets(out = λ _ _ => Yields::none(λ _ _ => Refl()))
+    }
 
-    theorem mayReject<α>({ w: Seen }, { T: Slots }, { R: α → Operands → Sort }, d: Choice, k: Unit → DecodeM(α)): Gets<_>(w, T, DecodeM::mayReject(d).bind(k), R) { Gets(out = λ _ _ => Yields::none(λ _ _ => Refl())) }
+    theorem mayReject<α>(
+        { w: Seen }, { T: Slots }, { R: α → Operands → Sort }, d: Choice, k: Unit → DecodeM(α),
+    ): Gets<_>(w, T, DecodeM::mayReject(d).bind(k), R) {
+        Gets(out = λ _ _ => Yields::none(λ _ _ => Refl()))
+    }
 
-    theorem reserved<α>({ w: Seen }, { T: Slots }, { R: α → Operands → Sort }, d: Choice, k: Unit → DecodeM(α)): Gets<_>(w, T, DecodeM::reservedIf(d, true).bind(k), R) { Gets(out = λ _ _ => Yields::none(λ _ _ => Refl())) }
+    theorem reserved<α>(
+        { w: Seen }, { T: Slots }, { R: α → Operands → Sort }, d: Choice, k: Unit → DecodeM(α),
+    ): Gets<_>(w, T, DecodeM::reservedIf(d, true).bind(k), R) {
+        Gets(out = λ _ _ => Yields::none(λ _ _ => Refl()))
+    }
 
-    theorem head<α>({ w: Seen }, { T: Slots }, { R: α → Operands → Sort }, k: Head → DecodeM(α), h: (c: Option<Byte>) → Gets<_>(w, T, k(w.h with { modrm = c }), R)): Gets<_>(w, T, DecodeM::head.bind(k), R) { Gets(out = λ p a => Yields::bind(k, Yields::head(λ c => h(c).out(p, a)))) }
+    theorem head<α>(
+        { w: Seen }, { T: Slots }, { R: α → Operands → Sort }, k: Head → DecodeM(α),
+        h: (c: Option<Byte>) → Gets<_>(w, T, k(w.h with { modrm = c }), R),
+    ): Gets<_>(w, T, DecodeM::head.bind(k), R) {
+        Gets(out = λ p a => Yields::bind(k, Yields::head(λ c => h(c).out(p, a))))
+    }
 
-    theorem branch<α>({ w: Seen }, { T, U: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, { e: Encoding }, h: Gets<_>(w, T, m, λ a o => R(a, Field::encoding(e).merge(o))), c: w.h.encoding = e, k: Slots::widens(Some(e), T, U)): Gets<_>(w, U, m, R) { widenIn(T = Slots::seq([], T), e = Some(e), add(Gives::need(Need::encoding(e), c, Refl()), mono(h, λ _ _ x => (x, λ t => by ground(Feed::some_inj(t), Field::encoding, Field::needing, Slots::seq, Slots::follows, Slots::fieldSlots, Operands::merge, Operands::blank, Slots::marked, Slots::lows, Need::legacy, Need::steady, List::contains, List::any, List::range, List::range', Option::any, Option::all, Option::isNone, Option::isSome, List::all, Option::or, List::filter))), Refl()), λ _ l => by ground(c, Feed::some_inj(l), Field::encoding, Field::needing, Slots::seq, Slots::follows, Slots::fieldSlots, Operands::merge, Operands::blank, Slots::marked, Slots::lows, Need::legacy, Need::steady, List::contains, List::any, List::range, List::range', Option::any, Option::all, Option::isNone, Option::isSome, List::all, Option::or, List::filter), k) }
+    theorem branch<α>(
+        { w: Seen }, { T, U: Slots }, { m: DecodeM(α) }, { R: α → Operands → Sort }, { e: Encoding },
+        h: Gets<_>(w, T, m, λ a o => R(a, Field::encoding(e).merge(o))),
+        c: w.h.encoding = e,
+        k: Slots::widens(Some(e), T, U),
+    ): Gets<_>(w, U, m, R) {
+        widenIn(T = Slots::seq([], T), e = Some(e), add(Gives::need(Need::encoding(e), c, Refl()), mono(h, λ _ _ x => (x, λ t => by ground(Feed::some_inj(t), Field::encoding, Field::needing, Slots::seq, Slots::follows, Slots::fieldSlots, Operands::merge, Operands::blank, Slots::marked, Slots::lows, Need::legacy, Need::steady, List::contains, List::any, List::range, List::range', Option::any, Option::all, Option::isNone, Option::isSome, List::all, Option::or, List::filter))), Refl()), λ _ l => by ground(c, Feed::some_inj(l), Field::encoding, Field::needing, Slots::seq, Slots::follows, Slots::fieldSlots, Operands::merge, Operands::blank, Slots::marked, Slots::lows, Need::legacy, Need::steady, List::contains, List::any, List::range, List::range', Option::any, Option::all, Option::isNone, Option::isSome, List::all, Option::or, List::filter), k)
+    }
 
     // By hand.
-    theorem byEncoding_at<α>(w: Seen, U: Slots, x, y, z: DecodeM(α), R: α → Operands → Sort, T₁, T₂, T₃: Slots, a: Gets<_>(w, T₁, x, λ a1 o => R(a1, Field::encoding(Encoding::legacy).merge(o))), b: Gets<_>(w, T₂, y, λ a2 o1 => R(a2, Field::encoding(Encoding::vex).merge(o1))), c: Gets<_>(w, T₃, z, λ a3 o2 => R(a3, Field::encoding(Encoding::evex).merge(o2))), k: (Slots::widens(Some(Encoding::legacy), T₁, U) && Slots::widens(Some(Encoding::vex), T₂, U) && Slots::widens(Some(Encoding::evex), T₃, U)) = true, e: Encoding, e': w.h.encoding = e): Gets<_>(w, U, match e {
-        legacy => x,
-        vex => y,
-        evex => z
-    }, R) {
+    theorem byEncoding_at<α>(
+        w: Seen, U: Slots, x, y, z: DecodeM(α), R: α → Operands → Sort, T₁, T₂, T₃: Slots,
+        a: Gets<_>(w, T₁, x, λ a1 o => R(a1, Field::encoding(Encoding::legacy).merge(o))),
+        b: Gets<_>(w, T₂, y, λ a2 o1 => R(a2, Field::encoding(Encoding::vex).merge(o1))),
+        c: Gets<_>(w, T₃, z, λ a3 o2 => R(a3, Field::encoding(Encoding::evex).merge(o2))),
+        k: (Slots::widens(Some(Encoding::legacy), T₁, U) && Slots::widens(Some(Encoding::vex), T₂, U) && Slots::widens(Some(Encoding::evex), T₃, U)) = true,
+        e: Encoding,
+        e': w.h.encoding = e,
+    ): Gets<_>(
+        w,
+        U,
+        match e {
+            legacy => x,
+            vex => y,
+            evex => z,
+        },
+        R,
+    )
+    {
         match e {
             legacy => branch(a, e', Basics::and_left(_, _, Basics::and_left(_, _, k))),
             vex => branch(b, e', Basics::and_right(_, _, Basics::and_left(_, _, k))),
-            evex => branch(c, e', Basics::and_right(_, _, k))
+            evex => branch(c, e', Basics::and_right(_, _, k)),
         }
     }
 
-    theorem byEncoding<α>({ w: Seen }, { U: Slots }, { x, y, z: DecodeM(α) }, { R: α → Operands → Sort }, { T₁, T₂, T₃: Slots }, a: Gets<_>(w, T₁, x, λ a1 o => R(a1, Field::encoding(Encoding::legacy).merge(o))), b: Gets<_>(w, T₂, y, λ a2 o1 => R(a2, Field::encoding(Encoding::vex).merge(o1))), c: Gets<_>(w, T₃, z, λ a3 o2 => R(a3, Field::encoding(Encoding::evex).merge(o2))), k: (Slots::widens(Some(Encoding::legacy), T₁, U) && Slots::widens(Some(Encoding::vex), T₂, U) && Slots::widens(Some(Encoding::evex), T₃, U)) = true): Gets<_>(w, U, Field::byEncoding(x, y, z), R) { head(_, λ _ => byEncoding_at(w, U, x, y, z, R, T₁, T₂, T₃, a, b, c, k, w.h.encoding, Refl())) }
+    theorem byEncoding<α>(
+        { w: Seen }, { U: Slots }, { x, y, z: DecodeM(α) }, { R: α → Operands → Sort }, { T₁, T₂, T₃: Slots },
+        a: Gets<_>(w, T₁, x, λ a1 o => R(a1, Field::encoding(Encoding::legacy).merge(o))),
+        b: Gets<_>(w, T₂, y, λ a2 o1 => R(a2, Field::encoding(Encoding::vex).merge(o1))),
+        c: Gets<_>(w, T₃, z, λ a3 o2 => R(a3, Field::encoding(Encoding::evex).merge(o2))),
+        k: (Slots::widens(Some(Encoding::legacy), T₁, U) && Slots::widens(Some(Encoding::vex), T₂, U) && Slots::widens(Some(Encoding::evex), T₃, U)) = true,
+    ): Gets<_>(w, U, Field::byEncoding(x, y, z), R) {
+        head(_, λ _ => byEncoding_at(w, U, x, y, z, R, T₁, T₂, T₃, a, b, c, k, w.h.encoding, Refl()))
+    }
 
     // `r` may use that the operand is a register.
-    theorem isRegister<α>({ w: Seen }, { T, U, V': Slots }, { x, y: DecodeM(α) }, { R: α → Operands → Sort }, r: w.m.field(6, 2) = 3 → Gets<_>(w, T, x, R), a: Gets<_>(w, U, y, R), k: (Slots::widens(None, T, V') && Slots::widens(None, U, V') && V'.contains(Slots::Slot::modrm)) = true): Gets<_>(w, V', DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), R) { Gets(out = λ p c => Yields::isRegister(c.modrm(by ground(List::contains, List::any)), λ e => Yields::mono(widen(U = V', r(Basics::eq_of_beq(_, _, e)), by ground(List::contains, List::any)).out(_, Allows::saw(c)), λ a _ => Arrives::later(p, R, a)), λ _ => Yields::mono(widen(U = V', a, by ground(List::contains, List::any)).out(_, Allows::saw(c)), λ a _ => Arrives::later(p, R, a)))) }
+    theorem isRegister<α>(
+        { w: Seen }, { T, U, V': Slots }, { x, y: DecodeM(α) }, { R: α → Operands → Sort },
+        r: w.m.field(6, 2) = 3 → Gets<_>(w, T, x, R),
+        a: Gets<_>(w, U, y, R),
+        k: (Slots::widens(None, T, V') && Slots::widens(None, U, V') && V'.contains(Slots::Slot::modrm)) = true,
+    ): Gets<_>(w, V', DecodeM::isRegister.bind(λ x1 => if x1 { x } else { y }), R) {
+        Gets(out = λ p c => Yields::isRegister(c.modrm(by ground(List::contains, List::any)), λ e => Yields::mono(widen(U = V', r(Basics::eq_of_beq(_, _, e)), by ground(List::contains, List::any)).out(_, Allows::saw(c)), λ a _ => Arrives::later(p, R, a)), λ _ => Yields::mono(widen(U = V', a, by ground(List::contains, List::any)).out(_, Allows::saw(c)), λ a _ => Arrives::later(p, R, a))))
+    }
 }

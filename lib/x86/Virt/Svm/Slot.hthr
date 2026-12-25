@@ -36,12 +36,16 @@ namespace Vmcb {
     record Slot {
         offset: ℕ,
         bytes: ℕ,
-        value: Bits(64)
+        value: Bits(64),
     }
 
-    fn words(xs: List<ℕ × Bits(64)>) → List<Slot> { List::map(λ x => Slot(offset = x.fst, bytes = 8, value = x.snd), xs) }
+    fn words(xs: List<ℕ × Bits(64)>) → List<Slot> {
+        List::map(λ x => Slot(offset = x.fst, bytes = 8, value = x.snd), xs)
+    }
 
-    fn fill(v: Vmcb, xs: List<Slot>) → Vmcb { List::foldl(λ w x => w.splice(8 * x.offset, Bits::zext(8 * x.bytes, x.value)), v, xs) }
+    fn fill(v: Vmcb, xs: List<Slot>) → Vmcb {
+        List::foldl(λ w x => w.splice(8 * x.offset, Bits::zext(8 * x.bytes, x.value)), v, xs)
+    }
 
     fn storeSlots(a: PAddr, xs: List<Slot>) → Sem(Unit) {
         <- Virt::physical(a, 0).void();
@@ -54,21 +58,29 @@ namespace Vmcb {
         Sem::pure(fill(bv(0, 16384), found))
     }
 
-    fn scrambled(xs: List<Slot>) → Sem(List<Slot>) { Sem::mapM(λ x => { Sem::pure(x with { value = (<- Masks::disturb(Masks::everyBit, x.value)) }) }, xs) }
+    fn scrambled(xs: List<Slot>) → Sem(List<Slot>) {
+        Sem::mapM(λ x => { Sem::pure(x with { value = (<- Masks::disturb(Masks::everyBit, x.value)) }) }, xs)
+    }
 
     // A block leaves out the limit bits in the middle of a descriptor's attributes.
     fn pack(rights: Bits(16)) → Bits(64) { Bits::zext(64, rights.slice(12, 4).append(rights.slice(0, 8))) }
 
-    fn segmentSlots(field: ℕ, s: SystemSegment, attributes: Bits(64)) → List<Slot> { [Slot(offset = field, bytes = 2, value = Bits::zext(64, s.selector.toBits())), Slot(offset = Vmcb::attrib(field), bytes = 2, value = attributes), Slot(offset = Vmcb::limit(field), bytes = 4, value = Bits::zext(64, s.table.limit)), Slot(offset = Vmcb::base(field), bytes = 8, value = s.table.base)] }
+    fn segmentSlots(field: ℕ, s: SystemSegment, attributes: Bits(64)) → List<Slot> {
+        [Slot(offset = field, bytes = 2, value = Bits::zext(64, s.selector.toBits())), Slot(offset = Vmcb::attrib(field), bytes = 2, value = attributes), Slot(offset = Vmcb::limit(field), bytes = 4, value = Bits::zext(64, s.table.limit)), Slot(offset = Vmcb::base(field), bytes = 8, value = s.table.base)]
+    }
 
     // The attributes of CS that are saved as they are: R, L and D.
     fn codeKept → Bits(64) { Masks::bitsAt([1, 9, 10]) }
 
     // CS is saved as accessed and present at the current level, and as data in virtual-8086 mode.
-    fn codeAttributes(r: Regs) → Bits(64) { ((pack(Virt::rights(r.cs)) & codeKept) | Masks::bitsAt([0, 4, 7])).splice(5, r.cpl).setBit(3, ! Regs::inV86Mode(r)) }
+    fn codeAttributes(r: Regs) → Bits(64) {
+        ((pack(Virt::rights(r.cs)) & codeKept) | Masks::bitsAt([0, 4, 7])).splice(5, r.cpl).setBit(3, ! Regs::inV86Mode(r))
+    }
 
     // A segment that was loaded absent or with a system type holds all its attributes.
-    fn heldRights(s: Segment) → Bits(16) { if (! s.usable()) || s.spareBits.bit(7) { s.spareBits.setBit(7, s.usable()) } else { Virt::rights(s) } }
+    fn heldRights(s: Segment) → Bits(16) {
+        if (! s.usable()) || s.spareBits.bit(7) { s.spareBits.setBit(7, s.usable()) } else { Virt::rights(s) }
+    }
 
     fn dataSlots(x: ℕ × Segment) → List<Slot> { segmentSlots(x.fst, Virt::system(x.snd), pack(heldRights(x.snd))) }
 
@@ -76,9 +88,14 @@ namespace Vmcb {
     fn savedSegment(seg: Seg) → Sem(Segment) {
         let s := Regs::segment((<- Sem::regs), seg);
         let narrow := if beq(seg, Seg::fs) || beq(seg, Seg::gs) { bv(0, 64) } else { Masks::high32.complement() };
-        let cleared := s with { spareBits = Bits::ofFlags(16, [(14, beq(seg, Seg::ss))]), limit = bv(0, 32), base = s.base & (narrow.complement()) };
-        if s.usable() { Sem::pure(s) } else {
-            if ! (<- Sem::shows(Choice::nullSegmentSavedFree)) { Sem::anyOf(s, [s with { spareBits = bv(0, 16) }, cleared, cleared with { base = s.base }]) } else {
+        let cleared :=
+            s with { spareBits = Bits::ofFlags(16, [(14, beq(seg, Seg::ss))]), limit = bv(0, 32), base = s.base & (narrow.complement()) };
+        if s.usable() {
+            Sem::pure(s)
+        } else {
+            if ! (<- Sem::shows(Choice::nullSegmentSavedFree)) {
+                Sem::anyOf(s, [s with { spareBits = bv(0, 16) }, cleared, cleared with { base = s.base }])
+            } else {
                 let attributes <- Masks::disturb(Masks::bitsAt([7]).complement(), Bits::zext(64, s.spareBits));
                 let extent <- Masks::disturb(Masks::everyBit, Bits::zext(64, s.limit));
                 Sem::pure(s with { spareBits = Bits::zext(16, attributes), limit = Bits::zext(32, extent), base = (<- Masks::disturb(narrow, s.base)) })
@@ -87,20 +104,28 @@ namespace Vmcb {
     }
 
     // `x`, or unusually `x` with any of `bits` changed.
-    fn usual(x, bits: Bits(64)) → Sem(Bits(64)) { if (<- Sem::shows(Choice::svmReportsFree)) { Masks::disturb(bits, x) } else { Sem::pure(x) } }
+    fn usual(x, bits: Bits(64)) → Sem(Bits(64)) {
+        if (<- Sem::shows(Choice::svmReportsFree)) { Masks::disturb(bits, x) } else { Sem::pure(x) }
+    }
 
     // The attributes that the processor need not keep: AVL, L and G, A of data, the level of SS, and
     // the level, size and busy bit of tables.
     fn unobserved(x: Slot) → Sem(Slot) {
-        let own: List<ℕ × List<ℕ>> := [(Save::es, [0]), (Save::ss, [0, 5, 6]), (Save::ds, [0]), (Save::fs, [0]), (Save::gs, [0]), (Save::ldtr, [5, 6, 10]), (Save::tr, [1, 5, 6, 10])];
-        let bits := List::lookup(x.offset, List::map(λ y => (Vmcb::attrib(y.fst), Masks::bitsAt([8, 9, 11].append(y.snd))), own));
+        let own: List<ℕ × List<ℕ>> :=
+            [(Save::es, [0]), (Save::ss, [0, 5, 6]), (Save::ds, [0]), (Save::fs, [0]), (Save::gs, [0]), (Save::ldtr, [5, 6, 10]), (Save::tr, [1, 5, 6, 10])];
+        let bits :=
+            List::lookup(x.offset, List::map(λ y => (Vmcb::attrib(y.fst), Masks::bitsAt([8, 9, 11].append(y.snd))), own));
         Sem::pure(x with { value = (<- Option::map(usual(x.value), bits).getD(Sem::pure(x.value))) })
     }
 
-    fn savedTable(s: SystemSegment) → Sem(SystemSegment) { if s.present() { Sem::pure(s) } else { Sem::pure(SystemSegment(selector = s.selector, table = SystemTable(base = (<- Sem::anyBits(64)), limit = (<- Sem::anyBits(32))), accessRights = (<- Sem::anyBits(16)).setBit(7, false))) } }
+    fn savedTable(s: SystemSegment) → Sem(SystemSegment) {
+        if s.present() { Sem::pure(s) } else { Sem::pure(SystemSegment(selector = s.selector, table = SystemTable(base = (<- Sem::anyBits(64)), limit = (<- Sem::anyBits(32))), accessRights = (<- Sem::anyBits(16)).setBit(7, false))) }
+    }
 
     // The limit has 16 bits, in a field of 32.
-    fn tableSlots(field: ℕ, t: TableRegister) → List<Slot> { [Slot(offset = Vmcb::limit(field), bytes = 2, value = Bits::zext(64, t.limit)), Slot(offset = Vmcb::limit(field) + 2, bytes = 2, value = bv(0, 64)), Slot(offset = Vmcb::base(field), bytes = 8, value = t.base)] }
+    fn tableSlots(field: ℕ, t: TableRegister) → List<Slot> {
+        [Slot(offset = Vmcb::limit(field), bytes = 2, value = Bits::zext(64, t.limit)), Slot(offset = Vmcb::limit(field) + 2, bytes = 2, value = bv(0, 64)), Slot(offset = Vmcb::base(field), bytes = 8, value = t.base)]
+    }
 
     // The bases of ES, CS, SS and DS have 32 bits. APM 2 Table B-2.
     fn readBase(v: Vmcb, c: CpuModel, field: ℕ) → Bits(64) {
@@ -116,9 +141,13 @@ namespace Vmcb {
     // A descriptor with the attributes of the field.
     fn descriptor(v: Vmcb, field: ℕ) → Descriptor { Descriptor(bits = Bits::zext(64, v.readRights(field)) << 40) }
 
-    fn readSystem(v: Vmcb, c: CpuModel, field: ℕ) → SystemSegment { SystemSegment(selector = Selector::ofBits(v.slice(8 * field, 16)), table = SystemTable(base = v.readBase(c, field), limit = v.slice(8 * Vmcb::limit(field), 32)), accessRights = v.readRights(field)) }
+    fn readSystem(v: Vmcb, c: CpuModel, field: ℕ) → SystemSegment {
+        SystemSegment(selector = Selector::ofBits(v.slice(8 * field, 16)), table = SystemTable(base = v.readBase(c, field), limit = v.slice(8 * Vmcb::limit(field), 32)), accessRights = v.readRights(field))
+    }
 
-    fn readSegment(v: Vmcb, c: CpuModel, field: ℕ) → Segment { Virt::segment(v.word(field), v.readBase(c, field), v.word(Vmcb::limit(field)), v.readRights(field), v.descriptor(field).present()) }
+    fn readSegment(v: Vmcb, c: CpuModel, field: ℕ) → Segment {
+        Virt::segment(v.word(field), v.readBase(c, field), v.word(Vmcb::limit(field)), v.readRights(field), v.descriptor(field).present())
+    }
 
     fn namesSystem(v: Vmcb, field: ℕ) → Bool { v.descriptor(field).present() && v.descriptor(field).isSystem() }
 
@@ -128,5 +157,7 @@ namespace Vmcb {
         if ! v.namesSystem(field) { s } else { s with { kind = SegmentKind::dataSegment(s.spareBits.bit(14), true, beq(s.spareBits.field(2, 2), 1)) } }
     }
 
-    fn readTable(v: Vmcb, c: CpuModel, field: ℕ) → TableRegister { TableRegister(base = v.readBase(c, field), limit = v.slice(8 * Vmcb::limit(field), 16)) }
+    fn readTable(v: Vmcb, c: CpuModel, field: ℕ) → TableRegister {
+        TableRegister(base = v.readBase(c, field), limit = v.slice(8 * Vmcb::limit(field), 16))
+    }
 }

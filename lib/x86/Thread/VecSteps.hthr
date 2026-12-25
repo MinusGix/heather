@@ -43,7 +43,7 @@ inductive VecAsk {
     // Lanes of numbers, and an operand that they read.
     float(a: FloatAsk),
     // How the lowest numbers of a register and of an operand compare.
-    order(kind: CompareKind, p: SsePrecision, e: Encoding, left: VReg, right: VecMem)
+    order(kind: CompareKind, p: SsePrecision, e: Encoding, left: VReg, right: VecMem),
 }
 
 // Steps that change something.
@@ -61,7 +61,7 @@ inductive VecTell {
     general(sz: Size, x: GprMem),
     gpr(g: Gpr),
     // Every register keeps only its low half.
-    clearUpper
+    clearUpper,
 }
 
 namespace VecAsk {
@@ -71,7 +71,7 @@ namespace VecAsk {
         match a {
             load(_, _) => Atomicity,
             float(a) => Words(a.widths),
-            _ => Unit
+            _ => Unit,
         }
     }
 
@@ -86,7 +86,7 @@ namespace VecAsk {
             shaSource(_) => Bits(128),
             general(sz, _) => Bits(sz.bits()),
             float(a) => Bits(a.n),
-            order(_, _, _, _, _) => FloatOrder
+            order(_, _, _, _, _) => FloatOrder,
         }
     }
 
@@ -96,7 +96,7 @@ namespace VecAsk {
             part(_, _) => false,
             alignment(_, _, _) => false,
             float(a) => a.from.faults(),
-            _ => true
+            _ => true,
         }
     }
 }
@@ -111,7 +111,7 @@ namespace VecTell {
             store(s, _) => Atomicity × Bits(Shape::bits(s)),
             general(sz, _) => Bits(sz.bits()),
             gpr(_) => Bits(64),
-            clearUpper => Unit
+            clearUpper => Unit,
         }
     }
 
@@ -119,7 +119,7 @@ namespace VecTell {
         match t {
             store(_, _) => true,
             general(_, _) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -127,12 +127,14 @@ namespace VecTell {
     fn tears(t: VecTell) → Bool {
         match t {
             store(_, _) => true,
-            _ => false
+            _ => false,
         }
     }
 }
 
 namespace VecTell {
     // The registers that VEX can name.
-    fn named → List<VReg> { [bv(0, 5), bv(1, 5), bv(2, 5), bv(3, 5), bv(4, 5), bv(5, 5), bv(6, 5), bv(7, 5), bv(8, 5), bv(9, 5), bv(10, 5), bv(11, 5), bv(12, 5), bv(13, 5), bv(14, 5), bv(15, 5)] }
+    fn named → List<VReg> {
+        [bv(0, 5), bv(1, 5), bv(2, 5), bv(3, 5), bv(4, 5), bv(5, 5), bv(6, 5), bv(7, 5), bv(8, 5), bv(9, 5), bv(10, 5), bv(11, 5), bv(12, 5), bv(13, 5), bv(14, 5), bv(15, 5)]
+    }
 }

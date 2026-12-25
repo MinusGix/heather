@@ -9,26 +9,41 @@ fn Rat::round_step(q: Rat, n: ℕ) → IntDivMod { idivmod(imul(q.num, OfNat(pow
 fn Rat::round(q: Rat, n: ℕ) → Rat { ofInt(iquot(q.round_step(n))) * inv_pow2(n) }
 
 // `q` is `num / d`, `i` is `1 / p`, and `a` is the quotient of `num * p` by `d`.
-theorem Rat::round_bound<K: OrderedField>({ q, num, d, p, i, a, r: K }, hd: 0 < d, hi: 0 < i, hq: q * d ≈ num, hp: p * i ≈ 1, parts: a * d + r ≈ num * p, low: 0 <= r, high: r <= d): |q - a * i| <= i {
+theorem Rat::round_bound<K: OrderedField>(
+    { q, num, d, p, i, a, r: K },
+    hd: 0 < d, hi: 0 < i,
+    hq: q * d ≈ num,
+    hp: p * i ≈ 1,
+    parts: a * d + r ≈ num * p,
+    low: 0 <= r,
+    high: r <= d,
+): |q - a * i| <= i {
     have rest: (q - a * i) * d ≈ r * i := by ring(hq, hp, parts);
-    have back: ∀ x: K, 0 <= x * d → 0 <= x := λ x hx => K.le_of_not_lt(λ neg => K.lt_irrefl(0, by linarith(K.mul_pos((by linarith: 0 < -x), hd), hx)));
+    have back: ∀ x: K, 0 <= x * d → 0 <= x :=
+        λ x hx => K.le_of_not_lt(λ neg => K.lt_irrefl(0, by linarith(K.mul_pos((by linarith: 0 < -x), hd), hx)));
     have above: 0 <= q - a * i := back(_, by linarith(rest, K.mul_nonneg(low, K.le_of_lt(hi))));
-    have below: 0 <= i - (q - a * i) := back(_, by linarith(rest, K.mul_nonneg((by linarith: 0 <= d - r), K.le_of_lt(hi))));
+    have below: 0 <= i - (q - a * i) :=
+        back(_, by linarith(rest, K.mul_nonneg((by linarith: 0 <= d - r), K.le_of_lt(hi))));
     by linarith
 }
 
 theorem Rat::times_den(q: Rat): q * Rat::of_nat(q.den()) ≈ ofInt(q.num) {
-    have parts: q ≈ ofInt(q.num) * inv_succ(q.denominator_index) := same_of_parts(_, _, std::num::int::mul_one(q.num).symm, (by omega: Succ(q.denominator_index) = Succ(q.denominator_index + 0)));
+    have parts: q ≈ ofInt(q.num) * inv_succ(q.denominator_index) :=
+        same_of_parts(_, _, std::num::int::mul_one(q.num).symm, (by omega: Succ(q.denominator_index) = Succ(q.denominator_index + 0)));
     by ring(parts, succ_mul_inv_succ(q.denominator_index))
 }
 
-theorem Rat::step_bounds(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= ofInt(irem(s)) ∧ ofInt(irem(s)) <= ofInt(b.abs()) {
+theorem Rat::step_bounds(b: Int, s: IntDivMod, h: DivModBounds(b, s)):
+    0 <= ofInt(irem(s)) ∧ ofInt(irem(s)) <= ofInt(b.abs())
+{
     match s {
         IntDivMod::mk(k, r) => ⟨ofInt_le(_, _, h.left), rle_of_lt(_, _, ofInt_lt(_, _, h.right))⟩,
     }
 }
 
-theorem Rat::step_parts(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)): ofInt(iquot(s)) * ofInt(b) + ofInt(irem(s)) ≈ ofInt(a) {
+theorem Rat::step_parts(a, b: Int, s: IntDivMod, h: DivModEquation(a, b, s)):
+    ofInt(iquot(s)) * ofInt(b) + ofInt(irem(s)) ≈ ofInt(a)
+{
     match s {
         IntDivMod::mk(k, r) => {
             have sum: iadd(imul(k, b), r) = a := h;
@@ -48,12 +63,24 @@ theorem Rat::round_near(q: Rat, n: ℕ): |q - q.round(n)| <= inv_pow2(n) {
 }
 
 // The whole part `k` of `n / d` is at most `q`, if `q` is `n / d`. Here `i` is `1 / d`.
-theorem Rat::whole_part_bound<K: OrderedField>({ q, n, d, k, r, i: K }, hi: 0 < i, one: d * i ≈ 1, hq: q * d ≈ n, parts: k * d + r ≈ n, hr: 0 <= r): k <= q {
+theorem Rat::whole_part_bound<K: OrderedField>(
+    { q, n, d, k, r, i: K },
+    hi: 0 < i,
+    one: d * i ≈ 1,
+    hq: q * d ≈ n,
+    parts: k * d + r ≈ n,
+    hr: 0 <= r,
+): k <= q {
     by linarith(K.mul_nonneg(hr, K.le_of_lt(hi)), (by ring(one, hq, parts): q ≈ k + r * i))
 }
 
-theorem Rat::whole_part_le({ q: Rat }, { n, d, k, r: ℕ }, hq: q * Rat::of_nat(Succ(d)) ≈ Rat::of_nat(n), parts: mul(k, Succ(d)) + r = n): Rat::of_nat(k) <= q {
-    have sum: Rat::of_nat(mul(k, Succ(d)) + r) ≈ Rat::of_nat(k) * Rat::of_nat(Succ(d)) + Rat::of_nat(r) := ofInt_add(OfNat(mul(k, Succ(d))), OfNat(r));
+theorem Rat::whole_part_le(
+    { q: Rat }, { n, d, k, r: ℕ },
+    hq: q * Rat::of_nat(Succ(d)) ≈ Rat::of_nat(n),
+    parts: mul(k, Succ(d)) + r = n,
+): Rat::of_nat(k) <= q {
+    have sum: Rat::of_nat(mul(k, Succ(d)) + r) ≈ Rat::of_nat(k) * Rat::of_nat(Succ(d)) + Rat::of_nat(r) :=
+        ofInt_add(OfNat(mul(k, Succ(d))), OfNat(r));
     have whole: Rat::of_nat(mul(k, Succ(d)) + r) ≈ Rat::of_nat(n) := {
         rw(parts);
         same_refl(_)
@@ -66,6 +93,7 @@ theorem Rat::whole_part_le({ q: Rat }, { n, d, k, r: ℕ }, hq: q * Rat::of_nat(
 // `abs_ceil(q)` is not much more than `|q|`.
 theorem Rat::ceil_le_add_one(q: Rat): Rat::of_nat(abs_ceil(q)) <= q.abs() + 1 {
     let n := q.num.natAbs();
-    have whole: Rat::of_nat(quot(ldiv(n, q.den()))) <= q.abs() := whole_part_le(times_den(q.abs()), ldiv_parts(n, q.den()));
+    have whole: Rat::of_nat(quot(ldiv(n, q.den()))) <= q.abs() :=
+        whole_part_le(times_den(q.abs()), ldiv_parts(n, q.den()));
     by linarith(whole, Rat::of_nat_succ(quot(ldiv(n, q.den()))))
 }

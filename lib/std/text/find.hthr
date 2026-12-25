@@ -41,4 +41,8 @@ namespace Text {
     }
 }
 
-theorem in_a_rose: Text::contains(b"a rose", b"ros") ∧ Text::contains(b"a rose", b"rise") = false ∧ Text::starts_with(b"a rose", b"a ") { ⟨Refl(), Refl(), Refl()⟩ }
+theorem in_a_rose:
+    Text::contains(b"a rose", b"ros") ∧ Text::contains(b"a rose", b"rise") = false ∧ Text::starts_with(b"a rose", b"a ")
+{
+    ⟨Refl(), Refl(), Refl()⟩
+}

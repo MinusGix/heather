@@ -86,7 +86,8 @@ theorem count_to_flips(n: ℕ): (∑ i < n, increment::flips(count_to(i))) + one
         0 => Refl(),
         m + 1 with (ih) => {
             have step := increment_pays(count_to(m));
-            have longer: ∑ i < Succ(m), increment::flips(count_to(i)) = (∑ i < m, increment::flips(count_to(i))) + increment::flips(count_to(m)) := Refl();
+            have longer: ∑ i < Succ(m), increment::flips(count_to(i)) = (∑ i < m, increment::flips(count_to(i))) + increment::flips(count_to(m)) :=
+                Refl();
             have next: ones(count_to(Succ(m))) = ones(increment(count_to(m))) := Refl();
             by omega
         },
@@ -114,4 +115,6 @@ theorem count_to_flips_less(n: ℕ, some: 0 < n): ∑ i < n, increment::flips(co
     }
 }
 
-theorem count_to_eight: count_to(8) = [false, false, false, true] ∧ ∑ i < 8, increment::flips(count_to(i)) = 15 { ⟨Refl(), Refl()⟩ }
+theorem count_to_eight: count_to(8) = [false, false, false, true] ∧ ∑ i < 8, increment::flips(count_to(i)) = 15 {
+    ⟨Refl(), Refl()⟩
+}

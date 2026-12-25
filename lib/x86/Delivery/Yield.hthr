@@ -28,7 +28,7 @@ namespace Yield {
                     })
                 })
             },
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 }

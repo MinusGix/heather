@@ -37,7 +37,9 @@ namespace Graph<V: Compare> {
         Graph { nodes: nodes, edges: edges, inside: Squash::mk(λ p m => by ground(FinSet::has_filter(nodes.product(nodes), λ p => edge(p.fst, p.snd), p))) }
     }
 
-    theorem edge_of(nodes: FinSet<V>, edge: V → V → Bool, a, b: V): of(nodes, edge).edge(a, b) = (nodes.has(a) && nodes.has(b) && edge(a, b)) {
+    theorem edge_of(nodes: FinSet<V>, edge: V → V → Bool, a, b: V):
+        of(nodes, edge).edge(a, b) = (nodes.has(a) && nodes.has(b) && edge(a, b))
+    {
         rw(FinSet::has_filter(nodes.product(nodes), λ p => edge(p.fst, p.snd), (a, b)), FinSet::has_product(nodes, nodes, a, b));
         Refl()
     }
@@ -61,12 +63,16 @@ namespace Graph<V: Compare> {
         by ground(ends(g, a := b, b := a))
     }
 
-    theorem reverse_reverse(g: Graph<V>): g.reverse().reverse() = g { ext(Refl(), λ a b => edge_reverse(g.reverse(), a, b).trans(edge_reverse(g, b, a))) }
+    theorem reverse_reverse(g: Graph<V>): g.reverse().reverse() = g {
+        ext(Refl(), λ a b => edge_reverse(g.reverse(), a, b).trans(edge_reverse(g, b, a)))
+    }
 
     // The part of the graph on the nodes in `s`.
     fn keep(g: Graph<V>, s: FinSet<V>) → Graph<V> { of(g.nodes ∩ s, g.edge) }
 
-    theorem edge_keep(g: Graph<V>, s: FinSet<V>, a, b: V): g.keep(s).edge(a, b) = (s.has(a) && s.has(b) && g.edge(a, b)) {
+    theorem edge_keep(g: Graph<V>, s: FinSet<V>, a, b: V):
+        g.keep(s).edge(a, b) = (s.has(a) && s.has(b) && g.edge(a, b))
+    {
         rw(edge_of(g.nodes ∩ s, g.edge, a, b));
         by ground(FinSet::has_inter(g.nodes, s, a), FinSet::has_inter(g.nodes, s, b), ends(g, a := a, b := b))
     }

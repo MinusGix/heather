@@ -10,8 +10,8 @@ namespace Native {
                     [] => λ _ _ => None,
                     [u, .._] with (ih) => λ vs i => match i {
                         0 => Some(Value::mk(u, vs.fst)),
-                        i + 1 => ih(vs.snd, i)
-                    }
+                        i + 1 => ih(vs.snd, i),
+                    },
                 }
             }
 
@@ -21,67 +21,105 @@ namespace Native {
                     [] => λ xs _ => xs == Nil<ℕ>,
                     [u, .._] with (ih) => λ xs vs => match xs {
                         [] => Empty,
-                        [x, ..xs] => Kept(u)(vs.fst)(regs(x)) × ih(xs, vs.snd)
-                    }
+                        [x, ..xs] => Kept(u)(vs.fst)(regs(x)) × ih(xs, vs.snd),
+                    },
                 }
             }
 
-            fn Kept_from(regs: ℕ → Places::Cell, to: ℕ, us: List<Ty>, vs: Vals(us)) → Sort { (i: ℕ) → (v: Value) → value_nth(us)(vs)(i) = Some(v) → Kept(v.ty)(v.val)(regs(to + i)) }
+            fn Kept_from(regs: ℕ → Places::Cell, to: ℕ, us: List<Ty>, vs: Vals(us)) → Sort {
+                (i: ℕ) → (v: Value) → value_nth(us)(vs)(i) = Some(v) → Kept(v.ty)(v.val)(regs(to + i))
+            }
 
             // None of `xs` is written to before it is read, if the copies go to `to`, `to + 1` and so on.
             fn Safe(to, k: ℕ, xs: List<ℕ>) → Sort {
                 match xs generalizing (k) {
                     [] => Unit,
-                    [x, .._] with (ih) => (x < to ∨ to + k <= x) × ih(Succ(k))
+                    [x, .._] with (ih) => (x < to ∨ to + k <= x) × ih(Succ(k)),
                 }
             }
 
             theorem safe_next(to: ℕ, xs: List<ℕ>): (k: ℕ) → Safe(to, Succ(k), xs) → Safe(Succ(to), k, xs) {
                 match xs {
                     [] => λ _ _ => (),
-                    [x, .._] with (ih) => λ k h => (match h.fst {
-                        Inl(low) => Inl(by omega),
-                        Inr(high) => Inr(by omega)
-                    }, ih(Succ(k), h.snd))
+                    [x, .._] with (ih) => λ k h => (
+                        match h.fst {
+                            Inl(low) => Inl(by omega),
+                            Inr(high) => Inr(by omega),
+                        },
+                        ih(Succ(k), h.snd),
+                    ),
                 }
             }
 
             theorem safe_not(to, k, x: ℕ, h: x < to ∨ to + Succ(k) <= x, e: x = to): Empty {
                 match h {
                     Inl(_) => by omega,
-                    Inr(_) => by omega
+                    Inr(_) => by omega,
                 }
             }
 
-            theorem kept_apart(regs: ℕ → Places::Cell, to: ℕ, c: Places::Cell, us: List<Ty>): (k: ℕ) → (xs: List<ℕ>) → (vs: Vals(us)) → Safe(to, Succ(k), xs) → Kept_in(regs, us)(xs, vs) → Kept_in(Places::set(regs, to, c), us)(xs, vs) {
+            theorem kept_apart(regs: ℕ → Places::Cell, to: ℕ, c: Places::Cell, us: List<Ty>):
+                (k: ℕ)
+                    → (xs: List<ℕ>)
+                    → (vs: Vals(us))
+                    → Safe(to, Succ(k), xs)
+                    → Kept_in(regs, us)(xs, vs)
+                    → Kept_in(Places::set(regs, to, c), us)(xs, vs)
+            {
                 match us {
                     [] => λ _ _ _ _ h => h,
                     [u, .._] with (ih) => λ k xs vs => match xs {
                         [] => λ _ h => h,
-                        [x, ..xs] => λ safe h => (Places::by_reg(x, to, λ(b: Bool) => Kept(u)(vs.fst)(Places::on_side(b, c, regs(x))), λ e => false_elim(safe_not(to, k, x, safe.fst, e)), λ _ => h.fst), ih(Succ(k), xs, vs.snd, safe.snd, h.snd))
-                    }
+                        [x, ..xs] =>
+                            λ safe h => (Places::by_reg(x, to, λ(b: Bool) => Kept(u)(vs.fst)(Places::on_side(b, c, regs(x))), λ e => false_elim(safe_not(to, k, x, safe.fst, e)), λ _ => h.fst), ih(Succ(k), xs, vs.snd, safe.snd, h.snd)),
+                    },
                 }
             }
 
             // ## One copy
+
             // It sets the register `d`, unless there is nothing to copy.
             struct One_copied(L: Places::Language(Places::State), xs: List<Places::Code>, d: ℕ, u: Ty, v: Val(u), s: Places::State) {
                 regs: ℕ → Places::Cell,
                 runs: Through(L, xs)(s, Places::State::mk(regs, s.tree)),
                 kept: Kept(u)(v)(regs(d)),
-                others: (∃ c: Places::Cell, regs = Places::set(s.regs, d, c)) ∨ regs = s.regs
+                others: (∃ c: Places::Cell, regs = Places::set(s.regs, d, c)) ∨ regs = s.regs,
             }
 
-            theorem copied_word({ L: Places::Language(Places::State) }, S: Speaks(L), d, x, n: ℕ, u: Ty, v: Val(u), s: Places::State, reg: s.regs(x) = Places::Cell::num(n), right: Kept(u)(v)(Places::Cell::num(n))): One_copied(L, [does(Places::Op::word(d, first_number, [x]))], d, u, v, s) { One_copied::mk(Places::set(s.regs, d, Places::Cell::num(n)), one_op(S, _, s, _, Places::Does::word(d, first_number, [x], [n], s, (reg, Refl()))), Places::along(Kept(u)(v), set_here(s.regs, d, _).symm, right), Inl(⟨Places::Cell::num(n), Refl()⟩)) }
-
-            theorem copied_place({ L: Places::Language(Places::State) }, S: Speaks(L), d, x: ℕ, reads: Bool, p: Place, u: Ty, v: Val(u), s: Places::State, reg: s.regs(x) = as_cell(p), right: Kept(u)(v)(as_cell(p))): One_copied(L, [does(Places::Op::same(d, x, reads))], d, u, v, s) {
-                One_copied::mk(Places::set(s.regs, d, as_cell(p)), one_op(S, _, s, _, match p {
-                    None => Places::Does::same_none(d, x, reads, s, reg),
-                    Some(c) => Places::Does::same(d, x, reads, Places::Cell::ref(c), s, reg, ())
-                }), Places::along(Kept(u)(v), set_here(s.regs, d, _).symm, right), Inl(⟨as_cell(p), Refl()⟩))
+            theorem copied_word(
+                { L: Places::Language(Places::State) },
+                S: Speaks(L),
+                d, x, n: ℕ, u: Ty, v: Val(u), s: Places::State,
+                reg: s.regs(x) = Places::Cell::num(n),
+                right: Kept(u)(v)(Places::Cell::num(n)),
+            ): One_copied(L, [does(Places::Op::word(d, first_number, [x]))], d, u, v, s) {
+                One_copied::mk(Places::set(s.regs, d, Places::Cell::num(n)), one_op(S, _, s, _, Places::Does::word(d, first_number, [x], [n], s, (reg, Refl()))), Places::along(Kept(u)(v), set_here(s.regs, d, _).symm, right), Inl(⟨Places::Cell::num(n), Refl()⟩))
             }
 
-            theorem copied({ L: Places::Language(Places::State) }, S: Speaks(L), u: Ty, d, x: ℕ, v: Val(u), s: Places::State, h: Kept(u)(v)(s.regs(x))): One_copied(L, copy(u, d, x), d, u, v, s) {
+            theorem copied_place(
+                { L: Places::Language(Places::State) },
+                S: Speaks(L),
+                d, x: ℕ, reads: Bool, p: Place, u: Ty, v: Val(u), s: Places::State,
+                reg: s.regs(x) = as_cell(p),
+                right: Kept(u)(v)(as_cell(p)),
+            ): One_copied(L, [does(Places::Op::same(d, x, reads))], d, u, v, s) {
+                One_copied::mk(
+                    Places::set(s.regs, d, as_cell(p)),
+                    one_op(S, _, s, _, match p {
+                        None => Places::Does::same_none(d, x, reads, s, reg),
+                        Some(c) => Places::Does::same(d, x, reads, Places::Cell::ref(c), s, reg, ()),
+                    }),
+                    Places::along(Kept(u)(v), set_here(s.regs, d, _).symm, right),
+                    Inl(⟨as_cell(p), Refl()⟩),
+                )
+            }
+
+            theorem copied(
+                { L: Places::Language(Places::State) },
+                S: Speaks(L),
+                u: Ty, d, x: ℕ, v: Val(u), s: Places::State,
+                h: Kept(u)(v)(s.regs(x)),
+            ): One_copied(L, copy(u, d, x), d, u, v, s) {
                 match u {
                     word(w) => copied_word(S, d, x, _, Ty::word(w), v, s, h, Refl()),
                     bit => copied_word(S, d, x, _, Ty::bit, v, s, h, Refl()),
@@ -92,32 +130,44 @@ namespace Native {
                         place => copied_place(S, d, x, false, v, Ty::owning(Kind::place), v, s, h, Refl()),
                         look => copied_place(S, d, x, true, v, Ty::owning(Kind::look), v, s, h, Refl()),
                         owners => One_copied::mk(s.regs, Refl(), (), Inr(Refl())),
-                        block(_) => One_copied::mk(s.regs, Refl(), (), Inr(Refl()))
-                    }
+                        block(_) => One_copied::mk(s.regs, Refl(), (), Inr(Refl())),
+                    },
                 }
             }
 
             // ## All of them
+
             struct Copied(L: Places::Language(Places::State), cs: List<Places::Code>, to: ℕ, us: List<Ty>, vs: Vals(us), s: Places::State) {
                 regs: ℕ → Places::Cell,
                 runs: Through(L, cs)(s, Places::State::mk(regs, s.tree)),
                 kept: Kept_from(regs, to, us, vs),
                 low: ∀ n < to, regs(n) = s.regs(n),
-                high: (n: ℕ) → to + us.len() <= n → regs(n) = s.regs(n)
+                high: (n: ℕ) → to + us.len() <= n → regs(n) = s.regs(n),
             }
 
-            theorem elsewhere(regs, old: ℕ → Places::Cell, d: ℕ, h: (∃ c: Places::Cell, regs = Places::set(old, d, c)) ∨ regs = old, n: ℕ, no: n = d → Empty): regs(n) = old(n) {
+            theorem elsewhere(
+                regs, old: ℕ → Places::Cell, d: ℕ,
+                h: (∃ c: Places::Cell, regs = Places::set(old, d, c)) ∨ regs = old,
+                n: ℕ,
+                no: n = d → Empty,
+            ): regs(n) = old(n) {
                 match h {
                     Inl(h) => {
                         let ⟨c, e⟩ := h;
                         rw(e);
                         Places::by_reg(n, d, λ(b: Bool) => Places::on_side(b, c, old(n)) = old(n), λ e => false_elim(no(e)), λ _ => Refl())
                     },
-                    Inr(e) => Places::mapped(λ(f: ℕ → Places::Cell) => f(n), e)
+                    Inr(e) => Places::mapped(λ(f: ℕ → Places::Cell) => f(n), e),
                 }
             }
 
-            theorem kept_elsewhere(regs, old: ℕ → Places::Cell, d: ℕ, h: (∃ c: Places::Cell, regs = Places::set(old, d, c)) ∨ regs = old, us: List<Ty>, xs: List<ℕ>, vs: Vals(us), safe: Safe(d, 1, xs), k: Kept_in(old, us)(xs, vs)): Kept_in(regs, us)(xs, vs) {
+            theorem kept_elsewhere(
+                regs, old: ℕ → Places::Cell, d: ℕ,
+                h: (∃ c: Places::Cell, regs = Places::set(old, d, c)) ∨ regs = old,
+                us: List<Ty>, xs: List<ℕ>, vs: Vals(us),
+                safe: Safe(d, 1, xs),
+                k: Kept_in(old, us)(xs, vs),
+            ): Kept_in(regs, us)(xs, vs) {
                 match h {
                     Inl(h) => {
                         let ⟨c, e⟩ := h;
@@ -127,7 +177,7 @@ namespace Native {
                     Inr(e) => {
                         rw(e);
                         k
-                    }
+                    },
                 }
             }
 
@@ -143,28 +193,44 @@ namespace Native {
 
             theorem not_first(n, to, k: ℕ, h: to + Succ(k) <= n, e: n = to): Empty { by omega }
 
-            theorem copies_right({ L: Places::Language(Places::State) }, S: Speaks(L), us: List<Ty>): (to: ℕ) → (xs: List<ℕ>) → (vs: Vals(us)) → (s: Places::State) → Safe(to, 0, xs) → Kept_in(s.regs, us)(xs, vs) → Copied(L, copies(us)(to, xs), to, us, vs, s) {
+            theorem copies_right({ L: Places::Language(Places::State) }, S: Speaks(L), us: List<Ty>):
+                (to: ℕ)
+                    → (xs: List<ℕ>)
+                    → (vs: Vals(us))
+                    → (s: Places::State)
+                    → Safe(to, 0, xs)
+                    → Kept_in(s.regs, us)(xs, vs)
+                    → Copied(L, copies(us)(to, xs), to, us, vs, s)
+            {
                 match us {
-                    [] => λ to xs vs s _ _ => Copied::mk(s.regs, Refl(), λ _ v h => Option::none_ne_some(v, h, _), λ _ _ => Refl(), λ _ _ => Refl()),
+                    [] =>
+                        λ to xs vs s _ _ => Copied::mk(s.regs, Refl(), λ _ v h => Option::none_ne_some(v, h, _), λ _ _ => Refl(), λ _ _ => Refl()),
                     [u, ..us] with (ih) => λ to xs vs s => match xs {
                         [] => λ _ k => false_elim(k),
                         [x, ..xs] => λ safe k => {
                             let one := copied(S, u, to, x, vs.fst, s, k.fst);
                             let t := Places::State::mk(one.regs, s.tree);
-                            let rest := ih(Succ(to), xs, vs.snd, t, safe_next(to, xs)(0, safe.snd), kept_elsewhere(one.regs, s.regs, to, one.others, us, xs, vs.snd, safe.snd, k.snd));
-                            Copied::mk(rest.regs, through_both(L, copy(u, to, x), copies(us)(Succ(to), xs))(s, t, _, one.runs, rest.runs), λ i v h => match i {
-                                0 => {
-                                    rw(-Option::some_inj(_, _, h));
-                                    rw(Places::mapped(rest.regs, at_first(to)).trans(rest.low(to, one_less(to))));
-                                    one.kept
+                            let rest :=
+                                ih(Succ(to), xs, vs.snd, t, safe_next(to, xs)(0, safe.snd), kept_elsewhere(one.regs, s.regs, to, one.others, us, xs, vs.snd, safe.snd, k.snd));
+                            Copied::mk(
+                                rest.regs,
+                                through_both(L, copy(u, to, x), copies(us)(Succ(to), xs))(s, t, _, one.runs, rest.runs),
+                                λ i v h => match i {
+                                    0 => {
+                                        rw(-Option::some_inj(_, _, h));
+                                        rw(Places::mapped(rest.regs, at_first(to)).trans(rest.low(to, one_less(to))));
+                                        one.kept
+                                    },
+                                    i + 1 => {
+                                        rw(Places::mapped(rest.regs, one_on(to, i)));
+                                        rest.kept(i, v, h)
+                                    },
                                 },
-                                i + 1 => {
-                                    rw(Places::mapped(rest.regs, one_on(to, i)));
-                                    rest.kept(i, v, h)
-                                }
-                            }, λ n low => rest.low(n, still_less(n, to, low)).trans(elsewhere(one.regs, s.regs, to, one.others, n, λ e => not_here(n, to, low, e))), λ n high => rest.high(n, less_after(n, to, us.len(), high)).trans(elsewhere(one.regs, s.regs, to, one.others, n, λ e => not_first(n, to, us.len(), high, e))))
-                        }
-                    }
+                                λ n low => rest.low(n, still_less(n, to, low)).trans(elsewhere(one.regs, s.regs, to, one.others, n, λ e => not_here(n, to, low, e))),
+                                λ n high => rest.high(n, less_after(n, to, us.len(), high)).trans(elsewhere(one.regs, s.regs, to, one.others, n, λ e => not_first(n, to, us.len(), high, e))),
+                            )
+                        },
+                    },
                 }
             }
         }

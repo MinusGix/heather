@@ -21,7 +21,7 @@ inductive Arrival {
     // Intel's preemption timer has run out.
     preemption,
     // A virtual interrupt was posted: AMD's doorbell, or Intel's notification vector.
-    doorbell
+    doorbell,
 }
 
 namespace Arrival {
@@ -35,17 +35,19 @@ namespace Arrival {
             virtualNmi => 5,
             owed => 6,
             preemption => 7,
-            doorbell => 8
+            doorbell => 8,
         }
     }
 }
 
 instance DecidableEq<Arrival> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Arrival {
-    fn all → List<Arrival> { [Arrival::init, Arrival::sipi, Arrival::nmi, Arrival::interrupt, Arrival::user, Arrival::virtualNmi, Arrival::owed, Arrival::preemption, Arrival::doorbell] }
+    fn all → List<Arrival> {
+        [Arrival::init, Arrival::sipi, Arrival::nmi, Arrival::interrupt, Arrival::user, Arrival::virtualNmi, Arrival::owed, Arrival::preemption, Arrival::doorbell]
+    }
 }
 
 inductive Route {
@@ -54,7 +56,7 @@ inductive Route {
     // Leave it pending.
     block,
     // Hand it to guest mode, which may exit.
-    divert
+    divert,
 }
 
 namespace Route {
@@ -62,13 +64,13 @@ namespace Route {
         match x {
             deliver => 0,
             block => 1,
-            divert => 2
+            divert => 2,
         }
     }
 }
 
 instance DecidableEq<Route> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Route {

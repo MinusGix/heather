@@ -47,7 +47,9 @@ namespace Stack {
         setC1((<- Sem::anyBool))
     }
 
-    fn recordX87Exceptions(es: List<FloatException>) → Sem(Unit) { setX87Status(λ s => s with { raised = s.raised.adding(es) }) }
+    fn recordX87Exceptions(es: List<FloatException>) → Sem(Unit) {
+        setX87Status(λ s => s with { raised = s.raised.adding(es) })
+    }
 }
 
 namespace Rounded {
@@ -73,9 +75,13 @@ namespace Stack {
 
     fn copySt(i: StackPos) → Sem(Bits(80)) { Sem::pure((<- readSt(i)).getD(Extended::indefinite)) }
 
-    fn valueSt(i: StackPos) → Sem(X87Value) { Sem::pure(Option::map(Extended::unpack, (<- readSt(i))).getD(X87Value::unsupported)) }
+    fn valueSt(i: StackPos) → Sem(X87Value) {
+        Sem::pure(Option::map(Extended::unpack, (<- readSt(i))).getD(X87Value::unsupported))
+    }
 
-    fn writeSt(i: StackPos, x: Bits(80)) → Sem(Unit) { setX87(λ f => f with { reg = f.reg.set(f.physical(i), x), inUse = f.inUse.set(f.physical(i), true) }) }
+    fn writeSt(i: StackPos, x: Bits(80)) → Sem(Unit) {
+        setX87(λ f => f with { reg = f.reg.set(f.physical(i), x), inUse = f.inUse.set(f.physical(i), true) })
+    }
 
     fn freeSt(i: StackPos) → Sem(Unit) { setX87(λ f => f with { inUse = f.inUse.set(f.physical(i), false) }) }
 
@@ -91,7 +97,7 @@ namespace Pop {
     fn run(x: Pop) → Sem(Unit) {
         match x {
             keep => Sem::pure(()),
-            pop => Stack::popSt
+            pop => Stack::popSt,
         }
     }
 }
@@ -122,12 +128,15 @@ namespace Stack {
     // Apply `op` to numbers and round the result.
     fn compute(c: X87Control, op: FloatValue → FloatValue → Sem(ExactResult), x, y: X87Value) → Sem(Rounded(80)) {
         match (x, y) {
-            (number(a, d), number(b, e)) => { Sem::pure(Extended::round(c, Ieee::raisedIf(d || e, FloatException::denormal), (<- op(a, b)))) },
-            (_, _) => Sem::pure(Extended::propagate(x, y))
+            (number(a, d), number(b, e)) =>
+                { Sem::pure(Extended::round(c, Ieee::raisedIf(d || e, FloatException::denormal), (<- op(a, b)))) },
+            (_, _) => Sem::pure(Extended::propagate(x, y)),
         }
     }
 
-    fn computeOne(op: FloatValue → ExactResult, x: X87Value) → Sem(Bits(80)) { (<- compute((<- fullPrecision), λ a _ => Sem::pure(op(a)), x, x)).report() }
+    fn computeOne(op: FloatValue → ExactResult, x: X87Value) → Sem(Bits(80)) {
+        (<- compute((<- fullPrecision), λ a _ => Sem::pure(op(a)), x, x)).report()
+    }
 
     // If one of `stops` is unmasked and raised, only those exceptions and a stack fault remain.
     fn stoppable<α>(stops: List<FloatException>, m: Sem(α)) → Sem(α) {
@@ -150,7 +159,11 @@ namespace Stack {
         recordX87Exceptions(List::filter(earlier.get(), FloatException::all))
     }
 
-    fn operandStops → List<FloatException> { [FloatException::invalid, FloatException::denormal, FloatException::zeroDivide] }
+    fn operandStops → List<FloatException> {
+        [FloatException::invalid, FloatException::denormal, FloatException::zeroDivide]
+    }
 
-    fn storeStops → List<FloatException> { [FloatException::invalid, FloatException::overflow, FloatException::underflow] }
+    fn storeStops → List<FloatException> {
+        [FloatException::invalid, FloatException::overflow, FloatException::underflow]
+    }
 }

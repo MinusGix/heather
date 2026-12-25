@@ -21,6 +21,7 @@ import std::num;
 import std::tactic::ground;
 
 // # Writing
+
 // It answers in this order, and then it takes everything.
 struct Takers {
     answers: List<Answer<u64>>,
@@ -55,12 +56,12 @@ fn Takers::send(self: &mut Takers, t: Text) → Answer<u64> {
 instance Send<Takers> {
     send := Takers::send,
     signals := λ file => file.answers.len(),
-    less := λ _ _ => by ground(Takers::send, Answer::Less, List::len)
+    less := λ _ _ => by ground(Takers::send, Answer::Less, List::len),
 }
 
 instance TakesPart<Takers> {
     sent := λ file => file.sent,
-    took := λ _ _ => by ground(Takers::send, Took, take_len)
+    took := λ _ _ => by ground(Takers::send, Took, take_len),
 }
 
 fn greeted(answers: List<Answer<u64>>) → Result<Unit, Error> × Takers {
@@ -80,8 +81,8 @@ theorem in_parts: {
 // `main` rests on this: what a run has asked so far is what `main` asks with the answers
 // that came so far.
 theorem calls_so_far: {
-    let so_far := (greeted([Answer::did(3), Answer::interrupted])).snd.calls;
-    let longer := (greeted([Answer::did(3), Answer::interrupted, Answer::did(1), Answer::failed(Error::full)])).snd.calls;
+    let so_far := greeted([Answer::did(3), Answer::interrupted]).snd.calls;
+    let longer := greeted([Answer::did(3), Answer::interrupted, Answer::did(1), Answer::failed(Error::full)]).snd.calls;
     so_far.take(3) = longer.take(3)
 } { Refl() }
 
@@ -91,9 +92,10 @@ theorem disk_full: {
 } { ⟨Refl(), Refl()⟩ }
 
 // It can't have taken 100 bytes of 12.
-theorem not_believed: (greeted([Answer::did(100)])).fst = Err(Error::impossible) { Refl() }
+theorem not_believed: greeted([Answer::did(100)]).fst = Err(Error::impossible) { Refl() }
 
 // # Reading
+
 struct Givers {
     answers: List<Answer<Text>>,
 }
@@ -111,7 +113,7 @@ fn Givers::receive(self: &mut Givers) → Answer<Text> {
 instance Receive<Givers> {
     receive := Givers::receive,
     left := λ file => file.answers.len(),
-    less := λ _ => by ground(Givers::receive, Received::Less, List::len)
+    less := λ _ => by ground(Givers::receive, Received::Less, List::len),
 }
 
 namespace Givers {
@@ -130,7 +132,9 @@ namespace Givers {
     }
 }
 
-theorem Givers::gives(answers: List<Answer<Text>>): Gave(λ file => Givers::rest(file.answers), Givers { answers: answers }, Givers::receive(Givers { answers: answers })) {
+theorem Givers::gives(answers: List<Answer<Text>>):
+    Gave(λ file => Givers::rest(file.answers), Givers { answers: answers }, Givers::receive(Givers { answers: answers }))
+{
     match answers {
         [] => Refl(),
         [answer, .._] => match answer {
@@ -146,16 +150,27 @@ theorem Givers::gives(answers: List<Answer<Text>>): Gave(λ file => Givers::rest
 
 instance Gives<Givers> {
     rest := λ file => Givers::rest(file.answers),
-    gave := λ file => Givers::gives(file.answers)
+    gave := λ file => Givers::gives(file.answers),
 }
 
-fn received(answers: List<Answer<Text>>) → Reading { (Read::all(Input::new(File { raw: Givers { answers: answers } }))).fst }
+fn received(answers: List<Answer<Text>>) → Reading {
+    Read::all(Input::new(File { raw: Givers { answers: answers } })).fst
+}
 
-theorem past_a_signal: received([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = Reading { text: b"Hello", trouble: None } { Refl() }
+theorem past_a_signal:
+    received([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = Reading { text: b"Hello", trouble: None }
+{
+    Refl()
+}
 
-theorem up_to_the_trouble: received([Answer::did(b"Hel"), Answer::failed(Error { number: 5 }), Answer::did(b"lo")]) = Reading { text: b"Hel", trouble: Some(Error { number: 5 }) } { Refl() }
+theorem up_to_the_trouble:
+    received([Answer::did(b"Hel"), Answer::failed(Error { number: 5 }), Answer::did(b"lo")]) = Reading { text: b"Hel", trouble: Some(Error { number: 5 }) }
+{
+    Refl()
+}
 
 // # A terminal
+
 inductive Call {
     wrote(t: Text),
     waited,
@@ -202,7 +217,9 @@ namespace Keyboard {
 
     theorem more(n, m: ℕ): m <= n + m { by omega }
 
-    theorem smaller(typed: List<Answer<Text>>, shown: Text, calls: List<Call>): Received::Smaller(λ keyboard => size(keyboard.typed), Keyboard { typed: typed, shown: shown, calls: calls }, receive(Keyboard { typed: typed, shown: shown, calls: calls })) {
+    theorem smaller(typed: List<Answer<Text>>, shown: Text, calls: List<Call>):
+        Received::Smaller(λ keyboard => size(keyboard.typed), Keyboard { typed: typed, shown: shown, calls: calls }, receive(Keyboard { typed: typed, shown: shown, calls: calls }))
+    {
         match typed {
             [] => le_refl(_),
             [answer, ..rest] => match answer {
@@ -220,27 +237,27 @@ namespace Keyboard {
 instance Send<Keyboard> {
     send := Keyboard::send,
     signals := λ _ => 0,
-    less := λ _ _ => ()
+    less := λ _ _ => (),
 }
 
 instance TakesPart<Keyboard> {
     sent := λ keyboard => keyboard.shown,
-    took := λ _ _ => by ground(Keyboard::send, Took, take_len)
+    took := λ _ _ => by ground(Keyboard::send, Took, take_len),
 }
 
 instance Receive<Keyboard> {
     receive := Keyboard::receive,
     left := λ keyboard => keyboard.typed.len(),
-    less := λ _ => by ground(Keyboard::receive, Received::Less, List::len)
+    less := λ _ => by ground(Keyboard::receive, Received::Less, List::len),
 }
 
 instance Talk<Keyboard> {
     apart := λ _ => by ground(Keyboard::receive),
     size := λ keyboard => Keyboard::size(keyboard.typed),
     smaller := λ keyboard => match keyboard {
-        Keyboard::mk(typed, shown, calls) => Keyboard::smaller(typed, shown, calls)
+        Keyboard::mk(typed, shown, calls) => Keyboard::smaller(typed, shown, calls),
     },
-    quiet := λ _ _ => le_refl(_)
+    quiet := λ _ _ => le_refl(_),
 }
 
 // The question is written before the program waits, and what comes after the answer is written
@@ -251,13 +268,15 @@ fn welcomes<T: Terminal>(terminal: &mut T) → Result<Unit, Error> {
 }
 
 theorem in_turn: {
-    let mut terminal := Console::new(File { raw: Keyboard::new([Answer::interrupted, Answer::did(b"A"), Answer::did(b"da\nmore")]) });
+    let mut terminal :=
+        Console::new(File { raw: Keyboard::new([Answer::interrupted, Answer::did(b"A"), Answer::did(b"da\nmore")]) });
     let _ := welcomes(&mut terminal);
     let (_, file) := terminal.close();
     file.raw.calls = [Call::wrote(b"Who is there? "), Call::waited, Call::waited, Call::waited, Call::wrote(b"Hello, Ada\n")]
 } { Refl() }
 
 // # Replacing a file
+
 // What is written to a draft gets these answers.
 struct Drawer {
     disk: Disk,
@@ -275,7 +294,7 @@ instance Rename<Drawer, Takers> {
     rename := Drawer::rename,
     remove := λ drawer _ => drawer,
     signals := λ _ => 0,
-    less := λ _ _ => ()
+    less := λ _ _ => (),
 }
 
 instance Renames<Drawer, Takers> {
@@ -284,5 +303,5 @@ instance Renames<Drawer, Takers> {
     synced := λ _ _ _ => Refl(),
     removed := λ _ _ _ => Refl(),
     renamed := λ drawer file name => Disk.placed(drawer.disk, file.sent, name),
-    beside := λ drawer file name other apart => Disk.beside(drawer.disk, file.sent, name, other, apart)
+    beside := λ drawer file name other apart => Disk.beside(drawer.disk, file.sent, name, other, apart),
 }

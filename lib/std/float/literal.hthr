@@ -6,23 +6,31 @@ import self::round::at;
 fn scale_floor(e: Int, lg: ℕ) → Int {
     match e {
         OfNat(k) => OfNat(shr(mul(k, lg), 16)),
-        NegSucc(k) => negOfNat(shr(mul(Succ(k), lg) + 65535, 16))
+        NegSucc(k) => negOfNat(shr(mul(Succ(k), lg) + 65535, 16)),
     }
 }
 
-fn scaled_shift(F: Format, lg, mant: ℕ, exp: Int) → Int { isub(OfNat(fprec(F) + 2), iadd(isub(OfNat(mant.width()), OfNat(1)), scale_floor(exp, lg))) }
+fn scaled_shift(F: Format, lg, mant: ℕ, exp: Int) → Int {
+    isub(OfNat(fprec(F) + 2), iadd(isub(OfNat(mant.width()), OfNat(1)), scale_floor(exp, lg)))
+}
 
-fn round_scaled(F: Format, mode: Mode, base: ℕ, bp: 1 <= base, lg, mant: ℕ, exp: Int) → Float(F) { round_quot_at(F, mode, false, mul(mant, pow_sq(base, exp.pos_part())), pow_sq(base, exp.neg_part()), OfNat(0), scaled_shift(F, lg, mant, exp)) }
+fn round_scaled(F: Format, mode: Mode, base: ℕ, bp: 1 <= base, lg, mant: ℕ, exp: Int) → Float(F) {
+    round_quot_at(F, mode, false, mul(mant, pow_sq(base, exp.pos_part())), pow_sq(base, exp.neg_part()), OfNat(0), scaled_shift(F, lg, mant, exp))
+}
 
-fn round_decimal(F: Format, mode: Mode, d: Decimal) → Float(F) { round_scaled(F, mode, 10, ten_positive, 217706, d.mant, d.exp) }
+fn round_decimal(F: Format, mode: Mode, d: Decimal) → Float(F) {
+    round_scaled(F, mode, 10, ten_positive, 217706, d.mant, d.exp)
+}
 
-fn round_hex(F: Format, mode: Mode, mant: ℕ, exp: Int) → Float(F) { round_scaled(F, mode, 2, two_positive, 65536, mant, exp) }
+fn round_hex(F: Format, mode: Mode, mant: ℕ, exp: Int) → Float(F) {
+    round_scaled(F, mode, 2, two_positive, 65536, mant, exp)
+}
 
 fn Denotes(F: Format, r: Float(F), x: Rat) → Sort {
     match r {
         FFin(f) => rSame(fval(F, f), x),
         Inf(_, _) => Empty,
-        NaN(_) => Empty
+        NaN(_) => Empty,
     }
 }
 
@@ -30,40 +38,60 @@ fn dy_lhs(m: ℕ, q: Int, base: ℕ, exp: Int) → ℕ { mul(mul(m, pow_sq(2, q.
 
 fn dy_rhs(q: Int, base, mant: ℕ, exp: Int) → ℕ { mul(mul(mant, pow_sq(base, exp.pos_part())), pow_sq(2, q.neg_part())) }
 
-fn dy_exact(s: Bool, m: ℕ, q: Int, base, mant: ℕ, exp: Int) → Bool { isame(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp))) }
+fn dy_exact(s: Bool, m: ℕ, q: Int, base, mant: ℕ, exp: Int) → Bool {
+    isame(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)))
+}
 
 fn exact_scaled(F: Format, r: Float(F), base, mant: ℕ, exp: Int) → Bool {
     match r {
         FFin(f) => dy_exact(f.neg, f.mag, fq(F, f), base, mant, exp),
         Inf(_, _) => false,
-        NaN(_) => false
+        NaN(_) => false,
     }
 }
 
 fn decimal_exact(F: Format, d: Decimal) → Bool { exact_scaled(F, round_decimal(F, NearestEven, d), 10, d.mant, d.exp) }
 
-fn hex_exact(F: Format, mant: ℕ, exp: Int) → Bool { exact_scaled(F, round_hex(F, NearestEven, mant, exp), 2, mant, exp) }
+fn hex_exact(F: Format, mant: ℕ, exp: Int) → Bool {
+    exact_scaled(F, round_hex(F, NearestEven, mant, exp), 2, mant, exp)
+}
 
 // The computed cross-products use exponentiation by squaring. Relate
 // each to the unreduced fraction's true numerator times denominator.
 theorem literal_sign_mul(s: Bool, m, n: ℕ): of_sign(s, mul(m, n)) = imul(of_sign(s, m), OfNat(n)) {
     match s {
         false => Refl(),
-        true => mul_neg_l(OfNat(m), OfNat(n))
+        true => mul_neg_l(OfNat(m), OfNat(n)),
     }
 }
 
-theorem literal_prod(s: Bool, m, b, u: ℕ): of_sign(s, mul(m, pow_sq(b, u))) = imul(of_sign(s, m), OfNat(pow(b, u))) { literal_sign_mul(s, m, pow_sq(b, u)).trans(under(imul(of_sign(s, m)), cong_ofnat(pow_sq(b, u), pow(b, u), pow_sq_eq(b, u)))) }
+theorem literal_prod(s: Bool, m, b, u: ℕ): of_sign(s, mul(m, pow_sq(b, u))) = imul(of_sign(s, m), OfNat(pow(b, u))) {
+    literal_sign_mul(s, m, pow_sq(b, u)).trans(under(imul(of_sign(s, m)), cong_ofnat(pow_sq(b, u), pow(b, u), pow_sq_eq(b, u))))
+}
 
-theorem literal_cross(s: Bool, m, a, b, u, v: ℕ, p: 1 <= b): of_sign(s, mul(mul(m, pow_sq(a, u)), pow_sq(b, v))) = imul(imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(Succ(pow(b, v).pred()))) { literal_prod(s, mul(m, pow_sq(a, u)), b, v).trans(binary_cong(imul, of_sign(s, mul(m, pow_sq(a, u))), imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(pow(b, v)), OfNat(Succ(pow(b, v).pred())), literal_prod(s, m, a, u), cong_ofnat(pow(b, v), Succ(pow(b, v).pred()), nflip(pred_recover(pow(b, v), pow_pos(b, v, p)))))) }
+theorem literal_cross(s: Bool, m, a, b, u, v: ℕ, p: 1 <= b):
+    of_sign(s, mul(mul(m, pow_sq(a, u)), pow_sq(b, v))) = imul(imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(Succ(pow(b, v).pred())))
+{
+    literal_prod(s, mul(m, pow_sq(a, u)), b, v).trans(binary_cong(imul, of_sign(s, mul(m, pow_sq(a, u))), imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(pow(b, v)), OfNat(Succ(pow(b, v).pred())), literal_prod(s, m, a, u), cong_ofnat(pow(b, v), Succ(pow(b, v).pred()), nflip(pred_recover(pow(b, v), pow_pos(b, v, p))))))
+}
 
-theorem literal_reflect(a, b, c, d: Int, left: a = c, right: b = d): Reflects((c = d), isame(a, b)) { ⟨λ(h: isame(a, b)) => Eq::trans(left, isame_sound(a, b, h).trans(right)), λ(h: isame(a, b) = false, e: c = d) => ine_of_same(a, b, h, Eq::trans(left, Eq::trans(e, right)))⟩ }
+theorem literal_reflect(a, b, c, d: Int, left: a = c, right: b = d): Reflects((c = d), isame(a, b)) {
+    ⟨λ(h: isame(a, b)) => Eq::trans(left, isame_sound(a, b, h).trans(right)), λ(h: isame(a, b) = false, e: c = d) => ine_of_same(a, b, h, Eq::trans(left, Eq::trans(e, right)))⟩
+}
 
-theorem dy_exact_reflects(s: Bool, m: ℕ, q: Int, base: ℕ, bp: 1 <= base, mant: ℕ, exp: Int): Reflects(rSame(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp)) { literal_reflect(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), cross(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), cross(scaled(base, bp, mant, exp), drat(Dyadic::mk(of_sign(s, m), q))), literal_cross(s, m, 2, base, q.pos_part(), exp.neg_part(), bp), literal_cross(false, mant, base, 2, exp.pos_part(), q.neg_part(), two_positive)) }
+theorem dy_exact_reflects(s: Bool, m: ℕ, q: Int, base: ℕ, bp: 1 <= base, mant: ℕ, exp: Int):
+    Reflects(rSame(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp))
+{
+    literal_reflect(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), cross(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), cross(scaled(base, bp, mant, exp), drat(Dyadic::mk(of_sign(s, m), q))), literal_cross(s, m, 2, base, q.pos_part(), exp.neg_part(), bp), literal_cross(false, mant, base, 2, exp.pos_part(), q.neg_part(), two_positive))
+}
 
-theorem literal_false(): Reflects(Empty, false) { ⟨λ(h: false = true) => impossible_ft(h), λ(h: false = false, e: Empty) => e⟩ }
+theorem literal_false(): Reflects(Empty, false) {
+    ⟨λ(h: false = true) => impossible_ft(h), λ(h: false = false, e: Empty) => e⟩
+}
 
-theorem exact_scaled_reflects(F: Format, r: Float(F), base: ℕ, bp: 1 <= base, mant: ℕ, exp: Int): Reflects(Denotes(F, r, scaled(base, bp, mant, exp)), exact_scaled(F, r, base, mant, exp)) {
+theorem exact_scaled_reflects(F: Format, r: Float(F), base: ℕ, bp: 1 <= base, mant: ℕ, exp: Int):
+    Reflects(Denotes(F, r, scaled(base, bp, mant, exp)), exact_scaled(F, r, base, mant, exp))
+{
     match r {
         FFin(f) => dy_exact_reflects(f.neg, f.mag, fq(F, f), base, bp, mant, exp),
         Inf(_, _) => literal_false,
@@ -71,6 +99,14 @@ theorem exact_scaled_reflects(F: Format, r: Float(F), base: ℕ, bp: 1 <= base, 
     }
 }
 
-theorem decimal_exact_reflects(F: Format, r: Float(F), d: Decimal): Reflects(Denotes(F, r, decimal_rat(d)), exact_scaled(F, r, 10, d.mant, d.exp)) { exact_scaled_reflects(F, r, 10, ten_positive, d.mant, d.exp) }
+theorem decimal_exact_reflects(F: Format, r: Float(F), d: Decimal):
+    Reflects(Denotes(F, r, decimal_rat(d)), exact_scaled(F, r, 10, d.mant, d.exp))
+{
+    exact_scaled_reflects(F, r, 10, ten_positive, d.mant, d.exp)
+}
 
-theorem hex_exact_reflects(F: Format, r: Float(F), mant: ℕ, exp: Int): Reflects(Denotes(F, r, scaled(2, two_positive, mant, exp)), exact_scaled(F, r, 2, mant, exp)) { exact_scaled_reflects(F, r, 2, two_positive, mant, exp) }
+theorem hex_exact_reflects(F: Format, r: Float(F), mant: ℕ, exp: Int):
+    Reflects(Denotes(F, r, scaled(2, two_positive, mant, exp)), exact_scaled(F, r, 2, mant, exp))
+{
+    exact_scaled_reflects(F, r, 2, two_positive, mant, exp)
+}

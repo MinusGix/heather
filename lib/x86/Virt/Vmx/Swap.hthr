@@ -55,16 +55,21 @@ namespace Swap {
     fn branchFilterBits(c: CpuModel) → Bits(64) × Bits(64) {
         let filters: List<ℕ × List<ℕ>> := [(0, [1, 2]), (1, List::range'(16, 7)), (2, [3])];
         {
-            let sure := Masks::bitsAt([0, ..List::flatMap(λ x => x.snd, List::filter(λ x => c.cpuid(0x1C, 0).ebx.bit(x.fst), filters))]);
+            let sure :=
+                Masks::bitsAt([0, ..List::flatMap(λ x => x.snd, List::filter(λ x => c.cpuid(0x1C, 0).ebx.bit(x.fst), filters))]);
             (sure, if c.has(Feature::hypervisor) { bv(0x7F000F, 64) } else { sure })
         }
     }
 
     // Bits that are accepted wherever they are defined, and the bits that may be defined.
     // SDM 3C Table 36-6, 4 Table 2-2.
-    fn loadableBits(c: CpuModel) → Sem(List<ℕ × Bits(64) × Bits(64)>) { Sem::pure([(IntelMsr::perfGlobalCtrl, (<- counterEnables(c))), (IntelMsr::bndcfgs, (Masks::everyBit, bv(0xFFC, 64).complement())), (IntelMsr::rtitCtl, (Masks::bitsAt([0, 2, 3, 10, 11, 13]), bv(0x180FFFF8F7BFFFF, 64))), (IntelMsr::lbrCtl, branchFilterBits(c))]) }
+    fn loadableBits(c: CpuModel) → Sem(List<ℕ × Bits(64) × Bits(64)>) {
+        Sem::pure([(IntelMsr::perfGlobalCtrl, (<- counterEnables(c))), (IntelMsr::bndcfgs, (Masks::everyBit, bv(0xFFC, 64).complement())), (IntelMsr::rtitCtl, (Masks::bitsAt([0, 2, 3, 10, 11, 13]), bv(0x180FFFF8F7BFFFF, 64))), (IntelMsr::lbrCtl, branchFilterBits(c))])
+    }
 
-    fn keptInMsr(c: CpuModel, index: ℕ, v: Bits(64)) → Bits(64) { if beq(index, IntelMsr::bndcfgs) { c.signExtend(v) } else { v } }
+    fn keptInMsr(c: CpuModel, index: ℕ, v: Bits(64)) → Bits(64) {
+        if beq(index, IntelMsr::bndcfgs) { c.signExtend(v) } else { v }
+    }
 
     // The `defined` bits of the value last written, unless hardware cleared them; it keeps
     // PERF_GLOBAL_CTRL from counter version 4 on, but for bit 3 where transactions may use counter 3.
@@ -91,7 +96,7 @@ inductive VmcsRegister {
     uinv,
     cet(reg: CetMsr),
     fred(reg: FredMsr),
-    platform(index: ℕ)
+    platform(index: ℕ),
 }
 
 namespace VmcsRegister {
@@ -109,9 +114,9 @@ namespace VmcsRegister {
             platform(index) => {
                 match List::lookup(index, (<- Swap::loadableBits((<- Sem::cpu)))) {
                     Some(bits) => Swap::lastWritten(index, bits.snd),
-                    None => { Virt::orAny((<- PlatformMsr::setting(index))) }
+                    None => { Virt::orAny((<- PlatformMsr::setting(index))) },
                 }
-            }
+            },
         }
     }
 
@@ -138,15 +143,19 @@ namespace VmcsRegister {
                 let rule <- Fault::orStuck((<- PlatformMsr::described(Bits::ofNat(32, index))));
                 <- Fault::stuckUnless(beq(v & rule.unmodelled, bv(0, 64)));
                 Sem::askPlatform(PlatformReq::writeMsr(Bits::ofNat(32, index), Swap::keptInMsr((<- Sem::cpu), index, v)))
-            }
+            },
         }
     }
 
     fn Places → Sort { List<ℕ × VmcsRegister> }
 
-    fn fredIn(field: ℕ → ℕ) → Places { List::map(λ x => (field(x.snd), VmcsRegister::fred(x.fst)), [FredMsr::config, FredMsr::rsp(bv(1, 2)), FredMsr::rsp(bv(2, 2)), FredMsr::rsp(bv(3, 2)), FredMsr::stklvls, FredMsr::ssp1, FredMsr::ssp2, FredMsr::ssp3].zipIdx()) }
+    fn fredIn(field: ℕ → ℕ) → Places {
+        List::map(λ x => (field(x.snd), VmcsRegister::fred(x.fst)), [FredMsr::config, FredMsr::rsp(bv(1, 2)), FredMsr::rsp(bv(2, 2)), FredMsr::rsp(bv(3, 2)), FredMsr::stklvls, FredMsr::ssp1, FredMsr::ssp2, FredMsr::ssp3].zipIdx())
+    }
 
-    fn cetFrom(field: ℕ) → Places { [(field, VmcsRegister::cet(CetMsr::sCet)), (field + 2, VmcsRegister::ssp), (field + 4, VmcsRegister::cet(CetMsr::isstAddr))] }
+    fn cetFrom(field: ℕ) → Places {
+        [(field, VmcsRegister::cet(CetMsr::sCet)), (field + 2, VmcsRegister::ssp), (field + 4, VmcsRegister::cet(CetMsr::isstAddr))]
+    }
 
     fn debugControls → Places { [(Vmcs::guestDr7, VmcsRegister::dr7), (Vmcs::guestDebugCtl, VmcsRegister::debugCtl)] }
 
@@ -161,34 +170,52 @@ namespace VmcsRegister {
     fn speculation → VmcsRegister { VmcsRegister::platform(MsrRule::specCtrl) }
 
     // An exit saves these wherever their fields exist.
-    fn alwaysSaved → List<VmxControl × Places> { [(VmxControl::loadBndcfgs, [(Vmcs::guestBndcfgs, bounds)]), (VmxControl::loadRtitCtl, [(Vmcs::guestRtitCtl, trace)]), (VmxControl::loadLbrCtl, [(Vmcs::guestLbrCtl, branches)]), (VmxControl::loadUinv, [(Vmcs::guestUinv, VmcsRegister::uinv)]), (VmxControl::loadGuestCet, cetFrom(Vmcs::guestCet)), (VmxControl::loadGuestPkrs, [(Vmcs::guestPkrs, VmcsRegister::pkrs)]), (VmxControl::loadGuestSpecCtrl, [(Vmcs::guestSpecCtrl, speculation)])] }
+    fn alwaysSaved → List<VmxControl × Places> {
+        [(VmxControl::loadBndcfgs, [(Vmcs::guestBndcfgs, bounds)]), (VmxControl::loadRtitCtl, [(Vmcs::guestRtitCtl, trace)]), (VmxControl::loadLbrCtl, [(Vmcs::guestLbrCtl, branches)]), (VmxControl::loadUinv, [(Vmcs::guestUinv, VmcsRegister::uinv)]), (VmxControl::loadGuestCet, cetFrom(Vmcs::guestCet)), (VmxControl::loadGuestPkrs, [(Vmcs::guestPkrs, VmcsRegister::pkrs)]), (VmxControl::loadGuestSpecCtrl, [(Vmcs::guestSpecCtrl, speculation)])]
+    }
 
     // Loaded at entry, and not reset by every exit.
-    fn outlastingEntry → List<VmxControl × Places> { [(VmxControl::loadGuestPerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::loadGuestPat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::loadGuestEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::loadGuestFred, fredIn(Vmcs::guestFred))] ++ alwaysSaved }
+    fn outlastingEntry → List<VmxControl × Places> {
+        [(VmxControl::loadGuestPerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::loadGuestPat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::loadGuestEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::loadGuestFred, fredIn(Vmcs::guestFred))] ++ alwaysSaved
+    }
 
     fn loadedAtEntry → List<VmxControl × Places> { [(VmxControl::loadDebug, debugControls), ..outlastingEntry] }
 
-    fn savedAtExit → List<VmxControl × Places> { [(VmxControl::saveDebug, debugControls), (VmxControl::savePerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::savePat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::saveEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::saveFred, fredIn(Vmcs::guestFred))] }
+    fn savedAtExit → List<VmxControl × Places> {
+        [(VmxControl::saveDebug, debugControls), (VmxControl::savePerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::savePat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::saveEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::saveFred, fredIn(Vmcs::guestFred))]
+    }
 
-    fn loadedAtExit → List<VmxControl × Places> { [(VmxControl::loadHostPerf, [(Vmcs::hostPerfControl, perf)]), (VmxControl::loadHostPat, [(Vmcs::hostPat, VmcsRegister::pat)]), (VmxControl::loadHostEfer, [(Vmcs::hostEfer, VmcsRegister::efer)]), (VmxControl::loadHostCet, cetFrom(Vmcs::hostCet)), (VmxControl::loadHostPkrs, [(Vmcs::hostPkrs, VmcsRegister::pkrs)]), (VmxControl::loadHostFred, fredIn(Vmcs::hostFred)), (VmxControl::loadHostSpecCtrl, [(Vmcs::hostSpecCtrl, speculation)])] }
+    fn loadedAtExit → List<VmxControl × Places> {
+        [(VmxControl::loadHostPerf, [(Vmcs::hostPerfControl, perf)]), (VmxControl::loadHostPat, [(Vmcs::hostPat, VmcsRegister::pat)]), (VmxControl::loadHostEfer, [(Vmcs::hostEfer, VmcsRegister::efer)]), (VmxControl::loadHostCet, cetFrom(Vmcs::hostCet)), (VmxControl::loadHostPkrs, [(Vmcs::hostPkrs, VmcsRegister::pkrs)]), (VmxControl::loadHostFred, fredIn(Vmcs::hostFred)), (VmxControl::loadHostSpecCtrl, [(Vmcs::hostSpecCtrl, speculation)])]
+    }
 
-    fn clearedAtExit → List<VmxControl × List<VmcsRegister>> { [(VmxControl::clearBndcfgs, [bounds]), (VmxControl::clearRtitCtl, [trace]), (VmxControl::clearLbrCtl, [branches]), (VmxControl::clearUinv, [VmcsRegister::uinv])] }
+    fn clearedAtExit → List<VmxControl × List<VmcsRegister>> {
+        [(VmxControl::clearBndcfgs, [bounds]), (VmxControl::clearRtitCtl, [trace]), (VmxControl::clearLbrCtl, [branches]), (VmxControl::clearUinv, [VmcsRegister::uinv])]
+    }
 }
 
 namespace Swap {
     // SDM 3C 26.8.
-    fn checkTracing(index: Bits(32)) → Sem(Unit) { Fault::gpIf(beq(index.toNat(), IntelMsr::rtitCtl) && (! (<- Sem::cpu).vmx.tracesInVmx())) }
+    fn checkTracing(index: Bits(32)) → Sem(Unit) {
+        Fault::gpIf(beq(index.toNat(), IntelMsr::rtitCtl) && (! (<- Sem::cpu).vmx.tracesInVmx()))
+    }
 }
 
 namespace Vmcs {
     // The last exit said that the guest should not be resumed. SDM 3C 30.2.1.
-    fn lostGuest(v: Vmcs) → Bool { beq(v.get(Vmcs::exitReason).field(0, 16), VmxExit::instructionTimeout) && v.get(Vmcs::exitQualification).bit(0) }
+    fn lostGuest(v: Vmcs) → Bool {
+        beq(v.get(Vmcs::exitReason).field(0, 16), VmxExit::instructionTimeout) && v.get(Vmcs::exitQualification).bit(0)
+    }
 
-    fn select<α>(v: Vmcs, rows: List<VmxControl × List<α>>) → List<α> { List::flatMap(λ x => x.snd, List::filter(λ x => v.has(x.fst), rows)) }
+    fn select<α>(v: Vmcs, rows: List<VmxControl × List<α>>) → List<α> {
+        List::flatMap(λ x => x.snd, List::filter(λ x => v.has(x.fst), rows))
+    }
 
     fn loadPlace(v: Vmcs, x: ℕ × VmcsRegister) → Sem(Unit) { VmcsRegister::write(v.get(x.fst), x.snd) }
 
-    fn sysenter(v: Vmcs, cs, rsp, rip: ℕ) → Sysenter { Sysenter(cs = Selector::ofBits(v.get(cs).slice(0, 16)), rsp = v.get(rsp), rip = v.get(rip), spare = v.get(cs).slice(16, 16)) }
+    fn sysenter(v: Vmcs, cs, rsp, rip: ℕ) → Sysenter {
+        Sysenter(cs = Selector::ofBits(v.get(cs).slice(0, 16)), rsp = v.get(rsp), rip = v.get(rip), spare = v.get(cs).slice(16, 16))
+    }
 
     // The addresses of the 16-byte entries. A list longer than advised has no defined effect.
     // SDM 3D A.6.
@@ -207,7 +234,9 @@ namespace Vmcs {
         Sem::pure(Bits::zext(32, index))
     }
 
-    fn shadowsMsr(v: Vmcs, index: Bits(32)) → Bool { v.has(VmxControl::virtualSpecCtrl) && beq(index.toNat(), MsrRule::specCtrl) }
+    fn shadowsMsr(v: Vmcs, index: Bits(32)) → Bool {
+        v.has(VmxControl::virtualSpecCtrl) && beq(index.toNat(), MsrRule::specCtrl)
+    }
 
     fn storeMsr(v: Vmcs, a: PAddr) → Sem(Unit) {
         let index <- listedMsr([IntelMsr::smbase], a);
@@ -225,5 +254,7 @@ namespace Vmcs {
         Sem::pure(index)
     }
 
-    fn loadGuestMsr(v: Vmcs, a: PAddr) → Sem(Unit) { Sem::when(v.shadowsMsr((<- loadMsr(a))), { VmcsRegister::write((<- Sem::anyBits(64)), VmcsRegister::speculation) }) }
+    fn loadGuestMsr(v: Vmcs, a: PAddr) → Sem(Unit) {
+        Sem::when(v.shadowsMsr((<- loadMsr(a))), { VmcsRegister::write((<- Sem::anyBits(64)), VmcsRegister::speculation) })
+    }
 }

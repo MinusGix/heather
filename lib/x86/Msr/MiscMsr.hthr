@@ -18,30 +18,32 @@ import x86::Std::List;
 
 inductive MiscMsr {
     userMsrCtl,
-    pasid
+    pasid,
 }
 
 namespace MiscMsr {
-    fn ofIndex(index: Bits(32)) → Option<MiscMsr> { List::lookup(index, [(bv(0x1C, 32), MiscMsr::userMsrCtl), (bv(0xD93, 32), MiscMsr::pasid)]) }
+    fn ofIndex(index: Bits(32)) → Option<MiscMsr> {
+        List::lookup(index, [(bv(0x1C, 32), MiscMsr::userMsrCtl), (bv(0xD93, 32), MiscMsr::pasid)])
+    }
 
     fn feature(x: MiscMsr) → Feature {
         match x {
             userMsrCtl => Feature::userMsr,
-            pasid => Feature::enqcmd
+            pasid => Feature::enqcmd,
         }
     }
 
     fn read(r: Regs, y: MiscMsr) → Bits(64) {
         match y {
             userMsrCtl => r.userMsrCtl,
-            pasid => r.pasid
+            pasid => r.pasid,
         }
     }
 
     fn assign(r: Regs, v: Bits(64), z: MiscMsr) → Regs {
         match z {
             userMsrCtl => r with { userMsrCtl = v },
-            pasid => r with { pasid = v }
+            pasid => r with { pasid = v },
         }
     }
 
@@ -51,7 +53,7 @@ namespace MiscMsr {
     fn admit(c: CpuModel, v: Bits(64), z: MiscMsr) → Sem(Unit) {
         match z {
             userMsrCtl => Fault::gpIf((! c.canonical(v)) || bne(v.slice(1, 11), bv(0, 11))),
-            pasid => Fault::gpIf(! v.subsetOf(pasidBits))
+            pasid => Fault::gpIf(! v.subsetOf(pasidBits)),
         }
     }
 
@@ -60,5 +62,7 @@ namespace MiscMsr {
         Sem::modifyRegs(λ r => assign(r, v, reg))
     }
 
-    fn spec(reg: MiscMsr) → MsrSpec { MsrSpec::serializing(λ x => x.has(reg.feature()), λ r => Sem::pure(read(r, reg)), reg.write()) }
+    fn spec(reg: MiscMsr) → MsrSpec {
+        MsrSpec::serializing(λ x => x.has(reg.feature()), λ r => Sem::pure(read(r, reg)), reg.write())
+    }
 }

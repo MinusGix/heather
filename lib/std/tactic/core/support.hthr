@@ -20,7 +20,7 @@ fn tactic_leb(n, m: ℕ) → Bool { leb(n, m) }
 fn unwrap<A>(o: Option<A>, fallback: A) → A {
     match o {
         None => fallback,
-        Some(x) => x
+        Some(x) => x,
     }
 }
 
@@ -29,7 +29,7 @@ fn tactic_len<A>(xs: List<A>) → ℕ { xs.len() }
 fn tactic_append<A>(xs, ys: List<A>) → List<A> {
     match xs {
         [] => ys,
-        [h, ..t] with (ih) => [h, ..ih]
+        [h, ..t] with (ih) => [h, ..ih],
     }
 }
 
@@ -40,7 +40,7 @@ fn tactic_drop<A>(xs: List<A>, i: ℕ) → List<A> {
         [] => [],
         [x, ..t] with (ih) => match i {
             0 => [x, ..t],
-            j + 1 => ih(j)
+            j + 1 => ih(j),
         },
     }
 }
@@ -78,7 +78,7 @@ fn put<A>(m: NatMap<A>, k: ℕ, x: A, i: ℕ) → Option<A> { choose(same(i, k),
 theorem tactic_same_self(n: ℕ): same(n, n) {
     match n {
         0 => Refl(),
-        k + 1 with (ih) => ih
+        k + 1 with (ih) => ih,
     }
 }
 
@@ -96,7 +96,7 @@ fn minus(n, m: ℕ) → ℕ {
         0 => n,
         k + 1 with (ih) => match n {
             0 => 0,
-            j + 1 => ih(j)
+            j + 1 => ih(j),
         },
     }
 }
@@ -104,7 +104,9 @@ fn minus(n, m: ℕ) → ℕ {
 // Eliminate incompatible Boolean constructors by transporting Unit.
 fn TacTruth(b: Bool) → Sort { Truth(b) }
 
-theorem tactic_impossible<A>(h: false = true): A { ElimEmpty(λ(e: Empty) => A, J(λ(b: Bool, p: false = b) => Truth(b) → Empty, λ(e: Empty) => e, h)(Triv)) }
+theorem tactic_impossible<A>(h: false = true): A {
+    ElimEmpty(λ(e: Empty) => A, J(λ(b: Bool, p: false = b) => Truth(b) → Empty, λ(e: Empty) => e, h)(Triv))
+}
 
 theorem tactic_force_true(b: Bool): (b = false → Empty) → b = true {
     match b {
@@ -175,20 +177,31 @@ theorem equal_sound(a, b: Bool): equal(a, b) → a = b {
 fn Valid<A>(p: ℕ → A → Sort, i: ℕ, o: Option<A>) → Sort {
     match o {
         None => Unit,
-        Some(x) => p(i, x)
+        Some(x) => p(i, x),
     }
 }
 
 fn Invariant<A>(p: ℕ → A → Sort, m: NatMap<A>) → Sort { (i: ℕ) → Valid(p, i, m(i)) }
 
-theorem put_case<A>(p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A, old: Invariant(p, m), ok: p(k, x), i: ℕ, b: Bool): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
+theorem put_case<A>(
+    p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A,
+    old: Invariant(p, m),
+    ok: p(k, x),
+    i: ℕ, b: Bool,
+): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
         false => λ(h: same(i, k) = false) => old(i),
         true => λ(h: same(i, k)) => J(λ(j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
     }
 }
 
-theorem put_ok<A>(p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A, old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) { λ(i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl()) }
+theorem put_ok<A>(
+    p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A,
+    old: Invariant(p, m),
+    ok: p(k, x),
+): Invariant(p, put(m, k, x)) {
+    λ(i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
+}
 
 // Keep the engine API while sharing the implementations used by the tactics.
 fn engine_choose<A>(b: Bool, yes, no: A) → A { choose(b, yes, no) }
@@ -238,7 +251,7 @@ fn engine_put<A>(m: NatMap<A>, k: ℕ, x: A, i: ℕ) → Option<A> { put(m, k, x
 theorem engine_same_self(n: ℕ): same(n, n) {
     match n {
         0 => Refl(),
-        k + 1 with (ih) => ih
+        k + 1 with (ih) => ih,
     }
 }
 
@@ -256,7 +269,9 @@ fn engine_minus(n, m: ℕ) → ℕ { minus(n, m) }
 // Eliminate incompatible Boolean constructors by transporting Unit.
 fn EngineTruth(b: Bool) → Sort { Truth(b) }
 
-theorem engine_impossible<A>(h: false = true): A { ElimEmpty(λ(e: Empty) => A, J(λ(b: Bool, p: false = b) => Truth(b) → Empty, λ(e: Empty) => e, h)(Triv)) }
+theorem engine_impossible<A>(h: false = true): A {
+    ElimEmpty(λ(e: Empty) => A, J(λ(b: Bool, p: false = b) => Truth(b) → Empty, λ(e: Empty) => e, h)(Triv))
+}
 
 theorem engine_force_true(b: Bool): (b = false → Empty) → b = true {
     match b {
@@ -290,16 +305,27 @@ fn EngineValid<A>(p: ℕ → A → Sort, i: ℕ, o: Option<A>) → Sort { Valid(
 
 fn EngineInvariant<A>(p: ℕ → A → Sort, m: NatMap<A>) → Sort { Invariant(p, m) }
 
-theorem engine_put_case<A>(p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A, old: Invariant(p, m), ok: p(k, x), i: ℕ, b: Bool): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
+theorem engine_put_case<A>(
+    p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A,
+    old: Invariant(p, m),
+    ok: p(k, x),
+    i: ℕ, b: Bool,
+): same(i, k) = b → Valid(p, i, choose(b, Some(x), m(i))) {
     match b {
         false => λ(h: same(i, k) = false) => old(i),
         true => λ(h: same(i, k)) => J(λ(j: ℕ, e: k = j) => p(j, x), ok, same_sound(i, k, h).symm),
     }
 }
 
-theorem engine_put_ok<A>(p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A, old: Invariant(p, m), ok: p(k, x)): Invariant(p, put(m, k, x)) { λ(i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl()) }
+theorem engine_put_ok<A>(
+    p: ℕ → A → Sort, m: NatMap<A>, k: ℕ, x: A,
+    old: Invariant(p, m),
+    ok: p(k, x),
+): Invariant(p, put(m, k, x)) {
+    λ(i: ℕ) => put_case(p, m, k, x, old, ok, i, same(i, k), Refl())
+}
 
 inductive Choice<P, Q> {
     Left(p: P),
-    Right(q: Q)
+    Right(q: Q),
 }

@@ -46,14 +46,15 @@ namespace Area {
                 let kept <- dropAny(optional, rest);
                 let keep <- if optional(x) { Sem::anyBool } else { Sem::pure(true) };
                 Sem::pure(if keep { [x, ..kept] } else { kept })
-            }
+            },
         }
     }
 
     // The check of the start may pass code that cannot be read.
     fn requireAreaAligned(a: Address, alignment: ℕ) → Sem(Unit) {
         <- Sem::whenShown(if beq(alignment, 16) { Choice::legacyAreaStartChecked } else { Choice::areaStartChecked }, {
-            let hidden := beq(a.seg, Seg::cs) && (! (<- Sem::regs).cs.readable()) && (! Regs::in64BitMode((<- Sem::regs)));
+            let hidden :=
+                beq(a.seg, Seg::cs) && (! (<- Sem::regs).cs.readable()) && (! Regs::in64BitMode((<- Sem::regs)));
             let start <- ReadWrite::linearPart(a, 0, 1, if hidden { AccessKind::execute } else { AccessKind::read });
             <- ReadWrite::linearPart(a, 0, 4, AccessKind::read).void().maybe();
             Access::checkAlignment(start, 4)
@@ -63,7 +64,7 @@ namespace Area {
             inl(e) => {
                 <- Sem::whenShownIf(Choice::areaAlignmentChecked, Access::checksAlignment((<- Sem::regs)), Fault::alignmentFault);
                 Sem::raise(e)
-            }
+            },
         }
     }
 
@@ -76,7 +77,7 @@ namespace Area {
                 let byte <- Sem::anyBits(6);
                 <- ReadWrite::locateRun(a, max(first, last - Bits::toNat(line.append(byte))), 1, kind).void();
                 Sem::raise(e)
-            }
+            },
         }
     }
 
@@ -103,7 +104,9 @@ namespace Area {
 
     // The bytes at the vendor's list of offsets are checked in turn, four at the start and `width`
     // elsewhere. Under `doubt` any of the first `size` may be checked.
-    fn probeArea(doubt: Choice, a: Address, kind: AccessKind, size, width: ℕ, upwards, downwards: List<ℕ>) → Sem(Unit) { if (<- Sem::shows(doubt)) { touchArea(a, kind, size) } else { Sem::forM(λ k => ReadWrite::locatePart(a, k, if beq(k, 0) { 4 } else { width }, kind).void(), if (<- Sem::usually(doubt, (<- Sem::quirk(Quirk::areaProbedUpwards)))) { upwards } else { downwards }) } }
+    fn probeArea(doubt: Choice, a: Address, kind: AccessKind, size, width: ℕ, upwards, downwards: List<ℕ>) → Sem(Unit) {
+        if (<- Sem::shows(doubt)) { touchArea(a, kind, size) } else { Sem::forM(λ k => ReadWrite::locatePart(a, k, if beq(k, 0) { 4 } else { width }, kind).void(), if (<- Sem::usually(doubt, (<- Sem::quirk(Quirk::areaProbedUpwards)))) { upwards } else { downwards }) }
+    }
 
     // A field just past the end of the address range does not wrap if it is accessed together with
     // the one before. No access crosses a multiple of 64 bytes.
@@ -114,7 +117,9 @@ namespace Area {
     }
 
     // A fault may report a later byte.
-    fn loadPart(a: Address, offset, bytes: ℕ) → Sem(Bits(512)) { Access::loadAs(Atomicity::bytewise, 512, (<- locateField(a, offset, bytes, AccessKind::read).beforeFault(Sem::maybe({ ReadWrite::locateRun(a, offset + (<- Sem::anyUpTo(bytes - 1)), 1, AccessKind::read).void() })))) }
+    fn loadPart(a: Address, offset, bytes: ℕ) → Sem(Bits(512)) {
+        Access::loadAs(Atomicity::bytewise, 512, (<- locateField(a, offset, bytes, AccessKind::read).beforeFault(Sem::maybe({ ReadWrite::locateRun(a, offset + (<- Sem::anyUpTo(bytes - 1)), 1, AccessKind::read).void() }))))
+    }
 
     // A value of `bytes` is one access or two, each given by its first byte and its length. Without
     // `tearUnpromised` only a 10-byte value is two.
@@ -128,15 +133,19 @@ namespace Area {
 record AreaWrite {
     offset: ℕ,
     bytes: ℕ,
-    perform: Loc → Sem(Unit)
+    perform: Loc → Sem(Unit),
 }
 
 namespace Area {
-    fn valueWrites(offset, bytes: ℕ, v: Bits(512)) → Sem(List<AreaWrite>) { Sem::pure(List::map(λ p => AreaWrite(offset = offset + p.fst, bytes = p.snd, perform = λ loc => Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, v >>(8 * p.fst))), (<- valueParts(bytes)))) }
+    fn valueWrites(offset, bytes: ℕ, v: Bits(512)) → Sem(List<AreaWrite>) {
+        Sem::pure(List::map(λ p => AreaWrite(offset = offset + p.fst, bytes = p.snd, perform = λ loc => Access::storeAs(Atomicity::bytewise, StoreKind::plain, loc, v >>(8 * p.fst))), (<- valueParts(bytes))))
+    }
 }
 
 namespace XsaveField {
-    fn writes(r: Regs, paddingFree: Bool, c: XsaveField) → Sem(List<AreaWrite>) { if paddingFree && blt(c.used, c.bytes) { Area::valueWrites(c.offset, (<- Sem::anyOf(c.used, [c.bytes])), c.get(r).splice(8 * c.used, (<- Sem::anyBits(48)))) } else { Area::valueWrites(c.offset, c.bytes, c.get(r)) } }
+    fn writes(r: Regs, paddingFree: Bool, c: XsaveField) → Sem(List<AreaWrite>) {
+        if paddingFree && blt(c.used, c.bytes) { Area::valueWrites(c.offset, (<- Sem::anyOf(c.used, [c.bytes])), c.get(r).splice(8 * c.used, (<- Sem::anyBits(48)))) } else { Area::valueWrites(c.offset, c.bytes, c.get(r)) }
+    }
 }
 
 namespace Area {
@@ -162,20 +171,26 @@ namespace AreaWrite {
 namespace Area {
     // Either each write is checked just before it is made, or all are checked first.
     fn writeArea(order: Choice, a: Address, writes: List<AreaWrite>) → Sem(Unit) {
-        if (<- Sem::shows(Choice::partialStoreOnFault)) { Sem::parAllUnder(order, List::map(λ w => AreaWrite::run(a, w), writes)).void() } else {
+        if (<- Sem::shows(Choice::partialStoreOnFault)) {
+            Sem::parAllUnder(order, List::map(λ w => AreaWrite::run(a, w), writes)).void()
+        } else {
             let locs <- Sem::mapM(AreaWrite::locate(a), writes);
             Sem::parAllUnder(order, List::map(λ x => x.fst.perform(x.snd), writes.zip(locs))).void()
         }
     }
 
-    fn areaView(pointers: Size32Up, format: XsaveFormat) → Sem(XsaveView) { Sem::pure(XsaveView(cpu = (<- Sem::cpu), mode = Regs::mode((<- Sem::regs)), pointers = pointers, format = format)) }
+    fn areaView(pointers: Size32Up, format: XsaveFormat) → Sem(XsaveView) {
+        Sem::pure(XsaveView(cpu = (<- Sem::cpu), mode = Regs::mode((<- Sem::regs)), pointers = pointers, format = format))
+    }
 
     // The registers as they are saved. Disabled tile data appears initial. On AMD, so do the
     // pointers and opcode of the last x87 instruction, unless an exception is pending.
     fn savedRegs → Sem(Regs) {
         let r <- Sem::regs;
-        let tiles := if XsaveOffsets::tileDataOnly.subsetOf(r.xfd) { Tiles::initial.withConfig(r.tiles.config()) } else { r.tiles };
-        let blank := r.x87 with { lastOpcode = bv(0, 11), lastIp = bv(0, 64), lastData = bv(0, 64), lastCs = bv(0, 16), lastDs = bv(0, 16) };
+        let tiles :=
+            if XsaveOffsets::tileDataOnly.subsetOf(r.xfd) { Tiles::initial.withConfig(r.tiles.config()) } else { r.tiles };
+        let blank :=
+            r.x87 with { lastOpcode = bv(0, 11), lastIp = bv(0, 64), lastData = bv(0, 64), lastCs = bv(0, 16), lastDs = bv(0, 16) };
         let hidden := (<- Sem::quirk(Quirk::x87PointersNeedException)) && (! r.x87.pending());
         let cut <- Sem::showsIf(Choice::dataPointerCut, bne(r.x87.lastData & Masks::high32, bv(0, 64)));
         let shown := if cut { r.x87 with { lastData = r.x87.lastData & (Masks::high32.complement()) } } else { r.x87 };
@@ -193,7 +208,9 @@ namespace XsaveField {
 }
 
 namespace Area {
-    fn loadedFrom(a: Address, fields: List<XsaveField>) → List<XsaveField × Sem(RegUpdate)> { List::map(λ c => (c, XsaveField::load(a, c)), fields) }
+    fn loadedFrom(a: Address, fields: List<XsaveField>) → List<XsaveField × Sem(RegUpdate)> {
+        List::map(λ c => (c, XsaveField::load(a, c)), fields)
+    }
 }
 
 namespace XsaveField {
@@ -222,7 +239,7 @@ namespace Area {
                 <- Sem::when(! notifying, stopNotifications);
                 <- Progress::commitProgress;
                 Sem::raise(e)
-            }
+            },
         }
     }
 }

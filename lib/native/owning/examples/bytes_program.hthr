@@ -21,7 +21,7 @@ namespace Native {
                     Blocks::does(Op::write_block(w), [n + 2, n + 3, n + 5]),
                     Blocks::does(Op::write_block(w), [n + 7, n + 4, n + 6]),
                     Blocks::does(Op::read_block(w), [n + 8, n + 3]),
-                    (Native::Op::compare(Native::Compare::equal, w), [n + 9, n + 5])
+                    (Native::Op::compare(Native::Compare::equal, w), [n + 9, n + 5]),
                 ]
             }
 
@@ -34,30 +34,54 @@ namespace Native {
 
             fn main_ → Native::Routine { InHeap::main_is(140, false, [Lent::output, Lent::errors]) }
 
-            fn olds → List<Part> { [part(write_errors::native), part(Errors::write::native), part(Errors::out_of_memory::native), Primes::coded(main_, main_raw, ())] }
+            fn olds → List<Part> {
+                [part(write_errors::native), part(Errors::write::native), part(Errors::out_of_memory::native), Primes::coded(main_, main_raw, ())]
+            }
 
-            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
+            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) {
+                link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ()))
+            }
 
             fn plans → InHeap::Plans { InHeap::plans_of(olds) }
 
             theorem all_three: InHeap::uses_of(olds) = InHeap::Uses::mk(true, true, true) { Refl() }
 
             // Two pages: one for the blocks, and one that the heap needs itself.
-            fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 2, InHeap::uses_of(olds)) }
+            fn there → InHeap::Main_there {
+                InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 2, InHeap::uses_of(olds))
+            }
 
-            theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl())) }
+            theorem passes: InHeap::Passes(there, plans, olds) {
+                InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl()))
+            }
 
             // The status is 0, whatever Linux answers.
-            fn main_does(o: World) → Vals(back_types(true, [Lent::output, Lent::errors])) { (0, lent_from(o, [Lent::output, Lent::errors])) }
+            fn main_does(o: World) → Vals(back_types(true, [Lent::output, Lent::errors])) {
+                (0, lent_from(o, [Lent::output, Lent::errors]))
+            }
 
-            theorem main_runs(o: World): Returns(program_of(olds))(main_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o))) { ⟨3, Blocks::runs_right(program_of(olds), 100, 3)(main_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o)), Refl())⟩ }
+            theorem main_runs(o: World):
+                Returns(program_of(olds))(main_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o)))
+            {
+                ⟨3, Blocks::runs_right(program_of(olds), 100, 3)(main_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o)), Refl())⟩
+            }
 
-            fn old_main → InHeap::Old_main(there, plans, olds, 1023) { InHeap::Old_main::mk(passes, Refl(), by omega, by omega, λ _ => main_does, λ _ o _ _ _ _ => main_runs(o)) }
+            fn old_main → InHeap::Old_main(there, plans, olds, 1023) {
+                InHeap::Old_main::mk(passes, Refl(), by omega, by omega, λ _ => main_does, λ _ o _ _ _ _ => main_runs(o))
+            }
 
             // **What Linux starts does this, or it says `out of memory`.** `code` is what the compiler makes of its routines.
-            theorem program_does(code: Compiled): (InHeap::program_with(there, plans, olds, 1023, code)).Does(InHeap::new_main(code, old_main, Refl())) { InHeap::does_in_memory(code, old_main, Refl()) }
+            theorem program_does(code: Compiled):
+                InHeap::program_with(there, plans, olds, 1023, code).Does(InHeap::new_main(code, old_main, Refl()))
+            {
+                InHeap::does_in_memory(code, old_main, Refl())
+            }
 
-            theorem program_ends(code: Compiled, args: List<Text>, o: World): AllOrOutOfMemory((0, (Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))), InHeap::told(InHeap::new_main(code, old_main, Refl())(args, o)), InHeap::Room_short(there, olds, lent_from(o, [Lent::output, Lent::errors]))) { InHeap::all_or_out_of_memory(140, 141, false, 2, InHeap::uses_of(olds), _, _, _, InHeap::new_main_ends(code, old_main, Refl(), args, o)) }
+            theorem program_ends(code: Compiled, args: List<Text>, o: World):
+                AllOrOutOfMemory((0, (Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))), InHeap::told(InHeap::new_main(code, old_main, Refl())(args, o)), InHeap::Room_short(there, olds, lent_from(o, [Lent::output, Lent::errors])))
+            {
+                InHeap::all_or_out_of_memory(140, 141, false, 2, InHeap::uses_of(olds), _, _, _, InHeap::new_main_ends(code, old_main, Refl(), args, o))
+            }
         }
     }
 }

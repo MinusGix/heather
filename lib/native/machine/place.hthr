@@ -32,6 +32,7 @@ import self::laid;
 
 namespace Native {
     // ## Jumps
+
     // Jumps always have a 32-bit distance, so that a jump has the same size wherever
     // it goes.
     fn distance(by_: Bits(64)) → List<Byte> { [by_.slice(0, 8), by_.slice(8, 8), by_.slice(16, 8), by_.slice(24, 8)] }
@@ -53,7 +54,7 @@ namespace Native {
             less => 12,
             greaterOrEqual => 13,
             lessOrEqual => 14,
-            greater => 15
+            greater => 15,
         }
     }
 
@@ -65,62 +66,66 @@ namespace Native {
 
     fn jmp_line(by_: Bits(64)) → AsmLine { AsmLine::mk([BitVec::ofNat(233), ..distance(by_)], Asm::jmp(by_)) }
 
-    fn jcc_line(c: Cond, by_: Bits(64)) → AsmLine { AsmLine::mk([BitVec::ofNat(15), BitVec::ofNat(128 + cond_code(c)), ..distance(by_)], Asm::jcc(c, by_)) }
+    fn jcc_line(c: Cond, by_: Bits(64)) → AsmLine {
+        AsmLine::mk([BitVec::ofNat(15), BitVec::ofNat(128 + cond_code(c)), ..distance(by_)], Asm::jcc(c, by_))
+    }
 
     fn jump_to(k, to: ℕ) → AsmLine { jmp_line(from_to(k, 5, to)) }
 
     fn jump_if(k: ℕ, c: Cond, to: ℕ) → AsmLine { jcc_line(c, from_to(k, 6, to)) }
 
     // ## Places
+
     fn after_bytes(la: Linear, n: ℕ) → Linear { la.add(BitVec::ofNat(n)) }
 
     // ## Pieces
+
     // Where code goes on: at a piece, or at a label of the whole code.
     inductive Goto {
         piece(n: ℕ),
-        out(l: ℕ)
+        out(l: ℕ),
     }
 
     fn same_spot(a, b: Goto) → Bool {
         match a {
             piece(m) => match b {
                 piece(n) => same(m, n),
-                out(_) => false
+                out(_) => false,
             },
             out(m) => match b {
                 piece(_) => false,
-                out(n) => same(m, n)
-            }
+                out(n) => same(m, n),
+            },
         }
     }
 
     inductive Onward<C> {
         on(to: Goto),
-        fork(c: C, yes, no: Goto)
+        fork(c: C, yes, no: Goto),
     }
 
     struct Piece<I, C> {
         ins: List<I>,
-        last: Onward<C>
+        last: Onward<C>,
     }
 
     // The piece that some code starts with, and the others.
     struct Cut<I, C> {
         first: Piece<I, C>,
-        more: List<Piece<I, C>>
+        more: List<Piece<I, C>>,
     }
 
     fn leaves<I, C>(f: Native::Flow<I, C>) → Option<ℕ> {
         match f {
             go(l) => Some(l),
-            _ => None
+            _ => None,
         }
     }
 
     fn spot_at(k: Goto, to: ℕ → Goto) → ℕ → Goto {
         λ l => match l {
             0 => k,
-            l + 1 => to(l)
+            l + 1 => to(l),
         }
     }
 
@@ -129,21 +134,21 @@ namespace Native {
     fn target(o: Option<ℕ>, n: ℕ, to: ℕ → Goto) → Goto {
         match o {
             None => Goto::piece(n),
-            Some(l) => to(l)
+            Some(l) => to(l),
         }
     }
 
     fn pieces_there<I, C>(o: Option<ℕ>, c: Cut<I, C>) → List<Piece<I, C>> {
         match o {
             None => [c.first, ..c.more],
-            Some(_) => []
+            Some(_) => [],
         }
     }
 
     fn count_there(o: Option<ℕ>, more: ℕ) → ℕ {
         match o {
             None => Succ(more),
-            Some(_) => 0
+            Some(_) => 0,
         }
     }
 
@@ -154,7 +159,7 @@ namespace Native {
             run(_, _) with (rest) => rest,
             branch(_, a, b) with (yes, no) => count_there(leaves(a), yes) + count_there(leaves(b), no),
             block(_, b) with (first, then) => first + count_there(leaves(b), then),
-            repeat(_) with (body) => Succ(body)
+            repeat(_) with (body) => Succ(body),
         }
     }
 
@@ -178,77 +183,81 @@ namespace Native {
             repeat(_) with (body) => λ n to => {
                 let c := body(Succ(n), spot_at(Goto::piece(n), to));
                 Cut::mk(Piece::mk([], Onward::on(Goto::piece(n))), [c.first, ..c.more])
-            }
+            },
         }
     }
 
     // ## Lines
+
     // The lines for each instruction, by its place in the program, and their sizes,
     // which don't depend on the place.
     struct Sizing<I, C> {
         ins: I → ℕ,
-        test: C → ℕ
+        test: C → ℕ,
     }
 
     struct Coding<I, C> {
         size: Sizing<I, C>,
         lines: ℕ → I → Code,
         test: C → Code,
-        cond: C → Cond
+        cond: C → Cond,
     }
 
     // The conditional jump at `k`. `next` is what comes right after the piece, and no jump is
     // needed to get there.
-    fn fork_lines(c: Cond, k: ℕ, at_: Goto → ℕ, yes, no, next: Goto) → Code { way(same_spot(next, no), [jump_if(k, c, at_(yes))], way(same_spot(next, yes), [jump_if(k, opposite(c), at_(no))], [jump_if(k, c, at_(yes)), jump_to(k + 6, at_(no))])) }
+    fn fork_lines(c: Cond, k: ℕ, at_: Goto → ℕ, yes, no, next: Goto) → Code {
+        way(same_spot(next, no), [jump_if(k, c, at_(yes))], way(same_spot(next, yes), [jump_if(k, opposite(c), at_(no))], [jump_if(k, c, at_(yes)), jump_to(k + 6, at_(no))]))
+    }
 
     fn fork_size(yes, no, next: Goto) → ℕ { way(same_spot(next, no), 6, way(same_spot(next, yes), 6, 11)) }
 
     fn last_lines<I, C>(z: Coding<I, C>, e: Onward<C>, k: ℕ, at_: Goto → ℕ, next: Goto) → Code {
         match e {
             on(to) => way(same_spot(next, to), [], [jump_to(k, at_(to))]),
-            fork(c, yes, no) => z.test(c) ++ fork_lines(z.cond(c), k + z.size.test(c), at_, yes, no, next)
+            fork(c, yes, no) => z.test(c) ++ fork_lines(z.cond(c), k + z.size.test(c), at_, yes, no, next),
         }
     }
 
     fn last_size<I, C>(z: Sizing<I, C>, e: Onward<C>, next: Goto) → ℕ {
         match e {
             on(to) => way(same_spot(next, to), 0, 5),
-            fork(c, yes, no) => z.test(c) + fork_size(yes, no, next)
+            fork(c, yes, no) => z.test(c) + fork_size(yes, no, next),
         }
     }
 
     fn piece_lines<I, C>(z: Coding<I, C>, is_: List<I>, e: Onward<C>) → ℕ → (Goto → ℕ) → Goto → Code {
         match is_ {
             [] => λ k at_ next => last_lines(z, e, k, at_, next),
-            [i, .._] with (rest) => λ k at_ next => z.lines(k, i) ++ rest(k + z.size.ins(i), at_, next)
+            [i, .._] with (rest) => λ k at_ next => z.lines(k, i) ++ rest(k + z.size.ins(i), at_, next),
         }
     }
 
     fn piece_size<I, C>(z: Sizing<I, C>, is_: List<I>, e: Onward<C>, next: Goto) → ℕ {
         match is_ {
             [] => last_size(z, e, next),
-            [i, .._] with (rest) => z.ins(i) + rest
+            [i, .._] with (rest) => z.ins(i) + rest,
         }
     }
 
     // ## The order
+
     struct Row<I, C> {
         id: ℕ,
-        piece: Piece<I, C>
+        piece: Piece<I, C>,
     }
 
     // What comes after a row. The code for label 0 comes after the last one.
     fn next_of<I, C>(rows: List<Row<I, C>>) → Goto {
         match rows {
             [] => Goto::out(0),
-            [r, .._] => Goto::piece(r.id)
+            [r, .._] => Goto::piece(r.id),
         }
     }
 
     // Where each row starts, when the first one is at `k`, and where the last one ends.
     struct Starts_ {
         at_: List<ℕ × ℕ>,
-        end: ℕ
+        end: ℕ,
     }
 
     fn starts_of<I, C>(z: Sizing<I, C>, rows: List<Row<I, C>>) → ℕ → Starts_ {
@@ -257,14 +266,15 @@ namespace Native {
             [r, ..more] with (rest) => λ k => {
                 let s := rest(k + piece_size(z, r.piece.ins, r.piece.last, next_of(more)));
                 Starts_::mk([(r.id, k), ..s.at_], s.end)
-            }
+            },
         }
     }
 
     fn rows_lines<I, C>(z: Coding<I, C>, rows: List<Row<I, C>>) → ℕ → (Goto → ℕ) → Code {
         match rows {
             [] => λ _ _ => [],
-            [r, ..more] with (rest) => λ k at_ => piece_lines(z, r.piece.ins, r.piece.last)(k, at_, next_of(more)) ++ rest(k + piece_size(z.size, r.piece.ins, r.piece.last, next_of(more)), at_)
+            [r, ..more] with (rest) =>
+                λ k at_ => piece_lines(z, r.piece.ins, r.piece.last)(k, at_, next_of(more)) ++ rest(k + piece_size(z.size, r.piece.ins, r.piece.last, next_of(more)), at_),
         }
     }
 
@@ -274,8 +284,8 @@ namespace Native {
             [] => None,
             [s, .._] with (rest) => match rest {
                 Some(k) => Some(k),
-                None => way(same(s.fst, n), Some(s.snd), None)
-            }
+                None => way(same(s.fst, n), Some(s.snd), None),
+            },
         }
     }
 
@@ -284,16 +294,16 @@ namespace Native {
         λ s => match s {
             piece(n) => match last_start(at_, n) {
                 None => 0,
-                Some(k) => k
+                Some(k) => k,
             },
-            out(l) => out(l)
+            out(l) => out(l),
         }
     }
 
     fn numbered_from<I, C>(ps: List<Piece<I, C>>) → ℕ → List<Row<I, C>> {
         match ps {
             [] => λ _ => [],
-            [p, .._] with (rest) => λ n => [Row::mk(n, p), ..rest(Succ(n))]
+            [p, .._] with (rest) => λ n => [Row::mk(n, p), ..rest(Succ(n))],
         }
     }
 
@@ -303,15 +313,15 @@ namespace Native {
             [] => [],
             [n, .._] with (rest) => match ps.get(n) {
                 None => rest,
-                Some(p) => [Row::mk(n, p), ..rest]
-            }
+                Some(p) => [Row::mk(n, p), ..rest],
+            },
         }
     }
 
     fn has_row<I, C>(rows: List<Row<I, C>>, n: ℕ) → Bool {
         match rows {
             [] => false,
-            [r, .._] with (rest) => way(same(r.id, n), true, rest)
+            [r, .._] with (rest) => way(same(r.id, n), true, rest),
         }
     }
 
@@ -319,7 +329,7 @@ namespace Native {
     fn left_out<I, C>(rows, all: List<Row<I, C>>) → List<Row<I, C>> {
         match all {
             [] => [],
-            [r, .._] with (rest) => way(has_row(rows, r.id), rest, [r, ..rest])
+            [r, .._] with (rest) => way(has_row(rows, r.id), rest, [r, ..rest]),
         }
     }
 
@@ -332,19 +342,24 @@ namespace Native {
         rows ++ left_out(rows, numbered_from(c.more)(1))
     }
 
-    fn stand<I, C>(z: Coding<I, C>, rows: List<Row<I, C>>, s: Starts_, out: ℕ → ℕ, k: ℕ) → Code { rows_lines(z, rows)(k, where_(s.at_, out)) }
+    fn stand<I, C>(z: Coding<I, C>, rows: List<Row<I, C>>, s: Starts_, out: ℕ → ℕ, k: ℕ) → Code {
+        rows_lines(z, rows)(k, where_(s.at_, out))
+    }
 }
 
 namespace Native {
     // ## Lines one after the other
-    theorem after_two(la: Linear, m, n: ℕ): after_bytes(after_bytes(la, m), n) = after_bytes(la, m + n) { Linear::plus_plus(la, m, n) }
+
+    theorem after_two(la: Linear, m, n: ℕ): after_bytes(after_bytes(la, m), n) = after_bytes(la, m + n) {
+        Linear::plus_plus(la, m, n)
+    }
 
     theorem after_none(la: Linear): after_bytes(la, 0) = la { Linear::plus_zero(la) }
 
     theorem past_size(la: Linear, ls: Code): past_lines(la, ls) = after_bytes(la, code_size(ls)) {
         match ls {
             [] => after_none(la),
-            [l, ..rest] => past_size(past_line(la, l.bytes), rest).trans(after_two(la, l.size(), code_size(rest)))
+            [l, ..rest] => past_size(past_line(la, l.bytes), rest).trans(after_two(la, l.size(), code_size(rest))),
         }
     }
 
@@ -353,52 +368,82 @@ namespace Native {
     theorem size_append(xs, ys: Code): code_size(xs ++ ys) = code_size(xs) + code_size(ys) {
         match xs {
             [] => Refl(),
-            [l, .._] with (ih) => map_eq(λ(n: ℕ) => l.size() + n, _, _, ih).trans(add_assoc_r(_, _, _))
+            [l, .._] with (ih) => map_eq(λ(n: ℕ) => l.size() + n, _, _, ih).trans(add_assoc_r(_, _, _)),
         }
     }
 
-    theorem lines_append(own: Rights, la: Linear, xs, ys: Code, h: Lines(own, la, xs ++ ys)): Lines(own, la, xs) × Lines(own, after_bytes(la, code_size(xs)), ys) {
+    theorem lines_append(own: Rights, la: Linear, xs, ys: Code, h: Lines(own, la, xs ++ ys)):
+        Lines(own, la, xs) × Lines(own, after_bytes(la, code_size(xs)), ys)
+    {
         match xs {
             [] => (((), ()), eq_subst_l(λ(a: Linear) => Lines(own, a, ys), after_none(la), h)),
             [l, ..xs] => {
                 let r := lines_append(own, past_line(la, l.bytes), xs, ys, (h.fst.snd, h.snd.snd));
                 (((h.fst.fst, r.fst.fst), (h.snd.fst, r.fst.snd)), eq_subst_r(λ(a: Linear) => Lines(own, a, ys), after_two(la, l.size(), code_size(xs)), r.snd))
-            }
+            },
         }
     }
 
-    theorem low_start(own: Rights, sound: Rights::Sound(own), la: Linear, ls: Code, h: Lines(own, la, ls), end: Low(after_bytes(la, code_size(ls)))): Low(la) {
+    theorem low_start(
+        own: Rights,
+        sound: Rights::Sound(own),
+        la: Linear, ls: Code,
+        h: Lines(own, la, ls),
+        end: Low(after_bytes(la, code_size(ls))),
+    ): Low(la) {
         match ls {
             [] => low_at(_, _, after_none(la).symm, end),
             [l, .._] => match l {
                 AsmLine::mk(bytes, _) => match bytes {
                     [] => false_elim(no_index(0, h.fst.fst.some)),
-                    [b, .._] => sound.low(la, Inr((b, h.snd.fst.fst)))
-                }
-            }
+                    [b, .._] => sound.low(la, Inr((b, h.snd.fst.fst))),
+                },
+            },
         }
     }
 
-    theorem way_size(b: Bool, xs, ys: Code, m, n: ℕ, p: code_size(xs) = m, q: code_size(ys) = n): code_size(way(b, xs, ys)) = way(b, m, n) {
+    theorem way_size(
+        b: Bool, xs, ys: Code, m, n: ℕ,
+        p: code_size(xs) = m,
+        q: code_size(ys) = n,
+    ): code_size(way(b, xs, ys)) = way(b, m, n) {
         match b {
             true => p,
-            false => q
+            false => q,
         }
     }
 
-    theorem both_sums(xs, ys: Code, m, n: ℕ, p: code_size(xs) = m, q: code_size(ys) = n): code_size(xs ++ ys) = m + n { size_append(xs, ys).trans(cong_args(λ(a: ℕ)(b: ℕ) => a + b, p, q)) }
+    theorem both_sums(xs, ys: Code, m, n: ℕ, p: code_size(xs) = m, q: code_size(ys) = n): code_size(xs ++ ys) = m + n {
+        size_append(xs, ys).trans(cong_args(λ(a: ℕ) (b: ℕ) => a + b, p, q))
+    }
 
     // The jump gets there.
-    theorem jump_there(base: Linear, k, n, to: ℕ): after_bytes(after_bytes(base, k), n).add(from_to(k, n, to)) = after_bytes(base, to) { map_eq(λ(a: Linear) => a.add(from_to(k, n, to)), _, _, after_two(base, k, n)).trans(BitVec::add_assoc(base, _, _).trans(map_eq(λ(x: Bits(64)) => base.add(x), _, _, BitVec::add_comm(_, _).trans(BitVec::sub_add_cancel(_, _))))) }
+    theorem jump_there(base: Linear, k, n, to: ℕ):
+        after_bytes(after_bytes(base, k), n).add(from_to(k, n, to)) = after_bytes(base, to)
+    {
+        map_eq(λ(a: Linear) => a.add(from_to(k, n, to)), _, _, after_two(base, k, n)).trans(BitVec::add_assoc(base, _, _).trans(map_eq(λ(x: Bits(64)) => base.add(x), _, _, BitVec::add_comm(_, _).trans(BitVec::sub_add_cancel(_, _)))))
+    }
 
     theorem plus_none(k: ℕ): k = k + 0 { by omega }
 
     // The lines after the first `n` bytes.
-    theorem lines_after(own: Rights, base: Linear, k, n: ℕ, xs, ls: Code, size: code_size(xs) = n, h: Lines(own, after_bytes(after_bytes(base, k), code_size(xs)), ls)): Lines(own, after_bytes(base, k + n), ls) { eq_subst_r(λ(a: Linear) => Lines(own, a, ls), map_eq(after_bytes(after_bytes(base, k)), _, _, size).trans(after_two(base, k, n)), h) }
+    theorem lines_after(
+        own: Rights, base: Linear, k, n: ℕ, xs, ls: Code,
+        size: code_size(xs) = n,
+        h: Lines(own, after_bytes(after_bytes(base, k), code_size(xs)), ls),
+    ): Lines(own, after_bytes(base, k + n), ls) {
+        eq_subst_r(λ(a: Linear) => Lines(own, a, ls), map_eq(after_bytes(after_bytes(base, k)), _, _, size).trans(after_two(base, k, n)), h)
+    }
 
-    theorem first_line(own: Rights, la: Linear, l: AsmLine, ls: Code, h: Lines(own, la, [l, ..ls])): Lines(own, la, [l]) × Lines(own, past_line(la, l.bytes), ls) { (((h.fst.fst, ()), (h.snd.fst, ())), (h.fst.snd, h.snd.snd)) }
+    theorem first_line(
+        own: Rights, la: Linear, l: AsmLine, ls: Code,
+        h: Lines(own, la, [l, ..ls]),
+    ): Lines(own, la, [l]) × Lines(own, past_line(la, l.bytes), ls) {
+        (((h.fst.fst, ()), (h.snd.fst, ())), (h.fst.snd, h.snd.snd))
+    }
 
     // ## The sizes are right
+
     // How the instructions of a machine are written when the program is at `base`.
     struct Sizes<I, C, S>(own: Rights, base: Linear, m: Machine<I, C, S>, w: Written<I, C, S>(own, m)) {
         lines: ℕ → I → Code,
@@ -406,31 +451,60 @@ namespace Native {
         test: C → ℕ,
         writes: (i: I) → (k: ℕ) → w.writes(i, after_bytes(base, k), lines(k, i)),
         ins_right: (i: I) → (k: ℕ) → code_size(lines(k, i)) = ins(i),
-        test_right: (c: C) → code_size(w.test(c)) = test(c)
+        test_right: (c: C) → code_size(w.test(c)) = test(c),
     }
 
-    fn coding<I, C, S>({ own: Rights }, { base: Linear }, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w)) → Coding<I, C> { Coding::mk(Sizing::mk(z.ins, z.test), z.lines, w.test, w.cond) }
+    fn coding<I, C, S>(
+        { own: Rights },
+        { base: Linear },
+        { m: Machine<I, C, S> },
+        { w: Written<I, C, S>(own, m) },
+        z: Sizes<I, C, S>(own, base, m, w),
+    ) → Coding<I, C> {
+        Coding::mk(Sizing::mk(z.ins, z.test), z.lines, w.test, w.cond)
+    }
 
-    theorem fork_sized(c: Cond, k: ℕ, at_: Goto → ℕ, yes, no, next: Goto): code_size(fork_lines(c, k, at_, yes, no, next)) = fork_size(yes, no, next) { way_size(same_spot(next, no), _, _, _, _, Refl(), way_size(same_spot(next, yes), _, _, _, _, Refl(), Refl())) }
+    theorem fork_sized(c: Cond, k: ℕ, at_: Goto → ℕ, yes, no, next: Goto):
+        code_size(fork_lines(c, k, at_, yes, no, next)) = fork_size(yes, no, next)
+    {
+        way_size(same_spot(next, no), _, _, _, _, Refl(), way_size(same_spot(next, yes), _, _, _, _, Refl(), Refl()))
+    }
 
-    theorem piece_sized<I, C>(z: Coding<I, C>, ins_right: (i: I) → (k: ℕ) → code_size(z.lines(k, i)) = z.size.ins(i), test_right: (c: C) → code_size(z.test(c)) = z.size.test(c), is_: List<I>, e: Onward<C>): (k: ℕ) → (at_: Goto → ℕ) → (next: Goto) → code_size(piece_lines(z, is_, e)(k, at_, next)) = piece_size(z.size, is_, e, next) {
+    theorem piece_sized<I, C>(
+        z: Coding<I, C>,
+        ins_right: (i: I) → (k: ℕ) → code_size(z.lines(k, i)) = z.size.ins(i),
+        test_right: (c: C) → code_size(z.test(c)) = z.size.test(c),
+        is_: List<I>, e: Onward<C>,
+    ):
+        (k: ℕ)
+            → (at_: Goto → ℕ)
+            → (next: Goto)
+            → code_size(piece_lines(z, is_, e)(k, at_, next)) = piece_size(z.size, is_, e, next)
+    {
         match is_ {
             [] => λ k at_ next => match e {
                 on(to) => way_size(same_spot(next, to), _, _, _, _, Refl(), Refl()),
-                fork(c, yes, no) => both_sums(_, _, _, _, test_right(c), fork_sized(_, _, _, yes, no, next))
+                fork(c, yes, no) => both_sums(_, _, _, _, test_right(c), fork_sized(_, _, _, yes, no, next)),
             },
-            [i, .._] with (ih) => λ k at_ next => both_sums(_, _, _, _, ins_right(i, k), ih(_, at_, next))
+            [i, .._] with (ih) => λ k at_ next => both_sums(_, _, _, _, ins_right(i, k), ih(_, at_, next)),
         }
     }
 
-    theorem rows_sized<I, C>(z: Coding<I, C>, ins_right: (i: I) → (k: ℕ) → code_size(z.lines(k, i)) = z.size.ins(i), test_right: (c: C) → code_size(z.test(c)) = z.size.test(c), rows: List<Row<I, C>>): (k: ℕ) → (at_: Goto → ℕ) → k + code_size(rows_lines(z, rows)(k, at_)) = (starts_of(z.size, rows)(k)).end {
+    theorem rows_sized<I, C>(
+        z: Coding<I, C>,
+        ins_right: (i: I) → (k: ℕ) → code_size(z.lines(k, i)) = z.size.ins(i),
+        test_right: (c: C) → code_size(z.test(c)) = z.size.test(c),
+        rows: List<Row<I, C>>,
+    ): (k: ℕ) → (at_: Goto → ℕ) → k + code_size(rows_lines(z, rows)(k, at_)) = starts_of(z.size, rows)(k).end {
         match rows {
             [] => λ k _ => plus_none(k),
-            [r, ..more] with (ih) => λ k at_ => map_eq(λ(n: ℕ) => k + n, _, _, both_sums(_, _, _, _, piece_sized(z, ins_right, test_right, r.piece.ins, r.piece.last)(k, at_, next_of(more)), Refl())).trans(add_assoc_r(k, _, _).trans(ih(_, at_)))
+            [r, ..more] with (ih) =>
+                λ k at_ => map_eq(λ(n: ℕ) => k + n, _, _, both_sums(_, _, _, _, piece_sized(z, ins_right, test_right, r.piece.ins, r.piece.last)(k, at_, next_of(more)), Refl())).trans(add_assoc_r(k, _, _).trans(ih(_, at_))),
         }
     }
 
     // ## A piece in its place
+
     // `spots` has the addresses for each spot, and `at_` the one that jumps go to.
     //
     // The lines of a piece are at `la`, and what comes right after them is `next`.
@@ -439,17 +513,27 @@ namespace Native {
         next: Goto,
         here: la = after_bytes(base, k),
         there: Lines(own, after_bytes(base, k), piece_lines(z, is_, e)(k, at_, next)),
-        follows: Member(after_bytes(base, k + piece_size(z.size, is_, e, next)), spots(next))
+        follows: Member(after_bytes(base, k + piece_size(z.size, is_, e, next)), spots(next)),
     }
 
     // Jumps to `s` get to where it is.
-    fn Jumps_there(base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, s: Goto) → Sort { Member(after_bytes(base, at_(s)), spots(s)) }
+    fn Jumps_there(base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, s: Goto) → Sort {
+        Member(after_bytes(base, at_(s)), spots(s))
+    }
 
     // Each of these pieces is wherever its number says, and jumps get there.
-    fn All_stand<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>, ps: List<Piece<I, C>>) → ℕ → Sort {
+    fn All_stand<I, C>(
+        own: Rights,
+        base: Linear,
+        z: Coding<I, C>,
+        at_: Goto → ℕ,
+        spots: Goto → List<Linear>,
+        ps: List<Piece<I, C>>,
+    ) → ℕ → Sort {
         match ps {
             [] => λ _ => Unit,
-            [p, .._] with (rest) => λ n => (Jumps_there(base, at_, spots, Goto::piece(n)) × (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, z, at_, spots, p.ins, p.last, a)) × rest(Succ(n))
+            [p, .._] with (rest) =>
+                λ n => (Jumps_there(base, at_, spots, Goto::piece(n)) × (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, z, at_, spots, p.ins, p.last, a)) × rest(Succ(n)),
         }
     }
 
@@ -457,13 +541,20 @@ namespace Native {
 
     theorem next_number(n, k: ℕ): Succ(n) + k = n + Succ(k) { by omega }
 
-    theorem stand_apart<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>, ps, qs: List<Piece<I, C>>): (n: ℕ) → All_stand(own, base, z, at_, spots, ps ++ qs)(n) → All_stand(own, base, z, at_, spots, ps)(n) × All_stand(own, base, z, at_, spots, qs)(n + ps.len()) {
+    theorem stand_apart<I, C>(
+        own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>,
+        ps, qs: List<Piece<I, C>>,
+    ):
+        (n: ℕ)
+            → All_stand(own, base, z, at_, spots, ps ++ qs)(n)
+            → All_stand(own, base, z, at_, spots, ps)(n) × All_stand(own, base, z, at_, spots, qs)(n + ps.len())
+    {
         match ps {
             [] => λ n h => ((), eq_subst_r(All_stand(own, base, z, at_, spots, qs), plus_none(n), h)),
             [p, ..ps] with (ih) => λ n h => {
                 let two := ih(Succ(n), h.snd);
                 ((h.fst, two.fst), eq_subst_r(All_stand(own, base, z, at_, spots, qs), next_number(n, ps.len()), two.snd))
-            }
+            },
         }
     }
 
@@ -474,24 +565,31 @@ namespace Native {
     theorem count_append<A>(xs, ys: List<A>): (xs ++ ys).len() = xs.len() + ys.len() {
         match xs {
             [] => from_none_(ys.len()),
-            [_, ..xs] with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih).trans(next_number_l(xs.len(), ys.len()))
+            [_, ..xs] with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih).trans(next_number_l(xs.len(), ys.len())),
         }
     }
 
-    theorem there_counted<I, C>(o: Option<ℕ>, c: Cut<I, C>, n: ℕ, h: c.more.len() = n): pieces_there(o, c).len() = count_there(o, n) {
+    theorem there_counted<I, C>(
+        o: Option<ℕ>, c: Cut<I, C>, n: ℕ,
+        h: c.more.len() = n,
+    ): pieces_there(o, c).len() = count_there(o, n) {
         match o {
             None => map_eq(λ(n: ℕ) => Succ(n), _, _, h),
-            Some(_) => Refl()
+            Some(_) => Refl(),
         }
     }
 
-    theorem cut_counted<I, C>(f: Native::Flow<I, C>): (n: ℕ) → (to: ℕ → Goto) → (cut(f)(n, to)).more.len() = more_pieces(f) {
+    theorem cut_counted<I, C>(f: Native::Flow<I, C>):
+        (n: ℕ) → (to: ℕ → Goto) → cut(f)(n, to).more.len() = more_pieces(f)
+    {
         match f {
             go(_) => λ _ _ => Refl(),
             run(_, _) with (ih) => ih,
-            branch(_, a, b) with (yes, no) => λ n to => count_append(_, _).trans(cong_args(λ(a: ℕ)(b: ℕ) => a + b, there_counted(leaves(a), _, _, yes(_, _)), there_counted(leaves(b), _, _, no(_, _)))),
-            block(_, b) with (first, then) => λ n to => count_append(_, _).trans(cong_args(λ(a: ℕ)(b: ℕ) => a + b, first(_, _), there_counted(leaves(b), _, _, then(_, _)))),
-            repeat(_) with (body) => λ n to => map_eq(λ(n: ℕ) => Succ(n), _, _, body(_, _))
+            branch(_, a, b) with (yes, no) =>
+                λ n to => count_append(_, _).trans(cong_args(λ(a: ℕ) (b: ℕ) => a + b, there_counted(leaves(a), _, _, yes(_, _)), there_counted(leaves(b), _, _, no(_, _)))),
+            block(_, b) with (first, then) =>
+                λ n to => count_append(_, _).trans(cong_args(λ(a: ℕ) (b: ℕ) => a + b, first(_, _), there_counted(leaves(b), _, _, then(_, _)))),
+            repeat(_) with (body) => λ n to => map_eq(λ(n: ℕ) => Succ(n), _, _, body(_, _)),
         }
     }
 
@@ -499,32 +597,51 @@ namespace Native {
         match a {
             piece(m) => match b {
                 piece(n) => map_eq(λ(n: ℕ) => Goto::piece(n), _, _, same_sound(m, n, h)),
-                out(_) => impossible_ft(h)
+                out(_) => impossible_ft(h),
             },
             out(m) => match b {
                 piece(_) => impossible_ft(h),
-                out(n) => map_eq(λ(n: ℕ) => Goto::out(n), _, _, same_sound(m, n, h))
-            }
+                out(n) => map_eq(λ(n: ℕ) => Goto::out(n), _, _, same_sound(m, n, h)),
+            },
         }
     }
 
     // What the theorem needs to know of the whole program.
     struct Ground(own: Rights, base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>) {
         sound: Rights::Sound(own),
-        low: (s: Goto) → (a: Linear) → Member(a, spots(s)) → Low(a)
+        low: (s: Goto) → (a: Linear) → Member(a, spots(s)) → Low(a),
     }
 
-    theorem jump_joins(own: Rights, base: Linear, k, to: ℕ, h: Lines(own, after_bytes(base, k), [jump_to(k, to)])): Joins(own, after_bytes(base, k), after_bytes(base, to)) { Joins::jump(_, _, h, jump_there(base, k, 5, to)) }
+    theorem jump_joins(
+        own: Rights, base: Linear, k, to: ℕ,
+        h: Lines(own, after_bytes(base, k), [jump_to(k, to)]),
+    ): Joins(own, after_bytes(base, k), after_bytes(base, to)) {
+        Joins::jump(_, _, h, jump_there(base, k, 5, to))
+    }
 
     // Going on at `to`, when `next` comes after the jump, or in place of it.
-    theorem on_joins(own: Rights, base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, k: ℕ, to, next: Goto, lands: Jumps_there(base, at_, spots, to), b: Bool, near: b = true → next = to, h: Lines(own, after_bytes(base, k), way(b, [], [jump_to(k, at_(to))])), follows: Member(after_bytes(base, k + way(b, 0, 5)), spots(next))): Joins_one(own, after_bytes(base, k), spots(to)) {
+    theorem on_joins(
+        own: Rights, base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, k: ℕ, to, next: Goto,
+        lands: Jumps_there(base, at_, spots, to),
+        b: Bool,
+        near: b = true → next = to,
+        h: Lines(own, after_bytes(base, k), way(b, [], [jump_to(k, at_(to))])),
+        follows: Member(after_bytes(base, k + way(b, 0, 5)), spots(next)),
+    ): Joins_one(own, after_bytes(base, k), spots(to)) {
         match b {
-            true => ⟨after_bytes(base, k), (eq_subst_r(λ(s: Goto) => Member(after_bytes(base, k), spots(s)), near(Refl()), eq_subst_l(λ(j: ℕ) => Member(after_bytes(base, j), spots(next)), plus_none(k), follows)), Joins::here(Refl()))⟩,
-            false => ⟨after_bytes(base, at_(to)), (lands, jump_joins(own, base, k, at_(to), h))⟩
+            true =>
+                ⟨after_bytes(base, k), (eq_subst_r(λ(s: Goto) => Member(after_bytes(base, k), spots(s)), near(Refl()), eq_subst_l(λ(j: ℕ) => Member(after_bytes(base, j), spots(next)), plus_none(k), follows)), Joins::here(Refl()))⟩,
+            false => ⟨after_bytes(base, at_(to)), (lands, jump_joins(own, base, k, at_(to), h))⟩,
         }
     }
 
-    theorem if_forks(own: Rights, base: Linear, k: ℕ, c: Cond, yes: ℕ, no: Linear, h: Lines(own, after_bytes(base, k), [jump_if(k, c, yes)]), on: Joins(own, after_bytes(base, k + 6), no)): Forks(own, after_bytes(base, k), c, after_bytes(base, yes), no) { Forks::mk(_, _, h, jump_there(base, k, 6, yes), eq_subst_l(λ(a: Linear) => Joins(own, a, no), after_two(base, k, 6), on)) }
+    theorem if_forks(
+        own: Rights, base: Linear, k: ℕ, c: Cond, yes: ℕ, no: Linear,
+        h: Lines(own, after_bytes(base, k), [jump_if(k, c, yes)]),
+        on: Joins(own, after_bytes(base, k + 6), no),
+    ): Forks(own, after_bytes(base, k), c, after_bytes(base, yes), no) {
+        Forks::mk(_, _, h, jump_there(base, k, 6, yes), eq_subst_l(λ(a: Linear) => Joins(own, a, no), after_two(base, k, 6), on))
+    }
 
     // Where the two ways of a test are.
     struct Parted(own: Rights, spots: Goto → List<Linear>, la: Linear, c: Cond, yes, no: Goto) {
@@ -532,36 +649,59 @@ namespace Native {
         b: Linear,
         yes_: Member(a, spots(yes)),
         no_: Member(b, spots(no)),
-        forks: Forks(own, la, c, a, b) ∨ Forks(own, la, opposite(c), b, a)
+        forks: Forks(own, la, c, a, b) ∨ Forks(own, la, opposite(c), b, a),
     }
 
-    theorem fork_parts(own: Rights, base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, k: ℕ, c: Cond, yes, no, next: Goto, lands_yes: Jumps_there(base, at_, spots, yes), lands_no: Jumps_there(base, at_, spots, no), h: Lines(own, after_bytes(base, k), fork_lines(c, k, at_, yes, no, next)), follows: Member(after_bytes(base, k + fork_size(yes, no, next)), spots(next))): Parted(own, spots, after_bytes(base, k), c, yes, no) {
+    theorem fork_parts(
+        own: Rights, base: Linear, at_: Goto → ℕ, spots: Goto → List<Linear>, k: ℕ, c: Cond, yes, no, next: Goto,
+        lands_yes: Jumps_there(base, at_, spots, yes),
+        lands_no: Jumps_there(base, at_, spots, no),
+        h: Lines(own, after_bytes(base, k), fork_lines(c, k, at_, yes, no, next)),
+        follows: Member(after_bytes(base, k + fork_size(yes, no, next)), spots(next)),
+    ): Parted(own, spots, after_bytes(base, k), c, yes, no) {
         have both: ((x, y: Bool) → (x = true → next = no) → (y = true → next = yes) → Lines(own, after_bytes(base, k), way(x, [jump_if(k, c, at_(yes))], way(y, [jump_if(k, opposite(c), at_(no))], [jump_if(k, c, at_(yes)), jump_to(k + 6, at_(no))]))) → Member(after_bytes(base, k + way(x, 6, way(y, 6, 11))), spots(next)) → Parted(own, spots, after_bytes(base, k), c, yes, no)) := λ x y => match x {
-            true => λ is_ _ h follows => Parted::mk(after_bytes(base, at_(yes)), after_bytes(base, k + 6), lands_yes, eq_subst_r(λ(s: Goto) => Member(after_bytes(base, k + 6), spots(s)), is_(Refl()), follows), Inl(if_forks(own, base, k, c, at_(yes), _, h, Joins::here(Refl())))),
+            true =>
+                λ is_ _ h follows => Parted::mk(after_bytes(base, at_(yes)), after_bytes(base, k + 6), lands_yes, eq_subst_r(λ(s: Goto) => Member(after_bytes(base, k + 6), spots(s)), is_(Refl()), follows), Inl(if_forks(own, base, k, c, at_(yes), _, h, Joins::here(Refl())))),
             false => match y {
-                true => λ _ is_ h follows => Parted::mk(after_bytes(base, k + 6), after_bytes(base, at_(no)), eq_subst_r(λ(s: Goto) => Member(after_bytes(base, k + 6), spots(s)), is_(Refl()), follows), lands_no, Inr(if_forks(own, base, k, opposite(c), at_(no), _, h, Joins::here(Refl())))),
+                true =>
+                    λ _ is_ h follows => Parted::mk(after_bytes(base, k + 6), after_bytes(base, at_(no)), eq_subst_r(λ(s: Goto) => Member(after_bytes(base, k + 6), spots(s)), is_(Refl()), follows), lands_no, Inr(if_forks(own, base, k, opposite(c), at_(no), _, h, Joins::here(Refl())))),
                 false => λ _ _ h _ => {
                     let two := first_line(own, _, _, _, h);
-                    have after: Lines(own, after_bytes(base, k + 6), [jump_to(k + 6, at_(no))]) := eq_subst_r(λ(a: Linear) => Lines(own, a, [jump_to(k + 6, at_(no))]), after_two(base, k, 6), two.snd);
+                    have after: Lines(own, after_bytes(base, k + 6), [jump_to(k + 6, at_(no))]) :=
+                        eq_subst_r(λ(a: Linear) => Lines(own, a, [jump_to(k + 6, at_(no))]), after_two(base, k, 6), two.snd);
                     Parted::mk(after_bytes(base, at_(yes)), after_bytes(base, at_(no)), lands_yes, lands_no, Inl(if_forks(own, base, k, c, at_(yes), _, two.fst, jump_joins(own, base, k + 6, at_(no), after))))
-                }
-            }
+                },
+            },
         };
         both(same_spot(next, no), same_spot(next, yes), same_spot_right(next, no), same_spot_right(next, yes), h, follows)
     }
 
     // Code behind the first instruction of a piece stands, too.
-    theorem stands_next<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>, g: Ground(own, base, at_, spots), i: I, is_: List<I>, e: Onward<C>, la: Linear, h: Stands(own, base, coding(z), at_, spots, [i, ..is_], e, la)): ∃ ls: Code, (w.writes(i, la, ls) × Lines(own, la, ls) × Low(past_lines(la, ls))) × Stands(own, base, coding(z), at_, spots, is_, e, past_lines(la, ls)) {
+    theorem stands_next<I, C, S>(
+        own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) },
+        z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>,
+        g: Ground(own, base, at_, spots),
+        i: I, is_: List<I>, e: Onward<C>, la: Linear,
+        h: Stands(own, base, coding(z), at_, spots, [i, ..is_], e, la),
+    ):
+        ∃ ls: Code, (w.writes(i, la, ls) × Lines(own, la, ls) × Low(past_lines(la, ls))) × Stands(own, base, coding(z), at_, spots, is_, e, past_lines(la, ls))
+    {
         let k := h.k;
         let j := k + z.ins(i);
         let ls := z.lines(k, i);
-        let goal := λ(la: Linear) => ∃ ls: Code, (w.writes(i, la, ls) × Lines(own, la, ls) × Low(past_lines(la, ls))) × Stands(own, base, coding(z), at_, spots, is_, e, past_lines(la, ls));
+        let goal :=
+            λ(la: Linear) => ∃ ls: Code, (w.writes(i, la, ls) × Lines(own, la, ls) × Low(past_lines(la, ls))) × Stands(own, base, coding(z), at_, spots, is_, e, past_lines(la, ls));
         let parts := lines_append(own, _, _, _, h.there);
-        have past: past_lines(after_bytes(base, k), ls) = after_bytes(base, j) := past_size(_, _).trans(map_eq(after_bytes(after_bytes(base, k)), _, _, z.ins_right(i, k)).trans(after_two(base, k, _)));
-        have there: Lines(own, after_bytes(base, j), piece_lines(coding(z), is_, e)(j, at_, h.next)) := lines_after(own, base, k, z.ins(i), _, _, z.ins_right(i, k), parts.snd);
-        have follows: Member(after_bytes(base, j + piece_size((coding(z)).size, is_, e, h.next)), spots(h.next)) := eq_subst_r(λ(n: ℕ) => Member(after_bytes(base, n), spots(h.next)), add_assoc_r(k, _, _), h.follows);
-        have end: after_bytes(after_bytes(base, j), code_size(piece_lines(coding(z), is_, e)(j, at_, h.next))) = after_bytes(base, j + piece_size((coding(z)).size, is_, e, h.next)) := map_eq(after_bytes(after_bytes(base, j)), _, _, piece_sized(coding(z), z.ins_right, z.test_right, is_, e)(j, at_, h.next)).trans(after_two(base, j, _));
-        have low: Low(after_bytes(base, j)) := low_start(own, g.sound, _, _, there, low_at(_, _, end, g.low(h.next, _, follows)));
+        have past: past_lines(after_bytes(base, k), ls) = after_bytes(base, j) :=
+            past_size(_, _).trans(map_eq(after_bytes(after_bytes(base, k)), _, _, z.ins_right(i, k)).trans(after_two(base, k, _)));
+        have there: Lines(own, after_bytes(base, j), piece_lines(coding(z), is_, e)(j, at_, h.next)) :=
+            lines_after(own, base, k, z.ins(i), _, _, z.ins_right(i, k), parts.snd);
+        have follows: Member(after_bytes(base, j + piece_size(coding(z).size, is_, e, h.next)), spots(h.next)) :=
+            eq_subst_r(λ(n: ℕ) => Member(after_bytes(base, n), spots(h.next)), add_assoc_r(k, _, _), h.follows);
+        have end: after_bytes(after_bytes(base, j), code_size(piece_lines(coding(z), is_, e)(j, at_, h.next))) = after_bytes(base, j + piece_size(coding(z).size, is_, e, h.next)) :=
+            map_eq(after_bytes(after_bytes(base, j)), _, _, piece_sized(coding(z), z.ins_right, z.test_right, is_, e)(j, at_, h.next)).trans(after_two(base, j, _));
+        have low: Low(after_bytes(base, j)) :=
+            low_start(own, g.sound, _, _, there, low_at(_, _, end, g.low(h.next, _, follows)));
         eq_subst_l(goal, h.here, ⟨ls, ((z.writes(i, k), (parts.fst, low_at(_, _, past, low))), Stands::mk(j, h.next, past, there, follows))⟩)
     }
 
@@ -571,26 +711,58 @@ namespace Native {
             run(_, _) => Option::none_ne_some(l, p, _),
             branch(_, _, _) => Option::none_ne_some(l, p, _),
             block(_, _) => Option::none_ne_some(l, p, _),
-            repeat(_) => Option::none_ne_some(l, p, _)
+            repeat(_) => Option::none_ne_some(l, p, _),
         }
     }
 
     // What the theorem says of some code: where its first piece stands, all of it is laid, if
     // its other pieces stand from the number `n` on.
-    fn Cut_right<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>, f: Native::Flow<I, C>) → Sort { (n: ℕ) → (to: ℕ → Goto) → (far: ℕ → List<Linear>) → ((l: ℕ) → far(l) = spots(to(l))) → ((l: ℕ) → Jumps_there(base, at_, spots, to(l))) → (la: Linear) → Stands(own, base, coding(z), at_, spots, (cut(f)(n, to)).first.ins, (cut(f)(n, to)).first.last, la) → All_stand(own, base, coding(z), at_, spots, (cut(f)(n, to)).more)(n) → Laid(own, w, f)(la, far) }
+    fn Cut_right<I, C, S>(
+        own: Rights,
+        base: Linear,
+        { m: Machine<I, C, S> },
+        { w: Written<I, C, S>(own, m) },
+        z: Sizes<I, C, S>(own, base, m, w),
+        at_: Goto → ℕ,
+        spots: Goto → List<Linear>,
+        f: Native::Flow<I, C>,
+    ) → Sort {
+        (n: ℕ) → (to: ℕ → Goto) → (far: ℕ → List<Linear>) → ((l: ℕ) → far(l) = spots(to(l))) → ((l: ℕ) → Jumps_there(base, at_, spots, to(l))) → (la: Linear) → Stands(own, base, coding(z), at_, spots, cut(f)(n, to).first.ins, cut(f)(n, to).first.last, la) → All_stand(own, base, coding(z), at_, spots, cut(f)(n, to).more)(n) → Laid(own, w, f)(la, far)
+    }
 
     // Code that somebody goes to: jumps get there, and it is laid wherever it is.
-    theorem target_right<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>, f: Native::Flow<I, C>, right: Cut_right(own, base, z, at_, spots, f), n: ℕ, to: ℕ → Goto, far: ℕ → List<Linear>, agree: (l: ℕ) → far(l) = spots(to(l)), lands: (l: ℕ) → Jumps_there(base, at_, spots, to(l)), o: Option<ℕ>, is_: leaves(f) = o, h: All_stand(own, base, coding(z), at_, spots, pieces_there(o, cut(f)(Succ(n), to)))(n)): Jumps_there(base, at_, spots, target(o, n, to)) × (a: Linear) → Member(a, spots(target(o, n, to))) → Laid(own, w, f)(a, far) {
+    theorem target_right<I, C, S>(
+        own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) },
+        z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>, f: Native::Flow<I, C>,
+        right: Cut_right(own, base, z, at_, spots, f),
+        n: ℕ, to: ℕ → Goto, far: ℕ → List<Linear>,
+        agree: (l: ℕ) → far(l) = spots(to(l)),
+        lands: (l: ℕ) → Jumps_there(base, at_, spots, to(l)),
+        o: Option<ℕ>,
+        is_: leaves(f) = o,
+        h: All_stand(own, base, coding(z), at_, spots, pieces_there(o, cut(f)(Succ(n), to)))(n),
+    ):
+        Jumps_there(base, at_, spots, target(o, n, to)) × (a: Linear)
+            → Member(a, spots(target(o, n, to)))
+            → Laid(own, w, f)(a, far)
+    {
         match o {
             None => (h.fst.fst, λ a in_ => right(Succ(n), to, far, agree, lands, a, h.fst.snd(a, in_), h.snd)),
-            Some(l) => (lands(l), λ a in_ => eq_subst_l(λ(f: Native::Flow<I, C>) => Laid(own, w, f)(a, far), leaves_is(f, l, is_), ⟨a, (eq_subst_l(λ(ks: List<Linear>) => Member(a, ks), agree(l), in_), Joins::here(Refl()))⟩))
+            Some(l) =>
+                (lands(l), λ a in_ => eq_subst_l(λ(f: Native::Flow<I, C>) => Laid(own, w, f)(a, far), leaves_is(f, l, is_), ⟨a, (eq_subst_l(λ(ks: List<Linear>) => Member(a, ks), agree(l), in_), Joins::here(Refl()))⟩)),
         }
     }
 
     // Pieces that stand are joined, whatever their order is.
-    theorem cut_right<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>, g: Ground(own, base, at_, spots), f: Native::Flow<I, C>): Cut_right(own, base, z, at_, spots, f) {
+    theorem cut_right<I, C, S>(
+        own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) },
+        z: Sizes<I, C, S>(own, base, m, w), at_: Goto → ℕ, spots: Goto → List<Linear>,
+        g: Ground(own, base, at_, spots),
+        f: Native::Flow<I, C>,
+    ): Cut_right(own, base, z, at_, spots, f) {
         match f {
-            go(l) => λ n to far agree lands la h _ => eq_subst_l(λ(la: Linear) => Joins_one(own, la, far(l)), h.here, eq_subst_l(λ(ks: List<Linear>) => Joins_one(own, after_bytes(base, h.k), ks), agree(l), on_joins(own, base, at_, spots, h.k, to(l), h.next, lands(l), same_spot(h.next, to(l)), same_spot_right(h.next, to(l)), h.there, h.follows))),
+            go(l) =>
+                λ n to far agree lands la h _ => eq_subst_l(λ(la: Linear) => Joins_one(own, la, far(l)), h.here, eq_subst_l(λ(ks: List<Linear>) => Joins_one(own, after_bytes(base, h.k), ks), agree(l), on_joins(own, base, at_, spots, h.k, to(l), h.next, lands(l), same_spot(h.next, to(l)), same_spot_right(h.next, to(l)), h.there, h.follows))),
             run(i, f) with (rest) => λ n to far agree lands la h more => {
                 let s := stands_next(own, base, z, at_, spots, g, i, _, _, la, h);
                 ⟨s.witness, (s.proof.fst, rest(n, to, far, agree, lands, _, s.proof.snd, more))⟩
@@ -598,70 +770,99 @@ namespace Native {
             branch(c, a, b) with (yes, no) => λ n to far agree lands la h more => {
                 let ca := cut(a)(Succ(n), to);
                 let j := n + count_there(leaves(a), more_pieces(a));
-                let two := stand_apart(own, base, coding(z), at_, spots, pieces_there(leaves(a), ca), pieces_there(leaves(b), cut(b)(Succ(j), to)))(n, more);
-                have count: pieces_there(leaves(a), ca).len() = count_there(leaves(a), more_pieces(a)) := there_counted(leaves(a), ca, _, cut_counted(a)(Succ(n), to));
-                let on_yes := target_right(own, base, z, at_, spots, a, yes, n, to, far, agree, lands, leaves(a), Refl(), two.fst);
-                let on_no := target_right(own, base, z, at_, spots, b, no, j, to, far, agree, lands, leaves(b), Refl(), eq_subst_r(λ(i: ℕ) => All_stand(own, base, coding(z), at_, spots, pieces_there(leaves(b), cut(b)(Succ(j), to)))(n + i), count, two.snd));
+                let two :=
+                    stand_apart(own, base, coding(z), at_, spots, pieces_there(leaves(a), ca), pieces_there(leaves(b), cut(b)(Succ(j), to)))(n, more);
+                have count: pieces_there(leaves(a), ca).len() = count_there(leaves(a), more_pieces(a)) :=
+                    there_counted(leaves(a), ca, _, cut_counted(a)(Succ(n), to));
+                let on_yes :=
+                    target_right(own, base, z, at_, spots, a, yes, n, to, far, agree, lands, leaves(a), Refl(), two.fst);
+                let on_no :=
+                    target_right(own, base, z, at_, spots, b, no, j, to, far, agree, lands, leaves(b), Refl(), eq_subst_r(λ(i: ℕ) => All_stand(own, base, coding(z), at_, spots, pieces_there(leaves(b), cut(b)(Succ(j), to)))(n + i), count, two.snd));
                 let k := h.k;
                 let i := k + z.test(c);
                 let y := target(leaves(a), n, to);
                 let x := target(leaves(b), j, to);
                 let parts := lines_append(own, _, _, _, h.there);
-                have past: past_lines(after_bytes(base, k), w.test(c)) = after_bytes(base, i) := past_size(_, _).trans(map_eq(after_bytes(after_bytes(base, k)), _, _, z.test_right(c)).trans(after_two(base, k, _)));
-                let p := fork_parts(own, base, at_, spots, i, w.cond(c), y, x, h.next, on_yes.fst, on_no.fst, lines_after(own, base, k, z.test(c), _, _, z.test_right(c), parts.snd), eq_subst_r(λ(n: ℕ) => Member(after_bytes(base, n), spots(h.next)), add_assoc_r(k, _, _), h.follows));
-                let goal := λ(la: Linear) => Lines(own, la, w.test(c)) × ∃ x: Linear, ∃ y: Linear, (Low(x) × Low(y)) × (Forks(own, past_lines(la, w.test(c)), w.cond(c), x, y) ∨ Forks(own, past_lines(la, w.test(c)), opposite(w.cond(c)), y, x)) × Laid(own, w, a)(x, far) × Laid(own, w, b)(y, far);
-                have forks: Forks(own, past_lines(after_bytes(base, k), w.test(c)), w.cond(c), p.a, p.b) ∨ Forks(own, past_lines(after_bytes(base, k), w.test(c)), opposite(w.cond(c)), p.b, p.a) := eq_subst_l(λ(la: Linear) => Forks(own, la, w.cond(c), p.a, p.b) ∨ Forks(own, la, opposite(w.cond(c)), p.b, p.a), past, p.forks);
+                have past: past_lines(after_bytes(base, k), w.test(c)) = after_bytes(base, i) :=
+                    past_size(_, _).trans(map_eq(after_bytes(after_bytes(base, k)), _, _, z.test_right(c)).trans(after_two(base, k, _)));
+                let p :=
+                    fork_parts(own, base, at_, spots, i, w.cond(c), y, x, h.next, on_yes.fst, on_no.fst, lines_after(own, base, k, z.test(c), _, _, z.test_right(c), parts.snd), eq_subst_r(λ(n: ℕ) => Member(after_bytes(base, n), spots(h.next)), add_assoc_r(k, _, _), h.follows));
+                let goal :=
+                    λ(la: Linear) => Lines(own, la, w.test(c)) × ∃ x: Linear, ∃ y: Linear, (Low(x) × Low(y)) × (Forks(own, past_lines(la, w.test(c)), w.cond(c), x, y) ∨ Forks(own, past_lines(la, w.test(c)), opposite(w.cond(c)), y, x)) × Laid(own, w, a)(x, far) × Laid(own, w, b)(y, far);
+                have forks: Forks(own, past_lines(after_bytes(base, k), w.test(c)), w.cond(c), p.a, p.b) ∨ Forks(own, past_lines(after_bytes(base, k), w.test(c)), opposite(w.cond(c)), p.b, p.a) :=
+                    eq_subst_l(λ(la: Linear) => Forks(own, la, w.cond(c), p.a, p.b) ∨ Forks(own, la, opposite(w.cond(c)), p.b, p.a), past, p.forks);
                 eq_subst_l(goal, h.here, (parts.fst, ⟨p.a, ⟨p.b, ((g.low(y, p.a, p.yes_), g.low(x, p.b, p.no_)), (forks, (on_yes.snd(p.a, p.yes_), on_no.snd(p.b, p.no_))))⟩⟩))
             },
             block(a, b) with (first, then) => λ n to far agree lands la h more => {
                 let j := n + more_pieces(a);
                 let s := target(leaves(b), j, to);
                 let ca := cut(a)(n, spot_at(s, to));
-                let two := stand_apart(own, base, coding(z), at_, spots, ca.more, pieces_there(leaves(b), cut(b)(Succ(j), to)))(n, more);
-                let on := target_right(own, base, z, at_, spots, b, then, j, to, far, agree, lands, leaves(b), Refl(), eq_subst_r(λ(i: ℕ) => All_stand(own, base, coding(z), at_, spots, pieces_there(leaves(b), cut(b)(Succ(j), to)))(n + i), cut_counted(a)(n, spot_at(s, to)), two.snd));
-                ⟨spots(s), (λ k in_ => (g.low(s, k, in_), on.snd(k, in_)), first(n, spot_at(s, to), with_label(spots(s), far), λ l => match l {
-                    0 => Refl(),
-                    l + 1 => agree(l)
-                }, λ l => match l {
-                    0 => on.fst,
-                    l + 1 => lands(l)
-                }, la, h, two.fst))⟩
+                let two :=
+                    stand_apart(own, base, coding(z), at_, spots, ca.more, pieces_there(leaves(b), cut(b)(Succ(j), to)))(n, more);
+                let on :=
+                    target_right(own, base, z, at_, spots, b, then, j, to, far, agree, lands, leaves(b), Refl(), eq_subst_r(λ(i: ℕ) => All_stand(own, base, coding(z), at_, spots, pieces_there(leaves(b), cut(b)(Succ(j), to)))(n + i), cut_counted(a)(n, spot_at(s, to)), two.snd));
+                ⟨spots(s), (λ k in_ => (g.low(s, k, in_), on.snd(k, in_)), first(
+                    n,
+                    spot_at(s, to),
+                    with_label(spots(s), far),
+                    λ l => match l {
+                        0 => Refl(),
+                        l + 1 => agree(l),
+                    },
+                    λ l => match l {
+                        0 => on.fst,
+                        l + 1 => lands(l),
+                    },
+                    la,
+                    h,
+                    two.fst,
+                ))⟩
             },
             repeat(a) with (body) => λ n to far agree lands la h more => {
                 let s := Goto::piece(n);
-                have in_loop: ((k: Linear) → Member(k, spots(s)) → Laid(own, w, a)(k, with_label(spots(s), far))) := λ k in_ => body(Succ(n), spot_at(s, to), with_label(spots(s), far), λ l => match l {
-                    0 => Refl(),
-                    l + 1 => agree(l)
-                }, λ l => match l {
-                    0 => more.fst.fst,
-                    l + 1 => lands(l)
-                }, k, more.fst.snd(k, in_), more.snd);
+                have in_loop: ((k: Linear) → Member(k, spots(s)) → Laid(own, w, a)(k, with_label(spots(s), far))) := λ k in_ => body(
+                    Succ(n),
+                    spot_at(s, to),
+                    with_label(spots(s), far),
+                    λ l => match l {
+                        0 => Refl(),
+                        l + 1 => agree(l),
+                    },
+                    λ l => match l {
+                        0 => more.fst.fst,
+                        l + 1 => lands(l),
+                    },
+                    k,
+                    more.fst.snd(k, in_),
+                    more.snd,
+                );
                 ⟨spots(s), (λ k in_ => (g.low(s, k, in_), in_loop(k, in_)), eq_subst_l(λ(la: Linear) => Joins_one(own, la, spots(s)), h.here, on_joins(own, base, at_, spots, h.k, s, h.next, more.fst.fst, same_spot(h.next, s), same_spot_right(h.next, s), h.there, h.follows)))⟩
-            }
+            },
         }
     }
 }
 
 namespace Native {
     // ## Any list is an order
+
     fn In_list<A>(xs: List<A>, a: A) → Sort {
         match xs {
             [] => Empty,
-            [x, ..xs] => a = x ∨ Member(a, xs)
+            [x, ..xs] => a = x ∨ Member(a, xs),
         }
     }
 
     theorem in_list<A>(a: A, xs: List<A>, h: Member(a, xs)): In_list(xs, a) {
         match h {
             Member::head(_) => Inl(Refl()),
-            Member::tail(_, _, h) => Inr(h)
+            Member::tail(_, _, h) => Inr(h),
         }
     }
 
     theorem only_one<A>(a, x: A, h: Member(a, [x])): a = x {
         match in_list(a, _, h) {
             Inl(is_) => is_,
-            Inr(no) => false_elim(in_list(a, _, no))
+            Inr(no) => false_elim(in_list(a, _, no)),
         }
     }
 
@@ -672,9 +873,9 @@ namespace Native {
                 Inl(is_) => Inl(eq_subst_l(λ(a: A) => Member(a, [x, ..xs]), is_, Member::head(xs))),
                 Inr(h) => match ih(h) {
                     Inl(h) => Inl(Member::tail(x, xs, h)),
-                    Inr(h) => Inr(h)
-                }
-            }
+                    Inr(h) => Inr(h),
+                },
+            },
         }
     }
 
@@ -682,51 +883,56 @@ namespace Native {
     fn places_of(base: Linear, at_: List<ℕ × ℕ>, n: ℕ) → List<Linear> {
         match at_ {
             [] => [],
-            [s, .._] with (rest) => way(same(s.fst, n), [after_bytes(base, s.snd), ..rest], rest)
+            [s, .._] with (rest) => way(same(s.fst, n), [after_bytes(base, s.snd), ..rest], rest),
         }
     }
 
     fn spots_of(base: Linear, at_: List<ℕ × ℕ>, out: ℕ → ℕ) → Goto → List<Linear> {
         λ s => match s {
             piece(n) => places_of(base, at_, n),
-            out(l) => [after_bytes(base, out(l))]
+            out(l) => [after_bytes(base, out(l))],
         }
     }
 
-    theorem found_there(base: Linear, at_: List<ℕ × ℕ>, n: ℕ): (k: ℕ) → last_start(at_, n) = Some(k) → Member(after_bytes(base, k), places_of(base, at_, n)) {
+    theorem found_there(base: Linear, at_: List<ℕ × ℕ>, n: ℕ):
+        (k: ℕ) → last_start(at_, n) = Some(k) → Member(after_bytes(base, k), places_of(base, at_, n))
+    {
         match at_ {
             [] => λ k no => Option::none_ne_some(k, no, _),
             [s, ..at_] with (ih) => λ k => {
                 let xs := places_of(base, at_, n);
                 have by_: ((o: Option<ℕ>) → ((k: ℕ) → o = Some(k) → Member(after_bytes(base, k), xs)) → (b: Bool) → (match o {
                     Some(k) => Some(k),
-                    None => way(b, Some(s.snd), None)
+                    None => way(b, Some(s.snd), None),
                 }) = Some(k) → Member(after_bytes(base, k), way(b, [after_bytes(base, s.snd), ..xs], xs))) := λ o => match o {
                     None => λ _ b => match b {
-                        true => λ is_ => eq_subst_r(λ(k: ℕ) => Member(after_bytes(base, k), [after_bytes(base, s.snd), ..xs]), Option::some_inj(_, _, is_), Member::head(xs)),
-                        false => λ no => Option::none_ne_some(k, no, _)
+                        true =>
+                            λ is_ => eq_subst_r(λ(k: ℕ) => Member(after_bytes(base, k), [after_bytes(base, s.snd), ..xs]), Option::some_inj(_, _, is_), Member::head(xs)),
+                        false => λ no => Option::none_ne_some(k, no, _),
                     },
                     Some(j) => λ ih b is_ => {
                         let h := ih(k, is_);
                         match b {
                             true => Member::tail(_, xs, h),
-                            false => h
+                            false => h,
                         }
-                    }
+                    },
                 };
                 by_(last_start(at_, n), ih, same(s.fst, n))
-            }
+            },
         }
     }
 
-    theorem row_found<I, C>(z: Sizing<I, C>, rows: List<Row<I, C>>, n: ℕ): (k: ℕ) → has_row(rows, n) → ∃ j: ℕ, last_start((starts_of(z, rows)(k)).at_, n) = Some(j) {
+    theorem row_found<I, C>(z: Sizing<I, C>, rows: List<Row<I, C>>, n: ℕ):
+        (k: ℕ) → has_row(rows, n) → ∃ j: ℕ, last_start(starts_of(z, rows)(k).at_, n) = Some(j)
+    {
         match rows {
             [] => λ _ no => impossible_ft(no),
             [r, ..more] with (ih) => λ k => {
-                let at_ := (starts_of(z, more)(k + piece_size(z, r.piece.ins, r.piece.last, next_of(more)))).at_;
+                let at_ := starts_of(z, more)(k + piece_size(z, r.piece.ins, r.piece.last, next_of(more))).at_;
                 have by_: ((o: Option<ℕ>) → last_start(at_, n) = o → (b: Bool) → way(b, true, has_row(more, n)) → ∃ j: ℕ, (match o {
                     Some(k) => Some(k),
-                    None => way(b, Some(k), None)
+                    None => way(b, Some(k), None),
                 }) = Some(j)) := λ o => match o {
                     Some(j) => λ _ _ _ => ⟨j, Refl()⟩,
                     None => λ is_ b => match b {
@@ -734,11 +940,11 @@ namespace Native {
                         false => λ h => {
                             let g := ih(_, h);
                             Option::none_ne_some(g.witness, is_.symm.trans(g.proof), _)
-                        }
-                    }
+                        },
+                    },
                 };
                 by_(_, Refl(), same(r.id, n))
-            }
+            },
         }
     }
 
@@ -748,27 +954,47 @@ namespace Native {
         in_: Member(row, rows),
         is_: row.id = n,
         low: Low(a),
-        stands: Stands(own, base, z, at_, spots, row.piece.ins, row.piece.last, a)
+        stands: Stands(own, base, z, at_, spots, row.piece.ins, row.piece.last, a),
     }
 
-    theorem rows_stand<I, C>(own: Rights, sound: Rights::Sound(own), base: Linear, z: Coding<I, C>, ins_right: (i: I) → (k: ℕ) → code_size(z.lines(k, i)) = z.size.ins(i), test_right: (c: C) → code_size(z.test(c)) = z.size.test(c), at_: Goto → ℕ, spots: Goto → List<Linear>, rows: List<Row<I, C>>): (k: ℕ) → ((n: ℕ) → (a: Linear) → Member(a, places_of(base, (starts_of(z.size, rows)(k)).at_, n)) → Member(a, spots(Goto::piece(n)))) → Member(after_bytes(base, (starts_of(z.size, rows)(k)).end), spots(Goto::out(0))) → Low(after_bytes(base, (starts_of(z.size, rows)(k)).end)) → Lines(own, after_bytes(base, k), rows_lines(z, rows)(k, at_)) → Member(after_bytes(base, k), spots(next_of(rows))) × (n: ℕ) → (a: Linear) → Member(a, places_of(base, (starts_of(z.size, rows)(k)).at_, n)) → Row_stands(own, base, z, at_, spots, rows, n, a) {
+    theorem rows_stand<I, C>(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, z: Coding<I, C>,
+        ins_right: (i: I) → (k: ℕ) → code_size(z.lines(k, i)) = z.size.ins(i),
+        test_right: (c: C) → code_size(z.test(c)) = z.size.test(c),
+        at_: Goto → ℕ, spots: Goto → List<Linear>, rows: List<Row<I, C>>,
+    ):
+        (k: ℕ)
+            → ((n: ℕ) → (a: Linear) → Member(a, places_of(base, starts_of(z.size, rows)(k).at_, n)) → Member(a, spots(Goto::piece(n))))
+            → Member(after_bytes(base, starts_of(z.size, rows)(k).end), spots(Goto::out(0)))
+            → Low(after_bytes(base, starts_of(z.size, rows)(k).end))
+            → Lines(own, after_bytes(base, k), rows_lines(z, rows)(k, at_))
+            → Member(after_bytes(base, k), spots(next_of(rows))) × (n: ℕ)
+            → (a: Linear)
+            → Member(a, places_of(base, starts_of(z.size, rows)(k).at_, n))
+            → Row_stands(own, base, z, at_, spots, rows, n, a)
+    {
         match rows {
             [] => λ k _ ends _ _ => (ends, λ n a no => false_elim(in_list(a, _, no))),
             [r, ..more] with (ih) => λ k all ends low h => {
                 let size := piece_size(z.size, r.piece.ins, r.piece.last, next_of(more));
-                let later := (starts_of(z.size, more)(k + size)).at_;
+                let later := starts_of(z.size, more)(k + size).at_;
                 let parts := lines_append(own, _, _, _, h);
-                have there: Lines(own, after_bytes(base, k + size), rows_lines(z, more)(k + size, at_)) := lines_after(own, base, k, size, _, _, piece_sized(z, ins_right, test_right, r.piece.ins, r.piece.last)(k, at_, next_of(more)), parts.snd);
+                have there: Lines(own, after_bytes(base, k + size), rows_lines(z, more)(k + size, at_)) :=
+                    lines_after(own, base, k, size, _, _, piece_sized(z, ins_right, test_right, r.piece.ins, r.piece.last)(k, at_, next_of(more)), parts.snd);
                 have all_later: ((n: ℕ) → (a: Linear) → Member(a, places_of(base, later, n)) → Member(a, spots(Goto::piece(n)))) := λ n a in_ => {
                     have by_: ((b: Bool) → Member(a, way(b, [after_bytes(base, k), ..places_of(base, later, n)], places_of(base, later, n)))) := λ b => match b {
                         true => Member::tail(_, _, in_),
-                        false => in_
+                        false => in_,
                     };
                     all(n, a, by_(same(r.id, n)))
                 };
                 let rest := ih(k + size, all_later, ends, low, there);
-                have low_k: Low(after_bytes(base, k)) := low_start(own, sound, _, _, h, low_at(_, _, after_two(base, k, _).trans(map_eq(after_bytes(base), _, _, rows_sized(z, ins_right, test_right, [r, ..more])(k, at_))), low));
-                have here: Member(after_bytes(base, k), spots(Goto::piece(r.id))) := all(r.id, after_bytes(base, k), eq_subst_l(λ(b: Bool) => Member(after_bytes(base, k), way(b, [after_bytes(base, k), ..places_of(base, later, r.id)], places_of(base, later, r.id))), same_self(r.id), Member::head(_)));
+                have low_k: Low(after_bytes(base, k)) :=
+                    low_start(own, sound, _, _, h, low_at(_, _, after_two(base, k, _).trans(map_eq(after_bytes(base), _, _, rows_sized(z, ins_right, test_right, [r, ..more])(k, at_))), low));
+                have here: Member(after_bytes(base, k), spots(Goto::piece(r.id))) :=
+                    all(r.id, after_bytes(base, k), eq_subst_l(λ(b: Bool) => Member(after_bytes(base, k), way(b, [after_bytes(base, k), ..places_of(base, later, r.id)], places_of(base, later, r.id))), same_self(r.id), Member::head(_)));
                 (here, λ n a in_ => {
                     have in_later: (Member(a, places_of(base, later, n)) → Row_stands(own, base, z, at_, spots, [r, ..more], n, a)) := λ in_ => {
                         let g := rest.snd(n, a, in_);
@@ -776,18 +1002,22 @@ namespace Native {
                     };
                     match bool_dec(same(r.id, n)) {
                         Inl(yes) => match in_list(a, _, eq_subst_r(λ(b: Bool) => Member(a, way(b, [after_bytes(base, k), ..places_of(base, later, n)], places_of(base, later, n))), yes, in_)) {
-                            Inl(is_) => Row_stands::mk(r, Member::head(more), same_sound(_, _, yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
-                            Inr(in_) => in_later(in_)
+                            Inl(is_) =>
+                                Row_stands::mk(r, Member::head(more), same_sound(_, _, yes), low_at(_, _, is_, low_k), Stands::mk(k, next_of(more), is_, parts.fst, rest.fst)),
+                            Inr(in_) => in_later(in_),
                         },
-                        Inr(no) => in_later(eq_subst_r(λ(b: Bool) => Member(a, way(b, [after_bytes(base, k), ..places_of(base, later, n)], places_of(base, later, n))), no, in_))
+                        Inr(no) =>
+                            in_later(eq_subst_r(λ(b: Bool) => Member(a, way(b, [after_bytes(base, k), ..places_of(base, later, n)], places_of(base, later, n))), no, in_)),
                     }
                 })
-            }
+            },
         }
     }
 
     // A row has the piece that its number says.
-    fn Rows_from<I, C>(ps: List<Piece<I, C>>, rows: List<Row<I, C>>) → Sort { (r: Row<I, C>) → Member(r, rows) → ps.get(r.id) = Some(r.piece) }
+    fn Rows_from<I, C>(ps: List<Piece<I, C>>, rows: List<Row<I, C>>) → Sort {
+        (r: Row<I, C>) → Member(r, rows) → ps.get(r.id) = Some(r.piece)
+    }
 
     theorem rows_for_from<I, C>(ps: List<Piece<I, C>>, order: List<ℕ>): Rows_from(ps, rows_for(ps, order)) {
         match order {
@@ -795,26 +1025,32 @@ namespace Native {
             [n, ..order] with (ih) => {
                 have by_: ((o: Option<Piece<I, C>>) → ps.get(n) = o → Rows_from(ps, match o {
                     None => rows_for(ps, order),
-                    Some(p) => [Row::mk(n, p), ..rows_for(ps, order)]
+                    Some(p) => [Row::mk(n, p), ..rows_for(ps, order)],
                 })) := λ o => match o {
                     None => λ _ => ih,
                     Some(p) => λ is_ r in_ => match in_list(r, _, in_) {
                         Inl(same_) => eq_subst_l(λ(r: Row<I, C>) => ps.get(r.id) = Some(r.piece), same_, is_),
-                        Inr(in_) => ih(r, in_)
-                    }
+                        Inr(in_) => ih(r, in_),
+                    },
                 };
                 by_(_, Refl())
-            }
+            },
         }
     }
 
-    theorem numbered_are<I, C>(whole, ps: List<Piece<I, C>>): (n: ℕ) → ((j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → whole.get(n + j) = Some(p)) → Rows_from(whole, numbered_from(ps)(n)) {
+    theorem numbered_are<I, C>(whole, ps: List<Piece<I, C>>):
+        (n: ℕ)
+            → ((j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → whole.get(n + j) = Some(p))
+            → Rows_from(whole, numbered_from(ps)(n))
+    {
         match ps {
             [] => λ _ _ r no => false_elim(in_list(r, _, no)),
             [p, ..ps] with (ih) => λ n h r in_ => match in_list(r, _, in_) {
-                Inl(same_) => eq_subst_l(λ(r: Row<I, C>) => whole.get(r.id) = Some(r.piece), same_, eq_subst_l(λ(i: ℕ) => whole.get(i) = Some(p), plus_none(n), h(0, p, Refl()))),
-                Inr(in_) => ih(Succ(n), λ j q is_ => eq_subst_l(λ(i: ℕ) => whole.get(i) = Some(q), next_number(n, j), h(Succ(j), q, is_)), r, in_)
-            }
+                Inl(same_) =>
+                    eq_subst_l(λ(r: Row<I, C>) => whole.get(r.id) = Some(r.piece), same_, eq_subst_l(λ(i: ℕ) => whole.get(i) = Some(p), plus_none(n), h(0, p, Refl()))),
+                Inr(in_) =>
+                    ih(Succ(n), λ j q is_ => eq_subst_l(λ(i: ℕ) => whole.get(i) = Some(q), next_number(n, j), h(Succ(j), q, is_)), r, in_),
+            },
         }
     }
 
@@ -826,11 +1062,11 @@ namespace Native {
                     true => λ in_ => Member::tail(x, all, ih(in_)),
                     false => λ in_ => match in_list(r, _, in_) {
                         Inl(is_) => eq_subst_l(λ(r: Row<I, C>) => Member(r, [x, ..all]), is_, Member::head(all)),
-                        Inr(in_) => Member::tail(x, all, ih(in_))
-                    }
+                        Inr(in_) => Member::tail(x, all, ih(in_)),
+                    },
                 };
                 by_(has_row(rows, x.id))
-            }
+            },
         }
     }
 
@@ -838,71 +1074,93 @@ namespace Native {
         match xs {
             [] => match h {
                 Inl(no) => impossible_ft(no),
-                Inr(h) => h
+                Inr(h) => h,
             },
             [x, ..xs] with (ih) => {
                 have by_: ((b: Bool) → way(b, true, has_row(xs, n)) ∨ has_row(ys, n) → way(b, true, has_row(xs ++ ys, n))) := λ b => match b {
                     true => λ _ => Refl(),
-                    false => ih
+                    false => ih,
                 };
                 by_(same(x.id, n), h)
-            }
+            },
         }
     }
 
-    theorem none_left<I, C>(rows, all: List<Row<I, C>>, n: ℕ): has_row(all, n) → has_row(rows, n) ∨ has_row(left_out(rows, all), n) {
+    theorem none_left<I, C>(rows, all: List<Row<I, C>>, n: ℕ):
+        has_row(all, n) → has_row(rows, n) ∨ has_row(left_out(rows, all), n)
+    {
         match all {
             [] => λ no => impossible_ft(no),
             [x, ..all] with (ih) => {
-                let goal := λ(b: Bool) => has_row(rows, n) ∨ has_row(way(b, left_out(rows, all), [x, ..left_out(rows, all)]), n);
+                let goal :=
+                    λ(b: Bool) => has_row(rows, n) ∨ has_row(way(b, left_out(rows, all), [x, ..left_out(rows, all)]), n);
                 have by_: ((y: Bool) → same(x.id, n) = y → way(y, true, has_row(all, n)) → (b: Bool) → has_row(rows, x.id) = b → goal(b)) := λ y is_y h b => match b {
                     true => λ is_b => match y {
                         true => Inl(eq_subst_l(λ(i: ℕ) => has_row(rows, i), same_sound(_, _, is_y), is_b)),
-                        false => ih(h)
+                        false => ih(h),
                     },
                     false => λ _ => match y {
                         true => Inr(way_true(_, _, _, is_y)),
                         false => match ih(h) {
                             Inl(h) => Inl(h),
-                            Inr(h) => Inr(map_eq(λ(b: Bool) => way(b, true, has_row(left_out(rows, all), n)), _, _, is_y).trans(h))
-                        }
-                    }
+                            Inr(h) =>
+                                Inr(map_eq(λ(b: Bool) => way(b, true, has_row(left_out(rows, all), n)), _, _, is_y).trans(h)),
+                        },
+                    },
                 };
                 λ h => by_(_, Refl(), h, _, Refl())
-            }
+            },
         }
     }
 
-    theorem numbered_all<I, C>(ps: List<Piece<I, C>>): (n, j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → has_row(numbered_from(ps)(n), n + j) {
+    theorem numbered_all<I, C>(ps: List<Piece<I, C>>):
+        (n, j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → has_row(numbered_from(ps)(n), n + j)
+    {
         match ps {
             [] => λ _ _ p no => Option::none_ne_some(p, no, _),
             [q, ..ps] with (ih) => λ n j => match j {
                 0 => λ _ _ => way_true(_, _, _, eq_subst_r(λ(i: ℕ) => same(n, i), plus_none(n), same_self(n))),
                 j + 1 => λ p is_ => {
-                    have rest: has_row(numbered_from(ps)(Succ(n)), n + Succ(j)) := eq_subst_r(λ(i: ℕ) => has_row(numbered_from(ps)(Succ(n)), i), next_number(n, j), ih(Succ(n), j, p, is_));
+                    have rest: has_row(numbered_from(ps)(Succ(n)), n + Succ(j)) :=
+                        eq_subst_r(λ(i: ℕ) => has_row(numbered_from(ps)(Succ(n)), i), next_number(n, j), ih(Succ(n), j, p, is_));
                     have by_: ((b: Bool) → way(b, true, has_row(numbered_from(ps)(Succ(n)), n + Succ(j)))) := λ b => match b {
                         true => Refl(),
-                        false => rest
+                        false => rest,
                     };
                     by_(_)
-                }
-            }
+                },
+            },
         }
     }
 
-    theorem each_stands<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>, ps: List<Piece<I, C>>): (n: ℕ) → ((j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → Jumps_there(base, at_, spots, Goto::piece(n + j)) × (a: Linear) → Member(a, spots(Goto::piece(n + j))) → Stands(own, base, z, at_, spots, p.ins, p.last, a)) → All_stand(own, base, z, at_, spots, ps)(n) {
+    theorem each_stands<I, C>(
+        own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → ℕ, spots: Goto → List<Linear>, ps: List<Piece<I, C>>,
+    ):
+        (n: ℕ)
+            → ((j: ℕ) → (p: Piece<I, C>) → ps.get(j) = Some(p) → Jumps_there(base, at_, spots, Goto::piece(n + j)) × (a: Linear) → Member(a, spots(Goto::piece(n + j))) → Stands(own, base, z, at_, spots, p.ins, p.last, a))
+            → All_stand(own, base, z, at_, spots, ps)(n)
+    {
         match ps {
             [] => λ _ _ => (),
             [p, ..ps] with (ih) => λ n h => {
-                let good := λ(p: Piece<I, C>)(i: ℕ) => Jumps_there(base, at_, spots, Goto::piece(i)) × (a: Linear) → Member(a, spots(Goto::piece(i))) → Stands(own, base, z, at_, spots, p.ins, p.last, a);
+                let good :=
+                    λ(p: Piece<I, C>) (i: ℕ) => Jumps_there(base, at_, spots, Goto::piece(i)) × (a: Linear) → Member(a, spots(Goto::piece(i))) → Stands(own, base, z, at_, spots, p.ins, p.last, a);
                 (eq_subst_l(good(p), plus_none(n), h(0, p, Refl())), ih(Succ(n), λ j q is_ => eq_subst_l(good(q), next_number(n, j), h(Succ(j), q, is_))))
-            }
+            },
         }
     }
 
     // **The code is right in any order.** The lines that `stand` makes are in memory. Then they
     // are joined as `Laid` wants, for every `order`.
-    theorem order_right<I, C, S>(own: Rights, sound: Rights::Sound(own), base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), f: Native::Flow<I, C>, order: List<ℕ>, out: ℕ → ℕ, k: ℕ, lows: (l: ℕ) → Low(after_bytes(base, out(l))), ends: (starts_of((coding(z)).size, rows_of(f, order))(k)).end = out(0), h: Lines(own, after_bytes(base, k), stand(coding(z), rows_of(f, order), starts_of((coding(z)).size, rows_of(f, order))(k), out, k))): Laid(own, w, f)(after_bytes(base, k), λ l => [after_bytes(base, out(l))]) {
+    theorem order_right<I, C, S>(
+        own: Rights,
+        sound: Rights::Sound(own),
+        base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w),
+        f: Native::Flow<I, C>, order: List<ℕ>, out: ℕ → ℕ, k: ℕ,
+        lows: (l: ℕ) → Low(after_bytes(base, out(l))),
+        ends: starts_of(coding(z).size, rows_of(f, order))(k).end = out(0),
+        h: Lines(own, after_bytes(base, k), stand(coding(z), rows_of(f, order), starts_of(coding(z).size, rows_of(f, order))(k), out, k)),
+    ): Laid(own, w, f)(after_bytes(base, k), λ l => [after_bytes(base, out(l))]) {
         let to := λ(l: ℕ) => Goto::out(l);
         let c := cut(f)(1, to);
         let ps := [c.first, ..c.more];
@@ -910,36 +1168,48 @@ namespace Native {
         let asked := [first, ..rows_for(ps, order)];
         let all := numbered_from(c.more)(1);
         let rows := rows_of(f, order);
-        let at_ := (starts_of((coding(z)).size, rows)(k)).at_;
+        let at_ := starts_of(coding(z).size, rows)(k).at_;
         let spots := spots_of(base, at_, out);
         let goes := where_(at_, out);
-        have end_is: after_bytes(base, (starts_of((coding(z)).size, rows)(k)).end) = after_bytes(base, out(0)) := map_eq(after_bytes(base), _, _, ends);
-        let stood := rows_stand(own, sound, base, coding(z), z.ins_right, z.test_right, goes, spots, rows)(k, λ n a in_ => in_, eq_subst_l(λ(a: Linear) => Member(a, spots(Goto::out(0))), end_is, Member::head([])), low_at(_, _, end_is, lows(0)), h);
+        have end_is: after_bytes(base, starts_of(coding(z).size, rows)(k).end) = after_bytes(base, out(0)) :=
+            map_eq(after_bytes(base), _, _, ends);
+        let stood :=
+            rows_stand(own, sound, base, coding(z), z.ins_right, z.test_right, goes, spots, rows)(k, λ n a in_ => in_, eq_subst_l(λ(a: Linear) => Member(a, spots(Goto::out(0))), end_is, Member::head([])), low_at(_, _, end_is, lows(0)), h);
         have from_: Rows_from(ps, rows) := λ r in_ => match in_append(r, asked, _, in_) {
             Inl(in_) => match in_list(r, _, in_) {
                 Inl(is_) => eq_subst_l(λ(r: Row<I, C>) => ps.get(r.id) = Some(r.piece), is_, Refl()),
-                Inr(in_) => rows_for_from(ps, order)(r, in_)
+                Inr(in_) => rows_for_from(ps, order)(r, in_),
             },
-            Inr(in_) => numbered_are(ps, c.more)(1, λ j p is_ => eq_subst_l(λ(i: ℕ) => ps.get(i) = Some(p), one_and(j), is_), r, left_in(asked, all, r)(in_))
+            Inr(in_) =>
+                numbered_are(ps, c.more)(1, λ j p is_ => eq_subst_l(λ(i: ℕ) => ps.get(i) = Some(p), one_and(j), is_), r, left_in(asked, all, r)(in_)),
         };
         have stands: ((n: ℕ) → (p: Piece<I, C>) → ps.get(n) = Some(p) → (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, coding(z), goes, spots, p.ins, p.last, a)) := λ n p is_ a in_ => {
             let r := stood.snd(n, a, in_);
-            have same_: r.row.piece = p := Option::some_inj(_, _, Eq::trans(from_(r.row, r.in_), map_eq(λ(i: ℕ) => ps.get(i), _, _, r.is_).trans(is_)));
+            have same_: r.row.piece = p :=
+                Option::some_inj(_, _, Eq::trans(from_(r.row, r.in_), map_eq(λ(i: ℕ) => ps.get(i), _, _, r.is_).trans(is_)));
             eq_subst_r(λ(p: Piece<I, C>) => Stands(own, base, coding(z), goes, spots, p.ins, p.last, a), same_, r.stands)
         };
         have lands: ((j: ℕ) → (p: Piece<I, C>) → c.more.get(j) = Some(p) → Jumps_there(base, goes, spots, Goto::piece(1 + j))) := λ j p is_ => {
-            let g := row_found((coding(z)).size, rows, 1 + j)(k, has_either(asked, _, 1 + j, none_left(asked, all, 1 + j)(numbered_all(c.more)(1, j, p, is_))));
-            eq_subst_l(λ(o: Option<ℕ>) => Member(after_bytes(base, match o {
-                None => 0,
-                Some(k) => k
-            }), places_of(base, at_, 1 + j)), g.proof, found_there(base, at_, 1 + j)(g.witness, g.proof))
+            let g :=
+                row_found(coding(z).size, rows, 1 + j)(k, has_either(asked, _, 1 + j, none_left(asked, all, 1 + j)(numbered_all(c.more)(1, j, p, is_))));
+            eq_subst_l(
+                λ(o: Option<ℕ>) => Member(
+                    after_bytes(base, match o {
+                        None => 0,
+                        Some(k) => k,
+                    }),
+                    places_of(base, at_, 1 + j),
+                ),
+                g.proof,
+                found_there(base, at_, 1 + j)(g.witness, g.proof),
+            )
         };
         have ground: Ground(own, base, goes, spots) := Ground::mk(sound, λ s => match s {
-            piece(n) => λ a in_ => (stood.snd(n, a, in_)).low,
+            piece(n) => λ a in_ => stood.snd(n, a, in_).low,
             out(l) => λ a in_ => match in_list(a, _, in_) {
                 Inl(is_) => low_at(_, _, is_, lows(l)),
-                Inr(no) => false_elim(in_list(a, _, no))
-            }
+                Inr(no) => false_elim(in_list(a, _, no)),
+            },
         });
         cut_right(own, base, z, goes, spots, ground, f)(1, to, λ l => [after_bytes(base, out(l))], λ l => Refl(), λ l => Member::head([]), after_bytes(base, k), stands(0, c.first, Refl(), after_bytes(base, k), stood.fst), each_stands(own, base, coding(z), goes, spots, c.more)(1, λ j p is_ => (lands(j, p, is_), stands(1 + j, p, eq_subst_l(λ(i: ℕ) => ps.get(i) = Some(p), one_and(j), is_)))))
     }

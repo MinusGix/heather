@@ -67,5 +67,7 @@ namespace Graph<V: Compare> {
     }
 
     // Whether `b` can be reached from `a`, as a test.
-    inst fn reaches_test({ g: Graph<V> }, { a, b: V }) → Decide<Reaches(g, a, b)> { Decide::along(g.has_reach(a, b), Decide::eq_dec) }
+    inst fn reaches_test({ g: Graph<V> }, { a, b: V }) → Decide<Reaches(g, a, b)> {
+        Decide::along(g.has_reach(a, b), Decide::eq_dec)
+    }
 }

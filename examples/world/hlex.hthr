@@ -1,0 +1,57 @@
+// `hlex FILE`: how many tokens of Heather a file has.
+//
+// The file may be larger than memory: it is read in blocks of whole lines, and a line reads the same whatever stands
+// before it.
+import std::world;
+import std::core::result;
+import std::world::tell;
+import heather::syntax::compiled;
+
+fn tokens_in(text: List<u8>) → Option<u64> { Automaton::count(text, BitVec::ofNat(text.len()), by omega) }
+
+fn count_all<R: Read>(from: &mut R) → Result<Option<u64>, Error> {
+    let mut all: u64 := 0;
+    for piece in &mut from {
+        match tokens_in(piece?) {
+            None => {
+                return Ok(None);
+            },
+            Some(n) => {
+                all := all + n;
+            },
+        }
+    }
+    Ok(Some(all))
+}
+
+fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
+    args: List<Text>,
+    out: &mut O,
+    errors: &mut E,
+    disk: &mut D,
+) → Result<u8, Error> {
+    match args {
+        [name] => {
+            let mut file := disk.open(name)?;
+            let counted := count_all(&mut file);
+            disk.close(file);
+            match counted? {
+                None => {
+                    errors.write(b"hlex: a line has more than 64 values and braces inside each other\n")?;
+                    Ok(2)
+                },
+                Some(n) => {
+                    write_number(&mut out, n)?;
+                    out.write(b"\n")?;
+                    Ok(0)
+                },
+            }
+        },
+        _ => {
+            errors.write(b"usage: hlex FILE\n")?;
+            Ok(2)
+        },
+    }
+}
+
+fn main::failed() → u8 { 2 }

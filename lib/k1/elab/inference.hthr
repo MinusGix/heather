@@ -14,16 +14,21 @@ fn outer_term(e: Expr, depth: ℕ) → Option<Expr> {
     match depth {
         0 => Some(e),
         _ + 1 => {
-            let t := walk(e, λ(l: LevelExpr) => l, λ(d, i: ℕ) => match le(d, i) {
-                false => Var(i),
-                true => match le(plus(d, depth), i) {
-                    true => Var(subtract(i, depth)),
-                    false => Unresolved(0, Done),
+            let t := walk(
+                e,
+                λ(l: LevelExpr) => l,
+                λ(d, i: ℕ) => match le(d, i) {
+                    false => Var(i),
+                    true => match le(plus(d, depth), i) {
+                        true => Var(subtract(i, depth)),
+                        false => Unresolved(0, Done),
+                    },
                 },
-            }, 0);
+                0,
+            );
             match scoped(t, 0, λ(i: ℕ) => true) {
                 true => Some(t),
-                false => None
+                false => None,
             }
         },
     }
@@ -36,7 +41,7 @@ fn assign_meta(sol: Solutions, i: ℕ, actual: Expr, depth: ℕ) → Solutions {
             None => sol,
             Some(t) => λ(j: ℕ) => match same(i, j) {
                 true => Some(t),
-                false => sol(j)
+                false => sol(j),
             },
         },
     }
@@ -76,7 +81,7 @@ fn drop_domains(n: ℕ, t: Expr) → Expr {
         0 => t,
         _ + 1 with (go) => match t {
             Pi(_, b) => go(b),
-            _ => Unresolved(0, Done)
+            _ => Unresolved(0, Done),
         },
     }
 }
@@ -108,7 +113,15 @@ fn inference_view(env: ElabEnv, pattern, actual: Expr) → Expr {
 
 // A later argument can solve a missing parameter of an earlier constructor.
 // Defer arguments needing an expected type until after this pass.
-fn solve_inputs(env: ElabEnv, s: LocalScope, args: List<STerm>, go: TermStep, ty: Expr, skip: ℕ, sol: Solutions) → Solutions {
+fn solve_inputs(
+    env: ElabEnv,
+    s: LocalScope,
+    args: List<STerm>,
+    go: TermStep,
+    ty: Expr,
+    skip: ℕ,
+    sol: Solutions,
+) → Solutions {
     match args generalizing (ty, skip, sol) {
         [] => sol,
         [a, .._] with (tail) => match ty {
@@ -140,7 +153,15 @@ fn apply_inputs(env: ElabEnv, s: LocalScope, args: List<STerm>, go: TermStep, f,
     }
 }
 
-fn implicit_app(env: ElabEnv, s: LocalScope, f: Expr, n: ℕ, args: List<STerm>, goal: Option<Expr>, go: TermStep) → Option<Expr> {
+fn implicit_app(
+    env: ElabEnv,
+    s: LocalScope,
+    f: Expr,
+    n: ℕ,
+    args: List<STerm>,
+    goal: Option<Expr>,
+    go: TermStep,
+) → Option<Expr> {
     match term_type(env, s, f) {
         None => None,
         Some(t) => {
@@ -167,7 +188,7 @@ fn implicit_app(env: ElabEnv, s: LocalScope, f: Expr, n: ℕ, args: List<STerm>,
 }
 
 inductive CallSpine {
-    CallOf(head: STerm, args: List<STerm>)
+    CallOf(head: STerm, args: List<STerm>),
 }
 
 fn call_spine(e: STerm, args: List<STerm>) → CallSpine {
@@ -207,10 +228,17 @@ fn order_fields(env: ElabEnv, owner: List<ℕ>, first, count: ℕ, args: List<ST
     }
 }
 
-fn named_builder(env: ElabEnv, s: LocalScope, h: STerm, args: List<STerm>, goal: Option<Expr>, go: TermStep) → Option<Expr> {
+fn named_builder(
+    env: ElabEnv,
+    s: LocalScope,
+    h: STerm,
+    args: List<STerm>,
+    goal: Option<Expr>,
+    go: TermStep,
+) → Option<Expr> {
     let head := match h {
         SName(n) => resolve_name(env, s, n),
-        _ => go(s, h, None)
+        _ => go(s, h, None),
     };
     match head {
         None => None,
@@ -264,8 +292,18 @@ fn elab_application(env: ElabEnv, s: LocalScope, e: STerm, goal: Option<Expr>, g
 
 // Inferring A and B from a function argument of type X -> Nat lifts X
 // out of the inner Pi. A dependent codomain cannot escape that Pi.
-theorem solve_arrow_domain(): solve_shape(Pi(Var(1), Var(1)), Pi(Var(0), ENat), 0, 0, blank_solutions)(1) = Some(Var(0)) { Refl() }
+theorem solve_arrow_domain():
+    solve_shape(Pi(Var(1), Var(1)), Pi(Var(0), ENat), 0, 0, blank_solutions)(1) = Some(Var(0))
+{
+    Refl()
+}
 
-theorem solve_arrow_result(): solve_shape(Pi(Var(1), Var(1)), Pi(Var(0), ENat), 0, 0, blank_solutions)(0) = Some(ENat) { Refl() }
+theorem solve_arrow_result(): solve_shape(Pi(Var(1), Var(1)), Pi(Var(0), ENat), 0, 0, blank_solutions)(0) = Some(ENat) {
+    Refl()
+}
 
-theorem reject_captured_solution(): solve_shape(Pi(Var(1), Var(1)), Pi(ESort(Lit(0)), Var(0)), 0, 0, blank_solutions)(0) = None { Refl() }
+theorem reject_captured_solution():
+    solve_shape(Pi(Var(1), Var(1)), Pi(ESort(Lit(0)), Var(0)), 0, 0, blank_solutions)(0) = None
+{
+    Refl()
+}

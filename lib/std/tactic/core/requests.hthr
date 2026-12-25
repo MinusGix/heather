@@ -5,25 +5,25 @@ import self::reflect_kit;
 // which context the caller sees after it returns.
 struct GoalInfo {
     target: ℕ,
-    locals: List<LocalInfo>
+    locals: List<LocalInfo>,
 }
 
 struct Opened {
     local: LocalInfo,
-    body: ℕ
+    body: ℕ,
 }
 
 struct FieldInfo {
-    ty: Option<ℕ>
+    ty: Option<ℕ>,
 }
 
 struct Constructor {
     ctor: Option<ℕ>,
-    fields: List<FieldInfo>
+    fields: List<FieldInfo>,
 }
 
 struct TypedSlots {
-    args: List<Option<Expr>>
+    args: List<Option<Expr>>,
 }
 
 inductive Head {

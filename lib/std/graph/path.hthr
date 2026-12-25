@@ -10,32 +10,36 @@ import std::tactic::ground;
 fn Path<V: Compare>(g: Graph<V>, a: V, via: List<V>, b: V) → Sort {
     match via generalizing (a) {
         [] => a = b,
-        [x, .._] with (rest) => g.edge(a, x) ∧ rest(x)
+        [x, .._] with (rest) => g.edge(a, x) ∧ rest(x),
     }
 }
 
 fn Reaches<V: Compare>(g: Graph<V>, a, b: V) → Sort { ∃ via: List<V>, Path(g, a, via, b) }
 
 namespace Path<V: Compare> {
-    theorem join(g: Graph<V>, a, b, c: V, xs, ys: List<V>): Path(g, a, xs, b) → Path(g, b, ys, c) → Path(g, a, xs ++ ys, c) {
+    theorem join(g: Graph<V>, a, b, c: V, xs, ys: List<V>):
+        Path(g, a, xs, b) → Path(g, b, ys, c) → Path(g, a, xs ++ ys, c)
+    {
         match xs generalizing (a) {
             [] => λ p q => {
                 have same: a = b := p;
                 rw(same);
                 q
             },
-            [x, .._] with (ih) => λ p q => ⟨p.left, ih(x, p.right, q)⟩
+            [x, .._] with (ih) => λ p q => ⟨p.left, ih(x, p.right, q)⟩,
         }
     }
 
     // A path through `xs ++ ys` goes through `xs`, and then through `ys`.
-    theorem split(g: Graph<V>, a, c: V, xs, ys: List<V>): Path(g, a, xs ++ ys, c) → (∃ b: V, Path(g, a, xs, b) ∧ Path(g, b, ys, c)) {
+    theorem split(g: Graph<V>, a, c: V, xs, ys: List<V>):
+        Path(g, a, xs ++ ys, c) → (∃ b: V, Path(g, a, xs, b) ∧ Path(g, b, ys, c))
+    {
         match xs generalizing (a) {
             [] => λ p => ⟨a, Refl(), p⟩,
             [x, .._] with (ih) => λ p => {
                 let ⟨b, first, second⟩ := ih(x, p.right);
                 ⟨b, ⟨p.left, first⟩, second⟩
-            }
+            },
         }
     }
 
@@ -49,7 +53,7 @@ namespace Path<V: Compare> {
                     g.ends(p.left).right
                 },
                 Inr(m) => ih(y, p.right, x, m),
-            }
+            },
         }
     }
 
@@ -60,7 +64,7 @@ namespace Path<V: Compare> {
             [x, .._] with (ih) => λ p => {
                 let ⟨back, rest⟩ := ih(x, p.right);
                 ⟨back ++ [a], join(g.reverse(), b, x, a, back, [a], rest, ⟨g.edge_reverse(x, a).trans(p.left), Refl()⟩)⟩
-            }
+            },
         }
     }
 }
@@ -68,7 +72,11 @@ namespace Path<V: Compare> {
 // Paths without detours.
 namespace Path<V: Compare> {
     // A path through `x` is one to `x` and one from there on.
-    theorem part_at(g: Graph<V>, a, b, x: V, via: List<V>): Path(g, a, via, b) → x ∈ via → (∃ xs, ys: List<V>, via = xs ++ [x, ..ys] ∧ Path(g, a, xs ++ [x], x) ∧ Path(g, x, ys, b)) {
+    theorem part_at(g: Graph<V>, a, b, x: V, via: List<V>):
+        Path(g, a, via, b)
+            → x ∈ via
+            → (∃ xs, ys: List<V>, via = xs ++ [x, ..ys] ∧ Path(g, a, xs ++ [x], x) ∧ Path(g, x, ys, b))
+    {
         match via generalizing (a) {
             [] => λ _ none => match none {},
             [y, ..t] with (ih) => λ p m => match m {
@@ -80,12 +88,14 @@ namespace Path<V: Compare> {
                     let ⟨xs, ys, all, first, rest⟩ := ih(y, p.right, m);
                     ⟨[y, ..xs], ys, by rw(all), ⟨p.left, first⟩, rest⟩
                 },
-            }
+            },
         }
     }
 
     // Leaving out the rounds gives a path that visits no node twice.
-    theorem simple(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → (∃ ws: List<V>, Path(g, a, ws, b) ∧ NoDup([a, ..ws]) ∧ (∀ x ∈ ws, x ∈ via)) {
+    theorem simple(g: Graph<V>, a, b: V, via: List<V>):
+        Path(g, a, via, b) → (∃ ws: List<V>, Path(g, a, ws, b) ∧ NoDup([a, ..ws]) ∧ (∀ x ∈ ws, x ∈ via))
+    {
         match via generalizing (a) {
             [] => λ p => ⟨[], p, ⟨λ none => none, Triv⟩, λ x none => none⟩,
             [x, ..t] with (ih) => λ p => {
@@ -104,7 +114,7 @@ namespace Path<V: Compare> {
                 } else {
                     ⟨[x, ..ws], ⟨p.left, rest⟩, ⟨λ again => by ground(back, List::has_iff_mem([x, ..ws], a).mpr(again)), once⟩, within⟩
                 }
-            }
+            },
         }
     }
 }
@@ -126,7 +136,13 @@ namespace Reaches<V: Compare> {
     }
 
     // What goes along edges goes along paths.
-    theorem keeps({ g: Graph<V> }, P: V → Sort, step: ∀ a, b: V, P(a) → g.edge(a, b) → P(b), { a, b: V }, start: P(a), h: Reaches(g, a, b)): P(b) {
+    theorem keeps(
+        { g: Graph<V> }, P: V → Sort,
+        step: ∀ a, b: V, P(a) → g.edge(a, b) → P(b),
+        { a, b: V },
+        start: P(a),
+        h: Reaches(g, a, b),
+    ): P(b) {
         let ⟨via, p⟩ := h;
         have all: (∀ via: List<V>, ∀ a: V, P(a) → Path(g, a, via, b) → P(b)) := λ via => match via {
             [] => λ a here p => {
@@ -134,26 +150,37 @@ namespace Reaches<V: Compare> {
                 rw(-same);
                 here
             },
-            [x, .._] with (ih) => λ a here p => ih(x, step(a, x, here, p.left), p.right)
+            [x, .._] with (ih) => λ a here p => ih(x, step(a, x, here, p.left), p.right),
         };
         all(via, a, start, p)
     }
 
     // A set that no edge leaves has everything that can be reached from it.
-    theorem closed({ g: Graph<V> }, { s: FinSet<V> }, out: ∀ a, b: V, a ∈ s → g.edge(a, b) → b ∈ s, { a, b: V }, start: a ∈ s, h: Reaches(g, a, b)): b ∈ s {
+    theorem closed(
+        { g: Graph<V> }, { s: FinSet<V> },
+        out: ∀ a, b: V, a ∈ s → g.edge(a, b) → b ∈ s,
+        { a, b: V },
+        start: a ∈ s,
+        h: Reaches(g, a, b),
+    ): b ∈ s {
         keeps(λ a => a ∈ s, out, start, h)
     }
 }
 
 // A path as a run of the steps `R`.
-theorem Reaches::star<V: Compare>({ g: Graph<V> }, { R: V → V → Sort }, step: ∀ a, b: V, g.edge(a, b) → R(a, b), { a, b: V }, h: Reaches(g, a, b)): Star(R, a, b) {
+theorem Reaches::star<V: Compare>(
+    { g: Graph<V> }, { R: V → V → Sort },
+    step: ∀ a, b: V, g.edge(a, b) → R(a, b),
+    { a, b: V },
+    h: Reaches(g, a, b),
+): Star(R, a, b) {
     have walk: (∀ via: List<V>, ∀ a: V, Path(g, a, via, b) → Star(R, a, b)) := λ via => match via {
         [] => λ a p => {
             have same: a = b := p;
             rw(same);
             Star::refl(R, b)
         },
-        [x, .._] with (ih) => λ a p => Star::cons(R, a, x, b, step(a, x, p.left), ih(x, p.right))
+        [x, .._] with (ih) => λ a p => Star::cons(R, a, x, b, step(a, x, p.left), ih(x, p.right)),
     };
     let ⟨via, p⟩ := h;
     walk(via, a, p)

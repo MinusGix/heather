@@ -19,6 +19,7 @@ class Clock<C: Type> {
 }
 
 // # A clock for a test
+
 // It shows these times one after the other, and then stays at the last one.
 struct Times {
     coming: List<ℕ>,
@@ -38,6 +39,7 @@ fn Times::now(self: &mut Times) → ℕ {
 instance Clock<Times> { now := Times::now }
 
 // # It never goes back
+
 // Linux promises this for the clock that we ask. It costs one comparison not to have to
 // believe it.
 struct Forward<C> {
@@ -67,6 +69,7 @@ namespace Forward {
 instance<C: Clock> Clock<Forward<C>> { now := Forward::now }
 
 // # Something that takes time
+
 // Nothing says how a clock and a file that are apart have to do with each other. A claim
 // about both is one about a thing that holds both.
 struct Beside<C, W> {

@@ -3,15 +3,21 @@
 import self::bool;
 import std::num::nat;
 
-inst fn Nat::le_decide(implicit m: ℕ, implicit n: ℕ) → Decide<m <= n> { Decide::mk(le_decb(m, n), leb(m, n), ⟨leb_reflects(m, n).yes, leb_reflects(m, n).no⟩) }
+inst fn Nat::le_decide(implicit m: ℕ, implicit n: ℕ) → Decide<m <= n> {
+    Decide::mk(le_decb(m, n), leb(m, n), ⟨leb_reflects(m, n).yes, leb_reflects(m, n).no⟩)
+}
 
-inst fn Nat::eq_decide(implicit m: ℕ, implicit n: ℕ) → Decide::<(m = n)> { Decide::mk(eq_dec(m, n), same(m, n), ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩) }
+inst fn Nat::eq_decide(implicit m: ℕ, implicit n: ℕ) → Decide::<(m = n)> {
+    Decide::mk(eq_dec(m, n), same(m, n), ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩)
+}
 
 inst fn Nat::dec_eq() → DecEq<ℕ> { DecEq::mk(eq_dec, same, λ m n => ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩) }
 
 namespace Condition {
     // A `Bool` condition says that the bit is true.
-    fn bit(b: Bool) → Decide::<(b = true)> { Decide::mk(b.eq_dec(true), b, ⟨λ e => e, λ e h => impossible_tf(J(λ(x: Bool, q: b = x) => x = false, e, h))⟩) }
+    fn bit(b: Bool) → Decide::<(b = true)> {
+        Decide::mk(b.eq_dec(true), b, ⟨λ e => e, λ e h => impossible_tf(J(λ(x: Bool, q: b = x) => x = false, e, h))⟩)
+    }
 
     fn not<P>(d: Decide<P>) → Decide<¬P> { @Decide::not_dec(P, d) }
 
@@ -24,9 +30,13 @@ namespace Condition {
     theorem no<P>(d: Decide<P>, e: d.bit = false): ¬P { d.reflects.right(e) }
 
     // An `if` takes the branch that a proof says.
-    theorem taken<P, A>(inst d: Decide<P>, h: P, { x, y: A }): (if P { x } else { y }) = x { J(λ(b: Bool, q: true = b) => b.select(x, y) = x, Refl(), decide_bit_of(d, h).symm) }
+    theorem taken<P, A>(inst d: Decide<P>, h: P, { x, y: A }): (if P { x } else { y }) = x {
+        J(λ(b: Bool, q: true = b) => b.select(x, y) = x, Refl(), decide_bit_of(d, h).symm)
+    }
 
-    theorem skipped<P, A>(inst d: Decide<P>, n: ¬P, { x, y: A }): (if P { x } else { y }) = y { J(λ(b: Bool, q: false = b) => b.select(x, y) = y, Refl(), decide_bit_of_not(d, n).symm) }
+    theorem skipped<P, A>(inst d: Decide<P>, n: ¬P, { x, y: A }): (if P { x } else { y }) = y {
+        J(λ(b: Bool, q: false = b) => b.select(x, y) = y, Refl(), decide_bit_of_not(d, n).symm)
+    }
 
     // The facts that a branch gets from a compound condition.
     theorem left<P, Q>(h: P ∧ Q): P { h.left }
@@ -40,21 +50,21 @@ namespace Condition {
     theorem not_both<P, Q>(d: Decide<P>, n: ¬(P ∧ Q)): ¬P ∨ ¬Q {
         match d.dec {
             Inl(p) => Inr(λ q => n(⟨p, q⟩)),
-            Inr(no) => Inl(no)
+            Inr(no) => Inl(no),
         }
     }
 
     theorem not_not<P>(d: Decide<P>, n: ¬¬P): P {
         match d.dec {
             Inl(p) => p,
-            Inr(no) => false_elim(n(no))
+            Inr(no) => false_elim(n(no)),
         }
     }
 
     theorem is_false(b: Bool): ¬(b = true) → b = false {
         match b {
             false => λ n => Refl(),
-            true => λ n => false_elim(n(Refl()))
+            true => λ n => false_elim(n(Refl())),
         }
     }
 
@@ -62,7 +72,7 @@ namespace Condition {
     fn also_at(b: Bool, then: b = true → Bool, x: Bool) → b = x → Bool {
         match x {
             false => λ e => false,
-            true => λ e => then(e)
+            true => λ e => then(e),
         }
     }
 
@@ -72,7 +82,7 @@ namespace Condition {
     fn unless_at(b: Bool, then: b = false → Bool, x: Bool) → b = x → Bool {
         match x {
             false => λ e => then(e),
-            true => λ e => true
+            true => λ e => true,
         }
     }
 
@@ -82,70 +92,95 @@ namespace Condition {
     fn also_left_at(b: Bool, then: b = true → Bool, x: Bool) → (e: b = x) → also_at(b, then, x, e) → b = true {
         match x {
             false => λ e h => impossible_ft(h),
-            true => λ e h => e
+            true => λ e h => e,
         }
     }
 
-    theorem also_right_at(b: Bool, then: b = true → Bool, x: Bool): (e: b = x) → (h: also_at(b, then, x, e)) → then(also_left_at(b, then, x, e, h)) {
+    theorem also_right_at(b: Bool, then: b = true → Bool, x: Bool):
+        (e: b = x) → (h: also_at(b, then, x, e)) → then(also_left_at(b, then, x, e, h))
+    {
         match x {
             false => λ e h => impossible_ft(h),
-            true => λ e h => h
+            true => λ e h => h,
         }
     }
 
-    fn unless_left_at(b: Bool, then: b = false → Bool, x: Bool) → (e: b = x) → unless_at(b, then, x, e) = false → b = false {
+    fn unless_left_at(
+        b: Bool,
+        then: b = false → Bool,
+        x: Bool,
+    ) → (e: b = x) → unless_at(b, then, x, e) = false → b = false {
         match x {
             false => λ e h => e,
-            true => λ e h => impossible_tf(h)
+            true => λ e h => impossible_tf(h),
         }
     }
 
-    theorem unless_right_at(b: Bool, then: b = false → Bool, x: Bool): (e: b = x) → (h: unless_at(b, then, x, e) = false) → then(unless_left_at(b, then, x, e, h)) = false {
+    theorem unless_right_at(b: Bool, then: b = false → Bool, x: Bool):
+        (e: b = x) → (h: unless_at(b, then, x, e) = false) → then(unless_left_at(b, then, x, e, h)) = false
+    {
         match x {
             false => λ e h => h,
-            true => λ e h => impossible_tf(h)
+            true => λ e h => impossible_tf(h),
         }
     }
 
     fn also_left(b: Bool, then: b = true → Bool, h: also(b, then)) → b = true { also_left_at(b, then, b, Refl(), h) }
 
-    theorem also_right(b: Bool, then: b = true → Bool, h: also(b, then)): then(also_left(b, then, h)) { also_right_at(b, then, b, Refl(), h) }
+    theorem also_right(b: Bool, then: b = true → Bool, h: also(b, then)): then(also_left(b, then, h)) {
+        also_right_at(b, then, b, Refl(), h)
+    }
 
-    fn unless_left(b: Bool, then: b = false → Bool, h: unless(b, then) = false) → b = false { unless_left_at(b, then, b, Refl(), h) }
+    fn unless_left(b: Bool, then: b = false → Bool, h: unless(b, then) = false) → b = false {
+        unless_left_at(b, then, b, Refl(), h)
+    }
 
-    theorem unless_right(b: Bool, then: b = false → Bool, h: unless(b, then) = false): then(unless_left(b, then, h)) = false { unless_right_at(b, then, b, Refl(), h) }
+    theorem unless_right(
+        b: Bool, then: b = false → Bool, h: unless(b, then) = false,
+    ): then(unless_left(b, then, h)) = false {
+        unless_right_at(b, then, b, Refl(), h)
+    }
 
     // Where `a` holds and `a && b` fails, `b` fails.
-    theorem also_fails_at(b: Bool, then: b = true → Bool, x: Bool): (e: b = x) → ¬(also_at(b, then, x, e)) → b = true → ∃ h: b = true, then(h) = false {
+    theorem also_fails_at(b: Bool, then: b = true → Bool, x: Bool):
+        (e: b = x) → ¬(also_at(b, then, x, e)) → b = true → ∃ h: b = true, then(h) = false
+    {
         match x {
             false => λ e _ h => false_elim(impossible_ft(Eq::trans(e, h))),
-            true => λ e no _ => ⟨e, is_false(then(e), no)⟩
+            true => λ e no _ => ⟨e, is_false(then(e), no)⟩,
         }
     }
 
-    theorem also_fails(b: Bool, then: b = true → Bool, no: ¬(also(b, then)), h: b = true): ∃ h: b = true, then(h) = false { also_fails_at(b, then, b, Refl(), no, h) }
+    theorem also_fails(
+        b: Bool, then: b = true → Bool,
+        no: ¬(also(b, then)),
+        h: b = true,
+    ): ∃ h: b = true, then(h) = false {
+        also_fails_at(b, then, b, Refl(), no, h)
+    }
 
     // A measure is positive where the condition differs from what it is at zero.
     theorem positive_if(f: ℕ → Bool, n: ℕ, zero: f(0) = false): f(n) → 0 < n {
         match n {
             0 => λ h => impossible_ft(J(λ(x: Bool, q: f(0) = x) => x = true, h, zero)),
-            k + 1 => λ h => nat_lift_le(0, k, nonneg(k))
+            k + 1 => λ h => nat_lift_le(0, k, nonneg(k)),
         }
     }
 
     theorem positive_unless(f: ℕ → Bool, n: ℕ, zero: f(0)): f(n) = false → 0 < n {
         match n {
             0 => λ h => impossible_tf(J(λ(x: Bool, q: f(0) = x) => x = false, h, zero)),
-            k + 1 => λ h => nat_lift_le(0, k, nonneg(k))
+            k + 1 => λ h => nat_lift_le(0, k, nonneg(k)),
         }
     }
 }
 
 // # One proof for `b == true`
+
 fn Bool::again(b: Bool, p: true = b) → true = b {
     match b generalizing (p) {
         true => Refl(),
-        false => p
+        false => p,
     }
 }
 
@@ -154,18 +189,23 @@ theorem Bool::again_is(p: true = true): p = Refl(true) { J(λ b p => p = b.again
 theorem Bool::yes_unique({ b: Bool }, p, q: b = true): p = q {
     match b {
         true => Bool::again_is(p).trans(Bool::again_is(q).symm),
-        false => impossible_ft(p)
+        false => impossible_ft(p),
     }
 }
 
 namespace Condition {
     // Where both hold, `a && b` holds.
-    theorem also_yes_at(b: Bool, then: b = true → Bool, x: Bool, e: b = x, h: b = true, holds: then(h)): also_at(b, then, x, e) {
+    theorem also_yes_at(
+        b: Bool, then: b = true → Bool, x: Bool, e: b = x, h: b = true,
+        holds: then(h),
+    ): also_at(b, then, x, e) {
         match x {
             true => J(λ e _ => then(e), holds, Bool::yes_unique(h, e)),
-            false => impossible_ft(Eq::trans(e, h))
+            false => impossible_ft(Eq::trans(e, h)),
         }
     }
 
-    theorem also_yes(b: Bool, then: b = true → Bool, h: b = true, holds: then(h)): also(b, then) { also_yes_at(b, then, b, Refl(), h, holds) }
+    theorem also_yes(b: Bool, then: b = true → Bool, h: b = true, holds: then(h)): also(b, then) {
+        also_yes_at(b, then, b, Refl(), h, holds)
+    }
 }

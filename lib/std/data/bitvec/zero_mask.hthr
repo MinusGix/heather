@@ -21,7 +21,7 @@ fn zero_prefix({ n: ℕ }, x: BitVec(n), i: ℕ) → Bool {
 theorem zero_mask_head(b, c: Bool): (! b && BitVec::sum_bit(b, false, c)) = (c && ! b) {
     match b {
         true => Bool::and_false_r(c),
-        false => Bool::and_true_r(c)
+        false => Bool::and_true_r(c),
     }
 }
 
@@ -29,11 +29,11 @@ theorem zero_mask_borrow(b, c, q: Bool): (BitVec::borrow_next(b, false, c) && q)
     match b {
         false => match c {
             false => Refl(),
-            true => Refl()
+            true => Refl(),
         },
         true => match c {
             false => Refl(),
-            true => Refl()
+            true => Refl(),
         },
     }
 }
@@ -55,12 +55,14 @@ fn zero_bit_for(k: ℕ, y: BitVec(Succ(k))) → BitVec(Succ(k)) { zero_mask(y, t
 
 fn zero_bit(y: BitVec(64)) → BitVec(64) { zero_bit_for(63, y) }
 
-theorem zero_bit_cases(k: ℕ, y: BitVec(Succ(k))): zero_bit_for(k, y).bit_at(0) = zero_prefix(y, k) { BitVec::low_bit_shift_right(Succ(k), zero_mask(y, true), k).trans(zero_mask_bit(Succ(k), y, true, k, le_refl(Succ(k)))) }
+theorem zero_bit_cases(k: ℕ, y: BitVec(Succ(k))): zero_bit_for(k, y).bit_at(0) = zero_prefix(y, k) {
+    BitVec::low_bit_shift_right(Succ(k), zero_mask(y, true), k).trans(zero_mask_bit(Succ(k), y, true, k, le_refl(Succ(k))))
+}
 
 theorem zero_prefix_zero(k: ℕ): zero_prefix(BitVec::zero(n := Succ(k)), k) {
     match k {
         0 => Refl(),
-        j + 1 with (ih) => ih
+        j + 1 with (ih) => ih,
     }
 }
 
@@ -106,7 +108,8 @@ theorem zero_prefix_full(n: ℕ, x: BitVec(n), i: ℕ): Succ(i) = n → zero_pre
     match x generalizing (i) {
         BNil => λ h p => Refl(),
         BCons(k, b, t) with (ih) => match i {
-            0 => λ h p => cong_args(BCons(k), Bool::not_true_split(b, p), zero_width_forced(k, t, nflip(succ_inj(0, k, h)))),
+            0 =>
+                λ h p => cong_args(BCons(k), Bool::not_true_split(b, p), zero_width_forced(k, t, nflip(succ_inj(0, k, h)))),
             j + 1 => λ h p => {
                 let parts := Bool::and_true_split(! b, zero_prefix(t, j), p);
                 cong_args(BCons(k), Bool::not_true_split(b, parts.left), ih(j, succ_inj(Succ(j), k, h), parts.right))
@@ -124,19 +127,30 @@ theorem zero_mask_high_bits(k: ℕ, y: BitVec(Succ(k)), j: ℕ): zero_bit_for(k,
 
 // The guard changes only a zero divisor. Nonzero input kills the low
 // bit of the mask and shifting past the word clears every higher bit.
-theorem zero_bit_at_nz(k: ℕ, y: BitVec(Succ(k)), nz: ¬(y = BitVec::zero(n := Succ(k))), i: ℕ): zero_bit_for(k, y).bit_at(i) = false {
+theorem zero_bit_at_nz(
+    k: ℕ, y: BitVec(Succ(k)),
+    nz: ¬(y = BitVec::zero(n := Succ(k))),
+    i: ℕ,
+): zero_bit_for(k, y).bit_at(i) = false {
     match i {
-        0 => zero_bit_cases(k, y).trans(eq_false_of_not_is_true(zero_prefix(y, k), λ t => nz(zero_prefix_full(Succ(k), y, k, Refl(), eq_true_of_is_true(zero_prefix(y, k), t))))),
+        0 =>
+            zero_bit_cases(k, y).trans(eq_false_of_not_is_true(zero_prefix(y, k), λ t => nz(zero_prefix_full(Succ(k), y, k, Refl(), eq_true_of_is_true(zero_prefix(y, k), t))))),
         j + 1 => zero_mask_high_bits(k, y, j),
     }
 }
 
-theorem zero_bit_of_nz(k: ℕ, y: BitVec(Succ(k)), nz: ¬(y = BitVec::zero(n := Succ(k)))): zero_bit_for(k, y) = BitVec::zero(n := Succ(k)) {
+theorem zero_bit_of_nz(
+    k: ℕ, y: BitVec(Succ(k)),
+    nz: ¬(y = BitVec::zero(n := Succ(k))),
+): zero_bit_for(k, y) = BitVec::zero(n := Succ(k)) {
     let z := BitVec::zero(n := Succ(k));
     BitVec::ext_bit_at(Succ(k), zero_bit_for(k, y), z, λ i h => zero_bit_at_nz(k, y, nz, i).trans(BitVec::bit_at_zero(Succ(k), i).symm))
 }
 
-theorem guarded_unchanged(k: ℕ, y: BitVec(Succ(k)), nz: ¬(y = BitVec::zero(n := Succ(k)))): y.bor(zero_bit_for(k, y)) = y {
+theorem guarded_unchanged(
+    k: ℕ, y: BitVec(Succ(k)),
+    nz: ¬(y = BitVec::zero(n := Succ(k))),
+): y.bor(zero_bit_for(k, y)) = y {
     let z := BitVec::zero(n := Succ(k));
     map_eq(λ(v: BitVec(Succ(k))) => y.bor(v), zero_bit_for(k, y), z, zero_bit_of_nz(k, y, nz)).trans(BitVec::bor_zero_r(Succ(k), y))
 }

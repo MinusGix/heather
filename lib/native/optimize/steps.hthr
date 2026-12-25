@@ -27,32 +27,35 @@ namespace Native {
             width: Width,
             counter: ℕ,
             scale: ℕ,
-            base: Option<ℕ>
+            base: Option<ℕ>,
         }
 
         fn same_base(a, b: Option<ℕ>) → Bool {
             match a {
                 None => match b {
                     None => true,
-                    Some(_) => false
+                    Some(_) => false,
                 },
                 Some(a) => match b {
                     None => false,
-                    Some(b) => same(a, b)
-                }
+                    Some(b) => same(a, b),
+                },
             }
         }
 
-        fn same_line(a, b: Line) → Bool { same(a.counter, b.counter) && (same(a.scale, b.scale) && same_base(a.base, b.base)) }
+        fn same_line(a, b: Line) → Bool {
+            same(a.counter, b.counter) && (same(a.scale, b.scale) && same_base(a.base, b.base))
+        }
 
         fn has_line(xs: List<Line>, l: Line) → Bool {
             match xs {
                 [] => false,
-                [x, .._] with (ih) => same_line(x, l) || ih
+                [x, .._] with (ih) => same_line(x, l) || ih,
             }
         }
 
         // ## What a place holds
+
         inductive Shape {
             unknown,
             constant(n: ℕ),
@@ -61,45 +64,45 @@ namespace Native {
             // A carried value, or a constant more or less.
             moved(r: ℕ),
             // A line, or a constant more or less.
-            line(l: Line)
+            line(l: Line),
         }
 
         fn plus_shape(a, b: Shape) → Shape {
             match a {
                 moved(r) => match b {
                     constant(_) => Shape::moved(r),
-                    _ => Shape::unknown
+                    _ => Shape::unknown,
                 },
                 line(l) => match b {
                     constant(_) => Shape::line(l),
                     before(n) => match l.base {
                         None => Shape::line(l with { base = Some(n) }),
-                        Some(_) => Shape::unknown
+                        Some(_) => Shape::unknown,
                     },
-                    _ => Shape::unknown
+                    _ => Shape::unknown,
                 },
-                _ => Shape::unknown
+                _ => Shape::unknown,
             }
         }
 
         fn or_shape(a, b: Shape) → Shape {
             match a {
                 unknown => b,
-                _ => a
+                _ => a,
             }
         }
 
         fn scaled_shape(w: Width, a: Shape, c: ℕ) → Shape {
             match a {
                 moved(r) => Shape::line(Line::mk(w, r, c, None)),
-                _ => Shape::unknown
+                _ => Shape::unknown,
             }
         }
 
         fn times_shape(w: Width, a, b: Shape) → Shape {
             match b {
                 constant(c) => scaled_shape(w, a, c),
-                _ => Shape::unknown
+                _ => Shape::unknown,
             }
         }
 
@@ -108,9 +111,9 @@ namespace Native {
                 constant(_) => match a {
                     moved(r) => Shape::moved(r),
                     line(l) => Shape::line(l),
-                    _ => Shape::unknown
+                    _ => Shape::unknown,
                 },
-                _ => Shape::unknown
+                _ => Shape::unknown,
             }
         }
 
@@ -120,16 +123,16 @@ namespace Native {
                     plus => or_shape(plus_shape(a, b), plus_shape(b, a)),
                     minus => less_shape(a, b),
                     times => or_shape(times_shape(w, a, b), times_shape(w, b, a)),
-                    _ => Shape::unknown
+                    _ => Shape::unknown,
                 },
                 shift(k, w) => match k {
                     left => match b {
                         constant(c) => one_of(leb(Succ(c), bits(w)), scaled_shape(w, a, pow(2, c)), Shape::unknown),
-                        _ => Shape::unknown
+                        _ => Shape::unknown,
                     },
-                    _ => Shape::unknown
+                    _ => Shape::unknown,
                 },
-                _ => Shape::unknown
+                _ => Shape::unknown,
             }
         }
 
@@ -137,28 +140,29 @@ namespace Native {
             match xs {
                 [] => match o {
                     word(_, v) => Shape::constant(v.toNat()),
-                    _ => Shape::unknown
+                    _ => Shape::unknown,
                 },
                 [a, ..xs] => match xs {
                     [] => Shape::unknown,
-                    [b, .._] => shape_of_two(o, a, b)
-                }
+                    [b, .._] => shape_of_two(o, a, b),
+                },
             }
         }
 
         // ## Looking through a round
+
         struct Seen {
             lines: List<Line>,
             // The carried values that go up or down by a constant in every jump to the next round.
             steady: List<Bool>,
             // No other loop is in it, and no call. Those need the registers for themselves.
-            plain: Bool
+            plain: Bool,
         }
 
         fn seen_shape(s: Shape, seen: Seen) → Seen {
             match s {
                 line(l) => one_of(has_line(seen.lines, l), seen, seen with { lines = [l, ..seen.lines] }),
-                _ => seen
+                _ => seen,
             }
         }
 
@@ -167,11 +171,14 @@ namespace Native {
                 [] => λ _ bs => bs,
                 [x, .._] with (ih) => λ r bs => match bs {
                     [] => [],
-                    [b, ..bs] => [match x {
-                        moved(q) => b && same(q, r),
-                        _ => false
-                    }, ..ih(r + 1, bs)]
-                }
+                    [b, ..bs] => [
+                        match x {
+                            moved(q) => b && same(q, r),
+                            _ => false,
+                        }, ..
+                        ih(r + 1, bs)
+                    ],
+                },
             }
         }
 
@@ -181,41 +188,50 @@ namespace Native {
                 true => outer(n),
                 false => match inside.get(sub(n, base)) {
                     None => Shape::unknown,
-                    Some(s) => s
-                }
+                    Some(s) => s,
+                },
             }
         }
 
         fn all_unknown(us: List<Ty>) → Table<Shape> → Table<Shape> {
             match us {
                 [] => λ inside => inside,
-                [_, .._] with (ih) => λ inside => ih(inside.push(Shape::unknown))
+                [_, .._] with (ih) => λ inside => ih(inside.push(Shape::unknown)),
             }
         }
 
         fn all_moved(us: List<Ty>) → ℕ → Table<Shape> → Table<Shape> {
             match us {
                 [] => λ _ inside => inside,
-                [_, .._] with (ih) => λ r inside => ih(r + 1, inside.push(Shape::moved(r)))
+                [_, .._] with (ih) => λ r inside => ih(r + 1, inside.push(Shape::moved(r))),
             }
         }
 
         // The label of the next round is number `next`.
-        fn seen_in(outer: ℕ → Shape, base: ℕ, outs: Ways, us: Scope, c: Code(outs, us)) → ℕ → Table<Shape> → Seen → Seen {
+        fn seen_in(
+            outer: ℕ → Shape,
+            base: ℕ,
+            outs: Ways,
+            us: Scope,
+            c: Code(outs, us),
+        ) → ℕ → Table<Shape> → Seen → Seen {
             match c {
-                jump(outs, us, vs, l, xs) => λ next inside seen => one_of(is_label(outs, vs, l)(next), seen with { steady = stays_steady(numbers(us, vs)(xs).map(shape_at(outer, base, inside)))(0, seen.steady) }, seen),
+                jump(outs, us, vs, l, xs) =>
+                    λ next inside seen => one_of(is_label(outs, vs, l)(next), seen with { steady = stays_steady(numbers(us, vs)(xs).map(shape_at(outer, base, inside)))(0, seen.steady) }, seen),
                 set(_, us, o, xs, _) with (rest) => λ next inside seen => {
                     let s := shape_of(o, numbers(us, takes(o))(xs).map(shape_at(outer, base, inside)));
                     rest(next, inside.push(s), seen_shape(s, seen))
                 },
                 branch(_, _, _, _, _) with (yes, no) => λ next inside seen => no(next, inside, yes(next, inside, seen)),
-                block(_, _, vs, _, _) with (first, then) => λ next inside seen => then(next, all_unknown(vs)(inside), first(next + 1, inside, seen)),
+                block(_, _, vs, _, _) with (first, then) =>
+                    λ next inside seen => then(next, all_unknown(vs)(inside), first(next + 1, inside, seen)),
                 repeat(_, _, _, _, _) => λ _ _ seen => seen with { plain = false },
-                call(_, _, _, _, _) => λ _ _ seen => seen with { plain = false }
+                call(_, _, _, _, _) => λ _ _ seen => seen with { plain = false },
             }
         }
 
         // ## Which ones pay
+
         // One addition for it in each round, and one register. That is less than an addition and a
         // product, and less than a product that isn't a shift. It is no gain for the rest, since an
         // address has `+` for free. This is where a model of the processor would say more.
@@ -227,9 +243,9 @@ namespace Native {
                     true => true,
                     false => match same(n % 2, 0) {
                         true => ih(n / 2),
-                        false => false
-                    }
-                }
+                        false => false,
+                    },
+                },
             }
         }
 
@@ -238,14 +254,15 @@ namespace Native {
         fn extended(xs: List<Line>, l: Line) → Bool {
             match xs {
                 [] => false,
-                [x, .._] with (ih) => same(x.counter, l.counter) && (same(x.scale, l.scale) && ! same_base(x.base, None)) || ih
+                [x, .._] with (ih) =>
+                    same(x.counter, l.counter) && (same(x.scale, l.scale) && ! same_base(x.base, None)) || ih,
             }
         }
 
         fn pays(all: List<Line>, l: Line) → Bool {
             match l.base {
                 None => ! (is_power(l.scale) || extended(all, l)),
-                Some(_) => true
+                Some(_) => true,
             }
         }
 
@@ -254,8 +271,8 @@ namespace Native {
                 [] => λ _ => false,
                 [b, .._] with (ih) => λ n => match n {
                     0 => b,
-                    n + 1 => ih(n)
-                }
+                    n + 1 => ih(n),
+                },
             }
         }
 
@@ -265,8 +282,9 @@ namespace Native {
                 [] => λ _ => [],
                 [x, .._] with (ih) => λ room => match room {
                     0 => [],
-                    less + 1 => one_of(is_steady(seen.steady)(x.counter) && pays(seen.lines, x), [x, ..ih(less)], ih(room))
-                }
+                    less + 1 =>
+                        one_of(is_steady(seen.steady)(x.counter) && pays(seen.lines, x), [x, ..ih(less)], ih(room)),
+                },
             }
         }
 
@@ -276,17 +294,18 @@ namespace Native {
         fn values_enough → ℕ { 11 }
 
         // ## As values that the loop carries
+
         fn in_first(us: List<Ty>, t, u: Ty, q: Option<(u = t)>) → Option<In<Ty>([u, ..us], t)> {
             match q {
                 None => None,
-                Some(q) => Some(carry(In::<Ty>([u, ..us]), u, t, q, In::here(us, u)))
+                Some(q) => Some(carry(In::<Ty>([u, ..us]), u, t, q, In::here(us, u))),
             }
         }
 
         fn in_rest(us: List<Ty>, t, u: Ty, x: Option<In<Ty>(us, t)>) → Option<In<Ty>([u, ..us], t)> {
             match x {
                 None => None,
-                Some(x) => Some(In::there(us, t, u, x))
+                Some(x) => Some(In::there(us, t, u, x)),
             }
         }
 
@@ -296,29 +315,40 @@ namespace Native {
                 [] => λ _ => None,
                 [u, ..us] with (ih) => λ n => match n {
                     0 => in_first(us, t, u, same_ty(u, t)),
-                    n + 1 => in_rest(us, t, u, ih(n))
-                }
+                    n + 1 => in_rest(us, t, u, ih(n)),
+                },
             }
         }
 
         struct Worths(vars: List<Ty>) {
             ts: List<Ty>,
             news: Terms(vars, ts),
-            fine: (v: Vals(vars)) → Allowed(news, v)
+            fine: (v: Vals(vars)) → Allowed(news, v),
         }
 
-        fn product(vars: List<Ty>, w: Width, x: In<Ty>(vars, Ty::word(w)), scale: ℕ) → Terms(vars, two(w)) { Terms::var (Ty::word(w), [Ty::word(w)], x, Terms::op(Op::word(w, BitVec::ofNat(scale)), [], Terms::none, Terms::none)) }
+        fn product(vars: List<Ty>, w: Width, x: In<Ty>(vars, Ty::word(w)), scale: ℕ) → Terms(vars, two(w)) {
+            Terms::var (Ty::word(w), [Ty::word(w)], x, Terms::op(Op::word(w, BitVec::ofNat(scale)), [], Terms::none, Terms::none))
+        }
 
-        fn with_line(vars: List<Ty>, w: Width, scale: ℕ, x: Option<In<Ty>(vars, Ty::word(w))>, y: Option<Option<In<Ty>(vars, Ty::word(w))>>, rest: Worths(vars)) → Worths(vars) {
+        fn with_line(
+            vars: List<Ty>,
+            w: Width,
+            scale: ℕ,
+            x: Option<In<Ty>(vars, Ty::word(w))>,
+            y: Option<Option<In<Ty>(vars, Ty::word(w))>>,
+            rest: Worths(vars),
+        ) → Worths(vars) {
             match x {
                 None => rest,
                 Some(x) => match y {
-                    None => Worths::mk([Ty::word(w), ..rest.ts], Terms::op(Op::arith(Arith::times, w), rest.ts, product(vars, w, x, scale), rest.news), λ v => (((((), ()), ()), ()), rest.fine(v))),
+                    None =>
+                        Worths::mk([Ty::word(w), ..rest.ts], Terms::op(Op::arith(Arith::times, w), rest.ts, product(vars, w, x, scale), rest.news), λ v => (((((), ()), ()), ()), rest.fine(v))),
                     Some(y) => match y {
                         None => rest,
-                        Some(y) => Worths::mk([Ty::word(w), ..rest.ts], Terms::op(Op::arith(Arith::plus, w), rest.ts, Terms::op(Op::arith(Arith::times, w), [Ty::word(w)], product(vars, w, x, scale), Terms::var (Ty::word(w), [], y, Terms::none)), rest.news), λ v => (((((((), ()), ()), ()), ()), ()), rest.fine(v)))
-                    }
-                }
+                        Some(y) =>
+                            Worths::mk([Ty::word(w), ..rest.ts], Terms::op(Op::arith(Arith::plus, w), rest.ts, Terms::op(Op::arith(Arith::times, w), [Ty::word(w)], product(vars, w, x, scale), Terms::var (Ty::word(w), [], y, Terms::none)), rest.news), λ v => (((((((), ()), ()), ()), ()), ()), rest.fine(v))),
+                    },
+                },
             }
         }
 
@@ -328,8 +358,9 @@ namespace Native {
                 [] => λ _ => Worths::mk([], Terms::none, λ _ => ()),
                 [l, .._] with (ih) => λ k => match l.base {
                     None => with_line(vars, l.width, l.scale, var_at(vars, Ty::word(l.width))(l.counter), None, ih(k)),
-                    Some(_) => with_line(vars, l.width, l.scale, var_at(vars, Ty::word(l.width))(l.counter), Some(var_at(vars, Ty::word(l.width))(k)), ih(k + 1))
-                }
+                    Some(_) =>
+                        with_line(vars, l.width, l.scale, var_at(vars, Ty::word(l.width))(l.counter), Some(var_at(vars, Ty::word(l.width))(k)), ih(k + 1)),
+                },
             }
         }
 
@@ -338,8 +369,8 @@ namespace Native {
                 [] => [],
                 [l, .._] with (ih) => match l.base {
                     None => ih,
-                    Some(_) => [Ty::word(l.width), ..ih]
-                }
+                    Some(_) => [Ty::word(l.width), ..ih],
+                },
             }
         }
 
@@ -348,8 +379,8 @@ namespace Native {
                 [] => [],
                 [l, .._] with (ih) => match l.base {
                     None => ih,
-                    Some(n) => [n, ..ih]
-                }
+                    Some(n) => [n, ..ih],
+                },
             }
         }
 
@@ -361,11 +392,19 @@ namespace Native {
 
         // The values that this loop had better step along. While it runs, `used`
         // values from before it are kept.
-        fn steps_of(outer: ℕ → Shape, used: ℕ, outs: Ways, us: Scope, vs: List<Ty>, body: Code([vs, ..outs], Table::push_all(vs)(us))) → More(vs) {
-            let seen := seen_in(outer, us.size, _, _, body)(0, all_moved(vs)(0, Table::empty), Seen::mk([], vs.map(λ _ => true), true));
+        fn steps_of(
+            outer: ℕ → Shape,
+            used: ℕ,
+            outs: Ways,
+            us: Scope,
+            vs: List<Ty>,
+            body: Code([vs, ..outs], Table::push_all(vs)(us)),
+        ) → More(vs) {
+            let seen :=
+                seen_in(outer, us.size, _, _, body)(0, all_moved(vs)(0, Table::empty), Seen::mk([], vs.map(λ _ => true), true));
             match seen.plain {
                 true => more_of(vs, chosen_lines(seen, seen.lines)(sub(values_enough, used + vs.len()))),
-                false => no_more(vs)
+                false => no_more(vs),
             }
         }
     }

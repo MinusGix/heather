@@ -42,11 +42,17 @@ namespace SvmGuest {
 
     // Extended LVT entries may fault even with the feature (AMD erratum 1458). Unused numbers
     // among the extended registers usually fault (against APM 2 15.29.8.1; from 580H, Table 15-22).
-    fn faults(register: ℕ, writes: Bool) → Sem(Bool) { if isExtendedLvt(register) { if (<- Sem::cpu).has(Feature::avicExtendedLvt) { Sem::anyBool } else { Sem::pure(true) } } else if among(VirtualApic::extended + 0x30, 5, register) || blt(VirtualApic::extendedLvt, register) { Sem::pure(! (<- Sem::shows(Choice::avicFree))) } else { Sem::pure([VirtualApic::apr, VirtualApic::currentCount].contains(register) || ble(VirtualApic::extended, register) || (writes && ([VirtualApic::version, VirtualApic::ppr].contains(register) || among(VirtualApic::isr, 24, register)))) } }
+    fn faults(register: ℕ, writes: Bool) → Sem(Bool) {
+        if isExtendedLvt(register) { if (<- Sem::cpu).has(Feature::avicExtendedLvt) { Sem::anyBool } else { Sem::pure(true) } } else if among(VirtualApic::extended + 0x30, 5, register) || blt(VirtualApic::extendedLvt, register) { Sem::pure(! (<- Sem::shows(Choice::avicFree))) } else { Sem::pure([VirtualApic::apr, VirtualApic::currentCount].contains(register) || ble(VirtualApic::extended, register) || (writes && ([VirtualApic::version, VirtualApic::ppr].contains(register) || among(VirtualApic::isr, 24, register)))) }
+    }
 
-    fn traps(register: ℕ) → Bool { [VirtualApic::apicId, VirtualApic::esr, VirtualApic::divider].contains(register) || among(VirtualApic::remoteRead, 4, register) || among(VirtualApic::timer, 7, register) || isExtendedLvt(register) }
+    fn traps(register: ℕ) → Bool {
+        [VirtualApic::apicId, VirtualApic::esr, VirtualApic::divider].contains(register) || among(VirtualApic::remoteRead, 4, register) || among(VirtualApic::timer, 7, register) || isExtendedLvt(register)
+    }
 
-    fn exitIfFaults(register: ℕ, writes: Bool) → Sem(Unit) { Sem::when((<- faults(register, writes)), { Virt::vmExit(VmExit::svm(SvmExit(code = SvmExit::noAcceleration, info1 = Some(SvmGuest::accessInfo(register, writes)), info2 = None, nextRip = (<- SvmGuest::avicNextRip), bytes = []))) }) }
+    fn exitIfFaults(register: ℕ, writes: Bool) → Sem(Unit) {
+        Sem::when((<- faults(register, writes)), { Virt::vmExit(VmExit::svm(SvmExit(code = SvmExit::noAcceleration, info1 = Some(SvmGuest::accessInfo(register, writes)), info2 = None, nextRip = (<- SvmGuest::avicNextRip), bytes = []))) })
+    }
 
     // The busy bit and reserved bits usually stay as written.
     fn tidyIcr(g: SvmGuest) → Sem(Unit) {
@@ -59,10 +65,16 @@ namespace SvmGuest {
 
     // What follows a write that has reached the page.
     fn afterWrite(g: SvmGuest, register: ℕ) → Sem(Unit) {
-        if beq(register, VirtualApic::tpr) { g.writeTpr((<- g.apic().read(VirtualApic::tpr)).field(4, 4)) } else if beq(register, VirtualApic::eoi) { g.writeEoi() } else if beq(register, VirtualApic::icrLow) {
+        if beq(register, VirtualApic::tpr) {
+            g.writeTpr((<- g.apic().read(VirtualApic::tpr)).field(4, 4))
+        } else if beq(register, VirtualApic::eoi) {
+            g.writeEoi()
+        } else if beq(register, VirtualApic::icrLow) {
             <- g.tidyIcr();
             g.send((<- g.apic().read(VirtualApic::icrHigh)).append((<- g.apic().read(VirtualApic::icrLow))))
-        } else { Sem::when(traps(register), g.trap(SvmExit::noAcceleration, SvmGuest::accessInfo(register, true), None)) }
+        } else {
+            Sem::when(traps(register), g.trap(SvmExit::noAcceleration, SvmGuest::accessInfo(register, true), None))
+        }
     }
 
     // Other accesses are undefined (APM 2 16.3.2). An exchange is usually refused as a write. Whether
@@ -78,12 +90,15 @@ namespace SvmGuest {
     // which may be before older non-temporal stores.
     fn throughAvic(g: SvmGuest, m: Sem(Unit)) → Sem(Unit) {
         let uses <- Virt::throughApicPage(g.apic(), g.admit(), m);
-        Sem::forM(λ x => {
-            let waits <- Sem::anyBool;
-            <- if waits { Access::fence(Fence::drain) } else { g.apic().awaitWrite(x.offset) };
-            <- g.afterWrite(x.offset);
-            Sem::when(! waits, Access::fence(Fence::drain))
-        }, List::filter(λ x => x.writes && ([VirtualApic::tpr, VirtualApic::eoi, VirtualApic::icrLow].contains(x.offset) || traps(x.offset)), uses))
+        Sem::forM(
+            λ x => {
+                let waits <- Sem::anyBool;
+                <- if waits { Access::fence(Fence::drain) } else { g.apic().awaitWrite(x.offset) };
+                <- g.afterWrite(x.offset);
+                Sem::when(! waits, Access::fence(Fence::drain))
+            },
+            List::filter(λ x => x.writes && ([VirtualApic::tpr, VirtualApic::eoi, VirtualApic::icrLow].contains(x.offset) || traps(x.offset)), uses),
+        )
     }
 
     fn isVirtualMsr(g: SvmGuest, index: Bits(32)) → Bool { g.vmcb.flag(Vmcb::x2AvicEnable) && ApicMsr::inRange(index) }
@@ -107,7 +122,8 @@ namespace SvmGuest {
     // A write to a read-only register may exit as the table says.
     fn checkedValue(index: Bits(32), v: Bits(64)) → Sem(Bits(64)) {
         let c <- Sem::cpu;
-        let masks: ApicMsr → Option<Bits(64)> × Bits(64) := λ reg => (ApicMsr::writable(c, reg), ApicMsr::doubtful(c, reg));
+        let masks: ApicMsr → Option<Bits(64)> × Bits(64) :=
+            λ reg => (ApicMsr::writable(c, reg), ApicMsr::doubtful(c, reg));
         match Option::map(masks, ApicMsr::ofIndex(index)) {
             Some((Some(bits), doubtful)) => {
                 <- Fault::gpIf(! v.subsetOf(bits));
@@ -120,7 +136,7 @@ namespace SvmGuest {
             None => {
                 <- Fault::gp.maybe();
                 Sem::pure(v)
-            }
+            },
         }
     }
 

@@ -10,7 +10,7 @@ import self::growing;
 inductive Request {
     get(k: u64),
     set(k, v: u64),
-    remove(k: u64)
+    remove(k: u64),
 }
 
 namespace Request {
@@ -18,7 +18,7 @@ namespace Request {
         match r {
             get(k) => k,
             set(k, _) => k,
-            remove(k) => k
+            remove(k) => k,
         }
     }
 
@@ -27,7 +27,7 @@ namespace Request {
         match r {
             get(_) => m,
             set(k, v) => m.insert(k, v),
-            remove(k) => m.remove(k)
+            remove(k) => m.remove(k),
         }
     }
 }
@@ -38,7 +38,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
         match r {
             get(k) => done(self.get(k)),
             set(k, v) => self.set(k, v),
-            remove(k) => done(self.remove(k))
+            remove(k) => done(self.remove(k)),
         }
     }
 
@@ -49,7 +49,7 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
                 let reply := self.answer(r);
                 let replies := serve(&mut self, rest);
                 [reply, ..replies]
-            }
+            },
         }
     }
 }
@@ -59,33 +59,49 @@ namespace Store<S>({ H: Heap<S> }, { s0: S }) {
 // nothing has changed. That happens only for a new key, when there are `full` entries or more.
 inductive Answered(full: ℕ, m: FinMap<u64, u64>): Request → Reply → FinMap<u64, u64> → Sort {
     did(r: Request): Answered(full, m, r, Reply::done(m.get(r.key())), r.change(m)),
-    refused(k, v: u64, new: m.get(k) = None, large: full <= m.size()): Answered(full, m, Request::set(k, v), Reply::busy, m)
+    refused(k, v: u64, new: m.get(k) = None, large: full <= m.size()): Answered(full, m, Request::set(k, v), Reply::busy, m),
 }
 
 // The same for a list of requests, one after the other.
 inductive Served(full: ℕ): FinMap<u64, u64> → List<Request> → List<Reply> → FinMap<u64, u64> → Sort {
     end(m: FinMap<u64, u64>): Served(full, m, [], [], m),
-    next(m, m2, last: FinMap<u64, u64>, r: Request, reply: Reply, rest: List<Request>, replies: List<Reply>, one: Answered(full, m, r, reply, m2), then: Served(full, m2, rest, replies, last)): Served(full, m, [r, ..rest], [reply, ..replies], last)
+    next(m, m2, last: FinMap<u64, u64>, r: Request, reply: Reply, rest: List<Request>, replies: List<Reply>, one: Answered(full, m, r, reply, m2), then: Served(full, m2, rest, replies, last)): Served(full, m, [r, ..rest], [reply, ..replies], last),
 }
 
-theorem Answered::as ({ full: ℕ }, { m, after, after2: FinMap<u64, u64> }, { r: Request }, { reply, reply2: Reply }, same: reply2 = reply, means: after2 = after, a: Answered(full, m, r, reply, after)): Answered(full, m, r, reply2, after2) { eq_subst_l(λ(o: Reply) => Answered(full, m, r, o, after2), same, eq_subst_l(λ(t: FinMap<u64, u64>) => Answered(full, m, r, reply, t), means, a)) }
+theorem Answered::as (
+    { full: ℕ }, { m, after, after2: FinMap<u64, u64> }, { r: Request }, { reply, reply2: Reply },
+    same: reply2 = reply,
+    means: after2 = after,
+    a: Answered(full, m, r, reply, after),
+): Answered(full, m, r, reply2, after2) {
+    eq_subst_l(λ(o: Reply) => Answered(full, m, r, o, after2), same, eq_subst_l(λ(t: FinMap<u64, u64>) => Answered(full, m, r, reply, t), means, a))
+}
 
 namespace Store<S>({ H: Heap<S> }, { s0: S }) {
-    theorem answer_right(s: Store(H, s0), full: ℕ, large: ∀ t: Store(H, s0), t.Stuck() → full <= t.map().size(), r: Request): Answered(full, s.map(), r, (Store::answer(s, r)).fst, (Store::answer(s, r)).snd.map()) {
+    theorem answer_right(
+        s: Store(H, s0), full: ℕ,
+        large: ∀ t: Store(H, s0), t.Stuck() → full <= t.map().size(),
+        r: Request,
+    ): Answered(full, s.map(), r, Store::answer(s, r).fst, Store::answer(s, r).snd.map()) {
         match r {
             get(k) => Answered::as (cong(Reply::done, _, _, s.get_right(k)), Refl(), Answered::did(Request::get(k))),
-            remove(k) => Answered::as (cong(Reply::done, _, _, (s.remove_right(k)).left), (s.remove_right(k)).right, Answered::did(Request::remove(k))),
+            remove(k) =>
+                Answered::as (cong(Reply::done, _, _, s.remove_right(k).left), s.remove_right(k).right, Answered::did(Request::remove(k))),
             set(k, v) => match s.set_right(k, v) {
                 Inl(did) => Answered::as (did.left, did.right, Answered::did(Request::set(k, v))),
-                Inr(no) => Answered::as (no.left, cong(Store::map, _, _, no.right.left), Answered::refused(k, v, no.right.right.left, large(s, no.right.right.right)))
-            }
+                Inr(no) =>
+                    Answered::as (no.left, cong(Store::map, _, _, no.right.left), Answered::refused(k, v, no.right.right.left, large(s, no.right.right.right))),
+            },
         }
     }
 
-    theorem serve_right(full: ℕ, large: ∀ t: Store(H, s0), t.Stuck() → full <= t.map().size(), requests: List<Request>): ∀ s: Store(H, s0), Served(full, s.map(), requests, (Store::serve(s, requests)).fst, (Store::serve(s, requests)).snd.map()) {
+    theorem serve_right(full: ℕ, large: ∀ t: Store(H, s0), t.Stuck() → full <= t.map().size(), requests: List<Request>):
+        ∀ s: Store(H, s0), Served(full, s.map(), requests, Store::serve(s, requests).fst, Store::serve(s, requests).snd.map())
+    {
         match requests {
             [] => λ s => Served::end(_),
-            [r, ..rest] with (ih) => λ s => Served::next(_, _, _, _, _, _, _, s.answer_right(full, large, r), ih((Store::answer(s, r)).snd))
+            [r, ..rest] with (ih) =>
+                λ s => Served::next(_, _, _, _, _, _, _, s.answer_right(full, large, r), ih(Store::answer(s, r).snd)),
         }
     }
 }

@@ -50,13 +50,15 @@ namespace Startup {
     fn unmaskExtended(a: Apic, s: LvtSource) → LvtEntry {
         match s {
             extended(_) => LvtEntry::initial with { masked = false },
-            _ => a.lvt.get(s)
+            _ => a.lvt.get(s),
         }
     }
 
     // SDM 3A Table 12-1 omits them, so INIT may clear each of SSP, the saved one for level 0, which
     // FRED shares, and the other CET registers.
-    fn clearCet → List<Regs → Regs> { [λ r => r with { ssp = bv(0, 64) }, λ r => r with { cet = r.cet.save(Segment::ring0, bv(0, 64)) }, λ r => r with { cet = Cet::initial.save(Segment::ring0, r.cet.plSsp.get(Segment::ring0)) }] }
+    fn clearCet → List<Regs → Regs> {
+        [λ r => r with { ssp = bv(0, 64) }, λ r => r with { cet = r.cet.save(Segment::ring0, bv(0, 64)) }, λ r => r with { cet = Cet::initial.save(Segment::ring0, r.cet.plSsp.get(Segment::ring0)) }]
+    }
 
     fn readableCode → SegmentKind { SegmentKind::codeSegment(CodeSize::code16, true, false) }
 

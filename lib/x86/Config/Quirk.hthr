@@ -12,6 +12,7 @@ import x86::Init::Basic;
 
 inductive Quirk {
     // ## Intel
+
     // The flags are undefined after a MOV that names CRn or DRn. SDM 2 MOV CR, MOV DR.
     controlMoveClobbersFlags,
     // 64-bit code faults on clearing CR0.PG. SDM 3A 5.1.2.
@@ -60,6 +61,7 @@ inductive Quirk {
     // 32-bit paging may use the upper half of CR3, against SDM 3A 5.3, as in erratum HSD64.
     shortPagingWideRoot,
     // ## Intel, where the manuals are open
+
     // After INT and the fast calls and returns, the trap for held hits does not name them.
     heldHitsUnnamed,
     // A debug fault also names the hits that a load of SS held.
@@ -106,6 +108,7 @@ inductive Quirk {
     // INT n obeys the redirection map that it finds in a 16-bit task.
     narrowTaskRedirects,
     // ## AMD
+
     // INIT leaves AMD's state, in which CS may hold code and TR a 16-bit task. APM 2 14.1.3.
     amdInit,
     // A call gate reads parameters with the rights of the level it enters, as if AC were set. Under
@@ -178,6 +181,7 @@ inductive Quirk {
     // Some opcodes decode differently. APM 3 Appendix A.
     amdEncodings,
     // ## AMD, where the manuals are open
+
     // Outside long mode a breakpoint of length 8 ignores only address bit 1.
     longBreakpointSplit,
     // Bit 11 of DR6 stays set while bus locks do not trap.
@@ -210,7 +214,7 @@ inductive Quirk {
     // With CR4.VME a refused IRET reads its frame first.
     refusedIretReads,
     // A handler refused to virtual-8086 code is not marked accessed.
-    refusedHandlerUnmarked
+    refusedHandlerUnmarked,
 }
 
 namespace Quirk {
@@ -308,7 +312,7 @@ namespace Quirk {
             iretReadsStackFirst => Vendor::amd,
             targetBeforeStackSegment => Vendor::amd,
             refusedIretReads => Vendor::amd,
-            refusedHandlerUnmarked => Vendor::amd
+            refusedHandlerUnmarked => Vendor::amd,
         }
     }
 
@@ -340,7 +344,7 @@ namespace Quirk {
             narrowTaskRedirects => Some(Choice::narrowTaskMapFree),
             longBreakpointSplit => Some(Choice::longBreakpointFree),
             shadowPushedFirst => Some(Choice::shadowOrderFree),
-            _ => None
+            _ => None,
         }
     }
 }

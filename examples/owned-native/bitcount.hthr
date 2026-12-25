@@ -47,7 +47,7 @@ owned fn ones_total(xs: List<u64>, n: u64) → u64 {
     let mut total: u64 = 0;
     for i in 0..n {
         if i < xs.len_u64() {
-            total += xs.nth(i.toNat()).unwrap_or(0).popcount();
+            total + = xs.nth(i.toNat()).unwrap_or(0).popcount();
         }
     }
     total

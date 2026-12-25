@@ -39,13 +39,17 @@ namespace Regs {
 
 namespace Selector {
     // The protection fault of an instruction that names a selector.
-    fn refused(s: Selector) → Exception { Exception::generalProtection(ErrorCode(index = ErrorIndex::segment(s), external = false)) }
+    fn refused(s: Selector) → Exception {
+        Exception::generalProtection(ErrorCode(index = ErrorIndex::segment(s), external = false))
+    }
 }
 
 namespace Tss {
     // Another processor may have taken the task since it was checked. Only SDM 3A 11.1.2.1 says
     // that the bit is tested as it is set.
-    fn markTaskBusy(s: Selector) → Sem(Unit) { Sem::when((<- SegmentLoad::markBusy(s, true)), Sem::raise(s.refused()).maybe()) }
+    fn markTaskBusy(s: Selector) → Sem(Unit) {
+        Sem::when((<- SegmentLoad::markBusy(s, true)), Sem::raise(s.refused()).maybe())
+    }
 
     // Either size before the register is first loaded; only APM 2 14.1.3 names a size. VMLOAD can
     // load one that is not present, which matters outside 64-bit mode.
@@ -57,18 +61,30 @@ namespace Tss {
 
     fn bits(t: Tss) → ℕ { t.size.size().bits() }
 
-    fn invalidTss(t: Tss) → Exception { Exception::invalidTss(ErrorCode(index = ErrorIndex::segment(t.selector), external = false)) }
+    fn invalidTss(t: Tss) → Exception {
+        Exception::invalidTss(ErrorCode(index = ErrorIndex::segment(t.selector), external = false))
+    }
 
-    fn locate(t: Tss, slot, n: ℕ, kind: AccessKind) → Sem(Loc) { t.table.locate(slot * (bits(t) / 8), n / 8, kind, invalidTss(t)) }
+    fn locate(t: Tss, slot, n: ℕ, kind: AccessKind) → Sem(Loc) {
+        t.table.locate(slot * (bits(t) / 8), n / 8, kind, invalidTss(t))
+    }
 
-    fn read(t: Tss, slot: ℕ) → Sem(Bits(64)) { Sem::pure(Bits::zext(64, (<- Access::load(bits(t), (<- locate(t, slot, bits(t), AccessKind::read)))))) }
+    fn read(t: Tss, slot: ℕ) → Sem(Bits(64)) {
+        Sem::pure(Bits::zext(64, (<- Access::load(bits(t), (<- locate(t, slot, bits(t), AccessKind::read))))))
+    }
 
-    fn write(t: Tss, slot: ℕ, v: Bits(64)) → Sem(Unit) { Access::store((<- locate(t, slot, bits(t), AccessKind::write)), Bits::zext(bits(t), v)) }
+    fn write(t: Tss, slot: ℕ, v: Bits(64)) → Sem(Unit) {
+        Access::store((<- locate(t, slot, bits(t), AccessKind::write)), Bits::zext(bits(t), v))
+    }
 
-    fn readSelector(t: Tss, slot: ℕ) → Sem(Selector) { Sem::pure(Selector::ofBits((<- Access::load(16, (<- locate(t, slot, 16, AccessKind::read)))))) }
+    fn readSelector(t: Tss, slot: ℕ) → Sem(Selector) {
+        Sem::pure(Selector::ofBits((<- Access::load(16, (<- locate(t, slot, 16, AccessKind::read))))))
+    }
 
     // A selector need not fill its slot.
-    fn writeSelector(t: Tss, slot: ℕ, s: Selector) → Sem(Unit) { if (<- Sem::anyBool) { Access::store((<- locate(t, slot, 16, AccessKind::write)), s.toBits()) } else { write(t, slot, (<- SegmentLoad::padded(s))) } }
+    fn writeSelector(t: Tss, slot: ℕ, s: Selector) → Sem(Unit) {
+        if (<- Sem::anyBool) { Access::store((<- locate(t, slot, 16, AccessKind::write)), s.toBits()) } else { write(t, slot, (<- SegmentLoad::padded(s))) }
+    }
 
     fn enterStack → Sem(Unit) {
         let t <- current;
@@ -76,7 +92,9 @@ namespace Tss {
         let pair <- if (<- Sem::quirk(Quirk::taskSelectorFirst)) {
             let x <- Order::inTurn(Choice::systemChecksReorder, readSelector(t, slot + 1), read(t, slot));
             Sem::pure((x.snd, x.fst))
-        } else { Order::inTurn(Choice::systemChecksReorder, read(t, slot), readSelector(t, slot + 1)) };
+        } else {
+            Order::inTurn(Choice::systemChecksReorder, read(t, slot), readSelector(t, slot + 1))
+        };
         <- Sem::whenShownIf(Choice::taskSelectorFillsSlot, beq(t.size, Size16To32::b32), read(t, slot + 1).void());
         <- SegmentLoad::setSegment(Seg::ss, (<- SegmentLoad::loadStack(pair.snd).onFault(λ e => Sem::raise(e.inTask()))));
         let rsp <- Order::loadLate(pair.fst, read(t, slot));
@@ -103,10 +121,13 @@ namespace Tss {
 
     // A stack pointer that the task holds in long mode.
     fn longModeStack(offset: ℕ, external: Bool) → Sem(Bits(64)) {
-        let outside := Exception::invalidTss(ErrorCode(index = ErrorIndex::segment((<- Sem::regs).tr.selector), external = external));
+        let outside :=
+            Exception::invalidTss(ErrorCode(index = ErrorIndex::segment((<- Sem::regs).tr.selector), external = external));
         (<- longModeTask(external)).read(64, offset, outside)
     }
 
     // Load the stack for the current level.
-    fn switchStack(external: Bool) → Sem(Unit) { enterStack.onFault(λ e => Sem::raise(Exception::withExternal(external, e))) }
+    fn switchStack(external: Bool) → Sem(Unit) {
+        enterStack.onFault(λ e => Sem::raise(Exception::withExternal(external, e)))
+    }
 }

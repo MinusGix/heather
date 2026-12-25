@@ -45,7 +45,12 @@ import self::bits;
 import self::sizes;
 import self::table;
 
-theorem still_room({ n: ℕ }, xs: List<u64>, i: ℕ, x: u64, h: i < xs.len(), room: n <= xs.len()): n <= put_at(xs, i, x, h).len() { by omega }
+theorem still_room(
+    { n: ℕ }, xs: List<u64>, i: ℕ, x: u64, h: i < xs.len(),
+    room: n <= xs.len(),
+): n <= put_at(xs, i, x, h).len() {
+    by omega
+}
 
 theorem in_memory(b, count: u64, low: b >> 9 < count): b.toNat() < 512 * count.toNat() { by omega }
 
@@ -53,12 +58,15 @@ theorem in_memory(b, count: u64, low: b >> 9 < count): b.toNat() < 512 * count.t
 struct Pages(count: u64) {
     words: List<u64>,
     room: 512 * count.toNat() <= words.len(),
-    region: Region(count)
+    region: Region(count),
 }
 
 namespace Pages({ count: u64 }) {
     // # Words and bits
-    theorem in_words(s: Pages(count), { at: ℕ }, h: at < 512 * count.toNat()): at < s.words.len() { lt_of_lt_of_le(_, _, _, h, s.room) }
+
+    theorem in_words(s: Pages(count), { at: ℕ }, h: at < 512 * count.toNat()): at < s.words.len() {
+        lt_of_lt_of_le(_, _, _, h, s.room)
+    }
 
     fn get(s: Pages(count), i: u64, h: i.toNat() < 512 * count.toNat()) → u64 { at(s.words, i.toNat(), s.in_words(h)) }
 
@@ -72,18 +80,25 @@ namespace Pages({ count: u64 }) {
     }
 
     // # The table
+
     // Bits `64 * i` to `64 * i + 63` of page `p`: where a block in use begins.
     fn used_word(s: Pages(count), p, i: u64, h: p < count, k: i.toNat() < 8) → u64 { s.get(8 * p + i, by omega) }
 
     // The same for a page of class `c`: where a block can begin.
-    fn starts_word(s: Pages(count), c, i: u64, h: c.toNat() < 17, k: i.toNat() < 8) → u64 { s.get(pattern_at(count, c, i), s.region.pattern_in(c, i, h, k)) }
+    fn starts_word(s: Pages(count), c, i: u64, h: c.toNat() < 17, k: i.toNat() < 8) → u64 {
+        s.get(pattern_at(count, c, i), s.region.pattern_in(c, i, h, k))
+    }
 
     // Which of the pages `64 * r` to `64 * r + 63` are in a set. Set 0 has the free pages, and
     // set `c + 1` those with blocks of class `c` that have room for more.
-    fn row(s: Pages(count), set, r: u64, h: set.toNat() < 18, k: r < rows(count)) → u64 { s.get(row_at(count, set, r), s.region.row_in(set, r, h, k)) }
+    fn row(s: Pages(count), set, r: u64, h: set.toNat() < 18, k: r < rows(count)) → u64 {
+        s.get(row_at(count, set, r), s.region.row_in(set, r, h, k))
+    }
 
     // Which of the rows `64 * t` to `64 * t + 63` of a set aren't 0.
-    fn top(s: Pages(count), set, t: u64, h: set.toNat() < 18, k: t < tops(count)) → u64 { s.get(top_at(count, set, t), s.region.top_in(set, t, h, k)) }
+    fn top(s: Pages(count), set, t: u64, h: set.toNat() < 18, k: t < tops(count)) → u64 {
+        s.get(top_at(count, set, t), s.region.top_in(set, t, h, k))
+    }
 
     // Give a row the word `now`, where page `p` is, and write down on top of it whether that is 0.
     fn put_row(self: &mut Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count) {
@@ -99,6 +114,7 @@ namespace Pages({ count: u64 }) {
     }
 
     // # Setting it up
+
     fn clear(self: &mut Pages(count), n: u64, h: n.toNat() <= 512 * count.toNat()) {
         for i in n {
             self.set(i, 0, by omega);
@@ -120,7 +136,7 @@ namespace Pages({ count: u64 }) {
     fn new(words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count)) → Pages(count) {
         let mut s := Pages::mk(words, room, region);
         s.clear(table_words(count), region.words_in);
-        for c in(17: u64) {
+        for c in (17: u64) {
             s.draw(c, by omega);
         }
         for p in count {
@@ -130,19 +146,26 @@ namespace Pages({ count: u64 }) {
     }
 
     // # Finding room
-    fn some_used(s: Pages(count), p: u64, k: p < count) → Option<u64> { first_set(8, λ i low => s.used_word(p, i, k, low)) }
+
+    fn some_used(s: Pages(count), p: u64, k: p < count) → Option<u64> {
+        first_set(8, λ i low => s.used_word(p, i, k, low))
+    }
 
     // A place in page `p` where a block of class `c` can begin.
-    fn place_in(s: Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count) → Option<u64> { first_set(8, λ i low => s.starts_word(c, i, h, low) & (s.used_word(p, i, k, low)).complement()) }
+    fn place_in(s: Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count) → Option<u64> {
+        first_set(8, λ i low => s.starts_word(c, i, h, low) & s.used_word(p, i, k, low).complement())
+    }
 
     // The first page in row `r` of a set.
-    fn page_in_row(s: Pages(count), set, r: u64, h: set.toNat() < 18) → Option<u64> { if low: r < rows(count) { Some(64 * r + (s.row(set, r, h, low)).ctz()) } else { None } }
+    fn page_in_row(s: Pages(count), set, r: u64, h: set.toNat() < 18) → Option<u64> {
+        if low: r < rows(count) { Some(64 * r + s.row(set, r, h, low).ctz()) } else { None }
+    }
 
     // The first page in a set: the first row that isn't 0, and then the first bit in it.
     fn page_in(s: Pages(count), set: u64, h: set.toNat() < 18) → Option<u64> {
         match first_set(tops(count), λ t low => s.top(set, t, h, low)) {
             None => None,
-            Some(r) => s.page_in_row(set, r, h)
+            Some(r) => s.page_in_row(set, r, h),
         }
     }
 
@@ -151,7 +174,7 @@ namespace Pages({ count: u64 }) {
     fn page_for(s: Pages(count), c: u64, next: (c + 1).toNat() < 18, zero: (0: u64).toNat() < 18) → Option<u64> {
         match s.page_in(c + 1, next) {
             Some(p) => Some(p),
-            None => s.page_in(0, zero)
+            None => s.page_in(0, zero),
         }
     }
 
@@ -161,21 +184,24 @@ namespace Pages({ count: u64 }) {
             Some(p) => if low: p < count {
                 match s.place_in(c, p, h, low) {
                     None => None,
-                    Some(j) => Some(512 * p + j)
+                    Some(j) => Some(512 * p + j),
                 }
-            } else { None }
+            } else {
+                None
+            },
         }
     }
 
     // # Changing it
+
     fn put_used(self: &mut Pages(count), b: u64, on: Bool, k: b.toNat() < 512 * count.toNat()) {
         self.put(b >> 6, b, on, by omega);
     }
 
     // Write down again whether page `p` is free, and whether it has room for class `c`.
     fn settle(self: &mut Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count) {
-        let used := (self.some_used(p, k)).is_some();
-        let room := (self.place_in(c, p, h, k)).is_some();
+        let used := self.some_used(p, k).is_some();
+        let room := self.place_in(c, p, h, k).is_some();
         self.put_page(0, p, ! used, by omega, k);
         self.put_page(c + 1, p, used && room, by omega, k);
     }
@@ -194,9 +220,13 @@ namespace Pages({ count: u64 }) {
                 Some(b) => if low: b >> 9 < count {
                     self.mark(class_of(n), b, true, class_small(n), in_memory(b, count, low));
                     Some(b)
-                } else { None }
+                } else {
+                    None
+                },
             }
-        } else { None }
+        } else {
+            None
+        }
     }
 
     // Give back the `n` words at `b`.

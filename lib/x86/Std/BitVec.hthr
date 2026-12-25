@@ -7,19 +7,19 @@ import std::data::bitvec::core;
 import std::data::bitvec::div;
 
 instance({ n: ℕ }) Add<BitVec(n)> {
-    add := BitVec::add
+    add := BitVec::add,
 }
 
 instance({ n: ℕ }) Sub<BitVec(n)> {
-    sub := BitVec::sub
+    sub := BitVec::sub,
 }
 
 instance({ n: ℕ }) Mul<BitVec(n)> {
-    mul := BitVec::mul
+    mul := BitVec::mul,
 }
 
 instance({ n: ℕ }) DecidableEq<BitVec(n)> {
-    beq := BitVec::eq_bit
+    beq := BitVec::eq_bit,
 }
 
 // `x # n` upstream: the word of n bits that holds x.
@@ -51,7 +51,9 @@ namespace BitVec {
     fn sshiftRight({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.arithmetic_shift_right(min(k, n)) }
 
     // `x +++ y` upstream: x above y.
-    fn append({ n, m: ℕ }, x: BitVec(n), y: BitVec(m)) → BitVec(n + m) { bv(x.toNat() * std::num::nat::pow(2, m) + y.toNat(), n + m) }
+    fn append({ n, m: ℕ }, x: BitVec(n), y: BitVec(m)) → BitVec(n + m) {
+        bv(x.toNat() * std::num::nat::pow(2, m) + y.toNat(), n + m)
+    }
 }
 
 instance({ n: ℕ }) Bitwise<BitVec(n)> {
@@ -59,13 +61,13 @@ instance({ n: ℕ }) Bitwise<BitVec(n)> {
     or := BitVec::bor,
     xor := BitVec::bxor,
     shl := BitVec::shl,
-    shr := BitVec::shr
+    shr := BitVec::shr,
 }
 
 instance({ n: ℕ }) Div<BitVec(n)> {
-    div := BitVec::div_nat
+    div := BitVec::div_nat,
 }
 
 instance({ n: ℕ }) Mod<BitVec(n)> {
-    rem := BitVec::mod_nat
+    rem := BitVec::mod_nat,
 }

@@ -22,7 +22,9 @@ namespace IsSup<K: OrderedField>({ s: K → Sort }, { u: K }) {
         })
     }
 
-    theorem unique({ v: K }, h: IsSup(s, u), g: IsSup(s, v)): u ≈ v { K.le_antisymm(h.le_upper(g.left), g.le_upper(h.left)) }
+    theorem unique({ v: K }, h: IsSup(s, u), g: IsSup(s, v)): u ≈ v {
+        K.le_antisymm(h.le_upper(g.left), g.le_upper(h.left))
+    }
 
     theorem congr({ v: K }, h: IsSup(s, u), same: u ≈ v): IsSup(s, v) {
         ⟨λ x sx => by linarith(h.left(x, sx)), λ e he => {
@@ -49,11 +51,19 @@ register rw IsSup::congr;
 fn EventuallyBelow<K: OrderedField>(xs: ℕ → K, y: K) → Sort { Eventually(λ n => y <= xs(n)) }
 
 namespace EventuallyBelow<K: OrderedField>({ xs: Nat → K }, { d: K }, { n: Nat }) {
-    theorem member(m: ℕ, hm: n <= m, near: ∀ i, j: ℕ, n <= i → n <= j → |xs(i) - xs(j)| <= d): EventuallyBelow(xs, xs(m) - d) {
+    theorem member(
+        m: ℕ,
+        hm: n <= m,
+        near: ∀ i, j: ℕ, n <= i → n <= j → |xs(i) - xs(j)| <= d,
+    ): EventuallyBelow(xs, xs(m) - d) {
         ⟨n, λ i hi => by linarith(near(i, m, hi, hm))⟩
     }
 
-    theorem bound(m: ℕ, hm: n <= m, near: ∀ i, j: ℕ, n <= i → n <= j → |xs(i) - xs(j)| <= d): UpperBound(EventuallyBelow(xs), xs(m) + d) {
+    theorem bound(
+        m: ℕ,
+        hm: n <= m,
+        near: ∀ i, j: ℕ, n <= i → n <= j → |xs(i) - xs(j)| <= d,
+    ): UpperBound(EventuallyBelow(xs), xs(m) + d) {
         λ y below => {
             let ⟨j, low⟩ := below;
             by linarith(low(n + j, by omega), near(n + j, m, by omega, hm))
@@ -93,7 +103,9 @@ inst fn OrderComplete::cauchy<K: OrderedField + OrderComplete> → CauchyComplet
 // What no upper bound of `x` and `y` excludes.
 fn BelowBoth<K: OrderedField>(x, y, z: K) → Sort { ∀ t: K, x <= t → y <= t → z <= t }
 
-theorem OrderComplete::max_exists<K: OrderedField + OrderComplete>(x, y: K): ∃ u: K, x <= u ∧ y <= u ∧ (∀ t: K, x <= t → y <= t → u <= t) {
+theorem OrderComplete::max_exists<K: OrderedField + OrderComplete>(x, y: K):
+    ∃ u: K, x <= u ∧ y <= u ∧ (∀ t: K, x <= t → y <= t → u <= t)
+{
     have left: BelowBoth(x, y, x) := λ t hx hy => hx;
     have right: BelowBoth(x, y, y) := λ t hx hy => hy;
     have above: UpperBound(BelowBoth(x, y), (x ^ 2 + 1) + (y ^ 2 + 1)) := λ z below => {

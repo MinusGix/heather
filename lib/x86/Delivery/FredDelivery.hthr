@@ -41,7 +41,8 @@ namespace FredDelivery {
 
 namespace Regs {
     fn fredSsp(r: Regs, level: StackLevel) → Bits(64) {
-        let own: List<Bits(2) × Bits(64)> := [(bv(1, 2), r.fred.ssp1), (bv(2, 2), r.fred.ssp2), (bv(3, 2), r.fred.ssp3)];
+        let own: List<Bits(2) × Bits(64)> :=
+            [(bv(1, 2), r.fred.ssp1), (bv(2, 2), r.fred.ssp2), (bv(3, 2), r.fred.ssp3)];
         List::lookup(level, own).getD(r.cet.plSsp.get(Segment::ring0))
     }
 }
@@ -59,14 +60,14 @@ namespace Fred {
         match x {
             software(interrupt, _) => true,
             software(systemCall, _) => true,
-            _ => false
+            _ => false,
         }
     }
 
     fn eventLevel(f: Fred, e: Interrupt) → StackLevel {
         match e {
             external(_) => f.config.interruptLevel,
-            _ => if isCall(e) { bv(0, 2) } else { f.stklvls.lane(2, e.vector().toNat()) }
+            _ => if isCall(e) { bv(0, 2) } else { f.stklvls.lane(2, e.vector().toNat()) },
         }
     }
 
@@ -81,16 +82,21 @@ namespace Fred {
             exception(pageFault(address, _, _)) => Sem::pure(address),
             exception(xfd(components)) => Sem::pure(components),
             exception(debug(cause)) => debugData(cause),
-            nmi(sources) => { Sem::pure(if (<- Sem::cpu).has(Feature::nmiSource) { Bits::zext(64, sources) } else { bv(0, 64) }) },
-            _ => Sem::pure(bv(0, 64))
+            nmi(sources) =>
+                { Sem::pure(if (<- Sem::cpu).has(Feature::nmiSource) { Bits::zext(64, sources) } else { bv(0, 64) }) },
+            _ => Sem::pure(bv(0, 64)),
         }
     }
 
     // Whether the frame records the delay after STI. SDM 3A 8.3.2.1 and 8.3.5 agree only on
     // hardware exceptions.
-    fn followsSti(e: Interrupt, nested: Bool) → Sem(Bool) { if bne((<- Sem::startRegs).interruptShadow, InterruptShadow::sti) { Sem::pure(false) } else { if (beq(e.kind(), EventKind::hardwareException) && (! nested)) || (<- Sem::regs).virt.injected.isSome() { Sem::pure(true) } else if e.isNmi() { Sem::usually(Choice::fredDropsStiDelay, true) } else { Sem::anyBool } } }
+    fn followsSti(e: Interrupt, nested: Bool) → Sem(Bool) {
+        if bne((<- Sem::startRegs).interruptShadow, InterruptShadow::sti) { Sem::pure(false) } else { if (beq(e.kind(), EventKind::hardwareException) && (! nested)) || (<- Sem::regs).virt.injected.isSome() { Sem::pure(true) } else if e.isNmi() { Sem::usually(Choice::fredDropsStiDelay, true) } else { Sem::anyBool } }
+    }
 
-    fn marksNestedException(r: Regs, e: Interrupt, nested: Bool) → Bool { nested && ((! e.isDoubleFault()) || r.virt.injected.isSome()) }
+    fn marksNestedException(r: Regs, e: Interrupt, nested: Bool) → Bool {
+        nested && ((! e.isDoubleFault()) || r.virt.injected.isSome())
+    }
 
     // The bits saved above SS. The length is zero unless an instruction asked for the event.
     fn eventInfo(e: Interrupt, nested, delayed: Bool) → Sem(Bits(48)) {
@@ -101,7 +107,9 @@ namespace Fred {
     }
 
     // The bits saved above CS.
-    fn kernelInfo(r: Regs) → Bits(48) { if Regs::inUserMode(r) { bv(0, 48) } else { Bits::zext(48, Bits::ofBool(1, Regs::awaitsEndbranch(r)).append(r.fred.config.level)) } }
+    fn kernelInfo(r: Regs) → Bits(48) {
+        if Regs::inUserMode(r) { bv(0, 48) } else { Bits::zext(48, Bits::ofBool(1, Regs::awaitsEndbranch(r)).append(r.fred.config.level)) }
+    }
 
     // The level of the stack to switch to, if any.
     fn newStack(r: Regs, e: Interrupt, nested: Bool) → Option<StackLevel> {
@@ -113,7 +121,8 @@ namespace Fred {
     fn stackTop(r: Regs, y: Option<StackLevel>) → Bits(64) {
         match y {
             Some(level) => r.fred.rsp.get(level),
-            None => (r.gpr.get(Gpr::rsp) - Bits::zext(64, r.fred.config.skippedLines.append(bv(0, 6)))) & (bv(63, 64).complement())
+            None =>
+                (r.gpr.get(Gpr::rsp) - Bits::zext(64, r.fred.config.skippedLines.append(bv(0, 6)))) & (bv(63, 64).complement()),
         }
     }
 
@@ -125,11 +134,13 @@ namespace Fred {
                 <- Sem::when(ssp.bit(2), { Sem::raise(Exception::generalProtection(ErrorCode(index = ErrorIndex::none, external = e.setsExt() && (<- Sem::anyBool)))) });
                 ControlFlow::setSsp(ssp)
             },
-            None => { Sem::when((<- Sem::regs).fred.config.skipsSlot, ControlFlow::addSsp(bv(8, 64).neg())) }
+            None => { Sem::when((<- Sem::regs).fred.config.skipsSlot, ControlFlow::addSsp(bv(8, 64).neg())) },
         }
     }
 
-    fn saveShadow(old: Regs, external: Bool) → Sem(Unit) { if Regs::inUserMode(old) { ShadowFrame::saveUserSsp(old) } else { ShadowFrame::pushShadowFrame(old, kernelInfo(old), false).onFault(λ e => Sem::raise(Exception::withExternal(external, e))) } }
+    fn saveShadow(old: Regs, external: Bool) → Sem(Unit) {
+        if Regs::inUserMode(old) { ShadowFrame::saveUserSsp(old) } else { ShadowFrame::pushShadowFrame(old, kernelInfo(old), false).onFault(λ e => Sem::raise(Exception::withExternal(external, e))) }
+    }
 
     // Pending debug traps are dropped.
     fn startHandler(rip, rsp: Bits(64), level: StackLevel) → Sem(Unit) {
@@ -145,7 +156,8 @@ namespace Fred {
     fn enter(e: Interrupt) → Sem(Unit) {
         <- Fault::stuckUnless((<- Sem::quirk(Quirk::fredDocumented)));
         let r <- Sem::regs;
-        let nested := ((<- Sem::startRegs).delivering.isSome() && (! e.isNmi())) || Option::any(λ x => x.nestedException, r.virt.injected);
+        let nested :=
+            ((<- Sem::startRegs).delivering.isSome() && (! e.isNmi())) || Option::any(λ x => x.nestedException, r.virt.injected);
         let delayed <- followsSti(e, nested);
         let info <- eventInfo(e, nested, delayed);
         <- Sem::persist(λ s => s with { interruptShadow = if delayed { InterruptShadow::sti } else { InterruptShadow::none }, delivering = Some(e.exceptionClass()) });

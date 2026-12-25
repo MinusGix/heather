@@ -14,17 +14,30 @@ namespace Guards {
     fn first_items::guard → Guard(first_items::native) { by read }
 
     // The guard takes the values that a call passes. Both preconditions can be decided.
-    theorem first_items_asks(xs: List<u8>, n: u64, c: u8): first_items::guard.asks((xs, (n, (c, ())))) = (leb(n.toNat(), xs.len()) && ! (c == 0)) { Refl() }
+    theorem first_items_asks(xs: List<u8>, n: u64, c: u8):
+        first_items::guard.asks((xs, (n, (c, ())))) = (leb(n.toNat(), xs.len()) && ! (c == 0))
+    {
+        Refl()
+    }
 
     theorem first_items_tested: first_items::guard.tested = [false, false, false, true, true] { Refl() }
 
     // The arguments of a struct are put together again.
     struct Span {
         from: u64,
-        to: u64
+        to: u64,
     }
 
-    fn inside(xs: List<u8>, s: Span, order: s.from <= s.to, high: s.to.toNat() < xs.len(), low: s.from.toNat() < xs.len(), more: xs[s.from] != 0) → u8 { xs[s.to] }
+    fn inside(
+        xs: List<u8>,
+        s: Span,
+        order: s.from <= s.to,
+        high: s.to.toNat() < xs.len(),
+        low: s.from.toNat() < xs.len(),
+        more: xs[s.from] != 0,
+    ) → u8 {
+        xs[s.to]
+    }
 
     fn inside::native → Native(inside) { by read }
 
@@ -39,7 +52,7 @@ namespace Guards {
     // after it what speaks of the struct.
     struct Digit {
         value: u64,
-        small: value < 10
+        small: value < 10,
     }
 
     fn times(d: Digit, x: u64, more: x < d.value) → u64 { d.value * x }
@@ -57,7 +70,7 @@ namespace Guards {
     // The size of a matrix belongs to its type, so a list that is too short is no matrix.
     struct Rows<m: ℕ, n: ℕ, K> {
         items: List<K>,
-        full: items.len() = m * n
+        full: items.len() = m * n,
     }
 
     fn entry(R: Rows<32, 32, u32>, i: u64, inside: i.toNat() < R.items.len()) → u32 { R.items[i] }
@@ -81,7 +94,7 @@ namespace Guards {
     struct Pick {
         digit: Digit,
         xs: List<u8>,
-        long: digit.value.toNat() < xs.len()
+        long: digit.value.toNat() < xs.len(),
     }
 
     // The second proof needs the first one. It takes all proofs to make an argument, so
@@ -90,7 +103,7 @@ namespace Guards {
         xs: List<u8>,
         i: u64,
         inside: i.toNat() < xs.len(),
-        some: xs[i] != 0
+        some: xs[i] != 0,
     }
 
     fn picked(p: Pick, c: Chosen, more: p.digit.value < 5) → u64 { p.digit.value + c.i }

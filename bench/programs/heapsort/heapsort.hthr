@@ -15,11 +15,13 @@ fn larger(n: ℕ, a: Buffer(u32, n), left, m: u64, some: left < m, fits: m.toNat
 theorem either(P: u64 → Sort, a, b: u64, c: Bool, h: P(a), g: P(b)): P(if c { a } else { b }) {
     match c {
         true => h,
-        false => g
+        false => g,
     }
 }
 
-theorem larger_is_there(n: ℕ, a: Buffer(u32, n), left, m: u64, some: left < m, fits: m.toNat() <= n): left <= larger(n, a, left, m, some, fits) ∧ larger(n, a, left, m, some, fits) < m {
+theorem larger_is_there(n: ℕ, a: Buffer(u32, n), left, m: u64, some: left < m, fits: m.toNat() <= n):
+    left <= larger(n, a, left, m, some, fits) ∧ larger(n, a, left, m, some, fits) < m
+{
     have first: left <= left ∧ left < m := And::mk(by omega, some);
     if right: left + 1 < m { either(λ k => left <= k ∧ k < m, _, _, _, And::mk(by omega, right), first) } else { first }
 }

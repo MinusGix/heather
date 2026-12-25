@@ -10,6 +10,7 @@ import self::token;
 
 namespace Automaton {
     // # What the numbers mean
+
     // The rules have numbers in place of kinds, their places in this list.
     fn rules → Rules(Kind) { Kind::everywhere ++ [(RBrace, ["}"])] ++ Kind::after_value }
 
@@ -21,18 +22,23 @@ namespace Automaton {
     }
 
     // The rules for a piece that hasn't begun: `Kind::table` in numbers.
-    fn start(ends_value: Bool) → Rules(ℕ) { numbered(Kind::everywhere, 0) ++ (if ends_value { numbered(Kind::after_value, 93) } else { numbered([(Kind::RBrace, ["}"])], 92) }) }
+    fn start(ends_value: Bool) → Rules(ℕ) {
+        numbered(Kind::everywhere, 0) ++ (if ends_value { numbered(Kind::after_value, 93) } else { numbered([(Kind::RBrace, ["}"])], 92) })
+    }
 
     fn reads(rules: Rules(ℕ), text: String) → Rules(ℕ) { Regex::codes(text).foldl(Rules::after, rules) }
 
     fn states → List<Rules(ℕ)> { [[]] ++ begun.map(reads(start(false))) ++ begun_behind.map(reads(start(true))) }
 
     // What `Char::stands_for` can give: first for each character of ASCII, then the others.
-    fn letters → List<ℕ> { List::tabulate(128, λ i => if i = 11 || i = 12 { ' '.code } else { i }) ++ Regex::codes("²λ") ++ Regex::codes(Kind::signs_outside_ascii) }
+    fn letters → List<ℕ> {
+        List::tabulate(128, λ i => if i = 11 || i = 12 { ' '.code } else { i }) ++ Regex::codes("²λ") ++ Regex::codes(Kind::signs_outside_ascii)
+    }
 
     // # Whether they are right
+
     // The state with this number, or some other list if there is none.
-    fn state(i: u8) → Rules(ℕ) { (states.get(i.toNat())).unwrap_or(start(false)) }
+    fn state(i: u8) → Rules(ℕ) { states.get(i.toNat()).unwrap_or(start(false)) }
 
     // Whether `leads(c, to)` holds for each letter `c` of each column, where `to` is what the row has for the column.
     fn row_fits(leads: ℕ → u8 → Bool, columns: List<String>, row: List<u8>) → Bool {
@@ -40,13 +46,15 @@ namespace Automaton {
             [] => true,
             [letters, ..columns] with (ih) => match row {
                 [] => false,
-                [to, ..row] => (Regex::codes(letters)).all(λ c => leads(c, to)) && ih(row),
+                [to, ..row] => Regex::codes(letters).all(λ c => leads(c, to)) && ih(row),
             },
         }
     }
 
     // From a state with these rules, each letter leads where the row says for its column.
-    fn row_is_right(rules: Rules(ℕ), row: List<u8>) → Bool { row_fits(λ c to => rules.after(c) == state(to), columns, row) }
+    fn row_is_right(rules: Rules(ℕ), row: List<u8>) → Bool {
+        row_fits(λ c to => rules.after(c) == state(to), columns, row)
+    }
 
     fn rows_are_right(states: List<Rules(ℕ)>, rows: List<List<u8>>) → Bool {
         match states generalizing (rows) {

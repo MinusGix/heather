@@ -9,5 +9,7 @@ namespace BitVec {
 
     theorem steps(n: ℕ, i, m: BitVec(n), h: i.toNat() < m.toNat()): i.add(ofNat(1)).toNat() = i.toNat() + 1 { by omega }
 
-    inst fn op_count(implicit n: ℕ) → Operator::Count<BitVec(n)> { Operator::Count::mk(λ x => x.toNat(), ofNat(0), λ x => x.add(ofNat(1)), starts(n), λ i m h => steps(n, i, m, h)) }
+    inst fn op_count(implicit n: ℕ) → Operator::Count<BitVec(n)> {
+        Operator::Count::mk(λ x => x.toNat(), ofNat(0), λ x => x.add(ofNat(1)), starts(n), λ i m h => steps(n, i, m, h))
+    }
 }

@@ -29,7 +29,7 @@ record SegmentFields {
     selector: Bits(64),
     base: Bits(64),
     limit: Bits(64),
-    rights: Bits(64)
+    rights: Bits(64),
 }
 
 namespace SegmentFields {
@@ -97,13 +97,17 @@ namespace Format {
 }
 
 namespace ActivityState {
-    fn all → List<ActivityState> { [ActivityState::active, ActivityState::halted, ActivityState::shutdown, ActivityState::waitForSipi] }
+    fn all → List<ActivityState> {
+        [ActivityState::active, ActivityState::halted, ActivityState::shutdown, ActivityState::waitForSipi]
+    }
 
     fn number(a: ActivityState) → Bits(64) { Bits::ofNat(64, List::idxOf(a, all)) }
 }
 
 namespace Regs {
-    fn interruptibility(r: Regs) → Bits(64) { Bits::ofFlags(64, [(0, beq(r.interruptShadow, InterruptShadow::sti)), (1, beq(r.interruptShadow, InterruptShadow::movSs)), (3, r.nmiBlocked)]) }
+    fn interruptibility(r: Regs) → Bits(64) {
+        Bits::ofFlags(64, [(0, beq(r.interruptShadow, InterruptShadow::sti)), (1, beq(r.interruptShadow, InterruptShadow::movSs)), (3, r.nmiBlocked)])
+    }
 }
 
 namespace Vmcs {
@@ -114,13 +118,15 @@ namespace Vmcs {
             ss => Slot::ss,
             ds => Slot::ds,
             fs => Slot::fs,
-            gs => Slot::gs
+            gs => Slot::gs,
         }
     }
 
     fn hostSelector(s: Seg) → ℕ { Vmcs::hostEsSelector + (2 * s.number()) }
 
-    fn segmentFields(v: Vmcs, k: Slot) → SegmentFields { SegmentFields(selector = v.get(Vmcs::guestSelector(k)), base = v.get(Vmcs::guestBase(k)), limit = v.get(Vmcs::guestLimit(k)), rights = v.get(Vmcs::guestRights(k))) }
+    fn segmentFields(v: Vmcs, k: Slot) → SegmentFields {
+        SegmentFields(selector = v.get(Vmcs::guestSelector(k)), base = v.get(Vmcs::guestBase(k)), limit = v.get(Vmcs::guestLimit(k)), rights = v.get(Vmcs::guestRights(k)))
+    }
 
     fn cs(v: Vmcs) → SegmentFields { v.segmentFields(Slot::cs) }
 
@@ -146,18 +152,24 @@ namespace Vmcs {
 
     fn pends(v: Vmcs, bit: ℕ) → Bool { v.get(Vmcs::pendingDebug).bit(bit) }
 
-    fn injected(v: Vmcs) → EventWord { v.get(Vmcs::injectedEvent).splice(32, Bits::zext(32, v.get(Vmcs::injectedErrorCode))) }
+    fn injected(v: Vmcs) → EventWord {
+        v.get(Vmcs::injectedEvent).splice(32, Bits::zext(32, v.get(Vmcs::injectedErrorCode)))
+    }
 
     fn injects(v: Vmcs, kinds: List<EventKind>) → Bool { v.injected().isOneOf(kinds) }
 
-    fn injectsException(v: Vmcs, vector: Bits(8)) → Bool { v.injects([EventKind::hardwareException]) && beq(v.injected().vector(), vector) }
+    fn injectsException(v: Vmcs, vector: Bits(8)) → Bool {
+        v.injects([EventKind::hardwareException]) && beq(v.injected().vector(), vector)
+    }
 
     fn injectsMonitorTrap(v: Vmcs) → Bool { v.injects([EventKind::other]) && beq(v.injected().vector(), bv(0, 8)) }
 
     // A return from a handler does not unblock NMIs. SDM 3C 28.3.
     fn iretKeepsBlocking(v: Vmcs) → Bool { v.has(VmxControl::nmiExiting) && (! v.has(VmxControl::virtualNmis)) }
 
-    fn shadowVmcs(v: Vmcs) → Option<PAddr> { if v.has(VmxControl::shadowing) && bne(v.get(Vmcs::linkPointer), Masks::everyBit) { Some(v.get(Vmcs::linkPointer).toNat()) } else { None } }
+    fn shadowVmcs(v: Vmcs) → Option<PAddr> {
+        if v.has(VmxControl::shadowing) && bne(v.get(Vmcs::linkPointer), Masks::everyBit) { Some(v.get(Vmcs::linkPointer).toNat()) } else { None }
+    }
 
     fn virtualTpr(v: Vmcs) → PAddr { v.get(Vmcs::virtualApic).toNat() + VirtualApic::tpr }
 }

@@ -29,7 +29,9 @@ import native::table;
 import native::value;
 
 namespace Native {
-    theorem mix_time: mix::native.call_time_le(operations, λ a b => 3) { mix::native.call_time_of(mix::native.time_counted(Refl())) }
+    theorem mix_time: mix::native.call_time_le(operations, λ a b => 3) {
+        mix::native.call_time_of(mix::native.time_counted(Refl()))
+    }
 
     // `mix` gets 3, and 1 for the call, two times.
     theorem twice_time: twice::native.call_time_le(operations, λ a b => 9) {
@@ -54,7 +56,7 @@ namespace Native {
         }
     }
 
-    fn fib(n: ℕ) → ℕ { (fib_two(n)).fst }
+    fn fib(n: ℕ) → ℕ { fib_two(n).fst }
 
     theorem fib_some(n: ℕ): 1 <= fib(Succ(n)) {
         match n {
@@ -79,9 +81,13 @@ namespace Native {
     }
 
     // What `fib(n + 1) = fib(n) + fib(n - 1)` is for the time. `a` and `b` are the two numbers.
-    theorem two_calls(a, b: ℕ, h: 1 <= a, g: 1 <= b): 4 + (1 + (10 * a - 6)) + (1 + (10 * b - 6)) <= 10 * (b + a) - 6 { by omega }
+    theorem two_calls(a, b: ℕ, h: 1 <= a, g: 1 <= b): 4 + (1 + (10 * a - 6)) + (1 + (10 * b - 6)) <= 10 * (b + a) - 6 {
+        by omega
+    }
 
-    theorem fewer(n: u64, large: 2 <= n.toNat()): (n - 1).toNat() = n.toNat() - 1 ∧ (n - 2).toNat() = n.toNat() - 2 { ⟨by omega, by omega⟩ }
+    theorem fewer(n: u64, large: 2 <= n.toNat()): (n - 1).toNat() = n.toNat() - 1 ∧ (n - 2).toNat() = n.toNat() - 2 {
+        ⟨by omega, by omega⟩
+    }
 
     theorem in_order(a, b, c: ℕ, h: 4 + a + b <= c): a + b + 4 <= c { by omega }
 

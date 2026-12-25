@@ -4,6 +4,7 @@
 // it too. What arrives is the same as with `show` (`tells.hthr`).
 import self::error;
 import self::output;
+import self::paged;
 import self::text;
 import self::thing;
 import self::write;
@@ -38,10 +39,13 @@ fn write_error<W: Write>(out: &mut W, why: Error) → Result<Unit, Error> {
     if words = b"" {
         out.write(b"error ")?;
         write_number(&mut out, why.number)
-    } else { out.write(words) }
+    } else {
+        out.write(words)
+    }
 }
 
 // # The end of a program
+
 // One line that says what went wrong, and in which program: `cat: no space left`. If that can't be written either, there is
 // nobody left to tell.
 fn Errors::line(self: &mut Errors, name: Text, why: Error) {
@@ -74,7 +78,40 @@ fn Errors::status_of(self: &mut Errors, name: Text, failed: u8, answer: Result<U
     }
 }
 
+// # The end behind a page
+
+// The output of a program can wait in a page, and the last of it goes out when `main` is done. If that fails, it is what is
+// told, whatever `main` has said.
+fn Errors::closes<W: Write>(
+    self: &mut Errors,
+    out: &mut Paged<W>,
+    name: Text,
+    failed: u8,
+    said: Result<u8, Error>,
+) → u8 {
+    match out.flush() {
+        Ok(_) => self.status(name, failed, said),
+        Err(why) => self.status(name, failed, Err(why)),
+    }
+}
+
+// The same for a `main` without a status of its own.
+fn Errors::closes_of<W: Write>(
+    self: &mut Errors,
+    out: &mut Paged<W>,
+    name: Text,
+    failed: u8,
+    said: Result<Unit, Error>,
+) → u8 {
+    let answer: Result<u8, Error> := match said {
+        Ok(_) => Ok(0),
+        Err(why) => Err(why),
+    };
+    self.closes(&mut out, name, failed, answer)
+}
+
 // # A program with a heap
+
 // If there is no more memory, it ends with this line and this status.
 fn Errors::out_of_memory(self: &mut Errors) → u8 {
     let _ := self.write(b"out of memory\n");
@@ -92,14 +129,19 @@ fn Thing::Begins(some, all: Thing) → Sort { ∃ rest: List<Linux::Request>, al
 // this promise too.
 fn AllOrOutOfMemory(main, ran: u8 × Output × Errors, why: Sort) → Sort {
     ran = main ∨ ∃ out: Output, ∃ errors: Errors,
-        out.thing.Begins(main.snd.fst.thing) ∧ errors.thing.Begins(main.snd.snd.thing) ∧ ran = (71, (out, (Errors::out_of_memory(errors)).snd)) ∧ why
+        out.thing.Begins(main.snd.fst.thing) ∧ errors.thing.Begins(main.snd.snd.thing) ∧ ran = (71, (out, Errors::out_of_memory(errors).snd)) ∧ why
 }
 
 // How a program ends that had enough memory, or not. In a `main` it stands written out.
 fn Errors::ends(self: &mut Errors, enough: Bool) → u8 { if enough { 0 } else { self.out_of_memory() } }
 
 // For a program that writes nothing to its errors before. `all` is what it would print, and `out` what it has printed.
-theorem ends_so({ why: Sort }, enough: Bool, all, out: Output, errors: Errors, h: (enough = true ∧ out = all) ∨ (enough = false ∧ out.thing.Begins(all.thing) ∧ why)): AllOrOutOfMemory((0, (all, errors)), ((Errors::ends(errors, enough)).fst, (out, (Errors::ends(errors, enough)).snd)), why) {
+theorem ends_so(
+    { why: Sort }, enough: Bool, all, out: Output, errors: Errors,
+    h: (enough = true ∧ out = all) ∨ (enough = false ∧ out.thing.Begins(all.thing) ∧ why),
+):
+    AllOrOutOfMemory((0, (all, errors)), (Errors::ends(errors, enough).fst, (out, Errors::ends(errors, enough).snd)), why)
+{
     match enough {
         true => match h {
             Inl(yes) => {
@@ -110,7 +152,7 @@ theorem ends_so({ why: Sort }, enough: Bool, all, out: Output, errors: Errors, h
         },
         false => match h {
             Inl(no) => impossible_tf(no.left.symm),
-            Inr(some) => Inr(⟨out, ⟨errors, ⟨some.right.left, ⟨[], (append_nil(_)).symm⟩, Refl(), some.right.right⟩⟩⟩),
+            Inr(some) => Inr(⟨out, ⟨errors, ⟨some.right.left, ⟨[], append_nil(_).symm⟩, Refl(), some.right.right⟩⟩⟩),
         },
     }
 }

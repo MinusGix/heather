@@ -22,7 +22,9 @@ import x86::Std::Nat;
 import x86::Std::List::{ List::drop, List::filter, List::take };
 
 namespace MsrList {
-    fn entry(table: Gpr, kind: AccessKind, i: ℕ) → Sem(Loc) { Access::locate(Seg::ds, (<- Registers::gpr(table)) + Bits::ofNat(64, 8 * i), 8, kind) }
+    fn entry(table: Gpr, kind: AccessKind, i: ℕ) → Sem(Loc) {
+        Access::locate(Seg::ds, (<- Registers::gpr(table)) + Bits::ofNat(64, 8 * i), 8, kind)
+    }
 }
 
 // Access the table of values, and return what is left to do with the register.
@@ -71,7 +73,7 @@ namespace MsrList {
                 <- Sem::forM(λ x => x, List::take(ready.length() - waiting, ready));
                 let next <- prepare(t, i);
                 runAhead(t, List::drop(ready.length() - waiting, ready) ++ [next], rest)
-            }
+            },
         }
     }
 

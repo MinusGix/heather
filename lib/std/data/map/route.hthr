@@ -28,6 +28,7 @@ fn Route::along<A: Route, B: Compare>(f: B → A, inj: ∀ x, y: B, f(x) = f(y) 
 }
 
 // # Numbers
+
 namespace Nat {
     // A number has as many bits as it takes to halve it down to 0.
     fn bits(n: ℕ) → List<Bool> decreases n { if h: n = 0 { [] } else { [same(n % 2, 1), ..bits(n / 2)] } }
@@ -39,7 +40,9 @@ namespace Nat {
         }
     }
 
-    theorem halves(n: ℕ): n / 2 + n / 2 + (if same(n % 2, 1) { 1 } else { 0 }) = n { by ground(div_mul_add_mod(n, 2), mod_lt(n, 2, by omega)) }
+    theorem halves(n: ℕ): n / 2 + n / 2 + (if same(n % 2, 1) { 1 } else { 0 }) = n {
+        by ground(div_mul_add_mod(n, 2), mod_lt(n, 2, by omega))
+    }
 
     theorem of_bits_up_to(m, n: ℕ, h: n <= m): of_bits(n.bits()) = n {
         match m generalizing (n, h) {
@@ -60,12 +63,15 @@ namespace Nat {
 
     theorem of_bits_bits(n: ℕ): of_bits(n.bits()) = n { of_bits_up_to(n, n, le_refl(n)) }
 
-    inst fn route → Route<ℕ> { Route { path: bits, path_inj: λ j k h => by ground(of_bits_bits(j), of_bits_bits(k), h) } }
+    inst fn route → Route<ℕ> {
+        Route { path: bits, path_inj: λ j k h => by ground(of_bits_bits(j), of_bits_bits(k), h) }
+    }
 }
 
 inst fn BitVec::route({ n: ℕ }) → Route<BitVec(n)> { Route::along(BitVec::toNat, BitVec::toNat_inj) }
 
 // # Several parts
+
 namespace List {
     // `p`, written so that one sees where it ends, and then `rest`.
     fn part(p, rest: List<Bool>) → List<Bool> {
@@ -143,13 +149,16 @@ inst fn Pair::route<A: Route, B: Route> → Route<A × B> {
 }
 
 // # Text
+
 //
 // A character is its code, and a string is the list of its characters.
 inst fn Char::setoid → Setoid<Char> { Setoid::eq }
 
 inst fn Char::order → Order<Char> { Order::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h) }
 
-inst fn Char::comparable → Compare<Char> { Compare::testing(Compare::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h), λ _ _ => DecEq::decides) }
+inst fn Char::comparable → Compare<Char> {
+    Compare::testing(Compare::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h), λ _ _ => DecEq::decides)
+}
 
 inst fn Char::route → Route<Char> { Route::along(λ c => c.code, λ _ _ => Char::of_code) }
 
@@ -157,11 +166,14 @@ inst fn String::setoid → Setoid<String> { Setoid::eq }
 
 inst fn String::order → Order<String> { Order::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h) }
 
-inst fn String::comparable → Compare<String> { Compare::testing(Compare::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h), λ _ _ => DecEq::decides) }
+inst fn String::comparable → Compare<String> {
+    Compare::testing(Compare::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h), λ _ _ => DecEq::decides)
+}
 
 inst fn String::route → Route<String> { Route::along(λ s => s.chars, λ _ _ => String::of_chars) }
 
 // # Examples
+
 theorem path_of_six: Nat::bits(6) = [false, true, true] { Refl() }
 
 theorem path_of_a_list: [6, 1].path() = [true, false, true, true, true, true, false, true, true, false] { Refl() }

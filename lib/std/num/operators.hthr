@@ -6,27 +6,27 @@ import self::nat;
 
 namespace Operator {
     class Add<A: Sort> {
-        add: A → A → A
+        add: A → A → A,
     }
 
     class Sub<A: Sort> {
-        sub: A → A → A
+        sub: A → A → A,
     }
 
     class Mul<A: Sort> {
-        mul: A → A → A
+        mul: A → A → A,
     }
 
     class Div<A: Sort> {
-        div: A → A → A
+        div: A → A → A,
     }
 
     class Rem<A: Sort> {
-        rem: A → A → A
+        rem: A → A → A,
     }
 
     class Neg<A: Sort> {
-        neg: A → A
+        neg: A → A,
     }
 
     // `x & y`, `x | y` and `x ⊕ y`.
@@ -57,7 +57,7 @@ namespace Operator {
 
     // A type whose values count something, such as an index.
     class Position<A: Sort> {
-        position: A → ℕ
+        position: A → ℕ,
     }
 
     // `for i in n`, which counts from `first` up to `n`.

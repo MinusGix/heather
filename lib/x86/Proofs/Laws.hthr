@@ -11,7 +11,7 @@ import x86::Std::Fin;
 // The tactic `ground` finds these by type and by test.
 class LawfulEq<A>(inst d: DecidableEq<A>) {
     sound: (a, b: A) → d.beq(a, b) → a = b,
-    same: (a: A) → d.beq(a, a)
+    same: (a: A) → d.beq(a, a),
 }
 
 theorem bool_sound(a, b: Bool, h: beq(a, b)): a = b { by ground() }
@@ -20,7 +20,7 @@ theorem bool_same(a: Bool): beq(a, a) { by ground() }
 
 instance LawfulEq<Bool> {
     sound := bool_sound,
-    same := bool_same
+    same := bool_same,
 }
 
 theorem nat_sound(a, b: ℕ, h: beq(a, b)): a = b { same_sound(a, b, h) }
@@ -28,7 +28,7 @@ theorem nat_sound(a, b: ℕ, h: beq(a, b)): a = b { same_sound(a, b, h) }
 theorem same_refl(a: ℕ): same(a, a) {
     match a {
         0 => Refl(),
-        k + 1 with (ih) => ih
+        k + 1 with (ih) => ih,
     }
 }
 
@@ -36,25 +36,38 @@ theorem nat_same(a: ℕ): beq(a, a) { same_refl(a) }
 
 instance LawfulEq<ℕ> {
     sound := nat_sound,
-    same := nat_same
+    same := nat_same,
 }
 
-theorem option_sound<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: Option<A>, h: beq(a, b)): a = b { by ground() }
+theorem option_sound<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: Option<A>, h: beq(a, b)): a = b {
+    by ground()
+}
 
 theorem option_same<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a: Option<A>): beq(a, a) { by ground() }
 
 instance<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>) LawfulEq<Option<A>> {
     sound := option_sound,
-    same := option_same
+    same := option_same,
 }
 
-theorem pair_sound<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>, inst l: LawfulEq<A>, inst m: LawfulEq<B>, a, b: A × B, h: beq(a, b)): a = b { by ground() }
+theorem pair_sound<A, B>(
+    inst d: DecidableEq<A>, inst e: DecidableEq<B>, inst l: LawfulEq<A>, inst m: LawfulEq<B>,
+    a, b: A × B,
+    h: beq(a, b),
+): a = b {
+    by ground()
+}
 
-theorem pair_same<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>, inst l: LawfulEq<A>, inst m: LawfulEq<B>, a: A × B): beq(a, a) { by ground() }
+theorem pair_same<A, B>(
+    inst d: DecidableEq<A>, inst e: DecidableEq<B>, inst l: LawfulEq<A>, inst m: LawfulEq<B>,
+    a: A × B,
+): beq(a, a) {
+    by ground()
+}
 
 instance<A, B>(inst d: DecidableEq<A>, inst e: DecidableEq<B>, inst l: LawfulEq<A>, inst m: LawfulEq<B>) LawfulEq<A × B> {
     sound := pair_sound,
-    same := pair_same
+    same := pair_same,
 }
 
 theorem list_sound<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: List<A>, h: DecidableEq::list(a, b)): a = b {
@@ -62,21 +75,21 @@ theorem list_sound<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: List<A>
         [] => by ground(),
         [x, ..xs] with (ih) => match b {
             [] => by ground(),
-            [y, ..ys] => by ground(ih(ys, by ground()))
-        }
+            [y, ..ys] => by ground(ih(ys, by ground())),
+        },
     }
 }
 
 theorem list_same<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a: List<A>): DecidableEq::list(a, a) {
     match a {
         [] => Refl(),
-        [x, ..xs] with (ih) => by ground(ih)
+        [x, ..xs] with (ih) => by ground(ih),
     }
 }
 
 instance<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>) LawfulEq<List<A>> {
     sound := list_sound,
-    same := list_same
+    same := list_same,
 }
 
 // Steps with equations that say by themselves what they prove.
@@ -91,9 +104,13 @@ namespace Path {
 }
 
 // Two proofs that one number is below another are the same.
-theorem fin_again({ n: ℕ }, i: Fin(n), p: Lt(i.val, n)): i = Fin(val = i.val, isLt = p) { J(λ(q: Lt(i.val, n), e: i.isLt = q) => i = Fin(val = i.val, isLt = q), Refl(), le_unique(Succ(i.val), n, i.isLt, p)) }
+theorem fin_again({ n: ℕ }, i: Fin(n), p: Lt(i.val, n)): i = Fin(val = i.val, isLt = p) {
+    J(λ(q: Lt(i.val, n), e: i.isLt = q) => i = Fin(val = i.val, isLt = q), Refl(), le_unique(Succ(i.val), n, i.isLt, p))
+}
 
-theorem fin_ext({ n: ℕ }, i, j: Fin(n), h: i.val = j.val): i = j { J(λ(k: ℕ, e: i.val = k) => (p: Lt(k, n)) → i = Fin(val = k, isLt = p), fin_again(i), h)(j.isLt) }
+theorem fin_ext({ n: ℕ }, i, j: Fin(n), h: i.val = j.val): i = j {
+    J(λ(k: ℕ, e: i.val = k) => (p: Lt(k, n)) → i = Fin(val = k, isLt = p), fin_again(i), h)(j.isLt)
+}
 
 theorem fin_sound({ n: ℕ }, i, j: Fin(n), h: beq(i, j)): i = j { fin_ext(i, j, nat_sound(i.val, j.val, h)) }
 
@@ -101,7 +118,7 @@ theorem fin_same({ n: ℕ }, i: Fin(n)): beq(i, i) { same_refl(i.val) }
 
 instance({ n: ℕ }) LawfulEq<Fin(n)> {
     sound := fin_sound,
-    same := fin_same
+    same := fin_same,
 }
 
 theorem word_sound({ n: ℕ }, a, b: BitVec(n), h: beq(a, b)): a = b { BitVec::eq_of_eq_bit(n, a, b, h) }
@@ -110,5 +127,5 @@ theorem word_same({ n: ℕ }, a: BitVec(n)): beq(a, a) { same_refl(a.toNat()) }
 
 instance({ n: ℕ }) LawfulEq<BitVec(n)> {
     sound := word_sound,
-    same := word_same
+    same := word_same,
 }

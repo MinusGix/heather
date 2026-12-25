@@ -62,7 +62,7 @@ namespace Fault {
     fn orStuck<α>(x: Option<α>) → Sem(α) {
         match x {
             Some(a) => Sem::pure(a),
-            None => Sem::stuck(Unmodelled::system)
+            None => Sem::stuck(Unmodelled::system),
         }
     }
 

@@ -158,7 +158,8 @@ def value(name):
 def rules(*parts): return [expression(texts) for part in parts for _, texts in value(part)]
 
 
-everywhere = rules("words", "texts", "formats", "names", "numbers", "signs", "blanks")
+PARTS = ("words", "texts", "formats", "names", "numbers", "signs", "blanks")
+everywhere = rules(*PARTS)
 numbered = list(enumerate(everywhere + [expression(["}"])] + rules("after_value")))
 NOTHING, BRACE = len(numbered), len(everywhere)
 START, BEHIND = numbered[:BRACE + 1], numbered[:BRACE] + numbered[BRACE + 1:]
@@ -215,6 +216,34 @@ column = {c: i for i, g in enumerate(groups) for c in g}
 assert len(states) <= 256 and len(groups) <= 64 and NOTHING < 256
 
 
+# The same with whole pieces: where a piece ends, the next state is that of the piece that begins there. 0 where more
+# has to be known: at a character outside of ASCII, behind `f"…{`, and where the end isn't here but further back.
+# The states up to `begins` are those after one character. If a longer text leads to one of them too, it gets a
+# second number, so that `next <= begins` says that a piece has ended.
+RARE = "%?@"  # They share a column with those that begin nothing, so that 64 are enough.
+first = [number[next_state(START, c)] for c in letters]
+kinds = collections.OrderedDict()
+for c in range(128): kinds.setdefault((column[letters[c]], 0 if chr(c) in RARE else first[c]), []).append(c)
+first += [0] * (256 - len(first))
+run_column = [next(i for i, g in enumerate(kinds.values()) if c in g) for c in range(128)] + [63] * 128
+rows = [[number[next_state(s, g[0])] for g in groups] for s in states]
+begins, before = max(first), len(states) - len(behind)
+again = sorted({t for row in rows[1:before] for t in row if 0 < t <= begins})
+FORMAT_START = [kind for part in PARTS for kind, _ in value(part)].index("FormatStart")
+assert len(kinds) <= 63 and before + len(again) <= 256 and set(first) == {*range(begins + 1)}
+
+
+def run_step(s, next, new):
+    if next: return before + again.index(next) if next in again else next
+    return 0 if ends(states[s]) in (NOTHING, FORMAT_START) else new
+
+
+# What the three tables have for a byte: far fewer than 256 different things.
+run_kinds = sorted({(column[letters[b]] if b < 128 else (column[letters[b]] if b < len(letters) else 0), first[b], run_column[b]) for b in range(256)})
+run_states = [*range(before), *again]
+run_rows = [[run_step(s, rows[s][c], new) for c, new in kinds] for s in run_states]
+
+
 # Writing it
 def quoted(text):
     special = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\0": "\\0"}
@@ -229,10 +258,17 @@ def filled(items):
     return "\n".join(lines + [line])
 
 
+def pairs(tuples):
+    lines, line = [], " " * 11
+    for item in map(str, tuples):
+        if len(line) + len(item) + 2 > 118: lines, line = lines + [line], " " * 11
+        line += f" {item},"
+    return "\n".join(lines + [line])
+
+
 def listed(numbers, size): return 'b"' + "".join("\\x%02x" % n for n in numbers + [0] * (size - len(numbers))) + '"'
 
 
-rows = [[number[next_state(s, g[0])] for g in groups] for s in states]
 text = f"""// Where each state of the automaton leads. Made by scripts/lexer-table from the table in token.hthr, and
 // `Automaton::right` says that it is right.
 import std::text::string;
@@ -250,7 +286,7 @@ namespace Automaton {{
     fn begun_behind → List<String> {{ [{", ".join(map(quoted, behind))}] }}
 
     // The state after the first character of a piece, for each letter.
-    fn first → List<u8> {{ {listed([number[next_state(START, c)] for c in letters], 256)} }}
+    fn first → List<u8> {{ {listed(first, 256)} }}
 
     // The rule that can end in each state, or {NOTHING}.
     fn last → List<u8> {{ {listed([ends(s) for s in states] + [NOTHING] * (256 - len(states)), 256)} }}
@@ -269,6 +305,29 @@ namespace Automaton {{
     fn rows → List<List<u8>> {{
         [
 {chr(10).join(f"            {listed(r, 64)}," for r in rows + [[]] * (256 - len(rows)))}
+        ]
+    }}
+
+    // For whole pieces: the column of each byte. Those outside of ASCII have the last one.
+    fn run_column → List<u8> {{ {listed(run_column, 256)} }}
+
+    // The different things that `column`, `first` and `run_column` have for a byte.
+    fn run_kinds → List<(column: u8, first: u8, run_column: u8)> {{
+        [
+{pairs(run_kinds)}
+        ]
+    }}
+
+    // The states that a longer text leads to and one character too. `run` knows them as {before} and so on.
+    fn again → List<u8> {{ {listed(again, len(again))} }}
+
+    // The rule that can end in each state of `run`.
+    fn run_last → List<u8> {{ {listed([ends(states[s]) for s in run_states] + [NOTHING] * (256 - len(run_states)), 256)} }}
+
+    // The next state of `run`. Where a piece ends it is that of the next one, up to {begins}. 0 where `run` stops.
+    fn run_rows → List<List<u8>> {{
+        [
+{chr(10).join(f"            {listed(r, 64)}," for r in run_rows + [[]] * (256 - len(run_rows)))}
         ]
     }}
 }}

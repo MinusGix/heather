@@ -27,7 +27,7 @@ namespace Divides {
             0 => by omega,
             c + 1 => {
                 have parts: n = Succ(c) * k + 0 := by omega;
-                (Nat::div_mod_unique(parts, by omega)).right
+                Nat::div_mod_unique(parts, by omega).right
             },
         }
     }
@@ -180,7 +180,8 @@ theorem Nat::succ_div({ d: ℕ }, pos: 0 < d, n: ℕ): (n + 1) / d = n / d + if 
         rw(found.left, Condition::taken(found.right));
         Refl()
     } else {
-        have found := Nat::div_mod_unique(q := n / d, r := n % d + 1, (by omega: n + 1 = d * (n / d) + (n % d + 1)), by omega);
+        have found :=
+            Nat::div_mod_unique(q := n / d, r := n % d + 1, (by omega: n + 1 = d * (n / d) + (n % d + 1)), by omega);
         have rest: ¬(d ∣ n + 1) := λ h => {
             have none: (n + 1) % d = 0 := h;
             by omega

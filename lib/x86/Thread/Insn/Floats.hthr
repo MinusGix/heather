@@ -52,12 +52,17 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter, List::zip };
 
 // ## Exceptions
+
 namespace Mxcsr {
-    theorem masks_each(masked: FloatExceptions, all: FloatException::all.all(masked.get()), e: FloatException): masked.get(e) {
+    theorem masks_each(
+        masked: FloatExceptions,
+        all: FloatException::all.all(masked.get()),
+        e: FloatException,
+    ): masked.get(e) {
         let get := masked.get();
         have parts: (a, b: Bool) → (a && b) = true → (a = true) × (b = true) := λ a b h => match a {
             true => (Refl(), h),
-            false => impossible_ft(h)
+            false => impossible_ft(h),
         };
         let r1 := parts(get(FloatException::invalid), _, all);
         let r2 := parts(get(FloatException::denormal), _, r1.snd);
@@ -71,24 +76,32 @@ namespace Mxcsr {
             zeroDivide => r3.fst,
             overflow => r4.fst,
             underflow => r5.fst,
-            inexact => r6.fst
+            inexact => r6.fst,
         }
     }
 
-    theorem masks_list(masked: FloatExceptions, all: FloatException::all.all(masked.get()), es: List<FloatException>): es.all(masked.get()) {
+    theorem masks_list(
+        masked: FloatExceptions, all: FloatException::all.all(masked.get()), es: List<FloatException>,
+    ): es.all(masked.get()) {
         match es {
             [] => Refl(),
-            [e, ..rest] with (rec) => map_eq(λ(b: Bool) => b && rest.all(masked.get()), _, _, masks_each(masked, all, e)).trans(rec)
+            [e, ..rest] with (rec) =>
+                map_eq(λ(b: Bool) => b && rest.all(masked.get()), _, _, masks_each(masked, all, e)).trans(rec),
         }
     }
 }
 
 // The code gives `x`, and changes nothing but the raised exceptions.
-fn Flags::Only<α>(env: Env, p: Regs, code: Sem(α), x: α) → Sort { Sigma(λ(c: Mxcsr) => (c.settings() = p.mxcsr.settings()) × (code(env, p) = Prog::ret((x, p with { mxcsr = c })))) }
+fn Flags::Only<α>(env: Env, p: Regs, code: Sem(α), x: α) → Sort {
+    Sigma(λ(c: Mxcsr) => (c.settings() = p.mxcsr.settings()) × (code(env, p) = Prog::ret((x, p with { mxcsr = c }))))
+}
 
 namespace FloatEnv {
     // With every exception masked, raising some sets their flags.
-    theorem raises(env: Env, p: Regs, raised: List<FloatException>, y: Rounding, all: p.mxcsr.masksAll()): Flags::Only(env, p, raiseSimdExceptions(raised, y), ()) {
+    theorem raises(
+        env: Env, p: Regs, raised: List<FloatException>, y: Rounding,
+        all: p.mxcsr.masksAll(),
+    ): Flags::Only(env, p, raiseSimdExceptions(raised, y), ()) {
         let flagged := p.mxcsr.flagging(raised);
         match y {
             sae => (p.mxcsr, (Refl(), Refl())),
@@ -102,24 +115,35 @@ namespace FloatEnv {
                     <- Progress::commitProgress;
                     Sem::raise(if p.cr4.osxmmexcpt { Exception::simdError } else { Exception::invalidOpcode })
                 })(env, p with { mxcsr = p.mxcsr.flagging(es) });
-                have first: last(recorded(early.all(get)), recorded(early.all(get)).all(get)) = last(raised, raised.all(get)) := map_eq(λ(b: Bool) => last(recorded(b), recorded(b).all(get)), _, _, Mxcsr::masks_list(p.mxcsr.masked, all, early));
-                have second: last(raised, raised.all(get)) = last(raised, true) := map_eq(last(raised), _, _, Mxcsr::masks_list(p.mxcsr.masked, all, raised));
+                have first: last(recorded(early.all(get)), recorded(early.all(get)).all(get)) = last(raised, raised.all(get)) :=
+                    map_eq(λ(b: Bool) => last(recorded(b), recorded(b).all(get)), _, _, Mxcsr::masks_list(p.mxcsr.masked, all, early));
+                have second: last(raised, raised.all(get)) = last(raised, true) :=
+                    map_eq(last(raised), _, _, Mxcsr::masks_list(p.mxcsr.masked, all, raised));
                 (flagged, (Refl(), first.trans(second)))
-            }
+            },
         }
     }
 }
 
 // ## Lanes
+
 namespace FloatEnv {
     // `computeLanes`, where `half` says that the results have 16 bits.
-    fn stage({ n, w: ℕ }, half: Bool, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), f: Mxcsr → ℕ → FloatResult(w)) → Sem(Bits(n)) {
+    fn stage(
+        { n, w: ℕ },
+        half: Bool,
+        rounding: Rounding,
+        lanes: List<ℕ>,
+        x: Bits(n),
+        f: Mxcsr → ℕ → FloatResult(w),
+    ) → Sem(Bits(n)) {
         let c := Rounding::apply((<- Sem::regs).mxcsr, rounding);
         let results := List::map(f(c), lanes);
         let raised := List::flatMap(λ y => y.raised, results);
         let asMasked: ℕ → Sem(List<ℕ>) := λ i => {
             let own := f(c, i).raised;
-            let usual := (<- Sem::quirk(Quirk::halfUnderflowAsMasked)) && (! own.contains(FloatException::overflow)) && (own.contains(FloatException::denormal) || (! false));
+            let usual :=
+                (<- Sem::quirk(Quirk::halfUnderflowAsMasked)) && (! own.contains(FloatException::overflow)) && (own.contains(FloatException::denormal) || (! false));
             let outOfRange := own.any([FloatException::overflow, FloatException::underflow].contains());
             Sem::pure(if (<- Sem::usuallyIf(Choice::halfFaultFlagsFree, usual, outOfRange)) { [i] } else { [] })
         };
@@ -129,37 +153,62 @@ namespace FloatEnv {
         Sem::pure(Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, results))))
     }
 
-    theorem computes({ n, w: ℕ }, env: Env, p: Regs, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), f: Mxcsr → ℕ → FloatResult(w), wide: beq(w, 16) = false, all: p.mxcsr.masksAll()): Flags::Only(env, p, computeLanes(rounding, lanes, x, f), Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, List::map(f(Rounding::apply(p.mxcsr, rounding)), lanes))))) {
+    theorem computes(
+        { n, w: ℕ }, env: Env, p: Regs, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), f: Mxcsr → ℕ → FloatResult(w),
+        wide: beq(w, 16) = false, all: p.mxcsr.masksAll(),
+    ):
+        Flags::Only(env, p, computeLanes(rounding, lanes, x, f), Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, List::map(f(Rounding::apply(p.mxcsr, rounding)), lanes)))))
+    {
         let results := List::map(f(Rounding::apply(p.mxcsr, rounding)), lanes);
         let y := Lanes::setLanes(x, lanes.zip(List::map(λ y => y.value, results)));
         let r := raises(env, p, List::flatMap(λ y => y.raised, results) ++ [], rounding, all);
-        have at: stage(beq(w, 16), rounding, lanes, x, f)(env, p) = stage(false, rounding, lanes, x, f)(env, p) := map_eq(λ(half: Bool) => stage(half, rounding, lanes, x, f)(env, p), _, _, wide);
+        have at: stage(beq(w, 16), rounding, lanes, x, f)(env, p) = stage(false, rounding, lanes, x, f)(env, p) :=
+            map_eq(λ(half: Bool) => stage(half, rounding, lanes, x, f)(env, p), _, _, wide);
         (r.fst, (r.snd.fst, at.trans(map_eq(λ(t: Prog<Unit × Regs>) => t.bind(λ z => Prog::ret((y, z.snd))), _, _, r.snd.snd))))
     }
 }
 
 namespace Lanes {
     // What the lanes hold, computed with the settings alone.
-    theorem values({ w: ℕ }, f, g: ℕ → FloatResult(w), same: (i: ℕ) → (f(i)).value = (g(i)).value, lanes: List<ℕ>): List::map(λ(y: FloatResult(w)) => y.value, List::map(f, lanes)) = List::map(λ i => (g(i)).value, lanes) {
+    theorem values({ w: ℕ }, f, g: ℕ → FloatResult(w), same: (i: ℕ) → f(i).value = g(i).value, lanes: List<ℕ>):
+        List::map(λ(y: FloatResult(w)) => y.value, List::map(f, lanes)) = List::map(λ i => g(i).value, lanes)
+    {
         match lanes {
             [] => Refl(),
-            [i, ..rest] with (rec) => map_eq(λ(y: Bits(w)) => [y, ..List::map(λ(y: FloatResult(w)) => y.value, List::map(f, rest))], _, _, same(i)).trans(map_eq(λ(ys: List<Bits(w)>) => [(g(i)).value, ..ys], _, _, rec))
+            [i, ..rest] with (rec) =>
+                map_eq(λ(y: Bits(w)) => [y, ..List::map(λ(y: FloatResult(w)) => y.value, List::map(f, rest))], _, _, same(i)).trans(map_eq(λ(ys: List<Bits(w)>) => [g(i).value, ..ys], _, _, rec)),
         }
     }
 }
 
 namespace Follows {
     // The registers with other flags in MXCSR.
-    theorem registers_flagged(v: View, p: Regs, h: View::Registers(v, p), c: Mxcsr, same: c.settings() = p.mxcsr.settings()): View::Registers(v, p with { mxcsr = c }) {
+    theorem registers_flagged(
+        v: View, p: Regs,
+        h: View::Registers(v, p),
+        c: Mxcsr,
+        same: c.settings() = p.mxcsr.settings(),
+    ): View::Registers(v, p with { mxcsr = c }) {
         let q := p with { mxcsr = c };
-        have kept: Regs::kept(q) = v.kept := map_eq(λ(c: Mxcsr) => (Regs::kept(p)) with { mxcsr = c }, _, _, same).trans(h.kept);
+        have kept: Regs::kept(q) = v.kept :=
+            map_eq(λ(c: Mxcsr) => (Regs::kept(p)) with { mxcsr = c }, _, _, same).trans(h.kept);
         registers_at(v, q, user_at(q, map_eq(λ(r: Regs) => r with { mxcsr = c }, p, Regs::asUser(p), h.user.switches), h.user.host), h.gpr, h.flags, h.rip, h.vec, kept)
     }
 
-    theorem working_flagged({ cx: Running }, v: View, p: Regs, w: Working(cx, v, p), c: Mxcsr, same: c.settings() = p.mxcsr.settings()): Working(cx, v, p with { mxcsr = c }) { working_at(v, p with { mxcsr = c }, w.switches, registers_flagged(v, p, w.regs, c, same)) }
+    theorem working_flagged(
+        { cx: Running }, v: View, p: Regs,
+        w: Working(cx, v, p),
+        c: Mxcsr,
+        same: c.settings() = p.mxcsr.settings(),
+    ): Working(cx, v, p with { mxcsr = c }) {
+        working_at(v, p with { mxcsr = c }, w.switches, registers_flagged(v, p, w.regs, c, same))
+    }
 
     // Code that only raises exceptions, none of which faults.
-    theorem flags_only<α>({ cx: Running }, { b: Bool }, v: View, code: Sem(α), x: α, h: (p: Regs) → p.mxcsr.settings() = v.kept.mxcsr → Flags::Only(cx.env, p, code, x)): From(cx, b, b, v, code, λ _ => Act::pure(x)) {
+    theorem flags_only<α>(
+        { cx: Running }, { b: Bool }, v: View, code: Sem(α), x: α,
+        h: (p: Regs) → p.mxcsr.settings() = v.kept.mxcsr → Flags::Only(cx.env, p, code, x),
+    ): From(cx, b, b, v, code, λ _ => Act::pure(x)) {
         λ p s m w same clean _ => {
             let r := h(p, map_eq(λ(k: Kept) => k.mxcsr, _, _, w.regs.kept));
             eq_subst_r(λ(t: Prog<α × Regs>) => Prog::Runs(cx.own, cx.frames.place(), λ a s m => Sigma(λ(u: Undefined) => Good<_>(cx, b, Act::pure(x)(v), a, s, m)), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m), r.snd.snd.symm, (Undefined::some, Good(value = Refl(), regs = working_flagged(v, p, w, r.fst, r.snd.fst), mem = same, clean = clean)))
@@ -167,50 +216,81 @@ namespace Follows {
     }
 
     // What the first part needs is known from the start.
-    theorem given<α, β>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(β), x: Act(α), y: α → Undefined → Act(β), same: (x(v)).view = v, h: Meets(cx.own, (x(v)).needs) → From(cx, a, b, v, code, y((x(v)).value))): From(cx, a, b, v, code, λ u => x.bind(λ r => y(r, u))) {
+    theorem given<α, β>(
+        { cx: Running }, { a, b: Bool }, v: View, code: Sem(β), x: Act(α), y: α → Undefined → Act(β),
+        same: x(v).view = v,
+        h: Meets(cx.own, x(v).needs) → From(cx, a, b, v, code, y(x(v).value)),
+    ): From(cx, a, b, v, code, λ u => x.bind(λ r => y(r, u))) {
         λ p s m w eq clean met => {
-            let v' := (x(v)).view;
-            let first := (each_append((x(v)).needs, _, met(Undefined::some))).fst;
-            have next: From(cx, a, b, v', code, y((x(v)).value)) := eq_subst_r(λ(z: View) => From(cx, a, b, z, code, y((x(v)).value)), same, h(first));
+            let v' := x(v).view;
+            let first := each_append(x(v).needs, _, met(Undefined::some)).fst;
+            have next: From(cx, a, b, v', code, y(x(v).value)) :=
+                eq_subst_r(λ(z: View) => From(cx, a, b, z, code, y(x(v).value)), same, h(first));
             have w': Working(cx, v', p) := eq_subst_r(λ(z: View) => Working(cx, z, p), same, w);
             have eq': SameBytes(m, v'.mem) := eq_subst_r(λ(z: View) => SameBytes(m, z.mem), same.symm, eq);
-            Prog::runs_mono(own := cx.own, λ z s' m' k => (k.fst, joined(x, y, v, (x(v)).value, Refl(), k.fst, z, s', m', k.snd)), λ _ _ _ k => k, code(cx.env, p), s, m, next(p, s, m, w', eq', clean, λ u => (each_append((x(v)).needs, _, met(u))).snd))
+            Prog::runs_mono(own := cx.own, λ z s' m' k => (k.fst, joined(x, y, v, x(v).value, Refl(), k.fst, z, s', m', k.snd)), λ _ _ _ k => k, code(cx.env, p), s, m, next(p, s, m, w', eq', clean, λ u => each_append(x(v).needs, _, met(u)).snd))
         }
     }
 
     // The same code, for a proof that knows its needs already.
-    theorem settled<α>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x: Act(α), same: (x(v)).view = v, met: Meets(cx.own, (x(v)).needs), h: From(cx, a, b, v, code, λ _ => x)): From(cx, a, b, v, code, λ _ => Act::pure((x(v)).value)) { λ p s m w eq clean _ => Prog::runs_mono(own := cx.own, λ z s' m' k => (k.fst, relabel(x(v), Outcome(value = (x(v)).value, view = v, needs = []), Refl(), same, k.snd)), λ _ _ _ k => k, code(cx.env, p), s, m, h(p, s, m, w, eq, clean, λ _ => met)) }
+    theorem settled<α>(
+        { cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x: Act(α),
+        same: x(v).view = v,
+        met: Meets(cx.own, x(v).needs),
+        h: From(cx, a, b, v, code, λ _ => x),
+    ): From(cx, a, b, v, code, λ _ => Act::pure(x(v).value)) {
+        λ p s m w eq clean _ => Prog::runs_mono(own := cx.own, λ z s' m' k => (k.fst, relabel(x(v), Outcome(value = x(v).value, view = v, needs = []), Refl(), same, k.snd)), λ _ _ _ k => k, code(cx.env, p), s, m, h(p, s, m, w, eq, clean, λ _ => met))
+    }
 }
 
 namespace Act {
     // The result of the lanes, for an operand and the settings that are known.
-    fn floated(a: FloatAsk, t: Words(a.widths), y: Bits(a.from.bits())) → Act(Bits(a.n)) { settings.bind(λ c => pure(a.value(c, y, t))) }
+    fn floated(a: FloatAsk, t: Words(a.widths), y: Bits(a.from.bits())) → Act(Bits(a.n)) {
+        settings.bind(λ c => pure(a.value(c, y, t)))
+    }
 }
 
 namespace Follows {
     // Lanes whose values are those of `each`, where every exception is masked.
-    theorem lanes({ cx: Running }, { b: Bool }, a: FloatAsk, t: Words(a.widths), y: Bits(a.from.bits()), f: Mxcsr → ℕ → FloatResult(a.w), same: (c: Mxcsr, i: ℕ) → (f(c, i)).value = (a.each(t, y, c, i)).value, v: View): From(cx, b, b, v, FloatEnv::computeLanes(a.rounding, a.lanes, a.rest(t), f), λ _ => Act::floated(a, t, y)) {
+    theorem lanes(
+        { cx: Running }, { b: Bool }, a: FloatAsk, t: Words(a.widths), y: Bits(a.from.bits()),
+        f: Mxcsr → ℕ → FloatResult(a.w),
+        same: (c: Mxcsr, i: ℕ) → f(c, i).value = a.each(t, y, c, i).value,
+        v: View,
+    ): From(cx, b, b, v, FloatEnv::computeLanes(a.rounding, a.lanes, a.rest(t), f), λ _ => Act::floated(a, t, y)) {
         let code := FloatEnv::computeLanes(a.rounding, a.lanes, a.rest(t), f);
         let settings := v.kept.mxcsr;
         given(cx := cx, a := b, b := b, v, code, Act::settings, λ c _ => Act::pure(a.value(c, y, t)), Refl(), λ met => flags_only(cx := cx, b := b, v, code, a.value(settings, y, t), λ p kept => {
             have all: p.mxcsr.masksAll() := map_eq(Mxcsr::masksAll, _, _, kept).trans(met.fst);
             let now := Rounding::apply(p.mxcsr, a.rounding);
             let known := Rounding::apply(settings, a.rounding);
-            have controls: now.settings() = known := Rounding::steady(p.mxcsr, a.rounding).trans(map_eq(λ(c: Mxcsr) => Rounding::apply(c, a.rounding), _, _, kept));
-            have each: (i: ℕ) → (f(now, i)).value = (a.each(t, y, known, i)).value := λ i => same(now, i).trans(map_eq(λ(r: FloatResult(a.w)) => r.value, _, _, a.steady(t, y, now, i).symm).trans(map_eq(λ(c: Mxcsr) => (a.each(t, y, c, i)).value, _, _, controls)));
-            have result: Lanes::setLanes(a.rest(t), a.lanes.zip(List::map(λ y => y.value, List::map(f(now), a.lanes)))) = a.value(settings, y, t) := map_eq(λ(ys: List<Bits(a.w)>) => Lanes::setLanes(a.rest(t), a.lanes.zip(ys)), _, _, Lanes::values(f(now), a.each(t, y, known), each, a.lanes)).trans(Made::is(widths := [a.from.bits(), ..a.widths], FloatLanes::result(a.lanes, a.rest, a.each, known), (y, t)).symm);
+            have controls: now.settings() = known :=
+                Rounding::steady(p.mxcsr, a.rounding).trans(map_eq(λ(c: Mxcsr) => Rounding::apply(c, a.rounding), _, _, kept));
+            have each: (i: ℕ) → f(now, i).value = a.each(t, y, known, i).value :=
+                λ i => same(now, i).trans(map_eq(λ(r: FloatResult(a.w)) => r.value, _, _, a.steady(t, y, now, i).symm).trans(map_eq(λ(c: Mxcsr) => a.each(t, y, c, i).value, _, _, controls)));
+            have result: Lanes::setLanes(a.rest(t), a.lanes.zip(List::map(λ y => y.value, List::map(f(now), a.lanes)))) = a.value(settings, y, t) :=
+                map_eq(λ(ys: List<Bits(a.w)>) => Lanes::setLanes(a.rest(t), a.lanes.zip(ys)), _, _, Lanes::values(f(now), a.each(t, y, known), each, a.lanes)).trans(Made::is(widths := [a.from.bits(), ..a.widths], FloatLanes::result(a.lanes, a.rest, a.each, known), (y, t)).symm);
             eq_subst_r(λ(x: Bits(a.n)) => Flags::Only(cx.env, p, code, x), result, FloatEnv::computes(cx.env, p, a.rounding, a.lanes, a.rest(t), f, a.wide, all))
         }))
     }
 }
 
 // ## An operand that is read twice
+
 // Whatever this code does, a page fault that comes after it is one from which the instruction may
 // start again.
-fn Settles(cx: Running, code: Sem(Unit)) → Sort { (p: Regs, e: Exception, s: Regs, m: Bytewise) → Refused(cx.own, cx.again, cx.env.start, e, s, m) → Prog::Runs(cx.own, cx.frames.place(), λ _ s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), code(cx.env, p), s, m) }
+fn Settles(cx: Running, code: Sem(Unit)) → Sort {
+    (p: Regs, e: Exception, s: Regs, m: Bytewise) → Refused(cx.own, cx.again, cx.env.start, e, s, m) → Prog::Runs(cx.own, cx.frames.place(), λ _ s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), code(cx.env, p), s, m)
+}
 
 namespace Settles {
-    theorem refused_flagged(cx: Running, e: Exception, s: Regs, m: Bytewise, h: Refused(cx.own, cx.again, cx.env.start, e, s, m), es: List<FloatException>): Refused(cx.own, cx.again, cx.env.start, e, s with { mxcsr = s.mxcsr.flagging(es) }, m) { Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = Ends(view = h.again.view, switches = h.again.switches, regs = Follows::registers_flagged(h.again.view, s, h.again.regs, s.mxcsr.flagging(es), Refl()), mem = h.again.mem, post = h.again.post)) }
+    theorem refused_flagged(
+        cx: Running, e: Exception, s: Regs, m: Bytewise,
+        h: Refused(cx.own, cx.again, cx.env.start, e, s, m),
+        es: List<FloatException>,
+    ): Refused(cx.own, cx.again, cx.env.start, e, s with { mxcsr = s.mxcsr.flagging(es) }, m) {
+        Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = Ends(view = h.again.view, switches = h.again.switches, regs = Follows::registers_flagged(h.again.view, s, h.again.regs, s.mxcsr.flagging(es), Refl()), mem = h.again.mem, post = h.again.post))
+    }
 
     // Some flags may be set for good.
     theorem may_flag(cx: Running, es: List<FloatException>, y: Rounding): Settles(cx, FloatEnv::mayFlag(es, y)) {
@@ -221,28 +301,38 @@ namespace Settles {
                 let Fault := λ(e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
                 have one: (b: Bool) → Prog::Runs(cx.own, cx.frames.place(), λ _ s m => Fault(e, s, m), Fault, Sem::when(b, Sem::persist(save(x)))(cx.env, p), s, m) := λ b => match b {
                     true => (Refl(), refused_flagged(cx, e, s, m, h, [x])),
-                    false => h
+                    false => h,
                 };
                 Prog::runs_bind(own := cx.own, place := cx.frames.place(), done := λ _ s m => Fault(e, s, m), fault := Fault, λ r => Sem::forM(λ e => Sem::persist(save(e)).maybe(), rest)(cx.env, r.snd), Sem::persist(save(x)).maybe()(cx.env, p), s, m, Prog::runs_mono(own := cx.own, λ r s' m' k => rec(r.snd, e, s', m', k), λ _ _ _ k => k, Sem::persist(save(x)).maybe()(cx.env, p), s, m, λ _ _ => one(_)))
-            }
+            },
         };
         match y {
             mxcsr => each(es),
             masked => each(es),
             sae => λ _ _ _ _ h => h,
-            static(_) => λ _ _ _ _ h => h
+            static(_) => λ _ _ _ _ h => h,
         }
     }
 }
 
 namespace Prog {
     // What a function makes of the result.
-    theorem runs_map<α, β>({ own: Rights }, { place: Placement }, { done: β → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, f: α → β, t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, λ a => done(f(a)), fault, t, r, m)): Runs(own, place, done, fault, t.bind(λ a => ret(f(a))), r, m) { runs_bind(own := own, place := place, done := done, fault := fault, λ a => ret(f(a)), t, r, m, h) }
+    theorem runs_map<α, β>(
+        { own: Rights }, { place: Placement }, { done: β → Regs → Bytewise → Sort },
+        { fault: Exception → Regs → Bytewise → Sort }, f: α → β, t: Prog<α>, r: Regs, m: Bytewise,
+        h: Runs(own, place, λ a => done(f(a)), fault, t, r, m),
+    ): Runs(own, place, done, fault, t.bind(λ a => ret(f(a))), r, m) {
+        runs_bind(own := own, place := place, done := done, fault := fault, λ a => ret(f(a)), t, r, m, h)
+    }
 }
 
 namespace Follows {
     // The code of a page fault runs first, and then the fault is raised again.
-    theorem before_fault<α>({ cx: Running }, { b: Bool }, v: View, code: Sem(α), flag: Sem(Unit), x: Act(α), quiet: Settles(cx, flag), h: From(cx, b, b, v, code, λ _ => x)): From(cx, b, b, v, code.beforeFault(flag), λ _ => x) {
+    theorem before_fault<α>(
+        { cx: Running }, { b: Bool }, v: View, code: Sem(α), flag: Sem(Unit), x: Act(α),
+        quiet: Settles(cx, flag),
+        h: From(cx, b, b, v, code, λ _ => x),
+    ): From(cx, b, b, v, code.beforeFault(flag), λ _ => x) {
         λ p s m w eq clean met => {
             let own := cx.own;
             let place := cx.frames.place();
@@ -250,11 +340,13 @@ namespace Follows {
             let Fault := λ(e: Exception, s: Regs, m: Bytewise) => Refused(own, cx.again, cx.env.start, e, s, m);
             let ends := λ(r: Sum<Exception, α × Regs>, q: Regs) => (match r {
                 inl(e) => flag.bind(λ _ => Sem::raise(e)),
-                inr(z) => Sem::modifyRegs(λ _ => z.snd).bind(λ _ => Sem::pure(z.fst))
+                inr(z) => Sem::modifyRegs(λ _ => z.snd).bind(λ _ => Sem::pure(z.fst)),
             })(cx.env, q);
-            let Caught := λ(r: Sum<Exception, α × Regs>, s: Regs, m: Bytewise) => Prog::Runs(own, place, Done, Fault, ends(r, p), s, m);
+            let Caught :=
+                λ(r: Sum<Exception, α × Regs>, s: Regs, m: Bytewise) => Prog::Runs(own, place, Done, Fault, ends(r, p), s, m);
             let both := code(cx.env, p).bind(λ z => Prog::ret(((z.fst, z.snd), z.snd))).bind(λ z => Prog::ret(z.fst));
-            have inside: Prog::Runs(own, place, λ z s m => Caught(Sum::inr(z), s, m), λ e s m => Caught(Sum::inl(e), s, m), both, s, m) := Prog::runs_bind(own := own, place := place, λ z => Prog::ret(z.fst), code(cx.env, p).bind(λ z => Prog::ret(((z.fst, z.snd), z.snd))), s, m, Prog::runs_bind(own := own, place := place, λ z => Prog::ret(((z.fst, z.snd), z.snd)), code(cx.env, p), s, m, Prog::runs_mono(own := own, λ z s' m' k => k, λ e s' m' k => Prog::runs_bind(own := own, place := place, done := Done, fault := Fault, λ r => Sem::raise(e)(cx.env, r.snd), flag(cx.env, p), s', m', Prog::runs_mono(own := own, λ _ _ _ k => k, λ _ _ _ k => k, flag(cx.env, p), s', m', quiet(p, e, s', m', k))), code(cx.env, p), s, m, h(p, s, m, w, eq, clean, met))));
+            have inside: Prog::Runs(own, place, λ z s m => Caught(Sum::inr(z), s, m), λ e s m => Caught(Sum::inl(e), s, m), both, s, m) :=
+                Prog::runs_bind(own := own, place := place, λ z => Prog::ret(z.fst), code(cx.env, p).bind(λ z => Prog::ret(((z.fst, z.snd), z.snd))), s, m, Prog::runs_bind(own := own, place := place, λ z => Prog::ret(((z.fst, z.snd), z.snd)), code(cx.env, p), s, m, Prog::runs_mono(own := own, λ z s' m' k => k, λ e s' m' k => Prog::runs_bind(own := own, place := place, done := Done, fault := Fault, λ r => Sem::raise(e)(cx.env, r.snd), flag(cx.env, p), s', m', Prog::runs_mono(own := own, λ _ _ _ k => k, λ _ _ _ k => k, flag(cx.env, p), s', m', quiet(p, e, s', m', k))), code(cx.env, p), s, m, h(p, s, m, w, eq, clean, met))));
             Prog::runs_bind(own := own, place := place, done := Done, fault := Fault, λ r => ends(r.fst, r.snd), both.attempt().bind(λ r => Prog::ret((r, p))), s, m, Prog::runs_map(own := own, place := place, done := λ r s m => Prog::Runs(own, place, Done, Fault, ends(r.fst, r.snd), s, m), fault := Fault, λ r => (r, p), both.attempt(), s, m, Prog::runs_attempt(own := own, place := place, done := Caught, fault := Fault, both, s, m, inside)))
         }
     }
@@ -262,44 +354,53 @@ namespace Follows {
 
 // An operand is only read.
 namespace Act {
-    theorem bind_view({ α, β: Sort }, x: Act(α), y: α → Act(β), v: View, h: (x(v)).view = v, g: (a: α) → (y(a)(v)).view = v): (x.bind(y)(v)).view = v { map_eq(λ(w: View) => (y((x(v)).value)(w)).view, _, _, h).trans(g((x(v)).value)) }
+    theorem bind_view(
+        { α, β: Sort }, x: Act(α), y: α → Act(β), v: View,
+        h: x(v).view = v,
+        g: (a: α) → y(a)(v).view = v,
+    ): x.bind(y)(v).view = v {
+        map_eq(λ(w: View) => y(x(v).value)(w).view, _, _, h).trans(g(x(v).value))
+    }
 
-    theorem part_view(w: Span, r: VReg, v: View): (part(w, r)(v)).view = v {
-        have by_reg: (o: Option<Xmm>) → (partOf(o, w, v)).view = v := λ o => match o {
+    theorem part_view(w: Span, r: VReg, v: View): part(w, r)(v).view = v {
+        have by_reg: (o: Option<Xmm>) → partOf(o, w, v).view = v := λ o => match o {
             Some(_) => Refl(),
-            None => Refl()
+            None => Refl(),
         };
         by_reg(Xmm::of(r))
     }
 
-    theorem unmasked_view({ α: Sort }, z: Masking, a: α, x: Act(α), v: View, h: (x(v)).view = v): (unmasked(z, a, x)(v)).view = v {
+    theorem unmasked_view(
+        { α: Sort }, z: Masking, a: α, x: Act(α), v: View,
+        h: x(v).view = v,
+    ): unmasked(z, a, x)(v).view = v {
         match z {
             none => h,
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem source_view(s: VecShape::Shape, w: Span, x: VecSource, v: View): (readSource(s, w, x)(v)).view = v {
+    theorem source_view(s: VecShape::Shape, w: Span, x: VecSource, v: View): readSource(s, w, x)(v).view = v {
         match x {
             reg(r) => part_view(w, r, v),
             mem(a) => {
                 let c := beq(s.encoding, Encoding::legacy) && beq(w.bits(), 128);
                 let load := λ(_: Unit) => address(a).bind(loadSpan(w));
-                have aligned: (c: Bool) → (sseAligned(c, a)(v)).view = v := λ c => match c {
+                have aligned: (c: Bool) → sseAligned(c, a)(v).view = v := λ c => match c {
                     true => address_view(a, v),
-                    false => Refl()
+                    false => Refl(),
                 };
                 unmasked_view(s.masking, bv(0, w.bits()), sseAligned(c, a).bind(load), v, bind_view(sseAligned(c, a), load, v, aligned(c), λ _ => address_view(a, v)))
             },
-            broadcast(_) => Refl()
+            broadcast(_) => Refl(),
         }
     }
 
-    theorem scalar_view(s: VecShape::Shape, x: VecSource, v: View): (readScalar(s, x)(v)).view = v {
+    theorem scalar_view(s: VecShape::Shape, x: VecSource, v: View): readScalar(s, x)(v).view = v {
         match x {
             reg(r) => part_view(Span::low(s.lane), r, v),
             mem(a) => unmasked_view(s.masking, bv(0, s.lane.bits()), readMem(s.lane, a), v, address_view(a, v)),
-            broadcast(_) => Refl()
+            broadcast(_) => Refl(),
         }
     }
 }
@@ -308,7 +409,16 @@ theorem Bits::same_twice({ n: ℕ }, x: Bits(n)): bne(x, x) = false { map_eq(λ(
 
 namespace FloatEnv {
     // `computeFrom` after the first read, where `twice` says whether the operand is read again.
-    fn compute({ n, w, k: ℕ }, rounding: Rounding, lanes: List<ℕ>, x: Bits(n), read: Sem(Bits(k)), f: Bits(k) → Mxcsr → ℕ → FloatResult(w), first: Bits(k), twice: Bool) → Sem(Bits(n)) {
+    fn compute(
+        { n, w, k: ℕ },
+        rounding: Rounding,
+        lanes: List<ℕ>,
+        x: Bits(n),
+        read: Sem(Bits(k)),
+        f: Bits(k) → Mxcsr → ℕ → FloatResult(w),
+        first: Bits(k),
+        twice: Bool,
+    ) → Sem(Bits(n)) {
         if twice {
             let masked := (<- Sem::regs).mxcsr.allMasked();
             let raised := List::flatMap(λ i => f(first, masked, i).raised, lanes);
@@ -316,59 +426,89 @@ namespace FloatEnv {
             let second <- read.beforeFault(flag);
             <- Sem::when(bne(first, second), flag);
             computeLanes(rounding, lanes, x, λ c i => f(second, c, i).after(f(first, c, i)))
-        } else { computeLanes(rounding, lanes, x, f(first)) }
+        } else {
+            computeLanes(rounding, lanes, x, f(first))
+        }
     }
 }
 
 namespace FloatRead {
     // The code of the model for each kind of operand.
-    fn computes({ n, w: ℕ }, r: FloatRead, rounding: Rounding, lanes: List<ℕ>, rest: Bits(n), f: Bits(r.bits()) → Mxcsr → ℕ → FloatResult(w)) → Sem(Bits(n)) {
+    fn computes(
+        { n, w: ℕ },
+        r: FloatRead,
+        rounding: Rounding,
+        lanes: List<ℕ>,
+        rest: Bits(n),
+        f: Bits(r.bits()) → Mxcsr → ℕ → FloatResult(w),
+    ) → Sem(Bits(n)) {
         match r generalizing (f) {
             nowhere => FloatEnv::computeLanes(rounding, lanes, rest, f(bv(0, 0))),
             source(s, w, x) => FloatEnv::computeFrom(rounding, lanes, rest, VecOperand::readSource(s, w.bits()), x, f),
-            scalar(s, x) => FloatEnv::computeFrom(rounding, lanes, rest, VecOperand::readScalar(s), x, f)
+            scalar(s, x) => FloatEnv::computeFrom(rounding, lanes, rest, VecOperand::readScalar(s), x, f),
         }
     }
 }
 
 namespace FloatAsk {
-    fn model(a: FloatAsk, t: Words(a.widths)) → Sem(Bits(a.n)) { a.from.computes(a.rounding, a.lanes, a.rest(t), a.each(t)) }
+    fn model(a: FloatAsk, t: Words(a.widths)) → Sem(Bits(a.n)) {
+        a.from.computes(a.rounding, a.lanes, a.rest(t), a.each(t))
+    }
 }
 
 namespace Follows {
     // The lanes, once the operand is known. If it is read again, it is still the same.
-    theorem compute({ cx: Running }, a: FloatAsk, t: Words(a.widths), read: Sem(Bits(a.from.bits())), first: Bits(a.from.bits()), v: View, again: From(cx, false, false, v, read, λ _ => Act::pure(first)), twice: Bool): From(cx, false, false, v, FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first, twice), λ _ => Act::floated(a, t, first)) {
+    theorem compute(
+        { cx: Running }, a: FloatAsk, t: Words(a.widths), read: Sem(Bits(a.from.bits())), first: Bits(a.from.bits()),
+        v: View,
+        again: From(cx, false, false, v, read, λ _ => Act::pure(first)),
+        twice: Bool,
+    ):
+        From(cx, false, false, v, FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first, twice), λ _ => Act::floated(a, t, first))
+    {
         match twice {
             false => lanes(cx := cx, b := false, a, t, first, a.each(t, first), λ _ _ => Refl(), v),
             true => λ p s m w same clean => {
-                let raised := List::flatMap(λ i => (a.each(t, first, p.mxcsr.allMasked(), i)).raised, a.lanes);
+                let raised := List::flatMap(λ i => a.each(t, first, p.mxcsr.allMasked(), i).raised, a.lanes);
                 let es := List::filter(raised.contains(), FloatException::all);
                 let flag := FloatEnv::mayFlag(es, a.rounding);
-                let last := λ(second: Bits(a.from.bits())) => FloatEnv::computeLanes(a.rounding, a.lanes, a.rest(t), λ c i => a.each(t, second, c, i).after(a.each(t, first, c, i)));
+                let last :=
+                    λ(second: Bits(a.from.bits())) => FloatEnv::computeLanes(a.rounding, a.lanes, a.rest(t), λ c i => a.each(t, second, c, i).after(a.each(t, first, c, i)));
                 let next := λ(b: Bool, second: Bits(a.from.bits())) => Sem::when(b, flag).bind(λ _ => last(second));
                 let does := λ(_: Bits(a.from.bits())) => λ(_: Undefined) => Act::floated(a, t, first);
                 have none: bne(first, first) = false := Bits::same_twice(first);
-                have after: From(cx, false, false, v, next(bne(first, first), first), does(first)) := eq_subst_r(λ(b: Bool) => From(cx, false, false, v, next(b, first), does(first)), none.symm, lanes(cx := cx, b := false, a, t, first, λ c i => a.each(t, first, c, i).after(a.each(t, first, c, i)), λ _ _ => Refl(), v));
-                have whole: From(cx, false, false, v, read.beforeFault(flag).bind(λ second => next(bne(first, second), second)), λ _ => Act::floated(a, t, first)) := step(cx := cx, a := false, b := false, c := false, read.beforeFault(flag), λ second => next(bne(first, second), second), Act::pure(first), does, v, before_fault(cx := cx, b := false, v, read, flag, Act::pure(first), Settles::may_flag(cx, es, a.rounding), again), after);
+                have after: From(cx, false, false, v, next(bne(first, first), first), does(first)) :=
+                    eq_subst_r(λ(b: Bool) => From(cx, false, false, v, next(b, first), does(first)), none.symm, lanes(cx := cx, b := false, a, t, first, λ c i => a.each(t, first, c, i).after(a.each(t, first, c, i)), λ _ _ => Refl(), v));
+                have whole: From(cx, false, false, v, read.beforeFault(flag).bind(λ second => next(bne(first, second), second)), λ _ => Act::floated(a, t, first)) :=
+                    step(cx := cx, a := false, b := false, c := false, read.beforeFault(flag), λ second => next(bne(first, second), second), Act::pure(first), does, v, before_fault(cx := cx, b := false, v, read, flag, Act::pure(first), Settles::may_flag(cx, es, a.rounding), again), after);
                 whole(p, s, m, w, same, clean)
-            }
+            },
         }
     }
 }
 
 namespace Follows {
-    theorem from_operand(cx: Running, a: FloatAsk, t: Words(a.widths), read: Sem(Bits(a.from.bits())), x: VecSource, same: (v: View) → (Act::readFloat(a.from)(v)).view = v, h: Follows(cx, false, false, read, λ _ => Act::readFloat(a.from))): Follows(cx, false, false, read.bind(λ first => x.mayReload().bind(FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first))), λ _ => Act::float(a, t)) {
+    theorem from_operand(
+        cx: Running, a: FloatAsk, t: Words(a.widths), read: Sem(Bits(a.from.bits())), x: VecSource,
+        same: (v: View) → Act::readFloat(a.from)(v).view = v,
+        h: Follows(cx, false, false, read, λ _ => Act::readFloat(a.from)),
+    ):
+        Follows(cx, false, false, read.bind(λ first => x.mayReload().bind(FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first))), λ _ => Act::float(a, t))
+    {
         λ v => {
-            let rest := λ(first: Bits(a.from.bits())) => x.mayReload().bind(FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first));
+            let rest :=
+                λ(first: Bits(a.from.bits())) => x.mayReload().bind(FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first));
             given(cx := cx, a := false, b := false, v, read.bind(rest), Act::readFloat(a.from), λ y _ => Act::floated(a, t, y), same(v), λ met => {
-                let first := (Act::readFloat(a.from)(v)).value;
-                have again: From(cx, false, false, v, read, λ _ => Act::pure(first)) := settled(cx := cx, a := false, b := false, v, read, Act::readFloat(a.from), same(v), met, h(v));
+                let first := Act::readFloat(a.from)(v).value;
+                have again: From(cx, false, false, v, read, λ _ => Act::pure(first)) :=
+                    settled(cx := cx, a := false, b := false, v, read, Act::readFloat(a.from), same(v), met, h(v));
                 let each := compute(cx := cx, a, t, read, first, v, again);
-                let either := shown(cx := cx, a := false, b := false, Choice::floatOperandReloaded, FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first), λ _ => Act::floated(a, t, first), v, each);
+                let either :=
+                    shown(cx := cx, a := false, b := false, Choice::floatOperandReloaded, FloatEnv::compute(a.rounding, a.lanes, a.rest(t), read, a.each(t), first), λ _ => Act::floated(a, t, first), v, each);
                 have after: From(cx, false, false, v, rest(first), λ _ => Act::floated(a, t, first)) := match x {
                     reg(_) => each(false),
                     mem(_) => either,
-                    broadcast(_) => either
+                    broadcast(_) => either,
                 };
                 step(cx := cx, a := false, b := false, c := false, read, rest, Act::pure(first), λ y _ => Act::floated(a, t, y), v, again, after)
             })
@@ -376,16 +516,37 @@ namespace Follows {
     }
 
     // Any step is made of its parts.
-    theorem by_parts({ P: FloatAsk → Sort }, h: (from: FloatRead, rounding: Rounding, lanes, widths: List<ℕ>, n, w: ℕ, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(from.bits()) → Mxcsr → ℕ → FloatResult(w), wide: beq(w, 16) = false, steady: (t: Words(widths), y: Bits(from.bits()), c: Mxcsr, i: ℕ) → each(t, y, c.settings(), i) = each(t, y, c, i)) → P(FloatAsk(from = from, rounding = rounding, lanes = lanes, widths = widths, n = n, w = w, rest = rest, each = each, wide = wide, steady = steady)), a: FloatAsk): P(a) { h(a.from, a.rounding, a.lanes, a.widths, a.n, a.w, a.rest, a.each, a.wide, a.steady) }
+    theorem by_parts(
+        { P: FloatAsk → Sort },
+        h: (from: FloatRead, rounding: Rounding, lanes, widths: List<ℕ>, n, w: ℕ, rest: Words(widths) → Bits(n), each: Words(widths) → Bits(from.bits()) → Mxcsr → ℕ → FloatResult(w), wide: beq(w, 16) = false, steady: (t: Words(widths), y: Bits(from.bits()), c: Mxcsr, i: ℕ) → each(t, y, c.settings(), i) = each(t, y, c, i)) → P(FloatAsk(from = from, rounding = rounding, lanes = lanes, widths = widths, n = n, w = w, rest = rest, each = each, wide = wide, steady = steady)),
+        a: FloatAsk,
+    ): P(a) {
+        h(a.from, a.rounding, a.lanes, a.widths, a.n, a.w, a.rest, a.each, a.wide, a.steady)
+    }
 
     // A first part that only reads.
-    theorem then_read<α, β>({ cx: Running }, { a, b: Bool }, v: View, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β), same: (x(v)).view = v, first: From(cx, a, a, v, code, λ _ => x), next: From(cx, a, b, v, f((x(v)).value), y((x(v)).value))): From(cx, a, b, v, code.bind(f), λ u => x.bind(λ r => y(r, u))) { step(cx := cx, a := a, b := a, c := b, code, f, x, y, v, first, eq_subst_r(λ(w: View) => From(cx, a, b, w, f((x(v)).value), y((x(v)).value)), same, next)) }
+    theorem then_read<α, β>(
+        { cx: Running }, { a, b: Bool }, v: View, code: Sem(α), f: α → Sem(β), x: Act(α), y: α → Undefined → Act(β),
+        same: x(v).view = v,
+        first: From(cx, a, a, v, code, λ _ => x),
+        next: From(cx, a, b, v, f(x(v).value), y(x(v).value)),
+    ): From(cx, a, b, v, code.bind(f), λ u => x.bind(λ r => y(r, u))) {
+        step(cx := cx, a := a, b := a, c := b, code, f, x, y, v, first, eq_subst_r(λ(w: View) => From(cx, a, b, w, f(x(v).value), y(x(v).value)), same, next))
+    }
 }
 
 // ## Comparisons
+
 namespace FloatOrder {
     // The model's comparison, after it has read MXCSR.
-    fn comparing(kind: CompareKind, p: Precision, s: VecShape::Shape, left: VReg, right: VecSource, m: Mxcsr) → Sem(FloatOrder) {
+    fn comparing(
+        kind: CompareKind,
+        p: Precision,
+        s: VecShape::Shape,
+        left: VReg,
+        right: VecSource,
+        m: Mxcsr,
+    ) → Sem(FloatOrder) {
         let c := Precision::control(m, p);
         let a := Ieee::unpack(p.format(), c, (<- VecOperand::readVec(p.format().width(), left)));
         let b := Ieee::unpack(p.format(), c, Bits::zext(p.format().width(), (<- VecOperand::readScalar(s, right))));
@@ -393,7 +554,9 @@ namespace FloatOrder {
         Sem::pure(Ieee::compare(a, b))
     }
 
-    fn model(kind: CompareKind, p: SsePrecision, e: Encoding, left: VReg, right: VecMem) → Sem(FloatOrder) { Sem::regs.bind(λ r => comparing(kind, p.precision(), Shape::whole(e, Length::v128, p.precision().lane()), left, right.source(), r.mxcsr)) }
+    fn model(kind: CompareKind, p: SsePrecision, e: Encoding, left: VReg, right: VecMem) → Sem(FloatOrder) {
+        Sem::regs.bind(λ r => comparing(kind, p.precision(), Shape::whole(e, Length::v128, p.precision().lane()), left, right.source(), r.mxcsr))
+    }
 
     // Its last part, for numbers of `w` bits.
     fn last(kind: CompareKind, t: FloatFormat, m: Mxcsr, x, y: Bits(t.width())) → Sem(FloatOrder) {
@@ -401,18 +564,33 @@ namespace FloatOrder {
         Sem::pure(Ieee::compare(Ieee::unpack(t, m, x), Ieee::unpack(t, m, y)))
     }
 
-    theorem steady(t: FloatFormat, m: Mxcsr, x, y: Bits(t.width())): Ieee::compare(Ieee::unpack(t, m.settings(), x), Ieee::unpack(t, m.settings(), y)) = Ieee::compare(Ieee::unpack(t, m, x), Ieee::unpack(t, m, y)) { Refl() }
+    theorem steady(t: FloatFormat, m: Mxcsr, x, y: Bits(t.width())):
+        Ieee::compare(Ieee::unpack(t, m.settings(), x), Ieee::unpack(t, m.settings(), y)) = Ieee::compare(Ieee::unpack(t, m, x), Ieee::unpack(t, m, y))
+    {
+        Refl()
+    }
 
     // What the view says of it, for the number `z` in the register.
-    theorem seen_of(p: SsePrecision, c: Mxcsr, x, y: Bits(p.precision().lane().bits()), z: Bits(p.precision().format().width()), h: Bits::zext(p.precision().format().width(), x) = z): Ieee::compare(Ieee::unpack(p.precision().format(), c, z), Ieee::unpack(p.precision().format(), c, Bits::zext(p.precision().format().width(), y))) = seen(p, c, x, y) {
+    theorem seen_of(
+        p: SsePrecision, c: Mxcsr, x, y: Bits(p.precision().lane().bits()), z: Bits(p.precision().format().width()),
+        h: Bits::zext(p.precision().format().width(), x) = z,
+    ):
+        Ieee::compare(Ieee::unpack(p.precision().format(), c, z), Ieee::unpack(p.precision().format(), c, Bits::zext(p.precision().format().width(), y))) = seen(p, c, x, y)
+    {
         let t := p.precision().format();
         Eq::trans(map_eq(λ(z: Bits(t.width())) => Ieee::compare(Ieee::unpack(t, c, z), Ieee::unpack(t, c, Bits::zext(t.width(), y))), _, _, h), seen_is(p, c, x, y).symm)
     }
 
-    theorem last_is(env: Env, q: Regs, kind: CompareKind, t: FloatFormat, m, c: Mxcsr, x, y: Bits(t.width()), kept: m.settings() = c, all: q.mxcsr.masksAll()): Flags::Only(env, q, last(kind, t, m, x, y), Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y))) {
-        let r := FloatEnv::raises(env, q, kind.raises(t, Ieee::unpack(t, m, x), Ieee::unpack(t, m, y)), Rounding::mxcsr, all);
+    theorem last_is(
+        env: Env, q: Regs, kind: CompareKind, t: FloatFormat, m, c: Mxcsr, x, y: Bits(t.width()),
+        kept: m.settings() = c,
+        all: q.mxcsr.masksAll(),
+    ): Flags::Only(env, q, last(kind, t, m, x, y), Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y))) {
+        let r :=
+            FloatEnv::raises(env, q, kind.raises(t, Ieee::unpack(t, m, x), Ieee::unpack(t, m, y)), Rounding::mxcsr, all);
         let found := Ieee::compare(Ieee::unpack(t, m, x), Ieee::unpack(t, m, y));
-        have same: found = Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) := steady(t, m, x, y).trans(map_eq(λ(c: Mxcsr) => Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)), _, _, kept));
+        have same: found = Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) :=
+            steady(t, m, x, y).trans(map_eq(λ(c: Mxcsr) => Ieee::compare(Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)), _, _, kept));
         eq_subst_r(λ(o: FloatOrder) => Flags::Only(env, q, last(kind, t, m, x, y), o), same, (r.fst, (r.snd.fst, map_eq(λ(t: Prog<Unit × Regs>) => t.bind(λ z => Prog::ret((found, z.snd))), _, _, r.snd.snd))))
     }
 }

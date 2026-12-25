@@ -40,16 +40,19 @@ inductive Msr {
     uintr(reg: UintrMsr),
     xsave(reg: XsaveMsr),
     // Described in `PlatformMsr`.
-    platform(index: Bits(32))
+    platform(index: Bits(32)),
 }
 
 namespace Msr {
     fn ofIndex(index: Bits(32)) → Msr {
-        let named: List<Option<Msr>> := [Option::map(Msr::apic, ApicMsr::ofIndex(index)), Option::map(Msr::cet, CetMsr::ofIndex(index)), Option::map(Msr::tsc, TscMsr::ofIndex(index)), Option::map(Msr::debug, DebugMsr::ofIndex(index)), Option::map(Msr::syscall, SyscallMsr::ofIndex(index)), Option::map(Msr::misc, MiscMsr::ofIndex(index)), Option::map(Msr::fred, FredMsr::ofIndex(index)), Option::map(Msr::paging, PagingMsr::ofIndex(index)), Option::map(Msr::uintr, UintrMsr::ofIndex(index)), Option::map(Msr::xsave, XsaveMsr::ofIndex(index))];
+        let named: List<Option<Msr>> :=
+            [Option::map(Msr::apic, ApicMsr::ofIndex(index)), Option::map(Msr::cet, CetMsr::ofIndex(index)), Option::map(Msr::tsc, TscMsr::ofIndex(index)), Option::map(Msr::debug, DebugMsr::ofIndex(index)), Option::map(Msr::syscall, SyscallMsr::ofIndex(index)), Option::map(Msr::misc, MiscMsr::ofIndex(index)), Option::map(Msr::fred, FredMsr::ofIndex(index)), Option::map(Msr::paging, PagingMsr::ofIndex(index)), Option::map(Msr::uintr, UintrMsr::ofIndex(index)), Option::map(Msr::xsave, XsaveMsr::ofIndex(index))];
         List::findSome_opt(λ x => x, named).getD(Msr::platform(index))
     }
 
-    fn platformExists(index: Bits(32), c: CpuModel) → Bool { if c.describesVmx(index) { c.has(Feature::vmx) && c.vmx.hasCapability(index.toNat()) } else { (! ApicMsr::reserved(c, index)) && (! c.lacksMsr(index)) } }
+    fn platformExists(index: Bits(32), c: CpuModel) → Bool {
+        if c.describesVmx(index) { c.has(Feature::vmx) && c.vmx.hasCapability(index.toNat()) } else { (! ApicMsr::reserved(c, index)) && (! c.lacksMsr(index)) }
+    }
 
     fn spec(x: Msr) → MsrSpec {
         match x {
@@ -63,7 +66,8 @@ namespace Msr {
             paging(reg) => reg.spec(),
             uintr(reg) => reg.spec(),
             xsave(reg) => reg.spec(),
-            platform(index) => MsrSpec(implemented = platformExists(index), read = λ _ => PlatformMsr::read(index), write = PlatformMsr::write(index), needsX2Mode = ApicMsr::inRange(index), afterWrite = Sem::pure(()))
+            platform(index) =>
+                MsrSpec(implemented = platformExists(index), read = λ _ => PlatformMsr::read(index), write = PlatformMsr::write(index), needsX2Mode = ApicMsr::inRange(index), afterWrite = Sem::pure(())),
         }
     }
 

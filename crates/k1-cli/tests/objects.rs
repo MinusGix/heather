@@ -2,7 +2,7 @@
 //! What the code does is proved. These check what the proof assumes: that a
 //! linker, a loader and a C compiler do what `lib/native/object` and the
 //! convention say, and that the header fits. Programs that need no linker are here too.
-use std::{fs, os::unix::process::CommandExt, path::PathBuf, process::{Command, Stdio}};
+use std::{fs, os::{fd::OwnedFd, unix::{net::UnixDatagram, process::CommandExt}}, path::PathBuf, process::{Command, Stdio}};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -345,6 +345,9 @@ fn the_report_has_three_forms() {
     let row = short.lines().find(|l| l.starts_with("half ")).unwrap();
     assert!(row.contains(&format!("`(hi - lo) / 2` is `(hi - lo) >> 1` (line {})", line("(hi - lo) / 2").split(':').nth(1).unwrap())) && row.ends_with("2 tests"), "{short}");
     assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 2 cycles in each round\n"), "{short}");
+
+    // By what costs the compiler chooses.
+    assert!(short.ends_with("costs of each thing: golden_cove, the usual profile. No choice rests on them yet\n"), "{short}");
 
     // Nothing but JSON, with the same lines.
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
@@ -1490,7 +1493,11 @@ fn a_program_gets_its_memory_from_linux() {
 #[test]
 fn a_program_with_a_vector_gets_memory_by_itself() {
     let at = Place::new("vector");
-    at.ok(&["build", &format!("{ROOT}/lib/native/examples/last_first.hthr"), "--out", "last_first", "--proof", "proof.hthr"]);
+    at.ok(&["build", &format!("{ROOT}/lib/native/examples/last_first.hthr"), "--out", "last_first", "--proof", "proof.hthr", "--profile", "build.json"]);
+    // Its routines are small enough. Another try would take longer than all that a better choice could save.
+    let profile: serde_json::Value = serde_json::from_str(&at.read("build.json")).unwrap();
+    let tries: u64 = profile["jobs"].as_array().unwrap().iter().flat_map(|job| job["phases"].as_array().unwrap()).filter(|p| p[0] == "open the library").map(|p| p[2].as_u64().unwrap()).sum();
+    assert_eq!(tries, 1);
     let proof = at.read("proof.hthr");
     // It does what the source says, or Linux refused.
     for part in ["Ends_on(there.ks, there.at_,", "theorem made: whole.MadeSo(promise, file)"] { assert!(proof.contains(part), "{part}") }
@@ -1854,6 +1861,71 @@ fn main(out: &mut Output) → Result<Unit, Error> { out.write(b\"Hello!\\n\") }\
     }
 }
 
+/// What a program writes waits in a page, and at the end the rest goes out. A socket for messages gets one for each call of
+/// Linux.
+#[test]
+fn the_output_of_a_program_waits_in_a_page() {
+    let at = Place::new("paged");
+    at.write("marks.hthr", r#"import std::world;
+
+// Each piece of the input with a mark behind it, and then the arguments.
+fn main<R: Read, W: Write>(args: List<Text>, input: &mut R, out: &mut W) → Result<Unit, Error> {
+    for piece in &mut input {
+        out.write(piece?)?;
+        out.write(b"|")?;
+    }
+    for a in args { out.write(a ++ b"\n")?; }
+    Ok(())
+}
+"#);
+    at.write("hello.hthr", "import std::world;\n\nfn main<W: Write>(out: &mut W) { let _ := out.write(b\"Hello!\\n\"); }\n");
+    at.beside(&["build", "marks.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["build", "hello.hthr"]);
+    // Here nothing comes from outside. The kernel could run it to see what it gives, and that would take too long.
+    at.write("many.hthr", r#"import std::world;
+
+fn main(out: &mut impl Write) → Result<Unit, Error> {
+    let mut i: u64 := 0;
+    while i < 3000 {
+        out.write(b"Hello!\n")?;
+        i := i + 1;
+    }
+    Ok(())
+}
+"#);
+    at.beside(&["build", "many.hthr"]);
+    let out = Command::new(at.0.join("many")).output().unwrap();
+    assert_eq!((out.status.code(), out.stdout), (Some(0), b"Hello!\n".repeat(3000)));
+    at.write("roses", &"a rose is a rose\n".repeat(700));
+    let marks = |to: Stdio| {
+        let mut run = Command::new(at.0.join("marks"));
+        run.arg0("marks").args(["one", "", "two"]).stdin(fs::File::open(at.0.join("roses")).unwrap()).stdout(to).stderr(Stdio::piped());
+        run
+    };
+    let (here, there) = UnixDatagram::pair().unwrap();
+    here.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+    let mut child = marks(OwnedFd::from(there).into()).spawn().unwrap();
+    let text = fs::read(at.0.join("roses")).unwrap();
+    let whole = [text.chunks(4096).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n".to_vec()].concat();
+    let mut sent: Vec<Vec<u8>> = Vec::new();
+    while sent.concat().len() < whole.len() {
+        let mut message = vec![0; 2 * 4096];
+        let size = here.recv(&mut message).unwrap();
+        sent.push(message[..size].to_vec());
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(sent, whole.chunks(4096).map(<[u8]>::to_vec).collect::<Vec<_>>());
+    // Trouble with what waited is told, also if `main` doesn't look at it.
+    let full = || fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    for mut run in [marks(full().into()), { let mut run = Command::new(at.0.join("hello")); run.arg0("marks").stdout(full()); run }] {
+        let out = run.output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(1), "marks: no space left\n"));
+    }
+    let out = Command::new(at.0.join("hello")).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout), (Some(0), &b"Hello!\n"[..]));
+}
+
 /// The example as it stands, with its theorems.
 #[test]
 fn a_program_finds_the_lines_with_a_word() {
@@ -1951,9 +2023,10 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     assert_eq!(cat(&["roses", "violets", "roses"], Stdio::piped()), (0, format!("{roses}Violets are blue.\n{roses}"), String::new()));
     // One that can't be read doesn't stop it.
     assert_eq!(cat(&["lilies", ".", "violets"], Stdio::piped()), (1, "Violets are blue.\n".into(), "cat: lilies: no such file\ncat: .: is a directory\n".into()));
-    // If the output takes no more, there is no use in going on.
-    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
-    assert_eq!(cat(&["violets", "lilies"], full.into()), (1, String::new(), "cat: no space left\n".into()));
+    // If the output takes no more, there is no use in going on. It is seen when a page is full, or at the end.
+    let full = || Stdio::from(fs::OpenOptions::new().write(true).open("/dev/full").unwrap());
+    assert_eq!(cat(&["roses", "lilies"], full()), (1, String::new(), "cat: no space left\n".into()));
+    assert_eq!(cat(&["violets", "lilies"], full()), (1, String::new(), "cat: lilies: no such file\ncat: no space left\n".into()));
 }
 
 /// A name that no `import` takes.

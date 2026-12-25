@@ -19,7 +19,7 @@ fn lists_and_patterns() {
     // The type is written, so it stays.
     becomes("fn f → List<ℕ> { Nil<ℕ> }", "fn f → List<ℕ> { Nil<ℕ> }");
     becomes("fn f(x: List<ℕ>) → ℕ { match x { Nil => 0, Cons(Zero, Nil) => 1, Cons(Succ(m), Cons(_, y)) => m, Cons(_, _) => 2 } }",
-        "fn f(x: List<ℕ>) → ℕ {\n    match x {\n        [] => 0,\n        [0] => 1,\n        [m + 1, _, ..y] => m,\n        [_, .._] => 2\n    }\n}");
+        "fn f(x: List<ℕ>) → ℕ {\n    match x {\n        [] => 0,\n        [0] => 1,\n        [m + 1, _, ..y] => m,\n        [_, .._] => 2,\n    }\n}");
 }
 
 #[test]

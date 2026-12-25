@@ -3,11 +3,7 @@ use super::*;
 
 /// A theorem that ends in one of three ways. Its parameters are numbered from
 /// the outside, and `Var(0)` is the last of them.
-pub(super) struct Rule {
-    pub id: u32, pub head: u32, binders: Vec<Binder>, pub args: Vec<Local>, pub does: Does,
-    /// For an equation about `f(e)` with any `f`: which parameters are its type and `f`. Then `head` and `args` are from `e`.
-    pub any: Option<[usize; 2]>,
-}
+pub(super) struct Rule { pub id: u32, pub head: u32, binders: Vec<Binder>, pub args: Vec<Local>, pub does: Does }
 
 pub(super) enum Does {
     /// `Computes(op, (xs…), e)`
@@ -98,7 +94,6 @@ impl Reader<'_, '_, '_> {
                 let name = self.t.el.module.global_name(id);
                 return Err(err(format!("`read`: `{name}` is registered, but it doesn't end in `Computes(…)` or an equation")))
             };
-            if rule.any.is_some() { self.matches.insert(head, Rc::new(rule)); continue }
             self.rules.entry(head).or_default().push(Rc::new(rule));
         }
         // One operation is better than an equation that says how to do without. And who
@@ -122,7 +117,7 @@ impl Reader<'_, '_, '_> {
     /// A pattern alone, with as many parameters.
     pub(super) fn pattern(id: u32, count: usize, x: Local) -> Rule {
         let binders = (0..count).map(|_| Binder { ty: Local::NAT, kind: Kind::Plain }).collect();
-        Rule { id, head: id, binders, args: vec![x], does: Does::Same { ty: Local::NAT, e: x, f: x, both: false }, any: None }
+        Rule { id, head: id, binders, args: vec![x], does: Does::Same { ty: Local::NAT, e: x, f: x, both: false } }
     }
 
     /// An equation that isn't registered, since the reader says itself where it applies.
@@ -160,14 +155,7 @@ impl Reader<'_, '_, '_> {
             },
             _ => return Ok(None),
         };
-        let any = match (&does, self.t.el.a.get(e)) {
-            (&Does::Same { ty, both: false, .. }, N::App(f, on)) => match (self.t.el.a.get(ty), self.t.el.a.get(f)) {
-                (N::Var(r), N::Var(f)) => Some(([r, f].map(|i| count - 1 - i as usize), on)),
-                _ => None,
-            },
-            _ => None,
-        };
-        let (N::Global(head, _), args) = self.t.el.a.head_args(any.map_or(e, |x| x.1)) else { return Ok(None) };
+        let (N::Global(head, _), args) = self.t.el.a.head_args(e) else { return Ok(None) };
         let (mut binders, mut sums): (Vec<Binder>, _) = (vec![], false);
         for (i, &ty) in domains.iter().enumerate() {
             let place = |j: u32| i - 1 - j as usize;
@@ -196,7 +184,7 @@ impl Reader<'_, '_, '_> {
             };
             binders.push(Binder { ty, kind });
         }
-        Ok(Some((head, Rule { id, head, binders, args, does, any: any.map(|x| x.0) })))
+        Ok(Some((head, Rule { id, head, binders, args, does })))
     }
 
     // Matching.

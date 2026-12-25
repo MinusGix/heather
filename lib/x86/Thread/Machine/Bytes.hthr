@@ -19,12 +19,18 @@ namespace Bytes {
     // No byte of the list is at `a`.
     fn Miss(bytes: Bytes, a: PAddr) → Sort { (b: Byte) → Member<_>((a, b), bytes) → Empty }
 
-    theorem miss_later({ bytes: Bytes }, { a: PAddr }, x: PAddr × Byte, h: Miss([x, ..bytes], a)): bytes.Miss(a) { λ b m => h(b, Member::tail(x, bytes, m)) }
+    theorem miss_later({ bytes: Bytes }, { a: PAddr }, x: PAddr × Byte, h: Miss([x, ..bytes], a)): bytes.Miss(a) {
+        λ b m => h(b, Member::tail(x, bytes, m))
+    }
 
-    theorem miss_first({ bytes: Bytes }, { a: PAddr }, x: PAddr × Byte, h: Miss([x, ..bytes], a)): beq(a, x.fst) = false {
+    theorem miss_first(
+        { bytes: Bytes }, { a: PAddr }, x: PAddr × Byte,
+        h: Miss([x, ..bytes], a),
+    ): beq(a, x.fst) = false {
         match beq(a, x.fst).decide() {
             Inr(e) => e,
-            Inl(e) => false_elim(h(x.snd, Member::here(bytes, eq_subst_l(λ c => (c, x.snd) = x, same_nat(a, x.fst, e), Refl()))))
+            Inl(e) =>
+                false_elim(h(x.snd, Member::here(bytes, eq_subst_l(λ c => (c, x.snd) = x, same_nat(a, x.fst, e), Refl())))),
         }
     }
 
@@ -35,29 +41,34 @@ namespace Bytes {
             [x, ..rest] => {
                 have first: (if beq(a, x.fst) { x.snd } else { b }) = b := by rw(miss_first(x, h));
                 same_image(λ c => Address::byteAfter(a, c, rest), first).trans(missed(rest, a, b, miss_later(x, h)))
-            }
+            },
         }
     }
 
     // A list of writes changes the byte only if one of them does.
-    theorem all_missed(stores: List<Bytes>, a: PAddr, b: Byte, h: (s: Bytes) → Member<_>(s, stores) → s.Miss(a)): List::foldl(Address::byteAfter(a), b, stores) = b {
+    theorem all_missed(
+        stores: List<Bytes>, a: PAddr, b: Byte,
+        h: (s: Bytes) → Member<_>(s, stores) → s.Miss(a),
+    ): List::foldl(Address::byteAfter(a), b, stores) = b {
         match stores {
             [] => Refl(),
-            [s, ..rest] => same_image(λ c => List::foldl(Address::byteAfter(a), c, rest), missed(s, a, b, h(s, Member::head(rest)))).trans(all_missed(rest, a, b, λ s' m => h(s', Member::tail(s, rest, m))))
+            [s, ..rest] =>
+                same_image(λ c => List::foldl(Address::byteAfter(a), c, rest), missed(s, a, b, h(s, Member::head(rest)))).trans(all_missed(rest, a, b, λ s' m => h(s', Member::tail(s, rest, m)))),
         }
     }
 
     // Written bytes are what was written, whatever was there.
     inductive Effect(bytes: Bytes, a: PAddr) {
         misses(free: bytes.Miss(a)),
-        sets(c: Byte, hits: bytes.loc().contains(a), all: (b: Byte) → Address::byteAfter(a, b, bytes) = c)
+        sets(c: Byte, hits: bytes.loc().contains(a), all: (b: Byte) → Address::byteAfter(a, b, bytes) = c),
     }
 
     theorem effect(bytes: Bytes, a: PAddr): Effect(bytes, a) {
         match bytes {
             [] => Effect::misses(λ b m => Member::none(m)),
             [x, ..rest] => match effect(rest, a) {
-                sets(c, hits, all) => Effect::sets(c, or_second(beq(a, x.fst), hits), λ b => all(if beq(a, x.fst) { x.snd } else { b })),
+                sets(c, hits, all) =>
+                    Effect::sets(c, or_second(beq(a, x.fst), hits), λ b => all(if beq(a, x.fst) { x.snd } else { b })),
                 misses(free) => match beq(a, x.fst).decide() {
                     Inl(e) => Effect::sets(x.snd, or_first(Bytes::loc(rest).contains(a), e), λ b => {
                         have first: (if beq(a, x.fst) { x.snd } else { b }) = x.snd := by rw(e);
@@ -65,29 +76,35 @@ namespace Bytes {
                     }),
                     Inr(e) => Effect::misses(λ b m => match Member::cases(m) {
                         Inl(here) => true_not_false(same_image(λ z => beq(a, z.fst), here.symm).trans(self_nat(a)), e),
-                        Inr(m) => free(b, m)
-                    })
-                }
-            }
+                        Inr(m) => free(b, m),
+                    }),
+                },
+            },
         }
     }
 
     // The memory after a write, byte by byte.
-    theorem written(m: Contents, bytes: Bytes, a: PAddr): m.write(bytes).get(a) = Address::byteAfter(a, m.get(a), bytes) {
+    theorem written(m: Contents, bytes: Bytes, a: PAddr):
+        m.write(bytes).get(a) = Address::byteAfter(a, m.get(a), bytes)
+    {
         match bytes {
             [] => Refl(),
-            [x, ..rest] => written(m.set(x.fst, x.snd), rest, a)
+            [x, ..rest] => written(m.set(x.fst, x.snd), rest, a),
         }
     }
 
     // Two lists of addresses that don't overlap don't share one.
-    theorem not_shared(l, m: Loc, a: PAddr, h: Address::overlap(l, m) = false, hits: l.contains(a)): m.contains(a) = false {
+    theorem not_shared(
+        l, m: Loc, a: PAddr,
+        h: Address::overlap(l, m) = false,
+        hits: l.contains(a),
+    ): m.contains(a) = false {
         match l {
             [] => impossible_ft(hits),
             [x, ..rest] => match or_cases(hits) {
                 Inl(here) => same_image(λ x => m.contains(x), same_nat(a, x, here)).trans(neither_first(h)),
-                Inr(later) => not_shared(rest, m, a, neither_second(h), later)
-            }
+                Inr(later) => not_shared(rest, m, a, neither_second(h), later),
+            },
         }
     }
 
@@ -95,41 +112,55 @@ namespace Bytes {
         match bytes {
             [] => λ b m => Member::none(m),
             [x, ..rest] => λ b m => match Member::cases(m) {
-                Inl(here) => true_not_false(same_image(λ z => beq(a, z.fst), here.symm).trans(self_nat(a)), neither_first(h)),
-                Inr(m) => miss_of_loc(rest, a, neither_second(h), b, m)
-            }
+                Inl(here) =>
+                    true_not_false(same_image(λ z => beq(a, z.fst), here.symm).trans(self_nat(a)), neither_first(h)),
+                Inr(m) => miss_of_loc(rest, a, neither_second(h), b, m),
+            },
         }
     }
 
     theorem not_in(bytes: Bytes, a: PAddr, h: bytes.Miss(a)): bytes.loc().contains(a) = false {
         match bytes {
             [] => Refl(),
-            [x, ..rest] => or_neither(miss_first(x, h), not_in(rest, a, miss_later(x, h)))
+            [x, ..rest] => or_neither(miss_first(x, h), not_in(rest, a, miss_later(x, h))),
         }
     }
 
     // A write that overlaps none of the `older` ones may land before them.
-    theorem lands_first(e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte, free: (s: Bytes) → Member<_>(s, older) → Address::overlap(e.loc(), s.loc()) = false): List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), older ++ newer) = List::foldl(Address::byteAfter(a), c, older ++ [e, ..newer]) {
+    theorem lands_first(
+        e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte,
+        free: (s: Bytes) → Member<_>(s, older) → Address::overlap(e.loc(), s.loc()) = false,
+    ):
+        List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), older ++ newer) = List::foldl(Address::byteAfter(a), c, older ++ [e, ..newer])
+    {
         let f := Address::byteAfter(a);
         match effect(e, a) {
             misses(miss) => {
                 have start: Address::byteAfter(a, c, e) = c := missed(e, a, c, miss);
-                have skip: Address::byteAfter(a, List::foldl(f, c, older), e) = List::foldl(f, c, older) := missed(e, a, List::foldl(f, c, older), miss);
+                have skip: Address::byteAfter(a, List::foldl(f, c, older), e) = List::foldl(f, c, older) :=
+                    missed(e, a, List::foldl(f, c, older), miss);
                 Eq::trans(same_image(λ c => List::foldl(f, c, older ++ newer), start), Eq::trans(List::foldl_append(f, c, older, newer), List::foldl_append(f, c, older, [e, ..newer]).trans(same_image(λ c => List::foldl(f, c, newer), skip))))
             },
             sets(d, hits, all) => {
-                have clear: (b: Byte) → List::foldl(f, b, older) = b := λ b => all_missed(older, a, b, λ s m => miss_of_loc(s, a, not_shared(e.loc(), s.loc(), a, free(s, m), hits)));
-                have landed: Address::byteAfter(a, c, e) = Address::byteAfter(a, List::foldl(f, c, older), e) := Eq::trans(all(c), all(List::foldl(f, c, older)));
+                have clear: (b: Byte) → List::foldl(f, b, older) = b :=
+                    λ b => all_missed(older, a, b, λ s m => miss_of_loc(s, a, not_shared(e.loc(), s.loc(), a, free(s, m), hits)));
+                have landed: Address::byteAfter(a, c, e) = Address::byteAfter(a, List::foldl(f, c, older), e) :=
+                    Eq::trans(all(c), all(List::foldl(f, c, older)));
                 Eq::trans(List::foldl_append(f, f(c, e), older, newer), Eq::trans(same_image(λ c => List::foldl(f, c, newer), clear(f(c, e)).trans(landed)), List::foldl_append(f, c, older, [e, ..newer])))
-            }
+            },
         }
     }
 
     // And landing it leaves nothing to see of a copy that stays.
-    theorem lands_twice(e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte, free: (s: Bytes) → Member<_>(s, older) → Address::overlap(e.loc(), s.loc()) = false): List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), older ++ [e, ..newer]) = List::foldl(Address::byteAfter(a), c, older ++ [e, ..newer]) {
+    theorem lands_twice(
+        e: Bytes, older, newer: List<Bytes>, a: PAddr, c: Byte,
+        free: (s: Bytes) → Member<_>(s, older) → Address::overlap(e.loc(), s.loc()) = false,
+    ):
+        List::foldl(Address::byteAfter(a), Address::byteAfter(a, c, e), older ++ [e, ..newer]) = List::foldl(Address::byteAfter(a), c, older ++ [e, ..newer])
+    {
         have twice: Address::byteAfter(a, Address::byteAfter(a, c, e), e) = Address::byteAfter(a, c, e) := match effect(e, a) {
             misses(miss) => missed(e, a, Address::byteAfter(a, c, e), miss),
-            sets(d, hits, all) => all(Address::byteAfter(a, c, e)).trans(all(c).symm)
+            sets(d, hits, all) => all(Address::byteAfter(a, c, e)).trans(all(c).symm),
         };
         Eq::trans(lands_first(e, older, newer, a, Address::byteAfter(a, c, e), free), same_image(λ c => List::foldl(Address::byteAfter(a), c, older ++ newer), twice).trans(lands_first(e, older, newer, a, c, free)))
     }

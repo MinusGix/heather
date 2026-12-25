@@ -55,7 +55,9 @@ namespace Delivery {
         if loads { SegmentLoad::setSegment(seg, (<- SegmentLoad::loadData(seg, Selector::null(Segment::ring0)))) } else { SegmentLoad::dropSegment(seg) }
     }
 
-    fn framed(s: Selector) → Sem(Bits(64)) { if (<- Sem::shows(Choice::framePaddingFree)) { SegmentLoad::padded(s) } else { Sem::pure(Bits::zext(64, s.toBits())) } }
+    fn framed(s: Selector) → Sem(Bits(64)) {
+        if (<- Sem::shows(Choice::framePaddingFree)) { SegmentLoad::padded(s) } else { Sem::pure(Bits::zext(64, s.toBits())) }
+    }
 
     fn enterGate(e: Interrupt, size: Size, gate: Gate) → Sem(Unit) {
         let r <- Sem::regs;
@@ -64,7 +66,8 @@ namespace Delivery {
         let frame <- Delivery::savedFrame(e, r.cs.selector);
         let data <- Sem::mapM(λ seg => framed(Regs::segment(r, seg).selector), leftBehind(r));
         let outer <- if beq(cpl, r.cpl) { Sem::pure([]) } else { Sem::pure([(<- framed(frame.ss)), frame.rsp]) };
-        let inner: List<Bits(64)> := [frame.rflags, (<- framed(frame.cs)), frame.rip] ++ List::ofOption((<- Delivery::errorCode(e)));
+        let inner: List<Bits(64)> :=
+            [frame.rflags, (<- framed(frame.cs)), frame.rip] ++ List::ofOption((<- Delivery::errorCode(e)));
         <- SegmentLoad::setCode(cs, cpl);
         <- Delivery::startHandler(gate);
         <- Sem::when(bne(cpl, r.cpl), Tss::switchStack(e.setsExt()));

@@ -20,7 +20,7 @@ namespace Native {
         fn by_top(p: Property, xs: Rules) → Shelf<Entry(p)> {
             match xs {
                 [] => Shelf::bare,
-                [x, .._] with (ih) => ih.add(x.entry(p))(op_number(x.top))
+                [x, .._] with (ih) => ih.add(x.entry(p))(op_number(x.top)),
             }
         }
 

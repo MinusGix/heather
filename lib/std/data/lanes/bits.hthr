@@ -13,7 +13,7 @@ namespace Lanes {
     fn passes({ n: ℕ }, x: Lanes<Bool, n>, j: ℕ) → Bool {
         match x.items.get(j) {
             Some(b) => b,
-            None => false
+            None => false,
         }
     }
 
@@ -22,41 +22,49 @@ namespace Lanes {
 
     namespace passes({ n: Nat }, x: Lanes<Bool, n>) {
         theorem of_nth(j: ℕ, { b: Bool }, h: x.items.get(j) = Some(b)): x.passes(j) = b {
-            cong_fn(λ(o: Option<Bool>) => match o {
-                Some(b) => b,
-                None => false
-            }, h)
+            cong_fn(
+                λ(o: Option<Bool>) => match o {
+                    Some(b) => b,
+                    None => false,
+                },
+                h,
+            )
         }
 
         theorem of_lane(j: ℕ, less: j < n): x.passes(j) = x.lane(j, less) { of_nth(x, j, at_nth(x.items, j, _)) }
 
-        theorem nth_is(j: ℕ, less: j < n): x.items.get(j) = Some(x.passes(j)) { at_nth(x.items, j, _).trans(cong_fn(λ b => Some(b), of_lane(x, j, less).symm)) }
+        theorem nth_is(j: ℕ, less: j < n): x.items.get(j) = Some(x.passes(j)) {
+            at_nth(x.items, j, _).trans(cong_fn(λ b => Some(b), of_lane(x, j, less).symm))
+        }
 
         theorem past(j: ℕ, over: n <= j): x.passes(j) = false {
             match o: x.items.get(j) {
-                None => cong_fn(λ(o: Option<Bool>) => match o {
-                    Some(b) => b,
-                    None => false
-                }, o),
+                None => cong_fn(
+                    λ(o: Option<Bool>) => match o {
+                        Some(b) => b,
+                        None => false,
+                    },
+                    o,
+                ),
                 Some(b) => {
                     have inside: j < x.items.len() := nth_some_below(x.items, j, b, o);
                     have full: x.items.len() = n := x.full;
                     false_elim(by omega)
-                }
+                },
             }
         }
 
         theorem within(j: ℕ, yes: x.passes(j)): j < n {
             match lt_or_ge(j, n) {
                 Inl(less) => less,
-                Inr(over) => false_elim(impossible_tf(Eq::trans(yes, past(x, j, over))))
+                Inr(over) => false_elim(impossible_tf(Eq::trans(yes, past(x, j, over)))),
             }
         }
 
         theorem none(j: ℕ, no: x.any() = false): x.passes(j) = false {
             match lt_or_ge(j, n) {
                 Inl(less) => any_bit_refute(x.items, λ b => b, no)(_, nth_mem(x.items, j, _)(nth_is(x, j, less))),
-                Inr(over) => past(x, j, over)
+                Inr(over) => past(x, j, over),
             }
         }
 
@@ -67,21 +75,28 @@ namespace Lanes {
         }
     }
 
-    theorem bits_at({ n, m: ℕ }, x: Lanes<Bool, n>, j: ℕ, less: j < m): bits(x, m := m).bit_at(j) = x.passes(j) { BitVec::bit_at_tabulate(m, x.passes(), j, less) }
+    theorem bits_at({ n, m: ℕ }, x: Lanes<Bool, n>, j: ℕ, less: j < m): bits(x, m := m).bit_at(j) = x.passes(j) {
+        BitVec::bit_at_tabulate(m, x.passes(), j, less)
+    }
 
     // Lane `k` is the first one that passes.
     record FirstLane(n: ℕ, x: Lanes<Bool, n>, k: ℕ) {
         there: k < n,
         here: x.items.get(k) = Some(true),
-        before: ∀ j < k, x.items.get(j) = Some(false)
+        before: ∀ j < k, x.items.get(j) = Some(false),
     }
 
     // The zeros below the lowest one of the word are the lanes that don't pass.
-    theorem first_lane({ n, m: ℕ }, x: Lanes<Bool, n>, fits: n <= m, some: x.any()): FirstLane(n, x, bits(x, m := m).trailing_zeros()) {
+    theorem first_lane(
+        { n, m: ℕ }, x: Lanes<Bool, n>,
+        fits: n <= m,
+        some: x.any(),
+    ): FirstLane(n, x, bits(x, m := m).trailing_zeros()) {
         let word := bits(x, m := m);
         let ⟨j, yes⟩ := passes::some(x, some);
         have inside: j < n := passes::within(x, j, yes);
-        have low: word.trailing_zeros() <= j := BitVec::trailing_zeros_le_of_bit_true(m, word, j, Eq::trans(bits_at(x, j, by omega), yes));
+        have low: word.trailing_zeros() <= j :=
+            BitVec::trailing_zeros_le_of_bit_true(m, word, j, Eq::trans(bits_at(x, j, by omega), yes));
         have there: word.trailing_zeros() < n := by omega;
         FirstLane(there = there, here = passes::nth_is(x, _, there).trans(cong_fn(λ b => Some(b), Eq::trans(Eq::symm(bits_at(x, _, by omega)), BitVec::bit_at_trailing_zeros(m, word, by omega)))), before = λ j less => {
             passes::nth_is(x, j, by omega).trans(cong_fn(λ b => Some(b), Eq::trans(Eq::symm(bits_at(x, j, by omega)), BitVec::bit_at_under_trailing_zeros(m, word, j, less))))

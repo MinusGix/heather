@@ -4,12 +4,12 @@ import self::rewrite;
 
 struct EEntry<Op, R, D> {
     rule: ERewrite<Op, R>,
-    decision: EDecision<Op, R, D>
+    decision: EDecision<Op, R, D>,
 }
 
 struct ESearch<Op, R, D> {
     base: EGraph<Op, R>,
-    entries: List<EEntry<Op, R, D>>
+    entries: List<EEntry<Op, R, D>>,
 }
 
 struct EWinner<Op, R> {
@@ -19,11 +19,31 @@ struct EWinner<Op, R> {
     after: EChoice<Op>,
 }
 
-fn eg_score<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, guards: List<UfEdge<D>>, root: ℕ, prices: EPrices<Op, R>, r: ERewrite<Op, R>) → EEntry<Op, R, D> { EEntry::mk(r, eg_preview(g, eq, r, guards, root, prices)) }
+fn eg_score<Op, R, D>(
+    g: EGraph<Op, R>,
+    eq: Op → Op → Bool,
+    guards: List<UfEdge<D>>,
+    root: ℕ,
+    prices: EPrices<Op, R>,
+    r: ERewrite<Op, R>,
+) → EEntry<Op, R, D> {
+    EEntry::mk(r, eg_preview(g, eq, r, guards, root, prices))
+}
 
-fn eg_search<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: ℕ, prices: EPrices<Op, R>) → ESearch<Op, R, D> { ESearch::mk(g, rules.map(eg_score(g, eq, guards, root, prices))) }
+fn eg_search<Op, R, D>(
+    g: EGraph<Op, R>,
+    eq: Op → Op → Bool,
+    rules: List<ERewrite<Op, R>>,
+    guards: List<UfEdge<D>>,
+    root: ℕ,
+    prices: EPrices<Op, R>,
+) → ESearch<Op, R, D> {
+    ESearch::mk(g, rules.map(eg_score(g, eq, guards, root, prices)))
+}
 
-fn eg_trial<Op, R, D>(s: ESearch<Op, R, D>, i: ℕ) → Option<ETrial<Op, R, D>> { map_option(λ(e: EEntry<Op, R, D>) => ETrial::mk(s.base, e.decision), s.entries.get(i)) }
+fn eg_trial<Op, R, D>(s: ESearch<Op, R, D>, i: ℕ) → Option<ETrial<Op, R, D>> {
+    map_option(λ(e: EEntry<Op, R, D>) => ETrial::mk(s.base, e.decision), s.entries.get(i))
+}
 
 fn eg_offers<Op, R, D>(xs: List<EEntry<Op, R, D>>) → List<EWinner<Op, R>> {
     match xs {
@@ -52,10 +72,17 @@ fn eg_winner<Op, R, D>(s: ESearch<Op, R, D>) → Option<EWinner<Op, R>> { eg_bes
 fn eg_search_finish<Op, R, D>(s: ESearch<Op, R, D>) → EGraph<Op, R> {
     match eg_winner(s) {
         None => s.base,
-        Some(x) => x.branch
+        Some(x) => x.branch,
     }
 }
 
-theorem eg_search_len<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: ℕ, prices: EPrices<Op, R>): eg_search(g, eq, rules, guards, root, prices).entries.len() = rules.len() { len_map(rules, eg_score(g, eq, guards, root, prices)) }
+theorem eg_search_len<Op, R, D>(
+    g: EGraph<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: ℕ,
+    prices: EPrices<Op, R>,
+): eg_search(g, eq, rules, guards, root, prices).entries.len() = rules.len() {
+    len_map(rules, eg_score(g, eq, guards, root, prices))
+}
 
-theorem eg_first_best<Op, R>(x, y: EWinner<Op, R>, h: x.after.cost <= y.after.cost): eg_best_offer([x, y]) = Some(x) { cong(λ(b: Bool) => choose(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h)) }
+theorem eg_first_best<Op, R>(x, y: EWinner<Op, R>, h: x.after.cost <= y.after.cost): eg_best_offer([x, y]) = Some(x) {
+    cong(λ(b: Bool) => choose(b, Some(x), Some(y)), leb(x.after.cost, y.after.cost), true, leb_true(x.after.cost, y.after.cost, h))
+}

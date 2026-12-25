@@ -22,8 +22,8 @@ fn written<A>(xs: List<Option<A>>) → List<A> {
         [] => [],
         [x, .._] with (rest) => match x {
             None => rest,
-            Some(x) => [x, ..rest]
-        }
+            Some(x) => [x, ..rest],
+        },
     }
 }
 
@@ -32,8 +32,8 @@ theorem written_append<A>(xs, ys: List<Option<A>>): written(xs ++ ys) = written(
         [] => Refl(),
         [x, .._] with (ih) => match x {
             None => ih,
-            Some(x) => cong(λ rest => [x, ..rest], _, _, ih)
-        }
+            Some(x) => cong(λ rest => [x, ..rest], _, _, ih),
+        },
     }
 }
 
@@ -46,8 +46,8 @@ theorem take_enough<A>(xs: List<A>): ∀ ys: List<A>, ∀ n <= xs.len(), (xs ++ 
         },
         [x, ..xs] with (ih) => λ ys n low => match n {
             0 => Refl(),
-            n + 1 => cong(λ rest => [x, ..rest], _, _, ih(ys, n, by omega))
-        }
+            n + 1 => cong(λ rest => [x, ..rest], _, _, ih(ys, n, by omega)),
+        },
     }
 }
 
@@ -56,8 +56,8 @@ theorem take_put<A>(xs: List<A>, x: A): ∀ n < xs.len(), xs.replace(n, x).take(
         [] => λ n low => false_elim(by omega),
         [y, ..xs] with (ih) => λ n low => match n {
             0 => by ground(take_zero(xs)),
-            n + 1 => cong(λ rest => [y, ..rest], _, _, ih(n, by omega))
-        }
+            n + 1 => cong(λ rest => [y, ..rest], _, _, ih(n, by omega)),
+        },
     }
 }
 
@@ -68,7 +68,8 @@ namespace RawVec<A> {
 
 theorem items_put<A>(v: RawVec<A>, x: A, free: v.len < v.room): v.put(x, free).items() = v.items() ++ [x] {
     have size := v.slots.has_size;
-    have there: v.slots.slots.replace(v.len, Some(x)).take(v.len + 1) = v.slots.slots.take(v.len) ++ [Some(x)] := take_put(v.slots.slots, Some(x), v.len, by omega);
+    have there: v.slots.slots.replace(v.len, Some(x)).take(v.len + 1) = v.slots.slots.take(v.len) ++ [Some(x)] :=
+        take_put(v.slots.slots, Some(x), v.len, by omega);
     trans(_, _, _, cong(λ xs => written(xs), _, _, there), written_append(v.slots.slots.take(v.len), [Some(x)]))
 }
 
@@ -85,21 +86,24 @@ theorem items_ready<A>(v: RawVec<A>): v.ready().items() = v.items() {
 }
 
 // **What a push does.** The room is gone from it.
-theorem items_push<A>(v: RawVec<A>, x: A): v.push(x).items() = v.items() ++ [x] { trans(_, _, _, items_put(v.ready(), x, v.ready_has_room), cong(λ xs => xs ++ [x], _, _, items_ready(v))) }
+theorem items_push<A>(v: RawVec<A>, x: A): v.push(x).items() = v.items() ++ [x] {
+    trans(_, _, _, items_put(v.ready(), x, v.ready_has_room), cong(λ xs => xs ++ [x], _, _, items_ready(v)))
+}
 
 // # Programs
+
 // `remember` and `turns` are written with `push`, and what is proved of them speaks of lists only.
 fn numbers_to(n: ℕ) → List<ℕ> {
     match n {
         0 => [],
-        k + 1 with (before) => before ++ [k]
+        k + 1 with (before) => before ++ [k],
     }
 }
 
 fn squares_to(n: ℕ) → List<ℕ> {
     match n {
         0 => [],
-        k + 1 with (before) => before ++ [k * k]
+        k + 1 with (before) => before ++ [k * k],
     }
 }
 
@@ -110,7 +114,7 @@ fn remember(n, k: ℕ) → ℕ {
     }
     match seen.items().get(k) {
         Some(x) => x,
-        None => 0
+        None => 0,
     }
 }
 
@@ -121,26 +125,32 @@ theorem no_items<A>(n: ℕ): RawVec::with_room<A>(n).items() = [] {
 
 theorem remember_is(n, k: ℕ): remember(n, k) = match squares_to(n).get(k) {
     Some(x) => x,
-    None => 0
+    None => 0,
 } {
     have all := Loop::keeps(remember::loop(n), λ i v => v.items() = squares_to(i), (0, RawVec::with_room<ℕ>(0)), Q = λ v => v.items() = squares_to(n),
         start = no_items(0),
         round = λ i v more so_far => trans(_, _, _, items_push(v, i * i), cong(λ xs => xs ++ [i * i], _, _, so_far)),
         end = λ v so_far => so_far);
-    cong(λ xs => match xs.get(k) {
-        Some(x) => x,
-        None => 0
-    }, _, _, all)
+    cong(
+        λ xs => match xs.get(k) {
+            Some(x) => x,
+            None => 0,
+        },
+        _,
+        _,
+        all,
+    )
 }
 
 // # Reading an item
+
 // The first `len` places are written, and nothing else is needed to read them.
 fn Full<A>(v: RawVec<A>) → Sort { v.slots.slots.take(v.len) = somes(v.items()) }
 
 theorem somes_append<A>(xs, ys: List<A>): somes(xs ++ ys) = somes(xs) ++ somes(ys) {
     match xs {
         [] => Refl(),
-        [x, .._] with (ih) => cong(λ rest => [Some(x), ..rest], _, _, ih)
+        [x, .._] with (ih) => cong(λ rest => [Some(x), ..rest], _, _, ih),
     }
 }
 
@@ -149,8 +159,8 @@ theorem slot_somes<A>(xs: List<A>): ∀ k: ℕ, somes(xs).slot(k) = xs.get(k) {
         [] => λ _ => Refl(),
         [_, .._] with (ih) => λ k => match k {
             0 => Refl(),
-            k + 1 => ih(k)
-        }
+            k + 1 => ih(k),
+        },
     }
 }
 
@@ -178,11 +188,13 @@ theorem push_full<A>(v: RawVec<A>, x: A, full: Full(v)): Full(v.push(x)) {
 theorem get_items<A>(v: RawVec<A>, full: Full(v), k: ℕ): v.get(k) = v.items().get(k) {
     have fits := v.fits;
     have size := v.slots.has_size;
-    have there: v.slots.slots.take(v.len).slot(k) = v.items().get(k) := trans(_, _, _, cong(λ xs => xs.slot(k), _, _, full), slot_somes(v.items(), k));
+    have there: v.slots.slots.take(v.len).slot(k) = v.items().get(k) :=
+        trans(_, _, _, cong(λ xs => xs.slot(k), _, _, full), slot_somes(v.items(), k));
     have cut := take_append_drop(v.slots.slots, v.len);
     have long: v.slots.slots.take(v.len).len() = v.len := by ground(len_take);
     if low: k < v.len {
-        have here: v.slots.slots.take(v.len).get(k) = v.slots.slots.get(k) := nth_take(v.slots.slots, v.len, k, by omega);
+        have here: v.slots.slots.take(v.len).get(k) = v.slots.slots.get(k) :=
+            nth_take(v.slots.slots, v.len, k, by omega);
         rw(-there, List::slot, here);
         Refl()
     } else {
@@ -193,6 +205,7 @@ theorem get_items<A>(v: RawVec<A>, full: Full(v), k: ℕ): v.get(k) = v.items().
 }
 
 // # The law
+
 // One value of `R` is kept for a value of `A`, and `means` says for which. Many may mean the same.
 struct KeptAs(A, R: Sort) {
     means: R → A,
@@ -200,19 +213,31 @@ struct KeptAs(A, R: Sort) {
 }
 
 // `raw` does on the kept form what `f` does.
-fn Fits<A, R>(k: KeptAs(A, R), raw: R → R, f: A → A) → Sort { ∀ r: R, k.good(r) → k.good(raw(r)) ∧ k.means(raw(r)) = f(k.means(r)) }
+fn Fits<A, R>(k: KeptAs(A, R), raw: R → R, f: A → A) → Sort {
+    ∀ r: R, k.good(r) → k.good(raw(r)) ∧ k.means(raw(r)) = f(k.means(r))
+}
 
 // Two choices on one test that comes out true.
-theorem both_taken<P, A, B>(d: Decide<P>, f: P → A, g: P → B, { a: A }, { b: B }, Q: A → B → Sort, yes: P, taken: ∀ h: P, Q(f(h), g(h))): Q(Condition::choose(d, f, a), Condition::choose(d, g, b)) {
+theorem both_taken<P, A, B>(
+    d: Decide<P>, f: P → A, g: P → B, { a: A }, { b: B }, Q: A → B → Sort,
+    yes: P,
+    taken: ∀ h: P, Q(f(h), g(h)),
+): Q(Condition::choose(d, f, a), Condition::choose(d, g, b)) {
     have at: (∀ bit: Bool, ∀ e: d.bit = bit, Q(Condition::choose_bit(d, f, a, bit, e), Condition::choose_bit(d, g, b, bit, e))) := λ bit => match bit {
         true => λ e => taken(Condition::yes(d, e)),
-        false => λ e => false_elim(Condition::no(d, e)(yes))
+        false => λ e => false_elim(Condition::no(d, e)(yes)),
     };
     at(d.bit, Refl())
 }
 
 // **If each round fits, the loop does.** This is all that a rule needs in order to go through `for i in n`.
-theorem loop_fits<A, R>(k: KeptAs(A, R), n: ℕ, raw: (i: ℕ) → R → i < n → R, body: (i: ℕ) → A → i < n → A, round: ∀ i: ℕ, ∀ h: i < n, Fits(k, λ r => raw(i, r, h), λ a => body(i, a, h)), left: ℕ): ∀ i: ℕ, ∀ r: R, i + left = n → k.good(r) → k.good(Loop::count(n, raw).run((i, r))) ∧ k.means(Loop::count(n, raw).run((i, r))) = Loop::count(n, body).run((i, k.means(r))) {
+theorem loop_fits<A, R>(
+    k: KeptAs(A, R), n: ℕ, raw: (i: ℕ) → R → i < n → R, body: (i: ℕ) → A → i < n → A,
+    round: ∀ i: ℕ, ∀ h: i < n, Fits(k, λ r => raw(i, r, h), λ a => body(i, a, h)),
+    left: ℕ,
+):
+    ∀ i: ℕ, ∀ r: R, i + left = n → k.good(r) → k.good(Loop::count(n, raw).run((i, r))) ∧ k.means(Loop::count(n, raw).run((i, r))) = Loop::count(n, body).run((i, k.means(r)))
+{
     match left {
         0 => λ i r all ok => {
             have over: ¬(i < n) := λ low => by omega;
@@ -227,11 +252,12 @@ theorem loop_fits<A, R>(k: KeptAs(A, R), n: ℕ, raw: (i: ℕ) → R → i < n �
                 rw(-same);
                 ih(i + 1, raw(i, r, low), by omega, good)
             })
-        }
+        },
     }
 }
 
 // # A program with the library's `Vec`
+
 fn in_block<A> → KeptAs(Vec<A>, RawVec<A>) { KeptAs { means: λ r => Vec { items: r.items() }, good: λ r => Full(r) } }
 
 theorem push_fits<A>(x: A): Fits(in_block, λ r => r.push(x), λ v => {
@@ -273,7 +299,7 @@ fn turns(n: ℕ) → RawVec<ℕ> × RawVec<ℕ> {
     (a, b)
 }
 
-theorem turns_are(n: ℕ): (turns(n)).fst.items() = numbers_to(n) ∧ (turns(n)).snd.items() = squares_to(n) {
+theorem turns_are(n: ℕ): turns(n).fst.items() = numbers_to(n) ∧ turns(n).snd.items() = squares_to(n) {
     Loop::keeps(turns::loop(n), λ i s => s.fst.items() = numbers_to(i) ∧ s.snd.items() = squares_to(i), (0, (RawVec::with_room<ℕ>(0), RawVec::with_room<ℕ>(0))), Q = λ s => s.fst.items() = numbers_to(n) ∧ s.snd.items() = squares_to(n),
         start = ⟨no_items(0), no_items(0)⟩,
         round = λ i s more so_far => ⟨trans(_, _, _, items_push(s.fst, i), cong(λ xs => xs ++ [i], _, _, so_far.left)), trans(_, _, _, items_push(s.snd, i * i), cong(λ xs => xs ++ [i * i], _, _, so_far.right))⟩,
@@ -281,26 +307,42 @@ theorem turns_are(n: ℕ): (turns(n)).fst.items() = numbers_to(n) ∧ (turns(n))
 }
 
 // # Steps one after the other
-// If `B` is kept as `R`, and `A` as `B`, then `A` is kept as `R`.
-fn then<A, B, R>(k: KeptAs(B, R), l: KeptAs(A, B)) → KeptAs(A, R) { KeptAs { means: λ r => l.means(k.means(r)), good: λ r => k.good(r) ∧ l.good(k.means(r)) } }
 
-theorem then_fits<A, B, R>(k: KeptAs(B, R), l: KeptAs(A, B), raw: R → R, mid: B → B, f: A → A, one: Fits(k, raw, mid), two: Fits(l, mid, f)): Fits(then(k, l), raw, f) {
+// If `B` is kept as `R`, and `A` as `B`, then `A` is kept as `R`.
+fn then<A, B, R>(k: KeptAs(B, R), l: KeptAs(A, B)) → KeptAs(A, R) {
+    KeptAs { means: λ r => l.means(k.means(r)), good: λ r => k.good(r) ∧ l.good(k.means(r)) }
+}
+
+theorem then_fits<A, B, R>(
+    k: KeptAs(B, R), l: KeptAs(A, B), raw: R → R, mid: B → B, f: A → A,
+    one: Fits(k, raw, mid),
+    two: Fits(l, mid, f),
+): Fits(then(k, l), raw, f) {
     λ r good => {
         let ⟨raw_good, same⟩ := one(r, good.left);
         let ⟨mid_good, fits⟩ := two(k.means(r), good.right);
-        ⟨⟨raw_good, {
-            rw(same);
-            mid_good
-        }⟩, trans(_, _, _, cong(λ b => l.means(b), _, _, same), fits)⟩
+        ⟨
+            ⟨raw_good, {
+                rw(same);
+                mid_good
+            }⟩,
+            trans(_, _, _, cong(λ b => l.means(b), _, _, same), fits),
+        ⟩
     }
 }
 
 // A list of things that are kept in some way.
-fn each<A, R>(k: KeptAs(A, R)) → KeptAs(List<A>, List<R>) { KeptAs { means: λ rs => rs.map(k.means), good: λ rs => ∀ i: ℕ, ∀ r: R, rs.get(i) = Some(r) → k.good(r) } }
+fn each<A, R>(k: KeptAs(A, R)) → KeptAs(List<A>, List<R>) {
+    KeptAs { means: λ rs => rs.map(k.means), good: λ rs => ∀ i: ℕ, ∀ r: R, rs.get(i) = Some(r) → k.good(r) }
+}
 
 // So a `Vec` of `Vec`s is a block of blocks. `v.items` are the inner ones, and each of them means a list.
-fn blocks_in_block<A> → KeptAs(List<Vec<A>>, RawVec<RawVec<A>>) { then(KeptAs { means: λ r => r.items(), good: λ r => Full(r) }, each(in_block<A>)) }
+fn blocks_in_block<A> → KeptAs(List<Vec<A>>, RawVec<RawVec<A>>) {
+    then(KeptAs { means: λ r => r.items(), good: λ r => Full(r) }, each(in_block<A>))
+}
 
-theorem push_inner_means<A>(vs: RawVec<RawVec<A>>, v: RawVec<A>): blocks_in_block.means(vs.push(v)) = blocks_in_block.means(vs) ++ [Vec { items: v.items() }] {
+theorem push_inner_means<A>(vs: RawVec<RawVec<A>>, v: RawVec<A>):
+    blocks_in_block.means(vs.push(v)) = blocks_in_block.means(vs) ++ [Vec { items: v.items() }]
+{
     trans(_, _, _, cong(λ rs => rs.map(in_block<A>.means), _, _, items_push(vs, v)), map_append(vs.items(), [v], in_block<A>.means))
 }

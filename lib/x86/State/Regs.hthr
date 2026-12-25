@@ -54,7 +54,7 @@ inductive Gpr {
     r28,
     r29,
     r30,
-    r31
+    r31,
 }
 
 namespace Gpr {
@@ -91,17 +91,19 @@ namespace Gpr {
             r28 => 28,
             r29 => 29,
             r30 => 30,
-            r31 => 31
+            r31 => 31,
         }
     }
 }
 
 instance DecidableEq<Gpr> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Gpr {
-    fn ofBits(x: Bits(5)) → Gpr { [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31].getD(x.toNat(), Gpr::rax) }
+    fn ofBits(x: Bits(5)) → Gpr {
+        [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi, Gpr::r8, Gpr::r9, Gpr::r10, Gpr::r11, Gpr::r12, Gpr::r13, Gpr::r14, Gpr::r15, Gpr::r16, Gpr::r17, Gpr::r18, Gpr::r19, Gpr::r20, Gpr::r21, Gpr::r22, Gpr::r23, Gpr::r24, Gpr::r25, Gpr::r26, Gpr::r27, Gpr::r28, Gpr::r29, Gpr::r30, Gpr::r31].getD(x.toNat(), Gpr::rax)
+    }
 
     fn ofNumber(n: ℕ) → Gpr { ofBits(Bits::ofNat(5, n)) }
 
@@ -138,7 +140,7 @@ namespace Gpr {
             r28 => 28,
             r29 => 29,
             r30 => 30,
-            r31 => 31
+            r31 => 31,
         }
     }
 }
@@ -148,7 +150,7 @@ fn VReg → Sort { Bits(5) }
 
 // A mask register.
 record KReg {
-    number: Bits(3)
+    number: Bits(3),
 }
 
 namespace KReg {
@@ -156,12 +158,12 @@ namespace KReg {
 }
 
 instance DecidableEq<KReg> {
-    beq := KReg::same
+    beq := KReg::same,
 }
 
 // An MMX register: the low 64 bits of the x87 register with the same physical number.
 record MReg {
-    number: Bits(3)
+    number: Bits(3),
 }
 
 inductive Seg {
@@ -170,7 +172,7 @@ inductive Seg {
     ss,
     ds,
     fs,
-    gs
+    gs,
 }
 
 namespace Seg {
@@ -181,13 +183,13 @@ namespace Seg {
             ss => 2,
             ds => 3,
             fs => 4,
-            gs => 5
+            gs => 5,
         }
     }
 }
 
 instance DecidableEq<Seg> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Seg {
@@ -218,7 +220,7 @@ record UserRegs {
     // Rights that user code can withdraw from groups of pages.
     pkru: Bits(32),
     // The top of the shadow stack.
-    ssp: Bits(64)
+    ssp: Bits(64),
 }
 
 // The kernel's registers. User code changes them only by changing level, switching tasks
@@ -272,14 +274,14 @@ record SystemRegs {
     cet: Cet,
     fred: Fred,
     uintr: Uintr,
-    virt: Virt
+    virt: Virt,
 }
 
 // The instruction that holds back interrupts until the next one completes. SDM 2 STI and MOV.
 inductive InterruptShadow {
     none,
     sti,
-    movSs
+    movSs,
 }
 
 namespace InterruptShadow {
@@ -287,13 +289,13 @@ namespace InterruptShadow {
         match x {
             none => 0,
             sti => 1,
-            movSs => 2
+            movSs => 2,
         }
     }
 }
 
 instance DecidableEq<InterruptShadow> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // A copy of the registers that XSAVE manages. Of `gpr`, only R16 to R31 count. SDM 1 13.5,
@@ -308,7 +310,7 @@ record XsaveState {
     pkru: Bits(32),
     pasid: Bits(64),
     cet: Cet,
-    uintr: Uintr
+    uintr: Uintr,
 }
 
 // What the processor remembers of the last XRSTOR or XRSTORS. SDM 1 13.6.
@@ -321,7 +323,7 @@ record XrstorInfo {
     // `components` lists them for code outside 64-bit mode, which saves fewer registers.
     xcompBv: Bits(64),
     components: Bits(64),
-    result: XsaveState
+    result: XsaveState,
 }
 
 // The classes of interrupt that decide what a fault during a delivery turns into.
@@ -329,7 +331,7 @@ inductive ExceptionClass {
     benign,
     contributory,
     pageFault,
-    doubleFault
+    doubleFault,
 }
 
 namespace ExceptionClass {
@@ -338,13 +340,13 @@ namespace ExceptionClass {
             benign => 0,
             contributory => 1,
             pageFault => 2,
-            doubleFault => 3
+            doubleFault => 3,
         }
     }
 }
 
 instance DecidableEq<ExceptionClass> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // What the processor remembers outside the registers that instructions name.
@@ -360,11 +362,13 @@ record HiddenRegs {
     delivering: Option<ExceptionClass>,
     xrstorInfo: Option<XrstorInfo>,
     // The line of memory that MONITOR watches, or nothing.
-    monitored: Loc
+    monitored: Loc,
 }
 
 namespace HiddenRegs {
-    fn initial → HiddenRegs { HiddenRegs(interruptShadow = InterruptShadow::none, nmiBlocked = false, breakpointDue = PendingBreakpoint::no, busLockDue = false, delivering = None, xrstorInfo = None, monitored = []) }
+    fn initial → HiddenRegs {
+        HiddenRegs(interruptShadow = InterruptShadow::none, nmiBlocked = false, breakpointDue = PendingBreakpoint::no, busLockDue = false, delivering = None, xrstorInfo = None, monitored = [])
+    }
 }
 
 // The state an instruction computes on. A fault restores it.
@@ -391,7 +395,7 @@ namespace Regs {
             ss => r.ss,
             ds => r.ds,
             fs => r.fs,
-            gs => r.gs
+            gs => r.gs,
         }
     }
 
@@ -402,11 +406,15 @@ namespace Regs {
             ss => r with { ss = x },
             ds => r with { ds = x },
             fs => r with { fs = x },
-            gs => r with { gs = x }
+            gs => r with { gs = x },
         }
     }
 
-    fn xsaveState(r: Regs) → XsaveState { XsaveState(gpr = r.gpr, vec = r.vec, mask = r.mask, x87 = r.x87, mxcsr = r.mxcsr, tiles = r.tiles, pkru = r.pkru, pasid = r.pasid, cet = r.cet, uintr = r.uintr) }
+    fn xsaveState(r: Regs) → XsaveState {
+        XsaveState(gpr = r.gpr, vec = r.vec, mask = r.mask, x87 = r.x87, mxcsr = r.mxcsr, tiles = r.tiles, pkru = r.pkru, pasid = r.pasid, cet = r.cet, uintr = r.uintr)
+    }
 
-    fn withXsaveState(r: Regs, m: XsaveState) → Regs { r with { gpr = m.gpr, vec = m.vec, mask = m.mask, x87 = m.x87, mxcsr = m.mxcsr, tiles = m.tiles, pkru = m.pkru, pasid = m.pasid, cet = m.cet, uintr = m.uintr } }
+    fn withXsaveState(r: Regs, m: XsaveState) → Regs {
+        r with { gpr = m.gpr, vec = m.vec, mask = m.mask, x87 = m.x87, mxcsr = m.mxcsr, tiles = m.tiles, pkru = m.pkru, pasid = m.pasid, cet = m.cet, uintr = m.uintr }
+    }
 }

@@ -40,7 +40,7 @@ inductive ExecUnit {
     amx,
     xsave,
     // XGETBV and XSETBV ignore CR0.TS.
-    xcr
+    xcr,
 }
 
 namespace ExecUnit {
@@ -84,7 +84,9 @@ namespace ExecUnit {
                 if r.cr4.osxsave && (! r.xcr0.avx) && (<- Sem::quirk(Quirk::mxcsrIgnoresXcr0)) {
                     <- Fault::udIf((<- Sem::shows(Choice::vexMxcsrNeedsAvx)));
                     Fault::nmIf(r.cr0.ts)
-                } else { VecOperand::requireSimd(Encoding::vex) }
+                } else {
+                    VecOperand::requireSimd(Encoding::vex)
+                }
             },
             amx => {
                 let r <- Sem::regs;
@@ -94,7 +96,7 @@ namespace ExecUnit {
                 <- requireXsave;
                 Fault::nmIf((<- Sem::regs).cr0.ts)
             },
-            xcr => requireXsave
+            xcr => requireXsave,
         }
     }
 }
@@ -103,7 +105,7 @@ namespace OrMmx {
     fn unit<α>(encoding: α → Encoding, y: OrMmx<α>) → ExecUnit {
         match y {
             mmx(_, _) => ExecUnit::mmx,
-            vec(v) => ExecUnit::simd(encoding(v))
+            vec(v) => ExecUnit::simd(encoding(v)),
         }
     }
 }
@@ -118,7 +120,7 @@ namespace MmxMove {
             movq2dq(_, _) => ExecUnit::sseAndMmx,
             movdq2q(_, _) => ExecUnit::sseAndMmx,
             maskmovq(_, _, _, _) => ExecUnit::maskmovq,
-            _ => ExecUnit::mmx
+            _ => ExecUnit::mmx,
         }
     }
 }
@@ -126,9 +128,10 @@ namespace MmxMove {
 namespace SimdMove {
     fn unit(i: SimdMove) → ExecUnit {
         match i {
-            vgatherVex(_, _, _, dst, src, mask) => ExecUnit::simdDistinct(Encoding::vex, beq(dst, src.index) || beq(mask, dst) || beq(mask, src.index)),
+            vgatherVex(_, _, _, dst, src, mask) =>
+                ExecUnit::simdDistinct(Encoding::vex, beq(dst, src.index) || beq(mask, dst) || beq(mask, src.index)),
             vgather(_, _, _, dst, src, _) => ExecUnit::simdDistinct(Encoding::evex, beq(dst, src.index)),
-            _ => ExecUnit::simd(i.shape().encoding)
+            _ => ExecUnit::simd(i.shape().encoding),
         }
     }
 }
@@ -151,7 +154,7 @@ namespace SimdInt {
             vpternlog(_, v, _) => ExecUnit::simd(v.encoding()),
             slidingSum(_, v, _) => ExecUnit::simd(v.encoding()),
             vbmac(_, v) => ExecUnit::simd(v.encoding()),
-            phminposuw(encoding, _, _) => ExecUnit::simd(encoding)
+            phminposuw(encoding, _, _) => ExecUnit::simd(encoding),
         }
     }
 }
@@ -166,7 +169,7 @@ namespace SimdCompare {
             pcmpstr(encoding, _, _, _) => ExecUnit::simd(encoding),
             vtest(_, _, _, _) => ExecUnit::simd(Encoding::vex),
             vpcmp(_, _, _) => ExecUnit::simd(Encoding::evex),
-            vp2intersect(_, _, _, _, _) => ExecUnit::simd(Encoding::evex)
+            vp2intersect(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
         }
     }
 }
@@ -196,7 +199,7 @@ namespace SimdShuffle {
             vpshufbitqmb(_) => ExecUnit::simd(Encoding::evex),
             vpbroadcastGpr(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
             vbroadcast32x2(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
-            vexpand(_, _, _, _, _) => ExecUnit::simd(Encoding::evex)
+            vexpand(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
         }
     }
 }
@@ -212,8 +215,10 @@ namespace SimdFloat {
             fmaAlternating(_, _, _, v) => ExecUnit::simd(v.encoding()),
             sqrtPacked(_, v) => ExecUnit::simd(v.encoding()),
             // The destination may not be a source. SDM 2 VFMULCPH.
-            complexScalar(_, v) => ExecUnit::simdDistinct(v.encoding(), Operands::sharesDst(Scalar::operands(FloatScalar::source, Size::b32, v))),
-            complexPacked(_, v) => ExecUnit::simdDistinct(v.encoding(), Operands::sharesDst(Packed::operands(FloatSource::source, Size::b32, v))),
+            complexScalar(_, v) =>
+                ExecUnit::simdDistinct(v.encoding(), Operands::sharesDst(Scalar::operands(FloatScalar::source, Size::b32, v))),
+            complexPacked(_, v) =>
+                ExecUnit::simdDistinct(v.encoding(), Operands::sharesDst(Packed::operands(FloatSource::source, Size::b32, v))),
             addsub(_, v) => ExecUnit::simd(v.encoding()),
             horizontal(_, _, v) => ExecUnit::simd(v.encoding()),
             dpp(_, v, _, _) => ExecUnit::simd(v.encoding()),
@@ -223,7 +228,7 @@ namespace SimdFloat {
             comis(_, _, _, right) => ExecUnit::simd(right.encoding()),
             cmpScalarToMask(_, _, _, _, _, _) => ExecUnit::simd(Encoding::evex),
             cmpPackedToMask(_, _, _) => ExecUnit::simd(Encoding::evex),
-            vcomx(_, _, _, _) => ExecUnit::simd(Encoding::evex)
+            vcomx(_, _, _, _) => ExecUnit::simd(Encoding::evex),
         }
     }
 }
@@ -240,7 +245,7 @@ namespace SimdMath {
             fineEstimateScalar(_, _, v) => ExecUnit::simd(v.encoding()),
             fineEstimatePacked(_, _, v) => ExecUnit::simd(v.encoding()),
             fpclassScalar(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
-            fpclassPacked(_, _, _, _, _, _) => ExecUnit::simd(Encoding::evex)
+            fpclassPacked(_, _, _, _, _, _) => ExecUnit::simd(Encoding::evex),
         }
     }
 }
@@ -268,7 +273,7 @@ namespace SimdConvert {
             loadSingles(_, _, _, _, _) => ExecUnit::simd(Encoding::vex),
             fromGprStatic(_, _, _, _, _, _, _) => ExecUnit::simd(Encoding::evex),
             toGprSaturated(_, _, _, _, _) => ExecUnit::simd(Encoding::evex),
-            vcvtps2phSae(_, _, _, _) => ExecUnit::simd(Encoding::evex)
+            vcvtps2phSae(_, _, _, _) => ExecUnit::simd(Encoding::evex),
         }
     }
 }
@@ -286,7 +291,7 @@ namespace Crypto {
             sha(_, _, _) => ExecUnit::simd(Encoding::legacy),
             sha512msg(_, _, _) => ExecUnit::simd(Encoding::vex),
             sha512rnds2(_, _, _) => ExecUnit::simd(Encoding::vex),
-            sm3(_, _, _, _) => ExecUnit::simd(Encoding::vex)
+            sm3(_, _, _, _) => ExecUnit::simd(Encoding::vex),
         }
     }
 }
@@ -306,7 +311,7 @@ namespace StateInstr {
             xsave(_, _, _) => ExecUnit::xsave,
             xrstor(_, _, _) => ExecUnit::xsave,
             xgetbv => ExecUnit::xcr,
-            xsetbv => ExecUnit::xcr
+            xsetbv => ExecUnit::xcr,
         }
     }
 }
@@ -350,7 +355,7 @@ namespace Instr {
             uintr(_) => ExecUnit::general,
             vmx(_) => ExecUnit::general,
             svm(_) => ExecUnit::general,
-            confidential(_) => ExecUnit::general
+            confidential(_) => ExecUnit::general,
         }
     }
 }

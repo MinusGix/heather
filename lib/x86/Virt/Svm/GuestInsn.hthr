@@ -50,8 +50,9 @@ import x86::Virt::VirtualApic;
 namespace Req {
     fn locksBus(x: Req) → Prog<Bool> {
         match x {
-            rmw(lock, loc, _) => if BusLock::crossesLine(loc.headD(0), loc.length()) { Prog::ret(true) } else if Physical::aligned(loc.headD(0), loc.length()) { Prog::ret(false) } else { Prog::shows(Choice::misalignedBusLock) },
-            _ => Prog::ret(false)
+            rmw(lock, loc, _) =>
+                if BusLock::crossesLine(loc.headD(0), loc.length()) { Prog::ret(true) } else if Physical::aligned(loc.headD(0), loc.length()) { Prog::ret(false) } else { Prog::shows(Choice::misalignedBusLock) },
+            _ => Prog::ret(false),
         }
     }
 }
@@ -63,7 +64,8 @@ namespace Prog {
         match u {
             ret(a) => Prog::ret((a, left)),
             exit(x) => Prog::exit(if locked { Exit::stuck(Unmodelled::system) } else { x }),
-            ask(q, k) => q.locksBus().bind(λ locks => if locks && beq(left, 0) { spent } else { Prog::ask(q, λ a => countLocks(spent, left - locks.toNat(), locked || locks, k(a))) })
+            ask(q, k) =>
+                q.locksBus().bind(λ locks => if locks && beq(left, 0) { spent } else { Prog::ask(q, λ a => countLocks(spent, left - locks.toNat(), locked || locks, k(a))) }),
         }
     }
 }
@@ -110,7 +112,9 @@ namespace SvmGuest {
     fn saveResumeFlag → Sem(Unit) { Sem::whenShown(Choice::exitSetsRf, Progress::persistResumeFlag) }
 
     fn virtualGif(g: SvmGuest, op: SvmOp, on: Bool) → Sem(Unit) {
-        if ! g.vmcb.flag(Vmcb::vGifEnable) { op.exec() } else {
+        if ! g.vmcb.flag(Vmcb::vGifEnable) {
+            op.exec()
+        } else {
             <- op.require();
             SvmGuest::setControls(λ x => x.setFlag(Vmcb::vGif, on))
         }
@@ -118,7 +122,9 @@ namespace SvmGuest {
 
     fn virtualMove(g: SvmGuest, op: SvmOp) → Sem(Unit) {
         let host := g.vmcb.restore(g.host, (<- Sem::cpu), (<- Sem::regs));
-        if ! g.vmcb.virtualVmsave() { op.exec() } else if g.vmcb.nests() && Regs::in64BitMode(host) {
+        if ! g.vmcb.virtualVmsave() {
+            op.exec()
+        } else if g.vmcb.nests() && Regs::in64BitMode(host) {
             <- SvmGuest::blockFaults(op);
             SvmOp::runAt(PageRoot::hostAddress, op)
         } else {
@@ -155,7 +161,9 @@ namespace SvmGuest {
             privileged(movToCr(cr8, src)) => {
                 <- if g.virtualTpr() { Virt::checksOf(i) } else { i.dispatch() };
                 let v <- Registers::gpr(src);
-                if ! g.vmcb.flag(Vmcb::avicEnable) { SvmGuest::setControls(λ x => x.setVTpr(Bits::zext(4, v))) } else {
+                if ! g.vmcb.flag(Vmcb::avicEnable) {
+                    SvmGuest::setControls(λ x => x.setVTpr(Bits::zext(4, v)))
+                } else {
                     <- Virt::storePhysical(g.apic() + VirtualApic::tpr, Bits::zext(8, v << 4));
                     g.writeTpr(v.field(0, 4))
                 }
@@ -187,7 +195,7 @@ namespace SvmGuest {
             svm(clgi) => g.virtualGif(SvmOp::clgi, false),
             svm(vmload(size)) => g.virtualMove(SvmOp::vmload(size)),
             svm(vmsave(size)) => g.virtualMove(SvmOp::vmsave(size)),
-            _ => i.dispatch()
+            _ => i.dispatch(),
         }
     }
 
@@ -197,7 +205,7 @@ namespace SvmGuest {
             move(mov(_, _)) => g.vmcb.xAvic(),
             move(movrs(_, _, _)) => g.vmcb.xAvic(),
             exchange(xchg(_, _, _)) => g.vmcb.xAvic(),
-            _ => false
+            _ => false,
         }
     }
 
@@ -213,7 +221,7 @@ namespace Virt {
         match (x, y) {
             (privileged(rdmsr), true) => Privileged::rdmsr.runWith(Virt::svmMsrs),
             (privileged(wrmsr), true) => Privileged::wrmsr.runWith(Virt::svmMsrs),
-            (_, _) => i.dispatch()
+            (_, _) => i.dispatch(),
         }
     }
 

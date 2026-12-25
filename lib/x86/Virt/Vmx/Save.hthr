@@ -43,7 +43,9 @@ import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter };
 
 namespace VmxExit {
-    fn byVector(x: VmxExit, vector: Bits(8)) → Bool { beq(x.code, VmxExit::exception) && Option::any(λ y => beq(EventWord::vector(y), vector), x.event) }
+    fn byVector(x: VmxExit, vector: Bits(8)) → Bool {
+        beq(x.code, VmxExit::exception) && Option::any(λ y => beq(EventWord::vector(y), vector), x.event)
+    }
 
     // The bits of the qualification that have a meaning. APX widens the number of a register.
     // SDM 3C Tables 30-1 to 30-7.
@@ -60,18 +62,25 @@ namespace VmxExit {
 }
 
 namespace VmxGuest {
-    fn anyFields(fields: List<ℕ>) → Sem(VmcsFields) { Sem::mapM(λ f => { Sem::pure((f, (<- Masks::anyWithin(Masks::bitsBelow(Vmcs::width(f)))))) }, fields) }
+    fn anyFields(fields: List<ℕ>) → Sem(VmcsFields) {
+        Sem::mapM(λ f => { Sem::pure((f, (<- Masks::anyWithin(Masks::bitsBelow(Vmcs::width(f)))))) }, fields)
+    }
 
     // A field that the exit does not use.
-    fn idleField(field, bits: ℕ, usual: Sem(Bits(64))) → Sem(ℕ × Bits(64)) { Sem::pure((field, (<- if (<- Sem::shows(Choice::idleExitFieldsFree)) { Masks::anyWithin(Masks::bitsBelow(bits)) } else { usual }))) }
+    fn idleField(field, bits: ℕ, usual: Sem(Bits(64))) → Sem(ℕ × Bits(64)) {
+        Sem::pure((field, (<- if (<- Sem::shows(Choice::idleExitFieldsFree)) { Masks::anyWithin(Masks::bitsBelow(bits)) } else { usual })))
+    }
 
     // An unused error code is free under a hypervisor.
-    fn idleCode → Sem(Bits(64)) { if (<- Sem::cpu).has(Feature::hypervisor) { Masks::anyWithin(Masks::bitsBelow(32)) } else { Sem::pure(bv(0, 64)) } }
+    fn idleCode → Sem(Bits(64)) {
+        if (<- Sem::cpu).has(Feature::hypervisor) { Masks::anyWithin(Masks::bitsBelow(32)) } else { Sem::pure(bv(0, 64)) }
+    }
 
     fn eventFields(field: ℕ, y: Option<Bits(64)>) → Sem(VmcsFields) {
         match y {
             Some(e) => Sem::pure([(field, e & (Masks::high32.complement())), (field + 2, e >> 32)]),
-            None => Sem::mapM(λ x => x, [idleField(field, 31, Sem::pure(bv(0, 64))), idleField(field + 2, 32, idleCode)])
+            None =>
+                Sem::mapM(λ x => x, [idleField(field, 31, Sem::pure(bv(0, 64))), idleField(field + 2, 32, idleCode)]),
         }
     }
 
@@ -96,7 +105,7 @@ namespace VmxGuest {
                 let word <- originalWord(e);
                 Sem::pure([(Vmcs::originalData, (<- originalExtra(e))), ..(<- eventFields(Vmcs::originalEvent, Some(word)))])
             },
-            None => { Sem::pure((<- anyFields([Vmcs::originalData])) ++ (<- eventFields(Vmcs::originalEvent, None))) }
+            None => { Sem::pure((<- anyFields([Vmcs::originalData])) ++ (<- eventFields(Vmcs::originalEvent, None))) },
         }
     }
 
@@ -105,7 +114,9 @@ namespace VmxGuest {
         Sem::pure(if (<- Sem::showsIf(Choice::exitAddressNarrow, bne(low, la))) { low } else { la })
     }
 
-    fn lockedBus(g: VmxGuest, during: Virt::ExitContext) → Bool { g.vmcs.has(VmxControl::busLockExiting) && (during.lockedBus || g.lockExit) }
+    fn lockedBus(g: VmxGuest, during: Virt::ExitContext) → Bool {
+        g.vmcs.has(VmxControl::busLockExiting) && (during.lockedBus || g.lockExit)
+    }
 
     fn reasonWord(code: ℕ, lockedBus: Bool) → Bits(64) { Bits::ofNat(64, code).setBit(ExitReason::busLock, lockedBus) }
 
@@ -115,7 +126,7 @@ namespace VmxGuest {
     fn usualLength(during: Virt::ExitContext) → Sem(Bits(64)) {
         match Option::filter(λ _ => during.event.isNone(), during.next) {
             Some(next) => lengthTo(next),
-            None => Masks::anyWithin(bv(15, 64))
+            None => Masks::anyWithin(bv(15, 64)),
         }
     }
 
@@ -126,7 +137,7 @@ namespace VmxGuest {
         let promised := if unlisted { None } else { asked };
         match x.nextRip.or(promised) {
             Some(next) => { Sem::pure((Vmcs::instructionLength, (<- lengthTo(next)))) },
-            None => idleField(Vmcs::instructionLength, 32, Option::map(lengthTo, asked).getD(usualLength(during)))
+            None => idleField(Vmcs::instructionLength, 32, Option::map(lengthTo, asked).getD(usualLength(during))),
         }
     }
 
@@ -138,9 +149,13 @@ namespace VmxGuest {
         Sem::pure((((free ++ idle) ++ (<- originalFields(Option::map(λ y => y.fst, during.event)))) ++ (<- eventFields(Vmcs::exitingEvent, x.event))) ++ [(<- lengthField(x, during)), (Vmcs::guestLinear, linear), (Vmcs::exitReason, reasonWord(x.code, locked)), (Vmcs::exitQualification, (<- x.savedQualification())), (Vmcs::injectedEvent, g.vmcs.get(Vmcs::injectedEvent).setBit(31, false))])
     }
 
-    fn fieldsOf(k: Slot, s: SystemSegment, rights: Bits(64)) → VmcsFields { [(Vmcs::guestSelector(k), Bits::zext(64, s.selector.toBits())), (Vmcs::guestBase(k), s.table.base), (Vmcs::guestLimit(k), Bits::zext(64, s.table.limit)), (Vmcs::guestRights(k), rights)] }
+    fn fieldsOf(k: Slot, s: SystemSegment, rights: Bits(64)) → VmcsFields {
+        [(Vmcs::guestSelector(k), Bits::zext(64, s.selector.toBits())), (Vmcs::guestBase(k), s.table.base), (Vmcs::guestLimit(k), Bits::zext(64, s.table.limit)), (Vmcs::guestRights(k), rights)]
+    }
 
-    fn unusable(k: Slot, s: Selector, base: Bits(64)) → Sem(VmcsFields) { Sem::pure(fieldsOf(k, SystemSegment(selector = s, table = SystemTable(base = base, limit = (<- Sem::anyBits(32))), accessRights = bv(0, 16)), (<- Masks::anyWithin(bv(0xF0FF, 64))).setBit(16, true))) }
+    fn unusable(k: Slot, s: Selector, base: Bits(64)) → Sem(VmcsFields) {
+        Sem::pure(fieldsOf(k, SystemSegment(selector = s, table = SystemTable(base = base, limit = (<- Sem::anyBits(32))), accessRights = bv(0, 16)), (<- Masks::anyWithin(bv(0xF0FF, 64))).setBit(16, true)))
+    }
 
     fn savedSegment(seg: Seg) → Sem(VmcsFields) {
         let k := Vmcs::Slot_ofSeg(seg);
@@ -149,7 +164,9 @@ namespace VmxGuest {
     }
 
     // The privilege level is saved in the rights of SS.
-    fn withLevel(cpl: Bits(2), x: ℕ × Bits(64)) → ℕ × Bits(64) { if beq(x.fst, Vmcs::guestRights(Slot::ss)) { (x.fst, x.snd.splice(5, cpl)) } else { x } }
+    fn withLevel(cpl: Bits(2), x: ℕ × Bits(64)) → ℕ × Bits(64) {
+        if beq(x.fst, Vmcs::guestRights(Slot::ss)) { (x.fst, x.snd.splice(5, cpl)) } else { x }
+    }
 
     fn savedLocalTable → Sem(VmcsFields) {
         let s := (<- Sem::regs).ldtr;
@@ -157,12 +174,16 @@ namespace VmxGuest {
     }
 
     // Bits that came without a trap may be dropped.
-    fn stillNoted(g: VmxGuest) → Sem(Bits(64)) { if g.vmcs.pends(PendingDebug::enabled) || g.vmcs.pends(PendingDebug::singleStep) || beq(g.noted, bv(0, 64)) { Sem::pure(g.noted) } else { Sem::anyOf(bv(0, 64), [g.noted & (PendingDebug::hits.complement()), g.noted]) } }
+    fn stillNoted(g: VmxGuest) → Sem(Bits(64)) {
+        if g.vmcs.pends(PendingDebug::enabled) || g.vmcs.pends(PendingDebug::singleStep) || beq(g.noted, bv(0, 64)) { Sem::pure(g.noted) } else { Sem::anyOf(bv(0, 64), [g.noted & (PendingDebug::hits.complement()), g.noted]) }
+    }
 
     // A code breakpoint on the next instruction may show too.
     fn pendingHits(doubtful: Bool) → Sem(Bits(4)) {
         let hits := (<- Sem::regs).breakpointDue.hits();
-        if (<- Sem::shows(if doubtful { Choice::debugTrapsInexact } else { Choice::trapReportFree })) { Sem::anyBits(4) } else {
+        if (<- Sem::shows(if doubtful { Choice::debugTrapsInexact } else { Choice::trapReportFree })) {
+            Sem::anyBits(4)
+        } else {
             let all := hits | (<- Breakpoint::codeHits);
             Sem::pure(if (<- Sem::showsIf(Choice::debugTrapsInexact, bne(all, hits))) { all } else { hits })
         }
@@ -176,7 +197,8 @@ namespace VmxGuest {
         let trapped := (! sure) && locked && r.debug.debugCtl.bld && (<- Sem::cpu).has(Feature::busLockDetect);
         let saved <- if trapped { Sem::anyOf(bne(r.cpl, Segment::ring0), [beq(r.cpl, Segment::ring0)]) } else { Sem::pure(false) };
         let lock := r.busLockDue || saved;
-        let watched := (! sure) && (! (r.debug.watching(BreakpointKind::memory) ++ r.debug.watching(BreakpointKind::port)).isEmpty());
+        let watched :=
+            (! sure) && (! (r.debug.watching(BreakpointKind::memory) ++ r.debug.watching(BreakpointKind::port)).isEmpty());
         let doubtful := beq(r.breakpointDue, PendingBreakpoint::perhaps) || watched;
         let due <- Sem::showsIf(Choice::debugTrapsInexact, doubtful);
         let delayed := beq(r.interruptShadow, InterruptShadow::movSs) && Regs::stepsInstructions(r);
@@ -188,7 +210,8 @@ namespace VmxGuest {
     }
 
     fn savedTraps(g: VmxGuest, x: VmxExit, during: Virt::ExitContext) → Sem(Bits(64)) {
-        let early: List<ℕ> := [VmxExit::init, VmxExit::tprThreshold, VmxExit::virtualizedEoi, VmxExit::apicWrite, VmxExit::monitorTrap, VmxExit::busLock];
+        let early: List<ℕ> :=
+            [VmxExit::init, VmxExit::tprThreshold, VmxExit::virtualizedEoi, VmxExit::apicWrite, VmxExit::monitorTrap, VmxExit::busLock];
         let sure := early.contains(x.code);
         if sure || (beq((<- Sem::regs).interruptShadow, InterruptShadow::movSs) && (! x.byVector(VectorOf::debug))) { g.pendingTraps(sure, during.lockedBus) } else { Sem::pure(bv(0, 64)) }
     }
@@ -205,7 +228,9 @@ namespace VmxGuest {
     }
 
     // A notification of user interrupts does not end HLT.
-    fn savedActivity(g: VmxGuest, r: Regs, during: Virt::ExitContext) → Bits(64) { if ! Option::any(λ x => Regs::notifiedBy(r, x.fst), during.event) { during.activity.number() } else if r.virt.injected.isSome() { g.vmcs.get(Vmcs::activityState) } else { during.began.number() } }
+    fn savedActivity(g: VmxGuest, r: Regs, during: Virt::ExitContext) → Bits(64) {
+        if ! Option::any(λ x => Regs::notifiedBy(r, x.fst), during.event) { during.activity.number() } else if r.virt.injected.isSome() { g.vmcs.get(Vmcs::activityState) } else { during.began.number() }
+    }
 
     // Under FRED an exit in the delay after STI may save it and a pending step in any pair, if they
     // disagree.
@@ -213,7 +238,8 @@ namespace VmxGuest {
         let r <- Sem::regs;
         let parts <- Sem::mapM(λ x => x, List::map(savedSegment, Seg::all) ++ [savedLocalTable, Sem::pure(fieldsOf(Slot::tr, r.tr.toSystemSegment, Bits::zext(64, Virt::taskRights(r.tr)))), g.savedPlaces(), g.savedMode(), Virt::savedPdptes, if g.vmcs.has(VmxControl::saveTimer) { g.timeLeft() } else { Sem::pure([]) }]);
         let traps <- g.savedTraps(x, during);
-        let odd := r.cr4.fred && beq(r.interruptShadow, InterruptShadow::sti) && bne(traps.bit(PendingDebug::singleStep), Regs::stepsInstructions(r));
+        let odd :=
+            r.cr4.fred && beq(r.interruptShadow, InterruptShadow::sti) && bne(traps.bit(PendingDebug::singleStep), Regs::stepsInstructions(r));
         let loose: ℕ → Bits(64) → Sem(Bits(64)) := λ bit => Masks::disturb(Bits::ofFlags(64, [(bit, odd)]));
         Sem::pure(List::map(withLevel(r.cpl), parts.flatten()) ++ [(Vmcs::guestGdtrBase, r.gdtr.base), (Vmcs::guestGdtrLimit, Bits::zext(64, r.gdtr.limit)), (Vmcs::guestIdtrBase, r.idtr.base), (Vmcs::guestIdtrLimit, Bits::zext(64, r.idtr.limit)), (Vmcs::guestCr0, r.cr0.toBits()), (Vmcs::guestCr3, r.cr3.toBits()), (Vmcs::guestCr4, r.cr4.toBits()), (Vmcs::guestSysenterCs, SyscallMsr::read(r, SyscallMsr::sysenterCs)), (Vmcs::guestSysenterEsp, r.sysenter.rsp), (Vmcs::guestSysenterEip, r.sysenter.rip), (Vmcs::guestRsp, r.gpr.get(Gpr::rsp)), (Vmcs::guestRip, r.rip), (Vmcs::guestRflags, Regs::rflags(r)), (Vmcs::guestDeadline, bv(0, 64)), (Vmcs::activityState, g.savedActivity(r, during)), (Vmcs::pendingDebug, (<- loose(PendingDebug::singleStep, traps))), (Vmcs::interruptibility, (<- loose(0, Regs::interruptibility(r))))])
     }

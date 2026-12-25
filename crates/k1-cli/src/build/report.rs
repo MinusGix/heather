@@ -178,11 +178,11 @@ pub(super) fn short(reports: &[Report]) -> String {
     out
 }
 
-pub(super) fn json(reports: &[Report]) -> String {
+pub(super) fn json(reports: &[Report], processor: &str) -> String {
     let round = |r: &Round| format!(r#"{{"loops_deep":{},"cost":{},"operations":{},"loads":{},"stores":{},"tests":{}}}"#, r.loops, r.cost, r.operations, r.loads, r.stores, r.tests);
     let all: Vec<_> = reports.iter().map(|r| {
         let lines: Vec<_> = r.lines.iter().map(Line::json).collect();
-        format!(r#"{{"function":{},"routine":{},"steps":{},"before":{},"after":{},"rules":[{}],"lines":[{}],"one_by_one":[{}]}}"#, quoted(&r.path), r.routine.as_ref().map_or("null".into(), |why| quoted(why)), r.steps, round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","), r.remarks.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","))
+        format!(r#"{{"function":{},"processor":{},"routine":{},"steps":{},"before":{},"after":{},"rules":[{}],"lines":[{}],"one_by_one":[{}]}}"#, quoted(&r.path), quoted(processor), r.routine.as_ref().map_or("null".into(), |why| quoted(why)), r.steps, round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","), r.remarks.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","))
     }).collect();
     format!("[{}]\n", all.join(",\n"))
 }

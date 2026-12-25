@@ -35,7 +35,7 @@ inductive Outcome {
     // As `halted`, and some processor stopped on a fault it could not deliver.
     shutdown,
     // Some processor has left what the model covers.
-    stuck(reason: Unmodelled)
+    stuck(reason: Unmodelled),
 }
 
 namespace Outcome {
@@ -45,23 +45,29 @@ namespace Outcome {
             (halted, halted) => true,
             (shutdown, shutdown) => true,
             (stuck(x0), stuck(y0)) => beq(x0, y0),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<Outcome> {
-    beq := Outcome::same
+    beq := Outcome::same,
 }
 
 namespace Processor {
     // An INIT, or an event for guest mode, can be taken.
-    fn initOrDivertedReady(c: Processor) → Bool { (Regs::takes(c.regs, c.apic, Arrival::init) && c.apic.initPending) || Arrival::all.any(λ x => c.status.accepts(Accepted::diverted(x)) && Regs::diverts(c.regs, c.apic, x)) }
+    fn initOrDivertedReady(c: Processor) → Bool {
+        (Regs::takes(c.regs, c.apic, Arrival::init) && c.apic.initPending) || Arrival::all.any(λ x => c.status.accepts(Accepted::diverted(x)) && Regs::diverts(c.regs, c.apic, x))
+    }
 
     // An NMI, INIT or event for guest mode can be taken.
-    fn nmiOrInitReady(c: Processor) → Bool { (Regs::takesNmi(c.regs, c.apic) && c.apic.nmiPending) || initOrDivertedReady(c) }
+    fn nmiOrInitReady(c: Processor) → Bool {
+        (Regs::takesNmi(c.regs, c.apic) && c.apic.nmiPending) || initOrDivertedReady(c)
+    }
 
-    fn interruptReady(c: Processor) → Bool { Regs::takesInterrupts(c.regs, c.apic) && (c.apic.extIntPending.isSome() || c.apic.raced() || Option::any(λ v => ! Regs::masks(c.regs, v), c.apic.deliverable())) }
+    fn interruptReady(c: Processor) → Bool {
+        Regs::takesInterrupts(c.regs, c.apic) && (c.apic.extIntPending.isSome() || c.apic.raced() || Option::any(λ v => ! Regs::masks(c.regs, v), c.apic.deliverable()))
+    }
 
     // A wait may end at any time, so a waiting processor counts as running.
     fn outcome(c: Processor) → Outcome {
@@ -72,7 +78,8 @@ namespace Processor {
             stopped(waiting(_)) => Outcome::running,
             stopped(halted) => if nmiOrInitReady(c) || interruptReady(c) { Outcome::running } else { Outcome::halted },
             stopped(shutdown) => if nmiOrInitReady(c) { Outcome::running } else { Outcome::shutdown },
-            stopped(waitForSipi) => if initOrDivertedReady(c) || (Regs::takes(c.regs, c.apic, Arrival::sipi) && c.apic.sipiVector.isSome()) { Outcome::running } else { Outcome::halted }
+            stopped(waitForSipi) =>
+                if initOrDivertedReady(c) || (Regs::takes(c.regs, c.apic, Arrival::sipi) && c.apic.sipiVector.isSome()) { Outcome::running } else { Outcome::halted },
         }
     }
 }
@@ -87,7 +94,7 @@ namespace Outcome {
             (_, running) => Outcome::running,
             (shutdown, _) => Outcome::shutdown,
             (_, shutdown) => Outcome::shutdown,
-            (halted, halted) => Outcome::halted
+            (halted, halted) => Outcome::halted,
         }
     }
 }
@@ -97,32 +104,45 @@ namespace Processor {
     // `ignoresTimer` covers what an expiry requests.
     fn ignores(c: Processor, y: ApicSignal) → Bool {
         match y {
-            fixed(vector, _) => Apic::legalVector(vector) && (! (c.status.accepts(Accepted::deliver(Interrupt::external(vector))) && (Regs::takesInterrupts(c.regs, c.apic) || beq(Regs::route(c.regs, c.apic.preemptionTimer, Arrival::interrupt), Route::divert)))),
+            fixed(vector, _) =>
+                Apic::legalVector(vector) && (! (c.status.accepts(Accepted::deliver(Interrupt::external(vector))) && (Regs::takesInterrupts(c.regs, c.apic) || beq(Regs::route(c.regs, c.apic.preemptionTimer, Arrival::interrupt), Route::divert)))),
             timer => true,
-            _ => false
+            _ => false,
         }
     }
 
-    fn ignoresTimer(c: Processor) → Bool { (c.apic.timer.silent() || ignores(c, ApicSignal::fixed(c.apic.timer.vector, Trigger::edge))) && Option::all(λ vector => ignores(c, ApicSignal::fixed(vector, Trigger::edge)), c.apic.timerPending) && [PreemptionTimer::stopped, PreemptionTimer::expired].contains(c.apic.preemptionTimer) }
+    fn ignoresTimer(c: Processor) → Bool {
+        (c.apic.timer.silent() || ignores(c, ApicSignal::fixed(c.apic.timer.vector, Trigger::edge))) && Option::all(λ vector => ignores(c, ApicSignal::fixed(vector, Trigger::edge)), c.apic.timerPending) && [PreemptionTimer::stopped, PreemptionTimer::expired].contains(c.apic.preemptionTimer)
+    }
 }
 
 namespace Machine {
     // Messages and timers are ignored, and no shootdown or processor's store is pending.
-    fn quiescent({ n: ℕ }, s: X86Machine(n)) → Bool { s.platform.inFlight.all(λ x => Processor::ignores(s.processors.get(x.fst), x.snd)) && s.platform.shootdowns.isEmpty() && List::finRange(n).all(λ i => s.mem.drained(Agent::processor(i)) && Processor::ignoresTimer(s.processors.get(i))) }
+    fn quiescent({ n: ℕ }, s: X86Machine(n)) → Bool {
+        s.platform.inFlight.all(λ x => Processor::ignores(s.processors.get(x.fst), x.snd)) && s.platform.shootdowns.isEmpty() && List::finRange(n).all(λ i => s.mem.drained(Agent::processor(i)) && Processor::ignoresTimer(s.processors.get(i)))
+    }
 
-    fn outcome({ n: ℕ }, s: X86Machine(n)) → Outcome { List::foldr(λ i rest => Processor::outcome(s.processors.get(i)).join(rest), if s.quiescent() { Outcome::halted } else { Outcome::running }, List::finRange(n)) }
+    fn outcome({ n: ℕ }, s: X86Machine(n)) → Outcome {
+        List::foldr(λ i rest => Processor::outcome(s.processors.get(i)).join(rest), if s.quiescent() { Outcome::halted } else { Outcome::running }, List::finRange(n))
+    }
 }
 
 namespace Lts {
-    fn EndsIn<L>({ n: ℕ }, S: Lts(L, X86Machine(n)), s, t: X86Machine(n), o: Outcome) → Sort { Lts::Reachable<_, _>(S, s, t) × (t.outcome() = o) }
+    fn EndsIn<L>({ n: ℕ }, S: Lts(L, X86Machine(n)), s, t: X86Machine(n), o: Outcome) → Sort {
+        Lts::Reachable<_, _>(S, s, t) × (t.outcome() = o)
+    }
 }
 
 namespace Machine {
     // No processor is stuck.
-    fn NotStuck<Mem>({ n: ℕ }, s: Machine<Mem>(n)) → Sort { (i: Fin(n), reason: Unmodelled) → ¬(Processor::outcome(s.processors.get(i)) = Outcome::stuck(reason)) }
+    fn NotStuck<Mem>({ n: ℕ }, s: Machine<Mem>(n)) → Sort {
+        (i: Fin(n), reason: Unmodelled) → ¬(Processor::outcome(s.processors.get(i)) = Outcome::stuck(reason))
+    }
 }
 
 namespace Lts {
     // The machine never leaves what the model covers. It may still shut down.
-    fn Defined<L, Mem>({ n: ℕ }, S: Lts(L, Machine<Mem>(n)), s: Machine<Mem>(n)) → Sort { Always(S, s, Machine::NotStuck) }
+    fn Defined<L, Mem>({ n: ℕ }, S: Lts(L, Machine<Mem>(n)), s: Machine<Mem>(n)) → Sort {
+        Always(S, s, Machine::NotStuck)
+    }
 }

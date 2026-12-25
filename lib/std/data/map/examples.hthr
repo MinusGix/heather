@@ -16,6 +16,7 @@ theorem entries: ages.entries() = [(4, 62), (2, 31), (1, 25), (5, 8), (3, 40)] {
 theorem in_order: ages.to_map().entries = [(1, 25), (2, 31), (3, 40), (4, 62), (5, 8)] { Refl() }
 
 // # Two maps
+
 fn birthdays → TrieMap<ℕ, ℕ> { TrieMap::of([(3, 41), (6, 1)]) }
 
 theorem merged: ages.merge(birthdays).to_map().entries = [(1, 25), (2, 31), (3, 40), (4, 62), (5, 8), (6, 1)] { Refl() }
@@ -25,6 +26,7 @@ theorem in_both: ages.intersect(birthdays).entries() = [(3, 40)] { Refl() }
 theorem in_one: ages.difference(birthdays).to_map().entries = [(1, 25), (2, 31), (4, 62), (5, 8)] { Refl() }
 
 // # Words, here as lists of the places of their letters in the alphabet
+
 fn tea → List<ℕ> { [20, 5, 1] }
 
 fn team → List<ℕ> { [20, 5, 1, 13] }
@@ -38,10 +40,13 @@ theorem starts: words.starting_with(tea).size() = 2 { Refl() }
 theorem longest: words.longest([20, 5, 1, 13, 19]) = Some((team, 2)) { Refl() }
 
 // # By the laws
+
 //
 // Two tries with the same values are equal. So the order in which keys were stored
 // doesn't matter, and that is an equation of tries.
-theorem swap<K: Route, V: Type>(m: TrieMap<K, V>, { j, k: K }, h: ¬(j = k), v, w: V): m.insert(j, v).insert(k, w) = m.insert(k, w).insert(j, v) {
+theorem swap<K: Route, V: Type>(m: TrieMap<K, V>, { j, k: K }, h: ¬(j = k), v, w: V):
+    m.insert(j, v).insert(k, w) = m.insert(k, w).insert(j, v)
+{
     TrieMap::ext(λ a => {
         rw(TrieMap::get_insert(m.insert(j, v), k, w, a), TrieMap::get_insert(m, j, v, a), TrieMap::get_insert(m.insert(k, w), j, v, a), TrieMap::get_insert(m, k, w, a));
         by ground(K.eq_bit(a, j), K.eq_bit(a, k), h)

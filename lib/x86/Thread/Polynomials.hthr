@@ -20,18 +20,22 @@ import x86::Std::List::{ List::filter, List::foldl };
 
 namespace Polynomial {
     // # Shifts
+
     fn moved({ n: ℕ }, x: Bits(n), s, i: ℕ) → Bool { if s <= i { x.bit(sub(i, s)) } else { false } }
 
     theorem bit_moved({ n: ℕ }, x: Bits(n), s, i: ℕ, h: i < n): (x << s).bit(i) = moved(x, s, i) {
         if high: s <= i {
             have split: s + (sub(i, s)) = i := by omega;
             Eq::trans(cong_fn((x << s).bit(), split), Bits::shl_high(x, s, sub(i, s), by omega))
-        } else { Bits::shl_low(x, s, i, h, by omega) }
+        } else {
+            Bits::shl_low(x, s, i, h, by omega)
+        }
     }
 
     theorem shift_add({ n: ℕ }, x, y: Bits(n), s: ℕ): (x ⊕ y) << s = (x << s) ⊕ (y << s) {
         BitVec::ext_bit_at(n, _, _, λ i h => {
-            have both: moved(x ⊕ y, s, i) = moved(x, s, i).xor(moved(y, s, i)) := if high: s <= i { BitVec::bit_at_bxor(n, x, y, sub(i, s)) } else { Refl() };
+            have both: moved(x ⊕ y, s, i) = moved(x, s, i).xor(moved(y, s, i)) :=
+                if high: s <= i { BitVec::bit_at_bxor(n, x, y, sub(i, s)) } else { Refl() };
             bit_moved(_, s, i, h).trans(both.trans(BitVec::bit_at_bxor(n, _, _, i).trans(eq_congr(cong_fn(Bool::xor, bit_moved(x, s, i, h)), bit_moved(y, s, i, h))).symm))
         })
     }
@@ -39,13 +43,16 @@ namespace Polynomial {
     fn one_lower({ n: ℕ }, x: Bits(n), m: ℕ) → Bool {
         match m {
             0 => false,
-            k + 1 => x.bit(k)
+            k + 1 => x.bit(k),
         }
     }
 
-    theorem moved_again({ n: ℕ }, x: Bits(n), s, i: ℕ, h: i < n): moved(x.shift_left_one(), s, i) = moved(x, Succ(s), i) {
+    theorem moved_again({ n: ℕ }, x: Bits(n), s, i: ℕ, h: i < n):
+        moved(x.shift_left_one(), s, i) = moved(x, Succ(s), i)
+    {
         if high: s <= i {
-            have before: x.shift_left_one().bit_at(sub(i, s)) = one_lower(x, sub(i, s)) := Poly2::bit_shifted(x, sub(i, s), by omega);
+            have before: x.shift_left_one().bit_at(sub(i, s)) = one_lower(x, sub(i, s)) :=
+                Poly2::bit_shifted(x, sub(i, s), by omega);
             if more: Succ(s) <= i {
                 have place: sub(i, s) = Succ(sub(i, Succ(s))) := by omega;
                 before.trans(cong_fn(one_lower(x), place))
@@ -53,14 +60,21 @@ namespace Polynomial {
                 have place: sub(i, s) = 0 := by omega;
                 before.trans(cong_fn(one_lower(x), place))
             }
-        } else if more: Succ(s) <= i { false_elim(by omega) } else { Refl() }
+        } else if more: Succ(s) <= i {
+            false_elim(by omega)
+        } else {
+            Refl()
+        }
     }
 
-    theorem shift_again({ n: ℕ }, x: Bits(n), s: ℕ): x.shift_left_one() << s = x << Succ(s) { BitVec::ext_bit_at(n, _, _, λ i h => bit_moved(_, s, i, h).trans(moved_again(x, s, i, h).trans(bit_moved(x, Succ(s), i, h).symm))) }
+    theorem shift_again({ n: ℕ }, x: Bits(n), s: ℕ): x.shift_left_one() << s = x << Succ(s) {
+        BitVec::ext_bit_at(n, _, _, λ i h => bit_moved(_, s, i, h).trans(moved_again(x, s, i, h).trans(bit_moved(x, Succ(s), i, h).symm)))
+    }
 
     theorem shift_none({ n: ℕ }, x: Bits(n)): x << 0 = x { BitVec::ext_bit_at(n, _, _, λ i h => bit_moved(x, 0, i, h)) }
 
     // # The remainder
+
     theorem times_x_is({ d: ℕ }, low, a: Bits(d)): timesX(low, a) = Poly2::times_x(low, a) {
         have up: a << 1 = a.shift_left_one() := shift_again(a, 0).trans(shift_none(_));
         have term: (if a.msb() { low } else { bv(0, d) }) = Poly2::when(a.sign_bit(), low) := Refl();
@@ -70,12 +84,15 @@ namespace Polynomial {
     theorem of_bool(d: ℕ, b: Bool): Bits::ofBool(d, b) = Poly2::when(b, BitVec::one) {
         match b {
             false => Refl(),
-            true => Refl()
+            true => Refl(),
         }
     }
 
     // The bits of `b` are those of `a` from `s` on.
-    theorem reduce_from({ n, d, k: ℕ }, low: Bits(d), a: Bits(n), s: ℕ, b: Bits(k), same: ∀ i < k, a.bit(s + i) = b.bit_at(i)):
+    theorem reduce_from(
+        { n, d, k: ℕ }, low: Bits(d), a: Bits(n), s: ℕ, b: Bits(k),
+        same: ∀ i < k, a.bit(s + i) = b.bit_at(i),
+    ):
         List::foldr(λ i r => timesX(low, r) ⊕ Bits::ofBool(d, a.bit(i)), bv(0, d), List::range'(s, k)) = Poly2::reduce(low, b)
     {
         match b generalizing (s, same) {
@@ -84,23 +101,33 @@ namespace Polynomial {
                 have first: a.bit(s) = bit := Eq::trans(cong_fn(a.bit(), by omega), same(0, by omega));
                 let later := ih(Succ(s), λ i h => Eq::trans(cong_fn(a.bit(), by omega), same(Succ(i), by omega)));
                 Eq::trans(eq_congr(cong_fn(BitVec::bxor, times_x_is(low, _).trans(cong_fn(Poly2::times_x(low), later))), of_bool(d, _).trans(cong_fn(λ c => Poly2::when(c, BitVec::one), first))), Eq::trans(BitVec::bxor_comm(d, _, _), Poly2::times_is(low, _, bit, rest)))
-            }
+            },
         }
     }
 
-    theorem reduce_is({ n, d: ℕ }, low: Bits(d), a: Bits(n)): reduce(low, a) = Poly2::reduce(low, a) { reduce_from(low, a, 0, a, λ i h => cong_fn(a.bit(), by omega)) }
+    theorem reduce_is({ n, d: ℕ }, low: Bits(d), a: Bits(n)): reduce(low, a) = Poly2::reduce(low, a) {
+        reduce_from(low, a, 0, a, λ i h => cong_fn(a.bit(), by omega))
+    }
 
     // # The product
+
     theorem zero_moved({ w: ℕ }, s: ℕ): (0: Bits(w)) << s = 0 {
         BitVec::ext_bit_at(w, _, _, λ i h => bit_moved(_, s, i, h).trans(if high: s <= i {
             BitVec::bit_at_ofNat_zero(w, _).trans(BitVec::bit_at_ofNat_zero(w, i).symm)
-        } else { BitVec::bit_at_ofNat_zero(w, i) }))
+        } else {
+            BitVec::bit_at_ofNat_zero(w, i)
+        }))
     }
 
-    theorem times_zero_x({ w: ℕ }, a: Bits(w)): Poly2::times_x(0, a) = a.shift_left_one() { Poly2::times_x_is(0, a).trans(cong_fn(λ c => c ⊕ a.shift_left_one(), Poly2::when_zero(_)).trans(Poly2::zero_add(_))) }
+    theorem times_zero_x({ w: ℕ }, a: Bits(w)): Poly2::times_x(0, a) = a.shift_left_one() {
+        Poly2::times_x_is(0, a).trans(cong_fn(λ c => c ⊕ a.shift_left_one(), Poly2::when_zero(_)).trans(Poly2::zero_add(_)))
+    }
 
     // The words that are added for the bits from `s` on make the product of the higher part, moved up by `s`.
-    theorem sum_from({ w, n, k: ℕ }, u, start: Bits(w), b: Bits(n), s: ℕ, part: Bits(k), same: ∀ i < k, b.bit(s + i) = part.bit_at(i)):
+    theorem sum_from(
+        { w, n, k: ℕ }, u, start: Bits(w), b: Bits(n), s: ℕ, part: Bits(k),
+        same: ∀ i < k, b.bit(s + i) = part.bit_at(i),
+    ):
         List::foldl(λ x y => x ⊕ y, start, List::map(λ i => u << i, List::filter(b.bit(), List::range'(s, k)))) = start ⊕ (Poly2::times(0, u, part) << s)
     {
         match part generalizing (start, s, same) {
@@ -108,22 +135,25 @@ namespace Polynomial {
             BCons(j, bit, rest) with (ih) => {
                 have first: b.bit(s) = bit := Eq::trans(cong_fn(b.bit(), by omega), same(0, by omega));
                 let above := Poly2::times(0, u, rest);
-                let later := λ(from: Bits(w)) => ih(from, Succ(s), λ i h => Eq::trans(cong_fn(b.bit(), by omega), same(Succ(i), by omega)));
+                let later :=
+                    λ(from: Bits(w)) => ih(from, Succ(s), λ i h => Eq::trans(cong_fn(b.bit(), by omega), same(Succ(i), by omega)));
                 have whole: Poly2::times(0, u, part) << s = (Poly2::when(bit, u) << s) ⊕ (above << Succ(s)) := {
-                    have open: Poly2::times(0, u, part) = Poly2::when(bit, u) ⊕ above.shift_left_one() := Poly2::times_is(0, u, bit, rest).trans(cong_fn(Poly2::when(bit, u).bxor(), times_zero_x(above)));
+                    have open: Poly2::times(0, u, part) = Poly2::when(bit, u) ⊕ above.shift_left_one() :=
+                        Poly2::times_is(0, u, bit, rest).trans(cong_fn(Poly2::when(bit, u).bxor(), times_zero_x(above)));
                     cong_fn(λ x => x << s, open).trans(shift_add(_, _, s).trans(cong_fn((Poly2::when(bit, u) << s).bxor(), shift_again(above, s))))
                 };
                 let rest_of := List::filter(b.bit(), List::range'(Succ(s), j));
                 let sum := λ(c: Bool) => List::foldl(λ(x: Bits(w), y: Bits(w)) => x ⊕ y, start, List::map(λ(i: ℕ) => u << i, match c {
                     true => [s, ..rest_of],
-                    false => rest_of
+                    false => rest_of,
                 }));
                 have each: ∀ c: Bool, sum(c) = start ⊕ ((Poly2::when(c, u) << s) ⊕ (above << Succ(s))) := λ c => match c {
                     true => later(start ⊕ (u << s)).trans(BitVec::bxor_assoc(w, _, _, _)),
-                    false => Eq::trans(later(start), cong_fn(start.bxor(), cong_fn(λ x => x ⊕ (above << Succ(s)), zero_moved(s)).trans(Poly2::zero_add(_))))
+                    false =>
+                        Eq::trans(later(start), cong_fn(start.bxor(), cong_fn(λ x => x ⊕ (above << Succ(s)), zero_moved(s)).trans(Poly2::zero_add(_)))),
                 };
                 Eq::trans(cong_fn(sum, first), Eq::trans(each(bit), cong_fn(start.bxor(), whole)))
-            }
+            },
         }
     }
 

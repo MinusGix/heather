@@ -18,7 +18,7 @@ import std::world::text;
 fn is_space(c: u8) → Bool { c == b' ' }
 
 // `p`, and the spaces after it.
-fn word<A>(p: Parser<u8, A>) → Parser<u8, A> { p.before((Parser::one_of(is_space, "a space")).many().quiet()) }
+fn word<A>(p: Parser<u8, A>) → Parser<u8, A> { p.before(Parser::one_of(is_space, "a space").many().quiet()) }
 
 fn sign(c: u8, name: String) → Parser<u8, u8> { word(Parser::one_of(λ d => d = c, name)) }
 
@@ -29,7 +29,7 @@ fn comma() → Parser<u8, u8> { sign(b',', "`,`") }
 fn close() → Parser<u8, u8> { sign(b']', "`]`") }
 
 fn number() → Parser<u8, ℕ> {
-    let digits <- word((Parser::one_of(BitVec::is_digit, "a digit")).some());
+    let digits <- word(Parser::one_of(BitVec::is_digit, "a digit").some());
     Parser::pure(decimal_value(digits))
 }
 
@@ -50,7 +50,13 @@ fn says(text: Text) → Option<ℕ × List<String>> {
     }
 }
 
-theorem says_which: says(b"[1 2]") = Some((3, ["`,`", "`]`"])) ∧ says(b"[1, x]") = Some((4, ["a digit"])) ∧ says(b"[1] 2") = Some((4, ["the end"])) { ⟨Refl(), Refl(), Refl()⟩ }
+theorem says_which:
+    says(b"[1 2]") = Some((3, ["`,`", "`]`"]))
+        ∧ says(b"[1, x]") = Some((4, ["a digit"]))
+        ∧ says(b"[1] 2") = Some((4, ["the end"]))
+{
+    ⟨Refl(), Refl(), Refl()⟩
+}
 
 // # Which texts are a list of numbers
 
@@ -58,23 +64,33 @@ theorem says_which: says(b"[1 2]") = Some((3, ["`,`", "`]`"])) ∧ says(b"[1, x]
 fn Spaced(w, t: Text) → Type { ∃ spaces: Text, t = w ++ spaces ∧ spaces.all(is_space) }
 
 // Digits with the value `n`, and then spaces.
-fn IsNumber(t: Text, n: ℕ) → Type { ∃ digits: Text, Spaced(digits, t) ∧ ¬(digits = []) ∧ digits.all(BitVec::is_digit) ∧ n = decimal_value(digits) }
+fn IsNumber(t: Text, n: ℕ) → Type {
+    ∃ digits: Text, Spaced(digits, t) ∧ ¬(digits = []) ∧ digits.all(BitVec::is_digit) ∧ n = decimal_value(digits)
+}
 
 // A comma and a number.
 fn IsNext(t: Text, n: ℕ) → Type { ∃ u, v: Text, t = u ++ v ∧ Spaced(b",", u) ∧ IsNumber(v, n) }
 
-fn IsList(t: Text, ns: List<ℕ>) → Type { ∃ u, v, w: Text, t = u ++ v ++ w ∧ Spaced(b"[", u) ∧ Parser::Separated(IsNumber, IsNext, v, ns) ∧ Spaced(b"]", w) }
+fn IsList(t: Text, ns: List<ℕ>) → Type {
+    ∃ u, v, w: Text, t = u ++ v ++ w ∧ Spaced(b"[", u) ∧ Parser::Separated(IsNumber, IsNext, v, ns) ∧ Spaced(b"]", w)
+}
 
 // # The grammar reads these and nothing else
 
-theorem sign_words({ c: u8 }, name: String, { t: Text }, { x: u8 }): (sign(c, name)).Word(t, x) ↔ x = c ∧ Spaced([c], t) { by ground(Spaced) }
+theorem sign_words({ c: u8 }, name: String, { t: Text }, { x: u8 }): sign(c, name).Word(t, x) ↔ x = c ∧ Spaced([c], t) {
+    by ground(Spaced)
+}
 
 theorem number_words({ t: Text }, { n: ℕ }): number().Word(t, n) ↔ IsNumber(t, n) { by ground(IsNumber, Spaced) }
 
-theorem next_words({ t: Text }, { n: ℕ }): (comma().then(number())).Word(t, n) ↔ IsNext(t, n) { by ground(IsNext, IsNumber, Spaced) }
+theorem next_words({ t: Text }, { n: ℕ }): comma().then(number()).Word(t, n) ↔ IsNext(t, n) {
+    by ground(IsNext, IsNumber, Spaced)
+}
 
-theorem inside_words({ t: Text }, { ns: List<ℕ> }): (number().separated(comma())).Word(t, ns) ↔ Parser::Separated(IsNumber, IsNext, t, ns) {
-    by ground(Parser::Separated, Parser::First, IsNumber, Spaced, Parser::Each::iff(V := (comma().then(number())).Word, λ _ _ => next_words))
+theorem inside_words({ t: Text }, { ns: List<ℕ> }):
+    number().separated(comma()).Word(t, ns) ↔ Parser::Separated(IsNumber, IsNext, t, ns)
+{
+    by ground(Parser::Separated, Parser::First, IsNumber, Spaced, Parser::Each::iff(V := comma().then(number()).Word(), λ _ _ => next_words))
 }
 
 // A text is read as these numbers if it is a list of them.
@@ -98,22 +114,24 @@ theorem written_so: written([1, 2, 30]) = b"[1, 2, 30]" { Refl() }
 
 theorem written_number(n: ℕ): IsNumber(n.decimal(), n) {
     have ⟨some, all⟩ := decimal_is_digits(n);
-    ⟨n.decimal(), ⟨[], (append_nil(n.decimal())).symm, Refl()⟩, some, all, (decimal_roundtrip(n)).symm⟩
+    ⟨n.decimal(), ⟨[], append_nil(n.decimal()).symm, Refl()⟩, some, all, decimal_roundtrip(n).symm⟩
 }
 
 theorem written_others(ns: List<ℕ>): Parser::Each(IsNext, others_written(ns), ns) {
     match ns {
         [] => Refl(),
-        [n, ..rest] => ⟨b", " ++ n.decimal(), others_written(rest), by ground(append_assoc), ⟨b", ", n.decimal(), Refl(), ⟨b" ", Refl(), Refl()⟩, written_number(n)⟩, written_others(rest)⟩,
+        [n, ..rest] =>
+            ⟨b", " ++ n.decimal(), others_written(rest), by ground(append_assoc), ⟨b", ", n.decimal(), Refl(), ⟨b" ", Refl(), Refl()⟩, written_number(n)⟩, written_others(rest)⟩,
     }
 }
 
 theorem written_is(ns: List<ℕ>): IsList(written(ns), ns) {
     match ns {
         [] => ⟨b"[", [], b"]", Refl(), ⟨[], Refl(), Refl()⟩, Inl(⟨Refl(), Refl()⟩), ⟨[], Refl(), Refl()⟩⟩,
-        [n, ..rest] => ⟨b"[", n.decimal() ++ others_written(rest), b"]", Refl(), ⟨[], Refl(), Refl()⟩, Inr(⟨n.decimal(), others_written(rest), Refl(), written_number(n), written_others(rest)⟩), ⟨[], Refl(), Refl()⟩⟩,
+        [n, ..rest] =>
+            ⟨b"[", n.decimal() ++ others_written(rest), b"]", Refl(), ⟨[], Refl(), Refl()⟩, Inr(⟨n.decimal(), others_written(rest), Refl(), written_number(n), written_others(rest)⟩), ⟨[], Refl(), Refl()⟩⟩,
     }
 }
 
 // Whatever is written reads as the same list.
-theorem written_whole(ns: List<ℕ>): numbers().whole(written(ns)) = Ok(ns) { (numbers_whole(_, ns)).mpr(written_is(ns)) }
+theorem written_whole(ns: List<ℕ>): numbers().whole(written(ns)) = Ok(ns) { numbers_whole(_, ns).mpr(written_is(ns)) }

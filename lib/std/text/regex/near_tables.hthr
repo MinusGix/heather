@@ -1,71 +1,126 @@
-// The tables for a pattern around its word are made from the pattern, by the compiler if it knows the pattern.
+// How many lines have a pattern in them, with the search for two of its letters. The tables are made from the pattern, by the compiler
+// if it knows the pattern.
 //
-//     p.count_near(Refl(), xs, n, fits)       // how many lines have `p` in them
-import self::around;
+//     p.count_near(Refl(), xs, n, fits)
+import self::cut;
 import self::back;
+import self::begins;
 import self::bytes;
 import self::grep;
+import self::marks;
 import self::near;
 import self::parts;
 import self::pattern;
 import self::walk;
 import self::within;
 import std::core::loop;
+import std::data::list::tabulate;
 import std::data::list::window;
 import std::text::find;
+import std::text::letter_test;
 import std::text::lines;
 import std::text::word_lines;
 import std::world::text;
 import std::tactic::ground;
 
-theorem small_word(n: ℕ, small: n < 18446744073709551616): (BitVec::ofNat(n): u64).toNat() = n { BitVec::toNat_ofNat(64, n, small) }
+theorem small_row(n: ℕ, small: n <= 1024): ((BitVec::ofNat(n): u16).resize(64): u64).toNat() = n {
+    have here := BitVec::toNat_ofNat(16, n, by omega);
+    by omega
+}
 
-namespace Pattern {
-    // The table that says whether `p` begins at a place with `behind` before it.
-    fn side_table(p: Pattern, behind: Side) → SideTable {
-        let table := p.walk(behind);
-        SideTable { table: table, dead: BitVec::ofNat(table.width), start: BitVec::ofNat((Answer::known(sure, (p.from_here(behind)).start)).row(table.width)) }
-    }
+theorem small_word(n: ℕ, small: n < 18446744073709551616): (BitVec::ofNat(n): u64).toNat() = n {
+    BitVec::toNat_ofNat(64, n, small)
+}
 
-    theorem side_table_is(p: Pattern, behind: Side, has: p.has_walk(behind)): SideTable::Right(p.side_table(behind), p.from_here(behind), sure) {
-        have walks := p.walk_is(behind, has);
-        have narrow: (p.walk(behind)).width <= 256 := walks.narrow;
-        let a := Answer::known(sure, (p.from_here(behind)).start);
-        have low: a.row((p.walk(behind)).width) <= 512 := match a {
-            Yes => by omega,
-            No => by omega,
-            Going(_) => by omega,
-        };
-        SideTable::Right { walks: walks, dead: small_word(_, by omega), start: small_word(_, by omega) }
+namespace Side {
+    // Which of the starts of a pattern is for this side, as in `Pattern::starts`.
+    fn number(s: Side) → ℕ {
+        match s {
+            Nothing => 0,
+            Word => 1,
+            Other => 2,
+        }
     }
 }
 
-namespace Around {
-    fn back_table(p: Around) → SideTable { p.before.back().side_table(p.from_word()) }
+namespace Pattern {
+    // The row to start from with `behind` behind the place, and the one after the byte `b`.
+    fn row_of(p: Pattern, width: ℕ, behind: Side) → u16 {
+        BitVec::ofNat(Answer::known(sure, p.start_after(behind)).row(behind.number(), width))
+    }
 
-    fn on_table(p: Around) → SideTable { p.after.side_table(p.to_word()) }
+    fn row_after(p: Pattern, width, b: ℕ) → u16 { p.row_of(width, Side::of_byte(BitVec::ofNat(b))) }
 
-    // The word has a letter and no newline, and both tables fit into numbers of 16 bits.
-    fn has_tables(p: Around) → Bool { 0 < p.word.len() && p.word.len() < 18446744073709551616 && ! has_newline(p.word) && p.before.back().has_walk(p.from_word()) && p.after.has_walk(p.to_word()) }
+    // The table that says whether `p` begins at a place.
+    fn side_table(p: Pattern) → SideTable {
+        let table := p.walk();
+        SideTable { table: table, dead: BitVec::ofNat(table.width), starts: List::tabulate(256, λ b => p.row_after(table.width, b)) }
+    }
 
-    theorem tables(p: Around, has: p.has_tables()): p.Tables(p.back_table(), p.on_table()) {
-        rw(has_tables) in has;
-        have ⟨has, on⟩ := Bool::and_true_iff(_, _).mp(has);
-        have ⟨has, back⟩ := Bool::and_true_iff(_, _).mp(has);
-        have ⟨has, plain⟩ := Bool::and_true_iff(_, _).mp(has);
-        have some := le_of_leb(_, _, (Bool::and_true_iff(_, _).mp(has)).left);
-        have plain := data_flip_yes(_, plain);
-        Around::Tables { goes_back: p.before.back().side_table_is(p.from_word(), back), goes_on: p.after.side_table_is(p.to_word(), on), some: some, plain: no_newline((has_newline_is(p.word)).symm.trans(plain)) }
+    theorem side_table_is(p: Pattern, has: p.has_walk()): SideTable::Right(p.side_table(), p) {
+        have walks := p.walk_is(has);
+        have narrow: p.walk().width <= 256 := walks.narrow;
+        SideTable::Right {
+            walks: walks, dead: small_word(_, by omega), starts: λ b => {
+                have byte: b.toNat() < 256 := b.toNat_lt_pow;
+                let behind := Side::of_byte(b);
+                have few: behind.number() <= 2 := match behind {
+                    Nothing => by omega,
+                    Word => by omega,
+                    Other => by omega,
+                };
+                have there: p.starts().get(behind.number()) = Some(p.start_after(behind)) := match behind {
+                    Nothing => Refl(),
+                    Word => Refl(),
+                    Other => Refl(),
+                };
+                let a := Answer::known(sure, p.start_after(behind));
+                have low: a.row(behind.number(), p.walk().width) <= 1024 := match a {
+                    Yes => by omega,
+                    No => by omega,
+                    Going(_) => {
+                        have most: Succ(Succ(behind.number())) * p.walk().width <= 4 * 256 :=
+                            Nat::mul_le((by omega: Succ(Succ(behind.number())) <= 4), narrow);
+                        have here: (Going(p.start_after(behind)): Answer<Option<Open>>).row(behind.number(), p.walk().width) = Succ(Succ(behind.number())) * p.walk().width :=
+                            Refl();
+                        by omega
+                    },
+                };
+                have row: start_row(p.side_table().starts, b).toNat() = a.row(behind.number(), p.walk().width) := {
+                    let rows := p.side_table().starts;
+                    have long: rows.len() = 256 := List::len_tabulate(256, λ b => p.row_after(p.walk().width, b));
+                    have inside: b.toNat() < rows.len() := {
+                        rw(long);
+                        byte
+                    };
+                    have found: Some(rows[b]) = Some(p.row_after(p.walk().width, b.toNat())) :=
+                        at_nth(rows, b.toNat(), inside).symm.trans(List::nth_tabulate(256, λ b => p.row_after(p.walk().width, b), b.toNat(), byte));
+                    have row: rows[b] = BitVec::ofNat(a.row(behind.number(), p.walk().width)) := {
+                        have here := Option::some_inj(_, _, found);
+                        here.trans(cong_fn(λ b => p.row_of(p.walk().width, Side::of_byte(b)), BitVec::ofNat_toNat(b)))
+                    };
+                    rw(start_row);
+                    if there: b.toNat() < rows.len() {
+                        rw(row);
+                        small_row(_, low)
+                    } else {
+                        false_elim(there(inside))
+                    }
+                };
+                walks.begin((by omega: behind.number() < 14), there, row)
+            }
+        }
     }
 }
 
 // # Counting
+
 // How many lines have a match.
-fn count_near(word: Text, back, on: SideTable, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()) → u64 {
+fn lines_near(m: Marks, back, on: SideTable, xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut from: u64 := 0;
     let mut count: u64 := 0;
     while from < n {
-        let i := find_near(word, back, on, xs, m, n, from, some, all, fits);
+        let i := find_near(m, back, on, xs, n, from, fits);
         let stop := line_stop(xs, n, i, fits);
         if i < n && from < stop {
             from := stop;
@@ -77,23 +132,26 @@ fn count_near(word: Text, back, on: SideTable, xs: List<u8>, m, n: u64, some: 0 
     count
 }
 
-theorem count_near_is({ p: Around }, { back, on: SideTable }, t: p.Tables(back, on), xs: Text, m, n: u64, size: m.toNat() = p.word.len(), some: 0 < m.toNat(), all: m.toNat() <= p.word.len(), fits: n.toNat() <= xs.len()):
-    (count_near(p.word, back, on, xs, m, n, some, all, fits)).toNat() = p.pattern().grep(xs.take(n.toNat())).len()
-{
+theorem lines_near_is(
+    { p: Cut }, { m: Marks }, { back, on: SideTable },
+    t: p.Tables(m, back, on),
+    xs: Text, n: u64, fits: n.toNat() <= xs.len(),
+): lines_near(m, back, on, xs, n, fits).toNat() = p.pattern().grep(xs.take(n.toNat())).len() {
     let found := λ(text: Text) => p.pattern().grep(text).len();
-    rw(count_near);
-    apply Loop::repeat_rule(count_near::loop(p.word, back, on, xs, m, n, some, all, fits), Refl(),
+    rw(lines_near);
+    apply Loop::repeat_rule(lines_near::loop(m, back, on, xs, n, fits), Refl(),
         λ(s: (from: u64, count: u64)) => s.from.toNat() <= n.toNat() ∧ s.count.toNat() <= s.from.toNat() ∧ s.count.toNat() + found(xs.window(s.from.toNat(), n.toNat())) = found(xs.take(n.toNat())),
         λ(s: (from: u64, count: u64)) => s.count.toNat() = found(xs.take(n.toNat())));
     ?start := ⟨by omega, by omega, cong_fn(found, window_from_start(xs, n.toNat()))⟩;
     ?keeps := λ s more so_far => {
         have ⟨inside, few, total⟩ := so_far;
-        have first := find_near_finds(t, xs, m, n, s.from, size, some, all, fits);
-        if there: (find_near(p.word, back, on, xs, m, n, s.from, some, all, fits)).toNat() < n.toNat() {
+        have first := find_near_finds(t, xs, n, s.from, fits);
+        if there: find_near(m, back, on, xs, n, s.from, fits).toNat() < n.toNat() {
             let l := line_around(xs, s.from, n, _, fits, first.begins(there), there);
-            have next: found(xs.window(s.from.toNat(), n.toNat())) = found(xs.window((line_stop(xs, n, find_near(p.word, back, on, xs, m, n, s.from, some, all, fits), fits)).toNat(), n.toNat())) + 1 := {
-                have one := cong_fn(λ ls => ls.len(), first.next_line(t.some, fits, l, there));
-                have one: found(xs.window(s.from.toNat(), n.toNat())) = Succ(found(xs.window((line_stop(xs, n, find_near(p.word, back, on, xs, m, n, s.from, some, all, fits), fits)).toNat(), n.toNat()))) := one;
+            have next: found(xs.window(s.from.toNat(), n.toNat())) = found(xs.window(line_stop(xs, n, find_near(m, back, on, xs, n, s.from, fits), fits).toNat(), n.toNat())) + 1 := {
+                have one := cong_fn(λ ls => ls.len(), first.next_line(fits, l, there));
+                have one: found(xs.window(s.from.toNat(), n.toNat())) = Succ(found(xs.window(line_stop(xs, n, find_near(m, back, on, xs, n, s.from, fits), fits).toNat(), n.toNat()))) :=
+                    one;
                 by omega
             };
             have after := l.after;
@@ -102,9 +160,10 @@ theorem count_near_is({ p: Around }, { back, on: SideTable }, t: p.Tables(back, 
             have within := l.inside;
             if both: _ { ⟨within, by omega, by omega⟩ } else { false_elim(by omega) }
         } else {
-            have none: found(xs.window(s.from.toNat(), n.toNat())) = 0 := cong_fn(λ ls => ls.len(), first.no_line(t.some, fits, by omega));
+            have none: found(xs.window(s.from.toNat(), n.toNat())) = 0 :=
+                cong_fn(λ ls => ls.len(), first.no_line(fits, by omega));
             rw(window_empty(xs, n.toNat()));
-            ⟨by omega, by omega, (cong_fn(λ k => s.count.toNat() + k, none)).symm.trans(total)⟩
+            ⟨by omega, by omega, cong_fn(λ k => s.count.toNat() + k, none).symm.trans(total)⟩
         }
     };
     ?done := λ s stop so_far => {
@@ -116,41 +175,31 @@ theorem count_near_is({ p: Around }, { back, on: SideTable }, t: p.Tables(back, 
     };
 }
 
-namespace Around {
-    fn size(p: Around) → u64 { BitVec::ofNat(p.word.len()) }
-
-    theorem size_is(p: Around, has: p.has_tables()): p.size().toNat() = p.word.len() {
-        have ⟨has, _⟩ := Bool::and_true_iff(_, _).mp(has);
-        have ⟨has, _⟩ := Bool::and_true_iff(_, _).mp(has);
-        have ⟨has, _⟩ := Bool::and_true_iff(_, _).mp(has);
-        small_word(_, le_of_leb(_, _, (Bool::and_true_iff(_, _).mp(has)).right))
-    }
-
-    theorem size_some(p: Around, has: p.has_tables()): 0 < p.size().toNat() {
-        have size := p.size_is(has);
-        have some := (p.tables(has)).some;
-        by omega
-    }
-
-    theorem size_fits(p: Around, has: p.has_tables()): p.size().toNat() <= p.word.len() {
-        have size := p.size_is(has);
-        by omega
-    }
-
-    // How many lines have the pattern in them.
-    fn count(p: Around, has: p.has_tables(), xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 { count_near(p.word, p.back_table(), p.on_table(), xs, p.size(), n, p.size_some(has), p.size_fits(has), fits) }
-
-    theorem count_is(p: Around, has: p.has_tables(), xs: Text, n: u64, fits: n.toNat() <= xs.len()): (p.count(has, xs, n, fits)).toNat() = p.pattern().grep(xs.take(n.toNat())).len() { count_near_is(p.tables(has), xs, p.size(), n, p.size_is(has), _, _, fits) }
-}
-
 namespace Pattern {
-    // The search can look for the longest word in `p`. That fails if it has none, or if a table gets too large.
-    fn has_near(p: Pattern) → Bool { p.around().has_tables() }
+    fn back_table(p: Pattern) → SideTable { p.cut().before.back().side_table() }
 
-    fn count_near(p: Pattern, has: p.has_near(), xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 { p.around().count(has, xs, n, fits) }
+    fn on_table(p: Pattern) → SideTable { p.cut().after.side_table() }
 
-    theorem count_near_is(p: Pattern, has: p.has_near(), xs: Text, n: u64, fits: n.toNat() <= xs.len()): (p.count_near(has, xs, n, fits)).toNat() = p.grep(xs.take(n.toNat())).len() {
-        rw(-p.around_grep(xs.take(n.toNat())));
-        p.around().count_is(has, xs, n, fits)
+    // There are two letters to look for, and both tables fit into numbers of 16 bits.
+    fn has_near(p: Pattern) → Bool {
+        p.marks().fits(p.cut().after.begins().sets) && p.cut().before.back().has_walk() && p.cut().after.has_walk()
+    }
+
+    theorem near_tables(p: Pattern, has: p.has_near()): p.cut().Tables(p.marks(), p.back_table(), p.on_table()) {
+        have ⟨has, on⟩ := Bool::and_true_iff(_, _).mp(has);
+        have ⟨marks, back⟩ := Bool::and_true_iff(_, _).mp(has);
+        Cut::Tables { goes_back: p.cut().before.back().side_table_is(back), goes_on: p.cut().after.side_table_is(on), seen: Marks::seen(p.cut().after, marks) }
+    }
+
+    // How many lines have a match in them.
+    fn count_near(p: Pattern, has: p.has_near(), xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+        lines_near(p.marks(), p.back_table(), p.on_table(), xs, n, fits)
+    }
+
+    theorem count_near_is(
+        p: Pattern, has: p.has_near(), xs: Text, n: u64, fits: n.toNat() <= xs.len(),
+    ): p.count_near(has, xs, n, fits).toNat() = p.grep(xs.take(n.toNat())).len() {
+        rw(-p.cut_grep(p.plan().cut, xs.take(n.toNat())));
+        lines_near_is(p.near_tables(has), xs, n, fits)
     }
 }

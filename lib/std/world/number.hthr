@@ -37,7 +37,10 @@ theorem before_newline_digits(ds: Text, all: ds.all(BitVec::is_digit)): before_n
     }
 }
 
-theorem number_of_digits(ds: Text, some: ¬(ds = []), all: ds.all(BitVec::is_digit)): number(ds ++ b"\n") = Some(decimal_value(ds)) {
+theorem number_of_digits(
+    ds: Text,
+    some: ¬(ds = []), all: ds.all(BitVec::is_digit),
+): number(ds ++ b"\n") = Some(decimal_value(ds)) {
     have line := before_newline_digits(ds, all);
     match ds {
         [] => match some(Refl()) {},
@@ -47,5 +50,5 @@ theorem number_of_digits(ds: Text, some: ¬(ds = []), all: ds.all(BitVec::is_dig
 
 theorem number_of_decimal(n: ℕ): number(n.decimal() ++ b"\n") = Some(n) {
     have ⟨some, all⟩ := decimal_is_digits(n);
-    (number_of_digits(n.decimal(), some, all)).trans(cong(Some, _, _, decimal_roundtrip(n)))
+    number_of_digits(n.decimal(), some, all).trans(cong(Some, _, _, decimal_roundtrip(n)))
 }

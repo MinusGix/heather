@@ -23,7 +23,7 @@ namespace SystemField {
     fn x87Layout(x: X87Layout) → Operands {
         match x {
             b16 => Field::opSize(Size16Up::b16),
-            b32 => Field::opSize(Size16Up::b32)
+            b32 => Field::opSize(Size16Up::b32),
         }
     }
 
@@ -33,15 +33,16 @@ namespace SystemField {
             cr2 => Field::inReg(RegField::plain(2)),
             cr3 => Field::inReg(RegField::plain(3)),
             cr4 => Field::inReg(RegField::plain(4)),
-            cr8 => Field::inReg(RegField::plain(8))
+            cr8 => Field::inReg(RegField::plain(8)),
         }
     }
 
     // CR8, with LOCK in place of REX.R.
     fn lockedControlReg(x: ControlReg) → Operands {
         match x {
-            cr8 => controlReg(ControlReg::cr0) with { lock = true, needs = [Need::holds(When::has(Feature::altMovCr8))] },
-            _ => Field::impossible
+            cr8 =>
+                controlReg(ControlReg::cr0) with { lock = true, needs = [Need::holds(When::has(Feature::altMovCr8))] },
+            _ => Field::impossible,
         }
     }
 
@@ -50,7 +51,7 @@ namespace SystemField {
     fn modeSize(x: Size32Up) → Operands {
         match x {
             b32 => Field::needing(Need::holds(When::not64)),
-            b64 => Field::needing(Need::holds(When::only64))
+            b64 => Field::needing(Need::holds(When::only64)),
         }
     }
 }

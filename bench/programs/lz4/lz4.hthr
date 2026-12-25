@@ -4,7 +4,7 @@ import std::data::list::buffer;
 
 struct Length {
     value: u64,
-    after: u64
+    after: u64,
 }
 
 // A length starts with 4 bits. If they are 15, bytes follow that are added, up to one that isn't 255.
@@ -25,14 +25,30 @@ fn length(xs: List<u8>, n, i, start: u64, fits: n.toNat() <= xs.len()) → Lengt
 }
 
 // Copy `count` bytes of `xs`, from place `j` on, to place `o`.
-fn put_plain(m: ℕ, out: &mut Buffer(u8, m), xs: List<u8>, o, j, count: u64, fits: o.toNat() + count.toNat() <= m, there: j.toNat() + count.toNat() <= xs.len(), small: m < 2 ^ 64) → Unit {
+fn put_plain(
+    m: ℕ,
+    out: &mut Buffer(u8, m),
+    xs: List<u8>,
+    o, j, count: u64,
+    fits: o.toNat() + count.toNat() <= m,
+    there: j.toNat() + count.toNat() <= xs.len(),
+    small: m < 2 ^ 64,
+) → Unit {
     for k in count {
         out[o + k] := xs[j + k];
     }
 }
 
 // Copy `count` bytes that are already out, from `back` places before `o`. The two may overlap: then a pattern is repeated.
-fn put_again(m: ℕ, out: &mut Buffer(u8, m), o, back, count: u64, fits: o.toNat() + count.toNat() <= m, there: back <= o, some: 0 < back, small: m < 2 ^ 64) → Unit {
+fn put_again(
+    m: ℕ,
+    out: &mut Buffer(u8, m),
+    o, back, count: u64,
+    fits: o.toNat() + count.toNat() <= m,
+    there: back <= o,
+    some: 0 < back,
+    small: m < 2 ^ 64,
+) → Unit {
     for k in count {
         out[o + k] := out[o + k - back];
     }
@@ -42,12 +58,20 @@ fn put_again(m: ℕ, out: &mut Buffer(u8, m), o, back, count: u64, fits: o.toNat
 struct Next {
     i: u64,
     o: u64,
-    good: Bool
+    good: Bool,
 }
 
 // workaround: [[loop-ends-through-three-ifs]]. This would be the body of the loop in `lz4`.
 // One part: bytes as they are, and a copy, but for the last part, which has none.
-fn part(m: ℕ, out: &mut Buffer(u8, m), xs: List<u8>, n, i, o, end: u64, fits: n.toNat() <= xs.len(), some: i < n, room: end.toNat() = m) → Next {
+fn part(
+    m: ℕ,
+    out: &mut Buffer(u8, m),
+    xs: List<u8>,
+    n, i, o, end: u64,
+    fits: n.toNat() <= xs.len(),
+    some: i < n,
+    room: end.toNat() = m,
+) → Next {
     let broken := Next { i: n, o: o, good: false };
     let token := xs[i];
     let plain := length(xs, n, i + 1, (token >> 4).resize(64), fits);

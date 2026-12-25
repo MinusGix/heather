@@ -2,47 +2,64 @@
 export import std::analysis::functions::log;
 
 // The derivative of `1 + t - (1 - t) * exp(2 * t)` is `1 - (1 - 2 * t) * exp(2 * t)`, which is never negative.
-theorem exp::le_quotient<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, hx: 0 <= x): (1 - x) * exp(2 * x) <= 1 + x {
-    let twice: HasDeriv<K>(λ t => exp(2 * t), λ t => exp(2 * t) * (2 * 1)) := HasDeriv::id.scale((2: K)).chain(exp::deriv);
+theorem exp::le_quotient<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, hx: 0 <= x):
+    (1 - x) * exp(2 * x) <= 1 + x
+{
+    let twice: HasDeriv<K>(λ t => exp(2 * t), λ t => exp(2 * t) * (2 * 1)) :=
+        HasDeriv::id.scale((2: K)).chain(exp::deriv);
     let one: HasDeriv<K>(λ _ => 1, λ _ => 0) := HasDeriv::constant(1);
     let gap := one.add(HasDeriv::id).sub(one.sub(HasDeriv::id).mul(twice));
     have grows: 1 + 0 - (1 - 0) * exp<K>(2 * 0) <= 1 + x - (1 - x) * exp(2 * x) := gap.mono(hx, λ t _ => {
-        have most: exp(2 * t) * (-(2 * t) + 1) <= exp(2 * t) * exp(-(2 * t)) := by linarith(K.mul_nonneg(exp::nonneg(2 * t), K.sub_nonneg(exp::add_one_le(-(2 * t)))));
+        have most: exp(2 * t) * (-(2 * t) + 1) <= exp(2 * t) * exp(-(2 * t)) :=
+            by linarith(K.mul_nonneg(exp::nonneg(2 * t), K.sub_nonneg(exp::add_one_le(-(2 * t)))));
         by linarith(most, exp::mul_neg(2 * t))
     });
     by linarith(grows, exp::congr((by ring: 2 * 0 ≈ K.zero)), exp::zero<K>)
 }
 
-fn atanh<K: OrderedField + Archimedean + CauchyComplete>(x: K, low: 0 < 1 + x := by linarith, high: 0 < 1 - x := by linarith) → K { (log(1 + x) - log(1 - x)) / 2 }
+fn atanh<K: OrderedField + Archimedean + CauchyComplete>(
+    x: K,
+    low: 0 < 1 + x := by linarith,
+    high: 0 < 1 - x := by linarith,
+) → K {
+    (log(1 + x) - log(1 - x)) / 2
+}
 
 namespace atanh<K: OrderedField + Archimedean + CauchyComplete>({ x, y: K }) {
     theorem exp_twice(low: 0 < 1 + x, high: 0 < 1 - x): exp(2 * atanh(x)) * (1 - x) ≈ 1 + x {
         calc {
             exp(2 * atanh(x)) * (1 - x) ≈ exp(log(1 + x) - log(1 - x)) * exp(log(1 - x)) := K.mul_congr(exp::congr(by ring), K.symm(exp_log(high))),
-            ≈ exp(log(1 + x) - log(1 - x) + log(1 - x)) := K.symm(exp::add(_, _)),
-            ≈ exp(log(1 + x)) := exp::congr(by ring),
-            ≈ 1 + x := exp_log(low),
+            _ ≈ exp(log(1 + x) - log(1 - x) + log(1 - x)) := K.symm(exp::add(_, _)),
+            _ ≈ exp(log(1 + x)) := exp::congr(by ring),
+            _ ≈ 1 + x := exp_log(low),
         }
     }
 
-    theorem zero(low: 0 < 1 + K.zero, high: 0 < 1 - K.zero): atanh(K.zero) ≈ 0 { by ring(log::congr(low, high, by ring)) }
+    theorem zero(low: 0 < 1 + K.zero, high: 0 < 1 - K.zero): atanh(K.zero) ≈ 0 {
+        by ring(log::congr(low, high, by ring))
+    }
 
     theorem neg(low: 0 < 1 + x, high: 0 < 1 - x, low_neg: 0 < 1 + -x, high_neg: 0 < 1 - -x): atanh(-x) ≈ -atanh(x) {
         by ring(log::congr(low_neg, high, by ring), log::congr(high_neg, low, by ring))
     }
 
     theorem lt_iff(lx: 0 < 1 + x, hx: 0 < 1 - x, ly: 0 < 1 + y, hy: 0 < 1 - y): atanh(x) < atanh(y) ↔ x < y {
-        ⟨λ h => {
-            have powers: exp(2 * atanh(x)) < exp(2 * atanh(y)) := exp::lt_iff(_, _).mpr(by linarith);
-            have more: 0 < (exp(2 * atanh(y)) - exp(2 * atanh(x))) * ((1 - x) * (1 - y)) := K.mul_pos(K.sub_pos(powers), K.mul_pos(hx, hy));
-            have at_x: exp(2 * atanh(x)) * ((1 - x) * (1 - y)) ≈ (1 + x) * (1 - y) := by ring(exp_twice(lx, hx));
-            have at_y: exp(2 * atanh(y)) * ((1 - x) * (1 - y)) ≈ (1 + y) * (1 - x) := by ring(exp_twice(ly, hy));
-            by linarith(more, at_x, at_y)
-        }, λ h => by linarith(log::lt_iff(_, _).mpr((by linarith: 1 + x < 1 + y)), log::lt_iff(_, _).mpr((by linarith: 1 - y < 1 - x)))⟩
+        ⟨
+            λ h => {
+                have powers: exp(2 * atanh(x)) < exp(2 * atanh(y)) := exp::lt_iff(_, _).mpr(by linarith);
+                have more: 0 < (exp(2 * atanh(y)) - exp(2 * atanh(x))) * ((1 - x) * (1 - y)) :=
+                    K.mul_pos(K.sub_pos(powers), K.mul_pos(hx, hy));
+                have at_x: exp(2 * atanh(x)) * ((1 - x) * (1 - y)) ≈ (1 + x) * (1 - y) := by ring(exp_twice(lx, hx));
+                have at_y: exp(2 * atanh(y)) * ((1 - x) * (1 - y)) ≈ (1 + y) * (1 - x) := by ring(exp_twice(ly, hy));
+                by linarith(more, at_x, at_y)
+            },
+            λ h => by linarith(log::lt_iff(_, _).mpr((by linarith: 1 + x < 1 + y)), log::lt_iff(_, _).mpr((by linarith: 1 - y < 1 - x))),
+        ⟩
     }
 
     theorem ge(hx: 0 <= x, low: 0 < 1 + x, high: 0 < 1 - x): x <= atanh(x) {
-        have powers: exp(2 * x) <= exp(2 * atanh(x)) := K.le_of_mul_le(high, by linarith(exp::le_quotient(hx), exp_twice(low, high)));
+        have powers: exp(2 * x) <= exp(2 * atanh(x)) :=
+            K.le_of_mul_le(high, by linarith(exp::le_quotient(hx), exp_twice(low, high)));
         by linarith(exp::le_iff(_, _).mp(powers))
     }
 }

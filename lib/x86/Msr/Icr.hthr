@@ -25,7 +25,7 @@ inductive Shorthand {
     none,
     self,
     allIncludingSelf,
-    allExcludingSelf
+    allExcludingSelf,
 }
 
 namespace Shorthand {
@@ -34,13 +34,13 @@ namespace Shorthand {
             none => 0,
             self => 1,
             allIncludingSelf => 2,
-            allExcludingSelf => 3
+            allExcludingSelf => 3,
         }
     }
 }
 
 instance DecidableEq<Shorthand> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Icr {
@@ -61,7 +61,7 @@ namespace Icr {
             (false, false) => Shorthand::none,
             (false, true) => Shorthand::self,
             (true, false) => Shorthand::allIncludingSelf,
-            (true, true) => Shorthand::allExcludingSelf
+            (true, true) => Shorthand::allExcludingSelf,
         }
     }
 
@@ -69,16 +69,19 @@ namespace Icr {
 
     fn destination(own: Bits(32), v: Bits(64)) → Destination {
         match shorthand(v) {
-            none => if beq(target(v), Bits::allOnes(32)) { Destination::all } else if logical(v) { Destination::cluster(target(v)) } else { Destination::one(target(v)) },
+            none =>
+                if beq(target(v), Bits::allOnes(32)) { Destination::all } else if logical(v) { Destination::cluster(target(v)) } else { Destination::one(target(v)) },
             self => Destination::one(own),
             allIncludingSelf => Destination::all,
-            allExcludingSelf => Destination::allBut(own)
+            allExcludingSelf => Destination::allBut(own),
         }
     }
 
     fn toSelf(v: Bits(64)) → Bits(64) { v.setBit(18, true) }
 
-    fn post(s: ApicSignal, d: Destination) → Sem(Unit) { Sem::askPlatform(PlatformReq::ipi(ApicMessage(signal = s, dest = d))) }
+    fn post(s: ApicSignal, d: Destination) → Sem(Unit) {
+        Sem::askPlatform(PlatformReq::ipi(ApicMessage(signal = s, dest = d)))
+    }
 
     fn report(e: ApicError) → Sem(Unit) { Registers::writeApic(λ x => x.fail(e)) }
 
@@ -90,7 +93,9 @@ namespace Icr {
     }
 
     // A request for level triggering is followed or, as Intel documents, ignored.
-    fn trigger(v: Bits(64)) → Sem(Trigger) { if levelTriggered(v) { Sem::pure(if (<- oddLevel(v)) { Trigger::level } else { Trigger::edge }) } else { Sem::pure(Trigger::edge) } }
+    fn trigger(v: Bits(64)) → Sem(Trigger) {
+        if levelTriggered(v) { Sem::pure(if (<- oddLevel(v)) { Trigger::level } else { Trigger::edge }) } else { Sem::pure(Trigger::edge) }
+    }
 
     // A disabled controller may still take its own interrupt. An illegal vector may stay unsent.
     fn sendFixed(v: Bits(64)) → Sem(Unit) {
@@ -98,7 +103,9 @@ namespace Icr {
         let dest := destination(own, v);
         let t <- trigger(v);
         <- Sem::when(Destination::includes(own, dest) && (! (<- Sem::ask(Req::readApic)).enabled), Registers::writeApic(λ x => x.admit(vector(v), t)).maybe());
-        if Apic::legalVector(vector(v)) { post(ApicSignal::fixed(vector(v), t), dest) } else {
+        if Apic::legalVector(vector(v)) {
+            post(ApicSignal::fixed(vector(v), t), dest)
+        } else {
             <- report(ApicError::sentIllegal);
             post(ApicSignal::fixed(vector(v), t), dest).maybe()
         }
@@ -107,7 +114,9 @@ namespace Icr {
     // The short forms that include the sender are valid only for ordinary interrupts.
     fn sendSpecial(v: Bits(64), s: ApicSignal) → Sem(Unit) {
         let own := (<- Sem::cpu).apicId();
-        if beq(shorthand(v), Shorthand::none) || beq(shorthand(v), Shorthand::allExcludingSelf) { post(s, destination(own, v)) } else {
+        if beq(shorthand(v), Shorthand::none) || beq(shorthand(v), Shorthand::allExcludingSelf) {
+            post(s, destination(own, v))
+        } else {
             <- Fault::gp.maybe();
             <- post(s, Destination::one(own)).maybe();
             Sem::when(beq(shorthand(v), Shorthand::allIncludingSelf), post(s, Destination::allBut(own)).maybe())
@@ -129,12 +138,13 @@ namespace Icr {
         match y {
             fixed => sendFixed(v),
             nmi => sendSpecial(v, ApicSignal::nmi(vector(v))),
-            init => if beq(vector(v), bv(0, 8)) { sendSpecial(v, ApicSignal::init) } else { Sem::stuck(Unmodelled::system) },
+            init =>
+                if beq(vector(v), bv(0, 8)) { sendSpecial(v, ApicSignal::init) } else { Sem::stuck(Unmodelled::system) },
             sipi => Sem::unlessShown(Choice::startupUnordered, sendSpecial(v, ApicSignal::sipi(vector(v)))),
             lowest => sendToLowest(v),
             smi => Sem::stuck(Unmodelled::system),
             reserved => Sem::stuck(Unmodelled::system),
-            extInt => Sem::stuck(Unmodelled::system)
+            extInt => Sem::stuck(Unmodelled::system),
         }
     }
 

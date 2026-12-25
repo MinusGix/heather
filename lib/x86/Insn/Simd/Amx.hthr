@@ -40,12 +40,13 @@ namespace TileProduct {
     // How a product reads the old result.
     fn control(x: TileProduct) → Sem(Mxcsr) {
         match x {
-            fp8(_, _) => { Sem::pure(if (<- FloatEnv::follows(ChipResult::tileSumKeepsDenormal)) { Mxcsr::initial } else { Mxcsr::flushing }) },
+            fp8(_, _) =>
+                { Sem::pure(if (<- FloatEnv::follows(ChipResult::tileSumKeepsDenormal)) { Mxcsr::initial } else { Mxcsr::flushing }) },
             int8(_, _) => Sem::pure(Mxcsr::flushing),
             tdpbf16ps => Sem::pure(Mxcsr::flushing),
             tdpfp16ps => Sem::pure(Mxcsr::flushing),
             tcmmrlfp16ps => Sem::pure(Mxcsr::flushing),
-            tcmmimfp16ps => Sem::pure(Mxcsr::flushing)
+            tcmmimfp16ps => Sem::pure(Mxcsr::flushing),
         }
     }
 }
@@ -79,9 +80,13 @@ namespace TileAddress {
 }
 
 namespace Amx {
-    fn loadBytes(a: Address, bytes: ℕ) → Sem(Bits(512)) { Sem::pure(Bits::zext(512, (<- Access::loadLinear(Atomicity::bytewise, (<- ReadWrite::linearPart(a, 0, bytes, AccessKind::read)), 8 * bytes)))) }
+    fn loadBytes(a: Address, bytes: ℕ) → Sem(Bits(512)) {
+        Sem::pure(Bits::zext(512, (<- Access::loadLinear(Atomicity::bytewise, (<- ReadWrite::linearPart(a, 0, bytes, AccessKind::read)), 8 * bytes))))
+    }
 
-    fn storeBytes(a: Address, bytes: ℕ, x: Bits(512)) → Sem(Unit) { Access::storeLinear(Atomicity::bytewise, StoreKind::plain, (<- ReadWrite::linearPart(a, 0, bytes, AccessKind::write)), Bits::zext(8 * bytes, x)) }
+    fn storeBytes(a: Address, bytes: ℕ, x: Bits(512)) → Sem(Unit) {
+        Access::storeLinear(Atomicity::bytewise, StoreKind::plain, (<- ReadWrite::linearPart(a, 0, bytes, AccessKind::write)), Bits::zext(8 * bytes, x))
+    }
 
     // Stop before row `next`, for a fault or an interrupt.
     fn suspendAt(next: ℕ, leftover: Sem(Unit), fault: Option<Exception>) → Sem(Unit) {
@@ -92,7 +97,7 @@ namespace Amx {
                 <- leftover;
                 Sem::raise(e)
             },
-            None => Progress::suspendInstruction
+            None => Progress::suspendInstruction,
         }
     }
 
@@ -109,13 +114,17 @@ namespace Amx {
         let ready := List::filterMap(λ x => x.snd.getRight_opt(), List::takeWhile(λ x => x.snd.isRight(), results));
         <- finish(start, ready);
         let next := start + ready.length();
-        if beq(next, rows) { setStartRow(0) } else {
+        if beq(next, rows) {
+            setStartRow(0)
+        } else {
             let waits <- Sem::showsIf(Choice::gatherDefersFault, bne(next, start));
             suspendAt(next, leftover(next), if waits { None } else { MaskedMove::firstFault(results) })
         }
     }
 
-    fn storeRows(moves: List<DataMove(512)>) → Sem(Unit) { Access::transfer(Atomicity::ordinary, StoreKind::plain, if (<- Sem::shows(Choice::storesReorder)) { MoveOrder::free } else { MoveOrder::inOrder }, moves) }
+    fn storeRows(moves: List<DataMove(512)>) → Sem(Unit) {
+        Access::transfer(Atomicity::ordinary, StoreKind::plain, if (<- Sem::shows(Choice::storesReorder)) { MoveOrder::free } else { MoveOrder::inOrder }, moves)
+    }
 
     fn run(x: Amx) → Sem(Unit) {
         match x {
@@ -160,7 +169,7 @@ namespace Amx {
                 });
                 <- VecOperand::writeVec(Encoding::evex, dst, conversion.row(t, (<- row.read()).field(0, 4)));
                 setStartRow(0)
-            }
+            },
         }
     }
 }

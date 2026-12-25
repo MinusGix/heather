@@ -16,7 +16,7 @@ import x86::Init::Basic::{ List::foldr, List::map };
 fn digits(v, m: ℕ) → ℕ {
     match m {
         0 => 0,
-        m + 1 => v % 256 + 256 * digits(v / 256, m)
+        m + 1 => v % 256 + 256 * digits(v / 256, m),
     }
 }
 
@@ -24,17 +24,22 @@ theorem digits_value(v, m: ℕ): digits(v, m) = v % pow(256, m) {
     match m {
         0 => mod_one(v),
         m + 1 => {
-            have parts: mod(v, mul(256, pow(256, m))) = mul(mod(div(v, 256), pow(256, m)), 256) + mod(v, 256) := div_mul_parts(v, 256, pow(256, m), pos256, pow_pos(256, m, pos256)).right;
+            have parts: mod(v, mul(256, pow(256, m))) = mul(mod(div(v, 256), pow(256, m)), 256) + mod(v, 256) :=
+                div_mul_parts(v, 256, pow(256, m), pos256, pow_pos(256, m, pos256)).right;
             have rest: digits(v / 256, m) = mod(div(v, 256), pow(256, m)) := digits_value(v / 256, m);
-            have turn: (a, b, x: ℕ) → b = x → add(a, mul(256, b)) = add(mul(x, 256), a) := λ a b x h => same_image(λ c => add(a, mul(256, c)), h).trans(add_comm(a, mul(256, x)).trans(same_image(λ c => add(c, a), mul_comm(256, x))));
+            have turn: (a, b, x: ℕ) → b = x → add(a, mul(256, b)) = add(mul(x, 256), a) :=
+                λ a b x h => same_image(λ c => add(a, mul(256, c)), h).trans(add_comm(a, mul(256, x)).trans(same_image(λ c => add(c, a), mul_comm(256, x))));
             turn(mod(v, 256), digits(v / 256, m), mod(div(v, 256), pow(256, m)), rest).trans(Eq::trans(parts, same_image(λ b => mod(v, b), mul_comm(256, pow(256, m)))))
-        }
+        },
     }
 }
 
-theorem lane_digit({ n: ℕ }, x: Bits(n), k: ℕ, h: Le(8 * k, n)): x.lane(8, k).toNat() = div(x.toNat(), pow(2, 8 * k)) % 256 {
+theorem lane_digit({ n: ℕ }, x: Bits(n), k: ℕ, h: Le(8 * k, n)):
+    x.lane(8, k).toNat() = div(x.toNat(), pow(2, 8 * k)) % 256
+{
     have count: min(8 * k, n) = 8 * k := min_eq_l(8 * k, n, h);
-    have shifted: x.shift_right(min(8 * k, n)).toNat() = div(BitVec::toNat(x), pow(2, 8 * k)) := same_image(λ c => x.shift_right(c).toNat(), count).trans(BitVec::toNat_shift_right(n, x, 8 * k));
+    have shifted: x.shift_right(min(8 * k, n)).toNat() = div(BitVec::toNat(x), pow(2, 8 * k)) :=
+        same_image(λ c => x.shift_right(c).toNat(), count).trans(BitVec::toNat_shift_right(n, x, 8 * k));
     BitVec::toNat_ofNat_mod(8, x.shift_right(min(8 * k, n)).toNat()).trans(same_image(λ v => mod(v, 256), shifted))
 }
 
@@ -42,20 +47,25 @@ fn bytesOf(x: Bits(64)) → List<Byte> { List::map(λ k => x.lane(8, k), List::r
 
 theorem next_shift(v, k: ℕ): div(v, pow(2, 8 * Succ(k))) = div(div(v, pow(2, 8 * k)), 256) {
     have more: 8 * Succ(k) = 8 * k + 8 := eight_more(k);
-    have wider: pow(2, 8 * Succ(k)) = mul(pow(2, 8 * k), 256) := same_image(λ e => pow(2, e), more).trans(pow_add(2, 8 * k, 8));
+    have wider: pow(2, 8 * Succ(k)) = mul(pow(2, 8 * k), 256) :=
+        same_image(λ e => pow(2, e), more).trans(pow_add(2, 8 * k, 8));
     same_image(div(v), wider).trans(div_div(v, pow(2, 8 * k), 256, pow_pos(2, 8 * k, self_succ(1)), pos256).symm)
 }
 
 theorem same_digits({ a, b, c, d: ℕ }, h: a = b, k: c = d): a + (256 * c) = b + (256 * d) { by rw(h, k) }
 
-theorem some_bytes({ n: ℕ }, x: Bits(n), k, m: ℕ, h: Le(8 * (k + m), n)): List::foldr(λ(x: Byte) v => x.toNat() + (pow(2, 8) * v), 0, List::map(λ k => x.lane(8, k), List::range'(k, m))) = digits(div(x.toNat(), pow(2, 8 * k)), m) {
+theorem some_bytes({ n: ℕ }, x: Bits(n), k, m: ℕ, h: Le(8 * (k + m), n)):
+    List::foldr(λ(x: Byte) v => x.toNat() + (pow(2, 8) * v), 0, List::map(λ k => x.lane(8, k), List::range'(k, m))) = digits(div(x.toNat(), pow(2, 8 * k)), m)
+{
     match m {
         0 => Refl(),
         m + 1 => {
-            have here: x.lane(8, k).toNat() = mod(div(x.toNat(), pow(2, 8 * k)), 256) := lane_digit(x, k, byte_within(k, m, h));
-            have rest: List::foldr(λ(x: Byte) v => x.toNat() + (pow(2, 8) * v), 0, List::map(λ k => x.lane(8, k), List::range'(Succ(k), m))) = digits(div(div(x.toNat(), pow(2, 8 * k)), 256), m) := some_bytes(x, Succ(k), m, one_down(k, m, h)).trans(same_image(λ v => digits(v, m), next_shift(x.toNat(), k)));
+            have here: x.lane(8, k).toNat() = mod(div(x.toNat(), pow(2, 8 * k)), 256) :=
+                lane_digit(x, k, byte_within(k, m, h));
+            have rest: List::foldr(λ(x: Byte) v => x.toNat() + (pow(2, 8) * v), 0, List::map(λ k => x.lane(8, k), List::range'(Succ(k), m))) = digits(div(div(x.toNat(), pow(2, 8 * k)), 256), m) :=
+                some_bytes(x, Succ(k), m, one_down(k, m, h)).trans(same_image(λ v => digits(v, m), next_shift(x.toNat(), k)));
             same_digits(here, rest)
-        }
+        },
     }
 }
 
@@ -63,10 +73,11 @@ theorem wide(n: ℕ): pow(256, n) = pow(2, 8 * n) {
     match n {
         0 => Refl(),
         n + 1 => {
-            have more: pow(2, 8 * Succ(n)) = mul(pow(2, 8 * n), 256) := same_image(λ e => pow(2, e), eight_more(n)).trans(pow_add(2, 8 * n, 8));
+            have more: pow(2, 8 * Succ(n)) = mul(pow(2, 8 * n), 256) :=
+                same_image(λ e => pow(2, e), eight_more(n)).trans(pow_add(2, 8 * n, 8));
             have rest: mul(pow(256, n), 256) = mul(pow(2, 8 * n), 256) := same_image(λ e => mul(e, 256), wide(n));
             rest.trans(more.symm)
-        }
+        },
     }
 }
 

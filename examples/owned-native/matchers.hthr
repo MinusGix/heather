@@ -55,16 +55,25 @@ import regex::matcher;
 // holds: the code lays them out as two pieces
 // (issues/native-matcher-unsupported-cons.md).
 native_matcher def hex = "[0-9a-f]+";
+
 native_matcher def ident = "[a-z_][a-z0-9_]*";
+
 native_matcher def word = "[a-zé€]+";
+
 native_matcher def refname = "refs/(heads|tags)/[a-z0-9_/]+";
 
 // What `hex::native` says, restated: given `hex`'s table, the native code
 // answers 1 exactly on the byte strings `[0-9a-f]+`'s translation denotes.
-theorem hex_native(s: List<u8>): regex_run(hex::table().class_words(), hex::table().words(), s) = 1 ↔ hex::term.utf8().Denotes(Regex::codes(s)) { hex::native(s) }
+theorem hex_native(s: List<u8>):
+    regex_run(hex::table().class_words(), hex::table().words(), s) = 1 ↔ hex::term.utf8().Denotes(Regex::codes(s))
+{
+    hex::native(s)
+}
 
 // The table's run is the translation's matcher, on the bytes' codes.
-theorem ident_matches(s: List<u8>): regex_run(ident::table().class_words(), ident::table().words(), s) = (BitVec::ofNat(bit(ident::term.utf8().matches(Regex::codes(s)))): u64) {
+theorem ident_matches(s: List<u8>):
+    regex_run(ident::table().class_words(), ident::table().words(), s) = (BitVec::ofNat(bit(ident::term.utf8().matches(Regex::codes(s)))): u64)
+{
     ident::term.utf8().native_matches(ident::table(), ident::checked(), ident::fits(), s)
 }
 
@@ -75,13 +84,22 @@ theorem ident_run_native(s: List<u8>): ident_run(s) = 1 ↔ ident::term.Utf8Of(R
 // The scanner, restated: for an input shorter than `2^64 - 2` bytes, an
 // answer `k + 1` names a prefix that spells a word `[a-zé€]+` denotes, and
 // no longer prefix does.
-theorem word_scan_names(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, e: word_scan(s).toNat() = k + 1): word::term.Utf8Of(Regex::codes(s).take(k)) {
+theorem word_scan_names(
+    s: List<u8>,
+    short: s.len() + 2 < U64_MOD,
+    k: Nat,
+    e: word_scan(s).toNat() = k + 1,
+): word::term.Utf8Of(Regex::codes(s).take(k)) {
     word::scan_accepts(s, short, k, e)
 }
 
-theorem word_scan_longest(s: List<u8>, short: s.len() + 2 < U64_MOD, k: Nat, klen: k <= s.len(), den: word::term.Utf8Of(Regex::codes(s).take(k))):
-    k + 1 <= word_scan(s).toNat()
-{
+theorem word_scan_longest(
+    s: List<u8>,
+    short: s.len() + 2 < U64_MOD,
+    k: Nat,
+    klen: k <= s.len(),
+    den: word::term.Utf8Of(Regex::codes(s).take(k)),
+): k + 1 <= word_scan(s).toNat() {
     word::scan_maximal(s, short, k, klen, den)
 }
 

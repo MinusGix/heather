@@ -33,4 +33,8 @@ fn levenshtein(row: List<u32>, xs, ys: List<u8>, room: ys.len() < row.len(), sma
 }
 
 // It is the library's `EditRow::distance`. `EditRow::distance_is` proves that this is the least number of edits.
-theorem levenshtein_is(row: List<u32>, xs, ys: List<u8>, room: ys.len() < row.len(), small: Fits<u64>(row.len())): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) { Refl() }
+theorem levenshtein_is(
+    row: List<u32>, xs, ys: List<u8>, room: ys.len() < row.len(), small: Fits<u64>(row.len()),
+): levenshtein(row, xs, ys, room, small) = EditRow::distance(row, xs, ys, room, small) {
+    Refl()
+}

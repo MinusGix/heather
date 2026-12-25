@@ -37,11 +37,12 @@ import std::data::list::list::{ List::drop };
 import std::data::store::support::{ List::map };
 
 // # What a file says, as an image
+
 fn Use::of(may: Elf::May) → Use {
     match may {
         read => Use::read,
         run => Use::run,
-        write => Use::write
+        write => Use::write,
     }
 }
 
@@ -52,17 +53,23 @@ fn Image::of(p: Elf::Program) → Image { Image { entry: p.entry, parts: p.segme
 namespace Elf {
     theorem some_is<A>(a, b: A, h: Some(a) = Some(b)): a = b { by ground(h) }
 
-    theorem checked<B>(ok: Bool, next: Unit → Option<B>, x: B, h: bind(check(ok), next) = Some(x)): (ok = true) × (next(()) = Some(x)) {
+    theorem checked<B>(
+        ok: Bool, next: Unit → Option<B>, x: B,
+        h: bind(check(ok), next) = Some(x),
+    ): (ok = true) × (next(()) = Some(x)) {
         match ok {
             true => (Refl(), h),
-            false => false_elim(none_some(h))
+            false => false_elim(none_some(h)),
         }
     }
 
-    theorem bound<A, B>(o: Option<A>, next: A → Option<B>, x: B, h: bind(o, next) = Some(x)): Sigma(λ(a: A) => (o = Some(a)) × (next(a) = Some(x))) {
+    theorem bound<A, B>(
+        o: Option<A>, next: A → Option<B>, x: B,
+        h: bind(o, next) = Some(x),
+    ): Sigma(λ(a: A) => (o = Some(a)) × (next(a) = Some(x))) {
         match o {
             Some(a) => (a, (Refl(), h)),
-            None => false_elim(none_some(h))
+            None => false_elim(none_some(h)),
         }
     }
 
@@ -72,7 +79,12 @@ namespace Elf {
         low: s.address + s.content.len() + 4096 <= pow(2, 47),
     }
 
-    theorem pages(end, address: ℕ, h: std::num::nat::div(end + 4095, 4096) <= std::num::nat::div(address, 4096)): end <= address { by omega }
+    theorem pages(
+        end, address: ℕ,
+        h: std::num::nat::div(end + 4095, 4096) <= std::num::nat::div(address, 4096),
+    ): end <= address {
+        by omega
+    }
 
     theorem below_none({ i: ℕ }, h: i < 0): Empty { by omega }
 
@@ -84,15 +96,24 @@ namespace Elf {
 
     theorem room_after(a, n, p: ℕ, h: a + n + 4096 <= p): a + n <= p { by omega }
 
-    theorem size_of(file: List<u8>, at_, size: ℕ, content: List<u8>, h: slice(file, at_, size) = Some(content)): content.len() = size {
+    theorem size_of(
+        file: List<u8>, at_, size: ℕ, content: List<u8>,
+        h: slice(file, at_, size) = Some(content),
+    ): content.len() = size {
         let ⟨fits, is⟩ := checked(_, _, content, h);
-        have enough: size <= file.drop(at_).len() := by ground(le_of_leb(_, _, fits), len_drop(file, at_), std::data::list::window::index_sub_is(file.len(), at_));
+        have enough: size <= file.drop(at_).len() :=
+            by ground(le_of_leb(_, _, fits), len_drop(file, at_), std::data::list::window::index_sub_is(file.len(), at_));
         Eq::trans(map_eq(λ(t: List<u8>) => t.len(), _, _, some_is(_, _, is)), len_take(file.drop(at_), size, enough))
     }
 
-    theorem all_of_it(n, size, room: ℕ, is: n = size, fits: size <= room): n + (room - size) = room { map_eq(λ(n: ℕ) => n + (room - size), _, _, is).trans(le_add(size, room, fits)) }
+    theorem all_of_it(n, size, room: ℕ, is: n = size, fits: size <= room): n + (room - size) = room {
+        map_eq(λ(n: ℕ) => n + (room - size), _, _, is).trans(le_add(size, room, fits))
+    }
 
-    theorem segment_behind(file: List<u8>, end: ℕ, row: Row(segment_widths), s: Segment, h: read_segment(file, end, row) = Some(s)): Behind(end, s) {
+    theorem segment_behind(
+        file: List<u8>, end: ℕ, row: Row(segment_widths), s: Segment,
+        h: read_segment(file, end, row) = Some(s),
+    ): Behind(end, s) {
         let (kind, flags, at_, address, other, size, room, align, rest) := row;
         let first := checked(_, _, s, h);
         let placed := checked(_, _, s, first.snd);
@@ -100,7 +121,8 @@ namespace Elf {
         let content := bound(_, _, s, may.snd.snd);
         let ⟨sizes, _⟩ := Bool::and_true_split(_, _, first.fst);
         let ⟨_, sizes⟩ := Bool::and_true_split(_, _, sizes);
-        have long: with_zeros(content.fst, room - size).len() = room := with_zeros_length(content.fst, room - size).trans(all_of_it(_, size, room, size_of(file, _, _, content.fst, content.snd.fst), le_of_leb(_, _, sizes)));
+        have long: with_zeros(content.fst, room - size).len() = room :=
+            with_zeros_length(content.fst, room - size).trans(all_of_it(_, size, room, size_of(file, _, _, content.fst, content.snd.fst), le_of_leb(_, _, sizes)));
         let ⟨there, low⟩ := Bool::and_true_split(_, _, placed.fst);
         let ⟨there, _⟩ := Bool::and_true_split(_, _, there);
         let ⟨_, after⟩ := Bool::and_true_split(_, _, there);
@@ -110,49 +132,71 @@ namespace Elf {
     }
 
     // The parts of the image come one after another, as the segments do.
-    theorem segments_behind(file: List<u8>, rows: List<Row(segment_widths)>): ∀ end <= pow(2, 47), (segments: List<Segment>) → read_segments(file, rows)(end) = Some(segments) → Parts::ordered(segments.map(Part::of), end) {
+    theorem segments_behind(file: List<u8>, rows: List<Row(segment_widths)>):
+        ∀ end <= pow(2, 47), (segments: List<Segment>) → read_segments(file, rows)(end) = Some(segments) → Parts::ordered(segments.map(Part::of), end)
+    {
         match rows {
-            [] => λ end low segments h => eq_subst_r(λ(segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, h), leb_true(_, _, low)),
+            [] =>
+                λ end low segments h => eq_subst_r(λ(segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, h), leb_true(_, _, low)),
             [row, ..rows] with (ih) => λ end low segments h => {
                 let first := bound(_, _, segments, h);
                 let later := bound(_, _, segments, first.snd.snd);
                 let s := first.fst;
                 have behind := segment_behind(file, end, row, s, first.snd.fst);
                 have more := ih(s.address + s.content.len(), room_after(_, _, _, behind.low), later.fst, later.snd.fst);
-                have made: Parts::ordered(Cons(s, later.fst).map(Part::of), end) := both_true(leb_true(_, _, behind.after), eq_subst_l(λ(n: ℕ) => Parts::ordered(later.fst.map(Part::of), s.address + n), length_same(s.content), more));
+                have made: Parts::ordered(Cons(s, later.fst).map(Part::of), end) :=
+                    both_true(leb_true(_, _, behind.after), eq_subst_l(λ(n: ℕ) => Parts::ordered(later.fst.map(Part::of), s.address + n), length_same(s.content), more));
                 eq_subst_r(λ(segments: List<Segment>) => Parts::ordered(segments.map(Part::of), end), some_is(_, _, later.snd.snd), made)
-            }
+            },
         }
     }
 
-    theorem program_ordered(file: List<u8>, program: Program, says: read_program(file) = Some(program)): (Image::of(program)).ordered() {
+    theorem program_ordered(
+        file: List<u8>, program: Program,
+        says: read_program(file) = Some(program),
+    ): Image::of(program).ordered() {
         let first := bound(_, _, program, says);
         let header := bound(_, _, program, first.snd.snd);
         let rows := bound(_, _, program, header.snd.snd);
         let rows := bound(_, _, program, rows.snd.snd);
         let segments := bound(_, _, program, rows.snd.snd);
-        have ordered := segments_behind(file, rows.fst, 0, le_of_leb(0, pow(2, 47), Refl()), segments.fst, segments.snd.fst);
-        eq_subst_r(λ(program: Program) => (Image::of(program)).ordered(), some_is(_, _, segments.snd.snd), ordered)
+        have ordered :=
+            segments_behind(file, rows.fst, 0, le_of_leb(0, pow(2, 47), Refl()), segments.fst, segments.snd.fst);
+        eq_subst_r(λ(program: Program) => Image::of(program).ordered(), some_is(_, _, segments.snd.snd), ordered)
     }
 
     // Each segment ends more than a page before the upper half.
-    theorem segments_low(file: List<u8>, rows: List<Row(segment_widths)>): (end: ℕ) → (segments: List<Segment>) → read_segments(file, rows)(end) = Some(segments) → (s: Segment) → Mem(s, segments) → s.address + s.content.len() + 4096 <= pow(2, 47) {
+    theorem segments_low(file: List<u8>, rows: List<Row(segment_widths)>):
+        (end: ℕ)
+            → (segments: List<Segment>)
+            → read_segments(file, rows)(end) = Some(segments)
+            → (s: Segment)
+            → Mem(s, segments)
+            → s.address + s.content.len() + 4096 <= pow(2, 47)
+    {
         match rows {
-            [] => λ end segments h => eq_subst_r(λ(segments: List<Segment>) => (s: Segment) → Mem(s, segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, h), λ s one => false_elim(one)),
+            [] =>
+                λ end segments h => eq_subst_r(λ(segments: List<Segment>) => (s: Segment) → Mem(s, segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, h), λ s one => false_elim(one)),
             [row, ..rows] with (ih) => λ end segments h => {
                 let first := bound(_, _, segments, h);
                 let later := bound(_, _, segments, first.snd.snd);
                 have behind := segment_behind(file, end, row, first.fst, first.snd.fst);
                 have all: (s: Segment) → Mem(s, [first.fst, ..later.fst]) → s.address + s.content.len() + 4096 <= pow(2, 47) := λ s one => match one {
-                    Inl(first) => eq_subst_l(λ(s: Segment) => s.address + s.content.len() + 4096 <= pow(2, 47), first, behind.low),
-                    Inr(further) => ih(_, later.fst, later.snd.fst, s, further)
+                    Inl(first) =>
+                        eq_subst_l(λ(s: Segment) => s.address + s.content.len() + 4096 <= pow(2, 47), first, behind.low),
+                    Inr(further) => ih(_, later.fst, later.snd.fst, s, further),
                 };
                 eq_subst_r(λ(segments: List<Segment>) => (s: Segment) → Mem(s, segments) → s.address + s.content.len() + 4096 <= pow(2, 47), some_is(_, _, later.snd.snd), all)
-            }
+            },
         }
     }
 
-    theorem program_low(file: List<u8>, program: Program, says: read_program(file) = Some(program), s: Segment, one: Mem(s, program.segments)): s.address + s.content.len() + 4096 <= pow(2, 47) {
+    theorem program_low(
+        file: List<u8>, program: Program,
+        says: read_program(file) = Some(program),
+        s: Segment,
+        one: Mem(s, program.segments),
+    ): s.address + s.content.len() + 4096 <= pow(2, 47) {
         let first := bound(_, _, program, says);
         let header := bound(_, _, program, first.snd.snd);
         let rows := bound(_, _, program, header.snd.snd);
@@ -167,8 +211,8 @@ namespace Elf {
             [] => Refl(),
             [_, ..xs] with (ih) => match i {
                 0 => Refl(),
-                i + 1 => ih(i)
-            }
+                i + 1 => ih(i),
+            },
         }
     }
 
@@ -177,8 +221,8 @@ namespace Elf {
             [] => false_elim(below_none(h)),
             [x, ..xs] with (ih) => match i {
                 0 => (x, Refl()),
-                i + 1 => ih(i, below_down(h))
-            }
+                i + 1 => ih(i, below_down(h)),
+            },
         }
     }
 
@@ -189,21 +233,41 @@ namespace Elf {
         there: image.at(a) = Some((Use::of(s.may), byte)),
     }
 
-    theorem here(program: Program, ordered: (Image::of(program)).ordered(), s: Segment, one: Mem(s, program.segments), a: Linear, inside: s.range().Has(a)): Here(Image::of(program), s, a) {
+    theorem here(
+        program: Program,
+        ordered: Image::of(program).ordered(),
+        s: Segment,
+        one: Mem(s, program.segments),
+        a: Linear,
+        inside: s.range().Has(a),
+    ): Here(Image::of(program), s, a) {
         let i := BitVec::toNat(a - s.start());
         let (b, is) := has_nth(s.content, i, inside);
-        have there := (Image::of(program)).byte_at(ordered, Part::of(s), mem_map(s, program.segments, Part::of, one), i, b, same_nth(s.content, i).trans(is));
-        Here(byte = b, is = is, there = eq_subst_r(λ(a: Linear) => (Image::of(program)).at(a) = Some((Use::of(s.may), b)), Linear::reach(s.start(), a), there))
+        have there :=
+            Image::of(program).byte_at(ordered, Part::of(s), mem_map(s, program.segments, Part::of, one), i, b, same_nth(s.content, i).trans(is));
+        Here(byte = b, is = is, there = eq_subst_r(λ(a: Linear) => Image::of(program).at(a) = Some((Use::of(s.may), b)), Linear::reach(s.start(), a), there))
     }
 
-    theorem mapped(program: Program, ordered: (Image::of(program)).ordered(), features: List<Feature>, offers: Native::Target::usual.Offered(features), stack: Stack, apart: (Image::of(program)).Apart(stack), m: Bytewise, there: (la: Linear) → (use: x86::Thread::Image::Use) → (b: Byte) → (Image::of(program)).at(la) = Some((use, b)) → m(la) = b, s: Segment, one: Mem(s, program.segments), low: s.address + s.content.len() + 4096 <= pow(2, 47)): Mapped((Image::of(program)).rights(stack, features), m, s) {
+    theorem mapped(
+        program: Program,
+        ordered: Image::of(program).ordered(),
+        features: List<Feature>,
+        offers: Native::Target::usual.Offered(features),
+        stack: Stack,
+        apart: Image::of(program).Apart(stack),
+        m: Bytewise,
+        there: (la: Linear) → (use: x86::Thread::Image::Use) → (b: Byte) → Image::of(program).at(la) = Some((use, b)) → m(la) = b,
+        s: Segment,
+        one: Mem(s, program.segments),
+        low: s.address + s.content.len() + 4096 <= pow(2, 47),
+    ): Mapped(Image::of(program).rights(stack, features), m, s) {
         let image := Image::of(program);
         let own := image.rights(stack, features);
         let part := Part::of(s);
         have one' := mem_map(s, program.segments, Part::of, one);
         have number: BitVec::toNat(s.start()) = s.address := small_address(address_low(_, _, _, low));
         Mapped::mk(
-            λ a inside => image.reads(stack, features, a, _, (here(program, ordered, s, one, a, inside)).there),
+            λ a inside => image.reads(stack, features, a, _, here(program, ordered, s, one, a, inside).there),
             λ i before => {
                 let (b, is) := has_nth(s.content, i, before);
                 Eq::trans(is, map_eq(λ(b: Byte) => Some(b), _, _, there(_, _, b, image.byte_at(ordered, part, one', i, b, same_nth(s.content, i).trans(is)))))
@@ -224,17 +288,24 @@ namespace Elf {
                         match kind: s.may {
                             read => impossible_ft(writes),
                             run => impossible_ft(writes),
-                            write => no(kind)
+                            write => no(kind),
                         }
-                    }
+                    },
                 }
-            }
+            },
         )
     }
 
     // **What Linux gives a new program is what `Started` says of its file.** The program asked for `room` words of
     // stack. `offers` says that the processor has what the compiler's code uses.
-    theorem Started::of({ file: List<u8> }, { program: Program }, says: read_program(file) = Some(program), features: List<Feature>, offers: Native::Target::usual.Offered(features), room: ℕ, command: Command, stack: Stack, v: View, begins: Linux::Begins(Executable { image: Image::of(program), features: features, room: 8 * room }, command, stack, v)): Started(file, room, (Image::of(program)).rights(stack, features), v) {
+    theorem Started::of(
+        { file: List<u8> }, { program: Program },
+        says: read_program(file) = Some(program),
+        features: List<Feature>,
+        offers: Native::Target::usual.Offered(features),
+        room: ℕ, command: Command, stack: Stack, v: View,
+        begins: Linux::Begins(Executable { image: Image::of(program), features: features, room: 8 * room }, command, stack, v),
+    ): Started(file, room, Image::of(program).rights(stack, features), v) {
         let image := Image::of(program);
         have ordered := program_ordered(file, program, says);
         let low := v.gpr.rsp + Asm::back(8 * room);
@@ -247,14 +318,17 @@ namespace Elf {
             low,
             map_eq(λ(a: Linear) => a.add(bv(8 * room, 64)), _, _, BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)).symm).trans(BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64))),
             begins.room(8 * room, le_refl(_)),
-            λ s one a below inside => none_some(Eq::trans(begins.apart(a, stack.under(a, begins.below(8 * room, le_refl(_), a, below))), (here(program, ordered, s, one, a, inside)).there))
+            λ s one a below inside => none_some(Eq::trans(begins.apart(a, stack.under(a, begins.below(8 * room, le_refl(_), a, below))), here(program, ordered, s, one, a, inside).there)),
         )
     }
 }
 
 // # Our programs as files
+
 // A file with one part, right after the headers: 64 bytes, and 56 each for the stack and the part.
-fn Elf::one_part(bytes: List<u8>) → Elf::Program { Elf::Program { entry: 0x4000B0, segments: [Elf::Segment { address: 0x4000B0, may: Elf::May::run, content: bytes }] } }
+fn Elf::one_part(bytes: List<u8>) → Elf::Program {
+    Elf::Program { entry: 0x4000B0, segments: [Elf::Segment { address: 0x4000B0, may: Elf::May::run, content: bytes }] }
+}
 
 // The file is one that Linux can start, and it says what the image of the program says.
 record Elf::Is(file: List<u8>, image: Image) {
@@ -271,10 +345,18 @@ fn WriteAll::file → List<u8> { Elf::program_bytes(Elf::one_part(WriteAll::code
 
 fn Yes::file → List<u8> { Elf::program_bytes(Elf::one_part(Yes::code.bytes() ++ Yes::text)) }
 
-theorem Hello::is_file: Elf::Is(Hello::file, Hello::program.image) { Elf::Is(program = Elf::one_part(Hello::code.bytes() ++ Hello::text), says = Elf::program_reads(_, _, Refl()), same = Refl()) }
+theorem Hello::is_file: Elf::Is(Hello::file, Hello::program.image) {
+    Elf::Is(program = Elf::one_part(Hello::code.bytes() ++ Hello::text), says = Elf::program_reads(_, _, Refl()), same = Refl())
+}
 
-theorem Pass::is_file: Elf::Is(Pass::file, Pass::program.image) { Elf::Is(program = Elf::one_part(Pass::code.bytes() ++ []), says = Elf::program_reads(_, _, Refl()), same = Refl()) }
+theorem Pass::is_file: Elf::Is(Pass::file, Pass::program.image) {
+    Elf::Is(program = Elf::one_part(Pass::code.bytes() ++ []), says = Elf::program_reads(_, _, Refl()), same = Refl())
+}
 
-theorem WriteAll::is_file: Elf::Is(WriteAll::file, WriteAll::program.image) { Elf::Is(program = Elf::one_part(WriteAll::code.bytes() ++ WriteAll::text), says = Elf::program_reads(_, _, Refl()), same = Refl()) }
+theorem WriteAll::is_file: Elf::Is(WriteAll::file, WriteAll::program.image) {
+    Elf::Is(program = Elf::one_part(WriteAll::code.bytes() ++ WriteAll::text), says = Elf::program_reads(_, _, Refl()), same = Refl())
+}
 
-theorem Yes::is_file: Elf::Is(Yes::file, Yes::program.image) { Elf::Is(program = Elf::one_part(Yes::code.bytes() ++ Yes::text), says = Elf::program_reads(_, _, Refl()), same = Refl()) }
+theorem Yes::is_file: Elf::Is(Yes::file, Yes::program.image) {
+    Elf::Is(program = Elf::one_part(Yes::code.bytes() ++ Yes::text), says = Elf::program_reads(_, _, Refl()), same = Refl())
+}

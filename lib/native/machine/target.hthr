@@ -12,7 +12,7 @@ namespace Native {
     // target so far. Newer levels are in issues/native-processor-levels.md.
     inductive Target {
         // The 64-bit processors of AMD and Intel, all of them. It is also called x86-64-v1.
-        x86_64
+        x86_64,
     }
 
     namespace Target {
@@ -21,7 +21,7 @@ namespace Native {
 
         fn name(t: Target) → String {
             match t {
-                x86_64 => "x86-64"
+                x86_64 => "x86-64",
             }
         }
 
@@ -29,7 +29,7 @@ namespace Native {
         // processor in 64-bit mode lacks. The model asks for `cmov` and `sse2` by name.
         fn features(t: Target) → List<Feature> {
             match t {
-                x86_64 => [Feature::cmov, Feature::sse2]
+                x86_64 => [Feature::cmov, Feature::sse2],
             }
         }
 
@@ -37,7 +37,7 @@ namespace Native {
         // compiler writes is one that this processor can read.
         fn least(t: Target) → Dialect {
             match t {
-                x86_64 => Portable::baseline(Mode::long64, Target::x86_64.features())
+                x86_64 => Portable::baseline(Mode::long64, Target::x86_64.features()),
             }
         }
 
@@ -47,7 +47,7 @@ namespace Native {
         // What a command that compiles has to print.
         fn assumed(t: Target) → String {
             match t {
-                x86_64 => "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run."
+                x86_64 => "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.",
             }
         }
     }

@@ -34,7 +34,8 @@ namespace Vmcs {
     fn space(v: Vmcs, host: Regs, supported: Bits(64)) → GuestSpace {
         let pointer: EptPointer := v.get(Vmcs::eptPointer);
         {
-            let controls: EptControls := EptControls(fiveLevels = beq(pointer.levels(), 5), accessedDirty = pointer.setsFlags(), shadowStacks = pointer.checksShadowStacks(), writeBack = beq(pointer.memoryType(), Walk::writeBackType.toNat()), modeBased = v.has(VmxControl::modeBasedExecute), pagingWrite = v.has(VmxControl::pagingWrite), executeOnly = supported.bit(EptCapability::executeOnly), pages2m = supported.bit(EptCapability::pages2m), pages1g = supported.bit(EptCapability::pages1g));
+            let controls: EptControls :=
+                EptControls(fiveLevels = beq(pointer.levels(), 5), accessedDirty = pointer.setsFlags(), shadowStacks = pointer.checksShadowStacks(), writeBack = beq(pointer.memoryType(), Walk::writeBackType.toNat()), modeBased = v.has(VmxControl::modeBasedExecute), pagingWrite = v.has(VmxControl::pagingWrite), executeOnly = supported.bit(EptCapability::executeOnly), pages2m = supported.bit(EptCapability::pages2m), pages1g = supported.bit(EptCapability::pages1g));
             GuestSpace(asid = if v.has(VmxControl::enableVpid) { Bits::zext(32, v.get(Vmcs::vpid)) } else { bv(0, 32) }, nested = if v.has(VmxControl::ept) { Some(NestedPaging::ept(PageEntry::frame(pointer, 12), controls)) } else { None }, host = Regs::hostPaging(host), pdptes = List::map(v.get(), Vmcs::guestPdptes), refused = None, sharesMisses = false, logRoom = if v.has(VmxControl::pml) { Some(Space::logRoom(v.get(Vmcs::pmlIndex))) } else { None }, apicPage = if v.has(VmxControl::apicAccesses) { Some(ApicPage::host(v.get(Vmcs::apicAccess).toNat() / Address::pageBytes)) } else { None })
         }
     }
@@ -48,7 +49,8 @@ namespace Virt {
     fn savedPdptes → Sem(VmcsFields) {
         let r := Regs::paging((<- Sem::regs));
         let loose := if (<- Sem::shows(Choice::vmxReportsFree)) { Masks::everyBit } else { bv(0, 64) };
-        let blur: Bits(64) → Sem(Bits(64)) := λ e => Masks::disturb(loose & (if e.bit(0) { bv(0xE00, 64) } else { bv(1, 64).complement() }), e);
+        let blur: Bits(64) → Sem(Bits(64)) :=
+            λ e => Masks::disturb(loose & (if e.bit(0) { bv(0xE00, 64) } else { bv(1, 64).complement() }), e);
         let top <- if r.holdsPdptes() { Sem::mapM(blur, r.guest.pdptes) } else { Sem::mapM(λ _ => Sem::anyBits(64), Vmcs::guestPdptes) };
         Sem::pure(Vmcs::guestPdptes.zip(top))
     }
@@ -56,14 +58,17 @@ namespace Virt {
 
 namespace NestedFault {
     // The linear address is reported unless there is none.
-    fn linear(f: NestedFault, address: Bits(64)) → Option<Bits(64)> { if beq(f.target.purpose, GuestAccessKind::direct) || beq(f.cause, NestedFaultCause::misconfigured) { None } else { Some(address) } }
+    fn linear(f: NestedFault, address: Bits(64)) → Option<Bits(64)> {
+        if beq(f.target.purpose, GuestAccessKind::direct) || beq(f.cause, NestedFaultCause::misconfigured) { None } else { Some(address) }
+    }
 
     fn pageBits(advanced: Bool, y: GuestAccessKind) → Sem(Bits(3)) {
         match y {
-            page(user, writable, executable) => if advanced { Sem::pure(Bits::ofFlags(3, [(0, user), (1, writable), (2, ! executable)])) } else { Sem::anyBits(3) },
+            page(user, writable, executable) =>
+                if advanced { Sem::pure(Bits::ofFlags(3, [(0, user), (1, writable), (2, ! executable)])) } else { Sem::anyBits(3) },
             largePage => Sem::anyBits(3),
             table => Sem::anyBits(3),
-            direct => Sem::anyBits(3)
+            direct => Sem::anyBits(3),
         }
     }
 
@@ -72,12 +77,18 @@ namespace NestedFault {
         match readsFirst {
             Some(true) => Virt::usualBit(true),
             Some(false) => Sem::pure(false),
-            None => Sem::anyBool
+            None => Sem::anyBool,
         }
     }
 
     // All but the bits that depend on the instruction. SDM 3C Table 30-7, Intel erratum EMR96.
-    fn qualification(f: NestedFault, pointer: EptPointer, supported: Bits(64), modeBased: Bool, readsFirst: Option<Bool>) → Sem(Bits(64)) {
+    fn qualification(
+        f: NestedFault,
+        pointer: EptPointer,
+        supported: Bits(64),
+        modeBased: Bool,
+        readsFirst: Option<Bool>,
+    ) → Sem(Bits(64)) {
         let acc := f.target.access;
         let table := f.target.purpose.isTable();
         let read <- if (! acc.stores()) || (table && pointer.setsFlags()) { Sem::pure(! acc.isFetch()) } else { alsoRead(if table { Some(true) } else { readsFirst }) };

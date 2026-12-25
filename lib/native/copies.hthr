@@ -17,9 +17,13 @@ import self::native;
 namespace Native {
     // The number of this routine. Those of other functions are the digests of their names, which
     // are far larger, and the ones below 16 are for routines without code in this language.
-    fn copy_routine → Routine { Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]) }
+    fn copy_routine → Routine {
+        Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]])
+    }
 
-    fn copy_code → Code(copy_routine.ways, Table::of_list(copy_routine.params)) { Code::call(copy_routine.ways, Table::of_list(copy_routine.params), Given::copy.routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(_, _), ())) }
+    fn copy_code → Code(copy_routine.ways, Table::of_list(copy_routine.params)) {
+        Code::call(copy_routine.ways, Table::of_list(copy_routine.params), Given::copy.routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(_, _), ()))
+    }
 
     fn copy_over::native → Native(copy_over) {
         let bytes := λ(xs: List<u8>) => (xs, ());

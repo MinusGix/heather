@@ -24,38 +24,57 @@ import x86::Thread::Path;
 import x86::Thread::Placed;
 import x86::Init::Basic::{ List::map };
 
-theorem List::member_of<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, x: A, xs: List<A>, h: xs.any(λ y => beq(x, y))): Member<_>(x, xs) {
+theorem List::member_of<A>(
+    inst d: DecidableEq<A>, inst l: LawfulEq<A>,
+    x: A, xs: List<A>,
+    h: xs.any(λ y => beq(x, y)),
+): Member<_>(x, xs) {
     match xs {
         [] => impossible_ft(h),
         [y, ..rest] => {
             have either: (c: Bool) → beq(x, y) = c → (c || rest.any(λ y => beq(x, y))) = true → Member<_>(x, [y, ..rest]) := λ c => match c {
                 true => λ e _ => eq_subst_r(λ(z: A) => Member<_>(x, [z, ..rest]), l.sound(x, y, e), Member::head(rest)),
-                false => λ _ h => Member::tail(y, rest, member_of(x, rest, h))
+                false => λ _ h => Member::tail(y, rest, member_of(x, rest, h)),
             };
             either(beq(x, y), Refl(), h)
-        }
+        },
     }
 }
 
 namespace AsmLine {
     // The encoder gives these bytes for the instruction, if a processor has just these features.
-    fn encoded(features: List<Feature>, l: AsmLine) → Bool { l.someBytes() && Portable::portableEncodings(Portable::baseline(Mode::long64, features), l.instr).any(λ bytes => beq(l.bytes, bytes)) }
+    fn encoded(features: List<Feature>, l: AsmLine) → Bool {
+        l.someBytes() && Portable::portableEncodings(Portable::baseline(Mode::long64, features), l.instr).any(λ bytes => beq(l.bytes, bytes))
+    }
 
     fn version(x: ℕ, has, second: Bool) → ℕ { if has { max(x, if second { 2 } else { 0 }) } else { 0 } }
 
-    theorem version_grows(x: ℕ, a, b, c, d: Bool, first: a = true → c = true, more: b = true → d = true): Le(version(0, a, b), version(x, c, d)) {
+    theorem version_grows(
+        x: ℕ, a, b, c, d: Bool,
+        first: a = true → c = true,
+        more: b = true → d = true,
+    ): Le(version(0, a, b), version(x, c, d)) {
         match a {
             true => match b {
-                true => eq_subst_r(λ(c: Bool) => Le(2, version(x, c, d)), first(Refl()), eq_subst_r(λ(d: Bool) => Le(2, version(x, true, d)), more(Refl()).symm, le_max_r(x, 2))),
-                false => le_of_leb(0, version(x, c, d), Refl())
+                true =>
+                    eq_subst_r(λ(c: Bool) => Le(2, version(x, c, d)), first(Refl()), eq_subst_r(λ(d: Bool) => Le(2, version(x, true, d)), more(Refl()).symm, le_max_r(x, 2))),
+                false => le_of_leb(0, version(x, c, d), Refl()),
             },
-            false => le_of_leb(0, version(x, c, d), Refl())
+            false => le_of_leb(0, version(x, c, d), Refl()),
         }
     }
 
-    theorem avx10_grows(features: List<Feature>, cpu: CpuModel, has: cpu.HasAll(features)): Le((Portable::baseline(Mode::long64, features)).cpu.avx10Version(), cpu.avx10Version()) { version_grows((cpu.cpuid(0x24, 0)).ebx.field(0, 8), features.contains(Feature::avx10), features.contains(Feature::avx10v2), cpu.has(Feature::avx10), cpu.has(Feature::avx10v2), has(Feature::avx10), has(Feature::avx10v2)) }
+    theorem avx10_grows(features: List<Feature>, cpu: CpuModel, has: cpu.HasAll(features)):
+        Le(Portable::baseline(Mode::long64, features).cpu.avx10Version(), cpu.avx10Version())
+    {
+        version_grows(cpu.cpuid(0x24, 0).ebx.field(0, 8), features.contains(Feature::avx10), features.contains(Feature::avx10v2), cpu.has(Feature::avx10), cpu.has(Feature::avx10v2), has(Feature::avx10), has(Feature::avx10v2))
+    }
 
-    theorem extends(features: List<Feature>, cpu: CpuModel, apx: Bool, has: cpu.HasAll(features)): Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), Portable::baseline(Mode::long64, features)) { Dialect::Extends::mk(Refl(), λ h => h, has, avx10_grows(features, cpu, has), λ h => impossible_ft(h)) }
+    theorem extends(features: List<Feature>, cpu: CpuModel, apx: Bool, has: cpu.HasAll(features)):
+        Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), Portable::baseline(Mode::long64, features))
+    {
+        Dialect::Extends::mk(Refl(), λ h => h, has, avx10_grows(features, cpu, has), λ h => impossible_ft(h))
+    }
 
     theorem encoded_right(features: List<Feature>, l: AsmLine, h: encoded(features, l)): RightWith(features, l) {
         let both := Bool::and_true_split(_, _, h);
@@ -65,10 +84,14 @@ namespace AsmLine {
 
 namespace Code {
     // For a given program, `h` is `Refl`.
-    theorem encoded(features: List<Feature>, lines: List<AsmLine>, h: List::map(AsmLine::encoded(features), lines) = List::map(λ _ => true, lines)): RightWith(features, lines) {
+    theorem encoded(
+        features: List<Feature>, lines: List<AsmLine>,
+        h: List::map(AsmLine::encoded(features), lines) = List::map(λ _ => true, lines),
+    ): RightWith(features, lines) {
         match lines {
             [] => (),
-            [l, ..rest] => (AsmLine::encoded_right(features, l, map_eq(headOr(false), _, _, h)), encoded(features, rest, map_eq(others, _, _, h)))
+            [l, ..rest] =>
+                (AsmLine::encoded_right(features, l, map_eq(headOr(false), _, _, h)), encoded(features, rest, map_eq(others, _, _, h))),
         }
     }
 }

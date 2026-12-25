@@ -16,4 +16,8 @@ import std::word;
 
 fn sum_in_lanes::native → native::native::Native(sum_in_lanes) { by read }
 
-theorem sum_in_lanes_time: sum_in_lanes::native.time_le(Native::operations, λ xs _ => 6 * xs.len() + 38 * (xs.len() / 8) + 24) { sum_in_lanes::native.time_counted(Refl()) }
+theorem sum_in_lanes_time:
+    sum_in_lanes::native.time_le(Native::operations, λ xs _ => 6 * xs.len() + 38 * (xs.len() / 8) + 24)
+{
+    sum_in_lanes::native.time_counted(Refl())
+}

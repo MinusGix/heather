@@ -29,20 +29,30 @@ namespace Results {
     fn top({ n: ℕ }, x: Bits(n), i: ℕ) → Bool { x.bit(n - 1 - i) }
 
     // A 16-bit shift by more than 16 goes on from the fill into `next`.
-    fn longShift({ n: ℕ }, direction: Direction, fill, next: Bits(n), k: ℕ) → Bits(n) { Direction::shiftIn(fill, next, k - n, direction) }
+    fn longShift({ n: ℕ }, direction: Direction, fill, next: Bits(n), k: ℕ) → Bits(n) {
+        Direction::shiftIn(fill, next, k - n, direction)
+    }
 
     fn scanFlags({ n: ℕ }, start: Half, x: Bits(n), f: Flags) → Flags {
         let index := Bits::ofNat(8, if beq(x.toNat(), 0) { 0 } else { Half::firstSet(x, start) });
         cleared(f) with { pf = Scalar::resultFlags(index, f).pf }
     }
 
-    fn lowDigitStep({ n: ℕ }, step: ℕ, a: Bits(n), f: Flags) → ℕ { if blt(9, a.field(0, 4)) || f.af { step } else { 0 } }
+    fn lowDigitStep({ n: ℕ }, step: ℕ, a: Bits(n), f: Flags) → ℕ {
+        if blt(9, a.field(0, 4)) || f.af { step } else { 0 }
+    }
 
-    fn digitsStep({ n: ℕ }, a: Bits(n), f: Flags) → ℕ { lowDigitStep(6, a, f) + (if blt(0x99, a.toNat()) || f.cf { 0x60 } else { 0 }) }
+    fn digitsStep({ n: ℕ }, a: Bits(n), f: Flags) → ℕ {
+        lowDigitStep(6, a, f) + (if blt(0x99, a.toNat()) || f.cf { 0x60 } else { 0 })
+    }
 
-    fn plus({ n: ℕ }, a: Bits(n), k: ℕ) → Flags → Flags { Scalar::addFlags(a, Bits::ofNat(n, k), a + Bits::ofNat(n, k)) }
+    fn plus({ n: ℕ }, a: Bits(n), k: ℕ) → Flags → Flags {
+        Scalar::addFlags(a, Bits::ofNat(n, k), a + Bits::ofNat(n, k))
+    }
 
-    fn minus({ n: ℕ }, a: Bits(n), k: ℕ) → Flags → Flags { Scalar::subFlags(a, Bits::ofNat(n, k), a - Bits::ofNat(n, k)) }
+    fn minus({ n: ℕ }, a: Bits(n), k: ℕ) → Flags → Flags {
+        Scalar::subFlags(a, Bits::ofNat(n, k), a - Bits::ofNat(n, k))
+    }
 
     fn lowDigitFlags({ n: ℕ }, x: Bits(n), f: Flags) → Flags { Scalar::resultFlags(x & bv(15, n), cleared(f)) }
 
@@ -63,14 +73,16 @@ namespace Results {
             ror => f with { of = bne(top(a, 0), a.bit(0)) },
             rcl => if beq(k % (n + 1), 0) { f } else { f with { of = bne(top(a, 0), top(a, 1)) } },
             rcr => if beq(k % (n + 1), 0) { f } else { f with { of = bne(top(a, 0), f.cf) } },
-            shld => Scalar::resultFlags(longShift(Direction::left, b, a, k), f) with { cf = b.bit((2 * n) - k), af = false, of = bne(top(a, 0), top(a, 1)) },
-            shrd => Scalar::resultFlags(longShift(Direction::right, b, a, k), f) with { cf = b.bit(k - n - 1), af = false, of = bne(top(a, 0), b.bit(n - k)) },
+            shld =>
+                Scalar::resultFlags(longShift(Direction::left, b, a, k), f) with { cf = b.bit((2 * n) - k), af = false, of = bne(top(a, 0), top(a, 1)) },
+            shrd =>
+                Scalar::resultFlags(longShift(Direction::right, b, a, k), f) with { cf = b.bit(k - n - 1), af = false, of = bne(top(a, 0), b.bit(n - k)) },
             bsf => scanFlags(Half::low, a, f),
             bsr => scanFlags(Half::high, a, f),
             aaa => lowDigitFlags(a + Bits::ofNat(n, lowDigitStep(6, a, f)), f),
             aas => lowDigitFlags(a - Bits::ofNat(n, lowDigitStep(6, a, f)), f),
             aad => plus(a.slice(0, 8), a.field(8, 8) * b.toNat(), f),
-            _ => cleared(f)
+            _ => cleared(f),
         }
     }
 
@@ -81,8 +93,10 @@ namespace Results {
             bitTest => f,
             div => f with { pf = false, af = true, zf = false, sf = false },
             idiv => f with { pf = false, af = true, zf = false, sf = false },
-            shl => Scalar::resultFlags(longShift(Direction::left, b, b, k), f) with { cf = false, af = true, of = ble(k, n) && bne(blt(k, n) && top(a, k), top(a, k - 1)) },
-            shld => Scalar::resultFlags(longShift(Direction::left, b, b, k), f) with { cf = false, af = true, of = ble(k, n) && bne(blt(k, n) && top(a, k), top(a, k - 1)) },
+            shl =>
+                Scalar::resultFlags(longShift(Direction::left, b, b, k), f) with { cf = false, af = true, of = ble(k, n) && bne(blt(k, n) && top(a, k), top(a, k - 1)) },
+            shld =>
+                Scalar::resultFlags(longShift(Direction::left, b, b, k), f) with { cf = false, af = true, of = ble(k, n) && bne(blt(k, n) && top(a, k), top(a, k - 1)) },
             shr => f with { af = true, of = bne(top(b, 0), top(b, 1)) },
             sar => f with { af = true, of = bne(top(b, 0), top(b, 1)) },
             ror => f with { af = true, of = bne(top(b, 0), top(b, 1)) },
@@ -110,7 +124,7 @@ namespace Results {
             daa => plus(a, digitsStep(a, f), f),
             das => minus(a, digitsStep(a, f), f),
             aad => plus(a.slice(0, 8), a.field(8, 8) * b.toNat(), f),
-            _ => cleared(f)
+            _ => cleared(f),
         }
     }
 
@@ -137,7 +151,8 @@ namespace Results {
     fn dotNan(width, lane: ℕ, term: ℕ → ℕ) → Option<ℕ> {
         let t := if beq(width, 32) { Ieee::single } else { Ieee::double };
         {
-            let order := if beq(width, 64) { [lane, lane.xor(1), 2 + lane] } else { [lane.xor(1), lane, 4 + lane, lane.xor(3), lane.xor(2), 4 + lane.xor(2)] };
+            let order :=
+                if beq(width, 64) { [lane, lane.xor(1), 2 + lane] } else { [lane.xor(1), lane, 4 + lane, lane.xor(3), lane.xor(2), 4 + lane.xor(2)] };
             List::find_opt(λ x => Ieee::isNan(Ieee::unpack(t, Mxcsr::initial, Bits::ofNat(t.width(), x))), List::map(term, order))
         }
     }
@@ -148,7 +163,7 @@ namespace Results {
     fn rounded(x: X87Value) → Option<ℕ> {
         match x {
             number(v, _) => Some(Extended::round(X87::initial.control, [], Ieee::exactly(v)).value.toNat()),
-            _ => None
+            _ => None,
         }
     }
 }
@@ -227,7 +242,7 @@ namespace Chip {
             controlMove => Some(Results::flags(chip, x, u).toBits().toNat()),
             modeChange => Some(Results::flags(chip, x, u).toBits().toNat()),
             rolImm => Some(Results::flags(chip, x, u).toBits().toNat()),
-            rorImm => Some(Results::flags(chip, x, u).toBits().toNat())
+            rorImm => Some(Results::flags(chip, x, u).toBits().toNat()),
         }
     }
 }

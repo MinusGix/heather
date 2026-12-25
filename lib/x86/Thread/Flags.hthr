@@ -32,49 +32,70 @@ fn Flag::index(x: Flag) → ℕ {
         af => 2,
         zf => 3,
         sf => 4,
-        of => 5
+        of => 5,
     }
 }
 
-fn Flag::ofIndex(k: ℕ) → Flag { if beq(k, 0) { Flag::cf } else { if beq(k, 1) { Flag::pf } else { if beq(k, 2) { Flag::af } else { if beq(k, 3) { Flag::zf } else { if beq(k, 4) { Flag::sf } else { Flag::of } } } } } }
+fn Flag::ofIndex(k: ℕ) → Flag {
+    if beq(k, 0) { Flag::cf } else { if beq(k, 1) { Flag::pf } else { if beq(k, 2) { Flag::af } else { if beq(k, 3) { Flag::zf } else { if beq(k, 4) { Flag::sf } else { Flag::of } } } } }
+}
 
 fn same_flag(x, y: Flag) → Bool { beq(x.index(), y.index()) }
 
 fn has_flag(y: Flag, xs: List<Flag>) → Bool {
     match xs {
         [] => false,
-        [x, ..rest] => if has_flag(y, rest) { true } else { same_flag(y, x) }
+        [x, ..rest] => if has_flag(y, rest) { true } else { same_flag(y, x) },
     }
 }
 
 theorem of_index(x: Flag): Flag::ofIndex(x.index()) = x {
     match x {
-        _ => Refl()
+        _ => Refl(),
     }
 }
 
-theorem same_flag_eq(x, y: Flag, h: same_flag(x, y)): x = y { Eq::trans(of_index(x), map_eq(Flag::ofIndex, _, _, same_sound(x.index(), y.index(), h)).trans(of_index(y))) }
+theorem same_flag_eq(x, y: Flag, h: same_flag(x, y)): x = y {
+    Eq::trans(of_index(x), map_eq(Flag::ofIndex, _, _, same_sound(x.index(), y.index(), h)).trans(of_index(y)))
+}
 
 namespace Flags {
     theorem get_set(f: Flags, b: Bool, x, y: Flag): f.set(b, x).get(y) = (if same_flag(y, x) { b } else { f.get(y) }) {
         match x {
             _ => match y {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         }
     }
 
-    theorem set_df(f: Flags, b: Bool, x: Flag): (f.set(b, x)).df = f.df {
+    theorem set_df(f: Flags, b: Bool, x: Flag): f.set(b, x).df = f.df {
         match x {
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem flags_eq({ a, b, c, d, e, f, g, a', b', c', d', e', f', g': Bool }, h1: a = a', h2: b = b', h3: c = c', h4: d = d', h5: e = e', h6: f = f', h7: g = g'): Flags(cf = a, pf = b, af = c, zf = d, sf = e, of = f, df = g) = Flags(cf = a', pf = b', af = c', zf = d', sf = e', of = f', df = g') { by rw(h1, h2, h3, h4, h5, h6, h7) }
+    theorem flags_eq(
+        { a, b, c, d, e, f, g, a', b', c', d', e', f', g': Bool },
+        h1: a = a',
+        h2: b = b',
+        h3: c = c',
+        h4: d = d',
+        h5: e = e',
+        h6: f = f',
+        h7: g = g',
+    ):
+        Flags(cf = a, pf = b, af = c, zf = d, sf = e, of = f, df = g) = Flags(cf = a', pf = b', af = c', zf = d', sf = e', of = f', df = g')
+    {
+        by rw(h1, h2, h3, h4, h5, h6, h7)
+    }
 
-    theorem ext(f, g: Flags, h: (y: Flag) → f.get(y) = g.get(y), d: f.df = g.df): f = g { flags_eq(h(Flag::cf), h(Flag::pf), h(Flag::af), h(Flag::zf), h(Flag::sf), h(Flag::of), d) }
+    theorem ext(f, g: Flags, h: (y: Flag) → f.get(y) = g.get(y), d: f.df = g.df): f = g {
+        flags_eq(h(Flag::cf), h(Flag::pf), h(Flag::af), h(Flag::zf), h(Flag::sf), h(Flag::of), d)
+    }
 
-    theorem get_undefined(own: Flags, xs: List<Flag>, f: Flags, y: Flag): Act::undefined(own, xs, f).get(y) = (if has_flag(y, xs) { own.get(y) } else { f.get(y) }) {
+    theorem get_undefined(own: Flags, xs: List<Flag>, f: Flags, y: Flag):
+        Act::undefined(own, xs, f).get(y) = (if has_flag(y, xs) { own.get(y) } else { f.get(y) })
+    {
         match xs {
             [] => Refl(),
             [x, ..rest] => {
@@ -82,31 +103,34 @@ namespace Flags {
                     true => λ _ => Refl(),
                     false => match c {
                         true => λ e => map_eq(own.get(), _, _, same_flag_eq(y, x, e)),
-                        false => λ _ => Refl()
-                    }
+                        false => λ _ => Refl(),
+                    },
                 };
                 get_undefined(own, rest, f.set(own.get(x), x), y).trans(map_eq(λ(z: Bool) => if has_flag(y, rest) { own.get(y) } else { z }, _, _, get_set(f, own.get(x), x, y)).trans(pick(has_flag(y, rest), same_flag(y, x), Refl())))
-            }
+            },
         }
     }
 
-    theorem undefined_df(own: Flags, xs: List<Flag>, f: Flags): (Act::undefined(own, xs, f)).df = f.df {
+    theorem undefined_df(own: Flags, xs: List<Flag>, f: Flags): Act::undefined(own, xs, f).df = f.df {
         match xs {
             [] => Refl(),
-            [x, ..rest] => undefined_df(own, rest, f.set(own.get(x), x)).trans(set_df(f, own.get(x), x))
+            [x, ..rest] => undefined_df(own, rest, f.set(own.get(x), x)).trans(set_df(f, own.get(x), x)),
         }
     }
 
     // If each flag of `x :: rest` gets some value, the last flags themselves tell which.
-    theorem undefined_last(own: Flags, x: Flag, rest: List<Flag>, f: Flags, b: Bool): Act::undefined(own, rest, f.set(b, x)) = Act::undefined(Act::undefined(own, rest, f.set(b, x)), [x, ..rest], f) {
+    theorem undefined_last(own: Flags, x: Flag, rest: List<Flag>, f: Flags, b: Bool):
+        Act::undefined(own, rest, f.set(b, x)) = Act::undefined(Act::undefined(own, rest, f.set(b, x)), [x, ..rest], f)
+    {
         let last := Act::undefined(own, rest, f.set(b, x));
-        have at: (y: Flag) → last.get(y) = (if has_flag(y, rest) { own.get(y) } else { if same_flag(y, x) { b } else { f.get(y) } }) := λ y => get_undefined(own, rest, f.set(b, x), y).trans(map_eq(λ(z: Bool) => if has_flag(y, rest) { own.get(y) } else { z }, _, _, get_set(f, b, x, y)));
+        have at: (y: Flag) → last.get(y) = (if has_flag(y, rest) { own.get(y) } else { if same_flag(y, x) { b } else { f.get(y) } }) :=
+            λ y => get_undefined(own, rest, f.set(b, x), y).trans(map_eq(λ(z: Bool) => if has_flag(y, rest) { own.get(y) } else { z }, _, _, get_set(f, b, x, y)));
         have pick: (y: Flag, h, c: Bool) → last.get(y) = (if h { own.get(y) } else { if c { b } else { f.get(y) } }) → last.get(y) = (if (if h { true } else { c }) { last.get(y) } else { f.get(y) }) := λ y h c => match h {
             true => λ _ => Refl(),
             false => match c {
                 true => λ _ => Refl(),
-                false => λ e => e
-            }
+                false => λ e => e,
+            },
         };
         ext(last, Act::undefined(last, [x, ..rest], f), λ y => pick(y, has_flag(y, rest), same_flag(y, x), at(y)).trans(get_undefined(last, [x, ..rest], f, y).symm), undefined_df(own, rest, f.set(b, x)).trans(set_df(f, b, x).trans(undefined_df(last, [x, ..rest], f).symm)))
     }
@@ -114,50 +138,73 @@ namespace Flags {
 
 namespace Follows {
     // Two changes of the flags are one.
-    theorem set_flags_twice({ cx: Running }, { b: Bool }, { β: Sort }, first: Sem(Unit), g: Undefined → Flags → Flags, f: Flags → Flags, known: Follows(cx, b, b, first, λ _ => Act::setFlags(f)), next: Sem(Unit), h: Follows(cx, b, b, next, λ u => Act::setFlags(g(u)))): Follows(cx, b, b, first.bind(λ _ => next), λ u => Act::setFlags(λ x => g(u, f(x)))) { covered(cx := cx, a := b, b := b, first.bind(λ _ => next), λ u => Act::setFlags(f).bind(λ _ => Act::setFlags(g(u))), λ u => Act::setFlags(λ x => g(u, f(x))), λ u v => covers(Act::setFlags(f).bind(λ _ => Act::setFlags(g(u)))(v), Act::setFlags(λ x => g(u, f(x)))(v), Refl(), Refl(), λ met => met), then(cx := cx, a := b, b := b, c := b, first, λ _ => next, Act::setFlags(f), λ _ u => Act::setFlags(g(u)), known, λ _ => h)) }
+    theorem set_flags_twice(
+        { cx: Running }, { b: Bool }, { β: Sort }, first: Sem(Unit), g: Undefined → Flags → Flags, f: Flags → Flags,
+        known: Follows(cx, b, b, first, λ _ => Act::setFlags(f)),
+        next: Sem(Unit),
+        h: Follows(cx, b, b, next, λ u => Act::setFlags(g(u))),
+    ): Follows(cx, b, b, first.bind(λ _ => next), λ u => Act::setFlags(λ x => g(u, f(x)))) {
+        covered(cx := cx, a := b, b := b, first.bind(λ _ => next), λ u => Act::setFlags(f).bind(λ _ => Act::setFlags(g(u))), λ u => Act::setFlags(λ x => g(u, f(x))), λ u v => covers(Act::setFlags(f).bind(λ _ => Act::setFlags(g(u)))(v), Act::setFlags(λ x => g(u, f(x)))(v), Refl(), Refl(), λ met => met), then(cx := cx, a := b, b := b, c := b, first, λ _ => next, Act::setFlags(f), λ _ u => Act::setFlags(g(u)), known, λ _ => h))
+    }
 
-    theorem keep_flags({ cx: Running }, { b: Bool }): Follows(cx, b, b, Sem::pure(()), λ _ => Act::setFlags(λ f => f)) { covered(cx := cx, a := b, b := b, Sem::pure(()), λ _ => Act::pure(()), λ _ => Act::setFlags(λ f => f), λ _ v => covers(Act::pure(())(v), Act::setFlags(λ f => f)(v), Refl(), Refl(), λ met => met), pure(cx := cx, b := b, ())) }
+    theorem keep_flags({ cx: Running }, { b: Bool }): Follows(cx, b, b, Sem::pure(()), λ _ => Act::setFlags(λ f => f)) {
+        covered(cx := cx, a := b, b := b, Sem::pure(()), λ _ => Act::pure(()), λ _ => Act::setFlags(λ f => f), λ _ v => covers(Act::pure(())(v), Act::setFlags(λ f => f)(v), Refl(), Refl(), λ met => met), pure(cx := cx, b := b, ()))
+    }
 
-    theorem own_flags({ cx: Running }, { b: Bool }, own: Flags, xs: List<Flag>): Follows(cx, b, b, Sem::forM(λ x => Registers::setFlag(x, own.get(x)), xs), λ _ => Act::setFlags(Act::undefined(own, xs))) {
+    theorem own_flags({ cx: Running }, { b: Bool }, own: Flags, xs: List<Flag>):
+        Follows(cx, b, b, Sem::forM(λ x => Registers::setFlag(x, own.get(x)), xs), λ _ => Act::setFlags(Act::undefined(own, xs)))
+    {
         match xs {
             [] => keep_flags(cx := cx, b := b),
-            [x, ..rest] => set_flags_twice(cx := cx, b := b, β := Unit, Registers::setFlag(x, own.get(x)), λ _ => Act::undefined(own, rest), λ f => f.set(own.get(x), x), set_flags(λ f => f.set(own.get(x), x)), Sem::forM(λ x => Registers::setFlag(x, own.get(x)), rest), own_flags(cx := cx, b := b, own, rest))
+            [x, ..rest] =>
+                set_flags_twice(cx := cx, b := b, β := Unit, Registers::setFlag(x, own.get(x)), λ _ => Act::undefined(own, rest), λ f => f.set(own.get(x), x), set_flags(λ f => f.set(own.get(x), x)), Sem::forM(λ x => Registers::setFlag(x, own.get(x)), rest), own_flags(cx := cx, b := b, own, rest)),
         }
     }
 
-    theorem any_flags({ cx: Running }, { b: Bool }, xs: List<Flag>): Follows(cx, b, b, Sem::forM(λ x => Sem::anyBool.bind(λ c => Registers::setFlag(x, c)), xs), λ u => Act::setFlags(Act::undefined(u.flags, xs))) {
+    theorem any_flags({ cx: Running }, { b: Bool }, xs: List<Flag>):
+        Follows(cx, b, b, Sem::forM(λ x => Sem::anyBool.bind(λ c => Registers::setFlag(x, c)), xs), λ u => Act::setFlags(Act::undefined(u.flags, xs)))
+    {
         match xs {
             [] => keep_flags(cx := cx, b := b),
             [x, ..rest] => λ v p s m w same clean met => λ n _ => {
                 let c := bne(n, 0);
                 let more := Sem::forM(λ x => Sem::anyBool.bind(λ c => Registers::setFlag(x, c)), rest);
-                have h: From(cx, b, b, v, Registers::setFlag(x, c).bind(λ _ => more), λ u => Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x)))) := set_flags_twice(cx := cx, b := b, β := Unit, Registers::setFlag(x, c), λ u => Act::undefined(u.flags, rest), λ f => f.set(c, x), set_flags(λ f => f.set(c, x)), more, any_flags(cx := cx, b := b, rest))(v);
+                have h: From(cx, b, b, v, Registers::setFlag(x, c).bind(λ _ => more), λ u => Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x)))) :=
+                    set_flags_twice(cx := cx, b := b, β := Unit, Registers::setFlag(x, c), λ u => Act::undefined(u.flags, rest), λ f => f.set(c, x), set_flags(λ f => f.set(c, x)), more, any_flags(cx := cx, b := b, rest))(v);
                 picked(cx := cx, a := b, b := b, v, Registers::setFlag(x, c).bind(λ _ => more), λ u => Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x))), λ u => Act::setFlags(Act::undefined(u.flags, [x, ..rest])), λ u => Undefined(flags = Act::undefined(u.flags, rest, v.flags.set(c, x)), free = u.free), λ u => covers(Act::setFlags(λ f => Act::undefined(u.flags, rest, f.set(c, x)))(v), Act::setFlags(Act::undefined(Act::undefined(u.flags, rest, v.flags.set(c, x)), [x, ..rest]))(v), Refl(), map_eq(λ(f: Flags) => v with { flags = f }, _, _, Flags::undefined_last(u.flags, x, rest, v.flags, c)), λ _ => ()), h)(p, s, m, w, same, clean, met)
-            }
+            },
         }
     }
 
-    theorem undefine({ cx: Running }, { b: Bool }, f: ChipResult, { n: ℕ }, operands: List<Bits(n)>, xs: List<Flag>): Follows(cx, b, b, Registers::undefine(f, operands, xs), λ u => Act::setFlags(Act::undefined(u.flags, xs))) {
+    theorem undefine({ cx: Running }, { b: Bool }, f: ChipResult, { n: ℕ }, operands: List<Bits(n)>, xs: List<Flag>):
+        Follows(cx, b, b, Registers::undefine(f, operands, xs), λ u => Act::setFlags(Act::undefined(u.flags, xs)))
+    {
         λ v => λ p s m w same clean met => λ c => match c {
             true => any_flags(cx := cx, b := b, xs)(v)(p, s, m, w, same, clean, met),
             false => {
-                let own := Flags::ofBits(cx.env.cpu.result(f, 64, [cx.env.start.flags.toBits().toNat(), n, ..List::map(Bits::toNat, operands)]));
+                let own :=
+                    Flags::ofBits(cx.env.cpu.result(f, 64, [cx.env.start.flags.toBits().toNat(), n, ..List::map(Bits::toNat, operands)]));
                 picked(cx := cx, a := b, b := b, v, Sem::forM(λ x => Registers::setFlag(x, own.get(x)), xs), λ _ => Act::setFlags(Act::undefined(own, xs)), λ u => Act::setFlags(Act::undefined(u.flags, xs)), λ u => Undefined(flags = own, free = false), λ u => covers(Act::setFlags(Act::undefined(own, xs))(v), Act::setFlags(Act::undefined(own, xs))(v), Refl(), Refl(), λ met => met), own_flags(cx := cx, b := b, own, xs)(v))(p, s, m, w, same, clean, met)
-            }
+            },
         }
     }
 
-    theorem change_flags({ cx: Running }, { b: Bool }, c: FlagChange): Follows(cx, b, b, c.write(), λ u => Act::setFlags(Act::changed(u.flags, c))) {
+    theorem change_flags({ cx: Running }, { b: Bool }, c: FlagChange):
+        Follows(cx, b, b, c.write(), λ u => Act::setFlags(Act::changed(u.flags, c)))
+    {
         match c {
             exact(set) => set_flags(set),
-            leaving(set, xs, f, n, operands) => set_flags_twice(cx := cx, b := b, β := Unit, Registers::setFlags(set), λ u => Act::undefined(u.flags, xs), set, set_flags(set), Registers::undefine(f, operands, xs), undefine(cx := cx, b := b, f, operands, xs))
+            leaving(set, xs, f, n, operands) =>
+                set_flags_twice(cx := cx, b := b, β := Unit, Registers::setFlags(set), λ u => Act::undefined(u.flags, xs), set, set_flags(set), Registers::undefine(f, operands, xs), undefine(cx := cx, b := b, f, operands, xs)),
         }
     }
 
-    theorem effect({ cx: Running }, { b: Bool }, c: FlagChange, e: FlagEffect): Follows(cx, b, b, FlagEffect::write(c, e), λ u => Act::effect(u.flags, c, e)) {
+    theorem effect({ cx: Running }, { b: Bool }, c: FlagChange, e: FlagEffect):
+        Follows(cx, b, b, FlagEffect::write(c, e), λ u => Act::effect(u.flags, c, e))
+    {
         match e {
             set => change_flags(c),
-            keep => keep_flags(cx := cx, b := b)
+            keep => keep_flags(cx := cx, b := b),
         }
     }
 }

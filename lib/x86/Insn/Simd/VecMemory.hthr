@@ -44,7 +44,7 @@ namespace VecMemory {
         match y {
             none => Sem::pure(lanes),
             merge(k) => { Sem::pure(List::filter((<- readMask(k.reg())).bit(), lanes)) },
-            zero(k) => { Sem::pure(List::filter((<- readMask(k.reg())).bit(), lanes)) }
+            zero(k) => { Sem::pure(List::filter((<- readMask(k.reg())).bit(), lanes)) },
         }
     }
 
@@ -54,20 +54,30 @@ namespace VecMemory {
     fn activeWithin(s: VecShape::Shape, n: ℕ) → Sem(List<ℕ>) { activeAmong(List::range(n / s.lane.bits()), s.masking) }
 
     // Single lanes are exempt from alignment checking.
-    fn locateLane(lane: Size, seg: Seg, offset: Bits(64), kind: AccessKind) → Sem(Loc) { Access::locatePages((<- Access::linearAddress(seg, offset, lane.bytes(), kind)), lane.bytes(), kind) }
+    fn locateLane(lane: Size, seg: Seg, offset: Bits(64), kind: AccessKind) → Sem(Loc) {
+        Access::locatePages((<- Access::linearAddress(seg, offset, lane.bytes(), kind)), lane.bytes(), kind)
+    }
 
     // The same operand, with no part that wraps.
-    fn unwrapped(a: Address) → Sem(Address) { Sem::pure(Address(seg = a.seg, origin = AddrOrigin::regs(None, None), disp = (<- ReadWrite::effectiveAddress(a)), addressSize = Size16Up::b64)) }
+    fn unwrapped(a: Address) → Sem(Address) {
+        Sem::pure(Address(seg = a.seg, origin = AddrOrigin::regs(None, None), disp = (<- ReadWrite::effectiveAddress(a)), addressSize = Size16Up::b64))
+    }
 
     // The operand as its lanes see it. Only lanes that are `apart` may wrap, within 64 bytes.
-    fn laneBase(apart: Sem(Bool), a: Address) → Sem(Address) { if beq((<- ReadWrite::overhang(a, 64)), 0) { Sem::pure(a) } else { if (<- apart) { Sem::pure(a) } else { unwrapped(a) } } }
+    fn laneBase(apart: Sem(Bool), a: Address) → Sem(Address) {
+        if beq((<- ReadWrite::overhang(a, 64)), 0) { Sem::pure(a) } else { if (<- apart) { Sem::pure(a) } else { unwrapped(a) } }
+    }
 
     fn opmaskBase(a: Address) → Sem(Address) { laneBase(Sem::quirk(Quirk::opmaskLanesApart), a) }
 
     // Whether a lane past the end of the address range usually wraps.
-    fn laneWraps(a: Address) → Sem(Bool) { Sem::pure((beq(a.addressSize, Size16Up::b32) && (! Regs::in64BitMode((<- Sem::regs)))) || (<- Sem::quirk(Quirk::lanesWrap))) }
+    fn laneWraps(a: Address) → Sem(Bool) {
+        Sem::pure((beq(a.addressSize, Size16Up::b32) && (! Regs::in64BitMode((<- Sem::regs)))) || (<- Sem::quirk(Quirk::lanesWrap)))
+    }
 
-    fn lanePiece(lane: Size, a: Address, kind: AccessKind, i: ℕ) → Sem(Piece) { Sem::pure(Piece(offset = i * lane.bytes(), loc = (<- ReadWrite::locateWrapping((<- laneWraps(a)), a, i * lane.bytes(), lane.bytes(), kind)))) }
+    fn lanePiece(lane: Size, a: Address, kind: AccessKind, i: ℕ) → Sem(Piece) {
+        Sem::pure(Piece(offset = i * lane.bytes(), loc = (<- ReadWrite::locateWrapping((<- laneWraps(a)), a, i * lane.bytes(), lane.bytes(), kind))))
+    }
 
     // Check one byte, anywhere in the given lanes.
     fn probeAnyByte(lane: Size, a: Address, kind: AccessKind, lanes: List<ℕ>) → Sem(Unit) {
@@ -88,20 +98,25 @@ namespace VecMemory {
             inl(e) => {
                 <- probeAnyByte(lane, a, kind, lanes);
                 Sem::raise(e)
-            }
+            },
         }
     }
 
     // The two end bytes of the given lanes.
-    fn laneEnds(lane: Size, lanes: List<ℕ>) → List<ℕ> { List::map(λ x => x * lane.bytes(), List::take(1, lanes)) ++ List::map(λ i => ((i + 1) * lane.bytes()) - 1, List::take(1, lanes.reverse())) }
+    fn laneEnds(lane: Size, lanes: List<ℕ>) → List<ℕ> {
+        List::map(λ x => x * lane.bytes(), List::take(1, lanes)) ++ List::map(λ i => ((i + 1) * lane.bytes()) - 1, List::take(1, lanes.reverse()))
+    }
 
     // Check the first and last byte of the lanes against the segment. One past the end of the address
     // range may be left until it is accessed.
     fn checkLaneRange(lane: Size, a: Address, kind: AccessKind, lanes: List<ℕ>) → Sem(Unit) {
-        Sem::whenShown(Choice::maskedRangeFirst, Sem::forM(λ k => {
-            let beyond := bne((<- ReadWrite::overhang(a, k + 1)), 0);
-            if (<- Sem::usuallyIf(Choice::wrapFree, (<- laneWraps(a)), beyond)) { ReadWrite::linearPart(a.plus(k), 0, 1, kind).void() } else { Sem::unlessShownIf(Choice::wrapFree, beyond, ReadWrite::linearPart(a, k, 1, kind).void()) }
-        }, laneEnds(lane, lanes)))
+        Sem::whenShown(Choice::maskedRangeFirst, Sem::forM(
+            λ k => {
+                let beyond := bne((<- ReadWrite::overhang(a, k + 1)), 0);
+                if (<- Sem::usuallyIf(Choice::wrapFree, (<- laneWraps(a)), beyond)) { ReadWrite::linearPart(a.plus(k), 0, 1, kind).void() } else { Sem::unlessShownIf(Choice::wrapFree, beyond, ReadWrite::linearPart(a, k, 1, kind).void()) }
+            },
+            laneEnds(lane, lanes),
+        ))
     }
 
     fn probeEnds(lane: Size, a: Address, lanes: List<ℕ>) → Sem(Unit) {
@@ -109,7 +124,9 @@ namespace VecMemory {
         Sem::whenShown(Choice::maskedStoreProbesEnds, Sem::forM(λ k => lanePiece(Size::b8, a, AccessKind::write, k).void(), laneEnds(lane, lanes)))
     }
 
-    fn loadChecked(n: ℕ, lane: Size, a: Address, lanes: List<ℕ>) → Sem(Bits(n)) { Sem::lift(Physical::loadPieces(n, (<- lanePieces(lane, a, AccessKind::read, lanes)))) }
+    fn loadChecked(n: ℕ, lane: Size, a: Address, lanes: List<ℕ>) → Sem(Bits(n)) {
+        Sem::lift(Physical::loadPieces(n, (<- lanePieces(lane, a, AccessKind::read, lanes))))
+    }
 
     // The given lanes of memory, and zero elsewhere. Each may be translated just before its load.
     fn loadLanes(n: ℕ, lane: Size, a: Address, lanes: List<ℕ>) → Sem(Bits(n)) {
@@ -117,20 +134,28 @@ namespace VecMemory {
         if (<- Sem::showsIf(Choice::accessesReorder, blt(1, lanes.length()))) {
             let values <- Sem::mapM(λ i => loadChecked(n, lane, a, [i]), (<- Sem::lift(Prog::shuffle(Choice::maskedFaultAnywhere, lanes))));
             Sem::pure(List::foldl(λ a' b => a' | b, bv(0, n), values))
-        } else { loadChecked(n, lane, a, lanes) }
+        } else {
+            loadChecked(n, lane, a, lanes)
+        }
     }
 
-    fn storeChecked({ n: ℕ }, kind: StoreKind, lane: Size, a: Address, x: Bits(n), lanes: List<ℕ>) → Sem(Unit) { Sem::lift(Physical::storePieces(kind, x, (<- lanePieces(lane, a, AccessKind::write, lanes)))) }
+    fn storeChecked({ n: ℕ }, kind: StoreKind, lane: Size, a: Address, x: Bits(n), lanes: List<ℕ>) → Sem(Unit) {
+        Sem::lift(Physical::storePieces(kind, x, (<- lanePieces(lane, a, AccessKind::write, lanes))))
+    }
 
     // Past the end of the address range, lanes may be checked and stored one at a time.
     fn storeLanes({ n: ℕ }, lane: Size, a: Address, lanes: List<ℕ>, x: Bits(n)) → Sem(Unit) {
         <- probeEnds(lane, a, lanes);
         let singly <- if beq((<- ReadWrite::overhang(a, n / 8)), 0) { Sem::pure(false) } else { Sem::anyBool };
-        if singly { Sem::forM(λ i => storeChecked(StoreKind::plain, lane, a, x, [i]), lanes) } else {
+        if singly {
+            Sem::forM(λ i => storeChecked(StoreKind::plain, lane, a, x, [i]), lanes)
+        } else {
             if (<- Sem::shows(Choice::partialStoreOnFault)) {
                 <- Sem::unlessShown(Choice::laterFaultFirst, lanePieces(lane, a, AccessKind::write, lanes).void());
                 Sem::forM(λ i => storeChecked(StoreKind::plain, lane, a, x, [i]), (<- Sem::lift(Prog::shuffle(Choice::storesReorder, lanes))))
-            } else { storeChecked(StoreKind::plain, lane, a, x, lanes) }
+            } else {
+                storeChecked(StoreKind::plain, lane, a, x, lanes)
+            }
         }
     }
 }
@@ -141,24 +166,30 @@ namespace Address {
 }
 
 namespace VecMemory {
-    fn checkHalves(n: ℕ, a: Address) → Sem(Unit) { Sem::forM(λ i => ReadWrite::locateMem(a.half(n, i), n / 16, AccessKind::write).void(), [0, 1]) }
+    fn checkHalves(n: ℕ, a: Address) → Sem(Unit) {
+        Sem::forM(λ i => ReadWrite::locateMem(a.half(n, i), n / 16, AccessKind::write).void(), [0, 1])
+    }
 
     // Whether an operand of `n` bits is two accesses, each with its own address and checks.
-    fn inHalves(n: ℕ, kind: AccessKind) → Sem(Bool) { Sem::showsIf(if beq(n, 512) && beq(kind, AccessKind::write) { Choice::wideStoreHalvesApart } else { Choice::upperHalfApart }, ble(256, n)) }
+    fn inHalves(n: ℕ, kind: AccessKind) → Sem(Bool) {
+        Sem::showsIf(if beq(n, 512) && beq(kind, AccessKind::write) { Choice::wideStoreHalvesApart } else { Choice::upperHalfApart }, ble(256, n))
+    }
 
     fn loadUnmasked(atomicity: Atomicity, n: ℕ, a: Address) → Sem(Bits(n)) {
         let half: ℕ → Sem(Bits(n / 2)) := λ i => ReadWrite::readWide(atomicity, n / 2, a.half(n, i));
         if (<- inHalves(n, AccessKind::read)) {
             let pair <- Order::loadInTurn(Choice::partOrderFree, half(0), half(1));
             Sem::pure(Bits::zext(n, pair.snd.append(pair.fst)))
-        } else { ReadWrite::readWide(atomicity, n, a) }
+        } else {
+            ReadWrite::readWide(atomicity, n, a)
+        }
     }
 
     fn mustAlign(x: Atomicity) → Bool {
         match x {
             alignedMove => true,
             nonTemporal => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -168,7 +199,9 @@ namespace VecMemory {
         if (<- inHalves(n, AccessKind::write)) {
             <- Sem::unlessShown(Choice::partOrderFree, checkHalves(n, a));
             Sem::parUnder(Choice::storesReorder, half(0), half(1)).void()
-        } else { ReadWrite::writeWide(atomicity, kind, a, x) }
+        } else {
+            ReadWrite::writeWide(atomicity, kind, a, x)
+        }
     }
 
     fn succeeds<α>(m: Sem(α)) → Sem(Bool) { Sem::pure((<- m.attempt()).isRight()) }
@@ -197,7 +230,9 @@ namespace VecMemory {
     }
 
     // Either end of a masked operand, or of its lower half, may be translated, without a fault.
-    fn touchEnds(n: ℕ, a: Address, kind: AccessKind) → Sem(Unit) { Sem::whenShown(Choice::unselectedLaneTranslated, Sem::forM(λ i => lanePiece(Size::b8, a, kind, i).attempt().void().maybe(), [0, (n / 16) - 1, (n / 8) - 1])) }
+    fn touchEnds(n: ℕ, a: Address, kind: AccessKind) → Sem(Unit) {
+        Sem::whenShown(Choice::unselectedLaneTranslated, Sem::forM(λ i => lanePiece(Size::b8, a, kind, i).attempt().void().maybe(), [0, (n / 16) - 1, (n / 8) - 1]))
+    }
 
     // A masked operand of `n` bits is also tried whole under `tried`.
     fn touchUnder(tried: Choice, n: ℕ, a: Address, kind: AccessKind) → Sem(Unit) {
@@ -210,7 +245,7 @@ namespace VecMemory {
     fn checkElementRange(lane: Size, a: Address, z: Masking) → Sem(Unit) {
         match z {
             none => Sem::pure(()),
-            _ => checkLaneRange(lane, a, AccessKind::read, [0])
+            _ => checkLaneRange(lane, a, AccessKind::read, [0]),
         }
     }
 
@@ -232,7 +267,7 @@ namespace VecMemory {
                     let x <- Access::load(lane.bits(), loc);
                     Sem::pure(Lanes::setLanes(bv(0, n), List::map(λ j => (j, x), [i, ..rest])))
                 }
-            }
+            },
         }
     }
 
@@ -261,7 +296,7 @@ namespace VecMemory {
                 let aligned := beq((<- ReadWrite::linearStart(a)).toNat() % (n / 8), 0);
                 Sem::pure(if aligned { Choice::maskedTriedWhole } else { Choice::unselectedLaneTranslated })
             },
-            _ => Sem::pure(Choice::maskedTriedWhole)
+            _ => Sem::pure(Choice::maskedTriedWhole),
         }
     }
 
@@ -272,12 +307,14 @@ namespace VecMemory {
                 <- touchUnder((<- triedUnder(n, a, atomicity)), n, a, AccessKind::read);
                 let a <- opmaskBase(a);
                 loadLanes(n, s.lane, a, (<- maskedAccess(s, n, a, AccessKind::read)))
-            }
+            },
         }
     }
 
     // Whether the upper half of a store wraps and both halves can be written.
-    fn halvesFound(tried: Choice, n: ℕ, a: Address) → Sem(Bool) { if ! (<- Sem::showsIf(tried, ble(n / 16, (<- ReadWrite::overhang(a, n / 8))))) { Sem::pure(false) } else { if (<- inHalves(n, AccessKind::write)) { succeeds(checkHalves(n, a)) } else { Sem::pure(false) } } }
+    fn halvesFound(tried: Choice, n: ℕ, a: Address) → Sem(Bool) {
+        if ! (<- Sem::showsIf(tried, ble(n / 16, (<- ReadWrite::overhang(a, n / 8))))) { Sem::pure(false) } else { if (<- inHalves(n, AccessKind::write)) { succeeds(checkHalves(n, a)) } else { Sem::pure(false) } }
+    }
 
     fn storeHalf({ n: ℕ }, s: VecShape::Shape, a: Address, x: Bits(n), i: ℕ) → Sem(Unit) {
         let count := n / 2 / s.lane.bits();
@@ -293,7 +330,9 @@ namespace VecMemory {
             <- lanePieces(lane, a, AccessKind::write, lanes).void();
             <- storeChecked(StoreKind::plain, lane, a, x, List::filter(λ x' => blt(x', 32), lanes));
             storeLanes(lane, a, List::filter(λ x' => ble(32, x'), lanes), x)
-        } else { storeLanes(lane, a, lanes, x) }
+        } else {
+            storeLanes(lane, a, lanes, x)
+        }
     }
 
     fn storeVec({ n: ℕ }, s: VecShape::Shape, atomicity: Atomicity, a: Address, x: Bits(n)) → Sem(Unit) {
@@ -302,11 +341,13 @@ namespace VecMemory {
             _ => {
                 let tried <- triedUnder(n, a, atomicity);
                 <- touchUnder(tried, n, a, AccessKind::write);
-                if (<- halvesFound(tried, n, a)) { Sem::forM(storeHalf(s, a, x), [0, 1]) } else {
+                if (<- halvesFound(tried, n, a)) {
+                    Sem::forM(storeHalf(s, a, x), [0, 1])
+                } else {
                     let a <- opmaskBase(a);
                     storeActive(s.lane, a, (<- maskedAccess(s, n, a, AccessKind::write)), x)
                 }
-            }
+            },
         }
     }
 }

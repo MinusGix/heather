@@ -28,7 +28,9 @@ fn wide_registers(six: Bool, g: Gprs, sp, x: BitVec(64)) → Gprs {
     write_gpr(R9, six.select(x, g.r9), wide_shifted(first))
 }
 
-theorem wide_last(six: Bool, g: Gprs, sp, x: BitVec(64)): wide_registers(six, g, sp, x).r9 = six.select(x, g.r9) { Refl() }
+theorem wide_last(six: Bool, g: Gprs, sp, x: BitVec(64)): wide_registers(six, g, sp, x).r9 = six.select(x, g.r9) {
+    Refl()
+}
 
 theorem wide_first(six: Bool, g: Gprs, sp, x: BitVec(64)): wide_registers(six, g, sp, x).rdi = g.rsi { Refl() }
 
@@ -36,6 +38,14 @@ fn wide_moves() → List<Instruction> { [MovRR(Rdx, Rcx), MovRR(Rcx, R8), MovRR(
 
 theorem wide_moves_bytes(): canonical_block_bytes(wide_moves()) = wide_shift() { Refl() }
 
-theorem wide_shift_effect<M>(s: MachineState<M>): execute_block_normal(wide_moves(), s) = s with { gprs = wide_shifted(s.gprs), rip = advance_rip(s.rip, 9) } { Refl() }
+theorem wide_shift_effect<M>(s: MachineState<M>):
+    execute_block_normal(wide_moves(), s) = s with { gprs = wide_shifted(s.gprs), rip = advance_rip(s.rip, 9) }
+{
+    Refl()
+}
 
-theorem wide_reload_effect<M>(s: MachineState<M>, x: BitVec(64)): wide_sixth().after(x, execute_block_normal(wide_moves(), execute_block_normal(sret_moves(), s))).gprs = wide_registers(true, s.gprs, s.gprs.rsp, x) { Refl() }
+theorem wide_reload_effect<M>(s: MachineState<M>, x: BitVec(64)):
+    wide_sixth().after(x, execute_block_normal(wide_moves(), execute_block_normal(sret_moves(), s))).gprs = wide_registers(true, s.gprs, s.gprs.rsp, x)
+{
+    Refl()
+}

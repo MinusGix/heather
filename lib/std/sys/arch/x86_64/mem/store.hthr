@@ -58,13 +58,21 @@ fn store_base_plain(base: Gpr) → Bool {
     }
 }
 
-fn word_store_bytes(store: WordStore) → List<BitVec(8)> { [mem_rex(72, store.base, store.source), mem_byte(137), mem_modrm(store.base, store.source, false)] }
+fn word_store_bytes(store: WordStore) → List<BitVec(8)> {
+    [mem_rex(72, store.base, store.source), mem_byte(137), mem_modrm(store.base, store.source, false)]
+}
 
-fn byte_store_bytes(store: ByteStore) → List<BitVec(8)> { [mem_rex(64, store.base, store.source), mem_byte(136), mem_modrm(store.base, store.source, false)] }
+fn byte_store_bytes(store: ByteStore) → List<BitVec(8)> {
+    [mem_rex(64, store.base, store.source), mem_byte(136), mem_modrm(store.base, store.source, false)]
+}
 
-fn dword_store_bytes(store: DwordStore) → List<BitVec(8)> { [mem_rex(64, store.base, store.source), mem_byte(137), mem_modrm(store.base, store.source, false)] }
+fn dword_store_bytes(store: DwordStore) → List<BitVec(8)> {
+    [mem_rex(64, store.base, store.source), mem_byte(137), mem_modrm(store.base, store.source, false)]
+}
 
-fn half_store_bytes(store: HalfStore) → List<BitVec(8)> { [mem_byte(102), ..dword_store_bytes(DwordStore::mk(store.base, store.source))] }
+fn half_store_bytes(store: HalfStore) → List<BitVec(8)> {
+    [mem_byte(102), ..dword_store_bytes(DwordStore::mk(store.base, store.source))]
+}
 
 inductive StosWidth {
     StosD,
@@ -169,7 +177,9 @@ fn memory_store_data(store: MemoryStore, gprs: Gprs, old: BitVec(64)) → List<B
     }
 }
 
-fn ByteWrites::EmptyRange<M>(writes: ByteWrites<M>) → Sort { ∀ m: M, ∀ a: BitVec(64), writes.writable(m, a, 0) ∧ writes.store(m, a, []) = m }
+fn ByteWrites::EmptyRange<M>(writes: ByteWrites<M>) → Sort {
+    ∀ m: M, ∀ a: BitVec(64), writes.writable(m, a, 0) ∧ writes.store(m, a, []) = m
+}
 
 fn MemoryStore::Writable<M>(store: MemoryStore, writes: ByteWrites<M>, s: MachineState<M>) → Sort {
     let room := writes.writable(s.memory, store.address(s.gprs), memory_store_width(store));
@@ -182,7 +192,9 @@ fn MemoryStore::Writable<M>(store: MemoryStore, writes: ByteWrites<M>, s: Machin
     }
 }
 
-fn StosWidth::advance(width: StosWidth, g: Gprs) → Gprs { write_gpr(Rdi, advance_rip(g.rdi, width.size()), write_gpr(Rcx, g.rcx.sub(BitVec::ofNat(1)), g)) }
+fn StosWidth::advance(width: StosWidth, g: Gprs) → Gprs {
+    write_gpr(Rdi, advance_rip(g.rdi, width.size()), write_gpr(Rcx, g.rcx.sub(BitVec::ofNat(1)), g))
+}
 
 fn stos_after<M>(width: StosWidth, before: MachineState<M>, stored: M, empty: Bool) → MachineState<M> {
     match empty {
@@ -191,16 +203,28 @@ fn stos_after<M>(width: StosWidth, before: MachineState<M>, stored: M, empty: Bo
     }
 }
 
-theorem stos_empty_memory<M>(width: StosWidth, s: MachineState<M>, m: M): stos_after(width, s, m, true).memory = s.memory { Refl() }
+theorem stos_empty_memory<M>(width: StosWidth, s: MachineState<M>, m: M):
+    stos_after(width, s, m, true).memory = s.memory
+{
+    Refl()
+}
 
-theorem stos_restart<M>(width: StosWidth, s: MachineState<M>, m: M): stos_after(width, s, m, false).rip = s.rip { Refl() }
+theorem stos_restart<M>(width: StosWidth, s: MachineState<M>, m: M): stos_after(width, s, m, false).rip = s.rip {
+    Refl()
+}
 
-fn memory_store_after<M>(writes: ByteWrites<M>, store: MemoryStore, before: MachineState<M>, old: BitVec(64)) → MachineState<M> {
+fn memory_store_after<M>(
+    writes: ByteWrites<M>,
+    store: MemoryStore,
+    before: MachineState<M>,
+    old: BitVec(64),
+) → MachineState<M> {
     let g := before.gprs;
     let stored := writes.store(before.memory, store.address(g), memory_store_data(store, g, old));
     match store {
         RepStos(w) => stos_after(w, before, stored, g.rcx.eq_bit(BitVec::zero)),
-        OrIndexed(op) => MachineState::mk(g, logic_flags(old.bor(read_gpr(op.source, g))), advance_rip(before.rip, 4), stored),
+        OrIndexed(op) =>
+            MachineState::mk(g, logic_flags(old.bor(read_gpr(op.source, g))), advance_rip(before.rip, 4), stored),
         _ => MachineState::mk(g, before.flags, advance_rip(before.rip, memory_store_bytes(store).len()), stored),
     }
 }
@@ -212,7 +236,12 @@ fn MemoryStore::old<M>(store: MemoryStore, data: ByteReadAccess<M>, s: MachineSt
     }
 }
 
-fn MemoryStore::allowed<M>(store: MemoryStore, data: ByteReadAccess<M>, writes: ByteWrites<M>, s: MachineState<M>) → Sort {
+fn MemoryStore::allowed<M>(
+    store: MemoryStore,
+    data: ByteReadAccess<M>,
+    writes: ByteWrites<M>,
+    s: MachineState<M>,
+) → Sort {
     match store {
         OrIndexed(op) => {
             let addr := indexed_address(op.operand(), s.gprs);
@@ -222,7 +251,14 @@ fn MemoryStore::allowed<M>(store: MemoryStore, data: ByteReadAccess<M>, writes: 
     }
 }
 
-fn store_result<M>(data: ByteReadAccess<M>, writes: ByteWrites<M>, store: MemoryStore, s: MachineState<M>) → MachineState<M> { memory_store_after(writes, store, s, store.old(data, s)) }
+fn store_result<M>(
+    data: ByteReadAccess<M>,
+    writes: ByteWrites<M>,
+    store: MemoryStore,
+    s: MachineState<M>,
+) → MachineState<M> {
+    memory_store_after(writes, store, s, store.old(data, s))
+}
 
 struct StoreStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, before, after: MachineState<M>) {
     witness: MemoryStore,
@@ -232,14 +268,36 @@ struct StoreStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: B
     execution: after = store_result(data, writes, witness, before),
 }
 
-fn word_store_after<M>(writes: ByteWrites<M>, store: WordStore, before: MachineState<M>) → MachineState<M> { memory_store_after(writes, StoreWord(store), before, BitVec::zero) }
+fn word_store_after<M>(writes: ByteWrites<M>, store: WordStore, before: MachineState<M>) → MachineState<M> {
+    memory_store_after(writes, StoreWord(store), before, BitVec::zero)
+}
 
-theorem word_store_step<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, store: WordStore, before: MachineState<M>, plain: store_base_plain(store.base), code: X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, word_store_bytes(store))), room: writes.writable(before.memory, read_gpr(store.base, before.gprs), 8)): StoreStep<M>(fetch, data, writes, before, word_store_after(writes, store, before)) { StoreStep::mk(StoreWord(store), plain, code, room, Refl()) }
+theorem word_store_step<M>(
+    fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, store: WordStore, before: MachineState<M>,
+    plain: store_base_plain(store.base),
+    code: X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, word_store_bytes(store))),
+    room: writes.writable(before.memory, read_gpr(store.base, before.gprs), 8),
+): StoreStep<M>(fetch, data, writes, before, word_store_after(writes, store, before)) {
+    StoreStep::mk(StoreWord(store), plain, code, room, Refl())
+}
 
-fn byte_store_after<M>(writes: ByteWrites<M>, store: ByteStore, before: MachineState<M>) → MachineState<M> { memory_store_after(writes, StoreByte(store), before, BitVec::zero) }
+fn byte_store_after<M>(writes: ByteWrites<M>, store: ByteStore, before: MachineState<M>) → MachineState<M> {
+    memory_store_after(writes, StoreByte(store), before, BitVec::zero)
+}
 
-theorem byte_store_step<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, store: ByteStore, before: MachineState<M>, plain: store_base_plain(store.base), code: X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, byte_store_bytes(store))), room: writes.writable(before.memory, read_gpr(store.base, before.gprs), 1)): StoreStep<M>(fetch, data, writes, before, byte_store_after(writes, store, before)) { StoreStep::mk(StoreByte(store), plain, code, room, Refl()) }
+theorem byte_store_step<M>(
+    fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, store: ByteStore, before: MachineState<M>,
+    plain: store_base_plain(store.base),
+    code: X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, byte_store_bytes(store))),
+    room: writes.writable(before.memory, read_gpr(store.base, before.gprs), 1),
+): StoreStep<M>(fetch, data, writes, before, byte_store_after(writes, store, before)) {
+    StoreStep::mk(StoreByte(store), plain, code, room, Refl())
+}
 
-fn half_store_after<M>(writes: ByteWrites<M>, store: HalfStore, before: MachineState<M>) → MachineState<M> { memory_store_after(writes, StoreHalf(store), before, BitVec::zero) }
+fn half_store_after<M>(writes: ByteWrites<M>, store: HalfStore, before: MachineState<M>) → MachineState<M> {
+    memory_store_after(writes, StoreHalf(store), before, BitVec::zero)
+}
 
-fn dword_store_after<M>(writes: ByteWrites<M>, store: DwordStore, before: MachineState<M>) → MachineState<M> { memory_store_after(writes, StoreDword(store), before, BitVec::zero) }
+fn dword_store_after<M>(writes: ByteWrites<M>, store: DwordStore, before: MachineState<M>) → MachineState<M> {
+    memory_store_after(writes, StoreDword(store), before, BitVec::zero)
+}

@@ -18,20 +18,27 @@ import x86::Thread::Machine::Lists;
 import x86::Thread::Machine::Words;
 import x86::Init::Basic::{ List::map };
 
-theorem same_word({ n: ℕ }, { x, y: Bits(n) }, h: beq(x, y)): x = y { BitVec::toNat_inj(x, y, same_sound(BitVec::toNat(x), BitVec::toNat(y), h)) }
+theorem same_word({ n: ℕ }, { x, y: Bits(n) }, h: beq(x, y)): x = y {
+    BitVec::toNat_inj(x, y, same_sound(BitVec::toNat(x), BitVec::toNat(y), h))
+}
 
-theorem same_differs({ n: ℕ }, { x, y: Bits(n) }, h: x = y): bne(x, y) = false { eq_subst_r(λ(y: Bits(n)) => bne(x, y) = false, h, same_image(λ(b: Bool) => ! b, self_nat(BitVec::toNat(x)))) }
+theorem same_differs({ n: ℕ }, { x, y: Bits(n) }, h: x = y): bne(x, y) = false {
+    eq_subst_r(λ(y: Bits(n)) => bne(x, y) = false, h, same_image(λ(b: Bool) => ! b, self_nat(BitVec::toNat(x))))
+}
 
 // Bytes at consecutive addresses from `a` on.
 fn Bytes::run(a: PAddr, vs: List<Byte>) → Bytes {
     match vs {
         [] => [],
-        [v, ..rest] => [(a, v), ..run(Succ(a), rest)]
+        [v, ..rest] => [(a, v), ..run(Succ(a), rest)],
     }
 }
 
 namespace Bytes {
-    theorem in_run({ x: PAddr }, { b: Byte }, a: PAddr, vs: List<Byte>, h: Member<_>((x, b), run(a, vs))): Le(a, x) × Lt(x, a + vs.length()) {
+    theorem in_run(
+        { x: PAddr }, { b: Byte }, a: PAddr, vs: List<Byte>,
+        h: Member<_>((x, b), run(a, vs)),
+    ): Le(a, x) × Lt(x, a + vs.length()) {
         match vs {
             [] => Member::none(h),
             [v, ..rest] => match Member::cases(h) {
@@ -42,78 +49,115 @@ namespace Bytes {
                 Inr(h) => {
                     let w := in_run(Succ(a), rest, h);
                     (after_one(w.fst), run_later(w.snd))
-                }
-            }
+                },
+            },
         }
     }
 
-    theorem set_here(m: Contents, a: PAddr, v: Byte): m.set(a, v).get(a) = v { same_image(λ(b: Bool) => if b { v } else { m.get(a) }, self_nat(a)) }
+    theorem set_here(m: Contents, a: PAddr, v: Byte): m.set(a, v).get(a) = v {
+        same_image(λ(b: Bool) => if b { v } else { m.get(a) }, self_nat(a))
+    }
 
-    theorem run_written(m: Contents, a: PAddr, vs: List<Byte>): List::map(m.write(run(a, vs)).get(), List::range'(a, vs.length())) = vs {
+    theorem run_written(m: Contents, a: PAddr, vs: List<Byte>):
+        List::map(m.write(run(a, vs)).get(), List::range'(a, vs.length())) = vs
+    {
         match vs {
             [] => Refl(),
             [v, ..rest] => {
                 have clear: run(Succ(a), rest).Miss(a) := λ b h => not_before(in_run(Succ(a), rest, h).fst);
-                have first: Contents::write(m.set(a, v), run(Succ(a), rest)).get(a) = v := written(m.set(a, v), run(Succ(a), rest), a).trans(missed(run(Succ(a), rest), a, m.set(a, v).get(a), clear).trans(set_here(m, a, v)));
+                have first: Contents::write(m.set(a, v), run(Succ(a), rest)).get(a) = v :=
+                    written(m.set(a, v), run(Succ(a), rest), a).trans(missed(run(Succ(a), rest), a, m.set(a, v).get(a), clear).trans(set_here(m, a, v)));
                 same_cons(first, run_written(m.set(a, v), Succ(a), rest))
-            }
+            },
         }
     }
 
-    theorem run_held(m: Contents, a: PAddr, vs: List<Byte>, h: m.holds(run(a, vs))): List::map(m.get(), List::range'(a, vs.length())) = vs {
+    theorem run_held(
+        m: Contents, a: PAddr, vs: List<Byte>,
+        h: m.holds(run(a, vs)),
+    ): List::map(m.get(), List::range'(a, vs.length())) = vs {
         match vs {
             [] => Refl(),
             [v, ..rest] => {
                 have first: m.get(a) = v := same_word(and_left(h));
                 same_cons(first, run_held(m, Succ(a), rest, and_right(h)))
-            }
+            },
         }
     }
 }
 
-theorem same_reads(m, m': Contents, a: PAddr, n: ℕ, h: (x: PAddr) → Le(a, x) → Lt(x, a + n) → m'.get(x) = m.get(x)): List::map(m'.get(), List::range'(a, n)) = List::map(m.get(), List::range'(a, n)) {
+theorem same_reads(
+    m, m': Contents, a: PAddr, n: ℕ,
+    h: (x: PAddr) → Le(a, x) → Lt(x, a + n) → m'.get(x) = m.get(x),
+): List::map(m'.get(), List::range'(a, n)) = List::map(m.get(), List::range'(a, n)) {
     match n {
         0 => Refl(),
         n + 1 => {
             have first: m'.get(a) = m.get(a) := h(a, le_refl(a), run_first(a, n));
-            have rest: List::map(m'.get(), List::range'(Succ(a), n)) = List::map(m.get(), List::range'(Succ(a), n)) := same_reads(m, m', Succ(a), n, λ x low high => h(x, after_one(low), run_later(high)));
+            have rest: List::map(m'.get(), List::range'(Succ(a), n)) = List::map(m.get(), List::range'(Succ(a), n)) :=
+                same_reads(m, m', Succ(a), n, λ x low high => h(x, after_one(low), run_later(high)));
             same_cons(first, rest)
-        }
+        },
     }
 }
 
 // The bytes of an access to an entry, and of the event that marks one, are a run.
-theorem placed_run(f: ℕ → Byte, a, k, n: ℕ): List::map(λ x => (x.fst, f(x.snd)), List::range'(a, n).zipIdxFrom(k)) = Bytes::run(a, List::map(f, List::range'(k, n))) {
+theorem placed_run(f: ℕ → Byte, a, k, n: ℕ):
+    List::map(λ x => (x.fst, f(x.snd)), List::range'(a, n).zipIdxFrom(k)) = Bytes::run(a, List::map(f, List::range'(k, n)))
+{
     match n {
         0 => Refl(),
-        n + 1 => same_cons(Refl(), placed_run(f, Succ(a), Succ(k), n))
+        n + 1 => same_cons(Refl(), placed_run(f, Succ(a), Succ(k), n)),
     }
 }
 
-theorem marked_run(f, g: ℕ → Byte, a, k, n: ℕ): Address::newBytes(List::map(λ x => ByteUpdate(addr = x.fst, old = f(x.snd), new = g(x.snd)), List::range'(a, n).zipIdxFrom(k))) = Bytes::run(a, List::map(g, List::range'(k, n))) {
+theorem marked_run(f, g: ℕ → Byte, a, k, n: ℕ):
+    Address::newBytes(List::map(λ x => ByteUpdate(addr = x.fst, old = f(x.snd), new = g(x.snd)), List::range'(a, n).zipIdxFrom(k))) = Bytes::run(a, List::map(g, List::range'(k, n)))
+{
     match n {
         0 => Refl(),
-        n + 1 => same_cons(Refl(), marked_run(f, g, Succ(a), Succ(k), n))
+        n + 1 => same_cons(Refl(), marked_run(f, g, Succ(a), Succ(k), n)),
     }
 }
 
-theorem unmarked_run(f, g: ℕ → Byte, a, k, n: ℕ): Address::oldBytes(List::map(λ x => ByteUpdate(addr = x.fst, old = f(x.snd), new = g(x.snd)), List::range'(a, n).zipIdxFrom(k))) = Bytes::run(a, List::map(f, List::range'(k, n))) {
+theorem unmarked_run(f, g: ℕ → Byte, a, k, n: ℕ):
+    Address::oldBytes(List::map(λ x => ByteUpdate(addr = x.fst, old = f(x.snd), new = g(x.snd)), List::range'(a, n).zipIdxFrom(k))) = Bytes::run(a, List::map(f, List::range'(k, n)))
+{
     match n {
         0 => Refl(),
-        n + 1 => same_cons(Refl(), unmarked_run(f, g, Succ(a), Succ(k), n))
+        n + 1 => same_cons(Refl(), unmarked_run(f, g, Succ(a), Succ(k), n)),
     }
 }
 
-theorem entry_bytes(a: PAddr, e: PageEntry): Loc::place(List::range'(a, 8), e) = Bytes::run(a, bytesOf(e)) { placed_run(λ k => e.lane(8, k), a, 0, 8) }
+theorem entry_bytes(a: PAddr, e: PageEntry): Loc::place(List::range'(a, 8), e) = Bytes::run(a, bytesOf(e)) {
+    placed_run(λ k => e.lane(8, k), a, 0, 8)
+}
 
-theorem mark_bytes(a: PAddr, old, new: PageEntry): Address::newBytes(Loc::change(List::range'(a, 8), old, new)) = Bytes::run(a, bytesOf(new)) { marked_run(λ k => old.lane(8, k), λ k => new.lane(8, k), a, 0, 8) }
+theorem mark_bytes(a: PAddr, old, new: PageEntry):
+    Address::newBytes(Loc::change(List::range'(a, 8), old, new)) = Bytes::run(a, bytesOf(new))
+{
+    marked_run(λ k => old.lane(8, k), λ k => new.lane(8, k), a, 0, 8)
+}
 
-theorem marked_bytes(a: PAddr, old, new: PageEntry): Address::oldBytes(Loc::change(List::range'(a, 8), old, new)) = Bytes::run(a, bytesOf(old)) { unmarked_run(λ k => old.lane(8, k), λ k => new.lane(8, k), a, 0, 8) }
+theorem marked_bytes(a: PAddr, old, new: PageEntry):
+    Address::oldBytes(Loc::change(List::range'(a, 8), old, new)) = Bytes::run(a, bytesOf(old))
+{
+    unmarked_run(λ k => old.lane(8, k), λ k => new.lane(8, k), a, 0, 8)
+}
 
 namespace Memory {
-    theorem entry_same(m, m': Contents, a: PAddr, h: (x: PAddr) → Le(a, x) → Lt(x, a + 8) → m'.get(x) = m.get(x)): entryAt(m', a) = entryAt(m, a) { same_image(Bits::ofBytes(64), same_reads(m, m', a, 8, h)) }
+    theorem entry_same(
+        m, m': Contents, a: PAddr,
+        h: (x: PAddr) → Le(a, x) → Lt(x, a + 8) → m'.get(x) = m.get(x),
+    ): entryAt(m', a) = entryAt(m, a) {
+        same_image(Bits::ofBytes(64), same_reads(m, m', a, 8, h))
+    }
 
-    theorem entry_held(m: Contents, a: PAddr, e: PageEntry, h: m.holds(Bytes::run(a, bytesOf(e)))): entryAt(m, a) = e { same_image(Bits::ofBytes(64), Bytes::run_held(m, a, bytesOf(e), h)).trans(word_of_bytes(e)) }
+    theorem entry_held(m: Contents, a: PAddr, e: PageEntry, h: m.holds(Bytes::run(a, bytesOf(e)))): entryAt(m, a) = e {
+        same_image(Bits::ofBytes(64), Bytes::run_held(m, a, bytesOf(e), h)).trans(word_of_bytes(e))
+    }
 
-    theorem entry_written(m: Contents, a: PAddr, e: PageEntry): entryAt(m.write(Bytes::run(a, bytesOf(e))), a) = e { same_image(Bits::ofBytes(64), Bytes::run_written(m, a, bytesOf(e))).trans(word_of_bytes(e)) }
+    theorem entry_written(m: Contents, a: PAddr, e: PageEntry): entryAt(m.write(Bytes::run(a, bytesOf(e))), a) = e {
+        same_image(Bits::ofBytes(64), Bytes::run_written(m, a, bytesOf(e))).trans(word_of_bytes(e))
+    }
 }

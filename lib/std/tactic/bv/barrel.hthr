@@ -18,14 +18,16 @@ namespace BvDecide {
     fn again(n: ℕ, f: BitVec(n) → BitVec(n), x: BitVec(n), count: ℕ) → BitVec(n) {
         match count {
             0 => x,
-            _ + 1 with (ih) => f(ih)
+            _ + 1 with (ih) => f(ih),
         }
     }
 
-    theorem again_add(n: ℕ, f: BitVec(n) → BitVec(n), x: BitVec(n), p, q: ℕ): again(n, f, again(n, f, x, p), q) = again(n, f, x, q + p) {
+    theorem again_add(n: ℕ, f: BitVec(n) → BitVec(n), x: BitVec(n), p, q: ℕ):
+        again(n, f, again(n, f, x, p), q) = again(n, f, x, q + p)
+    {
         match q {
             0 => Refl(),
-            k + 1 with (ih) => map_eq(f, again(n, f, again(n, f, x, p), k), again(n, f, x, k + p), ih)
+            k + 1 with (ih) => map_eq(f, again(n, f, again(n, f, x, p), k), again(n, f, x, k + p), ih),
         }
     }
 
@@ -33,82 +35,141 @@ namespace BvDecide {
     fn low(f: ℕ → Bool, count: ℕ) → ℕ {
         match count {
             0 => 0,
-            j + 1 with (ih) => select(f(j), bv_limit(j) + ih, ih)
+            j + 1 with (ih) => select(f(j), bv_limit(j) + ih, ih),
         }
     }
 
     theorem low_same(f, g: ℕ → Bool, k: ℕ): (∀ i < k, f(i) = g(i)) → low(f, k) = low(g, k) {
         match k {
             0 => λ h => Refl(),
-            j + 1 with (ih) => λ h => map_eq(λ(b: Bool) => select(b, bv_limit(j) + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ(v: ℕ) => select(g(j), bv_limit(j) + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(Succ(i), j, Succ(j), p, le_of_lt(j, Succ(j), le_refl(Succ(j))))))))
+            j + 1 with (ih) =>
+                λ h => map_eq(λ(b: Bool) => select(b, bv_limit(j) + low(f, j), low(f, j)), f(j), g(j), h(j, le_refl(Succ(j)))).trans(map_eq(λ(v: ℕ) => select(g(j), bv_limit(j) + v, v), low(f, j), low(g, j), ih(λ i p => h(i, le_trans(Succ(i), j, Succ(j), p, le_of_lt(j, Succ(j), le_refl(Succ(j)))))))),
         }
     }
 
-    theorem low_step_on(p, q, v, w, d: ℕ, e: q = p + p, h: v = (w + w) + d): q + v = ((p + w) + (p + w)) + d { by omega }
+    theorem low_step_on(p, q, v, w, d: ℕ, e: q = p + p, h: v = (w + w) + d): q + v = ((p + w) + (p + w)) + d {
+        by omega
+    }
 
-    theorem low_step(b: Bool, p, q, v, w, d: ℕ, e: q = p + p, h: v = (w + w) + d): select(b, q + v, v) = (select(b, p + w, w) + select(b, p + w, w)) + d {
+    theorem low_step(b: Bool, p, q, v, w, d: ℕ, e: q = p + p, h: v = (w + w) + d):
+        select(b, q + v, v) = (select(b, p + w, w) + select(b, p + w, w)) + d
+    {
         match b {
             true => low_step_on(p, q, v, w, d, e, h),
-            false => h
+            false => h,
         }
     }
 
     theorem low_one(b: Bool): select(b, 1, 0) = of_bit(b) {
         match b {
             true => Refl(),
-            false => Refl()
+            false => Refl(),
         }
     }
 
-    theorem low_first(f: ℕ → Bool, k: ℕ): low(f, Succ(k)) = (low(λ(i: ℕ) => f(Succ(i)), k) + low(λ(i: ℕ) => f(Succ(i)), k)) + of_bit(f(0)) {
+    theorem low_first(f: ℕ → Bool, k: ℕ):
+        low(f, Succ(k)) = (low(λ(i: ℕ) => f(Succ(i)), k) + low(λ(i: ℕ) => f(Succ(i)), k)) + of_bit(f(0))
+    {
         match k {
             0 => low_one(f(0)),
-            j + 1 with (ih) => low_step(f(Succ(j)), bv_limit(j), bv_limit(Succ(j)), low(f, Succ(j)), low(λ(i: ℕ) => f(Succ(i)), j), of_bit(f(0)), bv_limit_step(j), ih)
+            j + 1 with (ih) =>
+                low_step(f(Succ(j)), bv_limit(j), bv_limit(Succ(j)), low(f, Succ(j)), low(λ(i: ℕ) => f(Succ(i)), j), of_bit(f(0)), bv_limit_step(j), ih),
         }
     }
 
     theorem low_all(m: ℕ, a: BitVec(m)): low(bit(m, a), m) = a.toNat() {
         match a {
             BNil => Refl(),
-            BCons(k, b, t) with (ih) => nchain(low_first(bit(Succ(k), BCons(k, b, t)), k), nunder(λ(v: ℕ) => (v + v) + of_bit(b), ih))
+            BCons(k, b, t) with (ih) =>
+                nchain(low_first(bit(Succ(k), BCons(k, b, t)), k), nunder(λ(v: ℕ) => (v + v) + of_bit(b), ih)),
         }
     }
 
-    theorem stage_at(n: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), b: Bool, p, q: ℕ, h: y = again(n, f, x, q)): select(b, again(n, f, y, p), y) = again(n, f, x, select(b, p + q, q)) {
+    theorem stage_at(
+        n: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), b: Bool, p, q: ℕ,
+        h: y = again(n, f, x, q),
+    ): select(b, again(n, f, y, p), y) = again(n, f, x, select(b, p + q, q)) {
         match b {
-            true => map_eq(λ(z: BitVec(n)) => again(n, f, z, p), y, again(n, f, x, q), h).trans(again_add(n, f, x, q, p)),
-            false => h
+            true =>
+                map_eq(λ(z: BitVec(n)) => again(n, f, z, p), y, again(n, f, x, q), h).trans(again_add(n, f, x, q, p)),
+            false => h,
         }
     }
 
     // One choice: from the shift by the bits below `j` to the one by bit `j` too.
-    theorem stage(n, m: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), a: BitVec(m), j: ℕ, h: y = again(n, f, x, low(bit(m, a), j))): select(a.bit_at(j), again(n, f, y, bv_limit(j)), y) = again(n, f, x, low(bit(m, a), Succ(j))) { stage_at(n, f, x, y, a.bit_at(j), bv_limit(j), low(bit(m, a), j), h) }
+    theorem stage(
+        n, m: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), a: BitVec(m), j: ℕ,
+        h: y = again(n, f, x, low(bit(m, a), j)),
+    ): select(a.bit_at(j), again(n, f, y, bv_limit(j)), y) = again(n, f, x, low(bit(m, a), Succ(j))) {
+        stage_at(n, f, x, y, a.bit_at(j), bv_limit(j), low(bit(m, a), j), h)
+    }
 
-    theorem all_stages(n, m: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), a: BitVec(m), e: ℕ, he: e = a.toNat(), h: y = again(n, f, x, low(bit(m, a), m))): again(n, f, x, e) = y { map_eq(λ(v: ℕ) => again(n, f, x, v), e, low(bit(m, a), m), nchain(he, nflip(low_all(m, a)))).trans(h.symm) }
+    theorem all_stages(
+        n, m: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), a: BitVec(m), e: ℕ,
+        he: e = a.toNat(),
+        h: y = again(n, f, x, low(bit(m, a), m)),
+    ): again(n, f, x, e) = y {
+        map_eq(λ(v: ℕ) => again(n, f, x, v), e, low(bit(m, a), m), nchain(he, nflip(low_all(m, a)))).trans(h.symm)
+    }
 
     // An amount may be written with more bits than any useful one needs. Then
     // `k` of them are enough, unless the amount is `far`.
-    fn Settles(n, k: ℕ, f: BitVec(n) → BitVec(n)) → Sort { (x: BitVec(n)) → (p: ℕ) → bv_limit(k) <= p → again(n, f, x, p) = again(n, f, x, bv_limit(k)) }
+    fn Settles(n, k: ℕ, f: BitVec(n) → BitVec(n)) → Sort {
+        (x: BitVec(n)) → (p: ℕ) → bv_limit(k) <= p → again(n, f, x, p) = again(n, f, x, bv_limit(k))
+    }
 
-    theorem low_enough(m, k: ℕ, a: BitVec(m), h: a.toNat() < bv_limit(k)): a.toNat() = wide(m, k, a).toNat() { nflip(nchain(BitVec::toNat_ofNat_mod(k, a.toNat()), mod_of_lt(a.toNat(), bv_limit(k), h))) }
+    theorem low_enough(m, k: ℕ, a: BitVec(m), h: a.toNat() < bv_limit(k)): a.toNat() = wide(m, k, a).toNat() {
+        nflip(nchain(BitVec::toNat_ofNat_mod(k, a.toNat()), mod_of_lt(a.toNat(), bv_limit(k), h)))
+    }
 
-    theorem far_or_near(n, m, k: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), a: BitVec(m), e: ℕ, he: e = a.toNat(), settles: Settles(n, k, f), h: y = again(n, f, x, low(bit(k, wide(m, k, a)), k))): again(n, f, x, e) = select(leb(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k))) { selected(leb(Succ(e), bv_limit(k)), leb_reflects(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k)), λ(z: BitVec(n)) => again(n, f, x, e) = z, λ(p: e < bv_limit(k)) => all_stages(n, k, f, x, y, wide(m, k, a), e, nchain(he, low_enough(m, k, a, lt_of_same(a.toNat(), e, bv_limit(k), nflip(he), p))), h), λ(p: e < bv_limit(k) → Empty) => settles(x, e, le_of_not_lt(e, bv_limit(k), p))) }
+    theorem far_or_near(
+        n, m, k: ℕ, f: BitVec(n) → BitVec(n), x, y: BitVec(n), a: BitVec(m), e: ℕ,
+        he: e = a.toNat(),
+        settles: Settles(n, k, f),
+        h: y = again(n, f, x, low(bit(k, wide(m, k, a)), k)),
+    ): again(n, f, x, e) = select(leb(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k))) {
+        selected(leb(Succ(e), bv_limit(k)), leb_reflects(Succ(e), bv_limit(k)), y, again(n, f, x, bv_limit(k)), λ(z: BitVec(n)) => again(n, f, x, e) = z, λ(p: e < bv_limit(k)) => all_stages(n, k, f, x, y, wide(m, k, a), e, nchain(he, low_enough(m, k, a, lt_of_same(a.toNat(), e, bv_limit(k), nflip(he), p))), h), λ(p: e < bv_limit(k) → Empty) => settles(x, e, le_of_not_lt(e, bv_limit(k), p)))
+    }
 
-    theorem gone_left(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_left(p) = BitVec::zero { BitVec::ext_bit_at(n, x.shift_left(p), BitVec::zero, λ i q => BitVec::bit_at_shift_left_lt(n, x, p, i, q, lt_of_lt_of_le(i, n, p, q, h)).trans(BitVec::bit_at_zero(n, i).symm)) }
+    theorem gone_left(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_left(p) = BitVec::zero {
+        BitVec::ext_bit_at(n, x.shift_left(p), BitVec::zero, λ i q => BitVec::bit_at_shift_left_lt(n, x, p, i, q, lt_of_lt_of_le(i, n, p, q, h)).trans(BitVec::bit_at_zero(n, i).symm))
+    }
 
-    theorem gone_right(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_right(p) = BitVec::zero { BitVec::ext_bit_at(n, x.shift_right(p), BitVec::zero, λ i q => BitVec::bit_at_shift_right(n, x, p, i).trans(BitVec::bit_at_ge(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(BitVec::bit_at_zero(n, i).symm))) }
+    theorem gone_right(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.shift_right(p) = BitVec::zero {
+        BitVec::ext_bit_at(n, x.shift_right(p), BitVec::zero, λ i q => BitVec::bit_at_shift_right(n, x, p, i).trans(BitVec::bit_at_ge(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(BitVec::bit_at_zero(n, i).symm)))
+    }
 
-    theorem only_sign(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p): x.arithmetic_shift_right(p) = BitVec::repeat_bit(x.sign_bit()) { BitVec::ext_bit_at(n, x.arithmetic_shift_right(p), BitVec::repeat_bit(x.sign_bit()), λ i q => signed_shift_bit(n, x, p, i, q).trans(or_sign_past(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(repeat_bit_read(n, x.sign_bit(), i, q).symm))) }
+    theorem only_sign(n: ℕ, x: BitVec(n), p: ℕ, h: n <= p):
+        x.arithmetic_shift_right(p) = BitVec::repeat_bit(x.sign_bit())
+    {
+        BitVec::ext_bit_at(n, x.arithmetic_shift_right(p), BitVec::repeat_bit(x.sign_bit()), λ i q => signed_shift_bit(n, x, p, i, q).trans(or_sign_past(n, x, p + i, le_trans(n, p, p + i, h, le_add_l(p, i))).trans(repeat_bit_read(n, x.sign_bit(), i, q).symm)))
+    }
 
-    theorem settled(n, k: ℕ, f: BitVec(n) → BitVec(n), end: BitVec(n) → BitVec(n), h: (x: BitVec(n)) → (p: ℕ) → n <= p → again(n, f, x, p) = end(x), fits: leb(n, bv_limit(k))): Settles(n, k, f) { λ x p q => h(x, p, le_trans(n, bv_limit(k), p, le_of_leb(n, bv_limit(k), fits), q)).trans(h(x, bv_limit(k), le_of_leb(n, bv_limit(k), fits)).symm) }
+    theorem settled(
+        n, k: ℕ, f: BitVec(n) → BitVec(n), end: BitVec(n) → BitVec(n),
+        h: (x: BitVec(n)) → (p: ℕ) → n <= p → again(n, f, x, p) = end(x),
+        fits: leb(n, bv_limit(k)),
+    ): Settles(n, k, f) {
+        λ x p q => h(x, p, le_trans(n, bv_limit(k), p, le_of_leb(n, bv_limit(k), fits), q)).trans(h(x, bv_limit(k), le_of_leb(n, bv_limit(k), fits)).symm)
+    }
 
-    theorem left_settles(n, k: ℕ, fits: leb(n, bv_limit(k))): Settles(n, k, λ(x: BitVec(n)) => x.shift_left_one()) { settled(n, k, λ(x: BitVec(n)) => x.shift_left_one(), λ(x: BitVec(n)) => BitVec::zero, λ x p h => gone_left(n, x, p, h), fits) }
+    theorem left_settles(n, k: ℕ, fits: leb(n, bv_limit(k))): Settles(n, k, λ(x: BitVec(n)) => x.shift_left_one()) {
+        settled(n, k, λ(x: BitVec(n)) => x.shift_left_one(), λ(x: BitVec(n)) => BitVec::zero, λ x p h => gone_left(n, x, p, h), fits)
+    }
 
-    theorem right_settles(n, k: ℕ, fits: leb(n, bv_limit(k))): Settles(n, k, λ(x: BitVec(n)) => x.shift_right_one()) { settled(n, k, λ(x: BitVec(n)) => x.shift_right_one(), λ(x: BitVec(n)) => BitVec::zero, λ x p h => gone_right(n, x, p, h), fits) }
+    theorem right_settles(n, k: ℕ, fits: leb(n, bv_limit(k))): Settles(n, k, λ(x: BitVec(n)) => x.shift_right_one()) {
+        settled(n, k, λ(x: BitVec(n)) => x.shift_right_one(), λ(x: BitVec(n)) => BitVec::zero, λ x p h => gone_right(n, x, p, h), fits)
+    }
 
-    theorem signed_settles(n, k: ℕ, fits: leb(n, bv_limit(k))): Settles(n, k, λ(x: BitVec(n)) => x.arithmetic_shift_right_one()) { settled(n, k, λ(x: BitVec(n)) => x.arithmetic_shift_right_one(), λ(x: BitVec(n)) => BitVec::repeat_bit(x.sign_bit()), λ x p h => only_sign(n, x, p, h), fits) }
+    theorem signed_settles(n, k: ℕ, fits: leb(n, bv_limit(k))):
+        Settles(n, k, λ(x: BitVec(n)) => x.arithmetic_shift_right_one())
+    {
+        settled(n, k, λ(x: BitVec(n)) => x.arithmetic_shift_right_one(), λ(x: BitVec(n)) => BitVec::repeat_bit(x.sign_bit()), λ x p h => only_sign(n, x, p, h), fits)
+    }
 
-    theorem bit_by_shift(n: ℕ, x: BitVec(n), k: ℕ): x.bit_at(k) = x.shift_right(k).bit_at(0) { BitVec::low_bit_shift_right(n, x, k) }
+    theorem bit_by_shift(n: ℕ, x: BitVec(n), k: ℕ): x.bit_at(k) = x.shift_right(k).bit_at(0) {
+        BitVec::low_bit_shift_right(n, x, k)
+    }
 
     // The three kinds of shift.
     fn left_step(n: ℕ, x: BitVec(n)) → BitVec(n) { x.shift_left_one() }
@@ -117,7 +178,11 @@ namespace BvDecide {
 
     fn signed_step(n: ℕ, x: BitVec(n)) → BitVec(n) { x.arithmetic_shift_right_one() }
 
-    theorem no_stage(n, m: ℕ, f: BitVec(n) → BitVec(n), x: BitVec(n), a: BitVec(m)): x = again(n, f, x, low(bit(m, a), 0)) { Refl() }
+    theorem no_stage(
+        n, m: ℕ, f: BitVec(n) → BitVec(n), x: BitVec(n), a: BitVec(m),
+    ): x = again(n, f, x, low(bit(m, a), 0)) {
+        Refl()
+    }
 
     theorem left_far(n, k: ℕ, fits: leb(n, bv_limit(k))): Settles(n, k, left_step(n)) { left_settles(n, k, fits) }
 

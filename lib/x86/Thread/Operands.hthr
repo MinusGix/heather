@@ -44,65 +44,70 @@ import x86::Thread::View::{ View };
 fn IsNone<A>(o: Option<A>) → Sort {
     match o {
         None => Unit,
-        Some(_) => Empty
+        Some(_) => Empty,
     }
 }
 
-theorem none_some<A>({ C: Sort }, { x: A }, h: None = Some(x)): C { false_elim(eq_subst_r(λ(o: Option<A>) => IsNone(o), h, ())) }
+theorem none_some<A>({ C: Sort }, { x: A }, h: None = Some(x)): C {
+    false_elim(eq_subst_r(λ(o: Option<A>) => IsNone(o), h, ()))
+}
 
 namespace Gprs {
     // A register reads back what was last written to it.
-    theorem get_set(g: Gprs, r: Gpr, x: Bits(64), k: Gpr, { old: Bits(64) }, there: g.get(r) = Some(old)): g.set(r, x).get(k) = (if beq(k, r) { Some(x) } else { g.get(k) }) {
+    theorem get_set(
+        g: Gprs, r: Gpr, x: Bits(64), k: Gpr, { old: Bits(64) },
+        there: g.get(r) = Some(old),
+    ): g.set(r, x).get(k) = (if beq(k, r) { Some(x) } else { g.get(k) }) {
         match r {
             rax => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             rcx => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             rdx => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             rbx => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             rsp => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             rbp => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             rsi => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             rdi => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             r8 => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             r9 => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             r10 => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             r11 => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             r12 => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             r13 => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             r14 => match k {
-                _ => Refl()
+                _ => Refl(),
             },
             r15 => match k {
-                _ => Refl()
+                _ => Refl(),
             },
-            _ => none_some(there)
+            _ => none_some(there),
         }
     }
 }
@@ -114,141 +119,243 @@ namespace Follows {
     theorem gpr({ cx: Running }, { b: Bool }, g: Gpr): Follows(cx, b, b, Registers::gpr(g), λ _ => Act::gpr(g)) {
         λ v p s m w same clean => {
             have by_view: (o: Option<Bits(64)>) → v.gpr.get(g) = o → ((_: Undefined) → Meets(cx.own, Act::gprOf(o, v).needs)) → Sigma(λ(_: Undefined) => Good<_>(cx, b, Act::gprOf(o, v), (p.gpr.get(g), p), s, m)) := λ o => match o {
-                Some(x) => λ e _ => (Undefined::some, Good(value = w.regs.gpr(g, x, e), regs = w, mem = same, clean = clean)),
-                None => λ _ met => false_elim(met(Undefined::some).fst)
+                Some(x) =>
+                    λ e _ => (Undefined::some, Good(value = w.regs.gpr(g, x, e), regs = w, mem = same, clean = clean)),
+                None => λ _ met => false_elim(met(Undefined::some).fst),
             };
             by_view(v.gpr.get(g), Refl())
         }
     }
 
-    theorem user_at(p: Regs, switches: p = Regs::asUser(p), host: p.virt.inGuest() = false): InUser(p) { InUser(switches = switches, host = host) }
+    theorem user_at(p: Regs, switches: p = Regs::asUser(p), host: p.virt.inGuest() = false): InUser(p) {
+        InUser(switches = switches, host = host)
+    }
 
-    theorem registers_at(v: View, p: Regs, user: InUser(p), gpr: (g: Gpr, x: Bits(64)) → v.gpr.get(g) = Some(x) → p.gpr.get(g) = x, flags: p.flags = v.flags, rip: p.rip = v.rip, vec: Vecs::Are(p.vec, v.vec), kept: Regs::kept(p) = v.kept): View::Registers(v, p) { View::Registers(user = user, gpr = gpr, flags = flags, rip = rip, vec = vec, kept = kept) }
+    theorem registers_at(
+        v: View, p: Regs,
+        user: InUser(p),
+        gpr: (g: Gpr, x: Bits(64)) → v.gpr.get(g) = Some(x) → p.gpr.get(g) = x,
+        flags: p.flags = v.flags,
+        rip: p.rip = v.rip,
+        vec: Vecs::Are(p.vec, v.vec),
+        kept: Regs::kept(p) = v.kept,
+    ): View::Registers(v, p) {
+        View::Registers(user = user, gpr = gpr, flags = flags, rip = rip, vec = vec, kept = kept)
+    }
 
-    theorem working_at({ cx: Running }, v: View, p: Regs, switches: Regs::switches(p) = Regs::switches(cx.env.start), regs: View::Registers(v, p)): Working(cx, v, p) { Working(switches = switches, regs = regs) }
+    theorem working_at(
+        { cx: Running }, v: View, p: Regs,
+        switches: Regs::switches(p) = Regs::switches(cx.env.start),
+        regs: View::Registers(v, p),
+    ): Working(cx, v, p) {
+        Working(switches = switches, regs = regs)
+    }
 
-    theorem working_gpr({ cx: Running }, { v: View }, { p: Regs }, w: Working(cx, v, p), g: Gpr, x: Bits(64), { old: Bits(64) }, there: v.gpr.get(g) = Some(old)): Working(cx, v with { gpr = v.gpr.set(g, x) }, p with { gpr = p.gpr.set(g, x) }) {
+    theorem working_gpr(
+        { cx: Running }, { v: View }, { p: Regs },
+        w: Working(cx, v, p),
+        g: Gpr, x: Bits(64), { old: Bits(64) },
+        there: v.gpr.get(g) = Some(old),
+    ): Working(cx, v with { gpr = v.gpr.set(g, x) }, p with { gpr = p.gpr.set(g, x) }) {
         have reads: (k: Gpr, y: Bits(64)) → v.gpr.set(g, x).get(k) = Some(y) → p.gpr.set(g, x).get(k) = y := λ k y e => {
             have by_same: (c: Bool) → (if c { Some(x) } else { v.gpr.get(k) }) = Some(y) → (if c { x } else { p.gpr.get(k) }) = y := λ c => match c {
                 true => λ e => some_same(e),
-                false => λ e => w.regs.gpr(k, y, e)
+                false => λ e => w.regs.gpr(k, y, e),
             };
             by_same(beq(k, g), Eq::trans(Gprs::get_set(v.gpr, g, x, k, there), e))
         };
         working_at(v with { gpr = v.gpr.set(g, x) }, p with { gpr = p.gpr.set(g, x) }, w.switches, registers_at(v with { gpr = v.gpr.set(g, x) }, p with { gpr = p.gpr.set(g, x) }, user_at(p with { gpr = p.gpr.set(g, x) }, map_eq(λ(q: Regs) => q with { gpr = p.gpr.set(g, x) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), reads, w.regs.flags, w.regs.rip, w.regs.vec, w.regs.kept))
     }
 
-    theorem set_gpr({ cx: Running }, { b: Bool }, g: Gpr, x: Bits(64)): Follows(cx, b, b, Registers::setGpr(g, x), λ _ => Act::setGpr(g, x)) {
+    theorem set_gpr({ cx: Running }, { b: Bool }, g: Gpr, x: Bits(64)):
+        Follows(cx, b, b, Registers::setGpr(g, x), λ _ => Act::setGpr(g, x))
+    {
         λ v p s m w same clean => {
             have by_view: (o: Option<Bits(64)>) → v.gpr.get(g) = o → ((_: Undefined) → Meets(cx.own, Act::setGprOf(o, g, x, v).needs)) → Sigma(λ(_: Undefined) => Good<_>(cx, b, Act::setGprOf(o, g, x, v), ((), p with { gpr = p.gpr.set(g, x) }), s, m)) := λ o => match o {
-                Some(y) => λ e _ => (Undefined::some, Good(value = Refl(), regs = working_gpr(w, g, x, e), mem = same, clean = clean)),
-                None => λ _ met => false_elim(met(Undefined::some).fst)
+                Some(y) =>
+                    λ e _ => (Undefined::some, Good(value = Refl(), regs = working_gpr(w, g, x, e), mem = same, clean = clean)),
+                None => λ _ met => false_elim(met(Undefined::some).fst),
             };
             by_view(v.gpr.get(g), Refl())
         }
     }
 
-    theorem working_flags({ cx: Running }, { v: View }, { p: Regs }, w: Working(cx, v, p), f: Flags → Flags): Working(cx, v with { flags = f(v.flags) }, p with { flags = f(p.flags) }) { working_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, w.switches, registers_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, user_at(p with { flags = f(p.flags) }, map_eq(λ(q: Regs) => q with { flags = f(p.flags) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, map_eq(f, _, _, w.regs.flags), w.regs.rip, w.regs.vec, w.regs.kept)) }
+    theorem working_flags(
+        { cx: Running }, { v: View }, { p: Regs },
+        w: Working(cx, v, p),
+        f: Flags → Flags,
+    ): Working(cx, v with { flags = f(v.flags) }, p with { flags = f(p.flags) }) {
+        working_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, w.switches, registers_at(v with { flags = f(v.flags) }, p with { flags = f(p.flags) }, user_at(p with { flags = f(p.flags) }, map_eq(λ(q: Regs) => q with { flags = f(p.flags) }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, map_eq(f, _, _, w.regs.flags), w.regs.rip, w.regs.vec, w.regs.kept))
+    }
 
-    theorem set_flags({ cx: Running }, { b: Bool }, f: Flags → Flags): Follows(cx, b, b, Registers::setFlags(f), λ _ => Act::setFlags(f)) { λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = working_flags(w, f), mem = same, clean = clean)) }
+    theorem set_flags({ cx: Running }, { b: Bool }, f: Flags → Flags):
+        Follows(cx, b, b, Registers::setFlags(f), λ _ => Act::setFlags(f))
+    {
+        λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = working_flags(w, f), mem = same, clean = clean))
+    }
 
     theorem each_nil<A>({ P: A → Sort }, xs: List<A>, h: Each(P, xs)): Each(P, xs ++ []) {
         match xs {
             [] => h,
-            [x, ..rest] => (h.fst, each_nil(rest, h.snd))
+            [x, ..rest] => (h.fst, each_nil(rest, h.snd)),
         }
     }
 
-    theorem covers<α>({ own: Rights }, x, y: Outcome<α>, value: x.value = y.value, view: x.view = y.view, needs: Meets(own, y.needs) → Meets(own, x.needs)): Outcome::Covers<_>(own, x, y) { Outcome::Covers(value = value, view = view, needs = needs) }
+    theorem covers<α>(
+        { own: Rights }, x, y: Outcome<α>,
+        value: x.value = y.value,
+        view: x.view = y.view,
+        needs: Meets(own, y.needs) → Meets(own, x.needs),
+    ): Outcome::Covers<_>(own, x, y) {
+        Outcome::Covers(value = value, view = view, needs = needs)
+    }
 
     // Code whose result is a value computed from a register.
-    theorem from_gpr({ cx: Running }, { b: Bool }, { n: ℕ }, g: Gpr, f: Bits(64) → Bits(n)): Follows(cx, b, b, Registers::gpr(g).bind(λ x => Sem::pure(f(x))), λ _ => Act::gpr(g).bind(λ x => Act::pure(f(x)))) { then(Registers::gpr(g), λ x => Sem::pure(f(x)), Act::gpr(g), λ x _ => Act::pure(f(x)), gpr(g), λ x => pure(f(x))) }
+    theorem from_gpr({ cx: Running }, { b: Bool }, { n: ℕ }, g: Gpr, f: Bits(64) → Bits(n)):
+        Follows(cx, b, b, Registers::gpr(g).bind(λ x => Sem::pure(f(x))), λ _ => Act::gpr(g).bind(λ x => Act::pure(f(x))))
+    {
+        then(Registers::gpr(g), λ x => Sem::pure(f(x)), Act::gpr(g), λ x _ => Act::pure(f(x)), gpr(g), λ x => pure(f(x)))
+    }
 
     // The same, where the value is known in a second form.
-    theorem from_gpr_as({ cx: Running }, { b: Bool }, { n: ℕ }, g: Gpr, f, f': Bits(64) → Bits(n), h: (x: Bits(64)) → f(x) = f'(x)): Follows(cx, b, b, Registers::gpr(g).bind(λ x => Sem::pure(f(x))), λ _ => Act::gpr(g).bind(λ x => Act::pure(f'(x)))) { covered(cx := cx, a := b, b := b, Registers::gpr(g).bind(λ x => Sem::pure(f(x))), λ _ => Act::gpr(g).bind(λ x => Act::pure(f(x))), λ _ => Act::gpr(g).bind(λ x => Act::pure(f'(x))), λ _ v => covers(Act::gpr(g).bind(λ x => Act::pure(f(x)))(v), Act::gpr(g).bind(λ x => Act::pure(f'(x)))(v), h((Act::gpr(g)(v)).value), Refl(), λ met => met), from_gpr(g, f)) }
+    theorem from_gpr_as(
+        { cx: Running }, { b: Bool }, { n: ℕ }, g: Gpr, f, f': Bits(64) → Bits(n),
+        h: (x: Bits(64)) → f(x) = f'(x),
+    ):
+        Follows(cx, b, b, Registers::gpr(g).bind(λ x => Sem::pure(f(x))), λ _ => Act::gpr(g).bind(λ x => Act::pure(f'(x))))
+    {
+        covered(cx := cx, a := b, b := b, Registers::gpr(g).bind(λ x => Sem::pure(f(x))), λ _ => Act::gpr(g).bind(λ x => Act::pure(f(x))), λ _ => Act::gpr(g).bind(λ x => Act::pure(f'(x))), λ _ v => covers(Act::gpr(g).bind(λ x => Act::pure(f(x)))(v), Act::gpr(g).bind(λ x => Act::pure(f'(x)))(v), h(Act::gpr(g)(v).value), Refl(), λ met => met), from_gpr(g, f))
+    }
 
     theorem low_part(sz: Size, x: Bits(64)): Bits::zext(sz.bits(), x) = Act::low(sz, x) {
         match sz {
             b64 => same_width(x),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem merged_part(sz: Size, old: Bits(64), x: Bits(sz.bits())): (if blt(sz.bits(), 32) { old.splice(0, x) } else { Bits::zext(64, x) }) = Act::merged(sz, old, x) {
+    theorem merged_part(sz: Size, old: Bits(64), x: Bits(sz.bits())):
+        (if blt(sz.bits(), 32) { old.splice(0, x) } else { Bits::zext(64, x) }) = Act::merged(sz, old, x)
+    {
         match sz {
             b64 => same_width(x),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem read_gpr({ cx: Running }, { b: Bool }, sz: Size, g: Gpr): Follows(cx, b, b, ReadWrite::readGpr(sz, g), λ _ => Act::readGpr(sz, g)) { from_gpr_as(g, λ x => Bits::zext(sz.bits(), x), Act::low(sz), low_part(sz)) }
+    theorem read_gpr({ cx: Running }, { b: Bool }, sz: Size, g: Gpr):
+        Follows(cx, b, b, ReadWrite::readGpr(sz, g), λ _ => Act::readGpr(sz, g))
+    {
+        from_gpr_as(g, λ x => Bits::zext(sz.bits(), x), Act::low(sz), low_part(sz))
+    }
 
-    theorem write_gpr({ cx: Running }, { b: Bool }, sz: Size, g: Gpr, x: Bits(sz.bits())): Follows(cx, b, b, ReadWrite::writeGpr(sz, g, x), λ _ => Act::writeGpr(sz, g, x)) {
+    theorem write_gpr({ cx: Running }, { b: Bool }, sz: Size, g: Gpr, x: Bits(sz.bits())):
+        Follows(cx, b, b, ReadWrite::writeGpr(sz, g, x), λ _ => Act::writeGpr(sz, g, x))
+    {
         let whole := λ(old: Bits(64)) => if blt(sz.bits(), 32) { old.splice(0, x) } else { Bits::zext(64, x) };
         then(Registers::gpr(g), λ old => Registers::setGpr(g, whole(old)), Act::gpr(g), λ old _ => Act::setGpr(g, Act::merged(sz, old, x)), gpr(g), λ old => eq_subst_r(λ(y: Bits(64)) => Follows(cx, b, b, Registers::setGpr(g, whole(old)), λ _ => Act::setGpr(g, y)), merged_part(sz, old, x), set_gpr(g, whole(old))))
     }
 
-    theorem read_reg({ cx: Running }, { b: Bool }, { sz: Size }, r: Reg(sz)): Follows(cx, b, b, ReadWrite::readReg(r), λ _ => Act::readReg(r)) {
+    theorem read_reg({ cx: Running }, { b: Bool }, { sz: Size }, r: Reg(sz)):
+        Follows(cx, b, b, ReadWrite::readReg(r), λ _ => Act::readReg(r))
+    {
         match r {
             low(sz', g) => read_gpr(sz', g),
-            high(h) => from_gpr(h.gpr(), λ x => x.slice(8, 8))
+            high(h) => from_gpr(h.gpr(), λ x => x.slice(8, 8)),
         }
     }
 
-    theorem write_reg({ cx: Running }, { b: Bool }, { sz: Size }, r: Reg(sz), x: Bits(sz.bits())): Follows(cx, b, b, ReadWrite::writeReg(r, x), λ _ => Act::writeReg(r, x)) {
+    theorem write_reg(
+        { cx: Running }, { b: Bool }, { sz: Size }, r: Reg(sz), x: Bits(sz.bits()),
+    ): Follows(cx, b, b, ReadWrite::writeReg(r, x), λ _ => Act::writeReg(r, x)) {
         match r generalizing (x) {
             low(sz', g) => write_gpr(sz', g, x),
-            high(h) => then(Registers::gpr(h.gpr()), λ old => Registers::setGpr(h.gpr(), old.splice(8, x)), Act::gpr(h.gpr()), λ old _ => Act::setGpr(h.gpr(), old.splice(8, x)), gpr(h.gpr()), λ old => set_gpr(h.gpr(), _))
+            high(h) =>
+                then(Registers::gpr(h.gpr()), λ old => Registers::setGpr(h.gpr(), old.splice(8, x)), Act::gpr(h.gpr()), λ old _ => Act::setGpr(h.gpr(), old.splice(8, x)), gpr(h.gpr()), λ old => set_gpr(h.gpr(), _)),
         }
     }
 
     // ## Addresses
-    theorem never<α>({ cx: Running }, { a, b: Bool }, code: Sem(α), x: α): Follows(cx, a, b, code, λ _ => Act::never(x)) { λ v p s m w same clean met => false_elim(met(Undefined::some).fst) }
 
-    theorem never_at<α>({ cx: Running }, { stored: Bool }, v: View, x: α, t: Prog<α × Regs>, s: Regs, m: Bytewise): Attains(cx, stored, v, λ _ => Act::never(x), t, s, m) { λ met => false_elim(met(Undefined::some).fst) }
+    theorem never<α>(
+        { cx: Running }, { a, b: Bool }, code: Sem(α), x: α,
+    ): Follows(cx, a, b, code, λ _ => Act::never(x)) {
+        λ v p s m w same clean met => false_elim(met(Undefined::some).fst)
+    }
+
+    theorem never_at<α>(
+        { cx: Running }, { stored: Bool }, v: View, x: α, t: Prog<α × Regs>, s: Regs, m: Bytewise,
+    ): Attains(cx, stored, v, λ _ => Act::never(x), t, s, m) {
+        λ met => false_elim(met(Undefined::some).fst)
+    }
 
     theorem scaled_shift(x: Bits(64), by': Scale): x << by'.shift() = Act::scaled(x, by') {
         match by' {
             x1 => unshifted(x),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
     theorem moved_sum(x, disp: Bits(64)): x + disp = Act::moved(x, disp) {
         have either: (c: Bool) → beq(disp, bv(0, 64)) = c → x + disp = (if c { x } else { x + disp }) := λ c => match c {
-            true => λ e => map_eq(λ(d: Bits(64)) => x + d, _, _, BitVec::toNat_inj(disp, bv(0, 64), same_sound(_, _, e))).trans(BitVec::add_zero(x)),
-            false => λ _ => Refl()
+            true =>
+                λ e => map_eq(λ(d: Bits(64)) => x + d, _, _, BitVec::toNat_inj(disp, bv(0, 64), same_sound(_, _, e))).trans(BitVec::add_zero(x)),
+            false => λ _ => Refl(),
         };
         either(beq(disp, bv(0, 64)), Refl())
     }
 
     fn origin(o: AddrOrigin) → Sem(Bits(64)) { λ c r => Prog::ret((AddrOrigin::value(r, o), r)) }
 
-    theorem origin_value({ cx: Running }, { b: Bool }, o: AddrOrigin): Follows(cx, b, b, origin(o), λ _ => Act::origin(o)) {
+    theorem origin_value({ cx: Running }, { b: Bool }, o: AddrOrigin):
+        Follows(cx, b, b, origin(o), λ _ => Act::origin(o))
+    {
         match o {
-            rip => λ v p s m w same clean _ => (Undefined::some, Good(value = w.regs.rip, regs = w, mem = same, clean = clean)),
-            regs(None, None) => λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)),
-            regs(Some(r), None) => covered(cx := cx, a := b, b := b, origin(AddrOrigin::regs(Some(r), None)), λ _ => Act::gpr(r).bind(λ x => Act::pure(x)), λ _ => Act::gpr(r), λ _ v => covers(Act::gpr(r).bind(λ x => Act::pure(x))(v), Act::gpr(r)(v), Refl(), Refl(), λ met => each_nil(_, met)), from_gpr_as(cx := cx, b := b, r, λ x => x + bv(0, 64), λ x => x, λ x => BitVec::add_zero(x))),
-            regs(None, Some(i)) => from_gpr_as(cx := cx, b := b, i.reg, λ x => bv(0, 64) + (x << i.scale.shift()), λ x => Act::scaled(x, i.scale), λ x => BitVec::zero_add(_).trans(scaled_shift(x, i.scale))),
-            regs(Some(r), Some(i)) => then(cx := cx, a := b, b := b, c := b, Registers::gpr(r), λ x => Registers::gpr(i.reg).bind(λ y => Sem::pure(x + (y << i.scale.shift()))), Act::gpr(r), λ x _ => Act::gpr(i.reg).bind(λ y => Act::pure(x + Act::scaled(y, i.scale))), gpr(r), λ x => from_gpr_as(cx := cx, b := b, i.reg, λ y => x + (y << i.scale.shift()), λ y => x + Act::scaled(y, i.scale), λ y => map_eq(λ(z: Bits(64)) => x + z, _, _, scaled_shift(y, i.scale))))
+            rip =>
+                λ v p s m w same clean _ => (Undefined::some, Good(value = w.regs.rip, regs = w, mem = same, clean = clean)),
+            regs(None, None) =>
+                λ v p s m w same clean _ => (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)),
+            regs(Some(r), None) =>
+                covered(cx := cx, a := b, b := b, origin(AddrOrigin::regs(Some(r), None)), λ _ => Act::gpr(r).bind(λ x => Act::pure(x)), λ _ => Act::gpr(r), λ _ v => covers(Act::gpr(r).bind(λ x => Act::pure(x))(v), Act::gpr(r)(v), Refl(), Refl(), λ met => each_nil(_, met)), from_gpr_as(cx := cx, b := b, r, λ x => x + bv(0, 64), λ x => x, λ x => BitVec::add_zero(x))),
+            regs(None, Some(i)) =>
+                from_gpr_as(cx := cx, b := b, i.reg, λ x => bv(0, 64) + (x << i.scale.shift()), λ x => Act::scaled(x, i.scale), λ x => BitVec::zero_add(_).trans(scaled_shift(x, i.scale))),
+            regs(Some(r), Some(i)) =>
+                then(cx := cx, a := b, b := b, c := b, Registers::gpr(r), λ x => Registers::gpr(i.reg).bind(λ y => Sem::pure(x + (y << i.scale.shift()))), Act::gpr(r), λ x _ => Act::gpr(i.reg).bind(λ y => Act::pure(x + Act::scaled(y, i.scale))), gpr(r), λ x => from_gpr_as(cx := cx, b := b, i.reg, λ y => x + (y << i.scale.shift()), λ y => x + Act::scaled(y, i.scale), λ y => map_eq(λ(z: Bits(64)) => x + z, _, _, scaled_shift(y, i.scale)))),
         }
     }
 
     // A value computed from a known one, in a second form.
-    theorem value_as({ cx: Running }, { a, b: Bool }, { n, k: ℕ }, code: Sem(Bits(n)), x: Act(Bits(n)), known: Follows(cx, a, b, code, λ _ => x), f, f': Bits(n) → Bits(k), h: (y: Bits(n)) → f(y) = f'(y)): Follows(cx, a, b, code.bind(λ y => Sem::pure(f(y))), λ _ => x.bind(λ y => Act::pure(f'(y)))) { covered(cx := cx, a := a, b := b, code.bind(λ y => Sem::pure(f(y))), λ _ => x.bind(λ y => Act::pure(f(y))), λ _ => x.bind(λ y => Act::pure(f'(y))), λ _ v => covers(x.bind(λ y => Act::pure(f(y)))(v), x.bind(λ y => Act::pure(f'(y)))(v), h((x(v)).value), Refl(), λ met => met), then(cx := cx, a := a, b := b, c := b, code, λ y => Sem::pure(f(y)), x, λ y _ => Act::pure(f(y)), known, λ y => pure(f(y)))) }
+    theorem value_as(
+        { cx: Running }, { a, b: Bool }, { n, k: ℕ }, code: Sem(Bits(n)), x: Act(Bits(n)),
+        known: Follows(cx, a, b, code, λ _ => x),
+        f, f': Bits(n) → Bits(k),
+        h: (y: Bits(n)) → f(y) = f'(y),
+    ): Follows(cx, a, b, code.bind(λ y => Sem::pure(f(y))), λ _ => x.bind(λ y => Act::pure(f'(y)))) {
+        covered(cx := cx, a := a, b := b, code.bind(λ y => Sem::pure(f(y))), λ _ => x.bind(λ y => Act::pure(f(y))), λ _ => x.bind(λ y => Act::pure(f'(y))), λ _ v => covers(x.bind(λ y => Act::pure(f(y)))(v), x.bind(λ y => Act::pure(f'(y)))(v), h(x(v).value), Refl(), λ met => met), then(cx := cx, a := a, b := b, c := b, code, λ y => Sem::pure(f(y)), x, λ y _ => Act::pure(f(y)), known, λ y => pure(f(y))))
+    }
 
     // The offset of an operand with a 64-bit address.
-    theorem offset_at({ cx: Running }, { b: Bool }, seg: Seg, origin': AddrOrigin, disp: Bits(64), size: Size16Up): Follows(cx, b, b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = size)), λ _ => Act::offset(Address(seg = seg, origin = origin', disp = disp, addressSize = size))) {
+    theorem offset_at({ cx: Running }, { b: Bool }, seg: Seg, origin': AddrOrigin, disp: Bits(64), size: Size16Up):
+        Follows(cx, b, b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = size)), λ _ => Act::offset(Address(seg = seg, origin = origin', disp = disp, addressSize = size)))
+    {
         match size {
             b64 => {
-                have plain: (x: Bits(64)) → Bits::zext(64, Bits::zext(64, x + disp)) = Act::moved(x, disp) := λ x => same_width_twice(x + disp).trans(moved_sum(x, disp));
-                have there: Follows(cx, b, b, origin(origin').bind(λ x => Sem::pure(Bits::zext(64, Bits::zext(64, x + disp)))), λ _ => Act::origin(origin').bind(λ x => Act::pure(Act::moved(x, disp)))) := value_as(cx := cx, a := b, b := b, n := 64, k := 64, origin(origin'), Act::origin(origin'), origin_value(cx := cx, b := b, origin'), λ x => Bits::zext(64, Bits::zext(64, x + disp)), λ x => Act::moved(x, disp), plain);
+                have plain: (x: Bits(64)) → Bits::zext(64, Bits::zext(64, x + disp)) = Act::moved(x, disp) :=
+                    λ x => same_width_twice(x + disp).trans(moved_sum(x, disp));
+                have there: Follows(cx, b, b, origin(origin').bind(λ x => Sem::pure(Bits::zext(64, Bits::zext(64, x + disp)))), λ _ => Act::origin(origin').bind(λ x => Act::pure(Act::moved(x, disp)))) :=
+                    value_as(cx := cx, a := b, b := b, n := 64, k := 64, origin(origin'), Act::origin(origin'), origin_value(cx := cx, b := b, origin'), λ x => Bits::zext(64, Bits::zext(64, x + disp)), λ x => Act::moved(x, disp), plain);
                 there
             },
-            b16 => never(α := Bits(64), cx := cx, a := b, b := b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = Size16Up::b16)), bv(0, 64)),
-            b32 => never(α := Bits(64), cx := cx, a := b, b := b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = Size16Up::b32)), bv(0, 64))
+            b16 =>
+                never(α := Bits(64), cx := cx, a := b, b := b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = Size16Up::b16)), bv(0, 64)),
+            b32 =>
+                never(α := Bits(64), cx := cx, a := b, b := b, ReadWrite::effectiveAddress(Address(seg = seg, origin = origin', disp = disp, addressSize = Size16Up::b32)), bv(0, 64)),
         }
     }
 
-    theorem offset({ cx: Running }, { b: Bool }, a: Address): Follows(cx, b, b, ReadWrite::effectiveAddress(a), λ _ => Act::offset(a)) { offset_at(a.seg, a.origin, a.disp, a.addressSize) }
+    theorem offset({ cx: Running }, { b: Bool }, a: Address):
+        Follows(cx, b, b, ReadWrite::effectiveAddress(a), λ _ => Act::offset(a))
+    {
+        offset_at(a.seg, a.origin, a.disp, a.addressSize)
+    }
 }

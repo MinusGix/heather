@@ -14,6 +14,7 @@
 export import self::euler;
 
 // # The keys
+
 struct PublicKey {
     n: ℕ,
     e: ℕ,
@@ -39,7 +40,9 @@ namespace SecretKey {
 
     fn decrypt(key: SecretKey, sent: Mod(key.public().n)) → Mod(key.public().n) { sent ^ key.d }
 
-    theorem decrypt_encrypt(key: SecretKey, message: Mod(key.public().n)): key.decrypt(key.public().encrypt(message)) = message {
+    theorem decrypt_encrypt(key: SecretKey, message: Mod(key.public().n)):
+        key.decrypt(key.public().encrypt(message)) = message
+    {
         calc {
             key.decrypt(key.public().encrypt(message)) = message ^ (key.e * key.d) := pow_twice(message, key.e, key.d),
             _ = message := key.p_prime.pow_back_both(key.q_prime, key.apart, key.undo, message),
@@ -62,5 +65,7 @@ namespace SecretKey {
 
     theorem example_sent: example().public().encrypt(65) = 2790 { Refl() }
 
-    theorem example_back(message: Mod(3233)): example().decrypt(example().public().encrypt(message)) = message { example().decrypt_encrypt(message) }
+    theorem example_back(message: Mod(3233)): example().decrypt(example().public().encrypt(message)) = message {
+        example().decrypt_encrypt(message)
+    }
 }

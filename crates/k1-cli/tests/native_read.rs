@@ -55,6 +55,8 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < xs.len() }", "n", "i.toNat() + n < xs.len()", "no word holds this number"),
     ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "n", "for i in n", "no word holds this number"),
     ("fn f(n: u64, x: u8) → u8 {\n    let mut t = 0;\n    for i in n.toNat() + 1 { t := t + x; }\n    t\n}", "n.toNat() + 1", "n.toNat() + 1", "a sum of numbers that are only known when the program runs can be larger than every word"),
+    // A match on a list reads places. A call for the rest of it would be one call for each item.
+    ("fn f(xs: List<u8>) → u8 {\n    match xs {\n        [] => 0,\n        [x, ..rest] => x ⊕ f(rest)\n    }\n}", "xs", "xs {", "this goes through a list, one item after the other"),
     // The place is fine as it is, and a part of it isn't.
     ("fn f(xs: List<u8>, n: Nat, h: n + 1 < xs.len()) → u8 { xs[n + 1] }", "n", "xs[n + 1]", "no word holds this number"),
     ("inductive Tree {\n    leaf,\n    node(left: Tree, item: u8, right: Tree)\n}\n\nfn f(x: Tree) → u8 {\n    match x {\n        leaf => 0,\n        node(_, item, _) => item\n    }\n}", "x", "x {", "values of its type have others of the same type in them"),
@@ -64,7 +66,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("import native::totals;\n\nfn mixed(x, h: u64) → u64 { (h ⊕ x) * 1099511628211 }\n\nfn f(xs: List<u64>) → u64 { xs.foldr(mixed, 7) }", "xs", "xs.foldr", "`Native::foldr_loops` could read `xs.foldr(mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`"),
     ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "g(x)", "g(x)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
-    ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
+    ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero,\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
     ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "[x, ..xs]", "Cons(x, xs)", "one piece at a time"),
     ("fn f(x: BitVec(24)) → Bool { BitVec::eq_bit(x, x) }", "24", "BitVec::eq_bit(x, x)", "a word of this width has no register"),
     // Lanes are in vector registers, all together.

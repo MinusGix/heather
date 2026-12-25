@@ -40,7 +40,11 @@ namespace LoadStore {
         if (<- Stack::x87).stopped(Stack::storeStops) {
             <- Sem::whenShown(Choice::stoppedStoreChecked, ReadWrite::locateMem(a, min(8, n / 8), AccessKind::write).void());
             Sem::whenShownIf(Choice::stoppedStoreChecked, beq(n, 80), ReadWrite::locateMem(a.plus(8), 2, AccessKind::write).void())
-        } else if beq(n, 80) { ReadWrite::storeInTwo((<- Sem::quirk(Quirk::tenBytesCheckedFirst)), a, Bits::zext(64, x), x.slice(64, 16)) } else { Access::store((<- ReadWrite::locateMem(a, n / 8, AccessKind::write)), x) }
+        } else if beq(n, 80) {
+            ReadWrite::storeInTwo((<- Sem::quirk(Quirk::tenBytesCheckedFirst)), a, Bits::zext(64, x), x.slice(64, 16))
+        } else {
+            Access::store((<- ReadWrite::locateMem(a, n / 8, AccessKind::write)), x)
+        }
     }
 }
 
@@ -50,7 +54,7 @@ namespace ShortFormat {
             single => { Sem::pure(Extended::ofFloat(Ieee::single, (<- ReadWrite::readMem(Size::b32, a)))) },
             double => { Sem::pure(Extended::ofFloat(Ieee::double, (<- ReadWrite::readMem(Size::b64, a)))) },
             int16 => { Sem::pure(Extended::ofSigned((<- ReadWrite::readMem(Size::b16, a)))) },
-            int32 => { Sem::pure(Extended::ofSigned((<- ReadWrite::readMem(Size::b32, a)))) }
+            int32 => { Sem::pure(Extended::ofSigned((<- ReadWrite::readMem(Size::b32, a)))) },
         }
     }
 }
@@ -59,7 +63,7 @@ namespace StMem {
     fn value(x: StMem<ShortFormat>) → Sem(X87Value) {
         match x {
             reg(i) => Stack::valueSt(i),
-            mem(format, a) => ShortFormat::read(a, format)
+            mem(format, a) => ShortFormat::read(a, format),
         }
     }
 }
@@ -76,10 +80,12 @@ namespace StMem {
     fn loaded(x: StMem<X87Format>) → Sem(Bits(80)) {
         match x {
             reg(i) => Stack::beforePush(Extended::indefinite, Stack::copySt(i)),
-            mem(short(format), a) => { Stack::computeOne(Ieee::exactly, (<- Stack::beforePush(X87Value::unsupported, ShortFormat::read(a, format)))) },
+            mem(short(format), a) =>
+                { Stack::computeOne(Ieee::exactly, (<- Stack::beforePush(X87Value::unsupported, ShortFormat::read(a, format)))) },
             mem(extended, a) => Stack::beforePush(Extended::indefinite, LoadStore::readTenBytes(a)),
-            mem(int64, a) => Stack::beforePush(Extended::indefinite, { Stack::computeOne(Ieee::exactly, Extended::ofSigned((<- ReadWrite::readMem(Size::b64, a)))) }),
-            mem(bcd, a) => Stack::beforePush(Extended::indefinite, LoadStore::readDecimal(a))
+            mem(int64, a) =>
+                Stack::beforePush(Extended::indefinite, { Stack::computeOne(Ieee::exactly, Extended::ofSigned((<- ReadWrite::readMem(Size::b64, a)))) }),
+            mem(bcd, a) => Stack::beforePush(Extended::indefinite, LoadStore::readDecimal(a)),
         }
     }
 }
@@ -93,16 +99,20 @@ namespace X87Constant {
             fldl2t => ExactResult::ratio(false, Series::ln10, Series::ln2),
             fldl2e => ExactResult::ratio(false, Series::unit, Series::ln2),
             fldlg2 => ExactResult::ratio(false, Series::ln2, Series::ln10),
-            fldln2 => ExactResult::ratio(false, Series::ln2, Series::unit)
+            fldln2 => ExactResult::ratio(false, Series::ln2, Series::unit),
         }
     }
 
     // Rounding a constant reports nothing. SDM 1 8.3.4.
-    fn value(c: X87Constant) → Sem(Bits(80)) { Sem::pure(Extended::round((<- Stack::fullPrecision), [], Ieee::scale(Extended::one, 1, c.exact())).value) }
+    fn value(c: X87Constant) → Sem(Bits(80)) {
+        Sem::pure(Extended::round((<- Stack::fullPrecision), [], Ieee::scale(Extended::one, 1, c.exact())).value)
+    }
 }
 
 namespace LoadStore {
-    fn writeConverted({ n: ℕ }, a: Address, convert: X87Control → X87Value → Rounded(n)) → Sem(Unit) { writeNumber(a, (<- convert((<- Stack::x87).control, (<- Stack::valueSt(X87::st0))).report())) }
+    fn writeConverted({ n: ℕ }, a: Address, convert: X87Control → X87Value → Rounded(n)) → Sem(Unit) {
+        writeNumber(a, (<- convert((<- Stack::x87).control, (<- Stack::valueSt(X87::st0))).report()))
+    }
 }
 
 namespace X87Format {
@@ -114,7 +124,7 @@ namespace X87Format {
             short(int32) => LoadStore::writeConverted(a, λ c => Extended::toSigned(32, c.mode)),
             int64 => LoadStore::writeConverted(a, λ c => Extended::toSigned(64, c.mode)),
             bcd => LoadStore::writeConverted(a, λ c => Extended::toDecimal(c.mode)),
-            extended => { LoadStore::writeNumber(a, (<- Stack::copySt(X87::st0))) }
+            extended => { LoadStore::writeNumber(a, (<- Stack::copySt(X87::st0))) },
         }
     }
 }
@@ -123,7 +133,7 @@ namespace StMem {
     fn writeTop<Format>(embed: Format → X87Format, y: StMem<Format>) → Sem(Unit) {
         match y {
             reg(i) => { Stack::writeSt(i, (<- Stack::copySt(X87::st0))) },
-            mem(f, a) => X87Format::write(a, embed(f))
+            mem(f, a) => X87Format::write(a, embed(f)),
         }
     }
 }
