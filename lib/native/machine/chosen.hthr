@@ -296,7 +296,10 @@ namespace Native {
     // same one.
     struct Stores(may: Nat → Bool, who: Nat → Nat, next: Nat, can: Nat → Bool, touch: Nat → List<Nat>) {
         allowed: (b: Nat) → b < next → can(b) = true → may(who(b)) = true,
-        others: (b, j: Nat) → b < next → j < next → within(j, touch(b)) = false → same(who(b), who(j)) = false
+        others: (b, j: Nat) → b < next → j < next → within(j, touch(b)) = false → same(who(b), who(j)) = false,
+        // The memory from Linux has the same number everywhere.
+        common: who(six) = six,
+        low: six < next
     }
 
     theorem written_there({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, a: Nat, ws: List<Nat>, can: may(who(a)) = true, others: (j: Nat) → j < next → within(j, ws) = false → same(who(a), who(j)) = false, m: Memory, w: Width, p: Bits(64), k: Nat, v: BitVec(bits(w)), in_: Range::Inside(element(w, p, k), A.at_(who(a)))): Wrote(own, f, may, A, who, next, ws, m, Memory::write(m, bytes_of(w), (element(w, p, k)).start, v)) {

@@ -48,9 +48,6 @@ import self::lanes::held::{ Native::Spread::Shows, Native::Spread::ShowsMasks };
 
 namespace Native {
     // ## Memory that comes later
-    // It comes from this address on, one piece after another (`std/memory/space`).
-    fn later_start → Linear { Space::first }
-
     // All that could ever come.
     fn later_range → Range { Range::mk(later_start, 8 * Space::most) }
 

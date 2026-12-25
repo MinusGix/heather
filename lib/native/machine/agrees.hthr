@@ -700,9 +700,9 @@ namespace Native {
             jump(outs, ts, us, l, xs) => λ g ds ds' h names k => map_eq(λ(sent: List<Nat>) => seen_only(label_number(l), homes_sent(names, sent, sent)(0)), _, _, same_places(ds, ds', h, us)(xs)),
             set(outs, ts, o, xs, rest) with (ih) => λ g ds ds' h names k => {
                 let D := λ(ds: Table<Desc>)(area: Nat) => Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), area, 0)));
-                let a := first_area(areas_of(takes(o), ds)(xs));
-                let a' := first_area(areas_of(takes(o), ds')(xs));
-                let e := map_eq(first_area, _, _, same_places(ds, ds', h, takes(o))(xs));
+                let a := op_area(o, first_area(areas_of(takes(o), ds)(xs)));
+                let a' := op_area(o, first_area(areas_of(takes(o), ds')(xs)));
+                let e := map_eq(λ(areas: List<Nat>) => op_area(o, first_area(areas)), _, _, same_places(ds, ds', h, takes(o))(xs));
                 map_eq(λ(r: Seen()) => way(is_store(o), seen_changing(len(outs), contacts(names, a), r), r), _, _, ih(g, D(ds, a), D(ds', a'), same_push(ts, ds, ds', h, gives(o), _, _, λ _ => e), names, k)).trans(map_eq(λ(a: Nat) => way(is_store(o), seen_changing(len(outs), contacts(names, a), see(sums', rest)(D(ds', a'), names, k)), see(sums', rest)(D(ds', a'), names, k)), _, _, e))
             },
             branch(outs, ts, _, one, two) with (ih, ih') => λ g ds ds' h names k => map_eq(λ(x: Seen()) => seen_either(x)(see(sums, two)(ds, names, k)), _, _, ih(λ f on => g(f, member_first(f, calls_in(one), calls_in(two), on)), ds, ds', h, names, k)).trans(map_eq(λ(x: Seen()) => seen_either(see(sums', one)(ds', names, k))(x), _, _, ih'(λ f on => g(f, member_second(f, calls_in(one), calls_in(two), on)), ds, ds', h, names, k))),
@@ -791,7 +791,7 @@ namespace Native {
         }
     }
 
-    theorem op_agrees(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true): OpAgrees(o, choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n), first_area(areas_of(takes(o), ds)(xs)), touch) {
+    theorem op_agrees(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true): OpAgrees(o, choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n), op_area(o, first_area(areas_of(takes(o), ds)(xs))), touch) {
         let wrote_ := λ(x: Chosen) => x.wrote;
         match o generalizing (xs, ok) {
             word(_, _) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
@@ -842,6 +842,8 @@ namespace Native {
                 }
             },
             size(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            peek => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            poke => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             owning(_) => impossible_ft(ok),
             prefix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
             suffix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
@@ -1193,8 +1195,9 @@ namespace Native {
     }
 
     // The buffer of a store is the one that `see` has.
-    theorem store_place(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true, yes: is_store(o) = true): (buf_of(place_descs(takes(o), ds, now)(xs)(0))).area = first_area(areas_of(takes(o), ds)(xs)) {
+    theorem store_place(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true, yes: is_store(o) = true): store_area(o, place_descs(takes(o), ds, now)(xs)(0)) = op_area(o, first_area(areas_of(takes(o), ds)(xs))) {
         match o generalizing (xs, ok, yes) {
+            poke => Refl(),
             store(w) => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (store_parts(ahead, can, touch, w, place_descs(takes(Op::store(w)), ds, now)(xs), now, n, ok)).fst),
             lanes(m, o) => match o generalizing (xs, ok, yes) {
                 store_lanes(w) => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (lanes_parts(can, touch, m, w, place_descs(takes(Op::lanes(m, LaneOp::store_lanes(w))), ds, now)(xs), now, n, ok)).fst),
@@ -1204,23 +1207,23 @@ namespace Native {
         }
     }
 
-    theorem known_store({ ts: Scope() }, ahead: Bool, few: Nat, may: Nat → Bool, names: Names(), ds: Table<Desc>, now: Versions(), n: Nat, all: List<BitVec(8)>, o: Op, xs: Places(ts, takes(o)), then: Nat → Table<Desc> → Versions() → Picked, h: is_store(o) = true → (i: Nat) → i < few → same(i, 0) = false → within(i, contacts(names, first_area(areas_of(takes(o), ds)(xs)))) = true → may(i) = true, ok: (with_op(constant_of(o), choose_op(ahead, may_through(few, not_table, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then)).ok = true): store_may(few, may, names, o, place_descs(takes(o), ds, now)(xs)(0)) = true {
+    theorem known_store({ ts: Scope() }, ahead: Bool, few: Nat, may: Nat → Bool, names: Names(), ds: Table<Desc>, now: Versions(), n: Nat, all: List<BitVec(8)>, o: Op, xs: Places(ts, takes(o)), then: Nat → Table<Desc> → Versions() → Picked, h: is_store(o) = true → (i: Nat) → i < few → same(i, 0) = false → within(i, contacts(names, op_area(o, first_area(areas_of(takes(o), ds)(xs))))) = true → may(i) = true, ok: (with_op(constant_of(o), choose_op(ahead, may_through(few, not_table, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then)).ok = true): store_may(few, may, names, o, place_descs(takes(o), ds, now)(xs)(0)) = true {
         let at_ := place_descs(takes(o), ds, now)(xs);
-        let a := (buf_of(at_(0))).area;
+        let a := store_area(o, at_(0));
         match bool_dec(is_store(o)) {
             Inr(no) => map_eq(λ(b: Bool) => way(b, may_through(few, may, names, a), true), _, _, no),
             Inl(yes) => {
                 have plain: constant_of(o) = None := store_plain(o, yes);
                 have made: (choose_op(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n)).ok = true := (both_true(_, _, eq_subst_r(λ(c: Option<Constant>) => (with_op(c, choose_op(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n), all, n, ds, now, then)).ok = true, plain, ok))).fst;
                 have no: may_through(few, not_table, names, a) = true := eq_subst_r(λ(b: Bool) => way(b, may_through(few, not_table, names, a), true) = true, yes, store_can(ahead, may_through(few, not_table, names), contacts(names), o, at_, now, n, made));
-                have is_: a = first_area(areas_of(takes(o), ds)(xs)) := store_place(ahead, may_through(few, not_table, names), contacts(names), ds, now, n, o, xs, made, yes);
+                have is_: a = op_area(o, first_area(areas_of(takes(o), ds)(xs))) := store_place(ahead, may_through(few, not_table, names), contacts(names), ds, now, n, o, xs, made, yes);
                 map_eq(λ(b: Bool) => way(b, may_through(few, may, names, a), true), _, _, yes).trans(may_through_of(few, may, names, a, no, eq_subst_l(λ(a: Nat) => (i: Nat) → i < few → same(i, 0) = false → within(i, contacts(names, a)) = true → may(i) = true, is_, h(yes))))
             }
         }
     }
 
     // ## Operations and the code after them
-    theorem constant_area({ ts: Scope() }, ds: Table<Desc>, o: Op, c: Constant): (xs: Places(ts, takes(o))) → constant_of(o) = Some(c) → first_area(areas_of(takes(o), ds)(xs)) = 0 {
+    theorem constant_area({ ts: Scope() }, ds: Table<Desc>, o: Op, c: Constant): (xs: Places(ts, takes(o))) → constant_of(o) = Some(c) → op_area(o, first_area(areas_of(takes(o), ds)(xs))) = 0 {
         match o {
             data(_, _) => λ _ _ => Refl(),
             _ => λ _ h => Option::none_ne_some(c, h, _)
@@ -1257,9 +1260,9 @@ namespace Native {
         either_(_)
     }
 
-    theorem set_agrees(l: Nat, { ts: Scope() }, ahead: Bool, can: Nat → Bool, names: Names(), k: Nat, ds: Table<Desc>, size: ds.size = ts.size, now: Versions(), n: Nat, all: List<BitVec(8)>, o: Op, xs: Places(ts, takes(o)), then: Nat → Table<Desc> → Versions() → Picked, s: Seen(), rest: (m: Nat) → (ds': Table<Desc>) → (now': Versions()) → SameAreas(Table::push(ts, gives(o)), ds', Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), first_area(areas_of(takes(o), ds)(xs)), 0)))) → (then(m, ds', now')).ok = true → Agreed(k, then(m, ds', now'), s), ok: (with_op(constant_of(o), choose_op(ahead, can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then)).ok = true): Agreed(k, with_op(constant_of(o), choose_op(ahead, can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then), op_seen(l, o, contacts(names, first_area(areas_of(takes(o), ds)(xs))), s)) {
+    theorem set_agrees(l: Nat, { ts: Scope() }, ahead: Bool, can: Nat → Bool, names: Names(), k: Nat, ds: Table<Desc>, size: ds.size = ts.size, now: Versions(), n: Nat, all: List<BitVec(8)>, o: Op, xs: Places(ts, takes(o)), then: Nat → Table<Desc> → Versions() → Picked, s: Seen(), rest: (m: Nat) → (ds': Table<Desc>) → (now': Versions()) → SameAreas(Table::push(ts, gives(o)), ds', Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), op_area(o, first_area(areas_of(takes(o), ds)(xs))), 0)))) → (then(m, ds', now')).ok = true → Agreed(k, then(m, ds', now'), s), ok: (with_op(constant_of(o), choose_op(ahead, can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then)).ok = true): Agreed(k, with_op(constant_of(o), choose_op(ahead, can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, then), op_seen(l, o, contacts(names, op_area(o, first_area(areas_of(takes(o), ds)(xs)))), s)) {
         let x := choose_op(ahead, can, contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n);
-        let a := first_area(areas_of(takes(o), ds)(xs));
+        let a := op_area(o, first_area(areas_of(takes(o), ds)(xs)));
         have by_: ((c: Option<Constant>) → constant_of(o) = c → (with_op(c, x, all, n, ds, now, then)).ok = true → Agreed(k, with_op(c, x, all, n, ds, now, then), op_seen(l, o, contacts(names, a), s))) := λ c => match c {
             None => λ _ ok => {
                 let b := both_true(_, _, ok);
@@ -1295,7 +1298,7 @@ namespace Native {
                 eq_subst_r(λ(sent: List<Nat>) => Agreed(k, go_to(names, us, l, at_, ways(label_number(l)), n), seen(sent)), e, go_agrees(names, us, l, at_, ways, n, k, eq_subst_l(λ(sent: List<Nat>) => All_welcome(outs, ways, seen(sent)), e, h)))
             },
             set(outs, ts, o, xs, rest) with (ih) => λ ahead n k names ds now ways size small first ok h mine => {
-                let a := first_area(areas_of(takes(o), ds)(xs));
+                let a := op_area(o, first_area(areas_of(takes(o), ds)(xs)));
                 let new := Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), a, 0)));
                 let s := see(sums, rest)(new, names, k);
                 let w := welcome_op(outs, ways, len(outs), o, contacts(names, a), s, h);

@@ -71,6 +71,7 @@ import self::know;
 import self::know::{ Native::either };
 import self::laid;
 import self::later;
+import self::later_word;
 import self::later::{ Native::or_first };
 import self::place;
 import self::parts;
@@ -452,8 +453,6 @@ namespace Native {
     // ## A call through the entrance
     // What the caller knows of it. The rest is as for the routine behind it.
     fn entrance_layout(o: Layout, e: Entrance) → Layout { Layout::mk(λ _ => o.conv(Entrance::inside(e)), λ _ => entrance_summary(e), λ _ => o.slots(Entrance::inside(e)), o.start, o.constants, o.asks) }
-
-    theorem later_low(a: Linear, h: Range::Has(later_range, a)): Bits::toNat(a) < pow(2, 47) { (Range::place(end := pow(2, 47), le_refl(_), pow(2, 36), 8 * Space::most, le_of_leb(_, _, Refl()), a, h)).right }
 
     theorem no_thing(k: Lent): same(Lent::area(k), first_own) = false {
         match k {

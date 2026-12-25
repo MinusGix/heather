@@ -5,6 +5,7 @@ import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
 import std::num::nat;
+import std::memory::space::{ Space::first };
 import std::world::thing;
 import x86::Base::Address;
 import x86::Base::Bits;
@@ -25,6 +26,9 @@ import self::arrives;
 import self::frame;
 
 namespace Native {
+    // It comes from this address on, one piece after another (`std/memory/space`).
+    fn later_start → Linear { Space::first }
+
     // Linux has given this byte.
     fn Came_later(o: World, a: Linear) → Sort { List::any(o.given, λ r => Linux::Fills::within(r.start, r.size, a)) = true }
 
