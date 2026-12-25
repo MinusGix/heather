@@ -103,4 +103,4 @@ This is the area of the notation session, so I did nothing about it.
 
 Mended in `ground` and `omega` on the way, each because a loop over words needed it: rules that find a proof in bars, `if h: a && b` where a part is known, `(i + j).toNat()`, matches on `n + 1`,
 `¬(a != b)`, cases that the numbers rule out, and five ways in which `ground` could make a proof that the kernel refuses.
-Left: [[untyped-have-from-the-equation-of-an-arm]], and `xs ++ []`, which `ground` knows only if it gets `append_nil`.
+Left: `xs ++ []`, which `ground` knows only if it gets `append_nil`.

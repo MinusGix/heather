@@ -1,6 +1,6 @@
 ---
 title: In `match is: f(x)`, a call that takes `is` can't tell what `x` is
-status: open
+status: closed
 labels: [elaborator,bug]
 area: language
 created: 2026-12-25
@@ -44,3 +44,7 @@ In a function with `decreases`, the message is another one: "omega: counterexamp
 ## Done when
 
 `f` checks as it is written, and `ask_until` needs no type at its `have less`.
+
+## Log
+
+- 2026-12-25: Closed. An arm asks first whether `C = C` is wanted where `is` stands, and a side with holes fitted that. Now only a side without holes does. `ask_until` has no type at its `have less` any more.

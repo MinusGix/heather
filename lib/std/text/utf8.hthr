@@ -356,7 +356,7 @@ namespace Utf8 {
     theorem encode_decode({ bs: List<u8> }, { s: String }, h: decode(bs) = Some(s)): encode(s) = bs {
         match found: decode_chars(bs) {
             None => by ground(decode, text, h, found),
-            Some(_) => by ground(decode, text, encode, h, found, encode_decode_chars(bs = bs, found)),
+            Some(_) => by ground(decode, text, encode, h, found, encode_decode_chars(found)),
         }
     }
 
