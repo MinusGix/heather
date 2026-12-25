@@ -181,8 +181,24 @@ The replay knows these, and [leaves out others](../../bench/clock/README.md#what
 
 ## Questions
 
-306. **Which processor is the default?** Results differ: on one, a choice takes a cycle, and on another two. *Recommended:* Golden Cove for now, since it is the one that we can measure, and always the same, wherever one compiles. The name stands in the report. A project can name another one. It is never found out from the machine that compiles, or the same source would give other code on another computer.
+306 to 308 are answered (Minus, 25 December).
 
-307. **How does the compiler know how often a test goes wrong?** *Recommended:* from the shape of the loop first, 50 for one that halves and 10 for the rest, and from `Native::unguessable`. Counting it in a run on real data comes later, as a file in the project that one can read, and only if the first two aren't enough.
+**306. Which processor?** "Ideally we could tune it to the machine we're on, having a default profile for an arch and the particular machine someone is using." So there are two:
 
-308. **How sure must the model be, before the compiler does something unusual?** *Recommended:* a fifth faster in the model. That is about as far as the model is off. The report has both numbers.
+- **A usual profile for each architecture.** It is taken if nobody says anything, and it is the same wherever one compiles. For x86-64 that is Golden Cove for now.
+- **A profile of one's own machine,** which a command measures and writes into a file. Whoever names it in `heather.toml` or on the command line gets code for that machine. The name stands in the report, so nobody wonders why two computers made different code.
+
+A profile only says what things *cost*. Which instructions may be used is another setting, and a profile never turns one on.
+
+The old compiler had both parts (`git show legacy-final-2026-12:docs/native/performance-models-design.md`, section 4). `scripts/import-llvm-sched` made profiles for seven processors from LLVM's tables (`profiles/llvm`). `heather obj fit` ran 17 small loops, each of which shows one number, and took the 5th percentile, so that other programs on the computer didn't matter. On a Ryzen 5700X it found the known times, and 17 cycles for a wrong guess where LLVM says 13.
+
+**307. How often is a jump guessed wrong?** The old compiler didn't guess that from the source. It ran the program on data that somebody had chosen, with a model of the predictor (`heather obj sim`), and compared that with the processor's own counters. For a binary search over 16,383 keys the model said 7.98 wrong guesses and the processor 7.92, and without the jump it took 144 cycles in place of 236. But its data was one case: random keys.
+
+Minus asks: "How much can we measure in representative cases without overfitting to one particular case?" The proposal:
+
+1. **From the shape of the loop,** as recommended: 50 of 100 if a round halves what is left, 10 otherwise. That needs no data, and is taken if there is none.
+2. **From data, if a project has some.** It names several sets for a function, such as random, sorted and real keys. A run counts for each test how often it went wrong, and the counts go into a file in the project that one can read. So the code doesn't depend on who compiles.
+3. **What is used is a side and not a number.** For each choice the model knows from which rate on it pays, for example 40 of 100. If all sets are on one side of that, by a margin, the choice is clear. If they disagree, the one is taken whose worst case is less bad, and the report says so. A choice that only one set wants isn't made. That is what keeps it from being fitted to one case.
+4. **One set is left out and asked afterwards:** is the code faster on it, too?
+
+**308. How sure must the model be?** It depends on how exact the model is, so the number is not a constant of ours: it is the error that the clock measures for the profile (`bench/clock/results.md`). For Golden Cove and the small model that is about a fifth. A profile with a larger error changes less.

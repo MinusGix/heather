@@ -746,8 +746,6 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 | [`WriteAll`](../../lib/x86/Thread/Programs/WriteAll.hthr) | `File::send_all` as a program: Linux may take a part of the text, be interrupted, or refuse, and what it asks next depends on that. [`SendAll`](../../lib/x86/Thread/SendAll.hthr) says for the function in Heather which calls it makes with which answers |
 | [`Yes`](../../lib/x86/Thread/Programs/Yes.hthr) | A program without an end, which writes `y` in a line again and again. However many calls a run has made, the next one comes, and it is that one |
 | [`Pass`](../../lib/x86/Thread/Programs/Pass.hthr) | A small `cat`: `read` into a buffer, `write` from it, and again. It has two things with answers of their own, and a buffer that Linux fills |
-| [`Cat`](../../lib/x86/Thread/Programs/Cat.hthr) | **`cat a b c`**, written in Heather as a user would, with `std::world`. `Cat::on_machine`: Linux started it with any names. Then its calls are those that `main` makes, and it gets to each of them. It has names of files, short writes, signals, a line for each file that can't be read, and the status. The code is by hand, 553 bytes and 95 of texts. `Cat::file` is the whole file, 824 bytes, and exactly these bytes were tried on Linux |
-| [`Asking`](../../lib/x86/Thread/Asking.hthr), [`Exchanges`](../../lib/x86/Thread/Exchanges.hthr) | What the outputs, files and folders of `std::world` ask of Linux, for any answers. With it one reads off what a program in Heather asks |
 | [`Tty`](../../lib/x86/Thread/Tty.hthr) | A terminal as Linux has it, one file to read and write. `Tty::in_turn`: the question is asked before the program waits, also if the terminal takes half of it first |
 | [`Ticks`](../../lib/x86/Thread/Ticks.hthr) | The clock. `Timing::words`: after `clock_gettime`, the two words in the buffer are the time that `tell` gives |
 | [`thing`](../../lib/std/world/thing.hthr) | `Request`, `Reply` and `Thing`. They are in `std`, since the compiler's language has them as values too |
@@ -829,8 +827,7 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 
 **An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. By hand the first two and `cat` are done. The compiler does the first two, and a `cat` from its input to its output ([a whole program](../native/compiler-design.md#a-whole-program)). Its theorems have the same form.
 
-**There are two programs called `cat`, and both are worth keeping for now.** The compiler's ([`examples/pass`](../../lib/native/examples/pass.hthr)) copies its input to its output, and shows that the way from a function in Heather to the running file is proved. [`Cat`](../../lib/x86/Thread/Programs/Cat.hthr) (824 bytes) opens files by name, tells what went wrong and has a status, but its machine code is by hand.
-When the compiler can make `Cat::main`, the code by hand and its proofs (`Programs/Cat/`) can go, and the program and its theorem stay. For `Pass` that is so already: only the code by hand in [`Pass`](../../lib/x86/Thread/Programs/Pass.hthr) is no longer needed.
+**The `cat` that was written by hand is gone.** It had 648 bytes with 3,500 lines of proof about them, and showed that a program with files by name, signals, short writes and a status can be followed down to the machine. The compiler makes `cat` from its source now, and its proof covers the same calls. Of [`Pass`](../../lib/x86/Thread/Programs/Pass.hthr), too, only the code by hand is left that isn't needed any more.
 
 **What is left on this side:**
 
@@ -1067,17 +1064,26 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 
 **What is still written by hand:** a name for a loop when it is halfway. `cat` starts with `fine := true`, and after a bad file the rest runs with `false`. So the induction is about `cat_from(fine, …)`, the loop from any `fine` on (16 lines).
 
-**The `cat` in machine code** (`lib/x86/Thread/Programs/Cat`) was written by hand for the old way: it remembers a trouble and goes on to the end. Its theorem speaks in those words, and [`Quietly.hthr`](../../lib/x86/Thread/Quietly.hthr) has them for it alone. Both go when the compiler makes `cat` from its source.
-
 ### The status for errors
 
-**Question 168: how does a program say which status an error has?** `hgrep` needs it, since 1 means "not found" there, and so do `diff` and `cmp`. In the proofs it is the field `failed` of `Program`. In the source there is nothing for it yet. *Recommended:* a constant beside `main`, and 1 if there is none:
+**Question 168: how does a program say which status an error has?** `hgrep` needs it, since 1 means "not found" there, and so do `diff` and `cmp`. *Recommended, and built like this until Minus says otherwise:* a constant beside `main`, and 1 if there is none:
 
 ```heather
-fn main::failed → u8 { 2 }
+fn main::failed() → u8 { 2 }
 ```
 
-It is a name like any other, `heather build` looks for it as it looks for `main`, and the theorem about the program says which status it was. Two other ways: every error has the status 2 in all programs, but a `cat` says 1 everywhere else. Or `Error` carries a status, and then each place that makes an error has to think of it.
+It is a name like any other, and in the proofs it is the field `failed` of `Program`. `heather build` looks for it as it looks for `main`. A misspelled `main::fialed() → u8` would silently mean 1, so it is refused, and the message names the one that there is. Functions of `main::` that take something or give another type are the program's own. Two other ways: every error has the status 2 in all programs, but a `cat` says 1 everywhere else. Or `Error` carries a status, and then each place that makes an error has to think of it.
+
+### `hgrep` as a program
+
+`heather build` makes a file of 7,410 bytes of it, and proves it. It prints what `grep` prints, and there are two differences on purpose: a last line without a newline stays without one, and a line longer than a page is an error, `line too long`, with the status 2.
+
+- **One page is enough** ([`line_disk.hthr`](../../lib/std/world/line_disk.hthr)). The beginning of a line waits at the front of the page, and Linux puts the next bytes behind it: `LinuxDisk::read_into(number, at, most, page)`. So no line is cut, and nothing is joined. *Instead of* a second page for the lines, or memory that grows, which a program that only looks at lines shouldn't need.
+- **`heather build` lends this disk if `main` asks for `R: WholeLines`.** The program doesn't name it. In the examples the same `main` runs on a list of files.
+- **A search is a value in the source, and gone in the program.** The type of what goes through a text carries the search, `Finds(search)`, so that no loop has to keep a function in a register.
+- **What calls itself in the library is a loop in the program.** `contains`, `starts_with`, `cut` and `first_line` stand in `std` as one likes to read them. [`native/text.hthr`](../../lib/native/text.hthr) has a loop for each, with the theorem that it is the same, and the reader takes that. A faster search goes in there the same way.
+- **What is missing for the source as it stands:** `match args { [word, name] => … }` and `f"hgrep: {name}: {why}\n"` ([issue](../../issues/hgrep-as-it-is-written.md)). The test in `crates/k1-cli/tests/objects.rs` writes these two out.
+- **Still slow:** each line that fits is a call of Linux, and the search tries every place. An output with a page of its own needs a program with two pages.
 
 ### What a compiled program has
 
@@ -1094,10 +1100,9 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 This is `echo` with one argument on each line, a program of 2883 bytes. With `/dev/full` as its output it writes `echo: no space left` once, and its status is 1. `cat a b c`, with a disk and a line for each file that can't be read, has 4621, and nothing in its source is about machine code. Both are tests in `crates/k1-cli/tests/objects.rs`.
 
 - **There is one way to write,** `out.write(t)`. `Output::call` is the single call of Linux, for whoever wants to see its answer.
-- **An `Err` of `main`** is a line on the errors, `cat: no space left`, and the status 1. The name is the one that the program was called by, so it is `./cat` if that was typed (question 158).
+- **An `Err` of `main`** is a line on the errors, `cat: no space left`, and the status 1, or what `main::failed()` says. The name is the one that the program was called by, so it is `./cat` if that was typed (question 158).
 - **What has no text yet** is written in pieces: `write_number(&mut out, n)` and `write_error(&mut errors, why)` ([`tell`](../../lib/std/world/tell.hthr)). [`writes_number`](../../lib/std/world/tells.hthr) and `writes_error` prove that this gives the output `n.shown` and `why.text`. They hold for any `W: Write`, and `Given::tells` says what is there afterwards.
 - **If the memory runs out,** `errors.out_of_memory()` is the ending, with the status 71 (`AllOrOutOfMemory`).
 - **One loop can't be left with `return` yet:** one that has an output beside it and [doesn't use it](../../issues/reader-leaves-a-loop-beside-an-output.md).
-- **The status after an error is always 1** in a compiled program. `hgrep` needs 2: question 168, above.
 
 Is there also a `print`? *Recommended:* only for what isn't a text yet, as `out.print(n)` for a number. For a text it would be a second name for `write`. Minus decides.

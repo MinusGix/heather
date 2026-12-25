@@ -43,14 +43,16 @@ fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
     }
 }
 
+// The status for an `Err`. Not 1, which says that no line has the word.
+fn main::failed() → u8 { 2 }
+
 fn started<I: Type, R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>) → Program<I, O, E, D> {
     Program {
         main: λ input out errors disk => {
             let (said, (out, (errors, disk))) := main(args, out, errors, disk);
             (said, (input, (out, (errors, disk))))
         },
-        // Not 1, which says that no line has the word.
-        failed: 2,
+        failed: main::failed(),
     }
 }
 

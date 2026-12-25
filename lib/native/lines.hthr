@@ -1,0 +1,30 @@
+// The two routines of a program that goes through the lines of a file: the next piece, and the next line with a word.
+import std::text::find_word;
+import std::text::word_lines;
+import std::word;
+import std::world::line_disk;
+import std::world::text;
+import self::files;
+import self::lent;
+import self::routines;
+import self::forms;
+import self::native;
+import self::native::{ Native };
+import self::text;
+
+fn LineFile::next::native → Native(LineFile::next) { by read }
+
+register native LineFile::next::native;
+
+// What `next_with` calls are routines, too. So the kernel never has to go through all of it for one proof.
+fn find_word::native → Native(find_word) { by read }
+
+register native find_word::native;
+
+fn next_plain::native → Native(next_plain) { by read }
+
+register native next_plain::native;
+
+fn next_with::native → Native(next_with) { by read }
+
+register native next_with::native;

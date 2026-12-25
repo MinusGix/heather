@@ -6,6 +6,7 @@ asks a compiler one question. `scripts/race` compiles them, checks that all vers
 - [The last full run](results/README.md): a table, and a page for each program with its source, our machine code next to gcc's, and the reason for the difference
 - [What would help most](what-would-help.md): the changes to the compiler, in order
 - [A model of the processor](clock/README.md), which says why a program is as fast as it is, and [how far it is off](clock/results.md)
+- [A race for searching](search/README.md), beside `rg` and GNU `grep`
 - [Each full run](results/history.md) since the first, with the programs whose machine code got shorter, or longer (in bold)
 
 ## Running it
@@ -22,7 +23,7 @@ This takes about 15 minutes, since each program is timed at four places in memor
 | `scripts/race --check` | does every program compile, in a form no worse than in the last full run, and are the answers those of C? `scripts/test` runs this |
 | `scripts/race --with branch=bench/what-if/branch` | also machine code that somebody wrote by hand, or that another version of the compiler made |
 | `scripts/race --report` | what the optimizer says of each program: operations in a round, what saved most, what is left |
-| `scripts/race --gains` | what each rule of the optimizer promises, and what it brings, with the rule off and on. Written to [gains.md](results/gains.md), in about ten minutes |
+| `scripts/race --gains` | what each rule of the optimizer promises, and what it brings, with the rule off and on. Written to [gains.md](results/gains.md), in about half an hour |
 | `scripts/race --rounds 9 --ms 100 sum` | more patience |
 
 Some programs have a `time.hthr` beside them, with a theorem about how long they take at most, or how often they look at a byte: [find_byte](programs/find_byte/time.hthr), [automaton](programs/automaton/time.hthr), [count_words](programs/count_words/time.hthr). `scripts/test` checks them, and the race doesn't need them.

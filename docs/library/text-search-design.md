@@ -115,7 +115,7 @@ since a pattern can have very many. What is shown about a row doesn't depend on 
 
 ## 4. Faster than the table
 
-`rg` uses its table only where a match may be, and [the race beside it](../../bench/README.md) says what that is worth. For a word we take as long as `rg`. For a pattern, the table alone takes up to six times as long. So, in this order:
+`rg` uses its table only where a match may be, and [the race beside it](../../bench/README.md) says what that is worth. [Measured in whole programs](../../bench/search/results.md), a search for a word takes 0.6 to 1.1 times as long as `rg`, and two thirds of that are for reading. For a pattern, the table alone takes up to six times as long. So, in this order:
 
 **1. A word that every match has.** [`find_word`](../../lib/std/text/find_word.hthr) finds the next place of a word. In a round it looks at 64 places, whether the first and the last letter are right there, and compares the whole word only where both are:
 

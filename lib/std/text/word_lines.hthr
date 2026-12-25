@@ -141,42 +141,82 @@ Text::fitting(window(xs, from.toNat(), n.toNat()), λ line => line.contains(word
 }
 
 // # As a search
-namespace WordLines {
-    theorem all_of({ a, b: ℕ }, same: a = b): a <= b { by omega }
+// How long a text is, as a word.
+theorem size_is(t: Text, small: len(t) < 18446744073709551616): (BitVec::ofNat(len(t)): u64).toNat() = len(t) { BitVec::toNat_ofNat(64, len(t), small) }
 
-    // The next line with the word in it, and what comes after it. A word that is empty or has a newline in it is for
-    // the plain search, and so is a text that is longer than all memory.
-    fn next(word, text: Text) → Option<(line: Text, rest: Text)> {
+theorem size_fits(t: Text, small: len(t) < 18446744073709551616): (BitVec::ofNat(len(t)): u64).toNat() <= len(t) {
+    have same := size_is(t, small);
+    by omega
+}
+
+theorem size_some(t: Text, some: 0 < len(t), small: len(t) < 18446744073709551616): 0 < (BitVec::ofNat(len(t)): u64).toNat() {
+    have same := size_is(t, small);
+    by omega
+}
+
+// The same without vector registers: it tries every place.
+fn next_plain(word, text: Text) → Option<(line: Text, rest: Text)> { first_line(λ line => line.contains(word), text) }
+
+// The next line with the word in it, and what comes after it. A word that is empty or has a newline in it is for the
+// plain search, and so is a text that is longer than all memory.
+fn next_with(word, text: Text) → Option<(line: Text, rest: Text)> {
+    if usable: 0 < len(word) && len(word) < 18446744073709551616 && len(text) < 18446744073709551616 && ! word.contains(b"\n") {
         let m: u64 = BitVec::ofNat(len(word));
         let n: u64 = BitVec::ofNat(len(text));
-        if usable: 0 < m.toNat() ∧ m.toNat() = len(word) ∧ n.toNat() = len(text) ∧ ¬(Text::newline() ∈ word) {
-            let i = find_word(word, text, m, n, 0, usable.left, all_of(usable.right.left), all_of(usable.right.right.left));
-            if there: i.toNat() < n.toNat() {
-                let start = line_start(text, 0, i + 1, next_fits(all_of(usable.right.right.left), there));
-                let stop = line_stop(text, n, i, all_of(usable.right.right.left));
-                Some((window(text, start.toNat(), stop.toNat()), window(text, stop.toNat(), n.toNat())))
-            } else { None }
-        } else { first_line(λ line => line.contains(word), text) }
-    }
+        let i = find_word(word, text, m, n, 0, size_some(word, usable.left.left.left, usable.left.left.right), size_fits(word, usable.left.left.right), size_fits(text, usable.left.right));
+        if there: i.toNat() < n.toNat() {
+            let start = line_start(text, 0, i + 1, next_fits(size_fits(text, usable.left.right), there));
+            let stop = line_stop(text, n, i, size_fits(text, usable.left.right));
+            Some((take(drop(text, start.toNat()), stop.toNat() - start.toNat()), drop(text, stop.toNat())))
+        } else { None }
+    } else { next_plain(word, text) }
+}
 
-    theorem right(word, text: Text): Text::fitting(text, λ line => line.contains(word)) = match next(word, text) {
-        None => [],
-        Some((line, rest)) => [line, ..rest.fitting(λ line => line.contains(word))],
-    } {
-        let m: u64 := BitVec::ofNat(len(word));
-        let n: u64 := BitVec::ofNat(len(text));
-        rw(next);
-        if usable: 0 < m.toNat() ∧ m.toNat() = len(word) ∧ n.toNat() = len(text) ∧ ¬(Text::newline() ∈ word) {
-            have all: window(text, 0, n.toNat()) = text := (window_from_start(text, n.toNat())).trans(cong_fn(λ n => take(text, n), usable.right.right.left).trans(take_len(text)));
-            have found := next_line_with(word, text, m, n, 0, usable.left, usable.right.left, all_of(usable.right.left), all_of(usable.right.right.left), usable.right.right.right);
-            rw(all) in found;
-            rw(found);
-            if there: _ { Refl() } else { Refl() }
-        } else { first_line_right(λ line => line.contains(word), text) }
+theorem has_letter(t: Text, { c: u8 }): c ∈ t → t.Has([c]) {
+    match t {
+        [] => λ h => match h {},
+        [x, ..rest] with (ih) => λ h => match h {
+            Inl(same) => ⟨[], rest, by rw(same)⟩,
+            Inr(later) => {
+                let ⟨before, after, is⟩ := ih(later);
+                ⟨[x, ..before], after, cong_fn(λ(t: Text) => [x, ..t], is)⟩
+            },
+        },
     }
 }
 
+theorem cut_there(text: Text, start, stop, n: ℕ, all: n = len(text), fits: Text → Bool):
+    [window(text, start, stop), ..Text::fitting(window(text, stop, n), fits)] = [take(drop(text, start), stop - start), ..Text::fitting(drop(text, stop), fits)]
+{
+    have rest: window(text, stop, n) = drop(text, stop) := {
+        have size: n - stop = len(drop(text, stop)) := by rw(len_rest(text, stop), all);
+        rw(window, std::data::list::window::index_sub_is(n, stop), size);
+        take_len(_)
+    };
+    rw(rest, window, std::data::list::window::index_sub_is(stop, start));
+    Refl()
+}
+
+theorem next_with_right(word, text: Text): Text::fitting(text, λ line => line.contains(word)) = match next_with(word, text) {
+    None => [],
+    Some((line, rest)) => [line, ..rest.fitting(λ line => line.contains(word))],
+} {
+    rw(next_with);
+    if usable: 0 < len(word) && len(word) < 18446744073709551616 && len(text) < 18446744073709551616 && ! word.contains(b"\n") {
+        let m: u64 := BitVec::ofNat(len(word));
+        let n: u64 := BitVec::ofNat(len(text));
+        have m_is: m.toNat() = len(word) := size_is(word, usable.left.left.right);
+        have n_is: n.toNat() = len(text) := size_is(text, usable.left.right);
+        have plain: ¬(Text::newline() ∈ word) := λ there => usable.right(Text::contains_iff.mpr(has_letter(word, there)));
+        have all: window(text, 0, n.toNat()) = text := (window_from_start(text, n.toNat())).trans(cong_fn(λ n => take(text, n), n_is).trans(take_len(text)));
+        have found := next_line_with(word, text, m, n, 0, size_some(word, usable.left.left.left, usable.left.left.right), m_is, size_fits(word, usable.left.left.right), size_fits(text, usable.left.right), plain);
+        rw(all) in found;
+        rw(found);
+        if there: _ { cut_there(text, _, _, _, n_is, _) } else { Refl() }
+    } else { first_line_right(λ line => line.contains(word), text) }
+}
+
 // The lines with a word in them. It looks at 64 places in a round, and `fits` says what is found: every such line, and no other.
-fn LineSearch::word(word: Text) → LineSearch { LineSearch { fits: λ line => line.contains(word), next: WordLines::next(word), right: WordLines::right(word) } }
+fn LineSearch::word(word: Text) → LineSearch { LineSearch { fits: λ line => line.contains(word), next: next_with(word), right: next_with_right(word) } }
 
 theorem word_example: coming((LineSearch::word(b"rose")).lines(b"a rose is\nno\nrose\nand a rose")) = [b"a rose is\n", b"rose\n", b"and a rose"] { Refl() }
