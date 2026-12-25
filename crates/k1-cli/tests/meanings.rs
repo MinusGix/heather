@@ -451,7 +451,7 @@ fn no_two_declarations_have_one_name() {
         ("inductive rec { A } inductive P { rec }", ":2:35: error: every type has a `rec` of its own already. Choose another name than `rec`\n"),
     ]);
     let renamed = counting.replace("fn Counting::judge<", "fn Counting::judges<");
-    wrong_projects("other-name", &[&renamed], &[("import a; theorem used<J: Judge<Nat>>(): Good::<Counting<J>>(λ c => c.asked) { Counting::good() }", "")]);
+    wrong_projects("other-name", &[&renamed], &[("import a; theorem used<J: Judge<Nat>>(): Good::<Counting<J>>(λ c => c.asked) { Counting::good }", "")]);
 }
 
 /// The class of the call needs another one, and two instances fit that. The

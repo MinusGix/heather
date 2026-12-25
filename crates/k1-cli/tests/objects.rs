@@ -1245,7 +1245,7 @@ fn worked_out(at: &Place, args: &[&str]) -> Vec<String> {
 fn only_what_changed_is_compiled_again() {
     let at = Place::new("again");
     // No other test has these numbers, so nobody has asked before.
-    let program = |text: &str, factor: u32| format!("import std::word;\nfn text → List<u8> {{ b\"{text}\" }}\nfn letter(i: u64, h: i.toNat() < 5) → u8 {{ let xs := text(); xs[i] }}\nfn times(x: u64) → u64 {{ x * {factor} + 990017 }}\nfn plus(x: u64) → u64 {{ x / 990013 }}\n");
+    let program = |text: &str, factor: u32| format!("import std::word;\nfn text → List<u8> {{ b\"{text}\" }}\nfn letter(i: u64, h: i.toNat() < 5) → u8 {{ let xs := text; xs[i] }}\nfn times(x: u64) → u64 {{ x * {factor} + 990017 }}\nfn plus(x: u64) → u64 {{ x / 990013 }}\n");
     let build = ["build", "f.hthr", "--export", "letter", "--export", "times", "--export", "plus", "--obj", "f.o"];
     let routines = |all: Vec<String>| all.iter().filter(|name| name.contains("outcome_")).count();
     at.write("f.hthr", &program("agains", 990001));
