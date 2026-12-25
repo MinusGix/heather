@@ -756,13 +756,19 @@ impl Elab<'_, '_> {
         (0..self.ctx.len()).map(|i| if self.unread == Some(i) { Ok(Nat.expr()) } else { self.kernel_term(self.ctx[i].1) }).collect()
     }
 
-    /// The same for `omega`, where `(page, i + 1).snd` is what stands there.
-    fn number_domains(&mut self) -> Result<Vec<E>> {
-        (0..self.ctx.len()).map(|i| {
-            if self.unread == Some(i) { return Ok(Nat.expr()) }
-            let ty = self.a.fields_shown(self.module, self.ctx[i].1)?;
-            self.kernel_term(ty)
-        }).collect()
+    /// The goal and the context with `i + 1` for `(page, i + 1).snd`, if that changes something.
+    fn with_fields_shown(&mut self, goal: Local) -> Result<Option<(E, Vec<E>)>> {
+        let zonked = self.a.zonk(goal)?;
+        let goal = self.a.fields_shown(self.module, zonked)?;
+        let (mut changed, mut domains) = (goal != zonked, vec![]);
+        for i in 0..self.ctx.len() {
+            if self.unread == Some(i) { domains.push(Nat.expr()); continue }
+            let ty = self.a.zonk(self.ctx[i].1)?;
+            let shown = self.a.fields_shown(self.module, ty)?;
+            changed |= shown != ty;
+            domains.push(self.kernel_term(shown)?);
+        }
+        Ok(if changed { Some((self.kernel_term(goal)?, domains)) } else { None })
     }
 
     fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {
@@ -919,23 +925,17 @@ impl Elab<'_, '_> {
         } else {
             args.iter().map(|a|self.rule(a.kind.value,d).map(|p|p.0)).collect::<Result<Vec<_>>>()?
         };
-        // `(page, i + 1).snd.toNat()` is a number like `(i + 1).toNat()`.
-        let expected = if name == "omega" { self.a.fields_shown(self.module, expected)? } else { expected };
         let goal = self.kernel_term(expected)?;
         if name=="omega" {
             // Numbers alone first. Then with what is known about other terms,
             // and with the parts of a hypothesis.
-            let domains = self.number_domains()?;
-            let more = self.module.has_facts() || self.takes_apart(&domains);
-            return match self.omega_once(&domains, &goal, &[], more, false) {
-                Err(_) if more => self.omega_facts(&goal),
-                // The numbers in the goal can still be too large to count up to, or
-                // the counterexample can have a product that isn't one.
-                Err(first) if self.module.operations().is_some() => self.omega_facts(&goal).map_err(|e| {
-                    if first.resource || e.message.contains("can't work out") { e } else { first }
-                }),
-                done => done,
-            }
+            let domains = self.domains()?;
+            let found = self.omega_or_facts(&goal, &domains);
+            if found.as_ref().err().is_none_or(|e| e.is_resource_error() || e.wants_more()) { return found }
+            // `(page, i + 1).snd.toNat()` is a number like `(i + 1).toNat()`. To show that everywhere
+            // makes proofs larger, so only where it is needed.
+            let Some((goal, domains)) = self.with_fields_shown(expected)? else { return found };
+            return self.omega_or_facts(&goal, &domains)
         }
         // Match branches can leave the motive applied to a constructor.
         // Keep predicate applications intact for occurrence selection.
@@ -1300,6 +1300,19 @@ impl Elab<'_, '_> {
             return Err(incompatible_order())
         }
         Ok(())
+    }
+
+    fn omega_or_facts(&mut self, goal: &E, domains: &[E]) -> Result<E> {
+        let more = self.module.has_facts() || self.takes_apart(domains);
+        match self.omega_once(domains, goal, &[], more, false) {
+            Err(_) if more => self.omega_facts(goal, domains.to_vec()),
+            // The numbers in the goal can still be too large to count up to, or
+            // the counterexample can have a product that isn't one.
+            Err(first) if self.module.operations().is_some() => self.omega_facts(goal, domains.to_vec()).map_err(|e| {
+                if first.resource || e.message.contains("can't work out") { e } else { first }
+            }),
+            done => done,
+        }
     }
 
     fn omega(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
