@@ -6,7 +6,8 @@
 //! elaborator says what a declaration asked for, and just that one is redone.
 use super::*;
 use heather_elab_v2_arena::{Imports, registry::LAWS};
-use std::{cell::RefCell, sync::{Arc, Mutex, PoisonError}};
+use answers::Answer;
+use std::{cell::{OnceCell, RefCell}, sync::{Arc, Mutex, PoisonError}};
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -634,6 +635,8 @@ pub struct Client<'a> {
     original: &'a Unit<'a>,
     /// What the sources so far have loaded.
     kept: RefCell<Option<Kept>>,
+    /// Where the answers are that the kernel has worked out before.
+    answers: Option<&'a Path>,
 }
 
 /// A module with imports and nothing else. The next source goes on from a copy,
@@ -650,7 +653,7 @@ impl Opened<'_> {
         let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
-        run(&Client { name: name.to_owned(), index, original, kept: Default::default() })
+        run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
 
@@ -723,33 +726,39 @@ impl Client<'_> {
     /// Elaborate an edit against the pinned imports. Returns the number of
     /// imported slots in the checking arena. No segment is published.
     pub fn check(&self, source: &str) -> Result<usize> {
-        Ok(self.compile(source)?.0.touched.len())
+        Ok(self.compile(&self.unit(source)?)?.0.touched.len())
     }
 
     /// The same, and keep what came out.
     pub fn elaborate(&self, source: &str) -> Result<Elaborated<'_>> {
-        let (out, module) = self.compile(source)?;
-        Ok(Elaborated { output: out.output, module, imports: self.index.slots })
+        let unit = self.unit(source)?;
+        let (out, module) = self.compile(&unit)?;
+        let (rows, names) = storage::expand(&unit, &out.layout, &self.name, self.index.slots)?;
+        Ok(Elaborated { output: out.output, module, client: self, rows, names, contents: OnceCell::new() })
     }
 
-    fn compile(&self, source: &str) -> Result<(Compiled, Module)> {
+    fn unit<'s>(&self, source: &'s str) -> Result<Unit<'s>> {
         let unit = Unit::parse_in(source, self.index.slots)?;
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }
-        let start = self.index.start(source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
+        Ok(unit)
+    }
+
+    fn compile(&self, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
+        let start = self.index.start(unit.source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
         let mut kept = self.kept.borrow_mut();
         let all = self.with(kept.take(), start)?;
         let copy = Mutex::new(Some(Fork { module: all.module.copy(), slots: all.slots.clone(), next: 0 }));
         let all = kept.insert(all);
         let (index, name, start) = (&self.index, &*self.name, &all.start);
-        let found = index.on_all(&Crew::new(schedule::width()), name, &unit, &|fork, run| {
+        let found = index.on_all(&Crew::new(schedule::width()), name, unit, &|fork, run| {
             let fork = fork.or_else(|| copy.lock().unwrap_or_else(PoisonError::into_inner).take());
             index.within_start(name, start.clone(), fork, run)
         })?;
         // The next one probably asks for the same.
         all.start.wanted.extend(&found.touched);
-        Ok((assemble(&unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
+        Ok((assemble(unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
     }
 
     /// Load what a source needs besides what is there. `grind` tries every rule
@@ -778,7 +787,15 @@ impl Client<'_> {
 }
 
 /// The declarations of a source that no segment has, to look at and compute with.
-pub struct Elaborated<'a> { output: Output, module: Module, imports: &'a [Symbol] }
+pub struct Elaborated<'a> {
+    output: Output,
+    module: Module,
+    client: &'a Client<'a>,
+    /// All that the source declares, and the names by their slots.
+    rows: Vec<super::Row>,
+    names: Vec<Symbol>,
+    contents: OnceCell<Vec<Hash>>,
+}
 
 impl Elaborated<'_> {
     /// How many declarations the source has.
@@ -791,11 +808,42 @@ impl Elaborated<'_> {
     }
 
     /// The imported declaration that a constant is.
-    pub fn import(&self, id: u32) -> Option<&Symbol> { self.imports.get(id as usize) }
+    pub fn import(&self, id: u32) -> Option<&Symbol> { self.client.index.slots.get(id as usize) }
 
     /// What declaration `i` computes to, as far as its outermost constructor.
     pub fn value(&mut self, i: usize, fuel: &mut k::Fuel) -> k::Result<Expr> {
-        self.module.evaluate((self.imports.len() + i) as u32, fuel)
+        self.module.evaluate((self.client.index.slots.len() + i) as u32, fuel)
+    }
+
+    /// The number that declaration `i` computes to, and in how many steps. None if it is no
+    /// number. If the kernel worked out the same before, it doesn't do so again.
+    pub fn number(&mut self, i: usize, most: u64) -> k::Result<Option<(Vec<u64>, u64)>> { self.numbers(i..i + 1, most).pop().unwrap() }
+
+    /// The same for several, side by side.
+    pub fn numbers(&mut self, these: std::ops::Range<usize>, most: u64) -> Vec<k::Result<Option<(Vec<u64>, u64)>>> {
+        let dir = self.client.answers;
+        let content = |i: usize| Some((dir?, *self.contents().get(i)?));
+        let known: Vec<_> = these.clone().map(|i| content(i).and_then(|(dir, content)| Answer::read(dir, &content)).filter(|a| a.settles(most))).collect();
+        let new: Vec<_> = these.clone().zip(&known).filter(|(_, known)| known.is_none()).map(|(i, _)| i).collect();
+        let first = self.client.index.slots.len();
+        let copies: Vec<_> = new.iter().map(|&i| ((first + i) as u32, &self.rows[i].0, content(i), Mutex::new(Some(self.module.copy())))).collect();
+        let mut found = schedule::map(&copies, |(id, name, content, module)| {
+            // How often this is needed says whether the answers are kept well.
+            let _job = trace::job("work out", || (*name).clone());
+            let mut module = module.lock().unwrap_or_else(PoisonError::into_inner).take().expect("each once");
+            let answer = Answer::compute(&mut module, *id, most)?;
+            if let (Some(answer), Some((dir, content))) = (&answer, content) { answer.keep(dir, content) }
+            Ok(answer)
+        }).into_iter();
+        known.into_iter().map(|known| match known { Some(known) => Ok(Some(known)), None => found.next().unwrap() })
+            .map(|answer| answer?.map_or(Ok(None), |a| a.words.map(|words| Some((words, a.steps))).ok_or(k::Error::Fuel))).collect()
+    }
+
+    /// All that the kernel goes by in each declaration.
+    fn contents(&self) -> &[Hash] {
+        let index = &self.client.index;
+        let own = || Contents::new(index.deps, index.slots).own(&self.module, &self.names, &self.rows).unwrap_or_default();
+        self.contents.get_or_init(own)
     }
 
     /// The same for an imported declaration that the source uses.
@@ -907,7 +955,7 @@ mod tests {
             "fn a → Nat { three }",
         ].map(|q| format!("import base; {q}"));
         let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
-        let ask = |client: &Client<'_>, q: &str| client.compile(q).map(|(found, _)| (found.output, found.layout)).map_err(|e| e.to_string());
+        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(q).unwrap()).map(|(found, _)| (found.output, found.layout)).map_err(|e| e.to_string());
         let alone = questions.each_ref().map(|q| build.with_client("client", |client| Ok(ask(client, q))).unwrap());
         assert_eq!(alone.each_ref().map(|found| found.is_ok()), [true, true, true, false, true, true, false, true]);
         for order in [[0, 1, 2, 3, 4, 5, 6, 7], [7, 6, 5, 4, 3, 2, 1, 0], [3, 6, 1, 5, 0, 4, 2, 7]] {
@@ -938,7 +986,7 @@ mod tests {
         let two = "import base; inst fn named_two() → Named<Color> { Named { name: λ _ => 2 } }";
         let imports = "import base; import one; import two;";
         let build = open(&dir, &[("base", base), ("one", one), ("two", two), ("client", imports)]).unwrap();
-        let ask = |client: &Client<'_>, q: &str| client.compile(&format!("{imports} {q}")).map(|(found, _)| found.output).map_err(|e| e.to_string());
+        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(&format!("{imports} {q}")).unwrap()).map(|(found, _)| found.output).map_err(|e| e.to_string());
         let used = "fn a → Nat { Red.name() }";
         let alone = build.with_client("client", |client| Ok(ask(client, used))).unwrap().unwrap_err();
         assert!(alone.contains("named_one") && alone.contains("named_two"), "{alone}");

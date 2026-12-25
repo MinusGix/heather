@@ -134,7 +134,13 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).collect();
-    let questions = |chosen: &[routines::Chosen]| Questions::new(roots, exports, keep_proof, &modules, None, chosen);
+    let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |chosen| Questions::new(roots, exports, keep_proof, &modules, None, chosen),
+        |questions| anew(workspace, main, questions).map(|made| [made.file, made.proof.into()]))?;
+    Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
+}
+
+fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&[routines::Chosen]) -> Result<Questions, String>) -> Result<Program, String> {
+    let exports = std::slice::from_ref(main);
     routines::choosing(questions, |questions| questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();

@@ -71,29 +71,48 @@ namespace Native {
     }
 
     // ## What comes before the routines
-    // Whether the code depends on where a table is, or one of the routines that the compiler doesn't make.
-    fn uses_front({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Bool {
-        match c {
-            jump(_, _, _, _, _) => false,
-            set(_, _, o, _, _) with (rest) => match constant_of(o) {
-                None => rest,
-                Some(_) => true
-            },
-            branch(_, _, _, _, _) with (one, two) => if one { true } else { two },
-            block(_, _, _, _, _) with (one, two) => if one { true } else { two },
-            repeat(_, _, _, _, _) with (round) => round,
-            call(_, _, f, _, _) => match given_of(f) {
-                None => false,
-                Some(_) => true
-            }
+    // For each routine that the compiler doesn't make its number, and how long it is.
+    fn given_sizes(cs: List<Given>) → List<u8> {
+        match cs {
+            Nil => Nil,
+            Cons(c, _) with (rest) => Cons(as_byte(Given::name(c)), append(Elf::number_bytes(4)(len(Given::bytes(c))), rest))
         }
     }
 
-    // For each routine whether it does. Then the numbers of those that the compiler doesn't make,
-    // and how many bytes they have, with the entrances after them. Then the tables of all routines, each once.
+    // The routines that the compiler doesn't make, how many bytes the entrances have after them, and
+    // the tables of all routines, each once.
     fn front_outcome(parts: List<Part>) → Nat {
-        let cs := given_calls(parts);
-        answer(append(map(parts, λ x => as_byte(if uses_front(x.code) { 1 } else { 0 })), append(listed_bytes(map(cs, Given::name)), append(Elf::number_bytes(8)(len(given_bytes(cs)) + entrances_size(entrances_in(parts))), all_constants(parts)(Nil)))))
+        let given := given_calls(parts);
+        answer(Cons(as_byte(len(given)), append(given_sizes(given), append(Elf::number_bytes(8)(entrances_size(entrances_in(parts))), all_constants(parts)(Nil)))))
+    }
+
+    // Each table that the code uses, in order, and how long it is.
+    fn tables_in({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → List<List<u8>> {
+        match c {
+            jump(_, _, _, _, _) => Nil,
+            set(_, _, o, _, _) with (rest) => match constant_of(o) {
+                None => rest,
+                Some(c) => Cons(c.bytes, rest)
+            },
+            branch(_, _, _, _, _) with (one, two) => append(one, two),
+            block(_, _, _, _, _) with (one, two) => append(one, two),
+            repeat(_, _, _, _, _) with (round) => round,
+            call(_, _, _, _, _) => Nil
+        }
+    }
+
+    fn tables_of(parts: List<Part>) → List<List<u8>> {
+        match parts {
+            Nil => Nil,
+            Cons(x, _) with (rest) => append(tables_in(x.code), rest)
+        }
+    }
+
+    fn sized(xs: List<List<u8>>) → List<u8> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => append(Elf::number_bytes(4)(len(x)), append(x, rest))
+        }
     }
 
     // ## One routine
@@ -136,25 +155,61 @@ namespace Native {
         }
     }
 
-    // For a routine that comes after `before`, in a file with these tables
-    // and these routines that the compiler doesn't make, and these entrances: a one, the buffers that it changes, those
+    // ## Where a routine is
+    // Every routine is compiled by itself, at the place `alone`. So what comes out doesn't change with the
+    // rest of the program, and `heather build` puts them together. The places in the code that
+    // say how far something outside is are the last 4 bytes of a call, or of an instruction that
+    // loads the address of a table. Nothing has to be right here: the proof is about the file.
+    fn alone → Nat { 536870912 }
+
+    fn refers(bytes: List<Byte>) → Bool {
+        match bytes {
+            Cons(a, Cons(b, Cons(c, _))) => if same(BitVec::toNat(a), 232) { true } else { and_then(same(BitVec::toNat(b), 141), and_then(leb(BitVec::toNat(c), 63), same(mod(BitVec::toNat(c), 8), 5))) },
+            _ => false
+        }
+    }
+
+    fn references(ls: List<AsmLine>) → Nat → List<Nat> {
+        match ls {
+            Nil => λ _ => Nil,
+            Cons(l, _) with (rest) => λ k => {
+                let next := k + len(l.bytes);
+                way(refers(l.bytes), Cons(std::num::nat::sub(next, 4), rest(next)), rest(next))
+            }
+        }
+    }
+
+    fn all_bytes(ns: List<Nat>) → List<u8> {
+        match ns {
+            Nil => Nil,
+            Cons(n, _) with (rest) => append(Elf::number_bytes(4)(n), rest)
+        }
+    }
+
+    // For a routine that calls those in `before`, which start where they say, in a file with these
+    // entrances and these tables, or if nothing is said as if its own were all: a one, the buffers that it changes, those
     // that each way to return gives back, the pairs of buffers that callers may not mix up
     // with the words that their test takes, its words of stack, where in a line of 64 bytes it starts
-    // best, and its code. Or a zero and the reason why there is none. The code is for the first of these places
-    // that comes after `after`.
-    fn outcome(rules: Optimize::Rules(), tables: List<u8>, given: List<Given>, doors: List<Entrance>, before: List<Placed>, guard: Bool, after: Nat, x: Part) → Nat {
-        let better := Optimize::improved_part(Optimize::in_program(rules, append(map(before, λ y => y.part), [x])), x);
-        let trial_at := λ(start: Nat)(facts: Facts) => file_layout(Contents::mk(tables, given, append(before, [Placed::mk(Nil, x, guard, 0, start, facts, Nil)]), doors));
-        let trial := trial_at(after);
+    // best, the routines that the compiler doesn't make and that it calls, the tables that it uses, where its
+    // code refers to something outside, and its code. Or a zero and the reason why there is none.
+    fn outcome(rules: Optimize::Rules(), all: Option<List<u8>>, doors: List<Entrance>, before: List<Placed>, guard: Bool, x: Part) → Nat {
+        let given := given_calls([x]);
+        // The optimizer can write a small routine into this one, with its tables.
+        let parts := append(map(before, λ y => y.part), [x]);
+        let better := Optimize::improved_part(Optimize::in_program(rules, parts), x);
+        let tables := match all {
+            None => all_constants(parts)(Nil),
+            Some(all) => all
+        };
+        let listed_tables := tables_of(parts);
+        let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, given, append(before, [Placed::mk(Nil, x, guard, 0, alone, facts, Nil)]), doors));
         let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, given, before, doors))).sums, better);
         let facts := Facts::mk(own.wrote, listed(len(x.f.ways))(own.back), 0);
         let o := trial(facts);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
-        // The jumps in a routine don't depend on where it is, and the calls do.
-        let goods := best_starts(routine_lines(Site::mk(after, o.start), m.done, x.f.ways));
-        let start := after + bytes_until(goods, after);
-        let lines := routine_lines(Site::mk(start, (trial_at(start)(facts)).start), m.done, x.f.ways);
-        answer(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), append(listed_bytes(goods), bytes_of_lines(lines)))))))) } else { Cons(as_byte(0), unfit(m.ok, o.conv, o.sums, better)) })
+        let lines := routine_lines(Site::mk(alone, o.start), m.done, x.f.ways);
+        let refs := references(lines)(0);
+        answer(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), append(listed_bytes(best_starts(lines)), append(listed_bytes(map(given, Given::name)), append(Elf::number_bytes(4)(len(listed_tables)), append(sized(listed_tables), append(Elf::number_bytes(4)(len(refs)), append(all_bytes(refs), bytes_of_lines(lines))))))))))))) } else { Cons(as_byte(0), unfit(m.ok, o.conv, o.sums, better)) })
     }
 
     // ## The whole file
