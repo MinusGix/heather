@@ -38,7 +38,10 @@ namespace Native {
     // that. This is always a part of the room.
     fn out_page(room: List<u8>) → List<u8> { if h: leb(8, room.len()) { Form::after(room, 8, h) } else { room } }
 
-    theorem out_page_is(room: List<u8>, long: room.len() = 4120, blank: room.drop(8) = zero_room): out_page(room) = zero_room {
+    theorem out_page_is(
+        room: List<u8>,
+        long: room.len() = 4120, blank: room.drop(8) = zero_room,
+    ): out_page(room) = zero_room {
         rw(out_page);
         if h: leb(8, room.len()) { blank } else { absurd_long(room, long, h) }
     }
@@ -74,9 +77,15 @@ fn Output::digits_in_page(out: &mut Paged<Output>, n: u64) → Result<Unit, Erro
 
 fn Output::told_in_page(out: &mut Paged<Output>, why: Error) → Result<Unit, Error> { write_error(&mut out, why) }
 
-theorem Output::digits_in_page_is(out: Paged<Output>, n: u64): write_number(out, n) = Output::digits_in_page(out, n) { Refl() }
+theorem Output::digits_in_page_is(out: Paged<Output>, n: u64): write_number(out, n) = Output::digits_in_page(out, n) {
+    Refl()
+}
 
-theorem Output::told_in_page_is(out: Paged<Output>, why: Error): write_error(out, why) = Output::told_in_page(out, why) { Refl() }
+theorem Output::told_in_page_is(out: Paged<Output>, why: Error):
+    write_error(out, why) = Output::told_in_page(out, why)
+{
+    Refl()
+}
 
 fn Output::digits_in_page::native → Native(Output::digits_in_page) { by read }
 
@@ -100,9 +109,15 @@ fn Errors::closes_of::native → Native(Errors::closes_of<Output>) { by read }
 register native Errors::closes_of::native;
 
 // A file to the output, as `cat` does it.
-fn OpenedFile::copy_out(from: &mut Input<File<OpenedFile>>, to: &mut Paged<Output>) → Result<Unit, CopyError> { copy(&mut from, &mut to) }
+fn OpenedFile::copy_out(from: &mut Input<File<OpenedFile>>, to: &mut Paged<Output>) → Result<Unit, CopyError> {
+    copy(&mut from, &mut to)
+}
 
-theorem OpenedFile::copies_out(from: Input<File<OpenedFile>>, to: Paged<Output>): copy(from, to) = OpenedFile::copy_out(from, to) { Refl() }
+theorem OpenedFile::copies_out(
+    from: Input<File<OpenedFile>>, to: Paged<Output>,
+): copy(from, to) = OpenedFile::copy_out(from, to) {
+    Refl()
+}
 
 fn OpenedFile::copy_out::native → Native(OpenedFile::copy_out) { by read }
 

@@ -24,7 +24,9 @@ fn Joins<W: Write> → Sort {
     }
 }
 
-theorem Joins::pieces<W: Write>(joins: Joins<W>, w: W, t: Text, rest: List<Text>): write_all(w, [t, ..rest]) = W.write(w, [t, ..rest].flatten()) {
+theorem Joins::pieces<W: Write>(joins: Joins<W>, w: W, t: Text, rest: List<Text>):
+    write_all(w, [t, ..rest]) = W.write(w, [t, ..rest].flatten())
+{
     match rest generalizing (w, t) {
         [] => {
             have one: write_all(w, [t]) = match W.write(w, t) {
@@ -54,7 +56,12 @@ theorem Joins::pieces<W: Write>(joins: Joins<W>, w: W, t: Text, rest: List<Text>
 }
 
 // So it doesn't matter in which pieces a text was written.
-theorem Joins::given<W: Write>(joins: Joins<W>, { was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer), some: ¬(t = b"")): W.write(was, t) = (answer, out) {
+theorem Joins::given<W: Write>(
+    joins: Joins<W>,
+    { was, out: W }, { t: Text }, { answer: Result<Unit, Error> },
+    given: Given(was, t, out, answer),
+    some: ¬(t = b""),
+): W.write(was, t) = (answer, out) {
     let ⟨pieces, is, wrote⟩ := given;
     match pieces generalizing (is, wrote) {
         [] => false_elim(some(is.symm)),
@@ -65,13 +72,19 @@ theorem Joins::given<W: Write>(joins: Joins<W>, { was, out: W }, { t: Text }, { 
     }
 }
 
-theorem Joins::number<W: Write>(joins: Joins<W>, w: W, n: u64): W.write(w, f"{n}") = write_number(w, n) { Joins::given(joins, writes_number(w, n), (decimal_is_digits(n.toNat())).left) }
+theorem Joins::number<W: Write>(joins: Joins<W>, w: W, n: u64): W.write(w, f"{n}") = write_number(w, n) {
+    Joins::given(joins, writes_number(w, n), decimal_is_digits(n.toNat()).left)
+}
 
-theorem cons_is_some({ c: u8 }, { t: Text }, no: [c, ..t] = b""): Empty { Option::none_ne_some(c, (cong(λ(t: Text) => t.get(0), _, _, no)).symm, _) }
+theorem cons_is_some({ c: u8 }, { t: Text }, no: [c, ..t] = b""): Empty {
+    Option::none_ne_some(c, cong(λ(t: Text) => t.get(0), _, _, no).symm, _)
+}
 
 theorem Error::says_something(number: ℕ): ¬(Error::told(number) = b"") {
     rw(Error::told);
-    if number = 90 { λ no => cons_is_some(no) } else {
+    if number = 90 {
+        λ no => cons_is_some(no)
+    } else {
         match number {
             0 => λ no => cons_is_some(no),
             2 => λ no => cons_is_some(no),
@@ -84,7 +97,9 @@ theorem Error::says_something(number: ℕ): ¬(Error::told(number) = b"") {
     }
 }
 
-theorem Joins::error<W: Write>(joins: Joins<W>, w: W, why: Error): W.write(w, f"{why}") = write_error(w, why) { Joins::given(joins, writes_error(w, why), Error::says_something(why.number.toNat())) }
+theorem Joins::error<W: Write>(joins: Joins<W>, w: W, why: Error): W.write(w, f"{why}") = write_error(w, why) {
+    Joins::given(joins, writes_error(w, why), Error::says_something(why.number.toNat()))
+}
 
 namespace Paged {
     theorem joins<W: Write>: Joins<Paged<W>> {
@@ -97,7 +112,11 @@ namespace Paged {
         }
     }
 
-    theorem says_number<W: Write>(p: Paged<W>, n: u64): write(p, f"{n}") = write_number(p, n) { Joins::number(joins, p, n) }
+    theorem says_number<W: Write>(p: Paged<W>, n: u64): write(p, f"{n}") = write_number(p, n) {
+        Joins::number(joins, p, n)
+    }
 
-    theorem says_error<W: Write>(p: Paged<W>, why: Error): write(p, f"{why}") = write_error(p, why) { Joins::error(joins, p, why) }
+    theorem says_error<W: Write>(p: Paged<W>, why: Error): write(p, f"{why}") = write_error(p, why) {
+        Joins::error(joins, p, why)
+    }
 }

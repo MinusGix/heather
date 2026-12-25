@@ -18,7 +18,7 @@ import std::text::show;
 import std::word;
 
 struct InBytes<W> {
-    inner: W
+    inner: W,
 }
 
 namespace InBytes {
@@ -49,11 +49,13 @@ namespace InBytes {
         } := {
             rw(write, write::loop_eq(p, [c, ..t]));
             if some: 0 < [c, ..t].len() {
-                match (W.write(p.inner, [c, ..t].take(1))).fst {
+                match W.write(p.inner, [c, ..t].take(1)).fst {
                     Ok(_) => Refl(),
                     Err(_) => Refl(),
                 }
-            } else { false_elim(some(by omega)) }
+            } else {
+                false_elim(some(by omega))
+            }
         };
         rw(round, first, front);
         Refl()
@@ -76,7 +78,11 @@ namespace InBytes {
         }
     }
 
-    theorem says_error<W: Write>(p: InBytes<W>, why: Error): write(p, f"{why}") = write_error(p, why) { Joins::error(write_append, p, why) }
+    theorem says_error<W: Write>(p: InBytes<W>, why: Error): write(p, f"{why}") = write_error(p, why) {
+        Joins::error(write_append, p, why)
+    }
 
-    theorem says_number<W: Write>(p: InBytes<W>, n: u64): write(p, f"{n}") = write_number(p, n) { Joins::number(write_append, p, n) }
+    theorem says_number<W: Write>(p: InBytes<W>, n: u64): write(p, f"{n}") = write_number(p, n) {
+        Joins::number(write_append, p, n)
+    }
 }
