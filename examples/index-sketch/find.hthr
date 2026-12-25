@@ -42,6 +42,19 @@ theorem there_now<A>(xs: List<A>, i, j: Index(xs), y, new: A): (xs.set(i, y)).pu
     j.followed(ys := (xs.set(i, y)).push(new))
 }
 
+// `remove` takes one place away, so `follow` needs to know that `i` isn't that one. It finds this in the test.
+fn unless_removed(from: List<ℕ>, i, k: Index(from)) → ℕ {
+    let xs := from.remove(k);
+    if i.at = k.at {
+        0
+    } else {
+        let j: Index(xs) := i.follow();
+        xs[j]
+    }
+}
+
+theorem moves_back: unless_removed([4, 7, 9], [4, 7, 9].place(2), [4, 7, 9].place(0)) = 9 { Refl() }
+
 // # What still goes wrong
 // Nothing says `follow` here. The number is still inside, so this checks, and it reads the item before the one that `i` was for.
 // issues/an-index-reads-only-its-own-list.md has the repair.
