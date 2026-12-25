@@ -567,10 +567,12 @@ impl Reader<'_, '_, '_> {
     pub(super) fn number(&mut self, m: &Src, want: Option<Width>, line: &mut Line) -> Result<Number> {
         // Reading further would open the product, down to the bits of a word.
         let x = self.t.term(m)?;
-        if self.product_in(x) == Some(x) && !self.is_known(x)? {
+        let known = self.is_known(x)?;
+        if self.product_in(x) == Some(x) && !known {
             return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them")
         }
-        let view = self.view(Exp { head: m.clone(), args: vec![] }, line)?;
+        // Also the length of a list that is written out, or that the compiler works out.
+        let view = if known { View::Number(x) } else { self.view(Exp { head: m.clone(), args: vec![] }, line)? };
         let have = match view {
             View::ToNat(n, x) => {
                 let Some(w) = self.width(n)? else { return self.refuse(n, "a word of this width has no register") };
@@ -601,7 +603,9 @@ impl Reader<'_, '_, '_> {
                 if w != Width::W64 && n >= 1 << w.bits() { return self.refuse(m, &format!("this number doesn't fit in {} bits", w.bits())) }
                 let width = self.t.width(w)?;
                 let yes = self.small_data()?;
-                let (x, why) = self.holds("Form::limit", &[width, m, yes])?;
+                // The word is made of the number itself. The kernel counts again that it is `m`.
+                let counted = self.t.put(N::Lit(n))?;
+                let (x, why) = self.holds("Form::limit", &[width, counted, yes])?;
                 let held = self.constant_of(x, Ty::Word(w), line)?;
                 return Ok(Number { m, x, width: w, at: held.at[0].0, why: Reason::Is(self.t.name(why)?) })
             }
