@@ -223,7 +223,7 @@ impl Questions {
         let last = trial.len() - 1;
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
-        let main = Compiled { name: "main", before, path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default() };
+        let main = Compiled { name: "main", before, path, signature, params: vec![], ways: vec![], number, remarks: vec![], calls, guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
     }
 }

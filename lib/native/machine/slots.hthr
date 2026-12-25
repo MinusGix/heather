@@ -641,7 +641,7 @@ namespace Native {
                 let r := operands_ready(up, f, n, le, op_args(o), w, s, few_operands(o), a.snd, g);
                 let t := after_all(fetch(up, operands(op_args(o))(0)))(s);
                 have same_: t.mem = w.mem := r.same_mem.trans(mem);
-                let e := emit_right(f, in_regs(o), 0, t, regs_emit(o), same_mem(f, o, λ j => Arg::at_(j), w, t, r.agree, fine));
+                let e := emit_right(f, in_regs(o), 0, t, regs_emit(o), same_mem(f, o, λ j => Arg::at_(j), w, t, r.agree, same_, fine));
                 let u := after_all(emit(in_regs(o), 0))(t);
                 have value: u.at(0) = op_value(o, w) := e.snd.there.trans(op_same(o, λ j => Arg::at_(j), w, t, same_, r.agree));
                 have old: InSlots(up, n, w, u) := λ k small => e.snd.others(15 + (up + k), reg_apart(up, 0, k, le_of_leb(1, 15, Refl()))).trans(r.slots(k, small));
@@ -658,7 +658,7 @@ namespace Native {
                 have same_: t.mem = w.mem := r.same_mem.trans(mem);
                 let to := at_with(a, Arg::at_(1), Arg::at_(2));
                 have there: ref_address(t, ref_for(to)) = at_address(w, a) := ref_same(to, t, index_reg(a.index, 2)).trans(same_at_address(a, Arg::at_(1), λ j => Arg::at_(Succ(Succ(j))), w, t, r.agree.snd.fst, r.agree.snd.snd));
-                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::store(size, ref_for(to), Arg::at_(0))], rest, Q, t, Runs_::mk(both_hold(_, _, index_reg_ok(a.index, 2, Refl()), Refl()), (eq_subst_l(λ(a: Linear) => CanWrite(f, Range::mk(a, Size::bytes(size))), there, fine), ())), then(ins_after(Ins::store(size, ref_for(to), Arg::at_(0)), t), r.slots, cong_args(λ(a: Linear)(v: Bits(64)) => Memory::write(t.mem, Size::bytes(size), a, Act::low(size, v)), there, r.agree.fst).trans(map_eq(λ(m: Memory) => Memory::write(m, Size::bytes(size), at_address(w, a), Act::low(size, arg_value(w, x))), _, _, same_)))))
+                run_first(conv, K, _, _, Q, s, r.runs, run_first(conv, K, [Ins::store(size, ref_for(to), Arg::at_(0))], rest, Q, t, Runs_::mk(both_hold(_, _, index_reg_ok(a.index, 2, Refl()), Refl()), (eq_subst_l(λ(a: Linear) => MayWrite(f, t.mem.world, Range::mk(a, Size::bytes(size))), there, eq_subst_l(λ(m: Memory) => MayWrite(f, m.world, Range::mk(at_address(w, a), Size::bytes(size))), same_, fine)), ())), then(ins_after(Ins::store(size, ref_for(to), Arg::at_(0)), t), r.slots, cong_args(λ(a: Linear)(v: Bits(64)) => Memory::write(t.mem, Size::bytes(size), a, Act::low(size, v)), there, r.agree.fst).trans(map_eq(λ(m: Memory) => Memory::write(m, Size::bytes(size), at_address(w, a), Act::low(size, arg_value(w, x))), _, _, same_)))))
             },
             pair(p, rest_, d, x, y) => {
                 have le: up + n <= f.slots := by omega;

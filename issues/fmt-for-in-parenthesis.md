@@ -17,3 +17,7 @@ for i in (32: u64) { … }
 It seems to take `in` for a function that is called. Two programs in [bench](../bench/README.md) have such loops (`matmul` and `sha256_block`), with the space put back by hand.
 
 **Done when** `fmt --check` accepts these two files.
+
+## Where it stands
+
+Mended in the next layout (`Rules::mends` in `crates/syntax-v2/src/next.rs`), with a test. It is closed when `heather fmt` follows that ([[formatter-keeps-line-breaks]]).

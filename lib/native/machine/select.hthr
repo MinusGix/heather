@@ -541,6 +541,15 @@ namespace Native {
         }
     }
 
+    // Where the word `i` of the memory from Linux is.
+    fn space_at(i: Arg) → At { place_in(Width::w64, Arg::imm(later_start), i) }
+
+    // The number of the memory from Linux, as an area.
+    fn six → Nat { Lent::area(Lent::memory) }
+
+    // The memory with one word changed.
+    fn memory_after(now: Versions(), touch: Nat → List<Nat>) → Desc { Desc::thing(Lent::memory, version_of(bump_all(now, touch(six)), six)) }
+
     // The address `r` in a new word, and then `c`, which uses that word.
     fn there_first(r: At, n: Nat, c: Chosen) → Chosen { c with { code = Cons(WordIns::def(n, WordOp::address(r)), c.code) } }
 
@@ -614,6 +623,8 @@ namespace Native {
             },
             size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n),
             prefix(_) => just(and_then(is_buffer(at_(0)), is_word(at_(1))), Desc::buffer(first_part(buf_of(at_(0)), y)), n),
+            peek => load_from(and_then(is_thing(at_(0)), is_word(at_(1))), Width::w64, space_at(y), n),
+            poke => store_to(and_then(and_then(is_thing(at_(0)), can(six)), and_then(is_word(at_(1)), is_word(at_(2)))), Width::w64, space_at(y), word_arg(at_(2)), memory_after(now, touch), n, touch(six)),
             suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n),
             lanes(m, o) => choose_lanes(can, touch, m, o, at_, now, n)
         }
@@ -1010,6 +1021,7 @@ namespace Native {
     fn is_store(o: Op) → Bool {
         match o {
             store(_) => true,
+            poke => true,
             lanes(_, o) => match o {
                 store_lanes(_) => true,
                 _ => false
@@ -1017,6 +1029,16 @@ namespace Native {
             _ => false
         }
     }
+
+    // Which area a store changes, if the buffer that it gets is `area`.
+    fn op_area(o: Op, area: Nat) → Nat {
+        match o {
+            poke => six,
+            _ => area
+        }
+    }
+
+    fn store_area(o: Op, d: Desc) → Nat { op_area(o, (buf_of(d)).area) }
 
     fn same_nats(xs: List<Nat>) → List<Nat> → Bool {
         match xs {
@@ -1091,7 +1113,7 @@ namespace Native {
                 seen_only(label_number(l), homes_sent(names, sent, sent)(0))
             },
             set(outs, ts, o, xs, _) with (rest) => λ ds names k => {
-                let area := first_area(areas_of(takes(o), ds)(xs));
+                let area := op_area(o, first_area(areas_of(takes(o), ds)(xs)));
                 let r := rest(Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), area, 0))), names, k);
                 way(is_store(o), seen_changing(len(outs), contacts(names, area), r), r)
             },
@@ -1156,7 +1178,7 @@ namespace Native {
     // author. The callers know of each other buffer that a routine changes (`agrees`).
     fn not_table(a: Nat) → Bool { Bool::not(same(a, 0)) }
 
-    fn store_may(few: Nat, may: Nat → Bool, names: Names(), o: Op, d: Desc) → Bool { way(is_store(o), may_through(few, may, names, (buf_of(d)).area), true) }
+    fn store_may(few: Nat, may: Nat → Bool, names: Names(), o: Op, d: Desc) → Bool { way(is_store(o), may_through(few, may, names, store_area(o, d)), true) }
 
     fn needs(b: Bool, x: Picked) → Picked { Picked::mk(x.ok, and_then(b, x.fits), x.code, x.wrote) }
 
