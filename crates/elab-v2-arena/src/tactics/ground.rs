@@ -34,7 +34,7 @@ const LEMMAS: &[&str] = &[
     "Ground::and_right", "Ground::apart", "Ground::at_most", "Ground::bit", "Ground::both", "Ground::differ",
     "Ground::distinct", "Ground::divided", "Ground::last", "Ground::more", "Ground::neither",
     "Ground::not_false", "Ground::not_true", "Ground::or_right", "Ground::positive",
-    "Ground::rest", "Ground::word_apart", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
+    "Ground::rest", "Ground::same_after_all", "Ground::word_apart", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
     "DecidableEq", "mul_comm", "BitVec::toNat_inj", "BitVec::toNat_lt_pow", "BitVec::toNat_ofNat_mod",
     "std::num::nat::div_div", "std::num::nat::div_mod_eq_mod_div", "std::num::nat::div_mod_unique",
     "std::num::nat::mod_mul_mod", "std::num::nat::sub_add_cancel", "std::num::nat::sub_le",
@@ -155,6 +155,8 @@ struct Ground<'e, 'a, 'b> {
     /// See [Ground::mask], and whether an argument is a variable or a field of one.
     masks: Table<u128>,
     rooted: Table<bool>,
+    /// What a test was last found to be from its parts. See [Ground::value_from_parts].
+    became: Table<Local>,
     values: Table<Local>,
     /// For a call up to a proof in bars, the first one that it was seen with.
     first: HashMap<Local, Local>,
@@ -454,7 +456,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
             el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], sides: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], whole: false, copies: Table::default(),
-            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(),
+            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(), became: Table::default(),
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
             blocked: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, path: vec![], steps: 0, stuck: None,
@@ -889,7 +891,11 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             return Ok(!matches!(self.el.a.get(part), N::Meta(_)) || self.has_proof_about(x, &[value, path], part)?)
         }
         if !matches!(self.el.a.get(x), N::App(..)) { return Ok(false) }
-        if self.told(x)? == Some(part) { return Ok(true) }
+        // `if h: a && b { … }` keeps `a` too, since `h` is about it. A variable can be replaced
+        // everywhere at once, unless something in a branch keeps it.
+        if let Some(c) = self.told(x)? && self.occurs(c, part)? {
+            return Ok(c == part || !matches!(self.el.a.get(part), N::Meta(_)) || self.has_fixed_child(x, part)?)
+        }
         if !self.is_opaque(x) { return Ok(self.has_fixed_proof(x, part)? || self.is_typed_by(x, part)?) }
         if !matches!(self.el.a.get(part), N::Meta(_)) { return Ok(true) }
         // A variable can be replaced in all arguments at once, unless another
@@ -950,6 +956,14 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let Some(p) = self.proof_below_binder(x) else { return Ok(false) };
         if let Some(&b) = self.fixed.get(&(x, part)) { return Ok(b) }
         let found = self.has_fixed_part(p, part)?;
+        self.fixed.insert((x, part), found);
+        Ok(found)
+    }
+
+    fn has_fixed_child(&mut self, x: Local, part: Local) -> Result<bool> {
+        if let Some(&b) = self.fixed.get(&(x, part)) { return Ok(b) }
+        let mut found = false;
+        for y in self.el.a.head_args(x).1.to_vec() { found = found || self.has_fixed_part(y, part)?; }
         self.fixed.insert((x, part), found);
         Ok(found)
     }

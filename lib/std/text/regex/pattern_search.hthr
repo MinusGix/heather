@@ -1,6 +1,6 @@
 // The lines with a match of a pattern, as a search that a program can use:
 //
-//     copy_lines((Pattern::of("[0-9]+\\.[0-9]+")).search(Refl()), &mut file, &mut out)
+//     copy_lines((Pattern::of("[0-9]+\\.[0-9]+")).search(Refl()), Label::none, &mut file, &mut out)
 import self::cut;
 import self::grep;
 import self::line_search;

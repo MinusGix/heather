@@ -21,7 +21,7 @@ import self::heap_in_code;
 import self::items;
 import self::item_places;
 import self::packed;
-import self::fixed_code::{ If_used };
+import self::fixed_code::{ If_used, Native::Owning::InHeap::Uses };
 
 fn growing_block_take(h: &mut Growing, a, b: u64) → Option<u64> { block_take(&mut h, a, b) }
 
@@ -126,6 +126,8 @@ namespace Native {
             }
 
             fn growing_code → Heap_code { growing_code_for(false, false, false) }
+
+            fn growing_code_of(u: Uses) → Heap_code { growing_code_for(u.use8, u.use16, u.use32) }
 
             // They have the types that the step expects.
             theorem growing_take_is: take_routine(growing_code, Width::w64) = growing_block_take::native.routine {
