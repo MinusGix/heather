@@ -1,10 +1,10 @@
 ---
 title: The formatter moves the last line of a statement to the margin
-status: open
+status: closed
 labels: [tooling,syntax,bug]
 area: language
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 `heather fmt` keeps the breaks that the author made ([[formatter-keeps-line-breaks]]), but it moves some of the lines. Each of these files is changed:
@@ -71,6 +71,10 @@ braces, `theorem b(…): { let m = …; … } { … }`, which the formatter leav
 
 The three texts and both lambdas come back unchanged.
 
-## Where it stands
+## Where it stood
 
 The first text, the third, the list after a comment and `λ n (le: …)` are mended in the next layout (`Rules::mends` in `crates/syntax-v2/src/next.rs`), with a test. The second is as it should be: a sign that goes on with a chain stands under its first part. `λ(m: ℕ) =>` stays as all of `lib/` writes it. It is closed when `heather fmt` follows that ([[formatter-keeps-line-breaks]]).
+
+## Log
+
+- 2026-12-25: Closed. `heather fmt` follows [the layout](../docs/library/layout-design.md) now (`crates/syntax-v2/src/next.rs`), with a test for this.
