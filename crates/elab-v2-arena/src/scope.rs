@@ -299,6 +299,9 @@ impl Elab<'_, '_> {
         *self.ctx = x.ctx.clone();
         let known = if !x.tactic.as_deref().is_some_and(tactics::reads_scope) && self.is_statement(x)? { self.known_names(x)? } else { vec![] };
         let goal = self.a.zonk(x.ty)?;
+        // What an instance says is there to be read. To compare it as it is
+        // would unfold the instance, which can have a whole loop in it.
+        let goal = self.a.stated(self.module, goal, 0)?;
         let mut fits = false;
         // The same relation first. Another name for it is only looked through
         // when the statement is known in full.

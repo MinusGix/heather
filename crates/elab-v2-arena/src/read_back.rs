@@ -179,11 +179,11 @@ pub(super) fn differing(module: &Module, a: &mut Arena, x: E, y: E) -> Vec<(E, E
     found
 }
 
-/// The value in `(x: T)`, which is a `let` for that value.
-fn typed(a: &mut Arena, t: E) -> Option<E> {
+/// The value in `(x: T)`, which is `(λ y: T. y)(x)`.
+fn typed(a: &Arena, t: E) -> Option<E> {
     let App(f, x) = a.get(t) else { return None };
     let Lam(_, body) = a.get(f) else { return None };
-    (a.shift(x, 1).ok()? == body).then_some(x)
+    (a.get(body) == Var(0)).then_some(x)
 }
 
 fn equal(a: &mut Arena, x: u32, y: u32) -> bool {

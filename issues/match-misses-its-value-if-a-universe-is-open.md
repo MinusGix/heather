@@ -22,7 +22,7 @@ theorem stays<F: TakesPart>(file: F): (same(1, File { raw: file })).snd.raw = fi
 
 With `fn same<F: Send>`, or `F: Type`, the goal is `after.raw == file`, as it should be.
 
-**The same with an instance that is found later.** In [`hgrep.hthr`](../examples/world/hgrep.hthr), the type `R` of an opened file only comes from the instance `Files<R>` of the disk. In `hgrep_promises` it has to be written, in the statement and in the proof: `Files::find(R := Input<File<R>>, folder, name)` and `started(R := Input<File<R>>, [word, name])`. Without it, `match run(started([word, name]), …)` changes nothing in the goal. And the statement, an `if status = 0 { … }`, isn't the same as the one that the proof gives, though every part of it is: "type mismatch", at the name of the theorem.
+**The same with an instance that is found later.** The type `R` of an opened file only comes from the instance `Files<R>` of the disk. In the first `hgrep_promises` (06caae799, with `Folder { raw: disk }` for the disk) it had to be written, in the statement and in the proof: `Files::find(R = Input<File<R>>, folder, name)` and `started(R = Input<File<R>>, [word, name])`. Without it, `match run(started([word, name]), …)` changed nothing in the goal. And the statement, an `if status = 0 { … }`, wasn't the same as the one that the proof gives, though every part of it was: "type mismatch", at the name of the theorem.
 
 **Why it costs time:** the goal is printed without universes, so what is matched and what stands in the goal look the same.
 

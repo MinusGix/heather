@@ -6,6 +6,7 @@
 // (`native/value`) has them as values.
 import std::data::bitvec::core;
 import std::data::list::list;
+import std::data::list::window;
 import std::num::nat;
 
 namespace Linux {
@@ -66,6 +67,16 @@ namespace Linux {
                 Cons(_, bytes) => map_eq(λ(k: Nat) => Succ(k), _, _, rest(bytes))
             }
         }
+    }
+
+    // A page where Linux put up to `most` bytes, from `at_` on. The rest of it is as it was.
+    fn in_part(page: List<BitVec(8)>, at_, most: Nat, bytes: List<BitVec(8)>) → List<BitVec(8)> { put_window(page, at_, in_buffer(bytes, most)) }
+
+    theorem in_part_length(page: List<BitVec(8)>, at_, most: Nat, bytes: List<BitVec(8)>, fits: at_ + most <= len(page)): len(in_part(page, at_, most, bytes)) = len(page) {
+        len_put_window(page, at_, _, {
+            rw(in_buffer_length(bytes, most));
+            by omega
+        })
     }
 }
 

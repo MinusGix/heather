@@ -426,6 +426,101 @@ structs and choices of these, inside each other. They can be parameters, results
   that no processor gives, is an example. `for` is another: `counts_by_word` turns a count to a number that a word holds into
   one with a word, and `each_counts` turns a loop over a list into one over its places. Rust knows neither.
 
+**A form can ask for laws.** Here the source says by recursion what the bytes add up to. The last one comes first, so with a list of a million, a million calls would wait for each other:
+
+```heather
+fn checksum(xs: List<u8>) → u8 { foldr(xs, λ x t => x ⊕ t, 0) }
+```
+
+If the operation may be grouped and ordered as one likes, a loop from the first byte gives the same. That is one theorem for every type and operation ([totals.hthr](../../lib/native/totals.hthr)), and `laws` is an instance:
+
+```heather
+theorem foldr_loops<A>(op: A → A → A, inst laws: CommMonoid<A>(op), xs: List<A>, s: A): foldr(xs, op, s) == Loop::run(Loop::each(λ a s => op(s, a)), (xs, s))
+```
+
+The reader takes `op` from the source and looks for `CommMonoid<u8>(λ x t => x ⊕ t)`, the way the source itself would find it. If there is one, it reads the right side. Otherwise it goes on with the next form.
+If no form is left, the refusal says what would have helped:
+
+```text
+error: `read` can't make code for `xs`: this takes a buffer or word apart one piece at a time. Use a loop over its places (in `foldr`, used by `hash`).
+`Native::foldr_loops` could read `foldr(xs, mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`
+```
+
+The operation can also depend on an argument, such as `x & y` or `x | y` after a test ([examples](../../lib/native/examples/totals.hthr)). A form that asks for an instance comes before one that doesn't, since it's there for better code.
+
+**A plain loop can get the vector registers this way.** With `import native::vectors;` in the file, this changes eight places in a round, and then the rest one by one:
+
+```heather
+for i in m.toNat() { out[i] := out[i] ⊕ key; }
+```
+
+There is one equation for all loops that count with a number, and one for those that count with a word, `for i in m` ([vectors.hthr](../../lib/native/vectors.hthr)). Both ask for two instances:
+
+| The equation asks for | Found | Says |
+| --- | --- | --- |
+| `Lanes::Count<Buffer(u32, m)>` | `count_buffer`, `Lanes::Count::of_u32` | 8 places in a round |
+| `Lanes::Round(8, m, λ i out h => …, out)` | `round_change`, and for `out[i] ⊕ key` a `There`: it looks at `out[i]` and at no other place | how a round does its 8 places, with the proof that this is the same |
+
+The right side is what the second one has found, and the reader reads that as if it stood in the source. [parts.hthr](../../lib/std/data/lanes/parts.hthr) has the instances: a total, a buffer, both together, and what goes into them.
+
+**If the right side can't be read, the reader takes the step back** and reads the loop as it stands. With other forms this can't happen, since their right side always has code. Here it can: `total + x / 3` has a `Round`, but no instruction divides four words at once. `heather build --report=thirds` tells it:
+
+```text
+  stays one by one
+    `Native::count_in_lanes` could read `Loop::run(Loop::count(…), (0, 0))`, but what it gives can't be read. `read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once. …
+```
+
+For a loop like `h := (h ⊕ x) * 16777619` it names the instance that is missing. Lanes are only for speed, so the reader refuses nothing with the import that it reads without it.
+A search for an instance that finds two, or takes too many steps, counts as "none", and the same line says so.
+
+Lanes that somebody *wrote* are never refused for this. There the reader takes each lane out, divides it, and puts it back. For a loop that is plain in the source, that would be eight
+divisions in a round, where one by one a multiplication is enough. So here an operation without an instruction counts as a refusal.
+
+*Decided against:* instances only for what the processor can do. Then the library would have the list of instructions a second time, and each new instruction would have to be written down in both places.
+
+The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md), first of all `total + x.resize(64)`.
+
+**What the source proves is said in the code.** A proof has no register, so nothing of it was left for the optimizer. But often it is the reason why shorter code is right. Here is a function that adds two bytes, and
+looks at the length of a buffer:
+
+```heather
+fn low_sum(xs: List<u64>, n, x: u64, small: x < 256, room: n.toNat() <= len(xs), some: 0 < n) → u64 {
+    if h: 0 < len(xs) { xs[0] + (x & 255) } else { 0 }
+}
+```
+
+| The reader is at | What it does |
+| --- | --- |
+| `small: x < 256` | reads `Native::proved(small)`, as if the source had it: a comparison, and `known` of the bit. `known` is an operation that computes nothing. Its condition is that the bit is `true`, which `small` proves |
+| `room: n <= len(xs)` | tries the same, and finds that this needs a length that the code hasn't asked for. So it takes the attempt back, and `room` waits |
+| `some: 0 < n` | `known(0 < n)` |
+| `0 < len(xs)` | asks for the length. Now `room` can be said: `known(n <= len(xs))`. Then the comparison and the branch |
+| `x & 255` | an operation. The optimizer knows `x < 256` from the first row and leaves `x` |
+
+The rule: **every proof that comes into scope and can be tested is said once, as soon as the code has computed everything in it but the tests.** It comes into scope as a parameter, as a `have`, as a
+field of a struct, of an arm or of what a loop changes, and also as what a function that is read in place asks for. `known` is no instruction, and a comparison that only `known` uses is dropped with it.
+So a fact that nobody needs leaves nothing in the machine code.
+
+The test is looked for by the type of the proof alone, in the order that the tests at the start of an exported function use. So an import with other ways to decide something changes nothing.
+What the proof is about stays closed: in `have low := small(out);`, `out` can be the result of a loop, and a search that begins to compute it wouldn't come to an end.
+
+*Why facts wait:* almost every function on buffers has a hypothesis such as `room`, so that its accesses are allowed. If the code never asks how long the buffer is, no test can depend on the answer.
+Said right away, `room` alone made the compiler take 13% more steps for a function with one loop, for nothing. The same holds for a sum that is only in a hypothesis: `known(a + b < 511)` helps where the code adds `a` and `b`, and it is said there.
+
+*What isn't said:*
+
+- `∀ y, y < x → y < 256`, or a bound `x.toNat() < m` for a number `m` that no word holds. No operation can ask it. That is no reason to refuse the function, since it is right without it.
+- `P ∨ Q`. Nothing follows from it for `P` or for `Q`. Every test in the library carries a proof of `P ∨ ¬P`, and that would be written into every loop.
+- What a test on the way has given already. After `if lo < hi && hi <= n`, neither `lo < hi` nor `hi <= n` is said again.
+- What is so anyway: `x == x`, and a test that comes out as a constant, such as `len(xs) < 2^64`. That isn't only for tidiness. The theorem for a test with a sum has such a proof for each word,
+  and with those in the test of a loop, the optimizer didn't make a jump for each part of it. `checksum` in the race took a third more instructions.
+
+*What we decided against:* leaving it to the source, with `if Native::proved(h) { … } else { … }`. That worked, but whether code is good would depend on whether someone thought of it. Saying every fact right away, see above.
+And looking only at the function's own hypotheses and not at those of functions that are read in place. That would save the reader half of its time and the compiler less than 1% of its steps, mostly, but whether
+a helper has a name shouldn't matter for the code.
+
+[proved.hthr](../../lib/native/examples/proved.hthr) has seven functions about this, with theorems on how many facts are said, and [optimized.hthr](../../lib/native/examples/optimized.hthr) says what is left of them.
+
 **A test with a sum in it.** `i.toNat() + 2 < len(xs)` is about numbers, and no word may be large enough for `i + 2`. If the code added first, a large `i` would wrap around
 and pass the test. So the reader never adds. It takes away, and tests before that:
 
@@ -463,6 +558,20 @@ the sum of the lower halves fits in a word, and so does that of the upper ones. 
 [`Sum::compares`](../../lib/native/sums.hthr) is one theorem for all of these, and the halves are in [halves.hthr](../../lib/native/halves.hthr). A sum without a product gets the same code as before.
 *We decided against* dividing, `i <= (len(xs) - 2) / 2`, since that works only for one product, and against always using halves, since a test like the one above would take 20 instructions and not 8.
 A product of two words, `i * width + j < n`, is refused with that reason. It would need the upper half of a multiplication ([issue](../../issues/native-reader-product-of-two-words.md)).
+
+**A place with a sum in it.** In `t := t + xs[i + 1]`, no word holds `i + 1` either, but here the code may add. The source has a proof `h` that `i + 1` is a place in `xs`, and a buffer
+that is held is shorter than 2^64. So the reader goes on in these steps, and each one is a theorem in [forms.hthr](../../lib/native/forms.hthr):
+
+```text
+xs[i + 1]
+  xs[toNat(ofNat(i + 1))]             i + 1 fits in 64 bits: by `h`, and since `xs` is held (`at_sum`)
+  a load at the word ofNat(i + 1)     now a word holds the place
+  ofNat(i) + ofNat(1)                 the word for a sum is the sum of the words, also if it wraps (`word_for_sum`)
+```
+
+The same goes for writing, for `take` and `drop`, for lanes, and for products. There it doesn't matter whether a factor is a constant, so `xs[i * width + j]` is read. The place costs no test.
+`BitVec::ofNat(i + 1)` alone needs only the last step, and no proof. *We decided against* looking for a proof that each sum fits, wherever one is found: only at a place is there one for certain.
+Where a sum has to fit and nothing says so, as in `for i in m.toNat() + 1`, it is refused with that reason.
 
 **What it refuses.** The message is at the expression in the source, also if that is in a loop or in another function of the file. There is a [test](../../crates/k1-cli/tests/native_read.rs) for each of these:
 
@@ -2279,52 +2388,50 @@ and Linux puts new pages behind the old ones or refuses. So it takes no register
 | | For | Costs | State |
 | --- | --- | --- | --- |
 | **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on a part of this memory | `take`, `give`, moving a list, a loop over a list | two instructions and a jump, once for each call | **built.** `heather build` makes programs with it |
-| **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | proposed. [See below](#one-word-of-the-memory-from-linux) |
+| **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | **built.** [See below](#one-word-of-the-memory-from-linux) |
 
-**Items that aren't as wide as the heap's words** [lie packed in them](push-to-memory.md#blocks-of-u8-u16-and-u32), and today's operations are enough for it: reading a byte is a load of the word and a shift. Writing one takes about 20 instructions, because the word is put together again. For that I would add one operation: a part of a buffer, seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. In the proofs that is `item_in` and `with_item` in [`packed.hthr`](../../lib/native/owning/packed.hthr).
+**Items that aren't as wide as the heap's words** [lie packed in them](push-to-memory.md#blocks-of-u8-u16-and-u32). *Built (2026-12-25),* with today's operations. How it is, and what is left for machine code:
+
+- *The step stays as it is.* For a block of bytes it calls four routines of the heap for this width, as it calls `word_` and `set_word_` for one of `u64`. They are [tiny](#tiny-routines), so they become part of a loop. What stands in them can change without the step.
+- *What they mean is one function of the library,* for each width: `item_in` and `with_item` in [`packed.hthr`](../../lib/native/owning/packed.hthr), the first item lowest. What was written is read (`item_put`), and all other items of the same word stay (`item_else`).
+- **Reading is a load and a shift. Writing takes about 20 instructions,** because the word is put together again ([issue](../../issues/store-one-item-in-a-buffer-of-words.md)). *In a fixed room* the code for it is one new operation, a part of a buffer seen as words of another width. It does nothing on the machine, and `load` and `store` of that width follow.
+- *In the memory from Linux* that doesn't help, since it is no buffer. There `peek` and `poke` get a width. The proof is the same but for the size of the range.
 
 ### One word of the memory from Linux
 
-`v[i]` in a loop should be one load. **Most of it is there:** the source and the ownership step need nothing new. `read_block` and `write_block` are the two operations for a program. The step that puts the memory in makes calls of the heap's routines `word_` and `set_word_` out of them, whatever heap it is, and these are [tiny](#tiny-routines). So their code
-ends up in the loop. For a fixed room that works today.
-
-For the memory from Linux, these two routines need something to say. It is a thing and no buffer, so `load` and `store` don't fit. I propose two operations on it:
+*Built (2026-12-25).* `v[i]` in a loop is one load, also if the list lies in memory that Linux gave while the program ran. This memory is a thing and no buffer, so there are two operations for it:
 
 | Operation | Takes | Gives | Allowed if | Code |
 | --- | --- | --- | --- | --- |
-| `look` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
-| `put` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
+| `peek` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
+| `poke` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
 
-`r` has the start, `0x10_0000_0000`. That doesn't fit into an instruction, so it is a constant in a register, and a loop loads it once before it starts.
-
-*Example:* `for i in v.len { s := s + v[i]; }`, where the list lies in this memory from word `b` on.
+`r` has the start of this memory, `0x10_0000_0000`, which is the same in every program. *Example:* [`sum_block`](../../lib/native/examples/later_word.hthr), with `s := s + h.word(b, i)` in a loop over a block of 1,000 words:
 
 ```text
-through an entrance, for each word        with `look`, for each word
+before, 1.6 ns for a word or more                now, 0.4 ns
 
-mov  rdi, …      the place                lea  r9, [rsi + rax]      b + i
-mov  rsi, …                               mov  r9, [r8 + 8*r9]
-call word                                 add  rax, 1
-  movabs, lea, jmp, mov, ret              add  rcx, r9
-add  rbx, rax                             cmp  rax, rdx
-add  r12, 1                               jb   …
-cmp  r12, rbp
-jb   …
+the call of `word`, and in it                     lea    r10, [rsi + r9]       b + i
+  the test, a call through the entrance:          cmp    r10, rdi              is it there?
+  movabs, lea, jmp, mov, ret                      jae    …
+                                                  movabs r11, 0x1000000000
+                                                  mov    r11, [r11 + 8*r10]
+                                                  add    r9, 1
+                                                  add    r8, r11
+                                                  cmp    r9, rdx
+                                                  jb     …
 ```
 
-Neither is built. The left side is what an entrance would cost, from its design, and the right side is the loop that a buffer has today.
+`sum_block_calls_nothing` says that there is no call left. **The address is still loaded in each round.** It should be loaded once before the loop, as should [every number that is too large for an instruction](../../issues/native-large-number-in-a-loop.md).
 
-**The test** `i < len(words)` has to come from somewhere, since the length is known only in the proof and no register has it. `Remembers` knows for each block that is there that its places are. So `word_` either gets that as a fact, or asks the list of pieces, which costs a load and a comparison.
+*Why it is right.* An instruction may use only memory that the thread has, and nobody had this at the start. But the program has the word `i`, and that says that Linux has given its bytes since (`SpaceLies.came`). So the proof gives the thread this one range more, just for this instruction, as an entrance does for a whole routine (`Later` in [`ins`](../../lib/native/machine/ins.hthr),
+`ins_runs_may`, and [`later_word`](../../lib/native/machine/later_word.hthr)). The test comes from the memory itself: [`Growing`](../../lib/std/memory/memory/growing.hthr) carries its length in a register and compares.
 
-Who has to change what:
-
-| | |
+| | What was changed |
 | --- | --- |
-| **Reader** | nothing for `v[i]`: it makes `read_block`. For the code of `word_` it needs a form for each operation |
-| **Optimizer** | the two are like `load` and `store`: `put` gives a new memory, so what was read from the old one isn't mixed up with it, and a second `look` at the same word is the first one. **It may move a `look` only where the place is known to be there.** That is the condition, as for `load`. With another thing, such as the output, neither has anything to do |
-| **Ownership** | nothing. The step calls `word_` and `set_word_` as now |
-| **Memory** | `word_` and `set_word_` of the memory that asks Linux, written with these operations, and its `RoutinesDo` |
-| **Machine code** (I) | both operations, from words to bytes, with the proof that the byte is the thread's (`Came_later`) |
+| **Reader** | nothing for `v[i]`. A form may now give back a thing, and there is one for each of the two operations ([`growing`](../../lib/native/growing.hthr)) |
+| **Optimizer** | they stay in order, as loads and stores do. A `peek` isn't moved out of a loop or before a test, since only the proof knows how long the memory is. It doesn't know yet that a word that was just written is read again |
+| **Ownership** | in code with blocks both are refused. The step calls `word_` and `set_word_` as before |
 
 ### The target
 

@@ -32,7 +32,7 @@ pub(super) struct Place { pub file: String, pub line: usize, pub column: usize }
 
 /// `routine` says why `heather build` didn't write it into the function that calls it, and `steps` is what the kernel
 /// needed to compile it.
-pub(super) struct Report { pub name: String, pub path: String, pub routine: Option<String>, steps: u64, before: Round, after: Round, rules: Vec<String>, lines: Vec<Line> }
+pub(super) struct Report { pub name: String, pub path: String, pub routine: Option<String>, steps: u64, before: Round, after: Round, rules: Vec<String>, lines: Vec<Line>, pub remarks: Vec<String> }
 
 /// What the source says of a value: where it is and how it is written there, if that is clear, and the names
 /// of the variables in it.
@@ -78,7 +78,7 @@ impl Report {
             let line = Line { kind: kind.into(), loops: number(1)?, saves: number(2)?, data: data == "data", what, says: renamed(says, names), rule: rule.into(), needs: renamed(needs, names), place: found.and_then(|f| Some(f.at?.0)) };
             if said.insert((line.kind.clone(), line.what.clone(), line.says.clone(), line.needs.clone(), line.place.clone())) { lines.push(line) }
         }
-        Some(Self { name: short_name(path).into(), path: path.into(), routine: None, steps, before, after, rules, lines })
+        Some(Self { name: short_name(path).into(), path: path.into(), routine: None, steps, before, after, rules, lines, remarks: vec![] })
     }
 
     fn of(&self, kinds: &[&str]) -> impl Iterator<Item = &Line> { self.lines.iter().filter(move |l| kinds.contains(&l.kind.as_str())) }
@@ -100,6 +100,7 @@ impl Report {
         let deep = self.after.loops;
         part(if deep > 0 { "is left in a round" } else { "is left" }, "no load, store, division or test", whole(&mut self.of(&["left"]).filter(|l| l.loops == deep)));
         part("would help", "no fact that a rule asks for is missing", gains(&mut self.of(&["fact", "test"]).filter(|l| !l.data)));
+        part("stays one by one", "", self.remarks.iter().map(|r| format!("    {r}\n")).collect());
         part("would help, but depends on what is in a buffer", "", gains(&mut self.of(&["fact"]).filter(|l| l.data)));
         out
     }
@@ -181,7 +182,7 @@ pub(super) fn json(reports: &[Report]) -> String {
     let round = |r: &Round| format!(r#"{{"loops_deep":{},"cost":{},"operations":{},"loads":{},"stores":{},"tests":{}}}"#, r.loops, r.cost, r.operations, r.loads, r.stores, r.tests);
     let all: Vec<_> = reports.iter().map(|r| {
         let lines: Vec<_> = r.lines.iter().map(Line::json).collect();
-        format!(r#"{{"function":{},"routine":{},"steps":{},"before":{},"after":{},"rules":[{}],"lines":[{}]}}"#, quoted(&r.path), r.routine.as_ref().map_or("null".into(), |why| quoted(why)), r.steps, round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","))
+        format!(r#"{{"function":{},"routine":{},"steps":{},"before":{},"after":{},"rules":[{}],"lines":[{}],"one_by_one":[{}]}}"#, quoted(&r.path), r.routine.as_ref().map_or("null".into(), |why| quoted(why)), r.steps, round(&r.before), round(&r.after), r.rules.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","), lines.join(","), r.remarks.iter().map(|r| quoted(r)).collect::<Vec<_>>().join(","))
     }).collect();
     format!("[{}]\n", all.join(",\n"))
 }

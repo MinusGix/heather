@@ -121,10 +121,12 @@ namespace Native {
             }
         }
 
-        // All operations but the ones on places.
-        theorem plain_types(o: Native::Op): Or<All_numeric(Native::takes(o)), Exists<Op>(|p| o == Native::Op::owning(p))> {
-            match o {
+        // All operations but the ones on places, and on the memory from Linux.
+        theorem plain_types(o: Native::Op, no_peek: o == Native::Op::peek → Empty, no_poke: o == Native::Op::poke → Empty): Or<All_numeric(Native::takes(o)), Exists<Op>(|p| o == Native::Op::owning(p))> {
+            match o generalizing (no_peek, no_poke) {
                 owning(p) => Inr(⟨p, Refl()⟩),
+                peek => false_elim(no_peek(Refl())),
+                poke => false_elim(no_poke(Refl())),
                 lanes(n, k) => Inl(lanes_numeric(n, k)),
                 _ => Inl(by ground)
             }

@@ -21,6 +21,14 @@ namespace Native {
                 Set_on::mk(_, c.inner, c.went, |_, in_| Inr(in_), Refl())
             }
 
+            // The step takes no code that writes to the memory from Linux itself.
+            theorem not_poke(C: Heap_code, o: Native::Op, n: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out, d: Raw): set_out(C, o, n, ns, ls, mine, now, more) == Out::ok(d) → is_poke(o) == false {
+                match o {
+                    poke => |no| out_no(no, _),
+                    _ => |_| Refl()
+                }
+            }
+
             theorem set_on(C: Heap_code, o: Native::Op, n: Nat, ns: List<Nat>, ls: List<Label>, mine: List<Lent>, now: Now, more: Now → Out, d: Raw): set_out(C, o, n, ns, ls, mine, now, more) == Out::ok(d) → Set_on(now, n, more) {
                 match b: is_block_op(o) {
                     false => |is| ordinary_on(o, n, ns, now, more, d, (set_ordinary(C, o, n, ns, ls, mine, now, more)(b)).symm.trans(is)),
@@ -46,6 +54,8 @@ namespace Native {
                             part_of_block(_) => |no| out_no(no, _),
                             _ => impossible_tf(b.symm)
                         },
+                        peek => |no| out_no(no, _),
+                        poke => |no| out_no(no, _),
                         _ => impossible_tf(b.symm)
                     }
                 }
@@ -225,8 +235,9 @@ namespace Native {
             // An operation, if it is so for what comes after it.
             theorem set_goes(C: Heap_code, G: Plans(), mine: List<Lent>, D: Does(), k: Lent, a: Value, calls: Calls_since(k, a, D), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), more: Code(outs, Table::push(ts, native::op::Native::gives(o))), rest: Goes_since(C, G, mine, D, k, a, outs, Table::push(ts, native::op::Native::gives(o)), more)): Steps_since(D, k, a, outs, ts, Code::set(outs, ts, o, xs, more), set_here(C, mine, ts, o, number_in(native::op::Native::takes(o), xs), place(C, G, mine, outs, Table::push(ts, native::op::Native::gives(o)), more))) {
                 |ls, now, d, is, e, h, r, go| {
-                    let s = set_on(C, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, at_value(ts.size, now), _, d, (asked_ok(_, _, _, _, d)(is)).fst);
-                    on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, set_since(k, a, e, at_value(ts.size, now), _, s, _, op_no_thing(o), h), r, go.snd))
+                    let went = (asked_ok(_, _, _, _, d)(is)).fst;
+                    let s = set_on(C, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, at_value(ts.size, now), _, d, went);
+                    on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, set_since(k, a, e, at_value(ts.size, now), _, s, _, op_no_thing(o, not_poke(C, o, _, _, ls, mine, _, _, d)(went)), h), r, go.snd))
                 }
             }
 

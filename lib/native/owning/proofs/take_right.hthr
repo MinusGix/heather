@@ -182,6 +182,8 @@ namespace Native {
                         part_of_block(_) => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩),
                         _ => |xs, rest, b| ordinary_right(A, outs, ts, _, xs, rest, b, Refl())
                     },
+                    peek => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩),
+                    poke => |xs, rest, b| refused_right(A, outs, ts, _, _, |_, _| ⟨_, Refl()⟩),
                     _ => |xs, rest, b| ordinary_right(A, outs, ts, _, xs, rest, b, Refl())
                 }
             }
