@@ -6,7 +6,7 @@
 //! elaborator says what a declaration asked for, and just that one is redone.
 use super::*;
 use heather_elab_v2_arena::{Imports, registry::LAWS};
-use std::{cell::RefCell, sync::Arc};
+use std::{cell::RefCell, sync::{Arc, Mutex, PoisonError}};
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -248,6 +248,9 @@ struct Loaded<'i, 'a> {
     restart: Option<Vec<usize>>,
 }
 
+/// One thread's way through the declarations, from one on.
+type Way<'w> = dyn Fn(usize, &mut Module, &mut dyn Load) -> Result<Pass> + 'w;
+
 /// What loading on demand came to.
 pub(super) struct Found<T> {
     pub(super) value: T,
@@ -329,6 +332,13 @@ impl<'a> Index<'a> {
     fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
+        let found = self.on_all(crew, name, unit, &|fork, run| self.within(name, unit, fork, run))?;
+        Ok((assemble(unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
+    }
+
+    /// Go over a module on as many threads as there is work for. `begin` lets one go, from a
+    /// fork or from the start.
+    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, begin: &(dyn Fn(Option<Fork>, &Way<'_>) -> Result<Found<Pass>> + Sync)) -> Result<Found<Pass>> {
         let ast = unit.ast();
         // A tactic written in Heather looks at the proofs of what it uses, and
         // `grind` uses all theorems of its module, but no axioms. The first
@@ -340,16 +350,16 @@ impl<'a> Index<'a> {
         let theorems: Vec<_> = ast.roots.iter()
             .map(|&root| together && matches!(ast[leaf(&ast, root).1].kind.item, Item::Theorem(..))).collect();
         let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork|
-            self.within(name, unit, fork, |first, m, load| pass(unit, first, m, load, Some(walker))))?;
+            begin(fork, &|first, m, load| pass(unit, first, m, load, Some(walker))))?;
         let others = passes.split_off(1);
         let mut first = passes.pop().unwrap();
         let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first..]).all(|(a, b)| a == b));
         if !agreed {
             let _again = trace::phase_of("check again on one core", name);
-            first = self.within(name, unit, None, |first, m, load| pass::<()>(unit, first, m, load, None))?;
+            first = begin(None, &|first, m, load| pass::<()>(unit, first, m, load, None))?;
             first.restarts += 1;
         }
-        let mut touched: BTreeSet<_> = first.touched.into_iter().collect();
+        let mut touched: BTreeSet<_> = std::mem::take(&mut first.touched).into_iter().collect();
         for (other, mine) in others.into_iter().zip(1..).filter(|_| agreed) {
             for ((rows, owner), all) in other.value.roots.into_iter().zip(&owners).zip(&mut first.value.roots) {
                 if *owner == mine { *all = rows }
@@ -360,7 +370,8 @@ impl<'a> Index<'a> {
             touched.extend(other.touched);
             first.restarts = first.restarts.max(other.restarts);
         }
-        Ok((assemble(unit, first.value, &first.module, touched.into_iter().collect(), first.restarts)?, first.module))
+        first.touched = touched.into_iter().collect();
+        Ok(first)
     }
 
     /// Run something in a module that has just the imports it asks for. It
@@ -729,9 +740,13 @@ impl Client<'_> {
         let start = self.index.start(source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
         let mut kept = self.kept.borrow_mut();
         let all = self.with(kept.take(), start)?;
-        let fork = Fork { module: all.module.copy(), slots: all.slots.clone(), next: 0 };
+        let copy = Mutex::new(Some(Fork { module: all.module.copy(), slots: all.slots.clone(), next: 0 }));
         let all = kept.insert(all);
-        let found = self.index.within_start(&self.name, all.start.clone(), Some(fork), |first, m, load| pass::<()>(&unit, first, m, load, None))?;
+        let (index, name, start) = (&self.index, &*self.name, &all.start);
+        let found = index.on_all(&Crew::new(schedule::width()), name, &unit, &|fork, run| {
+            let fork = fork.or_else(|| copy.lock().unwrap_or_else(PoisonError::into_inner).take());
+            index.within_start(name, start.clone(), fork, run)
+        })?;
         // The next one probably asks for the same.
         all.start.wanted.extend(&found.touched);
         Ok((assemble(&unit, found.value, &found.module, found.touched, found.restarts)?, found.module))

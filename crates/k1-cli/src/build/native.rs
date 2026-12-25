@@ -449,7 +449,8 @@ impl Questions {
     fn compile<'a>(&self, client: &Client<'_>, exports: &[Export<'a>], functions: &[Compiled<'a>], code: &mut Code, routines: Vec<Routine>) -> io::Result<()> {
         if routines.is_empty() { return Ok(()) }
         let (mut declarations, start) = (format!("{}{}", self.rules, code.front()), code.size());
-        for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i) { declarations += &natives(f, code) } }
+        // What a function calls has a name of its own. Only the code of the function and its tests need it here, and reading it takes a while.
+        for (i, f) in functions.iter().enumerate() { if routines.iter().any(|r| r.of == i && (r.guard || r.part == f.part())) { declarations += &natives(f, code) } }
         for (i, r) in routines.iter().enumerate() {
             let before: Vec<_> = r.calls.iter().filter_map(|&c| Some(code.called(c)?.written("Nil"))).collect();
             declarations += &format!("    fn outcome_{i} → Nat {{ Native::outcome(rules, tables, others, doors, [{}], {}, {start}, {}) }}\n", before.join(", "), r.guard, r.part);
