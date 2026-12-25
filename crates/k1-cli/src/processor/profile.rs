@@ -181,7 +181,8 @@ mod tests {
     /// The library has the numbers of these profiles too, for theorems and for the optimizer.
     #[test]
     fn the_library_has_the_same_speeds() {
-        let library = include_str!("../../../../lib/std/cost/processor.hthr");
+        // Where its lines break is up to `heather fmt`.
+        let library = include_str!("../../../../lib/std/cost/processor.hthr").split_whitespace().collect::<Vec<_>>().join(" ");
         for (name, _) in KNOWN {
             let line = format!("fn {name} → Speeds {{ {} }}", Profile::named(name).unwrap().speeds());
             assert!(library.contains(&line), "lib/std/cost/processor.hthr has no\n{line}");

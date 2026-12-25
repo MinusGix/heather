@@ -269,6 +269,12 @@ def pairs(tuples):
 def listed(numbers, size): return 'b"' + "".join("\\x%02x" % n for n in numbers + [0] * (size - len(numbers))) + '"'
 
 
+def function(name, bytes):
+    """As `heather fmt` lays it out: the body leaves the line of its head if both are too long."""
+    line = f"fn {name} → List<u8> {{ {bytes} }}"
+    return line if 4 + len(line) <= 120 else f"fn {name} → List<u8> {{\n        {bytes}\n    }}"
+
+
 text = f"""// Where each state of the automaton leads. Made by scripts/lexer-table from the table in token.hthr, and
 // `Automaton::right` says that it is right.
 import std::text::string;
@@ -286,10 +292,10 @@ namespace Automaton {{
     fn begun_behind → List<String> {{ [{", ".join(map(quoted, behind))}] }}
 
     // The state after the first character of a piece, for each letter.
-    fn first → List<u8> {{ {listed(first, 256)} }}
+    {function("first", listed(first, 256))}
 
     // The rule that can end in each state, or {NOTHING}.
-    fn last → List<u8> {{ {listed([ends(s) for s in states] + [NOTHING] * (256 - len(states)), 256)} }}
+    {function("last", listed([ends(s) for s in states] + [NOTHING] * (256 - len(states)), 256))}
 
     // No state tells the letters of a column apart.
     fn columns → List<String> {{
@@ -299,7 +305,7 @@ namespace Automaton {{
     }}
 
     // The column of each letter.
-    fn column → List<u8> {{ {listed([column[c] for c in letters], 256)} }}
+    {function("column", listed([column[c] for c in letters], 256))}
 
     // The next state, in a row for each state with a place for each column.
     fn rows → List<List<u8>> {{
@@ -309,7 +315,7 @@ namespace Automaton {{
     }}
 
     // For whole pieces: the column of each byte. Those outside of ASCII have the last one.
-    fn run_column → List<u8> {{ {listed(run_column, 256)} }}
+    {function("run_column", listed(run_column, 256))}
 
     // The different things that `column`, `first` and `run_column` have for a byte.
     fn run_kinds → List<(column: u8, first: u8, run_column: u8)> {{
@@ -319,10 +325,10 @@ namespace Automaton {{
     }}
 
     // The states that a longer text leads to and one character too. `run` knows them as {before} and so on.
-    fn again → List<u8> {{ {listed(again, len(again))} }}
+    {function("again", listed(again, len(again)))}
 
     // The rule that can end in each state of `run`.
-    fn run_last → List<u8> {{ {listed([ends(states[s]) for s in run_states] + [NOTHING] * (256 - len(run_states)), 256)} }}
+    {function("run_last", listed([ends(states[s]) for s in run_states] + [NOTHING] * (256 - len(run_states)), 256))}
 
     // The next state of `run`. Where a piece ends it is that of the next one, up to {begins}. 0 where `run` stops.
     fn run_rows → List<List<u8>> {{
