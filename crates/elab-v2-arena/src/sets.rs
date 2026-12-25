@@ -132,8 +132,14 @@ impl Elab<'_, '_> {
         }
         let mut found = self.meanings(sign)?;
         let at = [a, b];
+        if sign == notation::JOINED && let Some(t) = expected {
+            let mut fitting = found.clone();
+            self.keep_fitting(&mut fitting, 0, t, d)?;
+            if let [f] = fitting[..] { return self.multiplied(f.id, at.map(Factor::Open), at, Some(t), d) }
+        }
         let open = at.map(|x| self.only_listed(x));
         if open == [true, true] {
+            if sign == notation::JOINED && let Some(id) = self.module.joins_lists() { return self.multiplied(id, at.map(Factor::Open), at, None, d) }
             let Some(t) = expected.filter(|_| sign != WITHIN) else {
                 return Err(tactics::err(format!("nothing here says what `{sign}` joins, since `[…]` can be a list or a set. Write the type of one, as in `([1, 2]: FinSet<ℕ>)`")))
             };
