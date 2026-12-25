@@ -30,7 +30,9 @@ fn statements(files: &[files::Source], dir: &str) -> Found {
     let only = std::env::var("READ_BACK_ONLY").unwrap_or_default();
     let names: Vec<_> = build.modules.keys().filter(|name| name.starts_with(dir) && name.contains(&only)).collect();
     let (next, found) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
-    let width = thread::available_parallelism().map_or(4, usize::from);
+    // The tests here run at once, and each thread reserves 128 MiB for its stack. With 16
+    // threads for each test that alone was the 12 GiB that `scripts/test` allows.
+    let width = thread::available_parallelism().map_or(4, usize::from).min(6);
     thread::scope(|scope| for _ in 0..width {
         heather_k1::nesting::spawn(scope, || while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
             let rows = statements.read_back(name).unwrap_or_else(|e| panic!("{name}: {e}"));
