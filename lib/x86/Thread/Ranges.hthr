@@ -65,7 +65,7 @@ namespace Range {
     }
 
     // Two ranges are apart if each starts at least the other's size after the other's start.
-    theorem apart(r, s: Range, h: Le(r.size, Bits::toNat(s.start - r.start)), g: Le(s.size, Bits::toNat(r.start - s.start))): Apart(r, s) {
+    theorem apart(r, s: Range, h: Le(r.size, Bits::toNat(s.start - r.start)), g: Le(s.size, Bits::toNat(r.start - s.start))): r.Apart(s) {
         λ a x y => {
             have near: blt(Bits::toNat(a - r.start), Bits::toNat(s.start - r.start)) := leb_true(_, _, lt_of_lt_of_le(_, _, _, x, h));
             have far: blt(Bits::toNat(a - s.start), Bits::toNat(r.start - s.start)) := leb_true(_, _, lt_of_lt_of_le(_, _, _, y, g));
@@ -121,9 +121,9 @@ namespace Bytewise {
         })
     }
 
-    theorem write_elsewhere({ w: ℕ }, m: Bytewise, n: ℕ, la: Linear, x: Bits(w), r: Range, h: Range::Apart(Range::mk(la, n), r)): Agree(write(m, n, la, x), m, r) {
+    theorem write_elsewhere({ w: ℕ }, m: Bytewise, n: ℕ, la: Linear, x: Bits(w), r: Range, h: Range::mk(la, n).Apart(r)): m.write(n, la, x).Agree(m, r) {
         λ a in_ => {
-            have either: (b: Bool) → blt(Bits::toNat(a - la), n) = b → write(m, n, la, x)(a) = m(a) := λ b => match b {
+            have either: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m.write(n, la, x)(a) = m(a) := λ b => match b {
                 true => λ e => false_elim(h(a, le_of_leb(Succ(Bits::toNat(a - la)), n, e), in_)),
                 false => λ e => write_out(m, n, la, x, a, e)
             };
@@ -136,7 +136,7 @@ namespace Range {
     theorem begins(la: Linear, n: ℕ, h: Lt(0, n)): Range::mk(la, n).Has(la) { eq_subst_r(λ(x: Linear) => Range::mk(la, n).Has(x), Linear::plus_zero(la), at(la, n, 0, h)) }
 
     // The start of one of two ranges that are apart isn't in the other.
-    theorem far(x, y: Linear, n: ℕ, h: Apart(Range::mk(x, n), Range::mk(y, n))): ble(n, Bits::toNat(y - x)) {
+    theorem far(x, y: Linear, n: ℕ, h: Range::mk(x, n).Apart(Range::mk(y, n))): ble(n, Bits::toNat(y - x)) {
         match lt_or_ge(Bits::toNat(y - x), n) {
             Inl(near) => false_elim(h(y, near, begins(y, n, some_below(_, n, near)))),
             Inr(past) => leb_true(_, _, past)
@@ -144,5 +144,5 @@ namespace Range {
     }
 
     // What an instruction that copies `n` bytes asks for.
-    theorem both_far(src, dst: Linear, n: ℕ, h: Apart(Range::mk(src, n), Range::mk(dst, n))): (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) = true { eq_subst_r(λ(b: Bool) => (b && ble(n, Bits::toNat(src - dst))) = true, far(src, dst, n, h).symm, far(dst, src, n, swap(Range::mk(src, n), Range::mk(dst, n), h))) }
+    theorem both_far(src, dst: Linear, n: ℕ, h: Range::mk(src, n).Apart(Range::mk(dst, n))): (ble(n, Bits::toNat(dst - src)) && ble(n, Bits::toNat(src - dst))) = true { eq_subst_r(λ(b: Bool) => (b && ble(n, Bits::toNat(src - dst))) = true, far(src, dst, n, h).symm, far(dst, src, n, swap(Range::mk(src, n), Range::mk(dst, n), h))) }
 }

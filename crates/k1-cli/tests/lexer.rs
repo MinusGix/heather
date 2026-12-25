@@ -94,7 +94,7 @@ fn it_reads_what_the_rust_lexer_reads() {
     let kinds: Vec<_> = KINDS.split_whitespace().collect();
     for inputs in inputs.chunks(200) {
         let out = at.run(at.0.join("caller"), inputs).stdout;
-        let mut words = out.chunks_exact(8).map(|w| u64::from_le_bytes(w.try_into().unwrap()));
+        let mut words = out.as_chunks::<8>().0.iter().map(|w| u64::from_le_bytes(*w));
         for input in inputs {
             let text = fs::read_to_string(input).unwrap();
             let count = words.next().unwrap() as usize;

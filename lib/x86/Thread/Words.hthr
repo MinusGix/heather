@@ -22,9 +22,9 @@ namespace Bytewise {
     }
 
     // Storing back what was there changes nothing.
-    theorem write_back(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, a: Linear): write(m, n, la, word(m, w, n, la))(a) = m(a) {
+    theorem write_back(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, a: Linear): m.write(n, la, m.word(w, n, la))(a) = m(a) {
         let d := Bits::toNat(a - la);
-        have by_place: (b: Bool) → blt(d, n) = b → (if b { Bits::lane(word(m, w, n, la), 8, d) } else { m(a) }) = m(a) := λ b => match b {
+        have by_place: (b: Bool) → blt(d, n) = b → (if b { m.word(w, n, la).lane(8, d) } else { m(a) }) = m(a) := λ b => match b {
             true => λ e => word_lane(m, w, n, la, wide, d, le_of_leb(Succ(d), n, e)).trans(map_eq(m, _, _, Linear::reach(la, a))),
             false => λ _ => Refl()
         };

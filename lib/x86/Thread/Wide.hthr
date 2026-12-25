@@ -427,9 +427,9 @@ namespace Prog {
     theorem wants_write({ w: ℕ }, m: Bytewise, la: Linear, n: ℕ, v: Bits(w), small: Le(n, pow(2, 64))): Wants(m.write(n, la, v), la, n, v) { λ j l => Bytewise::write_in(m, n, la, v, j, l, small) }
 
     // Once each byte of the store is written, all that it changes is.
-    theorem written_full({ w: ℕ }, m: Bytewise, la: Linear, n: ℕ, v: Bits(w), wrote: List<Linear>, h: Written(la, n, wrote)): Full(m, Bytewise::write(m, n, la, v), wrote) {
+    theorem written_full({ w: ℕ }, m: Bytewise, la: Linear, n: ℕ, v: Bits(w), wrote: List<Linear>, h: Written(la, n, wrote)): Full(m, m.write(n, la, v), wrote) {
         λ a => {
-            have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = Bytewise::write(m, n, la, v)(a) ∨ Member<_>(a, wrote) := λ b => match b {
+            have by_place: (b: Bool) → blt(Bits::toNat(a - la), n) = b → m(a) = m.write(n, la, v)(a) ∨ Member<_>(a, wrote) := λ b => match b {
                 false => λ e => Inl(Bytewise::write_out(m, n, la, v, a, e).symm),
                 true => λ e => Inr(eq_subst_r(λ(a: Linear) => Member<_>(a, wrote), Linear::reach(la, a), h(Bits::toNat(a - la), le_of_leb(_, _, e))))
             };

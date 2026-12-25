@@ -99,7 +99,7 @@ namespace Vmcb {
 
     // What is marked clean and used is as this processor's last exit left it. Otherwise VMRUN is
     // undefined.
-    fn matchesCache(v: Vmcb, spare: Bool, cached: Option<Vmcb>) → Bool { List::all(markedClean(v, spare), λ y => Option::any(λ old => leavesOut(v, y.fst) || ((! leavesOut(old, y.fst)) && beq(Bits::field(v ⊕ old, 8 * y.fst, 8 * y.snd), 0)), cached)) }
+    fn matchesCache(v: Vmcb, spare: Bool, cached: Option<Vmcb>) → Bool { v.markedClean(spare).all(λ y => Option::any(λ old => v.leavesOut(y.fst) || ((! old.leavesOut(y.fst)) && beq(Bits::field(v ⊕ old, 8 * y.fst, 8 * y.snd), 0)), cached)) }
 
     // Where the maps of ports and MSRs end.
     fn mapEnds(v: Vmcb) → List<ℕ> { List::map(A = ℕ × ℕ, λ x => (v.frame(x.fst) + x.snd) * Address::pageBytes, [(Vmcb::iopmBase, 3), (Vmcb::msrpmBase, 2)]) }

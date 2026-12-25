@@ -259,17 +259,17 @@ namespace Elf {
 
     theorem word_found(ws: List<Bits(64)>, at_: ℕ → Bits(64), gives: Native::ForEach(6, λ i => at_(Native::nth_place([4, 3, 2, 1, 5, 6])(i)) = Native::word_at(ws, i)), { own: Rights }, f: Native::Frame(own), n, k: ℕ, m: Bytewise): ∀ i < 6, (Native::entered(f, at_, Native::bare(m))).at(Native::seen_inside(n, Native::nth_place([4, 3, 2, 1, 5, 6].append(Native::places_from(k)(15)))(i))) = Native::word_at(ws, i) { Native::for_each(6, λ i => (Native::entered(f, at_, Native::bare(m))).at(Native::seen_inside(n, Native::nth_place([4, 3, 2, 1, 5, 6].append(Native::places_from(k)(15)))(i))) = Native::word_at(ws, i), gives) }
 
-    fn hands_over({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, { base: Linear }, { under: ℕ }, g: Native::Routine, few: Native::args_count(g) <= 6, fits: Native::results_count(g) <= 9, vs: Native::Vals(g.params), { x: View }, h: Ready(own, tables, base, buffer_bytes(g.params)(vs), under, call_slots(facts, tables, g), x), kept: Native::changing(facts.wrote)(0) = false, s: Native::Mach, w: View, now: Native::Holds(own, h.outer(), s, w), plain: only_data(g.params), mem: s.mem.bytes = x.mem, gives: Native::ForEach(6, λ i => s.at(Native::nth_place([4, 3, 2, 1, 5, 6])(i)) = Native::word_at(words_for(g, vs), i)), back, to: Linear, low: Native::Low(back)) → Native::HandedOver(own, h.inner(), facts.layout(tables), g, base, to, vs, back, s.at, View::called(w, back, to)) {
+    fn hands_over({ own: Rights }, facts: Native::Facts, { tables: List<u8> }, { base: Linear }, { under: ℕ }, g: Native::Routine, few: Native::args_count(g) <= 6, fits: Native::results_count(g) <= 9, vs: Native::Vals(g.params), { x: View }, h: Ready(own, tables, base, buffer_bytes(g.params)(vs), under, call_slots(facts, tables, g), x), kept: Native::changing(facts.wrote)(0) = false, s: Native::Mach, w: View, now: Native::Holds(own, h.outer(), s, w), plain: only_data(g.params), mem: s.mem.bytes = x.mem, gives: Native::ForEach(6, λ i => s.at(Native::nth_place([4, 3, 2, 1, 5, 6])(i)) = Native::word_at(words_for(g, vs), i)), back, to: Linear, low: Native::Low(back)) → Native::HandedOver(own, h.inner(), facts.layout(tables), g, base, to, vs, back, s.at, w.called(back, to)) {
         let f := h.inner();
         let o := facts.layout(tables);
         let n := facts.slots;
         let buffers := buffer_bytes(g.params)(vs);
-        let c := View::called(w, back, to);
-        have down_: View::down(w) = Native::slot_at(f, n) := down_there(facts, g, few, fits, h, w, now.sp);
+        let c := w.called(back, to);
+        have down_: w.down() = Native::slot_at(f, n) := down_there(facts, g, few, fits, h, w, now.sp);
         have none_over: (o.conv(g)).over = 0 := nothing_on_stack(g, few, fits);
-        have as_before: ((a: Linear) → (Range::Has(Native::frame_range(f), a) → Empty) → c.mem(a) = x.mem(a)) := λ a out => {
-            have not_pushed: Range::Has(Range::mk(View::down(w), 8), a) → Empty := λ bad => out(Native::slot_inside(f, n, Native::return_slot(n, (o.conv(g)).over), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_, bad)));
-            Bytewise::write_out(w.mem, 8, View::down(w), back, a, leb_false(_, _, Native::not_has(_, 8, not_pushed))).trans(now.mem(a, λ bad => out(eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad))).trans(map_eq(λ(m: Bytewise) => m(a), _, _, mem)))
+        have as_before: ((a: Linear) → (Native::frame_range(f).Has(a) → Empty) → c.mem(a) = x.mem(a)) := λ a out => {
+            have not_pushed: Range::mk(w.down(), 8).Has(a) → Empty := λ bad => out(Native::slot_inside(f, n, Native::return_slot(n, (o.conv(g)).over), a, eq_subst_r(λ(p: Linear) => Range::mk(p, 8).Has(a), down_, bad)));
+            Bytewise::write_out(w.mem, 8, w.down(), back, a, leb_false(_, _, Native::not_has(_, 8, not_pushed))).trans(now.mem(a, λ bad => out(eq_subst_l(λ(r: Range) => r.Has(a), same_stack(h), bad))).trans(map_eq(λ(m: Bytewise) => m(a), _, _, mem)))
         };
         have tables_there: (∀ i < tables.len(), c.mem(Native::constant_at(base, i)) = Native::word_at(tables, i)) := λ i small => as_before(_, λ bad => h.tables_out(_, bad, Range::at(base, tables.len(), i, small))).trans(h.tables_there(i, small));
         have buffers_there: (∀ i < buffers.len(), c.mem(Native::constant_at(buffers_at, i)) = Native::word_at(buffers, i)) := λ i small => as_before(_, λ bad => h.data_out(_, bad, buffers_place(buffers, _, Range::at(buffers_at, buffers.len(), i, small)))).trans(h.buffers_there(i, small));
@@ -290,9 +290,9 @@ namespace Elf {
     theorem not_both(m, n: ℕ, h: 18446744073709551544 <= m, g: m < n, k: 72 + n < pow(2, 64)): Empty { by omega }
 
     // The room for the registers comes before the buffers.
-    theorem buffers_later(buffers: List<u8>, few: kept_size + buffers.len() < pow(2, 64)): Range::Apart(Range::mk(home, kept_size), Range::mk(buffers_at, buffers.len())) {
+    theorem buffers_later(buffers: List<u8>, few: kept_size + buffers.len() < pow(2, 64)): Range::mk(home, kept_size).Apart(Range::mk(buffers_at, buffers.len())) {
         λ a x y => {
-            have far: 18446744073709551544 <= Bits::toNat(a - buffers_at) := eq_subst_l(λ(d: Bits(64)) => 18446744073709551544 <= Bits::toNat(d), further(a, home, BitVec::ofNat(72)), le_of_leb(_, _, wraps(a - home, leb_true(_, _, x))));
+            have far: 18446744073709551544 <= Bits::toNat(a - buffers_at) := eq_subst_l(λ(d: Bits(64)) => 18446744073709551544 <= d.toNat(), further(a, home, BitVec::ofNat(72)), le_of_leb(_, _, wraps(a - home, leb_true(_, _, x))));
             not_both(_, _, far, y, few)
         }
     }

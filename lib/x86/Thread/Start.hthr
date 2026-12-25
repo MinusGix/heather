@@ -310,7 +310,7 @@ theorem Range::Only::finds({ r: Range }, { own: Rights }, { mem, mem': Bytewise 
 // The `n` bytes below RSP are one place for a program to write to. It finds everything else as it was.
 fn View::below(v: View, n: ℕ) → Range { Range(start = v.gpr.rsp + Asm::back(n), size = n) }
 
-theorem Linux::Begins::far({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: ℕ, few: n <= program.room, la: Linear, above: ¬(stack.low <= Bits::toNat(la) ∧ Bits::toNat(la) < stack.top())): Linux::Fills::within(v.gpr.rsp + Asm::back(n), n, la) = false {
+theorem Linux::Begins::far({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: ℕ, few: n <= program.room, la: Linear, above: ¬(stack.low <= la.toNat() ∧ la.toNat() < stack.top())): Linux::Fills::within(v.gpr.rsp + Asm::back(n), n, la) = false {
     match inside: Linux::Fills::within(v.gpr.rsp + Asm::back(n), n, la) {
         false => Refl(),
         true => false_elim(above(begins.below(n, few, la, le_of_leb(_, _, inside))))

@@ -336,11 +336,19 @@ def here():
     print(said.splitlines()[-1] + f"\nwrote {out.relative_to(ROOT)}")
 
 
+def plain(text):
+    """The same with each long `nop` as single ones. How a gap is filled differs from one assembler to the next."""
+    head, _, code = text.rpartition("\n\n")
+    try: code = bytes.fromhex(code)
+    except ValueError: return text
+    long = rb"\x66*\x2e?\x0f\x1f(?:\x00|\x40.|\x44..|\x80.{4}|\x84.{5})|\x66\x90"
+    return head, re.sub(long, lambda m: b"\x90" * len(m[0]), code, flags=re.S)
+
 def encode(check):
     """The last column of loops.txt: each line in bytes, as an assembler makes them."""
     def put(path, text):
         if not check: path.write_text(text)
-        elif path.read_text() != text: raise SystemExit(f"{path.relative_to(ROOT)} has other bytes than its instructions: run scripts/clock --encode")
+        elif plain(path.read_text()) != plain(text): raise SystemExit(f"{path.relative_to(ROOT)} has other bytes than its instructions: run scripts/clock --encode")
     place, title, lines = OUT / "encode", None, []
     place.mkdir(parents=True, exist_ok=True)
     for line in (PROFILES / "loops.txt").read_text().splitlines():

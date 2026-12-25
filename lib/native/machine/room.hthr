@@ -79,29 +79,51 @@ namespace Native {
         width: Width,
         count: ℕ,
         // Whether it gets its arguments, too. Linux has them on the stack.
-        args: Bool
+        args: Bool,
+        // A second row, of bytes. Only a program that has a first one has it.
+        behind: ℕ
     }
 
-    fn Room::none → Room { Room::mk(Width::w8, 0, false) }
+    fn Room::none → Room { Room::mk(Width::w8, 0, false, 0) }
+
+    fn Room::second(r: Room) → ℕ {
+        match r.count {
+            0 => 0,
+            _ + 1 => r.behind
+        }
+    }
 
     fn Room::bytes(r: Room) → ℕ { r.count * bytes_of(r.width) }
 
-    // In front of it there are 252 MiB for the program itself.
+    // In front of both there are 251 MiB for the program itself.
     fn room_at → ℕ { 0x1000_0000 }
 
     fn room_start → Linear { BitVec::ofNat(room_at) }
 
+    // The second row is always in the same place, too, so it has at most 1 MiB. Nobody knows what is in it: with arguments,
+    // the first eight bytes are the address of the stack.
+    fn second_at → ℕ { 0x0FF0_0000 }
+
+    fn second_start → Linear { BitVec::ofNat(second_at) }
+
     // ## In front of the call
-    // The routine gets the row as a C function would: its address and its length are the first
-    // two arguments.
-    fn setup(r: Room) → List<Instr> {
-        match r.count {
+    // The routine gets a row as a C function would: its address and its length are two arguments, for the first
+    // row and then for the second.
+    fn setup_second(r: Room) → List<Instr> {
+        match r.behind {
             0 => [],
-            _ + 1 => [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, r.count)]
+            _ + 1 => [Asm::movImm(Size::b32, Gpr::rdx, second_at), Asm::movImm(Size::b32, Gpr::rcx, r.behind)]
         }
     }
 
-    // The row is in the arguments, if there is one.
+    fn setup(r: Room) → List<Instr> {
+        match r.count {
+            0 => [],
+            _ + 1 => [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, r.count)] ++ setup_second(r)
+        }
+    }
+
+    // The first row is in the arguments, if there is one.
     fn Passed(r: Room, w: View) → Sort {
         match r.count {
             0 => Unit,
@@ -109,13 +131,28 @@ namespace Native {
         }
     }
 
-    // The registers with the stack, `n` bytes of it.
+    // And so is the second.
+    fn SecondPassed(r: Room, w: View) → Sort {
+        match r.count {
+            0 => Unit,
+            _ + 1 => match r.behind {
+                0 => Unit,
+                _ + 1 => (w.gpr.rdx = second_start) × (w.gpr.rcx = BitVec::ofNat(r.behind))
+            }
+        }
+    }
+
+    // The registers with the stack, `n` bytes of it. Its address is there twice, as a word and as the start of a buffer. With
+    // two rows there are only two registers left, and the word is in the second row.
     fn ArgsPassed(r: Room, w: View, n: ℕ) → Sort {
         match r.args {
             false => Unit,
             true => match r.count {
                 0 => (w.gpr.rdi = w.gpr.rsp) × (w.gpr.rsi = w.gpr.rsp) × (w.gpr.rdx = bv(n, 64)),
-                _ + 1 => (w.gpr.rdx = w.gpr.rsp) × (w.gpr.rcx = w.gpr.rsp) × (w.gpr.r8 = bv(n, 64))
+                _ + 1 => match r.behind {
+                    0 => (w.gpr.rdx = w.gpr.rsp) × (w.gpr.rcx = w.gpr.rsp) × (w.gpr.r8 = bv(n, 64)),
+                    _ + 1 => (w.gpr.r8 = w.gpr.rsp) × (w.gpr.r9 = bv(n, 64))
+                }
             }
         }
     }
@@ -126,33 +163,82 @@ namespace Native {
         sp: w.gpr.rsp = v.gpr.rsp,
         mem: w.mem = v.mem,
         passed: Passed(r, w),
+        second: SecondPassed(r, w),
         args: (n: ℕ) → ArgsPassed(r, v, n) → ArgsPassed(r, w, n)
     }
 
     theorem small_word(n: ℕ, small: n < pow(2, 32)): Bits::zext(64, BitVec::ofNat(n, n := 32)) = BitVec::ofNat(n) { map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, n, small)) }
 
-    // The registers of the arguments behind a memory.
-    fn SameThree(v, w: View) → Sort { (w.gpr.rdx = v.gpr.rdx) × (w.gpr.rcx = v.gpr.rcx) × (w.gpr.r8 = v.gpr.r8) }
+    // The registers of what comes behind the first row, and of the arguments behind both.
+    struct SameBehind(v, w: View) {
+        sp: w.gpr.rsp = v.gpr.rsp,
+        mem: w.mem = v.mem,
+        r8: w.gpr.r8 = v.gpr.r8,
+        r9: w.gpr.r9 = v.gpr.r9
+    }
 
-    theorem args_kept(width: Width, k: ℕ, args: Bool, v, w: View, sp: w.gpr.rsp = v.gpr.rsp, same: SameThree(v, w), n: ℕ, h: ArgsPassed(Room::mk(width, Succ(k), args), v, n)): ArgsPassed(Room::mk(width, Succ(k), args), w, n) {
+    struct FirstSet(count: ℕ, v, w: View) {
+        same: SameBehind(v, w),
+        rdi: w.gpr.rdi = room_start,
+        rsi: w.gpr.rsi = BitVec::ofNat(count),
+        rdx: w.gpr.rdx = v.gpr.rdx,
+        rcx: w.gpr.rcx = v.gpr.rcx
+    }
+
+    struct SecondSet(start, n: ℕ, v, w: View) {
+        same: SameBehind(v, w),
+        rdi: w.gpr.rdi = v.gpr.rdi,
+        rsi: w.gpr.rsi = v.gpr.rsi,
+        rdx: w.gpr.rdx = BitVec::ofNat(start),
+        rcx: w.gpr.rcx = BitVec::ofNat(n)
+    }
+
+    theorem first_runs(own: Rights, sound: Rights::Sound(own), count: ℕ, small: count < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)]))): Eventually(own, λ w => FirstSet(count, v, w) × (w.rip = past_lines(la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)]))), v) {
+        let i := Asm::movImm(Size::b32, Gpr::rdi, room_at);
+        let j := Asm::movImm(Size::b32, Gpr::rsi, count);
+        let one := two_parts(own, la, [i], [j], there);
+        let P1 := λ(w: View) => FirstSet(count, v, w with { gpr = w.gpr with { rsi = BitVec::ofNat(count) } });
+        Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), FirstSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), small_word(room_at, le_of_leb(_, _, Refl())), Refl(), Refl(), Refl()))), λ x h => line_does(own, sound, λ w => FirstSet(count, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), FirstSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, small_word(count, small), h.fst.rdx, h.fst.rcx))))
+    }
+
+    theorem second_runs(own: Rights, sound: Rights::Sound(own), start, n: ℕ, at_most: start < pow(2, 32), small: n < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)]))): Eventually(own, λ w => SecondSet(start, n, v, w) × (w.rip = past_lines(la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)]))), v) {
+        let i := Asm::movImm(Size::b32, Gpr::rdx, start);
+        let j := Asm::movImm(Size::b32, Gpr::rcx, n);
+        let one := two_parts(own, la, [i], [j], there);
+        let P1 := λ(w: View) => SecondSet(start, n, v, w with { gpr = w.gpr with { rcx = BitVec::ofNat(n) } });
+        Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), SecondSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), Refl(), Refl(), small_word(start, at_most), Refl()))), λ x h => line_does(own, sound, λ w => SecondSet(start, n, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), SecondSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, h.fst.rsi, h.fst.rdx, small_word(n, small)))))
+    }
+
+    theorem args_kept(width: Width, k: ℕ, args: Bool, count: ℕ, v, w: View, h: FirstSet(count, v, w), n: ℕ, a: ArgsPassed(Room::mk(width, Succ(k), args, 0), v, n)): ArgsPassed(Room::mk(width, Succ(k), args, 0), w, n) {
         match args {
             false => (),
-            true => (Eq::trans(same.fst, Eq::trans(h.fst, sp)), (Eq::trans(same.snd.fst, Eq::trans(h.snd.fst, sp)), same.snd.snd.trans(h.snd.snd)))
+            true => (h.rdx.trans(a.fst.trans(h.same.sp.symm)), (h.rcx.trans(a.snd.fst.trans(h.same.sp.symm)), h.same.r8.trans(a.snd.snd)))
         }
     }
 
-    theorem setup_runs(own: Rights, sound: Rights::Sound(own), r: Room, small: r.count < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(setup(r)))): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
+    theorem args_kept_behind(width: Width, k, j: ℕ, args: Bool, v, w: View, h: SameBehind(v, w), n: ℕ, a: ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), v, n)): ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), w, n) {
+        match args {
+            false => (),
+            true => (h.r8.trans(a.fst.trans(h.sp.symm)), h.r9.trans(a.snd))
+        }
+    }
+
+    theorem SameBehind::then({ u, v, w: View }, g: SameBehind(u, v), h: SameBehind(v, w)): SameBehind(u, w) { SameBehind::mk(h.sp.trans(g.sp), h.mem.trans(g.mem), h.r8.trans(g.r8), h.r9.trans(g.r9)) }
+
+    theorem setup_runs(own: Rights, sound: Rights::Sound(own), r: Room, small: r.count < pow(2, 32), behind: r.second() < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(setup(r)))): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
         match r {
-            Room::mk(width, count, args) => match count {
-                0 => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), (), λ _ h => h)),
-                n + 1 => {
-                    let count := Succ(n);
-                    let i := Asm::movImm(Size::b32, Gpr::rdi, room_at);
-                    let j := Asm::movImm(Size::b32, Gpr::rsi, count);
-                    let one := two_parts(own, la, [i], [j], there);
-                    let P1 := λ(w: View) => (w.gpr.rsp = v.gpr.rsp) × (w.gpr.rdi = room_start) × (w.mem = v.mem) × SameThree(v, w);
-                    let P2 := λ(w: View) => (w.gpr.rsp = v.gpr.rsp) × (w.gpr.rdi = room_start) × (w.gpr.rsi = Bits::zext(64, BitVec::ofNat(count, n := 32))) × (w.mem = v.mem) × SameThree(v, w);
-                    Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), (Refl(), (small_word(room_at, le_of_leb(_, _, Refl())), (Refl(), (Refl(), (Refl(), Refl()))))))), λ x h => Eventually::weaken(line_does(own, sound, P2, x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), (h.fst.fst, (h.fst.snd.fst, (Refl(), (h.fst.snd.snd.fst, h.fst.snd.snd.snd)))))), λ z e => WithRoom::mk(e.snd, e.fst.fst, e.fst.snd.snd.snd.fst, (e.fst.snd.fst, e.fst.snd.snd.fst.trans(small_word(count, small))), args_kept(width, n, args, v, z, e.fst.fst, e.fst.snd.snd.snd.snd))))
+            Room::mk(width, count, args, more) => match count {
+                0 => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), (), (), λ _ h => h)),
+                n + 1 => match more {
+                    0 => Eventually::weaken(first_runs(own, sound, Succ(n), small, v, la, at_, there), λ w h => WithRoom::mk(h.snd, h.fst.same.sp, h.fst.same.mem, (h.fst.rdi, h.fst.rsi), (), args_kept(width, n, args, Succ(n), v, w, h.fst))),
+                    k + 1 => {
+                        let r := Room::mk(width, Succ(n), args, Succ(k));
+                        let two := two_parts(own, la, [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, Succ(n))], setup_second(r), there);
+                        Eventually::then(first_runs(own, sound, Succ(n), small, v, la, at_, two.fst), λ x h => Eventually::weaken(second_runs(own, sound, second_at, Succ(k), le_of_leb(_, _, Refl()), behind, x, _, h.snd, two.snd), λ w g => {
+                            let same := SameBehind::then(h.fst.same, g.fst.same);
+                            WithRoom::mk(g.snd, same.sp, same.mem, (g.fst.rdi.trans(h.fst.rdi), g.fst.rsi.trans(h.fst.rsi)), (g.fst.rdx, g.fst.rcx), args_kept_behind(width, n, k, args, v, w, same))
+                        }))
+                    }
                 }
             }
         }

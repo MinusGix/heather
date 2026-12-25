@@ -56,6 +56,8 @@ pub(super) struct Cases {
     pub extra: Vec<Src>,
 }
 
+const REST: &str = "this goes through a list, one item after the other, with a call for the rest. Use a loop over its places";
+
 /// What comes after a `let`: a body, whose innermost variable is the value. In a
 /// block the value is written out instead, in the `let`s that follow and in the
 /// value of the block, which is then the body.
@@ -168,8 +170,8 @@ impl Reader<'_, '_, '_> {
             let x = self.t.term(arg)?;
             if self.t.el.a.is_closed(x) && let Some(x) = self.decided(x)? { return Ok(x) }
         }
-        // An arm can be handed the result for the rest of a list, and not use it.
-        if later.value.is_none() && !self.asks(later.body, 0)? && self.runs(ty)? { return self.t.term(arg) }
+        // What a pattern binds and nobody uses has no code.
+        if later.value.is_none() && !self.is_used(later.body)? && self.runs(ty)? { return self.t.term(arg) }
         // A choice that is only matched on, right away, needs no tag.
         if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
             let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
@@ -184,6 +186,10 @@ impl Reader<'_, '_, '_> {
         let key = self.key(x)?;
         self.held(key)
     }
+
+    /// Whether the body of a function needs its argument when it runs. A match on the rest of a list doesn't: it asks for
+    /// the places of the whole one, as [Self::by_places] says.
+    fn is_used(&mut self, body: Local) -> Result<bool> { self.asks_for(body, 0, true) }
 
     /// The values of a row of `let`s, and then what comes after them.
     fn one_by_one(&self, mut lets: Local, end: Local) -> Vec<Local> {
@@ -377,10 +383,23 @@ impl Reader<'_, '_, '_> {
 
     /// Whether `x` can ask for its variable `i` when it runs. A match can be handed what
     /// is in scope around it, and that counts only if one of its arms uses it.
-    fn asks(&mut self, x: Local, i: u32) -> Result<bool> {
+    fn asks(&mut self, x: Local, i: u32) -> Result<bool> { self.asks_for(x, i, false) }
+
+    /// The same, where a match on the variable itself can count as none, if that is a list.
+    fn asks_for(&mut self, x: Local, i: u32, places: bool) -> Result<bool> {
+        if self.t.el.a.loose(x) <= i { return Ok(false) }
+        if let Some(&known) = self.asked.get(&(x, i, places)) { return Ok(known) }
+        let known = self.does_ask(x, i, places)?;
+        self.asked.insert((x, i, places), known);
+        Ok(known)
+    }
+
+    fn does_ask(&mut self, x: Local, i: u32, places: bool) -> Result<bool> {
         if !self.t.el.a.depends_on(x, i, self.t.d)? { return Ok(false) }
         let (h, mut args) = self.t.el.a.head_args(x);
         let arms = match h {
+            // What type it takes doesn't matter when it runs.
+            N::Lam(_, body) if args.is_empty() => return self.asks_for(body, i + 1, places),
             N::Lam(..) => vec![(self.t.put(h)?, 0)],
             N::ElimNat(_, zero, next, n) if !self.t.el.a.depends_on(n, i, self.t.d)? => vec![(zero, 0), (next, 2)],
             N::Rec(id, _) if let Some(&family) = self.t.el.module.recursors.get(&id) => {
@@ -390,18 +409,22 @@ impl Reader<'_, '_, '_> {
                 let count = first + ctors + shape.indices + 1;
                 if args.len() < count { return Ok(true) }
                 let arms = (0..ctors).map(|k| (args[first + k], shape.inputs_of(k))).collect();
-                if self.t.el.a.depends_on(args[count - 1], i, self.t.d)? { return Ok(true) }
+                let on = args[count - 1];
+                if !(places && family == self.list && self.t.el.a.get(on) == N::Var(i)) && self.t.el.a.depends_on(on, i, self.t.d)? { return Ok(true) }
                 args.drain(..count);
                 arms
             }
             _ => return Ok(true),
         };
-        for (mut arm, inputs) in arms {
-            if self.t.el.a.depends_on(arm, i, self.t.d)? { return Ok(true) }
-            for k in 0..inputs + args.len() {
-                let N::Lam(_, body) = self.t.el.a.get(arm) else { return Ok(true) };
-                if k >= inputs && self.t.el.a.depends_on(args[k - inputs], i, self.t.d)? && self.asks(body, 0)? { return Ok(true) }
-                arm = body;
+        for (arm, inputs) in arms {
+            let (mut body, mut under) = (arm, 0);
+            while under < inputs + args.len() && let N::Lam(_, inner) = self.t.el.a.get(body) { (body, under) = (inner, under + 1); }
+            if self.asks_for(body, i + under as u32, places)? { return Ok(true) }
+            for (k, &x) in args.iter().enumerate() {
+                if !self.t.el.a.depends_on(x, i, self.t.d)? { continue }
+                // It is variable `under - 1 - at` of the body, unless that isn't written out so far.
+                let at = inputs + k;
+                if at >= under || self.asks_for(body, (under - 1 - at) as u32, places)? { return Ok(true) }
             }
         }
         Ok(false)
@@ -654,42 +677,76 @@ impl Reader<'_, '_, '_> {
         Ok(Some(View::Make { head: self.t.put(h)?, params, fields }))
     }
 
-    /// A match on something that an equation about `f(e)` is for. This match is the `f`, and the equation says when `e`
-    /// is which constructor, as `if k < n { f([x, ..rest]) } else { f([]) }`.
-    #[allow(clippy::too_many_arguments)]
-    fn match_in_cases(&mut self, key: Key, family: u32, rec: Local, motive: Local, arms: &[Src], on: &Src, e: &mut Exp) -> Result<Option<View>> {
-        if family != self.list || self.matches.is_empty() { return Ok(None) }
-        let mut x = self.t.term(on)?;
-        // The function in a named value stands below the variables that it is over.
-        while let Some(v) = self.t.as_fun(x) {
-            let mut body = v.f;
-            for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return Ok(None) }; body = b; }
-            x = self.t.term(&Src { x: body, env: None, level: v.level, of: None })?;
+    /// For a match on a list that has a length and places at run time: the equation that asks for these.
+    ///
+    /// `[x, ..rest]` is a list with 1 item or more. `x` is `xs[0]`, and `rest` is `drop(xs, 1)`. So a match on `rest`
+    /// asks for `xs[1]`, and nothing is taken apart.
+    fn by_places(&mut self, rec: Local, front: &[Local], arms: &[Src], on: &Src, e: &mut Exp, line: &mut Line) -> Result<Option<(Rc<Rule>, forms::Found)>> {
+        let &[item, motive] = front else { return Ok(None) };
+        // What it gives may mention the list only in what an equal type of the elaborator has left.
+        let motive = self.t.written(motive, &mut HashMap::default())?;
+        let N::Lam(_, gives) = self.t.el.a.get(motive) else { return Ok(None) };
+        if self.t.el.a.depends_on(gives, 0, self.t.d)? { return Ok(None) }
+        // The first places can be gone already.
+        let (mut xs, mut from) = (self.t.term(on)?, 0);
+        let dropped = self.t.known("List::drop")?;
+        loop {
+            xs = self.t.without_name(xs)?;
+            let (N::Global(id, _), args) = self.t.el.a.head_args(xs) else { break };
+            if id != dropped || args.len() != 3 { break }
+            let Some(k) = self.literal(args[2])? else { break };
+            (xs, from) = (args[1], from + k);
         }
-        let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { return Ok(None) };
-        let Some(rule) = self.matches.get(&id).cloned() else { return Ok(None) };
-        let args: Vec<_> = args.into_iter().map(|a| self.t.src(a)).collect();
-        let Some(mut found) = self.applies(&rule, &args)? else { return Ok(None) };
-        // The type of the result, which must not say what is matched on.
-        let N::Lam(list, mut ty) = self.t.el.a.get(motive) else { return Ok(None) };
-        let extra = Self::take(e, e.args.len()).iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+        if matches!(self.machine(item)?, Some(Ty::Word(_))) {
+            if from == 0 {
+                match self.reading(on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line))? {
+                    View::Make { .. } => return Ok(None),
+                    View::Held(held) => xs = self.held(held.term)?,
+                    _ => {}
+                }
+                // A list that is written out is taken apart here, and not when the program runs.
+                if self.t.el.a.is_closed(xs) { return Ok(None) }
+            }
+        } else if !self.has_length(item, xs)? { return Ok(None) }
+        // What it gives for the rest is the third argument of the second arm.
+        let (mut arm, mut under) = (arms[1].x, 0);
+        while let N::Lam(_, inner) = self.t.el.a.get(arm) { (arm, under) = (inner, under + 1); }
+        if under >= 3 && self.asks(arm, under - 3)? {
+            self.read_at(on);
+            return self.refuse(xs, REST)
+        }
+        let mut ty = self.t.lower(gives, 1, 0)?;
+        // What the result is applied to is a part of what is done with the list.
+        let extra = Self::take(e, e.args.len()).iter().map(|x| self.t.term(x)).collect::<Result<Vec<_>>>()?;
+        for &x in &extra {
+            let open = self.t.whnf(ty)?;
+            let N::Pi(_, b) = self.t.el.a.get(open) else { return Err(err("`read`: a match is applied to too much")) };
+            ty = self.t.sub(b, x)?;
+        }
         let mut f = rec;
         for a in arms { let a = self.t.term(a)?; f = self.t.apply(f, &[a])?; }
-        let last = self.t.var(0)?;
+        let list = self.t.known("List")?;
+        let list = self.t.global_id(list)?;
+        let list = self.t.apply(list, &[item])?;
+        self.t.ctx.push(list);
+        let mut all = vec![self.t.var(0)?];
+        for &x in &extra { all.push(self.t.shift(x, 1)?); }
         f = self.t.shift(f, 1)?;
-        f = self.t.apply(f, &[last])?;
-        for &a in &extra {
-            let a = self.t.shift(a, 1)?;
-            f = self.t.apply(f, &[a])?;
-            let N::Pi(_, b) = self.t.el.a.get(ty) else { return self.refuse(x, "this match gives a function, and it isn't written out which one") };
-            ty = self.t.sub(b, a)?;
+        f = self.t.apply(f, &all)?;
+        let f = self.t.leave(f)?;
+        let (name, k) = if from == 0 { ("Form::match_first", None) } else { ("Form::match_from", Some(self.t.number(from as usize)?)) };
+        let found = [item, ty, f, xs].into_iter().chain(k).map(|x| Some(self.t.src(x))).collect();
+        Ok(Some((self.named_rule(name)?, found)))
+    }
+
+    /// Whether a word holds the length of this list, though no register holds the list.
+    fn has_length(&mut self, item: Local, xs: Local) -> Result<bool> {
+        let len = self.t.known("List::len")?;
+        let args = [self.t.src(item), self.t.src(xs)];
+        for rule in self.rules.get(&len).cloned().unwrap_or_default() {
+            if matches!(rule.does, forms::Does::Holds { .. }) && self.applies(&rule, &args)?.is_some() { return Ok(true) }
         }
-        if self.t.el.a.depends_on(ty, 0, self.t.d)? { return self.refuse(x, "the type of what this match gives depends on what is matched on") }
-        let ty = self.t.sub(ty, x)?;
-        let f = self.t.lam(list, f)?;
-        let [r, any] = rule.any.unwrap();
-        (found[r], found[any]) = (Some(self.t.src(ty)), Some(self.t.src(f)));
-        Ok(Some(View::Run(key, Run::Same(rule, found))))
+        Ok(false)
     }
 
     fn matched(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
@@ -712,7 +769,9 @@ impl Reader<'_, '_, '_> {
         let front = front.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let rec = self.t.term(&head)?;
         let rec = self.t.apply(rec, &front)?;
-        if let Some(view) = self.match_in_cases(key, family, rec, front[params], &arms, &on, e)? { return Ok(Some(view)) }
+        if family == self.list && let Some((rule, found)) = self.by_places(rec, &front, &arms, &on, e, line)? {
+            return Ok(Some(View::Run(key, Run::Same(rule, found))))
+        }
         let mut view = self.reading(&on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line))?;
         // From here on, a message is about what is matched on.
         self.read_at(&on);

@@ -33,7 +33,7 @@ import std::memory::examples::primes;
 import self::in_room;
 
 namespace Native {
-    fn heap_words → Room { Room::mk(Width::w64, 8192, false) }
+    fn heap_words → Room { Room::mk(Width::w64, 8192, false, 0) }
 
     fn primes_parts → List<Part> { [part(write::native), part(write_errors::native), part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(heap_run::native), part(heap_take_run::native), part(heap_give_run::native), part(new_heap::native), part(fixed_new::native), part(room_take::native), part(room_give::native), part(fixed_copy::native), part(heap_push::native), part(new_room::native), part(divided::native), part(digit::native), part(number::native), part(print_in_room::native), part(main_on::native)] }
 

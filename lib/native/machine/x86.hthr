@@ -195,14 +195,14 @@ namespace Native {
             load(size, d, r) => match fine.snd {
                 Inl(mine) => had((fine.fst, mine)),
                 Inr(l) => {
-                    let q := Range::mk(ref_address(s, r), Size::bytes(size));
+                    let q := Range::mk(ref_address(s, r), size.bytes());
                     ins_runs_later(f, q, Ins::load(size, d, r), la, s, v, l, (fine.fst, (λ a in_ => Inr(Rights::or_right(_, _, leb_true(_, _, in_))), l.outside)), h, at_, there)
                 }
             },
             store(size, r, a) => match fine.snd {
                 Inl(mine) => had((fine.fst, mine)),
                 Inr(l) => {
-                    let q := Range::mk(ref_address(s, r), Size::bytes(size));
+                    let q := Range::mk(ref_address(s, r), size.bytes());
                     ins_runs_later(f, q, Ins::store(size, r, a), la, s, v, l, (fine.fst, (λ a in_ => Rights::or_right(_, _, leb_true(_, _, in_)), l.outside)), h, at_, there)
                 }
             },

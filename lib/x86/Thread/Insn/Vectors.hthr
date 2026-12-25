@@ -245,7 +245,7 @@ namespace Follows {
         }
     }
 
-    theorem write_same(m, m': Bytewise, h: SameBytes(m, m'), { k: ℕ }, n: ℕ, la: Linear, x: Bits(k)): SameBytes(Bytewise::write(m, n, la, x), Bytewise::write(m', n, la, x)) { λ a => map_eq(λ(old: Byte) => if blt(Bits::toNat(a - la), n) { Bits::lane(x, 8, Bits::toNat(a - la)) } else { old }, _, _, h(a)) }
+    theorem write_same(m, m': Bytewise, h: SameBytes(m, m'), { k: ℕ }, n: ℕ, la: Linear, x: Bits(k)): SameBytes(m.write(n, la, x), m'.write(n, la, x)) { λ a => map_eq(λ(old: Byte) => if blt(Bits::toNat(a - la), n) { x.lane(8, Bits::toNat(a - la)) } else { old }, _, _, h(a)) }
 
     // A page fault may come after a part of the store.
     theorem store_unmasked(cx: Running, atomicity: Atomicity, l: Length, a: Address, x: Bits(l.bits()), v: View, keeps: Endures(cx, (Act::address(a).bind(λ la => Act::storeVec(l, la, x))(v)).view.mem)): From(cx, false, true, v, VecMemory::storeUnmasked(atomicity, StoreKind::plain, a, x), λ _ => Act::address(a).bind(λ la => Act::storeVec(l, la, x))) {

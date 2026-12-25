@@ -31,5 +31,5 @@ namespace Native {
     // And every item is among them.
     theorem item_in(w: Width, p: Bits(64), n, i: ℕ, below: i < n): element(w, p, i).Inside(Range::mk(p, n * bytes_of(w))) { Range::part(p, n * bytes_of(w), bytes_of(w) * i, bytes_of(w), item_end(bytes_of(w), n, i, below)) }
 
-    theorem bytes_inside(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Range::Inside(Range::mk(p, xs.len() * bytes_of(w)), r) { λ a in_ => h.inside(_, byte_place(_, _, _, in_), a, in_item(w, p, xs.len(), a, in_)) }
+    theorem bytes_inside(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Range::mk(p, xs.len() * bytes_of(w)).Inside(r) { λ a in_ => h.inside(_, byte_place(_, _, _, in_), a, in_item(w, p, xs.len(), a, in_)) }
 }

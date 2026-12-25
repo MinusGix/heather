@@ -93,10 +93,10 @@ namespace StackInstr {
     }
 
     // Push the sources and reserve `space` bytes, whose lowest slot must be writable.
-    fn pushFrame(size: Size, sources: List<Sem(MoveSource(Size::bits(size)))>, space: Bits(64)) → Sem(Unit) {
-        let last <- Stack::stackOffset(BitVec::neg(Bits::ofNat(64, List::length(sources) * Size::bytes(size)) + space));
-        <- Stack::pushWords(sources, Sem::void(Access::locate(Seg::ss, last, Size::bytes(size), AccessKind::write)));
-        Stack::moveStack(BitVec::neg(space))
+    fn pushFrame(size: Size, sources: List<Sem(MoveSource(size.bits()))>, space: Bits(64)) → Sem(Unit) {
+        let last <- Stack::stackOffset(BitVec::neg(Bits::ofNat(64, sources.length() * size.bytes()) + space));
+        <- Stack::pushWords(sources, Access::locate(Seg::ss, last, size.bytes(), AccessKind::write).void());
+        Stack::moveStack(space.neg())
     }
 
     fn run(x: StackInstr) → Sem(Unit) {
