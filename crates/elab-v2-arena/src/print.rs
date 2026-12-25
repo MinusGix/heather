@@ -198,6 +198,7 @@ impl Elab<'_, '_> {
                     let free = |x: &&str| !ctx.iter().any(|c| c.0.is_some_and(|n| *self.ast[n] == **x));
                     ["x", "y", "z", "u", "v", "w"].into_iter().filter(free).nth(at).map_or_else(|| format!("@{}", depth - 1 - i), str::to_owned)
                 }
+                None if self.results.contains(&i) => kept::RESULT.into(),
                 None => format!("@{}", depth - 1 - i),
             },
             Some((_, "_")) => "_".into(),
@@ -1366,7 +1367,7 @@ impl<'a> Printer<'a> {
             let i = (0..names.len()).find(|&i| named::steps(i, names.len()).eq(path.iter().copied()))?;
             if names[i] == "_" { return None }
             let x = self.term(x, ATOM, false);
-            return Some(format!("{x}.{}", names[i]))
+            return Some(if x == kept::RESULT { names[i].clone() } else { format!("{x}.{}", names[i]) })
         }
         None
     }

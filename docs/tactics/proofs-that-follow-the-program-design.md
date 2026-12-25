@@ -429,6 +429,7 @@ Each is useful without the ones after it.
 | 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair. Built. The goal has the names of the facts where the program has its own proofs of them, and `omega` reads `¬(P ∧ Q)`, for the end of `while a && b`. [Issue](../../issues/rules-for-an-if-that-uses-its-test.md) | rounds with an `if` | `condition.rs`, `facts.rs` |
 | 4 | **A function with a theorem in the list stays closed,** in `ground` | `by ground(one_does)` | `ground` |
 | 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Built by the notation session. Underneath they are the pairs of before | goals, messages, `now.out` | `loops.rs`, printing |
+| 5b | **What a loop keeps** is found where the program needs it. Built, see [section 11](#11-what-a-loop-keeps-found-by-heather) | `xs[m]` in a binary search, and what comes after a loop | `kept.rs` |
 | 6 | **`follow`** | the rest: it stops at the first loop, and prints it under `where` | a step like `rw` |
 
 1 to 4 make the four proofs short. 5 and 6 make them readable.
@@ -487,6 +488,8 @@ For union-find the line goes right through the middle:
 
 So I'd build `keeps` in programs as [its issue](../../issues/loop-invariant-in-source-k1.md) has it, with the same word and nothing else of way C. `ghost` can wait until a program needs it that isn't union-find.
 
+**Since then** Heather finds nearly all such claims by itself, so there is no word (429 and [section 11](#11-what-a-loop-keeps-found-by-heather)). The rule is the same: what the program keeps, the proof has.
+
 ## 9. What I'd do next
 
 1. The theorems are in the library. `checksum` gets the proof in its new order, and `lower_bound` the proof that it finds the right place, which it doesn't have yet.
@@ -538,76 +541,90 @@ while lo < hi keeps hi <= len(xs) { … }       // what I asked for
 while lo < hi { … }                           // what one would like to write
 ```
 
-Minus, 2026-12-24, as the coordinating session passed it on: "I lean towards that just having to be declared in the while loop or something maybe? Thoughts? I feel like 99% of the time that should just be inferred if relevant or solved for via omega?" The trial in section 11 says that this is right: every case that the repository has is found. So the third line, and no word for now.
+Minus, 2026-12-24, as the coordinating session passed it on: "I lean towards that just having to be declared in the while loop or something maybe? Thoughts? I feel like 99% of the time that should just be inferred if relevant or solved for via omega?" The trial in section 11 says that this is right: every case that the repository has is found. So the third line, and no word for now. It is built.
 
-## 11. What a loop keeps, found by Heather: a trial
+## 11. What a loop keeps, found by Heather
 
-Nothing is built. I read all loops of `lib/`, `bench/` and `examples/`, wrote those that matter without the part that is only there for a proof, and let a script guess and the real `omega` decide.
+Built on 2026-12-25, in [`kept.rs`](../../crates/elab-v2-arena/src/kept.rs), after a trial with all loops of the repository. [kept.hthr](../../crates/k1-cli/tests/kept.hthr) has an example of each case, and [kept.rs](../../crates/k1-cli/tests/kept.rs) the messages.
 
-**How it guesses.** Only when `omega` can't show something that the program needs, such as `m < len(xs)` for `xs[m]`. The guesses are `<=` and `<` between a variable of the loop and, in this order:
+```heather
+while lo < hi {
+    let m := (lo + hi) / 2;
+    if xs[m] < key { lo := m + 1; } else { hi := m; }      // needs `hi <= len(xs)`, and nobody says it
+}
+```
 
-1. what couldn't be shown, if it is about the variables themselves, such as `at < n`
-2. the variable's value at the start
-3. each side of the test
-4. the parts of a side, such as `n` in `i < n - j`
+**When.** Only when `omega` can't show something that a function with a loop needs, such as `m < len(xs)` for `xs[m]`. A function that checks without it isn't touched.
 
-What fails at the start goes. Then all that a round breaks goes, again and again until nothing changes. That took three passes at most.
+**How it guesses.** With `<=` and `<`, each variable that the loop changes is compared with
 
-### How many there are
+1. its own value at the start
+2. each side of the tests: that of the `while`, and those of the `if`s in the body. For a `for`, what it goes over
+3. the names in those sides, such as `n` in `i < n - j`
 
-77 `while` and 143 `for` loops belong to the current language.
+**What it keeps.**
 
-| | How many | Found |
-| --- | --- | --- |
-| Tests with a part that is only there for a proof | 21 | 18. The other 3 too, if the function asks for what it needs: `x < n` in `root` (twice), `j <= len(ys)` in `copy_rest` |
-| An `if` in or after a loop that always passes, such as `if j < n { a[j] := x; }` | 11 | 11, if the claim is known after the loop as well |
+1. What isn't true at the start goes. Usually fewer than ten are left.
+2. The function is read again, and the rest is assumed in the body. The proofs there say what they used.
+3. Only what was used has to be kept, and what those proofs use in turn. What a round breaks goes, and what had used it gets another proof.
+4. The function is read a second time, with just the claims that are needed. In nearly all cases that is one for each loop.
 
-The 21 are the binary searches (7), `both_ends`, heapsort (2), insertion sort, `partition`, the sieves (4), `largest_at`, `mark_every`, `copy_rest` and `root` (2). One claim was enough for every single thing that had to be shown, and it is mostly the one that a person would write: `hi <= n`, `j < n`, `count <= i`.
-`wanders` in [loops.hthr](../../lib/native/examples/loops.hthr) has a test `hi <= n` that looks the same and that a round breaks. It isn't found, as it should be.
-
-Each of the four is needed. With the start values alone, 10 of the 16 kinds of loop still lack something. With the test, 3. With the parts of a side, only `root`, which needs what couldn't be shown. Comparing each variable with all the others too found nothing more, so it is left out.
-
-### What it costs
-
-- **Nothing for a program that checks today.** In all of `lib/std` and `lib/native`, `omega` runs 145 times in the body of a loop, and never once fails there with a counterexample. (131 more runs stop because an import isn't loaded yet, and are repeated. Those must not start a search.)
-- **A few tenths of a second where it is needed.** The `omega` calls are about 30 ms: 0.7 ms each, 37 for a loop on average, up to about 100 for `partition`. But the body has to be read again in each pass, with the guesses that are left, since only the body says what a round makes of the variables. The functions of the table take 50 to 215 ms to check today, all in all, and there are up to three passes. A program with a real mistake pays that too, before its error.
-- **The program doesn't get faster.** I wrote in 429 that the second comparison costs something in each round. For compiled code that is mostly wrong: [the optimizer makes the same guesses](../../lib/native/optimize/holding.hthr) and drops `hi <= n` already. The gain is for the reader, and in the 11 `if`s.
+If something *after* the loop needs a claim, or a loop around it does, step 2 runs once more with that claim on the list. There is no order of loops to choose: all loops of a function are guessed about at once.
 
 ### What a proof sees
 
-The claim has to be a part of the loop's state, with its proof, since `xs[m]` in the body needs that proof. This works today by hand: with `struct Within(n) { at: u64, inside: at <= n }` for `hi`, `lower_bound` checks with the test `lo < hi.at`, and `by read` takes it. So neither the kernels nor the compiler need anything new.
+The claim has to be a part of the loop's state, with its proof, since `xs[m]` in the body has that proof in it. So the state of such a loop is a record of the library, `Loop::KeptState(λ now => now.hi <= len(xs))`, with the variables and the proof. Nobody has to know:
 
-- **In a proof** `?round` and `?end` of `Loop::keeps` get it as a fact without a name, as they get the test. `omega` sees it.
-- **What is shown.** `?goal`, and the editor at the word `while`:
-
-  ```
-  every round keeps, for `xs[m]` in line 21:
-    now.hi <= len(xs)
-  ```
-
-- **If the program changes.** Only what the program needs is kept, one claim for each need, and the order of the guesses is fixed. (That is how it should be built. The script kept all that hold.) So a change elsewhere in the loop doesn't bring in others. But the claim can go: with `hi := m + 2`, no guess is left, and `xs[m]` is an error as today. It should say more than today:
+- **`now` is still the variables.** `now.lo`, `let (lo, hi) := now;`, and `f(now)` for a function of the pair work as before. All proofs about the changed programs stayed as they were, except for two in `lower_bound` that had taken `hi <= n` out of the test, and got shorter.
+- **The other way works too.** `(0, len(xs))` is a state where one is expected, and `omega` proves the claim for it.
+- **`omega` knows the claim** in `?round` and `?end` of `Loop::keeps`, and after the loop.
+- **It is shown** where a goal is shown:
 
   ```
-  nothing here shows that this position is in range: m < len(xs)
-  `hi <= len(xs)` would, and holds at the start, but this round doesn't keep it:
-      hi := m + 2        (len(xs) = 1, lo = 0, hi = 1)
+  goal: (lo + hi) / 2 < hi
+  context:
+    the loop keeps: lo <= hi ∧ hi <= len(xs)          at a `?goal` in the body: all that it could keep
+    now: (lo: Nat, hi: Nat), and the loop keeps now.hi <= len(xs)          in a proof about the loop
   ```
 
-- **The danger** is a proof beside the program that uses such a fact without saying so. If the program stops needing `xs[m]`, the fact goes, and an `omega` in the proof fails. So the rule of 426 stays: what the theorem needs, it says itself, in its own claim. The message above could name the fact that is gone.
+- **If the program is wrong,** the message says what was missing:
 
-An easier way would be to add the claim to the test in silence, `lo < hi && hi <= len(xs)`, which is what one writes today. Then nothing at all is new underneath, and the optimizer removes it. But then a proof has to show it once more to know that `lo < hi` failed at the end, and it isn't known after the loop.
+  ```
+  nothing here shows that this position is in range: counterexample to k - 1 < len(xs) [len(xs) = 0, k = 1]
+  It would follow if each round of the loop kept `k <= len(xs)`, which is true at the start
+  ```
+
+- **After a loop,** a message says `i < len(xs) [len(xs) = 0, i = 0]`, where it used to print the whole loop in the place of `i`.
+
+**The danger** is a proof beside the program that uses such a fact without saying so. If the program stops needing `xs[m]`, the fact goes, and an `omega` in the proof fails. So the rule of 426 stays: what the theorem needs, it says itself, in its own claim.
+
+### What it was good for
+
+77 `while` and 143 `for` loops belonged to the current language. 21 tests had a part that was only there for a proof, and 11 `if`s in or after a loop always passed.
+
+| | Found | Gone from the programs |
+| --- | --- | --- |
+| Tests of loops | 18 of 21. The others need something that the function has to ask for: `x < n` in `root` (twice), `j <= len(ys)` in `copy_rest` | 10. Five in [`lib/native/examples`](../../lib/native/examples/loops.hthr) stay, since they are there to show what the optimizer does with such a test. In the sieve of the race the compiler makes better code with `j < n` ([issue](../../issues/compiler-sees-what-a-loop-keeps.md)). In the [sieve with its running time](../../lib/std/cost/native/sieve.hthr) the theorem is about machine code, where only a test tells it |
+| `if`s that always pass | 9 of 11. `count < m` in Kruskal's algorithm (twice) follows from `count <= i`, and `i` is the number of the round, which isn't in the state | 8. The ninth is in the sieve with its running time |
+
+`wanders` in the same file has a test `hi <= n` that looks like the others and that a round breaks. It isn't found, as it should be.
+
+### What it costs
+
+- **Nothing for a program that checks without it.**
+- **Time to check, where it is needed.** The function is read about twice more: once with all guesses, and once with the claims that are needed. That is at most three times the work (`lower_bound` and `sieve` in `bench/programs`), and for `quicksort`, `heapsort` and `kruskal` about a sixth more. The trial had guessed less, since it counted the `omega` calls and not how long one takes in a body with terms such as `a[j]` ([issue](../../issues/omega-reads-the-proofs-in-a-term.md)). A program with a real mistake pays the first of the two before its error comes.
+- **Nothing at run time.** The claim is a proof, and `by read` leaves it out. Of the eight programs in `bench/programs` that lost a test, `lower_bound`, `heapsort` and `kruskal_lists` have the same machine code as before, since [the optimizer](../../lib/native/optimize/holding.hthr) had dropped it already. `quicksort`, `insertion_sort`, `levenshtein` and `add_big_to` are shorter. The sieve is the exception above.
 
 ### What is left over
 
 | | Example | What helps |
 | --- | --- | --- |
-| Two counters that go up together | `base64_lent`: `i` by 3 and `o` by 4 | The word in the head: `while i.toNat() + 2 < len(xs) keeps 3 * o.toNat() = 4 * i.toNat() { … }`. `omega` proves it, and that `o + 3 < len(to)` follows if `to` is long enough. Then that test can go too |
-| What is in a list | `up < n` in `root`, `x < n && y < n` and `road < m` in Kruskal's algorithm | Not a claim about numbers. A type that has the proof, as `Buffer` has for its length |
+| Two counters that go up together | `base64_lent`: `i` by 3 and `o` by 4 | A word in the head: `while i.toNat() + 2 < len(xs) keeps 3 * o.toNat() = 4 * i.toNat() { … }`. `omega` proves it, and that `o + 3 < len(to)` follows if `to` is long enough. Then that test can go too |
+| A variable against the number of the round | `count <= i` in Kruskal's algorithm | The claim would have to be about both, and the state only has the variables |
+| The length of a list that the loop writes to | `new[i] := 1` for a `List` | `Buffer(A, n)` has its length in the type |
+| What is in a list | `up < n` in `root`, `x < n && y < n` and `road < m` in Kruskal's algorithm | Not a claim about numbers. A type that has the proof |
 | What a function gives | `if lo <= m && m < hi` in quicksort, where `partition` gave `m` | Its result type says it: `→ (m: u64, inside: lo <= m ∧ m < hi)` |
 | That a walk ends | `0 < left` in `root` | `decreases` with a number that only the proof has |
+| `for x in &mut from` with a `return` in it | | Its state is made in another way, and nothing is guessed there |
 
-So there is one real example for the word today. *Recommended:* build the guessing, with claims that are known after the loop too, and leave the word until there are more like `base64`.
-
-### Not known yet
-
-I wrote the 16 kinds of loop down by hand, with what their bodies do to the numbers. How a real body would be read again is worked out [in the issue](../../issues/what-a-loop-keeps-is-found.md#how-it-could-be-built), from the code, and not tried.
+So there is one real example for the word today. *Recommended:* leave it until there are more like `base64`.

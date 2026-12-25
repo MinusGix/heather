@@ -929,11 +929,12 @@ impl Module {
                 })
             } else { None };
             let resolved = el.resolve();
+            let holes = !el.passed.is_empty();
             el.describe_passed();
             resolved?;
+            el.settle_kept(holes)?;
             el.all_filled()?;
             el.link_universes()?;
-            el.settle_kept()?;
             if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
                 let term = el.a.zonk(term)?;
                 body = Some(el.a.close_recursive_fold(el.module, term, parent)?);
@@ -1199,6 +1200,16 @@ struct Elab<'a, 'b> {
     /// what those before it kept.
     kept_at: Vec<kept::Known>,
     after: Vec<kept::After>,
+    /// Where the context has a variable in place of what such a loop gave.
+    results: Vec<usize>,
+    /// A guess is tried, and nobody reads why it fails.
+    guessing_kept: bool,
+    /// There are many more guesses, so `omega` has one try for each.
+    one_try: bool,
+    /// An entry in scope that the tactics don't see then.
+    unread: Option<usize>,
+    /// What `omega` read there last.
+    read_before: std::cell::RefCell<Option<tactics::facts::Read>>,
     notes: Vec<info::RawNote>,
     block_end: u32,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
@@ -1255,6 +1266,11 @@ impl<'a, 'b> Elab<'a, 'b> {
             starts: vec![],
             kept_at: vec![],
             after: vec![],
+            results: vec![],
+            guessing_kept: false,
+            one_try: false,
+            unread: None,
+            read_before: Default::default(),
             points: vec![],
             values: heather_k1::hash::HashSet::default(),
         }

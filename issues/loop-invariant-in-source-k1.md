@@ -1,10 +1,10 @@
 ---
 title: A `while` loop can't say what stays true in every round
-status: open
+status: closed
 labels: [elaborator, proofs, native, lost-in-cutover, ask-minus]
 area: language
 created: 2026-12-22
-updated: 2026-12-24
+updated: 2026-12-25
 milestone: [lang-sequencing]
 ---
 
@@ -76,3 +76,5 @@ Binary search over a sorted `List<u32>` is written with one comparison in its te
   [A trial](../docs/tactics/proofs-that-follow-the-program-design.md#11-what-a-loop-keeps-found-by-heather-a-trial) says that this covers what we have: 18 of the 21 tests that are only there for a proof, and the other 3 if the function asks for what it needs. It costs nothing where `omega` needs nothing more. Nothing is built.
   [plain_search.hthr](../examples/loops-sketch/plain_search.hthr) is the first program for it.
   What is known at the end of a loop with `&&` helps now, since `omega` reads `¬(P ∧ Q)`.
+- 2026-12-25: Done without a word: [[what-a-loop-keeps-is-found]]. All programs above check as they are written, the one that doubles too, but for the last. A
+  `List` that the loop writes to still needs `Buffer`, since only numbers are compared. Two counters that go up together (`base64`) would need the word.

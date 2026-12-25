@@ -272,6 +272,7 @@ impl Elab<'_, '_> {
 
     /// A measure is a function of the variables, and not of the proof about them.
     pub(super) fn without_proof(&mut self, measure: E) -> Result<E> {
+        let measure = self.a.zonk(measure)?;
         let Lam(_, body) = self.a.get(measure) else { unreachable!() };
         ensure(!self.a.depends_on(body, 0, 0)?, "a measure uses what the loop keeps")?;
         self.a.sub(body, E::NAT)
@@ -858,7 +859,7 @@ impl Elab<'_, '_> {
         let run = self.running(call, 0)?.0;
         let end = self.a.put(App(run, start.0))?;
         // If it can leave the function, it gives the variables without a proof.
-        match &state.kept { Some(k) if early.is_none() => self.after_loop(k, end), _ => Ok(end) }
+        match &state.kept { Some(k) if early.is_none() => self.after_loop(k, &state.slots, end), _ => Ok(end) }
     }
 
     /// The equation of a loop over `&mut from` that can be left early, and what

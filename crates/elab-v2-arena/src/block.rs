@@ -48,11 +48,12 @@ impl Arena {
     pub(super) fn in_place_of(&mut self, v: E, x: E) -> Result<E> {
         fn go(a: &mut Arena, v: E, x: E, depth: u32, memo: &mut HashMap<(E, u32), E>) -> Result<E> {
             a.tick(depth as usize)?;
-            if a.loose(x) <= depth { return Ok(x) }
-            if a.loose(x) == a.loose(v) + depth && matches!(a.get(x), App(..) | Pair(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
+            let closed = a.is_closed(v);
+            if a.loose(x) <= depth && !closed { return Ok(x) }
+            if a.loose(x) == (if closed { 0 } else { a.loose(v) + depth }) && matches!(a.get(x), App(..) | Pair(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
             if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
             let y = match a.get(x) {
-                Var(i) => a.put(Var(i + 1))?,
+                Var(i) => a.put(Var(if i < depth { i } else { i + 1 }))?,
                 node => { let node = node.map(|y, under| go(a, v, y, depth + under, memo))?; a.put(node)? }
             };
             memo.insert((x, depth), y);

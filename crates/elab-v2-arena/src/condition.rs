@@ -774,7 +774,7 @@ impl Elab<'_, '_> {
     }
 
     /// Prove a goal that chooses by `c`. Each arm gets the goal with its choice.
-    fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<SymId>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
+    pub(super) fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<SymId>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
         let outer = self.ctx.len();
         let mut arms = [E::NAT; 2];
         for (x, yes) in arms.iter_mut().zip([true, false]) {
@@ -937,7 +937,7 @@ impl Elab<'_, '_> {
     }
 
     /// The outermost condition that a term chooses by.
-    fn choice_in(&mut self, x: E) -> Result<Option<Condition>> {
+    pub(super) fn choice_in(&mut self, x: E) -> Result<Option<Condition>> {
         let mut bits = vec![];
         let (mut todo, mut seen) = (vec![x], heather_k1::hash::HashSet::default());
         while let Some(x) = todo.pop() {

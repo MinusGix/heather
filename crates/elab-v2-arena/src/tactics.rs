@@ -177,6 +177,16 @@ impl Elab<'_, '_> {
         }
         self.synchronized()?;
         self.resolve()?;
+        if name == "omega" && !self.after.is_empty() {
+            let found = self.with_after(goal, d, |el, goal| {
+                let proof = el.tactic(name, goal, args, d)?;
+                el.a.proof(el.module, &proof, &mut Default::default(), d)
+            });
+            match found {
+                Ok(None) => {}
+                found => return found.map(Option::unwrap),
+            }
+        }
         // What a rule leaves open would stand in the way of the next try.
         let result = if name == "rw" { self.tried(|el| el.tactic(name, goal, args, d))? } else { self.tactic(name, goal, args, d) };
         let failed = match result {
@@ -188,18 +198,12 @@ impl Elab<'_, '_> {
         // What was proved with a name before can be what is missing.
         let mut facts = self.claims_in_scope(d)?;
         facts.extend(self.kept_facts()?);
-        let prove = |el: &mut Self, goal| {
+        if facts.is_empty() { return Err(failed) }
+        let goal = self.a.shift(goal, facts.len() as u32)?;
+        self.assuming(&facts, None, |el| {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
-        };
-        let mut failed = failed;
-        if !facts.is_empty() {
-            let goal = self.a.shift(goal, facts.len() as u32)?;
-            let found = self.assuming(&facts, None, |el| prove(el, goal));
-            match found { Err(e) if !e.is_resource_error() => failed = e, found => return found }
-        }
-        // And what the loops before this place kept.
-        self.with_after(goal, prove)?.ok_or(failed)
+        })
     }
 
     /// Both sides of an equation come to the same value. The kernel finds out when it
@@ -251,7 +255,7 @@ impl Elab<'_, '_> {
     }
 
     /// The names that `let` and `have` gave to proofs about numbers, with what they prove.
-    fn claims_in_scope(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
+    pub(super) fn claims_in_scope(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
         let mut facts = vec![];
         for id in 0..self.lets.len() {
             let (Some(name), depth, x, ty) = self.lets[id] else { continue };
@@ -701,7 +705,7 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn domains(&mut self) -> Result<Vec<E>> {
-        (0..self.ctx.len()).map(|i| self.kernel_term(self.ctx[i].1)).collect()
+        (0..self.ctx.len()).map(|i| if self.unread == Some(i) { Ok(Nat.expr()) } else { self.kernel_term(self.ctx[i].1) }).collect()
     }
 
     fn tactic_ctx(&mut self, goal: &E, proofs: &[E]) -> Result<(Vec<E>,u16)> {
