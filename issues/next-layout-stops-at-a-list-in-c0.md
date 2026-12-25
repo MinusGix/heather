@@ -1,6 +1,6 @@
 ---
 title: The next layout can't be written for lib/c0/k0_5_arena.hthr
-status: open
+status: closed
 labels: [formatter,bug]
 created: 2026-12-25
 updated: 2026-12-25

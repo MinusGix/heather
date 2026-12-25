@@ -101,7 +101,7 @@ impl Shape {
 
     /// The type of what comes back from `main`.
     fn result(&self) -> String {
-        let types = self.lent.iter().map(|k| k.raw().into());
+        let types = self.lent.iter().map(|k| k.raw());
         nested(self.status.then(|| "u8".into()).into_iter().chain(types).collect(), "Pair<", ">", "Unit")
     }
 
