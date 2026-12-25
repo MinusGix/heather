@@ -26,6 +26,9 @@ The first larger program. It needs nearly everything that is being built: argume
 | The loop of an automaton | `bench/programs/automaton`: as fast as gcc's, about 7 cycles a byte. Its table comes from C, and no theorem says which pattern it is for |
 | The compiler before K1 | had matchers with proofs, `lib/std/text/regex/matcher.hthr` and `native.hthr` in `legacy-final-2026-12`, with `docs/native/regex-benchmarks.md` against RE2 |
 
+**Measured beside `rg`** ([the race for searching](../bench/search/README.md), 2026-12-25). In a frame of C that reads and prints, `find_word` takes 0.6 to 1.1 times as long as `rg` on Heather's files, English text and a log. With the table for every byte, a pattern takes 1.1 to 6 times as long.
+A word first and then the table takes 1.5 times for `\btheorem\b`. [What would help most](../bench/what-would-help.md#searching-beside-ripgrep) has the five next steps with what each is worth, and the first is steps 1 and 3 of section 4 in the design.
+
 **Missing in patterns:** `.`, `^`, `$`, `\d`, `\w`, `\b`, `[^a]`, `{2,5}`, and `-i`. A `.` stands for itself today.
 
 The design for patterns, steps 2 and 3, is [text-search-design.md](../docs/library/text-search-design.md), with the functions in [search.hthr](../examples/compiler-sketch/search.hthr).
@@ -54,6 +57,7 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 - **An output with a page.** Each line that fits is a call of Linux, 6,400 for those 3 MB, and they take most of the time. `Paged` is there with its proof (`Paged::same`), but a program has one page today (`Native::Room`), and the lines are in it.
 - **A fast search:** `find_word` in place of `next_with`.
 - **That the lines are those of the file.** `hgrep_promises` speaks of the text that the disk gives. That this is what Linux sent, all of it and in order, is a theorem about `LineFile` that is still to come.
+- **A line that doesn't fit into the page is an error,** `line too long`, with status 2. Heather's own repository has 86 lines with more than 4 KB, so [this can't stay](a-line-that-is-longer-than-the-page.md).
 
 ## Done when
 
