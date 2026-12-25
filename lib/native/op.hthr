@@ -12,6 +12,7 @@ import std::data::lanes::bits::{ Lanes::bits };
 import std::data::lanes::core::{ Lanes::any, Lanes::each };
 import std::data::lanes::core::{ Lanes, Lanes::all, Lanes::both, Lanes::load, Lanes::nth_load, Lanes::of, Lanes::of_is, Lanes::together };
 import std::data::list::list;
+import std::data::list::tabulate::{ List::len_tabulate, List::tabulate };
 import std::data::list::words;
 import std::data::list::written::{ len_stored, nth_from, stored };
 import std::memory::space::{ Space, Space::first };
@@ -143,6 +144,8 @@ namespace Native {
         // One item of a buffer of words in which items of width `w` lie packed.
         load_item(w: Width),
         store_item(w: Width),
+        // Some of these items, as a buffer of their own: from which one on, and how many.
+        run_of(w: Width),
         // One word of the memory that Linux has given to the program so far, by its number, or one item
         // that lies packed in it. Before the number comes the address where this memory starts. It is always
         // the same, but too large for an instruction, and so a loop can have it in a register.
@@ -231,6 +234,7 @@ namespace Native {
             prefix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             suffix(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             load_item(_) => [Ty::buffer(Width::w64), Ty::word(Width::w64)],
+            run_of(_) => [Ty::buffer(Width::w64), Ty::word(Width::w64), Ty::word(Width::w64)],
             store_item(w) => [Ty::buffer(Width::w64), Ty::word(Width::w64), Ty::word(w)],
             peek(_) => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64)],
             poke(w) => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(w)],
@@ -265,6 +269,7 @@ namespace Native {
             prefix(w) => Ty::buffer(w),
             suffix(w) => Ty::buffer(w),
             load_item(w) => Ty::word(w),
+            run_of(w) => Ty::buffer(w),
             store_item(_) => Ty::buffer(Width::w64),
             peek(w) => Ty::word(w),
             poke(_) => Ty::thing(Lent::memory),
@@ -389,6 +394,22 @@ namespace Native {
         ws.replace(word_of_item(w, i), Owning::InHeap::with_item(w, word_at(ws, word_of_item(w, i)), in_its_word(w, i), x))
     }
 
+    // The same by its number, and a run of them as a list (`item_parts`).
+    fn item_nth(w: Width, ws: List<BitVec(64)>, i: ℕ) → BitVec(bits(w)) {
+        Owning::InHeap::item_in(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::ofNat(i % Owning::InHeap::per(w)))
+    }
+
+    fn items_of(w: Width, ws: List<BitVec(64)>, start, n: ℕ) → List<BitVec(bits(w))> {
+        List::tabulate(n, λ i => item_nth(w, ws, start + i))
+    }
+
+    theorem items_long(w: Width, ws: List<BitVec(64)>, start, n: ℕ): items_of(w, ws, start, n).len() = n {
+        List::len_tabulate(n, _)
+    }
+
+    // How many items lie in `n` words.
+    fn items_in(w: Width, n: ℕ) → ℕ { Owning::InHeap::per(w) * n }
+
     // Adding up starts with this. `minus` has no law, so nobody adds up with it.
     fn unit_of({ n: ℕ }, k: Arith) → BitVec(n) {
         match k {
@@ -475,6 +496,7 @@ namespace Native {
             prefix(_) => λ v => v.fst.take(v.snd.fst.toNat()),
             suffix(_) => λ v => v.fst.drop(v.snd.fst.toNat()),
             load_item(w) => λ v => item_at(w, v.fst, v.snd.fst),
+            run_of(w) => λ v => items_of(w, v.fst, v.snd.fst.toNat(), v.snd.snd.fst.toNat()),
             store_item(w) => λ v => put_item(w, v.fst, v.snd.fst, v.snd.snd.fst),
             peek(w) => λ v => item_at(w, (v.fst: Space).words, v.snd.snd.fst),
             poke(w) =>
@@ -523,6 +545,7 @@ namespace Native {
             prefix(_) => λ v => v.snd.fst.toNat() <= v.fst.len(),
             suffix(_) => λ v => v.snd.fst.toNat() <= v.fst.len(),
             load_item(w) => λ v => has_item(w, v.fst, v.snd.fst),
+            run_of(w) => λ v => v.snd.fst.toNat() + v.snd.snd.fst.toNat() <= items_in(w, v.fst.len()),
             store_item(w) => λ v => has_item(w, v.fst, v.snd.fst),
             peek(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),
             poke(w) => λ v => (v.snd.fst = Space::first) × has_item(w, (v.fst: Space).words, v.snd.snd.fst),

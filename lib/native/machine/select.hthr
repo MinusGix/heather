@@ -681,6 +681,11 @@ namespace Native {
                 load_from(and_then(is_thing(at_(0)), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, y, word_arg(at_(2))), n),
             poke(w) =>
                 store_to(and_then(and_then(is_thing(at_(0)), can(six)), and_then(is_word(at_(1)), and_then(is_word(at_(2)), is_word(at_(3))))), w, place_in(w, y, word_arg(at_(2))), word_arg(at_(3)), memory_after(now, touch), n, touch(six)),
+            // It is where its first item is, and only its address is new.
+            run_of(w) => {
+                let b := buf_of(at_(0));
+                Chosen::mk(and_then(is_buffer(at_(0)), and_then(is_word(at_(1)), is_word(at_(2)))), [WordIns::def(n, WordOp::address(place_in(w, b.ptr, y)))], Desc::buffer(Buf::mk(Arg::at_(n), word_arg(at_(2)), b.area, b.version)), n + 1, [])
+            },
             suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n),
             lanes(m, o) => choose_lanes(can, touch, m, o, at_, now, n),
         }

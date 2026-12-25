@@ -45,6 +45,7 @@ import self::names;
 import self::chosen;
 import self::later_word;
 import self::part_of_buffer;
+import self::run_of_buffer;
 import self::counted;
 import self::lanes::chosen::{ Native::Spread::lanes_right };
 
@@ -219,6 +220,11 @@ namespace Native {
             prefix(w) => {
                 let b := both_true(_, _, ok);
                 no_code(A, who, next, n, now, _, _, Ty::buffer(w), _, s, prefix_right(A, who, next, n, now, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd), as_old(next, now, at_(0), b.fst, olds(0)))
+            },
+            run_of(w) => {
+                let b := both_true(_, _, ok);
+                let c := both_true(_, _, b.snd);
+                run_of_right(A, who, next, n, now, _, w, v.fst, v.snd.fst, v.snd.snd.fst, at_(0), at_(1), at_(2), s, h.fst, h.snd.fst, h.snd.snd.fst, olds(0), fine, b.fst, c.fst, c.snd)
             },
             suffix(w) => {
                 let b := both_true(_, _, ok);
