@@ -150,9 +150,13 @@ fn once(bursts: usize, caches: &[Cache]) -> Result<BTreeMap<String, Vec<f64>>, S
     let mut additions: Vec<_> = ticks.iter().map(|t| t[0]).collect();
     additions.sort_by(f64::total_cmp);
     let usual = additions[additions.len() / 4];
-    let mut all: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    // On a busy machine that can be so each time. Then the one that was disturbed least counts.
+    let mut looks: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
     for ([additions, took], name) in ticks.into_iter().zip(program.names) {
-        if let Some((name, things)) = name && additions < 1.02 * usual { all.entry(name).or_default().push(took / additions * ADDITIONS / things) }
+        if let Some((name, things)) = name { looks.entry(name).or_default().push((additions, took / additions * ADDITIONS / things)) }
     }
-    Ok(all)
+    Ok(looks.into_iter().map(|(name, looks)| {
+        let least = looks.iter().map(|look| look.0).fold(f64::INFINITY, f64::min);
+        (name, looks.into_iter().filter(|look| look.0 <= least.max(1.02 * usual)).map(|look| look.1).collect())
+    }).collect())
 }
