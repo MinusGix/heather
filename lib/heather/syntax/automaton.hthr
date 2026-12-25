@@ -1,0 +1,102 @@
+// The table of the tokens as an automaton: what has been read of a piece is one of 242 states, and each character
+// leads from a state to the next one. `steps.hthr` has the numbers, and this file proves that they are right.
+//
+// A state is what the rules still allow (`Rules::after`), and each has a text that leads to it.
+import std::core::equality;
+import std::data::list::equal;
+import std::data::list::tabulate;
+import self::steps;
+import self::token;
+
+namespace Automaton {
+    // # What the numbers mean
+    // The rules have numbers in place of kinds, their places in this list.
+    fn rules → Rules(Kind) { Kind::everywhere() ++ [(RBrace, ["}"])] ++ Kind::after_value() }
+
+    fn numbered<K>(rules: Rules(K), first: ℕ) → Rules(ℕ) {
+        match rules generalizing (first) {
+            [] => [],
+            [(_, texts), ..rest] with (ih) => [(first, texts), ..ih(first + 1)],
+        }
+    }
+
+    // The rules for a piece that hasn't begun: `Kind::table` in numbers.
+    fn start(ends_value: Bool) → Rules(ℕ) { numbered(Kind::everywhere(), 0) ++ (if ends_value { numbered(Kind::after_value(), 93) } else { numbered([(Kind::RBrace, ["}"])], 92) }) }
+
+    fn reads(rules: Rules(ℕ), text: String) → Rules(ℕ) { foldl(Regex::codes(text), Rules::after, rules) }
+
+    fn states → List<Rules(ℕ)> { [[]] ++ map(begun(), reads(start(false))) ++ map(begun_behind(), reads(start(true))) }
+
+    // What `Char::stands_for` can give: first for each character of ASCII, then the others.
+    fn letters → List<ℕ> { List::tabulate(128, λ i => if i = 11 || i = 12 { ' '.code } else { i }) ++ Regex::codes("²λ") ++ Regex::codes(Kind::signs_outside_ascii()) }
+
+    // # Whether they are right
+    // The state with this number, or some other list if there is none.
+    fn state(i: u8) → Rules(ℕ) { (nth(states(), i.toNat())).unwrap_or(start(false)) }
+
+    // From a state with these rules, each letter leads where the row says for its column.
+    fn row_is_right(rules: Rules(ℕ), columns: List<String>, row: List<u8>) → Bool {
+        match columns generalizing (row) {
+            [] => true,
+            [letters, ..columns] with (ih) => match row {
+                [] => false,
+                [to, ..row] => (Regex::codes(letters)).all(λ c => Rules::after(rules, c) == state(to)) && ih(row),
+            },
+        }
+    }
+
+    fn rows_are_right(states: List<Rules(ℕ)>, rows: List<List<u8>>) → Bool {
+        match states generalizing (rows) {
+            [] => true,
+            [rules, ..states] with (ih) => match rows {
+                [] => false,
+                [row, ..rows] => row_is_right(rules, columns(), row) && ih(rows),
+            },
+        }
+    }
+
+    // Twelve rows at a time. All of them would be too much for one proof.
+    fn part_is_right(k: ℕ) → Bool { rows_are_right(take(drop(states(), 12 * k), 12), drop(rows(), 12 * k)) }
+
+    theorem part_0: part_is_right(0) { Refl() }
+
+    theorem part_1: part_is_right(1) { Refl() }
+
+    theorem part_2: part_is_right(2) { Refl() }
+
+    theorem part_3: part_is_right(3) { Refl() }
+
+    theorem part_4: part_is_right(4) { Refl() }
+
+    theorem part_5: part_is_right(5) { Refl() }
+
+    theorem part_6: part_is_right(6) { Refl() }
+
+    theorem part_7: part_is_right(7) { Refl() }
+
+    theorem part_8: part_is_right(8) { Refl() }
+
+    theorem part_9: part_is_right(9) { Refl() }
+
+    theorem part_10: part_is_right(10) { Refl() }
+
+    theorem part_11: part_is_right(11) { Refl() }
+
+    theorem part_12: part_is_right(12) { Refl() }
+
+    theorem part_13: part_is_right(13) { Refl() }
+
+    theorem part_14: part_is_right(14) { Refl() }
+
+    theorem part_15: part_is_right(15) { Refl() }
+
+    theorem part_16: part_is_right(16) { Refl() }
+
+    theorem part_17: part_is_right(17) { Refl() }
+
+    theorem part_18: part_is_right(18) { Refl() }
+
+    theorem part_19: part_is_right(19) { Refl() }
+
+    theorem part_20: part_is_right(20) { Refl() }
+}

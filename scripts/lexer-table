@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Write lib/heather/syntax/steps.hthr, the automaton of the lexer, from the table in token.hthr.
+
+Run it after a change of the table:
+
+    scripts/lexer-table            write the file
+    scripts/lexer-table --check    exit with 1 if it isn't up to date
+
+Nothing rests on this script. `Automaton::right` in automaton.hthr has the kernel compare every number
+with the rules, so a mistake here only gives a file that doesn't check. It does the same as
+lib/std/text/regex: an expression is a tuple, a state is what the rules still allow after some letters
+(`Rules::after`), and two states are the same if they are written the same.
+"""
+import collections
+import functools
+import re
+import sys
+from pathlib import Path
+
+SYNTAX = Path(__file__).resolve().parent.parent / "lib/heather/syntax"
+SOURCE = (SYNTAX / "token.hthr").read_text()
+sys.setrecursionlimit(10000)
+
+# Expressions, as in lib/std/text/regex/core.hthr
+NO_MATCH, EPS = ("none",), ("eps",)
+
+
+def one(code): return ("range", code, code)
+
+
+def branches(r): return [r] + branches(r[1]) + branches(r[2]) if r[0] == "alt" else [r]
+
+
+def alt(a, b):
+    if a == NO_MATCH: return b
+    if b == NO_MATCH: return a
+    return a if b in branches(a) else ("alt", a, b)
+
+
+def seq(a, b):
+    if NO_MATCH in (a, b): return NO_MATCH
+    if a == EPS: return b
+    return a if b == EPS else ("seq", a, b)
+
+
+@functools.cache
+def nullable(r):
+    match r:
+        case ("eps",) | ("star", _): return True
+        case ("seq", a, b): return nullable(a) and nullable(b)
+        case ("alt", a, b): return nullable(a) or nullable(b)
+    return False
+
+
+@functools.cache
+def after(r, code):
+    match r:
+        case ("range", low, high): return EPS if low <= code <= high else NO_MATCH
+        case ("seq", a, b):
+            first = seq(after(a, code), b)
+            return alt(first, after(b, code)) if nullable(a) else first
+        case ("alt", a, b): return alt(after(a, code), after(b, code))
+        case ("star", a): return seq(after(a, code), r)
+    return NO_MATCH
+
+
+# Their spelling
+def in_a_row(rs): return EPS if not rs else rs[0] if len(rs) == 1 else ("seq", in_a_row(rs[1:]), rs[0])
+
+
+def any_of(rs): return NO_MATCH if not rs else rs[0] if len(rs) == 1 else ("alt", any_of(rs[1:]), rs[0])
+
+
+def without(gone, span):
+    (low, high), (first, last) = gone, span
+    if high < first or last < low: return [span]
+    return ([(first, low - 1)] if first < low else []) + ([(high + 1, last)] if high < last else [])
+
+
+def pattern(text):
+    codes, i, now, outside = [ord(c) for c in text], 0, ([], []), []
+    closed = lambda o: any_of([in_a_row(o[1])] + o[0])
+    changes = {"*": lambda r: ("star", r), "+": lambda r: ("seq", r, ("star", r)), "?": lambda r: ("alt", EPS, r)}
+    while i < len(codes):
+        c = chr(codes[i])
+        i += 1
+        if c == "(": outside, now = [now] + outside, ([], [])
+        elif c == ")":
+            before, *outside = outside
+            now = (before[0], [closed(now)] + before[1])
+        elif c == "|": now = ([in_a_row(now[1])] + now[0], [])
+        elif c in changes: now = (now[0], [changes[c](now[1][0])] + now[1][1:])
+        elif c == "[":
+            others = chr(codes[i]) == "^"
+            i, spans = i + others, []
+            while chr(codes[i]) != "]":
+                low, i = codes[i], i + 1
+                if chr(codes[i]) == "-" and chr(codes[i + 1]) != "]": spans, i = [(low, codes[i + 1])] + spans, i + 2
+                else: spans = [(low, low)] + spans
+            i += 1
+            if others:
+                left = [(0, 0x10ffff)]
+                for gone in spans: left = [part for span in left for part in without(gone, span)]
+                spans = left
+            now = (now[0], [any_of([("range", *span) for span in spans])] + now[1])
+        elif c == "\\": now, i = (now[0], [one(codes[i])] + now[1]), i + 1
+        else: now = (now[0], [one(ord(c))] + now[1])
+    return closed(now)
+
+
+def literal(word): return EPS if not word else ("seq", one(ord(word[0])), literal(word[1:]))
+
+
+def expression(x): return any_of([literal(word) for word in x]) if isinstance(x, list) else x
+
+
+def row(rs): return expression(rs[0]) if len(rs) == 1 else ("seq", expression(rs[0]), row(rs[1:]))
+
+
+# The table. Its rows are written so that they are Python too, once the comments are gone.
+def body(name):
+    start = SOURCE.index("{", SOURCE.index(f"fn {name} "))
+    depth, quoted, i = 0, False, start
+    while True:
+        c = SOURCE[i]
+        if quoted: i, quoted = i + (c == "\\"), c != '"'
+        elif c == '"': quoted = True
+        elif c in "{}":
+            depth += 1 if c == "{" else -1
+            if depth == 0: break
+        i += 1
+    lines = [line for line in SOURCE[start + 1:i].split("\n") if not line.strip().startswith("//")]
+    return "\n".join(lines).replace("\\0", "\\x00").replace("Regex::", "Regex.").strip()
+
+
+class Regex:
+    of, any_of, row = staticmethod(pattern), staticmethod(lambda rs: any_of([expression(r) for r in rs])), staticmethod(row)
+
+
+class Names(dict):
+    def __missing__(self, name): return name
+
+
+def value(name):
+    names = Names(Regex=Regex, **{f: functools.partial(value, f) for f in ("inside", "character", "between")})
+    *lets, last = re.split(r";\n", body(name))
+    for line in lets:
+        found = re.match(r"\s*let (\w+) := (.*)", line, re.S)
+        names[found[1]] = eval(found[2], {"__builtins__": {}}, names)
+    return eval(last.strip(), {"__builtins__": {}}, names)
+
+
+def rules(*parts): return [expression(texts) for part in parts for _, texts in value(part)]
+
+
+everywhere = rules("words", "texts", "formats", "names", "numbers", "signs", "blanks")
+numbered = list(enumerate(everywhere + [expression(["}"])] + rules("after_value")))
+NOTHING, BRACE = len(numbered), len(everywhere)
+START, BEHIND = numbered[:BRACE + 1], numbered[:BRACE] + numbered[BRACE + 1:]
+
+
+# The automaton
+def next_state(state, code): return tuple((i, d) for i, r in state for d in [after(r, code)] if d != NO_MATCH)
+
+
+def ends(state): return next((i for i, r in state if nullable(r)), NOTHING)
+
+
+signs = re.search(r'signs_outside_ascii → String \{ "(.*?)" \}', SOURCE)[1]
+letters = [32 if c in (11, 12) else c for c in range(128)] + [ord(c) for c in "²λ" + signs]
+order = [ord(c) for c in "xaen01 \t\n"] + list(range(32, 127)) + letters
+number, texts, behind = {(): 0}, [None], []
+
+
+def reach(state, text, into):
+    if state not in number:
+        number[state] = len(number)
+        into.append(text)
+
+
+def grow(text_of, into):
+    done = 0
+    states = list(number)
+    while done < len(states):
+        if states[done] in text_of:
+            for c in order:
+                new = next_state(states[done], c)
+                if new not in number:
+                    reach(new, text_of[states[done]] + chr(c), into)
+                    text_of[new] = into[-1]
+                    states.append(new)
+        done += 1
+
+
+text_of = {}
+for c in order:
+    state = next_state(START, c)
+    if state not in number: text_of[state] = chr(c)
+    reach(state, chr(c), texts)
+grow(text_of, texts)
+text_of = {next_state(BEHIND, ord("}")): "}"}
+reach(next_state(BEHIND, ord("}")), "}", behind)
+grow(text_of, behind)
+states = list(number)
+
+columns = collections.OrderedDict()
+for c in letters: columns.setdefault(tuple(number[next_state(s, c)] for s in states), []).append(c)
+groups = sorted((sorted(set(g)) for g in columns.values()), key=lambda g: ord("#") in g)
+column = {c: i for i, g in enumerate(groups) for c in g}
+assert len(states) <= 256 and len(groups) <= 64 and NOTHING < 256
+
+
+# Writing it
+def quoted(text):
+    special = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\0": "\\0"}
+    return '"' + "".join(special.get(c, c if " " <= c != "\x7f" else "\\u{%x}" % ord(c)) for c in text) + '"'
+
+
+def filled(items):
+    lines, line = [], " " * 11
+    for item in map(quoted, items):
+        if len(line) + len(item) + 2 > 118: lines, line = lines + [line], " " * 11
+        line += f" {item},"
+    return "\n".join(lines + [line])
+
+
+def listed(numbers, size): return 'b"' + "".join("\\x%02x" % n for n in numbers + [0] * (size - len(numbers))) + '"'
+
+
+rows = [[number[next_state(s, g[0])] for g in groups] for s in states]
+text = f"""// Where each state of the automaton leads. Made by scripts/lexer-table from the table in token.hthr, and
+// `Automaton::right` says that it is right.
+import std::text::string;
+import std::word;
+
+namespace Automaton {{
+    // A text that leads to each state but the first, in which nothing can come any more.
+    fn begun → List<String> {{
+        [
+{filled(texts[1:])}
+        ]
+    }}
+
+    // The same behind the `}}` that ends a value.
+    fn begun_behind → List<String> {{ [{", ".join(map(quoted, behind))}] }}
+
+    // The state after the first character of a piece, for each letter.
+    fn first → List<u8> {{ {listed([number[next_state(START, c)] for c in letters], 256)} }}
+
+    // The rule that can end in each state, or {NOTHING}.
+    fn last → List<u8> {{ {listed([ends(s) for s in states] + [NOTHING] * (256 - len(states)), 256)} }}
+
+    // No state tells the letters of a column apart.
+    fn columns → List<String> {{
+        [
+{filled("".join(map(chr, g)) for g in groups)}
+        ]
+    }}
+
+    // The column of each letter.
+    fn column → List<u8> {{ {listed([column[c] for c in letters], 256)} }}
+
+    // The next state, in a row for each state with a place for each column.
+    fn rows → List<List<u8>> {{
+        [
+{chr(10).join(f"            {listed(r, 64)}," for r in rows + [[]] * (256 - len(rows)))}
+        ]
+    }}
+}}
+"""
+path = SYNTAX / "steps.hthr"
+if "--check" in sys.argv: sys.exit(path.read_text() != text and f"{path} isn't up to date. Run scripts/lexer-table")
+path.write_text(text)
+print(f"{len(states)} states, {len(groups)} columns, {len(numbered)} rules, state {number[next_state(BEHIND, ord('}'))]} behind a value")
