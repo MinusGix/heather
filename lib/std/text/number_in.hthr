@@ -40,11 +40,6 @@ theorem with_byte_is(t: Text, i: ℕ, c: u8, room: i < t.len()): with_byte(t, i,
     if there: i < t.len() { Refl() } else { false_elim(there(room)) }
 }
 
-theorem with_byte_past(t: Text, i: ℕ, c: u8, past: ¬i < t.len()): with_byte(t, i, c) = t {
-    rw(with_byte);
-    if there: i < t.len() { false_elim(past(there)) } else { Refl() }
-}
-
 theorem len_with_byte(t: Text, i: ℕ, c: u8): with_byte(t, i, c).len() = t.len() {
     if room: i < t.len() { length_replace(t, i, c) } else { Refl() }
 }
@@ -56,6 +51,18 @@ theorem with_byte_here(t: Text, i: ℕ, c: u8, room: i < t.len()): with_byte(t, 
 
 theorem with_byte_there(t: Text, i: ℕ, c: u8, j: ℕ, other: ¬j = i): with_byte(t, i, c).get(j) = t.get(j) {
     if room: i < t.len() { unchanged(t, i, j, c, other) } else { Refl() }
+}
+
+// What stands at `j` then.
+theorem with_byte_get(t: Text, i: ℕ, c: u8, j: ℕ):
+    with_byte(t, i, c).get(j) = if j = i && i < t.len() { Some(c) } else { t.get(j) }
+{
+    rw(with_byte);
+    if room: i < t.len() {
+        if here: j = i { by ground(room, here, written(t, i, c, room)) } else { by ground(here, unchanged(t, i, j, c, here)) }
+    } else {
+        by ground(room)
+    }
 }
 
 theorem len_with_number(n: ℕ): ∀ t: Text, ∀ k: ℕ, ∀ v: u64, with_number(t, k, n, v).len() = t.len() {
@@ -96,17 +103,10 @@ theorem SameBut::itself(k, n: ℕ, t: Text): SameBut(k, n, t, t) { SameBut::mk(R
 
 theorem same_texts(s: Text): ∀ t: Text, (∀ j: ℕ, s.get(j) = t.get(j)) → s = t {
     match s {
-        [] => λ t all => match t {
-            [] => Refl(),
-            [_, .._] => Option::none_ne_some(_, all(0), _),
-        },
+        [] => λ t all => by ground(all(0)),
         [_, ..s] with (rest) => λ t all => match t {
-            [] => Option::none_ne_some(_, all(0).symm, _),
-            [_, ..t] => {
-                have later: ∀ j: ℕ, s.get(j) = t.get(j) := λ j => all(Succ(j));
-                rw(Option::some_inj(_, _, all(0)), rest(t, later));
-                Refl()
-            },
+            [] => by ground(all(0)),
+            [_, ..t] => by ground(all(0), rest(t, λ j => all(Succ(j)))),
         },
     }
 }
@@ -121,31 +121,17 @@ theorem SameBut::number(n: ℕ):
 {
     match n {
         0 =>
-            λ m k s t v long same => SameBut::mk(same.long, λ j low => same.before(j, by omega), λ j high => same.behind(j, by omega)),
+            λ m k s t v long same => SameBut { long: same.long, before: λ j low => same.before(j, by omega), behind: λ j high => same.behind(j, by omega) },
         n + 1 with (rest) => λ m k s t v long same => {
             let c: u8 := v.resize(8);
-            have long2: k < t.len() := {
-                have lens := same.long;
-                by omega
+            have next: SameBut(k + 1, n + m, with_byte(s, k, c), with_byte(t, k, c)) := SameBut {
+                long: by rw(len_with_byte, len_with_byte, same.long),
+                before: λ j low => by ground(with_byte_get, same.long, same.before(j), long),
+                behind: λ j high => by ground(with_byte_get, same.behind(j), high),
             };
-            have next: SameBut(k + 1, n + m, with_byte(s, k, c), with_byte(t, k, c)) := SameBut::mk(
-                len_with_byte(s, k, c).trans(same.long.trans(len_with_byte(t, k, c).symm)),
-                λ j low => {
-                    if here: j = k {
-                        rw(here);
-                        with_byte_here(s, k, c, by omega).trans(with_byte_here(t, k, c, long2).symm)
-                    } else {
-                        with_byte_there(s, k, c, j, here).trans(same.before(j, by omega).trans(with_byte_there(t, k, c, j, here).symm))
-                    }
-                },
-                λ j high => with_byte_there(s, k, c, j, by omega).trans(same.behind(j, by omega).trans(with_byte_there(t, k, c, j, by omega).symm)),
-            );
-            have longer: k + 1 + n <= with_byte(s, k, c).len() := {
-                rw(len_with_byte);
-                by omega
-            };
-            have done := rest(m, k + 1, with_byte(s, k, c), with_byte(t, k, c), v >> 8, longer, next);
-            SameBut::mk(done.long, λ j low => done.before(j, by omega), λ j high => done.behind(j, by omega))
+            have longer := len_with_byte(s, k, c);
+            have done := rest(m, k + 1, with_byte(s, k, c), with_byte(t, k, c), v >> 8, by omega, next);
+            SameBut { long: done.long, before: λ j low => done.before(j, by omega), behind: λ j high => done.behind(j, by omega) }
         },
     }
 }
@@ -171,18 +157,11 @@ theorem number_written(n: ℕ):
         n + 1 with (rest) => λ t k v long => {
             let c: u8 := v.resize(8);
             let begun := with_byte(t, k, c);
-            have longer: k + 1 + n <= begun.len() := {
-                rw(len_with_byte);
-                by omega
-            };
-            have still: k < with_number(begun, k + 1, n, v >> 8).len() := {
-                rw(len_with_number);
-                by omega
-            };
-            have first :=
-                byte_in_is(with_number(begun, k + 1, n, v >> 8), k, c, still, before_number(n, begun, k + 1, v >> 8, k, by omega).trans(with_byte_here(t, k, c, by omega)));
-            rw(number_in, with_number, kept, first, rest(begun, k + 1, v >> 8, longer));
-            Refl()
+            have size := len_with_byte(t, k, c);
+            have still := len_with_number(n, begun, k + 1, v >> 8);
+            have here: with_number(begun, k + 1, n, v >> 8).get(k) = Some(c) :=
+                by rw(before_number(n, begun, k + 1, v >> 8, k, by omega), with_byte_here(t, k, c, by omega));
+            by rw(number_in, with_number, kept, byte_in_is(_, k, c, by omega, here), rest(begun, k + 1, v >> 8, by omega))
         },
     }
 }
@@ -199,21 +178,12 @@ theorem kept_small(v: u64, small: v < 65536): kept(2, v) = v {
 
 theorem same_beginnings(n: ℕ): ∀ s, t: Text, (∀ j < n, s.get(j) = t.get(j)) → s.take(n) = t.take(n) {
     match n {
-        0 => λ s t _ => take_zero(s).trans(take_zero(t).symm),
-        n + 1 with (rest) => λ s t all => match s {
-            [] => match t {
-                [] => Refl(),
-                [_, .._] => Option::none_ne_some(_, all(0, by omega), _),
-            },
-            [_, ..s] => match t {
-                [] => Option::none_ne_some(_, all(0, by omega).symm, _),
-                [d, ..t] => {
-                    have first := Option::some_inj(_, _, all(0, by omega));
-                    have later: ∀ j < n, s.get(j) = t.get(j) := λ j low => all(Succ(j), by omega);
-                    have rests := rest(s, t, later);
-                    Eq::trans(map_eq(λ c => [c, ..s.take(n)], _, _, first), map_eq(λ rest => [d, ..rest], _, _, rests))
-                },
-            },
+        0 => λ s t _ => by rw(take_zero, take_zero),
+        n + 1 with (rest) => λ s t all => match (s, t) {
+            ([], []) => Refl(),
+            ([], [_, .._]) => by ground(all(0, by omega)),
+            ([_, .._], []) => by ground(all(0, by omega)),
+            ([_, ..s], [_, ..t]) => by ground(all(0, by omega), rest(s, t, λ j low => all(Succ(j), by omega))),
         },
     }
 }
@@ -234,35 +204,14 @@ theorem SameBut::byte(
     i: ℕ, c: u8,
     low: i < k,
 ): SameBut(k, m, with_byte(s, i, c), with_byte(t, i, c)) {
-    have all: ∀ j: ℕ, s.get(j) = t.get(j) → with_byte(s, i, c).get(j) = with_byte(t, i, c).get(j) := λ j equal => {
-        have long := same.long;
-        if here: j = i {
-            rw(here);
-            if room: i < s.len() {
-                with_byte_here(s, i, c, room).trans(with_byte_here(t, i, c, by omega).symm)
-            } else {
-                have past: ¬i < t.len() := by omega;
-                rw(with_byte_past(t, i, c, past), -here);
-                equal
-            }
-        } else {
-            with_byte_there(s, i, c, j, here).trans(equal.trans(with_byte_there(t, i, c, j, here).symm))
-        }
-    };
-    SameBut::mk(len_with_byte(s, i, c).trans(same.long.trans(len_with_byte(t, i, c).symm)), λ j less => all(j, same.before(j, less)), λ j more => all(j, same.behind(j, more)))
+    have all: ∀ j: ℕ, s.get(j) = t.get(j) → with_byte(s, i, c).get(j) = with_byte(t, i, c).get(j) :=
+        λ j equal => by ground(with_byte_get, equal, same.long);
+    SameBut { long: by rw(len_with_byte, len_with_byte, same.long), before: λ j less => all(j, same.before(j, less)), behind: λ j more => all(j, same.behind(j, more)) }
 }
 
 // A number is what its bytes say.
 theorem same_byte(s, t: Text, i: ℕ, long: s.len() = t.len(), same: s.get(i) = t.get(i)): byte_in(s, i) = byte_in(t, i) {
-    if here: i < s.len() {
-        have there: i < t.len() := by omega;
-        have is := at_nth(t, i, there);
-        byte_in_is(s, i, _, here, same.trans(is)).trans(byte_in_is(t, i, _, there, is).symm)
-    } else {
-        have past: ¬i < t.len() := by omega;
-        rw(byte_in);
-        if no: i < s.len() { false_elim(here(no)) } else { if no: i < t.len() { false_elim(past(no)) } else { Refl() } }
-    }
+    by ground(byte_in, at_nth, long, same)
 }
 
 theorem same_number(n: ℕ):
