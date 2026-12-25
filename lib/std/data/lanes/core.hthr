@@ -237,6 +237,16 @@ namespace Gives({ n, m: Nat }) {
     ): Gives(n, m, λ i h => f(x(i, h), y(i, h)), λ i there => Lanes::both(f, xs(i, there), ys(i, there))) {
         λ i j there h less => nth_pairwise(f, _, _, j, p(i, j, there, h, less), q(i, j, there, h, less))
     }
+
+    theorem pick<A>(
+        { c: (i: ℕ) → i < m → Bool }, { cs: (i: ℕ) → i + n <= m → Lanes<Bool, n> }, { x, y: (i: ℕ) → i < m → A },
+        { xs, ys: (i: ℕ) → i + n <= m → Lanes<A, n> },
+        p: Gives(n, m, c, cs),
+        q: Gives(n, m, x, xs),
+        r: Gives(n, m, y, ys),
+    ): Gives(n, m, λ i h => c(i, h).select(x(i, h), y(i, h)), λ i there => cs(i, there).pick(xs(i, there), ys(i, there))) {
+        both(λ(choose: A → A) b => choose(b), both(λ c a b => c.select(a, b), p, q), r)
+    }
 }
 
 // # The rounds
