@@ -22,10 +22,17 @@ impl Called {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Wrong { Missing, OnTheorem, OnValue, OnField }
+pub enum Wrong {
+    Missing, OnTheorem, OnValue, OnField,
+    /// `T::f(x, y)` can be `x.f(y)`, or `(x).f(y)`, or it can't. Only looked for while [RECEIVERS] is set.
+    Receiver, ReceiverInBrackets, NoReceiver,
+}
+
+/// For `scripts/respell`: look for calls that can have their first argument before a dot. It is deleted with the pass.
+pub static RECEIVERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 impl Wrong {
-    pub const ALL: [Self; 4] = [Self::Missing, Self::OnTheorem, Self::OnValue, Self::OnField];
+    pub const ALL: [Self; 7] = [Self::Missing, Self::OnTheorem, Self::OnValue, Self::OnField, Self::Receiver, Self::ReceiverInBrackets, Self::NoReceiver];
 }
 
 /// A `()` that is missing or too much.
@@ -54,6 +61,8 @@ impl Warning {
             Wrong::OnTheorem => format!("`{name}` is a theorem, and a proof isn't computed: write `{head}`"),
             Wrong::OnValue => format!("`{name}` is a value and takes nothing: write `{head}`"),
             Wrong::OnField => format!("`{name}` is a field: write `{head}`"),
+            Wrong::Receiver | Wrong::ReceiverInBrackets => format!("`{head}` can follow a dot"),
+            Wrong::NoReceiver => format!("`{head}` can't follow a dot here"),
         }
     }
 }
@@ -62,7 +71,7 @@ impl Module {
     /// What was written differently since the last call, each place once.
     pub fn take_warnings(&mut self) -> Vec<Warning> {
         let mut found = std::mem::take(self.warnings.get_mut());
-        found.sort_by_key(|w| (w.brackets.start, w.head.start));
+        found.sort_by_key(|w| (w.brackets.start, w.brackets.end, w.head.start, w.wrong != Wrong::NoReceiver));
         found.dedup_by_key(|w| w.brackets);
         found
     }
@@ -77,6 +86,53 @@ impl Elab<'_, '_> {
             && !matches!(m.definitions.get(id as usize), Some(Some(_)));
         if called.is_none() && !theorem { return }
         self.warn_brackets(head, name, called, after_dot, call)
+    }
+
+    /// Whether `T::f(x, …)` is what `x.f(…)` would be.
+    #[cold]
+    pub(super) fn look_for_receiver(&mut self, h: Index, p: &[s::Name], id: u32, args: &[s::Node<s::Arg>], d: usize) {
+        let function = matches!(self.module.called.get(&id), Some(Called::With(_)));
+        if self.looking || !function || args.iter().any(|a| a.kind.name.is_some()) || self.module.operator_named(id).is_some() { return }
+        // `&mut x` is lent before a dot as well.
+        let (mut x, whole) = (args[0].kind.value, self.ast[args[0].kind.value].span);
+        if let X::Call(f, inner) = &self.ast[x].kind && let [inner] = &inner[..] && self.unbound(*f, "RefMut") {
+            x = inner.kind.value;
+            if !matches!(self.ast[x].kind, X::Path(_) | X::Project(..)) { return }
+        }
+        let span = self.ast[x].span;
+        let brackets = match &self.ast[x].kind {
+            X::Path(_) | X::Project(..) | X::Group(_) | X::Str(_) => false,
+            // `a ++ b` is a call too.
+            X::Call(f, _) => self.ast[*f].span.start != span.start,
+            X::Binary(op, ..) => !matches!(op, s::Binary::Arrow),
+            _ => return,
+        };
+        let (Some(name), field) = (p.last(), self.ast[p[p.len() - 1].kind]) else { return };
+        self.looking = true;
+        let same = self.peeked(|el| {
+            let (v, written) = el.before_dot(x, d)?;
+            if el.named_part(v, written, field, d)?.is_some() { return Ok(false) }
+            if let Some(found) = el.named_method(written, field, d)? { return Ok(found.id == id && found.slot == 0) }
+            let ty = el.a.whnf(el.module, written, d)?;
+            let (owner, receiver) = match el.a.head_of(ty) {
+                Global(owner, _) if let Some(f) = el.module.families.get(&owner) => {
+                    if !f.parents.is_empty() || f.projections.iter().any(|p| p == field) { return Ok(false) }
+                    (f.owner.clone(), Some(owner))
+                }
+                Nat => ("Nat".to_owned(), None),
+                _ => return Ok(false),
+            };
+            if el.a.part_names(el.module, written)?.is_some() { return Ok(false) }
+            let key = format!("{owner}::{field}");
+            if el.being_defined(&key).is_some() || el.module.method(receiver, &key) != Some(id) { return Ok(false) }
+            let slot = receiver.and_then(|owner| el.module.receiver_slot(id, owner)).unwrap_or(0);
+            Ok(slot == 0 && el.a.unsolved(v)? == 0 && el.a.unsolved(written)? == 0)
+        });
+        self.looking = false;
+        let wrong = match same { Ok(true) if brackets => Wrong::ReceiverInBrackets, Ok(true) => Wrong::Receiver, _ => Wrong::NoReceiver };
+        let head = self.ast[h].span;
+        let end = args.get(1).map_or(whole.end, |next| next.span.start);
+        self.module.warnings.borrow_mut().push(Warning { wrong, head: Span { start: head.start, end: name.span.end }, name: span, brackets: Span { start: head.start, end } });
     }
 
     /// The same for something that is no declaration yet. A theorem has no `called`.

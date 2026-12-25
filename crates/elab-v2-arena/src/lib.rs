@@ -36,7 +36,7 @@ mod primitive;
 mod ask;
 mod calls;
 mod brackets;
-pub use brackets::{Called, Warning, Wrong};
+pub use brackets::{Called, RECEIVERS, Warning, Wrong};
 mod bars;
 mod cast;
 mod conversion;
@@ -1142,6 +1142,8 @@ struct Elab<'a, 'b> {
     waiting: bool,
     /// Whether what fails here is tried again once more is known.
     again: bool,
+    /// While [Self::look_for_receiver] reads an argument once more.
+    looking: bool,
     /// The sides of proofs by `Refl()` in such a place, with the types of the
     /// context, to be matched when nothing else fills them.
     guesses: Vec<ask::Sides>,
@@ -1257,6 +1259,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             late: vec![],
             waiting: false,
             again: false,
+            looking: false,
             guesses: vec![],
             unfilled: vec![],
             proving: false,

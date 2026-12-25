@@ -29,9 +29,11 @@
     calls         xs.len, h.symm(), p.fst()     xs.len(), h.symm, p.fst
     values        Scope(), where the            Scope
                   declaration has no `()`
+    receivers     T::f(x, y), for a function    x.f(y)
 
-`calls` and `values` come first. They ask the checker which names are functions, theorems, fields or values: what
-`heather check` warns about is changed.
+`calls` and `values` come first, and `receivers` last. They ask the checker which names are functions, theorems, fields
+or values: what `heather check` warns about is changed. For `receivers` it looks what `x.f` would be, and says yes only if
+that is the same function. Such a call stays where `x` is a number, a `λ`, or something whose type comes from `T::f`.
 
 The script checks each file as it is then, and compares the terms with those from before. Where a declaration
 has an error or is another term, it looks for the rule that causes it, and for the places where that rule
@@ -98,48 +100,86 @@ def capped(*command):
     return subprocess.run([HERE / "capped", *command], capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "6000"})
 
 
-def calls(args, root, files, old, refused, heather):
-    """Add the `()` of functions, and take away that of others. Changes the files, and `old` with them."""
+DECLARATION = re.compile(r"(?m)^ *(?:(?:priv|interface|spec|pub|inst) )*(?:fn|theorem|instance|test|struct|class|inductive|axiom|def)\b[^\n]*")
+
+
+def calls(args, root, files, old, refused, heather, receivers=False):
+    """Add the `()` of functions, and take away that of others. Or put the first argument before a dot, where that is the
+    same function. Changes the files, and `old` with them."""
+    what = "receivers" if receivers else "calls"
     without = args.without.split(",")
     todo = [i for i, f in enumerate(files) if f not in refused]
-    run = capped("target/release/examples/brackets", "--cache", args.cache, root, *(files[i] for i in todo))
+    # The checker keeps what it finds with what it has checked, so the other question has a cache for itself.
+    options = ["--receivers", "--cache", f"{args.cache}-receivers"] if receivers else ["--cache", args.cache]
+    run = capped("target/release/examples/brackets", *options, root, *(files[i] for i in todo))
     if run.returncode: sys.exit(run.stderr[-3000:])
     edits = collections.defaultdict(list)
     for line in run.stdout.splitlines():
         path, start, end, text, why = line.split("\t")
-        if ("values" if "` is a value and" in why else "calls") in without: continue
-        edits[pathlib.Path(path)].append((int(start), int(end), text))
+        if not receivers and ("values" if "` is a value and" in why else "calls") in without: continue
+        edits[pathlib.Path(path)].append((int(start), int(end), text.replace("\\n", "\n")))
     changed = [i for i in todo if files[i] in edits]
     places = [x for i in changed for x in edits[files[i]]]
-    print(f"calls: {len(changed)} files, {sum(x[2] == '()' for x in places)} times `()` added and {sum(x[2] == '' for x in places)} times taken away", flush=True)
+    if receivers: print(f"receivers: {len(changed)} files, {len(places) // 2} calls", flush=True)
+    else: print(f"calls: {len(changed)} files, {sum(x[2] == '()' for x in places)} times `()` added and {sum(x[2] == '' for x in places)} times taken away", flush=True)
     if not changed: return
+    dropped = collections.defaultdict(list)
+    def write(i):
+        """The old text with all edits outside of what was dropped."""
+        data = old[i].encode()
+        kept = [e for e in edits[files[i]] if not any(a <= e[0] < b for a, b in dropped[i])]
+        for start, end, text in sorted(kept, reverse=True): data = data[:start] + text.encode() + data[end:]
+        files[i].write_bytes(data)
+    def undo(i, reason, line=None, name=None):
+        """Leave this out in the declaration at this line, or with this name. The whole file, if that isn't known or happened before."""
+        heads = [(m.start(), m[0]) for m in DECLARATION.finditer(old[i])]
+        at = None
+        if line is not None:
+            # No edit adds or takes away a line above its own declaration, but it can in one before it.
+            now = [m.start() for m in DECLARATION.finditer(files[i].read_text(encoding="utf-8"))]
+            text = files[i].read_text(encoding="utf-8")
+            before = [n for n, start in enumerate(now) if text.count("\n", 0, start) < line]
+            if before and len(now) == len(heads): at = before[-1]
+        elif name is not None:
+            last = re.escape(name.split("#")[0].split("::")[-1])
+            found = [n for n, (_, head) in enumerate(heads) if re.search(rf"\b{last}\b", head.split("(")[0])]
+            if len(found) == 1: at = found[0]
+        if at is not None:
+            ends = [start for start, _ in heads] + [len(old[i])]
+            place = tuple(len(old[i][:ends[n]].encode()) for n in (at, at + 1))
+        if at is None or place in dropped[i]: place = (0, len(old[i].encode()))
+        dropped[i].append(place)
+        write(i)
+        where = "all of it" if place[0] == 0 else heads[at][1].strip()[:80]
+        print(f"{what}, left out: {os.path.relpath(files[i])}, {where}: {reason[:200]}", flush=True)
     with tempfile.TemporaryDirectory() as before:
         shutil.copytree(root, before, dirs_exist_ok=True)
-        for i in changed:
-            data = files[i].read_bytes()
-            for start, end, text in sorted(edits[files[i]], reverse=True): data = data[:start] + text.encode() + data[end:]
-            files[i].write_bytes(data)
-        def undo(i, reason):
-            files[i].write_text(old[i], encoding="utf-8")
-            print(f"calls, left out: {os.path.relpath(files[i])}: {reason[:200]}", flush=True)
-        # An error in one file hides those of its users.
-        while True:
-            failed, text = heather(args.paths)
-            wrong = {pathlib.Path(m[1]).resolve(): m[4] for m in ERROR.finditer(text)} if failed else {}
-            wrong = {i: wrong[files[i]] for i in changed if files[i] in wrong}
-            for i, reason in wrong.items(): undo(i, reason)
-            changed = [i for i in changed if i not in wrong]
-            if not wrong: break
-        if failed and any(pathlib.Path(m[1]).resolve().is_relative_to(root) for m in ERROR.finditer(text)): sys.exit("wrong after `calls`:\n" + text[-3000:])
+        for i in changed: write(i)
         def another(i):
             f = files[i]
             if not f.is_relative_to(root): return []
             run = capped("target/release/examples/same_terms", "--cache", args.cache, before, pathlib.Path(before) / f.relative_to(root), root, f)
             if run.returncode: sys.exit(f"{f}: {run.stderr[-2000:]}")
             return [x for x in run.stdout.splitlines() if x[0] != "#"]
-        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool: others = list(pool.map(another, changed))
-        for i, found in zip(changed, others):
-            if found: undo(i, f"another term, {found[0]}")
+        look = changed
+        while look:
+            # An error in one file hides those of its users.
+            while True:
+                failed, text = heather(args.paths)
+                wrong = {}
+                for m in ERROR.finditer(text) if failed else ():
+                    wrong.setdefault((pathlib.Path(m[1]).resolve(), int(m[2])), m[4])
+                index = {files[i]: i for i in changed}
+                # From the last one, so that the lines above stay where they are.
+                wrong = sorted(((index[f], line, why) for (f, line), why in wrong.items() if f in index and (0, len(old[index[f]].encode())) not in dropped[index[f]]), reverse=True)
+                for i, line, why in wrong: undo(i, why, line=line)
+                look = sorted({*look, *(i for i, *_ in wrong)})
+                if not wrong: break
+            if failed and any(pathlib.Path(m[1]).resolve().is_relative_to(root) for m in ERROR.finditer(text)): sys.exit(f"wrong after `{what}`:\n" + text[-3000:])
+            with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool: others = list(pool.map(another, look))
+            again = [(i, found) for i, found in zip(look, others) if found and (0, len(old[i].encode())) not in dropped[i]]
+            for i, found in again: undo(i, f"another term, {found[0]}", name=found[0].split("\t")[0])
+            look = [i for i, _ in again]
     for i in changed: old[i] = files[i].read_text(encoding="utf-8")
 
 
@@ -150,15 +190,16 @@ def main():
     args.add_argument("--cache", default="target/k1-cache")
     args.add_argument("--heather", default="target/release/heather", help="the checker")
     args.add_argument("--without", default="", help="rules to leave out everywhere, with commas")
-    args.add_argument("--only-calls", action="store_true", help="stop after the rules `calls` and `values`")
+    args.add_argument("--only-calls", action="store_true", help="stop after the rules `calls`, `values` and `receivers`")
     args.add_argument("--seconds", type=int, default=15, help="how long a file may take")
-    args.add_argument("--jobs", type=int, default=4, help="how many runs of the checker at once")
+    args.add_argument("--jobs", type=int, default=max(4, (os.cpu_count() or 4) * 3 // 4), help="how many runs of the checker at once. About 1 GB each")
     args = args.parse_args()
     root = args.root.resolve()
     files = sorted({f.resolve() for p in args.paths for f in (p.rglob("*.hthr") if p.is_dir() else [p])})
     old = [f.read_text(encoding="utf-8") for f in files]
     new, lines, counts = list(old), [[] for _ in files], [{} for _ in files]
     given_up, skip = {}, [{} for _ in files]
+    without = args.without.split(",")
 
     def heather(paths, seconds=None, *options, at=root):
         run = subprocess.run([HERE / "capped", args.heather, "check", "--root", at, "--cache", args.cache, *options, *paths], timeout=seconds,
@@ -174,9 +215,13 @@ def main():
         elif any(f == root / name for name in SECOND_READER): given_up[i] = "the parser in lib/k1 reads it, and doesn't know the new forms"
 
     if not {"calls", "values"} <= set(args.without.split(",")): calls(args, root, files, old, refused, heather)
-    if args.only_calls: return
+    def receivers():
+        if "receivers" in without: return
+        now = [f.read_text(encoding="utf-8") for f in files]
+        calls(args, root, files, now, refused | {root / name for name in SECOND_READER}, heather, receivers=True)
+    if args.only_calls: return receivers()
     new = list(old)
-    args.without = ",".join(r for r in args.without.split(",") if r not in ("calls", "values"))
+    args.without = ",".join(r for r in args.without.split(",") if r not in ("calls", "values", "receivers"))
 
     with tempfile.TemporaryDirectory() as scratch:
         scratch = pathlib.Path(scratch)
@@ -355,7 +400,9 @@ def main():
     for i in done: files[i].write_text(new[i], encoding="utf-8")
     failed, text = heather(args.paths)
     wrong = [m[0][:300] for m in ERROR.finditer(text) if pathlib.Path(m[1]).resolve() not in refused] if failed else []
-    if wrong: print("wrong together, by hand:\n  " + "\n  ".join(wrong))
+    if wrong: print("wrong together, by hand, and then `receivers`:\n  " + "\n  ".join(wrong))
+    # `Bool::and(a, b)` was to become `a && b` first.
+    else: receivers()
     left = collections.defaultdict(list)
     for i, decls in enumerate(skip):
         if i in given_up: continue

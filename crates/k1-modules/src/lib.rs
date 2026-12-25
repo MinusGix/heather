@@ -843,7 +843,7 @@ fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restar
     }
     // The parameters of a `namespace` are read again for each declaration in it.
     let mut warnings: Vec<Warning> = pass.warnings.into_iter().flatten().collect();
-    warnings.sort_by_key(|w| (w.brackets.start, w.brackets.end, w.head.start));
+    warnings.sort_by_key(|w| (w.brackets.start, w.brackets.end, w.head.start, w.wrong != heather_elab_v2_arena::Wrong::NoReceiver));
     warnings.dedup_by_key(|w| w.brackets);
     Ok(Compiled { warnings, output, layout, learned, delta: pass.delta, reads: pass.reads, asked: pass.asked, touched, restarts })
 }
