@@ -3,87 +3,84 @@
 A design for the middle part of [the grep](../../issues/grep-in-heather.md): from a pattern to the lines that have it in them, fast, and with a theorem about
 the program's bytes. The program around it (arguments, files, output) is the files session's.
 
-All code here is from [search.hthr](../../examples/compiler-sketch/search.hthr), which checks today. Its functions run. What is still to be proved stands there as a type,
-and [questions 164 and 165](#6-questions) are for Minus.
+[search.hthr](../../examples/compiler-sketch/search.hthr) is the first sketch of all of it, and its functions run.
+[Section 5](#5-the-order-of-work) says what is in the library, and [section 6](#6-what-was-decided) what was decided.
 
 ## 1. The theorem
 
 What a grep prints is one line of Heather, and it uses nothing that is made for speed:
 
 ```heather
-fn Pattern::grep(p: Pattern, text: Text) → List<Text> { filter(text.lines, λ line => p.within(letters(line))) }
+fn Pattern::grep(p: Pattern, text: Text) → List<Text> { text.lines().filter(λ line => p.within(line.letters())) }
 ```
 
 The fast search looks for one line at a time in a buffer. This says all there is to say about it, in one equation:
 
 ```heather
 // The lines from `from` on that have the pattern in them are the one that was found, and those after it.
-p.grep(drop(xs, from)) = match next_line(…, xs, from) {
+p.grep(xs.drop(from)) = match next_line(…, xs, from) {
     None => [],
-    Some(l) => [piece(xs, l), ..p.grep(drop(xs, l.stop))]
+    Some(l) => [xs.window(l.start, l.stop), ..p.grep(xs.drop(l.stop))]
 }
 ```
 
-`letters(line)` are the line's bytes without the newline, so that `$` stands at the end of what one sees.
+`line.letters()` are the line's bytes without the newline, so that `$` stands at the end of what one sees.
 
 A program that prints lines goes round with `from := l.stop`, and the equation is what its loop keeps. So the slow search, the one with a table and the one with vector registers
 all have the same statement, and the program can change from one to another in the middle of a file.
 
+As a value it is a [`LineSearch`](../../lib/std/text/search.hthr): `fits` says which lines are meant, `next` finds one, and `right` is this equation. [`hgrep`](../../examples/world/hgrep.hthr) takes any of them.
+
 ## 2. What a pattern means
 
-`^`, `$` and `\b` take no letter. They look at what stands beside a place: nothing, a letter of a word, or something else. So a pattern doesn't match a word, but a word between two neighbours:
+`^`, `$` and `\b` take no letter. They look at what stands on both sides of a place. So **a pattern goes from one place of a text to another**, and an anchor stays where it is:
 
 ```heather
-inductive Pattern { Plain(r: Regex), At(a: Anchor), Seq(a, b: Pattern), Alt(a, b: Pattern), Star(p: Pattern) }
+struct Place { behind: List<ℕ>, ahead: List<ℕ> }
 
-fn Matches(p: Pattern) → Side → List<ℕ> → Side → Type {
+inductive Pattern { Plain(r: Regex), At(a: Anchor), Seq(p, q: Pattern), Alt(p, q: Pattern), Star(p: Pattern) }
+
+fn Goes(p: Pattern) → Place → Place → Type {
     match p {
-        Plain(r) => λ _ w _ => r.Denotes(w),
-        At(a) => λ before w after => w = [] ∧ a.holds(before, after),
-        Seq(a, b) => λ before w after => ∃ u, ∃ v, w = u ++ v ∧ a.Matches(before, u, after.ahead(v)) ∧ b.Matches(before.past(u), v, after),
-        …
+        // Over a word of `r`, as a lexer means it.
+        Plain(r) => λ a b => ∃ w: List<ℕ>, a.ahead = w ++ b.ahead ∧ b.behind = w.reverse() ++ a.behind ∧ r.Denotes(w),
+        At(anchor) => λ a b => a = b ∧ anchor.holds(first(a.behind), first(a.ahead)),
+        Seq(p, q) => λ a b => ∃ m: Place, p.Goes(a, m) ∧ q.Goes(m, b),
+        Alt(p, q) => λ a b => p.Goes(a, b) ∨ q.Goes(a, b),
+        // Any number of steps, as for every relation in the library.
+        Star(p) => Star(p.Goes()),
     }
 }
 
 // `p` is somewhere in the line.
-fn Within(p: Pattern, line: List<ℕ>) → Type {
-    ∃ before, ∃ part, ∃ after, line = before ++ part ++ after ∧ p.Matches(Nothing.past(before), part, Nothing.ahead(after))
-}
+fn Within(p: Pattern, line: List<ℕ>) → Type { ∃ a, b: Place, a.behind.reverse() ++ a.ahead = line ∧ p.Goes(a, b) }
 ```
 
-`Regex` is the library's, with `r.Denotes(w)` and `r.matches_iff(w)`, and nobody who writes a lexer has to think of neighbours. The function `p.within(line)` decides `p.Within(line)` by derivatives, as `r.matches(w)` does.
-They get one more argument, the letter before.
+`p.within(line)` decides this by derivatives, as `r.matches(w)` does. A way from a place either stays there or takes the letter ahead, and one theorem says so for both (`follow_iff` in [within.hthr](../../lib/std/text/regex/within.hthr)). `p.in_line()` is the automaton for a whole line, with `in_line_iff`.
 
-**The rest of what is missing is only spelling.** `.`, `\d` and `[^a]` are ranges, `a{2,5}` is `aaa?a?a?`, and `-i` makes two ranges of one. The parser writes these with what `Regex` has, and no theorem changes.
+**Why a type around `Regex`** (question 164). The meaning is that of [places.hthr](../../examples/compiler-sketch/places.hthr), where one type has letters and anchors. I tried that one too, and two things get worse:
+
+- There a letter is a test, `One(is: A → Bool)`, and an anchor is a function. Tests can't be compared. But the table is made by comparing patterns: each row is one, and it is finished when no new one appears. So letters and anchors have to be data.
+- `r.Denotes(w)`, the algebra of languages and `Regex::utf8` hold only for a pattern without anchors, since a word has no neighbours. With one type, each of their theorems would begin with "if there is no anchor in it".
+
+With the type around it, a lexer never sees an anchor, and `Plain(r)` takes over all that is proved about `r`. The doubled `Seq`, `Alt` and `Star` cost three lines in each function. The table and `next_line` are the same either way, since they are for any `Dfa`.
+
+**The rest of what is missing is only spelling.** `.`, `\d` and `[^a]` are ranges, `a{2,5}` is `aaa?a?a?`, and `-i` makes two ranges of one. The parser writes these with what `Regex` has, and no theorem changes. Which letters `\w` has is asked in one place, so that [Unicode](../../issues/unicode-in-patterns.md) can come in there.
 
 ## 3. The table
 
-The library has a table for a lexer already, `RegexTable`, which is checked against its expression and gives the longest match. A search needs an automaton that knows a little more: what stands before a place, and where a line starts.
-Both are a `Dfa`, so the step to bytes is written once, for any `Dfa<S>`.
-
-`p.text` is the automaton that goes through a whole text. At a newline it knows whether the line had the pattern in it. If so, it stops. If not, it starts again. So nobody has to look for the ends of lines first.
+A search needs an automaton that knows what a line is. At a newline it knows whether the line had the pattern in it. If so, it stops, and if not, it starts again. So nobody has to look for the ends of lines first.
+`d.search()` makes one of any `Dfa` that reads a line, and `p.in_line()` is the one for "somewhere in it", with `p.in_line().run(line) ↔ p.Within(line)`.
 
 ```heather
-struct Table { class: List<u8>, next: List<u16>, width: ℕ }
+struct ByteTable { class: List<u8>, next: List<u16>, width: ℕ }
 
 row := next[row + class[xs[i]]]
 ```
 
-```heather
-// The table goes where `d` goes. `states` says which state each row is for.
-struct Table::Follows<S>(t: Table, d: Dfa<S>, states: List<S>) {
-    start: nth(states, 1) = Some(d.start),
-    step: ∀ i: ℕ, ∀ s: S, nth(states, i) = Some(s) → ∀ row: u64, row.toNat() = i * t.width → ∀ b: u8,
-        ∃ j: ℕ, nth(states, j) = Some(d.step(s, b.toNat())) ∧ (t.step(row, b)).toNat() = j * t.width
-}
-```
-
-`Follows` for `RegexTable.dfa` gives a lexer on bytes, and for `p.text` the search.
-
 Letters that no state tells apart are one class. `next` has the place where the next row starts, so there is no multiplication. Row 0 means "found".
 
-**This is in the library**, for any `Dfa<S>` that reads one line: [bytes.hthr](../../lib/std/text/regex/bytes.hthr) and [search.hthr](../../lib/std/text/regex/search.hthr).
-Nothing is assumed of the table but that a test passes, `t.searches(d, cuts, even, others)`. So a table may come from anywhere, also from a program outside of Heather. The loop is
+**All of this is in the library**: [bytes.hthr](../../lib/std/text/regex/bytes.hthr), [search.hthr](../../lib/std/text/regex/search.hthr), [within.hthr](../../lib/std/text/regex/within.hthr) and [grep.hthr](../../lib/std/text/regex/grep.hthr). The loop is
 
 ```heather
 fn find_line(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: …) → u64     // where the line stops, or `from` if there is none
@@ -96,80 +93,85 @@ let stop = find_line(t.class, t.next, start, xs, n, from, fits);
 d.wanted(window(xs, from, n)) = if stop = from { [] } else { [window(xs, line_start(xs, from, stop), stop), ..d.wanted(window(xs, stop, n))] }
 ```
 
-**A program takes it as a value:** [`SearchTable::search`](../../lib/std/text/regex/line_search.hthr) is a [`LineSearch`](../../lib/std/text/search.hthr), which has this equation as its field `right`, and [`hgrep`](../../examples/world/hgrep.hthr) works with any of them.
+`d.wanted(text)` are the lines whose letters `d` accepts. The proof has a structure for each thing that is true in the middle of the loop: `Part` (the text so far is lines that aren't wanted, and a piece of the next one), `Found`, and `Walked` (which row the program is at).
 
-`d.wanted(text)` are the lines whose letters `d` accepts, so this is the equation of section 1 with `d.accept(run(line))` for `p.within(line)`. The proof has a structure for each thing that is true in the middle of
-the loop: `Part` (the text so far is lines that aren't wanted, and a piece of the next one), `Found`, and `Walked` (which row the program is at).
-
-**For a pattern that is known when compiling**, the table stands in the program as numbers, and one theorem says whose it is. For `\bcat\b` it has 7 rows of 16, and this takes a few seconds:
+**That a table is right is a theorem, and nobody tests its entries.** `Dfa::table_is` says that the table that `Dfa::table` makes goes where the automaton goes. It is made from its first row on, and takes a new row for each state that it hasn't seen.
+So for a pattern that is known when compiling, this is a whole program ([`grep_count`](../../bench/programs/grep_count/grep_count.hthr) in the race). The compiler works out the table and puts it beside the code:
 
 ```heather
-theorem right: Table(class := classes(), next := nexts(), width := 16) = cat_alone.table { Refl() }
+fn number → Regex { … }                              // [0-9]+\.[0-9]+
+fn class → List<u8> { number.table().class }
+fn next → List<u16> { number.table().next }
+
+fn grep_count(xs: List<u8>, n: u64, fits: …) → u64 { count_lines(class, next, 4, xs, n, fits) }
+
+theorem counts(…): grep_count(xs, n, fits).toNat() = number.grep(xs.take(n.toNat())).len() { number.count_is(Refl(), 4, Refl(), xs, n, fits) }
 ```
 
-`heather build` compiles that loop today, with proof. It takes **5.0 cycles a byte**, which is the time of one load, since each load needs the one before. C with the same table takes as long, and
-[`automaton`](../../bench/programs/automaton/automaton.hthr) in the race 7, since it multiplies.
+It takes the time of one load for each byte, since each load needs the one before. C with the same table takes as long.
 
-**For a pattern that is given when the program runs**, `p.table` is computed there. That needs memory that grows, and it is the same function with the same theorem. The rows are made when they are first reached,
+**For a pattern that is given when the program runs**, `r.table()` is computed there. That needs memory that grows, and it is the same function with the same theorem. The rows should be made when they are first reached,
 since a pattern can have very many. What is shown about a row doesn't depend on when it is made.
 
 ## 4. Faster than the table
 
-On 42 MB of Heather's own files, `rg -j1` takes 0.7 to 1.1 cycles a byte for most patterns, with reading the file, and 2.3 for `[0-9]+\.[0-9]+`. A table alone is five times too slow. `rg` is fast because it uses its table only for the few lines that may match. We do the same:
+`rg` uses its table only where a match may be, and [the race beside it](../../bench/README.md) says what that is worth. [Measured in whole programs](../../bench/search/results.md), a search for a word takes 0.6 to 1.1 times as long as `rg`, and two thirds of that are for reading. For a pattern, the table alone takes up to six times as long. So, in this order:
 
-1. **Words that each match has one of.** `p.words` reads them off the pattern: `cat` for `\bcat\b`, `cat` and `dog` for `(cat|dog)s?`. The theorem is `p.Matches(before, w, after) → ∃ word ∈ p.words, …` ("`word` is inside of `w`").
-2. **Places where one may start,** 64 at a time. For one word its first and its last letter are compared, which takes two loads and two comparisons for 16 places:
+**1. A word that every match has.** [`find_word`](../../lib/std/text/find_word.hthr) finds the next place of a word. In a round it looks at 64 places, whether the first and the last letter are right there, and compares the whole word only where both are:
 
-   ```heather
-   Lanes::both(λ (a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::load(xs, i, 64, …)), Lanes::each(λ x => x == last, Lanes::load(xs, i + gap, 64, …)))
-   ```
+```heather
+Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::load(xs, i, 64, …)), Lanes::each(λ x => x == last, Lanes::load(xs, i + gap, 64, …)))
+```
 
-   For several words a table of 16 bytes for each half of a letter (`pshufb`) says to which of eight groups of words the letter can belong. The theorem is the same for both: where a word starts, the answer is yes. A yes too much only costs time.
-3. **At such a place,** the word is compared. If it is there, the table goes over this one line.
+It takes half as long as `memmem` of the C library. Then [`line_around`](../../lib/std/text/lines.hthr) says which line that place is in, and [`next_line_with`](../../lib/std/text/word_lines.hthr) is the equation of section 1 for it. As a value it is `LineSearch::word(word)`.
 
-The theorem for `next_line` comes from the one in 1: a line without any of the words can't have the pattern in it.
+**2. Only around the word.** This is all that a program has to say ([`grep_word`](../../bench/programs/grep_word/grep_word.hthr) in the race):
 
-**One word is done,** as [`find_word`](../../bench/programs/find_word/find_word.hthr) in the race, with the theorem that it gives the first place where the word stands. In cycles a byte:
+```heather
+fn grep_word(xs: List<u8>, n: u64, fits: …) → u64 { cat.count_near(Refl(), xs, n, fits) }     // cat is `\bcat\b`
 
-| | 16 KB | 512 KB | 16 MB |
-| --- | --: | --: | --: |
-| `find_word` | 0.16 | 0.16 | 0.34 |
-| `memmem` of the C library | 0.41 | 0.47 | 0.65 |
+theorem grep_word_is(…): grep_word(xs, n, fits).toNat() = cat.grep(xs.take(n.toNat())).len() { cat.count_near_is(Refl(), xs, n, fits) }
+```
 
-So most of the time will be reading the file. [Measured in whole programs](../../bench/search/results.md), a search for a word takes 0.6 to 1.1 times as long as `rg`, and two thirds of that are for reading.
+[`p.around()`](../../lib/std/text/regex/parts.hthr) finds the longest word that stands in a row in `p`, and gives what is before it, the word, and what is after it. For `[0-9]+\.[0-9]+` it is `.`, since one letter is a word too. `around_goes` says that this goes where `p` goes.
 
-A pattern without a word, such as `[0-9]+\.[0-9]+`, has a letter that every match has (`.`), which is a word of length one. Only patterns such as `\w+\s+\w+` are left for the table alone.
+Where the word is found, two short walks are enough: one forwards for `after`, and one backwards for `before`, turned around (`p.back()`). Each stops as soon as it knows, which is after one letter for `[0-9]+` and for `\b`. Then the search goes to the end of the line. If a walk fails, it goes on behind this place, since the word may stand in the line a second time. The theorem has three parts:
+
+- `Pattern::back_iff`: `p.back()` goes from `b` to `a` exactly if `p` goes from `a` to `b`, seen from behind.
+- `Around::within_iff`: a line has a match exactly if the word stands in it at a place from where both sides go on.
+- `next_line_near`: the equation of section 1. The lines from a place on that have a match are the one that is found, and those after it.
+
+`\bcat\b` takes half as long as C with `memmem`, `memchr` and tests that were written by hand.
+
+**What is missing** is a way out for a line with the word at very many places, where the walks go far each time. It takes time with the square of its length now. After too many letters the search has to go over to the table for the whole line.
+
+**3. A loop for the start of the table,** for patterns without such a word, like `[A-Z][0-9][A-Z]`. While nothing has begun, the next row is the one that it is at, and no load has to wait.
+
+**4. Several words at once,** for `cat|dog`. A table of 16 bytes for each half of a letter (`pshufb`) says to which of eight groups of words the letter can belong. The theorem is the same as for one word: where a word starts, the answer is yes. A yes too much only costs time.
 
 ## 5. The order of work
 
 | | Step | Done when |
 | --- | --- | --- |
-| 1 | The meaning, and that derivatives decide it | `p.within(line) ↔ p.Within(line)` |
-| 2 | The table of bytes for any `Dfa`, and the walk over a buffer: **proved** | one program in the race, with a table that stands in it as numbers |
+| 1 | The meaning of `^`, `$` and `\b`, and that derivatives decide it: **done** | `p.within(line) ↔ p.Within(line)` |
+| 2 | The table of bytes for any `Dfa`, and the walk over a buffer: **done** | one program in the race, whose table the compiler makes |
 | 3 | The spelling: `.`, `\d`, `\w`, `\b`, `[^a]`, `^`, `$`, `{2,5}`, `-i` | the parser reads them, each with an example |
-| 4 | Words by vector registers: one (done), then several | `IsNext` for the fast search, a program in the race beside `rg` |
+| 4 | Words by vector registers: one word, and a pattern only around its word, are **done**. Then a loop for the start, and several words | each is a `LineSearch`, and a program in the race beside `rg` |
 | 5 | The table when the program runs, row by row | after memory that grows. Then `hgrep PATTERN FILE` |
 
-Step 2 is for any `Dfa` and depends on no question, so it goes on now. Step 1 waits for question 164. The new files go beside `lib/std/text/regex` and use its `Regex`, `Denotes`, `Dfa` and the parser.
+Step 4 goes on first, since it brings the most.
 
-## 6. Questions
+## 6. What was decided
 
-**164. Are `^`, `$` and `\b` a type around `Regex`, or part of it?**
+**164. `^`, `$` and `\b` are a type around `Regex`.** [Section 2](#2-what-a-pattern-means) has the reasons, and what became of the third way.
 
-- (a) Around it, as in section 2. `Plain(r)` takes over all that is proved about `Regex`, and a lexer never sees a neighbour. `Seq`, `Alt` and `Star` exist twice. *Recommended.*
-- (b) One more constructor in `Regex`. One type, but `(a ++ b).Denotes(w)` is then no longer "a part for `a` and one for `b`" by itself. Each theorem about a lexer would have to say that there is no `^` in it.
-
-**165. What is a letter in a text that isn't ASCII?** For example, does `b.r` find `bär`, and `\w+` all of `bär`?
-
-- (a) `.` and `[^a]` are whole characters, so `b.r` finds `bär`. `\d`, `\w` and `\b` know only ASCII, as in `rg` with `--no-unicode`. The way from characters to bytes is in the library with its proof (`Regex::utf8`). *Recommended for now.*
-- (b) All as in `rg`, where `ä` is a letter of a word too. This needs Unicode's tables, and larger automata.
-- (c) Only bytes. `b.r` wouldn't find `bär`, and that surprises people.
+**165. `.` and `[^a]` are whole characters,** so `b.r` finds `bär`. The way from characters to bytes is in the library with its proof (`Regex::utf8`). `\d`, `\w` and `\b` know only ASCII for now, as in `rg` with `--no-unicode`, and [Unicode for all of them](../../issues/unicode-in-patterns.md) comes later.
 
 ## 7. What I wanted to write and couldn't
 
 | What I wanted | What happens | Instead |
 | --- | --- | --- |
-| `fn nexts → List<u16> { cat_alone.table.next }`, and the compiler computes it, as it does for `crc_table` | it checks, but `heather build` stops: "elaboration exceeded its limit (fuel)" ([issue](../../issues/computed-table-runs-out-of-steps.md)) | the numbers in the source, and `Refl()` for whose they are |
+| `fn next → List<u16> { number.table().next }`, and the compiler computes it | "elaboration exceeded its limit (fuel)", since it compared terms that were known to agree ([issue](../../issues/computed-table-runs-out-of-steps.md)) | it works now, up to about 20 states with 15 columns |
 | to see the table | `heather run` only calls functions on machine words | a script outside, and Heather compares |
 | `t.next[row + t.class[b]]` for any `Table` | nothing shows that the place is in range. It is, for each table that is `closed` | a test in the loop, which costs nothing here |
 | `Lanes::load(xs, i.toNat() + gap.toNat(), 64)`, and `xs[i.toNat() + j.toNat()]` | "a match on a number, which no word holds" ([issue](../../issues/place-that-is-a-sum-of-two-words.md)) | `(i + gap).toNat()`, and a proof that the sum fits |

@@ -342,7 +342,8 @@ fn of_known(k: Known) → u64 { 1 }
     assert_eq!(Command::new(home.0.join("hello/target/hello")).output().unwrap().stdout, b"three\n");
 }
 
-/// A run asks the compiler five questions, and each starts from what the ones before it have
+/// A run asks the compiler six questions: what the function takes, once more to keep it for all later ones,
+/// what comes before the code, the code, the file, and the proof. Each starts from what the ones before it have
 /// loaded. If this fails, a question loads again what is there, or a definition that the
 /// compiler computes with brings more along, such as a proof: see
 /// `issues/proof-loads-what-it-mentions.md`. A run's time goes to this more than to all else.
@@ -358,7 +359,7 @@ fn run_loads_an_import_once() {
         (ok, count("load imports", ""), count("kernel", "imports"))
     };
     let (ok, questions, all) = run(&["main::sum", "10,20,12"]);
-    assert!(ok && questions == 5, "{questions} questions");
+    assert!(ok && questions == 6, "{questions} questions");
     assert!(all < 12_000, "{all} imports for the kernel");
     // It is refused after the first question, which is about the function and not yet about x86. The question imports
     // the module `runs`, and that should load no constructor called `runs`.

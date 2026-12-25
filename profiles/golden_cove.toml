@@ -1,4 +1,8 @@
-# Intel Golden Cove: Xeons of family 6, models 143 and 207, and Alder Lake's fast cores.
+# Intel's Golden Cove: Xeons of family 6, models 143 and 207, and Alder Lake's fast cores.
+#
+# Where the numbers are from: bench/clock/README.md.
+[model]
+off = 23                # how far the small model is off, in percent (bench/clock/results.md)
 [processor]
 fetch = 8
 width = 6
@@ -9,6 +13,7 @@ leave = 8
 stores = 112
 stores_kept = 2
 wrong_guess = 14
+wrong_guess_all = 20    # with what the jumps after it take
 slow_guess = 2
 fast_jumps = 16
 fast_past = 16
@@ -29,6 +34,13 @@ handed_over_parts = 17
 streams_ahead = 8
 copy_start = 35
 copy_bytes = 64
+
+# What this processor does in its own way.
+[habits]
+small_additions_free = true     # `x + 1` is done before it takes a place among the additions
+copy_fuses = true               # a copy and an operation that changes the copy are one
+two_flags_two_steps = true      # a test for `<=`, which needs two flags, takes two steps
+scaled_address = 0              # so much later comes a load from a place such as `b + i * 4`
 
 [units]
 alu = [0, 1, 5, 6, 10]

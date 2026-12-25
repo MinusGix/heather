@@ -1,0 +1,138 @@
+// A pattern read from its end to its beginning. A search that has found a word goes on with it to the left.
+import self::pattern;
+import self::within;
+import std::core::relation::transition;
+import std::data::list::flatten;
+import std::data::list::mem;
+
+theorem List::rev_flatten<A>(xss: List<List<A>>): xss.flatten().rev() = xss.map(List::rev).rev().flatten() {
+    match xss {
+        [] => Refl(),
+        [xs, ..rest] with (ih) => (rev_append(xs, rest.flatten())).trans((cong_fn(λ t => t ++ xs.rev(), ih)).trans((List::flatten_snoc(rest.map(List::rev).rev(), xs.rev())).symm)),
+    }
+}
+
+namespace Regex {
+    fn back(r: Regex) → Regex {
+        match r {
+            Seq(a, b) => Regex::Seq(b.back(), a.back()),
+            Alt(a, b) => Regex::Alt(a.back(), b.back()),
+            Star(s) => Regex::Star(s.back()),
+            _ => r,
+        }
+    }
+
+    theorem back_back(r: Regex): r.back().back() = r {
+        match r {
+            Seq(_, _) with (f, g) => cong_args(Regex::Seq, f, g),
+            Alt(_, _) with (f, g) => cong_args(Regex::Alt, f, g),
+            Star(_) with (f) => cong_fn(Regex::Star, f),
+            _ => Refl(),
+        }
+    }
+
+    theorem back_denotes(r: Regex): ∀ w: List<ℕ>, r.back().Denotes(w) → r.Denotes(w.rev()) {
+        match r {
+            NoMatch => λ _ none => match none {},
+            Eps => λ w none => by ground(none, List::rev, Denotes),
+            Range(lo, hi) => λ w ⟨c, one, there⟩ => ⟨c, by rw(one), there⟩,
+            Seq(a, b) with (f, g) => λ w ⟨u, v, whole, second, first⟩ => ⟨v.rev(), u.rev(), by rw(whole, rev_append(u, v)), f(v, first), g(u, second)⟩,
+            Alt(a, b) with (f, g) => λ w h => match h {
+                Inl(h) => Inl(f(w, h)),
+                Inr(h) => Inr(g(w, h)),
+            },
+            Star(s) with (f) => λ w ⟨parts, whole, each⟩ => ⟨parts.map(List::rev).rev(), by rw(whole, List::rev_flatten(parts)), λ p m => {
+                let ⟨q, m, is⟩ := Mem::map.mp(Mem::reverse.mp(m));
+                rw(-is);
+                f(q, each(q, m))
+            }⟩,
+        }
+    }
+}
+
+namespace Anchor {
+    fn back(a: Anchor) → Anchor {
+        match a {
+            Start => End,
+            End => Start,
+            _ => a,
+        }
+    }
+
+    theorem back_back(a: Anchor): a.back().back() = a {
+        match a {
+            Start => Refl(),
+            End => Refl(),
+            WordEdge => Refl(),
+            NoWordEdge => Refl(),
+        }
+    }
+
+    theorem back_holds(a: Anchor, { x, y: Side }): a.back().holds(x, y) = a.holds(y, x) {
+        match a {
+            Start => Refl(),
+            End => Refl(),
+            WordEdge => by ground(holds, back),
+            NoWordEdge => by ground(holds, back),
+        }
+    }
+}
+
+namespace Pattern {
+    fn back(p: Pattern) → Pattern {
+        match p {
+            Plain(r) => Plain(r.back()),
+            At(a) => At(a.back()),
+            Seq(p, q) => Seq(q.back(), p.back()),
+            Alt(p, q) => Alt(p.back(), q.back()),
+            Star(p) => Star(p.back()),
+        }
+    }
+
+    theorem back_back(p: Pattern): p.back().back() = p {
+        match p {
+            Plain(r) => cong_fn(Plain, r.back_back),
+            At(a) => cong_fn(At, a.back_back),
+            Seq(_, _) with (f, g) => cong_args(Pattern::Seq, f, g),
+            Alt(_, _) with (f, g) => cong_args(Pattern::Alt, f, g),
+            Star(_) with (f) => cong_fn(Pattern::Star, f),
+        }
+    }
+
+    theorem back_runs({ p: Pattern }, f: ∀ a, b: Place, p.back().Goes(a, b) → p.Goes(b.turned(), a.turned()), n: ℕ):
+        ∀ a, b: Place, std::core::relation::transition::StarN(p.back().Goes(), n, a, b) → std::core::relation::transition::StarN(p.Goes(), n, b.turned(), a.turned())
+    {
+        match n {
+            0 => λ a b same => cong_fn(Place::turned, same.symm),
+            n + 1 with (ih) => λ a b ⟨m, step, run⟩ => std::core::relation::transition::StarN::snoc(p.Goes(), n, b.turned(), m.turned(), a.turned(), ih(m, b, run), f(a, m, step)),
+        }
+    }
+
+    theorem back_goes(p: Pattern): ∀ a, b: Place, p.back().Goes(a, b) → p.Goes(b.turned(), a.turned()) {
+        match p {
+            Plain(r) => λ a b ⟨w, over, is⟩ => ⟨w.rev(), ⟨over.right, {
+                rw(rev_involutive(w));
+                over.left
+            }⟩, r.back_denotes(w, is)⟩,
+            At(anchor) => λ a b ⟨same, there⟩ => {
+                rw(-same);
+                rw(anchor.back_holds) in there;
+                ⟨Refl(), there⟩
+            },
+            Seq(p, q) with (f, g) => λ a b ⟨m, x, y⟩ => ⟨m.turned(), f(m, b, y), g(a, m, x)⟩,
+            Alt(p, q) with (f, g) => λ a b h => match h {
+                Inl(h) => Inl(f(a, b, h)),
+                Inr(h) => Inr(g(a, b, h)),
+            },
+            Star(p) with (f) => λ a b ⟨n, run⟩ => ⟨n, back_runs(f, n, a, b, run)⟩,
+        }
+    }
+
+    // **Backwards from `b` to `a` is forwards from `a` to `b`.**
+    theorem back_iff(p: Pattern, a, b: Place): p.back().Goes(b.turned(), a.turned()) ↔ p.Goes(a, b) {
+        ⟨p.back_goes(b.turned(), a.turned()), λ goes => {
+            rw(-p.back_back) in goes;
+            p.back().back_goes(a, b, goes)
+        }⟩
+    }
+}

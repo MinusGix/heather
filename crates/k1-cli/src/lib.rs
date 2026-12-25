@@ -8,6 +8,7 @@ mod help;
 mod library;
 mod lsp;
 mod new;
+mod processor;
 mod project;
 mod replay;
 mod run;
@@ -121,6 +122,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             [path] => new::new(path),
             _ => Err(usage("expected one name for the project, as in `heather new hello`".into())),
         },
+        "processor" => processor::run(&Args::parse(rest, &["--quick"], &["--out", "--from"]).map_err(usage)?),
         "init" => match rest {
             [] => new::init(),
             _ => Err(usage("`heather init` takes nothing: it works on this folder. `heather new <name>` makes a folder.".into())),

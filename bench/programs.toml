@@ -114,6 +114,13 @@ forms = ["grep_count"]
 why = """How many lines have `[0-9]+\\.[0-9]+` in them. The program only has the pattern. The compiler makes the table of the automaton from it, and the theorem says that the count is that of the lines with the pattern in them. C has a table that was written by hand, and Rust a `match`. Each byte waits for the load before it, so the chain decides: an addition and a load here, and only a load for gcc, which puts the address of the table into the instruction. Code that runs at any address can't do that. Two more tests in each round, whether the row is the last one and whether the place is inside the table, cost little."""
 instructions = 11.25
 
+[grep_word]
+asks = "A search for a pattern with a word in it"
+item = "byte"
+forms = ["grep_word"]
+why = """How many lines have the word `cat` in them, as `grep -cw cat` says, where `cats` is another word. The program only has the pattern, `\\bcat\\b`. The search looks for `cat` with vector registers, 64 places in a round, and where it is, two automata look at the letters around it, whose tables the compiler makes. The theorem says that the count is that of the lines with the pattern in them. C has `memmem` of its library, `memchr`, and tests for the letters that were written by hand, and takes about twice as long. Rust goes through all words of all lines."""
+instructions = 3.43
+
 [count_bits]
 asks = "An instruction that not every processor has"
 item = "word"

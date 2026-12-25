@@ -197,11 +197,20 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
     let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(has_values_in_text(&source).then_some(IN_BYTES)).chain(with_memory::MEMORY.into_iter().filter(|_| blocks)).collect();
-    let questions = |choice: &Choice| Questions::new(roots, exports, keep_proof, &modules, None, choice);
+    let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
+        |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]))?;
+    Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
+}
+
+fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) -> Result<Questions, String>, blocks: bool) -> Result<Program, String> {
+    let exports = std::slice::from_ref(main);
     routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
+        // A `main` that calls itself has native code of its own already.
+        let known = natives(&function, &code);
+        if *questions.natives.borrow() != known { questions.begin(client, known)?; }
         if blocks && let Some(program) = with_memory::make(questions, client, main, &mut function, &shape, &mut code)? { return Ok(program) }
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
@@ -222,7 +231,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             lent: [{}],
             status: {},
         }}
-    }}\n\n", routines(&functions, &code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
+    }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
         let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
@@ -231,7 +240,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
             _ => return Err(refuse("the compiler gave no answer")),
         };
-        let proof = proof(&questions.head, &definitions, function, &shape, &code, &file);
+        let proof = proof(&questions.head, &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &file);
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
         Ok(Program { file, proof: questions.alone(proof) })
     }))
@@ -278,7 +287,7 @@ impl Questions {
         let shape = Shape { args, lent, own, status: status || blocks || paged, quiet: blocks && !status && !paged, fails, failed, in_bytes, paged, gives: result == Some("u8") };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(client, module, &before, &path, said(e))))?;
+        let mut trial = self.begin(client, native_of("main", &before, &path, "by read")).map_err(|e| refuse(&self.unread(client, module, &before, &path, said(e))))?;
         let last = trial.len() - 1;
         self.learn(&trial, last);
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;

@@ -530,7 +530,7 @@ fn preconditions_are_tested_before_anything_else() {
         "c: 3 <= ys.len(); to has no byte in common with xs or ys\n",
         "\n  entry: what is passed for R is of type Rows<2, 3, u32>; inside: i.toNat() < R.items.len()\n",
         // One proof of two isn't enough, and the output names the other.
-        "; what is passed for k is of type Known (not tested: the field `all`: this proposition has no `Decide` instance"] {
+        "; what is passed for k is of type Known (not tested: the field `all`: `read` can't make code for `k.2`"] {
         assert!(said.contains(part), "{part}\n{said}");
     }
     at.write("caller.c", TESTED_CALLER);
@@ -643,7 +643,7 @@ fn a_file_has_each_function_once() {
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let proof = at.read("proof.hthr");
     let parts: Vec<_> = proof.split("Placed::mk(").skip(1).map(|rest| rest.split(", ").nth(1).unwrap()).collect();
-    assert_eq!(parts, ["helper::mix::native", "other::mix::native", "chosen_routines::calls::fibonacci::native", "both::native", "helper::twice::native", "four::native", "far::native"].map(|n| format!("Native::part({n})")));
+    assert_eq!(parts, ["helper::mix::native", "other::mix::native", "both::native", "helper::twice::native", "four::native", "chosen_routines::calls::fibonacci::native", "far::native"].map(|n| format!("Native::part({n})")));
     // A debugger can name the others, too.
     assert_eq!(at.symbols("calls.o"), ["T both", "T far", "T fibonacci", "T four", "t helper::mix", "t helper::twice", "t other::stir"]);
     let header = at.read("calls.h");
@@ -1196,6 +1196,71 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
     }
 }
 
+/// Each routine is compiled by itself and sees only its own tables. `both` finds the short one at the start
+/// of the long one, and in the file they are apart, since `first` has brought its own before.
+const BEGINNINGS: &str = r#"
+import std::word;
+fn sixteen → List<u8> { b"0123456789abcdef" }
+fn twenty → List<u8> { b"0123456789abcdefghij" }
+fn first(i: u64, h: i.toNat() < 16) → u8 { let xs := sixteen(); xs[i] }
+fn both(i, j: u64, h: i.toNat() < 20, g: j.toNat() < 16) → u8 {
+    let long := twenty();
+    let short := sixteen();
+    let a: u8 := long[i];
+    let b: u8 := short[j];
+    if a == b { 0 } else { a - b }
+}
+"#;
+
+#[test]
+fn a_table_can_begin_with_another() {
+    let at = Place::new("beginnings");
+    at.write("caller.c", r#"
+#include "tables.h"
+int main(void) {
+    const char *all = "0123456789abcdefghij";
+    for (int i = 0; i < 20; i++) for (int j = 0; j < 16; j++) if (both(i, j) != (uint8_t)(all[i] - all[j]) || first(j) != all[j]) return 1;
+    return 0;
+}
+"#);
+    at.write("tables.hthr", BEGINNINGS);
+    at.ok(&["build", "tables.hthr", "--export", "first", "--export", "both", "--obj", "tables.o", "--header", "tables.h"]);
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "caller.c", "tables.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+}
+
+/// What the kernel has to work out for a build, by the names in the questions.
+fn worked_out(at: &Place, args: &[&str]) -> Vec<String> {
+    at.ok(&[args, &["--profile", "p.json"]].concat());
+    let profile: serde_json::Value = serde_json::from_str(&at.read("p.json")).unwrap();
+    profile["jobs"].as_array().unwrap().iter().filter(|job| job["kind"] == "work out").map(|job| job["name"].as_str().unwrap().to_owned()).collect()
+}
+
+/// An answer of the compiler is kept as long as the same is asked. A text that gets longer moves all
+/// that comes after it, and is still no reason to compile the others.
+#[test]
+fn only_what_changed_is_compiled_again() {
+    let at = Place::new("again");
+    // No other test has these numbers, so nobody has asked before.
+    let program = |text: &str, factor: u32| format!("import std::word;\nfn text → List<u8> {{ b\"{text}\" }}\nfn letter(i: u64, h: i.toNat() < 5) → u8 {{ let xs := text(); xs[i] }}\nfn times(x: u64) → u64 {{ x * {factor} + 990017 }}\nfn plus(x: u64) → u64 {{ x / 990013 }}\n");
+    let build = ["build", "f.hthr", "--export", "letter", "--export", "times", "--export", "plus", "--obj", "f.o"];
+    let routines = |all: Vec<String>| all.iter().filter(|name| name.contains("outcome_")).count();
+    at.write("f.hthr", &program("agains", 990001));
+    let first = worked_out(&at, &build);
+    assert!(routines(first.clone()) >= 3, "{first:?}");
+    let made = fs::read(at.0.join("f.o")).unwrap();
+    assert_eq!(worked_out(&at, &build), [""; 0]);
+    assert!(made == fs::read(at.0.join("f.o")).unwrap());
+    at.write("f.hthr", &program("a text that is longer than the other one", 990001));
+    // `letter`, and the routine that tests its precondition.
+    assert_eq!(routines(worked_out(&at, &build)), 2);
+    at.write("f.hthr", &program("agains", 990002));
+    assert_eq!(routines(worked_out(&at, &build)), 1);
+    at.write("f.hthr", &program("agains", 990001));
+    assert_eq!(worked_out(&at, &build), [""; 0]);
+    assert!(made == fs::read(at.0.join("f.o")).unwrap());
+}
+
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
@@ -1481,7 +1546,9 @@ fn main(out: &mut Output) { say(squares(5), &mut out); }
         (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
     };
     assert_eq!(run(""), (Some(0), "0\n1\n4\n9\n16\n".into(), String::new()));
-    assert_eq!(run("ulimit -v 180;"), (Some(71), String::new(), "out of memory\n".into()));
+    // With the least that Linux needs to start it, there is nothing left for the program. How much that is depends on its size.
+    let least = (100..1000).step_by(4).map(|limit| run(&format!("ulimit -v {limit};"))).find(|out| out.0.is_some());
+    assert_eq!(least.unwrap(), (Some(71), String::new(), "out of memory\n".into()));
 }
 
 /// Where the arguments lie could matter for whether the memory is enough, so the promise is about any place.
@@ -1673,6 +1740,28 @@ fn main(args: List<Text>, out: &mut Output) → Result<u8, Error> {
     at.beside(&["build", "copies.hthr"]);
     for (args, status, said) in [(&["a", "bc"][..], 0, "a to bc"), (&["", ""], 0, " to "), (&["a"], 1, "a"), (&[], 2, ""), (&["a", "b", "c"], 2, "")] {
         let out = Command::new(at.0.join("copies")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
+    }
+    // The rest can be gone through, as a pattern names it or as `drop` gives it.
+    at.write("rest.hthr", "import std::world;
+
+fn main<O: Write>(args: List<Text>, out: &mut O) → Result<u8, Error> {
+    match args {
+        [word, ..names] => {
+            for name in names {
+                out.write(word)?;
+                out.write(name)?;
+            }
+            for name in args.drop(2) { out.write(name)?; }
+            Ok(0)
+        },
+        _ => Ok(2),
+    }
+}
+");
+    at.beside(&["build", "rest.hthr"]);
+    for (args, status, said) in [(&["-", "a", "bc", ""][..], 0, "-a-bc-bc"), (&["-", "a"], 0, "-a"), (&["-"], 0, ""), (&[], 2, "")] {
+        let out = Command::new(at.0.join("rest")).args(args).output().unwrap();
         assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
     }
 }
