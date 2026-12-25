@@ -244,6 +244,31 @@ theorem Arguments::taken_from_the_first<R>(f: List<Text> → R, from: u64, stack
     (cong(f, _, _, all)).trans(Arguments::taken_apart(f, from, stack, 0))
 }
 
+// A loop over the rest, as in `[word, ..names] => for name in names { … }`, counts, and so does one over `drop(args, 1)`.
+namespace Arguments {
+    // How many there are from place `k` on.
+    fn count_from(stack: Text, k: u64) → u64 { if k < count(stack) { count(stack) - k } else { 0 } }
+
+    theorem counted_after(from: u64, stack: Text, k: u64, n: ℕ, p: k.toNat() == n): (count_from(stack, k)).toNat() == len(drop(arguments(from, stack), n)) {
+        have all := counted(from, stack);
+        rw(len_drop(arguments(from, stack), n), std::data::list::window::index_sub_is(len(arguments(from, stack)), n), count_from);
+        if k < count(stack) { by omega } else { by omega }
+    }
+
+    theorem each_after(from: u64, stack: Text, k, i: u64, n, m: ℕ, h: ∥m < len(drop(arguments(from, stack), n))∥, p: k.toNat() == n, q: i.toNat() == m): at(drop(arguments(from, stack), n), m, h) == text(from, stack, k + i) {
+        let args := arguments(from, stack);
+        have all := counted(from, stack);
+        have some := (len_drop(args, n)).trans(std::data::list::window::index_sub_is(len(args), n));
+        have inside: n + m < len(args) := by omega;
+        have number: (k + i).toNat() = n + m := by omega;
+        at_of_nth(_, _, h, _, (std::data::list::window::nth_from(args, n, m)).trans((read_index(args, n + m, inside).found).trans(map_eq(λ t => Some(t), _, _, each(from, stack, k + i, n + m, inside, number)))))
+    }
+}
+
+register native Arguments::counted_after;
+
+register native Arguments::each_after;
+
 register native Arguments::taken_apart;
 
 register native Arguments::taken_from_the_first;

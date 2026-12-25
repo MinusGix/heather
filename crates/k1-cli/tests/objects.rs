@@ -1662,6 +1662,28 @@ fn main(args: List<Text>, out: &mut Output) → Result<u8, Error> {
         let out = Command::new(at.0.join("copies")).args(args).output().unwrap();
         assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
     }
+    // The rest can be gone through, as a pattern names it or as `drop` gives it.
+    at.write("rest.hthr", "import std::world;
+
+fn main<O: Write>(args: List<Text>, out: &mut O) → Result<u8, Error> {
+    match args {
+        [word, ..names] => {
+            for name in names {
+                out.write(word)?;
+                out.write(name)?;
+            }
+            for name in drop(args, 2) { out.write(name)?; }
+            Ok(0)
+        },
+        _ => Ok(2),
+    }
+}
+");
+    at.beside(&["build", "rest.hthr"]);
+    for (args, status, said) in [(&["-", "a", "bc", ""][..], 0, "-a-bc-bc"), (&["-", "a"], 0, "-a"), (&["-"], 0, ""), (&[], 2, "")] {
+        let out = Command::new(at.0.join("rest")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
+    }
 }
 
 #[test]
