@@ -237,3 +237,10 @@ namespace Kinds {
 
     theorem wrapped: three_hundred<ℕ>() = 300 ∧ three_hundred<u16>() = 300 ∧ three_hundred<u8>() = 44 { ⟨Refl(), Refl(), Refl()⟩ }
 }
+
+// `(e: T)` is `e`, in what is to prove and in what is known.
+theorem typed_place(x, y: u64, h: x < y): ((y - x): u64).toNat() <= y.toNat() { by omega }
+
+theorem typed_word(n: ℕ, h: n < 100): (BitVec::ofNat(n): u64).toNat() = n { by omega }
+
+theorem typed_fact(f: ℕ → ℕ, a, k: ℕ, h: f((a: ℕ)) = k): (f(a): ℕ) = k { by omega }

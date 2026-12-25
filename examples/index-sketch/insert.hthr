@@ -1,0 +1,142 @@
+// The second program: a binary search gives a gap, and the item goes in there.
+import index;
+import index::{ Gap };
+import std::std;
+import std::loop;
+import std::finite::compare;
+import std::tactic::ground;
+
+// Between two gaps with something in between there is an item.
+fn Gap::middle<A>({ xs: List<A> }, lo, hi: Gap(xs), less: lo.at < hi.at := by omega) → Index(xs) {
+    Index { at: (lo.at + hi.at) / 2, inside: by omega }
+}
+
+theorem Gap::middle_at<A>({ xs: List<A> }, lo, hi: Gap(xs), less: lo.at < hi.at): (lo.middle(hi, less)).at = (lo.at + hi.at) / 2 { Refl() }
+
+register omega Gap::middle_at;
+
+// The first gap with nothing smaller than `key` after it. That `lo` and `hi` stay inside is what their type says, so the loop
+// has no test for it, as `lower_bound` in ../loops-sketch/plain_search.hthr has.
+fn gap_for<A: Compare>(xs: List<A>, key: A) → Gap(xs) {
+    let mut lo := xs.first_gap();
+    let mut hi := xs.last_gap();
+    while lo.at < hi.at {
+        let m := lo.middle(hi);
+        if xs[m] < key {
+            lo := m.after();
+        } else {
+            hi := m.before();
+        }
+    }
+    lo
+}
+
+fn insert_sorted<A: Compare>(xs: List<A>, key: A) → List<A> { xs.insert(gap_for(xs, key), key) }
+
+theorem goes_in: insert_sorted([1, 4, 9], 5) = [1, 4, 5, 9] { Refl() }
+
+// # It is right
+// No proof that a place is inside, in the statement or behind it.
+fn Sorted<A: Compare>(xs: List<A>) → Sort { ∀ i, j: Index(xs), i.at <= j.at → xs[i] <= xs[j] }
+
+// All before the gap is smaller than `key`, and nothing after it is.
+struct Splits<A: Compare>(xs: List<A>, key: A, lo, hi: Gap(xs)) {
+    order: lo.at <= hi.at,
+    left: ∀ i: Index(xs), i.at < lo.at → xs[i] < key,
+    right: ∀ i: Index(xs), hi.at <= i.at → key <= xs[i],
+}
+
+theorem gap_for_splits<A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs)): Splits(xs, key, gap_for(xs, key), gap_for(xs, key)) {
+    rw(gap_for);
+    apply Loop::keeps(gap_for::loop(xs, key), λ now => Splits(xs, key, now.lo, now.hi));
+    ?start := Splits { order: by omega, left: λ i early => false_elim(by omega), right: λ i late => false_elim(by omega) };
+    ?round := λ now more so_far => {
+        let m := now.lo.middle(now.hi);
+        if less: _ {
+            Splits { order: by omega, left: λ i early => A.lt_of_le_of_lt(sorted(i, m, by omega), less), right: so_far.right }
+        } else {
+            Splits { order: by omega, left: so_far.left, right: λ i late => A.le_trans(A.le_of_not_lt(less), sorted(m, i, late)) }
+        }
+    };
+    ?end := λ now over so_far => {
+        let ⟨order, left, right⟩ := so_far;
+        Splits { order: by omega, left: left, right: λ i late => right(i, by omega) }
+    };
+}
+
+// Where a place goes: it stays, or it is one further.
+theorem goes_to<A>({ xs: List<A> }, g: Gap(xs), x: A, i: Index(xs)): (i.at < g.at ∧ (i.follow(): Index(xs.insert(g, x))).at = i.at) ∨ (g.at <= i.at ∧ (i.follow(): Index(xs.insert(g, x))).at = i.at + 1) {
+    if less: i.at < g.at { Inl(⟨less, Condition::taken(less)⟩) } else { Inr(⟨by omega, Condition::skipped(less)⟩) }
+}
+
+// Each place of the longer list has the new item, or is one of before.
+theorem comes_from<A>({ xs: List<A> }, g: Gap(xs), x: A, j: Index(xs.insert(g, x))): (j.at = g.at ∧ xs.insert(g, x)[j] = x) ∨ (∃ i: Index(xs), j = i.follow() ∧ xs.insert(g, x)[j] = xs[i]) {
+    if here: j.at = g.at {
+        have found := xs.nth_insert_here(g, x);
+        rw(-here) in found;
+        Inl(⟨here, at_of_nth(_, _, _, _, found)⟩)
+    } else {
+        have old: ∃ i: Index(xs), j = i.follow() := if less: j.at < g.at {
+            let i := xs.place(j.at);
+            ⟨i, Index::ext(match goes_to(g, x, i) {
+                Inl(⟨early, to⟩) => by omega,
+                Inr(⟨_, to⟩) => by omega
+            })⟩
+        } else {
+            let i := xs.place(j.at - 1);
+            ⟨i, Index::ext(match goes_to(g, x, i) {
+                Inl(⟨early, to⟩) => by omega,
+                Inr(⟨_, to⟩) => by omega
+            })⟩
+        };
+        let ⟨i, same⟩ := old;
+        rw(same);
+        Inr(⟨i, Refl(), i.followed(ys := xs.insert(g, x))⟩)
+    }
+}
+
+theorem insert_sorted_keeps<A: Compare>(xs: List<A>, key: A, sorted: Sorted(xs)): Sorted(insert_sorted(xs, key)) {
+    rw(insert_sorted);
+    let g := gap_for(xs, key);
+    let ⟨_, left, right⟩ := gap_for_splits(xs, key, sorted);
+    λ i j before => match comes_from(g, key, i) {
+        Inl(⟨here, new⟩) => match comes_from(g, key, j) {
+            Inl(⟨there, also⟩) => {
+                rw(new, also);
+                A.le_refl(key)
+            },
+            Inr(⟨b, there, old⟩) => {
+                rw(new, old);
+                rw(there) in before;
+                right(b, match goes_to(g, key, b) {
+                    Inl(⟨early, to⟩) => by omega,
+                    Inr(⟨late, _⟩) => late
+                })
+            },
+        },
+        Inr(⟨a, here, old⟩) => match comes_from(g, key, j) {
+            Inl(⟨there, new⟩) => {
+                rw(old, new);
+                rw(here) in before;
+                A.le_of_lt(left(a, match goes_to(g, key, a) {
+                    Inl(⟨early, _⟩) => early,
+                    Inr(⟨_, to⟩) => by omega
+                }))
+            },
+            Inr(⟨b, there, also⟩) => {
+                rw(old, also);
+                rw(here, there) in before;
+                sorted(a, b, match goes_to(g, key, a) {
+                    Inl(⟨_, first⟩) => match goes_to(g, key, b) {
+                        Inl(⟨_, second⟩) => by omega,
+                        Inr(⟨_, second⟩) => by omega
+                    },
+                    Inr(⟨_, first⟩) => match goes_to(g, key, b) {
+                        Inl(⟨_, second⟩) => by omega,
+                        Inr(⟨_, second⟩) => by omega
+                    }
+                })
+            },
+        }
+    }
+}

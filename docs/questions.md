@@ -37,6 +37,25 @@ goes on with the recommendation, since it can be undone later. Look there only f
 428: a function says in its signature what it tests, [`<A: Order + Decidable(<)>`](../examples/compiler-sketch/asks_for_a_test.hthr), with one notion for every relation. The nightly check of the kernels runs every night. 203: programs are [written for every kind of number](library/cost-design.md#one-program-for-every-kind-of-number) where it helps, and not everywhere. 158 and 159, [errors in programs](language/outside-world-design.md): `cat: no space left` and status 1 if `main` returns an error, and half a line before an error isn't given to the loop. 194 to 199, [what a program costs](library/cost-design.md#several-cost-models): the guard and the complexity of a method are two things, and the rest goes on as recommended. 104: the fast kernel may remember what a call computes by the variables that it mentions. It has no word for ownership, so nothing changes there. 421 to 427: [proofs that follow the program](tactics/proofs-that-follow-the-program-design.md#10-questions) are built as designed. 103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
+### New: a type for a place in a list
+
+#### 252. Does `Index(xs)` go into the library, and is `ys[i]` refused for another list?
+
+`Index(xs)` is a number that is known to be inside `xs`. `find` can give one, and `xs[i]` then needs no test. [The trial](library/index-design.md) has three programs, and all of it checks. When the list changes, `i.follow()` is the same place in the new one:
+
+```heather
+let now := xs.insert(xs.first_gap(), 0);
+now[i]                                      // still inside, but another item. Checks today
+let j: Index(now) := i.follow();
+now[j]                                      // the same item as xs[i]
+```
+
+- (a) Into the library, for lists first, and `now[i]` is refused. That needs one line in the elaborator. *Recommended:* without it the type promises more than it keeps.
+- (b) Into the library as it is.
+- (c) It stays a sketch.
+
+For maps, `Key(m)` would be a second name for the same type: a key that is in `m`. *Recommended.*
+
 ### Needs some thought, and holds up little
 
 #### 164. Are `^`, `$` and `\b` in the type `Regex`, or in one around it?

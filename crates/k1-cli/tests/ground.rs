@@ -35,6 +35,8 @@ fn what_is_left_is_shown() {
     refused("left", &[
         // The case that fails, with what is known in it.
         ("theorem a(f: Nat → Nat, b: Bool, h: f(0) == 3): (if b { f(0) } else { 4 }) == 3 { by ground() }", &["ground: can't prove `Empty`", "b := false", "f(0) := 3"]),
+        // Nothing in scope has the type `f.kept(i)`, which can be a claim or data. This left a hole for the kernel to find.
+        ("struct Way(b: Nat) { kept: Nat → Sort, back: ∀ i: Nat, kept(i) → b = i }\ntheorem moved({ b: Nat }, i: Nat, f: Way(b), kept: f.kept(i)): b = i { f.back(i, kept) }\ntheorem a({ b: Nat }, i: Nat, f: Way(b)): b = i { by ground(moved(i, f)) }", &["ground: can't prove `b == i`"]),
         ("theorem b(m, n: Nat, h: m < n): m + 2 ≤ n { by ground() }", &["ground: can't prove `m + 2 <= n`", "m < n"]),
     ]);
 }
