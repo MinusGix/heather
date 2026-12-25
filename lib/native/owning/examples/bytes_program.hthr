@@ -1,0 +1,63 @@
+// **A whole program with blocks of `u8`, `u16` and `u32`.** Each lies packed in the memory, and nothing in the program says so.
+import self::primes_program;
+import self::squares;
+
+namespace Native {
+    namespace Owning {
+        namespace Bytes {
+            fn word_(w: Width, n: Nat) → Pair<Native::Op, List<Nat>> { (Native::Op::word(w, BitVec::ofNat(n)), Nil) }
+
+            // Ten items, and `x` and `y` stand side by side in them. Then number 4 is still `x`. `n` is the number of the first value here,
+            // and `n + 10` says whether it is so.
+            fn side_by_side(w: Width, n, x, y: Nat) → List<Pair<Native::Op, List<Nat>>> {
+                [
+                    Blocks::let_(10),
+                    Blocks::let_(0),
+                    Blocks::does(Op::take_block(w), [n, n + 1]),
+                    Blocks::let_(4),
+                    Blocks::let_(5),
+                    word_(w, x),
+                    word_(w, y),
+                    Blocks::does(Op::write_block(w), [n + 2, n + 3, n + 5]),
+                    Blocks::does(Op::write_block(w), [n + 7, n + 4, n + 6]),
+                    Blocks::does(Op::read_block(w), [n + 8, n + 3]),
+                    (Native::Op::compare(Native::Compare::equal, w), [n + 9, n + 5])
+                ]
+            }
+
+            // 0: the output, 1: the errors. The status is 0 if all three are right.
+            fn main_raw → Raw {
+                let ends = |status: Nat| steps([word_(Width::w8, status)], Raw::jump(0, [35, 0, 1]));
+                steps(append(side_by_side(Width::w8, 2, 200, 100), append(side_by_side(Width::w16, 13, 40000, 50000), side_by_side(Width::w32, 24, 3000000000, 4000000000))),
+                    Raw::branch(12, Raw::branch(23, Raw::branch(34, ends(0), ends(1)), ends(1)), ends(1)))
+            }
+
+            fn main_ → Native::Routine { InHeap::main_is(140, false, [Lent::output, Lent::errors]) }
+
+            fn olds → List<Part> { [part(write_errors::native), part(Errors::write::native), part(Errors::out_of_memory::native), Primes::coded(main_, main_raw, ())] }
+
+            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
+
+            fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
+
+            theorem all_three: InHeap::uses_of(olds) == InHeap::Uses::mk(true, true, true) { Refl() }
+
+            // Two pages: one for the blocks, and one that the heap needs itself.
+            fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 2, InHeap::uses_of(olds)) }
+
+            theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl(), InHeap::plans_small(olds, Refl())) }
+
+            // The status is 0, whatever Linux answers.
+            fn main_does(o: World) → Vals(back_types(true, [Lent::output, Lent::errors])) { (0, lent_from(o, [Lent::output, Lent::errors])) }
+
+            theorem main_runs(o: World): Returns(program_of(olds))(main_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o))) { ⟨3, Blocks::runs_right(program_of(olds), 100, 3)(main_, lent_from(o, [Lent::output, Lent::errors]), Inl(main_does(o)), Refl())⟩ }
+
+            fn old_main → InHeap::Old_main(there, plans, olds, 1023) { InHeap::Old_main::mk(passes, Refl(), by omega, by omega, λ _ => main_does, λ _ o _ _ _ _ => main_runs(o)) }
+
+            // **What Linux starts does this, or it says `out of memory`.** `code` is what the compiler makes of its routines.
+            theorem program_does(code: Compiled): (InHeap::program_with(there, plans, olds, 1023, code)).Does(InHeap::new_main(code, old_main, Refl())) { InHeap::does_in_memory(code, old_main, Refl()) }
+
+            theorem program_ends(code: Compiled, args: List<Text>, o: World): AllOrOutOfMemory((0, (Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))), InHeap::told(InHeap::new_main(code, old_main, Refl())(args, o)), InHeap::Room_short(there, olds, lent_from(o, [Lent::output, Lent::errors]))) { InHeap::all_or_out_of_memory(140, 141, false, 2, InHeap::uses_of(olds), _, _, _, InHeap::new_main_ends(code, old_main, Refl(), args, o)) }
+        }
+    }
+}

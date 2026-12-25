@@ -134,7 +134,8 @@ namespace Native {
             struct Lost(mid: Now, v: Nat, y: Value) {
                 start: Nat,
                 size: Nat,
-                wide: Width, slots: List<Option<BitVec(bits(wide))>>,
+                wide: Width,
+                slots: List<Option<BitVec(bits(wide))>>,
                 placed: mid.places(v) == Where::block(start, size, wide),
                 was_: y == Value::mk(block_ty(wide), slots),
                 ours: Places::has(mid.ours, v) == false,

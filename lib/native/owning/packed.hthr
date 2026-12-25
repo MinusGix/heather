@@ -335,7 +335,6 @@ namespace Native {
                 }
             }
 
-
             theorem nth_none_past<A>(xs: List<A>, i: ℕ, none: nth(xs, i) = None, low: i < len(xs)): Empty {
                 have ⟨a, is⟩ := nth_present(xs, i, low);
                 Option::none_ne_some(a, none.symm.trans(is), _)

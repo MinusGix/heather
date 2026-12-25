@@ -329,6 +329,5 @@ fn remembers_in_code<M: Remembers>(s: M, C: Native::Owning::InHeap::Heap_code, D
         λ w there => code_gives(s, C, D, steady, moving, steady_types, moving_types, Fits, w, code(w, there)),
         λ w there => code_gives_none(s, C, D, steady, moving, steady_types, moving_types, Fits, w, code(w, there)),
         λ w there => code_reads(s, C, D, steady, moving, steady_types, moving_types, Fits, w, code(w, there)),
-        λ w there => code_writes(s, C, D, steady, moving, steady_types, moving_types, Fits, w, code(w, there))
-    )
+        λ w there => code_writes(s, C, D, steady, moving, steady_types, moving_types, Fits, w, code(w, there)))
 }
