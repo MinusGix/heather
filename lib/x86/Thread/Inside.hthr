@@ -24,6 +24,7 @@ import x86::Thread::Steps::{ Eventually, Steps };
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
+import x86::Std::List::{ List::foldl };
 
 // All that `own` may do, `all` may do too.
 record Rights::Within(own, all: Rights) {

@@ -32,10 +32,10 @@ fn eg_class_seeds<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat → ENode<Op> �
 
 fn eg_analyze<Op, R, V, E>(g: EGraph<Op, R>, seed: Nat → ENode<Op> → V, policy: V → V → Result<V, E>) → Result<ClassValues<EWhy<R>, V>, EAnalysisFailure<R, V, E>> { eg_replay_classes(g.edges, ClassValues::of<EWhy<R>, V>(eg_class_seeds(g.nodes, 0, seed)), policy) }
 
-theorem eg_seeds_len<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat → ENode<Op> → V): len(eg_class_seeds(ns, i, seed)) == len(ns) {
+theorem eg_seeds_len<Op, V>(ns: List<ENode<Op>>, i: Nat, seed: Nat → ENode<Op> → V): eg_class_seeds(ns, i, seed).len() == ns.len() {
     match ns generalizing (i) {
         Nil => Refl(),
-        Cons(n, rest) with (ih) => cong(|k: Nat| Succ(k), len(eg_class_seeds(rest, Succ(i), seed)), len(rest), ih(Succ(i))),
+        Cons(n, rest) with (ih) => cong(|k: Nat| Succ(k), eg_class_seeds(rest, Succ(i), seed).len(), rest.len(), ih(Succ(i))),
     }
 }
 

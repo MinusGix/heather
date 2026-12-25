@@ -43,7 +43,7 @@ namespace CacheInstr {
     // PREFETCHRST2
     fn cacheForms(x: CacheInstr) → List<Form> {
         match x {
-            sfence => append(Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::sse)], Nil), Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::mmxExt)], Nil)),
+            sfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::sse)], Nil) ++ Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(7), When::has(Feature::mmxExt)], Nil),
             lfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(5), When::has(Feature::sse2)], Nil),
             mfence => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(6), When::has(Feature::sse2)], Nil),
             serialize => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xE8), When::has(Feature::serialize)], Nil),

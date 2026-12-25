@@ -2,7 +2,7 @@
 // `s`, and `any_of([r, s])` one of the two.
 import self::core;
 
-instance Operator::FromList<Regex, String> { from_list := λ words _ => Regex::any_of(map(words, λ word => Regex::literal(Regex::codes(word)))) }
+instance Operator::FromList<Regex, String> { from_list := λ words _ => Regex::any_of(words.map(λ word => Regex::literal(Regex::codes(word)))) }
 
 namespace Regex {
     fn row(rs: List<Regex>) → Regex {

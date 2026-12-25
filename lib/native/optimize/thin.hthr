@@ -100,7 +100,7 @@ namespace Native {
         // A list of looks is gone through at each operation, so it has to stay short.
         fn looks_enough → Nat { 16 }
 
-        fn few_looks(outs: Ways(), w: Choices(outs), t: Loose(outs, w)) → Loose(outs, w) { one_of(leb(len(t.looks), looks_enough), t, as_loose(outs, w, Loose::whole(t))) }
+        fn few_looks(outs: Ways(), w: Choices(outs), t: Loose(outs, w)) → Loose(outs, w) { one_of(leb(t.looks.len(), looks_enough), t, as_loose(outs, w, Loose::whole(t))) }
 
         theorem few_looks_is(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, w: Choices(outs), t: Loose(outs, w), a: LooseIs(D, outs, us, old, w, t)): LooseIs(D, outs, us, old, w, few_looks(outs, w, t)) {
             let go: (b: Bool) → LooseIs(D, outs, us, old, w, one_of(b, t, as_loose(outs, w, Loose::whole(t)))) = |b| match b {
@@ -198,10 +198,10 @@ namespace Native {
             let looks = looks_before(k, r.looks);
             match verdict(keep, cs, o, ns, ss) {
                 unused => Loose::mk(live, looks, |to, os, L, ts| r.make(Table::push(to, 0), os, L, ts)),
-                skip(b) => Loose::mk(live, append(looks_of(b, |s| s, ss), looks), |to, os, L, ts| r.make(Table::push(to, number_in(to, b)), os, L, ts)),
+                skip(b) => Loose::mk(live, looks_of(b, |s| s, ss) ++ looks, |to, os, L, ts| r.make(Table::push(to, number_in(to, b)), os, L, ts)),
                 write => {
                     let a = asked(cs, o, ns, ss);
-                    few_looks(outs, w, Loose::mk(Places::merge(a.whole)(live), append(a.looks, looks), |to, os, L, ts| set_at(os, ts, o, moved(to, ns), r.make(Table::push(to, ts.size), os, L, Table::push(ts, gives(o))))))
+                    few_looks(outs, w, Loose::mk(Places::merge(a.whole)(live), a.looks ++ looks, |to, os, L, ts| set_at(os, ts, o, moved(to, ns), r.make(Table::push(to, ts.size), os, L, Table::push(ts, gives(o))))))
                 }
             }
         }
@@ -218,7 +218,7 @@ namespace Native {
                 let looks = looks_before(us.size, r.looks);
                 let old = InLine(outs, us, cs, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>);
                 let a = asked(cs, o, ns, ss);
-                let whole = Loose::mk::<outs, w>(Places::merge(a.whole)(live), append(a.looks, looks), |to, os, L, ts| set_at(os, ts, o, moved(to, ns), r.make(Table::push(to, ts.size), os, L, Table::push(ts, gives(o)))));
+                let whole = Loose::mk::<outs, w>(Places::merge(a.whole)(live), a.looks ++ looks, |to, os, L, ts| set_at(os, ts, o, moved(to, ns), r.make(Table::push(to, ts.size), os, L, Table::push(ts, gives(o)))));
                 // The rest, once its place `m` serves.
                 let goes_on: (to: Table<Nat>) → (os: Ways()) → (L: Labels(os, outs)(w)) → (ts: Scope()) → (e: Env(ts)) → (d: Env(us)) → (x: Left(outs)) → (Q: Left(os) → Sort) → (m: Nat) → Shown(live, to, d.vals, e.vals) → Looks(to, d.vals, e.vals, looks) → ServesAll(d.vals, e.vals, m, Value::mk(gives(o), compute(o)(read(takes(o), d)(xs))), ss) → old(d, x) → Arrives(os, Q, outs)(w, L, x) → Ends(D, os, ts, r.make(Table::push(to, m), os, L, ts))(e, Q) = |to, os, L, ts, e, d, x, Q, m, s, l, serves, q, k| {
                     let both = seen_push(r.live, r.looks, to, d.vals, e.vals, us.size, env_size(d), Value::mk(gives(o), compute(o)(read(takes(o), d)(xs))), m, s, l, serves);
@@ -232,7 +232,7 @@ namespace Native {
                 };
                 let go: (v: Verdict) → verdict(keep, cs, o, ns, ss) == v → LooseIs(D, outs, us, old, w, match v {
                     unused => Loose::mk(live, looks, |to, os, L, ts| r.make(Table::push(to, 0), os, L, ts)),
-                    skip(b) => Loose::mk(live, append(looks_of(b, |s| s, ss), looks), |to, os, L, ts| r.make(Table::push(to, number_in(to, b)), os, L, ts)),
+                    skip(b) => Loose::mk(live, looks_of(b, |s| s, ss) ++ looks, |to, os, L, ts| r.make(Table::push(to, number_in(to, b)), os, L, ts)),
                     write => few_looks(outs, w, whole)
                 }) = |v| match v {
                     unused => |p, to, os, L, ts, e, d, x, Q, s, l, q, k| goes_on(to, os, L, ts, e, d, x, Q, 0, s, l, not_seen(d.vals, e.vals, 0, _, ss, verdict_unused(keep, cs, o, ns, ss, p)), q, k),
@@ -247,7 +247,7 @@ namespace Native {
         }
 
         // ## Tests
-        fn test_before(outs: Ways(), c: Nat, w: Choices(outs), a, b: Loose(outs, w)) → Loose(outs, w) { few_looks(outs, w, Loose::mk(Places::merge([c])(Places::merge(a.live)(b.live)), append(a.looks, b.looks), |to, os, L, ts| branch_at(os, ts, number_in(to, c), a.make(to, os, L, ts), b.make(to, os, L, ts)))) }
+        fn test_before(outs: Ways(), c: Nat, w: Choices(outs), a, b: Loose(outs, w)) → Loose(outs, w) { few_looks(outs, w, Loose::mk(Places::merge([c])(Places::merge(a.live)(b.live)), a.looks ++ b.looks, |to, os, L, ts| branch_at(os, ts, number_in(to, c), a.make(to, os, L, ts), b.make(to, os, L, ts)))) }
 
         fn loose_branch(outs: Ways(), c: Nat, yes, no: LooseStudy(outs)) → LooseStudy(outs) {
             LooseStudy::mk(joined_uses(outs)(yes.uses, no.uses), |cs, w| test_before(outs, c, w, yes.thin(cs)(w), no.thin(cs)(w)))

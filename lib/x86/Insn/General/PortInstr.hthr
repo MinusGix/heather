@@ -31,6 +31,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Port {
     fn numbered(number: Option<Bits(8)>) → Sem(Bits(16)) { Sem::pure(Option::getD(Option::map(Bits::zext(16), number), (<- ReadWrite::readGpr(Size::b16, Gpr::rdx)))) }

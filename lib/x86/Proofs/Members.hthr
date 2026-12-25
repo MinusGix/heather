@@ -6,6 +6,8 @@ import std::tactic::ground;
 import x86::Init::Basic;
 import x86::Proofs::Laws;
 import x86::Std::List;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Members {
     // The entries from `n` on.
@@ -69,24 +71,24 @@ namespace Members {
 
     theorem contains<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, { x: A }, { xs: List<A> }, m: Member<_>(x, xs)): List::contains(xs, x) == true { any(|y| beq(x, y), m, l.same(x)) }
 
-    theorem left<A>({ x: A }, { xs: List<A> }, ys: List<A>, m: Member<_>(x, xs)): Member<_>(x, append(xs, ys)) {
+    theorem left<A>({ x: A }, { xs: List<A> }, ys: List<A>, m: Member<_>(x, xs)): Member<_>(x, xs ++ ys) {
         match xs generalizing (m) {
             Nil => match parts(m) {},
             Cons(y, zs) with (ih) => match parts(m) {
-                inl(e) => Path::carry(|y| Member<_>(x, Cons(y, append(zs, ys))), e, Member::head(_)),
+                inl(e) => Path::carry(|y| Member<_>(x, Cons(y, zs ++ ys)), e, Member::head(_)),
                 inr(k) => Member::tail(_, _, ih(k))
             }
         }
     }
 
-    theorem right<A>({ x: A }, xs: List<A>, { ys: List<A> }, m: Member<_>(x, ys)): Member<_>(x, append(xs, ys)) {
+    theorem right<A>({ x: A }, xs: List<A>, { ys: List<A> }, m: Member<_>(x, ys)): Member<_>(x, xs ++ ys) {
         match xs {
             Nil => m,
             Cons(y, zs) with (ih) => Member::tail(_, _, ih)
         }
     }
 
-    theorem apart<A>({ x: A }, xs, ys: List<A>, m: Member<_>(x, append(xs, ys))): Sum::<Member<_>(x, xs), Member<_>(x, ys)> {
+    theorem apart<A>({ x: A }, xs, ys: List<A>, m: Member<_>(x, xs ++ ys)): Sum::<Member<_>(x, xs), Member<_>(x, ys)> {
         match xs generalizing (m) {
             Nil => inr(m),
             Cons(y, zs) with (ih) => match parts(m) {

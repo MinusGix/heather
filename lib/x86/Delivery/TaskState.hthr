@@ -30,6 +30,8 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::zip };
 
 inductive TaskField {
     root,
@@ -59,7 +61,7 @@ instance DecidableEq<TaskField> {
 }
 
 namespace Tss {
-    fn fieldsAfterRoot(segments: List<Seg>) → List<TaskField> { append(append(append([TaskField::ip, TaskField::flags], List::map(|i| TaskField::general(Gpr::ofNumber(i)), List::range(8))), List::map(TaskField::selector, segments)), [TaskField::localTable]) }
+    fn fieldsAfterRoot(segments: List<Seg>) → List<TaskField> { (([TaskField::ip, TaskField::flags] ++ List::map(|i| TaskField::general(Gpr::ofNumber(i)), List::range(8))) ++ List::map(TaskField::selector, segments)) ++ [TaskField::localTable] }
 
     // The registers in slot order.
     fn fields(t: Tss) → List<TaskField> {
@@ -223,7 +225,7 @@ namespace Tss {
         });
         {
             let extra = if beq(t.size, Size16To32::b16) { enterUnsaved } else { enterSegment };
-            BusLock::parModifyLocking(append(Cons(table, List::map(enterSegment, [Seg::es, Seg::cs, Seg::ss, Seg::ds])), List::map(extra, [Seg::fs, Seg::gs])))
+            BusLock::parModifyLocking(Cons(table, List::map(enterSegment, [Seg::es, Seg::cs, Seg::ss, Seg::ds])) ++ List::map(extra, [Seg::fs, Seg::gs]))
         }
     }
 

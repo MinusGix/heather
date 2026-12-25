@@ -20,10 +20,10 @@ namespace Places {
     fn Path → Sort { List<Nat> }
 
     // `c` is `p`, or lies somewhere below it.
-    fn Under(c, p: Path()) → Sort { Exists<Path()>(|rest| append(rest, p) == c) }
+    fn Under(c, p: Path()) → Sort { Exists<Path()>(|rest| rest ++ p == c) }
 
     // `c` lies below `p` and isn't `p`.
-    fn Below(c, p: Path()) → Sort { Exists<Nat>(|i| Exists<Path()>(|rest| Cons(i, append(rest, p)) == c)) }
+    fn Below(c, p: Path()) → Sort { Exists<Nat>(|i| Exists<Path()>(|rest| Cons(i, rest ++ p) == c)) }
 
     // Neither lies in the other.
     struct Apart(p, q: Path()) {

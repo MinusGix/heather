@@ -18,6 +18,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Dialect {
     // `d` can do all that `base` can, with the same code size. Vendor and segments may differ.

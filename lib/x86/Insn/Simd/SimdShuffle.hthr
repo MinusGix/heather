@@ -28,6 +28,8 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::take };
 
 namespace SimdShuffle {
     fn readBroadcast(s: VecShape::Shape, y: VecSource) → Sem(Bits(Shape::bits(s))) {

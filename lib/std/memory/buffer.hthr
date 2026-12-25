@@ -10,13 +10,13 @@ import self::lists;
 
 struct Buffer<A, n: Nat> {
     items: List<A>,
-    fits: len(items) <= n
+    fits: items.len() <= n
 }
 
 namespace Buffer<A, n: Nat> {
-    fn len(self: Buffer<A, n>) → Nat { std::data::store::support::len(self.items) }
+    fn len(self: Buffer<A, n>) → Nat { self.items.len() }
 
-    fn get(self: Buffer<A, n>, i: Nat) → Option<A> { nth(self.items, i) }
+    fn get(self: Buffer<A, n>, i: Nat) → Option<A> { self.items.get(i) }
 
     // Takes the last item away.
     fn pop(self: &mut Buffer<A, n>) → Option<A> {
@@ -26,7 +26,7 @@ namespace Buffer<A, n: Nat> {
     }
 
     fn push(self: &mut Buffer<A, n>, x: A, room: self.len() < n := by omega) {
-        self := Buffer { items: append(self.items, [x]), fits: by omega };
+        self := Buffer { items: self.items ++ [x], fits: by omega };
     }
 
     fn clear(self: &mut Buffer<A, n>) {
@@ -37,7 +37,7 @@ namespace Buffer<A, n: Nat> {
 fn Buffer::new<A, n: Nat>() → Buffer<A, n> { Buffer { items: Nil, fits: by omega } }
 
 // Full from the start, with `n` times `x`.
-fn Buffer::filled<A, n: Nat>(x: A) → Buffer<A, n> { Buffer { items: replicate(n, x), fits: List::replicate_fits(n, x) } }
+fn Buffer::filled<A, n: Nat>(x: A) → Buffer<A, n> { Buffer { items: List::replicate(n, x), fits: List::replicate_fits(n, x) } }
 
 // What `omega` knows about a buffer.
 theorem Buffer::len_at_most<A, n: Nat>(b: Buffer<A, n>): b.len() <= n { b.fits }
@@ -58,7 +58,7 @@ instance<A, n: Nat, I: Operator::Position> Operator::Store<Buffer<A, n>, I, A> {
 // # What each operation does
 theorem Buffer::ext<A, n: Nat>({ b, c: Buffer<A, n> }, same: b.items = c.items): b = c { List::with_fits(Buffer::mk<A, n>, same, b.fits, c.fits) }
 
-theorem Buffer::items_push<A, n: Nat>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.items = append(was.items, [x]) { Refl() }
+theorem Buffer::items_push<A, n: Nat>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.items = was.items ++ [x] { Refl() }
 
 theorem Buffer::len_push<A, n: Nat>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.len() = was.len() + 1 { len_append(b.items, [x]) }
 

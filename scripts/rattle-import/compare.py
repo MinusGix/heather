@@ -320,7 +320,7 @@ import x86::Syntax::X87Instr;
 fn rejects(seen, rest: List<Nat>) → Bool {
     match rest generalizing (seen) {
         Nil => !Option::isSome(d(seen)),
-        Cons(x, xs) => !Option::isSome(d(seen)) && rejects(append(seen, [x]), xs)
+        Cons(x, xs) => !Option::isSome(d(seen)) && rejects(seen ++ [x], xs)
     }
 }
 """, full_paths(out)

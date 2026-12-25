@@ -24,6 +24,8 @@ import x86::Thread::Bytes;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 namespace Linear {
     // The `n` addresses from `la` on.

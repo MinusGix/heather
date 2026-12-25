@@ -9,7 +9,7 @@ struct Decider<S, T>(denote: (Nat → T) → S → Sort) {
 
 theorem close<S, T>(denote: (Nat → T) → S → Sort, d: Decider<S, T>(denote), env: Nat → T, s: S, ok: d.decide(env, s) == true): denote(env, s) { d.sound(env, s, ok) }
 
-fn env_at<T>(xs: List<T>, d: T, i: Nat) → T { unwrap(nth(xs, i), d) }
+fn env_at<T>(xs: List<T>, d: T, i: Nat) → T { unwrap(xs.get(i), d) }
 
 fn env_cons<T>(x: T, xs: List<T>) → List<T> { Cons(x, xs) }
 
@@ -59,7 +59,7 @@ inductive Expr {
     Equation(lhs: Expr, rhs: Expr),
 }
 
-fn node(s: SnapInfo, i: Nat) → Option<SNode> { nth(s.nodes, i) }
+fn node(s: SnapInfo, i: Nat) → Option<SNode> { s.nodes.get(i) }
 
 fn head_of(s: SnapInfo, i: Nat) → SHead {
     match node(s, i) {
@@ -82,7 +82,7 @@ fn handle_of(s: SnapInfo, i: Nat) → Nat {
     }
 }
 
-fn local_types(s: SnapInfo) → List<Nat> { map(s.locals, |l: LocalInfo| l.ty) }
+fn local_types(s: SnapInfo) → List<Nat> { s.locals.map(|l: LocalInfo| l.ty) }
 
 fn id_matches(i: Nat, g: Option<Nat>) → Bool {
     match g {
@@ -147,9 +147,9 @@ fn two_args(xs: List<Nat>) → Option<Pair<Nat, Nat>> {
     }
 }
 
-fn lookup_refs(lookup: NatMap<Nat>, names: List<Nat>) → List<Option<Nat>> { map(names, lookup) }
+fn lookup_refs(lookup: NatMap<Nat>, names: List<Nat>) → List<Option<Nat>> { names.map(lookup) }
 
-fn ref_at(rs: List<Option<Nat>>, i: Nat) → Option<Nat> { unwrap(nth(rs, i), None) }
+fn ref_at(rs: List<Option<Nat>>, i: Nat) → Option<Nat> { unwrap(rs.get(i), None) }
 
 // Stable numbering is by node identity, not by the order of global ids.
 // A second visit returns the original table, including all earlier handles.

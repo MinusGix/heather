@@ -46,11 +46,11 @@ theorem insist_loops<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less
 
 // # All of a text
 // The state is the file, and what is left of the text.
-fn File::to_send<F>(s: Pair<F, Text>) → Nat { len(s.snd) }
+fn File::to_send<F>(s: Pair<F, Text>) → Nat { s.snd.len() }
 
 fn File::pass<F>(s: Pair<F, Text>, got: Pair<Result<u64, Error>, F>) → Pass<Pair<F, Text>, Pair<Result<Unit, Error>, F>>(File::to_send, s) {
     match got {
-        (Ok(n), after) => if some: 0 < n && n.toNat() <= len(s.snd) { Again(Lower { next: (after, drop(s.snd, n.toNat())), less: Squash::mk(drop_shorter(s.snd, n, some)) }) } else { Done((Err(Error::impossible), after)) },
+        (Ok(n), after) => if some: 0 < n && n.toNat() <= s.snd.len() { Again(Lower { next: (after, s.snd.drop(n.toNat())), less: Squash::mk(drop_shorter(s.snd, n, some)) }) } else { Done((Err(Error::impossible), after)) },
         (Err(why), after) => Done((Err(why), after)),
     }
 }
@@ -62,14 +62,14 @@ fn File::sending<F: Send> → Loop<Pair<F, Text>, Pair<Result<Unit, Error>, F>> 
     }
 }
 
-theorem File::goes_on<F>(before: F, t: Text, f: F → Text → Pair<Result<Unit, Error>, F>, g: Pair<F, Text> → Pair<Result<Unit, Error>, F>, same: ∀ rest: Text, len(rest) < len(t) → ∀ after: F, f(after, rest) = g((after, rest)), got: Pair<Result<u64, Error>, F>): (match got {
-    (Ok(n), after) => if 0 < n && n.toNat() <= len(t) { f(after, drop(t, n.toNat())) } else { (Err(Error::impossible), after) },
+theorem File::goes_on<F>(before: F, t: Text, f: F → Text → Pair<Result<Unit, Error>, F>, g: Pair<F, Text> → Pair<Result<Unit, Error>, F>, same: ∀ rest: Text, rest.len() < t.len() → ∀ after: F, f(after, rest) = g((after, rest)), got: Pair<Result<u64, Error>, F>): (match got {
+    (Ok(n), after) => if 0 < n && n.toNat() <= t.len() { f(after, t.drop(n.toNat())) } else { (Err(Error::impossible), after) },
     (Err(why), after) => (Err(why), after),
 }) = Pass::fold(File::to_send, (before, t), File::pass((before, t), got), λ s _ => g(s)) {
     match got {
         (Ok(n), after) => {
             rw(File::pass);
-            if some: 0 < n && n.toNat() <= len(t) { same(drop(t, n.toNat()), drop_shorter(t, n, some), after) } else { Refl() }
+            if some: 0 < n && n.toNat() <= t.len() { same(t.drop(n.toNat()), drop_shorter(t, n, some), after) } else { Refl() }
         },
         (Err(_), _) => Refl(),
     }
@@ -77,24 +77,24 @@ theorem File::goes_on<F>(before: F, t: Text, f: F → Text → Pair<Result<Unit,
 
 theorem File::send_all_is<F: Send>(file: F, t: Text): File::send_all(file, t) = if t = b"" { (Ok(()), file) } else {
     match File::send_some(file, t) {
-        (Ok(n), after) => if 0 < n && n.toNat() <= len(t) { File::send_all(after, drop(t, n.toNat())) } else { (Err(Error::impossible), after) },
+        (Ok(n), after) => if 0 < n && n.toNat() <= t.len() { File::send_all(after, t.drop(n.toNat())) } else { (Err(Error::impossible), after) },
         (Err(why), after) => (Err(why), after),
     }
 } {
     rw(File::send_all);
     if t = b"" { Refl() } else {
         match File::send_some(file, t) {
-            (Ok(n), _) => if 0 < n && n.toNat() <= len(t) { Refl() } else { Refl() },
+            (Ok(n), _) => if 0 < n && n.toNat() <= t.len() { Refl() } else { Refl() },
             (Err(_), _) => Refl(),
         }
     }
 }
 
 theorem File::send_all_loops<F: Send>(file: F, t: Text): File::send_all(file, t) = Loop::run(File::sending, (file, t)) {
-    measure_induction(λ(t: Text) => len(t), λ t => ∀ file: F, File::send_all(file, t) = Loop::run(File::sending, (file, t)), λ t all file => {
+    measure_induction(λ(t: Text) => t.len(), λ t => ∀ file: F, File::send_all(file, t) = Loop::run(File::sending, (file, t)), λ t all file => {
         rw(File::send_all_is, Loop::run_unfold(File::sending, (file, t)), Loop::fix, File::sending);
         if t = b"" { Refl() } else { File::goes_on(file, t, File::send_all, Loop::run(File::sending), all, File::send_some(file, t)) }
-    }, Succ(len(t)), t, below_next(len(t)), file)
+    }, Succ(t.len()), t, below_next(t.len()), file)
 }
 
 // # What was read

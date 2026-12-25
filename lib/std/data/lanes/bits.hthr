@@ -11,7 +11,7 @@ import self::core;
 namespace Lanes {
     // Whether lane `j` passes. Past the last lane nothing does.
     fn passes({ n: Nat }, x: Lanes<Bool, n>, j: Nat) → Bool {
-        match nth(x.items, j) {
+        match x.items.get(j) {
             Some(b) => b,
             None => false
         }
@@ -21,7 +21,7 @@ namespace Lanes {
     fn bits({ n, m: Nat }, x: Lanes<Bool, n>) → BitVec(m) { BitVec::tabulate(m, passes(x)) }
 
     namespace passes({ n: Nat }, x: Lanes<Bool, n>) {
-        theorem of_nth(j: Nat, { b: Bool }, h: nth(x.items, j) = Some(b)): passes(x, j) = b {
+        theorem of_nth(j: Nat, { b: Bool }, h: x.items.get(j) = Some(b)): passes(x, j) = b {
             cong_fn(λ(o: Option<Bool>) => match o {
                 Some(b) => b,
                 None => false
@@ -30,17 +30,17 @@ namespace Lanes {
 
         theorem of_lane(j: Nat, less: j < n): passes(x, j) = x.lane(j, less) { of_nth(x, j, at_nth(x.items, j, _)) }
 
-        theorem nth_is(j: Nat, less: j < n): nth(x.items, j) = Some(passes(x, j)) { at_nth(x.items, j, _).trans(cong_fn(λ b => Some(b), of_lane(x, j, less).symm)) }
+        theorem nth_is(j: Nat, less: j < n): x.items.get(j) = Some(passes(x, j)) { at_nth(x.items, j, _).trans(cong_fn(λ b => Some(b), of_lane(x, j, less).symm)) }
 
         theorem past(j: Nat, over: n <= j): passes(x, j) = false {
-            match o: nth(x.items, j) {
+            match o: x.items.get(j) {
                 None => cong_fn(λ(o: Option<Bool>) => match o {
                     Some(b) => b,
                     None => false
                 }, o),
                 Some(b) => {
-                    have inside: j < len(x.items) := nth_some_below(x.items, j, b, o);
-                    have full: len(x.items) = n := x.full;
+                    have inside: j < x.items.len() := nth_some_below(x.items, j, b, o);
+                    have full: x.items.len() = n := x.full;
                     false_elim(by omega)
                 }
             }
@@ -72,8 +72,8 @@ namespace Lanes {
     // Lane `k` is the first one that passes.
     record FirstLane(n: Nat, x: Lanes<Bool, n>, k: Nat) {
         there: k < n,
-        here: nth(x.items, k) = Some(true),
-        before: ∀ j: Nat, j < k → nth(x.items, j) = Some(false)
+        here: x.items.get(k) = Some(true),
+        before: ∀ j: Nat, j < k → x.items.get(j) = Some(false)
     }
 
     // The zeros below the lowest one of the word are the lanes that don't pass.

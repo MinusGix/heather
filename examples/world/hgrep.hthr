@@ -139,7 +139,7 @@ namespace verdict {
     }
 
     // No line is empty, so there is one if something was written.
-    theorem of_some({ some: Bool }, lines: List<Text>, full: ∀ line ∈ lines, line != [], is: some = (0 < len(lines.flatten()))): verdict(lines) = if some { 0 } else { 1 } {
+    theorem of_some({ some: Bool }, lines: List<Text>, full: ∀ line ∈ lines, line != [], is: some = (0 < lines.flatten().len())): verdict(lines) = if some { 0 } else { 1 } {
         rw(is);
         match lines generalizing (full) {
             [] => Refl(),
@@ -153,9 +153,9 @@ namespace verdict {
 
 namespace main {
     // The lines of the file that have the word.
-    fn found<R: Read, D: Files<R>>(disk: D, name, word: Text) → List<Text> { filter((Files::find(disk, name)).fst.text.lines(), λ line => line.contains(word)) }
+    fn found<R: Read, D: Files<R>>(disk: D, name, word: Text) → List<Text> { (Files::find(disk, name)).fst.text.lines().filter(λ line => line.contains(word)) }
 
-    theorem no_empty_line(text, word: Text): ∀ line ∈ filter(text.lines(), λ line => line.contains(word)), line != [] { λ line here => Text::line_not_empty((Mem::filter.mp(here)).left) }
+    theorem no_empty_line(text, word: Text): ∀ line ∈ text.lines().filter(λ line => line.contains(word)), line != [] { λ line here => Text::line_not_empty((Mem::filter.mp(here)).left) }
 
     theorem gives<R: WholeLines, D: Files<R>, O: Write, E: Write>(word, name: Text, out: O, errors: E, disk: D): {
         let was := out;
@@ -217,7 +217,7 @@ namespace main {
 // `hgrep WORD FILE > arrived`, with any disk whose files come in whole lines, whatever Linux answers.
 theorem hgrep_promises<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Write>(word, name: Text, input: I, out: O, errors: E, disk: D): {
     let file := (Files::find(disk, name)).fst;
-    let lines := filter(file.text.lines(), λ line => line.contains(word));
+    let lines := file.text.lines().filter(λ line => line.contains(word));
     let mut to := File { raw: out };
     let status := run(started([word, name]), b"hgrep", input, &mut to, &mut errors, &mut disk);
     let arrived := O.sent(to.raw);

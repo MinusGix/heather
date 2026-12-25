@@ -55,7 +55,7 @@ namespace Native {
 
         theorem made_nothing({ own: Rights }, f: Frame(own), n: Nat, s: Mach): Made(own, f, n, Nil, n, s) { Made::mk((), le_refl(n), before_itself(n, s)) }
 
-        theorem made_then({ own: Rights }, { f: Frame(own) }, { n, m, k: Nat }, { xs, ys: List<WordIns> }, { s: Mach }, h: Made(own, f, n, xs, m, s), g: Made(own, f, m, ys, k, run_all(xs)(s))): Made(own, f, n, append(xs, ys), k, s) {
+        theorem made_then({ own: Rights }, { f: Frame(own) }, { n, m, k: Nat }, { xs, ys: List<WordIns> }, { s: Mach }, h: Made(own, f, n, xs, m, s), g: Made(own, f, m, ys, k, run_all(xs)(s))): Made(own, f, n, xs ++ ys, k, s) {
             Made::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(_, _, _, h.le, g.le), eq_subst_l(Before(n, s), run_append(xs, ys)(s), Before::mk(λ k less => g.before.words(k, le_trans(_, _, _, less, h.le)).trans(h.before.words(k, less)), g.before.mem.trans(h.before.mem))))
         }
 

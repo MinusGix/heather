@@ -29,7 +29,7 @@ fn holds(P: Sort) → Sort { P }
 
 theorem argument(p: ℕ → Bool, h: holds(p(1))): p(1) { h }
 
-fn listed(p: ℕ → Bool, xs: List<p(1)>) → ℕ { len(xs) }
+fn listed(p: ℕ → Bool, xs: List<p(1)>) → ℕ { xs.len() }
 
 fn value(p: ℕ → Bool, s: FinSet<ℕ>) → ℕ {
     if h: p(1) {

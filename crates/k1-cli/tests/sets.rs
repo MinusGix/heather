@@ -17,12 +17,12 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(s, t, u: Set<ℕ>, h: 2 ∈ s ∪ (t ∩ (u ∖ s)), g: 3 ∉ s): s ∪ (t ∪ u) ⊆ (s ∪ t) ∩ u { ?goal }",
         &["\ngoal: s ∪ (t ∪ u) ⊆ (s ∪ t) ∩ u\n", "\n  h: 2 ∈ s ∪ t ∩ (u ∖ s)\n", "\n  g: 3 ∉ s"]),
     ("theorem t(xs: List<ℕ>, s: FinSet<ℕ>, f: ℕ → ℕ): ∑ x ∈ xs, (f(x) + 1) * 2 = (∑ x ∈ s, ∑ y ∈ xs, x * y) + xs.sum(f) { ?goal }",
-        &["\ngoal: (∑ x ∈ xs, (f(x) + 1) * 2) == (∑ x ∈ s, (∑ y ∈ xs, x * y)) + List::sum(xs, f)\n"]),
+        &["\ngoal: (∑ x ∈ xs, (f(x) + 1) * 2) == (∑ x ∈ s, (∑ y ∈ xs, x * y)) + xs.sum(f)\n"]),
     ("theorem t(s: Bag<ℕ>, xs: List<ℕ>, h: 1 ∈ s, g: 2 ∉ s): 3 ∈ s ∨ 4 ∈ xs { ?goal }", &["\ngoal: 3 ∈ s ∨ 4 ∈ xs\n", "\n  h: 1 ∈ s\n", "\n  g: 2 ∉ s"]),
     // They show such a literal as it was written, with its type where nothing else says it. A set of a
     // list that isn't written out is the call that it is.
     ("theorem t(r: Row<Row<ℕ, 1>, 2>, s: FinSet<ℕ>, xs: List<ℕ>, h: s = FinSet::of(xs)): r = [[1], [2]] ∧ s ∪ [1, 2] = [] ∧ Row::width<ℕ>([7]) = 1 ∧ 3 ∈ FinSet::of([1, 2]) { ?goal }",
-        &["\ngoal: r == [[1], [2]] ∧ s ∪ [1, 2] == [] ∧ Row::width(([7]: Row<Nat>(1))) == 1 ∧ 3 ∈ ([1, 2]: FinSet<Nat>)\n", "\n  h: s == FinSet::of(xs)"]),
+        &["\ngoal: r == [[1], [2]] ∧ s ∪ [1, 2] == [] ∧ ([7]: Row<Nat>(1)).width() == 1 ∧ 3 ∈ ([1, 2]: FinSet<Nat>)\n", "\n  h: s == FinSet::of(xs)"]),
     // The set says what the value is, and the first set what the second is.
     ("theorem t(s: Set<ℕ>, x: Bool): x ∈ s { ?goal }", &["type mismatch\n", "\nexpected: Nat\n   found: Bool"]),
     ("theorem t(s: Set<ℕ>, t: Set<Bool>): s ⊆ t { ?goal }", &["type mismatch\n", "\nexpected: Set<Nat>\n   found: Set<Bool>"]),
@@ -38,7 +38,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     // A list of the wrong length, here and in a row of rows, and one whose length isn't known.
     ("fn f → Row<ℕ, 3> { [1, 2] }", &[":20: error: this list has 2 items, and `Row<Nat>(3)` takes 3\n"]),
     ("fn f → Row<Row<ℕ, 2>, 2> { [[1, 2], [3]] }", &[":37: error: this list has 1 item, and `Row<Nat>(2)` takes 2\n"]),
-    ("fn f(xs: List<ℕ>) → Row<ℕ, 5> { [0, ..xs] }", &["nothing here shows that this list fits `Row<Nat>(5)`: counterexample to len([0, ..xs]) == 5"]),
+    ("fn f(xs: List<ℕ>) → Row<ℕ, 5> { [0, ..xs] }", &["nothing here shows that this list fits `Row<Nat>(5)`: counterexample to List::len([0, ..xs]) == 5"]),
     // Types without such a function, and sets without a test or a sum.
     ("theorem t(n: ℕ): 1 ∈ n { ?goal }", &["`∈` has no meaning on `Nat`. A function about that type can have it, as `fn name as ∈(…)`"]),
     ("fn f(s: Set<ℕ>) → ℕ { if 1 ∈ s { 1 } else { 0 } }", &["this proposition has no `Decide` instance, so it can't be tested: 1 ∈ s"]),

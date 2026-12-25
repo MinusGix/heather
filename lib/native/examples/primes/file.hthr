@@ -84,8 +84,8 @@ namespace Native {
     // How the routine returns for the function's result `r`.
     fn Comes(xs: List<u64>, o: World, r: Pair<u8, Pair<Output, Errors>>) → Sort { Returns(program)(primes_program.routine, (xs, (o.thing(About::output), (o.thing(About::errors), ()))), Inl((r.fst, (r.snd.fst.thing, (r.snd.snd.thing, ()))))) }
 
-    theorem main_on_comes(xs: List<u64>, long: len(xs) = 8192, o: World): Comes(xs, o, main_on(xs, long, Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))) {
-        have small: len(xs) < pow(2, 64) := {
+    theorem main_on_comes(xs: List<u64>, long: xs.len() = 8192, o: World): Comes(xs, o, main_on(xs, long, Output::mk(o.thing(About::output)), Errors::mk(o.thing(About::errors)))) {
+        have small: xs.len() < pow(2, 64) := {
             rw(long);
             le_of_leb(8193, pow(2, 64), Refl())
         };
@@ -95,7 +95,7 @@ namespace Native {
     // For any function `f` on the output. So nobody tries to run `main` here.
     fn ending(f: Output → Output, o: World) → Vals(back_types(true, [Lent::output, Lent::errors])) { (0, ((f(Output::mk(o.thing(About::output)))).thing, (o.thing(About::errors), ()))) }
 
-    theorem does_what(f: Output → Output, right: ∀ xs: List<u64>, ∀ long: len(xs) = 8192, ∀ out: Output, ∀ errors: Errors, main_on(xs, long, out, errors) = (0, (f(out), errors))): primes_program.Does(λ _ => ending(f)) { Standalone::Does::mk(⟨_, Refl()⟩, λ o _ m => eq_subst_r(Comes(m.xs, o), right(m.xs, m.long, _, _), main_on_comes(m.xs, m.long, o))) }
+    theorem does_what(f: Output → Output, right: ∀ xs: List<u64>, ∀ long: xs.len() = 8192, ∀ out: Output, ∀ errors: Errors, main_on(xs, long, out, errors) = (0, (f(out), errors))): primes_program.Does(λ _ => ending(f)) { Standalone::Does::mk(⟨_, Refl()⟩, λ o _ m => eq_subst_r(Comes(m.xs, o), right(m.xs, m.long, _, _), main_on_comes(m.xs, m.long, o))) }
 
     // What `main` in `primes.hthr` says: the status is 0, the output is as it leaves it, and
     // nothing is written to the errors.

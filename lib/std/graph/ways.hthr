@@ -21,7 +21,7 @@ fn List::ways(f: List<Link<ℕ>>, n: ℕ) → BacktrackUnionFind<ℕ> {
 }
 
 namespace Link {
-    theorem ways_right({ n: ℕ }, { f: List<Link<ℕ>> }): Within(f, FinSet::below(n)) → UfImage::Right(n, f.ways(n).current, map(f, Link::as_reason)) {
+    theorem ways_right({ n: ℕ }, { f: List<Link<ℕ>> }): Within(f, FinSet::below(n)) → UfImage::Right(n, f.ways(n).current, f.map(Link::as_reason)) {
         match f {
             Nil => λ _ => buf_right_new(n),
             Cons(e, t) with (ih) => λ within => {

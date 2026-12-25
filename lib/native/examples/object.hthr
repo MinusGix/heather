@@ -12,6 +12,7 @@ import x86::Thread::Tree;
 import native::object::format;
 import native::object::write;
 import native::object::linked;
+import std::data::list::list::{ List::drop, List::take };
 
 namespace Elf {
     // `one` returns its first argument, and `zero` returns 0.
@@ -26,14 +27,14 @@ namespace Elf {
 
     theorem two_written: object(two_code, inside_two, two_functions) = Some(two_file) { Refl() }
 
-    theorem two_size: len(two_file) = 547 { Refl() }
+    theorem two_size: two_file.len() = 547 { Refl() }
 
-    fn with_byte(file: List<u8>, place, b: Nat) → List<u8> { append(take(file, place), Cons(BitVec::ofNat(b), drop(file, Succ(place)))) }
+    fn with_byte(file: List<u8>, place, b: Nat) → List<u8> { file.take(place) ++ Cons(BitVec::ofNat(b), file.drop(Succ(place))) }
 
     theorem two_read: read(two_file) = Some(object_of(two_code, inside_two, two_functions)) { Refl() }
 
     // ## Refused files
-    theorem cut_short: read(take(two_file, 546)) = None { Refl() }
+    theorem cut_short: read(two_file.take(546)) = None { Refl() }
 
     // The machine is number 62 for x86-64, and 183 for 64-bit ARM.
     theorem other_machine: read(with_byte(two_file, 18, 183)) = None { Refl() }
@@ -73,7 +74,7 @@ namespace Elf {
     // The format allows this file. `zero` is at the start of `one` in it.
     fn crossed_file → List<u8> { with_byte(two_file, 464, 0) }
 
-    fn crossed → Object { Object::mk([Section::mk(b".symtab", Use::none, take(drop(crossed_file, 384), 96)), Section::mk(b".text", Use::code, two_code), Section::mk(b".strtab", Use::none, file_names(inside_two, two_functions)), Section::mk(b".note.GNU-stack", Use::none, Nil)], symbols_of(inside_two), [Symbol::mk(b"one", What::function, 2, 0, 4), Symbol::mk(b"zero", What::function, 2, 0, 3)]) }
+    fn crossed → Object { Object::mk([Section::mk(b".symtab", Use::none, crossed_file.drop(384).take(96)), Section::mk(b".text", Use::code, two_code), Section::mk(b".strtab", Use::none, file_names(inside_two, two_functions)), Section::mk(b".note.GNU-stack", Use::none, Nil)], symbols_of(inside_two), [Symbol::mk(b"one", What::function, 2, 0, 4), Symbol::mk(b"zero", What::function, 2, 0, 3)]) }
 
     theorem crossed_read: read(crossed_file) = Some(crossed) { Refl() }
 

@@ -314,24 +314,24 @@ namespace Buffered {
 
     // Fills the page and sends it, and goes on with the rest. So what goes out are full pages, however a program
     // cuts its texts.
-    fn write<W: Write>(self: &mut Buffered<W>, t: Text) → Result<Unit, Error> decreases len(self.waiting) + len(t) {
+    fn write<W: Write>(self: &mut Buffered<W>, t: Text) → Result<Unit, Error> decreases self.waiting.len() + t.len() {
         if let Some(why) := self.trouble {
             return Err(why);
         }
-        if short: len(self.waiting) + len(t) < page {
+        if short: self.waiting.len() + t.len() < page {
             self.waiting := self.waiting ++ t;
             Ok(())
         } else {
-            let room := page - len(self.waiting);
-            let full := self.waiting ++ take(t, room);
-            let before := len(self.waiting) + len(t);
+            let room := page - self.waiting.len();
+            let full := self.waiting ++ t.take(room);
+            let before := self.waiting.len() + t.len();
             self.waiting := b"";
             self.send(full)?;
-            have less: len(self.waiting) + len(drop(t, room)) < before := {
+            have less: self.waiting.len() + t.drop(room).len() < before := {
                 rw(send_waits, len_rest);
                 shorter_by(_, _, short)
             };
-            write(&mut self, drop(t, room))
+            write(&mut self, t.drop(room))
         }
     }
 
@@ -372,25 +372,25 @@ namespace Buffered {
 
     // One page, for a buffer that has had no trouble.
     theorem write_next<W: Write>(inner: W, waiting, t: Text): {
-        let room := page - len(waiting);
-        write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = if len(waiting) + len(t) < page { (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None }) } else {
-            match W.write(inner, waiting ++ take(t, room)) {
-                (Ok(_), inner) => write(new(inner), drop(t, room)),
+        let room := page - waiting.len();
+        write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = if waiting.len() + t.len() < page { (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None }) } else {
+            match W.write(inner, waiting ++ t.take(room)) {
+                (Ok(_), inner) => write(new(inner), t.drop(room)),
                 (Err(why), inner) => (Err(why), Buffered { inner: inner, waiting: b"", trouble: Some(why) }),
             }
         }
     } {
         rw(write_eq);
-        if len(waiting) + len(t) < page { Refl() } else {
+        if waiting.len() + t.len() < page { Refl() } else {
             rw(send);
-            match W.write(inner, waiting ++ take(t, page - len(waiting))) {
+            match W.write(inner, waiting ++ t.take(page - waiting.len())) {
                 (Ok(()), _) => Refl(),
                 (Err(_), _) => Refl(),
             }
         }
     }
 
-    theorem cut_page(sent, waiting, t: Text, n: Nat): (sent ++ waiting ++ take(t, n)) ++ drop(t, n) = (sent ++ waiting) ++ t {
+    theorem cut_page(sent, waiting, t: Text, n: Nat): (sent ++ waiting ++ t.take(n)) ++ t.drop(n) = (sent ++ waiting) ++ t {
         have whole := take_append_drop(t, n);
         rw(append_assoc, append_assoc, append_assoc, whole);
         Refl()
@@ -406,27 +406,27 @@ namespace Buffered {
             let (answer, after) := write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd);
             Holds(was, (sent ++ texts.fst) ++ texts.snd, after) ∧ answer.err = after.trouble
         };
-        let size := λ(texts: Pair<Text, Text>) => len(texts.fst) + len(texts.snd);
+        let size := λ(texts: Pair<Text, Text>) => texts.fst.len() + texts.snd.len();
         measure_induction(size, Goes, λ texts later inner sent given => {
             let (waiting, t) := texts;
             rw(write_next);
-            if short: len(waiting) + len(t) < page {
+            if short: waiting.len() + t.len() < page {
                 ⟨⟨sent, append_assoc(sent, waiting, t), given⟩, Refl()⟩
             } else {
-                let room := page - len(waiting);
-                have both := Given::then(given, Given::one(inner, waiting ++ take(t, room)));
-                match W.write(inner, waiting ++ take(t, room)) generalizing (both) {
+                let room := page - waiting.len();
+                have both := Given::then(given, Given::one(inner, waiting ++ t.take(room)));
+                match W.write(inner, waiting ++ t.take(room)) generalizing (both) {
                     (Err(_), _) => {
-                        have stopped := Given::stop(both, drop(t, room));
+                        have stopped := Given::stop(both, t.drop(room));
                         rw(cut_page) in stopped;
                         ⟨⟨Refl(), stopped⟩, Refl()⟩
                     },
                     (Ok(_), after) => {
-                        have shorter: len(b"") + len(drop(t, room)) < len(waiting) + len(t) := {
+                        have shorter: b"".len() + t.drop(room).len() < waiting.len() + t.len() := {
                             rw(len_rest);
                             shorter_by(_, _, short)
                         };
-                        have rest := later((b"", drop(t, room)), shorter, after, _, both);
+                        have rest := later((b"", t.drop(room)), shorter, after, _, both);
                         rw(append_nil, cut_page) in rest;
                         rest
                     },
@@ -458,20 +458,20 @@ namespace Buffered {
 
     // # However a text is cut
     // What `waiting` already has, or what comes first: it makes no difference.
-    theorem waits_or_comes<W: Write>(inner: W, waiting, s, t: Text, short: len(waiting) + len(s) < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, s ++ t) = write(Buffered { inner: inner, waiting: waiting ++ s, trouble: None }, t) {
+    theorem waits_or_comes<W: Write>(inner: W, waiting, s, t: Text, short: waiting.len() + s.len() < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, s ++ t) = write(Buffered { inner: inner, waiting: waiting ++ s, trouble: None }, t) {
         have is_page: page = 4096 := Refl();
         rw(write_next(inner, waiting, s ++ t), write_next(inner, waiting ++ s, t));
-        have both: len(waiting ++ s) = len(waiting) + len(s) := len_append(waiting, s);
-        have more: len(s ++ t) = len(s) + len(t) := len_append(s, t);
-        have length: len(waiting ++ s) + len(t) = len(waiting) + len(s ++ t) := by omega;
+        have both: (waiting ++ s).len() = waiting.len() + s.len() := len_append(waiting, s);
+        have more: (s ++ t).len() = s.len() + t.len() := len_append(s, t);
+        have length: (waiting ++ s).len() + t.len() = waiting.len() + (s ++ t).len() := by omega;
         have all: (waiting ++ s) ++ t = waiting ++ s ++ t := append_assoc(waiting, s, t);
-        have fits: len(s) <= page - len(waiting) := by omega;
-        have room: page - len(waiting ++ s) = page - len(waiting) - len(s) := by omega;
-        have first: waiting ++ take(s ++ t, page - len(waiting)) = (waiting ++ s) ++ take(t, page - len(waiting ++ s)) := {
+        have fits: s.len() <= page - waiting.len() := by omega;
+        have room: page - (waiting ++ s).len() = page - waiting.len() - s.len() := by omega;
+        have first: waiting ++ (s ++ t).take(page - waiting.len()) = (waiting ++ s) ++ t.take(page - (waiting ++ s).len()) := {
             rw(take_both(s, t, _), take_whole(s, _, fits), room);
             append_assoc(waiting, s, _).symm
         };
-        have rest: drop(s ++ t, page - len(waiting)) = drop(t, page - len(waiting ++ s)) := {
+        have rest: (s ++ t).drop(page - waiting.len()) = t.drop(page - (waiting ++ s).len()) := {
             rw(drop_both(s, t, _), drop_whole(s, _, fits), room);
             Refl()
         };
@@ -480,18 +480,18 @@ namespace Buffered {
     }
 
     // One that fits into the page.
-    theorem write_short<W: Write>(inner: W, waiting, t: Text, short: len(waiting) + len(t) < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None }) {
+    theorem write_short<W: Write>(inner: W, waiting, t: Text, short: waiting.len() + t.len() < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None }) {
         rw(write_next(inner, waiting, t));
-        if h: len(waiting) + len(t) < page { Refl() } else { false_elim(h(short)) }
+        if h: waiting.len() + t.len() < page { Refl() } else { false_elim(h(short)) }
     }
 
     // One that fills the page.
-    theorem write_full<W: Write>(inner: W, waiting, t: Text, full: ¬len(waiting) + len(t) < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = match W.write(inner, waiting ++ take(t, page - len(waiting))) {
-        (Ok(_), inner) => write(new(inner), drop(t, page - len(waiting))),
+    theorem write_full<W: Write>(inner: W, waiting, t: Text, full: ¬waiting.len() + t.len() < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = match W.write(inner, waiting ++ t.take(page - waiting.len())) {
+        (Ok(_), inner) => write(new(inner), t.drop(page - waiting.len())),
         (Err(why), inner) => (Err(why), Buffered { inner: inner, waiting: b"", trouble: Some(why) }),
     } {
         rw(write_next(inner, waiting, t));
-        if short: len(waiting) + len(t) < page { false_elim(full(short)) } else { Refl() }
+        if short: waiting.len() + t.len() < page { false_elim(full(short)) } else { Refl() }
     }
 
     theorem write_stopped<W: Write>(inner: W, why: Error, t: Text): {
@@ -501,28 +501,28 @@ namespace Buffered {
 
     theorem cuts_same<W: Write>(texts: Pair<Text, Text>, t: Text): ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write((write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd)).snd, t) {
         let Same := λ(texts: Pair<Text, Text>) => ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write((write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd)).snd, t);
-        let size := λ(texts: Pair<Text, Text>) => len(texts.fst) + len(texts.snd);
+        let size := λ(texts: Pair<Text, Text>) => texts.fst.len() + texts.snd.len();
         measure_induction(size, Same, λ texts later inner => {
             let (waiting, s) := texts;
-            if short: len(waiting) + len(s) < page {
+            if short: waiting.len() + s.len() < page {
                 have one := write_next(inner, waiting, s);
                 have two := waits_or_comes(inner, waiting, s, t, short);
                 by ground(one, two, short)
             } else {
-                let room := page - len(waiting);
-                have more: len(s ++ t) = len(s) + len(t) := len_append(s, t);
-                have long: ¬len(waiting) + len(s ++ t) < page := by omega;
-                have none: room - len(s) = 0 := by omega;
-                have first: take(s ++ t, room) = take(s, room) := {
-                    have nothing: take(t, 0) = b"" := match t {
+                let room := page - waiting.len();
+                have more: (s ++ t).len() = s.len() + t.len() := len_append(s, t);
+                have long: ¬waiting.len() + (s ++ t).len() < page := by omega;
+                have none: room - s.len() = 0 := by omega;
+                have first: (s ++ t).take(room) = s.take(room) := {
+                    have nothing: t.take(0) = b"" := match t {
                         Nil => Refl(),
                         Cons(_, _) => Refl(),
                     };
                     rw(take_both(s, t, _), none, nothing);
                     append_nil(_)
                 };
-                have rest: drop(s ++ t, room) = drop(s, room) ++ t := {
-                    have all_of_it: drop(t, 0) = t := match t {
+                have rest: (s ++ t).drop(room) = s.drop(room) ++ t := {
+                    have all_of_it: t.drop(0) = t := match t {
                         Nil => Refl(),
                         Cons(_, _) => Refl(),
                     };
@@ -532,13 +532,13 @@ namespace Buffered {
                 have one := write_full(inner, waiting, s, short);
                 have all := write_full(inner, waiting, s ++ t, long);
                 rw(first, rest) in all;
-                match W.write(inner, waiting ++ take(s, room)) generalizing (one, all) {
+                match W.write(inner, waiting ++ s.take(room)) generalizing (one, all) {
                     (Err(why), after) => {
                         rw(all, one);
                         write_stopped(after, why, t).symm
                     },
                     (Ok(_), after) => {
-                        have go := later((b"", drop(s, room)), {
+                        have go := later((b"", s.drop(room)), {
                             rw(len_rest);
                             shorter_by(_, _, short)
                         }, after);

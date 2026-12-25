@@ -25,6 +25,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::zip };
 
 namespace StackInstr {
     // The stack pointer plus `delta`. On a 16-bit stack the sum carries into the upper bits under
@@ -129,7 +131,7 @@ namespace StackInstr {
                 let early <- Order::loadAhead(Choice::loadsReorder, outerFrame(Size16Up::size(size)), List::range'(1, depth - 1));
                 let outer = List::map(Order::orLoad(outerFrame(Size16Up::size(size))), early);
                 let own = if beq(depth, 0) { Nil } else { [Sem::pure(MoveSource::value(frame))] };
-                <- pushFrame(Size16Up::size(size), append(Cons(Sem::pure(MoveSource::value(caller)), outer), own), Bits::zext(64, frameSize));
+                <- pushFrame(Size16Up::size(size), Cons(Sem::pure(MoveSource::value(caller)), outer) ++ own, Bits::zext(64, frameSize));
                 ReadWrite::writeGpr(Size16Up::size(size), Gpr::rbp, frame)
             },
             leave(size) => {

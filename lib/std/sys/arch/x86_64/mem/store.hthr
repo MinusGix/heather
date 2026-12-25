@@ -186,7 +186,7 @@ fn StosWidth::advance(width: StosWidth, g: Gprs) → Gprs { write_gpr(Rdi, advan
 
 fn stos_after<M>(width: StosWidth, before: MachineState<M>, stored: M, empty: Bool) → MachineState<M> {
     match empty {
-        true => before with { rip = advance_rip(before.rip, len(StosWidth::code(width))) },
+        true => before with { rip = advance_rip(before.rip, StosWidth::code(width).len()) },
         false => before with { gprs = StosWidth::advance(width, before.gprs), memory = stored },
     }
 }
@@ -201,7 +201,7 @@ fn memory_store_after<M>(writes: ByteWrites<M>, store: MemoryStore, before: Mach
     match store {
         RepStos(w) => stos_after(w, before, stored, BitVec::eq_bit(g.rcx, BitVec::zero())),
         OrIndexed(op) => MachineState::mk(g, logic_flags(BitVec::bor(old, read_gpr(op.source, g))), advance_rip(before.rip, 4), stored),
-        _ => MachineState::mk(g, before.flags, advance_rip(before.rip, len(memory_store_bytes(store))), stored),
+        _ => MachineState::mk(g, before.flags, advance_rip(before.rip, memory_store_bytes(store).len()), stored),
     }
 }
 

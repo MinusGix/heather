@@ -214,7 +214,7 @@ namespace Native {
             theorem jump_ends<X>({ C: Heap_code }, D: Does(), { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { after, all: Now }, { vals, t, u: Table<Value> }, { m2: X }, s2: In_step(C, H, was, given, all, vals, u, m2), heap: Option<List<Nat>>, fits: (h: List<Nat>) → heap == Some(h) → Exists<List<Value>>(|vs| vals_at(t, h) == Some(vs)), g: Grows(t, u), same_heap: after.heap == all.heap, l: Nat, ns: List<Nat>, new: List<Value>, there: vals_at(t, ns) == Some(new), c: Raw, { Q: End() }, on: (ys: List<Value>) → Heap_comes(C, H, t, heap, m2, new, ys) → Q(l, ys)): jump_with(heap, l, ns)(after) == Out::ok(c) → Ends(D, c, u, Q) {
                 have now_: vals_at(u, after.heap) == Some(H.moving(m2)) = (mapped(vals_at(u), same_heap)).trans(s2.heap);
                 match heap {
-                    None => |is| carry(|c: Raw| Ends(D, c, u, Q), _, _, out_ok(_, _, is), ends_jump(D, l, _, append(H.moving(m2), new), vals_append(after.heap, ns, new, vals_grow(g, ns)(new, there))(_, now_), on(_, Refl()))),
+                    None => |is| carry(|c: Raw| Ends(D, c, u, Q), _, _, out_ok(_, _, is), ends_jump(D, l, _, H.moving(m2) ++ new, vals_append(after.heap, ns, new, vals_grow(g, ns)(new, there))(_, now_), on(_, Refl()))),
                     Some(h) => |is| match e: same_numbers(after.heap, h) {
                         false => out_no(is, _),
                         true => {

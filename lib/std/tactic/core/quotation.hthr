@@ -93,7 +93,7 @@ struct QuoteShape {
     args: List<QuoteSubject>
 }
 
-fn live_args(xs: List<Nat>) → List<QuoteSubject> { map(xs, |h: Nat| QuoteLive(h)) }
+fn live_args(xs: List<Nat>) → List<QuoteSubject> { xs.map(|h: Nat| QuoteLive(h)) }
 
 fn live_shape(host: QuoteHost, h: Nat) → QuoteShape {
     let n := host.view(h);
@@ -257,7 +257,7 @@ fn callable(h: SHead) → Bool {
 }
 
 fn q_head(name: Nat, ps: List<QuotedPattern>) → QuotedPattern {
-    QuotedPattern::mk(|host: QuoteHost, x: QuoteSubject, m: Captures| then_checked(shape(host, x), |v: QuoteShape| match both(callable(v.head), same(len(v.args), len(ps))) {
+    QuotedPattern::mk(|host: QuoteHost, x: QuoteSubject, m: Captures| then_checked(shape(host, x), |v: QuoteShape| match both(callable(v.head), same(v.args.len(), ps.len())) {
         false => Accepted(None<Captures>),
         true => then_checked(live_spine(host, x), |o: Option<Spine>| match o {
             None => Accepted(None<Captures>),

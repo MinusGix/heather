@@ -26,7 +26,7 @@ namespace Native {
         match t {
             word(_) => λ x => x.toNat(),
             bit => λ b => if b { 1 } else { 0 },
-            buffer(_) => λ xs => len(xs),
+            buffer(_) => λ xs => xs.len(),
             _ => λ _ => 0,
         }
     }

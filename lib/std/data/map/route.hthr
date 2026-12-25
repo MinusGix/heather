@@ -91,7 +91,7 @@ namespace List {
         }
     }
 
-    theorem part_append(p, r, s: List<Bool>): append(part(p, r), s) = part(p, append(r, s)) {
+    theorem part_append(p, r, s: List<Bool>): part(p, r) ++ s = part(p, r ++ s) {
         match p {
             Nil => Refl(),
             Cons(b, _) with (ih) => by ground(ih),
@@ -124,7 +124,7 @@ namespace List {
     inst fn route<A: Route> → Route<List<A>> { Route { path: path, path_inj: path_inj } }
 
     // A list goes on where a list that it starts with ends.
-    theorem path_append<A: Route>(xs, ys: List<A>): path(append(xs, ys)) = append(path(xs), path(ys)) {
+    theorem path_append<A: Route>(xs, ys: List<A>): path(xs ++ ys) = path(xs) ++ path(ys) {
         match xs {
             Nil => Refl(),
             Cons(x, t) with (ih) => by ground(ih, part_append(A.path(x), path(t), path(ys))),
@@ -147,23 +147,23 @@ inst fn Pair::route<A: Route, B: Route> → Route<Pair<A, B>> {
 // A character is its code, and a string is the list of its characters.
 inst fn Char::setoid → Setoid<Char> { Setoid::eq }
 
-inst fn Char::order → Order<Char> { Order::along(λ c => c.code, code_injective, λ _ _ h => h) }
+inst fn Char::order → Order<Char> { Order::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h) }
 
-inst fn Char::comparable → Compare<Char> { Compare::testing(Compare::along(λ c => c.code, code_injective, λ _ _ h => h), λ x y => char_decide) }
+inst fn Char::comparable → Compare<Char> { Compare::testing(Compare::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h), λ _ _ => DecEq::decides) }
 
-inst fn Char::route → Route<Char> { Route::along(λ c => c.code, code_injective) }
+inst fn Char::route → Route<Char> { Route::along(λ c => c.code, λ _ _ => Char::of_code) }
 
 inst fn String::setoid → Setoid<String> { Setoid::eq }
 
-inst fn String::order → Order<String> { Order::along(λ s => s.chars, chars_injective, λ _ _ h => h) }
+inst fn String::order → Order<String> { Order::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h) }
 
-inst fn String::comparable → Compare<String> { Compare::testing(Compare::along(λ s => s.chars, chars_injective, λ _ _ h => h), λ x y => string_decide) }
+inst fn String::comparable → Compare<String> { Compare::testing(Compare::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h), λ _ _ => DecEq::decides) }
 
-inst fn String::route → Route<String> { Route::along(λ s => s.chars, chars_injective) }
+inst fn String::route → Route<String> { Route::along(λ s => s.chars, λ _ _ => String::of_chars) }
 
 // # Examples
 theorem path_of_six: Nat::bits(6) = [false, true, true] { Refl() }
 
 theorem path_of_a_list: List::path([6, 1]) = [true, false, true, true, true, true, false, true, true, false] { Refl() }
 
-theorem path_of_a_million: len(Nat::bits(1000000)) = 20 { Refl() }
+theorem path_of_a_million: Nat::bits(1000000).len() = 20 { Refl() }

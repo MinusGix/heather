@@ -62,6 +62,7 @@ import x86::Thread::Insn::Common;
 import x86::Machine::Request;
 import x86::State::Cet;
 import x86::Thread::Insn::StackWords;
+import x86::Init::Basic::{ List::map };
 
 namespace Follows {
     // ## The stack
@@ -134,7 +135,7 @@ namespace Follows {
             have at: (la: Linear) → From(cx, false, false, v, rest(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| does(la)) = |la| then(cx := cx, a := false, b := false, c := false, Access::load(Size::bits(sz), List::map(Frames::place(cx.frames), Linear::span(la, n))), up, Act::load(sz, la), |x, _| does_up(x), loaded(cx, sz, la), |x| then(cx := cx, a := false, b := false, c := false, Stack::moveStack(delta), |_| Sem::pure(x), Act::moveStack(delta), |_, _| Act::pure(x), move_stack(cx, b := false, delta), |_| pure(cx := cx, b := false, x)))(v);
             have h: From(cx, false, false, v, popAt(n, Size::bits(sz)), |_| long) = step(cx := cx, a := false, b := false, c := false, Sem::bind(Stack::stackOffset(bv(0, 64)), |la| Access::locate(Seg::ss, la, n, AccessKind::read)), rest, find, |_, _| does(v.gpr.rsp + bv(0, 64)), v, slot(cx, AccessKind::read, bv(0, 64), sz)(v), at(v.gpr.rsp + bv(0, 64)));
             have there: v.gpr.rsp + bv(0, 64) == v.gpr.rsp = Linear::plus_zero(v.gpr.rsp);
-            covered_from(cx := cx, a := false, b := false, v, popAt(n, Size::bits(sz)), |_| long, |_| Act::pop(sz), |_| covers(long(v), Act::pop(sz)(v), map_eq(|la: Linear| Bytewise::word(v.mem, Size::bits(sz), n, la), _, _, there), Refl(), |met| eq_subst_r(|la: Linear| Meets(cx.own, append([Need::reads(la, n)], (does(la)(v)).needs)), there, (met.fst, met))), h)
+            covered_from(cx := cx, a := false, b := false, v, popAt(n, Size::bits(sz)), |_| long, |_| Act::pop(sz), |_| covers(long(v), Act::pop(sz)(v), map_eq(|la: Linear| Bytewise::word(v.mem, Size::bits(sz), n, la), _, _, there), Refl(), |met| eq_subst_r(|la: Linear| Meets(cx.own, [Need::reads(la, n)] ++ (does(la)(v)).needs), there, (met.fst, met))), h)
         }
     }
 

@@ -5,7 +5,7 @@
 // compression function, the message schedule and the padding differ only in
 // the width, the rotation counts, the round constants and the initial hash
 // value (§4.1.2 against §4.1.3, §4.2.2 against §4.2.3, §5.3). `Sha2` holds
-// those, and everything below is over `BitVec(width(p))`. SHA-224, SHA-384,
+// those, and everything below is over `BitVec(p.width())`. SHA-224, SHA-384,
 // SHA-512/224 and SHA-512/256 are the same two functions from another
 // initial value, with the output cut short (§6.3 to §6.7), which is what
 // `output` is for.
@@ -65,7 +65,7 @@ namespace Sha2State {
 namespace Sha2 {
     fn width(p: Sha2) → Nat { mul(p.bytes_per_word, 8) }
 
-    fn rounds(p: Sha2) → Nat { len(p.k) }
+    fn rounds(p: Sha2) → Nat { p.k.len() }
 
     fn word_bytes(p: Sha2) → Nat { p.bytes_per_word }
 
@@ -73,7 +73,7 @@ namespace Sha2 {
 
     fn length_bytes(p: Sha2) → Nat { mul(2, word_bytes(p)) }
 
-    fn word(p: Sha2, values: List<Nat>, i: Nat) → BitVec(width(p)) { BitVec::ofNat(or_pad(nth(values, i), 0)) }
+    fn word(p: Sha2, values: List<Nat>, i: Nat) → BitVec(width(p)) { BitVec::ofNat(or_pad(values.get(i), 0)) }
 
     fn start(p: Sha2) → Sha2State(width(p)) { Sha2State::mk(word(p, p.initial, 0), word(p, p.initial, 1), word(p, p.initial, 2), word(p, p.initial, 3), word(p, p.initial, 4), word(p, p.initial, 5), word(p, p.initial, 6), word(p, p.initial, 7)) }
 
@@ -88,7 +88,7 @@ namespace Sha2 {
     fn round(p: Sha2, s: Sha2State(width(p)), k, w: BitVec(width(p))) → Sha2State(width(p)) { Sha2State::turn(s, t1(p, s, k, w), t2(p, s)) }
 
     // The window stores schedule words newest first.
-    fn window_word(p: Sha2, window: List<BitVec(width(p))>, back: Nat) → BitVec(width(p)) { or_pad(nth(window, back), BitVec::zero(n := width(p))) }
+    fn window_word(p: Sha2, window: List<BitVec(width(p))>, back: Nat) → BitVec(width(p)) { or_pad(window.get(back), BitVec::zero(n := width(p))) }
 
     fn next_word(p: Sha2, window: List<BitVec(width(p))>) → BitVec(width(p)) {
         let u = BitVec::add(Sha2Counts::small(p.small1, window_word(p, window, 1)), window_word(p, window, 6));
@@ -104,7 +104,7 @@ namespace Sha2 {
         }
     }
 
-    fn schedule(p: Sha2, block: List<BitVec(width(p))>) → List<BitVec(width(p))> { rev(extend(p, sub(rounds(p), 16), rev(block))) }
+    fn schedule(p: Sha2, block: List<BitVec(width(p))>) → List<BitVec(width(p))> { extend(p, sub(rounds(p), 16), block.rev()).rev() }
 
     fn step(p: Sha2, ws: List<BitVec(width(p))>, i: Nat, s: Sha2State(width(p))) → Sha2State(width(p)) { round(p, s, word(p, p.k, i), window_word(p, ws, i)) }
 
@@ -123,40 +123,40 @@ namespace Sha2 {
     fn be_bytes(value, count: Nat) → List<BitVec(8)> {
         match count generalizing (value) {
             Zero => Nil,
-            Succ(k) with (ih) => append(ih(div(value, 256)), [BitVec::ofNat(mod(value, 256), n := 8)]),
+            Succ(k) with (ih) => ih(div(value, 256)) ++ [BitVec::ofNat(mod(value, 256), n := 8)],
         }
     }
 
-    fn be_value(bytes: List<BitVec(8)>) → Nat { foldl(bytes, |acc: Nat, b: BitVec(8)| mul(acc, 256) + BitVec::toNat(b), 0) }
+    fn be_value(bytes: List<BitVec(8)>) → Nat { bytes.foldl(|acc: Nat, b: BitVec(8)| mul(acc, 256) + BitVec::toNat(b), 0) }
 
     fn pieces<A>(size, count: Nat, xs: List<A>) → List<List<A>> {
         match count generalizing (xs) {
             Zero => Nil,
-            Succ(k) with (ih) => Cons(take(xs, size), ih(drop(xs, size))),
+            Succ(k) with (ih) => Cons(xs.take(size), ih(xs.drop(size))),
         }
     }
 
     fn zeros(p: Sha2, length: Nat) → Nat { padding(length + 1 + length_bytes(p), block_bytes(p)) }
 
-    fn pad(p: Sha2, message: List<BitVec(8)>) → List<BitVec(8)> { append(message, Cons(BitVec::ofNat(128, n := 8), append(replicate(zeros(p, len(message)), BitVec::zero(n := 8)), be_bytes(mul(8, len(message)), length_bytes(p))))) }
+    fn pad(p: Sha2, message: List<BitVec(8)>) → List<BitVec(8)> { message ++ Cons(BitVec::ofNat(128, n := 8), List::replicate(zeros(p, message.len()), BitVec::zero(n := 8)) ++ be_bytes(mul(8, message.len()), length_bytes(p))) }
 
-    fn words(p: Sha2, bytes: List<BitVec(8)>) → List<BitVec(width(p))> { map(pieces(word_bytes(p), div(len(bytes), word_bytes(p)), bytes), |piece: List<BitVec(8)>| BitVec::ofNat(be_value(piece), n := width(p))) }
+    fn words(p: Sha2, bytes: List<BitVec(8)>) → List<BitVec(width(p))> { pieces(word_bytes(p), div(bytes.len(), word_bytes(p)), bytes).map(|piece: List<BitVec(8)>| BitVec::ofNat(be_value(piece), n := width(p))) }
 
     fn blocks(p: Sha2, message: List<BitVec(8)>) → List<List<BitVec(width(p))>> {
         let padded = pad(p, message);
-        pieces(16, div(len(padded), block_bytes(p)), words(p, padded))
+        pieces(16, div(padded.len(), block_bytes(p)), words(p, padded))
     }
 
-    fn hash(p: Sha2, message: List<BitVec(8)>) → Sha2State(width(p)) { foldl(blocks(p, message), compress(p), start(p)) }
+    fn hash(p: Sha2, message: List<BitVec(8)>) → Sha2State(width(p)) { blocks(p, message).foldl(compress(p), start(p)) }
 
     fn spell_word({ n: Nat }, count: Nat, w: BitVec(n)) → List<BitVec(8)> {
         match count generalizing (w) {
             Zero => Nil,
-            Succ(k) with (ih) => append(ih(BitVec::shift_right(w, 8)), [BitVec::widen_bits(8, n, w, false)]),
+            Succ(k) with (ih) => ih(BitVec::shift_right(w, 8)) ++ [BitVec::widen_bits(8, n, w, false)],
         }
     }
 
-    fn spell(p: Sha2, h: Sha2State(width(p))) → List<BitVec(8)> { foldr(take(Sha2State::words(h), p.output), |w: BitVec(width(p)), rest: List<BitVec(8)>| append(spell_word(word_bytes(p), w), rest), Nil<BitVec(8)>) }
+    fn spell(p: Sha2, h: Sha2State(width(p))) → List<BitVec(8)> { Sha2State::words(h).take(p.output).foldr(|w: BitVec(width(p)), rest: List<BitVec(8)>| spell_word(word_bytes(p), w) ++ rest, Nil<BitVec(8)>) }
 
     fn digest(p: Sha2, message: List<BitVec(8)>) → List<BitVec(8)> { spell(p, hash(p, message)) }
 
@@ -220,26 +220,26 @@ namespace Sha2 {
 
     theorem run_then(p: Sha2, ws: List<BitVec(width(p))>, from, first, second: Nat, s, middle, final: Sha2State(width(p)), one: run(p, ws, from, first, s) == middle, two: run(p, ws, from + first, second, middle) == final): run(p, ws, from, first + second, s) == final { chain(run_add(p, ws, from, first, s, second), chain(cong_fn(run(p, ws, from + first, second), one), two)) }
 
-    theorem schedule_of(p: Sha2, block, window: List<BitVec(width(p))>, count: Nat, more: sub(rounds(p), 16) == count, extended: extend(p, count, rev(block)) == window): schedule(p, block) == rev(window) { cong_fn(rev<BitVec(width(p))>, chain(cong_fn(|i: Nat| extend(p, i, rev(block)), more), extended)) }
+    theorem schedule_of(p: Sha2, block, window: List<BitVec(width(p))>, count: Nat, more: sub(rounds(p), 16) == count, extended: extend(p, count, block.rev()) == window): schedule(p, block) == window.rev() { cong_fn(List::rev<BitVec(width(p))>, chain(cong_fn(|i: Nat| extend(p, i, block.rev()), more), extended)) }
 
     theorem compress_of(p: Sha2, h, final: Sha2State(width(p)), block, ws: List<BitVec(width(p))>, count: Nat, scheduled: schedule(p, block) == ws, many: rounds(p) == count, ran: run(p, ws, 0, count, h) == final): compress(p, h, block) == Sha2State::plus(h, final) { cong_fn(|t: Sha2State(width(p))| Sha2State::plus(h, t), chain(cong_fn(|w: List<BitVec(width(p))>| run(p, w, 0, rounds(p), h), scheduled), chain(cong_fn(|i: Nat| run(p, ws, 0, i, h), many), ran))) }
 
-    theorem hash_of_block(p: Sha2, message: List<BitVec(8)>, block: List<BitVec(width(p))>, final: Sha2State(width(p)), one: blocks(p, message) == [block], compressed: compress(p, start(p), block) == final): hash(p, message) == final { chain(cong_fn(|bs: List<List<BitVec(width(p))>>| foldl(bs, compress(p), start(p)), one), compressed) }
+    theorem hash_of_block(p: Sha2, message: List<BitVec(8)>, block: List<BitVec(width(p))>, final: Sha2State(width(p)), one: blocks(p, message) == [block], compressed: compress(p, start(p), block) == final): hash(p, message) == final { chain(cong_fn(|bs: List<List<BitVec(width(p))>>| bs.foldl(compress(p), start(p)), one), compressed) }
 
     theorem digest_of(p: Sha2, message: List<BitVec(8)>, h: Sha2State(width(p)), hashed: hash(p, message) == h): digest(p, message) == spell(p, h) { map_eq(spell(p), hash(p, message), h, hashed) }
 }
 
 namespace Sha2 {
-    theorem len_extend(p: Sha2, n: Nat, w: List<BitVec(width(p))>): len(extend(p, n, w)) == n + len(w) {
+    theorem len_extend(p: Sha2, n: Nat, w: List<BitVec(width(p))>): extend(p, n, w).len() == n + w.len() {
         match n {
             Zero => Refl(),
             Succ(k) with (ih) => next_eq(ih)
         }
     }
 
-    theorem len_schedule(p: Sha2, block: List<BitVec(width(p))>, full: len(block) == 16, enough: 16 <= rounds(p)): len(schedule(p, block)) == rounds(p) {
+    theorem len_schedule(p: Sha2, block: List<BitVec(width(p))>, full: block.len() == 16, enough: 16 <= rounds(p)): schedule(p, block).len() == rounds(p) {
         let n := sub(rounds(p), 16);
-        rev_len(extend(p, n, rev(block))).trans(len_extend(p, n, rev(block)).trans(cong_fn(add(n), rev_len(block).trans(full)).trans(sub_add_cancel(16, rounds(p), enough))))
+        rev_len(extend(p, n, block.rev())).trans(len_extend(p, n, block.rev()).trans(cong_fn(add(n), rev_len(block).trans(full)).trans(sub_add_cancel(16, rounds(p), enough))))
     }
 
     theorem compress_split(p: Sha2, h: Sha2State(width(p)), block: List<BitVec(width(p))>, a, b: Nat, split: rounds(p) == a + b): compress(p, h, block) == Sha2State::plus(h, run(p, schedule(p, block), a, b, run(p, schedule(p, block), 0, a, h))) {
@@ -247,5 +247,5 @@ namespace Sha2 {
         compress_of(p, h, run(p, ws, a, b, run(p, ws, 0, a, h)), block, ws, a + b, Refl(), split, run_add(p, ws, 0, a, h, b))
     }
 
-    theorem hash_append(p: Sha2, message: List<BitVec(8)>, xs, ys: List<List<BitVec(width(p))>>, split: blocks(p, message) == append(xs, ys)): hash(p, message) == foldl(ys, compress(p), foldl(xs, compress(p), start(p))) { cong_fn(|bs: List<List<BitVec(width(p))>>| foldl(bs, compress(p), start(p)), split).trans(foldl_append(xs, ys, compress(p), start(p))) }
+    theorem hash_append(p: Sha2, message: List<BitVec(8)>, xs, ys: List<List<BitVec(width(p))>>, split: blocks(p, message) == xs ++ ys): hash(p, message) == ys.foldl(compress(p), xs.foldl(compress(p), start(p))) { cong_fn(|bs: List<List<BitVec(width(p))>>| bs.foldl(compress(p), start(p)), split).trans(foldl_append(xs, ys, compress(p), start(p))) }
 }

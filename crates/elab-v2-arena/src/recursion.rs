@@ -77,6 +77,8 @@ impl Module {
         Err(first)
     }
 
+    fn has_methods_on_lists(&self) -> bool { self.library("std::data::store::support", "List::len").is_some() }
+
     /// Look for a number that gets smaller, where none is written and the calls
     /// aren't on parts. [s::Ast::needs_measure] tells from the text which functions
     /// come with an equation. For any other, the number found is only named.
@@ -105,10 +107,11 @@ impl Module {
                 result => Err(Ok(result)),
             }
         };
+        let in_list = self.has_methods_on_lists();
         let found = (|| {
             let mut numbers = vec![];
             for &p in &params {
-                for m in [Measure::Length(p), Measure::Value(p)] {
+                for m in [Measure::Length(p, in_list), Measure::Value(p)] {
                     if attempt(self, ast, &m)? { numbers.push(m); break }
                 }
             }
@@ -117,7 +120,10 @@ impl Module {
         })();
         self.dry = false;
         let written = match found {
-            Err(Ok(result)) if original.is_none() || result.is_ok() => return result,
+            // The number does get smaller where the function is called, so what is wrong
+            // now is something else, unless it is the call itself, or its name stands alone.
+            Err(Ok(result)) if original.is_none() || !matches!(&result, Err(e)
+                if e.message.ends_with("must be directly called") || e.message.starts_with("recursive call to")) => return result,
             Err(Err(shown)) => Some(shown),
             _ => None,
         };
@@ -152,7 +158,7 @@ impl Module {
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
         // The numbers that each member without `decreases` has.
-        let mut open = vec![];
+        let (mut open, in_list) = (vec![], self.has_methods_on_lists());
         for &id in ids {
             if decreases::measure_for(ast, id).is_some() { continue }
             let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &ast[id].kind.item else { return Err("expected a function".into()) };
@@ -160,7 +166,7 @@ impl Module {
             let params: Vec<_> = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode != Mode::Inst).map(|p| p.kind.name).collect();
             let mut numbers = vec![];
             for p in params {
-                for m in [Measure::Length(p), Measure::Value(p)] {
+                for m in [Measure::Length(p, in_list), Measure::Value(p)] {
                     let known = with_written(ast, &[(id, &m)], |ast| self.is_number(ast, id, scratch))?;
                     if known { numbers.push(m); break }
                 }
@@ -317,7 +323,8 @@ impl Error {
 #[derive(Clone, PartialEq)]
 enum Measure {
     Value(s::Name),
-    Length(s::Name),
+    /// Whether it is `List::len`, which was `len`.
+    Length(s::Name, bool),
     /// `n - i`, for one that counts up to `n`, and `n + 1 - i`.
     Distance(Box<Measure>, Box<Measure>),
     Past(Box<Measure>, Box<Measure>),
@@ -330,7 +337,8 @@ impl Measure {
     fn shown(&self, ast: &s::Ast<'_>) -> String {
         match self {
             Self::Value(p) => ast[p.kind].to_owned(),
-            Self::Length(p) => format!("len({})", ast[p.kind]),
+            Self::Length(p, true) => format!("{}.len()", ast[p.kind]),
+            Self::Length(p, false) => format!("len({})", ast[p.kind]),
             Self::Distance(a, b) => format!("{} - {}", a.shown(ast), b.shown(ast)),
             Self::Past(a, b) => format!("{} + 1 - {}", a.shown(ast), b.shown(ast)),
             Self::Sum(a, b) => format!("{} + {}", a.shown(ast), b.shown(ast)),
@@ -342,10 +350,12 @@ impl Measure {
     fn write(&self, ast: &mut s::Ast<'_>) -> Index {
         let (span, kind) = match self {
             Self::Value(p) => (p.span, X::Path(vec![*p])),
-            Self::Length(p) => {
-                let len = s::Node { span: p.span, kind: SymId(ast.symbols.len() as u32) };
-                ast.symbols.push("len");
-                let head = bounds::push(ast, p.span, X::Path(vec![len]));
+            Self::Length(p, in_list) => {
+                let path = ["List", "len"][usize::from(!in_list)..].iter().map(|part| {
+                    ast.symbols.push(part);
+                    s::Node { span: p.span, kind: SymId(ast.symbols.len() as u32 - 1) }
+                }).collect();
+                let head = bounds::push(ast, p.span, X::Path(path));
                 let value = Self::Value(*p).write(ast);
                 (p.span, X::Call(head, vec![s::Node { span: p.span, kind: s::Arg { name: None, value } }]))
             }

@@ -32,6 +32,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace CpuModel {
     fn asidCount(c: CpuModel) → Bits(32) { c.cpuid(0x8000000A, 0).ebx }

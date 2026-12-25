@@ -11,7 +11,7 @@ import std::num::nat;
 
 // Byte `i`, and zero behind the last one.
 fn laid_at(bytes: List<u8>, i: Nat) → u8 {
-    match nth(bytes, i) {
+    match bytes.get(i) {
         None => 0,
         Some(b) => b
     }
@@ -41,7 +41,7 @@ theorem little_bit(k: Nat, bytes: List<u8>, q, b: Nat, low: q < k, small: b < 8,
     }
 }
 
-theorem byte_after(bytes: List<u8>, m, i: Nat): laid_at(drop(bytes, m), i) = laid_at(bytes, m + i) {
+theorem byte_after(bytes: List<u8>, m, i: Nat): laid_at(bytes.drop(m), i) = laid_at(bytes, m + i) {
     match m generalizing (bytes) {
         Zero => map_eq(λ(bs: List<u8>) => laid_at(bs, i), _, _, drop_zero(bytes)).trans(map_eq(laid_at(bytes), _, _, (by omega: i = 0 + i))),
         Succ(m) with (later) => match bytes {
@@ -51,14 +51,14 @@ theorem byte_after(bytes: List<u8>, m, i: Nat): laid_at(drop(bytes, m), i) = lai
     }
 }
 
-theorem nth_words_of(n: Nat, bytes: List<u8>, j: Nat, low: j < n): nth(words_of(bytes, n), j) = Some(little(drop(bytes, 8 * j), 8)) {
+theorem nth_words_of(n: Nat, bytes: List<u8>, j: Nat, low: j < n): words_of(bytes, n).get(j) = Some(little(bytes.drop(8 * j), 8)) {
     match n generalizing (bytes, j, low) {
         Zero => false_elim((by omega: Empty)),
         Succ(n) with (later) => match j generalizing (low) {
             Zero => map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, drop_zero(bytes)),
             Succ(j) => {
-                have moved: drop(drop(bytes, 8), 8 * j) = drop(bytes, 8 * Succ(j)) := drop_drop(bytes, 8, 8 * j).trans(map_eq(drop(bytes), _, _, (by omega: 8 + 8 * j = 8 * Succ(j))));
-                later(drop(bytes, 8), j, by omega).trans(map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, moved))
+                have moved: bytes.drop(8).drop(8 * j) = bytes.drop(8 * Succ(j)) := drop_drop(bytes, 8, 8 * j).trans(map_eq(List::drop(bytes), _, _, (by omega: 8 + 8 * j = 8 * Succ(j))));
+                later(bytes.drop(8), j, by omega).trans(map_eq(λ(bs: List<u8>) => Some(little(bs, 8)), _, _, moved))
             }
         }
     }

@@ -12,7 +12,7 @@ import std::tactic::ground;
 
 struct Index<A>(xs: List<A>) {
     at: ℕ,
-    inside: ∥at < len(xs)∥
+    inside: ∥at < xs.len()∥
 }
 
 // Two that count the same are the same.
@@ -22,7 +22,7 @@ theorem Index::ext<A>({ xs: List<A> }, { i, j: Index(xs) }, same: i.at = j.at): 
     by ground
 }
 
-theorem Index::below<A>({ xs: List<A> }, i: Index(xs)): i.at < len(xs) { i.inside }
+theorem Index::below<A>({ xs: List<A> }, i: Index(xs)): i.at < xs.len() { i.inside }
 
 register omega Index::below;
 
@@ -34,10 +34,10 @@ instance<A, xs: List<A>> Operator::Position<Index(xs)> {
 // Between two items, or at an end: one more than there are places.
 struct Gap<A>(xs: List<A>) {
     at: ℕ,
-    inside: ∥at <= len(xs)∥
+    inside: ∥at <= xs.len()∥
 }
 
-theorem Gap::below<A>({ xs: List<A> }, g: Gap(xs)): g.at <= len(xs) { g.inside }
+theorem Gap::below<A>({ xs: List<A> }, g: Gap(xs)): g.at <= xs.len() { g.inside }
 
 register omega Gap::below;
 
@@ -50,7 +50,7 @@ namespace Index<A>({ xs: List<A> }) {
 
     theorem after_at(i: Index(xs)): i.after().at = i.at + 1 { Refl() }
 
-    theorem found(i: Index(xs)): nth(xs, i.at) = Some(xs[i]) { at_nth(xs, i.at, by omega) }
+    theorem found(i: Index(xs)): xs.get(i.at) = Some(xs[i]) { at_nth(xs, i.at, by omega) }
 
     theorem mem(i: Index(xs)): xs[i] ∈ xs { nth_mem(xs, i.at, _, i.found()) }
 }
@@ -67,7 +67,7 @@ class Step<A>(xs, ys: List<A>) {
     to: ℕ → ℕ,
     // What is there now, if it was `x`
     item: ℕ → A → A,
-    same: ∀ i: ℕ, ∀ x: A, kept(i) → nth(xs, i) = Some(x) → nth(ys, to(i)) = Some(item(i, x)),
+    same: ∀ i: ℕ, ∀ x: A, kept(i) → xs.get(i) = Some(x) → ys.get(to(i)) = Some(item(i, x)),
 }
 
 // The same for any number of operations.
@@ -105,75 +105,75 @@ namespace Index<A>({ xs, ys: List<A> }) {
 // # The operations
 
 namespace List<A> {
-    fn place(xs: List<A>, i: ℕ, h: ∥i < len(xs)∥ := by omega) → Index(xs) { Index { at: i, inside: h } }
+    fn place(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥ := by omega) → Index(xs) { Index { at: i, inside: h } }
 
     fn first_gap(xs: List<A>) → Gap(xs) { Gap { at: 0, inside: by omega } }
 
-    fn last_gap(xs: List<A>) → Gap(xs) { Gap { at: len(xs), inside: by omega } }
+    fn last_gap(xs: List<A>) → Gap(xs) { Gap { at: xs.len(), inside: by omega } }
 
-    theorem place_at(xs: List<A>, i: ℕ, h: ∥i < len(xs)∥): (xs.place(i, h)).at = i { Refl() }
+    theorem place_at(xs: List<A>, i: ℕ, h: ∥i < xs.len()∥): (xs.place(i, h)).at = i { Refl() }
 
     theorem first_gap_at(xs: List<A>): xs.first_gap().at = 0 { Refl() }
 
-    theorem last_gap_at(xs: List<A>): xs.last_gap().at = len(xs) { Refl() }
+    theorem last_gap_at(xs: List<A>): xs.last_gap().at = xs.len() { Refl() }
 
     fn push(xs: List<A>, x: A) → List<A> { xs ++ [x] }
 
-    fn insert(xs: List<A>, g: Gap(xs), x: A) → List<A> { take(xs, g.at) ++ [x, ..drop(xs, g.at)] }
+    fn insert(xs: List<A>, g: Gap(xs), x: A) → List<A> { xs.take(g.at) ++ [x, ..xs.drop(g.at)] }
 
-    fn set(xs: List<A>, i: Index(xs), x: A) → List<A> { update(xs, i.at, λ _ => x) }
+    fn set(xs: List<A>, i: Index(xs), x: A) → List<A> { xs.update(i.at, λ _ => x) }
 
-    fn remove(xs: List<A>, i: Index(xs)) → List<A> { take(xs, i.at) ++ drop(xs, i.at + 1) }
+    fn remove(xs: List<A>, i: Index(xs)) → List<A> { xs.take(i.at) ++ xs.drop(i.at + 1) }
 
-    theorem len_push(xs: List<A>, x: A): len(xs.push(x)) = len(xs) + 1 { len_append(xs, [x]) }
+    theorem len_push(xs: List<A>, x: A): xs.push(x).len() = xs.len() + 1 { len_append(xs, [x]) }
 
-    theorem len_set(xs: List<A>, i: Index(xs), x: A): len(xs.set(i, x)) = len(xs) { len_update(xs, i.at, λ _ => x) }
+    theorem len_set(xs: List<A>, i: Index(xs), x: A): xs.set(i, x).len() = xs.len() { len_update(xs, i.at, λ _ => x) }
 
-    theorem len_insert(xs: List<A>, g: Gap(xs), x: A): len(xs.insert(g, x)) = len(xs) + 1 {
+    theorem len_insert(xs: List<A>, g: Gap(xs), x: A): xs.insert(g, x).len() = xs.len() + 1 {
         rw(insert, len_append, len_cons);
         by omega
     }
 
-    theorem nth_insert_here(xs: List<A>, g: Gap(xs), x: A): nth(xs.insert(g, x), g.at) = Some(x) {
-        have there: g.at = len(take(xs, g.at)) + 0 := by omega;
+    theorem nth_insert_here(xs: List<A>, g: Gap(xs), x: A): xs.insert(g, x).get(g.at) = Some(x) {
+        have there: g.at = xs.take(g.at).len() + 0 := by omega;
         calc {
-            nth(xs.insert(g, x), g.at) = nth(xs.insert(g, x), len(take(xs, g.at)) + 0) := cong_fn(nth(xs.insert(g, x)), there),
+            xs.insert(g, x).get(g.at) = xs.insert(g, x).get(xs.take(g.at).len() + 0) := cong_fn(List::get(xs.insert(g, x)), there),
             = Some(x) := nth_append_r(_, _, 0),
         }
     }
 
-    theorem nth_insert(xs: List<A>, g: Gap(xs), x: A, i: ℕ): nth(xs.insert(g, x), if i < g.at { i } else { i + 1 }) = nth(xs, i) {
-        have left: len(take(xs, g.at)) = g.at := by omega;
+    theorem nth_insert(xs: List<A>, g: Gap(xs), x: A, i: ℕ): xs.insert(g, x).get(if i < g.at { i } else { i + 1 }) = xs.get(i) {
+        have left: xs.take(g.at).len() = g.at := by omega;
         if less: i < g.at {
             calc {
-                nth(take(xs, g.at) ++ [x, ..drop(xs, g.at)], i) = nth(take(xs, g.at), i) := nth_append_lt(_, _, i, by omega),
-                = nth(xs, i) := nth_take(xs, g.at, i, by omega),
+                (xs.take(g.at) ++ [x, ..xs.drop(g.at)]).get(i) = xs.take(g.at).get(i) := nth_append_lt(_, _, i, by omega),
+                = xs.get(i) := nth_take(xs, g.at, i, by omega),
             }
         } else {
-            have there: i + 1 = len(take(xs, g.at)) + Succ(i - g.at) := by omega;
+            have there: i + 1 = xs.take(g.at).len() + Succ(i - g.at) := by omega;
             rw(there);
             calc {
-                nth(take(xs, g.at) ++ [x, ..drop(xs, g.at)], len(take(xs, g.at)) + Succ(i - g.at)) = nth(drop(xs, g.at), i - g.at) := nth_append_r(_, _, _),
-                = nth(xs, g.at + (i - g.at)) := nth_from(xs, _, _),
-                = nth(xs, i) := cong_fn(nth(xs), by omega),
+                (xs.take(g.at) ++ [x, ..xs.drop(g.at)]).get(xs.take(g.at).len() + Succ(i - g.at)) = xs.drop(g.at).get(i - g.at) := nth_append_r(_, _, _),
+                = xs.get(g.at + (i - g.at)) := nth_from(xs, _, _),
+                = xs.get(i) := cong_fn(List::get(xs), by omega),
             }
         }
     }
 
-    theorem nth_remove(xs: List<A>, at: Index(xs), i: ℕ, other: ¬(i = at.at)): nth(xs.remove(at), if i < at.at { i } else { i - 1 }) = nth(xs, i) {
-        have left: len(take(xs, at.at)) = at.at := by omega;
+    theorem nth_remove(xs: List<A>, at: Index(xs), i: ℕ, other: ¬(i = at.at)): xs.remove(at).get(if i < at.at { i } else { i - 1 }) = xs.get(i) {
+        have left: xs.take(at.at).len() = at.at := by omega;
         if less: i < at.at {
             calc {
-                nth(take(xs, at.at) ++ drop(xs, at.at + 1), i) = nth(take(xs, at.at), i) := nth_append_lt(_, _, i, by omega),
-                = nth(xs, i) := nth_take(xs, at.at, i, by omega),
+                (xs.take(at.at) ++ xs.drop(at.at + 1)).get(i) = xs.take(at.at).get(i) := nth_append_lt(_, _, i, by omega),
+                = xs.get(i) := nth_take(xs, at.at, i, by omega),
             }
         } else {
-            have there: i - 1 = len(take(xs, at.at)) + (i - (at.at + 1)) := by omega;
+            have there: i - 1 = xs.take(at.at).len() + (i - (at.at + 1)) := by omega;
             rw(there);
             calc {
-                nth(take(xs, at.at) ++ drop(xs, at.at + 1), len(take(xs, at.at)) + (i - (at.at + 1))) = nth(drop(xs, at.at + 1), i - (at.at + 1)) := nth_append_r(_, _, _),
-                = nth(xs, at.at + 1 + (i - (at.at + 1))) := nth_from(xs, _, _),
-                = nth(xs, i) := cong_fn(nth(xs), by omega),
+                (xs.take(at.at) ++ xs.drop(at.at + 1)).get(xs.take(at.at).len() + (i - (at.at + 1))) = xs.drop(at.at + 1).get(i - (at.at + 1)) := nth_append_r(_, _, _),
+                = xs.get(at.at + 1 + (i - (at.at + 1))) := nth_from(xs, _, _),
+                = xs.get(i) := cong_fn(List::get(xs), by omega),
             }
         }
     }

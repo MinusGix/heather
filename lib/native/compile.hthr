@@ -2,7 +2,7 @@
 // docs/native/compiler-design.md explains both, in sections 9 and 10.
 import std::core;
 import std::num::nat;
-import std::data::list::list::{ map, len_map };
+import std::data::list::list::{ List::map, len_map };
 import self::table;
 import self::value;
 import self::scope;
@@ -68,7 +68,7 @@ namespace Native {
         better: Optimize::improved_code(t, f)(code) == c
     }
 
-    theorem before_better(t: Optimize::Improver, parts: List<Part>, f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: program_of(map(parts, Optimize::improved_part(t)))(f) == Some(c)): Before(t, parts, f, c) {
+    theorem before_better(t: Optimize::Improver, parts: List<Part>, f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: program_of(parts.map(Optimize::improved_part(t)))(f) == Some(c)): Before(t, parts, f, c) {
         have by_code: (x: Option<Code(f.ways, Table::of_list(f.params))>) → program_of(parts)(f) == x → Optimize::then_some(Optimize::improved_code(t, f), x) == Some(c) → Before(t, parts, f, c) := |x| match x {
             None => |_, no| false_elim(none_is_some(_, no)),
             Some(before) => |is, h| Before::mk(before, is, mapped(|x: Option<Code(f.ways, Table::of_list(f.params))>| if_there(x, c), h))

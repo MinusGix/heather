@@ -27,6 +27,7 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ Option::map };
+import x86::Init::Basic::{ List::map };
 
 namespace Parsed {
     fn prefixCount(h: Head) → Nat { Prefixes::flag(h.prefix3E || Option::isSome(h.seg)) + Prefixes::flag(h.prefix67) + Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none)) }
@@ -69,7 +70,7 @@ namespace Parsed {
 
     theorem length_addressPrefixes(h: Head): List::length(Prefixes::addressPrefixes(h)) == (Prefixes::flag(h.prefix3E || Option::isSome(h.seg)) + Prefixes::flag(h.prefix67)) { by ground(Feed::length_append, length_byteIf, length_seg(h.prefix3E, h.seg), Prefixes::addressPrefixes, List::ofOption, List::length, Option::isSome) }
 
-    theorem length_legacy(h: Head): List::length(append(Prefixes::legacyPrefixes(h), Prefixes::legacyEscape(h))) == (Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none)) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + min(h.map, 2) })) {
+    theorem length_legacy(h: Head): List::length(Prefixes::legacyPrefixes(h) ++ Prefixes::legacyEscape(h)) == (Prefixes::flag(h.lock) + Prefixes::flag(h.prefix66) + Prefixes::flag(bne(h.rep, Rep::none)) + (if h.rex2 { 2 } else { Prefixes::flag(h.rex) + min(h.map, 2) })) {
         let rep = flag_rep(h.rep);
         Basics::by_cases(h.rex2, |e| by ground(e, Feed::length_append, length_byteIf, Prefixes::legacyPrefixes, Prefixes::legacyEscape, List::length), |e| by ground(e, Feed::length_append, length_byteIf, length_map(h.map), Prefixes::legacyPrefixes, Prefixes::legacyEscape, List::length))
     }

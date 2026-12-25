@@ -14,14 +14,14 @@ fn List::build<A>(n: ℕ, f: (k: ℕ) → k < n → A) → List<A> {
     }
 }
 
-theorem List::len_build<A>(n: ℕ, f: (k: ℕ) → k < n → A): len(List::build(n, f)) = n {
+theorem List::len_build<A>(n: ℕ, f: (k: ℕ) → k < n → A): List::build(n, f).len() = n {
     match n generalizing (f) {
         0 => Refl(),
         m + 1 with (ih) => cong_fn(λ n => Succ(n), ih(_)),
     }
 }
 
-theorem List::nth_build<A>(n: ℕ, f: (k: ℕ) → k < n → A, i: ℕ, low: i < n): nth(List::build(n, f), i) = Some(f(i, low)) {
+theorem List::nth_build<A>(n: ℕ, f: (k: ℕ) → k < n → A, i: ℕ, low: i < n): List::build(n, f).get(i) = Some(f(i, low)) {
     match n generalizing (f, i, low) {
         0 => false_elim(by omega),
         m + 1 with (ih) => match i {

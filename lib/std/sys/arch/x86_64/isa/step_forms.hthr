@@ -1401,16 +1401,16 @@ theorem decode_empty(): decode_instruction(Nil) == None { Refl() }
 
 theorem decode_add_example(): decode_instruction(canonical_bytes(AddRR(Rax, Rcx))) == Some(decoded_canonical(AddRR(Rax, Rcx))) { Refl() }
 
-theorem setcc_prefix_size(opcode: Nat, destination: LowByteGpr, prefix: Option<BitVec(8)>): len(setcc_with_rex(opcode, destination, prefix)) == setcc_prefix_length(prefix) {
+theorem setcc_prefix_size(opcode: Nat, destination: LowByteGpr, prefix: Option<BitVec(8)>): setcc_with_rex(opcode, destination, prefix).len() == setcc_prefix_length(prefix) {
     match prefix {
         None => Refl(),
         Some(_) => Refl()
     }
 }
 
-theorem setcc_bytes_length(opcode: Nat, destination: LowByteGpr): len(setcc_bytes(opcode, destination)) == setcc_length(destination) { setcc_prefix_size(opcode, destination, low_byte_rex(destination)) }
+theorem setcc_bytes_length(opcode: Nat, destination: LowByteGpr): setcc_bytes(opcode, destination).len() == setcc_length(destination) { setcc_prefix_size(opcode, destination, low_byte_rex(destination)) }
 
-theorem canonical_bytes_length(instruction: Instruction): len(canonical_bytes(instruction)) = canonical_length(instruction) {
+theorem canonical_bytes_length(instruction: Instruction): canonical_bytes(instruction).len() = canonical_length(instruction) {
     match instruction {
         MovRR(_, _) => Refl(),
         MovRI(_, _) => Refl(),
@@ -1975,7 +1975,7 @@ theorem decode_add_rr_complete(rm, reg: Gpr): decode_rr_bytes(canonical_bytes(Ad
 theorem decode_add_reverse_complete(rm, reg: Gpr): decode_rr_bytes(rr_bytes(3, rm, reg)) == Some(decoded_canonical(AddRR(reg, rm))) { decode_rr_complete(rr_opcode_byte(AddRegRm), AddRegRm, rm, reg, Refl()) }
 
 // Equal-length spans at the same address also determine the same step form.
-theorem fetched_step_form_unique<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, a, b: StepForm, first: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), second: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), size: len(left) == len(right), da: decode_step_form(left) == Some(a), db: decode_step_form(right) == Some(b)): a == b {
+theorem fetched_step_form_unique<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, a, b: StepForm, first: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), second: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), size: left.len() == right.len(), da: decode_step_form(left) == Some(a), db: decode_step_form(right) == Some(b)): a == b {
     let eq := fetched_bytes_same_length(access, memory, start, left, right, first, second, size);
     step_form_unique(left, a, b, da, cong_fn(decode_step_form, eq).trans(db))
 }

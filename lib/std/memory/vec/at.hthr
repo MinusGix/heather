@@ -3,7 +3,7 @@
 //     let mut v := VecAt::none;      // takes nothing yet
 //     v.push(&mut h, 7)              // true: there was room for 4, and `h` gave it
 //     v.at(h, 0)                     // 7
-//     v.see(h, λ xs => len(xs))      // 1
+//     v.see(h, λ xs => xs.len())      // 1
 //
 // This is what a compiled program does for `v.push(7)`. A person writes `Vec`, and nothing
 // about a memory. `h` can be any `M: Memory`. `Lies(s, h, v, xs)` in `right` says that the list

@@ -25,7 +25,7 @@ namespace List<A, B: AddCommMonoid> {
         }
     }
 
-    theorem sum_map<C>(xs: List<C>, g: C → A, f: A → B): map(xs, g).sum(f) ≈ ∑ x ∈ xs, f(g(x)) {
+    theorem sum_map<C>(xs: List<C>, g: C → A, f: A → B): xs.map(g).sum(f) ≈ ∑ x ∈ xs, f(g(x)) {
         match xs {
             Nil => B.refl(0),
             Cons(x, _) with (ih) => B.add_congr(B.refl(f(g(x))), ih)
@@ -63,7 +63,7 @@ theorem List::sum_swap<A, C, B: AddCommMonoid>(xs: List<A>, ys: List<C>, f: A �
 }
 
 // Changing one item takes its part out of the sum and puts the new one in.
-theorem List::sum_update<A, B: AddCommMonoid>(xs: List<A>, f: A → B, i: ℕ, g: A → A, { x: A }, h: nth(xs, i) = Some(x)): update(xs, i, g).sum(f) + f(x) ≈ xs.sum(f) + f(g(x)) {
+theorem List::sum_update<A, B: AddCommMonoid>(xs: List<A>, f: A → B, i: ℕ, g: A → A, { x: A }, h: xs.get(i) = Some(x)): xs.update(i, g).sum(f) + f(x) ≈ xs.sum(f) + f(g(x)) {
     match xs generalizing (i, h) {
         Nil => Option::none_ne_some(_, h, _),
         Cons(a, t) with (ih) => match i {
@@ -74,7 +74,7 @@ theorem List::sum_update<A, B: AddCommMonoid>(xs: List<A>, f: A → B, i: ℕ, g
                 swapped
             },
             j + 1 => calc {
-                (f(a) + update(t, j, g).sum(f)) + f(x) ≈ f(a) + (update(t, j, g).sum(f) + f(x)) := by abel,
+                (f(a) + t.update(j, g).sum(f)) + f(x) ≈ f(a) + (t.update(j, g).sum(f) + f(x)) := by abel,
                 _ ≈ f(a) + (t.sum(f) + f(g(x))) := B.add_congr(B.refl(_), ih(j, h)),
                 _ ≈ (f(a) + t.sum(f)) + f(g(x)) := by abel,
             },
@@ -115,7 +115,7 @@ namespace List<A> {
         }
     }
 
-    theorem sum_const(xs: List<A>, n: ℕ): ∑ _ ∈ xs, n = len(xs) * n {
+    theorem sum_const(xs: List<A>, n: ℕ): ∑ _ ∈ xs, n = xs.len() * n {
         match xs {
             Nil => {
                 have zero: 0 = 0 * n := by ring;
@@ -123,9 +123,9 @@ namespace List<A> {
             },
             Cons(_, t) with (ih) => {
                 have step: (∀ k: ℕ, n + k * n = Succ(k) * n) := λ k => by ring;
-                have both: n + ∑ _ ∈ t, n = Succ(len(t)) * n := {
+                have both: n + ∑ _ ∈ t, n = Succ(t.len()) * n := {
                     rw(ih);
-                    step(len(t))
+                    step(t.len())
                 };
                 both
             }

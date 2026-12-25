@@ -61,7 +61,7 @@ theorem nothing_there(w: Native::Width, k: u64): Native::Owning::InHeap::item_in
 }
 
 // # In a room of a size that never changes
-theorem low_enough({ count: u64 }, h: Fixed(count), { at_: u64 }, low: at_ < 512 * count): at_ < 0x2000_0000_0000_0000 ∧ at_.toNat() < len(h.room.pages.words) {
+theorem low_enough({ count: u64 }, h: Fixed(count), { at_: u64 }, low: at_ < 512 * count): at_ < 0x2000_0000_0000_0000 ∧ at_.toNat() < h.room.pages.words.len() {
     have fits := h.room.pages.region.fits;
     have room := h.room.pages.room;
     have small := h.small;
@@ -71,7 +71,7 @@ theorem low_enough({ count: u64 }, h: Fixed(count), { at_: u64 }, low: at_ < 512
 theorem has_item({ count: u64 }, w: Native::Width, h: Fixed(count), b, i: u64, low: b + (i >> Native::Owning::InHeap::word_shift(w)) < 512 * count): Has_item(w, h.room.pages.words, from_start(w, b, i)) {
     have is_low := low_enough(h, low);
     have found := from_start_is(w, b, i, is_low.left);
-    eq_subst_l(λ(at_: u64) => at_.toNat() < len(h.room.pages.words), found.left.symm, is_low.right)
+    eq_subst_l(λ(at_: u64) => at_.toNat() < h.room.pages.words.len(), found.left.symm, is_low.right)
 }
 
 fn fixed_item(w: Native::Width, count: u64, h: Fixed(count), b, i: u64) → BitVec(Native::bits(w)) {
@@ -87,7 +87,7 @@ fn fixed_put_item(w: Native::Width, count: u64, h: &mut Fixed(count), b, i: u64,
 }
 
 // # The same as with the whole word
-theorem word_low({ count: u64 }, s: Pages(count), b, i: u64, low: b + i < 512 * count, there: (b + i).toNat() < len(s.words)): s.word(b, i) = at(s.words, (b + i).toNat(), there) {
+theorem word_low({ count: u64 }, s: Pages(count), b, i: u64, low: b + i < 512 * count, there: (b + i).toNat() < s.words.len()): s.word(b, i) = at(s.words, (b + i).toNat(), there) {
     rw(Pages::word);
     if on: b + i < 512 * count { Refl() } else { false_elim(on(low)) }
 }
@@ -98,12 +98,12 @@ theorem word_high({ count: u64 }, s: Pages(count), b, i: u64, high: ¬(b + i < 5
 }
 
 // A word and the number of the item in it, found in two ways.
-theorem same_item(w: Native::Width, ws: List<u64>, { a, b: u64 }, { k, l: u64 }, is: a = b, number: k = l, p: a.toNat() < len(ws), q: b.toNat() < len(ws)): Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.toNat(), q), l) {
-    J(λ(b: u64) _ => ∀ q: b.toNat() < len(ws), Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.toNat(), q), l), λ _ => cong(λ(k: u64) => Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k), _, _, number), is)(q)
+theorem same_item(w: Native::Width, ws: List<u64>, { a, b: u64 }, { k, l: u64 }, is: a = b, number: k = l, p: a.toNat() < ws.len(), q: b.toNat() < ws.len()): Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.toNat(), q), l) {
+    J(λ(b: u64) _ => ∀ q: b.toNat() < ws.len(), Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k) = Native::Owning::InHeap::item_in(w, at(ws, b.toNat(), q), l), λ _ => cong(λ(k: u64) => Native::Owning::InHeap::item_in(w, at(ws, a.toNat(), p), k), _, _, number), is)(q)
 }
 
-theorem same_put(w: Native::Width, ws: List<u64>, { a, b: u64 }, { k, l: u64 }, x: BitVec(Native::bits(w)), is: a = b, number: k = l, p: a.toNat() < len(ws), q: b.toNat() < len(ws)): put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p) = put_at(ws, b.toNat(), Native::Owning::InHeap::with_item(w, at(ws, b.toNat(), q), l, x), q) {
-    J(λ(b: u64) _ => ∀ q: b.toNat() < len(ws), put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p) = put_at(ws, b.toNat(), Native::Owning::InHeap::with_item(w, at(ws, b.toNat(), q), l, x), q), λ _ => cong(λ(k: u64) => put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p), _, _, number), is)(q)
+theorem same_put(w: Native::Width, ws: List<u64>, { a, b: u64 }, { k, l: u64 }, x: BitVec(Native::bits(w)), is: a = b, number: k = l, p: a.toNat() < ws.len(), q: b.toNat() < ws.len()): put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p) = put_at(ws, b.toNat(), Native::Owning::InHeap::with_item(w, at(ws, b.toNat(), q), l, x), q) {
+    J(λ(b: u64) _ => ∀ q: b.toNat() < ws.len(), put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p) = put_at(ws, b.toNat(), Native::Owning::InHeap::with_item(w, at(ws, b.toNat(), q), l, x), q), λ _ => cong(λ(k: u64) => put_at(ws, a.toNat(), Native::Owning::InHeap::with_item(w, at(ws, a.toNat(), p), k, x), p), _, _, number), is)(q)
 }
 
 theorem fixed_item_is(w: Native::Width, count: u64, h: Fixed(count), b, i: u64): item_read(w, h, b, i) = fixed_item(w, count, h, b, i) {
@@ -119,11 +119,11 @@ theorem fixed_item_is(w: Native::Width, count: u64, h: Fixed(count), b, i: u64):
 }
 
 // The room with these words in it.
-fn with_words({ count: u64 }, h: Fixed(count), ws: List<u64>, room: 512 * count.toNat() <= len(ws)) → Fixed(count) { Fixed::mk(Room::mk(Pages::mk(ws, room, h.room.pages.region), h.room.mover), h.small) }
+fn with_words({ count: u64 }, h: Fixed(count), ws: List<u64>, room: 512 * count.toNat() <= ws.len()) → Fixed(count) { Fixed::mk(Room::mk(Pages::mk(ws, room, h.room.pages.region), h.room.mover), h.small) }
 
-theorem same_words({ count: u64 }, h: Fixed(count), { a, b: List<u64> }, is: a = b, p: 512 * count.toNat() <= len(a), q: 512 * count.toNat() <= len(b)): with_words(h, a, p) = with_words(h, b, q) { J(λ(b: List<u64>) _ => ∀ q: 512 * count.toNat() <= len(b), with_words(h, a, p) = with_words(h, b, q), λ q => cong(with_words(h, a), p, q, le_unique(_, _, p, q)), is)(q) }
+theorem same_words({ count: u64 }, h: Fixed(count), { a, b: List<u64> }, is: a = b, p: 512 * count.toNat() <= a.len(), q: 512 * count.toNat() <= b.len()): with_words(h, a, p) = with_words(h, b, q) { J(λ(b: List<u64>) _ => ∀ q: 512 * count.toNat() <= b.len(), with_words(h, a, p) = with_words(h, b, q), λ q => cong(with_words(h, a), p, q, le_unique(_, _, p, q)), is)(q) }
 
-theorem put_low({ count: u64 }, h: Fixed(count), b, i, x: u64, low: b + i < 512 * count, there: (b + i).toNat() < len(h.room.pages.words)): Fixed(count).set_word(h, b, i, x) = with_words(h, put_at(h.room.pages.words, (b + i).toNat(), x, there), still_room(h.room.pages.words, _, _, there, h.room.pages.room)) {
+theorem put_low({ count: u64 }, h: Fixed(count), b, i, x: u64, low: b + i < 512 * count, there: (b + i).toNat() < h.room.pages.words.len()): Fixed(count).set_word(h, b, i, x) = with_words(h, put_at(h.room.pages.words, (b + i).toNat(), x, there), still_room(h.room.pages.words, _, _, there, h.room.pages.room)) {
     rw(Pages::set_word);
     if on: b + i < 512 * count { same_words(h, Refl(), _, _) } else { false_elim(on(low)) }
 }
@@ -147,7 +147,7 @@ theorem fixed_put_item_is(w: Native::Width, count: u64, h: Fixed(count), b, i: u
 }
 
 // # In memory that grows
-theorem low_in_growing(h: Growing, { at_: u64 }, low: at_ < h.long): at_ < 0x2000_0000_0000_0000 ∧ at_.toNat() < len(h.space.words) {
+theorem low_in_growing(h: Growing, { at_: u64 }, low: at_ < h.long): at_ < 0x2000_0000_0000_0000 ∧ at_.toNat() < h.space.words.len() {
     have known := h.known;
     have small := h.small;
     ⟨by omega, by omega⟩
@@ -156,7 +156,7 @@ theorem low_in_growing(h: Growing, { at_: u64 }, low: at_ < h.long): at_ < 0x200
 theorem growing_has_item(w: Native::Width, h: Growing, b, i: u64, low: b + (i >> Native::Owning::InHeap::word_shift(w)) < h.long): Has_item(w, h.space.words, from_start(w, b, i)) {
     have is_low := low_in_growing(h, low);
     have found := from_start_is(w, b, i, is_low.left);
-    eq_subst_l(λ(at_: u64) => at_.toNat() < len(h.space.words), found.left.symm, is_low.right)
+    eq_subst_l(λ(at_: u64) => at_.toNat() < h.space.words.len(), found.left.symm, is_low.right)
 }
 
 fn growing_item(w: Native::Width, h: Growing, b, i: u64) → BitVec(Native::bits(w)) {
@@ -169,7 +169,7 @@ fn growing_put_item(w: Native::Width, h: &mut Growing, b, i: u64, x: BitVec(Nati
     }
 }
 
-theorem at_low(h: Growing, i: u64, low: i < h.long, there: i.toNat() < len(h.space.words)): h.at(i) = at(h.space.words, i.toNat(), there) {
+theorem at_low(h: Growing, i: u64, low: i < h.long, there: i.toNat() < h.space.words.len()): h.at(i) = at(h.space.words, i.toNat(), there) {
     rw(calls_at(h, i), growing_at);
     if on: i < h.long { Refl() } else { false_elim(on(low)) }
 }
@@ -190,7 +190,7 @@ theorem growing_item_is(w: Native::Width, h: Growing, b, i: u64): item_read(w, h
     } else { (cong(λ(x: u64) => Native::Owning::InHeap::item_in(w, x, k), _, _, at_high(h, b + j, low))).trans(nothing_there(w, k)) }
 }
 
-theorem put_in_low(h: Growing, i, x: u64, low: i < h.long, there: i.toNat() < len(h.space.words)): Growing::put(h, i, x) = growing_with(h, Space { words: put_at(h.space.words, i.toNat(), x, there), linux: h.space.linux }, length_replace(_, _, _)) {
+theorem put_in_low(h: Growing, i, x: u64, low: i < h.long, there: i.toNat() < h.space.words.len()): Growing::put(h, i, x) = growing_with(h, Space { words: put_at(h.space.words, i.toNat(), x, there), linux: h.space.linux }, length_replace(_, _, _)) {
     rw(calls_put(h, i, x), growing_put);
     if on: i < h.long { Refl() } else { false_elim(on(low)) }
 }

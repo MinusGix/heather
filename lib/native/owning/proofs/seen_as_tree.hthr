@@ -110,7 +110,7 @@ namespace Native {
 
         // # A write
         // Above the place, each node has as many cells as before.
-        theorem above_same(c: Places::Path()): (v, o, x: Thing) → find(c)(o) == Some(x) → (rest, d: Places::Path()) → append(rest, d) == c → (rest == Nil → Empty) → cell_if(find(d)(put(c)(v, o))) == cell_if(find(d)(o)) {
+        theorem above_same(c: Places::Path()): (v, o, x: Thing) → find(c)(o) == Some(x) → (rest, d: Places::Path()) → rest ++ d == c → (rest == Nil → Empty) → cell_if(find(d)(put(c)(v, o))) == cell_if(find(d)(o)) {
             match c {
                 Nil => |_, _, _, _, rest, d, e, some| false_elim(some((append_nil_parts(rest, d, e)).fst)),
                 Cons(i, c) with (ih) => |v, o, x, h, rest, d, e, some| {
@@ -151,7 +151,7 @@ namespace Native {
                         },
                         different(no) => match Places::strip_right(c, d) {
                             within(rest, is_) => {
-                                let some = |n: rest == Nil| no(Places::mapped(|r: Places::Path()| append(r, c), n).symm.trans(is_));
+                                let some = |n: rest == Nil| no(Places::mapped(|r: Places::Path()| r ++ c, n).symm.trans(is_));
                                 rw(-is_);
                                 rw(find_further(rest, c, _, _, read_same(c)(v, o, x, at_)));
                                 rw(find_further(rest, c, _, _, at_));
@@ -160,7 +160,7 @@ namespace Native {
                                 Refl()
                             },
                             outside(out) => match Places::strip_right(d, c) {
-                                within(rest, is_) => above_same(c)(v, o, x, at_, rest, d, is_, |n| no(Places::mapped(|r: Places::Path()| append(r, d), n).symm.trans(is_))),
+                                within(rest, is_) => above_same(c)(v, o, x, at_, rest, d, is_, |n| no(Places::mapped(|r: Places::Path()| r ++ d, n).symm.trans(is_))),
                                 outside(out2) => Places::mapped(cell_if, read_apart(c, d)(v, o, Places::Apart::mk(out2, out)))
                             }
                         }

@@ -84,8 +84,8 @@ namespace SummaryMap<K: Compare, V: Type, M: Summary<K, V>> {
         }
     }
 
-    theorem len_entries(m: SummaryMap<K, V, M>): len(m.entries()) = m.size() {
-        Squash::recover_with(squash_map(m.balanced, λ b => Tree::len_entries(m.tree, b)), eq_dec(len(m.entries()), m.size()))
+    theorem len_entries(m: SummaryMap<K, V, M>): m.entries().len() = m.size() {
+        Squash::recover_with(squash_map(m.balanced, λ b => Tree::len_entries(m.tree, b)), eq_dec(m.entries().len(), m.size()))
     }
 }
 
@@ -152,7 +152,7 @@ fn List::first<A>(xs: List<A>) → Option<A> {
     }
 }
 
-theorem List::first_append<A>(xs: List<A>, x: A, ys: List<A>): (append(xs, [x, ..ys])).first() = xs.first().or(Some(x)) {
+theorem List::first_append<A>(xs: List<A>, x: A, ys: List<A>): (xs ++ [x, ..ys]).first() = xs.first().or(Some(x)) {
     match xs {
         Nil => Refl(),
         Cons(_, _) => Refl(),

@@ -8,13 +8,13 @@ export import std::data::list::list;
 // for `t = (b - a % m) * x`.
 fn chinese(m, n, a, b: ℕ) → ℕ {
     let t: Int := (OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n);
-    a % m + m * toNat(t)
+    a % m + m * t.toNat()
 }
 
 theorem three_and_five: chinese(3, 5, 2, 4) = 14 { Refl() }
 
 theorem chinese_left(m, n, a, b: ℕ): chinese(m, n, a, b) % m = a % m {
-    let t: ℕ := toNat((OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n));
+    let t: ℕ := ((OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n)).toNat();
     have parts: OfNat(a % m + m * t) = OfNat(a) + OfNat(m) * (OfNat(t) - OfNat(a / m)) := by ring(Int::of_nat_div_add_mod(a, m));
     Nat::mod_eq(_, parts)
 }
@@ -38,8 +38,8 @@ theorem chinese_right({ m, n: ℕ }, h: Coprime(m, n), a, b: ℕ): chinese(m, n,
     let x := bezout(m, n).fst;
     let y := bezout(m, n).snd;
     let v: Int := (OfNat(b) - OfNat(a % m)) * x;
-    have same: OfNat(toNat(v % OfNat(n))) = v % OfNat(n) := ofNat_toNat(_, chinese_nonneg(h, a, b));
-    have parts: OfNat(a % m + m * toNat(v % OfNat(n))) = OfNat(b) + OfNat(n) * (y * (OfNat(a % m) - OfNat(b)) - OfNat(m) * (v / OfNat(n))) := {
+    have same: OfNat((v % OfNat(n)).toNat()) = v % OfNat(n) := ofNat_toNat(_, chinese_nonneg(h, a, b));
+    have parts: OfNat(a % m + m * (v % OfNat(n)).toNat()) = OfNat(b) + OfNat(n) * (y * (OfNat(a % m) - OfNat(b)) - OfNat(m) * (v / OfNat(n))) := {
         by ring(same, Coprime::bezout_one(h), Int::div_add_mod(v, OfNat(n)))
     };
     Nat::mod_eq(_, parts)

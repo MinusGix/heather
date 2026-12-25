@@ -135,7 +135,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
 
     theorem near(b: RoundedSum(s, p), late: s.start <= b.count): |series_real(s) - ofRat(b.sum * inv_pow2(p))| <= ofRat(Rat::of_nat(error(b)) * inv_pow2(p)) {
         let last := abs_ceil(b.term) + b.off;
-        have term: rabs(series_term(s, b.count)) <= Rat::of_nat(last) * inv_pow2(p) :=
+        have term: series_term(s, b.count).abs() <= Rat::of_nat(last) * inv_pow2(p) :=
             Rat::abs_iff(_, _).mp(Bound::rounded_last(e = Rat::of_nat(last), b.near_term, Rat::abs_iff(_, _).mpr(abs_le_abs_ceil(b.term)), inv_pow2_nonneg(p), Rat::of_nat_add(_, _)));
         have count: Rat::of_nat(last + last + b.total) ≈ Rat::of_nat(last) + Rat::of_nat(last) + Rat::of_nat(b.total) :=
             by ring(Rat::of_nat_add(last + last, b.total), Rat::of_nat_add(last, last));
@@ -147,7 +147,7 @@ namespace RoundedSum({ s: Series }, { p: ℕ }) {
     fn run(tries: ℕ) → RoundedSum(s, p) → RoundedSum(s, p) {
         match tries {
             0 => λ b => b,
-            j + 1 with (go) => λ b => match lt_bool(1, rabs(b.term)) {
+            j + 1 with (go) => λ b => match lt_bool(1, b.term.abs()) {
                 true => go(next(b)),
                 false => b,
             },

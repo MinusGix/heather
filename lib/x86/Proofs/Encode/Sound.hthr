@@ -44,6 +44,8 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
 import x86::Init::Basic::{ Option::map };
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Sound {
     fn shapeOf(E: Slots, v: Variant) → Select::Shape { if List::contains(E, Slots::Slot::operand) { Select::Shape::operand } else if Option::isSome(Complete::rmOf(v)) { Select::Shape::fixed } else { Select::Shape::bare } }
@@ -62,11 +64,11 @@ namespace Sound {
     fn factIf(b: Bool, c: When, value: Bool) → Select::Facts { if b { [(c, value)] } else { Nil } }
 
     // What holds whatever the prefixes.
-    fn plainFacts(E: Slots, v: Variant) → Select::Facts { append(append(append(append(append(append(List::map(|x| (x, true), List::filter(|x1| ! Complete::isPrefix(x1), v.conditions)), factIf((! List::contains(E, Slots::Slot::w)) && (! List::any(v.conditions, Form::setsW)), When::w(WBit::w0), true)), factIf(! List::contains(E, Slots::Slot::lock), When::locked, false)), factIf(! List::contains(E, Slots::Slot::rm), When::rexB, false)), factIf(! List::contains(E, Slots::Slot::memory), When::register, true)), factIf(List::contains(E, Slots::Slot::notReg), When::memory, true)), factIf(! List::contains(E, Slots::Slot::reg), When::digit(Complete::digitOf(v) % 8), true)) }
+    fn plainFacts(E: Slots, v: Variant) → Select::Facts { (((((List::map(|x| (x, true), List::filter(|x1| ! Complete::isPrefix(x1), v.conditions)) ++ factIf((! List::contains(E, Slots::Slot::w)) && (! List::any(v.conditions, Form::setsW)), When::w(WBit::w0), true)) ++ factIf(! List::contains(E, Slots::Slot::lock), When::locked, false)) ++ factIf(! List::contains(E, Slots::Slot::rm), When::rexB, false)) ++ factIf(! List::contains(E, Slots::Slot::memory), When::register, true)) ++ factIf(List::contains(E, Slots::Slot::notReg), When::memory, true)) ++ factIf(! List::contains(E, Slots::Slot::reg), When::digit(Complete::digitOf(v) % 8), true) }
 
-    fn factsOf(E: Slots, v: Variant) → Select::Facts { append(append(append(List::map(|x| (x, true), v.conditions), plainFacts(E, v)), factIf((! List::contains(E, Slots::Slot::rep)) && (! List::contains(E, Slots::Slot::size)), When::mandatory(Form::prefixIn(v.conditions)), true)), factIf((! List::contains(E, Slots::Slot::rep)) && beq(MandatoryPrefix::rep(Form::prefixIn(v.conditions)), Rep::none), When::noRep, true)) }
+    fn factsOf(E: Slots, v: Variant) → Select::Facts { ((List::map(|x| (x, true), v.conditions) ++ plainFacts(E, v)) ++ factIf((! List::contains(E, Slots::Slot::rep)) && (! List::contains(E, Slots::Slot::size)), When::mandatory(Form::prefixIn(v.conditions)), true)) ++ factIf((! List::contains(E, Slots::Slot::rep)) && beq(MandatoryPrefix::rep(Form::prefixIn(v.conditions)), Rep::none), When::noRep, true) }
 
-    fn select(E: Slots, extra: Nat → Select::Facts, r: Row, low: Nat) → Option<List<Pair::<TupleType, DecodeM(Instr)>>> { if opcodeOk(E, r.fst + low, r.snd) && suits(E, r.fst, low, r.snd) { Select::possible(append(factsOf(E, r.snd), extra(low)), bne(r.snd.encoding, Encoding::legacy) && bne(Form::mapOf(r.fst + low), 4), List::contains(E, Slots::Slot::size), shapeOf(E, r.snd), Select::linesAt(r.fst + low, r.snd.encoding)) } else { None } }
+    fn select(E: Slots, extra: Nat → Select::Facts, r: Row, low: Nat) → Option<List<Pair::<TupleType, DecodeM(Instr)>>> { if opcodeOk(E, r.fst + low, r.snd) && suits(E, r.fst, low, r.snd) { Select::possible(factsOf(E, r.snd) ++ extra(low), bne(r.snd.encoding, Encoding::legacy) && bne(Form::mapOf(r.fst + low), 4), List::contains(E, Slots::Slot::size), shapeOf(E, r.snd), Select::linesAt(r.fst + low, r.snd.encoding)) } else { None } }
 
     fn fill<α>(x: α, xs: Option<List<α>>) → Option<List<α>> { Some(List::map(|_| x, Option::getD(xs, Nil))) }
 }
@@ -451,11 +453,11 @@ namespace Sound {
 
     fn recordedIn(d: Dialect, f: Form, ops: List<Byte>) → Bool { Option::all(|x| beq(x, BitVec::append(Bits::zext(3, Form::head(d, f).opcode), List::headD(ops, bv(0, 8)))), f.operands.recorded) }
 
-    fn Starts(d: Dialect, f: Form, ops: List<Byte>) → Sort { Sigma(|c: Ctx(f)| Pair::<c.d == d, (xs: List<Byte>) → Ctx::bytes(c, pos(Phase::start, xs)) == append(ops, xs)>) }
+    fn Starts(d: Dialect, f: Form, ops: List<Byte>) → Sort { Sigma(|c: Ctx(f)| Pair::<c.d == d, (xs: List<Byte>) → Ctx::bytes(c, pos(Phase::start, xs)) == (ops ++ xs)>) }
 
     theorem records(d: Dialect, f: Form, v: Form::valid(d, f) == true, m: Byte, r: recordedIn(d, f, [m]) == true, x: Bits(11), e: f.operands.recorded == Some(x)): BitVec::append(Bits::zext(3, Form::head(d, f).opcode), m) == x { Path::back(Basics::eq_of_beq(x, _, Path::carry(|o| Option::all(|x'| beq(x', BitVec::append(Bits::zext(3, Form::head(d, f).opcode), m)), o) == true, e, r))) }
 
-    theorem direct(d: Dialect, f: Form, v: Form::valid(d, f) == true, r: RegField, k: RmField::register(Form::rm(f)) == r, n: RmField::isMemory(Form::rm(f)) == false, rec: RmField::bare(Form::rm(f)) == false → recordedIn(d, f, [modrmOf(f, RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil))]) == true, ops: List<Byte>, is: append(Prefixes::byteIf(! RmField::bare(Form::rm(f)), modrmOf(f, RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil))), Nil) == ops): Starts(d, f, ops) {
+    theorem direct(d: Dialect, f: Form, v: Form::valid(d, f) == true, r: RegField, k: RmField::register(Form::rm(f)) == r, n: RmField::isMemory(Form::rm(f)) == false, rec: RmField::bare(Form::rm(f)) == false → recordedIn(d, f, [modrmOf(f, RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil))]) == true, ops: List<Byte>, is: Prefixes::byteIf(! RmField::bare(Form::rm(f)), modrmOf(f, RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil))) ++ Nil == ops): Starts(d, f, ops) {
         let rb: RmBytes = RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil);
         {
             let h = modrm_holds(f, rb, by ground(Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all), by ground(Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all));
@@ -530,7 +532,7 @@ namespace Sound {
             },
             vsib = |base, index, scale, disp, q| Path::carry(context_vsib(d, f, m, rb.rest, A), q, vsib)
         );
-        (c, (Refl(), |xs| Path::then(Path::along(|b: Bool| append(append(Prefixes::byteIf(! b, m), rb.rest), xs), bare), Path::along(|x: List<Byte>| append(x, xs), is))))
+        (c, (Refl(), |xs| Path::then(Path::along(|b: Bool| (Prefixes::byteIf(! b, m) ++ rb.rest) ++ xs, bare), Path::along(|x: List<Byte>| x ++ xs, is))))
     }
 
     theorem context_index(i, n: Nat, x: Nat, h: x == (8 * Prefixes::bit3(n)), k: n == (i % 16)): x == (8 * Prefixes::bit3(i)) {
@@ -541,7 +543,7 @@ namespace Sound {
         let bare: RmField::bare(Form::rm(f)) == true = Path::along(RmField::bare, k);
         let m = modrmOf(f, RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil));
         direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), |b| false_elim(context_clash(_, b, bare)), ops,
-            Path::then(Path::along(|b: Bool| append(Prefixes::byteIf(! b, m), Nil), bare), Feed::some_inj(e)))
+            Path::then(Path::along(|b: Bool| Prefixes::byteIf(! b, m) ++ Nil, bare), Feed::some_inj(e)))
     }
 
     theorem context_register(d: Dialect, f: Form, v: Form::valid(d, f) == true, least: Nat, r: RegField, k: Form::rm(f) == RmField::reg(r), ops: List<Byte>, e: context_bytes(least, d, f, RmField::reg(r)) == Some(ops), rec: recordedIn(d, f, ops) == true): Starts(d, f, ops) {
@@ -549,7 +551,7 @@ namespace Sound {
         let m = modrmOf(f, RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil));
         let is: [m] == ops = Feed::some_inj(e);
         direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), |_| Path::carry(|x: List<Byte>| recordedIn(d, f, x) == true, Path::back(is), rec), ops,
-            Path::then(Path::along(|b: Bool| append(Prefixes::byteIf(! b, m), Nil), bare), is))
+            Path::then(Path::along(|b: Bool| Prefixes::byteIf(! b, m) ++ Nil, bare), is))
     }
 
     theorem context_address(d: Dialect, f: Form, v: Form::valid(d, f) == true, least: Nat, origin: AddrOrigin, disp: Bits(64), sib: Bool, k: Form::rm(f) == RmField::mem(origin, disp, sib), ops: List<Byte>, e: context_bytes(least, d, f, RmField::mem(origin, disp, sib)) == Some(ops), rec: recordedIn(d, f, ops) == true): Starts(d, f, ops) {
@@ -862,7 +864,7 @@ namespace Sound {
     }
 
     // By hand.
-    theorem plainFacts_hold_both(p: Pair::<When, Bool> → Bool, xs, ys: Select::Facts, a: List::all(xs, p) == true, b: List::all(ys, p) == true): List::all(append(xs, ys), p) == true {
+    theorem plainFacts_hold_both(p: Pair::<When, Bool> → Bool, xs, ys: Select::Facts, a: List::all(xs, p) == true, b: List::all(ys, p) == true): List::all(xs ++ ys, p) == true {
         Path::then(Slots::all_append(xs, ys, p), Path::then(Path::along(|z: Bool| z && List::all(ys, p), a), b))
     }
 
@@ -876,7 +878,7 @@ namespace Sound {
     theorem plainFacts_hold_all(t: When → Bool, cs: Select::Facts, w, lock, rm, memory, notReg, reg, sets: Bool, n: Nat,
         a: List::all(cs, |x| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd)) == true,
         s: Pair::<w == false → sets == false → t(When::w(WBit::w0)) == true, Pair::<lock == false → t(When::locked) == false, Pair::<rm == false → t(When::rexB) == false, Pair::<memory == false → t(When::register) == true, Pair::<notReg == true → t(When::memory) == true, reg == false → t(When::digit(n)) == true>>>>>):
-        List::all(append(append(append(append(append(append(cs, factIf((! w) && (! sets), When::w(WBit::w0), true)), factIf(! lock, When::locked, false)), factIf(! rm, When::rexB, false)), factIf(! memory, When::register, true)), factIf(notReg, When::memory, true)), factIf(! reg, When::digit(n), true)), |x| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd)) == true
+        List::all((((((cs ++ factIf((! w) && (! sets), When::w(WBit::w0), true)) ++ factIf(! lock, When::locked, false)) ++ factIf(! rm, When::rexB, false)) ++ factIf(! memory, When::register, true)) ++ factIf(notReg, When::memory, true)) ++ factIf(! reg, When::digit(n), true), |x| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd)) == true
     {
         let p = |x: Pair::<When, Bool>| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd);
         let h1 = plainFacts_hold_both(p, _, _, a, plainFacts_hold_one(t, (! w) && (! sets), When::w(WBit::w0), true, Refl(), |k| s.fst(Ground::not_true(_, Basics::and_left(_, _, k)), Ground::not_true(_, Basics::and_right(! w, _, k)))));
@@ -1028,10 +1030,10 @@ namespace Sound {
 
     theorem byLine_run_apart<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: A, h: beq(a, b) == false): ¬(a == b) { by ground(h) }
 
-    theorem byLine_run({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), su: Suits(E, f), read: DecodeM(Instr), P: Instr → Sort, h: Finds(E, read, P, f.operands), extra: Select::Facts, ok: KeyOk(E, f), ex: Hold(c.d, Ctx::h(c), c.m, extra), sel: Same((f.variant.tuple, read), Select::possible(append(factsOf(E, f.variant), extra), bne(f.variant.encoding, Encoding::legacy) && bne(Form::mapOf(Form::opcodeKey(f)), 4), List::contains(E, Slots::Slot::size), shapeOf(E, f.variant), Select::linesAt(Form::opcodeKey(f), f.variant.encoding))), ph: Phase): Takes(c, f.operands.imm, Decoder::byLine, P, TupleType::unscaled, ph) {
+    theorem byLine_run({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), su: Suits(E, f), read: DecodeM(Instr), P: Instr → Sort, h: Finds(E, read, P, f.operands), extra: Select::Facts, ok: KeyOk(E, f), ex: Hold(c.d, Ctx::h(c), c.m, extra), sel: Same((f.variant.tuple, read), Select::possible(factsOf(E, f.variant) ++ extra, bne(f.variant.encoding, Encoding::legacy) && bne(Form::mapOf(Form::opcodeKey(f)), 4), List::contains(E, Slots::Slot::size), shapeOf(E, f.variant), Select::linesAt(Form::opcodeKey(f), f.variant.encoding))), ph: Phase): Takes(c, f.operands.imm, Decoder::byLine, P, TupleType::unscaled, ph) {
         let v = f.variant;
         let shape = shapeOf(E, v);
-        let facts = append(factsOf(E, v), extra);
+        let facts = factsOf(E, v) ++ extra;
         let vex = bne(v.encoding, Encoding::legacy) && bne(Form::mapOf(Form::opcodeKey(f)), 4);
         let sh = Ctx::shape(c, l, su);
         let held: Hold(c.d, Ctx::h(c), c.m, facts) = Path::then(Slots::all_append(factsOf(E, v), extra, |x| beq(Select::test(c.d, Ctx::h(c), c.m, x.fst), x.snd)), byLine_run_two(_, _, facts_hold(c, l, su), ex));
@@ -1185,7 +1187,7 @@ namespace Sound {
         Path::along(|p: Parser<Pair::<Bool, DecodeState>>| Parser::bind(p, |x| registers_go(v, read, rest, x.fst, x.snd)), h)
     }
 
-    theorem registers_held(s: DecodeState, m: Byte, r: Bool, k: beq(Bits::field(m, 6, 2), 3) == r, cs: List<When>): List::all(append(cs, [When::register]), Select::test(s.dialect, s.head, m)) == (List::all(cs, Select::test(s.dialect, s.head, m)) && r) {
+    theorem registers_held(s: DecodeState, m: Byte, r: Bool, k: beq(Bits::field(m, 6, 2), 3) == r, cs: List<When>): List::all(cs ++ [When::register], Select::test(s.dialect, s.head, m)) == (List::all(cs, Select::test(s.dialect, s.head, m)) && r) {
         let one: List::all([When::register], Select::test(s.dialect, s.head, m)) == r = by ground(k, List::all, Select::test);
         by ground(Slots::all_append(cs, [When::register], Select::test(s.dialect, s.head, m)), one)
     }
@@ -1216,7 +1218,7 @@ namespace Sound {
             },
             Cons((v, read), rest) with (ih) => {
                 let T = Select::test(s.dialect, s.head, m);
-                let cs = append(v.conditions, [When::register]);
+                let cs = v.conditions ++ [When::register];
                 let a = List::all(v.conditions, T);
                 let plain = registers_fit(s, v, read, rest, a, ret_of_feed(_, allHold_read(s, m, e, v.conditions)));
                 let full = registers_fit(s, v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r,
@@ -1287,13 +1289,13 @@ namespace Sound {
     }
 
     // By hand.
-    theorem refused(s: DecodeState, b: s.head.evexB == false, cs: List<When>, a: Bool, k: Decoder::allHold(append(cs, [When::register]), Complete::withModrm(s, Some(bv(0, 8)))) == Parser::ret((a, Complete::withModrm(s, Some(bv(0, 8)))))): a == false {
+    theorem refused(s: DecodeState, b: s.head.evexB == false, cs: List<When>, a: Bool, k: Decoder::allHold(cs ++ [When::register], Complete::withModrm(s, Some(bv(0, 8)))) == Parser::ret((a, Complete::withModrm(s, Some(bv(0, 8)))))): a == false {
         let t = Complete::withModrm(s, Some(bv(0, 8)));
         let value = |p: Parser<Pair::<Bool, DecodeState>>| match p {
             ret(y) => y.fst,
             _ => false
         };
-        let q: a == List::all(append(cs, [When::register]), Select::test(t.dialect, t.head, bv(0, 8))) = Path::along(value, Path::then(Path::back(k), ret_of_feed(_, allHold_read(t, bv(0, 8), Refl(), append(cs, [When::register])))));
+        let q: a == List::all(cs ++ [When::register], Select::test(t.dialect, t.head, bv(0, 8))) = Path::along(value, Path::then(Path::back(k), ret_of_feed(_, allHold_read(t, bv(0, 8), Refl(), cs ++ [When::register]))));
         Path::then(q, Path::then(Slots::all_append(cs, [When::register], Select::test(t.dialect, t.head, bv(0, 8))), Native::and_false(List::all(cs, Select::test(t.dialect, t.head, bv(0, 8))))))
     }
 
@@ -1411,7 +1413,7 @@ namespace Sound {
             Nil => Sum::inl(Refl()),
             Cons((v, read), rest) with (ih) => {
                 let more = List::map(Decoder::onRegister, rest);
-                let cs = append(v.conditions, [When::register]);
+                let cs = v.conditions ++ [When::register];
                 let K = |y: Pair::<Bool, DecodeState>| registers_fresh_go(v, read, more, y.fst, y.snd);
                 match registers_fresh_lines(s, b, cs) {
                     inl(a) => Sum::inr(Path::along(|p: Parser<Pair::<Bool, DecodeState>>| Parser::bind(p, K), a)),
@@ -1718,7 +1720,7 @@ namespace Sound {
 
     theorem head_parsed_legacy(e: Encoding, a: e == Encoding::legacy, b: e == Encoding::evex): Empty { by ground(a, b) }
 
-    theorem head_parsed({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), ok: KeyOk(E, f), su: Suits(E, f), i: Instr, go: (ph: Phase) → Takes(c, f.operands.imm, Decoder::byLine, |x| x == i, TupleType::unscaled, ph), amd: Patient(c, Phase::start)): Option::bind(Parser::feed(Head::parse(c.d, Head::maxLength, Head::empty), append(Prefixes::headBytes(Ctx::h(c)), Ctx::bytes(c, pos(Phase::start, f.operands.imm)))), |x| Parser::feed(Decoder::afterHead(c.d, x.fst), x.snd)) == Some((i, Nil)) {
+    theorem head_parsed({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), ok: KeyOk(E, f), su: Suits(E, f), i: Instr, go: (ph: Phase) → Takes(c, f.operands.imm, Decoder::byLine, |x| x == i, TupleType::unscaled, ph), amd: Patient(c, Phase::start)): Option::bind(Parser::feed(Head::parse(c.d, Head::maxLength, Head::empty), Prefixes::headBytes(Ctx::h(c)) ++ Ctx::bytes(c, pos(Phase::start, f.operands.imm))), |x| Parser::feed(Decoder::afterHead(c.d, x.fst), x.snd)) == Some((i, Nil)) {
         let v = f.variant;
         let imm = f.operands.imm;
         let h = Ctx::h(c);
@@ -1743,14 +1745,14 @@ namespace Sound {
                 let calm: Patient(c, Phase::modrm) = patient_amd(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::modrm, imm)), rest,
                     |b| false_elim(head_parsed_legacy(v.encoding, far.fst, head_valid(_, _, valid(c).head).evexB(b))),
                     |_, k, _| false_elim(far.snd.snd.snd.fst(Path::then(Path::back(key_head(c.d, f, ok)), k))));
-                Path::then(Path::along(|x: List<Byte>| K(Parser::feed(Head::parse(c.d, Head::maxLength, Head::empty), append(Prefixes::headBytes(h), x))), first),
+                Path::then(Path::along(|x: List<Byte>| K(Parser::feed(Head::parse(c.d, Head::maxLength, Head::empty), Prefixes::headBytes(h) ++ x)), first),
                     Path::then(Path::along(K, read), after(c, l, ok, su, i, go, Some(c.m), Phase::modrm, Refl(), calm)))
             })
     }
 }
 
 namespace Ctx {
-    fn Written({ f: Form }, c: Ctx(f)) → Sort { Sigma(|ops: List<Byte>| Pair::<Sigma(|n: Nat| Form::operandBytes(n, c.d, f) == Some(ops)), Pair::<Sound::recordedIn(c.d, f, ops) == true, (xs: List<Byte>) → Ctx::bytes(c, Sound::pos(Phase::start, xs)) == append(ops, xs)>>) }
+    fn Written({ f: Form }, c: Ctx(f)) → Sort { Sigma(|ops: List<Byte>| Pair::<Sigma(|n: Nat| Form::operandBytes(n, c.d, f) == Some(ops)), Pair::<Sound::recordedIn(c.d, f, ops) == true, (xs: List<Byte>) → Ctx::bytes(c, Sound::pos(Phase::start, xs)) == (ops ++ xs)>>) }
 }
 
 fn Decodes(i: Instr, f: Form) → Sort { (n: Nat, d: Dialect, bs: List<Byte>) → Form::bytes(n, d, f) == Some(bs) → Encodable::decodeBytes(d, bs) == Some(i) }
@@ -1759,7 +1761,7 @@ namespace Sound {
     // By hand.
     theorem decodes({ E: Slots }, { read: DecodeM(Instr) }, { i: Instr }, f: Form, extra: Nat → Select::Facts, h: Puts<_>(E, read, i, f.operands), sel: Selected(E, extra, read, (f.opcode, f.variant)), ex: (c: Ctx(f)) → Hold(c.d, Ctx::h(c), c.m, extra(f.operands.low)), amd: (c: Ctx(f)) → Ctx::Written(c) → KeyOk(E, f) → Suits(E, f) → Patient(c, Phase::start), n: Nat, d: Dialect, bs: List<Byte>, e: Form::bytes(n, d, f) == Some(bs)): Encodable::decodeBytes(d, bs) == Some(i) {
         let imm = f.operands.imm;
-        let all = |ops: List<Byte>| append(append(Prefixes::headBytes(Form::head(d, f)), ops), imm);
+        let all = |ops: List<Byte>| (Prefixes::headBytes(Form::head(d, f)) ++ ops) ++ imm;
         let fine = |ops: List<Byte>| Form::valid(d, f) && recordedIn(d, f, ops) && ble(List::length(all(ops)), Head::maxLength);
         let found = Feed::of_bind(Form::operandBytes(n, d, f), |ops| if fine(ops) { Some(all(ops)) } else { None }, e);
         let ops = found.fst;
@@ -1774,8 +1776,8 @@ namespace Sound {
                 let go = selected(c, h.only, extra, read, |x| x == i, h.finds, sel, ex(c));
                 let w: Ctx::Written(c) = (ops, ((n, Path::carry(|d: Dialect| Form::operandBytes(n, d, f) == Some(ops), is, found.snd.fst)), (Path::carry(|d: Dialect| recordedIn(d, f, ops) == true, is, rec), start.snd.snd)));
                 let parsed = head_parsed(c, h.only, go.fst, go.snd.fst, i, go.snd.snd, amd(c, w, go.fst, go.snd.fst));
-                let Q = |d: Dialect, x: List<Byte>| Option::bind(Parser::feed(Head::parse(d, Head::maxLength, Head::empty), append(Prefixes::headBytes(Form::head(d, f)), x)), |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)) == Some((i, Nil));
-                let here: Q(d, append(ops, imm)) = Path::carry(|d: Dialect| Q(d, append(ops, imm)), start.snd.fst, Path::carry(|x: List<Byte>| Q(c.d, x), start.snd.snd(imm), parsed));
+                let Q = |d: Dialect, x: List<Byte>| Option::bind(Parser::feed(Head::parse(d, Head::maxLength, Head::empty), Prefixes::headBytes(Form::head(d, f)) ++ x), |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)) == Some((i, Nil));
+                let here: Q(d, ops ++ imm) = Path::carry(|d: Dialect| Q(d, ops ++ imm), start.snd.fst, Path::carry(|x: List<Byte>| Q(c.d, x), start.snd.snd(imm), parsed));
                 let whole = |x: List<Byte>| Option::bind(Parser::feed(Head::parse(d, Head::maxLength, Head::empty), x), |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)) == Some((i, Nil));
                 let there: whole(all(ops)) = Path::carry(whole, Path::back(append_assoc(Prefixes::headBytes(Form::head(d, f)), ops, imm)), here);
                 let first = Unmodelled::unlessOmitted(CpuModel::hasLaterAvx10(d.cpu), Head::parse(d, Head::maxLength, Head::empty));
@@ -1844,7 +1846,7 @@ namespace Sound {
         }
     }
 
-    theorem patient_next(j: Byte → Parser<Pair::<Instr, DecodeState>>, b: Bool, m: Byte): Parser::patient(Parser::next(j), append(append(Prefixes::byteIf(b, m), Nil), Nil)) == true {
+    theorem patient_next(j: Byte → Parser<Pair::<Instr, DecodeState>>, b: Bool, m: Byte): Parser::patient(Parser::next(j), (Prefixes::byteIf(b, m) ++ Nil) ++ Nil) == true {
         match b {
             true => Refl(),
             false => Refl()
@@ -1876,8 +1878,8 @@ namespace Sound {
     }
 
     // By hand.
-    theorem patient_calm_bytes({ f: Form }, c: Ctx(f), b: Bool, imm: List<Byte>, r: c.rest == Nil, i: imm == Nil): append(append(Prefixes::byteIf(b, c.m), c.rest), imm) == append(append(Prefixes::byteIf(b, c.m), Nil), Nil) {
-        Path::then(Path::along(|x: List<Byte>| append(append(Prefixes::byteIf(b, c.m), x), imm), r), Path::along(|x: List<Byte>| append(append(Prefixes::byteIf(b, c.m), Nil), x), i))
+    theorem patient_calm_bytes({ f: Form }, c: Ctx(f), b: Bool, imm: List<Byte>, r: c.rest == Nil, i: imm == Nil): (Prefixes::byteIf(b, c.m) ++ c.rest) ++ imm == (Prefixes::byteIf(b, c.m) ++ Nil) ++ Nil {
+        Path::then(Path::along(|x: List<Byte>| (Prefixes::byteIf(b, c.m) ++ x) ++ imm, r), Path::along(|x: List<Byte>| (Prefixes::byteIf(b, c.m) ++ Nil) ++ x, i))
     }
 
     theorem patient_calm({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), ok: KeyOk(E, f), su: Suits(E, f), k: calm(E, (f.opcode, f.variant)) == true): Patient(c, Phase::start) {
@@ -1894,7 +1896,7 @@ namespace Sound {
                 patient_broadcast(c.d, Ctx::h(c), S.unused, c.m, Ctx::bytes(c, pos(Phase::modrm, imm)), |r, j| {
                     let on = rounds(c, l, ok, su, b, r);
                     let none: imm == Nil = clear(l).imm(parts.fst(head_valid(_, _, valid(c).head).evexB(b), on.fst));
-                    let empty: Ctx::bytes(c, pos(Phase::modrm, imm)) == Nil = Path::then(Path::along(|x: List<Byte>| append(x, imm), on.snd), none);
+                    let empty: Ctx::bytes(c, pos(Phase::modrm, imm)) == Nil = Path::then(Path::along(|x: List<Byte>| x ++ imm, on.snd), none);
                     Path::carry(|x: List<Byte>| Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(c.d, Ctx::h(c) with { evexB = false, modrm = Some(c.m) }, TupleType::unscaled, None, List::filter(|x| bne(x, PrefixField::evexB), S.unused))), j), x) == true, Path::back(empty), Refl())
                 })),
             |_, key, pre| {
@@ -2257,7 +2259,7 @@ record Good(i: Instr, fs: List<Form>) {
 namespace Good {
     theorem nil({ i: Instr }): Good(i, Nil) { Good(all = |_| |case| by ground(case), slots = |_| |case| by ground(case)) }
 
-    theorem append({ i: Instr }, { fs, gs: List<Form> }, x: Good(i, fs), y: Good(i, gs)): Good(i, std::data::list::list::append(fs, gs)) {
+    theorem append({ i: Instr }, { fs, gs: List<Form> }, x: Good(i, fs), y: Good(i, gs)): Good(i, fs ++ gs) {
         Good(all = |f, m| match Complete::mem_append(fs, gs, m) {
             inl(a) => x.all(f, a),
             inr(a) => y.all(f, a)
@@ -2313,5 +2315,5 @@ namespace Sound {
 
     fn map4Rows(code: Nat, cs: List<When>) → List<Row> { [(code, Variant(encoding = Encoding::evex, conditions = Cons(When::lengthIn([Length::v128]), cs), tuple = TupleType::unscaled))] }
 
-    fn vectorRows(cs: List<When>, p: MandatoryPrefix, code: Nat, es: List<Encodings>) → List<Row> { List::map(|v: Variant| (code, v with { conditions = append(cs, v.conditions) }), List::flatMap(|e| e(p), es)) }
+    fn vectorRows(cs: List<When>, p: MandatoryPrefix, code: Nat, es: List<Encodings>) → List<Row> { List::map(|v: Variant| (code, v with { conditions = cs ++ v.conditions }), List::flatMap(|e| e(p), es)) }
 }

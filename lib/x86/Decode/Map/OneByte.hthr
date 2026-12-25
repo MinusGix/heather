@@ -505,5 +505,5 @@ namespace OneByte {
         })]
     }
 
-    fn oneByteLines → List<Line> { append(row0x, append(row1x, append(row2x, append(row3x, append(row4x, append(row5x, append(row6x, append(row7x, append(row8x, append(row9x, append(rowAx, append(rowBx, append(rowCx, append(rowDx, append(rowEx, rowFx))))))))))))))) }
+    fn oneByteLines → List<Line> { row0x ++ row1x ++ row2x ++ row3x ++ row4x ++ row5x ++ row6x ++ row7x ++ row8x ++ row9x ++ rowAx ++ rowBx ++ rowCx ++ rowDx ++ rowEx ++ rowFx }
 }

@@ -145,8 +145,8 @@ namespace Follows {
         }
     }
 
-    theorem regroup({ own: Rights }, xs, ys: List<Need>, h: Meets(own, append(xs, append(ys, Nil)))): Meets(own, append(xs, ys)) {
-        let s = each_append(xs, append(ys, Nil), h);
+    theorem regroup({ own: Rights }, xs, ys: List<Need>, h: Meets(own, xs ++ ys ++ Nil)): Meets(own, xs ++ ys) {
+        let s = each_append(xs, ys ++ Nil, h);
         each_join(xs, ys, s.fst, each_append(ys, Nil, s.snd).fst)
     }
 

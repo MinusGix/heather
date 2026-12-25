@@ -10,6 +10,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Thread::Machine::Arith;
 import x86::Thread::Machine::Lists;
+import x86::Init::Basic::{ List::foldr, List::map };
 
 // The number that its last `m` base-256 digits make.
 fn digits(v, m: Nat) → Nat {

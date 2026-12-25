@@ -119,7 +119,7 @@ axiom of_pair(p: Sigma(|n: Nat| n == 3)): p.snd == p.snd;
 axiom hypothesis(n: Nat): (match n { 0 => 1, Succ(k) with (ih) => ih + k }) == n;
 axiom two_hypotheses(s: Shape): (match s { Dot => 1, Line(n) => n, Join(a, b) with (l, r) => l + r }) == 0;
 axiom dependent(n: Nat): (match n as |m: Nat| m == m { 0 => Refl(), Succ(k) => Refl() }) == Refl(n);
-axiom taken_apart(c: Counter): (match c { Counter::mk(l, o) => o + len(l) }) == 0;
+axiom taken_apart(c: Counter): (match c { Counter::mk(l, o) => o + l.len() }) == 0;
 axiom bytes(xs: List<BitVec(8)>): b"ab\n\"" ++ xs == b"\\x";
 axiom characters(c: Char): c != 'a' -> c != '\'' -> c == '\n';
 axiom text(s: String): s != "a\tb\"\\é" -> s == "";
@@ -149,22 +149,22 @@ axiom word_first(x: u8, n: Nat, y: BitVec(n)): (3 == x) -> 0 - x == -x -> y + 0 
 axiom word_orders(x, y: u32): x < y -> 5 <= x -> y > 7 -> (if x < y && !(y <= 9) { x } else { 1 }) == y;
 axiom of_numbers(n, m: Nat): n / 3 + n % m == 2;
 axiom powers_of_two(n: Nat): 2 ^ (2 * n) == 2 ^ n * 2 ^ n;
-axiom element(xs: List<u8>, i: Nat, h: i < len(xs)): xs[i] == 7 -> xs[i] + xs[i] == xs[i];
-axiom element_of_word(xs: List<List<Nat>>, i: u64, h: i.toNat() < len(xs), j: Nat): j < len(xs[i]) -> xs[i] == Nil;
-axiom element_by_name(xs: List<Nat>, i: Nat, h: i < len(xs)): at(xs, i, h) == 7;
-axiom element_twice(xs: List<Nat>, i: Nat, h, g: i < len(xs)): at(xs, i, h) == at(xs, i, g);
-axiom guarded(xs: List<u8>, i, n: u64, c: u8, fits: n.toNat() <= len(xs)): (if i < n && xs[i] != c { 1 } else if n <= i || xs[i] == c { 2 } else { 3 }) == 1;
+axiom element(xs: List<u8>, i: Nat, h: i < xs.len()): xs[i] == 7 -> xs[i] + xs[i] == xs[i];
+axiom element_of_word(xs: List<List<Nat>>, i: u64, h: i.toNat() < xs.len(), j: Nat): j < xs[i].len() -> xs[i] == Nil;
+axiom element_by_name(xs: List<Nat>, i: Nat, h: i < xs.len()): at(xs, i, h) == 7;
+axiom element_twice(xs: List<Nat>, i: Nat, h, g: i < xs.len()): at(xs, i, h) == at(xs, i, g);
+axiom guarded(xs: List<u8>, i, n: u64, c: u8, fits: n.toNat() <= xs.len()): (if i < n && xs[i] != c { 1 } else if n <= i || xs[i] == c { 2 } else { 3 }) == 1;
 axiom powers<K: OrderedRing>(x: K, n: Nat): x ^ 2 ≈ x -> |x ^ n - 1| <= 2 ^ n -> -x ^ 2 ≈ (-x) ^ (n + 2);
 axiom sums<K: OrderedRing>(x: K, n: Nat): (∑ i < n, 3 * x ^ i) + 1 ≈ ∏ i <= n, x;
 axiom typed<K: OrderedRing>(n: Nat): (0: K) < 2 -> (1: K) <= 2 ^ n;
 axiom negated(P: Type, n: Nat): ¬¬P -> ¬(n == 1 -> P) -> ¬P ;
 struct Labels<R, V> { values: List<V> }
 fn Labels::of<R, V>(values: List<V>) → Labels<R, V> { Labels { values: values } }
-axiom two_names(x: BitVec(8), y: List<u8>): ∀ m: Nat, ∀ h: m < len(y), x == at(y, m, h);
-axiom two_names_by_range(x: BitVec(8), y: List<u8>): ∀ m < len(y), x == at(y, m, _);
+axiom two_names(x: BitVec(8), y: List<u8>): ∀ m: Nat, ∀ h: m < y.len(), x == at(y, m, h);
+axiom two_names_by_range(x: BitVec(8), y: List<u8>): ∀ m < y.len(), x == at(y, m, _);
 fn differ<A>(x, y: A) → Bool { true }
 axiom two_names_in_a_pair(x: u8, y: BitVec(8), n: Nat): (differ(x, y) == false) × (x == x);
-axiom one_type_in_brackets<R, A>(x: A): len((Labels::of<R, List<A>>(Cons(Nil, Nil))).values) == 1;
+axiom one_type_in_brackets<R, A>(x: A): (Labels::of<R, List<A>>(Cons(Nil, Nil))).values.len() == 1;
 "#;
 
 #[test]
@@ -197,12 +197,12 @@ fn other_forms_read_back() {
     shows("word_first", "(x: u8, n: Nat, y: BitVec(n), h: 3 == x, h1: 0 - x == -x): y + 0 == y");
     shows("word_orders", "(x: u32, y: u32, h: x < y, h1: 5 <= x, h2: 7 < y): (if x < y && !(y <= 9) { x } else { 1 }) == y");
     shows("of_numbers", "(n: Nat, m: Nat): n / 3 + n % m == 2");
-    shows("element", "(x: List<u8>, n: Nat, h: n < len(x), h1: x[n] == 7): x[n] + x[n] == x[n]");
-    shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < len(x), n: Nat, h1: n < len(x[y])): x[y] == []");
+    shows("element", "(x: List<u8>, n: Nat, h: n < List::len(x), h1: x[n] == 7): x[n] + x[n] == x[n]");
+    shows("element_of_word", "(x: List<List<Nat>>, y: u64, h: y.toNat() < List::len(x), n: Nat, h1: n < List::len(x[y])): x[y] == []");
     // Any proof does, so it isn't shown.
-    shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < len(x)): x[n] == 7");
-    shows("element_twice", "(x: List<Nat>, n: Nat, h: n < len(x), h1: n < len(x)): x[n] == x[n]");
-    shows("guarded", "(x: List<u8>, y: u64, z: u64, v: u8, h: z.toNat() <= len(x)): \
+    shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < List::len(x)): x[n] == 7");
+    shows("element_twice", "(x: List<Nat>, n: Nat, h: n < List::len(x), h1: n < List::len(x)): x[n] == x[n]");
+    shows("guarded", "(x: List<u8>, y: u64, z: u64, v: u8, h: z.toNat() <= List::len(x)): \
         (if y < z && x[y] != v { 1 } else if z <= y || x[y] == v { 2 } else { 3 }) == 1");
     shows("powers", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat, z: y ^ 2 ≈ y, v: |y ^ n - 1| <= 2 ^ n): -(y ^ 2) ≈ (-y) ^ (n + 2)");
     shows("sums", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat): (∑ m < n, 3 * y ^ m) + 1 ≈ (∏ _ < Succ(n), y)");

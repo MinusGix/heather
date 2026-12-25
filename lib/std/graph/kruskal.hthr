@@ -213,7 +213,7 @@ namespace Weighted<V: Compare> {
     fn link(g: Weighted<V>, p: Pair<V, V>) → Link<V> { Link { cost: g.weight(p.fst, p.snd), a: p.fst, b: p.snd } }
 
     // The edges, the cheapest first.
-    fn links(g: Weighted<V>) → List<Link<V>> { merge_sort(λ e => e.cost, map(g.graph.edges.elems, g.link)) }
+    fn links(g: Weighted<V>) → List<Link<V>> { merge_sort(λ e => e.cost, g.graph.edges.elems.map(g.link)) }
 
     fn chosen(g: Weighted<V>) → List<Link<V>> { g.links().take_new(Nil) }
 
@@ -223,7 +223,7 @@ namespace Weighted<V: Compare> {
     // What the edges of `h` cost in `g`. An edge that goes both ways counts once.
     fn total(g: Weighted<V>, h: Graph<V>) → ℕ { ∑ p ∈ h.one_way(), g.weight(p.fst, p.snd) }
 
-    theorem perm_links(g: Weighted<V>): Perm(Link<V>, map(g.graph.edges.elems, g.link), g.links()) { perm_merge_sort(_, _) }
+    theorem perm_links(g: Weighted<V>): Perm(Link<V>, g.graph.edges.elems.map(g.link), g.links()) { perm_merge_sort(_, _) }
 
     theorem links_by_cost(g: Weighted<V>): g.links().ByCost() { sorted_merge_sort(λ e => e.cost, _) }
 
@@ -279,7 +279,7 @@ namespace Weighted<V: Compare> {
             let ⟨_, price⟩ := g.mem_chosen(m);
             if up: e.a <= e.b { price.symm } else { both.weight(e.b, e.a).trans(price.symm) }
         };
-        have some: (∀ p: Pair<V, V>, p ∈ g.spanning_forest().one_way() → p ∈ map(g.chosen(), Link::upward)) := λ p m => {
+        have some: (∀ p: Pair<V, V>, p ∈ g.spanning_forest().one_way() → p ∈ g.chosen().map(Link::upward)) := λ p m => {
             let ⟨x, y⟩ := p;
             let ⟨edge, low⟩ := g.spanning_forest().has_one_way(x, y).mp(m);
             let ⟨e, there, ends⟩ := Link::edge_graph(g.chosen_within(), x, y).mp(edge);
@@ -299,8 +299,8 @@ namespace Weighted<V: Compare> {
             rw(-is_p);
             mem_map(e, g.chosen(), Link::upward, there)
         };
-        have less := FinSet::sum_le_list(map(g.chosen(), Link::upward), cost, _, some);
-        have same: map(g.chosen(), Link::upward).sum(cost) = g.chosen().cost() := List::sum_map(g.chosen(), Link::upward, cost).trans(List::sum_congr(g.chosen(), f := λ e => cost(e.upward()), g := λ e => e.cost)(each));
+        have less := FinSet::sum_le_list(g.chosen().map(Link::upward), cost, _, some);
+        have same: g.chosen().map(Link::upward).sum(cost) = g.chosen().cost() := List::sum_map(g.chosen(), Link::upward, cost).trans(List::sum_congr(g.chosen(), f := λ e => cost(e.upward()), g := λ e => e.cost)(each));
         rw(same) in less;
         less
     }
@@ -310,7 +310,7 @@ namespace Weighted<V: Compare> {
         let cost: Pair<V, V> → ℕ := λ p => g.weight(p.fst, p.snd);
         // The edges of `t`, each one once.
         let once := t.one_way();
-        let other := map(once.elems, g.link);
+        let other := once.elems.map(g.link);
         have mem_other: (∀ a, b: V, t.edge(a, b) → a <= b → g.link((a, b)) ∈ other) := λ a b h le =>
             mem_map((a, b), once.elems, g.link, List::has_iff_mem(_, _).mp(t.has_one_way(a, b).mpr(⟨h, le⟩)));
         have other_joins: (∀ a, b: V, t.edge(a, b) → other.label(a) = other.label(b)) := λ a b h => if le: a <= b { Link::label_mem(mem_other(a, b, h, le)) } else {
@@ -336,7 +336,7 @@ namespace Weighted<V: Compare> {
     }
 
     // One edge fewer than nodes for each part of the graph.
-    theorem spanning_forest_size(g: Weighted<V>, both: Symmetric(g)): len(g.chosen()) + g.graph.condensed().nodes.size() = g.graph.nodes.size() {
+    theorem spanning_forest_size(g: Weighted<V>, both: Symmetric(g)): g.chosen().len() + g.graph.condensed().nodes.size() = g.graph.nodes.size() {
         let s := g.graph.nodes;
         let label := g.chosen().label;
         let root := g.graph.root;

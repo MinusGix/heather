@@ -160,7 +160,7 @@ namespace ReadWrite {
         let head = locateRun(a, offset, bytes - wrapped, kind);
         if beq(wrapped, 0) { head } else {
             let pair <- Sem::par(head, locateRun(Address::plus(a, (offset + bytes) - wrapped), 0, wrapped, kind));
-            Sem::pure(append(pair.fst, pair.snd))
+            Sem::pure(pair.fst ++ pair.snd)
         }
     }
 

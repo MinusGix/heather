@@ -22,15 +22,15 @@ inductive Asm {
     JccShort(cc: ConditionCode, target: Nat),
     JmpShort(target: Nat),
     AsmSyscall,
-    Proved(index: Nat, bytes: List<BitVec(8)>, size: Nat, measured: len(bytes) == size),
+    Proved(index: Nat, bytes: List<BitVec(8)>, size: Nat, measured: bytes.len() == size),
     CallTo(target: Nat),
     AsmRet,
     Spill(store: StackStore),
     Reload(load: StackLoad),
     AsmSpillFar(store: StackStoreFar),
     AsmReloadFar(load: StackLoadFar),
-    AsmPiece(bytes: List<BitVec(8)>, size: Nat, measured: len(bytes) == size),
-    Refer(bytes: (Nat → Nat) → Nat → List<BitVec(8)>, size: Nat, measured: (labels: Nat → Nat) → (here: Nat) → len(bytes(labels, here)) == size),
+    AsmPiece(bytes: List<BitVec(8)>, size: Nat, measured: bytes.len() == size),
+    Refer(bytes: (Nat → Nat) → Nat → List<BitVec(8)>, size: Nat, measured: (labels: Nat → Nat) → (here: Nat) → bytes(labels, here).len() == size),
     Hole(index: Nat, len: Nat),
 }
 
@@ -44,18 +44,18 @@ inductive Prog {
 
 fn Prog::then(before: Prog, item: Asm) → Prog { At(before, 0, item) }
 
-fn block_length(instructions: List<Instruction>) → Nat { len(canonical_block_bytes(instructions)) }
+fn block_length(instructions: List<Instruction>) → Nat { canonical_block_bytes(instructions).len() }
 
-theorem block_length_is(instructions: List<Instruction>): len(canonical_block_bytes(instructions)) == block_length(instructions) { Refl() }
+theorem block_length_is(instructions: List<Instruction>): canonical_block_bytes(instructions).len() == block_length(instructions) { Refl() }
 
 fn asm_len(item: Asm) → Nat {
     match item {
         Block(instructions) => block_length(instructions),
         Guarded(instructions) => block_length(instructions),
-        AsmCode(bytes) => len(bytes),
-        Load(load) => len(word_load_bytes(load)),
+        AsmCode(bytes) => bytes.len(),
+        Load(load) => word_load_bytes(load).len(),
         AsmStore(_) => 3,
-        LoadByte(load) => len(byte_load_bytes(load)),
+        LoadByte(load) => byte_load_bytes(load).len(),
         AsmStoreByte(_) => 3,
         Jcc(_, _) => 6,
         Jmp(_) => 5,
@@ -143,13 +143,13 @@ fn item_bytes(fills: Nat → List<BitVec(8)>, labels: Nat → Nat, l: Prog) → 
 fn asm_code(fills: Nat → List<BitVec(8)>, labels: Nat → Nat, p: Prog) → List<BitVec(8)> {
     match p {
         Start => Nil,
-        At(before, _, item) with (ih) => append(ih, asm_bytes(fills, labels, prog_len(before), item))
+        At(before, _, item) with (ih) => ih ++ asm_bytes(fills, labels, prog_len(before), item)
     }
 }
 
 // The code: the program, its holes filled, then `last`, the open-ended piece
 // nothing is placed after.
-fn assemble(fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>) → List<BitVec(8)> { append(asm_code(fills, asm_labels(p), p), last) }
+fn assemble(fills: Nat → List<BitVec(8)>, p: Prog, last: List<BitVec(8)>) → List<BitVec(8)> { asm_code(fills, asm_labels(p), p) ++ last }
 
 // A program with no holes is assembled with nothing.
 fn no_fills() → Nat → List<BitVec(8)> { λ _ => Nil }

@@ -41,14 +41,14 @@ namespace Native {
     }
 
     // ## With more bytes at the end
-    theorem starts_more(xs, zs: List<BitVec(8)>): (ys: List<BitVec(8)>) → starts_with(xs)(ys) = true → starts_with(xs)(append(ys, zs)) = true {
+    theorem starts_more(xs, zs: List<BitVec(8)>): (ys: List<BitVec(8)>) → starts_with(xs)(ys) = true → starts_with(xs)(ys ++ zs) = true {
         match xs {
             Nil => λ _ _ => Refl(),
             Cons(x, xs) with (ih) => λ ys h => match ys generalizing (h) {
                 Nil => impossible_ft(h),
                 Cons(y, ys) => {
                     let b := both_true(_, _, h);
-                    map_eq(λ(c: Bool) => and_then(c, starts_with(xs)(append(ys, zs))), _, _, b.fst).trans(ih(ys, b.snd))
+                    map_eq(λ(c: Bool) => and_then(c, starts_with(xs)(ys ++ zs)), _, _, b.fst).trans(ih(ys, b.snd))
                 }
             }
         }
@@ -61,12 +61,12 @@ namespace Native {
         }
     }
 
-    theorem search_more(xs, zs, ys: List<BitVec(8)>): (k: Nat) → there(search(xs, ys)(k)) = true → there(search(xs, append(ys, zs))(k)) = true {
+    theorem search_more(xs, zs, ys: List<BitVec(8)>): (k: Nat) → there(search(xs, ys)(k)) = true → there(search(xs, ys ++ zs)(k)) = true {
         match ys {
             Nil => λ _ bad => impossible_ft(bad),
             Cons(y, ys) with (ih) => λ k h => match k generalizing (h) {
                 Zero => match bool_dec(starts_with(xs)(Cons(y, ys))) {
-                    Inl(yes) => map_eq(λ(b: Bool) => there(way(b, Some(0), one_on(search(xs, append(ys, zs))(15)))), _, _, starts_more(xs, zs)(Cons(y, ys), yes)),
+                    Inl(yes) => map_eq(λ(b: Bool) => there(way(b, Some(0), one_on(search(xs, ys ++ zs)(15)))), _, _, starts_more(xs, zs)(Cons(y, ys), yes)),
                     Inr(no) => either_there(_, _, ih(15, one_on_was(_, map_eq(λ(b: Bool) => there(way(b, Some(0), one_on(search(xs, ys)(15)))), _, _, no).symm.trans(h))))
                 },
                 Succ(k) => one_on_there(_, ih(k, one_on_was(_, h)))
@@ -74,7 +74,7 @@ namespace Native {
         }
     }
 
-    theorem found_more(xs, ys, zs: List<BitVec(8)>, h: there(find_bytes(xs, ys)) = true): there(find_bytes(xs, append(ys, zs))) = true {
+    theorem found_more(xs, ys, zs: List<BitVec(8)>, h: there(find_bytes(xs, ys)) = true): there(find_bytes(xs, ys ++ zs)) = true {
         match xs generalizing (h) {
             Nil => Refl(),
             Cons(x, xs) => search_more(Cons(x, xs), zs, ys)(0, h)
@@ -82,16 +82,16 @@ namespace Native {
     }
 
     // ## What was just added
-    theorem starts_self(xs, zs: List<BitVec(8)>): starts_with(xs)(append(xs, zs)) = true {
+    theorem starts_self(xs, zs: List<BitVec(8)>): starts_with(xs)(xs ++ zs) = true {
         match xs {
             Nil => Refl(),
-            Cons(x, xs) with (ih) => map_eq(λ(b: Bool) => and_then(b, starts_with(xs)(append(xs, zs))), _, _, same_self(BitVec::toNat(x))).trans(ih)
+            Cons(x, xs) with (ih) => map_eq(λ(b: Bool) => and_then(b, starts_with(xs)(xs ++ zs)), _, _, same_self(BitVec::toNat(x))).trans(ih)
         }
     }
 
-    theorem search_past(x: BitVec(8), xs, zs, ys: List<BitVec(8)>): (k: Nat) → left_over(ys)(k) = 0 → there(search(Cons(x, xs), append(ys, append(Cons(x, xs), zs)))(k)) = true {
+    theorem search_past(x: BitVec(8), xs, zs, ys: List<BitVec(8)>): (k: Nat) → left_over(ys)(k) = 0 → there(search(Cons(x, xs), ys ++ Cons(x, xs) ++ zs)(k)) = true {
         match ys {
-            Nil => λ k h => eq_subst_l(λ(k: Nat) => there(search(Cons(x, xs), append(Cons(x, xs), zs))(k)) = true, h, map_eq(λ(b: Bool) => there(way(b, Some(0), one_on(search(Cons(x, xs), append(xs, zs))(15)))), _, _, starts_self(Cons(x, xs), zs))),
+            Nil => λ k h => eq_subst_l(λ(k: Nat) => there(search(Cons(x, xs), Cons(x, xs) ++ zs)(k)) = true, h, map_eq(λ(b: Bool) => there(way(b, Some(0), one_on(search(Cons(x, xs), xs ++ zs)(15)))), _, _, starts_self(Cons(x, xs), zs))),
             Cons(y, ys) with (ih) => λ k h => match k generalizing (h) {
                 Zero => either_there(_, _, ih(15, h)),
                 Succ(k) => one_on_there(_, ih(k, h))
@@ -100,7 +100,7 @@ namespace Native {
     }
 
     // ## The next table starts at a multiple of 16
-    theorem left_append(xs, ys: List<BitVec(8)>): (k: Nat) → left_over(append(xs, ys))(k) = left_over(ys)(left_over(xs)(k)) {
+    theorem left_append(xs, ys: List<BitVec(8)>): (k: Nat) → left_over(xs ++ ys)(k) = left_over(ys)(left_over(xs)(k)) {
         match xs {
             Nil => λ _ => Refl(),
             Cons(_, _) with (ih) => λ k => match k {
@@ -137,10 +137,10 @@ namespace Native {
                 Added::mk(Keeps::mk(λ ys h => eq_subst_l(λ(b: List<BitVec(8)>) => there(find_bytes(ys, b)) = true, same_, h), map_eq(λ(b: List<BitVec(8)>) => left_over(b)(0), _, _, same_).trans(whole)), map_eq(λ(b: List<BitVec(8)>) => there(find_bytes(xs, b)), _, _, same_).trans(map_eq(there, _, _, is_)))
             },
             None => λ is_ => {
-                let more := append(xs, zeros(left_over(xs)(0)));
-                have same_: with_table(all, xs) = append(all, more) := map_eq(λ(o: Option<Nat>) => or_added(o, all, xs), _, _, is_);
-                have even: left_over(append(all, more))(0) = 0 := left_append(all, more)(0).trans(map_eq(left_over(more), _, _, whole).trans(left_append(xs, zeros(left_over(xs)(0)))(0).trans(left_zeros(left_over(xs)(0)))));
-                have here: there(find_bytes(xs, append(all, more))) = true := match xs {
+                let more := xs ++ zeros(left_over(xs)(0));
+                have same_: with_table(all, xs) = all ++ more := map_eq(λ(o: Option<Nat>) => or_added(o, all, xs), _, _, is_);
+                have even: left_over(all ++ more)(0) = 0 := left_append(all, more)(0).trans(map_eq(left_over(more), _, _, whole).trans(left_append(xs, zeros(left_over(xs)(0)))(0).trans(left_zeros(left_over(xs)(0)))));
+                have here: there(find_bytes(xs, all ++ more)) = true := match xs {
                     Nil => Refl(),
                     Cons(x, xs) => search_past(x, xs, zeros(left_over(Cons(x, xs))(0)), all)(0, whole)
                 };
@@ -221,7 +221,7 @@ namespace Native {
         }
     }
 
-    theorem parts_there(parts: List<Part>): (all: List<BitVec(8)>) → left_over(all)(0) = 0 → Pair<Keeps(all, all_constants(parts)(all)), (i: Nat) → (x: Part) → nth(parts, i) = Some(x) → AllThere(all_constants(parts)(all), x.code)> {
+    theorem parts_there(parts: List<Part>): (all: List<BitVec(8)>) → left_over(all)(0) = 0 → Pair<Keeps(all, all_constants(parts)(all)), (i: Nat) → (x: Part) → parts.get(i) = Some(x) → AllThere(all_constants(parts)(all), x.code)> {
         match parts {
             Nil => λ all whole => (Keeps::mk(λ _ h => h, whole), λ i x no => false_elim(none_is_some(_, no))),
             Cons(x, parts) with (ih) => λ all whole => {

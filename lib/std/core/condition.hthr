@@ -58,7 +58,7 @@ namespace Condition {
         }
     }
 
-    // `a && b` where `b` needs what `a` says, such as `i < len(xs) && xs[i] == c`.
+    // `a && b` where `b` needs what `a` says, such as `i < xs.len() && xs[i] == c`.
     fn also_at(b: Bool, then: b == true → Bool, x: Bool) → b == x → Bool {
         match x {
             false => λ e => false,
