@@ -11,7 +11,7 @@ namespace Native {
                 let ends = |status, x: Nat| steps([(Native::Op::word(Width::w8, BitVec::ofNat(status)), Nil)], Raw::jump(x, [n + 4, n, n + 1]));
                 let end_ = |status: Nat| steps([(Native::Op::word(Width::w8, BitVec::ofNat(status)), Nil)], Raw::jump(0, [n + 7, n, n + 1]));
                 let same_ = steps([Blocks::let_(49), Blocks::equals(n + 4, n + 5)], Raw::branch(n + 6, end_(0), end_(1)));
-                steps([Blocks::let_(10), Blocks::let_(7)], Raw::block([W], Raw::block(Nil, Raw::call(square_is, [n + 2, n + 3], [1, 0]), ends(2, 1)), same_))
+                steps([Blocks::let_(10), Blocks::let_(7)], Raw::block([W], Raw::block(Nil, Raw::call(square_is, [n + 2, n + 3], [0, 1]), ends(2, 1)), same_))
             }
 
             fn main_is_ → Native::Routine { InHeap::main_is(140, false, [Lent::output, Lent::errors]) }
