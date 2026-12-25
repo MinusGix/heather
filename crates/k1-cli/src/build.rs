@@ -3,7 +3,7 @@ mod place;
 mod report;
 
 use heather_k1::hash::HashSet;
-use super::{Args, Workspace, check_output, files, help, project};
+use super::{Args, Workspace, check_output, files, help, processor, project};
 use heather_k1::{Expr, Node, wire};
 use std::{fs, io, path::{Path, PathBuf}};
 
@@ -45,7 +45,7 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         &flags,
         &["--report", "--json", "--timings"],
         &[
-            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache", "--without", "--profile",
+            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache", "--without", "--profile", "--processor",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
@@ -86,6 +86,7 @@ To compile a file that is in no project, name it: `heather build file.hthr`. `he
             return Err(format!("this project has nothing to build. For a program, write `fn main` in src/main.hthr:\n\nimport std::std;\nimport std::world::output;\n\nfn main(out: &mut Output) {{ let _ := out.write(b\"Hello!\\n\"); }}\n
 To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]", files::label(&project.dir.join(project::FILE))))
         }
+        let processor = processor::chosen(args.get("--processor"), Some(&project))?;
         if exports.is_empty() { object()? }
         if !has_main { program()? }
         if has_main && !exports.is_empty() && args.has("--proof") {
@@ -97,7 +98,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         if !exports.is_empty() {
             let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
             let (obj, header) = (made("o"), made("h"));
-            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report, without: args.get("--without") };
+            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report, without: args.get("--without"), processor: &processor };
             build(&workspace, &roots, &exports, &out)?;
         }
         if has_main {
@@ -108,6 +109,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
     }
     let path = args.one()?;
     let work = project::work(args)?;
+    let processor = processor::chosen(args.get("--processor"), work[0].project.as_ref())?;
     let (roots, workspace) = (&work[0].roots, Workspace::new(args.get("--cache").map(Path::new), work[0].cache())?);
     if args.exports.is_empty() {
         let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
@@ -128,7 +130,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
     let obj = args.get("--obj").ok_or("missing --obj")?;
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
-    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report, without: args.get("--without") };
+    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report, without: args.get("--without"), processor: &processor };
     build(&workspace, roots, &exports, &out)
 }
 
@@ -155,7 +157,7 @@ fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>,
     Ok(())
 }
 
-struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a>, without: Option<&'a str> }
+struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a>, without: Option<&'a str>, processor: &'a str }
 
 /// How much of what the optimizer says is printed.
 #[derive(Clone, Copy, PartialEq)]
@@ -186,12 +188,12 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
     for why in failed.into_iter().filter_map(Result::err) { eprintln!("{why}") }
     match out.report {
         Reporting::Nothing => {}
-        Reporting::Short => print!("\n{}", report::short(&reports)),
+        Reporting::Short => print!("\n{}{}", report::short(&reports), processor::says(out.processor)),
         Reporting::One(name) => match reports.iter().find(|r| r.path == name || r.name == name) {
-            Some(r) => print!("\n{}", r.long()),
+            Some(r) => print!("\n{}{}", r.long(), processor::says(out.processor)),
             None => return Err(format!("--report={name}: there is no such function here. The report is about {}", reports.iter().map(|r| r.path.as_str()).collect::<Vec<_>>().join(", "))),
         },
-        Reporting::Json => print!("{}", report::json(&reports)),
+        Reporting::Json => print!("{}", report::json(&reports, out.processor)),
     }
     Ok(())
 }

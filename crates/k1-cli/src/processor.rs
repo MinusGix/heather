@@ -2,6 +2,7 @@
 mod measure;
 mod profile;
 
+use super::project::Project;
 use profile::Profile;
 use std::fmt::Write;
 
@@ -9,6 +10,27 @@ use std::fmt::Write;
 fn about(what: &str) -> Option<String> {
     let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
     text.lines().find_map(|l| { let (key, value) = l.split_once(':')?; (key.trim() == what).then(|| value.trim().to_owned()) })
+}
+
+/// The profile that a build chooses by. The option is before the project's line, and without either it is the usual one, which is
+/// the same on every computer. When the optimizer asks the model, `Profile::speeds` has the numbers for Heather.
+pub fn chosen(option: Option<&str>, project: Option<&Project>) -> Result<String, String> {
+    let of_project = || project.and_then(|p| Some((p, p.processor.as_ref()?)));
+    match (option, of_project()) {
+        (Some(name), _) => Profile::named(name).map(|_| name.to_owned()),
+        (None, Some((project, text))) => {
+            // A file is beside heather.toml, wherever the command is started.
+            let file = project.dir.join(&text.text);
+            let name = if file.is_file() { file.display().to_string() } else { text.text.clone() };
+            Profile::named(&name).map(|_| text.text.clone()).map_err(|e| project.refuse(text, &e))
+        }
+        (None, None) => Ok(profile::USUAL.into()),
+    }
+}
+
+/// What a report says about it.
+pub fn says(name: &str) -> String {
+    format!("costs of each thing: {name}{}. No choice rests on them yet\n", if name == profile::USUAL { ", the usual profile" } else { "" })
 }
 
 pub fn run(args: &super::Args) -> Result<(), String> {
@@ -44,7 +66,7 @@ pub fn run(args: &super::Args) -> Result<(), String> {
     for (what, numbers) in rows {
         let _ = match numbers { None => writeln!(said, "{what}"), Some([here, there]) => writeln!(said, "{what:34}{here:>8}  {there}") };
     }
-    println!("{said}\nIn Heather: {}\nwrote {out}, which has every number and what each loop took", now.speeds());
+    println!("{said}\nIn Heather: {}\nwrote {out}, which has every number and what each loop took\nIn a project, `processor = \"{out}\"` under [build] names it", now.speeds());
     if restless > cycles.len() / 4 { println!("In {restless} of {} loops the runs differ by more than a tenth, so something else is busy here. Try again when it is quiet, and see whether the numbers stay", cycles.len()) }
     Ok(())
 }
