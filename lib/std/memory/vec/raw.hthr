@@ -24,12 +24,12 @@ struct RawVec<A> {
     // And how many of them are used, from the first one on.
     used: ℕ,
     fits: used <= room,
-    filled: ∀ i: ℕ, i < used → places.Written(i),
+    filled: ∀ i < used, places.Written(i),
 }
 
 // # A larger block
 // The first `n` items go there. The old block isn't used after that.
-fn moved_over<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, filled: ∀ i: ℕ, i < n → old.Written(i)) → Slots<A, more> {
+fn moved_over<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, filled: ∀ i < n, old.Written(i)) → Slots<A, more> {
     let mut new := Slots::new<A, more>();
     for i in n {
         new.set(i, old.get(i, filled(i, by omega)), by omega);
@@ -37,10 +37,10 @@ fn moved_over<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, 
     new
 }
 
-theorem moved_over_look<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, filled: ∀ i: ℕ, i < n → old.Written(i), j: ℕ, low: j < n): moved_over(room, old, n, more, fits, filled).look(j) = old.look(j) {
+theorem moved_over_look<A>(room: ℕ, old: Slots<A, room>, n, more: ℕ, fits: n <= more, filled: ∀ i < n, old.Written(i), j: ℕ, low: j < n): moved_over(room, old, n, more, fits, filled).look(j) = old.look(j) {
     have all := Loop::keeps(
-        moved_over::loop(room, old, n, more, fits, filled), λ i new => ∀ j: ℕ, j < i → new.look(j) = old.look(j), (0, Slots::new<A, more>()),
-        Q = λ new => ∀ j: ℕ, j < n → new.look(j) = old.look(j),
+        moved_over::loop(room, old, n, more, fits, filled), λ i new => ∀ j < i, new.look(j) = old.look(j), (0, Slots::new<A, more>()),
+        Q = λ new => ∀ j < n, new.look(j) = old.look(j),
         start = λ j none => false_elim(by omega),
         round = λ i new more_ so_far j low => {
             rw(Slots::look_set(new, i, old.get(i, filled(i, by omega)), by omega, j));
@@ -186,7 +186,7 @@ instance<A, I: Operator::Position> Operator::Store<RawVec<A>, I, A> {
 
 // # What it stands for
 // A list of the same length with the same items is the one that the places stand for. All of the theorems below use this.
-theorem items_are<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i: ℕ, i < n → Bool::IsTrue(look(i).is_some()), xs: List<A>, long: xs.len() = n, same: ∀ i: ℕ, i < n → xs.get(i) = look(i)): items_of(look, n) = xs {
+theorem items_are<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i < n, look(i).is_some().IsTrue(), xs: List<A>, long: xs.len() = n, same: ∀ i < n, xs.get(i) = look(i)): items_of(look, n) = xs {
     have ⟨length, there⟩ := items_nth(look, n, filled);
     ext_nth(items_of(look, n), xs, length.trans(long.symm), λ i low => {
         have below: i < n := by omega;
@@ -195,7 +195,7 @@ theorem items_are<A>(look: ℕ → Option<A>, n: ℕ, filled: ∀ i: ℕ, i < n 
 }
 
 namespace RawVec<A> {
-    theorem all_there(v: RawVec<A>): v.view().items.len() = v.used ∧ ∀ i: ℕ, i < v.used → v.view().items.get(i) = v.places.look(i) { items_nth(v.places.look, v.used, v.filled) }
+    theorem all_there(v: RawVec<A>): v.view().items.len() = v.used ∧ ∀ i < v.used, v.view().items.get(i) = v.places.look(i) { items_nth(v.places.look, v.used, v.filled) }
 
     theorem view_new: new<A>().view() = Vec::new() { Refl() }
 
@@ -291,12 +291,12 @@ namespace RawVec<A> {
             have is: v.places.look(v.used - 1) = Some(x) := Slots::look_get(v.places, v.used - 1, _);
             have next: v.used = Succ(v.used - 1) := by omega;
             have all: v.view().items = items_of(v.places.look, v.used - 1) ++ [x] := cong(items_of(v.places.look), _, _, next).trans(items_next(v.places.look, v.used - 1, x, is));
-            have split: List::split_last(v.view().items) = (items_of(v.places.look, v.used - 1), Some(x)) := cong(List::split_last, _, _, all).trans(List::split_last_append(_, x));
+            have split: v.view().items.split_last() = (items_of(v.places.look, v.used - 1), Some(x)) := cong(List::split_last, _, _, all).trans(List::split_last_append(_, x));
             ⟨cong(λ s => s.snd, _, _, split).symm, cong(λ s => Vec::mk(s.fst), _, _, split).symm⟩
         } else {
             have none: v.used = 0 := by omega;
             have all: v.view().items = [] := cong(items_of(v.places.look), _, _, none);
-            have split: List::split_last(v.view().items) = ([], None) := cong(List::split_last, _, _, all);
+            have split: v.view().items.split_last() = ([], None) := cong(List::split_last, _, _, all);
             ⟨cong(λ s => s.snd, _, _, split).symm, cong(Vec::mk, _, _, all.trans(cong(λ s => s.fst, _, _, split).symm))⟩
         }
     }
