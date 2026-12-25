@@ -23,7 +23,7 @@ A small change in `json_scan` compiles it once, and `--report` says what a call 
 
 ## Log
 
-- 2026-12-25: With kept answers and routines that are compiled by themselves, what is left of a build after an edit is mostly this. `cat` of `crates/k1-cli/tests/objects.rs`, another number in `main`,
+- 2026-12-25: With kept answers and routines that are compiled by themselves, what is left of a build after an edit is mostly this. `cat` of `crates/k1-cli/tests/executables_with_files.rs`, another number in `main`,
   four cores: 10 s before `main` was too much for one proof, and 20 s since. The profile has two rounds: opening the library, reading `main` and asking for the tables twice, 4.7 s until the kernel gives up on
   `main` after 100 million steps, and then 2 s for `main` with a routine cut out.
 

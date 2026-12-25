@@ -1,0 +1,434 @@
+//! Programs that `heather build` makes without a linker: their output, input, arguments and status, and what is
+//! refused. What they do is proved. These check what the proof assumes about Linux.
+mod place;
+use place::{IMPORTS, Place};
+use std::{fs, os::{fd::OwnedFd, unix::{net::UnixDatagram, process::CommandExt}}, process::{Command, Stdio}};
+
+/// The types of a function say which way it goes, and the output says which way
+/// it went.
+const PRINTS: &str = r#"import std::std;
+import std::world::output;
+
+fn greet<F: Send>(out: &mut F, loud: Bool) { let _ := out.send(if loud { b"HELLO\n" } else { b"hello\n" }); }
+
+fn dots(out: &mut Output) { for _ in b"abc" { let _ := out.send(b"."); } }
+
+fn main(errors: &mut Errors, out: &mut Output) → u8 {
+    dots(&mut out);
+    greet(&mut out, true);
+    greet(&mut errors, false);
+    match out.send(b"end\n") {
+        Answer::did(n) => if n == 4 { BitVec::resize(n + 196, 8) } else { 2 },
+        Answer::interrupted => 1,
+        Answer::failed(why) => BitVec::resize(why.number, 8),
+    }
+}
+"#;
+
+#[test]
+fn a_main_becomes_a_program_without_a_linker() {
+    let at = Place::new("program");
+    at.write("prints.hthr", PRINTS);
+    let said = at.beside(&["build", "prints.hthr", "--proof", "proof.hthr"]);
+    // The first build after a change of the compiler also says that it checks the compiler.
+    assert!(said.contains("Proved: when Linux starts the program, ") && said.contains("\nwrote prints, proof.hthr\n"), "{said}");
+    let start = |to: Stdio| Command::new(at.0.join("prints")).env_clear().stdout(to).stderr(Stdio::piped()).output().unwrap();
+    let out = start(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));
+    // The answer of Linux decides, and here it says that there is no room.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(start(full.into()).status.code(), Some(28));
+    // The proof is about these bytes, from the first instruction to the exit status.
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let proof = at.read("proof.hthr");
+    assert!(proof.contains("theorem made: whole.Made(main, file)"), "{proof}");
+    at.write("wrong.hthr", &proof.replacen("\\x7f\\x45", "\\x7f\\x46", 1));
+    let (good, said) = at.heather(&["check", "wrong.hthr"]);
+    assert!(!good, "{said}");
+}
+
+/// Parts of a buffer, and `send_all`, which is two loops.
+const SENDS: &str = r#"import std::std;
+import std::world::linux;
+import std::world::output;
+
+fn main(out: &mut Output, errors: &mut Errors) → u8 {
+    let t := b"Hello\n";
+    let n := errors.call(t);
+    let _ := errors.call(t.drop((n - 3).toNat()));
+    let _ := errors.call(t.drop((n - 5).toNat()).take((n - 5).toNat()));
+    let _ := errors.call(t.drop((n + 1).toNat()));
+    let _ := errors.call(t.take((n + 1).toNat()));
+    match File::send_all(&mut out, b"TEXT") {
+        Ok(_) => 0,
+        Err(why) => BitVec::resize(why.number, 8),
+    }
+}
+"#;
+
+#[test]
+fn a_text_is_sent_to_its_end_or_the_program_knows_why() {
+    let at = Place::new("sends");
+    let text: String = (0..60).map(|i| format!("line {i:02} of a longer text\n")).collect();
+    at.write("sends.hthr", &SENDS.replace("TEXT", &text.replace('\n', "\\n")));
+    at.beside(&["build", "sends.hthr"]);
+    let out = Command::new(at.0.join("sends")).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), text.as_bytes(), &b"Hello\nlo\neHello\n"[..]));
+    // The file may have one block of 512 or 1024 bytes. So Linux takes a part of the text. The program asks it to
+    // take the rest, and the answer to that is the error 27.
+    let cut = Command::new("sh").current_dir(&at.0).args(["-c", "trap '' XFSZ; ulimit -f 1; exec ./sends > cut 2> /dev/null"]).status().unwrap();
+    let there = at.read("cut");
+    assert!(cut.code() == Some(27) && [512, 1024].contains(&there.len()) && text.starts_with(&there), "{cut} {}", there.len());
+}
+
+/// A small `cat`, with the page of the input. It ends with the number of what went wrong.
+const PASSES: &str = r#"import std::std;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::world::read;
+
+fn pass<R: Read>(input: &mut R, out: &mut Output) → Result<Unit, Error> {
+    for piece in &mut input {
+        out.write(piece?)?;
+    }
+    Ok(())
+}
+
+fn main(errors: &mut Errors, input: &mut Input<File<StandardInput>>, out: &mut Output) → u8 {
+    match pass(&mut input, &mut out) {
+        Ok(_) => 0,
+        Err(why) => {
+            let _ := errors.write(b"it stopped\n");
+            BitVec::resize(why.number, 8)
+        },
+    }
+}
+"#;
+
+#[test]
+fn a_program_reads_its_input_to_the_end() {
+    let at = Place::new("reads");
+    at.write("passes.hthr", PASSES);
+    at.beside(&["build", "passes.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let start = |program: &str, input: Stdio| Command::new(at.0.join(program)).stdin(input).output().unwrap();
+    // One byte, exactly a page, one more, and several pages.
+    for size in [0, 1, 4096, 4097, 50_000] {
+        let text: Vec<u8> = (0..size).map(|i: u32| (i * i % 251) as u8).collect();
+        fs::write(at.0.join("text"), &text).unwrap();
+        let out = start("passes", fs::File::open(at.0.join("text")).unwrap().into());
+        assert!(out.status.code() == Some(0) && out.stdout == text && out.stderr.is_empty(), "{size}: {}", out.status);
+    }
+    // Linux can't read a directory like a file. That is the error 21.
+    let out = start("passes", fs::File::open(&at.0).unwrap().into());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(21), &b""[..], &b"it stopped\n"[..]));
+    // Nor is there room on this device. That is the error 28, and the loop is left.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("passes")).stdin(fs::File::open(at.0.join("text")).unwrap()).stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stderr), (Some(28), &b"it stopped\n"[..]));
+    // Pieces come as they are written, and not when there is a whole page.
+    let slow = Command::new("sh").current_dir(&at.0).args(["-c", "(printf one; sleep 0.2; printf two) | ./passes"]).output().unwrap();
+    assert_eq!((slow.status.code(), &*slow.stdout), (Some(0), &b"onetwo"[..]));
+    // Any `R: Read` will do, and nothing else is needed.
+    at.write("lines.hthr", "import std::std;\nimport std::word;\nimport std::world::read;\n\nfn main<R: Read>(input: &mut R) → u8 {\n    let mut n: u64 := 0;\n    for piece in &mut input {\n        match piece {\n            Ok(t) => { for b in t { if b = 10 { n := n + 1; } } },\n            Err(_) => {},\n        }\n    }\n    BitVec::resize(n, 8)\n}\n");
+    at.beside(&["build", "lines.hthr"]);
+    fs::write(at.0.join("text"), "a line\n".repeat(1234)).unwrap();
+    assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
+}
+
+/// Prints each argument on a line of its own.
+const SAYS: &str = r#"import std::std;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
+    for a in args {
+        out.write(a)?;
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+"#;
+
+#[test]
+fn a_program_takes_its_arguments_apart() {
+    let at = Place::new("apart");
+    at.write("copies.hthr", "import std::std;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → Result<u8, Error> {
+    match args {
+        [from, to] => {
+            out.write(from)?;
+            out.write(b\" to \")?;
+            out.write(to)?;
+            Ok(0)
+        },
+        [name] => {
+            out.write(name)?;
+            Ok(1)
+        },
+        _ => Ok(2),
+    }
+}
+");
+    at.beside(&["build", "copies.hthr"]);
+    for (args, status, said) in [(&["a", "bc"][..], 0, "a to bc"), (&["", ""], 0, " to "), (&["a"], 1, "a"), (&[], 2, ""), (&["a", "b", "c"], 2, "")] {
+        let out = Command::new(at.0.join("copies")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
+    }
+    // The rest can be gone through, as a pattern names it or as `drop` gives it.
+    at.write("rest.hthr", "import std::world;
+
+fn main<O: Write>(args: List<Text>, out: &mut O) → Result<u8, Error> {
+    match args {
+        [word, ..names] => {
+            for name in names {
+                out.write(word)?;
+                out.write(name)?;
+            }
+            for name in args.drop(2) { out.write(name)?; }
+            Ok(0)
+        },
+        _ => Ok(2),
+    }
+}
+");
+    at.beside(&["build", "rest.hthr"]);
+    for (args, status, said) in [(&["-", "a", "bc", ""][..], 0, "-a-bc-bc"), (&["-", "a"], 0, "-a"), (&["-"], 0, ""), (&[], 2, "")] {
+        let out = Command::new(at.0.join("rest")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
+    }
+}
+
+#[test]
+fn a_program_gets_its_arguments() {
+    let at = Place::new("arguments");
+    at.write("says.hthr", SAYS);
+    at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let long = "x".repeat(100_000);
+    let many: Vec<_> = (0..3000).map(|i| i.to_string()).collect();
+    // The texts lie in any order for the program, and nobody says where the last one ends.
+    let cases: [&[&str]; 5] = [&[], &["a", "bc", "", "three words", "\u{e4}\n", ""], &["", "", ""], &[&long, "short"], &many.iter().map(String::as_str).collect::<Vec<_>>()];
+    for args in cases {
+        for clear in [false, true] {
+            let mut says = Command::new(at.0.join("says"));
+            if clear { says.env_clear(); }
+            let out = says.args(args).output().unwrap();
+            assert!(out.status.success() && out.stdout == args.iter().map(|a| format!("{a}\n")).collect::<String>().into_bytes(), "{} arguments: {}", args.len(), out.status);
+        }
+    }
+    // One line about a full disk, and not one for each argument: after the first trouble nothing more is written.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("says")).args(["a", "b"]).stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stderr)), (Some(1), format!("{}: no space left\n", at.0.join("says").display()).into()));
+    // With all else that a program can get, in another order, and for any types. Its own memory comes first in the call then.
+    let imports = SAYS.split("fn main").next().unwrap().trim_end();
+    at.write("all.hthr", &format!("{imports}
+import std::world::read;
+import std::world::copy;
+import std::world::write;
+
+fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<Text>, out: &mut O) → u8 {{
+    for a in args {{ let _ := errors.write(a); }}
+    let _ := copy(&mut input, &mut out);
+    BitVec::ofNat(args.len())
+}}
+"));
+    at.beside(&["build", "all.hthr"]);
+    at.write("text", "from the input\n");
+    let out = Command::new(at.0.join("all")).args(["one", "two"]).stdin(fs::File::open(at.0.join("text")).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"from the input\n"[..], &b"onetwo"[..]));
+}
+
+/// An `Err` that `main` returns is a line on the errors, and the status 1.
+#[test]
+fn a_program_says_what_went_wrong() {
+    let at = Place::new("fails");
+    let imports = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::output;\nimport std::world::text;\n\n";
+    at.write("says.hthr", &format!("{imports}fn main(out: &mut Output) → Result<Unit, Error> {{ out.write(b\"Hello!\\n\") }}\n"));
+    at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let says = |out: Stdio| Command::new(at.0.join("says")).stdout(out).output().unwrap();
+    let out = says(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(0), &b"Hello!\n"[..], &b""[..]));
+    let out = says(fs::OpenOptions::new().write(true).open("/dev/full").unwrap().into());
+    assert_eq!((out.status.code(), String::from_utf8_lossy(&out.stderr)), (Some(1), format!("{}: no space left\n", at.0.join("says").display()).into()));
+    // The number of an error can be any word, and it is written without zeros in front. Here `main` has a status and `errors` too.
+    at.write("numbers.hthr", &format!("{imports}fn main(args: List<Text>, errors: &mut Errors) → Result<u8, Error> {{
+    let mut n: u64 := 0;
+    for a in args {{ n := n * 10 + (BitVec::ofNat(a.len()): u64); }}
+    if n = 7 {{ Ok(7) }} else {{ Err(Error {{ number: n - 1 }}) }}
+}}\n"));
+    at.beside(&["build", "numbers.hthr"]);
+    for (lengths, status, line) in [(&[7][..], 7, ""), (&[], 1, "error 18446744073709551615\n"), (&[1], 1, "impossible answer\n"), (&[3], 1, "no such file\n"), (&[8], 1, "error 7\n"), (&[1, 0, 0, 2], 1, "error 1001\n")] {
+        let out = Command::new(at.0.join("numbers")).arg0("numbers").args(lengths.iter().map(|&n| "x".repeat(n))).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(status), &*(if line.is_empty() { String::new() } else { format!("numbers: {line}") })));
+    }
+}
+
+#[test]
+fn a_program_chooses_its_status_for_an_error() {
+    let at = Place::new("failed");
+    let says = "import std::std;\nimport std::word;\nimport std::world::error;\nimport std::world::output;\nimport std::world::text;\n
+fn main(out: &mut Output) → Result<Unit, Error> { out.write(b\"Hello!\\n\") }\n\n";
+    // What a program has under `main::` for itself is its own matter.
+    at.write("says.hthr", &format!("{says}namespace main {{\n    fn failed() → u8 {{ 2 }}\n\n    fn twice(n: u8) → u8 {{ n + n }}\n\n    fn greeting() → Text {{ b\"Hello!\" }}\n}}\n"));
+    at.beside(&["build", "says.hthr"]);
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let out = Command::new(at.0.join("says")).arg0("says").stdout(full).output().unwrap();
+    assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(2), "says: no space left\n"));
+    for (more, why) in [
+        ("fn main::fialed() → u8 { 2 }", "nothing asks for `main::fialed`\nThe exit status for an `Err` is 1, or what `fn main::failed() → u8` gives"),
+        ("fn main::failed() → u64 { 2 }", "`main::failed` takes nothing and gives a `u8`"),
+    ] {
+        at.write("other.hthr", &format!("{says}{more}\n"));
+        let (good, said) = at.heather(&["build", "other.hthr"]);
+        assert!(!good && said.contains(why), "{said}");
+    }
+}
+
+/// What a program writes waits in a page, and at the end the rest goes out. A socket for messages gets one for each call of
+/// Linux.
+#[test]
+fn the_output_of_a_program_waits_in_a_page() {
+    let at = Place::new("paged");
+    at.write("marks.hthr", r#"import std::world;
+
+// Each piece of the input with a mark behind it, then the arguments, and how many bytes there were.
+fn main(args: List<Text>, input: &mut impl Read, out: &mut impl Write) → Result<Unit, Error> {
+    let mut n: u64 := 0;
+    for piece in &mut input {
+        let t := piece?;
+        n := n + BitVec::ofNat(t.len());
+        out.write(t)?;
+        out.write(b"|")?;
+    }
+    for a in args { out.write(f"{a}\n")?; }
+    out.write(f"{n} bytes\n")
+}
+"#);
+    at.write("hello.hthr", "import std::world;\n\nfn main<W: Write>(out: &mut W) { let _ := out.write(b\"Hello!\\n\"); }\n");
+    at.beside(&["build", "marks.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    at.beside(&["build", "hello.hthr"]);
+    // Here nothing comes from outside. The kernel could run it to see what it gives, and that would take too long.
+    at.write("many.hthr", r#"import std::world;
+
+fn main(out: &mut impl Write) → Result<Unit, Error> {
+    let mut i: u64 := 0;
+    while i < 3000 {
+        out.write(b"Hello!\n")?;
+        i := i + 1;
+    }
+    Ok(())
+}
+"#);
+    at.beside(&["build", "many.hthr"]);
+    let out = Command::new(at.0.join("many")).output().unwrap();
+    assert_eq!((out.status.code(), out.stdout), (Some(0), b"Hello!\n".repeat(3000)));
+    at.write("roses", &"a rose is a rose\n".repeat(9000));
+    let marks = |to: Stdio| {
+        let mut run = Command::new(at.0.join("marks"));
+        run.arg0("marks").args(["one", "", "two"]).stdin(fs::File::open(at.0.join("roses")).unwrap()).stdout(to).stderr(Stdio::piped());
+        run
+    };
+    let (here, there) = UnixDatagram::pair().unwrap();
+    here.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+    let mut child = marks(OwnedFd::from(there).into()).spawn().unwrap();
+    let text = fs::read(at.0.join("roses")).unwrap();
+    let whole = [text.chunks(1 << 16).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n153000 bytes\n".to_vec()].concat();
+    let mut sent: Vec<Vec<u8>> = Vec::new();
+    while sent.concat().len() < whole.len() {
+        let mut message = vec![0; 2 * 4096];
+        let size = here.recv(&mut message).unwrap();
+        sent.push(message[..size].to_vec());
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(sent, whole.chunks(4096).map(<[u8]>::to_vec).collect::<Vec<_>>());
+    // Trouble with what waited is told, also if `main` doesn't look at it.
+    let full = || fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    for mut run in [marks(full().into()), { let mut run = Command::new(at.0.join("hello")); run.arg0("marks").stdout(full()); run }] {
+        let out = run.output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stderr)), (Some(1), "marks: no space left\n"));
+    }
+    let out = Command::new(at.0.join("hello")).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout), (Some(0), &b"Hello!\n"[..]));
+}
+
+/// A name that no `import` takes.
+#[test]
+fn a_file_can_be_called_like_a_word_of_the_language() {
+    let at = Place::new("names");
+    for name in ["by", "match", "two words"] {
+        at.write(&format!("{name}.hthr"), "import std::word;\nfn main() → u8 { 7 }\n");
+        at.beside(&["build", &format!("{name}.hthr")]);
+        assert_eq!(Command::new(at.0.join(name)).status().unwrap().code(), Some(7));
+    }
+    let (good, said) = at.heather(&["build", "by.hthr", "--proof", "p.hthr"]);
+    assert!(!good && said.contains("it needs a name that `import` takes"), "{said}");
+}
+
+#[test]
+fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
+    let at = Place::new("mains");
+    let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
+    for (before, main, args, why) in [
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`"),
+        ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
+        ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
+        ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
+        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"),
+        (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
+        ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
+        // Not that there is no `main`.
+        ("", "fn main() → u8 { 42 as u8 }", &[], "expected"),
+        ("", "fn main() {}", &["--obj", "f.o"], "--obj is for an object file, and no function is exported"),
+        ("", "fn f(n: u64) → u64 { n }", &["--export", "f", "--out", "f"], "--out is for a program"),
+        ("", "fn f(out: &mut Output) { let _ := out.send(b\"a\"); }", &["--export", "f", "--obj", "f.o"], "only a program can lend it `out: &mut Output`"),
+        ("", "fn main() {}", &["--out", "f.hthr"], "overwrite"),
+    ] {
+        at.write("f.hthr", &format!("{IMPORTS}import std::std;\nimport std::world::output;\nimport native::native::{{ Native }};\nimport native::lent;\n{before}{main}\n"));
+        let (good, said) = at.heather(&[&["build", "f.hthr"], args].concat());
+        assert!(!good && said.contains(why), "{main}\n{said}");
+    }
+}
+
+#[test]
+fn wrong_requests_are_refused() {
+    let at = Place::new("requests");
+    let source = format!("{IMPORTS}fn more(n: Nat) → Nat {{ Succ(n) }}\nfn inc(x: u8) → u8 {{ x + 1 }}\nfn double(x: u8) → u8 {{ x + x }}\nspec fn next(x: u8) → u8 {{ x + 1 }}\nfn calls(x: u8) → u8 {{ next(x) }}\nfn unused(xs: List<Nat>, x: u8) → u8 {{ x }}\nfn assumes(x: u8, h: 1 < 2) → u8 {{ x }}\nfn small(x: u8, h: next(x) < 9) → u8 {{ x }}\n");
+    at.write("axiom.hthr", &format!("{IMPORTS}axiom trusted: Nat;\nfn inc(x: u8) → u8 {{ x + 1 }}\n"));
+    at.write("f.hthr", &source);
+    at.write("f.o", "saved");
+    for (args, why) in [
+        (&["--export", "more", "--obj", "f.o"][..], "Use a word, such as `u64`"),
+        (&["--export", "next", "--obj", "f.o"], "cannot compile next: `read` can't make code for `next`: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "calls", "--obj", "f.o"], "cannot compile calls: `read` can't make code for `next`: it is a `spec fn`, which is only for proofs"),
+        (&["--export", "unused", "--obj", "f.o"], "a call can't pass `xs: List<Nat>`, and it says nothing about the other arguments"),
+        (&["--export", "assumes", "--obj", "f.o"], "a call can't pass `h: 1 < 2`, and it says nothing about the other arguments"),
+        (&["--export", "double", "--obj", "f.o"], "C has another meaning for this name"),
+        (&["--export", "ince", "--obj", "f.o"], "Did you mean `inc`?"),
+        (&["--export", "inc", "--obj", "f.o", "--header", "f.o"], "distinct"),
+        (&["--export", "inc", "--obj", "f.hthr"], "overwrite"),
+    ] {
+        let (good, said) = at.heather(&[&["build", "f.hthr"], args].concat());
+        assert!(!good && said.contains(why), "{args:?}\n{said}");
+    }
+    let (good, said) = at.heather(&["build", "axiom.hthr", "--export", "inc", "--obj", "f.o"]);
+    assert!(!good && said.contains("axiom.hthr has the axiom `trusted`"), "{said}");
+    // It shows every error, and counts no file that isn't there.
+    at.write("wrong.hthr", &format!("{IMPORTS}fn inc(x: u8) → u8 {{ true }}\nfn dec(x: u8) → u8 {{ false }}\n"));
+    let (good, said) = at.heather(&["build", "wrong.hthr", "--export", "inc", "--obj", "f.o"]);
+    assert!(!good && said.matches(": error: ").count() == 2 && said.trim_end().ends_with("\n2 errors in 1 file"), "{said}");
+    // A precondition may mention a `spec fn`.
+    let (good, said) = at.heather(&["build", "f.hthr", "--export", "small", "--obj", "small.o"]);
+    assert!(good, "{said}");
+    // Whatever goes wrong, the files that are there stay.
+    assert_eq!((at.read("f.hthr"), at.read("f.o")), (source, "saved".into()));
+}

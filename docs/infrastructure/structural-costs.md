@@ -39,7 +39,7 @@ of the first part.
 | **`heather build`** | | |
 | one function, `(x + y) / 2` | 2.0 | 3.9 |
 | the program that writes `Hello!` | 2.2 | 4.3 |
-| `cat` with error messages, 15 routines ([objects.rs](../../crates/k1-cli/tests/objects.rs)), nothing changed. It was 23 | 0.2 | 0.4 |
+| `cat` with error messages, 15 routines ([executables_with_files.rs](../../crates/k1-cli/tests/executables_with_files.rs)), nothing changed. It was 23 | 0.2 | 0.4 |
 | the same after a change in `main`, in a text, or in a function that it calls. It was 23 | 10 to 11 | 17 to 18 |
 | a function with a type error | 1.2 | 2.7 |
 | **A test while working on the checker** | | |

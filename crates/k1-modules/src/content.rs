@@ -55,13 +55,16 @@ impl<'a> Contents<'a> {
 
     /// Compare all imports that a module has loaded. Whoever takes something
     /// from the kernel of that module has to ask this first.
-    pub fn check(&self, m: &Module) -> Result<()> {
+    ///
+    /// `compared` says of which slots that is known: this kernel is a copy of one that was
+    /// compared with them, and what is in a slot never changes.
+    pub fn check(&self, m: &Module, compared: &[bool]) -> Result<()> {
         let _phase = trace::phase("compare imports");
         let arena = m.arena();
         let mut speller = arena.speller();
         let mut slot = 0;
         while let Some(Row { segment, local }) = self.rows.get(slot) {
-            if arena.is_vacant(slot as u32) { slot += 1; continue }
+            if arena.is_vacant(slot as u32) || compared.get(slot) == Some(&true) { slot += 1; continue }
             let width = segment.width(*local);
             write(&mut speller, slot..slot + width, false, self.names, |i| self.rows[i].hash())?;
             // Many modules import the same, and only the first one needs a hash.

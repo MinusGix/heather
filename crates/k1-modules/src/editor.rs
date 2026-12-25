@@ -335,7 +335,7 @@ impl EditorSession {
         let mut probe = DemandProbe { slots: from.slots.clone(), asked: false };
         let mut found = run(from.root, &mut from.module(), &mut probe);
         if probe.asked && !stop.asked() {
-            let fork = Fork { module: from.module(), slots: from.slots.clone(), next: from.root };
+            let fork = Fork { module: from.module(), slots: from.slots.clone(), compared: vec![], next: from.root };
             let mut ast = ast.clone();
             ast.roots.clone_from(&roots);
             found = upstream.within(text, &ast, &[], state.start.scope.as_ref(), Some(fork), run);
@@ -440,7 +440,7 @@ impl EditorSession {
             Some(done) => done,
             None if stop.asked() => return Ok(()),
             None => {
-                let fork = plan.as_ref().map(|p| Fork { module: p.from.module(), slots: p.from.slots.clone(), next: p.from.root });
+                let fork = plan.as_ref().map(|p| Fork { module: p.from.module(), slots: p.from.slots.clone(), compared: vec![], next: p.from.root });
                 // A fork that has to begin again begins at the first declaration.
                 let forked = std::cell::Cell::new(fork.is_some());
                 upstream.within(text, &ast, &own, start.scope.as_ref(), fork, |_, m, load| run(m, load, plan.as_ref().filter(|_| forked.replace(false))))
