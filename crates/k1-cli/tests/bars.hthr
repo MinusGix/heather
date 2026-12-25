@@ -137,21 +137,21 @@ theorem left_out(k, n: ℕ, h: k < n): ∥k < Succ(n)∥ { kept() }
 
 // ## Lists
 
-theorem place(xs: List<ℕ>, i: ℕ, p, q: i < len(xs)): at(xs, i, p) = at(xs, i, q) { Refl() }
+theorem place(xs: List<ℕ>, i: ℕ, p, q: i < xs.len()): at(xs, i, p) = at(xs, i, q) { Refl() }
 
-fn Sorted(xs: List<ℕ>) → Sort { ∀ j < len(xs), ∀ i <= j, xs[i] <= xs[j] }
+fn Sorted(xs: List<ℕ>) → Sort { ∀ j < xs.len(), ∀ i <= j, xs[i] <= xs[j] }
 
-// `Sorted` finds its own proof of `i < len(xs)`, and here is another one.
-theorem from_sorted(xs: List<ℕ>, sorted: Sorted(xs), i, j: ℕ, h: j + 1 < len(xs), less: i < j): xs[i] <= xs[j] { sorted(j, by omega, i, by omega) }
+// `Sorted` finds its own proof of `i < xs.len()`, and here is another one.
+theorem from_sorted(xs: List<ℕ>, sorted: Sorted(xs), i, j: ℕ, h: j + 1 < xs.len(), less: i < j): xs[i] <= xs[j] { sorted(j, by omega, i, by omega) }
 
-theorem by_a_rule_for_lists(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 3, k: ℕ, l: k + 1 < len(xs)): xs[k] + 1 = 4 {
+theorem by_a_rule_for_lists(xs: List<ℕ>, h: ∀ i < xs.len(), xs[i] = 3, k: ℕ, l: k + 1 < xs.len()): xs[k] + 1 = 4 {
     rw(h);
     Refl()
 }
 
-theorem by_ground_for_lists(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] = 3, k: ℕ, l: k + 1 < len(xs)): xs[k] + 1 = 4 { by ground(h) }
+theorem by_ground_for_lists(xs: List<ℕ>, h: ∀ i < xs.len(), xs[i] = 3, k: ℕ, l: k + 1 < xs.len()): xs[k] + 1 = 4 { by ground(h) }
 
-theorem moved_in_a_list(xs: List<ℕ>, i, j: ℕ, a: i < len(xs), b: j < len(xs), same: i = j): xs[i] = xs[j] {
+theorem moved_in_a_list(xs: List<ℕ>, i, j: ℕ, a: i < xs.len(), b: j < xs.len(), same: i = j): xs[i] = xs[j] {
     rw(same);
     Refl()
 }
@@ -164,20 +164,22 @@ theorem moved_with_its_reason(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, p:
 
 // The same if the proof is a `have` in the statement.
 theorem moved_with_a_have(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, p: ℕ, there: i < n, inside: p + 1 < n, same: p = i):
-    { have low: p < n := by omega; f(p, low) } = f(i, there)
-{
-    rw(same);
-    Refl()
-}
+    {
+        have low: p < n := by omega;
+        f(p, low)
+    } = f(i, there) {
+        rw(same);
+        Refl()
+    }
 
 theorem moved_past_another(n: ℕ, f: (k: ℕ) → ∥0 < n∥ → ℕ, i, p: ℕ, inside: p + 1 < n, same: p = i): f(p, (by omega: 0 < n)) = f(i, (by omega: 0 < n)) {
     rw(same);
     Refl()
 }
 
-theorem moved_in_a_list_by_ground(xs: List<ℕ>, i, j: ℕ, a: i < len(xs), b: j < len(xs), same: i = j): xs[i] = xs[j] { by ground }
+theorem moved_in_a_list_by_ground(xs: List<ℕ>, i, j: ℕ, a: i < xs.len(), b: j < xs.len(), same: i = j): xs[i] = xs[j] { by ground }
 
-theorem with_an_open_place(xs: List<ℕ>, i: ℕ, there: ∥i < len(xs)∥): xs[i] = at(xs, i, there) { Refl() }
+theorem with_an_open_place(xs: List<ℕ>, i: ℕ, there: ∥i < xs.len()∥): xs[i] = at(xs, i, there) { Refl() }
 
 // Whatever made the second proof, also with a universe in it that nothing fixes yet.
 theorem mapped(v: [ℕ; 4], i: ℕ, p: i < 4, q: ∥i < 4∥, x: ℕ, h: v.at(i, p) = x): v.at(i, squash_map(q, λ q => q)) = x { h }
@@ -202,15 +204,15 @@ theorem no_second_bars(P, Q: Sort, h: ∥Kept(P, Q)∥): ∥Q∥ { h.second }
 
 // ## `ground`, with an equation about what a proof in bars is about
 
-// The type of `k` has `len(xs)` in it, so `a` can't change alone in `Place { at: a, inside: h }`.
+// The type of `k` has `xs.len()` in it, so `a` can't change alone in `Place { at: a, inside: h }`.
 struct Place(n: ℕ) {
     at: ℕ,
     inside: ∥at < n∥
 }
 
-theorem found_place(xs: List<ℕ>, a: ℕ, h: ∥a < len(xs)∥, k: Place(len(xs)), e: (if a = 3 { None } else { Some(Place { at: a, inside: h }) }) = Some(k)): k.at = a { by ground }
+theorem found_place(xs: List<ℕ>, a: ℕ, h: ∥a < xs.len()∥, k: Place(xs.len()), e: (if a = 3 { None } else { Some(Place { at: a, inside: h }) }) = Some(k)): k.at = a { by ground }
 
-theorem found_place_by_a_rule(f: ℕ → ℕ, xs: List<ℕ>, a, b: ℕ, h: ∥a < len(update(xs, b, f))∥, k: Place(len(update(xs, b, f))), e: (if a = b { None } else { Some(Place { at: a, inside: h }) }) = Some(k)): nth(update(xs, b, f), k.at) = nth(xs, a) { by ground(nth_update_other(xs, b, f, a)) }
+theorem found_place_by_a_rule(f: ℕ → ℕ, xs: List<ℕ>, a, b: ℕ, h: ∥a < xs.update(b, f).len()∥, k: Place(xs.update(b, f).len()), e: (if a = b { None } else { Some(Place { at: a, inside: h }) }) = Some(k)): xs.update(b, f).get(k.at) = xs.get(a) { by ground(nth_update_other(xs, b, f, a)) }
 
 theorem place_with_the_same_number(m: ℕ → ℕ, a, b: ℕ, h: ∥a < m(b)∥, k: Place(m(b)), e: Some(Place { at: a, inside: h }) = Some(k), g: ℕ → ℕ, same: a = b): g(k.at) = g(a) { by ground }
 
@@ -225,3 +227,29 @@ theorem branch_with_its_proof_in_bars(x: Bool, f: ∥x = true∥ → ℕ, y: x =
 theorem not_that_branch(i, j: ℕ, g: (j: ℕ) → j != i → ℕ, e: (if h: j = i { 3 } else { g(j, h) }) = 4): j != i { by ground }
 
 theorem not_that_branch_in_bars(i, j: ℕ, g: (j: ℕ) → ∥j != i∥ → ℕ, e: (if h: j = i { 3 } else { g(j, h) }) = 4): j != i { by ground }
+
+// ## `by rw`, and a fact that is given
+
+// Both sides end with the same number, and one with a proof that went along.
+theorem place_of_the_same({ n, a, b: ℕ }, h: ∥a < n∥, k: ∥b < n∥, same: a = b): (Place { at: a, inside: h }
+: Place(n)) = Place { at: b, inside: k } { by rw(same) }
+
+fn small(n: ℕ) → Bool { n <= 5 }
+
+struct Tested {
+    n: ℕ,
+    below: ∥small(n)∥
+}
+
+// There is a test for what `x.below` says, so it can be used here.
+theorem tested_is_small(x: Tested, n: ℕ, same: x.n = n, no: small(n) = false): 0 = 1 { by ground(x.below, same, no) }
+
+// A rule needs a value of `f.kept(i)`, which can be a claim or data. One in scope will do.
+struct Way(b: ℕ) {
+    kept: ℕ → Sort,
+    back: ∀ i: ℕ, kept(i) → b = i
+}
+
+theorem Way::moved({ b: ℕ }, i: ℕ, f: Way(b), kept: f.kept(i)): b = i { f.back(i, kept) }
+
+theorem rule_with_a_value_from_scope({ b: ℕ }, i: ℕ, f: Way(b), kept: f.kept(i)): b = i { by ground(Way::moved(i, f)) }

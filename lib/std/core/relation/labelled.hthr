@@ -92,7 +92,7 @@ theorem StarT::then_star<A, E>(R: A → Option<E> → A → Sort, trace: List<E>
 }
 
 // Runs concatenate, and so do their traces.
-theorem StarT::trans<A, E>(R: A → Option<E> → A → Sort, first: List<E>): (second: List<E>) → (a, b, c: A) → StarT<A, E>(R, first, a, b) → StarT<A, E>(R, second, b, c) → StarT<A, E>(R, append(first, second), a, c) {
+theorem StarT::trans<A, E>(R: A → Option<E> → A → Sort, first: List<E>): (second: List<E>) → (a, b, c: A) → StarT<A, E>(R, first, a, b) → StarT<A, E>(R, second, b, c) → StarT<A, E>(R, first ++ second, a, c) {
     match first {
         Nil => λ second a b c one two => StarT::star_then<A, E>(R, second, a, b, c, one, two),
         Cons(_, rest) with (ih) => λ second a b c one two => {
@@ -104,10 +104,10 @@ theorem StarT::trans<A, E>(R: A → Option<E> → A → Sort, first: List<E>): (
 
 theorem StarT::cons<A, E>(R: A → Option<E> → A → Sort, e: E, trace: List<E>, a, b, c: A, step: R(a, Some(e), b), rest: StarT<A, E>(R, trace, b, c)): StarT<A, E>(R, Cons(e, trace), a, c) { ⟨a, Star::refl<A>(Silent<A, E>(R), a), b, step, rest⟩ }
 
-theorem StarT::snoc<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, e: E, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, Some(e), c)): StarT<A, E>(R, append(trace, [e]), a, c) { StarT::trans<A, E>(R, trace, [e], a, b, c, run, StarT::event<A, E>(R, e, b, c, step)) }
+theorem StarT::snoc<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, e: E, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, Some(e), c)): StarT<A, E>(R, trace ++ [e], a, c) { StarT::trans<A, E>(R, trace, [e], a, b, c, run, StarT::event<A, E>(R, e, b, c, step)) }
 
 // A step after a run, whatever its label.
-theorem StarT::then_step<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, label: Option<E>, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, label, c)): StarT<A, E>(R, append(trace, Option::trace<E>(label)), a, c) { StarT::trans<A, E>(R, trace, Option::trace<E>(label), a, b, c, run, StarT::step<A, E>(R, label, b, c, step)) }
+theorem StarT::then_step<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, label: Option<E>, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, label, c)): StarT<A, E>(R, trace ++ Option::trace<E>(label), a, c) { StarT::trans<A, E>(R, trace, Option::trace<E>(label), a, b, c, run, StarT::step<A, E>(R, label, b, c, step)) }
 
 // A silent run, as the silent closure sees it, has no events.
 theorem StarT::of_silent_n<A, E>(R: A → Option<E> → A → Sort, n: Nat, a, b: A, run: StarN<A>(Silent<A, E>(R), n, a, b)): StarT<A, E>(R, Nil, a, b) { Star::of_n<A>(Silent<A, E>(R), n, a, b, run) }

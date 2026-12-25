@@ -90,7 +90,7 @@ fn round_trip(src: &str, a: Ast<'_>) {
 #[test]
 fn grammar() {
     let a = parse_file("fn id() → T { // comment\n (x,) }");
-    assert_eq!(format_ast(&a), "fn id -> T {\n    (x,)\n}\n");
+    assert_eq!(format_ast(&a), "fn id() -> T {\n    (x,)\n}\n");
     for src in [include_str!("module.htr"), r#"
         namespace Foo { namespace Bar {
             fn id<A, B: Sort>({x, y: A}, a, b: B) -> List<Option<A>> { f<A>(x) }
@@ -112,6 +112,8 @@ fn grammar() {
         }
         pub coinductive C: Sort { a: T; b: U }
         pub mutual { inductive T { a() b(x: T): T } }
+        fn w<A, B: Show>(x: A, out: impl Write, ys: List<impl Show + Order>, d: impl Files<impl Read>) -> Unit { x }
+        theorem w(f: impl Order → T): f = f { p }
         axiom p: !a ∨ b ∧ -c*d/e%f+g-h == i ≠ j ≤ k ≥ l < m > n ↔ x → y -> z;
         axiom q: (x || y && z, x != y, x <= y, x >= y, |x: T| |y: T| x, a-(b-c));
     "#] { round_trip(src, parse_file(src)); }

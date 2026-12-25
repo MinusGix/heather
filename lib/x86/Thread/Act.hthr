@@ -43,6 +43,7 @@ import x86::Thread::InstrRecipe;
 import x86::Thread::VecRecipe;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Std::List::{ List::foldl };
 
 inductive Need {
     // The thread may read, or write, the bytes from `la` on.
@@ -121,7 +122,7 @@ namespace Act {
         |v| {
             let a = x(v);
             let b = f(a.value, a.view);
-            Outcome(value = b.value, view = b.view, needs = append(a.needs, b.needs))
+            Outcome(value = b.value, view = b.view, needs = a.needs ++ b.needs)
         }
     }
 

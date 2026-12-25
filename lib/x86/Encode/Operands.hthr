@@ -15,6 +15,7 @@ import x86::State::Regs;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::foldr };
 
 inductive RegField {
     gpr(n: Nat),
@@ -79,7 +80,7 @@ namespace Operands {
     fn blank → Operands { Operands(size = None, addressSize = None, seg = None, rep = None, low = 0, reg = None, vvvv = None, rm = None, length = None, rounding = None, mask = None, w = false, lock = false, noTrack = false, zeroing = false, broadcast = false, nd = false, recorded = None, imm = Nil, needs = Nil) }
 
     // If both set an optional field, the first wins.
-    fn merge(a, b: Operands) → Operands { Operands(size = Option::or(a.size, b.size), addressSize = Option::or(a.addressSize, b.addressSize), seg = Option::or(a.seg, b.seg), rep = Option::or(a.rep, b.rep), low = a.low + b.low, reg = Option::or(a.reg, b.reg), vvvv = Option::or(a.vvvv, b.vvvv), rm = Option::or(a.rm, b.rm), length = Option::or(a.length, b.length), rounding = Option::or(a.rounding, b.rounding), mask = Option::or(a.mask, b.mask), w = a.w || b.w, lock = a.lock || b.lock, noTrack = a.noTrack || b.noTrack, zeroing = a.zeroing || b.zeroing, broadcast = a.broadcast || b.broadcast, nd = a.nd || b.nd, recorded = Option::or(a.recorded, b.recorded), imm = append(a.imm, b.imm), needs = append(a.needs, b.needs)) }
+    fn merge(a, b: Operands) → Operands { Operands(size = Option::or(a.size, b.size), addressSize = Option::or(a.addressSize, b.addressSize), seg = Option::or(a.seg, b.seg), rep = Option::or(a.rep, b.rep), low = a.low + b.low, reg = Option::or(a.reg, b.reg), vvvv = Option::or(a.vvvv, b.vvvv), rm = Option::or(a.rm, b.rm), length = Option::or(a.length, b.length), rounding = Option::or(a.rounding, b.rounding), mask = Option::or(a.mask, b.mask), w = a.w || b.w, lock = a.lock || b.lock, noTrack = a.noTrack || b.noTrack, zeroing = a.zeroing || b.zeroing, broadcast = a.broadcast || b.broadcast, nd = a.nd || b.nd, recorded = Option::or(a.recorded, b.recorded), imm = a.imm ++ b.imm, needs = a.needs ++ b.needs) }
 
     fn join(parts: List<Operands>) → Operands { List::foldr(merge, blank, parts) }
 }

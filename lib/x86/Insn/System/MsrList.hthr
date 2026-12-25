@@ -19,6 +19,7 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Std::List::{ List::drop, List::filter, List::take };
 
 namespace MsrList {
     fn entry(table: Gpr, kind: AccessKind, i: Nat) → Sem(Loc) { Access::locate(Seg::ds, (<- Registers::gpr(table)) + Bits::ofNat(64, 8 * i), 8, kind) }
@@ -69,7 +70,7 @@ namespace MsrList {
                 let waiting <- Sem::anyUpTo(List::length(ready));
                 <- Sem::forM(|x| x, List::take(List::length(ready) - waiting, ready));
                 let next <- prepare(t, i);
-                runAhead(t, append(List::drop(List::length(ready) - waiting, ready), [next]), rest)
+                runAhead(t, List::drop(List::length(ready) - waiting, ready) ++ [next], rest)
             }
         }
     }

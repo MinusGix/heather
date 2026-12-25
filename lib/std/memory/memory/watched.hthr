@@ -72,7 +72,7 @@ fn words_taken(log: List<Ask>) → Nat {
 // What it wrote down is what the program asked for since the beginning.
 struct Watched::Now<M: Remembers>(s: Watched<M>, log: List<Ask>, h: Watched<M>, bs: Contents) {
     inside: M.Now(s.memory, log, h.memory, bs),
-    noted: h.log = append(log, s.log)
+    noted: h.log = log ++ s.log
 }
 
 theorem Watched::taken<M: Remembers>(s: Watched<M>, log: List<Ask>, h: Watched<M>, bs: Contents, now: Watched::Now(s, log, h, bs), n: u64, r: Option<u64>, after: M, t: Takes(M.Now(s.memory), M.Short(s.memory), log, bs, n.toNat(), r, after)): Takes(λ(log: List<Ask>)(h: Watched<M>)(bs: Contents) => Watched::Now(s, log, h, bs), λ(log: List<Ask>) => M.Short(s.memory, log), log, bs, n.toNat(), r, h.note(n, r, after)) {

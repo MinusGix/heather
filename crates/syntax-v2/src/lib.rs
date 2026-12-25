@@ -190,6 +190,8 @@ pub enum Surface {
     WithinUntyped(ExprId, Name),
     QuestionHole(ExprId),
     Method(Name, Vec<Node<Param>>, ExprId),
+    /// The name of a function that is declared with `()`.
+    Brackets(Name),
     /// A field written `f(x: A): B`, for `f: ∀ x: A, B`.
     Signature(Name),
     MetaTarget(DeclId, ExprId),
@@ -221,6 +223,9 @@ pub enum Surface {
     Each(ExprId, bool),
     /// `(<)`, which is `λ x y => x < y`.
     Sign(ExprId),
+    /// `impl Write` in the type of a parameter: the name of the type that it
+    /// stands for, which is one of the generics, and what it says after `impl`.
+    Opaque(Name, ExprId),
     /// `a ∉ s`, which is the call `¬(a ∈ s)`.
     NotIn(ExprId),
     LoopMeasure(StmtId, ExprId),

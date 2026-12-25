@@ -14,7 +14,7 @@ import self::steps;
 namespace Automaton {
     // # The tables
     // With their sizes, so that a byte is always a place in them.
-    theorem is_long<A>(xs: List<A>, n: ℕ, is: len(xs) = n): n <= len(xs) {
+    theorem is_long<A>(xs: List<A>, n: ℕ, is: xs.len() = n): n <= xs.len() {
         rw(is);
         le_refl(n)
     }
@@ -48,7 +48,7 @@ namespace Automaton {
     }
 
     // The first place with an `x`, or `n`.
-    fn place_of(xs: List<u32>, n: u64, x: u32, fits: n.toNat() <= len(xs)) → u64 {
+    fn place_of(xs: List<u32>, n: u64, x: u32, fits: n.toNat() <= xs.len()) → u64 {
         let mut i: u64 := 0;
         while i < n && xs[i] != x {
             i := i + 1;
@@ -63,7 +63,7 @@ namespace Automaton {
     }
 
     // The letter at a place whose byte isn't ASCII, and how many bytes it has. A byte that isn't UTF-8 stands for `#`.
-    fn wide(text: List<u8>, n, i: u64, fits: n.toNat() <= len(text)) → (letter: u8, width: u64) {
+    fn wide(text: List<u8>, n, i: u64, fits: n.toNat() <= text.len()) → (letter: u8, width: u64) {
         let b := Utf8::byte_at(text, n, i, fits);
         let c := Utf8::byte_at(text, n, i + 1, fits);
         let d := Utf8::byte_at(text, n, i + 2, fits);
@@ -73,13 +73,13 @@ namespace Automaton {
     }
 
     // The letter at a place, and how many bytes it has.
-    fn read(text: List<u8>, n, i: u64, fits: n.toNat() <= len(text), here: i < n) → (letter: u8, width: u64) {
+    fn read(text: List<u8>, n, i: u64, fits: n.toNat() <= text.len(), here: i < n) → (letter: u8, width: u64) {
         let b := text[i];
         if b < 0x80 { (b, 1) } else { wide(text, n, i, fits) }
     }
 
     // It is one byte at least, and ends inside.
-    theorem read::goes_on(text: List<u8>, n, i: u64, fits: n.toNat() <= len(text), here: i < n): {
+    theorem read::goes_on(text: List<u8>, n, i: u64, fits: n.toNat() <= text.len(), here: i < n): {
         let next := (i + read(text, n, i, fits, here).width).toNat();
         i.toNat() < next ∧ next <= n.toNat()
     } {
@@ -90,7 +90,7 @@ namespace Automaton {
     // # A piece
     // The rule of the longest piece that begins at `from`, and where it ends. The rule is 96 if no rule has a text that
     // begins there, and then the piece is one character.
-    fn piece(text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= len(text), here: from < n) → (rule: u8, end: u64) {
+    fn piece(text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= text.len(), here: from < n) → (rule: u8, end: u64) {
         let first := read(text, n, from, fits, here);
         let mut state: u8 := if ends_value && first.letter = 125 { 238 } else { first_table()[first.letter] };
         let mut at := from + first.width;
@@ -132,7 +132,7 @@ namespace Automaton {
     // # A file
     // Writes where each piece starts, times 256, plus its rule, and says how many there are. `None` if a line has too many
     // values and braces inside each other.
-    fn lex({ size: ℕ }, text: List<u8>, n: u64, out: &mut Buffer(u64, size), fits: n.toNat() <= len(text), room: n.toNat() <= size) → Option<u64> {
+    fn lex({ size: ℕ }, text: List<u8>, n: u64, out: &mut Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size) → Option<u64> {
         let mut from: u64 := 0;
         let mut nest := Nest { bits: 0, depth: 0 };
         let mut count: u64 := 0;

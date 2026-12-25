@@ -69,10 +69,10 @@ theorem in_order_end(ps: List<Piece>, order: InOrder(ps)): 512 <= end_of(ps) {
     }
 }
 
-theorem nil_nth<A, B>({ i: Nat }, { x: A }, at: nth(Nil<A>, i) = Some(x)): B { none_or_some(List::nth_nil(i).trans(at)) }
+theorem nil_nth<A, B>({ i: Nat }, { x: A }, at: List::get(Nil<A>, i) = Some(x)): B { none_or_some(List::nth_nil(i).trans(at)) }
 
 // Every piece ends before the memory does.
-theorem piece_end(ps: List<Piece>, order: InOrder(ps), i: Nat, p: Piece, at: nth(ps, i) = Some(p)): 512 <= p.start ∧ p.end <= end_of(ps) {
+theorem piece_end(ps: List<Piece>, order: InOrder(ps), i: Nat, p: Piece, at: ps.get(i) = Some(p)): 512 <= p.start ∧ p.end <= end_of(ps) {
     match ps generalizing (order, i, at) {
         Nil => nil_nth(at),
         Cons(q, rest) with (ih) => match i generalizing (at) {
@@ -127,7 +127,7 @@ theorem choose_other<A>({ d, c: Nat }, x, y: A, not: ¬(d = c)): (if same(d, c) 
 
 // # One of them changes
 // One block of piece `i` is another one now, or a new one, or gone. The other pieces are as before.
-theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: nth(ps, i) = Some(p), start: q.start = p.start, count: q.count = p.count, c: Nat, low: c < p.size, now: Option<List<u64>>, right: ∀ d: Nat, q.heap.block(d) = (if same(d, c) { now } else { p.heap.block(d) }), b: Nat): look(replace(ps, i, q))(b) = (look(ps).with (p.start + c, now))(b) {
+theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count, c: Nat, low: c < p.size, now: Option<List<u64>>, right: ∀ d: Nat, q.heap.block(d) = (if same(d, c) { now } else { p.heap.block(d) }), b: Nat): look(ps.replace(i, q))(b) = (look(ps).with (p.start + c, now))(b) {
     match ps generalizing (order, i, at) {
         Nil => nil_nth(at),
         Cons(r, rest) with (ih) => match i generalizing (at) {
@@ -164,9 +164,9 @@ theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, a
                 match le_dec(r.start, b) {
                     Inl(from) => {
                         have not: ¬(b = p.start + c) := λ is => by omega;
-                        Eq::trans(look_here(r, replace(rest, i, q), b, from), Contents::other(look(Cons(r, rest)), _, now, not).trans(look_here(r, rest, b, from)))
+                        Eq::trans(look_here(r, rest.replace(i, q), b, from), Contents::other(look(Cons(r, rest)), _, now, not).trans(look_here(r, rest, b, from)))
                     },
-                    Inr(under) => Eq::trans(look_before(r, replace(rest, i, q), b, under), Eq::trans(more, match eq_dec(b, p.start + c) {
+                    Inr(under) => Eq::trans(look_before(r, rest.replace(i, q), b, under), Eq::trans(more, match eq_dec(b, p.start + c) {
                         Inl(same) => {
                             rw(same);
                             Eq::trans(Contents::here(_, _, now), Contents::here(_, _, now))
@@ -179,7 +179,7 @@ theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, a
     }
 }
 
-theorem end_changed(ps: List<Piece>, i: Nat, p, q: Piece, at: nth(ps, i) = Some(p), start: q.start = p.start, count: q.count = p.count): end_of(replace(ps, i, q)) = end_of(ps) {
+theorem end_changed(ps: List<Piece>, i: Nat, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count): end_of(ps.replace(i, q)) = end_of(ps) {
     match ps generalizing (i, at) {
         Nil => nil_nth(at),
         Cons(r, rest) => match i generalizing (at) {
@@ -197,7 +197,7 @@ theorem end_changed(ps: List<Piece>, i: Nat, p, q: Piece, at: nth(ps, i) = Some(
     }
 }
 
-theorem in_order_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: nth(ps, i) = Some(p), start: q.start = p.start, count: q.count = p.count): InOrder(replace(ps, i, q)) {
+theorem in_order_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count): InOrder(ps.replace(i, q)) {
     match ps generalizing (order, i, at) {
         Nil => nil_nth(at),
         Cons(r, rest) with (ih) => match i generalizing (at) {
@@ -219,10 +219,10 @@ theorem in_order_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piec
 struct Its_piece(ps: List<Piece>, b: Nat) {
     i: Nat,
     p: Piece,
-    at: nth(ps, i) = Some(p),
+    at: ps.get(i) = Some(p),
     from: p.start <= b,
     is: look(ps)(b) = p.heap.block(b - p.start),
-    newer: ∀ j: Nat, ∀ q: Piece, j < i → nth(ps, j) = Some(q) → b < q.start
+    newer: ∀ j: Nat, ∀ q: Piece, j < i → ps.get(j) = Some(q) → b < q.start
 }
 
 fn find_piece(ps: List<Piece>, b: Nat, ws: List<u64>, had: look(ps)(b) = Some(ws)) → Its_piece(ps, b) {

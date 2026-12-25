@@ -44,6 +44,7 @@ import x86::Decode::Field::{ Field::imm, Field::imm8, Field::is4, Field::signedF
 import x86::Decode::SimdField::{ SimdField::floatPredicate, SimdField::getmantOp, SimdField::grid, SimdField::imm6, SimdField::rangeOp, SimdField::sha1Stage, SimdField::signedPredicate, SimdField::strControl, SimdField::unsignedPredicate };
 import x86::Encode::Field::{ Field::encoding, Field::unsigned };
 import x86::Encode::SimdField::{ SimdField::minmaxOp };
+import x86::Std::List::{ List::filter };
 
 namespace PutsConstant {
     fn written → Option<List<Byte>> → Operands {
@@ -53,7 +54,7 @@ namespace PutsConstant {
         }
     }
 
-    theorem parsed<α>(p: Parser<α>, P: α → Sort, o: Option<List<Byte>>, h: (bs, xs: List<Byte>) → o == Some(xs) → Sigma(|y: α| Pair::<Parser::feed(p, append(xs, bs)) == Some((y, bs)), P(y)>)): Pair::<Only(Slots::immSlots, written(o)), Finds(Slots::immSlots, DecodeM::parse(p), P, written(o))> {
+    theorem parsed<α>(p: Parser<α>, P: α → Sort, o: Option<List<Byte>>, h: (bs, xs: List<Byte>) → o == Some(xs) → Sigma(|y: α| Pair::<Parser::feed(p, xs ++ bs) == Some((y, bs)), P(y)>)): Pair::<Only(Slots::immSlots, written(o)), Finds(Slots::immSlots, DecodeM::parse(p), P, written(o))> {
         match o generalizing (h) {
             None => (by ground(Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Pos::uses, Ctx::stateWith, Field::impossible, Form::grants, Option::isNone, Ctx::h, List::filter, List::contains, List::any, Option::isSome, Option::any, List::isEmpty, List::all, List::range, List::range', Option::all, Slots::immSlots, written), |f, c, q, r, x| by ground(x.needs(_, Member::head(_)), Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Pos::uses, Ctx::stateWith, Field::impossible, Form::grants, Option::isNone, Ctx::h, List::filter, List::contains, List::any, Option::isSome, Option::any, List::isEmpty, List::all, List::range, List::range', Option::all, Slots::immSlots, written)),
             Some(xs) => (by ground(Slots::wellFormed, Slots::implies, Slots::fields, Slots::keep, Slots::marked, Slots::lows, Slots::align, RmField::bare, Need::legacy, Need::never, Need::steady, Slots::stable, Slots::isStatic, PutsRule::setsOnly, Reads::setBy, PutsRule::afterModrm, Pos::sawModrm, Operands::blank, Field::needing, RmField::isRegister, RmField::isMemory, RmField::vectorIndex, Pos::uses, Ctx::stateWith, Field::impossible, Form::grants, Option::isNone, Ctx::h, List::filter, List::contains, List::any, Option::isSome, Option::any, List::isEmpty, List::all, List::range, List::range', Option::all, Slots::immSlots, written), |f, c, q, r, x, e, i| {
@@ -78,7 +79,7 @@ namespace Puts {
     // By hand.
     theorem bytes({ n: Nat }, v: Bits(n), k: beq(n % 8, 0) == true): Puts<_>(Slots::immSlots, DecodeM::parse(Parser::unsigned(n)), Bits::zext(0x40, v), Field::unsigned(v)) {
         let r = PutsConstant::parsed(Parser::unsigned(n), |x: Bits(64)| x == Bits::zext(64, v), Some(Bits::toBytes(v)), |bs, xs, e| (Bits::zext(64, v), (
-            Path::carry(|y: Option<List<Byte>>| Parser::feed(Parser::unsigned(n), append(Option::getD(y, Nil), bs)) == Some((Bits::zext(64, v), bs)), e, Address::unsigned_sound(bs, n, Basics::eq_of_beq(_, _, k), v)),
+            Path::carry(|y: Option<List<Byte>>| Parser::feed(Parser::unsigned(n), Option::getD(y, Nil) ++ bs) == Some((Bits::zext(64, v), bs)), e, Address::unsigned_sound(bs, n, Basics::eq_of_beq(_, _, k), v)),
             Refl()
         )));
         Puts(only = r.fst, finds = r.snd)

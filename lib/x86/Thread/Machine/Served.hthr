@@ -31,6 +31,8 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::take };
 
 theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
 
@@ -54,14 +56,14 @@ namespace Holding {
     theorem some_same<A>({ x, y: A }, h: Some(x) == Some(y)): x == y { eq_subst_r(|o: Option<A>| x == Option::getD(o, x), h, Refl()) }
 
     // A fetch from an early copy.
-    theorem fetches_early({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), newer: List<Prefetched>, x: Prefetched, older: List<Prefetched>, bytes: Bytes, held: Table::get(m.prefetched, Agent::processor(j)) == append(newer, Cons(x, older)), first: bytes == List::take(List::length(bytes), Prefetched::bytes(x))): Fetched(_, own, f, t, j, Memory::afterFetch(m, Agent::processor(j), newer, older), mem, Bytes::loc(bytes), Some(List::map(|y| y.snd, bytes))) {
-        have all: RightCopies(own, f, append(newer, Cons(x, older))) = eq_subst_r(RightCopies(own, f), held, h.copies);
+    theorem fetches_early({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), newer: List<Prefetched>, x: Prefetched, older: List<Prefetched>, bytes: Bytes, held: Table::get(m.prefetched, Agent::processor(j)) == newer ++ Cons(x, older), first: bytes == List::take(List::length(bytes), Prefetched::bytes(x))): Fetched(_, own, f, t, j, Memory::afterFetch(m, Agent::processor(j), newer, older), mem, Bytes::loc(bytes), Some(List::map(|y| y.snd, bytes))) {
+        have all: RightCopies(own, f, newer ++ Cons(x, older)) = eq_subst_r(RightCopies(own, f), held, h.copies);
         have right: RightCode(own, f, bytes) = |a, b, la, c, at, code, here| all(x, a, b, la, c, Member::middle(newer, x, older), in_take(List::length(bytes), Prefetched::bytes(x), eq_subst_r(|bs: Bytes| Member<_>((a, b), bs), first, at)), code, here);
-        have fewer: RightCopies(own, f, append(newer, List::filter(|x| x.rewritten || x.missed, older))) = RightCopies::fewer(all, |y, at| match Member::split(newer, List::filter(|x| x.rewritten || x.missed, older), at) {
+        have fewer: RightCopies(own, f, newer ++ List::filter(|x| x.rewritten || x.missed, older)) = RightCopies::fewer(all, |y, at| match Member::split(newer, List::filter(|x| x.rewritten || x.missed, older), at) {
             Inl(at) => Member::left(newer, Cons(x, older), at),
             Inr(at) => Member::right(newer, Cons(x, older), Member::tail(x, older, Member::of_filter(|x: Prefetched| x.rewritten || x.missed, older, at).fst))
         });
-        Fetched(after = dropped(h, append(newer, List::filter(|x| x.rewritten || x.missed, older)), fewer), told = |s, at, code| same_image(|v: List<Byte>| Some(v), Bytes::code_values(bytes, s, at, code, right)), right = |bs, at, v| eq_subst_r(RightCode(own, f), Bytes::same_parts(bytes, bs, at, some_same(v)), right))
+        Fetched(after = dropped(h, newer ++ List::filter(|x| x.rewritten || x.missed, older), fewer), told = |s, at, code| same_image(|v: List<Byte>| Some(v), Bytes::code_values(bytes, s, at, code, right)), right = |bs, at, v| eq_subst_r(RightCode(own, f), Bytes::same_parts(bytes, bs, at, some_same(v)), right))
     }
 
     // A fetch doesn't fail for want of a fresh copy of the code.

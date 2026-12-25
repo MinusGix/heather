@@ -160,7 +160,7 @@ namespace Native {
             theorem behind_ours(C: Heap_code, keeps: List<Nat>, heap: Option<List<Nat>>, us: List<Ty>, n: Nat, now: Now, v: Nat, low: v < n): Places::has((behind(C, Label::mk(keeps, heap), us, n, now)).ours, v) == Places::has(keeps, v) { (come_ours(us)(n, start_behind(C, Label::mk(keeps, heap), now), v, low)).trans(mapped(|xs: List<Nat>| Places::has(xs, v), (start_ours(C, keeps, heap, now)).fst)) }
 
             // A value is one from before, or one of those that came.
-            theorem old_or_new(zs: List<Value>): (vals: Table<Value>) → (v: Nat) → (x: Value) → Table::get(Table::push_all(zs)(vals), v) == Some(x) → Or<Pair<v < vals.size, Table::get(vals, v) == Some(x)>, Exists<Nat>(|i| nth(zs, i) == Some(x))> {
+            theorem old_or_new(zs: List<Value>): (vals: Table<Value>) → (v: Nat) → (x: Value) → Table::get(Table::push_all(zs)(vals), v) == Some(x) → Or<Pair<v < vals.size, Table::get(vals, v) == Some(x)>, Exists<Nat>(|i| zs.get(i) == Some(x))> {
                 match zs {
                     Nil => |vals, v, x, is| Inl((Table::get_below(vals, v, x, is), is)),
                     Cons(z, zs) with (ih) => |vals, v, x, is| match ih(Table::push(vals, z), v, x, is) {

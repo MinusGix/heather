@@ -228,6 +228,39 @@ theorem in_a_sum_of_matrices<K: Ring>({ m, n: ℕ }, f: ℕ → Matrix<K, n, n>,
     p
 }
 
+// `rw` goes where the rule is written. `added(a)` is a sum too, once it is opened, and it comes first.
+fn added(n: ℕ) → ℕ { n + n }
+
+theorem written_place(a, b: ℕ, f: ℕ → ℕ, same: ∀ n: ℕ, f(n + n) = 0): f(added(a)) + f(b + b) = f(added(a)) + 0 {
+    rw(same);
+    Refl()
+}
+
+// If it is written nowhere, a place that is the same when it is opened does.
+theorem opened_place(a: ℕ, f: ℕ → ℕ, same: ∀ n: ℕ, f(n + n) = 0): f(added(a)) = 0 {
+    rw(same);
+    Refl()
+}
+
+// `by rw(h)` is `rw(h); Refl()`, also for a theorem whose arguments only the goal says.
+struct Pile(n: ℕ) {
+    value: ℕ
+}
+
+fn Pile::plus({ n: ℕ }, x, y: Pile(n)) → Pile(n) { Pile { value: x.value + y.value } }
+
+theorem Pile::value_plus({ n: ℕ }, x, y: Pile(n)): (x.plus(y)).value = x.value + y.value { Refl() }
+
+theorem all_three(x, y, z: Pile(5)): (x.plus(y).plus(z)).value = x.value + y.value + z.value { by rw(Pile::value_plus, Pile::value_plus) }
+
+// `n - 1` is a match on a number, and no recursion.
+fn one_less(n: ℕ) → ℕ { 3 * n - 1 }
+
+theorem opened_with_minus(n: ℕ, some: 0 < n): one_less(n) + 1 = 3 * n {
+    rw(one_less);
+    by omega
+}
+
 theorem in_a_power<K: Ring>(a, b, c: K, h: a ≈ b, p: -(b ^ 3) - b ≈ c): -(a ^ 3) - a ≈ c {
     rw(h);
     p
@@ -335,9 +368,9 @@ theorem three_sizes<K: Setoid>({ m, n, p: ℕ }, A: Row<m, K>, B, C: Row<n, K>, 
 }
 
 // `count` is written out until the rule fits.
-fn count(xs: List<Nat>) → Nat { len(xs) + 0 }
+fn count(xs: List<Nat>) → Nat { xs.len() + 0 }
 
-theorem inside_a_function(xs: List<Nat>, n: Nat, h: len(xs) = n, p: n + 0 <= 3): count(xs) <= 3 {
+theorem inside_a_function(xs: List<Nat>, n: Nat, h: xs.len() = n, p: n + 0 <= 3): count(xs) <= 3 {
     rw(h);
     p
 }
@@ -356,11 +389,11 @@ fn inside(i, m: ℕ, h: i < m ∧ 0 < m := by omega) → ℕ { i }
 fn asks_for_both(n: ℕ) → ℕ { inside(n, n + 1) }
 
 // The call finds its proof itself, and what the condition says helps.
-fn List::at<K>(xs: List<K>, i: ℕ, h: i < len(xs) := by omega) → K { xs[i] }
+fn List::at<K>(xs: List<K>, i: ℕ, h: i < xs.len() := by omega) → K { xs[i] }
 
-fn at_or(xs: List<ℕ>, i: ℕ) → ℕ { if i < len(xs) { List::at(xs, i) } else { 0 } }
+fn at_or(xs: List<ℕ>, i: ℕ) → ℕ { if i < xs.len() { List::at(xs, i) } else { 0 } }
 
-fn at_or_by_method(xs: List<ℕ>, i: ℕ) → ℕ { if i < len(xs) { xs.at(i) + 1 } else { 0 } }
+fn at_or_by_method(xs: List<ℕ>, i: ℕ) → ℕ { if i < xs.len() { xs.at(i) + 1 } else { 0 } }
 
 // `linarith` with only an order.
 theorem max_congr<K: Order + Max>({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {
@@ -573,11 +606,11 @@ theorem index_in_a_later_type(
 // new one then, so nothing is in the way.
 struct Few {
     items: List<Nat>,
-    few: ∥len(items) <= 3∥
+    few: ∥items.len() <= 3∥
 }
 
 theorem Few::known_by_items(m, n: Few, h: m.items = n.items): m = n {
-    have fields: (∀ xs: List<Nat>, m.items = xs → ∀ few: ∥len(xs) <= 3∥, m = Few::mk(xs, few)) := λ xs h => {
+    have fields: (∀ xs: List<Nat>, m.items = xs → ∀ few: ∥xs.len() <= 3∥, m = Few::mk(xs, few)) := λ xs h => {
         rw(-h);
         λ few => Refl()
     };
@@ -585,9 +618,9 @@ theorem Few::known_by_items(m, n: Few, h: m.items = n.items): m = n {
 }
 
 // `rw` changes each place, also where a definition with a type argument is used twice.
-theorem rw_everywhere<A>(x: A, xs, ys: List<A>, h: append(xs, xs) = ys): append(append(xs, xs), [x]) = append(append(xs, xs), [x]) ∧ len(append(xs, xs)) = len(ys) {
+theorem rw_everywhere<A>(x: A, xs, ys: List<A>, h: xs ++ xs = ys): (xs ++ xs) ++ [x] = (xs ++ xs) ++ [x] ∧ (xs ++ xs).len() = ys.len() {
     rw(h);
-    ⟨(Refl(): append(ys, [x]) = append(ys, [x])), Refl()⟩
+    ⟨(Refl(): ys ++ [x] = ys ++ [x]), Refl()⟩
 }
 
 // `let (a, b) := v` in a proof names the parts of `v`, as `let a := v` names a value.
@@ -819,17 +852,17 @@ theorem signs_is(a, b, c: Nat): signs(a, b, c) <= a + b {
 }
 
 // A part of a test that needs the parts before it, taken one at a time.
-fn ends_with(xs: List<Nat>, i, x: Nat) → Bool { if 0 < i && i <= len(xs) && xs[i - 1] = x { true } else { false } }
+fn ends_with(xs: List<Nat>, i, x: Nat) → Bool { if 0 < i && i <= xs.len() && xs[i - 1] = x { true } else { false } }
 
 theorem nothing_ends(xs: List<Nat>, i, x: Nat, none: i = 0): ends_with(xs, i, x) = false {
     rw(ends_with);
     if some: 0 < i { false_elim(by omega) } else { Refl() }
 }
 
-theorem ends_with_is(xs: List<Nat>, i, x: Nat, some: 0 < i, fits: i <= len(xs)): ends_with(xs, i, x) ↔ xs[i - 1] = x {
+theorem ends_with_is(xs: List<Nat>, i, x: Nat, some: 0 < i, fits: i <= xs.len()): ends_with(xs, i, x) ↔ xs[i - 1] = x {
     rw(ends_with);
     if 0 < i {
-        if i <= len(xs) {
+        if i <= xs.len() {
             if same: xs[i - 1] = x { ⟨λ _ => same, λ _ => Refl()⟩ } else { ⟨λ h => false_elim(impossible_ft(h)), λ h => false_elim(same(h))⟩ }
         } else { false_elim(by omega) }
     } else { false_elim(by omega) }
@@ -953,10 +986,10 @@ theorem square: ∃ n: ℕ, n * n = 49 {
     ?proof := Refl();
 }
 
-fn at(xs: List<ℕ>, i: ℕ, inside: i < len(xs)) → ℕ { i }
+fn at(xs: List<ℕ>, i: ℕ, inside: i < xs.len()) → ℕ { i }
 
 // `h` would do for the first one. But a value below by its name goes first.
-fn second(xs: List<ℕ>, h: 0 < len(xs), more: 1 < len(xs)) → ℕ {
+fn second(xs: List<ℕ>, h: 0 < xs.len(), more: 1 < xs.len()) → ℕ {
     apply at(xs);
     ?i := 1;
 }

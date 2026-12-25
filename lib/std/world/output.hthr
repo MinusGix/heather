@@ -24,7 +24,7 @@ struct Errors {
 }
 
 // How many answers are left. Each is given once, so signals can't go on for ever.
-fn Thing::left(self: Thing) → Nat { len(self.answers) }
+fn Thing::left(self: Thing) → Nat { self.answers.len() }
 
 // The word that Linux answers when it is asked to write.
 fn Thing::write(self: &mut Thing, file: u64, t: Text) → u64 {
@@ -40,7 +40,7 @@ theorem Thing::fewer(thing: Thing, file: u64, t: Text): Answer::Less(Thing::left
                 let before := Thing { answers: Cons(answer, rest), asked: asked };
                 let after := (Thing::write(before, file, t)).snd;
                 have any: ∀ a: Answer<u64>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
-                    Answer::interrupted => le_refl(Succ(len(rest))),
+                    Answer::interrupted => le_refl(Succ(rest.len())),
                     _ => (),
                 };
                 any(Answer::of(answer.word))

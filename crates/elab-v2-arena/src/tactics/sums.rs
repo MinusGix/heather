@@ -49,7 +49,7 @@ impl Elab<'_, '_> {
 
     pub(super) fn sum_proof(&mut self, expected: Local) -> Result<Option<E>> {
         let expected = self.a.beta(expected)?;
-        if self.a.unsolved(expected)? > 0 { return Err(err("tactic needs a fully resolved goal and rules")) }
+        if self.a.unsolved(expected)? > 0 { return Err(err(crate::solve::OPEN)) }
         let Some((carrier, [setoid, monoid], add_zero)) = self.sums_of(expected)? else { return Ok(None) };
         let goal = self.kernel_term(expected)?;
         let (ty, add_zero) = (self.kernel_term(carrier)?, self.kernel_term(add_zero)?);

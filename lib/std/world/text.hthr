@@ -91,15 +91,15 @@ namespace Text {
     // Together they are the text, and the line isn't empty.
     theorem cut_some(t: Text): match t.cut() {
         None => Unit,
-        Some((line, rest)) => t = line ++ rest ∧ 0 < len(line),
+        Some((line, rest)) => t = line ++ rest ∧ 0 < line.len(),
     } {
         match t {
             [] => (),
-            [_, ..rest] => by ground(cut, len, cut_some(rest)),
+            [_, ..rest] => by ground(cut, List::len, cut_some(rest)),
         }
     }
 
-    theorem cut_shorter({ t, line, rest: Text }, h: t.cut() = Some((line, rest))): len(rest) < len(t) {
+    theorem cut_shorter({ t, line, rest: Text }, h: t.cut() = Some((line, rest))): rest.len() < t.len() {
         have parts := cut_some(t);
         rw(h) in parts;
         rw(parts.left, len_append(line, rest));
@@ -139,7 +139,7 @@ namespace Text {
     }
 
     // So the text gets shorter with each line.
-    theorem shorter({ all, line, rest: Text }, h: all.lines() = [line, ..rest.lines()]): len(rest) < len(all) {
+    theorem shorter({ all, line, rest: Text }, h: all.lines() = [line, ..rest.lines()]): rest.len() < all.len() {
         have parts: all = line ++ rest := calc {
             all = all.lines().flatten() := all.lines_flatten.symm,
             = line ++ rest.lines().flatten() := by rw(h),
@@ -214,15 +214,15 @@ theorem index_sub_is(n, k: Nat): index_sub(n, k) = n - k {
     }
 }
 
-theorem len_rest(t: Text, n: Nat): len(drop(t, n)) = len(t) - n { len_drop(t, n).trans(index_sub_is(_, _)) }
+theorem len_rest(t: Text, n: Nat): t.drop(n).len() = t.len() - n { len_drop(t, n).trans(index_sub_is(_, _)) }
 
-theorem take_both(a, b: Text, n: Nat): take(a ++ b, n) = take(a, n) ++ take(b, n - len(a)) {
+theorem take_both(a, b: Text, n: Nat): (a ++ b).take(n) = a.take(n) ++ b.take(n - a.len()) {
     match a generalizing (n) {
-        Nil => by ground(len, take),
+        Nil => by ground(List::len, List::take),
         Cons(c, a) with (later) => match n {
-            Zero => by ground(take),
+            Zero => by ground(List::take),
             Succ(n) => {
-                have less: Succ(n) - len(Cons(c, a)) = n - len(a) := by omega;
+                have less: Succ(n) - Cons(c, a).len() = n - a.len() := by omega;
                 rw(less);
                 map_eq(λ rest => Cons(c, rest), _, _, later(n))
             },
@@ -230,13 +230,13 @@ theorem take_both(a, b: Text, n: Nat): take(a ++ b, n) = take(a, n) ++ take(b, n
     }
 }
 
-theorem drop_both(a, b: Text, n: Nat): drop(a ++ b, n) = drop(a, n) ++ drop(b, n - len(a)) {
+theorem drop_both(a, b: Text, n: Nat): (a ++ b).drop(n) = a.drop(n) ++ b.drop(n - a.len()) {
     match a generalizing (n) {
-        Nil => by ground(len, drop),
+        Nil => by ground(List::len, List::drop),
         Cons(c, a) with (later) => match n {
-            Zero => by ground(drop),
+            Zero => by ground(List::drop),
             Succ(n) => {
-                have less: Succ(n) - len(Cons(c, a)) = n - len(a) := by omega;
+                have less: Succ(n) - Cons(c, a).len() = n - a.len() := by omega;
                 rw(less);
                 later(n)
             },
@@ -244,9 +244,9 @@ theorem drop_both(a, b: Text, n: Nat): drop(a ++ b, n) = drop(a, n) ++ drop(b, n
     }
 }
 
-theorem take_whole(t: Text, n: Nat, enough: len(t) <= n): take(t, n) = t {
+theorem take_whole(t: Text, n: Nat, enough: t.len() <= n): t.take(n) = t {
     match t generalizing (n, enough) {
-        Nil => by ground(take),
+        Nil => by ground(List::take),
         Cons(c, t) with (later) => match n generalizing (enough) {
             Zero => false_elim(by omega),
             Succ(n) => map_eq(λ rest => Cons(c, rest), _, _, later(n, by omega)),
@@ -254,7 +254,7 @@ theorem take_whole(t: Text, n: Nat, enough: len(t) <= n): take(t, n) = t {
     }
 }
 
-theorem drop_whole(t: Text, n: Nat, enough: len(t) <= n): drop(t, n) = b"" {
+theorem drop_whole(t: Text, n: Nat, enough: t.len() <= n): t.drop(n) = b"" {
     match t generalizing (n, enough) {
         Nil => Refl(),
         Cons(_, t) with (later) => match n generalizing (enough) {

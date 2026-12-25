@@ -3,7 +3,7 @@ import self::token;
 // Dispatch by length so an ordinary short name needs no keyword comparisons.
 fn wordToken(xs: List<Nat>) → Token {
     let w = Word(xs);
-    let n = len(xs);
+    let n = xs.len();
     select(same(n, 2), select(textEq(xs, kwFn()), KFn, select(textEq(xs, kwIf()), KIf, w)), select(same(n, 3), select(textEq(xs, kwLet()), KLet, w), select(same(n, 4), select(textEq(xs, kwWith()), KWith, select(textEq(xs, kwElse()), KElse, w)), select(same(n, 12), select(textEq(xs, kwGeneralizing()), KGeneralizing, w), select(same(n, 5), select(textEq(xs, kwMatch()), KMatch, w), select(same(n, 6), select(textEq(xs, kwImport()), KImport, select(textEq(xs, kwStruct()), KStruct, select(textEq(xs, kwCodata()), KCodata, w))), select(same(n, 7), select(textEq(xs, kwTheorem()), KTheorem, w), select(same(n, 9), select(textEq(xs, kwInductive()), KInductive, select(textEq(xs, kwNamespace()), KNamespace, w)), w))))))))
 }
 
@@ -33,7 +33,7 @@ fn lexEnd(state: LexState) → List<Token> {
         LexColon => [Colon],
         LexMinus => [MinusToken],
         LexEquals => [Assign],
-        LexWord(xs) => [wordToken(rev(xs))],
+        LexWord(xs) => [wordToken(xs.rev())],
         LexNum(n) => [NumberToken(n)],
         LexSep(_) => [InvalidToken],
     }
@@ -106,7 +106,7 @@ fn lexFrom(source: List<Nat>, state: LexState) → List<Token> {
             },
             LexWord(xs) => match Bool::or(lexLetter(c), Bool::or(lexDigit(c), same(c, 39))) {
                 true => go(LexWord(Cons(c, xs))),
-                false => Cons(wordToken(rev(xs)), match same(c, 60) {
+                false => Cons(wordToken(xs.rev()), match same(c, 60) {
                     true => Cons(AdjacentLt, go(LexStart)),
                     false => lexStart(c, go),
                 }),

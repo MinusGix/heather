@@ -253,10 +253,15 @@ impl Ground<'_, '_, '_> {
             if fit.contains_key(&x) { continue }
             let N::Meta(m) = self.el.a.get(x) else { continue };
             let claim = self.filled(self.el.a.meta_type(m), fit)?;
-            if !self.claims(claim)? { continue }
+            let is_claim = self.claims(claim)?;
             let claim = self.value(claim)?;
-            let Some(proof) = self.evident(s, claim)? else { return Ok(None) };
-            fit.insert(x, proof);
+            // `f.kept(i)` can be a claim or a type of data. Something of this type in scope will do.
+            let found = if is_claim { self.evident(s, claim)? } else { self.in_context(claim)? };
+            match found {
+                Some(proof) => { fit.insert(x, proof); }
+                None if is_claim || self.mentions(self.rules[i].proof, x)? => return Ok(None),
+                None => {}
+            }
         }
         let right = self.filled(right, fit)?;
         let (ty, proof) = (self.filled(self.rules[i].ty, fit)?, self.filled(self.rules[i].proof, fit)?);
@@ -266,6 +271,14 @@ impl Ground<'_, '_, '_> {
         } else { (right, ty, proof) };
         let right = self.value(right)?;
         Ok(Some(Equation { ty: self.value(ty)?, left: right, right, proof }))
+    }
+
+    fn in_context(&mut self, ty: Local) -> Result<Option<Local>> {
+        for x in self.context.clone().into_iter().rev() {
+            let N::Meta(m) = self.el.a.get(x) else { continue };
+            if self.value(self.el.a.meta_type(m))? == ty { return Ok(Some(x)) }
+        }
+        Ok(None)
     }
 
     /// Whether the left side of a rule is `x` for some values of its

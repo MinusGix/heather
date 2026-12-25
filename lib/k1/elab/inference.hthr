@@ -145,7 +145,7 @@ fn implicit_app(env: ElabEnv, s: LocalScope, f: Expr, n: Nat, args: List<STerm>,
         None => None,
         Some(t) => {
             let ty = drop_domains(n, t);
-            let count = len(args);
+            let count = args.len();
             let result = drop_domains(count, ty);
             let initial = match goal {
                 None => blank_solutions,
@@ -197,7 +197,7 @@ fn named_field(args: List<STerm>, owner, key: List<Nat>) → Option<STerm> {
 fn order_fields(env: ElabEnv, owner: List<Nat>, first, count: Nat, args: List<STerm>) → Option<List<STerm>> {
     match count generalizing (first) {
         Zero => Some(Nil),
-        Succ(_) with (next) => match nth(env.names, subtract(env.next, Succ(first))) {
+        Succ(_) with (next) => match env.names.get(subtract(env.next, Succ(first))) {
             None => None,
             Some(key) => match named_field(args, owner, key) {
                 None => None,
@@ -216,9 +216,9 @@ fn named_builder(env: ElabEnv, s: LocalScope, h: STerm, args: List<STerm>, goal:
         None => None,
         Some(e) => match spine(e) {
             SpineOf(Const(Succ(base), NoneL), supplied) => match rule_of(env.globals, base) {
-                Eta(count) => match nth(env.names, subtract(env.next, Succ(base))) {
+                Eta(count) => match env.names.get(subtract(env.next, Succ(base))) {
                     None => None,
-                    Some(owner) => match same(len(args), count) {
+                    Some(owner) => match same(args.len(), count) {
                         false => None,
                         true => match order_fields(env, owner, Succ(Succ(base)), count, args) {
                             None => None,

@@ -26,7 +26,7 @@ namespace Native {
             // The heap comes first, or it is the one that the label has.
             fn Heap_comes<X>(C: Heap_code, H: Heap_is::<X>(C), t: Table<Value>, heap: Option<List<Nat>>, m: X, new, ys: List<Value>) → Sort {
                 match heap {
-                    None => ys == append(H.moving(m), new),
+                    None => ys == H.moving(m) ++ new,
                     Some(h) => Pair<ys == new, vals_at(t, h) == Some(H.moving(m))>
                 }
             }
@@ -41,7 +41,7 @@ namespace Native {
                 blocks: List<Option<Nat>>,
                 holds: H.Holds(m, after),
                 heap: Heap_comes(C, H, t, to.heap, m, new, ys),
-                long: len(H.moving(m)) == len(C.moving),
+                long: H.moving(m).len() == C.moving.len(),
                 kept: Kept(after, zs, new, blocks),
                 apart: NoDup(there_are(blocks)),
                 keeps: (v: Nat) → Places::has(to.keeps, v) == true → Places::has(now.ours, v) == true,

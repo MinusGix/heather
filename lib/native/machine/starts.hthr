@@ -37,7 +37,7 @@ namespace Native {
         match lines {
             Nil => λ _ => Nil,
             Cons(l, _) with (rest) => λ at_ => {
-                let end := at_ + len(l.bytes);
+                let end := at_ + l.bytes.len();
                 match l.instr {
                     branch(b) => match b {
                         jmp(_, by_) => round_of(by_, end, rest(end)),
@@ -81,7 +81,7 @@ namespace Native {
     fn best_starts(lines: List<AsmLine>) → List<Nat> {
         match short_ones(rounds(lines)(0)) {
             Nil => Nil,
-            Cons(r, rs) => best_places(Cons(r, rs))(line_size())(Succ(Succ(len(rs))))(Nil)
+            Cons(r, rs) => best_places(Cons(r, rs))(line_size())(Succ(Succ(rs.len())))(Nil)
         }
     }
 

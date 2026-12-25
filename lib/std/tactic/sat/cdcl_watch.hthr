@@ -58,7 +58,7 @@ fn watch_insert(w: CDWatch, id: Nat, c: List<Nat>) → CDWatch {
     }
 }
 
-fn replacement(r: CDRow, other: Nat, a: NatMap<Bool>) → Option<Nat> { find(r.lits, |l: Nat| both(neg(same(l, other)), neg(cd_false(l, a)))) }
+fn replacement(r: CDRow, other: Nat, a: NatMap<Bool>) → Option<Nat> { r.lits.find(|l: Nat| both(neg(same(l, other)), neg(cd_false(l, a)))) }
 
 fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: Nat) → CDWatch {
     match w.rows(id) {
@@ -86,7 +86,7 @@ fn cd_visit_all(ids: List<Nat>, w: CDWatch, a: NatMap<Bool>, dead: Nat) → CDWa
 fn wake(w: CDWatch, a: NatMap<Bool>, assigned: Nat) → CDWatch {
     let dead := cd_flip(assigned);
     let ids := bucket(w, dead);
-    let detached := w with { buckets = put(w.buckets, dead, Nil<Nat>), visits = w.visits + len(ids) };
+    let detached := w with { buckets = put(w.buckets, dead, Nil<Nat>), visits = w.visits + ids.len() };
     cd_visit_all(ids, detached, a, dead)
 }
 

@@ -119,7 +119,7 @@ namespace NoneBefore({ m: Nat }, { test: (i: Nat) → i < m → Bool }) {
 
     theorem in_lanes({ n, i, k: Nat }, { block: (i: Nat) → i + n <= m → Lanes<Bool, n> }, gives: Gives(n, m, test, block), so_far: NoneBefore(m, test, i), there: i + n <= m, lane: Lanes::FirstLane(n, block(i, there), k)): First(m, test, 0, i + k) {
         have in_it: k < n := lane.there;
-        have is: ∀ j: Nat, ∀ less: j < n, ∀ h: i + j < m, ∀ b: Bool, nth((block(i, there)).items, j) = Some(b) → (test(i + j, h) = b) := λ j less h b at => Option::some_inj(_, _, Eq::trans(gives(i, j, there, h, less), at));
+        have is: ∀ j: Nat, ∀ less: j < n, ∀ h: i + j < m, ∀ b: Bool, (block(i, there)).items.get(j) = Some(b) → (test(i + j, h) = b) := λ j less h b at => Option::some_inj(_, _, Eq::trans(gives(i, j, there, h, less), at));
         have last: i + k < m := by omega;
         First(from = by omega, within = by omega, before = λ q h _ less => if early: q < i { so_far.before(q, h, early) } else {
             let j := q - i;
@@ -164,10 +164,10 @@ namespace Lanes {
 
 namespace Lanes({ n: Nat }) {
     // Neighbours from a word on, read at once.
-    theorem of_load_at<A>(xs: List<A>, m: Nat, fits: m < pow(2, 64), within: m <= len(xs), i: u64, there: i.toNat() + n <= m, { one: ∀ j: Nat, j < n → ∥(i + BitVec::ofNat(j)).toNat() < len(xs)∥ }): of(n, λ j h => at(xs, (i + BitVec::ofNat(j)).toNat(), one(j, h))) = load(xs, i.toNat(), n, le_trans(_, _, _, there, within)) {
+    theorem of_load_at<A>(xs: List<A>, m: Nat, fits: m < pow(2, 64), within: m <= xs.len(), i: u64, there: i.toNat() + n <= m, { one: ∀ j: Nat, j < n → ∥(i + BitVec::ofNat(j)).toNat() < xs.len()∥ }): of(n, λ j h => at(xs, (i + BitVec::ofNat(j)).toNat(), one(j, h))) = load(xs, i.toNat(), n, le_trans(_, _, _, there, within)) {
         of_is(_, _, λ j h => {
             have place: i.toNat() + j = (i + BitVec::ofNat(j)).toNat() := by omega;
-            nth_load(xs, i.toNat(), n, le_trans(_, _, _, there, within), j, h).trans(cong_fn(nth(xs), place).trans(at_nth(xs, _, one(j, h))))
+            nth_load(xs, i.toNat(), n, le_trans(_, _, _, there, within), j, h).trans(cong_fn(List::get(xs), place).trans(at_nth(xs, _, one(j, h))))
         })
     }
 }

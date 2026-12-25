@@ -275,7 +275,7 @@ fn Io::write_pass(fd: BitVec(64), left: List<BitVec(8)>, io: Io) → Mutated<Io,
         Cons(x, xs) => {
             let r = Io::write(io, fd, Cons(x, xs));
             match r.value {
-                Wrote(n) => Mutated::mk(r.after, Continue(drop(Cons(x, xs), n))),
+                Wrote(n) => Mutated::mk(r.after, Continue(Cons(x, xs).drop(n))),
                 WriteFailed(_) => Mutated::mk(r.after, TreeBreak(false))
             }
         }

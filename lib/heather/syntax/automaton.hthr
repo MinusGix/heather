@@ -23,16 +23,16 @@ namespace Automaton {
     // The rules for a piece that hasn't begun: `Kind::table` in numbers.
     fn start(ends_value: Bool) → Rules(ℕ) { numbered(Kind::everywhere(), 0) ++ (if ends_value { numbered(Kind::after_value(), 93) } else { numbered([(Kind::RBrace, ["}"])], 92) }) }
 
-    fn reads(rules: Rules(ℕ), text: String) → Rules(ℕ) { foldl(Regex::codes(text), Rules::after, rules) }
+    fn reads(rules: Rules(ℕ), text: String) → Rules(ℕ) { Regex::codes(text).foldl(Rules::after, rules) }
 
-    fn states → List<Rules(ℕ)> { [[]] ++ map(begun(), reads(start(false))) ++ map(begun_behind(), reads(start(true))) }
+    fn states → List<Rules(ℕ)> { [[]] ++ begun().map(reads(start(false))) ++ begun_behind().map(reads(start(true))) }
 
     // What `Char::stands_for` can give: first for each character of ASCII, then the others.
     fn letters → List<ℕ> { List::tabulate(128, λ i => if i = 11 || i = 12 { ' '.code } else { i }) ++ Regex::codes("²λ") ++ Regex::codes(Kind::signs_outside_ascii()) }
 
     // # Whether they are right
     // The state with this number, or some other list if there is none.
-    fn state(i: u8) → Rules(ℕ) { (nth(states(), i.toNat())).unwrap_or(start(false)) }
+    fn state(i: u8) → Rules(ℕ) { (states().get(i.toNat())).unwrap_or(start(false)) }
 
     // Whether `leads(c, to)` holds for each letter `c` of each column, where `to` is what the row has for the column.
     fn row_fits(leads: ℕ → u8 → Bool, columns: List<String>, row: List<u8>) → Bool {
@@ -59,7 +59,7 @@ namespace Automaton {
     }
 
     // Twelve rows at a time. All of them would be too much for one proof.
-    fn part_is_right(k: ℕ) → Bool { rows_are_right(take(drop(states(), 12 * k), 12), drop(rows(), 12 * k)) }
+    fn part_is_right(k: ℕ) → Bool { rows_are_right(states().drop(12 * k).take(12), rows().drop(12 * k)) }
 
     fn PartsBelow(n: ℕ) → Sort {
         match n {

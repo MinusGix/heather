@@ -34,6 +34,7 @@ import x86::Thread::VecRecipe;
 import x86::Thread::View::{ View };
 import x86::Thread::WideMemory;
 import x86::Thread::Words;
+import std::data::list::pointwise::{ List::foldl };
 
 namespace Ghash {
     // Two vectors are the same if their four words are.
@@ -93,10 +94,10 @@ namespace Ghash {
     }
 
     // # A block of the standard
-    theorem block_byte(xs: List<Byte>, sixteen: len(xs) = 16, i: Nat, h: i < 16): Bits::lane(Gcm::block(xs), 8, i) == List::getD(xs, sub(15, i), bv(0, 8)) { BigEndian::number_byte(128, xs, i, sub(15, i), h, by omega) }
+    theorem block_byte(xs: List<Byte>, sixteen: List::len(xs) = 16, i: Nat, h: i < 16): Bits::lane(Gcm::block(xs), 8, i) == List::getD(xs, sub(15, i), bv(0, 8)) { BigEndian::number_byte(128, xs, i, sub(15, i), h, by omega) }
 
     // Sixteen bytes that are loaded and then turned around are a block.
-    theorem reversed_is(bs: List<Byte>, sixteen: len(bs) = 16): reversed(Bits::ofBytes(128, bs)) == Gcm::block(bs) {
+    theorem reversed_is(bs: List<Byte>, sixteen: List::len(bs) = 16): reversed(Bits::ofBytes(128, bs)) == Gcm::block(bs) {
         Lanes::same_bytes(16, reversed(Bits::ofBytes(128, bs)), Gcm::block(bs), λ i h => reversed_byte(Bits::ofBytes(128, bs), i, h).trans(BigEndian::loaded_byte(bs, sub(15, i), by omega).trans(block_byte(bs, sixteen, i, h).symm)))
     }
 
@@ -110,14 +111,14 @@ namespace Ghash {
     }
 
     theorem hashed_is(f: Bits(128) → Bits(128), h: Bits(128), same: ∀ a: Bits(128), f(a) == Gcm::times(a, h), m: Bytewise, la: Linear, n: Nat, y: Bits(128)):
-        hashed(f, m, la, n, y) == foldl(Sha2::pieces(16, n, BigEndian::bytes(m, la, mul(16, n))), λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y)
+        hashed(f, m, la, n, y) == Sha2::pieces(16, n, BigEndian::bytes(m, la, mul(16, n))).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y)
     {
         match n generalizing (la, y) {
             0 => Refl(),
             k + 1 with (ih) => {
                 let next := la + bv(16, 64);
-                let from := λ(ps: List<List<Byte>>)(y: Bits(128)) => foldl(ps, λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y);
-                have parts: BigEndian::bytes(m, la, mul(16, Succ(k))) == append(BigEndian::bytes(m, la, 16), BigEndian::bytes(m, next, mul(16, k))) := Eq::trans(cong_fn(BigEndian::bytes(m, la), by omega), BigEndian::bytes_add(m, la, 16, mul(16, k)));
+                let from := λ(ps: List<List<Byte>>)(y: Bits(128)) => ps.foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), y);
+                have parts: BigEndian::bytes(m, la, mul(16, Succ(k))) == BigEndian::bytes(m, la, 16) ++ BigEndian::bytes(m, next, mul(16, k)) := Eq::trans(cong_fn(BigEndian::bytes(m, la), by omega), BigEndian::bytes_add(m, la, 16, mul(16, k)));
                 have cut: Sha2::pieces(16, Succ(k), BigEndian::bytes(m, la, mul(16, Succ(k)))) == Cons(BigEndian::bytes(m, la, 16), Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))) := cong_fn(Sha2::pieces(16, Succ(k)), parts).trans(Sha2::pieces_head(16, k, BigEndian::bytes(m, la, 16), _, BigEndian::len_bytes(m, la, 16)));
                 have one: f(y ⊕ reversed(Bytewise::word(m, 128, 16, la))) == Gcm::times(y ⊕ Gcm::block(BigEndian::bytes(m, la, 16)), h) := same(_).trans(cong_fn(λ b => Gcm::times(y ⊕ b, h), reversed_is(BigEndian::bytes(m, la, 16), BigEndian::len_bytes(m, la, 16))));
                 ih(next, _).trans(cong_fn(from(Sha2::pieces(16, k, BigEndian::bytes(m, next, mul(16, k)))), one).trans(cong_fn(λ ps => from(ps, y), cut).symm))
@@ -128,10 +129,10 @@ namespace Ghash {
     // If `key` is the hash key times `x`, that is GHASH.
     theorem ghash_is(m: Bytewise, la: Linear, n: Nat, key, h: Bits(128), ready: key == Gcm::up(h)): hashed(λ a => Gcm::reduced(a, key), m, la, n, 0) == Gcm::ghash(h, BigEndian::bytes(m, la, mul(16, n))) {
         have product: ∀ a: Bits(128), Gcm::reduced(a, key) == Gcm::times(a, h) := λ a => cong_fn(Gcm::reduced(a), ready).trans(Gcm::reduced_times(a, h));
-        have count: n = std::num::nat::div(len(BigEndian::bytes(m, la, mul(16, n))) + 15, 16) := {
-            have length: len(BigEndian::bytes(m, la, mul(16, n))) = mul(16, n) := BigEndian::len_bytes(m, la, mul(16, n));
+        have count: n = std::num::nat::div(List::len(BigEndian::bytes(m, la, mul(16, n))) + 15, 16) := {
+            have length: List::len(BigEndian::bytes(m, la, mul(16, n))) = mul(16, n) := BigEndian::len_bytes(m, la, mul(16, n));
             by omega
         };
-        hashed_is(_, h, product, m, la, n, 0).trans(cong_fn(λ k => foldl(Sha2::pieces(16, k, BigEndian::bytes(m, la, mul(16, n))), λ y x => Gcm::times(y ⊕ Gcm::block(x), h), 0), count))
+        hashed_is(_, h, product, m, la, n, 0).trans(cong_fn(λ k => Sha2::pieces(16, k, BigEndian::bytes(m, la, mul(16, n))).foldl(λ y x => Gcm::times(y ⊕ Gcm::block(x), h), 0), count))
     }
 }

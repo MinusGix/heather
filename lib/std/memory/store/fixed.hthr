@@ -101,7 +101,7 @@ namespace Store<M: Moves>({ s0: State<M, 256> }) {
 
 // # The server
 // What the memory holds before doesn't matter.
-fn new_heap<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= len(words), mover: M, begin: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0) → State<M, 256> { State::new(words, room, region256, mover, begin, none) }
+fn new_heap<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M, begin: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0) → State<M, 256> { State::new(words, room, region256, mover, begin, none) }
 
 // The first block is never refused.
 theorem never_refused<M: Moves>(s0: State<M, 256>, new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)), enough: 256 <= M.most): ¬(s0.Refused(21)) {
@@ -127,11 +127,11 @@ theorem begins_empty<M: Moves>(s0: State<M, 256>, first: ¬(s0.Refused(21))): (b
     }
 }
 
-theorem new_room<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= len(words), mover: M, begin: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, log: List<Ask>, short: (new_heap(words, room, mover, begin, none)).Short(log)): 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)) { State::new_short(words, room, region256, mover, begin, none, log, short) }
+theorem new_room<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M, begin: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, log: List<Ask>, short: (new_heap(words, room, mover, begin, none)).Short(log)): 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)) { State::new_short(words, room, region256, mover, begin, none, log, short) }
 
 // Answers the requests one after the other, with all of its memory in `words`. At the end it
 // gives its block back.
-fn server<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= len(words), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>) → Pair<List<Reply>, State<M, 256>> {
+fn server<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>) → Pair<List<Reply>, State<M, 256>> {
     let s0 := new_heap(words, room, mover, begins, none);
     let mut s := begin(s0, never_refused(s0, new_room(words, room, mover, begins, none), enough));
     let replies := s.serve(requests);
@@ -142,7 +142,7 @@ theorem served_from<M: Moves>(s0: State<M, 256>, s: Store(heap(256), s0), empty:
 
 // Every reply is what a finite map says. A new key is refused only when there are 6144 entries
 // or more. And at the end the heap has every block back.
-theorem server_right<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= len(words), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>): (∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, (server(words, room, mover, begins, none, enough, requests)).fst, last)) ∧ (∀ b: Nat, (server(words, room, mover, begins, none, enough, requests)).snd.block(b) = (new_heap(words, room, mover, begins, none)).block(b)) {
+theorem server_right<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>): (∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, (server(words, room, mover, begins, none, enough, requests)).fst, last)) ∧ (∀ b: Nat, (server(words, room, mover, begins, none, enough, requests)).snd.block(b) = (new_heap(words, room, mover, begins, none)).block(b)) {
     let s0 := new_heap(words, room, mover, begins, none);
     let s := begin(s0, never_refused(s0, new_room(words, room, mover, begins, none), enough));
     have empty: s.map() = FinMap::empty := begins_empty(s0, never_refused(s0, new_room(words, room, mover, begins, none), enough));
@@ -154,9 +154,9 @@ theorem server_right<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() 
 // to. Those take memory only for a page that Linux refuses to move.
 fn shelving256 → Shelving(256, 7) { Shelving::mk(by omega, by omega, le_refl(_)) }
 
-fn shelves<L: PageCalls>(linux: L, table, places: List<u64>, numbers: 512 <= len(table), behind: 512 * row_of(256, 8) <= len(places)) → Shelves<L, 256, 7> { Shelves::new(linux, table, places, shelving256, numbers, behind) }
+fn shelves<L: PageCalls>(linux: L, table, places: List<u64>, numbers: 512 <= table.len(), behind: 512 * row_of(256, 8) <= places.len()) → Shelves<L, 256, 7> { Shelves::new(linux, table, places, shelving256, numbers, behind) }
 
-fn linux_server<L: PageCalls>(linux: L, words, table, places: List<u64>, room: 512 * (256: u64).toNat() <= len(words), numbers: 512 <= len(table), behind: 512 * row_of(256, 8) <= len(places), requests: List<Request>) → List<Reply> { (server(words, room, shelves(linux, table, places, numbers, behind), le_refl(_), Shelves::new_empty(linux, table, places, shelving256, numbers, behind), le_refl(_), requests)).fst }
+fn linux_server<L: PageCalls>(linux: L, words, table, places: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), numbers: 512 <= table.len(), behind: 512 * row_of(256, 8) <= places.len(), requests: List<Request>) → List<Reply> { (server(words, room, shelves(linux, table, places, numbers, behind), le_refl(_), Shelves::new_empty(linux, table, places, shelving256, numbers, behind), le_refl(_), requests)).fst }
 
 // Whatever Linux answers, as long as a call changes no page but those that it names.
-theorem linux_server_right<L: PageCalls>(linux: L, words, table, places: List<u64>, room: 512 * (256: u64).toNat() <= len(words), numbers: 512 <= len(table), behind: 512 * row_of(256, 8) <= len(places), requests: List<Request>): ∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, linux_server(linux, words, table, places, room, numbers, behind, requests), last) { (server_right(words, room, shelves(linux, table, places, numbers, behind), le_refl(_), Shelves::new_empty(linux, table, places, shelving256, numbers, behind), le_refl(_), requests)).left }
+theorem linux_server_right<L: PageCalls>(linux: L, words, table, places: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), numbers: 512 <= table.len(), behind: 512 * row_of(256, 8) <= places.len(), requests: List<Request>): ∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, linux_server(linux, words, table, places, room, numbers, behind, requests), last) { (server_right(words, room, shelves(linux, table, places, numbers, behind), le_refl(_), Shelves::new_empty(linux, table, places, shelving256, numbers, behind), le_refl(_), requests)).left }

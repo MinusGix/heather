@@ -3,7 +3,11 @@ use super::*;
 
 /// A theorem that ends in one of three ways. Its parameters are numbered from
 /// the outside, and `Var(0)` is the last of them.
-pub(super) struct Rule { pub id: u32, pub head: u32, binders: Vec<Binder>, pub args: Vec<Local>, pub does: Does }
+pub(super) struct Rule {
+    pub id: u32, pub head: u32, binders: Vec<Binder>, pub args: Vec<Local>, pub does: Does,
+    /// For an equation about `f(e)` with any `f`: which parameters are its type and `f`. Then `head` and `args` are from `e`.
+    pub any: Option<[usize; 2]>,
+}
 
 pub(super) enum Does {
     /// `Computes(op, (xs…), e)`
@@ -60,7 +64,7 @@ pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at:
 pub(super) struct Missing { rule: u32, why: String, of: String, at: Option<Rc<Spot>>, is_loop: bool }
 
 /// What a try can change, to take it back.
-pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, placed: Vec<Key> }
+pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, used: usize, outside: usize, again: bool }
 
 impl Binder {
     fn asks(&self) -> bool { matches!(self.kind, Kind::Instance { given: false }) }
@@ -94,6 +98,7 @@ impl Reader<'_, '_, '_> {
                 let name = self.t.el.module.global_name(id);
                 return Err(err(format!("`read`: `{name}` is registered, but it doesn't end in `Computes(…)` or an equation")))
             };
+            if rule.any.is_some() { self.matches.insert(head, Rc::new(rule)); continue }
             self.rules.entry(head).or_default().push(Rc::new(rule));
         }
         // One operation is better than an equation that says how to do without. And who
@@ -117,7 +122,7 @@ impl Reader<'_, '_, '_> {
     /// A pattern alone, with as many parameters.
     pub(super) fn pattern(id: u32, count: usize, x: Local) -> Rule {
         let binders = (0..count).map(|_| Binder { ty: Local::NAT, kind: Kind::Plain }).collect();
-        Rule { id, head: id, binders, args: vec![x], does: Does::Same { ty: Local::NAT, e: x, f: x, both: false } }
+        Rule { id, head: id, binders, args: vec![x], does: Does::Same { ty: Local::NAT, e: x, f: x, both: false }, any: None }
     }
 
     /// An equation that isn't registered, since the reader says itself where it applies.
@@ -155,7 +160,14 @@ impl Reader<'_, '_, '_> {
             },
             _ => return Ok(None),
         };
-        let (N::Global(head, _), args) = self.t.el.a.head_args(e) else { return Ok(None) };
+        let any = match (&does, self.t.el.a.get(e)) {
+            (&Does::Same { ty, both: false, .. }, N::App(f, on)) => match (self.t.el.a.get(ty), self.t.el.a.get(f)) {
+                (N::Var(r), N::Var(f)) => Some(([r, f].map(|i| count - 1 - i as usize), on)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (N::Global(head, _), args) = self.t.el.a.head_args(any.map_or(e, |x| x.1)) else { return Ok(None) };
         let (mut binders, mut sums): (Vec<Binder>, _) = (vec![], false);
         for (i, &ty) in domains.iter().enumerate() {
             let place = |j: u32| i - 1 - j as usize;
@@ -184,7 +196,7 @@ impl Reader<'_, '_, '_> {
             };
             binders.push(Binder { ty, kind });
         }
-        Ok(Some((head, Rule { id, head, binders, args, does })))
+        Ok(Some((head, Rule { id, head, binders, args, does, any: any.map(|x| x.0) })))
     }
 
     // Matching.
@@ -300,7 +312,8 @@ impl Reader<'_, '_, '_> {
     pub(super) fn before(&self, line: &Line) -> Before {
         Before {
             log: self.log.len(), level: self.t.level(), facts: self.facts.len(), called: self.called.len(), missing: self.missing.len(), passed: self.passed.len(),
-            in_vain: self.in_vain.len(), steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep, placed: self.placed.clone(),
+            in_vain: self.in_vain.len(), steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep,
+            used: self.used.len(), outside: self.outside, again: self.again,
         }
     }
 
@@ -314,7 +327,11 @@ impl Reader<'_, '_, '_> {
         self.passed.truncate(before.passed);
         self.in_vain.truncate(before.in_vain);
         line.steps.truncate(before.steps);
-        (line.scope, self.spot, self.deep, self.placed) = (before.scope, before.spot, before.deep, before.placed);
+        self.used.truncate(before.used);
+        // The places in scope then are as they were. What came after them wrote only behind.
+        self.placed.truncate(before.scope.size);
+        (self.outside, self.again) = (before.outside, before.again);
+        (line.scope, self.spot, self.deep) = (before.scope, before.spot, before.deep);
         *self.t.el.module.blamed.borrow_mut() = None;
     }
 
@@ -516,10 +533,17 @@ impl Reader<'_, '_, '_> {
             let here = env(self, &terms, i);
             let ty = self.t.term(&Src { x: rule.binders[i].ty, ..here.clone() })?;
             let x = if let Some(src) = &found[i] {
-                if self.machine(ty)?.is_some() {
-                    let held = self.value(&Exp { head: src.clone(), args: vec![] }, ty, line)?;
-                    places.insert(i, held.at[0]);
-                    self.held(held.term)?
+                if let Some(t) = self.machine(ty)? {
+                    let value = Exp { head: src.clone(), args: vec![] };
+                    // A joined text has no place. An equation can still be about it, as `write(out, s ++ t)` is.
+                    let has_place = !matches!((&rule.does, t), (Does::Same { .. }, Ty::Buffer(_)))
+                        || rule.binders.iter().any(|b| matches!(b.kind, Kind::Small { of } if of == i));
+                    let before = if has_place { None } else { Some(self.before(line)) };
+                    match (self.value(&value, ty, line), before) {
+                        (Ok(held), _) => { places.insert(i, held.at[0]); self.held(held.term)? }
+                        (Err(e), Some(before)) if !e.resource => { self.take_back(before, line); src.x }
+                        (Err(e), _) => return Err(e),
+                    }
                 } else if matches!(&rule.does, Does::Op { xs, .. } if xs.contains(&i)) {
                     return self.refuse(src.x, "a vector register holds 16 bytes. Lanes have to fill one or more of them, and their number has to be known when the code is made")
                 } else { src.x }
@@ -591,10 +615,17 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The type that a term of type `Ty` computes to.
-    fn type_named(&mut self, t: Local) -> Result<Ty> {
+    pub(super) fn type_named(&mut self, t: Local) -> Result<Ty> {
         let t = self.t.whnf(t)?;
         let (N::Global(id, _), args) = self.t.el.a.head_args(t) else { return Err(err("`read`: a rule's type isn't fixed")) };
         if id == self.t.id("Ty::bit") { return Ok(Ty::Bit) }
+        if id == self.t.id("Ty::owning") {
+            // `owning(block(word(n)))`
+            let kind = self.t.whnf(args[0])?;
+            let item = match self.t.el.a.head_args(kind) { (N::Global(id, _), of) if id == self.t.id("Owning::Kind::block") => self.t.whnf(of[0])?, _ => return Err(err("`read`: there is no source type for what a rule takes or gives")) };
+            let w = match self.t.el.a.head_args(item) { (N::Global(id, _), of) if id == self.t.id("Owning::Item::word") => self.width(of[0])?, _ => None };
+            return w.map(Ty::Block).ok_or_else(|| err("`read`: a block of this isn't built yet"))
+        }
         if id == self.t.id("Ty::thing") {
             let which = self.t.whnf(args[0])?;
             let (N::Global(which, _), _) = self.t.el.a.head_args(which) else { return Err(err("`read`: a rule's type isn't fixed")) };
@@ -634,7 +665,9 @@ impl Reader<'_, '_, '_> {
         let (x, same) = match given { Some((x, same)) => (x, Some(same)), None => (self.t.term(&Src { x: *e, ..env })?, None) };
         let gives = self.t.call("gives", &[op])?;
         let gives = self.type_named(gives)?;
-        let xs = xs.iter().map(|i| (places[i], self.placed[places[i].0])).collect();
+        // What a change gives can be there already, under another name. And what reads a block was read before that changed.
+        if let Some(held) = self.look(x)? { return Ok(held) }
+        let xs = xs.iter().map(|i| { let at = self.block_at(places[i], gives.is_block(), line)?; Ok((at, self.placed[at.0])) }).collect::<Result<_>>()?;
         let f = self.t.global_id(rule.id)?;
         self.set(op, xs, x, gives, (Reason::By(f, reasons.into()), same), line)
     }
@@ -751,7 +784,9 @@ impl Reader<'_, '_, '_> {
             Some(_) => return self.refuse(x, "a sum of numbers that are only known when the program runs can be larger than every word. Add words, and use `toNat` for what is said about them"),
             None => {}
         }
-        let view = self.view(Exp { head: m.clone(), args: vec![] }, line)?;
+        // The length of a list that is known, such as a table, is counted at once.
+        let of_list = matches!(self.t.el.a.head_args(x).0, N::Global(id, _) if Some(id) == self.t.el.module.counts_lists());
+        let view = if of_list && self.is_known(x)? { View::Number(x) } else { self.view(Exp { head: m.clone(), args: vec![] }, line)? };
         let have = match view {
             View::ToNat(n, x) => {
                 let Some(w) = self.width(n)? else { return self.refuse(n, "a word of this width has no register") };
@@ -782,7 +817,9 @@ impl Reader<'_, '_, '_> {
                 if w != Width::W64 && n >= 1 << w.bits() { return self.refuse(m, &format!("this number doesn't fit in {} bits", w.bits())) }
                 let width = self.t.width(w)?;
                 let yes = self.small_data()?;
-                let (x, why) = self.holds("Form::limit", &[width, m, yes])?;
+                // The word is made of the number itself. The kernel counts again that it is `m`.
+                let counted = self.t.put(N::Lit(n))?;
+                let (x, why) = self.holds("Form::limit", &[width, counted, yes])?;
                 let held = self.constant_of(x, Ty::Word(w), line)?;
                 return Ok(Number { m, x, width: w, at: held.at[0].0, why: Reason::Is(self.t.name(why)?) })
             }

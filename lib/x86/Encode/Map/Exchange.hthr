@@ -65,7 +65,7 @@ namespace Exchange {
     // CMPXCHG16B
     fn exchangeForms(x: Exchange) → List<Form> {
         match x {
-            xchg(sz, left, right) => append(exchangeWithRax(sz, left, right), Form::op(0x86, Nil, [Field::opSizeOrByte(sz), GeneralField::exchanged(left), Field::reg(right)])),
+            xchg(sz, left, right) => exchangeWithRax(sz, left, right) ++ Form::op(0x86, Nil, [Field::opSizeOrByte(sz), GeneralField::exchanged(left), Field::reg(right)]),
             xadd(sz, dst, src) => Form::op(0x0FC0, Nil, [Field::opSizeOrByte(sz), Field::rmwDest(dst), Field::reg(src)]),
             cmpxchg(sz, dst, src) => Form::op(0x0FB0, Nil, [Field::opSizeOrByte(sz), Field::rmwDest(dst), Field::reg(src)]),
             cmpxchg8b16b(b32, l, dst) => Form::op(0x0FC7, [When::w(WBit::size32), When::digit(1)], [Field::lock(l), Field::mem(dst)]),

@@ -237,8 +237,8 @@ namespace UnionFind {
     struct Forest(s: UnionFind, root: ℕ → ℕ) {
         // A step goes to a higher rank.
         ranked: UFRanked(s),
-        parents: len(s.parent) = s.n,
-        ranks: len(s.rank) = s.n,
+        parents: s.parent.len() = s.n,
+        ranks: s.rank.len() = s.n,
         // An element and its parent are in one tree.
         up: ∀ i: ℕ, root(i) = root(uf_read(s.parent, i)),
         top: ∀ i: ℕ, UFRoot(s, i) → root(i) = i,
@@ -324,7 +324,7 @@ namespace UnionFind {
         apart: ¬(a = b),
         { ranks: List<ℕ> },
         { comps: ℕ },
-        size: len(ranks) = s.n,
+        size: ranks.len() = s.n,
         others: ∀ i: ℕ, ¬(i = b) → uf_read(ranks, i) = uf_read(s.rank, i),
         grows: uf_read(s.rank, b) <= uf_read(ranks, b),
         above: uf_read(s.rank, a) < uf_read(ranks, b),
@@ -510,7 +510,7 @@ namespace UnionFind {
         }
     }
 
-    theorem push_parent({ s: UnionFind }, parents: len(s.parent) = s.n, i: ℕ): uf_read(uf_push(s).fst.parent, i) = if i < s.n { uf_read(s.parent, i) } else if i = s.n { s.n } else { 0 } {
+    theorem push_parent({ s: UnionFind }, parents: s.parent.len() = s.n, i: ℕ): uf_read(uf_push(s).fst.parent, i) = if i < s.n { uf_read(s.parent, i) } else if i = s.n { s.n } else { 0 } {
         if inside: i < s.n {
             uf_snoc_old(s.parent, s.n, s.n, i, parents, inside)
         } else if new: i = s.n {
@@ -665,14 +665,14 @@ namespace UnionFind {
     }
 
     // `m` unions climb at most `2 * m * log₂ n` steps in all.
-    theorem unions_steps_le({ n: ℕ }, { s: UnionFind }, made: Made(n, s), joins: List<Pair<ℕ, ℕ>>): unions_steps(s, joins) <= len(joins) * (2 * n.log2()) {
+    theorem unions_steps_le({ n: ℕ }, { s: UnionFind }, made: Made(n, s), joins: List<Pair<ℕ, ℕ>>): unions_steps(s, joins) <= joins.len() * (2 * n.log2()) {
         match joins generalizing (s, made) {
             Nil => nonneg(_),
             Cons(join, more) with (ih) => {
                 let first := union_steps_le(made, join.fst, join.snd);
                 let rest := ih(_, Union(_, s, made, join.fst, join.snd));
                 have one_more: ∀ m, c: ℕ, Succ(m) * c = c + m * c := λ m c => by ring;
-                rw(one_more(len(more), 2 * n.log2()));
+                rw(one_more(more.len(), 2 * n.log2()));
                 add_le_mono(_, _, _, _, first, rest)
             },
         }

@@ -111,33 +111,33 @@ theorem numbers_whole(t: Text, ns: List<ℕ>): numbers().whole(t) = Ok(ns) ↔ I
 // # What is written
 
 // The numbers after the first one.
-fn others_written(ns: List<ℕ>) → Text { ns.flat_map(λ n => b", " ++ decimal(n)) }
+fn others_written(ns: List<ℕ>) → Text { ns.flat_map(λ n => b", " ++ n.decimal()) }
 
 fn written(ns: List<ℕ>) → Text {
     match ns {
         [] => b"[]",
-        [n, ..rest] => b"[" ++ (decimal(n) ++ others_written(rest)) ++ b"]",
+        [n, ..rest] => b"[" ++ (n.decimal() ++ others_written(rest)) ++ b"]",
     }
 }
 
 theorem written_so: written([1, 2, 30]) = b"[1, 2, 30]" { Refl() }
 
-theorem written_number(n: ℕ): IsNumber(decimal(n), n) {
+theorem written_number(n: ℕ): IsNumber(n.decimal(), n) {
     have ⟨some, all⟩ := decimal_is_digits(n);
-    ⟨decimal(n), ⟨[], (append_nil(decimal(n))).symm, Refl()⟩, some, all, (decimal_roundtrip(n)).symm⟩
+    ⟨n.decimal(), ⟨[], (append_nil(n.decimal())).symm, Refl()⟩, some, all, (decimal_roundtrip(n)).symm⟩
 }
 
 theorem written_others(ns: List<ℕ>): Parser::Each(IsNext, others_written(ns), ns) {
     match ns {
         [] => Refl(),
-        [n, ..rest] => ⟨b", " ++ decimal(n), others_written(rest), by ground(append_assoc), ⟨b", ", decimal(n), Refl(), ⟨b" ", Refl(), Refl()⟩, written_number(n)⟩, written_others(rest)⟩,
+        [n, ..rest] => ⟨b", " ++ n.decimal(), others_written(rest), by ground(append_assoc), ⟨b", ", n.decimal(), Refl(), ⟨b" ", Refl(), Refl()⟩, written_number(n)⟩, written_others(rest)⟩,
     }
 }
 
 theorem written_is(ns: List<ℕ>): IsList(written(ns), ns) {
     match ns {
         [] => ⟨b"[", [], b"]", Refl(), ⟨[], Refl(), Refl()⟩, Inl(⟨Refl(), Refl()⟩), ⟨[], Refl(), Refl()⟩⟩,
-        [n, ..rest] => ⟨b"[", decimal(n) ++ others_written(rest), b"]", Refl(), ⟨[], Refl(), Refl()⟩, Inr(⟨decimal(n), others_written(rest), Refl(), written_number(n), written_others(rest)⟩), ⟨[], Refl(), Refl()⟩⟩,
+        [n, ..rest] => ⟨b"[", n.decimal() ++ others_written(rest), b"]", Refl(), ⟨[], Refl(), Refl()⟩, Inr(⟨n.decimal(), others_written(rest), Refl(), written_number(n), written_others(rest)⟩), ⟨[], Refl(), Refl()⟩⟩,
     }
 }
 

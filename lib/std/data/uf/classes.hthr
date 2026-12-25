@@ -31,7 +31,7 @@ namespace UnionFind {
     }
 
     // Hanging the root `a` below `b` takes no other link away.
-    theorem unattach<A>({ parents: List<ℕ> }, { a, b: ℕ }, top: a = uf_read(parents, a), inside: a < len(parents), value: ℕ → A, h: UFParents(uf_set(parents, a, b), value)): UFParents(parents, value) ∧ value(a) = value(b) {
+    theorem unattach<A>({ parents: List<ℕ> }, { a, b: ℕ }, top: a = uf_read(parents, a), inside: a < parents.len(), value: ℕ → A, h: UFParents(uf_set(parents, a, b), value)): UFParents(parents, value) ∧ value(a) = value(b) {
         ⟨λ i => match eq_dec(i, a) {
             Inl(same) => {
                 rw(same, -top);
@@ -41,7 +41,7 @@ namespace UnionFind {
         }, h(a).trans(cong(value, _, _, uf_read_set(parents, a, b, inside)))⟩
     }
 
-    theorem unlink<A>({ s: UnionFind }, { a, b: ℕ }, top_a: UFRoot(s, a), top_b: UFRoot(s, b), parents: len(s.parent) = s.n, value: ℕ → A, h: UFParents(uf_link(s, a, b).parent, value)): UFParents(s.parent, value) ∧ value(a) = value(b) {
+    theorem unlink<A>({ s: UnionFind }, { a, b: ℕ }, top_a: UFRoot(s, a), top_b: UFRoot(s, b), parents: s.parent.len() = s.n, value: ℕ → A, h: UFParents(uf_link(s, a, b).parent, value)): UFParents(s.parent, value) ∧ value(a) = value(b) {
         have ⟨small_a, small_b⟩ := (⟨top_a.fst, top_b.fst⟩: a < s.n ∧ b < s.n);
         match equal: same(a, b) {
             true => ⟨h, cong(value, _, _, same_sound(a, b, equal))⟩,
@@ -56,7 +56,7 @@ namespace UnionFind {
     }
 
     // The new roots were roots before.
-    theorem attach_top({ s: UnionFind }, { a, b: ℕ }, inside: a < len(s.parent), apart: ¬(a = b), j: ℕ, h: j = uf_read(uf_set(s.parent, a, b), j)): j = uf_read(s.parent, j) {
+    theorem attach_top({ s: UnionFind }, { a, b: ℕ }, inside: a < s.parent.len(), apart: ¬(a = b), j: ℕ, h: j = uf_read(uf_set(s.parent, a, b), j)): j = uf_read(s.parent, j) {
         match eq_dec(j, a) {
             Inl(same) => {
                 rw(same, uf_read_set(s.parent, a, b, inside)) in h;
@@ -66,13 +66,13 @@ namespace UnionFind {
         }
     }
 
-    theorem link_top({ s: UnionFind }, { a, b: ℕ }, top_a: UFRoot(s, a), top_b: UFRoot(s, b), parents: len(s.parent) = s.n, j: ℕ, h: UFRoot(uf_link(s, a, b), j)): UFRoot(s, j) {
+    theorem link_top({ s: UnionFind }, { a, b: ℕ }, top_a: UFRoot(s, a), top_b: UFRoot(s, b), parents: s.parent.len() = s.n, j: ℕ, h: UFRoot(uf_link(s, a, b), j)): UFRoot(s, j) {
         let good = λ(t: UnionFind) => UFRoot(t, j) → UFRoot(s, j);
-        have in_a: a < len(s.parent) := {
+        have in_a: a < s.parent.len() := {
             rw(parents);
             top_a.fst
         };
-        have in_b: b < len(s.parent) := {
+        have in_b: b < s.parent.len() := {
             rw(parents);
             top_b.fst
         };

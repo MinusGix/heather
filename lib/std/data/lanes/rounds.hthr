@@ -1,6 +1,6 @@
 // Loops with anything in them, `n` places in a round.
 //
-// A round is right if it does what the plain body does `n` times: `Takes`. There is one way to get
+// A round is right if it does what the plain body does `n` times: `Lanes::Takes`. There is one way to get
 // that for a total (`Rounds::gathered`) and one for a loop that writes (`Rounds::write`), and
 // `Rounds::both` puts two together. So a loop with two totals, or one that copies and adds up,
 // needs no theorem of its own.
@@ -57,11 +57,11 @@ theorem one_by_one_rule<S>(n: Nat, one: (j: Nat) → j < n → S → S, I: Nat �
     }
 }
 
-fn Takes<S, T>(n: Nat, one: (j: Nat) → j < n → S → S, round: T → T, finish: T → S) → Sort { ∀ t: T, finish(round(t)) = one_by_one(n, one, finish(t)) }
+fn Lanes::Takes<S, T>(n: Nat, one: (j: Nat) → j < n → S → S, round: T → T, finish: T → S) → Sort { ∀ t: T, finish(round(t)) = one_by_one(n, one, finish(t)) }
 
 // The same for every block of the places below `m`.
 fn Rounds<S, T>(n, m: Nat, one: (i: Nat) → S → i < m → S, round: (i: Nat) → i + n <= m → T → T, finish: T → S) → Sort {
-    ∀ i: Nat, ∀ there: i + n <= m, Takes(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), round(i, there), finish)
+    ∀ i: Nat, ∀ there: i + n <= m, Lanes::Takes(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), round(i, there), finish)
 }
 
 // If a round of the plain loop doesn't change what `f` says, a block doesn't.
@@ -85,16 +85,16 @@ theorem one_by_one_both<S, S'>(n: Nat, one: (j: Nat) → j < n → S → S, one'
 }
 
 // `n` more values, added one by one or all at once.
-theorem one_by_one_add<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { n: Nat }, value: (j: Nat) → j < n → A, b: Lanes<A, n>, gives: ∀ j: Nat, ∀ less: j < n, nth(b.items, j) = Some(value(j, less)), s: A): one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, CommMonoid::total(laws, b.items)) {
+theorem one_by_one_add<A>({ op: A → A → A }, laws: CommMonoid<A>(op), { n: Nat }, value: (j: Nat) → j < n → A, b: Lanes<A, n>, gives: ∀ j: Nat, ∀ less: j < n, b.items.get(j) = Some(value(j, less)), s: A): one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, CommMonoid::total(laws, b.items)) {
     let monoid := laws.laws.monoid;
-    have full: len(b.items) = n := b.full;
-    have there: 0 + len(b.items) <= n := by omega;
+    have full: b.items.len() = n := b.full;
+    have there: 0 + b.items.len() <= n := by omega;
     have singly: ∀ h: n <= n, one_by_one(n, λ j less total => op(total, value(j, less)), s) = op(s, Below::below(laws, value, n, h)) := one_by_one_rule(n, λ j less total => op(total, value(j, less)), λ j now => ∀ h: j <= n, now = op(s, Below::below(laws, value, j, h)),
         λ j less now so_far h => {
             have before: j <= n := by omega;
             cong_fn(λ t => op(t, value(j, less)), so_far(before)).trans(monoid.assoc(_, _, _).trans(cong_fn(op(s), Below::next(laws, value, j, less).symm)))
         }, s, λ h => monoid.unit_r(s));
-    have at_once: Below::below(laws, value, 0 + len(b.items), there) = op(monoid.unit, CommMonoid::total(laws, b.items)) := Below::more(laws, value, 0, b.items, nat_nonneg(n), there, λ j h less => gives(j, by omega).trans(cong_fn(λ v => Some(v), Below::same_value(laws, value, by omega, _, _))));
+    have at_once: Below::below(laws, value, 0 + b.items.len(), there) = op(monoid.unit, CommMonoid::total(laws, b.items)) := Below::more(laws, value, 0, b.items, nat_nonneg(n), there, λ j h less => gives(j, by omega).trans(cong_fn(λ v => Some(v), Below::same_value(laws, value, by omega, _, _))));
     singly(le_refl(n)).trans(cong_fn(op(s), Eq::trans(Below::same(laws, value, by omega, _, there), at_once.trans(monoid.unit_l(_)))))
 }
 
@@ -271,12 +271,67 @@ namespace Widened({ n, m: Nat }) {
 
 fn Widened::run<S>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), some: 0 < n, fits: m < pow(2, 64)) → S { Lanes::rounds(n, m, some, fits, body.round, body.finish, one, body.start) }
 
+// One round of `k` places, if there are so many more, and where the loop is then. Without any, `k` is 0.
+fn small_block<S>({ m: Nat }, k: Nat, { one: (i: Nat) → S → i < m → S }, small: ∀ s: S, Widened(k, m, one, s), i: u64, s: S) → (i: u64, s: S) {
+    match k generalizing (small) {
+        Zero => (i, s),
+        Succ(k) => if there: i.toNat() + Succ(k) <= m { (i + BitVec::ofNat(Succ(k)), (small(s)).finish((small(s)).round(i.toNat(), there, (small(s)).start))) } else { (i, s) }
+    }
+}
+
+// The rounds of `n` places, and where the loop is then. Without any, nothing is put into lanes and added up again.
+fn large_blocks<S>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), some: 0 < n, fits: m < pow(2, 64)) → (i: u64, s: S) {
+    if n <= m {
+        let blocks := Loop::run(Lanes::rounds::loop(n, m, some, fits, body.round), (body.start, 0));
+        (blocks.i, body.finish(blocks.wide))
+    } else {
+        (0, s)
+    }
+}
+
+// The large blocks, then a smaller one, and the rest one by one. After blocks of 32, up to 31 are left.
+fn Widened::run_then<S>({ n, m, k: Nat }, { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), small: ∀ s: S, Widened(k, m, one, s), some: 0 < n, fits: m < pow(2, 64)) → S {
+    let large := large_blocks(body, some, fits);
+    (Loop::run(Lanes::rounds::loop2(m, fits, one), small_block(k, small, large.i, large.s))).snd
+}
+
+theorem large_blocks_same<S>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), some: 0 < n, fits: m < pow(2, 64)):
+    Loop::run(Loop::count(m, one), (0, s)) = Loop::run(Loop::count(m, one), ((large_blocks(body, some, fits)).i.toNat(), (large_blocks(body, some, fits)).s))
+{
+    rw(large_blocks);
+    if h: _ { cong_fn(λ s => Loop::run(Loop::count(m, one), (0, s)), body.begins.symm).trans(Loop::blocks_same(n, m, some, fits, body.right, (body.start, 0))) } else { Refl() }
+}
+
+theorem small_block_same<S>({ m: Nat }, k: Nat, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, small: ∀ s: S, Widened(k, m, one, s), i: u64, s: S):
+    Loop::run(Loop::count(m, one), (i.toNat(), s)) = Loop::run(Loop::count(m, one), ((small_block(k, small, i, s)).i.toNat(), (small_block(k, small, i, s)).s))
+{
+    let from := λ(i: Nat)(s: S) => Loop::run(Loop::count(m, one), (i, s));
+    match k generalizing (small) {
+        Zero => Refl(),
+        Succ(k) => {
+            rw(small_block);
+            if there: _ {
+                let b := small(s);
+                have next: i.toNat() + Succ(k) = (i + BitVec::ofNat(Succ(k))).toNat() := by omega;
+                cong_fn(from(i.toNat()), b.begins.symm).trans(Eq::trans(one_by_one_on(one, from, λ i s h => Loop::count_on(i, s, h), i.toNat(), there, b.finish(b.start)), binary(from, _, _, _, _, next, (b.right(i.toNat(), there, b.start)).symm)))
+            } else {
+                Refl()
+            }
+        }
+    }
+}
+
 namespace Loop {
     theorem count_widened<S>({ n, m: Nat }, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = body.run(some, fits) {
         cong_fn(λ s => Loop::run(Loop::count(m, one), (0, s)), body.begins.symm).trans(count_in_rounds(n, m, some, fits, body.right, body.start))
     }
 
-    theorem each_widened<A, S>({ n: Nat }, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: len(xs) < pow(2, 64), { s: S }, body: Widened(n, len(xs), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = body.run(some, fits) {
+    // The same with one smaller block between the large ones and the rest.
+    theorem count_widened_twice<S>({ n, m, k: Nat }, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), small: ∀ s: S, Widened(k, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = body.run_then(small, some, fits) {
+        (large_blocks_same(body, some, fits)).trans((small_block_same(k, fits, small, _, _)).trans(rest_same(m, fits, _, _)))
+    }
+
+    theorem each_widened<A, S>({ n: Nat }, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: xs.len() < pow(2, 64), { s: S }, body: Widened(n, xs.len(), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = body.run(some, fits) {
         Loop::each_is_count(step, xs, s).trans(count_widened(some, fits, body))
     }
 

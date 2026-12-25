@@ -11,6 +11,7 @@ import x86::Chip::X87Functions;
 import x86::Init::Basic;
 import x86::State::Mxcsr;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::foldr };
 
 namespace Ratio {
     fn fit(x: Ratio) → Ratio { Ratio::round(RoundMode::nearest, 68, x) }

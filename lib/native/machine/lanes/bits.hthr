@@ -168,7 +168,7 @@ namespace Native {
         }
 
         fn bit_in({ n: Nat }, x: Lanes<Bool, n>, i: Nat) → Bool {
-            match nth(x.items, i) {
+            match x.items.get(i) {
                 Some(b) => b,
                 None => false
             }
@@ -181,7 +181,7 @@ namespace Native {
             }, at_nth(x.items, i, _))
         }
 
-        theorem bit_of_nth({ n: Nat }, x: Lanes<Bool, n>, i: Nat, { b: Bool }, h: nth(x.items, i) = Some(b)): bit_in(x, i) = b {
+        theorem bit_of_nth({ n: Nat }, x: Lanes<Bool, n>, i: Nat, { b: Bool }, h: x.items.get(i) = Some(b)): bit_in(x, i) = b {
             cong_fn(λ(o: Option<Bool>) => match o {
                 Some(b) => b,
                 None => false
@@ -189,7 +189,7 @@ namespace Native {
         }
 
         theorem no_bit({ n: Nat }, x: Lanes<Bool, n>, i: Nat, none: Lanes::any(x) = false): bit_in(x, i) = false {
-            match o: nth(x.items, i) {
+            match o: x.items.get(i) {
                 Some(b) => bit_of_nth(x, i, o).trans(any_bit_refute(x.items, λ b => b, none)(b, nth_mem(x.items, i, b)(o))),
                 None => cong_fn(λ(o: Option<Bool>) => match o {
                     Some(b) => b,

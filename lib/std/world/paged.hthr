@@ -24,7 +24,7 @@ struct Paged<W> {
 // `page` with this byte at `i`, if it is that long.
 fn with_byte(page: Text, i: u64, c: u8) → Text {
     let mut page := page;
-    if room: i.toNat() < len(page) {
+    if room: i.toNat() < page.len() {
         page[i] := c;
     }
     page
@@ -63,7 +63,7 @@ namespace Paged {
         }
         let used := self.used;
         self.used := 0;
-        let answer := self.inner.write(take(self.page, used.toNat()));
+        let answer := self.inner.write(self.page.take(used.toNat()));
         self.trouble := answer.err;
         answer
     }
@@ -73,20 +73,20 @@ instance<W: Write> Write<Paged<W>> { write := Paged::write }
 
 namespace Paged {
     // The page has 4096 bytes, and one of them is free.
-    fn Fits<W>(p: Paged<W>) → Sort { len(p.page) = 4096 ∧ p.used.toNat() < 4096 }
+    fn Fits<W>(p: Paged<W>) → Sort { p.page.len() = 4096 ∧ p.used.toNat() < 4096 }
 
     // Which buffer it is.
-    fn as_buffer<W>(p: Paged<W>) → Buffered<W> { Buffered { inner: p.inner, waiting: take(p.page, p.used.toNat()), trouble: p.trouble } }
+    fn as_buffer<W>(p: Paged<W>) → Buffered<W> { Buffered { inner: p.inner, waiting: p.page.take(p.used.toNat()), trouble: p.trouble } }
 
     // The same for both: what they answer, and what they are afterwards.
     fn Same<W>(p: Pair<Result<Unit, Error>, Paged<W>>, b: Pair<Result<Unit, Error>, Buffered<W>>) → Sort { p.fst = b.fst ∧ as_buffer(p.snd) = b.snd ∧ Fits(p.snd) }
 
-    theorem with_byte_is(page: Text, i: u64, c: u8, room: i.toNat() < len(page)): with_byte(page, i, c) = replace(page, i.toNat(), c) {
+    theorem with_byte_is(page: Text, i: u64, c: u8, room: i.toNat() < page.len()): with_byte(page, i, c) = page.replace(i.toNat(), c) {
         rw(with_byte);
-        if there: i.toNat() < len(page) { Refl() } else { false_elim(there(room)) }
+        if there: i.toNat() < page.len() { Refl() } else { false_elim(there(room)) }
     }
 
-    theorem take_put(page: Text, i: Nat, c: u8, room: i < len(page)): take(replace(page, i, c), i + 1) = take(page, i) ++ [c] {
+    theorem take_put(page: Text, i: Nat, c: u8, room: i < page.len()): page.replace(i, c).take(i + 1) = page.take(i) ++ [c] {
         match page generalizing (i, room) {
             Nil => false_elim(by omega),
             Cons(d, page) with (later) => match i generalizing (room) {
@@ -100,28 +100,28 @@ namespace Paged {
     }
 
     // The page is full with this byte, and goes out.
-    theorem sends_same<W: Write>(inner: W, page, waiting: Text, c: u8, long: len(page) = 4096, last: len(waiting) + 1 = 4096, grown: take(page, 4096) = waiting ++ [c]): {
+    theorem sends_same<W: Write>(inner: W, page, waiting: Text, c: u8, long: page.len() = 4096, last: waiting.len() + 1 = 4096, grown: page.take(4096) = waiting ++ [c]): {
         let (answer, after) := W.write(inner, page);
         let sent := Paged { inner: after, page: page, used: 0, trouble: answer.err };
         Same((answer, sent), Buffered::write(Buffered { inner: inner, waiting: waiting, trouble: None }, [c]))
     } {
         have is_page: Buffered::page = 4096 := Refl();
-        have one: len([c]) = 1 := Refl();
-        have fits: len([c]) <= Buffered::page - len(waiting) := by omega;
-        have whole: waiting ++ take([c], Buffered::page - len(waiting)) = page := {
+        have one: [c].len() = 1 := Refl();
+        have fits: [c].len() <= Buffered::page - waiting.len() := by omega;
+        have whole: waiting ++ [c].take(Buffered::page - waiting.len()) = page := {
             rw(take_whole([c], _, fits), -grown);
             take_whole(page, _, by omega)
         };
-        have full: ¬len(waiting) + len([c]) < Buffered::page := by omega;
+        have full: ¬waiting.len() + [c].len() < Buffered::page := by omega;
         rw(Buffered::write_full(inner, waiting, [c], full), whole, drop_whole([c], _, fits));
-        have none: take(page, 0) = b"" := match page {
+        have none: page.take(0) = b"" := match page {
             Nil => Refl(),
             Cons(_, _) => Refl(),
         };
         match W.write(inner, page) {
             (Err(why), after) => ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: Some(why) }, _, _, none), ⟨long, by omega⟩⟩,
             (Ok(()), after) => {
-                have nothing: len(b"") = 0 := Refl();
+                have nothing: b"".len() = 0 := Refl();
                 rw(Buffered::write_short(after, b"", b"", by omega));
                 ⟨Refl(), map_eq(λ waiting => Buffered { inner: after, waiting: waiting, trouble: None }, _, _, none), ⟨long, by omega⟩⟩
             },
@@ -130,18 +130,18 @@ namespace Paged {
 
     theorem put_same<W: Write>(p: Paged<W>, fits: Fits(p), fine: p.trouble = None, c: u8): Same(put(p, c), Buffered::write(as_buffer(p), [c])) {
         let ⟨long, free⟩ := fits;
-        have room: p.used.toNat() < len(p.page) := by omega;
-        let page := replace(p.page, p.used.toNat(), c);
-        let waiting := take(p.page, p.used.toNat());
-        have still: len(page) = 4096 := (length_replace(p.page, _, c)).trans(long);
-        have waits: len(waiting) = p.used.toNat() := len_take(p.page, _, by omega);
-        have grown: take(page, p.used.toNat() + 1) = waiting ++ [c] := take_put(p.page, p.used.toNat(), c, room);
+        have room: p.used.toNat() < p.page.len() := by omega;
+        let page := p.page.replace(p.used.toNat(), c);
+        let waiting := p.page.take(p.used.toNat());
+        have still: page.len() = 4096 := (length_replace(p.page, _, c)).trans(long);
+        have waits: waiting.len() = p.used.toNat() := len_take(p.page, _, by omega);
+        have grown: page.take(p.used.toNat() + 1) = waiting ++ [c] := take_put(p.page, p.used.toNat(), c, room);
         have next: (p.used + 1).toNat() = p.used.toNat() + 1 := by omega;
         rw(put, as_buffer, fine, with_byte_is(p.page, p.used, c, room));
         if more: p.used + 1 < 4096 {
             have is_page: Buffered::page = 4096 := Refl();
-            have one: len([c]) = 1 := Refl();
-            have short: len(waiting) + len([c]) < Buffered::page := by omega;
+            have one: [c].len() = 1 := Refl();
+            have short: waiting.len() + [c].len() < Buffered::page := by omega;
             rw(Buffered::write_short(p.inner, waiting, [c], short), next, grown);
             ⟨Refl(), Refl(), ⟨still, by omega⟩⟩
         } else {
@@ -190,11 +190,11 @@ namespace Paged {
         match t {
             Nil => λ p fits fine => {
                 let ⟨long, free⟩ := fits;
-                let waiting := take(p.page, p.used.toNat());
+                let waiting := p.page.take(p.used.toNat());
                 have is_page: Buffered::page = 4096 := Refl();
-                have waits: len(waiting) = p.used.toNat() := len_take(p.page, _, by omega);
-                have nothing: len(b"") = 0 := Refl();
-                have short: len(waiting) + len(b"") < Buffered::page := by omega;
+                have waits: waiting.len() = p.used.toNat() := len_take(p.page, _, by omega);
+                have nothing: b"".len() = 0 := Refl();
+                have short: waiting.len() + b"".len() < Buffered::page := by omega;
                 rw(write_none(p, fine), as_buffer, fine, Buffered::write_short(p.inner, waiting, b"", short), append_nil);
                 ⟨Refl(), Refl(), fits⟩
             },

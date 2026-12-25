@@ -27,6 +27,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Tlb {
     // The host's walks change under a guest only by a flush that names them.
@@ -66,7 +68,7 @@ namespace Mmu {
             let host = List::filter(TlbFlush::dropsHost(f, r), m.tlb);
             {
                 let guest = List::filter(|x| WalkOwner::drops(x.fst, x.snd, r, TlbOp::flush(f)), m.guestTlb.linear);
-                rest with { tlb = append(rest.tlb, List::filterMap(Walk::lingering, host)), guestTlb = rest.guestTlb with { linear = append(rest.guestTlb.linear, List::filterMap(|x| Option::map(|y| (x.fst, y), Walk::lingering(x.snd)), guest)) } }
+                rest with { tlb = rest.tlb ++ List::filterMap(Walk::lingering, host), guestTlb = rest.guestTlb with { linear = rest.guestTlb.linear ++ List::filterMap(|x| Option::map(|y| (x.fst, y), Walk::lingering(x.snd)), guest) } }
             }
         }
     }
@@ -93,7 +95,7 @@ namespace Mmu {
 }
 
 inductive Evict(m: Mmu): Mmu → Sort {
-    host(before, after: Tlb, w: Walk, held: m.tlb == append(before, Cons(w, after))): Evict(m, m with { tlb = append(before, after) }),
+    host(before, after: Tlb, w: Walk, held: m.tlb == before ++ Cons(w, after)): Evict(m, m with { tlb = before ++ after }),
     linear(k: Nat, held: Lt(k, List::length(m.guestTlb.linear))): Evict(m, m with { guestTlb = m.guestTlb with { linear = List::eraseIdx(m.guestTlb.linear, k) } }),
     nested(k: Nat, held: Lt(k, List::length(m.guestTlb.nested))): Evict(m, m with { guestTlb = m.guestTlb with { nested = List::eraseIdx(m.guestTlb.nested, k) } })
 }

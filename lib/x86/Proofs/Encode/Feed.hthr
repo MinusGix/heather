@@ -27,7 +27,7 @@ namespace Feed {
 
     theorem none_ne<α, A>({ a: α }, h: None == Some(a)): A { by ground() }
 
-    theorem length_append<α>(xs, ys: List<α>): List::length(append(xs, ys)) == (List::length(xs) + List::length(ys)) {
+    theorem length_append<α>(xs, ys: List<α>): List::length(xs ++ ys) == (List::length(xs) + List::length(ys)) {
         match xs {
             Nil => by ground(List::length),
             Cons(x, xs) => by ground(length_append(xs, ys), List::length)
@@ -161,10 +161,10 @@ namespace Parser {
         }
     }
 
-    theorem feed_bytes(xs, bs: List<Byte>): feed(Parser::bytes(List::length(xs)), append(xs, bs)) == Some((xs, bs)) {
+    theorem feed_bytes(xs, bs: List<Byte>): feed(Parser::bytes(List::length(xs)), xs ++ bs) == Some((xs, bs)) {
         match xs {
             Nil => Refl(),
-            Cons(x, xs) => by ground(feed_bind(Parser::bytes(List::length(xs)), |r| Parser::ret(Cons(x, r)), append(xs, bs)), feed_bytes(xs, bs), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
+            Cons(x, xs) => by ground(feed_bind(Parser::bytes(List::length(xs)), |r| Parser::ret(Cons(x, r)), xs ++ bs), feed_bytes(xs, bs), feed, Parser::bytes, Parser::byte, Parser::bind, Parser::pure, List::length)
         }
     }
 }

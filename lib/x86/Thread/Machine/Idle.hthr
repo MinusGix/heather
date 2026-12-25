@@ -58,6 +58,7 @@ import x86::State::Virt;
 import x86::State::Control;
 import x86::Machine::Step;
 import x86::Machine::Fair;
+import x86::Init::Basic::{ List::map };
 
 // Processor `j` goes from `c` to `c'` without executing, and still backs the thread's bytes.
 record Idle(n: Nat, cpu: CpuModel, isRam: PAddr → Bool, own: Rights, f: Frames, t: Tables, j: Fin(n), c: Processor, mem: Bytewise, e: ProcessorEvent, c': Processor, m': Memory<Fin(n)>) {

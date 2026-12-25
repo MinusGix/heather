@@ -11,7 +11,7 @@ struct Dfa<S> {
 }
 
 namespace Dfa {
-    fn run_from<S>(d: Dfa<S>, s: S, w: List<ℕ>) → Bool { d.accept(foldl(w, d.step, s)) }
+    fn run_from<S>(d: Dfa<S>, s: S, w: List<ℕ>) → Bool { d.accept(w.foldl(d.step, s)) }
 
     fn run<S>(d: Dfa<S>, w: List<ℕ>) → Bool { d.run_from(d.start, w) }
 

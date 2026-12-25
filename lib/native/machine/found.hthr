@@ -274,9 +274,9 @@ namespace Native {
         }
 
         // ### Where they stand in the list
-        theorem second_there(a, b, c, d, e, f: List<Form>, h: One_works(b)): One_works(append(append(append(append(append(a, b), c), d), e), f)) { works_first(_, f, works_first(_, e, works_first(_, d, works_first(_, c, works_later(a, _, h))))) }
+        theorem second_there(a, b, c, d, e, f: List<Form>, h: One_works(b)): One_works(((((a ++ b) ++ c) ++ d) ++ e) ++ f) { works_first(_, f, works_first(_, e, works_first(_, d, works_first(_, c, works_later(a, _, h))))) }
 
-        theorem fifth_there(a, b, c, d, e, f: List<Form>, h: One_works(e)): One_works(append(append(append(append(append(a, b), c), d), e), f)) { works_first(_, f, works_later(_, _, h)) }
+        theorem fifth_there(a, b, c, d, e, f: List<Form>, h: One_works(e)): One_works(((((a ++ b) ++ c) ++ d) ++ e) ++ f) { works_first(_, f, works_later(_, _, h)) }
 
         // What the second operand can be: a register, a place in memory or a constant.
         inductive Source_there(size: Size, x: RegMemImm(size)) {
@@ -327,7 +327,7 @@ namespace Native {
         }
 
         // ### Moves
-        theorem third_there(a, b, c, d: List<Form>, h: One_works(c)): One_works(append(append(append(a, b), c), d)) { works_first(_, d, works_later(_, _, h)) }
+        theorem third_there(a, b, c, d: List<Form>, h: One_works(c)): One_works(((a ++ b) ++ c) ++ d) { works_first(_, d, works_later(_, _, h)) }
 
         theorem found_copy(size: Size, d, l: Nat): Found(Instr::move(Move::mov(size, TwoOperands::reg(at_reg(size, d), RegMemImm::reg(at_reg(size, l)))))) { third_there(_, _, _, _, Or::Inl(read_here(_, size, d, l, reads_mov))) }
 

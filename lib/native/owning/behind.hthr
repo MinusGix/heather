@@ -58,7 +58,7 @@ namespace Places {
                 Zero => |_| below_all(k),
                 Succ(_) with (ih) => |js| match not_yet(js, holders_all(k, t, js)) {
                     Nil => js,
-                    Cons(x, xs) => ih(append(Cons(x, xs), js))
+                    Cons(x, xs) => ih(Cons(x, xs) ++ js)
                 }
             }
         }

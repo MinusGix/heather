@@ -10,6 +10,8 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 fn PAddr → Sort { Nat }
 

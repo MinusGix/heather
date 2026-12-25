@@ -4,9 +4,9 @@
 //
 // A program with this import has its loops read by the equations below, where that is possible: on the
 // left is a loop that counts, with a number or with a word, on the right the same loop with `c.count`
-// places in a round and the rest one by one. `r` is found from the loop's own operations (`std::data::lanes::parts`). If there is
-// none, or no instruction does one of the operations with all lanes, the loop stays as it is, and
-// `heather build --report` says why.
+// places in a round, then `c.then` places once, and the rest one by one. `r` and `small` are found from the loop's
+// own operations (`std::data::lanes::parts`). If there is none, or no instruction does one of the operations with all
+// lanes, the loop stays as it is, and `heather build --report` says why.
 import std::data::lanes;
 import std::data::lanes::parts;
 import self::forms;
@@ -25,20 +25,21 @@ namespace Native {
         J(λ m _ => m < pow(2, 64), le_trans(_, _, _, BitVec::toNat_lt_pow(x), pow_le_pow_r(2, bits(w), 64, by omega, fits)), p)
     }
 
-    theorem count_in_lanes<S>(inst c: Lanes::Count<S>, w: Width, m: Nat, { one: (i: Nat) → S → i < m → S }, { s: S }, x: BitVec(bits(w)), p: BitVec::toNat(x) == m, inst r: Lanes::Round(c.count, m, one, s)):
-        Loop::run(Loop::count(m, one), (0, s)) == r.body.run(c.some, word_small(w, x, m, p))
+    theorem count_in_lanes<S>(inst c: Lanes::Count<S>, w: Width, m: Nat, { one: (i: Nat) → S → i < m → S }, { s: S }, x: BitVec(bits(w)), p: BitVec::toNat(x) == m, inst r: Lanes::Round(c.count, m, one), inst small: Lanes::Round(c.then, m, one)):
+        Loop::run(Loop::count(m, one), (0, s)) == (r.body(s)).run_then(small.body, c.some, word_small(w, x, m, p))
     {
-        Loop::count_widened(c.some, word_small(w, x, m, p), r.body)
+        Loop::count_widened_twice(c.some, word_small(w, x, m, p), r.body(s), small.body)
     }
 
     register native count_in_lanes;
 
     // The same where the loop counts with a word: `for i in m` for `m: u64`.
     theorem word_in_lanes<S>(inst c: Lanes::Count<S>, w: Width, x: BitVec(bits(w)), { body: (i: BitVec(bits(w))) → S → BitVec::toNat(i) < BitVec::toNat(x) → S }, { s: S },
-        inst r: Lanes::Round(c.count, BitVec::toNat(x), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < BitVec::toNat(x), Lanes::word_number(x, i, h), h)), s)):
-        Loop::run(Loop::count_by(BitVec::op_count(), x, body), (BitVec::ofNat(0), s)) == r.body.run(c.some, word_small(w, x, BitVec::toNat(x), Refl()))
+        inst r: Lanes::Round(c.count, BitVec::toNat(x), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < BitVec::toNat(x), Lanes::word_number(x, i, h), h))),
+        inst small: Lanes::Round(c.then, BitVec::toNat(x), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < BitVec::toNat(x), Lanes::word_number(x, i, h), h)))):
+        Loop::run(Loop::count_by(BitVec::op_count(), x, body), (BitVec::ofNat(0), s)) == (r.body(s)).run_then(small.body, c.some, word_small(w, x, BitVec::toNat(x), Refl()))
     {
-        Loop::word_is_count(x, body, s).trans(Loop::count_widened(c.some, word_small(w, x, BitVec::toNat(x), Refl()), r.body))
+        Loop::word_is_count(x, body, s).trans(Loop::count_widened_twice(c.some, word_small(w, x, BitVec::toNat(x), Refl()), r.body(s), small.body))
     }
 
     register native word_in_lanes;

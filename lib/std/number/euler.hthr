@@ -4,9 +4,9 @@ export import self::units;
 export import std::core::perm;
 
 // The numbers below `n` that are coprime to it, and how many there are.
-fn coprimes(n: ℕ) → List<ℕ> { filter(count_from(0, n), λ k => gcd(k, n) = 1) }
+fn coprimes(n: ℕ) → List<ℕ> { count_from(0, n).filter(λ k => gcd(k, n) = 1) }
 
-fn totient(n: ℕ) → ℕ { len(coprimes(n)) }
+fn totient(n: ℕ) → ℕ { coprimes(n).len() }
 
 theorem totient_of_12: totient(12) = 4 { Refl() }
 
@@ -53,14 +53,14 @@ namespace Mod {
         }
     }
 
-    theorem product_scale({ n: ℕ }, a: Mod(n), xs: List<Mod(n)>): product(map(xs, λ x => a * x)) = a ^ len(xs) * product(xs) {
+    theorem product_scale({ n: ℕ }, a: Mod(n), xs: List<Mod(n)>): product(xs.map(λ x => a * x)) = a ^ xs.len() * product(xs) {
         match xs {
             Nil => {
                 have none: (1: Mod(n)) = a ^ 0 * 1 := by ring;
                 none
             },
             Cons(x, rest) with (ih) => {
-                have step: a * x * product(map(rest, λ x => a * x)) = a ^ Succ(len(rest)) * (x * product(rest)) := by ring(ih);
+                have step: a * x * product(rest.map(λ x => a * x)) = a ^ Succ(rest.len()) * (x * product(rest)) := by ring(ih);
                 step
             },
         }
@@ -80,7 +80,7 @@ theorem nodup_coprimes(n: ℕ): NoDup(coprimes(n)) {
     pairwise_nodup(coprimes(n), λ x y => x < y, λ x => lt_irrefl(x), pairwise_filter(count_from(0, n), _, _, count_from_rises(n, 0)))
 }
 
-fn units(n: ℕ) → List<Mod(n)> { map(coprimes(n), λ k => ↑k) }
+fn units(n: ℕ) → List<Mod(n)> { coprimes(n).map(λ k => ↑k) }
 
 theorem mem_units({ n: ℕ }, pos: 0 < n, x: Mod(n)): Mem(x, units(n)) ↔ Invertible(x) {
     ⟨λ m => ?invertible, λ h => ?listed⟩;
@@ -108,11 +108,11 @@ theorem nodup_units(n: ℕ): NoDup(units(n)) {
 theorem euler_pos({ n: ℕ }, pos: 0 < n, { a: Mod(n) }, h: Invertible(a)): a ^ totient(n) = 1 {
     let us := units(n);
     have here: ∀ x: Mod(n), Mem(x, us) ↔ Invertible(x) := mem_units(pos);
-    have moved: Perm(Mod(n), map(us, λ x => a * x), us) := nodup_perm(_, _, ?distinct, nodup_units(n), ?into, ?onto);
+    have moved: Perm(Mod(n), us.map(λ x => a * x), us) := nodup_perm(_, _, ?distinct, nodup_units(n), ?into, ?onto);
     have whole: Invertible(Mod::product(us)) := Invertible::product(us, λ x => (here(x)).mp);
-    have same: a ^ len(us) * Mod::product(us) = Mod::product(us) := by rw(-Mod::product_scale(a, us), Mod::product_perm(moved));
-    have one: a ^ len(us) = 1 := by ring(whole.proof, same);
-    have length: len(us) = totient(n) := len_map(coprimes(n), _);
+    have same: a ^ us.len() * Mod::product(us) = Mod::product(us) := by rw(-Mod::product_scale(a, us), Mod::product_perm(moved));
+    have one: a ^ us.len() = 1 := by ring(whole.proof, same);
+    have length: us.len() = totient(n) := len_map(coprimes(n), _);
     rw(-length);
     one;
     ?distinct := nodup_map(us, _, λ x y same => Invertible::cancel(h, same), nodup_units(n));
@@ -145,10 +145,10 @@ theorem totient_prime({ p: ℕ }, h: Prime(p)): totient(p) = p - 1 {
                 rw(gcd_comm(0, p), gcd_zero(p)) in one;
                 by omega
             };
-            have others: filter(count_from(1, m), λ k => gcd(k, p) = 1) = count_from(1, m) := filter_all(_, _, λ k here => decide_bit_of(Nat::eq_decide, ?apart));
-            have parts: coprimes(p) = filter(count_from(1, m), λ k => gcd(k, p) = 1) := Condition::skipped(zero);
+            have others: count_from(1, m).filter(λ k => gcd(k, p) = 1) = count_from(1, m) := filter_all(_, _, λ k here => decide_bit_of(Nat::eq_decide, ?apart));
+            have parts: coprimes(p) = count_from(1, m).filter(λ k => gcd(k, p) = 1) := Condition::skipped(zero);
             calc {
-                totient(p) = len(count_from(1, m)) := by rw(parts, others),
+                totient(p) = count_from(1, m).len() := by rw(parts, others),
                 _ = m := len_count_from(1, m),
             };
             ?apart := {
@@ -164,6 +164,14 @@ namespace Prime {
     theorem pow_pred({ p: ℕ }, h: Prime(p), { x: Mod(p) }, g: ¬(x = 0)): x ^ (p - 1) = 1 {
         rw(-totient_prime(h));
         euler(h.invertible(g))
+    }
+
+    // So a power is the inverse. That is how programs compute it for a large prime.
+    theorem mul_pow({ p: ℕ }, h: Prime(p), { x: Mod(p) }, g: ¬(x = 0)): x * x ^ (p - 2) = 1 {
+        have large: 2 <= p := h.large;
+        have one_less: p - 1 - 1 = p - 2 := by omega;
+        rw(-one_less, -Mod::pow_split(x, (by omega: 0 < p - 1)));
+        h.pow_pred(g)
     }
 
     theorem fermat({ p: ℕ }, h: Prime(p), x: Mod(p)): x ^ p = x {

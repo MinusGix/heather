@@ -289,7 +289,7 @@ namespace Native {
     fn two_bits(k: Logic, a, b: Desc, n: Nat) → Chosen {
         let x := settle(a, n);
         let y := settle(b, x.next);
-        Chosen::mk(and_then(is_bit(a), is_bit(b)), append(x.code, append(y.code, [WordIns::def(y.next, WordOp::alu(logic_op(k), Size::b32, x.arg, y.arg))])), Desc::held(Arg::at_(y.next)), y.next + 1, Nil)
+        Chosen::mk(and_then(is_bit(a), is_bit(b)), x.code ++ y.code ++ [WordIns::def(y.next, WordOp::alu(logic_op(k), Size::b32, x.arg, y.arg))], Desc::held(Arg::at_(y.next)), y.next + 1, Nil)
     }
 
     fn select_word(c: Desc, x, y: Arg, n: Nat) → Chosen {
@@ -371,7 +371,7 @@ namespace Native {
     // What comes after the first `i` words.
     fn second_part(ok: Bool, w: Width, b: Buf, i: Arg, n: Nat) → Chosen {
         let k := in_bytes(w, i, n);
-        Chosen::mk(ok, append(k.code, [WordIns::def(k.next, WordOp::alu(AluOp::add, Size::b64, b.ptr, k.arg)), WordIns::def(k.next + 1, WordOp::alu(AluOp::sub, Size::b64, b.size, i))]), Desc::buffer(Buf::mk(Arg::at_(k.next), Arg::at_(k.next + 1), b.area, b.version)), k.next + 1 + 1, Nil)
+        Chosen::mk(ok, k.code ++ [WordIns::def(k.next, WordOp::alu(AluOp::add, Size::b64, b.ptr, k.arg)), WordIns::def(k.next + 1, WordOp::alu(AluOp::sub, Size::b64, b.size, i))], Desc::buffer(Buf::mk(Arg::at_(k.next), Arg::at_(k.next + 1), b.area, b.version)), k.next + 1 + 1, Nil)
     }
 
     // A longer word is the same word, if it is clear there already.
@@ -407,7 +407,7 @@ namespace Native {
 
     fn choose_recipe(m: Nat, w: Width, takes: Nat, ts: List<Spread::Step>, at_: Nat → Desc, n: Nat) → Chosen {
         let count := registers_for(m, w);
-        Chosen::mk(and_then(Spread::whole(m, w), all_there(at_, takes, count, n)), Spread::recipe_code(λ i => registers_of(at_(i)), n, count, ts)(0), Desc::lanes(Spread::recipe_place(n, count, ts), w), Spread::step_base(n, count, len(ts)), Nil)
+        Chosen::mk(and_then(Spread::whole(m, w), all_there(at_, takes, count, n)), Spread::recipe_code(λ i => registers_of(at_(i)), n, count, ts)(0), Desc::lanes(Spread::recipe_place(n, count, ts), w), Spread::step_base(n, count, ts.len()), Nil)
     }
 
     fn choose_each(m: Nat, k: Arith, w: Width, at_: Nat → Desc, n: Nat) → Chosen { choose_recipe(m, w, 2, Spread::each_recipe(k, w), at_, n) }
@@ -484,7 +484,7 @@ namespace Native {
         let count := registers_for(m, to);
         let a := Spread::recut(v, to, registers_of(at_(0)), registers_for(m, v), n);
         let b := Spread::recut(w, to, registers_of(at_(1)), registers_for(m, w), a.next);
-        Chosen::mk(and_then(has_answers(m, at_(0), n), has_answers(m, at_(1), n)), append(a.code, append(b.code, Spread::both_code(Spread::logic_op(k), a.at_, b.at_, b.next, count))), Desc::lanes(Spread::from_(b.next), to), b.next + 2 * count, Nil)
+        Chosen::mk(and_then(has_answers(m, at_(0), n), has_answers(m, at_(1), n)), a.code ++ b.code ++ Spread::both_code(Spread::logic_op(k), a.at_, b.at_, b.next, count), Desc::lanes(Spread::from_(b.next), to), b.next + 2 * count, Nil)
     }
 
     fn choose_invert(m: Nat, at_: Nat → Desc, n: Nat) → Chosen {
@@ -503,7 +503,7 @@ namespace Native {
         let w := lane_width(at_(0));
         let b := Spread::recut(w, Width::w8, registers_of(at_(0)), registers_for(m, w), n);
         let more := std::num::nat::sub(b.count, 1);
-        Chosen::mk(and_then(and_then(leb(1, b.count), leb(b.count, 4)), has_answers(m, at_(0), n)), append(b.code, Spread::bits_code(m, b.at_, more, b.next)), Desc::word(Arg::at_(Spread::bits_place(m, more, b.next))), Spread::bits_next(more, b.next), Nil)
+        Chosen::mk(and_then(and_then(leb(1, b.count), leb(b.count, 4)), has_answers(m, at_(0), n)), b.code ++ Spread::bits_code(m, b.at_, more, b.next), Desc::word(Arg::at_(Spread::bits_place(m, more, b.next))), Spread::bits_next(more, b.next), Nil)
     }
 
     // The answers as words of `w`.
@@ -541,8 +541,8 @@ namespace Native {
         }
     }
 
-    // Where the word `i` of the memory from Linux is.
-    fn space_at(i: Arg) → At { place_in(Width::w64, Arg::imm(later_start), i) }
+    // Where item `i` of the memory from Linux is.
+    fn space_at(w: Width, i: Arg) → At { place_in(w, Arg::imm(later_start), i) }
 
     // The number of the memory from Linux, as an area.
     fn six → Nat { Lent::area(Lent::memory) }
@@ -623,8 +623,14 @@ namespace Native {
             },
             size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n),
             prefix(_) => just(and_then(is_buffer(at_(0)), is_word(at_(1))), Desc::buffer(first_part(buf_of(at_(0)), y)), n),
-            peek => load_from(and_then(is_thing(at_(0)), is_word(at_(1))), Width::w64, space_at(y), n),
-            poke => store_to(and_then(and_then(is_thing(at_(0)), can(six)), and_then(is_word(at_(1)), is_word(at_(2)))), Width::w64, space_at(y), word_arg(at_(2)), memory_after(now, touch), n, touch(six)),
+            // As if the buffer had items of this width.
+            load_item(w) => load_from(and_then(is_buffer(at_(0)), is_word(at_(1))), w, place_in(w, (buf_of(at_(0))).ptr, y), n),
+            store_item(w) => {
+                let b := buf_of(at_(0));
+                store_to(and_then(and_then(is_buffer(at_(0)), and_then(can(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), w, place_in(w, b.ptr, y), word_arg(at_(2)), buffer_after(b, now, touch), n, touch(b.area))
+            },
+            peek(w) => load_from(and_then(is_thing(at_(0)), is_word(at_(1))), w, space_at(w, y), n),
+            poke(w) => store_to(and_then(and_then(is_thing(at_(0)), can(six)), and_then(is_word(at_(1)), is_word(at_(2)))), w, space_at(w, y), word_arg(at_(2)), memory_after(now, touch), n, touch(six)),
             suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n),
             lanes(m, o) => choose_lanes(can, touch, m, o, at_, now, n)
         }
@@ -735,7 +741,7 @@ namespace Native {
                     bit => {
                         let x := settle(at_(0), n);
                         let r := more(later, base + 1, x.next);
-                        Sent::mk(and_then(is_bit(at_(0)), r.ok), append(x.code, r.code), Cons((base, x.arg), r.moves), r.next)
+                        Sent::mk(and_then(is_bit(at_(0)), r.ok), x.code ++ r.code, Cons((base, x.arg), r.moves), r.next)
                     },
                     owning(_) => Sent::mk(false, Nil, Nil, n),
                     buffer(_) => {
@@ -752,13 +758,13 @@ namespace Native {
                         word(w) => {
                             let count := registers_for(m, w);
                             let r := more(later, base + 2 * count, n);
-                            Sent::mk(and_then(is_lanes(at_(0)), r.ok), r.code, append(Spread::lane_moves(registers_of(at_(0)), base, count)(0), r.moves), r.next)
+                            Sent::mk(and_then(is_lanes(at_(0)), r.ok), r.code, Spread::lane_moves(registers_of(at_(0)), base, count)(0) ++ r.moves, r.next)
                         },
                         bit => {
                             let c := answers_sent(m, at_(0), n);
                             let count := registers_for(m, answer_width(m));
                             let r := more(later, base + 2 * count, c.next);
-                            Sent::mk(and_then(and_then(Spread::whole(m, answer_width(m)), has_answers(m, at_(0), n)), r.ok), append(c.code, r.code), append(Spread::lane_moves(c.at_, base, count)(0), r.moves), r.next)
+                            Sent::mk(and_then(and_then(Spread::whole(m, answer_width(m)), has_answers(m, at_(0), n)), r.ok), c.code ++ r.code, Spread::lane_moves(c.at_, base, count)(0) ++ r.moves, r.next)
                         }
                     }
                 }
@@ -816,7 +822,7 @@ namespace Native {
     fn mark_after(ws: List<Nat>, o: Option<List<Nat>>) → Option<List<Nat>> {
         match o {
             None => None,
-            Some(more) => Some(append(ws, more))
+            Some(more) => Some(ws ++ more)
         }
     }
 
@@ -833,7 +839,7 @@ namespace Native {
             None => b,
             Some(xs) => match b {
                 None => a,
-                Some(ys) => Some(append(xs, ys))
+                Some(ys) => Some(xs ++ ys)
             }
         }
     }
@@ -882,7 +888,7 @@ namespace Native {
     fn all_marked(ms: Marks()) → List<Nat> {
         match ms {
             Nil => Nil,
-            Cons(o, _) with (rest) => append(areas_in(o), rest)
+            Cons(o, _) with (rest) => areas_in(o) ++ rest
         }
     }
 
@@ -1021,7 +1027,8 @@ namespace Native {
     fn is_store(o: Op) → Bool {
         match o {
             store(_) => true,
-            poke => true,
+            store_item(_) => true,
+            poke(_) => true,
             lanes(_, o) => match o {
                 store_lanes(_) => true,
                 _ => false
@@ -1033,7 +1040,7 @@ namespace Native {
     // Which area a store changes, if the buffer that it gets is `area`.
     fn op_area(o: Op, area: Nat) → Nat {
         match o {
-            poke => six,
+            poke(_) => six,
             _ => area
         }
     }
@@ -1115,7 +1122,7 @@ namespace Native {
             set(outs, ts, o, xs, _) with (rest) => λ ds names k => {
                 let area := op_area(o, first_area(areas_of(takes(o), ds)(xs)));
                 let r := rest(Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), area, 0))), names, k);
-                way(is_store(o), seen_changing(len(outs), contacts(names, area), r), r)
+                way(is_store(o), seen_changing(outs.len(), contacts(names, area), r), r)
             },
             branch(outs, ts, c, _, _) with (left_, right_) => λ ds names k => seen_either(left_(ds, names, k))(right_(ds, names, k)),
             block(outs, ts, us, _, _) with (first, then) => λ ds names k => {
@@ -1133,7 +1140,7 @@ namespace Native {
             call(outs, ts, f, xs, ls) => λ ds names k => {
                 let areas := numbered(areas_of(f.params, ds)(xs));
                 let it := sums(f);
-                seen_changing(len(outs), all_contacts(names, areas, it.wrote), see_routes(names, k, areas, f.ways)(ls, it.back))
+                seen_changing(outs.len(), all_contacts(names, areas, it.wrote), see_routes(names, k, areas, f.ways)(ls, it.back))
             }
         }
     }
@@ -1190,7 +1197,7 @@ namespace Native {
     }
 
     // Jump to a label, or go into a loop, after the parameters are in their words.
-    fn hand_over(x: Sent, rest: Picked) → Picked { Picked::mk(and_then(x.ok, rest.ok), rest.fits, run_words(append(x.code, [WordIns::moves(x.moves)]), rest.code), rest.wrote) }
+    fn hand_over(x: Sent, rest: Picked) → Picked { Picked::mk(and_then(x.ok, rest.ok), rest.fits, run_words(x.code ++ [WordIns::moves(x.moves)], rest.code), rest.wrote) }
 
     // Only one of them if it is known which.
     fn two_ways(d: Desc, a, b: Picked) → Picked {
@@ -1298,7 +1305,7 @@ namespace Native {
 
     fn constant_of(o: Op) → Option<Constant> {
         match o {
-            data(w, xs) => Some(Constant::mk(len(xs), table_bytes(w, xs))),
+            data(w, xs) => Some(Constant::mk(xs.len(), table_bytes(w, xs))),
             _ => None
         }
     }
@@ -1385,7 +1392,7 @@ namespace Native {
                 let c := WordCall::mk(Call::mk(f, sent, names, k), n, x.next);
                 let from := x.next + results_from(f.ways);
                 let then := take_routes(names, k, numbered(sent), f.ways)(ls, 0, it.back, x.next, from, x.next + results_count(f), ways);
-                let ok := and_then(call_apart(few, sums, c.c), and_then(leb(len(f.ways), pow(2, 32)), then.ok));
+                let ok := and_then(call_apart(few, sums, c.c), and_then(leb(f.ways.len(), pow(2, 32)), then.ok));
                 hand_over(x, Picked::mk(ok, and_then(call_may(few, may, sums, c.c), then.fits), Native::Flow::run(Step::call(c), then.code), marks_after(all_contacts(names, numbered(sent), it.wrote), then.wrote)))
             }
         }

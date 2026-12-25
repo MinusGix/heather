@@ -16,6 +16,8 @@ import x86::State::Regs;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace CpuModel {
     // The version, and the number and width of the general and fixed counters.
@@ -270,5 +272,5 @@ namespace IntelMsr {
     fn errorLogs → MsrTable { [(MsrRule::inert, [mcCtl2, MsrRange::one(mcgExtCtl)])] }
 
     // Counters may be hidden by a hypervisor that CPUID does not report.
-    fn table(c: CpuModel, r: Regs) → MsrTable { append(append(append(append(append(append(append(append(capabilities, switches(CpuModel::asReported(c), r)), speculation(CpuModel::asReported(c))), power), thermal), counters(c)), branchRecords), tracing), errorLogs) }
+    fn table(c: CpuModel, r: Regs) → MsrTable { (((((((capabilities ++ switches(CpuModel::asReported(c), r)) ++ speculation(CpuModel::asReported(c))) ++ power) ++ thermal) ++ counters(c)) ++ branchRecords) ++ tracing) ++ errorLogs }
 }

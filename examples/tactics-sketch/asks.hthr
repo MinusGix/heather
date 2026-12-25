@@ -76,7 +76,7 @@ fn read<M: CommMonoid>(xs: List<M>, fuel: Nat, x: M) → Ask<Reads<M>(xs, x)> {
             nothing(e) => done(Reads::mk(unit, e)),
             product(a, b, e) => then(next(a), λ p => then(next(b), λ q =>
                 done(Reads::mk(times(p.word, q.word), chain(cong_args(M.mul, p.means, q.means), e))))),
-            single => letter_of(xs, x, len(xs)),
+            single => letter_of(xs, x, xs.len()),
         }),
     }
 }

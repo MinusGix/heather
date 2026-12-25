@@ -6,6 +6,8 @@ type Parsed<T> = Result<T, Error>;
 
 /// The symbol for an operation that is a parameter, as in `op as ⋄: A → A → A`.
 const DIAMOND: &str = "⋄";
+const NO_IMPL: &str = "a type here. `impl` stands only in the type of a parameter of a `fn` or `theorem`. Give this one a name, as in `<W: Write>`, and write `W`";
+const IMPL_RESULT: &str = "a result without `impl`: whoever calls this wouldn't learn which type it is. Name the type, or let the caller choose it, as in `fn f<R: Read>(…) → R`";
 const RESULT: &str = "{ after the value of `match`. Write `as` before a type for its result";
 
 fn error_at<T>(Token { span, kind }: Token, expected: &'static str) -> Parsed<T> {
@@ -60,6 +62,9 @@ fn parse_with<const ANGLES: bool>(source: &str) -> Ast<'_> {
 // The full name a declaration publishes, by scope and symbol, and where.
 type Published = HashMap<(String, SymId), Vec<Option<u32>>>;
 
+/// Where `impl Write` can stand, and the types that it stood for so far.
+enum Impls { Nowhere, Params(Vec<Node<Param>>), Result }
+
 struct Parser<'s, const ANGLES: bool> {
     source: &'s str,
     ast: Ast<'s>,
@@ -74,6 +79,9 @@ struct Parser<'s, const ANGLES: bool> {
     namespaces: usize,
     /// The parameters written `op as ⋄` around this place, innermost last.
     diamonds: Vec<SymId>,
+    impls: Impls,
+    /// The parameters that come next can have an `impl` in their types.
+    takes_impl: bool,
     last_close: Option<usize>,
     // Reuse empty stacks across sibling expressions. No parse results are cached.
     frames: Vec<Frame>,
@@ -156,7 +164,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             tokens, ..Ast::default()
         };
         Self { source, ast, frames: Vec::new(), angles: Vec::new(), given: None, end_above: false, leading: None, ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
-            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, diamonds: vec![], last_close: None, lifts: Vec::new(), taken_apart: Vec::new(), goals: Vec::new(), block_goals: 0 }
+            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, diamonds: vec![], impls: Impls::Nowhere, takes_impl: false, last_close: None, lifts: Vec::new(), taken_apart: Vec::new(), goals: Vec::new(), block_goals: 0 }
     }
 
     fn items(&mut self, namespace: bool) -> Vec<DeclId> {
@@ -319,6 +327,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 
     fn quantified(&mut self, colon: &'static str) -> Parsed<Vec<Node<Param>>> {
+        self.without_impl(|p| p.bound_variables(colon))
+    }
+
+    fn bound_variables(&mut self, colon: &'static str) -> Parsed<Vec<Node<Param>>> {
         let leading = self.leading.is_some_and(|t| t.0 + 1 == self.pos.0);
         if leading && self.eat(LBrace) {
             // `∀ { x, y: A }, …` in a field: calls leave `x` and `y` out.
@@ -389,7 +401,51 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         Ok(items)
     }
 
+    fn without_impl<T>(&mut self, parse: impl FnOnce(&mut Self) -> Parsed<T>) -> Parsed<T> {
+        let around = std::mem::replace(&mut self.impls, Impls::Nowhere);
+        let result = parse(self);
+        self.impls = around;
+        result
+    }
+
+    /// `impl Write` in the type of a parameter: a type of its own, which has no
+    /// name. It is one more parameter in front, as in `<W: Write>`.
+    fn opaque(&mut self) -> Parsed<ExprId> {
+        let at = self.start();
+        match self.impls {
+            Impls::Nowhere => return self.error(NO_IMPL),
+            Impls::Result => return self.error(IMPL_RESULT),
+            Impls::Params(_) => {}
+        }
+        self.bump();
+        let ty = self.nested(|p| p.pratt(Context::Opaque))?;
+        let span = self.node(at, ()).span;
+        // Each has a symbol of its own, so two of them are two types. Goals show the text.
+        let text = &self.source[span];
+        let kind = SymId(self.ast.symbols.len() as u32);
+        self.ast.symbols.push(if text.contains('\n') { "impl" } else { text });
+        let name = Node { span, kind };
+        let mode = self.bound_mode(ty);
+        let param = Node { span, kind: Param { generic: true, braced: false, mode, name, ty } };
+        if let Impls::Params(types) = &mut self.impls { types.push(param); }
+        self.ast.syntax.push(Surface::Opaque(name, ty));
+        Ok(self.push_node(Node { span, kind: Expr::Path(vec![name]) }))
+    }
+
+    fn bound_mode(&self, ty: ExprId) -> Mode {
+        match self.ast[ty].kind {
+            Expr::Path(_) | Expr::Call(..) | Expr::Generic(..) | Expr::Group(_)
+            | Expr::Binary(Binary::Add, ..) => Mode::Annotated,
+            _ => Mode::Implicit,
+        }
+    }
+
     fn param_list(&mut self, close: Kind, header: bool, params: &mut Vec<Node<Param>>) -> Parsed<()> {
+        if header { return self.param_group(close, header, params) }
+        self.without_impl(|p| p.param_group(close, header, params))
+    }
+
+    fn param_group(&mut self, close: Kind, header: bool, params: &mut Vec<Node<Param>>) -> Parsed<()> {
         while !self.eat(close) {
             let start = self.start();
             let braced = self.eat(LBrace);
@@ -432,7 +488,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     return self.error("default only on a single explicit declaration parameter");
                 }
                 self.bump();
-                let value = self.expr()?;
+                let value = self.without_impl(Self::expr)?;
                 self.ast.defaults.push((ty, value));
             }
             if braced { self.need(RBrace, "}")?; }
@@ -468,6 +524,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
 
     fn params(&mut self, header: bool) -> Parsed<Vec<Node<Param>>> {
         let mut params = Vec::new();
+        let takes_impl = std::mem::take(&mut self.takes_impl);
         if header && self.eat(Lt) {
             loop {
                 let start = self.start();
@@ -478,11 +535,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 let ty = if self.eat(Colon) {
                     self.nested(|p| p.pratt(Context::Bound))?
                 } else { self.push(start, Expr::InferredSort) };
-                let mode = match self.ast[ty].kind {
-                    Expr::Path(_) | Expr::Call(..) | Expr::Generic(..) | Expr::Group(_)
-                    | Expr::Binary(Binary::Add, ..) => Mode::Annotated,
-                    _ => Mode::Implicit,
-                };
+                let mode = self.bound_mode(ty);
                 params.push(self.node(start, Param {
                     generic:true, braced:false, mode, name, ty,
                 }));
@@ -502,7 +555,12 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 if !self.eat(Comma) { break; }
             }
         }
-        if self.eat(LParen) { self.param_list(RParen, header, &mut params)?; }
+        let named = params.partition_point(|p| p.kind.generic);
+        if self.eat(LParen) {
+            if takes_impl { self.impls = Impls::Params(vec![]); }
+            self.param_list(RParen, header, &mut params)?;
+            if let Impls::Params(types) = std::mem::replace(&mut self.impls, Impls::Nowhere) { params.splice(named..named, types); }
+        }
         Ok(params)
     }
 
@@ -757,6 +815,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
 
     fn any_declaration(&mut self, imports: bool) -> Parsed<DeclId> {
         let around = self.diamonds.len();
+        (self.impls, self.takes_impl) = (Impls::Nowhere, false);
         let result = self.one_declaration(imports);
         self.diamonds.truncate(around);
         result
@@ -864,7 +923,10 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     if self.kind() == RBracket { return self.error("universe name"); }
                     self.list(RBracket, Self::name)?
                 } else { Vec::new() };
+                self.takes_impl = matches!(head, Fn | Theorem | Axiom);
                 let params = self.params(true)?;
+                let before = |n: u32| self.pos.0.checked_sub(n).map(|i| self.ast[TokId(i)].kind);
+                if (before(2), before(1)) == (Some(LParen), Some(RParen)) { self.ast.syntax.push(Surface::Brackets(name)); }
                 let header = Header { name, universes, params };
                 if modifier.is_some_and(|m| self.ast[m.kind] == "meta") && self.eat(For) {
                     let at = self.start();
@@ -1002,7 +1064,9 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         Ok(match head {
             Fn => {
                 self.need(Arrow, "->")?;
+                self.impls = Impls::Result;
                 let ty = self.nested(|p| p.pratt(Context::Signature))?;
+                self.impls = Impls::Nowhere;
                 self.decreases()?;
                 if self.keyword("depth") {
                     let depth = self.expr()?;
@@ -1179,7 +1243,7 @@ enum Frame {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Context { WhileGuard, Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding }
+enum Context { WhileGuard, Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Opaque, Goal, Binding }
 
 impl<const ANGLES: bool> Parser<'_, ANGLES> {
     const NESTING_LIMIT: usize = 112;
@@ -1229,7 +1293,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         match context {
             Context::Value => return false,
             Context::WhileGuard | Context::Capture | Context::LambdaType | Context::Type
-                | Context::Signature | Context::Fields | Context::Bound => return true,
+                | Context::Signature | Context::Fields | Context::Bound | Context::Opaque => return true,
             _ => {}
         }
         let rest = &self.ast.tokens[self.pos.0 as usize + 1..];
@@ -1286,7 +1350,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 // block belongs to the existential, even after a proof '='.
                 LBrace if goal && (depth > 0 && pending == 0 || i > 0 && rest[i-1].kind == Comma) => braces = 1,
                 // Require an update field: 'with' can itself be a name before a proof.
-                LBrace if goal && i >= 2 && !matches!(rest[i-2].kind, Dot | Scope) && rest[i-1].kind == Ident
+                LBrace if i >= 2 && !matches!(rest[i-2].kind, Dot | Scope) && rest[i-1].kind == Ident
                     && &self.source[rest[i-1].span] == "with"
                     && matches!(&rest[i+1..], [Token { kind: Ident | Inst, .. },
                         Token { kind: Assign, .. }, ..]) => braces = 1,
@@ -1901,6 +1965,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 && (context == Context::Statement || matches!(self.ast[TokId(self.pos.0-1)].kind,
                     LBrace | FatArrow | LParen | Comma | Assign | Define | Return | Pipe | Turnstile))
                 => self.calculation()?,
+            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.word() == "impl" => self.opaque()?,
             Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("within") => {
                 self.within(start)?
             }
@@ -2315,6 +2380,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     _ => 0,
                 };
                 let k = match self.kind() {
+                    // `impl Show → ℕ` is a function from it.
+                    k if context == Context::Opaque && stack.is_empty() && k != Plus => Eof,
                     Arrow if context == Context::Requirement && stack.is_empty() => Eof,
                     Plus | Minus | Star | Slash if context == Context::Statement && delimiters == 0
                         && self.ast[TokId(self.pos.0+1)].kind == Assign => Eof,

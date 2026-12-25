@@ -95,7 +95,7 @@ struct Road {
 
 // The places of the roads to keep are in front in the list, and the number says how many they are.
 fn kruskal(roads: List<Road>, parents: List<u32>, keys: List<u64>, m, n: u64,
-    roads_fit: m.toNat() <= len(roads), parents_fit: n.toNat() <= len(parents), keys_fit: m.toNat() <= len(keys)) → Pair<u64, List<u64>>
+    roads_fit: m.toNat() <= roads.len(), parents_fit: n.toNat() <= parents.len(), keys_fit: m.toNat() <= keys.len()) → Pair<u64, List<u64>>
 {
     let mut parents = Buffer::mk(parents, parents_fit);
     let mut keys = Buffer::mk(keys, keys_fit);
@@ -124,7 +124,7 @@ fn kruskal(roads: List<Road>, parents: List<u32>, keys: List<u64>, m, n: u64,
 
 // The same with a list for each field, and with the number in the word after the last key.
 fn kruskal_lists(cost, a, b, parents: List<u32>, keys: List<u64>, m, n: u64,
-    cost_fits: m.toNat() <= len(cost), a_fits: m.toNat() <= len(a), b_fits: m.toNat() <= len(b), parents_fit: n.toNat() <= len(parents), keys_fit: m.toNat() < len(keys)) → List<u64>
+    cost_fits: m.toNat() <= cost.len(), a_fits: m.toNat() <= a.len(), b_fits: m.toNat() <= b.len(), parents_fit: n.toNat() <= parents.len(), keys_fit: m.toNat() < keys.len()) → List<u64>
 {
     let mut parents = Buffer::mk(parents, parents_fit);
     let mut keys: Buffer(u64, Succ(m.toNat())) = Buffer::mk(keys, keys_fit);

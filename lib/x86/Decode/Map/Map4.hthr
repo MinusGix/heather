@@ -314,5 +314,5 @@ namespace Map4 {
         }))]
     }
 
-    fn map4Lines → List<Line> { append(row040x, append(row041x, append(row042x, append(row043x, append(row044x, append(row046x, append(row048x, append(row04Ax, append(row04Cx, append(row04Dx, row04Fx)))))))))) }
+    fn map4Lines → List<Line> { row040x ++ row041x ++ row042x ++ row043x ++ row044x ++ row046x ++ row048x ++ row04Ax ++ row04Cx ++ row04Dx ++ row04Fx }
 }

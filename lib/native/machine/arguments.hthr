@@ -55,7 +55,7 @@ namespace Native {
     }
 
     // The code in front of everything else.
-    fn arguments_code(r: Room) → List<AsmLine> { if r.args { append(LastText::code, hands_over(r)) } else { Nil } }
+    fn arguments_code(r: Room) → List<AsmLine> { if r.args { LastText::code ++ hands_over(r) } else { Nil } }
 
     // Behind that code. The first `size` bytes from the stack pointer on have all texts.
     record Searched(r: Room, v: View, most: Nat, texts: List<List<Byte>>, there: Linear, w: View) {

@@ -49,13 +49,13 @@ namespace Prefixes {
         }
     }
 
-    fn addressPrefixes(h: Head) → List<Byte> { append(if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(segPrefix, h.seg)) }, byteIf(h.prefix67, bv(0x67, 8))) }
+    fn addressPrefixes(h: Head) → List<Byte> { (if h.prefix3E { [bv(0x3E, 8)] } else { List::ofOption(Option::map(segPrefix, h.seg)) }) ++ byteIf(h.prefix67, bv(0x67, 8)) }
 
-    fn legacyPrefixes(h: Head) → List<Byte> { append(append(append(byteIf(h.lock, bv(0xF0, 8)), byteIf(h.prefix66, bv(0x66, 8))), byteIf(beq(h.rep, Rep::rep), bv(0xF3, 8))), byteIf(beq(h.rep, Rep::repne), bv(0xF2, 8))) }
+    fn legacyPrefixes(h: Head) → List<Byte> { ((byteIf(h.lock, bv(0xF0, 8)) ++ byteIf(h.prefix66, bv(0x66, 8))) ++ byteIf(beq(h.rep, Rep::rep), bv(0xF3, 8))) ++ byteIf(beq(h.rep, Rep::repne), bv(0xF2, 8)) }
 
     fn wrxb(h: Head) → Nat { (8 * flag(h.w)) + (4 * bit3(h.r)) + (2 * bit3(h.x)) + bit3(h.b) }
 
-    fn legacyEscape(h: Head) → List<Byte> { if h.rex2 { [bv(0xD5, 8), byte((128 * h.map) + (64 * bit4(h.r)) + (32 * bit4(h.x4)) + (16 * bit4(h.b)) + wrxb(h))] } else { append(byteIf(h.rex, byte(0x40 + wrxb(h))), List::getD([Nil, [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]], h.map, [bv(0x0F, 8), bv(0x3A, 8)])) } }
+    fn legacyEscape(h: Head) → List<Byte> { if h.rex2 { [bv(0xD5, 8), byte((128 * h.map) + (64 * bit4(h.r)) + (32 * bit4(h.x4)) + (16 * bit4(h.b)) + wrxb(h))] } else { byteIf(h.rex, byte(0x40 + wrxb(h))) ++ List::getD([Nil, [bv(0x0F, 8)], [bv(0x0F, 8), bv(0x38, 8)]], h.map, [bv(0x0F, 8), bv(0x3A, 8)]) } }
 
     // The inverted R, X and B that start three-byte VEX and EVEX.
     fn notRxb(h: Head) → Nat { (128 * (1 - bit3(h.r))) + (64 * (1 - bit3(h.x))) + (32 * (1 - bit3(h.b))) }
@@ -69,13 +69,13 @@ namespace Prefixes {
 
     fn escape(h: Head) → List<Byte> {
         match h.encoding {
-            legacy => append(legacyPrefixes(h), legacyEscape(h)),
+            legacy => legacyPrefixes(h) ++ legacyEscape(h),
             vex => vexEscape(h),
             evex => evexEscape(h)
         }
     }
 
-    fn headBytes(h: Head) → List<Byte> { append(append(addressPrefixes(h), escape(h)), [h.opcode]) }
+    fn headBytes(h: Head) → List<Byte> { (addressPrefixes(h) ++ escape(h)) ++ [h.opcode] }
 
     fn noEvexFields(h: Head) → Bool { beq(h.v4, 0) && beq(h.aaa, bv(0, 3)) && (! h.z) && (! h.evexB) && (! h.nd) }
 

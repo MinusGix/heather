@@ -45,6 +45,7 @@ import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::View::{ View };
+import x86::Init::Basic::{ List::map };
 
 theorem gpr_view(x: Option<Bits(64)>, v: View): (Act::gprOf(x, v)).view == v {
     match x {
@@ -102,7 +103,7 @@ namespace Follows {
         have store: (la: Linear) → Follows(cx, false, true, code(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| put(la)) = |la| then(cx := cx, a := false, b := true, c := true, Access::store(List::map(Frames::place(cx.frames), Linear::span(la, n)), x), |_| Sem::pure(old), Act::store(sz, la, x), |_, _| Act::pure(old), stored(cx, b := false, sz, la, x), |_| pure(cx := cx, b := true, old));
         have again: From(cx, false, true, v, Sem::bind(ReadWrite::locateMem(a, n, AccessKind::write), code), |_| Act::storeBack(sz, a, la, x, old)) = {
             let long = Act::bind(Act::address(a), |la'| Act::bind(Act::find(cx.frames, AccessKind::write, la', n), |_| put(la)));
-            covered_from(cx := cx, a := false, b := true, v, Sem::bind(ReadWrite::locateMem(a, n, AccessKind::write), code), |_| long, |_| Act::storeBack(sz, a, la, x, old), |_| covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), |met| eq_subst_r(|at: Linear| Meets(cx.own, append((Act::address(a)(v)).needs, [Need::writes(at, n), Need::writes(la, n)])), here, twice((Act::address(a)(v)).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, |_| put(la), |la', e| eq_subst_r(|at: Linear| From(cx, false, true, (Act::address(a)(v)).view, code(List::map(Frames::place(cx.frames), Linear::span(at, n))), |_| put(la)), here.trans(e.symm), store(la)((Act::address(a)(v)).view))))
+            covered_from(cx := cx, a := false, b := true, v, Sem::bind(ReadWrite::locateMem(a, n, AccessKind::write), code), |_| long, |_| Act::storeBack(sz, a, la, x, old), |_| covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), |met| eq_subst_r(|at: Linear| Meets(cx.own, (Act::address(a)(v)).needs ++ [Need::writes(at, n), Need::writes(la, n)]), here, twice((Act::address(a)(v)).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, |_| put(la), |la', e| eq_subst_r(|at: Linear| From(cx, false, true, (Act::address(a)(v)).view, code(List::map(Frames::place(cx.frames), Linear::span(at, n))), |_| put(la)), here.trans(e.symm), store(la)((Act::address(a)(v)).view))))
         };
         have once: From(cx, false, true, v, code(loc), |_| Act::storeBack(sz, a, la, x, old)) = covered_from(cx := cx, a := false, b := true, v, code(loc), |_| put(la), |_| Act::storeBack(sz, a, la, x, old), |_| covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), map_eq(|w: View| (put(la)(w)).view, _, _, address_view(a, v)), |met| each_append((Act::address(a)(v)).needs, _, met).snd), store(la)(v));
         shown(cx := cx, a := false, b := true, Choice::rmwTranslatesTwice, |b| Sem::bind(if b { ReadWrite::locateMem(a, n, AccessKind::write) } else { Sem::pure(loc) }, code), |_| Act::storeBack(sz, a, la, x, old), v, |b| match b {
@@ -126,10 +127,10 @@ namespace Follows {
         Sem::pure(old)
     }
 
-    theorem again_needs({ own: Rights }, xs, ys: List<Need>, r, w: Need, e: ys == xs, h: Meets(own, append(xs, [r, w]))): Meets(own, append(xs, append([w], append([r], append(ys, [w]))))) {
+    theorem again_needs({ own: Rights }, xs, ys: List<Need>, r, w: Need, e: ys == xs, h: Meets(own, xs ++ [r, w])): Meets(own, xs ++ [w] ++ [r] ++ ys ++ [w]) {
         let s = each_append(xs, [r, w], h);
-        have again: Each(Need::Met(own), append(ys, [w])) = each_join(ys, [w], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), e, s.fst), s.snd.snd);
-        each_join(xs, append([w], append([r], append(ys, [w]))), s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
+        have again: Each(Need::Met(own), ys ++ [w]) = each_join(ys, [w], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), e, s.fst), s.snd.snd);
+        each_join(xs, [w] ++ [r] ++ ys ++ [w], s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
     theorem update_mem(cx: Running, sz: Size, a: Address, f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))): Follows(cx, false, true, ReadWrite::loadThenStore(a, f), |_| Act::updateMem(sz, a, f)) {

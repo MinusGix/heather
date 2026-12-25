@@ -38,6 +38,7 @@ import self::finds;
 import self::place;
 import self::target;
 import self::x86;
+import x86::Std::List::{ List::filter };
 
 namespace Native {
     namespace Bytes {
@@ -71,7 +72,7 @@ namespace Native {
             }
         }
 
-        theorem one_later(xs: List<Byte>, os, ps: List<List<Byte>>, h: one_of(xs, os) = true): one_of(xs, append(os, ps)) = true {
+        theorem one_later(xs: List<Byte>, os, ps: List<List<Byte>>, h: one_of(xs, os) = true): one_of(xs, os ++ ps) = true {
             match os generalizing (h) {
                 Nil => impossible_ft(h),
                 Cons(o, _) with (ih) => match same_line(xs)(o) generalizing (h) {
@@ -213,7 +214,7 @@ namespace Native {
         // The address of a constant, if these are the bytes of the distance.
         fn address_bytes(d: Nat, by_: Bits(64), p: Dialect, o: Option<List<Byte>>) → Option<List<Byte>> {
             let f := address_form(d, by_);
-            Option::bind(Option::map(Address::modrmBytes(RegField::number(Form::reg(f))), Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 0, rm = 5, rest = append(Nil, bytes)), o)), λ(o: List<Byte>) => if Form::valid(p, f) && true && ble(List::length(whole(p, f, o)), 15) { Some(whole(p, f, o)) } else { None })
+            Option::bind(Option::map(Address::modrmBytes(RegField::number(Form::reg(f))), Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 0, rm = 5, rest = List::append(Nil, bytes)), o)), λ(o: List<Byte>) => if Form::valid(p, f) && true && ble(List::length(whole(p, f, o)), 15) { Some(whole(p, f, o)) } else { None })
         }
 
         fn address_start(d: Nat, bytes: List<Byte>) → List<Byte> { Cons(BitVec::ofNat(way(leb(8, reg_number(d)), 76, 72)), Cons(BitVec::ofNat(141), Cons(BitVec::ofNat(8 * way(leb(8, reg_number(d)), sub(reg_number(d), 8), reg_number(d)) + 5), bytes))) }

@@ -12,11 +12,11 @@ fn Rat::divided(x: Rat, g: ℕ) → Rat {
             OfNat(n) => OfNat(n / g),
             NegSucc(n) => -OfNat(Succ(n) / g),
         },
-        denominator_index: Nat::pred(den(x) / g),
+        denominator_index: Nat::pred(x.den() / g),
     }
 }
 
-fn Rat::reduced(x: Rat) → Rat { x.divided(gcd(natAbs(x.num), den(x))) }
+fn Rat::reduced(x: Rat) → Rat { x.divided(gcd(x.num.natAbs(), x.den())) }
 
 theorem Rat::reduced_example: (Rat::mk(-12, 17)).reduced = Rat::mk(-2, 2) { Refl() }
 
@@ -43,7 +43,7 @@ namespace Divides {
 }
 
 // Dividing both sides by a common divisor doesn't change the fraction.
-theorem Rat::divided_same(x: Rat, g: ℕ, top: g ∣ natAbs(x.num), bottom: g ∣ den(x)): x.divided(g) ≈ x {
+theorem Rat::divided_same(x: Rat, g: ℕ, top: g ∣ x.num.natAbs(), bottom: g ∣ x.den()): x.divided(g) ≈ x {
     match x {
         mk(num, d) => match num {
             OfNat(n) => cong_fn(λ n => OfNat(n), Divides::same_fraction(top, bottom)),
@@ -61,7 +61,7 @@ theorem Rat::divided_same(x: Rat, g: ℕ, top: g ∣ natAbs(x.num), bottom: g �
     }
 }
 
-theorem Rat::divided_num(x: Rat, g: ℕ): natAbs((x.divided(g)).num) = natAbs(x.num) / g {
+theorem Rat::divided_num(x: Rat, g: ℕ): (x.divided(g)).num.natAbs() = x.num.natAbs() / g {
     match x {
         mk(num, _) => match num {
             OfNat(_) => Refl(),
@@ -70,16 +70,16 @@ theorem Rat::divided_num(x: Rat, g: ℕ): natAbs((x.divided(g)).num) = natAbs(x.
     }
 }
 
-theorem Rat::divided_den(x: Rat, g: ℕ, bottom: g ∣ den(x)): den(x.divided(g)) = den(x) / g { bottom.quotient_succ }
+theorem Rat::divided_den(x: Rat, g: ℕ, bottom: g ∣ x.den()): x.divided(g).den() = x.den() / g { bottom.quotient_succ }
 
 theorem Rat::reduced_same(x: Rat): x.reduced ≈ x {
-    have ⟨top, bottom⟩ := gcd_divides(natAbs(x.num), den(x));
+    have ⟨top, bottom⟩ := gcd_divides(x.num.natAbs(), x.den());
     x.divided_same(_, top, bottom)
 }
 
 // Nothing divides both sides of the fraction any more.
-theorem Rat::reduced_shortest(x: Rat): Coprime(natAbs(x.reduced.num), den(x.reduced)) {
-    have ⟨_, bottom⟩ := gcd_divides(natAbs(x.num), den(x));
+theorem Rat::reduced_shortest(x: Rat): Coprime(x.reduced.num.natAbs(), x.reduced.den()) {
+    have ⟨_, bottom⟩ := gcd_divides(x.num.natAbs(), x.den());
     rw(Rat::reduced, x.divided_num(_), x.divided_den(_, bottom));
     Coprime::quotients(by omega)
 }
@@ -89,7 +89,7 @@ inst fn Rat::decidable_field → DecidableField<Rat> {
         one_ne_zero: λ h => by linarith,
         inverse: λ x => match same_dec(x, rzero()) {
             Inl(zero) => Inl(zero),
-            Inr(other) => Inr(⟨recip(x), mul_recip(x, other)⟩),
+            Inr(other) => Inr(⟨x.recip(), mul_recip(x, other)⟩),
         },
         short: λ x => ⟨x.reduced, x.reduced_same⟩,
     }

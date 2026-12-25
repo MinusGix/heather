@@ -49,7 +49,7 @@ fn BeginSays(h: Growing, ps: List<Piece>, r: Bool, after: Growing) → Type {
 }
 
 // An empty list of pieces.
-theorem no_pieces({ words: List<u64> }, number: nth(words, 0) = Some(0)): Held(words, 512, Nil) { Held::mk((), Refl(), by omega, number, λ i j p at _ => nil_nth(at)) }
+theorem no_pieces({ words: List<u64> }, number: words.get(0) = Some(0)): Held(words, 512, Nil) { Held::mk((), Refl(), by omega, number, λ i j p at _ => nil_nth(at)) }
 
 theorem first_long({ a, l, n: Nat }, zero: a = 0, is: l = a + 512 * n, one: n = 1): l = 512 { by omega }
 
@@ -177,7 +177,7 @@ theorem Growing::take_newest_right(h: Growing, ps: List<Piece>, n: u64, small: n
     let all := Cons(q, ps);
     let held := l.piece.held;
     have ⟨fits, some⟩ := enough_pages(n, l.count, small, l.enough);
-    have k: (h.pieces()).toNat() = Succ(len(ps)) := Has_pieces::pieces(h, all, Inr(held));
+    have k: (h.pieces()).toNat() = Succ(ps.len()) := Has_pieces::pieces(h, all, Inr(held));
     have says := h.take_in_right(all, held, 0, h.pieces() - 1, q, Refl(), newest_number(k), n);
     rw(Growing::take_newest);
     match got: (Growing::take_in(h, h.pieces() - 1, n)).fst {
@@ -203,7 +203,7 @@ inductive No_more(linux: Thing, long: u64, pieces: Nat, n: u64): Sort {
 struct NoNew(h: Growing, ps: List<Piece>, n: u64, after: Growing) {
     holds: Has_pieces(after, ps),
     later: Later(h.space.linux, after.space.linux),
-    why: No_more(h.space.linux, h.long, len(ps), n)
+    why: No_more(h.space.linux, h.long, ps.len(), n)
 }
 
 fn NewSays(h: Growing, ps: List<Piece>, n: u64, r: Option<u64>, after: Growing) → Type {
@@ -215,7 +215,7 @@ fn NewSays(h: Growing, ps: List<Piece>, n: u64, r: Option<u64>, after: Growing) 
 
 struct NotFrom(h: Growing, ps: List<Piece>, n: u64, after: Growing) {
     still: Unchanged(h, after),
-    why: Cant(h.space.linux, h.long, enough_for(n)) ∨ 255 <= len(ps)
+    why: Cant(h.space.linux, h.long, enough_for(n)) ∨ 255 <= ps.len()
 }
 
 fn MoreSays(h: Growing, ps: List<Piece>, n: u64, r: Option<u64>, after: Growing) → Type {
@@ -236,7 +236,7 @@ theorem below_most({ k: u64 }, { size: Nat }, is: k.toNat() = size, few: k < mos
 theorem not_below_most({ k: u64 }, { size: Nat }, is: k.toNat() = size, many: ¬(k < most_pieces)): 255 <= size { by omega }
 
 theorem Growing::take_more_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), n, tries: u64, small: n.toNat() <= Space::most): MoreSays(h, ps, n, (Growing::take_more(h, n, tries)).fst, (Growing::take_more(h, n, tries)).snd) {
-    have k: (h.pieces()).toNat() = len(ps) := Has_pieces::pieces(h, ps, Inr(held));
+    have k: (h.pieces()).toNat() = ps.len() := Has_pieces::pieces(h, ps, Inr(held));
     have some: 1 <= enough_for(n) := {
         let e := enough_for_is(n, small);
         have is := e.is;
@@ -319,8 +319,8 @@ theorem Growing::take_new_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h
 struct NoneLeft(h: Growing, ps: List<Piece>, n: u64, after: Growing) {
     holds: Has_pieces(after, ps),
     // No piece has room for it.
-    full: Refuse(ps, n.toNat(), len(ps)),
-    why: No_more(h.space.linux, h.long, len(ps), n)
+    full: Refuse(ps, n.toNat(), ps.len()),
+    why: No_more(h.space.linux, h.long, ps.len(), n)
 }
 
 fn TakeSays_(h: Growing, ps: List<Piece>, n: u64, r: Option<u64>, after: Growing) → Type {
@@ -357,10 +357,10 @@ theorem Growing::take_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h, ps
 }
 
 // # Reading and writing a word
-theorem part_of_part(xs: List<u64>, start, size, c, m: Nat, inside: c + m <= size, room: start + size <= len(xs)): List::part(List::part(xs, start, size), c, m) = List::part(xs, start + c, m) {
-    have long: len(List::part(xs, start, size)) = size := List::len_part(xs, start, size, room);
+theorem part_of_part(xs: List<u64>, start, size, c, m: Nat, inside: c + m <= size, room: start + size <= xs.len()): List::part(List::part(xs, start, size), c, m) = List::part(xs, start + c, m) {
+    have long: List::part(xs, start, size).len() = size := List::len_part(xs, start, size, room);
     List::by_nth(_, _, Eq::trans(List::len_part(_, c, m, by omega), List::len_part(xs, start + c, m, by omega).symm), λ i => match lt_or_ge(i, m) {
-        Inl(low) => Eq::trans(List::nth_start(_, m, i, low), Eq::trans(List::nth_from(_, c, i), Eq::trans(List::nth_start(_, size, c + i, by omega), Eq::trans(List::nth_from(xs, start, c + i), Eq::trans(cong(λ(k: Nat) => nth(xs, k), _, _, (by omega: start + (c + i) = start + c + i)), List::nth_start(_, m, i, low).trans(List::nth_from(xs, start + c, i))))))),
+        Inl(low) => Eq::trans(List::nth_start(_, m, i, low), Eq::trans(List::nth_from(_, c, i), Eq::trans(List::nth_start(_, size, c + i, by omega), Eq::trans(List::nth_from(xs, start, c + i), Eq::trans(cong(λ(k: Nat) => xs.get(k), _, _, (by omega: start + (c + i) = start + c + i)), List::nth_start(_, m, i, low).trans(List::nth_from(xs, start + c, i))))))),
         Inr(past) => Eq::trans(nth_past_end(_, i, by omega), nth_past_end(_, i, {
             rw(List::len_part(xs, start + c, m, by omega));
             past
@@ -374,8 +374,8 @@ struct Place(h: Growing, ps: List<Piece>, b: Nat, ws: List<u64>) {
     c: Nat,
     at: b = f.p.start + c,
     l: Lying(f.p.count, f.p.heap, c, ws),
-    words: ws = List::part(h.space.words, b, len(ws)),
-    end: b + len(ws) <= h.long.toNat(),
+    words: ws = List::part(h.space.words, b, ws.len()),
+    end: b + ws.len() <= h.long.toNat(),
     low: 512 <= b
 }
 
@@ -385,7 +385,7 @@ theorem place(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNa
     have from := f.from;
     let c := b - p.start;
     let l := State::lying(p.heap, c, ws, Eq::trans(f.is, had));
-    let mine := held.stored(f.i, len(ps) - (f.i + 1), p, f.at, {
+    let mine := held.stored(f.i, ps.len() - (f.i + 1), p, f.at, {
         have low := nth_some_below(ps, f.i, p, f.at);
         by omega
     });
@@ -413,11 +413,11 @@ theorem place(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNa
 }
 
 // Where word `i` of the block is.
-theorem Place::word({ h: Growing }, { ps: List<Piece> }, { b, i: u64 }, { ws: List<u64> }, t: Place(h, ps, b.toNat(), ws), low: i.toNat() < len(ws)): (b + i).toNat() = b.toNat() + i.toNat() ∧ (b + i).toNat() < h.long.toNat() ∧ nth(ws, i.toNat()) = nth(h.space.words, (b + i).toNat()) {
+theorem Place::word({ h: Growing }, { ps: List<Piece> }, { b, i: u64 }, { ws: List<u64> }, t: Place(h, ps, b.toNat(), ws), low: i.toNat() < ws.len()): (b + i).toNat() = b.toNat() + i.toNat() ∧ (b + i).toNat() < h.long.toNat() ∧ ws.get(i.toNat()) = h.space.words.get((b + i).toNat()) {
     have end := t.end;
     have small := h.small;
     have sum: (b + i).toNat() = b.toNat() + i.toNat() := by omega;
-    ⟨sum, by omega, cong(λ(ys: List<u64>) => nth(ys, i.toNat()), _, _, t.words).trans(List::nth_start(_, _, _, low).trans(List::nth_from(_, _, _).trans(cong(λ(k: Nat) => nth(h.space.words, k), _, _, sum.symm))))⟩
+    ⟨sum, by omega, cong(λ(ys: List<u64>) => ys.get(i.toNat()), _, _, t.words).trans(List::nth_start(_, _, _, low).trans(List::nth_from(_, _, _).trans(cong(λ(k: Nat) => h.space.words.get(k), _, _, sum.symm))))⟩
 }
 
 struct Wrote_word(ps: List<Piece>, b: Nat, ys: List<u64>, after: Growing) {
@@ -427,16 +427,16 @@ struct Wrote_word(ps: List<Piece>, b: Nat, ys: List<u64>, after: Growing) {
 }
 
 // One word in the words of the heap.
-theorem store_word({ count: u64 }, s: Own(count), c: u64, i, k: Nat, x: u64, ws: List<u64>, had: s.block(c.toNat()) = Some(ws), low: i < len(ws), at: k = c.toNat() + i, there: k < len(s.room.pages.words)): (s.store(c.toNat(), put_at(ws, i, x, low))).room.pages.words = put_at(s.room.pages.words, k, x, there) {
+theorem store_word({ count: u64 }, s: Own(count), c: u64, i, k: Nat, x: u64, ws: List<u64>, had: s.block(c.toNat()) = Some(ws), low: i < ws.len(), at: k = c.toNat() + i, there: k < s.room.pages.words.len()): (s.store(c.toNat(), put_at(ws, i, x, low))).room.pages.words = put_at(s.room.pages.words, k, x, there) {
     let l := State::lying(s, c.toNat(), ws, had);
     have ⟨words, _⟩ := State::store_words(s, c, ws, had, put_at(ws, i, x, low), length_replace(_, _, _));
     have room := le_trans(_, _, _, l.inside, s.room.pages.room);
     words.trans(List::put_there(s.room.pages.words, ws, c.toNat(), l.m.toNat(), i, k, x, l.is, room, low, at, there))
 }
 
-theorem piece_wrote(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), j: Nat, p: Piece, at: nth(ps, j) = Some(p), c: u64, i, b: Nat, b_is: b = p.start + c.toNat(), x: u64, ws: List<u64>, had: p.heap.block(c.toNat()) = Some(ws), low: i < len(ws), there: b + i < len(h.space.words), after: Growing, words: after.space.words = put_at(h.space.words, b + i, x, there), long: after.long = h.long): Wrote_word(ps, b, put_at(ws, i, x, low), after) {
+theorem piece_wrote(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), j: Nat, p: Piece, at: ps.get(j) = Some(p), c: u64, i, b: Nat, b_is: b = p.start + c.toNat(), x: u64, ws: List<u64>, had: p.heap.block(c.toNat()) = Some(ws), low: i < ws.len(), there: b + i < h.space.words.len(), after: Growing, words: after.space.words = put_at(h.space.words, b + i, x, there), long: after.long = h.long): Wrote_word(ps, b, put_at(ws, i, x, low), after) {
     let l := State::lying(p.heap, c.toNat(), ws, had);
-    let mine := held.stored(j, len(ps) - (j + 1), p, at, {
+    let mine := held.stored(j, ps.len() - (j + 1), p, at, {
         have low := nth_some_below(ps, j, p, at);
         by omega
     });
@@ -446,18 +446,18 @@ theorem piece_wrote(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.lon
     have known := h.known;
     have inside := l.inside;
     have size := l.long;
-    have part_long: len(List::part(h.space.words, p.start, p.size)) = p.size := List::len_part(_, _, _, by omega);
-    have in_part: c.toNat() + i < len(List::part(h.space.words, p.start, p.size)) := by omega;
-    have in_heap: c.toNat() + i < len(p.words) := eq_subst_r(λ(xs: List<u64>) => c.toNat() + i < len(xs), mine.here, in_part);
+    have part_long: List::part(h.space.words, p.start, p.size).len() = p.size := List::len_part(_, _, _, by omega);
+    have in_part: c.toNat() + i < List::part(h.space.words, p.start, p.size).len() := by omega;
+    have in_heap: c.toNat() + i < p.words.len() := eq_subst_r(λ(xs: List<u64>) => c.toNat() + i < xs.len(), mine.here, in_part);
     let ys := put_at(ws, i, x, low);
-    have same_long: len(ys) = len(ws) := length_replace(_, _, _);
+    have same_long: ys.len() = ws.len() := length_replace(_, _, _);
     let q := Piece::mk(p.start, p.count, p.heap.store(c.toNat(), ys));
     have q_words: q.words = put_at(p.words, c.toNat() + i, x, in_heap) := store_word(p.heap, c, i, c.toNat() + i, x, ws, had, low, Refl(), in_heap);
     Wrote_word {
-        qs: replace(ps, j, q),
+        qs: ps.replace(j, q),
         held: {
             rw(words, long);
-            held.changed(j, p, q, at, Refl(), Refl(), _, List::part_put(h.space.words, p.start, p.size, c.toNat() + i, b + i, x, by omega, in_part, by omega, there).trans(cong(λ(xs: List<u64>) => replace(xs, c.toNat() + i, x), _, _, mine.here).trans(q_words.symm)), λ k out => nth_put_at_other(h.space.words, b + i, x, there, k, λ is => match out {
+            held.changed(j, p, q, at, Refl(), Refl(), _, List::part_put(h.space.words, p.start, p.size, c.toNat() + i, b + i, x, by omega, in_part, by omega, there).trans(cong(λ(xs: List<u64>) => xs.replace(c.toNat() + i, x), _, _, mine.here).trans(q_words.symm)), λ k out => nth_put_at_other(h.space.words, b + i, x, there, k, λ is => match out {
                 Inl(before) => by omega,
                 Inr(past) => {
                     have past: p.start + p.size <= k := past;
@@ -465,14 +465,14 @@ theorem piece_wrote(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.lon
                 }
             }))
         },
-        blocks: λ d => eq_subst_l(λ(b: Nat) => look(replace(ps, j, q))(d) = (look(ps).with (b, Some(ys)))(d), b_is, look_changed(ps, held.order, j, p, q, at, Refl(), Refl(), c.toNat(), State::block_low(p.heap, _, ws, had), Some(ys), State::store_right(p.heap, c.toNat(), ws, ys, had, same_long), d))
+        blocks: λ d => eq_subst_l(λ(b: Nat) => look(ps.replace(j, q))(d) = (look(ps).with (b, Some(ys)))(d), b_is, look_changed(ps, held.order, j, p, q, at, Refl(), Refl(), c.toNat(), State::block_low(p.heap, _, ws, had), Some(ys), State::store_right(p.heap, c.toNat(), ws, ys, had, same_long), d))
     }
 }
 
-theorem Growing::put_word_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), b, i, x: u64, ws: List<u64>, had: look(ps)(b.toNat()) = Some(ws), low: i.toNat() < len(ws)): Wrote_word(ps, b.toNat(), put_at(ws, i.toNat(), x, low), Growing::put(h, b + i, x)) {
+theorem Growing::put_word_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), b, i, x: u64, ws: List<u64>, had: look(ps)(b.toNat()) = Some(ws), low: i.toNat() < ws.len()): Wrote_word(ps, b.toNat(), put_at(ws, i.toNat(), x, low), Growing::put(h, b + i, x)) {
     let t := place(h, ps, held, b.toNat(), ws, had);
     have ⟨sum, inside, _⟩ := t.word(low);
-    have there: (b + i).toNat() < len(h.space.words) := eq_subst_l(λ(n: Nat) => (b + i).toNat() < n, h.known, inside);
+    have there: (b + i).toNat() < h.space.words.len() := eq_subst_l(λ(n: Nat) => (b + i).toNat() < n, h.known, inside);
     have ⟨words, long⟩ := h.put_is(b + i, x, inside, there);
     let f := find_piece(ps, b.toNat(), ws, had);
     let p := f.p;
@@ -483,20 +483,20 @@ theorem Growing::put_word_right(h: Growing, ps: List<Piece>, held: Held(h.space.
         rw(c_is);
         f.is.symm.trans(had)
     };
-    have there2: b.toNat() + i.toNat() < len(h.space.words) := by omega;
+    have there2: b.toNat() + i.toNat() < h.space.words.len() := by omega;
     piece_wrote(h, ps, held, f.i, p, f.at, c, i.toNat(), b.toNat(), by omega, x, ws, mine, low, there2, Growing::put(h, b + i, x), {
         rw(words);
-        cong(λ(k: Nat) => replace(h.space.words, k, x), _, _, sum)
+        cong(λ(k: Nat) => h.space.words.replace(k, x), _, _, sum)
     }, long)
 }
 
-theorem see_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), b, n: u64, ws: List<u64>, had: look(ps)(b.toNat()) = Some(ws), less: n.toNat() <= len(ws), R: Type, f: List<u64> → R): h.see(b, n, f) = f(take(ws, n.toNat())) {
+theorem see_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), b, n: u64, ws: List<u64>, had: look(ps)(b.toNat()) = Some(ws), less: n.toNat() <= ws.len(), R: Type, f: List<u64> → R): h.see(b, n, f) = f(ws.take(n.toNat())) {
     let t := place(h, ps, held, b.toNat(), ws, had);
     have end := t.end;
     have fits: inside(b, n, h.long) = true := inside_yes(by omega);
     rw(Growing::see);
     if yes: inside(b, n, h.long) {
-        cong(f, _, _, Eq::trans(Space::part_is(h.space, b, n), Eq::trans(List::part_part(h.space.words, b.toNat(), n.toNat(), len(ws), less), cong(λ(ys: List<u64>) => take(ys, n.toNat()), _, _, t.words))))
+        cong(f, _, _, Eq::trans(Space::part_is(h.space, b, n), Eq::trans(List::part_part(h.space.words, b.toNat(), n.toNat(), ws.len(), less), cong(λ(ys: List<u64>) => ys.take(n.toNat()), _, _, t.words))))
     } else { false_elim(clash(yes.trans(fits))) }
 }
 
@@ -510,7 +510,7 @@ struct Growing::Now(s: Growing, log: List<Ask>, h: Growing, bs: Contents) {
 }
 
 // A block of `n` words can't be had from `h`: no piece has room for it, and Linux gives no other.
-fn Out_of_memory(h: Growing, n: u64) → Sort { ∃ ps: List<Piece>, ∃ holds: Has_pieces(h, ps), Refuse(ps, n.toNat(), len(ps)) ∧ No_more(h.space.linux, h.long, len(ps), n) }
+fn Out_of_memory(h: Growing, n: u64) → Sort { ∃ ps: List<Piece>, ∃ holds: Has_pieces(h, ps), Refuse(ps, n.toNat(), ps.len()) ∧ No_more(h.space.linux, h.long, ps.len(), n) }
 
 // That is why `s` can't give all of this. It could give all but the last block.
 fn Growing::Short(s: Growing, all: List<Ask>) → Sort { ∃ log: List<Ask>, ∃ n: u64, ∃ h: Growing, all = Cons(Ask::took(n.toNat()), log) ∧ Became(s, log, h) ∧ Out_of_memory(h, n) }
@@ -573,3 +573,13 @@ instance Remembers<Growing> {
 
 // A new one has no blocks. It has asked for nothing yet.
 fn Growing::begins(linux: Thing) → Growing::Now(Growing::new(linux), Nil, Growing::new(linux), λ _ => None) { Growing::Now::mk(Became::begins, Nil, Inl(Nothing_yet::mk(Refl(), Refl())), λ _ => Refl()) }
+
+// # Why a program has no memory left
+// The memory `h`, which was new at first, had no room for `n` words more, and Linux gave none.
+fn Linux_refused(linux: Thing, n: u64) → Sort { ∃ log: List<Ask>, ∃ h: Growing, Became(Growing::new(linux), log, h) ∧ Out_of_memory(h, n) }
+
+// A block of `n` words can't be had only if Linux refused.
+theorem short_is_refused(linux: Thing, { all: List<Ask> }, short: Growing::Short(Growing::new(linux), all)): ∃ n: u64, Linux_refused(linux, n) {
+    have ⟨log, n, h, _, became, none⟩ := short;
+    ⟨n, log, h, became, none⟩
+}

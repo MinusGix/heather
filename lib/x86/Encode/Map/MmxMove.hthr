@@ -39,9 +39,9 @@ namespace MmxMove {
     // MOVD MOVQ
     fn mmxMoveForms(x: MmxMove) → List<Form> {
         match x {
-            movFromInt(sz, dst, src) => append(Form::onlyIf(beq(sz, Size32Up::b64), Form::vectorIf([When::memory], MandatoryPrefix::np, 0x0F6F, [Line::mmx([Feature::mmx])], [Field::mmxReg(dst), Field::gprMem(src)])), Form::vector(MandatoryPrefix::np, 0x0F6E, [Line::mmx([Feature::mmx])], [Field::opSize32or64(sz), Field::mmxReg(dst), Field::gprMem(src)])),
-            movToInt(sz, dst, src) => append(Form::onlyIf(beq(sz, Size32Up::b64), Form::vectorIf([When::memory], MandatoryPrefix::np, 0x0F7F, [Line::mmx([Feature::mmx])], [Field::gprMem(dst), Field::mmxReg(src)])), Form::vector(MandatoryPrefix::np, 0x0F7E, [Line::mmx([Feature::mmx])], [Field::opSize32or64(sz), Field::gprMem(dst), Field::mmxReg(src)])),
-            movq(dst, src) => append(Form::vectorIf([When::register], MandatoryPrefix::np, 0x0F6F, [Line::mmx([Feature::mmx])], [Field::mmxReg(dst), Field::mmxRm(src)]), Form::vectorIf([When::register], MandatoryPrefix::np, 0x0F7F, [Line::mmx([Feature::mmx])], [Field::mmxRm(dst), Field::mmxReg(src)])),
+            movFromInt(sz, dst, src) => Form::onlyIf(beq(sz, Size32Up::b64), Form::vectorIf([When::memory], MandatoryPrefix::np, 0x0F6F, [Line::mmx([Feature::mmx])], [Field::mmxReg(dst), Field::gprMem(src)])) ++ Form::vector(MandatoryPrefix::np, 0x0F6E, [Line::mmx([Feature::mmx])], [Field::opSize32or64(sz), Field::mmxReg(dst), Field::gprMem(src)]),
+            movToInt(sz, dst, src) => Form::onlyIf(beq(sz, Size32Up::b64), Form::vectorIf([When::memory], MandatoryPrefix::np, 0x0F7F, [Line::mmx([Feature::mmx])], [Field::gprMem(dst), Field::mmxReg(src)])) ++ Form::vector(MandatoryPrefix::np, 0x0F7E, [Line::mmx([Feature::mmx])], [Field::opSize32or64(sz), Field::gprMem(dst), Field::mmxReg(src)]),
+            movq(dst, src) => Form::vectorIf([When::register], MandatoryPrefix::np, 0x0F6F, [Line::mmx([Feature::mmx])], [Field::mmxReg(dst), Field::mmxRm(src)]) ++ Form::vectorIf([When::register], MandatoryPrefix::np, 0x0F7F, [Line::mmx([Feature::mmx])], [Field::mmxRm(dst), Field::mmxReg(src)]),
             movq2dq(dst, src) => Form::vector(MandatoryPrefix::pF3, 0x0FD6, [Line::sse([Feature::sse2])], [Field::vecReg(dst), Field::mmxRm(src)]),
             movdq2q(dst, src) => Form::vector(MandatoryPrefix::pF2, 0x0FD6, [Line::sse([Feature::sse2])], [Field::mmxReg(dst), Field::vecRm(src)]),
             movntq(dst, src) => Form::vector(MandatoryPrefix::np, 0x0FE7, [Line::mmxOfSse], [Field::mem(dst), Field::mmxReg(src)]),

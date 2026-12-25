@@ -39,6 +39,8 @@ import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Swap;
 import x86::Virt::Vmx::Timer;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace VmxExit {
     fn byVector(x: VmxExit, vector: Bits(8)) → Bool { beq(x.code, VmxExit::exception) && Option::any(|y| beq(EventWord::vector(y), vector), x.event) }
@@ -94,7 +96,7 @@ namespace VmxGuest {
                 let word <- originalWord(e);
                 Sem::pure(Cons((Vmcs::originalData, (<- originalExtra(e))), (<- eventFields(Vmcs::originalEvent, Some(word)))))
             },
-            None => { Sem::pure(append((<- anyFields([Vmcs::originalData])), (<- eventFields(Vmcs::originalEvent, None)))) }
+            None => { Sem::pure((<- anyFields([Vmcs::originalData])) ++ (<- eventFields(Vmcs::originalEvent, None))) }
         }
     }
 
@@ -133,7 +135,7 @@ namespace VmxGuest {
         let free <- anyFields([Vmcs::msrData, Vmcs::extendedInfo, Vmcs::ioRcx, Vmcs::ioRsi, Vmcs::ioRdi, Vmcs::ioRip]);
         let idle <- Sem::mapM(|x| x, [idleField(Vmcs::instructionInfo, 32, Sem::pure(bv(0, 64))), idleField(Vmcs::guestPhysical, 64, Sem::pure(Vmcs::get(g.vmcs, Vmcs::guestPhysical))), idleField(Vmcs::guestSmbase, 32, Sem::anyOf(bv(0, 64), [Vmcs::get(g.vmcs, Vmcs::guestSmbase)]))]);
         let linear <- Option::getD(Option::map(reportedAddress, x.linear), Sem::anyBits(64));
-        Sem::pure(append(append(append(append(free, idle), (<- originalFields(Option::map(|y| y.fst, during.event)))), (<- eventFields(Vmcs::exitingEvent, x.event))), [(<- lengthField(x, during)), (Vmcs::guestLinear, linear), (Vmcs::exitReason, reasonWord(x.code, locked)), (Vmcs::exitQualification, (<- VmxExit::savedQualification(x))), (Vmcs::injectedEvent, Bits::setBit(Vmcs::get(g.vmcs, Vmcs::injectedEvent), 31, false))]))
+        Sem::pure((((free ++ idle) ++ (<- originalFields(Option::map(|y| y.fst, during.event)))) ++ (<- eventFields(Vmcs::exitingEvent, x.event))) ++ [(<- lengthField(x, during)), (Vmcs::guestLinear, linear), (Vmcs::exitReason, reasonWord(x.code, locked)), (Vmcs::exitQualification, (<- VmxExit::savedQualification(x))), (Vmcs::injectedEvent, Bits::setBit(Vmcs::get(g.vmcs, Vmcs::injectedEvent), 31, false))])
     }
 
     fn fieldsOf(k: Slot, s: SystemSegment, rights: Bits(64)) → VmcsFields { [(Vmcs::guestSelector(k), Bits::zext(64, Selector::toBits(s.selector))), (Vmcs::guestBase(k), s.table.base), (Vmcs::guestLimit(k), Bits::zext(64, s.table.limit)), (Vmcs::guestRights(k), rights)] }
@@ -174,7 +176,7 @@ namespace VmxGuest {
         let trapped = (! sure) && locked && r.debug.debugCtl.bld && CpuModel::has((<- Sem::cpu), Feature::busLockDetect);
         let saved <- if trapped { Sem::anyOf(bne(r.cpl, Segment::ring0), [beq(r.cpl, Segment::ring0)]) } else { Sem::pure(false) };
         let lock = r.busLockDue || saved;
-        let watched = (! sure) && (! List::isEmpty(append(Debug::watching(r.debug, BreakpointKind::memory), Debug::watching(r.debug, BreakpointKind::port))));
+        let watched = (! sure) && (! List::isEmpty(Debug::watching(r.debug, BreakpointKind::memory) ++ Debug::watching(r.debug, BreakpointKind::port)));
         let doubtful = beq(r.breakpointDue, PendingBreakpoint::perhaps) || watched;
         let due <- Sem::showsIf(Choice::debugTrapsInexact, doubtful);
         let delayed = beq(r.interruptShadow, InterruptShadow::movSs) && Regs::stepsInstructions(r);
@@ -194,7 +196,7 @@ namespace VmxGuest {
     fn savedPlaces(g: VmxGuest) → Sem(VmcsFields) {
         let exist = VmxSupport::hasField((<- Sem::cpu).vmx);
         let places = List::filter(|x| exist(x.fst), List::flatMap(|x| x.snd, VmcsRegister::alwaysSaved));
-        Sem::mapM(|x| { Sem::pure((x.fst, (<- VmcsRegister::read(x.snd)))) }, append(Vmcs::select(g.vmcs, VmcsRegister::savedAtExit), places))
+        Sem::mapM(|x| { Sem::pure((x.fst, (<- VmcsRegister::read(x.snd)))) }, Vmcs::select(g.vmcs, VmcsRegister::savedAtExit) ++ places)
     }
 
     fn savedMode(g: VmxGuest) → Sem(VmcsFields) {
@@ -209,10 +211,10 @@ namespace VmxGuest {
     // disagree.
     fn guestState(g: VmxGuest, x: VmxExit, during: Virt::ExitContext) → Sem(VmcsFields) {
         let r <- Sem::regs;
-        let parts <- Sem::mapM(|x| x, append(List::map(savedSegment, Seg::all), [savedLocalTable, Sem::pure(fieldsOf(Slot::tr, r.tr.toSystemSegment, Bits::zext(64, Virt::taskRights(r.tr)))), savedPlaces(g), savedMode(g), Virt::savedPdptes, if Vmcs::has(g.vmcs, VmxControl::saveTimer) { VmxGuest::timeLeft(g) } else { Sem::pure(Nil) }]));
+        let parts <- Sem::mapM(|x| x, List::map(savedSegment, Seg::all) ++ [savedLocalTable, Sem::pure(fieldsOf(Slot::tr, r.tr.toSystemSegment, Bits::zext(64, Virt::taskRights(r.tr)))), savedPlaces(g), savedMode(g), Virt::savedPdptes, if Vmcs::has(g.vmcs, VmxControl::saveTimer) { VmxGuest::timeLeft(g) } else { Sem::pure(Nil) }]);
         let traps <- savedTraps(g, x, during);
         let odd = r.cr4.fred && beq(r.interruptShadow, InterruptShadow::sti) && bne(Bits::bit(traps, PendingDebug::singleStep), Regs::stepsInstructions(r));
         let loose: Nat → Bits(64) → Sem(Bits(64)) = |bit| Masks::disturb(Bits::ofFlags(64, [(bit, odd)]));
-        Sem::pure(append(List::map(withLevel(r.cpl), List::flatten(parts)), [(Vmcs::guestGdtrBase, r.gdtr.base), (Vmcs::guestGdtrLimit, Bits::zext(64, r.gdtr.limit)), (Vmcs::guestIdtrBase, r.idtr.base), (Vmcs::guestIdtrLimit, Bits::zext(64, r.idtr.limit)), (Vmcs::guestCr0, Cr0::toBits(r.cr0)), (Vmcs::guestCr3, Cr3::toBits(r.cr3)), (Vmcs::guestCr4, Cr4::toBits(r.cr4)), (Vmcs::guestSysenterCs, SyscallMsr::read(r, SyscallMsr::sysenterCs)), (Vmcs::guestSysenterEsp, r.sysenter.rsp), (Vmcs::guestSysenterEip, r.sysenter.rip), (Vmcs::guestRsp, Table::get(r.gpr, Gpr::rsp)), (Vmcs::guestRip, r.rip), (Vmcs::guestRflags, Regs::rflags(r)), (Vmcs::guestDeadline, bv(0, 64)), (Vmcs::activityState, savedActivity(g, r, during)), (Vmcs::pendingDebug, (<- loose(PendingDebug::singleStep, traps))), (Vmcs::interruptibility, (<- loose(0, Regs::interruptibility(r))))]))
+        Sem::pure(List::map(withLevel(r.cpl), List::flatten(parts)) ++ [(Vmcs::guestGdtrBase, r.gdtr.base), (Vmcs::guestGdtrLimit, Bits::zext(64, r.gdtr.limit)), (Vmcs::guestIdtrBase, r.idtr.base), (Vmcs::guestIdtrLimit, Bits::zext(64, r.idtr.limit)), (Vmcs::guestCr0, Cr0::toBits(r.cr0)), (Vmcs::guestCr3, Cr3::toBits(r.cr3)), (Vmcs::guestCr4, Cr4::toBits(r.cr4)), (Vmcs::guestSysenterCs, SyscallMsr::read(r, SyscallMsr::sysenterCs)), (Vmcs::guestSysenterEsp, r.sysenter.rsp), (Vmcs::guestSysenterEip, r.sysenter.rip), (Vmcs::guestRsp, Table::get(r.gpr, Gpr::rsp)), (Vmcs::guestRip, r.rip), (Vmcs::guestRflags, Regs::rflags(r)), (Vmcs::guestDeadline, bv(0, 64)), (Vmcs::activityState, savedActivity(g, r, during)), (Vmcs::pendingDebug, (<- loose(PendingDebug::singleStep, traps))), (Vmcs::interruptibility, (<- loose(0, Regs::interruptibility(r))))])
     }
 }

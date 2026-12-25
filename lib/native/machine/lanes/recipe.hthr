@@ -45,12 +45,12 @@ namespace Native {
         fn recipe_code(have_: Nat → Registers, d, count: Nat, ts: List<Step>) → Nat → List<WordIns> {
             match ts {
                 Nil => λ _ => Nil,
-                Cons(t, _) with (rest) => λ i => append(code_for(step_makes(have_, d, count, t), step_base(d, count, i), count), rest(Succ(i)))
+                Cons(t, _) with (rest) => λ i => code_for(step_makes(have_, d, count, t), step_base(d, count, i), count) ++ rest(Succ(i))
             }
         }
 
         // The last step has the result.
-        fn recipe_place(d, count: Nat, ts: List<Step>) → Registers { from_(step_base(d, count, std::num::nat::sub(len(ts), 1))) }
+        fn recipe_place(d, count: Nat, ts: List<Step>) → Registers { from_(step_base(d, count, std::num::nat::sub(ts.len(), 1))) }
 
         // ## The recipes
         fn shift_by(k: Shift, l: Size16Up, by_: Nat, x: Input) → Step { Step::step_two(shifts(k, l, by_), x, x) }
@@ -149,8 +149,8 @@ namespace Native {
 
         fn shorter_code(from, to: Width, a: Registers, count, d: Nat) → Cut {
             let ts := fit_recipe(from, sub(bits(from), bits(to)));
-            let r := cut_down(sub(steps(to), steps(from)))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, len(ts)));
-            Cut::mk(append(recipe_code(λ _ => a, d, count, ts)(0), r.code), r.at_, r.count, r.next)
+            let r := cut_down(sub(steps(to), steps(from)))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, ts.len()));
+            Cut::mk(recipe_code(λ _ => a, d, count, ts)(0) ++ r.code, r.at_, r.count, r.next)
         }
 
         // From lanes of any width to shorter ones.
@@ -162,7 +162,7 @@ namespace Native {
                     let place := recipe_place(d, count, lower_halves());
                     let next_ := step_base(d, count, 3);
                     let r := shorter_code(Width::w32, to, place, count, next_);
-                    let then := Cut::mk(append(first_, r.code), r.at_, r.count, r.next);
+                    let then := Cut::mk(first_ ++ r.code, r.at_, r.count, r.next);
                     match to {
                         w8 => then,
                         w16 => then,

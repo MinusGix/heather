@@ -13,6 +13,7 @@ import x86::Sem::Fault;
 import x86::Sem::Sem;
 import x86::Std::BitVec;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace CpuModel {
     // The bits whose feature is present.

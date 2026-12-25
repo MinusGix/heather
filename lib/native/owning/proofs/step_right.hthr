@@ -35,22 +35,22 @@ namespace Native {
 
             theorem start_size(a, b, c: Nat): 0 + a + b + c == a + b + c { by omega }
 
-            theorem start_in_step<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), m: X, holds: H.Holds(m, was), takes: List<Bool>, zs, new: List<Value>, blocks: List<Option<Nat>>, k: Kept(was, zs, new, blocks), apart: Sent_apart(sent_blocks(true, types(zs))(takes, blocks), sent_blocks(false, types(zs))(takes, blocks))): In_step_with(C, H, was, sent_blocks(true, types(zs))(takes, blocks), at_start(C, types(zs), takes), Table::push_all(zs)(nothing), Table::push_all(append(H.steady, append(H.moving(m), new)))(nothing), m, new_names(zs)(masked(zs)(takes, blocks), 0), was) {
+            theorem start_in_step<X>(C: Heap_code, H: Heap_is::<X>(C), was: Contents(), m: X, holds: H.Holds(m, was), takes: List<Bool>, zs, new: List<Value>, blocks: List<Option<Nat>>, k: Kept(was, zs, new, blocks), apart: Sent_apart(sent_blocks(true, types(zs))(takes, blocks), sent_blocks(false, types(zs))(takes, blocks))): In_step_with(C, H, was, sent_blocks(true, types(zs))(takes, blocks), at_start(C, types(zs), takes), Table::push_all(zs)(nothing), Table::push_all(H.steady ++ H.moving(m) ++ new)(nothing), m, new_names(zs)(masked(zs)(takes, blocks), 0), was) {
                 let given = sent_blocks(true, types(zs))(takes, blocks);
                 let bl = masked(zs)(takes, blocks);
                 let who = new_names(zs)(bl, 0);
                 let mv = H.moving(m);
-                let first = len(C.steady);
-                let heap = len(C.moving);
+                let first = C.steady.len();
+                let heap = C.moving.len();
                 let now0 = Now::mk(first + heap, Outline::from_on(first, heap), Nil, Nil, |_| Where::here(0), Nil, Nil, 0);
                 let t1 = Table::push_all(H.steady)(nothing);
                 let t2 = Table::push_all(mv)(t1);
                 let t3 = Table::push_all(new)(t2);
-                let t = Table::push_all(append(H.steady, append(mv, new)))(nothing);
-                have t_is: t3 == t = ((push_append(H.steady, append(mv, new))(nothing)).trans(push_append(mv, new)(t1))).symm;
-                have long1: len(H.steady) == first = (types_long(H.steady)).symm.trans(mapped(|us: List<Ty>| len(us), H.steady_types));
+                let t = Table::push_all(H.steady ++ mv ++ new)(nothing);
+                have t_is: t3 == t = ((push_append(H.steady, mv ++ new)(nothing)).trans(push_append(mv, new)(t1))).symm;
+                have long1: H.steady.len() == first = (types_long(H.steady)).symm.trans(mapped(|us: List<Ty>| us.len(), H.steady_types));
                 have size1: t1.size == first = (size_all(H.steady)(nothing)).trans(long1);
-                have size2: t2.size == first + heap = (size_all(mv)(t1)).trans((mapped(|n: Nat| n + len(mv), size1)).trans(mapped(|n: Nat| first + n, moving_long(H, m))));
+                have size2: t2.size == first + heap = (size_all(mv)(t1)).trans((mapped(|n: Nat| n + mv.len(), size1)).trans(mapped(|n: Nat| first + n, moving_long(H, m))));
                 have eq: there_are(bl) == given = masked_sent(k)(takes);
                 have in_given: (c: Nat) → Places::has(there_are(bl), c) == Places::has(given, c) = |c| mapped(|xs: List<Nat>| Places::has(xs, c), eq);
                 let g23 = grows_all(new)(t2);
@@ -66,7 +66,7 @@ namespace Native {
                     true => Inl(masked_named(k)(takes, 0, c, (in_given(c)).trans(e))),
                     false => Inr((Refl(), there))
                 });
-                have start: Coming(C, H, was, given, now0, nothing, t3, m, who, was, zs, new, bl) = Coming::mk(holds, tidy, (size_all(new)(t2)).trans(mapped(|n: Nat| n + len(new), size2)), steady_, heap_, from_on_long(_, _), (mapped(|n: Nat| vals_at(t3, Outline::from_on(n, len(new))), size2)).symm.trans(newest_all(new)(t2)),
+                have start: Coming(C, H, was, given, now0, nothing, t3, m, who, was, zs, new, bl) = Coming::mk(holds, tidy, (size_all(new)(t2)).trans(mapped(|n: Nat| n + new.len(), size2)), steady_, heap_, from_on_long(_, _), (mapped(|n: Nat| vals_at(t3, Outline::from_on(n, new.len())), size2)).symm.trans(newest_all(new)(t2)),
                     |v, x, no| nothing_there::<Value>(v, x, no, _), |c, v, has_| Inr(has_), |c, v, is| is, carry(|xs: List<Nat>| NoDup(xs), given, there_are(bl), eq.symm, apart.fst), |k, n, no| Option::none_ne_some(n, no, _), |v, no| impossible_tf(no.symm), |v, no| impossible_tf(no.symm));
                 carry(|t: Table<Value>| In_step_with(C, H, was, given, at_start(C, types(zs), takes), Table::push_all(zs)(nothing), t, m, who, was), _, _, t_is, come_in_right(k)(takes, now0, nothing, start, |c, in_| not_so(_, |both| impossible_tf(in_.symm.trans(apart.snd(c, both))))))
             }
@@ -213,13 +213,13 @@ namespace Native {
             theorem kept_types({ bs: Contents() }, { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Kept(bs, zs, new, blocks)): types(new) == flat(types(zs)) {
                 match k {
                     none => Refl(),
-                    same_value(z, old, new, _, plain, _) with (ih) => (mapped(|us: List<Ty>| Cons(z.ty, us), ih)).trans((mapped(|b: Bool| on_side(b, append([w64_, w64_], flat(types(old))), Cons(z.ty, flat(types(old)))), plain)).symm),
+                    same_value(z, old, new, _, plain, _) with (ih) => (mapped(|us: List<Ty>| Cons(z.ty, us), ih)).trans((mapped(|b: Bool| on_side(b, [w64_, w64_] ++ flat(types(old)), Cons(z.ty, flat(types(old)))), plain)).symm),
                     block(_, _, _, _, _, _, _, _, _, _, _) with (ih) => mapped(|us: List<Ty>| Cons(w64_, Cons(w64_, us)), ih),
                     no_places(_, _, _, _, _, _) with (ih) => mapped(|us: List<Ty>| Cons(w64_, Cons(w64_, us)), ih)
                 }
             }
 
-            theorem types_append(xs, ys: List<Value>): types(append(xs, ys)) == append(types(xs), types(ys)) {
+            theorem types_append(xs, ys: List<Value>): types(xs ++ ys) == types(xs) ++ types(ys) {
                 match xs {
                     Nil => Refl(),
                     Cons(x, _) with (ih) => mapped(|us: List<Ty>| Cons(x.ty, us), ih)
@@ -229,7 +229,7 @@ namespace Native {
             // # The labels of a routine are its ways
             fn top → Label { Label::mk(Nil, None) }
 
-            theorem top_label(ways: Ways()): (l: Nat) → label_at(map(ways, |_| top()), l) == top() {
+            theorem top_label(ways: Ways()): (l: Nat) → label_at(ways.map(|_| top()), l) == top() {
                 match ways {
                     Nil => |_| Refl(),
                     Cons(_, _) with (ih) => |l| match l {
@@ -239,7 +239,7 @@ namespace Native {
                 }
             }
 
-            theorem top_long(ways: Ways()): len(map(ways, |_| top())) == len(ways) {
+            theorem top_long(ways: Ways()): ways.map(|_| top()).len() == ways.len() {
                 match ways {
                     Nil => Refl(),
                     Cons(_, _) with (ih) => mapped(|n: Nat| Succ(n), ih)
@@ -251,7 +251,7 @@ namespace Native {
             // # What the step did
             struct Made(C: Heap_code, q: Program(), plans: Plans(), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params))) {
                 raw: Raw,
-                placed: place(C, plans, things_of(f.params), f.ways, Table::of_list(f.params), c)(map(f.ways, |_| top()), at_start(C, f.params, takes)) == Out::ok(raw),
+                placed: place(C, plans, things_of(f.params), f.ways, Table::of_list(f.params), c)(f.ways.map(|_| top()), at_start(C, f.params, takes)) == Out::ok(raw),
                 code_: Code((routine_with(C, f)).ways, Table::of_list((routine_with(C, f)).params)),
                 typed_: typed(raw)((routine_with(C, f)).ways, Table::of_list((routine_with(C, f)).params)) == Some(code_),
                 found: q(routine_with(C, f)) == Some(code_)
@@ -284,10 +284,10 @@ namespace Native {
 
             // # One routine
             // The new routine does what the code without types does.
-            theorem new_does<X>(C: Heap_code, q: Program(), plans: Plans(), H: Heap_is::<X>(C), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params)), d: Made(C, q, plans, f, takes, c), m: X, new: List<Value>, types_: types(new) == flat(f.params), k: Nat, ys: List<Value>, goes: Raw_goes(Returns(q), d.raw)(Table::push_all(append(H.steady, append(H.moving(m), new)))(nothing), k, ys)): Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), k, ys) {
+            theorem new_does<X>(C: Heap_code, q: Program(), plans: Plans(), H: Heap_is::<X>(C), f: Native::Routine, takes: List<Bool>, c: Code(f.ways, Table::of_list(f.params)), d: Made(C, q, plans, f, takes, c), m: X, new: List<Value>, types_: types(new) == flat(f.params), k: Nat, ys: List<Value>, goes: Raw_goes(Returns(q), d.raw)(Table::push_all(H.steady ++ H.moving(m) ++ new)(nothing), k, ys)): Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k, ys) {
                 let g = routine_with(C, f);
-                let vs = append(H.steady, append(H.moving(m), new));
-                have all_types: types(vs) == g.params = (types_append(H.steady, append(H.moving(m), new))).trans((mapped(|us: List<Ty>| append(us, types(append(H.moving(m), new))), H.steady_types)).trans(mapped(|us: List<Ty>| append(C.steady, us), (types_append(H.moving(m), new)).trans((mapped(|us: List<Ty>| append(us, types(new)), H.moving_types(m))).trans(mapped(|us: List<Ty>| append(C.moving, us), types_))))));
+                let vs = H.steady ++ H.moving(m) ++ new;
+                have all_types: types(vs) == g.params = (types_append(H.steady, H.moving(m) ++ new)).trans((mapped(|us: List<Ty>| us ++ types(H.moving(m) ++ new), H.steady_types)).trans(mapped(|us: List<Ty>| C.steady ++ us, (types_append(H.moving(m), new)).trans((mapped(|us: List<Ty>| us ++ types(new), H.moving_types(m))).trans(mapped(|us: List<Ty>| C.moving ++ us, types_))))));
                 let v = vals_of(g.params, vs, all_types);
                 have env: Table::push_all(vs)(nothing) == (start(g.params, v.witness)).vals = (mapped(|vs: List<Value>| Table::push_all(vs)(nothing), v.proof.symm)).trans((pushed_vals(g.params)(Table::empty(), no_values(), v.witness)).symm);
                 let r = typed_goes(Returns(q), d.raw)(g.ways, Table::of_list(g.params), d.code_, d.typed_, start(g.params, v.witness), k, ys, carry(|t: Table<Value>| Raw_goes(Returns(q), d.raw)(t, k, ys), _, _, env, goes));
@@ -305,16 +305,16 @@ namespace Native {
                 let sent = sent_blocks(true, us)(takes, blocks);
                 let there = same_there(C, p, q, plans, step_, depth);
                 let A = Around::mk(K, was, sent, RunsTo(p, depth), Asks_to(p, depth), runs_one_way(p, depth), runs_few(p, depth), plans, calls, there.same_, there.quiet, things_of(us));
-                let t = Table::push_all(append(H.steady, append(H.moving(m), new)))(nothing);
+                let t = Table::push_all(H.steady ++ H.moving(m) ++ new)(nothing);
                 have ty: types(zs) == us = types_listed(us)(v);
                 let who = new_names(zs)(masked(zs)(takes, blocks), 0);
                 let s0 = start_in_step(C, H, was, m, holds, takes, zs, new, blocks, k, carry(|us: List<Ty>| Sent_apart(sent_blocks(true, us)(takes, blocks), sent_blocks(false, us)(takes, blocks)), _, _, ty.symm, apart));
                 let s1 = carry(|us: List<Ty>| In_step_with(C, H, was, sent_blocks(true, us)(takes, blocks), at_start(C, us, takes), Table::push_all(zs)(nothing), t, m, who, was), _, _, ty, s0);
                 let s = (carry(|vals: Table<Value>| In_step_with(C, H, was, sent, at_start(C, us, takes), vals, t, m, who, was), _, _, (pushed_vals(us)(Table::empty(), no_values(), v)).symm, s1)).s;
-                let ls = map(f.ways, |_| top());
+                let ls = f.ways.map(|_| top());
                 have fits: Labels_fit(ls, e.vals, t) = |l| carry(|to: Label| Label_fits(to, e.vals, t), _, _, (top_label(f.ways)(l)).symm, top_fits(e.vals, t));
                 let run = all_right(A, f.ways, ts, c)(ls, top_long(f.ways), at_start(C, us, takes), d.raw, d.placed, e, t, m, s, fits, gets);
-                have does_: Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), run.k, run.ys) = new_does(C, q, plans, H, f, takes, c, d, m, new, (kept_types(k)).trans(mapped(flat, ty)), run.k, run.ys, run.goes);
+                have does_: Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, run.k, run.ys) = new_does(C, q, plans, H, f, takes, c, d, m, new, (kept_types(k)).trans(mapped(flat, ty)), run.k, run.ys, run.goes);
                 match run.is_ {
                     Inl(left) => {
                         let x = left.witness;
@@ -332,12 +332,12 @@ namespace Native {
                             },
                             Inr(x) => x
                         });
-                        let did = carry(|ys: List<Value>| Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), (returned(f.ways)(x)).fst, ys), _, _, h.heap, carry(|k: Nat| Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), k, run.ys), _, _, way, does_));
+                        let did = carry(|ys: List<Value>| Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, (returned(f.ways)(x)).fst, ys), _, _, h.heap, carry(|k: Nat| Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k, run.ys), _, _, way, does_));
                         Inl(⟨x, (left.proof.fst, Came_back::mk(h.m, h.after, h.holds, h.new, h.blocks, did, carry(|zs: List<Value>| Kept(h.after, zs, h.new, h.blocks), _, _, with_.symm, h.kept), h.apart, rest))⟩)
                     },
                     Inr(out) => {
                         let o = out.snd.proof.proof.snd;
-                        let did = carry(|ys: List<Value>| Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), len(f.ways), ys), _, _, o.is_, carry(|k: Nat| Does_so(Returns(q), routine_with(C, f), append(H.steady, append(H.moving(m), new)), k, run.ys), _, _, out.fst.trans(top_long(f.ways)), does_));
+                        let did = carry(|ys: List<Value>| Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, f.ways.len(), ys), _, _, o.is_, carry(|k: Nat| Does_so(Returns(q), routine_with(C, f), H.steady ++ H.moving(m) ++ new, k, run.ys), _, _, out.fst.trans(top_long(f.ways)), does_));
                         Inr(Ran_out::mk(out.snd.witness, out.snd.proof.witness, out.snd.proof.proof.fst, o.m, o.why, o.after, o.holds, o.things, o.then, did, o.stays))
                     }
                 }

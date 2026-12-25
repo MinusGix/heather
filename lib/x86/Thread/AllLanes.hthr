@@ -16,6 +16,7 @@ import x86::Syntax::VecShape;
 import x86::Thread::Arith;
 import x86::Thread::Bytes;
 import x86::Thread::Splice;
+import x86::Init::Basic::{ List::map };
 
 namespace Lanes {
     theorem apart(a, j, i, w: Nat, e: a + j == i, h: i < a + w): j < w { by omega }

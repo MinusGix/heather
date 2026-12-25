@@ -41,6 +41,7 @@ import x86::Thread::Pieces;
 import x86::Thread::Quiet;
 import x86::Thread::Tree;
 import x86::Thread::View::{ View };
+import x86::Init::Basic::{ List::map };
 
 theorem and_false(b: Bool): (b && false) == false {
     match b {
@@ -235,7 +236,7 @@ namespace Follows {
 
     theorem at_operand<β>({ cx: Running }, { c: Bool }, a: Address, sz: Size, kind: AccessKind, f: Loc → Sem(β), y: Linear → Act(β), next: (la: Linear) → Follows(cx, false, c, f(List::map(Frames::place(cx.frames), Linear::span(la, Size::bytes(sz)))), |_| y(la))): Follows(cx, false, c, Sem::bind(ReadWrite::locateMem(a, Size::bytes(sz), kind), f), |_| Act::bind(Act::address(a), |la| Act::bind(Act::find(cx.frames, kind, la, Size::bytes(sz)), |_| y(la)))) { |v| at_operand_from(cx := cx, c := c, v, a, sz, kind, f, y, |la, _| next(la)((Act::address(a)(v)).view)) }
 
-    theorem each_join<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, xs), g: Each(P, ys)): Each(P, append(xs, ys)) {
+    theorem each_join<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, xs), g: Each(P, ys)): Each(P, xs ++ ys) {
         match xs generalizing (h) {
             Nil => g,
             Cons(x, rest) => (h.fst, each_join(rest, ys, h.snd, g))
@@ -243,7 +244,7 @@ namespace Follows {
     }
 
     // A need that is there anyway may be asked for twice.
-    theorem twice({ own: Rights }, xs: List<Need>, n: Need, h: Meets(own, append(xs, [n]))): Meets(own, append(xs, [n, n])) {
+    theorem twice({ own: Rights }, xs: List<Need>, n: Need, h: Meets(own, xs ++ [n])): Meets(own, xs ++ [n, n]) {
         let r = each_append(xs, [n], h);
         each_join(xs, [n, n], r.fst, (r.snd.fst, r.snd))
     }
