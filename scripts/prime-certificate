@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Find a reason why a large number is prime, for `Prime::by_certificate` (lib/std/number/certificate.hthr).
+
+    scripts/prime-certificate '2 ** 255 - 19'
+    scripts/prime-certificate 97532468 --seconds 300
+
+It prints the Heather text. Heather checks it and doesn't trust this script.
+
+A step (n, a, primes) needs primes of n - 1 whose product is at least the square root of n. So n - 1 has to be
+factored about half. Small factors are found by trying, others with Pollard's two methods and with elliptic
+curves. That is quick up to factors of 60 bits or so, and some numbers have no such factors. If you know one from
+somewhere else, name it with --factor.
+"""
+import argparse, math, random, sys, time
+
+# `is_prime` in Heather tries all divisors up to the square root, so a prime below this needs no step.
+SMALL = 1 << 20
+
+
+def is_prime(n):
+    """Miller and Rabin's test. If it is wrong, Heather says so."""
+    if n < 2: return False
+    for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37):
+        if n % p == 0: return n == p
+    odd, twos = n - 1, 0
+    while odd % 2 == 0: odd, twos = odd // 2, twos + 1
+    for a in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] + [random.randrange(2, n) for _ in range(12)]:
+        x = pow(a, odd, n)
+        if x in (0, 1, n - 1): continue
+        for _ in range(twos - 1):
+            x = x * x % n
+            if x == n - 1: break
+        else: return False
+    return True
+
+
+def primes_to(n):
+    sieve = bytearray([1]) * (n + 1)
+    sieve[:2] = b"\0\0"
+    for i in range(2, math.isqrt(n) + 1):
+        if sieve[i]: sieve[i * i::i] = bytes(len(range(i * i, n + 1, i)))
+    return [i for i in range(n + 1) if sieve[i]]
+
+
+PRIMES = primes_to(1_000_000)
+
+
+def by_powers(n):
+    """A factor p for which p - 1 has only small primes."""
+    x = 3
+    for i, p in enumerate(PRIMES):
+        x = pow(x, p ** int(math.log(1_000_000, p)), n)
+        if i % 500 == 0 and 1 < (g := math.gcd(x - 1, n)) < n: return g
+    g = math.gcd(x - 1, n)
+    return g if 1 < g < n else None
+
+
+def by_steps(n, until):
+    """Pollard's rho, for factors up to 40 bits or so."""
+    for c in range(1, 4):
+        x = y = 2
+        for _ in range(400):
+            product = 1
+            for _ in range(1000):
+                x = (x * x + c) % n
+                y = (y * y + c) % n
+                y = (y * y + c) % n
+                product = product * (x - y) % n
+            if time.monotonic() > until: return None
+            g = math.gcd(product, n)
+            if g == n: break
+            if g > 1: return g
+    return None
+
+
+def by_curves(n, until):
+    """Lenstra's elliptic curves, in Montgomery's form."""
+    bound = 2000
+    while time.monotonic() < until:
+        for _ in range(40):
+            if time.monotonic() > until: return None
+            s = random.randrange(6, n)
+            u, v = (s * s - 5) % n, 4 * s % n
+            x, z = pow(u, 3, n), pow(v, 3, n)
+            g = math.gcd(4 * x * v, n)
+            if g > 1:
+                if g < n: return g
+                continue
+            c = pow(v - u, 3, n) * (3 * u + v) * pow(4 * x * v, -1, n) % n
+            # c is (A + 2) / 4.
+            c = c * pow(4, -1, n) % n
+
+            def double(p):
+                a, b = (p[0] + p[1]) ** 2 % n, (p[0] - p[1]) ** 2 % n
+                d = a - b
+                return a * b % n, d * (b + c * d) % n
+
+            def add(p, q, minus):
+                a, b = (p[0] - p[1]) * (q[0] + q[1]), (p[0] + p[1]) * (q[0] - q[1])
+                return minus[1] * (a + b) ** 2 % n, minus[0] * (a - b) ** 2 % n
+
+            point = (x, z)
+            for p in PRIMES:
+                if p > bound: break
+                k = p ** int(math.log(bound, p))
+                low, high = point, double(point)
+                for bit in bin(k)[3:]:
+                    both = add(low, high, point)
+                    low, high = (both, double(high)) if bit == "1" else (double(low), both)
+                point = low
+            g = math.gcd(point[1], n)
+            if 1 < g < n: return g
+        bound *= 3
+    return None
+
+
+def factors(n, until, hints):
+    """The primes of n, with repeats, that turn up in time, the smallest first. The `hints` may be some of them."""
+    found, rest = [], n
+    for p in PRIMES:
+        if p * p > rest: break
+        while rest % p == 0: found, rest = found + [p], rest // p
+    for d in hints:
+        while rest % d == 0: found, rest = found + [d], rest // d
+    todo = [rest] if rest > 1 else []
+    while todo:
+        m = todo.pop()
+        if is_prime(m): found.append(m); continue
+        root = math.isqrt(m)
+        d = root if root * root == m else by_steps(m, min(until, time.monotonic() + 5)) or by_powers(m) or by_curves(m, until)
+        if d: todo += [d, m // d]
+    return sorted(found)
+
+
+def certificate(n, until, hints, known=None):
+    """The steps for n, and before that for nothing: those that n needs come after it."""
+    known = {} if known is None else known
+    if n < SMALL or n in known: return known
+    # The largest first, and as few as will do.
+    chosen, product = [], 1
+    for q in sorted(factors(n - 1, until, hints), reverse=True):
+        if product * product >= n: break
+        chosen, product = chosen + [q], product * q
+    if product * product < n: raise ValueError(f"{n} - 1 has too few factors that were found in time")
+    for a in range(2, 2000):
+        if pow(a, n - 1, n) == 1 and all(math.gcd(pow(a, (n - 1) // q, n) - 1, n) == 1 for q in set(chosen)): break
+    else: raise ValueError(f"no base below 2000 does for {n}")
+    known[n] = (a, chosen)
+    for q in dict.fromkeys(chosen): certificate(q, until, hints, known)
+    return known
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    args.add_argument("number", help="the prime, as in Python")
+    args.add_argument("--factor", type=int, action="append", default=[], metavar="PRIME", help="a prime that is known to divide some n - 1")
+    args.add_argument("--seconds", type=int, default=120, help="how long to look for factors")
+    args = args.parse_args()
+    # Only a sum of numbers, and no program.
+    if not set(args.number) <= set("0123456789+-*() _"): sys.exit("the number has to be written with digits, + - * ** and brackets")
+    n = eval(args.number, {"__builtins__": {}})
+    if not is_prime(n): sys.exit(f"{n} isn't prime")
+    try: steps = certificate(n, time.monotonic() + args.seconds, [d for d in args.factor if is_prime(d)])
+    except ValueError as e: sys.exit(str(e))
+    # A number comes before those that it needs. Larger ones do.
+    lines = [f"    ({m}, {a}, {qs})," for m, (a, qs) in sorted(steps.items(), reverse=True)]
+    if not lines: print(f"Prime::by_test(Refl())      // {n}"); return
+    print("Prime::by_certificate([\n" + "\n".join(lines) + "\n], Refl())")
+
+
+if __name__ == "__main__":
+    main()

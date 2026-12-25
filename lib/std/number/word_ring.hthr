@@ -1,0 +1,53 @@
+// Words are the numbers mod `2 ^ w`.
+//
+// `x.residue` is the number mod `2 ^ w` that a word `x` stands for. It takes `+`, `*` and numerals along, and no two words have the same one.
+// So what is proved for `Mod(256)` holds for bytes.
+export import self::units;
+export import std::data::bitvec::ring;
+import std::word;
+
+namespace BitVec({ w: ℕ }) {
+    fn residue(x: BitVec(w)) → Mod(2 ^ w) { ↑x.toNat() }
+
+    theorem residue_add(x, y: BitVec(w)): (x + y).residue = x.residue + y.residue {
+        rw(residue, Mod::of_nat_add);
+        rw(toNat_add_mod);
+        Mod::of_nat_eq(mod_mod(_, 2 ^ w, pow_two_pos(w)))
+    }
+
+    theorem residue_mul(x, y: BitVec(w)): (x * y).residue = x.residue * y.residue {
+        rw(residue, Mod::of_nat_mul);
+        rw(toNat_mul_mod);
+        Mod::of_nat_eq(mod_mod(_, 2 ^ w, pow_two_pos(w)))
+    }
+
+    theorem residue_of_nat(n: ℕ): (BitVec::ofNat(n): BitVec(w)).residue = ↑n {
+        rw(residue, toNat_ofNat_mod);
+        Mod::of_nat_eq(mod_mod(_, 2 ^ w, pow_two_pos(w)))
+    }
+
+    theorem of_residue({ x, y: BitVec(w) }, same: x.residue = y.residue): x = y { toNat_inj(x, y, Mod::same_number(toNat_lt_pow(x), toNat_lt_pow(y), same)) }
+}
+
+// Mod 256, 171 is the inverse of 3. So multiplying a byte by 171 undoes a multiplication by 3, without a division.
+theorem third({ x: u8 }): x * 3 * 171 = x {
+    have inverse: (3: Mod(2 ^ 8)) * 171 = 1 := Refl();
+    have in_ring: (x * 3 * 171).residue = x.residue := calc {
+        (x * 3 * 171).residue = x.residue * 3 * 171 := {
+            rw(BitVec::residue_mul, BitVec::residue_mul);
+            Refl()
+        },
+        = x.residue := by ring(inverse),
+    };
+    BitVec::of_residue(in_ring)
+}
+
+// 2 has no inverse, since it isn't coprime to 256: 2 * 128 is 0, and so is 2 * 0.
+theorem half_is_open: ∃ x: u8, ∃ y: u8, ¬(x = y) ∧ x * 2 = y * 2 { ⟨128, 0, by decide, Refl()⟩ }
+
+theorem two_not_invertible: ¬Invertible((2: Mod(256))) {
+    λ h => {
+        have shared: 2 = 1 := Invertible::coprime(h);
+        by omega
+    }
+}
