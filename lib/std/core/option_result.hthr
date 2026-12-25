@@ -19,3 +19,11 @@ theorem Option::ok_or_some<A, E>(v: A, e: E): Option::ok_or(Some(v), e) = Ok<A, 
 theorem Option::ok_or_none<A, E>(e: E): Option::ok_or(None<A>, e) = Err<A, E>(e) { Refl() }
 
 generate decidable_eq(Result);
+
+// What went wrong, if something did.
+fn Result::err<A, E>(r: Result<A, E>) → Option<E> {
+    match r {
+        Ok(_) => None,
+        Err(e) => Some(e)
+    }
+}

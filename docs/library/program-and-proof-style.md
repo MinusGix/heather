@@ -234,7 +234,7 @@ Minus on `lib/std/text/regex`, 2026-12-24: "There's various stylistic issues in 
 
 ```heather
 Seq(a, b) with (x, y) => Bool::select(Regex::nullable(a), Alt(Seq(x, b), y), Seq(x, b)),   // before
-Seq(a, b) => if a.nullable { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },   // after
+Seq(a, b) => if a.nullable() { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },   // after
 
 theorem Regex::matches_iff(r: Regex, w: List<Nat>): Iff::<Regex::matches(r, w) == true, Regex::Denotes(r, w)>   // before
 theorem Regex::matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w)   // after
@@ -242,11 +242,15 @@ theorem Regex::matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w
 
 | Instead of | Write | Today |
 | --- | --- | --- |
-| `Regex::deriv(r, c)`, `map(line, f)`, `filter(lines(text), p)` | `r.deriv(c)`, `line.map(f)`, `text.lines.filter(p)` | works for a type's own functions, also inside of a recursion. `map`, `filter` and the folds have to move into `List`, and `lines` into `Text` |
+| `Regex::deriv(r, c)`, `map(line, f)`, `filter(lines(text), p)` | `r.deriv(c)`, `line.map(f)`, `text.lines().filter(p)` | works for a type's own functions, also inside of a recursion. `map`, `filter` and the folds have to move into `List`, and `lines` into `Text` |
 | `Iff<A, B>`, `iff_refl()`, `iff_trans(h, k)` | `A ↔ B`, `Iff::refl`, `h.trans(k)` | works, but for `Iff::refl`, which has to be declared |
 | `f(x) == true`, `Bool::or(a, b)`, `Bool::select(c, a, b)` | `f(x)`, `a \|\| b`, `if c { a } else { b }` | works |
 | `Cons(x, xs)`, `Nil` | `[x, ..xs]`, `[]` | works in terms and as patterns, and goals show it like this |
-| `with (x, y)` for the results of the recursion | the call itself, `a.nullable` | works. Where a parameter changes on the way, it stands behind the arrow: `fn Denotes(r: Regex) → List<ℕ> → Type` |
+| `with (x, y)` for the results of the recursion | the call itself, `a.nullable()` | works. Where a parameter changes on the way, it stands behind the arrow: `fn Denotes(r: Regex) → List<ℕ> → Type` |
+
+**A function has its `()`, and a proof or a field has none:** `xs.len()`, `text.lines()`, `buttons(3).det()`, but `h.symm` and `p.fst` ([agreed](surface-plan.md), Minus on 24 December: "Proofs are effectively non-data/non-computed"). The first model of the regex files had `a.nullable`, which was wrong.
+
+**What a function is mostly about stands in front:** `orders.solve([17, 19])`, `buttons(3).det()`, and not `solve(orders, [17, 19])` or `det(buttons(3))`. Minus, on the matrices: "just to standardize more strongly on receivers for many cases like that".
 
 **A fact about a relation is one `↔`, and its parameters are implicit.** Not `mem_append_l`, `mem_append_r`, `mem_append` and `mem_append_iff` with three `_` each, but
 

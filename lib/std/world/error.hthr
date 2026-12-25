@@ -39,11 +39,3 @@ theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(num
         _ => Refl(),
     }
 }
-
-// `Ok`, if there was no trouble.
-fn ok_unless(trouble: Option<Error>) → Result<Unit, Error> {
-    match trouble {
-        None => Ok(()),
-        Some(why) => Err(why),
-    }
-}

@@ -1,100 +1,310 @@
 // What a program reads from: a terminal, a file, or plain memory in a test.
 //
-//   Read       what a program does with it: `for piece in &mut from { … }`
-//   contents   what that means: all that will come
-//   Fetch      reading that may fail, as it does outside
-//   Input      makes a `Read` of that, and remembers why it stopped
+//   Read       what a program does with it. Each piece is a text, or says why there isn't one
+//   all        what comes: the text up to the end, or up to the first trouble
+//   copy       from any input to any output, and what each of its answers means
+//   Input      makes a `Read` of something that is asked for one piece after another
 //
-// An input is everything that will be read from it in this run. So a loop over it is a loop
-// over a list, and is proved like one.
+//   for piece in &mut file { out.write(piece?)?; }
+//
+// An input is everything that will be read from it in this run. So `Read::all` has a value before
+// anything is read, and theorems about programs speak of it.
 export import std::core::source;
 import self::text;
 import self::error;
 import self::write;
+import std::core::result;
+import std::core::option_result;
 import std::tactic::ground;
 
-class Read<R: Type> extends Operator::Source<R, Text> {}
+class Read<R: Type> extends Operator::Source<R, Result<Text, Error>> {}
 
-// All that will come. Only proofs look at it.
-fn contents<R: Read>(from: R) → Text { (coming(from)).flatten }
-
-// And what is left of the input then, which can tell why it stopped.
-fn drained<R: Read>(from: R) → R { ended<R, Text>(from) }
-
-// What comes is what `next` gives, and then the rest.
-theorem contents_next<R: Read>(from: R): contents(from) = match R.next(from) {
-    (None, _) => b"",
-    (Some(t), after) => t ++ contents(after),
-} {
-    rw(contents, coming_next(from));
-    match R.next(from) {
-        (None, _) => Refl(),
-        (Some(_), _) => Refl(),
-    }
+// What came out of an input, and why there wasn't more, if something went wrong.
+struct Reading {
+    text: Text,
+    trouble: Option<Error>,
 }
 
-theorem drained_next<R: Read>(from: R): drained(from) = match R.next(from) {
-    (None, after) => after,
-    (Some(_), after) => drained(after),
-} { ended_next<R, Text>(from) }
+// `t` came first, and then this.
+fn Reading::after(self: Reading, t: Text) → Reading { Reading { text: t ++ self.text, trouble: self.trouble } }
 
-// To prove something about every input, one may use it for what `next` leaves.
-theorem Read::induct<R: Read>(P: R → Sort, step: ∀ from: R, Then(P, R.next(from)) → P(from), from: R): P(from) { Source::induct(P, step, from) }
-
-// In memory: the pieces, one after the other.
-fn first(pieces: &mut List<Text>) → Option<Text> {
-    match pieces {
-        Nil => None,
-        Cons(t, rest) => {
-            pieces := rest;
-            Some(t)
+// Reads all that comes. If something goes wrong, that is the end.
+fn Read::all<R: Read>(from: &mut R) → Reading decreases R.left(from) {
+    match pull(from) {
+        none(after) => {
+            from := after;
+            Reading { text: b"", trouble: None }
+        },
+        some(piece, after, _) => {
+            from := after;
+            match piece {
+                Err(why) => Reading { text: b"", trouble: Some(why) },
+                Ok(t) => {
+                    let more := all(&mut from);
+                    more.after(t)
+                },
+            }
         },
     }
 }
 
-theorem first_less(pieces: List<Text>): Source::Less(λ ps => len(ps), pieces, first(pieces)) {
+theorem Read::all_next<R: Read>(from: R): Read::all(from) = match R.next(from) {
+    (None, after) => (Reading { text: b"", trouble: None }, after),
+    (Some(piece), after) => match piece {
+        Err(why) => (Reading { text: b"", trouble: Some(why) }, after),
+        Ok(t) => ((Read::all(after)).fst.after(t), (Read::all(after)).snd),
+    },
+} {
+    rw(Read::all_eq(from));
+    known_is(R.left, from, R.next(from), λ after => (Reading { text: b"", trouble: None }, after), λ piece after => match piece {
+        Err(why) => (Reading { text: b"", trouble: Some(why) }, after),
+        Ok(t) => ((Read::all(after)).fst.after(t), (Read::all(after)).snd),
+    }, R.less(from))
+}
+
+// To prove something about every input, one may use it for what `next` leaves.
+theorem Read::induct<R: Read>(P: R → Sort, step: ∀ from: R, Then(P, R.next(from)) → P(from), from: R): P(from) { Source::induct(P, step, from) }
+
+// **A program that sees one piece after another sees the whole text.** `runs` is its loop. It goes on with
+// what `sees` makes of a piece, and stops at an error. If it doesn't matter where a text is cut, then
+// what it has seen in the end is `all`.
+theorem Read::sees_all<R: Read, S, T>(
+    runs: R → S → T,
+    sees: S → Text → S,
+    ends: R → S → T,
+    breaks: R → Error → T,
+    round: ∀ from: R, ∀ s: S, runs(from, s) = match R.next(from) {
+        (None, after) => ends(after, s),
+        (Some(piece), after) => match piece {
+            Err(why) => breaks(after, why),
+            Ok(t) => runs(after, sees(s, t)),
+        },
+    },
+    nothing: ∀ s: S, sees(s, b"") = s,
+    cut: ∀ s: S, ∀ a, b: Text, sees(s, a ++ b) = sees(sees(s, a), b),
+    from: R,
+): ∀ s: S, runs(from, s) = match (Read::all(from)).fst.trouble {
+    None => ends((Read::all(from)).snd, sees(s, (Read::all(from)).fst.text)),
+    Some(why) => breaks((Read::all(from)).snd, why),
+}
+{
+    let Sees := λ(from: R) => ∀ s: S, runs(from, s) = match (Read::all(from)).fst.trouble {
+        None => ends((Read::all(from)).snd, sees(s, (Read::all(from)).fst.text)),
+        Some(why) => breaks((Read::all(from)).snd, why),
+    };
+    Source::induct(Sees, λ from later s => {
+        rw(round(from, s), Read::all_next(from));
+        match R.next(from) generalizing (later) {
+            (None, after) => map_eq(λ s => ends(after, s), _, _, nothing(s).symm),
+            (Some(piece), after) => match piece {
+                Err(_) => Refl(),
+                Ok(t) => {
+                    have more := later(sees(s, t));
+                    rw(-cut(s, t, (Read::all(after)).fst.text)) in more;
+                    more
+                },
+            },
+        }
+    }, from)
+}
+
+// The same, from the list of all pieces that come: the texts before the first error, and that error.
+fn texts_of(pieces: List<Result<Text, Error>>) → List<Text> {
     match pieces {
-        Nil => (),
-        Cons(t, rest) => below_next(len(rest)),
+        Nil => [],
+        Cons(piece, rest) => match piece {
+            Ok(t) => Cons(t, texts_of(rest)),
+            Err(_) => [],
+        },
     }
 }
 
-instance Read<List<Text>> {
+fn first_error(pieces: List<Result<Text, Error>>) → Option<Error> {
+    match pieces {
+        Nil => None,
+        Cons(piece, rest) => match piece {
+            Ok(_) => first_error(rest),
+            Err(why) => Some(why),
+        },
+    }
+}
+
+theorem Read::all_is<R: Read>(from: R): (Read::all(from)).fst = Reading { text: (texts_of(coming(from))).flatten, trouble: first_error(coming(from)) } {
+    Read::induct(λ from => (Read::all(from)).fst = Reading { text: (texts_of(coming(from))).flatten, trouble: first_error(coming(from)) }, λ from later => {
+        rw(Read::all_next(from), coming_next(from));
+        match R.next(from) generalizing (later) {
+            (None, _) => Refl(),
+            (Some(piece), after) => match piece {
+                Err(_) => Refl(),
+                Ok(t) => {
+                    rw(later);
+                    Refl()
+                },
+            },
+        }
+    }, from)
+}
+
+// # In memory
+// The pieces, one after the other. For a file that breaks off, one of them is an error.
+fn first<A>(pieces: &mut List<A>) → Option<A> {
+    match pieces {
+        Nil => None,
+        Cons(piece, rest) => {
+            pieces := rest;
+            Some(piece)
+        },
+    }
+}
+
+theorem first_less<A>(pieces: List<A>): Source::Less(λ ps => len(ps), pieces, first(pieces)) {
+    match pieces {
+        Nil => (),
+        Cons(_, rest) => below_next(len(rest)),
+    }
+}
+
+instance Read<List<Result<Text, Error>>> {
     next := first,
     left := λ pieces => len(pieces),
     less := first_less
 }
 
-// # A program that reads and writes
-fn copy<R: Read, W: Write>(from: &mut R, to: &mut W) {
-    for piece in &mut from {
-        to.write(piece);
+// # Copying
+// It can fail on either side, and whoever calls it may have to know on which.
+inductive CopyError {
+    reading(why: Error),
+    writing(why: Error),
+}
+
+// For whom it doesn't matter.
+fn CopyError::why(self: CopyError) → Error {
+    match self {
+        CopyError::reading(why) => why,
+        CopyError::writing(why) => why,
     }
 }
 
-theorem copies: copy([b"Hello, ", b"Ada!"], b"> ") = (Nil, b"> Hello, Ada!") { Refl() }
-
-theorem copy_adds<R: Read, W: Writes>(from: R, to: W): {
-    let was := to.text;
-    let all := contents(from);
-    copy(&mut from, &mut to);
-    to.text = was ++ all
-} {
-    rw(each_adds(copy::loop, Refl(), λ to => W.text(to), λ piece => piece, λ piece to => W.adds(to, piece), coming(from), to), List::flat_map_id(coming(from)));
-    Refl()
+fn copy<R: Read, W: Write>(from: &mut R, to: &mut W) → Result<Unit, CopyError> {
+    for piece in &mut from {
+        let t := piece.map_err(CopyError::reading)?;
+        to.write(t).map_err(CopyError::writing)?;
+    }
+    Ok(())
 }
 
+theorem copies: copy([Ok(b"Hello, "), Ok(b"Ada!")], b"> ") = (Ok(()), ([], b"> Hello, Ada!")) { Refl() }
+
+theorem breaks_off: copy([Ok(b"Hello, "), Err(Error::missing), Ok(b"Ada!")], b"> ") = (Err(CopyError::reading(Error::missing)), ([Ok(b"Ada!")], b"> Hello, ")) { Refl() }
+
+theorem copy_next<R: Read, W: Write>(from: R, to: W): copy(from, to) = match R.next(from) {
+    (None, after) => (Ok(()), (after, to)),
+    (Some(piece), after) => match piece {
+        Err(why) => (Err(CopyError::reading(why)), (after, to)),
+        Ok(t) => match W.write(to, t) {
+            (Ok(_), to) => copy(after, to),
+            (Err(why), to) => (Err(CopyError::writing(why)), (after, to)),
+        },
+    },
+} { by ground(copy, copy::loop_eq) }
+
+// **What each answer means**, for a program that reads one thing and writes `shown` for it. `trouble`
+// is what the reading ended with. Only an output that refuses something ends it earlier.
+fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Result<Unit, CopyError>) → Sort {
+    match answer {
+        Ok(_) => trouble = None ∧ Given(was, shown, out, Ok(())),
+        Err(CopyError::reading(why)) => trouble = Some(why) ∧ Given(was, shown, out, Ok(())),
+        Err(CopyError::writing(why)) => Given(was, shown, out, Err(why)),
+    }
+}
+
+// Something was written, and then the rest had its turn.
+theorem Copied::then<W: Write>({ was, mid, out: W }, { s, t: Text }, { trouble: Option<Error> }, { answer: Result<Unit, CopyError> }, first: Given(was, s, mid, Ok(())), later: Copied(trouble, t, mid, out, answer)): Copied(trouble, s ++ t, was, out, answer) {
+    match answer generalizing (later) {
+        Ok(_) => ⟨later.left, Given::then(first, later.right)⟩,
+        Err(CopyError::reading(_)) => ⟨later.left, Given::then(first, later.right)⟩,
+        Err(CopyError::writing(_)) => Given::then(first, later),
+    }
+}
+
+theorem copy_tells<R: Read, W: Write>(from: R, to: W): {
+    let was := to;
+    let mut read := from;
+    let all := Read::all(&mut read);
+    let copied := copy(&mut from, &mut to);
+    Copied(all.trouble, all.text, was, to, copied)
+} {
+    let Tells := λ(from: R) => ∀ to: W, Copied((Read::all(from)).fst.trouble, (Read::all(from)).fst.text, to, (copy(from, to)).snd.snd, (copy(from, to)).fst);
+    (Read::induct(Tells, λ from later to => {
+        rw(copy_next(from, to), Read::all_next(from));
+        match R.next(from) generalizing (later) {
+            (None, after) => ⟨Refl(), Given::nothing(to)⟩,
+            (Some(piece), after) => match piece {
+                Err(why) => ⟨Refl(), Given::nothing(to)⟩,
+                Ok(t) => {
+                    have first := Given::one(to, t);
+                    match W.write(to, t) generalizing (first) {
+                        (Err(_), _) => Given::stop(first, _),
+                        (Ok(_), to) => Copied::then(first, later(to)),
+                    }
+                },
+            },
+        }
+    }, from))(to)
+}
+
+// Unless the output refused something, all of the input was read.
 theorem copy_drains<R: Read, W: Write>(from: R, to: W): {
-    let all := drained(from);
-    copy(&mut from, &mut to);
-    from = all
-} { Refl() }
+    let mut read := from;
+    let _ := Read::all(&mut read);
+    let copied := copy(&mut from, &mut to);
+    match copied {
+        Err(CopyError::writing(_)) => Unit,
+        _ => from = read,
+    }
+} {
+    let Drains := λ(from: R) => ∀ to: W, match (copy(from, to)).fst {
+        Err(CopyError::writing(_)) => Unit,
+        _ => (copy(from, to)).snd.fst = (Read::all(from)).snd,
+    };
+    (Read::induct(Drains, λ from later to => {
+        rw(copy_next(from, to), Read::all_next(from));
+        match R.next(from) generalizing (later) {
+            (None, after) => Refl(),
+            (Some(piece), after) => match piece {
+                Err(why) => Refl(),
+                Ok(t) => match W.write(to, t) {
+                    (Err(_), _) => (),
+                    (Ok(_), to) => later(to),
+                },
+            },
+        }
+    }, from))(to)
+}
 
-// For a claim about what it writes to. `what` looks at the pieces that are still to come
-// and at `to`, and no single write changes it.
-theorem copy_same<R: Read, W: Write, B>(what: List<Text> → W → B, round: ∀ piece: Text, ∀ rest: List<Text>, ∀ to: W, what(rest, W.write(to, piece)) = what(Cons(piece, rest), to), from: R, to: W): what(Nil, (copy(from, to)).snd) = what(coming(from), to) { Loop::each_same(copy::loop, Refl(), what, round, coming(from), to) }
+// What no single write changes, copying doesn't change either.
+theorem copy_keeps<R: Read, W: Write, B>(seen: W → B, round: ∀ to: W, ∀ t: Text, seen((W.write(to, t)).snd) = seen(to), from: R, to: W): seen((copy(from, to)).snd.snd) = seen(to) {
+    let Keeps := λ(from: R) => ∀ to: W, seen((copy(from, to)).snd.snd) = seen(to);
+    (Read::induct(Keeps, λ from later to => {
+        rw(copy_next(from, to));
+        match R.next(from) generalizing (later) {
+            (None, _) => Refl(),
+            (Some(piece), _) => match piece {
+                Err(_) => Refl(),
+                Ok(t) => {
+                    have kept := round(to, t);
+                    match W.write(to, t) generalizing (kept) {
+                        (Err(_), _) => kept,
+                        (Ok(_), to) => later(to).trans(kept),
+                    }
+                },
+            },
+        }
+    }, from))(to)
+}
 
-// # Reading that may fail
+// # Asking for one piece after another
+// This is how a file is read. A program doesn't see it: `Input` makes a `Read` of it.
 inductive Got {
     some(t: Text),
     end,
@@ -129,35 +339,33 @@ class Fetches<R: Fetch> {
     comes: ∀ from: R, Got::Comes(rest, from, R.fetch(from)),
 }
 
-// Makes a `Read` of something that may fail. It stops at the end or at the first trouble.
+// Nothing comes after the end, nor after the first trouble.
 struct Input<R> {
     inner: R,
     stopped: Bool,
-    // What went wrong on the way. Look at it when the reading is over.
-    trouble: Option<Error>,
 }
 
 namespace Input {
-    fn new<R>(from: R) → Input<R> { Input { inner: from, stopped: false, trouble: None } }
+    fn new<R>(from: R) → Input<R> { Input { inner: from, stopped: false } }
 
-    fn next<R: Fetch>(self: &mut Input<R>) → Option<Text> {
+    fn next<R: Fetch>(self: &mut Input<R>) → Option<Result<Text, Error>> {
         if self.stopped { None } else {
             match self.inner.fetch() {
-                Got::some(t) => Some(t),
+                Got::some(t) => Some(Ok(t)),
                 Got::end => {
                     self.stopped := true;
                     None
                 },
                 Got::failed(why) => {
                     self.stopped := true;
-                    self.trouble := Some(why);
-                    None
+                    Some(Err(why))
                 },
             }
         }
     }
 
-    fn left<R: Fetch>(self: Input<R>) → Nat { self.inner.left }
+    // One more as long as it hasn't stopped, since an error is something that comes too.
+    fn left<R: Fetch>(self: Input<R>) → Nat { if self.stopped { 0 } else { 1 + self.inner.left } }
 
     theorem less<R: Fetch>(from: Input<R>): Source::Less(left, from, next(from)) {
         by ground(next, left, Source::Less, Got::Less, R.less(from.inner))
@@ -170,43 +378,38 @@ instance<R: Fetch> Read<Input<R>> {
     less := Input::less
 }
 
-// What it gives is what the file still had: all of it, or a beginning and the trouble.
-fn Input::Tells<R: Fetches>(from: Input<R>) → Sort { from.stopped = false → from.trouble = None → Arrived(contents(from), R.rest(from.inner), (drained(from)).trouble) }
+// It read all of `t`, or a beginning and then there was trouble.
+fn Reading::Of(self: Reading, t: Text) → Sort { Arrived(self.text, t, self.trouble) }
 
-theorem Input::next_is<R: Fetch>(from: Input<R>, fresh: from.stopped = false, fine: from.trouble = None): Input::next(from) = match R.fetch(from.inner) {
-    (Got::some(t), after) => (Some(t), Input::new(after)),
-    (Got::end, after) => (None, Input { inner: after, stopped: true, trouble: None }),
-    (Got::failed(why), after) => (None, Input { inner: after, stopped: true, trouble: Some(why) }),
+theorem Reading::of_after(read: Reading, { t: Text }, h: read.Of(t), first: Text): (read.after(first)).Of(first ++ t) {
+    match read generalizing (h) {
+        { text, trouble } => match trouble generalizing (h) {
+            None => map_eq(λ t => first ++ t, _, _, h),
+            Some(_) => Begins::after(h, first),
+        },
+    }
+}
+
+theorem Input::next_is<R: Fetch>(from: Input<R>, fresh: from.stopped = false): Input::next(from) = match R.fetch(from.inner) {
+    (Got::some(t), after) => (Some(Ok(t)), Input::new(after)),
+    (Got::end, after) => (None, Input { inner: after, stopped: true }),
+    (Got::failed(why), after) => (Some(Err(why)), Input { inner: after, stopped: true }),
 } { by ground(Input::next, Input::new) }
 
-theorem Input::tells<R: Fetches>(from: Input<R>): Input::Tells(from) {
-    Read::induct(Input::Tells, λ from later fresh fine => {
+// **What it gives is what the file still had:** all of it, or a beginning and the trouble.
+theorem Input::reads<R: Fetches>(file: R): (Read::all(Input::new(file))).fst.Of(R.rest(file)) {
+    let Tells := λ(from: Input<R>) => from.stopped = false → (Read::all(from)).fst.Of(R.rest(from.inner));
+    (Read::induct(Tells, λ from later fresh => {
         have comes: Got::Comes(R.rest, from.inner, R.fetch(from.inner)) := R.comes(from.inner);
-        rw(Input::next_is(from, fresh, fine)) in later;
-        rw(contents_next(from), drained_next(from), Input::next_is(from, fresh, fine));
+        rw(Input::next_is(from, fresh)) in later;
+        rw(Read::all_next(from), Input::next_is(from, fresh));
         match R.fetch(from.inner) {
             (Got::some(t), after) => {
                 rw(comes);
-                Arrived::after(later(Refl(), Refl()), t)
+                Reading::of_after(_, later(Refl()), t)
             },
             (Got::end, _) => Eq::symm(comes),
             (Got::failed(_), _) => Begins::none(R.rest(from.inner)),
         }
-    }, from)
-}
-
-theorem Input::reads<R: Fetches>(file: R): Arrived(contents(Input::new(file)), R.rest(file), (drained(Input::new(file))).trouble) { Input::tells(Input::new(file), Refl(), Refl()) }
-
-theorem Input::reads_all<R: Fetches>(from: R, fine: (drained(Input::new(from))).trouble = None): contents(Input::new(from)) = R.rest(from) {
-    let reads := Input::reads(from);
-    rw(fine) in reads;
-    reads
-}
-
-// Copies all of a file. If something can't be read, it copies what comes before and says why.
-fn copy_file<R: Fetch, W: Write>(file: &mut R, to: &mut W) → Result<Unit, Error> {
-    let mut input := Input::new(file);
-    copy(&mut input, &mut to);
-    file := input.inner;
-    ok_unless(input.trouble)
+    }, Input::new(file)))(Refl())
 }

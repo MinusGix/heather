@@ -14,22 +14,32 @@ namespace Matmul {
     // `matmul_32` in the compiler's language.
     fn native → Native(matmul_32) { by read }
 
-    // A list whose length fits in a register, as every list does that a caller has in memory.
+    // The words of a matrix, row after row, as they lie in memory.
+    fn items(a: Matrix<u32, 32, 32>) → List<u32> { a.items.value }
+
+    // A list whose length fits in a register
     fn fits(xs: List<u32>) → Sort { Native::small_all([native::value::Native::buffer(Native::w32)], (xs, ())) }
 
-    // What a call at `start` does: some rows are in the caller's memory when it returns, and their matrix is the product. Or it
-    // stops, if `to` has a byte in common with `a` or `b`.
-    struct Computes(own: Rights, facts: Native::Facts, tables: List<u8>, stack: Option<Nat>, home, start: Linear, to, a, b: Rows<u32, 32, 32>) {
-        out: Rows<u32, 32, 32>,
-        // workaround: [[designation-hides-the-product-of-two-types]]. This is `a.matrix() * b.matrix()`.
-        product: out.matrix() ≈ a.matrix().mul(b.matrix()),
-        returned: Elf::WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, home, start, native.routine, (to.items, (a.items, (b.items, ()))), Inl((out.items, ())))),
+    // A matrix does: it has 1024 words.
+    theorem matrix_fits(a: Matrix<u32, 32, 32>): fits(items(a)) {
+        have size: len(items(a)) = 1024 := a.items.len_value;
+        have small: len(items(a)) < 2 ^ 64 := by omega;
+        ⟨small, ()⟩
+    }
+
+    // What a call at `start` does: the product is in the caller's memory when it returns. Or it stops, if `to` has a byte in common with
+    // `a` or `b`.
+    struct Computes(own: Rights, facts: Native::Facts, tables: List<u8>, stack: Option<Nat>, home, start: Linear, to, a, b: Matrix<u32, 32, 32>) {
+        out: Matrix<u32, 32, 32>,
+        // workaround: [[designation-hides-the-product-of-two-types]]. This is `a * b`.
+        product: out = a.mul(b),
+        returned: Elf::WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, home, start, native.routine, (items(to), (items(a), (items(b), ()))), Inl((items(out), ())))),
     }
 
     theorem compiled({ file, tables: List<u8> }, { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, exported: Elf::Exported(file, tables, b"matmul_32", native, facts, tested, stack),
-        own: Rights, address: List<u8> → Linear, linked: Elf::Linked(file, own, address), to, a, b: Rows<u32, 32, 32>, x: fits(to.items), y: fits(a.items), z: fits(b.items)):
+        own: Rights, address: List<u8> → Linear, linked: Elf::Linked(file, own, address), to, a, b: Matrix<u32, 32, 32>):
         Computes(own, facts, tables, stack, linked.code, address(b"matmul_32"), to, a, b)
     {
-        Computes { out: matmul_32(to, a, b), product: matmul_32::right(to, a, b), returned: exported(own, address, linked).serves(to, x, a, y, b, z) }
+        Computes { out: matmul_32(to, a, b), product: matmul_32::right(to, a, b), returned: exported(own, address, linked).serves(to, matrix_fits(to), a, matrix_fits(a), b, matrix_fits(b)) }
     }
 }

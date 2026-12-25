@@ -7,12 +7,13 @@ import std::number::prime;
 // # The prices in a café
 //
 // Three coffees and two cakes cost 17, one coffee and four cakes cost 19. What does each cost?
-fn orders → Matrix<ℚ, 2, 2> { Matrix::of([[3, 2], [1, 4]]) }
+fn orders → Matrix<ℚ, 2, 2> { [[3, 2], [1, 4]] }
 
-theorem coffee_and_cake: solve(orders, Vector::of([17, 19])).is(Vector::of([3, 4])) = true { Refl() }
+// `solve(A, b)` gives an `x` with a proof of `A * x ≈ b`, or a reason why there is none. Here it finds that a coffee costs 3 and a cake 4.
+theorem coffee_and_cake: solve(orders, [17, 19]).finds([3, 4]) { Refl() }
 
 // The same for any two bills. `solve` answers one question, and the inverse all of them: these prices fit the bills, and no others do.
-fn from_bills → Matrix<ℚ, 2, 2> { Matrix::of([[2 / 5, -1 / 5], [-1 / 10, 3 / 10]]) }
+fn from_bills → Matrix<ℚ, 2, 2> { [[2 / 5, -1 / 5], [-1 / 10, 3 / 10]] }
 
 theorem prices(bills, x: Vector<ℚ, 2>): orders * x ≈ bills ↔ x ≈ from_bills * bills {
     Matrix::solution_iff(orders, from_bills, Matrix::by_test(Refl()), x, bills)
@@ -21,48 +22,48 @@ theorem prices(bills, x: Vector<ℚ, 2>): orders * x ≈ bills ↔ x ≈ from_bi
 // # A parabola through three points
 //
 // `a + b * x + c * x²` shall be 1 at 1, 3 at 2 and 7 at 3. It is `1 - x + x²`.
-fn at_1_2_3 → Matrix<ℚ, 3, 3> { Matrix::of([[1, 1, 1], [1, 2, 4], [1, 3, 9]]) }
+fn at_1_2_3 → Matrix<ℚ, 3, 3> { [[1, 1, 1], [1, 2, 4], [1, 3, 9]] }
 
-theorem parabola: solve(at_1_2_3, Vector::of([1, 3, 7])).is(Vector::of([1, -1, 1])) = true { Refl() }
+theorem parabola: solve(at_1_2_3, [1, 3, 7]).finds([1, -1, 1]) { Refl() }
 
 // # A line close to four points
 //
-// (0, 1), (1, 2), (2, 4) and (3, 4) aren't on one line `a + b * x`. `solve` proves it.
-fn line → Matrix<ℚ, 4, 2> { Matrix::of([[1, 0], [1, 1], [1, 2], [1, 3]]) }
+// (0, 1), (1, 2), (2, 4) and (3, 4) aren't on one line `a + b * x`, and `solve` proves it.
+fn line → Matrix<ℚ, 4, 2> { [[1, 0], [1, 1], [1, 2], [1, 3]] }
 
-fn heights → Vector<ℚ, 4> { Vector::of([1, 2, 4, 4]) }
+fn heights → Vector<ℚ, 4> { [1, 2, 4, 4] }
 
-// The first height, minus two times the second, plus the third: on a line that is 0, and here it is 1.
-theorem no_line: solve(line, heights).is_none_by(Vector::of([1, -2, 1, 0])) = true { Refl() }
+// The reason: the first equation, minus two times the second, plus the third, says that `0 = 1`. On a line, the height in the middle is halfway.
+theorem no_line: solve(line, heights).impossible_by([1, -2, 1, 0]) { Refl() }
 
 // The line with the smallest squares of the distances is `11 / 10 + 11 / 10 * x`.
-theorem closest_line: solve(lineᵀ * line, lineᵀ * heights).is(Vector::of([11 / 10, 11 / 10])) = true { Refl() }
+theorem closest_line: solve(lineᵀ * line, lineᵀ * heights).finds([11 / 10, 11 / 10]) { Refl() }
 
 // # Burning propane
 //
 // How much of each is in `1 C₃H₈ + 5 O₂ → 3 CO₂ + 4 H₂O`? One row for C, one for H and one for O, and what comes out counts as negative.
-fn atoms → Matrix<Int, 3, 4> { Matrix::of([[3, 0, -1, 0], [8, 0, 0, -2], [0, 2, -2, -1]]) }
+fn atoms → Matrix<ℤ, 3, 4> { [[3, 0, -1, 0], [8, 0, 0, -2], [0, 2, -2, -1]] }
 
-theorem propane: atoms * (Vector::of([1, 5, 3, 4]): Vector<Int, 4>) ≈ 0 { Matrix::by_test(Refl()) }
+theorem propane: atoms * ([1, 5, 3, 4]: Vector<ℤ, 4>) = 0 { Refl() }
 
 // # The weather
 //
 // After a sunny day the sun shines with probability 9 / 10, and after a rainy day with 1 / 2.
-fn weather → Matrix<ℚ, 2, 2> { Matrix::of([[9 / 10, 1 / 2], [1 / 10, 1 / 2]]) }
+fn weather → Matrix<ℚ, 2, 2> { [[9 / 10, 1 / 2], [1 / 10, 1 / 2]] }
 
-fn sunny_today → Vector<ℚ, 2> { Vector::of([1, 0]) }
+fn sunny_today → Vector<ℚ, 2> { [1, 0] }
 
-theorem in_three_days: weather ^ 3 * sunny_today ≈ Vector::of([211 / 250, 39 / 250]) { Matrix::by_test(Refl()) }
+theorem in_three_days: weather ^ 3 * sunny_today ≈ [211 / 250, 39 / 250] { Vector::by_test(Refl()) }
 
 // In the long run, five days of six are sunny, and that stays so.
-fn long_run → Vector<ℚ, 2> { Vector::of([5 / 6, 1 / 6]) }
+fn long_run → Vector<ℚ, 2> { [5 / 6, 1 / 6] }
 
-theorem stays: weather * long_run ≈ long_run { Matrix::by_test(Refl()) }
+theorem stays: weather * long_run ≈ long_run { Vector::by_test(Refl()) }
 
 theorem always(k: ℕ): weather ^ k * long_run ≈ long_run { Matrix::pow_fixed(weather, long_run, stays, k) }
 
 // # Fibonacci's numbers
-fn step → Matrix<ℕ, 2, 2> { Matrix::of([[1, 1], [1, 0]]) }
+fn step → Matrix<ℕ, 2, 2> { [[1, 1], [1, 0]] }
 
 // `A ^ k` is for proofs, and `A.fast_pow(k)` for large `k`.
 theorem hundredth: (step.fast_pow(100))[0, 1] = 354224848179261915075 { Refl() }
@@ -70,7 +71,7 @@ theorem hundredth: (step.fast_pow(100))[0, 1] = 354224848179261915075 { Refl() }
 // # Flights
 //
 // From 0 to 1 and 2, from 1 to 2, from 2 to 0 and 3, and from 3 to 1.
-fn flights → Matrix<ℕ, 4, 4> { Matrix::of([[0, 1, 1, 0], [0, 0, 1, 0], [1, 0, 0, 1], [0, 1, 0, 0]]) }
+fn flights → Matrix<ℕ, 4, 4> { [[0, 1, 1, 0], [0, 0, 1, 0], [1, 0, 0, 1], [0, 1, 0, 0]] }
 
 // Two flights bring one from 0 to 3 in one way, and three flights in another.
 theorem two_flights: (flights ^ 2)[0, 3] = 1 { Refl() }
@@ -84,16 +85,23 @@ theorem up_to_three: (flights + flights ^ 2 + flights ^ 3)[0, 3] = 2 { Refl() }
 inst fn two → DecidableField<Mod(2)> { Mod::decidable_field(Prime::by_test(Refl())) }
 
 fn buttons(n: ℕ) → Matrix<Mod(2), n * n, n * n> {
-    Matrix {
-        entry: λ i j => {
-            let rows := (i / n - j / n) + (j / n - i / n);
-            let columns := (i % n - j % n) + (j % n - i % n);
-            if rows + columns <= 1 { 1 } else { 0 }
-        }
-    }
+    Matrix::build(λ i j _ _ => {
+        let rows := (i / n - j / n) + (j / n - i / n);
+        let columns := (i % n - j % n) + (j % n - i % n);
+        if rows + columns <= 1 { 1 } else { 0 }
+    })
 }
 
-fn all_on(n: ℕ) → Vector<Mod(2), n> { Matrix { entry: λ _ _ => 1 } }
+fn all_on(n: ℕ) → Vector<Mod(2), n> { Vector::build(λ _ _ => 1) }
 
 // The four corners and the middle.
-theorem lights: solve(buttons(3), all_on(9)).is(Vector::of([1, 0, 1, 0, 1, 0, 1, 0, 1])) = true { Refl() }
+theorem lights: solve(buttons(3), all_on(9)).finds([1, 0, 1, 0, 1, 0, 1, 0, 1]) { Refl() }
+
+// Is there only one way? The determinant isn't 0, so there is, and for every pattern of lights that are on. With 4 × 4 lights there are 16.
+theorem always_one_way: det(buttons(3)) ≈ 1 {
+    let found := find_det(buttons(3));
+    calc {
+        det(buttons(3)) ≈ found.witness := found.proof.symm,
+        ≈ 1 := Refl(),
+    }
+}

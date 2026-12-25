@@ -493,21 +493,28 @@ impl Reader<'_, '_, '_> {
                 }))
             }
         }
-        for (name, at) in [("Lanes::each", 3), ("Lanes::both", 4), ("Lanes::together", 2)] {
+        if id == self.t.id("Lanes::all") && have == 3 {
+            let args = [0, 1, 2].iter().map(|k| self.t.term(&e.args[have - 1 - k])).collect::<Result<Vec<_>>>()?;
+            let lanes = self.t.call("Lanes", &args[..2])?;
+            if let Some(Ty::Answers(n)) = self.machine(lanes)? && let Some((rule, found)) = self.same_answers(args[1], args[2], n)? {
+                let key = self.spelled(e)?;
+                if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+                return Ok(Some(View::Run(key, Run::Same(rule, found))))
+            }
+        }
+        for (name, at, takes) in [("Lanes::each", 3, 2), ("Lanes::both", 4, 3), ("Lanes::together", 2, 3)] {
             // Its arguments are types, the number of lanes, and what is done with them. None of
             // the rules above has that.
             if id != self.t.id(name) || have <= at { continue }
             let args = [0, at - 1, at].iter().map(|k| self.t.term(&e.args[have - 1 - k])).collect::<Result<Vec<_>>>()?;
             let lanes = self.t.call("Lanes", &args[..2])?;
-            if self.machine(lanes)?.is_none() { continue }
-            if name != "Lanes::together" && have == at + if name == "Lanes::both" { 3 } else { 2 } {
-                let key = self.spelled(e)?;
-                if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
-                let all = e.args.iter().rev().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
-                if let Some((rule, found)) = self.apart(have - at - 1, &all)? { return Ok(Some(View::Run(key, Run::Same(rule, found)))) }
-            }
-            let from = if name == "Lanes::together" { ". The value that `together` starts with has to be one that changes nothing, such as 0 for `+`" } else { "" };
-            return self.refuse(args[2], &format!("no instruction does this with all lanes at once. There are some for `+`, `-`, `&`, `|` and `⊕`, for `==`, `<` and `<=` on words of up to 32 bits, and for `*` on words of 16 bits{from}"))
+            if self.machine(lanes)?.is_none() || have != at + takes { continue }
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+            let all = e.args.iter().rev().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+            let apart = if name == "Lanes::together" { None } else { self.apart(takes - 1, &all)? };
+            let (rule, found) = match apart { Some(found) => found, None => self.alone(name, &all)? };
+            return Ok(Some(View::Run(key, Run::Same(rule, found))))
         }
         // A loop that no theorem puts in another form.
         if id == self.t.id("Loop::run") && have == 4 {
@@ -534,13 +541,21 @@ impl Reader<'_, '_, '_> {
                     let ty = self.t.apply(ty, &inputs)?;
                     if self.machine(ty)?.is_some() {
                         let x = self.t.term(&args[params])?;
-                        return self.refuse(x, "this takes lanes out one by one, and there is no operation for that. `Lanes::together` adds all of them up")
+                        return self.refuse(x, "this takes a lane out, and which one it is has to be known when the code is made. `Lanes::together` goes through all of them")
                     }
                 }
                 let mut view = self.view(Exp { head: args[params].clone(), args: vec![] }, line)?;
                 // The fields of a held value are found by what they are. Their
                 // spelling as fields has its type in it, in one of many forms.
                 if let View::Held(held) = &view && let Some(made) = self.written_out(held.term, of_struct)? { view = made; }
+                if e.args.is_empty() && matches!(&view, View::Run(_, Run::Cases(on)) if on.extra.is_empty()) {
+                    let inputs = args.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+                    if let Some((head, motive)) = self.taken_apart(of_struct, ls, &inputs[..params], id)? {
+                        let field = self.t.apply(head, &inputs[params..])?;
+                        let key = self.key(field)?;
+                        return Ok(Some(View::Run(key, Run::Cases(Box::new(Cases { family: of_struct, head, motive, arms: vec![], on: view, extra: vec![] })))))
+                    }
+                }
                 match view {
                     View::Make { mut fields, .. } => e.head = fields.swap_remove((id - of_struct - 2) as usize),
                     view => {

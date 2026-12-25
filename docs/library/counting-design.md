@@ -1,6 +1,6 @@
 # Counting in a function that calls itself
 
-Status: on paper, with every way written out by hand in [examples/loops-sketch/counting](../../examples/loops-sketch/counting/written.hthr). All of it checks. Nothing in the library has changed. [Question 204](../questions.md) asks for a decision.
+Status: **decided on 2026-12-24: nothing of this is built now.** Minus: "We'd ideally have full elaborator in Heather […] So I think that'd be neater as a general method than just time_fun / count like method. Unsure still but that's neater." So it waits for [a text as a value](#what-connects-a-program-with-its-function). Until then `merge_sort.hthr` keeps its two functions, copied by hand. Every way here is written out in [examples/loops-sketch/counting](../../examples/loops-sketch/counting/written.hthr), and checks.
 
 ## In short
 
@@ -218,6 +218,59 @@ theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::t
 
 [trace.hthr](../../examples/loops-sketch/counting/trace.hthr) has it by hand for `merge`, with a bound, and for a `merge` that looks twice.
 
+## 5¾. The general form: a language that somebody makes up
+
+Minus, the same evening: "computational complexity is considering 'compiled to this particular abstract IR', so how do we give a high-value general way to compile particular functions to your custom IR. So then you can do varying sorts of cost-models high above CPU-land?" And: "the mathematical reality is real and functions referenced are real".
+
+**The compiler has no trouble with two texts of one function,** because it never speaks about the text. `Native(merge)` is a value: machine code, with a proof that it computes `merge`. `merge_twice` is the same function, so either code is code for both. The time is a statement about the code.
+
+**Complexity can be said the same way:** *there is a program in this language that computes `merge`, and it costs at most this*. That is about the function, so equal functions may share it, as in the textbooks, where a problem is in P and not a text. The text only helps to find the program.
+
+[languages.hthr](../../examples/loops-sketch/counting/languages.hthr) has it for `merge`, and all of it checks:
+
+```heather
+struct Language { Gives: Type → Type, done: ∀ A: Type, A → Gives(A), then: ∀ A, B: Type, Gives(A) → (A → Gives(B)) → Gives(B) }
+
+fn merge::program<A, K>(L: Language, before: K → K → L.Gives(Bool), key: A → K, xs, ys: List<A>) → L.Gives(List<A>)
+
+theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::program(plain, le, key, xs, ys) = merge(key, xs, ys)
+```
+
+- **One program for every language that has a `before`.** In `plain` it is `merge` itself, and the kernel checks it. In `priced` it gives a number beside the result, in `traced` the list of §5½.
+- **It can't cheat.** `K` has no order here, so the only way to an answer is to ask.
+- **A reduction is a program too.** `earlier` compares two dates with at most two or three questions about numbers. Give it to `merge::program` as its `before`, and the price is in numbers.
+
+**Open:**
+
+1. **What is free?** Here building a list costs nothing. A language has to say what costs, and Heather should name in the statement what was taken as free. Where numbers are the real ℕ, a program could compute `a % b` by itself and not ask.
+2. **`gcd`** ends because `a % b < b`. So an answer has to come with what it means. Not tried.
+3. **Theorems about all programs of a language,** such as "no program needs fewer", want a program as data. `Method` (§5) is that, and leads to every other language. How the two fit together isn't written down.
+4. **Who writes `merge::program`?** `by read` goes through a function in the same way, and what to do with each part is said by theorems of the library (`register native`). It knows one language. Rules for each language would be the general form. That is large, and by hand one can learn first what it has to do.
+
+### What connects a program with its function
+
+Minus, a little later: is it a fundamental issue, that compiling and complexity relate to an embedding, and not to the program itself? And would an elaborator in Heather resolve it?
+
+**There is a way from a text to its function, and none back.** What a text means is a function of the text. What the text of a function is can't be asked: `merge` and `merge_twice` are one function, so anything that takes a function says the same of both (§2). This is so in every language in which equal things can replace each other, and it isn't a gap in Heather.
+
+**So a statement starts from the program, and not from the function.** Here is a program `p`, as a value. This is what it means, and this is what it costs. The function in it is the real one, and no copy: `Native(merge)` has a proof about `merge` itself. Only `p` is built. For machine code that is all one wants, since `p` is what runs.
+
+**What it can't say:** "and `p` is what stands in the file". A person sees that, or believes the elaborator.
+
+**With an elaborator in Heather the text is a value too,** and there is a start: [`lib/k1`](../../lib/k1/README.md) reads a text and makes a term of it, for a fragment. Then "this text means `merge`" is a theorem, and "this text compares at most so often" is one about the text. Two things stay:
+- That this value is the text in the file. It's a comparison of two texts, so nothing is left to understand in it.
+- Heather can't say in itself what *every* text of Heather means, or it would prove itself consistent (Gödel). For a large part of it, it can.
+
+**What can be proved of an elaborator in Heather, down to its machine code.** Its input is a text, and its output is what the kernel gets: a list of declarations.
+- *The machine code does what the Heather function says.* `heather build` proves this for each program, so also for that one.
+- *A text gives these declarations* is then a theorem about a function: `elaborate(text) = declarations`.
+- *The one in Rust gives the same.* Nobody can prove that, since Rust has no meaning in Heather. But both write the same bytes for the kernel or they don't, for every file of the library, and that is a test. When it holds, the one in Rust isn't needed any more.
+- *The gap that stays* is what the first machine code was made with. If the new elaborator reads its own text and gives its own declarations again, and the small kernel checks them, little is left of it.
+
+It needs programs that change large tables in place, with memory that grows, so it comes after `Vec` and the hash table.
+
+**Nobody should have to read `merge::program`,** no more than machine code. One reads `merge`, and the statement.
+
 ## 6. Side by side
 
 | | From outside | Calls as a value | **Heather writes the count** | A method that asks |
@@ -248,7 +301,7 @@ theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::t
 
 ## Questions
 
-**204.** Should Heather write the function that counts? *Recommended by the costs session: yes, the third way. The coordinator would rather have the variant of §5½, or nothing for now.* In discussion with Minus.
+**204.** Should Heather write the function that counts? *Recommended by the costs session: yes, the third way. The coordinator would rather have the general form of §5¾.* **Answered: not now, see the status.**
 
 And how should the line read? The words are open. Three that would work:
 

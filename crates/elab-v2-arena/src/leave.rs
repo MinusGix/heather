@@ -42,8 +42,9 @@ pub(super) struct Target {
     /// What says to the statements around this place that it was left, the
     /// inner ones first.
     around: Vec<Known>,
-    /// For a loop, its result as a function of the state.
+    /// For a loop, its result as a function of these variables.
     result: Option<Known>,
+    last: Vec<usize>,
 }
 
 /// The state that goes on to the next round, or to the rest of the block.
@@ -68,18 +69,6 @@ pub(super) struct Less {
     pub depth: usize,
     pub span: s::Span,
     pub written: bool,
-}
-
-/// A loop over `&mut from` that can be left early. Each round is given an answer
-/// of `next`, with what is left then.
-#[derive(Clone, Copy)]
-pub(super) struct Taken {
-    pub from: Index,
-    pub capture: SymId,
-    /// The type of what comes.
-    pub item: E,
-    /// Where the answer is in the context, and how much of it `item` knows.
-    pub depth: usize,
 }
 
 /// How a place ends, and with what.
@@ -196,7 +185,7 @@ impl<'a> Elab<'a, '_> {
 
     /// The body of a function that can be left.
     pub(super) fn left_early(&mut self, i: Index, goal: E, end: &Ending, d: usize) -> Result<E> {
-        let around = std::mem::replace(&mut self.targets, vec![Target { end: end.clone(), goal: (goal, self.ctx.len()), around: vec![], result: None }]);
+        let around = std::mem::replace(&mut self.targets, vec![Target { end: end.clone(), goal: (goal, self.ctx.len()), around: vec![], result: None, last: vec![] }]);
         let x = self.ending(i, goal, end, d);
         self.targets = around;
         x
@@ -273,7 +262,8 @@ impl<'a> Elab<'a, '_> {
             }
             Way::Continue => self.gathered(E::NAT, goal, &target.end, d)?,
             Way::Break => {
-                let state = self.pack_named(&target.end.slots)?.0;
+                let slots: Vec<_> = target.last.iter().map(|&i| target.end.slots[i]).collect();
+                let state = self.pack_named(&slots)?.0;
                 let result = self.at(target.result.unwrap())?;
                 let x = self.a.put(App(result, state))?;
                 self.a.beta(x)?
@@ -707,7 +697,7 @@ impl<'a> Elab<'a, '_> {
         let mut head = None;
         if let Stmt::For { iter, capture, .. } = self.ast[id].kind {
             if let Some(from) = self.marked(iter) {
-                let (inner, head) = self.answers_of(from, capture.kind, body, &slots, d)?;
+                let (inner, head) = self.until(from, capture.kind, body, &slots, d)?;
                 return self.loop_and_rest(id, head, body, inner, slots, (start, before), rest, goal, end, d)
             }
             self.lending(iter, &mut slots, d, |el, _| { head = Some(el.counted(iter, capture.kind, d + 1)?); Ok(()) })?;
@@ -736,23 +726,26 @@ impl<'a> Elab<'a, '_> {
         Ok(y)
     }
 
-    /// The body of a loop that can end early. `result` is the type of the loop
-    /// and what it gives for a state. If the body can leave the function,
+    /// The body of a loop that can end early. `result` is the type of the loop,
+    /// and `make` gives it for a state of `all`. The `input` of them go on to
+    /// the next round, as a `state`. If the body can leave the function,
     /// `leave` makes that a result. The body then has the type that comes back.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn leaving_round(&mut self, body: Index, (outer, input): (&[usize], &[usize]), (state, result, make): (E, E, E), leave: Option<E>, less: Option<Less>, d: usize) -> Result<[E; 2]> {
+    pub(super) fn leaving_round(&mut self, body: Index, (outer, every, input): (&[usize], &[usize], &[usize]), [state, result, make, all]: [E; 4], leave: Option<E>, less: Option<Less>, d: usize) -> Result<[E; 2]> {
         let depth = self.ctx.len();
-        let taken = self.taken.take();
         let X::Block(ss, tail) = &self.ast[body].kind else { return Err("expected a block".into()) };
         let next = match &less { Some(less) => self.at((less.ty, less.depth))?, None => state };
         let [whole, stay, over] = self.leaving(next, result, d)?;
         let before = self.targets.clone();
-        for (&old, &new) in outer.iter().zip(input) { self.now(old, new) }
+        for (&old, &new) in outer.iter().zip(every) { self.now(old, new) }
         for t in &mut self.targets {
             t.around.extend(leave.map(|f| (f, depth)));
             t.around.push((over, depth));
         }
-        let end = Ending { slots: input.to_vec(), count: input.len(), answers: false, inside: true,
+        let mut slots = input.to_vec();
+        slots.extend(every.iter().filter(|i| !input.contains(i)));
+        let last = every.iter().map(|i| slots.iter().position(|j| i == j).unwrap()).collect();
+        let end = Ending { slots, count: input.len(), answers: false, inside: true,
             stays: Some(Stays { make: (stay, depth), state: (state, depth), less }) };
         // `break` gives the result for the state as it is.
         let ends = self.a.shift(make, 1)?;
@@ -760,46 +753,13 @@ impl<'a> Elab<'a, '_> {
         let ends = self.a.put(App(ends, v))?;
         let over = self.a.shift(over, 1)?;
         let ends = self.a.put(App(over, ends))?;
-        let ends = self.a.put(Lam(state, ends))?;
-        self.targets.push(Target { end: end.clone(), goal: (whole, depth), around: vec![], result: Some((ends, depth)) });
-        let x = match taken {
-            Some(taken) => self.taken_round(taken, ss, *tail, whole, &end, d),
-            None => self.sequence_of(ss, *tail, None, whole, &end, d),
-        };
+        let ends = self.a.put(Lam(all, ends))?;
+        self.targets.push(Target { end: end.clone(), goal: (whole, depth), around: vec![], result: Some((ends, depth)), last });
+        let x = self.sequence_of(ss, *tail, None, whole, &end, d);
         self.targets = before;
         let x = x?;
         self.resolve()?;
         Ok([self.a.zonk(x)?, whole])
-    }
-
-    /// The body of a loop over `&mut from`: what is left there now is the second
-    /// part of the answer. If the first is `None`, the round has nothing to do.
-    fn taken_round(&mut self, taken: Taken, ss: &'a [s::StmtId], tail: Option<Index>, whole: E, end: &Ending, d: usize) -> Result<E> {
-        let start = self.lets.len();
-        let mut slots = end.slots.clone();
-        let answer = self.a.put(Var((self.ctx.len() - 1 - taken.depth) as u32))?;
-        let place = self.place(taken.from, &slots, d, false)?;
-        let ty = self.at((self.ctx[taken.depth].1, taken.depth))?;
-        let ((got, found), (left, _)) = (self.part((answer, ty), "fst", d)?, self.part((answer, ty), "snd", d)?);
-        self.give(&place, left, &mut slots, d)?;
-        let end = Ending { slots, ..end.clone() };
-        let before = self.left_slots();
-        let unit = self.a.put(Triv(0))?;
-        let nothing = self.gathered(unit, whole, &end, d)?;
-        let item = self.at((taken.item, taken.depth))?;
-        self.ctx.push((Some(taken.capture), item));
-        let inside = self.a.shift(whole, 1)?;
-        let something = self.sequence_of(ss, tail, None, inside, &end, d);
-        self.ctx.pop();
-        let something = self.a.put(Lam(item, something?))?;
-        self.put_back(before);
-        let elim = self.state_elim(found, whole, d)?;
-        let id = self.module.library(OPTION, "Option").ok_or("expected Option")?;
-        let first = self.module.families[&id].ctors[0].name == "Some";
-        let x = self.a.apply(elim, &if first { [something, nothing, got] } else { [nothing, something, got] })?;
-        let x = self.closed_block(start, x, whole)?;
-        self.lets.truncate(start);
-        Ok(x)
     }
 
     /// The result of a round that ended early, or what `goes` makes of the

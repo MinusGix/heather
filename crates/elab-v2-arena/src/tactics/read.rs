@@ -132,7 +132,7 @@ struct Reader<'e, 'a, 'b> {
     lanes: u32,
     to_nat: u32,
     /// The types of what a program is lent, where they are in scope.
-    lent: [(Option<u32>, Lent); 4],
+    lent: [(Option<u32>, Lent); 5],
     /// The type inside of them.
     thing: Option<u32>,
     /// `false_elim`, which is a theorem and so has no definition to open.
@@ -189,7 +189,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mut t = Terms::new(el, d)?;
         let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
-        let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input)]
+        let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input),
+            ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let thing = t.el.module.library("std::world::thing", "Thing");
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
@@ -583,7 +584,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
             Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
-            Ty::Lanes(..) | Ty::Answers(_) => return self.refuse(x, "this puts lanes together one by one, and there is no operation for that. Use `Lanes::all` for one word in every lane, or `Lanes::load` for words of a buffer"),
+            Ty::Lanes(..) | Ty::Answers(_) => unreachable!("lanes that are written out have an operation of their own"),
         };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
         let proof = self.t.call(rule, &args)?;
@@ -647,7 +648,16 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     // `true`, or a list or word whose parts are written out.
                     let args = fields.iter().map(|f| self.t.term(f)).collect::<Result<Vec<_>>>()?;
                     let x = self.t.apply(x, &args)?;
-                    if self.t.el.a.is_closed(x) || t.has_lanes() { return self.constant_of(x, t, line) }
+                    match t {
+                        Ty::Lanes(n, w) => return self.made_of(x, w, n, line),
+                        Ty::Answers(n) if let Some((rule, found)) = self.answers_of(x, n)? => {
+                            let key = self.key(x)?;
+                            return self.value_of(View::Run(key, Run::Same(rule, found)), ty, line)
+                        }
+                        Ty::Answers(_) => return self.refuse(x, "a vector register holds 16 bytes, and this many answers don't fill one or more of them"),
+                        _ if self.t.el.a.is_closed(x) => return self.constant_of(x, t, line),
+                        _ => {}
+                    }
                     return self.refuse(x, "this builds a buffer or word one piece at a time")
                 }
                 let N::Global(id, ls) = self.t.el.a.get(head) else {
@@ -970,7 +980,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         }
         match (view, &dest.to) {
             (View::Run(_, Run::Cases(cases)), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
-            (View::Run(_, Run::Cases(cases)), _) => self.split(*cases, ty, line, dest),
+            (View::Run(_, Run::Cases(cases)), _) => match self.inward(&cases, ty, line, dest)? {
+                Some(read) => Ok(read),
+                None => self.split(*cases, ty, line, dest),
+            },
             (View::Run(_, Run::Loop { s, r, l, start }), To::Label(_) | To::Each(_)) => self.repeat(s, r, l, start, line, dest),
             (View::Never(h, value), _) => {
                 let (p, env) = (self.program()?, self.t.at(line.scope.env)?);

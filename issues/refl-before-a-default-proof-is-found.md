@@ -36,3 +36,7 @@ Matrices written into an expression meet this: `((Matrix::of([[1, 1], [1, 0]]): 
 **Workaround**: give the matrix a name, `fn F → Matrix<ℕ, 2, 2> { … }`.
 
 **Done when** `found` checks. Either the proofs of a statement are found before its proof is read, or `Refl()` waits for them.
+
+## Log
+
+- 2026-12-24: Matrices don't meet this any more: `[[1, 1], [1, 0]]` as a `Matrix<ℕ, 2, 2>` has its size checked where it stands.

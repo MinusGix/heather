@@ -96,7 +96,7 @@ fn places(m: u64, out: Buffer(u32, m.toNat())) → Buffer(u32, m.toNat()) {
 
 fn places::native → Native(places) { by read }
 
-// SSE2 has no product of two words of 32 bits in all lanes.
+// SSE2 has no product of two words of 32 bits in all lanes. The reader makes one of two products of 64 bits.
 fn scaled(k: u32, xs: List<u32>) → u32 {
     let mut total = 0;
     for x in xs {
@@ -135,7 +135,7 @@ namespace Native {
 
     theorem places_stays: counts(places::native).loops = 1 { Refl() }
 
-    theorem scaled_stays: counts(scaled::native).loops = 1 { Refl() }
+    theorem scaled_in_lanes: counts(scaled::native).loops = 2 { Refl() }
 
     theorem hash_stays: counts(hash::native).loops = 1 { Refl() }
 }

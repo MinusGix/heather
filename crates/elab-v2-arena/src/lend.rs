@@ -163,6 +163,9 @@ pub(super) struct Place {
 impl Place {
     /// The variable that it is in.
     pub(super) fn root(&self, slots: &[usize]) -> usize { slots[self.slot] }
+
+    /// Whether it is the variable itself.
+    pub(super) fn is_whole(&self) -> bool { self.fields.is_empty() }
 }
 
 /// A call that lends: the parameter and the place of each loan, in the order

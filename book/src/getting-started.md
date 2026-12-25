@@ -131,7 +131,7 @@ import std::std;
 import std::world::output;
 
 fn main(out: &mut Output) {
-    let _ := out.send(b"Hello!\n");
+    let _ := out.write(b"Hello!\n");
 }
 ```
 
@@ -140,7 +140,7 @@ $ target/release/heather run examples/first-steps/hello.hthr
 Hello!
 ```
 
-`send` says how it went, and this program doesn't look at the answer. `main` can also take
+`write` says whether it worked, and this program doesn't look at the answer. `main` can also take
 `errors: &mut Errors` and an input, `fn main<R: Read>(input: &mut R, …)`, and return its exit status as a `u8`. `heather build hello.hthr` keeps
 the program as a file, `hello`.
 

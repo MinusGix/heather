@@ -173,6 +173,9 @@ pub(super) enum Head {
     CountBy(SymId, Typed, Typed),
     /// The name and type of an item, and the list.
     Each(SymId, E, Typed),
+    /// The same, and where the items come from: the place, its value, and its
+    /// `Operator::Source`. Only for a loop that can be left early.
+    Until(SymId, E, Index, Typed, Typed),
 }
 
 /// What could show that a loop ends.
@@ -454,11 +457,17 @@ impl Elab<'_, '_> {
 
     /// Elaborate a loop to `Loop::run` of it. If its body can leave the
     /// function, the result is a `leave.0`, which is made by `leave.1` from the
-    /// last state and by `leave.2` from what the function returns.
-    pub(super) fn library_loop(&mut self, stmt: s::StmtId, head: Head, body: Index, slots: &[usize], leave: Option<[E; 3]>, d: usize) -> Result<E> {
+    /// last state and by `leave.2` from what the function returns. `all` are
+    /// the variables that the loop changes.
+    pub(super) fn library_loop(&mut self, stmt: s::StmtId, head: Head, body: Index, all: &[usize], leave: Option<[E; 3]>, d: usize) -> Result<E> {
         let early = self.ends_early(body);
         if early == Some(true) && leave.is_none() { return Err(self.cannot_leave("return")) }
         let (outer, lets, known, starts) = (self.ctx.len(), self.lets.len(), self.facts.len(), self.starts.len());
+        // `from` itself comes first, and not with the others.
+        let from = if let Head::Until(_, _, from, ..) = head { Some(self.place(from, all, d, false)?) } else { None };
+        let mut own = all.to_vec();
+        if let Some(p) = &from && p.is_whole() { own.retain(|&i| i != p.root(all)) }
+        let slots = &own[..];
         let (initial, ty) = self.pack_named(slots)?;
         let mut state = State { slots: vec![], ty };
         for &i in slots { state.slots.push((self.lets[i].0.unwrap(), self.read_slot(i)?.1)) }
@@ -473,11 +482,30 @@ impl Elab<'_, '_> {
                 let list = self.a.shift(list, 1)?;
                 self.ctx.push((None, list));
             }
+            Head::Until(a, item, _, (_, ty), _) => {
+                self.ctx.push((Some(a), item));
+                let ty = self.a.shift(ty, 1)?;
+                self.ctx.push((None, ty));
+            }
         }
         let lead = self.ctx.len() - outer;
-        let input = self.enter(&state, outer)?;
+        let mut input = self.enter(&state, outer)?;
         let bound = (self.ctx.len() - outer) as u32;
         let (here, result) = self.pack_named(&input)?;
+        // What is left in `from` now, and all variables with it.
+        let mut every = input.clone();
+        if let Some(p) = &from {
+            let left = self.a.put(Var(bound - 2))?;
+            if p.is_whole() {
+                let at = all.iter().position(|&i| i == p.root(all)).unwrap();
+                let ty = self.read_slot(all[at])?.1;
+                every.insert(at, self.define(self.lets[all[at]].0.unwrap(), left, ty));
+            } else {
+                self.give(p, left, &mut every, d)?;
+                input.clone_from(&every);
+            }
+        }
+        let (end, whole_state) = if from.is_some() { self.pack_named(&every)? } else { (here, result) };
         let mut measures = vec![];
         let test = match head {
             Head::While(cond, measure) => {
@@ -511,7 +539,7 @@ impl Elab<'_, '_> {
                 let sort = self.a.put(Sort(level))?;
                 Some(self.tested(below, sort, d)?)
             }
-            Head::Each(..) => None,
+            Head::Each(..) | Head::Until(..) => None,
         };
 
         // The body knows that the test held.
@@ -546,17 +574,17 @@ impl Elab<'_, '_> {
             } else { facts.clear() }
         }
         // What the loop gives for a state, and what it gives for the last one.
-        let mut given = result;
-        let mut last = here;
+        let mut given = whole_state;
+        let mut last = end;
         let mut again = None;
         let mut m = E::NAT;
         let [mut whole, next, less, goal, mut out];
         if early.is_some() {
             let make = match leave {
                 Some([ty, make, _]) => { given = self.a.shift(ty, bound)?; self.a.shift(make, bound)? }
-                None => { let v = self.a.put(Var(0))?; self.a.put(Lam(result, v))? }
+                None => { let v = self.a.put(Var(0))?; self.a.put(Lam(whole_state, v))? }
             };
-            last = self.a.put(App(make, here))?;
+            last = self.a.put(App(make, end))?;
             last = self.a.beta(last)?;
             let depth = outer + bound as usize;
             let lower = if let Head::While(cond, at) = head {
@@ -577,9 +605,10 @@ impl Elab<'_, '_> {
             } else { None };
             [whole, out] = self.assuming_all(&facts, None, |el| {
                 let by = (el.ctx.len() - depth) as u32;
-                let of = (el.a.shift(result, by)?, el.a.shift(given, by)?, el.a.shift(make, by)?);
+                let of = [result, given, make, whole_state];
+                let of = [el.a.shift(of[0], by)?, el.a.shift(of[1], by)?, el.a.shift(of[2], by)?, el.a.shift(of[3], by)?];
                 let over = if let Some([.., over]) = leave { Some(el.a.shift(over, bound + by)?) } else { None };
-                el.leaving_round(body, (slots, &input), of, over, lower, d + 1)
+                el.leaving_round(body, (all, &every, &input), of, over, lower, d + 1)
             })?;
             [next, less, goal] = [whole, E::NAT, E::NAT];
         } else {
@@ -634,9 +663,22 @@ impl Elab<'_, '_> {
                 parts.push((self.a.put(Lam(item, f))?, self.pi(item, ty)?));
                 ("Loop::each", ["Loop::each_unfold"; 2])
             }
+            Head::Until(_, item, _, (_, ty), source) => {
+                let left = self.a.shift(ty, 1)?;
+                let (f, out) = self.over_state(&state, lead, (whole, out))?;
+                let (f, out) = (self.a.put(Lam(left, f))?, self.pi(left, out)?);
+                parts.extend([source, (self.a.put(Lam(item, f))?, self.pi(item, out)?)]);
+                ("Source::until", ["Source::until_unfold"; 2])
+            }
         };
         if early.is_some() {
             let (mut f, mut ty) = self.over_state(&state, lead, (last, given))?;
+            let mut lead = lead;
+            if let Head::Until(_, _, _, (_, from), _) = head {
+                let from = self.a.shift(from, 1)?;
+                (f, ty) = (self.a.put(Lam(from, f))?, self.pi(from, ty)?);
+                lead -= 1;
+            }
             for _ in 0..lead { (f, ty) = (self.a.sub(f, E::NAT)?, self.a.sub(ty, E::NAT)?) }
             parts.push((f, ty));
             (name, unfold) = match head {
@@ -644,13 +686,17 @@ impl Elab<'_, '_> {
                 Head::Count(..) => ("Loop::count_until", ["Loop::count_until_unfold", "Loop::count_until_next"]),
                 Head::CountBy(..) => ("Loop::count_by_until", ["Loop::count_by_until_unfold", "Loop::count_by_until_next"]),
                 Head::Each(..) => ("Loop::each_until", ["Loop::each_until_unfold"; 2]),
+                Head::Until(..) => (name, unfold),
             }
         }
-        let home = if matches!(head, Head::CountBy(..)) { RANGE } else { LOOP };
+        let home = match head { Head::CountBy(..) => RANGE, Head::Until(..) => SOURCE, _ => LOOP };
         let (term, loop_ty) = self.known_call(home, name, &parts)?;
         let call = self.record(stmt, (term, loop_ty))?;
         let call = (call, loop_ty);
         let at = self.loops.len() - 1;
+        if let Head::Until(_, _, _, from, _) = head {
+            return self.until_loop((stmt, at), from, (&state, initial), call, (parts, term), (outer, lets, starts))
+        }
 
         // In the equation, what a round is given are parameters.
         self.loops[at].inputs = (0..lead).map(|i| ctx[i].0).chain(state.slots.iter().map(|s| Some(s.0))).collect();
@@ -663,6 +709,7 @@ impl Elab<'_, '_> {
         let mut start = (here, result);
         let first = self.a.put(Var(bound.saturating_sub(1)))?;
         match head {
+            Head::Until(..) => unreachable!(),
             Head::While(..) => {}
             Head::Count(..) => {
                 start = self.paired((first, E::NAT), start)?;
@@ -700,6 +747,7 @@ impl Elab<'_, '_> {
         let next = (next, self.a.shift(result, up)?);
         let here_first = self.a.shift(first, up)?;
         let mut after = match head {
+            Head::Until(..) => unreachable!(),
             Head::While(..) => next.0,
             Head::Count(..) => {
                 let add = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[0];
@@ -754,6 +802,7 @@ impl Elab<'_, '_> {
         self.starts.truncate(starts);
 
         let start = match head {
+            Head::Until(..) => unreachable!(),
             Head::While(..) => (initial, state.ty),
             Head::Count(..) => { let zero = self.a.put(Zero)?; self.paired((zero, E::NAT), (initial, state.ty))? }
             Head::CountBy(_, (_, ty), by) => {
@@ -762,6 +811,32 @@ impl Elab<'_, '_> {
             }
             Head::Each(_, _, list) => self.paired(list, (initial, state.ty))?,
         };
+        let run = self.running(call, 0)?.0;
+        self.a.put(App(run, start.0))
+    }
+
+    /// The equation of a loop over `&mut from` that can be left early, and what
+    /// the loop gives. It asks `from` for the next one, so it holds for any.
+    fn until_loop(&mut self, (stmt, at): (s::StmtId, usize), from: Typed, (state, initial): (&State, E), call: Typed,
+        (mut parts, term): (Vec<Typed>, E), (outer, lets, starts): (usize, usize, usize)) -> Result<E>
+    {
+        let name = if let s::Stmt::For { iter, .. } = self.ast[stmt].kind && let Some(from) = self.marked(iter) && let X::Path(p) = &self.ast[from].kind && let [x] = p.as_slice() { Some(x.kind) } else { None };
+        self.loops[at].inputs = std::iter::once(name).chain(state.slots.iter().map(|s| Some(s.0))).collect();
+        self.ctx.push((name, from.1));
+        let input = self.enter(state, outer)?;
+        let bound = (self.ctx.len() - outer) as u32;
+        let known = (self.a.put(Refl(call.1, call.0))?, self.a.put(Id(call.1, call.0, term))?);
+        parts.extend([call, known]);
+        for p in &mut parts { *p = (self.a.shift(p.0, bound)?, self.a.shift(p.1, bound)?) }
+        let first = (self.a.put(Var(bound - 1))?, self.a.shift(from.1, bound)?);
+        parts.extend([first, self.pack_named(&input)?]);
+        let (proof, ty) = self.known_call(SOURCE, "Source::until_unfold", &parts)?;
+        let (proof, ty) = (self.a.zonk(proof)?, self.a.zonk(ty)?);
+        let ty = self.a.beta(ty)?;
+        self.equation(at, outer, (proof, ty))?;
+        self.lets.truncate(lets);
+        self.starts.truncate(starts);
+        let start = self.paired(from, (initial, state.ty))?;
         let run = self.running(call, 0)?.0;
         self.a.put(App(run, start.0))
     }
@@ -778,7 +853,7 @@ impl Elab<'_, '_> {
     /// place, and leaves there what is left then.
     pub(super) fn source_loop(&mut self, stmt: s::StmtId, from: Index, capture: SymId, body: Index, slots: &mut [usize], d: usize) -> Result<()> {
         if self.ends_early(body).is_some() {
-            let (inner, head) = self.answers_of(from, capture, body, slots, d)?;
+            let (inner, head) = self.until(from, capture, body, slots, d)?;
             let state = self.pack_named(&inner)?.1;
             let result = self.library_loop(stmt, head, body, &inner, None, d + 1)?;
             return self.unpack((result, state), &inner, slots)
@@ -790,19 +865,14 @@ impl Elab<'_, '_> {
         self.give(&place, ended, slots, d)
     }
 
-    /// The same if the body can leave the loop. Then it goes over the answers of
-    /// `next`, the last of them `None`, each with what is left after it. That
-    /// is what `from` is in the next round, so it is a variable of the loop.
-    pub(super) fn answers_of(&mut self, from: Index, capture: SymId, body: Index, slots: &[usize], d: usize) -> Result<(Vec<usize>, Head)> {
-        let (place, given, item) = self.source(from, body, slots, d)?;
+    /// The same if the body can leave the loop. Then it asks for one after the
+    /// other, and what is left is the last value of `from`.
+    pub(super) fn until(&mut self, from: Index, capture: SymId, body: Index, slots: &[usize], d: usize) -> Result<(Vec<usize>, Head)> {
+        let (place, [_, _, source, value], item) = self.source(from, body, slots, d)?;
         let mut inner = self.assigned(vec![body], slots)?;
         inner.push(place.root(slots));
         let inner = slots.iter().copied().filter(|&id| inner.contains(&id) && self.shown(id) && self.lets[id].0 != Some(capture)).collect();
-        let answers = self.library_call(SOURCE, "Source::answers", &given, true)?;
-        let list = self.a.whnf(self.module, answers.1, d)?;
-        let answer = *self.a.head_args(list).1.first().ok_or("expected List")?;
-        self.taken = Some(leave::Taken { from, capture, item, depth: self.ctx.len() });
-        Ok((inner, Head::Each(capture, answer, answers)))
+        Ok((inner, Head::Until(capture, item, from, value, source)))
     }
 
     /// The place, what the library's functions about it are given, and what

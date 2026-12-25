@@ -27,6 +27,8 @@ const COMPARE: u8 = 5;
 const PREFIX: u8 = 13;
 const UPDATE: u8 = 14;
 const ATOM: u8 = 15;
+/// A list where something else is expected that is made from one.
+const LITERAL: &str = "[…]";
 
 /// The power of an operator, and those of its operands.
 fn powers(op: &str) -> (u8, u8, u8) {
@@ -705,6 +707,7 @@ impl<'a> Printer<'a> {
         }
         if let Some(found) = self.joined(t) { return found }
         if let Some(found) = self.element(t) { return found }
+        if !self.full && let Some(found) = self.made_from_list(t, known) { return found }
         if let Some(text) = self.counted(t) { return (ATOM, text) }
         if known && let Some((declared::NUMERAL, args)) = self.operation(t)
             && let Some(n) = self.a.words(self.a.get(args[0])) && !matches!(n[..], [] | [1]) {
@@ -852,8 +855,13 @@ impl<'a> Printer<'a> {
             }
             two_types::TIMES => {
                 let (own, l, r) = powers(symbol);
-                // The matrix in `2 * A` tells what type the 2 has.
-                let [p, q] = [x, y].map(|x| self.is_number(x));
+                // The matrix in `2 * A` tells what type the 2 has. For `1 * x` with a
+                // vector `x`, it doesn't tell how many rows the 1 has.
+                let n = args.len();
+                let told = |own: usize, other: usize| (0..n - 2).all(|i| !self.mentions(signature.domains[own], (own - 1 - i) as u32)
+                    || self.determines(signature.domains[other], (other - 1 - i) as u32));
+                let (first, second) = (told(n - 2, n - 1), told(n - 1, n - 2));
+                let (p, q) = (first && self.is_number(x), second && self.is_number(y));
                 let (x, y) = (self.term(x, l, p), self.term(y, r, q));
                 (own, format!("{x} {symbol} {y}"))
             }
@@ -881,7 +889,7 @@ impl<'a> Printer<'a> {
                 } else { None };
                 let bound = self.term(x, COMPARE + 1, true);
                 let start = self.scope.len();
-                let used = self.mentions(body, 0);
+                let used = proof.map_or_else(|| self.mentions(body, 0), |(_, inner)| self.mentions(inner, 0) || self.mentions(inner, 1));
                 let name = self.bind(self.hint(y), E::NAT, used);
                 let body = if let Some((test, inner)) = proof { self.knowing(test, inner, COMPARE + 1) } else { Some(self.term(body, COMPARE + 1, false)) };
                 self.scope.truncate(start);
@@ -1035,7 +1043,7 @@ impl<'a> Printer<'a> {
     /// Whether this is a call of something without a name, as the lemmas of
     /// `omega` are.
     fn is_nameless(&mut self, mut t: E) -> bool {
-        while let Lam(_, body) = self.a.get(t) { t = body; }
+        while let Lam(_, body) | MkSquash(_, body) = self.a.get(t) { t = body; }
         match self.a.head_of(t) {
             Global(id, _) => self.name(id).is_none() && self.m.arith_op(id).is_none() && self.m.projection(id).is_none(),
             Meta(_) => true,
@@ -1106,7 +1114,7 @@ impl<'a> Printer<'a> {
             .find(|x| self.is(id, "std::num::nat", x.0) && plain(x.2)) {
             return Some((op.1, vec![x, y]))
         }
-        if let Some((op, given)) = self.meant(t) && !matches!(op, "count" | "[]") {
+        if let Some((op, given)) = self.meant(t) && !matches!(op, "count" | "[]" | LITERAL) {
             let kind = match op {
                 "+" => Some(Binary::Add), "-" if given.len() == 2 => Some(Binary::Sub), "*" => Some(Binary::Mul),
                 "/" => Some(Binary::Div), "%" => Some(Binary::Rem), "<" => Some(Binary::Lt), "<=" => Some(Binary::Le),
@@ -1153,9 +1161,10 @@ impl<'a> Printer<'a> {
         if let Some(found) = &self.meanings { return found.clone() }
         let m = self.m;
         let mut found: HashMap<u32, Vec<Meaning>> = HashMap::default();
-        let symbols = operators::OPERATORS.into_iter().chain([("count", "Position", "position"), ("[]", "Index", "get")]);
+        let symbols = operators::OPERATORS.into_iter().chain([("count", "Position", "position"), ("[]", "Index", "get"), (LITERAL, "FromList", "from_list")]);
         for (symbol, class, method) in symbols {
-            let Some(class) = m.library(operators::HOME, &format!("Operator::{class}")) else { continue };
+            let home = if symbol == LITERAL { loops::LIST } else { operators::HOME };
+            let Some(class) = m.library(home, &format!("Operator::{class}")) else { continue };
             let family = &m.families[&class];
             let Some(field) = family.projections.iter().position(|p| p == method) else { continue };
             let ids: Vec<_> = m.instances.candidates(std::iter::once(instance::Head::Global(class))
@@ -1306,6 +1315,8 @@ impl<'a> Printer<'a> {
             let mut given = found.split_off(x.params);
             // `xs[i]` can have a proof that is made of the one that the instance gets.
             if x.symbol == "[]" && given.last() == Some(&None) { given.pop(); }
+            // Nor does it matter how one knows that a list fits.
+            if x.symbol == LITERAL { given.truncate(1); }
             let Some(given) = given.into_iter().collect() else { continue };
             return Some((x.symbol, given))
         }
@@ -1452,6 +1463,21 @@ impl<'a> Printer<'a> {
         let of = self.a.head_args(ty).1;
         of.iter().any(|&x| matches!(self.a.head_of(x), Global(id, _) if self.m.names_type(id)
             && !given.iter().any(|&y| matches!(self.a.head_of(y), Global(other, _) if other == id))))
+    }
+
+    /// `[a, b]`, for something else that is made from this list. Its type says
+    /// what it is, so where nothing tells that, `([a, b]: T)`.
+    fn made_from_list(&mut self, t: E, known: bool) -> Option<(u8, String)> {
+        let (LITERAL, given) = self.meant(t)? else { return None };
+        let mut rest = given[0];
+        while let Some([_, tail]) = self.constructed(rest, "List", "Cons").as_deref() { rest = *tail; }
+        self.constructed(rest, "List", "Nil")?;
+        let ty = if known { None } else { Some(self.type_of(t)?) };
+        let text = if rest == given[0] { "[]".into() } else {
+            let (Global(id, _), args) = self.a.head_args(given[0]) else { return None };
+            self.list(id, &args, true)?.1
+        };
+        Some((ATOM, match ty { Some(ty) => format!("({text}: {})", self.term(ty, 0, false)), None => text }))
     }
 
     /// `xs[i]`, if reading that gives the same term.
