@@ -15,7 +15,7 @@ import self::right;
 
 theorem region16: Region(16) { Region::mk(by omega, by omega) }
 
-theorem small16: (16: u64).toNat() <= pow(2, 53) { le_of_leb(_, _, Refl()) }
+theorem small16: (16: u64).toNat() <= pow(2, 52) { le_of_leb(_, _, Refl()) }
 
 theorem room16({ n: Nat }, long: n = 8192): 512 * (16: u64).toNat() <= n { by omega }
 

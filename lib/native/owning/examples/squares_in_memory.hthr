@@ -149,7 +149,7 @@ namespace Native {
 }
 
 // # With a room of 32 KiB
-theorem fixed_new_is_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count), small: count.toNat() <= pow(2, 53), low: mem.len() < pow(2, 64)): Native::Owning::Squares::New(fixed_new(count, mem, room, region, small)) {
+theorem fixed_new_is_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count), small: count.toNat() <= pow(2, 52), low: mem.len() < pow(2, 64)): Native::Owning::Squares::New(fixed_new(count, mem, room, region, small)) {
     have fits: (Fixed::new(mem, room, region, small)).room.pages.words.len() = mem.len() := Native::Owning::Blocks::fixed_long(mem, room, region, small);
     ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), fits, low), Fixed::begins(mem, room, region, small)⟩
 }
@@ -160,7 +160,7 @@ theorem room_fits(mem: List<u64>, long: mem.len() = 2048): mem.len() < pow(2, 64
 
 theorem region_4: Region(4) { Native::Owning::Blocks::some_pages(4, by omega, by omega) }
 
-theorem small_4: (4: u64).toNat() <= pow(2, 53) { by omega }
+theorem small_4: (4: u64).toNat() <= pow(2, 52) { by omega }
 
 fn room_4(mem: List<u64>, long: mem.len() = 2048) → Fixed(4) { fixed_new(4, mem, room_enough(mem, long), region_4, small_4) }
 
@@ -199,11 +199,11 @@ namespace Native {
 
             fn passes_room → Passing((mem: List<u64>) → mem.len() = 2048 → u64 → u64 → Answer, in_is.params, in_is.ways) { Passing::takes(List<u64>, [Buf], |mem| (mem, ()), _, _, _, |mem| Passing::knows(mem.len() = 2048, _, _, _, |_| Passing::takes(u64, [W], |n| (n, ()), _, _, _, |_| Passing::takes(u64, [W], |k| (k, ()), _, _, _, |_| Passing::gives(Answer, _, answer))))) }
 
-            theorem new_returns(p: Program(), h: LinkedCode(_, _, fixed_new::native, p), count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count), small: count.toNat() <= pow(2, 53), low: mem.len() < pow(2, 64)): Returns(p)(fixed_new::native.routine, (count, (mem, ())), Inl((words_of(fixed_new(count, mem, room, region, small)), ()))) { runs(fixed_new::native, p, h)(count, ((), ()), mem, (low, ()), room, region, small) }
+            theorem new_returns(p: Program(), h: LinkedCode(_, _, fixed_new::native, p), count: u64, mem: List<u64>, room: 512 * count.toNat() <= mem.len(), region: Region(count), small: count.toNat() <= pow(2, 52), low: mem.len() < pow(2, 64)): Returns(p)(fixed_new::native.routine, (count, (mem, ())), Inl((words_of(fixed_new(count, mem, room, region, small)), ()))) { runs(fixed_new::native, p, h)(count, ((), ()), mem, (low, ()), room, region, small) }
 
             theorem square_returns(p: Program(), h: LinkedCode(_, _, square_on::native, p), count: u64, m: Fixed(count), new: New(m), n, k: u64): Returns(p)(new_is, (count, (words_of(m), (n, (k, ())))), put_words((square_on(count, m, new, n, k)).fst, words_of((square_on(count, m, new, n, k)).snd))) { runs(square_on::native, p, h)(count, ((), ()), m, (new.left, ()), new, n, ((), ()), k, ((), ())) }
 
-            theorem in_returns(p: Program(), there: p(in_is) == Some(in_code), one: LinkedCode(_, _, fixed_new::native, p), two: LinkedCode(_, _, square_on::native, p), mem: List<u64>, room: 512 * (4: u64).toNat() <= mem.len(), region: Region(4), small: (4: u64).toNat() <= pow(2, 53), low: mem.len() < pow(2, 64), new: New(fixed_new(4, mem, room, region, small)), n, k: u64): Returns(p)(in_is, (mem, (n, (k, ()))), answer((square_on(4, fixed_new(4, mem, room, region, small), new, n, k)).fst)) {
+            theorem in_returns(p: Program(), there: p(in_is) == Some(in_code), one: LinkedCode(_, _, fixed_new::native, p), two: LinkedCode(_, _, square_on::native, p), mem: List<u64>, room: 512 * (4: u64).toNat() <= mem.len(), region: Region(4), small: (4: u64).toNat() <= pow(2, 52), low: mem.len() < pow(2, 64), new: New(fixed_new(4, mem, room, region, small)), n, k: u64): Returns(p)(in_is, (mem, (n, (k, ()))), answer((square_on(4, fixed_new(4, mem, room, region, small), new, n, k)).fst)) {
                 let r = square_on(4, fixed_new(4, mem, room, region, small), new, n, k);
                 returns_right(p, in_is, in_code, there, (mem, (n, (k, ()))), answer(r.fst), in_goes(Returns(p), mem, words_of(fixed_new(4, mem, room, region, small)), n, k, r.fst, words_of(r.snd), new_returns(p, one, 4, mem, room, region, small, low), square_returns(p, two, 4, fixed_new(4, mem, room, region, small), new, n, k)))
             }

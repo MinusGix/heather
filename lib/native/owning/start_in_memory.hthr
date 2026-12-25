@@ -129,7 +129,7 @@ namespace Native {
                 found: q(start_is(name, args, ks)) == Some(code_)
             }
 
-            theorem heap_made(q: Program(), new_: LinkedCode(_, _, fixed_new::native, q), count: u64, mem: List<u64>, room: 512 * BitVec::toNat(count) <= mem.len(), region: Region(count), small: BitVec::toNat(count) <= pow(2, 53), low: mem.len() < pow(2, 64)): Does_so(Returns(q), fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value((fixed_new(count, mem, room, region, small)).room.pages.words)]) { ⟨(count, (mem, ())), ⟨Inl(((fixed_new(count, mem, room, region, small)).room.pages.words, ())), ((Refl(), Refl()), runs(fixed_new::native, q, new_)(count, ((), ()), mem, (low, ()), room, region, small))⟩⟩ }
+            theorem heap_made(q: Program(), new_: LinkedCode(_, _, fixed_new::native, q), count: u64, mem: List<u64>, room: 512 * BitVec::toNat(count) <= mem.len(), region: Region(count), small: BitVec::toNat(count) <= pow(2, 52), low: mem.len() < pow(2, 64)): Does_so(Returns(q), fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value((fixed_new(count, mem, room, region, small)).room.pages.words)]) { ⟨(count, (mem, ())), ⟨Inl(((fixed_new(count, mem, room, region, small)).room.pages.words, ())), ((Refl(), Refl()), runs(fixed_new::native, q, new_)(count, ((), ()), mem, (low, ()), room, region, small))⟩⟩ }
 
             theorem types_count(ks: List<Lent>): lent_types(ks).len() == ks.len() { len_map(ks, Ty::thing) }
 
@@ -207,7 +207,7 @@ namespace Native {
             }
 
             // **The program does what `main` says, or it ends early.**
-            theorem start_right(u: Uses, p, q: Program(), G: Plans(), step_: Step_of(fixed_code_of(u), p, q, G), count: u64, main, name: Nat, args: Bool, ks: List<Lent>, at_: Nat, s: Starts(u, q, count, main, name, args, ks, at_), plan: G(main) == Some(Nil), mem: List<u64>, room: 512 * BitVec::toNat(count) <= mem.len(), region: Region(count), small: BitVec::toNat(count) <= pow(2, 53), low: mem.len() < pow(2, 64), v: Vals(args_types(args, ks)), x: Left([back_types(true, ks)]), ran: Returns(p)(main_is(main, args, ks), v, x)):
+            theorem start_right(u: Uses, p, q: Program(), G: Plans(), step_: Step_of(fixed_code_of(u), p, q, G), count: u64, main, name: Nat, args: Bool, ks: List<Lent>, at_: Nat, s: Starts(u, q, count, main, name, args, ks, at_), plan: G(main) == Some(Nil), mem: List<u64>, room: 512 * BitVec::toNat(count) <= mem.len(), region: Region(count), small: BitVec::toNat(count) <= pow(2, 52), low: mem.len() < pow(2, 64), v: Vals(args_types(args, ks)), x: Left([back_types(true, ks)]), ran: Returns(p)(main_is(main, args, ks), v, x)):
                 Exists<Vals(back_types(true, ks))>(|r| Pair<Returns(q)(start_is(name, args, ks), (mem, v), Inl(r)), Or<x == Inl(r), Ends_early(ks, at_, x, r, Too_little(p, main, args, ks, count, v))>>)
             {
                 let D = Returns(q);

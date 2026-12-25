@@ -296,9 +296,11 @@ fn lsp_and_heather_check_agree_on_good_and_broken_files() {
         let uri = uri_of(path);
         client.open(&uri, &text);
         let diags = client.diagnostics(&uri);
+        // Both have the same warnings.
+        let warned = String::from_utf8_lossy(&out.stderr).matches(": warning: ").count();
         assert!(
-            diags.is_empty(),
-            "LSP disagreed with heather check on good file {}: {diags:?}",
+            diags.len() == warned && diags.iter().all(|d| d["severity"] == 2),
+            "LSP disagreed with heather check on good file {}, with {warned} warnings: {diags:?}",
             path.display()
         );
         client.close(&uri);
@@ -1198,6 +1200,33 @@ fn a_text_with_values_uses_its_import() {
     let found = client.diagnostics(&uri);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!((&found[0]["code"], &found[0]["range"]["start"]["line"]), (&json!("unused-import"), &json!(1)));
+}
+
+/// What `heather check` warns about, the editor shows too, and each place once.
+#[test]
+fn a_call_without_its_brackets_is_a_warning() {
+    let dir = temp_dir("brackets");
+    fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.hthr");
+    let source = "\
+struct Two { left: Nat, right: Nat }
+fn Point -> Type { Two }
+fn Two::sum(t: Two) -> Nat { t.left }
+namespace Two(t: Point()) {
+    fn first -> Nat { t.sum }
+    fn second -> Nat { t.sum() }
+}
+";
+    fs::write(&main, source).unwrap();
+    let uri = uri_of(&main);
+    let mut client = LspClient::start_in(&dir);
+    client.open(&uri, source);
+    let found: Vec<_> = client.diagnostics(&uri).iter()
+        .map(|d| (d["severity"].as_u64().unwrap(), d["range"]["start"]["line"].as_u64().unwrap(), d["message"].as_str().unwrap().to_owned())).collect();
+    assert_eq!(found, [
+        (2, 3, "`Point` is a value and takes nothing: write `Point`".to_owned()),
+        (2, 4, "`sum` is a function: write `t.sum()`".to_owned()),
+    ]);
 }
 
 #[test]

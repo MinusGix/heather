@@ -717,13 +717,16 @@ impl<'w> Walk<'w> {
         if self.bool_taut { let _ = attempt(self.m, self.load, |m| m.register_bool_taut().map_err(invalid)); }
         thin(&mut state.checkpoints);
         let checked = state.roots.iter().filter(|r| !r.failed).count();
+        // The parameters of a `namespace` are read again for each declaration in it.
+        let mut told = BTreeSet::new();
+        diagnostics.retain(|d| d.severity != Severity::Warning || told.insert((d.span.start, d.span.end)));
         Ok(Outcome { state, diagnostics, checked, stopped: self.stop.asked() })
     }
 
     fn placed(&self, diagnostics: &[(usize, Diagnostic)]) -> impl Iterator<Item = Diagnostic> {
         diagnostics.iter().map(|(root, d)| {
             let by = self.infos[*root].span.start;
-            Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() }
+            Diagnostic { span: s::Span { start: d.span.start.wrapping_add(by), end: d.span.end.wrapping_add(by) }, ..d.clone() }
         })
     }
 
@@ -741,6 +744,8 @@ impl<'w> Walk<'w> {
         let info = &infos[i];
         self.bool_taut |= info.name == "bool_taut";
         let (count, loaded) = (self.m.len(), self.load.slots().to_vec());
+        // Some can be left from another question.
+        self.m.take_warnings();
         let limited = Stop { deadline: limit.map(|d| Instant::now() + d), ..self.stop.clone() };
         let too_long = |what: &str| Diagnostic::error(info.span, format!("checking `{}` hit the {what} limit; edit it to try again", info.name));
         let answer = if start.skip.contains(&info.token_hash) { Err(vec![too_long("memory or time")]) } else {
@@ -763,19 +768,23 @@ impl<'w> Walk<'w> {
             Ok(batch) => (batch, vec![]),
             Err(found) => (self.leave_out(i)?, found),
         };
+        let failed = !found.is_empty();
+        let said = self.m.take_warnings().into_iter().filter(|_| !failed)
+            .map(|w| Diagnostic { span: w.span(), severity: Severity::Warning, message: w.message(self.text) });
         if self.stop.asked() { return Ok(None) }
         let slot_delta = self.m.len().saturating_sub(count);
         let (stmt_known, stmt_hash) = if info.is_theorem && slot_delta == 1 { statement(self.m, &batch) } else { (None, None) };
         Ok(Some(CachedRoot {
             token_hash: info.token_hash, raw_hash: info.raw_hash, sig_hash: info.sig_hash, is_theorem: info.is_theorem,
             stmt_known, stmt_hash, slot_delta,
-            failed: !found.is_empty(),
+            failed,
             loaded_changed: self.load.slots() != loaded.as_slice(),
-            diagnostics: found.into_iter().map(|d| {
+            diagnostics: found.into_iter().chain(said).map(|d| {
                 let inside = |j: &usize| { let at = self.infos[*j].span; at.start <= d.span.start && d.span.end <= at.end };
                 let root = Some(i).filter(inside).or_else(|| (0..i).find(inside)).unwrap_or(i);
                 let by = self.infos[root].span.start;
-                (root, Diagnostic { span: s::Span { start: d.span.start.saturating_sub(by), end: d.span.end.saturating_sub(by) }, ..d })
+                // The parameters of a `namespace` are before the first one, and in none.
+                (root, Diagnostic { span: s::Span { start: d.span.start.wrapping_sub(by), end: d.span.end.wrapping_sub(by) }, ..d })
             }).collect(),
             pointed_at: false,
         }))

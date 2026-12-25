@@ -16,6 +16,7 @@ import self::memory;
 import self::memory_says;
 import self::heap_in_code;
 import self::items;
+import self::item_places;
 import self::packed;
 import native::program;
 import native::native::{ Linked };
