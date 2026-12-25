@@ -205,7 +205,7 @@ need a recurrence, which can be made from the code as in §4, and there with a p
 
 ### The programs of the race
 
-The [race](../../bench/README.md) has 40 programs, and none was written for this. **For 31 of them Heather finds the time by itself**, among them SHA-256, the Levenshtein distance and base64. These have it in a file beside the program:
+The [race](../../bench/README.md) has 42 programs, and none was written for this. **For 33 of them Heather finds the time by itself**, among them SHA-256, the Levenshtein distance and base64. These have it in a file beside the program:
 
 | Program | At most, as the code is read | |
 | --- | --- | --- |
@@ -216,6 +216,7 @@ The [race](../../bench/README.md) has 40 programs, and none was written for this
 | [going through JSON](../../bench/programs/json_scan/time.hthr) | `68 * n + 3` | three loops that share the `n` bytes |
 | [a merge](../../bench/programs/merge/time.hthr) | `11 * len(xs) + 11 * len(ys) + 15`, and 8 in place of 11 after the optimizer | each round is paid by the list that it takes a word from |
 | [is it UTF-8?](../../bench/programs/utf8_valid/time.hthr) | `37 * n + 1` | a round goes past one to four bytes |
+| [unpacking LZ4](../../bench/programs/lz4/time.hthr) | `8 * m + 29 * n + 1` | `n` bytes to read, and room for `m`. Five loops, and both the input and the output pay |
 | [finding a byte](../../bench/programs/find_byte/time.hthr) | `5 * find_byte(xs, n, c) + 4` | the answer is in the bound: it stops where the byte is |
 
 **What people ask is often simpler: does a search look at each byte only once?** That is a claim about each place `k`. So there is a [model that pays for place `k` only](../../lib/std/cost/native/visits.hthr), and the theorem holds for every `k`:
@@ -232,8 +233,7 @@ theorem looks_at_each_byte_once(k: ℕ): find_byte::native.cost_le(visits(k), λ
 | --- | --- |
 | `lower_bound`, `sieve` | Their rounds are `log₂ n`, or get shorter and shorter. Both have [a proof by hand](../../lib/std/cost/native/examples.hthr) |
 | `heapsort` | It is `n * log₂ n`: from a place, `sink` goes on to one more than twice as far |
-| `lz4` | A round copies as many bytes as a number says that it has read. The place in the output pays for that, and the search [doesn't get there yet](../../issues/times-that-are-still-by-hand.md) |
-| `find_word` | At each place where the first and the last byte fit, it compares the whole word. So `n * m`. Not looked into yet |
+| `find_word`, `grep_word` | At each place where the first and the last byte fit, `find_word` compares the whole word. So `n * m`. Neither is looked into yet |
 | `queens`, `quicksort` | They call themselves. A bound is a recurrence as for `fibonacci` |
 | `copy`, `kruskal` | `by read` makes no code for them without help |
 
@@ -260,9 +260,22 @@ There are at most `n` rounds outside, and each may have `n` inside. That gives `
 **How Heather does that:**
 
 1. *It goes through the code once, with sums in place of numbers.* The place after a string is `j + 1`, where `j` is open: it is where the inner loop stopped. Of `j` it is known that `i + 1 <= j` and `j < n`, and of the time that `spent <= before + 9 * (j - (i + 1)) + …` ([walk.hthr](../../lib/std/cost/native/paying/walk.hthr)).
-2. *At the end of each round there is one question:* does `spent <= before + 68 * (new i - old i)` follow? That is an inequality between sums, and [a small solver](../../lib/std/cost/native/paying/sums.hthr) answers it. It removes the newest open number again and again, until none is left.
-3. *The 68 is searched for,* from the innermost loop outwards, and also which variable pays ([find.hthr](../../lib/std/cost/native/paying/find.hthr)). In a merge it is `i` in some rounds and `j` in the others. The search proves nothing and needs no proof, since what it finds is checked in step 2.
+2. *At the end of each round there is one question:* does `spent <= before + 68 * (new i - old i)` follow? That is an inequality between sums, and [a small solver](../../lib/std/cost/native/paying/solver.hthr) answers it. It removes the newest open number again and again, until none is left.
+3. *The 68 is searched for,* from the innermost loop outwards, and also who pays ([find.hthr](../../lib/std/cost/native/paying/find.hthr)). The search proves nothing and needs no proof, since what it finds is checked in step 2.
 4. *That the check is right is a theorem,* once for all code ([right.hthr](../../lib/std/cost/native/paying/right.hthr)).
+
+**Several can pay.** `lz4` reads how many bytes to copy, and copies them:
+
+```heather
+for k in count { out[o + k] := xs[j + k]; }
+o := o + count;
+```
+
+How many rounds is that? Any number up to 2⁶⁴, as far as the code shows, since `count` comes from the input. But there is a test before it that so much room is left, and `o` moves on by `count`. So each byte of the *output* pays 8 for the round that fills it, and each byte of the *input* pays 29 for all the rest. The search starts with everybody who never goes back, here `i` and `o`, and lets one after the other pay as little as it can. In a merge it is `i` in some rounds and `j` in the others. That is the same search.
+
+**What was read is unknown, and something is known of it all the same** ([unknown.hthr](../../lib/std/cost/native/paying/unknown.hthr)). The compiled code computes `n - j` first and tests `j <= n` afterwards. If `j` is larger, the difference is some large number. So the walk keeps "if `j <= n`, then `d + j = n`", and looks at it again behind the test.
+
+**How much is that for the kernel?** All of it is one `Refl()`, and a theorem may take 10 million steps. `json_scan` takes 1.6 million, `utf8_valid` 5.1 and `lz4` 8.5. What counts is on how many ways one can get from the beginning to the end, since each is looked at by itself. In `lz4` there are three ways through the first length and three through the second, so nine to all that comes after. Each further `if` that changes what follows doubles the work ([an issue](../../issues/time-of-code-with-many-ways.md)).
 
 **A bound can have the answer in it.** `find_byte` stops where the byte is:
 
