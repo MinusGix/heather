@@ -33,6 +33,8 @@ import native::machine::called_back;
 import native::machine::target;
 import native::machine::parts;
 import native::machine::program;
+import native::machine::program_there;
+import native::machine::routine_there;
 import native::machine::given;
 import native::given;
 import native::entrance;
@@ -266,7 +268,7 @@ namespace Native {
         let better := Optimize::improved_part(i, x.part);
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(o.start(f), o.start), m.done, f.ways);
-        and_then(m.ok, and_then(pick_code(o.conv, o.sums, o.constants, better).fits, and_then(same(o.slots(f), m.done.slots), and_then(lines_give(Target::usual, lines)(x.code), and_then(Optimize::calls_no_more(i, x.part), calls_there(o.asks, cs, es, calls_in(better.code)))))))
+        and_then(m.ok, and_then(pick_code(o.conv, o.sums, o.constants, better).fits, and_then(same(o.slots(f), m.done.slots), and_then(and_then(leb(Succ(o.start(f) + x.code.len()), 2147483648), lines_give(lines)(x.code)), and_then(Optimize::calls_no_more(i, x.part), calls_there(o.asks, cs, es, calls_in(better.code)))))))
     }
 
     // Each byte is the instruction that stops a program.
@@ -407,9 +409,67 @@ namespace Native {
         }
     }
 
+    // ## Nothing is further away than a jump can go
+
+    fn placed_near(ps: List<Placed>) → Bool {
+        match ps {
+            [] => true,
+            [x, .._] with (rest) => and_then(leb(Succ(x.start), 2147483648), rest),
+        }
+    }
+
+    fn file_near(all: Contents) → Bool {
+        and_then(leb(Succ(doors(all) + entrances_size(all.entrances)), 2147483648), placed_near(all.placed))
+    }
+
+    theorem placed_near_at(ps: List<Placed>):
+        placed_near(ps) → (i: ℕ) → (x: Placed) → ps.get(i) = Some(x) → x.start < 2147483648
+    {
+        match ps {
+            [] => λ _ i x no => false_elim(none_is_some(_, no)),
+            [y, ..ps] with (ih) => λ h i x is_ => {
+                let two := both_true(_, _, h);
+                match i {
+                    0 =>
+                        eq_subst_r(λ(z: Placed) => z.start < 2147483648, some_same(_, _, is_), le_of_leb(_, _, two.fst)),
+                    i + 1 => ih(two.snd)(i, x, is_),
+                }
+            },
+        }
+    }
+
+    theorem lower_start(a, b, c, m: ℕ, h: a <= b, last: b + c < m): a < m { by omega }
+
+    theorem front_low(a, b, c, m: ℕ, h: a + b + c < m): a < m { by omega }
+
+    theorem below_last(a, b, m: ℕ, h: a <= b, last: b < m): a < m { by omega }
+
     // What is tested of all of them together.
     fn doors_fit(o: Layout, all: Contents) → Bool {
-        and_then(well_encoded(Target::usual, jumps(all)), and_then(none_guards(all, all.entrances), all_entrances_ok(o, routines(all), all.entrances)))
+        and_then(file_near(all), and_then(well_encoded(Target::usual, jumps(all)), and_then(none_guards(all, all.entrances), all_entrances_ok(o, routines(all), all.entrances))))
+    }
+
+    // Wherever a call goes, it isn't too far.
+    theorem starts_near(all: Contents, h: file_near(all), f: Routine): start_of(all, find(all, f), f) < 2147483648 {
+        let two := both_true(_, _, h);
+        have last: doors(all) + entrances_size(all.entrances) < 2147483648 := le_of_leb(_, _, two.fst);
+        have by_place: (x: Option<Placed>) → find(all, f) = x → start_of(all, x, f) < 2147483648 := λ x => match x {
+            Some(x) => λ is_ => placed_near_at(all.placed, two.snd)(_, x, is_),
+            None => λ _ => {
+                have calls: given_start(all.given)(in_front(all.tables).len(), f.name) < 2147483648 := {
+                    have inside: given_start(all.given)(in_front(all.tables).len(), f.name) <= in_front(all.tables).len() + given_bytes(all.given).len() :=
+                        eq_subst_l(λ(n: ℕ) => given_start(all.given)(in_front(all.tables).len(), f.name) <= in_front(all.tables).len() + n, Elf::length_same(given_bytes(all.given)), Bytes::given_inside(all.given)(in_front(all.tables).len(), f.name));
+                    lower_start(_, _, _, _, inside, last)
+                };
+                stranger_all(λ(n: ℕ) => n < 2147483648, f, λ _ => given_start(all.given)(in_front(all.tables).len(), f.name), entrance_start(all.entrances)(doors(all)), given_start(all.given)(in_front(all.tables).len(), f.name), λ _ => calls, λ e => below_last(_, _, _, Bytes::entrance_inside(all.entrances)(doors(all), e), last), calls)
+            },
+        };
+        by_place(_, Refl())
+    }
+
+    theorem tables_near(all: Contents, h: file_near(all)): all.tables.len() < 2147483648 {
+        have last: doors(all) + entrances_size(all.entrances) < 2147483648 := le_of_leb(_, _, both_true(_, _, h).fst);
+        Bytes::constants_first(all.tables, 2147483648, eq_subst_r(λ(n: ℕ) => n < 2147483648, Elf::length_same(in_front(all.tables)), front_low(_, _, _, _, last)))
     }
 
     theorem conv_behind(
@@ -490,6 +550,8 @@ namespace Native {
     theorem routine_there(
         i: Optimize::Improver, cs: List<Given>, es: List<Entrance>, own: Rights, base: Linear, o: Layout, x: Placed,
         h: PlacedAt(i, cs, es, own, base, o, x),
+        to: (f: Routine) → o.start(f) < 2147483648,
+        constants: o.constants.len() < 2147483648,
     ): RoutineThere(own, base, o, choose_plan(o.conv), Optimize::improved_part(i, x.part)) {
         let f := x.part.f;
         let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part));
@@ -497,13 +559,17 @@ namespace Native {
         let a := both_true(_, _, h.made_);
         let fits := both_true(_, _, a.snd);
         let b := both_true(_, _, fits.snd);
-        let c := lines_give_right(Target::usual, lines)(x.code, both_true(_, _, b.snd).fst);
-        have bytes: bytes_of_lines(lines) = x.code := c.snd;
+        let c := both_true(_, _, both_true(_, _, b.snd).fst);
+        have bytes: bytes_of_lines(lines) = x.code := lines_give_right(lines)(x.code, c.snd);
         have size: x.code.len() = built_size(m) :=
             Eq::trans(map_eq(λ(xs: List<u8>) => xs.len(), _, _, bytes), Elf::length_same(bytes_of_lines(lines)).symm.trans(size_bytes(lines).trans(routine_sized(_, m.done, f.ways))));
         have end: after_bytes(base, o.start(f) + built_size(m)) = after_bytes(after_bytes(base, o.start(f)), x.code.len()) :=
             Eq::trans(after_two(base, _, _), map_eq(after_bytes(after_bytes(base, o.start(f))), _, _, size.symm));
-        RoutineThere::mk(a.fst, fits.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, h.there.offers, _, lines, encoded_routine(_, m.done, f.ways), c.fst, eq_subst_l(λ(xs: List<u8>) => own.Holds(after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
+        have here: o.start(f) + built_size(m) < 2147483648 :=
+            eq_subst_l(λ(n: ℕ) => o.start(f) + n < 2147483648, size, le_of_leb(_, _, c.fst));
+        have good: well_encoded(Target::usual, lines) :=
+            Bytes::build_good(o.conv, o.sums, o.constants, choose_plan(o.conv), Optimize::improved_part(i, x.part), a.fst, Site::mk(o.start(f), o.start), Bytes::Site_near::mk(here, to, constants));
+        RoutineThere::mk(a.fst, fits.fst, same_sound(_, _, b.fst), RoutineAt::mk(code_there(own, Target::usual, h.there.offers, _, lines, encoded_routine(_, m.done, f.ways), good, eq_subst_l(λ(xs: List<u8>) => own.Holds(after_bytes(base, o.start(f)), xs), bytes, h.there.there)), low_at(_, _, end, low_end(_, _, h.there.low))))
     }
 
     struct Found(all: Contents, f: Routine, c: Code(f.ways, Table::of_list(f.params))) {
@@ -572,6 +638,7 @@ namespace Native {
         let t := Optimize::in_program(ok.rules, routines(all));
         let here :=
             λ(p: Part) => RoutineThere(own, base, layout_in(asks, all), choose_plan(layout_in(asks, all).conv), p);
+        have near: file_near(all) := both_true(_, _, ok.doors).fst;
         // The calls of each routine passed their test.
         have checked: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → program_of(Optimize::improved_parts(ok.rules, routines(all)))(f) = Some(c) → calls_there(asks, all.given, all.entrances, calls_in(c)) := λ f c found => {
             let was := before_better(t, routines(all), f, c, found);
@@ -585,7 +652,7 @@ namespace Native {
             λ f c found => {
                 let was := before_better(t, routines(all), f, c, found);
                 let x := found_is(all, f, was.code, was.found);
-                eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => here(Part::mk(f, c)), was.better, eq_subst_r(λ(p: Part) => here(Optimize::improved_part(t, p)), x.part, routine_there(t, all.given, all.entrances, own, base, _, x.x, placed_at(own, base, all, ok, there, _, x.x, x.is_))))
+                eq_subst_r(λ(c: Code(f.ways, Table::of_list(f.params))) => here(Part::mk(f, c)), was.better, eq_subst_r(λ(p: Part) => here(Optimize::improved_part(t, p)), x.part, routine_there(t, all.given, all.entrances, own, base, _, x.x, placed_at(own, base, all, ok, there, _, x.x, x.is_), starts_near(all, near), tables_near(all, near))))
             },
             λ f c found g in_ none => {
                 let was := before_better(t, routines(all), f, c, found);
@@ -604,7 +671,7 @@ namespace Native {
                 let o := layout_in(asks, all);
                 have among: has_entrance(e, all.entrances) :=
                     door_right(all.entrances, g, _, in_, e, is_)(both_true(_, _, checked(f, c, found)).snd);
-                let tests := both_true(_, _, ok.doors);
+                let tests := both_true(_, _, both_true(_, _, ok.doors).snd);
                 let rest := both_true(_, _, tests.snd);
                 let t1 := both_true(_, _, one_ok(o, routines(all), all.entrances, rest.snd, e, among));
                 let t2 := both_true(_, _, t1.snd);
