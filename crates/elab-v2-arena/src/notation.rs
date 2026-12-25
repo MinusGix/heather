@@ -25,8 +25,9 @@ const OTHER_KIND: &str = "the terms of a sum without proofs";
 /// What the parser calls `|x|`.
 const BARS: &str = "|x|";
 /// `xs ++ ys` is a call of the function, so the values say what its types are.
-/// The parser makes it a call of this, which nothing else can be named.
 pub(super) const JOINED: &str = "++";
+/// What the parser calls `xs ++ ys`.
+pub(super) const CONCAT: &str = "Concat";
 /// `Aᵀ`. The parser makes it a call, as for `xs ++ ys`.
 pub(super) const TRANSPOSED: &str = "ᵀ";
 const SYMBOLS: [&str; 13] = [POWER, "∑", "∏", WITHIN, JOINED, TRANSPOSED, two_types::TIMES, sets::MEMBER, "∪", "∩", "∖", sets::WITHIN, cast::UP];
@@ -114,7 +115,7 @@ impl Module {
 
     /// The function that `xs ++ ys` or `Aᵀ` calls, if `name` is one of these.
     pub(super) fn called_by(&self, name: &str) -> Result<Option<u32>> {
-        let Some(symbol) = [JOINED, TRANSPOSED].into_iter().find(|s| *s == name) else { return Ok(None) };
+        let symbol = match name { CONCAT => JOINED, TRANSPOSED => TRANSPOSED, _ => return Ok(None) };
         let mut ids = self.notations.iter().filter(|n| n.0 == symbol && self.knows(n.1)).map(|n| n.1);
         match (ids.next(), ids.next()) {
             (Some(id), None) => Ok(Some(id)),
