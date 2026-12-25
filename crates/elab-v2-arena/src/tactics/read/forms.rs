@@ -785,7 +785,7 @@ impl Reader<'_, '_, '_> {
             None => {}
         }
         // The length of a list that is known, such as a table, is counted at once.
-        let of_list = matches!(self.t.el.a.head_args(x).0, N::Global(id, _) if Some(id) == self.t.el.module.library("std::data::store::support", "len"));
+        let of_list = matches!(self.t.el.a.head_args(x).0, N::Global(id, _) if Some(id) == self.t.el.module.counts_lists());
         let view = if of_list && self.is_known(x)? { View::Number(x) } else { self.view(Exp { head: m.clone(), args: vec![] }, line)? };
         let have = match view {
             View::ToNat(n, x) => {

@@ -330,7 +330,7 @@ impl Elab<'_, '_> {
                     }
                     // For a type that is a parameter, its bounds have the methods.
                     if matches!(self.a.get(ty), Var(_)) && let Some(class) = self.bound_receiver(ty, field)?
-                        && let Some(op) = self.operation_of(class, (v, ty), (whole, *f), d)? {
+                        && let Some(op) = self.operation_of(class, (v, ty), (whole, *f), call || !args.is_empty(), d)? {
                         ensure(!decorated, "expected global")?;
                         return self.positional(op, args, types, lead, d);
                     }
@@ -341,6 +341,7 @@ impl Elab<'_, '_> {
                             if family.projections.iter().any(|s| s == field) {
                                 ensure(!decorated, "expected global")?;
                                 if self.module.record_info { self.note_member(f.span, id); }
+                                if call && args.is_empty() { self.warn(Wrong::OnField, whole, f.span) }
                                 return self.field_call((v, ty), field, args, types, whole, lead, d);
                             }
                             if !family.parents.is_empty()
@@ -348,6 +349,7 @@ impl Elab<'_, '_> {
                                     |_, f| f.projections.iter().any(|s| s == field))? {
                                 ensure(!decorated, "expected global")?;
                                 if self.module.record_info && let Global(id, _) = self.a.head_of(ty) { self.note_member(f.span, id); }
+                                if call && args.is_empty() { self.warn(Wrong::OnField, whole, f.span) }
                                 return self.field_call((parent, ty), field, args, types, whole, lead, d);
                             }
                             Some(family.owner.as_str())
@@ -366,7 +368,7 @@ impl Elab<'_, '_> {
                     // A method that stands beside its type goes before one from elsewhere.
                     let beside = |id| receiver_type.is_some_and(|owner| self.module.origin(owner) == self.module.origin(id));
                     if let Some(key) = &key && let Some(which) = self.being_defined(key) && !found.is_some_and(beside) {
-                        return match self.dot_itself((whole, h, *obj), which, head, args, types, explicit, d)? {
+                        return match self.dot_itself((whole, h, *obj), which, head, args, types, explicit, call, d)? {
                             Some(pair) => Ok(pair),
                             None => Err(self.itself(key, found).at(f.span)),
                         }
@@ -392,7 +394,7 @@ impl Elab<'_, '_> {
                             _ => self.no_method((v, written), field).at(f.span),
                         };
                         // What a type has itself goes before what its classes have.
-                        if let Some(class) = self.instance_receiver(written, field)? && let Some(op) = self.operation_of(class, (v, written), (whole, *f), d)? {
+                        if let Some(class) = self.instance_receiver(written, field)? && let Some(op) = self.operation_of(class, (v, written), (whole, *f), call || !args.is_empty(), d)? {
                             ensure(!decorated, "expected global")?;
                             return self.positional(op, args, types, lead, d);
                         }
@@ -554,6 +556,13 @@ impl Elab<'_, '_> {
             return self.positional((x, t), args, types, lead, d);
         }
         let id = global.unwrap();
+        if args.is_empty() && let Some(name) = match &self.ast[h].kind {
+            X::Project(_, f) => Some(f.span),
+            X::Path(p) => p.last().map(|n| n.span),
+            _ => None,
+        } { self.look_at_brackets(whole, name, id, receiver.is_some(), call) }
+        if call && !args.is_empty() && types.is_empty() && !decorated && receiver.is_none() && let X::Path(p) = &self.ast[h].kind
+            && brackets::RECEIVERS.load(std::sync::atomic::Ordering::Relaxed) { self.look_for_receiver(h, p, id, args, d) }
         self.proving = self.proves(id);
         let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
         let defaults =
@@ -682,9 +691,13 @@ impl Elab<'_, '_> {
     /// parameter that has its type.
     #[allow(clippy::too_many_arguments)]
     fn dot_itself(&mut self, (whole, h, before): (Index, Index, Index), which: usize, head: solve::Node, args: &[s::Node<s::Arg>],
-        types: &[s::Node<s::Arg>], explicit: bool, d: usize) -> Result<Option<(E, E)>>
+        types: &[s::Node<s::Arg>], explicit: bool, call: bool, d: usize) -> Result<Option<(E, E)>>
     {
         let Some(header) = self.measured.map(|m| m.header_of(which)).or(self.function.map(|f| f.0)) else { return Ok(None) };
+        if args.is_empty() && let X::Project(_, f) = &self.ast[h].kind {
+            let called = (!self.naming.is_some_and(|n| n.1 == "theorem")).then(|| Called::of(self.ast, header));
+            self.warn_brackets(whole, f.span, called, true, call)
+        }
         let domains = match self.measured.and_then(|m| m.group) {
             Some(group) => group.members[which].domains(),
             None => self.ctx[..header.params.len()].iter().map(|c| c.1).collect(),
@@ -992,7 +1005,7 @@ impl Elab<'_, '_> {
     }
 
     /// `x.f`, for an operation of a class at the type of `x`. A law isn't one.
-    fn operation_of(&mut self, (class, of): (E, E), (x, ty): (E, E), (whole, f): (Index, s::Name), d: usize) -> Result<Option<(E, E)>> {
+    fn operation_of(&mut self, (class, of): (E, E), (x, ty): (E, E), (whole, f): (Index, s::Name), called: bool, d: usize) -> Result<Option<(E, E)>> {
         let field = self.ast[f.kind];
         let Global(id, _) = self.a.head_of(of) else { return Ok(None) };
         let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field) else { return Ok(None) };
@@ -1002,7 +1015,9 @@ impl Elab<'_, '_> {
         let t = self.a.whnf(self.module, t, d)?;
         let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };
         self.a.attempt(self.module, ty, dom, true).map_err(|e| self.mismatch(e, dom, ty))?;
-        Ok(Some((self.a.put(App(g, x))?, self.a.sub(cod, x)?)))
+        let ty = self.a.sub(cod, x)?;
+        if !called && !matches!(self.a.get(ty), Pi(..)) { self.warn(Wrong::Missing, whole, f.span) }
+        Ok(Some((self.a.put(App(g, x))?, ty)))
     }
 
     /// `x.field(args)`, where the field can have arguments in braces, and names

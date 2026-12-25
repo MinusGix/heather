@@ -18,6 +18,12 @@ impl Module {
     /// `List::append`, which was `append`.
     pub(super) fn joins_lists(&self) -> Option<u32> { self.library(LIST, "List::append").or_else(|| self.library(LIST, "append")) }
 
+    /// `List::len`, which was `len`.
+    pub(super) fn counts_lists(&self) -> Option<u32> {
+        let home = "std::data::store::support";
+        self.library(home, "List::len").or_else(|| self.library(home, "len"))
+    }
+
     pub(super) fn show_class(&self) -> Option<u32> { self.library(HOME, "Show") }
 
     /// Whether an instance that gives a call of this says it with a name, as in
