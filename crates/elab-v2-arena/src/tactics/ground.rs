@@ -829,7 +829,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let old = self.el.a.get(x);
         let y = if self.is_fixed(x, s.from)? { x } else if let N::App(f, p) = old && self.carries(x)? {
             let g = self.swap_at(f, s, memo)?;
-            let q = self.carried(f, p, s)?;
+            // Its type can show `from` where the call has it in another form, and so keeps it.
+            let q = if g == f { p } else { self.carried(f, p, s)? };
             if (g, q) == (f, p) { x } else { self.el.a.put(N::App(g, q))? }
         } else {
             let node = old.map(|y, _| self.swap_at(y, s, memo))?;
