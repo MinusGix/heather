@@ -1,7 +1,7 @@
 # copy: the library's own copy
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One `rep movsb`, as in the C library, which gcc and rustc call.
@@ -11,8 +11,8 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
 | 16,384 | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) |
-| 524,288 | 0.07 (0.07–0.07) | 0.07 (0.07–0.07) | 0.07 (0.07–0.07) | 0.07 (0.07–0.07) |
-| 16,777,216 | 0.26 (0.24–0.26) | 0.26 (0.26–0.26) | 0.26 (0.25–0.26) | 0.26 (0.26–0.26) |
+| 524,288 | 0.07 (0.07–0.07) | 0.07 (0.07–0.07) | 0.07 (0.06–0.07) | 0.07 (0.06–0.07) |
+| 16,777,216 | 0.24 (0.23–0.25) | 0.26 (0.25–0.26) | 0.24 (0.24–0.26) | 0.25 (0.23–0.26) |
 | instructions | 1.11 | 0.09 | 0.09 | 0.09 |
 | bytes of code | 127 | 5 | 5 | 12 |
 
@@ -26,9 +26,17 @@ import std::data::list::copied;
 fn copy(to, from: List<u8>) → List<u8> { copy_over(to, from) }
 
 // What both have comes from `from`, and what is past its end stays as it was.
-theorem copy_copies(to, from: List<u8>, k: Nat, there: k < len(to), some: k < len(from)): nth(copy(to, from), k) == nth(from, k) { copied_at(to, from, k, there, some) }
+theorem copy_copies(
+    to, from: List<u8>, k: ℕ,
+    there: k < to.len(),
+    some: k < from.len(),
+): copy(to, from).get(k) = from.get(k) {
+    copied_at(to, from, k, there, some)
+}
 
-theorem copy_keeps(to, from: List<u8>, k: Nat, past: len(from) <= k): nth(copy(to, from), k) == nth(to, k) { copied_past(to, from, k, past) }
+theorem copy_keeps(to, from: List<u8>, k: ℕ, past: from.len() <= k): copy(to, from).get(k) = to.get(k) {
+    copied_past(to, from, k, past)
+}
 ```
 
 ## C

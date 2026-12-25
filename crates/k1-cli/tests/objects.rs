@@ -208,9 +208,9 @@ fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= to.len(), fits: n.toNa
     out.items
 }
 fn odds → List<u16> { [1, 3, 5, 7, 65535] }
-fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
-fn the_odds(n: u64) → List<u16> { odds() }
-fn odd_or(xs: List<u16>, some: 5 <= xs.len(), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
+fn odd(i: u64, small: i.toNat() < 5) → u16 { odds[i] }
+fn the_odds(n: u64) → List<u16> { odds }
+fn odd_or(xs: List<u16>, some: 5 <= xs.len(), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds[i] } else { xs[i] } }
 fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
 // Each constant takes another way: a word as its factor, one of 65 bits, and a shift first.
 fn tenth(x: u64) → u64 { x / 10 }
@@ -1037,7 +1037,7 @@ import std::data::list::copied;
 fn over(to, from: List<u8>) → List<u8> { copy_over(to, from) }
 fn small → List<u8> { [5, 6, 255] }
 fn twice(to, from: List<u8>, a, b: u8) → List<u8> {
-    let first := copy_over(to, small());
+    let first := copy_over(to, small);
     let c := a * b;
     let mut out := copy_over(first, from);
     if h: 0 < out.len() { out[0] := out[0] + c + a; }
@@ -1103,12 +1103,12 @@ fn down(xs: List<u64>, n: u64) → List<u64> decreases n.toNat() {
     }
 }
 fn small → List<u8> { [5, 6, 255] }
-fn or_small(xs: List<u8>, b: Bool) → List<u8> { if b { small() } else { xs } }
-fn at(i: u64) → u8 { if h: i.toNat() < 3 { small()[i] } else { 0 } }
+fn or_small(xs: List<u8>, b: Bool) → List<u8> { if b { small } else { xs } }
+fn at(i: u64) → u8 { if h: i.toNat() < 3 { small[i] } else { 0 } }
 fn at::native → Native(at) { by read }
 register native at::native;
 fn odds → List<u16> { [1, 3, 5, 7, 65535] }
-fn odd(i: u64, h: at(i) == 6) → u16 { if h: i.toNat() < 5 { odds()[i] } else { 0 } }
+fn odd(i: u64, h: at(i) == 6) → u16 { if h: i.toNat() < 5 { odds[i] } else { 0 } }
 "#;
 const CHOSEN_CALLER: &str = r#"
 #define _GNU_SOURCE
@@ -1205,10 +1205,10 @@ const BEGINNINGS: &str = r#"
 import std::word;
 fn sixteen → List<u8> { b"0123456789abcdef" }
 fn twenty → List<u8> { b"0123456789abcdefghij" }
-fn first(i: u64, h: i.toNat() < 16) → u8 { let xs := sixteen(); xs[i] }
+fn first(i: u64, h: i.toNat() < 16) → u8 { let xs := sixteen; xs[i] }
 fn both(i, j: u64, h: i.toNat() < 20, g: j.toNat() < 16) → u8 {
-    let long := twenty();
-    let short := sixteen();
+    let long := twenty;
+    let short := sixteen;
     let a: u8 := long[i];
     let b: u8 := short[j];
     if a == b { 0 } else { a - b }
@@ -1247,7 +1247,7 @@ fn only_what_changed_is_compiled_again() {
     // Answers are kept from one run of the tests to the next, so each run has a number of its own that nobody has asked about.
     let own = 1_000_000 + std::time::UNIX_EPOCH.elapsed().unwrap().subsec_nanos();
     let (short, long) = (format!("agains {own}"), format!("a text that is longer than the other one {own}"));
-    let program = |text: &str, factor: u32| format!("import std::word;\nfn text → List<u8> {{ b\"{text}\" }}\nfn letter(i: u64, h: i.toNat() < 5) → u8 {{ let xs := text(); xs[i] }}\nfn times(x: u64) → u64 {{ x * {factor} + 990017 }}\nfn plus(x: u64) → u64 {{ x / 990013 }}\n");
+    let program = |text: &str, factor: u32| format!("import std::word;\nfn text → List<u8> {{ b\"{text}\" }}\nfn letter(i: u64, h: i.toNat() < 5) → u8 {{ let xs := text; xs[i] }}\nfn times(x: u64) → u64 {{ x * {factor} + 990017 }}\nfn plus(x: u64) → u64 {{ x / 990013 }}\n");
     let build = ["build", "f.hthr", "--export", "letter", "--export", "times", "--export", "plus", "--obj", "f.o"];
     let routines = |all: Vec<String>| all.iter().filter(|name| name.contains("outcome_")).count();
     at.write("f.hthr", &program(&short, own));
@@ -1269,8 +1269,8 @@ fn only_what_changed_is_compiled_again() {
 /// Functions that have no object file, and what the message says. The first
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at::native → Native(at) { by read }\nregister native at::native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small;\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small;\n    ys[1] := x;\n    ys[i]\n}\nfn at::native → Native(at) { by read }\nregister native at::native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
     ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < zs.len() { zs[0] := 7; }\n    let a := if h: 0 < xs.len() { xs[0] } else { 0 };\n    if h: 0 < zs.len() { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
@@ -1489,6 +1489,53 @@ fn a_program_gets_its_memory_from_linux() {
     // An input that breaks off is another ending. Linux can't read a directory like a file.
     let out = Command::new(at.0.join("keeps")).arg0("keeps").args(["a", "bc"]).stdin(fs::File::open(&at.0).unwrap()).output().unwrap();
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"keeps: is a directory\n"[..]));
+}
+
+/// Fills bytes that lie packed in memory from Linux, and goes over them with routines for a list of bytes.
+const RUNS: &str = r#"import std::std;
+import std::word;
+import std::world::error;
+import std::world::text;
+import std::world::output;
+import std::world::tell;
+import std::memory::memory;
+import std::memory::memory::growing;
+import native::growing;
+import native::examples::primes::on_linux;
+import native::examples::packed_run;
+
+fn say(memory: Growing, out: &mut Output, b, n: u64) { out.number(BitVec::resize(one_by_one(memory, b, n), 64)); }
+
+fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    let mut enough := true;
+    for n in (70: u64) {
+        match memory.take((n >> 3) + 2) {
+            None => { enough := false; },
+            Some(b) => {
+                fill_block(&mut memory, b, n + 8);
+                out.number(BitVec::resize(checked_block(memory, b, n), 64));
+                say(memory, &mut out, b, n);
+                keyed_block(&mut memory, b, n, 77);
+                say(memory, &mut out, b, n);
+                say(memory, &mut out, b, n + 8);
+            },
+        }
+    }
+    if enough { 0 } else { errors.out_of_memory() }
+}
+"#;
+
+/// A routine for a list of bytes runs on a part of that memory: with vector registers, and also one that writes there.
+#[test]
+fn a_routine_for_bytes_works_on_packed_memory() {
+    let at = Place::new("runs");
+    at.write("runs.hthr", RUNS);
+    at.beside(&["build", "runs.hthr"]);
+    let out = Command::new(at.0.join("runs")).output().unwrap();
+    // The bytes are `i * i + i / 8`.
+    let check = |n: u64, key: u8, end: u64| (0..end).fold(0, |c, i| c ^ (i * i + i / 8) as u8 ^ if i < n { key } else { 0 });
+    let right: String = (0..70).flat_map(|n| [check(n, 0, n), check(n, 0, n), check(n, 77, n), check(n, 77, n + 8)]).map(|c| format!("{c}\n")).collect();
+    assert_eq!((out.status.code(), std::str::from_utf8(&out.stdout).unwrap()), (Some(0), &*right));
 }
 
 /// A program with a vector says nothing about memory, and gets it from Linux all the same.

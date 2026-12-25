@@ -210,13 +210,22 @@ namespace Native {
 
         theorem up_to_last(n, m: ℕ, h: n < Succ(m)): n <= m { by omega }
 
+        theorem entrance_good(item: Width): Lines_good(lines_of(entrance_code(item))) {
+            match item {
+                w8 => Refl(),
+                w16 => Refl(),
+                w32 => Refl(),
+                w64 => Refl(),
+            }
+        }
+
         theorem entrances_good(to: Routine → ℕ, goes: (f: Routine) → to(f) < 2147483648, es: List<Entrance>):
             (at_: ℕ) → at_ + entrances_size(es) < 2147483648 → Lines_good(entrances_code(to, es)(at_))
         {
             match es {
                 [] => λ _ _ => Refl(),
                 [e, .._] with (ih) =>
-                    λ at_ small => good_append(_, _, good_append(lines_of(entrance_code), [jump_to(at_ + 14, to(e.inside()))], Refl(), jump_good(at_ + 14, to(e.inside()), 2147483647, Room::mk(le_refl(_)), jump_fits(_, _, 2147483647, small), up_to_last(_, 2147483647, goes(e.inside())))), ih(_, next_fits(_, _, _, small))),
+                    λ at_ small => good_append(_, _, good_append(lines_of(entrance_code(e.item)), [jump_to(at_ + 14, to(e.inside()))], entrance_good(e.item), jump_good(at_ + 14, to(e.inside()), 2147483647, Room::mk(le_refl(_)), jump_fits(_, _, 2147483647, small), up_to_last(_, 2147483647, goes(e.inside())))), ih(_, next_fits(_, _, _, small))),
             }
         }
 

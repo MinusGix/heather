@@ -32,7 +32,7 @@
     receivers     T::f(x, y), for a function    x.f(y)
 
 `calls` and `values` come first, and `receivers` last. They ask the checker which names are functions, theorems, fields
-or values: what `heather check` warns about is changed. For `receivers` it looks what `x.f` would be, and says yes only if
+or values: what `heather check` refuses for its `()` is changed. For `receivers` it looks what `x.f` would be, and says yes only if
 that is the same function. Such a call stays where `x` is a number, a `λ`, or something whose type comes from `T::f`.
 
 The script checks each file as it is then, and compares the terms with those from before. Where a declaration
@@ -213,6 +213,8 @@ def main():
                              capture_output=True, text=True, env={**os.environ, "MEMORY_GIB": "40", "CPU_SECONDS": "3000"})
         return run.returncode, run.stdout + run.stderr
 
+    # `heather check` refuses a `()` that is missing or too much, so these come first. All else has to check already.
+    if not {"calls", "values"} <= set(without): calls(args, root, files, old, set(), heather)
     # The library as it was has to check, and that fills the cache. An example may be there to be refused.
     failed, text = heather(args.paths)
     refused = {pathlib.Path(m[1]).resolve() for m in ERROR.finditer(text)}
@@ -221,7 +223,6 @@ def main():
         if f in refused: given_up[i] = "has errors already"
         elif any(f == root / name for name in SECOND_READER): given_up[i] = "the parser in lib/k1 reads it, and doesn't know the new forms"
 
-    if not {"calls", "values"} <= set(args.without.split(",")): calls(args, root, files, old, refused, heather)
     def receivers():
         if "receivers" in without: return
         now = [f.read_text(encoding="utf-8") for f in files]

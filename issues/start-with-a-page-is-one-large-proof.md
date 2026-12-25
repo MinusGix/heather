@@ -18,6 +18,10 @@ Measured on be0355f68 with what came in after it, on 16 cores: `heather build li
 
 **What would help:** the parts of `start` that are the same in every program (writing out the page at the end, and the status after an error) as routines of the library, with their code and their proof made once. Then `start` only has calls.
 
+**Found on 2026-12-25:** the page isn't what makes `start` large, the program is. `main` was written into it, so all of `last_first` was one proof of over 100 million steps, and `start` had 85 million after `say` was cut out. The search for something to cut never tried `main` itself. Now it does so first, if `main` takes no `args`. So `start` stays small, whatever the program does. Writing out the page, `Output::fill` and `flush`, are routines of their own already, with 67 and 44 million steps in every program ([[library-routines-are-proved-again-in-every-program]]).
+
+An edit of `last_first` takes 53 seconds on 4 cores, and 40 if nothing has to be tried first. *Left:* a `main` with `args`, for which the routine would have to take the address and the bytes of the stack, and the first try, which ends in a refusal after each edit.
+
 ## What was done, on 25 December
 
 The end was a call already (`Errors::closes`). Dear were two other parts, which each program had written out in `start`. Both are routines now, in [paged.hthr](../lib/native/paged.hthr):

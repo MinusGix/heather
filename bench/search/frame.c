@@ -27,7 +27,7 @@ static size_t m;
 
 /* # Tables
  * An automaton that reads one line, by number of the state. State 0 is the start. */
-struct automaton { const char *pattern; int states; int (*step)(int, int); bool (*accepts)(int); const char *sure; /* a word that each match has in it */ };
+struct automaton { const char *pattern; uint64_t (*near)(const uint8_t *, uint64_t, uint64_t, uint64_t); int states; int (*step)(int, int); bool (*accepts)(int); const char *sure; /* a word that each match has in it */ };
 
 /* A word: the state is how much of it stands here, and `m` that it was there. */
 static int word_step(int s, int c) {
@@ -49,8 +49,8 @@ static bool alone_accepts(int s) { return s == 7 || s == 9; }
 static bool capital(int c) { return c >= 'A' && c <= 'Z'; }
 static int code_step(int s, int c) { return s == 3 || (s == 2 && capital(c)) ? 3 : s == 1 && digit(c) ? 2 : capital(c); }
 
-static const struct automaton automata[] = {{"[0-9]+\\.[0-9]+", 4, number_step, number_accepts, "."}, {"\\btheorem\\b", 10, alone_step, alone_accepts, "theorem"},
-    {"[A-Z][0-9][A-Z]", 4, code_step, number_accepts, NULL}};
+static const struct automaton automata[] = {{"[0-9]+\\.[0-9]+", near_number, 4, number_step, number_accepts, "."}, {"\\btheorem\\b", near_alone, 10, alone_step, alone_accepts, "theorem"},
+    {"[A-Z][0-9][A-Z]", near_code, 4, code_step, number_accepts, NULL}};
 
 static uint8_t class[256];
 static uint16_t *next;
@@ -58,7 +58,7 @@ static size_t next_length, first_row;
 static const char *sure;
 /* The table of lib/std/text/regex/search.hthr: row 0 is "found", and a newline ends a line. Bytes that no state tells apart are one class. */
 static void make_table(void) {
-    struct automaton a = {NULL, (int)m + 1, word_step, word_accepts, (const char *)word};
+    struct automaton a = {NULL, NULL, (int)m + 1, word_step, word_accepts, (const char *)word};
     for (size_t i = 0; i < sizeof automata / sizeof *automata; i++) if (!strcmp((const char *)word, automata[i].pattern)) a = automata[i];
     int (*column)[256] = calloc(256, sizeof *column), width = 0;
     for (int c = 0; c < 256; c++) {
@@ -119,6 +119,20 @@ static bool heather_both(const uint8_t *text, size_t n, size_t from, struct line
     return false;
 }
 
+/* Two letters of the pattern, and two short walks where both are right: near.hthr. */
+static uint64_t (*near)(const uint8_t *, uint64_t, uint64_t, uint64_t);
+static void find_automaton(void) {
+    for (size_t i = 0; i < sizeof automata / sizeof *automata; i++) if (!strcmp((const char *)word, automata[i].pattern)) near = automata[i].near;
+    if (!near) exit(3);
+}
+static bool heather_near(const uint8_t *text, size_t n, size_t from, struct line *l) {
+    size_t at = near(text, n, n, from);
+    if (at >= n) return false;
+    size_t end = at + find_in_lanes(text + at, n - at, n - at, '\n');
+    *l = (struct line){back(text, n, from, at + 1), end == n ? n : end + 1};
+    return true;
+}
+
 /* The same loop in C, to see what the compiler has to do with it. */
 static bool c_table(const uint8_t *text, size_t n, size_t from, struct line *l) {
     size_t row = first_row, i = from;
@@ -173,7 +187,7 @@ static void rust_regex_ready(void) { rust_regex_is(word, m); }
 
 static void nothing(void) {}
 static const struct finder { const char *name; void (*ready)(void); bool (*find)(const uint8_t *, size_t, size_t, struct line *); } finders[] = {
-    {"heather-word", nothing, heather_word}, {"heather-table", make_table, heather_table}, {"heather-both", make_table, heather_both}, {"c-table", make_table, c_table}, {"heather-skip", make_stays, heather_skip}, {"c-skip", make_stays, c_skip}, {"c-near", nothing, c_near},
+    {"heather-word", nothing, heather_word}, {"heather-table", make_table, heather_table}, {"heather-near", find_automaton, heather_near}, {"heather-both", make_table, heather_both}, {"c-table", make_table, c_table}, {"heather-skip", make_stays, heather_skip}, {"c-skip", make_stays, c_skip}, {"c-near", nothing, c_near},
     {"libc-word", nothing, libc_word}, {"rust-word", rust_word_ready, rust_word}, {"rust-regex", rust_regex_ready, rust_regex}};
 
 /* # Reading and printing */

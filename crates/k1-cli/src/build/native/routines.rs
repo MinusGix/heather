@@ -6,8 +6,8 @@
 //!
 //! - A function calls itself. It can't be written into anything.
 //! - A function is too much for one proof, or to read. Then the largest one that it calls becomes a routine, outside of
-//!   loops if there is one.
-//! - A function takes more than half of what one proof may take, and with another one cut out the largest
+//!   loops if there is one. The start of a program calls `main`, and then that is the first to try.
+//! - A function takes more than nine tenths of what one proof may take, and with another one cut out the largest
 //!   proof takes at most two thirds. What helps less isn't cut out, since code without the call is faster.
 //!   And what is called in a loop is only cut out if it has a loop itself, so that a call is little beside
 //!   it. Without that, `utf8_valid` in the race takes five times as long, with a call for each byte.
@@ -25,7 +25,7 @@ use std::{cmp::Reverse, collections::{BTreeMap, BTreeSet}, hash::{DefaultHasher,
 pub(super) const MODULE: &str = "chosen_routines";
 
 /// From here on a proof is so much that a smaller one is looked for.
-const MUCH: u64 = STEPS / 2;
+const MUCH: u64 = STEPS / 10 * 9;
 /// How many functions are tried for that. Each one costs as much as a build.
 const TRIED: usize = 2;
 
@@ -44,7 +44,7 @@ pub(super) enum Stuck {
 
 /// A function with a routine of its own, and why.
 #[derive(Clone)]
-pub(super) struct Chosen { pub path: String, pub why: String }
+pub(super) struct Chosen { pub path: String, pub why: String, called: bool }
 
 /// The function, without the types that it is given: `twice` of `twice<Output>`.
 fn function(path: &str) -> &str { path.split_once('<').map_or(path, |(f, _)| f) }
@@ -83,7 +83,7 @@ pub(super) struct Choice {
 pub(super) fn import() -> String { format!("import {MODULE};\n") }
 
 pub(super) fn declarations(chosen: &[Chosen]) -> String {
-    chosen.iter().zip(names(chosen)).map(|(Chosen { path, .. }, name)| format!("fn {name}::native → Native({path}) {{ by read }}\n\nregister native {name}::native;\n\n")).collect()
+    chosen.iter().zip(names(chosen)).map(|(Chosen { path, called, .. }, name)| format!("fn {name}::native → Native({path}{}) {{ by read }}\n\nregister native {name}::native;\n\n", if *called { "()" } else { "" })).collect()
 }
 
 /// Try, and choose other routines as long as something says that this could be better. `memory` is for what
@@ -177,13 +177,13 @@ impl Memory {
         let text = fs::read_to_string(&self.file).ok()?;
         let mut lines = text.lines();
         if lines.next() != Some(&self.key) { return None }
-        let chosen = lines.map(|line| line.split_once('\t').map(|(path, why)| Chosen { path: path.into(), why: why.into() })).collect::<Option<_>>()?;
+        let chosen = lines.map(|line| line.split_once('\t').map(|(path, why)| Chosen { path: path.trim_end_matches("()").into(), why: why.into(), called: path.ends_with("()") })).collect::<Option<_>>()?;
         Some(Choice { chosen, settled: true, ..Choice::default() })
     }
 
     /// Failing to write it is no reason to fail a build.
     fn write(&self, choice: &Choice) {
-        let text: String = std::iter::once(self.key.clone()).chain(choice.chosen.iter().map(|c| format!("{}\t{}", c.path, c.why))).map(|line| line + "\n").collect();
+        let text: String = std::iter::once(self.key.clone()).chain(choice.chosen.iter().map(|c| format!("{}{}\t{}", c.path, if c.called { "()" } else { "" }, c.why))).map(|line| line + "\n").collect();
         let new = self.file.with_extension(std::process::id().to_string());
         let _ = fs::create_dir_all(self.file.parent().unwrap()).and_then(|()| fs::write(&new, text)).and_then(|()| fs::rename(&new, &self.file));
     }
@@ -203,8 +203,9 @@ pub(super) fn modules(q: &Questions) -> HashSet<&str> {
 }
 
 /// The functions of the program, each with those that it calls and in how many loops, and which ones
-/// have native code of their own already. Then the types that generic ones are called with.
-pub(super) struct Functions(Vec<Function>, HashSet<usize>, Vec<String>);
+/// have native code of their own already. Then the types that generic ones are called with, and `main`, if the
+/// start of the program is another function that calls it.
+pub(super) struct Functions(Vec<Function>, HashSet<usize>, Vec<String>, Option<usize>);
 
 /// To find functions by the end of their names. A file only knows those that it imports.
 struct Names<'a> { by_name: BTreeMap<String, Vec<usize>>, imports: BTreeMap<&'a str, &'a [String]>, seen: BTreeMap<String, HashSet<String>> }
@@ -265,7 +266,8 @@ impl Functions {
             all[i].calls = calls;
         }
         let registered = registered.iter().filter_map(|(file, name)| names.find(&all, name, file)).collect();
-        Self(all, registered, q.given.borrow().iter().cloned().collect())
+        let main = all.iter().position(|f| q.main_fits.get() && f.path == q.exports[0]);
+        Self(all, registered, q.given.borrow().iter().cloned().collect(), main)
     }
 
     fn at(&self, path: &str) -> Option<usize> { self.0.iter().position(|f| f.path == function(path)) }
@@ -315,7 +317,7 @@ impl Functions {
         let (found, why, trial) = match stuck {
             Stuck::NoHelp => return None,
             Stuck::CallsItself(name, file) => (self.named(name, file).and_then(free), "it calls itself".into(), None),
-            Stuck::TooLarge(whole) => (self.parts(whole, &own).into_iter().find_map(|f| free(f.0)), format!("`{}` with it would be too much for one proof", shown(whole)), None),
+            Stuck::TooLarge(whole) => (self.3.filter(|&m| self.0[m].path == *whole).and_then(free).or_else(|| self.parts(whole, &own).into_iter().find_map(|f| free(f.0))), format!("`{}` with it would be too much for one proof", shown(whole)), None),
             Stuck::Much(whole, steps) => (
                 self.parts(whole, &own).into_iter().filter(|&(at, loops)| loops == 0 || self.loops(at)).take(TRIED).find_map(|f| free(f.0)),
                 format!("the proof about `{}` with it takes {} million steps, and one may take {}", shown(whole), steps / 1_000_000, STEPS / 1_000_000),
@@ -324,7 +326,8 @@ impl Functions {
         };
         let path = found?;
         let mut next = Choice { newest: Some(path.clone()), trial, ..choice.clone() };
-        next.chosen.push(Chosen { path, why });
+        let called = self.at(&path).is_some_and(|at| super::takes_brackets(&self.0[at].source));
+        next.chosen.push(Chosen { path, why, called });
         let order = self.in_order(&next.chosen.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
         next.chosen.sort_by_key(|c| order.iter().position(|path| *path == c.path));
         Some(next)

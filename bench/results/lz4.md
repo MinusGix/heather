@@ -1,7 +1,7 @@
 # lz4: loops in a loop, lengths from the data, and copies that overlap
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 In the first cache gcc is 1.6 times as fast. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. Larger data is 1.1 times gcc's, and as fast as Rust's. [Which functions are routines](../../docs/native/compiler-design.md#which-functions-are-routines) matters: now it's all one, and with four routines it took 5.8 cycles. The first form gives back the length too, and C can't receive that.
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 3.05 (2.63–3.17) | 1.83 (1.59–2.41) | 1.86 (1.81–2.61) | 3.47 (3.34–3.93) |
-| 262,144 | 6.44 (6.40–6.49) | 6.32 (6.09–6.48) | 6.25 (6.19–6.28) | 7.48 (7.30–7.56) |
-| 8,388,608 | 6.54 (6.51–6.62) | 6.44 (6.32–6.69) | 6.45 (6.31–6.51) | 7.81 (7.56–7.92) |
+| 16,384 | 3.08 (2.58–3.35) | 1.77 (1.66–2.60) | 1.99 (1.82–2.57) | 3.58 (3.33–3.76) |
+| 262,144 | 6.34 (5.71–6.44) | 6.36 (5.90–6.46) | 6.23 (6.02–6.41) | 7.44 (7.36–7.69) |
+| 8,388,608 | 6.49 (6.44–6.60) | 6.42 (6.24–6.68) | 6.45 (6.39–6.48) | 7.75 (7.49–7.84) |
 | instructions | 9.97 | 4.11 | 4.30 | 6.40 |
 | bytes of code | 835 | 640 | 1306 | 600 |
 
@@ -31,13 +31,13 @@ import std::data::list::buffer;
 
 struct Length {
     value: u64,
-    after: u64
+    after: u64,
 }
 
 // A length starts with 4 bits. If they are 15, bytes follow that are added, up to one that isn't 255.
-fn length(xs: List<u8>, n, i, start: u64, fits: n.toNat() <= len(xs)) → Length {
-    let mut value = start;
-    let mut i = i;
+fn length(xs: List<u8>, n, i, start: u64, fits: n.toNat() <= xs.len()) → Length {
+    let mut value := start;
+    let mut i := i;
     if start == 15 {
         while i < n && xs[i] == 255 {
             value := value + 255;
@@ -52,14 +52,30 @@ fn length(xs: List<u8>, n, i, start: u64, fits: n.toNat() <= len(xs)) → Length
 }
 
 // Copy `count` bytes of `xs`, from place `j` on, to place `o`.
-fn put_plain(m: Nat, out: &mut Buffer(u8, m), xs: List<u8>, o, j, count: u64, fits: o.toNat() + count.toNat() <= m, there: j.toNat() + count.toNat() <= len(xs), small: m < 2 ^ 64) → Unit {
+fn put_plain(
+    m: ℕ,
+    out: &mut Buffer(u8, m),
+    xs: List<u8>,
+    o, j, count: u64,
+    fits: o.toNat() + count.toNat() <= m,
+    there: j.toNat() + count.toNat() <= xs.len(),
+    small: m < 2 ^ 64,
+) → Unit {
     for k in count {
         out[o + k] := xs[j + k];
     }
 }
 
 // Copy `count` bytes that are already out, from `back` places before `o`. The two may overlap: then a pattern is repeated.
-fn put_again(m: Nat, out: &mut Buffer(u8, m), o, back, count: u64, fits: o.toNat() + count.toNat() <= m, there: back <= o, some: 0 < back, small: m < 2 ^ 64) → Unit {
+fn put_again(
+    m: ℕ,
+    out: &mut Buffer(u8, m),
+    o, back, count: u64,
+    fits: o.toNat() + count.toNat() <= m,
+    there: back <= o,
+    some: 0 < back,
+    small: m < 2 ^ 64,
+) → Unit {
     for k in count {
         out[o + k] := out[o + k - back];
     }
@@ -69,25 +85,33 @@ fn put_again(m: Nat, out: &mut Buffer(u8, m), o, back, count: u64, fits: o.toNat
 struct Next {
     i: u64,
     o: u64,
-    good: Bool
+    good: Bool,
 }
 
 // workaround: [[loop-ends-through-three-ifs]]. This would be the body of the loop in `lz4`.
 // One part: bytes as they are, and a copy, but for the last part, which has none.
-fn part(m: Nat, out: &mut Buffer(u8, m), xs: List<u8>, n, i, o, end: u64, fits: n.toNat() <= len(xs), some: i < n, room: end.toNat() == m) → Next {
-    let broken = Next { i: n, o: o, good: false };
-    let token = xs[i];
-    let plain = length(xs, n, i + 1, (token >> 4).resize(64), fits);
-    let j = plain.after;
+fn part(
+    m: ℕ,
+    out: &mut Buffer(u8, m),
+    xs: List<u8>,
+    n, i, o, end: u64,
+    fits: n.toNat() <= xs.len(),
+    some: i < n,
+    room: end.toNat() = m,
+) → Next {
+    let broken := Next { i: n, o: o, good: false };
+    let token := xs[i];
+    let plain := length(xs, n, i + 1, (token >> 4).resize(64), fits);
+    let j := plain.after;
     if j <= n && plain.value <= n - j && o <= end && plain.value <= end - o {
         put_plain(m, &mut out, xs, o, j, plain.value, by omega, by omega, by omega);
-        let o = o + plain.value;
-        let i = j + plain.value;
+        let o := o + plain.value;
+        let i := j + plain.value;
         if i == n {
             Next { i: n, o: o, good: true }
         } else if 2 < n - i {
-            let back = xs[i].resize(64) | xs[i + 1].resize(64) << 8;
-            let same = length(xs, n, i + 2, (token & 15).resize(64), fits);
+            let back := xs[i].resize(64) | xs[i + 1].resize(64) << 8;
+            let same := length(xs, n, i + 2, (token & 15).resize(64), fits);
             if 0 < back && back <= o && same.value < end - o && 4 <= end - o - same.value {
                 put_again(m, &mut out, o, back, same.value + 4, by omega, by omega, by omega, by omega);
                 Next { i: same.after, o: o + same.value + 4, good: true }
@@ -103,12 +127,12 @@ fn part(m: Nat, out: &mut Buffer(u8, m), xs: List<u8>, n, i, o, end: u64, fits: 
 }
 
 // The answer is how many bytes came out, or `None` if the block is broken or the room too small.
-fn lz4(m: u64, out: &mut Buffer(u8, m.toNat()), xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
-    let mut i: u64 = 0;
-    let mut o: u64 = 0;
-    let mut good = true;
+fn lz4(m: u64, out: &mut Buffer(u8, m.toNat()), xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Option<u64> {
+    let mut i: u64 := 0;
+    let mut o: u64 := 0;
+    let mut good := true;
     while i < n {
-        let next = part(m.toNat(), &mut out, xs, n, i, o, m, fits, by omega, Refl());
+        let next := part(m.toNat(), &mut out, xs, n, i, o, m, fits, by omega, Refl());
         o := next.o;
         good := good && next.good && i < next.i;
         // Each part moves on. This test says so.
@@ -118,9 +142,9 @@ fn lz4(m: u64, out: &mut Buffer(u8, m.toNat()), xs: List<u8>, n: u64, fits: n.to
 }
 
 // C can't receive an answer besides a buffer, so this one gives back only the bytes.
-fn lz4_into(to, xs: List<u8>, m, n: u64, room: m.toNat() <= len(to), fits: n.toNat() <= len(xs)) → List<u8> {
-    let mut out: Buffer(u8, m.toNat()) = Buffer::mk(to, room);
-    let _ = lz4(m, &mut out, xs, n, fits);
+fn lz4_into(to, xs: List<u8>, m, n: u64, room: m.toNat() <= to.len(), fits: n.toNat() <= xs.len()) → List<u8> {
+    let mut out: Buffer(u8, m.toNat()) := Buffer::mk(to, room);
+    let _ := lz4(m, &mut out, xs, n, fits);
     out.items
 }
 ```

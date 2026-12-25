@@ -1,0 +1,48 @@
+// Whether one number is smaller than another, as a bit that a table computes with.
+import std::data::list::list;
+
+theorem small_zero(k: ℕ): 0 < Succ(k) { by omega }
+
+theorem small_next(i, j: ℕ, p: i < j): Succ(i) < Succ(j) { by omega }
+
+theorem too_small(n: ℕ, h: n < n): Empty { by omega }
+
+fn smaller_bit(x, y: ℕ) → Bool {
+    match x generalizing (y) {
+        0 => match y {
+            0 => false,
+            j + 1 => true,
+        },
+        k + 1 with (ih) => match y {
+            0 => false,
+            j + 1 => ih(j),
+        },
+    }
+}
+
+fn Comparison(a, b: ℕ, v: Bool) → Sort {
+    match v {
+        true => a < b,
+        false => b <= a,
+    }
+}
+
+theorem cmp_succ(a, b: ℕ, v: Bool): Comparison(a, b, v) → Comparison(Succ(a), Succ(b), v) {
+    match v {
+        true => small_next(a, b),
+        false => le_step(b, a),
+    }
+}
+
+theorem cmp_bit(a, b: ℕ): Comparison(a, b, smaller_bit(a, b)) {
+    match a generalizing (b) {
+        0 => match b {
+            0 => le_base(0),
+            k + 1 => small_zero(k),
+        },
+        i + 1 with (ih) => match b {
+            0 => le_base(Succ(i)),
+            k + 1 => cmp_succ(i, k, smaller_bit(i, k), ih(k)),
+        },
+    }
+}

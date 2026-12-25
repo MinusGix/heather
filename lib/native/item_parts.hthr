@@ -1,0 +1,283 @@
+// A run of items that lie packed in words (`owning/packed`), as a list of its own.
+//
+//     items_of(w8, ws, 11, 20)        20 bytes, from byte 11 on: byte 3 of word 1
+//     put_items(w8, ws, 11, xs)       the words, with the bytes `xs` in that place
+//
+// So code for a list of bytes can work on a part of a memory of words (`entrance`). `put_items` writes one item after another. That
+// is a loop with a store for each, and so what is known of one store tells all of it.
+import std::core;
+import std::core::loop;
+import std::word;
+import std::num::nat;
+import std::tactic::bv_decide;
+import std::num::nat::{ div, mod, mul };
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::tabulate;
+import std::data::list::window;
+import std::data::list::words;
+import self::value;
+import self::op;
+import self::owning::item_in_word;
+import self::owning::packed::{ Native::Owning::InHeap::item_else, Native::Owning::InHeap::item_put, Native::Owning::InHeap::number_is, Native::Owning::InHeap::per, Native::Owning::InHeap::whole_item, Native::Owning::InHeap::whole_put };
+
+namespace Native {
+    theorem some_per(w: Width): 0 < Owning::InHeap::per(w) {
+        match w {
+            w8 => le_of_leb(1, 8, Refl()),
+            w16 => le_of_leb(1, 4, Refl()),
+            w32 => le_of_leb(1, 2, Refl()),
+            w64 => le_of_leb(1, 1, Refl()),
+        }
+    }
+
+    // ## One item
+
+    fn item_nth(w: Width, ws: List<u64>, i: ℕ) → BitVec(bits(w)) {
+        Owning::InHeap::item_in(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::ofNat(i % Owning::InHeap::per(w)))
+    }
+
+    fn put_nth(w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w))) → List<u64> {
+        ws.replace(i / Owning::InHeap::per(w), Owning::InHeap::with_item(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::ofNat(i % Owning::InHeap::per(w)), x))
+    }
+
+    // How many items lie in `n` words.
+    fn items_in(w: Width, n: ℕ) → ℕ { Owning::InHeap::per(w) * n }
+
+    theorem in_whole_words(n: ℕ): items_in(Width::w64, n) = n { mul_left_one(n) }
+
+    theorem word_inside(w: Width, i, n: ℕ, low: i < items_in(w, n)): i / Owning::InHeap::per(w) < n {
+        div_lt_of_lt_mul(i, Owning::InHeap::per(w), n, low)
+    }
+
+    theorem put_nth_long(w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w))): put_nth(w, ws, i, x).len() = ws.len() {
+        length_replace(ws, _, _)
+    }
+
+    theorem word_replaced(ws: List<u64>, i: ℕ, v: u64, low: i < ws.len()): word_at(ws.replace(i, v), i) = v {
+        cong(λ(o: Option<u64>) => or_zero(o), _, _, std::data::list::words::written(ws, i, v, low))
+    }
+
+    theorem word_not_replaced(ws: List<u64>, i, j: ℕ, v: u64, no: ¬(j = i)):
+        word_at(ws.replace(i, v), j) = word_at(ws, j)
+    {
+        cong(λ(o: Option<u64>) => or_zero(o), _, _, unchanged(ws, i, j, v, no))
+    }
+
+    theorem put_is_there(
+        w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w)),
+        low: i < items_in(w, ws.len()),
+    ): item_nth(w, put_nth(w, ws, i, x), i) = x {
+        let k: u64 := BitVec::ofNat(i % Owning::InHeap::per(w));
+        cong(λ(v: u64) => Owning::InHeap::item_in(w, v, k), _, _, word_replaced(ws, _, _, word_inside(w, i, _, low))).trans(Owning::InHeap::item_put(w, _, k, x, Owning::InHeap::number_is(w, i, i).left))
+    }
+
+    theorem others_stay(
+        w: Width, ws: List<u64>, i, j: ℕ, x: BitVec(bits(w)),
+        low: i < items_in(w, ws.len()),
+        no: ¬(j = i),
+    ): item_nth(w, put_nth(w, ws, i, x), j) = item_nth(w, ws, j) {
+        let n := Owning::InHeap::per(w);
+        let l: u64 := BitVec::ofNat(j % n);
+        if same_: j / n = i / n {
+            have here: word_at(put_nth(w, ws, i, x), j / n) = Owning::InHeap::with_item(w, word_at(ws, i / n), BitVec::ofNat(i % n), x) :=
+                cong(word_at(put_nth(w, ws, i, x)), _, _, same_).trans(word_replaced(ws, _, _, word_inside(w, i, _, low)));
+            have other: ¬(l = BitVec::ofNat(i % n)) := λ e => no(Owning::InHeap::number_is(w, j, i).right(same_, e));
+            cong(λ(v: u64) => Owning::InHeap::item_in(w, v, l), _, _, here).trans(Owning::InHeap::item_else(w, _, _, l, x, Owning::InHeap::number_is(w, i, i).left, Owning::InHeap::number_is(w, j, j).left, other).trans(cong(λ(q: ℕ) => Owning::InHeap::item_in(w, word_at(ws, q), l), _, _, same_.symm)))
+        } else {
+            cong(λ(v: u64) => Owning::InHeap::item_in(w, v, l), _, _, word_not_replaced(ws, _, _, _, same_))
+        }
+    }
+
+    // ## A run of them
+
+    fn items_of(w: Width, ws: List<u64>, start, n: ℕ) → List<BitVec(bits(w))> {
+        List::tabulate(n, λ i => item_nth(w, ws, start + i))
+    }
+
+    theorem items_long(w: Width, ws: List<u64>, start, n: ℕ): items_of(w, ws, start, n).len() = n {
+        List::len_tabulate(n, _)
+    }
+
+    theorem items_nth(w: Width, ws: List<u64>, start, n, i: ℕ, low: i < n):
+        word_at(items_of(w, ws, start, n), i) = item_nth(w, ws, start + i)
+    {
+        cong(λ(o: Option<BitVec(bits(w))>) => or_zero(o), _, _, List::nth_tabulate(n, λ i => item_nth(w, ws, start + i), i, low))
+    }
+
+    fn put_items(w: Width, ws: List<u64>, start: ℕ, xs: List<BitVec(bits(w))>) → List<u64> {
+        match xs generalizing (ws, start) {
+            [] => ws,
+            [x, .._] with (rest) => rest(put_nth(w, ws, start, x), start + 1),
+        }
+    }
+
+    theorem put_items_long(w: Width, xs: List<BitVec(bits(w))>):
+        (ws: List<u64>) → (start: ℕ) → put_items(w, ws, start, xs).len() = ws.len()
+    {
+        match xs {
+            [] => λ _ _ => Refl(),
+            [x, .._] with (ih) =>
+                λ ws start => ih(put_nth(w, ws, start, x), start + 1).trans(put_nth_long(w, ws, start, x)),
+        }
+    }
+
+    theorem run_first_low({ start, k, all: ℕ }, there: start + (k + 1) <= all): start < all { by omega }
+
+    theorem run_rest_low({ start, k, all: ℕ }, there: start + (k + 1) <= all): (start + 1) + k <= all { by omega }
+
+    theorem not_run_first({ start, i, k: ℕ }, out: ¬(start <= i ∧ i < start + (k + 1))): ¬(i = start) {
+        λ e => out(⟨by omega, by omega⟩)
+    }
+
+    theorem not_run_later(
+        { start, i, k: ℕ },
+        out: ¬(start <= i ∧ i < start + (k + 1)),
+    ): ¬(start + 1 <= i ∧ i < (start + 1) + k) {
+        λ in_ => out(⟨by omega, by omega⟩)
+    }
+
+    // What isn't in the run is as before,
+    theorem outside_stays(w: Width, xs: List<BitVec(bits(w))>):
+        (ws: List<u64>)
+            → (start, i: ℕ)
+            → start + xs.len() <= items_in(w, ws.len())
+            → ¬(start <= i ∧ i < start + xs.len())
+            → item_nth(w, put_items(w, ws, start, xs), i) = item_nth(w, ws, i)
+    {
+        match xs {
+            [] => λ _ _ _ _ _ => Refl(),
+            [x, ..more] with (ih) => λ ws start i there out => {
+                have there2: start + (more.len() + 1) <= items_in(w, ws.len()) := by omega;
+                have out2: ¬(start <= i ∧ i < start + (more.len() + 1)) := λ in_ => out(⟨in_.left, by omega⟩);
+                let vs := put_nth(w, ws, start, x);
+                have long: items_in(w, vs.len()) = items_in(w, ws.len()) :=
+                    cong(items_in(w), _, _, put_nth_long(w, ws, start, x));
+                ih(vs, start + 1, i, eq_subst_l(λ(n: ℕ) => (start + 1) + more.len() <= n, long, run_rest_low(k = more.len(), there2)), not_run_later(k = more.len(), out2)).trans(others_stay(w, ws, start, i, x, run_first_low(k = more.len(), there2), not_run_first(k = more.len(), out2)))
+            },
+        }
+    }
+
+    theorem later_word_at(
+        { n: ℕ }, x: BitVec(n), xs: List<BitVec(n)>, i: ℕ,
+    ): word_at([x, ..xs], Succ(i)) = word_at(xs, i) {
+        Refl()
+    }
+
+    theorem before_run_rest(start, k: ℕ): ¬(start + 1 <= start ∧ start < (start + 1) + k) { λ h => by omega }
+
+    theorem next_place(start, i: ℕ): start + Succ(i) = (start + 1) + i { by omega }
+
+    // and in the run are the new ones.
+    theorem inside_put(w: Width, xs: List<BitVec(bits(w))>):
+        (ws: List<u64>)
+            → (start, i: ℕ)
+            → start + xs.len() <= items_in(w, ws.len())
+            → i < xs.len()
+            → item_nth(w, put_items(w, ws, start, xs), start + i) = word_at(xs, i)
+    {
+        match xs {
+            [] => λ _ _ _ _ low => false_elim((by omega: Empty)),
+            [x, ..more] with (ih) => λ ws start i there low => {
+                have there2: start + (more.len() + 1) <= items_in(w, ws.len()) := by omega;
+                let vs := put_nth(w, ws, start, x);
+                have long: items_in(w, vs.len()) = items_in(w, ws.len()) :=
+                    cong(items_in(w), _, _, put_nth_long(w, ws, start, x));
+                have there_: (start + 1) + more.len() <= items_in(w, vs.len()) :=
+                    eq_subst_l(λ(n: ℕ) => (start + 1) + more.len() <= n, long, run_rest_low(k = more.len(), there2));
+                match i {
+                    0 =>
+                        cong(item_nth(w, put_items(w, vs, start + 1, more)), _, _, (by omega: start + 0 = start)).trans(outside_stays(w, more, vs, start + 1, start, there_, before_run_rest(start, _)).trans(put_is_there(w, ws, start, x, run_first_low(k = more.len(), there2)))),
+                    i + 1 =>
+                        cong(item_nth(w, put_items(w, vs, start + 1, more)), _, _, next_place(start, i)).trans(ih(vs, start + 1, i, there_, (by omega: i < more.len())).trans(later_word_at(x, more, i).symm)),
+                }
+            },
+        }
+    }
+
+    // ## Words are their items
+
+    theorem word_items(w: Width, a, b: u64):
+        (∀ j < Owning::InHeap::per(w), Owning::InHeap::item_in(w, a, BitVec::ofNat(j)) = Owning::InHeap::item_in(w, b, BitVec::ofNat(j)))
+            → a = b
+    {
+        match w {
+            w8 => λ h => {
+                have a0 := h(0, by omega);
+                have a1 := h(1, by omega);
+                have a2 := h(2, by omega);
+                have a3 := h(3, by omega);
+                have a4 := h(4, by omega);
+                have a5 := h(5, by omega);
+                have a6 := h(6, by omega);
+                have a7 := h(7, by omega);
+                by bv_decide
+            },
+            w16 => λ h => {
+                have a0 := h(0, by omega);
+                have a1 := h(1, by omega);
+                have a2 := h(2, by omega);
+                have a3 := h(3, by omega);
+                by bv_decide
+            },
+            w32 => λ h => {
+                have a0 := h(0, by omega);
+                have a1 := h(1, by omega);
+                by bv_decide
+            },
+            w64 => λ h => {
+                have a0 := h(0, by omega);
+                by bv_decide
+            },
+        }
+    }
+
+    theorem get_is_word({ n: ℕ }, xs: List<BitVec(n)>, i: ℕ, low: i < xs.len()): xs.get(i) = Some(word_at(xs, i)) {
+        read_index(xs, i, low).found.trans(cong(λ(x: BitVec(n)) => Some(x), _, _, word_at_right(xs, i, low).symm))
+    }
+
+    theorem same_word_lists(
+        { n: ℕ }, a, b: List<BitVec(n)>,
+        long: a.len() = b.len(),
+        each: ∀ i < a.len(), word_at(a, i) = word_at(b, i),
+    ): a = b {
+        ext_nth(a, b, long, λ i low => get_is_word(a, i, low).trans(cong(λ(x: BitVec(n)) => Some(x), _, _, each(i, low)).trans(get_is_word(b, i, eq_subst_l(λ(n: ℕ) => i < n, long, low)).symm)))
+    }
+
+    // For words of 64 bits this is a part of the list.
+    theorem whole_nth(ws: List<u64>, i: ℕ): item_nth(Width::w64, ws, i) = word_at(ws, i) {
+        Owning::InHeap::whole_item(_, _).trans(cong(word_at(ws), _, _, div_one(i)))
+    }
+
+    theorem whole_items(ws: List<u64>, start, n: ℕ, there: start + n <= ws.len()):
+        items_of(Width::w64, ws, start, n) = ws.window(start, start + n)
+    {
+        have long: ws.window(start, start + n).len() = n :=
+            len_window(ws, start, start + n, there).trans((by omega: start + n - start = n));
+        same_word_lists(_, _, items_long(Width::w64, ws, start, n).trans(long.symm), λ i low => {
+            have low: i < n := eq_subst_l(λ(n: ℕ) => i < n, items_long(Width::w64, ws, start, n), low);
+            items_nth(Width::w64, ws, start, n, i, low).trans(whole_nth(ws, start + i).trans(cong(λ(o: Option<u64>) => or_zero(o), _, _, nth_window(ws, (by omega: start + i < start + n)).symm)))
+        })
+    }
+
+    theorem whole_put_items(
+        ws: List<u64>, start: ℕ, xs: List<u64>,
+        there: start + xs.len() <= ws.len(),
+    ): put_items(Width::w64, ws, start, xs) = ws.put_window(start, xs) {
+        have there_: start + xs.len() <= items_in(Width::w64, ws.len()) := by omega;
+        have begins: start <= ws.len() := by omega;
+        have long: put_items(Width::w64, ws, start, xs).len() = ws.len() := put_items_long(Width::w64, xs, ws, start);
+        have long2: ws.put_window(start, xs).len() = ws.len() := len_put_window(ws, start, xs, by omega);
+        same_word_lists(_, _, long.trans(long2.symm), λ i low => {
+            have word_: word_at(put_items(Width::w64, ws, start, xs), i) = item_nth(Width::w64, put_items(Width::w64, ws, start, xs), i) :=
+                whole_nth(_, i).symm;
+            word_.trans(if in_: start <= i ∧ i < start + xs.len() {
+                have split: i = start + (i - start) := by omega;
+                have small: i - start < xs.len() := by omega;
+                cong(item_nth(Width::w64, put_items(Width::w64, ws, start, xs)), _, _, split).trans(inside_put(Width::w64, xs, ws, start, i - start, there_, small).trans(cong(λ(o: Option<u64>) => or_zero(o), _, _, cong(λ(i: ℕ) => ws.put_window(start, xs).get(i), _, _, split).trans(nth_put_window(ws, start, xs, i - start, begins, small)).symm)))
+            } else {
+                outside_stays(Width::w64, xs, ws, start, i, there_, in_).trans(whole_nth(ws, i).trans(cong(λ(o: Option<u64>) => or_zero(o), _, _, if before: i < start { nth_put_window_before(ws, start, xs, i, begins, before) } else { nth_put_window_after(ws, start, xs, i, begins, by omega) }).symm))
+            })
+        })
+    }
+}

@@ -584,6 +584,25 @@ pub(super) fn unfolded(env: &k::Env, t: &k::Expr) -> k::Result<Option<k::Expr>> 
     }
 }
 
+/// What a field of a known instance is, such as `toNat` of `Natural<u64>`. The
+/// instance is only opened by its names, so that this takes a few steps.
+pub(super) fn known_field(env: &k::Env, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+    let (head, args) = t.spine();
+    let k::Node::Const(id, _) = &**head else { return Ok(None) };
+    let k::Kind::StructProj { ctor, params, field } = env.decl(*id)?.kind else { return Ok(None) };
+    let Some(mut value) = args.get(params).cloned() else { return Ok(None) };
+    for _ in 0..=NAMES {
+        let (made, parts) = value.spine();
+        let k::Node::Const(made, _) = **made else { return Ok(None) };
+        if made == ctor {
+            let Some(x) = parts.get(params + field) else { return Ok(None) };
+            return Ok(Some(applied(&mut k::Fuel::new(GAS), x.clone(), &args[params + 1..])?))
+        }
+        value = match unfolded(env, &value)? { Some(x) => x, None => return Ok(None) };
+    }
+    Ok(None)
+}
+
 /// `f` with arguments, each put in its place if `f` is a function that says where.
 fn applied(fuel: &mut k::Fuel, mut f: k::Expr, args: &[k::Expr]) -> k::Result<k::Expr> {
     for (i, x) in args.iter().enumerate() {
