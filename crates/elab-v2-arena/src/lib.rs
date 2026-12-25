@@ -51,6 +51,7 @@ mod registrations;
 mod hydration;
 mod info;
 mod stop;
+mod test;
 pub use stop::Stop;
 pub use hydration::{BlockForm, Form, Imports, Learned, LeftOut, MEMBER, Slots};
 pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
@@ -92,6 +93,8 @@ pub struct Error {
     /// Whether it is about what a declaration states. See [Module::stating].
     stating: bool,
 }
+/// How the names of tests begin, which nobody can write.
+pub const TEST: &str = "$test";
 const HOLE: &str = "unsolved hole `";
 const REJECTED: &str = "K1 rejected declaration";
 const HAS_HOLE: &str = "this declaration has a hole";
@@ -710,7 +713,7 @@ impl Module {
             let result = self.elaborate(ast, root, &mut emit, scratch);
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
             timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
-            if Self::modifier(ast, root) == Some("priv") { self.private.extend(first..self.count as u32); }
+            if Self::modifier(ast, root) == Some("priv") || ast.is_test(root) { self.private.extend(first..self.count as u32); }
             let result = result.and_then(|()| self.mark_spec(ast, root));
             self.scope.truncate(start);
             expansion.undo(ast);
@@ -875,13 +878,15 @@ impl Module {
         };
         let anonymous = ast[root].kind.instance && ast[h.name.kind] == "instance"
             && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(id) if *id == root));
+        let test = ast.is_test(root);
         let name = if anonymous && let Some(target) = self.generating { format!("{}::show", self.global_name(target)).into() }
             else if anonymous { format!("$instance{}", self.len()).into() }
+            else if test { format!("{TEST}{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
         if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
         arena.levels.bind(ast, &[h])?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
-        el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
+        el.naming = (!anonymous && !test).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;
         let function = matches!(item, Item::Fn(..));
         let module = el.module;
@@ -1037,7 +1042,8 @@ impl Module {
         }
         self.count = id as usize + 1;
         self.register_loops(id, univ_params, named);
-        if matches!(item, Item::Theorem(..)) {
+        // Nobody uses a test, and `grind` doesn't either.
+        if matches!(item, Item::Theorem(..)) && !test {
             self.grind.publish(self.db.get_mut(), id, ty);
         }
         if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
@@ -1830,6 +1836,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Tuple(xs) if xs.len() > 1 => return self.check_tuple(i, xs, t, d, body),
             X::Call(h, args) if !args.is_empty() && self.unbound(*h, "AnonCtor") => return self.anonymous(args, t, d),
+            X::Call(h, args) if args.len() == 3 && self.computes(*h) => return self.by_computing(args, t, d),
             X::Call(h, args) if matches!(self.ast[*h].kind, X::Hole(None)) && args.iter().any(|a| a.kind.name.is_some()) =>
                 return self.expected_record(args, t, d + 1),
             X::Call(h, args) if args.iter().any(|a| a.kind.name.is_some())

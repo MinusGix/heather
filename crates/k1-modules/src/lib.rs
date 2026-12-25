@@ -6,7 +6,7 @@
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_trace as trace;
 use heather_k1::hash::{HashMap, HashSet};
-use heather_elab_v2_arena::{Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
+use heather_elab_v2_arena::{TEST, Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::{Arc, OnceLock}, time::Duration};
@@ -342,7 +342,8 @@ impl<'a> Unit<'a> {
             let (scope, id) = leaf(&ast, id);
             let decl = &ast[id];
             let modifier = Module::modifier(&ast, id);
-            let hidden = modifier == Some("priv");
+            let test = ast.is_test(id);
+            let hidden = modifier == Some("priv") || test;
             let (h, tag) = match &decl.kind.item {
                 Item::Import(p) => {
                     if !scope.is_empty() || !widths.is_empty() { return Err(refuse(decl.span, LATE_IMPORT)) }
@@ -480,6 +481,8 @@ impl<'a> Unit<'a> {
                 && ast.syntax.iter().any(|s| matches!(s, s::Surface::Instance(root) if *root == id)) {
                 // Another declaration before it is no reason for another name.
                 format!("$instance{}", rows.iter().filter(|row| row.0.starts_with("$instance")).count())
+            } else if test {
+                format!("{TEST}{}", rows.iter().filter(|row| row.0.starts_with(TEST)).count())
             } else { format!("{scope}{}", ast[h.name.kind]) };
             if hidden { private.insert(name.clone()); }
             let facts = headed(tag, decl.kind.public, decl.kind.instance, hidden, h, lends.as_ref());
@@ -1050,7 +1053,7 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Fi
         let seg = part.segment;
         part.rows.retain(|&i| {
             let name = &seg.declarations()[i].name;
-            !name.starts_with('#') || helpers.insert(name)
+            !name.starts_with(TEST) && (!name.starts_with('#') || helpers.insert(name))
         });
         slots.extend(part.rows.iter().map(|&i| *seg.local_symbol(i)));
     }

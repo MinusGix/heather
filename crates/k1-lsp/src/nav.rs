@@ -67,6 +67,28 @@ fn declared(source: &str, name: &str) -> Option<DeclEntry> {
         .cloned()
 }
 
+/// A test on one line, as in `test gcd(1071, 462) = 21`.
+fn test_line(source: &str, start: u32, end: u32) -> String {
+    let words: Vec<_> = source[start as usize..end as usize].split_whitespace().collect();
+    let text = words.join(" ");
+    if text.chars().count() > 80 { text.chars().take(79).chain(['…']).collect() } else { text }
+}
+
+/// The first few tests in a file whose claims mention this name.
+pub fn tests_of(source: &str, name: &str) -> Vec<String> {
+    if !source.contains("test") { return vec![] }
+    let ast = parse_file(source);
+    let about = |(id, d): (usize, &heather_syntax_v2::Node<heather_syntax_v2::Decl>)| match &d.kind.item {
+        Item::Theorem(_, claim, _) if ast.is_test(DeclId(id as u32)) => {
+            let span = ast[*claim].span;
+            let mentions = ast.tokens.iter().any(|t| span.start <= t.span.start && t.span.end <= span.end && &source[t.span] == name);
+            mentions.then(|| test_line(source, d.span.start, span.end))
+        }
+        _ => None,
+    };
+    ast.decls.iter().enumerate().filter_map(about).take(3).collect()
+}
+
 /// A file as the last check left it.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
@@ -139,6 +161,8 @@ fn collect_decls_in(ast: &Ast<'_>, roots: &[DeclId], scope: &str, out: &mut Vec<
                     name_span: h.name.span,
                 });
             }
+            // Nobody can name a test, so nobody looks for one either.
+            Item::Theorem(..) if ast.is_test(id) => {}
             Item::Theorem(h, _, _) => {
                 let qual = header_qualifier(ast, h);
                 let name = ast[h.name.kind];
@@ -255,6 +279,10 @@ fn outline_items(source: &str, ast: &Ast<'_>, roots: &[DeclId]) -> Vec<Value> {
                     SK_FUNCTION
                 };
                 out.push(make_doc_symbol(source, &label, kind, decl.span, h.name.span, Vec::new()));
+            }
+            Item::Theorem(h, claim, _) if ast.is_test(id) => {
+                let label = test_line(source, decl.span.start, ast[*claim].span.end);
+                out.push(make_doc_symbol(source, &label, SK_FUNCTION, decl.span, h.name.span, Vec::new()));
             }
             Item::Theorem(h, _, _) => {
                 let qual = header_qualifier(ast, h);

@@ -908,7 +908,7 @@ fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
     let names = match &decl.item {
         Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) => {
             let name = ast[h.name.kind];
-            if decl.instance && name == "instance" { return vec![] }
+            if decl.instance && name == "instance" || ast.is_test(id) { return vec![] }
             let mut names = vec![name.to_owned()];
             if let Item::Fn(_, _, body) = &decl.item && !decl.instance {
                 names.extend(Module::loop_names(ast, *body).into_iter().map(|inner| format!("{name}::{inner}")));

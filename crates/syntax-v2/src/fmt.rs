@@ -74,7 +74,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 ImplicitUnit(id) | DataRepr(id) | Record(id) | Codata(id) | Generate(id) | GeneratorCall(id) | InferredDef(id) |
                 MetaTarget(id, _) | ImportAlias(id, _) | Extends(id, _) | Depth(id, _) | Unfolding(id, _) |
                 Tactics(id) | Class(id, _) | Instance(id) | Section(id, _) |
-                Definition(id) | Designation(id, _) => { a.forms.insert(id, entry); }
+                Test(id) | Definition(id) | Designation(id, _) => { a.forms.insert(id, entry); }
             }
         }
         a
@@ -314,6 +314,20 @@ impl<'a> Printer<'a> {
                 self.measure(id);
                 if let Some(Surface::Depth(_, e)) = form { self.text(" depth "); self.expr(*e); }
                 self.text(" "); self.expr(*body);
+            }
+            Theorem(h, ty, proof) if matches!(form, Some(Surface::Test(_))) => {
+                self.text("test");
+                if !h.params.is_empty() {
+                    let at = self.out.len();
+                    self.parameters(&h.params);
+                    if self.out[at..].starts_with('(') { self.out.insert(at, ' '); }
+                    self.text(":");
+                }
+                self.text(" "); self.expr(*ty);
+                match &self.ast[*proof].kind {
+                    Expr::Call(f, _) if matches!(&self.ast[*f].kind, Expr::Path(p) if self.ast[p[0].kind] == COMPUTES) => self.text(";"),
+                    _ => { self.text(" "); self.expr(*proof); }
+                }
             }
             Theorem(h, ty, proof) => {
                 self.header("theorem ", h);
@@ -1167,7 +1181,8 @@ fn source_layout(source: &str, ast: &Ast<'_>, rules: &Rules) -> Vec<Layout> {
         let mut importing = false;
         for (n, &id) in ids.iter().enumerate() {
             let import = matches!(ast[id].kind.item, Item::Import(_));
-            mark(ast[id].span, if n == 0 || importing && import { 1 } else { 2 });
+            // A test can stand right below another one, or below what it is about.
+            mark(ast[id].span, if n == 0 || importing && import || ast.is_test(id) { 1 } else { 2 });
             importing = import;
         }
     }
@@ -1221,6 +1236,9 @@ fn source_layout(source: &str, ast: &Ast<'_>, rules: &Rules) -> Vec<Layout> {
             && tokens[index(ast[ty].span.start)].kind != LBrace {
             for &s in stmts { mark(ast[s].span, 0); }
         }
+    }
+    for (id, decl) in ast.decls.iter().enumerate() {
+        if ast.is_test(DeclId(id as u32)) { layout[index(decl.span.start) + 1].space = Some(true); }
     }
     for expr in &ast.exprs {
         match &expr.kind {

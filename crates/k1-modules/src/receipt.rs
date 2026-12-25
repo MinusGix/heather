@@ -47,7 +47,7 @@ pub fn stamp(name: &str, text: Hash, imports: &[(&str, Offer)]) -> Hash {
 impl Offer {
     pub fn of(segment: &Segment, declared: &Declared, imports: &[(&str, Offer)]) -> Self {
         let (mut names, mut proofs) = (segment.outline(), Vec::new());
-        for row in segment.declarations() {
+        for row in segment.declarations().iter().filter(|row| !row.name.starts_with(heather_elab_v2_arena::TEST)) {
             proofs.push(row.proof.is_some().into());
             proofs.extend(row.proof.unwrap_or_default());
         }

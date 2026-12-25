@@ -222,6 +222,8 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 Ident if braces == 0 && (self.is_modifier() || matches!(self.word(),
                     "class" | "instance" | "section" | "export" | "def" | "designation" |
                     "record" | "codata" | "generate" | "datarepr")) => break,
+                Ident if braces == 0 && self.word() == "test" && self.pos.0 > 0
+                    && matches!(self.ast[TokId(self.pos.0-1)].kind, RBrace | Semi) => break,
                 Import | Pub | Inst | Fn | Theorem | Axiom | Inductive |
                 Coinductive | Struct | Mutual | Namespace => {
                     if braces == 0 { break; }
@@ -782,7 +784,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             "laid" => Some(Struct),
             "runtime" | "partial" if next.kind == LParen => Some(Fn),
             "class" | "record" | "codata" | "def" | "instance" | "section" |
-            "datarepr" | "generate" | "designation" => return Ok(None),
+            "datarepr" | "generate" | "designation" | "test" => return Ok(None),
             _ if self.is_modifier() => return Ok(None),
             _ if matches!(next.kind, LParen | Fn | Struct) || &self.source[next.span] == "def" => None,
             _ => return Ok(None),
@@ -974,6 +976,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     Item::Fn(header, ty, self.block()?)
                 } else { self.item(head, header)? }
             }
+            Ident if self.word() == "test" => self.test(id)?,
             Ident if self.keyword("datarepr") => {
                 let name = self.name()?;
                 self.need(For, "for")?;
@@ -1019,6 +1022,36 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let id = DeclId(self.ast.decls.len() as u32);
         self.ast.decls.push(self.node(start, Decl { public, instance, item }));
         Ok(id)
+    }
+
+    /// `test gcd(1071, 462) = 21;`, or with parameters, or with a proof in braces.
+    /// It is a theorem without a name. Without a proof, both ways to compute one
+    /// are in the tree, and the claim decides.
+    fn test(&mut self, id: DeclId) -> Parsed<Item> {
+        let name = self.symbol();
+        let next = |p: &Self, n| p.ast.tokens.get(p.pos.0 as usize + n).map(|t: &Token| t.kind);
+        let params = if self.kind() == Lt || self.kind() == LParen && (self.binder_start(1)
+            || matches!(next(self, 1), Some(Implicit | Mut | Inst)) || next(self, 1) == Some(LBrace) && self.binder_start(2)) {
+            self.takes_impl = true;
+            let params = self.params(true)?;
+            self.need(Colon, ": and what the test says of these")?;
+            params
+        } else { Vec::new() };
+        let claim = self.type_expr()?;
+        let span = self.ast[claim].span;
+        let block = matches!(self.ast[claim].kind, Expr::Block(..)) && self.ast[TokId(self.pos.0-1)].kind == RBrace;
+        let proof = if self.kind() == LBrace { self.block()? } else {
+            if !self.eat(Semi) && !block { return self.error("; or a proof in braces after what the test says") }
+            let head = self.head(span, COMPUTES);
+            let refl = self.head(span, "Refl");
+            let refl = self.push_node(Node { span, kind: Expr::Call(refl, vec![]) });
+            let decide = self.head(span, "decide");
+            let decide = self.push_node(Node { span, kind: Expr::By(decide) });
+            let args = [refl, decide, claim].map(|value| Node { span, kind: Arg { name: None, value } }).to_vec();
+            self.push_node(Node { span, kind: Expr::Call(head, args) })
+        };
+        self.ast.syntax.push(Surface::Test(id));
+        Ok(Item::Theorem(Header { name, universes: Vec::new(), params }, claim, proof))
     }
 
     // What a theorem says. Statements can lead up to the claim, as in
