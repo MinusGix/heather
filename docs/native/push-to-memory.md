@@ -305,7 +305,7 @@ So neither the heaps nor what is proved about them changed. `Remembers` still sp
 
 **"Ran out" says what was asked for:** so many items, and how wide (`Wanted`). The reason that the memory gives is about the words for them (`words_for`).
 
-**What it costs.** Reading an item is a load and a shift. *Writing* one is about 20 instructions, 1.6 ns a byte in a plain loop, since the word is loaded, changed and stored. One instruction of the machine can store a byte. For that the compiler's language needs an operation that stores an item of width `w` at place `i` in a buffer of words, and its value has to be `with_item`. Then only `item_write` changes, and no proof about blocks. See [the issue](../../issues/store-one-item-in-a-buffer-of-words.md).
+**What it costs.** Reading an item is one load, and writing one is one store of its width. The memory still tests whether the item's word is there. [How that is proved](compiler-design.md#items-of-1-2-and-4-bytes-in-words).
 
 ### What isn't in it
 

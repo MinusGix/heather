@@ -45,7 +45,7 @@ namespace Native {
             fn no_blocks → InHeap::Contents() { λ _ => None }
 
             // It is new, and there is no block in it.
-            theorem fixed_long({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)): len((Fixed::new(words, room, region, small)).room.pages.words) = len(words) { Pages::new_long(words, room, region) }
+            theorem fixed_long({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 52)): len((Fixed::new(words, room, region, small)).room.pages.words) = len(words) { Pages::new_long(words, room, region) }
 
             theorem fixed_fits(count: u64, low: 1 <= count.toNat(), high: count.toNat() <= 1000): FixedFits(fixed_of(count, low, high)) {
                 have long := fixed_long(replicate(512 * count.toNat(), (5: u64)), by ground(len_replicate), some_pages(count, low, high), by omega).trans(len_replicate(_, _));

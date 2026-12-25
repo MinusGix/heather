@@ -7,6 +7,8 @@ import native::compile;
 import native::growing;
 import native::optimize::rounds;
 import native::optimize::tools;
+import native::owning::fixed_code::{ fixed_read_8, fixed_read_8::native, fixed_write_8, fixed_write_8::native };
+import native::owning::growing_code::{ growing_read_8, growing_read_8::native, growing_write_8, growing_write_8::native };
 import self::again;
 import self::arms;
 import self::buffers;
@@ -105,6 +107,35 @@ namespace Native {
         theorem sum_block_calls_nothing: calls_with_memory(sum_block::native) = 0 { Refl() }
 
         theorem fill_block_calls_nothing: calls_with_memory(fill_block::native) = 0 { Refl() }
+
+        fn is_load(o: Op) → Bool {
+            match o {
+                load(_) => true,
+                load_item(_) => true,
+                peek(_) => true,
+                _ => false
+            }
+        }
+
+        fn is_store(o: Op) → Bool {
+            match o {
+                store(_) => true,
+                store_item(_) => true,
+                poke(_) => true,
+                _ => false
+            }
+        }
+
+        // Loads and stores of a routine, whatever they are of.
+        fn touched({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Pair<Nat, Nat> {
+            let c := (Optimize::improved_part(Optimize::by_rules(usual_rules), part(n))).code;
+            ((operations(is_load, _, _, c)(false)).fst, (operations(is_store, _, _, c)(false)).fst)
+        }
+
+        // Writing a byte of a packed block is one store. The word around it isn't loaded.
+        theorem write_a_byte: touched(fixed_write_8::native) = (0, 1) ∧ touched(growing_write_8::native) = (0, 1) { ⟨Refl(), Refl()⟩ }
+
+        theorem read_a_byte: touched(fixed_read_8::native) = (1, 0) ∧ touched(growing_read_8::native) = (1, 0) { ⟨Refl(), Refl()⟩ }
 
         fn is_choice(o: Op) → Bool {
             match o {

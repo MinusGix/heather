@@ -163,3 +163,14 @@ fn vowels(cs: List<Char>, n: ℕ) → ℕ decreases len(cs) {
 }
 
 theorem vowels_ex: vowels("derivative".chars, 0) = 5 { Refl() }
+
+// `ground` uses the equation of such a function, for the calls that are written.
+fn digits(n: ℕ) → List<ℕ> { if n < 10 { [n] } else { append(digits(n / 10), [n % 10]) } }
+
+theorem digits_one(n: ℕ, small: n < 10): digits(n) = [n] { by ground(digits, small) }
+
+theorem digits_more(n: ℕ, big: 10 <= n): digits(n) = append(digits(n / 10), [n % 10]) { by ground(digits, big) }
+
+theorem digits_some(n: ℕ, none: digits(n) = []): 0 = 1 {
+    if n < 10 { by ground(digits, none) } else { by ground(digits, none, append_nil_parts) }
+}

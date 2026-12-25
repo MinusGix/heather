@@ -28,11 +28,11 @@ import self::inside;
 struct Fixed(count: u64) {
     room: Room<Alone(count), count>,
     // More than any machine has. So a size in words can be doubled.
-    small: count.toNat() <= pow(2, 53)
+    small: count.toNat() <= pow(2, 52)
 }
 
 namespace Fixed({ count: u64 }) {
-    fn new(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed(count) { Fixed::mk(Room::mk(Pages::new(words, room, region), Alone::mk()), small) }
+    fn new(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 52)) → Fixed(count) { Fixed::mk(Room::mk(Pages::new(words, room, region), Alone::mk()), small) }
 
     fn see<R>(h: Fixed(count), b, n: u64, f: List<u64> → R) → R {
         if inside(b, n, 512 * count) { f(List::part(h.room.pages.words, b.toNat(), n.toNat())) } else { f(Nil) }
@@ -99,7 +99,7 @@ theorem Fixed::Now::changed({ count: u64 }, { s: Fixed(count) }, { log, log2: Li
 
 theorem Fixed::Now::had({ count: u64 }, { s: Fixed(count) }, { log: List<Ask> }, { h: Fixed(count) }, { bs: Contents }, t: Fixed::Now(count, s, log, h, bs), { b: Nat }, { ws: List<u64> }, here: bs(b) = Some(ws)): t.now.block(b) = Some(ws) { t.blocks(b).trans(here) }
 
-theorem half_word(n, all, count: Nat, low: n <= all, is: all <= 512 * count, small: count <= pow(2, 53)): n + n < pow(2, 64) { by omega }
+theorem half_word(n, all, count: Nat, low: n <= all, is: all <= 512 * count, small: count <= pow(2, 52)): n + n < pow(2, 64) { by omega }
 
 instance({ count: u64 }) Remembers<Fixed(count)> {
     Now := λ s log h bs => Fixed::Now(count, s, log, h, bs),
@@ -146,4 +146,4 @@ fn new_own({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(wo
 theorem new_unused({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): Unused(count, new_own(words, room, region)) { Unused::mk(State::new_free(words, room, region, Alone::mk(), le_refl(_), Refl()), State::new_spare(words, room, region, Alone::mk(), le_refl(_), Refl())) }
 
 // It has no blocks, whatever is in the words.
-fn Fixed::begins({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed::Now(count, Fixed::new(words, room, region, small), Nil, Fixed::new(words, room, region, small), λ _ => None) { Fixed::Now::mk(new_own(words, room, region), new_unused(words, room, region), new_own(words, room, region), Refl(), Refl(), Heard::begins, λ _ => Refl()) }
+fn Fixed::begins({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 52)) → Fixed::Now(count, Fixed::new(words, room, region, small), Nil, Fixed::new(words, room, region, small), λ _ => None) { Fixed::Now::mk(new_own(words, room, region), new_unused(words, room, region), new_own(words, room, region), Refl(), Refl(), Heard::begins, λ _ => Refl()) }

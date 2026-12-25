@@ -164,11 +164,13 @@ theorem moved_with_its_reason(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, p:
 
 // The same if the proof is a `have` in the statement.
 theorem moved_with_a_have(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, i, p: ℕ, there: i < n, inside: p + 1 < n, same: p = i):
-    { have low: p < n := by omega; f(p, low) } = f(i, there)
-{
-    rw(same);
-    Refl()
-}
+    {
+        have low: p < n := by omega;
+        f(p, low)
+    } = f(i, there) {
+        rw(same);
+        Refl()
+    }
 
 theorem moved_past_another(n: ℕ, f: (k: ℕ) → ∥0 < n∥ → ℕ, i, p: ℕ, inside: p + 1 < n, same: p = i): f(p, (by omega: 0 < n)) = f(i, (by omega: 0 < n)) {
     rw(same);
@@ -225,6 +227,22 @@ theorem branch_with_its_proof_in_bars(x: Bool, f: ∥x = true∥ → ℕ, y: x =
 theorem not_that_branch(i, j: ℕ, g: (j: ℕ) → j != i → ℕ, e: (if h: j = i { 3 } else { g(j, h) }) = 4): j != i { by ground }
 
 theorem not_that_branch_in_bars(i, j: ℕ, g: (j: ℕ) → ∥j != i∥ → ℕ, e: (if h: j = i { 3 } else { g(j, h) }) = 4): j != i { by ground }
+
+// ## `by rw`, and a fact that is given
+
+// Both sides end with the same number, and one with a proof that went along.
+theorem place_of_the_same({ n, a, b: ℕ }, h: ∥a < n∥, k: ∥b < n∥, same: a = b): (Place { at: a, inside: h }
+: Place(n)) = Place { at: b, inside: k } { by rw(same) }
+
+fn small(n: ℕ) → Bool { n <= 5 }
+
+struct Tested {
+    n: ℕ,
+    below: ∥small(n)∥
+}
+
+// There is a test for what `x.below` says, so it can be used here.
+theorem tested_is_small(x: Tested, n: ℕ, same: x.n = n, no: small(n) = false): 0 = 1 { by ground(x.below, same, no) }
 
 // A rule needs a value of `f.kept(i)`, which can be a claim or data. One in scope will do.
 struct Way(b: ℕ) {

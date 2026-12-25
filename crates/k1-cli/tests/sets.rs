@@ -17,7 +17,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(s, t, u: Set<ℕ>, h: 2 ∈ s ∪ (t ∩ (u ∖ s)), g: 3 ∉ s): s ∪ (t ∪ u) ⊆ (s ∪ t) ∩ u { ?goal }",
         &["\ngoal: s ∪ (t ∪ u) ⊆ (s ∪ t) ∩ u\n", "\n  h: 2 ∈ s ∪ t ∩ (u ∖ s)\n", "\n  g: 3 ∉ s"]),
     ("theorem t(xs: List<ℕ>, s: FinSet<ℕ>, f: ℕ → ℕ): ∑ x ∈ xs, (f(x) + 1) * 2 = (∑ x ∈ s, ∑ y ∈ xs, x * y) + xs.sum(f) { ?goal }",
-        &["\ngoal: (∑ x ∈ xs, (f(x) + 1) * 2) == (∑ x ∈ s, (∑ y ∈ xs, x * y)) + List::sum(xs, f)\n"]),
+        &["\ngoal: (∑ x ∈ xs, (f(x) + 1) * 2) == (∑ x ∈ s, (∑ y ∈ xs, x * y)) + xs.sum(f)\n"]),
     ("theorem t(s: Bag<ℕ>, xs: List<ℕ>, h: 1 ∈ s, g: 2 ∉ s): 3 ∈ s ∨ 4 ∈ xs { ?goal }", &["\ngoal: 3 ∈ s ∨ 4 ∈ xs\n", "\n  h: 1 ∈ s\n", "\n  g: 2 ∉ s"]),
     // They show such a literal as it was written, with its type where nothing else says it. A set of a
     // list that isn't written out is the call that it is.
