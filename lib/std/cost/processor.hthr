@@ -73,8 +73,8 @@ namespace Processor {
     // ## The crowd
     fn count(ss: List<Step>, each: Step → ℕ) → ℕ {
         match ss {
-            Nil => 0,
-            Cons(s, _) with (rest) => each(s) + rest,
+            [] => 0,
+            [s, .._] with (rest) => each(s) + rest,
         }
     }
 
@@ -119,7 +119,7 @@ namespace Processor {
 
     // So many cycles 100 rounds take at least, however they are arranged.
     fn Speeds::crowd(self v: Speeds, ss: List<Step>) → ℕ {
-        let need = λ(n, each: ℕ) => 100 * n / each;
+        let need := λ(n, each: ℕ) => 100 * n / each;
         max(need(count(ss, λ s => s.slots), v.all),
             max(need(count(ss, λ s => one(s.part.is_simple())), v.simple),
                 max(need(count(ss, λ s => one(s.part.is_shift())), v.shift),
@@ -139,8 +139,8 @@ namespace Processor {
 
     fn at(ts: List<ℕ>) → ℕ → ℕ {
         match ts {
-            Nil => λ _ => 0,
-            Cons(t, _) with (rest) => λ n => match n {
+            [] => λ _ => 0,
+            [t, .._] with (rest) => λ n => match n {
                 0 => t,
                 m + 1 => rest(m),
             },
@@ -150,12 +150,12 @@ namespace Processor {
     fn put(n, t: ℕ) → List<ℕ> → List<ℕ> {
         match n {
             0 => λ ts => match ts {
-                Nil => [t],
-                Cons(_, rest) => Cons(t, rest),
+                [] => [t],
+                [_, ..rest] => [t, ..rest],
             },
             _ + 1 with (deeper) => λ ts => match ts {
-                Nil => Cons(0, deeper([])),
-                Cons(u, rest) => Cons(u, deeper(rest)),
+                [] => [0, ..deeper([])],
+                [u, ..rest] => [u, ..deeper(rest)],
             },
         }
     }
@@ -163,14 +163,14 @@ namespace Processor {
     // When the last of these values is there, and not before `from`.
     fn latest(ts: List<ℕ>, from: ℕ, ns: List<ℕ>) → ℕ {
         match ns {
-            Nil => from,
-            Cons(n, _) with (rest) => max(at(ts)(n), rest),
+            [] => from,
+            [n, .._] with (rest) => max(at(ts)(n), rest),
         }
     }
 
     fn Speeds::step(self v: Speeds, c: Clock, s: Step) → Clock {
-        let done = latest(c.there, c.from, s.reads) + s.takes;
-        let there = put(s.gives, done)(c.there);
+        let done := latest(c.there, c.from, s.reads) + s.takes;
+        let there := put(s.gives, done)(c.there);
         match s.wrong {
             0 => Clock { there: there, from: c.from, luck: c.luck },
             _ => if 100 <= c.luck + s.wrong {
@@ -183,8 +183,8 @@ namespace Processor {
 
     fn Speeds::steps(self v: Speeds, ss: List<Step>) → Clock → Clock {
         match ss {
-            Nil => λ c => c,
-            Cons(s, _) with (rest) => λ c => rest(v.step(c, s)),
+            [] => λ c => c,
+            [s, .._] with (rest) => λ c => rest(v.step(c, s)),
         }
     }
 
@@ -197,8 +197,8 @@ namespace Processor {
 
     fn last_of(ts: List<ℕ>, from: ℕ) → ℕ {
         match ts {
-            Nil => from,
-            Cons(t, _) with (rest) => max(t, rest),
+            [] => from,
+            [t, .._] with (rest) => max(t, rest),
         }
     }
 
@@ -208,7 +208,7 @@ namespace Processor {
     // So many cycles 100 rounds take at least, however many can be done at once. It looks at ten rounds, when it
     // has been running for ten.
     fn Speeds::chain(self v: Speeds, ss: List<Step>) → ℕ {
-        let warm = v.rounds(ss, 10)(Clock { there: [], from: 0, luck: 0 });
+        let warm := v.rounds(ss, 10)(Clock { there: [], from: 0, luck: 0 });
         (v.rounds(ss, 10)(warm).end() - warm.end()) * 10
     }
 
