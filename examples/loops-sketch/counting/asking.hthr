@@ -44,9 +44,9 @@ namespace Method<Q, A, R> {
 // Merge sort, which knows nothing of an order. It asks whether one key is at most another.
 fn merge::asking<A, K>(key: A → K, xs, ys: List<A>) → Method<K × K, Bool, List<A>> decreases xs.len() + ys.len() {
     match (xs, ys) {
-        (Nil, _) => Method::done(ys),
-        (_, Nil) => Method::done(xs),
-        (Cons(x, more), Cons(y, rest)) => Method::ask((key(x), key(y)), λ yes => if yes {
+        ([], _) => Method::done(ys),
+        (_, []) => Method::done(xs),
+        ([x, ..more], [y, ..rest]) => Method::ask((key(x), key(y)), λ yes => if yes {
             (merge::asking(key, more, ys)).and_then(λ out => Method::done([x, ..out]))
         } else {
             (merge::asking(key, xs, rest)).and_then(λ out => Method::done([y, ..out]))
@@ -69,21 +69,21 @@ theorem merge_is<A, K: Compare>(key: A → K, xs, ys: List<A>):
 {
     rw(merge, merge::comparisons);
     match (xs, ys) {
-        (Nil, _) => {
+        ([], _) => {
             rw(merge::asking);
             ⟨Refl(), Refl()⟩
         },
-        (Cons(x, more), Nil) => {
+        ([x, ..more], []) => {
             rw(merge::asking);
             ⟨Refl(), Refl()⟩
         },
-        (Cons(x, more), Cons(y, rest)) => {
+        ([x, ..more], [y, ..rest]) => {
             let on_left := merge_is(key, more, [y, ..rest]);
             let on_right := merge_is(key, [x, ..more], rest);
             rw(merge::asking);
             if first: key(x) <= key(y) {
                 let ⟨ih, count⟩ := on_left;
-                have yes: at_most((key(x), key(y))) = true := Condition::taken(first);
+                have yes: at_most((key(x), key(y))) := Condition::taken(first);
                 let ⟨same, adds⟩ := Method::and_then_is(merge::asking(key, more, [y, ..rest]), λ out => Method::done([x, ..out]), at_most);
                 rw(Method::result, Method::questions, yes);
                 have asked: Succ(((merge::asking(key, more, [y, ..rest])).and_then(λ out => Method::done([x, ..out]))).questions(at_most)) = 1 + merge::comparisons(key, more, [y, ..rest]) := by omega;

@@ -117,20 +117,20 @@ namespace verdict {
     } {
         if zero: status = 0 {
             have ⟨read, is, arrived⟩ := says(0, by bv_decide, zero);
-            match lines generalizing (is, arrived) {
+            match lines {
                 [] => absurd_of(is, by bv_decide),
                 [_, .._] => ⟨read, λ no => by ground(no), arrived⟩,
             }
         } else if one: status = 1 {
             have ⟨read, is, arrived⟩ := says(1, by bv_decide, one);
-            match lines generalizing (is, arrived) {
+            match lines {
                 [] => ⟨read, Refl(), arrived.trans(append_nil(before))⟩,
                 [_, .._] => absurd_of(is, by bv_decide),
             }
         } else {
             λ both => {
                 have is := works(both.left, both.right);
-                match lines generalizing (is) {
+                match lines {
                     [] => one(is),
                     [_, .._] => zero(is),
                 }
@@ -141,9 +141,9 @@ namespace verdict {
     // No line is empty, so there is one if something was written.
     theorem of_some({ some: Bool }, lines: List<Text>, full: ∀ line ∈ lines, line != [], is: some = (0 < lines.flatten().len())): verdict(lines) = if some { 0 } else { 1 } {
         rw(is);
-        match lines generalizing (full) {
+        match lines {
             [] => Refl(),
-            [line, .._] => match line generalizing (full) {
+            [line, .._] => match line {
                 [] => false_elim(full([], Inl(Refl()), Refl())),
                 [_, .._] => Refl(),
             },
@@ -167,14 +167,14 @@ namespace main {
         have tells := copy_lines_of::tells(LineSearch::word(word), disk, name, Noted::new(out));
         let file := (Files::find(disk, name)).fst;
         rw(main);
-        match copy_lines_of(LineSearch::word(word), disk, name, Noted::new(out)) generalizing (tells) {
+        match copy_lines_of(LineSearch::word(word), disk, name, Noted::new(out)) {
             (Ok(_), (_, noted)) => {
                 have whole := tells.left;
                 have given := tells.right;
                 rw(file.all_lines(whole)) in given;
                 let ⟨given, some⟩ := Noted::given(given);
                 have right := verdict::of_some(found(disk, name, word), no_empty_line(file.text, word), some(Refl()));
-                match noted.some generalizing (right) {
+                match noted.some {
                     true => λ status _ said => ⟨whole, by ground(said, right), given⟩,
                     false => λ status _ said => ⟨whole, by ground(said, right), given⟩,
                 }
@@ -197,11 +197,11 @@ namespace main {
         λ whole room => {
             rw(main);
             rw(file.all_lines(whole)) in tells;
-            match copy_lines_of(LineSearch::word(word), disk, name, Noted::new(out)) generalizing (tells) {
+            match copy_lines_of(LineSearch::word(word), disk, name, Noted::new(out)) {
                 (Ok(_), (_, noted)) => {
                     let ⟨_, some⟩ := Noted::given(tells.right);
                     have right := verdict::of_some(found(disk, name, word), no_empty_line(file.text, word), some(Refl()));
-                    match noted.some generalizing (right) {
+                    match noted.some {
                         true => by ground(right),
                         false => by ground(right),
                     }

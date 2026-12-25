@@ -17,7 +17,11 @@ inductive Shape(P: Sort): Sort(2) {
 }
 
 // What x looks like as a product.
-inductive Factors<A>(one: A, mul: A → A → A, x: A) { nothing(e: one = x), product(a, b: A, e: mul(a, b) = x), single }
+inductive Factors<A>(one: A, mul: A → A → A, x: A) {
+    nothing(e: one = x),
+    product(a, b: A, e: mul(a, b) = x),
+    single
+}
 
 inductive Ask(A: Sort): Sort(2) {
     done(value: A),
@@ -27,7 +31,7 @@ inductive Ask(A: Sort): Sort(2) {
     known(P: Sort, next: Option<P> → Ask<A>),
     leave(P: Sort, next: P → Ask<A>),
     // Which constructor a value of X was made with. The elaborator writes that function.
-    case_number(X: Type, next: (X → Nat) → Ask<A>),
+    case_number(X: Type, next: (X → ℕ) → Ask<A>),
     fail(why: String),
 }
 
@@ -45,10 +49,10 @@ fn then({ A, B: Sort }, t: Ask<A>, f: A → Ask<B>) → Ask<B> {
 }
 
 // Splits every `and`, uses what is in scope, and leaves the rest to the caller.
-fn split(fuel: Nat, P: Sort) → Ask<P> {
+fn split(fuel: ℕ, P: Sort) → Ask<P> {
     match fuel generalizing (P) {
-        Zero => fail("too deep"),
-        Succ(_) with (next) => known(P, λ found => match found {
+        0 => fail("too deep"),
+        _ + 1 with (next) => known(P, λ found => match found {
             Some(p) => done(p),
             None => look(P, λ shape => match shape {
                 both(A, B, back) => then(next(A), λ a => then(next(B), λ b => done(back(⟨a, b⟩)))),
@@ -59,20 +63,20 @@ fn split(fuel: Nat, P: Sort) → Ask<P> {
 }
 
 // Finds a word whose value is x, and the proof that it is.
-fn letter_of<M: CommMonoid>(xs: List<M>, x: M, i: Nat) → Ask<Reads<M>(xs, x)> {
+fn letter_of<M: CommMonoid>(xs: List<M>, x: M, i: ℕ) → Ask<Reads<M>(xs, x)> {
     match i {
-        Zero => fail("this is none of the letters"),
-        Succ(j) with (next) => same_term(M, letters(xs, j), x, λ found => match found {
+        0 => fail("this is none of the letters"),
+        j + 1 with (next) => same_term(M, letters(xs, j), x, λ found => match found {
             Some(e) => done(Reads::mk(letter(j), e)),
             None => next,
         }),
     }
 }
 
-fn read<M: CommMonoid>(xs: List<M>, fuel: Nat, x: M) → Ask<Reads<M>(xs, x)> {
+fn read<M: CommMonoid>(xs: List<M>, fuel: ℕ, x: M) → Ask<Reads<M>(xs, x)> {
     match fuel generalizing (x) {
-        Zero => fail("too deep"),
-        Succ(_) with (next) => factors(M, 1, M.mul, x, λ shape => match shape {
+        0 => fail("too deep"),
+        _ + 1 with (next) => factors(M, 1, M.mul, x, λ shape => match shape {
             nothing(e) => done(Reads::mk(unit, e)),
             product(a, b, e) => then(next(a), λ p => then(next(b), λ q =>
                 done(Reads::mk(times(p.word, q.word), chain(cong_args(M.mul, p.means, q.means), e))))),
@@ -82,9 +86,13 @@ fn read<M: CommMonoid>(xs: List<M>, fuel: Nat, x: M) → Ask<Reads<M>(xs, x)> {
 }
 
 // a * (1 * b) = b * a, and every other equation between products.
-fn by_monoid<M: CommMonoid>(xs: List<M>, fuel: Nat, x, y: M) → Ask<x = y> {
+fn by_monoid<M: CommMonoid>(xs: List<M>, fuel: ℕ, x, y: M) → Ask<x = y> {
     then(read(xs, fuel, x), λ a => then(read(xs, fuel, y), λ b => match solve(Equation::mk(a.word, b.word)) {
-        always(proof) => done(calc { x = value(letters(xs), a.word) := flip(a.means), = value(letters(xs), b.word) := balanced_holds(letters(xs), Equation::mk(a.word, b.word), proof), = y := b.means, }),
+        always(proof) => done(calc {
+            x = value(letters(xs), a.word) := flip(a.means),
+            = value(letters(xs), b.word) := balanced_holds(letters(xs), Equation::mk(a.word, b.word), proof),
+            = y := b.means,
+        }),
         fails(_, _) => fail("a letter occurs more often on one side"),
     }))
 }

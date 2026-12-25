@@ -1,26 +1,26 @@
-fn add(m: Nat, n: Nat) -> Nat {
+fn add(m: ℕ, n: ℕ) → ℕ {
     match m {
-        Zero => n,
-        Succ(k) => Succ(add(k, n)),
+        0 => n,
+        k + 1 => Succ(add(k, n)),
     }
 }
 
-fn double(n: Nat) -> Nat {
+fn double(n: ℕ) → ℕ {
     add(n, n)
 }
 
 // Both sides compute to 4.
-theorem two_plus_two(): add(2, 2) == 4 {
+theorem two_plus_two(): add(2, 2) = 4 {
     Refl()
 }
 
 // `n` is a variable, so this needs induction: the `Succ` case uses the
 // theorem on the smaller number, and `rw` rewrites with it.
-theorem add_zero(n: Nat): add(n, 0) == n {
+theorem add_zero(n: ℕ): add(n, 0) = n {
     match n {
-        Zero => Refl(),
-        Succ(k) => {
-            have step: Succ(add(k, 0)) == Succ(k) = by rw(add_zero(k));
+        0 => Refl(),
+        k + 1 => {
+            have step: Succ(add(k, 0)) = Succ(k) := by rw(add_zero(k));
             step
         },
     }

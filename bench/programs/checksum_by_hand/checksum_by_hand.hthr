@@ -4,7 +4,7 @@ import std::data::lanes;
 
 // What it stands for.
 fn one_by_one(xs: List<u32>) → u32 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x;
     }
@@ -13,14 +13,14 @@ fn one_by_one(xs: List<u32>) → u32 {
 
 // Sixteen totals side by side, and then what is left one by one.
 fn checksum_by_hand(xs: List<u32>) → u32 {
-    let n: u64 = BitVec::ofNat(xs.len());
-    let mut totals: Lanes<u32, 16> = Lanes::all(16, 0);
-    let mut i: u64 = 0;
+    let n: u64 := BitVec::ofNat(xs.len());
+    let mut totals: Lanes<u32, 16> := Lanes::all(16, 0);
+    let mut i: u64 := 0;
     while i.toNat() + 16 <= n.toNat() {
         totals := Lanes::both(λ a b => a + b, totals, Lanes::load(xs, i.toNat(), 16, by omega));
         i := i + 16;
     }
-    let mut total = Lanes::together(λ a b => a + b, 0, totals);
+    let mut total := Lanes::together(λ a b => a + b, 0, totals);
     while i < n {
         total := total + xs[i];
         i := i + 1;
@@ -46,7 +46,7 @@ theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(xs.len())): checksu
 
     // sixteen at a time
     apply Loop::keeps(checksum_by_hand::loop(xs), λ now => now.totals.sum() + left(now.i) = all);
-    ?start := Lanes::sum_start();
+    ?start := Lanes::sum_start;
     ?round := λ now more so_far => Lanes::sum_next(so_far);
     ?end := λ now over so_far => {
         // and then one at a time

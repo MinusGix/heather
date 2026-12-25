@@ -10,8 +10,8 @@ import std::data::list::list;
 inductive Takes<A> {
     done(value: A),
     short,
-    take(size: Nat, then: Bool → Takes(A)),
-    give(size: Nat, then: Takes(A))
+    take(size: ℕ, then: Bool → Takes(A)),
+    give(size: ℕ, then: Takes(A))
 }
 
 namespace Takes {
@@ -26,20 +26,20 @@ namespace Takes {
 }
 
 // The two ways to ask. `must` has no answer to look at.
-fn may(n: Nat) → Takes<Bool> { Takes::take(n, λ yes => Takes::done(yes)) }
+fn may(n: ℕ) → Takes<Bool> { Takes::take(n, λ yes => Takes::done(yes)) }
 
-fn must(n: Nat) → Takes<Unit> { Takes::take(n, λ yes => if yes { Takes::done(()) } else { Takes::short }) }
+fn must(n: ℕ) → Takes<Unit> { Takes::take(n, λ yes => if yes { Takes::done(()) } else { Takes::short }) }
 
-fn give_back(n: Nat) → Takes<Unit> { Takes::give(n, Takes::done(())) }
+fn give_back(n: ℕ) → Takes<Unit> { Takes::give(n, Takes::done(())) }
 
 // # Who answers
 // Any heap at all. It may say no when there is room, and answer differently each time.
 class Heap<H> {
-    take: H → Nat → Pair<Bool, H>,
-    give: H → Nat → H
+    take: H → ℕ → Bool × H,
+    give: H → ℕ → H
 }
 
-fn run<A, H>(inst heap: Heap<H>, p: Takes<A>) → H → Pair<Option<A>, H> {
+fn run<A, H>(inst heap: Heap<H>, p: Takes<A>) → H → Option<A> × H {
     match p {
         done(a) => λ h => (Some(a), h),
         short => λ h => (None, h),
@@ -58,7 +58,7 @@ fn value<A>(p: Takes<A>) → Option<A> {
     }
 }
 
-fn need<A>(p: Takes<A>) → Nat {
+fn need<A>(p: Takes<A>) → ℕ {
     match p {
         done(_) => 0,
         short => 0,
@@ -72,23 +72,23 @@ fn Insists<A>(p: Takes<A>) → Sort {
     match p {
         done(_) => Unit,
         short => Unit,
-        take(_, then) with (ih) => Pair<then(false) = Takes::short, ih(true)>,
+        take(_, then) with (ih) => (then(false) = Takes::short) × ih(true),
         give(_, _) with (ih) => ih
     }
 }
 
-theorem insists_bind<A, B>(p: Takes<A>, f: A → Takes<B>, each: (a: A) → Insists(f(a))): Insists(p) → Insists(Takes::bind(p, f)) {
+theorem insists_bind<A, B>(p: Takes<A>, f: A → Takes<B>, each: (a: A) → Insists(f(a))): Insists(p) → Insists(p.bind(f)) {
     match p {
         done(a) => λ _ => each(a),
         short => λ _ => (),
-        take(_, _) with (ih) => λ k => (map_eq(λ(q: Takes<A>) => Takes::bind(q, f), _, _, k.fst), ih(true, k.snd)),
+        take(_, _) with (ih) => λ k => (map_eq(λ(q: Takes<A>) => q.bind(f), _, _, k.fst), ih(true, k.snd)),
         give(_, _) with (ih) => λ k => ih(k)
     }
 }
 
-fn RightOrStopped<A>(got, right: Option<A>) → Sort { Or<got = None, got = right> }
+fn RightOrStopped<A>(got, right: Option<A>) → Sort { got = None ∨ got = right }
 
-theorem answered<A, H>(inst heap: Heap<H>, n: Nat, then: Bool → Takes<A>, k: Insists(Takes::take(n, then)), ih: (h: H) → RightOrStopped(run(then(true), h).fst, value(then(true))), yes: Bool, h: H): RightOrStopped(run(then(yes), h).fst, value(then(true))) {
+theorem answered<A, H>(inst heap: Heap<H>, n: ℕ, then: Bool → Takes<A>, k: Insists(Takes::take(n, then)), ih: (h: H) → RightOrStopped(run(then(true), h).fst, value(then(true))), yes: Bool, h: H): RightOrStopped(run(then(yes), h).fst, value(then(true))) {
     match yes {
         true => ih(h),
         false => Inl(map_eq(λ(q: Takes<A>) => run(q, h).fst, _, _, k.fst))
@@ -106,15 +106,15 @@ theorem right_or_stopped<A, H>(inst heap: Heap<H>, p: Takes<A>): Insists(p) → 
 
 // # Enough room
 // A heap that only counts. It is one way to answer.
-fn counting → Heap<Nat> { Heap::mk(λ room n => if leb(n, room) { (true, room - n) } else { (false, room) }, λ room n => room + n) }
+fn counting → Heap<ℕ> { Heap::mk(λ room n => if leb(n, room) { (true, room - n) } else { (false, room) }, λ room n => room + n) }
 
-theorem enough_step<A>(n: Nat, then: Bool → Takes<A>, ih: (room: Nat) → need(then(true)) <= room → run(then(true), room, heap := counting()).fst = value(then(true)), room: Nat, fits: n + need(then(true)) <= room): run(Takes::take(n, then), room, heap := counting()).fst = value(then(true)) {
-    chain(map_eq(λ(b: Bool) => run(then((if b { (true, room - n) } else { (false, room) }).fst), (if b { (true, room - n) } else { (false, room) }).snd, heap := counting()).fst, leb(n, room), true, leb_true(n, room, by omega)), ih(room - n, by omega))
+theorem enough_step<A>(n: ℕ, then: Bool → Takes<A>, ih: (room: ℕ) → need(then(true)) <= room → run(then(true), room, heap := counting).fst = value(then(true)), room: ℕ, fits: n + need(then(true)) <= room): run(Takes::take(n, then), room, heap := counting).fst = value(then(true)) {
+    chain(map_eq(λ(b: Bool) => run(then((if b { (true, room - n) } else { (false, room) }).fst), (if b { (true, room - n) } else { (false, room) }).snd, heap := counting).fst, leb(n, room), true, leb_true(n, room, by omega)), ih(room - n, by omega))
 }
 
-theorem more_after(n, m, room: Nat, fits: m - n <= room): m <= room + n { by omega }
+theorem more_after(n, m, room: ℕ, fits: m - n <= room): m <= room + n { by omega }
 
-theorem enough<A>(p: Takes<A>): (room: Nat) → need(p) <= room → run(p, room, heap := counting()).fst = value(p) {
+theorem enough<A>(p: Takes<A>): (room: ℕ) → need(p) <= room → run(p, room, heap := counting).fst = value(p) {
     match p {
         done(a) => λ room fits => Refl(),
         short => λ room fits => Refl(),
@@ -127,7 +127,7 @@ theorem enough<A>(p: Takes<A>): (room: Nat) → need(p) <= room → run(p, room,
 // A vector with room for `room` elements, one unit of memory each. Growing takes the new block before it gives back the old one.
 record Vec<A> {
     items: List<A>,
-    room: Nat
+    room: ℕ
 }
 
 fn push_if<A>(v: Vec<A>, x: A, fits: Bool) → Takes<Vec<A>> {
@@ -145,8 +145,8 @@ fn push<A>(v: Vec<A>, x: A) → Takes<Vec<A>> { push_if(v, x, leb(Succ(v.items.l
 
 fn push_all<A>(xs: List<A>) → Vec<A> → Takes<Vec<A>> {
     match xs {
-        Nil => λ v => Takes::done(v),
-        Cons(x, _) with (ih) => λ v => {
+        [] => λ v => Takes::done(v),
+        [x, .._] with (ih) => λ v => {
             let v <- push(v, x);
             ih(v)
         }
@@ -160,12 +160,12 @@ fn pushed<A>(v: Vec<A>, x: A) → Vec<A> { pushed_if(v, x, leb(Succ(v.items.len(
 
 fn all_pushed<A>(xs: List<A>) → Vec<A> → Vec<A> {
     match xs {
-        Nil => λ v => v,
-        Cons(x, _) with (ih) => λ v => ih(pushed(v, x))
+        [] => λ v => v,
+        [x, .._] with (ih) => λ v => ih(pushed(v, x))
     }
 }
 
-theorem push_does<A, B>(v: Vec<A>, x: A, f: Vec<A> → Takes<B>, fits: Bool): value(Takes::bind(push_if(v, x, fits), f)) = value(f(pushed_if(v, x, fits))) {
+theorem push_does<A, B>(v: Vec<A>, x: A, f: Vec<A> → Takes<B>, fits: Bool): value(push_if(v, x, fits).bind(f)) = value(f(pushed_if(v, x, fits))) {
     match fits {
         true => Refl(),
         false => Refl()
@@ -174,15 +174,15 @@ theorem push_does<A, B>(v: Vec<A>, x: A, f: Vec<A> → Takes<B>, fits: Bool): va
 
 theorem push_all_does<A>(xs: List<A>): (v: Vec<A>) → value(push_all(xs)(v)) = Some(all_pushed(xs)(v)) {
     match xs {
-        Nil => λ v => Refl(),
-        Cons(x, xs) with (ih) => λ v => chain(push_does(v, x, push_all(xs), _), ih(pushed(v, x)))
+        [] => λ v => Refl(),
+        [x, ..xs] with (ih) => λ v => chain(push_does(v, x, push_all(xs), _), ih(pushed(v, x)))
     }
 }
 
 theorem all_there<A>(xs: List<A>): (v: Vec<A>) → all_pushed(xs)(v).items = v.items ++ xs {
     match xs {
-        Nil => λ v => flip(append_nil(v.items)),
-        Cons(x, xs) with (ih) => λ v => chain(ih(pushed(v, x)), append_assoc(v.items, [x], xs))
+        [] => λ v => flip(append_nil(v.items)),
+        [x, ..xs] with (ih) => λ v => chain(ih(pushed(v, x)), append_assoc(v.items, [x], xs))
     }
 }
 
@@ -195,8 +195,8 @@ theorem push_insists<A>(v: Vec<A>, x: A, fits: Bool): Insists(push_if(v, x, fits
 
 theorem push_all_insists<A>(xs: List<A>): (v: Vec<A>) → Insists(push_all(xs)(v)) {
     match xs {
-        Nil => λ v => (),
-        Cons(x, xs) with (ih) => λ v => insists_bind(push(v, x), push_all(xs), ih, push_insists(v, x, _))
+        [] => λ v => (),
+        [x, ..xs] with (ih) => λ v => insists_bind(push(v, x), push_all(xs), ih, push_insists(v, x, _))
     }
 }
 
@@ -206,17 +206,17 @@ theorem push_all_right<A, H>(inst heap: Heap<H>, xs: List<A>, v: Vec<A>, h: H): 
     right_or_stopped(push_all(xs)(v), push_all_insists(xs)(v), h)
 }
 
-theorem push_all_enough<A>(xs: List<A>, v: Vec<A>, room: Nat, fits: need(push_all(xs)(v)) <= room): run(push_all(xs)(v), room, heap := counting()).fst = Some(all_pushed(xs)(v)) { chain(enough(push_all(xs)(v))(room, fits), push_all_does(xs)(v)) }
+theorem push_all_enough<A>(xs: List<A>, v: Vec<A>, room: ℕ, fits: need(push_all(xs)(v)) <= room): run(push_all(xs)(v), room, heap := counting).fst = Some(all_pushed(xs)(v)) { chain(enough(push_all(xs)(v))(room, fits), push_all_does(xs)(v)) }
 
 // 5 elements need 4 + 12, and after that only 12 are held.
-theorem five: need(push_all([1, 2, 3, 4, 5])(Vec(items = Nil, room = 0))) = 16 { Refl() }
+theorem five: need(push_all([1, 2, 3, 4, 5])(Vec(items = [], room = 0))) = 16 { Refl() }
 
-theorem five_fit: run(push_all([1, 2, 3, 4, 5])(Vec(items = Nil, room = 0)), 16, heap := counting()) = (Some(Vec(items = [1, 2, 3, 4, 5], room = 12)), 4) { Refl() }
+theorem five_fit: run(push_all([1, 2, 3, 4, 5])(Vec(items = [], room = 0)), 16, heap := counting) = (Some(Vec(items = [1, 2, 3, 4, 5], room = 12)), 4) { Refl() }
 
-theorem five_dont: run(push_all([1, 2, 3, 4, 5])(Vec(items = Nil, room = 0)), 15, heap := counting()) = (None, 11) { Refl() }
+theorem five_dont: run(push_all([1, 2, 3, 4, 5])(Vec(items = [], room = 0)), 15, heap := counting) = (None, 11) { Refl() }
 
 // # Going on with less
-fn sort_with(fast, small: List<Nat> → List<Nat>, xs: List<Nat>) → Takes<List<Nat>> {
+fn sort_with(fast, small: List<ℕ> → List<ℕ>, xs: List<ℕ>) → Takes<List<ℕ>> {
     let room <- may(xs.len());
     if room {
         <- give_back(xs.len());
@@ -224,18 +224,18 @@ fn sort_with(fast, small: List<Nat> → List<Nat>, xs: List<Nat>) → Takes<List
     } else { Takes::done(small(xs)) }
 }
 
-theorem sort_with_if<H>(inst heap: Heap<H>, fast, small: List<Nat> → List<Nat>, xs: List<Nat>, same: fast(xs) = small(xs), yes: Bool, h: H): run(if yes { Takes::bind(give_back(xs.len()), λ _ => Takes::done(fast(xs))) } else { Takes::done(small(xs)) }, h).fst = Some(small(xs)) {
+theorem sort_with_if<H>(inst heap: Heap<H>, fast, small: List<ℕ> → List<ℕ>, xs: List<ℕ>, same: fast(xs) = small(xs), yes: Bool, h: H): run(if yes { give_back(xs.len()).bind(λ _ => Takes::done(fast(xs))) } else { Takes::done(small(xs)) }, h).fst = Some(small(xs)) {
     match yes {
-        true => map_eq(λ(ys: List<Nat>) => Some(ys), _, _, same),
+        true => map_eq(λ(ys: List<ℕ>) => Some(ys), _, _, same),
         false => Refl()
     }
 }
 
-theorem sort_with_does<H>(inst heap: Heap<H>, fast, small: List<Nat> → List<Nat>, xs: List<Nat>, same: fast(xs) = small(xs), h: H): run(sort_with(fast, small, xs), h).fst = Some(small(xs)) { sort_with_if(fast, small, xs, same, heap.take(h, xs.len()).fst, heap.take(h, xs.len()).snd) }
+theorem sort_with_does<H>(inst heap: Heap<H>, fast, small: List<ℕ> → List<ℕ>, xs: List<ℕ>, same: fast(xs) = small(xs), h: H): run(sort_with(fast, small, xs), h).fst = Some(small(xs)) { sort_with_if(fast, small, xs, same, heap.take(h, xs.len()).fst, heap.take(h, xs.len()).snd) }
 
 // # Recovery, for any program
 // `held` is what the program has taken so far. If it gives up, that is given back.
-fn attempt_from<A>(p: Takes<A>) → Nat → Takes<Option<A>> {
+fn attempt_from<A>(p: Takes<A>) → ℕ → Takes<Option<A>> {
     match p {
         done(a) => λ held => Takes::done(Some(a)),
         short => λ held => Takes::give(held, Takes::done(None)),
@@ -254,7 +254,7 @@ fn Finishes<A>(got: Option<A>) → Sort {
 }
 
 // Whatever the program is, and whatever the heap answers.
-theorem attempt_finishes<A, H>(inst heap: Heap<H>, p: Takes<A>): (held: Nat) → (h: H) → Finishes(run(attempt_from(p)(held), h).fst) {
+theorem attempt_finishes<A, H>(inst heap: Heap<H>, p: Takes<A>): (held: ℕ) → (h: H) → Finishes(run(attempt_from(p)(held), h).fst) {
     match p {
         done(a) => λ held h => (),
         short => λ held h => (),
@@ -264,16 +264,16 @@ theorem attempt_finishes<A, H>(inst heap: Heap<H>, p: Takes<A>): (held: Nat) →
 }
 
 // What comes back is all of it, or a clear "no".
-fn AllOrNo<A>(p: Takes<A>, got: Option<Option<A>>) → Sort { Or<got = Some(value(p)), got = Some(None)> }
+fn AllOrNo<A>(p: Takes<A>, got: Option<Option<A>>) → Sort { got = Some(value(p)) ∨ got = Some(None) }
 
-theorem attempt_answer<A, H>(inst heap: Heap<H>, n: Nat, then: Bool → Takes<A>, no: then(false) = Takes::short, ih: (held: Nat) → (h: H) → AllOrNo(then(true), run(attempt_from(then(true))(held), h).fst), yes: Bool, held: Nat, h: H): AllOrNo(then(true), run(attempt_from(then(yes))(if yes { held + n } else { held }), h).fst) {
+theorem attempt_answer<A, H>(inst heap: Heap<H>, n: ℕ, then: Bool → Takes<A>, no: then(false) = Takes::short, ih: (held: ℕ) → (h: H) → AllOrNo(then(true), run(attempt_from(then(true))(held), h).fst), yes: Bool, held: ℕ, h: H): AllOrNo(then(true), run(attempt_from(then(yes))(if yes { held + n } else { held }), h).fst) {
     match yes {
         true => ih(held + n, h),
         false => Inr(map_eq(λ(q: Takes<A>) => run(attempt_from(q)(held), h).fst, _, _, no))
     }
 }
 
-theorem attempt_right<A, H>(inst heap: Heap<H>, p: Takes<A>): Insists(p) → (held: Nat) → (h: H) → AllOrNo(p, run(attempt_from(p)(held), h).fst) {
+theorem attempt_right<A, H>(inst heap: Heap<H>, p: Takes<A>): Insists(p) → (held: ℕ) → (h: H) → AllOrNo(p, run(attempt_from(p)(held), h).fst) {
     match p {
         done(a) => λ _ held h => Inl(Refl()),
         short => λ _ held h => Inr(Refl()),
@@ -284,7 +284,7 @@ theorem attempt_right<A, H>(inst heap: Heap<H>, p: Takes<A>): Insists(p) → (he
 
 // # An arena for code that never heard of one
 // Every request is answered from `left`. Giving back does nothing: it all goes at the end.
-fn inside<A>(p: Takes<A>) → Nat → Option<A> {
+fn inside<A>(p: Takes<A>) → ℕ → Option<A> {
     match p {
         done(a) => λ left => Some(a),
         short => λ left => None,
@@ -293,26 +293,26 @@ fn inside<A>(p: Takes<A>) → Nat → Option<A> {
     }
 }
 
-fn in_arena<A>(size: Nat, p: Takes<A>) → Takes<Option<A>> {
+fn in_arena<A>(size: ℕ, p: Takes<A>) → Takes<Option<A>> {
     <- must(size);
     let got := inside(p)(size);
     <- give_back(size);
     Takes::done(got)
 }
 
-theorem and_back(size: Nat): size + (0 - size) = size { by omega }
+theorem and_back(size: ℕ): size + (0 - size) = size { by omega }
 
 // One number for code that one didn't write. Whatever `p` does, the outside gives `size` once.
-theorem arena_need<A>(size: Nat, p: Takes<A>): need(in_arena(size, p)) = size { and_back(size) }
+theorem arena_need<A>(size: ℕ, p: Takes<A>): need(in_arena(size, p)) = size { and_back(size) }
 
 // # `map` with a callback that takes memory
 fn map_in<A, B>(xs: List<A>, f: A → Takes<B>) → Takes<List<B>> {
     match xs {
-        Nil => Takes::done(Nil),
-        Cons(x, _) with (ih) => {
+        [] => Takes::done([]),
+        [x, .._] with (ih) => {
             let y <- f(x);
             let ys <- ih;
-            Takes::done(Cons(y, ys))
+            Takes::done([y, ..ys])
         }
     }
 }
@@ -324,7 +324,7 @@ fn value_next<A, B>(f: A → Takes<B>, got: Option<A>) → Option<B> {
     }
 }
 
-theorem value_bind<A, B>(p: Takes<A>, f: A → Takes<B>): value(Takes::bind(p, f)) = value_next(f, value(p)) {
+theorem value_bind<A, B>(p: Takes<A>, f: A → Takes<B>): value(p.bind(f)) = value_next(f, value(p)) {
     match p {
         done(a) => Refl(),
         short => Refl(),
@@ -336,18 +336,18 @@ theorem value_bind<A, B>(p: Takes<A>, f: A → Takes<B>): value(Takes::bind(p, f
 // If `f` computes `g`, `map_in` computes `map`.
 theorem map_in_does<A, B>(f: A → Takes<B>, g: A → B, same: (x: A) → value(f(x)) = Some(g(x)), xs: List<A>): value(map_in(xs, f)) = Some(xs.map(g)) {
     match xs {
-        Nil => Refl(),
-        Cons(x, xs) with (ih) => {
-            let rest := λ(y: B) => Takes::bind(map_in(xs, f), λ(ys: List<B>) => Takes::done(Cons(y, ys)));
-            chain(value_bind(f(x), rest), chain(map_eq(value_next(rest), _, _, same(x)), chain(value_bind(map_in(xs, f), λ(ys: List<B>) => Takes::done(Cons(g(x), ys))), map_eq(value_next(λ(ys: List<B>) => Takes::done(Cons(g(x), ys))), _, _, ih))))
+        [] => Refl(),
+        [x, ..xs] with (ih) => {
+            let rest := λ(y: B) => map_in(xs, f).bind(λ(ys: List<B>) => Takes::done([y, ..ys]));
+            chain(value_bind(f(x), rest), chain(map_eq(value_next(rest), _, _, same(x)), chain(value_bind(map_in(xs, f), λ(ys: List<B>) => Takes::done([g(x), ..ys])), map_eq(value_next(λ(ys: List<B>) => Takes::done([g(x), ..ys])), _, _, ih))))
         }
     }
 }
 
 theorem map_in_insists<A, B>(f: A → Takes<B>, each: (x: A) → Insists(f(x)), xs: List<A>): Insists(map_in(xs, f)) {
     match xs {
-        Nil => (),
-        Cons(x, xs) with (ih) => insists_bind(f(x), λ(y: B) => Takes::bind(map_in(xs, f), λ(ys: List<B>) => Takes::done(Cons(y, ys))), λ y => insists_bind(map_in(xs, f), λ(ys: List<B>) => Takes::done(Cons(y, ys)), λ ys => (), ih), each(x))
+        [] => (),
+        [x, ..xs] with (ih) => insists_bind(f(x), λ(y: B) => map_in(xs, f).bind(λ(ys: List<B>) => Takes::done([y, ..ys])), λ y => insists_bind(map_in(xs, f), λ(ys: List<B>) => Takes::done([y, ..ys]), λ ys => (), ih), each(x))
     }
 }
 
@@ -360,8 +360,8 @@ theorem map_in_right<A, B, H>(inst heap: Heap<H>, f: A → Takes<B>, g: A → B,
 // A callback that doesn't allocate gives the plain one, and the tree is gone.
 theorem map_in_plain<A, B>(g: A → B, xs: List<A>): map_in(xs, λ(x: A) => Takes::done(g(x))) = Takes::done(xs.map(g)) {
     match xs {
-        Nil => Refl(),
-        Cons(x, xs) with (ih) => map_eq(λ(p: Takes<List<B>>) => Takes::bind(p, λ(ys: List<B>) => Takes::done(Cons(g(x), ys))), _, _, ih)
+        [] => Refl(),
+        [x, ..xs] with (ih) => map_eq(λ(p: Takes<List<B>>) => p.bind(λ(ys: List<B>) => Takes::done([g(x), ..ys])), _, _, ih)
     }
 }
 
@@ -374,14 +374,14 @@ fn careless → Takes<Unit> {
 }
 
 // The caller is told that nothing happened, and has the old value again. But 10 has become 14: its memory was given away.
-theorem careless_loses: run(attempt(careless()), 10, heap := counting()) = (Some(None), 14) { Refl() }
+theorem careless_loses: run(attempt(careless), 10, heap := counting) = (Some(None), 14) { Refl() }
 
 // ## Going on twice
 // A handler may go on with both answers, as for searching.
 fn both_answers<A>(p: Takes<A>) → Takes<List<A>> {
     match p {
         done(a) => Takes::done([a]),
-        short => Takes::done(Nil),
+        short => Takes::done([]),
         take(n, _) with (ih) => Takes::take(n, λ yes => if yes {
             let one <- ih(true);
             let two <- ih(false);
@@ -402,6 +402,6 @@ fn asks_in_the_middle → Takes<Bool> {
 }
 
 // Alone it leaves the room as it was. Resumed twice, 8 are given back twice: 20 has become 28.
-theorem once_is_fine: run(asks_in_the_middle(), 20, heap := counting()) = (Some(true), 20) { Refl() }
+theorem once_is_fine: run(asks_in_the_middle, 20, heap := counting) = (Some(true), 20) { Refl() }
 
-theorem freed_twice: run(both_answers(asks_in_the_middle()), 20, heap := counting()) = (Some([true, false]), 28) { Refl() }
+theorem freed_twice: run(both_answers(asks_in_the_middle), 20, heap := counting) = (Some([true, false]), 28) { Refl() }

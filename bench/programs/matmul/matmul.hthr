@@ -4,15 +4,15 @@ import std::word;
 import std::data::bitvec::ring;
 import std::linear::program;
 
-fn matmul_32(to, a, b: Matrix<u32, 32, 32>) → Matrix<u32, 32, 32> { Matrix::mul_into(to, a, b) }
+fn matmul_32(to, a, b: Matrix<u32, 32, 32>) → Matrix<u32, 32, 32> { to.mul_into(a, b) }
 
 // The words with `+` and `*` are a ring, and `=` there is the `≈` of matrices.
 theorem matmul_32::right(to, a, b: Matrix<u32, 32, 32>): matmul_32(to, a, b) = a * b { Matrix::eq_of_same(Matrix::mul_into_right(to, a, b, by ground)) }
 
 // One entry of the product.
 fn row_by_column(a, b: Matrix<u32, 32, 32>, i, j: u64, low: i < 32, left: j < 32) → u32 {
-    let mut total = 0;
-    for k in (32: u64) {
+    let mut total := 0;
+    for k in(32: u64) {
         total := total + a[i, k] * b[k, j];
     }
     total

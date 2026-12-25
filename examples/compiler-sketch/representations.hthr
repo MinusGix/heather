@@ -10,7 +10,7 @@ import native::program;
 import native::native;
 
 // How the values of `A` are kept in words: one list of words for each way that a value can be there.
-struct Represented(A: Sort, ways: Native::Ways()) {
+struct Represented(A: Sort, ways: Native::Ways) {
     put: A → Native::Left(ways),
     get: Native::Left(ways) → A,
     back: (x: A) → get(put(x)) = x
@@ -53,18 +53,18 @@ fn or_null(x: Option<Handle>) → u64 {
     }
 }
 
-fn from_tested(n: u64, test: Or<n = 0, ¬(n = 0)>) → Option<Handle> {
+fn from_tested(n: u64, test: n = 0 ∨ ¬(n = 0)) → Option<Handle> {
     match test {
         Inl(_) => None,
         Inr(real) => Some(Handle::mk(n, real))
     }
 }
 
-fn is_null(n: u64) → Or<n = 0, ¬(n = 0)> { if h: n == 0 { Inl(h) } else { Inr(h) } }
+fn is_null(n: u64) → n = 0 ∨ ¬(n = 0) { if h: n == 0 { Inl(h) } else { Inr(h) } }
 
 fn from_null(n: u64) → Option<Handle> { from_tested(n, is_null(n)) }
 
-theorem real_back(n: u64, real: n ≠ 0, test: Or<n = 0, ¬(n = 0)>): from_tested(n, test) = Some(Handle::mk(n, real)) {
+theorem real_back(n: u64, real: n ≠ 0, test: n = 0 ∨ ¬(n = 0)): from_tested(n, test) = Some(Handle::mk(n, real)) {
     match test {
         Inl(null) => false_elim(real(null)),
         Inr(_) => Refl()

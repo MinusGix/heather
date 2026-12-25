@@ -7,9 +7,9 @@ import std::cost::merge_sort;
 // `merge` with a second look at each pair.
 fn merge_twice<A, K: Compare>(key: A → K, xs, ys: List<A>) → List<A> decreases xs.len() + ys.len() {
     match (xs, ys) {
-        (Nil, _) => ys,
-        (_, Nil) => xs,
-        (Cons(x, more), Cons(y, rest)) => {
+        ([], _) => ys,
+        (_, []) => xs,
+        ([x, ..more], [y, ..rest]) => {
             let first := if key(x) <= key(y) { true } else { false };
             if key(x) <= key(y) { [x, ..merge_twice(key, more, ys)] } else { [y, ..merge_twice(key, xs, rest)] }
         },

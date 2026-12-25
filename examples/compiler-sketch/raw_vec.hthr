@@ -48,10 +48,10 @@ namespace RawVec<A> {
     fn ready(self: RawVec<A>) → RawVec<A> { if self.len < self.room { self } else { self.grow() } }
 
     theorem ready_has_room(self: RawVec<A>): self.ready().len < self.ready().room {
-        if free: self.len < self.room { free } else { self.grown() }
+        if free: self.len < self.room { free } else { self.grown }
     }
 
-    fn push(self: RawVec<A>, x: A) → RawVec<A> { self.ready().put(x, self.ready_has_room()) }
+    fn push(self: RawVec<A>, x: A) → RawVec<A> { self.ready().put(x, self.ready_has_room) }
 }
 
 // As long as there is room, nobody is asked for memory.
