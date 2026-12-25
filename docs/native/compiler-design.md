@@ -2360,7 +2360,10 @@ theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways(), picked: Picked
 
 It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense, and for any number of arguments and results.
 
-No example needs this code: all their plans pass. To test it, all of them were compiled with a plan that never passes. The same ones compile, `mix` has 157 bytes in place of
+No example needs this code: all their plans pass. *It wasn't always so.* A call with sixteen different constants had no plan that passed until 2026-12-25: each constant took a register, and the
+sixteenth one took the register of another. The call had 131 instructions, and has 31 since then ([many_arguments.hthr](../../lib/native/examples/many_arguments.hthr)). A constant that a call
+wants on the stack goes straight to its slot now, through one register. Nobody was told, because the program was right all the time
+([a-lost-plan-is-silent](../../issues/a-lost-plan-is-silent.md)). To test this code, all of them were compiled with a plan that never passes. The same ones compile, `mix` has 157 bytes in place of
 14, and `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and `sort` gave the right results in 200,000 calls from C.
 
 *Why not prove that the planner is always right?* That would be a theorem about each clever thing that it does, and again after each change. This one is about code that never changes. A plan
