@@ -30,50 +30,21 @@ namespace Entry {
 Indent four spaces per level. Give each field, variant or method of a
 `struct`, `inductive`, `codata` or `class` its own line. Empty bodies can
 use `{}`. Use `→` for return types and function types. Use a colon before
-a theorem's goal. Skip manual alignment padding. There is no line-width
-limit. When a line gets very long, look for what makes it long.
+a theorem's goal. Skip manual alignment padding. `heather fmt` breaks heads, claims
+and steps that are longer than 120 characters ([the rules](library/layout-design.md)). It
+doesn't cut a long call. When a line gets very long, look for what makes it long.
 
 ## One spelling each
 
-Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
-([[one-spelling-pass]]), so write new code this way.
-[How code is laid out](library/layout-design.md) has more rules to choose from.
+Agreed with Minus on 2026-12-22 ([[one-spelling-pass]]). Where lines break is up to the
+formatter: [how code is laid out](library/layout-design.md).
 
 - A lambda is `λ x => e`. If its argument is `Unit`, it is `λ => e`.
 - "`d` divides `n`" is `d ∣ n`.
 - A theorem ends in a block: `theorem t(…): P { proof }`.
 - A statement says `a = b`. `a == b` is the test that gives a `Bool`.
 - `let` and `have` use `:=`, and so does assignment in a loop.
-- A signature broken over lines has its `{` on a line of its own. A signature on
-  one line ends with it.
-- A long signature is broken by what its parameters are, not where the line happens
-  to be full: values together, plain facts about one of them together, and each
-  condition of its own on its own line. The order stays.
-
-  ```heather
-  theorem Mod::pow_back(
-      { p, q, k: ℕ },
-      hp: Prime(p), hq: Prime(q),
-      apart: ¬(p = q),
-      once: k % ((p - 1) * (q - 1)) = 1,
-      x: Mod(p * q),
-  ): x ^ k = x
-  {
-  ```
-- If a signature is broken, its body has lines of its own too, also a short one.
-- An `if` is on one line, or all its branches are open. Never
-  `if c { x } else {` with more lines after it.
-- A statement made of several with `∧` is on one line, or has a line for each of
-  them, with the `∧` in front. Only the outermost ones break: what is inside of
-  brackets stays together. The same for `∨` and for a chain of `→`.
-
-  ```heather
-  out.text = shows ++ files.flat_map(shown)
-  ∧ errors.text = says ++ files.flat_map(complaint)
-  ∧ fine = files.all(well)
-  ```
-
-  Where a theorem has a chain of `→` that is too long for a line, the conditions
+- Where a theorem has a chain of `→` that is too long for a line, the conditions
   are often better off as parameters, each with a name.
 - Every step of a `calc` has a left side. `_` is the end of the step above, and
   something that computes to it can stand there too, to show it in another form:

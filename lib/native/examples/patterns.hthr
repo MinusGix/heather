@@ -1,0 +1,148 @@
+// A `match` on a list: `[word, name] => …`, `[b, ..rest] => …`. The code asks for the length and
+// reads places, and takes nothing apart. So it works for a buffer, and for the arguments of a program too,
+// which are on the stack and never one after the other in memory.
+import std::word;
+import std::data::list::buffer;
+import std::world::text;
+import native::native;
+import native::forms;
+import native::arguments;
+import native::examples::once;
+
+fn first_or(t: Text, other: u8) → u8 {
+    match t {
+        [] => other,
+        [b, .._] => b,
+    }
+}
+
+fn first_or::native → Native(first_or) { by read }
+
+// The second match, on what is left after the first, asks for place 1 of the same buffer.
+fn second_or(t: Text, other: u8) → u8 {
+    match t {
+        [_, b, .._] => b,
+        _ => other,
+    }
+}
+
+fn second_or::native → Native(second_or) { by read }
+
+// `-x` gives `x`.
+fn option(t: Text) → u8 {
+    match t {
+        [dash, name] => if dash = 45 { name } else { 0 },
+        _ => 0,
+    }
+}
+
+fn option::native → Native(option) { by read }
+
+theorem option_x: option(b"-x") = 120 { Refl() }
+
+// What is left is a part of the buffer.
+fn all_but_one(t: Text) → u64 {
+    match t {
+        [_, ..rest] => BitVec::ofNat(rest.len()),
+        _ => 0,
+    }
+}
+
+fn all_but_one::native → Native(all_but_one) { by read }
+
+// ## The arguments of a program
+fn lengths(args: List<Text>) → u64 {
+    match args {
+        [word, name] => (BitVec::ofNat(word.len()): u64) + BitVec::ofNat(name.len()),
+        [word] => BitVec::ofNat(word.len()),
+        [] => 1,
+        _ => 7,
+    }
+}
+
+fn lengths_of(from: u64, stack: Text) → u64 { lengths(arguments(from, stack)) }
+
+fn lengths_of::native → Native(lengths_of) { by read }
+
+// What is left is a list as well. Its length is the number of arguments less 1, and `rest[1]` is the third of them.
+fn third(args: List<Text>) → u64 {
+    match args {
+        [_, ..rest] => if some: 1 < rest.len() { BitVec::ofNat(rest[1].len()) } else { BitVec::ofNat(rest.len()) },
+        _ => 100,
+    }
+}
+
+fn third_of(from: u64, stack: Text) → u64 { third(arguments(from, stack)) }
+
+fn third_of::native → Native(third_of) { by read }
+
+// ## A list that is written out
+// Then the match is done before the program runs.
+fn known(x: u8) → u8 {
+    match ([x, 2]) {
+        [a, _] => a,
+        _ => 1,
+    }
+}
+
+fn known::native → Native(known) { by read }
+
+theorem known_is_no_test: Native::counts(known::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+
+theorem first_or_asks_once: Native::counts(first_or::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+
+// ## An arm that stands in several places
+// Three answers lead to `_` here: no item, one, or more than two. The code for it is there once, behind a label, and it
+// has a loop. So one loop in the code says that nothing was copied.
+fn product_or_hash(xs: List<u64>) → u64 {
+    match xs {
+        [a, b] => a * b,
+        _ => {
+            let mut hash: u64 := 7;
+            for x in xs {
+                hash := hash * 31 + x;
+            }
+            hash
+        },
+    }
+}
+
+fn product_or_hash::native → Native(product_or_hash) { by read }
+
+theorem product_or_hash_has_one_loop: (Native::counts(product_or_hash::native)).loops = 1 { Refl() }
+
+// The same with four questions, one for each value.
+fn sum_or_hash(a, b, c, d: Option<u64>, xs: List<u64>) → u64 {
+    match (a, b, c, d) {
+        (Some(x), Some(y), Some(z), Some(w)) => x + y + z + w,
+        _ => {
+            let mut hash: u64 := 7;
+            for x in xs {
+                hash := hash * 31 + x;
+            }
+            hash
+        },
+    }
+}
+
+fn sum_or_hash::native → Native(sum_or_hash) { by read }
+
+theorem sum_or_hash_has_one_loop: (Native::counts(sum_or_hash::native)).loops = 1 { Refl() }
+
+// Two arms that each stand in several places. `0` is a constant, and each jump just hands it over.
+fn six_or_two(xs: List<u64>) → u64 {
+    match xs {
+        [a, b, c, d, e, f] => a + b + c + d + e + f,
+        [a, b] => a * b,
+        _ => 0,
+    }
+}
+
+fn six_or_two::native → Native(six_or_two) { by read }
+
+// An arm that is the same as another one because somebody wrote it twice is one arm as well.
+fn inside(x, y, wide, high: u64) → u64 {
+    if x < wide { if y < high { y * wide + x } else { wide * high + 1 } } else { wide * high + 1 }
+}
+
+fn inside::native → Native(inside) { by read }

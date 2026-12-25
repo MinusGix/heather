@@ -1,8 +1,7 @@
-//! The next layout: rules that are agreed or proposed, and that change files of `lib/`.
+//! Where lines break, as docs/library/layout-design.md says.
 //!
-//! `heather fmt` doesn't follow them yet, since `lib/` has to be written again in the same
-//! change. Each can be tried alone: `cargo run --example next -- RULES OUT FILE…`.
-//! docs/library/layout-design.md shows them on real files.
+//! `heather fmt` follows all of these rules. Each can be tried alone:
+//! `cargo run --example next -- RULES OUT FILE…`.
 use super::*;
 use crate::fmt::{self, Layout};
 use crate::hash::{HashMap, HashSet};
@@ -10,7 +9,7 @@ use Kind::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
-    /// What today's layout does wrongly: the lines of `⟨ … ⟩`, of a claim with a `let` before it, and of a
+    /// What the layout before these did wrongly: the lines of `⟨ … ⟩`, of a claim with a `let` before it, and of a
     /// list after a comment, `for i in (n: T)`, `λ n (h: P)`, and the `{` after a claim with a block.
     pub mends: bool,
     /// A comma after the last item if each has a line of its own, and none otherwise.
@@ -142,41 +141,66 @@ pub(crate) fn respelled(ast: &Ast<'_>, source: &str, rules: &Rules) -> HashMap<u
     edits
 }
 
-fn begin(layout: &mut [Layout], i: usize, goes_on: bool) {
+fn begin(layout: &mut [Layout], i: usize, steps: usize) {
     layout[i].lines = layout[i].lines.max(1);
-    layout[i].goes_on = goes_on;
+    layout[i].steps = steps;
+}
+
+/// The steps of the line on which a token stands, between the brackets around it.
+fn steps_at(tokens: &[Token], layout: &[Layout], at: usize) -> usize {
+    let mut depth = 0;
+    for i in (0..=at).rev() {
+        if fmt::closes(tokens[i].kind) { depth += 1; continue }
+        if i < at && fmt::opens(tokens[i].kind) {
+            if depth == 0 { return 0 }
+            depth -= 1;
+        }
+        if depth == 0 && layout[i].lines > 0 { return layout[i].steps }
+    }
+    0
 }
 
 /// Give each of these items a line of its own between two brackets.
 fn open_list(layout: &mut [Layout], open: usize, close: usize, items: &[usize]) -> bool {
     let done = layout[open].indent && items.iter().all(|&i| layout[i].lines > 0);
     layout[open].indent = true;
-    for &i in items { begin(layout, i, false); }
+    for &i in items { begin(layout, i, 0); }
     layout[close].lines = layout[close].lines.max(1);
     layout[close].dedent = true;
     !done
 }
 
+/// Whether a line begins at one of the tokens from `a` to before `b`, but for what is in a block.
+fn broken(tokens: &[Token], layout: &[Layout], a: usize, b: usize) -> bool {
+    let mut depth = 0;
+    (a..b).any(|i| {
+        if tokens[i].kind == RBrace { depth -= 1; return false }
+        let here = depth == 0 && layout[i].lines > 0;
+        if tokens[i].kind == LBrace { depth += 1; }
+        here
+    })
+}
+
 /// The rules that depend on what is open already. Tells whether anything changed.
-pub(crate) fn open_more(ast: &Ast<'_>, rules: &Rules, layout: &mut [Layout]) -> bool {
+pub(crate) fn open_more(ast: &Ast<'_>, source: &str, rules: &Rules, layout: &mut [Layout]) -> bool {
     let places = Places { tokens: &ast.tokens };
     let tokens = &ast.tokens;
     let mut changed = false;
-    // The brace after a head with several lines stands alone, unless only a block in it has them.
+    // The brace after a head ends the line of what the head gives or claims, and stands alone if
+    // that has several lines. A block in it doesn't count, `match x { … } {`.
     for decl in &ast.decls {
-        let (Item::Fn(_, _, body) | Item::Theorem(_, _, body)) = decl.kind.item else { continue };
-        let (start, (brace, end)) = (places.at(decl.span.start), places.of(ast[body].span));
-        if !rules.mends || !matches!(ast[body].kind, Expr::Block(..)) || tokens[brace].kind != LBrace || layout[brace].lines > 0 { continue }
-        let mut depth = 0;
-        let broken = (start + 1..brace).any(|i| {
-            if tokens[i].kind == RBrace { depth -= 1; return false }
-            let here = depth == 0 && layout[i].lines > 0;
-            if tokens[i].kind == LBrace { depth += 1; }
-            here
-        });
-        if broken {
-            begin(layout, brace, false);
-            if rules.bodies && end > brace + 2 { layout[brace+1].lines = layout[brace+1].lines.max(1); }
+        let (Item::Fn(header, _, body) | Item::Theorem(header, _, body)) = &decl.kind.item else { continue };
+        let (start, (brace, end)) = (places.at(decl.span.start), places.of(ast[*body].span));
+        if !rules.mends || !matches!(ast[*body].kind, Expr::Block(..)) || tokens[brace].kind != LBrace || brace <= start { continue }
+        let close = brackets(ast, &places, header, start, brace).map_or(start, |b| b.1);
+        let alone = broken(tokens, layout, close + 1, brace);
+        let comment = source[tokens[brace-1].span.end as usize..tokens[brace].span.start as usize].contains("//");
+        if alone && layout[brace].lines == 0 || !alone && !comment && rules.joins && layout[brace].lines > 0 {
+            (layout[brace].lines, layout[brace].steps) = (usize::from(alone), 0);
+            changed = true;
+        }
+        if rules.bodies && end > brace + 2 && layout[brace+1].lines == 0 && (layout[brace].lines > 0 || broken(tokens, layout, start + 1, brace)) {
+            layout[brace+1].lines = 1;
             changed = true;
         }
     }
@@ -217,16 +241,20 @@ pub(crate) fn open_more(ast: &Ast<'_>, rules: &Rules, layout: &mut [Layout]) -> 
     changed
 }
 
-/// If a chain is broken at one of its signs, it is at each, and the sign begins the line.
+/// If a chain is broken at one of its signs, it is at each, and the sign begins the line, one step
+/// further in than the line of the first part.
 pub(crate) fn break_chains(ast: &Ast<'_>, layout: &mut [Layout]) {
     let places = Places { tokens: &ast.tokens };
     let mut inside = HashSet::default();
+    // In `a ∧ b → c` two chains begin at `a`, and the parts of the inner one stand further in.
+    let mut used: HashMap<usize, usize> = HashMap::default();
     for expr in &ast.exprs {
         if let Expr::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Arrow | Binary::And | Binary::Or), _, r) = expr.kind
             && matches!(ast[r].kind, Expr::Binary(next, ..) if next == op) { inside.insert(r); }
     }
-    for (n, expr) in ast.exprs.iter().enumerate() {
-        let Expr::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Arrow | Binary::And | Binary::Or), l, r) = expr.kind else { continue };
+    // From the outside in, so that the line of an inner chain is known.
+    for (n, expr) in ast.exprs.iter().enumerate().rev() {
+        let Expr::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Arrow | Binary::Iff | Binary::And | Binary::Or), l, r) = expr.kind else { continue };
         if inside.contains(&ExprId(n as u32)) { continue }
         let mut signs = vec![places.at(ast[l].span.end)];
         let mut rest = r;
@@ -236,11 +264,11 @@ pub(crate) fn break_chains(ast: &Ast<'_>, layout: &mut [Layout]) {
         }
         if !signs.iter().any(|&i| layout[i].lines > 0 || layout[i+1].lines > 0) { continue }
         let first = places.at(expr.span.start);
-        // As deep as the first part, if that begins a line, and else one step deeper than its line.
-        let goes_on = if layout[first].lines > 0 { layout[first].goes_on } else { first > 0 };
+        let steps = used.get(&first).copied().unwrap_or_else(|| steps_at(&ast.tokens, layout, first)) + 1;
+        used.insert(first, steps);
         for i in signs {
             layout[i+1].lines = 0;
-            begin(layout, i, goes_on);
+            begin(layout, i, steps);
         }
     }
 }
@@ -280,11 +308,11 @@ pub(crate) fn join_heads(ast: &Ast<'_>, source: &str, layout: &mut [Layout]) {
             joined.extend(signs.into_iter().flat_map(|i| [i, i + 1]));
         }
         if let Some((open, close)) = brackets(ast, &places, header, start, brace) {
-            joined.extend(parameters(ast, header, open, close).iter().map(|x| x.0));
+            joined.extend(parameters(ast, header, open, close));
             joined.extend([close, close + 1].into_iter().filter(|&i| i != first));
             (layout[open].indent, layout[close].dedent) = (false, false);
         }
-        for i in joined { (layout[i].lines, layout[i].goes_on) = (0, false); }
+        for i in joined { (layout[i].lines, layout[i].steps) = (0, 0); }
     }
 }
 
@@ -304,7 +332,7 @@ pub(crate) fn break_heads(ast: &Ast<'_>, source: &str, rules: &Rules, layout: &m
         if brace <= start || !matches!(ast[body].kind, Expr::Block(..)) || tokens[brace].kind != LBrace || end < brace + 2 { continue }
         if let Some(limit) = rules.heads && let Some((open, close)) = brackets(ast, &places, header, start, brace) {
             let lengths = Lengths { flat, at, limit };
-            let mut starts: Vec<_> = parameters(ast, header, open, close).iter().map(|x| x.0).collect();
+            let mut starts = parameters(ast, header, open, close);
             starts.push(close);
             let kept = starts.iter().any(|&i| layout[i].lines > 0);
             // A type with several lines has to stand alone, and a block in the claim ends the line, as
@@ -323,7 +351,7 @@ pub(crate) fn break_heads(ast: &Ast<'_>, source: &str, rules: &Rules, layout: &m
         let long = rules.width.is_some_and(|limit| line_end(layout, start, end - 1) == end - 1
             && Lengths { flat, at, limit }.long(start, end - 1));
         // An empty body stays as it is.
-        if (rules.bodies && layout[brace].lines > 0 || long) && end > brace + 2 { layout[brace+1].lines = layout[brace+1].lines.max(1); }
+        if (rules.bodies && (layout[brace].lines > 0 || broken(tokens, layout, start + 1, brace)) || long) && end > brace + 2 { layout[brace+1].lines = layout[brace+1].lines.max(1); }
     }
 }
 
@@ -339,11 +367,11 @@ fn break_claim(ast: &Ast<'_>, (first, end): (usize, usize), start: usize, brace:
     let Some(signs) = signs(ast, source, first, brace) else { return };
     if line != first {
         if !lengths.longer(lengths.at[start], line, brace) { return }
-        begin(layout, first, true);
-        begin(layout, brace, false);
+        begin(layout, first, 1);
+        begin(layout, brace, 0);
     }
     if !parts || !lengths.longer(lengths.at[start] + 1, first, brace - 1) { return }
-    for i in signs { begin(layout, i, true); }
+    for i in signs { begin(layout, i, 2); }
 }
 
 /// The signs between the parts of a claim: the `→`, `↔`, `∨` or `∧` that bind most loosely. There
@@ -383,37 +411,25 @@ fn brackets(ast: &Ast<'_>, places: &Places<'_>, header: &Header, start: usize, b
 }
 
 /// Where each parameter begins between the brackets of a head. Names with one type are one, `x, y: ℕ`.
-fn parameters(ast: &Ast<'_>, header: &Header, open: usize, close: usize) -> Vec<(usize, ExprId)> {
+fn parameters(ast: &Ast<'_>, header: &Header, open: usize, close: usize) -> Vec<usize> {
     let places = Places { tokens: &ast.tokens };
-    let mut items: Vec<(usize, ExprId)> = vec![];
+    let mut items = vec![];
     let mut last = None;
     for p in header.params.iter().filter(|p| !p.kind.generic) {
         if last.replace(p.kind.ty) == Some(p.kind.ty) { continue }
         let mut i = places.at(p.span.start);
         while i > open + 1 && ast.tokens[i-1].kind != Comma { i -= 1; }
-        if (open + 1..close).contains(&i) && items.last().is_none_or(|x| x.0 != i) { items.push((i, p.kind.ty)); }
+        if (open + 1..close).contains(&i) && items.last() != Some(&i) { items.push(i); }
     }
     items
 }
 
-/// Whether a type is a statement, such as `x = y` or `∀ i < n, P(i)`, as far as one can see.
-fn says_something(ast: &Ast<'_>, ty: ExprId) -> bool {
-    match &ast[ty].kind {
-        Expr::Group(x) => says_something(ast, *x),
-        Expr::Binary(op, ..) => !matches!(op, Binary::Arrow | Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem),
-        Expr::Unary(op, _) => *op == Unary::Not,
-        // `≈` and `∀` are calls.
-        Expr::Call(f, _) => matches!(ast.tokens[ast.tokens.partition_point(|t| t.span.start < ast[*f].span.start)].kind, Approx | Not | Divides),
-        _ => false,
-    }
-}
-
-/// Give the parameters of a head lines of their own. Values that follow each other share one,
-/// and so do plain facts. The order stays.
+/// Give the parameters of a head lines of their own. In a theorem, values that follow each other
+/// share one, and so do plain facts. The order stays.
 fn break_parameters(ast: &Ast<'_>, source: &str, header: &Header, head: &Head, lengths: &Lengths<'_>, layout: &mut [Layout]) {
     let tokens = &ast.tokens;
     let &Head { start, open, close, brace, theorem } = head;
-    let (items, types): (Vec<_>, Vec<_>) = parameters(ast, header, open, close).into_iter().unzip();
+    let items = parameters(ast, header, open, close);
     if items.is_empty() { return }
     let ends: Vec<_> = items.iter().skip(1).copied().chain([close]).collect();
     let words = |a: usize, b: usize| (a..b).filter(|&i| tokens[i].kind == Ident).map(|i| &source[tokens[i].span]);
@@ -422,12 +438,7 @@ fn break_parameters(ast: &Ast<'_>, source: &str, header: &Header, head: &Head, l
         if tokens[a].kind == LBrace { return Role::Value }
         let colon = (a..b).find(|&i| tokens[i].kind == Colon).unwrap_or(a);
         let names: Vec<_> = words(a, colon).collect();
-        if theorem {
-            if words(b, brace).any(|w| names.contains(&w)) { return Role::Value }
-        } else if !says_something(ast, types[k]) {
-            // The result of a function mostly says nothing about its parameters.
-            return Role::Value
-        }
+        if words(b, brace).any(|w| names.contains(&w)) { return Role::Value }
         let values: HashSet<_> = (0..k).flat_map(|j| words(items[j], (items[j]..ends[j]).find(|&i| tokens[i].kind == Colon).unwrap_or(ends[j]))).collect();
         let about: HashSet<_> = words(colon, b).filter(|w| values.contains(w)).collect();
         let long = (colon..b).any(|i| tokens[i].kind == Arrow || matches!(&source[tokens[i].span], "∀" | "∃"));
@@ -437,16 +448,15 @@ fn break_parameters(ast: &Ast<'_>, source: &str, header: &Header, head: &Head, l
     layout[open].indent = true;
     layout[close].dedent = true;
     let mut line = items[0];
-    begin(layout, line, false);
+    begin(layout, line, 0);
     for k in 1..items.len() {
         // The last one gets a comma if it has none.
         let comma = usize::from(tokens[ends[k]-1].kind != Comma);
-        let together = roles[k] == roles[k-1] && roles[k] != Role::Alone
+        let together = theorem && roles[k] == roles[k-1] && roles[k] != Role::Alone
             && 4 * (lengths.at[start] + 1) + lengths.flat[ends[k]-1].1 + comma - lengths.flat[line].0 <= lengths.limit;
-        if !together { line = items[k]; begin(layout, line, false); }
+        if !together { line = items[k]; begin(layout, line, 0); }
     }
-    begin(layout, close, false);
-    begin(layout, brace, false);
+    begin(layout, close, 0);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -472,7 +482,7 @@ pub(crate) fn break_tails(ast: &Ast<'_>, layout: &mut [Layout], lengths: &Length
         if first <= start || end <= first || !matches!(tokens[first-1].kind, Define | FatArrow) || layout[start].lines == 0 { continue }
         // Only for what is one line, and has no block that could be opened.
         if line_end(layout, start, end - 1) != end - 1 || !lengths.long(start, end) { continue }
-        begin(layout, first, true);
+        begin(layout, first, layout[start].steps + 1);
         changed = true;
     }
     changed

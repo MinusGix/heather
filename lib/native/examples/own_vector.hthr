@@ -57,7 +57,7 @@ fn WordVec::grow(v: WordVec, more: u64, fits: v.len <= more) → WordVec {
 }
 
 theorem put_written(room: u64, s: Slots<u64, room.toNat()>, len, x: u64, free: len.toNat() < room.toNat(), filled: ∀ i < len.toNat(), s.Written(i), j: ℕ, low: j < (len + 1).toNat()): (Slots::set(s, len.toNat(), x, free)).Written(j) {
-    have look := Slots::look_set(s, len.toNat(), x, by omega, j);
+    have look := Slots::look_set(s, len.toNat(), x, free, j);
     if last: j = len.toNat() { Slots::written_of(_, j, x, look.trans(Condition::taken(last))) } else {
         have before: j < len.toNat() := by omega;
         Slots::written_of(_, j, s.get(j, filled(j, before)), (look.trans(Condition::skipped(last))).trans(Slots::look_get(s, j, _)))

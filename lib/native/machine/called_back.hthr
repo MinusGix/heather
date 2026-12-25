@@ -128,7 +128,7 @@ namespace Native {
     // the program's, and counts as unchanged.
     fn after_memory({ own: Rights }, f: Frame(own), m, now: Bytewise) → Bytewise { λ a => way(has_byte(frame_range(f), a), m(a), now(a)) }
 
-    theorem not_byte(r: Range, a: Linear, h: Range::Has(r, a) → Empty): has_byte(r, a) = false { not_true(_, λ e => h(le_of_leb(_, _, e))) }
+    theorem not_byte(r: Range, a: Linear, h: r.Has(a) → Empty): has_byte(r, a) = false { not_true(_, λ e => h(le_of_leb(_, _, e))) }
 
     theorem memory_out({ own: Rights }, f: Frame(own), m, now: Bytewise, a: Linear, out: frame_range(f).Has(a) → Empty): after_memory(f, m, now)(a) = now(a) { map_eq(λ(b: Bool) => way(b, m(a), now(a)), _, _, not_byte(_, a, out)) }
 

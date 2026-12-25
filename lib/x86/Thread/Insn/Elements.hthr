@@ -242,15 +242,15 @@ theorem index_in(i, n: ℕ, some: 0 < n, h: i <= n - 1): i < n { at_most_below(i
 namespace Sees {
     // The model's test for a copy that also writes one of its source bytes through another address. It
     // finds none, because each page of the thread's has one address.
-    theorem aliased({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, word: ℕ → Bits(Size::bits(sz)), k: ℕ, h: Strings::Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), λ b => b = false, StringInstr::aliased(Strings::wide(op, sz), seg, k, List::map(Frames::place(cx.frames), Linear::span(Strings::at(q, sz, Gpr::rsi, k), Size::bytes(sz))))) {
+    theorem aliased({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, word: ℕ → Bits(sz.bits()), k: ℕ, h: Strings::Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), λ b => b = false, Strings::wide(op, sz).aliased(seg, k, List::map(cx.frames.place(), Strings::at(q, sz, Gpr::rsi, k).span(sz.bytes())))) {
         let src := Strings::at(q, sz, Gpr::rsi, k);
         let dst := Strings::at(q, sz, Gpr::rdi, k);
-        let n := Size::bytes(sz);
-        let place := Frames::place(cx.frames);
-        let loc := List::map(place, Linear::span(src, n));
+        let n := sz.bytes();
+        let place := cx.frames.place();
+        let loc := List::map(place, src.span(n));
         let user := Regs::asUser(q);
         have none: Sees(cx, see, user, λ b => b = false, Sem::pure(false)) := (Refl(), Refl());
-        have tested: StringInstr::repeats(Strings::wide(op, sz)) → (la: Linear, c, w: Bool) → Strings::reaches(cx.env.start, q, sz, k, la - dst) = w → Sees(cx, see, user, λ b => b = false, if c && w { StringInstr::writesInto(loc, la) } else { Sem::pure(false) }) := λ twice la c w => match c {
+        have tested: Strings::wide(op, sz).repeats() → (la: Linear, c, w: Bool) → Strings::reaches(cx.env.start, q, sz, k, la - dst) = w → Sees(cx, see, user, λ b => b = false, if c && w { StringInstr::writesInto(loc, la) } else { Sem::pure(false) }) := λ twice la c w => match c {
             true => match w {
                 true => λ e => {
                     let a := h.alone(twice, la, e);
@@ -260,10 +260,10 @@ namespace Sees {
             },
             false => λ _ => none
         };
-        known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, Access::linearAddress(seg, Bits::zext(64, src), 1, AccessKind::read), src, Strings::linear_is(op, sz, seg, zero, AccessKind::read, q, Gpr::rsi, k, h.from), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Access::linearAddress(Seg::es, Bits::zext(64, dst), 1, AccessKind::write), dst, Strings::linear_is(op, sz, Seg::es, Refl(), AccessKind::write, q, Gpr::rdi, k, h.to), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Sem::regs, user, Refl(), shownIf(_, _, _, λ b on => match b {
+        known(_, Strings::wide(op, sz).pointer(Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, Access::linearAddress(seg, Bits::zext(64, src), 1, AccessKind::read), src, Strings::linear_is(op, sz, seg, zero, AccessKind::read, q, Gpr::rsi, k, h.from), known(_, Strings::wide(op, sz).pointer(Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Access::linearAddress(Seg::es, Bits::zext(64, dst), 1, AccessKind::write), dst, Strings::linear_is(op, sz, Seg::es, Refl(), AccessKind::write, q, Gpr::rdi, k, h.to), known(_, Strings::wide(op, sz).pointer(Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, Strings::wide(op, sz).pointer(Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Sem::regs, user, Refl(), shownIf(_, _, _, λ b on => match b {
             true => any(_, _, λ j _ => {
                 let la := dst - Bits::sext(64, Bits::slice(dst - src, 0, 12)) + Bits::ofNat(64, j);
-                known(_, Sem::regs, user, Refl(), known(_, StringInstr::isTarget(Strings::wide(op, sz), k, la - dst), Strings::reaches(cx.env.start, q, sz, k, la - dst), Strings::is_target(op, sz, cx.env, q, up, k, la - dst), tested(and_left(and_left(and_left(on(Refl())))), la, Segmentation::canonical(user, la), Strings::reaches(cx.env.start, q, sz, k, la - dst), Refl())))
+                known(_, Sem::regs, user, Refl(), known(_, Strings::wide(op, sz).isTarget(k, la - dst), Strings::reaches(cx.env.start, q, sz, k, la - dst), Strings::is_target(op, sz, cx.env, q, up, k, la - dst), tested(and_left(and_left(and_left(on(Refl())))), la, Segmentation::canonical(user, la), Strings::reaches(cx.env.start, q, sz, k, la - dst), Refl())))
             }),
             false => none
         }))))))))

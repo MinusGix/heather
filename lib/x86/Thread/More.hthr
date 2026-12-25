@@ -77,7 +77,7 @@ namespace Rights {
     }
 
     // It may use the last range that it got.
-    theorem having_first(own: Rights, r: Range, more: List<Range>): Rights::Writes(own.having([r, ..more]), r) { λ a has => or_right(_, _, leb_true(_, _, has)) }
+    theorem having_first(own: Rights, r: Range, more: List<Range>): own.having([r, ..more]).Writes(r) { λ a has => or_right(_, _, leb_true(_, _, has)) }
 
     // The code at `la` is there for both.
     theorem holds_within({ own, all: Rights }, sub: Rights::Within(own, all), bytes: List<Byte>, la: Linear, there: own.Holds(la, bytes)): all.Holds(la, bytes) {

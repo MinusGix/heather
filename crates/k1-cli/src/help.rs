@@ -129,6 +129,10 @@ functions that heather.toml lists to target/<name>.o, with a C header:
   --report --json    All about each function, for a script, and nothing else
   --without <rule>   Compile without this rule of the optimizer, to see what it
                      brings. The report has the names
+  --processor <p>    What things cost: golden_cove, zen3, or a file that
+                     `heather processor` wrote (default: `processor` in
+                     heather.toml, and else golden_cove everywhere). No choice
+                     of the compiler rests on it yet
   --root <dir>       Import root (default: as for `heather check`)
   --cache <dir>      Keep checked modules here (default: as for `heather check`)
   --timings          Print where the time went
@@ -155,7 +159,8 @@ are. Nothing else should run meanwhile. Linux on x86-64 only.
                     (default: by the maker of this processor)
   --quick           Look only once. Good enough to see that it works
 
-`heather build` doesn't read a profile yet.",
+`processor = \"processor.toml\"` under [build] in a project's heather.toml, or
+`heather build --processor processor.toml`, takes it.",
     },
     Page {
         name: "fmt",
