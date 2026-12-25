@@ -1250,12 +1250,13 @@ A function that another one calls is written into it. That is the fastest, and t
 
 1. **One that calls itself.** It can't be written into anything.
 2. **One that is too much.** If all in one takes more than 100 million steps, the function that is called in the fewest loops becomes a routine, and of several the largest. Then it is tried again.
-3. **One that makes the proof much smaller.** If a routine takes more than half of that, the build tries the same with one function cut out, or two if the first didn't help. It stays out if the largest proof then takes at most two thirds.
+   What Linux starts is a function around `main`, which gets the pages and the memory and says the status at the end. If that is too much, `main` itself is the first to become a routine, unless it takes `args`: a list of texts can only be read in place.
+3. **One that makes the proof much smaller.** If a routine takes more than 90 million steps, the build tries the same with one function cut out, or two if the first didn't help. It stays out if the largest proof then takes at most two thirds.
    What is called in a loop is only tried if it has a loop itself. The kernel stops a trial where it has taken those two thirds.
 
 **A generic function** gets a routine for each list of types that the program calls it with. The source of a call doesn't say them, but the elaborated term does: the build starts at the function that it compiles, whose types are all known, and goes into each function with the types that it is given there ([given.rs](../../crates/elab-v2-arena/src/given.rs)). For `cat` of any disk and any output that gives `print_file<Input<File<OpenedFile>>, StandardDisk, Output>`. Somebody can write the same by hand, as `Native(twice<Output>)`.
 
-The third rule is about time, and about room: a proof just below the limit is too much after the next small change. It never asks how fast the code is, but it has two reasons to think that a call costs little: what takes a third of the steps is large, and what has a loop runs for a while. This is what it did in the race when it was built. By now a proof takes fewer steps, so `heapsort` and `json_scan` are one routine again:
+The third rule is about room: a proof just below the limit is too much after the next small change. (It began at 50 million steps, to save time as well. But each try is a build, and most ended in a refusal: a program with 84 million took four builds, 65 seconds after each edit in place of 24.) It never asks how fast the code is, but it has two reasons to think that a call costs little: what takes a third of the steps is large, and what has a loop runs for a while. This is what it did in the race when it was built. By now a proof takes fewer steps, so `heapsort` and `json_scan` are one routine again:
 
 | | Largest proof, in million steps | Cycles for an item | |
 | --- | --- | --- | --- |
@@ -2538,7 +2539,23 @@ These are the functions with which [`packed.hthr`](../../lib/native/owning/packe
 
 *Where they come in:* [`item_places.hthr`](../../lib/native/owning/item_places.hthr) proves for both memories that `item_read` and `item_write` do the same as one of these, and registers that for the reader. Nobody writes anything for it. `write_a_byte` in [`optimized`](../../lib/native/examples/optimized.hthr) says that there is one store and no load. For it, a room of fixed size has at most 2^52 pages and not 2^53, so that the number of a byte fits in a word.
 
-*What is still missing:* a part of the words seen as a **buffer** of bytes. A loop with vector registers, or a call of a routine for `List<u8>` on a packed block, needs that. An operation for one item doesn't give it.
+**A whole run of them is a buffer.** *Built (2026-12-25).* A routine that is written for a list of bytes works on a packed block in the memory from Linux, through its [second entrance](#more-memory-while-the-program-runs). *Example:* [`checked`](../../lib/native/examples/packed_run.hthr) goes over a `List<u8>`, 32 bytes a round in vector registers. Over 4,000 bytes of a packed block it takes 0.02 ns a byte, where a loop with `item_read` takes 0.63.
+
+```text
+checked, second entrance:      rdi has the number of the first byte, rsi how many there are
+        movabs r11, 0x1000000000
+        lea    rdi, [r11 + rdi]
+        jmp    checked
+```
+
+| | |
+| --- | --- |
+| **`Entrance` has a width** | an entrance for each width that is called. The routine behind it is the same |
+| **What the routine gets** | `items_of(w, words, start, n)`, the items from number `start` on ([`item_parts`](../../lib/native/item_parts.hthr)) |
+| **What it leaves** | `put_items(w, words, start, xs)`: one item written after another. So every law about one store holds for all of it |
+| **On the machine** | [`item_runs`](../../lib/native/machine/item_runs.hthr): the bytes of the run are a buffer with these items, and what is left there makes these words. A word of 64 bits is an item too, so there is one proof for all widths |
+
+*What is still missing:* the call is written by hand, ten lines each ([the reader could write it](../../issues/reader-calls-a-part-of-the-memory.md)), and the step from blocks to a heap doesn't make one yet (`part_of_block`). In a room of fixed size, which is a buffer of words itself, a run needs an operation of its own.
 
 ### One word of the memory from Linux
 

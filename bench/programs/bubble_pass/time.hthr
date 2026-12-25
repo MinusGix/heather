@@ -6,7 +6,6 @@ import self::bubble_pass;
 import native::forms;
 import native::native;
 import std::cost::native::function;
-import std::cost::native::paying::function;
 import std::cost::native::time;
 import std::num;
 import std::word;
@@ -14,5 +13,5 @@ import std::word;
 fn bubble_pass::native → native::native::Native(bubble_pass) { by read }
 
 theorem bubble_pass_time: bubble_pass::native.time_le(Native::operations, λ xs n _ _ => 9 * n.toNat()) {
-    bubble_pass::native.time_paid(Refl())
+    bubble_pass::native.time_counted(Refl())
 }

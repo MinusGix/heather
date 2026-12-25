@@ -110,7 +110,7 @@ impl Shape {
     /// What Linux starts. That is `main` itself, if nothing needs a page, it has no memory, takes no arguments and it
     /// can't fail. Else the input or the disk gets the page first, which is zeros, as all memory of a program at its start.
     /// And the arguments are read from the stack. The memory that asks Linux has no words yet. And an `Err` becomes a line and a status.
-    fn starts(&self, path: &str) -> (String, String) {
+    fn starts(&self, path: &str, signature: &str) -> (String, String) {
         if !self.is_wrapped() { return (String::new(), path.to_owned()) }
         let types: Vec<_> = self.lent.iter().map(|k| k.raw()).collect();
         let result = self.result();
@@ -126,7 +126,7 @@ impl Shape {
         }).collect();
         let mut passed: Vec<_> = self.lent[..self.own].iter().map(|k| format!("&mut {}", k.names().1)).collect();
         if let Some(i) = self.args { passed.insert(i, "args".into()) }
-        let call = format!("{path}({})", passed.join(", "));
+        let call = if passed.is_empty() { asked(path, signature) } else { format!("{path}({})", passed.join(", ")) };
         let mut back = if self.status { vec!["status".to_owned()] } else { vec![] };
         back.extend(self.lent.iter().map(|k| match k {
             Lent::Input => "Native::Unread { thing: input.inner.raw.thing }".into(),
@@ -156,7 +156,7 @@ impl Shape {
     fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "out_page: List<u8>", "name: List<u8>", "args: List<List<u8>>")));
         if !self.asks_words() { return (started, "started".into()) }
         if self.behind() > 0 {
-            let words = "Arguments::word(behind, 0), stack";
+            let words = "Native::stack_from(behind), stack";
             return (format!("{started}    // The name and the arguments are on the stack. The address of that is in front of the output's page.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
                 list("page: List<u8>, behind: List<u8>, stack: List<u8>, ".into()), self.first("page", "Native::out_page(behind)", &format!("Arguments::name({words})"), &format!("arguments({words})"))), "start".into())
@@ -234,14 +234,14 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
     fn whole → Native::Standalone {{
         Native::Standalone {{
             parts: Native::routines(all),
-            code: all.compiled,
+            code: all.compiled(),
             name: main::native.routine.name,
             room: {},
             lent: [{}],
             status: {},
         }}
     }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
-        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
+        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome() }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
             [1, file @ ..] if !file.is_empty() => file.to_vec(),
@@ -276,7 +276,8 @@ impl Questions {
             if k.has_page() && lent.iter().any(|k: &Lent| k.has_page()) { return Err(refuse("it takes an input and a disk. Each needs memory for what comes, and a program has one page so far")) }
             lent.push(k);
         }
-        let result = signature.rsplit_once(')').and_then(|(_, rest)| rest.trim().strip_prefix(['→', '-'])).map(|ty| ty.trim_start_matches('>').trim());
+        let result = signature.rsplit_once(')').map_or(&signature[..], |(_, rest)| rest);
+        let result = result.split_once('→').or_else(|| result.split_once("->")).map(|(_, ty)| ty.trim());
         let (status, fails) = match result {
             None | Some("" | "Unit" | "()") => (false, None),
             Some("u8") => (true, None),
@@ -294,9 +295,11 @@ impl Questions {
         let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
         let in_bytes = any && self.files.iter().any(|f| f.name == *module && has_values_in_text(&f.text));
         let shape = Shape { args, lent, own, status: status || blocks || paged, quiet: blocks && !status && !paged, fails, failed, in_bytes, paged, gives: result == Some("u8") };
-        let (before, path) = shape.starts(&path);
+        self.main_fits.set(shape.is_wrapped() && shape.args.is_none());
+        let (before, path) = shape.starts(&path, &signature);
+        let term = if before.is_empty() { asked(&path, &signature) } else { path.clone() };
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = self.begin(client, native_of("main", &before, &path, "by read")).map_err(|e| refuse(&self.unread(client, module, &before, &path, said(e))))?;
+        let mut trial = self.begin(client, native_of("main", &before, &term, "by read")).map_err(|e| refuse(&self.unread(client, module, &before, &term, said(e))))?;
         let last = trial.len() - 1;
         self.learn(&trial, last);
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
@@ -337,8 +340,8 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     let given: Vec<_> = shape.lent.iter().map(|k| k.passed("")).collect();
     let call = |of: &str, first: String| {
         let all = format!("{first}{}", given.join(", "));
-        // A function that takes nothing is its value.
-        if all.is_empty() { of.to_owned() } else { format!("{of}({})", all.trim_end_matches(", ")) }
+        // A function that takes nothing is its value, and `main` is written as it is declared.
+        if all.is_empty() { if of == main.path { asked(of, &main.signature) } else { of.to_owned() } } else { format!("{of}({})", all.trim_end_matches(", ")) }
     };
     let wrapped = shape.is_wrapped();
     let started = |page: &str, out_page: &str, words: &str| if wrapped { call("started", shape.first_of(page, out_page, words)) } else { call(&main.path, String::new()) };
@@ -386,7 +389,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     fn {name}_back(after: {}) → Native::Vals(Native::back_types({whole}.status, {whole}.lent)) {{ {} }}
 
     // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
-    fn {name} → {whole}.Main {{ λ words o => {name}_back({}) }}
+    fn {name} → {whole}.Main() {{ λ words o => {name}_back({}) }}
 
     theorem {does}: {whole}.Does({name}) {{
         Native::Standalone::Does::mk(⟨_, Refl()⟩, λ o words m => {{
@@ -403,13 +406,13 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
 // `heather check` proves it again.
 {head}
 namespace Proof {{
-{definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
+{definitions}    fn program → Native::Program {{ Native::program_of(whole.parts) }}
 {}{}
     // The compiler makes this code.
-{each}    // `whole.code` is `all.compiled`. Said by itself, nothing begins to work out what the tests give.
-    theorem tested(ok: whole.code.ok = true): all.compiled.ok = true {{ ok }}
+{each}    // `whole.code` is `all.compiled()`. Said by itself, nothing begins to work out what the tests give.
+    theorem tested(ok: whole.code.ok = true): all.compiled().ok = true {{ ok }}
 
-    theorem right: whole.Right {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
+    theorem right: whole.Right() {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
 
     fn file → List<u8> {{ {} }}
 

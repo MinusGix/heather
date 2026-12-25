@@ -55,7 +55,7 @@ formatter: [how code is laid out](library/layout-design.md).
   theorem without arguments has none either: `h.symm`, `hf.neg`. A proof isn't
   computed, so there is no work that `()` would point at. A function that is
   declared without `()`, `fn origin → Point`, is a value, and so is a type:
-  write `origin` and `Scope`. `heather check` warns where it is otherwise.
+  write `origin` and `Scope`. `heather check` refuses anything else.
 - What a function is mostly about stands before the dot: `xs.map(f)`, `n.range()`,
   `x.dot(y)`. For two of the same kind both are fine, `gcd(a, b)` and `a.gcd(b)`.
   What makes a value of a type is named after the type: `Matrix::of(rows)`.

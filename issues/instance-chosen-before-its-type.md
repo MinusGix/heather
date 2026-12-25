@@ -36,13 +36,13 @@ In the library, `lib/std/num/rat/round.hthr` and
 
 ## Log
 
-- 2026-12-25: The same with a class about two lists, in `examples/index-sketch/index.hthr` ([design](../docs/library/index-design.md)). `Index::followed` says what is at `i.follow()` in a later list `ys`, and its instance says how `ys` came out of `xs`:
+- 2026-12-25: The same with a class about two lists, in `lib/std/data/list/index.hthr` ([design](../docs/library/index-design.md)). `Index::followed` says what is at `i.follow()` in a later list `ys`, and its instance says how `ys` came out of `xs`:
 
   ```heather
-  theorem a(xs: List<ℕ>, i: Index(xs)): (xs.push(3))[(i.follow(): Index(xs.push(3)))] = xs[i] { Index::followed(i) }
+  theorem a(xs: List<ℕ>, i: Index(xs)): (xs ++ [3])[(i.follow(): Index(xs ++ [3]))] = xs[i] { Index::followed(i) }
   // error: type mismatch. found: xs[Index::follow<Nat, xs, xs>(i)] == …
-  theorem b(xs: List<ℕ>, i: Index(xs)): (xs.push(3))[(i.follow(): Index(xs.push(3)))] = xs[i] { Index::followed(i, ys := xs.push(3)) }
+  theorem b(xs: List<ℕ>, i: Index(xs)): (xs ++ [3])[(i.follow(): Index(xs ++ [3]))] = xs[i] { Index::followed(i, ys := xs ++ [3]) }
   ```
 
-  `ys` is a hole when the instance is looked for. The first one that fits is `Follows(xs, xs)`, so `ys` becomes `xs`, and the goal is compared too late. A second try starts from the goal (`retry_forward`). It does find `ys = xs.push(3)`, and then fails with a
+  `ys` is a hole when the instance is looked for. The first one that fits is `Index::Follows(xs, xs)`, so `ys` becomes `xs`, and the goal is compared too late. A second try starts from the goal (`retry_forward`). It does find `ys = xs ++ [3]`, and then fails with a
   mismatch of its own, which I haven't followed further. If the call leaves an explicit argument out, the second try doesn't look at the goal at all: `call` in `crates/elab-v2-arena/src/surface.rs` returns before `aim_at`.

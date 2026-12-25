@@ -17,7 +17,7 @@
 //! the search, so its proof is about numbers alone.
 use super::*;
 use heather_k1_omega::{NatArithLemmas, nat_sub};
-use super::super::omega::{NAMES, unfolded};
+use super::super::omega::{NAMES, unfolded, known_field};
 
 /// A larger literal is an unknown number too. The search multiplies literals
 /// out, and only the order of large ones matters.
@@ -140,7 +140,7 @@ impl Signature {
 }
 
 /// The names in the term that makes a theorem apply. Without them in scope,
-/// it can't.
+/// it can't. An `instance` without a name can't be looked up, so it isn't here.
 pub(crate) fn triggers(module: &super::super::Module, id: u32, ty: &E) -> Result<Vec<String>> {
     let signature = Signature::of(module).ok_or_else(|| err(super::super::omega::MISSING_ARITHMETIC))?;
     let rule = signature.rule(id, usize::from(module.arity(id)), ty)?;
@@ -150,7 +150,7 @@ pub(crate) fn triggers(module: &super::super::Module, id: u32, ty: &E) -> Result
     }
     let mut ids = vec![];
     constants(&rule.trigger, &mut ids);
-    Ok(ids.into_iter().map(|i| module.global_name(i)).collect())
+    Ok(ids.into_iter().map(|i| module.global_name(i)).filter(|name| !name.contains('$')).collect())
 }
 
 struct Match { args: Vec<Option<E>>, levels: Vec<Option<L>> }
@@ -436,6 +436,8 @@ impl Problem<'_> {
             return Ok(self.unknown(t.clone(), None, Some(large)))
         }
         if let Some(t) = self.linear(t, d)? { return Ok(t) }
+        // Before a theorem about every instance finds this one.
+        if let Some(t) = known_field(self.env, t)? { return self.number(&t, d + 1) }
         if self.unknowns.iter().any(|u| u.term == *t) || self.applied(Use::Term, t, None)?.is_some() {
             return Ok(self.unknown(t.clone(), None, None))
         }
@@ -487,7 +489,7 @@ impl Problem<'_> {
             Succ(x) => Succ(self.number(x, d + 1)?).expr(),
             App(f, a) if let ElimNat(_, _, _, b) = &**f && nat_sub(a.clone(), b.clone()) == *t =>
                 nat_sub(self.number(a, d + 1)?, self.number(b, d + 1)?),
-            // An addition that reduction unfolded, and that is stuck on `n`.
+            // An addition that reduction unfolded, known_field, and that is stuck on `n`.
             ElimNat(_, base, step, n) if matches!(&**step, Lam(_, x) if matches!(&**x, Lam(_, x)
                 if matches!(&**x, Succ(x) if matches!(**x, Var(0))))) => {
                 if let Some(whole) = self.product(n, base)? { return self.linear(&whole, d) }
@@ -506,7 +508,8 @@ impl Problem<'_> {
 
     /// The relation of numbers that a proposition states.
     fn relation(&mut self, t: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
-        let t = el.beta(t, true, self.domains)?;
+        let mut t = el.beta(t, true, self.domains)?;
+        if let Some(open) = known_field(self.env, &t)? { t = el.beta(&open, true, self.domains)?; }
         Ok(match &*t {
             Empty(_) => Some(t),
             Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta(e, true, &[])?) =>

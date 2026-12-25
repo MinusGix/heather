@@ -75,6 +75,12 @@ const REFUSED: &[(&str, &[&str])] = &[
         for i in n { if xs[i] != 0 { out[count] := xs[i]; count := count + 1; } }
         out.items
     }", &["counterexample to count.toNat() < n.toNat() [", "!It would follow"]),
+    // Two at a time can go one past `n`.
+    ("fn last_byte(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u8 {
+        let mut i := from;
+        while i < n && i < 1000 { i := i + 2; }
+        if from < i { xs[i - 1] } else { 0 }
+    }", &["counterexample to (i - 1).toNat() < xs.len() [", "\nIt would follow if each round of the loop kept `i.toNat() <= max(from.toNat(), n.toNat())`, which is true at the start"]),
     // After a loop, its variables have their names too.
     ("fn past(xs: List<u32>) → u32 {
         let mut i := 0;
