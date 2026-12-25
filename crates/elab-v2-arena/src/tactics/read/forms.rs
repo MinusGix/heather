@@ -60,7 +60,7 @@ pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at:
 pub(super) struct Missing { rule: u32, why: String, of: String, at: Option<Rc<Spot>>, is_loop: bool }
 
 /// What a try can change, to take it back.
-pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, placed: Vec<Key> }
+pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, used: usize, outside: usize, again: bool }
 
 impl Binder {
     fn asks(&self) -> bool { matches!(self.kind, Kind::Instance { given: false }) }
@@ -300,7 +300,8 @@ impl Reader<'_, '_, '_> {
     pub(super) fn before(&self, line: &Line) -> Before {
         Before {
             log: self.log.len(), level: self.t.level(), facts: self.facts.len(), called: self.called.len(), missing: self.missing.len(), passed: self.passed.len(),
-            in_vain: self.in_vain.len(), steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep, placed: self.placed.clone(),
+            in_vain: self.in_vain.len(), steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep,
+            used: self.used.len(), outside: self.outside, again: self.again,
         }
     }
 
@@ -314,7 +315,11 @@ impl Reader<'_, '_, '_> {
         self.passed.truncate(before.passed);
         self.in_vain.truncate(before.in_vain);
         line.steps.truncate(before.steps);
-        (line.scope, self.spot, self.deep, self.placed) = (before.scope, before.spot, before.deep, before.placed);
+        self.used.truncate(before.used);
+        // The places in scope then are as they were. What came after them wrote only behind.
+        self.placed.truncate(before.scope.size);
+        (self.outside, self.again) = (before.outside, before.again);
+        (line.scope, self.spot, self.deep) = (before.scope, before.spot, before.deep);
         *self.t.el.module.blamed.borrow_mut() = None;
     }
 
@@ -591,10 +596,17 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The type that a term of type `Ty` computes to.
-    fn type_named(&mut self, t: Local) -> Result<Ty> {
+    pub(super) fn type_named(&mut self, t: Local) -> Result<Ty> {
         let t = self.t.whnf(t)?;
         let (N::Global(id, _), args) = self.t.el.a.head_args(t) else { return Err(err("`read`: a rule's type isn't fixed")) };
         if id == self.t.id("Ty::bit") { return Ok(Ty::Bit) }
+        if id == self.t.id("Ty::owning") {
+            // `owning(block(word(n)))`
+            let kind = self.t.whnf(args[0])?;
+            let item = match self.t.el.a.head_args(kind) { (N::Global(id, _), of) if id == self.t.id("Owning::Kind::block") => self.t.whnf(of[0])?, _ => return Err(err("`read`: there is no source type for what a rule takes or gives")) };
+            let w = match self.t.el.a.head_args(item) { (N::Global(id, _), of) if id == self.t.id("Owning::Item::word") => self.width(of[0])?, _ => None };
+            return w.map(Ty::Block).ok_or_else(|| err("`read`: a block of this isn't built yet"))
+        }
         if id == self.t.id("Ty::thing") {
             let which = self.t.whnf(args[0])?;
             let (N::Global(which, _), _) = self.t.el.a.head_args(which) else { return Err(err("`read`: a rule's type isn't fixed")) };
@@ -634,7 +646,9 @@ impl Reader<'_, '_, '_> {
         let (x, same) = match given { Some((x, same)) => (x, Some(same)), None => (self.t.term(&Src { x: *e, ..env })?, None) };
         let gives = self.t.call("gives", &[op])?;
         let gives = self.type_named(gives)?;
-        let xs = xs.iter().map(|i| (places[i], self.placed[places[i].0])).collect();
+        // What a change gives can be there already, under another name. And what reads a block was read before that changed.
+        if let Some(held) = self.look(x)? { return Ok(held) }
+        let xs = xs.iter().map(|i| { let at = self.block_at(places[i], gives.is_block(), line)?; Ok((at, self.placed[at.0])) }).collect::<Result<_>>()?;
         let f = self.t.global_id(rule.id)?;
         self.set(op, xs, x, gives, (Reason::By(f, reasons.into()), same), line)
     }

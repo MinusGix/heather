@@ -1,0 +1,295 @@
+// **Blocks of one's own, from the source.** `Slots<u64, n>` is a block of `n` places. In the code a write changes the
+// block where it is, so nobody can use the one from before after that. A program is about values and knows nothing
+// of this. So the reader has one rule for it. Whoever changes a block, or gets it for good, **uses it up:**
+//
+// - What only reads it comes before that, wherever it is in the source.
+// - If two of them want to change it, its expression is read again. That makes another block, as the program did. A
+//   block that somebody else has can't be made again, and the function is refused.
+import std::word;
+import std::memory::slots;
+import native::native;
+import native::forms;
+import native::slots;
+import native::examples::once;
+
+namespace Native {
+    // What the code does with blocks, written once for each place where it stands.
+    struct BlockCounts {
+        taken: Nat,
+        written: Nat,
+        read: Nat
+    }
+
+    fn BlockCounts::plus(a, b: BlockCounts) → BlockCounts { BlockCounts::mk(a.taken + b.taken, a.written + b.written, a.read + b.read) }
+
+    fn block_op(o: Op) → BlockCounts {
+        match o {
+            owning(o) => match o {
+                take_block(_) => BlockCounts::mk(1, 0, 0),
+                write_block(_) => BlockCounts::mk(0, 1, 0),
+                read_block(_) => BlockCounts::mk(0, 0, 1),
+                _ => BlockCounts::mk(0, 0, 0)
+            },
+            _ => BlockCounts::mk(0, 0, 0)
+        }
+    }
+
+    fn blocks_in({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → BlockCounts {
+        match c {
+            jump(_, _, _, _, _) => BlockCounts::mk(0, 0, 0),
+            set(_, _, o, _, _) with (rest) => BlockCounts::plus(block_op(o), rest),
+            branch(_, _, _, _, _) with (yes, no) => BlockCounts::plus(yes, no),
+            block(_, _, _, _, _) with (first, then) => BlockCounts::plus(first, then),
+            repeat(_, _, _, _, _) with (body) => body,
+            call(_, _, _, _, _) => BlockCounts::mk(0, 0, 0)
+        }
+    }
+
+    fn blocks({ A: Sort }, { f: A }, n: NativeCode(A, f)) → BlockCounts { blocks_in(n.code) }
+}
+
+// # As many as the program made
+// Both are the same expression, and two blocks.
+fn both(x: u64) → u64 {
+    let mut a := Slots::new<u64, 4>();
+    let mut b := Slots::new<u64, 4>();
+    a[0] := x;
+    b[0] := x + 1;
+    a.get(0, by ground()) * b.get(0, by ground())
+}
+
+fn both::native → Native(both) { by read }
+
+// One for each round.
+fn rounds(n: u64) → u64 {
+    let mut sum := 0;
+    for i in n {
+        let mut s := Slots::new<u64, 4>();
+        s[0] := i;
+        sum := sum + s.get(0, by ground());
+    }
+    sum
+}
+
+fn rounds::native → Native(rounds) { by read }
+
+// One that all rounds read.
+fn table(n, x: u64) → u64 {
+    let mut s := Slots::new<u64, 2>();
+    s[0] := x;
+    let mut sum := 0;
+    for i in n {
+        sum := sum + s.get(0, by ground()) * i;
+    }
+    sum
+}
+
+fn table::native → Native(table) { by read }
+
+// It goes on with the value from before a write. A read of that comes before the write in the code, wherever it is in the source.
+fn before(x: u64) → u64 {
+    let mut a := Slots::new<u64, 2>();
+    a[0] := x;
+    let old := a;
+    a[0] := 5;
+    a.get(0, by ground()) + old.get(0, by ground())
+}
+
+fn before::native → Native(before) { by read }
+
+// Here both values are kept, and both are changed. That takes two blocks, and the first write is in both.
+fn versions(x: u64) → Slots<u64, 2> × Slots<u64, 2> {
+    let mut a := Slots::new<u64, 2>();
+    a[0] := x;
+    let mut old := a;
+    a[1] := 5;
+    old[1] := 6;
+    (a, old)
+}
+
+fn versions::native → Native(versions) { by read }
+
+namespace Native {
+    theorem both_has(): blocks(both::native) = BlockCounts::mk(2, 2, 2) { Refl() }
+
+    theorem rounds_has(): blocks(rounds::native) = BlockCounts::mk(1, 1, 1) { Refl() }
+
+    theorem table_has(): blocks(table::native) = BlockCounts::mk(1, 1, 1) { Refl() }
+
+    theorem before_has(): blocks(before::native) = BlockCounts::mk(1, 2, 2) { Refl() }
+
+    theorem versions_has(): blocks(versions::native) = BlockCounts::mk(2, 4, 0) { Refl() }
+}
+
+// # Calls
+// It only reads the block, so whoever calls it still has it.
+fn first_of(s: Slots<u64, 4>, k: u64, h: s.Written(0)) → u64 { s.get(0, h) + k }
+
+fn first_of::native → Native(first_of) { by read }
+
+register native first_of::native;
+
+// It changes the block and gives it back.
+fn put_first(s: Slots<u64, 4>, x: u64) → Slots<u64, 4> {
+    let mut s := s;
+    s[0] := x;
+    s
+}
+
+fn put_first::native → Native(put_first) { by read }
+
+register native put_first::native;
+
+fn uses(s: Slots<u64, 4>, x: u64, h: s.Written(0)) → u64 {
+    let a := first_of(s, 1, h);
+    let b := first_of(s, 2, h);
+    let t := put_first(s, x);
+    a + b + first_of(t, 3, Slots::written_set(s, 0, x, by omega))
+}
+
+fn uses::native → Native(uses) { by read }
+
+// A function that calls itself. In each step it reads the block after that.
+fn twice(s: Slots<u64, 4>, h: s.Written(0), n: u64) → u64 decreases n.toNat() {
+    if more: 0 < n {
+        let below := twice(s, h, n - 1);
+        below + s.get(0, h)
+    } else { s.get(0, h) }
+}
+
+fn twice::native → Native(twice) { by read }
+
+// This one writes in each step.
+fn down(s: Slots<u64, 4>, n: u64) → Slots<u64, 4> decreases n.toNat() {
+    if more: 0 < n {
+        let mut t := s;
+        t[1] := n;
+        down(t, n - 1)
+    } else { s }
+}
+
+fn down::native → Native(down) { by read }
+
+namespace Native {
+    theorem uses_has(): blocks(uses::native) = BlockCounts::mk(0, 0, 0) { Refl() }
+
+    // The two calls that read come before the one that changes, and one more reads what that gives.
+    theorem uses_calls(): (counts(uses::native)).calls = 4 { Refl() }
+
+    theorem down_has(): blocks(down::native) = BlockCounts::mk(0, 1, 0) { Refl() }
+}
+
+// # What reads comes first
+// In each of these, the code needs the changed block before it needs what was read. No block is made for that.
+fn swap(s: Slots<u64, 8>, i, j: u64, low_i: i < 8, low_j: j < 8, at_i: s.Written(i.toNat()), at_j: s.Written(j.toNat())) → Slots<u64, 8> {
+    let mut s := s;
+    let x := s.get(i.toNat(), at_i);
+    s[i.toNat()] := s.get(j.toNat(), at_j);
+    s[j.toNat()] := x;
+    s
+}
+
+fn swap::native → Native(swap) { by read }
+
+// The change is in a call, and the source reads the old one after that.
+fn behind_call(s: Slots<u64, 4>, x: u64, h: s.Written(0)) → u64 {
+    let t := put_first(s, x);
+    t.get(0, Slots::written_set(s, 0, x, by omega)) + s.get(0, h)
+}
+
+fn behind_call::native → Native(behind_call) { by read }
+
+// The changed one is in the test, and the old one in one of the arms.
+fn in_an_arm(s: Slots<u64, 4>, x: u64, h: s.Written(0)) → u64 {
+    let t := Slots::set(s, 0, x, by omega);
+    if t.get(0, Slots::written_set(s, 0, x, by omega)) = 5 { s.get(0, h) } else { 0 }
+}
+
+fn in_an_arm::native → Native(in_an_arm) { by read }
+
+// A whole loop reads the old one. So the loop comes first.
+fn behind_loop(s: Slots<u64, 4>, n, x: u64, h: s.Written(0)) → u64 {
+    let mut total := 0;
+    for i in n {
+        total := total + s.get(0, h) * i;
+    }
+    let t := Slots::set(s, 0, x, by omega);
+    t.get(0, Slots::written_set(s, 0, x, by omega)) + total
+}
+
+fn behind_loop::native → Native(behind_loop) { by read }
+
+namespace Native {
+    theorem swap_has(): blocks(swap::native) = BlockCounts::mk(0, 2, 2) { Refl() }
+
+    theorem behind_call_has(): blocks(behind_call::native) = BlockCounts::mk(0, 0, 2) { Refl() }
+
+    theorem in_an_arm_has(): blocks(in_an_arm::native) = BlockCounts::mk(0, 1, 2) { Refl() }
+
+    theorem behind_loop_has(): blocks(behind_loop::native) = BlockCounts::mk(0, 1, 2) { Refl() }
+
+    theorem behind_loop_loops(): (counts(behind_loop::native)).loops = 1 { Refl() }
+}
+
+// # In something else
+// Two blocks and a word go from round to round.
+struct Two {
+    a: Slots<u64, 4>,
+    b: Slots<u64, 4>
+}
+
+fn fill_two(n, x: u64) → Two {
+    let mut a := Slots::new<u64, 4>();
+    let mut b := Slots::new<u64, 4>();
+    for i in 4 {
+        a[i] := x;
+        b[i] := n;
+    }
+    Two { a: a, b: b }
+}
+
+fn fill_two::native → Native(fill_two) { by read }
+
+// The same value twice in one result. These are two blocks, since whoever gets them can change both.
+fn pair_of(x: u64) → Slots<u64, 2> × Slots<u64, 2> {
+    let mut a := Slots::new<u64, 2>();
+    a[0] := x;
+    (a, a)
+}
+
+fn pair_of::native → Native(pair_of) { by read }
+
+// In a choice, and matched on.
+fn put_if(n, x: u64, s: Slots<u64, n.toNat()>) → Option<Slots<u64, n.toNat()>> { if low: 0 < n { Some(Slots::set(s, 0, x, by omega)) } else { None } }
+
+fn put_if::native → Native(put_if) { by read }
+
+fn put_or_new(n, x: u64, s: Slots<u64, n.toNat()>) → Slots<u64, n.toNat()> {
+    match put_if(n, x, s) {
+        Some(t) => t,
+        None => Slots::new<u64, n.toNat()>()
+    }
+}
+
+fn put_or_new::native → Native(put_or_new) { by read }
+
+// The place is a sum.
+fn next_to(s: Slots<u64, 8>, i, x: u64, low: i < 7) → Slots<u64, 8> {
+    let mut s := s;
+    s[i.toNat() + 1] := x;
+    s
+}
+
+fn next_to::native → Native(next_to) { by read }
+
+fn next_get(s: Slots<u64, 8>, i: u64, h: s.Written(i.toNat() + 1)) → u64 { s.get(i.toNat() + 1, h) }
+
+fn next_get::native → Native(next_get) { by read }
+
+namespace Native {
+    theorem fill_two_has(): blocks(fill_two::native) = BlockCounts::mk(2, 2, 0) { Refl() }
+
+    theorem pair_of_has(): blocks(pair_of::native) = BlockCounts::mk(2, 2, 0) { Refl() }
+
+    theorem put_or_new_has(): blocks(put_or_new::native) = BlockCounts::mk(1, 1, 0) { Refl() }
+}

@@ -95,19 +95,24 @@ impl Reader<'_, '_, '_> {
                 return self.refuse(ty, "a function that is called can't take or give lanes yet. One that is only used by others needs no code of its own: it becomes a part of theirs")
             }
         }
-        let why = "the function gives something of this type back, and no register or buffer holds it. If it is a proof, wrap it in `Squash`";
         match self.choice(shape.result)? {
-            None => if let Some(ty) = self.lost(shape.result)? { return self.refuse(ty, why) },
+            None => if let Some(ty) = self.lost(shape.result)? { return self.not_given(ty) },
             Some((_, ctors)) => for (_, domains, _) in ctors {
                 let level = self.t.level();
                 for a in domains {
-                    if let Some(ty) = self.lost(a)? { return self.refuse(ty, why) }
+                    if let Some(ty) = self.lost(a)? { return self.not_given(ty) }
                     self.t.ctx.push(a);
                 }
                 self.t.ctx.truncate(level);
             },
         }
         Ok(())
+    }
+
+    fn not_given<T>(&mut self, ty: Local) -> Result<T> {
+        let why = if self.places(ty)?.is_some() { "the function gives a block of these back, and so far each place of a block holds a word, as in `Slots<u64, n>`. For a struct, take a block for each field" }
+            else { "the function gives something of this type back, and no register or buffer holds it. If it is a proof, wrap it in `Squash`" };
+        self.refuse(ty, why)
     }
 
     /// How a result leaves a function, and with which label for each constructor.
@@ -213,6 +218,11 @@ impl Reader<'_, '_, '_> {
                 self.done(rest.code, proof, x, &dest)?
             }
         };
+
+        if self.recursion.is_some() && shape.us.iter().any(|t| t.is_block()) {
+            let own = self.own_uses.clone();
+            self.own_uses = Rc::new(self.used_in(read.code, shape.us.len(), &own)?);
+        }
 
         // Its proof, for the arguments in the context.
         let us = self.t.tys(&shape.us)?;
@@ -568,6 +578,72 @@ impl Reader<'_, '_, '_> {
         self.t.call("LinkedCode", &[a, f, n, p])
     }
 
+    /// Which of its inputs a function that is called changes or hands on, by their number. Its code says it.
+    fn uses_up(&mut self, by: &Callee, shape: &Shape) -> Result<Rc<Vec<usize>>> {
+        if !shape.us.iter().any(|t| t.is_block()) { return Ok(Rc::default()) }
+        let Callee::Native(id) = *by else { return Ok(self.own_uses.clone()) };
+        if let Some(uses) = self.uses.get(&id) { return Ok(uses.clone()) }
+        let code = self.part(id, 2)?;
+        let mut uses: Rc<Vec<usize>> = Rc::default();
+        loop {
+            let more = self.used_in(code, shape.us.len(), &uses)?;
+            if more == *uses { break }
+            uses = Rc::new(more);
+        }
+        self.uses.insert(id, uses.clone());
+        Ok(uses)
+    }
+
+    /// Those of the first `count` places that this code uses up on one of its ways, if a call of
+    /// itself uses up `own`.
+    fn used_in(&mut self, code: Local, count: usize, own: &[usize]) -> Result<Vec<usize>> {
+        let mut out = own.to_vec();
+        let mut todo = vec![code];
+        while let Some(code) = todo.pop() {
+            let code = self.t.whnf(code)?;
+            let (N::Global(id, _), args) = self.t.el.a.head_args(code) else { return Err(err("`read`: the code of a function that is called isn't written out")) };
+            let is = |name| id == self.t.id(name);
+            let gone = if is("Code::jump") { self.blocks_in(args[4])? }
+            else if is("Code::set") {
+                todo.push(args[4]);
+                let op = self.t.whnf(args[2])?;
+                let op = match self.t.el.a.head_args(op) { (N::Global(id, _), of) if id == self.t.id("Op::owning") => self.t.whnf(of[0])?, _ => continue };
+                if !matches!(self.t.el.a.head_args(op), (N::Global(id, _), _) if id == self.t.id("Owning::Op::write_block")) { continue }
+                self.blocks_in(args[3])?
+            } else if is("Code::repeat") { todo.push(args[4]); self.blocks_in(args[3])? }
+            else if is("Code::call") {
+                let routine = self.t.id("NativeCode") + 2;
+                let theirs = match self.t.el.a.head_args(args[2]) {
+                    (N::Global(id, _), of) if id == routine && let N::Global(id, _) = self.t.el.a.get(of[2]) => {
+                        let ty = self.native_of(id)?.1;
+                        let ctx = std::mem::take(&mut self.t.ctx);
+                        let shape = self.shape(ty)?;
+                        self.t.ctx = ctx;
+                        self.uses_up(&Callee::Native(id), &shape)?
+                    }
+                    _ => Rc::new(own.to_vec()),
+                };
+                self.blocks_in(args[3])?.into_iter().filter(|at| theirs.contains(&at.0)).collect()
+            } else { todo.extend([args[3], args[4]]); continue };
+            for (_, at) in gone { if at < count && !out.contains(&at) { out.push(at); } }
+        }
+        out.sort_unstable();
+        Ok(out)
+    }
+
+    /// The blocks in a list of places: which one of the list, and which place.
+    fn blocks_in(&mut self, places: Local) -> Result<Vec<(usize, usize)>> {
+        let (mut out, mut rest, mut i) = (vec![], places, 0);
+        loop {
+            rest = self.t.whnf(rest)?;
+            let (N::Global(..), row) = self.t.el.a.head_args(rest) else { return Ok(out) };
+            let place = self.t.whnf(row[2])?;
+            let (_, place) = self.t.el.a.head_args(place);
+            if self.type_named(place[1])?.is_block() && let Some(at) = self.literal(place[2])? { out.push((i, at as usize)); }
+            (rest, i) = (row[3], i + 1);
+        }
+    }
+
     /// Call a function that has native code. All that the proof uses of it is
     /// what it returns.
     pub(super) fn call(&mut self, f: Local, by: Callee, args: Vec<Src>, line: &mut Line, dest: &Dest) -> Result<Read> {
@@ -583,6 +659,7 @@ impl Reader<'_, '_, '_> {
         let shape = self.shape(a)?;
         self.t.ctx = ctx;
         if args.len() != shape.params.len() { let x = args.iter().try_fold(f, |f, a| { let a = self.t.term(a)?; self.t.apply(f, &[a]) })?; return self.refuse(x, "this function is given too few or too many arguments") }
+        let uses = self.uses_up(&by, &shape)?;
         // Arguments first.
         let (mut value, mut terms, mut at, mut values) = (f, vec![], vec![], vec![]);
         for (i, arg) in args.iter().enumerate() {
@@ -595,6 +672,10 @@ impl Reader<'_, '_, '_> {
             for (y, _) in self.parts(ty, x)? { values.push(y); }
             value = self.t.apply(value, &[x])?;
             terms.push(x);
+        }
+        // Those that it only reads first: another input can be the same block, and that one is changed.
+        for good in [false, true] {
+            for j in 0..at.len() { if uses.contains(&j) == good { at[j] = self.block_at(at[j], good, line)?; } }
         }
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
         let routine = match by { Callee::Native(id) => self.part(id, 0)?, Callee::Itself(_) => self.recursion.as_ref().unwrap().routine };
