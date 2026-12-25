@@ -74,7 +74,7 @@ theorem number_words({ t: Text }, { n: ℕ }): number().Word(t, n) ↔ IsNumber(
 theorem next_words({ t: Text }, { n: ℕ }): (comma().then(number())).Word(t, n) ↔ IsNext(t, n) { by ground(IsNext, IsNumber, Spaced) }
 
 theorem inside_words({ t: Text }, { ns: List<ℕ> }): (number().separated(comma())).Word(t, ns) ↔ Parser::Separated(IsNumber, IsNext, t, ns) {
-    by ground(Parser::Separated, Parser::First, IsNumber, Spaced, Parser::Each::iff(V := (comma().then(number())).Word, λ _ _ => next_words))
+    by ground(Parser::Separated, Parser::First, IsNumber, Spaced, Parser::Each::iff(V := (comma().then(number())).Word(), λ _ _ => next_words))
 }
 
 // A text is read as these numbers if it is a list of them.

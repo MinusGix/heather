@@ -148,7 +148,7 @@ fn rules(without: Option<&str>) -> String {
         Some(name) => (format!(" but `{name}`"), format!("Native::Optimize::rules_without({}, by rules)", short_literal(name))),
         None => (String::new(), "by rules".into()),
     };
-    format!("    // What the optimizer may use: every `rule theorem` in scope{but}.\n    fn rules → Native::Optimize::Rules() {{ {all} }}\n")
+    format!("    // What the optimizer may use: every `rule theorem` in scope{but}.\n    fn rules → Native::Optimize::Rules {{ {all} }}\n")
 }
 
 /// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
@@ -845,7 +845,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
 fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Made<'a>, String> {
     routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         if let Some(name) = wishes.without {
-            let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (rules.len() + 1) }}\n    fn all → Nat {{ 1 * ((by rules: Native::Optimize::Rules()).len() + 1) }}\n", questions.rules)))?;
+            let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (rules.len() + 1) }}\n    fn all → Nat {{ 1 * ((by rules: Native::Optimize::Rules).len() + 1) }}\n", questions.rules)))?;
             let last = trial.len() - 1;
             if text(&mut trial, last).map_err(io::Error::other)? == text(&mut trial, last - 1).map_err(io::Error::other)? { return Err(io::Error::other(format!("--without={name}: no rule has this name. `--report=NAME` prints the whole names of those that were used"))) }
         }
@@ -1200,7 +1200,7 @@ fn proof(questions: &Questions, definitions: &str, functions: &[Compiled<'_>], c
     let (each, made) = made(code, false);
     out += &each;
     out += &format!("    // The object file.\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok(all, exports, file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMade(all, exports, file) {{ Native::file_made(rules, all, exports, file, {made}, file_right) }}\n\n", literal(object));
-    out += "    fn program → Native::Program() { Native::program_of(Native::routines(all)) }\n";
+    out += "    fn program → Native::Program { Native::program_of(Native::routines(all)) }\n";
     out += &links(code);
     for (i, f) in functions.iter().enumerate() {
         let name = f.name;

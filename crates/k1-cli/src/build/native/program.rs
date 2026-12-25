@@ -197,14 +197,14 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
     fn whole → Native::Standalone {{
         Native::Standalone {{
             parts: Native::routines(all),
-            code: all.compiled,
+            code: all.compiled(),
             name: main::native.routine.name,
             room: {},
             lent: [{}],
             status: {},
         }}
     }}\n\n", routines(&code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
-        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
+        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome() }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
             [1, file @ ..] if !file.is_empty() => file.to_vec(),
@@ -321,7 +321,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     let (returns, call) = (format!("λ o {words} {} => {returns}", if wrapped { "m" } else { "_" }), call(zeros, "words"));
     format!("
     // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
-    fn {name} → {whole}.Main {{
+    fn {name} → {whole}.Main() {{
         λ {words} o => {{
             let after := {call};
             {back}
@@ -339,13 +339,13 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
 // `heather check` proves it again.
 {head}
 namespace Proof {{
-{definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
+{definitions}    fn program → Native::Program {{ Native::program_of(whole.parts) }}
 {}{}
     // The compiler makes this code.
-{each}    // `whole.code` is `all.compiled`. Said by itself, nothing begins to work out what the tests give.
-    theorem tested(ok: whole.code.ok = true): all.compiled.ok = true {{ ok }}
+{each}    // `whole.code` is `all.compiled()`. Said by itself, nothing begins to work out what the tests give.
+    theorem tested(ok: whole.code.ok = true): all.compiled().ok = true {{ ok }}
 
-    theorem right: whole.Right {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
+    theorem right: whole.Right() {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
 
     fn file → List<u8> {{ {} }}
 
