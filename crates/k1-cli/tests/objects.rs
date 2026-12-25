@@ -1308,20 +1308,18 @@ import std::memory::examples::backwards;
 import native::growing;
 import native::examples::primes::on_linux;
 
-fn main(args: List<Text>, input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+fn main(args: List<Text>, input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut Output, errors: &mut Errors) → Result<u8, Error> {
     let mut all := VecAt::none;
     let mut n: u64 := 0;
     let mut enough := true;
     for a in args {
         if enough { enough := all.push(&mut memory, BitVec::ofNat(len(a))); }
     }
-    match keep_all(&mut all, &mut n, &mut memory, &mut enough, &mut input) {
-        Ok(_) => if enough {
-            say_all(all, memory, &mut out);
-            0
-        } else { errors.out_of_memory() },
-        Err(why) => errors.status_of(Err(why)),
-    }
+    keep_all(&mut all, &mut n, &mut memory, &mut enough, &mut input)?;
+    if enough {
+        say_all(all, memory, &mut out);
+        Ok(0)
+    } else { Ok(errors.out_of_memory()) }
 }
 "#;
 
@@ -1351,8 +1349,8 @@ fn a_program_gets_its_memory_from_linux() {
     }
     assert!(enough > 0 && refused > 0, "{enough} {refused}");
     // An input that breaks off is another ending. Linux can't read a directory like a file.
-    let out = Command::new(at.0.join("keeps")).args(["a", "bc"]).stdin(fs::File::open(&at.0).unwrap()).output().unwrap();
-    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"is a directory\n"[..]));
+    let out = Command::new(at.0.join("keeps")).arg0("keeps").args(["a", "bc"]).stdin(fs::File::open(&at.0).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"keeps: is a directory\n"[..]));
 }
 
 /// Three files by their names, of which one isn't there. The disk has one page, so one of them is open at a time.
