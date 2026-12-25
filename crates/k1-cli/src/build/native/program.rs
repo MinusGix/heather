@@ -8,6 +8,11 @@ const PROGRAM: [&[&str]; 13] = [&["native", "arguments"], &["std", "world", "rea
 const MEMORY: &[&str] = &["native", "growing"];
 /// What it needs too, if its files come in whole lines: the disk, and how a search goes through a text.
 const LINES: [&[&str]; 2] = [&["std", "world", "line_disk"], &["native", "lines"]];
+/// What it needs too, if it can write texts with values in them.
+const IN_BYTES: &[&str] = &["native", "in_bytes"];
+
+/// Whether a file has a text with values in it, such as `f"cat: {name}"`.
+fn has_values_in_text(source: &str) -> bool { source.contains("f\"") }
 
 /// The bytes that an input or a file can hold at a time (`zero_page` in lib/native/lent.hthr).
 const PAGE: usize = 4096;
@@ -62,7 +67,8 @@ fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, t
 /// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` and the name
 /// of the program are there for that. So more can be lent than the first `own` things, which `main` takes itself.
 /// The status for an `Err` is 1, or what `main::failed()` says, if there is one.
-struct Shape { args: Option<usize>, lent: Vec<Lent>, own: usize, status: bool, fails: Option<&'static str>, failed: bool }
+/// With `in_bytes`, a text goes to the errors byte by byte, so that `f"cat: {name}"` needs no place.
+struct Shape { args: Option<usize>, lent: Vec<Lent>, own: usize, status: bool, fails: Option<&'static str>, failed: bool, in_bytes: bool }
 
 impl Shape {
     /// A program has memory for the page of its input, or of its files.
@@ -74,7 +80,7 @@ impl Shape {
     /// Whether it needs something that it was started with: its arguments, or its name for an `Err`.
     fn asks_words(&self) -> bool { self.args.is_some() || self.fails.is_some() }
     /// Whether Linux starts a function of its own, and not `main`.
-    fn is_wrapped(&self) -> bool { self.page() > 0 || self.asks_words() || self.lent.contains(&Lent::Memory) }
+    fn is_wrapped(&self) -> bool { self.page() > 0 || self.asks_words() || self.in_bytes || self.lent.contains(&Lent::Memory) }
     /// What `started` gets in front of all that `main` is lent.
     fn first(&self, page: &str, name: &str, args: &str) -> String {
         [(self.page() > 0, page), (self.fails.is_some(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
@@ -96,6 +102,7 @@ impl Shape {
             Lent::Disk => "        let mut disk := std::world::disk::StandardDisk::new(disk, page);\n".into(),
             Lent::Lines => "        let mut disk := std::world::line_disk::LineDisk::new(disk, page);\n".into(),
             Lent::Memory => "        let mut memory := native::growing::begun(memory, none);\n".into(),
+            Lent::Errors if self.in_bytes => "        let mut errors := std::world::in_bytes::InBytes { inner: errors };\n".into(),
             other => format!("        let mut {0} := {0};\n", other.names().1),
         }).collect();
         let mut passed: Vec<_> = self.lent[..self.own].iter().map(|k| format!("&mut {}", k.names().1)).collect();
@@ -107,10 +114,11 @@ impl Shape {
             Lent::Disk => "disk.raw".into(),
             Lent::Lines => "disk.inner.raw".into(),
             Lent::Memory => "memory.space".into(),
+            Lent::Errors if self.in_bytes => "errors.inner".into(),
             _ => k.names().1.to_owned(),
         }));
         // A call that changes nothing has to be given a name.
-        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(name, {}, answer)", if self.failed { format!("{path}::failed()") } else { "1".into() }) } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors{}.{status}(name, {}, answer)", if self.in_bytes { ".inner" } else { "" }, if self.failed { format!("{path}::failed()") } else { "1".into() }) } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
         let names: String = self.lent.iter().map(|k| if *k == Lent::Memory { "memory, none" } else { k.names().1 }).collect::<Vec<_>>().join(", ");
@@ -144,7 +152,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     let exports = std::slice::from_ref(main);
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
-    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).collect();
+    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(has_values_in_text(&source).then_some(IN_BYTES)).collect();
     let questions = |choice: &Choice| Questions::new(roots, exports, keep_proof, &modules, None, choice);
     routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
@@ -216,7 +224,10 @@ impl Questions {
         let own = lent.len();
         if fails.is_some() && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
         let failed = self.settings(export, module, fails.is_some())?;
-        let shape = Shape { args, lent, own, status, fails, failed };
+        // An output for errors of any kind.
+        let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
+        let in_bytes = any && self.files.iter().any(|f| f.name == *module && has_values_in_text(&f.text));
+        let shape = Shape { args, lent, own, status, fails, failed, in_bytes };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(module, said(e))))?;

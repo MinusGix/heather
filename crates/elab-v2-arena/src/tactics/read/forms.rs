@@ -524,10 +524,17 @@ impl Reader<'_, '_, '_> {
             let here = env(self, &terms, i);
             let ty = self.t.term(&Src { x: rule.binders[i].ty, ..here.clone() })?;
             let x = if let Some(src) = &found[i] {
-                if self.machine(ty)?.is_some() {
-                    let held = self.value(&Exp { head: src.clone(), args: vec![] }, ty, line)?;
-                    places.insert(i, held.at[0]);
-                    self.held(held.term)?
+                if let Some(t) = self.machine(ty)? {
+                    let value = Exp { head: src.clone(), args: vec![] };
+                    // A joined text has no place. An equation can still be about it, as `write(out, s ++ t)` is.
+                    let has_place = !matches!((&rule.does, t), (Does::Same { .. }, Ty::Buffer(_)))
+                        || rule.binders.iter().any(|b| matches!(b.kind, Kind::Small { of } if of == i));
+                    let before = if has_place { None } else { Some(self.before(line)) };
+                    match (self.value(&value, ty, line), before) {
+                        (Ok(held), _) => { places.insert(i, held.at[0]); self.held(held.term)? }
+                        (Err(e), Some(before)) if !e.resource => { self.take_back(before, line); src.x }
+                        (Err(e), _) => return Err(e),
+                    }
                 } else if matches!(&rule.does, Does::Op { xs, .. } if xs.contains(&i)) {
                     return self.refuse(src.x, "a vector register holds 16 bytes. Lanes have to fill one or more of them, and their number has to be known when the code is made")
                 } else { src.x }

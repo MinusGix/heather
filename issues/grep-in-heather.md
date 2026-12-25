@@ -48,9 +48,8 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 - **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends. For a compiled program it is one more equation in [native/text.hthr](../lib/native/text.hthr), for `next_with(word, text)`.
 - **0, 1 or 2:** `main` says which, and a program says which status an error has (`failed` in `Program`).
 
-**It is a program,** 7,410 bytes, and `heather build` proves it (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
+**It is a program,** 8,702 bytes. `heather build examples/world/hgrep.hthr` makes and proves it from the source as it stands (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
 
-- **The source as it stands** can't be built yet: [[hgrep-as-it-is-written]].
 - **An output with a page.** Each line that fits is a call of Linux, 6,400 for those 3 MB, and they take most of the time. `Paged` is there with its proof (`Paged::same`), but a program has one page today (`Native::Room`), and the lines are in it.
 - **A fast search:** `find_word` in place of `next_with`.
 
@@ -58,10 +57,9 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 **What's next, in this order** (2026-12-25, from "files, terminal and clock"):
 
-1. The source as it stands: [[hgrep-as-it-is-written]] says how far that is.
-2. An output with a page: the second page of a program, or blocks from Linux.
-3. A line longer than the page. In Heather's own repository there are 86. The memory from Linux is there for it.
-4. `find_word` in place of `next_with`, once it says where its line begins and ends.
+1. An output with a page, also for the errors, which go out byte by byte now: the second page of a program, or blocks from Linux.
+2. A line longer than the page. In Heather's own repository there are 86. The memory from Linux is there for it.
+3. `find_word` in place of `next_with`, once it says where its line begins and ends.
 
 ## Done when
 

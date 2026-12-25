@@ -1076,13 +1076,14 @@ It is a name like any other, and in the proofs it is the field `failed` of `Prog
 
 ### `hgrep` as a program
 
-`heather build` makes a file of 7,410 bytes of it, and proves it. It prints what `grep` prints, and there are two differences on purpose: a last line without a newline stays without one, and a line longer than a page is an error, `line too long`, with the status 2.
+`heather build examples/world/hgrep.hthr` makes a file of 8,702 bytes from the source as it stands, and proves it. It prints what `grep` prints, and there are two differences on purpose: a last line without a newline stays without one, and a line longer than a page is an error, `line too long`, with the status 2.
 
 - **One page is enough** ([`line_disk.hthr`](../../lib/std/world/line_disk.hthr)). The beginning of a line waits at the front of the page, and Linux puts the next bytes behind it: `LinuxDisk::read_into(number, at, most, page)`. So no line is cut, and nothing is joined. *Instead of* a second page for the lines, or memory that grows, which a program that only looks at lines shouldn't need. [`LineDisk::reads`](../../lib/std/world/line_disk_right.hthr) says that nothing is lost: for any answers of Linux, what one reads out of a file is what Linux sent, all of it and in order, or a beginning of it and then a trouble. That is where such code goes wrong, when bytes move inside a buffer.
 - **`heather build` lends this disk if `main` asks for `R: WholeLines`.** The program doesn't name it. In the examples the same `main` runs on a list of files.
 - **A search is a value in the source, and gone in the program.** The type of what goes through a text carries the search, `Finds(search)`, so that no loop has to keep a function in a register.
 - **What calls itself in the library is a loop in the program.** `contains`, `starts_with`, `cut` and `first_line` stand in `std` as one likes to read them. [`native/text.hthr`](../../lib/native/text.hthr) has a loop for each, with the theorem that it is the same, and the reader takes that. A faster search goes in there the same way.
-- **What is missing for the source as it stands:** `match args { [word, name] => … }` and `f"hgrep: {name}: {why}\n"` ([issue](../../issues/hgrep-as-it-is-written.md)). The test in `crates/k1-cli/tests/objects.rs` writes these two out.
+- **`match args { [word, name] => … }` is a row of tests** of how many arguments there are. `Arguments::taken_apart` says so for whatever is done with the list ([arguments.hthr](../../lib/native/arguments.hthr)).
+- **`errors.write(f"hgrep: {name}: {why}\n")` needs no place for the text.** `heather build` lends such a `main` an output for errors that gets a text byte by byte, [`InBytes`](../../lib/std/world/in_bytes.hthr). There, to write two joined texts is to write one and then the other, call for call. It's slow, and for a line about an error that's fine until a program has a page for it.
 - **Still slow:** each line that fits is a call of Linux, and the search tries every place. An output with a page of its own needs a program with two pages.
 
 ### What a compiled program has
