@@ -190,6 +190,7 @@ So three of the conditions couldn't be met by any program. `blocks_met.hthr` can
 | **done** | [`starting.hthr`](../../lib/native/owning/proofs/starting.hthr), [`step_right.hthr`](../../lib/native/owning/proofs/step_right.hthr) | A routine's start, and **`Step_right` for calls of any depth** |
 | **done** | [`blocks_proved.hthr`](../../lib/native/owning/examples/blocks_proved.hthr) | What it says of `remember`, of two vectors in turn, and of the primes, with four pages. Nothing is assumed any more |
 | **done** | [`things_later.hthr`](../../lib/native/owning/proofs/things_later.hthr), [`things_kept.hthr`](../../lib/native/owning/proofs/things_kept.hthr), [`things_go_on.hthr`](../../lib/native/owning/proofs/things_go_on.hthr), [`prints_right.hthr`](../../lib/native/owning/proofs/prints_right.hthr) | **`Prints_a_beginning`.** From the point on where the program asks for memory, each output that it still owns is the one from there or a later one, and so is the one that it returns |
+| **done** | [`asks_in_order.hthr`](../../lib/native/owning/proofs/asks_in_order.hthr) | The same for a program that doesn't come to its end, since it asks for more places than a word can count: **what it had printed at any request is a beginning of what it had printed at that one.** So it is one too if Linux refuses something earlier |
 | **done** | `primes_print` in [`blocks_proved.hthr`](../../lib/native/owning/examples/blocks_proved.hthr) | **The primes below 12, in one sentence:** the new program prints them, or it runs out, and what it has printed is a beginning of them |
 
 **One thing is refused that wasn't before.** Where a program can run out, each output that it owns has to be the newest one. A program could otherwise keep the output from before a line was printed, ask for memory, and return the old one. Then what was printed when it ran out would be no beginning of what it returns. The proof found this. `back_to_the_first` in [`blocks_refused.hthr`](../../lib/native/owning/examples/blocks_refused.hthr) is such a program, and `nobody_asks` is the same one without the block: the step takes it. In the source a program changes its one output in its place, so I don't expect the reader to make such code.
@@ -298,9 +299,9 @@ What is left is a larger block that no word can count. There `take` has run out,
 | | What | Where | |
 | --- | --- | --- | --- |
 | 1 | **Done.** The vector that counts in ℕ, `RawVec`. Each method of `Vec` has a theorem that both do the same, without a condition | [`vec/raw.hthr`](../../lib/std/memory/vec/raw.hthr) | memory |
-| 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`. **The proof is there:** [`by through`](#by-through). The build doesn't use it yet, since it needs 3 and 4 | [`through.rs`](../../crates/elab-v2-arena/src/tactics/through.rs), and the build | memory |
+| 2 | From `main` with `Vec` to `main'` with room, and the proof of `main'(…) = main(…)`. **Done, as far as it goes without 3 and 4:** `heather build` [writes `main'`](#what-the-build-writes), and [`by through`](#by-through) proves that it is the same | [`vectors.rs`](../../crates/k1-cli/src/build/native/vectors.rs), and [`through.rs`](../../crates/elab-v2-arena/src/tactics/through.rs) | memory |
 | 3 | A field `len: ℕ` with `len <= room` beside it is a word, and `room` is the size of the block in the next field | the reader | reader |
-| 4 | `take` of more places than a word can count: "the code computes `f`, *or it asks for such a block*" | the reader's theorem. On the other side it's there: the step takes such a program (`Gets_on` in [memory_says.hthr](../../lib/native/owning/memory_says.hthr)) | reader and memory |
+| 4 | `take` of more places than a word can count: "the code computes `f`, *or it asks for such a block*" | the reader's theorem. On the other side the step takes such a program (`Gets_on` in [memory_says.hthr](../../lib/native/owning/memory_says.hthr)), and [`asks_in_order`](../../lib/native/owning/proofs/asks_in_order.hthr) says what it had printed. The theorem about the whole program is next | reader and memory |
 
 1 and 2 can be proved and tested without 3 and 4: `main' = main` is a theorem about two functions of the source. 3 and 4 are what [the reader's list](../../issues/native-reads-the-library-vector.md) had before the vector with a `u64` went around them.
 
@@ -323,6 +324,18 @@ theorem main_same(input: Input<File<StandardInput>>, out: Output): with_room::ma
 So the proof has the shape of the program, and nothing in it is rewritten. The [test](../../crates/k1-cli/tests/through.rs) has [sixteen programs](../../crates/k1-cli/tests/through.hthr), such as `last_first` and a sort that swaps, and some pairs that differ. The message shows both sides at the place where they do.
 
 **What it doesn't know yet:** a struct that has a proof about its vector; a type with cases that has a vector in one; a function that calls itself with a vector that has changed; `while` with a `break`; and vectors of vectors.
+
+#### What the build writes
+
+A program `last.hthr` gets a second module, `with_room::last`. It is the file once more, with `RawVec` for `Vec`, and only with what `main` needs and what has a vector in it: `keep`, `say` and `main`, but not `with_digit`. That one is shared. Each line stays where it is, so a message has the right line number.
+
+This module is what is compiled. The promise is about the `main` of the source, and one step in its proof goes from the one to the other:
+
+```heather
+have given_4: old.Gives(o, m, Written::started(…), source_back) := old.gives_at(λ(r: …) => r, (by through: started(…) = Written::started(…)), given_3);
+```
+
+If the program has other modules with vectors, each gets its copy. Which functions these are is found by their names. That can be one too many, and it doesn't matter for the proof, since the kernel checks what comes out.
 
 *Decided against:*
 
