@@ -42,7 +42,12 @@ The class [`Reader`](../../lib/std/parse/reader.hthr) is what there is to know o
 - `Parser::whole_iff`: `p.whole(text) = Ok(a) ↔ r.Word(text, a)`.
 - `Parser::reads_only(clear, same)`: the same with the words said in your own way. `same` is a proof that both ways are one.
 - `clear` is what has to be true of the grammar: what goes on with a word is apart from what can come next. `by ground(Reader::Apart, Reader::either_of, Reader::only_if, Reader::nothing, …)` proves it, with the names of your own tests at the end.
-- `p.Word(t, a)` asks for the words of any part, so a proof can go part by part.
+- `p.Word(t, a)` asks for the words of any part, so a proof can go part by part. Such a proof is `by ground(…)` with the names of your own words, since both sides only say the same parts in another order:
+
+  ```heather
+  theorem number_words({ t: Text }, { n: ℕ }): number().Word(t, n) ↔ IsNumber(t, n) { by ground(IsNumber, Spaced) }
+  ```
+- For a list of parts, give `ground` what is known of one: `Parser::Each::iff(λ _ _ => next_words)`.
 
 **By hand.** Where there is no rule, [contracts.hthr](../../lib/std/parse/contracts.hthr) has the three promises that `Reader` is made of: `p.Only(W)`, `p.Reads(word, a, more)` and `p.Refuses(more)`. For a parser that uses itself, `recursive_only` says that it reads only words of `W` if one step does. `times_only` is the same for `p.times(n)`.
 
