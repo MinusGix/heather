@@ -63,6 +63,7 @@ structure Memo (D : Signature) where
   /-- The values of closed terms. A table is computed once, and each of its entries too. -/
   closedDone : HashMap Expr (Machine.Done D) := {}
   plain : Bool := false
+  plainTypes : DHashMap (Ctx × Expr × Level) fun k => { B // Conv D k.1 (.Sort k.2.2) k.2.1 B } := {}
   /-- Places that were made without variables. What is computed for them holds under all variables. -/
   born : HashMap Nat ((c : Machine.Clo) × PLift (Machine.Good D [] c)) := {}
   older : Older D := {}
@@ -514,17 +515,6 @@ def without (H : Ctx) (n : Nat) (c : Machine.Clo) : M D (Option (PLift (Machine.
   let some ⟨c', g⟩ := (← get).born.get? n | return none
   return if eq : c' = c then some ⟨eq ▸ g.down⟩ else none
 
-/-- `n + 1` as a successor, so that a recursion looks the same for each number. -/
-def successor (cl : D.Closed) (H : Ctx) {c : Machine.Clo} (v : Machine.Clo) (r : Machine.Result D H c v) : M D { v // Machine.Result D H c v } := do
-  match v, r with
-  | .mk _ (.NatLit (_+1)) _ u _, r =>
-    if z : u = .zero then
-      let n := (← get).next
-      modify fun m => { m with next := n + 1 }
-      return ⟨_, r.trans cl (Machine.succ_lit (n := n) cl r.good z)⟩
-    else return ⟨_, r⟩
-  | _, r => return ⟨_, r⟩
-
 /-- Whether a value can go in front of another context. -/
 def loose {H K : Ctx} {t Tt : Expr} {ut : Level} {r : Machine.Env} (h : Machine.Good D H (.mk K t Tt ut r)) : Option (PLift (Machine.Loose D H K r t)) :=
   if l : r.size = K.length ∧ Machine.Tele K ∧ t.looseBvars ≤ K.length then some ⟨⟨h.fits, l.1, l.2.1, l.2.2⟩⟩ else none
@@ -673,6 +663,29 @@ partial def agree (H : Ctx) {u : Level} {X Y : Expr} (hX : HasType D H X (.Sort 
   if eq : X = Y then return ⟨eq ▸ .nil hX⟩
   same H (.Sort u) X Y hX hY
 
+/-- A type without a redex at its head. It is the same wherever the type is used. -/
+partial def settledType (G : Ctx) (A : Expr) (u : Level) (h : HasType D G A (.Sort u)) : M D { B // Conv D G (.Sort u) A B } := do
+  unless A matches .App (.Lam ..) _ do return ⟨A, .nil h⟩
+  if let some r := (← get).plainTypes.get? (G, A, u) then return r
+  let r ← match contract D A with
+    | none => pure ⟨A, .nil h⟩
+    | some ⟨B, st⟩ => do
+      let ⟨hB⟩ ← verify G B (.Sort u)
+      let ⟨C, p⟩ ← settledType G B u hB
+      pure ⟨C, .link h (.compute st) p⟩
+  modify fun m => { m with plainTypes := m.plainTypes.insert (G, A, u) r }
+  return r
+
+/-- Whether two types agree where they are used. What a type doesn't depend on is dropped before it is filled in. -/
+partial def agreeAt (cl : D.Closed) (H : Ctx) {G G' : Ctx} {s s' : Machine.Env} {u : Level} {A A' : Expr} (f : Machine.Fits D H G s) (h : HasType D G A (.Sort u))
+    (f' : Machine.Fits D H G' s') (h' : HasType D G' A' (.Sort u)) : M D (PLift (Conv D H (.Sort u) (A.put s.read) (A'.put s'.read))) := do
+  let ⟨_, p⟩ ← settledType G A u h
+  let ⟨_, q⟩ ← settledType G' A' u h'
+  have p := p.put cl f.puts
+  have q := q.put cl f'.puts
+  let ⟨r⟩ ← agree H p.right q.right
+  return ⟨p.trans (r.trans q.symm)⟩
+
 partial def callAt (G : Ctx) (f a : Expr) : M D (Machine.Call D G f a) := do
   if let some r := (← get).calls.get? (G, f, a) then return r
   if let some r := (← get).older.call (G, f, a) then
@@ -820,13 +833,14 @@ partial def evalOnce (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Go
           have fv : Machine.Fits D H Gv sv := rf.good.fits
           have sortA : HasType D H (q.A.put sv.read) (.Sort k.ua) := us.1 ▸ ((Conv.nil q.sortA).put cl fv.puts).left
           have lc : c.u = k.ua := ra.level
-          let ⟨types⟩ ← agree H (lc ▸ ra.good.typed cl) sortA
+          let ⟨types⟩ ← (match c, lc, ra.good with
+            | .mk _ _ _ v _, lc, g => agreeAt cl H g.fits ((show v = k.ua from lc) ▸ g.sorted) fv (us.1 ▸ q.sortA) : M D (PLift (Conv D H (.Sort k.ua) c.type (q.A.put sv.read))))
           let ⟨x, dx, ex⟩ : { x : Thunk Expr // Direct D H x.get (q.A.put sv.read) ∧ Conv D H (q.A.put sv.read) x.get c.read } :=
             if eq : c.type = q.A.put sv.read then ⟨⟨fun _ => c.read⟩, eq ▸ ra.good.direct cl, .nil (.direct (eq ▸ ra.good.direct cl))⟩
             else ⟨⟨fun _ => .App (.Lam (q.A.put sv.read) (.Var 0)) c.read⟩, Machine.wrap (ra.good.direct cl) types⟩
           have fn : Machine.Fits D H (q.A :: Gv) (.cons x n c sv) := .cons fv ra.good dx ex (lc.symm ▸ types)
           have sortB : HasType D (q.A :: Gv) q.B (.Sort k.u) := us.2 ▸ q.sortB
-          let ⟨out⟩ ← agree H ((Conv.nil sortB).put cl fn.puts).left ((Conv.nil k.sort).put cl fits.puts).left
+          let ⟨out⟩ ← agreeAt cl H fn sortB fits k.sort
           have r := Machine.enter cl h good k.pi rf ha k.dom ra q.has.typed sortB types dx ex out
           let ⟨v, p⟩ ← applied cl H n ev sv r.good (us.1 ▸ us.2 ▸ q.has) (us.1 ▸ q.sortA) sortB
           return ⟨v, eq.1 ▸ eq.2 ▸ r.trans cl p⟩
@@ -842,7 +856,7 @@ partial def evalOnce (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Go
         unless t matches .Pair .. do return ⟨_, .refl cl h⟩
         let ⟨T, d⟩ ← infer K (.Fst t)
         let ⟨dT⟩ ← verify K T (.Sort u)
-        let ⟨out⟩ ← agree H ((Conv.nil dT).put cl rt.good.fits.puts).left (h.typed cl)
+        let ⟨out⟩ ← agreeAt cl H rt.good.fits dT fits h.sorted
         have r := Machine.graft_fst cl h good (eq ▸ pair) rt d dT out
         let ⟨v, p⟩ ← reduce cl H _ r.good
         return ⟨v, r.trans cl p⟩
@@ -859,7 +873,7 @@ partial def evalOnce (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Go
         unless t matches .Pair .. do return ⟨_, .refl cl h₀⟩
         let ⟨T, d⟩ ← infer K (.Snd t)
         let ⟨dT⟩ ← verify K T (.Sort u)
-        let ⟨out⟩ ← agree H ((Conv.nil dT).put cl rt.good.fits.puts).left (h.typed cl)
+        let ⟨out⟩ ← agreeAt cl H rt.good.fits dT fits h.sorted
         have r := Machine.graft_snd cl h good pair rt d dT out
         let ⟨v, p⟩ ← reduce cl H _ r.good
         return ⟨v, eq ▸ r.trans cl p⟩
@@ -889,7 +903,7 @@ partial def evalOnce (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Go
           let ⟨mid⟩ ← sameTerm H (.Sort u) (.App ((Expr.App m z).put s.read) ((Expr.Refl Z w).put r.read)) ((Expr.App (.App m z) k).put s.read)
           let ⟨Tb, d⟩ ← infer G b
           let ⟨dT⟩ ← verify G Tb (.Sort u)
-          let ⟨out⟩ ← agree H ((Conv.nil dT).put cl fits.puts).left (h.typed cl)
+          let ⟨out⟩ ← agreeAt cl H fits dT fits h.sorted
           have r := Machine.path_step cl h (.direct tm) scope tb good path rt mid d dT out
           let ⟨v, p⟩ ← eval cl H _ r.good
           return ⟨v, eq ▸ r.trans cl p⟩
@@ -909,6 +923,25 @@ partial def literal (cl : D.Closed) (H : Ctx) {G : Ctx} {s : Machine.Env} (f : M
   match w, r.trans cl r' with
   | .mk _ (.NatLit n) _ _ _, r => return some ⟨n, Machine.cast r.same (g.has cl) (r.has cl) (q.put cl f.puts)⟩
   | _, _ => return none
+
+/-- A number so that a recursion looks the same for each: a literal without a context, or the successor of the newest variable. -/
+partial def successor (cl : D.Closed) (H : Ctx) {c : Machine.Clo} (v : Machine.Clo) (r : Machine.Result D H c v) : M D { v // Machine.Result D H c v } := do
+  match v, r with
+  | .mk _ (.NatLit (k+1)) _ u _, r =>
+    if z : u = .zero then
+      let ⟨(n, _), _⟩ ← cell cl (Machine.lit_good (D := D) (H := H) (n := k))
+      return ⟨_, r.trans cl (Machine.succ_lit (n := n) cl r.good z)⟩
+    else return ⟨_, r⟩
+  | .mk _ (.NatLit 0) _ u _, r => if z : u = .zero then return ⟨_, r.trans cl (Machine.lit_alone r.good z)⟩ else return ⟨_, r⟩
+  | .mk _ .Zero .Nat .zero _, r => return ⟨_, r.trans cl Machine.zero_lit⟩
+  | .mk G (.Succ e) .Nat .zero s, r =>
+    let ⟨A, d⟩ ← infer G e
+    let ⟨tA⟩ ← verify G A (.Sort .zero)
+    let ⟨q⟩ ← agree G tA (.direct .nat)
+    have g : Machine.Good D H (.mk G e A .zero s) := .mk r.good.fits d tA
+    let ⟨(n, c), r'⟩ ← cell cl g
+    return ⟨_, r.trans cl (Machine.succ_cell (n := n) cl g q r.good r')⟩
+  | _, r => return ⟨_, r⟩
 
 /-- Recursion on a number. -/
 partial def recursion (cl : D.Closed) (H : Ctx) {G : Ctx} {s : Machine.Env} (fits : Machine.Fits D H G s) {m b z k A : Expr} {u : Level}
@@ -955,7 +988,7 @@ partial def recursion (cl : D.Closed) (H : Ctx) {G : Ctx} {s : Machine.Env} (fit
     let n := K.length
     let ⟨T, d⟩ ← infer (K ++ G) (.ElimNat (m.shift n 0) (b.shift n 0) (z.shift n 0) t)
     let ⟨dT⟩ ← verify (K ++ G) T (.Sort u)
-    let ⟨out⟩ ← agree H ((Conv.nil dT).put cl (l.down.fits.append l.down.size l.down.tele fits).puts).left (h.typed cl)
+    let ⟨out⟩ ← agreeAt cl H (l.down.fits.append l.down.size l.down.tele fits) dT fits h.sorted
     have r := Machine.graft_nat cl h (.direct tm) tb tz good nat rt l.down d dT out
     let ⟨v, p⟩ ← reduce cl H _ r.good
     return ⟨v, eq ▸ r.trans cl p⟩
@@ -997,13 +1030,13 @@ partial def applied (cl : D.Closed) (H : Ctx) {G : Ctx} {A B : Expr} {u ua : Lev
         else do
           let ⟨Q, dQ⟩ ← infer K' t'
           let ⟨tQ⟩ ← verify K' Q (.Sort ua)
-          let ⟨p⟩ ← agree H ((Conv.nil tQ).put cl fits'.1.puts).left ((Conv.nil tA).put cl fits.puts).left
+          let ⟨p⟩ ← agreeAt cl H fits'.1 tQ fits tA
           have lt' : Machine.Has D H ua (A.put s.read) (t'.put r'.read) := ⟨_, (K1.puts cl).direct cl fits'.1.puts dQ, p⟩
           let ⟨e⟩ ← same H _ _ _ lt.typed lt'.typed
           pure ⟨e, lt'⟩ : M D (PLift (Conv D H (A.put s.read) (t.put r.read) (t'.put r'.read) ∧ Machine.Has D H ua (A.put s.read) (t'.put r'.read))))
       let ⟨T, d⟩ ← infer K' z
       let ⟨dT⟩ ← verify K' T (.Sort u)
-      let ⟨out⟩ ← agree H ((Conv.nil dT).put cl fits'.1.puts).left (h.typed cl)
+      let ⟨out⟩ ← agreeAt cl H fits'.1 dT all tB
       have r := Machine.graft_app cl h tf tA tB rt fits'.1 (Machine.put_past fits'.2 f) same.1 same.2 st d dT out
       let ⟨v, p⟩ ← eval cl H _ r.good
       return ⟨v, r.trans cl p⟩

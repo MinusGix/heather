@@ -524,6 +524,8 @@ variable {K : Ctx}
 theorem Red.result (cl : D.Closed) (r : Red D G e A u) (h : Good D H (.mk G e A u s)) : Result D H (.mk G e A u s) (.mk G r.to r.B u s) :=
   K1.Machine.step cl h r.step r.type r.sort (r.same.put cl (match h with | .mk f _ _ => f.puts))
 
+theorem Good.sorted (h : Good D H (.mk G e A u s)) : HasType D G A (.Sort u) := match h with | .mk _ _ t => t
+
 theorem Good.fits (h : Good D H (.mk G e A u s)) : Fits D H G s := match h with | .mk f _ _ => f
 
 /-- Only the terms and their types matter for this. -/
@@ -704,6 +706,31 @@ theorem succ_lit {n k : Nat} {A : Expr} (cl : D.Closed) (h : Good D H (.mk G (.N
   have nat : Conv D H (.Sort .zero) .Nat .Nat := .nil (.direct .nat)
   have v : Direct D [.Nat] (.Var 0) .Nat := .var (A := .Nat) rfl
   exact link cl h (.mk (.cons .closed (.mk .closed .natLit (.direct .nat)) .natLit (.nil (.direct .natLit)) nat) (.succ (.direct v)) (.direct .nat)) rfl nat .litSucc
+
+/-- A literal needs no context. -/
+theorem lit_alone (h : Good D H (.mk G (.NatLit n) A u s)) (z : u = .zero) : Result D H (.mk G (.NatLit n) A u s) (.mk [] (.NatLit n) .Nat .zero .top) := by
+  have : A = .Nat := by cases h with | mk _ t _ => cases t; rfl
+  subst this z
+  exact ⟨lit_good, rfl, .nil (.direct .nat), .nil (.direct .natLit)⟩
+
+/-- A successor of something that has a place. -/
+theorem succ_cell {A : Expr} (cl : D.Closed) (h : Good D H (.mk G e A .zero s)) (q : Conv D G (.Sort .zero) A .Nat) (hs : Good D H (.mk G (.Succ e) .Nat .zero s))
+    (r : Result D H (.mk G e A .zero s) c) : Result D H (.mk G (.Succ e) .Nat .zero s)
+      (.mk [.Nat] (.Succ (.Var 0)) .Nat .zero (.cons ⟨fun _ => .App (.Lam .Nat (.Var 0)) (e.put s.read)⟩ n c .top)) := by
+  have fs := match h with | .mk f _ _ => f.puts
+  have q := q.put cl fs
+  have w := wrap (h.direct cl) q
+  have nat : Conv D H (.Sort .zero) .Nat .Nat := .nil (.direct .nat)
+  have v : Direct D [.Nat] (.Var 0) .Nat := .var (A := .Nat) rfl
+  have l : c.u = .zero := r.level
+  have good : Good D H (.mk [.Nat] (.Succ (.Var 0)) .Nat .zero (.cons ⟨fun _ => .App (.Lam .Nat (.Var 0)) (e.put s.read)⟩ n c .top)) :=
+    .mk (.cons .closed r.good w.1 (w.2.trans (cast r.same (h.has cl) (r.has cl) q)) (l ▸ r.type.trans q)) (.succ (.direct v)) (.direct .nat)
+  refine link cl hs good rfl nat ?_
+  have edge := Edge.succ w.2.symm
+  have v0 : inst (Env.read (.cons ⟨fun _ => .App (.Lam .Nat (.Var 0)) (e.put s.read)⟩ n c .top)) (.Var 0) = .App (.Lam .Nat (.Var 0)) (e.put s.read) := inst_var _ 0
+  show Edge D H .Nat (.Succ (e.put s.read)) (.Succ (inst (Env.read (.cons ⟨fun _ => .App (.Lam .Nat (.Var 0)) (e.put s.read)⟩ n c .top)) (.Var 0)))
+  rw [v0]
+  exact edge
 
 abbrev plusM : Expr := .Lam .Nat .Nat
 abbrev plusZ : Expr := .Lam .Nat (.Lam .Nat (.Succ (.Var 0)))
