@@ -1,103 +1,52 @@
 import std::num::nat;
 import std::core::bool;
+import std::core::condition;
+import std::core::equality;
 import std::core::option;
+import std::tactic::ground;
 
-// Unicode scalar values lie below 0x110000 and outside [0xD800, 0xE000).
-fn surrogate(code: Nat) → Bool { Bool::and(leb(55296, code), leb(Succ(code), 57344)) }
-
-fn is_scalar(code: Nat) → Bool { Bool::and(leb(Succ(code), 1114112), Bool::not(surrogate(code))) }
-
-fn scalar(code: Nat) → Sort { Bool::IsTrue(is_scalar(code)) }
-
-theorem scalar_unique(code: Nat, p, q: scalar(code)): p == q { Bool::is_true_unique(is_scalar(code), p, q) }
-
-inst fn scalar_decide(implicit code: Nat) → Decide<scalar(code)> { Decide::mk(Bool::is_true_dec(is_scalar(code)), is_scalar(code), Bool::is_true_reflects(is_scalar(code))) }
+// The numbers that Unicode gives to characters. 0xd800 to 0xdfff are left out, since
+// UTF-16 uses them for something else.
+fn is_scalar(code: ℕ) → Bool { code < 0x110000 && ! (0xd800 <= code && code < 0xe000) }
 
 struct Char {
-    code: Nat,
-    valid: scalar(code),
+    code: ℕ,
+    valid: ∥is_scalar(code)∥,
 }
 
-fn ofNat(code: Nat, p: scalar(code)) → Char { Char::mk(code, p) }
+namespace Char {
+    // About any numbers. With those of Unicode, the small kernel would count to a million.
+    theorem test_iff({ code, top, low, high: ℕ }): ((code < top && ! (low <= code && code < high)): Bool) = true ↔ code < top ∧ ¬(low <= code ∧ code < high) { by ground }
 
-fn Char::toNat(c: Char) → Nat { c.code }
+    theorem is_scalar_iff({ code: ℕ }): is_scalar(code) ↔ code < 0x110000 ∧ ¬(0xd800 <= code ∧ code < 0xe000) { test_iff }
 
-// Transport the witness along the code equality, then use its uniqueness.
-theorem char_rebuild(a: Char, w: scalar(a.code)): a == Char::mk(a.code, w) = by rw(-scalar_unique(a.code, a.valid, w));
+    // Two characters with one code are the same.
+    theorem of_code({ a, b: Char }, same: a.code = b.code): a = b {
+        match a {
+            Char::mk(x, _) => match b {
+                Char::mk(y, _) => {
+                    have codes: x = y := same;
+                    by ground(codes)
+                },
+            },
+        }
+    }
 
-theorem code_injective(a, b: Char, p: a.code == b.code): a == b { J(|y: Nat, e: a.code == y| (w: scalar(y)) → a == Char::mk(y, w), char_rebuild(a), p)(b.valid) }
+    theorem bounds(c: Char): c.code < 0x110000 ∧ ¬(0xd800 <= c.code ∧ c.code < 0xe000) { is_scalar_iff.mp(c.valid) }
 
-theorem cong_code(a, b: Char, p: a == b): a.code == b.code { by rw(p) }
+    fn is_digit(c: Char) → Bool { 48 <= c.code && c.code <= 57 }
 
-theorem scalar_bound(code: Nat, p: scalar(code)): Bool::IsTrue(leb(Succ(code), 1114112)) { Bool::is_true_and(leb(Succ(code), 1114112), Bool::not(surrogate(code)), p).left }
+    // Space, tab, line feed, form feed and carriage return, but no vertical tab.
+    fn is_space(c: Char) → Bool { c.code = 32 || c.code = 9 || c.code = 10 || c.code = 12 || c.code = 13 }
 
-// Prove exclusion for an arbitrary half-open interval before specializing
-// to Unicode. This keeps the large endpoint numerals out of reductions.
-theorem outside_interval(code, lo, hi: Nat, p: Bool::IsTrue(Bool::not(Bool::and(leb(lo, code), leb(Succ(code), hi)))), h: And::<lo <= code, code < hi>): Empty { Bool::is_true_not(Bool::and(leb(lo, code), leb(Succ(code), hi)), p, Bool::is_true_and_intro(leb(lo, code), leb(Succ(code), hi), Bool::is_true_of_eq(leb(lo, code), leb_true(lo, code, h.left)), Bool::is_true_of_eq(leb(Succ(code), hi), leb_true(Succ(code), hi, h.right)))) }
+    // The number that a digit stands for.
+    fn digit(c: Char) → Option<ℕ> { if c.is_digit() { Some(c.code - 48) } else { None } }
 
-theorem scalar_sound(code: Nat, p: scalar(code)): And::<code < 1114112, ¬And::<55296 <= code, code < 57344>> {
-    let parts = Bool::is_true_and(leb(Succ(code), 1114112), Bool::not(surrogate(code)), p);
-    And::mk::<code < 1114112, ¬And::<55296 <= code, code < 57344>>(le_of_leb(Succ(code), 1114112, eq_true_of_is_true(leb(Succ(code), 1114112), parts.left)), outside_interval(code, 55296, 57344, parts.right))
+    theorem digit_iff({ c: Char }, { n: ℕ }): c.digit() = Some(n) ↔ n < 10 ∧ c.code = 48 + n { by ground(digit, is_digit) }
 }
 
-theorem interval_bounds(code, lo, hi: Nat, p: Bool::IsTrue(Bool::and(leb(lo, code), leb(Succ(code), hi)))): And::<lo <= code, code < hi> {
-    let parts = Bool::is_true_and(leb(lo, code), leb(Succ(code), hi), p);
-    ⟨le_of_leb(lo, code, eq_true_of_is_true(leb(lo, code), parts.left)), le_of_leb(Succ(code), hi, eq_true_of_is_true(leb(Succ(code), hi), parts.right))⟩
-}
-
-theorem scalar_complete(code: ℕ, top: code < 0x110000, gap: ¬(0xd800 <= code ∧ code < 0xe000)): scalar(code) { Bool::is_true_and_intro(leb(Succ(code), 1114112), Bool::not(surrogate(code)), Bool::is_true_of_eq(leb(Succ(code), 1114112), leb_true(Succ(code), 1114112, top)), Bool::is_true_not_intro(surrogate(code), λ inside => gap(interval_bounds(code, 55296, 57344, inside)))) }
-
-fn char_eq_bit(a, b: Char) → Bool { same(a.code, b.code) }
-
-theorem char_eq_bit_reflects(a, b: Char): Reflects(a == b, char_eq_bit(a, b)) {
-    let r = same_reflects(a.code, b.code);
-    And::mk::<(char_eq_bit(a, b) == true) → a == b, (char_eq_bit(a, b) == false) → ¬(a == b)>(λ e => code_injective(a, b, r.yes(e)), λ e h => r.no(e, cong_code(a, b, h)))
-}
-
-fn char_eq_dec(a, b: Char) → Or::<a == b, ¬(a == b)> { dec_of_reflects::<a == b>(char_eq_bit(a, b), char_eq_bit_reflects(a, b)) }
-
-inst fn char_decide(implicit a: Char, implicit b: Char) → Decide::<a == b> { Decide::mk(char_eq_dec(a, b), char_eq_bit(a, b), char_eq_bit_reflects(a, b)) }
-
-inst fn char_dec_eq() → DecEq<Char> { DecEq::mk(char_eq_dec, char_eq_bit, char_eq_bit_reflects) }
+inst fn char_dec_eq → DecEq<Char> { DecEq::along(λ c => c.code, λ _ _ => Char::of_code) }
 
 class CharLiteral<A> {
     ofChar: Char → A,
 }
-
-fn is_digit(c: Char) → Bool { Bool::and(leb(48, c.code), leb(Succ(c.code), 58)) }
-
-fn code_is(c: Char, code: Nat) → Bool { same(c.code, code) }
-
-// ASCII whitespace includes form feed but excludes vertical tab.
-fn is_space(c: Char) → Bool { Bool::or(code_is(c, 32), Bool::or(code_is(c, 9), Bool::or(code_is(c, 10), Bool::or(code_is(c, 12), code_is(c, 13))))) }
-
-fn digit_val(c: Char) → Nat { sub(c.code, 48) }
-
-fn selected_value<A>(b: Bool, v: A) → Option<A> {
-    match b {
-        false => None,
-        true => Some(v),
-    }
-}
-
-fn digit_of(c: Char) → Option<Nat> { selected_value(is_digit(c), digit_val(c)) }
-
-theorem selected_of_match<A>(b: Bool, v, w: A): selected_value(b, v) == Some(w) → And::<Bool::IsTrue(b), v == w> {
-    match b {
-        false => λ h => Option::none_ne_some(w, h, And::<Empty, v == w>),
-        true => λ h => ⟨Triv, Option::some_inj(v, w, h)⟩,
-    }
-}
-
-theorem digit_selected(c: Char, n: Nat, h: digit_of(c) == Some(n)): And::<Bool::IsTrue(is_digit(c)), digit_val(c) == n> { selected_of_match(is_digit(c), digit_val(c), n, h) }
-
-theorem digit_difference(code, value: Nat, e: value + 48 == code, upper: code < 58): value < 10 { by omega }
-
-theorem digit_val_lt(c: Char, p: Bool::IsTrue(is_digit(c))): digit_val(c) < 10 {
-    let bounds = interval_bounds(c.code, 48, 58, p);
-    digit_difference(c.code, digit_val(c), sub_add_cancel(48, c.code, bounds.left), bounds.right)
-}
-
-theorem code_is_sound(c: Char, code: Nat, p: Bool::IsTrue(code_is(c, code))): c.code == code { same_reflects(c.code, code).yes(eq_true_of_is_true(code_is(c, code), p)) }
-
-theorem code_is_char(c, target: Char, p: Bool::IsTrue(code_is(c, target.code))): c == target { code_injective(c, target, code_is_sound(c, target.code, p)) }

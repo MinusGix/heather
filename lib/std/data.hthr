@@ -47,11 +47,11 @@ fn lookup_hit() → Bool { observed(lookup(IdentityRow, data_decide, 8, rows()),
 
 fn insert_hit() → Bool { observed(lookup(IdentityRow, data_decide, 9, Cons(row(9), rows())), 9) }
 
-fn update_hit() → Bool { observed(nth(update(numbers(), 6, |x: Nat| Succ(x)), 6), 8) }
+fn update_hit() → Bool { observed(numbers().update(6, |x: Nat| Succ(x)).get(6), 8) }
 
 fn membership() → Bool { member(numbers(), 9) }
 
-fn count_matches() → Bool { same(count(numbers(), |i: Nat| neg(same(i, 4))), 7) }
+fn count_matches() → Bool { same(numbers().count_if(|i: Nat| neg(same(i, 4))), 7) }
 
 fn sample_graph() → Store<GraphNode> { Store::mk(|i: Nat| Some(2), |i: Nat| GraphNode::mk(i, [Key::mk(3, 2)])) }
 
@@ -71,7 +71,7 @@ fn mirror_size() → Bool { same(tree_size(tree_mirror(Node(Leaf(0), Node(Leaf(1
 fn annotation() → Bool {
     match annotate(numbers(), |x: Nat| Some(Succ(x))) {
         None => false,
-        Some(ys) => same(len(ys), 8),
+        Some(ys) => same(ys.len(), 8),
     }
 }
 
@@ -79,7 +79,7 @@ fn word_length() → Bool { same(len_u64(numbers()), 8) }
 
 fn small_wrap() → Bool { same(wrap(Succ(max_word(2)), 9), 1) }
 
-fn dense_read() → Bool { observed(nth(dense(MNode(Some(1), MNode(Some(2), MEmpty, MEmpty), MNode(Some(3), MEmpty, MEmpty))), 2), 3) }
+fn dense_read() → Bool { observed(dense(MNode(Some(1), MNode(Some(2), MEmpty, MEmpty), MNode(Some(3), MEmpty, MEmpty))).get(2), 3) }
 
 fn cloned() → Bool { same(capacity(store_clone(key_clone()).clone(frees<Key>(4))), 4) }
 
@@ -95,7 +95,7 @@ theorem true_equal(a, b: Nat, e: same(a, b) == false, h: a == b): Empty { confli
 
 fn agreement() → Bool { agree(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), |b: Bool| choose(b, 1, 0), |b: Bool| choose(neg(b), 0, 1)) }
 
-fn list_reverse() → Bool { same(head_or(rev_fast([1, 2]), 0), 2) }
+fn list_reverse() → Bool { same(rev_fast([1, 2]).head_or(0), 2) }
 
 fn duplicate_image() → Bool { present(finite_collision(finite_bool(), DataDecEq::mk(same, same_sound, true_equal), |b: Bool| 1)) }
 
@@ -113,11 +113,11 @@ fn table_set() → Bool { same(lookup_option_payload(0, table_sample().view(2)),
 
 fn table_delete() → Bool { table_sample().remove(2).has(2) }
 
-fn list_prefix_zip() → Bool { same(len(zip(take(numbers(), 3), drop(numbers(), 6))), 2) }
+fn list_prefix_zip() → Bool { same(numbers().take(3).zip(numbers().drop(6)).len(), 2) }
 
 fn list_equal_roundtrip() → Bool {
     let xs = [1, 2, 3];
-    list_eq_bit(DataDecEq::mk(same, same_sound, true_equal), xs, append(take(xs, 1), drop(xs, 1)))
+    list_eq_bit(DataDecEq::mk(same, same_sound, true_equal), xs, xs.take(1) ++ xs.drop(1))
 }
 
 fn packed_boundary() → Bool { same(position(64).block, 1) }
@@ -142,7 +142,7 @@ theorem single_laws(): ProbeLaws(0, single_probe()) { ProbeLaws::mk(|k: Nat| sma
 
 fn table_physical() → Bool {
     let c = [CtrlWord::empty()];
-    let s = replicate(8, SwissEntry { key: 0, val: 0 });
+    let s = List::replicate(8, SwissEntry { key: 0, val: 0 });
     let p = single_probe();
     let r = SwissTable::probe_insert(0, p, c, s, 4, Refl());
     let w = SwissTable::commit_insert(0, p, c, s, r, 8, 4, 9);

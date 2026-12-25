@@ -49,7 +49,7 @@ namespace Native {
             words: t.at = s.at,
             world: t.mem.world = s.mem.world,
             in_: ∀ j: Nat, j < done → Bytewise::word(t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, k + j)) = word_at(x.items, j),
-            out: ∀ j: Nat, j < len(xs) → (k <= j → j < k + done → Empty) → Bytewise::word(t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, j)) = word_at(xs, j),
+            out: ∀ j: Nat, j < xs.len() → (k <= j → j < k + done → Empty) → Bytewise::word(t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, j)) = word_at(xs, j),
             elsewhere: ∀ a: Linear, (Range::Has(r, a) → Empty) → t.mem.bytes(a) = s.mem.bytes(a)
         }
 
@@ -63,12 +63,12 @@ namespace Native {
 
         theorem same_place(k, j, m, e: Nat, split: j = m + e): k + j = k + m + e { by omega }
 
-        theorem one_more_part({ w: Width }, { r: Range }, { p: Bits(64) }, { xs: List<BitVec(bits(w))> }, { k, n: Nat }, { x: Lanes<Bits(bits(w)), n> }, { s, t: Mach }, lies: Lies(w, s.mem.bytes, r, p, xs), q, parts: Nat, whole: mul(bytes_of(w), parts) = 16, fits: mul(q, parts) + parts <= n, there: k + n <= len(xs), v: Bits(128), has: InLanes(x, mul(q, parts), parts, v), h: Partly(w, r, p, xs, k, n, x, mul(q, parts), s, t)): Partly(w, r, p, xs, k, n, x, mul(Succ(q), parts), s, Mach::mk(t.at, Memory::write(t.mem, 16, word_place(w, p, k + mul(q, parts)), v))) {
+        theorem one_more_part({ w: Width }, { r: Range }, { p: Bits(64) }, { xs: List<BitVec(bits(w))> }, { k, n: Nat }, { x: Lanes<Bits(bits(w)), n> }, { s, t: Mach }, lies: Lies(w, s.mem.bytes, r, p, xs), q, parts: Nat, whole: mul(bytes_of(w), parts) = 16, fits: mul(q, parts) + parts <= n, there: k + n <= xs.len(), v: Bits(128), has: InLanes(x, mul(q, parts), parts, v), h: Partly(w, r, p, xs, k, n, x, mul(q, parts), s, t)): Partly(w, r, p, xs, k, n, x, mul(Succ(q), parts), s, Mach::mk(t.at, Memory::write(t.mem, 16, word_place(w, p, k + mul(q, parts)), v))) {
             let i := k + mul(q, parts);
             let m' := Bytewise::write(t.mem.bytes, 16, word_place(w, p, i), v);
-            have room: i + parts <= len(xs) := by omega;
+            have room: i + parts <= xs.len() := by omega;
             have next: mul(Succ(q), parts) = mul(q, parts) + parts := add_comm(parts, mul(q, parts));
-            have still: ∀ j: Nat, j < len(xs) → (i <= j → j < i + parts → Empty) → Bytewise::word(m', bits(w), bytes_of(w), word_place(w, p, j)) = Bytewise::word(t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, j)) := λ j low no => Bytewise::same_word(m', t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, j), Bytewise::write_elsewhere(t.mem.bytes, 16, word_place(w, p, i), v, element(w, p, j), apart_from_part(w, p, i, parts, j, len(xs), whole, room, low, lies.small, no)));
+            have still: ∀ j: Nat, j < xs.len() → (i <= j → j < i + parts → Empty) → Bytewise::word(m', bits(w), bytes_of(w), word_place(w, p, j)) = Bytewise::word(t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, j)) := λ j low no => Bytewise::same_word(m', t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, j), Bytewise::write_elsewhere(t.mem.bytes, 16, word_place(w, p, i), v, element(w, p, j), apart_from_part(w, p, i, parts, j, xs.len(), whole, room, low, lies.small, no)));
             Partly::mk(h.words, h.world, λ j less => match side(j, mul(q, parts), parts, by omega) {
                 in_old(lower) => still(k + j, in_room(k, j, _, parts, n, _, lower, fits, there), λ upper _ => is_under(k, j, _, lower, upper)).trans(h.in_(j, lower)),
                 in_new(e, split, few) => {
@@ -89,7 +89,7 @@ namespace Native {
         }
 
         // **Storing `n` neighbours** may be done, since the buffer has these places.
-        theorem store_code_right({ own: Rights }, { f: Frame(own) }, { w: Width }, { r: Range }, { xs: List<BitVec(bits(w))> }, { n: Nat }, { x: Lanes<Bits(bits(w)), n> }, p, i: Arg, k, count, parts: Nat, a: Registers, s: Mach, lies: Lies(w, s.mem.bytes, r, arg_value(s, p), xs), can: CanWrite(f, r), is_: BitVec::toNat(arg_value(s, i)) = k, whole: mul(bytes_of(w), parts) = 16, there: k + n <= len(xs), all: mul(count, parts) <= n, near: reaches(lanes_place(w, p, i, count), count) = true, has: Shows(n, bits(w), parts, count, x, a, s), left: Nat): (q: Nat) → q + left = count → (t: Mach) → Partly(w, r, arg_value(s, p), xs, k, n, x, mul(q, parts), s, t) → StoredAll(own, f, w, r, arg_value(s, p), xs, k, n, x, mul(count, parts), store_from(lanes_place(w, p, i, count), a, left)(q), s, t) {
+        theorem store_code_right({ own: Rights }, { f: Frame(own) }, { w: Width }, { r: Range }, { xs: List<BitVec(bits(w))> }, { n: Nat }, { x: Lanes<Bits(bits(w)), n> }, p, i: Arg, k, count, parts: Nat, a: Registers, s: Mach, lies: Lies(w, s.mem.bytes, r, arg_value(s, p), xs), can: CanWrite(f, r), is_: BitVec::toNat(arg_value(s, i)) = k, whole: mul(bytes_of(w), parts) = 16, there: k + n <= xs.len(), all: mul(count, parts) <= n, near: reaches(lanes_place(w, p, i, count), count) = true, has: Shows(n, bits(w), parts, count, x, a, s), left: Nat): (q: Nat) → q + left = count → (t: Mach) → Partly(w, r, arg_value(s, p), xs, k, n, x, mul(q, parts), s, t) → StoredAll(own, f, w, r, arg_value(s, p), xs, k, n, x, mul(count, parts), store_from(lanes_place(w, p, i, count), a, left)(q), s, t) {
             match left {
                 Zero => λ q end_ t h => StoredAll::mk((), eq_subst_r(λ(q: Nat) => Partly(w, r, arg_value(s, p), xs, k, n, x, mul(q, parts), s, t), (by omega: q = count), h)),
                 Succ(left) with (ih) => λ q end_ t h => {
@@ -103,15 +103,15 @@ namespace Native {
                     let go := λ(la: Linear) => ih(Succ(q), by omega, Mach::mk(t.at, Memory::write(t.mem, 16, la, v)));
                     have next: Partly(w, r, arg_value(s, p), xs, k, n, x, mul(Succ(q), parts), s, Mach::mk(t.at, Memory::write(t.mem, 16, at_address(t, to), v))) := eq_subst_l(λ(la: Linear) => Partly(w, r, arg_value(s, p), xs, k, n, x, mul(Succ(q), parts), s, Mach::mk(t.at, Memory::write(t.mem, 16, la, v))), place, one_more_part(lies, q, parts, whole, fits, there, v, value, h));
                     let rest := go(at_address(t, to), next);
-                    StoredAll::mk((eq_subst_l(λ(la: Linear) => CanWrite(f, Range::mk(la, 16)), place, write_part(f, _, r, part_of_buffer(lies, i', parts, whole, within_load(k, mul(q, parts), parts, n, len(xs), fits, there)), can)), rest.fine), rest.partly)
+                    StoredAll::mk((eq_subst_l(λ(la: Linear) => CanWrite(f, Range::mk(la, 16)), place, write_part(f, _, r, part_of_buffer(lies, i', parts, whole, within_load(k, mul(q, parts), parts, n, xs.len(), fits, there)), can)), rest.fine), rest.partly)
                 }
             }
         }
 
         // ## The buffer after it
-        theorem lies_after({ w: Width }, { r: Range }, { p: Bits(64) }, { xs: List<BitVec(bits(w))> }, { k, n: Nat }, { x: Lanes<Bits(bits(w)), n> }, { s, t: Mach }, lies: Lies(w, s.mem.bytes, r, p, xs), there: k + n <= len(xs), h: Partly(w, r, p, xs, k, n, x, n, s, t)): Lies(w, t.mem.bytes, r, p, std::data::list::written::stored(xs, k, x.items)) {
-            have full: len(x.items) = n := x.full;
-            have same_len: len(std::data::list::written::stored(xs, k, x.items)) = len(xs) := lanes_stored(xs, k, x, there);
+        theorem lies_after({ w: Width }, { r: Range }, { p: Bits(64) }, { xs: List<BitVec(bits(w))> }, { k, n: Nat }, { x: Lanes<Bits(bits(w)), n> }, { s, t: Mach }, lies: Lies(w, s.mem.bytes, r, p, xs), there: k + n <= xs.len(), h: Partly(w, r, p, xs, k, n, x, n, s, t)): Lies(w, t.mem.bytes, r, p, std::data::list::written::stored(xs, k, x.items)) {
+            have full: x.items.len() = n := x.full;
+            have same_len: std::data::list::written::stored(xs, k, x.items).len() = xs.len() := lanes_stored(xs, k, x, there);
             Lies::mk(eq_subst_l(λ(n: Nat) => bytes_of(w) * n < pow(2, 64), same_len, lies.small), λ j low => lies.inside(j, by omega), λ j low => {
                 let is_ := λ(y: Bits(bits(w))) => Bytewise::word(t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, j)) = y;
                 match lt_or_ge(j, k) {
@@ -120,8 +120,8 @@ namespace Native {
                         Inl(to) => {
                             let e := sub(j, k);
                             have split: j = k + e := by omega;
-                            have few: e < len(x.items) := by omega;
-                            have there_: nth(std::data::list::written::stored(xs, k, x.items), j) = nth(x.items, e) := cong_fn(nth(std::data::list::written::stored(xs, k, x.items)), split).trans(nth_stored(xs, k, x.items, e, by omega).trans(nth_append_lt(x.items, _, e, few)));
+                            have few: e < x.items.len() := by omega;
+                            have there_: std::data::list::written::stored(xs, k, x.items).get(j) = x.items.get(e) := cong_fn(List::get(std::data::list::written::stored(xs, k, x.items)), split).trans(nth_stored(xs, k, x.items, e, by omega).trans(nth_append_lt(x.items, _, e, few)));
                             eq_subst_l(is_, cong_fn(or_zero::<bits(w)>, there_), cong_fn(λ(a: Nat) => Bytewise::word(t.mem.bytes, bits(w), bytes_of(w), word_place(w, p, a)), split).trans(h.in_(e, by omega)))
                         },
                         Inr(past) => eq_subst_l(is_, cong_fn(or_zero::<bits(w)>, nth_stored_after(xs, k, x.items, j, by omega, by omega)), h.out(j, by omega, λ _ to => by omega))
@@ -136,7 +136,7 @@ namespace Native {
             Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ i _ => cong_fn(λ(w: World) => w.thing(i), world)))
         }
 
-        theorem stored_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), ok: Bool, w: Width, b: Buf, ws: List<Nat>, i: Arg, a: Registers, xs: List<BitVec(bits(w))>, k, m: Nat, x: Lanes<Bits(bits(w)), m>, s: Mach, h: ∀ at': Nat → Bits(64), Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)), is_: BitVec::toNat(arg_value(s, i)) = k, there: k + m <= len(xs), fills: mul(bytes_of(w), lanes_in(w)) = 16, whole: mul(registers_for(m, w), lanes_in(w)) = m, near: reaches(lanes_place(w, b.ptr, i, registers_for(m, w)), registers_for(m, w)) = true, has: Shows(m, bits(w), lanes_in(w), registers_for(m, w), x, a, s), low: b.area < next, can: may(who(b.area)) = true, others: ∀ j: Nat, j < next → within(j, ws) = false → same(who(b.area), who(j)) = false, ptr: arg_below(b.ptr, n) = true): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, store_code(lanes_place(w, b.ptr, i, registers_for(m, w)), a, registers_for(m, w)), Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n, ws), Ty::buffer(w), std::data::list::written::stored(xs, k, x.items), s) {
+        theorem stored_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, now: Versions(), ok: Bool, w: Width, b: Buf, ws: List<Nat>, i: Arg, a: Registers, xs: List<BitVec(bits(w))>, k, m: Nat, x: Lanes<Bits(bits(w)), m>, s: Mach, h: ∀ at': Nat → Bits(64), Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)), is_: BitVec::toNat(arg_value(s, i)) = k, there: k + m <= xs.len(), fills: mul(bytes_of(w), lanes_in(w)) = 16, whole: mul(registers_for(m, w), lanes_in(w)) = m, near: reaches(lanes_place(w, b.ptr, i, registers_for(m, w)), registers_for(m, w)) = true, has: Shows(m, bits(w), lanes_in(w), registers_for(m, w), x, a, s), low: b.area < next, can: may(who(b.area)) = true, others: ∀ j: Nat, j < next → within(j, ws) = false → same(who(b.area), who(j)) = false, ptr: arg_below(b.ptr, n) = true): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, store_code(lanes_place(w, b.ptr, i, registers_for(m, w)), a, registers_for(m, w)), Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n, ws), Ty::buffer(w), std::data::list::written::stored(xs, k, x.items), s) {
             let count := registers_for(m, w);
             let p := arg_value(s, b.ptr);
             let area := A.at_(who(b.area));

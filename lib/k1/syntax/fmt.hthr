@@ -7,7 +7,7 @@ fn fmtJoin(sep: List<Nat>, parts: List<List<Nat>>) → List<Nat> {
         Nil => Nil,
         Cons(x, xs) with (ih) => match xs {
             Nil => x,
-            Cons(_, _) => append(x, append(sep, ih)),
+            Cons(_, _) => x ++ sep ++ ih,
         },
     }
 }
@@ -90,7 +90,7 @@ fn fmtOperand(t: STerm, printed: List<Nat>) → List<Nat> {
 fn fmtTail(rest: STerm, printed: List<Nat>) → List<Nat> {
     match rest {
         SEnd => Nil,
-        _ => append([44, 32], printed)
+        _ => List::append([44, 32], printed)
     }
 }
 
@@ -102,7 +102,7 @@ fn fmtField(ctors: Bool, n, ty: List<Nat>, a: STerm) → List<Nat> {
         },
         true => match a {
             SEnd => n,
-            _ => append(n, fmtParens(ty))
+            _ => n ++ fmtParens(ty)
         },
     }
 }
@@ -112,16 +112,16 @@ fn fmtField(ctors: Bool, n, ty: List<Nat>, a: STerm) → List<Nat> {
 fn fmtApply(t: STerm, rendered: List<Nat>, args: List<List<Nat>>) → List<Nat> {
     match args {
         Nil => rendered,
-        Cons(_, _) => append(fmtOperand(t, rendered), fmtParens(fmtJoin([44, 32], args))),
+        Cons(_, _) => fmtOperand(t, rendered) ++ fmtParens(fmtJoin([44, 32], args)),
     }
 }
 
 fn fmtRender(t: STerm, nested, ctors: Bool, args: List<List<Nat>>) → List<Nat> {
     match t generalizing (nested, ctors, args) {
         SName(n) => fmtApply(t, n, args),
-        SNum(n) => fmtApply(t, map(rev_fast(fmtDigits(n)), fmtAscii), args),
+        SNum(n) => fmtApply(t, rev_fast(fmtDigits(n)).map(fmtAscii), args),
         SCall(f, x) with (p, q) => p(false, false, Cons(q(false, false, Nil), args)),
-        SNullary(f) with (p) => fmtApply(t, append(fmtOperand(f, p(false, false, Nil)), [40, 41]), args),
+        SNullary(f) with (p) => fmtApply(t, fmtOperand(f, p(false, false, Nil)) ++ [40, 41], args),
         SLam(n, a, b) with (p, q) => fmtApply(t, match a {
             SEnd => fmtCat([[955, 32], n, [32, 61, 62, 32], q(false, false, Nil)]),
             _ => fmtCat([[124], fmtBinding(n, p(false, false, Nil)), [124, 32], q(false, false, Nil)]),
@@ -137,7 +137,7 @@ fn fmtRender(t: STerm, nested, ctors: Bool, args: List<List<Nat>>) → List<Nat>
         SBinary(op, a, b) with (p, q) => fmtApply(t, fmtCat([fmtOperand(a, p(false, false, Nil)), [32, op, 32], fmtOperand(b, q(false, false, Nil))]), args),
         SMatch(x, arms) with (p, q) => fmtApply(t, fmtCat([kwMatch(), [32], p(false, false, Nil), fmtBlock(q(false, false, Nil))]), args),
         SArm(pat, body, rest) with (p, q, r) => fmtCat([p(false, false, Nil), [32, 61, 62, 32], q(false, false, Nil), fmtTail(rest, r(false, false, Nil))]),
-        SField(n, ty, rest) with (p, q) => append(fmtField(ctors, n, p(false, false, Nil), ty), fmtTail(rest, q(false, ctors, Nil))),
+        SField(n, ty, rest) with (p, q) => fmtField(ctors, n, p(false, false, Nil), ty) ++ fmtTail(rest, q(false, ctors, Nil)),
         SBy(_) with (p) => fmtCat([kwBy(), [32], p(false, false, Nil)]),
         SNamed(n, _) with (p) => fmtCat([n, [32, 61, 32], p(false, false, Nil)]),
         SImplicit(n, _, rest) with (p, q) => fmtCat([[123], fmtBinding(n, p(false, false, Nil)), [125], fmtTail(rest, q(false, false, Nil))]),
@@ -145,8 +145,8 @@ fn fmtRender(t: STerm, nested, ctors: Bool, args: List<List<Nat>>) → List<Nat>
         SGeneric(_, _) with (p) => p(false, ctors, args),
         STypeArg(f, _) with (p, q) => {
             let prefix = match f {
-                STypeArg(_, _) => append(p(true, false, Nil), [44, 32]),
-                _ => append(p(false, false, Nil), [58, 58, 60]),
+                STypeArg(_, _) => p(true, false, Nil) ++ [44, 32],
+                _ => p(false, false, Nil) ++ [58, 58, 60],
             };
             fmtApply(t, fmtCat([prefix, q(false, false, Nil), select(nested, Nil, [62])]), args)
         },
@@ -206,7 +206,7 @@ fn fmtData(kw, n: List<Nat>, fs, ty: STerm, ctors: Bool) → List<Nat> {
     let head = fmtGenericName(n, fs);
     let name = match params {
         SEnd => head,
-        _ => append(head, fmtParens(fmtExpr(params))),
+        _ => head ++ fmtParens(fmtExpr(params)),
     };
     let signature = match ty {
         SEnd => name,
@@ -230,7 +230,7 @@ fn fmtDecl(d: SDecl) → List<Nat> {
     }
 }
 
-fn fmtFile(ds: List<SDecl>) → List<Nat> { fmtJoin([10], map(ds, fmtDecl)) }
+fn fmtFile(ds: List<SDecl>) → List<Nat> { fmtJoin([10], ds.map(fmtDecl)) }
 
 theorem fmtDeterministic(d: SDecl, a, b: List<Nat>, p: fmtDecl(d) == a, q: fmtDecl(d) == b): a == b { trans(a, fmtDecl(d), b, sym(fmtDecl(d), a, p), q) }
 

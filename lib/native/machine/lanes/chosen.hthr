@@ -135,7 +135,7 @@ namespace Native {
         }
 
         // ## Lanes from words
-        theorem row_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, w: Width, s: Mach, m: Nat): (v: Vals(replicate(m, Ty::word(w)))) → (at_: Nat → Desc) → ArgsShown(under(A, who), n, replicate(m, Ty::word(w)))(v)(at_)(s) → all_words(n, m)(at_) = true → (q: Nat) → q < m → Pair<arg_below(word_arg(at_(q)), n) = true, nth(listed_words(w, m)(v), q) = Some(low_part(w, arg_value(s, word_arg(at_(q)))))> {
+        theorem row_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, w: Width, s: Mach, m: Nat): (v: Vals(List::replicate(m, Ty::word(w)))) → (at_: Nat → Desc) → ArgsShown(under(A, who), n, List::replicate(m, Ty::word(w)))(v)(at_)(s) → all_words(n, m)(at_) = true → (q: Nat) → q < m → Pair<arg_below(word_arg(at_(q)), n) = true, listed_words(w, m)(v).get(q) = Some(low_part(w, arg_value(s, word_arg(at_(q)))))> {
             match m {
                 Zero => λ _ _ _ _ q less => false_elim(by omega),
                 Succ(m) with (ih) => λ v at_ h ok q less => {
@@ -323,7 +323,7 @@ namespace Native {
             have low_: Low(c.at_, count, d.next) := low_more(one.low, two.made.le);
             let both_ := both_code(logic_op(k), c.at_, d.at_, d.next, count);
             let made := made_then(one.made, made_then(two.made, both_code_made(f, logic_op(k), _, _, d.next, count, t2, low_, two.low, logic_op_real(k))));
-            have ends: run_all(both_)(t2) = run_all(append(c.code, append(d.code, both_)))(s) := run_append(c.code, append(d.code, both_))(s).trans(run_append(d.code, both_)(t1));
+            have ends: run_all(both_)(t2) = run_all(c.code ++ d.code ++ both_)(s) := run_append(c.code, d.code ++ both_)(s).trans(run_append(d.code, both_)(t1));
             new_answers(A, who, next, n, now, _, m, to, _, s, made, eq_subst_r(λ(t: Mach) => ShowsMasks(m, bits(to), lanes_in(to), count, Lanes::both(logic_of(k), v.fst, v.snd.fst), from_(d.next), t), ends, logic_code_shows(k, to, _, _, d.next, count, first_, two.shows, low_, two.low, lanes_fit(to))), low_from(d.next, count, _, le_refl(_)))
         }
 

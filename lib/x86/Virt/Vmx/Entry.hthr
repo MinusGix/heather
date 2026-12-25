@@ -49,6 +49,8 @@ import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Space;
 import x86::Virt::Vmx::Swap;
 import x86::Virt::Vmx::Timer;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace VmxGuest {
     fn guestSegment(v: Vmcs, k: Slot) → Segment {
@@ -133,7 +135,7 @@ namespace VmxGuest {
         let v = g.vmcs;
         {
             let sized: Nat → Nat → Pair<Nat, Nat> = |field, size| (Bits::toNat(Vmcs::get(v, field)), size);
-            append(append(append(List::map(|x| (x, Address::pageBytes), append(Cons(g.root.region, List::ofOption(Vmcs::shadowVmcs(v))), List::map(|x| x.fst, g.root.active))), List::map(|x| sized(x, Address::pageBytes), Vmcs::select(v, Vmcs::pages))), List::map(|x| sized(x.fst, 16 * Bits::toNat(Vmcs::get(v, x.snd))), Vmcs::msrLists)), Vmcs::select(v, [(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), (VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * Bits::toNat(Vmcs::get(v, Vmcs::lastPidPointer))) + 8)])]))
+            ((List::map(|x| (x, Address::pageBytes), Cons(g.root.region, List::ofOption(Vmcs::shadowVmcs(v))) ++ List::map(|x| x.fst, g.root.active)) ++ List::map(|x| sized(x, Address::pageBytes), Vmcs::select(v, Vmcs::pages))) ++ List::map(|x| sized(x.fst, 16 * Bits::toNat(Vmcs::get(v, x.snd))), Vmcs::msrLists)) ++ Vmcs::select(v, [(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), (VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * Bits::toNat(Vmcs::get(v, Vmcs::lastPidPointer))) + 8)])])
         }
     }
 

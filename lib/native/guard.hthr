@@ -14,7 +14,7 @@ import self::read;
 import self::native;
 
 namespace Native {
-    theorem small_joined(us, ps: List<Ty>): (v: Vals(us)) → (w: Vals(ps)) → small_all(us)(v) → small_all(ps)(w) → small_all(append(us, ps))(joined(us, ps)(v, w)) {
+    theorem small_joined(us, ps: List<Ty>): (v: Vals(us)) → (w: Vals(ps)) → small_all(us)(v) → small_all(ps)(w) → small_all(us ++ ps)(joined(us, ps)(v, w)) {
         match us {
             Nil => |_, _, _, h| h,
             Cons(_, _) with (ih) => |v, w, g, h| (g.fst, ih(v.snd, w, g.snd, h))
@@ -31,7 +31,7 @@ namespace Native {
             takes(T, us, put, _, ps, _, _) with (rest) => |tested, K| match tested {
                 Nil => (x: T) → small_all(us)(put(x)) → rest(x)(Nil, |v| K(joined(us, ps)(put(x), v))),
                 Cons(b, tested) => match b {
-                    true => Pair<(u: Vals(us)) → ¬Exists<T>(|x| put(x) == u) → (v: Vals(ps)) → small_all(append(us, ps))(joined(us, ps)(u, v)) → K(joined(us, ps)(u, v)), (x: T) → small_all(us)(put(x)) → rest(x)(tested, |v| K(joined(us, ps)(put(x), v)))>,
+                    true => Pair<(u: Vals(us)) → ¬Exists<T>(|x| put(x) == u) → (v: Vals(ps)) → small_all(us ++ ps)(joined(us, ps)(u, v)) → K(joined(us, ps)(u, v)), (x: T) → small_all(us)(put(x)) → rest(x)(tested, |v| K(joined(us, ps)(put(x), v)))>,
                     false => (x: T) → small_all(us)(put(x)) → rest(x)(tested, |v| K(joined(us, ps)(put(x), v)))
                 }
             },

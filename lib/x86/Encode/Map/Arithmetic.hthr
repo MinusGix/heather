@@ -75,9 +75,9 @@ namespace Arithmetic {
     }
 
     // `toRm` writes `x`, given how to write its right operand.
-    fn twoOperand(n: Nat, sz: Size, x: TwoOperands(sz), toRm: (RegImm(sz) → Operands) → Operands) → List<Form> { append(append(append(append(append(Form::op(8 * n, Nil, [Field::opSizeOrByte(sz), toRm(Field::regSource)]), toReg(Form::op((8 * n) + 2, Nil), sz, x)), GeneralField::wide(|s| Form::op(0x83, [When::digit(n)], [Field::opSize(s), toRm(Field::byteImm)]), sz)), withRax((8 * n) + 4, sz, x)), Form::op(0x80, [When::digit(n)], [Field::opSizeOrByte(sz), toRm(Field::fullImm)])), Form::onlyIf(beq(sz, Size::b8), Form::op(0x82, [When::digit(n), When::not64], [toRm(Field::fullImm)]))) }
+    fn twoOperand(n: Nat, sz: Size, x: TwoOperands(sz), toRm: (RegImm(sz) → Operands) → Operands) → List<Form> { ((((Form::op(8 * n, Nil, [Field::opSizeOrByte(sz), toRm(Field::regSource)]) ++ toReg(Form::op((8 * n) + 2, Nil), sz, x)) ++ GeneralField::wide(|s| Form::op(0x83, [When::digit(n)], [Field::opSize(s), toRm(Field::byteImm)]), sz)) ++ withRax((8 * n) + 4, sz, x)) ++ Form::op(0x80, [When::digit(n)], [Field::opSizeOrByte(sz), toRm(Field::fullImm)])) ++ Form::onlyIf(beq(sz, Size::b8), Form::op(0x82, [When::digit(n), When::not64], [toRm(Field::fullImm)])) }
 
-    fn promotedTwoOperand(n: Nat, sz: Size, x: TwoOperands(sz), rest: List<Operands>) → List<Form> { append(append(append(Form::promoted(0x0400 + (8 * n), Nil, Cons(Field::opSizeOrByte(sz), Cons(Field::rmOperands(Field::regSource, x), rest))), toReg(|parts| Form::promoted(0x0402 + (8 * n), Nil, append(parts, rest)), sz, x)), GeneralField::wide(|s| Form::promoted(0x0483, [When::digit(n)], Cons(Field::opSize(s), Cons(Field::rmOperands(Field::byteImm, x), rest))), sz)), Form::promoted(0x0480, [When::digit(n)], Cons(Field::opSizeOrByte(sz), Cons(Field::rmOperands(Field::fullImm, x), rest)))) }
+    fn promotedTwoOperand(n: Nat, sz: Size, x: TwoOperands(sz), rest: List<Operands>) → List<Form> { ((Form::promoted(0x0400 + (8 * n), Nil, Cons(Field::opSizeOrByte(sz), Cons(Field::rmOperands(Field::regSource, x), rest))) ++ toReg(|parts| Form::promoted(0x0402 + (8 * n), Nil, parts ++ rest), sz, x)) ++ GeneralField::wide(|s| Form::promoted(0x0483, [When::digit(n)], Cons(Field::opSize(s), Cons(Field::rmOperands(Field::byteImm, x), rest))), sz)) ++ Form::promoted(0x0480, [When::digit(n)], Cons(Field::opSizeOrByte(sz), Cons(Field::rmOperands(Field::fullImm, x), rest))) }
 
     fn adxPrefix(x: AdxOp) → MandatoryPrefix {
         match x {
@@ -111,16 +111,16 @@ namespace Arithmetic {
             alu(o, sz, inPlace(x), set) => twoOperand(aluPlace(o), sz, Field::unlocked(x), |y| Field::rmwOperands(y, x)),
             withCarry(o, sz, inPlace(x)) => twoOperand(carryPlace(o), sz, Field::unlocked(x), |y| Field::rmwOperands(y, x)),
             adx(o, sz, inPlace(dst), src) => Form::op(0x0F38F6, [When::mandatory(adxPrefix(o)), When::has(Feature::adx)], [Field::opSize32or64(sz), Field::regGpr(dst), Field::rm(src)]),
-            unary(inc, sz, inPlace(dst), set) => append(countReg(0x40, sz, dst), Form::op(0xFE, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)])),
-            unary(dec, sz, inPlace(dst), set) => append(countReg(0x48, sz, dst), Form::op(0xFE, [When::digit(1)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)])),
+            unary(inc, sz, inPlace(dst), set) => countReg(0x40, sz, dst) ++ Form::op(0xFE, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
+            unary(dec, sz, inPlace(dst), set) => countReg(0x48, sz, dst) ++ Form::op(0xFE, [When::digit(1)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
             unary(neg, sz, inPlace(dst), set) => Form::op(0xF6, [When::digit(3)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
             not(sz, inPlace(dst)) => Form::op(0xF6, [When::digit(2)], [Field::opSizeOrByte(sz), Field::rmwDest(dst)]),
             cmp(sz, x) => twoOperand(7, sz, x, |y| Field::rmOperands(y, x)),
-            test(sz, left, right) => append(append(Form::op(0x84, Nil, [Field::opSizeOrByte(sz), Field::rm(left), Field::regSource(right)]), testRax(sz, left, right)), Form::op(0xF6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rm(left), Field::fullImm(right)])),
+            test(sz, left, right) => (Form::op(0x84, Nil, [Field::opSizeOrByte(sz), Field::rm(left), Field::regSource(right)]) ++ testRax(sz, left, right)) ++ Form::op(0xF6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rm(left), Field::fullImm(right)]),
             mul(unsigned, sz, src, set) => Form::op(0xF6, [When::digit(4)], [Field::opSizeOrByte(sz), Field::rm(src)]),
             mul(signed, sz, src, set) => Form::op(0xF6, [When::digit(5)], [Field::opSizeOrByte(sz), Field::rm(src)]),
             imul(sz, inPlace(dst), src, set) => Form::op(0x0FAF, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src)]),
-            imulImm(sz, dst, src, factor, set) => append(Form::op(0x6B, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src), Field::signedImm8(Size16Up::size(sz), factor)]), Form::op(0x69, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src), Field::imm(Size16Up::size(sz), factor)])),
+            imulImm(sz, dst, src, factor, set) => Form::op(0x6B, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src), Field::signedImm8(Size16Up::size(sz), factor)]) ++ Form::op(0x69, Nil, [Field::opSize(sz), Field::regGpr(dst), Field::rm(src), Field::imm(Size16Up::size(sz), factor)]),
             mulx(sz, high, low, src) => Form::vector(MandatoryPrefix::pF2, 0x0F38F6, [Line::vexOrApx([Feature::bmi2], WBit::wig)], [Field::opSize32or64(sz), Field::regGpr(high), Field::vvvvGpr(low), Field::rm(src)]),
             div(unsigned, sz, src, set) => Form::op(0xF6, [When::digit(6)], [Field::opSizeOrByte(sz), Field::rm(src)]),
             div(signed, sz, src, set) => Form::op(0xF6, [When::digit(7)], [Field::opSizeOrByte(sz), Field::rm(src)]),
@@ -134,7 +134,7 @@ namespace Arithmetic {
         }
     }
 
-    fn multiplyBy(sz: Size16Up, x: List<Operands>, factor: Bits(Size16Up::bits(sz)), e: FlagEffect) → List<Form> { append(Form::promoted(0x046B, Nil, append(Cons(Field::opSize(sz), x), [Field::signedImm8(Size16Up::size(sz), factor), Field::flagEffect(e)])), Form::promoted(0x0469, Nil, append(Cons(Field::opSize(sz), x), [Field::imm(Size16Up::size(sz), factor), Field::flagEffect(e)]))) }
+    fn multiplyBy(sz: Size16Up, x: List<Operands>, factor: Bits(Size16Up::bits(sz)), e: FlagEffect) → List<Form> { Form::promoted(0x046B, Nil, Cons(Field::opSize(sz), x) ++ [Field::signedImm8(Size16Up::size(sz), factor), Field::flagEffect(e)]) ++ Form::promoted(0x0469, Nil, Cons(Field::opSize(sz), x) ++ [Field::imm(Size16Up::size(sz), factor), Field::flagEffect(e)]) }
 
     fn promotedArithmetic(x: Arithmetic) → List<Form> {
         match x {
@@ -146,7 +146,7 @@ namespace Arithmetic {
             unary(neg, sz, x, e) => Form::promoted(0x04F6, [When::digit(3)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x), Field::flagEffect(e)]),
             not(sz, x) => Form::promoted(0x04F6, [When::digit(2)], [Field::opSizeOrByte(sz), Field::ndd(Field::rmwDest, x)]),
             ccmp(g, sz, x) => promotedTwoOperand(7, sz, x, [GeneralField::dfv(g)]),
-            ctest(g, sz, left, right) => append(Form::promoted(0x0484, Nil, [Field::opSizeOrByte(sz), Field::rm(left), Field::regSource(right), GeneralField::dfv(g)]), Form::promoted(0x04F6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rm(left), Field::fullImm(right), GeneralField::dfv(g)])),
+            ctest(g, sz, left, right) => Form::promoted(0x0484, Nil, [Field::opSizeOrByte(sz), Field::rm(left), Field::regSource(right), GeneralField::dfv(g)]) ++ Form::promoted(0x04F6, [When::digit(0)], [Field::opSizeOrByte(sz), Field::rm(left), Field::fullImm(right), GeneralField::dfv(g)]),
             mul(unsigned, sz, src, e) => Form::promoted(0x04F6, [When::digit(4)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
             mul(signed, sz, src, e) => Form::promoted(0x04F6, [When::digit(5)], [Field::opSizeOrByte(sz), Field::rm(src), Field::flagEffect(e)]),
             imul(sz, dst, src, e) => Form::promoted(0x04AF, Nil, [Field::opSize(sz), Field::gprDest(dst), Field::rm(src), Field::flagEffect(e)]),
@@ -158,5 +158,5 @@ namespace Arithmetic {
         }
     }
 
-    fn arithmeticForms(i: Arithmetic) → List<Form> { append(legacyArithmetic(i), promotedArithmetic(i)) }
+    fn arithmeticForms(i: Arithmetic) → List<Form> { legacyArithmetic(i) ++ promotedArithmetic(i) }
 }

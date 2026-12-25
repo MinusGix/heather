@@ -13,6 +13,8 @@ import x86::State::Mxcsr;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Tests::Observe;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::foldl };
 
 // A register that was seen: its place in `Observe::view`, the bits of it that were not seen, and
 // its value, where those bits are 0.
@@ -38,7 +40,7 @@ namespace Partly {
     }
 
     fn compare(s: Scope, l: Loaded, kind: Nat, looks: List<Look>, memory, unseen: List<Run>, e: End) → List<Nat> {
-        append(if beq(Observe::faultKind(e.stop), kind) { Nil } else { [1000] }, append(List::flatten(List::map(|x| if beq(x.fst, x.snd.value) { Nil } else { [x.snd.place] }, found(0, Observe::view(s, e.regs), looks))), Observe::strayPages(l, List::foldl(|pages, x| Page::put(pages, x), e.pages, unseen), append(memory, unseen))))
+        (if beq(Observe::faultKind(e.stop), kind) { Nil } else { [1000] }) ++ List::flatten(List::map(|x| if beq(x.fst, x.snd.value) { Nil } else { [x.snd.place] }, found(0, Observe::view(s, e.regs), looks))) ++ Observe::strayPages(l, List::foldl(|pages, x| Page::put(pages, x), e.pages, unseen), memory ++ unseen)
     }
 
     // As `Observe::differences`, for a recording that has only some registers and bytes. `kind` is the
@@ -46,10 +48,10 @@ namespace Partly {
     // was not seen. All other bytes are as `memory` says, or as they were.
     fn differences(t: Tested, s: Scope, answers: List<Nat>, l: Loaded, kind: Nat, looks: List<Look>, memory, unseen: List<Run>) → List<Nat> { compare(s, l, kind, looks, memory, unseen, Observe::end(t, Fill::chip, answers, l)) }
 
-    fn seen(s: Scope, looks: List<Look>, memory: List<Run>, e: End) → List<Nat> { append(List::map(|x| x.fst, found(0, Observe::view(s, e.regs), looks)), List::map(|x| Page::at(e.pages, x.at, x.length), memory)) }
+    fn seen(s: Scope, looks: List<Look>, memory: List<Run>, e: End) → List<Nat> { List::map(|x| x.fst, found(0, Observe::view(s, e.regs), looks)) ++ List::map(|x| Page::at(e.pages, x.at, x.length), memory) }
 
     // As `Observe::open`, for what was seen of the registers and for these runs of bytes.
-    fn open(t: Tested, s: Scope, answers: List<Nat>, l: Loaded, looks: List<Look>, memory: List<Run>) → List<Nat> { append(seen(s, looks, memory, Observe::end(t, Fill::zeros, answers, l)), seen(s, looks, memory, Observe::end(t, Fill::ones, answers, l))) }
+    fn open(t: Tested, s: Scope, answers: List<Nat>, l: Loaded, looks: List<Look>, memory: List<Run>) → List<Nat> { seen(s, looks, memory, Observe::end(t, Fill::zeros, answers, l)) ++ seen(s, looks, memory, Observe::end(t, Fill::ones, answers, l)) }
 }
 
 fn epyc7763 → Tested { Tested(chip = Chip::zen3, leaves = [Word::mk(1, 0, 2, 0xFEDA3203), Word::mk(1, 0, 3, 0x178BFBFF), Word::mk(7, 0, 1, 0x219C07A9), Word::mk(7, 0, 2, 0x400684), Word::mk(7, 0, 3, 0x10)]) }

@@ -20,6 +20,7 @@ import x86::Thread::SysCall;
 import x86::Thread::Talks;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
 
 namespace Linux {
     theorem same_bytes(m, m': Bytewise, start: Linear, size: Nat, same: (k: Nat) → k < size → m(start + bv(k, 64)) = m'(start + bv(k, 64))): bytes(m, start, size) = bytes(m', start, size) {

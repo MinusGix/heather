@@ -26,6 +26,8 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 record Breakpoint {
     index: Nat,
@@ -179,7 +181,7 @@ namespace Breakpoint {
         let ports = if r.cr4.de { Nil } else { Debug::watching(r.debug, BreakpointKind::port) };
         <- Sem::whenShownIf(Choice::longCodeBreakpoint, ! List::isEmpty(long), Sem::stuck(Unmodelled::system));
         <- Sem::whenShownIf(Choice::disabledPortBreakpoint, ! List::isEmpty(ports), Sem::stuck(Unmodelled::system));
-        let doubtful = hits & Bits::ofFlags(4, List::map(|i| (i, true), append(long, ports)));
+        let doubtful = hits & Bits::ofFlags(4, List::map(|i| (i, true), long ++ ports));
         if beq(doubtful, bv(0, 4)) { Sem::pure(hits) } else { Sem::pure(hits & (BitVec::complement(doubtful & (<- Sem::anyBits(4))))) }
     }
 

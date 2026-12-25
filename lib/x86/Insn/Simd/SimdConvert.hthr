@@ -35,6 +35,7 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
 
 namespace Conversion {
     // Convert the given lanes of `x` and put the results into `rest`.

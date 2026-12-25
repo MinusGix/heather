@@ -540,7 +540,14 @@ pub fn position(source: &str, at: usize) -> (usize, usize) {
 
 /// Further lines of the message, such as a goal and its context, follow the
 /// excerpt so that the location and its source stay together.
-pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
+pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String { said("error", path, source, span, message) }
+
+/// The same for something that is only written differently than agreed.
+pub fn warning(path: &str, source: &str, w: &super::Warning) -> String {
+    said("warning", path, source, w.span(), &w.message(source))
+}
+
+fn said(kind: &str, path: &str, source: &str, span: Span, message: &str) -> String {
     let (message, details) = message
         .split_once('\n')
         .map_or((message, String::new()), |(m, rest)| (m, format!("\n{rest}")));
@@ -562,7 +569,7 @@ pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String
         .count()
         .max(1);
     format!(
-        "{path}:{line}:{col}: error: {message}\n{text}\n{pad}{}{details}",
+        "{path}:{line}:{col}: {kind}: {message}\n{text}\n{pad}{}{details}",
         "^".repeat(width)
     )
 }

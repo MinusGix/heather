@@ -1,8 +1,8 @@
 // The first place of a word in a text, or `n`. The library's search looks at 64 places in a round.
 import std::text::find_word;
 
-fn find_word(word, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= len(word), fits: n.toNat() <= len(xs)) → u64 { std::text::find_word::find_word(word, xs, m, n, 0, some, all, fits) }
+fn find_word(word, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()) → u64 { std::text::find_word::find_word(word, xs, m, n, 0, some, all, fits) }
 
-theorem finds(word, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= len(word), fits: n.toNat() <= len(xs)):
+theorem finds(word, xs: List<u8>, m, n: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()):
     FirstPlace(word, xs, m.toNat(), n.toNat(), 0, (find_word(word, xs, m, n, some, all, fits)).toNat())
 { find_word_finds(word, xs, m, n, 0, some, all, fits) }

@@ -244,7 +244,7 @@ fn count(n: ℕ, p: ℕ → Bool) → ℕ {
     }
 }
 
-// The goal goes on with `count(k, p)`, and not with what that does.
+// The goal goes on with `k.count_if(p)`, and not with what that does.
 theorem count_le(n: ℕ, p: ℕ → Bool): count(n, p) <= n {
     match n {
         0 => by omega,
@@ -533,7 +533,7 @@ fn first_and_last(xs: List<ℕ>) → ℕ {
         [] => 0,
         [x] => x,
         [x, y] => x + y,
-        [x, _, z, ..rest] => x + z + len(rest)
+        [x, _, z, ..rest] => x + z + rest.len()
     }
 }
 
@@ -578,7 +578,7 @@ theorem total_append(xs, ys: List<ℕ>): total(xs ++ ys) = total(xs) + total(ys)
 // A `λ` takes its parameter apart as `let` does, if the pattern always fits.
 theorem both(P, Q: ℕ → Type): (∃ x: ℕ, P(x) ∧ Q(x)) ↔ ∃ x: ℕ, Q(x) ∧ P(x) { ⟨λ ⟨x, p, q⟩ => ⟨x, q, p⟩, λ ⟨x, q, p⟩ => ⟨x, p, q⟩⟩ }
 
-fn sums(xs: List<Pair<ℕ, Pair<ℕ, ℕ>>>) → List<ℕ> { map(xs, λ (a, (b, _)) => a + b) }
+fn sums(xs: List<Pair<ℕ, Pair<ℕ, ℕ>>>) → List<ℕ> { xs.map(λ (a, (b, _)) => a + b) }
 
 theorem sums_is: sums([(1, (2, 3)), (4, (5, 6))]) = [3, 9] { Refl() }
 
@@ -587,7 +587,7 @@ struct Range {
     to: ℕ
 }
 
-theorem ranges: map([Range { from: 1, to: 4 }], λ ⟨a, b⟩ => b - a) = map([Range { from: 0, to: 3 }], λ { to, .. } => to) { Refl() }
+theorem ranges: [Range { from: 1, to: 4 }].map(λ ⟨a, b⟩ => b - a) = [Range { from: 0, to: 3 }].map(λ { to, .. } => to) { Refl() }
 
 fn fold_pairs(g: Pair<ℕ, ℕ> → ℕ → Pair<ℕ, ℕ> → ℕ) → ℕ { g((1, 2), 10, (3, 4)) }
 

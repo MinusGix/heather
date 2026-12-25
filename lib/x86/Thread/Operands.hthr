@@ -152,7 +152,7 @@ namespace Follows {
 
     theorem set_flags({ cx: Running }, { b: Bool }, f: Flags → Flags): Follows(cx, b, b, Registers::setFlags(f), |_| Act::setFlags(f)) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = working_flags(w, f), mem = same, clean = clean)) }
 
-    theorem each_nil<A>({ P: A → Sort }, xs: List<A>, h: Each(P, xs)): Each(P, append(xs, Nil)) {
+    theorem each_nil<A>({ P: A → Sort }, xs: List<A>, h: Each(P, xs)): Each(P, xs ++ Nil) {
         match xs generalizing (h) {
             Nil => h,
             Cons(x, rest) => (h.fst, each_nil(rest, h.snd))

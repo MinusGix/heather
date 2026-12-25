@@ -174,9 +174,9 @@ theorem enclosure_order(x, y: CReal, h: Pi(|i: Nat| rLe(x.at(i), radd(y.at(i), i
     gap_conflict(x.at(i), y.at(i), e, w.k, h(i), p, w.persists(i, le_add_l(w.start, m)))
 }
 
-fn InBall(x: CReal, q, r: Rat) → Sort { Pi(|i: Nat| rLe(rabs(rsub(q, x.at(i))), radd(r, inv_pow2(i)))) }
+fn InBall(x: CReal, q, r: Rat) → Sort { Pi(|i: Nat| rLe(rsub(q, x.at(i)).abs(), radd(r, inv_pow2(i)))) }
 
-theorem enclosure_upper(x: CReal, q, r: Rat, h: InBall(x, q, r)): cLe(x, ofRat(radd(q, r))) = enclosure_order(x, ofRat(radd(q, r)), |i: Nat| le_add_shift(x.at(i), q, inv_pow2(i), r, inv_pow2(i), le_add_of_dist(x.at(i), q, radd(inv_pow2(i), r), le_of_le_of_same(rabs(rsub(x.at(i), q)), radd(r, inv_pow2(i)), radd(inv_pow2(i), r), dist_reverse(q, x.at(i), radd(r, inv_pow2(i)), h(i)), radd_comm(r, inv_pow2(i)))), rle_refl(inv_pow2(i))));
+theorem enclosure_upper(x: CReal, q, r: Rat, h: InBall(x, q, r)): cLe(x, ofRat(radd(q, r))) = enclosure_order(x, ofRat(radd(q, r)), |i: Nat| le_add_shift(x.at(i), q, inv_pow2(i), r, inv_pow2(i), le_add_of_dist(x.at(i), q, radd(inv_pow2(i), r), le_of_le_of_same(rsub(x.at(i), q).abs(), radd(r, inv_pow2(i)), radd(inv_pow2(i), r), dist_reverse(q, x.at(i), radd(r, inv_pow2(i)), h(i)), radd_comm(r, inv_pow2(i)))), rle_refl(inv_pow2(i))));
 
 theorem enclosure_lower(x: CReal, q, r: Rat, h: InBall(x, q, r)): cLe(ofRat(rsub(q, r)), x) = enclosure_order(ofRat(rsub(q, r)), x, |i: Nat| sub_le_shift(x.at(i), q, inv_pow2(i), r, inv_pow2(i), le_add_of_dist(q, x.at(i), radd(r, inv_pow2(i)), h(i)), rle_refl(inv_pow2(i))));
 
@@ -190,7 +190,7 @@ theorem enclosure_ball(x: CReal, a, b: Dyadic, h: InBall(x, drat(a), drat(b))): 
     ⟨cle_trans(ofRat(l), ofRat(lo), x, ofRat_respects(l, lo, drat_sub(a, b)).left, enclosure_lower(x, drat(a), drat(b), h)), cle_trans(x, ofRat(hi), ofRat(u), enclosure_upper(x, drat(a), drat(b), h), ofRat_respects(u, hi, drat_add(a, b)).right)⟩
 }
 
-theorem real_sample_ball(x: CReal, n, p, i: Nat): rLe(rabs(rsub(drat(dfloor_rat(x.at(n), p)), x.at(i))), radd(drat(dadd(real_radius(p), real_radius(n))), inv_pow2(i))) {
+theorem real_sample_ball(x: CReal, n, p, i: Nat): rLe(rsub(drat(dfloor_rat(x.at(n), p)), x.at(i)).abs(), radd(drat(dadd(real_radius(p), real_radius(n))), inv_pow2(i))) {
     let q = drat(dfloor_rat(x.at(n), p));
     let a = inv_pow2(p);
     let b = inv_pow2(n);
@@ -198,7 +198,7 @@ theorem real_sample_ball(x: CReal, n, p, i: Nat): rLe(rabs(rsub(drat(dfloor_rat(
     let d = drat(dadd(real_radius(p), real_radius(n)));
     let h = dist_join(q, x.at(n), x.at(i), a, radd(b, c), dfloor_rat_close(x.at(n), p), x.regular(n, i));
     let g = dadd_image(real_radius(p), real_radius(n), a, b, real_radius_rat(p), real_radius_rat(n));
-    le_of_same_r(rabs(rsub(q, x.at(i))), radd(a, radd(b, c)), radd(d, c), same_trans(radd(d, c), radd(radd(a, b), c), radd(a, radd(b, c)), radd_respects(d, radd(a, b), c, c, g, same_refl(c)), radd_assoc(a, b, c)), h)
+    le_of_same_r(rsub(q, x.at(i)).abs(), radd(a, radd(b, c)), radd(d, c), same_trans(radd(d, c), radd(radd(a, b), c), radd(a, radd(b, c)), radd_respects(d, radd(a, b), c, c, g, same_refl(c)), radd_assoc(a, b, c)), h)
 }
 
 theorem real_enclose_has(x: CReal, n, p: Nat): interval_has_real(real_enclose(x, n, p), x) = enclosure_ball(x, dfloor_rat(x.at(n), p), dadd(real_radius(p), real_radius(n)), real_sample_ball(x, n, p));

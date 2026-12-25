@@ -40,7 +40,7 @@ impl Lends {
 
     pub(super) fn answers(&self) -> bool { self.answers }
 
-    fn lent(&self, i: usize) -> bool { self.params.get(i).is_some_and(|p| p.1) }
+    pub(super) fn lent(&self, i: usize) -> bool { self.params.get(i).is_some_and(|p| p.1) }
 }
 
 /// The explicit domains of a function type, and what follows them.

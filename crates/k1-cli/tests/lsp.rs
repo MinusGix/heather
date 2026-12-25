@@ -296,9 +296,11 @@ fn lsp_and_heather_check_agree_on_good_and_broken_files() {
         let uri = uri_of(path);
         client.open(&uri, &text);
         let diags = client.diagnostics(&uri);
+        // Both have the same warnings.
+        let warned = String::from_utf8_lossy(&out.stderr).matches(": warning: ").count();
         assert!(
-            diags.is_empty(),
-            "LSP disagreed with heather check on good file {}: {diags:?}",
+            diags.len() == warned && diags.iter().all(|d| d["severity"] == 2),
+            "LSP disagreed with heather check on good file {}, with {warned} warnings: {diags:?}",
             path.display()
         );
         client.close(&uri);
@@ -639,7 +641,7 @@ import std::word;
 
 fn search(xs: List<u32>, key: u32) → ℕ {
     let mut lo := 0;
-    let mut hi := len(xs);
+    let mut hi := xs.len();
     while lo < hi {
         let m := (lo + hi) / 2;
         if xs[m] < key { lo := m + 1; } else { hi := m; }
@@ -647,7 +649,7 @@ fn search(xs: List<u32>, key: u32) → ℕ {
     lo
 }
 
-theorem search_ends(xs: List<u32>, key: u32): search(xs, key) <= len(xs) {
+theorem search_ends(xs: List<u32>, key: u32): search(xs, key) <= xs.len() {
     rw(search);
     apply Loop::keeps(search::loop(xs, key), λ now => 0 <= now.lo);
     ?round := λ now more so_far => by omega;
@@ -658,19 +660,19 @@ theorem search_ends(xs: List<u32>, key: u32): search(xs, key) <= len(xs) {
     let uri = uri_of(&path);
     let mut client = LspClient::start(&[]);
     client.open(&uri, src);
-    assert_eq!(client.diagnostics(&uri).len(), 1, "`now.lo <= len(xs)` doesn't follow, and all else is right");
+    assert_eq!(client.diagnostics(&uri).len(), 1, "`now.lo <= xs.len()` doesn't follow, and all else is right");
 
     // On `m` in `xs[m]`. Only what the program needs, and none of the other guesses.
     let inside = client.request(2, "heather/goal", at(&uri, 8, 14));
     let shown = inside["rendered"].as_str().unwrap_or_default();
-    assert!(shown.contains("\nthe loop keeps : hi <= len(xs)\n") && shown.contains("\nm : ") && !shown.contains('@'), "{inside:#}");
+    assert!(shown.contains("\nthe loop keeps : hi <= xs.len()\n") && shown.contains("\nm : ") && !shown.contains('@'), "{inside:#}");
     let hover = client.request(3, "textDocument/hover", at(&uri, 6, 10));
     let text = hover["contents"]["value"].as_str().unwrap_or_default();
     assert!(!text.contains('@'), "{hover:#}");
     // On `omega`, in the round of a proof about the loop.
     let proof = client.request(4, "heather/goal", at(&uri, 16, 40));
     let shown = proof["rendered"].as_str().unwrap_or_default();
-    assert!(shown.contains("\nnow : (lo: Nat, hi: Nat), and the loop keeps now.hi <= len(xs)\n"), "{proof:#}");
+    assert!(shown.contains("\nnow : (lo: Nat, hi: Nat), and the loop keeps now.hi <= xs.len()\n"), "{proof:#}");
     client.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -1198,6 +1200,33 @@ fn a_text_with_values_uses_its_import() {
     let found = client.diagnostics(&uri);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!((&found[0]["code"], &found[0]["range"]["start"]["line"]), (&json!("unused-import"), &json!(1)));
+}
+
+/// What `heather check` warns about, the editor shows too, and each place once.
+#[test]
+fn a_call_without_its_brackets_is_a_warning() {
+    let dir = temp_dir("brackets");
+    fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.hthr");
+    let source = "\
+struct Two { left: Nat, right: Nat }
+fn Point -> Type { Two }
+fn Two::sum(t: Two) -> Nat { t.left }
+namespace Two(t: Point()) {
+    fn first -> Nat { t.sum }
+    fn second -> Nat { t.sum() }
+}
+";
+    fs::write(&main, source).unwrap();
+    let uri = uri_of(&main);
+    let mut client = LspClient::start_in(&dir);
+    client.open(&uri, source);
+    let found: Vec<_> = client.diagnostics(&uri).iter()
+        .map(|d| (d["severity"].as_u64().unwrap(), d["range"]["start"]["line"].as_u64().unwrap(), d["message"].as_str().unwrap().to_owned())).collect();
+    assert_eq!(found, [
+        (2, 3, "`Point` is a value and takes nothing: write `Point`".to_owned()),
+        (2, 4, "`sum` is a function: write `t.sum()`".to_owned()),
+    ]);
 }
 
 #[test]

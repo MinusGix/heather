@@ -6,7 +6,7 @@ import std::tactic::ground;
 
 // The answer can be used at once. There is no test at `xs[i]`, and nobody has to say that `i` is inside.
 fn List::find<A: Compare>(xs: List<A>, x: A) → Option<Index(xs)> {
-    for i in len(xs) {
+    for i in xs.len() {
         if xs[i] = x {
             return Some(xs.place(i));
         }

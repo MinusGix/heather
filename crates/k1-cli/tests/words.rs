@@ -20,7 +20,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(x: u8) → u8 { x + 256 }", ":2:24: error: 256 is too large for `u8`: the largest is 255\n"),
     ("fn f(x: u8) → Bool { 300 == x }", ":2:22: error: 300 is too large for `u8`: the largest is 255\n"),
     ("fn f → Option<u8> { Some(256) }", ":2:26: error: 256 is too large for `u8`: the largest is 255\n"),
-    ("fn f(xs: List<u8>, h: 2 < len(xs)) → List<u8> { let mut ys = xs; ys[2] := 700; ys }", ":2:75: error: 700 is too large for `u8`"),
+    ("fn f(xs: List<u8>, h: 2 < xs.len()) → List<u8> { let mut ys = xs; ys[2] := 700; ys }", ":2:75: error: 700 is too large for `u8`"),
     ("fn f(n: Nat, x: BitVec(n)) → BitVec(n) { x + 5 }", "whether 5 fits in `BitVec(n)` depends on the size, which isn't known here"),
     // Nothing is converted without being asked for.
     ("fn f(x: u8, y: u16) → u8 { x + y }", "expected: u8\n   found: u16\n"),
@@ -31,18 +31,18 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(xs: List<u8>, b: Bool) → u8 { xs[b] }", "`List<u8>` has no elements by a `Bool`"),
     ("fn f(x: u8) → u8 { x[0] }", "`u8` has no elements by a `Nat`"),
     // Places that may be past the end.
-    ("fn f(xs: List<u8>, i: u64) → u8 { xs[i] }", ":2:38: error: nothing here shows that this position is in range: counterexample to i.toNat() < len(xs) ["),
-    ("fn f(xs: List<u8>, i, n: u64, fits: n.toNat() <= len(xs), h: i <= n) → u8 { xs[i] }", "counterexample to i.toNat() < len(xs) ["),
-    ("fn f(xs: List<u8>, i: Nat) → u8 { if i < 4 { xs[i] } else { 0 } }", "counterexample to i < len(xs) ["),
-    ("fn f(xs: List<u8>) → List<u8> { let mut ys = xs; ys[2] := 1; ys }", "counterexample to 2 < len(xs) ["),
+    ("fn f(xs: List<u8>, i: u64) → u8 { xs[i] }", ":2:38: error: nothing here shows that this position is in range: counterexample to i.toNat() < xs.len() ["),
+    ("fn f(xs: List<u8>, i, n: u64, fits: n.toNat() <= xs.len(), h: i <= n) → u8 { xs[i] }", "counterexample to i.toNat() < xs.len() ["),
+    ("fn f(xs: List<u8>, i: Nat) → u8 { if i < 4 { xs[i] } else { 0 } }", "counterexample to i < xs.len() ["),
+    ("fn f(xs: List<u8>) → List<u8> { let mut ys = xs; ys[2] := 1; ys }", "counterexample to 2 < xs.len() ["),
     // The length of an array is a part of its type.
     ("fn f(v: [u8; 4]) → u8 { v[4] }", "nothing here shows that this position is in range: unproved: 4 < 4\n"),
     ("fn f<n: ℕ>(v: [u8; n], i: ℕ) → u8 { v.at(i) }", "`v.at` needs `i < n`. Nothing in scope proves it, nor does `by omega`:\n"),
-    ("def v: [ℕ; 4] := Array::of([1, 2, 3]);", "`Array::of` needs `len([1, 2, 3]) == 4`. Nothing in scope proves it, nor does `by omega`:\n"),
+    ("def v: [ℕ; 4] := Array::of([1, 2, 3]);", "`Array::of` needs `List::len([1, 2, 3]) == 4`. Nothing in scope proves it, nor does `by omega`:\n"),
     ("fn f<n: ℕ>(v: [u8; n]) → [u8; n] { v.push(0) }", "expected: [u8; n]\n   found: [u8; n + 1]\n"),
     // In a loop the variables have their names. Here `i` could start above `n`.
-    ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs)) → u8 { let mut i = 0; let mut t = 0; while i != n { t := xs[i]; i := i + 2; } t }",
-        "counterexample to i.toNat() < len(xs) ["),
+    ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= xs.len()) → u8 { let mut i = 0; let mut t = 0; while i != n { t := xs[i]; i := i + 2; } t }",
+        "counterexample to i.toNat() < xs.len() ["),
     // Loops that may not end. `n` could be the largest word.
     ("fn f(n: u64) → u64 { let mut i = 0; while i <= n { i := i + 1; } i }", "nothing shows that this loop ends: counterexample to Succ(n.toNat()) - (i + 1).toNat() < Succ(n.toNat()) - i.toNat() ["),
     ("fn f(n: u64) → u64 { let mut i = 0; while i != n { i := i + 2; } i }", "nothing shows that this loop ends"),

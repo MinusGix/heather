@@ -168,6 +168,6 @@ theorem sysv_arg5_WordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg5, WordArg,
 
 theorem sysv_arg5_DwordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg5, DwordArg, g, flags) { Refl() }
 
-fn sysv_after<M>(ns: List<SysvNarrow>, bytes: List<BitVec(8)>, s: MachineState<M>) → MachineState<M> { s with { gprs = sysv_normalize(ns, s.gprs), rip = advance_rip(s.rip, len(bytes)) } }
+fn sysv_after<M>(ns: List<SysvNarrow>, bytes: List<BitVec(8)>, s: MachineState<M>) → MachineState<M> { s with { gprs = sysv_normalize(ns, s.gprs), rip = advance_rip(s.rip, bytes.len()) } }
 
 theorem sysv_effect<M>(ns: List<SysvNarrow>, s: MachineState<M>): And<(sysv_after(ns, sysv_prefix(ns), s).gprs.rsp == s.gprs.rsp), And<(sysv_after(ns, sysv_prefix(ns), s).flags == s.flags), (sysv_after(ns, sysv_prefix(ns), s).memory == s.memory)>> { ⟨sysv_normalize_rsp(ns, s.gprs), Refl(), Refl()⟩ }

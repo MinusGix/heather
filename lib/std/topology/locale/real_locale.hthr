@@ -79,14 +79,14 @@ fn RealLine::Has(l: List<QInterval>, x: Rat) → Sort {
     }
 }
 
-theorem RealLine::all_append(l, m: List<QInterval>, u: Opens<QInterval>): RealLine::AllIn(l, u) → RealLine::AllIn(m, u) → RealLine::AllIn(append(l, m), u) {
+theorem RealLine::all_append(l, m: List<QInterval>, u: Opens<QInterval>): RealLine::AllIn(l, u) → RealLine::AllIn(m, u) → RealLine::AllIn(l ++ m, u) {
     match l {
         Nil => λ hl hm => hm,
         Cons(c, t) with (ih) => λ hl hm => ⟨hl.left, ih(hl.right, hm)⟩
     }
 }
 
-theorem RealLine::has_append_l(l, m: List<QInterval>, x: Rat): RealLine::Has(l, x) → RealLine::Has(append(l, m), x) {
+theorem RealLine::has_append_l(l, m: List<QInterval>, x: Rat): RealLine::Has(l, x) → RealLine::Has(l ++ m, x) {
     match l {
         Nil => λ h => false_elim(h),
         Cons(c, t) with (ih) => λ h => match h {
@@ -96,7 +96,7 @@ theorem RealLine::has_append_l(l, m: List<QInterval>, x: Rat): RealLine::Has(l, 
     }
 }
 
-theorem RealLine::has_append_r(l, m: List<QInterval>, x: Rat): RealLine::Has(m, x) → RealLine::Has(append(l, m), x) {
+theorem RealLine::has_append_r(l, m: List<QInterval>, x: Rat): RealLine::Has(m, x) → RealLine::Has(l ++ m, x) {
     match l {
         Nil => λ h => h,
         Cons(c, t) with (ih) => λ h => Inr(ih(h))
@@ -118,7 +118,7 @@ fn RealLine::FinSub(u: Opens<QInterval>, lo, hi: Rat) → Sort { Exists<List<QIn
 fn finite_subcover(u: Opens<QInterval>, lo, hi: Rat, l: List<QInterval>, all: RealLine::AllIn(l, u), h: (x: Rat) → rLt(lo, x) → rLt(x, hi) → RealLine::Has(l, x)) → Exists<List<QInterval>>(λ m => And<RealLine::AllIn(m, u), (x: Rat) → rLt(lo, x) → rLt(x, hi) → RealLine::Has(m, x)>) { ⟨l, all, h⟩ }
 
 theorem RealLine::fin_glue(u: Opens<QInterval>, lo, t0, t1, hi: Rat, h: rLt(t0, t1), left: RealLine::FinSub(u, lo, t1), right: RealLine::FinSub(u, t0, hi)): RealLine::FinSub(u, lo, hi) {
-    finite_subcover(u, lo, hi, append(left.witness, right.witness), RealLine::all_append(left.witness, right.witness, u, left.proof.left, right.proof.left), λ x hl hh => match lt_cotrans(t0, t1, x, h) {
+    finite_subcover(u, lo, hi, left.witness ++ right.witness, RealLine::all_append(left.witness, right.witness, u, left.proof.left, right.proof.left), λ x hl hh => match lt_cotrans(t0, t1, x, h) {
         Inl(above) => RealLine::has_append_r(left.witness, right.witness, x, right.proof.right(x, above, hh)),
         Inr(below) => RealLine::has_append_l(left.witness, right.witness, x, left.proof.right(x, hl, below)),
     })

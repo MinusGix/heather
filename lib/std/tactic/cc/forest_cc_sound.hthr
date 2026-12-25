@@ -65,7 +65,7 @@ theorem forest_conflict_refutes<A>(f: BacktrackUnionFind<ProofEdge>, den: Nat �
 // The graph supplies only asserted equations, application congruence
 // and constructor injectivity. Child equalities come from the prefix.
 struct ForestModel<A>(g: CCGraph, den: Nat → A) {
-    given: Pi(|i: Nat| Pi(|h: HGEq| nth(g.eqs, i) == Some(h) → den(h.lhs) == den(h.rhs))),
+    given: Pi(|i: Nat| Pi(|h: HGEq| g.eqs.get(i) == Some(h) → den(h.lhs) == den(h.rhs))),
     congr: Pi(|x: Nat| Pi(|y: Nat| Pi(|a: HGNode| Pi(|b: HGNode| node_at(g, x) == Some(a) → node_at(g, y) == Some(b) → both(same(a.kind, 1), same(b.kind, 1)) == true → den(a.left) == den(b.left) → den(a.right) == den(b.right) → den(x) == den(y))))),
     inject: Pi(|x: Nat| Pi(|y: Nat| Pi(|i: Nat| Pi(|q: Pair<Nat, Nat>| forest_projection(g, x, y, i) == Some(q) → den(x) == den(y) → den(q.fst) == den(q.snd))))),
 }
@@ -77,8 +77,8 @@ theorem forest_choice<P>(k, a, b: Bool, l: a == true → P, r: b == true → P):
     }
 }
 
-theorem forest_given_sound<A>(g: CCGraph, den: Nat → A, m: ForestModel<A>(g, den), e: ProofEdge, h: Option::is_some_and(nth(g.eqs, e.arg_a), forest_given(e)) == true): den(e.u) == den(e.v) {
-    let p := Option::is_some_and_sound(nth(g.eqs, e.arg_a), forest_given(e), h);
+theorem forest_given_sound<A>(g: CCGraph, den: Nat → A, m: ForestModel<A>(g, den), e: ProofEdge, h: Option::is_some_and(g.eqs.get(e.arg_a), forest_given(e)) == true): den(e.u) == den(e.v) {
+    let p := Option::is_some_and_sound(g.eqs.get(e.arg_a), forest_given(e), h);
     let d := p.witness;
     forest_oriented_sound<A>(e, den, d.lhs, d.rhs, m.given(e.arg_a, d, p.proof.left), cc_both(same(e.arg_b, 0), forest_oriented(e, d.lhs, d.rhs), p.proof.right).snd)
 }
@@ -111,7 +111,7 @@ theorem forest_ready_sound<A>(g: CCGraph, den: Nat → A, m: ForestModel<A>(g, d
     let u := f.current.forest;
     let app := Option::is_some_and(node_at(g, e.arg_a), forest_check_apps(g, u, e));
     let inj := both(same(e.kind, 3), forest_check_inject(g, u, e));
-    forest_choice<den(e.u) == den(e.v)>(same(e.kind, 1), Option::is_some_and(nth(g.eqs, e.arg_a), forest_given(e)), choose(same(e.kind, 2), app, inj), forest_given_sound<A>(g, den, m, e), forest_choice<den(e.u) == den(e.v)>(same(e.kind, 2), app, inj, forest_apps_sound<A>(g, den, m, f, ok, e), forest_inject_sound<A>(g, den, m, f, ok, e)))
+    forest_choice<den(e.u) == den(e.v)>(same(e.kind, 1), Option::is_some_and(g.eqs.get(e.arg_a), forest_given(e)), choose(same(e.kind, 2), app, inj), forest_given_sound<A>(g, den, m, e), forest_choice<den(e.u) == den(e.v)>(same(e.kind, 2), app, inj, forest_apps_sound<A>(g, den, m, f, ok, e), forest_inject_sound<A>(g, den, m, f, ok, e)))
 }
 
 // Isolate the two data-structure obligations from the graph proof.
@@ -201,6 +201,6 @@ theorem forest_schedule_sound<A>(join: ForestJoin, g: CCGraph, den: Nat → A, m
 
 theorem forest_index_sound<A>(join: ForestJoin, g: CCGraph, den: Nat → A, m: ForestModel<A>(g, den), laws: ForestLaws<A>(join, den), words: List<Nat>): ForestResult<BacktrackUnionFind<ProofEdge>>(laws.valid, forest_index_with(join, g, words)) {
     let es := parse_edges(words, Nil);
-    let f := buf_new<ProofEdge>(len(g.nodes));
-    forest_guard<BacktrackUnionFind<ProofEdge>>(laws.valid, same(mul(len(es), 6), len(words)), forest_schedule_with(join, len(es), g, es, f), forest_schedule_sound<A>(join, g, den, m, laws, len(es), es, f, laws.initial(len(g.nodes))))
+    let f := buf_new<ProofEdge>(g.nodes.len());
+    forest_guard<BacktrackUnionFind<ProofEdge>>(laws.valid, same(mul(es.len(), 6), words.len()), forest_schedule_with(join, es.len(), g, es, f), forest_schedule_sound<A>(join, g, den, m, laws, es.len(), es, f, laws.initial(g.nodes.len())))
 }

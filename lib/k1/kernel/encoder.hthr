@@ -269,9 +269,9 @@ fn finish_wire(s: WireState) → List<Nat> {
     }
 }
 
-fn encode_wire(ds: List<WireDecl>) → List<Nat> { finish_wire(write_decls(ds, Writing(Done, EmptyWirePack, put_count(len(ds))))) }
+fn encode_wire(ds: List<WireDecl>) → List<Nat> { finish_wire(write_decls(ds, Writing(Done, EmptyWirePack, put_count(ds.len())))) }
 
-fn encode(ds: List<Decl>) → List<Nat> { encode_wire(map(ds, |d: Decl| WireDecl::mk(0, d))) }
+fn encode(ds: List<Decl>) → List<Nat> { encode_wire(ds.map(|d: Decl| WireDecl::mk(0, d))) }
 
 theorem wire_encode_empty(): decode_and_check(encode(Nil)) == 1 { Refl() }
 

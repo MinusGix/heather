@@ -104,7 +104,7 @@ fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Uni
 }
 ```
 
-`heather build` does the rest. The file has 11,008 bytes.
+`heather build` does the rest. The file has 11,330 bytes.
 
 | | |
 | --- | --- |
@@ -131,8 +131,11 @@ There is no third case: a program can't run out for another reason ([`only_refus
 
 | | |
 | --- | --- |
-| The old vector is used after a `push`: `let old := all; all.push(1); old[0]` | refused. Its places have one owner, and after the `push` it isn't there any more |
-| The items are something else than words | not yet: `RoomVec<u8>` and a vector of vectors |
+| The old vector is used after a `push`: `let old := all; all.push(1); old[0]` | works. The code reads `old[0]` before the `push`. If both are changed, it makes two vectors, each with its own items |
+| The same, and the vector came from whoever called the function | refused, with the place in the source: nothing says there how to make a second one |
+| The items are something else than a `u64` | not yet: `RoomVec<u8>` and a vector of vectors |
+| One function does much with vectors, such as two of them and two loops that print | can be over the 100 million steps that one proof may take. The message says to split it into shorter functions |
+| It prints much | it works, and it is slow: [each digit is a request to Linux](../../issues/write-number-asks-linux-for-each-digit.md). Of the 1.4 s for two million numbers into `/dev/null`, more than half is that |
 | `main` computes for long with a number that stands in the source: `squares(1000)` | [can't be compiled](../../issues/constant-in-main-is-computed-by-the-kernel.md), with or without a vector. The kernel computes it too while it checks the proof |
 | `Vec` in the place of `RoomVec` | the [rule](push-to-memory.md#one-program-all-the-way) for that is the reader's |
 

@@ -17,6 +17,7 @@ import x86::Std::Bool;
 import x86::Std::Int;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::foldr, List::map };
 
 // An operand of arithmetic, in the units of the register format.
 inductive X87Value {
@@ -88,7 +89,7 @@ namespace Extended {
         }
     }
 
-    fn ofSigned({ n: Nat }, x: Bits(n)) → X87Value { X87Value::number(FloatValue::finite(Bits::msb(x), natAbs(Bits::toInt(x)) * one), false) }
+    fn ofSigned({ n: Nat }, x: Bits(n)) → X87Value { X87Value::number(FloatValue::finite(Bits::msb(x), Int::natAbs(Bits::toInt(x)) * one), false) }
 
     fn digits(x: Bits(80)) → List<Nat> { List::map(|i| Bits::field(x, 4 * i, 4), List::range(18)) }
 
@@ -107,7 +108,7 @@ namespace Extended {
     // The result of an operation with an operand that is not a number.
     fn propagate(x, y: X87Value) → Rounded(80) {
         match (x, y) {
-            (nan(x), nan(y)) => Rounded(value = Bits::setBit(largerNan(x, y), quietBit, true), raised = append(signals(x), signals(y)), up = false),
+            (nan(x), nan(y)) => Rounded(value = Bits::setBit(largerNan(x, y), quietBit, true), raised = signals(x) ++ signals(y), up = false),
             (nan(x), number(_, _)) => Rounded(value = Bits::setBit(x, quietBit, true), raised = signals(x), up = false),
             (number(_, _), nan(x)) => Rounded(value = Bits::setBit(x, quietBit, true), raised = signals(x), up = false),
             (_, _) => Rounded(value = indefinite, raised = [FloatException::invalid], up = false)

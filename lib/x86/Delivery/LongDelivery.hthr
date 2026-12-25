@@ -64,7 +64,7 @@ namespace Delivery {
         let cpl = Segment::handlerLevel(cs, r.cpl);
         <- SegmentLoad::setCode(cs, r.cpl);
         let frame <- Delivery::savedFrame(e, r.cs.selector);
-        let words = append(List::ofOption((<- Delivery::errorCode(e))), ReturnFrame::words(frame));
+        let words = List::ofOption((<- Delivery::errorCode(e))) ++ ReturnFrame::words(frame);
         let sp <- handlerStack(e, Gate::ofEntry(r, pair.fst, pair.snd), cpl);
         let gate = Gate::ofEntry(r, pair.fst, (<- Order::loadLate(pair.snd, gateHalf(e, 1))));
         let badTarget = ! Segmentation::canonical(r, gate.target);

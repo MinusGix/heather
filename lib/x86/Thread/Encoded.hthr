@@ -22,6 +22,7 @@ import x86::Thread::Features;
 import x86::Thread::Fetch;
 import x86::Thread::Path;
 import x86::Thread::Placed;
+import x86::Init::Basic::{ List::map };
 
 theorem List::member_of<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, x: A, xs: List<A>, h: List::any(xs, |y| beq(x, y)) == true): Member<_>(x, xs) {
     match xs generalizing (h) {

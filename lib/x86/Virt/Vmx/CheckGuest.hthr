@@ -38,6 +38,7 @@ import x86::Virt::ControlMemory;
 import x86::Virt::Vmx::Check;
 import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Swap;
+import x86::Init::Basic::{ List::map };
 
 namespace SegmentFields {
     // Present, with no reserved bit and a limit that fits the granularity.
@@ -64,7 +65,7 @@ namespace Vmcs {
         let ldtr = Vmcs::segmentFields(v, Slot::ldtr);
         {
             let tr = Vmcs::segmentFields(v, Slot::tr);
-            append([(true, [SegmentFields::usable(tr), SegmentFields::isBusyTask32(tr) || (SegmentFields::isBusyTask16(tr) && (! Vmcs::has(v, VmxControl::guest64)))]), (SegmentFields::usable(ldtr), [SegmentFields::isLocalTable(ldtr)])], List::map(|s| (SegmentFields::usable(s), [! SegmentFields::isLocal(s), CpuModel::canonical(c, s.base), SegmentFields::isSystem(s), SegmentFields::wellFormed(s)]), [ldtr, tr]))
+            [(true, [SegmentFields::usable(tr), SegmentFields::isBusyTask32(tr) || (SegmentFields::isBusyTask16(tr) && (! Vmcs::has(v, VmxControl::guest64)))]), (SegmentFields::usable(ldtr), [SegmentFields::isLocalTable(ldtr)])] ++ List::map(|s| (SegmentFields::usable(s), [! SegmentFields::isLocal(s), CpuModel::canonical(c, s.base), SegmentFields::isSystem(s), SegmentFields::wellFormed(s)]), [ldtr, tr])
         }
     }
 
@@ -76,11 +77,11 @@ namespace Vmcs {
         let cs = Vmcs::cs(v);
         {
             let ss = Vmcs::ss(v);
-            append([(true, [SegmentFields::isWritableData(cs) || SegmentFields::isNonconformingCode(cs) || SegmentFields::isConformingCode(cs), ! SegmentFields::isSystem(cs), SegmentFields::wellFormed(cs)]), (SegmentFields::isWritableData(cs), [Vmcs::has(v, VmxControl::unrestricted), beq(SegmentFields::dpl(cs), 0), beq(SegmentFields::dpl(ss), 0)]), (SegmentFields::isNonconformingCode(cs), [beq(SegmentFields::dpl(cs), SegmentFields::dpl(ss))]), (SegmentFields::isConformingCode(cs), [ble(SegmentFields::dpl(cs), SegmentFields::dpl(ss))]), (Vmcs::has(v, VmxControl::guest64) && SegmentFields::long(cs), [! SegmentFields::big(cs)]), (SegmentFields::usable(ss), [SegmentFields::isWritableData(ss) || SegmentFields::isWritableDown(ss), ! SegmentFields::isSystem(ss), SegmentFields::wellFormed(ss)]), (! Vmcs::has(v, VmxControl::unrestricted), [beq(SegmentFields::rpl(ss), SegmentFields::rpl(cs)), beq(SegmentFields::dpl(ss), SegmentFields::rpl(ss))]), (! Vmcs::cr0(v).pe, [beq(SegmentFields::dpl(ss), 0)]), (Vmcs::cr4(v).fred && beq(SegmentFields::dpl(ss), 0), [SegmentFields::long(cs)]), (Vmcs::cr4(v).fred && bne(SegmentFields::dpl(ss), 0), [beq(SegmentFields::dpl(ss), 3), beq(Vmcs::flags(v).iopl, Segment::ring0), ! Vmcs::blockedBySti(v)])], List::flatMap(|k| dataRules(v, Vmcs::segmentFields(v, k)), [Slot::es, Slot::ds, Slot::fs, Slot::gs]))
+            [(true, [SegmentFields::isWritableData(cs) || SegmentFields::isNonconformingCode(cs) || SegmentFields::isConformingCode(cs), ! SegmentFields::isSystem(cs), SegmentFields::wellFormed(cs)]), (SegmentFields::isWritableData(cs), [Vmcs::has(v, VmxControl::unrestricted), beq(SegmentFields::dpl(cs), 0), beq(SegmentFields::dpl(ss), 0)]), (SegmentFields::isNonconformingCode(cs), [beq(SegmentFields::dpl(cs), SegmentFields::dpl(ss))]), (SegmentFields::isConformingCode(cs), [ble(SegmentFields::dpl(cs), SegmentFields::dpl(ss))]), (Vmcs::has(v, VmxControl::guest64) && SegmentFields::long(cs), [! SegmentFields::big(cs)]), (SegmentFields::usable(ss), [SegmentFields::isWritableData(ss) || SegmentFields::isWritableDown(ss), ! SegmentFields::isSystem(ss), SegmentFields::wellFormed(ss)]), (! Vmcs::has(v, VmxControl::unrestricted), [beq(SegmentFields::rpl(ss), SegmentFields::rpl(cs)), beq(SegmentFields::dpl(ss), SegmentFields::rpl(ss))]), (! Vmcs::cr0(v).pe, [beq(SegmentFields::dpl(ss), 0)]), (Vmcs::cr4(v).fred && beq(SegmentFields::dpl(ss), 0), [SegmentFields::long(cs)]), (Vmcs::cr4(v).fred && bne(SegmentFields::dpl(ss), 0), [beq(SegmentFields::dpl(ss), 3), beq(Vmcs::flags(v).iopl, Segment::ring0), ! Vmcs::blockedBySti(v)])] ++ List::flatMap(|k| dataRules(v, Vmcs::segmentFields(v, k)), [Slot::es, Slot::ds, Slot::fs, Slot::gs])
         }
     }
 
-    fn segmentRules(v: Vmcs, c: CpuModel) → EntryRules { append(append(systemSegmentRules(v, c), baseRules(v, c)), if Vmcs::flags(v).vm { [(true, List::map(|s| SegmentFields::like8086(Vmcs::segmentFields(v, Vmcs::Slot_ofSeg(s))), Seg::all))] } else { protectedRules(v) }) }
+    fn segmentRules(v: Vmcs, c: CpuModel) → EntryRules { (systemSegmentRules(v, c) ++ baseRules(v, c)) ++ (if Vmcs::flags(v).vm { [(true, List::map(|s| SegmentFields::like8086(Vmcs::segmentFields(v, Vmcs::Slot_ofSeg(s))), Seg::all))] } else { protectedRules(v) }) }
 
     fn activityRules(v: Vmcs, c: CpuModel) → EntryRules {
         let injecting = EventWord::valid(Vmcs::injected(v));
@@ -107,7 +108,7 @@ namespace Vmcs {
         }
     }
 
-    fn eventRules(v: Vmcs, c: CpuModel, host: DebugCtl, hidden: Bool) → EntryRules { append(append(activityRules(v, c), blockingRules(v, c, hidden)), pendingDebugRules(v, c, host, hidden)) }
+    fn eventRules(v: Vmcs, c: CpuModel, host: DebugCtl, hidden: Bool) → EntryRules { (activityRules(v, c) ++ blockingRules(v, c, hidden)) ++ pendingDebugRules(v, c, host, hidden) }
 
     fn segmentNumbers → List<Nat> { List::flatMap(|k| [Vmcs::guestSelector(k), Vmcs::guestBase(k), Vmcs::guestLimit(k), Vmcs::guestRights(k)], Slot::all) }
 

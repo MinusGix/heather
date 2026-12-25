@@ -42,7 +42,7 @@ inst fn add_comm_monoid() → CommMonoid<Nat>(add) { identity_comm_monoid(add, 0
 
 inst fn mul_comm_monoid() → CommMonoid<Nat>(mul) { identity_comm_monoid(mul, 1, mul_assoc, mul_left_one, mul_comm) }
 
-inst fn append_monoid<A>() → Monoid<List<A>>(append<A>) { identity_monoid(append<A>, Nil, append_assoc<A>, λ x => Refl(), append_nil<A>) }
+inst fn append_monoid<A>() → Monoid<List<A>>(List::append<A>) { identity_monoid(List::append<A>, Nil, append_assoc<A>, λ x => Refl(), append_nil<A>) }
 
 inst fn bool_and_comm_monoid() → CommMonoid<Bool>(Bool::and) { identity_comm_monoid(Bool::and, true, Bool::and_assoc, Bool::and_true_l, Bool::and_comm) }
 

@@ -28,7 +28,7 @@ namespace Native {
             // 0: the output, 1: the errors. The status is 0 if all three are right.
             fn main_raw → Raw {
                 let ends = |status: Nat| steps([word_(Width::w8, status)], Raw::jump(0, [35, 0, 1]));
-                steps(append(side_by_side(Width::w8, 2, 200, 100), append(side_by_side(Width::w16, 13, 40000, 50000), side_by_side(Width::w32, 24, 3000000000, 4000000000))),
+                steps(side_by_side(Width::w8, 2, 200, 100) ++ side_by_side(Width::w16, 13, 40000, 50000) ++ side_by_side(Width::w32, 24, 3000000000, 4000000000),
                     Raw::branch(12, Raw::branch(23, Raw::branch(34, ends(0), ends(1)), ends(1)), ends(1)))
             }
 

@@ -280,13 +280,13 @@ namespace Buffered {
     fn write<W: Write>(self: &mut Buffered<W>, t: Text) → Result<Unit, Error> {
         match self.trouble {
             Some(why) => Err(why),
-            None => if len(self.waiting) + len(t) <= page {
+            None => if self.waiting.len() + t.len() <= page {
                 self.waiting := self.waiting ++ t;
                 Ok(())
             } else {
                 match self.flush() {
                     Err(why) => Err(why),
-                    Ok(_) => if len(t) <= page {
+                    Ok(_) => if t.len() <= page {
                         self.waiting := t;
                         Ok(())
                     } else { self.send(t) },
@@ -346,13 +346,13 @@ namespace Buffered {
                     have flushed := Given::then(given, Given::one(inner, waiting));
                     rw(-cut) in flushed;
                     rw(write);
-                    if len(waiting) + len(s) <= page {
+                    if waiting.len() + s.len() <= page {
                         ⟨⟨sent, chain(map_eq(λ t => t ++ s, _, _, cut), append_assoc(sent, waiting, s)), given⟩, Refl()⟩
                     } else {
                         rw(flush, send);
                         match W.write(inner, waiting) generalizing (flushed) {
                             (Err(_), _) => ⟨⟨Refl(), Given::stop(flushed, s)⟩, Refl()⟩,
-                            (Ok(_), after) => if len(s) <= page { ⟨⟨t, Refl(), flushed⟩, Refl()⟩ } else { holds_send(flushed, s) },
+                            (Ok(_), after) => if s.len() <= page { ⟨⟨t, Refl(), flushed⟩, Refl()⟩ } else { holds_send(flushed, s) },
                         }
                     }
                 },
@@ -778,7 +778,7 @@ theorem all_whole(files: List<Reading>, texts: List<Text>, readable: texts_of(fi
     ∧ files.flat_map(complaint) = b""
 {
     match files generalizing (readable) {
-        Nil => by ground(texts_of, readable, List::flatten, List::flat_map, map, List::all),
+        Nil => by ground(texts_of, readable, List::flatten, List::flat_map, List::map, List::all),
         Cons(file, rest) => match one: file.trouble {
             Some(_) => by ground(texts_of, readable, one),
             None => match more: texts_of(rest) {
@@ -787,7 +787,7 @@ theorem all_whole(files: List<Reading>, texts: List<Text>, readable: texts_of(fi
                     have same: texts = Cons(file.text, others) := by ground(texts_of, readable, one, more);
                     let ⟨whole, shown, said⟩ := all_whole(rest, others, more);
                     rw(same);
-                    ⟨by ground(one, whole, List::all, Reading::is_whole, Option::is_none), map_eq(λ t => file.text ++ t, _, _, shown), by ground(one, said, complaint, List::flat_map, List::flatten, map)⟩
+                    ⟨by ground(one, whole, List::all, Reading::is_whole, Option::is_none), map_eq(λ t => file.text ++ t, _, _, shown), by ground(one, said, complaint, List::flat_map, List::flatten, List::map)⟩
                 },
             },
         },
@@ -933,12 +933,12 @@ struct Small {
 }
 
 fn Small::write(self: &mut Small, t: Text) → Result<Unit, Error> {
-    if len(t) <= self.room {
+    if t.len() <= self.room {
         self.text := self.text ++ t;
-        self.room := self.room - len(t);
+        self.room := self.room - t.len();
         Ok(())
     } else {
-        self.text := self.text ++ take(t, self.room);
+        self.text := self.text ++ t.take(self.room);
         self.room := 0;
         Err(Error::full)
     }
@@ -950,8 +950,8 @@ instance Writes<Small> {
     text := λ file => file.text,
     adds := λ file t => {
         rw(Small::write);
-        if len(t) <= file.room { Refl() } else {
-            ⟨drop(t, file.room), by rw(append_assoc(file.text, take(t, file.room), drop(t, file.room)), take_append_drop(t, file.room))⟩
+        if t.len() <= file.room { Refl() } else {
+            ⟨t.drop(file.room), by rw(append_assoc(file.text, t.take(file.room), t.drop(file.room)), take_append_drop(t, file.room))⟩
         }
     },
     nothing := λ file => by rw(append_nil(file.text))
@@ -991,7 +991,7 @@ fn split(t: Text) → Pair<List<Text>, Text> {
 fn lines_of(file: Pieces) → List<Text> {
     let (lines, last) := split(text_of(file));
     match trouble_of(file) {
-        None => if len(last) == 0 { lines } else { lines ++ [last] },
+        None => if last.len() == 0 { lines } else { lines ++ [last] },
         Some(_) => lines,
     }
 }
@@ -1030,7 +1030,7 @@ fn grep<W: Write>(keep: Text → Bool, file: Pieces, out: &mut W) → Result<Uni
 
 theorem poem: {
     let mut out := b"";
-    let answer := grep(λ line => len(line) < 9, [Ok(b"roses are"), Ok(b" red\nviolets"), Ok(b"\nblue\nor"), Err(Error::missing)], &mut out);
+    let answer := grep(λ line => line.len() < 9, [Ok(b"roses are"), Ok(b" red\nviolets"), Ok(b"\nblue\nor"), Err(Error::missing)], &mut out);
     answer = Err(CopyError::reading(Error::missing)) ∧ out = b"violets\nblue\n"
 } { ⟨Refl(), Refl()⟩ }
 
@@ -1038,7 +1038,7 @@ theorem poem: {
 theorem copy_some_tells<W: Write>(keep: Text → Bool, texts: List<Text>, trouble: Option<Error>, to: W): {
     let was := to;
     let copied := copy_some(keep, pieces_of(texts, trouble), &mut to);
-    Copied(trouble, (filter(texts, keep)).flatten, was, to, copied)
+    Copied(trouble, (texts.filter(keep)).flatten, was, to, copied)
 } {
     match texts {
         Nil => match trouble {
@@ -1046,7 +1046,7 @@ theorem copy_some_tells<W: Write>(keep: Text → Bool, texts: List<Text>, troubl
             Some(_) => ⟨Refl(), Given::nothing(to)⟩,
         },
         Cons(t, rest) => {
-            rw(copy_some, pieces_of, filter);
+            rw(copy_some, pieces_of, List::filter);
             if keep(t) {
                 have first := Given::one(to, t);
                 match W.write(to, t) generalizing (first) {
@@ -1061,5 +1061,5 @@ theorem copy_some_tells<W: Write>(keep: Text → Bool, texts: List<Text>, troubl
 theorem grep_tells<W: Write>(keep: Text → Bool, file: Pieces, out: W): {
     let was := out;
     let answer := grep(keep, file, &mut out);
-    Copied(trouble_of(file), (filter(lines_of(file), keep)).flatten, was, out, answer)
+    Copied(trouble_of(file), (lines_of(file).filter(keep)).flatten, was, out, answer)
 } { copy_some_tells(keep, lines_of(file), trouble_of(file), out) }

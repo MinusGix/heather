@@ -252,11 +252,15 @@ impl Elab<'_, '_> {
         self.with_rules(rules, Some(rest.kind.value), goal, d)
     }
 
-    /// `by rw(h)` for `x ≈ y`: both sides have to be the same in the end. Also for
-    /// `x = y` if a rule is still `open`, as a theorem is whose arguments the goal has to say.
+    /// `by rw(h)` for `x ≈ y`: both sides have to be the same in the end. For `x = y` this
+    /// is `rw(h); Refl()`, which takes proofs in bars along. If a rule is still `open`, as a
+    /// theorem is whose arguments the goal has to say, this tells what is wrong too.
     pub(super) fn rw_similar(&mut self, args: &[Node<Arg>], goal: Local, open: bool, d: usize) -> Result<Option<Local>> {
         let goal = self.a.beta(goal)?;
-        if matches!(self.a.get(goal), S::Id(..)) { return if open { self.with_rules(args, None, goal, d).map(Some) } else { Ok(None) } }
+        if matches!(self.a.get(goal), S::Id(..)) {
+            if open { return self.with_rules(args, None, goal, d).map(Some) }
+            return Ok(self.tried(|el| el.with_rules(args, None, goal, d))?.ok())
+        }
         let Some((relation, ..)) = self.sides(goal)? else { return Ok(None) };
         match self.setoid_of(relation) {
             Ok(_) => self.with_rules(args, None, goal, d).map(Some),

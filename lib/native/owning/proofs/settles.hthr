@@ -643,7 +643,7 @@ namespace Places {
             }
         }
 
-        theorem sources_most(f: Source → Bool, xs: List<Source>): sum_of(xs, |z| bit(f(z))) <= len(xs) {
+        theorem sources_most(f: Source → Bool, xs: List<Source>): sum_of(xs, |z| bit(f(z))) <= xs.len() {
             match xs {
                 Nil => by omega,
                 Cons(x, _) with (ih) => plus_le(_, _, 1, _, bit_most(f(x)), ih)
@@ -662,7 +662,7 @@ namespace Places {
 
         theorem side_most(b: Bool, a, c: Nat, h: a <= c): on_side(b, a, 0) <= c { on_either(b, |a: Nat| a <= c, h, zero_le(c)) }
 
-        theorem rows_weight_most(k, old, n: Nat, known: List<Source>, t: Rows()): rows_weight(k, old, n, known, t) <= rows_most(n, len(known)) { sum_most(_, _, |i| side_most(_, _, _, succ_most(_, _, plus_le(_, _, 1, _, bit_most(_), plus_le(_, _, 1, _, bit_most(_), plus_le(_, _, 2, _, kind_left_most(_), side_most(_, _, _, plus_le(_, _, _, _, sources_most(|z| missing(from_of(row_at(t, i)), z), known), sum_most(_, 7, |j| side_most(_, _, _, weigh_most(_)), n)))))))), n) }
+        theorem rows_weight_most(k, old, n: Nat, known: List<Source>, t: Rows()): rows_weight(k, old, n, known, t) <= rows_most(n, known.len()) { sum_most(_, _, |i| side_most(_, _, _, succ_most(_, _, plus_le(_, _, 1, _, bit_most(_), plus_le(_, _, 1, _, bit_most(_), plus_le(_, _, 2, _, kind_left_most(_), side_most(_, _, _, plus_le(_, _, _, _, sources_most(|z| missing(from_of(row_at(t, i)), z), known), sum_most(_, 7, |j| side_most(_, _, _, weigh_most(_)), n)))))))), n) }
 
         // # The names of the registers
         // A name from before the loop counts twice, and a new one once.
@@ -675,7 +675,7 @@ namespace Places {
             }
         }
 
-        theorem names_most(k, old: Nat, xs: List<Nat>): names_weight(k, old, xs) <= std::num::nat::mul(len(xs), 2) {
+        theorem names_most(k, old: Nat, xs: List<Nat>): names_weight(k, old, xs) <= std::num::nat::mul(xs.len(), 2) {
             match xs {
                 Nil => by omega,
                 Cons(x, _) with (ih) => plus_le(_, _, 2, _, on_either(same(x, 0), |a: Nat| a <= 2, by omega, on_either(leb(old, up(k, x)), |a: Nat| a <= 2, by omega, by omega)), ih)
@@ -1005,11 +1005,11 @@ namespace Places {
         struct Head(k: Nat, t, h: Known) {
             goes: Goes(k, t, h),
             numbered: Numbered(k, t.rows.size, h.rows.size, h.now)(down(k)(t.rows.size)),
-            short: len(h.now) <= len(t.now),
+            short: h.now.len() <= t.now.len(),
             within: Within(Starts_with(k, t), h.rows)
         }
 
-        theorem names_short(k, old: Nat, a, b: Rows(), wants: Nat → Bool, J: Joined, xs: List<Nat>): (ys: List<Nat>) → (r, next: Nat) → len(meet_names(k, old, a, b, wants, J, xs)(ys, r, next)) <= len(xs) {
+        theorem names_short(k, old: Nat, a, b: Rows(), wants: Nat → Bool, J: Joined, xs: List<Nat>): (ys: List<Nat>) → (r, next: Nat) → meet_names(k, old, a, b, wants, J, xs)(ys, r, next).len() <= xs.len() {
             match xs {
                 Nil => |_, _, _| zero_le(_),
                 Cons(_, _) with (ih) => |ys, r, _| match ys {
@@ -1020,7 +1020,7 @@ namespace Places {
         }
 
         // What a round leaves is a start for the next one.
-        theorem join_head({ k: Nat }, { t, a, b: Known }, wants: Nat → Bool, F: Fine(k, t), A: Goes(k, t, a), B: Goes(k, t, b), short: len(a.now) <= len(t.now), T: Within(Starts_with(k, t), t.rows), in_a: Within(Starts_with(k, t), a.rows), in_b: Within(Starts_with(k, t), b.rows)): Head(k, t, join(k, wants, t, a, b)) {
+        theorem join_head({ k: Nat }, { t, a, b: Known }, wants: Nat → Bool, F: Fine(k, t), A: Goes(k, t, a), B: Goes(k, t, b), short: a.now.len() <= t.now.len(), T: Within(Starts_with(k, t), t.rows), in_a: Within(Starts_with(k, t), a.rows), in_b: Within(Starts_with(k, t), b.rows)): Head(k, t, join(k, wants, t, a, b)) {
             let old = t.rows.size;
             let rs = differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0);
             let J = ways_meet(k, t.rows, a.rows, b.rows, live_names(k, old, a.now), rs);
@@ -1064,12 +1064,12 @@ namespace Places {
         }
 
         // ## The number that falls
-        fn all_names(t: Known) → Nat { t.rows.size + len(t.now) }
+        fn all_names(t: Known) → Nat { t.rows.size + t.now.len() }
 
         fn sources_of(k: Nat, t: Known) → List<Source> { all_sources(k, t.rows) }
 
         // The names count for more than all that rows can say.
-        fn left_to_lose(k: Nat, t, h: Known) → Nat { std::num::nat::mul(names_weight(k, t.rows.size, h.now), Succ(rows_most(all_names(t), len(sources_of(k, t))))) + rows_weight(k, t.rows.size, all_names(t), sources_of(k, t), h.rows) }
+        fn left_to_lose(k: Nat, t, h: Known) → Nat { std::num::nat::mul(names_weight(k, t.rows.size, h.now), Succ(rows_most(all_names(t), sources_of(k, t).len()))) + rows_weight(k, t.rows.size, all_names(t), sources_of(k, t), h.rows) }
 
         theorem plus_none(n: Nat): n <= n + 0 { by omega }
 
@@ -1081,7 +1081,7 @@ namespace Places {
 
         theorem plus_zero_(n: Nat): n + 0 == n { by omega }
 
-        theorem numbered_size(k, old, size: Nat, xs: List<Nat>): (next: Nat) → Numbered(k, old, size, xs)(next) → size <= up(k, next) + len(xs) {
+        theorem numbered_size(k, old, size: Nat, xs: List<Nat>): (next: Nat) → Numbered(k, old, size, xs)(next) → size <= up(k, next) + xs.len() {
             match xs {
                 Nil => |next, e| along(|n: Nat| n <= up(k, next) + 0, e, plus_none(_)),
                 Cons(x, xs) with (ih) => |next, N| match N {
@@ -1091,7 +1091,7 @@ namespace Places {
             }
         }
 
-        theorem head_size({ k: Nat }, { t, h: Known }, F: Fine(k, t), H: Head(k, t, h)): h.rows.size <= all_names(t) { plus_past(_, _, _, _, along(|n: Nat| h.rows.size <= n + len(h.now), up_down(k)(_, lt_weak(_, _, big_(F))), numbered_size(k, _, _, h.now)(_, H.numbered)), H.short) }
+        theorem head_size({ k: Nat }, { t, h: Known }, F: Fine(k, t), H: Head(k, t, h)): h.rows.size <= all_names(t) { plus_past(_, _, _, _, along(|n: Nat| h.rows.size <= n + h.now.len(), up_down(k)(_, lt_weak(_, _, big_(F))), numbered_size(k, _, _, h.now)(_, H.numbered)), H.short) }
 
         // Either the loop's start holds again, or there is less to lose.
         theorem round({ k: Nat }, { t, h, u: Known }, wants: Nat → Bool, F: Fine(k, t), H: Head(k, t, h), U: Goes(k, t, u), V: Head(k, t, join(k, wants, t, h, u))): Or<holds_again(k, t, h, join(k, wants, t, h, u)) == true, left_to_lose(k, t, join(k, wants, t, h, u)) < left_to_lose(k, t, h)> {
@@ -1100,7 +1100,7 @@ namespace Places {
             let start: old <= up(k, down(k)(old)) = le_eq_(_, _, up_down(k)(_, lt_weak(_, _, big_(F))).symm);
             let J = ways_meet(k, t.rows, h.rows, u.rows, live_names(k, old, h.now), differ(k, old, h.rows, u.rows, wants, h.now)(u.now, 0));
             let fade: Names_fade(k, old, h.now)(v.now) = names_fade(wants, H.goes.fine.nameless, J, h.now)(u.now, 0, down(k)(old), start);
-            let most: rows_weight(k, old, all_names(t), sources_of(k, t), v.rows) < Succ(rows_most(all_names(t), len(sources_of(k, t)))) = succ_most(_, _, rows_weight_most(k, old, all_names(t), sources_of(k, t), v.rows));
+            let most: rows_weight(k, old, all_names(t), sources_of(k, t), v.rows) < Succ(rows_most(all_names(t), sources_of(k, t).len())) = succ_most(_, _, rows_weight_most(k, old, all_names(t), sources_of(k, t), v.rows));
             match level_names(zero_low(F), h.rows.size, v.rows.size, h.now)(v.now, down(k)(old), start, H.numbered, V.numbered, fade) {
                 falls(less) => Inr(std::num::nat::scaled_lt(_, _, _, _, _, less, most)),
                 stays(e, two) => match level_rows(round_fades(wants, F, H, U, V, two.fst, two.snd), all_names(t), head_size(F, H), and_owners(k, live_names(k, h.rows.size, h.now)), owners_below(k, h.rows.size, _, lt_weak(_, _, big_(H.goes.fine)), live_below(k, h.rows.size, h.now))) {
@@ -1111,19 +1111,19 @@ namespace Places {
         }
 
         theorem enough({ k: Nat }, { t, h: Known }, H: Head(k, t, h)): left_to_lose(k, t, h) < tries(k, t) {
-            let all = Succ(rows_most(all_names(t), len(sources_of(k, t))));
-            let names: names_weight(k, t.rows.size, h.now) < Succ(std::num::nat::mul(len(t.now), 2)) = succ_most(_, _, le_le(_, _, _, names_most(k, t.rows.size, h.now), std::num::nat::mul_le_mono_r(2, _, _, H.short)));
+            let all = Succ(rows_most(all_names(t), sources_of(k, t).len()));
+            let names: names_weight(k, t.rows.size, h.now) < Succ(std::num::nat::mul(t.now.len(), 2)) = succ_most(_, _, le_le(_, _, _, names_most(k, t.rows.size, h.now), std::num::nat::mul_le_mono_r(2, _, _, H.short)));
             along(|n: Nat| left_to_lose(k, t, h) < n, plus_zero_(_), std::num::nat::scaled_lt(_, _, _, 0, all, names, succ_most(_, _, rows_weight_most(k, t.rows.size, all_names(t), sources_of(k, t), h.rows))))
         }
 
-        theorem missing_append(xs, ys: List<Source>, z: Source): Or<missing(xs, z) == false, missing(ys, z) == false> → missing(append(xs, ys), z) == false {
+        theorem missing_append(xs, ys: List<Source>, z: Source): Or<missing(xs, z) == false, missing(ys, z) == false> → missing(xs ++ ys, z) == false {
             match xs {
                 Nil => |h| match h {
                     Inl(no) => impossible_tf(no),
                     Inr(h) => h
                 },
                 Cons(x, xs) with (ih) => |h| match told_bool(same_source(z, x)) {
-                    Inl(yes) => mapped(|b: Bool| Bool::and(Bool::not(b), missing(append(xs, ys), z)), yes),
+                    Inl(yes) => mapped(|b: Bool| Bool::and(Bool::not(b), missing(xs ++ ys, z)), yes),
                     Inr(no) => and_no(_, _, ih(match h {
                         Inr(h) => Inr(h),
                         Inl(h) => Inl(mapped(|b: Bool| Bool::and(Bool::not(b), missing(xs, z)), no).symm.trans(h))
@@ -1143,14 +1143,14 @@ namespace Places {
         }
 
         theorem owners_there(k, j: Nat, t: Rows(), low: j < k): missing(all_sources(k, t), Source::own(j)) == false {
-            Every::kept(|zs: List<Source>| missing(zs, Source::own(j)) == false, |r| append(from_of(r)), |r, zs, h| missing_append(from_of(r), zs, _, Inr(h)), t, _, own_there(k, j, low))
+            Every::kept(|zs: List<Source>| missing(zs, Source::own(j)) == false, |r| List::append(from_of(r)), |r, zs, h| missing_append(from_of(r), zs, _, Inr(h)), t, _, own_there(k, j, low))
         }
 
         // The sources of a table are among those that it names.
         theorem sources_there(k: Nat, t: Rows(), i: Nat, z: Source, h: missing(from_of(row_at(t, i)), z) == false): missing(all_sources(k, t), z) == false {
             let one: (o: Option<Row>) → Native::Table::get(t, i) == o → missing(from_of(row_of(o, i)), z) == false → missing(all_sources(k, t), z) == false = |o| match o {
                 None => |_, h| impossible_tf(h),
-                Some(r) => |e, h| Every::met(|zs: List<Source>| missing(zs, z) == false, |r| append(from_of(r)), |r, zs, h| missing_append(from_of(r), zs, _, Inr(h)), r, |zs| missing_append(from_of(r), zs, _, Inl(h)), t, i, e, _)
+                Some(r) => |e, h| Every::met(|zs: List<Source>| missing(zs, z) == false, |r| List::append(from_of(r)), |r, zs, h| missing_append(from_of(r), zs, _, Inr(h)), r, |zs| missing_append(from_of(r), zs, _, Inl(h)), t, i, e, _)
             };
             one(_)(Refl())(h)
         }

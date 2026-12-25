@@ -17,6 +17,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
 
 // The bits that must be set, and those that may be.
 record AllowedBits {
@@ -116,7 +117,7 @@ namespace VmxSupport {
     fn emptyInstructions(x: VmxSupport) → Bool { Bits::bit(misc(x), 30) }
 
     // Each field of controls.
-    fn controls(x: VmxSupport) → List<Pair<Nat, AllowedBits>> { append(List::map(|f| (f.field, AllowedBits::ofHalves(x.capability(if hasTrueMsrs(x) { f.trueMsr } else { f.msr }))), Default1Field::all), [(Vmcs::secondaryControls, AllowedBits::ofHalves(x.capability(VmxMsr::secondary))), (Vmcs::functionControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::functions))), (Vmcs::tertiaryControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::tertiary))), (Vmcs::secondaryExitControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::secondaryExit)))]) }
+    fn controls(x: VmxSupport) → List<Pair<Nat, AllowedBits>> { List::map(|f| (f.field, AllowedBits::ofHalves(x.capability(if hasTrueMsrs(x) { f.trueMsr } else { f.msr }))), Default1Field::all) ++ [(Vmcs::secondaryControls, AllowedBits::ofHalves(x.capability(VmxMsr::secondary))), (Vmcs::functionControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::functions))), (Vmcs::tertiaryControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::tertiary))), (Vmcs::secondaryExitControls, AllowedBits(required = bv(0, 64), allowed = x.capability(VmxMsr::secondaryExit)))] }
 
     fn allows(x: VmxSupport, c: VmxControl) → Bool { List::all(Cons(c, Option::getD(List::lookup(c.field, VmxControl::activators), Nil)), |d| Option::any(|y| Bits::bit(y.allowed, d.bit), List::lookup(d.field, controls(x)))) }
 

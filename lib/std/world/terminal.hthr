@@ -341,7 +341,7 @@ namespace Someone {
         Ok(())
     }
 
-    fn sees(self: Someone, question: Text) → Bool { drop(self.screen, index_sub(len(self.screen), len(question))) = question }
+    fn sees(self: Someone, question: Text) → Bool { self.screen.drop(index_sub(self.screen.len(), question.len())) = question }
 
     fn line(self: &mut Someone) → Result<Option<Text>, Error> {
         match self.answers {
@@ -354,14 +354,14 @@ namespace Someone {
         }
     }
 
-    theorem less(someone: Someone): Line::Less(λ someone => len(someone.answers), someone, line(someone)) {
+    theorem less(someone: Someone): Line::Less(λ someone => someone.answers.len(), someone, line(someone)) {
         match someone {
             Someone::mk(answers, screen, said) => match answers {
                 Nil => (),
                 Cons((question, answer), rest) => {
                     rw(line);
                     match sees(Someone { answers: Cons((question, answer), rest), screen: screen, said: said }, question) {
-                        true => below_next(len(rest)),
+                        true => below_next(rest.len()),
                         false => (),
                     }
                 },
@@ -389,7 +389,7 @@ instance Write<Someone> { write := Someone::write }
 
 instance Terminal<Someone> {
     line := Someone::line,
-    left := λ someone => len(someone.answers),
+    left := λ someone => someone.answers.len(),
     less := Someone::less,
     quiet := λ _ _ => le_refl(_)
 }

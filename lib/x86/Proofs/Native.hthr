@@ -70,9 +70,9 @@ namespace Native {
 
     theorem and_false(b: Bool): (b && false) == false { by ground() }
 
-    theorem append_nil<A>(xs: List<A>): append(xs, Nil) == xs { std::data::list::list::append_nil(xs) }
+    theorem append_nil<A>(xs: List<A>): xs ++ Nil == xs { std::data::list::list::append_nil(xs) }
 
-    theorem append_assoc<A>(xs, ys, zs: List<A>): append(append(xs, ys), zs) == append(xs, append(ys, zs)) { std::data::list::list::append_assoc(xs, ys, zs) }
+    theorem append_assoc<A>(xs, ys, zs: List<A>): (xs ++ ys) ++ zs == xs ++ ys ++ zs { std::data::list::list::append_assoc(xs, ys, zs) }
 
     theorem leb_iff(a, b: Nat): Pair<ble(a, b) == true → Le(a, b), Le(a, b) → ble(a, b) == true> { (|h| le_of_leb(a, b, h), |h| by ground()) }
 

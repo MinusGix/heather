@@ -97,6 +97,8 @@ pub struct Form {
     pub equation: Option<u32>,
     /// The symbol it was declared with, as in `fn pow as ^(…)`.
     pub notation: Option<String>,
+    /// How it is called, if it is a function.
+    pub called: Option<Called>,
 }
 
 /// What importers have to know about a declaration and only its elaboration
@@ -364,6 +366,7 @@ impl Module {
             if form.private { m.private.insert(id); }
             if let Some(symbol) = &form.notation { m.import_notation(symbol, id); }
             if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }
+            if let Some(called) = form.called { m.called.insert(id, called); }
             if let Some(after) = form.equation { m.equations.insert(id, id + after); }
             Ok(())
         }).map_err(|e| *e)

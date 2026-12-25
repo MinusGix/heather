@@ -24,7 +24,7 @@ fn twice(a: Result<u64, u8>, b: Result<u64, u8>, limit: u64) → Result<u64, u8>
 fn twice::native → Native(twice) { by read }
 
 // The loop ends with the function.
-fn find(xs: List<u8>, n: u64, c: u8, fits: n.toNat() = len(xs)) → Option<u64> {
+fn find(xs: List<u8>, n: u64, c: u8, fits: n.toNat() = xs.len()) → Option<u64> {
     let mut i: u64 := 0;
     for x in xs {
         if x == c {
@@ -71,7 +71,7 @@ fn steps::native → Native(steps) { by read }
 
 // Also out of a loop in a function that is lent a thing. What comes back then has the thing in it, so nothing can hold it as
 // a choice, and each way out goes where it leads at once.
-fn dots(out: &mut Output, xs: List<u8>, n: u64, stop: u8, fits: n.toNat() = len(xs)) → Option<u64> {
+fn dots(out: &mut Output, xs: List<u8>, n: u64, stop: u8, fits: n.toNat() = xs.len()) → Option<u64> {
     let mut i: u64 := 0;
     for x in xs {
         if x == stop {

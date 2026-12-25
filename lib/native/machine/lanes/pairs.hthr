@@ -127,7 +127,7 @@ namespace Native {
                 let i := start_of(half_at(q), p) + j;
                 have inside: i < lanes_in(w) := eq_subst_r(λ(m: Nat) => i < m, two_of_each(w, h), start_in(q, p, j, below));
                 have here: mul(k, lanes_in(w)) + i = mul(q, p) + j := cong_fn(λ(m: Nat) => mul(k, m) + i, two_of_each(w, h)).trans(same_lane(p, q, j));
-                Eq::trans(cong_fn(nth((Lanes::both(pair_of(bits(wider(w))), x, y)).items), here), nth_pairwise(pair_of(bits(wider(w))), x.items, y.items, mul(k, lanes_in(w)) + i, e(k, half_less(q, count, less))(i, inside), g(k, half_less(q, count, less))(i, inside)).trans(cong_fn(λ v => Some(v), pair_lane(half_at(q), w, h, _, _, j, below).symm)))
+                Eq::trans(cong_fn(List::get((Lanes::both(pair_of(bits(wider(w))), x, y)).items), here), nth_pairwise(pair_of(bits(wider(w))), x.items, y.items, mul(k, lanes_in(w)) + i, e(k, half_less(q, count, less))(i, inside), g(k, half_less(q, count, less))(i, inside)).trans(cong_fn(λ v => Some(v), pair_lane(half_at(q), w, h, _, _, j, below).symm)))
             })
         }
 

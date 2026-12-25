@@ -182,7 +182,7 @@ namespace Layout {
 }
 
 namespace Field {
-    theorem apart_from_nth(f: Field, others: List<Field>): ApartFrom(f, others) → (i: Nat) → (g: Field) → nth(others, i) == Some(g) → Apart(f, g) {
+    theorem apart_from_nth(f: Field, others: List<Field>): ApartFrom(f, others) → (i: Nat) → (g: Field) → others.get(i) == Some(g) → Apart(f, g) {
         match others {
             Nil => |h: Unit, i: Nat, g: Field, e: None<Field> == Some(g)| Option::none_ne_some(g, e, Apart(f, g)),
             Cons(a, rest) with (ih) => |h: ApartFrom(f, Cons(a, rest)), i: Nat| match i {
@@ -249,7 +249,7 @@ namespace Layout {
         }
     }
 
-    theorem fits_within(whole: Layout, fields: List<Field>): Fits(whole, fields) → (i: Nat) → (f: Field) → nth(fields, i) == Some(f) → Field::Within(f, whole) {
+    theorem fits_within(whole: Layout, fields: List<Field>): Fits(whole, fields) → (i: Nat) → (f: Field) → fields.get(i) == Some(f) → Field::Within(f, whole) {
         match fields {
             Nil => |h: Unit, i: Nat, f: Field, e: None<Field> == Some(f)| Option::none_ne_some(f, e, Field::Within(f, whole)),
             Cons(a, rest) with (ih) => |h: Fits(whole, Cons(a, rest)), i: Nat| match i {
@@ -259,22 +259,22 @@ namespace Layout {
         }
     }
 
-    theorem fits_apart_ordered(whole: Layout, fields: List<Field>): Fits(whole, fields) → (i, d: Nat) → (f, g: Field) → nth(fields, i) == Some(f) → nth(fields, Succ(i) + d) == Some(g) → Field::Apart(f, g) {
+    theorem fits_apart_ordered(whole: Layout, fields: List<Field>): Fits(whole, fields) → (i, d: Nat) → (f, g: Field) → fields.get(i) == Some(f) → fields.get(Succ(i) + d) == Some(g) → Field::Apart(f, g) {
         match fields {
             Nil => |h: Unit, i, d: Nat, f, g: Field, e: None<Field> == Some(f), p: None<Field> == Some(g)| Option::none_ne_some(f, e, Field::Apart(f, g)),
             Cons(a, rest) with (ih) => |h: Fits(whole, Cons(a, rest)), i: Nat| match i {
-                Zero => |d: Nat, f, g: Field, e: Some(a) == Some(f), p: nth(rest, d) == Some(g)| J(|x: Field, q: a == x| Field::Apart(x, g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option::some_inj(a, f, e)),
+                Zero => |d: Nat, f, g: Field, e: Some(a) == Some(f), p: rest.get(d) == Some(g)| J(|x: Field, q: a == x| Field::Apart(x, g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option::some_inj(a, f, e)),
                 Succ(k) => ih(h.right.right, k),
             },
         }
     }
 
-    theorem fits_apart_lt(whole: Layout, fields: List<Field>, fits: Fits(whole, fields), i, k: Nat, f, g: Field, a: nth(fields, i) == Some(f), b: nth(fields, k) == Some(g), h: i < k): Field::Apart(f, g) {
+    theorem fits_apart_lt(whole: Layout, fields: List<Field>, fits: Fits(whole, fields), i, k: Nat, f, g: Field, a: fields.get(i) == Some(f), b: fields.get(k) == Some(g), h: i < k): Field::Apart(f, g) {
         let d := sub(k, Succ(i));
-        fits_apart_ordered(whole, fields, fits, i, d, f, g, a, J(|n: Nat, e: k == n| nth(fields, n) == Some(g), b, le_add(Succ(i), k, h).symm))
+        fits_apart_ordered(whole, fields, fits, i, d, f, g, a, J(|n: Nat, e: k == n| fields.get(n) == Some(g), b, le_add(Succ(i), k, h).symm))
     }
 
-    theorem fits_apart(whole: Layout, fields: List<Field>, fits: Fits(whole, fields), i, k: Nat, f, g: Field, a: nth(fields, i) == Some(f), b: nth(fields, k) == Some(g), distinct: ¬(i == k)): Field::Apart(f, g) {
+    theorem fits_apart(whole: Layout, fields: List<Field>, fits: Fits(whole, fields), i, k: Nat, f, g: Field, a: fields.get(i) == Some(f), b: fields.get(k) == Some(g), distinct: ¬(i == k)): Field::Apart(f, g) {
         match lt_trichotomy(i, k) {
             Inl(below) => fits_apart_lt(whole, fields, fits, i, k, f, g, a, b, below),
             Inr(rest) => match rest {

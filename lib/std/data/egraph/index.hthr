@@ -2,7 +2,7 @@
 // each parent once even when several children share a class.
 import self::core;
 
-fn eg_members<Op, R>(g: EGraph<Op, R>, c: Nat) → List<Nat> { filter(eg_node_ids(g), eg_same_class(g, c)) }
+fn eg_members<Op, R>(g: EGraph<Op, R>, c: Nat) → List<Nat> { eg_node_ids(g).filter(eg_same_class(g, c)) }
 
 fn eg_uses<Op, R>(g: EGraph<Op, R>, classes: List<Nat>, i: Nat) → Bool {
     match eg_node(g, i) {
@@ -11,10 +11,10 @@ fn eg_uses<Op, R>(g: EGraph<Op, R>, classes: List<Nat>, i: Nat) → Bool {
     }
 }
 
-fn eg_parents<Op, R>(g: EGraph<Op, R>, classes: List<Nat>) → List<Nat> { filter(eg_node_ids(g), eg_uses(g, classes)) }
+fn eg_parents<Op, R>(g: EGraph<Op, R>, classes: List<Nat>) → List<Nat> { eg_node_ids(g).filter(eg_uses(g, classes)) }
 
 theorem eg_member_class<Op, R>(g: EGraph<Op, R>, c, i: Nat, h: Mem(i, eg_members(g, c))): eg_find(g, c) == eg_find(g, i) { same_sound(eg_find(g, c), eg_find(g, i), mem_filter_holds(eg_node_ids(g), i, eg_same_class(g, c), h)) }
 
 theorem eg_parent_uses<Op, R>(g: EGraph<Op, R>, classes: List<Nat>, i: Nat, h: Mem(i, eg_parents(g, classes))): eg_uses(g, classes, i) == true { mem_filter_holds(eg_node_ids(g), i, eg_uses(g, classes), h) }
 
-theorem eg_parents_bound<Op, R>(g: EGraph<Op, R>, classes: List<Nat>): len(eg_parents(g, classes)) <= eg_size(g) { le_cast(len(eg_parents(g, classes)), len(eg_parents(g, classes)), len(eg_node_ids(g)), eg_size(g), Refl(), len_range(eg_size(g)), len_filter(eg_node_ids(g), eg_uses(g, classes))) }
+theorem eg_parents_bound<Op, R>(g: EGraph<Op, R>, classes: List<Nat>): eg_parents(g, classes).len() <= eg_size(g) { le_cast(eg_parents(g, classes).len(), eg_parents(g, classes).len(), eg_node_ids(g).len(), eg_size(g), Refl(), len_range(eg_size(g)), len_filter(eg_node_ids(g), eg_uses(g, classes))) }

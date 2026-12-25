@@ -10,7 +10,7 @@ fn class → List<u8> { number().table().class }
 
 fn next → List<u16> { number().table().next }
 
-fn grep_count(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 { count_lines(class(), next(), 4, xs, n, fits) }
+fn grep_count(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 { count_lines(class(), next(), 4, xs, n, fits) }
 
 // The lines are those with the pattern in them, and no other: `Regex::grep_iff`.
-theorem grep_count_is(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)): (grep_count(xs, n, fits)).toNat() = len(number().grep(take(xs, n.toNat()))) { number().count_is(Refl(), 4, Refl(), xs, n, fits) }
+theorem grep_count_is(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()): (grep_count(xs, n, fits)).toNat() = number().grep(xs.take(n.toNat())).len() { number().count_is(Refl(), 4, Refl(), xs, n, fits) }

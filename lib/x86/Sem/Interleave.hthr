@@ -8,6 +8,7 @@ import x86::Config::Choice;
 import x86::Init::Basic;
 import x86::Machine::Prog;
 import x86::Std::List;
+import x86::Std::List::{ List::drop, List::take };
 
 namespace Prog {
     // Whether to reorder `xs`, asked only if it has two elements or more.
@@ -20,7 +21,7 @@ namespace Prog {
             Cons(a, rest) => {
                 let later <- reorder(passes, rest);
                 let i <- Prog::anyUpTo(List::length(List::takeWhile(|x| passes(x, a), later)));
-                Prog::pure(append(List::take(i, later), Cons(a, List::drop(i, later))))
+                Prog::pure(List::take(i, later) ++ Cons(a, List::drop(i, later)))
             }
         }
     }

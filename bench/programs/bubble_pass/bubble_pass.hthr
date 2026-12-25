@@ -2,7 +2,7 @@
 import std::word;
 import std::data::list::buffer;
 
-fn bubble_pass(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) → List<u32> {
+fn bubble_pass(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len(), some: 0 < n) → List<u32> {
     let mut a = Buffer::mk(xs, fits);
     for i in n - 1 {
         let x = a[i];
@@ -16,7 +16,7 @@ fn bubble_pass(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) �
 }
 
 // The same, with both words stored in every round.
-fn bubble_pass_always(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs), some: 0 < n) → List<u32> {
+fn bubble_pass_always(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len(), some: 0 < n) → List<u32> {
     let mut a = Buffer::mk(xs, fits);
     for i in n - 1 {
         let x = a[i];

@@ -183,7 +183,7 @@ theorem below_or_not(i, n: u64): i < n ∨ ¬(i < n) { if h: i < n { Inl(h) } el
 
 // # What the changes do to the slots
 namespace Rows({ n: u64 }) {
-    theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n): (Rows::write(r, i, Some(w), h, k, v)).slots() = replace(r.slots(), i.toNat(), entry(h, k, v)) { Condition::if_rule(λ(after: Rows(n)) => after.slots() = replace(r.slots(), i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low))) }
+    theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n): (Rows::write(r, i, Some(w), h, k, v)).slots() = r.slots().replace(i.toNat(), entry(h, k, v)) { Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().replace(i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low))) }
 
     theorem write_past(r: Rows(n), i, w, h, k, v: u64, past: ¬(i < n)): Rows::write(r, i, Some(w), h, k, v) = r { if low: i < n { false_elim(past(low)) } else { Refl() } }
 

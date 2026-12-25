@@ -103,7 +103,7 @@ namespace Native {
                 runs: Through(L, cs)(s, Places::State::mk(regs, s.tree)),
                 kept: Kept_from(regs, to, us, vs),
                 low: (n: Nat) → n < to → regs(n) == s.regs(n),
-                high: (n: Nat) → to + len(us) <= n → regs(n) == s.regs(n)
+                high: (n: Nat) → to + us.len() <= n → regs(n) == s.regs(n)
             }
 
             theorem elsewhere(regs, old: Nat → Places::Cell, d: Nat, h: Or<Exists<Places::Cell>(|c| regs == Places::set(old, d, c)), regs == old>, n: Nat, no: n == d → Empty): regs(n) == old(n) {
@@ -162,7 +162,7 @@ namespace Native {
                                     rw(Places::mapped(rest.regs, one_on(to, i)));
                                     rest.kept(i, v, h)
                                 }
-                            }, |n, low| rest.low(n, still_less(n, to, low)).trans(elsewhere(one.regs, s.regs, to, one.others, n, |e| not_here(n, to, low, e))), |n, high| rest.high(n, less_after(n, to, len(us), high)).trans(elsewhere(one.regs, s.regs, to, one.others, n, |e| not_first(n, to, len(us), high, e))))
+                            }, |n, low| rest.low(n, still_less(n, to, low)).trans(elsewhere(one.regs, s.regs, to, one.others, n, |e| not_here(n, to, low, e))), |n, high| rest.high(n, less_after(n, to, us.len(), high)).trans(elsewhere(one.regs, s.regs, to, one.others, n, |e| not_first(n, to, us.len(), high, e))))
                         }
                     }
                 }

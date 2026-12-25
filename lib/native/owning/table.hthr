@@ -568,7 +568,7 @@ namespace Places {
         }
 
         // A row at the end of one way, with the names of after.
-        fn seen(n: Nat, gave: List<Pair<Nat, Nat>>, near: List<Near>) → List<Near> { append(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), cut(n, near)) }
+        fn seen(n: Nat, gave: List<Pair<Nat, Nat>>, near: List<Near>) → List<Near> { each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave) ++ cut(n, near) }
 
         fn give_each(k, n: Nat, a, b: Rows(), rs: List<Pair<Nat, Nat>>) → Rows() → List<Pair<Nat, Nat>> → List<Pair<Nat, Nat>> → Joined {
             match rs {
@@ -631,7 +631,7 @@ namespace Places {
         fn of_lent(k: Nat, t: Rows(), c: Call, says: Nat → Says) → Nat → List<Near> {
             |m| match m {
                 Zero => Nil,
-                Succ(j) with (ih) => append(each(|i: Nat| Near::mk(i, says(j)), homes_of(k, t, c, j)), ih)
+                Succ(j) with (ih) => each(|i: Nat| Near::mk(i, says(j)), homes_of(k, t, c, j)) ++ ih
             }
         }
 
@@ -667,7 +667,7 @@ namespace Places {
                     let l = up(count(c), b.snd);
                     let x = result(k, t, c, end, l);
                     let near = near_of(row_at(end, l));
-                    ih(enter(k, v, Use::none, usable(x), is_mine(x), kind_in(x), append(each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave), near_of(x)), from_of(x)), Cons((v.size, l), gave))
+                    ih(enter(k, v, Use::none, usable(x), is_mine(x), kind_in(x), each(|e: Pair<Nat, Nat>| Near::mk(e.fst, about(near, e.snd)), gave) ++ near_of(x), from_of(x)), Cons((v.size, l), gave))
                 }
             }
         }
@@ -713,10 +713,10 @@ namespace Places {
 
         // The references that the routine uses: what is passed, and those that are lent and not only
         // go along.
-        fn sent_regs(c: Call, how: Nat → Way) → List<Nat> { append(c.passed, lent_open(c.lent)(|j| takes_turn(how(j)))) }
+        fn sent_regs(c: Call, how: Nat → Way) → List<Nat> { c.passed ++ lent_open(c.lent)(|j| takes_turn(how(j))) }
 
         // They come after the owners from which something is lent, so that those are used last.
-        fn turns(k: Nat, t: Rows(), c: Call, how: Nat → Way) → List<Nat> { append(lent_owners(k, t, c)(k), each(up(k), sent_regs(c, how))) }
+        fn turns(k: Nat, t: Rows(), c: Call, how: Nat → Way) → List<Nat> { lent_owners(k, t, c)(k) ++ each(up(k), sent_regs(c, how)) }
 
         // ### Two places that may be the same memory
         // That is allowed if both are lent for reading. Two names of the routine may be the same

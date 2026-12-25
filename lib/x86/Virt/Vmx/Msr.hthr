@@ -61,7 +61,7 @@ namespace VmxGuest {
         let toSelf = if beq(Bits::field(v, 4, 4), 0) { Sem::pure(VmxGuest::owing(g, VmxExit::apicWrite, VirtualApic::selfIpi)) } else { VmxGuest::virtualizeSelfIpi(g, Bits::slice(v, 0, 8)) };
         {
             let toOther = VmxGuest::sendToOther(g, false, Bits::slice(v, 0, 32), Bits::field(v, 32, 32));
-            append(Cons((VirtualApic::tpr, (bv(0xFF, 64), VmxGuest::virtualizeTpr(g))), if VmxGuest::delivers(g) { [(VirtualApic::eoi, (bv(0, 64), VmxGuest::virtualizeEoi(g))), (VirtualApic::selfIpi, (bv(0xFF, 64), toSelf))] } else { Nil }), if Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) { [(VirtualApic::icrLow, (ApicMsr::icrBits, toOther))] } else { Nil })
+            Cons((VirtualApic::tpr, (bv(0xFF, 64), VmxGuest::virtualizeTpr(g))), if VmxGuest::delivers(g) { [(VirtualApic::eoi, (bv(0, 64), VmxGuest::virtualizeEoi(g))), (VirtualApic::selfIpi, (bv(0xFF, 64), toSelf))] } else { Nil }) ++ (if Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) { [(VirtualApic::icrLow, (ApicMsr::icrBits, toOther))] } else { Nil })
         }
     }
 

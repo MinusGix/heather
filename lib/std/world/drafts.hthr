@@ -57,7 +57,7 @@ class Safe<D: Drafts<F>, F: Writes> {
 fn is_named(name: Text, file: Pair<Text, Text>) → Bool { file.fst == name }
 
 namespace Disk {
-    fn held(disk: Disk, name: Text) → List<Text> { map(filter(disk.files, is_named(name)), λ file => file.snd) }
+    fn held(disk: Disk, name: Text) → List<Text> { disk.files.filter(is_named(name)).map(λ file => file.snd) }
 
     fn place(disk: &mut Disk, draft, name: Text) → Result<Unit, Error> {
         disk.files := Cons((name, draft), disk.files);

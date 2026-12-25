@@ -42,6 +42,8 @@ import x86::Virt::Common;
 import x86::Virt::Rights;
 import x86::Virt::Svm::Branch;
 import x86::Virt::Svm::Slot;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::zip };
 
 namespace Vmcb {
     fn slotsIf(b: Bool, xs: List<Vmcb::Slot>) → List<Vmcb::Slot> { if b { xs } else { Nil } }
@@ -60,7 +62,7 @@ namespace Vmcb {
     // The registers that VMRUN and #VMEXIT exchange under the controls `v`.
     fn exchanged(v: Vmcb) → Sem(List<Vmcb::Slot>) {
         let r <- Sem::regs;
-        Sem::pure(append(append(append(append(append(append(append(append(Vmcb::segmentSlots(Save::cs, Virt::system(r.cs), Vmcb::codeAttributes(r)), List::flatMap(Vmcb::dataSlots, [(Save::es, r.es), (Save::ss, r.ss), (Save::ds, r.ds)])), Vmcb::tableSlots(Save::gdtr, r.gdtr)), Vmcb::tableSlots(Save::idtr, r.idtr)), Cons(Vmcb::Slot(offset = Save::cpl, bytes = 1, value = Bits::zext(64, r.cpl)), Vmcb::words([(Save::efer, Efer::toBits(r.efer)), (Save::cr0, Cr0::toBits(r.cr0)), (Save::cr2, r.cr2), (Save::cr3, Cr3::toBits(r.cr3)), (Save::cr4, Cr4::toBits(r.cr4)), (Save::dr6, Dr6::toBits(r.debug.dr6)), (Save::dr7, Dr7::toBits(r.debug.dr7)), (Save::rflags, Regs::rflags(r)), (Save::rip, r.rip), (Save::rsp, Table::get(r.gpr, Gpr::rsp)), (Save::rax, Table::get(r.gpr, Gpr::rax))]))), slotsIf(CpuModel::has((<- Sem::cpu), Feature::cetSs), Vmcb::words([(Save::sCet, CetControl::toBits(r.cet.kernel)), (Save::ssp, r.ssp), (Save::isstAddr, r.cet.isstAddr)]))), slotsIf(Vmcb::nests(v), Vmcb::words([(Save::pat, r.pat)]))), (<- branchSlots(v))), (<- speculation)))
+        Sem::pure((((((((Vmcb::segmentSlots(Save::cs, Virt::system(r.cs), Vmcb::codeAttributes(r)) ++ List::flatMap(Vmcb::dataSlots, [(Save::es, r.es), (Save::ss, r.ss), (Save::ds, r.ds)])) ++ Vmcb::tableSlots(Save::gdtr, r.gdtr)) ++ Vmcb::tableSlots(Save::idtr, r.idtr)) ++ Cons(Vmcb::Slot(offset = Save::cpl, bytes = 1, value = Bits::zext(64, r.cpl)), Vmcb::words([(Save::efer, Efer::toBits(r.efer)), (Save::cr0, Cr0::toBits(r.cr0)), (Save::cr2, r.cr2), (Save::cr3, Cr3::toBits(r.cr3)), (Save::cr4, Cr4::toBits(r.cr4)), (Save::dr6, Dr6::toBits(r.debug.dr6)), (Save::dr7, Dr7::toBits(r.debug.dr7)), (Save::rflags, Regs::rflags(r)), (Save::rip, r.rip), (Save::rsp, Table::get(r.gpr, Gpr::rsp)), (Save::rax, Table::get(r.gpr, Gpr::rax))]))) ++ slotsIf(CpuModel::has((<- Sem::cpu), Feature::cetSs), Vmcb::words([(Save::sCet, CetControl::toBits(r.cet.kernel)), (Save::ssp, r.ssp), (Save::isstAddr, r.cet.isstAddr)]))) ++ slotsIf(Vmcb::nests(v), Vmcb::words([(Save::pat, r.pat)]))) ++ (<- branchSlots(v))) ++ (<- speculation))
     }
 
     // The places of the stack of branch records. Older processors may keep samples of branches in any
@@ -69,7 +71,7 @@ namespace Vmcb {
         let places: Nat → Nat → List<Vmcb::Slot> = |first, count| Vmcb::words(List::map(|x| (first + (8 * x), bv(0, 64)), List::range(count)));
         {
             let later = places(Save::debugExtnCtl, (Address::pageBytes - Save::debugExtnCtl) / 8);
-            if CpuModel::has(c, Feature::lbrStack) { append(places(Save::debugExtnCtl, 1), places(Save::branchStack, 33)) } else { List::filter(|x| bne(x.offset, Save::specCtrl), later) }
+            if CpuModel::has(c, Feature::lbrStack) { places(Save::debugExtnCtl, 1) ++ places(Save::branchStack, 33) } else { List::filter(|x| bne(x.offset, Save::specCtrl), later) }
         }
     }
 
@@ -149,7 +151,7 @@ namespace Vmcb {
     // The MSRs that VMLOAD and VMSAVE move, in the order of the block.
     fn syscallMsrs → List<Pair<SyscallMsr, Nat>> { List::zipIdx([SyscallMsr::star, SyscallMsr::lstar, SyscallMsr::cstar, SyscallMsr::fmask, SyscallMsr::kernelGsBase, SyscallMsr::sysenterCs, SyscallMsr::sysenterEsp, SyscallMsr::sysenterEip]) }
 
-    fn vmsaveSlots(r: Regs) → List<Vmcb::Slot> { append(append(append(List::flatMap(Vmcb::dataSlots, [(Save::fs, r.fs), (Save::gs, r.gs)]), Vmcb::segmentSlots(Save::ldtr, r.ldtr, Vmcb::pack(r.ldtr.accessRights))), Vmcb::segmentSlots(Save::tr, r.tr.toSystemSegment, Vmcb::pack(r.tr.accessRights))), Vmcb::words(List::map(|x| (Save::star + (8 * x.snd), SyscallMsr::read(r, x.fst)), syscallMsrs))) }
+    fn vmsaveSlots(r: Regs) → List<Vmcb::Slot> { ((List::flatMap(Vmcb::dataSlots, [(Save::fs, r.fs), (Save::gs, r.gs)]) ++ Vmcb::segmentSlots(Save::ldtr, r.ldtr, Vmcb::pack(r.ldtr.accessRights))) ++ Vmcb::segmentSlots(Save::tr, r.tr.toSystemSegment, Vmcb::pack(r.tr.accessRights))) ++ Vmcb::words(List::map(|x| (Save::star + (8 * x.snd), SyscallMsr::read(r, x.fst)), syscallMsrs)) }
 
     fn execVmsave(a: PAddr) → Sem(Unit) {
         let r <- Sem::regs;

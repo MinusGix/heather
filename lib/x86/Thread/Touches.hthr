@@ -47,6 +47,7 @@ import x86::Thread::VecSteps;
 import x86::Thread::Arith;
 import x86::Thread::Machine::Lists::{ self_nat };
 import x86::Insn::General::Arithmetic;
+import x86::Init::Basic::{ List::map };
 
 namespace Gprs {
     fn value(g: Gprs, r: Gpr) → Bits(64) {
@@ -196,11 +197,11 @@ namespace Vecs {
 
     theorem first(n: Nat, rest: List<Nat>): among(Cons(n, rest), n) == true { map_eq(|b: Bool| if b { true } else { among(rest, n) }, _, _, self_nat(n)) }
 
-    theorem among_left(xs, ys: List<Nat>, k: Nat, h: among(append(xs, ys), k) == false): among(xs, k) == false {
+    theorem among_left(xs, ys: List<Nat>, k: Nat, h: among(xs ++ ys, k) == false): among(xs, k) == false {
         match xs generalizing (h) {
             Nil => Refl(),
             Cons(n, rest) => {
-                have either: (b: Bool) → (if b { true } else { among(append(rest, ys), k) }) == false → (if b { true } else { among(rest, k) }) == false = |b| match b {
+                have either: (b: Bool) → (if b { true } else { among(rest ++ ys, k) }) == false → (if b { true } else { among(rest, k) }) == false = |b| match b {
                     true => |h| h,
                     false => |h| among_left(rest, ys, k, h)
                 };
@@ -209,11 +210,11 @@ namespace Vecs {
         }
     }
 
-    theorem among_right(xs, ys: List<Nat>, k: Nat, h: among(append(xs, ys), k) == false): among(ys, k) == false {
+    theorem among_right(xs, ys: List<Nat>, k: Nat, h: among(xs ++ ys, k) == false): among(ys, k) == false {
         match xs generalizing (h) {
             Nil => h,
             Cons(n, rest) => {
-                have either: (b: Bool) → (if b { true } else { among(append(rest, ys), k) }) == false → among(ys, k) == false = |b| match b {
+                have either: (b: Bool) → (if b { true } else { among(rest ++ ys, k) }) == false → among(ys, k) == false = |b| match b {
                     true => |h| impossible_tf(h),
                     false => |h| among_right(rest, ys, k, h)
                 };
@@ -306,11 +307,11 @@ namespace Touched {
 }
 
 namespace Gprs {
-    theorem among_left(xs, ys: List<Gpr>, k: Nat, h: among(append(xs, ys), k) == false): among(xs, k) == false {
+    theorem among_left(xs, ys: List<Gpr>, k: Nat, h: among(xs ++ ys, k) == false): among(xs, k) == false {
         match xs generalizing (h) {
             Nil => Refl(),
             Cons(x, rest) => {
-                have either: (b: Bool) → (if b { true } else { among(append(rest, ys), k) }) == false → (if b { true } else { among(rest, k) }) == false = |b| match b {
+                have either: (b: Bool) → (if b { true } else { among(rest ++ ys, k) }) == false → (if b { true } else { among(rest, k) }) == false = |b| match b {
                     true => |h| h,
                     false => |h| among_left(rest, ys, k, h)
                 };
@@ -319,11 +320,11 @@ namespace Gprs {
         }
     }
 
-    theorem among_right(xs, ys: List<Gpr>, k: Nat, h: among(append(xs, ys), k) == false): among(ys, k) == false {
+    theorem among_right(xs, ys: List<Gpr>, k: Nat, h: among(xs ++ ys, k) == false): among(ys, k) == false {
         match xs generalizing (h) {
             Nil => h,
             Cons(x, rest) => {
-                have either: (b: Bool) → (if b { true } else { among(append(rest, ys), k) }) == false → among(ys, k) == false = |b| match b {
+                have either: (b: Bool) → (if b { true } else { among(rest ++ ys, k) }) == false → among(ys, k) == false = |b| match b {
                     true => |h| impossible_tf(h),
                     false => |h| among_right(rest, ys, k, h)
                 };
@@ -335,7 +336,7 @@ namespace Gprs {
 
 namespace Touched {
     // What either of two may change.
-    fn and(a, b: Touched) → Touched { Touched(regs = append(a.regs, b.regs), flags = a.flags || b.flags, mem = a.mem || b.mem, vecs = append(a.vecs, b.vecs)) }
+    fn and(a, b: Touched) → Touched { Touched(regs = a.regs ++ b.regs, flags = a.flags || b.flags, mem = a.mem || b.mem, vecs = a.vecs ++ b.vecs) }
 }
 
 namespace Held {

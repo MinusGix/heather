@@ -27,6 +27,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Instr;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::foldl };
 
 namespace Fetch {
     // Move RIP past the next byte. The answer has it, and the bytes fetched so far from its aligned 8
@@ -116,7 +118,7 @@ namespace Fetch {
             next(k) => {
                 match (<- nextByte(Nil)) {
                     None => rejectOpcode,
-                    Some(x) => rejectAfter(append(seen, [x.fst]), k(x.fst))
+                    Some(x) => rejectAfter(seen ++ [x.fst], k(x.fst))
                 }
             },
             invalid => rejectAny(seen),
@@ -161,7 +163,7 @@ namespace Fetch {
             next(k) => {
                 match (<- nextByte(held)) {
                     None => Sem::pure(None),
-                    Some(x) => fetch(allowed, append(seen, [x.fst]), x.snd, k(x.fst))
+                    Some(x) => fetch(allowed, seen ++ [x.fst], x.snd, k(x.fst))
                 }
             }
         }
