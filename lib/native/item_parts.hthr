@@ -19,7 +19,7 @@ import std::data::list::words;
 import self::value;
 import self::op;
 import self::owning::item_in_word;
-import self::owning::packed::{ Native::Owning::InHeap::item_else, Native::Owning::InHeap::item_put, Native::Owning::InHeap::number_is, Native::Owning::InHeap::per, Native::Owning::InHeap::whole_item, Native::Owning::InHeap::whole_put };
+import self::owning::packed::{ Native::Owning::InHeap::item_else, Native::Owning::InHeap::item_put, Native::Owning::InHeap::number_is, Native::Owning::InHeap::whole_item, Native::Owning::InHeap::whole_put };
 
 namespace Native {
     theorem some_per(w: Width): 0 < Owning::InHeap::per(w) {
@@ -33,16 +33,9 @@ namespace Native {
 
     // ## One item
 
-    fn item_nth(w: Width, ws: List<u64>, i: ℕ) → BitVec(bits(w)) {
-        Owning::InHeap::item_in(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::ofNat(i % Owning::InHeap::per(w)))
-    }
-
     fn put_nth(w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w))) → List<u64> {
         ws.replace(i / Owning::InHeap::per(w), Owning::InHeap::with_item(w, word_at(ws, i / Owning::InHeap::per(w)), BitVec::ofNat(i % Owning::InHeap::per(w)), x))
     }
-
-    // How many items lie in `n` words.
-    fn items_in(w: Width, n: ℕ) → ℕ { Owning::InHeap::per(w) * n }
 
     theorem in_whole_words(n: ℕ): items_in(Width::w64, n) = n { mul_left_one(n) }
 
@@ -90,14 +83,6 @@ namespace Native {
     }
 
     // ## A run of them
-
-    fn items_of(w: Width, ws: List<u64>, start, n: ℕ) → List<BitVec(bits(w))> {
-        List::tabulate(n, λ i => item_nth(w, ws, start + i))
-    }
-
-    theorem items_long(w: Width, ws: List<u64>, start, n: ℕ): items_of(w, ws, start, n).len() = n {
-        List::len_tabulate(n, _)
-    }
 
     theorem items_nth(w: Width, ws: List<u64>, start, n, i: ℕ, low: i < n):
         word_at(items_of(w, ws, start, n), i) = item_nth(w, ws, start + i)

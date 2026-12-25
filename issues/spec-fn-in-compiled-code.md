@@ -26,4 +26,4 @@ proof arguments may mention one, as the [design](../docs/language/spec-functions
 a `spec fn` still compiles.
 
 2026-12-24: done. A `spec fn` gets a row in a table of its own, as `register native` does, so a module that imports it knows. The reader refuses to open one, and `by read` to
-make code for one. The test is `wrong_requests_are_refused` in `crates/k1-cli/tests/objects.rs`.
+make code for one. The test is `wrong_requests_are_refused` in `crates/k1-cli/tests/executables.rs`.

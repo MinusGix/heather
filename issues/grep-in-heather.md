@@ -51,7 +51,7 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 - **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends. For a compiled program it is one more equation in [native/text.hthr](../lib/native/text.hthr), for `next_with(word, text)`.
 - **0, 1 or 2:** `main` says which, and a program says which status an error has (`failed` in `Program`).
 
-**It is a program,** 14,732 bytes. `heather build examples/world/hgrep.hthr` makes and proves it from the source as it stands (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/objects.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
+**It is a program,** 14,732 bytes. `heather build examples/world/hgrep.hthr` makes and proves it from the source as it stands (`a_program_finds_the_lines_with_a_word` in `crates/k1-cli/tests/executables_with_files.rs`). It prints what `grep` prints for 3 MB of random lines. [How](../docs/language/outside-world-design.md#hgrep-as-a-program). Next:
 
 - **The output has a page** ([how](output-with-a-page.md)): 127 calls of Linux for those 3 MB, and 6,396 before.
 - **The fast search is in it:** `find_word`, with vector registers. Each routine of [native/lines.hthr](../lib/native/lines.hthr) is one proof: `find_word`, the line around a word, the plain search for a word that is empty or has a newline in it, the next piece of a file, and the loop.

@@ -224,6 +224,7 @@ namespace Native {
                     size(_) => called(b"len", xs),
                     owning(_) => called(b"place", xs),
                     prefix(_) => called(b"take", xs),
+                    run_of(_) => called(b"items", xs),
                     suffix(_) => called(b"drop", xs),
                     known => called(b"known", xs),
                     random => nth_text(xs, 0),

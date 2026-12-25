@@ -32,18 +32,19 @@ const METHODS: &[(&str, &str)] = &[("RawVec::with_room", "RawVec::with_room_seen
 /// The forms that a loop can have, with the theorem for each.
 const LOOPS: &[(&str, &str, &str)] = &[(LOOP, "Loop::each", "Loop::each_from"), (LOOP, "Loop::each_until", "Loop::each_until_from"), (LOOP, "Loop::count", "Loop::count_from"),
     (LOOP, "Loop::count_until", "Loop::count_until_from"), (RANGE, "Loop::count_by", "Loop::count_by_from"), (RANGE, "Loop::count_by_until", "Loop::count_by_until_from"),
-    ("std::core::source", "Source::until", "Source::until_from"), (LOOP, "Loop::repeat", "Loop::repeat_from")];
+    ("std::core::source", "Source::until", "Source::until_from"), (LOOP, "Loop::repeat", "Loop::repeat_from"),
+    (LOOP, "Loop::repeat_until", "Loop::repeat_until_seen")];
 
 impl crate::Module {
     /// What `through` takes from the library, for a driver that loads on demand.
     pub fn through_names() -> impl Iterator<Item = String> {
         METHODS.iter().flat_map(|m| [m.0, m.1]).chain(["RawVec", "RawVec::view"]).map(|name| format!("{RAW}::{name}"))
             .chain(LOOPS.iter().flat_map(|l| [format!("{}::{}", l.0, l.1), format!("{THROUGH}::{}", l.2)]))
-            .chain(["Leaving::through", "Condition::choose_through", "Bool::split_through"].map(|name| format!("{THROUGH}::{name}")))
+            .chain(["Leaving::through", "Condition::choose_through", "Bool::split_through", "Lower::seen", "Lower::same"].map(|name| format!("{THROUGH}::{name}")))
             .chain(["Pair", "Pair::mk"].map(|name| format!("{PAIR}::{name}")))
             .chain([format!("{VEC}::Vec"), format!("{VEC}::Vec::mk"), format!("{}::{}", BOOL.0, BOOL.1), format!("{LOGIC}::And"), format!("{LOGIC}::Or")])
             .chain([(OPTION, "Option"), (RESULT, "Result")].into_iter().flat_map(|(home, of)| [format!("{home}::{of}"), format!("{home}::{of}::map")]))
-            .chain(["Loop::run", "Leaving", "Condition::choose"].map(|name| format!("{LOOP}::{name}")))
+            .chain(["Loop::run", "Leaving", "Lower", "Condition::choose"].map(|name| format!("{LOOP}::{name}")))
     }
 }
 
@@ -57,7 +58,7 @@ impl Elab<'_, '_> {
         let goal = self.a.whnf(self.module, goal, d)?;
         let N::Id(_, raw, plain) = self.a.get(goal) else { return Err(err("`through` proves that two programs give the same")) };
         self.a.fuel = crate::CERTIFICATE_GAS;
-        let proof = Through { el: &mut *self, d, known: HashMap::default(), partners: HashMap::default(), tidy: HashMap::default(), rows: HashMap::default(), depth: 0 }.same(raw, plain)?;
+        let proof = Through { el: &mut *self, d, known: HashMap::default(), partners: HashMap::default(), lowers: HashMap::default(), tidy: HashMap::default(), rows: HashMap::default(), depth: 0 }.same(raw, plain)?;
         let proof = self.a.zonk(proof)?;
         Ok(proof)
     }
@@ -70,6 +71,9 @@ struct Through<'e, 'a, 'b> {
     known: HashMap<(usize, Local, Local), Local>,
     /// The types of the program that have a second one with room, by that one.
     partners: HashMap<u32, u32>,
+    /// `Lower<S>(down, s)` is what a round of a `while` with a way out goes on with. This is the one of the other program, by
+    /// how many variables there are and this one.
+    lowers: HashMap<(usize, Local), Local>,
     tidy: HashMap<Local, Local>,
     rows: HashMap<Vec<L>, u32>,
     depth: usize,
@@ -157,6 +161,18 @@ impl Through<'_, '_, '_> {
             })?;
             return self.put(N::Lam(ty, body)).map(Some)
         }
+        if self.is(head, LOOP, "Lower") {
+            // If it is the same in both programs, there is nothing to do.
+            let own = self.tidy(ty)?;
+            let Some(&plain) = self.lowers.get(&(self.el.ctx.len(), own)) else { return Ok(None) };
+            let to = self.el.a.head_args(plain).1;
+            let (m, _) = self.function(args[0])?;
+            let seen = self.made(THROUGH, "Lower::seen", &[args[0], to[0], args[1], args[2], to[1], to[2], m])?;
+            let less = self.next_domain(seen)?;
+            let less = self.gets_lower(less)?;
+            let body = self.under(ty, |t| { let (seen, less, l) = (t.shift(seen, 1)?, t.shift(less, 1)?, t.var(0)?); t.el.a.apply(seen, &[less, l]) })?;
+            return self.put(N::Lam(ty, body)).map(Some)
+        }
         if self.is(head, LOOP, "Leaving") {
             let parts = [self.function(args[0])?, self.function(args[1])?];
             let body = self.under(ty, |t| {
@@ -188,6 +204,28 @@ impl Through<'_, '_, '_> {
     }
 
     fn made_in(&mut self, ty: Local, home: &str, name: &str, args: &[Local]) -> Result<Local> { self.under(ty, |t| t.made(home, name, args)) }
+
+    /// `claim` is `(x: S) → down(x) < down(s) → falls(m(x)) < falls(t)`: if one loop comes nearer to its end, so does the other.
+    fn gets_lower(&mut self, claim: Local) -> Result<Local> {
+        let claim = self.el.a.whnf(self.el.module, claim, self.d)?;
+        let N::Pi(from, rest) = self.el.a.get(claim) else { return Err(err("`through`: this `while` was made in another way")) };
+        let body = self.under(from, |t| {
+            let rest = t.el.a.whnf(t.el.module, rest, t.d)?;
+            let N::Pi(p, q) = t.el.a.get(rest) else { return Err(err("`through`: this `while` was made in another way")) };
+            let none = t.put(N::Triv(0))?;
+            let q = t.el.a.sub(q, none)?;
+            t.moved(p, q, false)
+        })?;
+        self.put(N::Lam(from, body))
+    }
+
+    /// Two that go on with the same state are the same, whatever their proofs are.
+    fn of_lower(&mut self, raw: Local, plain: Local, x: Local, y: Local) -> Result<Local> {
+        let ty = self.type_of(plain)?;
+        let ty = self.el.a.whnf(self.el.module, ty, self.d)?;
+        let (of, same, seen) = (self.el.a.head_args(ty).1, self.same(x, y)?, self.see(raw)?);
+        self.made(THROUGH, "Lower::same", &[of[0], of[1], of[2], seen, plain, same])
+    }
 
     /// How it is seen, also if that is as it is, and the type of what is seen.
     fn function(&mut self, ty: Local) -> Result<Typed> {
@@ -308,7 +346,12 @@ impl Through<'_, '_, '_> {
     /// Note which types stand for which: they have the same name in the two programs.
     fn pair_types(&mut self, raw: Local, plain: Local) -> Result<()> {
         if raw == plain { return Ok(()) }
+        let (raw, plain) = (self.el.a.whnf(self.el.module, raw, self.d)?, self.el.a.whnf(self.el.module, plain, self.d)?);
         let ((one, a), (other, b)) = (self.el.a.head_args(raw), self.el.a.head_args(plain));
+        if self.is(one, LOOP, "Lower") && self.is(other, LOOP, "Lower") {
+            let raw = self.tidy(raw)?;
+            self.lowers.insert((self.el.ctx.len(), raw), plain);
+        }
         if let (N::Global(i, _), N::Global(j, _)) = (one, other) { self.pair(i, j); }
         for (x, y) in a.into_iter().zip(b) { self.pair_types(x, y)?; }
         Ok(())
@@ -374,7 +417,10 @@ impl Through<'_, '_, '_> {
         match (one, other) {
             (N::Rec(i, _), N::Rec(j, _)) if self.alike(i, j) && a.len() == b.len() => return self.of_cases(raw, plain, seen),
             (N::Global(i, _), N::Global(j, _)) if self.alike(i, j) && a.len() == b.len() => {
-                if self.el.module.built_by(i).is_some() { return self.of_parts(i, &a, &b, plain) }
+                if let Some(family) = self.el.module.built_by(i) {
+                    if self.el.module.library(LOOP, "Lower") == Some(family) { return self.of_lower(raw, plain, a[3], b[3]) }
+                    return self.of_parts(i, &a, &b, plain)
+                }
                 if let Some(&(of, _)) = self.el.module.observations.get(&i) && a.len() == self.el.module.families[&of].params.len() + 1 {
                     // A field of something.
                     let (whole, all) = (a[a.len() - 1], b[b.len() - 1]);
@@ -588,6 +634,9 @@ impl Through<'_, '_, '_> {
             let v = t.var(0)?;
             let f = t.shift(raw_f, 1)?;
             let l = t.put(N::App(f, v))?;
+            let own = [t.shift(on_ty, 1)?, t.shift(plain_ty, 1)?, t.type_of(l)?, t.shift(to, 1)?];
+            t.pair_types(own[0], own[1])?;
+            t.pair_types(own[2], own[3])?;
             let l = t.see(l)?;
             let (g, x) = (t.shift(plain_f, 1)?, t.see(v)?);
             let r = t.put(N::App(g, x))?;
@@ -672,9 +721,12 @@ impl Through<'_, '_, '_> {
     fn arm(&mut self, goal: Local, raw: Local, plain: Local) -> Result<Local> {
         let goal = self.el.a.beta(goal)?;
         if let N::Pi(field, rest) = self.el.a.get(goal) {
+            let plain_field = self.next_domain(plain)?;
             let body = self.under(field, |t| {
                 let v = t.var(0)?;
                 let (f, g) = (t.shift(raw, 1)?, t.shift(plain, 1)?);
+                let own = [t.shift(field, 1)?, t.shift(plain_field, 1)?];
+                t.pair_types(own[0], own[1])?;
                 let x = t.see(v)?;
                 let (f, g) = (t.call(f, &[v])?, t.call(g, &[x])?);
                 t.arm(rest, f, g)
@@ -689,7 +741,7 @@ impl Through<'_, '_, '_> {
         let ((form, first), (other, second)) = (self.loop_of(a[2], raw)?, self.loop_of(b[2], plain)?);
         if form != other { return Err(self.stuck("these loops have another form", raw, plain)) }
         let (form, law) = (LOOPS[form].1, LOOPS[form].2);
-        if form == "Loop::repeat" { return self.of_while(&first, &second, a[3], b[3], law) }
+        if form.starts_with("Loop::repeat") { return self.of_while(&first, &second, a[3], b[3], law) }
         let (start, plain_start) = (self.el.a.whnf(self.el.module, a[3], self.d)?, self.el.a.whnf(self.el.module, b[3], self.d)?);
         let ((_, s), (_, t)) = (self.el.a.head_args(start), self.el.a.head_args(plain_start));
         if s.len() != 4 || t.len() != 4 { return Err(self.stuck("a loop that starts with something computed", start, plain_start)) }
@@ -772,13 +824,26 @@ impl Through<'_, '_, '_> {
 
     /// `while`, where the test and the measure are about the state.
     fn of_while(&mut self, first: &[Local], second: &[Local], state: Local, plain_state: Local, law: &str) -> Result<Local> {
-        let (&[from, out, down, p, test, after, less, end], &[_, _, falls, g, asks, next, lower, plain_end]) = (first, second) else { return Err(err("`through`: this `while` was made in another way")) };
+        // With a way out, a round has the proof that it gets lower in what it gives. Without one, that is by itself.
+        let (&[from, out, down, p, test, after, ref lower @ .., end], &[plain_from, plain_out, falls, g, asks, next, ref plain_lower @ .., plain_end]) = (first, second) else { return Err(err("`through`: this `while` was made in another way")) };
+        self.pair_types(from, plain_from)?;
+        self.pair_types(out, plain_out)?;
         let ((m, m_to), (r, r_to), start) = (self.function(from)?, self.function(out)?, self.same(state, plain_state)?);
         let mut tests = vec![];
         for back in [false, true] { tests.push(self.binder(from, &Round { m, first: p, second: g }, Kind::State, &mut |t, r| t.moved(r.first, r.second, back))?); }
         let round = self.binder(from, &Round { m, first: after, second: next }, Kind::State, &mut |t, r| t.with_proofs(r))?;
         let done = self.a_state(from, 0, &Round { m, first: end, second: plain_end })?;
-        self.made(THROUGH, law, &[from, m_to, out, r_to, down, p, test, after, less, end, falls, g, asks, next, lower, plain_end, m, r, tests[0], tests[1], round, done, state, plain_state, start])
+        let mut given = [&[from, m_to, out, r_to, down, p, test, after][..], lower, &[end, falls, g, asks, next], plain_lower, &[plain_end, m, r, tests[0], tests[1]]].concat();
+        if lower.is_empty() {
+            let start = self.made(THROUGH, law, &given)?;
+            let claim = self.next_domain(start)?;
+            let claim = self.el.a.whnf(self.el.module, claim, self.d)?;
+            let N::Pi(_, each) = self.el.a.get(claim) else { return Err(err("`through`: this `while` was made in another way")) };
+            let less = self.under(from, |t| t.gets_lower(each))?;
+            given.push(self.put(N::Lam(from, less))?);
+        }
+        given.extend([round, done, state, plain_state, start]);
+        self.made(THROUGH, law, &given)
     }
 
     /// Which form a loop has, and what it was made with.

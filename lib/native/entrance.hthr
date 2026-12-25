@@ -39,7 +39,7 @@ import self::scope;
 import self::op;
 import self::code;
 import self::given;
-import self::item_parts::{ Native::in_whole_words, Native::items_in, Native::items_of, Native::put_items, Native::put_items_long, Native::whole_items, Native::whole_put_items };
+import self::item_parts::{ Native::in_whole_words, Native::put_items, Native::put_items_long, Native::whole_items, Native::whole_put_items };
 
 namespace Native {
     fn a_word → Ty { Ty::word(Width::w64) }

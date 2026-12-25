@@ -69,6 +69,7 @@ namespace Native {
                 poke(_) => true,
                 size(_) => true,
                 prefix(_) => true,
+                run_of(_) => true,
                 suffix(_) => true,
                 lanes(_, o) => match o {
                     load_lanes(_) => true,

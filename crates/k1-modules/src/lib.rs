@@ -726,12 +726,15 @@ trait Load {
     fn supply(&mut self, m: &mut Module, published: bool) -> Result<bool>;
     /// Which imports are loaded, as far as that matters.
     fn slots(&self) -> &[bool];
+    /// Those that were compared before this one began ([Contents::check]).
+    fn compared(&self) -> &[bool] { &[] }
 }
 
 /// A module on the way through its declarations, for another walker.
 struct Fork {
     module: Module,
     slots: Vec<bool>,
+    compared: Vec<bool>,
     /// The root that comes next.
     next: usize,
 }
@@ -779,7 +782,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
         if turn == Turn::Check && open.is_none() && let Some(w) = walker {
             w.hire(|| {
                 if tactics { m.prepare_tactics(); }
-                Fork { module: m.copy(), slots: load.slots().to_vec(), next: i }
+                Fork { module: m.copy(), slots: load.slots().to_vec(), compared: load.compared().to_vec(), next: i }
             })
         }
         if turn == Turn::State {

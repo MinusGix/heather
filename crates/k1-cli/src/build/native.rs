@@ -13,7 +13,7 @@ use heather_k1_modules::{Client, Elaborated, Hash, Number, digest};
 use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
 use heather_trace as trace;
 use routines::{Choice, Stuck};
-use std::{cell::{Cell, RefCell}, collections::BTreeSet};
+use std::{cell::{Cell, RefCell}, collections::BTreeSet, rc::Rc};
 
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
@@ -139,7 +139,7 @@ impl Wishes<'_> {
     /// What to ask for an object file with these functions.
     fn questions(self, roots: &files::Roots, exports: &[Export<'_>], choice: &Choice) -> Result<Questions, String> {
         let library: Vec<_> = OBJECT.iter().chain(self.report.then_some(&REPORT)).copied().collect();
-        Questions::new(roots, exports, self.keep_proof, &library, self.without, choice)
+        Questions::new(roots, exports, self.keep_proof, &library, self.without, choice, &Rc::default())
     }
 }
 
@@ -258,6 +258,8 @@ struct Questions {
     modules: Vec<String>,
     /// The one that somebody wrote, if the program is compiled with another vector.
     written: Option<String>,
+    /// Whether the text with the other vector is no program.
+    refused: Rc<Cell<bool>>,
     /// The modules that got a name here, and what their files are called.
     unnamed: Vec<(String, String)>,
     /// The imports that a question starts with.
@@ -288,7 +290,7 @@ struct Questions {
 fn importable(name: &str) -> bool { name.split("::").all(valid) && parse_file(&format!("import {name};")).errors.is_empty() }
 
 impl Questions {
-    fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice) -> Result<Self, String> {
+    fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice, refused: &Rc<Cell<bool>>) -> Result<Self, String> {
         let library = || LIBRARY.iter().chain(more);
         let modules = library()
             .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
@@ -320,7 +322,7 @@ impl Questions {
         };
         let mut modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
         let mut written = None;
-        if more.contains(&vectors::MORE[0]) && let Some(copy) = vectors::copy(&mut files, &modules[0], exports[0].name) {
+        if more.contains(&vectors::MORE[0]) && !refused.get() && let Some(copy) = vectors::copy(&mut files, &modules[0], exports[0].name) {
             own_names.push((PathBuf::new(), copy.clone()));
             written = Some(std::mem::replace(&mut modules[0], copy));
         }
@@ -342,7 +344,7 @@ impl Questions {
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
         files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
         let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
-        Ok(Self { files, modules, written, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
+        Ok(Self { files, modules, written, refused: refused.clone(), unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default() })
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -373,7 +375,7 @@ impl Questions {
         }
         // The program ends soon after this, and taking all terms apart takes a while.
         let opening = trace::phase("open the library");
-        let built = std::mem::ManuallyDrop::new(workspace.open(&self.files, QUESTIONS)?);
+        let built = std::mem::ManuallyDrop::new(workspace.open(&self.files, QUESTIONS).inspect_err(|_| self.refused.set(self.written.is_some() && self.choice.chosen.is_empty()))?);
         drop(opening);
         self.opened.set(true);
         // The proof would be worth as much as the axiom.

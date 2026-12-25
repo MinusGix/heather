@@ -294,7 +294,7 @@ namespace Native {
         }
 
         theorem line_there(i: Instr, h: One_works(Encoder::forms(i))): has_bytes(line_of(i).bytes) {
-            best_bytes(_, λ f => filtered_bytes(_, _, form_bytes(0, _, f)), _, one_lasts(i, _, h))
+            eq_subst_r(λ(o: Option<List<Byte>>) => has_bytes(or_none(o)), encoded_is(i), best_bytes(_, λ f => filtered_bytes(_, _, form_bytes(0, _, f)), _, one_lasts(i, _, h)))
         }
 
         // ## When a form is valid

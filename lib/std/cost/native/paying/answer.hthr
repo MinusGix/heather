@@ -184,50 +184,45 @@ namespace Native {
 
     // ## For a function
 
-    fn answer_paid(
-        p: Prices,
-        f: Routine,
-        c: Body(f),
-        plan: Option<Plan>,
-        v: Vals(f.params),
-        x: Left(f.ways),
-    ) → Option<ℕ> {
-        match plan {
+    fn answer_paid(f: Routine, c: Body(f), bound: Option<List<Term>>, v: Vals(f.params), x: Left(f.ways)) → Option<ℕ> {
+        match bound {
             None => None,
-            Some(plan) =>
-                if calls_nothing(f.ways, Table::of_list(f.params), c) { if_none(problems(p, f, c, true, plan), sum_worth(with_answer(f.params, f.ways, v, x), plan.bound)) } else { None },
+            Some(ts) =>
+                if calls_nothing(f.ways, Table::of_list(f.params), c) { Some(sum_worth(with_answer(f.params, f.ways, v, x), ts)) } else { None },
         }
     }
 
-    theorem if_none_is<A>(xs: List<A>, n, m: ℕ): if_none(xs, n) = Some(m) → xs = [] ∧ n = m {
-        match xs {
-            [] => λ h => ⟨Refl(), Option::some_inj(_, _, h)⟩,
-            [_, .._] => λ no => Option::none_ne_some(m, no, _),
+    theorem answer_paid_is(
+        f: Routine, c: Body(f), bound: Option<List<Term>>, v: Vals(f.params), x: Left(f.ways), most: ℕ,
+        is: answer_paid(f, c, bound, v, x) = Some(most),
+    ):
+        ∃ ts: List<Term>, bound = Some(ts) ∧ calls_nothing(f.ways, Table::of_list(f.params), c) = true ∧ sum_worth(with_answer(f.params, f.ways, v, x), ts) = most
+    {
+        match bound {
+            None => Option::none_ne_some(most, is, _),
+            Some(ts) => {
+                rw(answer_paid) in is;
+                match none: calls_nothing(f.ways, Table::of_list(f.params), c) {
+                    false => Option::none_ne_some(most, is, _),
+                    true => ⟨ts, ⟨Refl(), ⟨Refl(), Option::some_inj(_, _, is)⟩⟩⟩,
+                }
+            },
         }
     }
 
     theorem answer_paid_right(
-        p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), x: Left(f.ways), most: ℕ,
-        is: answer_paid(p, f, c, plan, v, x) = Some(most),
+        p: Prices, f: Routine, c: Body(f), v: Vals(f.params), x: Left(f.ways), most: ℕ,
+        is: answer_paid(f, c, paid_bound(p, f, c, true), v, x) = Some(most),
         right: ∀ D: Does, ∀ y: Left(f.ways), calls_nothing(f.ways, _, c) → Goes(D, f.ways, _, c)(start(f.params, v), y) → x = y,
     ): Takes(p, f, c, v, most) {
-        λ D clock r h => match plan {
-            None => Option::none_ne_some(most, is, _),
-            Some(plan) => {
-                have is: (if calls_nothing(f.ways, Table::of_list(f.params), c) { if_none(problems(p, f, c, true, plan), sum_worth(with_answer(f.params, f.ways, v, x), plan.bound)) } else { None }) = Some(most) :=
-                    is;
-                match none: calls_nothing(f.ways, Table::of_list(f.params), c) {
-                    false => Option::none_ne_some(most, is, _),
-                    true => {
-                        let ⟨clean, same⟩ := if_none_is(_, _, _, is);
-                        rw(-same);
-                        plan_right(p, f, c, true, plan, clean, with_answer(f.params, f.ways, v, x), v, D, clock, r, h, {
-                            rw(-(right(D, r, none, h)));
-                            reads_answer(f.params, f.ways, v, x)
-                        })
-                    },
-                }
-            },
+        λ D clock r h => {
+            let ⟨ts, ⟨found, ⟨none, same⟩⟩⟩ := answer_paid_is(f, c, _, v, x, most, is);
+            let ⟨rules, fits⟩ := paid_bound_is(p, f, c, true, ts, found);
+            rw(-same);
+            keeps_to_right(p, f, c, rules, true, ts, fits, with_answer(f.params, f.ways, v, x), v, D, clock, r, h, {
+                rw(-(right(D, r, none, h)));
+                reads_answer(f.params, f.ways, v, x)
+            })
         }
     }
 
@@ -260,15 +255,15 @@ namespace Native {
     }
 
     fn NativeCode::answered({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices) → For(n.how, Option<ℕ>) {
-        for_answers(n.how)(f, answer_paid(p, n.routine, n.code, plan_for(p, n.routine, n.code, true)))
+        for_answers(n.how)(f, answer_paid(n.routine, n.code, paid_bound(p, n.routine, n.code, true)))
     }
 
     fn NativeCode::answered_with({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices) → List<Part<ℕ>> {
-        match plan_for(p, n.routine, n.code, true) {
+        match paid_bound(p, n.routine, n.code, true) {
             None =>
                 [Part::text("nobody pays for a loop in this function. Say how many rounds are left of each loop, with time_by")],
-            Some(plan) =>
-                [Part::text("the bound that the code gives is ")] ++ say_sum(plan.bound) ++ [Part::text(", where #0 is the first argument, and #"), Part::number(n.routine.params.len()), Part::text(" is the answer")],
+            Some(ts) =>
+                [Part::text("the bound that the code gives is ")] ++ say_sum(ts) ++ [Part::text(", where #0 is the first argument, and #"), Part::number(n.routine.params.len()), Part::text(" is the answer")],
         }
     }
 
@@ -278,6 +273,6 @@ namespace Native {
         needs: n.needs(alone(n)),
         is: OrSay(n.answered(p) = some_for(n.how)(most), n.answered_with(p)),
     ): n.time_le(p, most) {
-        each_answer(n.how)(f, _, most, is, _, n.right(alone(n), alone_has(n), needs), Takes(p, n.routine, n.code), λ v x b right is => answer_paid_right(p, n.routine, n.code, _, v, x, b, is, λ D y none h => one_answer(n.routine, n.code, none, alone(n), alone_has(n), v, x, right, D, y, h)))
+        each_answer(n.how)(f, _, most, is, _, n.right(alone(n), alone_has(n), needs), Takes(p, n.routine, n.code), λ v x b right is => answer_paid_right(p, n.routine, n.code, v, x, b, is, λ D y none h => one_answer(n.routine, n.code, none, alone(n), alone_has(n), v, x, right, D, y, h)))
     }
 }

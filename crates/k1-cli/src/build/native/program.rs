@@ -200,8 +200,12 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
     let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().chain(vectors::MORE).filter(|_| blocks)).collect();
-    let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
-        |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]))?;
+    let refused = Rc::default();
+    let make = || once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice, &refused),
+        |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]));
+    // The second time it is compiled as it is.
+    let made = match make() { Err(_) if refused.get() => make(), made => made };
+    let [file, proof] = made?;
     Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
 }
 

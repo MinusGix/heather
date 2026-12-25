@@ -333,3 +333,66 @@ namespace named {
         }
     }
 }
+
+// `while` with a way out, and an `if` in it that knows that the place is there.
+// theorem searched(xs: List<u64>, x: u64): main(xs, x)
+namespace searched {
+    fn main(xs: List<u64>, x: u64) → ℕ × ℕ {
+        let mut v := Vec::new<u64>();
+        for y in xs {
+            v.push(y);
+        }
+        let mut i := 0;
+        while i < v.len() decreasing v.len() - i {
+            if there: i < v.len() {
+                if v[i] = x {
+                    return (i, v.len());
+                }
+            }
+            if i = 100 {
+                break;
+            }
+            i := i + 1;
+        }
+        (i, 0)
+    }
+}
+
+// The same with `?`, and with vectors that change in it.
+// theorem in_pairs(xs: List<u64>): main(xs)
+namespace in_pairs {
+    fn last_two(v: &mut Vec<u64>) → Result<u64, u64> {
+        match v.pop() {
+            None => Err(1),
+            Some(x) => match v.pop() {
+                None => Err(x),
+                Some(y) => Ok(x + y),
+            },
+        }
+    }
+
+    fn sums(xs: List<u64>) → Result<Vec<u64>, u64> {
+        let mut v := Vec::new<u64>();
+        for y in xs {
+            v.push(y);
+        }
+        let mut out := Vec::new<u64>();
+        let mut n := xs.len();
+        while 0 < n decreasing n {
+            let s := last_two(&mut v)?;
+            if s = 0 {
+                out.clear();
+            }
+            out.push(s);
+            n := n - 1;
+        }
+        Ok(out)
+    }
+
+    fn main(xs: List<u64>) → ℕ {
+        match sums(xs) {
+            Ok(v) => v.len() + 1,
+            Err(e) => e.toNat(),
+        }
+    }
+}

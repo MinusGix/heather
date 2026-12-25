@@ -13,6 +13,7 @@
 //
 // Before the loop, the rules must follow for its start. Inside, they may be used, and they must follow
 // for the next round.
+import self::solver;
 import self::sums;
 import self::values;
 import std::core;
@@ -177,7 +178,7 @@ namespace Native {
 
     fn Rule::kept(r: Rule, value: Source → ℕ) → Sort { total_of(value, r.low) <= total_of(value, r.high) }
 
-    fn Rule::checked(r: Rule, facts: List<Balance>, at: Source → Option<Balance>) → Bool {
+    fn Rule::checked(r: Rule, facts: Book, at: Source → Option<Balance>) → Bool {
         match sum_of(at, r.low) {
             None => false,
             Some(p) => match sum_of(at, r.high) {
@@ -190,8 +191,8 @@ namespace Native {
     theorem rule_follows(
         { env: Open }, { at: Source → Option<Balance> }, { value: Source → ℕ },
         says: Says(env, at, value),
-        r: Rule, facts: List<Balance>,
-        all: All_hold(env, facts),
+        r: Rule, facts: Book,
+        all: All_true(env, facts),
         h: r.checked(facts, at),
     ): r.kept(value) {
         rw(Rule::checked) in h;

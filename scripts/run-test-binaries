@@ -50,7 +50,8 @@ PAGE = os.sysconf("SC_PAGE_SIZE")
 # `rest` does without the modules of lib/ that another machine has checked.
 PARTS = {
     "small-kernel": ["crates/k1-cli/tests/library.rs"],
-    "programs": ["crates/k1-cli/tests/objects.rs", "crates/k1-cli/tests/projects.rs", "crates/k1-cli/tests/native_read.rs",
+    "programs": ["crates/k1-cli/tests/objects.rs", "crates/k1-cli/tests/executables.rs", "crates/k1-cli/tests/executables_with_memory.rs",
+                 "crates/k1-cli/tests/executables_with_files.rs", "crates/k1-cli/tests/projects.rs", "crates/k1-cli/tests/native_read.rs",
                  "crates/k1-bench/tests/optimizer_grows_in_line.rs"],
     "race": ["crates/k1-cli/tests/race.rs", "crates/k1-modules/tests/read_back.rs", "crates/k1-modules/tests/editor_incremental.rs"],
     "cli": ["crates/k1-cli"],

@@ -39,7 +39,7 @@ fn another_program_is_refused_where_it_differs() {
         // Not yet. docs/native/push-to-memory.md has the list.
         ("struct Kept { v: Vec<u64>, some: 0 < v.len() }\nfn main(x: u64) → ℕ {\n let mut v := Vec::new<u64>();\n v.push(x);\n let mut n := 0;\n if h: 0 < v.len() { let mut k := Kept { v: v, some: h }; for i in 3 { k := Kept { v: k.v, some: k.some }; } n := k.v.len(); }\n n\n}", "(x: u64)", "(x)", ("", ""), "a struct with a proof about its vector isn't supported yet"),
         ("inductive State { Empty, Full(v: Vec<u64>) }\nfn main(xs: List<u64>) → ℕ {\n let mut s := State::Empty;\n for x in xs { s := Full(Vec::new<u64>()); }\n match s { Empty => 0, Full(v) => v.len() }\n}", "(xs: List<u64>)", "(xs)", ("", ""), "a type with cases, `raw::p::State`, isn't supported yet"),
-        ("fn main(n: ℕ) → ℕ {\n let mut v := Vec::new<u64>();\n let mut i := n;\n while 0 < i decreasing i { if v.len() = 3 { break; } v.push(1); i := i - 1; }\n v.len()\n}", "(n: ℕ)", "(n)", ("", ""), "this loop has no form that is known"),
+        ("fn down(v: Vec<u64>, n: ℕ) → ℕ { match n { 0 => v.len(), m + 1 => { let mut v := v; v.push(1); down(v, m) } } }\nfn main(n: ℕ) → ℕ { down(Vec::new<u64>(), n) }", "(n: ℕ)", "(n)", ("", ""), "these don't go together"),
     ];
     let sources: Vec<_> = cases.iter().map(|(text, params, args, (old, new), _)| {
         both(imports, &format!("namespace p {{\n{text}\n}}"), &[("p".into(), (*params).into(), (*args).into())], |raw| if old.is_empty() { raw } else { raw.replace(old, new) })
