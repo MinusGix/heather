@@ -19,48 +19,79 @@ import std::memory::memory::inside;
 import std::memory::memory::growing;
 import self::pieces;
 
-theorem Space::part_is(s: Space, start, n: u64): s.part(start, n) = s.words.part(start.toNat(), n.toNat()) { cong(s.words.drop(start.toNat()).take(), _, _, window_width(start.toNat(), n.toNat())) }
+theorem Space::part_is(s: Space, start, n: u64): s.part(start, n) = s.words.part(start.toNat(), n.toNat()) {
+    cong(s.words.drop(start.toNat()).take(), _, _, window_width(start.toNat(), n.toNat()))
+}
 
 // # One word
-theorem Growing::at_is(h: Growing, i: u64, low: i.toNat() < h.long.toNat()): h.space.words.get(i.toNat()) = Some(h.at(i)) {
+
+theorem Growing::at_is(
+    h: Growing, i: u64,
+    low: i.toNat() < h.long.toNat(),
+): h.space.words.get(i.toNat()) = Some(h.at(i)) {
     rw(Growing::at);
     if on: i < h.long {
         let part := h.space.part(i, 1);
-        have first: part.get(0) = h.space.words.get(i.toNat()) := cong(λ(ws: List<u64>) => ws.get(0), _, _, Space::part_is(h.space, i, 1)).trans(List::nth_start(_, 1, 0, by omega).trans(List::nth_from(h.space.words, i.toNat(), 0).trans(cong(λ(k: ℕ) => h.space.words.get(k), _, _, (by omega: i.toNat() + 0 = i.toNat())))));
+        have first: part.get(0) = h.space.words.get(i.toNat()) :=
+            cong(λ(ws: List<u64>) => ws.get(0), _, _, Space::part_is(h.space, i, 1)).trans(List::nth_start(_, 1, 0, by omega).trans(List::nth_from(h.space.words, i.toNat(), 0).trans(cong(λ(k: ℕ) => h.space.words.get(k), _, _, (by omega: i.toNat() + 0 = i.toNat())))));
         Eq::trans(first, at_nth(part, 0, _))
-    } else { false_elim(on(low)) }
-}
-
-theorem Space::on_is<R: Type>(s: Space, start, n: u64, there: s.Has(start, n), f: (ws: List<u64>) → ws.len() = n.toNat() → R × List<u64>): ((Space::on(s, start, n, there, f)).snd).words = s.words.put_window(start.toNat(), (f(s.part(start, n), Space::part_len(s, start, n, there))).snd) {
-    rw(Space::on);
-    match f(s.part(start, n), Space::part_len(s, start, n, there)) {
-        (r, ws) => Refl()
+    } else {
+        false_elim(on(low))
     }
 }
 
-theorem Space::on_first<R: Type>(s: Space, start, n: u64, there: s.Has(start, n), f: (ws: List<u64>) → ws.len() = n.toNat() → R × List<u64>): (Space::on(s, start, n, there, f)).fst = (f(s.part(start, n), Space::part_len(s, start, n, there))).fst ∧ ((Space::on(s, start, n, there, f)).snd).linux = s.linux {
+theorem Space::on_is<R: Type>(
+    s: Space, start, n: u64, there: s.Has(start, n), f: (ws: List<u64>) → ws.len() = n.toNat() → R × List<u64>,
+):
+    Space::on(s, start, n, there, f).snd.words = s.words.put_window(start.toNat(), f(s.part(start, n), Space::part_len(s, start, n, there)).snd)
+{
     rw(Space::on);
     match f(s.part(start, n), Space::part_len(s, start, n, there)) {
-        (r, ws) => ⟨Refl(), Refl()⟩
+        (r, ws) => Refl(),
+    }
+}
+
+theorem Space::on_first<R: Type>(
+    s: Space, start, n: u64, there: s.Has(start, n), f: (ws: List<u64>) → ws.len() = n.toNat() → R × List<u64>,
+):
+    Space::on(s, start, n, there, f).fst = f(s.part(start, n), Space::part_len(s, start, n, there)).fst
+        ∧ Space::on(s, start, n, there, f).snd.linux = s.linux
+{
+    rw(Space::on);
+    match f(s.part(start, n), Space::part_len(s, start, n, there)) {
+        (r, ws) => ⟨Refl(), Refl()⟩,
     }
 }
 
 // The words of the part are as `f` leaves them, and the others as before.
-theorem Growing::on_words<R: Type>(h: Growing, start, n: u64, there: start.toNat() + n.toNat() <= h.long.toNat(), f: (ws: List<u64>) → ws.len() = n.toNat() → R × List<u64>, keeps: ∀ ws: List<u64>, ∀ long: ws.len() = n.toNat(), (f(ws, long)).snd.len() = n.toNat()): ((Growing::on(h, start, n, there, f, keeps)).snd).space.words = h.space.words.put_window(start.toNat(), (f(h.space.part(start, n), Space::part_len(h.space, start, n, h.has(there)))).snd) { Space::on_is(h.space, start, n, h.has(there), f) }
+theorem Growing::on_words<R: Type>(
+    h: Growing, start, n: u64, there: start.toNat() + n.toNat() <= h.long.toNat(),
+    f: (ws: List<u64>) → ws.len() = n.toNat() → R × List<u64>,
+    keeps: ∀ ws: List<u64>, ∀ long: ws.len() = n.toNat(), f(ws, long).snd.len() = n.toNat(),
+):
+    Growing::on(h, start, n, there, f, keeps).snd.space.words = h.space.words.put_window(start.toNat(), f(h.space.part(start, n), Space::part_len(h.space, start, n, h.has(there))).snd)
+{
+    Space::on_is(h.space, start, n, h.has(there), f)
+}
 
-theorem Growing::put_is(h: Growing, i, x: u64, low: i.toNat() < h.long.toNat(), there: i.toNat() < h.space.words.len()): (Growing::put(h, i, x)).space.words = put_at(h.space.words, i.toNat(), x, there) ∧ (Growing::put(h, i, x)).long = h.long {
+theorem Growing::put_is(h: Growing, i, x: u64, low: i.toNat() < h.long.toNat(), there: i.toNat() < h.space.words.len()):
+    Growing::put(h, i, x).space.words = put_at(h.space.words, i.toNat(), x, there) ∧ Growing::put(h, i, x).long = h.long
+{
     rw(Growing::put);
     if on: i < h.long {
         ⟨List::put_there(h.space.words, h.space.part(i, 1), i.toNat(), 1, 0, i.toNat(), x, Space::part_is(h.space, i, 1), by omega, _, by omega, there), Refl()⟩
-    } else { false_elim(on(low)) }
+    } else {
+        false_elim(on(low))
+    }
 }
 
 // # The pieces in the words
+
 // Piece `j`, counted from the oldest: its words are there, and the first page says where.
 struct Stored(words: List<u64>, p: Piece, j: ℕ) {
     here: words.part(p.start, p.size()) = p.words(),
     start: words.get(1 + 2 * j) = Some(BitVec::ofNat(p.start)),
-    count: words.get(2 + 2 * j) = Some(p.count)
+    count: words.get(2 + 2 * j) = Some(p.count),
 }
 
 struct Held(words: List<u64>, long: ℕ, ps: List<Piece>) {
@@ -68,13 +99,13 @@ struct Held(words: List<u64>, long: ℕ, ps: List<Piece>) {
     end: end_of(ps) = long,
     few: ps.len() <= 255,
     number: words.get(0) = Some(BitVec::ofNat(ps.len())),
-    stored: ∀ i, j: ℕ, ∀ p: Piece, ps.get(i) = Some(p) → i + j + 1 = ps.len() → Stored(words, p, j)
+    stored: ∀ i, j: ℕ, ∀ p: Piece, ps.get(i) = Some(p) → i + j + 1 = ps.len() → Stored(words, p, j),
 }
 
 // The memory `h` has these pieces. At first it has nothing at all.
 struct Nothing_yet(h: Growing, ps: List<Piece>) {
     long: h.long = 0,
-    none: ps = []
+    none: ps = [],
 }
 
 fn Has_pieces(h: Growing, ps: List<Piece>) → Type { Nothing_yet(h, ps) ∨ Held(h.space.words, h.long.toNat(), ps) }
@@ -85,10 +116,16 @@ theorem words_long(h: Growing): h.space.words.len() < pow(2, 64) ∧ h.space.wor
     ⟨by omega, by omega⟩
 }
 
-theorem number_word({ words: List<u64> }, { i, n: ℕ }, { h: Growing }, at: u64, { x: u64 }, is: words.get(i) = Some(x), here: words.get(i) = Some(at)): at = x { Option::some_inj(_, _, Eq::trans(here, is)) }
+theorem number_word(
+    { words: List<u64> }, { i, n: ℕ }, { h: Growing }, at: u64, { x: u64 },
+    is: words.get(i) = Some(x),
+    here: words.get(i) = Some(at),
+): at = x {
+    Option::some_inj(_, _, Eq::trans(here, is))
+}
 
 // How many there are.
-theorem Has_pieces::pieces(h: Growing, ps: List<Piece>, held: Has_pieces(h, ps)): (h.pieces()).toNat() = ps.len() {
+theorem Has_pieces::pieces(h: Growing, ps: List<Piece>, held: Has_pieces(h, ps)): h.pieces().toNat() = ps.len() {
     match held {
         Inl(none) => {
             have zero: h.pieces() = 0 := {
@@ -107,12 +144,20 @@ theorem Has_pieces::pieces(h: Growing, ps: List<Piece>, held: Has_pieces(h, ps))
             have few := held.few;
             rw(Growing::pieces, is);
             BitVec::toNat_ofNat(64, ps.len(), by omega)
-        }
+        },
     }
 }
 
 // # One piece changes
-theorem pieces_apart(ps: List<Piece>, order: InOrder(ps), i, j: ℕ, p, q: Piece, newer: i < j, one: ps.get(i) = Some(p), two: ps.get(j) = Some(q)): q.end() <= p.start {
+
+theorem pieces_apart(
+    ps: List<Piece>,
+    order: InOrder(ps),
+    i, j: ℕ, p, q: Piece,
+    newer: i < j,
+    one: ps.get(i) = Some(p),
+    two: ps.get(j) = Some(q),
+): q.end() <= p.start {
     match ps generalizing (order, i, j, newer, one, two) {
         [] => nil_nth(one),
         [r, ..rest] with (ih) => {
@@ -126,15 +171,25 @@ theorem pieces_apart(ps: List<Piece>, order: InOrder(ps), i, j: ℕ, p, q: Piece
                         rw(-is, first);
                         high
                     },
-                    i + 1 => ih(before, i, j, by omega, one, two)
-                }
+                    i + 1 => ih(before, i, j, by omega, one, two),
+                },
             }
-        }
+        },
     }
 }
 
 // The words of piece `i` are those of `q` now, and all others are as before.
-theorem Held::changed({ words: List<u64> }, { long: ℕ }, { ps: List<Piece> }, held: Held(words, long, ps), i: ℕ, p, q: Piece, at: ps.get(i) = Some(p), start: q.start = p.start, count: q.count = p.count, after: List<u64>, here: after.part(p.start, p.size()) = q.words(), others: ∀ k: ℕ, k < p.start ∨ p.end() <= k → after.get(k) = words.get(k)): Held(after, long, ps.replace(i, q)) {
+theorem Held::changed(
+    { words: List<u64> }, { long: ℕ }, { ps: List<Piece> },
+    held: Held(words, long, ps),
+    i: ℕ, p, q: Piece,
+    at: ps.get(i) = Some(p),
+    start: q.start = p.start,
+    count: q.count = p.count,
+    after: List<u64>,
+    here: after.part(p.start, p.size()) = q.words(),
+    others: ∀ k: ℕ, k < p.start ∨ p.end() <= k → after.get(k) = words.get(k),
+): Held(after, long, ps.replace(i, q)) {
     have ⟨behind, _⟩ := piece_end(ps, held.order, i, p, at);
     have same_len: ps.replace(i, q).len() = ps.len() := length_replace(_, _, _);
     have size: q.size() = p.size() := cong(λ(c: u64) => 512 * c.toNat(), _, _, count);
@@ -185,28 +240,30 @@ theorem Held::changed({ words: List<u64> }, { long: ℕ }, { ps: List<Piece> }, 
                                 Inr(by omega)
                             },
                             Inr(older) => {
-                                have far: r.end() <= p.start := pieces_apart(ps, held.order, i, k, p, r, by omega, at, there);
+                                have far: r.end() <= p.start :=
+                                    pieces_apart(ps, held.order, i, k, p, r, by omega, at, there);
                                 have end: r.start + r.size() <= p.start := far;
                                 Inl(by omega)
-                            }
+                            },
                         })).trans(old.here),
                         start: others(1 + 2 * j, Inl(by omega)).trans(old.start),
                         count: others(2 + 2 * j, Inl(by omega)).trans(old.count)
                     }
-                }
+                },
             }
         }
     }
 }
 
 // # What the program reads in the list
+
 struct Read_piece(h: Growing, p: Piece, j: u64) {
     start: h.start_of(j) = BitVec::ofNat(p.start),
     count: h.count_of(j) = p.count,
-    word: (BitVec::ofNat(p.start, n := 64)).toNat() = p.start,
+    word: BitVec::ofNat(p.start, n := 64).toNat() = p.start,
     region: Region(p.count),
     fits: p.start + p.size() <= h.long.toNat(),
-    yes: is_piece(BitVec::ofNat(p.start), p.count, h.long)
+    yes: is_piece(BitVec::ofNat(p.start), p.count, h.long),
 }
 
 theorem all_three({ a, b, c: Bool }, x: a = true, y: b = true, z: c = true): (a && b && c) = true {
@@ -214,16 +271,33 @@ theorem all_three({ a, b, c: Bool }, x: a = true, y: b = true, z: c = true): (a 
     Refl()
 }
 
-theorem piece_yes({ start, count, long: u64 }, some: 1 <= count, few: count <= most_pages, there: start.toNat() + (512 * count).toNat() <= long.toNat()): is_piece(start, count, long) {
+theorem piece_yes(
+    { start, count, long: u64 },
+    some: 1 <= count, few: count <= most_pages,
+    there: start.toNat() + (512 * count).toNat() <= long.toNat(),
+): is_piece(start, count, long) {
     rw(is_piece);
     all_three(leb_true(_, _, some), leb_true(_, _, few), inside_yes(there))
 }
 
-theorem few_pages({ count: u64 }, { start, long: ℕ }, fits: start + 512 * count.toNat() <= long, small: long <= Space::most): count <= most_pages { by omega }
+theorem few_pages(
+    { count: u64 }, { start, long: ℕ },
+    fits: start + 512 * count.toNat() <= long,
+    small: long <= Space::most,
+): count <= most_pages {
+    by omega
+}
 
 theorem as_words({ count: u64 }, few: count <= most_pages): (512 * count).toNat() = 512 * count.toNat() { by omega }
 
-theorem Held::reads(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), i: ℕ, p: Piece, at: ps.get(i) = Some(p), j: u64, sum: i + j.toNat() + 1 = ps.len()): Read_piece(h, p, j) {
+theorem Held::reads(
+    h: Growing, ps: List<Piece>,
+    held: Held(h.space.words, h.long.toNat(), ps),
+    i: ℕ, p: Piece,
+    at: ps.get(i) = Some(p),
+    j: u64,
+    sum: i + j.toNat() + 1 = ps.len(),
+): Read_piece(h, p, j) {
     let old := held.stored(i, j.toNat(), p, at, sum);
     have few := held.few;
     have ⟨low, high⟩ := piece_end(ps, held.order, i, p, at);
@@ -231,7 +305,7 @@ theorem Held::reads(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.lon
     rw(end) in high;
     have fits: p.start + 512 * p.count.toNat() <= h.long.toNat() := high;
     have small := h.small;
-    have word: (BitVec::ofNat(p.start, n := 64)).toNat() = p.start := BitVec::toNat_ofNat(64, p.start, by omega);
+    have word: BitVec::ofNat(p.start, n := 64).toNat() = p.start := BitVec::toNat_ofNat(64, p.start, by omega);
     have one: (1 + 2 * j).toNat() = 1 + 2 * j.toNat() := by omega;
     have two: (2 + 2 * j).toNat() = 2 + 2 * j.toNat() := by omega;
     have first := h.at_is(1 + 2 * j, by omega);
@@ -256,10 +330,17 @@ theorem Held::reads(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.lon
 theorem same_region({ count: u64 }, a, b: Region(count)): a = b {
     match a {
         Region::mk(p, q) => match b {
-            Region::mk(r, s) => cong(λ(p: 1 <= count.toNat()) => Region::mk(p, q), _, _, le_unique(_, _, p, r)).trans(cong(λ(q: (512 * count).toNat() = 512 * count.toNat()) => Region::mk(r, q), _, _, Nat::eq_unique(q, s)))
-        }
+            Region::mk(r, s) =>
+                cong(λ(p: 1 <= count.toNat()) => Region::mk(p, q), _, _, le_unique(_, _, p, r)).trans(cong(λ(q: (512 * count).toNat() = 512 * count.toNat()) => Region::mk(r, q), _, _, Nat::eq_unique(q, s))),
+        },
     }
 }
 
 // The words of the piece are its heap.
-theorem piece_is({ count: u64 }, r: Room<Alone(count), count>, ws: List<u64>, region: Region(count), long: ws.len() = (512 * count).toNat(), is: ws = r.pages.words): piece(ws, count, region, long) = r { Room::alone(r, _, _, Pages::same(_, _, is, same_region(_, _))) }
+theorem piece_is(
+    { count: u64 }, r: Room<Alone(count), count>, ws: List<u64>, region: Region(count),
+    long: ws.len() = (512 * count).toNat(),
+    is: ws = r.pages.words,
+): piece(ws, count, region, long) = r {
+    Room::alone(r, _, _, Pages::same(_, _, is, same_region(_, _)))
+}

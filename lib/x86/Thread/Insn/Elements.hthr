@@ -61,83 +61,174 @@ namespace Strings {
     // Where element `k` is of those that register `g` points to.
     fn at(q: Regs, sz: Size, g: Gpr, k: ℕ) → Linear { q.gpr.get(g) + bv(k * sz.bytes(), 64) }
 
-    theorem pointer_is(op: StringOp, sz: Size, env: Env, q: Regs, up: q.flags.df = false, g: Gpr, k: ℕ): wide(op, sz).pointer(g, k)(env, Regs::asUser(q)) = Prog::ret((at(q, sz, g, k), Regs::asUser(q))) {
+    theorem pointer_is(op: StringOp, sz: Size, env: Env, q: Regs, up: q.flags.df = false, g: Gpr, k: ℕ):
+        wide(op, sz).pointer(g, k)(env, Regs::asUser(q)) = Prog::ret((at(q, sz, g, k), Regs::asUser(q)))
+    {
         let x := q.gpr.get(g);
         let d := bv(k * sz.bytes(), 64);
-        have is: Bits::zext(64, x) + Scalar::negateIf(q.flags.df, d) = x + d := map_eq(λ(b: Bool) => Bits::zext(64, x) + Scalar::negateIf(b, d), _, _, up).trans(map_eq(λ(x: Bits(64)) => x + d, _, _, same_width(x)));
+        have is: Bits::zext(64, x) + Scalar::negateIf(q.flags.df, d) = x + d :=
+            map_eq(λ(b: Bool) => Bits::zext(64, x) + Scalar::negateIf(b, d), _, _, up).trans(map_eq(λ(x: Bits(64)) => x + d, _, _, same_width(x)));
         map_eq(λ(x: Bits(64)) => Prog::ret((x, Regs::asUser(q))), _, _, is)
     }
 }
 
 namespace Prog {
     // An operand is found, or the page fault is that of an access that the thread may make.
-    theorem looks_place({ cx: Running }, { see: Seen }, seg: Seg, zero: Act::flat(seg), la: Linear, sz: Size, kind: AccessKind, q: Regs, allows: Allows(cx.own, kind, la, sz.bytes())): Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (List::map(cx.frames.place(), la.span(sz.bytes())), Regs::asUser(q)), Access::locate(seg, la, sz.bytes(), kind)(cx.env, Regs::asUser(q))) {
+    theorem looks_place(
+        { cx: Running }, { see: Seen }, seg: Seg,
+        zero: Act::flat(seg),
+        la: Linear, sz: Size, kind: AccessKind, q: Regs,
+        allows: Allows(cx.own, kind, la, sz.bytes()),
+    ):
+        Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (List::map(cx.frames.place(), la.span(sz.bytes())), Regs::asUser(q)), Access::locate(seg, la, sz.bytes(), kind)(cx.env, Regs::asUser(q)))
+    {
         let n := sz.bytes();
         let user := Regs::asUser(q);
         let place := cx.frames.place();
-        have plain: Access::locate(seg, la, n, kind)(cx.env, user) = Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => Prog::ret((l, user))) := map_eq(λ(t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), _, Prog::ret((la, user)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, Follows::in_half(cx, kind, la, n, some_bytes(sz), allows)));
+        have plain: Access::locate(seg, la, n, kind)(cx.env, user) = Physical::locate(la, n, Access::ofUser(kind)).bind(λ l => Prog::ret((l, user))) :=
+            map_eq(λ(t: Prog<Linear × Regs>) => t.bind(λ x => Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), _, Prog::ret((la, user)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, Follows::in_half(cx, kind, la, n, some_bytes(sz), allows)));
         eq_subst_r(λ(t: Prog<Loc × Regs>) => Looks(cx.own, place, see, PageFault(cx.own), λ x => x = (List::map(place, la.span(n)), user), t), plain, looks_then(λ l => Prog::ret((l, user)), Physical::locate(la, n, Access::ofUser(kind)), looks_locate(own := cx.own, f := cx.frames, see := see, kind, la, n, some_bytes(sz), few_bytes(sz), allows), λ l e => map_eq(λ(l: Loc) => (l, user), _, _, e)))
     }
 
-    theorem looks_source({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, k: ℕ, allows: Allows(cx.own, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz.bytes())): Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (List::map(cx.frames.place(), Strings::at(q, sz, Gpr::rsi, k).span(sz.bytes())), Regs::asUser(q)), Strings::wide(op, sz).source(seg, k)(cx.env, Regs::asUser(q))) {
+    theorem looks_source(
+        { cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg,
+        zero: Act::flat(seg),
+        q: Regs,
+        up: q.flags.df = false,
+        k: ℕ,
+        allows: Allows(cx.own, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz.bytes()),
+    ):
+        Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (List::map(cx.frames.place(), Strings::at(q, sz, Gpr::rsi, k).span(sz.bytes())), Regs::asUser(q)), Strings::wide(op, sz).source(seg, k)(cx.env, Regs::asUser(q)))
+    {
         let la := Strings::at(q, sz, Gpr::rsi, k);
         let D := λ(x: Loc × Regs) => x == (List::map(cx.frames.place(), la.span(sz.bytes())), Regs::asUser(q));
-        have there: Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, Access::locate(seg, Bits::zext(64, la), sz.bytes(), AccessKind::read)(cx.env, Regs::asUser(q))) := eq_subst_r(λ(x: Linear) => Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, Access::locate(seg, x, sz.bytes(), AccessKind::read)(cx.env, Regs::asUser(q))), same_width(la), looks_place(cx := cx, see := see, seg, zero, la, sz, AccessKind::read, q, allows));
+        have there: Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, Access::locate(seg, Bits::zext(64, la), sz.bytes(), AccessKind::read)(cx.env, Regs::asUser(q))) :=
+            eq_subst_r(λ(x: Linear) => Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, Access::locate(seg, x, sz.bytes(), AccessKind::read)(cx.env, Regs::asUser(q))), same_width(la), looks_place(cx := cx, see := see, seg, zero, la, sz, AccessKind::read, q, allows));
         eq_subst_r(λ(t: Prog<Linear × Regs>) => Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, t.bind(λ x => Access::locate(seg, Bits::zext(64, x.fst), sz.bytes(), AccessKind::read)(cx.env, x.snd))), Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k).symm, there)
     }
 
-    theorem looks_target({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, kind: AccessKind, q: Regs, up: q.flags.df = false, k: ℕ, allows: Allows(cx.own, kind, Strings::at(q, sz, Gpr::rdi, k), sz.bytes())): Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (List::map(cx.frames.place(), Strings::at(q, sz, Gpr::rdi, k).span(sz.bytes())), Regs::asUser(q)), Strings::wide(op, sz).target(kind, k)(cx.env, Regs::asUser(q))) {
+    theorem looks_target(
+        { cx: Running }, { see: Seen }, op: StringOp, sz: Size, kind: AccessKind, q: Regs,
+        up: q.flags.df = false,
+        k: ℕ,
+        allows: Allows(cx.own, kind, Strings::at(q, sz, Gpr::rdi, k), sz.bytes()),
+    ):
+        Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (List::map(cx.frames.place(), Strings::at(q, sz, Gpr::rdi, k).span(sz.bytes())), Regs::asUser(q)), Strings::wide(op, sz).target(kind, k)(cx.env, Regs::asUser(q)))
+    {
         let la := Strings::at(q, sz, Gpr::rdi, k);
         let D := λ(x: Loc × Regs) => x == (List::map(cx.frames.place(), la.span(sz.bytes())), Regs::asUser(q));
-        have there: Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, Access::locate(Seg::es, Bits::zext(64, la), sz.bytes(), kind)(cx.env, Regs::asUser(q))) := eq_subst_r(λ(x: Linear) => Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, Access::locate(Seg::es, x, sz.bytes(), kind)(cx.env, Regs::asUser(q))), same_width(la), looks_place(cx := cx, see := see, Seg::es, Refl(), la, sz, kind, q, allows));
+        have there: Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, Access::locate(Seg::es, Bits::zext(64, la), sz.bytes(), kind)(cx.env, Regs::asUser(q))) :=
+            eq_subst_r(λ(x: Linear) => Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, Access::locate(Seg::es, x, sz.bytes(), kind)(cx.env, Regs::asUser(q))), same_width(la), looks_place(cx := cx, see := see, Seg::es, Refl(), la, sz, kind, q, allows));
         eq_subst_r(λ(t: Prog<Linear × Regs>) => Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), D, t.bind(λ x => Access::locate(Seg::es, Bits::zext(64, x.fst), sz.bytes(), kind)(cx.env, x.snd))), Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k).symm, there)
     }
 }
 
 // ## Model code that only looks
+
 // Run with the registers `r`, `m` only looks, keeps the registers, and gives a value for which `done`
 // holds, or the fault of a page that the thread may use.
-fn Sees<α>(cx: Running, see: Seen, r: Regs, done: α → Sort, m: Sem(α)) → Sort { Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ p => done(p.fst) × (p.snd = r), m(cx.env, r)) }
+fn Sees<α>(cx: Running, see: Seen, r: Regs, done: α → Sort, m: Sem(α)) → Sort {
+    Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ p => done(p.fst) × (p.snd = r), m(cx.env, r))
+}
 
 namespace Sees {
-    theorem pure<α>({ cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, a: α, h: done(a)): Sees(cx, see, r, done, Sem::pure(a)) { (h, Refl()) }
+    theorem pure<α>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, a: α,
+        h: done(a),
+    ): Sees(cx, see, r, done, Sem::pure(a)) {
+        (h, Refl())
+    }
 
-    theorem mono<α>({ cx: Running }, { see: Seen }, { r: Regs }, { done, done': α → Sort }, onDone: (a: α) → done(a) → done'(a), m: Sem(α), h: Sees(cx, see, r, done, m)): Sees(cx, see, r, done', m) { Prog::looks_mono(λ p k => (onDone(p.fst, k.fst), k.snd), m(cx.env, r), h) }
+    theorem mono<α>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done, done': α → Sort },
+        onDone: (a: α) → done(a) → done'(a),
+        m: Sem(α),
+        h: Sees(cx, see, r, done, m),
+    ): Sees(cx, see, r, done', m) {
+        Prog::looks_mono(λ p k => (onDone(p.fst, k.fst), k.snd), m(cx.env, r), h)
+    }
 
-    theorem then<α, β>({ cx: Running }, { see: Seen }, { r: Regs }, { mid: α → Sort }, { done: β → Sort }, f: α → Sem(β), m: Sem(α), first: Sees(cx, see, r, mid, m), next: (a: α) → mid(a) → Sees(cx, see, r, done, f(a))): Sees(cx, see, r, done, m.bind(f)) { Prog::looks_then(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), first, λ p k => eq_subst_r(λ(r': Regs) => Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ p => done(p.fst) × (p.snd = r), f(p.fst, cx.env, r')), k.snd, next(p.fst, k.fst))) }
+    theorem then<α, β>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { mid: α → Sort }, { done: β → Sort }, f: α → Sem(β), m: Sem(α),
+        first: Sees(cx, see, r, mid, m),
+        next: (a: α) → mid(a) → Sees(cx, see, r, done, f(a)),
+    ): Sees(cx, see, r, done, m.bind(f)) {
+        Prog::looks_then(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), first, λ p k => eq_subst_r(λ(r': Regs) => Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ p => done(p.fst) × (p.snd = r), f(p.fst, cx.env, r')), k.snd, next(p.fst, k.fst)))
+    }
 
     // Code whose value is known.
-    theorem known<α, β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, f: α → Sem(β), m: Sem(α), a: α, is: m(cx.env, r) = Prog::ret((a, r)), next: Sees(cx, see, r, done, f(a))): Sees(cx, see, r, done, m.bind(f)) { eq_subst_r(λ(t: Prog<α × Regs>) => Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ p => done(p.fst) × (p.snd = r), t.bind(λ x => f(x.fst, cx.env, x.snd))), is.symm, next) }
+    theorem known<α, β>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, f: α → Sem(β), m: Sem(α), a: α,
+        is: m(cx.env, r) = Prog::ret((a, r)),
+        next: Sees(cx, see, r, done, f(a)),
+    ): Sees(cx, see, r, done, m.bind(f)) {
+        eq_subst_r(λ(t: Prog<α × Regs>) => Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ p => done(p.fst) × (p.snd = r), t.bind(λ x => f(x.fst, cx.env, x.snd))), is.symm, next)
+    }
 
-    theorem lift<α>({ cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, t: Prog<α>, h: Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), done, t)): Sees(cx, see, r, done, Sem::lift(t)) { Prog::looks_then(λ a => Prog::ret((a, r)), t, h, λ _ k => (k, Refl())) }
+    theorem lift<α>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, t: Prog<α>,
+        h: Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), done, t),
+    ): Sees(cx, see, r, done, Sem::lift(t)) {
+        Prog::looks_then(λ a => Prog::ret((a, r)), t, h, λ _ k => (k, Refl()))
+    }
 
-    theorem shown<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, d: Choice, f: Bool → Sem(β), each: (b: Bool) → Sees(cx, see, r, done, f(b))): Sees(cx, see, r, done, Sem::shows(d).bind(f)) { λ b => each(b) }
+    theorem shown<β>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, d: Choice, f: Bool → Sem(β),
+        each: (b: Bool) → Sees(cx, see, r, done, f(b)),
+    ): Sees(cx, see, r, done, Sem::shows(d).bind(f)) {
+        λ b => each(b)
+    }
 
-    theorem shownIf<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, d: Choice, matters: Bool, f: Bool → Sem(β), each: (b: Bool) → (b = true → matters = true) → Sees(cx, see, r, done, f(b))): Sees(cx, see, r, done, Sem::showsIf(d, matters).bind(f)) {
+    theorem shownIf<β>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, d: Choice, matters: Bool, f: Bool → Sem(β),
+        each: (b: Bool) → (b = true → matters = true) → Sees(cx, see, r, done, f(b)),
+    ): Sees(cx, see, r, done, Sem::showsIf(d, matters).bind(f)) {
         match matters {
             true => λ b => each(b, λ _ => Refl()),
-            false => each(false, λ e => e)
+            false => each(false, λ e => e),
         }
     }
 
-    theorem any<β>({ cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, bound: ℕ, f: ℕ → Sem(β), each: (n: ℕ) → Le(n, bound) → Sees(cx, see, r, done, f(n))): Sees(cx, see, r, done, Sem::anyUpTo(bound).bind(f)) { then(f, Sem::anyUpTo(bound), lift(Prog::anyUpTo(bound), Prog::looks_anyUpTo(done := λ n => Le(n, bound), bound, λ _ le => le)), each) }
+    theorem any<β>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: β → Sort }, bound: ℕ, f: ℕ → Sem(β),
+        each: (n: ℕ) → Le(n, bound) → Sees(cx, see, r, done, f(n)),
+    ): Sees(cx, see, r, done, Sem::anyUpTo(bound).bind(f)) {
+        then(f, Sem::anyUpTo(bound), lift(Prog::anyUpTo(bound), Prog::looks_anyUpTo(done := λ n => Le(n, bound), bound, λ _ le => le)), each)
+    }
 
-    theorem raises<α>({ cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, e: Exception, h: PageFault(cx.own, e)): Sees(cx, see, r, done, Sem::raise(e)) { h }
+    theorem raises<α>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, e: Exception,
+        h: PageFault(cx.own, e),
+    ): Sees(cx, see, r, done, Sem::raise(e)) {
+        h
+    }
 
-    theorem attempted<α>({ cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, m: Sem(α), h: Sees(cx, see, r, done, m)): Sees(cx, see, r, λ x => Prog::Tried(PageFault(cx.own), done, x), m.attempt()) { lift(m(cx.env, r).bind(λ x => Prog::ret(x.fst)).attempt(), Prog::looks_attempt(m(cx.env, r).bind(λ x => Prog::ret(x.fst)), Prog::looks_then(λ x => Prog::ret(x.fst), m(cx.env, r), h, λ _ k => k.fst))) }
+    theorem attempted<α>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, m: Sem(α),
+        h: Sees(cx, see, r, done, m),
+    ): Sees(cx, see, r, λ x => Prog::Tried(PageFault(cx.own), done, x), m.attempt()) {
+        lift(m(cx.env, r).bind(λ x => Prog::ret(x.fst)).attempt(), Prog::looks_attempt(m(cx.env, r).bind(λ x => Prog::ret(x.fst)), Prog::looks_then(λ x => Prog::ret(x.fst), m(cx.env, r), h, λ _ k => k.fst)))
+    }
 
     // Whatever may fault before a fault is raised, only a fault comes of it.
-    theorem beforeFault<α>({ cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, { mid: Unit → Sort }, m: Sem(α), first: Sem(Unit), h: Sees(cx, see, r, done, m), g: Sees(cx, see, r, mid, first)): Sees(cx, see, r, done, m.beforeFault(first)) {
+    theorem beforeFault<α>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, { mid: Unit → Sort }, m: Sem(α),
+        first: Sem(Unit),
+        h: Sees(cx, see, r, done, m),
+        g: Sees(cx, see, r, mid, first),
+    ): Sees(cx, see, r, done, m.beforeFault(first)) {
         let both: Sem(α × Regs) := m.bind(λ a => Sem::regs.bind(λ r' => Sem::pure((a, r'))));
-        have saved: Sees(cx, see, r, λ(x: α × Regs) => done(x.fst) × (x.snd = r), both) := then(_, m, h, λ a d => ((d, Refl()), Refl()));
+        have saved: Sees(cx, see, r, λ(x: α × Regs) => done(x.fst) × (x.snd = r), both) :=
+            then(_, m, h, λ a d => ((d, Refl()), Refl()));
         then(_, both.attempt(), attempted(both, saved), λ x k => match x {
             inl(e) => then(λ _ => Sem::raise(e), first, g, λ _ _ => raises(e, k)),
-            inr(x) => (k.fst, k.snd)
+            inr(x) => (k.fst, k.snd),
         })
     }
 }
 
 // ## An element of a copy
+
 theorem one_of(a, n, m: ℕ, some: 0 < n, h: a + n <= m): a + 1 <= m { by omega }
 
 theorem first_of(j, n: ℕ, some: 0 < n, h: j < 1): j < n { by omega }
@@ -148,8 +239,8 @@ namespace List {
             [] => Refl(),
             [x, ..rest] => match beq(a, x).decide() {
                 Inl(e) => false_elim(h(x, Member::head(rest), same_nat(a, x, e))),
-                Inr(e) => or_neither(e, contains_none(rest, a, λ y i => h(y, Member::tail(x, rest, i))))
-            }
+                Inr(e) => or_neither(e, contains_none(rest, a, λ y i => h(y, Member::tail(x, rest, i)))),
+            },
         }
     }
 }
@@ -166,16 +257,25 @@ namespace Strings {
         (distance + bytes(below)).ult(bytes(below) + bytes(count(start) - below))
     }
 
-    theorem is_target(op: StringOp, sz: Size, env: Env, q: Regs, up: q.flags.df = false, k: ℕ, distance: Bits(64)): wide(op, sz).isTarget(k, distance)(env, Regs::asUser(q)) = Prog::ret((reaches(env.start, q, sz, k, distance), Regs::asUser(q))) {
+    theorem is_target(op: StringOp, sz: Size, env: Env, q: Regs, up: q.flags.df = false, k: ℕ, distance: Bits(64)):
+        wide(op, sz).isTarget(k, distance)(env, Regs::asUser(q)) = Prog::ret((reaches(env.start, q, sz, k, distance), Regs::asUser(q)))
+    {
         let left := count(q) - k;
         let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, min(128, count * sz.bytes()));
-        map_eq(λ(df: Bool) => {
-            let below := if df { left - 1 } else { count(env.start) - left };
-            Prog::ret(((distance + bytes(below)).ult(bytes(below) + bytes(count(env.start) - below)), Regs::asUser(q)))
-        }, _, _, up)
+        map_eq(
+            λ(df: Bool) => {
+                let below := if df { left - 1 } else { count(env.start) - left };
+                Prog::ret(((distance + bytes(below)).ult(bytes(below) + bytes(count(env.start) - below)), Regs::asUser(q)))
+            },
+            _,
+            _,
+            up,
+        )
     }
 
-    fn job(q: Regs, sz: Size, word: ℕ → Bits(sz.bits())) → Job(sz.bits()) { Job(bytes = sz.bytes(), word = word, from = at(q, sz, Gpr::rsi), to = at(q, sz, Gpr::rdi)) }
+    fn job(q: Regs, sz: Size, word: ℕ → Bits(sz.bits())) → Job(sz.bits()) {
+        Job(bytes = sz.bytes(), word = word, from = at(q, sz, Gpr::rsi), to = at(q, sz, Gpr::rdi))
+    }
 
     // Element `k` can be copied: the thread may read its source and write its target, and no address
     // that the instruction writes is one of the source.
@@ -183,30 +283,56 @@ namespace Strings {
         source: Job::Reads(_, job(q, sz, word), cx.own, see, k),
         from: Allows(cx.own, AccessKind::read, at(q, sz, Gpr::rsi, k), sz.bytes()),
         to: Allows(cx.own, AccessKind::write, at(q, sz, Gpr::rdi, k), sz.bytes()),
-        alone: wide(op, sz).repeats() → (la: Linear) → reaches(cx.env.start, q, sz, k, la - at(q, sz, Gpr::rdi, k)) → cx.own.writes(la) × (j: ℕ) → Lt(j, sz.bytes()) → la = at(q, sz, Gpr::rsi, k) + bv(j, 64) → Empty
+        alone: wide(op, sz).repeats() → (la: Linear) → reaches(cx.env.start, q, sz, k, la - at(q, sz, Gpr::rdi, k)) → cx.own.writes(la) × (j: ℕ) → Lt(j, sz.bytes()) → la = at(q, sz, Gpr::rsi, k) + bv(j, 64) → Empty,
     }
 
-    theorem allows_one({ own: Rights }, { kind: AccessKind }, { la: Linear }, { n: ℕ }, some: Lt(0, n), h: Allows(own, kind, la, n)): Allows(own, kind, la, 1) { Allows(fits = one_of(_, n, _, some, h.fits), each = λ j l => h.each(j, first_of(j, n, some, l))) }
+    theorem allows_one(
+        { own: Rights }, { kind: AccessKind }, { la: Linear }, { n: ℕ },
+        some: Lt(0, n),
+        h: Allows(own, kind, la, n),
+    ): Allows(own, kind, la, 1) {
+        Allows(fits = one_of(_, n, _, some, h.fits), each = λ j l => h.each(j, first_of(j, n, some, l)))
+    }
 
     // The linear address of element `k`.
-    theorem linear_is({ cx: Running }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), kind: AccessKind, q: Regs, g: Gpr, k: ℕ, h: Allows(cx.own, kind, at(q, sz, g, k), sz.bytes())): Access::linearAddress(seg, Bits::zext(64, at(q, sz, g, k)), 1, kind)(cx.env, Regs::asUser(q)) = Prog::ret((at(q, sz, g, k), Regs::asUser(q))) {
+    theorem linear_is(
+        { cx: Running },
+        op: StringOp,
+        sz: Size, seg: Seg,
+        zero: Act::flat(seg),
+        kind: AccessKind, q: Regs, g: Gpr, k: ℕ,
+        h: Allows(cx.own, kind, at(q, sz, g, k), sz.bytes()),
+    ):
+        Access::linearAddress(seg, Bits::zext(64, at(q, sz, g, k)), 1, kind)(cx.env, Regs::asUser(q)) = Prog::ret((at(q, sz, g, k), Regs::asUser(q)))
+    {
         let la := at(q, sz, g, k);
-        have there: Access::linearAddress(seg, la, 1, kind)(cx.env, Regs::asUser(q)) = Prog::ret((la, Regs::asUser(q))) := InHalf::address(cx.env, q, seg, zero, la, 1, kind, Follows::in_half(cx, kind, la, 1, zero_below(0), allows_one(some_bytes(sz), h)));
+        have there: Access::linearAddress(seg, la, 1, kind)(cx.env, Regs::asUser(q)) = Prog::ret((la, Regs::asUser(q))) :=
+            InHalf::address(cx.env, q, seg, zero, la, 1, kind, Follows::in_half(cx, kind, la, 1, zero_below(0), allows_one(some_bytes(sz), h)));
         eq_subst_r(λ(x: Linear) => Access::linearAddress(seg, x, 1, kind)(cx.env, Regs::asUser(q)) = Prog::ret((la, Regs::asUser(q))), same_width(la), there)
     }
 }
 
 namespace Sees {
     // Whether a write to `la`, which is not in `loc`, would reach it.
-    theorem writes_into({ cx: Running }, { see: Seen }, q: Regs, loc: Loc, la: Linear, may: cx.own.writes(la), none: loc.contains(cx.frames.place(la)) = false): Sees(cx, see, Regs::asUser(q), λ b => b = false, StringInstr::writesInto(loc, la)) {
+    theorem writes_into(
+        { cx: Running }, { see: Seen }, q: Regs, loc: Loc, la: Linear,
+        may: cx.own.writes(la),
+        none: loc.contains(cx.frames.place(la)) = false,
+    ): Sees(cx, see, Regs::asUser(q), λ b => b = false, StringInstr::writesInto(loc, la)) {
         let t := Physical::translate(la, Access::ofUser(AccessKind::write)).toOption();
-        have tried: Sees(cx, see, Regs::asUser(q), λ o => match o {
-            Some(a) => a = cx.frames.place(la),
-            None => Unit
-        }, Sem::lift(t)) := lift(t, Prog::looks_toOption(fault := PageFault(cx.own), Physical::translate(la, Access::ofUser(AccessKind::write)), Prog::looks_translate(own := cx.own, place := cx.frames.place(), see := see, AccessKind::write, la, may)));
+        have tried: Sees(
+            cx,
+            see,
+            Regs::asUser(q),
+            λ o => match o {
+                Some(a) => a = cx.frames.place(la),
+                None => Unit,
+            },
+            Sem::lift(t),
+        ) := lift(t, Prog::looks_toOption(fault := PageFault(cx.own), Physical::translate(la, Access::ofUser(AccessKind::write)), Prog::looks_translate(own := cx.own, place := cx.frames.place(), see := see, AccessKind::write, la, may)));
         have rest: Sees(cx, see, Regs::asUser(q), λ b => b = false, Sem::lift(t).bind(λ a => Sem::pure(Address::overlap(List::ofOption(a), loc)))) := then(λ(a: Option<PAddr>) => Sem::pure(Address::overlap(List::ofOption(a), loc)), Sem::lift(t), tried, λ o h => match o {
             Some(a) => pure(_, or_neither(eq_subst_r(λ(a: PAddr) => loc.contains(a) = false, h, none), Refl())),
-            None => pure(_, Refl())
+            None => pure(_, Refl()),
         });
         rest
     }
@@ -214,7 +340,10 @@ namespace Sees {
 
 namespace Linear {
     // Each address in a span is one of its bytes.
-    theorem of_span(la: Linear, n: ℕ, a: Linear, h: Member<_>(a, la.span(n))): Sigma(λ(j: ℕ) => Lt(j, n) × (a = la + bv(j, 64))) {
+    theorem of_span(
+        la: Linear, n: ℕ, a: Linear,
+        h: Member<_>(a, la.span(n)),
+    ): Sigma(λ(j: ℕ) => Lt(j, n) × (a = la + bv(j, 64))) {
         match n {
             0 => Member::none(h),
             n + 1 => match Member::cases(h) {
@@ -222,14 +351,21 @@ namespace Linear {
                 Inr(i) => {
                     let r := of_span(la + bv(1, 64), n, a, i);
                     (Succ(r.fst), (up_below(r.fst, n, r.snd.fst), r.snd.snd.trans(step(la, r.fst))))
-                }
-            }
+                },
+            },
         }
     }
 }
 
 // An address that is none of an operand's bytes isn't at one of their places either.
-theorem Frames::elsewhere(own: Rights, f: Frames, apart: Frames::Apart(own, f), src: Linear, n: ℕ, la: Linear, mine: own.Owned(la), owned: (j: ℕ) → Lt(j, n) → own.Owned(src + bv(j, 64)), other: (j: ℕ) → Lt(j, n) → la = src + bv(j, 64) → Empty): List::map(f.place(), src.span(n)).contains(f.place(la)) = false {
+theorem Frames::elsewhere(
+    own: Rights, f: Frames,
+    apart: Frames::Apart(own, f),
+    src: Linear, n: ℕ, la: Linear,
+    mine: own.Owned(la),
+    owned: (j: ℕ) → Lt(j, n) → own.Owned(src + bv(j, 64)),
+    other: (j: ℕ) → Lt(j, n) → la = src + bv(j, 64) → Empty,
+): List::map(f.place(), src.span(n)).contains(f.place(la)) = false {
     List::contains_none(_, _, λ x i e => {
         let o := Member::of_map(f.place(), src.span(n), i);
         let at := Linear::of_span(src, n, o.from, o.held);
@@ -242,101 +378,192 @@ theorem index_in(i, n: ℕ, some: 0 < n, h: i <= n - 1): i < n { at_most_below(i
 namespace Sees {
     // The model's test for a copy that also writes one of its source bytes through another address. It
     // finds none, because each page of the thread's has one address.
-    theorem aliased({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, word: ℕ → Bits(Size::bits(sz)), k: ℕ, h: Strings::Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), λ b => b = false, StringInstr::aliased(Strings::wide(op, sz), seg, k, List::map(Frames::place(cx.frames), Linear::span(Strings::at(q, sz, Gpr::rsi, k), Size::bytes(sz))))) {
+    theorem aliased(
+        { cx: Running }, { see: Seen },
+        apart: Frames::Apart(cx.own, cx.frames),
+        op: StringOp, sz: Size, seg: Seg,
+        zero: Act::flat(seg),
+        q: Regs,
+        up: q.flags.df = false,
+        word: ℕ → Bits(sz.bits()), k: ℕ,
+        h: Strings::Copies(cx, see, q, op, sz, word, k),
+    ):
+        Sees(cx, see, Regs::asUser(q), λ b => b = false, Strings::wide(op, sz).aliased(seg, k, List::map(cx.frames.place(), Strings::at(q, sz, Gpr::rsi, k).span(sz.bytes()))))
+    {
         let src := Strings::at(q, sz, Gpr::rsi, k);
         let dst := Strings::at(q, sz, Gpr::rdi, k);
-        let n := Size::bytes(sz);
-        let place := Frames::place(cx.frames);
-        let loc := List::map(place, Linear::span(src, n));
+        let n := sz.bytes();
+        let place := cx.frames.place();
+        let loc := List::map(place, src.span(n));
         let user := Regs::asUser(q);
         have none: Sees(cx, see, user, λ b => b = false, Sem::pure(false)) := (Refl(), Refl());
-        have tested: StringInstr::repeats(Strings::wide(op, sz)) → (la: Linear, c, w: Bool) → Strings::reaches(cx.env.start, q, sz, k, la - dst) = w → Sees(cx, see, user, λ b => b = false, if c && w { StringInstr::writesInto(loc, la) } else { Sem::pure(false) }) := λ twice la c w => match c {
+        have tested: Strings::wide(op, sz).repeats() → (la: Linear, c, w: Bool) → Strings::reaches(cx.env.start, q, sz, k, la - dst) = w → Sees(cx, see, user, λ b => b = false, if c && w { StringInstr::writesInto(loc, la) } else { Sem::pure(false) }) := λ twice la c w => match c {
             true => match w {
                 true => λ e => {
                     let a := h.alone(twice, la, e);
                     writes_into(cx := cx, see := see, q, loc, la, a.fst, Frames::elsewhere(cx.own, cx.frames, apart, src, n, la, Inl(Inr(a.fst)), λ j l => Inl(h.from.each(j, l)), a.snd))
                 },
-                false => λ _ => none
+                false => λ _ => none,
             },
-            false => λ _ => none
+            false => λ _ => none,
         };
-        known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, Access::linearAddress(seg, Bits::zext(64, src), 1, AccessKind::read), src, Strings::linear_is(op, sz, seg, zero, AccessKind::read, q, Gpr::rsi, k, h.from), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Access::linearAddress(Seg::es, Bits::zext(64, dst), 1, AccessKind::write), dst, Strings::linear_is(op, sz, Seg::es, Refl(), AccessKind::write, q, Gpr::rdi, k, h.to), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, StringInstr::pointer(Strings::wide(op, sz), Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Sem::regs, user, Refl(), shownIf(_, _, _, λ b on => match b {
+        known(_, Strings::wide(op, sz).pointer(Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, Access::linearAddress(seg, Bits::zext(64, src), 1, AccessKind::read), src, Strings::linear_is(op, sz, seg, zero, AccessKind::read, q, Gpr::rsi, k, h.from), known(_, Strings::wide(op, sz).pointer(Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Access::linearAddress(Seg::es, Bits::zext(64, dst), 1, AccessKind::write), dst, Strings::linear_is(op, sz, Seg::es, Refl(), AccessKind::write, q, Gpr::rdi, k, h.to), known(_, Strings::wide(op, sz).pointer(Gpr::rsi, k), src, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rsi, k), known(_, Strings::wide(op, sz).pointer(Gpr::rdi, k), dst, Strings::pointer_is(op, sz, cx.env, q, up, Gpr::rdi, k), known(_, Sem::regs, user, Refl(), shownIf(_, _, _, λ b on => match b {
             true => any(_, _, λ j _ => {
                 let la := dst - Bits::sext(64, Bits::slice(dst - src, 0, 12)) + Bits::ofNat(64, j);
-                known(_, Sem::regs, user, Refl(), known(_, StringInstr::isTarget(Strings::wide(op, sz), k, la - dst), Strings::reaches(cx.env.start, q, sz, k, la - dst), Strings::is_target(op, sz, cx.env, q, up, k, la - dst), tested(and_left(and_left(and_left(on(Refl())))), la, Segmentation::canonical(user, la), Strings::reaches(cx.env.start, q, sz, k, la - dst), Refl())))
+                known(_, Sem::regs, user, Refl(), known(_, Strings::wide(op, sz).isTarget(k, la - dst), Strings::reaches(cx.env.start, q, sz, k, la - dst), Strings::is_target(op, sz, cx.env, q, up, k, la - dst), tested(and_left(and_left(and_left(on(Refl())))), la, Segmentation::canonical(user, la), Strings::reaches(cx.env.start, q, sz, k, la - dst), Refl())))
             }),
-            false => none
+            false => none,
         }))))))))
     }
 }
 
 namespace Strings {
-    fn load(q: Regs, sz: Size, cx: Running, k: ℕ) → Loc { List::map(cx.frames.place(), at(q, sz, Gpr::rsi, k).span(sz.bytes())) }
+    fn load(q: Regs, sz: Size, cx: Running, k: ℕ) → Loc {
+        List::map(cx.frames.place(), at(q, sz, Gpr::rsi, k).span(sz.bytes()))
+    }
 
-    fn store(q: Regs, sz: Size, cx: Running, k: ℕ) → Loc { List::map(cx.frames.place(), at(q, sz, Gpr::rdi, k).span(sz.bytes())) }
+    fn store(q: Regs, sz: Size, cx: Running, k: ℕ) → Loc {
+        List::map(cx.frames.place(), at(q, sz, Gpr::rdi, k).span(sz.bytes()))
+    }
 }
 
 namespace Sees {
     // A page fault keeps its kind where the model tells kinds of faults apart.
-    theorem page_fault<α>({ cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, e: Exception, h: PageFault(cx.own, e), code: Exception → Sem(α), same: (la: Linear, a: Access, c: PageFaultCause) → code(Exception::pageFault(la, a, c)) = Sem::raise(Exception::pageFault(la, a, c))): Sees(cx, see, r, done, code(e)) { eq_subst_r(λ(e: Exception) => Sees(cx, see, r, done, code(e)), h.what, eq_subst_r(λ(m: Sem(α)) => Sees(cx, see, r, done, m), same(h.la, Access::ofUser(h.kind), h.cause).symm, PageFault(la = h.la, kind = h.kind, cause = h.cause, what = Refl(), may = h.may))) }
+    theorem page_fault<α>(
+        { cx: Running }, { see: Seen }, { r: Regs }, { done: α → Sort }, e: Exception,
+        h: PageFault(cx.own, e),
+        code: Exception → Sem(α),
+        same: (la: Linear, a: Access, c: PageFaultCause) → code(Exception::pageFault(la, a, c)) = Sem::raise(Exception::pageFault(la, a, c)),
+    ): Sees(cx, see, r, done, code(e)) {
+        eq_subst_r(λ(e: Exception) => Sees(cx, see, r, done, code(e)), h.what, eq_subst_r(λ(m: Sem(α)) => Sees(cx, see, r, done, m), same(h.la, Access::ofUser(h.kind), h.cause).symm, PageFault(la = h.la, kind = h.kind, cause = h.cause, what = Refl(), may = h.may)))
+    }
 
-    theorem located({ cx: Running }, { see: Seen }, { r: Regs }, m: Sem(Loc), loc: Loc, h: Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (loc, r), m(cx.env, r))): Sees(cx, see, r, λ l => l = loc, m) { Prog::looks_mono(λ _ e => (map_eq(λ(x: Loc × Regs) => x.fst, _, _, e), map_eq(λ(x: Loc × Regs) => x.snd, _, _, e)), m(cx.env, r), h) }
+    theorem located(
+        { cx: Running }, { see: Seen }, { r: Regs }, m: Sem(Loc), loc: Loc,
+        h: Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = (loc, r), m(cx.env, r)),
+    ): Sees(cx, see, r, λ l => l = loc, m) {
+        Prog::looks_mono(λ _ e => (map_eq(λ(x: Loc × Regs) => x.fst, _, _, e), map_eq(λ(x: Loc × Regs) => x.snd, _, _, e)), m(cx.env, r), h)
+    }
 
-    theorem copy_source({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, k: ℕ, from: Allows(cx.own, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz.bytes())): Sees(cx, see, Regs::asUser(q), λ l => l = Strings::load(q, sz, cx, k), Strings::wide(op, sz).copySource(seg, k)) {
+    theorem copy_source(
+        { cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg,
+        zero: Act::flat(seg),
+        q: Regs,
+        up: q.flags.df = false,
+        k: ℕ,
+        from: Allows(cx.own, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz.bytes()),
+    ):
+        Sees(cx, see, Regs::asUser(q), λ l => l = Strings::load(q, sz, cx, k), Strings::wide(op, sz).copySource(seg, k))
+    {
         let s := Strings::wide(op, sz);
         then(_, s.source(seg, k).attempt(), attempted(s.source(seg, k), located(s.source(seg, k), Strings::load(q, sz, cx, k), Prog::looks_source(op, sz, seg, zero, q, up, k, from))), λ x h => match x {
             inr(loc) => pure(loc, h),
-            inl(e) => page_fault(e, h, λ e => match e {
-                stackFault(code) => Sem::whenShownIf(Choice::repMovsRaisesGp, s.repeats(), Sem::raise(Exception::generalProtection(code))).bind(λ _ => Sem::raise(Exception::stackFault(code))),
-                e => Sem::raise(e)
-            }, λ _ _ _ => Refl())
+            inl(e) => page_fault(
+                e,
+                h,
+                λ e => match e {
+                    stackFault(code) =>
+                        Sem::whenShownIf(Choice::repMovsRaisesGp, s.repeats(), Sem::raise(Exception::generalProtection(code))).bind(λ _ => Sem::raise(Exception::stackFault(code))),
+                    e => Sem::raise(e),
+                },
+                λ _ _ _ => Refl(),
+            ),
         })
     }
 }
 
 namespace Sees {
-    theorem target({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, kind: AccessKind, q: Regs, up: q.flags.df = false, k: ℕ, to: Allows(cx.own, kind, Strings::at(q, sz, Gpr::rdi, k), sz.bytes())): Sees(cx, see, Regs::asUser(q), λ l => l = Strings::store(q, sz, cx, k), Strings::wide(op, sz).target(kind, k)) { located(Strings::wide(op, sz).target(kind, k), Strings::store(q, sz, cx, k), Prog::looks_target(op, sz, kind, q, up, k, to)) }
+    theorem target(
+        { cx: Running }, { see: Seen }, op: StringOp, sz: Size, kind: AccessKind, q: Regs,
+        up: q.flags.df = false,
+        k: ℕ,
+        to: Allows(cx.own, kind, Strings::at(q, sz, Gpr::rdi, k), sz.bytes()),
+    ): Sees(cx, see, Regs::asUser(q), λ l => l = Strings::store(q, sz, cx, k), Strings::wide(op, sz).target(kind, k)) {
+        located(Strings::wide(op, sz).target(kind, k), Strings::store(q, sz, cx, k), Prog::looks_target(op, sz, kind, q, up, k, to))
+    }
 
-    theorem copy_target({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, k: ℕ, from: Allows(cx.own, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz.bytes()), to: Allows(cx.own, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), sz.bytes())): Sees(cx, see, Regs::asUser(q), λ l => l = Strings::store(q, sz, cx, k), Strings::wide(op, sz).copyTarget(seg, k)) {
+    theorem copy_target(
+        { cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg,
+        zero: Act::flat(seg),
+        q: Regs,
+        up: q.flags.df = false,
+        k: ℕ,
+        from: Allows(cx.own, AccessKind::read, Strings::at(q, sz, Gpr::rsi, k), sz.bytes()),
+        to: Allows(cx.own, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), sz.bytes()),
+    ):
+        Sees(cx, see, Regs::asUser(q), λ l => l = Strings::store(q, sz, cx, k), Strings::wide(op, sz).copyTarget(seg, k))
+    {
         let s := Strings::wide(op, sz);
         let user := Regs::asUser(q);
         let source: Sem(Unit) := s.copySource(seg, k).void();
         have nothing: Sees(cx, see, user, λ _ => Unit, Sem::pure(())) := ((), Refl());
-        have source': Sees(cx, see, user, λ _ => Unit, source) := then(λ _ => Sem::pure(()), s.copySource(seg, k), copy_source(op, sz, seg, zero, q, up, k, from), λ _ _ => nothing);
+        have source': Sees(cx, see, user, λ _ => Unit, source) :=
+            then(λ _ => Sem::pure(()), s.copySource(seg, k), copy_source(op, sz, seg, zero, q, up, k, from), λ _ _ => nothing);
         have first: Sees(cx, see, user, λ _ => Unit, Sem::unlessShown(Choice::repTargetFaultsFirst, source)) := shown(Choice::repTargetFaultsFirst, λ b => Sem::when(! b, source), λ b => match b {
             true => nothing,
-            false => source'
+            false => source',
         });
         beforeFault(s.target(AccessKind::write, k), Sem::unlessShown(Choice::repTargetFaultsFirst, source), target(op, sz, AccessKind::write, q, up, k, to), first)
     }
 }
 
 namespace Sees {
-    theorem par({ cx: Running }, { see: Seen }, { r: Regs }, { left, right: Loc → Sort }, order: Choice, x, y: Sem(Loc), h: Sees(cx, see, r, left, x), g: Sees(cx, see, r, right, y)): Sees(cx, see, r, λ(p: Loc × Loc) => left(p.fst) × right(p.snd), Sem::parUnder(order, x, y)) { Prog::looks_parUnder(order, x, y, cx.env, r, Prog::looks_mono(λ _ k => k.fst, x(cx.env, r), h), Prog::looks_mono(λ _ k => k.fst, y(cx.env, r), g)) }
+    theorem par(
+        { cx: Running }, { see: Seen }, { r: Regs }, { left, right: Loc → Sort }, order: Choice, x, y: Sem(Loc),
+        h: Sees(cx, see, r, left, x),
+        g: Sees(cx, see, r, right, y),
+    ): Sees(cx, see, r, λ(p: Loc × Loc) => left(p.fst) × right(p.snd), Sem::parUnder(order, x, y)) {
+        Prog::looks_parUnder(order, x, y, cx.env, r, Prog::looks_mono(λ _ k => k.fst, x(cx.env, r), h), Prog::looks_mono(λ _ k => k.fst, y(cx.env, r), g))
+    }
 
     // One element of a copy: the model finds its places, and will load and store it.
-    theorem copied({ cx: Running }, { see: Seen }, apart: Frames::Apart(cx.own, cx.frames), t: Times, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, word: ℕ → Bits(sz.bits()), k: ℕ, h: Strings::Copies(cx, see, q, StringOp::movs(seg, t), sz, word, k)): Sees(cx, see, Regs::asUser(q), λ m => Job::Move(_, Strings::job(q, sz, word), cx.own, cx.frames.place(), see, k, m), Strings::wide(StringOp::movs(seg, t), sz).copy(seg, k)) {
+    theorem copied(
+        { cx: Running }, { see: Seen },
+        apart: Frames::Apart(cx.own, cx.frames),
+        t: Times, sz: Size, seg: Seg,
+        zero: Act::flat(seg),
+        q: Regs,
+        up: q.flags.df = false,
+        word: ℕ → Bits(sz.bits()), k: ℕ,
+        h: Strings::Copies(cx, see, q, StringOp::movs(seg, t), sz, word, k),
+    ):
+        Sees(cx, see, Regs::asUser(q), λ m => Job::Move(_, Strings::job(q, sz, word), cx.own, cx.frames.place(), see, k, m), Strings::wide(StringOp::movs(seg, t), sz).copy(seg, k))
+    {
         let op := StringOp::movs(seg, t);
         let s := Strings::wide(op, sz);
         let user := Regs::asUser(q);
         let D := λ(p: Loc × Loc) => (p.fst = Strings::load(q, sz, cx, k)) × (p.snd = Strings::store(q, sz, cx, k));
-        let Mine := λ(m: DataMove(sz.bits())) => Job::Move(_, Strings::job(q, sz, word), cx.own, cx.frames.place(), see, k, m);
-        let find: Sem(Loc × Loc) := if s.single() { ReadWrite::locateBoth(s.copySource(seg, k), s.target(AccessKind::write, k)) } else { s.copySource(seg, k).par(s.copyTarget(seg, k)) };
+        let Mine :=
+            λ(m: DataMove(sz.bits())) => Job::Move(_, Strings::job(q, sz, word), cx.own, cx.frames.place(), see, k, m);
+        let find: Sem(Loc × Loc) :=
+            if s.single() { ReadWrite::locateBoth(s.copySource(seg, k), s.target(AccessKind::write, k)) } else { s.copySource(seg, k).par(s.copyTarget(seg, k)) };
         have found: Sees(cx, see, user, D, find) := match t {
-            once => par(Choice::laterFaultFirst, _, _, copy_source(StringOp::movs(seg, Times::once), sz, seg, zero, q, up, k, h.from), target(StringOp::movs(seg, Times::once), sz, AccessKind::write, q, up, k, h.to)),
-            counted => par(Choice::accessesReorder, _, _, copy_source(StringOp::movs(seg, Times::counted), sz, seg, zero, q, up, k, h.from), copy_target(StringOp::movs(seg, Times::counted), sz, seg, zero, q, up, k, h.from, h.to))
+            once =>
+                par(Choice::laterFaultFirst, _, _, copy_source(StringOp::movs(seg, Times::once), sz, seg, zero, q, up, k, h.from), target(StringOp::movs(seg, Times::once), sz, AccessKind::write, q, up, k, h.to)),
+            counted =>
+                par(Choice::accessesReorder, _, _, copy_source(StringOp::movs(seg, Times::counted), sz, seg, zero, q, up, k, h.from), copy_target(StringOp::movs(seg, Times::counted), sz, seg, zero, q, up, k, h.from, h.to)),
         };
         then(_, find, found, λ locs at => then(_, s.aliased(seg, k, locs.fst), eq_subst_r(λ(l: Loc) => Sees(cx, see, user, λ b => b = false, s.aliased(seg, k, l)), at.fst, aliased(apart, op, sz, seg, zero, q, up, word, k, h)), λ b e => match b {
             true => impossible_tf(e),
-            false => pure(done := Mine, DataMove(src = MoveSource::memory(locs.fst), dst = locs.snd), Job::Move(src = (at.fst, h.source), dst = at.snd))
+            false =>
+                pure(done := Mine, DataMove(src = MoveSource::memory(locs.fst), dst = locs.snd), Job::Move(src = (at.fst, h.source), dst = at.snd)),
         }))
     }
 
     // One element of a fill.
-    theorem filled({ cx: Running }, { see: Seen }, t: Times, sz: Size, q: Regs, up: q.flags.df = false, k: ℕ, to: Allows(cx.own, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), sz.bytes())): Sees(cx, see, Regs::asUser(q), λ m => Job::Move(_, Strings::job(q, sz, λ _ => Bits::zext(sz.bits(), q.gpr.get(Gpr::rax))), cx.own, cx.frames.place(), see, k, m), Strings::wide(StringOp::stos(t), sz).fill(k)) {
+    theorem filled(
+        { cx: Running }, { see: Seen }, t: Times, sz: Size, q: Regs,
+        up: q.flags.df = false,
+        k: ℕ,
+        to: Allows(cx.own, AccessKind::write, Strings::at(q, sz, Gpr::rdi, k), sz.bytes()),
+    ):
+        Sees(cx, see, Regs::asUser(q), λ m => Job::Move(_, Strings::job(q, sz, λ _ => Bits::zext(sz.bits(), q.gpr.get(Gpr::rax))), cx.own, cx.frames.place(), see, k, m), Strings::wide(StringOp::stos(t), sz).fill(k))
+    {
         let x := Bits::zext(sz.bits(), q.gpr.get(Gpr::rax));
-        let Mine := λ(m: DataMove(sz.bits())) => Job::Move(_, Strings::job(q, sz, λ _ => x), cx.own, cx.frames.place(), see, k, m);
-        have found: Sees(cx, see, Regs::asUser(q), Mine, Strings::wide(StringOp::stos(t), sz).target(AccessKind::write, k).bind(λ l => Sem::pure(DataMove(src = MoveSource::value(x), dst = l)))) := then(_, _, target(StringOp::stos(t), sz, AccessKind::write, q, up, k, to), λ l e => pure(done := Mine, DataMove(src = MoveSource::value(x), dst = l), Job::Move(src = Refl(), dst = e)));
+        let Mine :=
+            λ(m: DataMove(sz.bits())) => Job::Move(_, Strings::job(q, sz, λ _ => x), cx.own, cx.frames.place(), see, k, m);
+        have found: Sees(cx, see, Regs::asUser(q), Mine, Strings::wide(StringOp::stos(t), sz).target(AccessKind::write, k).bind(λ l => Sem::pure(DataMove(src = MoveSource::value(x), dst = l)))) :=
+            then(_, _, target(StringOp::stos(t), sz, AccessKind::write, q, up, k, to), λ l e => pure(done := Mine, DataMove(src = MoveSource::value(x), dst = l), Job::Move(src = Refl(), dst = e)));
         found
     }
 }

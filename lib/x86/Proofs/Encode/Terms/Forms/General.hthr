@@ -40,457 +40,866 @@ import x86::Encode::Field::{ Field::nf, Field::regGpr, Field::rm, Field::rmGpr }
 import x86::Proofs::Encode::Tactic::{ Decodes };
 
 namespace General {
-    theorem decodes_bitOps_andn(size: Size32Up, dst, left: Gpr, right: RegMem(size.size()), effect: FlagEffect): Decodes(Instr::bitOps(BitOps::andn(size, dst, left, right, effect))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_bitOps_andn(
+        size: Size32Up, dst, left: Gpr, right: RegMem(size.size()), effect: FlagEffect,
+    ): Decodes(Instr::bitOps(BitOps::andn(size, dst, left, right, effect))) {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_bitOps_bextr(size: Size32Up, dst: Gpr, src: RegMem(size.size()), control: Gpr, effect: FlagEffect): Decodes(Instr::bitOps(BitOps::bextr(size, dst, src, control, effect))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_bitOps_bextr(
+        size: Size32Up, dst: Gpr, src: RegMem(size.size()), control: Gpr, effect: FlagEffect,
+    ): Decodes(Instr::bitOps(BitOps::bextr(size, dst, src, control, effect))) {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_bitOps_bitModify(op: BtOp, size: Size16Up, base: RmwDest(size.size()), offset: RegImm(size.size())): Decodes(Instr::bitOps(BitOps::bitModify(op, size, base, offset))) {
+    theorem decodes_bitOps_bitModify(
+        op: BtOp, size: Size16Up, base: RmwDest(size.size()), offset: RegImm(size.size()),
+    ): Decodes(Instr::bitOps(BitOps::bitModify(op, size, base, offset))) {
         match op {
-            bts => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::regSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::bitIndex, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            btr => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::regSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::bitIndex, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            btc => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::bitIndex, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::regSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))
+            bts =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::regSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::bitIndex, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            btr =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::regSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::bitIndex, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            btc =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::bitIndex, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::regSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
         }
     }
 
-    theorem decodes_bitOps_bls(op: BlsOp, size: Size32Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect): Decodes(Instr::bitOps(BitOps::bls(op, size, dst, src, effect))) {
+    theorem decodes_bitOps_bls(
+        op: BlsOp, size: Size32Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect,
+    ): Decodes(Instr::bitOps(BitOps::bls(op, size, dst, src, effect))) {
         match op {
-            blsi => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            blsi =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_bitOps_bt(size: Size16Up, base: RegMem(size.size()), offset: RegImm(size.size())): Decodes(Instr::bitOps(BitOps::bt(size, base, offset))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::regSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::bitIndex, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_bitOps_bt(
+        size: Size16Up, base: RegMem(size.size()), offset: RegImm(size.size()),
+    ): Decodes(Instr::bitOps(BitOps::bt(size, base, offset))) {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::regSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::bitIndex, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_bitOps_bzhi(size: Size32Up, dst: Gpr, src: RegMem(size.size()), index: Gpr, effect: FlagEffect): Decodes(Instr::bitOps(BitOps::bzhi(size, dst, src, index, effect))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_bitOps_bzhi(
+        size: Size32Up, dst: Gpr, src: RegMem(size.size()), index: Gpr, effect: FlagEffect,
+    ): Decodes(Instr::bitOps(BitOps::bzhi(size, dst, src, index, effect))) {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_bitOps_countZeros(start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect): Decodes(Instr::bitOps(BitOps::countZeros(start, size, dst, src, effect))) {
+    theorem decodes_bitOps_countZeros(
+        start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect,
+    ): Decodes(Instr::bitOps(BitOps::countZeros(start, size, dst, src, effect))) {
         match (start, effect) {
-            (low, set) => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            (low, keep) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (high, set) => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            (high, keep) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            (low, set) =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (low, keep) =>
+                Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (high, set) =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            (high, keep) =>
+                Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_bitOps_crc32(size: Size, dst: Gpr, src: RegMem(size)): Decodes(Instr::bitOps(BitOps::crc32(size, dst, src))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_bitOps_crc32(size: Size, dst: Gpr, src: RegMem(size)):
+        Decodes(Instr::bitOps(BitOps::crc32(size, dst, src)))
+    {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_bitOps_pdep(size: Size32Up, dst, src: Gpr, mask: RegMem(size.size())): Decodes(Instr::bitOps(BitOps::pdep(size, dst, src, mask))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_bitOps_pdep(size: Size32Up, dst, src: Gpr, mask: RegMem(size.size())):
+        Decodes(Instr::bitOps(BitOps::pdep(size, dst, src, mask)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_bitOps_pext(size: Size32Up, dst, src: Gpr, mask: RegMem(size.size())): Decodes(Instr::bitOps(BitOps::pext(size, dst, src, mask))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_bitOps_pext(size: Size32Up, dst, src: Gpr, mask: RegMem(size.size())):
+        Decodes(Instr::bitOps(BitOps::pext(size, dst, src, mask)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vvvvGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_bitOps_popcnt(size: Size16Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect): Decodes(Instr::bitOps(BitOps::popcnt(size, dst, src, effect))) {
+    theorem decodes_bitOps_popcnt(
+        size: Size16Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect,
+    ): Decodes(Instr::bitOps(BitOps::popcnt(size, dst, src, effect))) {
         match effect {
-            set => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            keep => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            set =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
+            keep =>
+                Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Puts::bind(_, Puts::flagEffect, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_bitOps_scan(start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size())): Decodes(Instr::bitOps(BitOps::scan(start, size, dst, src))) {
+    theorem decodes_bitOps_scan(
+        start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size()),
+    ): Decodes(Instr::bitOps(BitOps::scan(start, size, dst, src))) {
         match start {
-            low => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            high => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            low =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            high =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_bitOps_setcc(cond: Cond, dst: RegMem(Size::b8)): Decodes(Instr::bitOps(BitOps::setcc(cond, dst))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::map(Instr::bitOps, Puts::setOrSetzu_set), Refl(), Refl(), Refl())) }
+    theorem decodes_bitOps_setcc(cond: Cond, dst: RegMem(Size::b8)): Decodes(Instr::bitOps(BitOps::setcc(cond, dst))) {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::map(Instr::bitOps, Puts::setOrSetzu_set), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_bitOps_setzucc(cond: Cond, dst: Gpr): Decodes(Instr::bitOps(BitOps::setzucc(cond, dst))) { Tactic::good(Tactic::inMap4(_), Puts::map(Instr::bitOps, Puts::setOrSetzu_zu), Refl(), Refl(), Refl()) }
+    theorem decodes_bitOps_setzucc(cond: Cond, dst: Gpr): Decodes(Instr::bitOps(BitOps::setzucc(cond, dst))) {
+        Tactic::good(Tactic::inMap4(_), Puts::map(Instr::bitOps, Puts::setOrSetzu_zu), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_branch_call(size: Size16Up, offset: Bits(0x40)): Decodes(Instr::branch(Branch::call(size, offset))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(size.size()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_branch_call(size: Size16Up, offset: Bits(0x40)):
+        Decodes(Instr::branch(Branch::call(size, offset)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(size.size()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_branch_callIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())): Decodes(Instr::branch(Branch::callIndirect(tracking, size, target))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::tracking, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_branch_callIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())):
+        Decodes(Instr::branch(Branch::callIndirect(tracking, size, target)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::tracking, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_branch_jcc(cond: Cond, size: Size16Up, offset: Bits(0x40)): Decodes(Instr::branch(Branch::jcc(cond, size, offset))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::cond, Puts::bind(_, Puts::signedFor(size.size()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_branch_jcc(cond: Cond, size: Size16Up, offset: Bits(0x40)):
+        Decodes(Instr::branch(Branch::jcc(cond, size, offset)))
+    {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::cond, Puts::bind(_, Puts::signedFor(size.size()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_branch_jmp(size: Size16Up, offset: Bits(0x40)): Decodes(Instr::branch(Branch::jmp(size, offset))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(size.size()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_branch_jmp(size: Size16Up, offset: Bits(0x40)): Decodes(Instr::branch(Branch::jmp(size, offset))) {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(size.size()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_branch_jmpIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())): Decodes(Instr::branch(Branch::jmpIndirect(tracking, size, target))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::tracking, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_branch_jmpIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())):
+        Decodes(Instr::branch(Branch::jmpIndirect(tracking, size, target)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::tracking, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_branch_jmpabs(target: Bits(0x40)): Decodes(Instr::branch(Branch::jmpabs(target))) { Tactic::good(Tactic::plain(_), Puts::Row_jmpabs(Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_branch_jmpabs(target: Bits(0x40)): Decodes(Instr::branch(Branch::jmpabs(target))) {
+        Tactic::good(Tactic::plain(_), Puts::Row_jmpabs(Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_branch_jrcxz(counter, size: Size16Up, offset: Bits(0x40)): Decodes(Instr::branch(Branch::jrcxz(counter, size, offset))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_branch_jrcxz(counter, size: Size16Up, offset: Bits(0x40)):
+        Decodes(Instr::branch(Branch::jrcxz(counter, size, offset)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_branch_loop(op: LoopOp, counter, size: Size16Up, offset: Bits(0x40)): Decodes(Instr::branch(Branch::loop(op, counter, size, offset))) {
+    theorem decodes_branch_loop(op: LoopOp, counter, size: Size16Up, offset: Bits(0x40)):
+        Decodes(Instr::branch(Branch::loop(op, counter, size, offset)))
+    {
         match op {
-            loop => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))
+            loop =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::signedFor(Size::b8), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
         }
     }
 
-    theorem decodes_branch_ret(size: Size16Up, popBytes: Bits(16)): Decodes(Instr::branch(Branch::ret(size, popBytes))) { Tactic::joined(Tactic::when(popBytes, bv(0, 16), λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_branch_ret(size: Size16Up, popBytes: Bits(16)):
+        Decodes(Instr::branch(Branch::ret(size, popBytes)))
+    {
+        Tactic::joined(Tactic::when(popBytes, bv(0, 16), λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::branchOpSize, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_cache_cldemote(target: Address): Decodes(Instr::cache(CacheInstr::cldemote(target))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_cache_cldemote(target: Address): Decodes(Instr::cache(CacheInstr::cldemote(target))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_clflush(target: Address): Decodes(Instr::cache(CacheInstr::clflush(target))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_cache_clflush(target: Address): Decodes(Instr::cache(CacheInstr::clflush(target))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_clflushopt(target: Address): Decodes(Instr::cache(CacheInstr::clflushopt(target))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_cache_clflushopt(target: Address): Decodes(Instr::cache(CacheInstr::clflushopt(target))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_clwb(target: Address): Decodes(Instr::cache(CacheInstr::clwb(target))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_cache_clwb(target: Address): Decodes(Instr::cache(CacheInstr::clwb(target))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_clzero(seg: Seg, addressSize: Size16Up): Decodes(Instr::cache(CacheInstr::clzero(seg, addressSize))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_cache_clzero(seg: Seg, addressSize: Size16Up):
+        Decodes(Instr::cache(CacheInstr::clzero(seg, addressSize)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_lfence: Decodes(Instr::cache(CacheInstr::lfence)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_cache_lfence: Decodes(Instr::cache(CacheInstr::lfence)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_mcommit: Decodes(Instr::cache(CacheInstr::mcommit)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_cache_mcommit: Decodes(Instr::cache(CacheInstr::mcommit)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_mfence: Decodes(Instr::cache(CacheInstr::mfence)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_cache_mfence: Decodes(Instr::cache(CacheInstr::mfence)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_pause: Decodes(Instr::cache(CacheInstr::pause)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_cache_pause: Decodes(Instr::cache(CacheInstr::pause)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_prefetch(hint: PrefetchHint, target: Address): Decodes(Instr::cache(CacheInstr::prefetch(hint, target))) {
+    theorem decodes_cache_prefetch(hint: PrefetchHint, target: Address):
+        Decodes(Instr::cache(CacheInstr::prefetch(hint, target)))
+    {
         match hint {
-            none => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl())
+            none =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_cache_serialize: Decodes(Instr::cache(CacheInstr::serialize)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_cache_serialize: Decodes(Instr::cache(CacheInstr::serialize)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_cache_sfence: Decodes(Instr::cache(CacheInstr::sfence)) { Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())) }
+    theorem decodes_cache_sfence: Decodes(Instr::cache(CacheInstr::sfence)) {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_exchange_cmpccxadd(cond: Cond, size: Size32Up, dst: Address, compared, addend: Gpr): Decodes(Instr::exchange(Exchange::cmpccxadd(cond, size, dst, compared, addend))) { Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vvvvGpr, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_exchange_cmpccxadd(cond: Cond, size: Size32Up, dst: Address, compared, addend: Gpr):
+        Decodes(Instr::exchange(Exchange::cmpccxadd(cond, size, dst, compared, addend)))
+    {
+        Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::vvvvGpr, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_exchange_cmpxchg(size: Size, dst: RmwDest(size), src: Reg(size)): Decodes(Instr::exchange(Exchange::cmpxchg(size, dst, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::reg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_exchange_cmpxchg(size: Size, dst: RmwDest(size), src: Reg(size)):
+        Decodes(Instr::exchange(Exchange::cmpxchg(size, dst, src)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::reg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_exchange_cmpxchg8b16b(size: Size32Up, lock: Lock, dst: Address): Decodes(Instr::exchange(Exchange::cmpxchg8b16b(size, lock, dst))) {
+    theorem decodes_exchange_cmpxchg8b16b(size: Size32Up, lock: Lock, dst: Address):
+        Decodes(Instr::exchange(Exchange::cmpxchg8b16b(size, lock, dst)))
+    {
         match size {
-            b32 => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::lock, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            b64 => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::lock, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            b32 =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::lock, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            b64 =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::lock, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_exchange_rao(op: RaoOp, size: Size32Up, dst: Address, src: Gpr): Decodes(Instr::exchange(Exchange::rao(op, size, dst, src))) {
-        Tactic::joined(Tactic::of(Form::op(0xF38FC, [When::mandatory(Exchange::raoPrefix(op)), When::has(Feature::raoInt)], [Field::opSize32or64(size), Field::mem(dst), Field::regGpr(src)]), match op {
-            aadd => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
-        }), Tactic::of(Form::map4(0x4FC, [When::mandatory(Exchange::raoPrefix(op)), When::has(Feature::raoInt)], [Field::opSize32or64(size), Field::mem(dst), Field::regGpr(src)]), match op {
-            aadd => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
-        }))
+    theorem decodes_exchange_rao(op: RaoOp, size: Size32Up, dst: Address, src: Gpr):
+        Decodes(Instr::exchange(Exchange::rao(op, size, dst, src)))
+    {
+        Tactic::joined(
+            Tactic::of(Form::op(0xF38FC, [When::mandatory(Exchange::raoPrefix(op)), When::has(Feature::raoInt)], [Field::opSize32or64(size), Field::mem(dst), Field::regGpr(src)]), match op {
+                aadd =>
+                    Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                _ =>
+                    Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            }),
+            Tactic::of(Form::map4(0x4FC, [When::mandatory(Exchange::raoPrefix(op)), When::has(Feature::raoInt)], [Field::opSize32or64(size), Field::mem(dst), Field::regGpr(src)]), match op {
+                aadd =>
+                    Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                _ =>
+                    Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            }),
+        )
     }
 
-    theorem decodes_exchange_xadd(size: Size, dst: RmwDest(size), src: Reg(size)): Decodes(Instr::exchange(Exchange::xadd(size, dst, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::reg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_exchange_xadd(size: Size, dst: RmwDest(size), src: Reg(size)):
+        Decodes(Instr::exchange(Exchange::xadd(size, dst, src)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmwDest, Puts::bind(_, Puts::reg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_exchange_xchg(size: Size, left: RegMem(size), right: Reg(size)): Decodes(Instr::exchange(Exchange::xchg(size, left, right))) { Tactic::joined(Good::Row_xchg(Selects(eq = Refl()), Selects(eq = Refl())), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::exchanged, Puts::bind(_, Puts::reg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_exchange_xchg(size: Size, left: RegMem(size), right: Reg(size)):
+        Decodes(Instr::exchange(Exchange::xchg(size, left, right)))
+    {
+        Tactic::joined(Good::Row_xchg(Selects(eq = Refl()), Selects(eq = Refl())), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::exchanged, Puts::bind(_, Puts::reg, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_far_bound(size: Size16To32, index: Gpr, bounds: Address): Decodes(Instr::far(FarInstr::bound(size, index, bounds))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize16or32, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_far_bound(size: Size16To32, index: Gpr, bounds: Address):
+        Decodes(Instr::far(FarInstr::bound(size, index, bounds)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize16or32, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_far_callFar(size: Size16Up, target: FarPointer(size.size())): Decodes(Instr::far(FarInstr::callFar(size, target))) {
+    theorem decodes_far_callFar(size: Size16Up, target: FarPointer(size.size())):
+        Decodes(Instr::far(FarInstr::callFar(size, target)))
+    {
         match target {
-            imm(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::farConstant, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            mem(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            imm(_, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::farConstant, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            mem(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_far_int(vector: Bits(8)): Decodes(Instr::far(FarInstr::int(vector))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_far_int(vector: Bits(8)): Decodes(Instr::far(FarInstr::int(vector))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_far_int1: Decodes(Instr::far(FarInstr::int1)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_far_int1: Decodes(Instr::far(FarInstr::int1)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_far_int3: Decodes(Instr::far(FarInstr::int3)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_far_int3: Decodes(Instr::far(FarInstr::int3)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_far_into: Decodes(Instr::far(FarInstr::into)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_far_into: Decodes(Instr::far(FarInstr::into)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_far_iret(size: Size16Up): Decodes(Instr::far(FarInstr::iret(size))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_far_iret(size: Size16Up): Decodes(Instr::far(FarInstr::iret(size))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_far_jmpFar(size: Size16Up, target: FarPointer(size.size())): Decodes(Instr::far(FarInstr::jmpFar(size, target))) {
+    theorem decodes_far_jmpFar(size: Size16Up, target: FarPointer(size.size())):
+        Decodes(Instr::far(FarInstr::jmpFar(size, target)))
+    {
         match target {
-            imm(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::farConstant, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            mem(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            imm(_, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::farConstant, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            mem(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_far_retFar(size: Size16Up, popBytes: Bits(16)): Decodes(Instr::far(FarInstr::retFar(size, popBytes))) { Tactic::joined(Tactic::when(popBytes, bv(0, 16), λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_far_retFar(size: Size16Up, popBytes: Bits(16)):
+        Decodes(Instr::far(FarInstr::retFar(size, popBytes)))
+    {
+        Tactic::joined(Tactic::when(popBytes, bv(0, 16), λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_far_syscall: Decodes(Instr::far(FarInstr::syscall)) { Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())) }
+    theorem decodes_far_syscall: Decodes(Instr::far(FarInstr::syscall)) {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_far_sysenter: Decodes(Instr::far(FarInstr::sysenter)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_far_sysenter: Decodes(Instr::far(FarInstr::sysenter)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_clc: Decodes(Instr::flag(FlagInstr::clc)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_flag_clc: Decodes(Instr::flag(FlagInstr::clc)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_cld: Decodes(Instr::flag(FlagInstr::cld)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_flag_cld: Decodes(Instr::flag(FlagInstr::cld)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_cli: Decodes(Instr::flag(FlagInstr::cli)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_flag_cli: Decodes(Instr::flag(FlagInstr::cli)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_cmc: Decodes(Instr::flag(FlagInstr::cmc)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_flag_cmc: Decodes(Instr::flag(FlagInstr::cmc)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_lahf: Decodes(Instr::flag(FlagInstr::lahf)) { Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())) }
+    theorem decodes_flag_lahf: Decodes(Instr::flag(FlagInstr::lahf)) {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_flag_popf(size: Size16Up): Decodes(Instr::flag(FlagInstr::popf(size))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_flag_popf(size: Size16Up): Decodes(Instr::flag(FlagInstr::popf(size))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_pushf(size: Size16Up): Decodes(Instr::flag(FlagInstr::pushf(size))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_flag_pushf(size: Size16Up): Decodes(Instr::flag(FlagInstr::pushf(size))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_sahf: Decodes(Instr::flag(FlagInstr::sahf)) { Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())) }
+    theorem decodes_flag_sahf: Decodes(Instr::flag(FlagInstr::sahf)) {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_flag_salc: Decodes(Instr::flag(FlagInstr::salc)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_flag_salc: Decodes(Instr::flag(FlagInstr::salc)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_stc: Decodes(Instr::flag(FlagInstr::stc)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_flag_stc: Decodes(Instr::flag(FlagInstr::stc)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_std: Decodes(Instr::flag(FlagInstr::std)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_flag_std: Decodes(Instr::flag(FlagInstr::std)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_flag_sti: Decodes(Instr::flag(FlagInstr::sti)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_flag_sti: Decodes(Instr::flag(FlagInstr::sti)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_move_bswap(size: Size16Up, dst: Gpr): Decodes(Instr::move(Move::bswap(size, dst))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_move_bswap(size: Size16Up, dst: Gpr): Decodes(Instr::move(Move::bswap(size, dst))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
     // By hand.
-    theorem ifGpr({ sz: Size }, i: RegMem(sz) → Instr, forms: Gpr → List<Form>, src: RegMem(sz), h: (r: Gpr) → Good(i(RegMem::reg(Reg::low(sz, r))), forms(r))): Good(i(src), Move::ifGpr(forms, src)) {
+    theorem ifGpr(
+        { sz: Size }, i: RegMem(sz) → Instr, forms: Gpr → List<Form>, src: RegMem(sz),
+        h: (r: Gpr) → Good(i(RegMem::reg(Reg::low(sz, r))), forms(r)),
+    ): Good(i(src), Move::ifGpr(forms, src)) {
         match src generalizing (i, h) {
             reg(low(_, r)) => h(r),
             reg(_) => Good::nil,
-            mem(_) => Good::nil
+            mem(_) => Good::nil,
         }
     }
 
-    theorem decodes_move_cfcmovcc(cond: Cond, size: Size16Up, operands: CfcmovOperands(size.size())): Decodes(Instr::move(Move::cfcmovcc(cond, size, operands))) {
+    theorem decodes_move_cfcmovcc(
+        cond: Cond, size: Size16Up, operands: CfcmovOperands(size.size()),
+    ): Decodes(Instr::move(Move::cfcmovcc(cond, size, operands))) {
         match operands {
             toReg(dst, src) => Tactic::joined(Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_load), Refl()), Refl()), Refl(), Refl(), Refl()),
                 ifGpr(λ x => Instr::move(Move::cfcmovcc(cond, size, CfcmovOperands::toReg(dst, x))), _, src, λ _ => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_copy), Refl()), Refl()), Refl(), Refl(), Refl()))),
-            toMem(_, _) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_store), Refl()), Refl()), Refl(), Refl(), Refl()),
-            select(_, _, _) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_select), Refl()), Refl()), Refl(), Refl(), Refl())
+            toMem(_, _) =>
+                Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_store), Refl()), Refl()), Refl(), Refl(), Refl()),
+            select(_, _, _) =>
+                Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_select), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_move_cmovcc(cond: Cond, size: Size16Up, dst: Ndd<Gpr, Gpr>, src: RegMem(size.size())): Decodes(Instr::move(Move::cmovcc(cond, size, dst, src))) {
+    theorem decodes_move_cmovcc(
+        cond: Cond, size: Size16Up, dst: Ndd<Gpr, Gpr>, src: RegMem(size.size()),
+    ): Decodes(Instr::move(Move::cmovcc(cond, size, dst, src))) {
         match dst {
-            inPlace(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            into(_, _) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_into), Refl()), Refl()), Refl(), Refl(), Refl())
+            inPlace(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            into(_, _) =>
+                Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::cond, Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::promotedMove_into), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_move_cwd(size: Size16Up): Decodes(Instr::move(Move::cwd(size))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_move_cwd(size: Size16Up): Decodes(Instr::move(Move::cwd(size))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_move_enqcmd(op: EnqcmdOp, dst: Gpr, src: Address): Decodes(Instr::move(Move::enqcmd(op, dst, src))) {
+    theorem decodes_move_enqcmd(op: EnqcmdOp, dst: Gpr, src: Address):
+        Decodes(Instr::move(Move::enqcmd(op, dst, src)))
+    {
         match op {
-            enqcmd => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
-            enqcmds => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))
+            enqcmd =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
+            enqcmds =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
         }
     }
 
-    theorem decodes_move_extend(sign: Sign, size: Size16Up, dst: Gpr, srcSize: Size32Down, src: RegMem(srcSize.size())): Decodes(Instr::move(x86::Syntax::General::Move::extend(sign, size, dst, srcSize, src))) {
+    theorem decodes_move_extend(sign: Sign, size: Size16Up, dst: Gpr, srcSize: Size32Down, src: RegMem(srcSize.size())):
+        Decodes(Instr::move(x86::Syntax::General::Move::extend(sign, size, dst, srcSize, src)))
+    {
         match (sign, srcSize) {
-            (unsigned, b8) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            (unsigned, b16) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (unsigned, b8) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            (unsigned, b16) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
             (unsigned, b32) => Good::nil,
-            (signed, b8) => Tactic::joined(Tactic::of(Move::extendRax(size, dst, Size32Down::b8.size(), src), match src {
-                reg(low(_, r)) => Good::onlyIfAnd(_, _, beq(r, Gpr::rax), Good::onlyIfAnd(_, _, beq(dst, Gpr::rax), match size {
-                    b16 => Tactic::when(dst, Gpr::rax, λ e => by ground(e, then = Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))))),
-                    _ => Good::nil
-                })),
-                reg(high(_)) => Good::nil,
-                mem(_) => Good::nil
-            }), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
-            (signed, b16) => Tactic::joined(Tactic::of(Move::extendRax(size, dst, Size32Down::b16.size(), src), match src {
-                reg(low(_, r1)) => Good::onlyIfAnd(_, _, beq(r1, Gpr::rax), Good::onlyIfAnd(_, _, beq(dst, Gpr::rax), match size {
-                    b16 => Good::nil,
-                    b32 => Tactic::when(dst, Gpr::rax, λ e => by ground(e, then = Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))))),
-                    b64 => Good::nil
-                })),
-                mem(_) => Good::nil
-            }), Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::when(size, Size16Up::b16, λ e => by ground(e, then = Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())))))),
-            (signed, b32) => Tactic::joined(Tactic::of(Move::extendRax(size, dst, Size32Down::b32.size(), src), match src {
-                reg(low(_, r2)) => Good::onlyIfAnd(_, _, beq(r2, Gpr::rax), Good::onlyIfAnd(_, _, beq(dst, Gpr::rax), match size {
-                    b16 => Good::nil,
-                    b32 => Good::nil,
-                    b64 => Tactic::when(dst, Gpr::rax, λ e => by ground(e, then = Tactic::when(r2, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl())))))
-                })),
-                mem(_) => Good::nil
-            }), Tactic::of(x86::Encode::Map::Move::Move::extend(size, [Field::regGpr(dst), Field::rm(sz = Size32Down::b32.size(), src)], Sign::signed, Size32Down::b32), match size {
-                b16 => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-                b32 => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))),
-                b64 => Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())))
-            }))
+            (signed, b8) => Tactic::joined(
+                Tactic::of(Move::extendRax(size, dst, Size32Down::b8.size(), src), match src {
+                    reg(low(_, r)) => Good::onlyIfAnd(_, _, beq(r, Gpr::rax), Good::onlyIfAnd(_, _, beq(dst, Gpr::rax), match size {
+                        b16 =>
+                            Tactic::when(dst, Gpr::rax, λ e => by ground(e, then = Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))))),
+                        _ => Good::nil,
+                    })),
+                    reg(high(_)) => Good::nil,
+                    mem(_) => Good::nil,
+                }),
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            ),
+            (signed, b16) => Tactic::joined(
+                Tactic::of(Move::extendRax(size, dst, Size32Down::b16.size(), src), match src {
+                    reg(low(_, r1)) => Good::onlyIfAnd(_, _, beq(r1, Gpr::rax), Good::onlyIfAnd(_, _, beq(dst, Gpr::rax), match size {
+                        b16 => Good::nil,
+                        b32 =>
+                            Tactic::when(dst, Gpr::rax, λ e => by ground(e, then = Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))))),
+                        b64 => Good::nil,
+                    })),
+                    mem(_) => Good::nil,
+                }),
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::when(size, Size16Up::b16, λ e => by ground(e, then = Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))))),
+            ),
+            (signed, b32) => Tactic::joined(
+                Tactic::of(Move::extendRax(size, dst, Size32Down::b32.size(), src), match src {
+                    reg(low(_, r2)) => Good::onlyIfAnd(_, _, beq(r2, Gpr::rax), Good::onlyIfAnd(_, _, beq(dst, Gpr::rax), match size {
+                        b16 => Good::nil,
+                        b32 => Good::nil,
+                        b64 =>
+                            Tactic::when(dst, Gpr::rax, λ e => by ground(e, then = Tactic::when(r2, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Tactic::end, Refl()), Refl(), Refl(), Refl()))))),
+                    })),
+                    mem(_) => Good::nil,
+                }),
+                Tactic::of(x86::Encode::Map::Move::Move::extend(size, [Field::regGpr(dst), Field::rm(sz = Size32Down::b32.size(), src)], Sign::signed, Size32Down::b32), match size {
+                    b16 =>
+                        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                    b32 =>
+                        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))),
+                    b64 =>
+                        Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))),
+                }),
+            ),
         }
     }
 
-    theorem decodes_move_lea(size: Size16Up, dst: Gpr, src: Address): Decodes(Instr::move(Move::lea(size, dst, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_move_lea(size: Size16Up, dst: Gpr, src: Address): Decodes(Instr::move(Move::lea(size, dst, src))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
     theorem decodes_move_mov(size: Size, operands: TwoOperands(size)): Decodes(Instr::move(Move::mov(size, operands))) {
         match size {
-            b8 => Tactic::joined(Tactic::joined(Tactic::joined(Tactic::of(Move::shortMov(Size::b8, operands), match operands {
-                reg(low(size', _), reg(_)) => Good::nil,
-                reg(low(size', r), mem(_)) => Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
-                reg(low(size', _), imm(_)) => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Good::nil),
-                reg(high(_), reg(_)) => Good::nil,
-                reg(high(_), mem(_)) => Good::nil,
-                reg(high(_), imm(_)) => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Good::nil),
-                mem(_, reg(low(size', r1))) => Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
-                mem(_, reg(high(_))) => Good::nil,
-                mem(_, imm(_)) => Good::nil
-            }), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::regSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::of(Move::load(Size::b8, operands), match operands {
-                reg(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_, _) => Good::nil
-            })), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::fullImm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
-            b16 => Tactic::joined(Tactic::joined(Tactic::joined(Tactic::of(Move::shortMov(Size::b16, operands), match operands {
-                reg(low(size', _), reg(_)) => Good::nil,
-                reg(low(size', r), mem(_)) => Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
-                reg(low(size', _), imm(_)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_, reg(low(size', r1))) => Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
-                mem(_, imm(_)) => Good::nil
-            }), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::regSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::of(Move::load(Size::b16, operands), match operands {
-                reg(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_, _) => Good::nil
-            })), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::fullImm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
-            b32 => Tactic::joined(Tactic::joined(Tactic::joined(Tactic::of(Move::shortMov(Size::b32, operands), match operands {
-                reg(low(size', _), reg(_)) => Good::nil,
-                reg(low(size', r), mem(_)) => Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
-                reg(low(size', _), imm(_)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_, reg(low(size', r1))) => Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
-                mem(_, imm(_)) => Good::nil
-            }), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::regSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::of(Move::load(Size::b32, operands), match operands {
-                reg(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_, _) => Good::nil
-            })), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::fullImm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
-            b64 => Tactic::joined(Tactic::joined(Tactic::joined(Tactic::of(Move::shortMov(Size::b64, operands), match operands {
-                reg(low(size', _), reg(_)) => Good::nil,
-                reg(low(size', r), mem(_)) => Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
-                reg(low(size', _), imm(_)) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_, reg(low(size', r1))) => Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
-                mem(_, imm(_)) => Good::nil
-            }), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::regSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::of(Move::load(Size::b64, operands), match operands {
-                reg(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-                mem(_, _) => Good::nil
-            })), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::fullImm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))
+            b8 => Tactic::joined(
+                Tactic::joined(
+                    Tactic::joined(
+                        Tactic::of(Move::shortMov(Size::b8, operands), match operands {
+                            reg(low(size', _), reg(_)) => Good::nil,
+                            reg(low(size', r), mem(_)) =>
+                                Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
+                            reg(low(size', _), imm(_)) =>
+                                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Good::nil),
+                            reg(high(_), reg(_)) => Good::nil,
+                            reg(high(_), mem(_)) => Good::nil,
+                            reg(high(_), imm(_)) =>
+                                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Good::nil),
+                            mem(_, reg(low(size', r1))) =>
+                                Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
+                            mem(_, reg(high(_))) => Good::nil,
+                            mem(_, imm(_)) => Good::nil,
+                        }),
+                        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::regSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+                    ),
+                    Tactic::of(Move::load(Size::b8, operands), match operands {
+                        reg(_, _) =>
+                            Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                        mem(_, _) => Good::nil,
+                    }),
+                ),
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::fullImm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            ),
+            b16 => Tactic::joined(
+                Tactic::joined(
+                    Tactic::joined(
+                        Tactic::of(Move::shortMov(Size::b16, operands), match operands {
+                            reg(low(size', _), reg(_)) => Good::nil,
+                            reg(low(size', r), mem(_)) =>
+                                Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
+                            reg(low(size', _), imm(_)) =>
+                                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                            mem(_, reg(low(size', r1))) =>
+                                Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
+                            mem(_, imm(_)) => Good::nil,
+                        }),
+                        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::regSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+                    ),
+                    Tactic::of(Move::load(Size::b16, operands), match operands {
+                        reg(_, _) =>
+                            Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                        mem(_, _) => Good::nil,
+                    }),
+                ),
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::fullImm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            ),
+            b32 => Tactic::joined(
+                Tactic::joined(
+                    Tactic::joined(
+                        Tactic::of(Move::shortMov(Size::b32, operands), match operands {
+                            reg(low(size', _), reg(_)) => Good::nil,
+                            reg(low(size', r), mem(_)) =>
+                                Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
+                            reg(low(size', _), imm(_)) =>
+                                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                            mem(_, reg(low(size', r1))) =>
+                                Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
+                            mem(_, imm(_)) => Good::nil,
+                        }),
+                        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::regSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+                    ),
+                    Tactic::of(Move::load(Size::b32, operands), match operands {
+                        reg(_, _) =>
+                            Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                        mem(_, _) => Good::nil,
+                    }),
+                ),
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::fullImm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            ),
+            b64 => Tactic::joined(
+                Tactic::joined(
+                    Tactic::joined(
+                        Tactic::of(Move::shortMov(Size::b64, operands), match operands {
+                            reg(low(size', _), reg(_)) => Good::nil,
+                            reg(low(size', r), mem(_)) =>
+                                Tactic::when(r, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
+                            reg(low(size', _), imm(_)) =>
+                                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::opcodeReg, Puts::bind(_, Puts::unsigned(Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                            mem(_, reg(low(size', r1))) =>
+                                Tactic::when(r1, Gpr::rax, λ e => by ground(e, then = Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::moffs, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))),
+                            mem(_, imm(_)) => Good::nil,
+                        }),
+                        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::regSource, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+                    ),
+                    Tactic::of(Move::load(Size::b64, operands), match operands {
+                        reg(_, _) =>
+                            Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+                        mem(_, _) => Good::nil,
+                    }),
+                ),
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::rmOperands(_, λ _ => Puts::fullImm, Refl(), Refl(), Refl()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            ),
         }
     }
 
-    theorem decodes_move_movbeLoad(size: Size16Up, dst: Gpr, src: RegMem(size.size())): Decodes(Instr::move(Move::movbeLoad(size, dst, src))) {
+    theorem decodes_move_movbeLoad(size: Size16Up, dst: Gpr, src: RegMem(size.size())):
+        Decodes(Instr::move(Move::movbeLoad(size, dst, src)))
+    {
         match size {
             b16 => Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::of(Move::ifGpr(λ r => Form::map4(0x461, [When::noRep, When::has(Feature::movbe)], [Field::opSize(Size16Up::b16), Field::regGpr(r), Field::rmGpr(dst)]), sz = Size16Up::b16.size(), src), match src {
-                reg(low(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_reg), Refl()), Refl(), Refl(), Refl()),
-                mem(_) => Good::nil
+                reg(low(_, _)) =>
+                    Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_reg), Refl()), Refl(), Refl(), Refl()),
+                mem(_) => Good::nil,
             })),
             b32 => Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::of(Move::ifGpr(λ r => Form::map4(0x461, [When::noRep, When::has(Feature::movbe)], [Field::opSize(Size16Up::b32), Field::regGpr(r), Field::rmGpr(dst)]), sz = Size16Up::b32.size(), src), match src {
-                reg(low(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_reg), Refl()), Refl(), Refl(), Refl()),
-                mem(_) => Good::nil
+                reg(low(_, _)) =>
+                    Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_reg), Refl()), Refl(), Refl(), Refl()),
+                mem(_) => Good::nil,
             })),
             b64 => Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())), Tactic::of(Move::ifGpr(λ r => Form::map4(0x461, [When::noRep, When::has(Feature::movbe)], [Field::opSize(Size16Up::b64), Field::regGpr(r), Field::rmGpr(dst)]), sz = Size16Up::b64.size(), src), match src {
-                reg(low(_, _)) => Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_reg), Refl()), Refl(), Refl(), Refl()),
-                mem(_) => Good::nil
-            }))
+                reg(low(_, _)) =>
+                    Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_reg), Refl()), Refl(), Refl(), Refl()),
+                mem(_) => Good::nil,
+            })),
         }
     }
 
-    theorem decodes_move_movbeStore(size: Size16Up, dst: Address, src: Gpr): Decodes(Instr::move(Move::movbeStore(size, dst, src))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_mem), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_mem), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_move_movbeStore(size: Size16Up, dst: Address, src: Gpr):
+        Decodes(Instr::move(Move::movbeStore(size, dst, src)))
+    {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_mem), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize, Puts::map(Instr::move, Puts::movbeStore_mem), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_move_movdir64b(dst: Gpr, src: Address): Decodes(Instr::move(Move::movdir64b(dst, src))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_move_movdir64b(dst: Gpr, src: Address): Decodes(Instr::move(Move::movdir64b(dst, src))) {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_move_movdiri(size: Size32Up, dst: Address, src: Gpr): Decodes(Instr::move(Move::movdiri(size, dst, src))) { Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())) }
+    theorem decodes_move_movdiri(size: Size32Up, dst: Address, src: Gpr):
+        Decodes(Instr::move(Move::movdiri(size, dst, src)))
+    {
+        Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))
+    }
 
-    theorem decodes_move_movnti(size: Size32Up, dst: Address, src: Gpr): Decodes(Instr::move(Move::movnti(size, dst, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_move_movnti(size: Size32Up, dst: Address, src: Gpr):
+        Decodes(Instr::move(Move::movnti(size, dst, src)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::mem, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_move_movrs(size: Size, dst: Reg(size), src: Address): Decodes(Instr::move(x86::Syntax::General::Move::movrs(size, dst, src))) {
+    theorem decodes_move_movrs(size: Size, dst: Reg(size), src: Address):
+        Decodes(Instr::move(x86::Syntax::General::Move::movrs(size, dst, src)))
+    {
         match size generalizing (dst) {
-            b8 => Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte_byte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())), Good::nil),
-            _ => Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Good::nil), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte_wide(Refl()), Puts::bind(_, Puts::reg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()))
+            b8 =>
+                Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte_byte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())), Good::nil),
+            _ =>
+                Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::reg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()), Good::nil), Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::opSizeOrByte_wide(Refl()), Puts::bind(_, Puts::reg, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())),
         }
     }
 
-    theorem decodes_move_nop: Decodes(Instr::move(Move::nop)) { Tactic::joined(Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::last(Puts::ignoringOperand_at(_)), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::last(Puts::ignoringOperand_at(_)), Refl(), Refl(), Refl())), Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::last(Puts::ignoringOperand_at(_)), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::last(Puts::ignoringOperand_at(_)), Refl(), Refl(), Refl()))) }
+    theorem decodes_move_nop: Decodes(Instr::move(Move::nop)) {
+        Tactic::joined(Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::last(Puts::ignoringOperand_at(_)), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::last(Puts::ignoringOperand_at(_)), Refl(), Refl(), Refl())), Tactic::joined(Tactic::joined(Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::last(Puts::ignoringOperand_at(_)), Refl(), Refl(), Refl())), Tactic::good(Tactic::plain(_), Puts::last(Puts::ignoringOperand_at(_)), Refl(), Refl(), Refl())))
+    }
 
-    theorem decodes_move_ud2: Decodes(Instr::move(Move::ud2)) { Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl()) }
+    theorem decodes_move_ud2: Decodes(Instr::move(Move::ud2)) {
+        Tactic::good(Tactic::plain(_), Tactic::end, Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_move_xlat(seg: Seg, addressSize: Size16Up): Decodes(Instr::move(Move::xlat(seg, addressSize))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_move_xlat(seg: Seg, addressSize: Size16Up): Decodes(Instr::move(Move::xlat(seg, addressSize))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_port_inPort(size: Size32Down, port: Option<Bits(8)>): Decodes(Instr::port(PortInstr::inPort(size, port))) {
+    theorem decodes_port_inPort(size: Size32Down, port: Option<Bits(8)>):
+        Decodes(Instr::port(PortInstr::inPort(size, port)))
+    {
         match port {
-            None => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            Some(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            None =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            Some(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_port_ins(size: Size32Down, addressSize: Size16Up, times: Times): Decodes(Instr::port(PortInstr::ins(size, addressSize, times))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::times, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_port_ins(size: Size32Down, addressSize: Size16Up, times: Times):
+        Decodes(Instr::port(PortInstr::ins(size, addressSize, times)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::times, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_port_outPort(size: Size32Down, port: Option<Bits(8)>): Decodes(Instr::port(PortInstr::outPort(size, port))) {
+    theorem decodes_port_outPort(size: Size32Down, port: Option<Bits(8)>):
+        Decodes(Instr::port(PortInstr::outPort(size, port)))
+    {
         match port {
-            None => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            Some(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            None =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            Some(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_port_outs(size: Size32Down, seg: Seg, addressSize: Size16Up, times: Times): Decodes(Instr::port(PortInstr::outs(size, seg, addressSize, times))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::times, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_port_outs(size: Size32Down, seg: Seg, addressSize: Size16Up, times: Times):
+        Decodes(Instr::port(PortInstr::outs(size, seg, addressSize, times)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::portSize, Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::addressSize, Puts::bind(_, Puts::times, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_segment_arpl(dst: RegMem(Size::b16), src: Gpr): Decodes(Instr::segment(SegmentInstr::arpl(dst, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rm, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_segment_arpl(dst: RegMem(Size::b16), src: Gpr):
+        Decodes(Instr::segment(SegmentInstr::arpl(dst, src)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rm, Puts::bind(_, Puts::regGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_segment_lar(size: Size16Up, dst: Gpr, selector: RegMem(Size::b16)): Decodes(Instr::segment(SegmentInstr::lar(size, dst, selector))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_segment_lar(size: Size16Up, dst: Gpr, selector: RegMem(Size::b16)):
+        Decodes(Instr::segment(SegmentInstr::lar(size, dst, selector)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_segment_loadFar(size: Size16Up, seg: LoadableSeg, dst: Gpr, src: Address): Decodes(Instr::segment(SegmentInstr::loadFar(size, seg, dst, src))) {
+    theorem decodes_segment_loadFar(size: Size16Up, seg: LoadableSeg, dst: Gpr, src: Address):
+        Decodes(Instr::segment(SegmentInstr::loadFar(size, seg, dst, src)))
+    {
         match seg {
-            es => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            es =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::mem, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_segment_lsl(size: Size16Up, dst: Gpr, selector: RegMem(Size::b16)): Decodes(Instr::segment(SegmentInstr::lsl(size, dst, selector))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_segment_lsl(size: Size16Up, dst: Gpr, selector: RegMem(Size::b16)):
+        Decodes(Instr::segment(SegmentInstr::lsl(size, dst, selector)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize, Puts::bind(_, Puts::regGpr, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_segment_movFromSeg(dst: RegMem16, src: Seg): Decodes(Instr::segment(SegmentInstr::movFromSeg(dst, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regMem16, Puts::bind(_, Puts::segReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_segment_movFromSeg(dst: RegMem16, src: Seg):
+        Decodes(Instr::segment(SegmentInstr::movFromSeg(dst, src)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::regMem16, Puts::bind(_, Puts::segReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_segment_movToSeg(dst: LoadableSeg, src: RegMem(Size::b16)): Decodes(Instr::segment(SegmentInstr::movToSeg(dst, src))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::loadableSeg, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_segment_movToSeg(dst: LoadableSeg, src: RegMem(Size::b16)):
+        Decodes(Instr::segment(SegmentInstr::movToSeg(dst, src)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::loadableSeg, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_segment_popSeg(size: Size16Up, dst: LoadableSeg): Decodes(Instr::segment(SegmentInstr::popSeg(size, dst))) {
+    theorem decodes_segment_popSeg(size: Size16Up, dst: LoadableSeg):
+        Decodes(Instr::segment(SegmentInstr::popSeg(size, dst)))
+    {
         match dst {
-            es => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl())
+            es =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_segment_pushSeg(size: Size16Up, src: Seg): Decodes(Instr::segment(SegmentInstr::pushSeg(size, src))) {
+    theorem decodes_segment_pushSeg(size: Size16Up, src: Seg):
+        Decodes(Instr::segment(SegmentInstr::pushSeg(size, src)))
+    {
         match src {
-            es => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
-            _ => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl())
+            es =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
+            _ =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_segment_readBase(size: Size32Up, dst: Gpr, src: BaseSeg): Decodes(Instr::segment(SegmentInstr::readBase(size, dst, src))) {
+    theorem decodes_segment_readBase(size: Size32Up, dst: Gpr, src: BaseSeg):
+        Decodes(Instr::segment(SegmentInstr::readBase(size, dst, src)))
+    {
         match src {
-            fs => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::rmGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            gs => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::rmGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            fs =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::rmGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            gs =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::rmGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_segment_verr(selector: RegMem(Size::b16)): Decodes(Instr::segment(SegmentInstr::verr(selector))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_segment_verr(selector: RegMem(Size::b16)): Decodes(Instr::segment(SegmentInstr::verr(selector))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_segment_verw(selector: RegMem(Size::b16)): Decodes(Instr::segment(SegmentInstr::verw(selector))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_segment_verw(selector: RegMem(Size::b16)): Decodes(Instr::segment(SegmentInstr::verw(selector))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_segment_writeBase(size: Size32Up, dst: BaseSeg, src: Gpr): Decodes(Instr::segment(SegmentInstr::writeBase(size, dst, src))) {
+    theorem decodes_segment_writeBase(size: Size32Up, dst: BaseSeg, src: Gpr):
+        Decodes(Instr::segment(SegmentInstr::writeBase(size, dst, src)))
+    {
         match dst {
-            fs => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::rmGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            gs => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::rmGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            fs =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::rmGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            gs =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize32or64, Puts::bind(_, Puts::rmGpr, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_stack_enter(size: Size16Up, frameSize: Bits(16), level: Bits(8)): Decodes(Instr::stack(StackInstr::enter(size, frameSize, level))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::unsigned(Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_stack_enter(size: Size16Up, frameSize: Bits(16), level: Bits(8)):
+        Decodes(Instr::stack(StackInstr::enter(size, frameSize, level)))
+    {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::unsigned(Refl()), Puts::bind(_, Puts::imm8, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_stack_leave(size: Size16Up): Decodes(Instr::stack(StackInstr::leave(size))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_stack_leave(size: Size16Up): Decodes(Instr::stack(StackInstr::leave(size))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_stack_pop(size: Size16Up, dst: RegMem(size.size())): Decodes(Instr::stack(StackInstr::pop(size, dst))) {
+    theorem decodes_stack_pop(size: Size16Up, dst: RegMem(size.size())):
+        Decodes(Instr::stack(StackInstr::pop(size, dst)))
+    {
         match dst {
-            reg(_) => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::opcodeReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
-            mem(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+            reg(_) =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::opcodeReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
+            mem(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::rm, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
-    theorem decodes_stack_pop2(first, second: Gpr): Decodes(Instr::stack(StackInstr::pop2(first, second))) { Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::registerPair, Puts::bind(_, Puts::require(_), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_stack_pop2(first, second: Gpr): Decodes(Instr::stack(StackInstr::pop2(first, second))) {
+        Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::registerPair, Puts::bind(_, Puts::require(_), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_stack_popa(size: Size16To32): Decodes(Instr::stack(StackInstr::popa(size))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize16or32, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_stack_popa(size: Size16To32): Decodes(Instr::stack(StackInstr::popa(size))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize16or32, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_stack_push(size: Size16Up, src: RegMemImm(size.size())): Decodes(Instr::stack(StackInstr::push(size, src))) {
+    theorem decodes_stack_push(size: Size16Up, src: RegMemImm(size.size())):
+        Decodes(Instr::stack(StackInstr::push(size, src)))
+    {
         match src {
-            reg(_) => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::opcodeReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
-            mem(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
-            imm(_) => Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::signedImm8(size.size()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::imm(size.size()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()))
+            reg(_) =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::opcodeReg, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
+            mem(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::rmSource, Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()),
+            imm(_) =>
+                Tactic::joined(Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::signedImm8(size.size()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl()), Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::stackOpSize, Puts::bind(_, Puts::imm(size.size()), Tactic::end, Refl()), Refl()), Refl(), Refl(), Refl())),
         }
     }
 
-    theorem decodes_stack_push2(first, second: Gpr): Decodes(Instr::stack(StackInstr::push2(first, second))) { Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::registerPair, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_stack_push2(first, second: Gpr): Decodes(Instr::stack(StackInstr::push2(first, second))) {
+        Tactic::good(Tactic::inMap4(_), Puts::bind(_, Puts::registerPair, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_stack_pusha(size: Size16To32): Decodes(Instr::stack(StackInstr::pusha(size))) { Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize16or32, Tactic::end, Refl()), Refl(), Refl(), Refl()) }
+    theorem decodes_stack_pusha(size: Size16To32): Decodes(Instr::stack(StackInstr::pusha(size))) {
+        Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::opSize16or32, Tactic::end, Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem decodes_string_mk(op: StringOp, size: Size, addressSize: Size16Up): Decodes(Instr::string(StringInstr(op = op, size = size, addressSize = addressSize))) {
+    theorem decodes_string_mk(op: StringOp, size: Size, addressSize: Size16Up):
+        Decodes(Instr::string(StringInstr(op = op, size = size, addressSize = addressSize)))
+    {
         match op {
-            movs(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::times, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            stos(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::times, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            lods(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::times, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            cmps(_, _) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::rep, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
-            scas(_) => Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rep, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl())
+            movs(_, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::times, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            stos(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::times, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            lods(_, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::times, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            cmps(_, _) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::dataSeg, Puts::bind(_, Puts::rep, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
+            scas(_) =>
+                Tactic::good(Tactic::plain(_), Puts::bind(_, Puts::rep, Puts::bind(_, Puts::opSizeOrByte, Puts::bind(_, Puts::addressSize, Tactic::end, Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
         }
     }
 
@@ -499,7 +908,8 @@ namespace General {
             bt(size, base, offset) => decodes_bitOps_bt(size, base, offset),
             bitModify(op, size1, base1, offset1) => decodes_bitOps_bitModify(op, size1, base1, offset1),
             scan(start, size2, dst, src) => decodes_bitOps_scan(start, size2, dst, src),
-            countZeros(start1, size3, dst1, src1, effect) => decodes_bitOps_countZeros(start1, size3, dst1, src1, effect),
+            countZeros(start1, size3, dst1, src1, effect) =>
+                decodes_bitOps_countZeros(start1, size3, dst1, src1, effect),
             popcnt(size4, dst2, src2, effect1) => decodes_bitOps_popcnt(size4, dst2, src2, effect1),
             bls(op1, size5, dst3, src3, effect2) => decodes_bitOps_bls(op1, size5, dst3, src3, effect2),
             andn(size6, dst4, left1, right1, effect3) => decodes_bitOps_andn(size6, dst4, left1, right1, effect3),
@@ -509,7 +919,7 @@ namespace General {
             pext(size10, dst8, src7, mask1) => decodes_bitOps_pext(size10, dst8, src7, mask1),
             setcc(cond, dst9) => decodes_bitOps_setcc(cond, dst9),
             setzucc(cond1, dst10) => decodes_bitOps_setzucc(cond1, dst10),
-            crc32(size11, dst11, src8) => decodes_bitOps_crc32(size11, dst11, src8)
+            crc32(size11, dst11, src8) => decodes_bitOps_crc32(size11, dst11, src8),
         }
     }
 
@@ -523,7 +933,7 @@ namespace General {
             jmpIndirect(tracking, size4, target1) => decodes_branch_jmpIndirect(tracking, size4, target1),
             call(size5, offset4) => decodes_branch_call(size5, offset4),
             callIndirect(tracking1, size6, target2) => decodes_branch_callIndirect(tracking1, size6, target2),
-            ret(size7, popBytes) => decodes_branch_ret(size7, popBytes)
+            ret(size7, popBytes) => decodes_branch_ret(size7, popBytes),
         }
     }
 
@@ -540,7 +950,7 @@ namespace General {
             clwb(target2) => decodes_cache_clwb(target2),
             clflush(target3) => decodes_cache_clflush(target3),
             clflushopt(target4) => decodes_cache_clflushopt(target4),
-            clzero(seg, addressSize) => decodes_cache_clzero(seg, addressSize)
+            clzero(seg, addressSize) => decodes_cache_clzero(seg, addressSize),
         }
     }
 
@@ -550,8 +960,9 @@ namespace General {
             xadd(size1, dst, src) => decodes_exchange_xadd(size1, dst, src),
             cmpxchg(size2, dst1, src1) => decodes_exchange_cmpxchg(size2, dst1, src1),
             cmpxchg8b16b(size3, lock, dst2) => decodes_exchange_cmpxchg8b16b(size3, lock, dst2),
-            cmpccxadd(cond, size4, dst3, compared, addend) => decodes_exchange_cmpccxadd(cond, size4, dst3, compared, addend),
-            rao(op, size5, dst4, src2) => decodes_exchange_rao(op, size5, dst4, src2)
+            cmpccxadd(cond, size4, dst3, compared, addend) =>
+                decodes_exchange_cmpccxadd(cond, size4, dst3, compared, addend),
+            rao(op, size5, dst4, src2) => decodes_exchange_rao(op, size5, dst4, src2),
         }
     }
 
@@ -567,7 +978,7 @@ namespace General {
             bound(size3, index, bounds) => decodes_far_bound(size3, index, bounds),
             iret(size4) => decodes_far_iret(size4),
             syscall => decodes_far_syscall,
-            sysenter => decodes_far_sysenter
+            sysenter => decodes_far_sysenter,
         }
     }
 
@@ -584,7 +995,7 @@ namespace General {
             sahf => decodes_flag_sahf,
             salc => decodes_flag_salc,
             pushf(size) => decodes_flag_pushf(size),
-            popf(size1) => decodes_flag_popf(size1)
+            popf(size1) => decodes_flag_popf(size1),
         }
     }
 
@@ -606,7 +1017,7 @@ namespace General {
             movdir64b(dst9, src8) => decodes_move_movdir64b(dst9, src8),
             enqcmd(op, dst10, src9) => decodes_move_enqcmd(op, dst10, src9),
             nop => decodes_move_nop,
-            ud2 => decodes_move_ud2
+            ud2 => decodes_move_ud2,
         }
     }
 
@@ -615,7 +1026,7 @@ namespace General {
             inPort(size, port) => decodes_port_inPort(size, port),
             outPort(size1, port1) => decodes_port_outPort(size1, port1),
             ins(size2, addressSize, times) => decodes_port_ins(size2, addressSize, times),
-            outs(size3, seg, addressSize1, times1) => decodes_port_outs(size3, seg, addressSize1, times1)
+            outs(size3, seg, addressSize1, times1) => decodes_port_outs(size3, seg, addressSize1, times1),
         }
     }
 
@@ -632,7 +1043,7 @@ namespace General {
             lsl(size6, dst7, selector1) => decodes_segment_lsl(size6, dst7, selector1),
             verr(selector2) => decodes_segment_verr(selector2),
             verw(selector3) => decodes_segment_verw(selector3),
-            arpl(dst8, src6) => decodes_segment_arpl(dst8, src6)
+            arpl(dst8, src6) => decodes_segment_arpl(dst8, src6),
         }
     }
 
@@ -645,7 +1056,7 @@ namespace General {
             pusha(size2) => decodes_stack_pusha(size2),
             popa(size3) => decodes_stack_popa(size3),
             enter(size4, frameSize, level) => decodes_stack_enter(size4, frameSize, level),
-            leave(size5) => decodes_stack_leave(size5)
+            leave(size5) => decodes_stack_leave(size5),
         }
     }
 

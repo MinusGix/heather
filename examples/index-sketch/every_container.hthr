@@ -16,31 +16,32 @@ class Indexed<C: Sort>: Sort(1) {
 
 struct Index<C: Indexed>(xs: C) {
     at: C.Name,
-    inside: ∥C.within(xs, at)∥
+    inside: ∥C.within(xs, at)∥,
 }
 
 fn Index::item<C: Indexed>({ xs: C }, i: Index(xs)) → C.Item { C.get(xs, i.at, i.inside) }
 
 // # Four containers
+
 instance<A> Indexed<List<A>> {
     Name := ℕ,
     Item := A,
     within := λ xs i => i < xs.len(),
-    get := λ xs i h => at(xs, i, h)
+    get := λ xs i h => at(xs, i, h),
 }
 
 instance<A, n: ℕ> Indexed<[A; n]> {
     Name := ℕ,
     Item := A,
     within := λ v i => i < n,
-    get := λ v i h => v.at(i, h)
+    get := λ v i h => v.at(i, h),
 }
 
 instance<K, m: ℕ, n: ℕ> Indexed<Matrix<K, m, n>> {
     Name := ℕ × ℕ,
     Item := K,
     within := λ A at => at.fst < m ∧ at.snd < n,
-    get := λ A at h => A.entry(at.fst, at.snd, squash_map(h, λ h => h.left), squash_map(h, λ h => h.right))
+    get := λ A at h => A.entry(at.fst, at.snd, squash_map(h, λ h => h.left), squash_map(h, λ h => h.right)),
 }
 
 theorem nothing_there<V>(h: ∃ v: V, None<V> = Some(v)): Empty {
@@ -60,7 +61,7 @@ instance<K: Route, V> Indexed<TrieMap<K, V>> {
     Name := K,
     Item := V,
     within := λ m k => ∃ v: V, m.get(k) = Some(v),
-    get := λ m k h => (m.get(k)).here(h)
+    get := λ m k h => m.get(k).here(h),
 }
 
 fn in_list(xs: List<ℕ>, i: Index(xs)) → ℕ { i.item() + 1 }
@@ -74,6 +75,7 @@ fn in_map(m: TrieMap<ℕ, ℕ>, i: Index(m)) → ℕ { i.item() + 1 }
 fn twice<C: Indexed>(xs: C, i: Index(xs)) → C.Item × C.Item { (i.item(), i.item()) }
 
 // # When the container changes
+
 // The same class as `Step` in index.hthr, for all of them. The name of a place can change, as a number in a list does. The key of
 // a map stays what it is.
 class Step<C: Indexed>(xs, ys: C) {
@@ -82,7 +84,12 @@ class Step<C: Indexed>(xs, ys: C) {
     inside: ∀ i: C.Name, kept(i) → C.within(xs, i) → C.within(ys, to(i)),
 }
 
-fn Index::follow<C: Indexed>({ xs, ys: C }, i: Index(xs), inst step: Step(xs, ys), kept: ∥step.kept(i.at)∥ := by ground) → Index(ys) {
+fn Index::follow<C: Indexed>(
+    { xs, ys: C },
+    i: Index(xs),
+    inst step: Step(xs, ys),
+    kept: ∥step.kept(i.at)∥ := by ground,
+) → Index(ys) {
     Index { at: step.to(i.at), inside: squash_bind(kept, λ k => squash_map(i.inside, λ there => step.inside(i.at, k, there))) }
 }
 

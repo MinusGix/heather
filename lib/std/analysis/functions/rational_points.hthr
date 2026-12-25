@@ -29,13 +29,17 @@ theorem sin_coef::even<K: OrderedField>(k: ℕ): sin_coef<K>(mul(k, 2)) ≈ 0 {
 
 theorem sin_coef::skips<K: OrderedField>(k: ℕ, y: K): sin_coef<K>(mul(k, 2)) * y ≈ 0 { by ring(even<K>(k)) }
 
-theorem sin_den::eq<K: OrderedField>(k: ℕ): K.of_nat(Succ(sin_den(k))) ≈ K.of_nat(Succ(Succ(mul(k, 2)))) * K.of_nat(Succ(Succ(Succ(mul(k, 2))))) {
+theorem sin_den::eq<K: OrderedField>(k: ℕ):
+    K.of_nat(Succ(sin_den(k))) ≈ K.of_nat(Succ(Succ(mul(k, 2)))) * K.of_nat(Succ(Succ(Succ(mul(k, 2)))))
+{
     have same: Succ(sin_den(k)) = mul(Succ(Succ(mul(k, 2))), Succ(Succ(Succ(mul(k, 2))))) := by ring;
     rw(same);
     Semiring::of_nat_mul(_, _)
 }
 
-theorem cos_den::eq<K: OrderedField>(k: ℕ): K.of_nat(Succ(cos_den(k))) ≈ K.of_nat(Succ(mul(k, 2))) * K.of_nat(Succ(Succ(mul(k, 2)))) {
+theorem cos_den::eq<K: OrderedField>(k: ℕ):
+    K.of_nat(Succ(cos_den(k))) ≈ K.of_nat(Succ(mul(k, 2))) * K.of_nat(Succ(Succ(mul(k, 2))))
+{
     have same: Succ(cos_den(k)) = mul(Succ(mul(k, 2)), Succ(Succ(mul(k, 2)))) := by ring;
     rw(same);
     Semiring::of_nat_mul(_, _)
@@ -58,9 +62,11 @@ namespace RatMap<K: OrderedField>({ f: Rat → K }, hf: RatMap(f)) {
     }
 
     // Two terms further, with the sign turned.
-    theorem skip({ q, t: Rat }, { a: K }, { n, d: ℕ }, hd: K.of_nat(Succ(d)) ≈ K.of_nat(Succ(n)) * K.of_nat(Succ(Succ(n))), h: a * exp_term(n, f(q)) ≈ f(t)):
-        -a * exp_term(Succ(Succ(n)), f(q)) ≈ f(t * (-(q * q) * inv_succ(d)))
-    {
+    theorem skip(
+        { q, t: Rat }, { a: K }, { n, d: ℕ },
+        hd: K.of_nat(Succ(d)) ≈ K.of_nat(Succ(n)) * K.of_nat(Succ(Succ(n))),
+        h: a * exp_term(n, f(q)) ≈ f(t),
+    ): -a * exp_term(Succ(Succ(n)), f(q)) ≈ f(t * (-(q * q) * inv_succ(d))) {
         let i := inv_succ(d);
         by ring(exp_term::step(x = f(q), n), exp_term::step(x = f(q), Succ(n)), h, hd, share(hf, d), hf.mul(t, -(q * q) * i), hf.mul(-(q * q), i), hf.neg(q * q), hf.mul(q, q))
     }
@@ -72,14 +78,18 @@ namespace RatMap<K: OrderedField>({ f: Rat → K }, hf: RatMap(f)) {
         }
     }
 
-    theorem sin_term(q: Rat, k: ℕ): sin_coef<K>(Succ(mul(k, 2))) * exp_term(Succ(mul(k, 2)), f(q)) ≈ f(series_term(sin_series(q), k)) {
+    theorem sin_term(q: Rat, k: ℕ):
+        sin_coef<K>(Succ(mul(k, 2))) * exp_term(Succ(mul(k, 2)), f(q)) ≈ f(series_term(sin_series(q), k))
+    {
         match k {
             0 => (by ring(exp_term::at_one(f(q))): 1 * exp_term(1, f(q)) ≈ f(q)),
             j + 1 with (ih) => skip(hf, sin_den::eq(j), ih),
         }
     }
 
-    theorem cos_term(q: Rat, k: ℕ): sin_coef<K>(Succ(mul(k, 2))) * exp_term(mul(k, 2), f(q)) ≈ f(series_term(cos_series(q), k)) {
+    theorem cos_term(q: Rat, k: ℕ):
+        sin_coef<K>(Succ(mul(k, 2))) * exp_term(mul(k, 2), f(q)) ≈ f(series_term(cos_series(q), k))
+    {
         match k {
             0 => (by ring(exp_term::at_zero(f(q)), hf.one): 1 * exp_term(0, f(q)) ≈ f(1)),
             j + 1 with (ih) => skip(hf, cos_den::eq(j), ih),
@@ -89,14 +99,19 @@ namespace RatMap<K: OrderedField>({ f: Rat → K }, hf: RatMap(f)) {
     theorem exp_sums(q: Rat, n: ℕ): partial_sum(exp_coef, n, f(q)) ≈ f(series_sum(exp_series(q), n)) {
         match n {
             0 => K.symm(hf.zero),
-            m + 1 with (ih) => by linarith(ih, exp_terms(hf, q, m), hf.add(series_sum(exp_series(q), m), series_term(exp_series(q), m))),
+            m + 1 with (ih) =>
+                by linarith(ih, exp_terms(hf, q, m), hf.add(series_sum(exp_series(q), m), series_term(exp_series(q), m))),
         }
     }
 
     // Every other coefficient is zero, so two terms of one sum are one term of the other.
-    theorem two_more({ c: ℕ → K }, { x, first, term: K }, { n, k: ℕ }, { s: Series }, one: c(n) * exp_term(n, x) ≈ first, two: c(Succ(n)) * exp_term(Succ(n), x) ≈ term,
-        both: first + term ≈ f(series_term(s, k)), h: partial_sum(c, n, x) ≈ f(series_sum(s, k))): partial_sum(c, Succ(Succ(n)), x) ≈ f(series_sum(s, Succ(k)))
-    {
+    theorem two_more(
+        { c: ℕ → K }, { x, first, term: K }, { n, k: ℕ }, { s: Series },
+        one: c(n) * exp_term(n, x) ≈ first,
+        two: c(Succ(n)) * exp_term(Succ(n), x) ≈ term,
+        both: first + term ≈ f(series_term(s, k)),
+        h: partial_sum(c, n, x) ≈ f(series_sum(s, k)),
+    ): partial_sum(c, Succ(Succ(n)), x) ≈ f(series_sum(s, Succ(k))) {
         by linarith(partial_sum::next(c = c, n, x), partial_sum::next(c = c, Succ(n), x), one, two, both, h, hf.add(series_sum(s, k), series_term(s, k)))
     }
 
@@ -107,7 +122,9 @@ namespace RatMap<K: OrderedField>({ f: Rat → K }, hf: RatMap(f)) {
         }
     }
 
-    theorem cos_sums(q: Rat, k: ℕ): partial_sum(λ n => sin_coef(Succ(n)), mul(k, 2), f(q)) ≈ f(series_sum(cos_series(q), k)) {
+    theorem cos_sums(q: Rat, k: ℕ):
+        partial_sum(λ n => sin_coef(Succ(n)), mul(k, 2), f(q)) ≈ f(series_sum(cos_series(q), k))
+    {
         match k {
             0 => K.symm(hf.zero),
             j + 1 with (ih) => two_more(hf, cos_term(hf, q, j), sin_coef::skips(Succ(j), _), by linarith, ih),
@@ -137,14 +154,10 @@ theorem CReal::limit_at(x: CReal): SeqConverges(λ n => ofRat(x.at(n)), x) {
 // A series and the approximations of `x` are the same sums, if the `n`-th approximation
 // takes at least `n` terms.
 theorem exp_sum::eq_real(
-    { c: ℕ → CReal },
-    hc: SmallCoef(c),
-    { x, y: CReal },
-    count: ℕ → ℕ,
+    { c: ℕ → CReal }, hc: SmallCoef(c), { x, y: CReal }, count: ℕ → ℕ,
     more: ∀ n: ℕ, n <= count(n),
     same: ∀ n: ℕ, partial_sum(c, count(n), y) ≈ ofRat(x.at(n)),
-): exp_sum(c, hc, y) ≈ x
-{
+): exp_sum(c, hc, y) ≈ x {
     have sums: SeqConverges(λ n => partial_sum(c, count(n), y), exp_sum(c, hc, y)) := λ e he => {
         have ⟨j, near⟩ := exp_sum::limit(hc, y)(e, he);
         ⟨j, λ n hn => near(count(n), le_trans(_, _, _, hn, more(n)))⟩
@@ -159,7 +172,9 @@ theorem Nat::le_twice(n: ℕ): n <= mul(n, 2) {
     }
 }
 
-theorem Series::twice_index(s: Series, n: ℕ): n <= mul(series_index(s, n), 2) { le_trans(_, _, _, (by omega: n <= series_index(s, n)), Nat::le_twice(_)) }
+theorem Series::twice_index(s: Series, n: ℕ): n <= mul(series_index(s, n), 2) {
+    le_trans(_, _, _, (by omega: n <= series_index(s, n)), Nat::le_twice(_))
+}
 
 theorem exp::at_rat(q: Rat): exp(ofRat(q)) ≈ exp_rat(q) {
     exp_sum::eq_real(_, series_index(exp_series(q)), λ n => by omega, λ n => RatMap::exp_sums(ofRat::map, q, _))

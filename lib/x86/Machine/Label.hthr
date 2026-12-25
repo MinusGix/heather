@@ -25,7 +25,7 @@ inductive Label(n: ℕ) {
     // A processor drops translations for INVLPGB.
     shootdown(x: PendingShootdown(n)),
     // A step of another part of a larger system. The machine itself never takes it.
-    silent
+    silent,
 }
 
 namespace Label {
@@ -40,7 +40,7 @@ namespace Label {
             tick(_) => None,
             timer(_, _) => None,
             shootdown(_) => None,
-            silent => None
+            silent => None,
         }
     }
 
@@ -53,7 +53,7 @@ namespace Label {
             tick(_) => true,
             timer(_, _) => true,
             shootdown(_) => true,
-            silent => true
+            silent => true,
         }
     }
 }
@@ -62,5 +62,7 @@ namespace Lts {
     // The system whose devices start no access and send only the messages in `interrupts`, whatever
     // processors do with ports. Stores that devices buffered earlier may still land. A processor's
     // counters, sensors, error reports and power feedback count as devices.
-    fn closed<σ>({ n: ℕ }, S: Lts(Label(n), σ), interrupts: ApicMessage → Bool) → Lts(Label(n), σ) { λ s l t => S(s, l, t) × Label::closed(interrupts, l) }
+    fn closed<σ>({ n: ℕ }, S: Lts(Label(n), σ), interrupts: ApicMessage → Bool) → Lts(Label(n), σ) {
+        λ s l t => S(s, l, t) × Label::closed(interrupts, l)
+    }
 }

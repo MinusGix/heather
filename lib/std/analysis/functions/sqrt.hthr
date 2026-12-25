@@ -3,7 +3,8 @@ export import std::analysis::functions::derivative;
 import std::analysis::closed_interval;
 
 theorem square_onto<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, h: 0 <= x): ∃ y: K, 0 <= y ∧ y * y ≈ x {
-    let square: HasDeriv<K>(λ t => t * t - x, λ t => t * 1 + t * 1 - 0) := HasDeriv::id.mul(HasDeriv::id).sub(HasDeriv::constant(x));
+    let square: HasDeriv<K>(λ t => t * t - x, λ t => t * 1 + t * 1 - 0) :=
+        HasDeriv::id.mul(HasDeriv::id).sub(HasDeriv::constant(x));
     let top := x + 1;
     let ⟨y, inside, zero⟩ := UnifCont::ivt(
         a = K.zero,
@@ -28,7 +29,9 @@ namespace sqrt<K: OrderedField + Archimedean + CauchyComplete>({ x, y: K }) {
         K.le_antisymm(K.le_of_square_le(hy, by linarith(square(hx), h)), K.le_of_square_le(nonneg(hx), by linarith(square(hx), h)))
     }
 
-    theorem congr(hx: 0 <= x, hy: 0 <= y, h: x ≈ y): sqrt(x) ≈ sqrt(y) { unique(hx, nonneg(hy), by linarith(square(hy), h)) }
+    theorem congr(hx: 0 <= x, hy: 0 <= y, h: x ≈ y): sqrt(x) ≈ sqrt(y) {
+        unique(hx, nonneg(hy), by linarith(square(hy), h))
+    }
 
     theorem of_square(hx: 0 <= x): sqrt(x * x) ≈ x { unique(_, hx, K.refl(_)) }
 
@@ -69,8 +72,7 @@ theorem root_change<K: OrderedField>(
     hs: s * s ≈ x,
     ht: t * t ≈ y,
     hxy: |y - x| <= h,
-): |t - s| <= h * c
-{
+): |t - s| <= h * c {
     have sum: 0 < t + s := by linarith;
     have ⟨i, hi⟩ := (⟨1 / (t + s), by ring⟩: ∃ i: K, (t + s) * i ≈ 1);
     hxy.mul(inverse_bound(hr, (by linarith: r <= t + s), hc, hi)).weaken(by ring(hs, ht, hi), K.le_refl(_))
@@ -87,8 +89,7 @@ theorem root_error<K: OrderedField>(
     hs: s * s ≈ x,
     ht: t * t ≈ y,
     hh: 0 <= h,
-): |t - s - i * (y - x)| <= e * h
-{
+): |t - s - i * (y - x)| <= e * h {
     have hcc: 0 <= c * c * c := K.mul_nonneg(K.square_nonneg(c), bi.nonneg);
     have less: h * (h * (c * c * c)) <= e * r * r * r * (h * (c * c * c)) := K.mul_le(small, K.mul_nonneg(hh, hcc));
     have size: e * r * r * r * (h * (c * c * c)) ≈ e * h := by ring(hc);
@@ -102,7 +103,9 @@ namespace sqrt<K: OrderedField + Archimedean + CauchyComplete> {
     // `1 / (2 * sqrt(x))`
     fn slope({ x: K }, hx: 0 < x) → K { K.inv(2 * sqrt(x), Inr(K.mul_pos(K.two_pos, pos(hx)))) }
 
-    theorem deriv({ a: K }, ha: 0 < a): DerivOn(λ x => a <= x, λ x hx => sqrt(x, K.le_of_lt(K.lt_of_lt_of_le(ha, hx))), λ x hx => slope(K.lt_of_lt_of_le(ha, hx))) {
+    theorem deriv({ a: K }, ha: 0 < a):
+        DerivOn(λ x => a <= x, λ x hx => sqrt(x, K.le_of_lt(K.lt_of_lt_of_le(ha, hx))), λ x hx => slope(K.lt_of_lt_of_le(ha, hx)))
+    {
         λ e he => {
             let r := sqrt(a, K.le_of_lt(ha));
             have hr: 0 < r := pos(ha);

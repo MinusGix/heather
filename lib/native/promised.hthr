@@ -42,23 +42,41 @@ namespace Native {
 
         struct Keeps(self: Standalone, promise: self.Promise()) {
             there: IsPart(self.parts, self.routine()),
-            returns: ∀ o: World, ∀ words: List<Text>, ∀ m: Filled(self.room, words), ∃ r: self.Back(), Returns(program_of(self.parts))(self.routine(), main_given(self.room, self.lent, m, o), Inl(r)) ∧ promise(words, o, r)
+            returns: ∀ o: World, ∀ words: List<Text>, ∀ m: Filled(self.room, words), ∃ r: self.Back(), Returns(program_of(self.parts))(self.routine(), main_given(self.room, self.lent, m, o), Inl(r)) ∧ promise(words, o, r),
         }
 
         // What the program asks for, if this is what it returns.
         fn plan_of(self: Standalone, r: self.Back()) → World::Plan { main_plan(self.lent, self.status, λ _ => r) }
 
         // With these answers it was asked for so much.
-        fn Stopped_so(self: Standalone, promise: self.Promise(), words: List<Text>, answers: About → List<Linux::Reply>, asked: About → List<Linux::Request>) → Sort { ∃ r: self.Back(), promise(words, World::start(About::together, answers), r) ∧ World::Within(self.plan_of(r), answers, asked) }
+        fn Stopped_so(
+            self: Standalone,
+            promise: self.Promise(),
+            words: List<Text>,
+            answers: About → List<Linux::Reply>,
+            asked: About → List<Linux::Request>,
+        ) → Sort {
+            ∃ r: self.Back(), promise(words, World::start(About::together, answers), r) ∧ World::Within(self.plan_of(r), answers, asked)
+        }
 
-        theorem works_so(self: Standalone, right: self.Right(), promise: self.Promise(), keeps: self.Keeps(promise), ok: self.ok(), command: Command): self.file().Works(command, About::together, λ answers o => self.Stopped_so(promise, command.words(), answers, o.all_asked())) {
+        theorem works_so(
+            self: Standalone,
+            right: self.Right(),
+            promise: self.Promise(),
+            keeps: self.Keeps(promise),
+            ok: self.ok(),
+            command: Command,
+        ):
+            self.file().Works(command, About::together, λ answers o => self.Stopped_so(promise, command.words(), answers, o.all_asked()))
+        {
             let t := all_of_it(_, _, _, _, ok);
             let c := right(t.fst);
-            let after := λ(o: World)(m: Filled(self.room, command.words())) => (keeps.returns(o, command.words(), m)).witness;
-            main_works_so(self.code, c.tables, self.below(), self.name, self.room, self.lent, self.status, t.snd.snd.fst, command, λ answers o => self.Stopped_so(promise, command.words(), answers, o.all_asked()), after, λ o m => c.answers(self.routine(), keeps.there, t.snd.fst, _, _, (keeps.returns(o, command.words(), m)).proof.left), λ answers m => {
+            let after :=
+                λ(o: World) (m: Filled(self.room, command.words())) => keeps.returns(o, command.words(), m).witness;
+            main_works_so(self.code, c.tables, self.below(), self.name, self.room, self.lent, self.status, t.snd.snd.fst, command, λ answers o => self.Stopped_so(promise, command.words(), answers, o.all_asked()), after, λ o m => c.answers(self.routine(), keeps.there, t.snd.fst, _, _, keeps.returns(o, command.words(), m).proof.left), λ answers m => {
                 let o := World::start(About::together, answers);
                 let r := after(o, m);
-                have kept: promise(command.words(), o, r) := (keeps.returns(o, command.words(), m)).proof.right;
+                have kept: promise(command.words(), o, r) := keeps.returns(o, command.words(), m).proof.right;
                 let fits := fits_main(self.lent, self.status, λ _ => r, _, t.snd.snd.snd, answers);
                 native::machine::main::Native::Fits::mk(λ o2 p before ended => ⟨r, kept, fits.waits(o2, p, before, ended)⟩, λ p ended => ⟨r, kept, fits.ends(p, ended)⟩)
             })
@@ -67,47 +85,81 @@ namespace Native {
         // The same about the calls of a run up to `s`. `more` is what Linux will answer to others.
         fn Promised(self: Standalone, promise: self.Promise(), words: List<Text>, h: History, s: Sight) → Sort {
             let r := Linux::Sight::request(s);
-            let j := (World::numbers(About::together, h)).about(r);
+            let j := World::numbers(About::together, h).about(r);
             ∀ more: About → List<Linux::Reply>, more(j) = [] → self.Stopped_so(promise, words, λ i => World::answers(About::together, h, i) ++ more(i), λ i => World::requests(About::together, h, i) ++ World::mine(j, i, r))
         }
 
-        theorem promised(self: Standalone, promise: self.Promise(), words: List<Text>, h: History, fresh: World::Fresh(h), s: Sight, follows: World::Follows(About::together, λ answers o => self.Stopped_so(promise, words, answers, o.all_asked()), h, s)): self.Promised(promise, words, h, s) {
+        theorem promised(
+            self: Standalone, promise: self.Promise(), words: List<Text>, h: History,
+            fresh: World::Fresh(h),
+            s: Sight,
+            follows: World::Follows(About::together, λ answers o => self.Stopped_so(promise, words, answers, o.all_asked()), h, s),
+        ): self.Promised(promise, words, h, s) {
             λ more none => {
                 let r := Linux::Sight::request(s);
-                let j := (World::numbers(About::together, h)).about(r);
+                let j := World::numbers(About::together, h).about(r);
                 let lists := λ(i: About) => World::answers(About::together, h, i) ++ more(i);
                 have ⟨x, kept, w⟩ := follows(more, none);
                 let plan := self.plan_of(x);
                 have so_far := λ(i: About) => World::so_far(About::together, h, fresh, more, j, r, i);
                 ⟨x, kept, World::Within(
                     first = λ i => eq_subst_r(λ(l: List<Linux::Request>) => x86::Thread::WholeRun::Begins(l, plan.asks(lists, i)), so_far(i), w.first(i)),
-                    whole = λ some i => Eq::trans(so_far(i), w.whole(λ nothing => some(Eq::trans(so_far(plan.last), nothing)), i))
+                    whole = λ some i => Eq::trans(so_far(i), w.whole(λ nothing => some(Eq::trans(so_far(plan.last), nothing)), i)),
                 )⟩
             }
         }
 
         // **On the full machine.** Linux started the file. Then its calls are as something says that keeps the promise, and it gets to each
         // of them.
-        theorem on_machine_so(self: Standalone, right: self.Right(), promise: self.Promise(), keeps: self.Keeps(promise), ok: self.ok(), { n: ℕ }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file(), command), { calls: History }, { u: ℕ }, did: started.Did(calls, u)): started.Next(self.Promised(promise, command.words()), calls, u) { AsksNext::allow(self.promised(promise, command.words(), calls, started.numbers(calls, u, did)), started.follows(Refl(), self.works_so(right, promise, keeps, ok, command), did)) }
+        theorem on_machine_so(
+            self: Standalone,
+            right: self.Right(),
+            promise: self.Promise(),
+            keeps: self.Keeps(promise),
+            ok: self.ok(),
+            { n: ℕ }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file(), command),
+            { calls: History }, { u: ℕ },
+            did: started.Did(calls, u),
+        ): started.Next(self.Promised(promise, command.words()), calls, u) {
+            AsksNext::allow(self.promised(promise, command.words(), calls, started.numbers(calls, u, did)), started.follows(Refl(), self.works_so(right, promise, keeps, ok, command), did))
+        }
 
         // ## For whoever starts the file
+
         // It is this program, and on each machine where Linux started it, it does something that keeps the promise.
         struct MadeSo(self: Standalone, promise: self.Promise(), bytes: List<u8>) {
             is_: Elf::Is(bytes, self.file().image),
-            runs: ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, ∀ started: Process(n, cfg, self.file(), command), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u)
+            runs: ∀ n: ℕ, ∀ cfg: Config(n), ∀ command: Command, ∀ started: Process(n, cfg, self.file(), command), ∀ calls: History, ∀ u: ℕ, started.Did(calls, u) → started.Next(self.Promised(promise, command.words()), calls, u),
         }
 
-        theorem made_so(self: Standalone, right: self.Right(), promise: self.Promise(), keeps: self.Keeps(promise), bytes: List<u8>, passes: self.passes(bytes)): self.MadeSo(promise, bytes) {
+        theorem made_so(
+            self: Standalone,
+            right: self.Right(),
+            promise: self.Promise(),
+            keeps: self.Keeps(promise),
+            bytes: List<u8>,
+            passes: self.passes(bytes),
+        ): self.MadeSo(promise, bytes) {
             let t := both(_, _, passes);
             MadeSo::mk(self.is_file(bytes, Elf::program_is(_, _, t.snd)), λ _ _ _ started _ _ did => self.on_machine_so(right, promise, keeps, t.fst, started, did))
         }
 
         // # A program that says what it does
+
         // It keeps the promise that it does that.
-        theorem does_keeps(self: Standalone, main: self.Main(), does: self.Does(main)): self.Keeps(λ words o r => r = main(words, o)) { Keeps::mk(does.there, λ o words m => ⟨main(words, o), does.returns(o, words, m), Refl()⟩) }
+        theorem does_keeps(
+            self: Standalone, main: self.Main(),
+            does: self.Does(main),
+        ): self.Keeps(λ words o r => r = main(words, o)) {
+            Keeps::mk(does.there, λ o words m => ⟨main(words, o), does.returns(o, words, m), Refl()⟩)
+        }
 
         // A weaker promise is kept as well.
-        theorem keeps_less(self: Standalone, { promise, less: self.Promise() }, keeps: self.Keeps(promise), sub: ∀ words: List<Text>, ∀ o: World, ∀ r: self.Back(), promise(words, o, r) → less(words, o, r)): self.Keeps(less) {
+        theorem keeps_less(
+            self: Standalone, { promise, less: self.Promise() },
+            keeps: self.Keeps(promise),
+            sub: ∀ words: List<Text>, ∀ o: World, ∀ r: self.Back(), promise(words, o, r) → less(words, o, r),
+        ): self.Keeps(less) {
             Keeps::mk(keeps.there, λ o words m => {
                 have ⟨r, does_, kept⟩ := keeps.returns(o, words, m);
                 ⟨r, does_, sub(words, o, r, kept)⟩

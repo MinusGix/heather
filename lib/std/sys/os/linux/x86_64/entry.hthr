@@ -5,23 +5,51 @@ import std::sys::arch::x86_64::isa::block;
 
 fn linux_entry_instructions(left, right: BitVec(64)) → List<Instruction> { [MovRI(Rdi, left), MovRI(Rsi, right)] }
 
-fn linux_entry_state<M>(left, right: BitVec(64), before: MachineState<M>) → MachineState<M> { execute_normal(decoded_canonical(MovRI(Rsi, right)), execute_normal(decoded_canonical(MovRI(Rdi, left)), before)) }
+fn linux_entry_state<M>(left, right: BitVec(64), before: MachineState<M>) → MachineState<M> {
+    execute_normal(decoded_canonical(MovRI(Rsi, right)), execute_normal(decoded_canonical(MovRI(Rdi, left)), before))
+}
 
-theorem linux_entry_left<M>(left, right: BitVec(64), before: MachineState<M>): read_gpr(Rdi, linux_entry_state(left, right, before).gprs) = left { Refl() }
+theorem linux_entry_left<M>(left, right: BitVec(64), before: MachineState<M>):
+    read_gpr(Rdi, linux_entry_state(left, right, before).gprs) = left
+{
+    Refl()
+}
 
-theorem linux_entry_right<M>(left, right: BitVec(64), before: MachineState<M>): read_gpr(Rsi, linux_entry_state(left, right, before).gprs) = right { Refl() }
+theorem linux_entry_right<M>(left, right: BitVec(64), before: MachineState<M>):
+    read_gpr(Rsi, linux_entry_state(left, right, before).gprs) = right
+{
+    Refl()
+}
 
-theorem linux_entry_executes<M>(left, right: BitVec(64), before: MachineState<M>): ExecuteBlock(linux_entry_instructions(left, right), before, linux_entry_state(left, right, before)) { canonical_block_executes_normal(linux_entry_instructions(left, right), before) }
+theorem linux_entry_executes<M>(left, right: BitVec(64), before: MachineState<M>):
+    ExecuteBlock(linux_entry_instructions(left, right), before, linux_entry_state(left, right, before))
+{
+    canonical_block_executes_normal(linux_entry_instructions(left, right), before)
+}
 
 fn linux_exit_instructions() → List<Instruction> { [MovRR(Rdi, Rax), MovRI(Rax, BitVec::ofNat(60))] }
 
-fn linux_exit_state<M>(before: MachineState<M>) → MachineState<M> { execute_normal(decoded_canonical(MovRI(Rax, BitVec::ofNat(60))), execute_normal(decoded_canonical(MovRR(Rdi, Rax)), before)) }
+fn linux_exit_state<M>(before: MachineState<M>) → MachineState<M> {
+    execute_normal(decoded_canonical(MovRI(Rax, BitVec::ofNat(60))), execute_normal(decoded_canonical(MovRR(Rdi, Rax)), before))
+}
 
-theorem linux_exit_executes<M>(before: MachineState<M>): ExecuteBlock(linux_exit_instructions(), before, linux_exit_state(before)) { canonical_block_executes_normal(linux_exit_instructions(), before) }
+theorem linux_exit_executes<M>(before: MachineState<M>):
+    ExecuteBlock(linux_exit_instructions(), before, linux_exit_state(before))
+{
+    canonical_block_executes_normal(linux_exit_instructions(), before)
+}
 
-theorem linux_exit_number<M>(before: MachineState<M>): read_gpr(Rax, linux_exit_state(before).gprs) = BitVec::ofNat(60) { Refl() }
+theorem linux_exit_number<M>(before: MachineState<M>):
+    read_gpr(Rax, linux_exit_state(before).gprs) = BitVec::ofNat(60)
+{
+    Refl()
+}
 
-theorem linux_exit_value<M>(before: MachineState<M>): read_gpr(Rdi, linux_exit_state(before).gprs) = read_gpr(Rax, before.gprs) { Refl() }
+theorem linux_exit_value<M>(before: MachineState<M>):
+    read_gpr(Rdi, linux_exit_state(before).gprs) = read_gpr(Rax, before.gprs)
+{
+    Refl()
+}
 
 // A request presented to Linux, before the SYSCALL transfer. The environment
 // contract is that executing 0F 05 with this request terminates the initial
@@ -32,7 +60,11 @@ struct LinuxExitRequest<M>(state: MachineState<M>, result: BitVec(64)) {
     status: read_gpr(Rdi, state.gprs) = result,
 }
 
-theorem linux_exit_request<M>(before: MachineState<M>): LinuxExitRequest<M>(linux_exit_state(before), read_gpr(Rax, before.gprs)) { LinuxExitRequest::mk(Refl(), Refl()) }
+theorem linux_exit_request<M>(before: MachineState<M>):
+    LinuxExitRequest<M>(linux_exit_state(before), read_gpr(Rax, before.gprs))
+{
+    LinuxExitRequest::mk(Refl(), Refl())
+}
 
 // Composition stops immediately before the OS transfer, with every ordinary
 // instruction covered by the existing ExecuteBlock relation.

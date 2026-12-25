@@ -21,7 +21,7 @@ fn whole(n: ℕ) → ℕ { (n + 511) / 512 }
 struct Long(live: Blocks, b: ℕ, n: u64) {
     large: 512 < n.toNat(),
     start: b % 512 = 0,
-    pages: ∀ i < whole(n.toNat()), live(b + 512 * i) = Some(512)
+    pages: ∀ i < whole(n.toNat()), live(b + 512 * i) = Some(512),
 }
 
 fn Holds(live: Blocks, b: ℕ, n: u64) → Type { (n.toNat() <= 512 ∧ live(b) = Some(n)) ∨ Long(live, b, n) }
@@ -34,29 +34,43 @@ struct PartOf(mine: Blocks, x: ℕ) {
     large: 512 < n.toNat(),
     had: mine(b) = Some(n),
     low: i < whole(n.toNat()),
-    at: x = b + 512 * i
+    at: x = b + 512 * i,
 }
 
 struct Fits(count: u64, s: Pages(count), live, mine: Blocks) {
     right: Right(count, s, table_pages(count.toNat()), live),
     holds: ∀ b: ℕ, ∀ n: u64, mine(b) = Some(n) → Holds(live, b, n),
     inner: ∀ b: ℕ, ∀ n: u64, ∀ i: ℕ, mine(b) = Some(n) → 512 < n.toNat() → 1 <= i → i < whole(n.toNat()) → mine(b + 512 * i) = None,
-    all: ∀ x: ℕ, ∀ m: u64, live(x) = Some(m) → mine(x) = Some(m) ∨ PartOf(mine, x)
+    all: ∀ x: ℕ, ∀ m: u64, live(x) = Some(m) → mine(x) = Some(m) ∨ PartOf(mine, x),
 }
 
 // # One more
+
 fn Grows(live, after: Blocks) → Type { ∀ x: ℕ, ∀ m: u64, live(x) = Some(m) → after(x) = Some(m) }
 
-theorem holds_after({ live, after: Blocks }, { b: ℕ }, { n: u64 }, h: Holds(live, b, n), same: (n.toNat() <= 512 → live(b) = Some(n) → after(b) = Some(n)) ∧ (∀ i: ℕ, 512 < n.toNat() → i < whole(n.toNat()) → live(b + 512 * i) = Some(512) → after(b + 512 * i) = Some(512))): Holds(after, b, n) {
+theorem holds_after(
+    { live, after: Blocks }, { b: ℕ }, { n: u64 },
+    h: Holds(live, b, n),
+    same: (n.toNat() <= 512 → live(b) = Some(n) → after(b) = Some(n)) ∧ (∀ i: ℕ, 512 < n.toNat() → i < whole(n.toNat()) → live(b + 512 * i) = Some(512) → after(b + 512 * i) = Some(512)),
+): Holds(after, b, n) {
     match h {
         Inl(small) => Inl(⟨small.left, same.left(small.left, small.right)⟩),
-        Inr(long) => Inr(Long::mk(long.large, long.start, λ i low => same.right(i, long.large, low, long.pages(i, low))))
+        Inr(long) =>
+            Inr(Long::mk(long.large, long.start, λ i low => same.right(i, long.large, low, long.pages(i, low)))),
     }
 }
 
-theorem holds_grows({ live, after: Blocks }, { b: ℕ }, { n: u64 }, h: Holds(live, b, n), same: Grows(live, after)): Holds(after, b, n) { holds_after(h, ⟨λ _ => same(b, n), λ i _ _ => same(b + 512 * i, 512)⟩) }
+theorem holds_grows(
+    { live, after: Blocks }, { b: ℕ }, { n: u64 },
+    h: Holds(live, b, n),
+    same: Grows(live, after),
+): Holds(after, b, n) {
+    holds_after(h, ⟨λ _ => same(b, n), λ i _ _ => same(b + 512 * i, 512)⟩)
+}
 
-theorem part_grows({ mine, after: Blocks }, { x: ℕ }, p: PartOf(mine, x), same: Grows(mine, after)): PartOf(after, x) { PartOf::mk(p.b, p.n, p.i, p.large, same(_, _, p.had), p.low, p.at) }
+theorem part_grows({ mine, after: Blocks }, { x: ℕ }, p: PartOf(mine, x), same: Grows(mine, after)): PartOf(after, x) {
+    PartOf::mk(p.b, p.n, p.i, p.large, same(_, _, p.had), p.low, p.at)
+}
 
 theorem whole_some(n: ℕ, large: 512 < n): 0 < whole(n) {
     have some: 0 < (n + 511) / 512 := by omega;
@@ -69,14 +83,14 @@ theorem at_first(b: ℕ): b + 512 * 0 = b { by omega }
 theorem holds_here({ live: Blocks }, { b: ℕ }, { n: u64 }, h: Holds(live, b, n)): ∃ m: u64, live(b) = Some(m) {
     match h {
         Inl(small) => ⟨n, small.right⟩,
-        Inr(long) => ⟨512, Eq::trans(cong(live, _, _, at_first(b)), long.pages(0, whole_some(_, long.large)))⟩
+        Inr(long) => ⟨512, Eq::trans(cong(live, _, _, at_first(b)), long.pages(0, whole_some(_, long.large)))⟩,
     }
 }
 
 theorem grows_with(live: Blocks, b: ℕ, o: Option<u64>, was: live(b) = None): Grows(live, with (live, b, o)) {
     λ x m there => match eq_dec(x, b) {
         Inl(is) => none_or_some(Eq::trans(was, cong(live, _, _, is.symm).trans(there))),
-        Inr(not) => with_other(live, b, o, x, not).trans(there)
+        Inr(not) => with_other(live, b, o, x, not).trans(there),
     }
 }
 
@@ -89,17 +103,24 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
             Some(n) => λ had => {
                 have ⟨m, there⟩ := holds_here(f.holds(b, n, had));
                 none_or_some(Eq::trans(none, there))
-            }
+            },
         };
         at(_, Refl())
     }
 
     // A block of at most a page.
-    theorem took_small(f: Fits(count, s, live, mine), after: Pages(count), b: ℕ, n: u64, small: n.toNat() <= 512, was: live(b) = None, right: Right(count, after, table_pages(count.toNat()), with (live, b, Some(n)))): Fits(count, after, with (live, b, Some(n)), with (mine, b, Some(n))) {
+    theorem took_small(
+        f: Fits(count, s, live, mine),
+        after: Pages(count), b: ℕ, n: u64,
+        small: n.toNat() <= 512, was: live(b) = None,
+        right: Right(count, after, table_pages(count.toNat()), with (live, b, Some(n))),
+    ): Fits(count, after, with (live, b, Some(n)), with (mine, b, Some(n))) {
         have grows := grows_with(live, b, Some(n), was);
         have more := grows_with(mine, b, Some(n), f.nothing_at(b, was));
-        have is: (∀ m: u64, with (mine, b, Some(n))(b) = Some(m) → m = n) := λ m there => Option::some_inj(_, _, Eq::trans(there, with_here(mine, b, Some(n))));
-        have old: (∀ c: ℕ, ∀ m: u64, ¬(c = b) → with (mine, b, Some(n))(c) = Some(m) → mine(c) = Some(m)) := λ c m not there => Eq::trans(with_other(mine, b, Some(n), c, not), there);
+        have is: (∀ m: u64, with (mine, b, Some(n))(b) = Some(m) → m = n) :=
+            λ m there => Option::some_inj(_, _, Eq::trans(there, with_here(mine, b, Some(n))));
+        have old: (∀ c: ℕ, ∀ m: u64, ¬(c = b) → with (mine, b, Some(n))(c) = Some(m) → mine(c) = Some(m)) :=
+            λ c m not there => Eq::trans(with_other(mine, b, Some(n), c, not), there);
         Fits {
             right: right,
             holds: λ c m there => match eq_dec(c, b) {
@@ -108,7 +129,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                     rw(is(m, Eq::trans(cong(with (mine, b, Some(n)), _, _, here), there)));
                     Inl(⟨small, with_here(live, b, Some(n))⟩)
                 },
-                Inr(not) => holds_grows(f.holds(c, m, old(c, m, not, there)), grows)
+                Inr(not) => holds_grows(f.holds(c, m, old(c, m, not, there)), grows),
             },
             inner: λ c m i there large some low => match eq_dec(c, b) {
                 Inl(here) => {
@@ -119,23 +140,32 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                     have had: mine(c) = Some(m) := old(c, m, not, there);
                     with_other(mine, b, Some(n), _, λ here => match f.holds(c, m, had) {
                         Inl(no) => too_large(_, no.left, large),
-                        Inr(long) => none_or_some(Eq::trans(was, cong(live, _, _, here.symm).trans(long.pages(i, low))))
+                        Inr(long) =>
+                            none_or_some(Eq::trans(was, cong(live, _, _, here.symm).trans(long.pages(i, low)))),
                     }).trans(f.inner(c, m, i, had, large, some, low))
-                }
+                },
             },
             all: λ x m there => match eq_dec(x, b) {
-                Inl(here) => Inl(cong(with (mine, b, Some(n)), _, _, here).trans(with_here(mine, b, Some(n))).trans(Eq::trans(cong(with (live, b, Some(n)), _, _, here).trans(with_here(live, b, Some(n))), there))),
+                Inl(here) =>
+                    Inl(cong(with (mine, b, Some(n)), _, _, here).trans(with_here(mine, b, Some(n))).trans(Eq::trans(cong(with (live, b, Some(n)), _, _, here).trans(with_here(live, b, Some(n))), there))),
                 Inr(not) => match f.all(x, m, Eq::trans(with_other(live, b, Some(n), x, not), there)) {
                     Inl(own) => Inl(more(x, m, own)),
-                    Inr(part) => Inr(part_grows(part, more))
-                }
+                    Inr(part) => Inr(part_grows(part, more)),
+                },
             }
         }
     }
 
     // It is given back.
-    theorem gave_small(f: Fits(count, s, live, mine), after: Pages(count), b: ℕ, n: u64, small: n.toNat() <= 512, had: mine(b) = Some(n), right: Right(count, after, table_pages(count.toNat()), with (live, b, None))): Fits(count, after, with (live, b, None), with (mine, b, None)) {
-        have gone: (∀ m: u64, ∀ c: ℕ, c = b → with (mine, b, None)(c) = Some(m) → Empty) := λ m c here there => none_or_some(Eq::trans(cong(with (mine, b, None), _, _, here).trans(with_here(mine, b, None)), there));
+    theorem gave_small(
+        f: Fits(count, s, live, mine),
+        after: Pages(count), b: ℕ, n: u64,
+        small: n.toNat() <= 512,
+        had: mine(b) = Some(n),
+        right: Right(count, after, table_pages(count.toNat()), with (live, b, None)),
+    ): Fits(count, after, with (live, b, None), with (mine, b, None)) {
+        have gone: (∀ m: u64, ∀ c: ℕ, c = b → with (mine, b, None)(c) = Some(m) → Empty) :=
+            λ m c here there => none_or_some(Eq::trans(cong(with (mine, b, None), _, _, here).trans(with_here(mine, b, None)), there));
         have old: (∀ c: ℕ, ∀ m: u64, with (mine, b, None)(c) = Some(m) → ¬(c = b) ∧ mine(c) = Some(m)) := λ c m there => {
             have not: ¬(c = b) := λ here => gone(m, c, here, there);
             ⟨not, Eq::trans(with_other(mine, b, None, c, not), there)⟩
@@ -144,32 +174,38 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
             right: right,
             holds: λ c m there => {
                 have ⟨not, own⟩ := old(c, m, there);
-                holds_after(f.holds(c, m, own), ⟨λ _ here => with_other(live, b, None, c, not).trans(here), λ i large low here => Eq::trans(with_other(live, b, None, _, λ same => match zero_or_more(i) {
-                    Inl(first) => {
-                        rw(first) in same;
-                        not(Eq::trans(at_first(c), same))
-                    },
-                    Inr(some) => none_or_some(Eq::trans(f.inner(c, m, i, own, large, some, low), cong(mine, _, _, same).trans(had)))
-                }), here)⟩)
+                holds_after(f.holds(c, m, own), ⟨λ _ here => with_other(live, b, None, c, not).trans(here), λ i large low here => Eq::trans(
+                    with_other(live, b, None, _, λ same => match zero_or_more(i) {
+                        Inl(first) => {
+                            rw(first) in same;
+                            not(Eq::trans(at_first(c), same))
+                        },
+                        Inr(some) =>
+                            none_or_some(Eq::trans(f.inner(c, m, i, own, large, some, low), cong(mine, _, _, same).trans(had))),
+                    }),
+                    here,
+                )⟩)
             },
             inner: λ c m i there large some low => {
                 have ⟨not, own⟩ := old(c, m, there);
                 match eq_dec(c + 512 * i, b) {
                     Inl(here) => cong(with (mine, b, None), _, _, here).trans(with_here(mine, b, None)),
-                    Inr(other) => with_other(mine, b, None, _, other).trans(f.inner(c, m, i, own, large, some, low))
+                    Inr(other) => with_other(mine, b, None, _, other).trans(f.inner(c, m, i, own, large, some, low)),
                 }
             },
             all: λ x m there => {
-                have other: ¬(x = b) := λ here => none_or_some(Eq::trans(cong(with (live, b, None), _, _, here).trans(with_here(live, b, None)), there));
+                have other: ¬(x = b) :=
+                    λ here => none_or_some(Eq::trans(cong(with (live, b, None), _, _, here).trans(with_here(live, b, None)), there));
                 match f.all(x, m, Eq::trans(with_other(live, b, None, x, other), there)) {
                     Inl(own) => Inl(with_other(mine, b, None, x, other).trans(own)),
                     Inr(p) => {
                         have not: ¬(p.b = b) := λ here => {
-                            have same: p.n = n := Option::some_inj(_, _, Eq::trans(p.had, cong(mine, _, _, here).trans(had)));
+                            have same: p.n = n :=
+                                Option::some_inj(_, _, Eq::trans(p.had, cong(mine, _, _, here).trans(had)));
                             too_large(n.toNat(), small, eq_subst_r(λ(m: u64) => 512 < m.toNat(), same, p.large))
                         };
                         Inr(PartOf::mk(p.b, p.n, p.i, p.large, with_other(mine, b, None, p.b, not).trans(p.had), p.low, p.at))
-                    }
+                    },
                 }
             }
         }
@@ -177,11 +213,12 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
 }
 
 // # Several pages
+
 // `live` with something else at the first word of `k` pages, from `b` on.
 fn with_pages(live: Blocks, b: ℕ, o: Option<u64>, k: ℕ) → Blocks {
     match k {
         0 => live,
-        i + 1 with (before) => with (before, b + 512 * i, o)
+        i + 1 with (before) => with (before, b + 512 * i, o),
     }
 }
 
@@ -206,11 +243,11 @@ fn on_page(b, x, k: ℕ) → OnPage(b, k, x) ∨ ¬OnPage(b, k, x) {
                     have ⟨j, low, at⟩ := some;
                     match eq_dec(j, i) {
                         Inl(same) => not(at.trans(cong(λ(i: ℕ) => b + 512 * i, _, _, same))),
-                        Inr(other) => none(⟨j, by omega, at⟩)
+                        Inr(other) => none(⟨j, by omega, at⟩),
                     }
-                })
-            }
-        }
+                }),
+            },
+        },
     }
 }
 
@@ -222,28 +259,48 @@ theorem pages_here(live: Blocks, b: ℕ, o: Option<u64>, k: ℕ): ∀ i < k, wit
                 rw(last);
                 with_here(with_pages(live, b, o, j), b + 512 * j, o)
             },
-            Inr(not) => with_other(with_pages(live, b, o, j), b + 512 * j, o, b + 512 * i, λ same => not(same_step(same))).trans(ih(i, by omega))
-        }
+            Inr(not) =>
+                with_other(with_pages(live, b, o, j), b + 512 * j, o, b + 512 * i, λ same => not(same_step(same))).trans(ih(i, by omega)),
+        },
     }
 }
 
-theorem pages_there(live: Blocks, b: ℕ, o: Option<u64>, x, k: ℕ): ¬OnPage(b, k, x) → with_pages(live, b, o, k)(x) = live(x) {
+theorem pages_there(live: Blocks, b: ℕ, o: Option<u64>, x, k: ℕ):
+    ¬OnPage(b, k, x) → with_pages(live, b, o, k)(x) = live(x)
+{
     match k {
         0 => λ _ => Refl(),
         j + 1 with (ih) => λ none => with_other(with_pages(live, b, o, j), b + 512 * j, o, x, λ here => none(⟨j, by omega, here⟩)).trans(ih(λ some => {
             have ⟨i, low, at⟩ := some;
             none(⟨i, by omega, at⟩)
-        }))
+        })),
     }
 }
 
-theorem earlier_page({ b, c, i, j, k: ℕ }, same: c + 512 * i = b + 512 * j, less: i < j, low: j < k): c = b + 512 * (j - i) ∧ 1 <= j - i ∧ j - i < k { ⟨by omega, by omega, by omega⟩ }
+theorem earlier_page(
+    { b, c, i, j, k: ℕ },
+    same: c + 512 * i = b + 512 * j,
+    less: i < j,
+    low: j < k,
+): c = b + 512 * (j - i) ∧ 1 <= j - i ∧ j - i < k {
+    ⟨by omega, by omega, by omega⟩
+}
 
 theorem same_begin({ b, c, i, j: ℕ }, same: c + 512 * i = b + 512 * j, here: i = j): c = b { by omega }
 
 namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
     // Two blocks have no page in common.
-    theorem no_common(f: Fits(count, s, live, mine), b, c: ℕ, m, n: u64, i, j: ℕ, had: mine(b) = Some(n), large: 512 < n.toNat(), too: mine(c) = Some(m), more: 512 < m.toNat(), low: j < whole(n.toNat()), under: i < whole(m.toNat()), same: c + 512 * i = b + 512 * j): c = b {
+    theorem no_common(
+        f: Fits(count, s, live, mine),
+        b, c: ℕ, m, n: u64, i, j: ℕ,
+        had: mine(b) = Some(n),
+        large: 512 < n.toNat(),
+        too: mine(c) = Some(m),
+        more: 512 < m.toNat(),
+        low: j < whole(n.toNat()),
+        under: i < whole(m.toNat()),
+        same: c + 512 * i = b + 512 * j,
+    ): c = b {
         match (lt_or_ge(i, j), lt_or_ge(j, i)) {
             (Inl(less), _) => {
                 have ⟨at, some, small⟩ := earlier_page(same, less, low);
@@ -253,23 +310,37 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 have ⟨at, some, small⟩ := earlier_page(same.symm, less, under);
                 none_or_some(Eq::trans(f.inner(c, m, _, too, more, some, small), cong(mine, _, _, at.symm).trans(had)))
             },
-            (Inr(more), Inr(less)) => same_begin(same, by omega)
+            (Inr(more), Inr(less)) => same_begin(same, by omega),
         }
     }
 
     // A small block isn't a page of a large one.
-    theorem not_inside(f: Fits(count, s, live, mine), b, c: ℕ, m, n: u64, had: mine(b) = Some(n), large: 512 < n.toNat(), too: mine(c) = Some(m), other: ¬(c = b)): ¬OnPage(b, whole(n.toNat()), c) {
+    theorem not_inside(
+        f: Fits(count, s, live, mine),
+        b, c: ℕ, m, n: u64,
+        had: mine(b) = Some(n),
+        large: 512 < n.toNat(),
+        too: mine(c) = Some(m),
+        other: ¬(c = b),
+    ): ¬OnPage(b, whole(n.toNat()), c) {
         λ some => {
             have ⟨i, low, at⟩ := some;
             match zero_or_more(i) {
                 Inl(first) => other(at.trans(cong(λ(i: ℕ) => b + 512 * i, _, _, first).trans(at_first(b)))),
-                Inr(more) => none_or_some(f.inner(b, n, i, had, large, more, low).symm.trans(Eq::trans(cong(mine, _, _, at), too)))
+                Inr(more) =>
+                    none_or_some(f.inner(b, n, i, had, large, more, low).symm.trans(Eq::trans(cong(mine, _, _, at), too))),
             }
         }
     }
 
     // A block of more than a page, in pages side by side that nobody has.
-    theorem took_run(f: Fits(count, s, live, mine), after: Pages(count), b: ℕ, n: u64, large: 512 < n.toNat(), start: b % 512 = 0, free: ∀ i < whole(n.toNat()), live(b + 512 * i) = None, right: Right(count, after, table_pages(count.toNat()), with_pages(live, b, Some(512), whole(n.toNat())))): Fits(count, after, with_pages(live, b, Some(512), whole(n.toNat())), with (mine, b, Some(n))) {
+    theorem took_run(
+        f: Fits(count, s, live, mine),
+        after: Pages(count), b: ℕ, n: u64,
+        large: 512 < n.toNat(), start: b % 512 = 0,
+        free: ∀ i < whole(n.toNat()), live(b + 512 * i) = None,
+        right: Right(count, after, table_pages(count.toNat()), with_pages(live, b, Some(512), whole(n.toNat()))),
+    ): Fits(count, after, with_pages(live, b, Some(512), whole(n.toNat())), with (mine, b, Some(n))) {
         let k := whole(n.toNat());
         let now := with_pages(live, b, Some(512), k);
         have empty: (∀ x: ℕ, OnPage(b, k, x) → live(x) = None) := λ x some => {
@@ -277,10 +348,13 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
             cong(live, _, _, at).trans(free(i, low))
         };
         have was: live(b) = None := empty(b, ⟨0, whole_some(_, large), at_first(b)⟩);
-        have grows: Grows(live, now) := λ x m there => pages_there(live, b, Some(512), x, k, λ on => none_or_some(Eq::trans(empty(x, on), there))).trans(there);
+        have grows: Grows(live, now) :=
+            λ x m there => pages_there(live, b, Some(512), x, k, λ on => none_or_some(Eq::trans(empty(x, on), there))).trans(there);
         have more := grows_with(mine, b, Some(n), f.nothing_at(b, was));
-        have is: (∀ c: ℕ, ∀ m: u64, c = b → with (mine, b, Some(n))(c) = Some(m) → m = n) := λ c m here there => Option::some_inj(_, _, Eq::trans(there, cong(with (mine, b, Some(n)), _, _, here).trans(with_here(mine, b, Some(n)))));
-        have old: (∀ c: ℕ, ∀ m: u64, ¬(c = b) → with (mine, b, Some(n))(c) = Some(m) → mine(c) = Some(m)) := λ c m not there => Eq::trans(with_other(mine, b, Some(n), c, not), there);
+        have is: (∀ c: ℕ, ∀ m: u64, c = b → with (mine, b, Some(n))(c) = Some(m) → m = n) :=
+            λ c m here there => Option::some_inj(_, _, Eq::trans(there, cong(with (mine, b, Some(n)), _, _, here).trans(with_here(mine, b, Some(n)))));
+        have old: (∀ c: ℕ, ∀ m: u64, ¬(c = b) → with (mine, b, Some(n))(c) = Some(m) → mine(c) = Some(m)) :=
+            λ c m not there => Eq::trans(with_other(mine, b, Some(n), c, not), there);
         Fits {
             right: right,
             holds: λ c m there => match eq_dec(c, b) {
@@ -288,7 +362,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                     rw(is(c, m, here, there), here);
                     Inr(Long::mk(large, start, pages_here(live, b, Some(512), k)))
                 },
-                Inr(not) => holds_grows(f.holds(c, m, old(c, m, not, there)), grows)
+                Inr(not) => holds_grows(f.holds(c, m, old(c, m, not, there)), grows),
             },
             inner: λ c m i there more some low => match eq_dec(c, b) {
                 Inl(here) => {
@@ -300,9 +374,10 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                     have own: mine(c) = Some(m) := old(c, m, not, there);
                     with_other(mine, b, Some(n), _, λ here => match f.holds(c, m, own) {
                         Inl(no) => too_large(_, no.left, more),
-                        Inr(long) => none_or_some(Eq::trans(was, cong(live, _, _, here.symm).trans(long.pages(i, low))))
+                        Inr(long) =>
+                            none_or_some(Eq::trans(was, cong(live, _, _, here.symm).trans(long.pages(i, low)))),
                     }).trans(f.inner(c, m, i, own, more, some, low))
-                }
+                },
             },
             all: λ x m there => match on_page(b, x, k) {
                 Inl(some) => {
@@ -311,16 +386,23 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 },
                 Inr(none) => match f.all(x, m, Eq::trans(pages_there(live, b, Some(512), x, k, none), there)) {
                     Inl(own) => Inl(more(x, m, own)),
-                    Inr(part) => Inr(part_grows(part, more))
-                }
+                    Inr(part) => Inr(part_grows(part, more)),
+                },
             }
         }
     }
 
-    theorem gave_run(f: Fits(count, s, live, mine), after: Pages(count), b: ℕ, n: u64, large: 512 < n.toNat(), had: mine(b) = Some(n), right: Right(count, after, table_pages(count.toNat()), with_pages(live, b, None, whole(n.toNat())))): Fits(count, after, with_pages(live, b, None, whole(n.toNat())), with (mine, b, None)) {
+    theorem gave_run(
+        f: Fits(count, s, live, mine),
+        after: Pages(count), b: ℕ, n: u64,
+        large: 512 < n.toNat(),
+        had: mine(b) = Some(n),
+        right: Right(count, after, table_pages(count.toNat()), with_pages(live, b, None, whole(n.toNat()))),
+    ): Fits(count, after, with_pages(live, b, None, whole(n.toNat())), with (mine, b, None)) {
         let k := whole(n.toNat());
         have old: (∀ c: ℕ, ∀ m: u64, with (mine, b, None)(c) = Some(m) → ¬(c = b) ∧ mine(c) = Some(m)) := λ c m there => {
-            have not: ¬(c = b) := λ here => none_or_some(Eq::trans(cong(with (mine, b, None), _, _, here).trans(with_here(mine, b, None)), there));
+            have not: ¬(c = b) :=
+                λ here => none_or_some(Eq::trans(cong(with (mine, b, None), _, _, here).trans(with_here(mine, b, None)), there));
             ⟨not, Eq::trans(with_other(mine, b, None, c, not), there)⟩
         };
         Fits {
@@ -336,7 +418,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 have ⟨not, own⟩ := old(c, m, there);
                 match eq_dec(c + 512 * i, b) {
                     Inl(here) => cong(with (mine, b, None), _, _, here).trans(with_here(mine, b, None)),
-                    Inr(other) => with_other(mine, b, None, _, other).trans(f.inner(c, m, i, own, more, some, low))
+                    Inr(other) => with_other(mine, b, None, _, other).trans(f.inner(c, m, i, own, more, some, low)),
                 }
             },
             all: λ x m there => {
@@ -349,11 +431,12 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                     Inl(own) => Inl(with_other(mine, b, None, x, other).trans(own)),
                     Inr(p) => {
                         have not: ¬(p.b = b) := λ here => {
-                            have same: p.n = n := Option::some_inj(_, _, Eq::trans(p.had, cong(mine, _, _, here).trans(had)));
+                            have same: p.n = n :=
+                                Option::some_inj(_, _, Eq::trans(p.had, cong(mine, _, _, here).trans(had)));
                             none(⟨p.i, eq_subst_r(λ(m: u64) => p.i < whole(m.toNat()), same, p.low), p.at.trans(cong(λ(b: ℕ) => b + 512 * p.i, _, _, here))⟩)
                         };
                         Inr(PartOf::mk(p.b, p.n, p.i, p.large, with_other(mine, b, None, p.b, not).trans(p.had), p.low, p.at))
-                    }
+                    },
                 }
             }
         }
@@ -361,22 +444,33 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
 }
 
 // # Where the blocks lie
-theorem in_run({ b, c, n: ℕ }, less: b <= c, near: c < b + n): ∃ i < whole(n), b + 512 * i <= c ∧ c < b + 512 * i + 512 {
-    have all: (c - b) / 512 < (n + 511) / 512 ∧ b + 512 * ((c - b) / 512) <= c ∧ c < b + 512 * ((c - b) / 512) + 512 := ⟨by omega, by omega, by omega⟩;
+
+theorem in_run({ b, c, n: ℕ }, less: b <= c, near: c < b + n):
+    ∃ i < whole(n), b + 512 * i <= c ∧ c < b + 512 * i + 512
+{
+    have all: (c - b) / 512 < (n + 511) / 512 ∧ b + 512 * ((c - b) / 512) <= c ∧ c < b + 512 * ((c - b) / 512) + 512 :=
+        ⟨by omega, by omega, by omega⟩;
     ⟨(c - b) / 512, all⟩
 }
 
 theorem not_near({ y, c: ℕ }, near: c < y + 512, far: y + 512 <= c): Empty { by omega }
 
 theorem last_page(b, n: ℕ, large: 512 < n): whole(n) - 1 < whole(n) ∧ b + n <= b + 512 * (whole(n) - 1) + 512 {
-    have both: (n + 511) / 512 - 1 < (n + 511) / 512 ∧ b + n <= b + 512 * ((n + 511) / 512 - 1) + 512 := ⟨by omega, by omega⟩;
+    have both: (n + 511) / 512 - 1 < (n + 511) / 512 ∧ b + n <= b + 512 * ((n + 511) / 512 - 1) + 512 :=
+        ⟨by omega, by omega⟩;
     both
 }
 
 theorem five_twelve: (512: u64).toNat() = 512 { by omega }
 
 namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
-    theorem apart(f: Fits(count, s, live, mine), b, c: ℕ, n, m: u64, had: mine(b) = Some(n), too: mine(c) = Some(m), less: b < c): b + n.toNat() <= c {
+    theorem apart(
+        f: Fits(count, s, live, mine),
+        b, c: ℕ, n, m: u64,
+        had: mine(b) = Some(n),
+        too: mine(c) = Some(m),
+        less: b < c,
+    ): b + n.toNat() <= c {
         have ⟨k, there⟩ := holds_here(f.holds(c, m, too));
         match f.holds(b, n, had) {
             Inl(small) => f.right.lie.apart(b, c, n, k, small.right, there, less),
@@ -385,15 +479,19 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 Inl(near) => {
                     have ⟨i, low, from, to⟩ := in_run(by omega, near);
                     match eq_dec(b + 512 * i, c) {
-                        Inl(here) => false_elim(f.not_inside(b, c, m, n, had, long.large, too, λ same => by omega, ⟨i, low, here⟩)),
-                        Inr(other) => false_elim(not_near(to, f.right.lie.apart(b + 512 * i, c, 512, k, long.pages(i, low), there, by omega)))
+                        Inl(here) =>
+                            false_elim(f.not_inside(b, c, m, n, had, long.large, too, λ same => by omega, ⟨i, low, here⟩)),
+                        Inr(other) =>
+                            false_elim(not_near(to, f.right.lie.apart(b + 512 * i, c, 512, k, long.pages(i, low), there, by omega))),
                     }
-                }
-            }
+                },
+            },
         }
     }
 
-    theorem inside(f: Fits(count, s, live, mine), b: ℕ, n: u64, had: mine(b) = Some(n)): 512 * table_pages(count.toNat()) <= b ∧ b + n.toNat() <= 512 * count.toNat() {
+    theorem inside(f: Fits(count, s, live, mine), b: ℕ, n: u64, had: mine(b) = Some(n)):
+        512 * table_pages(count.toNat()) <= b ∧ b + n.toNat() <= 512 * count.toNat()
+    {
         match f.holds(b, n, had) {
             Inl(small) => f.right.lie.inside(b, n, small.right),
             Inr(long) => {
@@ -402,7 +500,7 @@ namespace Fits({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks }) {
                 have ⟨low, _⟩ := f.right.lie.inside(b, m, there);
                 have ⟨_, high⟩ := f.right.lie.inside(_, 512, long.pages(_, last));
                 ⟨low, le_trans(_, _, _, enough, high)⟩
-            }
+            },
         }
     }
 }

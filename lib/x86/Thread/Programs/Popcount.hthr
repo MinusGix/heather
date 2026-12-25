@@ -38,8 +38,8 @@ namespace BitVec {
             BNil => Refl(),
             BCons(k, d, t) with (ih) => match d {
                 true => map_eq(BCons(k, true), _, _, ih),
-                false => map_eq(BCons(k, false), _, _, ih)
-            }
+                false => map_eq(BCons(k, false), _, _, ih),
+            },
         }
     }
 
@@ -48,33 +48,42 @@ namespace BitVec {
             BNil => Refl(),
             BCons(k, d, t) with (ih) => match d {
                 true => map_eq(BCons(k, true), _, _, ih),
-                false => map_eq(BCons(k, false), _, _, ih)
-            }
+                false => map_eq(BCons(k, false), _, _, ih),
+            },
         }
     }
 
     // Taking one away changes the lowest bit that is set and the ones below it.
-    theorem one_fewer({ n: ℕ }, x: BitVec(n), some: x = zero(n := n) → Empty): Succ(x.band(x.sub_bits(zero(n := n), true)).count_ones()) = x.count_ones() {
+    theorem one_fewer({ n: ℕ }, x: BitVec(n), some: x = zero(n := n) → Empty):
+        Succ(x.band(x.sub_bits(zero(n := n), true)).count_ones()) = x.count_ones()
+    {
         match x {
             BNil => false_elim(some(Refl())),
             BCons(k, d, t) with (ih) => match d {
-                true => map_eq(λ(y: BitVec(k)) => Succ(y.count_ones()), _, _, map_eq(t.band(), _, _, minus_none(t)).trans(same_and(t))),
-                false => ih(λ e => some(map_eq(BCons(k, false), _, _, e)))
-            }
+                true =>
+                    map_eq(λ(y: BitVec(k)) => Succ(y.count_ones()), _, _, map_eq(t.band(), _, _, minus_none(t)).trans(same_and(t))),
+                false => ih(λ e => some(map_eq(BCons(k, false), _, _, e))),
+            },
         }
     }
 }
 
 theorem Bits::minus_one(x: Bits(64)): x - bv(1, 64) = x.sub_bits(BitVec::zero(n := 64), true) {
     have parts: (d: Bool) → (t: Bits(63)) → BCons(63, d, t).sub(bv(1, 64)) = BCons(63, d, t).sub_bits(BitVec::zero(n := 64), true) := λ d t => match d {
-        _ => Refl()
+        _ => Refl(),
     };
     eq_subst_r(λ(x: Bits(64)) => x.sub(bv(1, 64)) = x.sub_bits(BitVec::zero(n := 64), true), BitVec::cons_head_tail(x), parts(x.head_bit(), x.tail_bits()))
 }
 
-theorem Bits::lowest_cleared(x: Bits(64), some: beq(x, bv(0, 64)) = false): Succ(BitVec::count_ones(x & (x - bv(1, 64)))) = BitVec::count_ones(x) { map_eq(λ(y: Bits(64)) => Succ(BitVec::count_ones(x & y)), _, _, minus_one(x)).trans(BitVec::one_fewer(x, λ e => impossible_ft(Eq::trans(some, eq_subst_r(λ(y: Bits(64)) => beq(y, bv(0, 64)), e.symm, Refl()))))) }
+theorem Bits::lowest_cleared(x: Bits(64), some: beq(x, bv(0, 64)) = false):
+    Succ((x & (x - bv(1, 64))).count_ones()) = x.count_ones()
+{
+    map_eq(λ(y: Bits(64)) => Succ(BitVec::count_ones(x & y)), _, _, minus_one(x)).trans(BitVec::one_fewer(x, λ e => impossible_ft(Eq::trans(some, eq_subst_r(λ(y: Bits(64)) => beq(y, bv(0, 64)), e.symm, Refl())))))
+}
 
-theorem Bits::is_zero(x: Bits(64), h: beq(x, bv(0, 64))): x = BitVec::zero(n := 64) { BitVec::toNat_inj(x, bv(0, 64), same_sound(_, _, h)) }
+theorem Bits::is_zero(x: Bits(64), h: beq(x, bv(0, 64))): x = BitVec::zero(n := 64) {
+    BitVec::toNat_inj(x, bv(0, 64), same_sound(_, _, h))
+}
 
 theorem end_here(i, k: ℕ, g: k = 0): i = i + k { by omega }
 
@@ -88,7 +97,7 @@ namespace Popcount {
             // 2: the loop. BLSR sets the carry if there was no bit to clear.
             asm([0xC4, 0xE2, 0xC0, 0xF3, 0xCF], Asm::blsr(Size32Up::b64, Gpr::rdi, Gpr::rdi)), asm([0x72, 0x05], Asm::jcc(Cond::below, bv(5, 64))), asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)), asm([0xEB, 0xF4], Asm::jmp(Asm::back(12))),
             // 14: the end.
-            asm([0xC3], Asm::ret)
+            asm([0xC3], Asm::ret),
         ]
     }
 
@@ -101,13 +110,20 @@ namespace Popcount {
     record Done(v, w: View) {
         returned: HasReturned(v, w),
         result: w.gpr.rax = v.gpr.rdi.popcount(),
-        memory: w.mem = v.mem
+        memory: w.mem = v.mem,
     }
 
     // At the head of the loop, with `c` bits counted and `x` left.
-    fn head(v: View, base: Linear, x, c: Bits(64), f: Flags) → View { v with { gpr = v.gpr with { rax = c, rdi = x }, flags = f, rip = base + bv(2, 64) } }
+    fn head(v: View, base: Linear, x, c: Bits(64), f: Flags) → View {
+        v with { gpr = v.gpr with { rax = c, rdi = x }, flags = f, rip = base + bv(2, 64) }
+    }
 
-    theorem head_at(v: View, base: Linear, { x, c, d: Bits(64) }, { f: Flags }, e: c = d): head(v, base, x, c, f) = head(v, base, x, d, f) { map_eq(λ(c: Bits(64)) => head(v, base, x, c, f), _, _, e) }
+    theorem head_at(
+        v: View, base: Linear, { x, c, d: Bits(64) }, { f: Flags },
+        e: c = d,
+    ): head(v, base, x, c, f) = head(v, base, x, d, f) {
+        map_eq(λ(c: Bits(64)) => head(v, base, x, c, f), _, _, e)
+    }
 
     // `k` bits are left.
     record Counted(v: View, base: Linear, k: ℕ, w: View) {
@@ -117,26 +133,48 @@ namespace Popcount {
         some: x.count_ones() = k,
         left: i + k = v.gpr.rdi.count_ones(),
         at: w = head(v, base, x, bv(i, 64), flags),
-        up: flags.df = false
+        up: flags.df = false,
     }
 
-    theorem turn({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, g: Called(own, v), k, i: ℕ, x: Bits(64), f: Flags, up: f.df = false, some: x.count_ones() = k, left: i + k = v.gpr.rdi.count_ones()): Eventually(own.using(features), Eventually::Around(Counted(v, base), Done(v), k), head(v, base, x, bv(i, 64), f)) {
-        Program::run(own := own.using(features), base := base, lines := code, p, [2], Eventually::Around(Counted(v, base), Done(v), k), 2, head(v, base, x, bv(i, 64), f), Refl(), λ us => (λ none => {
-            have all: i = v.gpr.rdi.count_ones() := end_here(i, k, Eq::trans(some, map_eq(λ(y: Bits(64)) => y.count_ones(), _, _, Bits::is_zero(x, none)).trans(BitVec::count_ones_zero(64)))).trans(left);
-            (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = map_eq(λ(n: ℕ) => bv(n, 64), _, _, all), memory = Refl()))))
-        }, λ more => {
-            let y := x & (x - bv(1, 64));
-            have fewer: Succ(y.count_ones()) = k := Bits::lowest_cleared(x, more).trans(some);
-            Eventually::Around::turned(y.count_ones(), eq_subst_r(λ(n: ℕ) => Lt(y.count_ones(), n), fewer, le_refl(Succ(y.count_ones()))), Counted(i = Succ(i), x = y, flags = _, some = Refl(), left = one_over(i, y.count_ones(), map_eq(λ(n: ℕ) => i + n, _, _, fewer).trans(left)), at = head_at(v, base, Bits::count_up(i)), up = up))
-        }))
+    theorem turn(
+        { own: Rights }, { base: Linear },
+        p: Program(own.using(features), base, code),
+        v: View,
+        g: Called(own, v),
+        k, i: ℕ, x: Bits(64), f: Flags,
+        up: f.df = false,
+        some: x.count_ones() = k,
+        left: i + k = v.gpr.rdi.count_ones(),
+    ):
+        Eventually(own.using(features), Eventually::Around(Counted(v, base), Done(v), k), head(v, base, x, bv(i, 64), f))
+    {
+        Program::run(own := own.using(features), base := base, lines := code, p, [2], Eventually::Around(Counted(v, base), Done(v), k), 2, head(v, base, x, bv(i, 64), f), Refl(), λ us => (
+            λ none => {
+                have all: i = v.gpr.rdi.count_ones() :=
+                    end_here(i, k, Eq::trans(some, map_eq(λ(y: Bits(64)) => y.count_ones(), _, _, Bits::is_zero(x, none)).trans(BitVec::count_ones_zero(64)))).trans(left);
+                (Rights::reading(v.gpr.rsp, 8, g.readable), (g.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = map_eq(λ(n: ℕ) => bv(n, 64), _, _, all), memory = Refl()))))
+            },
+            λ more => {
+                let y := x & (x - bv(1, 64));
+                have fewer: Succ(y.count_ones()) = k := Bits::lowest_cleared(x, more).trans(some);
+                Eventually::Around::turned(y.count_ones(), eq_subst_r(λ(n: ℕ) => Lt(y.count_ones(), n), fewer, le_refl(Succ(y.count_ones()))), Counted(i = Succ(i), x = y, flags = _, some = Refl(), left = one_over(i, y.count_ones(), map_eq(λ(n: ℕ) => i + n, _, _, fewer).trans(left)), at = head_at(v, base, Bits::count_up(i)), up = up))
+            },
+        ))
     }
 
     // From its first byte the code returns, with the number of bits that are set.
-    theorem works({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, g: Called(own, v), start: v.rip = base): Eventually(own.using(features), Done(v), v) {
+    theorem works(
+        { own: Rights }, { base: Linear },
+        p: Program(own.using(features), base, code),
+        v: View,
+        g: Called(own, v),
+        start: v.rip = base,
+    ): Eventually(own.using(features), Done(v), v) {
         let mine := own.using(features);
         let Inv := Counted(v, base);
         let n := v.gpr.rdi.count_ones();
-        let first := Program::run(own := mine, base := base, lines := code, p, [2], Inv(n), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Counted(i = 0, x = v.gpr.rdi, flags = _, some = Refl(), left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.up));
+        let first :=
+            Program::run(own := mine, base := base, lines := code, p, [2], Inv(n), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Counted(i = 0, x = v.gpr.rdi, flags = _, some = Refl(), left = Refl(), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.up));
         Eventually::then(own := mine, P := Inv(n), Q := Done(v), v := v, first, λ w h => Eventually::loop(own := mine, Inv, Q := Done(v), λ k w h => Eventually::along(own := mine, Q := Eventually::Around(Inv, Done(v), k), h.at, turn(own := own, base := base, p, v, g, k, h.i, h.x, h.flags, h.up, h.some, h.left)), n, w, h))
     }
 }

@@ -8,7 +8,7 @@ import std::cost::merge_sort;
 
 struct Trace<Q, R> {
     result: R,
-    asked: List<Q>
+    asked: List<Q>,
 }
 
 fn merge::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, List<A>> decreases xs.len() + ys.len() {
@@ -26,29 +26,38 @@ fn merge::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, 
 }
 
 // One can look at it: 1 and 2, then 4 and 2, then 4 and 3.
-theorem look: merge::trace(λ(n: ℕ) => n, [1, 4], [2, 3]) = Trace { result: [1, 2, 3, 4], asked: [(1, 2), (4, 2), (4, 3)] } { Refl() }
+theorem look:
+    merge::trace(λ(n: ℕ) => n, [1, 4], [2, 3]) = Trace { result: [1, 2, 3, 4], asked: [(1, 2), (4, 2), (4, 3)] }
+{
+    Refl()
+}
 
-theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::trace(key, xs, ys)).result = merge(key, xs, ys) decreases xs.len() + ys.len() {
+theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::trace(key, xs, ys).result = merge(key, xs, ys) decreases xs.len() + ys.len() {
     rw(merge::trace, merge);
     match (xs, ys) {
         ([], _) => Refl(),
         ([_, .._], []) => Refl(),
-        ([x, ..more], [y, ..rest]) => if yes: key(x) <= key(y) { by ground(merge::trace_is(key, more, ys)) } else { by ground(merge::trace_is(key, xs, rest)) },
+        ([x, ..more], [y, ..rest]) =>
+            if yes: key(x) <= key(y) { by ground(merge::trace_is(key, more, ys)) } else { by ground(merge::trace_is(key, xs, rest)) },
     }
 }
 
 // It asks once for each element that it puts out, but for the last ones.
-theorem merge::asks_little<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::trace(key, xs, ys)).asked.len() <= xs.len() + ys.len() decreases xs.len() + ys.len() {
+theorem merge::asks_little<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::trace(key, xs, ys).asked.len() <= xs.len() + ys.len() decreases xs.len() + ys.len() {
     rw(merge::trace);
     match (xs, ys) {
         ([], _) => by omega,
         ([_, .._], []) => by omega,
-        ([x, ..more], [y, ..rest]) => if yes: key(x) <= key(y) { by ground(merge::asks_little(key, more, ys)) } else { by ground(merge::asks_little(key, [x, ..more], rest)) },
+        ([x, ..more], [y, ..rest]) =>
+            if yes: key(x) <= key(y) { by ground(merge::asks_little(key, more, ys)) } else { by ground(merge::asks_little(key, [x, ..more], rest)) },
     }
 }
 
 // A `merge` that looks at each pair twice is the same function, and its trace isn't the same.
-fn merge_twice::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, List<A>> decreases xs.len() + ys.len() {
+fn merge_twice::trace<A, K: Compare>(
+    key: A → K,
+    xs, ys: List<A>,
+) → Trace<K × K, List<A>> decreases xs.len() + ys.len() {
     match (xs, ys) {
         ([], _) => Trace { result: ys, asked: [] },
         (_, []) => Trace { result: xs, asked: [] },
@@ -62,4 +71,8 @@ fn merge_twice::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K 
     }
 }
 
-theorem look_twice: (merge_twice::trace(λ(n: ℕ) => n, [1, 4], [2, 3])).asked = [(1, 2), (1, 2), (4, 2), (4, 2), (4, 3), (4, 3)] { Refl() }
+theorem look_twice:
+    merge_twice::trace(λ(n: ℕ) => n, [1, 4], [2, 3]).asked = [(1, 2), (1, 2), (4, 2), (4, 2), (4, 3), (4, 3)]
+{
+    Refl()
+}

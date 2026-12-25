@@ -16,7 +16,9 @@ theorem subtract_once_mod(n, x: ℕ): subtract_once(n, x) % n = x % n {
         };
         rw(rest);
         Nat::mod_eq(_, parts)
-    } else { Refl() }
+    } else {
+        Refl()
+    }
 }
 
 theorem subtract_once_lt({ n, x, bound: ℕ }, h: x < n + bound, le: n <= bound): subtract_once(n, x) < bound {

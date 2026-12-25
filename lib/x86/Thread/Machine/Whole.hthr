@@ -72,99 +72,164 @@ namespace Around {
     fn who({ n: ℕ }, l: Label(n), d: Fin(n)) → Fin(n) {
         match l {
             processor(i, _) => i,
-            _ => d
+            _ => d,
         }
     }
 
     // Memory after an event of another processor.
-    theorem others({ n: ℕ }, { cfg: Config(n) }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, i: Fin(n), e: ProcessorEvent, s': X86Machine(n), b: Backed(_, cfg.cpu(j), cfg.isRam(), own, f, t, j, s.processors.get(j), s.mem, mem), other: beq(i, j) = false, harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::processor(i, e).access() = Some((a, x)) → beq(a, Agent::processor(j)) = false → Harmless(own, f, t, x), served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s')): Holding(_, own, f, t, j, s'.mem, mem) {
+    theorem others(
+        { n: ℕ }, { cfg: Config(n) }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise },
+        { s: X86Machine(n) }, i: Fin(n), e: ProcessorEvent, s': X86Machine(n),
+        b: Backed(_, cfg.cpu(j), cfg.isRam(), own, f, t, j, s.processors.get(j), s.mem, mem),
+        other: beq(i, j) = false,
+        harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::processor(i, e).access() = Some((a, x)) → beq(a, Agent::processor(j)) = false → Harmless(own, f, t, x),
+        served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s'),
+    ): Holding(_, own, f, t, j, s'.mem, mem) {
         match served generalizing (harmless) {
             alone(_, _) => b.holding,
-            memory(e, x, m, access, served) => Holding::served(cfg.profile, b.placed, b.holding, Agent::processor(i), other, x, harmless(Agent::processor(i), x, same_image(λ(o: Option<MemEvent>) => Option::map(λ x => (Agent::processor(i), x), o), access), other), served),
+            memory(e, x, m, access, served) =>
+                Holding::served(cfg.profile, b.placed, b.holding, Agent::processor(i), other, x, harmless(Agent::processor(i), x, same_image(λ(o: Option<MemEvent>) => Option::map(λ x => (Agent::processor(i), x), o), access), other), served),
             platform(_, _, _, _) => b.holding,
-            receive(_, _, _, _, _) => b.holding
+            receive(_, _, _, _, _) => b.holding,
         }
     }
 
     // A step of processor `i`, which may be the thread's.
-    theorem processors({ n: ℕ }, { cfg: Config(n) }, { isa: Isa }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, i: Fin(n), e: ProcessorEvent, c: Processor, s': X86Machine(n), b: Backed(_, cfg.cpu(j), cfg.isRam(), own, f, t, j, s.processors.get(j), s.mem, mem), harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::processor(i, e).access() = Some((a, x)) → beq(a, Agent::processor(j)) = false → Harmless(own, f, t, x), step: Processor::Step(isa, cfg.profile, cfg.cpu(i), cfg.isRam(), s.processors.get(i), e, c), served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s')): Around(_, cfg, isa, own, f, t, j, mem, s, Label::processor(i, e), s' with { processors = s.processors.set(i, c) }) {
+    theorem processors(
+        { n: ℕ }, { cfg: Config(n) }, { isa: Isa }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) },
+        { mem: Bytewise }, { s: X86Machine(n) }, i: Fin(n), e: ProcessorEvent, c: Processor, s': X86Machine(n),
+        b: Backed(_, cfg.cpu(j), cfg.isRam(), own, f, t, j, s.processors.get(j), s.mem, mem),
+        harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::processor(i, e).access() = Some((a, x)) → beq(a, Agent::processor(j)) = false → Harmless(own, f, t, x),
+        step: Processor::Step(isa, cfg.profile, cfg.cpu(i), cfg.isRam(), s.processors.get(i), e, c),
+        served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s'),
+    ):
+        Around(_, cfg, isa, own, f, t, j, mem, s, Label::processor(i, e), s' with { processors = s.processors.set(i, c) })
+    {
         match beq(j, i).decide() {
             Inl(same) => {
                 have is: j = i := same_fin(same);
-                have step: Processor::Step(isa, cfg.profile, cfg.cpu(j), cfg.isRam(), s.processors.get(j), e, c) := eq_subst_l(λ(i: Fin(n)) => Processor::Step(isa, cfg.profile, cfg.cpu(i), cfg.isRam(), s.processors.get(i), e, c), is, step);
-                have served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, j, e, s') := eq_subst_l(λ(i: Fin(n)) => Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s'), is, served);
-                have now: s.processors.set(i, c).get(j) = c := eq_subst_r(λ(i: Fin(n)) => s.processors.set(i, c).get(j) = c, is, mine_key(s.processors, j, c));
+                have step: Processor::Step(isa, cfg.profile, cfg.cpu(j), cfg.isRam(), s.processors.get(j), e, c) :=
+                    eq_subst_l(λ(i: Fin(n)) => Processor::Step(isa, cfg.profile, cfg.cpu(i), cfg.isRam(), s.processors.get(i), e, c), is, step);
+                have served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, j, e, s') :=
+                    eq_subst_l(λ(i: Fin(n)) => Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s'), is, served);
+                have now: s.processors.set(i, c).get(j) = c :=
+                    eq_subst_r(λ(i: Fin(n)) => s.processors.set(i, c).get(j) = c, is, mine_key(s.processors, j, c));
                 Around::mine(e, c, same_image(λ(i: Fin(n)) => Label::processor(i, e), is), step, now, tells(b.placed, b.holding, served))
             },
             Inr(other) => {
-                have holding: Holding(_, own, f, t, j, s'.mem, mem) := others(i, e, s', b, turned_fin(i, j, other), harmless, served);
+                have holding: Holding(_, own, f, t, j, s'.mem, mem) :=
+                    others(i, e, s', b, turned_fin(i, j, other), harmless, served);
                 Around::outside(Untroubled::moved(b, s.processors.set(i, c).get(j), s'.mem, others_key(s.processors, i, c, j, other), holding), λ x is => {
                     have who: i = j := same_image(λ(l: Label(n)) => who(l, j), is);
                     impossible_tf(Eq::trans(self_fin(j), eq_subst_r(λ(i: Fin(n)) => beq(j, i) = false, who, other)))
                 })
-            }
+            },
         }
     }
 
     // Processor `i` carries out a broadcast invalidation, or the first half of one.
-    theorem invalidates({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, ps: Table<Fin(n), Processor>, m: Memory<Fin(n)>, i: Fin(n), mmu: Mmu → Paging → Mmu, o: Option<ReadAhead> → Option<ReadAhead>, m': Memory<Fin(n)>, b: Backed(_, cpu, isRam, own, f, t, j, ps.get(j), m, mem), holding: Holding(_, own, f, t, j, m', mem), cached: (c: Mmu, r: Paging) → Cached(cpu, r, t, c.tlb) → Cached(cpu, r, t, (mmu(c, r)).tlb), early: (x: Option<ReadAhead>) → EarlyRight::All(own, f, mem, x) → EarlyRight::All(own, f, mem, o(x))): Untroubled(_, cpu, isRam, own, f, t, j, ps.get(j), mem, ps.set(i, ps.get(i) with { mmu = mmu((ps.get(i)).mmu, Regs::paging((ps.get(i)).regs)), readAhead = o((ps.get(i)).readAhead) }).get(j), m') {
+    theorem invalidates(
+        { n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables },
+        { j: Fin(n) }, { mem: Bytewise }, ps: Table<Fin(n), Processor>, m: Memory<Fin(n)>, i: Fin(n),
+        mmu: Mmu → Paging → Mmu, o: Option<ReadAhead> → Option<ReadAhead>, m': Memory<Fin(n)>,
+        b: Backed(_, cpu, isRam, own, f, t, j, ps.get(j), m, mem),
+        holding: Holding(_, own, f, t, j, m', mem),
+        cached: (c: Mmu, r: Paging) → Cached(cpu, r, t, c.tlb) → Cached(cpu, r, t, mmu(c, r).tlb),
+        early: (x: Option<ReadAhead>) → EarlyRight::All(own, f, mem, x) → EarlyRight::All(own, f, mem, o(x)),
+    ):
+        Untroubled(_, cpu, isRam, own, f, t, j, ps.get(j), mem, ps.set(i, ps.get(i) with { mmu = mmu(ps.get(i).mmu, Regs::paging(ps.get(i).regs)), readAhead = o(ps.get(i).readAhead) }).get(j), m')
+    {
         let c := ps.get(j);
         let new := λ(c: Processor) => c with { mmu = mmu(c.mmu, Regs::paging(c.regs)), readAhead = o(c.readAhead) };
         match beq(j, i).decide() {
-            Inr(other) => Untroubled::moved(b, ps.set(i, new(ps.get(i))).get(j), m', others_key(ps, i, new(ps.get(i)), j, other), holding),
+            Inr(other) =>
+                Untroubled::moved(b, ps.set(i, new(ps.get(i))).get(j), m', others_key(ps, i, new(ps.get(i)), j, other), holding),
             Inl(same) => {
-                have now: ps.set(i, new(ps.get(i))).get(j) = new(c) := eq_subst_r(λ(i: Fin(n)) => ps.set(i, new(ps.get(i))).get(j) = new(c), same_fin(same), mine_key(ps, j, new(c)));
+                have now: ps.set(i, new(ps.get(i))).get(j) = new(c) :=
+                    eq_subst_r(λ(i: Fin(n)) => ps.set(i, new(ps.get(i))).get(j) = new(c), same_fin(same), mine_key(ps, j, new(c)));
                 Untroubled::looked(b, mmu(c.mmu, Regs::paging(c.regs)), o(c.readAhead), ps.set(i, new(ps.get(i))).get(j), m', now, holding, cached(c.mmu, Regs::paging(c.regs), b.cached), early(c.readAhead, b.early))
-            }
+            },
         }
     }
 
     // A step of memory by itself.
-    theorem settled({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { c: Processor }, m, m': Memory<Fin(n)>, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), holding: Holding(_, own, f, t, j, m', mem)): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c, m') { Untroubled::moved(b, c, m', Refl(), holding) }
+    theorem settled(
+        { n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables },
+        { j: Fin(n) }, { mem: Bytewise }, { c: Processor }, m, m': Memory<Fin(n)>,
+        b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem),
+        holding: Holding(_, own, f, t, j, m', mem),
+    ): Untroubled(_, cpu, isRam, own, f, t, j, c, mem, c, m') {
+        Untroubled::moved(b, c, m', Refl(), holding)
+    }
 
     // A timer of processor `i` counts down or fires.
-    theorem timed({ n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, ps: Table<Fin(n), Processor>, m: Memory<Fin(n)>, i: Fin(n), apic: Processor → Apic, b: Backed(_, cpu, isRam, own, f, t, j, ps.get(j), m, mem)): Untroubled(_, cpu, isRam, own, f, t, j, ps.get(j), mem, ps.set(i, ps.get(i) with { apic = apic(ps.get(i)) }).get(j), m) {
+    theorem timed(
+        { n: ℕ }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables },
+        { j: Fin(n) }, { mem: Bytewise }, ps: Table<Fin(n), Processor>, m: Memory<Fin(n)>, i: Fin(n),
+        apic: Processor → Apic,
+        b: Backed(_, cpu, isRam, own, f, t, j, ps.get(j), m, mem),
+    ):
+        Untroubled(_, cpu, isRam, own, f, t, j, ps.get(j), mem, ps.set(i, ps.get(i) with { apic = apic(ps.get(i)) }).get(j), m)
+    {
         let new := λ(c: Processor) => c with { apic = apic(c) };
         match beq(j, i).decide() {
-            Inr(other) => Untroubled::moved(b, ps.set(i, new(ps.get(i))).get(j), m, others_key(ps, i, new(ps.get(i)), j, other), b.holding),
-            Inl(same) => Untroubled::heard(b, apic(ps.get(j)), ps.set(i, new(ps.get(i))).get(j), eq_subst_r(λ(i: Fin(n)) => ps.set(i, new(ps.get(i))).get(j) = new(ps.get(j)), same_fin(same), mine_key(ps, j, new(ps.get(j)))))
+            Inr(other) =>
+                Untroubled::moved(b, ps.set(i, new(ps.get(i))).get(j), m, others_key(ps, i, new(ps.get(i)), j, other), b.holding),
+            Inl(same) =>
+                Untroubled::heard(b, apic(ps.get(j)), ps.set(i, new(ps.get(i))).get(j), eq_subst_r(λ(i: Fin(n)) => ps.set(i, new(ps.get(i))).get(j) = new(ps.get(j)), same_fin(same), mine_key(ps, j, new(ps.get(j))))),
         }
     }
 
     // What an invalidation drops, whole or in its second half.
-    theorem dropped({ cpu: CpuModel }, { t: Tables }, expired: Bool, c: Mmu, r: Paging, x: TlbFlush, h: Cached(cpu, r, t, c.tlb)): Cached(cpu, r, t, (if expired { Mmu::sweep(r, c, x) } else { Mmu::change(r, c, TlbOp::flush(x)) }).tlb) {
+    theorem dropped(
+        { cpu: CpuModel }, { t: Tables }, expired: Bool, c: Mmu, r: Paging, x: TlbFlush,
+        h: Cached(cpu, r, t, c.tlb),
+    ): Cached(cpu, r, t, (if expired { Mmu::sweep(r, c, x) } else { Mmu::change(r, c, TlbOp::flush(x)) }).tlb) {
         match expired {
             true => Mmu::sweeps(h, r, x),
-            false => Mmu::changes(h, r, x)
+            false => Mmu::changes(h, r, x),
         }
     }
 
     fn ofProcessor({ n: ℕ }, l: Label(n)) → Bool {
         match l {
             processor(_, _) => true,
-            _ => false
+            _ => false,
         }
     }
 
-    theorem steps({ n: ℕ }, { cfg: Config(n) }, { isa: Isa }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, { l: Label(n) }, { s': X86Machine(n) }, b: Backed(_, cfg.cpu(j), cfg.isRam(), own, f, t, j, s.processors.get(j), s.mem, mem), harmless: (a: Agent<Fin(n)>, x: MemEvent) → l.access() = Some((a, x)) → beq(a, Agent::processor(j)) = false → Harmless(own, f, t, x), step: Step::machine(isa, cfg)(s, l, s')): Around(_, cfg, isa, own, f, t, j, mem, s, l, s') {
+    theorem steps(
+        { n: ℕ }, { cfg: Config(n) }, { isa: Isa }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) },
+        { mem: Bytewise }, { s: X86Machine(n) }, { l: Label(n) }, { s': X86Machine(n) },
+        b: Backed(_, cfg.cpu(j), cfg.isRam(), own, f, t, j, s.processors.get(j), s.mem, mem),
+        harmless: (a: Agent<Fin(n)>, x: MemEvent) → l.access() = Some((a, x)) → beq(a, Agent::processor(j)) = false → Harmless(own, f, t, x),
+        step: Step::machine(isa, cfg)(s, l, s'),
+    ): Around(_, cfg, isa, own, f, t, j, mem, s, l, s') {
         let c := s.processors.get(j);
         let p := cfg.profile;
         match step generalizing (harmless) {
             processor(i, e, c, s', step, served) => processors(i, e, c, s', b, harmless, step, served),
-            memory(a, m, step) => Around::outside(settled(s.mem, m, b, Holding::internal(p, b.holding, a, step)), λ e is => impossible_ft(same_image(ofProcessor, is))),
-            device(d, e, m, served) => Around::outside(settled(s.mem, m, b, Holding::served(p, b.placed, b.holding, Agent::device(d), Refl(), e.event(), harmless(Agent::device(d), e.event(), Refl(), Refl()), served)), λ e is => impossible_ft(same_image(ofProcessor, is))),
-            deviceInterrupt(_) => Around::outside(settled(s.mem, s.mem, b, b.holding), λ e is => impossible_ft(same_image(ofProcessor, is))),
-            tick(_) => Around::outside(settled(s.mem, s.mem, b, b.holding), λ e is => impossible_ft(same_image(ofProcessor, is))),
-            timer(i, which) => Around::outside(timed(s.processors, s.mem, i, λ c => (c.apic.pulse(c.regs, s.platform.time.get(i), which)).fst, b), λ e is => impossible_ft(same_image(ofProcessor, is))),
+            memory(a, m, step) =>
+                Around::outside(settled(s.mem, m, b, Holding::internal(p, b.holding, a, step)), λ e is => impossible_ft(same_image(ofProcessor, is))),
+            device(d, e, m, served) =>
+                Around::outside(settled(s.mem, m, b, Holding::served(p, b.placed, b.holding, Agent::device(d), Refl(), e.event(), harmless(Agent::device(d), e.event(), Refl(), Refl()), served)), λ e is => impossible_ft(same_image(ofProcessor, is))),
+            deviceInterrupt(_) =>
+                Around::outside(settled(s.mem, s.mem, b, b.holding), λ e is => impossible_ft(same_image(ofProcessor, is))),
+            tick(_) =>
+                Around::outside(settled(s.mem, s.mem, b, b.holding), λ e is => impossible_ft(same_image(ofProcessor, is))),
+            timer(i, which) =>
+                Around::outside(timed(s.processors, s.mem, i, λ c => c.apic.pulse(c.regs, s.platform.time.get(i), which).fst, b), λ e is => impossible_ft(same_image(ofProcessor, is))),
             shootdown(before, after, x, m, _, _, _, _, code) => {
                 have holding: Holding(_, own, f, t, j, m, mem) := match code {
                     dropped(m, served) => Holding::any_discarded(p, b.placed, b.holding, x.target, served),
-                    kept(_) => b.holding
+                    kept(_) => b.holding,
                 };
                 Around::outside(invalidates(s.processors, s.mem, x.target, λ c r => if x.expired { Mmu::sweep(r, c, x.request) } else { Mmu::change(r, c, TlbOp::flush(x.request)) }, λ _ => None, m, b, holding, λ c r h => dropped(x.expired, c, r, x.request, h), λ _ _ => EarlyRight::none(own, f, mem)), λ e is => impossible_ft(same_image(ofProcessor, is)))
             },
-            skipShootdown(_, _, _, _, _, _, _) => Around::outside(settled(s.mem, s.mem, b, b.holding), λ e is => impossible_ft(same_image(ofProcessor, is))),
-            splitShootdown(before, after, x, _, _, _, _) => Around::outside(invalidates(s.processors, s.mem, x.target, λ c r => Mmu::expire(r, c, x.request), λ o => o, s.mem, b, b.holding, λ c r h => Mmu::expires(h, r, x.request), λ _ h => h), λ e is => impossible_ft(same_image(ofProcessor, is)))
+            skipShootdown(_, _, _, _, _, _, _) =>
+                Around::outside(settled(s.mem, s.mem, b, b.holding), λ e is => impossible_ft(same_image(ofProcessor, is))),
+            splitShootdown(before, after, x, _, _, _, _) =>
+                Around::outside(invalidates(s.processors, s.mem, x.target, λ c r => Mmu::expire(r, c, x.request), λ o => o, s.mem, b, b.holding, λ c r h => Mmu::expires(h, r, x.request), λ _ h => h), λ e is => impossible_ft(same_image(ofProcessor, is))),
         }
     }
 }

@@ -16,7 +16,11 @@ import std::word;
 
 fn find_byte::native → Native(find_byte) { by read }
 
-theorem find_byte_time: find_byte::native.time_le(Native::operations, λ xs n c fits => 5 * (find_byte(xs, n, c, fits)).toNat() + 4) { find_byte::native.time_by_answer((), Refl()) }
+theorem find_byte_time:
+    find_byte::native.time_le(Native::operations, λ xs n c fits => 5 * find_byte(xs, n, c, fits).toNat() + 4)
+{
+    find_byte::native.time_by_answer((), Refl())
+}
 
 theorem looks_at_each_byte_once(k: ℕ): find_byte::native.cost_le(Native::visits(k), λ xs n c _ => 1) {
     find_byte::native.cost_by(λ xs _ n _ c _ _ D calls clock under from s => {
@@ -26,7 +30,7 @@ theorem looks_at_each_byte_once(k: ℕ): find_byte::native.cost_le(Native::visit
                 let up := Native::up_one(i, n, Native::is_below(inside));
                 ⟨λ other => Native::round_goes_on(k, i.toNat(), (i + 1).toNat(), 1, up, so), λ found => le_trans(_, _, _, Native::round_leaves(k, i.toNat(), 1, so), once)⟩
             },
-            λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, once)⟩
-            ⟩⟩
+            λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, once)⟩,
+        ⟩⟩
     })
 }

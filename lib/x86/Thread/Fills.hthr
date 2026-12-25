@@ -32,14 +32,16 @@ record Fill {
     own: Rights,
     place: Placement,
     see: Seen,
-    want: Bytewise
+    want: Bytewise,
 }
 
 // Every address in `xs` is in `ys`.
 fn Among(xs, ys: List<Linear>) → Sort { (a: Linear) → Member<_>(a, xs) → Member<_>(a, ys) }
 
 // What holds once these addresses are written still holds once more of them are.
-fn Rising<α>(done: α → List<Linear> → Sort) → Sort { (a: α, xs, ys: List<Linear>) → Among(xs, ys) → done(a, xs) → done(a, ys) }
+fn Rising<α>(done: α → List<Linear> → Sort) → Sort {
+    (a: α, xs, ys: List<Linear>) → Among(xs, ys) → done(a, xs) → done(a, ys)
+}
 
 namespace Among {
     theorem refl(xs: List<Linear>): Among(xs, xs) { λ _ i => i }
@@ -49,7 +51,7 @@ namespace Among {
     theorem both(new: List<Linear>, { xs, ys: List<Linear> }, h: Among(xs, ys)): Among(new ++ xs, new ++ ys) {
         λ a i => match Member::split(new, xs, i) {
             Inl(i) => Member::left(new, ys, i),
-            Inr(i) => Member::right(new, ys, h(a, i))
+            Inr(i) => Member::right(new, ys, h(a, i)),
         }
     }
 }
@@ -65,8 +67,8 @@ namespace Stored {
                 Inr(i) => {
                     let r := has_byte(rest, a, i);
                     (r.fst, Member::tail(x, rest, r.snd))
-                }
-            }
+                },
+            },
         }
     }
 }
@@ -75,49 +77,70 @@ namespace Prog {
     // Every way to run `t`, after the addresses `wrote` are written, fills in what `f` wants, and gives
     // a result for which `done` holds with all the addresses that are written then, or an exception for
     // which `fault` holds.
-    fn Fills<α>(f: Fill, fault: Exception → Sort, done: α → List<Linear> → Sort, t: Prog<α>, wrote: List<Linear>) → Sort {
+    fn Fills<α>(
+        f: Fill,
+        fault: Exception → Sort,
+        done: α → List<Linear> → Sort,
+        t: Prog<α>,
+        wrote: List<Linear>,
+    ) → Sort {
         match t generalizing (wrote) {
             ret(a) => done(a, wrote),
             exit(x) => match x {
                 raise(e) => fault(e),
-                _ => Empty
+                _ => Empty,
             },
             ask(q, k) with (rec) => match q generalizing (k, rec) {
                 any(bound) => (n: ℕ) → Le(n, bound) → rec(n, wrote),
                 choice(_) => (b: Bool) → rec(b, wrote),
-                translate(la, acc) => ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × f.own.Permits(acc.kind, la)) × rec(Translation::ok(f.place(la)), wrote) × (c: PageFaultCause) → rec(Translation::pageFault(c), wrote),
-                load(loc) => Sigma(λ(las: List<Linear>) => ((loc = List::map(f.place, las)) × Each(λ la => f.own.Readable(la) × f.see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(f.see.mem, las)), wrote)),
-                store(kind, bytes) => Sigma(λ(s: Stored) => ((bytes = Stored::at(f.place, s)) × Each(λ x => f.own.writes(x.fst), s) × Stored::Agrees(f.want, s)) × rec((), s.addresses() ++ wrote)),
-                _ => Empty
-            }
+                translate(la, acc) =>
+                    ((acc = Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64)) × f.own.Permits(acc.kind, la)) × rec(Translation::ok(f.place(la)), wrote) × (c: PageFaultCause) → rec(Translation::pageFault(c), wrote),
+                load(loc) =>
+                    Sigma(λ(las: List<Linear>) => ((loc = List::map(f.place, las)) × Each(λ la => f.own.Readable(la) × f.see.sure(la), las)) × rec(Bits::ofBytes(8 * loc.length(), List::map(f.see.mem, las)), wrote)),
+                store(kind, bytes) =>
+                    Sigma(λ(s: Stored) => ((bytes = Stored::at(f.place, s)) × Each(λ x => f.own.writes(x.fst), s) × Stored::Agrees(f.want, s)) × rec((), s.addresses() ++ wrote)),
+                _ => Empty,
+            },
         }
     }
 
     // A program that only looks, and only where it may.
-    theorem fills_looks<α>({ f: Fill }, { fault: Exception → Sort }, { mid: α → Sort }, { done: α → List<Linear> → Sort }, wrote: List<Linear>, onDone: (a: α) → mid(a) → done(a, wrote), t: Prog<α>, h: Looks(f.own, f.place, f.see, fault, mid, t)): Fills(f, fault, done, t, wrote) {
+    theorem fills_looks<α>(
+        { f: Fill }, { fault: Exception → Sort }, { mid: α → Sort }, { done: α → List<Linear> → Sort },
+        wrote: List<Linear>,
+        onDone: (a: α) → mid(a) → done(a, wrote),
+        t: Prog<α>,
+        h: Looks(f.own, f.place, f.see, fault, mid, t),
+    ): Fills(f, fault, done, t, wrote) {
         match t {
             ret(a) => onDone(a, h),
             exit(x) => match x {
                 raise(e) => h,
-                _ => h
+                _ => h,
             },
             ask(q, k) with (rec) => match q {
                 any(bound) => λ n le => rec(n, h(n, le)),
                 choice(_) => λ b => rec(b, h(b)),
                 translate(la, acc) => (h.fst, (rec(_, h.snd.fst), λ c => rec(_, h.snd.snd(c)))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, h.snd.snd))),
-                _ => false_elim(h)
-            }
+                _ => false_elim(h),
+            },
         }
     }
 
     // More may be known of the results, of faults, and of what is written.
-    theorem fills_mono<α>({ f: Fill }, { fault, fault': Exception → Sort }, { done, done': α → List<Linear> → Sort }, onDone: (a: α, wrote: List<Linear>) → done(a, wrote) → done'(a, wrote), onFault: (e: Exception) → fault(e) → fault'(e), t: Prog<α>, wrote: List<Linear>, h: Fills(f, fault, done, t, wrote)): Fills(f, fault', done', t, wrote) {
+    theorem fills_mono<α>(
+        { f: Fill }, { fault, fault': Exception → Sort }, { done, done': α → List<Linear> → Sort },
+        onDone: (a: α, wrote: List<Linear>) → done(a, wrote) → done'(a, wrote),
+        onFault: (e: Exception) → fault(e) → fault'(e),
+        t: Prog<α>, wrote: List<Linear>,
+        h: Fills(f, fault, done, t, wrote),
+    ): Fills(f, fault', done', t, wrote) {
         match t generalizing (wrote, h) {
             ret(a) => onDone(a, wrote, h),
             exit(x) => match x {
                 raise(e) => onFault(e, h),
-                _ => h
+                _ => h,
             },
             ask(q, k) with (rec) => match q {
                 any(bound) => λ n le => rec(n, wrote, h(n, le)),
@@ -125,17 +148,21 @@ namespace Prog {
                 translate(la, acc) => (h.fst, (rec(_, wrote, h.snd.fst), λ c => rec(_, wrote, h.snd.snd(c)))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, wrote, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec((), _, h.snd.snd))),
-                _ => h
-            }
+                _ => h,
+            },
         }
     }
 
-    theorem fills_bind<α, β>({ f: Fill }, { fault: Exception → Sort }, { done: β → List<Linear> → Sort }, g: α → Prog<β>, t: Prog<α>, wrote: List<Linear>, h: Fills(f, fault, λ a wrote => Fills(f, fault, done, g(a), wrote), t, wrote)): Fills(f, fault, done, t.bind(g), wrote) {
+    theorem fills_bind<α, β>(
+        { f: Fill }, { fault: Exception → Sort }, { done: β → List<Linear> → Sort }, g: α → Prog<β>, t: Prog<α>,
+        wrote: List<Linear>,
+        h: Fills(f, fault, λ a wrote => Fills(f, fault, done, g(a), wrote), t, wrote),
+    ): Fills(f, fault, done, t.bind(g), wrote) {
         match t generalizing (wrote, h) {
             ret(a) => h,
             exit(x) => match x {
                 raise(e) => h,
-                _ => h
+                _ => h,
             },
             ask(q, k) with (rec) => match q {
                 any(bound) => λ n le => rec(n, wrote, h(n, le)),
@@ -143,127 +170,212 @@ namespace Prog {
                 translate(la, acc) => (h.fst, (rec(_, wrote, h.snd.fst), λ c => rec(_, wrote, h.snd.snd(c)))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, wrote, h.snd.snd))),
                 store(kind, bytes) => (h.fst, (h.snd.fst, rec((), _, h.snd.snd))),
-                _ => h
-            }
+                _ => h,
+            },
         }
     }
 
     // The step rule: first `t`, whose results `mid` describes, then `g`.
-    theorem fills_then<α, β>({ f: Fill }, { fault: Exception → Sort }, { mid: α → List<Linear> → Sort }, { done: β → List<Linear> → Sort }, g: α → Prog<β>, t: Prog<α>, wrote: List<Linear>, first: Fills(f, fault, mid, t, wrote), next: (a: α, wrote: List<Linear>) → mid(a, wrote) → Fills(f, fault, done, g(a), wrote)): Fills(f, fault, done, t.bind(g), wrote) { fills_bind(g, t, wrote, fills_mono(next, λ _ h => h, t, wrote, first)) }
+    theorem fills_then<α, β>(
+        { f: Fill }, { fault: Exception → Sort }, { mid: α → List<Linear> → Sort }, { done: β → List<Linear> → Sort },
+        g: α → Prog<β>, t: Prog<α>, wrote: List<Linear>,
+        first: Fills(f, fault, mid, t, wrote),
+        next: (a: α, wrote: List<Linear>) → mid(a, wrote) → Fills(f, fault, done, g(a), wrote),
+    ): Fills(f, fault, done, t.bind(g), wrote) {
+        fills_bind(g, t, wrote, fills_mono(next, λ _ h => h, t, wrote, first))
+    }
 
     // Look first, then go on.
-    theorem fills_look<α, β>({ f: Fill }, { fault: Exception → Sort }, { mid: α → Sort }, { done: β → List<Linear> → Sort }, g: α → Prog<β>, t: Prog<α>, wrote: List<Linear>, look: Looks(f.own, f.place, f.see, fault, mid, t), next: (a: α) → mid(a) → Fills(f, fault, done, g(a), wrote)): Fills(f, fault, done, t.bind(g), wrote) { fills_bind(g, t, wrote, fills_looks(wrote, next, t, look)) }
+    theorem fills_look<α, β>(
+        { f: Fill }, { fault: Exception → Sort }, { mid: α → Sort }, { done: β → List<Linear> → Sort }, g: α → Prog<β>,
+        t: Prog<α>, wrote: List<Linear>,
+        look: Looks(f.own, f.place, f.see, fault, mid, t),
+        next: (a: α) → mid(a) → Fills(f, fault, done, g(a), wrote),
+    ): Fills(f, fault, done, t.bind(g), wrote) {
+        fills_bind(g, t, wrote, fills_looks(wrote, next, t, look))
+    }
 
     // It may start when more is written.
-    theorem fills_wider<α>({ f: Fill }, { fault: Exception → Sort }, { done: α → List<Linear> → Sort }, rises: Rising(done), t: Prog<α>, xs, ys: List<Linear>, more: Among(xs, ys), h: Fills(f, fault, done, t, xs)): Fills(f, fault, done, t, ys) {
+    theorem fills_wider<α>(
+        { f: Fill }, { fault: Exception → Sort }, { done: α → List<Linear> → Sort },
+        rises: Rising(done),
+        t: Prog<α>, xs, ys: List<Linear>,
+        more: Among(xs, ys),
+        h: Fills(f, fault, done, t, xs),
+    ): Fills(f, fault, done, t, ys) {
         match t generalizing (xs, ys, more, h) {
             ret(a) => rises(a, xs, ys, more, h),
             exit(x) => match x {
                 raise(e) => h,
-                _ => h
+                _ => h,
             },
             ask(q, k) with (rec) => match q {
                 any(bound) => λ n le => rec(n, xs, ys, more, h(n, le)),
                 choice(_) => λ b => rec(b, xs, ys, more, h(b)),
-                translate(la, acc) => (h.fst, (rec(_, xs, ys, more, h.snd.fst), λ c => rec(_, xs, ys, more, h.snd.snd(c)))),
+                translate(la, acc) =>
+                    (h.fst, (rec(_, xs, ys, more, h.snd.fst), λ c => rec(_, xs, ys, more, h.snd.snd(c)))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, xs, ys, more, h.snd.snd))),
-                store(kind, bytes) => (h.fst, (h.snd.fst, rec((), _, _, Among::both(h.fst.addresses(), more), h.snd.snd))),
-                _ => h
-            }
+                store(kind, bytes) =>
+                    (h.fst, (h.snd.fst, rec((), _, _, Among::both(h.fst.addresses(), more), h.snd.snd))),
+                _ => h,
+            },
         }
     }
 
     // What is written stays written.
-    theorem fills_grows<α>({ f: Fill }, { fault: Exception → Sort }, { done: α → List<Linear> → Sort }, start: List<Linear>, t: Prog<α>, wrote: List<Linear>, since: Among(start, wrote), h: Fills(f, fault, done, t, wrote)): Fills(f, fault, λ a wrote => done(a, wrote) × Among(start, wrote), t, wrote) {
+    theorem fills_grows<α>(
+        { f: Fill }, { fault: Exception → Sort }, { done: α → List<Linear> → Sort }, start: List<Linear>, t: Prog<α>,
+        wrote: List<Linear>,
+        since: Among(start, wrote),
+        h: Fills(f, fault, done, t, wrote),
+    ): Fills(f, fault, λ a wrote => done(a, wrote) × Among(start, wrote), t, wrote) {
         match t generalizing (wrote, since, h) {
             ret(a) => (h, since),
             exit(x) => match x {
                 raise(e) => h,
-                _ => h
+                _ => h,
             },
             ask(q, k) with (rec) => match q {
                 any(bound) => λ n le => rec(n, wrote, since, h(n, le)),
                 choice(_) => λ b => rec(b, wrote, since, h(b)),
-                translate(la, acc) => (h.fst, (rec(_, wrote, since, h.snd.fst), λ c => rec(_, wrote, since, h.snd.snd(c)))),
+                translate(la, acc) =>
+                    (h.fst, (rec(_, wrote, since, h.snd.fst), λ c => rec(_, wrote, since, h.snd.snd(c)))),
                 load(loc) => (h.fst, (h.snd.fst, rec(_, wrote, since, h.snd.snd))),
-                store(kind, bytes) => (h.fst, (h.snd.fst, rec((), _, λ a i => Among::more(h.fst.addresses(), wrote)(a, since(a, i)), h.snd.snd))),
-                _ => h
-            }
+                store(kind, bytes) =>
+                    (h.fst, (h.snd.fst, rec((), _, λ a i => Among::more(h.fst.addresses(), wrote)(a, since(a, i)), h.snd.snd))),
+                _ => h,
+            },
         }
     }
 
     // ## Mixtures
-    theorem fills_overtake<β, γ>({ f: Fill }, { fault: Exception → Sort }, { mid: β → List<Linear> → Sort }, { done: γ → List<Linear> → Sort }, start: List<Linear>, resume: Prog<β> → Prog<γ>, later: (u: Prog<β>, wrote: List<Linear>) → Among(start, wrote) → Fills(f, fault, mid, u, wrote) → Fills(f, fault, done, resume(u), wrote), u: Prog<β>, wrote: List<Linear>, since: Among(start, wrote), h: Fills(f, fault, mid, u, wrote)): Fills(f, fault, done, overtake(resume, u), wrote) {
+
+    theorem fills_overtake<β, γ>(
+        { f: Fill }, { fault: Exception → Sort }, { mid: β → List<Linear> → Sort }, { done: γ → List<Linear> → Sort },
+        start: List<Linear>, resume: Prog<β> → Prog<γ>,
+        later: (u: Prog<β>, wrote: List<Linear>) → Among(start, wrote) → Fills(f, fault, mid, u, wrote) → Fills(f, fault, done, resume(u), wrote),
+        u: Prog<β>, wrote: List<Linear>,
+        since: Among(start, wrote),
+        h: Fills(f, fault, mid, u, wrote),
+    ): Fills(f, fault, done, overtake(resume, u), wrote) {
         match u generalizing (wrote, since, h) {
             ret(b) => later(Prog::ret(b), wrote, since, h),
             exit(x) => match x {
                 raise(e) => λ n _ => match n {
                     0 => later(Prog::exit(Exit::raise(e)), wrote, since, h),
-                    _ + 1 => h
+                    _ + 1 => h,
                 },
-                _ => false_elim(h)
+                _ => false_elim(h),
             },
             ask(q, k) with (rec) => λ n _ => match n {
                 0 => later(Prog::ask(q, k), wrote, since, h),
                 _ + 1 => match q {
                     any(bound) => λ n le => rec(n, wrote, since, h(n, le)),
                     choice(_) => λ b => rec(b, wrote, since, h(b)),
-                    translate(la, acc) => (h.fst, (rec(_, wrote, since, h.snd.fst), λ c => rec(_, wrote, since, h.snd.snd(c)))),
+                    translate(la, acc) =>
+                        (h.fst, (rec(_, wrote, since, h.snd.fst), λ c => rec(_, wrote, since, h.snd.snd(c)))),
                     load(loc) => (h.fst, (h.snd.fst, rec(_, wrote, since, h.snd.snd))),
-                    store(kind, bytes) => (h.fst, (h.snd.fst, rec((), _, λ a i => Among::more(h.fst.addresses(), wrote)(a, since(a, i)), h.snd.snd))),
-                    _ => false_elim(h)
-                }
-            }
+                    store(kind, bytes) =>
+                        (h.fst, (h.snd.fst, rec((), _, λ a i => Among::more(h.fst.addresses(), wrote)(a, since(a, i)), h.snd.snd))),
+                    _ => false_elim(h),
+                },
+            },
         }
     }
 
     // The end of the second of two programs, when the first is done.
-    theorem fills_beside<α, β>({ f: Fill }, { fault: Exception → Sort }, { left: α → List<Linear> → Sort }, { right: β → List<Linear> → Sort }, rises: Rising(left), a: α, u: Prog<β>, wrote: List<Linear>, h: left(a, wrote), g: Fills(f, fault, right, u, wrote)): Fills(f, fault, λ p wrote => left(p.fst, wrote) × right(p.snd, wrote), u.bind(λ b => pure((a, b))), wrote) { fills_then(λ b => pure((a, b)), u, wrote, fills_grows(wrote, u, wrote, Among::refl(wrote), g), λ b now k => (rises(a, wrote, now, k.snd, h), k.fst)) }
+    theorem fills_beside<α, β>(
+        { f: Fill }, { fault: Exception → Sort }, { left: α → List<Linear> → Sort }, { right: β → List<Linear> → Sort },
+        rises: Rising(left),
+        a: α, u: Prog<β>, wrote: List<Linear>,
+        h: left(a, wrote),
+        g: Fills(f, fault, right, u, wrote),
+    ): Fills(f, fault, λ p wrote => left(p.fst, wrote) × right(p.snd, wrote), u.bind(λ b => pure((a, b))), wrote) {
+        fills_then(λ b => pure((a, b)), u, wrote, fills_grows(wrote, u, wrote, Among::refl(wrote), g), λ b now k => (rises(a, wrote, now, k.snd, h), k.fst))
+    }
 
     // Two programs that want the same, in any mixture.
-    theorem fills_interleave<α, β>({ f: Fill }, { fault: Exception → Sort }, { left: α → List<Linear> → Sort }, { right: β → List<Linear> → Sort }, rises: Rising(left), rises': Rising(right), t: Prog<α>, u: Prog<β>, wrote: List<Linear>, h: Fills(f, fault, left, t, wrote), g: Fills(f, fault, right, u, wrote)): Fills(f, fault, λ p wrote => left(p.fst, wrote) × right(p.snd, wrote), t.interleave(u), wrote) {
+    theorem fills_interleave<α, β>(
+        { f: Fill }, { fault: Exception → Sort }, { left: α → List<Linear> → Sort }, { right: β → List<Linear> → Sort },
+        rises: Rising(left), rises': Rising(right),
+        t: Prog<α>, u: Prog<β>, wrote: List<Linear>,
+        h: Fills(f, fault, left, t, wrote),
+        g: Fills(f, fault, right, u, wrote),
+    ): Fills(f, fault, λ p wrote => left(p.fst, wrote) × right(p.snd, wrote), t.interleave(u), wrote) {
         match t generalizing (u, wrote, h, g) {
             ret(a) => fills_beside(rises, a, u, wrote, h, g),
             exit(x) => match x {
-                raise(e) => fills_overtake(wrote, λ _ => Prog::exit(Exit::raise(e)), λ _ _ _ _ => h, u, wrote, Among::refl(wrote), g),
-                _ => false_elim(h)
+                raise(e) =>
+                    fills_overtake(wrote, λ _ => Prog::exit(Exit::raise(e)), λ _ _ _ _ => h, u, wrote, Among::refl(wrote), g),
+                _ => false_elim(h),
             },
-            ask(q, k) with (rec) => fills_overtake(wrote, λ rest => Prog::ask(q, λ a => k(a).interleave(rest)), λ u now since g => {
-                have h': Fills(f, fault, left, Prog::ask(q, k), now) := fills_wider(rises, Prog::ask(q, k), wrote, now, since, h);
-                match q {
-                    any(bound) => λ n le => rec(n, u, now, h'(n, le), g),
-                    choice(_) => λ b => rec(b, u, now, h'(b), g),
-                    translate(la, acc) => (h'.fst, (rec(_, u, now, h'.snd.fst, g), λ c => rec(_, u, now, h'.snd.snd(c), g))),
-                    load(loc) => (h'.fst, (h'.snd.fst, rec(_, u, now, h'.snd.snd, g))),
-                    store(kind, bytes) => (h'.fst, (h'.snd.fst, rec((), u, _, h'.snd.snd, fills_wider(rises', u, now, _, Among::more(h'.fst.addresses(), now), g)))),
-                    _ => false_elim(h')
-                }
-            }, u, wrote, Among::refl(wrote), g)
+            ask(q, k) with (rec) => fills_overtake(
+                wrote,
+                λ rest => Prog::ask(q, λ a => k(a).interleave(rest)),
+                λ u now since g => {
+                    have h': Fills(f, fault, left, Prog::ask(q, k), now) :=
+                        fills_wider(rises, Prog::ask(q, k), wrote, now, since, h);
+                    match q {
+                        any(bound) => λ n le => rec(n, u, now, h'(n, le), g),
+                        choice(_) => λ b => rec(b, u, now, h'(b), g),
+                        translate(la, acc) =>
+                            (h'.fst, (rec(_, u, now, h'.snd.fst, g), λ c => rec(_, u, now, h'.snd.snd(c), g))),
+                        load(loc) => (h'.fst, (h'.snd.fst, rec(_, u, now, h'.snd.snd, g))),
+                        store(kind, bytes) =>
+                            (h'.fst, (h'.snd.fst, rec((), u, _, h'.snd.snd, fills_wider(rises', u, now, _, Among::more(h'.fst.addresses(), now), g)))),
+                        _ => false_elim(h'),
+                    }
+                },
+                u,
+                wrote,
+                Among::refl(wrote),
+                g,
+            ),
         }
     }
 
     // Two programs that want the same, in any mixture or in turn.
-    theorem fills_par<α, β>({ f: Fill }, { fault: Exception → Sort }, { left: α → List<Linear> → Sort }, { right: β → List<Linear> → Sort }, rises: Rising(left), rises': Rising(right), d: Choice, t: Prog<α>, u: Prog<β>, wrote: List<Linear>, h: Fills(f, fault, left, t, wrote), g: Fills(f, fault, right, u, wrote)): Fills(f, fault, λ p wrote => left(p.fst, wrote) × right(p.snd, wrote), par(d, t, u), wrote) {
+    theorem fills_par<α, β>(
+        { f: Fill }, { fault: Exception → Sort }, { left: α → List<Linear> → Sort }, { right: β → List<Linear> → Sort },
+        rises: Rising(left), rises': Rising(right),
+        d: Choice, t: Prog<α>, u: Prog<β>, wrote: List<Linear>,
+        h: Fills(f, fault, left, t, wrote),
+        g: Fills(f, fault, right, u, wrote),
+    ): Fills(f, fault, λ p wrote => left(p.fst, wrote) × right(p.snd, wrote), par(d, t, u), wrote) {
         λ mixed => match mixed {
             true => fills_interleave(rises, rises', t, u, wrote, h, g),
-            false => fills_then(λ a => u.bind(λ b => pure((a, b))), t, wrote, fills_grows(wrote, t, wrote, Among::refl(wrote), h), λ a now k => fills_beside(rises, a, u, now, k.fst, fills_wider(rises', u, wrote, now, k.snd, g)))
+            false =>
+                fills_then(λ a => u.bind(λ b => pure((a, b))), t, wrote, fills_grows(wrote, t, wrote, Among::refl(wrote), h), λ a now k => fills_beside(rises, a, u, now, k.fst, fills_wider(rises', u, wrote, now, k.snd, g))),
         }
     }
 
     // One program for each element of a list, in turn. `Did(x, wrote)` says that the one for `x` has
     // written what it should.
-    theorem fills_forM<α>({ f: Fill }, { fault: Exception → Sort }, { Did: α → List<Linear> → Sort }, rises: Rising(Did), g: α → Prog<Unit>, xs: List<α>, each: (x: α) → Member<_>(x, xs) → (wrote: List<Linear>) → Fills(f, fault, λ _ wrote => Did(x, wrote), g(x), wrote), wrote: List<Linear>): Fills(f, fault, λ _ wrote => (x: α) → Member<_>(x, xs) → Did(x, wrote), forM(g, xs), wrote) {
+    theorem fills_forM<α>(
+        { f: Fill }, { fault: Exception → Sort }, { Did: α → List<Linear> → Sort },
+        rises: Rising(Did),
+        g: α → Prog<Unit>, xs: List<α>,
+        each: (x: α) → Member<_>(x, xs) → (wrote: List<Linear>) → Fills(f, fault, λ _ wrote => Did(x, wrote), g(x), wrote),
+        wrote: List<Linear>,
+    ): Fills(f, fault, λ _ wrote => (x: α) → Member<_>(x, xs) → Did(x, wrote), forM(g, xs), wrote) {
         match xs {
             [] => λ _ i => Member::none(i),
-            [x, ..rest] => fills_then(λ _ => forM(g, rest), g(x), wrote, each(x, Member::head(rest), wrote), λ _ now did => fills_mono(λ _ end k => λ y i => match Member::cases(i) {
-                Inl(e) => eq_subst_r(λ(z: α) => Did(z, end), e, rises(x, now, end, k.snd, did)),
-                Inr(i) => k.fst(y, i)
-            }, λ _ h => h, forM(g, rest), now, fills_grows(now, forM(g, rest), now, Among::refl(now), fills_forM(rises, g, rest, λ y i => each(y, Member::tail(x, rest, i)), now))))
+            [x, ..rest] => fills_then(λ _ => forM(g, rest), g(x), wrote, each(x, Member::head(rest), wrote), λ _ now did => fills_mono(
+                λ _ end k => λ y i => match Member::cases(i) {
+                    Inl(e) => eq_subst_r(λ(z: α) => Did(z, end), e, rises(x, now, end, k.snd, did)),
+                    Inr(i) => k.fst(y, i),
+                },
+                λ _ h => h,
+                forM(g, rest),
+                now,
+                fills_grows(now, forM(g, rest), now, Among::refl(now), fills_forM(rises, g, rest, λ y i => each(y, Member::tail(x, rest, i)), now)),
+            )),
         }
     }
 }
 
 // ## What the memory is
+
 // Each byte of `m` is still the old one, or it is the wanted one.
 fn Torn(old, want, m: Bytewise) → Sort { (a: Linear) → m(a) = old(a) ∨ m(a) = want(a) }
 
@@ -273,47 +385,66 @@ fn Full(old, want: Bytewise, wrote: List<Linear>) → Sort { (a: Linear) → old
 // The memory on the way.
 record Filling(old, want: Bytewise, wrote: List<Linear>, m: Bytewise) {
     torn: Torn(old, want, m),
-    wrote: (a: Linear) → Member<_>(a, wrote) → m(a) = want(a)
+    wrote: (a: Linear) → Member<_>(a, wrote) → m(a) = want(a),
 }
 
 namespace Filling {
-    theorem start(m, want: Bytewise): Filling(m, want, [], m) { Filling(torn = λ _ => Inl(Refl()), wrote = λ _ i => Member::none(i)) }
+    theorem start(m, want: Bytewise): Filling(m, want, [], m) {
+        Filling(torn = λ _ => Inl(Refl()), wrote = λ _ i => Member::none(i))
+    }
 
     // At the end it is the wanted one.
-    theorem ends({ old, want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise }, h: Filling(old, want, wrote, m), full: Full(old, want, wrote)): (a: Linear) → m(a) = want(a) {
+    theorem ends(
+        { old, want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise },
+        h: Filling(old, want, wrote, m),
+        full: Full(old, want, wrote),
+    ): (a: Linear) → m(a) = want(a) {
         λ a => match full(a) {
             Inl(same) => match h.torn(a) {
                 Inl(e) => e.trans(same),
-                Inr(e) => e
+                Inr(e) => e,
             },
-            Inr(i) => h.wrote(a, i)
+            Inr(i) => h.wrote(a, i),
         }
     }
 
-    theorem stored({ old, want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise }, s: Stored, agrees: Stored::Agrees(want, s), h: Filling(old, want, wrote, m)): Filling(old, want, s.addresses() ++ wrote, s.after(m)) {
-        Filling(torn = λ a => match Stored::put_either(want, s, m(a), a, agrees) {
-            Inl(e) => Inr(e),
-            Inr(k) => match h.torn(a) {
-                Inl(e) => Inl(k.fst.trans(e)),
-                Inr(e) => Inr(k.fst.trans(e))
-            }
-        }, wrote = λ a i => match Stored::put_either(want, s, m(a), a, agrees) {
-            Inl(e) => e,
-            Inr(k) => match Member::split(s.addresses(), wrote, i) {
-                Inl(i) => {
-                    let y := Stored::has_byte(s, a, i);
-                    false_elim(k.snd(y.fst, y.snd))
+    theorem stored(
+        { old, want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise }, s: Stored,
+        agrees: Stored::Agrees(want, s),
+        h: Filling(old, want, wrote, m),
+    ): Filling(old, want, s.addresses() ++ wrote, s.after(m)) {
+        Filling(
+            torn = λ a => match Stored::put_either(want, s, m(a), a, agrees) {
+                Inl(e) => Inr(e),
+                Inr(k) => match h.torn(a) {
+                    Inl(e) => Inl(k.fst.trans(e)),
+                    Inr(e) => Inr(k.fst.trans(e)),
                 },
-                Inr(i) => k.fst.trans(h.wrote(a, i))
-            }
-        })
+            },
+            wrote = λ a i => match Stored::put_either(want, s, m(a), a, agrees) {
+                Inl(e) => e,
+                Inr(k) => match Member::split(s.addresses(), wrote, i) {
+                    Inl(i) => {
+                        let y := Stored::has_byte(s, a, i);
+                        false_elim(k.snd(y.fst, y.snd))
+                    },
+                    Inr(i) => k.fst.trans(h.wrote(a, i)),
+                },
+            },
+        )
     }
 
     // Where a program may load, nothing changes.
-    theorem seen({ see: Seen }, { want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise }, steady: (a: Linear) → see.sure(a) → see.mem(a) = want(a), h: Filling(see.mem, want, wrote, m), a: Linear, sure: see.sure(a)): see.mem(a) = m(a) {
+    theorem seen(
+        { see: Seen }, { want: Bytewise }, { wrote: List<Linear> }, { m: Bytewise },
+        steady: (a: Linear) → see.sure(a) → see.mem(a) = want(a),
+        h: Filling(see.mem, want, wrote, m),
+        a: Linear,
+        sure: see.sure(a),
+    ): see.mem(a) = m(a) {
         match h.torn(a) {
             Inl(e) => e,
-            Inr(e) => steady(a, sure).trans(e.symm)
+            Inr(e) => steady(a, sure).trans(e.symm),
         }
     }
 }
@@ -321,20 +452,33 @@ namespace Filling {
 namespace Prog {
     // Such a program runs, and leaves the saved registers alone. At the end the memory is the wanted one
     // where it is written, and at a fault it is torn.
-    theorem fills_runs<α>({ own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { done: α → List<Linear> → Sort }, { done': α → Regs → Bytewise → Sort }, { fault': Exception → Regs → Bytewise → Sort }, steady: (a: Linear) → see.sure(a) → see.mem(a) = want(a), r: Regs, onDone: (a: α, wrote: List<Linear>, m: Bytewise) → done(a, wrote) → Filling(see.mem, want, wrote, m) → done'(a, r, m), onFault: (e: Exception, m: Bytewise) → fault(e) → Torn(see.mem, want, m) → fault'(e, r, m), t: Prog<α>, wrote: List<Linear>, m: Bytewise, now: Filling(see.mem, want, wrote, m), h: Fills(Fill(own = own, place = place, see = see, want = want), fault, done, t, wrote)): Runs(own, place, done', fault', t, r, m) {
+    theorem fills_runs<α>(
+        { own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort },
+        { done: α → List<Linear> → Sort }, { done': α → Regs → Bytewise → Sort },
+        { fault': Exception → Regs → Bytewise → Sort },
+        steady: (a: Linear) → see.sure(a) → see.mem(a) = want(a),
+        r: Regs,
+        onDone: (a: α, wrote: List<Linear>, m: Bytewise) → done(a, wrote) → Filling(see.mem, want, wrote, m) → done'(a, r, m),
+        onFault: (e: Exception, m: Bytewise) → fault(e) → Torn(see.mem, want, m) → fault'(e, r, m),
+        t: Prog<α>, wrote: List<Linear>, m: Bytewise,
+        now: Filling(see.mem, want, wrote, m),
+        h: Fills(Fill(own = own, place = place, see = see, want = want), fault, done, t, wrote),
+    ): Runs(own, place, done', fault', t, r, m) {
         match t generalizing (wrote, m, now, h) {
             ret(a) => onDone(a, wrote, m, h, now),
             exit(x) => match x {
                 raise(e) => onFault(e, m, h, now.torn),
-                _ => h
+                _ => h,
             },
             ask(q, k) with (rec) => match q {
                 any(bound) => λ n le => rec(n, wrote, m, now, h(n, le)),
                 choice(_) => λ b => rec(b, wrote, m, now, h(b)),
-                translate(la, acc) => (h.fst, (rec(_, wrote, m, now, h.snd.fst), λ c => rec(_, wrote, m, now, h.snd.snd(c)))),
+                translate(la, acc) =>
+                    (h.fst, (rec(_, wrote, m, now, h.snd.fst), λ c => rec(_, wrote, m, now, h.snd.snd(c)))),
                 load(loc) => {
                     let las := h.fst;
-                    have same: List::map(see.mem, las) = List::map(m, las) := each_same(see.mem, m, las, each_mono(λ la k => Filling::seen(steady, now, la, k.snd), _, h.snd.fst.snd));
+                    have same: List::map(see.mem, las) = List::map(m, las) :=
+                        each_same(see.mem, m, las, each_mono(λ la k => Filling::seen(steady, now, la, k.snd), _, h.snd.fst.snd));
                     (las, ((h.snd.fst.fst, each_mono(λ _ k => k.fst, _, h.snd.fst.snd)), eq_subst_r(λ(bs: List<Byte>) => Runs(own, place, done', fault', k(Bits::ofBytes(8 * loc.length(), bs)), r, m), same, rec(_, wrote, m, now, h.snd.snd))))
                 },
                 store(kind, bytes) => {
@@ -342,11 +486,22 @@ namespace Prog {
                     let g := h.snd.fst;
                     (s, ((g.fst, g.snd.fst), rec((), _, _, Filling::stored(s, g.snd.snd, now), h.snd.snd)))
                 },
-                _ => false_elim(h)
-            }
+                _ => false_elim(h),
+            },
         }
     }
 
     // The same for a whole program, from the memory `m`.
-    theorem fills_all<α>({ own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort }, { done: α → Sort }, { done': α → Regs → Bytewise → Sort }, { fault': Exception → Regs → Bytewise → Sort }, steady: (a: Linear) → see.sure(a) → see.mem(a) = want(a), r: Regs, onDone: (a: α, m: Bytewise) → done(a) → ((la: Linear) → m(la) = want(la)) → done'(a, r, m), onFault: (e: Exception, m: Bytewise) → fault(e) → Torn(see.mem, want, m) → fault'(e, r, m), t: Prog<α>, h: Fills(Fill(own = own, place = place, see = see, want = want), fault, λ a wrote => done(a) × Full(see.mem, want, wrote), t, [])): Runs(own, place, done', fault', t, r, see.mem) { fills_runs(steady, r, λ a wrote m d now => onDone(a, m, d.fst, Filling::ends(now, d.snd)), onFault, t, [], see.mem, Filling::start(see.mem, want), h) }
+    theorem fills_all<α>(
+        { own: Rights }, { place: Placement }, { see: Seen }, { want: Bytewise }, { fault: Exception → Sort },
+        { done: α → Sort }, { done': α → Regs → Bytewise → Sort }, { fault': Exception → Regs → Bytewise → Sort },
+        steady: (a: Linear) → see.sure(a) → see.mem(a) = want(a),
+        r: Regs,
+        onDone: (a: α, m: Bytewise) → done(a) → ((la: Linear) → m(la) = want(la)) → done'(a, r, m),
+        onFault: (e: Exception, m: Bytewise) → fault(e) → Torn(see.mem, want, m) → fault'(e, r, m),
+        t: Prog<α>,
+        h: Fills(Fill(own = own, place = place, see = see, want = want), fault, λ a wrote => done(a) × Full(see.mem, want, wrote), t, []),
+    ): Runs(own, place, done', fault', t, r, see.mem) {
+        fills_runs(steady, r, λ a wrote m d now => onDone(a, m, d.fst, Filling::ends(now, d.snd)), onFault, t, [], see.mem, Filling::start(see.mem, want), h)
+    }
 }

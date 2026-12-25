@@ -15,11 +15,14 @@ theorem three_and_five: chinese(3, 5, 2, 4) = 14 { Refl() }
 
 theorem chinese_left(m, n, a, b: ℕ): chinese(m, n, a, b) % m = a % m {
     let t: ℕ := ((OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n)).toNat();
-    have parts: OfNat(a % m + m * t) = OfNat(a) + OfNat(m) * (OfNat(t) - OfNat(a / m)) := by ring(Int::of_nat_div_add_mod(a, m));
+    have parts: OfNat(a % m + m * t) = OfNat(a) + OfNat(m) * (OfNat(t) - OfNat(a / m)) :=
+        by ring(Int::of_nat_div_add_mod(a, m));
     Nat::mod_eq(_, parts)
 }
 
-theorem chinese_nonneg({ m, n: ℕ }, h: Coprime(m, n), a, b: ℕ): 0 <= (OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n) {
+theorem chinese_nonneg({ m, n: ℕ }, h: Coprime(m, n), a, b: ℕ):
+    0 <= (OfNat(b) - OfNat(a % m)) * bezout(m, n).fst % OfNat(n)
+{
     match n {
         0 => {
             have one: m = 1 := Coprime::of_zero(h);
@@ -50,7 +53,13 @@ theorem chinese_remainder({ m, n: ℕ }, h: Coprime(m, n), a, b: ℕ): ∃ x: �
 }
 
 // What leaves the same remainders mod `m` and mod `n` leaves the same mod `m * n`.
-theorem chinese_unique({ m, n: ℕ }, h: Coprime(m, n), { x, y: ℕ }, left: x % m = y % m, right: x % n = y % n): x % (m * n) = y % (m * n) {
+theorem chinese_unique(
+    { m, n: ℕ },
+    h: Coprime(m, n),
+    { x, y: ℕ },
+    left: x % m = y % m,
+    right: x % n = y % n,
+): x % (m * n) = y % (m * n) {
     have ⟨j, hj⟩ := Nat::factor_of_mod_eq(left);
     have ⟨k, hk⟩ := Nat::factor_of_mod_eq(right);
     let u := bezout(m, n).fst;
@@ -80,7 +89,9 @@ fn chinese_list(goals: List<ℕ × ℕ>) → ℕ {
 // Sun Tzu's question: what leaves 2 mod 3, 3 mod 5 and 2 mod 7?
 theorem sun_tzu: chinese_list([(2, 3), (3, 5), (2, 7)]) = 23 { Refl() }
 
-theorem moduli_product_cons(x: ℕ × ℕ, rest: List<ℕ × ℕ>): moduli_product([x, ..rest]) = x.snd * moduli_product(rest) { Refl() }
+theorem moduli_product_cons(x: ℕ × ℕ, rest: List<ℕ × ℕ>): moduli_product([x, ..rest]) = x.snd * moduli_product(rest) {
+    Refl()
+}
 
 fn CoprimeModuli(x, y: ℕ × ℕ) → Sort { Coprime(x.snd, y.snd) }
 
@@ -100,13 +111,17 @@ theorem divides_moduli_product(goals: List<ℕ × ℕ>, x: ℕ × ℕ, h: Mem(x,
     }
 }
 
-theorem coprime_moduli_product(m: ℕ, goals: List<ℕ × ℕ>, h: ∀ x: ℕ × ℕ, Mem(x, goals) → Coprime(m, x.snd)): Coprime(m, moduli_product(goals)) {
+theorem coprime_moduli_product(
+    m: ℕ, goals: List<ℕ × ℕ>,
+    h: ∀ x: ℕ × ℕ, Mem(x, goals) → Coprime(m, x.snd),
+): Coprime(m, moduli_product(goals)) {
     match goals {
         [] => Coprime::one(m),
         [y, ..rest] => {
             rw(moduli_product_cons(y, rest));
             have first: Coprime(y.snd, m) := Coprime::symm(h(y, mem_head(y, rest)));
-            have others: Coprime(moduli_product(rest), m) := Coprime::symm(coprime_moduli_product(m, rest, λ x later => h(x, mem_cons(x, y, rest, later))));
+            have others: Coprime(moduli_product(rest), m) :=
+                Coprime::symm(coprime_moduli_product(m, rest, λ x later => h(x, mem_cons(x, y, rest, later))));
             Coprime::symm(Coprime::mul(first, others))
         },
     }
@@ -114,7 +129,12 @@ theorem coprime_moduli_product(m: ℕ, goals: List<ℕ × ℕ>, h: ∀ x: ℕ ×
 
 // When no two moduli have a common divisor, the number that is found leaves every
 // remainder that is asked for, and is the only one up to a multiple of the product.
-theorem chinese_remainders(goals: List<ℕ × ℕ>, h: Pairwise(goals, CoprimeModuli), x: ℕ × ℕ, g: Mem(x, goals)): chinese_list(goals) % x.snd = x.fst % x.snd {
+theorem chinese_remainders(
+    goals: List<ℕ × ℕ>,
+    h: Pairwise(goals, CoprimeModuli),
+    x: ℕ × ℕ,
+    g: Mem(x, goals),
+): chinese_list(goals) % x.snd = x.fst % x.snd {
     match goals {
         [] => false_elim(g),
         [y, ..rest] => {
@@ -136,7 +156,12 @@ theorem chinese_remainders(goals: List<ℕ × ℕ>, h: Pairwise(goals, CoprimeMo
     }
 }
 
-theorem chinese_list_unique(goals: List<ℕ × ℕ>, h: Pairwise(goals, CoprimeModuli), { a, b: ℕ }, same: ∀ x: ℕ × ℕ, Mem(x, goals) → a % x.snd = b % x.snd): a % moduli_product(goals) = b % moduli_product(goals) {
+theorem chinese_list_unique(
+    goals: List<ℕ × ℕ>,
+    h: Pairwise(goals, CoprimeModuli),
+    { a, b: ℕ },
+    same: ∀ x: ℕ × ℕ, Mem(x, goals) → a % x.snd = b % x.snd,
+): a % moduli_product(goals) = b % moduli_product(goals) {
     match goals {
         [] => calc {
             a % 1 = 0 := mod_one(a),

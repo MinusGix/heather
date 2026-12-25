@@ -4,11 +4,21 @@ import std::core::relation::transition;
 
 fn LoopGoal<A>(run: A → A → Sort, s: A, goal: A → Sort) → Sort { ∃ t: A, run(s, t) ∧ goal(t) }
 
-fn RunFinishes<A>(run: A → A → Sort, at: ℕ → A → Sort, from: ℕ, pre, goal: A → Sort) → Sort { (s: A) → at(from, s) → pre(s) → LoopGoal(run, s, goal) }
+fn RunFinishes<A>(run: A → A → Sort, at: ℕ → A → Sort, from: ℕ, pre, goal: A → Sort) → Sort {
+    (s: A) → at(from, s) → pre(s) → LoopGoal(run, s, goal)
+}
 
-fn LoopPass<A>(run: A → A → Sort, at: ℕ → A → Sort, head: ℕ, pre, post: A → Sort) → Sort { (s: A) → at(head, s) → pre(s) → LoopGoal(run, s, λ(t: A) => at(head, t) ∧ post(t)) }
+fn LoopPass<A>(run: A → A → Sort, at: ℕ → A → Sort, head: ℕ, pre, post: A → Sort) → Sort {
+    (s: A) → at(head, s) → pre(s) → LoopGoal(run, s, λ(t: A) => at(head, t) ∧ post(t))
+}
 
-theorem run_finishes_after<A>(run: A → A → Sort, at: ℕ → A → Sort, join: (s, t, u: A) → run(s, t) → run(t, u) → run(s, u), head: ℕ, pre, between, goal: A → Sort, first: LoopPass(run, at, head, pre, between), rest: RunFinishes(run, at, head, between, goal)): RunFinishes(run, at, head, pre, goal) {
+theorem run_finishes_after<A>(
+    run: A → A → Sort, at: ℕ → A → Sort,
+    join: (s, t, u: A) → run(s, t) → run(t, u) → run(s, u),
+    head: ℕ, pre, between, goal: A → Sort,
+    first: LoopPass(run, at, head, pre, between),
+    rest: RunFinishes(run, at, head, between, goal),
+): RunFinishes(run, at, head, pre, goal) {
     λ s here holds => {
         let a := first(s, here, holds);
         let b := rest(a.witness, a.proof.right.left, a.proof.right.right);
@@ -19,13 +29,17 @@ theorem run_finishes_after<A>(run: A → A → Sort, at: ℕ → A → Sort, joi
 theorem loop_countdown(P: ℕ → Sort, exit: P(0), step: (k: ℕ) → P(k) → P(Succ(k)), n: ℕ): P(n) {
     match n {
         0 => exit,
-        k + 1 with (ih) => step(k, ih)
+        k + 1 with (ih) => step(k, ih),
     }
 }
 
 // The head state may carry location and residency proofs. One iteration
 // advances from its current state to the one indexed by the next count.
-theorem loop_runs_to_exit<A>(step: A → A → Sort, state: ℕ → A, body: (k: ℕ) → Star<A>(step, state(Succ(k)), state(k)), n: ℕ): Star<A>(step, state(n), state(0)) {
+theorem loop_runs_to_exit<A>(
+    step: A → A → Sort, state: ℕ → A,
+    body: (k: ℕ) → Star<A>(step, state(Succ(k)), state(k)),
+    n: ℕ,
+): Star<A>(step, state(n), state(0)) {
     match n {
         0 => Star::refl(step, state(0)),
         k + 1 with (ih) => Star::trans(step, state(Succ(k)), state(k), state(0), body(k), ih),

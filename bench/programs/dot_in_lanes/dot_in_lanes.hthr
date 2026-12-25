@@ -15,6 +15,8 @@ fn dot_in_lanes(xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat(
     Lanes::both_by(8, n.toNat(), by omega, λ a b => a + b, 0, λ x y => x.resize(64) * y.resize(64), xs, ys, 0, p, q, by omega)
 }
 
-theorem dot_is_the_loop(xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len()): dot_in_lanes(xs, ys, n, p, q) = one_by_one(xs, ys, n, p, q) {
+theorem dot_is_the_loop(
+    xs, ys: List<u32>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= ys.len(),
+): dot_in_lanes(xs, ys, n, p, q) = one_by_one(xs, ys, n, p, q) {
     flip(Loop::both_in_lanes(8, n.toNat(), by omega, xs, ys, 0, p, q, by omega))
 }

@@ -43,32 +43,48 @@ import x86::Std::List::{ List::filter };
 namespace Native {
     namespace Bytes {
         // ## Distances
+
         // `by_` is a distance that fits in four bytes with a sign.
         fn Near(by_: Bits(64)) → Sort { by_ = signed_far(Bits::zext(32, by_)) }
 
-        theorem near_sub(x, y: BitVec(64), a: x.unsigned_lt_bit(BitVec::ofNat(2147483648)), b: y.unsigned_lt_bit(BitVec::ofNat(2147483648))): x.sub(y) = signed_far(Bits::zext(32, x.sub(y))) { by bv_decide }
+        theorem near_sub(
+            x, y: BitVec(64),
+            a: x.unsigned_lt_bit(BitVec::ofNat(2147483648)), b: y.unsigned_lt_bit(BitVec::ofNat(2147483648)),
+        ): x.sub(y) = signed_far(Bits::zext(32, x.sub(y))) {
+            by bv_decide
+        }
 
-        theorem near_small(x: Bits(64), a: x.unsigned_lt_bit(BitVec::ofNat(2147483648))): x = signed_far(Bits::zext(32, x)) { by bv_decide }
+        theorem near_small(
+            x: Bits(64),
+            a: x.unsigned_lt_bit(BitVec::ofNat(2147483648)),
+        ): x = signed_far(Bits::zext(32, x)) {
+            by bv_decide
+        }
 
-        theorem below_far(n: ℕ, h: n < 2147483648): BitVec::ofNat(n, n := 64).unsigned_lt_bit(BitVec::ofNat(2147483648)) {
+        theorem below_far(n: ℕ, h: n < 2147483648):
+            BitVec::ofNat(n, n := 64).unsigned_lt_bit(BitVec::ofNat(2147483648))
+        {
             eq_subst_l(λ(n: ℕ) => leb(Succ(n), 2147483648), BitVec::toNat_ofNat(64, n, lt_of_lt_of_le(_, _, _, h, le_of_leb(2147483648, 18446744073709551616, Refl()))), leb_true(_, _, h))
         }
 
         // Everything in a program of less than 2 GiB is near.
-        theorem from_to_near(k, n, to: ℕ, a: k + n < 2147483648, b: to < 2147483648): Near(from_to(k, n, to)) { near_sub(_, _, below_far(to, b), below_far(k + n, a)) }
+        theorem from_to_near(k, n, to: ℕ, a: k + n < 2147483648, b: to < 2147483648): Near(from_to(k, n, to)) {
+            near_sub(_, _, below_far(to, b), below_far(k + n, a))
+        }
 
         // ## One of the encodings
+
         fn Form_in(f: Form, fs: List<Form>) → Sort {
             match fs {
                 [] => Empty,
-                [g, .._] with (rest) => g = f ∨ rest
+                [g, .._] with (rest) => g = f ∨ rest,
             }
         }
 
         theorem same_line_self(xs: List<Byte>): same_line(xs)(xs) = true {
             match xs {
                 [] => Refl(),
-                [x, .._] with (ih) => both_hold(_, _, std::num::nat::same_self(BitVec::toNat(x)), ih)
+                [x, .._] with (ih) => both_hold(_, _, std::num::nat::same_self(BitVec::toNat(x)), ih),
             }
         }
 
@@ -77,43 +93,56 @@ namespace Native {
                 [] => impossible_ft(h),
                 [o, .._] with (ih) => match same_line(xs)(o) generalizing (h) {
                     true => Refl(),
-                    false => ih(h)
-                }
+                    false => ih(h),
+                },
             }
         }
 
         theorem one_skipped(b: Bool, r: Bool, h: r = true): way(b, true, r) {
             match b {
                 true => Refl(),
-                false => h
+                false => h,
             }
         }
 
         // What one of the forms writes is in the list.
-        theorem one_made(w: Form → Option<List<Byte>>, xs: List<Byte>, f: Form, is_: w(f) = Some(xs), lasts: f.operands.needs.all(Need::lasts), fs: List<Form>, h: Form_in(f, fs)): one_of(xs, List::filterMap(w, List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs))) {
-            let Made := λ(o: Option<List<Byte>>)(rest: List<List<Byte>>) => one_of(xs, match o {
+        theorem one_made(
+            w: Form → Option<List<Byte>>, xs: List<Byte>, f: Form,
+            is_: w(f) = Some(xs),
+            lasts: f.operands.needs.all(Need::lasts), fs: List<Form>,
+            h: Form_in(f, fs),
+        ): one_of(xs, List::filterMap(w, List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs))) {
+            let Made := λ(o: Option<List<Byte>>) (rest: List<List<Byte>>) => one_of(xs, match o {
                 None => rest,
-                Some(y) => [y, ..rest]
+                Some(y) => [y, ..rest],
             });
             match fs {
                 [] => false_elim(h),
                 [g, ..fs] with (ih) => match h {
-                    Inl(e) => eq_subst_l(λ(g: Form) => one_of(xs, List::filterMap(w, List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), [g, ..fs]))), e, eq_subst_l(λ(b: Bool) => one_of(xs, List::filterMap(w, match b {
-                        true => [f, ..List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs)],
-                        false => List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs)
-                    })), lasts, eq_subst_l(λ(o: Option<List<Byte>>) => Made(o, List::filterMap(w, List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs))), is_, way_true(_, _, _, same_line_self(xs))))),
+                    Inl(e) => eq_subst_l(λ(g: Form) => one_of(xs, List::filterMap(w, List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), [g, ..fs]))), e, eq_subst_l(
+                        λ(b: Bool) => one_of(xs, List::filterMap(w, match b {
+                            true => [f, ..List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs)],
+                            false => List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs),
+                        })),
+                        lasts,
+                        eq_subst_l(λ(o: Option<List<Byte>>) => Made(o, List::filterMap(w, List::filter(λ(x: Form) => x.operands.needs.all(Need::lasts), fs))), is_, way_true(_, _, _, same_line_self(xs))),
+                    )),
                     Inr(h) => match g.operands.needs.all(Need::lasts) {
                         false => ih(h),
                         true => match w(g) {
                             None => ih(h),
-                            Some(y) => one_skipped(_, _, ih(h))
-                        }
-                    }
-                }
+                            Some(y) => one_skipped(_, _, ih(h)),
+                        },
+                    },
+                },
             }
         }
 
-        theorem kept_there(p: List<Byte> → Bool, o: Option<List<Byte>>, xs: List<Byte>, is_: o = Some(xs), h: p(xs)): Option::filter(p, o) = Some(xs) {
+        theorem kept_there(
+            p: List<Byte> → Bool, o: Option<List<Byte>>, xs: List<Byte>,
+            is_: o = Some(xs),
+            h: p(xs),
+        ): Option::filter(p, o) = Some(xs) {
             eq_subst_l(λ(o: Option<List<Byte>>) => Option::filter(p, o) = Some(xs), is_, eq_subst_l(λ(b: Bool) => (if b { Some(xs) } else { None }) = Some(xs), h, Refl()))
         }
 
@@ -121,14 +150,19 @@ namespace Native {
         struct Writes(f: Form, xs: List<Byte>) {
             lasts: f.operands.needs.all(Need::lasts),
             is_: Form::bytes(0, Target::usual.least(), f) = Some(xs),
-            valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), f)
+            valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), f),
         }
 
-        theorem writes_one(i: Instr, f: Form, xs: List<Byte>, h: Writes(f, xs), there: Form_in(f, Encoder::forms(i))): one_of(xs, Portable::portableEncodings(Target::usual.least(), i)) {
+        theorem writes_one(
+            i: Instr, f: Form, xs: List<Byte>,
+            h: Writes(f, xs),
+            there: Form_in(f, Encoder::forms(i)),
+        ): one_of(xs, Portable::portableEncodings(Target::usual.least(), i)) {
             one_later(xs, _, _, one_made(Portable::portableBytes(Target::usual.least(), i, 0), xs, f, kept_there(_, _, xs, h.is_, and_also(_, _, first_or(_, _, h.valid(Vendor::intel, false)), and_also(_, _, first_or(_, _, h.valid(Vendor::intel, true)), and_also(_, _, first_or(_, _, h.valid(Vendor::amd, false)), and_also(_, _, first_or(_, _, h.valid(Vendor::amd, true)), Refl()))))), h.lasts, _, there))
         }
 
         // ## Jumps
+
         // The bytes of a distance, as the encoder writes them.
         fn far_imm(by_: Bits(64)) → List<Byte> { Bits::zext(32, by_).toBytes() }
 
@@ -144,53 +178,66 @@ namespace Native {
         theorem slice_24(by_: Bits(64)): Bits::zext(32, by_).slice(24, 8) = by_.slice(24, 8) { by bv_decide }
 
         theorem distance_is(by_: Bits(64)): far_imm(by_) = distance(by_) {
-            have it: four(Bits::zext(32, by_)) = distance(by_) := map_eq(λ(a: Byte) => [a, Bits::zext(32, by_).slice(8, 8), Bits::zext(32, by_).slice(16, 8), Bits::zext(32, by_).slice(24, 8)], _, _, slice_0(by_)).trans(cong_args(λ(b, c: Byte) => [by_.slice(0, 8), b, c, Bits::zext(32, by_).slice(24, 8)], slice_8(by_), slice_16(by_)).trans(map_eq(λ(d: Byte) => [by_.slice(0, 8), by_.slice(8, 8), by_.slice(16, 8), d], _, _, slice_24(by_))));
+            have it: four(Bits::zext(32, by_)) = distance(by_) :=
+                map_eq(λ(a: Byte) => [a, Bits::zext(32, by_).slice(8, 8), Bits::zext(32, by_).slice(16, 8), Bits::zext(32, by_).slice(24, 8)], _, _, slice_0(by_)).trans(cong_args(λ(b, c: Byte) => [by_.slice(0, 8), b, c, Bits::zext(32, by_).slice(24, 8)], slice_8(by_), slice_16(by_)).trans(map_eq(λ(d: Byte) => [by_.slice(0, 8), by_.slice(8, 8), by_.slice(16, 8), d], _, _, slice_24(by_))));
             it
         }
 
         theorem same_far(x: Bits(32)): Bits::zext(64, Bits::sext(64, x)) = signed_far(x) { by bv_decide }
 
         theorem near_imm(by_: Bits(64), h: Near(by_)): Address::signedBytes(32, by_) = Some(far_imm(by_)) {
-            have back: Bits::zext(64, Bits::sext(64, Bits::zext(32, by_))) = by_ := Eq::trans(same_far(Bits::zext(32, by_)), h);
-            have good: beq(Bits::zext(64, Bits::sext(64, Bits::zext(32, by_))), by_) := eq_subst_l(λ(x: Bits(64)) => beq(x, by_), back, Basics::beq_self(by_));
+            have back: Bits::zext(64, Bits::sext(64, Bits::zext(32, by_))) = by_ :=
+                Eq::trans(same_far(Bits::zext(32, by_)), h);
+            have good: beq(Bits::zext(64, Bits::sext(64, Bits::zext(32, by_))), by_) :=
+                eq_subst_l(λ(x: Bits(64)) => beq(x, by_), back, Basics::beq_self(by_));
             eq_subst_l(λ(b: Bool) => (if b { Some(far_imm(by_)) } else { None }) = Some(far_imm(by_)), good, Refl())
         }
 
-        theorem near_bytes(by_: Bits(64), h: Near(by_)): Address::signedBytes(32, by_) = Some(distance(by_)) { near_imm(by_, h).trans(map_eq(λ(xs: List<Byte>) => Some(xs), _, _, distance_is(by_))) }
+        theorem near_bytes(by_: Bits(64), h: Near(by_)): Address::signedBytes(32, by_) = Some(distance(by_)) {
+            near_imm(by_, h).trans(map_eq(λ(xs: List<Byte>) => Some(xs), _, _, distance_is(by_)))
+        }
 
         // The operands of a jump that goes this far.
         fn far_operands(o: Option<List<Byte>>) → Operands {
             match o {
                 Some(bytes) => Operands::blank with { imm = bytes },
-                None => Field::impossible
+                None => Field::impossible,
             }
         }
 
-        fn jump_form(code: ℕ, xs: List<Operands>) → Form { Form(opcode = code, variant = Variant(encoding = Encoding::legacy, conditions = [], tuple = TupleType::unscaled), operands = Operands::join(xs)) }
+        fn jump_form(code: ℕ, xs: List<Operands>) → Form {
+            Form(opcode = code, variant = Variant(encoding = Encoding::legacy, conditions = [], tuple = TupleType::unscaled), operands = Operands::join(xs))
+        }
 
-        theorem jmp_writes(a, b, c, d: Byte): Writes(jump_form(0xE9, [Field::branchOpSize(Size16Up::b64), far_operands(Some([a, b, c, d]))]), [BitVec::ofNat(233), ..[a, b, c, d]]) {
+        theorem jmp_writes(a, b, c, d: Byte):
+            Writes(jump_form(0xE9, [Field::branchOpSize(Size16Up::b64), far_operands(Some([a, b, c, d]))]), [BitVec::ofNat(233), ..[a, b, c, d]])
+        {
             Writes::mk(Refl(), Refl(), λ v all => match v {
                 _ => match all {
-                    _ => Refl()
-                }
+                    _ => Refl(),
+                },
             })
         }
 
-        theorem call_writes(a, b, c, d: Byte): Writes(jump_form(0xE8, [Field::branchOpSize(Size16Up::b64), far_operands(Some([a, b, c, d]))]), [BitVec::ofNat(232), ..[a, b, c, d]]) {
+        theorem call_writes(a, b, c, d: Byte):
+            Writes(jump_form(0xE8, [Field::branchOpSize(Size16Up::b64), far_operands(Some([a, b, c, d]))]), [BitVec::ofNat(232), ..[a, b, c, d]])
+        {
             Writes::mk(Refl(), Refl(), λ v all => match v {
                 _ => match all {
-                    _ => Refl()
-                }
+                    _ => Refl(),
+                },
             })
         }
 
-        theorem jcc_writes(c: Cond, x, y, z, w: Byte): Writes(jump_form(0x0F80, [Field::branchOpSize(Size16Up::b64), x86::Encode::Field::Field::cond(c), far_operands(Some([x, y, z, w]))]), [BitVec::ofNat(15), BitVec::ofNat(128 + cond_code(c)), ..[x, y, z, w]]) {
+        theorem jcc_writes(c: Cond, x, y, z, w: Byte):
+            Writes(jump_form(0x0F80, [Field::branchOpSize(Size16Up::b64), x86::Encode::Field::Field::cond(c), far_operands(Some([x, y, z, w]))]), [BitVec::ofNat(15), BitVec::ofNat(128 + cond_code(c)), ..[x, y, z, w]])
+        {
             match c {
                 _ => Writes::mk(Refl(), Refl(), λ v all => match v {
                     _ => match all {
-                        _ => Refl()
-                    }
-                })
+                        _ => Refl(),
+                    },
+                }),
             }
         }
 
@@ -209,7 +256,10 @@ namespace Native {
         }
 
         // ## The address of a constant
-        fn address_form(d: ℕ, by_: Bits(64)) → Form { jump_form(0x8D, [Field::opSize(Size16Up::b64), x86::Encode::Field::Field::regGpr(reg(d)), Field::mem(ahead(by_))]) }
+
+        fn address_form(d: ℕ, by_: Bits(64)) → Form {
+            jump_form(0x8D, [Field::opSize(Size16Up::b64), x86::Encode::Field::Field::regGpr(reg(d)), Field::mem(ahead(by_))])
+        }
 
         // The address of a constant, if these are the bytes of the distance.
         fn address_bytes(d: ℕ, by_: Bits(64), p: Dialect, o: Option<List<Byte>>) → Option<List<Byte>> {
@@ -217,98 +267,162 @@ namespace Native {
             Option::map(Address::modrmBytes(f.reg().number()), Option::map(λ(bytes: List<Byte>) => RmBytes(modBits = 0, rm = 5, rest = List::append([], bytes)), o)).bind(λ(o: List<Byte>) => if Form::valid(p, f) && true && ble(whole(p, f, o).length(), 15) { Some(whole(p, f, o)) } else { None })
         }
 
-        fn address_start(d: ℕ, bytes: List<Byte>) → List<Byte> { [BitVec::ofNat(way(leb(8, reg_number(d)), 76, 72)), BitVec::ofNat(141), BitVec::ofNat(8 * way(leb(8, reg_number(d)), sub(reg_number(d), 8), reg_number(d)) + 5), ..bytes] }
+        fn address_start(d: ℕ, bytes: List<Byte>) → List<Byte> {
+            [BitVec::ofNat(way(leb(8, reg_number(d)), 76, 72)), BitVec::ofNat(141), BitVec::ofNat(8 * way(leb(8, reg_number(d)), sub(reg_number(d), 8), reg_number(d)) + 5), ..bytes]
+        }
 
         struct Address_there(d: ℕ, by_: Bits(64)) {
             valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), address_form(d, by_)),
-            bytes: ∀ x, y, z, w: Byte, address_bytes(d, by_, Target::usual.least(), Some([x, y, z, w])) = Some(address_start(d, [x, y, z, w]))
+            bytes: ∀ x, y, z, w: Byte, address_bytes(d, by_, Target::usual.least(), Some([x, y, z, w])) = Some(address_start(d, [x, y, z, w])),
         }
 
         theorem address_there_(d: ℕ, by_: Bits(64), h: is_reg(d)): Address_there(d, by_) {
-            let each := λ(d: ℕ)(valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), address_form(d, by_)))(bytes: ∀ x, y, z, w: Byte, address_bytes(d, by_, Target::usual.least(), Some([x, y, z, w])) = Some(address_start(d, [x, y, z, w]))) => Address_there::mk(valid, bytes);
+            let each :=
+                λ(d: ℕ) (valid: (v: Vendor) → (all: Bool) → Form::valid(least_of(v, all), address_form(d, by_))) (bytes: ∀ x, y, z, w: Byte, address_bytes(d, by_, Target::usual.least(), Some([x, y, z, w])) = Some(address_start(d, [x, y, z, w]))) => Address_there::mk(valid, bytes);
             match d {
-                0 => each(0, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                1 => each(1, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                2 => each(2, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                3 => each(3, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                4 => each(4, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                5 => each(5, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                6 => each(6, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                7 => each(7, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                8 => each(8, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                9 => each(9, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                10 => each(10, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                11 => each(11, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                12 => each(12, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                13 => each(13, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                14 => each(14, λ v all => match v {
-                    _ => match all {
-                        _ => Refl()
-                    }
-                }, λ x y z w => Refl()),
-                _ => impossible_ft(h)
+                0 => each(
+                    0,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                1 => each(
+                    1,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                2 => each(
+                    2,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                3 => each(
+                    3,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                4 => each(
+                    4,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                5 => each(
+                    5,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                6 => each(
+                    6,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                7 => each(
+                    7,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                8 => each(
+                    8,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                9 => each(
+                    9,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                10 => each(
+                    10,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                11 => each(
+                    11,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                12 => each(
+                    12,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                13 => each(
+                    13,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                14 => each(
+                    14,
+                    λ v all => match v {
+                        _ => match all {
+                            _ => Refl(),
+                        },
+                    },
+                    λ x y z w => Refl(),
+                ),
+                _ => impossible_ft(h),
             }
         }
 
         theorem address_line_there(d: ℕ, by_: Bits(64), known: is_reg(d), h: Near(by_)): Line_is(address_line(d, by_)) {
             let a := address_there_(d, by_, known);
-            have is_: Form::bytes(0, Target::usual.least(), address_form(d, by_)) = Some(address_start(d, distance(by_))) := map_eq(address_bytes(d, by_, Target::usual.least()), _, _, near_bytes(by_, h)).trans(a.bytes(_, _, _, _));
+            have is_: Form::bytes(0, Target::usual.least(), address_form(d, by_)) = Some(address_start(d, distance(by_))) :=
+                map_eq(address_bytes(d, by_, Target::usual.least()), _, _, near_bytes(by_, h)).trans(a.bytes(_, _, _, _));
             writes_one(_, address_form(d, by_), _, Writes::mk(Refl(), is_, a.valid), Or::Inl(Refl()))
         }
     }

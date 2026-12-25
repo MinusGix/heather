@@ -22,11 +22,13 @@ import x86::Std::Option;
 
 record Ratio {
     top: Int,
-    bottom: ℕ
+    bottom: ℕ,
 }
 
 namespace Ratio {
-    fn signed(negative: Bool, a, b: ℕ) → Ratio { Ratio(top = if negative { Int::neg_of_nat(a) } else { OfNat(a) }, bottom = b) }
+    fn signed(negative: Bool, a, b: ℕ) → Ratio {
+        Ratio(top = if negative { Int::neg_of_nat(a) } else { OfNat(a) }, bottom = b)
+    }
 
     fn plus(a, places: ℕ) → Ratio { signed(false, a, pow(2, places)) }
 
@@ -38,7 +40,9 @@ namespace Ratio {
 
     fn flip(s: Bool, x: Ratio) → Ratio { signed(bne(x.negative(), s), x.size(), x.bottom) }
 
-    fn add(x, y: Ratio) → Ratio { Ratio(top = (x.top * OfNat(y.bottom)) + (y.top * OfNat(x.bottom)), bottom = x.bottom * y.bottom) }
+    fn add(x, y: Ratio) → Ratio {
+        Ratio(top = (x.top * OfNat(y.bottom)) + (y.top * OfNat(x.bottom)), bottom = x.bottom * y.bottom)
+    }
 
     fn mul(x, y: Ratio) → Ratio { Ratio(top = x.top * y.top, bottom = x.bottom * y.bottom) }
 
@@ -78,7 +82,7 @@ record X87Functions {
     log2: Ratio → Ratio,
     log2p1: Ratio → Ratio,
     // Whether FSINCOS takes C1 from the cosine rather than the sine.
-    cosineSetsC1: Bool
+    cosineSetsC1: Bool,
 }
 
 namespace X87Functions {
@@ -101,7 +105,9 @@ namespace X87Functions {
     fn eighthTurns(k: ℕ) → Ratio { Ratio::signed(false, k * Series::rightAngle, 2 * Extended::one) }
 
     // The angle of the point `(± x, y)`.
-    fn angle(m: X87Functions, left: Bool, x, y: ℕ) → Ratio { if blt(x, y) { eighthTurns(2).add(Ratio::flip(! left, m.roundAngle(m.arctan(x, y)))) } else if left { eighthTurns(4).sub(m.roundAngle(m.arctan(y, max(x, 1)))) } else { m.arctan(y, max(x, 1)) } }
+    fn angle(m: X87Functions, left: Bool, x, y: ℕ) → Ratio {
+        if blt(x, y) { eighthTurns(2).add(Ratio::flip(! left, m.roundAngle(m.arctan(x, y)))) } else if left { eighthTurns(4).sub(m.roundAngle(m.arctan(y, max(x, 1)))) } else { m.arctan(y, max(x, 1)) }
+    }
 
     fn fpatan(m: X87Functions, x, y: FloatValue) → Ratio {
         match (x, y) {
@@ -109,7 +115,7 @@ namespace X87Functions {
             (infinity(s), finite(t, _)) => Ratio::flip(t, m.angle(s, 1, 0)),
             (finite(s, _), infinity(t)) => Ratio::flip(t, m.angle(s, 0, 1)),
             (infinity(s), infinity(t)) => Ratio::flip(t, eighthTurns(if s { 3 } else { 1 })),
-            (_, _) => Ratio::plus(0, 0)
+            (_, _) => Ratio::plus(0, 0),
         }
     }
 
@@ -118,32 +124,41 @@ namespace X87Functions {
         match (y', x, y) {
             (sin, finite(s, u), _) => Some((Series::sin(FloatValue::finite(s, u)), sine(m.sinCos, 0, s, u))),
             (cos, finite(s, u), _) => Some((Series::cos(FloatValue::finite(s, u)), sine(m.sinCos, 1, s, u))),
-            (pairedSin, finite(s, u), _) => Some((Series::sin(FloatValue::finite(s, u)), sine(m.pairedSinCos, 0, s, u))),
-            (pairedCos, finite(s, u), _) => Some((Series::cos(FloatValue::finite(s, u)), sine(m.pairedSinCos, 1, s, u))),
-            (tan, finite(s, u), _) => Some((Series::tan(FloatValue::finite(s, u)), sine(m.tanParts, 0, s, u).div(sine(m.tanParts, 1, s, u)))),
+            (pairedSin, finite(s, u), _) =>
+                Some((Series::sin(FloatValue::finite(s, u)), sine(m.pairedSinCos, 0, s, u))),
+            (pairedCos, finite(s, u), _) =>
+                Some((Series::cos(FloatValue::finite(s, u)), sine(m.pairedSinCos, 1, s, u))),
+            (tan, finite(s, u), _) =>
+                Some((Series::tan(FloatValue::finite(s, u)), sine(m.tanParts, 0, s, u).div(sine(m.tanParts, 1, s, u)))),
             (exp2m1, finite(s, u), _) => Some((Series::f2xm1(FloatValue::finite(s, u)), m.f2xm1(Ratio::ofUnits(s, u)))),
             (atan, _, _) => Some((Series::fpatan(x, y), m.fpatan(x, y))),
-            (log2, finite(s, u), finite(t, v)) => Some((Series::fyl2x(FloatValue::finite(s, u), FloatValue::finite(t, v)), m.log2(Ratio::ofUnits(s, u)).mul(Ratio::ofUnits(t, v)))),
-            (log2p1, finite(s, u), finite(t, v)) => Some((Series::fyl2xp1(FloatValue::finite(s, u), FloatValue::finite(t, v)), m.log2p1(Ratio::ofUnits(s, u)).mul(Ratio::ofUnits(t, v)))),
-            (_, _, _) => None
+            (log2, finite(s, u), finite(t, v)) =>
+                Some((Series::fyl2x(FloatValue::finite(s, u), FloatValue::finite(t, v)), m.log2(Ratio::ofUnits(s, u)).mul(Ratio::ofUnits(t, v)))),
+            (log2p1, finite(s, u), finite(t, v)) =>
+                Some((Series::fyl2xp1(FloatValue::finite(s, u), FloatValue::finite(t, v)), m.log2p1(Ratio::ofUnits(s, u)).mul(Ratio::ofUnits(t, v)))),
+            (_, _, _) => None,
         }
     }
 
     fn operand(x: X87Value) → FloatValue {
         match x {
             number(v, _) => v,
-            _ => FloatValue::nan(false)
+            _ => FloatValue::nan(false),
         }
     }
 
-    fn underflows(r: Rounded(80)) → Bool { r.raised.contains(FloatException::underflow) || beq(r.value.field(64, 15), 0) }
+    fn underflows(r: Rounded(80)) → Bool {
+        r.raised.contains(FloatException::underflow) || beq(r.value.field(64, 15), 0)
+    }
 
     // The smallest error, in the sense of `Series.near`, that rounds as `wanted`, or 0 if none
     // does.
     fn step(c: X87Control, exact: ExactResult, wanted: Rounded(80)) → Bits(5) {
-        let fits: Rounded(80) → Bool := λ r => beq(r.value, wanted.value) && (r.up || (! wanted.up)) && beq(underflows(r), underflows(wanted)) && beq(r.raised.contains(FloatException::overflow), wanted.raised.contains(FloatException::overflow));
+        let fits: Rounded(80) → Bool :=
+            λ r => beq(r.value, wanted.value) && (r.up || (! wanted.up)) && beq(underflows(r), underflows(wanted)) && beq(r.raised.contains(FloatException::overflow), wanted.raised.contains(FloatException::overflow));
         {
-            let gives: Bits(5) → Bool := λ k => Option::any(λ e => fits(Extended::round(c, [], e)), Series::near(c.mode, 80, None, k.toInt(), exact));
+            let gives: Bits(5) → Bool :=
+                λ k => Option::any(λ e => fits(Extended::round(c, [], e)), Series::near(c.mode, 80, None, k.toInt(), exact));
             List::find_opt(gives, [bv(0, 5), bv(31, 5), bv(1, 5), bv(30, 5), bv(2, 5), bv(29, 5), bv(3, 5), bv(28, 5), bv(4, 5)]).getD(bv(0, 5))
         }
     }
@@ -152,7 +167,7 @@ namespace X87Functions {
         match y {
             pairedSin => ! m.cosineSetsC1,
             pairedCos => m.cosineSetsC1,
-            _ => true
+            _ => true,
         }
     }
 
@@ -166,7 +181,7 @@ namespace X87Functions {
                 Some(x) => {
                     let wanted := Extended::round(c, [], x.snd.exact());
                     step(c, x.fst, wanted).toNat() + (if wanted.up && m.setsC1(f) { 32 } else { 0 })
-                }
+                },
             }
         }
     }

@@ -17,7 +17,12 @@ fn add_big(xs, ys: List<u64>, n: u64, p: n.toNat() <= xs.len(), q: n.toNat() <= 
 }
 
 // The same with the sum in a third buffer, and its last word as the carry.
-fn add_big_to(to, xs, ys: List<u64>, same_: xs.len() <= ys.len(), room: xs.len() < to.len(), small: to.len() < pow(2, 64)) → List<u64> {
+fn add_big_to(
+    to, xs, ys: List<u64>,
+    same_: xs.len() <= ys.len(),
+    room: xs.len() < to.len(),
+    small: to.len() < pow(2, 64),
+) → List<u64> {
     let mut out: Buffer(u64, Succ(xs.len())) := Buffer::mk(to, room);
     let mut carry := 0;
     let mut i: u64 := 0;

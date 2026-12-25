@@ -25,23 +25,23 @@ namespace Native {
             carried(n: ℕ),
             // Place number `n`, from before the loop.
             before(n: ℕ),
-            constant(v: ℕ)
+            constant(v: ℕ),
         }
 
         fn same_source(a, b: Source) → Bool {
             match a {
                 carried(m) => match b {
                     carried(n) => same(m, n),
-                    _ => false
+                    _ => false,
                 },
                 before(m) => match b {
                     before(n) => same(m, n),
-                    _ => false
+                    _ => false,
                 },
                 constant(m) => match b {
                     constant(n) => same(m, n),
-                    _ => false
-                }
+                    _ => false,
+                },
             }
         }
 
@@ -49,33 +49,36 @@ namespace Native {
             k: Compare,
             w: Width,
             a: Source,
-            b: Source
+            b: Source,
         }
 
-        fn same_candidate(x, y: Candidate) → Bool { same(op_number(Op::compare(x.k, x.w)), op_number(Op::compare(y.k, y.w))) && (same_source(x.a, y.a) && same_source(x.b, y.b)) }
+        fn same_candidate(x, y: Candidate) → Bool {
+            same(op_number(Op::compare(x.k, x.w)), op_number(Op::compare(y.k, y.w))) && (same_source(x.a, y.a) && same_source(x.b, y.b))
+        }
 
         fn has_candidate(xs: List<Candidate>, y: Candidate) → Bool {
             match xs {
                 [] => false,
-                [x, .._] with (ih) => same_candidate(x, y) || ih
+                [x, .._] with (ih) => same_candidate(x, y) || ih,
             }
         }
 
         fn is_carried(a: Source) → Bool {
             match a {
                 carried(_) => true,
-                _ => false
+                _ => false,
             }
         }
 
         // ## Finding them
+
         fn source_at(base: ℕ, inside: Table<Option<Source>>, n: ℕ) → Option<Source> {
             match leb(Succ(n), base) {
                 true => Some(Source::before(n)),
                 false => match inside.get(sub(n, base)) {
                     None => None,
-                    Some(s) => s
-                }
+                    Some(s) => s,
+                },
             }
         }
 
@@ -88,90 +91,117 @@ namespace Native {
                     Some(b) => {
                         let x := Candidate::mk(k, w, a, b);
                         one_of((is_carried(a) || is_carried(b)) && ! has_candidate(xs, x), [x, ..xs], xs)
-                    }
-                }
+                    },
+                },
             }
         }
 
-        fn candidates_with(base: ℕ, inside: Table<Option<Source>>, o: Op, ns: List<ℕ>, xs: List<Candidate>) → List<Candidate> {
+        fn candidates_with(
+            base: ℕ,
+            inside: Table<Option<Source>>,
+            o: Op,
+            ns: List<ℕ>,
+            xs: List<Candidate>,
+        ) → List<Candidate> {
             match o {
                 compare(k, w) => match ns {
                     [] => xs,
                     [a, ..ns] => match ns {
                         [] => xs,
-                        [b, .._] => one_more(k, w, source_at(base, inside, a), source_at(base, inside, b), xs)
-                    }
+                        [b, .._] => one_more(k, w, source_at(base, inside, a), source_at(base, inside, b), xs),
+                    },
                 },
-                _ => xs
+                _ => xs,
             }
         }
 
         fn source_of(o: Op) → Option<Source> {
             match o {
                 word(_, v) => Some(Source::constant(v.toNat())),
-                _ => None
+                _ => None,
             }
         }
 
         fn push_unknown(us: List<Ty>) → Table<Option<Source>> → Table<Option<Source>> {
             match us {
                 [] => λ inside => inside,
-                [_, .._] with (ih) => λ inside => ih(inside.push(None))
+                [_, .._] with (ih) => λ inside => ih(inside.push(None)),
             }
         }
 
         fn push_carried(us: List<Ty>) → ℕ → Table<Option<Source>> → Table<Option<Source>> {
             match us {
                 [] => λ _ inside => inside,
-                [_, .._] with (ih) => λ n inside => ih(n + 1, inside.push(Some(Source::carried(n))))
+                [_, .._] with (ih) => λ n inside => ih(n + 1, inside.push(Some(Source::carried(n)))),
             }
         }
 
-        fn candidates_in(outs: Ways, us: Scope, c: Code(outs, us)) → ℕ → Table<Option<Source>> → List<Candidate> → List<Candidate> {
+        fn candidates_in(
+            outs: Ways,
+            us: Scope,
+            c: Code(outs, us),
+        ) → ℕ → Table<Option<Source>> → List<Candidate> → List<Candidate> {
             match c {
                 jump(_, _, _, _, _) => λ _ _ xs => xs,
-                set(_, us, o, ns, _) with (rest) => λ base inside xs => rest(base, inside.push(source_of(o)), candidates_with(base, inside, o, numbers(us, takes(o))(ns), xs)),
+                set(_, us, o, ns, _) with (rest) =>
+                    λ base inside xs => rest(base, inside.push(source_of(o)), candidates_with(base, inside, o, numbers(us, takes(o))(ns), xs)),
                 branch(_, _, _, _, _) with (yes, no) => λ base inside xs => no(base, inside, yes(base, inside, xs)),
-                block(_, _, vs, _, _) with (first, then) => λ base inside xs => then(base, push_unknown(vs)(inside), first(base, inside, xs)),
+                block(_, _, vs, _, _) with (first, then) =>
+                    λ base inside xs => then(base, push_unknown(vs)(inside), first(base, inside, xs)),
                 repeat(_, _, vs, _, _) with (body) => λ base inside xs => body(base, push_unknown(vs)(inside), xs),
-                call(_, _, _, _, _) => λ _ _ xs => xs
+                call(_, _, _, _, _) => λ _ _ xs => xs,
             }
         }
 
         // ## As tests
+
         // Expressions whose operations are always allowed.
         struct Plain(vars, ts: List<Ty>) {
             es: Terms(vars, ts),
-            fine: (v: Vals(vars)) → Allowed(es, v)
+            fine: (v: Vals(vars)) → Allowed(es, v),
         }
 
-        fn with_var(vars: List<Ty>, w: Width, ts: List<Ty>, x: Option<In<Ty>(vars, Ty::word(w))>, rest: Plain(vars, ts)) → Option<Plain(vars, [Ty::word(w), ..ts])> {
+        fn with_var(
+            vars: List<Ty>,
+            w: Width,
+            ts: List<Ty>,
+            x: Option<In<Ty>(vars, Ty::word(w))>,
+            rest: Plain(vars, ts),
+        ) → Option<Plain(vars, [Ty::word(w), ..ts])> {
             match x {
                 None => None,
-                Some(x) => Some(Plain::mk(Terms::var (Ty::word(w), ts, x, rest.es), rest.fine))
+                Some(x) => Some(Plain::mk(Terms::var (Ty::word(w), ts, x, rest.es), rest.fine)),
             }
         }
 
         // `k` is the number of the variable that stands for a value from before the loop.
-        fn with_source(vars: List<Ty>, w: Width, ts: List<Ty>, k: ℕ, a: Source, rest: Plain(vars, ts)) → Option<Plain(vars, [Ty::word(w), ..ts])> {
+        fn with_source(
+            vars: List<Ty>,
+            w: Width,
+            ts: List<Ty>,
+            k: ℕ,
+            a: Source,
+            rest: Plain(vars, ts),
+        ) → Option<Plain(vars, [Ty::word(w), ..ts])> {
             match a {
                 carried(n) => with_var(vars, w, ts, var_at(vars, Ty::word(w))(n), rest),
                 before(_) => with_var(vars, w, ts, var_at(vars, Ty::word(w))(k), rest),
-                constant(c) => Some(Plain::mk(Terms::op(Op::word(w, BitVec::ofNat(c)), ts, Terms::none, rest.es), λ v => (((), ()), rest.fine(v))))
+                constant(c) =>
+                    Some(Plain::mk(Terms::op(Op::word(w, BitVec::ofNat(c)), ts, Terms::none, rest.es), λ v => (((), ()), rest.fine(v)))),
             }
         }
 
         fn source_types(w: Width, a: Source) → List<Ty> {
             match a {
                 before(_) => [Ty::word(w)],
-                _ => []
+                _ => [],
             }
         }
 
         fn source_places(a: Source) → List<ℕ> {
             match a {
                 before(n) => [n],
-                _ => []
+                _ => [],
             }
         }
 
@@ -182,8 +212,9 @@ namespace Native {
                 None => None,
                 Some(ys) => match with_source(vars, x.w, [Ty::word(x.w)], us.len(), x.a, ys) {
                     None => None,
-                    Some(xs) => Some(Guess::mk(cs, source_places(x.a) ++ source_places(x.b), Terms::op(Op::compare(x.k, x.w), [], xs.es, Terms::none), λ v => ((xs.fine(v), ()), ())))
-                }
+                    Some(xs) =>
+                        Some(Guess::mk(cs, source_places(x.a) ++ source_places(x.b), Terms::op(Op::compare(x.k, x.w), [], xs.es, Terms::none), λ v => ((xs.fine(v), ()), ()))),
+                },
             }
         }
 
@@ -195,15 +226,22 @@ namespace Native {
                     0 => [],
                     less + 1 => match guess_of(us, x) {
                         None => ih(room),
-                        Some(g) => [g, ..ih(less)]
-                    }
-                }
+                        Some(g) => [g, ..ih(less)],
+                    },
+                },
             }
         }
 
         // Each one that is known before the loop costs a look through its body.
         fn guesses_enough → ℕ { 4 }
 
-        fn guesses_for(outs: Ways, us: Scope, vs: List<Ty>, body: Code(outs, Table::push_all(vs)(us))) → List<Guess(vs)> { guesses_from(vs, candidates_in(_, _, body)(us.size, push_carried(vs)(0, Table::empty), []))(guesses_enough) }
+        fn guesses_for(
+            outs: Ways,
+            us: Scope,
+            vs: List<Ty>,
+            body: Code(outs, Table::push_all(vs)(us)),
+        ) → List<Guess(vs)> {
+            guesses_from(vs, candidates_in(_, _, body)(us.size, push_carried(vs)(0, Table::empty), []))(guesses_enough)
+        }
     }
 }

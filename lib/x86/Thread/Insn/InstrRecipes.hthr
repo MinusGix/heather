@@ -26,6 +26,6 @@ theorem Instr::recipe_runs(i: Instr): Recipe::Runs(i.exec(), i.recipe()) {
         simdFloat(i) => SimdFloat::recipe_runs(i),
         simdMath(i) => SimdMath::recipe_runs(i),
         simdConvert(i) => SimdConvert::recipe_runs(i),
-        _ => ()
+        _ => (),
     }
 }

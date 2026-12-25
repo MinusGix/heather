@@ -26,13 +26,15 @@ import x86::Thread::View;
 import x86::Thread::Ends::{ Views };
 
 // What a thread may do that got this range of memory, too.
-fn Rights::with_range(own: Rights, r: Range) → Rights { own with { writes = λ la => own.writes(la) || Linux::Fills::within(r.start, r.size, la) } }
+fn Rights::with_range(own: Rights, r: Range) → Rights {
+    own with { writes = λ la => own.writes(la) || Linux::Fills::within(r.start, r.size, la) }
+}
 
 // The last one that came is the first here.
 fn Rights::having(own: Rights, more: List<Range>) → Rights {
     match more {
         [] => own,
-        [r, .._] with (before) => before.with_range(r)
+        [r, .._] with (before) => before.with_range(r),
     }
 }
 
@@ -40,7 +42,7 @@ fn Rights::having(own: Rights, more: List<Range>) → Rights {
 fn Linux::gained(r: Linux::Request, answer: Bits(64)) → List<Range> {
     match r {
         memory(start, size) => if beq(answer, start) { [Range(start = start, size = size)] } else { [] },
-        _ => []
+        _ => [],
     }
 }
 
@@ -53,43 +55,67 @@ namespace Rights {
     theorem or_right(a, b: Bool, h: b = true): (a || b) = true {
         match a {
             true => Refl(),
-            false => h
+            false => h,
         }
     }
 
-    theorem within_self(own: Rights): Rights::Within(own, own) { Rights::Within::mk(λ _ h => h, λ _ h => h, λ _ _ h => h, λ _ h => h) }
+    theorem within_self(own: Rights): Rights::Within(own, own) {
+        Rights::Within::mk(λ _ h => h, λ _ h => h, λ _ _ h => h, λ _ h => h)
+    }
 
-    theorem within_more({ own, all: Rights }, sub: Rights::Within(own, all), r: Range): Rights::Within(own, all.with_range(r)) { Rights::Within::mk(sub.reads, λ a w => or_left(_, _, sub.writes(a, w)), sub.code, sub.features) }
+    theorem within_more(
+        { own, all: Rights },
+        sub: Rights::Within(own, all),
+        r: Range,
+    ): Rights::Within(own, all.with_range(r)) {
+        Rights::Within::mk(sub.reads, λ a w => or_left(_, _, sub.writes(a, w)), sub.code, sub.features)
+    }
 
     theorem having_within(own: Rights, more: List<Range>): Rights::Within(own, own.having(more)) {
         match more {
             [] => within_self(own),
-            [r, .._] with (before) => within_more(before, r)
+            [r, .._] with (before) => within_more(before, r),
         }
     }
 
     // All that came later leaves the rights that it had.
-    theorem having_later(own: Rights, before, more: List<Range>): Rights::Within(own.having(before), own.having(more ++ before)) {
+    theorem having_later(own: Rights, before, more: List<Range>):
+        Rights::Within(own.having(before), own.having(more ++ before))
+    {
         match more {
             [] => within_self(_),
-            [r, .._] with (later) => within_more(later, r)
+            [r, .._] with (later) => within_more(later, r),
         }
     }
 
     // It may use the last range that it got.
-    theorem having_first(own: Rights, r: Range, more: List<Range>): Rights::Writes(own.having([r, ..more]), r) { λ a has => or_right(_, _, leb_true(_, _, has)) }
+    theorem having_first(own: Rights, r: Range, more: List<Range>): own.having([r, ..more]).Writes(r) {
+        λ a has => or_right(_, _, leb_true(_, _, has))
+    }
 
     // The code at `la` is there for both.
-    theorem holds_within({ own, all: Rights }, sub: Rights::Within(own, all), bytes: List<Byte>, la: Linear, there: own.Holds(la, bytes)): all.Holds(la, bytes) {
+    theorem holds_within(
+        { own, all: Rights },
+        sub: Rights::Within(own, all),
+        bytes: List<Byte>, la: Linear,
+        there: own.Holds(la, bytes),
+    ): all.Holds(la, bytes) {
         match bytes generalizing (la, there) {
             [] => (),
-            [b, .._] with (rest) => (sub.code(la, b, there.fst), rest(_, there.snd))
+            [b, .._] with (rest) => (sub.code(la, b, there.fst), rest(_, there.snd)),
         }
     }
 }
 
 // **Whoever may more gets there too.**
-theorem Eventually::with_more({ own, all: Rights }, sub: Rights::Within(own, all), { Q: Views }, { v: View }, h: Eventually(own, Q, v)): Eventually(all, Q, v) { Eventually::weaken(Eventually::inside(sub, h), λ _ g => g.fst) }
+theorem Eventually::with_more(
+    { own, all: Rights },
+    sub: Rights::Within(own, all),
+    { Q: Views }, { v: View },
+    h: Eventually(own, Q, v),
+): Eventually(all, Q, v) {
+    Eventually::weaken(Eventually::inside(sub, h), λ _ g => g.fst)
+}
 
 namespace Linux {
     // Linux looks at a name of `n` bytes, and at the zero behind it, but at no more than `most` in all.
@@ -112,14 +138,15 @@ namespace Linux {
     fn Look::Shown(own: Rights, look: Look, word: Gpr → Bits(64), mem: Bytewise) → Sort {
         match look {
             counted(start, size) => own.Reads(Range(start = word(start), size = word(size).toNat())),
-            name(start) => own.Reads(Range(start = word(start), size = few(longest, Linux::name(mem, word(start), longest).length())))
+            name(start) =>
+                own.Reads(Range(start = word(start), size = few(longest, Linux::name(mem, word(start), longest).length()))),
         }
     }
 
     fn Look::All(own: Rights, looks: List<Look>, word: Gpr → Bits(64), mem: Bytewise) → Sort {
         match looks {
             [] => Unit,
-            [look, .._] with (Rest) => Look::Shown(own, look, word, mem) × Rest
+            [look, .._] with (Rest) => Look::Shown(own, look, word, mem) × Rest,
         }
     }
 
@@ -132,20 +159,37 @@ namespace Linux {
 }
 
 namespace Linux {
-    theorem shown_within({ own, all: Rights }, sub: Rights::Within(own, all), look: Look, word: Gpr → Bits(64), mem: Bytewise, shown: Look::Shown(own, look, word, mem)): Look::Shown(all, look, word, mem) {
+    theorem shown_within(
+        { own, all: Rights },
+        sub: Rights::Within(own, all),
+        look: Look, word: Gpr → Bits(64), mem: Bytewise,
+        shown: Look::Shown(own, look, word, mem),
+    ): Look::Shown(all, look, word, mem) {
         match look {
             counted(_, _) => λ a has => Within::readable(sub, a, shown(a, has)),
-            name(_) => λ a has => Within::readable(sub, a, shown(a, has))
+            name(_) => λ a has => Within::readable(sub, a, shown(a, has)),
         }
     }
 
-    theorem all_within({ own, all: Rights }, sub: Rights::Within(own, all), looks: List<Look>, word: Gpr → Bits(64), mem: Bytewise, shown: Look::All(own, looks, word, mem)): Look::All(all, looks, word, mem) {
+    theorem all_within(
+        { own, all: Rights },
+        sub: Rights::Within(own, all),
+        looks: List<Look>, word: Gpr → Bits(64), mem: Bytewise,
+        shown: Look::All(own, looks, word, mem),
+    ): Look::All(all, looks, word, mem) {
         match looks {
             [] => (),
-            [look, .._] with (rest) => (shown_within(sub, look, word, mem, shown.fst), rest(shown.snd))
+            [look, .._] with (rest) => (shown_within(sub, look, word, mem, shown.fst), rest(shown.snd)),
         }
     }
 
     // A call that a thread may make, it may make with more rights too.
-    fn Asks::with_more({ own, all: Rights }, sub: Rights::Within(own, all), { v: View }, asks: Asks(own, v)) → Asks(all, v) { Asks(here = Rights::holds_within(sub, _, _, asks.here), known = Known(call = asks.known.call, listed = asks.known.listed, room = λ la at => sub.writes(la, asks.known.room(la, at)), meant = asks.known.meant), texts = all_within(sub, _, _, _, asks.texts)) }
+    fn Asks::with_more(
+        { own, all: Rights },
+        sub: Rights::Within(own, all),
+        { v: View },
+        asks: Asks(own, v),
+    ) → Asks(all, v) {
+        Asks(here = Rights::holds_within(sub, _, _, asks.here), known = Known(call = asks.known.call, listed = asks.known.listed, room = λ la at => sub.writes(la, asks.known.room(la, at)), meant = asks.known.meant), texts = all_within(sub, _, _, _, asks.texts))
+    }
 }

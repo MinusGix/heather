@@ -13,9 +13,13 @@ theorem small_set: ([3, 1, 2, 3]: FinSet<ℕ>) ∪ [5, 1] = [1, 2, 3, 5] { Refl(
 theorem small_map: FinMap::of([(1, true), (2, false)]).insert(2, true).get(2) = Some(true) { Refl() }
 
 // A sort gives a list in order with the same multiset.
-fn Sorts<A: Compare>(f: List<A> → List<A>) → Sort { ∀ xs: List<A>, Sorted(f(xs)) ∧ Multiset::of(f(xs)) = Multiset::of(xs) }
+fn Sorts<A: Compare>(f: List<A> → List<A>) → Sort {
+    ∀ xs: List<A>, Sorted(f(xs)) ∧ Multiset::of(f(xs)) = Multiset::of(xs)
+}
 
-theorem insertion_sort_sorts<A: Compare>: Sorts(List::sort<A>) { λ xs => ⟨List::sorted_sort(xs), Multiset::of_perm(List::perm_sort(xs))⟩ }
+theorem insertion_sort_sorts<A: Compare>: Sorts(List::sort<A>) {
+    λ xs => ⟨List::sorted_sort(xs), Multiset::of_perm(List::perm_sort(xs))⟩
+}
 
 // So there is only one, whatever the program.
 theorem sort_is_unique<A: Compare>({ f: List<A> → List<A> }, h: Sorts(f), xs: List<A>): f(xs) = xs.sort() {
@@ -33,7 +37,7 @@ namespace Heap<A: Compare> {
     fn items(h: Heap<A>) → Multiset<A> {
         match h {
             leaf => Multiset::empty,
-            node(_, x, _) with (left, right) => Multiset::single(x) + (left + right)
+            node(_, x, _) with (left, right) => Multiset::single(x) + (left + right),
         }
     }
 
@@ -43,7 +47,7 @@ namespace Heap<A: Compare> {
     fn Ordered(h: Heap<A>) → Sort {
         match h {
             leaf => Unit,
-            node(l, x, r) with (left, right) => Below(x, l.items()) ∧ Below(x, r.items()) ∧ left ∧ right
+            node(l, x, r) with (left, right) => Below(x, l.items()) ∧ Below(x, r.items()) ∧ left ∧ right,
         }
     }
 
@@ -54,7 +58,8 @@ namespace Heap<A: Compare> {
             leaf => k,
             node(a, x, b) with (_, into_b) => match k {
                 leaf => node(a, x, b),
-                node(c, y, d) with (_, into_d) => if x <= y { node(into_b(node(c, y, d)), x, a) } else { node(into_d, y, c) },
+                node(c, y, d) with (_, into_d) =>
+                    if x <= y { node(into_b(node(c, y, d)), x, a) } else { node(into_d, y, c) },
             },
         }
     }
@@ -78,7 +83,7 @@ namespace Heap<A: Compare> {
                         _ = h.items() + (Multiset::single(y) + (c.items() + d.items())) := by abel,
                     }
                 },
-            }
+            },
         }
     }
 
@@ -89,7 +94,11 @@ namespace Heap<A: Compare> {
         }
     }
 
-    theorem below_top({ x, y: A }, { c, d: Heap<A> }, le: x <= y, h: node(c, y, d).Ordered()): Below(x, node(c, y, d).items()) {
+    theorem below_top(
+        { x, y: A }, { c, d: Heap<A> },
+        le: x <= y,
+        h: node(c, y, d).Ordered(),
+    ): Below(x, node(c, y, d).items()) {
         let ⟨left, right, _, _⟩ := h;
         have top: Below(x, Multiset::single(y)) := λ a there => {
             have same: a = y := by ground(Multiset::count_single(y, a), A.eq_bit(a, y));
@@ -108,35 +117,49 @@ namespace Heap<A: Compare> {
                     let ⟨xa, xb, oa, ob⟩ := hh;
                     let ⟨yc, yd, oc, od⟩ := hk;
                     if le: x <= y {
-                        ⟨{
-                            rw(items_merge(b, node(c, y, d)));
-                            below_add(xb, below_top(le, hk))
-                        }, xa, into_b(node(c, y, d), ob, hk), oa⟩
+                        ⟨
+                            {
+                                rw(items_merge(b, node(c, y, d)));
+                                below_add(xb, below_top(le, hk))
+                            },
+                            xa,
+                            into_b(node(c, y, d), ob, hk),
+                            oa,
+                        ⟩
                     } else {
-                        ⟨{
-                            rw(items_merge(node(a, x, b), d));
-                            below_add(below_top(A.le_of_lt(A.lt_of_not_le(le)), hh), yd)
-                        }, yc, into_d(hh, od), oc⟩
+                        ⟨
+                            {
+                                rw(items_merge(node(a, x, b), d));
+                                below_add(below_top(A.le_of_lt(A.lt_of_not_le(le)), hh), yd)
+                            },
+                            yc,
+                            into_d(hh, od),
+                            oc,
+                        ⟩
                     }
                 },
-            }
+            },
         }
     }
 
     fn insert(h: Heap<A>, x: A) → Heap<A> { node(leaf, x, leaf).merge(h) }
 
-    theorem items_insert(h: Heap<A>, x: A): h.insert(x).items() = Multiset::single(x) + h.items() { items_merge(node(leaf, x, leaf), h) }
+    theorem items_insert(h: Heap<A>, x: A): h.insert(x).items() = Multiset::single(x) + h.items() {
+        items_merge(node(leaf, x, leaf), h)
+    }
 
     fn pop(h: Heap<A>) → Option<A × Heap<A>> {
         match h {
             leaf => None,
-            node(l, x, r) => Some((x, l.merge(r)))
+            node(l, x, r) => Some((x, l.merge(r))),
         }
     }
 
     // `pop` takes a least element out, and leaves the others.
     theorem pop_least({ l, r: Heap<A> }, { x: A }, h: node(l, x, r).Ordered()):
-        node(l, x, r).items() = Multiset::single(x) + l.merge(r).items() ∧ Below(x, node(l, x, r).items()) ∧ l.merge(r).Ordered()
+        node(l, x, r).items() = Multiset::single(x) + l.merge(r).items()
+            ∧ Below(x, node(l, x, r).items())
+            ∧ l.merge(r).Ordered()
     {
         let ⟨_, _, left, right⟩ := h;
         ⟨by rw(items_merge(l, r)), below_top(A.le_refl(x), h), ordered_merge(l, r, left, right)⟩
@@ -153,7 +176,7 @@ namespace Tree<K: Compare, V> {
     fn map(t: Tree<K, V>) → FinMap<K, V> {
         match t {
             leaf => FinMap::empty,
-            node(_, k, v, _) with (left, right) => left.merge(right).insert(k, v)
+            node(_, k, v, _) with (left, right) => left.merge(right).insert(k, v),
         }
     }
 
@@ -161,14 +184,15 @@ namespace Tree<K: Compare, V> {
     fn Ordered(t: Tree<K, V>) → Sort {
         match t {
             leaf => Unit,
-            node(l, k, _, r) with (left, right) => (∀ a: K, k <= a → l.map().get(a) = None) ∧ (∀ a: K, a <= k → r.map().get(a) = None) ∧ left ∧ right
+            node(l, k, _, r) with (left, right) =>
+                (∀ a: K, k <= a → l.map().get(a) = None) ∧ (∀ a: K, a <= k → r.map().get(a) = None) ∧ left ∧ right,
         }
     }
 
     fn get(t: Tree<K, V>, a: K) → Option<V> {
         match t {
             leaf => None,
-            node(_, k, v, _) with (left, right) => if a = k { Some(v) } else { if a <= k { left } else { right } }
+            node(_, k, v, _) with (left, right) => if a = k { Some(v) } else { if a <= k { left } else { right } },
         }
     }
 
@@ -184,14 +208,15 @@ namespace Tree<K: Compare, V> {
                 } else {
                     by ground(whole, parts, right(in_right), below(a, K.le_of_lt(K.lt_of_not_le(le))), K.eq_bit(a, k))
                 }
-            }
+            },
         }
     }
 
     fn insert(t: Tree<K, V>, a: K, w: V) → Tree<K, V> {
         match t {
             leaf => node(leaf, a, w, leaf),
-            node(l, k, v, r) with (into_l, into_r) => if a = k { node(l, a, w, r) } else { if a <= k { node(into_l, k, v, r) } else { node(l, k, v, into_r) } }
+            node(l, k, v, r) with (into_l, into_r) =>
+                if a = k { node(l, a, w, r) } else { if a <= k { node(into_l, k, v, r) } else { node(l, k, v, into_r) } },
         }
     }
 
@@ -209,19 +234,19 @@ namespace Tree<K: Compare, V> {
                     if le: a <= k {
                         calc {
                             l.insert(a, w).map().merge(r.map()).insert(k, v) = l.map().insert(a, w).merge(r.map()).insert(k, v) := by rw(left(in_left)),
-                            = both.insert(a, w).insert(k, v) := by rw(FinMap::insert_merge(l.map(), r.map(), a, w)),
-                            = both.insert(k, v).insert(a, w) := FinMap::insert_comm(both, same, w, v),
+                            _ = both.insert(a, w).insert(k, v) := by rw(FinMap::insert_merge(l.map(), r.map(), a, w)),
+                            _ = both.insert(k, v).insert(a, w) := FinMap::insert_comm(both, same, w, v),
                         }
                     } else {
                         have new: l.map().get(a) = None := below(a, K.le_of_lt(K.lt_of_not_le(le)));
                         calc {
                             l.map().merge(r.insert(a, w).map()).insert(k, v) = l.map().merge(r.map().insert(a, w)).insert(k, v) := by rw(right(in_right)),
-                            = both.insert(a, w).insert(k, v) := by rw(FinMap::merge_insert(r.map(), new, w)),
-                            = both.insert(k, v).insert(a, w) := FinMap::insert_comm(both, same, w, v),
+                            _ = both.insert(a, w).insert(k, v) := by rw(FinMap::merge_insert(r.map(), new, w)),
+                            _ = both.insert(k, v).insert(a, w) := FinMap::insert_comm(both, same, w, v),
                         }
                     }
                 }
-            }
+            },
         }
     }
 
@@ -236,26 +261,36 @@ namespace Tree<K: Compare, V> {
                     h
                 } else {
                     if le: a <= k {
-                        ⟨λ b up => {
-                            have other: ¬(b = a) := λ e => {
-                                rw(e) in up;
-                                same(K.eq_of_le(le, up))
-                            };
-                            rw(map_insert(l, a, w, in_left), FinMap::get_insert(l.map(), a, w, b));
-                            Condition::skipped(other).trans(below(b, up))
-                        }, above, left(in_left), in_right⟩
+                        ⟨
+                            λ b up => {
+                                have other: ¬(b = a) := λ e => {
+                                    rw(e) in up;
+                                    same(K.eq_of_le(le, up))
+                                };
+                                rw(map_insert(l, a, w, in_left), FinMap::get_insert(l.map(), a, w, b));
+                                Condition::skipped(other).trans(below(b, up))
+                            },
+                            above,
+                            left(in_left),
+                            in_right,
+                        ⟩
                     } else {
-                        ⟨below, λ b down => {
-                            have other: ¬(b = a) := λ e => {
-                                rw(e) in down;
-                                le(down)
-                            };
-                            rw(map_insert(r, a, w, in_right), FinMap::get_insert(r.map(), a, w, b));
-                            Condition::skipped(other).trans(above(b, down))
-                        }, in_left, right(in_right)⟩
+                        ⟨
+                            below,
+                            λ b down => {
+                                have other: ¬(b = a) := λ e => {
+                                    rw(e) in down;
+                                    le(down)
+                                };
+                                rw(map_insert(r, a, w, in_right), FinMap::get_insert(r.map(), a, w, b));
+                                Condition::skipped(other).trans(above(b, down))
+                            },
+                            in_left,
+                            right(in_right),
+                        ⟩
                     }
                 }
-            }
+            },
         }
     }
 }

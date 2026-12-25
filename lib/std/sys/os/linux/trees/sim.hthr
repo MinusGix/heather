@@ -14,23 +14,39 @@ import std::codata::itree::trace;
 import std::codata::itree::sim;
 
 // Forget each read's size.
-fn TraceMap::linux_forget() → TraceMap(Events::linux(), Events::linux_spec()) { TraceMap::mk(λ c => c.forget(), λ c a => c.forget_answer(a)) }
+fn TraceMap::linux_forget() → TraceMap(Events::linux(), Events::linux_spec()) {
+    TraceMap::mk(λ c => c.forget(), λ c a => c.forget_answer(a))
+}
 
-theorem Trace::along_forget<R>(tr: Trace<R>(Events::linux())): Trace::along(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), tr) = tr.forget() {
+theorem Trace::along_forget<R>(tr: Trace<R>(Events::linux())):
+    Trace::along(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), tr) = tr.forget()
+{
     match tr {
         TEnd => Refl(),
         TRet(_) => Refl(),
         TCall(_) => Refl(),
-        TAns(c, a, rest) => tree_cong<Trace<R>(Events::linux_spec()), Trace<R>(Events::linux_spec())>(λ y => TAns(c.forget(), c.forget_answer(a), y), Trace::along(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), rest), rest.forget(), along_forget(rest)),
+        TAns(c, a, rest) =>
+            tree_cong<Trace<R>(Events::linux_spec()), Trace<R>(Events::linux_spec())>(λ y => TAns(c.forget(), c.forget_answer(a), y), Trace::along(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), rest), rest.forget(), along_forget(rest)),
     }
 }
 
-theorem Trace::valid_linux<R>(tr: Trace<R>(Events::linux())): tr.LinuxValid() → Trace::Valid(Events::linux(), Contract::linux(), tr) { λ h => h }
+theorem Trace::valid_linux<R>(tr: Trace<R>(Events::linux())):
+    tr.LinuxValid() → Trace::Valid(Events::linux(), Contract::linux(), tr)
+{
+    λ h => h
+}
 
-theorem Trace::owes_linux<R>(tr: Trace<R>(Events::linux())): Trace::Owes(Events::linux(), Contract::linux(), tr) → tr.AsksSome() { λ h => h }
+theorem Trace::owes_linux<R>(tr: Trace<R>(Events::linux())):
+    Trace::Owes(Events::linux(), Contract::linux(), tr) → tr.AsksSome()
+{
+    λ h => h
+}
 
 // A program simulated by a spec under Linux's map and contract implements it.
-theorem Program::implements_of_simulates<R>(p: Program<R>(Events::linux()), spec: Program<R>(Events::linux_spec()), h: Program::Simulates(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), p, spec)): p.Implements(spec) {
+theorem Program::implements_of_simulates<R>(
+    p: Program<R>(Events::linux()), spec: Program<R>(Events::linux_spec()),
+    h: Program::Simulates(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), p, spec),
+): p.Implements(spec) {
     λ tr c valid => {
         let both := h(tr, c, Trace::valid_linux(tr, valid));
         ⟨Trace::owes_linux(tr, both.left), tree_subst(Trace::along_forget(tr), λ y q => Program::Produces(Events::linux_spec(), spec, y), both.right)⟩
@@ -40,11 +56,31 @@ theorem Program::implements_of_simulates<R>(p: Program<R>(Events::linux()), spec
 // The loop rule for Linux: a source loop implements a spec loop when each
 // pass from related states is simulated by one spec pass, or makes no call
 // and stays related to the spec's unchanged state.
-theorem Program::implements_iter<A, A2, B>(R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(Events::linux()), body2: A2 → ITree<ITreeStep<A2, B>>(Events::linux_spec()), pass: (a: A) → (a2: A2) → R(a, a2) → ITree::PassSim(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), R, body, body2, a, a2), a: A, a2: A2, r: R(a, a2)): Program::iter(Events::linux(), body, a).Implements(Program::iter(Events::linux_spec(), body2, a2)) { Program::implements_of_simulates(Program::iter(Events::linux(), body, a), Program::iter(Events::linux_spec(), body2, a2), Program::simulates_iter(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), R, body, body2, pass, a, a2, r)) }
+theorem Program::implements_iter<A, A2, B>(
+    R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(Events::linux()),
+    body2: A2 → ITree<ITreeStep<A2, B>>(Events::linux_spec()),
+    pass: (a: A) → (a2: A2) → R(a, a2) → ITree::PassSim(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), R, body, body2, a, a2),
+    a: A, a2: A2,
+    r: R(a, a2),
+): Program::iter(Events::linux(), body, a).Implements(Program::iter(Events::linux_spec(), body2, a2)) {
+    Program::implements_of_simulates(Program::iter(Events::linux(), body, a), Program::iter(Events::linux_spec(), body2, a2), Program::simulates_iter(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), R, body, body2, pass, a, a2, r))
+}
 
 // Simulation under Linux's map and contract, up to a continuation: what a
 // source proof states pass by pass (`ITree::SimK`).
-fn ITree::LinuxSimK<A, B>(K: A → ITree<B>(Events::linux_spec()) → Sort, t: ITree<A>(Events::linux()), v: ITree<B>(Events::linux_spec())) → Sort { ITree::SimK(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), K, t, v) }
+fn ITree::LinuxSimK<A, B>(
+    K: A → ITree<B>(Events::linux_spec()) → Sort,
+    t: ITree<A>(Events::linux()),
+    v: ITree<B>(Events::linux_spec()),
+) → Sort {
+    ITree::SimK(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), K, t, v)
+}
 
 // A mapped source tree: the continuation sees the mapped return.
-theorem ITree::linux_sim_map<A, B, C>(K: B → ITree<C>(Events::linux_spec()) → Sort, t: ITree<A>(Events::linux()), f: A → B, v: ITree<C>(Events::linux_spec()), g: ITree::LinuxSimK(λ x w => K(f(x), w), t, v)): ITree::LinuxSimK(K, ITree::map(Events::linux(), t, f), v) { ITree::simk_bind(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), λ x w => K(f(x), w), K, t, v, λ r => Ret(f(r)), λ x w h => h, g) }
+theorem ITree::linux_sim_map<A, B, C>(
+    K: B → ITree<C>(Events::linux_spec()) → Sort, t: ITree<A>(Events::linux()), f: A → B,
+    v: ITree<C>(Events::linux_spec()),
+    g: ITree::LinuxSimK(λ x w => K(f(x), w), t, v),
+): ITree::LinuxSimK(K, ITree::map(Events::linux(), t, f), v) {
+    ITree::simk_bind(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), λ x w => K(f(x), w), K, t, v, λ r => Ret(f(r)), λ x w h => h, g)
+}

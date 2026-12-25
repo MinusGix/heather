@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mirrors the Lean file of the same name.
 // #VMEXIT. APM 2 15.6 to 15.8 and 15.14.3, APM 3 VMRUN.
+
 // Translated from Rattle's X86/Virt/Svm/Exit.antt (commit 3237c1496bb7) by
 // scripts/rattle-import. Change the script, not this file.
 import x86::Base::Address;
@@ -50,12 +51,14 @@ import x86::Std::List::{ List::drop, List::filter };
 
 namespace SvmGuest {
     // INT1, INT3 and INTO count as exceptions.
-    fn reportedKind(e: Interrupt) → EventKind { if e.byInstruction() && bne(e.kind(), EventKind::softwareInterrupt) { EventKind::hardwareException } else { e.kind() } }
+    fn reportedKind(e: Interrupt) → EventKind {
+        if e.byInstruction() && bne(e.kind(), EventKind::softwareInterrupt) { EventKind::hardwareException } else { e.kind() }
+    }
 
     fn beganInjecting → Sem(Bool) {
         match (<- Sem::startRegs).virt.mode {
             svmGuest(x) => Sem::pure(x.owesEvent),
-            _ => Sem::pure(false)
+            _ => Sem::pure(false),
         }
     }
 
@@ -68,17 +71,21 @@ namespace SvmGuest {
                 let unused := if EventWord::hasErrorCode(word) { bv(0, 64) } else { Masks::high32 };
                 if copied { Sem::pure(Vmcb::injected(g.vmcb)) } else { Vmcb::usual(word & (BitVec::complement(unused)), unused | (Masks::bitsBelow(19) << 12)) }
             },
-            None => Vmcb::usual(bv(0, 64), BitVec::complement(Masks::bitsAt([31])))
+            None => Vmcb::usual(bv(0, 64), BitVec::complement(Masks::bitsAt([31]))),
         }
     }
 
-    fn leftShadow → Sem(Bool) { Sem::pure(bne((<- Sem::startRegs).interruptShadow, InterruptShadow::none) && beq((<- Sem::regs).interruptShadow, InterruptShadow::none)) }
+    fn leftShadow → Sem(Bool) {
+        Sem::pure(bne((<- Sem::startRegs).interruptShadow, InterruptShadow::none) && beq((<- Sem::regs).interruptShadow, InterruptShadow::none))
+    }
 
     // The shadow comes back as the delay after STI.
     fn regainShadow → Sem(Unit) { Sem::persist(λ r => r with { interruptShadow = InterruptShadow::sti }) }
 
     // The shadow lasts until an event in it has been delivered.
-    fn keepInterruptShadow(during: Virt::ExitContext) → Sem(Unit) { Sem::when(during.event.isSome() && (<- leftShadow), regainShadow) }
+    fn keepInterruptShadow(during: Virt::ExitContext) → Sem(Unit) {
+        Sem::when(during.event.isSome() && (<- leftShadow), regainShadow)
+    }
 
     // The count, the bytes, and unusually anything after them.
     fn codeSlots(bytes: List<Byte>) → Sem(List<Vmcb::Slot>) {
@@ -96,7 +103,8 @@ namespace SvmGuest {
     // The bits of EXITINFO1 and EXITINFO2 that carry nothing. LMSW, SMSW and CLTS name no register.
     // APM 2 15.8.1, 15.10.2, 15.14.1 and 15.29.9.
     fn reservedInfo(x: SvmExit) → Bits(64) × Bits(64) {
-        let unnamed: Bits(64) × Bits(64) := (if Option::any(Bits::msb, x.info1) { bv(0, 64) } else { bv(15, 64) }, bv(0, 64));
+        let unnamed: Bits(64) × Bits(64) :=
+            (if Option::any(Bits::msb, x.info1) { bv(0, 64) } else { bv(15, 64) }, bv(0, 64));
         List::lookup(x.code, [(SvmExit::crRead(0), unnamed), (SvmExit::crWrite(0), unnamed), (SvmExit::cr0Selective, unnamed), (SvmExit::ioio, (Masks::high32 | Masks::bitsAt([1, 13, 14, 15]), bv(0, 64))), (SvmExit::taskSwitch, (Masks::bitsBelow(16).complement(), Masks::high32 & (Masks::bitsAt([36, 38, 44, 48]).complement()))), (SvmExit::incompleteIpi, (bv(0, 64), bv(0xFFFFF000, 64))), (SvmExit::noAcceleration, (bv(0x100000FF0, 64).complement(), Masks::bitsBelow(8).complement()))]).getD((bv(0, 64), bv(0, 64)))
     }
 
@@ -107,7 +115,8 @@ namespace SvmGuest {
 
     // Two fields for encrypted guests may be cleared.
     fn cleared(g: SvmGuest) → Sem(List<Vmcb::Slot>) {
-        let fields: List<Vmcb::Slot> := [Vmcb::Slot(offset = Vmcb::vmgexitRax, bytes = 8, value = bv(0, 64)), Vmcb::Slot(offset = Vmcb::vmgexitCpl, bytes = 1, value = bv(0, 64))];
+        let fields: List<Vmcb::Slot> :=
+            [Vmcb::Slot(offset = Vmcb::vmgexitRax, bytes = 8, value = bv(0, 64)), Vmcb::Slot(offset = Vmcb::vmgexitCpl, bytes = 1, value = bv(0, 64))];
         Area::dropAny(λ _ => true, List::filter(λ x => bne(g.vmcb.fill([x]), g.vmcb), fields))
     }
 
@@ -123,7 +132,8 @@ namespace SvmGuest {
     // encrypted guests is set.
     fn openBits(x: Vmcb::Slot) → Sem(Vmcb::Slot) {
         let code := (Vmcb::pack(Virt::rights((<- Sem::regs).cs)) ⊕ x.value) | Masks::bitsAt([0, 8, 11]);
-        let bits: Option<Bits(64)> := List::lookup(x.offset, [(Vmcb::attrib(Save::cs), code), (Vmcb::interruptShadow, bv(2, 64))]);
+        let bits: Option<Bits(64)> :=
+            List::lookup(x.offset, [(Vmcb::attrib(Save::cs), code), (Vmcb::interruptShadow, bv(2, 64))]);
         Sem::pure(x with { value = (<- Option::map(Vmcb::usual(x.value), bits).getD(Sem::pure(x.value))) })
     }
 
@@ -139,13 +149,17 @@ namespace SvmGuest {
         let shadow := Bits::ofBool(64, bne((<- Sem::regs).interruptShadow, InterruptShadow::none));
         let records <- g.branchStack();
         <- Sem::forM(λ seg => { SegmentLoad::setSegment(seg, (<- Vmcb::savedSegment(seg))) }, [Seg::es, Seg::ss, Seg::ds]);
-        let all: List<Vmcb::Slot> := [Vmcb::Slot(offset = Vmcb::intControl, bytes = 2, value = pending), Vmcb::Slot(offset = Vmcb::interruptShadow, bytes = 1, value = shadow), ..(<- g.vmcb.exchanged())];
-        let unused := if Regs::in64BitMode((<- Sem::regs)) { [Vmcb::limit(Save::cs), Vmcb::base(Save::cs)] } else { [] };
+        let all: List<Vmcb::Slot> :=
+            [Vmcb::Slot(offset = Vmcb::intControl, bytes = 2, value = pending), Vmcb::Slot(offset = Vmcb::interruptShadow, bytes = 1, value = shadow), ..(<- g.vmcb.exchanged())];
+        let unused :=
+            if Regs::in64BitMode((<- Sem::regs)) { [Vmcb::limit(Save::cs), Vmcb::base(Save::cs)] } else { [] };
         let written <- Area::dropAny(λ x => g.adjusted.contains((x.offset, x.value)) || unused.contains(x.offset), all);
         Sem::pure((<- Sem::mapM(Vmcb::unobserved, (<- Sem::mapM(openBits, written)))) ++ records)
     }
 
-    fn spentControls(g: SvmGuest) → Sem(List<Vmcb::Slot>) { Sem::pure([Vmcb::Slot(offset = Vmcb::eventInj, bytes = 8, value = bv(0, 64)), ..Vmcb::slotsIf((<- Sem::cpu).has(Feature::busLockThreshold), [Vmcb::Slot(offset = Vmcb::busLocks, bytes = 2, value = g.vmcb.word(Vmcb::busLocks))])]) }
+    fn spentControls(g: SvmGuest) → Sem(List<Vmcb::Slot>) {
+        Sem::pure([Vmcb::Slot(offset = Vmcb::eventInj, bytes = 8, value = bv(0, 64)), ..Vmcb::slotsIf((<- Sem::cpu).has(Feature::busLockThreshold), [Vmcb::Slot(offset = Vmcb::busLocks, bytes = 2, value = g.vmcb.word(Vmcb::busLocks))])])
+    }
 
     fn savedState(g: SvmGuest, code: ℕ, event: EventWord) → Sem(List<Vmcb::Slot>) {
         let state <- g.guestState(event);
@@ -153,7 +167,11 @@ namespace SvmGuest {
         if (<- Sem::showsIf(Choice::shutdownLosesGuest, beq(code, SvmExit::shutdown))) {
             <- Sem::maybe({ Virt::storePhysical(g.address + Save::start, (<- Sem::anyBits(8 * (Address::pageBytes - Save::start)))) });
             lost
-        } else if bne(code, SvmExit::invalid) { Sem::pure(state ++ (<- g.spentControls())) } else { if (<- Sem::shows(Choice::refusedVmrunSaves)) { lost } else { Sem::pure([]) } }
+        } else if bne(code, SvmExit::invalid) {
+            Sem::pure(state ++ (<- g.spentControls()))
+        } else {
+            if (<- Sem::shows(Choice::refusedVmrunSaves)) { lost } else { Sem::pure([]) }
+        }
     }
 
     fn reloadSegments → Sem(Unit) {
@@ -172,15 +190,15 @@ namespace SvmGuest {
 
     // Breakpoints are disabled. APM 2 15.6.
     fn loadHost(g: SvmGuest) → Sem(Unit) {
-        <- Virt::leaveLongModeUnless(Efer::known(Vmcb::word(g.host, Save::efer)).lma);
+        <- Virt::leaveLongModeUnless(Efer::known(g.host.word(Save::efer)).lma);
         let c <- Sem::cpu;
-        let r := Vmcb::restore(g.vmcb, g.host, c, (<- Sem::regs));
+        let r := g.vmcb.restore(g.host, c, (<- Sem::regs));
         let status <- Sem::anyBits(64);
         let rest <- if (<- Sem::shows(Choice::svmEffectsFree)) { Sem::anyBits(64) } else { Sem::pure(bv(0, 64)) };
         let control := Dr7::ofBits(rest & (BitVec::complement(Masks::bitsBelow(8) | Masks::bitsAt([11, 13]))));
         <- Sem::modifyRegs(λ _ => r with { debug = DebugReg::assign(c, status, r.debug with { dr7 = control }, DebugReg::dr6) });
-        <- Vmcb::restoreSpeculation(g.host);
-        Sem::when(Vmcb::swapsBranches(g.vmcb), Vmcb::restoreBranches(g.host))
+        <- g.host.restoreSpeculation();
+        Sem::when(g.vmcb.swapsBranches(), g.host.restoreBranches())
     }
 
     // After a shutdown the copy holds any guest state. A refusal that saved no state (`idle`) may
@@ -193,7 +211,9 @@ namespace SvmGuest {
         Sem::when(! stale, Virt::setVirt(λ s => s with { vmcbCache = [(g.address, copy), ..List::filter(other, s.vmcbCache)] }))
     }
 
-    fn logged(g: SvmGuest, code: ℕ) → Sem(List<Vmcb::Slot>) { if (! g.vmcb.logs()) || beq(code, SvmExit::invalid) { Sem::pure([]) } else { Sem::pure([Vmcb::Slot(offset = Vmcb::pmlIndex, bytes = 2, value = (<- Virt::closeLog(g.vmcb.word(Vmcb::pmlBase), g.vmcb.logIndex())))]) } }
+    fn logged(g: SvmGuest, code: ℕ) → Sem(List<Vmcb::Slot>) {
+        if (! g.vmcb.logs()) || beq(code, SvmExit::invalid) { Sem::pure([]) } else { Sem::pure([Vmcb::Slot(offset = Vmcb::pmlIndex, bytes = 2, value = (<- Virt::closeLog(g.vmcb.word(Vmcb::pmlBase), g.vmcb.logIndex())))]) }
+    }
 
     // To the host VMRUN is one instruction, so a single-step trap follows the exit, perhaps also if
     // only branches are stepped. The exit serializes (APM 2 7.5.1), and the guest's stores land before

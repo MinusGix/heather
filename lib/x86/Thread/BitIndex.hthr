@@ -21,21 +21,23 @@ namespace BitString {
     // Which byte of its word holds bit `k`.
     fn inside(sz: Size, k: Bits(64)) → Bits(64) { (k >> 3) & (Bits::ofNat(64, sz.bytes()) - bv(1, 64)) }
 
-    theorem split(sz: Size, k: Bits(64)): k.sshiftRight(3) & bv(1, 64).neg() = (k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg()) + inside(sz, k) {
+    theorem split(sz: Size, k: Bits(64)):
+        k.sshiftRight(3) & bv(1, 64).neg() = (k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg()) + inside(sz, k)
+    {
         match sz {
-            _ => by bv_decide
+            _ => by bv_decide,
         }
     }
 
     theorem inside_small(sz: Size, k: Bits(64)): blt(inside(sz, k).toNat(), sz.bytes()) {
         match sz {
-            _ => by bv_decide
+            _ => by bv_decide,
         }
     }
 
     theorem place_split(sz: Size, k: Bits(64)): k.toNat() % sz.bits() = 8 * inside(sz, k).toNat() + k.toNat() % 8 {
         match sz {
-            _ => by bv_decide
+            _ => by bv_decide,
         }
     }
 }
@@ -43,7 +45,7 @@ namespace BitString {
 theorem differ(a, b: ℕ, h: a = b → Empty): beq(a, b) = false {
     have by_value: (c: Bool) → beq(a, b) = c → c = false := λ c => match c {
         true => λ e => false_elim(h(same_sound(a, b, e))),
-        false => λ _ => Refl()
+        false => λ _ => Refl(),
     };
     by_value(beq(a, b), Refl())
 }
@@ -54,16 +56,16 @@ theorem xor_back(p, x: Bool): p.xor(p.xor(x)) = x {
     match p {
         true => match x {
             true => Refl(),
-            false => Refl()
+            false => Refl(),
         },
-        false => Refl()
+        false => Refl(),
     }
 }
 
 theorem alike_after(k, a, b: ℕ): beq(k + a, k + b) = beq(a, b) {
     have by_value: (c: Bool) → beq(a, b) = c → beq(k + a, k + b) = c := λ c => match c {
         true => λ e => alike(k + a, k + b, map_eq(λ x => k + x, a, b, same_sound(a, b, e))),
-        false => λ e => differ(k + a, k + b, λ h => impossible_tf(Eq::trans(alike(a, b, by omega), e)))
+        false => λ e => differ(k + a, k + b, λ h => impossible_tf(Eq::trans(alike(a, b, by omega), e))),
     };
     by_value(beq(a, b), Refl())
 }
@@ -72,19 +74,25 @@ namespace Bits {
     theorem ofBool_bit(x: Bool): ofBool(1, x).bit(0) = x {
         match x {
             true => Refl(),
-            false => Refl()
+            false => Refl(),
         }
     }
 
-    theorem setBit_from({ n: ℕ }, w: Bits(n), i: ℕ, x: Bool, e: ℕ, h: Lt(i + e, n)): w.setBit(i, x).bit(i + e) = (if beq(i + e, i) { x } else { w.bit(i + e) }) {
+    theorem setBit_from({ n: ℕ }, w: Bits(n), i: ℕ, x: Bool, e: ℕ, h: Lt(i + e, n)):
+        w.setBit(i, x).bit(i + e) = (if beq(i + e, i) { x } else { w.bit(i + e) })
+    {
         let t := w.slice(i, 1) ⊕ ofBool(1, x);
         let y := zext(n, t);
-        have part: (y << i).bit(i + e) = t.bit(e) := shl_high(y, i, e, h).trans(zext_bit(n, t, e, right_below(i, e, n, h)));
-        have both: w.setBit(i, x).bit(i + e) = w.bit(i + e).xor(t.bit(e)) := BitVec::bit_at_bxor(n, w, y << i, i + e).trans(map_eq(λ b => w.bit(i + e).xor(b), _, _, part));
+        have part: (y << i).bit(i + e) = t.bit(e) :=
+            shl_high(y, i, e, h).trans(zext_bit(n, t, e, right_below(i, e, n, h)));
+        have both: w.setBit(i, x).bit(i + e) = w.bit(i + e).xor(t.bit(e)) :=
+            BitVec::bit_at_bxor(n, w, y << i, i + e).trans(map_eq(λ b => w.bit(i + e).xor(b), _, _, part));
         match e {
             0 => {
-                have old: w.slice(i, 1).bit(0) = w.bit(i + 0) := zext_bit(1, w >> i, 0, lt_succ_self(0)).trans(shr_bit(w, i, 0));
-                have new: t.bit(0) = w.bit(i + 0).xor(x) := BitVec::bit_at_bxor(1, w.slice(i, 1), ofBool(1, x), 0).trans(map_eq(λ b => b.xor(ofBool(1, x).bit(0)), _, _, old).trans(map_eq(λ b => w.bit(i + 0).xor(b), _, _, ofBool_bit(x))));
+                have old: w.slice(i, 1).bit(0) = w.bit(i + 0) :=
+                    zext_bit(1, w >> i, 0, lt_succ_self(0)).trans(shr_bit(w, i, 0));
+                have new: t.bit(0) = w.bit(i + 0).xor(x) :=
+                    BitVec::bit_at_bxor(1, w.slice(i, 1), ofBool(1, x), 0).trans(map_eq(λ b => b.xor(ofBool(1, x).bit(0)), _, _, old).trans(map_eq(λ b => w.bit(i + 0).xor(b), _, _, ofBool_bit(x))));
                 have here: beq(i + 0, i) := alike(i + 0, i, by omega);
                 eq_subst_r(λ(b: Bool) => w.setBit(i, x).bit(i + 0) = (if b { x } else { w.bit(i + 0) }), here.symm, both.trans(map_eq(λ b => w.bit(i + 0).xor(b), _, _, new).trans(xor_back(w.bit(i + 0), x))))
             },
@@ -92,11 +100,13 @@ namespace Bits {
                 have away: beq(i + Succ(j), i) = false := differ(i + Succ(j), i, λ e => by omega);
                 have none: t.bit(Succ(j)) = false := BitVec::bit_at_ge(1, t, Succ(j), by omega);
                 eq_subst_r(λ(b: Bool) => w.setBit(i, x).bit(i + Succ(j)) = (if b { x } else { w.bit(i + Succ(j)) }), away.symm, both.trans(map_eq(λ b => w.bit(i + Succ(j)).xor(b), _, _, none).trans(Bool::xor_false_r(w.bit(i + Succ(j))))))
-            }
+            },
         }
     }
 
-    theorem setBit_at({ n: ℕ }, w: Bits(n), i: ℕ, x: Bool, q: ℕ, h: Lt(q, n)): w.setBit(i, x).bit(q) = (if beq(q, i) { x } else { w.bit(q) }) {
+    theorem setBit_at({ n: ℕ }, w: Bits(n), i: ℕ, x: Bool, q: ℕ, h: Lt(q, n)):
+        w.setBit(i, x).bit(q) = (if beq(q, i) { x } else { w.bit(q) })
+    {
         match lt_or_ge(q, i) {
             Inl(g) => {
                 let y := zext(n, w.slice(i, 1) ⊕ ofBool(1, x));
@@ -106,19 +116,43 @@ namespace Bits {
             Inr(g) => {
                 have at: i + sub(q, i) = q := split_at(i, q, g);
                 eq_subst_r(λ(k: ℕ) => w.setBit(i, x).bit(k) = (if beq(k, i) { x } else { w.bit(k) }), at, setBit_from(w, i, x, sub(q, i), eq_subst_r(λ(k: ℕ) => Lt(k, n), at, h)))
-            }
+            },
         }
     }
 }
 
 namespace Bytewise {
-    theorem word_bit(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, j, b: ℕ, h: Lt(j, n), g: Lt(b, 8)): m.word(w, n, la).bit(8 * j + b) = m(la + bv(j, 64)).bit(b) { Eq::trans(Bits::lane_bit(m.word(w, n, la), j, b, g), map_eq(λ(x: Byte) => x.bit(b), _, _, word_lane(m, w, n, la, wide, j, h))) }
+    theorem word_bit(
+        m: Bytewise, w, n: ℕ, la: Linear,
+        wide: w = 8 * n,
+        j, b: ℕ,
+        h: Lt(j, n),
+        g: Lt(b, 8),
+    ): m.word(w, n, la).bit(8 * j + b) = m(la + bv(j, 64)).bit(b) {
+        Eq::trans(Bits::lane_bit(m.word(w, n, la), j, b, g), map_eq(λ(x: Byte) => x.bit(b), _, _, word_lane(m, w, n, la, wide, j, h)))
+    }
 
     // One bit of a word, read from its byte alone.
-    theorem byte_bit(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, j, b: ℕ, h: Lt(j, n), g: Lt(b, 8)): m.word(8, 1, la + bv(j, 64)).bit(b) = m.word(w, n, la).bit(8 * j + b) { word_bit(m, 8, 1, la + bv(j, 64), Refl(), 0, b, lt_succ_self(0), g).trans(map_eq(λ(a: Linear) => m(a).bit(b), _, _, Linear::plus_zero(la + bv(j, 64))).trans(word_bit(m, w, n, la, wide, j, b, h, g).symm)) }
+    theorem byte_bit(
+        m: Bytewise, w, n: ℕ, la: Linear,
+        wide: w = 8 * n,
+        j, b: ℕ,
+        h: Lt(j, n),
+        g: Lt(b, 8),
+    ): m.word(8, 1, la + bv(j, 64)).bit(b) = m.word(w, n, la).bit(8 * j + b) {
+        word_bit(m, 8, 1, la + bv(j, 64), Refl(), 0, b, lt_succ_self(0), g).trans(map_eq(λ(a: Linear) => m(a).bit(b), _, _, Linear::plus_zero(la + bv(j, 64))).trans(word_bit(m, w, n, la, wide, j, b, h, g).symm))
+    }
 
     // A word with one bit changed, stored back: only its byte changes.
-    theorem set_here(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, small: Le(n, pow(2, 64)), j, b: ℕ, h: Lt(j, n), g: Lt(b, 8), x: Bool): m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x))(la + bv(j, 64)) = m(la + bv(j, 64)).setBit(b, x) {
+    theorem set_here(
+        m: Bytewise, w, n: ℕ, la: Linear,
+        wide: w = 8 * n,
+        small: Le(n, pow(2, 64)),
+        j, b: ℕ,
+        h: Lt(j, n),
+        g: Lt(b, 8),
+        x: Bool,
+    ): m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x))(la + bv(j, 64)) = m(la + bv(j, 64)).setBit(b, x) {
         let old := m.word(w, n, la);
         write_in(m, n, la, old.setBit(8 * j + b, x), j, h, small).trans(BitVec::ext_bit_at(8, _, _, λ c l => {
             have fits: Lt(8 * j + c, w) := eq_subst_r(λ(k: ℕ) => Lt(8 * j + c, k), wide, byte_before(j, n, c, h, l));
@@ -127,40 +161,63 @@ namespace Bytewise {
         }))
     }
 
-    theorem set_apart(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, j, b: ℕ, h: Lt(j, n), g: Lt(b, 8), x: Bool, a: Linear, apart: Bits::toNat(a - la) = j → Empty): write(m, n, la, Bits::setBit(word(m, w, n, la), 8 * j + b, x))(a) = m(a) {
-        let old := word(m, w, n, la);
+    theorem set_apart(
+        m: Bytewise, w, n: ℕ, la: Linear,
+        wide: w = 8 * n,
+        j, b: ℕ,
+        h: Lt(j, n),
+        g: Lt(b, 8),
+        x: Bool, a: Linear,
+        apart: Bits::toNat(a - la) = j → Empty,
+    ): m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x))(a) = m(a) {
+        let old := m.word(w, n, la);
         let d := Bits::toNat(a - la);
-        have by_place: (c: Bool) → blt(d, n) = c → (if c { Bits::lane(Bits::setBit(old, 8 * j + b, x), 8, d) } else { m(a) }) = m(a) := λ c => match c {
+        have by_place: (c: Bool) → blt(d, n) = c → (if c { old.setBit(8 * j + b, x).lane(8, d) } else { m(a) }) = m(a) := λ c => match c {
             true => λ e => {
                 have in_: Lt(d, n) := le_of_leb(Succ(d), n, e);
                 BitVec::ext_bit_at(8, _, _, λ c l => {
-                    have fits: Lt(8 * d + c, w) := eq_subst_r(λ(k: ℕ) => Lt(8 * d + c, k), wide, byte_before(d, n, c, in_, l));
-                    have away: beq(8 * d + c, 8 * j + b) = false := differ(8 * d + c, 8 * j + b, λ e => apart(by omega));
-                    Bits::lane_bit(Bits::setBit(old, 8 * j + b, x), d, c, l).trans(Bits::setBit_at(old, 8 * j + b, x, 8 * d + c, fits).trans(map_eq(λ(k: Bool) => if k { x } else { Bits::bit(old, 8 * d + c) }, _, _, away).trans(Bits::lane_bit(old, d, c, l).symm)))
+                    have fits: Lt(8 * d + c, w) :=
+                        eq_subst_r(λ(k: ℕ) => Lt(8 * d + c, k), wide, byte_before(d, n, c, in_, l));
+                    have away: beq(8 * d + c, 8 * j + b) = false :=
+                        differ(8 * d + c, 8 * j + b, λ e => apart(by omega));
+                    Bits::lane_bit(old.setBit(8 * j + b, x), d, c, l).trans(Bits::setBit_at(old, 8 * j + b, x, 8 * d + c, fits).trans(map_eq(λ(k: Bool) => if k { x } else { old.bit(8 * d + c) }, _, _, away).trans(Bits::lane_bit(old, d, c, l).symm)))
                 }).trans(word_lane(m, w, n, la, wide, d, in_).trans(map_eq(m, _, _, Linear::reach(la, a))))
             },
-            false => λ _ => Refl()
+            false => λ _ => Refl(),
         };
         by_place(blt(d, n), Refl())
     }
 
     // One bit of a word, changed in its byte alone.
-    theorem byte_set(m: Bytewise, w, n: ℕ, la: Linear, wide: w = 8 * n, small: Le(n, pow(2, 64)), j, b: ℕ, h: Lt(j, n), g: Lt(b, 8), x: Bool, a: Linear): write(m, 1, la + bv(j, 64), Bits::setBit(word(m, 8, 1, la + bv(j, 64)), b, x))(a) = write(m, n, la, Bits::setBit(word(m, w, n, la), 8 * j + b, x))(a) {
+    theorem byte_set(
+        m: Bytewise, w, n: ℕ, la: Linear,
+        wide: w = 8 * n,
+        small: Le(n, pow(2, 64)),
+        j, b: ℕ,
+        h: Lt(j, n),
+        g: Lt(b, 8),
+        x: Bool, a: Linear,
+    ):
+        m.write(1, la + bv(j, 64), m.word(8, 1, la + bv(j, 64)).setBit(b, x))(a) = m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x))(a)
+    {
         let at := la + bv(j, 64);
-        let whole := write(m, n, la, Bits::setBit(word(m, w, n, la), 8 * j + b, x));
-        let part := write(m, 1, at, Bits::setBit(word(m, 8, 1, at), b, x));
+        let whole := m.write(n, la, m.word(w, n, la).setBit(8 * j + b, x));
+        let part := m.write(1, at, m.word(8, 1, at).setBit(b, x));
         let d := Bits::toNat(a - la);
         have by_place: (c: Bool) → beq(d, j) = c → part(a) = whole(a) := λ c => match c {
             true => λ e => {
-                have here: a = at := Eq::trans(Linear::reach(la, a), map_eq(λ(k: ℕ) => la + bv(k, 64), d, j, same_sound(d, j, e)));
-                have one: part(at) = Bits::setBit(m(at), b, x) := eq_subst_r(λ(a: Linear) => part(a) = Bits::setBit(m(a), b, x), Linear::plus_zero(at), set_here(m, 8, 1, at, Refl(), le_of_leb(1, pow(2, 64), Refl()), 0, b, lt_succ_self(0), g, x));
+                have here: a = at :=
+                    Eq::trans(Linear::reach(la, a), map_eq(λ(k: ℕ) => la + bv(k, 64), d, j, same_sound(d, j, e)));
+                have one: part(at) = m(at).setBit(b, x) :=
+                    eq_subst_r(λ(a: Linear) => part(a) = m(a).setBit(b, x), Linear::plus_zero(at), set_here(m, 8, 1, at, Refl(), le_of_leb(1, pow(2, 64), Refl()), 0, b, lt_succ_self(0), g, x));
                 eq_subst_r(λ(a: Linear) => part(a) = whole(a), here, Eq::trans(one, set_here(m, w, n, la, wide, small, j, b, h, g, x)))
             },
             false => λ e => {
                 have far: d = j → Empty := λ k => impossible_tf(Eq::trans(alike(d, j, k), e));
-                have out: Bits::toNat(a - at) = 0 → Empty := λ k => far(map_eq(λ(a: Linear) => Bits::toNat(a - la), a, at, Eq::trans(Linear::reach(at, a), map_eq(λ(k: ℕ) => at + bv(k, 64), _, 0, k).trans(Linear::plus_zero(at)))).trans(Linear::between(la, j, lt_of_lt_of_le(j, n, _, h, small))));
+                have out: Bits::toNat(a - at) = 0 → Empty :=
+                    λ k => far(map_eq(λ(a: Linear) => Bits::toNat(a - la), a, at, Eq::trans(Linear::reach(at, a), map_eq(λ(k: ℕ) => at + bv(k, 64), _, 0, k).trans(Linear::plus_zero(at)))).trans(Linear::between(la, j, lt_of_lt_of_le(j, n, _, h, small))));
                 Eq::trans(set_apart(m, 8, 1, at, Refl(), 0, b, lt_succ_self(0), g, x, a, out), set_apart(m, w, n, la, wide, j, b, h, g, x, a, far))
-            }
+            },
         };
         by_place(beq(d, j), Refl())
     }

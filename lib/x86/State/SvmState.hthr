@@ -18,7 +18,7 @@ fn Vmcb → Sort { Bits(16384) }
 record AvicPages {
     table: ℕ,
     root: ℕ,
-    backing: ℕ
+    backing: ℕ,
 }
 
 namespace AvicPages {
@@ -26,7 +26,7 @@ namespace AvicPages {
 }
 
 instance DecidableEq<AvicPages> {
-    beq := AvicPages::same
+    beq := AvicPages::same,
 }
 
 namespace AvicPages {
@@ -53,5 +53,5 @@ record SvmGuest {
     offered: Option<Bits(8)>,
     // What AVIC remembers of PPR, and of the class in service.
     level: Bits(8),
-    busy: Bits(4)
+    busy: Bits(4),
 }

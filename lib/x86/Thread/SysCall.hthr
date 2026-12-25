@@ -27,7 +27,7 @@ namespace SysCall {
         gpr: (g: Gpr, x: Bits(64)) → spoils(g) = false → v.gpr.get(g) = Some(x) → r.gpr.get(g) = x,
         back: r.gpr.get(Gpr::rcx) = v.rip + bv(2, 64),
         vec: Vecs::Are(r.vec, v.vec),
-        kept: Regs::kept(r) = v.kept
+        kept: Regs::kept(r) = v.kept,
     }
 
     // An instruction left user code by a SYSCALL at a view in `A`, whose bytes the memory still holds.
@@ -35,13 +35,13 @@ namespace SysCall {
         view: View,
         entered: Entered(view, r),
         mem: (la: Linear) → m(la) = view.mem(la),
-        holds: A(view)
+        holds: A(view),
     }
 
     // How an instruction may end: as in `Stops`, or in the kernel, which it asks for something at a view
     // in `A`.
     inductive Comes(I, K, A: Views, start, r: Regs, m: Bytewise) {
         stops(h: Stops(I, K, start, r, m)),
-        asks(h: Asked(A, r, m))
+        asks(h: Asked(A, r, m)),
     }
 }

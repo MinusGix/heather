@@ -16,7 +16,7 @@ fn Acyclic<V: Compare>(g: Graph<V>) → Sort { ∀ a, b: V, g.edge(a, b) → ¬R
 fn Topological<V: Compare>(g: Graph<V>, xs: List<V>) → Sort {
     match xs {
         [] => Unit,
-        [x, ..t] with (rest) => (∀ a ∈ [x, ..t], ¬g.edge(a, x)) ∧ rest
+        [x, ..t] with (rest) => (∀ a ∈ [x, ..t], ¬g.edge(a, x)) ∧ rest,
     }
 }
 
@@ -25,14 +25,22 @@ theorem Topological::join<V: Compare>(g: Graph<V>, xs, ys: List<V>):
 {
     match xs {
         [] => λ _ _ k => k,
-        [x, ..t] with (ih) => λ back h k => ⟨λ a m => match mem_append([x, ..t], ys, a, m) {
-            Inl(m) => h.left(a, m),
-            Inr(m) => back(a, x, m, Inl(Refl())),
-        }, ih(λ a b m n => back(a, b, m, Inr(n)), h.right, k)⟩
+        [x, ..t] with (ih) => λ back h k => ⟨
+            λ a m => match mem_append([x, ..t], ys, a, m) {
+                Inl(m) => h.left(a, m),
+                Inr(m) => back(a, x, m, Inl(Refl())),
+            },
+            ih(λ a b m n => back(a, b, m, Inr(n)), h.right, k),
+        ⟩,
     }
 }
 
-theorem Search::topological<V: Compare>({ g: Graph<V> }, acyclic: Acyclic(g), { seen, todo, found: List<V> }, h: Search(g, seen, todo, found)): Topological(g, found) {
+theorem Search::topological<V: Compare>(
+    { g: Graph<V> },
+    acyclic: Acyclic(g),
+    { seen, todo, found: List<V> },
+    h: Search(g, seen, todo, found),
+): Topological(g, found) {
     match h {
         Done(_) => Triv,
         Skip(_, _, _, _, _, _) with (ih) => ih,
@@ -48,7 +56,7 @@ theorem Search::topological<V: Compare>({ g: Graph<V> }, acyclic: Acyclic(g), { 
                 Inr(m) => Search::reaches(inside, a, List::has_iff_mem(inner, a).mpr(m)),
             });
             Topological::join(g, later, [x, ..inner], back, rest, ⟨first, below⟩)
-        }
+        },
     }
 }
 
@@ -57,7 +65,9 @@ namespace Graph<V: Compare> {
     // The reverse postorder of a search from every node.
     fn topological_order(g: Graph<V>) → List<V> { g.search([], g.nodes.elems) }
 
-    theorem searched_all(g: Graph<V>): Search(g, [], g.nodes.elems, g.topological_order()) { g.searched([], g.nodes.elems, λ _ m => m) }
+    theorem searched_all(g: Graph<V>): Search(g, [], g.nodes.elems, g.topological_order()) {
+        g.searched([], g.nodes.elems, λ _ m => m)
+    }
 
     theorem mem_topological_order(g: Graph<V>, a: V): a ∈ g.topological_order() ↔ a ∈ g.nodes {
         let search := g.searched_all;
@@ -73,7 +83,9 @@ namespace Graph<V: Compare> {
 // Edges between the nodes of `[x, ..t]` lead to nodes of `t`. So a cycle is in `t`, and
 // there is none in the empty list.
 theorem Topological::forward<V: Compare>(g: Graph<V>, xs: List<V>):
-    Topological(g, xs) → (∀ a, b: V, a ∈ xs → g.edge(a, b) → b ∈ xs) → ∀ a, b: V, a ∈ xs → g.edge(a, b) → ¬Reaches(g, b, a)
+    Topological(g, xs)
+        → (∀ a, b: V, a ∈ xs → g.edge(a, b) → b ∈ xs)
+        → ∀ a, b: V, a ∈ xs → g.edge(a, b) → ¬Reaches(g, b, a)
 {
     match xs {
         [] => λ _ _ a b none => match none {},
@@ -84,18 +96,26 @@ theorem Topological::forward<V: Compare>(g: Graph<V>, xs: List<V>):
             };
             have within: (∀ a, b: V, a ∈ t → g.edge(a, b) → b ∈ t) := λ a b m => rest(a, b, Inr(m));
             ih(h.right, within, a, b, Reaches::keeps(λ c => c ∈ t, within, rest(a, b, m, e), path), e, path)
-        }
+        },
     }
 }
 
 namespace Acyclic<V: Compare> {
-    theorem topological({ g: Graph<V> }, h: Acyclic(g)): Topological(g, g.topological_order()) { Search::topological(h, g.searched_all) }
+    theorem topological({ g: Graph<V> }, h: Acyclic(g)): Topological(g, g.topological_order()) {
+        Search::topological(h, g.searched_all)
+    }
 
-    theorem of_topological({ g: Graph<V> }, { xs: List<V> }, h: Topological(g, xs), all: ∀ a ∈ g.nodes, a ∈ xs): Acyclic(g) {
+    theorem of_topological(
+        { g: Graph<V> }, { xs: List<V> },
+        h: Topological(g, xs),
+        all: ∀ a ∈ g.nodes, a ∈ xs,
+    ): Acyclic(g) {
         λ a b e => Topological::forward(g, xs, h, λ _ b _ e => all(b, g.ends(e).right), a, b, all(a, g.ends(e).left), e)
     }
 
-    theorem iff_topological(g: Graph<V>): Acyclic(g) ↔ Topological(g, g.topological_order()) { ⟨λ h => topological(h), λ h => of_topological(h, λ a => g.mem_topological_order(a).mpr)⟩ }
+    theorem iff_topological(g: Graph<V>): Acyclic(g) ↔ Topological(g, g.topological_order()) {
+        ⟨λ h => topological(h), λ h => of_topological(h, λ a => g.mem_topological_order(a).mpr)⟩
+    }
 
     theorem iff_test(g: Graph<V>): g.acyclic() ↔ Acyclic(g) {
         let test := FinSet::all_iff(g.edges, λ e => ! (e.fst ∈ g.reach(e.snd)));

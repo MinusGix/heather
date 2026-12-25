@@ -40,19 +40,40 @@ runtime fn utf8_status(span: List<u8>, length, filled, failed: u64) → Mutated<
 
 // What it answers: after a read that did not fail and left room, 0 exactly
 // when the bytes read are UTF-8.
-theorem utf8_status_answers(span: List<u8>, length, filled: u64, sized: length.toNat() <= span.len(), below: filled < length):
-    utf8_status(span, length, filled, 0).value.eq_bit(0) = utf8::is_utf8(span.take(filled.toNat())) {
+theorem utf8_status_answers(
+    span: List<u8>, length, filled: u64,
+    sized: length.toNat() <= span.len(),
+    below: filled < length,
+): utf8_status(span, length, filled, 0).value.eq_bit(0) = utf8::is_utf8(span.take(filled.toNat())) {
     let x = utf8_valid_from(span, length, 0, filled);
     let room: (decide_bit<filled < length>() = True) = decide_bit_of<filled < length>(below);
-    let verdict: ((match decide_bit<x = filled>() { True => Mutated(span, (0: u64)), False => Mutated(span, (1: u64)) }).value.eq_bit(0) = x.eq_bit(filled)) =
-        decide_bit_split<x = filled>(λ b => (match b { True => Mutated(span, (0: u64)), False => Mutated(span, (1: u64)) }).value.eq_bit(0) = x.eq_bit(filled),
+    let verdict: ((match decide_bit<x = filled>() {
+        True => Mutated(span, (0: u64)),
+        False => Mutated(span, (1: u64)),
+    }).value.eq_bit(0) = x.eq_bit(filled)) =
+        decide_bit_split<x = filled>(
+            λ b => (match b {
+                True => Mutated(span, (0: u64)),
+                False => Mutated(span, (1: u64)),
+            }).value.eq_bit(0) = x.eq_bit(filled),
             λ same => sym(rewrite(same, BitVec::eq_bit_self(64, filled))),
-            λ apart => sym(BitVec::eq_bit_of_ne(64, x, filled, apart)));
+            λ apart => sym(BitVec::eq_bit_of_ne(64, x, filled, apart)),
+        );
     calc {
-        utf8_status(span, length, filled, 0).value.eq_bit(0) = x.eq_bit(filled) := j(sym(room), λ b _ =>
-            (match b { True => match decide_bit<x = filled>() { True => Mutated(span, (0: u64)), False => Mutated(span, (1: u64)) }, False => Mutated(span, (2: u64)) }).value.eq_bit(0)
-                = x.eq_bit(filled), verdict),
-        = utf8::is_utf8(span.take(filled.toNat())) := valid_prefix(span, length, filled, bv_omega, sized),
+        utf8_status(span, length, filled, 0).value.eq_bit(0) = x.eq_bit(filled) := j(
+            sym(room),
+            λ b _ =>
+                (match b {
+                    True => match decide_bit<x = filled>() {
+                        True => Mutated(span, (0: u64)),
+                        False => Mutated(span, (1: u64)),
+                    },
+                    False => Mutated(span, (2: u64)),
+                }).value.eq_bit(0)
+                = x.eq_bit(filled),
+            verdict,
+        ),
+        _ = utf8::is_utf8(span.take(filled.toNat())) := valid_prefix(span, length, filled, bv_omega, sized),
     }
 }
 

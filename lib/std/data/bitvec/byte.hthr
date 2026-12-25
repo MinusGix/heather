@@ -21,7 +21,9 @@ namespace BitVec {
 
     fn is_alnum(b: BitVec(8)) → Bool { b.is_digit() || b.is_alpha() }
 
-    fn is_xdigit(b: BitVec(8)) → Bool { b.is_digit() || (b.in_range(ofNat(97), ofNat(102)) || b.in_range(ofNat(65), ofNat(70))) }
+    fn is_xdigit(b: BitVec(8)) → Bool {
+        b.is_digit() || (b.in_range(ofNat(97), ofNat(102)) || b.in_range(ofNat(65), ofNat(70)))
+    }
 
     fn is_print(b: BitVec(8)) → Bool { b.in_range(ofNat(32), ofNat(126)) }
 
@@ -31,9 +33,22 @@ namespace BitVec {
 
     theorem byte_value(x: ℕ, h: x < bv_limit(8)): ofNat(x, n := 8).toNat() = x { toNat_ofNat(8, x, h) }
 
-    theorem byte_range_value(b, lo, hi: BitVec(8), x, l, u: ℕ, p: b.toNat() = x, q: lo.toNat() = l, r: hi.toNat() = u): b.in_range(lo, hi) = (! leb(Succ(x), l) && ! leb(Succ(u), x)) { Bool::and_cong(map_eq(Bool::not, b.unsigned_lt_bit(lo), leb(Succ(x), l), cong_args(leb, nunder(λ(v: ℕ) => Succ(v), p), q)), map_eq(Bool::not, hi.unsigned_lt_bit(b), leb(Succ(u), x), cong_args(leb, nunder(λ(v: ℕ) => Succ(v), r), p))) }
+    theorem byte_range_value(
+        b, lo, hi: BitVec(8), x, l, u: ℕ,
+        p: b.toNat() = x,
+        q: lo.toNat() = l,
+        r: hi.toNat() = u,
+    ): b.in_range(lo, hi) = (! leb(Succ(x), l) && ! leb(Succ(u), x)) {
+        Bool::and_cong(map_eq(Bool::not, b.unsigned_lt_bit(lo), leb(Succ(x), l), cong_args(leb, nunder(λ(v: ℕ) => Succ(v), p), q)), map_eq(Bool::not, hi.unsigned_lt_bit(b), leb(Succ(u), x), cong_args(leb, nunder(λ(v: ℕ) => Succ(v), r), p)))
+    }
 
-    theorem byte_range_ofNat(x, l, u: ℕ, p: x < bv_limit(8), q: l < bv_limit(8), r: u < bv_limit(8)): in_range(ofNat(x), ofNat(l), ofNat(u)) = (! leb(Succ(x), l) && ! leb(Succ(u), x)) { byte_range_value(ofNat(x), ofNat(l), ofNat(u), x, l, u, byte_value(x, p), byte_value(l, q), byte_value(u, r)) }
+    theorem byte_range_ofNat(x, l, u: ℕ, p: x < bv_limit(8), q: l < bv_limit(8), r: u < bv_limit(8)):
+        in_range(ofNat(x), ofNat(l), ofNat(u)) = (! leb(Succ(x), l) && ! leb(Succ(u), x))
+    {
+        byte_range_value(ofNat(x), ofNat(l), ofNat(u), x, l, u, byte_value(x, p), byte_value(l, q), byte_value(u, r))
+    }
 
-    theorem is_digit_iff({ c: BitVec(8) }): c.is_digit() ↔ 48 <= c.toNat() ∧ c.toNat() <= 57 { ⟨λ h => by ground(h, is_digit, in_range, unsigned_lt_bit), λ h => by ground(h, is_digit, in_range, unsigned_lt_bit)⟩ }
+    theorem is_digit_iff({ c: BitVec(8) }): c.is_digit() ↔ 48 <= c.toNat() ∧ c.toNat() <= 57 {
+        ⟨λ h => by ground(h, is_digit, in_range, unsigned_lt_bit), λ h => by ground(h, is_digit, in_range, unsigned_lt_bit)⟩
+    }
 }

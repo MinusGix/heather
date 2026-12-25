@@ -7,22 +7,31 @@ import self::pair;
 fn Reflects::cases<P>(bit: Bool, is: Reflects(P, bit), R: Bool → Sort, yes: P → R(true), no: ¬P → R(false)) → R(bit) {
     match bit {
         true => yes(is.left(Refl())),
-        false => no(is.right(Refl()))
+        false => no(is.right(Refl())),
     }
 }
 
 /// Compare two values and go on in one of two ways, with the proof. `R` is told
 /// the answer of the test.
-fn DecEq::cases<A>(inst d: DecEq<A>, a, b: A, R: Bool → Sort, yes: a = b → R(true), no: ¬(a = b) → R(false)) → R(d.eq_bit(a, b)) {
+fn DecEq::cases<A>(
+    inst d: DecEq<A>,
+    a, b: A,
+    R: Bool → Sort,
+    yes: a = b → R(true),
+    no: ¬(a = b) → R(false),
+) → R(d.eq_bit(a, b)) {
     Reflects::cases(d.eq_bit(a, b), d.eq_reflects(a, b), R, yes, no)
 }
 
 /// The instance for a type that has a test, if one can go on after it in this way.
-fn DecEq::of<A>(test: A → A → Bool, cases: (a, b: A) → (R: Bool → Sort) → (a = b → R(true)) → (¬(a = b) → R(false)) → R(test(a, b))) → DecEq<A> {
+fn DecEq::of<A>(
+    test: A → A → Bool,
+    cases: (a, b: A) → (R: Bool → Sort) → (a = b → R(true)) → (¬(a = b) → R(false)) → R(test(a, b)),
+) → DecEq<A> {
     DecEq::mk(
         λ a b => cases(a, b, λ _ => a = b ∨ ¬(a = b), λ p => Inl(p), λ n => Inr(n)),
         test,
-        λ a b => cases(a, b, λ bit => Reflects((a = b), bit), λ p => ⟨λ _ => p, λ no => impossible_tf(no)⟩, λ n => ⟨λ yes => impossible_ft(yes), λ _ => n⟩)
+        λ a b => cases(a, b, λ bit => Reflects((a = b), bit), λ p => ⟨λ _ => p, λ no => impossible_tf(no)⟩, λ n => ⟨λ yes => impossible_ft(yes), λ _ => n⟩),
     )
 }
 
@@ -32,7 +41,9 @@ fn DecEq::along<A, B: DecEq>(f: A → B, inj: (x, y: A) → f(x) = f(y) → x = 
 }
 
 /// `if a = b` for the values of any type that has `DecEq`.
-inst fn DecEq::decides<A: DecEq>(implicit a: A, implicit b: A) → Decide<a = b> { Decide::mk(A.eq_dec(a, b), A.eq_bit(a, b), A.eq_reflects(a, b)) }
+inst fn DecEq::decides<A: DecEq>(implicit a: A, implicit b: A) → Decide<a = b> {
+    Decide::mk(A.eq_dec(a, b), A.eq_bit(a, b), A.eq_reflects(a, b))
+}
 
 inst fn Decide::dec_eq_unit() → DecEq<Unit> { DecEq::of(λ a b => true, λ a b R yes no => yes(Refl())) }
 

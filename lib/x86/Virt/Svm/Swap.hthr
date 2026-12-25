@@ -48,12 +48,16 @@ import x86::Std::List::{ List::filter, List::zip };
 namespace Vmcb {
     fn slotsIf(b: Bool, xs: List<Vmcb::Slot>) → List<Vmcb::Slot> { if b { xs } else { [] } }
 
-    fn speculation → Sem(List<Vmcb::Slot>) { if ! (<- Sem::cpu).has(Feature::specCtrlVirt) { Sem::pure([]) } else { Sem::pure(Vmcb::words([(Save::specCtrl, (<- Virt::orAny((<- PlatformMsr::setting(MsrRule::specCtrl)))))])) } }
+    fn speculation → Sem(List<Vmcb::Slot>) {
+        if ! (<- Sem::cpu).has(Feature::specCtrlVirt) { Sem::pure([]) } else { Sem::pure(Vmcb::words([(Save::specCtrl, (<- Virt::orAny((<- PlatformMsr::setting(MsrRule::specCtrl)))))])) }
+    }
 
     fn branchFields → List<ℕ> { List::map(λ x => Save::brFrom + (8 * x), List::range(4)) }
 
     fn branchSlots(v: Vmcb) → Sem(List<Vmcb::Slot>) {
-        if ! v.swapsBranches() { Sem::pure([]) } else {
+        if ! v.swapsBranches() {
+            Sem::pure([])
+        } else {
             let records <- Sem::mapM(Virt::readBranch, List::range(4));
             Sem::pure(Vmcb::words([(Save::debugCtl, (<- Sem::regs).debug.debugCtl.toBits()), ..branchFields.zip(records)]))
         }
@@ -68,7 +72,8 @@ namespace Vmcb {
     // The places of the stack of branch records. Older processors may keep samples of branches in any
     // later word but SPEC_CTRL. Neither is modelled, so an exit scrambles them.
     fn branchStackSlots(c: CpuModel) → List<Vmcb::Slot> {
-        let places: ℕ → ℕ → List<Vmcb::Slot> := λ first count => Vmcb::words(List::map(λ x => (first + (8 * x), bv(0, 64)), List::range(count)));
+        let places: ℕ → ℕ → List<Vmcb::Slot> :=
+            λ first count => Vmcb::words(List::map(λ x => (first + (8 * x), bv(0, 64)), List::range(count)));
         {
             let later := places(Save::debugExtnCtl, (Address::pageBytes - Save::debugExtnCtl) / 8);
             if c.has(Feature::lbrStack) { places(Save::debugExtnCtl, 1) ++ places(Save::branchStack, 33) } else { List::filter(λ x => bne(x.offset, Save::specCtrl), later) }
@@ -86,7 +91,9 @@ namespace Vmcb {
         Virt::setVirt(λ v => v with { branches = records })
     }
 
-    fn restoreCet(s: Vmcb, c: CpuModel, r: Regs) → Regs { r with { ssp = c.signExtend(s.word(Save::ssp)), cet = r.cet with { kernel = CetControl::ofBits(s.word(Save::sCet)), isstAddr = c.signExtend(s.word(Save::isstAddr)) } } }
+    fn restoreCet(s: Vmcb, c: CpuModel, r: Regs) → Regs {
+        r with { ssp = c.signExtend(s.word(Save::ssp)), cet = r.cet with { kernel = CetControl::ofBits(s.word(Save::sCet)), isstAddr = c.signExtend(s.word(Save::isstAddr)) } }
+    }
 
     // Load from `s` what both directions load under the controls `v`.
     fn restore(v, s: Vmcb, c: CpuModel, old: Regs) → Regs {
@@ -113,7 +120,9 @@ namespace Vmcb {
     }
 
     // Bit 11 of DR6 may stay set while bus locks do not trap, as after MOV.
-    fn trimDr6(r: Regs) → Sem(Regs) { if r.debug.dr6.noBusLock || r.debug.debugCtl.bld { Sem::pure(r) } else { Sem::anyOf(r, [r with { debug = r.debug with { dr6 = r.debug.dr6 with { noBusLock = true } } }]) } }
+    fn trimDr6(r: Regs) → Sem(Regs) {
+        if r.debug.dr6.noBusLock || r.debug.debugCtl.bld { Sem::pure(r) } else { Sem::anyOf(r, [r with { debug = r.debug with { dr6 = r.debug.dr6 with { noBusLock = true } } }]) }
+    }
 
     // The upper half of RSP is usually cleared if the guest's code and stack have 32 bits, even if
     // the stack is absent. With 16-bit code it may be.
@@ -144,14 +153,22 @@ namespace Vmcb {
         Sem::when((! (old.readable() && x.bit(4))) && (<- Sem::startRegs).cpl.ult(r.cpl) && (! Regs::inV86Mode(r)), if r.cpl.ule(x.slice(5, 2)) || beq(x.field(2, 2), 3) { SegmentLoad::setSegment(seg, old).maybe() } else { Sem::when(old.usable() && Regs::segment(r, seg).selector.isNull(), SegmentLoad::dropSegment(seg).maybe()) })
     }
 
-    fn hasBadPdpte(r: Paging) → Sem(Bool) { Sem::pure(! (<- PageRoot::badPdptes(r, (<- PageRoot::pdptes(r)))).isEmpty()) }
+    fn hasBadPdpte(r: Paging) → Sem(Bool) {
+        Sem::pure(! (<- PageRoot::badPdptes(r, (<- PageRoot::pdptes(r)))).isEmpty())
+    }
 
-    fn restoreSpeculation(s: Vmcb) → Sem(Unit) { Sem::when((<- Sem::cpu).has(Feature::specCtrlVirt), Sem::askPlatform(PlatformReq::writeMsr(Bits::ofNat(32, MsrRule::specCtrl), s.word(Save::specCtrl)))) }
+    fn restoreSpeculation(s: Vmcb) → Sem(Unit) {
+        Sem::when((<- Sem::cpu).has(Feature::specCtrlVirt), Sem::askPlatform(PlatformReq::writeMsr(Bits::ofNat(32, MsrRule::specCtrl), s.word(Save::specCtrl))))
+    }
 
     // The MSRs that VMLOAD and VMSAVE move, in the order of the block.
-    fn syscallMsrs → List<SyscallMsr × ℕ> { [SyscallMsr::star, SyscallMsr::lstar, SyscallMsr::cstar, SyscallMsr::fmask, SyscallMsr::kernelGsBase, SyscallMsr::sysenterCs, SyscallMsr::sysenterEsp, SyscallMsr::sysenterEip].zipIdx() }
+    fn syscallMsrs → List<SyscallMsr × ℕ> {
+        [SyscallMsr::star, SyscallMsr::lstar, SyscallMsr::cstar, SyscallMsr::fmask, SyscallMsr::kernelGsBase, SyscallMsr::sysenterCs, SyscallMsr::sysenterEsp, SyscallMsr::sysenterEip].zipIdx()
+    }
 
-    fn vmsaveSlots(r: Regs) → List<Vmcb::Slot> { ((List::flatMap(Vmcb::dataSlots, [(Save::fs, r.fs), (Save::gs, r.gs)]) ++ Vmcb::segmentSlots(Save::ldtr, r.ldtr, Vmcb::pack(r.ldtr.accessRights))) ++ Vmcb::segmentSlots(Save::tr, r.tr.toSystemSegment, Vmcb::pack(r.tr.accessRights))) ++ Vmcb::words(List::map(λ x => (Save::star + (8 * x.snd), SyscallMsr::read(r, x.fst)), syscallMsrs)) }
+    fn vmsaveSlots(r: Regs) → List<Vmcb::Slot> {
+        ((List::flatMap(Vmcb::dataSlots, [(Save::fs, r.fs), (Save::gs, r.gs)]) ++ Vmcb::segmentSlots(Save::ldtr, r.ldtr, Vmcb::pack(r.ldtr.accessRights))) ++ Vmcb::segmentSlots(Save::tr, r.tr.toSystemSegment, Vmcb::pack(r.tr.accessRights))) ++ Vmcb::words(List::map(λ x => (Save::star + (8 * x.snd), SyscallMsr::read(r, x.fst)), syscallMsrs))
+    }
 
     fn execVmsave(a: PAddr) → Sem(Unit) {
         let r <- Sem::regs;
@@ -165,7 +182,7 @@ namespace Vmcb {
             cstar => c.signExtend(x),
             kernelGsBase => c.signExtend(x),
             star => x,
-            _ => x & (Masks::high32.complement())
+            _ => x & (Masks::high32.complement()),
         }
     }
 
@@ -196,7 +213,7 @@ namespace SvmGuest {
     fn change(f: SvmGuest → SvmGuest, r: Regs) → Regs {
         match r.virt.mode {
             svmGuest(x) => r with { virt = r.virt with { mode = VirtMode::svmGuest(f(x)) } },
-            _ => r
+            _ => r,
         }
     }
 

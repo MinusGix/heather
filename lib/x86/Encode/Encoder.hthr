@@ -91,7 +91,7 @@ namespace Encoder {
             uintr(i) => i.uintrForms(),
             vmx(i) => Virtualization::vmxForms(i),
             svm(i) => Virtualization::svmForms(i),
-            confidential(i) => i.confidentialForms()
+            confidential(i) => i.confidentialForms(),
         }
     }
 
@@ -99,7 +99,8 @@ namespace Encoder {
     fn leastBytes(x: List<List<Byte>>) → Option<List<Byte>> {
         match x {
             [] => None,
-            [bytes, ..rest] => Some(Option::filter(λ other => blt(other.length(), bytes.length()), leastBytes(rest)).getD(bytes))
+            [bytes, ..rest] =>
+                Some(Option::filter(λ other => blt(other.length(), bytes.length()), leastBytes(rest)).getD(bytes)),
         }
     }
 }
@@ -107,15 +108,21 @@ namespace Encoder {
 namespace Form {
     // Forms that assemblers avoid outside 16-bit code: 16-bit MOVSXD and XBEGIN, and MOVQ with memory
     // through REX.W.
-    fn unusual(f: Form) → Bool { (beq(f.operands.size, Some(Size16To32::b16)) && (beq(f.opcode, 0x63) || f.variant.conditions.contains(When::modrm(0xF8)))) || (f.rm().isMemory() && f.variant.conditions.contains(When::w(WBit::size64)) && [0x0F6E, 0x0F7E].contains(f.opcode)) }
+    fn unusual(f: Form) → Bool {
+        (beq(f.operands.size, Some(Size16To32::b16)) && (beq(f.opcode, 0x63) || f.variant.conditions.contains(When::modrm(0xF8)))) || (f.rm().isMemory() && f.variant.conditions.contains(When::w(WBit::size64)) && [0x0F6E, 0x0F7E].contains(f.opcode))
+    }
 }
 
 namespace Encoder {
     // The shortest bytes, of a usual form if there is one.
-    fn best(write: Form → Option<List<Byte>>, fs: List<Form>) → Option<List<Byte>> { leastBytes(List::filterMap(write, List::filter(λ x => ! x.unusual(), fs))).or(leastBytes(List::filterMap(write, fs))) }
+    fn best(write: Form → Option<List<Byte>>, fs: List<Form>) → Option<List<Byte>> {
+        leastBytes(List::filterMap(write, List::filter(λ x => ! x.unusual(), fs))).or(leastBytes(List::filterMap(write, fs)))
+    }
 
     // Each form with each width of displacement. Bytes may repeat.
-    fn everyWidth(write: ℕ → Form → Option<List<Byte>>, fs: List<Form>) → List<List<Byte>> { List::flatMap(λ least => List::filterMap(write(least), fs), [0, 1, 2]) }
+    fn everyWidth(write: ℕ → Form → Option<List<Byte>>, fs: List<Form>) → List<List<Byte>> {
+        List::flatMap(λ least => List::filterMap(write(least), fs), [0, 1, 2])
+    }
 
     // The bytes of each form that the dialect allows, with each width of displacement. The list may
     // repeat bytes. Another dialect may decode them differently.

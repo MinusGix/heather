@@ -14,19 +14,29 @@ import x86::Std::List;
 fn Words(widths: List<ℕ>) → Sort {
     match widths {
         [] => Unit,
-        [n, ..rest] => Bits(n) × Words(rest)
+        [n, ..rest] => Bits(n) × Words(rest),
     }
 }
 
-theorem Made::same_as(widths: List<ℕ>, n: ℕ, f: Words(widths) → Bits(n)): Sigma(λ(g: Words(widths) → Bits(n)) => (x: Words(widths)) → g(x) = f(x)) { (f, λ _ => Refl()) }
+theorem Made::same_as(widths: List<ℕ>, n: ℕ, f: Words(widths) → Bits(n)):
+    Sigma(λ(g: Words(widths) → Bits(n)) => (x: Words(widths)) → g(x) = f(x))
+{
+    (f, λ _ => Refl())
+}
 
 namespace Made {
     // `f(x)`, folded.
-    fn by ({ widths: List<ℕ> }, { n: ℕ }, f: Words(widths) → Bits(n), x: Words(widths)) → Bits(n) { (same_as(widths, n, f)).fst(x) }
+    fn by ({ widths: List<ℕ> }, { n: ℕ }, f: Words(widths) → Bits(n), x: Words(widths)) → Bits(n) {
+        same_as(widths, n, f).fst(x)
+    }
 
-    theorem is({ widths: List<ℕ> }, { n: ℕ }, f: Words(widths) → Bits(n), x: Words(widths)): by (f, x) = f(x) { (same_as(widths, n, f)).snd(x) }
+    theorem is({ widths: List<ℕ> }, { n: ℕ }, f: Words(widths) → Bits(n), x: Words(widths)): by (f, x) = f(x) {
+        same_as(widths, n, f).snd(x)
+    }
 
     // For a function of one word. workaround: [[k1-projection-against-a-slice]]. `is` gives `f((x, ()))`, and the
     // kernel computes the word in it instead of seeing that it is `x`.
-    theorem one({ k, n: ℕ }, g: Bits(k) → Bits(n), x: Bits(k)): by (λ(x: Words([k])) => g(x.fst), (x, ())) = g(x) { is(λ(x: Words([k])) => g(x.fst), (x, ())) }
+    theorem one({ k, n: ℕ }, g: Bits(k) → Bits(n), x: Bits(k)): by (λ(x: Words([k])) => g(x.fst), (x, ())) = g(x) {
+        is(λ(x: Words([k])) => g(x.fst), (x, ()))
+    }
 }

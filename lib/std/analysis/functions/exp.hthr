@@ -17,29 +17,31 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
 
     // `exp(t) * exp(x + y - t)` doesn't change with `t`.
     theorem add(x, y: K): exp(x + y) ≈ exp(x) * exp(y) {
-        let rest: HasDeriv(λ t => exp(x + y - t), λ t => exp(x + y - t) * (0 - 1)) := HasDeriv::constant(x + y).sub(HasDeriv::id).chain(deriv);
-        have same: exp<K>(0) * exp(x + y - 0) ≈ exp(x) * exp(x + y - x) := deriv.mul(rest).constant_of_zero(λ t => by ring, 0, x);
+        let rest: HasDeriv(λ t => exp(x + y - t), λ t => exp(x + y - t) * (0 - 1)) :=
+            HasDeriv::constant(x + y).sub(HasDeriv::id).chain(deriv);
+        have same: exp<K>(0) * exp(x + y - 0) ≈ exp(x) * exp(x + y - x) :=
+            deriv.mul(rest).constant_of_zero(λ t => by ring, 0, x);
         calc {
             exp(x + y) ≈ 1 * exp(x + y - 0) := by linarith(congr((by ring: x + y ≈ x + y - 0))),
-            ≈ exp<K>(0) * exp(x + y - 0) := K.mul_congr(K.symm(zero), K.refl(_)),
-            ≈ exp(x) * exp(x + y - x) := same,
-            ≈ exp(x) * exp(y) := K.mul_congr(K.refl(_), congr(by ring)),
+            _ ≈ exp<K>(0) * exp(x + y - 0) := K.mul_congr(K.symm(zero), K.refl(_)),
+            _ ≈ exp(x) * exp(x + y - x) := same,
+            _ ≈ exp(x) * exp(y) := K.mul_congr(K.refl(_), congr(by ring)),
         }
     }
 
     theorem mul_neg(x: K): exp(x) * exp(-x) ≈ 1 {
         calc {
             exp(x) * exp(-x) ≈ exp(x + -x) := K.symm(add(x, -x)),
-            ≈ exp<K>(0) := congr(by ring),
-            ≈ 1 := zero,
+            _ ≈ exp<K>(0) := congr(by ring),
+            _ ≈ 1 := zero,
         }
     }
 
     theorem nonneg(x: K): 0 <= exp(x) {
         calc {
             0 <= exp(x / 2) * exp(x / 2) := K.square_nonneg(_),
-            ≈ exp(x / 2 + x / 2) := K.symm(add(_, _)),
-            ≈ exp(x) := congr(by ring),
+            _ ≈ exp(x / 2 + x / 2) := K.symm(add(_, _)),
+            _ ≈ exp(x) := congr(by ring),
         }
     }
 
@@ -74,10 +76,13 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
     }
 
     theorem lt_iff(x, y: K): exp(x) < exp(y) ↔ x < y {
-        ⟨λ h => {
-            have more: 0 < exp(y) * (y - x) := by linarith(above_tangent(y, x));
-            by linarith(K.pos_of_mul_pos(pos(y), more))
-        }, λ h => by linarith(above_tangent(x, y), K.mul_pos(pos(x), K.sub_pos(h)))⟩
+        ⟨
+            λ h => {
+                have more: 0 < exp(y) * (y - x) := by linarith(above_tangent(y, x));
+                by linarith(K.pos_of_mul_pos(pos(y), more))
+            },
+            λ h => by linarith(above_tangent(x, y), K.mul_pos(pos(x), K.sub_pos(h))),
+        ⟩
     }
 
     theorem le_iff(x, y: K): exp(x) <= exp(y) ↔ x <= y {
@@ -93,16 +98,21 @@ namespace exp<K: OrderedField + Archimedean + CauchyComplete> {
             0 => K.trans(congr(by ring), zero),
             m + 1 with (ih) => calc {
                 exp(K.of_nat(Succ(m)) * x) ≈ exp(K.of_nat(m) * x + x) := congr(by ring),
-                ≈ exp(K.of_nat(m) * x) * exp(x) := add(_, _),
-                ≈ exp(x) ^ m * exp(x) := K.mul_congr(ih, K.refl(_)),
+                _ ≈ exp(K.of_nat(m) * x) * exp(x) := add(_, _),
+                _ ≈ exp(x) ^ m * exp(x) := K.mul_congr(ih, K.refl(_)),
             },
         }
     }
 }
 
 // Near `0`, `exp(x)` is `1 + x` up to a square.
-theorem exp::near_line<K: OrderedField + Archimedean + CauchyComplete>({ x, r: K }, h: |x| <= r, hr: r <= 1): |exp(x) - (1 + x)| <= r ^ 2 {
-    have near: |partial_sum(exp_coef, 2, x) - exp(x)| <= 2 * exp_term(2, r) := exp_sum::close(exp_coef::small, h, by linarith(K.zero_lt_one));
+theorem exp::near_line<K: OrderedField + Archimedean + CauchyComplete>(
+    { x, r: K },
+    h: |x| <= r,
+    hr: r <= 1,
+): |exp(x) - (1 + x)| <= r ^ 2 {
+    have near: |partial_sum(exp_coef, 2, x) - exp(x)| <= 2 * exp_term(2, r) :=
+        exp_sum::close(exp_coef::small, h, by linarith(K.zero_lt_one));
     have line: partial_sum(exp_coef, 2, x) ≈ 1 + x := by ring(exp_term::step(x = x, 0));
     have square: 2 * exp_term(2, r) ≈ r ^ 2 := by ring(exp_term::step(x = r, 1), exp_term::step(x = r, 0));
     by linarith(near, line, square)
@@ -112,26 +122,29 @@ theorem exp::near_line<K: OrderedField + Archimedean + CauchyComplete>({ x, r: K
 theorem exp::one_le_four<K: OrderedField + Archimedean + CauchyComplete>: exp<K>(1) <= 4 {
     have ⟨h, two⟩ := (⟨K.one / 2, by ring⟩: ∃ h: K, h + h ≈ 1);
     have small: exp(h) <= 2 := {
-        have product: 0 <= exp(h) * (exp(-h) - (-h + 1)) := K.mul_nonneg(exp::nonneg(h), by linarith(exp::add_one_le(-h)));
+        have product: 0 <= exp(h) * (exp(-h) - (-h + 1)) :=
+            K.mul_nonneg(exp::nonneg(h), by linarith(exp::add_one_le(-h)));
         have share: exp(h) * h * 2 ≈ exp(h) := by ring(two);
         by linarith(product, share, exp::mul_neg(h))
     };
-    have square: 0 <= (2 - exp(h)) * (2 + exp(h)) := K.mul_nonneg(by linarith, by linarith(exp::nonneg(h), K.zero_lt_one));
+    have square: 0 <= (2 - exp(h)) * (2 + exp(h)) :=
+        K.mul_nonneg(by linarith, by linarith(exp::nonneg(h), K.zero_lt_one));
     by linarith(square, exp::add(h, h), exp::congr(two))
 }
 
-theorem exp::le_pow<K: OrderedField + Archimedean + CauchyComplete>({ x: K }, { m: ℕ }, h: x <= K.of_nat(m)): exp(x) <= 4 ^ m {
+theorem exp::le_pow<K: OrderedField + Archimedean + CauchyComplete>(
+    { x: K }, { m: ℕ },
+    h: x <= K.of_nat(m),
+): exp(x) <= 4 ^ m {
     have power: |exp<K>(1) ^ m| <= 4 ^ m := Bound::pow(by linarith(exp::one_le_four<K>, exp::nonneg<K>(1)), m);
     by linarith(power, exp::mul_nat(m, K.one), exp::le(h), exp::congr((by ring: K.of_nat(m) * 1 ≈ K.of_nat(m))))
 }
 
 theorem exp::steady<K: OrderedField + Archimedean + CauchyComplete>(
-    { x, y, e: K },
-    { m: ℕ },
+    { x, y, e: K }, { m: ℕ },
     hx: x <= K.of_nat(m),
     hy: y <= K.of_nat(m),
     h: |x - y| <= e,
-): |exp(x) - exp(y)| <= 4 ^ m * e
-{
+): |exp(x) - exp(y)| <= 4 ^ m * e {
     exp::deriv.steady(a = x - e, b = K.of_nat(m), K.pow_nonneg(by linarith(K.zero_lt_one), m), λ t ht => by linarith(le_pow(ht.right), exp::nonneg(t)), by linarith, by linarith, h)
 }

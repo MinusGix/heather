@@ -23,7 +23,9 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 
 namespace MmxMove {
-    fn resetTopFirst → Sem(Unit) { Sem::when((<- Sem::quirk(Quirk::mmxStoreResetsTopFirst)) && bne((<- Sem::startRegs).x87.status.top, bv(0, 3)), Sem::unlessShown(Choice::mmxFaultKeepsTop, Sem::persist(MmxOperand::resetTop))) }
+    fn resetTopFirst → Sem(Unit) {
+        Sem::when((<- Sem::quirk(Quirk::mmxStoreResetsTopFirst)) && bne((<- Sem::startRegs).x87.status.top, bv(0, 3)), Sem::unlessShown(Choice::mmxFaultKeepsTop, Sem::persist(MmxOperand::resetTop)))
+    }
 
     // Changes to x87 state that outlast a fault of the store.
     fn beforeStore(x: MmxMove) → Sem(Unit) {
@@ -31,7 +33,7 @@ namespace MmxMove {
             movToInt(_, mem(_), _) => resetTopFirst,
             movntq(_, _) => resetTopFirst,
             maskmovq(_, _, _, _) => Sem::unlessShown(Choice::maskmovqFaultKeepsX87, Sem::persist(MmxOperand::enterMmx)),
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
@@ -45,13 +47,17 @@ namespace MmxMove {
                 GprMem::write(size.size(), dst, Bits::zext(size.bits(), (<- MmxOperand::readMmx(src))))
             },
             movq(dst, src) => { MmxOperand::writeMmx(dst, (<- MmxOperand::readMmx(src))) },
-            movq2dq(dst, src) => { VecOperand::writeVec(Encoding::legacy, dst, Bits::zext(128, (<- MmxOperand::readMmx(src)))) },
+            movq2dq(dst, src) =>
+                { VecOperand::writeVec(Encoding::legacy, dst, Bits::zext(128, (<- MmxOperand::readMmx(src)))) },
             movdq2q(dst, src) => { MmxOperand::writeMmx(dst, (<- VecOperand::readVec(64, src))) },
             movntq(dst, src) => { SimdMove::streamTo(dst, (<- MmxOperand::readMmx(src))) },
-            pinsrw(dst, src, index) => { MmxOperand::writeMmx(dst, Lanes::setLaneAt(index.toNat(), (<- MmxOperand::readMmx(dst)), (<- MmxOperand::loadForMmx(GprMem::read(Size::b16, src))))) },
-            pextrw(dst, src, index) => { ReadWrite::writeGprZx(dst, Lanes::laneAt(16, index.toNat(), (<- MmxOperand::readMmx(src)))) },
+            pinsrw(dst, src, index) =>
+                { MmxOperand::writeMmx(dst, Lanes::setLaneAt(index.toNat(), (<- MmxOperand::readMmx(dst)), (<- MmxOperand::loadForMmx(GprMem::read(Size::b16, src))))) },
+            pextrw(dst, src, index) =>
+                { ReadWrite::writeGprZx(dst, Lanes::laneAt(16, index.toNat(), (<- MmxOperand::readMmx(src)))) },
             pmovmskb(dst, src) => { Registers::setGpr(dst, Packed::signBits(8, (<- MmxOperand::readMmx(src)))) },
-            maskmovq(seg, addressSize, src, mask) => { MaskedMove::streamSelectedBytes(seg, addressSize, (<- MmxOperand::readMmx(src)), (<- MmxOperand::readMmx(mask))) }
+            maskmovq(seg, addressSize, src, mask) =>
+                { MaskedMove::streamSelectedBytes(seg, addressSize, (<- MmxOperand::readMmx(src)), (<- MmxOperand::readMmx(mask))) },
         }
     }
 }

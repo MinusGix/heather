@@ -24,34 +24,46 @@ import x86::Std::Option;
 namespace Regs {
     fn takes(r: Regs, a: Apic, x: Arrival) → Bool { beq(Regs::route(r, a.preemptionTimer, x), Route::deliver) }
 
-    fn takesInterrupts(r: Regs, a: Apic) → Bool { Regs::interruptFlag(r) && beq(r.interruptShadow, InterruptShadow::none) && (! Regs::trapDue(r)) && takes(r, a, Arrival::interrupt) }
+    fn takesInterrupts(r: Regs, a: Apic) → Bool {
+        Regs::interruptFlag(r) && beq(r.interruptShadow, InterruptShadow::none) && (! Regs::trapDue(r)) && takes(r, a, Arrival::interrupt)
+    }
 
     // NMIs wait after a load of SS, and after STI except with FRED or in a guest.
-    fn delaysNmi(r: Regs) → Bool { beq(r.interruptShadow, InterruptShadow::movSs) || (beq(r.interruptShadow, InterruptShadow::sti) && (! r.cr4.fred) && (! Virt::inGuest(r.virt))) }
+    fn delaysNmi(r: Regs) → Bool {
+        beq(r.interruptShadow, InterruptShadow::movSs) || (beq(r.interruptShadow, InterruptShadow::sti) && (! r.cr4.fred) && (! r.virt.inGuest()))
+    }
 
-    fn takesNmi(r: Regs, a: Apic) → Bool { (! r.nmiBlocked) && (! delaysNmi(r)) && (! Regs::trapDue(r)) && takes(r, a, Arrival::nmi) }
+    fn takesNmi(r: Regs, a: Apic) → Bool {
+        (! r.nmiBlocked) && (! delaysNmi(r)) && (! Regs::trapDue(r)) && takes(r, a, Arrival::nmi)
+    }
 
-    fn takesUser(r: Regs, a: Apic) → Bool { r.cr4.uintr && r.uintr.uif && Regs::inUserMode(r) && Regs::in64BitMode(r) && bne(r.interruptShadow, InterruptShadow::movSs) && (! Regs::trapDue(r)) && takes(r, a, Arrival::user) }
+    fn takesUser(r: Regs, a: Apic) → Bool {
+        r.cr4.uintr && r.uintr.uif && Regs::inUserMode(r) && Regs::in64BitMode(r) && bne(r.interruptShadow, InterruptShadow::movSs) && (! Regs::trapDue(r)) && takes(r, a, Arrival::user)
+    }
 
-    fn masks(r: Regs, vector: Bits(8)) → Bool { Bits::ule(Apic::priorityClass(vector), r.cr8) }
+    fn masks(r: Regs, vector: Bits(8)) → Bool { Apic::priorityClass(vector).ule(r.cr8) }
 
     // The event is pending. Those that the controller does not hold always count.
     fn arrived(r: Regs, a: Apic, z: Arrival) → Bool {
         match z {
             init => a.initPending,
-            sipi => Option::isSome(a.sipiVector),
+            sipi => a.sipiVector.isSome(),
             nmi => a.nmiPending,
-            interrupt => Option::isSome(a.extIntPending) || (Apic::raced(a) && Option::all(masks(r), Apic::deliverable(a))) || Option::any(λ v => (! masks(r, v)) && (! Regs::postedBy(r, v)), Apic::deliverable(a)),
+            interrupt =>
+                a.extIntPending.isSome() || (a.raced() && Option::all(masks(r), a.deliverable())) || Option::any(λ v => (! masks(r, v)) && (! Regs::postedBy(r, v)), a.deliverable()),
             preemption => beq(a.preemptionTimer, PreemptionTimer::expired),
-            doorbell => if Virt::inVmxGuest(r.virt) { Option::any(λ v => (! masks(r, v)) && Regs::postedBy(r, v), Apic::deliverable(a)) } else { a.doorbell },
+            doorbell =>
+                if r.virt.inVmxGuest() { Option::any(λ v => (! masks(r, v)) && Regs::postedBy(r, v), a.deliverable()) } else { a.doorbell },
             user => true,
             virtualNmi => true,
-            owed => true
+            owed => true,
         }
     }
 
     // The event is there, and guest mode decides what it does.
-    fn diverts(r: Regs, a: Apic, x: Arrival) → Bool { beq(Regs::route(r, a.preemptionTimer, x), Route::divert) && arrived(r, a, x) }
+    fn diverts(r: Regs, a: Apic, x: Arrival) → Bool {
+        beq(Regs::route(r, a.preemptionTimer, x), Route::divert) && arrived(r, a, x)
+    }
 }
 
 inductive Accepted {
@@ -65,22 +77,22 @@ inductive Accepted {
     // Start a waiting processor at a page of low memory.
     sipi(page: Bits(8)),
     // Let guest mode handle the event.
-    diverted(x: Arrival)
+    diverted(x: Arrival),
 }
 
 // What a processor may take, with its controller afterwards.
 inductive Accept(p: Profile, r: Regs, a: Apic): Accepted → Apic → Sort {
-    external(vector: Bits(8), ready: Regs::takesInterrupts(r, a), highest: Apic::deliverable(a) = Some(vector), unmasked: Regs::masks(r, vector) = false): Accept(p, r, a, Accepted::deliver(Interrupt::external(vector)), Apic::dispatch(a, vector)),
+    external(vector: Bits(8), ready: Regs::takesInterrupts(r, a), highest: a.deliverable() = Some(vector), unmasked: Regs::masks(r, vector) = false): Accept(p, r, a, Accepted::deliver(Interrupt::external(vector)), a.dispatch(vector)),
     // A vector of the same class that was offered earlier goes first.
-    earlier(top, vector: Bits(8), allowed: Profile::allows(p, Choice::earlierVectorFirst), ready: Regs::takesInterrupts(r, a), highest: Apic::deliverable(a) = Some(top), unmasked: Regs::masks(r, top) = false, sameClass: beq(Apic::priorityClass(vector), Apic::priorityClass(top)), offered: Bits::bit(a.irr & a.offered, Bits::toNat(vector))): Accept(p, r, a, Accepted::deliver(Interrupt::external(vector)), Apic::dispatch(a, vector)),
+    earlier(top, vector: Bits(8), allowed: p.allows(Choice::earlierVectorFirst), ready: Regs::takesInterrupts(r, a), highest: a.deliverable() = Some(top), unmasked: Regs::masks(r, top) = false, sameClass: beq(Apic::priorityClass(vector), Apic::priorityClass(top)), offered: Bits::bit(a.irr & a.offered, vector.toNat())): Accept(p, r, a, Accepted::deliver(Interrupt::external(vector)), a.dispatch(vector)),
     // A new priority masked an interrupt that was already signalled, or INIT dropped it.
-    spurious(ready: Regs::takesInterrupts(r, a), masked: Option::all(Regs::masks(r), Apic::deliverable(a)), raced: Apic::raced(a)): Accept(p, r, a, Accepted::deliver(Interrupt::external(a.spuriousVector)), a with { priorityRaced = false }),
+    spurious(ready: Regs::takesInterrupts(r, a), masked: Option::all(Regs::masks(r), a.deliverable()), raced: a.raced()): Accept(p, r, a, Accepted::deliver(Interrupt::external(a.spuriousVector)), a with { priorityRaced = false }),
     // From an external controller (ExtINT). CR8 does not apply.
     extInt(vector: Bits(8), ready: Regs::takesInterrupts(r, a), pending: a.extIntPending = Some(vector)): Accept(p, r, a, Accepted::deliver(Interrupt::external(vector)), a with { extIntPending = None }),
-    nmi(ready: Regs::takesNmi(r, a), pending: a.nmiPending): Accept(p, r, a, Accepted::deliver(Interrupt::nmi(a.nmiSources)), Apic::afterNmi(a)),
-    user(ready: Regs::takesUser(r, a), pending: Uintr::pending(r.uintr)): Accept(p, r, a, Accepted::user, a),
-    init(ready: Regs::takes(r, a, Arrival::init), pending: a.initPending): Accept(p, r, a, Accepted::init, Apic::afterInit(a)),
-    ignoredInit(ready: Regs::takes(r, a, Arrival::init), bare: Virt::isBare(r.virt), inside: r.nmiBlocked, pending: a.initPending): Accept(p, r, a, Accepted::ignoredInit, a with { initPending = false }),
+    nmi(ready: Regs::takesNmi(r, a), pending: a.nmiPending): Accept(p, r, a, Accepted::deliver(Interrupt::nmi(a.nmiSources)), a.afterNmi()),
+    user(ready: Regs::takesUser(r, a), pending: r.uintr.pending()): Accept(p, r, a, Accepted::user, a),
+    init(ready: Regs::takes(r, a, Arrival::init), pending: a.initPending): Accept(p, r, a, Accepted::init, a.afterInit()),
+    ignoredInit(ready: Regs::takes(r, a, Arrival::init), bare: r.virt.isBare(), inside: r.nmiBlocked, pending: a.initPending): Accept(p, r, a, Accepted::ignoredInit, a with { initPending = false }),
     sipi(page: Bits(8), ready: Regs::takes(r, a, Arrival::sipi), received: a.sipiVector = Some(page), initialized: a.initPending = false): Accept(p, r, a, Accepted::sipi(page), a),
-    diverted(x: Arrival, diverts: Regs::diverts(r, a, x)): Accept(p, r, a, Accepted::diverted(x), a)
+    diverted(x: Arrival, diverts: Regs::diverts(r, a, x)): Accept(p, r, a, Accepted::diverted(x), a),
 }

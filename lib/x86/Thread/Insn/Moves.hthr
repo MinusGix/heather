@@ -62,32 +62,49 @@ import x86::Thread::Recipe;
 import x86::Thread::Insn::Recipes;
 
 namespace Follows {
-    theorem mov(cx: Running, sz: Size, p: TwoOperands(sz)): Follows(cx, false, true, Move::mov(sz, p).run(), λ u => Act::move(u, Move::mov(sz, p))) { then(cx := cx, a := false, b := false, c := true, p.readRight(), λ x => p.left().write(x), Act::readRight(p), λ x _ => Act::writeRegMem(p.left(), x), read_right(cx, p), λ x => write_reg_mem(cx, p.left(), x)) }
+    theorem mov(cx: Running, sz: Size, p: TwoOperands(sz)):
+        Follows(cx, false, true, Move::mov(sz, p).run(), λ u => Act::move(u, Move::mov(sz, p)))
+    {
+        then(cx := cx, a := false, b := false, c := true, p.readRight(), λ x => p.left().write(x), Act::readRight(p), λ x _ => Act::writeRegMem(p.left(), x), read_right(cx, p), λ x => write_reg_mem(cx, p.left(), x))
+    }
 
-    theorem extend(cx: Running, sign: Sign, size: Size16Up, dst: Gpr, from: Size32Down, src: RegMem(from.size())): Follows(cx, false, false, Move::extend(sign, size, dst, from, src).run(), λ u => Act::move(u, Move::extend(sign, size, dst, from, src))) {
+    theorem extend(cx: Running, sign: Sign, size: Size16Up, dst: Gpr, from: Size32Down, src: RegMem(from.size())):
+        Follows(cx, false, false, Move::extend(sign, size, dst, from, src).run(), λ u => Act::move(u, Move::extend(sign, size, dst, from, src)))
+    {
         let value := λ(x: Bits(from.size().bits())) => Sign::extend(size.bits(), x, sign);
         then(cx := cx, a := false, b := false, c := false, src.read(), λ x => ReadWrite::writeGpr(size.size(), dst, value(x)), Act::readRegMem(src), λ x _ => Act::writeGpr(size.size(), dst, value(x)), read_reg_mem(cx, src), λ x => write_gpr(cx := cx, b := false, size.size(), dst, value(x)))
     }
 
-    theorem cwd(cx: Running, size: Size16Up): Follows(cx, false, false, Move::cwd(size).run(), λ u => Act::move(u, Move::cwd(size))) {
+    theorem cwd(cx: Running, size: Size16Up):
+        Follows(cx, false, false, Move::cwd(size).run(), λ u => Act::move(u, Move::cwd(size)))
+    {
         let value := λ(x: Bits(size.size().bits())) => x.sshiftRight(size.bits());
         then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(size.size(), Gpr::rax), λ x => ReadWrite::writeGpr(size.size(), Gpr::rdx, value(x)), Act::readGpr(size.size(), Gpr::rax), λ x _ => Act::writeGpr(size.size(), Gpr::rdx, value(x)), read_gpr(cx := cx, b := false, size.size(), Gpr::rax), λ x => write_gpr(cx := cx, b := false, size.size(), Gpr::rdx, value(x)))
     }
 
-    theorem lea(cx: Running, size: Size16Up, dst: Gpr, src: Address): Follows(cx, false, false, Move::lea(size, dst, src).run(), λ u => Act::move(u, Move::lea(size, dst, src))) {
-        have part: (x: Bits(64)) → Bits::zext(size.bits(), x) = Act::low(size.size(), x) := λ x => low_part(size.size(), x);
+    theorem lea(cx: Running, size: Size16Up, dst: Gpr, src: Address):
+        Follows(cx, false, false, Move::lea(size, dst, src).run(), λ u => Act::move(u, Move::lea(size, dst, src)))
+    {
+        have part: (x: Bits(64)) → Bits::zext(size.bits(), x) = Act::low(size.size(), x) :=
+            λ x => low_part(size.size(), x);
         then(cx := cx, a := false, b := false, c := false, ReadWrite::effectiveAddress(src), λ x => ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), x)), Act::offset(src), λ x _ => Act::writeGpr(size.size(), dst, Act::low(size.size(), x)), offset(cx := cx, b := false, src), λ x => eq_subst_r(λ(y: Bits(size.bits())) => Follows(cx, false, false, ReadWrite::writeGpr(size.size(), dst, Bits::zext(size.bits(), x)), λ _ => Act::writeGpr(size.size(), dst, y)), part(x), write_gpr(cx := cx, b := false, size.size(), dst, Bits::zext(size.bits(), x))))
     }
 
-    theorem cmov_reads(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(size.size()), taken: Bool): Follows(cx, false, false, ReadWrite::readGpr(size.size(), dst).bind(λ old => src.read().bind(λ new => ReadWrite::writeGpr(size.size(), dst, if taken { new } else { old }))), λ _ => Act::readGpr(size.size(), dst).bind(λ old => Act::readRegMem(src).bind(λ new => Act::writeGpr(size.size(), dst, if taken { new } else { old })))) {
+    theorem cmov_reads(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(size.size()), taken: Bool):
+        Follows(cx, false, false, ReadWrite::readGpr(size.size(), dst).bind(λ old => src.read().bind(λ new => ReadWrite::writeGpr(size.size(), dst, if taken { new } else { old }))), λ _ => Act::readGpr(size.size(), dst).bind(λ old => Act::readRegMem(src).bind(λ new => Act::writeGpr(size.size(), dst, if taken { new } else { old }))))
+    {
         let sz := size.size();
-        let read := λ(old: Bits(sz.bits())) => src.read().bind(λ new => ReadWrite::writeGpr(sz, dst, if taken { new } else { old }));
-        let does := λ(old: Bits(sz.bits())) => Act::readRegMem(src).bind(λ new => Act::writeGpr(sz, dst, if taken { new } else { old }));
+        let read :=
+            λ(old: Bits(sz.bits())) => src.read().bind(λ new => ReadWrite::writeGpr(sz, dst, if taken { new } else { old }));
+        let does :=
+            λ(old: Bits(sz.bits())) => Act::readRegMem(src).bind(λ new => Act::writeGpr(sz, dst, if taken { new } else { old }));
         then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), read, Act::readGpr(sz, dst), λ old _ => does(old), read_gpr(cx := cx, b := false, sz, dst), λ old => then(cx := cx, a := false, b := false, c := false, src.read(), λ new => ReadWrite::writeGpr(sz, dst, if taken { new } else { old }), Act::readRegMem(src), λ new _ => Act::writeGpr(sz, dst, if taken { new } else { old }), read_reg_mem(cx, src), λ new => write_gpr(cx := cx, b := false, sz, dst, _)))
     }
 
     // CMOVcc once the condition is known. The processor may skip the read if it fails.
-    theorem cmov_known(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(size.size()), taken: Bool): Follows(cx, false, false, Sem::bind(if taken { Sem::pure(false) } else { Sem::shows(Choice::cmovSkipsLoad) }, λ skip => ReadWrite::readGpr(size.size(), dst).bind(λ old => Sem::bind(if skip { Sem::pure(old) } else { src.read() }, λ new => ReadWrite::writeGpr(size.size(), dst, if taken { new } else { old })))), λ _ => Act::readGpr(size.size(), dst).bind(λ old => Act::readRegMem(src).bind(λ new => Act::writeGpr(size.size(), dst, if taken { new } else { old })))) {
+    theorem cmov_known(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(size.size()), taken: Bool):
+        Follows(cx, false, false, Sem::bind(if taken { Sem::pure(false) } else { Sem::shows(Choice::cmovSkipsLoad) }, λ skip => ReadWrite::readGpr(size.size(), dst).bind(λ old => Sem::bind(if skip { Sem::pure(old) } else { src.read() }, λ new => ReadWrite::writeGpr(size.size(), dst, if taken { new } else { old })))), λ _ => Act::readGpr(size.size(), dst).bind(λ old => Act::readRegMem(src).bind(λ new => Act::writeGpr(size.size(), dst, if taken { new } else { old }))))
+    {
         let sz := size.size();
         match taken {
             true => cmov_reads(cx, size, dst, src, true),
@@ -96,42 +113,65 @@ namespace Follows {
                 true => {
                     let code := ReadWrite::readGpr(sz, dst).bind(λ old => ReadWrite::writeGpr(sz, dst, old));
                     let once := Act::readGpr(sz, dst).bind(λ old => Act::writeGpr(sz, dst, old));
-                    let long := Act::readGpr(sz, dst).bind(λ old => Act::readRegMem(src).bind(λ _ => Act::writeGpr(sz, dst, old)));
-                    let v' := (Act::readGpr(sz, dst)(v)).view;
-                    let old := (Act::readGpr(sz, dst)(v)).value;
+                    let long :=
+                        Act::readGpr(sz, dst).bind(λ old => Act::readRegMem(src).bind(λ _ => Act::writeGpr(sz, dst, old)));
+                    let v' := Act::readGpr(sz, dst)(v).view;
+                    let old := Act::readGpr(sz, dst)(v).value;
                     let write := Act::writeGpr(sz, dst, old);
-                    have same: (Act::readRegMem(src)(v')).view = v' := reg_mem_view(src, v');
-                    have h: From(cx, false, false, v, code, λ _ => once) := then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), λ old => ReadWrite::writeGpr(sz, dst, old), Act::readGpr(sz, dst), λ old _ => Act::writeGpr(sz, dst, old), read_gpr(cx := cx, b := false, sz, dst), λ old => write_gpr(cx := cx, b := false, sz, dst, old))(v);
-                    covered_from(cx := cx, a := false, b := false, v, code, λ _ => once, λ _ => long, λ _ => covers(once(v), long(v), map_eq(λ(w: View) => (write(w)).value, _, _, same), map_eq(λ(w: View) => (write(w)).view, _, _, same), λ met => {
-                        let s := each_append((Act::readGpr(sz, dst)(v)).needs, _, met);
-                        let t := each_append((Act::readRegMem(src)(v')).needs, _, s.snd);
-                        each_join((Act::readGpr(sz, dst)(v)).needs, (write(v')).needs, s.fst, eq_subst_r(λ(w: View) => Meets(cx.own, (write(w)).needs), same, t.snd))
-                    }), h)
-                }
-            })
+                    have same: Act::readRegMem(src)(v').view = v' := reg_mem_view(src, v');
+                    have h: From(cx, false, false, v, code, λ _ => once) :=
+                        then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), λ old => ReadWrite::writeGpr(sz, dst, old), Act::readGpr(sz, dst), λ old _ => Act::writeGpr(sz, dst, old), read_gpr(cx := cx, b := false, sz, dst), λ old => write_gpr(cx := cx, b := false, sz, dst, old))(v);
+                    covered_from(
+                        cx := cx,
+                        a := false,
+                        b := false,
+                        v,
+                        code,
+                        λ _ => once,
+                        λ _ => long,
+                        λ _ => covers(once(v), long(v), map_eq(λ(w: View) => write(w).value, _, _, same), map_eq(λ(w: View) => write(w).view, _, _, same), λ met => {
+                            let s := each_append(Act::readGpr(sz, dst)(v).needs, _, met);
+                            let t := each_append(Act::readRegMem(src)(v').needs, _, s.snd);
+                            each_join(Act::readGpr(sz, dst)(v).needs, write(v').needs, s.fst, eq_subst_r(λ(w: View) => Meets(cx.own, write(w).needs), same, t.snd))
+                        }),
+                        h,
+                    )
+                },
+            }),
         }
     }
 
-    theorem cmov(cx: Running, cond: Cond, size: Size16Up, dst: Gpr, src: RegMem(size.size())): Follows(cx, false, false, Move::cmovcc(cond, size, Ndd::inPlace(dst), src).run(), λ u => Act::move(u, Move::cmovcc(cond, size, Ndd::inPlace(dst), src))) {
+    theorem cmov(cx: Running, cond: Cond, size: Size16Up, dst: Gpr, src: RegMem(size.size())):
+        Follows(cx, false, false, Move::cmovcc(cond, size, Ndd::inPlace(dst), src).run(), λ u => Act::move(u, Move::cmovcc(cond, size, Ndd::inPlace(dst), src)))
+    {
         let sz := size.size();
-        let code := λ(taken: Bool) => Sem::bind(if taken { Sem::pure(false) } else { Sem::shows(Choice::cmovSkipsLoad) }, λ skip => ReadWrite::readGpr(sz, dst).bind(λ old => Sem::bind(if skip { Sem::pure(old) } else { src.read() }, λ new => ReadWrite::writeGpr(sz, dst, if taken { new } else { old }))));
-        let does := λ(taken: Bool) => Act::readGpr(sz, dst).bind(λ old => Act::readRegMem(src).bind(λ new => Act::writeGpr(sz, dst, if taken { new } else { old })));
+        let code :=
+            λ(taken: Bool) => Sem::bind(if taken { Sem::pure(false) } else { Sem::shows(Choice::cmovSkipsLoad) }, λ skip => ReadWrite::readGpr(sz, dst).bind(λ old => Sem::bind(if skip { Sem::pure(old) } else { src.read() }, λ new => ReadWrite::writeGpr(sz, dst, if taken { new } else { old }))));
+        let does :=
+            λ(taken: Bool) => Act::readGpr(sz, dst).bind(λ old => Act::readRegMem(src).bind(λ new => Act::writeGpr(sz, dst, if taken { new } else { old })));
         λ v => with_flags(cx := cx, a := false, c := false, λ f => code(Cond::holds(f, cond)), λ f _ => does(Cond::holds(f, cond)), v, cmov_known(cx, size, dst, src, Cond::holds(v.flags, cond))(v))
     }
 
-    theorem move(cx: Running, i: Move, v: View, keeps: Stays(cx, Instr::move(i).savesFlags(), Instr::move(i).tears(), λ u => Act::move(u, i), v)): From(cx, false, true, v, i.run(), λ u => Act::move(u, i)) {
-        have loads: (i: Move) → Follows(cx, false, false, i.run(), λ u => Act::move(u, i)) → From(cx, false, true, v, i.run(), λ u => Act::move(u, i)) := λ i h => later(cx := cx, a := false, code := i.run(), x := λ u => Act::move(u, i), h)(v);
+    theorem move(
+        cx: Running, i: Move, v: View,
+        keeps: Stays(cx, Instr::move(i).savesFlags(), Instr::move(i).tears(), λ u => Act::move(u, i), v),
+    ): From(cx, false, true, v, i.run(), λ u => Act::move(u, i)) {
+        have loads: (i: Move) → Follows(cx, false, false, i.run(), λ u => Act::move(u, i)) → From(cx, false, true, v, i.run(), λ u => Act::move(u, i)) :=
+            λ i h => later(cx := cx, a := false, code := i.run(), x := λ u => Act::move(u, i), h)(v);
         match i {
             mov(sz, p) => mov(cx, sz, p)(v),
-            extend(sign, size, dst, from, src) => loads(Move::extend(sign, size, dst, from, src), extend(cx, sign, size, dst, from, src)),
+            extend(sign, size, dst, from, src) =>
+                loads(Move::extend(sign, size, dst, from, src), extend(cx, sign, size, dst, from, src)),
             cwd(size) => loads(Move::cwd(size), cwd(cx, size)),
             lea(size, dst, src) => loads(Move::lea(size, dst, src), lea(cx, size, dst, src)),
             cmovcc(cond, size, d, src) => match d {
                 inPlace(dst) => loads(Move::cmovcc(cond, size, Ndd::inPlace(dst), src), cmov(cx, cond, size, dst, src)),
-                into(dst, r) => never(cx := cx, a := false, b := true, Move::cmovcc(cond, size, Ndd::into(dst, r), src).run(), ())(v)
+                into(dst, r) =>
+                    never(cx := cx, a := false, b := true, Move::cmovcc(cond, size, Ndd::into(dst, r), src).run(), ())(v),
             },
             nop => loads(Move::nop, pure(cx := cx, b := false, ())),
-            _ => described(cx, i.run(), i.recipe(), Move::recipe_runs(i), Instr::recipe_fits(Instr::move(i)), v, keeps)
+            _ =>
+                described(cx, i.run(), i.recipe(), Move::recipe_runs(i), Instr::recipe_fits(Instr::move(i)), v, keeps),
         }
     }
 }

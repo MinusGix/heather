@@ -21,20 +21,18 @@ theorem tally_stop(i, s: ℕ, h: ¬(0 < i)): tally(i, s) = s {
 fn count<A>(xs: List<A>) → ℕ {
     match xs {
         [] => 0,
-        [_, ..rest] with (n) => n + 1
+        [_, ..rest] with (n) => n + 1,
     }
 }
 
 fn in_pairs<A>(xs: List<A>) → List<A × A> decreases count(xs) {
     match xs {
         [a, b, ..rest] => [(a, b), ..in_pairs(rest)],
-        _ => []
+        _ => [],
     }
 }
 
-theorem in_pairs_two<A>(a, b: A, rest: List<A>):
-    in_pairs([a, b, ..rest]) = [(a, b), ..in_pairs(rest)]
-{
+theorem in_pairs_two<A>(a, b: A, rest: List<A>): in_pairs([a, b, ..rest]) = [(a, b), ..in_pairs(rest)] {
     in_pairs_eq([a, b, ..rest])
 }
 
@@ -65,7 +63,9 @@ fn within<P>(n: ℕ, inst d: Decide<P>) → ℕ decreases n {
 }
 
 fn nest(n: ℕ) → ℕ decreases n {
-    if n == 0 { 0 } else {
+    if n == 0 {
+        0
+    } else {
         let inner := nest(n - 1);
         if inner < n { nest(inner) } else { inner }
     }

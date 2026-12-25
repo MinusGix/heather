@@ -16,7 +16,13 @@ It never says which instructions there are.
 heather processor
 ```
 
-This runs the loops for four seconds and writes `processor.toml`. It needs no compiler, since Heather puts the program together from the bytes. Then one can look at it, or give it to the model: `scripts/clock --processor processor.toml`.
+This runs the loops for four seconds and writes `processor.toml`. It needs no compiler, since Heather puts the program together from the bytes. A project that has this under `[build]` in its `heather.toml` is compiled by it:
+
+```toml
+processor = "processor.toml"
+```
+
+`heather build --processor zen3` does the same once. Without either it is `golden_cove`, the same on every computer, and the report says which it was. **No choice of the compiler rests on it yet:** [the first ones](../issues/optimizer-infers-from-a-processor-model.md) are still to come.
 
 **It finds a processor that it doesn't know.** On an Intel Xeon with Golden Cove, begun as `zen3`, it changed 4 additions in a cycle to 5, 4 cycles for a load to 5, 1 cycle for `popcnt` to 3, and so on. In the end all numbers of `Speeds` were those that had been found by hand, but for a wrong guess (18 cycles and 20). It did so three times out of three.
 

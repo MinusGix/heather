@@ -39,5 +39,14 @@ namespace Machine {
     // INIT on every processor: `boot` starts at the reset address and the others wait for a startup
     // signal. `regs` gives what INIT keeps. The first fetch is stuck if CR0.CD is set, as at power-on,
     // or if the reset address is not RAM, as on real boards. SDM 3A 11.4 and 12.1, APM 2 14.1.
-    fn reset({ n: ℕ }, cfg: Config(n), boot: Fin(n), regs: Fin(n) → Regs, contents: Contents, platform: Platform(n)) → X86Machine(n) { Machine(processors = Table::ofFn(λ i => Processor::reset(cfg.cpu(i), beq(i, boot), regs(i))), mem = Memory::initial(contents), platform = platform with { inFlight = [], shootdowns = [] }) }
+    fn reset(
+        { n: ℕ },
+        cfg: Config(n),
+        boot: Fin(n),
+        regs: Fin(n) → Regs,
+        contents: Contents,
+        platform: Platform(n),
+    ) → X86Machine(n) {
+        Machine(processors = Table::ofFn(λ i => Processor::reset(cfg.cpu(i), beq(i, boot), regs(i))), mem = Memory::initial(contents), platform = platform with { inFlight = [], shootdowns = [] })
+    }
 }

@@ -17,18 +17,22 @@ import x86::Syntax::Operand;
 
 namespace Address {
     // The low bits of v, if extending their sign gives it back.
-    fn signedBytes({ n: ℕ }, bits: ℕ, v: Bits(n)) → Option<List<Byte>> { if beq(Bits::zext(n, Bits::sext(64, Bits::zext(bits, v))), v) { Some(Bits::zext(bits, v).toBytes()) } else { None } }
+    fn signedBytes({ n: ℕ }, bits: ℕ, v: Bits(n)) → Option<List<Byte>> {
+        if beq(Bits::zext(n, Bits::sext(64, Bits::zext(bits, v))), v) { Some(Bits::zext(bits, v).toBytes()) } else { None }
+    }
 }
 
 // The `mod` and `rm` fields of ModRM, and the bytes after it.
 record RmBytes {
     modBits: ℕ,
     rm: ℕ,
-    rest: List<Byte>
+    rest: List<Byte>,
 }
 
 namespace Address {
-    fn modrmBytes(reg: ℕ, rm: RmBytes) → List<Byte> { [Prefixes::byte((64 * rm.modBits) + (8 * (reg % 8)) + rm.rm), ..rm.rest] }
+    fn modrmBytes(reg: ℕ, rm: RmBytes) → List<Byte> {
+        [Prefixes::byte((64 * rm.modBits) + (8 * (reg % 8)) + rm.rm), ..rm.rest]
+    }
 }
 
 // How to write an address.
@@ -37,7 +41,7 @@ record Writing {
     dispUnit: ℕ,
     // The least value of `mod`.
     least: ℕ,
-    sib: Bool
+    sib: Bool,
 }
 
 namespace Address {
@@ -47,7 +51,9 @@ namespace Address {
         if beq(least, 0) && beq(disp, bv(0, 64)) { Some(RmBytes(modBits = 0, rm = rm, rest = sib)) } else if blt(least, 2) && beq(Bits::sext(64, short) * Bits::ofNat(64, unit), disp) { Some(RmBytes(modBits = 1, rm = rm, rest = sib ++ [short])) } else { Option::map(λ bytes => RmBytes(modBits = 2, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp)) }
     }
 
-    fn baseless(rm: ℕ, sib: List<Byte>, bits: ℕ, disp: Bits(64)) → Option<RmBytes> { Option::map(λ bytes => RmBytes(modBits = 0, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp)) }
+    fn baseless(rm: ℕ, sib: List<Byte>, bits: ℕ, disp: Bits(64)) → Option<RmBytes> {
+        Option::map(λ bytes => RmBytes(modBits = 0, rm = rm, rest = sib ++ bytes), signedBytes(bits, disp))
+    }
 
     fn rm16(x: Gpr, y: Option<Gpr>) → Option<ℕ> {
         match (x, y) {
@@ -59,15 +65,16 @@ namespace Address {
             (rdi, None) => Some(5),
             (rbp, None) => Some(6),
             (rbx, None) => Some(7),
-            (_, _) => None
+            (_, _) => None,
         }
     }
 
     fn address16(how: Writing, disp: Bits(64), z: AddrOrigin) → Option<RmBytes> {
         match z {
             regs(None, None) => baseless(6, [], 16, disp),
-            regs(Some(base), index) => if Option::any(λ i => bne(i.scale.shift(), 0), index) { None } else { rm16(base, Option::map(λ x => x.reg, index)).bind(λ rm => displaced(rm, [], max(how.least, Prefixes::flag(beq(rm, 6))), how.dispUnit, 16, disp)) },
-            _ => None
+            regs(Some(base), index) =>
+                if Option::any(λ i => bne(i.scale.shift(), 0), index) { None } else { rm16(base, Option::map(λ x => x.reg, index)).bind(λ rm => displaced(rm, [], max(how.least, Prefixes::flag(beq(rm, 6))), how.dispUnit, 16, disp)) },
+            _ => None,
         }
     }
 
@@ -78,7 +85,7 @@ namespace Address {
             Some(base) => {
                 let low := base.number() % 8;
                 displaced(4, [Prefixes::byte((64 * scale.shift()) + (8 * (index % 8)) + low)], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp)
-            }
+            },
         }
     }
 
@@ -86,28 +93,32 @@ namespace Address {
     fn address32(long: Bool, how: Writing, disp: Bits(64), u: AddrOrigin) → Option<RmBytes> {
         match u {
             rip => if long && (! how.sib) { baseless(5, [], 32, disp) } else { None },
-            regs(base, Some(i)) => if beq(i.reg, Gpr::rsp) { None } else { withSib(how, i.scale, i.reg.number(), disp, base) },
-            regs(None, None) => if long || how.sib { withSib(how, Scale::x1, 4, disp, None) } else { baseless(5, [], 32, disp) },
+            regs(base, Some(i)) =>
+                if beq(i.reg, Gpr::rsp) { None } else { withSib(how, i.scale, i.reg.number(), disp, base) },
+            regs(None, None) =>
+                if long || how.sib { withSib(how, Scale::x1, 4, disp, None) } else { baseless(5, [], 32, disp) },
             regs(Some(base), None) => {
                 let low := base.number() % 8;
                 if beq(low, 4) || how.sib { withSib(how, Scale::x1, 4, disp, Some(base)) } else { displaced(low, [], max(how.least, Prefixes::flag(beq(low, 5))), how.dispUnit, 32, disp) }
-            }
+            },
         }
     }
 
-    fn addressBytes(long: Bool, size: Size16Up, how: Writing, disp: Bits(64), origin: AddrOrigin) → Option<RmBytes> { if beq(size, Size16Up::b16) { address16(how, disp, origin) } else { address32(long, how, disp, origin) } }
+    fn addressBytes(long: Bool, size: Size16Up, how: Writing, disp: Bits(64), origin: AddrOrigin) → Option<RmBytes> {
+        if beq(size, Size16Up::b16) { address16(how, disp, origin) } else { address32(long, how, disp, origin) }
+    }
 
     fn baseOf(x: AddrOrigin) → Option<Gpr> {
         match x {
             rip => None,
-            regs(base, _) => base
+            regs(base, _) => base,
         }
     }
 
     fn indexOf(x: AddrOrigin) → Option<Gpr> {
         match x {
             rip => None,
-            regs(_, index) => Option::map(λ x => x.reg, index)
+            regs(_, index) => Option::map(λ x => x.reg, index),
         }
     }
 }

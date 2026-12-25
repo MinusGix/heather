@@ -5,7 +5,7 @@ import std::num::nat;
 fn layout_code(pieces: List<List<BitVec(8)>>, last: List<BitVec(8)>) → List<BitVec(8)> {
     match pieces {
         [] => last,
-        [piece, ..rest] with (ih) => piece ++ ih
+        [piece, ..rest] with (ih) => piece ++ ih,
     }
 }
 
@@ -13,11 +13,11 @@ fn layout_piece(pieces: List<List<BitVec(8)>>, last: List<BitVec(8)>, i: ℕ) �
     match pieces generalizing (i) {
         [] => match i {
             0 => last,
-            _ + 1 => []
+            _ + 1 => [],
         },
         [piece, ..rest] with (ih) => match i {
             0 => piece,
-            k + 1 => ih(k)
+            k + 1 => ih(k),
         },
     }
 }
@@ -27,7 +27,7 @@ fn layout_at(at: ℕ, lens: List<ℕ>, i: ℕ) → ℕ {
         0 => at,
         k + 1 with (ih) => match lens {
             [] => at,
-            [size, ..rest] => ih(at + size, rest)
+            [size, ..rest] => ih(at + size, rest),
         },
     }
 }
@@ -42,7 +42,7 @@ fn layout_end(at: ℕ, lens: List<ℕ>) → ℕ {
 theorem layout_end_at(at: ℕ, lens: List<ℕ>): layout_at(at, lens, lens.len()) = layout_end(at, lens) {
     match lens generalizing (at) {
         [] => Refl(),
-        [size, ..rest] with (ih) => ih(at + size)
+        [size, ..rest] with (ih) => ih(at + size),
     }
 }
 
@@ -58,7 +58,9 @@ theorem asm_same_eq(a, b: ℕ, h: asm_same(a, b)): a = b { same_sound(a, b, h) }
 
 fn relative_forward({ n: ℕ }, end: ℕ, d: BitVec(n), to: ℕ) → Bool { ! d.sign_bit() && asm_same(end + d.toNat(), to) }
 
-fn relative_back({ n: ℕ }, end: ℕ, d: BitVec(n), to: ℕ) → Bool { d.sign_bit() && asm_same(end, to + d.complement().toNat() + 1) }
+fn relative_back({ n: ℕ }, end: ℕ, d: BitVec(n), to: ℕ) → Bool {
+    d.sign_bit() && asm_same(end, to + d.complement().toNat() + 1)
+}
 
 fn near_check_forward(from, size: ℕ, d: BitVec(32), to: ℕ) → Bool { relative_forward(from + size, d, to) }
 

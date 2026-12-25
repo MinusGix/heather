@@ -3,7 +3,7 @@ import x86::Std::Nat;
 
 record Fin(n: ℕ) {
     val: ℕ,
-    isLt: Lt(val, n)
+    isLt: Lt(val, n),
 }
 
 namespace Fin {
@@ -19,5 +19,5 @@ namespace Fin {
 }
 
 instance({ n: ℕ }) DecidableEq<Fin(n)> {
-    beq := Fin::same
+    beq := Fin::same,
 }

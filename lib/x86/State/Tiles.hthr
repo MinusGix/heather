@@ -12,7 +12,7 @@ import x86::Std::Nat;
 
 // A tile register.
 record TReg {
-    number: Bits(3)
+    number: Bits(3),
 }
 
 namespace TReg {
@@ -20,13 +20,13 @@ namespace TReg {
 }
 
 instance DecidableEq<TReg> {
-    beq := TReg::same
+    beq := TReg::same,
 }
 
 record Tile {
     rowCount: Bits(8),
     rowBytes: Bits(16),
-    row: Table<Bits(4), Bits(512)>
+    row: Table<Bits(4), Bits(512)>,
 }
 
 record Tiles {
@@ -34,13 +34,17 @@ record Tiles {
     palette: Bits(8),
     // Where an interrupted load or store resumes.
     startRow: Bits(8),
-    tile: Table<TReg, Tile>
+    tile: Table<TReg, Tile>,
 }
 
 namespace Tiles {
-    fn initial → Tiles { Tiles(palette = bv(0, 8), startRow = bv(0, 8), tile = Table::const_(Tile(rowCount = bv(0, 8), rowBytes = bv(0, 16), row = Table::const_(bv(0, 512))))) }
+    fn initial → Tiles {
+        Tiles(palette = bv(0, 8), startRow = bv(0, 8), tile = Table::const_(Tile(rowCount = bv(0, 8), rowBytes = bv(0, 16), row = Table::const_(bv(0, 512)))))
+    }
 
-    fn withRows(s: Tiles, t: TReg, rows: Table<Bits(4), Bits(512)>) → Tiles { s with { tile = s.tile.set(t, s.tile.get(t) with { row = rows }) } }
+    fn withRows(s: Tiles, t: TReg, rows: Table<Bits(4), Bits(512)>) → Tiles {
+        s with { tile = s.tile.set(t, s.tile.get(t) with { row = rows }) }
+    }
 
     // The configuration as it is laid out in memory. SDM 2A LDTILECFG.
     fn config(s: Tiles) → Bits(512) {
@@ -51,11 +55,15 @@ namespace Tiles {
         }
     }
 
-    fn withConfig(s: Tiles, x: Bits(512)) → Tiles { Tiles(palette = x.lane(8, 0), startRow = x.lane(8, 1), tile = Table::ofFn(λ t => Tile(rowCount = x.lane(8, 48 + t.number.toNat()), rowBytes = x.lane(16, 8 + t.number.toNat()), row = s.tile.get(t).row))) }
+    fn withConfig(s: Tiles, x: Bits(512)) → Tiles {
+        Tiles(palette = x.lane(8, 0), startRow = x.lane(8, 1), tile = Table::ofFn(λ t => Tile(rowCount = x.lane(8, 48 + t.number.toNat()), rowBytes = x.lane(16, 8 + t.number.toNat()), row = s.tile.get(t).row)))
+    }
 }
 
 namespace Tile {
-    fn fits(t: Tile) → Bool { t.rowCount.ule(bv(16, 8)) && t.rowBytes.ule(bv(64, 16)) && beq(beq(t.rowCount, bv(0, 8)), beq(t.rowBytes, bv(0, 16))) }
+    fn fits(t: Tile) → Bool {
+        t.rowCount.ule(bv(16, 8)) && t.rowBytes.ule(bv(64, 16)) && beq(beq(t.rowCount, bv(0, 8)), beq(t.rowBytes, bv(0, 16)))
+    }
 }
 
 namespace Tiles {

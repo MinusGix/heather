@@ -22,42 +22,47 @@ namespace Native {
             any,
             constant,
             // The number of an operation that makes it.
-            made(by: ℕ)
+            made(by: ℕ),
         }
 
         fn needs_of(known: List<Bool>, vars, ts: List<Ty>, c: Terms(vars, ts)) → List<Need> {
             match c {
                 none => [],
-                var (t, _, x, _) with (rest) => [match is_marked(vars, t, x)(known) {
-                    true => Need::constant,
-                    false => Need::any
-                }, ..rest],
-                op(o, _, _, _) with (_, rest) => [Need::made(op_number(o)), ..rest]
+                var (t, _, x, _) with (rest) => [
+                    match is_marked(vars, t, x)(known) {
+                        true => Need::constant,
+                        false => Need::any,
+                    }, ..
+                    rest
+                ],
+                op(o, _, _, _) with (_, rest) => [Need::made(op_number(o)), ..rest],
             }
         }
 
         // What is seen of a class.
         struct Sight {
             constant: Bool,
-            made: List<ℕ>
+            made: List<ℕ>,
         }
 
         fn sight(p: Property, c: Option<Class(p)>) → Sight {
             match c {
                 None => Sight::mk(false, []),
-                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), Graph::forms(p, c).map(λ f => op_number(f.op)))
+                Some(k) => Sight::mk(is_found(p.only(k.ty, k.known)), Graph::forms(p, c).map(λ f => op_number(f.op))),
             }
         }
 
-        fn sights(p: Property, G: Graph(p), ns: List<ℕ>) → List<Sight> { ns.map(λ n => sight(p, G.classes.get(Graph::root(p, G, n)))) }
+        fn sights(p: Property, G: Graph(p), ns: List<ℕ>) → List<Sight> {
+            ns.map(λ n => sight(p, G.classes.get(Graph::root(p, G, n))))
+        }
 
         fn among(n: ℕ, ms: List<ℕ>) → Bool {
             match ms {
                 [] => false,
                 [m, .._] with (ih) => match same(n, m) {
                     true => true,
-                    false => ih
-                }
+                    false => ih,
+                },
             }
         }
 
@@ -65,7 +70,7 @@ namespace Native {
             match need {
                 any => true,
                 constant => s.constant,
-                made(by) => among(by, s.made)
+                made(by) => among(by, s.made),
             }
         }
 
@@ -76,9 +81,9 @@ namespace Native {
                     [] => false,
                     [s, ..ss] => match is_met(need, s) {
                         true => ih(ss),
-                        false => false
-                    }
-                }
+                        false => false,
+                    },
+                },
             }
         }
 
@@ -88,10 +93,10 @@ namespace Native {
                 false => match turns {
                     true => all_met(needs)(match ss {
                         [a, b] => [b, a],
-                        _ => ss
+                        _ => ss,
                     }),
-                    false => false
-                }
+                    false => false,
+                },
             }
         }
 
@@ -100,7 +105,7 @@ namespace Native {
             name: List<u8>,
             needs: List<Need>,
             effect: Effect,
-            rule: Rule(p)
+            rule: Rule(p),
         }
 
         // The rules that may say something about an operation, by what is seen of its arguments.
@@ -109,11 +114,13 @@ namespace Native {
                 [] => [],
                 [e, .._] with (ih) => match may_fit(turns, e.needs, ss) {
                     true => [e, ..ih],
-                    false => ih
-                }
+                    false => ih,
+                },
             }
         }
 
-        fn Equation::entry(e: Equation, p: Property) → Entry(p) { Entry::mk(e.name, needs_of(e.known, e.vars, takes(e.top), e.args), e.effect, e.rule(p)) }
+        fn Equation::entry(e: Equation, p: Property) → Entry(p) {
+            Entry::mk(e.name, needs_of(e.known, e.vars, takes(e.top), e.args), e.effect, e.rule(p))
+        }
     }
 }

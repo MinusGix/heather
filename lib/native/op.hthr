@@ -27,7 +27,7 @@ namespace Native {
         times,
         both,
         either,
-        differ
+        differ,
     }
 
     inductive Unary {
@@ -35,34 +35,34 @@ namespace Native {
         negate,
         count_ones,
         leading_zeros,
-        trailing_zeros
+        trailing_zeros,
     }
 
     inductive Compare {
         equal,
         below,
         at_most,
-        signed_below
+        signed_below,
     }
 
     inductive Shift {
         left,
         right,
         signed_right,
-        rotate_right
+        rotate_right,
     }
 
     inductive Divide {
         quotient,
         remainder,
         signed_quotient,
-        signed_remainder
+        signed_remainder,
     }
 
     inductive Logic {
         and,
         or,
-        xor
+        xor,
     }
 
     // What is done to lanes. They have words of this width.
@@ -98,7 +98,7 @@ namespace Native {
         // Lane `i` as a word.
         lane_at(i: ℕ, w: Width),
         // Lanes from as many words.
-        gather_lanes(w: Width)
+        gather_lanes(w: Width),
     }
 
     // Twice as wide. There is nothing above 64 bits, and `pair_lanes` isn't chosen there.
@@ -106,7 +106,7 @@ namespace Native {
         match w {
             w8 => Width::w16,
             w16 => Width::w32,
-            _ => Width::w64
+            _ => Width::w64,
         }
     }
 
@@ -157,7 +157,7 @@ namespace Native {
         // `n` lanes at once.
         lanes(n: ℕ, o: LaneOp),
         // Places and what they lead to. These have a file of their own.
-        owning(o: Owning::Op)
+        owning(o: Owning::Op),
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
@@ -180,7 +180,7 @@ namespace Native {
             shorter_lanes(from, _) => [Ty::lanes(n, LaneTy::word(from))],
             shift_lanes(_, _, w) => [Ty::lanes(n, LaneTy::word(w))],
             lane_at(_, w) => [Ty::lanes(n, LaneTy::word(w))],
-            gather_lanes(w) => List::replicate(n, Ty::word(w))
+            gather_lanes(w) => List::replicate(n, Ty::word(w)),
         }
     }
 
@@ -202,7 +202,7 @@ namespace Native {
             shorter_lanes(_, to) => Ty::lanes(n, LaneTy::word(to)),
             shift_lanes(_, _, w) => Ty::lanes(n, LaneTy::word(w)),
             lane_at(_, w) => Ty::word(w),
-            gather_lanes(w) => Ty::lanes(n, LaneTy::word(w))
+            gather_lanes(w) => Ty::lanes(n, LaneTy::word(w)),
         }
     }
 
@@ -236,7 +236,7 @@ namespace Native {
             poke(w) => [Ty::thing(Lent::memory), Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(w)],
             known => [Ty::bit],
             random => [Ty::bit],
-            lanes(n, o) => lanes_take(n, o)
+            lanes(n, o) => lanes_take(n, o),
         }
     }
 
@@ -270,7 +270,7 @@ namespace Native {
             poke(_) => Ty::thing(Lent::memory),
             known => Ty::bit,
             random => Ty::bit,
-            lanes(n, o) => lanes_give(n, o)
+            lanes(n, o) => lanes_give(n, o),
         }
     }
 
@@ -279,11 +279,12 @@ namespace Native {
     fn in_instruction(w: Width, v: BitVec(bits(w))) → Bool {
         match w {
             w64 => leb(Succ(v.toNat()), 0x8000_0000) || leb(0xffff_ffff_8000_0000, v.toNat()),
-            _ => true
+            _ => true,
         }
     }
 
     // ## What they compute
+
     fn arith_of({ n: ℕ }, k: Arith, x, y: BitVec(n)) → BitVec(n) {
         match k {
             plus => x.add(y),
@@ -291,7 +292,7 @@ namespace Native {
             times => x.mul(y),
             both => x.band(y),
             either => x.bor(y),
-            differ => x.bxor(y)
+            differ => x.bxor(y),
         }
     }
 
@@ -301,7 +302,7 @@ namespace Native {
             negate => x.neg(),
             count_ones => x.popcount(),
             leading_zeros => x.clz(),
-            trailing_zeros => x.ctz()
+            trailing_zeros => x.ctz(),
         }
     }
 
@@ -310,7 +311,7 @@ namespace Native {
             equal => x.eq_bit(y),
             below => x.unsigned_lt_bit(y),
             at_most => x.unsigned_le_bit(y),
-            signed_below => x.signed_lt_bit(y)
+            signed_below => x.signed_lt_bit(y),
         }
     }
 
@@ -319,7 +320,7 @@ namespace Native {
             left => x.shift_left(by_.toNat()),
             right => x.shift_right(by_.toNat()),
             signed_right => x.arithmetic_shift_right(by_.toNat()),
-            rotate_right => x.rotr(by_.toNat())
+            rotate_right => x.rotr(by_.toNat()),
         }
     }
 
@@ -327,7 +328,7 @@ namespace Native {
     fn mask_of(n: ℕ, b: Bool) → BitVec(n) {
         match b {
             true => BitVec::all_ones,
-            false => BitVec::ofNat(0)
+            false => BitVec::ofNat(0),
         }
     }
 
@@ -337,7 +338,7 @@ namespace Native {
             left => a.shift_left(c),
             right => a.shift_right(c),
             signed_right => a.arithmetic_shift_right(c),
-            rotate_right => a.rotr(c)
+            rotate_right => a.rotr(c),
         }
     }
 
@@ -346,7 +347,7 @@ namespace Native {
             quotient => x.udiv(y),
             remainder => x.urem(y),
             signed_quotient => x.sdiv(y),
-            signed_remainder => x.srem(y)
+            signed_remainder => x.srem(y),
         }
     }
 
@@ -357,7 +358,7 @@ namespace Native {
         match k {
             and => a && b,
             or => a || b,
-            xor => a.xor(b)
+            xor => a.xor(b),
         }
     }
 
@@ -366,7 +367,7 @@ namespace Native {
     fn or_zero({ n: ℕ }, o: Option<BitVec(n)>) → BitVec(n) {
         match o {
             None => BitVec::zero,
-            Some(x) => x
+            Some(x) => x,
         }
     }
 
@@ -380,24 +381,32 @@ namespace Native {
 
     fn has_item(w: Width, ws: List<BitVec(64)>, i: BitVec(64)) → Sort { word_of_item(w, i) < ws.len() }
 
-    fn item_at(w: Width, ws: List<BitVec(64)>, i: BitVec(64)) → BitVec(bits(w)) { Owning::InHeap::item_in(w, word_at(ws, word_of_item(w, i)), in_its_word(w, i)) }
+    fn item_at(w: Width, ws: List<BitVec(64)>, i: BitVec(64)) → BitVec(bits(w)) {
+        Owning::InHeap::item_in(w, word_at(ws, word_of_item(w, i)), in_its_word(w, i))
+    }
 
-    fn put_item(w: Width, ws: List<BitVec(64)>, i: BitVec(64), x: BitVec(bits(w))) → List<BitVec(64)> { ws.replace(word_of_item(w, i), Owning::InHeap::with_item(w, word_at(ws, word_of_item(w, i)), in_its_word(w, i), x)) }
+    fn put_item(w: Width, ws: List<BitVec(64)>, i: BitVec(64), x: BitVec(bits(w))) → List<BitVec(64)> {
+        ws.replace(word_of_item(w, i), Owning::InHeap::with_item(w, word_at(ws, word_of_item(w, i)), in_its_word(w, i), x))
+    }
 
     // Adding up starts with this. `minus` has no law, so nobody adds up with it.
     fn unit_of({ n: ℕ }, k: Arith) → BitVec(n) {
         match k {
             times => BitVec::ofNat(1),
             both => BitVec::all_ones,
-            _ => BitVec::ofNat(0)
+            _ => BitVec::ofNat(0),
         }
     }
 
     // The words from `i` on, and zero past the end. A load is only allowed before it.
-    fn neighbours({ w: ℕ }, n: ℕ, xs: List<BitVec(w)>, i: ℕ) → Lanes<BitVec(w), n> { Lanes::of(n, λ j _ => word_at(xs, i + j)) }
+    fn neighbours({ w: ℕ }, n: ℕ, xs: List<BitVec(w)>, i: ℕ) → Lanes<BitVec(w), n> {
+        Lanes::of(n, λ j _ => word_at(xs, i + j))
+    }
 
     // Two words as one, the first one low.
-    fn pair_of({ n: ℕ }, m: ℕ, low, high: BitVec(n)) → BitVec(m) { BitVec::ofNat(mul(high.toNat(), pow(2, n)) + low.toNat()) }
+    fn pair_of({ n: ℕ }, m: ℕ, low, high: BitVec(n)) → BitVec(m) {
+        BitVec::ofNat(mul(high.toNat(), pow(2, n)) + low.toNat())
+    }
 
     // All 64 bits of the product of the lower halves.
     fn low_times(x, y: BitVec(64)) → BitVec(64) { x.resize(32).resize(64).mul(y.resize(32).resize(64)) }
@@ -406,14 +415,16 @@ namespace Native {
     fn listed_words(w: Width, n: ℕ) → Vals(List::replicate(n, Ty::word(w))) → List<BitVec(bits(w))> {
         match n {
             0 => λ _ => [],
-            _ + 1 with (rest) => λ v => [v.fst, ..rest(v.snd)]
+            _ + 1 with (rest) => λ v => [v.fst, ..rest(v.snd)],
         }
     }
 
-    theorem len_listed_words(w: Width, n: ℕ): (v: Vals(List::replicate(n, Ty::word(w)))) → listed_words(w, n)(v).len() = n {
+    theorem len_listed_words(w: Width, n: ℕ):
+        (v: Vals(List::replicate(n, Ty::word(w)))) → listed_words(w, n)(v).len() = n
+    {
         match n {
             0 => λ _ => Refl(),
-            _ + 1 with (ih) => λ v => cong_fn(λ k => Succ(k), ih(v.snd))
+            _ + 1 with (ih) => λ v => cong_fn(λ k => Succ(k), ih(v.snd)),
         }
     }
 
@@ -435,7 +446,7 @@ namespace Native {
             shorter_lanes(_, to) => λ v => Lanes::each(λ a => a.resize(bits(to)), v.fst),
             shift_lanes(k, c, _) => λ v => Lanes::each(λ a => shifted(k, a, c), v.fst),
             lane_at(i, _) => λ v => word_at(v.fst.items, i),
-            gather_lanes(w) => λ v => Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v))
+            gather_lanes(w) => λ v => Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v)),
         }
     }
 
@@ -466,14 +477,16 @@ namespace Native {
             load_item(w) => λ v => item_at(w, v.fst, v.snd.fst),
             store_item(w) => λ v => put_item(w, v.fst, v.snd.fst, v.snd.snd.fst),
             peek(w) => λ v => item_at(w, (v.fst: Space).words, v.snd.snd.fst),
-            poke(w) => λ v => Space { words: put_item(w, (v.fst: Space).words, v.snd.snd.fst, v.snd.snd.snd.fst), linux: (v.fst: Space).linux },
+            poke(w) =>
+                λ v => Space { words: put_item(w, (v.fst: Space).words, v.snd.snd.fst, v.snd.snd.snd.fst), linux: (v.fst: Space).linux },
             known => λ _ => true,
             random => λ v => v.fst,
-            lanes(n, o) => lanes_compute(n, o)
+            lanes(n, o) => lanes_compute(n, o),
         }
     }
 
     // ## When they are allowed
+
     // The tests here are the ones that code can make, so a program that tests first
     // has the fact in the right form.
     fn in_word({ n: ℕ }, count: BitVec(n)) → Sort { count.unsigned_lt_bit(BitVec::ofNat(n)) }
@@ -487,7 +500,7 @@ namespace Native {
         match k {
             signed_quotient => (y.eq_bit(BitVec::zero) = false) × (overflows(x, y) = false),
             signed_remainder => (y.eq_bit(BitVec::zero) = false) × (overflows(x, y) = false),
-            _ => y.eq_bit(BitVec::zero) = false
+            _ => y.eq_bit(BitVec::zero) = false,
         }
     }
 
@@ -495,7 +508,7 @@ namespace Native {
         match o {
             load_lanes(_) => λ v => v.snd.fst.toNat() + n <= v.fst.len(),
             store_lanes(_) => λ v => v.snd.fst.toNat() + n <= v.fst.len(),
-            _ => λ _ => Unit
+            _ => λ _ => Unit,
         }
     }
 
@@ -517,19 +530,28 @@ namespace Native {
             known => λ v => v.fst == true,
             lanes(n, o) => Lanes_fine(n, o),
             owning(o) => Owning::Fine(o),
-            _ => λ _ => Unit
+            _ => λ _ => Unit,
         }
     }
 
-    theorem word_at_right({ n: ℕ }, xs: List<BitVec(n)>, i: ℕ, h: i < xs.len()): word_at(xs, i) = at(xs, i, h) { cong(or_zero::<n>, xs.get(i), Some(at(xs, i, h)), read_index(xs, i, h).found) }
+    theorem word_at_right({ n: ℕ }, xs: List<BitVec(n)>, i: ℕ, h: i < xs.len()): word_at(xs, i) = at(xs, i, h) {
+        cong(or_zero::<n>, xs.get(i), Some(at(xs, i, h)), read_index(xs, i, h).found)
+    }
 
-    theorem lanes_stored({ w, n: ℕ }, xs: List<BitVec(w)>, i: ℕ, x: Lanes<BitVec(w), n>, there: i + n <= xs.len()): stored(xs, i, x.items).len() = xs.len() { len_stored(xs, i, x.items, carry(λ(m: ℕ) => i + m <= xs.len(), n, _, x.full, there)) }
+    theorem lanes_stored(
+        { w, n: ℕ }, xs: List<BitVec(w)>, i: ℕ, x: Lanes<BitVec(w), n>,
+        there: i + n <= xs.len(),
+    ): stored(xs, i, x.items).len() = xs.len() {
+        len_stored(xs, i, x.items, carry(λ(m: ℕ) => i + m <= xs.len(), n, _, x.full, there))
+    }
 
     // This is what the library loads.
-    theorem neighbours_are({ w: ℕ }, n: ℕ, xs: List<BitVec(w)>, i: ℕ, there: i + n <= xs.len()): neighbours(n, xs, i) = Lanes::load(xs, i, n, there) {
+    theorem neighbours_are(
+        { w: ℕ }, n: ℕ, xs: List<BitVec(w)>, i: ℕ, there: i + n <= xs.len(),
+    ): neighbours(n, xs, i) = Lanes::load(xs, i, n, there) {
         Lanes::of_is(_, _, λ j less => {
             have inside: i + j < xs.len() := by omega;
-            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans((read_index(xs, i + j, inside)).found, cong(λ(x: BitVec(w)) => Some(x), _, _, word_at_right(xs, i + j, inside))))
+            Eq::trans(Lanes::nth_load(xs, i, n, there, j, less), Eq::trans(read_index(xs, i + j, inside).found, cong(λ(x: BitVec(w)) => Some(x), _, _, word_at_right(xs, i + j, inside))))
         })
     }
 }

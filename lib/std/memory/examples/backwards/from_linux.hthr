@@ -30,11 +30,13 @@ fn main_of<R: Read>(from: R, out: &mut Output, errors: &mut Errors) → u8 {
 }
 
 // Whatever is printed, what was there before is a beginning of it.
-theorem print_begins(out: Output, ns: List<u64>): Began(out, print_all(out, ns)) { Loop::each_keeps(λ _ now => Began(out, now), ns, out, Began::none(out), λ _ n now so_far => Began::then(so_far, number_began(now, n))) }
+theorem print_begins(out: Output, ns: List<u64>): Began(out, print_all(out, ns)) {
+    Loop::each_keeps(λ _ now => Began(out, now), ns, out, Began::none(out), λ _ n now so_far => Began::then(so_far, number_began(now, n)))
+}
 
-theorem out_begins<R: Read>(from: R, out: Output): Began(out, (backwards(from, out)).snd) {
+theorem out_begins<R: Read>(from: R, out: Output): Began(out, backwards(from, out).snd) {
     rw(backwards);
-    match (Read::all(from)).fst.trouble {
+    match Read::all(from).fst.trouble {
         Some(_) => Began::none(out),
         None => print_begins(out, _),
     }
@@ -44,7 +46,8 @@ theorem out_begins<R: Read>(from: R, out: Output): Began(out, (backwards(from, o
 // `out of memory` and the status 71, since Linux gave no more.**
 theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, errors: Errors): let ran := main_on(from, Growing::new(linux), out, errors); AllOrOutOfMemory(main_of(from, out, errors), (ran.fst, ran.snd.snd.snd), ∃ n: u64, Linux_refused(linux, n)) {
     let new := Growing::new(linux);
-    have says: Says(new, out, backwards(from, out), (backwards_on(from, new, out)).fst, (backwards_on(from, new, out)).snd.snd.snd) := backwards_right(Growing::begins(linux), from, out);
+    have says: Says(new, out, backwards(from, out), backwards_on(from, new, out).fst, backwards_on(from, new, out).snd.snd.snd) :=
+        backwards_right(Growing::begins(linux), from, out);
     have begins := out_begins(from, out);
     rw(main_on, main_of);
     match backwards_on(from, Growing::new(linux), out) {
@@ -58,8 +61,8 @@ theorem backwards_or_out_of_memory<R: Read>(linux: Thing, from: R, out: Output, 
                 have ⟨_, short⟩ := more;
                 have ⟨log, n, h, _, became, none⟩ := short;
                 rw(fine, same);
-                Inr(⟨out, ⟨errors, ⟨begins, ⟨[], (append_nil(_)).symm⟩, Refl(), ⟨n, ⟨log, h, became, none⟩⟩⟩⟩⟩)
-            }
+                Inr(⟨out, ⟨errors, ⟨begins, ⟨[], append_nil(_).symm⟩, Refl(), ⟨n, ⟨log, h, became, none⟩⟩⟩⟩⟩)
+            },
         },
         (Err(_), _) => {
             rw(says);

@@ -25,16 +25,20 @@ namespace Galois {
     fn parityBit(x: Byte) → Bits(1) { Bits::ofNat(1, x.onePositions().length() % 2) }
 
     // A bit matrix times a bit vector. Row `i` is byte `7 - i`.
-    fn matrixTimes(matrix: Bits(64), x: Byte) → Byte { Bits::ofLanes(8, 1, λ i => parityBit(matrix.lane(8, 7 - i) & x)) }
+    fn matrixTimes(matrix: Bits(64), x: Byte) → Byte {
+        Bits::ofLanes(8, 1, λ i => parityBit(matrix.lane(8, 7 - i) & x))
+    }
 }
 
 namespace AffineInput {
     fn apply(x: Byte, y: AffineInput) → Byte {
         match y {
             plain => x,
-            fieldInverse => Aes::inverse(x)
+            fieldInverse => Aes::inverse(x),
         }
     }
 
-    fn transform(input: AffineInput, constant: Byte, xs, matrix: Bits(64)) → Bits(64) { Lanes::mapLanes(8, λ x => Galois::matrixTimes(matrix, apply(x, input)) ⊕ constant, xs) }
+    fn transform(input: AffineInput, constant: Byte, xs, matrix: Bits(64)) → Bits(64) {
+        Lanes::mapLanes(8, λ x => Galois::matrixTimes(matrix, apply(x, input)) ⊕ constant, xs)
+    }
 }

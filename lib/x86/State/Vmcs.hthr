@@ -16,7 +16,9 @@ import x86::Std::List::{ List::filter, List::foldl };
 namespace Vmcs {
     fn get(v: Vmcs, field: ℕ) → Bits(64) { Option::getD(List::lookup(field, v.fields), bv(0, 64)) }
 
-    fn set(v: Vmcs, field: ℕ, x: Bits(64)) → Vmcs { v with { fields = [(field, x), ..List::filter(λ y => bne(y.fst, field), v.fields)] } }
+    fn set(v: Vmcs, field: ℕ, x: Bits(64)) → Vmcs {
+        v with { fields = [(field, x), ..List::filter(λ y => bne(y.fst, field), v.fields)] }
+    }
 
     fn setAll(v: Vmcs, xs: VmcsFields) → Vmcs { List::foldl(λ w x => w.set(x.fst, x.snd), v, xs) }
 
@@ -321,7 +323,7 @@ inductive Slot {
     fs,
     gs,
     ldtr,
-    tr
+    tr,
 }
 
 namespace Slot {
@@ -334,13 +336,13 @@ namespace Slot {
             fs => 4,
             gs => 5,
             ldtr => 6,
-            tr => 7
+            tr => 7,
         }
     }
 }
 
 instance DecidableEq<Slot> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace Slot {

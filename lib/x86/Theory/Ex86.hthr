@@ -23,7 +23,7 @@ inductive Ex86Entry {
     nonTemporal(bytes: Bytes),
     string(bytes: Bytes),
     sfence,
-    endString
+    endString,
 }
 
 namespace Ex86Entry {
@@ -33,7 +33,7 @@ namespace Ex86Entry {
             nonTemporal(bytes) => bytes,
             string(bytes) => bytes,
             sfence => [],
-            endString => []
+            endString => [],
         }
     }
 
@@ -48,7 +48,7 @@ namespace Ex86Entry {
             (write(_), _) => false,
             (_, write(_)) => false,
             (endString, _) => false,
-            (_, endString) => false
+            (_, endString) => false,
         }
     }
 
@@ -59,7 +59,7 @@ namespace Ex86Entry {
             nonTemporal(bytes) => MemEvent::store(StoreKind::nonTemporal, bytes),
             string(bytes) => MemEvent::store(StoreKind::string, bytes),
             sfence => MemEvent::fence(Fence::buffered(BufferedFence::sfence)),
-            endString => MemEvent::fence(Fence::buffered(BufferedFence::endString))
+            endString => MemEvent::fence(Fence::buffered(BufferedFence::endString)),
         }
     }
 }
@@ -67,7 +67,7 @@ namespace Ex86Entry {
 record Ex86<π> {
     contents: Contents,
     // Oldest entry first.
-    buffer: Table<Agent<π>, List<Ex86Entry>>
+    buffer: Table<Agent<π>, List<Ex86Entry>>,
 }
 
 namespace Ex86 {
@@ -79,19 +79,24 @@ namespace Ex86 {
         rmw(changes: List<ByteUpdate>, empty: s.buffer.get(i) = [], current: s.contents.holds(Address::oldBytes(changes))): Serve(s, i, MemEvent::rmw(RmwKind::lock, changes), s with { contents = s.contents.write(Address::newBytes(changes)) }),
         mfence(empty: s.buffer.get(i) = []): Serve(s, i, MemEvent::fence(Fence::buffered(BufferedFence::mfence)), s),
         drain(empty: s.buffer.get(i) = []): Serve(s, i, MemEvent::fence(Fence::drain), s),
-        lfence: Serve(s, i, MemEvent::fence(Fence::lfence), s)
+        lfence: Serve(s, i, MemEvent::fence(Fence::lfence), s),
     }
 
     inductive Internal<π>(inst eqπ: DecidableEq<π>, p: Profile, s: Ex86<π>, i: Agent<π>): Ex86<π> → Sort {
         propagate(older: List<Ex86Entry>, x: Ex86Entry, newer: List<Ex86Entry>, held: s.buffer.get(i) = older ++ [x, ..newer], ready: older.all(Ex86Entry::passes(p, x))): Internal(p, s, i, Ex86(contents = s.contents.write(x.bytes()), buffer = s.buffer.set(i, older ++ newer))),
         // A string store is written and stays in the buffer, to be written again.
-        repeatStore(older: List<Ex86Entry>, bytes: Bytes, newer: List<Ex86Entry>, held: s.buffer.get(i) = older ++ [Ex86Entry::string(bytes), ..newer], ready: older.all(Ex86Entry::passes(p, Ex86Entry::string(bytes))), allowed: p.allows(Choice::repeatedStores)): Internal(p, s, i, s with { contents = s.contents.write(bytes) })
+        repeatStore(older: List<Ex86Entry>, bytes: Bytes, newer: List<Ex86Entry>, held: s.buffer.get(i) = older ++ [Ex86Entry::string(bytes), ..newer], ready: older.all(Ex86Entry::passes(p, Ex86Entry::string(bytes))), allowed: p.allows(Choice::repeatedStores)): Internal(p, s, i, s with { contents = s.contents.write(bytes) }),
     }
 
-    fn ex86Memory<π>(inst eqπ: DecidableEq<π>, p: Profile, s: Ex86<π>, z: Agent<π> × Option<MemEvent>) → Ex86<π> → Sort {
+    fn ex86Memory<π>(
+        inst eqπ: DecidableEq<π>,
+        p: Profile,
+        s: Ex86<π>,
+        z: Agent<π> × Option<MemEvent>,
+    ) → Ex86<π> → Sort {
         match z {
             (i, Some(e)) => Serve<_>(s, i, e),
-            (i, None) => Internal<_>(p, s, i)
+            (i, None) => Internal<_>(p, s, i),
         }
     }
 }
@@ -101,7 +106,7 @@ namespace BufferEntry {
     fn event(x: BufferEntry) → MemEvent {
         match x {
             write(kind, bytes) => MemEvent::store(kind, bytes),
-            fence(m) => MemEvent::fence(Fence::buffered(m))
+            fence(m) => MemEvent::fence(Fence::buffered(m)),
         }
     }
 }
@@ -110,7 +115,9 @@ namespace Memory {
     fn buffered<π>(m: Memory<π>, i: Agent<π>) → List<MemEvent> { List::map(BufferEntry::event, m.buffer.get(i)) }
 
     // The same contents, and the same stores and fences waiting.
-    fn Mirrors<π>(m: Memory<π>, s: Ex86<π>) → Sort { (m.contents = s.contents) × (i: Agent<π>) → buffered(m, i) = List::map(Ex86Entry::event, s.buffer.get(i)) }
+    fn Mirrors<π>(m: Memory<π>, s: Ex86<π>) → Sort {
+        (m.contents = s.contents) × (i: Agent<π>) → buffered(m, i) = List::map(Ex86Entry::event, s.buffer.get(i))
+    }
 }
 
 namespace MemEvent {
@@ -127,7 +134,7 @@ namespace MemEvent {
             fetch(_, _) => None,
             prefetch(_) => None,
             walkRead(_, _) => None,
-            walkUpdate(_) => None
+            walkUpdate(_) => None,
         }
     }
 
@@ -142,7 +149,7 @@ namespace MemEvent {
             fence(_) => [],
             fetch(_, _) => [],
             prefetch(_) => [],
-            walkRead(_, _) => []
+            walkRead(_, _) => [],
         }
     }
 }
@@ -163,23 +170,33 @@ namespace MemEvent {
             fetch(_, _) => true,
             prefetch(_) => true,
             walkRead(_, _) => true,
-            walkUpdate(_) => true
+            walkUpdate(_) => true,
         }
     }
 }
 
 namespace Ex86 {
-    fn eventsOf<π, α>(inst eqπ: DecidableEq<π>, i: Agent<π>, h: List<Agent<π> × α>) → List<α> { List::map(λ x => x.snd, List::filter(λ x => beq(x.fst, i), h)) }
+    fn eventsOf<π, α>(inst eqπ: DecidableEq<π>, i: Agent<π>, h: List<Agent<π> × α>) → List<α> {
+        List::map(λ x => x.snd, List::filter(λ x => beq(x.fst, i), h))
+    }
 }
 
 // Both hold the same shared bytes, and what memory has buffered for them is the reference's buffer
 // followed by `owed`, which it has not yet served. An idle reference may owe everything.
-fn Trails<π>(s: Ex86<π>, shared: PAddr → Bool, m: Memory<π>, owed: Agent<π> → List<MemEvent>) → Sort { ((a: PAddr) → shared(a) → s.contents.get(a) = m.contents.get(a)) × (i: Agent<π>) → List::map(Ex86Entry::event, s.buffer.get(i)) ++ owed(i) = List::filterMap(MemEvent::within(shared), Memory::buffered(m, i)) }
+fn Trails<π>(s: Ex86<π>, shared: PAddr → Bool, m: Memory<π>, owed: Agent<π> → List<MemEvent>) → Sort {
+    ((a: PAddr) → shared(a) → s.contents.get(a) = m.contents.get(a)) × (i: Agent<π>) → List::map(Ex86Entry::event, s.buffer.get(i)) ++ owed(i) = List::filterMap(MemEvent::within(shared), Memory::buffered(m, i))
+}
 
 // From any state that trails `initial`, the reference serves what `h` does to the shared bytes,
 // except what is `late`, and then trails `final`. Each agent's events keep their order, after those
 // owed, and so do the `immediate` events of all agents.
-fn Ex86Follows<π>(inst eqπ: DecidableEq<π>, p: Profile, shared: PAddr → Bool, initial, final: Memory<π>, h: List<Agent<π> × MemEvent>) → Sort {
+fn Ex86Follows<π>(
+    inst eqπ: DecidableEq<π>,
+    p: Profile,
+    shared: PAddr → Bool,
+    initial, final: Memory<π>,
+    h: List<Agent<π> × MemEvent>,
+) → Sort {
     let seen := List::filterMap(λ x => Option::map(λ e => (x.fst, e), MemEvent::within(shared, x.snd)), h);
     (s: Ex86<π>, owed: Agent<π> → List<MemEvent>) → Trails(s, shared, initial, owed) → Sigma(λ(k: List<Agent<π> × MemEvent>) => Sigma(λ(last: Ex86<π>) => Sigma(λ(late: Agent<π> → List<MemEvent>) => Trace<_, _, _>(Ex86::ex86Memory(p), s, k, last) × Trails(last, shared, final, late) × ((i: Agent<π>) → Ex86::eventsOf(i, k) ++ late(i) = owed(i) ++ Ex86::eventsOf(i, seen)) × (List::filter(λ x => x.snd.immediate(), k) = List::filter(λ x => x.snd.immediate(), seen)))))
 }

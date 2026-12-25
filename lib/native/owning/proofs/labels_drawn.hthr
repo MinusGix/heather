@@ -7,16 +7,32 @@ namespace Native {
     namespace Owning {
         namespace Outline {
             // # Arriving, seen from before the step
-            theorem same_entered({ g, h: Values }, { size: ℕ }, x: ∀ n < size, h(n) = g(n), base: ℕ, us: List<Ty>, vs: Vals(us), le: base <= size, n: ℕ): entered(h, base, us, vs)(n) = entered(g, base, us, vs)(n) {
+
+            theorem same_entered(
+                { g, h: Values }, { size: ℕ },
+                x: ∀ n < size, h(n) = g(n),
+                base: ℕ, us: List<Ty>, vs: Vals(us),
+                le: base <= size,
+                n: ℕ,
+            ): entered(h, base, us, vs)(n) = entered(g, base, us, vs)(n) {
                 match low: leb(Succ(n), base) {
                     true => x(n, le_trans(_, _, _, le_of_leb(_, _, low), le)),
-                    false => Refl()
+                    false => Refl(),
                 }
             }
 
-            theorem label_before({ g, h: Values }, { size: ℕ }, x: ∀ n < size, h(n) = g(n), s, s1: Places::State, kept: ∀ n < size, s1.regs(n) = s.regs(n), l: Label, m: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us), fit: Fits_label(l, size, k, us), e: Option<ℕ>, t: Places::State): At_label(l, m, k, us, vs, h, s1, e, t) → At_label(l, m, k, us, vs, g, s, e, t) {
+            theorem label_before(
+                { g, h: Values }, { size: ℕ },
+                x: ∀ n < size, h(n) = g(n),
+                s, s1: Places::State,
+                kept: ∀ n < size, s1.regs(n) = s.regs(n),
+                l: Label, m: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us),
+                fit: Fits_label(l, size, k, us),
+                e: Option<ℕ>, t: Places::State,
+            ): At_label(l, m, k, us, vs, h, s1, e, t) → At_label(l, m, k, us, vs, g, s, e, t) {
                 let into: ∀ base <= size, (m: Met) → Entered(base, us, vs, m, h, s1, t) → Entered(base, us, vs, m, g, s, t) := λ base le m E => {
-                    let more: More(entered(h, base, us, vs), entered(g, base, us, vs)) := λ n w is_ => same_entered(x, base, us, vs, le, n).symm.trans(is_);
+                    let more: More(entered(h, base, us, vs), entered(g, base, us, vs)) :=
+                        λ n w is_ => same_entered(x, base, us, vs, le, n).symm.trans(is_);
                     Entered::mk(λ n low => E.low(n, low).trans(kept(n, le_trans(_, _, _, low, le))), λ i w is_ => more_right(more, _, w, _, E.values(i, w, is_)), more_owned(more, m.now, t.tree, E.owned))
                 };
                 match l {
@@ -30,76 +46,111 @@ namespace Native {
                             Some(l) => Same_tree(t.tree, l),
                             None => match o {
                                 None => Unit,
-                                Some(n) => ∃ l: Thing, Owners_at(h, n, l) × Same_tree(t.tree, l)
-                            }
+                                Some(n) => ∃ l: Thing, Owners_at(h, n, l) × Same_tree(t.tree, l),
+                            },
                         } → match l {
                             Some(l) => Same_tree(t.tree, l),
                             None => match o {
                                 None => Unit,
-                                Some(n) => ∃ l: Thing, Owners_at(g, n, l) × Same_tree(t.tree, l)
-                            }
+                                Some(n) => ∃ l: Thing, Owners_at(g, n, l) × Same_tree(t.tree, l),
+                            },
                         } := λ l => match l {
                             Some(_) => λ r => r,
                             None => match o {
                                 None => λ r => r,
-                                Some(n) => λ r => ⟨r.witness, (Eq::trans(x(n, fit.snd.snd.snd.fst), r.proof.fst), r.proof.snd)⟩
-                            }
+                                Some(n) =>
+                                    λ r => ⟨r.witness, (Eq::trans(x(n, fit.snd.snd.snd.fst), r.proof.fst), r.proof.snd)⟩,
+                            },
                         };
                         on(left_owners(us)(vs), A.snd.tree)
-                    }))
+                    })),
                 }
             }
 
-            theorem arrives_before({ g, h: Values }, { size: ℕ }, x: ∀ n < size, h(n) = g(n), s, s1: Places::State, kept: ∀ n < size, s1.regs(n) = s.regs(n), ls: ℕ → Label, ends: ℕ → Option<Met>, e: Option<ℕ>, t: Places::State, outs: Ways): (k: ℕ) → Fit_labels(ls, size, outs)(k) → (r: Left(outs)) → Arrives(ls, ends, h, s1, e, t, outs)(k)(r) → Arrives(ls, ends, g, s, e, t, outs)(k)(r) {
+            theorem arrives_before(
+                { g, h: Values }, { size: ℕ },
+                x: ∀ n < size, h(n) = g(n),
+                s, s1: Places::State,
+                kept: ∀ n < size, s1.regs(n) = s.regs(n),
+                ls: ℕ → Label, ends: ℕ → Option<Met>, e: Option<ℕ>, t: Places::State, outs: Ways,
+            ):
+                (k: ℕ)
+                    → Fit_labels(ls, size, outs)(k)
+                    → (r: Left(outs))
+                    → Arrives(ls, ends, h, s1, e, t, outs)(k)(r)
+                    → Arrives(ls, ends, g, s, e, t, outs)(k)(r)
+            {
                 match outs {
                     [] => λ _ _ _ h => h,
                     [us, .._] with (ih) => λ k fit r => match r {
                         Inl(vs) => label_before(x, s, s1, kept, ls(k), ends(k), k, us, vs, fit.fst, e, t),
-                        Inr(r) => ih(Succ(k), fit.snd, r)
-                    }
+                        Inr(r) => ih(Succ(k), fit.snd, r),
+                    },
                 }
             }
 
             theorem le_up({ n, m: ℕ }, h: n <= m): n <= m + 1 { by omega }
 
-            theorem label_wider(l: Label, size, m, k: ℕ, us: List<Ty>, le: size <= m, h: Fits_label(l, size, k, us)): Fits_label(l, m, k, us) {
+            theorem label_wider(
+                l: Label, size, m, k: ℕ, us: List<Ty>,
+                le: size <= m,
+                h: Fits_label(l, size, k, us),
+            ): Fits_label(l, m, k, us) {
                 match l {
                     block(_, _) => (h.fst, le_trans(_, _, _, h.snd, le)),
                     round(_, _, _) => (h.fst, le_trans(_, _, _, h.snd, le)),
-                    way(_, _, _, _, o) => (h.fst, (h.snd.fst, (h.snd.snd.fst, (match o {
-                        None => (),
-                        Some(_) => le_trans(_, _, _, h.snd.snd.snd.fst, le)
-                    }, h.snd.snd.snd.snd))))
+                    way(_, _, _, _, o) => (h.fst, (h.snd.fst, (h.snd.snd.fst, (
+                        match o {
+                            None => (),
+                            Some(_) => le_trans(_, _, _, h.snd.snd.snd.fst, le),
+                        },
+                        h.snd.snd.snd.snd,
+                    )))),
                 }
             }
 
-            theorem labels_wider(ls: ℕ → Label, size, m: ℕ, le: size <= m, outs: Ways): (k: ℕ) → Fit_labels(ls, size, outs)(k) → Fit_labels(ls, m, outs)(k) {
+            theorem labels_wider(ls: ℕ → Label, size, m: ℕ, le: size <= m, outs: Ways):
+                (k: ℕ) → Fit_labels(ls, size, outs)(k) → Fit_labels(ls, m, outs)(k)
+            {
                 match outs {
                     [] => λ _ h => h,
-                    [us, .._] with (ih) => λ k h => (label_wider(ls(k), size, m, k, us, le, h.fst), ih(Succ(k), h.snd))
+                    [us, .._] with (ih) =>
+                        λ k h => (label_wider(ls(k), size, m, k, us, le, h.fst), ih(Succ(k), h.snd)),
                 }
             }
 
-            theorem away_as(refs, refs2: List<ℕ>, ways, ways2: List<How>, was: List<ℕ>, left, l: ℕ, a: refs = refs2, b: ways = ways2, c: left = l): Now::away(refs2, ways2, was, left) = Now::away(refs, ways, was, l) { by rw(a, b, c) }
+            theorem away_as(
+                refs, refs2: List<ℕ>, ways, ways2: List<How>, was: List<ℕ>, left, l: ℕ,
+                a: refs = refs2,
+                b: ways = ways2,
+                c: left = l,
+            ): Now::away(refs2, ways2, was, left) = Now::away(refs, ways, was, l) {
+                by rw(a, b, c)
+            }
 
             // # Two ways to one label
+
             // What both of them know is still right.
-            theorem in_first_of(xs, ys: List<ℕ>, n: ℕ): Places::has(both(xs, ys), n) → Places::has(xs, n) × Places::has(ys, n) {
+            theorem in_first_of(xs, ys: List<ℕ>, n: ℕ):
+                Places::has(both(xs, ys), n) → Places::has(xs, n) × Places::has(ys, n)
+            {
                 match xs {
                     [] => λ h => impossible_ft(h),
                     [x, ..xs] with (ih) => {
-                        let more := λ(h: Places::has(both(xs, ys), n)) => (or_right(same(x, n), _, (ih(h)).fst), (ih(h)).snd);
+                        let more :=
+                            λ(h: Places::has(both(xs, ys), n)) => (or_right(same(x, n), _, ih(h).fst), ih(h).snd);
                         let on: (b: Bool) → Places::has(ys, x) = b → Places::has(Places::on_side(b, [x, ..both(xs, ys)], both(xs, ys)), n) → ((same(x, n) || Places::has(xs, n)) = true) × Places::has(ys, n) := λ b => match b {
                             false => λ _ h => more(h),
                             true => λ there_ h => {
                                 match e: same(x, n) {
-                                    true => (Places::mapped(λ(c: Bool) => c || Places::has(xs, n), e), Places::along(λ(n: ℕ) => Places::has(ys, n), same_sound(x, n, e), there_)),
-                                    false => more(h)
+                                    true =>
+                                        (Places::mapped(λ(c: Bool) => c || Places::has(xs, n), e), Places::along(λ(n: ℕ) => Places::has(ys, n), same_sound(x, n, e), there_)),
+                                    false => more(h),
                                 }
-                            }
+                            },
                         };
                         on(_, Refl())
-                    }
+                    },
                 }
             }
 
@@ -107,18 +158,22 @@ namespace Native {
                 match a {
                     good => match b {
                         good => λ _ => Refl(),
-                        _ => λ h => impossible_ft(h)
+                        _ => λ h => impossible_ft(h),
                     },
                     back(xs) => match b {
                         back(ys) => λ h => Places::mapped(Is::back, same_all_so(xs)(ys, h)),
-                        _ => λ h => impossible_ft(h)
+                        _ => λ h => impossible_ft(h),
                     },
-                    _ => λ h => impossible_ft(h)
+                    _ => λ h => impossible_ft(h),
                 }
             }
 
             // What is known of value `i` afterwards is what both knew, or nothing.
-            theorem meet_is_at(as_: List<Is>): (bs: List<Is>) → (i: ℕ) → (Places::at_or(meet_is(as_)(bs), Is::other)(i) = Places::at_or(as_, Is::other)(i)) × (Places::at_or(meet_is(as_)(bs), Is::other)(i) = Places::at_or(bs, Is::other)(i)) ∨ Places::at_or(meet_is(as_)(bs), Is::other)(i) = Is::other {
+            theorem meet_is_at(as_: List<Is>):
+                (bs: List<Is>)
+                    → (i: ℕ)
+                    → (Places::at_or(meet_is(as_)(bs), Is::other)(i) = Places::at_or(as_, Is::other)(i)) × (Places::at_or(meet_is(as_)(bs), Is::other)(i) = Places::at_or(bs, Is::other)(i)) ∨ Places::at_or(meet_is(as_)(bs), Is::other)(i) = Is::other
+            {
                 match as_ {
                     [] => λ _ _ => Inr(Refl()),
                     [a, .._] with (ih) => λ bs i => match bs {
@@ -127,41 +182,46 @@ namespace Native {
                             0 => {
                                 match e: same_is(a, b) {
                                     true => Inl((Refl(), same_is_so(a, b, e))),
-                                    false => Inr(Refl())
+                                    false => Inr(Refl()),
                                 }
                             },
-                            i + 1 => ih(bs, i)
-                        }
-                    }
+                            i + 1 => ih(bs, i),
+                        },
+                    },
                 }
             }
 
             theorem no_owned(g: Values, t: Places::Tree): Owned(Now::these([]), g, t) { λ _ h => impossible_ft(h) }
 
-            theorem meet_now_first(a, b: Now, g: Values, t: Places::Tree): Owned(a, g, t) → Owned(meet_now(a, b), g, t) {
+            theorem meet_now_first(a, b: Now, g: Values, t: Places::Tree):
+                Owned(a, g, t) → Owned(meet_now(a, b), g, t)
+            {
                 match a {
                     these(xs) => match b {
-                        these(ys) => λ w n h => w(n, (in_first_of(xs, ys, n, h)).fst),
-                        away(_, _, _, _) => λ _ => no_owned(g, t)
+                        these(ys) => λ w n h => w(n, in_first_of(xs, ys, n, h).fst),
+                        away(_, _, _, _) => λ _ => no_owned(g, t),
                     },
                     away(refs, ways, was, left) => match b {
                         these(_) => λ _ => no_owned(g, t),
                         away(refs2, ways2, was2, left2) => λ w => {
                             let on: (c: Bool) → Owned(Places::on_side(c, Now::away(refs, ways, both(was, was2), left), Now::these([])), g, t) := λ c => match c {
-                                true => ⟨w.witness, ⟨w.proof.witness, (w.proof.proof.fst, (w.proof.proof.snd.fst, λ n h => w.proof.proof.snd.snd(n, (in_first_of(was, was2, n, h)).fst)))⟩⟩,
-                                false => no_owned(g, t)
+                                true =>
+                                    ⟨w.witness, ⟨w.proof.witness, (w.proof.proof.fst, (w.proof.proof.snd.fst, λ n h => w.proof.proof.snd.snd(n, in_first_of(was, was2, n, h).fst)))⟩⟩,
+                                false => no_owned(g, t),
                             };
                             on(_)
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
-            theorem meet_now_second(a, b: Now, g: Values, t: Places::Tree): Owned(b, g, t) → Owned(meet_now(a, b), g, t) {
+            theorem meet_now_second(a, b: Now, g: Values, t: Places::Tree):
+                Owned(b, g, t) → Owned(meet_now(a, b), g, t)
+            {
                 match a {
                     these(xs) => match b {
-                        these(ys) => λ w n h => w(n, (in_first_of(xs, ys, n, h)).snd),
-                        away(_, _, _, _) => λ _ => no_owned(g, t)
+                        these(ys) => λ w n h => w(n, in_first_of(xs, ys, n, h).snd),
+                        away(_, _, _, _) => λ _ => no_owned(g, t),
                     },
                     away(refs, ways, was, left) => match b {
                         these(_) => λ _ => no_owned(g, t),
@@ -170,132 +230,193 @@ namespace Native {
                                 true => {
                                     let two := Places::and_parts_(_, _, e);
                                     let one := Places::and_parts_(_, _, two.fst);
-                                    let w2: Owned(Now::away(refs, ways, was2, left), g, t) := Places::along(λ(n: Now) => Owned(n, g, t), away_as(refs, refs2, ways, ways2, was2, left2, left, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(left, left2, two.snd)), w);
-                                    ⟨w2.witness, ⟨w2.proof.witness, (w2.proof.proof.fst, (w2.proof.proof.snd.fst, λ n h => w2.proof.proof.snd.snd(n, (in_first_of(was, was2, n, h)).snd)))⟩⟩
+                                    let w2: Owned(Now::away(refs, ways, was2, left), g, t) :=
+                                        Places::along(λ(n: Now) => Owned(n, g, t), away_as(refs, refs2, ways, ways2, was2, left2, left, same_all_so(refs)(refs2, one.fst), same_hows_so(ways)(ways2, one.snd), same_sound(left, left2, two.snd)), w);
+                                    ⟨w2.witness, ⟨w2.proof.witness, (w2.proof.proof.fst, (w2.proof.proof.snd.fst, λ n h => w2.proof.proof.snd.snd(n, in_first_of(was, was2, n, h).snd)))⟩⟩
                                 },
-                                false => no_owned(g, t)
+                                false => no_owned(g, t),
                             }
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
-            theorem entered_first(base: ℕ, us: List<Ty>, vs: Vals(us), m, m2: Met, g: Values, s, t: Places::State, E: Entered(base, us, vs, m, g, s, t)): Entered(base, us, vs, Met::mk(meet_now(m.now, m2.now), meet_is(m.is_)(m2.is_)), g, s, t) {
-                Entered::mk(E.low, λ i v e => {
-                    let to := λ(k: Is) => Right(k, v, entered(g, base, us, vs), t.regs(base + i));
-                    match meet_is_at(m.is_)(m2.is_, i) {
-                        Inl(h) => Places::along(to, h.fst, E.values(i, v, e)),
-                        Inr(h) => Places::along(to, h.symm, ())
-                    }
-                }, meet_now_first(m.now, m2.now, _, _, E.owned))
+            theorem entered_first(
+                base: ℕ, us: List<Ty>, vs: Vals(us), m, m2: Met, g: Values, s, t: Places::State,
+                E: Entered(base, us, vs, m, g, s, t),
+            ): Entered(base, us, vs, Met::mk(meet_now(m.now, m2.now), meet_is(m.is_)(m2.is_)), g, s, t) {
+                Entered::mk(
+                    E.low,
+                    λ i v e => {
+                        let to := λ(k: Is) => Right(k, v, entered(g, base, us, vs), t.regs(base + i));
+                        match meet_is_at(m.is_)(m2.is_, i) {
+                            Inl(h) => Places::along(to, h.fst, E.values(i, v, e)),
+                            Inr(h) => Places::along(to, h.symm, ()),
+                        }
+                    },
+                    meet_now_first(m.now, m2.now, _, _, E.owned),
+                )
             }
 
-            theorem entered_second(base: ℕ, us: List<Ty>, vs: Vals(us), m, m2: Met, g: Values, s, t: Places::State, E: Entered(base, us, vs, m2, g, s, t)): Entered(base, us, vs, Met::mk(meet_now(m.now, m2.now), meet_is(m.is_)(m2.is_)), g, s, t) {
-                Entered::mk(E.low, λ i v e => {
-                    let to := λ(k: Is) => Right(k, v, entered(g, base, us, vs), t.regs(base + i));
-                    match meet_is_at(m.is_)(m2.is_, i) {
-                        Inl(h) => Places::along(to, h.snd, E.values(i, v, e)),
-                        Inr(h) => Places::along(to, h.symm, ())
-                    }
-                }, meet_now_second(m.now, m2.now, _, _, E.owned))
+            theorem entered_second(
+                base: ℕ, us: List<Ty>, vs: Vals(us), m, m2: Met, g: Values, s, t: Places::State,
+                E: Entered(base, us, vs, m2, g, s, t),
+            ): Entered(base, us, vs, Met::mk(meet_now(m.now, m2.now), meet_is(m.is_)(m2.is_)), g, s, t) {
+                Entered::mk(
+                    E.low,
+                    λ i v e => {
+                        let to := λ(k: Is) => Right(k, v, entered(g, base, us, vs), t.regs(base + i));
+                        match meet_is_at(m.is_)(m2.is_, i) {
+                            Inl(h) => Places::along(to, h.snd, E.values(i, v, e)),
+                            Inr(h) => Places::along(to, h.symm, ()),
+                        }
+                    },
+                    meet_now_second(m.now, m2.now, _, _, E.owned),
+                )
             }
 
-            theorem label_first(l: Label, m, m2: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State, x: Option<ℕ>, t: Places::State): At_label(l, m, k, us, vs, g, s, x, t) → At_label(l, meet_end(m, m2), k, us, vs, g, s, x, t) {
+            theorem label_first(
+                l: Label, m, m2: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State,
+                x: Option<ℕ>, t: Places::State,
+            ): At_label(l, m, k, us, vs, g, s, x, t) → At_label(l, meet_end(m, m2), k, us, vs, g, s, x, t) {
                 match l {
                     block(base, _) => λ A => {
                         let ⟨e, B⟩ := A.snd;
                         rw(B.fst);
                         match m2 {
                             None => (A.fst, ⟨e, (Refl(), B.snd)⟩),
-                            Some(f) => (A.fst, ⟨_, (Refl(), entered_first(base, us, vs, e, f, g, s, t, B.snd))⟩)
+                            Some(f) => (A.fst, ⟨_, (Refl(), entered_first(base, us, vs, e, f, g, s, t, B.snd))⟩),
                         }
                     },
-                    _ => λ A => A
+                    _ => λ A => A,
                 }
             }
 
-            theorem label_second(l: Label, m, m2: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State, x: Option<ℕ>, t: Places::State): At_label(l, m2, k, us, vs, g, s, x, t) → At_label(l, meet_end(m, m2), k, us, vs, g, s, x, t) {
+            theorem label_second(
+                l: Label, m, m2: Option<Met>, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State,
+                x: Option<ℕ>, t: Places::State,
+            ): At_label(l, m2, k, us, vs, g, s, x, t) → At_label(l, meet_end(m, m2), k, us, vs, g, s, x, t) {
                 match l {
                     block(base, _) => λ A => {
                         let ⟨f, B⟩ := A.snd;
                         rw(B.fst);
                         match m {
                             None => (A.fst, ⟨f, (Refl(), B.snd)⟩),
-                            Some(e) => (A.fst, ⟨_, (Refl(), entered_second(base, us, vs, e, f, g, s, t, B.snd))⟩)
+                            Some(e) => (A.fst, ⟨_, (Refl(), entered_second(base, us, vs, e, f, g, s, t, B.snd))⟩),
                         }
                     },
-                    _ => λ A => A
+                    _ => λ A => A,
                 }
             }
 
             theorem meet_nothing(a: Option<Met>): meet_end(a, None) = a {
                 match a {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
-            theorem ends_meet(as_: List<Option<Met>>): (bs: List<Option<Met>>) → (k: ℕ) → Places::at_or(meet_ends(as_)(bs), None)(k) = meet_end(Places::at_or(as_, None)(k), Places::at_or(bs, None)(k)) {
+            theorem ends_meet(as_: List<Option<Met>>):
+                (bs: List<Option<Met>>)
+                    → (k: ℕ)
+                    → Places::at_or(meet_ends(as_)(bs), None)(k) = meet_end(Places::at_or(as_, None)(k), Places::at_or(bs, None)(k))
+            {
                 match as_ {
                     [] => λ _ _ => Refl(),
                     [a, .._] with (ih) => λ bs k => match bs {
                         [] => match k {
                             0 => match a {
-                                _ => Refl()
+                                _ => Refl(),
                             },
-                            k + 1 => meet_nothing(_)
+                            k + 1 => meet_nothing(_),
                         },
                         [b, ..bs] => match k {
                             0 => Refl(),
-                            k + 1 => ih(bs, k)
-                        }
-                    }
+                            k + 1 => ih(bs, k),
+                        },
+                    },
                 }
             }
 
             // A change of every label at once.
-            theorem arrives_as(ls, ls2: ℕ → Label, ends, ends2: ℕ → Option<Met>, g: Values, s: Places::State, x, y: Option<ℕ>, t: Places::State, d, d2: ℕ, to: (k: ℕ) → (us: List<Ty>) → (vs: Vals(us)) → At_label(ls(d + k), ends(d + k), d + k, us, vs, g, s, x, t) → At_label(ls2(d2 + k), ends2(d2 + k), d2 + k, us, vs, g, s, y, t), outs: Ways): (k: ℕ) → (r: Left(outs)) → Arrives(ls, ends, g, s, x, t, outs)(d + k)(r) → Arrives(ls2, ends2, g, s, y, t, outs)(d2 + k)(r) {
+            theorem arrives_as(
+                ls, ls2: ℕ → Label, ends, ends2: ℕ → Option<Met>, g: Values, s: Places::State, x, y: Option<ℕ>,
+                t: Places::State, d, d2: ℕ,
+                to: (k: ℕ) → (us: List<Ty>) → (vs: Vals(us)) → At_label(ls(d + k), ends(d + k), d + k, us, vs, g, s, x, t) → At_label(ls2(d2 + k), ends2(d2 + k), d2 + k, us, vs, g, s, y, t),
+                outs: Ways,
+            ):
+                (k: ℕ)
+                    → (r: Left(outs))
+                    → Arrives(ls, ends, g, s, x, t, outs)(d + k)(r)
+                    → Arrives(ls2, ends2, g, s, y, t, outs)(d2 + k)(r)
+            {
                 match outs {
                     [] => λ _ _ h => h,
                     [us, ..outs] with (ih) => λ k r => match r {
                         Inl(vs) => to(k, us, vs),
-                        Inr(r) => λ h => Places::along(λ(n: ℕ) => Arrives(ls2, ends2, g, s, y, t, outs)(n)(r), one_on(d2, k), ih(Succ(k), r, Places::along(λ(n: ℕ) => Arrives(ls, ends, g, s, x, t, outs)(n)(r), one_on(d, k), h)))
-                    }
+                        Inr(r) =>
+                            λ h => Places::along(λ(n: ℕ) => Arrives(ls2, ends2, g, s, y, t, outs)(n)(r), one_on(d2, k), ih(Succ(k), r, Places::along(λ(n: ℕ) => Arrives(ls, ends, g, s, x, t, outs)(n)(r), one_on(d, k), h))),
+                    },
                 }
             }
 
             // ## Out of a block
+
             theorem one_less_out(k, w: ℕ, h: w <= k): Succ(k) - w = Succ(k - w) { by omega }
 
-            theorem label_out(l: Label, m: Option<Met>, size, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State, x: Option<ℕ>, t: Places::State, fit: Fits_label(l, size, k, us)): At_label(l, m, Succ(k), us, vs, g, s, x, t) → ∃ y: ℕ, (x = Some(Succ(y))) × At_label(l, m, k, us, vs, g, s, Some(y), t) {
+            theorem label_out(
+                l: Label, m: Option<Met>, size, k: ℕ, us: List<Ty>, vs: Vals(us), g: Values, s: Places::State,
+                x: Option<ℕ>, t: Places::State,
+                fit: Fits_label(l, size, k, us),
+            ):
+                At_label(l, m, Succ(k), us, vs, g, s, x, t)
+                    → ∃ y: ℕ, (x = Some(Succ(y))) × At_label(l, m, k, us, vs, g, s, Some(y), t)
+            {
                 match l {
                     block(_, _) => λ A => ⟨k, (A.fst, (Refl(), A.snd))⟩,
                     round(_, _, _) => λ A => ⟨k, (A.fst, (Refl(), A.snd))⟩,
-                    way(w, _, _, _, _) => λ A => ⟨k - w, (A.fst.trans(Places::mapped(Some::<ℕ>, one_less_out(k, w, fit.snd.snd.snd.snd))), (Refl(), A.snd))⟩
+                    way(w, _, _, _, _) =>
+                        λ A => ⟨k - w, (A.fst.trans(Places::mapped(Some::<ℕ>, one_less_out(k, w, fit.snd.snd.snd.snd))), (Refl(), A.snd))⟩,
                 }
             }
 
-            theorem one_out(ls: ℕ → Label, ends: ℕ → Option<Met>, size: ℕ, g: Values, s: Places::State, x: Option<ℕ>, t: Places::State, outs: Ways): (k: ℕ) → (r: Left(outs)) → Fit_labels(λ i => ls(Succ(i)), size, outs)(k) → Arrives(ls, ends, g, s, x, t, outs)(Succ(k))(r) → ∃ y: ℕ, (x = Some(Succ(y))) × Arrives(λ i => ls(Succ(i)), λ i => ends(Succ(i)), g, s, Some(y), t, outs)(k)(r) {
+            theorem one_out(
+                ls: ℕ → Label, ends: ℕ → Option<Met>, size: ℕ, g: Values, s: Places::State, x: Option<ℕ>,
+                t: Places::State, outs: Ways,
+            ):
+                (k: ℕ)
+                    → (r: Left(outs))
+                    → Fit_labels(λ i => ls(Succ(i)), size, outs)(k)
+                    → Arrives(ls, ends, g, s, x, t, outs)(Succ(k))(r)
+                    → ∃ y: ℕ, (x = Some(Succ(y))) × Arrives(λ i => ls(Succ(i)), λ i => ends(Succ(i)), g, s, Some(y), t, outs)(k)(r)
+            {
                 match outs {
                     [] => λ _ _ _ h => false_elim(h),
                     [us, .._] with (ih) => λ k r => match r {
-                        Inl(vs) => λ fit h => label_out(ls(Succ(k)), ends(Succ(k)), size, k, us, vs, g, s, x, t, fit.fst, h),
-                        Inr(r) => λ fit h => ih(Succ(k), r, fit.snd, h)
-                    }
+                        Inl(vs) =>
+                            λ fit h => label_out(ls(Succ(k)), ends(Succ(k)), size, k, us, vs, g, s, x, t, fit.fst, h),
+                        Inr(r) => λ fit h => ih(Succ(k), r, fit.snd, h),
+                    },
                 }
             }
 
             theorem le_next({ n, m: ℕ }, h: n <= m): n <= Succ(m) { by omega }
 
-            theorem fits_in(ls: ℕ → Label, size: ℕ, outs: Ways): (k: ℕ) → Fit_labels(λ i => ls(Succ(i)), size, outs)(k) → Fit_labels(ls, size, outs)(Succ(k)) {
+            theorem fits_in(ls: ℕ → Label, size: ℕ, outs: Ways):
+                (k: ℕ) → Fit_labels(λ i => ls(Succ(i)), size, outs)(k) → Fit_labels(ls, size, outs)(Succ(k))
+            {
                 match outs {
                     [] => λ _ _ => (),
-                    [us, .._] with (ih) => λ k h => ({
-                        let on: (l: Label) → Fits_label(l, size, k, us) → Fits_label(l, size, Succ(k), us) := λ l => match l {
-                            way(_, _, _, _, _) => λ f => (f.fst, (f.snd.fst, (f.snd.snd.fst, (f.snd.snd.snd.fst, le_next(f.snd.snd.snd.snd))))),
-                            _ => λ f => f
-                        };
-                        on(ls(Succ(k)), h.fst)
-                    }, ih(Succ(k), h.snd))
+                    [us, .._] with (ih) => λ k h => (
+                        {
+                            let on: (l: Label) → Fits_label(l, size, k, us) → Fits_label(l, size, Succ(k), us) := λ l => match l {
+                                way(_, _, _, _, _) =>
+                                    λ f => (f.fst, (f.snd.fst, (f.snd.snd.fst, (f.snd.snd.snd.fst, le_next(f.snd.snd.snd.snd))))),
+                                _ => λ f => f,
+                            };
+                            on(ls(Succ(k)), h.fst)
+                        },
+                        ih(Succ(k), h.snd),
+                    ),
                 }
             }
         }

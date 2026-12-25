@@ -18,7 +18,7 @@ namespace Format8 {
     fn fields(x: Format8) → FloatFormat {
         match x {
             bf8 => FloatFormat(exponent = 5, fraction = 2),
-            hf8 => FloatFormat(exponent = 4, fraction = 3)
+            hf8 => FloatFormat(exponent = 4, fraction = 3),
         }
     }
 
@@ -26,7 +26,7 @@ namespace Format8 {
     fn largest(x: Format8) → ℕ {
         match x {
             bf8 => 0x7B,
-            hf8 => 0x7E
+            hf8 => 0x7E,
         }
     }
 
@@ -40,7 +40,7 @@ namespace Format8 {
                     let units := if beq(e, 0) { x.field(0, 3) } else { (8 + x.field(0, 3)) * pow(2, e - 1) };
                     if blt(Format8::hf8.largest(), x.field(0, 7)) { Ieee::pack(Ieee::half, x.msb(), 0x7F80) } else { Ieee::round(Ieee::half, Mxcsr::initial, x.msb(), units * Ieee::one(Ieee::half), Ieee::one(Format8::hf8.fields())).value }
                 }
-            }
+            },
         }
     }
 }
@@ -49,7 +49,7 @@ namespace TooLarge {
     fn code(f: Format8, y: TooLarge) → ℕ {
         match y {
             notFinite => f.largest() + 1,
-            largest => f.largest()
+            largest => f.largest(),
         }
     }
 }
@@ -58,7 +58,7 @@ namespace Format8 {
     fn nanCode(x: Bits(16), y: Format8) → ℕ {
         match y {
             bf8 => Ieee::quiet(Ieee::half, x).field(8, 7),
-            hf8 => 0x7F
+            hf8 => 0x7F,
         }
     }
 
@@ -72,14 +72,18 @@ namespace Format8 {
                     min((shift * Ieee::smallestNormal(f.fields())) + divide(u, unit * pow(2, shift)), TooLarge::code(f, tooLarge))
                 },
                 infinity(_) => TooLarge::code(f, tooLarge),
-                nan(_) => nanCode(x, f)
+                nan(_) => nanCode(x, f),
             };
             Bits::ofNat(8, code).setBit(7, x.msb())
         }
     }
 
-    fn nearest(f: Format8, tooLarge: TooLarge) → Bits(16) → Bits(8) { f.ofHalf(tooLarge, Ieee::roundDiv(RoundMode::nearest, false)) }
+    fn nearest(f: Format8, tooLarge: TooLarge) → Bits(16) → Bits(8) {
+        f.ofHalf(tooLarge, Ieee::roundDiv(RoundMode::nearest, false))
+    }
 
     // Add `bias / 256` of the last place, then truncate.
-    fn biased(f: Format8, tooLarge: TooLarge, bias: Bits(8)) → Bits(16) → Bits(8) { f.ofHalf(tooLarge, λ a b => ((256 * a) + (bias.toNat() * b)) / (256 * b)) }
+    fn biased(f: Format8, tooLarge: TooLarge, bias: Bits(8)) → Bits(16) → Bits(8) {
+        f.ofHalf(tooLarge, λ a b => ((256 * a) + (bias.toNat() * b)) / (256 * b))
+    }
 }

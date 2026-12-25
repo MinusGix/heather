@@ -12,8 +12,8 @@ fn copied<A>(to, from: List<A>) → List<A> {
         [] => [],
         [y, ..to] with (rest) => match from {
             [] => [y, ..to],
-            [x, ..from] => [x, ..rest(from)]
-        }
+            [x, ..from] => [x, ..rest(from)],
+        },
     }
 }
 
@@ -22,22 +22,26 @@ theorem copied_length<A>(to, from: List<A>): copied(to, from).len() = to.len() {
         [] => Refl(),
         [_, .._] with (rest) => match from {
             [] => Refl(),
-            [_, ..from] => map_eq(λ(n: ℕ) => Succ(n), _, _, rest(from))
-        }
+            [_, ..from] => map_eq(λ(n: ℕ) => Succ(n), _, _, rest(from)),
+        },
     }
 }
 
 // What was copied.
-theorem copied_at<A>(to, from: List<A>, k: ℕ, there: k < to.len(), some: k < from.len()): copied(to, from).get(k) = from.get(k) {
+theorem copied_at<A>(
+    to, from: List<A>, k: ℕ,
+    there: k < to.len(),
+    some: k < from.len(),
+): copied(to, from).get(k) = from.get(k) {
     match to generalizing (from, k, there, some) {
         [] => false_elim(below_zero(k, there)),
         [_, ..to] with (rest) => match from {
             [] => false_elim(below_zero(k, some)),
             [_, ..from] => match k {
                 0 => Refl(),
-                k + 1 => rest(from, k, by omega, by omega)
-            }
-        }
+                k + 1 => rest(from, k, by omega, by omega),
+            },
+        },
     }
 }
 
@@ -45,12 +49,12 @@ theorem copied_whole<A>(to, from: List<A>, same: to.len() = from.len()): copied(
     match to generalizing (from, same) {
         [] => match from {
             [] => Refl(),
-            [_, .._] => false_elim(by omega)
+            [_, .._] => false_elim(by omega),
         },
         [_, ..to] with (rest) => match from {
             [] => false_elim(by omega),
-            [x, ..from] => map_eq(λ(t: List<A>) => [x, ..t], _, _, rest(from, by omega))
-        }
+            [x, ..from] => map_eq(λ(t: List<A>) => [x, ..t], _, _, rest(from, by omega)),
+        },
     }
 }
 
@@ -62,9 +66,9 @@ theorem copied_past<A>(to, from: List<A>, k: ℕ, past: from.len() <= k): copied
             [] => Refl(),
             [x, ..from] => match k {
                 0 => false_elim(by omega),
-                k + 1 => rest(from, k, by omega)
-            }
-        }
+                k + 1 => rest(from, k, by omega),
+            },
+        },
     }
 }
 

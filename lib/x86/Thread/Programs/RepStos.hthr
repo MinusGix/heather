@@ -30,12 +30,17 @@ import x86::Thread::View::{ View };
 
 namespace Bytewise {
     // `m` with the `n` bytes from `to` on set to `x`.
-    fn filled(m: Bytewise, to: Linear, n: ℕ, x: Byte) → Bytewise { λ a => if blt(Bits::toNat(a - to), n) { x } else { m(a) } }
+    fn filled(m: Bytewise, to: Linear, n: ℕ, x: Byte) → Bytewise {
+        λ a => if blt(Bits::toNat(a - to), n) { x } else { m(a) }
+    }
 
-    theorem filled_outside(m: Bytewise, to: Linear, n: ℕ, x: Byte, a: Linear, h: Range::Has(Range::mk(to, n), a) → Empty): filled(m, to, n, x)(a) = m(a) {
+    theorem filled_outside(
+        m: Bytewise, to: Linear, n: ℕ, x: Byte, a: Linear,
+        h: Range::mk(to, n).Has(a) → Empty,
+    ): m.filled(to, n, x)(a) = m(a) {
         have either: (c: Bool) → blt(Bits::toNat(a - to), n) = c → (if c { x } else { m(a) }) = m(a) := λ c => match c {
             true => λ e => false_elim(h(le_of_leb(Succ(Bits::toNat(a - to)), n, e))),
-            false => λ _ => Refl()
+            false => λ _ => Refl(),
         };
         either(blt(Bits::toNat(a - to), n), Refl())
     }
@@ -43,7 +48,9 @@ namespace Bytewise {
 
 namespace RepStos {
     // RDI is where to, ESI the byte, RDX how many. R9 holds what comes back.
-    fn code → Code { [asm([0x49, 0x89, 0xF9], Asm::mov(Size::b64, Gpr::r9, Gpr::rdi)), asm([0x89, 0xF0], Asm::mov(Size::b32, Gpr::rax, Gpr::rsi)), asm([0x48, 0x89, 0xD1], Asm::mov(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0xF3, 0xAA], Asm::repStos(Size::b8)), asm([0x4C, 0x89, 0xC8], Asm::mov(Size::b64, Gpr::rax, Gpr::r9)), asm([0xC3], Asm::ret)] }
+    fn code → Code {
+        [asm([0x49, 0x89, 0xF9], Asm::mov(Size::b64, Gpr::r9, Gpr::rdi)), asm([0x89, 0xF0], Asm::mov(Size::b32, Gpr::rax, Gpr::rsi)), asm([0x48, 0x89, 0xD1], Asm::mov(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0xF3, 0xAA], Asm::repStos(Size::b8)), asm([0x4C, 0x89, 0xC8], Asm::mov(Size::b64, Gpr::rax, Gpr::r9)), asm([0xC3], Asm::ret)]
+    }
 
     theorem right: Code::AllRight(code) { Code::decoded(code, Refl(), λ _ _ => Refl(), λ _ _ => Refl()) }
 
@@ -63,21 +70,28 @@ namespace RepStos {
         call: Called(own, v),
         writes: own.Writes(target(v)),
         // The return address isn't written over.
-        below: v.top().Apart(target(v))
+        below: v.top().Apart(target(v)),
     }
 
     // What it owes.
     record Done(v, w: View) {
         returned: HasReturned(v, w),
         result: w.gpr.rax = v.gpr.rdi,
-        memory: (a: Linear) → w.mem(a) = (v.mem.filled(v.gpr.rdi, count(v), byte(v)))(a)
+        memory: (a: Linear) → w.mem(a) = (v.mem.filled(v.gpr.rdi, count(v), byte(v)))(a),
     }
 
-    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own, Done(v), v) {
+    theorem works(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, code),
+        v: View,
+        g: Given(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Done(v), v) {
         let n := count(v);
         let x := passed(v.gpr.rsi);
         let m := v.mem.filled(v.gpr.rdi, n, x);
-        have back: m.word(64, 8, v.gpr.rsp) = v.returnTo() := Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, λ a at => Bytewise::filled_outside(v.mem, v.gpr.rdi, n, x, a, g.below(a, at)));
+        have back: m.word(64, 8, v.gpr.rsp) = v.returnTo() :=
+            Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, λ a at => Bytewise::filled_outside(v.mem, v.gpr.rdi, n, x, a, g.below(a, at)));
         have up: (! v.flags.df) = true := map_eq(λ(b: Bool) => ! b, _, _, g.call.up);
         Program::run(own := own, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (up, (Rights::writing(v.gpr.rdi, n, g.writes), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ(x: Linear) => Lt(x.toNat(), pow(2, 47)), back, g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), result = Refl(), memory = λ a => map_eq(λ(x: Byte) => (v.mem.filled(v.gpr.rdi, n, x))(a), _, _, same_byte(v.gpr.rsi))))))))
     }

@@ -32,12 +32,17 @@ import x86::Thread::View;
 import x86::Thread::Words;
 
 // ## Numbers of elements and bytes
+
 theorem row_index'(k, c, j, b, x, y: ℕ, hx: x = b + y, h: j < b, g: x <= c): y + j < c { by omega }
 
 // Byte `j` of element `k`, among those of `c` elements.
-theorem row_index(k, c, j, b: ℕ, h: k < c, g: j < b): k * b + j < c * b { row_index'(k, c * b, j, b, mul(Succ(k), b), mul(k, b), Refl(), g, mul_le_mono_r(b, Succ(k), c, h)) }
+theorem row_index(k, c, j, b: ℕ, h: k < c, g: j < b): k * b + j < c * b {
+    row_index'(k, c * b, j, b, mul(Succ(k), b), mul(k, b), Refl(), g, mul_le_mono_r(b, Succ(k), c, h))
+}
 
-theorem row_sum(d, k, j, b: ℕ): d * b + (k * b + j) = (d + k) * b + j { Eq::trans(add_assoc(d * b, k * b, j), map_eq(λ(x: ℕ) => x + j, _, _, add_mul_distr(d, k, b).symm)) }
+theorem row_sum(d, k, j, b: ℕ): d * b + (k * b + j) = (d + k) * b + j {
+    Eq::trans(add_assoc(d * b, k * b, j), map_eq(λ(x: ℕ) => x + j, _, _, add_mul_distr(d, k, b).symm))
+}
 
 // Each byte is one of an element.
 record InRow(c, b, i: ℕ) {
@@ -45,43 +50,64 @@ record InRow(c, b, i: ℕ) {
     j: ℕ,
     element: Lt(k, c),
     byte: Lt(j, b),
-    is: i = k * b + j
+    is: i = k * b + j,
 }
 
-fn in_row(c, b, i: ℕ, some: 0 < b, h: i < c * b) → InRow(c, b, i) { InRow(k = div(i, b), j = mod(i, b), element = div_lt_of_lt_mul(i, b, c, eq_subst_r(λ(x: ℕ) => i < x, mul_comm(c, b), h)), byte = mod_lt(i, b, some), is = div_mul_add_mod(i, b)) }
+fn in_row(c, b, i: ℕ, some: 0 < b, h: i < c * b) → InRow(c, b, i) {
+    InRow(k = div(i, b), j = mod(i, b), element = div_lt_of_lt_mul(i, b, c, eq_subst_r(λ(x: ℕ) => i < x, mul_comm(c, b), h)), byte = mod_lt(i, b, some), is = div_mul_add_mod(i, b))
+}
 
 theorem rest_in(x, e, i, y: ℕ, at: x + e = i, h: i < x + y): e < y { by omega }
 
 namespace Linear {
-    theorem in_element(la: Linear, d, k, j, b: ℕ): ((la + bv(d * b, 64)) + bv(k * b, 64)) + bv(j, 64) = la + bv((d + k) * b + j, 64) { map_eq(λ(x: Linear) => x + bv(j, 64), _, _, plus_plus(la, d * b, k * b)).trans(plus_plus(la, d * b + k * b, j).trans(map_eq(λ(i: ℕ) => la + bv(i, 64), _, _, add_assoc(d * b, k * b, j).trans(row_sum(d, k, j, b))))) }
+    theorem in_element(la: Linear, d, k, j, b: ℕ):
+        ((la + bv(d * b, 64)) + bv(k * b, 64)) + bv(j, 64) = la + bv((d + k) * b + j, 64)
+    {
+        map_eq(λ(x: Linear) => x + bv(j, 64), _, _, plus_plus(la, d * b, k * b)).trans(plus_plus(la, d * b + k * b, j).trans(map_eq(λ(i: ℕ) => la + bv(i, 64), _, _, add_assoc(d * b, k * b, j).trans(row_sum(d, k, j, b)))))
+    }
 
     // Which byte of an operand is at `a`, if any.
-    theorem within(la: Linear, n: ℕ, a: Linear): Sigma(λ(i: ℕ) => Lt(i, n) × (a = la + bv(i, 64))) ∨ blt(Bits::toNat(a - la), n) = false {
-        match Bool::decide(blt(Bits::toNat(a - la), n)) {
+    theorem within(la: Linear, n: ℕ, a: Linear):
+        Sigma(λ(i: ℕ) => Lt(i, n) × (a = la + bv(i, 64))) ∨ blt(Bits::toNat(a - la), n) = false
+    {
+        match blt(Bits::toNat(a - la), n).decide() {
             Inl(e) => Inl((Bits::toNat(a - la), (le_of_leb(_, _, e), reach(la, a)))),
-            Inr(e) => Inr(e)
+            Inr(e) => Inr(e),
         }
     }
 }
 
 namespace Bytewise {
-    theorem spread_in(m: Bytewise, to: Linear, n: ℕ, f: Linear → Byte, small: Le(n, pow(2, 64)), i: ℕ, h: Lt(i, n)): m.spread(to, n, f)(to + bv(i, 64)) = f(bv(i, 64)) {
-        have distance: (to + bv(i, 64)) - to = bv(i, 64) := map_eq(λ(x: Linear) => x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
-        have near: blt(Bits::toNat((to + bv(i, 64)) - to), n) := eq_subst_r(λ(k: ℕ) => blt(k, n), Linear::between(to, i, lt_of_lt_of_le(i, n, _, h, small)), leb_true(Succ(i), n, h));
+    theorem spread_in(
+        m: Bytewise, to: Linear, n: ℕ, f: Linear → Byte,
+        small: Le(n, pow(2, 64)),
+        i: ℕ,
+        h: Lt(i, n),
+    ): m.spread(to, n, f)(to + bv(i, 64)) = f(bv(i, 64)) {
+        have distance: (to + bv(i, 64)) - to = bv(i, 64) :=
+            map_eq(λ(x: Linear) => x - to, _, _, BitVec::add_comm(to, bv(i, 64))).trans(BitVec::add_sub_cancel(bv(i, 64), to));
+        have near: blt(Bits::toNat((to + bv(i, 64)) - to), n) :=
+            eq_subst_r(λ(k: ℕ) => blt(k, n), Linear::between(to, i, lt_of_lt_of_le(i, n, _, h, small)), leb_true(Succ(i), n, h));
         eq_subst_r(λ(c: Bool) => (if c { f((to + bv(i, 64)) - to) } else { m(to + bv(i, 64)) }) = f(bv(i, 64)), near.symm, map_eq(f, _, _, distance))
     }
 
-    theorem spread_out(m: Bytewise, to: Linear, n: ℕ, f: Linear → Byte, a: Linear, h: blt(Bits::toNat(a - to), n) = false): spread(m, to, n, f)(a) = m(a) { eq_subst_r(λ(c: Bool) => (if c { f(a - to) } else { m(a) }) = m(a), h.symm, Refl()) }
+    theorem spread_out(
+        m: Bytewise, to: Linear, n: ℕ, f: Linear → Byte, a: Linear,
+        h: blt(Bits::toNat(a - to), n) = false,
+    ): m.spread(to, n, f)(a) = m(a) {
+        eq_subst_r(λ(c: Bool) => (if c { f(a - to) } else { m(a) }) = m(a), h.symm, Refl())
+    }
 }
 
 namespace Strings {
     // ## What a covered string instruction does with its elements
+
     fn times(op: StringOp) → Times {
         match op {
             movs(_, t) => t,
             stos(t) => t,
             lods(_, t) => t,
-            _ => Times::once
+            _ => Times::once,
         }
     }
 
@@ -89,7 +115,7 @@ namespace Strings {
     fn loads(op: StringOp) → Bool {
         match op {
             movs(_, _) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -97,7 +123,7 @@ namespace Strings {
     fn content(op: StringOp, sz: Size, v: View) → Linear → Byte {
         match op {
             movs(_, _) => λ d => v.mem(v.gpr.rsi + d),
-            _ => Act::tiled(sz, Act::low(sz, v.gpr.rax))
+            _ => Act::tiled(sz, Act::low(sz, v.gpr.rax)),
         }
     }
 
@@ -105,25 +131,31 @@ namespace Strings {
     fn total(op: StringOp, v: View) → ℕ { Act::times(times(op), v.gpr.rcx) }
 
     // Memory in the end.
-    fn want(op: StringOp, sz: Size, v: View) → Bytewise { v.mem.spread(v.gpr.rdi, total(op, v) * sz.bytes(), content(op, sz, v)) }
+    fn want(op: StringOp, sz: Size, v: View) → Bytewise {
+        v.mem.spread(v.gpr.rdi, total(op, v) * sz.bytes(), content(op, sz, v))
+    }
 
     // RCX and the other registers after `d` elements.
     fn left(t: Times, rcx: Bits(64), d: ℕ) → Bits(64) {
         match t {
             once => rcx,
-            counted => bv(rcx.toNat() - d, 64)
+            counted => bv(rcx.toNat() - d, 64),
         }
     }
 
-    fn after(op: StringOp, sz: Size, g: Gprs, d: ℕ) → Gprs { g with { rcx = left(times(op), g.rcx, d), rsi = if loads(op) { g.rsi + bv(d * sz.bytes(), 64) } else { g.rsi }, rdi = g.rdi + bv(d * sz.bytes(), 64) } }
+    fn after(op: StringOp, sz: Size, g: Gprs, d: ℕ) → Gprs {
+        g with { rcx = left(times(op), g.rcx, d), rsi = if loads(op) { g.rsi + bv(d * sz.bytes(), 64) } else { g.rsi }, rdi = g.rdi + bv(d * sz.bytes(), 64) }
+    }
 
     // View `v` after `d` elements, with memory `m`.
-    fn partway(op: StringOp, sz: Size, v: View, d: ℕ, m: Bytewise) → View { v with { gpr = after(op, sz, v.gpr, d), mem = m } }
+    fn partway(op: StringOp, sz: Size, v: View, d: ℕ, m: Bytewise) → View {
+        v with { gpr = after(op, sz, v.gpr, d), mem = m }
+    }
 
     // The first `d` elements are in memory `m`. The rest is as at the start, or as in the end.
     record Halfway(op: StringOp, sz: Size, v: View, d: ℕ, m: Bytewise) {
         torn: Torn(v.mem, want(op, sz, v), m),
-        done: (i: ℕ) → Lt(i, d * sz.bytes()) → m(v.gpr.rdi + bv(i, 64)) = want(op, sz, v)(v.gpr.rdi + bv(i, 64))
+        done: (i: ℕ) → Lt(i, d * sz.bytes()) → m(v.gpr.rdi + bv(i, 64)) = want(op, sz, v)(v.gpr.rdi + bv(i, 64)),
     }
 
     // What the instruction needs, for each byte of its operands.
@@ -132,83 +164,113 @@ namespace Strings {
         small: Le(total(op, v) * sz.bytes(), pow(2, 64)),
         to: (i: ℕ) → Lt(i, total(op, v) * sz.bytes()) → own.writes(v.gpr.rdi + bv(i, 64)),
         from: match op {
-            movs(seg, _) => Act::flat(seg) × ((i: ℕ) → Lt(i, total(op, v) * sz.bytes()) → own.Readable(v.gpr.rsi + bv(i, 64))) × (i, j: ℕ) → Lt(i, total(op, v) * sz.bytes()) → Lt(j, total(op, v) * sz.bytes()) → v.gpr.rsi + bv(i, 64) = v.gpr.rdi + bv(j, 64) → Empty,
+            movs(seg, _) =>
+                Act::flat(seg) × ((i: ℕ) → Lt(i, total(op, v) * sz.bytes()) → own.Readable(v.gpr.rsi + bv(i, 64))) × (i, j: ℕ) → Lt(i, total(op, v) * sz.bytes()) → Lt(j, total(op, v) * sz.bytes()) → v.gpr.rsi + bv(i, 64) = v.gpr.rdi + bv(j, 64) → Empty,
             stos(_) => Unit,
-            _ => Empty
-        }
+            _ => Empty,
+        },
     }
 
     // ## Memory on the way
-    theorem halfway_start(op: StringOp, sz: Size, v: View): Halfway(op, sz, v, 0, v.mem) { Halfway(torn = λ _ => Inl(Refl()), done = λ i l => false_elim(no_index(i, l))) }
 
-    theorem halfway_fewer({ op: StringOp }, { sz: Size }, { v: View }, { m: Bytewise }, d, e: ℕ, less: Le(d, e), h: Halfway(op, sz, v, e, m)): Halfway(op, sz, v, d, m) { Halfway(torn = h.torn, done = λ i l => h.done(i, lt_of_lt_of_le(i, _, _, l, mul_le_mono_r(sz.bytes(), d, e, less)))) }
+    theorem halfway_start(op: StringOp, sz: Size, v: View): Halfway(op, sz, v, 0, v.mem) {
+        Halfway(torn = λ _ => Inl(Refl()), done = λ i l => false_elim(no_index(i, l)))
+    }
+
+    theorem halfway_fewer(
+        { op: StringOp }, { sz: Size }, { v: View }, { m: Bytewise }, d, e: ℕ,
+        less: Le(d, e),
+        h: Halfway(op, sz, v, e, m),
+    ): Halfway(op, sz, v, d, m) {
+        Halfway(torn = h.torn, done = λ i l => h.done(i, lt_of_lt_of_le(i, _, _, l, mul_le_mono_r(sz.bytes(), d, e, less))))
+    }
 
     // More of it is stored.
     theorem torn_twice(old, want, m, m': Bytewise, h: Torn(old, want, m), g: Torn(m, want, m')): Torn(old, want, m') {
         λ a => match g(a) {
             Inl(e) => match h(a) {
                 Inl(e') => Inl(e.trans(e')),
-                Inr(e') => Inr(e.trans(e'))
+                Inr(e') => Inr(e.trans(e')),
             },
-            Inr(e) => Inr(e)
+            Inr(e) => Inr(e),
         }
     }
 
-    theorem halfway_torn({ op: StringOp }, { sz: Size }, { v: View }, { d: ℕ }, { m: Bytewise }, m': Bytewise, h: Halfway(op, sz, v, d, m), g: Torn(m, want(op, sz, v), m')): Halfway(op, sz, v, d, m') {
+    theorem halfway_torn(
+        { op: StringOp }, { sz: Size }, { v: View }, { d: ℕ }, { m: Bytewise }, m': Bytewise,
+        h: Halfway(op, sz, v, d, m),
+        g: Torn(m, want(op, sz, v), m'),
+    ): Halfway(op, sz, v, d, m') {
         Halfway(torn = torn_twice(_, _, m, m', h.torn, g), done = λ i l => match g(v.gpr.rdi + bv(i, 64)) {
             Inl(e) => e.trans(h.done(i, l)),
-            Inr(e) => e
+            Inr(e) => e,
         })
     }
 
-    theorem halfway_end({ op: StringOp }, { sz: Size }, { v: View }, { m: Bytewise }, h: Halfway(op, sz, v, total(op, v), m), a: Linear): m(a) = want(op, sz, v)(a) {
+    theorem halfway_end(
+        { op: StringOp }, { sz: Size }, { v: View }, { m: Bytewise },
+        h: Halfway(op, sz, v, total(op, v), m),
+        a: Linear,
+    ): m(a) = want(op, sz, v)(a) {
         let n := total(op, v) * sz.bytes();
         match Linear::within(v.gpr.rdi, n, a) {
             Inl(at) => eq_subst_r(λ(a: Linear) => m(a) = want(op, sz, v)(a), at.snd.snd, h.done(at.fst, at.snd.fst)),
             Inr(out) => match h.torn(a) {
                 Inl(e) => e.trans(Bytewise::spread_out(v.mem, v.gpr.rdi, n, content(op, sz, v), a, out).symm),
-                Inr(e) => e
-            }
+                Inr(e) => e,
+            },
         }
     }
 
     theorem split_row(i, x, y: ℕ, h: i < x + y): i < x ∨ Sigma(λ(e: ℕ) => (x + e = i) × (e < y)) {
         match lt_or_ge(i, x) {
             Inl(l) => Inl(l),
-            Inr(g) => Inr((_, (le_add(x, i, g), rest_in(x, _, i, y, le_add(x, i, g), h))))
+            Inr(g) => Inr((_, (le_add(x, i, g), rest_in(x, _, i, y, le_add(x, i, g), h)))),
         }
     }
 
     // `t` more elements are written.
-    theorem halfway_more({ op: StringOp }, { sz: Size }, { v: View }, { m, m': Bytewise }, d, t: ℕ, { wrote: List<Linear> }, h: Halfway(op, sz, v, d, m), f: Filling(m, want(op, sz, v), wrote, m'), did: (k: ℕ) → Lt(k, t) → (j: ℕ) → Lt(j, sz.bytes()) → Member<_>(((v.gpr.rdi + bv(d * sz.bytes(), 64)) + bv(k * sz.bytes(), 64)) + bv(j, 64), wrote)): Halfway(op, sz, v, d + t, m') {
+    theorem halfway_more(
+        { op: StringOp }, { sz: Size }, { v: View }, { m, m': Bytewise }, d, t: ℕ, { wrote: List<Linear> },
+        h: Halfway(op, sz, v, d, m),
+        f: Filling(m, want(op, sz, v), wrote, m'),
+        did: (k: ℕ) → Lt(k, t) → (j: ℕ) → Lt(j, sz.bytes()) → Member<_>(((v.gpr.rdi + bv(d * sz.bytes(), 64)) + bv(k * sz.bytes(), 64)) + bv(j, 64), wrote),
+    ): Halfway(op, sz, v, d + t, m') {
         let b := sz.bytes();
         let g := halfway_torn(m', h, f.torn);
         Halfway(torn = g.torn, done = λ i l => match split_row(i, d * b, t * b, eq_subst_r(λ(x: ℕ) => Lt(i, x), add_mul_distr(d, t, b), l)) {
             Inl(l) => g.done(i, l),
             Inr(r) => {
                 let e := in_row(t, b, r.fst, some_bytes(sz), r.snd.snd);
-                have at: ((v.gpr.rdi + bv(d * b, 64)) + bv(e.k * b, 64)) + bv(e.j, 64) = v.gpr.rdi + bv(i, 64) := Linear::plus_plus(v.gpr.rdi + bv(d * b, 64), e.k * b, e.j).trans(Linear::plus_plus(v.gpr.rdi, d * b, e.k * b + e.j).trans(map_eq(λ(x: ℕ) => v.gpr.rdi + bv(x, 64), _, _, Eq::trans(map_eq(λ(x: ℕ) => d * b + x, _, _, e.is), r.snd.fst))));
+                have at: ((v.gpr.rdi + bv(d * b, 64)) + bv(e.k * b, 64)) + bv(e.j, 64) = v.gpr.rdi + bv(i, 64) :=
+                    Linear::plus_plus(v.gpr.rdi + bv(d * b, 64), e.k * b, e.j).trans(Linear::plus_plus(v.gpr.rdi, d * b, e.k * b + e.j).trans(map_eq(λ(x: ℕ) => v.gpr.rdi + bv(x, 64), _, _, Eq::trans(map_eq(λ(x: ℕ) => d * b + x, _, _, e.is), r.snd.fst))));
                 f.wrote(_, eq_subst_r(λ(a: Linear) => Member<_>(a, wrote), at, did(e.k, e.element, e.j, e.byte)))
-            }
+            },
         })
     }
 }
 
 // ## The elements of one batch
-theorem tile_at(k, j, b, x: ℕ, h: j < b, e: x = k * b + j): x % b = j { (div_mod_unique(x, b, k, j, e, h)).right }
+
+theorem tile_at(k, j, b, x: ℕ, h: j < b, e: x = k * b + j): x % b = j { div_mod_unique(x, b, k, j, e, h).right }
 
 theorem first_byte(j: ℕ, h: j < 1): j = 0 { by omega }
 
 theorem byte_whole(x: Byte): x = x.lane(8, 0) { by bv_decide }
 
 namespace Strings {
-    theorem tiled_at(sz: Size, x: Bits(sz.bits()), k, j: ℕ, h: Lt(j, sz.bytes()), small: Lt(k * sz.bytes() + j, pow(2, 64))): Act::tiled(sz, x, bv(k * sz.bytes() + j, 64)) = x.lane(8, j) {
-        have at: Bits::toNat(bv(k * sz.bytes() + j, 64)) % sz.bytes() = j := tile_at(k, j, sz.bytes(), _, h, BitVec::toNat_ofNat(64, k * sz.bytes() + j, small));
+    theorem tiled_at(
+        sz: Size, x: Bits(sz.bits()), k, j: ℕ,
+        h: Lt(j, sz.bytes()),
+        small: Lt(k * sz.bytes() + j, pow(2, 64)),
+    ): Act::tiled(sz, x, bv(k * sz.bytes() + j, 64)) = x.lane(8, j) {
+        have at: Bits::toNat(bv(k * sz.bytes() + j, 64)) % sz.bytes() = j :=
+            tile_at(k, j, sz.bytes(), _, h, BitVec::toNat_ofNat(64, k * sz.bytes() + j, small));
         match sz {
             b8 => Eq::trans(byte_whole(x), map_eq(λ(j: ℕ) => x.lane(8, j), _, _, first_byte(j, h))),
             b16 => map_eq(λ(j: ℕ) => x.lane(8, j), _, _, at),
             b32 => map_eq(λ(j: ℕ) => x.lane(8, j), _, _, at),
-            b64 => map_eq(λ(j: ℕ) => x.lane(8, j), _, _, at)
+            b64 => map_eq(λ(j: ℕ) => x.lane(8, j), _, _, at),
         }
     }
 }

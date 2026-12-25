@@ -33,7 +33,9 @@ import x86::Virt::Vmx::Timer;
 namespace VmxGuest {
     fn notification(g: VmxGuest) → Bits(8) { Bits::zext(8, g.vmcs.get(Vmcs::notificationVector)) }
 
-    fn withoutNotification(g: VmxGuest, a: Apic) → Apic { if ! g.notifies(g.notification()) { a } else { a with { irr = a.irr.setBit(g.notification().toNat(), false) } } }
+    fn withoutNotification(g: VmxGuest, a: Apic) → Apic {
+        if ! g.notifies(g.notification()) { a } else { a with { irr = a.irr.setBit(g.notification().toNat(), false) } }
+    }
 
     // Take an interrupt from the APIC or an external controller. The notification vector stays
     // pending for its own arrival, and hides lower vectors only if an ExtINT is pending.
@@ -95,7 +97,7 @@ namespace VmxGuest {
             interrupt => {
                 let event <- if g.vmcs.has(VmxControl::acknowledge) { g.signalWord((<- g.exitingInterrupt(began))) } else { Sem::pure(None) };
                 Sem::pure(VmxExit::plain(VmxExit::interrupt) with { event = event })
-            }
+            },
         }
     }
 }

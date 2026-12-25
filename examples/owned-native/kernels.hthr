@@ -24,8 +24,10 @@ import owned_pin;
 owned fn ident_end(text: List<u8>, n, start: u64) → u64 {
     let mut i: u64 = start;
     while i < n && i < text.len_u64() decreases (n - i).toNat() {
-        if !(b'a' <= text[i] && text[i] <= b'z') { break; }
-        i += 1;
+        if ! (b'a' <= text[i] && text[i] <= b'z') {
+            break;
+        }
+        i + = 1;
     }
     i
 }
@@ -37,8 +39,10 @@ owned fn ident_end_brk(text: List<u8>, n, start: u64) → u64 {
     let mut i: u64 = start;
     while i < n decreases (n - i).toNat() {
         let b = text.nth(i.toNat()).unwrap_or(0);
-        if !is_lower(b) { break; }
-        i += 1;
+        if ! is_lower(b) {
+            break;
+        }
+        i + = 1;
     }
     i
 }
@@ -54,7 +58,7 @@ owned fn scan(text: List<u8>, n, i: u64) → (kind: u64, next: u64) {
         if b'a' <= b && b <= b'z' {
             let mut j: u64 = i;
             while j < n && b'a' <= text.nth(j.toNat()).unwrap_or(0) && text.nth(j.toNat()).unwrap_or(0) <= b'z' decreases (n - j).toNat() {
-                j += 1;
+                j + = 1;
             }
             (1, j)
         } else {
@@ -76,8 +80,10 @@ owned fn second_kind(text: List<u8>, n: u64) → u64 {
 owned fn lower_prefix(text: List<u8>) → u64 {
     let mut k: u64 = 0;
     for b in text {
-        if !is_lower(b) { break; }
-        k += 1;
+        if ! is_lower(b) {
+            break;
+        }
+        k + = 1;
     }
     k
 }
@@ -86,7 +92,7 @@ owned fn lower_prefix(text: List<u8>) → u64 {
 owned fn sum64(xs: List<u64>) → u64 {
     let mut acc: u64 = 0;
     for x in xs {
-        acc += x;
+        acc + = x;
     }
     acc
 }
@@ -141,8 +147,8 @@ owned fn w_sum(n: u64) → u64 {
     let mut i: u64 = 0;
     let mut acc: u64 = 0;
     while i < n decreases (n - i).toNat() {
-        acc += i;
-        i += 1;
+        acc + = i;
+        i + = 1;
     }
     acc
 }
@@ -173,7 +179,7 @@ owned fn copy_span(dst: &mut List<u8>, src: List<u8>, n, i: u64) → u64 decreas
 owned fn sum_words(xs: List<u32>, n: u64) → u32 {
     let mut acc: u32 = 0;
     for i in 0..n {
-        acc += xs.nth(i.toNat()).unwrap_or(0);
+        acc + = xs.nth(i.toNat()).unwrap_or(0);
     }
     acc
 }
@@ -241,7 +247,7 @@ owned fn mix4(xs: List<u64>, n: u64) → u64 {
         b := nb;
         c := nc;
         d := nd;
-        i += 1;
+        i + = 1;
     }
     a.bxor(b).bxor(c).bxor(d)
 }
@@ -278,7 +284,9 @@ owned fn wide24(xs: List<u64>) → u64 {
         let a22 = xs.at(22);
         let a23 = xs.at(23);
         a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + a23))))))))))))))))))))))
-    } else { 0 }
+    } else {
+        0
+    }
 }
 
 // Thirty-two words live at once: frame slots past the sixteen a byte
@@ -319,7 +327,9 @@ owned fn wide32(xs: List<u64>) → u64 {
         let a30 = xs.at(30);
         let a31 = xs.at(31);
         a0 + (a1 + (a2 + (a3 + (a4 + (a5 + (a6 + (a7 + (a8 + (a9 + (a10 + (a11 + (a12 + (a13 + (a14 + (a15 + (a16 + (a17 + (a18 + (a19 + (a20 + (a21 + (a22 + (a23 + (a24 + (a25 + (a26 + (a27 + (a28 + (a29 + (a30 + a31))))))))))))))))))))))))))))))
-    } else { 0 }
+    } else {
+        0
+    }
 }
 
 // Checked but not placed: a `Nat` has no fixed width, so no register.
@@ -363,10 +373,10 @@ owned fn scale_add(dst: &mut List<u64>, src: List<u64>, k, n: u64) {
 // A comma-separated field from `start`: its bounds and the window
 // between them, a view of `line` (a return tuple whose last component
 // names the two before it).
-owned fn field(line: List<u8>, n, start: u64) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>) {
+owned fn field(line: List<u8>, n, start: u64) → (lo: u64, hi: u64, f: &{ line[lo..hi] } List<u8>) {
     let mut i: u64 = start;
     while i < n && line.nth(i.toNat()).unwrap_or(0) ≠ b',' decreases (n - i).toNat() {
-        i += 1;
+        i + = 1;
     }
     (start, i, line[start.toNat()..i.toNat()])
 }
@@ -392,7 +402,8 @@ theorem field::ends(t: ScanInput): ScanEnds(field::scan(), t.xs, t.n) {
 }
 
 theorem field::pin_pres(t: field::PinInput):
-    PinPres(field::schema, owned::program_fns(field::program), field::pin_args(t)) {
+    PinPres(field::schema, owned::program_fns(field::program), field::pin_args(t))
+{
     let s = field::scan();
     let access: ScanAccess(s) = ScanAccess(λ _ _ _ => ⟨refl, refl⟩, λ _ _ _ => refl, λ _ _ _ => refl, λ _ _ _ _ h => h,
         λ _ _ _ _ _ ok good lt => ⟨good, ⟨lt, ⟨squash(ok), trivial⟩⟩⟩, λ _ _ _ _ _ h => h);
@@ -400,7 +411,8 @@ theorem field::pin_pres(t: field::PinInput):
 }
 
 theorem field::pin(t: field::PinInput):
-    leaf_world(field::schema, owned::program_fns(field::program), 0, field::pin_args(t)) = field::pin_result(t) {
+    leaf_world(field::schema, owned::program_fns(field::program), 0, field::pin_args(t)) = field::pin_result(t)
+{
     pin_window(field::scan(), t, field::ends(t))
 }
 
@@ -456,7 +468,9 @@ owned fn places(buf: &mut List<u8>, n: u64) → u64 {
     let mut out: u64 = 0;
     for i in 0..n {
         let mut p: u64 = 1;
-        for _j in 0..i { p := p * 10; }
+        for _j in 0..i {
+            p := p * 10;
+        }
         buf[i.toNat()] := 48;
         out := out + p;
     }
@@ -478,7 +492,9 @@ owned fn first_word_at(text: List<u8>, n: u64) → u64 {
 }
 
 // An `&mut u64` the entry writes: one more per pass, through a helper.
-owned fn bump_by_one(c: &mut u64) { c := c + 1; }
+owned fn bump_by_one(c: &mut u64) {
+    c := c + 1;
+}
 
 owned fn tally(c: &mut u64, n: u64) {
     for _i in 0..n {

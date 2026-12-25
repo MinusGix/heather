@@ -1,14 +1,24 @@
 import judgments;
 
-theorem raiseBound(k, d, i: ℕ, h: i < d): raise(k, d, i) = K0Var(i) { leftCase(i, d, K0Var(i), K0Var(k + i), h, lt_or_ge(i, d)) }
+theorem raiseBound(k, d, i: ℕ, h: i < d): raise(k, d, i) = K0Var(i) {
+    leftCase(i, d, K0Var(i), K0Var(k + i), h, lt_or_ge(i, d))
+}
 
-theorem k0_lift_noop_of_loose_le(e: K0Expr, k, c: ℕ, h: k0_loose_bvars(e) <= c): k0_lift(e, k, c) = e { k0_traverse_noop_of_loose_le(raise(k), raiseBound(k), e, c, h) }
+theorem k0_lift_noop_of_loose_le(e: K0Expr, k, c: ℕ, h: k0_loose_bvars(e) <= c): k0_lift(e, k, c) = e {
+    k0_traverse_noop_of_loose_le(raise(k), raiseBound(k), e, c, h)
+}
 
-theorem replaceBound(v: K0Expr, d, i: ℕ, h: i < d): replaceVar(v, d, i) = K0Var(i) { leftCase(i, d, K0Var(i), branch(d, i, K0Var(pred(i)), k0_lift(v, d, 0)), h, lt_or_ge(i, d)) }
+theorem replaceBound(v: K0Expr, d, i: ℕ, h: i < d): replaceVar(v, d, i) = K0Var(i) {
+    leftCase(i, d, K0Var(i), branch(d, i, K0Var(pred(i)), k0_lift(v, d, 0)), h, lt_or_ge(i, d))
+}
 
-theorem k0_subst_at_noop_of_loose_le(e, v: K0Expr, d: ℕ, h: k0_loose_bvars(e) <= d): k0_subst_at(e, v, d) = e { k0_traverse_noop_of_loose_le(replaceVar(v), replaceBound(v), e, d, h) }
+theorem k0_subst_at_noop_of_loose_le(e, v: K0Expr, d: ℕ, h: k0_loose_bvars(e) <= d): k0_subst_at(e, v, d) = e {
+    k0_traverse_noop_of_loose_le(replaceVar(v), replaceBound(v), e, d, h)
+}
 
-fn k0_elimw_rhs(m, step, p, a, f: K0Expr) → K0Expr { k0_subst3(step, a, f, K0Lam(k0_subst(p, a), K0ElimW(k0_lift(m, 1, 1), k0_lift(step, 1, 3), K0App(k0_lift(f, 1, 0), K0Var(0))))) }
+fn k0_elimw_rhs(m, step, p, a, f: K0Expr) → K0Expr {
+    k0_subst3(step, a, f, K0Lam(k0_subst(p, a), K0ElimW(k0_lift(m, 1, 1), k0_lift(step, 1, 3), K0App(k0_lift(f, 1, 0), K0Var(0)))))
+}
 
 fn k0_elimwf_rhs(l: ℕ, m, step, s, ar, a, cs: K0Expr) → K0Expr {
     let wf_ty := K0Wf(l, s, ar);
@@ -80,7 +90,12 @@ struct K0Reduces(env: K0Env, a, b: K0Expr) {
     proof: K0RedN(witness, env, a, b),
 }
 
-theorem k0_red_cong_a_mono(R1, R2: K0Expr → K0Expr → Sort, imp: (a, b: K0Expr) → R1(a, b) → R2(a, b), a, b: K0Expr, h: K0RedCongA(R1, a, b)): K0RedCongA(R2, a, b) {
+theorem k0_red_cong_a_mono(
+    R1, R2: K0Expr → K0Expr → Sort,
+    imp: (a, b: K0Expr) → R1(a, b) → R2(a, b),
+    a, b: K0Expr,
+    h: K0RedCongA(R1, a, b),
+): K0RedCongA(R2, a, b) {
     match h {
         RedCongApp(f1, f2, arg, eq1, eq2, hf) => RedCongApp(f1, f2, arg, eq1, eq2, imp(f1, f2, hf)),
         RedCongFst(p1, p2, eq1, eq2, hp) => RedCongFst(p1, p2, eq1, eq2, imp(p1, p2, hp)),
@@ -90,9 +105,15 @@ theorem k0_red_cong_a_mono(R1, R2: K0Expr → K0Expr → Sort, imp: (a, b: K0Exp
     }
 }
 
-theorem k0_red_cong_b_mono(R1, R2: K0Expr → K0Expr → Sort, imp: (a, b: K0Expr) → R1(a, b) → R2(a, b), a, b: K0Expr, h: K0RedCongB(R1, a, b)): K0RedCongB(R2, a, b) {
+theorem k0_red_cong_b_mono(
+    R1, R2: K0Expr → K0Expr → Sort,
+    imp: (a, b: K0Expr) → R1(a, b) → R2(a, b),
+    a, b: K0Expr,
+    h: K0RedCongB(R1, a, b),
+): K0RedCongB(R2, a, b) {
     match h {
-        RedCongElimNat(m, base, step, s1, s2, eq1, eq2, hs) => RedCongElimNat(m, base, step, s1, s2, eq1, eq2, imp(s1, s2, hs)),
+        RedCongElimNat(m, base, step, s1, s2, eq1, eq2, hs) =>
+            RedCongElimNat(m, base, step, s1, s2, eq1, eq2, imp(s1, s2, hs)),
         RedCongJ(m, r, s1, s2, eq1, eq2, hs) => RedCongJ(m, r, s1, s2, eq1, eq2, imp(s1, s2, hs)),
         RedCongElimSq(m, c, s1, s2, eq1, eq2, hs) => RedCongElimSq(m, c, s1, s2, eq1, eq2, imp(s1, s2, hs)),
         RedCongElimW(m, step, s1, s2, eq1, eq2, hs) => RedCongElimW(m, step, s1, s2, eq1, eq2, imp(s1, s2, hs)),
@@ -100,7 +121,12 @@ theorem k0_red_cong_b_mono(R1, R2: K0Expr → K0Expr → Sort, imp: (a, b: K0Exp
     }
 }
 
-theorem k0_red_step_mono(env: List<Option<K0Decl>>, R1, R2: K0Expr → K0Expr → Sort, imp: (a, b: K0Expr) → R1(a, b) → R2(a, b), a, b: K0Expr, h: K0RedStep(env, R1, a, b)): K0RedStep(env, R2, a, b) {
+theorem k0_red_step_mono(
+    env: List<Option<K0Decl>>, R1, R2: K0Expr → K0Expr → Sort,
+    imp: (a, b: K0Expr) → R1(a, b) → R2(a, b),
+    a, b: K0Expr,
+    h: K0RedStep(env, R1, a, b),
+): K0RedStep(env, R2, a, b) {
     match h {
         RedRefl(eq) => RedRefl(eq),
         RedHeadA(hr) => RedHeadA(hr),
@@ -113,7 +139,9 @@ theorem k0_red_step_mono(env: List<Option<K0Decl>>, R1, R2: K0Expr → K0Expr �
 
 theorem lower(n, m: ℕ, h: Succ(n) <= Succ(m)): n <= m { omega() }
 
-theorem k0_red_n_mono(env: K0Env, n1, n2: ℕ, h: n1 <= n2): ∀ a, b: K0Expr, K0RedN(n1, env, a, b) → K0RedN(n2, env, a, b) {
+theorem k0_red_n_mono(env: K0Env, n1, n2: ℕ, h: n1 <= n2):
+    ∀ a, b: K0Expr, K0RedN(n1, env, a, b) → K0RedN(n2, env, a, b)
+{
     match n1 generalizing (n2, h) {
         0 => λ(a, b: K0Expr, p: Empty) => ElimEmpty(λ(z: Empty) => K0RedN(n2, env, a, b), p),
         i + 1 with (ih) => match n2 {
@@ -123,36 +151,96 @@ theorem k0_red_n_mono(env: K0Env, n1, n2: ℕ, h: n1 <= n2): ∀ a, b: K0Expr, K
     }
 }
 
-theorem k0_reduces_refl(env: List<Option<K0Decl>>, e: K0Expr): K0Reduces(env, e, e) { K0Reduces::mk(1, RedRefl(Refl())) }
+theorem k0_reduces_refl(env: List<Option<K0Decl>>, e: K0Expr): K0Reduces(env, e, e) {
+    K0Reduces::mk(1, RedRefl(Refl()))
+}
 
-theorem k0_reduces_head_a(env: List<Option<K0Decl>>, a, b: K0Expr, h: K0HeadRedexA(env, a, b)): K0Reduces(env, a, b) { K0Reduces::mk(1, RedHeadA(h)) }
+theorem k0_reduces_head_a(env: List<Option<K0Decl>>, a, b: K0Expr, h: K0HeadRedexA(env, a, b)): K0Reduces(env, a, b) {
+    K0Reduces::mk(1, RedHeadA(h))
+}
 
-theorem k0_reduces_head_b(env: List<Option<K0Decl>>, a, b: K0Expr, h: K0HeadRedexB(env, a, b)): K0Reduces(env, a, b) { K0Reduces::mk(1, RedHeadB(h)) }
+theorem k0_reduces_head_b(env: List<Option<K0Decl>>, a, b: K0Expr, h: K0HeadRedexB(env, a, b)): K0Reduces(env, a, b) {
+    K0Reduces::mk(1, RedHeadB(h))
+}
 
-theorem k0_reduces_trans(env: List<Option<K0Decl>>, a, mid, b: K0Expr, h1: K0Reduces(env, a, mid), h2: K0Reduces(env, mid, b)): K0Reduces(env, a, b) {
+theorem k0_reduces_trans(
+    env: List<Option<K0Decl>>, a, mid, b: K0Expr,
+    h1: K0Reduces(env, a, mid),
+    h2: K0Reduces(env, mid, b),
+): K0Reduces(env, a, b) {
     let m := maxN(h1.witness, h2.witness);
     K0Reduces::mk(Succ(m), RedTrans(mid, k0_red_n_mono(env, h1.witness, m, boundL(h1.witness, h2.witness), a, mid, h1.proof), k0_red_n_mono(env, h2.witness, m, boundR(h1.witness, h2.witness), mid, b, h2.proof)))
 }
 
-theorem k0_reduces_cong_app(env: List<Option<K0Decl>>, f1, f2, arg: K0Expr, hf: K0Reduces(env, f1, f2)): K0Reduces(env, K0App(f1, arg), K0App(f2, arg)) { K0Reduces::mk(Succ(hf.witness), RedCongA(RedCongApp(f1, f2, arg, Refl(), Refl(), hf.proof))) }
+theorem k0_reduces_cong_app(
+    env: List<Option<K0Decl>>, f1, f2, arg: K0Expr,
+    hf: K0Reduces(env, f1, f2),
+): K0Reduces(env, K0App(f1, arg), K0App(f2, arg)) {
+    K0Reduces::mk(Succ(hf.witness), RedCongA(RedCongApp(f1, f2, arg, Refl(), Refl(), hf.proof)))
+}
 
-theorem k0_reduces_cong_fst(env: List<Option<K0Decl>>, p1, p2: K0Expr, hp: K0Reduces(env, p1, p2)): K0Reduces(env, K0Fst(p1), K0Fst(p2)) { K0Reduces::mk(Succ(hp.witness), RedCongA(RedCongFst(p1, p2, Refl(), Refl(), hp.proof))) }
+theorem k0_reduces_cong_fst(
+    env: List<Option<K0Decl>>, p1, p2: K0Expr,
+    hp: K0Reduces(env, p1, p2),
+): K0Reduces(env, K0Fst(p1), K0Fst(p2)) {
+    K0Reduces::mk(Succ(hp.witness), RedCongA(RedCongFst(p1, p2, Refl(), Refl(), hp.proof)))
+}
 
-theorem k0_reduces_cong_snd(env: List<Option<K0Decl>>, p1, p2: K0Expr, hp: K0Reduces(env, p1, p2)): K0Reduces(env, K0Snd(p1), K0Snd(p2)) { K0Reduces::mk(Succ(hp.witness), RedCongA(RedCongSnd(p1, p2, Refl(), Refl(), hp.proof))) }
+theorem k0_reduces_cong_snd(
+    env: List<Option<K0Decl>>, p1, p2: K0Expr,
+    hp: K0Reduces(env, p1, p2),
+): K0Reduces(env, K0Snd(p1), K0Snd(p2)) {
+    K0Reduces::mk(Succ(hp.witness), RedCongA(RedCongSnd(p1, p2, Refl(), Refl(), hp.proof)))
+}
 
-theorem k0_reduces_cong_unsq(env: List<Option<K0Decl>>, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)): K0Reduces(env, K0UnsquashEmpty(s1), K0UnsquashEmpty(s2)) { K0Reduces::mk(Succ(hs.witness), RedCongA(RedCongUnsq(s1, s2, Refl(), Refl(), hs.proof))) }
+theorem k0_reduces_cong_unsq(
+    env: List<Option<K0Decl>>, s1, s2: K0Expr,
+    hs: K0Reduces(env, s1, s2),
+): K0Reduces(env, K0UnsquashEmpty(s1), K0UnsquashEmpty(s2)) {
+    K0Reduces::mk(Succ(hs.witness), RedCongA(RedCongUnsq(s1, s2, Refl(), Refl(), hs.proof)))
+}
 
-theorem k0_reduces_cong_case(env: List<Option<K0Decl>>, m, cl, cr, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)): K0Reduces(env, K0Case(m, cl, cr, s1), K0Case(m, cl, cr, s2)) { K0Reduces::mk(Succ(hs.witness), RedCongA(RedCongCase(m, cl, cr, s1, s2, Refl(), Refl(), hs.proof))) }
+theorem k0_reduces_cong_case(
+    env: List<Option<K0Decl>>, m, cl, cr, s1, s2: K0Expr,
+    hs: K0Reduces(env, s1, s2),
+): K0Reduces(env, K0Case(m, cl, cr, s1), K0Case(m, cl, cr, s2)) {
+    K0Reduces::mk(Succ(hs.witness), RedCongA(RedCongCase(m, cl, cr, s1, s2, Refl(), Refl(), hs.proof)))
+}
 
-theorem k0_reduces_cong_elimnat(env: List<Option<K0Decl>>, m, base, step, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)): K0Reduces(env, K0ElimNat(m, base, step, s1), K0ElimNat(m, base, step, s2)) { K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimNat(m, base, step, s1, s2, Refl(), Refl(), hs.proof))) }
+theorem k0_reduces_cong_elimnat(
+    env: List<Option<K0Decl>>, m, base, step, s1, s2: K0Expr,
+    hs: K0Reduces(env, s1, s2),
+): K0Reduces(env, K0ElimNat(m, base, step, s1), K0ElimNat(m, base, step, s2)) {
+    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimNat(m, base, step, s1, s2, Refl(), Refl(), hs.proof)))
+}
 
-theorem k0_reduces_cong_j(env: List<Option<K0Decl>>, m, r, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)): K0Reduces(env, K0J(m, r, s1), K0J(m, r, s2)) { K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongJ(m, r, s1, s2, Refl(), Refl(), hs.proof))) }
+theorem k0_reduces_cong_j(
+    env: List<Option<K0Decl>>, m, r, s1, s2: K0Expr,
+    hs: K0Reduces(env, s1, s2),
+): K0Reduces(env, K0J(m, r, s1), K0J(m, r, s2)) {
+    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongJ(m, r, s1, s2, Refl(), Refl(), hs.proof)))
+}
 
-theorem k0_reduces_cong_elimsq(env: List<Option<K0Decl>>, m, c, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)): K0Reduces(env, K0ElimSquash(m, c, s1), K0ElimSquash(m, c, s2)) { K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimSq(m, c, s1, s2, Refl(), Refl(), hs.proof))) }
+theorem k0_reduces_cong_elimsq(
+    env: List<Option<K0Decl>>, m, c, s1, s2: K0Expr,
+    hs: K0Reduces(env, s1, s2),
+): K0Reduces(env, K0ElimSquash(m, c, s1), K0ElimSquash(m, c, s2)) {
+    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimSq(m, c, s1, s2, Refl(), Refl(), hs.proof)))
+}
 
-theorem k0_reduces_cong_elimw(env: List<Option<K0Decl>>, m, step, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)): K0Reduces(env, K0ElimW(m, step, s1), K0ElimW(m, step, s2)) { K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimW(m, step, s1, s2, Refl(), Refl(), hs.proof))) }
+theorem k0_reduces_cong_elimw(
+    env: List<Option<K0Decl>>, m, step, s1, s2: K0Expr,
+    hs: K0Reduces(env, s1, s2),
+): K0Reduces(env, K0ElimW(m, step, s1), K0ElimW(m, step, s2)) {
+    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimW(m, step, s1, s2, Refl(), Refl(), hs.proof)))
+}
 
-theorem k0_reduces_cong_elimwf(env: List<Option<K0Decl>>, m, step, s1, s2: K0Expr, hs: K0Reduces(env, s1, s2)): K0Reduces(env, K0ElimWf(m, step, s1), K0ElimWf(m, step, s2)) { K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimWf(m, step, s1, s2, Refl(), Refl(), hs.proof))) }
+theorem k0_reduces_cong_elimwf(
+    env: List<Option<K0Decl>>, m, step, s1, s2: K0Expr,
+    hs: K0Reduces(env, s1, s2),
+): K0Reduces(env, K0ElimWf(m, step, s1), K0ElimWf(m, step, s2)) {
+    K0Reduces::mk(Succ(hs.witness), RedCongB(RedCongElimWf(m, step, s1, s2, Refl(), Refl(), hs.proof)))
+}
 
 struct K0SoundnessMeta(env: K0Env) {
     reduces_to_def_eq: (ctx: K0Ctx, e1, e2, ty: K0Expr) → K0HasType(env, ctx, e1, ty) → K0Reduces(env, e1, e2) → K0DefEq(env, ctx, ty, e1, e2),
@@ -164,7 +252,10 @@ struct K0SoundnessMeta(env: K0Env) {
     wf_inj: ∀ ctx: K0Ctx, ∀ l1, l2: ℕ, ∀ s1, ar1, s2, ar2: K0Expr, K0DefEqTy(env, ctx, K0Wf(l1, s1, ar1), K0Wf(l2, s2, ar2)) → And::<(l1 = l2), And::<K0DefEqTy(env, ctx, s1, s2), K0DefEq(env, k0_ctx_push(ctx, s1), K0Nat, ar1, ar2)>>,
 }
 
-theorem nat_max4_inv(a, b, c, d, m: ℕ, h: maxN(maxN(maxN(a, b), c), d) <= m): And::<a <= m, And::<b <= m, And::<c <= m, d <= m>>> {
+theorem nat_max4_inv(
+    a, b, c, d, m: ℕ,
+    h: maxN(maxN(maxN(a, b), c), d) <= m,
+): And::<a <= m, And::<b <= m, And::<c <= m, d <= m>>> {
     let ab := maxN(a, b);
     let abc := maxN(ab, c);
     let h3 := nat_max_le_l_inv(abc, d, m, h);
@@ -175,7 +266,7 @@ theorem nat_max4_inv(a, b, c, d, m: ℕ, h: maxN(maxN(maxN(a, b), c), d) <= m): 
 fn subN(a, b: ℕ) → ℕ {
     match b {
         0 => a,
-        i + 1 with (ih) => pred(ih)
+        i + 1 with (ih) => pred(ih),
     }
 }
 
@@ -197,21 +288,21 @@ theorem nat_sub_le_add_r(a, b, m: ℕ, h: subN(a, b) <= m): a <= m + b {
 fn bitLT(a, b: ℕ, p: Or::<a < b, b <= a>) → Bool {
     match p {
         Inl(_) => True,
-        Inr(_) => False
+        Inr(_) => False,
     }
 }
 
 theorem bitNo(a, b: ℕ, h: b <= a, p: Or::<a < b, b <= a>): bitLT(a, b, p) = False {
     match p {
         Inl(q) => impossible(a, b, q, h),
-        Inr(_) => Refl()
+        Inr(_) => Refl(),
     }
 }
 
 theorem bitYes(a, b: ℕ, h: a < b, p: Or::<a < b, b <= a>): bitLT(a, b, p) = True {
     match p {
         Inl(_) => Refl(),
-        Inr(q) => impossible(a, b, h, q)
+        Inr(q) => impossible(a, b, h, q),
     }
 }
 
@@ -230,15 +321,15 @@ fn equalBy(a, b: ℕ, p: Or::<a < b, b <= a>) → Bool {
         Inl(_) => False,
         Inr(_) => match lt_or_ge(b, a) {
             Inl(_) => False,
-            Inr(_) => True
-        }
+            Inr(_) => True,
+        },
     }
 }
 
 theorem eqNo(a, b: ℕ, h: a < b, p: Or::<a < b, b <= a>): equalBy(a, b, p) = False {
     match p {
         Inl(_) => Refl(),
-        Inr(q) => impossible(a, b, h, q)
+        Inr(q) => impossible(a, b, h, q),
     }
 }
 
@@ -246,4 +337,6 @@ theorem k0_nat_eqb_false_of_lt(a, b: ℕ, h: a < b): k0_nat_eqb(a, b) = False { 
 
 fn k0_lift_aux(e: K0Expr, k, c: ℕ) → K0Expr { k0_traverse(raise(k), e, c) }
 
-theorem k0_lift_aux_noop_of_loose_le(e: K0Expr, k, c: ℕ, h: k0_loose_bvars(e) <= c): k0_lift_aux(e, k, c) = e { k0_lift_noop_of_loose_le(e, k, c, h) }
+theorem k0_lift_aux_noop_of_loose_le(e: K0Expr, k, c: ℕ, h: k0_loose_bvars(e) <= c): k0_lift_aux(e, k, c) = e {
+    k0_lift_noop_of_loose_le(e, k, c, h)
+}

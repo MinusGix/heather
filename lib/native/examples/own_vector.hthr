@@ -15,7 +15,7 @@ struct WordVec {
     slots: Slots<u64, room.toNat()>,
     len: u64,
     fits: len <= room,
-    filled: ∀ i < len.toNat(), slots.Written(i)
+    filled: ∀ i < len.toNat(), slots.Written(i),
 }
 
 fn WordVec::new() → WordVec {
@@ -23,7 +23,13 @@ fn WordVec::new() → WordVec {
 }
 
 // The first `len` items go to a block with `more` places.
-fn moved(room: u64, old: Slots<u64, room.toNat()>, len, more: u64, fits: len <= more, filled: ∀ i < len.toNat(), old.Written(i)) → Slots<u64, more.toNat()> {
+fn moved(
+    room: u64,
+    old: Slots<u64, room.toNat()>,
+    len, more: u64,
+    fits: len <= more,
+    filled: ∀ i < len.toNat(), old.Written(i),
+) → Slots<u64, more.toNat()> {
     let mut new := Slots::new<u64, more.toNat()>();
     for i in len.toNat() {
         new[i] := old.get(i, filled(i, by omega));
@@ -31,18 +37,28 @@ fn moved(room: u64, old: Slots<u64, room.toNat()>, len, more: u64, fits: len <= 
     new
 }
 
-theorem moved_look(room: u64, old: Slots<u64, room.toNat()>, len, more: u64, fits: len <= more, filled: ∀ i < len.toNat(), old.Written(i), j: ℕ, low: j < len.toNat()): moved(room, old, len, more, fits, filled).look(j) = old.look(j) {
-    have all := Loop::keeps(moved::loop(room, old, len, more, fits, filled), λ i new => ∀ j < i, new.look(j) = old.look(j), (0, Slots::new<u64, more.toNat()>()),
+theorem moved_look(
+    room: u64, old: Slots<u64, room.toNat()>, len, more: u64, fits: len <= more,
+    filled: ∀ i < len.toNat(), old.Written(i), j: ℕ,
+    low: j < len.toNat(),
+): moved(room, old, len, more, fits, filled).look(j) = old.look(j) {
+    have all := Loop::keeps(
+        moved::loop(room, old, len, more, fits, filled),
+        λ i new => ∀ j < i, new.look(j) = old.look(j),
+        (0, Slots::new<u64, more.toNat()>()),
         Q = λ new => ∀ j < len.toNat(), new.look(j) = old.look(j),
         start = λ j none => false_elim(by omega),
         round = λ i new more_ so_far j low => {
             rw(Slots::look_set(new, i, old.get(i, filled(i, by omega)), by omega, j));
             if last: j = i {
                 rw(last);
-                (Slots::look_get(old, i, _)).symm
-            } else { so_far(j, by omega) }
+                Slots::look_get(old, i, _).symm
+            } else {
+                so_far(j, by omega)
+            }
         },
-        end = λ new so_far => so_far);
+        end = λ new so_far => so_far,
+    );
     all(j, low)
 }
 
@@ -52,15 +68,22 @@ fn WordVec::grow(v: WordVec, more: u64, fits: v.len <= more) → WordVec {
         slots: moved(v.room, v.slots, v.len, more, fits, v.filled),
         len: v.len,
         fits: fits,
-        filled: λ i low => Slots::written_of(_, i, v.slots.get(i, v.filled(i, low)), (moved_look(v.room, v.slots, v.len, more, fits, v.filled, i, low)).trans(Slots::look_get(v.slots, i, v.filled(i, low))))
+        filled: λ i low => Slots::written_of(_, i, v.slots.get(i, v.filled(i, low)), moved_look(v.room, v.slots, v.len, more, fits, v.filled, i, low).trans(Slots::look_get(v.slots, i, v.filled(i, low))))
     }
 }
 
-theorem put_written(room: u64, s: Slots<u64, room.toNat()>, len, x: u64, free: len.toNat() < room.toNat(), filled: ∀ i < len.toNat(), s.Written(i), j: ℕ, low: j < (len + 1).toNat()): (Slots::set(s, len.toNat(), x, free)).Written(j) {
-    have look := Slots::look_set(s, len.toNat(), x, by omega, j);
-    if last: j = len.toNat() { Slots::written_of(_, j, x, look.trans(Condition::taken(last))) } else {
+theorem put_written(
+    room: u64, s: Slots<u64, room.toNat()>, len, x: u64, free: len.toNat() < room.toNat(),
+    filled: ∀ i < len.toNat(), s.Written(i),
+    j: ℕ,
+    low: j < (len + 1).toNat(),
+): Slots::set(s, len.toNat(), x, free).Written(j) {
+    have look := Slots::look_set(s, len.toNat(), x, free, j);
+    if last: j = len.toNat() {
+        Slots::written_of(_, j, x, look.trans(Condition::taken(last)))
+    } else {
         have before: j < len.toNat() := by omega;
-        Slots::written_of(_, j, s.get(j, filled(j, before)), (look.trans(Condition::skipped(last))).trans(Slots::look_get(s, j, _)))
+        Slots::written_of(_, j, s.get(j, filled(j, before)), look.trans(Condition::skipped(last)).trans(Slots::look_get(s, j, _)))
     }
 }
 
@@ -70,37 +93,55 @@ fn WordVec::put(v: WordVec, x: u64, free: v.len < v.room) → WordVec {
 }
 
 fn WordVec::push(v: WordVec, x: u64, small: v.room < 1000000) → WordVec {
-    if free: v.len < v.room { v.put(x, free) } else {
+    if free: v.len < v.room {
+        v.put(x, free)
+    } else {
         have fits := v.fits;
         have free: v.len < v.room * 2 + 4 := by omega;
-        (v.grow(v.room * 2 + 4, by omega)).put(x, free)
+        v.grow(v.room * 2 + 4, by omega).put(x, free)
     }
 }
 
 fn WordVec::push::native → Native(WordVec::push) { by read }
 
-fn WordVec::last(v: WordVec) → Option<u64> { if some: 0 < v.len { Some(v.slots.get((v.len - 1).toNat(), v.filled(_, by omega))) } else { None } }
+fn WordVec::last(v: WordVec) → Option<u64> {
+    if some: 0 < v.len { Some(v.slots.get((v.len - 1).toNat(), v.filled(_, by omega))) } else { None }
+}
 
 fn WordVec::last::native → Native(WordVec::last) { by read }
 
 // # What a push does
+
 // The new item is at the end, and the others are where they were.
-theorem WordVec::put_look(v: WordVec, x: u64, free: v.len < v.room, j: ℕ): (v.put(x, free)).slots.look(j) = if j = v.len.toNat() { Some(x) } else { v.slots.look(j) } { Slots::look_set(v.slots, v.len.toNat(), x, by omega, j) }
+theorem WordVec::put_look(v: WordVec, x: u64, free: v.len < v.room, j: ℕ):
+    v.put(x, free).slots.look(j) = if j = v.len.toNat() { Some(x) } else { v.slots.look(j) }
+{
+    Slots::look_set(v.slots, v.len.toNat(), x, by omega, j)
+}
 
-theorem WordVec::push_len(v: WordVec, x: u64, small: v.room < 1000000): (v.push(x, small)).len = v.len + 1 { if free: v.len < v.room { Refl() } else { Refl() } }
+theorem WordVec::push_len(v: WordVec, x: u64, small: v.room < 1000000): v.push(x, small).len = v.len + 1 {
+    if free: v.len < v.room { Refl() } else { Refl() }
+}
 
-theorem WordVec::push_look(v: WordVec, x: u64, small: v.room < 1000000, j: ℕ, low: j <= v.len.toNat()): (v.push(x, small)).slots.look(j) = if j = v.len.toNat() { Some(x) } else { v.slots.look(j) } {
-    if free: v.len < v.room { v.put_look(x, free, j) } else {
+theorem WordVec::push_look(v: WordVec, x: u64, small: v.room < 1000000, j: ℕ, low: j <= v.len.toNat()):
+    v.push(x, small).slots.look(j) = if j = v.len.toNat() { Some(x) } else { v.slots.look(j) }
+{
+    if free: v.len < v.room {
+        v.put_look(x, free, j)
+    } else {
         have fits := v.fits;
         have room: v.len < v.room * 2 + 4 := by omega;
-        have put := (v.grow(v.room * 2 + 4, by omega)).put_look(x, room, j);
-        if last: j = v.len.toNat() { put.trans(Condition::taken(last)) } else {
-            put.trans((Condition::skipped(last)).trans(moved_look(v.room, v.slots, v.len, v.room * 2 + 4, by omega, v.filled, j, by omega)))
+        have put := v.grow(v.room * 2 + 4, by omega).put_look(x, room, j);
+        if last: j = v.len.toNat() {
+            put.trans(Condition::taken(last))
+        } else {
+            put.trans(Condition::skipped(last).trans(moved_look(v.room, v.slots, v.len, v.room * 2 + 4, by omega, v.filled, j, by omega)))
         }
     }
 }
 
 // # A program with it
+
 // The squares below `n` go into a vector, and then it reads one.
 fn remember(n, k: u64) → u64 {
     let mut v := WordVec::new();

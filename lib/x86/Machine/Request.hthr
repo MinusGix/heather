@@ -18,7 +18,7 @@ import x86::Std::Nat;
 
 record Port {
     number: Bits(16),
-    width: Size32Down
+    width: Size32Down,
 }
 
 namespace Port {
@@ -41,7 +41,7 @@ inductive PlatformReq {
     portOut(port: Port, v: port.Value()),
     // Draw from the random number generator.
     random,
-    clock
+    clock,
 }
 
 namespace PlatformReq {
@@ -58,7 +58,7 @@ namespace PlatformReq {
             readMsr(_) => Option<Bits(64)>,
             random => Option<Bits(64)>,
             portIn(port) => port.Value(),
-            clock => ℕ
+            clock => ℕ,
         }
     }
 }
@@ -75,7 +75,7 @@ inductive VirtReq {
     // Whether any translation is cached under a guest's ASID.
     caches(asid: Bits(32)),
     // The pages logged as dirty since the entry.
-    logged
+    logged,
 }
 
 namespace VirtReq {
@@ -85,7 +85,7 @@ namespace VirtReq {
             isRam(_) => Bool,
             unflushed => Bool,
             caches(_) => Bool,
-            logged => List<PAddr>
+            logged => List<PAddr>,
         }
     }
 }
@@ -112,7 +112,7 @@ inductive Req {
     readApic,
     writeApic(f: Apic → Apic),
     platform(q: PlatformReq),
-    virt(q: VirtReq)
+    virt(q: VirtReq),
 }
 
 namespace Req {
@@ -133,7 +133,7 @@ namespace Req {
             writeApic(_) => Unit,
             readApic => Apic,
             platform(q) => q.Ans(),
-            virt(q) => q.Ans()
+            virt(q) => q.Ans(),
         }
     }
 }

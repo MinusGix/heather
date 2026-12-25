@@ -30,10 +30,11 @@ import native::code;
 
 namespace Native {
     // ## Where the walk stops
+
     struct Stop {
         begin: Option<Source → Option<Balance>>,
         facts: List<Balance>,
-        at: Source → Option<Balance>
+        at: Source → Option<Balance>,
     }
 
     fn stops_of(loop: ℕ, ts: List<Trouble>) → List<Stop> {
@@ -41,7 +42,8 @@ namespace Native {
             [] => [],
             [t, .._] with (rest) => match t {
                 called => rest,
-                broken(n, _, begin, seen, at) => if same(n, loop) { [Stop { begin: begin, facts: seen.facts, at: at }, ..rest] } else { rest },
+                broken(n, _, begin, seen, at) =>
+                    if same(n, loop) { [Stop { begin: begin, facts: seen.facts, at: at }, ..rest] } else { rest },
             },
         }
     }
@@ -56,16 +58,24 @@ namespace Native {
         }
     }
 
-    fn walk_from_start(p: Prices, f: Routine, c: Body(f), rules: ℕ → List<Rule>, loops: ℕ → Bool, k: Ahead(f.ways)) → List<Trouble> {
+    fn walk_from_start(
+        p: Prices,
+        f: Routine,
+        c: Body(f),
+        rules: ℕ → List<Rule>,
+        loops: ℕ → Bool,
+        k: Ahead(f.ways),
+    ) → List<Trouble> {
         walk(p, rules, loops, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty, opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: f.params.len(), spent: just(0) }, k)
     }
 
     // ## Who pays
+
     // A variable of a loop that moves on, up or down, and what each step has to pay.
     struct Payer {
         who: ℕ,
         up: Bool,
-        each: ℕ
+        each: ℕ,
     }
 
     // The search hands on to `k` what it has found, and doesn't give it back. With rules that were given back, the kernel ran
@@ -133,7 +143,8 @@ namespace Native {
     fn payer_from<A>(price: ℕ → Bool → A → (ℕ → A) → A, no: A, k: Payer → A, vars: List<ℕ>) → A {
         match vars {
             [] => no,
-            [n, .._] with (rest) => price(n, true, price(n, false, rest, λ w => k(Payer { who: n, up: false, each: w })), λ w => k(Payer { who: n, up: true, each: w })),
+            [n, .._] with (rest) =>
+                price(n, true, price(n, false, rest, λ w => k(Payer { who: n, up: false, each: w })), λ w => k(Payer { who: n, up: true, each: w })),
         }
     }
 
@@ -157,7 +168,8 @@ namespace Native {
             [] => k,
             [s, .._] with (rest) => λ payers => match s.begin {
                 None => rest(payers),
-                Some(_) => payer_from(λ n up no k => s.price(n, up, paid_so_far(payers, n), no, k), no, λ x => rest(with_payer(x, payers)), vars),
+                Some(_) =>
+                    payer_from(λ n up no k => s.price(n, up, paid_so_far(payers, n), no, k), no, λ x => rest(with_payer(x, payers)), vars),
             },
         }
     }
@@ -167,10 +179,13 @@ namespace Native {
     }
 
     // ## Their rules
+
     fn pay_rule(payers: List<Payer>) → Rule {
         match payers {
             [] => Rule { low: [(1, spent)], high: [(1, spent_before)] },
-            [x, .._] with (rest) => if x.up { Rule { low: [(x.each, first(x.who)), ..rest.low], high: [(x.each, now(x.who)), ..rest.high] } } else {
+            [x, .._] with (rest) => if x.up {
+                Rule { low: [(x.each, first(x.who)), ..rest.low], high: [(x.each, now(x.who)), ..rest.high] }
+            } else {
                 Rule { low: [(x.each, now(x.who)), ..rest.low], high: [(x.each, first(x.who)), ..rest.high] }
             },
         }
@@ -216,7 +231,8 @@ namespace Native {
     fn rules_for(stops: List<Stop>, places: List<ℕ>, payers: List<Payer>) → List<Rule> {
         match payers {
             [] => [],
-            [x, .._] with (rest) => if x.up { [below(first(x.who), now(x.who)), ..tops_for(x.who, stops, places)] ++ rest } else { [below(now(x.who), first(x.who)), ..rest] },
+            [x, .._] with (rest) =>
+                if x.up { [below(first(x.who), now(x.who)), ..tops_for(x.who, stops, places)] ++ rest } else { [below(now(x.who), first(x.who)), ..rest] },
         }
     }
 
@@ -237,7 +253,8 @@ namespace Native {
 
     // The rules for loop `n`, if those of the loops in it are known.
     fn rules_found<A>(p: Prices, f: Routine, c: Body(f), n: ℕ, inner: ℕ → List<Rule>, k: List<Rule> → A) → A {
-        let stops := stops_of(n, walk_from_start(p, f, c, λ i => if same(i, n) { [stop_here] } else { inner(i) }, λ i => same(i, n), quiet(f.ways)));
+        let stops :=
+            stops_of(n, walk_from_start(p, f, c, λ i => if same(i, n) { [stop_here] } else { inner(i) }, λ i => same(i, n), quiet(f.ways)));
         payers_of([0, 1, 2, 3, 4, 5, 6, 7], stops, k([]), λ payers => all_made(rules_for(stops, up_to(24), payers), λ rules => k([pay_rule(payers), ..rules])))
     }
 
@@ -254,14 +271,22 @@ namespace Native {
         }
     }
 
-    fn all_rules<A>(p: Prices, f: Routine, c: Body(f), k: List<ℕ × List<Rule>> → A, loops: List<ℕ>) → List<ℕ × List<Rule>> → A {
+    fn all_rules<A>(
+        p: Prices,
+        f: Routine,
+        c: Body(f),
+        k: List<ℕ × List<Rule>> → A,
+        loops: List<ℕ>,
+    ) → List<ℕ × List<Rule>> → A {
         match loops {
             [] => k,
-            [n, .._] with (later) => λ found => rules_found(p, f, c, n, rules_for_loop(found), λ own => later([(n, own), ..found])),
+            [n, .._] with (later) =>
+                λ found => rules_found(p, f, c, n, rules_for_loop(found), λ own => later([(n, own), ..found])),
         }
     }
 
     // ## The bound
+
     // The numbers of the arguments are below `m`, and those of the answer begin here.
     fn answers_from → ℕ { 1000000 }
 
@@ -287,7 +312,9 @@ namespace Native {
     }
 
     // The smaller one. The plain number counts least, then the answer, and an argument most.
-    fn size_of(p: Balance) → ℕ { added_parts(λ n => if leb(answers_from, n) { 1000 } else { 100000 }, p.parts) + p.plus }
+    fn size_of(p: Balance) → ℕ {
+        added_parts(λ n => if leb(answers_from, n) { 1000 } else { 100000 }, p.parts) + p.plus
+    }
 
     fn smaller(a, b: Option<Balance>) → Option<Balance> {
         match a {
@@ -385,7 +412,8 @@ namespace Native {
     fn argument_terms(m: ℕ, xs: List<Share>) → List<Term> {
         match xs {
             [] => [],
-            [x, .._] with (rest) => rest ++ [Term { times: x.plus, of: [argument(if leb(answers_from, x.number) { m + (x.number - answers_from) } else { x.number })] }],
+            [x, .._] with (rest) =>
+                rest ++ [Term { times: x.plus, of: [argument(if leb(answers_from, x.number) { m + (x.number - answers_from) } else { x.number })] }],
         }
     }
 
@@ -400,7 +428,8 @@ namespace Native {
     fn stop_at_end(params: List<Ty>, n: ℕ, outs: Ways) → Ahead(outs) {
         match outs {
             [] => (),
-            [us, .._] with (rest) => (λ ks seen => [broken(n, 0, None, seen, seen_at(params, us, Table::empty, just(0), opened(params)(0), ks, seen.spent))], rest),
+            [us, .._] with (rest) =>
+                (λ ks seen => [broken(n, 0, None, seen, seen_at(params, us, Table::empty, just(0), opened(params)(0), ks, seen.spent))], rest),
         }
     }
 
@@ -408,9 +437,15 @@ namespace Native {
     fn plan_for(p: Prices, f: Routine, c: Body(f), answers: Bool) → Option<Plan> {
         let ts := Table::of_list(f.params);
         let loops := loops_in(f.ways, ts, c);
-        all_rules(p, f, c, λ rules => match bound_of(f.params.len(), answers, stops_of(loops, walk_from_start(p, f, c, rules_for_loop(rules), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
-            None => None,
-            Some(b) => Some(Plan { rules: rules, bound: as_terms(f.params.len(), b) }),
-        }, in_order(f.ways, ts, c)(0))([])
+        all_rules(
+            p,
+            f,
+            c,
+            λ rules => match bound_of(f.params.len(), answers, stops_of(loops, walk_from_start(p, f, c, rules_for_loop(rules), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
+                None => None,
+                Some(b) => Some(Plan { rules: rules, bound: as_terms(f.params.len(), b) }),
+            },
+            in_order(f.ways, ts, c)(0),
+        )([])
     }
 }

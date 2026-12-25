@@ -28,7 +28,9 @@ namespace Mod {
     theorem of_value({ n: ℕ }, x: Mod(n)): of(x.value) = x { ext(value_mod(x)) }
 
     // Two whole numbers are equal mod `n` when they differ by a multiple of `n`.
-    theorem of_eq({ n: ℕ }, { a, b: Int }, k: Int, h: a = b + OfNat(n) * k): (of(a): Mod(n)) = of(b) { ext(Int::mod_eq(k, h)) }
+    theorem of_eq({ n: ℕ }, { a, b: Int }, k: Int, h: a = b + OfNat(n) * k): (of(a): Mod(n)) = of(b) {
+        ext(Int::mod_eq(k, h))
+    }
 
     theorem factor({ n: ℕ }, { a, b: Int }, h: (of(a): Mod(n)) = of(b)): ∃ k: Int, a = b + OfNat(n) * k {
         have same: (of(a): Mod(n)).value = (of(b): Mod(n)).value := by rw(h);
@@ -197,8 +199,9 @@ namespace Mod {
 instance<n: ℕ> Discrete<Mod(n)> { eq_of_same := λ x y h => h }
 
 inst fn Mod::decide(implicit n: ℕ, implicit x: Mod(n), implicit y: Mod(n)) → Decide<x = y> {
-    have reflects: Reflects((x = y), isame(x.value, y.value)) := ⟨λ yes => Mod::ext((isame_reflects(x.value, y.value)).yes(yes)), λ no same => ?no⟩;
-    ?no := (isame_reflects(x.value, y.value)).no(no, by rw(same));
+    have reflects: Reflects((x = y), isame(x.value, y.value)) :=
+        ⟨λ yes => Mod::ext(isame_reflects(x.value, y.value).yes(yes)), λ no same => ?no⟩;
+    ?no := isame_reflects(x.value, y.value).no(no, by rw(same));
     Decide::mk(dec_of_reflects(isame(x.value, y.value), reflects), isame(x.value, y.value), reflects)
 }
 

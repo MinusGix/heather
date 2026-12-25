@@ -12,4 +12,11 @@ import x86::Std::List;
 import self::runs;
 
 // The program, or nothing if it can't call the function with these arguments.
-fn Elf::program_outcome(all: Native::Contents, e: Native::Export, facts: Native::Facts, vs: Native::Vals(e.f.params)) → ℕ { Native::answer(Native::if_there(program_for(all, e, facts, vs), [])) }
+fn Elf::program_outcome(
+    all: Native::Contents,
+    e: Native::Export,
+    facts: Native::Facts,
+    vs: Native::Vals(e.f.params),
+) → ℕ {
+    Native::answer(Native::if_there(program_for(all, e, facts, vs), []))
+}

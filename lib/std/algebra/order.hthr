@@ -100,9 +100,13 @@ class Max<A: Order> {
 }
 
 namespace Max<K: Order + Max> {
-    theorem max_eq_right({ x, y: K }, h: x <= y): K.max(x, y) ≈ y { K.le_antisymm(K.max_le(h, K.le_refl(y)), K.le_max_right(x, y)) }
+    theorem max_eq_right({ x, y: K }, h: x <= y): K.max(x, y) ≈ y {
+        K.le_antisymm(K.max_le(h, K.le_refl(y)), K.le_max_right(x, y))
+    }
 
-    theorem max_eq_left({ x, y: K }, h: y <= x): K.max(x, y) ≈ x { K.le_antisymm(K.max_le(K.le_refl(x), h), K.le_max_left(x, y)) }
+    theorem max_eq_left({ x, y: K }, h: y <= x): K.max(x, y) ≈ x {
+        K.le_antisymm(K.max_le(K.le_refl(x), h), K.le_max_left(x, y))
+    }
 
     theorem max_congr({ x, y, z: K }, h: x ≈ y): K.max(x, z) ≈ K.max(y, z) {
         K.le_antisymm(

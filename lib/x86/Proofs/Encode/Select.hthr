@@ -70,7 +70,7 @@ namespace Select {
             avx10v2 => ble(2, d.cpu.avx10Version()),
             avx10Aux => ble(2, d.cpu.avx10Version()) || (d.cpu.has(Feature::avx10) && d.cpu.has(Feature::avx10Aux)),
             amd => d.cpu.hasQuirk(Quirk::amdEncodings),
-            intel => ! d.cpu.hasQuirk(Quirk::amdEncodings)
+            intel => ! d.cpu.hasQuirk(Quirk::amdEncodings),
         }
     }
 
@@ -82,32 +82,47 @@ namespace Select {
             memory => true,
             lengthIn(_) => evexB,
             hasUnless512(_) => evexB,
-            _ => false
+            _ => false,
         }
     }
 }
 
-fn Tested(s: DecodeState, bs: List<Byte>, c: When) → Sort { Address::run(c.holds(), s, bs) = (if Select::readsModrm(s.head.evexB, c) { Option::map(λ x => ((Select::test(x.fst.snd.dialect, x.fst.snd.head, x.fst.fst, c), x.fst.snd), x.snd), Address::run(DecodeM::modrm, s, bs)) } else { Some(((Select::test(s.dialect, s.head, bv(0, 8), c), s), bs)) }) }
+fn Tested(s: DecodeState, bs: List<Byte>, c: When) → Sort {
+    Address::run(c.holds(), s, bs) = (if Select::readsModrm(s.head.evexB, c) { Option::map(λ x => ((Select::test(x.fst.snd.dialect, x.fst.snd.head, x.fst.fst, c), x.fst.snd), x.snd), Address::run(DecodeM::modrm, s, bs)) } else { Some(((Select::test(s.dialect, s.head, bv(0, 8), c), s), bs)) })
+}
 
 namespace Select {
-    theorem run_holds_go(s: DecodeState, c: When, e: Bool, o: Option<Byte>, bs: List<Byte>): Tested(s with { head = s.head with { evexB = e, modrm = o } }, bs, c) {
+    theorem run_holds_go(s: DecodeState, c: When, e: Bool, o: Option<Byte>, bs: List<Byte>):
+        Tested(s with { head = s.head with { evexB = e, modrm = o } }, bs, c)
+    {
         match (c, e, o, bs) {
-            (lengthIn(_), true, Some(m), _) => Basics::by_cases(beq(m.field(6, 2), 3), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf)),
-            (lengthIn(_), true, None, [m, ..bs]) => Basics::by_cases(beq(m.field(6, 2), 3), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf)),
-            (hasUnless512(_), true, Some(m), _) => Basics::by_cases(beq(m.field(6, 2), 3), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf)),
-            (hasUnless512(_), true, None, [m, ..bs]) => Basics::by_cases(beq(m.field(6, 2), 3), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf)),
+            (lengthIn(_), true, Some(m), _) =>
+                Basics::by_cases(beq(m.field(6, 2), 3), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf)),
+            (lengthIn(_), true, None, [m, ..bs]) =>
+                Basics::by_cases(beq(m.field(6, 2), 3), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf)),
+            (hasUnless512(_), true, Some(m), _) =>
+                Basics::by_cases(beq(m.field(6, 2), 3), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf)),
+            (hasUnless512(_), true, None, [m, ..bs]) =>
+                Basics::by_cases(beq(m.field(6, 2), 3), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf), λ e => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, When::holds, WBit::holds, readsModrm, test, lengthOf, Form::wAllows, DecodeM::modrm, DecodeM::operand64, DecodeM::isRegister, DecodeM::lengthCode, DecodeM::hasEmbeddedRounding, DecodeM::has, DecodeM::amd, Bits::toNat, Head::modOf, List::contains, Length::code, List::any, Head::regOf)),
             (w(wig), _, _, _) => Refl(),
             (_, _, None, []) => Refl(),
-            (_, _, _, _) => Refl()
+            (_, _, _, _) => Refl(),
         }
     }
 
-    theorem run_holds(s: DecodeState, bs: List<Byte>, c: When): Tested(s, bs, c) { run_holds_go(s, c, s.head.evexB, s.head.modrm, bs) }
+    theorem run_holds(s: DecodeState, bs: List<Byte>, c: When): Tested(s, bs, c) {
+        run_holds_go(s, c, s.head.evexB, s.head.modrm, bs)
+    }
 
-    theorem test_free(d: Dialect, h: Head, m: Byte, x: When, e: readsModrm(h.evexB, x) = false): test(d, h, bv(0, 8), x) = test(d, h, m, x) {
+    theorem test_free(
+        d: Dialect, h: Head, m: Byte, x: When,
+        e: readsModrm(h.evexB, x) = false,
+    ): test(d, h, bv(0, 8), x) = test(d, h, m, x) {
         match x {
-            lengthIn(_) => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, readsModrm, test, lengthOf, Bits::toNat, List::contains, Length::code, List::any),
-            _ => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, readsModrm, test, lengthOf, Bits::toNat, List::contains, Length::code, List::any)
+            lengthIn(_) =>
+                by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, readsModrm, test, lengthOf, Bits::toNat, List::contains, Length::code, List::any),
+            _ =>
+                by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, readsModrm, test, lengthOf, Bits::toNat, List::contains, Length::code, List::any),
         }
     }
 
@@ -123,29 +138,42 @@ namespace Select {
             (modrm(n), modrm(k)) => bne(n, k),
             (modrm(n), digit(k)) => bne((n / 8) % 8, k),
             (modrm(n), memory) => beq((n / 64) % 4, 3),
-            (lengthIn(a), lengthIn(b)) => List::map(Length::code, a).all(λ x => ! List::map(Length::code, b).contains(x)),
+            (lengthIn(a), lengthIn(b)) =>
+                List::map(Length::code, a).all(λ x => ! List::map(Length::code, b).contains(x)),
             (register, memory) => true,
             (only64, not64) => true,
             (amd, intel) => true,
             (rex2, noRex2) => true,
-            (_, _) => false
+            (_, _) => false,
         }
     }
 
     theorem apart(a, b: List<ℕ>, n: ℕ, e: a.all(λ x => ! b.contains(x)), x: a.contains(n), y: b.contains(n)): Void {
         match a {
             [] => by ground(List::all, List::contains, List::any),
-            [k, ..a] => Basics::by_cases(beq(n, k), λ q => {
-                let z: (! b.contains(n)) = true := by ground(Basics::eq_of_beq(n, k, q), List::all, List::contains, List::any, then = Basics::and_left(_, _, e));
-                by ground(List::all, List::contains, List::any)
-            }, λ q => apart(a, b, n, Basics::and_right(! b.contains(k), _, e), by ground(q, x, List::all, List::contains, List::any), y))
+            [k, ..a] => Basics::by_cases(
+                beq(n, k),
+                λ q => {
+                    let z: (! b.contains(n)) = true :=
+                        by ground(Basics::eq_of_beq(n, k, q), List::all, List::contains, List::any, then = Basics::and_left(_, _, e));
+                    by ground(List::all, List::contains, List::any)
+                },
+                λ q => apart(a, b, n, Basics::and_right(! b.contains(k), _, e), by ground(q, x, List::all, List::contains, List::any), y),
+            ),
         }
     }
 
-    theorem test_excludes(d: Dialect, h: Head, m: Byte, a, b: When, vex: Bool, pp: vex = false → h.rep = Rep::none → h.pp.rep() = Rep::none, e: excludes(vex, a, b), x: test(d, h, m, a) × test(d, h, m, b)): Void {
+    theorem test_excludes(
+        d: Dialect, h: Head, m: Byte, a, b: When, vex: Bool,
+        pp: vex = false → h.rep = Rep::none → h.pp.rep() = Rep::none,
+        e: excludes(vex, a, b),
+        x: test(d, h, m, a) × test(d, h, m, b),
+    ): Void {
         match (a, b) {
-            (lengthIn(a), lengthIn(b)) => apart(List::map(Length::code, a), List::map(Length::code, b), lengthOf(h, m), e, x.fst, x.snd),
-            (_, _) => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, excludes, test, Form::wAllows, Head::mandatory, MandatoryPrefix::rep, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::contains, Length::code, List::any, List::all)
+            (lengthIn(a), lengthIn(b)) =>
+                apart(List::map(Length::code, a), List::map(Length::code, b), lengthOf(h, m), e, x.fst, x.snd),
+            (_, _) =>
+                by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, excludes, test, Form::wAllows, Head::mandatory, MandatoryPrefix::rep, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat, List::contains, Length::code, List::any, List::all),
         }
     }
 
@@ -153,13 +181,15 @@ namespace Select {
 
     fn surely(facts: Facts, c: When) → Bool { facts.contains((c, true)) }
 
-    fn never(vex: Bool, facts: Facts, c: When) → Bool { facts.any(λ x => if x.snd { excludes(vex, x.fst, c) || excludes(vex, c, x.fst) } else { beq(x.fst, c) }) }
+    fn never(vex: Bool, facts: Facts, c: When) → Bool {
+        facts.any(λ x => if x.snd { excludes(vex, x.fst, c) || excludes(vex, c, x.fst) } else { beq(x.fst, c) })
+    }
 
     // The facts start with these conditions. A quick test for the line that is meant.
     fn leads(cs: List<When>, y: Facts) → Bool {
         match (cs, y) {
             ([c, ..cs], [x, ..facts]) => beq(c, x.fst) && leads(cs, facts),
-            (_, _) => cs.isEmpty()
+            (_, _) => cs.isEmpty(),
         }
     }
 
@@ -167,7 +197,7 @@ namespace Select {
     inductive Shape {
         bare,
         fixed,
-        operand
+        operand,
     }
 }
 
@@ -177,40 +207,51 @@ namespace Select {
             match x {
                 bare => 0,
                 fixed => 1,
-                operand => 2
+                operand => 2,
             }
         }
     }
 }
 
 instance DecidableEq<Select::Shape> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
-fn Select_Shape_at(n: ℕ) → Select::Shape { [Select::Shape::bare, Select::Shape::fixed, Select::Shape::operand].get_opt(n).getD(Select::Shape::bare) }
+fn Select_Shape_at(n: ℕ) → Select::Shape {
+    [Select::Shape::bare, Select::Shape::fixed, Select::Shape::operand].get_opt(n).getD(Select::Shape::bare)
+}
 
 theorem Select_Shape_back(x: Select::Shape): Select_Shape_at(x.position()) = x {
     match x {
         bare => Refl(),
         fixed => Refl(),
-        operand => Refl()
+        operand => Refl(),
     }
 }
 
-theorem Select_Shape_sound(a, b: Select::Shape, h: beq(a, b)): a = b { by ground(Select_Shape_back(a), Select_Shape_back(b), same_sound(a.position(), b.position(), h)) }
+theorem Select_Shape_sound(a, b: Select::Shape, h: beq(a, b)): a = b {
+    by ground(Select_Shape_back(a), Select_Shape_back(b), same_sound(a.position(), b.position(), h))
+}
 
 theorem Select_Shape_same(a: Select::Shape): beq(a, a) { same_refl(a.position()) }
 
 instance LawfulEq<Select::Shape> {
     sound := Select_Shape_sound,
-    same := Select_Shape_same
+    same := Select_Shape_same,
 }
 
 namespace Select {
-    fn twoSizes(cs: List<When>) → Bool { cs.contains(When::mandatory(MandatoryPrefix::p66)) && cs.contains(When::w(WBit::size64)) }
+    fn twoSizes(cs: List<When>) → Bool {
+        cs.contains(When::mandatory(MandatoryPrefix::p66)) && cs.contains(When::w(WBit::size64))
+    }
 
     // The lines that may fit, up to the first that surely does.
-    fn possible(facts: Facts, vex, oneSize: Bool, shape: Shape, v: List<Variant × DecodeM(Instr)>) → Option<List<TupleType × DecodeM(Instr)>> {
+    fn possible(
+        facts: Facts,
+        vex, oneSize: Bool,
+        shape: Shape,
+        v: List<Variant × DecodeM(Instr)>,
+    ) → Option<List<TupleType × DecodeM(Instr)>> {
         match v {
             [] => None,
             [(v, read), ..rest] => {
@@ -219,7 +260,7 @@ namespace Select {
                     let reads := v.conditions.any(readsModrm(false));
                     if beq(shape, Shape::bare) && reads { None } else if (! leads(v.conditions, facts)) && (v.conditions.any(never(vex, facts)) || (oneSize && twoSizes(v.conditions))) { later } else if beq(shape, Shape::fixed) && (! reads) { None } else if v.conditions.all(surely(facts)) { Some([(v.tuple, read)]) } else { Option::map(λ x => [(v.tuple, read), ..x], later) }
                 }
-            }
+            },
         }
     }
 
@@ -319,7 +360,7 @@ namespace Select {
             (0x06A, Map6::row06Ax),
             (0x06B, Map6::row06Bx),
             (0x06D, Map6::row06Dx),
-            (0x07F, Map7::map7Lines)
+            (0x07F, Map7::map7Lines),
         ]
     }
 
@@ -331,78 +372,131 @@ namespace Select {
 
     fn spans(key: ℕ, l: Line) → Bool { l.first.ble(key) && key.blt(l.first + l.count) }
 
-    fn rowsAt(n: ℕ, rows: List<ℕ × List<Line>>) → List<Line> { List::foldr(λ r rest => if same(r.fst, n) { r.snd ++ rest } else { rest }, [], rows) }
+    fn rowsAt(n: ℕ, rows: List<ℕ × List<Line>>) → List<Line> {
+        List::foldr(λ r rest => if same(r.fst, n) { r.snd ++ rest } else { rest }, [], rows)
+    }
 
-    theorem filter_both(p: Line → Bool, xs, ys, zs: List<Line>, e: List::filter(p, ys) = List::filter(p, zs)): List::filter(p, xs ++ ys) = List::filter(p, xs ++ zs) {
+    theorem filter_both(
+        p: Line → Bool, xs, ys, zs: List<Line>,
+        e: List::filter(p, ys) = List::filter(p, zs),
+    ): List::filter(p, xs ++ ys) = List::filter(p, xs ++ zs) {
         match xs {
             [] => e,
-            [x, ..xs] => by ground(filter_both(p, xs, ys, zs, e), List::filter)
+            [x, ..xs] => by ground(filter_both(p, xs, ys, zs, e), List::filter),
         }
     }
 
-    theorem filter_none(p: Line → Bool, xs, ys: List<Line>, h: (l: Line) → Member<_>(l, xs) → ¬(p(l))): List::filter(p, ys) = List::filter(p, xs ++ ys) {
+    theorem filter_none(
+        p: Line → Bool, xs, ys: List<Line>,
+        h: (l: Line) → Member<_>(l, xs) → ¬(p(l)),
+    ): List::filter(p, ys) = List::filter(p, xs ++ ys) {
         match xs {
             [] => Refl(),
-            [x, ..xs] => by ground(filter_none(p, xs, ys, λ l m => h(l, Member::tail(_, _, m))), h(x, Member::head(_)), List::filter)
+            [x, ..xs] =>
+                by ground(filter_none(p, xs, ys, λ l m => h(l, Member::tail(_, _, m))), h(x, Member::head(_)), List::filter),
         }
     }
 
-    theorem filter_less(p, q: Line → Bool, xs: List<Line>, h: (l: Line) → Member<_>(l, xs) → p(l) → q(l)): List::filter(p, List::filter(q, xs)) = List::filter(p, xs) {
+    theorem filter_less(
+        p, q: Line → Bool, xs: List<Line>,
+        h: (l: Line) → Member<_>(l, xs) → p(l) → q(l),
+    ): List::filter(p, List::filter(q, xs)) = List::filter(p, xs) {
         match xs {
             [] => Refl(),
-            [x, ..xs] => by ground(filter_less(p, q, xs, λ l m => h(l, Member::tail(_, _, m))), h(x, Member::head(_)), List::filter)
+            [x, ..xs] =>
+                by ground(filter_less(p, q, xs, λ l m => h(l, Member::tail(_, _, m))), h(x, Member::head(_)), List::filter),
         }
     }
 
     // By hand.
-    theorem of_all(p: Line → Bool, { l: Line }, { xs: List<Line> }, x: Member<_>(l, xs), h: xs.all(p)): p(l) { Members::all(p, x, h) }
+    theorem of_all(p: Line → Bool, { l: Line }, { xs: List<Line> }, x: Member<_>(l, xs), h: xs.all(p)): p(l) {
+        Members::all(p, x, h)
+    }
 
-    theorem filter_rowsAt(n: ℕ, p: Line → Bool, rows: List<ℕ × List<Line>>, h: (r: ℕ × List<Line>) → Member<_>(r, rows) → (l: Line) → Member<_>(l, r.snd) → p(l) → r.fst = n): List::filter(p, rowsAt(n, rows)) = List::filter(p, List::flatMap(λ r => r.snd, rows)) {
+    theorem filter_rowsAt(
+        n: ℕ, p: Line → Bool, rows: List<ℕ × List<Line>>,
+        h: (r: ℕ × List<Line>) → Member<_>(r, rows) → (l: Line) → Member<_>(l, r.snd) → p(l) → r.fst = n,
+    ): List::filter(p, rowsAt(n, rows)) = List::filter(p, List::flatMap(λ r => r.snd, rows)) {
         match rows {
             [] => Refl(),
             [r, ..rows] => {
                 let ih := filter_rowsAt(n, p, rows, λ x m => h(x, Member::tail(_, _, m)));
                 Basics::by_cases(beq(r.fst, n), λ e => by ground(e, then = filter_both(p, r.snd, _, _, ih)), λ e => by ground(e, ih, filter_none(p, r.snd, _, λ l m k => Native::ne_of_beq_false(r.fst, n, e, h(r, Member::head(_), l, m, k))), rowsAt, List::filter, List::flatMap, List::flatten))
-            }
+            },
         }
     }
 
     // By hand.
-    theorem row_holds({ r: ℕ × List<Line> }, { rows: List<ℕ × List<Line>> }, x: Member<_>(r, rows), h: rows.all(λ x => x.snd.all(inRow(x.fst)))): r.snd.all(inRow(r.fst)) { Members::all(λ(y: ℕ × List<Line>) => y.snd.all(inRow(y.fst)), x, h) }
+    theorem row_holds(
+        { r: ℕ × List<Line> }, { rows: List<ℕ × List<Line>> }, x: Member<_>(r, rows),
+        h: rows.all(λ x => x.snd.all(inRow(x.fst))),
+    ): r.snd.all(inRow(r.fst)) {
+        Members::all(λ(y: ℕ × List<Line>) => y.snd.all(inRow(y.fst)), x, h)
+    }
 
-    theorem row_of(key: ℕ, r: ℕ × List<Line>, l: Line, m: Member<_>(r, opcodeRows), k: Member<_>(l, r.snd), s: spans(key, l)): (r.fst = (key / 16)) × ((l.first / 16) = (key / 16)) { by ground(of_all(inRow(r.fst), k, row_holds(m, in_rows)), spans, inRow) }
+    theorem row_of(
+        key: ℕ, r: ℕ × List<Line>, l: Line,
+        m: Member<_>(r, opcodeRows),
+        k: Member<_>(l, r.snd),
+        s: spans(key, l),
+    ): (r.fst = (key / 16)) × ((l.first / 16) = (key / 16)) {
+        by ground(of_all(inRow(r.fst), k, row_holds(m, in_rows)), spans, inRow)
+    }
 
-    fn linesAt(key: ℕ, e: Encoding) → List<Variant × DecodeM(Instr)> { List::flatMap(λ l => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, e), l.variants)), List::filter(spans(key), rowsAt(key / 16, opcodeRows))) }
+    fn linesAt(key: ℕ, e: Encoding) → List<Variant × DecodeM(Instr)> {
+        List::flatMap(λ l => List::map(λ v => (v, l.read), List::filter(λ x => beq(x.encoding, e), l.variants)), List::filter(spans(key), rowsAt(key / 16, opcodeRows)))
+    }
 
-    theorem rowsAt_eq(key: ℕ): List::filter(spans(key), rowsAt(key / 16, opcodeRows)) = List::filter(spans(key), Decoder::lines) { Path::then(filter_rowsAt(key / 16, spans(key), opcodeRows, λ r m l k s => row_of(key, r, l, m, k, s).fst), Path::along(List::filter(spans(key)), Path::back(lines_eq))) }
+    theorem rowsAt_eq(key: ℕ):
+        List::filter(spans(key), rowsAt(key / 16, opcodeRows)) = List::filter(spans(key), Decoder::lines)
+    {
+        Path::then(filter_rowsAt(key / 16, spans(key), opcodeRows, λ r m l k s => row_of(key, r, l, m, k, s).fst), Path::along(List::filter(spans(key)), Path::back(lines_eq)))
+    }
 
     theorem one_map: Decoder::lines.all(λ l => ((l.first % 256) + l.count).ble(256)) { Refl() }
 
-    theorem same_map(key: ℕ, l: Line, m: Member<_>(l, Decoder::lines), s: spans(key, l)): beq(l.first / 256, key / 256) { by ground(of_all(λ x => ((x.first % 256) + x.count).ble(256), m, one_map), spans) }
+    theorem same_map(
+        key: ℕ, l: Line,
+        m: Member<_>(l, Decoder::lines),
+        s: spans(key, l),
+    ): beq(l.first / 256, key / 256) {
+        by ground(of_all(λ x => ((x.first % 256) + x.count).ble(256), m, one_map), spans)
+    }
 
-    theorem getD_range<α>(f: ℕ → α, x: α, n, a, k: ℕ, h: Lt(k, n)): List::map(f, List::range'(a, n)).getD(k, x) = f(a + k) {
+    theorem getD_range<α>(f: ℕ → α, x: α, n, a, k: ℕ, h: Lt(k, n)):
+        List::map(f, List::range'(a, n)).getD(k, x) = f(a + k)
+    {
         match (n, k) {
             (0, _) => by ground(List::range'),
             (n + 1, 0) => by ground(List::range'),
-            (n + 1, k + 1) => by ground(getD_range(f, x, n, Succ(a), k, by ground(List::range')), List::range')
+            (n + 1, k + 1) => by ground(getD_range(f, x, n, Succ(a), k, by ground(List::range')), List::range'),
         }
     }
 
-    theorem filter_swap<α>(p, q, r: α → Bool, l: List<α>, h: (x: α) → p(x) → q(x) = r(x)): List::filter(p, List::filter(q, l)) = List::filter(r, List::filter(p, l)) {
+    theorem filter_swap<α>(p, q, r: α → Bool, l: List<α>, h: (x: α) → p(x) → q(x) = r(x)):
+        List::filter(p, List::filter(q, l)) = List::filter(r, List::filter(p, l))
+    {
         match l {
             [] => Refl(),
-            [x, ..l] => by ground(filter_swap(p, q, r, l, h), h(x), List::filter)
+            [x, ..l] => by ground(filter_swap(p, q, r, l, h), h(x), List::filter),
         }
     }
 
-    theorem within(first, count, key, c: ℕ, k: (key % 256) = c, e: beq(first / 256, key / 256)): (ble(first % 256, 0 + c) && blt(0 + c, (first % 256) + count)) = (first.ble(key) && key.blt(first + count)) { by ground() }
+    theorem within(first, count, key, c: ℕ, k: (key % 256) = c, e: beq(first / 256, key / 256)):
+        (ble(first % 256, 0 + c) && blt(0 + c, (first % 256) + count)) = (first.ble(key) && key.blt(first + count))
+    {
+        by ground()
+    }
 
-    theorem candidates_eq(h: Head): Decoder::candidates(h, Decoder::linesByByte.getD(h.opcode.toNat(), [])) = linesAt(h.opcodeKey(), h.encoding) {
+    theorem candidates_eq(h: Head):
+        Decoder::candidates(h, Decoder::linesByByte.getD(h.opcode.toNat(), [])) = linesAt(h.opcodeKey(), h.encoding)
+    {
         let c := h.opcode.toNat();
         {
             let key := h.opcodeKey();
             {
-                let k: (key % 256) = c := by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(h.opcode), Decoder::candidates, linesAt, Decoder::linesByByte, spans, List::filter, List::range, List::range', List::flatMap, List::flatten, Bits::toNat, Head::opcodeKey);
+                let k: (key % 256) = c :=
+                    by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Native::toNat_lt(h.opcode), Decoder::candidates, linesAt, Decoder::linesByByte, spans, List::filter, List::range, List::range', List::flatMap, List::flatten, Bits::toNat, Head::opcodeKey);
                 {
                     let near := λ(l: Line) => beq(l.first / 256, key / 256);
                     {

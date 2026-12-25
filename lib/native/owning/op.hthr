@@ -21,7 +21,7 @@ namespace Native {
         inductive Cell {
             word(w: Width),
             // A stored `&mut`, or an `&` with `reads`.
-            ref(reads: Bool)
+            ref(reads: Bool),
         }
 
         // What a routine is lent something for.
@@ -31,13 +31,13 @@ namespace Native {
             // An `&`.
             read,
             // An `&mut` that it doesn't use. Something that it is lent leads there.
-            along
+            along,
         }
 
         fn is_look(h: How) → Bool {
             match h {
                 read => true,
-                _ => false
+                _ => false,
             }
         }
 
@@ -45,7 +45,7 @@ namespace Native {
         fn stays(h: How) → Bool {
             match h {
                 write => false,
-                _ => true
+                _ => true,
             }
         }
 
@@ -88,7 +88,7 @@ namespace Native {
             read_block(w: Width),
             size_of_block(w: Width),
             // From one place on, so many, as a buffer to read. They were all written. Nothing is copied.
-            part_of_block(w: Width)
+            part_of_block(w: Width),
         }
 
         fn block_ty(w: Width) → Ty { Ty::owning(Kind::block(Item::word(bits(w)))) }
@@ -96,7 +96,7 @@ namespace Native {
         fn ref_kind(reads: Bool) → Kind {
             match reads {
                 true => Kind::look,
-                false => Kind::place
+                false => Kind::place,
             }
         }
 
@@ -107,7 +107,7 @@ namespace Native {
         fn cell_ty(c: Cell) → Ty {
             match c {
                 word(w) => Ty::word(w),
-                ref(reads) => ref_ty(reads)
+                ref(reads) => ref_ty(reads),
             }
         }
 
@@ -115,7 +115,7 @@ namespace Native {
         fn read_ty(reads: Bool, c: Cell) → Ty {
             match c {
                 word(w) => Ty::word(w),
-                ref(r) => ref_ty(reads || r)
+                ref(r) => ref_ty(reads || r),
             }
         }
 
@@ -143,7 +143,7 @@ namespace Native {
                 write_block(w) => [block_ty(w), index(), Ty::word(w)],
                 read_block(w) => [block_ty(w), index()],
                 size_of_block(w) => [block_ty(w)],
-                part_of_block(w) => [block_ty(w), index(), index()]
+                part_of_block(w) => [block_ty(w), index(), index()],
             }
         }
 
@@ -167,68 +167,70 @@ namespace Native {
                 write_block(w) => block_ty(w),
                 read_block(w) => Ty::word(w),
                 size_of_block(_) => index(),
-                part_of_block(w) => Ty::buffer(w)
+                part_of_block(w) => Ty::buffer(w),
             }
         }
 
         // # What they compute
+
         fn at_ref(reads: Bool) → Val(ref_ty(reads)) → Place {
             match reads {
                 true => λ p => p,
-                false => λ p => p
+                false => λ p => p,
             }
         }
 
         fn as_ref(reads: Bool) → Place → Val(ref_ty(reads)) {
             match reads {
                 true => λ p => p,
-                false => λ p => p
+                false => λ p => p,
             }
         }
 
         fn loans(ways: List<How>) → Vals(ways.map(how_ty)) → List<Loan> {
             match ways {
                 [] => λ _ => [],
-                [h, .._] with (rest) => λ v => [Loan::mk(stays(h), at_ref(is_look(h))(v.fst)), ..rest(v.snd)]
+                [h, .._] with (rest) => λ v => [Loan::mk(stays(h), at_ref(is_look(h))(v.fst)), ..rest(v.snd)],
             }
         }
 
         fn is_node(t: Thing) → Bool {
             match t {
                 node(_) => true,
-                _ => false
+                _ => false,
             }
         }
 
         fn word_in(n: ℕ, t: Thing) → BitVec(n) {
             match t {
                 word(_, v) => v.resize(n),
-                _ => BitVec::zero
+                _ => BitVec::zero,
             }
         }
 
         fn ref_in(t: Thing) → Place {
             match t {
                 ref(_, to) => to,
-                _ => None
+                _ => None,
             }
         }
 
         fn read_cell(reads: Bool, c: Cell, t: Thing) → Val(read_ty(reads, c)) {
             match c {
                 word(w) => word_in(bits(w), t),
-                ref(r) => as_ref(reads || r)(ref_in(t))
+                ref(r) => as_ref(reads || r)(ref_in(t)),
             }
         }
 
         fn as_thing(c: Cell) → Val(cell_ty(c)) → Thing {
             match c {
                 word(w) => λ v => Thing::word(bits(w), v),
-                ref(r) => λ p => Thing::ref(r, at_ref(r)(p))
+                ref(r) => λ p => Thing::ref(r, at_ref(r)(p)),
             }
         }
 
         // ## Blocks
+
         fn unwritten<A>(n: ℕ) → List<Option<A>> { List::replicate(n, None) }
 
         fn place_at<A>(xs: List<Option<A>>, i: ℕ) → Option<A> { xs.get(i).bind(λ x => x) }
@@ -236,7 +238,7 @@ namespace Native {
         fn or_zero({ n: ℕ }, x: Option<BitVec(n)>) → BitVec(n) {
             match x {
                 None => BitVec::ofNat(0),
-                Some(x) => x
+                Some(x) => x,
             }
         }
 
@@ -246,15 +248,15 @@ namespace Native {
                 [] => [],
                 [x, .._] with (ih) => match x {
                     None => ih,
-                    Some(x) => [x, ..ih]
-                }
+                    Some(x) => [x, ..ih],
+                },
             }
         }
 
         fn all_there<A>(xs: List<Option<A>>) → Bool {
             match xs {
                 [] => true,
-                [x, .._] with (ih) => x.is_some() && ih
+                [x, .._] with (ih) => x.is_some() && ih,
             }
         }
 
@@ -266,36 +268,38 @@ namespace Native {
                 [] => le_refl(0),
                 [x, .._] with (ih) => match x {
                     None => le_succ_r(_, _, ih),
-                    Some(_) => nat_lift_le(_, _, ih)
-                }
+                    Some(_) => nat_lift_le(_, _, ih),
+                },
             }
         }
 
         theorem take_few<A>(xs: List<A>): (n: ℕ) → xs.take(n).len() <= xs.len() {
             match xs {
                 [] => λ n => match n {
-                    _ => le_refl(0)
+                    _ => le_refl(0),
                 },
                 [_, ..xs] with (ih) => λ n => match n {
                     0 => nonneg(_),
-                    n + 1 => nat_lift_le(_, _, ih(n))
-                }
+                    n + 1 => nat_lift_le(_, _, ih(n)),
+                },
             }
         }
 
         theorem drop_few<A>(xs: List<A>): (n: ℕ) → xs.drop(n).len() <= xs.len() {
             match xs {
                 [] => λ n => match n {
-                    _ => le_refl(0)
+                    _ => le_refl(0),
                 },
                 [_, ..xs] with (ih) => λ n => match n {
                     0 => le_refl(_),
-                    n + 1 => le_succ_r(_, _, ih(n))
-                }
+                    n + 1 => le_succ_r(_, _, ih(n)),
+                },
             }
         }
 
-        theorem part_few<A>(xs: List<Option<A>>, i, n: ℕ): written(places_from(xs, i, n)).len() <= xs.len() { le_trans(_, _, _, written_few(_), le_trans(_, _, _, take_few(_)(n), drop_few(xs)(i))) }
+        theorem part_few<A>(xs: List<Option<A>>, i, n: ℕ): written(places_from(xs, i, n)).len() <= xs.len() {
+            le_trans(_, _, _, written_few(_), le_trans(_, _, _, take_few(_)(n), drop_few(xs)(i)))
+        }
 
         fn stepped(p: Place, i: ℕ) → Place { p.map(λ c => [i, ..c]) }
 
@@ -305,10 +309,12 @@ namespace Native {
                 filled(r) => λ v => at_ref(r)(v.fst).is_some(),
                 share => λ v => v.fst,
                 full(r) => λ v => is_node(there(v.snd.fst, at_ref(r)(v.fst))),
-                step(r, cells, cell, _, _) => λ v => as_ref(r)(stepped(at_ref(r)(v.fst), v.snd.fst.toNat() * cells + cell)),
+                step(r, cells, cell, _, _) =>
+                    λ v => as_ref(r)(stepped(at_ref(r)(v.fst), v.snd.fst.toNat() * cells + cell)),
                 get(r, c) => λ v => read_cell(r, c, there(v.snd.fst, at_ref(r)(v.fst))),
                 put(c) => λ v => with_thing(v.snd.snd.fst, v.fst, as_thing(c)(v.snd.fst)),
-                swap => λ v => with_thing(with_thing(v.snd.snd.fst, v.fst, there(v.snd.snd.fst, v.snd.fst)), v.snd.fst, there(v.snd.snd.fst, v.fst)),
+                swap =>
+                    λ v => with_thing(with_thing(v.snd.snd.fst, v.fst, there(v.snd.snd.fst, v.snd.fst)), v.snd.fst, there(v.snd.snd.fst, v.fst)),
                 surely_apart(_, _) => λ _ => true,
                 lend(ways) => λ v => lent(loans(ways)(v.snd), v.fst),
                 named(r, j) => λ v => as_ref(r)(at_ref(r)(v.fst).map(λ _ => [j])),
@@ -319,34 +325,37 @@ namespace Native {
                 write_block(_) => λ v => v.fst.replace(v.snd.fst.toNat(), Some(v.snd.snd.fst)),
                 read_block(_) => λ v => or_zero(place_at(v.fst, v.snd.fst.toNat())),
                 size_of_block(_) => λ v => BitVec::ofNat(v.fst.len()),
-                part_of_block(_) => λ v => written(places_from(v.fst, v.snd.fst.toNat(), v.snd.snd.fst.toNat()))
+                part_of_block(_) => λ v => written(places_from(v.fst, v.snd.fst.toNat(), v.snd.snd.fst.toNat())),
             }
         }
 
         // # When they are allowed
+
         // Something lies at this place, and `P` holds of it. All owners together aren't a place.
-        fn Is(o: Thing, p: Place, P: Thing → Sort) → Sort { (p = Some([]) → Empty) × ∃ t: Thing, (thing_at(o, p) = Some(t)) × P(t) }
+        fn Is(o: Thing, p: Place, P: Thing → Sort) → Sort {
+            (p = Some([]) → Empty) × ∃ t: Thing, (thing_at(o, p) = Some(t)) × P(t)
+        }
 
         // An owned pointer leads nowhere, or to a block with at least one cell.
         fn Pointer(t: Thing) → Sort {
             match t {
                 empty => Unit,
                 node(cells) => cell_at(cells)(0).IsSome(),
-                _ => Empty
+                _ => Empty,
             }
         }
 
         fn Holds(c: Cell, t: Thing) → Sort {
             match c {
                 word(w) => ∃ v: BitVec(bits(w)), t = Thing::word(bits(w), v),
-                ref(r) => ∃ p: Place, t = Thing::ref(r, p)
+                ref(r) => ∃ p: Place, t = Thing::ref(r, p),
             }
         }
 
         fn cell_size(c: Cell) → ℕ {
             match c {
                 word(w) => div(bits(w), 8),
-                ref(_) => 8
+                ref(_) => 8,
             }
         }
 
@@ -358,7 +367,7 @@ namespace Native {
         fn Goes(f: Places::Path → Place, p: Place) → Sort {
             match p {
                 None => Unit,
-                Some(c) => f(c).IsSome()
+                Some(c) => f(c).IsSome(),
             }
         }
 
@@ -368,14 +377,14 @@ namespace Native {
                 ref(_, p) => Goes(f, p),
                 node(_) with (cells) => cells,
                 beside(_, _) with (cell, rest) => cell × rest,
-                _ => Unit
+                _ => Unit,
             }
         }
 
         fn Each(ps: List<Loan>, P: Place → Sort) → Sort {
             match ps {
                 [] => Unit,
-                [p, .._] with (rest) => P(p.at) × rest
+                [p, .._] with (rest) => P(p.at) × rest,
             }
         }
 
@@ -385,7 +394,7 @@ namespace Native {
                 node(cells) => cell_at(cells)(0).IsSome(),
                 end => Empty,
                 beside(_, _) => Empty,
-                _ => Unit
+                _ => Unit,
             }
         }
 
@@ -395,7 +404,8 @@ namespace Native {
         fn Fits(was, now: Thing, all_: List<Loan>, ps: List<Loan>) → ℕ → Sort {
             match ps {
                 [] => λ _ => Unit,
-                [p, .._] with (rest) => λ j => ((thing_at(now, Some([j])).IsSome() × Is(was, p.at, λ t => size(there(now, Some([j]))) = size(t))) × GoesAlong(outward(all_), there(now, Some([j]))) × (p.reads → there(now, Some([j])) = renamed(inward(all_), there(was, p.at)))) × rest(Succ(j))
+                [p, .._] with (rest) =>
+                    λ j => ((thing_at(now, Some([j])).IsSome() × Is(was, p.at, λ t => size(there(now, Some([j]))) = size(t))) × GoesAlong(outward(all_), there(now, Some([j]))) × (p.reads → there(now, Some([j])) = renamed(inward(all_), there(was, p.at)))) × rest(Succ(j)),
             }
         }
 
@@ -404,8 +414,8 @@ namespace Native {
                 None => Unit,
                 Some(p) => match q {
                     None => Unit,
-                    Some(q) => Places::Apart(p, q)
-                }
+                    Some(q) => Places::Apart(p, q),
+                },
             }
         }
 
@@ -415,12 +425,14 @@ namespace Native {
         fn Fine(o: Op) → Vals(takes(o)) → Sort {
             match o {
                 full(r) => λ v => Is(v.snd.fst, at_ref(r)(v.fst), Pointer),
-                step(r, cells, cell, bytes, at) => λ v => Is(v.snd.snd.fst, at_ref(r)(v.fst), λ t => Lands(t, v.snd.fst.toNat() * cells + cell, v.snd.fst.toNat() * bytes + at)),
+                step(r, cells, cell, bytes, at) =>
+                    λ v => Is(v.snd.snd.fst, at_ref(r)(v.fst), λ t => Lands(t, v.snd.fst.toNat() * cells + cell, v.snd.fst.toNat() * bytes + at)),
                 get(r, c) => λ v => Is(v.snd.fst, at_ref(r)(v.fst), Holds(c)),
                 put(c) => λ v => Is(v.snd.snd.fst, v.fst, Takes(c)),
                 swap => λ v => Is(v.snd.snd.fst, v.fst, Pointer) × Is(v.snd.snd.fst, v.snd.fst, Pointer),
                 surely_apart(a, b) => λ v => Apart_if_any(at_ref(a)(v.fst), at_ref(b)(v.snd.fst)),
-                lend(ways) => λ v => Each(loans(ways)(v.snd), λ p => Is(v.fst, p, λ t => One_cell(t) × GoesAlong(inward(loans(ways)(v.snd)), t))),
+                lend(ways) =>
+                    λ v => Each(loans(ways)(v.snd), λ p => Is(v.fst, p, λ t => One_cell(t) × GoesAlong(inward(loans(ways)(v.snd)), t))),
                 into(r, ways) => λ v => Goes(inward(loans(ways)(v.snd)), at_ref(r)(v.fst)),
                 take_back(ways) => λ v => Fits(v.fst, v.snd.fst, loans(ways)(v.snd.snd), loans(ways)(v.snd.snd))(0),
                 out_of(r, ways) => λ v => Goes(outward(loans(ways)(v.snd)), at_ref(r)(v.fst)),
@@ -429,7 +441,7 @@ namespace Native {
                 write_block(_) => λ v => v.snd.fst.toNat() < v.fst.len(),
                 read_block(_) => λ v => place_at(v.fst, v.snd.fst.toNat()).IsSome(),
                 part_of_block(_) => λ v => all_there(places_from(v.fst, v.snd.fst.toNat(), v.snd.snd.fst.toNat())),
-                _ => λ _ => Unit
+                _ => λ _ => Unit,
             }
         }
     }

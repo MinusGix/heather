@@ -29,7 +29,7 @@ namespace Early {
         match (q, v) {
             (translate(_, acc), ok(_)) => if acc.isUser() && (! acc.isShadow()) { x } else { Some(x.getD([])) },
             (load(loc), _) => Option::map(λ x' => [loc.place(v), ..x'], x),
-            (_, _) => x
+            (_, _) => x,
         }
     }
 }
@@ -40,9 +40,9 @@ namespace Prog {
         match t {
             ask(q, k) => Prog::anyBool.bind(λ case => match case {
                 false => resume(x, Prog::ask(q, k)),
-                true => Prog::ask(q, λ a => advance(x.after(q, a), k(a), resume))
+                true => Prog::ask(q, λ a => advance(x.after(q, a), k(a), resume)),
             }),
-            _ => resume(x, t)
+            _ => resume(x, t),
         }
     }
 
@@ -51,15 +51,18 @@ namespace Prog {
     fn reusing<α, β>(x: Early, ahead: Prog<β>, t: Prog<α>) → Prog<α> {
         match t {
             ask(load(loc), k) => advance(x, ahead, λ y rest => match Option::filter(λ z => loc.all(z.loc().contains()), y.bind(List::find_opt(λ z => Address::overlap(loc, z.loc())))) {
-                Some(b) => reusing(y, rest, k(Bits::ofBytes(_, List::map(λ z => Address::byteAfter(z, bv(0, 8), b), loc)))),
-                None => Prog::ask(Req::load(loc), λ v => reusing(Option::map(List::filter(λ z => ! Address::overlap(loc, z.loc())), y), rest, k(v)))
+                Some(b) =>
+                    reusing(y, rest, k(Bits::ofBytes(_, List::map(λ z => Address::byteAfter(z, bv(0, 8), b), loc)))),
+                None =>
+                    Prog::ask(Req::load(loc), λ v => reusing(Option::map(List::filter(λ z => ! Address::overlap(loc, z.loc())), y), rest, k(v))),
             }),
-            ask(rmw(implicit_, loc, f), k) => Prog::ask(Req::rmw(RmwKind::implicit_, loc, f), λ v => reusing(Option::map(List::filter(λ y => ! Address::overlap(loc, y.loc())), x), ahead, k(v))),
+            ask(rmw(implicit_, loc, f), k) =>
+                Prog::ask(Req::rmw(RmwKind::implicit_, loc, f), λ v => reusing(Option::map(List::filter(λ y => ! Address::overlap(loc, y.loc())), x), ahead, k(v))),
             ask(rmw(lock, loc, f), k) => Prog::ask(Req::rmw(RmwKind::lock, loc, f), k),
             ask(store(kind, bytes), k) => Prog::ask(Req::store(kind, bytes), k),
             ask(fence(drain), k) => Prog::ask(Req::fence(Fence::drain), k),
             ask(q, k) => Prog::ask(q, λ a => reusing(x, ahead, k(a))),
-            _ => t
+            _ => t,
         }
     }
 }
@@ -69,15 +72,19 @@ namespace Order {
 
     // Each of `reads`, whose addresses are known already, may be begun once before any load of `m`,
     // also if `m` never needs it. In a VMX guest such a read could exit, so none is made.
-    fn readingAhead(reads: List<Sem(Unit)>, m: Sem(Unit)) → Sem(Unit) { if (<- Sem::showsIf(Choice::loadsReorder, bne(reads.length(), 0) && (! (<- Sem::regs).virt.inVmxGuest()))) { reusing(Sem::parAllUnder(Choice::loadsReorder, List::map(Sem::toOption, reads)).void(), m) } else { m } }
+    fn readingAhead(reads: List<Sem(Unit)>, m: Sem(Unit)) → Sem(Unit) {
+        if (<- Sem::showsIf(Choice::loadsReorder, bne(reads.length(), 0) && (! (<- Sem::regs).virt.inVmxGuest()))) { reusing(Sem::parAllUnder(Choice::loadsReorder, List::map(Sem::toOption, reads)).void(), m) } else { m }
+    }
 
     // As `parUnder`, but a fault of `y` waits for `x` except under `d`.
     fn inTurnUnder<α, β>(order, d: Choice, x: Sem(α), y: Sem(β)) → Sem(α × β) {
-        if (<- Sem::shows(d)) { Sem::parUnder(order, x, y) } else {
+        if (<- Sem::shows(d)) {
+            Sem::parUnder(order, x, y)
+        } else {
             let pair <- Sem::parUnder(order, x, y.attempt());
             match pair.snd {
                 inl(e) => Sem::raise(e),
-                inr(b) => Sem::pure((pair.fst, b))
+                inr(b) => Sem::pure((pair.fst, b)),
             }
         }
     }
@@ -95,25 +102,31 @@ namespace Order {
             [m, ..rest] => {
                 let x <- inTurn(d, m, allInTurn(d, rest));
                 Sem::pure([x.fst, ..x.snd])
-            }
+            },
         }
     }
 
     // The loads may come as in `loose`, but a fault is found as in `ordered`. Accessed flags that
     // `loose` set before its fault stay set.
-    fn faultsInOrder<α>(loose, ordered: Sem(α)) → Sem(α) { if (<- Sem::shows(Choice::loadsReorder)) { loose.onFault(λ _ => ordered) } else { ordered } }
+    fn faultsInOrder<α>(loose, ordered: Sem(α)) → Sem(α) {
+        if (<- Sem::shows(Choice::loadsReorder)) { loose.onFault(λ _ => ordered) } else { ordered }
+    }
 
     // Under `d`, loads may be made before their turn. One that faults is made again in its turn.
-    fn loadAhead<α>(d: Choice, f: ℕ → Sem(α), ks: List<ℕ>) → Sem(List<ℕ × Option<α>>) { if ! (<- Sem::showsIf(d, ! ks.isEmpty())) { Sem::pure(List::map(λ k => (k, None), ks)) } else { Sem::parAllUnder(Choice::loadsReorder, List::map(λ k => { Sem::pure((k, (<- f(k).attempt()).getRight_opt())) }, ks)) } }
+    fn loadAhead<α>(d: Choice, f: ℕ → Sem(α), ks: List<ℕ>) → Sem(List<ℕ × Option<α>>) {
+        if ! (<- Sem::showsIf(d, ! ks.isEmpty())) { Sem::pure(List::map(λ k => (k, None), ks)) } else { Sem::parAllUnder(Choice::loadsReorder, List::map(λ k => { Sem::pure((k, (<- f(k).attempt()).getRight_opt())) }, ks)) }
+    }
 
     // A load on which no address depends may come after its turn. `m` repeats it.
-    fn loadLate<α>(early: α, m: Sem(α)) → Sem(α) { if (<- Sem::shows(Choice::loadsReorder)) { Sem::pure((<- m.attempt()).getRight_opt().getD(early)) } else { Sem::pure(early) } }
+    fn loadLate<α>(early: α, m: Sem(α)) → Sem(α) {
+        if (<- Sem::shows(Choice::loadsReorder)) { Sem::pure((<- m.attempt()).getRight_opt().getD(early)) } else { Sem::pure(early) }
+    }
 
     // The value loaded ahead, or else a load now.
     fn orLoad<α>(f: ℕ → Sem(α), early: ℕ × Option<α>) → Sem(α) {
         match early.snd {
             None => f(early.fst),
-            Some(x) => Sem::pure(x)
+            Some(x) => Sem::pure(x),
         }
     }
 }

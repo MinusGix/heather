@@ -10,7 +10,7 @@ namespace Native {
         inductive Shelf<A> {
             bare,
             leaf(key: ℕ, xs: List<A>),
-            fork(even, odd: Shelf<A>)
+            fork(even, odd: Shelf<A>),
         }
 
         namespace Shelf {
@@ -21,8 +21,8 @@ namespace Native {
                         ((a, true), (b, true)) => Shelf::fork(Shelf::bare, ih(a, xs, b, ys)),
                         ((a, false), (b, false)) => Shelf::fork(ih(a, xs, b, ys), Shelf::bare),
                         ((a, true), (b, false)) => Shelf::fork(Shelf::leaf(b, ys), Shelf::leaf(a, xs)),
-                        ((a, false), (b, true)) => Shelf::fork(Shelf::leaf(a, xs), Shelf::leaf(b, ys))
-                    }
+                        ((a, false), (b, true)) => Shelf::fork(Shelf::leaf(a, xs), Shelf::leaf(b, ys)),
+                    },
                 }
             }
 
@@ -32,12 +32,12 @@ namespace Native {
                     bare => λ k => Shelf::leaf(k, [x]),
                     leaf(l, xs) => λ k => match same(k, l) {
                         true => Shelf::leaf(l, [x, ..xs]),
-                        false => two(1000)(k, [x], l, xs)
+                        false => two(1000)(k, [x], l, xs),
                     },
                     fork(a, b) with (even, odd) => λ k => match BitVec::digit(k) {
                         (h, false) => Shelf::fork(even(h), b),
-                        (h, true) => Shelf::fork(a, odd(h))
-                    }
+                        (h, true) => Shelf::fork(a, odd(h)),
+                    },
                 }
             }
 
@@ -46,12 +46,12 @@ namespace Native {
                     bare => λ _ => [],
                     leaf(l, xs) => λ k => match same(k, l) {
                         true => xs,
-                        false => []
+                        false => [],
                     },
                     fork(_, _) with (even, odd) => λ k => match BitVec::digit(k) {
                         (h, false) => even(h),
-                        (h, true) => odd(h)
-                    }
+                        (h, true) => odd(h),
+                    },
                 }
             }
         }

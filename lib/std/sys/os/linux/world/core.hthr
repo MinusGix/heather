@@ -40,7 +40,7 @@ import std::sys::os::linux::calls;
 // One call and its answer.
 struct Exchange {
     cmd: LinuxCmd<ℕ>,
-    answer: cmd.Resp()
+    answer: cmd.Resp(),
 }
 
 // The environment: how it answers a call, given every exchange before it
@@ -50,7 +50,7 @@ fn World() → Sort { List<Exchange> → (c: LinuxCmd<ℕ>) → c.Resp() }
 // The capability: a world and the exchanges so far, newest first.
 struct Io {
     world: World(),
-    past: List<Exchange>
+    past: List<Exchange>,
 }
 
 // A world before any call.
@@ -139,11 +139,18 @@ fn Io::against<R>(t: ITree<R>(Events::linux()), io: Io) → Option<Mutated<Io, R
 theorem Io::against_ret<R>(r: R, io: Io): Io::against<R>(Ret(r), io) = Some(Mutated::mk(io, r)) { Refl() }
 
 // A call issued is the call put to the world.
-theorem Io::against_trigger(c: LinuxCmd<ℕ>, io: Io): Io::against(ITree::trigger(Events::linux(), c), io) = Some(io.call(c)) { Refl() }
+theorem Io::against_trigger(c: LinuxCmd<ℕ>, io: Io):
+    Io::against(ITree::trigger(Events::linux(), c), io) = Some(io.call(c))
+{
+    Refl()
+}
 
 // Sequencing is reading one tree after the other, from the world the first
 // leaves.
-theorem Io::against_bind<A, B>(t: ITree<A>(Events::linux()), h: A → ITree<B>(Events::linux())): (io: Io) → Io::against(ITree::bind(Events::linux(), t, h), io) = Io::against(t, io).bind(λ m => Io::against(h(m.value), m.after)) {
+theorem Io::against_bind<A, B>(t: ITree<A>(Events::linux()), h: A → ITree<B>(Events::linux())):
+    (io: Io)
+        → Io::against(ITree::bind(Events::linux(), t, h), io) = Io::against(t, io).bind(λ m => Io::against(h(m.value), m.after))
+{
     match t {
         Ret(_) => λ io => Refl(),
         Tau(u) with (rec) => rec,

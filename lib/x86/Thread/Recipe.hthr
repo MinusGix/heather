@@ -40,7 +40,7 @@ inductive Ask {
     bitAt(sz: Size, a: Address),
     // A value that a function makes, and that stays folded for the steps after it.
     made(widths: List<ℕ>, n: ℕ, f: Words(widths) → Bits(n)),
-    vector(a: VecAsk)
+    vector(a: VecAsk),
 }
 
 // A step that only changes something.
@@ -55,12 +55,12 @@ inductive Tell {
     bitChange(op: BtOp, sz: Size, a: Address),
     // Shift an operand and fill it from a second one, and set the flags.
     shiftIn(direction: Direction, size: Size16Up, dst: RegMem(size.size()), count: ShiftCount, effect: FlagEffect),
-    vector(t: VecTell)
+    vector(t: VecTell),
 }
 
 inductive Step {
     ask(a: Ask),
-    tell(t: Tell)
+    tell(t: Tell),
 }
 
 namespace Ask {
@@ -71,7 +71,7 @@ namespace Ask {
             bitAt(_, _) => Bits(64),
             made(widths, _, _) => Words(widths),
             vector(a) => a.In(),
-            _ => Unit
+            _ => Unit,
         }
     }
 
@@ -86,7 +86,7 @@ namespace Ask {
             update(sz, _) => Bits(sz.bits()),
             bitAt(_, _) => Bool,
             made(_, n, _) => Bits(n),
-            vector(a) => a.Out()
+            vector(a) => a.Out(),
         }
     }
 }
@@ -103,12 +103,13 @@ namespace Tell {
             bitChange(_, _, _) => Bits(64),
             // The count, and what comes in.
             shiftIn(_, size, _, _, _) => ℕ × Bits(size.bits()),
-            vector(t) => t.In()
+            vector(t) => t.In(),
         }
     }
 }
 
 // ## What the steps say before they run
+
 namespace Ask {
     // Whether the step may refuse with a page fault.
     fn faults(a: Ask) → Bool {
@@ -117,14 +118,14 @@ namespace Ask {
             update(_, _) => true,
             bitAt(_, _) => true,
             vector(a) => a.faults(),
-            _ => false
+            _ => false,
         }
     }
 
     fn stores(a: Ask) → Bool {
         match a {
             update(_, _) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -132,7 +133,7 @@ namespace Ask {
     fn looks(a: Ask) → Bool {
         match a {
             flags => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -147,7 +148,7 @@ namespace Tell {
             bitChange(_, _, _) => true,
             shiftIn(_, _, _, _, _) => true,
             vector(t) => t.faults(),
-            _ => false
+            _ => false,
         }
     }
 
@@ -157,7 +158,7 @@ namespace Tell {
             reg(_, _) => false,
             mem(_, _) => false,
             vector(_) => false,
-            _ => true
+            _ => true,
         }
     }
 
@@ -168,7 +169,7 @@ namespace Tell {
             mem(_, _) => false,
             setFlags => false,
             vector(t) => t.tears(),
-            _ => true
+            _ => true,
         }
     }
 
@@ -177,7 +178,7 @@ namespace Tell {
         match t {
             bitChange(_, _, _) => true,
             shiftIn(_, _, _, _, _) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -185,7 +186,7 @@ namespace Tell {
     fn tears(t: Tell) → Bool {
         match t {
             vector(t) => t.tears(),
-            _ => false
+            _ => false,
         }
     }
 }
@@ -194,42 +195,42 @@ namespace Step {
     fn savesFlags(s: Step) → Bool {
         match s {
             ask(_) => false,
-            tell(t) => t.savesFlags()
+            tell(t) => t.savesFlags(),
         }
     }
 
     fn faults(s: Step) → Bool {
         match s {
             ask(a) => a.faults(),
-            tell(t) => t.faults()
+            tell(t) => t.faults(),
         }
     }
 
     fn looks(s: Step) → Bool {
         match s {
             ask(a) => a.looks(),
-            tell(t) => t.looks()
+            tell(t) => t.looks(),
         }
     }
 
     fn stores(s: Step) → Bool {
         match s {
             ask(a) => a.stores(),
-            tell(t) => t.faults()
+            tell(t) => t.faults(),
         }
     }
 
     fn reads(s: Step) → Bool {
         match s {
             ask(a) => a.reads(),
-            tell(t) => t.faults()
+            tell(t) => t.faults(),
         }
     }
 
     fn tears(s: Step) → Bool {
         match s {
             ask(_) => false,
-            tell(t) => t.tears()
+            tell(t) => t.tears(),
         }
     }
 }
@@ -238,14 +239,14 @@ namespace Steps {
     fn savesFlags(xs: List<Step>) → Bool {
         match xs {
             [] => false,
-            [s, ..rest] => s.savesFlags() || savesFlags(rest)
+            [s, ..rest] => s.savesFlags() || savesFlags(rest),
         }
     }
 
     fn tears(xs: List<Step>) → Bool {
         match xs {
             [] => false,
-            [s, ..rest] => s.tears() || tears(rest)
+            [s, ..rest] => s.tears() || tears(rest),
         }
     }
 
@@ -254,7 +255,8 @@ namespace Steps {
     fn fit(stored: Bool, xs: List<Step>) → Bool {
         match xs {
             [] => true,
-            [s, ..rest] => ! (stored && s.faults()) && (! (savesFlags(rest) && s.looks()) && (! (tears(rest) && s.reads()) && fit(stored || s.stores(), rest)))
+            [s, ..rest] =>
+                ! (stored && s.faults()) && (! (savesFlags(rest) && s.looks()) && (! (tears(rest) && s.reads()) && fit(stored || s.stores(), rest))),
         }
     }
 }
@@ -267,33 +269,33 @@ inductive Recipe: List<Step> → Sort {
     tell(t: Tell, rest: List<Step>, x: t.In(), next: Recipe(rest), late: t.leaves() = false): Recipe([Step::tell(t), ..rest]),
     // In the model's code nothing comes after this step. One that leaves something undefined, or may
     // stop halfway, is always the last.
-    last(t: Tell, x: t.In()): Recipe([Step::tell(t)])
+    last(t: Tell, x: t.In()): Recipe([Step::tell(t)]),
 }
 
 record Described {
     steps: List<Step>,
-    recipe: Recipe(steps)
+    recipe: Recipe(steps),
 }
 
 namespace Described {
     fn savesFlags(d: Option<Described>) → Bool {
         match d {
             Some(d) => Steps::savesFlags(d.steps),
-            None => false
+            None => false,
         }
     }
 
     fn tears(d: Option<Described>) → Bool {
         match d {
             Some(d) => Steps::tears(d.steps),
-            None => false
+            None => false,
         }
     }
 
     fn fit(d: Option<Described>) → Bool {
         match d {
             Some(d) => Steps::fit(false, d.steps),
-            None => true
+            None => true,
         }
     }
 }
@@ -301,25 +303,90 @@ namespace Described {
 namespace Recipe {
     fn told({ steps: List<Step> }, r: Recipe(steps)) → Option<Described> { Some(Described(steps = steps, recipe = r)) }
 
-    fn flags({ rest: List<Step> }, next: Flags → Recipe(rest)) → Recipe([Step::ask(Ask::flags), ..rest]) { Recipe::ask(Ask::flags, rest, (), next) }
+    fn flags({ rest: List<Step> }, next: Flags → Recipe(rest)) → Recipe([Step::ask(Ask::flags), ..rest]) {
+        Recipe::ask(Ask::flags, rest, (), next)
+    }
 
-    fn gpr({ rest: List<Step> }, g: Gpr, next: Bits(64) → Recipe(rest)) → Recipe([Step::ask(Ask::gpr(g)), ..rest]) { Recipe::ask(Ask::gpr(g), rest, (), next) }
+    fn gpr({ rest: List<Step> }, g: Gpr, next: Bits(64) → Recipe(rest)) → Recipe([Step::ask(Ask::gpr(g)), ..rest]) {
+        Recipe::ask(Ask::gpr(g), rest, (), next)
+    }
 
-    fn reg({ rest: List<Step> }, { sz: Size }, r: Reg(sz), next: Bits(sz.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::reg(sz, r)), ..rest]) { Recipe::ask(Ask::reg(sz, r), rest, (), next) }
+    fn reg(
+        { rest: List<Step> },
+        { sz: Size },
+        r: Reg(sz),
+        next: Bits(sz.bits()) → Recipe(rest),
+    ) → Recipe([Step::ask(Ask::reg(sz, r)), ..rest]) {
+        Recipe::ask(Ask::reg(sz, r), rest, (), next)
+    }
 
-    fn low({ rest: List<Step> }, sz: Size, g: Gpr, next: Bits(sz.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::reg(sz, Reg::low(sz, g))), ..rest]) { reg(Reg::low(sz, g), next) }
+    fn low(
+        { rest: List<Step> },
+        sz: Size,
+        g: Gpr,
+        next: Bits(sz.bits()) → Recipe(rest),
+    ) → Recipe([Step::ask(Ask::reg(sz, Reg::low(sz, g))), ..rest]) {
+        reg(Reg::low(sz, g), next)
+    }
 
-    fn regImm({ rest: List<Step> }, { sz: Size }, x: RegImm(sz), next: Bits(sz.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::regImm(sz, x)), ..rest]) { Recipe::ask(Ask::regImm(sz, x), rest, (), next) }
+    fn regImm(
+        { rest: List<Step> },
+        { sz: Size },
+        x: RegImm(sz),
+        next: Bits(sz.bits()) → Recipe(rest),
+    ) → Recipe([Step::ask(Ask::regImm(sz, x)), ..rest]) {
+        Recipe::ask(Ask::regImm(sz, x), rest, (), next)
+    }
 
-    fn regMem({ rest: List<Step> }, { sz: Size }, x: RegMem(sz), next: Bits(sz.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::regMem(sz, x)), ..rest]) { Recipe::ask(Ask::regMem(sz, x), rest, (), next) }
+    fn regMem(
+        { rest: List<Step> },
+        { sz: Size },
+        x: RegMem(sz),
+        next: Bits(sz.bits()) → Recipe(rest),
+    ) → Recipe([Step::ask(Ask::regMem(sz, x)), ..rest]) {
+        Recipe::ask(Ask::regMem(sz, x), rest, (), next)
+    }
 
-    fn update({ rest: List<Step> }, { sz: Size }, x: RegMem(sz), f: Bits(sz.bits()) → Bits(sz.bits()), next: Bits(sz.bits()) → Recipe(rest)) → Recipe([Step::ask(Ask::update(sz, x)), ..rest]) { Recipe::ask(Ask::update(sz, x), rest, f, next) }
+    fn update(
+        { rest: List<Step> },
+        { sz: Size },
+        x: RegMem(sz),
+        f: Bits(sz.bits()) → Bits(sz.bits()),
+        next: Bits(sz.bits()) → Recipe(rest),
+    ) → Recipe([Step::ask(Ask::update(sz, x)), ..rest]) {
+        Recipe::ask(Ask::update(sz, x), rest, f, next)
+    }
 
-    fn made({ rest: List<Step> }, { widths: List<ℕ> }, { n: ℕ }, f: Words(widths) → Bits(n), x: Words(widths), next: Bits(n) → Recipe(rest)) → Recipe([Step::ask(Ask::made(widths, n, f)), ..rest]) { Recipe::ask(Ask::made(widths, n, f), rest, x, next) }
+    fn made(
+        { rest: List<Step> },
+        { widths: List<ℕ> },
+        { n: ℕ },
+        f: Words(widths) → Bits(n),
+        x: Words(widths),
+        next: Bits(n) → Recipe(rest),
+    ) → Recipe([Step::ask(Ask::made(widths, n, f)), ..rest]) {
+        Recipe::ask(Ask::made(widths, n, f), rest, x, next)
+    }
 
-    fn setReg({ rest: List<Step> }, { sz: Size }, r: Reg(sz), x: Bits(sz.bits()), next: Recipe(rest)) → Recipe([Step::tell(Tell::reg(sz, r)), ..rest]) { Recipe::tell(Tell::reg(sz, r), rest, x, next, Refl()) }
+    fn setReg(
+        { rest: List<Step> },
+        { sz: Size },
+        r: Reg(sz),
+        x: Bits(sz.bits()),
+        next: Recipe(rest),
+    ) → Recipe([Step::tell(Tell::reg(sz, r)), ..rest]) {
+        Recipe::tell(Tell::reg(sz, r), rest, x, next, Refl())
+    }
 
-    fn set({ rest: List<Step> }, sz: Size, g: Gpr, x: Bits(sz.bits()), next: Recipe(rest)) → Recipe([Step::tell(Tell::reg(sz, Reg::low(sz, g))), ..rest]) { setReg(Reg::low(sz, g), x, next) }
+    fn set(
+        { rest: List<Step> },
+        sz: Size,
+        g: Gpr,
+        x: Bits(sz.bits()),
+        next: Recipe(rest),
+    ) → Recipe([Step::tell(Tell::reg(sz, Reg::low(sz, g))), ..rest]) {
+        setReg(Reg::low(sz, g), x, next)
+    }
 
     fn change(c: FlagChange, e: FlagEffect) → Recipe([Step::tell(Tell::flags)]) { Recipe::last(Tell::flags, (c, e)) }
 
@@ -329,12 +396,13 @@ namespace Recipe {
 }
 
 // ## The instructions
+
 namespace BitString {
     // The offset of a bit: a constant stays inside one word.
     fn offset({ sz: Size }, x: RegImm(sz), v: Bits(sz.bits())) → Bits(64) {
         match x {
             imm(_) => Bits::ofNat(64, v.toNat() % sz.bits()),
-            reg(_) => Bits::sext(64, v)
+            reg(_) => Bits::sext(64, v),
         }
     }
 
@@ -342,21 +410,47 @@ namespace BitString {
     fn place(sz: Size, k: Bits(64)) → ℕ { k.toNat() % sz.bits() }
 
     // The word that holds bit `k`.
-    fn word(sz: Size, k: Bits(64), a: Address) → Address { a with { disp = a.disp + (k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg()) } }
+    fn word(sz: Size, k: Bits(64), a: Address) → Address {
+        a with { disp = a.disp + (k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg()) }
+    }
 
     // BT and its relatives, on a register and on memory.
-    fn test({ sz: Size }, r: Reg(sz), offset': RegImm(sz)) → Recipe([Step::ask(Ask::regImm(sz, offset')), Step::ask(Ask::reg(sz, r)), Step::tell(Tell::bitTest)]) { Recipe::regImm(offset', λ k => Recipe::reg(r, λ x => Recipe::bitTest(x.bit(place(sz, offset(offset', k)))))) }
+    fn test(
+        { sz: Size },
+        r: Reg(sz),
+        offset': RegImm(sz),
+    ) → Recipe([Step::ask(Ask::regImm(sz, offset')), Step::ask(Ask::reg(sz, r)), Step::tell(Tell::bitTest)]) {
+        Recipe::regImm(offset', λ k => Recipe::reg(r, λ x => Recipe::bitTest(x.bit(place(sz, offset(offset', k))))))
+    }
 
-    fn testMem({ sz: Size }, a: Address, offset': RegImm(sz)) → Recipe([Step::ask(Ask::regImm(sz, offset')), Step::ask(Ask::bitAt(sz, a)), Step::tell(Tell::bitTest)]) { Recipe::regImm(offset', λ k => Recipe::ask(Ask::bitAt(sz, a), _, offset(offset', k), Recipe::bitTest)) }
+    fn testMem(
+        { sz: Size },
+        a: Address,
+        offset': RegImm(sz),
+    ) → Recipe([Step::ask(Ask::regImm(sz, offset')), Step::ask(Ask::bitAt(sz, a)), Step::tell(Tell::bitTest)]) {
+        Recipe::regImm(offset', λ k => Recipe::ask(Ask::bitAt(sz, a), _, offset(offset', k), Recipe::bitTest))
+    }
 
-    fn change({ sz: Size }, op: BtOp, r: Reg(sz), offset': RegImm(sz)) → Recipe([Step::ask(Ask::regImm(sz, offset')), Step::ask(Ask::update(sz, RegMem::reg(r))), Step::tell(Tell::bitTest)]) {
+    fn change(
+        { sz: Size },
+        op: BtOp,
+        r: Reg(sz),
+        offset': RegImm(sz),
+    ) → Recipe([Step::ask(Ask::regImm(sz, offset')), Step::ask(Ask::update(sz, RegMem::reg(r))), Step::tell(Tell::bitTest)]) {
         Recipe::regImm(offset', λ k => {
             let i := place(sz, offset(offset', k));
             Recipe::update(RegMem::reg(r), λ x => BtOp::apply(x, i, op), λ x => Recipe::bitTest(x.bit(i)))
         })
     }
 
-    fn changeMem({ sz: Size }, op: BtOp, a: Address, offset': RegImm(sz)) → Recipe([Step::ask(Ask::regImm(sz, offset')), Step::tell(Tell::bitChange(op, sz, a))]) { Recipe::regImm(offset', λ k => Recipe::last(Tell::bitChange(op, sz, a), offset(offset', k))) }
+    fn changeMem(
+        { sz: Size },
+        op: BtOp,
+        a: Address,
+        offset': RegImm(sz),
+    ) → Recipe([Step::ask(Ask::regImm(sz, offset')), Step::tell(Tell::bitChange(op, sz, a))]) {
+        Recipe::regImm(offset', λ k => Recipe::last(Tell::bitChange(op, sz, a), offset(offset', k)))
+    }
 }
 
 namespace BitOps {
@@ -366,7 +460,8 @@ namespace BitOps {
             bt(_, mem(a), offset) => BitString::testMem(a, offset).told(),
             bitModify(op, _, reg(r), offset) => BitString::change(op, r, offset).told(),
             bitModify(op, _, mem(unlocked, a), offset) => BitString::changeMem(op, a, offset).told(),
-            bls(op, size, dst, src, e) => Recipe::regMem(src, λ x => Recipe::set(size.size(), dst, BlsOp::apply(x, op), Recipe::change(bitFieldFlags(op.undefined(), BlsOp::apply(x, op), BlsOp::carry(x, op), []), e))).told(),
+            bls(op, size, dst, src, e) =>
+                Recipe::regMem(src, λ x => Recipe::set(size.size(), dst, BlsOp::apply(x, op), Recipe::change(bitFieldFlags(op.undefined(), BlsOp::apply(x, op), BlsOp::carry(x, op), []), e))).told(),
             andn(size, dst, left, right, e) => {
                 let sz := size.size();
                 Recipe::low(sz, left, λ a => Recipe::regMem(right, λ b => {
@@ -391,8 +486,9 @@ namespace BitOps {
                 let sz := size.size();
                 Recipe::low(sz, src, λ x => Recipe::regMem(mask, λ m => Recipe::set(sz, dst, x.pext(m), Recipe::done))).told()
             },
-            crc32(size, dst, src) => Recipe::low(Size::b32, dst, λ a => Recipe::regMem(src, λ x => Recipe::set(Size::b32, dst, Galois::crc32c(a, x), Recipe::done))).told(),
-            _ => None
+            crc32(size, dst, src) =>
+                Recipe::low(Size::b32, dst, λ a => Recipe::regMem(src, λ x => Recipe::set(Size::b32, dst, Galois::crc32c(a, x), Recipe::done))).told(),
+            _ => None,
         }
     }
 }
@@ -400,7 +496,8 @@ namespace BitOps {
 namespace Move {
     fn recipe(i: Move) → Option<Described> {
         match i {
-            movbeLoad(size, dst, src) => Recipe::regMem(src, λ x => Recipe::set(size.size(), dst, Lanes::reverseLanes(8, x), Recipe::done)).told(),
+            movbeLoad(size, dst, src) =>
+                Recipe::regMem(src, λ x => Recipe::set(size.size(), dst, Lanes::reverseLanes(8, x), Recipe::done)).told(),
             movbeStore(size, dst, src) => {
                 let sz := size.size();
                 Recipe::low(sz, src, λ x => Recipe::last(Tell::mem(sz, dst), Lanes::reverseLanes(8, x))).told()
@@ -411,7 +508,7 @@ namespace Move {
                 let sz := size.size();
                 Recipe::low(sz, dst, λ x => Recipe::set(sz, dst, Lanes::reverseLanes(8, x), Recipe::done)).told()
             },
-            _ => None
+            _ => None,
         }
     }
 }
@@ -420,9 +517,11 @@ namespace Exchange {
     // With an operand in memory these are locked, or may be.
     fn recipe(i: Exchange) → Option<Described> {
         match i {
-            xchg(_, reg(left), right) => Recipe::reg(right, λ b => Recipe::update(RegMem::reg(left), λ _ => b, λ a => Recipe::last(Tell::reg(_, right), a))).told(),
-            xadd(_, reg(dst), src) => Recipe::reg(dst, λ a => Recipe::reg(src, λ b => Recipe::setReg(src, a, Recipe::setReg(dst, a + b, Recipe::setFlags(Scalar::addFlags(a, b, a + b)))))).told(),
-            _ => None
+            xchg(_, reg(left), right) =>
+                Recipe::reg(right, λ b => Recipe::update(RegMem::reg(left), λ _ => b, λ a => Recipe::last(Tell::reg(_, right), a))).told(),
+            xadd(_, reg(dst), src) =>
+                Recipe::reg(dst, λ a => Recipe::reg(src, λ b => Recipe::setReg(src, a, Recipe::setReg(dst, a + b, Recipe::setFlags(Scalar::addFlags(a, b, a + b)))))).told(),
+            _ => None,
         }
     }
 }
@@ -434,14 +533,14 @@ namespace Arithmetic {
                 let sz := size.size();
                 Recipe::flags(λ f => Recipe::low(sz, dst, λ a => Recipe::regMem(src, λ b => {
                     let x := CarryOp::apply(AdxOp::read(f, op), a, b, CarryOp::adc);
-                    Recipe::set(sz, dst, x, Recipe::setFlags(λ f' => f'.set((Scalar::addFlags(a, b, x, f)).cf, op.flag())))
+                    Recipe::set(sz, dst, x, Recipe::setFlags(λ f' => f'.set(Scalar::addFlags(a, b, x, f).cf, op.flag())))
                 }))).told()
             },
             mulx(size, high, low, src) => {
                 let sz := size.size();
                 Recipe::low(sz, Gpr::rdx, λ a => Recipe::regMem(src, λ b => Recipe::made(Product::lowOf(sz.bits()), (a, (b, ())), λ x => Recipe::made(Product::highOf(sz.bits()), (a, (b, ())), λ y => Recipe::set(sz, low, x, Recipe::set(sz, high, y, Recipe::done)))))).told()
             },
-            _ => None
+            _ => None,
         }
     }
 }
@@ -453,7 +552,7 @@ namespace Shift {
                 let sz := size.size();
                 Recipe::ask(Ask::count(count), _, (), λ c => Recipe::low(sz, fill, λ b => Recipe::last(Tell::shiftIn(direction, size, dst, count, e), (Bits::field(c, 0, Scalar::countBits(sz)), b)))).told()
             },
-            _ => None
+            _ => None,
         }
     }
 }
@@ -466,8 +565,9 @@ namespace FlagInstr {
             cmc => Recipe::setFlags(λ f => f with { cf = ! f.cf }).told(),
             cld => Recipe::setFlags(λ f => f with { df = false }).told(),
             std => Recipe::setFlags(λ f => f with { df = true }).told(),
-            sahf => Recipe::reg(Reg::high(HighByte::ah), λ x => Recipe::setFlags(λ f => Flags::ofBits(Bits::zext(64, x)) with { of = f.of, df = f.df })).told(),
-            _ => None
+            sahf =>
+                Recipe::reg(Reg::high(HighByte::ah), λ x => Recipe::setFlags(λ f => Flags::ofBits(Bits::zext(64, x)) with { of = f.of, df = f.df })).told(),
+            _ => None,
         }
     }
 }

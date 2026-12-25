@@ -10,7 +10,12 @@ fn IsLongest(P: List<ℕ> → Sort, w: List<ℕ>, o: Option<ℕ>) → Sort {
     }
 }
 
-theorem IsLongest::of_iff({ P, Q: List<ℕ> → Sort }, same: ∀ w: List<ℕ>, P(w) ↔ Q(w), { w: List<ℕ> }, { o: Option<ℕ> }, h: IsLongest(P, w, o)): IsLongest(Q, w, o) {
+theorem IsLongest::of_iff(
+    { P, Q: List<ℕ> → Sort },
+    same: ∀ w: List<ℕ>, P(w) ↔ Q(w),
+    { w: List<ℕ> }, { o: Option<ℕ> },
+    h: IsLongest(P, w, o),
+): IsLongest(Q, w, o) {
     match o {
         None => λ n q => h(n, same(_).mpr(q)),
         Some(_) => {
@@ -34,9 +39,12 @@ namespace Dfa {
 
     fn longest<S>(d: Dfa<S>, w: List<ℕ>) → Option<ℕ> { d.longest_from(w)(d.start) }
 
-    theorem longest_from_is<S>(d: Dfa<S>, w: List<ℕ>): ∀ s: S, IsLongest(λ u => d.run_from(s, u), w, d.longest_from(w)(s)) {
+    theorem longest_from_is<S>(d: Dfa<S>, w: List<ℕ>):
+        ∀ s: S, IsLongest(λ u => d.run_from(s, u), w, d.longest_from(w)(s))
+    {
         match w {
-            [] => λ s => if ends: d.accept(s) { ⟨le_refl(0), ends, λ _ short _ => short⟩ } else { λ _ h => by ground(h, ends) },
+            [] =>
+                λ s => if ends: d.accept(s) { ⟨le_refl(0), ends, λ _ short _ => short⟩ } else { λ _ h => by ground(h, ends) },
             [c, ..rest] with (ih) => λ s => {
                 have later := ih(d.step(s, c));
                 rw(longest_from);
@@ -67,7 +75,15 @@ namespace Dfa {
         }
     }
 
-    theorem longest_is<S>(d: Dfa<S>, w: List<ℕ>): IsLongest(λ u => d.run(u), w, d.longest(w)) { d.longest_from_is(w, d.start) }
+    theorem longest_is<S>(d: Dfa<S>, w: List<ℕ>): IsLongest(λ u => d.run(u), w, d.longest(w)) {
+        d.longest_from_is(w, d.start)
+    }
 }
 
-theorem RegexTable::longest_is({ T: RegexTable }, { r: Regex }, ok: T.check(r), w: List<ℕ>): IsLongest(r.Denotes(), w, T.dfa().longest(w)) { IsLongest::of_iff(RegexTable::check_accepts(ok), T.dfa().longest_is(w)) }
+theorem RegexTable::longest_is(
+    { T: RegexTable }, { r: Regex },
+    ok: T.check(r),
+    w: List<ℕ>,
+): IsLongest(r.Denotes(), w, T.dfa().longest(w)) {
+    IsLongest::of_iff(RegexTable::check_accepts(ok), T.dfa().longest_is(w))
+}

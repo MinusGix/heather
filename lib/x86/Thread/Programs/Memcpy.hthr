@@ -37,7 +37,7 @@ namespace Memcpy {
             // 5: the loop.
             asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0x74, 0x0D], Asm::jcc(Cond::equal, bv(13, 64))), asm([0x44, 0x8A, 0x04, 0x0E], Asm::load(Size::b8, Gpr::r8, Asm::index(Gpr::rsi, Gpr::rcx, Scale::x1))), asm([0x44, 0x88, 0x04, 0x0F], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::r8)), asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)), asm([0xEB, 0xEE], Asm::jmp(Asm::back(18))),
             // 23: the end.
-            asm([0xC3], Asm::ret)
+            asm([0xC3], Asm::ret),
         ]
     }
 
@@ -56,20 +56,27 @@ namespace Memcpy {
         writes: own.Writes(target(v)),
         apart: source(v).Apart(target(v)),
         // The return address isn't written over.
-        below: v.top().Apart(target(v))
+        below: v.top().Apart(target(v)),
     }
 
     // What it owes.
     record Done(v, w: View) {
         returned: HasReturned(v, w),
         result: w.gpr.rax = v.gpr.rdi,
-        memory: (a: Linear) → w.mem(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, count(v)))(a)
+        memory: (a: Linear) → w.mem(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, count(v)))(a),
     }
 
     // At the head of the loop, with `x` counted.
-    fn head(v: View, base: Linear, x, r8: Bits(64), m: Bytewise, f: Flags) → View { v with { gpr = v.gpr with { rax = v.gpr.rdi, rcx = x, r8 = r8 }, flags = f, rip = base + bv(5, 64), mem = m } }
+    fn head(v: View, base: Linear, x, r8: Bits(64), m: Bytewise, f: Flags) → View {
+        v with { gpr = v.gpr with { rax = v.gpr.rdi, rcx = x, r8 = r8 }, flags = f, rip = base + bv(5, 64), mem = m }
+    }
 
-    theorem head_at(v: View, base: Linear, { x, y, r8: Bits(64) }, { m: Bytewise }, { f: Flags }, e: x = y): head(v, base, x, r8, m, f) = head(v, base, y, r8, m, f) { map_eq(λ(x: Bits(64)) => head(v, base, x, r8, m, f), _, _, e) }
+    theorem head_at(
+        v: View, base: Linear, { x, y, r8: Bits(64) }, { m: Bytewise }, { f: Flags },
+        e: x = y,
+    ): head(v, base, x, r8, m, f) = head(v, base, y, r8, m, f) {
+        map_eq(λ(x: Bits(64)) => head(v, base, x, r8, m, f), _, _, e)
+    }
 
     // `k` bytes are left, and the ones before are copied.
     record Copied(v: View, base: Linear, k: ℕ, w: View) {
@@ -80,29 +87,52 @@ namespace Memcpy {
         left: i + k = count(v),
         copied: (a: Linear) → mem(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, i))(a),
         at: w = head(v, base, bv(i, 64), r8, mem, flags),
-        up: flags.df = false
+        up: flags.df = false,
     }
 
-    theorem turn({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), k, i: ℕ, r8: Bits(64), m: Bytewise, f: Flags, up: f.df = false, left: i + k = count(v), copied: (a: Linear) → m(a) = (Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, i))(a)): Eventually(own, Eventually::Around(Copied(v, base), Done(v), k), head(v, base, bv(i, 64), r8, m, f)) {
+    theorem turn(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, code),
+        v: View,
+        g: Given(own, v),
+        k, i: ℕ, r8: Bits(64), m: Bytewise, f: Flags,
+        up: f.df = false,
+        left: i + k = count(v),
+        copied: (a: Linear) → m(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, i))(a),
+    ): Eventually(own, Eventually::Around(Copied(v, base), Done(v), k), head(v, base, bv(i, 64), r8, m, f)) {
         let n := count(v);
         let from := v.gpr.rsi + bv(i, 64);
         let to := v.gpr.rdi + bv(i, 64);
         have within: Le(i, n) := turns_done(i, k, n, left);
-        Program::run(own := own, base := base, lines := code, p, [5], Eventually::Around(Copied(v, base), Done(v), k), 5, head(v, base, bv(i, 64), r8, m, f), Refl(), λ us => (λ end => {
-            have all: i = n := Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
-            have memory: (a: Linear) → m(a) = (Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, n))(a) := eq_subst_r(λ(n: ℕ) => (a: Linear) → m(a) = (Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, n))(a), all, copied);
-            have back: Bytewise::word(m, 64, 8, v.gpr.rsp) = View::returnTo(v) := Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, λ a at => memory(a).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at))));
-            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ(x: Linear) => Lt(Bits::toNat(x), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = Refl(), memory = memory))))
-        }, λ more => {
-            have inside: Lt(i, n) := turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ(j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
-            have byte: Bytewise::word(m, 8, 1, from) = v.mem(from) := Bytewise::one_byte(m, from).trans(copied(from).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, i, from, λ in_ => g.apart(from, Range::at(v.gpr.rsi, n, i, inside), lt_of_lt_of_le(_, i, n, in_, within)))));
-            (Rights::reading(from, 1, λ a at => g.reads(a, Range::byte(v.gpr.rsi, n, i, inside, a, at))), (Rights::writing(to, 1, λ a at => g.writes(a, Range::byte(v.gpr.rdi, n, i, inside, a, at))), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Copied(i = Succ(i), r8 = _, mem = _, flags = _, left = turn_kept(i, k, n, left, inside), copied = λ a => Bytewise::write_same(m, Bytewise::copy(v.mem, v.gpr.rdi, v.gpr.rsi, i), 1, to, Bits::low8(r8, Bytewise::word(m, 8, 1, from)).trans(byte), a, copied(a)).trans(Bytewise::copy_next(v.mem, v.gpr.rdi, v.gpr.rsi, i, Bits::small(i, v.gpr.rdx, within), a)), at = head_at(v, base, Bits::count_up(i)), up = up))))
-        }))
+        Program::run(own := own, base := base, lines := code, p, [5], Eventually::Around(Copied(v, base), Done(v), k), 5, head(v, base, bv(i, 64), r8, m, f), Refl(), λ us => (
+            λ end => {
+                have all: i = n := Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
+                have memory: (a: Linear) → m(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, n))(a) :=
+                    eq_subst_r(λ(n: ℕ) => (a: Linear) → m(a) = (v.mem.copy(v.gpr.rdi, v.gpr.rsi, n))(a), all, copied);
+                have back: m.word(64, 8, v.gpr.rsp) = v.returnTo() :=
+                    Bytewise::same_word(m, v.mem, 64, 8, v.gpr.rsp, λ a at => memory(a).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, n, a, g.below(a, at))));
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ(x: Linear) => Lt(x.toNat(), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = up), result = Refl(), memory = memory))))
+            },
+            λ more => {
+                have inside: Lt(i, n) :=
+                    turns_left(i, k, n, left, λ e => Compare::unequal(bv(i, 64), v.gpr.rdx, more, map_eq(λ(j: ℕ) => bv(j, 64), _, _, e).trans(BitVec::ofNat_toNat(v.gpr.rdx))));
+                have byte: m.word(8, 1, from) = v.mem(from) :=
+                    Bytewise::one_byte(m, from).trans(copied(from).trans(Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, i, from, λ in_ => g.apart(from, Range::at(v.gpr.rsi, n, i, inside), lt_of_lt_of_le(_, i, n, in_, within)))));
+                (Rights::reading(from, 1, λ a at => g.reads(a, Range::byte(v.gpr.rsi, n, i, inside, a, at))), (Rights::writing(to, 1, λ a at => g.writes(a, Range::byte(v.gpr.rdi, n, i, inside, a, at))), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Copied(i = Succ(i), r8 = _, mem = _, flags = _, left = turn_kept(i, k, n, left, inside), copied = λ a => Bytewise::write_same(m, v.mem.copy(v.gpr.rdi, v.gpr.rsi, i), 1, to, Bits::low8(r8, m.word(8, 1, from)).trans(byte), a, copied(a)).trans(Bytewise::copy_next(v.mem, v.gpr.rdi, v.gpr.rsi, i, Bits::small(i, v.gpr.rdx, within), a)), at = head_at(v, base, Bits::count_up(i)), up = up))))
+            },
+        ))
     }
 
-    theorem works({ own: Rights }, { base: Linear }, p: Program(own, base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own, Done(v), v) {
+    theorem works(
+        { own: Rights }, { base: Linear },
+        p: Program(own, base, code),
+        v: View,
+        g: Given(own, v),
+        start: v.rip = base,
+    ): Eventually(own, Done(v), v) {
         let Inv := Copied(v, base);
-        let first := Program::run(own := own, base := base, lines := code, p, [5], Inv(count(v)), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Copied(i = 0, r8 = _, mem = _, flags = _, left = Refl(), copied = λ a => Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, 0, a, no_index(_)), at = head_at(v, base, Bits::cleared(v.gpr.rcx)), up = g.call.up));
+        let first :=
+            Program::run(own := own, base := base, lines := code, p, [5], Inv(count(v)), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Copied(i = 0, r8 = _, mem = _, flags = _, left = Refl(), copied = λ a => Bytewise::copy_outside(v.mem, v.gpr.rdi, v.gpr.rsi, 0, a, no_index(_)), at = head_at(v, base, Bits::cleared(v.gpr.rcx)), up = g.call.up));
         Eventually::then(own := own, P := Inv(count(v)), Q := Done(v), v := v, first, λ w h => Eventually::loop(own := own, Inv, Q := Done(v), λ k w h => Eventually::along(own := own, Q := Eventually::Around(Inv, Done(v), k), h.at, turn(own := own, base := base, p, v, g, k, h.i, h.r8, h.mem, h.flags, h.up, h.left, h.copied)), count(v), w, h))
     }
 }

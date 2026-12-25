@@ -30,7 +30,7 @@ namespace Segment {
             shadowRead => s.readable(),
             write => s.writable(),
             shadowWrite => s.writable(),
-            execute => true
+            execute => true,
         }
     }
 }
@@ -44,22 +44,30 @@ namespace Segmentation {
     fn canonicalRange(r: Regs, la: Bits(64), size: ℕ) → Bool { canonical(r, la) && canonical(r, lastByte(la, size)) }
 
     // CR4.LA57 widens a base only in long mode.
-    fn canonicalBase(r: Regs, base: Bits(64)) → Bool { if r.efer.lma { canonical(r, base) } else { Address::canonicalAt(48, base) } }
+    fn canonicalBase(r: Regs, base: Bits(64)) → Bool {
+        if r.efer.lma { canonical(r, base) } else { Address::canonicalAt(48, base) }
+    }
 
     // The bit below the tag is copied over it. Intel keeps bit 63; AMD's tag is the top seven bits.
-    fn untag(r: Regs, la: Bits(64)) → Bits(64) { if r.efer.uaie { Bits::sext(64, la.slice(0, 57)) } else { Bits::sext(64, la.slice(0, Regs::tagStart(r, la))).setBit(63, la.msb()) } }
+    fn untag(r: Regs, la: Bits(64)) → Bits(64) {
+        if r.efer.uaie { Bits::sext(64, la.slice(0, 57)) } else { Bits::sext(64, la.slice(0, Regs::tagStart(r, la))).setBit(63, la.msb()) }
+    }
 
     fn tagged(r: Regs, la: Bits(64)) → Bool { Regs::ignoresTags(r) && bne(untag(r, la), la) }
 
     // CR4.LASS gives the lower half of the addresses to user code and the upper half to the kernel.
-    fn wrongHalf(r: Regs, acc: Access, la: Bits(64)) → Bool { if acc.isUser() { la.msb() } else { (! la.msb()) && (acc.isFetch() || Walk::guardsUserPages(Regs::paging(r), acc)) } }
+    fn wrongHalf(r: Regs, acc: Access, la: Bits(64)) → Bool {
+        if acc.isUser() { la.msb() } else { (! la.msb()) && (acc.isFetch() || Walk::guardsUserPages(Regs::paging(r), acc)) }
+    }
 
-    fn lassViolation(r: Regs, acc: Access, la: Bits(64), size: ℕ) → Bool { r.cr4.lass && r.efer.lma && [la, lastByte(la, size)].any(wrongHalf(r, acc)) }
+    fn lassViolation(r: Regs, acc: Access, la: Bits(64), size: ℕ) → Bool {
+        r.cr4.lass && r.efer.lma && [la, lastByte(la, size)].any(wrongHalf(r, acc))
+    }
 
     fn fault(x: Seg) → Exception {
         match x {
             ss => Exception::stackFault(ErrorCode::zero),
-            _ => Exception::generalProtection(ErrorCode::zero)
+            _ => Exception::generalProtection(ErrorCode::zero),
         }
     }
 
@@ -72,19 +80,25 @@ namespace Segmentation {
         match y {
             fs => r.fs.base,
             gs => r.gs.base,
-            _ => bv(0, 64)
+            _ => bv(0, 64),
         }
     }
 
     // The linear address of `offset`, before any check.
-    fn start(r: Regs, seg: Seg, offset: Bits(64)) → Bits(64) { Regs::addressWidth(r).wrap((if Regs::in64BitMode(r) { longModeBase(r, seg) } else { Regs::segment(r, seg).base }) + offset) }
+    fn start(r: Regs, seg: Seg, offset: Bits(64)) → Bits(64) {
+        Regs::addressWidth(r).wrap((if Regs::in64BitMode(r) { longModeBase(r, seg) } else { Regs::segment(r, seg).base }) + offset)
+    }
 
     fn instructionStart(r: Regs) → Bits(64) { start(r, Seg::cs, r.rip) }
 
     // Base and offset are negative, and the last byte is not.
-    fn wrapsUp(base, offset: Bits(64), size: ℕ) → Bool { base.msb() && offset.msb() && (! lastByte(base + offset, size).msb()) }
+    fn wrapsUp(base, offset: Bits(64), size: ℕ) → Bool {
+        base.msb() && offset.msb() && (! lastByte(base + offset, size).msb())
+    }
 
-    fn checked(r: Regs, seg: Seg, la: Bits(64), size: ℕ) → Prog<Bits(64)> { if canonicalRange(r, la, size) { Prog::ret(la) } else { refuse(seg) } }
+    fn checked(r: Regs, seg: Seg, la: Bits(64), size: ℕ) → Prog<Bits(64)> {
+        if canonicalRange(r, la, size) { Prog::ret(la) } else { refuse(seg) }
+    }
 
     // A data address under Intel's tags. The address of the last byte may be untagged and checked on
     // its own. An access that wraps to address zero may fault (Intel erratum SRF41).
@@ -99,10 +113,14 @@ namespace Segmentation {
     // APM 2 5.10.2, AMD erratum 1453.
     fn checkedUpper(r: Regs, seg: Seg, la: Bits(64), size: ℕ) → Prog<Bits(64)> {
         let valid: Bool := [la, lastByte(la, size)].all(λ x => canonical(r, untag(r, x)));
-        if canonicalRange(r, la, size) || (! valid) { checked(r, seg, la, size) } else if beq(seg, Seg::ds) || beq(seg, Seg::es) {
+        if canonicalRange(r, la, size) || (! valid) {
+            checked(r, seg, la, size)
+        } else if beq(seg, Seg::ds) || beq(seg, Seg::es) {
             let refused <- if canonicalRange(r, untag(r, la), size) { Prog::pure(false) } else { Prog::shows(Choice::lastByteChecked) };
             if refused { refuse(seg) } else { Prog::pure(untag(r, la)) }
-        } else { refuseUnder(Choice::taggedSsRaisesGp, seg) }
+        } else {
+            refuseUnder(Choice::taggedSsRaisesGp, seg)
+        }
     }
 
     // In 64-bit mode.
@@ -118,7 +136,8 @@ namespace Segmentation {
         let loose := (! inside) && s.contains(0, pow(2, 32) - 1);
         let based := bne(s.base.field(0, 32), 0) && bne(kind, AccessKind::execute);
         let excused <- Prog::showsIf(if based { Choice::basedLimitWraps } else { Choice::largestLimitWraps }, loose);
-        let allowed := s.allows(kind) || (Regs::in8086Mode(r) && s.isCode() && (beq(seg, Seg::cs) || beq(kind, AccessKind::read)));
+        let allowed :=
+            s.allows(kind) || (Regs::in8086Mode(r) && s.isCode() && (beq(seg, Seg::cs) || beq(kind, AccessKind::read)));
         if allowed && (inside || excused) { Prog::pure(start(r, seg, offset)) } else if bne(seg, Seg::ss) || s.readable() { refuse(seg) } else { refuseUnder(Choice::nullSsRaisesGp, seg) }
     }
 
@@ -126,7 +145,7 @@ namespace Segmentation {
     fn linear(r: Regs, seg: Seg, offset: Bits(64), size: ℕ, kind: AccessKind) → Prog<Bits(64)> {
         match Regs::mode(r) {
             long64 => flat(r, seg, offset, size, kind),
-            _ => segmented(r, seg, offset, size, kind)
+            _ => segmented(r, seg, offset, size, kind),
         }
     }
 }

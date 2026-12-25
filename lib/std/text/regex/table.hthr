@@ -6,16 +6,17 @@ import self::dfa;
 struct RegexTable::Row {
     expr: Regex,
     accept: Bool,
-    next: List<ℕ>
+    next: List<ℕ>,
 }
 
 // Each cut starts a new class of characters. They don't have to be sorted.
 struct RegexTable {
     cuts: List<ℕ>,
-    rows: List<RegexTable::Row>
+    rows: List<RegexTable::Row>,
 }
 
 // # Classes of characters
+
 namespace Regex {
     // No cut is between `c` and `d`.
     fn SameClass(cuts: List<ℕ>, c, d: ℕ) → Sort { ∀ cut ∈ cuts, cut <= c ↔ cut <= d }
@@ -23,8 +24,12 @@ namespace Regex {
     // The number of a class.
     fn class_of(cuts: List<ℕ>, c: ℕ) → ℕ { cuts.filter(λ cut => cut <= c).len() }
 
-    theorem class_same({ cuts: List<ℕ> }, { c, d: ℕ }, same: SameClass(cuts, c, d)): class_of(cuts, c) = class_of(cuts, d) {
-        have kept: cuts.filter(λ cut => cut <= c) = cuts.filter(λ cut => cut <= d) := filter_cong_mem(cuts, _, _, λ cut m => by ground(same(cut, m)));
+    theorem class_same(
+        { cuts: List<ℕ> }, { c, d: ℕ },
+        same: SameClass(cuts, c, d),
+    ): class_of(cuts, c) = class_of(cuts, d) {
+        have kept: cuts.filter(λ cut => cut <= c) = cuts.filter(λ cut => cut <= d) :=
+            filter_cong_mem(cuts, _, _, λ cut m => by ground(same(cut, m)));
         rw(class_of);
         by rw(kept)
     }
@@ -65,7 +70,10 @@ namespace Regex {
     }
 
     // So all characters of a class lead to the same state.
-    theorem deriv_simp_class(r: Regex, { cuts: List<ℕ> }, { c, d: ℕ }, same: SameClass(cuts, c, d)): r.is_cut_by(cuts) → r.deriv_simp(c) = r.deriv_simp(d) {
+    theorem deriv_simp_class(
+        r: Regex, { cuts: List<ℕ> }, { c, d: ℕ },
+        same: SameClass(cuts, c, d),
+    ): r.is_cut_by(cuts) → r.deriv_simp(c) = r.deriv_simp(d) {
         match r {
             Range(lo, hi) => λ cut => {
                 rw(is_cut_by) in cut;
@@ -80,11 +88,12 @@ namespace Regex {
 }
 
 // # The table as an automaton
+
 namespace RegexTable {
     fn next(T: RegexTable, s, c: ℕ) → ℕ {
         match T.rows.get(s) {
             None => s,
-            Some(row) => (row.next.get(Regex::class_of(T.cuts, c))).unwrap_or(s),
+            Some(row) => row.next.get(Regex::class_of(T.cuts, c)).unwrap_or(s),
         }
     }
 
@@ -113,15 +122,20 @@ namespace RegexTable {
         }
     }
 
-    fn row_is_right(T: RegexTable, row: Row) → Bool { row.accept == row.expr.nullable() && row.expr.is_cut_by(T.cuts) && [0, ..T.cuts].all(T.leads_right(row)) }
+    fn row_is_right(T: RegexTable, row: Row) → Bool {
+        row.accept == row.expr.nullable() && row.expr.is_cut_by(T.cuts) && [0, ..T.cuts].all(T.leads_right(row))
+    }
 
     fn check(T: RegexTable, r: Regex) → Bool { T.is_for(0, r.simplify()) && T.rows.all(T.row_is_right) }
 
-    theorem is_for_iff({ T: RegexTable }, { s: ℕ }, { r: Regex }): T.is_for(s, r) ↔ ∃ row: Row, T.rows.get(s) = Some(row) ∧ row.expr = r {
+    theorem is_for_iff({ T: RegexTable }, { s: ℕ }, { r: Regex }):
+        T.is_for(s, r) ↔ ∃ row: Row, T.rows.get(s) = Some(row) ∧ row.expr = r
+    {
         rw(is_for);
         match T.rows.get(s) {
             None => ⟨λ h => impossible(h), λ h => by ground(h.proof.left)⟩,
-            Some(row) => if same: row.expr = r { ⟨λ _ => ⟨row, Refl(), same⟩, λ _ => Refl()⟩ } else { ⟨λ h => impossible(h), λ h => by ground(same, h.proof)⟩ },
+            Some(row) =>
+                if same: row.expr = r { ⟨λ _ => ⟨row, Refl(), same⟩, λ _ => Refl()⟩ } else { ⟨λ h => impossible(h), λ h => by ground(same, h.proof)⟩ },
         }
     }
 
@@ -133,7 +147,11 @@ namespace RegexTable {
         }
     }
 
-    theorem accepts_iff({ T: RegexTable }, { s: ℕ }, { r: Regex }, h: T.is_for(s, r), w: List<ℕ>): T.Accepts(s, w) ↔ r.Denotes(w) {
+    theorem accepts_iff(
+        { T: RegexTable }, { s: ℕ }, { r: Regex },
+        h: T.is_for(s, r),
+        w: List<ℕ>,
+    ): T.Accepts(s, w) ↔ r.Denotes(w) {
         let ⟨_, there, same⟩ := is_for_iff.mp(h);
         rw(Accepts, there, same);
         Iff::refl
@@ -152,7 +170,11 @@ namespace RegexTable {
         }
     }
 
-    theorem step_iff({ T: RegexTable }, right: T.rows.all(T.row_is_right), s, c: ℕ, w: List<ℕ>): T.Accepts(T.next(s, c), w) ↔ T.Accepts(s, [c, ..w]) {
+    theorem step_iff(
+        { T: RegexTable },
+        right: T.rows.all(T.row_is_right),
+        s, c: ℕ, w: List<ℕ>,
+    ): T.Accepts(T.next(s, c), w) ↔ T.Accepts(s, [c, ..w]) {
         match there: T.rows.get(s) {
             None => {
                 rw(Accepts, there);
@@ -163,7 +185,8 @@ namespace RegexTable {
                 let ⟨p, member, _, same⟩ := Regex::class_has(T.cuts, c);
                 have each: [0, ..T.cuts].all(T.leads_right(row)) := by ground(right, row_is_right);
                 have leads := List::all_iff.mp(each, p, member);
-                have as_well: row.expr.deriv_simp(p) = row.expr.deriv_simp(c) := row.expr.deriv_simp_class(same, by ground(right, row_is_right));
+                have as_well: row.expr.deriv_simp(p) = row.expr.deriv_simp(c) :=
+                    row.expr.deriv_simp_class(same, by ground(right, row_is_right));
                 have goes: T.is_for(T.next(s, c), row.expr.deriv_simp(c)) := {
                     rw(-as_well, next, there, -Regex::class_same(same));
                     rw(leads_right) in leads;
@@ -188,6 +211,7 @@ namespace RegexTable {
 }
 
 // # Finding a table
+
 //
 // Nothing is proved about this. `check` looks at what comes out, so a mistake here, or too
 // little `fuel`, gives a table that is refused.
@@ -206,7 +230,9 @@ namespace Regex {
     }
 
     // One character of each class, in the order of the classes.
-    fn samples(cuts: List<ℕ>) → List<ℕ> { (cuts.len() + 1).range().map(λ k => [0, ..cuts].find(λ p => class_of(cuts, p) = k).unwrap_or(0)) }
+    fn samples(cuts: List<ℕ>) → List<ℕ> {
+        (cuts.len() + 1).range().map(λ k => [0, ..cuts].find(λ p => class_of(cuts, p) = k).unwrap_or(0))
+    }
 
     // All states that can be reached, each once. Those before `i` were followed already.
     fn states(samples: List<ℕ>, fuel: ℕ) → List<Regex> → ℕ → List<Regex> {
@@ -215,10 +241,13 @@ namespace Regex {
             fuel + 1 => λ known i => match known.get(i) {
                 None => known,
                 Some(r) => {
-                    let known := samples.foldl(λ known p => {
-                        let to := r.deriv_simp(p);
-                        if to ∈ known { known } else { known ++ [to] }
-                    }, known);
+                    let known := samples.foldl(
+                        λ known p => {
+                            let to := r.deriv_simp(p);
+                            if to ∈ known { known } else { known ++ [to] }
+                        },
+                        known,
+                    );
                     states(samples, fuel)(known, i + 1)
                 },
             },

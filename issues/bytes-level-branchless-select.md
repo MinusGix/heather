@@ -5,7 +5,7 @@ labels: [native, ownership, bytes-level, perf, lost-in-cutover]
 area: heather-in-heather
 milestone: [nc-optimizer, nc-way-down]
 created: 2026-12-13
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 In a search, the next step depends on a comparison that nobody can predict. A jump there is guessed wrong half of the time, and each
@@ -56,3 +56,7 @@ today, for this and other reasons).
 `bytes_level_prefetch.hthr`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/bytes-level-branchless-select.md`.
+
+## Log
+
+- 2026-12-25: The lexer's `run` (lib/heather/syntax/machine.hthr) has two choices with one test, `count + (if next <= 66 { 1 } else { 0 })` and `if next <= 66 { at } else { from }`. With `if` they become one test and one jump, and the loop takes 15.5 cycles a byte. With `Bool::select` in both it takes 10.6: words end in two of five rounds, and nothing says where. A third example for a mark on the test, or for doing both when each arm is one operation.

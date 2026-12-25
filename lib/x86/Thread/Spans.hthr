@@ -14,14 +14,14 @@ import x86::Thread::Vecs;
 // The part of a register that an instruction reads: a whole vector, or the lowest element of a size.
 inductive Span {
     vec(l: Length),
-    low(sz: Size)
+    low(sz: Size),
 }
 
 namespace Span {
     fn bits(w: Span) → ℕ {
         match w {
             vec(l) => l.bits(),
-            low(sz) => sz.bits()
+            low(sz) => sz.bits(),
         }
     }
 }
@@ -31,7 +31,7 @@ namespace Length {
     fn known(l: Length) → Bool {
         match l {
             v512 => false,
-            _ => true
+            _ => true,
         }
     }
 }
@@ -40,7 +40,7 @@ namespace Span {
     fn known(w: Span) → Bool {
         match w {
             vec(l) => l.known(),
-            low(_) => true
+            low(_) => true,
         }
     }
 
@@ -49,9 +49,9 @@ namespace Span {
         match w {
             low(sz) => match sz {
                 b8 => false,
-                _ => true
+                _ => true,
             },
-            vec(_) => true
+            vec(_) => true,
         }
     }
 }
@@ -63,9 +63,9 @@ namespace Ymm {
             vec(l) => match l {
                 v128 => y.low(),
                 v256 => y.bits(),
-                v512 => Bits::zext(512, y.bits())
+                v512 => Bits::zext(512, y.bits()),
             },
-            low(sz) => Bits::zext(sz.bits(), y.low())
+            low(sz) => Bits::zext(sz.bits(), y.low()),
         }
     }
 
@@ -73,7 +73,7 @@ namespace Ymm {
     fn rest(e: Encoding, y: Ymm) → Bits(128) {
         match e {
             legacy => y.high(),
-            _ => bv(0, 128)
+            _ => bv(0, 128),
         }
     }
 
@@ -82,7 +82,7 @@ namespace Ymm {
         match l generalizing (x) {
             v128 => halves(x, rest(e, y)),
             v256 => whole(x),
-            v512 => y
+            v512 => y,
         }
     }
 }

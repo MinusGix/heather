@@ -15,12 +15,20 @@ fn block_term(t, v, u, x: Expr) → Expr {
 }
 
 // Each use of the name is the value itself, as in the arena's immutable local block.
-fn lower_let(env: ElabEnv, s: LocalScope, n: List<ℕ>, annotation: Option<Expr>, value, body: STerm, goal: Option<Expr>, go: TermStep) → Option<Expr> {
+fn lower_let(
+    env: ElabEnv,
+    s: LocalScope,
+    n: List<ℕ>,
+    annotation: Option<Expr>,
+    value, body: STerm,
+    goal: Option<Expr>,
+    go: TermStep,
+) → Option<Expr> {
     match go(s, value, annotation) {
         None => None,
         Some(v) => match (match annotation {
             Some(a) => Some(a),
-            None => term_type(env, s, v)
+            None => term_type(env, s, v),
         }) {
             None => None,
             Some(t) => {
@@ -40,13 +48,20 @@ fn lower_let(env: ElabEnv, s: LocalScope, n: List<ℕ>, annotation: Option<Expr>
     }
 }
 
-fn elab_let(env: ElabEnv, s: LocalScope, n: List<ℕ>, ty, value, body: STerm, goal: Option<Expr>, go: TermStep) → Option<Expr> {
+fn elab_let(
+    env: ElabEnv,
+    s: LocalScope,
+    n: List<ℕ>,
+    ty, value, body: STerm,
+    goal: Option<Expr>,
+    go: TermStep,
+) → Option<Expr> {
     match ty {
         SEnd => {
             let hint: Option<Expr> := match body {
                 SName(m) => match textEq(m, n) {
                     true => goal,
-                    false => None<Expr>
+                    false => None<Expr>,
                 },
                 _ => None,
             };
@@ -63,7 +78,7 @@ fn elab_let(env: ElabEnv, s: LocalScope, n: List<ℕ>, ty, value, body: STerm, g
 fn explicit_arg(env: ElabEnv, s: LocalScope, f, a: STerm, go: TermStep) → Option<Expr> {
     match (match f {
         SName(n) => resolve_name(env, s, n),
-        _ => go(s, f, None)
+        _ => go(s, f, None),
     }) {
         None => None,
         Some(g) => go(s, a, None).map(λ(x: Expr) => App(g, x)),
@@ -162,7 +177,8 @@ fn publish_definition(env: ElabEnv, n: List<ℕ>, p: STerm, d: Option<Decl>) →
             None => None,
             Some(decl) => match check_decl(env.globals, env.next, 0, decl) {
                 Denied => None,
-                Admitted(i, g) => Some(extend_env(env, g, i, [name, ..env.names], [leading_generics(p), ..env.implicits], decl)),
+                Admitted(i, g) =>
+                    Some(extend_env(env, g, i, [name, ..env.names], [leading_generics(p), ..env.implicits], decl)),
             },
         },
     }

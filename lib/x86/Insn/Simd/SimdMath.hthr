@@ -40,19 +40,25 @@ namespace FloatUnaryOp {
             },
             round(_) => Sem::pure(false),
             getexp => Sem::pure(false),
-            getmant(_, _, _) => Sem::pure(false)
+            getmant(_, _, _) => Sem::pure(false),
         }
     }
 
-    fn lane(op: FloatUnaryOp, p: Precision, asMasked: Bool) → LaneFn(p) { λ c _ _ x => FloatUnaryOp::apply(p.format(), if asMasked { c.allMasked() } else { c }, x, op) }
+    fn lane(op: FloatUnaryOp, p: Precision, asMasked: Bool) → LaneFn(p) {
+        λ c _ _ x => FloatUnaryOp::apply(p.format(), if asMasked { c.allMasked() } else { c }, x, op)
+    }
 }
 
 namespace FloatBinaryOp {
-    fn lane(op: FloatBinaryOp, p: Precision) → LaneFn(p) { λ c old x y => FloatBinaryOp::apply(p.format(), c, old, x, y, op) }
+    fn lane(op: FloatBinaryOp, p: Precision) → LaneFn(p) {
+        λ c old x y => FloatBinaryOp::apply(p.format(), c, old, x, y, op)
+    }
 }
 
 namespace SimdMath {
-    fn twoToFour(t: FloatFormat, x: Bits(t.width())) → Bool { beq(x.field(t.fraction, t.exponent), pow(2, t.exponent - 1)) }
+    fn twoToFour(t: FloatFormat, x: Bits(t.width())) → Bool {
+        beq(x.field(t.fraction, t.exponent), pow(2, t.exponent - 1))
+    }
 
     // A power just above -512, or -4096 for doubles, scales a number from 2 to 4 to a quiet zero.
     fn losingUnderflow(p: Precision, f: LaneFn(p)) → LaneFn(p) {
@@ -70,37 +76,49 @@ namespace SimdMath {
 }
 
 namespace FloatBinaryOp {
-    fn laneOf(v: VecShape::Operands, lanes: List<ℕ>, encoded: Rounding, p: Precision, op: FloatBinaryOp) → Sem(LaneFn(p)) {
+    fn laneOf(
+        v: VecShape::Operands,
+        lanes: List<ℕ>,
+        encoded: Rounding,
+        p: Precision,
+        op: FloatBinaryOp,
+    ) → Sem(LaneFn(p)) {
         match op {
             scalef => {
                 let m := (<- Sem::regs).mxcsr;
                 let x <- VecOperand::readVec(Shape::bits(v.shape), v.left);
-                let near := (<- VecMemory::activeAmong(lanes, v.shape.masking)).any(λ i => SimdMath::twoToFour(p.format(), x.lane(p.format().width(), i)));
+                let near :=
+                    (<- VecMemory::activeAmong(lanes, v.shape.masking)).any(λ i => SimdMath::twoToFour(p.format(), x.lane(p.format().width(), i)));
                 if (<- Sem::showsIf(Choice::scaleLosesUnderflow, m.denormalsAreZero && bne(p.lane(), Size::b16) && near)) {
                     <- Sem::when(m.flushToZero, FloatEnv::raiseSimdExceptions([FloatException::inexact], encoded.neverFaulting()).maybe());
                     Sem::pure(SimdMath::losingUnderflow(p, FloatBinaryOp::scalef.lane(p)))
-                } else { Sem::pure(FloatBinaryOp::scalef.lane(p)) }
+                } else {
+                    Sem::pure(FloatBinaryOp::scalef.lane(p))
+                }
             },
-            _ => Sem::pure(op.lane(p))
+            _ => Sem::pure(op.lane(p)),
         }
     }
 
     fn reporting(encoded: Rounding, y: FloatBinaryOp) → Sem(Rounding) {
         match y {
             fixupimm(_) => {
-                let unmasked := ! [FloatException::invalid, FloatException::zeroDivide].all((<- Sem::regs).mxcsr.masked.get());
+                let unmasked :=
+                    ! [FloatException::invalid, FloatException::zeroDivide].all((<- Sem::regs).mxcsr.masked.get());
                 Sem::pure(if (<- Sem::showsIf(Choice::fixupNeverFaults, unmasked)) { encoded.neverFaulting() } else { encoded })
             },
             scalef => Sem::pure(encoded),
             range(_, _) => Sem::pure(encoded),
-            minmax(_, _, _) => Sem::pure(encoded)
+            minmax(_, _, _) => Sem::pure(encoded),
         }
     }
 }
 
 namespace SimdMath {
     // Any denormal becomes half the smallest normal number.
-    fn belowNormal(t: FloatFormat, x: Bits(t.width())) → Bits(t.width()) { if Ieee::subnormal(t, Ieee::unpack(t, Mxcsr::initial, x)) { Ieee::pack(t, x.msb(), Ieee::smallestNormal(t) / 2) } else { x } }
+    fn belowNormal(t: FloatFormat, x: Bits(t.width())) → Bits(t.width()) {
+        if Ieee::subnormal(t, Ieee::unpack(t, Mxcsr::initial, x)) { Ieee::pack(t, x.msb(), Ieee::smallestNormal(t) / 2) } else { x }
+    }
 }
 
 namespace FloatUnaryOp {
@@ -114,7 +132,7 @@ namespace FloatUnaryOp {
                 let f := FloatUnaryOp::reduce(grid).lane(Precision::bfloat16, false);
                 Operands::runBfloat16(Unary::operands(FloatSource::source, Size::b16, v), ChipResult::bf16InfinityInvalid, f, λ c old x y => f(c, old, x, if Ieee::isInfinity(Ieee::bfloat16, y) { Ieee::defaultNan(Ieee::bfloat16) } else { y }))
             },
-            (_, _) => { v.run(p, op.lane(p, (<- op.asMasked()))) }
+            (_, _) => { v.run(p, op.lane(p, (<- op.asMasked()))) },
         }
     }
 }
@@ -122,11 +140,12 @@ namespace FloatUnaryOp {
 namespace FloatBinaryOp {
     fn runPacked(v: Packed<FloatSource>, op: FloatBinaryOp, p: Precision) → Sem(Unit) {
         match (op, p) {
-            (scalef, bfloat16) => Operands::runBfloat16(Packed::operands(FloatSource::source, Size::b16, v), ChipResult::bf16ScaleKeepsNan, FloatBinaryOp::scalef.lane(Precision::bfloat16), λ c _ => Ieee::binary(Ieee::bfloat16, c, FloatLane::timesPower(Ieee::bfloat16))),
+            (scalef, bfloat16) =>
+                Operands::runBfloat16(Packed::operands(FloatSource::source, Size::b16, v), ChipResult::bf16ScaleKeepsNan, FloatBinaryOp::scalef.lane(Precision::bfloat16), λ c _ => Ieee::binary(Ieee::bfloat16, c, FloatLane::timesPower(Ieee::bfloat16))),
             (_, _) => {
                 let x := Packed::operands(FloatSource::source, p.lane(), v);
                 Operands::runLanes(x, (<- reporting(v.rounding(), op)), p, (<- laneOf(x, Shape::lanes(x.shape), v.rounding(), p, op)))
-            }
+            },
         }
     }
 }
@@ -137,7 +156,9 @@ namespace EstimateOp {
         VecOperand::writeScalar(v.shape, v.dst, (<- Estimate::estimateLanes(op, a, [0], x)))
     }
 
-    fn runPacked(op: EstimateOp, a: Accuracy, v: VecShape::Operands) → Sem(Unit) { Operands::runWhole(v, λ _ x => { Estimate::estimateLanes(op, a, (<- VecMemory::activeLanes(v.shape)), x) }) }
+    fn runPacked(op: EstimateOp, a: Accuracy, v: VecShape::Operands) → Sem(Unit) {
+        Operands::runWhole(v, λ _ x => { Estimate::estimateLanes(op, a, (<- VecMemory::activeLanes(v.shape)), x) })
+    }
 }
 
 namespace SimdMath {
@@ -160,16 +181,19 @@ namespace SimdMath {
             binaryPacked(op, p, v) => FloatBinaryOp::runPacked(v, op, p),
             estimateScalar(op, v) => op.runScalar(Accuracy::coarse, Scalar::operands(Bottom::elim, Size::b32, v)),
             estimatePacked(op, v) => op.runPacked(Accuracy::coarse, Unary::operands(Bottom::elim, Size::b32, v)),
-            fineEstimateScalar(op, p, v) => op.runScalar(Accuracy::fine(p.precision()), Scalar::operands(VecMem::source, p.precision().lane(), v)),
+            fineEstimateScalar(op, p, v) =>
+                op.runScalar(Accuracy::fine(p.precision()), Scalar::operands(VecMem::source, p.precision().lane(), v)),
             fineEstimatePacked(op, p, v) => op.runPacked(Accuracy::fine(p), Unary::operands(λ x => x, p.lane(), v)),
             fpclassScalar(p, mask, dst, src, classes) => {
-                let s: VecShape::Shape := VecShape::Shape(encoding = Encoding::evex, length = Length::v128, lane = p.precision().lane(), masking = VecShape::merging(mask));
+                let s: VecShape::Shape :=
+                    VecShape::Shape(encoding = Encoding::evex, length = Length::v128, lane = p.precision().lane(), masking = VecShape::merging(mask));
                 classify(p.precision(), s, dst, classes, (<- VecOperand::readScalar(s, src.source())))
             },
             fpclassPacked(p, length, mask, dst, src, classes) => {
-                let s: VecShape::Shape := VecShape::Shape(encoding = Encoding::evex, length = length, lane = p.lane(), masking = VecShape::merging(mask));
+                let s: VecShape::Shape :=
+                    VecShape::Shape(encoding = Encoding::evex, length = length, lane = p.lane(), masking = VecShape::merging(mask));
                 classify(p, s, dst, classes, (<- VecOperand::readSource(s, Shape::bits(s), src)))
-            }
+            },
         }
     }
 }

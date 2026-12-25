@@ -46,7 +46,7 @@ fn Silent<A, E>(R: A → Option<E> → A → Sort) → A → A → Sort { λ a b
 fn Option::trace<E>(label: Option<E>) → List<E> {
     match label {
         None => [],
-        Some(e) => [e]
+        Some(e) => [e],
     }
 }
 
@@ -54,18 +54,33 @@ fn Option::trace<E>(label: Option<E>) → List<E> {
 fn StarT<A, E>(R: A → Option<E> → A → Sort, trace: List<E>) → A → A → Sort {
     match trace {
         [] => λ start finish => Star<A>(Silent<A, E>(R), start, finish),
-        [e, ..rest] with (ih) => λ start finish => ∃ at: A, Star<A>(Silent<A, E>(R), start, at) ∧ (∃ next: A, R(at, Some(e), next) ∧ ih(next, finish)),
+        [e, ..rest] with (ih) =>
+            λ start finish => ∃ at: A, Star<A>(Silent<A, E>(R), start, at) ∧ (∃ next: A, R(at, Some(e), next) ∧ ih(next, finish)),
     }
 }
 
-theorem StarT::refl<A, E>(R: A → Option<E> → A → Sort, a: A): StarT<A, E>(R, [], a, a) { Star::refl<A>(Silent<A, E>(R), a) }
+theorem StarT::refl<A, E>(R: A → Option<E> → A → Sort, a: A): StarT<A, E>(R, [], a, a) {
+    Star::refl<A>(Silent<A, E>(R), a)
+}
 
-theorem StarT::silent<A, E>(R: A → Option<E> → A → Sort, a, b: A, run: Star<A>(Silent<A, E>(R), a, b)): StarT<A, E>(R, [], a, b) { run }
+theorem StarT::silent<A, E>(
+    R: A → Option<E> → A → Sort, a, b: A,
+    run: Star<A>(Silent<A, E>(R), a, b),
+): StarT<A, E>(R, [], a, b) {
+    run
+}
 
-theorem StarT::event<A, E>(R: A → Option<E> → A → Sort, e: E, a, b: A, step: R(a, Some(e), b)): StarT<A, E>(R, [e], a, b) { ⟨a, Star::refl<A>(Silent<A, E>(R), a), b, step, Star::refl<A>(Silent<A, E>(R), b)⟩ }
+theorem StarT::event<A, E>(
+    R: A → Option<E> → A → Sort, e: E, a, b: A,
+    step: R(a, Some(e), b),
+): StarT<A, E>(R, [e], a, b) {
+    ⟨a, Star::refl<A>(Silent<A, E>(R), a), b, step, Star::refl<A>(Silent<A, E>(R), b)⟩
+}
 
 // One step, whatever its label, produces its events.
-theorem StarT::step<A, E>(R: A → Option<E> → A → Sort, label: Option<E>): (a, b: A) → R(a, label, b) → StarT<A, E>(R, Option::trace<E>(label), a, b) {
+theorem StarT::step<A, E>(R: A → Option<E> → A → Sort, label: Option<E>):
+    (a, b: A) → R(a, label, b) → StarT<A, E>(R, Option::trace<E>(label), a, b)
+{
     match label {
         None => λ a b step => Star::one<A>(Silent<A, E>(R), a, b, step),
         Some(e) => λ a b step => StarT::event<A, E>(R, e, a, b, step),
@@ -73,15 +88,20 @@ theorem StarT::step<A, E>(R: A → Option<E> → A → Sort, label: Option<E>): 
 }
 
 // Silent steps before a run are part of it…
-theorem StarT::star_then<A, E>(R: A → Option<E> → A → Sort, trace: List<E>): (a, b, c: A) → Star<A>(Silent<A, E>(R), a, b) → StarT<A, E>(R, trace, b, c) → StarT<A, E>(R, trace, a, c) {
+theorem StarT::star_then<A, E>(R: A → Option<E> → A → Sort, trace: List<E>):
+    (a, b, c: A) → Star<A>(Silent<A, E>(R), a, b) → StarT<A, E>(R, trace, b, c) → StarT<A, E>(R, trace, a, c)
+{
     match trace {
         [] => λ a b c first second => Star::trans<A>(Silent<A, E>(R), a, b, c, first, second),
-        [_, .._] => λ a b c first second => ⟨second.witness, Star::trans<A>(Silent<A, E>(R), a, b, second.witness, first, second.proof.left), second.proof.right⟩,
+        [_, .._] =>
+            λ a b c first second => ⟨second.witness, Star::trans<A>(Silent<A, E>(R), a, b, second.witness, first, second.proof.left), second.proof.right⟩,
     }
 }
 
 // …and so are silent steps after it.
-theorem StarT::then_star<A, E>(R: A → Option<E> → A → Sort, trace: List<E>): (a, b, c: A) → StarT<A, E>(R, trace, a, b) → Star<A>(Silent<A, E>(R), b, c) → StarT<A, E>(R, trace, a, c) {
+theorem StarT::then_star<A, E>(R: A → Option<E> → A → Sort, trace: List<E>):
+    (a, b, c: A) → StarT<A, E>(R, trace, a, b) → Star<A>(Silent<A, E>(R), b, c) → StarT<A, E>(R, trace, a, c)
+{
     match trace {
         [] => λ a b c first second => Star::trans<A>(Silent<A, E>(R), a, b, c, first, second),
         [_, ..rest] with (ih) => λ a b c first second => {
@@ -92,7 +112,13 @@ theorem StarT::then_star<A, E>(R: A → Option<E> → A → Sort, trace: List<E>
 }
 
 // Runs concatenate, and so do their traces.
-theorem StarT::trans<A, E>(R: A → Option<E> → A → Sort, first: List<E>): (second: List<E>) → (a, b, c: A) → StarT<A, E>(R, first, a, b) → StarT<A, E>(R, second, b, c) → StarT<A, E>(R, first ++ second, a, c) {
+theorem StarT::trans<A, E>(R: A → Option<E> → A → Sort, first: List<E>):
+    (second: List<E>)
+        → (a, b, c: A)
+        → StarT<A, E>(R, first, a, b)
+        → StarT<A, E>(R, second, b, c)
+        → StarT<A, E>(R, first ++ second, a, c)
+{
     match first {
         [] => λ second a b c one two => StarT::star_then<A, E>(R, second, a, b, c, one, two),
         [_, ..rest] with (ih) => λ second a b c one two => {
@@ -102,18 +128,45 @@ theorem StarT::trans<A, E>(R: A → Option<E> → A → Sort, first: List<E>): (
     }
 }
 
-theorem StarT::cons<A, E>(R: A → Option<E> → A → Sort, e: E, trace: List<E>, a, b, c: A, step: R(a, Some(e), b), rest: StarT<A, E>(R, trace, b, c)): StarT<A, E>(R, [e, ..trace], a, c) { ⟨a, Star::refl<A>(Silent<A, E>(R), a), b, step, rest⟩ }
+theorem StarT::cons<A, E>(
+    R: A → Option<E> → A → Sort, e: E, trace: List<E>, a, b, c: A,
+    step: R(a, Some(e), b),
+    rest: StarT<A, E>(R, trace, b, c),
+): StarT<A, E>(R, [e, ..trace], a, c) {
+    ⟨a, Star::refl<A>(Silent<A, E>(R), a), b, step, rest⟩
+}
 
-theorem StarT::snoc<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, e: E, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, Some(e), c)): StarT<A, E>(R, trace ++ [e], a, c) { StarT::trans<A, E>(R, trace, [e], a, b, c, run, StarT::event<A, E>(R, e, b, c, step)) }
+theorem StarT::snoc<A, E>(
+    R: A → Option<E> → A → Sort, trace: List<E>, e: E, a, b, c: A,
+    run: StarT<A, E>(R, trace, a, b),
+    step: R(b, Some(e), c),
+): StarT<A, E>(R, trace ++ [e], a, c) {
+    StarT::trans<A, E>(R, trace, [e], a, b, c, run, StarT::event<A, E>(R, e, b, c, step))
+}
 
 // A step after a run, whatever its label.
-theorem StarT::then_step<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, label: Option<E>, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, label, c)): StarT<A, E>(R, trace ++ Option::trace<E>(label), a, c) { StarT::trans<A, E>(R, trace, Option::trace<E>(label), a, b, c, run, StarT::step<A, E>(R, label, b, c, step)) }
+theorem StarT::then_step<A, E>(
+    R: A → Option<E> → A → Sort, trace: List<E>, label: Option<E>, a, b, c: A,
+    run: StarT<A, E>(R, trace, a, b),
+    step: R(b, label, c),
+): StarT<A, E>(R, trace ++ Option::trace<E>(label), a, c) {
+    StarT::trans<A, E>(R, trace, Option::trace<E>(label), a, b, c, run, StarT::step<A, E>(R, label, b, c, step))
+}
 
 // A silent run, as the silent closure sees it, has no events.
-theorem StarT::of_silent_n<A, E>(R: A → Option<E> → A → Sort, n: ℕ, a, b: A, run: StarN<A>(Silent<A, E>(R), n, a, b)): StarT<A, E>(R, [], a, b) { Star::of_n<A>(Silent<A, E>(R), n, a, b, run) }
+theorem StarT::of_silent_n<A, E>(
+    R: A → Option<E> → A → Sort, n: ℕ, a, b: A,
+    run: StarN<A>(Silent<A, E>(R), n, a, b),
+): StarT<A, E>(R, [], a, b) {
+    Star::of_n<A>(Silent<A, E>(R), n, a, b, run)
+}
 
 // A larger labelled relation has every run of a smaller one.
-theorem StarT::monotone<A, E>(R, S: A → Option<E> → A → Sort, included: (a: A) → (label: Option<E>) → (b: A) → R(a, label, b) → S(a, label, b), trace: List<E>): (a, b: A) → StarT<A, E>(R, trace, a, b) → StarT<A, E>(S, trace, a, b) {
+theorem StarT::monotone<A, E>(
+    R, S: A → Option<E> → A → Sort,
+    included: (a: A) → (label: Option<E>) → (b: A) → R(a, label, b) → S(a, label, b),
+    trace: List<E>,
+): (a, b: A) → StarT<A, E>(R, trace, a, b) → StarT<A, E>(S, trace, a, b) {
     let silent: RelIncluded<A, A>(Silent<A, E>(R), Silent<A, E>(S)) := λ a b step => included(a, None, b, step);
     match trace {
         [] => λ a b run => Star::monotone<A>(Silent<A, E>(R), Silent<A, E>(S), silent, a, b, run),
@@ -131,7 +184,7 @@ fn AgreeAll<E>(Agree: E → E → Sort, left: List<E>) → List<E> → Sort {
     match left {
         [] => λ right => match right {
             [] => Unit,
-            [_, .._] => Void
+            [_, .._] => Void,
         },
         [e, ..rest] with (ih) => λ right => match right {
             [] => Void,
@@ -140,7 +193,11 @@ fn AgreeAll<E>(Agree: E → E → Sort, left: List<E>) → List<E> → Sort {
     }
 }
 
-theorem AgreeAll::refl<E>(Agree: E → E → Sort, refl_agree: (e: E) → Agree(e, e), trace: List<E>): AgreeAll<E>(Agree, trace, trace) {
+theorem AgreeAll::refl<E>(
+    Agree: E → E → Sort,
+    refl_agree: (e: E) → Agree(e, e),
+    trace: List<E>,
+): AgreeAll<E>(Agree, trace, trace) {
     match trace {
         [] => Triv,
         [e, ..rest] with (ih) => ⟨refl_agree(e), ih⟩,
@@ -158,24 +215,57 @@ struct Determinate<A, E>(R: A → Option<E> → A → Sort, Same: A → A → So
 
 // The environment may answer otherwise: a state that emits `e` can emit
 // any event agreeing with it.
-fn Receptive<A, E>(R: A → Option<E> → A → Sort, Agree: E → E → Sort) → Sort { (a, b: A) → (e, f: E) → R(a, Some(e), b) → Agree(e, f) → ∃ b2: A, R(a, Some(f), b2) }
+fn Receptive<A, E>(R: A → Option<E> → A → Sort, Agree: E → E → Sort) → Sort {
+    (a, b: A) → (e, f: E) → R(a, Some(e), b) → Agree(e, f) → ∃ b2: A, R(a, Some(f), b2)
+}
 
 // Silent runs from related states to states about to emit meet there.
-theorem Determinate::meet<A, E>(R: A → Option<E> → A → Sort, Same: A → A → Sort, Agree: E → E → Sort, det: Determinate<A, E>(R, Same, Agree), n: ℕ): (m: ℕ) → (a, a2, at, at2: A) → Same(a, a2) → StarN<A>(Silent<A, E>(R), n, a, at) → StarN<A>(Silent<A, E>(R), m, a2, at2) → (e, f: E) → (x, y: A) → R(at, Some(e), x) → R(at2, Some(f), y) → Same(at, at2) {
+theorem Determinate::meet<A, E>(
+    R: A → Option<E> → A → Sort, Same: A → A → Sort, Agree: E → E → Sort,
+    det: Determinate<A, E>(R, Same, Agree),
+    n: ℕ,
+):
+    (m: ℕ)
+        → (a, a2, at, at2: A)
+        → Same(a, a2)
+        → StarN<A>(Silent<A, E>(R), n, a, at)
+        → StarN<A>(Silent<A, E>(R), m, a2, at2)
+        → (e, f: E)
+        → (x, y: A)
+        → R(at, Some(e), x)
+        → R(at2, Some(f), y)
+        → Same(at, at2)
+{
     match n {
         0 => λ m => match m {
-            0 => λ a a2 at at2 same here there e f x y left_unused right_unused => j(there, λ s _ => Same(at, s), j(here, λ s _ => Same(s, a2), same)),
-            _ + 1 => λ a a2 at at2 same here there e f x y emits _ => false_elim(det.event_first(a, a2, x, there.witness, e, same, j(here.symm, λ s _ => R(s, Some(e), x), emits), there.proof.left)),
+            0 =>
+                λ a a2 at at2 same here there e f x y left_unused right_unused => j(there, λ s _ => Same(at, s), j(here, λ s _ => Same(s, a2), same)),
+            _ + 1 =>
+                λ a a2 at at2 same here there e f x y emits _ => false_elim(det.event_first(a, a2, x, there.witness, e, same, j(here.symm, λ s _ => R(s, Some(e), x), emits), there.proof.left)),
         },
         k + 1 with (ih) => λ m => match m {
-            0 => λ a a2 at at2 same here there e f x y _ emits => false_elim(det.silent_first(a, a2, here.witness, y, f, same, here.proof.left, j(there.symm, λ s _ => R(s, Some(f), y), emits))),
-            k2 + 1 => λ a a2 at at2 same here there e f x y left_emits right_emits => ih(k2, here.witness, there.witness, at, at2, det.silent(a, a2, here.witness, there.witness, same, here.proof.left, there.proof.left), here.proof.right, there.proof.right, e, f, x, y, left_emits, right_emits),
+            0 =>
+                λ a a2 at at2 same here there e f x y _ emits => false_elim(det.silent_first(a, a2, here.witness, y, f, same, here.proof.left, j(there.symm, λ s _ => R(s, Some(f), y), emits))),
+            k2 + 1 =>
+                λ a a2 at at2 same here there e f x y left_emits right_emits => ih(k2, here.witness, there.witness, at, at2, det.silent(a, a2, here.witness, there.witness, same, here.proof.left, there.proof.left), here.proof.right, there.proof.right, e, f, x, y, left_emits, right_emits),
         },
     }
 }
 
 // Two runs from related states whose events agree produced one trace.
-theorem StarT::determined<A, E>(R: A → Option<E> → A → Sort, Same: A → A → Sort, Agree: E → E → Sort, det: Determinate<A, E>(R, Same, Agree), left: List<E>): (right: List<E>) → (a, a2, b, b2: A) → Same(a, a2) → StarT<A, E>(R, left, a, b) → StarT<A, E>(R, right, a2, b2) → AgreeAll<E>(Agree, left, right) → left = right {
+theorem StarT::determined<A, E>(
+    R: A → Option<E> → A → Sort, Same: A → A → Sort, Agree: E → E → Sort,
+    det: Determinate<A, E>(R, Same, Agree),
+    left: List<E>,
+):
+    (right: List<E>)
+        → (a, a2, b, b2: A)
+        → Same(a, a2)
+        → StarT<A, E>(R, left, a, b)
+        → StarT<A, E>(R, right, a2, b2)
+        → AgreeAll<E>(Agree, left, right)
+        → left = right
+{
     match left {
         [] => λ right => match right {
             [] => λ a a2 b b2 same one two agree => Refl(),
@@ -188,9 +278,11 @@ theorem StarT::determined<A, E>(R: A → Option<E> → A → Sort, Same: A → A
                     ⟨at2, right_run⟩ => match left_run.right {
                         ⟨x, first⟩ => match right_run.right {
                             ⟨y, second⟩ => {
-                                let met := Determinate::meet<A, E>(R, Same, Agree, det, left_run.left.witness, right_run.left.witness, a, a2, at, at2, same, left_run.left.proof, right_run.left.proof, e, f, x, y, first.left, second.left);
+                                let met :=
+                                    Determinate::meet<A, E>(R, Same, Agree, det, left_run.left.witness, right_run.left.witness, a, a2, at, at2, same, left_run.left.proof, right_run.left.proof, e, f, x, y, first.left, second.left);
                                 match det.event(at, at2, x, y, e, f, met, first.left, second.left, agree.left) {
-                                    ⟨eq, related⟩ => cong_cons(e, f, rest, more, eq, ih(more, x, y, b, b2, related, first.right, second.right, agree.right)),
+                                    ⟨eq, related⟩ =>
+                                        cong_cons(e, f, rest, more, eq, ih(more, x, y, b, b2, related, first.right, second.right, agree.right)),
                                 }
                             },
                         },
@@ -202,7 +294,12 @@ theorem StarT::determined<A, E>(R: A → Option<E> → A → Sort, Same: A → A
 }
 
 // Up to equality, the silent part is deterministic.
-theorem Determinate::silent_deterministic<A, E>(R: A → Option<E> → A → Sort, Agree: E → E → Sort, det: Determinate<A, E>(R, λ a b => a = b, Agree)): Deterministic<A>(Silent<A, E>(R)) { λ a b c left right => det.silent(a, a, b, c, Refl(), left, right) }
+theorem Determinate::silent_deterministic<A, E>(
+    R: A → Option<E> → A → Sort, Agree: E → E → Sort,
+    det: Determinate<A, E>(R, λ a b => a = b, Agree),
+): Deterministic<A>(Silent<A, E>(R)) {
+    λ a b c left right => det.silent(a, a, b, c, Refl(), left, right)
+}
 
 // ---------------------------------------------------------------------------
 // Simulation diagrams that keep traces
@@ -216,12 +313,23 @@ fn TraceAnswer<B, E, I>(T: B → Option<E> → B → Sort, lt: I → I → Sort,
     }
 }
 
-fn TraceLockstepDiagram<A, B, E>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, Match: A → B → Sort) → Sort { (a: A) → (label: Option<E>) → (a2: A) → (b: B) → Match(a, b) → S(a, label, a2) → ∃ b2: B, T(b, label, b2) ∧ Match(a2, b2) }
+fn TraceLockstepDiagram<A, B, E>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, Match: A → B → Sort) → Sort {
+    (a: A) → (label: Option<E>) → (a2: A) → (b: B) → Match(a, b) → S(a, label, a2) → ∃ b2: B, T(b, label, b2) ∧ Match(a2, b2)
+}
 
-fn TraceStarDiagram<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort) → Sort { (i: I) → (a: A) → (label: Option<E>) → (a2: A) → (b: B) → Match(i, a, b) → S(a, label, a2) → ∃ j: I, ∃ b2: B, TraceAnswer<B, E, I>(T, lt, i, j, label, b, b2) ∧ Match(j, a2, b2) }
+fn TraceStarDiagram<A, B, E, I>(
+    S: A → Option<E> → A → Sort,
+    T: B → Option<E> → B → Sort,
+    lt: I → I → Sort,
+    Match: I → A → B → Sort,
+) → Sort {
+    (i: I) → (a: A) → (label: Option<E>) → (a2: A) → (b: B) → Match(i, a, b) → S(a, label, a2) → ∃ j: I, ∃ b2: B, TraceAnswer<B, E, I>(T, lt, i, j, label, b, b2) ∧ Match(j, a2, b2)
+}
 
 // A target step with the source's label answers it at any index.
-theorem TraceAnswer::step<B, E, I>(T: B → Option<E> → B → Sort, lt: I → I → Sort, i: I, label: Option<E>): (b, b2: B) → T(b, label, b2) → TraceAnswer<B, E, I>(T, lt, i, i, label, b, b2) {
+theorem TraceAnswer::step<B, E, I>(T: B → Option<E> → B → Sort, lt: I → I → Sort, i: I, label: Option<E>):
+    (b, b2: B) → T(b, label, b2) → TraceAnswer<B, E, I>(T, lt, i, i, label, b, b2)
+{
     match label {
         None => λ b b2 step => Inl(Plus::one<B>(Silent<B, E>(T), b, b2, step)),
         Some(e) => λ b b2 step => StarT::event<B, E>(T, e, b, b2, step),
@@ -229,7 +337,9 @@ theorem TraceAnswer::step<B, E, I>(T: B → Option<E> → B → Sort, lt: I → 
 }
 
 // Whatever the answer, the target ran with the source step's events.
-theorem TraceAnswer::runs<B, E, I>(T: B → Option<E> → B → Sort, lt: I → I → Sort, i, j: I, label: Option<E>): (b, b2: B) → TraceAnswer<B, E, I>(T, lt, i, j, label, b, b2) → StarT<B, E>(T, Option::trace<E>(label), b, b2) {
+theorem TraceAnswer::runs<B, E, I>(T: B → Option<E> → B → Sort, lt: I → I → Sort, i, j: I, label: Option<E>):
+    (b, b2: B) → TraceAnswer<B, E, I>(T, lt, i, j, label, b, b2) → StarT<B, E>(T, Option::trace<E>(label), b, b2)
+{
     match label {
         None => λ b b2 answer => match answer {
             Inl(plus) => Plus::star<B>(Silent<B, E>(T), b, b2, plus),
@@ -240,7 +350,10 @@ theorem TraceAnswer::runs<B, E, I>(T: B → Option<E> → B → Sort, lt: I → 
 }
 
 // A lock-step diagram is a star diagram whose index never moves.
-theorem TraceLockstepDiagram::star<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: A → B → Sort, diagram: TraceLockstepDiagram<A, B, E>(S, T, Match)): TraceStarDiagram<A, B, E, I>(S, T, lt, λ i a b => Match(a, b)) {
+theorem TraceLockstepDiagram::star<A, B, E, I>(
+    S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: A → B → Sort,
+    diagram: TraceLockstepDiagram<A, B, E>(S, T, Match),
+): TraceStarDiagram<A, B, E, I>(S, T, lt, λ i a b => Match(a, b)) {
     λ i a label a2 b matched step => {
         let answer := diagram(a, label, a2, b, matched, step);
         ⟨i, answer.witness, TraceAnswer::step<B, E, I>(T, lt, i, label, b, answer.witness, answer.proof.left), answer.proof.right⟩
@@ -248,35 +361,80 @@ theorem TraceLockstepDiagram::star<A, B, E, I>(S: A → Option<E> → A → Sort
 }
 
 // Restricted to silent steps, a trace diagram is a star diagram.
-theorem TraceStarDiagram::silent<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match)): StarDiagram<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match) { λ i a a2 b matched step => diagram(i, a, None, a2, b, matched, step) }
+theorem TraceStarDiagram::silent<A, B, E, I>(
+    S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort,
+    diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match),
+): StarDiagram<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match) {
+    λ i a a2 b matched step => diagram(i, a, None, a2, b, matched, step)
+}
 
-theorem StarT::join_event<B, E>(T: B → Option<E> → B → Sort, e: E, rest: List<E>, b, b1, b2, b3: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, [e], b1, b2), after: StarT<B, E>(T, rest, b2, b3)): StarT<B, E>(T, [e, ..rest], b, b3) { StarT::star_then<B, E>(T, [e, ..rest], b, b1, b3, before, StarT::trans<B, E>(T, [e], rest, b1, b2, b3, event, after)) }
+theorem StarT::join_event<B, E>(
+    T: B → Option<E> → B → Sort, e: E, rest: List<E>, b, b1, b2, b3: B,
+    before: Star<B>(Silent<B, E>(T), b, b1),
+    event: StarT<B, E>(T, [e], b1, b2),
+    after: StarT<B, E>(T, rest, b2, b3),
+): StarT<B, E>(T, [e, ..rest], b, b3) {
+    StarT::star_then<B, E>(T, [e, ..rest], b, b1, b3, before, StarT::trans<B, E>(T, [e], rest, b1, b2, b3, event, after))
+}
 
-theorem StarT::lift_event<A, B, E, I>(T: B → Option<E> → B → Sort, Match: I → A → B → Sort, a2: A, e: E, rest: List<E>, b, b1, b2: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, [e], b1, b2), after: ∃ j: I, ∃ b3: B, StarT<B, E>(T, rest, b2, b3) ∧ Match(j, a2, b3)): ∃ j: I, ∃ b3: B, StarT<B, E>(T, [e, ..rest], b, b3) ∧ Match(j, a2, b3) { ⟨after.witness, after.proof.witness, StarT::join_event<B, E>(T, e, rest, b, b1, b2, after.proof.witness, before, event, after.proof.proof.left), after.proof.proof.right⟩ }
+theorem StarT::lift_event<A, B, E, I>(
+    T: B → Option<E> → B → Sort, Match: I → A → B → Sort, a2: A, e: E, rest: List<E>, b, b1, b2: B,
+    before: Star<B>(Silent<B, E>(T), b, b1),
+    event: StarT<B, E>(T, [e], b1, b2),
+    after: ∃ j: I, ∃ b3: B, StarT<B, E>(T, rest, b2, b3) ∧ Match(j, a2, b3),
+): ∃ j: I, ∃ b3: B, StarT<B, E>(T, [e, ..rest], b, b3) ∧ Match(j, a2, b3) {
+    ⟨after.witness, after.proof.witness, StarT::join_event<B, E>(T, e, rest, b, b1, b2, after.proof.witness, before, event, after.proof.proof.left), after.proof.proof.right⟩
+}
 
-theorem TraceStarDiagram::event<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match), e: E, rest: List<E>, a1, a2: A, b: B, before: ∃ j: I, ∃ b1: B, Star<B>(Silent<B, E>(T), b, b1) ∧ Match(j, a1, b1), after: ∃ a: A, S(a1, Some(e), a) ∧ StarT<A, E>(S, rest, a, a2), ih: (i: I) → (x, y: A) → (z: B) → Match(i, x, z) → StarT<A, E>(S, rest, x, y) → ∃ j: I, ∃ b2: B, StarT<B, E>(T, rest, z, b2) ∧ Match(j, y, b2)): ∃ j: I, ∃ b2: B, StarT<B, E>(T, [e, ..rest], b, b2) ∧ Match(j, a2, b2) {
+theorem TraceStarDiagram::event<A, B, E, I>(
+    S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort,
+    diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match),
+    e: E, rest: List<E>, a1, a2: A, b: B,
+    before: ∃ j: I, ∃ b1: B, Star<B>(Silent<B, E>(T), b, b1) ∧ Match(j, a1, b1),
+    after: ∃ a: A, S(a1, Some(e), a) ∧ StarT<A, E>(S, rest, a, a2),
+    ih: (i: I) → (x, y: A) → (z: B) → Match(i, x, z) → StarT<A, E>(S, rest, x, y) → ∃ j: I, ∃ b2: B, StarT<B, E>(T, rest, z, b2) ∧ Match(j, y, b2),
+): ∃ j: I, ∃ b2: B, StarT<B, E>(T, [e, ..rest], b, b2) ∧ Match(j, a2, b2) {
     match before.proof {
         ⟨b1, init⟩ => match diagram(before.witness, a1, Some(e), after.witness, b1, init.right, after.proof.left) {
             ⟨index, response⟩ => match response {
-                ⟨b2, event⟩ => StarT::lift_event<A, B, E, I>(T, Match, a2, e, rest, b, b1, b2, init.left, event.left, ih(index, after.witness, a2, b2, event.right, after.proof.right)),
+                ⟨b2, event⟩ =>
+                    StarT::lift_event<A, B, E, I>(T, Match, a2, e, rest, b, b1, b2, init.left, event.left, ih(index, after.witness, a2, b2, event.right, after.proof.right)),
             },
         },
     }
 }
 
 // Runs to runs with the same trace.
-theorem TraceStarDiagram::runs<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match), trace: List<E>): (i: I) → (a, a2: A) → (b: B) → Match(i, a, b) → StarT<A, E>(S, trace, a, a2) → ∃ j: I, ∃ b2: B, StarT<B, E>(T, trace, b, b2) ∧ Match(j, a2, b2) {
+theorem TraceStarDiagram::runs<A, B, E, I>(
+    S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort,
+    diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match),
+    trace: List<E>,
+):
+    (i: I)
+        → (a, a2: A)
+        → (b: B)
+        → Match(i, a, b)
+        → StarT<A, E>(S, trace, a, a2)
+        → ∃ j: I, ∃ b2: B, StarT<B, E>(T, trace, b, b2) ∧ Match(j, a2, b2)
+{
     let silent := TraceStarDiagram::silent<A, B, E, I>(S, T, lt, Match, diagram);
     match trace {
-        [] => λ i a a2 b matched run => StarDiagram::runs<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match, silent, run.witness, i, a, a2, b, matched, run.proof),
+        [] =>
+            λ i a a2 b matched run => StarDiagram::runs<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match, silent, run.witness, i, a, a2, b, matched, run.proof),
         [e, ..rest] with (ih) => λ i a a2 b matched run => {
-            let before := StarDiagram::runs<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match, silent, run.proof.left.witness, i, a, run.witness, b, matched, run.proof.left.proof);
+            let before :=
+                StarDiagram::runs<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match, silent, run.proof.left.witness, i, a, run.witness, b, matched, run.proof.left.proof);
             TraceStarDiagram::event<A, B, E, I>(S, T, lt, Match, diagram, e, rest, run.witness, a2, b, before, run.proof.right, ih)
         },
     }
 }
 
-theorem TraceLockstepDiagram::compose<A, B, C, E>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, U: C → Option<E> → C → Sort, first_match: A → B → Sort, second_match: B → C → Sort, first: TraceLockstepDiagram<A, B, E>(S, T, first_match), second: TraceLockstepDiagram<B, C, E>(T, U, second_match)): TraceLockstepDiagram<A, C, E>(S, U, Compose<A, B, C>(first_match, second_match)) {
+theorem TraceLockstepDiagram::compose<A, B, C, E>(
+    S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, U: C → Option<E> → C → Sort, first_match: A → B → Sort,
+    second_match: B → C → Sort,
+    first: TraceLockstepDiagram<A, B, E>(S, T, first_match),
+    second: TraceLockstepDiagram<B, C, E>(T, U, second_match),
+): TraceLockstepDiagram<A, C, E>(S, U, Compose<A, B, C>(first_match, second_match)) {
     λ a label a2 c matched step => {
         let b := matched.witness;
         let one := first(a, label, a2, b, matched.proof.left, step);
@@ -288,8 +446,16 @@ theorem TraceLockstepDiagram::compose<A, B, C, E>(S: A → Option<E> → A → S
 // Two trace diagrams compose at the silent diagrams' composite order: a
 // silent step is the silent composite's, an event runs through the second
 // diagram along the first's answer.
-theorem TraceStarDiagram::compose<A, B, C, E, I, J>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, U: C → Option<E> → C → Sort, first_lt: I → I → Sort, second_lt: J → J → Sort, first_match: I → A → B → Sort, second_match: J → B → C → Sort, first: TraceStarDiagram<A, B, E, I>(S, T, first_lt, first_match), second: TraceStarDiagram<B, C, E, J>(T, U, second_lt, second_match)): TraceStarDiagram<A, C, E, J × I>(S, U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), λ k a c => StarCompose<A, B, C, I, J>(first_match, second_match, k, a, c)) {
-    let silent := StarDiagram::compose<A, B, C, I, J>(Silent<A, E>(S), Silent<B, E>(T), Silent(U), first_lt, second_lt, first_match, second_match, TraceStarDiagram::silent<A, B, E, I>(S, T, first_lt, first_match, first), TraceStarDiagram::silent<B, C, E, J>(T, U, second_lt, second_match, second));
+theorem TraceStarDiagram::compose<A, B, C, E, I, J>(
+    S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, U: C → Option<E> → C → Sort, first_lt: I → I → Sort,
+    second_lt: J → J → Sort, first_match: I → A → B → Sort, second_match: J → B → C → Sort,
+    first: TraceStarDiagram<A, B, E, I>(S, T, first_lt, first_match),
+    second: TraceStarDiagram<B, C, E, J>(T, U, second_lt, second_match),
+):
+    TraceStarDiagram<A, C, E, J × I>(S, U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), λ k a c => StarCompose<A, B, C, I, J>(first_match, second_match, k, a, c))
+{
+    let silent :=
+        StarDiagram::compose<A, B, C, I, J>(Silent<A, E>(S), Silent<B, E>(T), Silent(U), first_lt, second_lt, first_match, second_match, TraceStarDiagram::silent<A, B, E, I>(S, T, first_lt, first_match, first), TraceStarDiagram::silent<B, C, E, J>(T, U, second_lt, second_match, second));
     λ k a label a2 c matched => (match label as λ l => S(a, l, a2) → ∃ k2: J × I, ∃ c2: C, TraceAnswer<C, E, J × I>(U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), k, k2, l, c, c2) ∧ StarCompose<A, B, C, I, J>(first_match, second_match, k2, a2, c2) {
         None => λ step => silent(k, a, a2, c, matched, step),
         Some(e) => λ step => match first(k.snd, a, Some(e), a2, matched.witness, matched.proof.left, step) {
@@ -311,10 +477,24 @@ theorem TraceStarDiagram::compose<A, B, C, E, I, J>(S: A → Option<E> → A →
 // to equality: each step the target takes from a matched state is on the
 // way to where the diagram sends it. A silent target step lies ahead of the
 // source step's answer, or the source stuttered.
-theorem TraceStarDiagram::backward_silent<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match), Agree: E → E → Sort, det: Determinate<B, E>(T, λ x y => x = y, Agree), i: I, a: A, label: Option<E>): (a2: A) → (b, b2: B) → Match(i, a, b) → T(b, None, b2) → S(a, label, a2) → ∃ j: I, (∃ b3: B, StarT<B, E>(T, Option::trace<E>(label), b2, b3) ∧ Match(j, a2, b3)) ∨ (lt(j, i) ∧ Match(j, a2, b)) {
+theorem TraceStarDiagram::backward_silent<A, B, E, I>(
+    S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort,
+    diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match),
+    Agree: E → E → Sort,
+    det: Determinate<B, E>(T, λ x y => x = y, Agree),
+    i: I, a: A, label: Option<E>,
+):
+    (a2: A)
+        → (b, b2: B)
+        → Match(i, a, b)
+        → T(b, None, b2)
+        → S(a, label, a2)
+        → ∃ j: I, (∃ b3: B, StarT<B, E>(T, Option::trace<E>(label), b2, b3) ∧ Match(j, a2, b3)) ∨ (lt(j, i) ∧ Match(j, a2, b))
+{
     let silent_det := Determinate::silent_deterministic<B, E>(T, Agree, det);
     match label {
-        None => λ a2 b b2 matched target source => StarDiagram::backward<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match, TraceStarDiagram::silent<A, B, E, I>(S, T, lt, Match, diagram), silent_det, i, a, a2, b, b2, matched, target, source),
+        None =>
+            λ a2 b b2 matched target source => StarDiagram::backward<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match, TraceStarDiagram::silent<A, B, E, I>(S, T, lt, Match, diagram), silent_det, i, a, a2, b, b2, matched, target, source),
         Some(e) => λ a2 b b2 matched target source => match diagram(i, a, Some(e), a2, b, matched, source) {
             ⟨index, answer⟩ => match answer {
                 ⟨b3, reaction⟩ => match reaction.left {
@@ -323,7 +503,8 @@ theorem TraceStarDiagram::backward_silent<A, B, E, I>(S: A → Option<E> → A �
                         // The target cannot step silently where it emits, so the event
                         // lies after its silent step.
                         let ahead: Star<B>(Silent<B, E>(T), b2, at) := match Star::cases<B>(Silent<B, E>(T), b, at, path.left) {
-                            Inl(same) => false_elim(det.event_first(at, b, emits.witness, b2, e, same.symm, emits.proof.left, target)),
+                            Inl(same) =>
+                                false_elim(det.event_first(at, b, emits.witness, b2, e, same.symm, emits.proof.left, target)),
                             Inr(plus) => Plus::determined_step<B>(Silent<B, E>(T), silent_det, b, b2, at, target, plus),
                         };
                         ⟨index, Inl(⟨b3, ⟨at, ahead, emits⟩, reaction.right⟩)⟩
@@ -336,17 +517,33 @@ theorem TraceStarDiagram::backward_silent<A, B, E, I>(S: A → Option<E> → A �
 
 // An event the target emits from a matched state is the source step's, if
 // they agree, or the source stuttered without the target moving.
-theorem TraceStarDiagram::backward_event<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match), Agree: E → E → Sort, det: Determinate<B, E>(T, λ x y => x = y, Agree), i: I, a: A, f: E, label: Option<E>): (a2: A) → (b, b2: B) → Match(i, a, b) → T(b, Some(f), b2) → S(a, label, a2) → ((e: E) → label = Some(e) → Agree(e, f)) → ∃ j: I, (∃ b3: B, Star<B>(Silent<B, E>(T), b2, b3) ∧ Match(j, a2, b3) ∧ (label = Some(f))) ∨ (lt(j, i) ∧ Match(j, a2, b) ∧ (label = None)) {
+theorem TraceStarDiagram::backward_event<A, B, E, I>(
+    S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort,
+    diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match),
+    Agree: E → E → Sort,
+    det: Determinate<B, E>(T, λ x y => x = y, Agree),
+    i: I, a: A, f: E, label: Option<E>,
+):
+    (a2: A)
+        → (b, b2: B)
+        → Match(i, a, b)
+        → T(b, Some(f), b2)
+        → S(a, label, a2)
+        → ((e: E) → label = Some(e) → Agree(e, f))
+        → ∃ j: I, (∃ b3: B, Star<B>(Silent<B, E>(T), b2, b3) ∧ Match(j, a2, b3) ∧ (label = Some(f))) ∨ (lt(j, i) ∧ Match(j, a2, b) ∧ (label = None))
+{
     let silent_det := Determinate::silent_deterministic<B, E>(T, Agree, det);
     match label {
         None => λ a2 b b2 matched target source agree => match diagram(i, a, None, a2, b, matched, source) {
             ⟨index, answer⟩ => match answer {
                 ⟨b3, reaction⟩ => {
-                    let never: Plus<B>(Silent<B, E>(T), b, b3) → ∃ j: I, (∃ b4: B, Star<B>(Silent<B, E>(T), b2, b4) ∧ Match(j, a2, b4) ∧ (None<E> = Some(f))) ∨ (lt(j, i) ∧ Match(j, a2, b) ∧ (None<E> = None)) := λ plus => false_elim(det.silent_first(b, b, plus.witness, b2, f, Refl(), plus.proof.left, target));
+                    let never: Plus<B>(Silent<B, E>(T), b, b3) → ∃ j: I, (∃ b4: B, Star<B>(Silent<B, E>(T), b2, b4) ∧ Match(j, a2, b4) ∧ (None<E> = Some(f))) ∨ (lt(j, i) ∧ Match(j, a2, b) ∧ (None<E> = None)) :=
+                        λ plus => false_elim(det.silent_first(b, b, plus.witness, b2, f, Refl(), plus.proof.left, target));
                     match reaction.left {
                         Inl(plus) => never(plus),
                         Inr(stutter) => match Star::cases<B>(Silent<B, E>(T), b, b3, stutter.left) {
-                            Inl(same) => ⟨index, Inr(⟨stutter.right, j(same.symm, λ x _ => Match(index, a2, x), reaction.right), rel_self(None<E>)⟩)⟩,
+                            Inl(same) =>
+                                ⟨index, Inr(⟨stutter.right, j(same.symm, λ x _ => Match(index, a2, x), reaction.right), rel_self(None<E>)⟩)⟩,
                             Inr(plus) => never(plus),
                         },
                     }
@@ -360,10 +557,12 @@ theorem TraceStarDiagram::backward_event<A, B, E, I>(S: A → Option<E> → A �
                         let emits := path.right;
                         match Star::cases<B>(Silent<B, E>(T), b, at, path.left) {
                             Inl(same) => {
-                                let met := det.event(at, b, emits.witness, b2, e, f, same.symm, emits.proof.left, target, agree(e, Refl()));
+                                let met :=
+                                    det.event(at, b, emits.witness, b2, e, f, same.symm, emits.proof.left, target, agree(e, Refl()));
                                 ⟨index, Inl(⟨b3, j(met.right, λ x _ => Star<B>(Silent<B, E>(T), x, b3), emits.proof.right), reaction.right, rel_cong(λ(x: E) => Some(x), met.left)⟩)⟩
                             },
-                            Inr(plus) => false_elim(det.silent_first(b, b, plus.witness, b2, f, Refl(), plus.proof.left, target)),
+                            Inr(plus) =>
+                                false_elim(det.silent_first(b, b, plus.witness, b2, f, Refl(), plus.proof.left, target)),
                         }
                     },
                 },

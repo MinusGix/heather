@@ -24,11 +24,12 @@ import self::entering;
 namespace Native {
     namespace Optimize {
         // ## Places
+
         // Where each old value is in the new scope. The first `same` of them are where they were.
         // Nobody writes those down, since there may be many, and a choice asks for a few.
         struct Moved {
             same: ℕ,
-            later: Table<ℕ>
+            later: Table<ℕ>,
         }
 
         namespace Moved {
@@ -43,13 +44,17 @@ namespace Native {
             fn all(to: Moved, ns: List<ℕ>) → List<ℕ> {
                 match ns {
                     [] => [],
-                    [n, .._] with (ih) => [to.at(n), ..ih]
+                    [n, .._] with (ih) => [to.at(n), ..ih],
                 }
             }
 
-            theorem at_same(to: Moved, n: ℕ, h: n < to.same): to.at(n) = n { mapped(λ(b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_false(to.same, n, h)) }
+            theorem at_same(to: Moved, n: ℕ, h: n < to.same): to.at(n) = n {
+                mapped(λ(b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_false(to.same, n, h))
+            }
 
-            theorem at_later(to: Moved, n: ℕ, h: to.same <= n): to.at(n) = number_in(to.later, sub(n, to.same)) { mapped(λ(b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_true(to.same, n, h)) }
+            theorem at_later(to: Moved, n: ℕ, h: to.same <= n): to.at(n) = number_in(to.later, sub(n, to.same)) {
+                mapped(λ(b: Bool) => one_of(b, number_in(to.later, sub(n, to.same)), n), leb_true(to.same, n, h))
+            }
 
             theorem one_more(to: Moved, m: ℕ): to.push(m).size() = to.size() + 1 { by omega }
 
@@ -57,18 +62,26 @@ namespace Native {
 
             theorem newest(a, b: ℕ): sub(a + b, a) = b { by omega }
 
-            theorem push_newest(to: Moved, m: ℕ): to.push(m).at(to.size()) = m { at_later(to.push(m), to.size(), by omega).trans(mapped(number_in(to.later.push(m)), newest(to.same, to.later.size)).trans(number_of(to.later.push(m), to.later.size, m, Table::get_newest(to.later, m)))) }
+            theorem push_newest(to: Moved, m: ℕ): to.push(m).at(to.size()) = m {
+                at_later(to.push(m), to.size(), by omega).trans(mapped(number_in(to.later.push(m)), newest(to.same, to.later.size)).trans(number_of(to.later.push(m), to.later.size, m, Table::get_newest(to.later, m))))
+            }
 
             theorem push_older(to: Moved, m, n: ℕ, h: n < to.size()): to.push(m).at(n) = to.at(n) {
                 match lt_or_ge(n, to.same) {
                     Inl(low) => Eq::trans(at_same(to.push(m), n, low), at_same(to, n, low)),
                     Inr(high) => {
                         have small: sub(n, to.same) < to.later.size := by omega;
-                        Eq::trans(at_later(to.push(m), n, high), Eq::trans(mapped(λ(o: Option<ℕ>) => match o {
-                            None => 0,
-                            Some(m) => m
-                        }, Table::get_older(to.later, m, sub(n, to.same), small)), at_later(to, n, high)))
-                    }
+                        Eq::trans(at_later(to.push(m), n, high), Eq::trans(
+                            mapped(
+                                λ(o: Option<ℕ>) => match o {
+                                    None => 0,
+                                    Some(m) => m,
+                                },
+                                Table::get_older(to.later, m, sub(n, to.same), small),
+                            ),
+                            at_later(to, n, high),
+                        ))
+                    },
                 }
             }
         }
@@ -76,35 +89,50 @@ namespace Native {
         // Each old value is found in the new scope.
         struct Found(to: Moved, old, new: Table<Value>) {
             size: to.size() = old.size,
-            each: (n: ℕ) → (w: Value) → old.get(n) = Some(w) → new.get(to.at(n)) = Some(w)
+            each: (n: ℕ) → (w: Value) → old.get(n) = Some(w) → new.get(to.at(n)) = Some(w),
         }
 
-        theorem found_later(to: Moved, old, new, now: Table<Value>, m: Grows(new, now), a: Found(to, old, new)): Found(to, old, now) { Found::mk(a.size, λ n w q => m(_, w, a.each(n, w, q))) }
+        theorem found_later(
+            to: Moved, old, new, now: Table<Value>,
+            m: Grows(new, now),
+            a: Found(to, old, new),
+        ): Found(to, old, now) {
+            Found::mk(a.size, λ n w q => m(_, w, a.each(n, w, q)))
+        }
 
-        theorem found_push(to: Moved, old, new: Table<Value>, w: Value, m: ℕ, a: Found(to, old, new), i: new.get(m) = Some(w)): Found(to.push(m), old.push(w), new) {
+        theorem found_push(
+            to: Moved, old, new: Table<Value>, w: Value, m: ℕ,
+            a: Found(to, old, new),
+            i: new.get(m) = Some(w),
+        ): Found(to.push(m), old.push(w), new) {
             Found::mk(Moved::one_more(to, m).trans(mapped(λ(n: ℕ) => n + 1, a.size)), λ n u q => match split(n, old.size, Table::get_below(old.push(w), n, u, q)) {
-                before(low) => mapped(new.get(), Moved::push_older(to, m, n, carry(λ(k: ℕ) => n < k, old.size, to.size(), a.size, low))).trans(a.each(n, u, Table::get_older(old, w, n, low).symm.trans(q))),
+                before(low) =>
+                    mapped(new.get(), Moved::push_older(to, m, n, carry(λ(k: ℕ) => n < k, old.size, to.size(), a.size, low))).trans(a.each(n, u, Table::get_older(old, w, n, low).symm.trans(q))),
                 last(e) => {
-                    let is: w = u := Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(old.push(w).get(), e.symm).trans(q)));
+                    let is: w = u :=
+                        Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(old.push(w).get(), e.symm).trans(q)));
                     mapped(new.get(), Eq::trans(mapped(to.push(m).at(), Eq::trans(e, a.size)), Moved::push_newest(to, m))).trans(i.trans(mapped(Some::<Value>, is)))
-                }
+                },
             })
         }
 
-        theorem found_all(to: Moved, old, new: Table<Value>, a: Found(to, old, new), us: List<Ty>): (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(old, us)(ns, v) → HeldAll(new, us)(to.all(ns), v) {
+        theorem found_all(to: Moved, old, new: Table<Value>, a: Found(to, old, new), us: List<Ty>):
+            (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(old, us)(ns, v) → HeldAll(new, us)(to.all(ns), v)
+        {
             match us {
                 [] => λ ns _ => match ns {
                     [] => λ h => h,
-                    [_, .._] => λ h => false_elim(h)
+                    [_, .._] => λ h => false_elim(h),
                 },
                 [_, .._] with (ih) => λ ns => match ns {
                     [] => λ _ h => false_elim(h),
-                    [n, ..ns] => λ v h => (a.each(n, _, h.fst), ih(ns, v.snd, h.snd))
-                }
+                    [n, ..ns] => λ v h => (a.each(n, _, h.fst), ih(ns, v.snd, h.snd)),
+                },
             }
         }
 
         // ## Operations that are always allowed
+
         fn always(o: Op) → Bool {
             match o {
                 shift(_, _) => false,
@@ -124,10 +152,10 @@ namespace Native {
                 lanes(_, o) => match o {
                     load_lanes(_) => false,
                     store_lanes(_) => false,
-                    _ => true
+                    _ => true,
                 },
                 owning(_) => false,
-                _ => true
+                _ => true,
             }
         }
 
@@ -150,88 +178,111 @@ namespace Native {
                 lanes(_, o) => match o {
                     load_lanes(_) => impossible_ft(h),
                     store_lanes(_) => impossible_ft(h),
-                    _ => ()
+                    _ => (),
                 },
                 owning(_) => impossible_ft(h),
-                _ => ()
+                _ => (),
             }
         }
 
         // ## Labels
+
         // The same label, seen from outside the innermost one. None if it is the innermost.
         fn Onward(outs: Ways, us: List<Ty>) → Sort {
             match outs {
                 [] => Unit,
-                [_, ..os] => Option<In<List<Ty>>(os, us)>
+                [_, ..os] => Option<In<List<Ty>>(os, us)>,
             }
         }
 
         fn onward(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → Onward(outs, us) {
             match l {
                 here(_, _) => None,
-                there(_, _, _, x) => Some(x)
+                there(_, _, _, x) => Some(x),
             }
         }
 
         // The same values for other types, which are the same.
-        fn SameHeld(us: List<Ty>, v: Vals(us), ws: List<Ty>, w: Vals(ws)) → Sort { (g: Table<Value>) → (ns: List<ℕ>) → HeldAll(g, us)(ns, v) → HeldAll(g, ws)(ns, w) }
+        fn SameHeld(us: List<Ty>, v: Vals(us), ws: List<Ty>, w: Vals(ws)) → Sort {
+            (g: Table<Value>) → (ns: List<ℕ>) → HeldAll(g, us)(ns, v) → HeldAll(g, ws)(ns, w)
+        }
 
         fn OnwardIs(outs: Ways, us: List<Ty>) → Onward(outs, us) → (Vals(us) → Left(outs)) → Sort {
             match outs {
                 [] => λ _ _ => Unit,
                 [o, ..os] => λ x leaves => match x {
                     None => (v: Vals(us)) → ∃ w: Vals(o), (leaves(v) = Inl(w)) × SameHeld(us, v, o, w),
-                    Some(l) => (v: Vals(us)) → leaves(v) = Inr(leave(os, us, l)(v))
-                }
+                    Some(l) => (v: Vals(us)) → leaves(v) = Inr(leave(os, us, l)(v)),
+                },
             }
         }
 
-        theorem onward_is(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)): OnwardIs(outs, us)(onward(outs, us, l), leave(outs, us, l)) {
+        theorem onward_is(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)):
+            OnwardIs(outs, us)(onward(outs, us, l), leave(outs, us, l))
+        {
             match l {
                 here(_, _) => λ v => ⟨v, (Refl(), λ _ _ h => h)⟩,
-                there(_, _, _, _) => λ _ => Refl()
+                there(_, _, _, _) => λ _ => Refl(),
             }
         }
 
-        fn same_label(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → (ws: List<Ty>) → In<List<Ty>>(outs, ws) → Bool {
+        fn same_label(
+            outs: Ways,
+            us: List<Ty>,
+            l: In<List<Ty>>(outs, us),
+        ) → (ws: List<Ty>) → In<List<Ty>>(outs, ws) → Bool {
             match l {
                 here(ts, t) => λ ws m => ! is_found(onward([t, ..ts], ws, m)),
                 there(ts, _, u, _) with (ih) => λ ws m => match onward([u, ..ts], ws, m) {
                     None => false,
-                    Some(m) => ih(ws, m)
-                }
+                    Some(m) => ih(ws, m),
+                },
             }
         }
 
         // What comes to the second label with some values comes to the first with the same ones.
-        fn SameWays(outs: Ways, ws: List<Ty>, m: In<List<Ty>>(outs, ws), us: List<Ty>, leaves: Vals(us) → Left(outs)) → Sort { (w: Vals(ws)) → ∃ v: Vals(us), (leave(outs, ws, m)(w) = leaves(v)) × SameHeld(ws, w, us, v) }
+        fn SameWays(
+            outs: Ways,
+            ws: List<Ty>,
+            m: In<List<Ty>>(outs, ws),
+            us: List<Ty>,
+            leaves: Vals(us) → Left(outs),
+        ) → Sort {
+            (w: Vals(ws)) → ∃ v: Vals(us), (leave(outs, ws, m)(w) = leaves(v)) × SameHeld(ws, w, us, v)
+        }
 
-        theorem same_label_is(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)): (ws: List<Ty>) → (m: In<List<Ty>>(outs, ws)) → same_label(outs, us, l)(ws, m) = true → SameWays(outs, ws, m, us, leave(outs, us, l)) {
+        theorem same_label_is(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)):
+            (ws: List<Ty>)
+                → (m: In<List<Ty>>(outs, ws))
+                → same_label(outs, us, l)(ws, m) = true
+                → SameWays(outs, ws, m, us, leave(outs, us, l))
+        {
             match l {
                 here(ts, t) => λ ws m => {
                     let go: (x: Option<In<List<Ty>>(ts, ws)>) → OnwardIs([t, ..ts], ws)(x, leave([t, ..ts], ws, m)) → ! is_found(x) = true → SameWays([t, ..ts], ws, m, t, λ v => Inl(v)) := λ x => match x {
                         None => λ i _ => i,
-                        Some(_) => λ _ q => impossible_ft(q)
+                        Some(_) => λ _ q => impossible_ft(q),
                     };
                     go(_, onward_is([t, ..ts], ws, m))
                 },
                 there(ts, t, u, x) with (ih) => λ ws m => {
                     let go: (y: Option<In<List<Ty>>(ts, ws)>) → OnwardIs([u, ..ts], ws)(y, leave([u, ..ts], ws, m)) → (match y {
                         None => false,
-                        Some(m) => same_label(ts, t, x)(ws, m)
+                        Some(m) => same_label(ts, t, x)(ws, m),
                     }) = true → SameWays([u, ..ts], ws, m, t, λ v => Inr(leave(ts, t, x)(v))) := λ y => match y {
                         None => λ _ q => impossible_ft(q),
                         Some(m) => λ i q w => {
                             let r := ih(ws, m, q)(w);
                             ⟨r.witness, (i(w).trans(mapped(λ(z: Left(ts)) => Or::Inr::<Vals(u), Left(ts)>(z), r.proof.fst)), r.proof.snd)⟩
-                        }
+                        },
                     };
                     go(_, onward_is([u, ..ts], ws, m))
-                }
+                },
             }
         }
 
         // ## Code without turns
+
         // It goes to `label`. `gives` has the place of each value that was there before, and
         // `price` is what its operations cost. `write` puts the code before other code.
         fn Write → Sort { Moved → (os: Ways) → (ts: Scope) → ((ts: Scope) → List<ℕ> → Code(os, ts)) → Code(os, ts) }
@@ -241,47 +292,90 @@ namespace Native {
             label: In<List<Ty>>(outs, types),
             gives: List<Option<ℕ>>,
             price: ℕ,
-            write: Write
+            write: Write,
         }
 
         // What comes after goes out by `r`, wherever the values are by then.
-        fn Next(D: Does, us: List<Ty>, v: Vals(us), os: Ways, g: Table<Value>, r: Left(os), then: (ts: Scope) → List<ℕ> → Code(os, ts)) → Sort { (ts: Scope) → (e: Env(ts)) → (ns: List<ℕ>) → Grows(g, e.vals) → HeldAll(e.vals, us)(ns, v) → Ends(D, os, ts, then(ts, ns))(e, λ x => x == r) }
+        fn Next(
+            D: Does,
+            us: List<Ty>,
+            v: Vals(us),
+            os: Ways,
+            g: Table<Value>,
+            r: Left(os),
+            then: (ts: Scope) → List<ℕ> → Code(os, ts),
+        ) → Sort {
+            (ts: Scope) → (e: Env(ts)) → (ns: List<ℕ>) → Grows(g, e.vals) → HeldAll(e.vals, us)(ns, v) → Ends(D, os, ts, then(ts, ns))(e, λ x => x == r)
+        }
 
-        fn Writes(D: Does, us: List<Ty>, old: Table<Value>, v: Vals(us), write: Write) → Sort { (to: Moved) → (os: Ways) → (ts: Scope) → (then: (ts: Scope) → List<ℕ> → Code(os, ts)) → (e: Env(ts)) → (r: Left(os)) → Found(to, old, e.vals) → Next(D, us, v, os, e.vals, r, then) → Ends(D, os, ts, write(to, os, ts, then))(e, λ x => x == r) }
+        fn Writes(D: Does, us: List<Ty>, old: Table<Value>, v: Vals(us), write: Write) → Sort {
+            (to: Moved) → (os: Ways) → (ts: Scope) → (then: (ts: Scope) → List<ℕ> → Code(os, ts)) → (e: Env(ts)) → (r: Left(os)) → Found(to, old, e.vals) → Next(D, us, v, os, e.vals, r, then) → Ends(D, os, ts, write(to, os, ts, then))(e, λ x => x == r)
+        }
 
         // With any values there is one way that the old code can go, and the new code brings the
         // same values along.
-        fn StraightIs(D: Does, us: Scope, outs: Ways, old: Env(us) → Left(outs) → Sort, s: Straight(outs)) → Sort { (d: Env(us)) → ∃ v: Vals(s.types), ((z: Left(outs)) → old(d, z) → z = leave(outs, s.types, s.label)(v)) × Writes(D, s.types, d.vals, v, s.write) }
+        fn StraightIs(D: Does, us: Scope, outs: Ways, old: Env(us) → Left(outs) → Sort, s: Straight(outs)) → Sort {
+            (d: Env(us)) → ∃ v: Vals(s.types), ((z: Left(outs)) → old(d, z) → z = leave(outs, s.types, s.label)(v)) × Writes(D, s.types, d.vals, v, s.write)
+        }
 
-        theorem next_later(D: Does, us: List<Ty>, v: Vals(us), os: Ways, g, h: Table<Value>, r: Left(os), then: (ts: Scope) → List<ℕ> → Code(os, ts), more: Grows(g, h), a: Next(D, us, v, os, g, r, then)): Next(D, us, v, os, h, r, then) { λ ts e ns m i => a(ts, e, ns, λ n w q => m(n, w, more(n, w, q)), i) }
+        theorem next_later(
+            D: Does, us: List<Ty>, v: Vals(us), os: Ways, g, h: Table<Value>, r: Left(os),
+            then: (ts: Scope) → List<ℕ> → Code(os, ts),
+            more: Grows(g, h),
+            a: Next(D, us, v, os, g, r, then),
+        ): Next(D, us, v, os, h, r, then) {
+            λ ts e ns m i => a(ts, e, ns, λ n w q => m(n, w, more(n, w, q)), i)
+        }
 
         // ## A jump
+
         fn all_some(ns: List<ℕ>) → List<Option<ℕ>> {
             match ns {
                 [] => [],
-                [n, .._] with (ih) => [Some(n), ..ih]
+                [n, .._] with (ih) => [Some(n), ..ih],
             }
         }
 
-        fn straight_jump(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us), ns: List<ℕ>) → Straight(outs) { Straight::mk(us, l, all_some(ns), 0, λ to _ ts then => then(ts, to.all(ns))) }
+        fn straight_jump(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us), ns: List<ℕ>) → Straight(outs) {
+            Straight::mk(us, l, all_some(ns), 0, λ to _ ts then => then(ts, to.all(ns)))
+        }
 
-        theorem straight_jump_is(D: Does, us: Scope, outs: Ways, vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs)): StraightIs(D, us, outs, λ d z => leave(outs, vs, l)(read(vs, d)(xs)) = z, straight_jump(outs, vs, l, numbers(us, vs)(xs))) { λ d => ⟨read(vs, d)(xs), (λ _ q => q, λ to _ ts _ e _ a next => next(ts, e, _, grows_self(e.vals), found_all(to, d.vals, e.vals, a, vs)(numbers(us, vs)(xs), read(vs, d)(xs), numbers_are(vs, us, d)(xs))))⟩ }
+        theorem straight_jump_is(
+            D: Does, us: Scope, outs: Ways, vs: List<Ty>, l: In<List<Ty>>(outs, vs), xs: Places(us, vs),
+        ):
+            StraightIs(D, us, outs, λ d z => leave(outs, vs, l)(read(vs, d)(xs)) = z, straight_jump(outs, vs, l, numbers(us, vs)(xs)))
+        {
+            λ d => ⟨read(vs, d)(xs), (λ _ q => q, λ to _ ts _ e _ a next => next(ts, e, _, grows_self(e.vals), found_all(to, d.vals, e.vals, a, vs)(numbers(us, vs)(xs), read(vs, d)(xs), numbers_are(vs, us, d)(xs))))⟩
+        }
 
         // ## An operation
+
         // Of the places, those before number `k`.
         fn earlier(k: ℕ, xs: List<Option<ℕ>>) → List<Option<ℕ>> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => [match x {
-                    None => None,
-                    Some(n) => one_of(leb(k, n), None, Some(n))
-                }, ..ih]
+                [x, .._] with (ih) => [
+                    match x {
+                        None => None,
+                        Some(n) => one_of(leb(k, n), None, Some(n)),
+                    }, ..
+                    ih
+                ],
             }
         }
 
-        fn straight_set(outs: Ways, k: ℕ, o: Op, ns: List<ℕ>, price: ℕ, s: Straight(outs)) → Straight(outs) { Straight::mk(s.types, s.label, earlier(k, s.gives), price + s.price, λ to os ts then => set_at(os, ts, o, to.all(ns), s.write(to.push(ts.size), os, ts.push(gives(o)), then))) }
+        fn straight_set(outs: Ways, k: ℕ, o: Op, ns: List<ℕ>, price: ℕ, s: Straight(outs)) → Straight(outs) {
+            Straight::mk(s.types, s.label, earlier(k, s.gives), price + s.price, λ to os ts then => set_at(os, ts, o, to.all(ns), s.write(to.push(ts.size), os, ts.push(gives(o)), then)))
+        }
 
-        theorem straight_set_is(D: Does, us: Scope, o: Op, xs: Places(us, takes(o)), outs: Ways, price: ℕ, fine: always(o), old: Env(us.push(gives(o))) → Left(outs) → Sort, s: Straight(outs), ih: StraightIs(D, us.push(gives(o)), outs, old, s)): StraightIs(D, us, outs, λ d z => Fine(o)(read(takes(o), d)(xs)) × old(push(d, compute(o)(read(takes(o), d)(xs))), z), straight_set(outs, us.size, o, numbers(us, takes(o))(xs), price, s)) {
+        theorem straight_set_is(
+            D: Does, us: Scope, o: Op, xs: Places(us, takes(o)), outs: Ways, price: ℕ,
+            fine: always(o),
+            old: Env(us.push(gives(o))) → Left(outs) → Sort, s: Straight(outs),
+            ih: StraightIs(D, us.push(gives(o)), outs, old, s),
+        ):
+            StraightIs(D, us, outs, λ d z => Fine(o)(read(takes(o), d)(xs)) × old(push(d, compute(o)(read(takes(o), d)(xs))), z), straight_set(outs, us.size, o, numbers(us, takes(o))(xs), price, s))
+        {
             λ d => {
                 let ns := numbers(us, takes(o))(xs);
                 let v := read(takes(o), d)(xs);
@@ -295,23 +389,34 @@ namespace Native {
         }
 
         // ## A block
+
         fn push_numbers(us: List<Ty>) → List<ℕ> → Moved → Moved {
             match us {
                 [] => λ _ to => to,
                 [_, .._] with (ih) => λ ns to => match ns {
                     [] => ih([], to.push(0)),
-                    [n, ..ns] => ih(ns, to.push(n))
-                }
+                    [n, ..ns] => ih(ns, to.push(n)),
+                },
             }
         }
 
-        theorem found_pushed(new: Table<Value>, us: List<Ty>): (ns: List<ℕ>) → (to: Moved) → (ts: Scope) → (d: Env(ts)) → (v: Vals(us)) → Found(to, d.vals, new) → HeldAll(new, us)(ns, v) → Found(push_numbers(us)(ns, to), push_vals(us)(ts, d, v).vals, new) {
+        theorem found_pushed(new: Table<Value>, us: List<Ty>):
+            (ns: List<ℕ>)
+                → (to: Moved)
+                → (ts: Scope)
+                → (d: Env(ts))
+                → (v: Vals(us))
+                → Found(to, d.vals, new)
+                → HeldAll(new, us)(ns, v)
+                → Found(push_numbers(us)(ns, to), push_vals(us)(ts, d, v).vals, new)
+        {
             match us {
                 [] => λ _ _ _ _ _ a _ => a,
                 [u, ..us] with (ih) => λ ns => match ns {
                     [] => λ _ _ _ _ _ b => false_elim(b),
-                    [n, ..ns] => λ to ts d v a b => ih(ns, to.push(n), ts.push(u), push(d, v.fst), v.snd, found_push(to, d.vals, new, _, n, a, b.fst), b.snd)
-                }
+                    [n, ..ns] =>
+                        λ to ts d v a b => ih(ns, to.push(n), ts.push(u), push(d, v.fst), v.snd, found_push(to, d.vals, new, _, n, a, b.fst), b.snd),
+                },
             }
         }
 
@@ -320,8 +425,8 @@ namespace Native {
                 [] => λ _ => None,
                 [x, .._] with (ih) => λ n => match n {
                     0 => x,
-                    n + 1 => ih(n)
-                }
+                    n + 1 => ih(n),
+                },
             }
         }
 
@@ -329,23 +434,47 @@ namespace Native {
         fn through(k: ℕ, came, xs: List<Option<ℕ>>) → List<Option<ℕ>> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => [match x {
-                    None => None,
-                    Some(n) => one_of(leb(k, n), nth_of(came)(sub(n, k)), Some(n))
-                }, ..ih]
+                [x, .._] with (ih) => [
+                    match x {
+                        None => None,
+                        Some(n) => one_of(leb(k, n), nth_of(came)(sub(n, k)), Some(n)),
+                    }, ..
+                    ih
+                ],
             }
         }
 
-        fn after_first(outs: Ways, us: List<Ty>, k: ℕ, a: Straight([us, ..outs]), b: Straight(outs), on: Option<In<List<Ty>>(outs, a.types)>) → Straight(outs) {
+        fn after_first(
+            outs: Ways,
+            us: List<Ty>,
+            k: ℕ,
+            a: Straight([us, ..outs]),
+            b: Straight(outs),
+            on: Option<In<List<Ty>>(outs, a.types)>,
+        ) → Straight(outs) {
             match on {
-                None => Straight::mk(b.types, b.label, through(k, a.gives, b.gives), a.price + b.price, λ to os ts then => a.write(to, os, ts, λ ts ns => b.write(push_numbers(us)(ns, to), os, ts, then))),
-                Some(l) => Straight::mk(a.types, l, a.gives, a.price, a.write)
+                None =>
+                    Straight::mk(b.types, b.label, through(k, a.gives, b.gives), a.price + b.price, λ to os ts then => a.write(to, os, ts, λ ts ns => b.write(push_numbers(us)(ns, to), os, ts, then))),
+                Some(l) => Straight::mk(a.types, l, a.gives, a.price, a.write),
             }
         }
 
-        fn straight_block(outs: Ways, us: List<Ty>, k: ℕ, a: Straight([us, ..outs]), b: Straight(outs)) → Straight(outs) { after_first(outs, us, k, a, b, onward([us, ..outs], a.types, a.label)) }
+        fn straight_block(
+            outs: Ways,
+            us: List<Ty>,
+            k: ℕ,
+            a: Straight([us, ..outs]),
+            b: Straight(outs),
+        ) → Straight(outs) {
+            after_first(outs, us, k, a, b, onward([us, ..outs], a.types, a.label))
+        }
 
-        theorem straight_block_is(D: Does, us: Scope, outs: Ways, vs: List<Ty>, first: Env(us) → Left([vs, ..outs]) → Sort, then: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: Straight([vs, ..outs]), b: Straight(outs), ia: StraightIs(D, us, [vs, ..outs], first, a), ib: StraightIs(D, Table::push_all(vs)(us), outs, then, b)): StraightIs(D, us, outs, OldBlock(outs, us, vs, first, then), straight_block(outs, vs, us.size, a, b)) {
+        theorem straight_block_is(
+            D: Does, us: Scope, outs: Ways, vs: List<Ty>, first: Env(us) → Left([vs, ..outs]) → Sort,
+            then: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: Straight([vs, ..outs]), b: Straight(outs),
+            ia: StraightIs(D, us, [vs, ..outs], first, a),
+            ib: StraightIs(D, Table::push_all(vs)(us), outs, then, b),
+        ): StraightIs(D, us, outs, OldBlock(outs, us, vs, first, then), straight_block(outs, vs, us.size, a, b)) {
             λ d => {
                 let r := ia(d);
                 let go: (on: Option<In<List<Ty>>(outs, a.types)>) → OnwardIs([vs, ..outs], a.types)(on, leave([vs, ..outs], a.types, a.label)) → {
@@ -355,43 +484,73 @@ namespace Native {
                     None => λ i => {
                         let w := i(r.witness);
                         let q := ib(push_vals(vs)(us, d, w.witness));
-                        ⟨q.witness, (λ z was => {
-                            let is: was.witness = Inl(w.witness) := r.proof.fst(was.witness, was.proof.fst).trans(w.proof.fst);
-                            q.proof.fst(z, carry(λ(x: Vals(vs) ∨ Left(outs)) => After(x, λ v => then(push_vals(vs)(us, d, v), z), z), was.witness, Inl(w.witness), is, was.proof.snd))
-                        }, λ to os ts then e z f next => r.proof.snd(to, os, ts, _, e, z, f, λ ts e2 ns more h => q.proof.snd(_, os, ts, then, e2, z, found_pushed(e2.vals, vs)(ns, to, us, d, w.witness, found_later(to, d.vals, e.vals, e2.vals, more, f), w.proof.snd(e2.vals, ns, h)), next_later(D, b.types, q.witness, os, _, _, z, then, more, next))))⟩
+                        ⟨q.witness, (
+                            λ z was => {
+                                let is: was.witness = Inl(w.witness) :=
+                                    r.proof.fst(was.witness, was.proof.fst).trans(w.proof.fst);
+                                q.proof.fst(z, carry(λ(x: Vals(vs) ∨ Left(outs)) => After(x, λ v => then(push_vals(vs)(us, d, v), z), z), was.witness, Inl(w.witness), is, was.proof.snd))
+                            },
+                            λ to os ts then e z f next => r.proof.snd(to, os, ts, _, e, z, f, λ ts e2 ns more h => q.proof.snd(_, os, ts, then, e2, z, found_pushed(e2.vals, vs)(ns, to, us, d, w.witness, found_later(to, d.vals, e.vals, e2.vals, more, f), w.proof.snd(e2.vals, ns, h)), next_later(D, b.types, q.witness, os, _, _, z, then, more, next))),
+                        )⟩
                     },
-                    Some(l) => λ i => ⟨r.witness, (λ z was => {
-                        let is: was.witness = Inr(leave(outs, a.types, l)(r.witness)) := r.proof.fst(was.witness, was.proof.fst).trans(i(r.witness));
-                        carry(λ(x: Vals(vs) ∨ Left(outs)) => After(x, λ v => then(push_vals(vs)(us, d, v), z), z), was.witness, Inr(leave(outs, a.types, l)(r.witness)), is, was.proof.snd)
-                    }, r.proof.snd)⟩
+                    Some(l) => λ i => ⟨r.witness, (
+                        λ z was => {
+                            let is: was.witness = Inr(leave(outs, a.types, l)(r.witness)) :=
+                                r.proof.fst(was.witness, was.proof.fst).trans(i(r.witness));
+                            carry(λ(x: Vals(vs) ∨ Left(outs)) => After(x, λ v => then(push_vals(vs)(us, d, v), z), z), was.witness, Inr(leave(outs, a.types, l)(r.witness)), is, was.proof.snd)
+                        },
+                        r.proof.snd,
+                    )⟩,
                 };
                 go(_, onward_is([vs, ..outs], a.types, a.label))
             }
         }
 
         // ## A choice
+
         // The value at place `a` if there is a true bit at place `c`, else the one at place `b`.
         // Buffers can't be chosen without a jump. Nobody asks for that.
         fn select_one(u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts)) → Code(os, ts) {
             let k := ts.size;
             match u {
                 word(w) => set_at(os, ts, Op::select(w), [c, a, b], then(ts.push(Ty::word(w)), k)),
-                bit => set_at(os, ts, Op::logic(Logic::and), [c, a], set_at(os, ts.push(Ty::bit), Op::invert, [c], set_at(os, ts.push(Ty::bit).push(Ty::bit), Op::logic(Logic::and), [k + 1, b], set_at(os, ts.push(Ty::bit).push(Ty::bit).push(Ty::bit), Op::logic(Logic::or), [k, k + 1 + 1], then(ts.push(Ty::bit).push(Ty::bit).push(Ty::bit).push(Ty::bit), k + 1 + 1 + 1))))),
-                _ => branch_at(os, ts, c, then(ts, a), then(ts, b))
+                bit =>
+                    set_at(os, ts, Op::logic(Logic::and), [c, a], set_at(os, ts.push(Ty::bit), Op::invert, [c], set_at(os, ts.push(Ty::bit).push(Ty::bit), Op::logic(Logic::and), [k + 1, b], set_at(os, ts.push(Ty::bit).push(Ty::bit).push(Ty::bit), Op::logic(Logic::or), [k, k + 1 + 1], then(ts.push(Ty::bit).push(Ty::bit).push(Ty::bit).push(Ty::bit), k + 1 + 1 + 1))))),
+                _ => branch_at(os, ts, c, then(ts, a), then(ts, b)),
             }
         }
 
         // The same place needs no choice.
-        fn choose_one(u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts)) → Code(os, ts) { one_of(same(a, b), then(ts, a), select_one(u, c, a, b, os, ts, then)) }
+        fn choose_one(u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts)) → Code(os, ts) {
+            one_of(same(a, b), then(ts, a), select_one(u, c, a, b, os, ts, then))
+        }
 
         // What comes after the choice, wherever the value `v` is by then.
-        fn NextOne(D: Does, u: Ty, v: Val(u), os: Ways, g: Table<Value>, r: Left(os), then: (ts: Scope) → ℕ → Code(os, ts)) → Sort { (ts: Scope) → (e: Env(ts)) → (n: ℕ) → Grows(g, e.vals) → e.vals.get(n) = Some(Value::mk(u, v)) → Ends(D, os, ts, then(ts, n))(e, λ x => x == r) }
+        fn NextOne(
+            D: Does,
+            u: Ty,
+            v: Val(u),
+            os: Ways,
+            g: Table<Value>,
+            r: Left(os),
+            then: (ts: Scope) → ℕ → Code(os, ts),
+        ) → Sort {
+            (ts: Scope) → (e: Env(ts)) → (n: ℕ) → Grows(g, e.vals) → e.vals.get(n) = Some(Value::mk(u, v)) → Ends(D, os, ts, then(ts, n))(e, λ x => x == r)
+        }
 
-        theorem select_one_ends(D: Does, u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts), e: Env(ts), r: Left(os), t: Bool, x, y: Val(u), hc: e.vals.get(c) = Some(Value::mk(Ty::bit, t)), ha: e.vals.get(a) = Some(Value::mk(u, x)), hb: e.vals.get(b) = Some(Value::mk(u, y)), next: NextOne(D, u, t.select(x, y), os, e.vals, r, then)): Ends(D, os, ts, select_one(u, c, a, b, os, ts, then))(e, λ x => x == r) {
+        theorem select_one_ends(
+            D: Does, u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts), e: Env(ts),
+            r: Left(os), t: Bool, x, y: Val(u),
+            hc: e.vals.get(c) = Some(Value::mk(Ty::bit, t)),
+            ha: e.vals.get(a) = Some(Value::mk(u, x)),
+            hb: e.vals.get(b) = Some(Value::mk(u, y)),
+            next: NextOne(D, u, t.select(x, y), os, e.vals, r, then),
+        ): Ends(D, os, ts, select_one(u, c, a, b, os, ts, then))(e, λ x => x == r) {
             let Q: Left(os) → Sort := λ x => x == r;
             let k := ts.size;
             match u {
-                word(w) => set_ends(D, os, ts, Op::select(w), _, _, e, Q, (t, (x, (y, ()))), (hc, (ha, (hb, ()))), (), next(_, _, k, grows_with(e, Ty::word(w), t.select(x, y)), get_pushed(e, t.select(x, y)))),
+                word(w) =>
+                    set_ends(D, os, ts, Op::select(w), _, _, e, Q, (t, (x, (y, ()))), (hc, (ha, (hb, ()))), (), next(_, _, k, grows_with(e, Ty::word(w), t.select(x, y)), get_pushed(e, t.select(x, y)))),
                 bit => {
                     let e1 := push(e, t && x);
                     let e2 := push(e1, ! t);
@@ -407,32 +566,39 @@ namespace Native {
                     let is: v = t.select(x, y) := match t {
                         true => match x {
                             _ => match y {
-                                _ => Refl()
-                            }
+                                _ => Refl(),
+                            },
                         },
                         false => match x {
                             _ => match y {
-                                _ => Refl()
-                            }
-                        }
+                                _ => Refl(),
+                            },
+                        },
                     };
                     set_ends(D, os, _, Op::logic(Logic::and), _, _, e, Q, (t, (x, ())), (hc, (ha, ())), (), set_ends(D, os, _, Op::invert, _, _, e1, Q, (t, ()), (g1(_, _, hc), ()), (), set_ends(D, os, _, Op::logic(Logic::and), _, _, e2, Q, (! t, (y, ())), (get_pushed(e1, ! t), (up2(_, _, hb), ())), (), set_ends(D, os, _, Op::logic(Logic::or), _, _, e3, Q, (t && x, (! t && y, ())), (g3(_, _, g2(_, _, get_pushed(e, t && x))), (get_pushed(e2, ! t && y), ())), (), next(_, e4, k + 1 + 1 + 1, grows_after(e.vals, e3.vals, e4.vals, up3, g4), carry(λ(b: Bool) => e4.vals.get(k + 1 + 1 + 1) = Some(Value::mk(Ty::bit, b)), v, t.select(x, y), is, get_pushed(e3, v)))))))
                 },
                 _ => branch_ends(D, os, ts, c, _, _, e, Q, t, hc, match t {
                     true => next(ts, e, a, grows_self(e.vals), ha),
-                    false => next(ts, e, b, grows_self(e.vals), hb)
-                })
+                    false => next(ts, e, b, grows_self(e.vals), hb),
+                }),
             }
         }
 
-        theorem choose_one_ends(D: Does, u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts), e: Env(ts), r: Left(os), t: Bool, x, y: Val(u), hc: e.vals.get(c) = Some(Value::mk(Ty::bit, t)), ha: e.vals.get(a) = Some(Value::mk(u, x)), hb: e.vals.get(b) = Some(Value::mk(u, y)), next: NextOne(D, u, t.select(x, y), os, e.vals, r, then)): Ends(D, os, ts, choose_one(u, c, a, b, os, ts, then))(e, λ x => x == r) {
+        theorem choose_one_ends(
+            D: Does, u: Ty, c, a, b: ℕ, os: Ways, ts: Scope, then: (ts: Scope) → ℕ → Code(os, ts), e: Env(ts),
+            r: Left(os), t: Bool, x, y: Val(u),
+            hc: e.vals.get(c) = Some(Value::mk(Ty::bit, t)),
+            ha: e.vals.get(a) = Some(Value::mk(u, x)),
+            hb: e.vals.get(b) = Some(Value::mk(u, y)),
+            next: NextOne(D, u, t.select(x, y), os, e.vals, r, then),
+        ): Ends(D, os, ts, choose_one(u, c, a, b, os, ts, then))(e, λ x => x == r) {
             let Q: Left(os) → Sort := λ x => x == r;
             let go: (s: Bool) → same(a, b) = s → Ends(D, os, ts, one_of(s, then(ts, a), select_one(u, c, a, b, os, ts, then)))(e, Q) := λ s => match s {
                 true => λ q => next(ts, e, a, grows_self(e.vals), match t {
                     true => ha,
-                    false => mapped(e.vals.get(), same_sound(a, b, q)).trans(hb)
+                    false => mapped(e.vals.get(), same_sound(a, b, q)).trans(hb),
                 }),
-                false => λ _ => select_one_ends(D, u, c, a, b, os, ts, then, e, r, t, x, y, hc, ha, hb, next)
+                false => λ _ => select_one_ends(D, u, c, a, b, os, ts, then, e, r, t, x, y, hc, ha, hb, next),
             };
             go(_, Refl())
         }
@@ -440,73 +606,102 @@ namespace Native {
         fn first_number(ns: List<ℕ>) → ℕ {
             match ns {
                 [] => 0,
-                [n, .._] => n
+                [n, .._] => n,
             }
         }
 
         fn rest_numbers(ns: List<ℕ>) → List<ℕ> {
             match ns {
                 [] => [],
-                [_, ..ns] => ns
+                [_, ..ns] => ns,
             }
         }
 
         // The same for each of the values.
-        fn choose_all(us: List<Ty>, c: ℕ, os: Ways) → (xs, ys: List<ℕ>) → (ts: Scope) → ((ts: Scope) → List<ℕ> → Code(os, ts)) → Code(os, ts) {
+        fn choose_all(
+            us: List<Ty>,
+            c: ℕ,
+            os: Ways,
+        ) → (xs, ys: List<ℕ>) → (ts: Scope) → ((ts: Scope) → List<ℕ> → Code(os, ts)) → Code(os, ts) {
             match us {
                 [] => λ _ _ ts then => then(ts, []),
-                [u, .._] with (ih) => λ xs ys ts then => choose_one(u, c, first_number(xs), first_number(ys), os, ts, λ ts n => ih(rest_numbers(xs), rest_numbers(ys), ts, λ ts ns => then(ts, [n, ..ns])))
+                [u, .._] with (ih) =>
+                    λ xs ys ts then => choose_one(u, c, first_number(xs), first_number(ys), os, ts, λ ts n => ih(rest_numbers(xs), rest_numbers(ys), ts, λ ts ns => then(ts, [n, ..ns]))),
             }
         }
 
         fn chosen_vals(us: List<Ty>, t: Bool) → (x, y: Vals(us)) → Vals(us) {
             match us {
                 [] => λ _ _ => (),
-                [_, .._] with (ih) => λ x y => (t.select(x.fst, y.fst), ih(x.snd, y.snd))
+                [_, .._] with (ih) => λ x y => (t.select(x.fst, y.fst), ih(x.snd, y.snd)),
             }
         }
 
         theorem chosen_first(us: List<Ty>): (x, y: Vals(us)) → chosen_vals(us, true)(x, y) = x {
             match us {
                 [] => λ _ _ => Refl(),
-                [u, .._] with (ih) => λ x y => mapped(λ v => (x.fst, v), ih(x.snd, y.snd))
+                [u, .._] with (ih) => λ x y => mapped(λ v => (x.fst, v), ih(x.snd, y.snd)),
             }
         }
 
         theorem chosen_second(us: List<Ty>): (x, y: Vals(us)) → chosen_vals(us, false)(x, y) = y {
             match us {
                 [] => λ _ _ => Refl(),
-                [u, .._] with (ih) => λ x y => mapped(λ v => (y.fst, v), ih(x.snd, y.snd))
+                [u, .._] with (ih) => λ x y => mapped(λ v => (y.fst, v), ih(x.snd, y.snd)),
             }
         }
 
-        theorem held_all_later(us: List<Ty>, g, h: Table<Value>, more: Grows(g, h)): (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(h, us)(ns, v) {
+        theorem held_all_later(us: List<Ty>, g, h: Table<Value>, more: Grows(g, h)):
+            (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(h, us)(ns, v)
+        {
             match us {
                 [] => λ _ _ a => a,
                 [_, ..us] with (ih) => λ ns => match ns {
                     [] => λ _ a => a,
-                    [n, ..ns] => λ v a => (more(_, _, a.fst), ih(ns, v.snd, a.snd))
-                }
+                    [n, ..ns] => λ v a => (more(_, _, a.fst), ih(ns, v.snd, a.snd)),
+                },
             }
         }
 
-        theorem choose_all_ends(D: Does, c: ℕ, os: Ways, r: Left(os), t: Bool, us: List<Ty>): (xs, ys: List<ℕ>) → (ts: Scope) → (then: (ts: Scope) → List<ℕ> → Code(os, ts)) → (e: Env(ts)) → (x, y: Vals(us)) → e.vals.get(c) = Some(Value::mk(Ty::bit, t)) → HeldAll(e.vals, us)(xs, x) → HeldAll(e.vals, us)(ys, y) → Next(D, us, chosen_vals(us, t)(x, y), os, e.vals, r, then) → Ends(D, os, ts, choose_all(us, c, os)(xs, ys, ts, then))(e, λ x => x == r) {
+        theorem choose_all_ends(D: Does, c: ℕ, os: Ways, r: Left(os), t: Bool, us: List<Ty>):
+            (xs, ys: List<ℕ>)
+                → (ts: Scope)
+                → (then: (ts: Scope) → List<ℕ> → Code(os, ts))
+                → (e: Env(ts))
+                → (x, y: Vals(us))
+                → e.vals.get(c) = Some(Value::mk(Ty::bit, t))
+                → HeldAll(e.vals, us)(xs, x)
+                → HeldAll(e.vals, us)(ys, y)
+                → Next(D, us, chosen_vals(us, t)(x, y), os, e.vals, r, then)
+                → Ends(D, os, ts, choose_all(us, c, os)(xs, ys, ts, then))(e, λ x => x == r)
+        {
             match us {
                 [] => λ _ _ ts _ e _ _ _ _ _ next => next(ts, e, [], grows_self(e.vals), ()),
                 [u, ..us] with (ih) => λ xs => match xs {
                     [] => λ _ _ _ _ _ _ _ a _ _ => false_elim(a),
                     [n, ..xs] => λ ys => match ys {
                         [] => λ _ _ _ _ _ _ _ b _ => false_elim(b),
-                        [m, ..ys] => λ ts then e x y h a b next => choose_one_ends(D, u, c, n, m, os, ts, _, e, r, t, x.fst, y.fst, h, a.fst, b.fst, λ ts e2 k more i => ih(xs, ys, ts, _, e2, x.snd, y.snd, more(_, _, h), held_all_later(us, e.vals, e2.vals, more)(xs, x.snd, a.snd), held_all_later(us, e.vals, e2.vals, more)(ys, y.snd, b.snd), λ ts e3 ns more3 j => next(ts, e3, [k, ..ns], λ n w q => more3(n, w, more(n, w, q)), (more3(_, _, i), j))))
-                    }
-                }
+                        [m, ..ys] =>
+                            λ ts then e x y h a b next => choose_one_ends(D, u, c, n, m, os, ts, _, e, r, t, x.fst, y.fst, h, a.fst, b.fst, λ ts e2 k more i => ih(xs, ys, ts, _, e2, x.snd, y.snd, more(_, _, h), held_all_later(us, e.vals, e2.vals, more)(xs, x.snd, a.snd), held_all_later(us, e.vals, e2.vals, more)(ys, y.snd, b.snd), λ ts e3 ns more3 j => next(ts, e3, [k, ..ns], λ n w q => more3(n, w, more(n, w, q)), (more3(_, _, i), j)))),
+                    },
+                },
             }
         }
 
         // Both arms one after the other, and then the choice.
-        fn straight_choice(outs: Ways, c: ℕ, a, b: Straight(outs), gives: List<Option<ℕ>>, price: ℕ) → Straight(outs) { Straight::mk(a.types, a.label, gives, price, λ to os ts then => a.write(to, os, ts, λ ts xs => b.write(to, os, ts, λ ts ys => choose_all(a.types, to.at(c), os)(xs, ys, ts, then)))) }
+        fn straight_choice(outs: Ways, c: ℕ, a, b: Straight(outs), gives: List<Option<ℕ>>, price: ℕ) → Straight(outs) {
+            Straight::mk(a.types, a.label, gives, price, λ to os ts then => a.write(to, os, ts, λ ts xs => b.write(to, os, ts, λ ts ys => choose_all(a.types, to.at(c), os)(xs, ys, ts, then))))
+        }
 
-        theorem straight_choice_is(D: Does, us: Scope, outs: Ways, c: Place(us, Ty::bit), yes, no: Env(us) → Left(outs) → Sort, a, b: Straight(outs), gives: List<Option<ℕ>>, price: ℕ, same_: same_label(outs, a.types, a.label)(b.types, b.label) = true, ia: StraightIs(D, us, outs, yes, a), ib: StraightIs(D, us, outs, no, b)): StraightIs(D, us, outs, λ d z => Taken(look(d, c), yes(d, z), no(d, z)), straight_choice(outs, c.n, a, b, gives, price)) {
+        theorem straight_choice_is(
+            D: Does, us: Scope, outs: Ways, c: Place(us, Ty::bit), yes, no: Env(us) → Left(outs) → Sort,
+            a, b: Straight(outs), gives: List<Option<ℕ>>, price: ℕ,
+            same_: same_label(outs, a.types, a.label)(b.types, b.label) = true,
+            ia: StraightIs(D, us, outs, yes, a),
+            ib: StraightIs(D, us, outs, no, b),
+        ):
+            StraightIs(D, us, outs, λ d z => Taken(look(d, c), yes(d, z), no(d, z)), straight_choice(outs, c.n, a, b, gives, price))
+        {
             λ d => {
                 let p := ia(d);
                 let q := ib(d);
@@ -514,8 +709,10 @@ namespace Native {
                 let x := p.witness;
                 let y := w.witness;
                 let go: (t: Bool) → (z: Left(outs)) → Taken(t, yes(d, z), no(d, z)) → z = leave(outs, a.types, a.label)(chosen_vals(a.types, t)(x, y)) := λ t => match t {
-                    true => λ z was => Eq::trans(p.proof.fst(z, was), mapped(leave(outs, a.types, a.label), chosen_first(a.types)(x, y))),
-                    false => λ z was => Eq::trans(q.proof.fst(z, was), Eq::trans(w.proof.fst, mapped(leave(outs, a.types, a.label), chosen_second(a.types)(x, y))))
+                    true =>
+                        λ z was => Eq::trans(p.proof.fst(z, was), mapped(leave(outs, a.types, a.label), chosen_first(a.types)(x, y))),
+                    false =>
+                        λ z was => Eq::trans(q.proof.fst(z, was), Eq::trans(w.proof.fst, mapped(leave(outs, a.types, a.label), chosen_second(a.types)(x, y)))),
                 };
                 ⟨chosen_vals(a.types, look(d, c))(x, y), (go(look(d, c)), λ to os ts then e z f next => p.proof.snd(to, os, ts, _, e, z, f, λ ts e1 xs m1 hx => q.proof.snd(to, os, ts, _, e1, z, found_later(to, d.vals, _, _, m1, f), λ ts e2 ys m2 hy => {
                     let more := grows_after(e.vals, e1.vals, e2.vals, m1, m2);
@@ -525,12 +722,22 @@ namespace Native {
         }
 
         // ## By itself
+
         // The code without turns in place of the old code.
-        fn straight_code(outs: Ways, us: Scope, s: Straight(outs)) → Code(outs, us) { s.write(Moved::none(us.size), outs, us, λ ts ns => jump_at(outs, ts, s.types, s.label, ns)) }
+        fn straight_code(outs: Ways, us: Scope, s: Straight(outs)) → Code(outs, us) {
+            s.write(Moved::none(us.size), outs, us, λ ts ns => jump_at(outs, ts, s.types, s.label, ns))
+        }
 
-        theorem found_self(us: Scope, d: Env(us)): Found(Moved::none(us.size), d.vals, d.vals) { Found::mk(Moved::none_size(us.size).trans(env_size(d).symm), λ n w q => mapped(d.vals.get(), Moved::at_same(Moved::none(us.size), n, carry(λ(k: ℕ) => n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q)) }
+        theorem found_self(us: Scope, d: Env(us)): Found(Moved::none(us.size), d.vals, d.vals) {
+            Found::mk(Moved::none_size(us.size).trans(env_size(d).symm), λ n w q => mapped(d.vals.get(), Moved::at_same(Moved::none(us.size), n, carry(λ(k: ℕ) => n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))).trans(q))
+        }
 
-        theorem straight_code_goes(D: Does, us: Scope, outs: Ways, old: Env(us) → Left(outs) → Sort, s: Straight(outs), a: StraightIs(D, us, outs, old, s), d: Env(us), z: Left(outs), was: old(d, z)): Goes(D, outs, us, straight_code(outs, us, s))(d, z) {
+        theorem straight_code_goes(
+            D: Does, us: Scope, outs: Ways, old: Env(us) → Left(outs) → Sort, s: Straight(outs),
+            a: StraightIs(D, us, outs, old, s),
+            d: Env(us), z: Left(outs),
+            was: old(d, z),
+        ): Goes(D, outs, us, straight_code(outs, us, s))(d, z) {
             let r := a(d);
             ends_goes(D, outs, us, _, d, z, r.proof.snd(Moved::none(us.size), outs, us, _, d, z, found_self(us, d), λ ts e ns _ h => jump_ends(D, outs, ts, s.types, s.label, ns, e, λ x => x = z, r.witness, h, r.proof.fst(z, was).symm)))
         }

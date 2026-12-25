@@ -5,8 +5,29 @@ labels: [self-hosting, lexer, lost-in-cutover]
 area: heather-in-heather
 milestone: [self-lexer]
 created: 2026-11-07
-updated: 2026-12-24
+updated: 2026-12-25
 ---
+
+**Where it stands, 25 December 2026.** The whole lexer is in [`lib/heather/syntax`](../lib/heather/syntax/token.hthr), proved and compiled:
+
+- `token.hthr`: a table of the kinds and the texts of each, 96 rows. A token is the longest text that some kind has, and of two kinds the first in the table
+- `lexer.hthr`: `tokens(text)`, with places in bytes. `right.hthr`: there is exactly one right way to cut a text, and `pieces` finds it (`pieces_iff`)
+- `machine.hthr`: the same on bytes, with an automaton of 242 states. The kernel compares its table with the rules (`automaton.hthr`)
+- `lex_right.hthr`: what `lex` writes are the pieces of the text, and where they start (`lex::is_right`)
+- `compiled.hthr`, and [`hlex FILE`](../examples/world/hlex.hthr), a program that counts the tokens of a file
+- [A test](../crates/k1-cli/tests/lexer.rs) compares the compiled lexer with the Rust one: all `.hthr` files, every character of Unicode, 1,000 random texts
+- [Twice as fast as the Rust one](../bench/lexer/README.md)
+
+What comes next is the parser: [a plan](../docs/library/parser-in-heather-plan.md).
+
+What is still missing:
+
+- `lex` answers `None` where more than 64 values and braces are open in one line. No theorem says that this is the only reason
+- a theorem for `hlex`: its number is `tokens(text).len()`. It needs that a line reads the same whatever stands before it
+- the values of numbers and texts, which the Rust lexer leaves to the parser too
+- `lib/k1/syntax` still has the old small lexer
+
+## What it was about
 
 `lib/k1/syntax/lexer.hthr` is the lexer in Heather. It is a small function for the tokens that
 `lib/k1` itself uses, and turns the rest into `InvalidToken`. It has no theorems, and nothing

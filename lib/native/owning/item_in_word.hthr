@@ -15,7 +15,7 @@ namespace Native {
                     w8 => 3,
                     w16 => 2,
                     w32 => 1,
-                    w64 => 0
+                    w64 => 0,
                 }
             }
 
@@ -24,7 +24,7 @@ namespace Native {
                     w8 => 7,
                     w16 => 3,
                     w32 => 1,
-                    w64 => 0
+                    w64 => 0,
                 }
             }
 
@@ -34,7 +34,7 @@ namespace Native {
                     w8 => k << 3,
                     w16 => k << 4,
                     w32 => k << 5,
-                    w64 => 0
+                    w64 => 0,
                 }
             }
 
@@ -43,13 +43,15 @@ namespace Native {
                     w8 => 0xff,
                     w16 => 0xffff,
                     w32 => 0xffff_ffff,
-                    w64 => 0xffff_ffff_ffff_ffff
+                    w64 => 0xffff_ffff_ffff_ffff,
                 }
             }
 
             fn item_in(w: Width, word, k: u64) → BitVec(bits(w)) { (word >> below(w, k)).resize(bits(w)) }
 
-            fn with_item(w: Width, word, k: u64, x: BitVec(bits(w))) → u64 { (word & (all_ones(w) << below(w, k)).complement()) | (x.resize(64) << below(w, k)) }
+            fn with_item(w: Width, word, k: u64, x: BitVec(bits(w))) → u64 {
+                (word & (all_ones(w) << below(w, k)).complement()) | (x.resize(64) << below(w, k))
+            }
         }
     }
 }

@@ -75,19 +75,22 @@ namespace Nat {
 
     // `n` has at most `k` binary digits if and only if it is below `2 ^ k`.
     theorem width_le({ n, k: ℕ }): n.width() <= k ↔ n < 2 ^ k {
-        ⟨λ few => {
-            let below := lt_pow_width(n);
-            let grown := two_pow_mono(few);
-            by omega
-        }, λ below => {
-            apply le_of_not_lt;
-            λ many => {
-                let close := two_pow_width_le(n);
-                let grown := two_pow_mono(many);
-                let double := two_pow_succ(k);
+        ⟨
+            λ few => {
+                let below := lt_pow_width(n);
+                let grown := two_pow_mono(few);
                 by omega
-            }
-        }⟩
+            },
+            λ below => {
+                apply le_of_not_lt;
+                λ many => {
+                    let close := two_pow_width_le(n);
+                    let grown := two_pow_mono(many);
+                    let double := two_pow_succ(k);
+                    by omega
+                }
+            },
+        ⟩
     }
 
     theorem width_mono({ m, n: ℕ }, h: m <= n): m.width() <= n.width() {
@@ -136,7 +139,9 @@ namespace Nat {
     }
 
     // Rounding up adds at most 1.
-    theorem log2_up_le_succ_log2(n: ℕ): n.log2_up() <= Succ(n.log2()) { log2_up_le.mpr(le_of_lt(_, _, lt_two_pow_log2(n))) }
+    theorem log2_up_le_succ_log2(n: ℕ): n.log2_up() <= Succ(n.log2()) {
+        log2_up_le.mpr(le_of_lt(_, _, lt_two_pow_log2(n)))
+    }
 
     theorem log2_le_log2_up(n: ℕ): n.log2() <= n.log2_up() {
         let below := le_two_pow_log2_up(n);
@@ -194,24 +199,34 @@ namespace Nat {
         let k := ((n + 1) / 2).log2_up();
         let above := le_two_pow_log2_up((n + 1) / 2);
         let double := two_pow_succ(k);
-        let most := (log2_up_le(n := n, k := Succ(k))).mpr(by omega);
+        let most := log2_up_le(n := n, k := Succ(k)).mpr(by omega);
         have some: 0 < n.log2_up() := width_pos.mpr(by omega);
         let j := n.log2_up().pred();
-        let whole := (log2_up_le(n := n, k := Succ(j))).mp(by omega);
+        let whole := log2_up_le(n := n, k := Succ(j)).mp(by omega);
         let half := two_pow_succ(j);
-        let least := (log2_up_le(n := (n + 1) / 2, k := j)).mpr(by omega);
+        let least := log2_up_le(n := (n + 1) / 2, k := j).mpr(by omega);
         by omega
     }
 
     // Counting up
     // -----------
 
-    theorem log2_mono({ m, n: ℕ }, h: m <= n): m.log2() <= n.log2() { log2_le.mpr(lt_of_le_lt(_, _, _, h, lt_two_pow_log2(n))) }
+    theorem log2_mono({ m, n: ℕ }, h: m <= n): m.log2() <= n.log2() {
+        log2_le.mpr(lt_of_le_lt(_, _, _, h, lt_two_pow_log2(n)))
+    }
 
-    theorem log2_up_mono({ m, n: ℕ }, h: m <= n): m.log2_up() <= n.log2_up() { log2_up_le.mpr(le_trans(_, _, _, h, le_two_pow_log2_up(n))) }
+    theorem log2_up_mono({ m, n: ℕ }, h: m <= n): m.log2_up() <= n.log2_up() {
+        log2_up_le.mpr(le_trans(_, _, _, h, le_two_pow_log2_up(n)))
+    }
 
     // `n` is halved into `a` and `b`. What both need, and `n` more for this level, is what `n` needs.
-    theorem halves_log2_up({ n, a, b: ℕ }, many: 2 <= n, whole: a + b = n, left: a <= (n + 1) / 2, right: b <= (n + 1) / 2): a * a.log2_up() + b * b.log2_up() + n <= n * n.log2_up() {
+    theorem halves_log2_up(
+        { n, a, b: ℕ },
+        many: 2 <= n,
+        whole: a + b = n,
+        left: a <= (n + 1) / 2,
+        right: b <= (n + 1) / 2,
+    ): a * a.log2_up() + b * b.log2_up() + n <= n * n.log2_up() {
         let levels := ((n + 1) / 2).log2_up();
         have lefts: a * a.log2_up() <= a * levels := mul_le_mono(_, _, _, _, le_refl(a), log2_up_mono(left));
         have rights: b * b.log2_up() <= b * levels := mul_le_mono(_, _, _, _, le_refl(b), log2_up_mono(right));
@@ -224,7 +239,8 @@ namespace Nat {
 
     // From `n` to `n + 1` a logarithm stays, or it grows by 1 at a power of 2.
     theorem log2_succ(n: ℕ):
-        (Succ(n) < 2 ^ Succ(n.log2()) ∧ Succ(n).log2() = n.log2()) ∨ (Succ(n) = 2 ^ Succ(n.log2()) ∧ Succ(n).log2() = Succ(n.log2()))
+        (Succ(n) < 2 ^ Succ(n.log2()) ∧ Succ(n).log2() = n.log2())
+            ∨ (Succ(n) = 2 ^ Succ(n.log2()) ∧ Succ(n).log2() = Succ(n.log2()))
     {
         let k := n.log2();
         let below := lt_two_pow_log2(n);
@@ -237,7 +253,8 @@ namespace Nat {
     }
 
     theorem log2_up_succ(n: ℕ):
-        (n < 2 ^ n.log2_up() ∧ Succ(n).log2_up() = n.log2_up()) ∨ (n = 2 ^ n.log2_up() ∧ Succ(n).log2_up() = Succ(n.log2_up()))
+        (n < 2 ^ n.log2_up() ∧ Succ(n).log2_up() = n.log2_up())
+            ∨ (n = 2 ^ n.log2_up() ∧ Succ(n).log2_up() = Succ(n.log2_up()))
     {
         let k := n.log2_up();
         let below := le_two_pow_log2_up(n);

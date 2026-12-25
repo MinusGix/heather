@@ -1,11 +1,11 @@
-fn add(m: Nat, n: Nat) -> Nat {
+fn add(m: Nat, n: Nat) → Nat {
     match m {
         Zero => n,
         Succ(k) => Succ(add(k, n)),
     }
 }
 
-fn double(n: Nat) -> Nat {
+fn double(n: Nat) → Nat {
     add(n, n)
 }
 
@@ -13,9 +13,12 @@ theorem two_plus_two(): add(2, 2) == 4 {
     Refl()
 }
 
-inductive List<A> { Nil, Cons(head: A, tail: List<A>) }
+inductive List<A> {
+    Nil,
+    Cons(head: A, tail: List<A>),
+}
 
-fn length<A>(xs: List<A>) -> Nat {
+fn length<A>(xs: List<A>) → Nat {
     match xs {
         Nil => 0,
         Cons(_, rest) => Succ(length(rest)),
@@ -26,9 +29,12 @@ theorem three_items(): length([5, 6, 7]) == 3 {
     Refl()
 }
 
-struct Point { x: Nat, y: Nat }
+struct Point {
+    x: Nat,
+    y: Nat,
+}
 
-fn origin() -> Point {
+fn origin() → Point {
     Point { y: 0, x: 0 }
 }
 

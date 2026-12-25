@@ -21,15 +21,18 @@ import std::memory::vec::at;
 import std::memory::examples::primes;
 
 // # What it means
+
 // The numbers of the lines that have ended, and the one on this line so far.
 struct Lines_read {
     numbers: List<u64>,
-    now: u64
+    now: u64,
 }
 
 fn with_digit(n: u64, b: u8) → u64 { n * 10 + (b - 48).resize(64) }
 
-fn read_byte(r: Lines_read, b: u8) → Lines_read { if b = 10 { Lines_read::mk(r.numbers ++ [r.now], 0) } else { Lines_read::mk(r.numbers, with_digit(r.now, b)) } }
+fn read_byte(r: Lines_read, b: u8) → Lines_read {
+    if b = 10 { Lines_read::mk(r.numbers ++ [r.now], 0) } else { Lines_read::mk(r.numbers, with_digit(r.now, b)) }
+}
 
 fn read_all(text: List<u8>) → Lines_read {
     let mut r := Lines_read::mk([], 0);
@@ -39,7 +42,7 @@ fn read_all(text: List<u8>) → Lines_read {
     r
 }
 
-fn numbers(text: List<u8>) → List<u64> { (read_all(text)).numbers }
+fn numbers(text: List<u8>) → List<u64> { read_all(text).numbers }
 
 fn print_all(out: &mut Output, ns: List<u64>) {
     for n in ns {
@@ -60,6 +63,7 @@ fn backwards<R: Read>(from: R, out: &mut Output) → Result<Unit, Error> {
 }
 
 // # On a memory
+
 // `false`: there was no room for one of them. Then it only reads on.
 fn keep_byte<M: Memory>(all: &mut VecAt, n: &mut u64, h: &mut M, fine: &mut Bool, b: u8) {
     if b = 10 {
@@ -78,7 +82,13 @@ fn keep_piece<M: Memory>(all: &mut VecAt, n: &mut u64, h: &mut M, fine: &mut Boo
     }
 }
 
-fn keep_all<M: Memory, R: Read>(all: &mut VecAt, n: &mut u64, h: &mut M, fine: &mut Bool, from: &mut R) → Result<Unit, Error> {
+fn keep_all<M: Memory, R: Read>(
+    all: &mut VecAt,
+    n: &mut u64,
+    h: &mut M,
+    fine: &mut Bool,
+    from: &mut R,
+) → Result<Unit, Error> {
     for piece in &mut from {
         keep_piece(&mut all, &mut n, &mut h, &mut fine, piece?);
     }

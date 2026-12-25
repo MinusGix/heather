@@ -3,19 +3,19 @@ import self::deque;
 import self::min_heap;
 import self::priority_queue;
 
-theorem smallest: (MinHeap::of([5, 2, 9, 2])).first() = Some(2) { Refl() }
+theorem smallest: MinHeap::of([5, 2, 9, 2]).first() = Some(2) { Refl() }
 
-theorem second: (MinHeap::of([5, 2, 9])).rest().first() = Some(5) { Refl() }
+theorem second: MinHeap::of([5, 2, 9]).rest().first() = Some(5) { Refl() }
 
-theorem sorted: (MinHeap::of([5, 2, 9, 2, 7])).in_order() = [2, 2, 5, 7, 9] { Refl() }
+theorem sorted: MinHeap::of([5, 2, 9, 2, 7]).in_order() = [2, 2, 5, 7, 9] { Refl() }
 
-theorem merged: (MinHeap::of([4, 1])).merge(MinHeap::of([3, 0])).in_order() = [0, 1, 3, 4] { Refl() }
+theorem merged: MinHeap::of([4, 1]).merge(MinHeap::of([3, 0])).in_order() = [0, 1, 3, 4] { Refl() }
 
 // A key's priority changes, and the queue has the key once.
-theorem moved_up: (PriorityQueue::empty.insert(1, 30).insert(2, 50).insert(2, 10)).first() = Some((10, 2)) { Refl() }
+theorem moved_up: PriorityQueue::empty.insert(1, 30).insert(2, 50).insert(2, 10).first() = Some((10, 2)) { Refl() }
 
-theorem moved_back: (PriorityQueue::empty.insert(1, 30).insert(2, 10).insert(2, 50)).first() = Some((30, 1)) { Refl() }
+theorem moved_back: PriorityQueue::empty.insert(1, 30).insert(2, 10).insert(2, 50).first() = Some((30, 1)) { Refl() }
 
-theorem once: (PriorityQueue::empty.insert(1, 30).insert(1, 20).remove(1)).first() = None { Refl() }
+theorem once: PriorityQueue::empty.insert(1, 30).insert(1, 20).remove(1).first() = None { Refl() }
 
-theorem both_ends: (Deque::of([1, 2])).push_back(3).push_front(0).to_list() = [0, 1, 2, 3] { Refl() }
+theorem both_ends: Deque::of([1, 2]).push_back(3).push_front(0).to_list() = [0, 1, 2, 3] { Refl() }

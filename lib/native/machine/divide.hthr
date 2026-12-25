@@ -29,45 +29,70 @@ namespace Native {
     fn quotient_of({ n: ℕ }, sign: Sign, x, y: BitVec(n)) → BitVec(n) {
         match sign {
             unsigned => x.udiv(y),
-            signed => x.sdiv(y)
+            signed => x.sdiv(y),
         }
     }
 
     fn remainder_of({ n: ℕ }, sign: Sign, x, y: BitVec(n)) → BitVec(n) {
         match sign {
             unsigned => x.urem(y),
-            signed => x.srem(y)
+            signed => x.srem(y),
         }
     }
 
-    fn part_of({ n: ℕ }, rest: Bool, sign: Sign, x, y: BitVec(n)) → BitVec(n) { way(rest, remainder_of(sign, x, y), quotient_of(sign, x, y)) }
+    fn part_of({ n: ℕ }, rest: Bool, sign: Sign, x, y: BitVec(n)) → BitVec(n) {
+        way(rest, remainder_of(sign, x, y), quotient_of(sign, x, y))
+    }
 
     // The one signed division whose result doesn't fit.
-    fn too_big({ n: ℕ }, x, y: BitVec(n)) → Bool { x.eq_bit(BitVec::shift_left(BitVec::one, sub(n, 1))).and(y.eq_bit(BitVec::complement(BitVec::zero))) }
+    fn too_big({ n: ℕ }, x, y: BitVec(n)) → Bool {
+        x.eq_bit(BitVec::shift_left(BitVec::one, sub(n, 1))).and(y.eq_bit(BitVec::complement(BitVec::zero)))
+    }
 
     fn CanDivide({ n: ℕ }, sign: Sign, x, y: BitVec(n)) → Sort {
         match sign {
             unsigned => y.eq_bit(BitVec::zero) = false,
-            signed => (y.eq_bit(BitVec::zero) = false) × (too_big(x, y) = false)
+            signed => (y.eq_bit(BitVec::zero) = false) × (too_big(x, y) = false),
         }
     }
 
     // ## Numbers
+
     theorem not_zero(n: ℕ): (n = 0 → Empty) → 0 < n {
         match n {
             0 => λ h => false_elim(h(Refl())),
-            n + 1 => λ _ => by omega
+            n + 1 => λ _ => by omega,
         }
     }
 
-    theorem positive({ n: ℕ }, y: BitVec(n), h: y.eq_bit(BitVec::zero) = false): 0 < y.toNat() { not_zero(_, λ e => impossible_tf(Eq::trans(cong_args(same, e, BitVec::toNat_zero(n)).trans(same_self(0)), h))) }
+    theorem positive({ n: ℕ }, y: BitVec(n), h: y.eq_bit(BitVec::zero) = false): 0 < y.toNat() {
+        not_zero(_, λ e => impossible_tf(Eq::trans(cong_args(same, e, BitVec::toNat_zero(n)).trans(same_self(0)), h)))
+    }
 
     // Division of longer words with the same numbers in them.
-    theorem longer_quotient(n, m: ℕ, le: n <= m, u, v: BitVec(m), x, y: BitVec(n), p: u = x.resize(m), q: v = y.resize(m), pos: 0 < y.toNat()): u.div_nat(v) = x.udiv(y).resize(m) { map_eq(λ(k: ℕ) => BitVec::ofNat(k, n := m), _, _, cong_args(div, map_eq(BitVec::toNat, _, _, p).trans(BitVec::resize_toNat(n, m, le, x)), map_eq(BitVec::toNat, _, _, q).trans(BitVec::resize_toNat(n, m, le, y))).trans(BitVec::toNat_udiv(x, y, pos).symm)) }
+    theorem longer_quotient(
+        n, m: ℕ,
+        le: n <= m,
+        u, v: BitVec(m), x, y: BitVec(n),
+        p: u = x.resize(m),
+        q: v = y.resize(m),
+        pos: 0 < y.toNat(),
+    ): u.div_nat(v) = x.udiv(y).resize(m) {
+        map_eq(λ(k: ℕ) => BitVec::ofNat(k, n := m), _, _, cong_args(div, map_eq(BitVec::toNat, _, _, p).trans(BitVec::resize_toNat(n, m, le, x)), map_eq(BitVec::toNat, _, _, q).trans(BitVec::resize_toNat(n, m, le, y))).trans(BitVec::toNat_udiv(x, y, pos).symm))
+    }
 
-    theorem longer_remainder(n, m: ℕ, le: n <= m, u, v: BitVec(m), x, y: BitVec(n), p: u = x.resize(m), q: v = y.resize(m)): u.mod_nat(v) = x.urem(y).resize(m) { map_eq(λ(k: ℕ) => BitVec::ofNat(k, n := m), _, _, cong_args(mod, map_eq(BitVec::toNat, _, _, p).trans(BitVec::resize_toNat(n, m, le, x)), map_eq(BitVec::toNat, _, _, q).trans(BitVec::resize_toNat(n, m, le, y))).trans(BitVec::toNat_urem(x, y).symm)) }
+    theorem longer_remainder(
+        n, m: ℕ,
+        le: n <= m,
+        u, v: BitVec(m), x, y: BitVec(n),
+        p: u = x.resize(m),
+        q: v = y.resize(m),
+    ): u.mod_nat(v) = x.urem(y).resize(m) {
+        map_eq(λ(k: ℕ) => BitVec::ofNat(k, n := m), _, _, cong_args(mod, map_eq(BitVec::toNat, _, _, p).trans(BitVec::resize_toNat(n, m, le, x)), map_eq(BitVec::toNat, _, _, q).trans(BitVec::resize_toNat(n, m, le, y))).trans(BitVec::toNat_urem(x, y).symm))
+    }
 
     // ## The operation of the processor
+
     fn long(wide: Bool) → Size { way(wide, Size::b64, Size::b32) }
 
     fn long_bits(wide: Bool) → ℕ { long(wide).bits() }
@@ -76,24 +101,25 @@ namespace Native {
     fn upper(sign: Sign, wide: Bool, x: Bits(long_bits(wide))) → Bits(long_bits(wide)) {
         match sign {
             unsigned => BitVec::ofNat(0),
-            signed => x.sshiftRight(long_bits(wide))
+            signed => x.sshiftRight(long_bits(wide)),
         }
     }
 
     // ## Two words in, two words out
+
     // An instruction that takes one word in register 0 and another one elsewhere, and leaves
     // its results in registers 0 and 2.
     inductive Paired {
         // The quotient, and the remainder.
         divide(sign: Sign, wide: Bool),
         // The lower half and the upper half of a product.
-        product
+        product,
     }
 
     fn is_wide(k: Paired) → Bool {
         match k {
             divide(_, wide) => wide,
-            product => true
+            product => true,
         }
     }
 
@@ -102,55 +128,69 @@ namespace Native {
     fn long_product({ n: ℕ }, x, y: Bits(n)) → Bits(2 * n) { Sign::unsigned.product(x, y) }
 
     // The half of a product that starts at bit `lo`.
-    fn product_half(sign: Sign, size: Size, x, y: Bits(size.bits()), lo: ℕ) → Bits(size.bits()) { sign.product(x, y).slice(lo, size.bits()) }
+    fn product_half(sign: Sign, size: Size, x, y: Bits(size.bits()), lo: ℕ) → Bits(size.bits()) {
+        sign.product(x, y).slice(lo, size.bits())
+    }
 
     fn first_result(k: Paired) → Bits(half_bits(k)) → Bits(half_bits(k)) → Bits(half_bits(k)) {
         match k {
             divide(sign, _) => λ x y => quotient_of(sign, x, y),
-            product => λ x y => product_half(Sign::unsigned, Size::b64, x, y, 0)
+            product => λ x y => product_half(Sign::unsigned, Size::b64, x, y, 0),
         }
     }
 
     fn second_result(k: Paired) → Bits(half_bits(k)) → Bits(half_bits(k)) → Bits(half_bits(k)) {
         match k {
             divide(sign, _) => λ x y => remainder_of(sign, x, y),
-            product => λ x y => high_half(x, y)
+            product => λ x y => high_half(x, y),
         }
     }
 
     fn Possible(k: Paired) → Bits(half_bits(k)) → Bits(half_bits(k)) → Sort {
         match k {
             divide(sign, _) => λ x y => CanDivide(sign, x, y),
-            product => λ _ _ => Unit
+            product => λ _ _ => Unit,
         }
     }
 
-    theorem product_fits(a, b, m: ℕ, some: 0 < m, h: a < m, g: b < m): mul(a, b) < mul(m, m) { le_trans(_, _, _, succ_mono_le(_, _, mul_le_mono_l(a, b, m, le_of_lt(_, _, g))), eq_subst_l(λ(k: ℕ) => k < mul(m, m), mul_comm(a, m), mul_lt_mono_l(m, a, m, some, h))) }
+    theorem product_fits(a, b, m: ℕ, some: 0 < m, h: a < m, g: b < m): mul(a, b) < mul(m, m) {
+        le_trans(_, _, _, succ_mono_le(_, _, mul_le_mono_l(a, b, m, le_of_lt(_, _, g))), eq_subst_l(λ(k: ℕ) => k < mul(m, m), mul_comm(a, m), mul_lt_mono_l(m, a, m, some, h)))
+    }
 
-    theorem product_whole({ n: ℕ }, x, y: Bits(n)): BitVec::toNat(long_product(x, y)) = mul(BitVec::toNat(x), BitVec::toNat(y)) {
+    theorem product_whole({ n: ℕ }, x, y: Bits(n)):
+        BitVec::toNat(long_product(x, y)) = mul(BitVec::toNat(x), BitVec::toNat(y))
+    {
         have twice_: n + n = 2 * n := by omega;
         have le: n <= 2 * n := by omega;
         let same_ := λ(z: Bits(n)) => BitVec::resize_toNat(n, 2 * n, le, z);
-        have small: mul(BitVec::toNat(x), BitVec::toNat(y)) < bv_limit(2 * n) := eq_subst_r(λ(k: ℕ) => mul(BitVec::toNat(x), BitVec::toNat(y)) < bv_limit(k), twice_, eq_subst_l(λ(k: ℕ) => mul(BitVec::toNat(x), BitVec::toNat(y)) < k, pow_add(2, n, n), product_fits(_, _, bv_limit(n), pow_two_pos(n), BitVec::toNat_lt_pow(x), BitVec::toNat_lt_pow(y))));
-        BitVec::toNat_mul_mod(_, _).trans(cong_args(λ(a: ℕ)(b: ℕ) => mod(mul(a, b), bv_limit(2 * n)), same_(x), same_(y)).trans(mod_of_lt(_, _, small)))
+        have small: mul(BitVec::toNat(x), BitVec::toNat(y)) < bv_limit(2 * n) :=
+            eq_subst_r(λ(k: ℕ) => mul(BitVec::toNat(x), BitVec::toNat(y)) < bv_limit(k), twice_, eq_subst_l(λ(k: ℕ) => mul(BitVec::toNat(x), BitVec::toNat(y)) < k, pow_add(2, n, n), product_fits(_, _, bv_limit(n), pow_two_pos(n), BitVec::toNat_lt_pow(x), BitVec::toNat_lt_pow(y))));
+        BitVec::toNat_mul_mod(_, _).trans(cong_args(λ(a: ℕ) (b: ℕ) => mod(mul(a, b), bv_limit(2 * n)), same_(x), same_(y)).trans(mod_of_lt(_, _, small)))
     }
 
     theorem upper_half({ n: ℕ }, x, y: Bits(n)): long_product(x, y).slice(n, n) = high_half(x, y) {
         have within_: min(n, 2 * n) = n := min_eq_l(n, 2 * n, by omega);
-        let shifted := map_eq(λ(k: ℕ) => long_product(x, y).shift_right(k).toNat(), _, _, within_).trans(BitVec::toNat_shift_right(2 * n, long_product(x, y), n));
+        let shifted :=
+            map_eq(λ(k: ℕ) => long_product(x, y).shift_right(k).toNat(), _, _, within_).trans(BitVec::toNat_shift_right(2 * n, long_product(x, y), n));
         map_eq(λ(k: ℕ) => BitVec::ofNat(k, n := n), _, _, shifted.trans(map_eq(λ(k: ℕ) => div(k, pow(2, n)), _, _, product_whole(x, y))))
     }
 
-    theorem product_high(size: Size, x, y: Bits(size.bits())): product_half(Sign::unsigned, size, x, y, size.bits()) = high_half(x, y) { upper_half(x, y) }
+    theorem product_high(size: Size, x, y: Bits(size.bits())):
+        product_half(Sign::unsigned, size, x, y, size.bits()) = high_half(x, y)
+    {
+        upper_half(x, y)
+    }
 
     fn size_of_(sign: Sign, { n: ℕ }, x: BitVec(n)) → BitVec(n) {
         match sign {
             unsigned => x,
-            signed => x.magnitude()
+            signed => x.magnitude(),
         }
     }
 
-    fn twice_of(sign: Sign, wide: Bool, x: Bits(long_bits(wide))) → Bits(long_bits(wide) + long_bits(wide)) { upper(sign, wide, x).append(x) }
+    fn twice_of(sign: Sign, wide: Bool, x: Bits(long_bits(wide))) → Bits(long_bits(wide) + long_bits(wide)) {
+        upper(sign, wide, x).append(x)
+    }
 
     fn between_(wide: Bool) → ℕ { (2 * long_bits(wide)) + 1 }
 
@@ -158,7 +198,9 @@ namespace Native {
 
     // ## Sizes and signs of longer words
 
-    theorem copies_times(s: Bool, h, p: ℕ, e: h + of_bit(s) = s.select(p, 0)): of_bit(s) = 0 ∧ mul(h, p) = 0 ∨ of_bit(s) = 1 ∧ mul(h, p) + p = mul(p, p) {
+    theorem copies_times(s: Bool, h, p: ℕ, e: h + of_bit(s) = s.select(p, 0)):
+        of_bit(s) = 0 ∧ mul(h, p) = 0 ∨ of_bit(s) = 1 ∧ mul(h, p) + p = mul(p, p)
+    {
         match s {
             true => {
                 have g: h + 1 = p := e;
@@ -175,13 +217,14 @@ namespace Native {
                     rw(z);
                     Refl()
                 }⟩)
-            }
+            },
         }
     }
 
     // What `append` holds, if nothing is lost.
     theorem append_toNat({ n: ℕ }, x, y: BitVec(n)): x.append(y).toNat() = mul(x.toNat(), bv_limit(n)) + y.toNat() {
-        have a: mul(Succ(x.toNat()), bv_limit(n)) <= mul(bv_limit(n), bv_limit(n)) := mul_le_mono_r(_, _, _, BitVec::toNat_lt_pow(x));
+        have a: mul(Succ(x.toNat()), bv_limit(n)) <= mul(bv_limit(n), bv_limit(n)) :=
+            mul_le_mono_r(_, _, _, BitVec::toNat_lt_pow(x));
         have b: bv_limit(n) + mul(x.toNat(), bv_limit(n)) = mul(Succ(x.toNat()), bv_limit(n)) := Refl();
         have c: bv_limit(n + n) = mul(bv_limit(n), bv_limit(n)) := pow_add(2, n, n);
         have d: y.toNat() < bv_limit(n) := BitVec::toNat_lt_pow(y);
@@ -193,8 +236,10 @@ namespace Native {
         let s := x.sign_bit();
         let high := Bits::sshiftRight(x, n);
         have all: min(n, n) = n := min_eq_l(n, n, le_refl(n));
-        have e: high = BitVec::tabulate(n, λ i => s) := BvDecide::only_sign(n, x, min(n, n), by omega).trans(BitVec::repeat_bit_tabulate(n, s));
-        have f: BitVec::toNat(high) + of_bit(s) = s.select(bv_limit(n), 0) := map_eq(λ(w: BitVec(n)) => w.toNat() + of_bit(s), _, _, e).trans(BitVec::copies_toNat(n, s));
+        have e: high = BitVec::tabulate(n, λ i => s) :=
+            BvDecide::only_sign(n, x, min(n, n), by omega).trans(BitVec::repeat_bit_tabulate(n, s));
+        have f: BitVec::toNat(high) + of_bit(s) = s.select(bv_limit(n), 0) :=
+            map_eq(λ(w: BitVec(n)) => w.toNat() + of_bit(s), _, _, e).trans(BitVec::copies_toNat(n, s));
         have c: bv_limit(n + n) = mul(bv_limit(n), bv_limit(n)) := pow_add(2, n, n);
         let g := copies_times(s, _, _, f);
         let h := append_toNat(high, x);
@@ -202,183 +247,258 @@ namespace Native {
     }
 
     // ## The words of a division, for any size
-    theorem size_kept({ n: ℕ }, sign: Sign, x: BitVec(n), m: ℕ, le: n <= m): sign.magnitude(m, x) = size_of_(sign, x).resize(m) {
+
+    theorem size_kept(
+        { n: ℕ }, sign: Sign, x: BitVec(n), m: ℕ,
+        le: n <= m,
+    ): sign.magnitude(m, x) = size_of_(sign, x).resize(m) {
         match sign {
             unsigned => Refl(),
-            signed => BitVec::magnitude_before_sresize(x, m, le)
+            signed => BitVec::magnitude_before_sresize(x, m, le),
         }
     }
 
-    theorem zero_is(n: ℕ): BitVec::ofNat(0, n := n).toNat() = 0 { nchain(map_eq(BitVec::toNat, _, _, BitVec::ofNat_zero(n)), BitVec::toNat_zero(n)) }
+    theorem zero_is(n: ℕ): BitVec::ofNat(0, n := n).toNat() = 0 {
+        nchain(map_eq(BitVec::toNat, _, _, BitVec::ofNat_zero(n)), BitVec::toNat_zero(n))
+    }
 
     // The number of twice the size that is divided.
     fn twice({ n: ℕ }, sign: Sign, x: BitVec(n)) → BitVec(n + n) {
-        BitVec::append(match sign {
-            unsigned => BitVec::ofNat(0),
-            signed => Bits::sshiftRight(x, n)
-        }, x)
+        BitVec::append(
+            match sign {
+                unsigned => BitVec::ofNat(0),
+                signed => Bits::sshiftRight(x, n),
+            },
+            x,
+        )
     }
 
-    theorem size_of_twice({ n: ℕ }, sign: Sign, x: BitVec(n), m: ℕ, le: n + n <= m): sign.magnitude(m, twice(sign, x)) = size_of_(sign, x).resize(m) {
+    theorem size_of_twice({ n: ℕ }, sign: Sign, x: BitVec(n), m: ℕ, le: n + n <= m):
+        sign.magnitude(m, twice(sign, x)) = size_of_(sign, x).resize(m)
+    {
         match sign {
-            unsigned => map_eq(λ(k: ℕ) => BitVec::ofNat(k, n := m), _, _, append_toNat(BitVec::ofNat(0), x).trans(map_eq(λ(k: ℕ) => mul(k, bv_limit(n)) + x.toNat(), _, _, zero_is(n)))),
+            unsigned =>
+                map_eq(λ(k: ℕ) => BitVec::ofNat(k, n := m), _, _, append_toNat(BitVec::ofNat(0), x).trans(map_eq(λ(k: ℕ) => mul(k, bv_limit(n)) + x.toNat(), _, _, zero_is(n)))),
             signed => {
                 have fits: n <= n + n := by omega;
                 BitVec::magnitude_before_sresize(_, m, le).trans(map_eq(λ(w: BitVec(n + n)) => w.magnitude().resize(m), _, _, sign_above(x)).trans(map_eq(λ(w: BitVec(n + n)) => w.resize(m), _, _, BitVec::magnitude_sresize(x, n + n, fits)).trans(BitVec::resize_widened(n, n + n, fits, _, m))))
-            }
+            },
         }
     }
 
     theorem fits_between(wide: Bool): long_bits(wide) <= between_(wide) {
         match wide {
             true => le_of_leb(64, 129, Refl()),
-            false => le_of_leb(32, 65, Refl())
+            false => le_of_leb(32, 65, Refl()),
         }
     }
 
     theorem twice_fits(wide: Bool): long_bits(wide) + long_bits(wide) <= between_(wide) {
         match wide {
             true => le_of_leb(128, 129, Refl()),
-            false => le_of_leb(64, 65, Refl())
+            false => le_of_leb(64, 65, Refl()),
         }
     }
 
-    theorem dividend_is(sign: Sign, wide: Bool, x: Bits(long_bits(wide))): sign.magnitude(between_(wide), twice_of(sign, wide, x)) = size_of_(sign, x).resize(between_(wide)) {
+    theorem dividend_is(sign: Sign, wide: Bool, x: Bits(long_bits(wide))):
+        sign.magnitude(between_(wide), twice_of(sign, wide, x)) = size_of_(sign, x).resize(between_(wide))
+    {
         match sign {
             unsigned => size_of_twice(Sign::unsigned, x, _, twice_fits(wide)),
-            signed => size_of_twice(Sign::signed, x, _, twice_fits(wide))
+            signed => size_of_twice(Sign::signed, x, _, twice_fits(wide)),
         }
     }
 
-    theorem divisor_is(sign: Sign, wide: Bool, y: Bits(long_bits(wide))): sign.magnitude(between_(wide), y) = size_of_(sign, y).resize(between_(wide)) { size_kept(sign, y, _, fits_between(wide)) }
+    theorem divisor_is(sign: Sign, wide: Bool, y: Bits(long_bits(wide))):
+        sign.magnitude(between_(wide), y) = size_of_(sign, y).resize(between_(wide))
+    {
+        size_kept(sign, y, _, fits_between(wide))
+    }
 
-    fn mixed_signs(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))) → Bool { bne(Sign::negative(twice_of(sign, wide, x), sign), Sign::negative(y, sign)) }
+    fn mixed_signs(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))) → Bool {
+        bne(Sign::negative(twice_of(sign, wide, x), sign), Sign::negative(y, sign))
+    }
 
     // The quotient and the remainder, before they are cut to size.
-    fn long_quotient(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))) → Bits(between_(wide)) { Scalar::negateIf(mixed_signs(sign, wide, x, y), sign.magnitude(between_(wide), twice_of(sign, wide, x)).div_nat(sign.magnitude(between_(wide), y))) }
+    fn long_quotient(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))) → Bits(between_(wide)) {
+        Scalar::negateIf(mixed_signs(sign, wide, x, y), sign.magnitude(between_(wide), twice_of(sign, wide, x)).div_nat(sign.magnitude(between_(wide), y)))
+    }
 
-    fn long_remainder(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))) → Bits(between_(wide)) { Scalar::negateIf(Sign::negative(twice_of(sign, wide, x), sign), sign.magnitude(between_(wide), twice_of(sign, wide, x)).mod_nat(sign.magnitude(between_(wide), y))) }
+    fn long_remainder(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))) → Bits(between_(wide)) {
+        Scalar::negateIf(Sign::negative(twice_of(sign, wide, x), sign), sign.magnitude(between_(wide), twice_of(sign, wide, x)).mod_nat(sign.magnitude(between_(wide), y)))
+    }
 
-    theorem quotient_is(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), pos: 0 < size_of_(sign, y).toNat()): long_quotient(sign, wide, x, y) = Scalar::negateIf(mixed_signs(sign, wide, x, y), size_of_(sign, x).udiv(size_of_(sign, y)).resize(between_(wide))) { map_eq(λ(q: Bits(between_(wide))) => Scalar::negateIf(mixed_signs(sign, wide, x, y), q), _, _, longer_quotient(long_bits(wide), between_(wide), fits_between(wide), _, _, size_of_(sign, x), size_of_(sign, y), dividend_is(sign, wide, x), divisor_is(sign, wide, y), pos)) }
+    theorem quotient_is(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), pos: 0 < size_of_(sign, y).toNat()):
+        long_quotient(sign, wide, x, y) = Scalar::negateIf(mixed_signs(sign, wide, x, y), size_of_(sign, x).udiv(size_of_(sign, y)).resize(between_(wide)))
+    {
+        map_eq(λ(q: Bits(between_(wide))) => Scalar::negateIf(mixed_signs(sign, wide, x, y), q), _, _, longer_quotient(long_bits(wide), between_(wide), fits_between(wide), _, _, size_of_(sign, x), size_of_(sign, y), dividend_is(sign, wide, x), divisor_is(sign, wide, y), pos))
+    }
 
-    theorem remainder_is(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))): long_remainder(sign, wide, x, y) = Scalar::negateIf(Sign::negative(twice_of(sign, wide, x), sign), size_of_(sign, x).urem(size_of_(sign, y)).resize(between_(wide))) { map_eq(λ(q: Bits(between_(wide))) => Scalar::negateIf(Sign::negative(twice_of(sign, wide, x), sign), q), _, _, longer_remainder(long_bits(wide), between_(wide), fits_between(wide), _, _, size_of_(sign, x), size_of_(sign, y), dividend_is(sign, wide, x), divisor_is(sign, wide, y))) }
+    theorem remainder_is(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))):
+        long_remainder(sign, wide, x, y) = Scalar::negateIf(Sign::negative(twice_of(sign, wide, x), sign), size_of_(sign, x).urem(size_of_(sign, y)).resize(between_(wide)))
+    {
+        map_eq(λ(q: Bits(between_(wide))) => Scalar::negateIf(Sign::negative(twice_of(sign, wide, x), sign), q), _, _, longer_remainder(long_bits(wide), between_(wide), fits_between(wide), _, _, size_of_(sign, x), size_of_(sign, y), dividend_is(sign, wide, x), divisor_is(sign, wide, y)))
+    }
 
     // Cutting forgets how the number was made longer before its sign was changed.
-    theorem cut_size({ n: ℕ }, c: Bool, q: BitVec(n), m: ℕ, le: n <= m): Bits::zext(n, Scalar::negateIf(c, q.resize(m))) = c.select(q.neg(), q) {
+    theorem cut_size({ n: ℕ }, c: Bool, q: BitVec(n), m: ℕ, le: n <= m):
+        Bits::zext(n, Scalar::negateIf(c, q.resize(m))) = c.select(q.neg(), q)
+    {
         match c {
             true => {
-                have z: BitVec::zero(n := n).resize(m) = BitVec::zero := BitVec::toNat_inj(_, _, nchain(BitVec::resize_toNat(n, m, le, _), nchain(BitVec::toNat_zero(n), nflip(BitVec::toNat_zero(m)))));
+                have z: BitVec::zero(n := n).resize(m) = BitVec::zero :=
+                    BitVec::toNat_inj(_, _, nchain(BitVec::resize_toNat(n, m, le, _), nchain(BitVec::toNat_zero(n), nflip(BitVec::toNat_zero(m)))));
                 Eq::trans(map_eq(λ(w: BitVec(m)) => w.sub(q.resize(m)).resize(n), _, _, z), BitVec::resize_sub(n, m, le, BitVec::zero, q))
             },
-            false => BitVec::resize_round_trip(n, m, le, q)
+            false => BitVec::resize_round_trip(n, m, le, q),
         }
     }
 
     theorem differs(a, b: Bool): bne(a, b) = a.xor(b) {
         match (a, b) {
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem sign_of_twice({ n: ℕ }, x: BitVec(n)): twice(Sign::signed, x).sign_bit() = x.sign_bit() { map_eq(BitVec::sign_bit, _, _, sign_above(x)).trans(BitVec::sign_bit_sresize(x, n + n, by omega)) }
+    theorem sign_of_twice({ n: ℕ }, x: BitVec(n)): twice(Sign::signed, x).sign_bit() = x.sign_bit() {
+        map_eq(BitVec::sign_bit, _, _, sign_above(x)).trans(BitVec::sign_bit_sresize(x, n + n, by omega))
+    }
 
-    theorem mixed_is(wide: Bool, x, y: Bits(long_bits(wide))): mixed_signs(Sign::signed, wide, x, y) = x.sign_bit().xor(y.sign_bit()) { differs(_, _).trans(map_eq(λ(s: Bool) => s.xor(y.sign_bit()), _, _, sign_of_twice(x))) }
+    theorem mixed_is(wide: Bool, x, y: Bits(long_bits(wide))):
+        mixed_signs(Sign::signed, wide, x, y) = x.sign_bit().xor(y.sign_bit())
+    {
+        differs(_, _).trans(map_eq(λ(s: Bool) => s.xor(y.sign_bit()), _, _, sign_of_twice(x)))
+    }
 
     // Cut to size, with the sign that the language gives it.
-    theorem quotient_cut(sign: Sign, wide: Bool, x, y, q: Bits(long_bits(wide))): Bits::zext(long_bits(wide), Scalar::negateIf(mixed_signs(sign, wide, x, y), q.resize(between_(wide)))) = match sign {
+    theorem quotient_cut(
+        sign: Sign, wide: Bool, x, y, q: Bits(long_bits(wide)),
+    ): Bits::zext(long_bits(wide), Scalar::negateIf(mixed_signs(sign, wide, x, y), q.resize(between_(wide)))) = match sign {
         unsigned => q,
-        signed => x.sign_bit().xor(y.sign_bit()).select(q.neg(), q)
+        signed => x.sign_bit().xor(y.sign_bit()).select(q.neg(), q),
     } {
         match sign {
             unsigned => cut_size(false, q, _, fits_between(wide)),
-            signed => cut_size(_, q, _, fits_between(wide)).trans(map_eq(λ(c: Bool) => c.select(q.neg(), q), _, _, mixed_is(wide, x, y)))
+            signed =>
+                cut_size(_, q, _, fits_between(wide)).trans(map_eq(λ(c: Bool) => c.select(q.neg(), q), _, _, mixed_is(wide, x, y))),
         }
     }
 
-    theorem remainder_cut(sign: Sign, wide: Bool, x, r: Bits(long_bits(wide))): Bits::zext(long_bits(wide), Scalar::negateIf(Sign::negative(twice_of(sign, wide, x), sign), r.resize(between_(wide)))) = match sign {
+    theorem remainder_cut(
+        sign: Sign, wide: Bool, x, r: Bits(long_bits(wide)),
+    ): Bits::zext(long_bits(wide), Scalar::negateIf(Sign::negative(twice_of(sign, wide, x), sign), r.resize(between_(wide)))) = match sign {
         unsigned => r,
-        signed => x.sign_bit().select(r.neg(), r)
+        signed => x.sign_bit().select(r.neg(), r),
     } {
         match sign {
             unsigned => cut_size(false, r, _, fits_between(wide)),
-            signed => cut_size(_, r, _, fits_between(wide)).trans(map_eq(λ(c: Bool) => c.select(r.neg(), r), _, _, sign_of_twice(x)))
+            signed =>
+                cut_size(_, r, _, fits_between(wide)).trans(map_eq(λ(c: Bool) => c.select(r.neg(), r), _, _, sign_of_twice(x))),
         }
     }
 
-    theorem quotient_right(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), pos: 0 < size_of_(sign, y).toNat()): Bits::zext(long_bits(wide), long_quotient(sign, wide, x, y)) = quotient_of(sign, x, y) {
+    theorem quotient_right(
+        sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)),
+        pos: 0 < size_of_(sign, y).toNat(),
+    ): Bits::zext(long_bits(wide), long_quotient(sign, wide, x, y)) = quotient_of(sign, x, y) {
         map_eq(λ(q: Bits(between_(wide))) => Bits::zext(long_bits(wide), q), _, _, quotient_is(sign, wide, x, y, pos)).trans(quotient_cut(sign, wide, x, y, _).trans(match sign {
             unsigned => Refl(),
-            signed => Refl()
+            signed => Refl(),
         }))
     }
 
-    theorem remainder_right(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))): Bits::zext(long_bits(wide), long_remainder(sign, wide, x, y)) = remainder_of(sign, x, y) {
+    theorem remainder_right(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide))):
+        Bits::zext(long_bits(wide), long_remainder(sign, wide, x, y)) = remainder_of(sign, x, y)
+    {
         map_eq(λ(q: Bits(between_(wide))) => Bits::zext(long_bits(wide), q), _, _, remainder_is(sign, wide, x, y)).trans(remainder_cut(sign, wide, x, _).trans(match sign {
             unsigned => Refl(),
-            signed => Refl()
+            signed => Refl(),
         }))
     }
 
     // ## The quotient fits
+
     theorem two_or_more(y: ℕ, pos: 0 < y, h: y = 1 → Empty): 2 <= y {
         match y {
             0 => false_elim(below_zero(0, pos)),
             y + 1 => match y {
                 0 => false_elim(h(Refl())),
-                y + 1 => by omega
-            }
+                y + 1 => by omega,
+            },
         }
     }
 
-    theorem smaller_quotient(x, y: ℕ, some: 0 < x, more: 2 <= y): div(x, y) < x { div_lt_of_lt_mul(x, y, x, lt_cast(_, _, _, _, mul_comm(x, 1).trans(mul_left_one(x)), mul_comm(x, y), mul_lt_mono_l(x, 1, y, some, more))) }
+    theorem smaller_quotient(x, y: ℕ, some: 0 < x, more: 2 <= y): div(x, y) < x {
+        div_lt_of_lt_mul(x, y, x, lt_cast(_, _, _, _, mul_comm(x, 1).trans(mul_left_one(x)), mul_comm(x, y), mul_lt_mono_l(x, 1, y, some, more)))
+    }
 
-    fn small_enough({ n: ℕ }, x, y, q: BitVec(n)) → Bool { q.unsigned_lt_bit(x).or(x.eq_bit(BitVec::zero).or(y.eq_bit(BitVec::ofNat(1)))) }
+    fn small_enough({ n: ℕ }, x, y, q: BitVec(n)) → Bool {
+        q.unsigned_lt_bit(x).or(x.eq_bit(BitVec::zero).or(y.eq_bit(BitVec::ofNat(1))))
+    }
 
     theorem or_second(a, b: Bool, h: b = true): a.or(b) = true {
         match a {
             true => Refl(),
-            false => h
+            false => h,
         }
     }
 
     theorem or_first(a, b: Bool, h: a = true): a.or(b) = true { map_eq(λ(a: Bool) => a.or(b), _, _, h) }
 
-    theorem quotient_small({ n: Nat }, x, y: BitVec(n), pos: 0 < y.toNat(), one: BitVec::ofNat(1, n := n).toNat() = 1): small_enough(x, y, x.udiv(y)) {
+    theorem quotient_small(
+        { n: Nat }, x, y: BitVec(n),
+        pos: 0 < y.toNat(), one: BitVec::ofNat(1, n := n).toNat() = 1,
+    ): small_enough(x, y, x.udiv(y)) {
         match bool_dec(x.eq_bit(BitVec::zero)) {
             Inl(h) => or_second(_, _, or_first(_, _, h)),
             Inr(h) => match bool_dec(y.eq_bit(BitVec::ofNat(1))) {
                 Inl(g) => or_second(_, _, or_second(_, _, g)),
-                Inr(g) => or_first(_, _, leb_true(_, _, eq_subst_l(λ k => k < x.toNat(), BitVec::toNat_udiv(x, y, pos), smaller_quotient(_, _, positive(x, h), two_or_more(_, pos, λ e => impossible_tf(Eq::trans(cong_args(same, e, one).trans(same_self(1)), g)))))))
-            }
+                Inr(g) =>
+                    or_first(_, _, leb_true(_, _, eq_subst_l(λ k => k < x.toNat(), BitVec::toNat_udiv(x, y, pos), smaller_quotient(_, _, positive(x, h), two_or_more(_, pos, λ e => impossible_tf(Eq::trans(cong_args(same, e, one).trans(same_self(1)), g))))))),
+            },
         }
     }
 
-    theorem not_larger({ n: ℕ }, x, y: BitVec(n), pos: 0 < y.toNat()): x.unsigned_lt_bit(x.udiv(y)) = false { leb_false(_, _, below_next_le(_, _, eq_subst_l(λ k => k <= x.toNat(), BitVec::toNat_udiv(x, y, pos), div_le(_, _)))) }
+    theorem not_larger({ n: ℕ }, x, y: BitVec(n), pos: 0 < y.toNat()): x.unsigned_lt_bit(x.udiv(y)) = false {
+        leb_false(_, _, below_next_le(_, _, eq_subst_l(λ k => k <= x.toNat(), BitVec::toNat_udiv(x, y, pos), div_le(_, _))))
+    }
 
     theorem same_word({ n: ℕ }, x, y: BitVec(n), h: x = y): bne(x, y) = false {
         rw(h);
         map_eq(Bool::not, _, _, same_self(y.toNat()))
     }
 
-    theorem no_overflow_u(wide: Bool, x, y, q: Bits(long_bits(wide))): Sign::unsigned.overflows(long_bits(wide), Scalar::negateIf(mixed_signs(Sign::unsigned, wide, x, y), q.resize(between_(wide)))) = false { same_word(_, _, map_eq(λ(w: Bits(long_bits(wide))) => w.resize(between_(wide)), _, _, BitVec::resize_round_trip(_, _, fits_between(wide), q))) }
+    theorem no_overflow_u(wide: Bool, x, y, q: Bits(long_bits(wide))):
+        Sign::unsigned.overflows(long_bits(wide), Scalar::negateIf(mixed_signs(Sign::unsigned, wide, x, y), q.resize(between_(wide)))) = false
+    {
+        same_word(_, _, map_eq(λ(w: Bits(long_bits(wide))) => w.resize(between_(wide)), _, _, BitVec::resize_round_trip(_, _, fits_between(wide), q)))
+    }
 
-    theorem fits_signed({ n: ℕ }, c: Bool, q: BitVec(n), m: ℕ, le: n <= m, h: q.toNat() + q.toNat() < bv_limit(n) + of_bit(c)): Sign::signed.overflows(n, Scalar::negateIf(c, q.resize(m))) = false { same_word(_, _, map_eq(λ(w: BitVec(n)) => w.sresize(m), _, _, cut_size(c, q, m, le)).trans(BitVec::sresize_signed(c, q, m, le, h))) }
+    theorem fits_signed(
+        { n: ℕ }, c: Bool, q: BitVec(n), m: ℕ,
+        le: n <= m,
+        h: q.toNat() + q.toNat() < bv_limit(n) + of_bit(c),
+    ): Sign::signed.overflows(n, Scalar::negateIf(c, q.resize(m))) = false {
+        same_word(_, _, map_eq(λ(w: BitVec(n)) => w.sresize(m), _, _, cut_size(c, q, m, le)).trans(BitVec::sresize_signed(c, q, m, le, h)))
+    }
 
     theorem one_of(a, b: Bool, h: a.or(b) = true): a = true ∨ b = true {
         match a {
             true => Inl(Refl()),
-            false => Inr(h)
+            false => Inr(h),
         }
     }
 
     theorem not_both(a, b: Bool, h: a.and(b) = false): a = false ∨ b = false {
         match a {
             true => Inr(h),
-            false => Inl(Refl())
+            false => Inl(Refl()),
         }
     }
 
-    theorem lowest(n: ℕ, some: 0 < n): BitVec::one(n := n).shift_left(sub(n, 1)).toNat() + BitVec::one(n := n).shift_left(sub(n, 1)).toNat() = bv_limit(n) {
+    theorem lowest(n: ℕ, some: 0 < n):
+        BitVec::one(n := n).shift_left(sub(n, 1)).toNat() + BitVec::one(n := n).shift_left(sub(n, 1)).toNat() = bv_limit(n)
+    {
         match n generalizing (some) {
             0 => false_elim(below_zero(0, some)),
             k + 1 => {
@@ -393,9 +513,10 @@ namespace Native {
                     have lt: mul(bv_limit(k), BitVec::one(n := Succ(k)).toNat()) < bv_limit(Succ(k)) := by omega;
                     lt
                 }).trans(e);
-                have r: BitVec::one(n := Succ(k)).shift_left(k).toNat() + BitVec::one(n := Succ(k)).shift_left(k).toNat() = bv_limit(Succ(k)) := by omega;
+                have r: BitVec::one(n := Succ(k)).shift_left(k).toNat() + BitVec::one(n := Succ(k)).shift_left(k).toNat() = bv_limit(Succ(k)) :=
+                    by omega;
                 r
-            }
+            },
         }
     }
 
@@ -404,29 +525,37 @@ namespace Native {
             (true, true) => Inl(Refl()),
             (true, false) => Inr(Refl()),
             (false, true) => Inr(Refl()),
-            (false, false) => Inl(Refl())
+            (false, false) => Inl(Refl()),
         }
     }
 
     theorem two_values(n: ℕ, some: 0 < n): 2 <= bv_limit(n) { pow_le_pow_r(2, 1, n, self_succ(1), some) }
 
     // Half of the range is reached only by the lowest number over one, and then the signs differ.
-    theorem quotient_bound({ n: ℕ }, some: 0 < n, x, y, q: BitVec(n), le: x.magnitude().unsigned_lt_bit(q) = false, small: small_enough(x.magnitude(), y.magnitude(), q) = true, fits: too_big(x, y) = false): q.toNat() + q.toNat() < bv_limit(n) + of_bit(x.sign_bit().xor(y.sign_bit())) {
+    theorem quotient_bound(
+        { n: ℕ },
+        some: 0 < n,
+        x, y, q: BitVec(n),
+        le: x.magnitude().unsigned_lt_bit(q) = false,
+        small: small_enough(x.magnitude(), y.magnitude(), q) = true,
+        fits: too_big(x, y) = false,
+    ): q.toNat() + q.toNat() < bv_limit(n) + of_bit(x.sign_bit().xor(y.sign_bit())) {
         have two: 2 <= bv_limit(n) := two_values(n, some);
         let low := lowest(n, some);
-        have ones: BitVec::zero(n := n).complement().toNat() + (BitVec::zero(n := n).toNat() + 1) = bv_limit(n) := BitVec::complement_toNat_add(n, BitVec::zero);
+        have ones: BitVec::zero(n := n).complement().toNat() + (BitVec::zero(n := n).toNat() + 1) = bv_limit(n) :=
+            BitVec::complement_toNat_add(n, BitVec::zero);
         have none: BitVec::zero(n := n).toNat() = 0 := BitVec::toNat_zero(n);
         have top: q.toNat() <= x.magnitude().toNat() := le_of_not_lt(_, _, not_le_of_leb(_, _, le));
         have cases: q.toNat() < x.magnitude().toNat() ∨ x.magnitude().toNat() = 0 ∨ y.magnitude().toNat() = 1 := match one_of(_, _, small) {
             Inl(h) => Inl(le_of_leb(_, _, h)),
             Inr(h) => match one_of(_, _, h) {
                 Inl(h) => Inr(Inl(same_sound(_, _, h).trans(none))),
-                Inr(h) => Inr(Inr(same_sound(_, _, h).trans(BitVec::toNat_ofNat(n, 1, two))))
-            }
+                Inr(h) => Inr(Inr(same_sound(_, _, h).trans(BitVec::toNat_ofNat(n, 1, two)))),
+            },
         };
         have away: (x.toNat() + x.toNat() = bv_limit(n) → Empty) ∨ (y.toNat() + 1 = bv_limit(n) → Empty) := match not_both(_, _, fits) {
             Inl(h) => Inl(λ e => ne_of_same(_, _, h, by omega)),
-            Inr(h) => Inr(λ e => ne_of_same(_, _, h, by omega))
+            Inr(h) => Inr(λ e => ne_of_same(_, _, h, by omega)),
         };
         let c := same_or_mixed(x.sign_bit(), y.sign_bit());
         by omega
@@ -435,11 +564,18 @@ namespace Native {
     theorem some_bits(wide: Bool): 0 < long_bits(wide) {
         match wide {
             true => le_of_leb(1, 64, Refl()),
-            false => le_of_leb(1, 32, Refl())
+            false => le_of_leb(1, 32, Refl()),
         }
     }
 
-    theorem no_overflow_s(wide: Bool, x, y, q: Bits(long_bits(wide)), le: x.magnitude().unsigned_lt_bit(q) = false, small: small_enough(x.magnitude(), y.magnitude(), q), fits: too_big(x, y) = false): Sign::signed.overflows(long_bits(wide), Scalar::negateIf(mixed_signs(Sign::signed, wide, x, y), q.resize(between_(wide)))) = false {
+    theorem no_overflow_s(
+        wide: Bool, x, y, q: Bits(long_bits(wide)),
+        le: x.magnitude().unsigned_lt_bit(q) = false,
+        small: small_enough(x.magnitude(), y.magnitude(), q),
+        fits: too_big(x, y) = false,
+    ):
+        Sign::signed.overflows(long_bits(wide), Scalar::negateIf(mixed_signs(Sign::signed, wide, x, y), q.resize(between_(wide)))) = false
+    {
         have bound: BitVec::toNat(q) + BitVec::toNat(q) < bv_limit(long_bits(wide)) + of_bit(mixed_signs(Sign::signed, wide, x, y)) := {
             rw(mixed_is(wide, x, y));
             quotient_bound(some_bits(wide), x, y, q, le, small, fits)
@@ -453,15 +589,15 @@ namespace Native {
             Inr(⟨p, q⟩) => match (a, b) {
                 (0, _) => false_elim(below_zero(0, p)),
                 (_, 0) => false_elim(below_zero(0, q)),
-                (_ + 1, _ + 1) => Refl()
-            }
+                (_ + 1, _ + 1) => Refl(),
+            },
         }
     }
 
     theorem size_zero({ n: ℕ }, y: BitVec(n)): y.magnitude().eq_bit(BitVec::zero) = y.eq_bit(BitVec::zero) {
         have h: y.magnitude().toNat() = y.toNat() ∨ 0 < y.magnitude().toNat() ∧ 0 < y.toNat() := match lt_or_ge(0, y.toNat()) {
             Inl(h) => Inr(⟨by omega, h⟩),
-            Inr(h) => Inl(by omega)
+            Inr(h) => Inl(by omega),
         };
         have r: same(y.magnitude().toNat(), BitVec::zero(n := n).toNat()) = same(y.toNat(), BitVec::zero(n := n).toNat()) := {
             rw(BitVec::toNat_zero(n));
@@ -470,39 +606,58 @@ namespace Native {
         r
     }
 
-    theorem magnitude_zero(wide: Bool, y: Bits(long_bits(wide))): y.magnitude().eq_bit(BitVec::zero) = y.eq_bit(BitVec::zero) { size_zero(y) }
+    theorem magnitude_zero(wide: Bool, y: Bits(long_bits(wide))):
+        y.magnitude().eq_bit(BitVec::zero) = y.eq_bit(BitVec::zero)
+    {
+        size_zero(y)
+    }
 
     theorem one_is(wide: Bool): BitVec::ofNat(1, n := long_bits(wide)).toNat() = 1 {
         match wide {
             true => Refl(),
-            false => Refl()
+            false => Refl(),
         }
     }
 
-    theorem divisor_there(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), can: CanDivide(sign, x, y)): 0 < size_of_(sign, y).toNat() {
+    theorem divisor_there(
+        sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)),
+        can: CanDivide(sign, x, y),
+    ): 0 < size_of_(sign, y).toNat() {
         match sign {
             unsigned => positive(y, can),
-            signed => positive(_, magnitude_zero(wide, y).trans(can.fst))
+            signed => positive(_, magnitude_zero(wide, y).trans(can.fst)),
         }
     }
 
-    theorem cut_fits(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), can: CanDivide(sign, x, y), pos: 0 < size_of_(sign, y).toNat()): sign.overflows(long_bits(wide), Scalar::negateIf(mixed_signs(sign, wide, x, y), size_of_(sign, x).udiv(size_of_(sign, y)).resize(between_(wide)))) = false {
+    theorem cut_fits(
+        sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)),
+        can: CanDivide(sign, x, y),
+        pos: 0 < size_of_(sign, y).toNat(),
+    ):
+        sign.overflows(long_bits(wide), Scalar::negateIf(mixed_signs(sign, wide, x, y), size_of_(sign, x).udiv(size_of_(sign, y)).resize(between_(wide)))) = false
+    {
         match sign {
             unsigned => no_overflow_u(wide, x, y, _),
-            signed => no_overflow_s(wide, x, y, _, not_larger(_, _, pos), quotient_small(_, _, pos, one_is(wide)), can.snd)
+            signed =>
+                no_overflow_s(wide, x, y, _, not_larger(_, _, pos), quotient_small(_, _, pos, one_is(wide)), can.snd),
         }
     }
 
-    theorem quotient_fits(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), can: CanDivide(sign, x, y)): sign.overflows(long_bits(wide), long_quotient(sign, wide, x, y)) = false {
+    theorem quotient_fits(
+        sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)),
+        can: CanDivide(sign, x, y),
+    ): sign.overflows(long_bits(wide), long_quotient(sign, wide, x, y)) = false {
         let pos := divisor_there(sign, wide, x, y, can);
         map_eq(λ(q: Bits(between_(wide))) => sign.overflows(long_bits(wide), q), _, _, quotient_is(sign, wide, x, y, pos)).trans(cut_fits(sign, wide, x, y, can, pos))
     }
 
     // A result of these sizes is all there is to see of the word it was put in.
-    theorem low_merged(wide: Bool, old: Bits(64), x: Bits(long_bits(wide))): Act::low(long(wide), Act::merged(long(wide), old, x)) = x {
+    theorem low_merged(wide: Bool, old: Bits(64), x: Bits(long_bits(wide))):
+        Act::low(long(wide), Act::merged(long(wide), old, x)) = x
+    {
         match wide {
             true => Refl(),
-            false => by bv_decide
+            false => by bv_decide,
         }
     }
 }

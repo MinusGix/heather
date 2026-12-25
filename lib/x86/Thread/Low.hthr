@@ -16,7 +16,9 @@ theorem same_width(x: Linear): Bits::zext(64, x) = x { BitVec::ofNat_toNat(x) }
 
 theorem unshifted(x: Bits(64)): x << 0 = x { by bv_decide }
 
-theorem same_width_twice(x: Linear): Bits::zext(64, Bits::zext(64, x)) = x { same_width(Bits::zext(64, x)).trans(same_width(x)) }
+theorem same_width_twice(x: Linear): Bits::zext(64, Bits::zext(64, x)) = x {
+    same_width(Bits::zext(64, x)).trans(same_width(x))
+}
 
 namespace Low {
     theorem of_nat(la: Linear, h: Lt(la.toNat(), pow(2, 47))): Low(la) { leb_true(Succ(la.toNat()), pow(2, 47), h) }
@@ -30,9 +32,11 @@ namespace Low {
     theorem canonical_either(wide: Bool, la: Linear, h: Low(la)): Address::canonicalAt(if wide { 57 } else { 48 }, la) {
         match wide {
             true => canonical57(la, h),
-            false => canonical48(la, h)
+            false => canonical48(la, h),
         }
     }
 
-    theorem canonical(c: Cr4, la: Linear, h: Low(la)): Address::canonicalAt(c.linearBits(), la) { canonical_either(c.la57, la, h) }
+    theorem canonical(c: Cr4, la: Linear, h: Low(la)): Address::canonicalAt(c.linearBits(), la) {
+        canonical_either(c.la57, la, h)
+    }
 }

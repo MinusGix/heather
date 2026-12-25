@@ -23,51 +23,64 @@ import self::facts;
 namespace Native {
     namespace Optimize {
         // ## All arguments known
+
         fn pair_all<A, B>(a: Option<A>, b: Option<B>) → Option<A × B> {
             match a {
                 None => None,
                 Some(a) => match b {
                     None => None,
-                    Some(b) => Some((a, b))
-                }
+                    Some(b) => Some((a, b)),
+                },
             }
         }
 
-        theorem pair_all_right<A, B>(a: Option<A>, b: Option<B>, x: A, y: B): Agrees(a, x) → Agrees(b, y) → Agrees::<A × B>(pair_all(a, b), (x, y)) {
+        theorem pair_all_right<A, B>(a: Option<A>, b: Option<B>, x: A, y: B):
+            Agrees(a, x) → Agrees(b, y) → Agrees::<A × B>(pair_all(a, b), (x, y))
+        {
             match a {
                 None => λ _ _ => (),
                 Some(_) => match b {
                     None => λ _ _ => (),
-                    Some(_) => λ p q => both_same(p, q)
-                }
+                    Some(_) => λ p q => both_same(p, q),
+                },
             }
         }
 
         fn all_only(p: Property, us: List<Ty>) → Each(p, us) → Option<Vals(us)> {
             match us {
                 [] => λ _ => Some(()),
-                [u, .._] with (ih) => λ k => pair_all(p.only(u, k.fst), ih(k.snd))
+                [u, .._] with (ih) => λ k => pair_all(p.only(u, k.fst), ih(k.snd)),
             }
         }
 
-        theorem all_only_right(p: Property, us: List<Ty>): (k: Each(p, us)) → (v: Vals(us)) → EachIs(p, us, k, v) → Agrees(all_only(p, us)(k), v) {
+        theorem all_only_right(p: Property, us: List<Ty>):
+            (k: Each(p, us)) → (v: Vals(us)) → EachIs(p, us, k, v) → Agrees(all_only(p, us)(k), v)
+        {
             match us {
                 [] => λ _ _ _ => Refl(),
-                [u, .._] with (ih) => λ k v i => pair_all_right(_, _, v.fst, v.snd)(p.only_right(u, k.fst, v.fst, i.fst), ih(k.snd, v.snd, i.snd))
+                [u, .._] with (ih) =>
+                    λ k v i => pair_all_right(_, _, v.fst, v.snd)(p.only_right(u, k.fst, v.fst, i.fst), ih(k.snd, v.snd, i.snd)),
             }
         }
 
         // ## Tests of ranges
+
         fn decided(yes, no: Bool) → Option<Bool> { one_of(yes, Some(true), one_of(no, Some(false), None)) }
 
-        theorem decided_right(yes, no, b: Bool, i: yes = true → b = true, j: no = true → b = false): Agrees(decided(yes, no), b) { either_way(λ(o: Option<Bool>) => Agrees(o, b), _, _, _, i, λ _ => either_way(λ(o: Option<Bool>) => Agrees(o, b), _, _, _, j, λ _ => ())) }
+        theorem decided_right(
+            yes, no, b: Bool,
+            i: yes = true → b = true,
+            j: no = true → b = false,
+        ): Agrees(decided(yes, no), b) {
+            either_way(λ(o: Option<Bool>) => Agrees(o, b), _, _, _, i, λ _ => either_way(λ(o: Option<Bool>) => Agrees(o, b), _, _, _, j, λ _ => ()))
+        }
 
         fn compared(k: Compare, a, b: Range) → Option<Bool> {
             match k {
                 equal => decided(false, leb(Succ(a.hi), b.lo) || leb(Succ(b.hi), a.lo)),
                 below => decided(leb(Succ(a.hi), b.lo), leb(b.hi, a.lo)),
                 at_most => decided(leb(a.hi, b.lo), leb(Succ(b.hi), a.lo)),
-                signed_below => None
+                signed_below => None,
             }
         }
 
@@ -75,7 +88,11 @@ namespace Native {
 
         theorem yes_leb(a, b: ℕ, h: a <= b): leb(a, b) { leb_true(a, b, h) }
 
-        theorem compared_right(k: Compare, n: ℕ, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat())): Agrees(compared(k, a, b), compare_of(k, x, y)) {
+        theorem compared_right(
+            k: Compare, n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: Within(a, x.toNat()),
+            j: Within(b, y.toNat()),
+        ): Agrees(compared(k, a, b), compare_of(k, x, y)) {
             let i1 := i.fst;
             let i2 := i.snd;
             let j1 := j.fst;
@@ -90,46 +107,64 @@ namespace Native {
                         Inr(t) => {
                             let h := yes_le(_, _, t);
                             by omega
-                        }
+                        },
                     };
                     reflected_false(_, same_reflects(x.toNat(), y.toNat()), differ)
                 }),
-                below => decided_right(_, _, _, λ t => {
-                    let h := yes_le(_, _, t);
-                    yes_leb(_, _, by omega)
-                }, λ t => {
-                    let h := yes_le(_, _, t);
-                    no_le(_, _, by omega)
-                }),
-                at_most => decided_right(_, _, _, λ t => {
-                    let h := yes_le(_, _, t);
-                    yes_leb(_, _, by omega)
-                }, λ t => {
-                    let h := yes_le(_, _, t);
-                    no_le(_, _, by omega)
-                }),
-                signed_below => ()
+                below => decided_right(
+                    _,
+                    _,
+                    _,
+                    λ t => {
+                        let h := yes_le(_, _, t);
+                        yes_leb(_, _, by omega)
+                    },
+                    λ t => {
+                        let h := yes_le(_, _, t);
+                        no_le(_, _, by omega)
+                    },
+                ),
+                at_most => decided_right(
+                    _,
+                    _,
+                    _,
+                    λ t => {
+                        let h := yes_le(_, _, t);
+                        yes_leb(_, _, by omega)
+                    },
+                    λ t => {
+                        let h := yes_le(_, _, t);
+                        no_le(_, _, by omega)
+                    },
+                ),
+                signed_below => (),
             }
         }
 
         // ## Other operations
+
         fn chosen(c: Option<Bool>, a, b: Range) → Range {
             match c {
                 None => a.join(b),
-                Some(c) => one_of(c, a, b)
+                Some(c) => one_of(c, a, b),
             }
         }
 
-        theorem chosen_right(c: Option<Bool>, a, b: Range, n: ℕ, d: Bool, x, y: BitVec(n), h: Agrees(c, d), i: Within(a, x.toNat()), j: Within(b, y.toNat())): Within(chosen(c, a, b), d.select(x, y).toNat()) {
+        theorem chosen_right(
+            c: Option<Bool>, a, b: Range, n: ℕ, d: Bool, x, y: BitVec(n),
+            h: Agrees(c, d),
+            i: Within(a, x.toNat()),
+            j: Within(b, y.toNat()),
+        ): Within(chosen(c, a, b), d.select(x, y).toNat()) {
             match c {
                 None => match d {
                     true => join_right(a, b, _)(Inl(i)),
-                    false => join_right(a, b, _)(Inr(j))
+                    false => join_right(a, b, _)(Inr(j)),
                 },
                 Some(c) => match d {
                     true => carry(λ(c: Bool) => Within(one_of(c, a, b), x.toNat()), true, c, h, i),
-                    false => carry(λ(c: Bool) => Within(one_of(c, a, b), y.toNat()), false, c, h, j)
-                }
+                    false => carry(λ(c: Bool) => Within(one_of(c, a, b), y.toNat()), false, c, h, j),
+                },
             }
         }
 
@@ -141,13 +176,18 @@ namespace Native {
             by omega
         }
 
-        theorem resized_right(n, m: ℕ, a: Range, x: BitVec(n), i: Within(a, x.toNat())): Within(resized(m, a), x.resize(m).toNat()) { either_way(λ(r: Range) => Within(r, x.resize(m).toNat()), _, _, _, λ t => carry(λ(k: ℕ) => Within(a, k), _, _, same_number(n, m, x, le_trans(_, _, _, i.snd, yes_le(_, _, t))), i), λ _ => all_right(m, _)) }
+        theorem resized_right(
+            n, m: ℕ, a: Range, x: BitVec(n),
+            i: Within(a, x.toNat()),
+        ): Within(resized(m, a), x.resize(m).toNat()) {
+            either_way(λ(r: Range) => Within(r, x.resize(m).toNat()), _, _, _, λ t => carry(λ(k: ℕ) => Within(a, k), _, _, same_number(n, m, x, le_trans(_, _, _, i.snd, yes_le(_, _, t))), i), λ _ => all_right(m, _))
+        }
 
         theorem bit_word(n: ℕ, b: Bool): word_of(b, n := n).toNat() <= 1 {
             let known := Word::literal_known(n, of_bit(b));
             let small: of_bit(b) <= 1 := match b {
                 true => le_refl(1),
-                false => nonneg(1)
+                false => nonneg(1),
             };
             let any := BitVec::toNat_lt_pow(word_of(b, n := n));
             by omega
@@ -156,17 +196,25 @@ namespace Native {
         fn sized(l: Length) → Range {
             Range::mk(l.least, match l.most {
                 None => sub(pow(2, 64), 1),
-                Some(m) => m
+                Some(m) => m,
             })
         }
 
-        theorem sized_right(l: Length, n: ℕ, least: l.least <= n, most: at_most_some(n, l.most), small: n < pow(2, 64)): Within(sized(l), BitVec::ofNat(n, n := 64).toNat()) {
-            let go: (m: Option<ℕ>) → at_most_some(n, m) → Within(Range::mk(l.least, match m {
-                None => sub(pow(2, 64), 1),
-                Some(m) => m
-            }), n) := λ m => match m {
+        theorem sized_right(
+            l: Length, n: ℕ,
+            least: l.least <= n,
+            most: at_most_some(n, l.most),
+            small: n < pow(2, 64),
+        ): Within(sized(l), BitVec::ofNat(n, n := 64).toNat()) {
+            let go: (m: Option<ℕ>) → at_most_some(n, m) → Within(
+                Range::mk(l.least, match m {
+                    None => sub(pow(2, 64), 1),
+                    Some(m) => m,
+                }),
+                n,
+            ) := λ m => match m {
                 None => λ _ => (least, by omega),
-                Some(m) => λ i => (least, i)
+                Some(m) => λ i => (least, i),
             };
             carry(λ(k: ℕ) => Within(sized(l), k), _, _, BitVec::toNat_ofNat(64, n, small), go(l.most)(most))
         }
@@ -177,28 +225,37 @@ namespace Native {
         fn rest_length(l: Length, i: Range) → Length {
             Length::mk(sub(l.least, i.hi), match l.most {
                 None => None,
-                Some(m) => Some(sub(m, i.lo))
+                Some(m) => Some(sub(m, i.lo)),
             })
         }
 
-        theorem first_length_right<A>(xs: List<A>, i: Range, n: ℕ, h: Within(i, n), fits: n <= xs.len()): (i.lo <= xs.take(n).len()) × (xs.take(n).len() <= i.hi) { carry(λ(k: ℕ) => (i.lo <= k) × (k <= i.hi), _, _, len_take(xs, n, fits), h) }
+        theorem first_length_right<A>(
+            xs: List<A>, i: Range, n: ℕ,
+            h: Within(i, n),
+            fits: n <= xs.len(),
+        ): (i.lo <= xs.take(n).len()) × (xs.take(n).len() <= i.hi) {
+            carry(λ(k: ℕ) => (i.lo <= k) × (k <= i.hi), _, _, len_take(xs, n, fits), h)
+        }
 
         theorem rest_least(n, least, k, hi: ℕ, h: least <= n, g: k <= hi): sub(least, hi) <= sub(n, k) { by omega }
 
         theorem rest_most(n, m, k, lo: ℕ, h: n <= m, g: lo <= k): sub(n, k) <= sub(m, lo) { by omega }
 
-        theorem rest_length_right<A>(xs: List<A>, l: Length, i: Range, n: ℕ, least: l.least <= xs.len(), most: at_most_some(xs.len(), l.most), h: Within(i, n)): ((rest_length(l, i)).least <= xs.drop(n).len()) × at_most_some(xs.drop(n).len(), (rest_length(l, i)).most) {
+        theorem rest_length_right<A>(
+            xs: List<A>, l: Length, i: Range, n: ℕ, least: l.least <= xs.len(), most: at_most_some(xs.len(), l.most),
+            h: Within(i, n),
+        ): (rest_length(l, i).least <= xs.drop(n).len()) × at_most_some(xs.drop(n).len(), rest_length(l, i).most) {
             let lo := h.fst;
             let hi := h.snd;
             let is_: xs.drop(n).len() = sub(xs.len(), n) := len_drop(xs, n).trans(index_sub_is(xs.len(), n));
             let go: (m: Option<ℕ>) → at_most_some(xs.len(), m) → at_most_some(sub(xs.len(), n), match m {
                 None => None,
-                Some(m) => Some(sub(m, i.lo))
+                Some(m) => Some(sub(m, i.lo)),
             }) := λ m => match m {
                 None => λ _ => (),
-                Some(m) => λ most => rest_most(_, _, _, _, most, lo)
+                Some(m) => λ most => rest_most(_, _, _, _, most, lo),
             };
-            carry(λ(k: ℕ) => ((rest_length(l, i)).least <= k) × at_most_some(k, (rest_length(l, i)).most), _, _, is_, (rest_least(_, _, _, _, least, hi), go(l.most)(most)))
+            carry(λ(k: ℕ) => (rest_length(l, i).least <= k) × at_most_some(k, rest_length(l, i).most), _, _, is_, (rest_least(_, _, _, _, least, hi), go(l.most)(most)))
         }
 
         // What is known without knowing all arguments.
@@ -206,7 +263,7 @@ namespace Native {
         fn lanes_derived(n: ℕ, o: LaneOp) → Each(facts(), lanes_take(n, o)) → Fact(lanes_give(n, o)) {
             match o {
                 store_lanes(_) => λ a => a.fst,
-                _ => λ _ => no_fact(lanes_give(n, o))
+                _ => λ _ => no_fact(lanes_give(n, o)),
             }
         }
 
@@ -240,57 +297,79 @@ namespace Native {
                 peek(w) => λ _ => Range::all(bits(w)),
                 poke(_) => λ _ => no_fact(Ty::thing(Lent::memory)),
                 random => λ a => a.fst,
-                lanes(n, o) => lanes_derived(n, o)
+                lanes(n, o) => lanes_derived(n, o),
             }
         }
 
-        theorem lanes_derived_right(n: ℕ, o: LaneOp): (k: Each(facts(), lanes_take(n, o))) → (v: Vals(lanes_take(n, o))) → EachIs(facts(), lanes_take(n, o), k, v) → Lanes_fine(n, o)(v) → FactIs(lanes_give(n, o))(lanes_derived(n, o)(k), lanes_compute(n, o)(v)) {
+        theorem lanes_derived_right(n: ℕ, o: LaneOp):
+            (k: Each(facts(), lanes_take(n, o)))
+                → (v: Vals(lanes_take(n, o)))
+                → EachIs(facts(), lanes_take(n, o), k, v)
+                → Lanes_fine(n, o)(v)
+                → FactIs(lanes_give(n, o))(lanes_derived(n, o)(k), lanes_compute(n, o)(v))
+        {
             match o {
-                store_lanes(_) => λ a v i there => carry(λ(n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, lanes_stored(v.fst, v.snd.fst.toNat(), v.snd.snd.fst, there).symm, i.fst),
-                _ => λ _ _ _ _ => no_fact_right(lanes_give(n, o))(_)
+                store_lanes(_) =>
+                    λ a v i there => carry(λ(n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, lanes_stored(v.fst, v.snd.fst.toNat(), v.snd.snd.fst, there).symm, i.fst),
+                _ => λ _ _ _ _ => no_fact_right(lanes_give(n, o))(_),
             }
         }
 
-        theorem derived_right(o: Op): (k: Each(facts(), takes(o))) → (v: Vals(takes(o))) → EachIs(facts(), takes(o), k, v) → Fine(o)(v) → FactIs(gives(o))(derived(o)(k), compute(o)(v)) {
+        theorem derived_right(o: Op):
+            (k: Each(facts(), takes(o)))
+                → (v: Vals(takes(o)))
+                → EachIs(facts(), takes(o), k, v)
+                → Fine(o)(v)
+                → FactIs(gives(o))(derived(o)(k), compute(o)(v))
+        {
             match o {
                 word(w, x) => λ _ _ _ _ => all_right(bits(w), x),
                 flag(_) => λ _ _ _ _ => (),
                 data(_, _) => λ _ _ _ _ => (nonneg(_), ()),
-                arith(k, w) => λ a v i _ => arith_within(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst),
+                arith(k, w) =>
+                    λ a v i _ => arith_within(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst),
                 unary(k, w) => λ a v i _ => unary_within(k, bits(w), a.fst, v.fst, i.fst),
-                compare(k, w) => λ a v i _ => compared_right(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst),
-                shift(k, w) => λ a v i _ => shift_within(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst),
-                divide(k, w) => λ a v i f => divide_within(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst)(f),
+                compare(k, w) =>
+                    λ a v i _ => compared_right(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst),
+                shift(k, w) =>
+                    λ a v i _ => shift_within(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst),
+                divide(k, w) =>
+                    λ a v i f => divide_within(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst)(f),
                 high_product => λ _ _ _ _ => all_right(64, _),
                 logic(_) => λ _ _ _ _ => (),
                 invert => λ _ _ _ _ => (),
-                select(w) => λ a v i _ => chosen_right(a.fst, a.snd.fst, a.snd.snd.fst, bits(w), v.fst, v.snd.fst, v.snd.snd.fst, i.fst, i.snd.fst, i.snd.snd.fst),
+                select(w) =>
+                    λ a v i _ => chosen_right(a.fst, a.snd.fst, a.snd.snd.fst, bits(w), v.fst, v.snd.fst, v.snd.snd.fst, i.fst, i.snd.fst, i.snd.snd.fst),
                 resize(n, w) => λ a v i _ => resized_right(bits(n), bits(w), a.fst, v.fst, i.fst),
                 signed_resize(_, w) => λ _ _ _ _ => all_right(bits(w), _),
                 word_of_bit(w) => λ _ v _ _ => (nonneg(_), bit_word(bits(w), v.fst)),
                 bit_of_word(_) => λ _ _ _ _ => (),
                 load(w) => λ _ _ _ _ => all_right(bits(w), _),
-                store(_) => λ a v i _ => carry(λ(n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace(v.fst, v.snd.fst.toNat(), v.snd.snd.fst).symm, i.fst),
+                store(_) =>
+                    λ a v i _ => carry(λ(n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace(v.fst, v.snd.fst.toNat(), v.snd.snd.fst).symm, i.fst),
                 size(_) => λ a v i f => sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
                 owning(o) => λ _ _ _ _ => no_fact_right(Owning::gives(o))(_),
                 prefix(_) => λ a v i f => first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
-                suffix(_) => λ a v i _ => rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
+                suffix(_) =>
+                    λ a v i _ => rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
                 load_item(w) => λ _ _ _ _ => all_right(bits(w), _),
-                store_item(_) => λ a v i _ => carry(λ(n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, (length_replace(_, _, _)).symm, i.fst),
+                store_item(_) =>
+                    λ a v i _ => carry(λ(n: ℕ) => (a.fst.least <= n) × at_most_some(n, a.fst.most), _, _, length_replace(_, _, _).symm, i.fst),
                 peek(w) => λ _ _ _ _ => all_right(bits(w), _),
                 poke(_) => λ _ _ _ _ => no_fact_right(Ty::thing(Lent::memory))(_),
                 known => λ _ _ _ _ => Refl(),
                 random => λ _ _ i _ => i.fst,
-                lanes(n, o) => lanes_derived_right(n, o)
+                lanes(n, o) => lanes_derived_right(n, o),
             }
         }
 
         // ## Backward
+
         // One bit, where the other argument may be known, and the result.
         fn may_be(k: Option<Bool>, b: Bool) → Bool {
             match k {
                 None => true,
-                Some(c) => ! b.xor(c)
+                Some(c) => ! b.xor(c),
             }
         }
 
@@ -298,58 +377,102 @@ namespace Native {
             match k {
                 None => λ _ => Refl(),
                 Some(c) => λ e => carry(λ(c: Bool) => ! b.xor(c) = true, b, c, e, match b {
-                    _ => Refl()
-                })
+                    _ => Refl(),
+                }),
             }
         }
 
         // `ok` says for both bits whether they are possible.
-        fn left_over(ok: Bool → Bool) → Option<Bool> { one_of(ok(true), one_of(ok(false), None, Some(true)), Some(false)) }
+        fn left_over(ok: Bool → Bool) → Option<Bool> {
+            one_of(ok(true), one_of(ok(false), None, Some(true)), Some(false))
+        }
 
         theorem left_over_right(ok: Bool → Bool, b: Bool): ok(b) → Agrees(left_over(ok), b) {
             match b {
-                true => λ h => carry(λ(t: Bool) => Agrees(one_of(t, one_of(ok(false), None, Some(true)), Some(false)), true), true, _, h, one_of_is(λ(o: Option<Bool>) => Agrees(o, true), ok(false), None, Some(true), (), Refl())),
-                false => λ h => carry(λ(t: Bool) => Agrees(one_of(ok(true), one_of(t, None, Some(true)), Some(false)), false), true, _, h, one_of_is(λ(o: Option<Bool>) => Agrees(o, false), ok(true), None, Some(false), (), Refl()))
+                true =>
+                    λ h => carry(λ(t: Bool) => Agrees(one_of(t, one_of(ok(false), None, Some(true)), Some(false)), true), true, _, h, one_of_is(λ(o: Option<Bool>) => Agrees(o, true), ok(false), None, Some(true), (), Refl())),
+                false =>
+                    λ h => carry(λ(t: Bool) => Agrees(one_of(ok(true), one_of(t, None, Some(true)), Some(false)), false), true, _, h, one_of_is(λ(o: Option<Bool>) => Agrees(o, false), ok(true), None, Some(false), (), Refl())),
             }
         }
 
         // Whether some `b` that agrees with what is known gives a possible result.
-        fn some_bit(b, r: Option<Bool>, f: Bool → Bool) → Bool { may_be(b, true) && may_be(r, f(true)) || may_be(b, false) && may_be(r, f(false)) }
+        fn some_bit(b, r: Option<Bool>, f: Bool → Bool) → Bool {
+            may_be(b, true) && may_be(r, f(true)) || may_be(b, false) && may_be(r, f(false))
+        }
 
-        theorem some_bit_right(b, r: Option<Bool>, f: Bool → Bool, x: Bool): Agrees(b, x) → Agrees(r, f(x)) → some_bit(b, r, f) {
+        theorem some_bit_right(b, r: Option<Bool>, f: Bool → Bool, x: Bool):
+            Agrees(b, x) → Agrees(r, f(x)) → some_bit(b, r, f)
+        {
             match x {
-                true => λ i j => cong_args(λ(s: Bool, t: Bool) => s && t || may_be(b, false) && may_be(r, f(false)), may_be_right(b, true)(i), may_be_right(r, f(true))(j)),
-                false => λ i j => cong_args(λ(s: Bool, t: Bool) => may_be(b, true) && may_be(r, f(true)) || s && t, may_be_right(b, false)(i), may_be_right(r, f(false))(j)).trans(Bool::or_comm(_, true))
+                true =>
+                    λ i j => cong_args(λ(s: Bool, t: Bool) => s && t || may_be(b, false) && may_be(r, f(false)), may_be_right(b, true)(i), may_be_right(r, f(true))(j)),
+                false =>
+                    λ i j => cong_args(λ(s: Bool, t: Bool) => may_be(b, true) && may_be(r, f(true)) || s && t, may_be_right(b, false)(i), may_be_right(r, f(false))(j)).trans(Bool::or_comm(_, true)),
             }
         }
 
         // ## What a test says about its arguments
-        // Without one number at an end of the range.
-        fn trimmed(a, b: Range) → Range { one_of(b.single(), Range::mk(one_of(same(b.lo, a.lo), Succ(a.lo), a.lo), one_of(same(b.lo, a.hi), sub(a.hi, 1), a.hi)), a) }
 
-        theorem trimmed_right(a, b: Range, x, y: ℕ, i: Within(a, x), j: Within(b, y), n: x = y → Empty): Within(trimmed(a, b), x) {
+        // Without one number at an end of the range.
+        fn trimmed(a, b: Range) → Range {
+            one_of(b.single(), Range::mk(one_of(same(b.lo, a.lo), Succ(a.lo), a.lo), one_of(same(b.lo, a.hi), sub(a.hi, 1), a.hi)), a)
+        }
+
+        theorem trimmed_right(
+            a, b: Range, x, y: ℕ,
+            i: Within(a, x),
+            j: Within(b, y),
+            n: x = y → Empty,
+        ): Within(trimmed(a, b), x) {
             let i1 := i.fst;
             let i2 := i.snd;
             let j1 := j.fst;
             let j2 := j.snd;
-            either_way(λ(r: Range) => Within(r, x), _, _, _, λ t => {
-                let s := same_sound(b.lo, b.hi, t);
-                (either_way(λ(m: ℕ) => m <= x, _, _, _, λ t => {
-                    let e := same_sound(b.lo, a.lo, t);
-                    by omega
-                }, λ _ => i1), either_way(λ(m: ℕ) => x <= m, _, _, _, λ t => {
-                    let e := same_sound(b.lo, a.hi, t);
-                    by omega
-                }, λ _ => i2))
-            }, λ _ => i)
+            either_way(
+                λ(r: Range) => Within(r, x),
+                _,
+                _,
+                _,
+                λ t => {
+                    let s := same_sound(b.lo, b.hi, t);
+                    (
+                        either_way(
+                            λ(m: ℕ) => m <= x,
+                            _,
+                            _,
+                            _,
+                            λ t => {
+                                let e := same_sound(b.lo, a.lo, t);
+                                by omega
+                            },
+                            λ _ => i1,
+                        ),
+                        either_way(
+                            λ(m: ℕ) => x <= m,
+                            _,
+                            _,
+                            _,
+                            λ t => {
+                                let e := same_sound(b.lo, a.hi, t);
+                                by omega
+                            },
+                            λ _ => i2,
+                        ),
+                    )
+                },
+                λ _ => i,
+            )
         }
 
         fn told_compare(k: Compare, r: Bool, a, b: Range) → Range × Range {
             match k {
                 equal => one_of(r, (b, a), (trimmed(a, b), trimmed(b, a))),
-                below => one_of(r, (Range::mk(a.lo, sub(b.hi, 1)), Range::mk(Succ(a.lo), b.hi)), (Range::mk(b.lo, a.hi), Range::mk(b.lo, a.hi))),
-                at_most => one_of(r, (Range::mk(a.lo, b.hi), Range::mk(a.lo, b.hi)), (Range::mk(Succ(b.lo), a.hi), Range::mk(b.lo, sub(a.hi, 1)))),
-                signed_below => (a, b)
+                below =>
+                    one_of(r, (Range::mk(a.lo, sub(b.hi, 1)), Range::mk(Succ(a.lo), b.hi)), (Range::mk(b.lo, a.hi), Range::mk(b.lo, a.hi))),
+                at_most =>
+                    one_of(r, (Range::mk(a.lo, b.hi), Range::mk(a.lo, b.hi)), (Range::mk(Succ(b.lo), a.hi), Range::mk(b.lo, sub(a.hi, 1)))),
+                signed_below => (a, b),
             }
         }
 
@@ -358,7 +481,15 @@ namespace Native {
             by omega
         }
 
-        theorem told_compare_right(k: Compare, n: ℕ, a, b: Range, x, y: BitVec(n), i: Within(a, x.toNat()), j: Within(b, y.toNat())): (r: Bool) → compare_of(k, x, y) = r → Within(told_compare(k, r, a, b).fst, x.toNat()) × Within(told_compare(k, r, a, b).snd, y.toNat()) {
+        theorem told_compare_right(
+            k: Compare, n: ℕ, a, b: Range, x, y: BitVec(n),
+            i: Within(a, x.toNat()),
+            j: Within(b, y.toNat()),
+        ):
+            (r: Bool)
+                → compare_of(k, x, y) = r
+                → Within(told_compare(k, r, a, b).fst, x.toNat()) × Within(told_compare(k, r, a, b).snd, y.toNat())
+        {
             let i1 := i.fst;
             let i2 := i.snd;
             let j1 := j.fst;
@@ -372,7 +503,7 @@ namespace Native {
                     false => λ t => {
                         let n := ne_of_same(x.toNat(), y.toNat(), t);
                         (trimmed_right(a, b, _, _, i, j, n), trimmed_right(b, a, _, _, j, i, λ e => n(e)))
-                    }
+                    },
                 },
                 below => λ r => match r {
                     true => λ t => {
@@ -386,7 +517,7 @@ namespace Native {
                         let low: b.lo <= x.toNat() := by omega;
                         let up: y.toNat() <= a.hi := by omega;
                         ((low, i2), (j1, up))
-                    }
+                    },
                 },
                 at_most => λ r => match r {
                     true => λ t => {
@@ -400,9 +531,9 @@ namespace Native {
                         let low: Succ(b.lo) <= x.toNat() := by omega;
                         let up: y.toNat() <= sub(a.hi, 1) := by omega;
                         ((low, i2), (j1, up))
-                    }
+                    },
                 },
-                signed_below => λ _ _ => (i, j)
+                signed_below => λ _ _ => (i, j),
             }
         }
 
@@ -413,11 +544,14 @@ namespace Native {
 
         theorem bit_word_is(w: Width, b: Bool): word_of(b, n := bits(w)).toNat() = of_bit(b) {
             match (w, b) {
-                _ => Refl()
+                _ => Refl(),
             }
         }
 
-        theorem bit_known_right(w: Width, r: Range, b: Bool, i: Within(r, word_of(b, n := bits(w)).toNat())): Agrees(bit_known(r), b) {
+        theorem bit_known_right(
+            w: Width, r: Range, b: Bool,
+            i: Within(r, word_of(b, n := bits(w)).toNat()),
+        ): Agrees(bit_known(r), b) {
             let j := carry(λ(m: ℕ) => Within(r, m), _, _, bit_word_is(w, b), i);
             left_over_right(bit_within(r), b)(cong_args(Bool::and, leb_true(_, _, j.fst), leb_true(_, _, j.snd)))
         }
@@ -425,11 +559,21 @@ namespace Native {
         // Before a word got another size.
         fn before_resize(m: ℕ, a, r: Range) → Range { one_of(leb(a.hi, sub(pow(2, m), 1)), r, a) }
 
-        theorem before_resize_right(n, m: ℕ, a, r: Range, x: BitVec(n), i: Within(a, x.toNat()), j: Within(r, x.resize(m).toNat())): Within(before_resize(m, a, r), x.toNat()) { either_way(λ(r: Range) => Within(r, x.toNat()), _, _, _, λ t => carry(λ(k: ℕ) => Within(r, k), _, _, same_number(n, m, x, le_trans(_, _, _, i.snd, yes_le(_, _, t))), j), λ _ => i) }
+        theorem before_resize_right(
+            n, m: ℕ, a, r: Range, x: BitVec(n),
+            i: Within(a, x.toNat()),
+            j: Within(r, x.resize(m).toNat()),
+        ): Within(before_resize(m, a, r), x.toNat()) {
+            either_way(λ(r: Range) => Within(r, x.toNat()), _, _, _, λ t => carry(λ(k: ℕ) => Within(r, k), _, _, same_number(n, m, x, le_trans(_, _, _, i.snd, yes_le(_, _, t))), j), λ _ => i)
+        }
 
         fn told_buffer(l: Length, r: Range) → Length { Length::mk(r.lo, l.most) }
 
-        theorem told_buffer_right(l: Length, r: Range, n: ℕ, m: at_most_some(n, l.most), j: Within(r, BitVec::ofNat(n, n := 64).toNat())): (r.lo <= n) × at_most_some(n, l.most) {
+        theorem told_buffer_right(
+            l: Length, r: Range, n: ℕ,
+            m: at_most_some(n, l.most),
+            j: Within(r, BitVec::ofNat(n, n := 64).toNat()),
+        ): (r.lo <= n) × at_most_some(n, l.most) {
             let small := mod_le(n, pow(2, 64));
             (le_trans(_, _, _, j.fst, carry(λ(k: ℕ) => k <= n, _, _, BitVec::toNat_ofNat_mod(64, n), small)), m)
         }
@@ -442,42 +586,53 @@ namespace Native {
                     Some(r) => {
                         let t := told_compare(k, r, a.fst, a.snd.fst);
                         (t.fst, (t.snd, ()))
-                    }
+                    },
                 },
-                logic(k) => λ a r => (left_over(λ x => some_bit(a.snd.fst, r, λ y => logic_of(k, x, y))), (left_over(λ y => some_bit(a.fst, r, λ x => logic_of(k, x, y))), ())),
+                logic(k) =>
+                    λ a r => (left_over(λ x => some_bit(a.snd.fst, r, λ y => logic_of(k, x, y))), (left_over(λ y => some_bit(a.fst, r, λ x => logic_of(k, x, y))), ())),
                 invert => λ _ r => (left_over(λ x => may_be(r, ! x)), ()),
                 resize(_, w) => λ a r => (before_resize(bits(w), a.fst, r), ()),
                 word_of_bit(_) => λ _ r => (bit_known(r), ()),
                 size(_) => λ a r => (told_buffer(a.fst, r), ()),
-                _ => λ a _ => a
+                _ => λ a _ => a,
             }
         }
 
-        theorem told_right(o: Op): (k: Each(facts(), takes(o))) → (r: Fact(gives(o))) → (v: Vals(takes(o))) → EachIs(facts(), takes(o), k, v) → FactIs(gives(o))(r, compute(o)(v)) → EachIs(facts(), takes(o), told(o)(k, r), v) {
+        theorem told_right(o: Op):
+            (k: Each(facts(), takes(o)))
+                → (r: Fact(gives(o)))
+                → (v: Vals(takes(o)))
+                → EachIs(facts(), takes(o), k, v)
+                → FactIs(gives(o))(r, compute(o)(v))
+                → EachIs(facts(), takes(o), told(o)(k, r), v)
+        {
             match o {
                 compare(k, w) => λ a r v i => match r {
                     None => λ _ => i,
                     Some(r) => λ e => {
-                        let t := told_compare_right(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst)(r, e);
+                        let t :=
+                            told_compare_right(k, bits(w), a.fst, a.snd.fst, v.fst, v.snd.fst, i.fst, i.snd.fst)(r, e);
                         (t.fst, (t.snd, ()))
-                    }
+                    },
                 },
-                logic(k) => λ a r v i j => (left_over_right(_, v.fst)(some_bit_right(a.snd.fst, r, λ y => logic_of(k, v.fst, y), v.snd.fst)(i.snd.fst, j)), (left_over_right(_, v.snd.fst)(some_bit_right(a.fst, r, λ x => logic_of(k, x, v.snd.fst), v.fst)(i.fst, j)), ())),
+                logic(k) =>
+                    λ a r v i j => (left_over_right(_, v.fst)(some_bit_right(a.snd.fst, r, λ y => logic_of(k, v.fst, y), v.snd.fst)(i.snd.fst, j)), (left_over_right(_, v.snd.fst)(some_bit_right(a.fst, r, λ x => logic_of(k, x, v.snd.fst), v.fst)(i.fst, j)), ())),
                 invert => λ _ r v _ j => (left_over_right(_, v.fst)(may_be_right(r, _)(j)), ()),
                 resize(n, w) => λ a r v i j => (before_resize_right(bits(n), bits(w), a.fst, r, v.fst, i.fst, j), ()),
                 word_of_bit(w) => λ _ r v _ j => (bit_known_right(w, r, v.fst, j), ()),
                 size(_) => λ a r v i j => (told_buffer_right(a.fst, r, _, i.fst.snd, j), ()),
-                _ => λ _ _ _ i _ => i
+                _ => λ _ _ _ i _ => i,
             }
         }
 
         // ## Whether an operation is allowed
+
         fn may_divide(k: Divide, n: ℕ, b: Range) → Bool {
             match k {
                 quotient => leb(1, b.lo),
                 remainder => leb(1, b.lo),
                 signed_quotient => leb(1, b.lo) && leb(b.hi, sub(pow(2, n), 2)),
-                signed_remainder => leb(1, b.lo) && leb(b.hi, sub(pow(2, n), 2))
+                signed_remainder => leb(1, b.lo) && leb(b.hi, sub(pow(2, n), 2)),
             }
         }
 
@@ -485,7 +640,7 @@ namespace Native {
             match o {
                 load_lanes(_) => λ a => leb(a.snd.fst.hi + n, a.fst.least),
                 store_lanes(_) => λ a => leb(a.snd.fst.hi + n, a.fst.least),
-                _ => λ _ => true
+                _ => λ _ => true,
             }
         }
 
@@ -493,7 +648,7 @@ namespace Native {
         fn fits_word(most: Option<ℕ>) → Bool {
             match most {
                 None => false,
-                Some(m) => leb(Succ(m), pow(2, 64))
+                Some(m) => leb(Succ(m), pow(2, 64)),
             }
         }
 
@@ -516,37 +671,56 @@ namespace Native {
                 store_item(_) => λ _ => false,
                 peek(_) => λ _ => false,
                 poke(_) => λ _ => false,
-                _ => λ _ => true
+                _ => λ _ => true,
             }
         }
 
         theorem width_word(w: Width): BitVec::ofNat(bits(w), n := bits(w)).toNat() = bits(w) {
             match w {
-                _ => Refl()
+                _ => Refl(),
             }
         }
 
-        theorem in_word_right(w: Width, y: BitVec(bits(w)), b: Range, j: Within(b, y.toNat()), t: leb(Succ(b.hi), bits(w))): in_word(y) { leb_true(_, _, le_trans(_, _, _, nat_lift_le(_, _, j.snd), carry(λ(m: ℕ) => Succ(b.hi) <= m, _, _, width_word(w), yes_le(_, _, t)))) }
+        theorem in_word_right(
+            w: Width, y: BitVec(bits(w)), b: Range,
+            j: Within(b, y.toNat()),
+            t: leb(Succ(b.hi), bits(w)),
+        ): in_word(y) {
+            leb_true(_, _, le_trans(_, _, _, nat_lift_le(_, _, j.snd), carry(λ(m: ℕ) => Succ(b.hi) <= m, _, _, width_word(w), yes_le(_, _, t))))
+        }
 
-        theorem nonzero(n: ℕ, y: BitVec(n), b: Range, j: Within(b, y.toNat()), t: leb(1, b.lo)): y.eq_bit(BitVec::zero) = false {
+        theorem nonzero(
+            n: ℕ, y: BitVec(n), b: Range,
+            j: Within(b, y.toNat()),
+            t: leb(1, b.lo),
+        ): y.eq_bit(BitVec::zero) = false {
             let h := yes_le(_, _, t);
             let i := j.fst;
             let z := BitVec::toNat_zero(n);
             reflected_false(_, same_reflects(y.toNat(), BitVec::zero(n := n).toNat()), by omega)
         }
 
-        theorem not_last(n: ℕ, x, y: BitVec(n), b: Range, j: Within(b, y.toNat()), t: leb(b.hi, sub(pow(2, n), 2)), s: leb(1, b.lo)): overflows(x, y) = false {
+        theorem not_last(
+            n: ℕ, x, y: BitVec(n), b: Range,
+            j: Within(b, y.toNat()),
+            t: leb(b.hi, sub(pow(2, n), 2)),
+            s: leb(1, b.lo),
+        ): overflows(x, y) = false {
             let h := yes_le(_, _, t);
             let g := yes_le(_, _, s);
             let i := j.fst;
             let k := j.snd;
             let f := flipped(n, BitVec::zero(n := n));
             let z := BitVec::toNat_zero(n);
-            let e: y.eq_bit(BitVec::complement(BitVec::zero)) = false := reflected_false(_, same_reflects(y.toNat(), BitVec::zero(n := n).complement().toNat()), by omega);
+            let e: y.eq_bit(BitVec::complement(BitVec::zero)) = false :=
+                reflected_false(_, same_reflects(y.toNat(), BitVec::zero(n := n).complement().toNat()), by omega);
             mapped(x.eq_bit(lowest).and(), e).trans(Bool::and_comm(_, false))
         }
 
-        theorem may_divide_right(k: Divide, n: ℕ, b: Range, x, y: BitVec(n), j: Within(b, y.toNat())): may_divide(k, n, b) → divides(k, x, y) {
+        theorem may_divide_right(
+            k: Divide, n: ℕ, b: Range, x, y: BitVec(n),
+            j: Within(b, y.toNat()),
+        ): may_divide(k, n, b) → divides(k, x, y) {
             match k {
                 quotient => λ t => nonzero(n, y, b, j, t),
                 remainder => λ t => nonzero(n, y, b, j, t),
@@ -557,30 +731,51 @@ namespace Native {
                 signed_remainder => λ t => {
                     let s := Bool::and_true_split(_, _, t);
                     (nonzero(n, y, b, j, s.left), not_last(n, x, y, b, j, s.right, s.left))
-                }
+                },
             }
         }
 
-        theorem inside(l: Length, r: Range, i, n: ℕ, h: leb(Succ(r.hi), l.least), a: i <= r.hi, b: l.least <= n): i < n { le_trans(_, _, _, nat_lift_le(_, _, a), le_trans(_, _, _, yes_le(_, _, h), b)) }
+        theorem inside(
+            l: Length, r: Range, i, n: ℕ,
+            h: leb(Succ(r.hi), l.least),
+            a: i <= r.hi,
+            b: l.least <= n,
+        ): i < n {
+            le_trans(_, _, _, nat_lift_le(_, _, a), le_trans(_, _, _, yes_le(_, _, h), b))
+        }
 
         theorem up_by(a, b, n: ℕ, h: a <= b): a + n <= b + n { by omega }
 
-        theorem lanes_may_right(n: ℕ, o: LaneOp): (k: Each(facts(), lanes_take(n, o))) → (v: Vals(lanes_take(n, o))) → EachIs(facts(), lanes_take(n, o), k, v) → lanes_may(n, o)(k) = true → Lanes_fine(n, o)(v) {
+        theorem lanes_may_right(n: ℕ, o: LaneOp):
+            (k: Each(facts(), lanes_take(n, o)))
+                → (v: Vals(lanes_take(n, o)))
+                → EachIs(facts(), lanes_take(n, o), k, v)
+                → lanes_may(n, o)(k) = true
+                → Lanes_fine(n, o)(v)
+        {
             match o {
-                load_lanes(_) => λ a _ i t => le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
-                store_lanes(_) => λ a _ i t => le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
-                _ => λ _ _ _ _ => ()
+                load_lanes(_) =>
+                    λ a _ i t => le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                store_lanes(_) =>
+                    λ a _ i t => le_trans(_, _, _, up_by(_, _, n, i.snd.fst.snd), le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                _ => λ _ _ _ _ => (),
             }
         }
 
         theorem fits_word_right(n: ℕ, most: Option<ℕ>, a: at_most_some(n, most)): fits_word(most) → n < pow(2, 64) {
             match most {
                 None => λ t => impossible_ft(t),
-                Some(m) => λ t => le_trans(_, _, _, nat_lift_le(_, _, a), yes_le(_, _, t))
+                Some(m) => λ t => le_trans(_, _, _, nat_lift_le(_, _, a), yes_le(_, _, t)),
             }
         }
 
-        theorem may_do_right(o: Op): (k: Each(facts(), takes(o))) → (v: Vals(takes(o))) → EachIs(facts(), takes(o), k, v) → may_do(o)(k) = true → Fine(o)(v) {
+        theorem may_do_right(o: Op):
+            (k: Each(facts(), takes(o)))
+                → (v: Vals(takes(o)))
+                → EachIs(facts(), takes(o), k, v)
+                → may_do(o)(k) = true
+                → Fine(o)(v)
+        {
             match o {
                 shift(_, w) => λ a v i t => in_word_right(w, v.snd.fst, a.snd.fst, i.snd.fst, t),
                 divide(k, w) => λ a v i t => may_divide_right(k, bits(w), a.snd.fst, v.fst, v.snd.fst, i.snd.fst)(t),
@@ -588,8 +783,10 @@ namespace Native {
                 load(_) => λ a _ i t => inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 store(_) => λ a _ i t => inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 size(_) => λ a v i t => fits_word_right(v.fst.len(), a.fst.most, i.fst.snd)(t),
-                prefix(_) => λ a _ i t => le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
-                suffix(_) => λ a _ i t => le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                prefix(_) =>
+                    λ a _ i t => le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
+                suffix(_) =>
+                    λ a _ i t => le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 data(_, _) => λ _ _ _ t => yes_le(_, _, t),
                 known => λ a v i t => is_true_right(a.fst, v.fst)(t, i.fst),
                 lanes(n, o) => lanes_may_right(n, o),
@@ -598,25 +795,30 @@ namespace Native {
                 store_item(_) => λ _ _ _ t => impossible_ft(t),
                 peek(_) => λ _ _ _ t => impossible_ft(t),
                 poke(_) => λ _ _ _ t => impossible_ft(t),
-                _ => λ _ _ _ _ => ()
+                _ => λ _ _ _ _ => (),
             }
         }
 
         // ## What a condition says
+
         // The index is below the length.
         fn index_below(most: Option<ℕ>, i: Range) → Range {
             match most {
                 None => i,
-                Some(m) => Range::mk(i.lo, sub(m, 1))
+                Some(m) => Range::mk(i.lo, sub(m, 1)),
             }
         }
 
         theorem below_most(i, n, m: ℕ, a: i < n, b: n <= m): i <= sub(m, 1) { by omega }
 
-        theorem index_below_right(most: Option<ℕ>, r: Range, i, n: ℕ, j: Within(r, i), low: i < n): at_most_some(n, most) → Within(index_below(most, r), i) {
+        theorem index_below_right(
+            most: Option<ℕ>, r: Range, i, n: ℕ,
+            j: Within(r, i),
+            low: i < n,
+        ): at_most_some(n, most) → Within(index_below(most, r), i) {
             match most {
                 None => λ _ => j,
-                Some(m) => λ k => (j.fst, below_most(i, n, m, low, k))
+                Some(m) => λ k => (j.fst, below_most(i, n, m, low, k)),
             }
         }
 
@@ -627,55 +829,75 @@ namespace Native {
                 divide(_, w) => λ a => (a.fst, (Range::mk(1, sub(pow(2, bits(w)), 1)), ())),
                 bit_of_word(w) => λ a => (a.fst, (Range::mk(0, sub(bits(w), 1)), ())),
                 load(_) => λ a => (Length::mk(Succ(a.snd.fst.lo), None), (index_below(a.fst.most, a.snd.fst), ())),
-                store(_) => λ a => (Length::mk(Succ(a.snd.fst.lo), None), (index_below(a.fst.most, a.snd.fst), (a.snd.snd.fst, ()))),
+                store(_) =>
+                    λ a => (Length::mk(Succ(a.snd.fst.lo), None), (index_below(a.fst.most, a.snd.fst), (a.snd.snd.fst, ()))),
                 size(_) => λ _ => (Length::mk(0, Some(sub(pow(2, 64), 1))), ()),
                 known => λ _ => (Some(true), ()),
-                _ => λ a => a
+                _ => λ a => a,
             }
         }
 
-        theorem in_word_below(w: Width, y: BitVec(bits(w)), h: in_word(y)): Within(Range::mk(0, sub(bits(w), 1)), y.toNat()) {
+        theorem in_word_below(w: Width, y: BitVec(bits(w)), h: in_word(y)):
+            Within(Range::mk(0, sub(bits(w), 1)), y.toNat())
+        {
             (nonneg(_), below_most(_, _, _, carry(λ(n: ℕ) => y.toNat() < n, _, _, width_word(w), yes_le(_, _, h)), le_refl(_)))
         }
 
-        theorem divisor_not_zero(k: Divide, n: ℕ, x, y: BitVec(n)): divides(k, x, y) → Within(Range::mk(1, sub(pow(2, n), 1)), y.toNat()) {
+        theorem divisor_not_zero(k: Divide, n: ℕ, x, y: BitVec(n)):
+            divides(k, x, y) → Within(Range::mk(1, sub(pow(2, n), 1)), y.toNat())
+        {
             match k {
                 quotient => λ h => (not_zero(n, y, h), top_right(n, y)),
                 remainder => λ h => (not_zero(n, y, h), top_right(n, y)),
                 signed_quotient => λ h => (not_zero(n, y, h.fst), top_right(n, y)),
-                signed_remainder => λ h => (not_zero(n, y, h.fst), top_right(n, y))
+                signed_remainder => λ h => (not_zero(n, y, h.fst), top_right(n, y)),
             }
         }
 
-        theorem needed_right(o: Op): (k: Each(facts(), takes(o))) → (v: Vals(takes(o))) → EachIs(facts(), takes(o), k, v) → Fine(o)(v) → EachIs(facts(), takes(o), needed(o)(k), v) {
+        theorem needed_right(o: Op):
+            (k: Each(facts(), takes(o)))
+                → (v: Vals(takes(o)))
+                → EachIs(facts(), takes(o), k, v)
+                → Fine(o)(v)
+                → EachIs(facts(), takes(o), needed(o)(k), v)
+        {
             match o {
                 shift(_, w) => λ _ v i f => (i.fst, (in_word_below(w, v.snd.fst, f), ())),
                 divide(k, w) => λ _ v i f => (i.fst, (divisor_not_zero(k, bits(w), v.fst, v.snd.fst)(f), ())),
                 bit_of_word(w) => λ _ v i f => (i.fst, (in_word_below(w, v.snd.fst, f), ())),
-                load(_) => λ a v i f => ((le_trans(_, _, _, nat_lift_le(_, _, i.snd.fst.fst), f), ()), (index_below_right(a.fst.most, a.snd.fst, _, _, i.snd.fst, f)(i.fst.snd), ())),
-                store(_) => λ a v i f => ((le_trans(_, _, _, nat_lift_le(_, _, i.snd.fst.fst), f), ()), (index_below_right(a.fst.most, a.snd.fst, _, _, i.snd.fst, f)(i.fst.snd), (i.snd.snd.fst, ()))),
+                load(_) =>
+                    λ a v i f => ((le_trans(_, _, _, nat_lift_le(_, _, i.snd.fst.fst), f), ()), (index_below_right(a.fst.most, a.snd.fst, _, _, i.snd.fst, f)(i.fst.snd), ())),
+                store(_) =>
+                    λ a v i f => ((le_trans(_, _, _, nat_lift_le(_, _, i.snd.fst.fst), f), ()), (index_below_right(a.fst.most, a.snd.fst, _, _, i.snd.fst, f)(i.fst.snd), (i.snd.snd.fst, ()))),
                 size(_) => λ _ _ _ f => ((nonneg(_), below_most(_, _, _, f, le_refl(_))), ()),
                 known => λ _ _ _ f => (f, ()),
-                _ => λ _ _ i _ => i
+                _ => λ _ _ i _ => i,
             }
         }
 
         // ## Everything together
+
         // If every argument is known, the result is computed.
         fn exact_or(o: Op, v: Option<Vals(takes(o))>, other: Fact(gives(o))) → Fact(gives(o)) {
             match v {
                 None => other,
-                Some(v) => exact(gives(o))(compute(o)(v))
+                Some(v) => exact(gives(o))(compute(o)(v)),
             }
         }
 
-        theorem exact_or_right(o: Op, k: Option<Vals(takes(o))>, other: Fact(gives(o)), v: Vals(takes(o)), h: FactIs(gives(o))(other, compute(o)(v))): Agrees(k, v) → FactIs(gives(o))(exact_or(o, k, other), compute(o)(v)) {
+        theorem exact_or_right(
+            o: Op, k: Option<Vals(takes(o))>, other: Fact(gives(o)), v: Vals(takes(o)),
+            h: FactIs(gives(o))(other, compute(o)(v)),
+        ): Agrees(k, v) → FactIs(gives(o))(exact_or(o, k, other), compute(o)(v)) {
             match k {
                 None => λ _ => h,
-                Some(w) => λ e => carry(λ(w: Vals(takes(o))) => FactIs(gives(o))(exact(gives(o))(compute(o)(w)), compute(o)(v)), v, w, e, exact_right(gives(o))(_))
+                Some(w) =>
+                    λ e => carry(λ(w: Vals(takes(o))) => FactIs(gives(o))(exact(gives(o))(compute(o)(w)), compute(o)(v)), v, w, e, exact_right(gives(o))(_)),
             }
         }
 
-        fn deriving() → Derivation(facts()) { Derivation::mk(λ o k => exact_or(o, all_only(facts(), takes(o))(k), derived(o)(k)), λ o k v i f => exact_or_right(o, _, _, v, derived_right(o)(k, v, i, f))(all_only_right(facts(), takes(o))(k, v, i)), λ o k r => told(o)(k, r), λ o k r v i j => told_right(o)(k, r, v, i, j), λ o k => may_do(o)(k), λ o k v i t => may_do_right(o)(k, v, i, t), λ o k => needed(o)(k), λ o k v i f => needed_right(o)(k, v, i, f)) }
+        fn deriving() → Derivation(facts()) {
+            Derivation::mk(λ o k => exact_or(o, all_only(facts(), takes(o))(k), derived(o)(k)), λ o k v i f => exact_or_right(o, _, _, v, derived_right(o)(k, v, i, f))(all_only_right(facts(), takes(o))(k, v, i)), λ o k r => told(o)(k, r), λ o k r v i j => told_right(o)(k, r, v, i, j), λ o k => may_do(o)(k), λ o k v i t => may_do_right(o)(k, v, i, t), λ o k => needed(o)(k), λ o k v i f => needed_right(o)(k, v, i, f))
+        }
     }
 }

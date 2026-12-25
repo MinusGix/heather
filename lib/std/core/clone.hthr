@@ -4,7 +4,7 @@ import self::erased;
 import std::data::list::core;
 
 class Clone<A> {
-    clone: A → A
+    clone: A → A,
 }
 
 class CloneRel<A>(same: A → A → Sort) {
@@ -19,7 +19,9 @@ class ExactClone<A> {
 
 theorem ExactClone::clone_eq<A>(d: ExactClone<A>, x: A): d.clone(x) = x { d.clone_same(x) }
 
-theorem ExactClone::clone_clone<A>(d: ExactClone<A>, x: A): d.clone(d.clone(x)) = x { J(λ(y: A, q: d.clone(x) = y) => d.clone(d.clone(x)) = y, d.clone_same(d.clone(x)), d.clone_same(x)) }
+theorem ExactClone::clone_clone<A>(d: ExactClone<A>, x: A): d.clone(d.clone(x)) = x {
+    J(λ(y: A, q: d.clone(x) = y) => d.clone(d.clone(x)) = y, d.clone_same(d.clone(x)), d.clone_same(x))
+}
 
 fn ExactClone::of<A>(clone: A → A, exact: (x: A) → clone(x) = x) → ExactClone<A> { ExactClone::mk(clone, exact) }
 
@@ -33,14 +35,18 @@ inst fn ExactClone::erased_clone<A>() → ExactClone<Erased<A>> { ExactClone::mk
 
 fn Pair::clone_parts<A, B>(a: ExactClone<A>, b: ExactClone<B>, p: A × B) → A × B { (a.clone(p.fst), b.clone(p.snd)) }
 
-theorem Pair::clone_parts_eq<A, B>(a: ExactClone<A>, b: ExactClone<B>, p: A × B): Pair::clone_parts(a, b, p) = p { Pair::ext(Pair::clone_parts(a, b, p), p, a.clone_same(p.fst), b.clone_same(p.snd)) }
+theorem Pair::clone_parts_eq<A, B>(a: ExactClone<A>, b: ExactClone<B>, p: A × B): Pair::clone_parts(a, b, p) = p {
+    Pair::ext(Pair::clone_parts(a, b, p), p, a.clone_same(p.fst), b.clone_same(p.snd))
+}
 
-inst fn Pair::pair_clone<A, B>(inst a: ExactClone<A>, inst b: ExactClone<B>) → ExactClone<A × B> { ExactClone::mk<A × B>(λ p => Pair::clone_parts(a, b, p), λ p => Pair::clone_parts_eq(a, b, p)) }
+inst fn Pair::pair_clone<A, B>(inst a: ExactClone<A>, inst b: ExactClone<B>) → ExactClone<A × B> {
+    ExactClone::mk<A × B>(λ p => Pair::clone_parts(a, b, p), λ p => Pair::clone_parts_eq(a, b, p))
+}
 
 fn Option::clone_some<A>(d: ExactClone<A>, o: Option<A>) → Option<A> {
     match o {
         None => None,
-        Some(x) => Some(d.clone(x))
+        Some(x) => Some(d.clone(x)),
     }
 }
 
@@ -51,12 +57,14 @@ theorem Option::clone_some_eq<A>(d: ExactClone<A>, o: Option<A>): Option::clone_
     }
 }
 
-inst fn Option::option_clone<A>(inst d: ExactClone<A>) → ExactClone<Option<A>> { ExactClone::mk<Option<A>>(λ o => Option::clone_some(d, o), λ o => Option::clone_some_eq(d, o)) }
+inst fn Option::option_clone<A>(inst d: ExactClone<A>) → ExactClone<Option<A>> {
+    ExactClone::mk<Option<A>>(λ o => Option::clone_some(d, o), λ o => Option::clone_some_eq(d, o))
+}
 
 fn List::clone_each<A>(d: ExactClone<A>, xs: List<A>) → List<A> {
     match xs {
         [] => [],
-        [x, ..rest] with (ih) => [d.clone(x), ..ih]
+        [x, ..rest] with (ih) => [d.clone(x), ..ih],
     }
 }
 
@@ -69,7 +77,9 @@ theorem List::clone_each_eq<A>(d: ExactClone<A>, xs: List<A>): List::clone_each(
     }
 }
 
-inst fn List::list_clone<A>(inst d: ExactClone<A>) → ExactClone<List<A>> { ExactClone::mk<List<A>>(λ xs => List::clone_each(d, xs), λ xs => List::clone_each_eq(d, xs)) }
+inst fn List::list_clone<A>(inst d: ExactClone<A>) → ExactClone<List<A>> {
+    ExactClone::mk<List<A>>(λ xs => List::clone_each(d, xs), λ xs => List::clone_each_eq(d, xs))
+}
 
 // Explicit superclass projections for the two inheritance edges.
 fn CloneRel::base<A>(same: A → A → Sort, c: CloneRel<A>(same)) → Clone<A> { Clone::mk(c.clone) }

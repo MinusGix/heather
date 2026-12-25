@@ -30,7 +30,7 @@ import self::arrives;
 
 namespace Native {
     // Each thing was asked in `o` what it was asked first in `p`.
-    fn Earlier(o, p: World) → Sort { (i: About) → Begins((o.thing(i)).asked, (p.thing(i)).asked) }
+    fn Earlier(o, p: World) → Sort { (i: About) → Begins(o.thing(i).asked, p.thing(i).asked) }
 
     theorem earlier_self(o: World): Earlier(o, o) { λ i => ⟨[], append_nil(_).symm⟩ }
 
@@ -42,39 +42,56 @@ namespace Native {
         }
     }
 
-    theorem earlier_ask(o: World, i: About, r: Linux::Request): Earlier(o, o.ask(i, r)) { λ j => ⟨World::mine(i, j, r), World::one_more(o, i, r, j)⟩ }
+    theorem earlier_ask(o: World, i: About, r: Linux::Request): Earlier(o, o.ask(i, r)) {
+        λ j => ⟨World::mine(i, j, r), World::one_more(o, i, r, j)⟩
+    }
 
     // A world on the way to `Q`: some view is in `Q` when more was asked.
     fn On_the_way(Q: World → Views) → World → Sort { λ o => ∃ p: World, Earlier(o, p) × Exists<View>(Q(p)) }
 
-    theorem further_on(Q: World → Views, o, p: World, h: Earlier(o, p), g: On_the_way(Q)(p)): On_the_way(Q)(o) { ⟨g.witness, (earlier_then(o, p, g.witness, h, g.proof.fst), g.proof.snd)⟩ }
+    theorem further_on(Q: World → Views, o, p: World, h: Earlier(o, p), g: On_the_way(Q)(p)): On_the_way(Q)(o) {
+        ⟨g.witness, (earlier_then(o, p, g.witness, h, g.proof.fst), g.proof.snd)⟩
+    }
 
-    theorem Walk::ends({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, h: Walk(own, asks, Q, o, v)): On_the_way(Q)(o) {
+    theorem Walk::ends(
+        { own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
+        h: Walk(own, asks, Q, o, v),
+    ): On_the_way(Q)(o) {
         match h {
             there(o, v, holds) => ⟨o, (earlier_self(o), ⟨v, holds⟩)⟩,
             by_itself(o, v, K, some, _, _) with (later) => later(some.witness, some.proof),
-            asks_for(o, v, i, _, _, _, _, _, _) with (later) => further_on(Q, o, _, earlier_ask(o, i, Linux::request(v)), later(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags)))
+            asks_for(o, v, i, _, _, _, _, _, _) with (later) =>
+                further_on(Q, o, _, earlier_ask(o, i, Linux::request(v)), later(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags))),
         }
     }
 
     // The first answer of a list is the one that the thing gives.
-    theorem first_answer(t: Thing, r: Linux::Request, a: Linux::Reply, rest: List<Linux::Reply>, h: t.answers = [a, ..rest]): (Thing::ask(t, r)).fst = a {
+    theorem first_answer(
+        t: Thing, r: Linux::Request, a: Linux::Reply, rest: List<Linux::Reply>,
+        h: t.answers = [a, ..rest],
+    ): Thing::ask(t, r).fst = a {
         match t {
-            Thing::mk(answers, asked) => eq_subst_l(λ(l: List<Linux::Reply>) => (Thing::ask(Thing::mk(l, asked), r)).fst = a, h, Refl())
+            Thing::mk(answers, asked) =>
+                eq_subst_l(λ(l: List<Linux::Reply>) => Thing::ask(Thing::mk(l, asked), r).fst = a, h, Refl()),
         }
     }
 
     // **A walk for a run that may wait.** The program begins with its three files.
-    theorem Walk::proceeds({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, h: Walk(own, asks, Q, o, v)): Standing(o) → Proceeds(own, λ o w => Standing(o) × Q(o)(w), On_the_way(Q), o, v) {
+    theorem Walk::proceeds(
+        { own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
+        h: Walk(own, asks, Q, o, v),
+    ): Standing(o) → Proceeds(own, λ o w => Standing(o) × Q(o)(w), On_the_way(Q), o, v) {
         match h {
             there(o, v, holds) => λ stand => Proceeds::ends(o, v, (stand, holds)),
-            by_itself(o, v, K, _, gets, _) with (later) => λ stand => Proceeds::goes(o, v, K, gets, λ w k => later(w, k, stand)),
+            by_itself(o, v, K, _, gets, _) with (later) =>
+                λ stand => Proceeds::goes(o, v, K, gets, λ w k => later(w, k, stand)),
             asks_for(o, v, i, _, call, _, about, stays, next) with (later) => λ stand => Proceeds::calls(o, v, i, call, about(stand), λ _ => Walk::ends(next(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags))), λ _ a rest has free u => {
                 let r := Linux::request(v);
                 let same := first_answer(o.thing(i), r, a, rest, has);
-                have still: Standing(o.ask(i, r)) := stays(stand, eq_subst_l(λ(a: Linux::Reply) => o.numbers.Free(r, a), same, free));
+                have still: Standing(o.ask(i, r)) :=
+                    stays(stand, eq_subst_l(λ(a: Linux::Reply) => o.numbers.Free(r, a), same, free));
                 J(λ(a: Linux::Reply) _ => Proceeds(own, λ o w => Standing(o) × Q(o)(w), On_the_way(Q), o.ask(i, r), Linux::behind(v, call.known.call, a, u)), later(u, still), same)
-            })
+            }),
         }
     }
 }

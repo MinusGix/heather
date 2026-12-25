@@ -7,31 +7,36 @@ import native::table;
 
 namespace Every {
     // # One value for all
+
     fn in_tree<A>(t: Native::Tree<A>, b: A) → Native::Tree<A> {
         match t {
             one(_) => Native::Tree::one(b),
-            node(_, half, _, _) with (near, far) => Native::Tree::node(b, half, near, far)
+            node(_, half, _, _) with (near, far) => Native::Tree::node(b, half, near, far),
         }
     }
 
     fn in_items<A>(s: Native::Items<A>, b: A) → Native::Items<A> {
         match s {
             none => Native::Items::none,
-            more(size, t, _) with (rest) => Native::Items::more(size, in_tree(t, b), rest)
+            more(size, t, _) with (rest) => Native::Items::more(size, in_tree(t, b), rest),
         }
     }
 
     fn instead<A>(b: A, o: Option<A>) → Option<A> {
         match o {
             None => None,
-            Some(_) => Some(b)
+            Some(_) => Some(b),
         }
     }
 
-    theorem both_sides<A>(d: ℕ, f: Option<A> → Option<A>, { x, y: Option<A> }, { g, h: ℕ → Option<A> }, e: y = f(x), rest: (i: ℕ) → h(i) = f(g(i))): Native::by_distance(d, y, h) = f(Native::by_distance(d, x, g)) {
+    theorem both_sides<A>(
+        d: ℕ, f: Option<A> → Option<A>, { x, y: Option<A> }, { g, h: ℕ → Option<A> },
+        e: y = f(x),
+        rest: (i: ℕ) → h(i) = f(g(i)),
+    ): Native::by_distance(d, y, h) = f(Native::by_distance(d, x, g)) {
         match d {
             0 => e,
-            j + 1 => rest(j)
+            j + 1 => rest(j),
         }
     }
 
@@ -39,50 +44,55 @@ namespace Every {
         match t {
             one(_) => λ i => match i {
                 0 => Refl(),
-                _ + 1 => Refl()
+                _ + 1 => Refl(),
             },
             node(_, half, near, far) with (one, two) => λ i => match i {
                 0 => Refl(),
-                i + 1 => both_sides(sub(Succ(i), half), instead(b), one(i), two)
-            }
+                i + 1 => both_sides(sub(Succ(i), half), instead(b), one(i), two),
+            },
         }
     }
 
     theorem items_found<A>(s: Native::Items<A>, b: A): (i: ℕ) → in_items(s, b).find()(i) = instead(b, s.find()(i)) {
         match s {
             none => λ _ => Refl(),
-            more(size, t, _) with (rest) => λ i => both_sides(sub(Succ(i), size), instead(b), tree_found(t, b)(i), rest)
+            more(size, t, _) with (rest) =>
+                λ i => both_sides(sub(Succ(i), size), instead(b), tree_found(t, b)(i), rest),
         }
     }
 
     theorem has_instead<A>(b: A, o: Option<A>): Native::Has(o) → Native::Has(instead(b, o)) {
         match o {
             None => λ h => h,
-            Some(_) => λ _ => ()
+            Some(_) => λ _ => (),
         }
     }
 
     fn same<A>(t: Native::Table<A>, b: A) → Native::Table<A> {
         Native::Table::mk(t.size, in_items(t.items, b), squash_map(t.full, λ(h: Native::Full(t.size, t.items)) => {
-            let all: Native::Full(t.size, in_items(t.items, b)) := λ i low => Native::has_same(_, _, items_found(t.items, b)(i), has_instead(b, _, h(i, low)));
+            let all: Native::Full(t.size, in_items(t.items, b)) :=
+                λ i low => Native::has_same(_, _, items_found(t.items, b)(i), has_instead(b, _, h(i, low)));
             all
         }))
     }
 
-    theorem same_found<A>(t: Native::Table<A>, b: A, i: ℕ): same(t, b).get(i) = instead(b, t.get(i)) { both_sides(sub(t.size, i), instead(b), Refl(), items_found(t.items, b)) }
+    theorem same_found<A>(t: Native::Table<A>, b: A, i: ℕ): same(t, b).get(i) = instead(b, t.get(i)) {
+        both_sides(sub(t.size, i), instead(b), Refl(), items_found(t.items, b))
+    }
 
     // # All values
+
     fn over_tree<A, B>(f: A → B → B, t: Native::Tree<A>) → B → B {
         match t {
             one(a) => f(a),
-            node(a, _, _, _) with (near, far) => λ b => f(a)(near(far(b)))
+            node(a, _, _, _) with (near, far) => λ b => f(a)(near(far(b))),
         }
     }
 
     fn over_items<A, B>(f: A → B → B, s: Native::Items<A>) → B → B {
         match s {
             none => λ b => b,
-            more(_, t, _) with (rest) => λ b => over_tree(f, t)(rest(b))
+            more(_, t, _) with (rest) => λ b => over_tree(f, t)(rest(b)),
         }
     }
 
@@ -90,51 +100,96 @@ namespace Every {
 
     // `P` holds at the end if it holds at the start, or if some value makes it hold, and no value
     // takes it back.
-    theorem kept_tree<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), t: Native::Tree<A>): (b: B) → P(b) → P(over_tree(f, t)(b)) {
+    theorem kept_tree<A, B>(
+        P: B → Sort, f: A → B → B,
+        keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
+        t: Native::Tree<A>,
+    ): (b: B) → P(b) → P(over_tree(f, t)(b)) {
         match t {
             one(a) => keep(a),
-            node(a, _, _, _) with (near, far) => λ b h => keep(a, _, near(_, far(b, h)))
+            node(a, _, _, _) with (near, far) => λ b h => keep(a, _, near(_, far(b, h))),
         }
     }
 
-    theorem kept_items<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), s: Native::Items<A>): (b: B) → P(b) → P(over_items(f, s)(b)) {
+    theorem kept_items<A, B>(
+        P: B → Sort, f: A → B → B,
+        keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
+        s: Native::Items<A>,
+    ): (b: B) → P(b) → P(over_items(f, s)(b)) {
         match s {
             none => λ _ h => h,
-            more(_, t, _) with (rest) => λ b h => kept_tree(P, f, keep, t)(_, rest(b, h))
+            more(_, t, _) with (rest) => λ b h => kept_tree(P, f, keep, t)(_, rest(b, h)),
         }
     }
 
     // If a value found on either side is enough, so is one that was found.
-    theorem on_a_side<A>(R: Sort, a: A, d: ℕ, { x: Option<A> }, { g: ℕ → Option<A> }, one: x = Some(a) → R, two: (i: ℕ) → g(i) = Some(a) → R): Native::by_distance(d, x, g) = Some(a) → R {
+    theorem on_a_side<A>(
+        R: Sort, a: A, d: ℕ, { x: Option<A> }, { g: ℕ → Option<A> },
+        one: x = Some(a) → R,
+        two: (i: ℕ) → g(i) = Some(a) → R,
+    ): Native::by_distance(d, x, g) = Some(a) → R {
         match d {
             0 => one,
-            j + 1 => two(j)
+            j + 1 => two(j),
         }
     }
 
-    theorem some_is<A>(P: A → Sort, x, y: A, h: P(y), e: Some(x) = Some(y)): P(x) { eq_subst_l(P, Option::some_inj(_, _, e), h) }
+    theorem some_is<A>(P: A → Sort, x, y: A, h: P(y), e: Some(x) = Some(y)): P(x) {
+        eq_subst_l(P, Option::some_inj(_, _, e), h)
+    }
 
-    theorem met_tree<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), a: A, met: (b: B) → P(f(a)(b)), t: Native::Tree<A>): (i: ℕ) → t.find()(i) = Some(a) → (b: B) → P(over_tree(f, t)(b)) {
+    theorem met_tree<A, B>(
+        P: B → Sort, f: A → B → B,
+        keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
+        a: A,
+        met: (b: B) → P(f(a)(b)),
+        t: Native::Tree<A>,
+    ): (i: ℕ) → t.find()(i) = Some(a) → (b: B) → P(over_tree(f, t)(b)) {
         match t {
             one(x) => λ i => match i {
                 0 => λ e b => some_is(λ(x: A) => P(f(x)(b)), x, a, met(b), e),
-                _ + 1 => λ e _ => Option::none_ne_some(a, e, _)
+                _ + 1 => λ e _ => Option::none_ne_some(a, e, _),
             },
             node(x, half, near, far) with (one, two) => λ i => match i {
                 0 => λ e b => some_is(λ(x: A) => P(f(x)(over_tree(f, near)(over_tree(f, far)(b)))), x, a, met(_), e),
-                i + 1 => λ e b => keep(x, _, on_a_side(P(over_tree(f, near)(over_tree(f, far)(b))), a, sub(Succ(i), half), λ e => one(i, e, _), λ j e => kept_tree(P, f, keep, near)(_, two(j, e, b)))(e))
-            }
+                i + 1 =>
+                    λ e b => keep(x, _, on_a_side(P(over_tree(f, near)(over_tree(f, far)(b))), a, sub(Succ(i), half), λ e => one(i, e, _), λ j e => kept_tree(P, f, keep, near)(_, two(j, e, b)))(e)),
+            },
         }
     }
 
-    theorem met_items<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), a: A, met: (b: B) → P(f(a)(b)), s: Native::Items<A>): (i: ℕ) → s.find()(i) = Some(a) → (b: B) → P(over_items(f, s)(b)) {
+    theorem met_items<A, B>(
+        P: B → Sort, f: A → B → B,
+        keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
+        a: A,
+        met: (b: B) → P(f(a)(b)),
+        s: Native::Items<A>,
+    ): (i: ℕ) → s.find()(i) = Some(a) → (b: B) → P(over_items(f, s)(b)) {
         match s {
             none => λ _ e _ => Option::none_ne_some(a, e, _),
-            more(size, t, s) with (rest) => λ i e b => on_a_side(P(over_tree(f, t)(over_items(f, s)(b))), a, sub(Succ(i), size), λ e => met_tree(P, f, keep, a, met, t)(i, e, _), λ j e => kept_tree(P, f, keep, t)(_, rest(j, e, b)))(e)
+            more(size, t, s) with (rest) =>
+                λ i e b => on_a_side(P(over_tree(f, t)(over_items(f, s)(b))), a, sub(Succ(i), size), λ e => met_tree(P, f, keep, a, met, t)(i, e, _), λ j e => kept_tree(P, f, keep, t)(_, rest(j, e, b)))(e),
         }
     }
 
-    theorem met<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), a: A, met: (b: B) → P(f(a)(b)), t: Native::Table<A>, i: ℕ, h: t.get(i) = Some(a), b: B): P(over(f, t, b)) { on_a_side(P(over(f, t, b)), a, sub(t.size, i), λ e => Option::none_ne_some(a, e, _), λ j e => met_items(P, f, keep, a, met, t.items)(j, e, b))(h) }
+    theorem met<A, B>(
+        P: B → Sort, f: A → B → B,
+        keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
+        a: A,
+        met: (b: B) → P(f(a)(b)),
+        t: Native::Table<A>, i: ℕ,
+        h: t.get(i) = Some(a),
+        b: B,
+    ): P(over(f, t, b)) {
+        on_a_side(P(over(f, t, b)), a, sub(t.size, i), λ e => Option::none_ne_some(a, e, _), λ j e => met_items(P, f, keep, a, met, t.items)(j, e, b))(h)
+    }
 
-    theorem kept<A, B>(P: B → Sort, f: A → B → B, keep: (a: A) → (b: B) → P(b) → P(f(a)(b)), t: Native::Table<A>, b: B, h: P(b)): P(over(f, t, b)) { kept_items(P, f, keep, t.items)(b, h) }
+    theorem kept<A, B>(
+        P: B → Sort, f: A → B → B,
+        keep: (a: A) → (b: B) → P(b) → P(f(a)(b)),
+        t: Native::Table<A>, b: B,
+        h: P(b),
+    ): P(over(f, t, b)) {
+        kept_items(P, f, keep, t.items)(b, h)
+    }
 }

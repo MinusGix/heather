@@ -29,6 +29,7 @@ fn checksum_by_hand(xs: List<u32>) → u32 {
 }
 
 // # It is the plain loop
+
 // Both add up the list. What is there so far, with what is left, is always all of it.
 theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
     rw(one_by_one);
@@ -57,4 +58,6 @@ theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(xs.len())): checksu
     };
 }
 
-theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum_by_hand(xs) = one_by_one(xs) {
+    chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs)))
+}

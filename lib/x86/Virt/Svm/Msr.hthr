@@ -30,7 +30,9 @@ import x86::Virt::Svm::AvicAccess;
 import x86::Virt::Svm::Branch;
 
 namespace Virt {
-    fn isDoorbell(index: Bits(32)) → Sem(Bool) { Sem::pure(beq(index.toNat(), AmdMsr::doorbell) && (<- Sem::cpu).has(Feature::avic)) }
+    fn isDoorbell(index: Bits(32)) → Sem(Bool) {
+        Sem::pure(beq(index.toNat(), AmdMsr::doorbell) && (<- Sem::cpu).has(Feature::avic))
+    }
 
     // The manual defines 8 bits, but tables name processors by 12, which x2AVIC needs.
     fn ringDoorbell(v: Bits(64)) → Sem(Unit) {
@@ -75,7 +77,9 @@ namespace Virt {
     // A guest usually sees TSC_ADJUST scaled as an unsigned number, with halves rounded up.
     fn readInGuest(index: Bits(32)) → Sem(Bits(64)) {
         let v <- svmMsrs.readMsr(index);
-        if bne(index, TscMsr::tscAdjust.index()) { Sem::pure(v) } else {
+        if bne(index, TscMsr::tscAdjust.index()) {
+            Sem::pure(v)
+        } else {
             let ratio <- tscRatio;
             if (<- Sem::showsIf(Choice::scaledAdjustFree, bne(ratio, unscaled))) { Sem::anyBits(64) } else { Sem::pure(Bits::slice(scaledBy(ratio, v) + (bv(1, 128) << 31), 32, 64)) }
         }
@@ -89,5 +93,7 @@ namespace Virt {
 }
 
 namespace SvmGuest {
-    fn msrs(g: SvmGuest) → SystemAccess { Virt::svmMsrs with { readMsr = λ index => if g.isVirtualMsr(index) { g.readApicMsr(index) } else { Virt::readInGuest(index) }, writeMsr = λ index v => if g.isVirtualMsr(index) { g.writeApicMsr(index, v) } else { Virt::writeInGuest(index, v) } } }
+    fn msrs(g: SvmGuest) → SystemAccess {
+        Virt::svmMsrs with { readMsr = λ index => if g.isVirtualMsr(index) { g.readApicMsr(index) } else { Virt::readInGuest(index) }, writeMsr = λ index v => if g.isVirtualMsr(index) { g.writeApicMsr(index, v) } else { Virt::writeInGuest(index, v) } }
+    }
 }

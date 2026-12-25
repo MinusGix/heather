@@ -6,17 +6,31 @@ export import self::reciprocal;
 export import std::word;
 
 namespace Word {
-    theorem resize_exact({ w: ℕ }, x: BitVec(w), v: ℕ, fits: x.toNat() < 2 ^ v): x.resize(v).toNat() = x.toNat() { by omega }
+    theorem resize_exact({ w: ℕ }, x: BitVec(w), v: ℕ, fits: x.toNat() < 2 ^ v): x.resize(v).toNat() = x.toNat() {
+        by omega
+    }
 
-    theorem mul_exact({ w: ℕ }, x, y: BitVec(w), fits: x.toNat() * y.toNat() < 2 ^ w): (x * y).toNat() = x.toNat() * y.toNat() { by omega }
+    theorem mul_exact(
+        { w: ℕ }, x, y: BitVec(w),
+        fits: x.toNat() * y.toNat() < 2 ^ w,
+    ): (x * y).toNat() = x.toNat() * y.toNat() {
+        by omega
+    }
 
     // The lowest `v` bits.
-    theorem low({ w: ℕ }, x: BitVec(w), v: ℕ): x.resize(v).toNat() = x.toNat() % 2 ^ v { BitVec::toNat_ofNat_mod(v, x.toNat()) }
+    theorem low({ w: ℕ }, x: BitVec(w), v: ℕ): x.resize(v).toNat() = x.toNat() % 2 ^ v {
+        BitVec::toNat_ofNat_mod(v, x.toNat())
+    }
 
-    theorem shift_exact({ w: ℕ }, x: BitVec(w), k: ℕ): (x >> k).toNat() = x.toNat() / 2 ^ k { BitVec::toNat_shift_right(w, x, k) }
+    theorem shift_exact({ w: ℕ }, x: BitVec(w), k: ℕ): (x >> k).toNat() = x.toNat() / 2 ^ k {
+        BitVec::toNat_shift_right(w, x, k)
+    }
 
     // The part of a word above its lowest `k` bits, in `v` bits.
-    theorem high({ w: ℕ }, x: BitVec(w), k, v: ℕ, fits: x.toNat() / 2 ^ k < 2 ^ v): (x >> k).resize(v).toNat() = x.toNat() / 2 ^ k {
+    theorem high(
+        { w: ℕ }, x: BitVec(w), k, v: ℕ,
+        fits: x.toNat() / 2 ^ k < 2 ^ v,
+    ): (x >> k).resize(v).toNat() = x.toNat() / 2 ^ k {
         rw(-shift_exact(x, k)) in fits;
         rw(-shift_exact(x, k));
         resize_exact(x >> k, v, fits)
@@ -24,7 +38,9 @@ namespace Word {
 
     fn wide({ w: ℕ }, x: BitVec(w)) → BitVec(w + w) { x.resize(w + w) }
 
-    theorem wide_exact({ w: ℕ }, x: BitVec(w)): wide(x).toNat() = x.toNat() { BitVec::resize_toNat(w, w + w, by omega, x) }
+    theorem wide_exact({ w: ℕ }, x: BitVec(w)): wide(x).toNat() = x.toNat() {
+        BitVec::resize_toNat(w, w + w, by omega, x)
+    }
 
     // The product of two words always fits a double word.
     theorem wide_mul({ w: ℕ }, x, y: BitVec(w)): (wide(x) * wide(y)).toNat() = x.toNat() * y.toNat() {
@@ -42,7 +58,9 @@ fn subtract_word({ w: ℕ }, n, x: BitVec(w)) → BitVec(w) {
     if n <= x { x - n } else { x }
 }
 
-theorem subtract_word_exact({ w: ℕ }, n, x: BitVec(w)): subtract_word(n, x).toNat() = subtract_once(n.toNat(), x.toNat()) {
+theorem subtract_word_exact({ w: ℕ }, n, x: BitVec(w)):
+    subtract_word(n, x).toNat() = subtract_once(n.toNat(), x.toNat())
+{
     if large: n <= x {
         have word: subtract_word(n, x) = x - n := Condition::taken(large);
         have number: subtract_once(n.toNat(), x.toNat()) = x.toNat() - n.toNat() := Condition::taken(large);
@@ -69,7 +87,11 @@ struct MontgomeryWords(w: ℕ, n, inverse: BitVec(w)) {
     room: 2 * n.toNat() <= 2 ^ w,
 }
 
-theorem redc_word_exact({ w: ℕ }, { n, inverse: BitVec(w) }, { t: BitVec(w + w) }, h: MontgomeryWords(w, n, inverse), small: t.toNat() < 2 ^ w * n.toNat()): redc_word(n, inverse, t).toNat() = redc(n.toNat(), 2 ^ w, inverse.toNat(), t.toNat()) {
+theorem redc_word_exact(
+    { w: ℕ }, { n, inverse: BitVec(w) }, { t: BitVec(w + w) },
+    h: MontgomeryWords(w, n, inverse),
+    small: t.toNat() < 2 ^ w * n.toNat(),
+): redc_word(n, inverse, t).toNat() = redc(n.toNat(), 2 ^ w, inverse.toNat(), t.toNat()) {
     let r: ℕ := 2 ^ w;
     have room: 2 * n.toNat() <= r := h.room;
     let m: BitVec(w) := t.resize(w) * inverse;
@@ -102,27 +124,45 @@ theorem redc_word_exact({ w: ℕ }, { n, inverse: BitVec(w) }, { t: BitVec(w + w
     subtract_word_exact(n, (sum >> w).resize(w))
 }
 
-fn montgomery_mul_word({ w: ℕ }, n, inverse, a, b: BitVec(w)) → BitVec(w) { redc_word(n, inverse, Word::wide(a) * Word::wide(b)) }
+fn montgomery_mul_word({ w: ℕ }, n, inverse, a, b: BitVec(w)) → BitVec(w) {
+    redc_word(n, inverse, Word::wide(a) * Word::wide(b))
+}
 
-theorem montgomery_mul_word_exact({ w: ℕ }, { n, inverse, a, b: BitVec(w) }, h: MontgomeryWords(w, n, inverse), small: b < n): montgomery_mul_word(n, inverse, a, b).toNat() = montgomery_mul(n.toNat(), 2 ^ w, inverse.toNat(), a.toNat(), b.toNat()) {
+theorem montgomery_mul_word_exact(
+    { w: ℕ }, { n, inverse, a, b: BitVec(w) },
+    h: MontgomeryWords(w, n, inverse),
+    small: b < n,
+):
+    montgomery_mul_word(n, inverse, a, b).toNat() = montgomery_mul(n.toNat(), 2 ^ w, inverse.toNat(), a.toNat(), b.toNat())
+{
     have product: (Word::wide(a) * Word::wide(b)).toNat() = a.toNat() * b.toNat() := {
         rw(Word::wide_mul(a, b));
         Refl()
     };
     have fits: a.toNat() * b.toNat() < 2 ^ w * n.toNat() := Nat::mul_lt_both(Word::below(w, a), small);
-    have exact: montgomery_mul_word(n, inverse, a, b).toNat() = redc(n.toNat(), 2 ^ w, inverse.toNat(), (Word::wide(a) * Word::wide(b)).toNat()) := redc_word_exact(h, by omega);
+    have exact: montgomery_mul_word(n, inverse, a, b).toNat() = redc(n.toNat(), 2 ^ w, inverse.toNat(), (Word::wide(a) * Word::wide(b)).toNat()) :=
+        redc_word_exact(h, by omega);
     rw(product) in exact;
     exact
 }
 
 // The product `a * b` divided by `2 ^ w`, mod `n`, and it is reduced.
-theorem montgomery_mul_word_mod({ w: ℕ }, { n, inverse, a, b: BitVec(w) }, h: MontgomeryWords(w, n, inverse), small: b < n): montgomery_mul_word(n, inverse, a, b).toNat() * 2 ^ w % n.toNat() = a.toNat() * b.toNat() % n.toNat() {
+theorem montgomery_mul_word_mod(
+    { w: ℕ }, { n, inverse, a, b: BitVec(w) },
+    h: MontgomeryWords(w, n, inverse),
+    small: b < n,
+): montgomery_mul_word(n, inverse, a, b).toNat() * 2 ^ w % n.toNat() = a.toNat() * b.toNat() % n.toNat() {
     rw(montgomery_mul_word_exact(h, small));
     montgomery_mul_mod(h.exact, a.toNat(), b.toNat())
 }
 
-theorem montgomery_mul_word_lt({ w: ℕ }, { n, inverse, a, b: BitVec(w) }, h: MontgomeryWords(w, n, inverse), small: b < n): montgomery_mul_word(n, inverse, a, b) < n {
-    have below: montgomery_mul(n.toNat(), 2 ^ w, inverse.toNat(), a.toNat(), b.toNat()) < n.toNat() := montgomery_mul_lt(h.exact, le_of_lt(a.toNat(), 2 ^ w, Word::below(w, a)), small);
+theorem montgomery_mul_word_lt(
+    { w: ℕ }, { n, inverse, a, b: BitVec(w) },
+    h: MontgomeryWords(w, n, inverse),
+    small: b < n,
+): montgomery_mul_word(n, inverse, a, b) < n {
+    have below: montgomery_mul(n.toNat(), 2 ^ w, inverse.toNat(), a.toNat(), b.toNat()) < n.toNat() :=
+        montgomery_mul_lt(h.exact, le_of_lt(a.toNat(), 2 ^ w, Word::below(w, a)), small);
     rw(-montgomery_mul_word_exact(h, small)) in below;
     below
 }
@@ -135,7 +175,13 @@ fn barrett_word({ w: ℕ }, n, factor: BitVec(w), i: ℕ, t: BitVec(w + w)) → 
     subtract_word(n, subtract_word(n, rest.resize(w)))
 }
 
-theorem barrett_word_exact({ w, i: ℕ }, { n, factor: BitVec(w) }, { t: BitVec(w + w) }, le: 2 ^ i <= n.toNat(), room: 3 * n.toNat() <= 2 ^ w, small: t.toNat() < 2 ^ i * 2 ^ w, value: factor.toNat() = barrett_factor(n.toNat(), 2 ^ i, 2 ^ w)): barrett_word(n, factor, i, t).toNat() = t.toNat() % n.toNat() {
+theorem barrett_word_exact(
+    { w, i: ℕ }, { n, factor: BitVec(w) }, { t: BitVec(w + w) },
+    le: 2 ^ i <= n.toNat(),
+    room: 3 * n.toNat() <= 2 ^ w,
+    small: t.toNat() < 2 ^ i * 2 ^ w,
+    value: factor.toNat() = barrett_factor(n.toNat(), 2 ^ i, 2 ^ w),
+): barrett_word(n, factor, i, t).toNat() = t.toNat() % n.toNat() {
     let a: ℕ := 2 ^ i;
     let b: ℕ := 2 ^ w;
     let f: ℕ := barrett_factor(n.toNat(), a, b);
@@ -158,17 +204,20 @@ theorem barrett_word_exact({ w, i: ℕ }, { n, factor: BitVec(w) }, { t: BitVec(
     };
     have q_exact: q.toNat() = barrett_quotient(a, b, f, t.toNat()) := {
         rw(-product) in below;
-        have value: q.toNat() = (Word::wide(high) * Word::wide(factor)).toNat() / b := Word::high(_, w, w, div_lt_of_lt_mul(_, b, b, below));
+        have value: q.toNat() = (Word::wide(high) * Word::wide(factor)).toNat() / b :=
+            Word::high(_, w, w, div_lt_of_lt_mul(_, b, b, below));
         rw(product) in value;
         value
     };
-    have estimate: n.toNat() * barrett_quotient(a, b, f, t.toNat()) <= t.toNat() := (barrett_estimate(some, le, small)).left;
+    have estimate: n.toNat() * barrett_quotient(a, b, f, t.toNat()) <= t.toNat() :=
+        barrett_estimate(some, le, small).left;
     have rest_exact: rest.toNat() = t.toNat() - n.toNat() * barrett_quotient(a, b, f, t.toNat()) := {
         have taken: (Word::wide(n) * Word::wide(q)).toNat() = n.toNat() * q.toNat() := Word::wide_mul(n, q);
         rw(q_exact) in taken;
         by omega
     };
-    have rest_small: t.toNat() - n.toNat() * barrett_quotient(a, b, f, t.toNat()) < 3 * n.toNat() := barrett_rest(some, le, small);
+    have rest_small: t.toNat() - n.toNat() * barrett_quotient(a, b, f, t.toNat()) < 3 * n.toNat() :=
+        barrett_rest(some, le, small);
     have narrow: rest.resize(w).toNat() = rest.toNat() := Word::resize_exact(rest, w, by omega);
     calc {
         barrett_word(n, factor, i, t).toNat() = subtract_once(n.toNat(), subtract_word(n, rest.resize(w)).toNat()) := subtract_word_exact(n, subtract_word(n, rest.resize(w))),
@@ -179,7 +228,11 @@ theorem barrett_word_exact({ w, i: ℕ }, { n, factor: BitVec(w) }, { t: BitVec(
 }
 
 // A product and a shift, in a word of `v` bits that holds the product.
-theorem Word::scale({ w: ℕ }, x: BitVec(w), v, m, k: ℕ, wide: w <= v, fits: x.toNat() * m < 2 ^ v): (x.resize(v) * BitVec::ofNat(m) >> k).toNat() = x.toNat() * m / 2 ^ k {
+theorem Word::scale(
+    { w: ℕ }, x: BitVec(w), v, m, k: ℕ,
+    wide: w <= v,
+    fits: x.toNat() * m < 2 ^ v,
+): (x.resize(v) * BitVec::ofNat(m) >> k).toNat() = x.toNat() * m / 2 ^ k {
     have factor: BitVec::ofNat(m, n := v).toNat() = m % 2 ^ v := BitVec::toNat_ofNat_mod(v, m);
     have product: (x.resize(v) * BitVec::ofNat(m)).toNat() = x.toNat() * m := calc {
         (x.resize(v) * BitVec::ofNat(m)).toNat() = (x.resize(v).toNat() * BitVec::ofNat(m, n := v).toNat()) % 2 ^ v := BitVec::toNat_mul_mod(_, _),
@@ -192,7 +245,12 @@ theorem Word::scale({ w: ℕ }, x: BitVec(w), v, m, k: ℕ, wide: w <= v, fits: 
 }
 
 // Dividing a word by a constant.
-theorem Word::div_by_constant({ w: ℕ }, x: BitVec(w), v, d: ℕ, pos: 0 < d, wide: w <= v, fits: x.toNat() * reciprocal(d, w).fst < 2 ^ v): (x.resize(v) * BitVec::ofNat(reciprocal(d, w).fst) >> reciprocal(d, w).snd).toNat() = x.toNat() / d {
+theorem Word::div_by_constant(
+    { w: ℕ }, x: BitVec(w), v, d: ℕ,
+    pos: 0 < d,
+    wide: w <= v,
+    fits: x.toNat() * reciprocal(d, w).fst < 2 ^ v,
+): (x.resize(v) * BitVec::ofNat(reciprocal(d, w).fst) >> reciprocal(d, w).snd).toNat() = x.toNat() / d {
     rw(Word::scale(x, v, reciprocal(d, w).fst, reciprocal(d, w).snd, wide, fits));
     std::number::reciprocal::div_by_constant(d, pos, Word::below(w, x))
 }
@@ -202,9 +260,11 @@ theorem u32_div_ten(x: u32): (x.as_u64() * 0xCCCCCCCD >> 35).as_u32() = x / 10 {
         x.toNat() * 0xCCCCCCCD < 2 ^ 32 * 2 ^ 32 := Nat::mul_lt_both(Word::below(32, x), by omega),
         _ = 2 ^ 64 := Nat::pow_sum(2, 32, 32),
     };
-    have value: (x.as_u64() * 0xCCCCCCCD >> 35).toNat() = x.toNat() / 10 := Word::div_by_constant(x, 64, 10, by omega, by omega, fits);
+    have value: (x.as_u64() * 0xCCCCCCCD >> 35).toNat() = x.toNat() / 10 :=
+        Word::div_by_constant(x, 64, 10, by omega, by omega, fits);
     have quotient: (x / 10).toNat() = x.toNat() / 10 := BitVec::toNat_udiv(x, 10, by omega);
-    have narrow: (x.as_u64() * 0xCCCCCCCD >> 35).as_u32().toNat() = (x.as_u64() * 0xCCCCCCCD >> 35).toNat() := Word::resize_exact(_, 32, by omega);
+    have narrow: (x.as_u64() * 0xCCCCCCCD >> 35).as_u32().toNat() = (x.as_u64() * 0xCCCCCCCD >> 35).toNat() :=
+        Word::resize_exact(_, 32, by omega);
     by omega
 }
 
@@ -236,13 +296,19 @@ theorem u32_montgomery_words: MontgomeryWords(32, 998244353, 998244351) {
 }
 
 // The same at 64 bits, for the prime `2 ^ 61 - 1`.
-theorem u64_montgomery: redc_word((2305843009213693951: u64), 2305843009213693953, 1219326312467611632360920590112635269) = 1814292895852802801 { Refl() }
+theorem u64_montgomery:
+    redc_word((2305843009213693951: u64), 2305843009213693953, 1219326312467611632360920590112635269) = 1814292895852802801
+{
+    Refl()
+}
 
 theorem u32_barrett: barrett_word((998244353: u32), 2309898375, 29, 121932631112635269) = 263684735 { Refl() }
 
 // So this is a product mod that prime: three products of words, two shifts and at most
 // three subtractions.
-theorem u32_product(a, b: u32, left: a.toNat() < 998244353, right: b.toNat() < 998244353): barrett_word(998244353, 2309898375, 29, Word::wide(a) * Word::wide(b)).toNat() = (a.toNat() * b.toNat()) % 998244353 {
+theorem u32_product(a, b: u32, left: a.toNat() < 998244353, right: b.toNat() < 998244353):
+    barrett_word(998244353, 2309898375, 29, Word::wide(a) * Word::wide(b)).toNat() = (a.toNat() * b.toNat()) % 998244353
+{
     have prime: BitVec::toNat((998244353: u32)) = 998244353 := by omega;
     have value: (Word::wide(a) * Word::wide(b)).toNat() = a.toNat() * b.toNat() := Word::wide_mul(a, b);
     have small: a.toNat() * b.toNat() < 2 ^ 29 * 2 ^ 32 := calc {
@@ -255,7 +321,8 @@ theorem u32_product(a, b: u32, left: a.toNat() < 998244353, right: b.toNat() < 9
         rw(prime);
         le_of_leb(_, _, Refl())
     };
-    have exact: barrett_word(998244353, 2309898375, 29, Word::wide(a) * Word::wide(b)).toNat() = (Word::wide(a) * Word::wide(b)).toNat() % BitVec::toNat((998244353: u32)) := barrett_word_exact(by omega, room, by omega, Refl());
+    have exact: barrett_word(998244353, 2309898375, 29, Word::wide(a) * Word::wide(b)).toNat() = (Word::wide(a) * Word::wide(b)).toNat() % BitVec::toNat((998244353: u32)) :=
+        barrett_word_exact(by omega, room, by omega, Refl());
     rw(value, prime) in exact;
     exact
 }

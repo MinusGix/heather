@@ -50,7 +50,9 @@ namespace WaitInstr {
     // A hypervisor may skip MONITOR or MWAIT and the checks of its operands.
     fn skippedByHost → Sem(Bool) { Sem::anyBoolIf((<- Sem::cpu).has(Feature::hypervisor)) }
 
-    fn upperRcxSet → Sem(Bool) { Sem::pure(Regs::in64BitMode((<- Sem::regs)) && bne((<- Registers::gpr(Gpr::rcx)) & Masks::high32, bv(0, 64))) }
+    fn upperRcxSet → Sem(Bool) {
+        Sem::pure(Regs::in64BitMode((<- Sem::regs)) && bne((<- Registers::gpr(Gpr::rcx)) & Masks::high32, bv(0, 64)))
+    }
 
     fn monitorOperand(seg: Seg, addressSize: Size16Up, address: Gpr) → Sem(Loc) {
         let r <- Sem::regs;
@@ -59,11 +61,15 @@ namespace WaitInstr {
             let la <- Access::linearAddress(seg, offset, 1, AccessKind::execute);
             <- Access::checkLass(seg, la, 1, AccessKind::read);
             Access::locatePages(la, 1, AccessKind::read)
-        } else { Access::locate(seg, offset, 1, AccessKind::read) }
+        } else {
+            Access::locate(seg, offset, 1, AccessKind::read)
+        }
     }
 
     // The check may be skipped, since MSR 123H can turn UMONITOR off. SDM 4 Table 2-2.
-    fn userMonitorOperand(seg: Seg, addressSize: Size16Up, address: Gpr) → Sem(Unit) { monitorOperand(seg, addressSize, address).void().maybe() }
+    fn userMonitorOperand(seg: Seg, addressSize: Size16Up, address: Gpr) → Sem(Unit) {
+        monitorOperand(seg, addressSize, address).void().maybe()
+    }
 
     // MONITOR and MONITORX. The old watch ends in a step of its own, so that a new watch on the same
     // line starts afresh.
@@ -120,7 +126,8 @@ namespace WaitInstr {
     // No wait begins while a trap is put off.
     fn untimedWait(options: WaitOptions) → Sem(Unit) {
         let r <- Sem::regs;
-        let waits := ((! r.monitored.isEmpty()) || options.monitorless()) && bne(r.interruptShadow, InterruptShadow::movSs);
+        let waits :=
+            ((! r.monitored.isEmpty()) || options.monitorless()) && bne(r.interruptShadow, InterruptShadow::movSs);
         <- Sem::when(options.monitorless(), Registers::setMonitored([]));
         Sem::when(waits, Progress::unlessTrapped(Sem::shows(Choice::steppedWaitStops), Progress::wait(options.breaksWhenMasked())))
     }
@@ -157,7 +164,7 @@ namespace WaitInstr {
                 Sem::when((! options.timed()) || beq((<- ReadWrite::readGpr(Size::b32, Gpr::rbx)), bv(0, 32)), untimedWait(options))
             },
             tpause(control) => userWait(control),
-            umwait(control) => userWait(control)
+            umwait(control) => userWait(control),
         }
     }
 }

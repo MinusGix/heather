@@ -13,13 +13,17 @@ fn guard_save() → StackStore { StackStore::mk(Rbp, stack_byte(0)) }
 
 fn guard_restore() → StackLoad { StackLoad::mk(Rbp, stack_byte(0)) }
 
-fn guard_floor(budget: ℕ) → List<BitVec(8)> { canonical_block_bytes([MovRI(Rax, BitVec::ofNat(budget)), MovRR(Rbp, Rsp), SubRR(Rbp, Rax)]) }
+fn guard_floor(budget: ℕ) → List<BitVec(8)> {
+    canonical_block_bytes([MovRI(Rax, BitVec::ofNat(budget)), MovRR(Rbp, Rsp), SubRR(Rbp, Rax)])
+}
 
 fn guard_back() → List<BitVec(8)> { guard_restore().bytes() ++ sysv_back() }
 
 fn guard_head() → List<BitVec(8)> { sysv_open() ++ guard_save().bytes() }
 
-theorem guard_leave<M>(s: MachineState<M>, saved: BitVec(64)): guard_restore().after(saved, s).gprs.rbp = saved { Refl() }
+theorem guard_leave<M>(s: MachineState<M>, saved: BitVec(64)): guard_restore().after(saved, s).gprs.rbp = saved {
+    Refl()
+}
 
 theorem guard_head_size(): guard_head().len() = 9 { Refl() }
 
@@ -27,4 +31,8 @@ fn guard_moves(budget: ℕ) → List<Instruction> { [MovRI(Rax, BitVec::ofNat(bu
 
 theorem guard_moves_bytes(budget: ℕ): canonical_block_bytes(guard_moves(budget)) = guard_floor(budget) { Refl() }
 
-theorem guard_floor_effect<M>(s: MachineState<M>, budget: ℕ): execute_block_normal(guard_moves(budget), s).gprs = write_gpr(Rbp, s.gprs.rsp.sub(BitVec::ofNat(budget)), write_gpr(Rax, BitVec::ofNat(budget), s.gprs)) { Refl() }
+theorem guard_floor_effect<M>(s: MachineState<M>, budget: ℕ):
+    execute_block_normal(guard_moves(budget), s).gprs = write_gpr(Rbp, s.gprs.rsp.sub(BitVec::ofNat(budget)), write_gpr(Rax, BitVec::ofNat(budget), s.gprs))
+{
+    Refl()
+}

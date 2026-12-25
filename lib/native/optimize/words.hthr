@@ -38,26 +38,27 @@ namespace Native {
     namespace Optimize {
         namespace Report {
             // ## Text
+
             fn Text → Sort { List<u8> }
 
             fn joined(xs: List<Text>) → Text {
                 match xs {
                     [] => [],
-                    [x, .._] with (ih) => x ++ ih
+                    [x, .._] with (ih) => x ++ ih,
                 }
             }
 
             fn for_all<A, B>(xs: List<A>, f: A → List<B>) → List<B> {
                 match xs {
                     [] => [],
-                    [x, .._] with (ih) => f(x) ++ ih
+                    [x, .._] with (ih) => f(x) ++ ih,
                 }
             }
 
             fn nth_text(xs: List<Text>, n: ℕ) → Text {
                 match xs.get(n) {
                     None => b"_",
-                    Some(x) => x
+                    Some(x) => x,
                 }
             }
 
@@ -69,9 +70,9 @@ namespace Native {
                         let ten := pow(10, k);
                         match n / ten {
                             0 => ih,
-                            _ + 1 => [BitVec::ofNat(48 + (n / ten) % 10), ..ih]
+                            _ + 1 => [BitVec::ofNat(48 + (n / ten) % 10), ..ih],
                         }
-                    }
+                    },
                 }
             }
 
@@ -79,7 +80,7 @@ namespace Native {
             fn number_shown(n: ℕ) → Text {
                 match n {
                     0 => b"0",
-                    _ + 1 => digits(n, 20)
+                    _ + 1 => digits(n, 20),
                 }
             }
 
@@ -90,7 +91,7 @@ namespace Native {
                     times => b" * ",
                     both => b" & ",
                     either => b" | ",
-                    differ => b" \xe2\x8a\x95 "
+                    differ => b" \xe2\x8a\x95 ",
                 }
             }
 
@@ -100,7 +101,7 @@ namespace Native {
                     negate => b"-",
                     count_ones => b"popcount",
                     leading_zeros => b"clz",
-                    trailing_zeros => b"ctz"
+                    trailing_zeros => b"ctz",
                 }
             }
 
@@ -115,7 +116,7 @@ namespace Native {
                     divide(_, _) => true,
                     logic(_) => true,
                     select(_) => true,
-                    _ => false
+                    _ => false,
                 }
             }
 
@@ -124,8 +125,8 @@ namespace Native {
                     [] => [],
                     [x, ..rest] with (ih) => match rest {
                         [] => x,
-                        [_, .._] => x ++ b", " ++ ih
-                    }
+                        [_, .._] => x ++ b", " ++ ih,
+                    },
                 }
             }
 
@@ -134,7 +135,7 @@ namespace Native {
             fn bit_shown(b: Bool) → Text {
                 match b {
                     true => b"true",
-                    false => b"false"
+                    false => b"false",
                 }
             }
 
@@ -143,7 +144,7 @@ namespace Native {
                     equal => b" == ",
                     below => b" < ",
                     at_most => b" <= ",
-                    signed_below => b" <s "
+                    signed_below => b" <s ",
                 }
             }
 
@@ -152,7 +153,7 @@ namespace Native {
                     left => b" << ",
                     right => b" >> ",
                     signed_right => b" >>s ",
-                    rotate_right => b" >>> "
+                    rotate_right => b" >>> ",
                 }
             }
 
@@ -160,7 +161,7 @@ namespace Native {
                 match k {
                     and => b" && ",
                     or => b" || ",
-                    xor => b" != "
+                    xor => b" != ",
                 }
             }
 
@@ -182,7 +183,7 @@ namespace Native {
                     shorter_lanes(_, w) => nth_text(xs, 0) ++ b".resize(" ++ number_shown(bits(w)) ++ b")",
                     shift_lanes(k, c, _) => nth_text(xs, 0) ++ shift_sign(k) ++ number_shown(c),
                     lane_at(i, _) => nth_text(xs, 0) ++ b".lane(" ++ number_shown(i) ++ b")",
-                    gather_lanes(_) => called(b"lanes", xs)
+                    gather_lanes(_) => called(b"lanes", xs),
                 }
             }
 
@@ -196,16 +197,20 @@ namespace Native {
                     unary(k, _) => called(unary_name(k), xs),
                     compare(k, _) => between(compare_sign(k), xs),
                     shift(k, _) => between(shift_sign(k), xs),
-                    divide(k, _) => between(match k {
-                        quotient => b" / ",
-                        remainder => b" % ",
-                        signed_quotient => b" /s ",
-                        signed_remainder => b" %s "
-                    }, xs),
+                    divide(k, _) => between(
+                        match k {
+                            quotient => b" / ",
+                            remainder => b" % ",
+                            signed_quotient => b" /s ",
+                            signed_remainder => b" %s ",
+                        },
+                        xs,
+                    ),
                     logic(k) => between(logic_sign(k), xs),
                     high_product => called(b"high_product", xs),
                     invert => b"!" ++ nth_text(xs, 0),
-                    select(_) => joined([b"if ", nth_text(xs, 0), b" { ", nth_text(xs, 1), b" } else { ", nth_text(xs, 2), b" }"]),
+                    select(_) =>
+                        joined([b"if ", nth_text(xs, 0), b" { ", nth_text(xs, 1), b" } else { ", nth_text(xs, 2), b" }"]),
                     resize(_, w) => joined([nth_text(xs, 0), b".as_u", number_shown(bits(w)), b"()"]),
                     signed_resize(_, w) => joined([nth_text(xs, 0), b".as_i", number_shown(bits(w)), b"()"]),
                     word_of_bit(_) => nth_text(xs, 0),
@@ -222,7 +227,7 @@ namespace Native {
                     suffix(_) => called(b"drop", xs),
                     known => called(b"known", xs),
                     random => nth_text(xs, 0),
-                    lanes(n, o) => lanes_shown(n, o, xs)
+                    lanes(n, o) => lanes_shown(n, o, xs),
                 }
             }
 
@@ -230,7 +235,7 @@ namespace Native {
             fn part_shown(o: Op, xs: List<Text>) → Text {
                 match has_sign(o) {
                     true => joined([b"(", op_shown(o, xs), b")"]),
-                    false => op_shown(o, xs)
+                    false => op_shown(o, xs),
                 }
             }
 
@@ -241,14 +246,14 @@ namespace Native {
                     owning(_) => λ _ => None,
                     buffer(_) => λ _ => None,
                     thing(_) => λ _ => None,
-                    lanes(_, _) => λ _ => None
+                    lanes(_, _) => λ _ => None,
                 }
             }
 
             fn or_text(a: Option<Text>, b: Text) → Text {
                 match a {
                     None => b,
-                    Some(a) => a
+                    Some(a) => a,
                 }
             }
 
@@ -260,7 +265,7 @@ namespace Native {
             fn held_shown(m: ℕ) → Text {
                 match m / 10000 {
                     0 => b"v" ++ number_shown(m),
-                    p + 1 => joined([b"v", number_shown(m % 10000), b"_", number_shown(p + 1)])
+                    p + 1 => joined([b"v", number_shown(m % 10000), b"_", number_shown(p + 1)]),
                 }
             }
 
@@ -281,12 +286,12 @@ namespace Native {
                                 poke(_) => ih(Graph::head_or(n, f.args)),
                                 lanes(_, o) => match o {
                                     store_lanes(_) => ih(Graph::head_or(n, f.args)),
-                                    _ => n
+                                    _ => n,
                                 },
-                                _ => n
-                            }
-                        }
-                    }
+                                _ => n,
+                            },
+                        },
+                    },
                 }
             }
 
@@ -297,22 +302,29 @@ namespace Native {
                     0 => λ _ _ => b"_",
                     _ + 1 with (inner) => λ style n => match G.classes.get(Graph::root(facts(), G, before_stores(G, 100)(n))) {
                         None => b"_",
-                        Some(c) => or_text(constant_shown(c.ty, (facts()).only(c.ty, c.known)), match c.first {
+                        Some(c) => or_text(constant_shown(c.ty, facts().only(c.ty, c.known)), match c.first {
                             Some(f) => style(f.op, f.args.map(inner(part_shown))),
                             None => match c.held {
                                 Some(m) => or_text(names.get(m), held_shown(m)),
-                                None => b"_"
-                            }
-                        })
-                    }
+                                None => b"_",
+                            },
+                        }),
+                    },
                 }
             }
 
-            fn terms_shown(names: List<Text>, G: Graph(facts()), vars, ts: List<Ty>, c: Terms(vars, ts)) → Style → List<ℕ> → List<Text> {
+            fn terms_shown(
+                names: List<Text>,
+                G: Graph(facts()),
+                vars, ts: List<Ty>,
+                c: Terms(vars, ts),
+            ) → Style → List<ℕ> → List<Text> {
                 match c {
                     none => λ _ _ => [],
-                    var (t, _, x, _) with (rest) => λ style ns => [class_shown(names, G, 4)(style, var_class(vars, t, x)(ns)), ..rest(style, ns)],
-                    op(o, _, _, _) with (inside, rest) => λ style ns => [style(o, inside(part_shown, ns)), ..rest(style, ns)]
+                    var (t, _, x, _) with (rest) =>
+                        λ style ns => [class_shown(names, G, 4)(style, var_class(vars, t, x)(ns)), ..rest(style, ns)],
+                    op(o, _, _, _) with (inside, rest) =>
+                        λ style ns => [style(o, inside(part_shown, ns)), ..rest(style, ns)],
                 }
             }
 
@@ -322,24 +334,26 @@ namespace Native {
                 match xs {
                     [] => λ ys => match ys {
                         [] => true,
-                        [_, .._] => false
+                        [_, .._] => false,
                     },
                     [x, .._] with (ih) => λ ys => match ys {
                         [] => false,
-                        [y, ..ys] => one_of(x.eq_bit(y), ih(ys), false)
-                    }
+                        [y, ..ys] => one_of(x.eq_bit(y), ih(ys), false),
+                    },
                 }
             }
 
             // The answer of a test, if it is known.
-            fn answer_of(G: Graph(facts()), n: ℕ) → Option<Bool> { (facts()).only(Ty::bit, Graph::known_of(facts(), Ty::bit, G.classes.get(Graph::root(facts(), G, n)))) }
+            fn answer_of(G: Graph(facts()), n: ℕ) → Option<Bool> {
+                facts().only(Ty::bit, Graph::known_of(facts(), Ty::bit, G.classes.get(Graph::root(facts(), G, n))))
+            }
 
             fn has_answer(G: Graph(facts()), n: ℕ) → Bool { is_found(answer_of(G, n)) }
 
             fn is_answer(G: Graph(facts()), n: ℕ, b: Bool) → Bool {
                 match answer_of(G, n) {
                     None => false,
-                    Some(c) => b.same(c)
+                    Some(c) => b.same(c),
                 }
             }
 
@@ -347,12 +361,14 @@ namespace Native {
             fn known_shown(G: Graph(facts()), n: ℕ) → Option<Text> {
                 match G.classes.get(Graph::root(facts(), G, n)) {
                     None => None,
-                    Some(c) => constant_shown(c.ty, (facts()).only(c.ty, c.known))
+                    Some(c) => constant_shown(c.ty, facts().only(c.ty, c.known)),
                 }
             }
 
             // An operation on classes, as one would write it.
-            fn node_shown(names: List<Text>, G: Graph(facts()), f: Node) → Text { op_shown(f.op, f.args.map(class_shown(names, G, 4)(part_shown))) }
+            fn node_shown(names: List<Text>, G: Graph(facts()), f: Node) → Text {
+                op_shown(f.op, f.args.map(class_shown(names, G, 4)(part_shown)))
+            }
         }
     }
 }

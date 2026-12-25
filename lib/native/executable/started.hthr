@@ -26,7 +26,7 @@ namespace Elf {
         bytes: ∀ i < s.content.len(), s.content.get(i) = Some(m(s.start().add(BitVec::ofNat(i)))),
         runs: s.may = May::run → Loaded(own, s.start(), s.content),
         writes: s.may = May::write → own.Writes(s.range()),
-        fixed: (s.may = May::write → Empty) → (a: Linear) → s.range().Has(a) → own.writes(a) → Empty
+        fixed: (s.may = May::write → Empty) → (a: Linear) → s.range().Has(a) → own.writes(a) → Empty,
     }
 
     // This is an assumption about Linux: it follows the format. `x` is what the first thread has
@@ -45,6 +45,6 @@ namespace Elf {
         low: Linear,
         top: x.gpr.rsp = low.add(BitVec::ofNat(8 * room)),
         stack: own.Writes(Range::mk(low, 8 * room)),
-        apart: (s: Segment) → Mem(s, program.segments) → Range::mk(low, 8 * room).Apart(s.range())
+        apart: (s: Segment) → Mem(s, program.segments) → Range::mk(low, 8 * room).Apart(s.range()),
     }
 }

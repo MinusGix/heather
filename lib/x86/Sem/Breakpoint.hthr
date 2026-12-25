@@ -33,26 +33,30 @@ record Breakpoint {
     index: ℕ,
     address: Bits(64),
     // Address bits left out of the comparison.
-    ignored: Bits(64)
+    ignored: Bits(64),
 }
 
 namespace Breakpoint {
     fn covers(b: Breakpoint, la: Bits(64)) → Bool { beq((la ⊕ b.address) & (b.ignored.complement()), bv(0, 64)) }
 
     // On the page of a byte within 64 of `la`, as unselected lanes of a vector may match too.
-    fn near(b: Breakpoint, la: Bits(64)) → Bool { [la - bv(64, 64), la + bv(64, 64)].any((b with { ignored = b.ignored | bv(0xFFF, 64) }).covers()) }
+    fn near(b: Breakpoint, la: Bits(64)) → Bool {
+        [la - bv(64, 64), la + bv(64, 64)].any((b with { ignored = b.ignored | bv(0xFFF, 64) }).covers())
+    }
 
     // How many low bits of its mask a breakpoint uses.
     fn maskBits(c: CpuModel, i: ℕ, z: BreakpointKind) → ℕ {
         match z {
             code => if c.has(Feature::wideBreakpointMasks) { 32 } else { 12 },
             memory => if c.has(Feature::wideBreakpointMasks) || beq(i, 0) { 32 } else { 0 },
-            _ => 0
+            _ => 0,
         }
     }
 
     // AMD's address tags are not compared. APM 2 5.10.4.
-    fn tagBits(r: Regs, w: BreakpointKind) → Bits(64) { if beq(w, BreakpointKind::memory) && r.efer.uaie && Regs::in64BitMode(r) { Bits::allOnes(64) << 57 } else { bv(0, 64) } }
+    fn tagBits(r: Regs, w: BreakpointKind) → Bits(64) {
+        if beq(w, BreakpointKind::memory) && r.efer.uaie && Regs::in64BitMode(r) { Bits::allOnes(64) << 57 } else { bv(0, 64) }
+    }
 
     // While any breakpoint is enabled, the others may be compared and reported too.
     fn comparedSlots → Sem(Debug) {
@@ -66,23 +70,28 @@ namespace Breakpoint {
         let d <- comparedSlots;
         let tag := tagBits((<- Sem::regs), w);
         let split <- Sem::quirkIf(Quirk::longBreakpointSplit, (! (<- Sem::regs).efer.lma) && d.watching(w).any(λ i => beq(d.dr7.length(i), 8)));
-        Sem::pure(List::map(λ i => {
-            let low := if split && beq(d.dr7.length(i), 8) { 2 } else { d.dr7.length(i) - 1 };
-            {
-                let mask := Bits::zext(64, Bits::zext(maskBits(c, i, w), d.mask.get(Bits::ofNat(2, i))));
-                Breakpoint(index = i, address = d.address.get(Bits::ofNat(2, i)), ignored = tag | mask | Bits::ofNat(64, low))
-            }
-        }, d.watching(w)))
+        Sem::pure(List::map(
+            λ i => {
+                let low := if split && beq(d.dr7.length(i), 8) { 2 } else { d.dr7.length(i) - 1 };
+                {
+                    let mask := Bits::zext(64, Bits::zext(maskBits(c, i, w), d.mask.get(Bits::ofNat(2, i))));
+                    Breakpoint(index = i, address = d.address.get(Bits::ofNat(2, i)), ignored = tag | mask | Bits::ofNat(64, low))
+                }
+            },
+            d.watching(w),
+        ))
     }
 
-    fn hitsAt(bs: List<Breakpoint>, addresses: List<Bits(64)>) → Bits(4) { Bits::ofFlags(4, List::map(λ b => (b.index, addresses.any(b.covers())), bs)) }
+    fn hitsAt(bs: List<Breakpoint>, addresses: List<Bits(64)>) → Bits(4) {
+        Bits::ofFlags(4, List::map(λ b => (b.index, addresses.any(b.covers())), bs))
+    }
 }
 
 // The breakpoints on each kind of access.
 record ActiveBreakpoints {
     stores: List<Breakpoint>,
     loads: List<Breakpoint>,
-    ports: List<Breakpoint>
+    ports: List<Breakpoint>,
 }
 
 namespace Breakpoint {
@@ -97,18 +106,21 @@ namespace Breakpoint {
 record AccessLog {
     translated: List<Bits(64) × PAddr>,
     hits: Bits(4),
-    near: Bool
+    near: Bool,
 }
 
 namespace AccessLog {
     // Each byte is compared at every address that was translated to its page.
     fn access(w: AccessLog, bs: List<Breakpoint>, loc: Loc) → AccessLog {
-        let linear := List::flatMap(λ x => List::map(λ a => x.fst.splice(0, Bits::ofNat(12, a)), List::filter(λ a => beq(a / Address::pageBytes, x.snd / Address::pageBytes), loc)), w.translated);
+        let linear :=
+            List::flatMap(λ x => List::map(λ a => x.fst.splice(0, Bits::ofNat(12, a)), List::filter(λ a => beq(a / Address::pageBytes, x.snd / Address::pageBytes), loc)), w.translated);
         w with { hits = w.hits | Breakpoint::hitsAt(bs, linear) }
     }
 
     // Two linear pages were translated to one physical page.
-    fn aliased(w: AccessLog) → Bool { w.translated.any(λ x => w.translated.any(λ y => beq(x.snd / Address::pageBytes, y.snd / Address::pageBytes) && bne(x.fst >> 12, y.fst >> 12))) }
+    fn aliased(w: AccessLog) → Bool {
+        w.translated.any(λ x => w.translated.any(λ y => beq(x.snd / Address::pageBytes, y.snd / Address::pageBytes) && bne(x.fst >> 12, y.fst >> 12)))
+    }
 
     fn usePort(w: AccessLog, bs: List<Breakpoint>, p: Port) → AccessLog {
         let numbers := List::map(Bits::ofNat(64), List::range'(p.number.toNat(), p.width.size().bits() / 8));
@@ -117,7 +129,8 @@ namespace AccessLog {
 
     fn after(w: AccessLog, x: ActiveBreakpoints, q: Req, u: q.Ans()) → AccessLog {
         match (q, u) {
-            (translate(la, _), ok(a)) => w with { translated = [(la, a), ..w.translated], near = w.near || x.stores.any(λ b => b.near(la)) },
+            (translate(la, _), ok(a)) =>
+                w with { translated = [(la, a), ..w.translated], near = w.near || x.stores.any(λ b => b.near(la)) },
             (load(loc), _) => w.access(x.loads, loc),
             (rmw(_, loc, _), _) => w.access(x.stores, loc),
             (store(_, bytes), _) => w.access(x.stores, bytes.loc()),
@@ -134,7 +147,7 @@ namespace AccessLog {
             (writeApic(_), _) => w,
             (platform(_), _) => w,
             (translatePhysical(_, _), _) => w,
-            (virt(_), _) => w
+            (virt(_), _) => w,
         }
     }
 
@@ -145,14 +158,15 @@ namespace AccessLog {
             gatherDefersFault => if beq(w.hits, bv(0, 4)) { None } else { Some(true) },
             repProbesTarget => if beq(w.hits, bv(0, 4)) { None } else { Some(false) },
             repOutlivesCode => Some(false),
-            _ => None
+            _ => None,
         }
     }
 
     fn shows(w: AccessLog, d: Choice) → Prog<Bool> {
         match w.trapFirst(d) {
-            Some(b) => Prog::shows(Choice::debugTrapsInexact).bind(λ free => if free { Prog::shows(d) } else { Prog::ret(b) }),
-            None => Prog::shows(d)
+            Some(b) =>
+                Prog::shows(Choice::debugTrapsInexact).bind(λ free => if free { Prog::shows(d) } else { Prog::ret(b) }),
+            None => Prog::shows(d),
         }
     }
 }
@@ -163,7 +177,7 @@ namespace Prog {
             ret(a) => Prog::ret((a, w)),
             exit(e) => Prog::exit(e),
             ask(choice(d), k) => w.shows(d).bind(λ a => watching(x, w, k(a))),
-            ask(q, k) => Prog::ask(q, λ a => watching(x, w.after(x, q, a), k(a)))
+            ask(q, k) => Prog::ask(q, λ a => watching(x, w.after(x, q, a), k(a))),
         }
     }
 }
@@ -172,15 +186,17 @@ namespace Breakpoint {
     fn setDue(due: PendingBreakpoint, r: Regs) → Regs { r with { breakpointDue = due } }
 
     // Clear the pending breakpoint and bus-lock traps. If `b`, a breakpoint trap may still follow.
-    fn resetDue(b: Bool, r: Regs) → Regs { r with { breakpointDue = if b { PendingBreakpoint::perhaps } else { PendingBreakpoint::no }, busLockDue = false } }
+    fn resetDue(b: Bool, r: Regs) → Regs {
+        r with { breakpointDue = if b { PendingBreakpoint::perhaps } else { PendingBreakpoint::no }, busLockDue = false }
+    }
 
     // Code breakpoints with a length, and port breakpoints while CR4.DE is clear, need not match.
     fn dropUndefined(hits: Bits(4)) → Sem(Bits(4)) {
         let r <- Sem::regs;
-        let long := List::filter(λ i => bne(Dr7::length(r.debug.dr7, i), 1), Debug::watching(r.debug, BreakpointKind::code));
-        let ports := if r.cr4.de { [] } else { Debug::watching(r.debug, BreakpointKind::port) };
-        <- Sem::whenShownIf(Choice::longCodeBreakpoint, ! List::isEmpty(long), Sem::stuck(Unmodelled::system));
-        <- Sem::whenShownIf(Choice::disabledPortBreakpoint, ! List::isEmpty(ports), Sem::stuck(Unmodelled::system));
+        let long := List::filter(λ i => bne(r.debug.dr7.length(i), 1), r.debug.watching(BreakpointKind::code));
+        let ports := if r.cr4.de { [] } else { r.debug.watching(BreakpointKind::port) };
+        <- Sem::whenShownIf(Choice::longCodeBreakpoint, ! long.isEmpty(), Sem::stuck(Unmodelled::system));
+        <- Sem::whenShownIf(Choice::disabledPortBreakpoint, ! ports.isEmpty(), Sem::stuck(Unmodelled::system));
         let doubtful := hits & Bits::ofFlags(4, List::map(λ i => (i, true), long ++ ports));
         if beq(doubtful, bv(0, 4)) { Sem::pure(hits) } else { Sem::pure(hits & (BitVec::complement(doubtful & (<- Sem::anyBits(4))))) }
     }
@@ -216,7 +232,9 @@ namespace Breakpoint {
     // through two addresses.
     fn watchingAccesses(doubt: Choice, m: Sem(Unit)) → Sem(Unit) {
         let all <- activeBreakpoints;
-        if all.stores.isEmpty() && all.ports.isEmpty() { m } else {
+        if all.stores.isEmpty() && all.ports.isEmpty() {
+            m
+        } else {
             let tree <- Sem::detach({
                 <- m;
                 Sem::regs
@@ -251,7 +269,9 @@ namespace Breakpoint {
     }
 
     // After a software interrupt it may name no cause.
-    fn dropHeldCauses → Sem(Unit) { Sem::whenQuirkIf(Quirk::heldHitsUnnamed, Regs::trapDue((<- Sem::regs)), Sem::modifyRegs(λ r => setDue(PendingBreakpoint::unnamed, resetDue(false, r)))) }
+    fn dropHeldCauses → Sem(Unit) {
+        Sem::whenQuirkIf(Quirk::heldHitsUnnamed, Regs::trapDue((<- Sem::regs)), Sem::modifyRegs(λ r => setDue(PendingBreakpoint::unnamed, resetDue(false, r))))
+    }
 
     fn codeHits → Sem(Bits(4)) {
         let r <- Sem::regs;
@@ -267,7 +287,9 @@ namespace Breakpoint {
     // A load of SS delays breakpoints by one instruction.
     fn checkBreakpoints → Sem(Unit) {
         let r <- Sem::regs;
-        if beq(r.interruptShadow, InterruptShadow::movSs) { Sem::whenShown(Choice::breakpointAfterMovSs, codeBreakpoint) } else {
+        if beq(r.interruptShadow, InterruptShadow::movSs) {
+            Sem::whenShown(Choice::breakpointAfterMovSs, codeBreakpoint)
+        } else {
             <- memoryBreakpoint;
             codeBreakpoint
         }
@@ -280,14 +302,15 @@ namespace DebugCause {
         match y {
             taskSwitch => Choice::debugTrapsInexact,
             registerAccess => Choice::systemTrapsInexact,
-            _ => if beq(r.breakpointDue, PendingBreakpoint::perhaps) || r.busLockDue { Choice::debugTrapsInexact } else { Choice::trapReportFree }
+            _ =>
+                if beq(r.breakpointDue, PendingBreakpoint::perhaps) || r.busLockDue { Choice::debugTrapsInexact } else { Choice::trapReportFree },
         }
     }
 
     fn keepsHits(x: DebugCause) → Choice {
         match x {
             int1 => Choice::int1KeepsHits,
-            _ => Choice::oldHitsKept
+            _ => Choice::oldHitsKept,
         }
     }
 
@@ -295,7 +318,7 @@ namespace DebugCause {
     fn reportsCode(r: Regs, cause: DebugCause) → Sem(Bool) {
         match cause {
             registerAccess => Sem::quirk(Quirk::gdFaultNamesCode),
-            _ => Sem::showsIf(Choice::nextBreakpointReported, cause.isTrap() && (! r.systemFlags.rf))
+            _ => Sem::showsIf(Choice::nextBreakpointReported, cause.isTrap() && (! r.systemFlags.rf)),
         }
     }
 
@@ -307,20 +330,22 @@ namespace DebugCause {
     fn mayKeep(x: DebugCause) → Sem(Bool) {
         match x {
             int1 => Sem::shows(Choice::int1KeepsControls),
-            _ => Sem::pure(false)
+            _ => Sem::pure(false),
         }
     }
 
     fn setsBusLockBit(x: DebugCause) → Sem(Bool) {
         match x {
             taskSwitch => Sem::anyBool,
-            _ => Sem::showsBare(Choice::debugSetsBusLockBit)
+            _ => Sem::showsBare(Choice::debugSetsBusLockBit),
         }
     }
 }
 
 namespace Breakpoint {
-    fn currentHits(r: Regs, cause: DebugCause) → Sem(Bits(4)) { if (<- Sem::shows(DebugCause::hitsFree(r, cause))) { Sem::anyBits(4) } else { if (<- DebugCause::reportsCode(r, cause)) { Sem::pure((<- DebugCause::heldHits(r, cause)) | (<- codeHits)) } else { DebugCause::heldHits(r, cause) } } }
+    fn currentHits(r: Regs, cause: DebugCause) → Sem(Bits(4)) {
+        if (<- Sem::shows(DebugCause::hitsFree(r, cause))) { Sem::anyBits(4) } else { if (<- DebugCause::reportsCode(r, cause)) { Sem::pure((<- DebugCause::heldHits(r, cause)) | (<- codeHits)) } else { DebugCause::heldHits(r, cause) } }
+    }
 
     // The hits for DR6. Bits left by an earlier exception may stay.
     fn reportedHits(r: Regs, cause: DebugCause) → Sem(Bits(4)) {
@@ -345,7 +370,7 @@ namespace Breakpoint {
                 <- Sem::persist(λ s => s with { debug = s.debug with { dr6 = dr6, dr7 = dr7, debugCtl = kept } });
                 Sem::persist(resetDue(Regs::trapPending(r)))
             },
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 

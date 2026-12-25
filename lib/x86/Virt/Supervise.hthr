@@ -37,20 +37,22 @@ namespace Virt {
         match (<- Sem::regs).virt.mode {
             vmxGuest(g) => vmx(g),
             svmGuest(g) => svm(g),
-            _ => host
+            _ => host,
         }
     }
 
     fn whenVmx(m: VmxGuest → Sem(Unit)) → Sem(Unit) { byGuest(m, λ _ => Sem::pure(()), Sem::pure(())) }
 
-    fn onException(during: Virt::ExitContext, e: Exception) → Sem(Unit) { byGuest(λ x => x.onException(during, e), λ x => x.onException(during, e), Sem::pure(())) }
+    fn onException(during: Virt::ExitContext, e: Exception) → Sem(Unit) {
+        byGuest(λ x => x.onException(during, e), λ x => x.onException(during, e), Sem::pure(()))
+    }
 
     // A program raises a double fault only in place of an alignment fault that shuts the processor
     // down.
     fn asRaised(e: Exception) → Exception {
         match e {
             doubleFault => Exception::alignmentCheck(true),
-            _ => e
+            _ => e,
         }
     }
 
@@ -64,43 +66,47 @@ namespace Virt {
         <- match e.escalate((<- Sem::regs).delivering.getD(ExceptionClass::benign)) {
             Some(doubleFault) => onException(during, Exception::doubleFault),
             Some(_) => Sem::pure(()),
-            None => byGuest(λ x => x.onShutdown(during), λ x => x.onShutdown(during), Sem::pure(()))
+            None => byGuest(λ x => x.onShutdown(during), λ x => x.onShutdown(during), Sem::pure(())),
         };
         Sem::raise(e)
     }
 
-    fn onRequest(during: Virt::ExitContext, q: Req) → Sem(Unit) { byGuest(λ g => g.onRequest(during, q).onFault(onRaise(during)), λ x => x.onRequest(during, q), Sem::pure(())) }
+    fn onRequest(during: Virt::ExitContext, q: Req) → Sem(Unit) {
+        byGuest(λ g => g.onRequest(during, q).onFault(onRaise(during)), λ x => x.onRequest(during, q), Sem::pure(()))
+    }
 
     fn answer(q: Req) → Sem(q.Ans()) {
         match q {
             translate(la, acc) => {
                 match (<- Sem::regs).virt.mode {
                     vmxGuest(g) => g.translate(la, acc),
-                    _ => Sem::ask(Req::translate(la, acc))
+                    _ => Sem::ask(Req::translate(la, acc)),
                 }
             },
-            _ => Sem::ask(q)
+            _ => Sem::ask(q),
         }
     }
 
     // What a request adds to the record.
     fn ExitContext_after(during: Virt::ExitContext, y: Req) → Virt::ExitContext {
         match y {
-            virt(notify(delivering(e, returnTo))) => during with { event = Some((e, returnTo)), activity = ActivityState::active },
+            virt(notify(delivering(e, returnTo))) =>
+                during with { event = Some((e, returnTo)), activity = ActivityState::active },
             virt(notify(delivered)) => during with { event = None },
             virt(notify(userInterrupt)) => during with { userInterrupt = true },
             virt(notify(refused(next, b))) => during with { next = Some(next), readsFirst = b },
             virt(notify(writesApic(offset))) => during with { apicWrite = Some(offset) },
             virt(notify(lockedBus)) => during with { lockedBus = true },
-            rmw(_, loc, _) => during with { lockedBus = during.lockedBus || BusLock::crossesLine(loc.headD(0), loc.length()) },
-            _ => during
+            rmw(_, loc, _) =>
+                during with { lockedBus = during.lockedBus || BusLock::crossesLine(loc.headD(0), loc.length()) },
+            _ => during,
         }
     }
 
     fn savedAfter(saved: Regs, y: Req) → Regs {
         match y {
             persist(f) => f(saved),
-            _ => saved
+            _ => saved,
         }
     }
 
@@ -122,11 +128,13 @@ namespace Virt {
                 let a <- answer(q);
                 <- Sem::modifyRegs(λ x => savedAfter(x, q));
                 supervise(ExitContext_after(during, q), k(a))
-            }
+            },
         }
     }
 
-    fn forgetInjected → Sem(Unit) { Sem::when((<- Sem::regs).virt.injected.isSome(), Virt::persistVirt(λ v => v with { injected = None })) }
+    fn forgetInjected → Sem(Unit) {
+        Sem::when((<- Sem::regs).virt.injected.isSome(), Virt::persistVirt(λ v => v with { injected = None }))
+    }
 
     fn supervised(stopped: Option<Stop>, m: Sem(Unit)) → Sem(Unit) {
         <- forgetInjected;
@@ -139,16 +147,21 @@ namespace Virt {
         supervised(stopped, m)
     }
 
-    fn boundary(stopped: Option<Stop>, otherwise: Sem(Unit)) → Sem(Unit) { byGuest(λ x => x.boundary(stopped, otherwise), λ x => x.boundary(stopped, otherwise), otherwise) }
+    fn boundary(stopped: Option<Stop>, otherwise: Sem(Unit)) → Sem(Unit) {
+        byGuest(λ x => x.boundary(stopped, otherwise), λ x => x.boundary(stopped, otherwise), otherwise)
+    }
 
-    fn delivering(m: Sem(Unit)) → Sem(Unit) { byGuest(λ x => x.throughApic(VmxGuest::Operation::other, m), λ _ => m, m) }
+    fn delivering(m: Sem(Unit)) → Sem(Unit) {
+        byGuest(λ x => x.throughApic(VmxGuest::Operation::other, m), λ _ => m, m)
+    }
 
     fn arrive(stopped: Option<Stop>, x: Arrival) → Sem(Unit) {
         match x {
             virtualNmi => boundary(stopped, Sem::stuck(Unmodelled::system)),
             owed => boundary(stopped, Sem::stuck(Unmodelled::system)),
             preemption => boundary(stopped, Sem::stuck(Unmodelled::system)),
-            _ => byGuest(λ g => { Virt::vmExit(VmExit::vmx((<- g.exitOnArrival(ActivityState::ofStop(stopped), x)))) }, λ y => y.arrive(stopped, x), Sem::stuck(Unmodelled::system))
+            _ =>
+                byGuest(λ g => { Virt::vmExit(VmExit::vmx((<- g.exitOnArrival(ActivityState::ofStop(stopped), x)))) }, λ y => y.arrive(stopped, x), Sem::stuck(Unmodelled::system)),
         }
     }
 }
