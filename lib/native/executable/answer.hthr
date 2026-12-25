@@ -129,7 +129,7 @@ namespace Elf {
 
     // ## Several instructions
     // The registers may go to these bytes.
-    theorem keep_mem({ own: Rights }, f: Native::Frame(own), at_: Linear, n: Nat, can: Native::CanWrite(f, Range::mk(at_, n)), ps: List<Nat>): (k: Nat) → k + 8 * len(ps) <= n → n <= 2147483648 → (s: Native::Mach) → s.at(9) = at_ → Native::AllMem(f, keep_words(ps)(k))(s) {
+    theorem keep_mem({ own: Rights }, f: Native::Frame(own), at_: Linear, n: Nat, can: Native::CanWrite(f, Range::mk(at_, n)), ps: List<Nat>): (k: Nat) → k + 8 * len(ps) <= n → n <= 2147483648 → (s: Native::Mach) → s.at(9) = at_ → OwnAll(f, keep_words(ps)(k))(s) {
         match ps {
             Nil => λ _ _ _ _ _ => (),
             Cons(p, ps) with (ih) => λ k fits low s base => (eq_subst_l(λ(a: Linear) => Native::CanWrite(f, Range::mk(a, 8)), kept_at(s, at_, base, k, starts_below(k, _, _, le_trans(_, _, _, fits, low))), Native::write_part(f, _, _, Range::part(at_, n, k, 8, first_fits(k, _, n, fits)), can)), ih(8 + k, later_fits(k, _, n, fits), low, Native::ins_after(Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), s), base))
@@ -313,7 +313,7 @@ namespace Elf {
         have in_data: Range::Inside(Range::mk(home, kept_size), Range::mk(home, kept_size + len(buffers))) := λ a in_ => lt_of_lt_of_le(_, _, _, in_, first_of(kept_size, len(buffers)));
         have can: Native::CanWrite(f, Range::mk(home, kept_size)) := (λ a in_ => h.data_writes(a, in_data(a, in_)), λ a bad in_ => h.data_out(a, eq_subst_l(λ(r: Range) => Range::Has(r, a), same_stack(h), bad), in_data(a, in_)));
         have ends: Native::after_all(is_)(s) = last := Native::after_append(keep_words(answer_places)(0), write_request(home, size))(s').trans(map_eq(Native::after_all(write_request(home, size)), _, _, words_kept(home, answer_places)(0, le_of_leb(kept_size, 2147483648, Refl()), s', Refl())));
-        have runs: Native::Runs_(own, f, is_, s) := Native::Runs_::mk(Refl(), ((), Native::mem_append(f, keep_words(answer_places)(0), write_request(home, size))(s', keep_mem(f, home, kept_size, can, answer_places)(0, le_refl(kept_size), le_of_leb(kept_size, 2147483648, Refl()), s', Refl()), ((), ((), ((), ((), ())))))));
+        have runs: OwnRuns(own, f, is_, s) := OwnRuns::mk(Refl(), ((), own_append(f, keep_words(answer_places)(0), write_request(home, size))(s', keep_mem(f, home, kept_size, can, answer_places)(0, le_refl(kept_size), le_of_leb(kept_size, 2147483648, Refl()), s', Refl()), ((), ((), ((), ((), ())))))));
         let parts := Native::lines_append(own, back, ins_lines(is_), append(ask_linux, append(ins_lines(end_request), ask_linux)), there);
         Eventually::then(ins_run(f, is_)(back, s, w, runs, now, came.home.rip, parts.fst), λ y g_ => {
             let ask := Native::lines_append(own, _, ask_linux, append(ins_lines(end_request), ask_linux), parts.snd);

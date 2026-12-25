@@ -35,6 +35,7 @@ import self::frame;
 import self::convention;
 import self::does;
 import self::ins;
+import self::later;
 import self::words;
 import self::facts;
 import self::high;
@@ -56,9 +57,6 @@ namespace Native {
     // The program can get some.
     fn Grows(at_: Nat → Range) → Sort { (at_(Lent::area(Lent::memory))).start = later_start }
 
-    // Linux has given this byte.
-    fn Came_later(o: World, a: Linear) → Sort { List::any(o.given, λ r => Linux::Fills::within(r.start, r.size, a)) = true }
-
     // From `m` to `m'` nothing happened to the thing `k`.
     struct Kept_thing(at_: Nat → Range, k: Lent, m, m': Memory) {
         thing: m'.world.thing(Lent::about(k)) = m.world.thing(Lent::about(k)),
@@ -69,16 +67,6 @@ namespace Native {
     theorem Kept_thing::none(at_: Nat → Range, k: Lent, m: Memory): Kept_thing(at_, k, m, m) { Kept_thing::mk(Refl(), λ _ _ _ _ => Refl(), λ _ h => h) }
 
     theorem Kept_thing::then({ at_: Nat → Range }, { k: Lent }, { a, b, c: Memory }, h: Kept_thing(at_, k, a, b), g: Kept_thing(at_, k, b, c)): Kept_thing(at_, k, a, c) { Kept_thing::mk(g.thing.trans(h.thing), λ is_ grows x in_ => g.bytes(is_, grows, x, in_).trans(h.bytes(is_, grows, x, in_)), λ x had => g.came(x, h.came(x, had))) }
-
-    theorem any_later<A>(P: A → Bool, xs, ys: List<A>, h: List::any(ys, P) = true): List::any(xs ++ ys, P) = true {
-        match xs {
-            Nil => h,
-            Cons(x, _) with (rest) => Rights::or_right(P(x), _, rest)
-        }
-    }
-
-    // Whatever a program asks for, the memory that came before is still there.
-    theorem Came_later::still(o: World, i: About, r: Linux::Request, a: Linear, had: Came_later(o, a)): Came_later(World::ask(o, i, r), a) { any_later(_, Linux::gained(r, ((Thing::ask(o.thing(i), r)).fst).word), o.given, had) }
 
     // ## The program's memory
     // Each of the routine's own buffers lies in an area with its number. One that is written

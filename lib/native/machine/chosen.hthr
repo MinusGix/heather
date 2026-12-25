@@ -255,7 +255,7 @@ namespace Native {
 
     theorem load_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, w: Width, b: Buf, i: Arg, xs: List<BitVec(bits(w))>, k: Nat, s: Mach, h: BufShows(under(A, who), w, b, xs, s), q: BitVec::toNat(arg_value(s, i)) = k, below: k < len(xs)): Pair<OpMem(f, WordOp::load(size_of(w), place_in(w, b.ptr, i)), s), low_part(w, op_value(WordOp::load(size_of(w), place_in(w, b.ptr, i)), s)) = word_at(xs, k)> {
         let e := same_range(w, b.ptr, i, s, k, q);
-        (eq_subst_l(λ(r: Range) => CanRead(f, r), e, read_part(f, _, A.at_(who(b.area)), h.lies.inside(k, below), A.reads(who(b.area)))), loaded(w, s.mem.bytes, _).trans(map_eq(λ(r: Range) => Bytewise::word(s.mem.bytes, bits(w), bytes_of(w), r.start), _, _, e).trans(h.lies.words(k, below))))
+        (Inl(eq_subst_l(λ(r: Range) => CanRead(f, r), e, read_part(f, _, A.at_(who(b.area)), h.lies.inside(k, below), A.reads(who(b.area))))), loaded(w, s.mem.bytes, _).trans(map_eq(λ(r: Range) => Bytewise::word(s.mem.bytes, bits(w), bytes_of(w), r.start), _, _, e).trans(h.lies.words(k, below))))
     }
 
     // ## An address that is worked out first
@@ -264,7 +264,7 @@ namespace Native {
     // From the same address comes the same word.
     theorem same_load({ own: Rights }, f: Frame(own), w: Width, r, r': At, s, t: Mach, v: BitVec(bits(w)), mem: t.mem = s.mem, e: at_address(t, r') = at_address(s, r), h: Pair<OpMem(f, WordOp::load(size_of(w), r), s), low_part(w, op_value(WordOp::load(size_of(w), r), s)) = v>): Pair<OpMem(f, WordOp::load(size_of(w), r'), t), low_part(w, op_value(WordOp::load(size_of(w), r'), t)) = v> {
         let word := λ(m: Memory)(a: Linear) => low_part(w, Bits::zext(64, Bytewise::word(m.bytes, Size::bits(size_of(w)), Size::bytes(size_of(w)), a)));
-        (eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size_of(w)))), e, h.fst), cong_args(word, mem, e).trans(h.snd))
+        (eq_subst_l(λ(a: Linear) => MayRead(f, t.mem.world, Range::mk(a, Size::bytes(size_of(w)))), e, eq_subst_l(λ(m: Memory) => MayRead(f, m.world, Range::mk(at_address(s, r), Size::bytes(size_of(w)))), mem, h.fst)), cong_args(word, mem, e).trans(h.snd))
     }
 
     theorem there_first_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, now: Versions(), r: At, c: Chosen, t: Ty, v: Val(t), s: Mach, h: ChosenRight(own, f, may, A, who, next, n + 1, now, c, t, v, run_all([WordIns::def(n, WordOp::address(r))])(s))): ChosenRight(own, f, may, A, who, next, n, now, there_first(r, n, c), t, v, s) { ChosenRight::mk(ran_then(ran_def(A, who, next, n, WordOp::address(r), s, ()), h.ran), h.shows, h.old) }
@@ -310,7 +310,7 @@ namespace Native {
         let here := h(s.at, λ _ _ => Refl());
         let area := A.at_(who(b.area));
         let after: Memory::write(s.mem, Size::bytes(size_of(w)), at_address(s, r), Act::low(size_of(w), arg_value(s, x))) = Memory::write(s.mem, bytes_of(w), (element(w, arg_value(s, b.ptr), k)).start, v) := map_eq(λ(m: Bytewise) => Memory::mk(m, s.mem.world), _, _, stored(w, s.mem.bytes, _, arg_value(s, x)).trans(cong_args(λ(r: Range)(y: BitVec(bits(w))) => Bytewise::write(s.mem.bytes, bytes_of(w), r.start, y), e, new)));
-        ChosenRight::mk(Ran::mk((eq_subst_l(λ(r: Range) => CanWrite(f, r), e, write_part(f, _, area, here.lies.inside(k, below), A.writes(who(b.area), can))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ(m: Memory) => Wrote(own, f, may, A, who, next, ws, s.mem, m), after, written_there(A, who, next, b.area, ws, can, others, s.mem, w, _, k, v, here.lies.inside(k, below)))), λ at' g => {
+        ChosenRight::mk(Ran::mk((Inl(eq_subst_l(λ(r: Range) => CanWrite(f, r), e, write_part(f, _, area, here.lies.inside(k, below), A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ(m: Memory) => Wrote(own, f, may, A, who, next, ws, s.mem, m), after, written_there(A, who, next, b.area, ws, can, others, s.mem, w, _, k, v, here.lies.inside(k, below)))), λ at' g => {
             let there := h(at', g);
             let same_len := length_replace(xs, k, v);
             BufShows::mk(Eq::trans(there.size, map_eq(λ(k: Nat) => BitVec::ofNat(k), _, _, same_len)), eq_subst_l(λ(m: Memory) => Lies(w, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), replace(xs, k, v)), after, eq_subst_l(λ(p: Bits(64)) => Lies(w, Bytewise::write(s.mem.bytes, bytes_of(w), (element(w, arg_value(s, b.ptr), k)).start, v), area, p, replace(xs, k, v)), arg_kept(b.ptr, n, ptr, s, at', _, g), lies_stored(w, s.mem.bytes, area, _, xs, k, v, here.lies, below))))

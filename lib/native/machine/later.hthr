@@ -1,0 +1,112 @@
+// Memory that Linux gave while the program ran. A thread that has some of it may do what a thread may do that had it from
+// the start (`part_within`). So a proof about a routine, or about one instruction, that works on a part of this memory
+// says: with this range more, it is as for any buffer.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::world::thing;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Linux;
+import x86::Thread::More;
+import x86::Thread::Proceeds;
+import x86::Thread::Ranges;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import self::arrives;
+import self::frame;
+
+namespace Native {
+    // Linux has given this byte.
+    fn Came_later(o: World, a: Linear) → Sort { List::any(o.given, λ r => Linux::Fills::within(r.start, r.size, a)) = true }
+
+    theorem any_later<A>(P: A → Bool, xs, ys: List<A>, h: List::any(ys, P) = true): List::any(xs ++ ys, P) = true {
+        match xs {
+            Nil => h,
+            Cons(x, _) with (rest) => Rights::or_right(P(x), _, rest)
+        }
+    }
+
+    // Whatever a program asks for, the memory that came before is still there.
+    theorem Came_later::still(o: World, i: About, r: Linux::Request, a: Linear, had: Came_later(o, a)): Came_later(World::ask(o, i, r), a) { any_later(_, Linux::gained(r, ((Thing::ask(o.thing(i), r)).fst).word), o.given, had) }
+
+    // ## One range more
+    theorem or_false(a: Bool): (a || false) = a {
+        match a {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    theorem middle_in(c, b, d: Bool, h: (c || b) = true): ((c || d) || b) = true { by ground(h) }
+
+    theorem middle_last(c, b, d: Bool, h: d = true): ((c || d) || b) = true { by ground(h) }
+
+    theorem or_moves(a, b, c, d: Bool, h: a = true → (c || b) = true, x: (a || d) = true): ((c || d) || b) = true {
+        match a generalizing (h, x) {
+            true => middle_in(c, b, d, h(Refl())),
+            false => middle_last(c, b, d, x)
+        }
+    }
+
+    theorem or_rest(a, b: Bool, no: a = false, h: (a || b) = true): b = true { by ground(no, h) }
+
+    theorem or_first(a, b: Bool, no: b = false, h: (a || b) = true): a = true { by ground(no, h) }
+
+    // The range that comes first may as well come last.
+    theorem range_last({ own: Rights }, r: Range, more: List<Range>): Rights::Within((own.with_range(r)).having(more), (own.having(more)).with_range(r)) {
+        match more {
+            Nil => Rights::within_self(_),
+            Cons(q, _) with (ih) => Rights::Within::mk(ih.reads, λ a w => or_moves(_, _, _, _, ih.writes(a), w), ih.code, ih.features)
+        }
+    }
+
+    // Linux has given all of `r`.
+    fn All_came(o: World, r: Range) → Sort { (a: Linear) → Range::Has(r, a) → Came_later(o, a) }
+
+    theorem came_writes({ own: Rights }, more: List<Range>, a: Linear, h: List::any(more, λ r => Linux::Fills::within(r.start, r.size, a)) = true): (own.having(more)).writes(a) = true {
+        match more generalizing (h) {
+            Nil => false_elim(impossible_ft(h)),
+            Cons(r, rest) with (ih) => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
+                Inl(yes) => Rights::or_right(_, _, yes),
+                Inr(no) => Rights::or_left(_, _, ih(or_rest(_, _, no, h)))
+            }
+        }
+    }
+
+    // What the thread may do with this one range more, it may do since Linux gave that.
+    theorem part_within({ own: Rights }, r: Range, o: World, came: All_came(o, r)): Rights::Within(o.may(own.with_range(r)), o.may(own)) {
+        let last := range_last(own := own, r, o.given);
+        Rights::Within::mk(last.reads, λ a w => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
+            Inl(yes) => came_writes(o.given, a, came(a, le_of_leb(_, _, yes))),
+            Inr(no) => or_first(_, _, no, last.writes(a, w))
+        }, last.code, last.features)
+    }
+
+    theorem part_sound({ own: Rights }, r: Range, sound: Rights::Sound(own), low: (a: Linear) → Range::Has(r, a) → Bits::toNat(a) < pow(2, 47), clear: (a: Linear) → Range::Has(r, a) → own.code(a) = None): Rights::Sound(own.with_range(r)) {
+        Rights::Sound(low = λ la owned => match owned {
+            Inl(readable) => match readable {
+                Inl(reads) => sound.low(la, Inl(Inl(reads))),
+                Inr(writes) => match bool_dec(Linux::Fills::within(r.start, r.size, la)) {
+                    Inl(yes) => low(la, le_of_leb(_, _, yes)),
+                    Inr(no) => sound.low(la, Inl(Inr(or_first(_, _, no, writes))))
+                }
+            },
+            Inr(code) => sound.low(la, Inr(code))
+        }, fixedCode = λ la writes => match bool_dec(Linux::Fills::within(r.start, r.size, la)) {
+            Inl(yes) => clear(la, le_of_leb(_, _, yes)),
+            Inr(no) => sound.fixedCode(la, or_first(_, _, no, writes))
+        })
+    }
+
+    // It has the same part of the stack.
+    fn part_frame({ own: Rights }, f: Frame(own), r: Range, sound: Rights::Sound(own.with_range(r))) → Frame(own.with_range(r)) { Frame::mk(sound, f.offers, f.low, f.under, f.sp, f.starts, f.slots, λ a in_ => Rights::or_left(_, _, f.writes(a, in_)), f.small, f.kept, f.asks, f.down) }
+}
