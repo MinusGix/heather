@@ -220,6 +220,194 @@ theorem Source::until_from<F, A, S, T, R, Q>(
     Source::until_through(source, m, r, round, done, from, s)
 }
 
+// `for a in list` with a way out.
+theorem Loop::each_until_from<A, S, T, R, Q>(
+    { first: A → S → Leaving<S, R> }, { second: A → T → Leaving<T, Q> }, { end_first: S → R }, { end_second: T → Q },
+    m: S → T, r: R → Q,
+    round: ∀ a: A, ∀ s: S, first(a, s).through(m, r) = second(a, m(s)),
+    done: ∀ s: S, r(end_first(s)) = end_second(m(s)),
+    { list, plain: List<A> }, { s: S }, { t: T },
+    list_same: list = plain,
+    start: m(s) = t,
+): r(Loop::each_until(first, end_first).run((list, s))) = Loop::each_until(second, end_second).run((plain, t)) {
+    rw(-list_same, -start);
+    let l := Loop::each_until(second, end_second);
+    let goal := l.run((list, m(s)));
+    Loop::each_until_rule(
+        Loop::each_until(first, end_first),
+        Refl(),
+        λ rest s => l.run((rest, m(s))) = goal,
+        λ x => r(x) = goal,
+        λ a rest s so_far => {
+            have next := Loop::each_until_unfold(second, end_second, l, Refl(), a, rest, m(s)).symm.trans(so_far);
+            have same: first(a, s).through(m, r).then(λ t => l.run((rest, t))) = goal :=
+                cong(λ way => way.then(λ t => l.run((rest, t))), _, _, round(a, s)).trans(next);
+            Leaving::keeps_through(first(a, s), m, r, λ t => l.run((rest, t)), goal, same)
+        },
+        λ s so_far => done(s).trans(Loop::each_until_done(second, end_second, l, Refl(), m(s)).symm).trans(so_far),
+        list,
+        s,
+        Refl(),
+    )
+}
+
+// `while`, whose test and measure can be about something that is seen through `m` too.
+theorem Loop::repeat_from<S, T, R, Q>(
+    { down: S → ℕ }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> }, { after: (s: S) → P(s) → S },
+    { less: (s: S) → (h: P(s)) → down(after(s, h)) < down(s) }, { end_first: S → R }, { falls: T → ℕ }, { G: T → Sort },
+    { asks: (t: T) → Decide<G(t)> }, { next: (t: T) → G(t) → T },
+    { lower: (t: T) → (g: G(t)) → falls(next(t, g)) < falls(t) }, { end_second: T → Q }, m: S → T, r: R → Q,
+    there: ∀ s: S, P(s) → G(m(s)),
+    back: ∀ s: S, G(m(s)) → P(s),
+    round: ∀ s: S, ∀ h: P(s), ∀ g: G(m(s)), m(after(s, h)) = next(m(s), g),
+    done: ∀ s: S, r(end_first(s)) = end_second(m(s)),
+    { s: S }, { t: T },
+    start: m(s) = t,
+):
+    r(Loop::repeat(down, P, test, after, less, end_first).run(s)) = Loop::repeat(falls, G, asks, next, lower, end_second).run(t)
+{
+    rw(-start);
+    let l := Loop::repeat(falls, G, asks, next, lower, end_second);
+    let goal := l.run(m(s));
+    Loop::repeat_rule(
+        Loop::repeat(down, P, test, after, less, end_first),
+        Refl(),
+        λ s => l.run(m(s)) = goal,
+        λ x => r(x) = goal,
+        λ s h so_far => {
+            have turn: l.run(m(s)) = l.run(m(after(s, h))) :=
+                Loop::repeat_unfold(falls, G, asks, next, lower, end_second, l, Refl(), m(s)).trans(Condition::choose_is(asks(m(s)), λ g => l.run(next(m(s), g)), end_second(m(s)), l.run(m(after(s, h))), λ g => cong(l.run, _, _, round(s, h, g)), λ not => false_elim(not(there(s, h)))).symm);
+            turn.symm.trans(so_far)
+        },
+        λ s not so_far => {
+            have over: l.run(m(s)) = end_second(m(s)) :=
+                Loop::repeat_unfold(falls, G, asks, next, lower, end_second, l, Refl(), m(s)).trans(Condition::choose_no(asks(m(s)), λ g => l.run(next(m(s), g)), end_second(m(s)), λ g => not(back(s, g))));
+            done(s).trans(over.symm).trans(so_far)
+        },
+        s,
+        Refl(),
+    )
+}
+
+// `for i in n` over a word, or over anything else that one can count with.
+theorem Loop::count_by_from<I, S, T>(
+    c: Operator::Count<I>, { n, k: I }, { first: (i: I) → S → c.number(i) < c.number(n) → S },
+    { second: (i: I) → T → c.number(i) < c.number(k) → T }, m: S → T,
+    same: n = k,
+    round: ∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), m(first(i, s, h)) = second(i, m(s), g),
+    { i, j: I }, { s: S }, { t: T },
+    begins: i = j,
+    start: m(s) = t,
+): m(Loop::count_by(c, n, first).run((i, s))) = Loop::count_by(c, k, second).run((j, t)) {
+    have all: ∀ second: (i: I) → T → c.number(i) < c.number(k) → T, (∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), m(first(i, s, h)) = second(i, m(s), g)) → m(Loop::count_by(c, n, first).run((i, s))) = Loop::count_by(c, k, second).run((i, m(s))) := J(
+        λ k same => ∀ second: (i: I) → T → c.number(i) < c.number(k) → T, (∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), m(first(i, s, h)) = second(i, m(s), g)) → m(Loop::count_by(c, n, first).run((i, s))) = Loop::count_by(c, k, second).run((i, m(s))),
+        λ second round => Loop::repeat_from(λ(p: I × S) => (p.fst, m(p.snd)), m, λ p h => h, λ p h => h, λ p h g => cong(λ t => (c.next(p.fst), t), _, _, round(p.fst, p.snd, h, g)), λ p => Refl(), Refl()), same,
+    );
+    rw(-start, -begins);
+    all(second, round)
+}
+
+theorem Leaving::keeps_mapped<L, S, T, R, Q>(
+    way: Leaving<L, R>, f: L → S, m: S → T, r: R → Q, go: T → Q, goal: Q,
+    both: way.map(f).through(m, r).then(go) = goal,
+): way.Keeps(λ t => go(m(f(t))) = goal, λ x => r(x) = goal) {
+    match way {
+        Stay(_) => both,
+        Leave(_) => both,
+    }
+}
+
+// `while` with a way out. A round gives the next state with the proof that the loop comes to an end, and `map` leaves that out.
+theorem Loop::repeat_until_from<S, T, R, Q>(
+    { down: S → ℕ }, { P: S → Sort }, { test: (s: S) → Decide<P(s)> },
+    { first: (s: S) → P(s) → Leaving<Lower<S>(down, s), R> }, { end_first: S → R }, { falls: T → ℕ }, { G: T → Sort },
+    { asks: (t: T) → Decide<G(t)> }, { second: (t: T) → G(t) → Leaving<Lower<T>(falls, t), Q> }, { end_second: T → Q },
+    m: S → T, r: R → Q,
+    there: ∀ s: S, P(s) → G(m(s)),
+    back: ∀ s: S, G(m(s)) → P(s),
+    round: ∀ s: S, ∀ h: P(s), ∀ g: G(m(s)), first(s, h).map(λ t => t.next).through(m, r) = second(m(s), g).map(λ t => t.next),
+    done: ∀ s: S, r(end_first(s)) = end_second(m(s)),
+    { s: S }, { t: T },
+    start: m(s) = t,
+):
+    r(Loop::repeat_until(down, P, test, first, end_first).run(s)) = Loop::repeat_until(falls, G, asks, second, end_second).run(t)
+{
+    rw(-start);
+    let l := Loop::repeat_until(falls, G, asks, second, end_second);
+    let goal := l.run(m(s));
+    Loop::repeat_until_rule(
+        Loop::repeat_until(down, P, test, first, end_first),
+        Refl(),
+        λ s => l.run(m(s)) = goal,
+        λ x => r(x) = goal,
+        λ s h so_far => {
+            let turn := first(s, h).map(λ t => t.next).through(m, r).then(l.run);
+            have one: ∀ g: G(m(s)), turn = second(m(s), g).then(λ t => l.run(t.next)) :=
+                λ g => cong(λ way => way.then(l.run), _, _, round(s, h, g)).trans(Leaving::then_map(second(m(s), g), λ t => t.next, l.run));
+            have both: turn = l.run(m(s)) :=
+                Condition::choose_is(asks(m(s)), λ g => second(m(s), g).then(λ t => l.run(t.next)), end_second(m(s)), turn, one, λ not => false_elim(not(there(s, h)))).trans(Loop::repeat_until_unfold(falls, G, asks, second, end_second, l, Refl(), m(s)).symm);
+            Leaving::keeps_mapped(first(s, h), λ t => t.next, m, r, l.run, goal, both.trans(so_far))
+        },
+        λ s not so_far => {
+            have over: l.run(m(s)) = end_second(m(s)) :=
+                Loop::repeat_until_unfold(falls, G, asks, second, end_second, l, Refl(), m(s)).trans(Condition::choose_no(asks(m(s)), λ g => second(m(s), g).then(λ t => l.run(t.next)), end_second(m(s)), λ g => not(back(s, g))));
+            done(s).trans(over.symm).trans(so_far)
+        },
+        s,
+        Refl(),
+    )
+}
+
+theorem Leaving::map_through<S, L, V, T, W, R, Q>(
+    way: Leaving<S, R>, lower: S → L, next: L → V, m: V → W, r: R → Q, n: S → T, up: T → W,
+    same: ∀ s: S, m(next(lower(s))) = up(n(s)),
+): way.map(lower).map(next).through(m, r) = way.through(n, r).map(up) {
+    match way {
+        Stay(s) => cong(λ w => Stay(w), _, _, same(s)),
+        Leave(_) => Refl(),
+    }
+}
+
+// `for i in n` over a word, with a way out.
+theorem Loop::count_by_until_from<I, S, T, R, Q>(
+    c: Operator::Count<I>, { n, k: I }, { first: (i: I) → S → c.number(i) < c.number(n) → Leaving<S, R> },
+    { second: (i: I) → T → c.number(i) < c.number(k) → Leaving<T, Q> }, { end_first: S → R }, { end_second: T → Q },
+    m: S → T, r: R → Q,
+    same: n = k,
+    round: ∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), first(i, s, h).through(m, r) = second(i, m(s), g),
+    done: ∀ s: S, r(end_first(s)) = end_second(m(s)),
+    { i, j: I }, { s: S }, { t: T },
+    begins: i = j,
+    start: m(s) = t,
+):
+    r(Loop::count_by_until(c, n, first, end_first).run((i, s))) = Loop::count_by_until(c, k, second, end_second).run((j, t))
+{
+    have all: ∀ second: (i: I) → T → c.number(i) < c.number(k) → Leaving<T, Q>, (∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), first(i, s, h).through(m, r) = second(i, m(s), g)) → r(Loop::count_by_until(c, n, first, end_first).run((i, s))) = Loop::count_by_until(c, k, second, end_second).run((i, m(s))) := J(
+        λ k same => ∀ second: (i: I) → T → c.number(i) < c.number(k) → Leaving<T, Q>, (∀ i: I, ∀ s: S, ∀ h: c.number(i) < c.number(n), ∀ g: c.number(i) < c.number(k), first(i, s, h).through(m, r) = second(i, m(s), g)) → r(Loop::count_by_until(c, n, first, end_first).run((i, s))) = Loop::count_by_until(c, k, second, end_second).run((i, m(s))),
+        λ second round => Loop::repeat_until_from(
+            λ(p: I × S) => (p.fst, m(p.snd)),
+            r,
+            λ p h => h,
+            λ p h => h,
+            λ p h g => {
+                let up := λ(t: T) => (c.next(p.fst), t);
+                have left :=
+                    Leaving::map_through(first(p.fst, p.snd, h), Range::next_count(c, n, p.fst, p.snd, h), λ t => t.next, λ(p: I × S) => (p.fst, m(p.snd)), r, m, up, λ s => Refl());
+                have right: second(p.fst, m(p.snd), g).map(Range::next_count(c, n, p.fst, m(p.snd), g)).map(λ t => t.next) = second(p.fst, m(p.snd), g).map(up) := match second(p.fst, m(p.snd), g) {
+                    Stay(_) => Refl(),
+                    Leave(_) => Refl(),
+                };
+                left.trans(cong(λ way => way.map(up), _, _, round(p.fst, p.snd, h, g))).trans(right.symm)
+            },
+            λ p => done(p.snd),
+            Refl(),
+        ),
+        same,
+    );
+    rw(-start, -begins);
+    all(second, round)
+}
+
 // # What isn't a loop
 
 // `if`. The test may be about something that was seen through a function too.
@@ -237,7 +425,34 @@ theorem Bool::select_through<A, B>(
     }
 }
 
-// The same if the arms know what the test has found.
+// The same if the arms know what the test has found, as in `if h: i < v.len() { v[i] } else { 0 }`. Such an `if` is
+// `Bool::split`: its arms are functions of what is known about the bit.
+fn Bool::split_at<A>(b, c: Bool, no: b = false → A, yes: b = true → A) → b = c → A {
+    match c {
+        false => λ e => no(e),
+        true => λ e => yes(e),
+    }
+}
+
+fn Bool::split<A>(b: Bool, no: b = false → A, yes: b = true → A) → A { Bool::split_at(b, b, no, yes)(Refl()) }
+
+theorem Bool::split_through<A, B>(
+    m: A → B, { one, other: Bool },
+    same: one = other,
+    { x: one = false → A }, { y: one = true → A }, { u: other = false → B }, { v: other = true → B },
+    no: ∀ h: one = false, ∀ g: other = false, m(x(h)) = u(g),
+    yes: ∀ h: one = true, ∀ g: other = true, m(y(h)) = v(g),
+): m(Bool::split(one, x, y)) = Bool::split(other, u, v) {
+    have each: ∀ c: Bool, ∀ h: one = c, ∀ g: other = c, m(Bool::split_at(one, c, x, y)(h)) = Bool::split_at(other, c, u, v)(g) := λ c => match c {
+        false => λ h g => no(h, g),
+        true => λ h g => yes(h, g),
+    };
+    have moved: m(Bool::split_at(one, one, x, y)(Refl())) = m(Bool::split_at(one, other, x, y)(same)) :=
+        J(λ c e => m(Bool::split_at(one, one, x, y)(Refl())) = m(Bool::split_at(one, c, x, y)(e)), Refl(), same);
+    moved.trans(each(other, same, Refl()))
+}
+
+// The same for a test that a function makes.
 theorem Condition::map_bit<P, A, B>(m: A → B, d: Decide<P>, yes: P → A, no: A, bit: Bool, is: d.bit = bit):
     m(Condition::choose_bit(d, yes, no, bit, is)) = Condition::choose_bit(d, λ h => m(yes(h)), m(no), bit, is)
 {

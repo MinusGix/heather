@@ -14,24 +14,35 @@ use crate::solve::Node as N;
 use std::collections::HashMap;
 
 const RAW: &str = "std::memory::vec::raw";
+const VEC: &str = "std::memory::vec";
 const THROUGH: &str = "std::memory::vec::through";
 const LOOP: &str = "std::core::loop";
+const RANGE: &str = "std::core::range";
 const PAIR: &str = "std::core::pair";
+const LOGIC: &str = "std::core::logic";
+const OPTION: &str = "std::core::option";
+const RESULT: &str = "std::core::result";
+const BOOL: (&str, &str) = ("std::core::bool", "Bool");
 
 /// The methods of the vector, each with the theorem about it.
-const METHODS: &[(&str, &str)] = &[("RawVec::push", "RawVec::push_seen"), ("RawVec::len", "RawVec::len_seen"), ("RawVec::at", "RawVec::same_item")];
+const METHODS: &[(&str, &str)] = &[("RawVec::with_room", "RawVec::with_room_seen"), ("RawVec::len", "RawVec::len_seen"), ("RawVec::at", "RawVec::same_item"), ("RawVec::get", "RawVec::get_seen"),
+    ("RawVec::set", "RawVec::set_seen"), ("RawVec::push", "RawVec::push_seen"), ("RawVec::pop", "RawVec::pop_seen"), ("RawVec::extend", "RawVec::extend_seen"),
+    ("RawVec::truncate", "RawVec::truncate_seen"), ("RawVec::clear", "RawVec::clear_seen"), ("RawVec::reserve", "RawVec::reserve_seen")];
 
-/// What stands between a program and its loops, with the theorem for each form.
-const LOOPS: &[(&str, &str, &str)] = &[(LOOP, "Loop::each", "Loop::each_from"), (LOOP, "Loop::count", "Loop::count_from"), (LOOP, "Loop::count_until", "Loop::count_until_from"),
-    ("std::core::source", "Source::until", "Source::until_from")];
+/// The forms that a loop can have, with the theorem for each.
+const LOOPS: &[(&str, &str, &str)] = &[(LOOP, "Loop::each", "Loop::each_from"), (LOOP, "Loop::each_until", "Loop::each_until_from"), (LOOP, "Loop::count", "Loop::count_from"),
+    (LOOP, "Loop::count_until", "Loop::count_until_from"), (RANGE, "Loop::count_by", "Loop::count_by_from"), (RANGE, "Loop::count_by_until", "Loop::count_by_until_from"),
+    ("std::core::source", "Source::until", "Source::until_from"), (LOOP, "Loop::repeat", "Loop::repeat_from")];
 
 impl crate::Module {
     /// What `through` takes from the library, for a driver that loads on demand.
     pub fn through_names() -> impl Iterator<Item = String> {
         METHODS.iter().flat_map(|m| [m.0, m.1]).chain(["RawVec", "RawVec::view"]).map(|name| format!("{RAW}::{name}"))
             .chain(LOOPS.iter().flat_map(|l| [format!("{}::{}", l.0, l.1), format!("{THROUGH}::{}", l.2)]))
-            .chain(["Leaving::through", "Condition::choose_through"].map(|name| format!("{THROUGH}::{name}")))
+            .chain(["Leaving::through", "Condition::choose_through", "Bool::split_through"].map(|name| format!("{THROUGH}::{name}")))
             .chain(["Pair", "Pair::mk"].map(|name| format!("{PAIR}::{name}")))
+            .chain([format!("{VEC}::Vec"), format!("{VEC}::Vec::mk"), format!("{}::{}", BOOL.0, BOOL.1), format!("{LOGIC}::And"), format!("{LOGIC}::Or")])
+            .chain([(OPTION, "Option"), (RESULT, "Result")].into_iter().flat_map(|(home, of)| [format!("{home}::{of}"), format!("{home}::{of}::map")]))
             .chain(["Loop::run", "Leaving", "Condition::choose"].map(|name| format!("{LOOP}::{name}")))
     }
 }
@@ -152,6 +163,19 @@ impl Through<'_, '_, '_> {
                 let to = [t.shift(parts[0].1, 1)?, t.shift(parts[1].1, 1)?];
                 let by = [t.shift(parts[0].0, 1)?, t.shift(parts[1].0, 1)?];
                 t.made(THROUGH, "Leaving::through", &[from[0], to[0], from[1], to[1], way, by[0], by[1]])
+            })?;
+            return self.put(N::Lam(ty, body)).map(Some)
+        }
+        for (home, of, map) in [(OPTION, "Option", "Option::map"), (RESULT, "Result", "Result::map")] {
+            if !self.is(head, home, of) { continue }
+            let Some(f) = self.seen_by(args[0])? else { break };
+            let to = self.goes_to(f)?;
+            let body = self.under(ty, |t| {
+                let x = t.var(0)?;
+                let mut given = vec![t.shift(args[0], 1)?, t.shift(to, 1)?];
+                for &other in &args[1..] { given.push(t.shift(other, 1)?) }
+                given.extend([x, t.shift(f, 1)?]);
+                t.made(home, map, &given)
             })?;
             return self.put(N::Lam(ty, body)).map(Some)
         }
@@ -285,6 +309,7 @@ impl Through<'_, '_, '_> {
         let ((one, a), (other, b)) = (self.el.a.head_args(raw), self.el.a.head_args(plain));
         if let N::Global(id, _) = one && let Some(&(_, law)) = METHODS.iter().find(|m| self.el.module.library(RAW, m.0) == Some(id)) { return self.by_law(law, seen, plain) }
         if self.is(one, LOOP, "Loop::run") && self.is(other, LOOP, "Loop::run") && a.len() == 4 && b.len() == 4 { return self.of_loops(&a, &b, raw, plain) }
+        if self.is(one, LOOP, "Condition::choose") && self.is(other, LOOP, "Condition::choose") && a.len() == 5 && b.len() == 5 { return self.of_test(&a, &b) }
         match (one, other) {
             (N::Rec(i, _), N::Rec(j, _)) if i == j && a.len() == b.len() => return self.of_cases(raw, plain, seen),
             (N::Global(i, _), N::Global(j, _)) if i == j && a.len() == b.len() => {
@@ -301,6 +326,15 @@ impl Through<'_, '_, '_> {
                 }
             }
             _ => {}
+        }
+        // The items of a vector that was seen, and here they weren't taken out of a `Vec`. So put them into one.
+        if let N::Global(id, _) = one && self.el.module.observations.get(&id).is_some_and(|o| Some(o.0) == self.el.module.library(VEC, "Vec")) && self.is(self.el.a.head_of(a[a.len() - 1]), RAW, "RawVec::view") {
+            let vec = self.made(VEC, "Vec::mk", &[a[0], plain])?;
+            let ty = self.type_of(vec)?;
+            let f = self.under(ty, |t| { let v = t.var(0)?; let f = t.shift(raw, 1)?; let N::App(f, _) = t.el.a.get(f) else { unreachable!() }; t.put(N::App(f, v)) })?;
+            let (f, to) = (self.put(N::Lam(ty, f))?, self.type_of(plain)?);
+            let same = self.same(a[a.len() - 1], vec)?;
+            return self.applied_to(f, to, a[a.len() - 1], same)
         }
         let depth = self.depth;
         if let Some(proof) = self.of_places(raw, plain, seen)? { return Ok(proof) }
@@ -413,7 +447,8 @@ impl Through<'_, '_, '_> {
                 if x == y { continue }
                 let ty = self.type_of(x)?;
                 let ty = self.el.a.whnf(self.el.module, ty, self.d)?;
-                if matches!(self.el.a.get(ty), N::Sort(_) | N::Pi(..)) || self.seen_by(ty)?.is_some() { inside = false; break }
+                let whole = match self.el.a.get(ty) { N::Sort(_) => !self.is_claim(x)?, N::Pi(..) => true, _ => self.seen_by(ty)?.is_some() };
+                if whole { inside = false; break }
             }
         }
         // `n - 1` is a recursion on `n`, and no call.
@@ -437,6 +472,20 @@ impl Through<'_, '_, '_> {
         let mut parts = vec![];
         for (&x, &y) in a.iter().zip(&b) { let Some(t) = self.apart(x, y, leaves, false)? else { return Ok(None) }; parts.push(t); }
         Ok(Some(Tree::Apply(f, parts)))
+    }
+
+    /// Whether a type is a claim, such as `0 < j ∧ j < v.len()`, and not one of values.
+    fn is_claim(&mut self, ty: Local) -> Result<bool> {
+        let (head, args) = self.el.a.head_args(ty);
+        match head {
+            N::Id(..) | N::Squash(_) => return Ok(true),
+            // An order is a function that gives a claim.
+            N::Global(id, _) if !self.el.module.families.contains_key(&id) => return Ok(true),
+            _ if ["And", "Or"].iter().any(|name| self.is(head, LOGIC, name)) => {}
+            _ => return Ok(false),
+        }
+        for x in args { if !self.is_claim(x)? { return Ok(false) } }
+        Ok(true)
     }
 
     /// The term with these at its places, in a scope with one more variable.
@@ -464,6 +513,8 @@ impl Through<'_, '_, '_> {
         let ((N::Rec(rec, ls), a), (N::Rec(_, _), b)) = (self.el.a.head_args(raw), self.el.a.head_args(plain)) else { unreachable!() };
         let family = self.el.module.recursors[&rec];
         let (params, arms, at) = { let f = &self.el.module.families[&family]; (f.params.len(), f.constructor_count(), crate::solve::Arena::major(self.el.module, rec)) };
+        // An `if` whose arms know what the test has found: a choice on its bit, applied to the proof that it is that bit.
+        if at.is_some_and(|at| at + 2 == a.len()) && self.el.module.library(BOOL.0, BOOL.1) == Some(family) { return self.of_split(&a, &b, raw) }
         let Some(at) = at.filter(|&at| at + 1 == a.len()) else { return Err(self.stuck("a `match` that gives a function", raw, plain)) };
         if self.el.module.families[&family].recursive() { return Err(self.stuck("a function that calls itself", raw, plain)) }
         let (on, plain_on) = (a[at], b[at]);
@@ -507,6 +558,54 @@ impl Through<'_, '_, '_> {
         self.joined(to, [seen, middle], proof, step)
     }
 
+    /// An `if` whose arms use what the test has found. The two tests may be about different numbers, such as the lengths of
+    /// the two vectors, which are the same.
+    fn of_test(&mut self, a: &[Local], b: &[Local]) -> Result<Local> {
+        let (&[p, from, one, x, y], &[q, to, other, u, v]) = (a, b) else { unreachable!() };
+        let m = self.function(from)?;
+        let (there, back) = (self.moved(p, q, false)?, self.moved(p, q, true)?);
+        let yes = self.with_proofs(&Round { m: m.0, first: x, second: u })?;
+        let no = self.same(y, v)?;
+        self.made(THROUGH, "Condition::choose_through", &[p, q, from, to, m.0, one, other, there, back, x, y, u, v, yes, no])
+    }
+
+    fn of_split(&mut self, a: &[Local], b: &[Local], raw: Local) -> Result<Local> {
+        let (&[_, x, y, one, _], &[_, u, v, other, _]) = (a, b) else { unreachable!() };
+        let from = self.type_of(raw)?;
+        let (m, same) = (self.function(from)?, self.same(one, other)?);
+        let mut arms = vec![];
+        for (first, second) in [(x, u), (y, v)] { arms.push(self.with_proofs(&Round { m: m.0, first, second })?); }
+        self.made(THROUGH, "Bool::split_through", &[from, m.1, m.0, one, other, same, x, y, u, v, arms[0], arms[1]])
+    }
+
+    /// `P → Q`, or `back`, where they say the same about things that are the same.
+    fn moved(&mut self, p: Local, q: Local, back: bool) -> Result<Local> {
+        let (p, q) = (self.tidy(p)?, self.tidy(q)?);
+        if p == q { let v = self.var(0)?; return self.put(N::Lam(p, v)) }
+        let mut leaves = vec![];
+        let Some(tree) = self.apart(p, q, &mut leaves, false)?.filter(|t| !matches!(t, Tree::Leaf(_))) else { return Err(self.stuck("these tests don't go together", p, q)) };
+        let sort = self.type_of(q)?;
+        let mut pairs = vec![];
+        for (x, y) in leaves {
+            let start = self.see(x)?;
+            let start = self.tidy(start)?;
+            pairs.push((start, y, self.same(x, y)?));
+        }
+        // `P = Q`, and then along it.
+        let same = self.one_by_one(sort, &pairs, |t, xs| t.grown(&tree, xs))?;
+        let (s1, p1, v0, v1) = (self.shift(sort, 1)?, self.shift(p, 1)?, self.var(0)?, self.var(1)?);
+        let path = self.put(N::Id(s1, p1, v0))?;
+        // `λ y (_: P = y). P → y`, or the other way.
+        let p2 = self.shift(p, 2)?;
+        let (a, b) = if back { (v1, p2) } else { (p2, v1) };
+        let b = self.shift(b, 1)?;
+        let claim = self.put(N::Pi(a, b))?;
+        let inner = self.put(N::Lam(path, claim))?;
+        let motive = self.put(N::Lam(sort, inner))?;
+        let start = self.put(N::Lam(p, v0))?;
+        self.put(N::J(motive, start, same))
+    }
+
     /// The proof about one arm, whose fields are the binders of `goal`.
     fn arm(&mut self, goal: Local, raw: Local, plain: Local) -> Result<Local> {
         let goal = self.el.a.beta(goal)?;
@@ -527,63 +626,95 @@ impl Through<'_, '_, '_> {
     fn of_loops(&mut self, a: &[Local], b: &[Local], raw: Local, plain: Local) -> Result<Local> {
         let ((form, first), (other, second)) = (self.loop_of(a[2], raw)?, self.loop_of(b[2], plain)?);
         if form != other { return Err(self.stuck("these loops have another form", raw, plain)) }
+        let (form, law) = (LOOPS[form].1, LOOPS[form].2);
+        if form == "Loop::repeat" { return self.of_while(&first, &second, a[3], b[3], law) }
         let (start, plain_start) = (self.el.a.whnf(self.el.module, a[3], self.d)?, self.el.a.whnf(self.el.module, b[3], self.d)?);
         let ((_, s), (_, t)) = (self.el.a.head_args(start), self.el.a.head_args(plain_start));
         if s.len() != 4 || t.len() != 4 { return Err(self.stuck("a loop that starts with something computed", start, plain_start)) }
         // `(what is gone over, the other variables)`.
         let ([over, state], [plain_over, plain_state]) = ([s[2], s[3]], [t[2], t[3]]);
         let state_ty = self.type_of(state)?;
-        let m = self.function(state_ty)?;
-        let state_same = self.same(state, plain_state)?;
-        let over_same = self.same(over, plain_over)?;
-        let law = LOOPS[form].2;
-        // For a loop up to a number, a round has a proof that it is below it. In the two programs that isn't the same number.
-        let bounded = |t: &mut Self, state: Local, first: Local, second: Local| -> Result<Local> {
-            let number = t.put(N::Nat)?;
-            let mut round = Round { m: m.0, first, second };
-            t.binder(number, &mut round, Kind::Both, &mut |t, r| {
-                let state = t.shift(state, 1)?;
-                t.binder(state, r, Kind::State, &mut |t, r| {
-                    let (h, g) = (t.next_domain(r.first)?, t.next_domain(r.second)?);
-                    t.binder(h, r, Kind::First, &mut |t, r| {
-                        let g = t.shift(g, 1)?;
-                        t.binder(g, r, Kind::Second, &mut |t, r| t.same(r.first, r.second))
-                    })
-                })
-            })
-        };
-        match form {
-            0 => {
-                let mut round = Round { m: m.0, first: first[2], second: second[2] };
-                let round = self.binder(first[0], &mut round, Kind::Both, &mut |t, r| { let ty = t.shift(first[1], 1)?; t.binder(ty, r, Kind::State, &mut |t, r| t.same(r.first, r.second)) })?;
-                self.made(THROUGH, law, &[first[0], first[1], second[0 + 1], first[2], second[2], m.0, round, over, plain_over, state, plain_state, over_same, state_same])
+        let (m, m_to) = self.function(state_ty)?;
+        let (state_same, over_same) = (self.same(state, plain_state)?, self.same(over, plain_over)?);
+        let ends = [state, plain_state, state_same];
+        match (form, &first[..], &second[..]) {
+            ("Loop::each", &[item, from, first], &[_, _, second]) => {
+                let round = self.binder(item, &mut Round { m, first, second }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
+                self.made(THROUGH, law, &[&[item, from, m_to, first, second, m, round, over, plain_over][..], &ends[..2], &[over_same, state_same]].concat())
             }
-            1 => {
-                let number_same = self.same(first[1], second[1])?;
-                let round = bounded(self, first[0], first[2], second[2])?;
-                self.made(THROUGH, law, &[first[0], second[0], first[1], second[1], first[2], second[2], m.0, number_same, round, state, plain_state, state_same])
+            ("Loop::each_until", &[item, from, out, first, end], &[_, _, _, second, plain_end]) => {
+                let (r, r_to) = self.function(out)?;
+                let round = self.binder(item, &mut Round { m, first, second }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
+                let done = self.a_state(from, 0, &Round { m, first: end, second: plain_end })?;
+                self.made(THROUGH, law, &[&[item, from, m_to, out, r_to, first, second, end, plain_end, m, r, round, done, over, plain_over][..], &ends[..2], &[over_same, state_same]].concat())
             }
-            2 => {
-                let number_same = self.same(first[2], second[2])?;
-                let r = self.function(first[1])?;
-                let round = bounded(self, first[0], first[3], second[3])?;
-                let mut end = Round { m: m.0, first: first[4], second: second[4] };
-                let done = self.binder(first[0], &mut end, Kind::State, &mut |t, r| t.same(r.first, r.second))?;
-                self.made(THROUGH, law, &[first[0], second[0], first[1], second[1], first[2], second[2], first[3], second[3], first[4], second[4], m.0, r.0, number_same, round, done, state, plain_state, state_same])
+            ("Loop::count", &[from, n, first], &[_, k, second]) => {
+                let (number, same) = (self.put(N::Nat)?, self.same(n, k)?);
+                let round = self.bounded(number, from, &Round { m, first, second })?;
+                self.made(THROUGH, law, &[&[from, m_to, n, k, first, second, m, same, round][..], &ends].concat())
             }
-            _ => {
-                let [from_ty, item, state_ty, result_ty, source, body, end] = first[..] else { return Err(self.stuck("this loop was made in another way", raw, plain)) };
-                let r = self.function(result_ty)?;
-                let mut round = Round { m: m.0, first: body, second: second[5] };
-                let round = self.binder(item, &mut round, Kind::Both, &mut |t, r| {
-                    let from_ty = t.shift(from_ty, 1)?;
-                    t.binder(from_ty, r, Kind::Both, &mut |t, r| { let ty = t.shift(state_ty, 2)?; t.binder(ty, r, Kind::State, &mut |t, r| t.same(r.first, r.second)) })
+            ("Loop::count_until", &[from, out, n, first, end], &[_, _, k, second, plain_end]) => {
+                let ((r, r_to), number, same) = (self.function(out)?, self.put(N::Nat)?, self.same(n, k)?);
+                let round = self.bounded(number, from, &Round { m, first, second })?;
+                let done = self.a_state(from, 0, &Round { m, first: end, second: plain_end })?;
+                self.made(THROUGH, law, &[&[from, m_to, out, r_to, n, k, first, second, end, plain_end, m, r, same, round, done][..], &ends].concat())
+            }
+            ("Loop::count_by", &[number, from, count, n, first], &[_, _, _, k, second]) => {
+                let same = self.same(n, k)?;
+                let round = self.bounded(number, from, &Round { m, first, second })?;
+                self.made(THROUGH, law, &[&[number, from, m_to, count, n, k, first, second, m, same, round, over, plain_over][..], &ends[..2], &[over_same, state_same]].concat())
+            }
+            ("Loop::count_by_until", &[number, from, out, count, n, first, end], &[_, _, _, _, k, second, plain_end]) => {
+                let ((r, r_to), same) = (self.function(out)?, self.same(n, k)?);
+                let round = self.bounded(number, from, &Round { m, first, second })?;
+                let done = self.a_state(from, 0, &Round { m, first: end, second: plain_end })?;
+                self.made(THROUGH, law, &[&[number, from, m_to, out, r_to, count, n, k, first, second, end, plain_end, m, r, same, round, done, over, plain_over][..], &ends[..2], &[over_same, state_same]].concat())
+            }
+            ("Source::until", &[source_ty, item, from, out, source, first, end], &[_, _, _, _, _, second, plain_end]) => {
+                let (r, r_to) = self.function(out)?;
+                let round = self.binder(item, &mut Round { m, first, second }, Kind::Both, &mut |t, r| {
+                    let source_ty = t.shift(source_ty, 1)?;
+                    t.binder(source_ty, r, Kind::Both, &mut |t, r| t.a_state(from, 2, r))
                 })?;
-                let mut ends = Round { m: m.0, first: end, second: second[6] };
-                let done = self.binder(from_ty, &mut ends, Kind::Both, &mut |t, r| { let ty = t.shift(state_ty, 1)?; t.binder(ty, r, Kind::State, &mut |t, r| t.same(r.first, r.second)) })?;
-                self.made(THROUGH, law, &[from_ty, item, state_ty, second[2], result_ty, second[3], source, body, second[5], end, second[6], m.0, r.0, round, done, over, plain_over, state, plain_state, over_same, state_same])
+                let done = self.binder(source_ty, &mut Round { m, first: end, second: plain_end }, Kind::Both, &mut |t, r| t.a_state(from, 1, r))?;
+                self.made(THROUGH, law, &[&[source_ty, item, from, m_to, out, r_to, source, first, second, end, plain_end, m, r, round, done, over, plain_over][..], &ends[..2], &[over_same, state_same]].concat())
             }
+            _ => Err(self.stuck("this loop was made in another way", raw, plain)),
         }
+    }
+
+    /// `λ s => …`, for a state whose type is from `by` binders further out.
+    fn a_state(&mut self, from: Local, by: u32, round: &Round) -> Result<Local> {
+        let from = self.shift(from, by)?;
+        self.binder(from, round, Kind::State, &mut |t, r| t.same(r.first, r.second))
+    }
+
+    /// A round that has a proof that its number is below the last one. In the two programs that isn't the same number.
+    fn bounded(&mut self, number: Local, from: Local, round: &Round) -> Result<Local> {
+        self.binder(number, round, Kind::Both, &mut |t, r| {
+            let from = t.shift(from, 1)?;
+            t.binder(from, r, Kind::State, &mut |t, r| t.with_proofs(r))
+        })
+    }
+
+    /// `λ h g => …`, for rounds that take a proof each.
+    fn with_proofs(&mut self, round: &Round) -> Result<Local> {
+        let (h, g) = (self.next_domain(round.first)?, self.next_domain(round.second)?);
+        self.binder(h, round, Kind::First, &mut |t, r| {
+            let g = t.shift(g, 1)?;
+            t.binder(g, r, Kind::Second, &mut |t, r| t.same(r.first, r.second))
+        })
+    }
+
+    /// `while`, where the test and the measure are about the state.
+    fn of_while(&mut self, first: &[Local], second: &[Local], state: Local, plain_state: Local, law: &str) -> Result<Local> {
+        let (&[from, out, down, p, test, after, less, end], &[_, _, falls, g, asks, next, lower, plain_end]) = (first, second) else { return Err(err("`through`: this `while` was made in another way")) };
+        let ((m, m_to), (r, r_to), start) = (self.function(from)?, self.function(out)?, self.same(state, plain_state)?);
+        let mut tests = vec![];
+        for back in [false, true] { tests.push(self.binder(from, &Round { m, first: p, second: g }, Kind::State, &mut |t, r| t.moved(r.first, r.second, back))?); }
+        let round = self.binder(from, &Round { m, first: after, second: next }, Kind::State, &mut |t, r| t.with_proofs(r))?;
+        let done = self.a_state(from, 0, &Round { m, first: end, second: plain_end })?;
+        self.made(THROUGH, law, &[from, m_to, out, r_to, down, p, test, after, less, end, falls, g, asks, next, lower, plain_end, m, r, tests[0], tests[1], round, done, state, plain_state, start])
     }
 
     /// Which form a loop has, and what it was made with.
@@ -605,13 +736,13 @@ impl Through<'_, '_, '_> {
     }
 
     /// `λ x => …`, where `run` proves something about what the two functions of a round give for `x`.
-    fn binder(&mut self, ty: Local, round: &mut Round, kind: Kind, run: &mut dyn FnMut(&mut Self, &mut Round) -> Result<Local>) -> Result<Local> {
+    fn binder(&mut self, ty: Local, round: &Round, kind: Kind, run: &mut dyn FnMut(&mut Self, &Round) -> Result<Local>) -> Result<Local> {
         let body = self.under(ty, |t| {
             let v = t.var(0)?;
             let mut next = Round { m: t.shift(round.m, 1)?, first: t.shift(round.first, 1)?, second: t.shift(round.second, 1)? };
             if kind != Kind::Second { next.first = t.call(next.first, &[v])? }
             if kind != Kind::First { let x = if kind == Kind::State { t.call(next.m, &[v])? } else { v }; next.second = t.call(next.second, &[x])? }
-            run(t, &mut next)
+            run(t, &next)
         })?;
         self.put(N::Lam(ty, body))
     }
