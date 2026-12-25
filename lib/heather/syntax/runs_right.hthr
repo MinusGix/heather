@@ -244,13 +244,12 @@ namespace Automaton {
     theorem index_is({ text: List<u8> }, { i: ℕ }, { b: u8 }, there: text.get(i) = Some(b), h: i < text.len()): text[i] = b { Option::some_inj(_, _, (at_nth(text, i, h)).symm.trans(there)) }
 
     // One round, for the byte that is there.
-    theorem run::round({ size: ℕ }, text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size, out: Buffer(u64, size), from, count: u64, state: u8, at: u64, more: at < n, byte: u8, there: text.get(at.toNat()) = Some(byte), short: count < n, short_too: count.toNat() < size): {
-        let go := λ(now: (out: Buffer(u64, size), from: u64, count: u64, state: u8, at: u64)) => Loop::run(run::loop(text, n, first_from, first_count, old, fits, room), now);
+    theorem run::round(text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len(), out: Buffer(u64, n.toNat() + 1), from, count: u64, state: u8, at: u64, more: at < n, byte: u8, there: text.get(at.toNat()) = Some(byte), short: count < n, short_too: count.toNat() < n.toNat() + 1): {
+        let go := λ(now: (out: Buffer(u64, n.toNat() + 1), from: u64, count: u64, state: u8, at: u64)) => Loop::run(run::loop(text, n, first_from, first_count, old, fits), now);
         let next := run_step(state, byte);
-        let ended: u64 := (next.resize(64) - 67) >> 63;
-        go((out, from, count, state, at)) = if next = 0 { (out, from, count, state, at) } else { go((Buffer::set(size, out, count.toNat(), from << 8 | run_last_table[state].resize(64), short_too), from ⊕ ((from ⊕ at) & (0 - ended)), count + ended, next, at + 1)) }
+        go((out, from, count, state, at)) = if next = 0 { (out, from, count, state, at) } else { go((Buffer::set(n.toNat() + 1, out, count.toNat(), from << 8 | run_last_table[state].resize(64), short_too), Bool::select(next <= 66, at, from), count + Bool::select(next <= 66, 1, 0), next, at + 1)) }
     } {
-        rw(run::loop_eq(text, n, first_from, first_count, old, fits, room, out, from, count, state, at));
+        rw(run::loop_eq(text, n, first_from, first_count, old, fits, out, from, count, state, at));
         if yes: _ {
             rw(index_is(there, _));
             if stops: _ {
@@ -266,11 +265,18 @@ namespace Automaton {
     // The rules after these characters.
     fn read_on(rules: Rules(ℕ), w: List<Char>) → Rules(ℕ) { w.map(Char::stands_for).foldl(Rules::after, rules) }
 
-    // `ended` picks one of two places.
+    // What the two choices of a round give.
     theorem picks(from, at, count: u64, next: u8): {
-        let ended: u64 := (next.resize(64) - 67) >> 63;
-        (next <= 66 → count + ended = count + 1 ∧ from ⊕ ((from ⊕ at) & (0 - ended)) = at) ∧ (66 < next → count + ended = count ∧ from ⊕ ((from ⊕ at) & (0 - ended)) = from)
-    } { ⟨λ few => ⟨by bv_decide, by bv_decide⟩, λ many => ⟨by bv_decide, by bv_decide⟩⟩ }
+        let count' := count + Bool::select(next <= 66, 1, 0);
+        let from' := Bool::select(next <= 66, at, from);
+        (next <= 66 → count' = count + 1 ∧ from' = at) ∧ (66 < next → count' = count ∧ from' = from)
+    } {
+        ⟨λ few => ⟨cong(λ one => count + one, _, _, Condition::taken(few)), Condition::taken(few)⟩, λ many => {
+            have not: ¬(next <= 66) := by omega;
+            have none: count + 0 = count := by bv_decide;
+            ⟨(cong(λ one => count + one, _, _, Condition::skipped(not))).trans(none), Condition::skipped(not)⟩
+        }⟩
+    }
 
     // A byte below 128 is a character.
     theorem ascii_here(text: List<u8>, n, at: u64, fits: n.toNat() <= text.len(), more: at < n, d: Char, rest: List<Char>, here: Rest(text, n, at, [d, ..rest]), byte: u8, there: text.get(at.toNat()) = Some(byte), small: byte < 128): Stands(byte, d) ∧ (at + 1).toNat() = at.toNat() + 1 ∧ Utf8::encode_char(d).len() = 1 ∧ Rest(text, n, at + 1, rest) {
@@ -378,14 +384,14 @@ namespace Automaton {
         if yes: _ { Refl() } else { false_elim(yes(small)) }
     }
 
-    theorem run::loop_is({ size: ℕ }, text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size, small: n.toNat() < 2 ^ 56, rest: List<Char>): ∀ c: Char, ∀ w: List<Char>, ∀ out: Buffer(u64, size), ∀ from: u64, ∀ count: u64, ∀ state: u8, ∀ at: u64,
+    theorem run::loop_is(text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len(), small: n.toNat() < 2 ^ 56, rest: List<Char>): ∀ c: Char, ∀ w: List<Char>, ∀ out: Buffer(u64, n.toNat() + 1), ∀ from: u64, ∀ count: u64, ∀ state: u8, ∀ at: u64,
         Rest(text, n, from, [c, ..w ++ rest]) → Rest(text, n, at, rest) → at.toNat() = from.toNat() + Utf8::encode_chars([c, ..w]).len() → state.toNat() < 246 → Is(base(state), read_on(start(false).after(c.stands_for()), w)) → count <= from →
-        Ends_at(text, n, from, [c, ..w ++ rest], out.items.take(count.toNat()).map(entry), Loop::run(run::loop(text, n, first_from, first_count, old, fits, room), (out, from, count, state, at)))
+        Ends_at(text, n, from, [c, ..w ++ rest], out.items.take(count.toNat()).map(entry), Loop::run(run::loop(text, n, first_from, first_count, old, fits), (out, from, count, state, at)))
     {
         match rest {
             [] => λ c w out from count state at left here _ _ _ few => {
                 have over := here.over(fits);
-                rw(run::loop_eq(text, n, first_from, first_count, old, fits, room, out, from, count, state, at));
+                rw(run::loop_eq(text, n, first_from, first_count, old, fits, out, from, count, state, at));
                 if more: _ {
                     have same: at.toNat() = n.toNat() := cong(λ(w: u64) => w.toNat(), _, _, over);
                     have never: Empty := by omega;
@@ -398,8 +404,8 @@ namespace Automaton {
                 have does := run_step_does(state, byte, low);
                 have longer := encoded(c, w);
                 have short: count < n := by omega;
-                have short_too: count.toNat() < size := by omega;
-                have step := run::round(text, n, first_from, first_count, old, fits, room, out, from, count, state, at, more, byte, there, short, short_too);
+                have short_too: count.toNat() < n.toNat() + 1 := by omega;
+                have step := run::round(text, n, first_from, first_count, old, fits, out, from, count, state, at, more, byte, there, short, short_too);
                 apply Ends_at::same(step);
                 if stops: _ { Reaches::here(out, left, few) } else {
                     match does {
@@ -481,8 +487,8 @@ namespace Automaton {
         goes.trans(Condition::yes(DecEq::decides, zero))
     }
 
-    theorem run::stuck({ size: ℕ }, text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size, out: Buffer(u64, size), from, count, at: u64): Loop::run(run::loop(text, n, first_from, first_count, old, fits, room), (out, from, count, 0, at)) = (out, from, count, 0, at) {
-        rw(run::loop_eq(text, n, first_from, first_count, old, fits, room, out, from, count, 0, at));
+    theorem run::stuck(text: List<u8>, n, first_from, first_count: u64, old: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len(), out: Buffer(u64, n.toNat() + 1), from, count, at: u64): Loop::run(run::loop(text, n, first_from, first_count, old, fits), (out, from, count, 0, at)) = (out, from, count, 0, at) {
+        rw(run::loop_eq(text, n, first_from, first_count, old, fits, out, from, count, 0, at));
         if more: _ {
             have ⟨byte, there⟩ := nth_present(text, at.toNat(), by omega);
             rw(index_is(there, _), stops_in_0(byte));
@@ -491,8 +497,8 @@ namespace Automaton {
     }
 
     // **A run writes pieces of the text, one after the other, and stops where the next one begins.**
-    theorem run::is_right({ size: ℕ }, text: List<u8>, n, from, count: u64, out: Buffer(u64, size), fits: n.toNat() <= text.len(), room: n.toNat() <= size, here: from < n, small: n.toNat() < 2 ^ 56, chars: List<Char>, left: Rest(text, n, from, chars), few: count <= from): {
-        let (end, after) := run(text, n, from, count, out, fits, room, here);
+    theorem run::is_right(text: List<u8>, n, from, count: u64, out: Buffer(u64, n.toNat() + 1), fits: n.toNat() <= text.len(), here: from < n, small: n.toNat() < 2 ^ 56, chars: List<Char>, left: Rest(text, n, from, chars), few: count <= from): {
+        let (end, after) := run(text, n, from, count, out, fits, here);
         Reaches(text, n, from, chars, out.items.take(count.toNat()).map(entry), after, end.from, end.count)
     } {
         match chars {
@@ -506,7 +512,7 @@ namespace Automaton {
                 have ⟨byte, there⟩ := nth_present(text, from.toNat(), by omega);
                 rw(run, index_is(there, _));
                 have nothing: Rest(text, n, from, [c, ..[] ++ rest]) := left;
-                have all: Ends_at(text, n, from, [c, ..rest], out.items.take(count.toNat()).map(entry), Loop::run(run::loop(text, n, from, count, out, fits, room), (out, from, count, if byte < 128 { first_table[byte] } else { 0 }, from + 1))) := {
+                have all: Ends_at(text, n, from, [c, ..rest], out.items.take(count.toNat()).map(entry), Loop::run(run::loop(text, n, from, count, out, fits), (out, from, count, if byte < 128 { first_table[byte] } else { 0 }, from + 1))) := {
                     if ascii: byte < 128 {
                         have ⟨it, sum, one, later⟩ := ascii_here(text, n, from, fits, here, c, rest, left, byte, there, ascii);
                         have usual: Is(first_table[byte], start(false).after(c.stands_for())) := begins_with(it, false);
@@ -519,9 +525,9 @@ namespace Automaton {
                             have last: Utf8::encode_chars([c]).len() = Utf8::encode_char(c).len() := cong(λ bs => bs.len(), _, _, append_nil(Utf8::encode_char(c)));
                             by omega
                         };
-                        run::loop_is(text, n, from, count, out, fits, room, small, rest, c, [], out, from, count, first_table[byte], from + 1, nothing, later, length, by omega, now, few)
+                        run::loop_is(text, n, from, count, out, fits, small, rest, c, [], out, from, count, first_table[byte], from + 1, nothing, later, length, by omega, now, few)
                     } else {
-                        rw(run::stuck(text, n, from, count, out, fits, room, out, from, count, from + 1));
+                        rw(run::stuck(text, n, from, count, out, fits, out, from, count, from + 1));
                         Reaches::here(out, left, few)
                     }
                 };
