@@ -13,7 +13,7 @@ import loops;
 fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
     let mut lo = 0;
     let mut hi = n;
-    while lo < hi && hi <= n {
+    while lo < hi {
         let m = lo + (hi - lo) / 2;
         if xs[m] < c {
             lo := m + 1;
@@ -72,7 +72,7 @@ theorem lower_bound_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)
     have all: Between(xs, c, n, 0, n) := Between { order: by omega, fits: le_refl(_), smaller: λ i less => match (by omega: Empty) {}, others: λ i above less => match (by omega: Empty) {} };
     rw(lower_bound);
 
-    // while lo < hi && hi <= n
+    // while lo < hi
     apply Loop::keeps(lower_bound::loop(xs, c, n, fits), λ now => Between(xs, c, n, now.lo, now.hi));
     ?round := λ now more so_far => {
         let (lo, hi) := now;

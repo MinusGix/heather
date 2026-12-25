@@ -5,16 +5,16 @@ import std::data::list::buffer;
 fn sieve(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → List<u8> {
     let mut a = Buffer::mk(xs, fits);
     let mut i = 2;
-    while 1 < i && i < n && i * i < n {
+    while i < n && i * i < n {
         if a[i] == 0 {
             let mut j = i * i;
+            // `j < n` always passes. The compiler needs it to see that `n - j` can become `n - i`.
+            // workaround: [[compiler-sees-what-a-loop-keeps]].
             while j < n && i < n - j {
                 a[j] := 1;
                 j := j + i;
             }
-            if j < n {
-                a[j] := 1;
-            }
+            a[j] := 1;
         }
         i := i + 1;
     }

@@ -1,5 +1,7 @@
-// The sieve of Eratosthenes from the race against C and Rust (bench/programs/sieve), as it is
-// there, and its time: at most `(6 * log2(n) + 21) * n + 6` operations.
+// The sieve of Eratosthenes from the race against C and Rust (bench/programs/sieve), and its time:
+// at most `(6 * log2(n) + 21) * n + 6` operations. Its tests say `1 < i` and `j < n`, which always
+// hold there. Heather would find that by itself, but the time is said of the machine code, and
+// there only a test tells it.
 //
 // The loop for `i` crosses out at most `n / i` numbers, and that is said of each `i` on its own
 // (`each`). The bill then has the sum over all of them,

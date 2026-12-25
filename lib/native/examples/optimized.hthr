@@ -314,9 +314,8 @@ namespace Native {
         // The loop's own test is still a jump.
         theorem largest_jumps: (jumps_before(largest::native), jumps_after(largest::native)) == (2, 1) { Refl() }
 
-        // The word decides from where the next round loads, so the jump stays. The loop's test is
-        // there twice now.
-        theorem largest_at_jumps: (jumps_before(largest_at::native), jumps_after(largest_at::native)) == (2, 3) { Refl() }
+        // The word decides from where the next round loads, so the jump stays.
+        theorem largest_at_jumps: (jumps_before(largest_at::native), jumps_after(largest_at::native)) == (2, 2) { Refl() }
 
         theorem lower_bound_jumps: (jumps_before(lower_bound::native), jumps_after(lower_bound::native)) == (2, 2) { Refl() }
 
