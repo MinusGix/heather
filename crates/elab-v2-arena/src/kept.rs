@@ -57,6 +57,8 @@ pub(super) struct Found {
     /// be kept.
     used: Vec<Claim>,
     needs: Vec<(Claim, Claim)>,
+    /// How many loops with guesses are around the place that is read.
+    open: usize,
 }
 
 /// The claims about the state of one loop, from outside of it.
@@ -96,7 +98,7 @@ impl Module {
         for _ in 0..TRIES {
             let found = self.kept.get_mut();
             if std::env::var_os("KEPT").is_some() { eprintln!("KEPT pass: {:?}", found.loops); }
-            (found.used, found.needs) = (vec![], vec![]);
+            (found.used, found.needs, found.open) = (vec![], vec![], 0);
             let found = self.item(ast, root, accept, scratch)
                 .or_else(|e| if e.message == AGAIN { Err(e) } else { self.retry_tactics(ast, root, accept, scratch, e) });
             match found {
@@ -107,7 +109,11 @@ impl Module {
                 Err(e) => {
                     if std::env::var_os("KEPT").is_some() { eprintln!("KEPT stops: {} {:?}", e.message, e.shown); }
                     let found = self.kept.get_mut();
-                    let Some(all) = found.all.take() else { break };
+                    let Some(all) = found.all.take() else {
+                        // The first error is solved if this is after the loop, or about something else.
+                        if found.open == 0 && found.loops.iter().any(|l| !l.1.is_empty()) || !unproved(&e) && !e.resource { result = Err(e); }
+                        break
+                    };
                     (found.loops, found.settled) = (all, true);
                 }
             }
@@ -346,8 +352,15 @@ impl Elab<'_, '_> {
         let claims = self.claims_for(k, vars)?;
         let claim = self.joined_claims(&claims)?;
         self.kept_at.push(Known { at: self.ctx.len(), stmt: k.stmt, guesses: k.guesses.clone() });
+        self.module.kept.borrow_mut().open = self.kept_at.len();
         self.ctx.push((None, claim));
         Ok(())
+    }
+
+    /// After a loop, with this many of those entries before it.
+    pub(super) fn leave_kept(&mut self, around: usize) {
+        self.kept_at.truncate(around);
+        self.module.kept.borrow_mut().open = around;
     }
 
     /// The constructor or a field of this state, where `by` entries are new.
@@ -420,15 +433,13 @@ impl Elab<'_, '_> {
     /// What is true because a loop kept it: about a state in scope, as in a
     /// proof about the loop, and after a loop in this function.
     pub(super) fn kept_facts(&mut self) -> Result<Vec<(E, E)>> {
-        let mut out = vec![];
-        let Some(own) = self.module.library(LOOP, KEPT) else { return Ok(out) };
-        let n = self.ctx.len();
+        let (mut out, n) = (vec![], self.ctx.len());
         for i in 0..n {
-            let (Global(id, ls), args) = self.a.head_args(self.ctx[i].1) else { continue };
-            if id != own || args.len() != 2 { continue }
+            let Some(state) = self.a.kept_state_type(self.module, self.ctx[i].1) else { continue };
             let (by, x) = ((n - i) as u32, self.a.put(Var((n - 1 - i) as u32))?);
-            let args = [self.a.shift(args[0], by)?, self.a.shift(args[1], by)?, x];
-            let (now, kept) = (self.a.put(Global(own + NOW, ls))?, self.a.put(Global(own + PROOF, ls))?);
+            let args = [self.a.shift(state.plain, by)?, self.a.shift(state.family, by)?, x];
+            let [now, kept] = [NOW, PROOF].map(|at| Global(state.id + at, state.levels));
+            let (now, kept) = (self.a.put(now)?, self.a.put(kept)?);
             let now = self.a.apply(now, &args)?;
             let claim = self.a.put(App(args[1], now))?;
             out.push((self.a.apply(kept, &args)?, self.a.beta(claim)?));
@@ -497,16 +508,72 @@ impl Elab<'_, '_> {
         Ok(())
     }
 
-    /// The variables, for the state of a loop that keeps something. So `now.lo`
-    /// and `let (lo, hi) := now` don't depend on whether it does.
-    pub(super) fn without_kept(&mut self, x: E, ty: E) -> Result<Option<(E, E)>> {
-        let Some(own) = self.module.library(LOOP, KEPT) else { return Ok(None) };
-        let ty = self.a.beta(ty)?;
-        let (Global(id, ls), args) = self.a.head_args(ty) else { return Ok(None) };
-        let [plain, family] = args[..] else { return Ok(None) };
-        if id != own { return Ok(None) }
-        if let (Global(make, _), parts) = self.a.head_args(x) && make == own + MAKE && parts.len() == 4 { return Ok(Some((parts[2], plain))) }
-        let now = self.a.put(Global(own + NOW, ls))?;
-        Ok(Some((self.a.apply(now, &[plain, family, x])?, plain)))
+    /// The variables of a state. So `now.lo` and `f(now)` mean the same with
+    /// and without a claim about `now`.
+    pub(super) fn variables_of(&mut self, x: E, state: KeptType) -> Result<(E, E)> {
+        if let (Global(id, _), args) = self.a.head_args(x) && id == state.id + MAKE && let [_, _, now, _] = args[..] { return Ok((now, state.plain)) }
+        let now = self.a.put(Global(state.id + NOW, state.levels))?;
+        Ok((self.a.apply(now, &[state.plain, state.family, x])?, state.plain))
+    }
+
+    /// The other way: a state from the variables. What the loop keeps has to be
+    /// true for them.
+    pub(super) fn state_from(&mut self, now: E, state: KeptType, d: usize) -> Result<E> {
+        if let (Global(id, _), args) = self.a.head_args(now) && id == state.id + NOW && let [_, family, x] = args[..]
+            && self.tried(|el| el.equate(family, state.family))?.is_ok() { return Ok(x) }
+        let claim = self.a.put(App(state.family, now))?;
+        let claim = self.a.beta(claim)?;
+        let proof = self.by_call("omega", &[], claim, d).map_err(|mut e| {
+            if e.message.starts_with("omega: ") {
+                let claim = self.format_local(claim, self.ctx.len());
+                e.message = format!("the loop keeps `{claim}`, so this has to be true here: {}", &e.message[7..]);
+            }
+            e
+        })?;
+        let make = self.a.put(Global(state.id + MAKE, state.levels))?;
+        self.a.apply(make, &[state.plain, state.family, now, proof])
+    }
+
+    /// What the loops around this place and those that a proof is about keep,
+    /// in words for a message: `now.hi <= len(xs)`.
+    pub(super) fn kept_shown(&mut self, at: usize) -> Option<String> {
+        if self.kept_at.iter().any(|k| k.at == at) { return Some(self.format_local(self.ctx[at].1, at)) }
+        let state = self.a.kept_state_type(self.module, self.ctx[at].1)?;
+        let (family, x) = (self.a.shift(state.family, 1).ok()?, self.a.put(Var(0)).ok()?);
+        let (plain, x) = (self.a.shift(state.plain, 1).ok()?, x);
+        let now = self.a.put(Global(state.id + NOW, state.levels)).and_then(|f| self.a.apply(f, &[plain, family, x])).ok()?;
+        let claim = self.a.put(App(family, now)).ok()?;
+        Some(self.format_plain(claim, at + 1))
+    }
+}
+
+/// `Loop::Kept<plain>(family)`
+#[derive(Clone, Copy)]
+pub(super) struct KeptType { id: u32, levels: u32, pub plain: E, family: E }
+
+impl Arena {
+    /// The parts of this type, if it is the state of a loop that keeps something.
+    pub(super) fn kept_state_type(&self, module: &Module, ty: E) -> Option<KeptType> {
+        let Global(id, levels) = self.head_of(ty) else { return None };
+        if module.families.get(&id)?.owner != KEPT || module.library(LOOP, KEPT) != Some(id) { return None }
+        let [plain, family] = self.head_args(ty).1[..] else { return None };
+        Some(KeptType { id, levels, plain, family })
+    }
+
+    /// The variables, where `t` is a state or takes them from one. In a message
+    /// the type of a state is that of the variables too.
+    pub(super) fn state_shown(&self, module: &Module, mut t: E, message: bool) -> E {
+        while let Global(id, _) = self.head_of(t) {
+            let of = module.observations.get(&id).map(|x| x.0).or_else(|| module.built_by(id)).unwrap_or(id);
+            if module.families.get(&of).is_none_or(|f| f.owner != KEPT) || module.library(LOOP, KEPT) != Some(of) { break }
+            let args = self.head_args(t).1;
+            t = match (id - of, &args[..]) {
+                (0, &[plain, _]) if message => plain,
+                (MAKE, &[_, _, now, _]) if message => now,
+                (NOW, &[_, _, x]) => x,
+                _ => break,
+            };
+        }
+        t
     }
 }

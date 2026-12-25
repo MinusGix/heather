@@ -599,8 +599,13 @@ impl Elab<'_, '_> {
         let names = self.context_names(self.ctx.len());
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
-            if self.ctx[idx].0.is_none() { continue }
-            let ty = self.format_plain(self.ctx[idx].1, idx);
+            let kept = self.kept_shown(idx);
+            if self.ctx[idx].0.is_none() {
+                if let Some(claim) = kept { lines.push((false, "the loop keeps".into(), claim)); }
+                continue
+            }
+            let mut ty = self.format_plain(self.ctx[idx].1, idx);
+            if let Some(claim) = kept { ty += &format!(", and the loop keeps {claim}"); }
             // The parser gives names that begin with `#` to what has none.
             lines.push((name.ends_with('✝') || name.starts_with('#'), name, ty));
         }

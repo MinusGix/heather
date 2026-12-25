@@ -352,6 +352,7 @@ impl<'a> Printer<'a> {
     // The text and its binding power.
     fn node(&mut self, t: E, known: bool) -> (u8, String) {
         let in_full = std::mem::take(&mut self.in_full);
+        let t = if self.full { t } else { self.a.state_shown(self.m, t, self.message) };
         if !in_full && !self.full && let Some(x) = self.test(t) { return self.node(x, false) }
         let node = self.a.get(t);
         let text = match node {

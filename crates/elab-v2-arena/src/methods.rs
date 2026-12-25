@@ -39,7 +39,6 @@ impl Elab<'_, '_> {
     /// they are left out, as in `hf.mul(hg).add(hk)`.
     pub(super) fn before_dot(&mut self, obj: Index, d: usize) -> Result<(E, E)> {
         let (x, ty) = self.infer(obj, d)?;
-        if let Some(variables) = self.without_kept(x, ty)? { return Ok(variables) }
         if self.open_holes || !matches!(self.ast[super::strip_groups(self.ast, obj)].kind, X::Path(_) | X::Project(..) | X::Call(..))
             || !matches!(self.a.get(self.a.solved(ty)), Pi(..)) || !self.leaves_out(x) { return Ok((x, ty)) }
         // Something has to have a name at the end.

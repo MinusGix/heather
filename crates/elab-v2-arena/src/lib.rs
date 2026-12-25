@@ -1785,6 +1785,10 @@ impl<'a> Elab<'a, '_> {
 
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
+        if matches!(self.ast[i].kind, X::Tuple(_) | X::Nat(_) | X::Binary(..)) && let Some(state) = self.a.kept_state_type(self.module, t) {
+            let now = self.check(i, state.plain, d + 1)?;
+            return self.state_from(now, state, d)
+        }
         if !self.guessed.is_empty() { self.reconsider(i, t, d)? }
         match &self.ast[i].kind {
             X::Path(path) if let [name] = path.as_slice() && self.equations.contains(&name.kind)
@@ -2016,6 +2020,10 @@ impl<'a> Elab<'a, '_> {
     /// Compare what this is with what is expected.
     fn fits_goal(&mut self, i: Index, (x, u): (E, E), t: E, d: usize, body: bool) -> Result<E> {
         if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+        if let Some(state) = self.a.kept_state_type(self.module, t) && self.a.kept_state_type(self.module, u).is_none() && !self.a.open_head(u) {
+            self.equate(u, state.plain).map_err(|e| self.mismatch(e, t, u).at(self.ast[i].span))?;
+            return self.state_from(x, state, d)
+        }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
@@ -2255,6 +2263,7 @@ impl<'a> Elab<'a, '_> {
         } else {
             self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
         };
+        let res = match res { Ok((x, ty)) if let Some(state) = self.a.kept_state_type(self.module, ty) => self.variables_of(x, state), res => res };
         if self.module.record_info && let Ok((_, ty)) = &res {
             self.note_inferred(self.ast[i].span, *ty);
         }

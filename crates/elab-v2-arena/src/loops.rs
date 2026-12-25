@@ -660,7 +660,7 @@ impl Elab<'_, '_> {
             out = self.a.shift(result, u32::from(test.is_some()))?;
         }
         self.facts.truncate(known);
-        self.kept_at.truncate(around);
+        self.leave_kept(around);
         let round_ty = out;
 
         // The parts of the loop, as functions of the state.
