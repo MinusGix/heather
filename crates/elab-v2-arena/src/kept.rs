@@ -1,0 +1,808 @@
+//! What a loop keeps, found where a proof needs it.
+//!
+//! In `while lo < hi { let m := (lo + hi) / 2; … xs[m] … }` nothing says that
+//! `hi <= len(xs)`. If `omega` can't prove something in a function with a loop,
+//! and only then, the function is read again with guesses: each variable that
+//! the loop changes, against its value at the start, against the sides of the
+//! tests in the loop, and against the names in those. What isn't true at the
+//! start goes. The rest is assumed while the body is read, and what a round
+//! doesn't keep then goes too, until nothing changes. In the end only those
+//! are left that a proof used, and what keeps them.
+//!
+//! The state of such a loop is the library's `Loop::KeptState`, the variables with a
+//! proof of the claims about them. So the claims go wherever the state goes:
+//! `now.lo` still is a variable of the loop, and `omega` knows what is kept.
+use super::*;
+use loops::{Head, State};
+
+const LOOP: &str = "std::core::loop";
+const LOGIC: &str = "std::core::logic";
+/// The type of such a state. After it come its constructor and its fields.
+const KEPT: &str = "Loop::KeptState";
+const MAKE: u32 = 1;
+const NOW: u32 = 2;
+const PROOF: u32 = 3;
+/// The declaration has to be read again, with fewer guesses.
+pub(super) const AGAIN: &str = "what a loop keeps isn't settled yet";
+/// How often a declaration is read at most.
+const TRIES: usize = 24;
+/// How many comparisons one loop starts with.
+const GUESSES: usize = 120;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bound {
+    /// The value of the variable before the loop.
+    Start,
+    /// This expression, where the loop begins.
+    Side(Index),
+}
+
+/// `x <= b`, `x < b`, `b <= x` or `b < x`.
+#[derive(Clone, Copy, PartialEq)]
+struct Guess { var: usize, bound: Bound, strict: bool, below: bool }
+
+/// A guess about a loop.
+type Claim = (s::StmtId, Guess);
+
+/// What is guessed about the loops of a declaration, between its tries.
+#[derive(Default)]
+pub(super) struct Found {
+    on: bool,
+    loops: Vec<(s::StmtId, Vec<Guess>)>,
+    /// The same with those that nothing used, if these were left out.
+    all: Option<Vec<(s::StmtId, Vec<Guess>)>>,
+    /// Only what isn't kept is left out from now on.
+    settled: bool,
+    /// The first tries, that find out what is needed. Nothing that they make
+    /// stays. Each proves what it uses, and what the one before it `asked` for.
+    searching: bool,
+    asked: Vec<Claim>,
+    proved: Vec<Claim>,
+    /// What the proofs of this try used, which claims each claim needs to be
+    /// kept, and which a round doesn't keep.
+    used: Vec<Claim>,
+    needs: Vec<(Claim, Claim)>,
+    lost: Vec<Claim>,
+    /// The first claim that a proof used and that a round doesn't keep, in words.
+    near: Option<String>,
+    /// How many loops with guesses are around the place that is read.
+    open: usize,
+}
+
+/// The claims about the state of one loop, from outside of it.
+pub(super) struct Keeping {
+    stmt: s::StmtId,
+    guesses: Vec<Guess>,
+    /// The type of the variables, and the claims as a function of them.
+    plain: E,
+    family: E,
+    /// `Loop::KeptState` of both.
+    pub ty: E,
+    /// Each claim as a function of the single variables.
+    claims: Vec<E>,
+    /// How many entries are around the loop.
+    outer: usize,
+}
+
+/// The state after a loop that kept something, and its type around the loop,
+/// where the context is this.
+pub(super) struct After { ctx: Vec<E>, state: E, ty: E, stmt: s::StmtId, guesses: Vec<Guess>, name: Option<SymId> }
+
+/// What stands for such a state in a message. Its part `lo` is just `lo`.
+pub(super) const RESULT: &str = "$after";
+
+/// Where the context has the proof of what a loop keeps.
+#[derive(Clone)]
+pub(super) struct Known { at: usize, stmt: s::StmtId, guesses: Vec<Guess> }
+
+impl Module {
+    /// Try again with what the loops in a function may keep.
+    #[cold]
+    pub(super) fn retry_kept(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
+    ) -> Result<()> {
+        let unproved = |e: &Error| ["counterexample to ", "omega: unproved"].iter().any(|t| e.message.contains(t));
+        if self.kept.borrow().on || original.resource || !unproved(&original) || !has_loop(ast, root)
+            || self.library(LOOP, KEPT).is_none() { return Err(original) }
+        *self.kept.get_mut() = Found { on: true, searching: true, ..Found::default() };
+        let mut result = Err(original);
+        // The editor shows the last try, and nothing of what was only guessed.
+        let (noted, span) = (self.info.get_mut().clone(), ast[root].span);
+        let around: Vec<_> = noted.iter().filter(|i| i.span.start < span.start || span.end < i.span.end).cloned().collect();
+        let mut solved = false;
+        for _ in 0..TRIES {
+            self.info.get_mut().clone_from(&around);
+            let found = self.kept.get_mut();
+            (found.used, found.needs, found.lost, found.proved, found.open) = (vec![], vec![], vec![], vec![], 0);
+            let found = self.item(ast, root, accept, scratch)
+                .or_else(|e| if e.message == AGAIN { Err(e) } else { self.retry_tactics(ast, root, accept, scratch, e) });
+            match found {
+                Ok(()) => { (result, solved) = (Ok(()), true); break }
+                Err(e) if e.message == AGAIN => {}
+                Err(e) if e.wants_more() => { result = Err(e); break }
+                // A proof can fail without something that it didn't use.
+                Err(e) => {
+                    let found = self.kept.get_mut();
+                    if found.leave_out(false) { continue }
+                    let behind = found.open == 0 && found.loops.iter().any(|l| !l.1.is_empty());
+                    if behind && unproved(&e) && std::mem::take(&mut found.searching) {
+                        // Only what is proved can be in a message.
+                        found.settled = true;
+                        continue
+                    }
+                    let Some(all) = found.all.take() else {
+                        // The first error is solved if this is after the loop, or about something else.
+                        if behind || !unproved(&e) && !e.resource { (result, solved) = (Err(e), true); }
+                        break
+                    };
+                    (found.loops, found.settled) = (all, true);
+                }
+            }
+        }
+        if !solved { *self.info.get_mut() = noted; }
+        if let (Err(e), Some(claim)) = (&mut result, self.kept.get_mut().near.take()) && unproved(e) {
+            let more = format!("\nIt would follow if each round of the loop kept `{claim}`, which is true at the start");
+            if let Some(shown) = &mut e.shown { *shown = format!("{shown}{more}").into() }
+            e.message += &more;
+        }
+        // With a hole in it, `explain` reads it once more, and what was found holds there.
+        if result.as_ref().is_err_and(|e| e.is_from_hole()) { self.kept.get_mut().settled = true } else { self.forget_kept() }
+        result
+    }
+
+    pub(super) fn forget_kept(&mut self) { if self.kept.get_mut().on { *self.kept.get_mut() = Found::default() } }
+}
+
+/// Whether this is a function with a loop in its body.
+fn has_loop(ast: &s::Ast<'_>, root: s::DeclId) -> bool {
+    let Item::Fn(_, _, body) = &ast[root].kind.item else { return false };
+    condition::statements(ast, vec![*body]).into_iter().any(|id| condition::is_loop(ast, id))
+}
+
+/// What a test compares, and the names in that.
+fn sides(ast: &s::Ast<'_>, test: Index, out: &mut Vec<Index>) {
+    let mut todo = vec![test];
+    while let Some(i) = todo.pop() {
+        match ast[i].kind {
+            X::Group(x) | X::Unary(_, x) => todo.push(x),
+            X::Binary(Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge | Binary::Eq | Binary::Ne, a, b) => {
+                let (mut inside, mut stmts) = (vec![b, a], vec![]);
+                while let Some(i) = inside.pop() {
+                    if [a, b].contains(&i) || matches!(ast[i].kind, X::Path(_)) { out.push(i) }
+                    condition::parts(ast, i, &mut inside, &mut stmts);
+                }
+            }
+            X::Binary(_, a, b) => todo.extend([b, a]),
+            _ => {}
+        }
+    }
+}
+
+impl Found {
+    fn guesses(&mut self, stmt: s::StmtId) -> Option<&mut Vec<Guess>> { self.loops.iter_mut().find(|l| l.0 == stmt).map(|l| &mut l.1) }
+
+    /// Leave out what isn't kept, and after the whole declaration also what
+    /// nothing used. Whether to read the declaration again.
+    fn leave_out(&mut self, whole: bool) -> bool {
+        let before = self.loops.clone();
+        self.used.retain(|x| !self.lost.contains(x));
+        for (stmt, guesses) in &mut self.loops { guesses.retain(|&g| !self.lost.contains(&(*stmt, g))) }
+        if !whole || self.settled { return self.loops != before }
+        let (wanted, all) = (self.wanted(), self.loops.clone());
+        if self.searching {
+            // What was used after its loop hasn't been proved.
+            let more = wanted.iter().any(|x| !self.proved.contains(x));
+            self.asked.clone_from(&wanted);
+            if more { return true }
+        }
+        for (stmt, guesses) in &mut self.loops { guesses.retain(|&g| wanted.contains(&(*stmt, g))) }
+        if self.loops != all { self.all = Some(all) }
+        std::mem::take(&mut self.searching) || self.loops != before
+    }
+
+    /// The claims that something uses, or that keep one that is used.
+    fn wanted(&self) -> Vec<Claim> {
+        let mut found = self.used.clone();
+        let mut i = 0;
+        while let Some(&x) = found.get(i) {
+            for &(a, b) in &self.needs { if a == x && !found.contains(&b) { found.push(b) } }
+            i += 1;
+        }
+        found
+    }
+}
+
+impl Elab<'_, '_> {
+    /// Leave out what nothing needed, once a declaration is read to its end.
+    /// With `holes` in it, all that is kept could be of use there.
+    pub(super) fn settle_kept(&mut self, holes: bool) -> Result<()> {
+        let found = &mut *self.module.kept.borrow_mut();
+        if !found.on { return Ok(()) }
+        if holes { for (stmt, guesses) in &found.loops { found.used.extend(guesses.iter().map(|&g| (*stmt, g))) } }
+        if !found.leave_out(true) { return Ok(()) }
+        let mut e = Box::<Error>::from(AGAIN);
+        e.resource = true;
+        Err(e)
+    }
+
+    /// The comparisons to begin with.
+    fn guesses(&self, stmt: s::StmtId, head: Head, body: Index, slots: usize) -> Vec<Guess> {
+        let (mut tests, mut bounds) = (vec![], vec![]);
+        match (head, &self.ast[stmt].kind) {
+            (Head::While(cond, _), _) => tests.push(cond),
+            (_, &s::Stmt::For { iter, .. }) => bounds.push(iter),
+            _ => {}
+        }
+        let (mut todo, mut stmts) = (vec![body], vec![]);
+        while let Some(i) = todo.pop() {
+            if let X::If { cond, .. } = self.ast[i].kind { tests.push(cond) }
+            condition::parts(self.ast, i, &mut todo, &mut stmts);
+        }
+        for test in tests { sides(self.ast, test, &mut bounds) }
+        let mut out = vec![];
+        for var in 0..slots {
+            for bound in std::iter::once(Bound::Start).chain(bounds.iter().map(|&i| Bound::Side(i))) {
+                for (below, strict) in [(true, false), (true, true), (false, false), (false, true)] { out.push(Guess { var, bound, strict, below }) }
+            }
+        }
+        out
+    }
+
+    /// What a guess says. `input` are the variables in the loop, the last
+    /// entries in scope, and `slots` those before it.
+    fn guessed_claim(&mut self, g: Guess, input: &[usize], slots: &[usize], d: usize) -> Result<E> {
+        let (x, ty) = self.read_slot(input[g.var])?;
+        let (b, of) = match g.bound {
+            Bound::Start => (self.read_slot(slots[g.var])?.0, ty),
+            Bound::Side(i) if self.only_numbers(i) => (self.check(i, ty, d)?, ty),
+            Bound::Side(i) => self.infer(i, d)?,
+        };
+        self.resolve_known()?;
+        let (b, of) = (self.a.zonk(b)?, self.a.zonk(of)?);
+        ensure(!self.a.depends_on(b, (input.len() - 1 - g.var) as u32, 0)?, "this compares a variable with itself")?;
+        let mut sides = [(x, ty), (b, of)];
+        let (same, numbers) = (self.tried(|el| el.equate(ty, of))?.is_ok(), [self.is_nat(ty, d)?, self.is_nat(of, d)?]);
+        ensure(same || numbers.contains(&true), "these are words of different widths")?;
+        for (s, number) in sides.iter_mut().zip(numbers) {
+            if number { continue }
+            // Only what has a position is a number for `omega`.
+            let n = self.operator_at("Position", "position", s.1, &[s.0], d)?.ok_or("this isn't a number")?;
+            if !same { *s = (n, E::NAT) }
+        }
+        let carrier = if self.is_nat(sides[0].1, d)? { E::NAT } else { sides[0].1 };
+        let [low, high] = if g.below { [sides[0].0, sides[1].0] } else { [sides[1].0, sides[0].0] };
+        ensure(g.strict || !self.is_literal_zero(low), "this is always true")?;
+        let claim = if carrier == E::NAT {
+            let ops = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?;
+            let op = self.a.put(Global(ops[if g.strict { 3 } else { 2 }], 0))?;
+            self.a.apply(op, &[low, high])?
+        } else {
+            let (class, method) = operators::meaning(if g.strict { "<" } else { "<=" }).ok_or("no order")?;
+            self.operator_at(class, method, carrier, &[low, high], d)?.ok_or("no order")?
+        };
+        let claim = self.a.zonk(claim)?;
+        ensure(self.a.unsolved(claim)? == 0, "a part of this isn't known")?;
+        Ok(claim)
+    }
+
+    /// `0`, also as a word.
+    fn is_literal_zero(&self, x: E) -> bool {
+        match self.a.head_args(x) {
+            (Zero | Lit(0), args) => args.is_empty(),
+            (Global(id, _), args) => self.module.library("std::data::bitvec::core", "BitVec::ofNat") == Some(id) && args.last().is_some_and(|&n| self.is_literal_zero(n)),
+            _ => false,
+        }
+    }
+
+    /// What this loop may keep, and the proof that it is true at the start.
+    pub(super) fn keeping(&mut self, stmt: s::StmtId, head: Head, body: Index, slots: &[usize], plain: E, d: usize) -> Result<Option<(Keeping, E)>> {
+        if !self.module.kept.borrow().on || slots.is_empty() { return Ok(None) }
+        let guesses = self.module.kept.borrow_mut().guesses(stmt).cloned();
+        let guesses = guesses.unwrap_or_else(|| self.guesses(stmt, head, body, slots.len()));
+        let (outer, lets, starts) = (self.ctx.len(), self.lets.len(), self.starts.len());
+        let mut state = State { slots: vec![], ty: plain, kept: None };
+        let mut values = vec![];
+        for &i in slots {
+            let (x, ty) = self.read_slot(i)?;
+            state.slots.push((self.lets[i].0.unwrap(), ty));
+            values.push(self.a.zonk(x)?);
+        }
+        let input = self.enter(&state, outer)?;
+        let mut claims: Vec<(Guess, E)> = vec![];
+        for g in guesses {
+            if claims.len() == GUESSES { break }
+            let before = self.module.kept.borrow().used.len();
+            let claim = self.tried(|el| el.guessed_claim(g, &input, slots, d))?;
+            // `a[j] <= x` has a proof in it, which can use other claims.
+            let used = self.module.kept.borrow_mut().used.split_off(before);
+            let mut claim = match claim {
+                Err(e) if e.wants_more() => return Err(e),
+                Err(_) => continue,
+                Ok(claim) => claim,
+            };
+            self.module.kept.borrow_mut().needs.extend(used.into_iter().map(|x| ((stmt, g), x)));
+            for k in (outer..self.ctx.len()).rev() { claim = self.a.put(Lam(self.ctx[k].1, claim))? }
+            let mut there = false;
+            for &(_, other) in &claims { there |= self.a.alike(claim, other)? }
+            if !there { claims.push((g, claim)) }
+        }
+        self.ctx.truncate(outer);
+        self.lets.truncate(lets);
+        self.starts.truncate(starts);
+        let mut k = Keeping { stmt, guesses: vec![], plain, family: E::NAT, ty: E::NAT, claims: vec![], outer };
+        let (mut start, mut missed) = (vec![], None);
+        self.one_try = true;
+        for (g, claim) in claims {
+            // `x < b` isn't true if `x <= b` isn't.
+            if g.strict && missed == Some(Guess { strict: false, ..g }) { continue }
+            let goal = self.a.apply(claim, &values)?;
+            let goal = self.a.beta(goal)?;
+            let proof = self.kept_proof((stmt, g), goal, d).inspect_err(|_| self.one_try = false)?;
+            if let Some(proof) = proof {
+                k.guesses.push(g);
+                k.claims.push(claim);
+                start.push((proof, goal));
+            } else { missed = Some(g) }
+        }
+        self.one_try = false;
+        {
+            let mut found = self.module.kept.borrow_mut();
+            if let Some(old) = found.guesses(stmt) { old.clone_from(&k.guesses) } else { found.loops.push((stmt, k.guesses.clone())) }
+        }
+        if k.guesses.is_empty() { return Ok(None) }
+        self.enter(&state, outer)?;
+        let vars = (0..slots.len()).rev().map(|i| self.a.put(Var(i as u32))).collect::<Result<Vec<_>>>()?;
+        let claims = self.claims_for(&k, &vars)?;
+        let whole = self.joined_claims(&claims)?;
+        self.ctx.truncate(outer);
+        self.lets.truncate(lets);
+        self.starts.truncate(starts);
+        let whole = self.on_state(&state, 0, whole)?;
+        k.family = self.a.put(Lam(plain, whole))?;
+        let level = self.carrier_level(plain, d)?;
+        let (sort, claims) = (self.a.put(Sort(level))?, self.a.put(Sort(0))?);
+        let family_ty = self.a.put(Pi(plain, claims))?;
+        k.ty = self.library_call(LOOP, KEPT, &[(plain, sort), (k.family, family_ty)], true)?.0;
+        Ok(Some((k, self.joined_proofs(&start)?.0)))
+    }
+
+    /// Prove a claim for a state, and remember which other claims that uses.
+    fn kept_proof(&mut self, claim: Claim, goal: E, d: usize) -> Result<Option<E>> {
+        let before = self.module.kept.borrow().used.len();
+        let outer = std::mem::replace(&mut self.guessing_kept, true);
+        let proof = self.tried(|el| el.by_call("omega", &[], goal, d));
+        self.guessing_kept = outer;
+        let proof = proof?;
+        let found = &mut *self.module.kept.borrow_mut();
+        let used = found.used.split_off(before);
+        match proof {
+            Ok(proof) => { found.needs.extend(used.into_iter().map(|x| (claim, x))); Ok(Some(proof)) }
+            Err(e) if e.wants_more() => Err(e),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// `P ∧ (Q ∧ R)`
+    fn joined_claims(&mut self, claims: &[E]) -> Result<E> {
+        let sort = self.a.put(Sort(0))?;
+        let (&last, rest) = claims.split_last().ok_or("nothing is kept")?;
+        let mut whole = last;
+        for &claim in rest.iter().rev() { whole = self.known_call(LOGIC, "And", &[(claim, sort), (whole, sort)])?.0 }
+        Ok(whole)
+    }
+
+    fn joined_proofs(&mut self, proofs: &[(E, E)]) -> Result<(E, E)> {
+        let (&last, rest) = proofs.split_last().ok_or("nothing is kept")?;
+        let mut whole = last;
+        for &proof in rest.iter().rev() { whole = self.known_call(LOGIC, "And::mk", &[proof, whole])? }
+        Ok(whole)
+    }
+
+    /// The claims for these values here, which can be inside of the loop.
+    fn claims_for(&mut self, k: &Keeping, values: &[E]) -> Result<Vec<E>> {
+        let by = (self.ctx.len() - k.outer) as u32;
+        k.claims.iter().map(|&claim| {
+            let claim = self.a.shift(claim, by)?;
+            let claim = self.a.apply(claim, values)?;
+            self.a.beta(claim)
+        }).collect()
+    }
+
+    /// The proof of the claims is the next entry in scope, for these variables.
+    pub(super) fn enter_kept(&mut self, k: &Keeping, vars: &[E]) -> Result<()> {
+        let claims = self.claims_for(k, vars)?;
+        let claim = self.joined_claims(&claims)?;
+        self.kept_at.push(Known { at: self.ctx.len(), stmt: k.stmt, guesses: k.guesses.clone() });
+        self.module.kept.borrow_mut().open = self.kept_at.len();
+        self.ctx.push((None, claim));
+        Ok(())
+    }
+
+    /// After a loop, with this many of those entries before it.
+    pub(super) fn leave_kept(&mut self, around: usize) {
+        self.kept_at.truncate(around);
+        self.module.kept.borrow_mut().open = around;
+    }
+
+    /// The constructor or a field of this state, where `by` entries are new.
+    fn kept_part(&mut self, k: &Keeping, at: u32, more: &[E], by: u32) -> Result<E> {
+        let Global(id, levels) = self.a.head_of(k.ty) else { return Err("the state of a loop has another type".into()) };
+        let f = self.a.put(Global(id + at, levels))?;
+        let mut args = vec![self.a.shift(k.plain, by)?, self.a.shift(k.family, by)?];
+        args.extend(more);
+        self.a.apply(f, &args)
+    }
+
+    /// A state, here.
+    pub(super) fn kept_state(&mut self, k: &Keeping, now: E, proof: E) -> Result<E> {
+        let by = (self.ctx.len() - k.outer) as u32;
+        self.kept_part(k, MAKE, &[now, proof], by)
+    }
+
+    /// The variables in a state, with their type, and the proof about them.
+    pub(super) fn parts_of_kept(&mut self, k: &Keeping, state: E, by: u32) -> Result<((E, E), E)> {
+        let now = self.kept_part(k, NOW, &[state], by)?;
+        Ok(((now, self.a.shift(k.plain, by)?), self.kept_part(k, PROOF, &[state], by)?))
+    }
+
+    /// The next state and its type, from its variables in `slots`. If a round doesn't keep
+    /// something, this goes on to see what else isn't kept, and then the
+    /// declaration is read again without it.
+    pub(super) fn next_kept(&mut self, k: &Keeping, slots: &[usize], now: E, d: usize) -> Result<(E, E)> {
+        let mut values = vec![];
+        for &i in slots { values.push(self.read_slot(i)?.0) }
+        let goals = self.claims_for(k, &values)?;
+        let proof = if self.module.kept.borrow().searching { self.search_kept(k, &goals, d)?; E::NAT } else {
+            let all: Vec<_> = (0..goals.len()).collect();
+            self.keep_some(k, &goals, &all, d)?
+        };
+        let ty = self.a.shift(k.ty, (self.ctx.len() - k.outer) as u32)?;
+        Ok((self.kept_state(k, now, proof)?, ty))
+    }
+
+    /// Prove the claims that something used, and those that their proofs use.
+    /// If one isn't kept, those that used it need another proof.
+    fn search_kept(&mut self, k: &Keeping, goals: &[E], d: usize) -> Result<()> {
+        let mut done = vec![false; goals.len()];
+        loop {
+            let (mut left, mut open) = (vec![], vec![]);
+            {
+                let found = &mut *self.module.kept.borrow_mut();
+                for (i, &g) in k.guesses.iter().enumerate() {
+                    let claim = (k.stmt, g);
+                    if found.lost.contains(&claim) { continue }
+                    left.push(i);
+                    // What another loop doesn't keep is only gone in the next try.
+                    let again = found.needs.iter().any(|(a, b)| *a == claim && b.0 == k.stmt && found.lost.contains(b));
+                    if again || !done[i] && (found.used.contains(&claim) || found.asked.contains(&claim) || found.needs.iter().any(|(_, b)| *b == claim)) { open.push(i) }
+                }
+                found.needs.retain(|(a, b)| b.0 != k.stmt || !open.iter().any(|&i| *a == (k.stmt, k.guesses[i])));
+            }
+            if open.is_empty() {
+                self.nearly_kept(k)?;
+                let proved = left.into_iter().filter(|&i| done[i]).map(|i| (k.stmt, k.guesses[i]));
+                self.module.kept.borrow_mut().proved.extend(proved);
+                return Ok(())
+            }
+            for &i in &open { done[i] = true; }
+            if left.len() == goals.len() {
+                self.keep_some(k, goals, &open, d)?;
+                continue
+            }
+            // In place of the claims before the round come those that are left.
+            let (place, claims) = self.claims_before(k)?;
+            let (at, depth) = (self.kept_at[place].at, self.ctx.len());
+            let claims: Vec<_> = left.iter().map(|&i| claims[i]).collect();
+            let claim = self.joined_claims(&claims)?;
+            let known = Known { at: depth, stmt: k.stmt, guesses: left.iter().map(|&i| k.guesses[i]).collect() };
+            let before = (self.unread.replace(at), std::mem::replace(&mut self.kept_at[place], known));
+            self.ctx.push((None, claim));
+            let result = goals.iter().map(|&x| self.a.shift(x, 1)).collect::<Result<Vec<_>>>().and_then(|goals| self.keep_some(k, &goals, &open, d));
+            self.ctx.truncate(depth);
+            (self.unread, self.kept_at[place]) = before;
+            result?;
+        }
+    }
+
+    /// Which of the entries is for this loop, and the claims before its round.
+    fn claims_before(&mut self, k: &Keeping) -> Result<(usize, Vec<E>)> {
+        let place = self.kept_at.iter().rposition(|x| x.stmt == k.stmt).ok_or("this isn't in the loop")?;
+        let (by, n) = (self.ctx.len() - self.kept_at[place].at, self.a.head_arity(k.claims[0]));
+        let vars = (0..n).map(|i| self.a.put(Var((by + n - 1 - i) as u32))).collect::<Result<Vec<_>>>()?;
+        Ok((place, self.claims_for(k, &vars)?))
+    }
+
+    /// Remember a claim that a proof used and that a round doesn't keep.
+    fn nearly_kept(&mut self, k: &Keeping) -> Result<()> {
+        let near = {
+            let found = self.module.kept.borrow();
+            let is = |&i: &usize| { let claim = (k.stmt, k.guesses[i]); found.lost.contains(&claim) && found.used.contains(&claim) };
+            if found.near.is_some() { None } else { (0..k.guesses.len()).find(is) }
+        };
+        if let Some(i) = near {
+            let claim = self.claims_before(k)?.1[i];
+            let text = self.format_local(claim, self.ctx.len());
+            self.module.kept.borrow_mut().near = Some(text);
+        }
+        Ok(())
+    }
+
+    /// Prove these of the claims, together.
+    fn keep_some(&mut self, k: &Keeping, goals: &[E], which: &[usize], d: usize) -> Result<E> {
+        let sizes = (self.ctx.len(), self.lets.len(), self.facts.len());
+        let goals: Vec<_> = which.iter().map(|&i| goals[i]).collect();
+        let goal = self.joined_claims(&goals)?;
+        let of: Vec<_> = which.iter().map(|&i| (k.stmt, k.guesses[i])).collect();
+        let proof = self.keep(&of, goal, 6, d);
+        self.ctx.truncate(sizes.0);
+        self.lets.truncate(sizes.1);
+        self.facts.truncate(sizes.2);
+        proof
+    }
+
+    /// Prove what a round keeps, all together. So each `if` that the next state
+    /// depends on is taken apart once, as [Self::decrease] does for one goal.
+    fn keep(&mut self, of: &[Claim], goal: E, splits: usize, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        let goal = self.a.zonk(goal)?;
+        if let Some(c) = if splits == 0 { None } else { self.choice_in(goal)? } {
+            return self.chosen_in(&c, goal, None, &mut |el, _, goal| el.keep(of, goal, splits - 1, d + 1), d)
+        }
+        let (mut proofs, mut rest) = (vec![], goal);
+        for (i, &claim) in of.iter().enumerate() {
+            let mut one = rest;
+            if i + 1 < of.len() {
+                let [first, more] = self.a.head_args(rest).1[..] else { return Err("expected what a loop keeps".into()) };
+                (one, rest) = (first, more);
+            }
+            let mut proof = None;
+            if !self.module.kept.borrow().lost.contains(&claim) {
+                proof = self.kept_proof(claim, one, d)?;
+                if proof.is_none() { self.module.kept.borrow_mut().lost.push(claim) }
+            }
+            // Without a proof, the declaration is read again before anyone looks at this.
+            proofs.push((proof.unwrap_or(E::NAT), one));
+        }
+        Ok(self.joined_proofs(&proofs)?.0)
+    }
+
+    /// The variables after the loop. What it kept is still true for them.
+    pub(super) fn after_loop(&mut self, k: &Keeping, slots: &[(SymId, E)], state: E) -> Result<E> {
+        let (now, _) = self.parts_of_kept(k, state, 0)?;
+        let name = if let [(name, _)] = slots { Some(*name) } else { None };
+        self.after.push(After { ctx: self.ctx.iter().map(|x| x.1).collect(), state, ty: k.ty, stmt: k.stmt, guesses: k.guesses.clone(), name });
+        Ok(now.0)
+    }
+
+    /// What is true because a loop kept it, about each state in scope.
+    pub(super) fn kept_facts(&mut self) -> Result<Vec<(E, E)>> {
+        let (mut out, n) = (vec![], self.ctx.len());
+        for i in 0..n {
+            let ty = self.a.shift(self.ctx[i].1, (n - i) as u32)?;
+            let Some(state) = self.a.kept_state_type(self.module, ty) else { continue };
+            let x = self.a.put(Var((n - 1 - i) as u32))?;
+            out.push(self.kept_fact(x, state)?);
+        }
+        Ok(out)
+    }
+
+    fn kept_fact(&mut self, x: E, state: KeptType) -> Result<(E, E)> {
+        let (now, _) = self.variables_of(x, state)?;
+        let proof = self.a.put(Global(state.id + PROOF, state.levels))?;
+        let claim = self.a.put(App(state.family, now))?;
+        Ok((self.a.apply(proof, &[state.plain, state.family, x])?, self.a.beta(claim)?))
+    }
+
+    /// Prove a goal behind loops that kept something. The result of a loop is a
+    /// large term, and all that is known of it is its claim. So `prove` sees a
+    /// variable in its place, and the facts that mention it as they are about that.
+    pub(super) fn with_after(&mut self, goal: E, d: usize, prove: impl FnOnce(&mut Self, E) -> Result<E>) -> Result<Option<E>> {
+        let (outer, mut loops) = (self.ctx.len(), vec![]);
+        for i in 0..self.after.len() {
+            let mut same = self.after[i].ctx.len() <= outer;
+            for at in 0..self.after[i].ctx.len().min(outer) {
+                // An entry can have been written out with what its holes are.
+                let (a, b) = (self.after[i].ctx[at], self.ctx[at].1);
+                same = same && (a == b || self.a.alike(a, b)?);
+            }
+            let x = &self.after[i];
+            if same { loops.push((x.ctx.len(), x.state, x.ty, x.stmt, x.guesses.clone(), x.name)) }
+        }
+        if loops.is_empty() { return Ok(None) }
+        let mut facts = self.claims_in_scope(d)?;
+        let before = self.ctx.clone();
+        // Each state as a term over those before it.
+        let mut states: Vec<E> = vec![];
+        let without = |el: &mut Self, states: &[E], mut x: E| -> Result<E> {
+            x = el.a.zonk(x)?;
+            for &state in states { x = el.a.in_place_of(state, x)?; }
+            Ok(x)
+        };
+        let mut types = vec![];
+        for &(depth, state, ty, ..) in &loops {
+            let [state, ty] = [self.a.shift(state, (outer - depth) as u32)?, self.a.shift(ty, (outer - depth) as u32)?];
+            let (state, ty) = (without(self, &states, state)?, without(self, &states, ty)?);
+            states.push(state);
+            types.push(ty);
+        }
+        let n = states.len() as u32;
+        // An entry about such a state is a fact with a variable, and isn't looked at itself.
+        let mut hidden = vec![];
+        for i in loops[0].0..outer {
+            let ty = self.a.shift(self.ctx[i].1, (outer - i) as u32)?;
+            if without(self, &states, ty)? == self.a.shift(ty, n)? { continue }
+            facts.push((self.a.put(Var((outer - 1 - i) as u32))?, ty));
+            hidden.push(i);
+        }
+        for i in hidden { self.ctx[i].1 = E::NAT; }
+        let (known, around, starts) = (self.facts.len(), self.kept_at.len(), self.starts.len());
+        for (i, x) in loops.iter().enumerate() {
+            if let Some(name) = x.5 { self.starts.push((outer + i, name)) } else { self.results.push(outer + i) }
+        }
+        self.ctx.extend(types.into_iter().map(|ty| (None, ty)));
+        let mut proofs = vec![];
+        let result = (|| {
+            for (i, (_, _, _, stmt, guesses, _)) in loops.into_iter().enumerate() {
+                let ty = self.ctx[outer + i].1;
+                let by = n - i as u32;
+                let ty = self.a.shift(ty, by)?;
+                let state = self.a.kept_state_type(self.module, ty).ok_or("expected the state of a loop")?;
+                let x = self.a.put(Var(by - 1))?;
+                let (proof, claim) = self.kept_fact(x, state)?;
+                self.kept_at.push(Known { at: self.ctx.len(), stmt, guesses });
+                let claim = self.a.shift(claim, proofs.len() as u32)?;
+                self.ctx.push((None, claim));
+                proofs.push(proof);
+            }
+            for (proof, ty) in facts {
+                let ty = without(self, &states, ty)?;
+                let ty = self.a.shift(ty, proofs.len() as u32)?;
+                self.ctx.push((None, ty));
+                proofs.push(self.a.shift(proof, n)?);
+            }
+            let goal = without(self, &states, goal)?;
+            let goal = self.a.shift(goal, proofs.len() as u32)?;
+            let proof = prove(self, goal)?;
+            self.note_kept(proof)?;
+            self.a.zonk(proof)
+        })();
+        *self.ctx = before;
+        self.facts.truncate(known);
+        self.kept_at.truncate(around);
+        self.starts.truncate(starts);
+        self.results.retain(|&at| at < outer);
+        let mut x = result?;
+        for (i, &proof) in proofs.iter().enumerate().rev() {
+            let proof = self.a.shift(proof, i as u32)?;
+            x = self.a.sub(x, proof)?;
+        }
+        for &state in states.iter().rev() { x = self.a.sub(x, state)?; }
+        Ok(Some(x))
+    }
+
+    /// Remember which claims about the loops around this place a proof uses.
+    pub(super) fn note_kept(&mut self, proof: E) -> Result<()> {
+        if self.kept_at.is_empty() { return Ok(()) }
+        let (n, and) = (self.ctx.len(), self.module.library(LOGIC, "And"));
+        let (mut seen, mut used) = (heather_k1::hash::HashSet::default(), vec![]);
+        let mut todo = vec![(self.a.zonk(proof)?, 0)];
+        while let Some((x, depth)) = todo.pop() {
+            self.a.tick(0)?;
+            if self.a.is_closed(x) || !seen.insert((x, depth)) { continue }
+            // `left(right(h))` is the second of the claims.
+            let (mut inside, mut path) = (x, vec![]);
+            while let (Global(id, _), args) = self.a.head_args(inside) && let [_, _, of] = args[..]
+                && let Some(&(family, _)) = self.module.observations.get(&id) && Some(family) == and
+            {
+                path.push(id - family - 2);
+                inside = of;
+            }
+            if let Var(i) = self.a.get(inside) {
+                let Some(level) = (n as u32 + depth).checked_sub(i + 1).filter(|_| i >= depth) else { continue };
+                let Some(known) = self.kept_at.iter().find(|k| k.at == level as usize) else { continue };
+                let (rights, all) = (path.iter().rev().take_while(|&&p| p == 1).count(), &known.guesses);
+                let one = path.len() > rights || rights + 1 == all.len();
+                used.extend(all.iter().enumerate().filter(|&(i, _)| !one || i == rights).map(|(_, &g)| (known.stmt, g)));
+                continue
+            }
+            let mut inner = vec![];
+            self.a.get(x).map(|y, binds| { inner.push((y, depth + binds)); Ok(y) })?;
+            todo.extend(inner);
+        }
+        self.module.kept.borrow_mut().used.extend(used);
+        Ok(())
+    }
+
+    /// The variables of a state. So `now.lo` and `f(now)` mean the same with
+    /// and without a claim about `now`.
+    pub(super) fn variables_of(&mut self, x: E, state: KeptType) -> Result<(E, E)> {
+        if let (Global(id, _), args) = self.a.head_args(x) && id == state.id + MAKE && let [_, _, now, _] = args[..] { return Ok((now, state.plain)) }
+        let now = self.a.put(Global(state.id + NOW, state.levels))?;
+        Ok((self.a.apply(now, &[state.plain, state.family, x])?, state.plain))
+    }
+
+    /// The other way: a state from the variables. What the loop keeps has to be
+    /// true for them.
+    pub(super) fn state_from(&mut self, now: E, state: KeptType, d: usize) -> Result<E> {
+        if let (Global(id, _), args) = self.a.head_args(now) && id == state.id + NOW && let [_, family, x] = args[..]
+            && self.tried(|el| el.equate(family, state.family))?.is_ok() { return Ok(x) }
+        let claim = self.a.put(App(state.family, now))?;
+        let claim = self.a.plain(self.module, claim, d)?;
+        // Nothing in the source says that this takes a tactic.
+        self.module.asked.set(true);
+        let proof = self.by_call("omega", &[], claim, d).map_err(|mut e| {
+            if e.message.starts_with("omega: ") {
+                let claim = self.format_plain(claim, self.ctx.len());
+                e.message = format!("the loop keeps `{claim}`, so this has to be true here: {}", &e.message[7..]);
+            }
+            e
+        })?;
+        let make = self.a.put(Global(state.id + MAKE, state.levels))?;
+        self.a.apply(make, &[state.plain, state.family, now, proof])
+    }
+
+    /// A function on the variables, where one on states is expected.
+    pub(super) fn on_states(&mut self, x: E, u: E, t: E) -> Result<Option<E>> {
+        let (Pi(from, _), Pi(dom, rest)) = (self.a.get(self.a.solved(u)), self.a.get(self.a.solved(t))) else { return Ok(None) };
+        if self.a.kept_state_type(self.module, dom).is_none() || self.a.kept_state_type(self.module, from).is_some() || self.a.open_head(from) { return Ok(None) }
+        self.ctx.push((None, dom));
+        let (lifted, v) = (self.a.shift(dom, 1)?, self.a.put(Var(0))?);
+        let state = self.a.kept_state_type(self.module, lifted).ok_or("expected the state of a loop")?;
+        let (now, plain) = self.variables_of(v, state)?;
+        let (f, ty) = (self.a.shift(x, 1)?, self.a.shift(self.a.solved(u), 1)?);
+        let Pi(from, to) = self.a.get(ty) else { unreachable!() };
+        let to = self.a.sub(to, now)?;
+        let same = self.equate(from, plain).and_then(|()| self.equate(to, rest));
+        self.ctx.pop();
+        same?;
+        let call = self.a.put(App(f, now))?;
+        let call = self.a.beta(call)?;
+        self.a.put(Lam(dom, call)).map(Some)
+    }
+
+    /// What is known about a state in scope, or what the entry says that has the
+    /// proof for a loop around this place. In words for a message: `now.hi <= len(xs)`.
+    pub(super) fn kept_shown(&mut self, at: usize) -> Option<String> {
+        if self.kept_at.iter().any(|k| k.at == at) { return Some(self.format_local(self.ctx[at].1, at)) }
+        self.ctx[at].0?;
+        let state = self.a.kept_state_type(self.module, self.ctx[at].1)?;
+        let (plain, family, x) = (self.a.shift(state.plain, 1).ok()?, self.a.shift(state.family, 1).ok()?, self.a.put(Var(0)).ok()?);
+        let now = self.a.put(Global(state.id + NOW, state.levels)).and_then(|f| self.a.apply(f, &[plain, family, x])).ok()?;
+        let claim = self.a.put(App(family, now)).ok()?;
+        Some(self.format_plain(claim, at + 1))
+    }
+}
+
+/// `Loop::KeptState<plain>(family)`
+#[derive(Clone, Copy)]
+pub(super) struct KeptType { id: u32, levels: u32, pub plain: E, family: E }
+
+impl Arena {
+    /// The parts of this type, if it is the state of a loop that keeps something.
+    pub(super) fn kept_state_type(&mut self, module: &Module, ty: E) -> Option<KeptType> {
+        // A hole that is filled still stands there, with its context as arguments.
+        let ty = if matches!(self.head_of(ty), Meta(_)) && !self.open_head(ty) { self.zonk(ty).ok()? } else { ty };
+        let Global(id, levels) = self.head_of(ty) else { return None };
+        if module.families.get(&id)?.owner != KEPT || module.library(LOOP, KEPT) != Some(id) { return None }
+        let [plain, family] = self.head_args(ty).1[..] else { return None };
+        Some(KeptType { id, levels, plain, family })
+    }
+
+    /// The variables, where `t` is a state or takes them from one. In a message
+    /// the type of a state is that of the variables too.
+    pub(super) fn state_shown(&self, module: &Module, mut t: E, message: bool) -> E {
+        while let Global(id, _) = self.head_of(t) {
+            let of = module.observations.get(&id).map(|x| x.0).or_else(|| module.built_by(id)).unwrap_or(id);
+            if module.families.get(&of).is_none_or(|f| f.owner != KEPT) || module.library(LOOP, KEPT) != Some(of) { break }
+            let args = self.head_args(t).1;
+            t = match (id - of, &args[..]) {
+                (0, &[plain, _]) if message => plain,
+                (MAKE, &[_, _, now, _]) if message => now,
+                (NOW, &[_, _, x]) => x,
+                _ => break,
+            };
+        }
+        t
+    }
+}

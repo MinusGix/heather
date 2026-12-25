@@ -217,12 +217,11 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
         };
         ?round := λ now more so_far => {
             let ⟨inside, same⟩ := so_far;
-            let ⟨is, next⟩ := middle_is(now.lo, now.hi, more.left);
-            if less: _ { ⟨inside, (halves_next(more.left, is, next).left(less)).left.symm.trans(same)⟩ } else { ⟨by omega, (halves_next(more.left, is, next).right(less)).left.symm.trans(same)⟩ }
+            let ⟨is, next⟩ := middle_is(now.lo, now.hi, more);
+            if less: _ { ⟨inside, (halves_next(more, is, next).left(less)).left.symm.trans(same)⟩ } else { ⟨by omega, (halves_next(more, is, next).right(less)).left.symm.trans(same)⟩ }
         };
         ?end := λ now over so_far => {
             let ⟨inside, same⟩ := so_far;
-            rw(whole) in over;
             rw(halves_over((by omega: now.hi.toNat() <= now.lo.toNat()))) in same;
             same
         };
@@ -234,11 +233,10 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
         have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) = (halves((N.of(0)).toNat(), (N.of(len(xs))).toNat())).questions(says) := {
             apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => (halves(now.lo.toNat(), now.hi.toNat())).questions(says), λ now => now.hi.toNat() <= len(xs));
             ?round := λ now more inside => {
-                let ⟨is, next⟩ := middle_is(now.lo, now.hi, more.left);
-                if less: _ { ⟨inside, (halves_next(more.left, is, next).left(less)).right⟩ } else { ⟨by omega, (halves_next(more.left, is, next).right(less)).right⟩ }
+                let ⟨is, next⟩ := middle_is(now.lo, now.hi, more);
+                if less: _ { ⟨inside, (halves_next(more, is, next).left(less)).right⟩ } else { ⟨by omega, (halves_next(more, is, next).right(less)).right⟩ }
             };
             ?done := λ now over inside => {
-                rw(whole) in over;
                 rw(halves_over((by omega: now.hi.toNat() <= now.lo.toNat())));
                 Refl()
             };
