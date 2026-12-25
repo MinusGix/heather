@@ -157,6 +157,7 @@ namespace Native {
             bit_of_word(_) => λ _ => no_memory,
             size(_) => λ _ => no_memory,
             prefix(_) => λ _ => no_memory,
+            run_of(_) => λ _ => no_memory,
             suffix(_) => λ _ => no_memory,
             known => λ _ => no_memory,
             random => λ _ => no_memory,

@@ -193,6 +193,8 @@ namespace Native {
             owning(o) => small_owning(o),
             prefix(_) =>
                 λ v f h => carry(λ(n: ℕ) => n < pow(2, 64), _, _, len_take(v.fst, _, f), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
+            run_of(_) =>
+                λ v _ _ => carry(λ(n: ℕ) => n < pow(2, 64), _, _, items_long(_, _, _, _).symm, by omega),
             suffix(_) =>
                 λ v _ h => carry(λ(n: ℕ) => n < pow(2, 64), _, _, len_drop(v.fst, _).trans(index_sub_is(_, _)).symm, less_left(_, _, _, h.fst)),
             lanes(_, o) => match o {

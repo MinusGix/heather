@@ -52,6 +52,25 @@ int main(void) {
 }
 "#;
 
+/// Any run of bytes in a room of words, for a routine that is written for a list of bytes. What isn't in the room isn't read.
+const RUNS: &str = r#"#include <string.h>
+#include "runs.h"
+int main(void) {
+    uint64_t words[24];
+    unsigned char bytes[sizeof words];
+    for (unsigned i = 0; i < sizeof bytes; i++) bytes[i] = (unsigned char)(i * i + i / 8);
+    memcpy(words, bytes, sizeof words);
+    for (unsigned length = 0; length <= 24; length += 6)
+        for (unsigned start = 0; start < 200; start++)
+            for (unsigned n = 0; n < 200; n++) {
+                uint8_t check = 0;
+                if (start + n <= 8 * length) for (unsigned i = start; i < start + n; i++) check ^= bytes[i];
+                if (check_bytes(words, length, start, n) != check) return 1;
+            }
+    return check_bytes(words, 24, UINT64_MAX, 2) || check_bytes(words, 24, 1, UINT64_MAX);
+}
+"#;
+
 /// Builds `functions` of the example `source` as `name.o`, and runs `program` with it.
 fn runs_with_c(source: &str, functions: &[&str], name: &str, program: &str) {
     let dir = std::env::temp_dir().join(format!("heather-blocks-{name}-{}", std::process::id()));
@@ -60,7 +79,7 @@ fn runs_with_c(source: &str, functions: &[&str], name: &str, program: &str) {
         let out = Command::new(program).args(args).current_dir(&dir).output().unwrap();
         assert!(out.status.success(), "{program} {args:?}: {}\n{}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     };
-    let (source, lib, cache) = (format!("{ROOT}/lib/native/owning/examples/{source}"), format!("{ROOT}/lib"), format!("{ROOT}/target/k1-cache"));
+    let (source, lib, cache) = (format!("{ROOT}/lib/native/{source}"), format!("{ROOT}/lib"), format!("{ROOT}/target/k1-cache"));
     let (object, header) = (format!("{name}.o"), format!("{name}.h"));
     let mut args = vec!["build", &source, "--root", &lib, "--cache", &cache, "--obj", &object, "--header", &header];
     for function in functions { args.extend(["--export", function]) }
@@ -72,7 +91,10 @@ fn runs_with_c(source: &str, functions: &[&str], name: &str, program: &str) {
 }
 
 #[test]
-fn a_block_lies_in_the_room_that_c_gives() { runs_with_c("squares_in_memory.hthr", &["square_through_block"], "squares", CALLS) }
+fn a_block_lies_in_the_room_that_c_gives() { runs_with_c("owning/examples/squares_in_memory.hthr", &["square_through_block"], "squares", CALLS) }
 
 #[test]
-fn small_items_lie_packed_as_in_c() { runs_with_c("bytes_in_memory.hthr", &["through_8", "through_16", "through_32"], "bytes", PACKED) }
+fn small_items_lie_packed_as_in_c() { runs_with_c("owning/examples/bytes_in_memory.hthr", &["through_8", "through_16", "through_32"], "bytes", PACKED) }
+
+#[test]
+fn a_run_of_bytes_in_a_room_of_words() { runs_with_c("examples/packed_room.hthr", &["check_bytes"], "runs", RUNS) }

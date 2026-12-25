@@ -631,6 +631,7 @@ namespace Native {
             // A part of a buffer is a second name for it. This sketch has no such thing.
             prefix(_) => Effect::mk(Some(Refused::no_place(v)), [], []),
             suffix(_) => Effect::mk(Some(Refused::no_place(v)), [], []),
+            run_of(_) => Effect::mk(Some(Refused::no_place(v)), [], []),
             // It has no lanes either.
             lanes(_, _) => Effect::mk(Some(Refused::no_place(v)), [], []),
             // Places have a check of their own, in `lib/native/owning`.
@@ -1919,6 +1920,7 @@ namespace Native {
         constant(w: Width, xs: List<BitVec(bits(w))>): Kind(may, h, v, Op::data(w, xs)),
         first(w: Width): Kind(may, h, v, Op::prefix(w)),
         last(w: Width): Kind(may, h, v, Op::suffix(w)),
+        run(w: Width): Kind(may, h, v, Op::run_of(w)),
         side(n: ℕ, o: LaneOp): Kind(may, h, v, Op::lanes(n, o)),
         places(o: Owning::Op): Kind(may, h, v, Op::owning(o)),
         store_items(w: Width): Kind(may, h, v, Op::store_item(w)),
@@ -1931,6 +1933,7 @@ namespace Native {
             data(w, xs) => Kind::constant(w, xs),
             prefix(w) => Kind::first(w),
             suffix(w) => Kind::last(w),
+            run_of(w) => Kind::run(w),
             lanes(n, o) => Kind::side(n, o),
             owning(o) => Kind::places(o),
             store_item(w) => Kind::store_items(w),
@@ -2011,6 +2014,7 @@ namespace Native {
             constant(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             first(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             last(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
+            run(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             side(_, _) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             places(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),
             store_items(_) => false_elim(Option::none_ne_some(Refused::no_place(n), flip(ok), _)),

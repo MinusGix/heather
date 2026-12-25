@@ -528,6 +528,7 @@ namespace Native {
             bit_of_word(_) => λ _ _ => (),
             load(_) => λ _ _ => (),
             prefix(_) => λ _ _ => (),
+            run_of(_) => λ _ _ => (),
             suffix(_) => λ _ _ => (),
             known => λ _ _ => (),
             lanes(_, _) => λ _ _ => (),

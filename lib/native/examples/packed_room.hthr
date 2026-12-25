@@ -1,0 +1,49 @@
+// The same loop as in `packed_run`, over bytes that lie packed in a room of fixed size. That is a buffer of words, so nothing is asked
+// of the memory: the bytes are a part of it (`Op::run_of`).
+//
+//     lea  rdi, [rdi + start]       and then the loop, with vector registers
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::memory::memory;
+import std::memory::memory::fixed;
+import std::memory::memory::inside;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::op;
+import native::item_forms;
+import native::vectors;
+import native::examples::packed_run::{ checked, checked::native };
+
+register native checked::native;
+
+// The bytes `start` to `start + n` of these words.
+fn checked_in(
+    ws: List<u64>,
+    start, n: u64,
+    there: start.toNat() + n.toNat() <= Native::items_in(Native::w8, ws.len()),
+) → u8 {
+    checked(word_items_from(Native::w8, ws, start, n, there))
+}
+
+fn checked_in::native → Native(checked_in) { by read }
+
+register native checked_in::native;
+
+theorem bytes_in_words(
+    ws: List<u64>, start, n: u64,
+    few: ws.len() <= pow(2, 60),
+    yes: inside(start, n, BitVec::ofNat(ws.len()) << 3),
+): start.toNat() + n.toNat() <= Native::items_in(Native::w8, ws.len()) {
+    have all := inside_is(yes);
+    have fits: start.toNat() + n.toNat() <= 8 * ws.len() := by omega;
+    fits
+}
+
+// For C: what isn't there is 0.
+fn check_bytes(ws: List<u64>, start, n: u64, few: ws.len() <= pow(2, 60)) → u8 {
+    if yes: inside(start, n, BitVec::ofNat(ws.len()) << 3) { checked_in(ws, start, n, bytes_in_words(ws, start, n, few, yes)) } else { 0 }
+}
+
+fn check_bytes::native → Native(check_bytes) { by read }

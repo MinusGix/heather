@@ -128,12 +128,11 @@ namespace Offsets {
     }
 
     theorem few_enough(
-        i, c, b, d, all, most: ℕ,
+        i, c, b, d, all: ℕ,
         a: i <= c,
         one: c + b <= d,
         is: d = 8 * all,
-        few: all <= most,
-        small: 8 * most < pow(2, 60),
+        small: 8 * all < pow(2, 64),
     ): i < pow(2, 64) {
         by omega
     }

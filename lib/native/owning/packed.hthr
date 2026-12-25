@@ -193,16 +193,6 @@ namespace Native {
 
             // # A block of items
 
-            // How many items lie in a word.
-            fn per(w: Width) → ℕ {
-                match w {
-                    w8 => 8,
-                    w16 => 4,
-                    w32 => 2,
-                    w64 => 1,
-                }
-            }
-
             // How many words `n` items take.
             fn words_for(w: Width, n: ℕ) → ℕ {
                 match w {

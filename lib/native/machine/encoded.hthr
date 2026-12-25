@@ -326,7 +326,7 @@ namespace Native {
             Inl(hand) =>
                 RoundTrip::portableEncodingsDecode(t.least(), _, l.instr, l.bytes, any_processor(t, cpu, apx, has), one_of_right(l.bytes, _, way_true(_, _, _, hand).symm.trans(h))),
             Inr(is_) =>
-                RoundTrip::encodePortablyDecodes(Target::usual.least(), _, l.instr, l.bytes, any_processor(Target::usual, cpu, apx, usual), some_encoded(l.instr, l.bytes, is_, some)),
+                RoundTrip::encodePortablyDecodes(Target::usual.least(), _, l.instr, l.bytes, any_processor(Target::usual, cpu, apx, usual), encoded_is(l.instr).symm.trans(some_encoded(l.instr, l.bytes, is_, some))),
         }
     }
 
