@@ -27,13 +27,15 @@ import x86::Syntax::Simd;
 import x86::Encode::Field::{ Field::encoding, Field::er, Field::ignoredEr, Field::imm8, Field::immSource, Field::masking, Field::mergeMask, Field::mmxRm, Field::noEr, Field::vecRm, Field::vecSource, Field::vvvvGpr, Field::vvvvVec };
 
 namespace SimdField {
-    fn bfloat16Op(p: MandatoryPrefix, code: ℕ, parts: List<Operands>) → List<Form> { Form::vector(p, code, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(2))], [Field::needing(Need::noRounding), ..parts]) }
+    fn bfloat16Op(p: MandatoryPrefix, code: ℕ, parts: List<Operands>) → List<Form> {
+        Form::vector(p, code, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::full(2))], [Field::needing(Need::noRounding), ..parts])
+    }
 
     fn scalarForm<α>(mask: α → Operands, y: ScalarForm<α>) → Operands {
         match y {
             legacy => Operands::join([Field::encoding(Encoding::legacy)]),
             vex => Operands::join([Field::encoding(Encoding::vex)]),
-            evex(k) => Operands::join([Field::encoding(Encoding::evex), mask(k)])
+            evex(k) => Operands::join([Field::encoding(Encoding::evex), mask(k)]),
         }
     }
 
@@ -44,9 +46,12 @@ namespace SimdField {
     fn shifted(x: Shifted) → Operands {
         match x {
             mmx(dst) => Operands::join([Field::needing(Need::mmx), Field::mmxRm(dst)]),
-            legacy(dst) => Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::legacy), Field::vecRm(dst)]),
-            vex(l, dst, src) => Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::vex), Field::vexLength(l), Field::vvvvVec(dst), Field::vecRm(src)]),
-            evex(l, k, dst, src) => Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::evex), Field::length(l), Field::masking(k), Field::vvvvVec(dst), Field::vecSource(src)])
+            legacy(dst) =>
+                Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::legacy), Field::vecRm(dst)]),
+            vex(l, dst, src) =>
+                Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::vex), Field::vexLength(l), Field::vvvvVec(dst), Field::vecRm(src)]),
+            evex(l, k, dst, src) =>
+                Operands::join([Field::needing(Need::notMmx), Field::encoding(Encoding::evex), Field::length(l), Field::masking(k), Field::vvvvVec(dst), Field::vecSource(src)]),
         }
     }
 
@@ -60,7 +65,7 @@ namespace SimdField {
             greaterOrEqual => Field::imm8(bv(5, 8)),
             greater => Field::imm8(bv(6, 8)),
             always => Field::imm8(bv(7, 8)),
-            _ => Field::impossible
+            _ => Field::impossible,
         }
     }
 
@@ -74,7 +79,7 @@ namespace SimdField {
             aboveOrEqual => Field::imm8(bv(5, 8)),
             above => Field::imm8(bv(6, 8)),
             always => Field::imm8(bv(7, 8)),
-            _ => Field::impossible
+            _ => Field::impossible,
         }
     }
 
@@ -83,7 +88,7 @@ namespace SimdField {
     fn charBit(x: Size16Down) → ℕ {
         match x {
             b8 => 0,
-            b16 => 1
+            b16 => 1,
         }
     }
 
@@ -93,7 +98,7 @@ namespace SimdField {
             ranges(unsigned) => 4,
             ranges(signed) => 6,
             equalEach => 8,
-            equalOrdered => 12
+            equalOrdered => 12,
         }
     }
 
@@ -101,7 +106,7 @@ namespace SimdField {
         match x {
             positive => 0,
             negative => 0x10,
-            maskedNegative => 0x30
+            maskedNegative => 0x30,
         }
     }
 
@@ -110,27 +115,31 @@ namespace SimdField {
             firstIndex => 0,
             bitMask => 0,
             lastIndex => 0x40,
-            charMask => 0x40
+            charMask => 0x40,
         }
     }
 
     // The immediate. The opcode, not this byte, says whether lengths are explicit and whether the
     // result is an index or a mask.
-    fn strControl(c: StrCompare) → Operands { Field::imm8(Prefixes::byte(charBit(c.char) + aggregationBits(c.aggregation) + polarityBits(c.polarity) + outputBit(c.output))) }
+    fn strControl(c: StrCompare) → Operands {
+        Field::imm8(Prefixes::byte(charBit(c.char) + aggregationBits(c.aggregation) + polarityBits(c.polarity) + outputBit(c.output)))
+    }
 
     fn shiftedUnmasked(x: Shifted) → Operands {
         match x {
             legacy(dst) => Operands::join([Field::encoding(Encoding::legacy), Field::vecRm(dst)]),
-            vex(l, dst, src) => Operands::join([Field::encoding(Encoding::vex), Field::vexLength(l), Field::vvvvVec(dst), Field::vecRm(src)]),
-            evex(l, none, dst, src) => Operands::join([Field::encoding(Encoding::evex), Field::length(l), Field::vvvvVec(dst), Field::vecSource(src)]),
-            _ => Field::impossible
+            vex(l, dst, src) =>
+                Operands::join([Field::encoding(Encoding::vex), Field::vexLength(l), Field::vvvvVec(dst), Field::vecRm(src)]),
+            evex(l, none, dst, src) =>
+                Operands::join([Field::encoding(Encoding::evex), Field::length(l), Field::vvvvVec(dst), Field::vecSource(src)]),
+            _ => Field::impossible,
         }
     }
 
     fn signals(x: CompareKind) → Bool {
         match x {
             quiet => false,
-            signaling => true
+            signaling => true,
         }
     }
 
@@ -149,19 +158,23 @@ namespace SimdField {
         }
     }
 
-    fn floatPredicate(q: FloatPredicate) → Operands { Operands::join([if blt(predicateCode(q), 8) { Operands::blank } else { Field::needing(Need::notEncoding(Encoding::legacy)) }, Field::imm8(Prefixes::byte(predicateCode(q)))]) }
+    fn floatPredicate(q: FloatPredicate) → Operands {
+        Operands::join([if blt(predicateCode(q), 8) { Operands::blank } else { Field::needing(Need::notEncoding(Encoding::legacy)) }, Field::imm8(Prefixes::byte(predicateCode(q)))])
+    }
 
     fn suppresses(x: Inexact) → Bool {
         match x {
             reported => false,
-            suppressed => true
+            suppressed => true,
         }
     }
 
     fn grid(x: Precision, g: RoundGrid) → Operands {
         match x {
-            bfloat16 => Operands::join([Field::imm8(Prefixes::byte(16 * g.places.toNat())), Field::require(beq(g.mode, Some(RoundMode::nearest)) && suppresses(g.inexact))]),
-            _ => Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, Field::imm8(Prefixes::byte((16 * g.places.toNat()) + (8 * Prefixes::flag(suppresses(g.inexact)))) + Field::modeByte(g.mode))])
+            bfloat16 =>
+                Operands::join([Field::imm8(Prefixes::byte(16 * g.places.toNat())), Field::require(beq(g.mode, Some(RoundMode::nearest)) && suppresses(g.inexact))]),
+            _ =>
+                Operands::join([if beq(g.places, bv(0, 4)) { Operands::blank } else { Field::encoding(Encoding::evex) }, Field::imm8(Prefixes::byte((16 * g.places.toNat()) + (8 * Prefixes::flag(suppresses(g.inexact)))) + Field::modeByte(g.mode))]),
         }
     }
 
@@ -170,32 +183,34 @@ namespace SimdField {
             oneToTwo => 0,
             halfToTwo => 1,
             halfToOne => 2,
-            aroundOne => 3
+            aroundOne => 3,
         }
     }
 
     fn signBit(x: SignKept) → ℕ {
         match x {
             kept => 0,
-            cleared => 4
+            cleared => 4,
         }
     }
 
     fn negativesBit(x: Negatives) → ℕ {
         match x {
             allowed => 0,
-            invalid => 8
+            invalid => 8,
         }
     }
 
-    fn getmantOp(interval: Interval, sign: SignKept, negatives: Negatives) → Operands { Field::imm8(Prefixes::byte(intervalBits(interval) + signBit(sign) + negativesBit(negatives))) }
+    fn getmantOp(interval: Interval, sign: SignKept, negatives: Negatives) → Operands {
+        Field::imm8(Prefixes::byte(intervalBits(interval) + signBit(sign) + negativesBit(negatives)))
+    }
 
     fn rangeBits(x: RangeOp) → ℕ {
         match x {
             min => 0,
             max => 1,
             minAbs => 2,
-            maxAbs => 3
+            maxAbs => 3,
         }
     }
 
@@ -204,18 +219,20 @@ namespace SimdField {
             left => 0,
             selected => 4,
             positive => 8,
-            negative => 12
+            negative => 12,
         }
     }
 
     fn nanBit(x: NanRule) → ℕ {
         match x {
             nan => 0,
-            number => 16
+            number => 16,
         }
     }
 
-    fn minmaxOp(o: RangeOp, sign: RangeSign, rule: NanRule) → Operands { Field::imm8(Prefixes::byte(rangeBits(o) + rangeSignBits(sign) + nanBit(rule))) }
+    fn minmaxOp(o: RangeOp, sign: RangeSign, rule: NanRule) → Operands {
+        Field::imm8(Prefixes::byte(rangeBits(o) + rangeSignBits(sign) + nanBit(rule)))
+    }
 
     fn rangeOp(o: RangeOp, sign: RangeSign) → Operands { minmaxOp(o, sign, NanRule::nan) }
 
@@ -224,7 +241,7 @@ namespace SimdField {
     fn fromGprRounding(x: Size32Up, y: IeeePrecision) → Rounding → Operands {
         match (x, y) {
             (b32, double) => Field::ignoredEr,
-            (_, _) => Field::er
+            (_, _) => Field::er,
         }
     }
 
@@ -233,7 +250,7 @@ namespace SimdField {
             first => Field::imm8(bv(0, 8)),
             second => Field::imm8(bv(1, 8)),
             third => Field::imm8(bv(2, 8)),
-            fourth => Field::imm8(bv(3, 8))
+            fourth => Field::imm8(bv(3, 8)),
         }
     }
 
@@ -245,12 +262,14 @@ namespace SimdField {
 
     fn evexTileRm → TReg → Operands { tileRm }
 
-    fn tileAddress(a: TileAddress) → Operands { Field::addressSize(a.addressSize) with { seg = Some(a.seg), rm = Some(RmField::mem(AddrOrigin::regs(a.base, a.stride), a.disp, true)) } }
+    fn tileAddress(a: TileAddress) → Operands {
+        Field::addressSize(a.addressSize) with { seg = Some(a.seg), rm = Some(RmField::mem(AddrOrigin::regs(a.base, a.stride), a.disp, true)) }
+    }
 
     fn rowInReg(x: RegImm(Size::b32)) → Operands {
         match x {
             reg(low(_, r)) => Operands::join([Field::vvvvGpr(r), Field::require(blt(r.number(), 16))]),
-            imm(_) => Field::impossible
+            imm(_) => Field::impossible,
         }
     }
 

@@ -17,16 +17,26 @@ namespace Parser<T> {
 
     // `body` gets the parser that it makes, for the parts inside. If it reads something before
     // each of them, there can't be more of them inside each other than there are items.
-    fn recursive<A>(body: Parser<T, A> → Parser<T, A>) → Parser<T, A> { Parser { run: λ text begin => (nested(body, begin.rest.len() + 1)).run(begin) } }
+    fn recursive<A>(body: Parser<T, A> → Parser<T, A>) → Parser<T, A> {
+        Parser { run: λ text begin => nested(body, begin.rest.len() + 1).run(begin) }
+    }
 
     // If `body` keeps a promise that its parts keep, so does the whole.
-    theorem recursive_sound<A>({ body: Parser<T, A> → Parser<T, A> }, { spec: Spec(T, A) }, step: ∀ p: Parser<T, A>, p.Sound(spec) → body(p).Sound(spec)): recursive(body).Sound(spec) {
-        have each: ∀ depth: ℕ, (nested(body, depth)).Sound(spec) := λ depth => match depth {
+    theorem recursive_sound<A>(
+        { body: Parser<T, A> → Parser<T, A> }, { spec: Spec(T, A) },
+        step: ∀ p: Parser<T, A>, p.Sound(spec) → body(p).Sound(spec),
+    ): recursive(body).Sound(spec) {
+        have each: ∀ depth: ℕ, nested(body, depth).Sound(spec) := λ depth => match depth {
             0 => λ _ _ => (),
             n + 1 with (ih) => step(_, ih),
         };
         λ text begin => each(_)(text, begin)
     }
 
-    theorem recursive_only<A>({ body: Parser<T, A> → Parser<T, A> }, { W: List<T> → A → Type }, step: ∀ p: Parser<T, A>, p.Only(W) → body(p).Only(W)): recursive(body).Only(W) { recursive_sound(step) }
+    theorem recursive_only<A>(
+        { body: Parser<T, A> → Parser<T, A> }, { W: List<T> → A → Type },
+        step: ∀ p: Parser<T, A>, p.Only(W) → body(p).Only(W),
+    ): recursive(body).Only(W) {
+        recursive_sound(step)
+    }
 }

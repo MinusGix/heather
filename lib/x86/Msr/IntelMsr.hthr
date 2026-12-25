@@ -63,7 +63,9 @@ namespace IntelMsr {
     fn perfCapabilities → ℕ { 0x345 }
 
     // CPUID reloads the microcode revision in BIOS_SIGN_ID.
-    fn capabilities → MsrTable { [(MsrRule::constant, [MsrRange::one(platformId), MsrRange::one(barrier), MsrRange::one(smmMonitorCtl), MsrRange::one(xapicDisableStatus), MsrRange::one(platformInfo), MsrRange::one(coreCapabilities), MsrRange::one(archCapabilities), MsrRange::one(perfCapabilities)]), (MsrRule::gauge(Masks::high32), [MsrRange::one(biosSignId)])] }
+    fn capabilities → MsrTable {
+        [(MsrRule::constant, [MsrRange::one(platformId), MsrRange::one(barrier), MsrRange::one(smmMonitorCtl), MsrRange::one(xapicDisableStatus), MsrRange::one(platformInfo), MsrRange::one(coreCapabilities), MsrRange::one(archCapabilities), MsrRange::one(perfCapabilities)]), (MsrRule::gauge(Masks::high32), [MsrRange::one(biosSignId)])]
+    }
 
     fn featureControl → ℕ { 0x3A }
 
@@ -80,7 +82,8 @@ namespace IntelMsr {
     fn featureControlRule(c: CpuModel) → MsrRule {
         let defined := Masks::bitsAt([0, 1, 2, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 20]);
         {
-            let offered := c.bitsFor([(2, Feature::vmx), (18, Feature::sgxPresent)]).setBit(1, c.has(Feature::vmx) && c.has(Feature::smx));
+            let offered :=
+                c.bitsFor([(2, Feature::vmx), (18, Feature::sgxPresent)]).setBit(1, c.has(Feature::vmx) && c.has(Feature::smx));
             MsrRule::control(bv(1, 64) | offered, defined) with { access = MsrAccess::lockable }
         }
     }
@@ -90,14 +93,17 @@ namespace IntelMsr {
 
     // Any processor of the package may change the `shared` bits. Bit 34 turns no-execute off.
     fn miscEnableRule(c: CpuModel, r: Regs) → MsrRule {
-        let shared := c.bitsFor([(3, Feature::thermalMonitor), (16, Feature::speedStep), (23, Feature::xtpr), (38, Feature::turbo)]);
+        let shared :=
+            c.bitsFor([(3, Feature::thermalMonitor), (16, Feature::speedStep), (23, Feature::xtpr), (38, Feature::turbo)]);
         {
             let optional := Masks::bitsAt([7, 11, 12, 18, 22, 23]).setBit(34, ! r.efer.nxe);
             MsrRule::partlyKnown(bv(1, 64) | shared | c.bitsFor([(18, Feature::monitor)]), optional) with { volatile = shared }
         }
     }
 
-    fn switches(c: CpuModel, r: Regs) → MsrTable { [(MsrRule::partlyKnown(bv(0, 64), Masks::bitsAt([BusLock::splitLockDisable])) with { access = MsrAccess::clearable }, [MsrRange::one(BusLock::memoryControl.toNat())]), (featureControlRule(c), [MsrRange::one(featureControl)]), (MsrRule::inert, [MsrRange::one(ppinCtl)]), (MsrRule::partlyKnown(bv(0, 64), bv(1, 64)), [MsrRange::one(miscFeatureEnables)]), (miscEnableRule(c, r), [MsrRange::one(miscEnable)]), (MsrRule::inertUnless(bv(1, 64)), [MsrRange::one(bndcfgs)]), (MsrRule::control(Bits::zext(64, c.cpuid(0x20, 0).ebx), Masks::bitsBelow(32)), [MsrRange::one(hresetEnable)])] }
+    fn switches(c: CpuModel, r: Regs) → MsrTable {
+        [(MsrRule::partlyKnown(bv(0, 64), Masks::bitsAt([BusLock::splitLockDisable])) with { access = MsrAccess::clearable }, [MsrRange::one(BusLock::memoryControl.toNat())]), (featureControlRule(c), [MsrRange::one(featureControl)]), (MsrRule::inert, [MsrRange::one(ppinCtl)]), (MsrRule::partlyKnown(bv(0, 64), bv(1, 64)), [MsrRange::one(miscFeatureEnables)]), (miscEnableRule(c, r), [MsrRange::one(miscEnable)]), (MsrRule::inertUnless(bv(1, 64)), [MsrRange::one(bndcfgs)]), (MsrRule::control(Bits::zext(64, c.cpuid(0x20, 0).ebx), Masks::bitsBelow(32)), [MsrRange::one(hresetEnable)])]
+    }
 
     fn tsxForceAbort → ℕ { 0x10F }
 
@@ -109,10 +115,14 @@ namespace IntelMsr {
 
     fn uarchMiscCtl → ℕ { 0x1B01 }
 
-    fn specCtrlBits → List<ℕ × Feature> { [(0, Feature::ibrs), (1, Feature::stibp), (2, Feature::ssbd), (3, Feature::ipredCtrl), (4, Feature::ipredCtrl), (5, Feature::rrsbaCtrl), (6, Feature::rrsbaCtrl), (7, Feature::psfd), (8, Feature::ddpdU), (10, Feature::bhiCtrl)] }
+    fn specCtrlBits → List<ℕ × Feature> {
+        [(0, Feature::ibrs), (1, Feature::stibp), (2, Feature::ssbd), (3, Feature::ipredCtrl), (4, Feature::ipredCtrl), (5, Feature::rrsbaCtrl), (6, Feature::rrsbaCtrl), (7, Feature::psfd), (8, Feature::ddpdU), (10, Feature::bhiCtrl)]
+    }
 
     // The bits that override forced aborts of transactions are not modelled.
-    fn speculation(c: CpuModel) → MsrTable { [(MsrRule::control(c.bitsFor(specCtrlBits), Masks::bitsAt(List::map(λ x => x.fst, specCtrlBits))), [MsrRange::one(MsrRule::specCtrl)]), (MsrRule::command(bv(1, 64), bv(1, 64)), [MsrRange::one(MsrRule::predCmd)]), (MsrRule::control(bv(0, 64), Masks::bitsBelow(3)) with { unmodelled = Masks::bitsAt([2]) }, [MsrRange::one(tsxForceAbort)]), (MsrRule::control(Masks::bitsBelow(2), Masks::bitsBelow(2)), [MsrRange::one(tsxCtrl)]), (MsrRule::control(bv(0, 64), Masks::bitsBelow(8)) with { volatile = Masks::bitsAt([4]), unmodelled = Masks::bitsAt([1]) }, [MsrRange::one(mcuOptCtrl)]), (MsrRule::inert, [MsrRange::one(miscFeatureControl)]), (MsrRule::control(bv(1, 64), bv(1, 64)), [MsrRange::one(uarchMiscCtl)])] }
+    fn speculation(c: CpuModel) → MsrTable {
+        [(MsrRule::control(c.bitsFor(specCtrlBits), Masks::bitsAt(List::map(λ x => x.fst, specCtrlBits))), [MsrRange::one(MsrRule::specCtrl)]), (MsrRule::command(bv(1, 64), bv(1, 64)), [MsrRange::one(MsrRule::predCmd)]), (MsrRule::control(bv(0, 64), Masks::bitsBelow(3)) with { unmodelled = Masks::bitsAt([2]) }, [MsrRange::one(tsxForceAbort)]), (MsrRule::control(Masks::bitsBelow(2), Masks::bitsBelow(2)), [MsrRange::one(tsxCtrl)]), (MsrRule::control(bv(0, 64), Masks::bitsBelow(8)) with { volatile = Masks::bitsAt([4]), unmodelled = Masks::bitsAt([1]) }, [MsrRange::one(mcuOptCtrl)]), (MsrRule::inert, [MsrRange::one(miscFeatureControl)]), (MsrRule::control(bv(1, 64), bv(1, 64)), [MsrRange::one(uarchMiscCtl)])]
+    }
 
     fn umwaitControl → ℕ { 0xE1 }
 
@@ -191,7 +201,8 @@ namespace IntelMsr {
 
     // One bit for each listed counter, with the fixed ones from bit 32.
     fn counterBits(c: CpuModel) → Bits(64) {
-        let listed: ℕ → ℕ → Bits(64) := λ kind count => Masks::bitsAt(List::filter(c.listsIntelCounter(kind), List::range(count)));
+        let listed: ℕ → ℕ → Bits(64) :=
+            λ kind count => Masks::bitsAt(List::filter(c.listsIntelCounter(kind), List::range(count)));
         listed(0, 32) | (listed(0x4000, 16) << 32)
     }
 
@@ -213,7 +224,8 @@ namespace IntelMsr {
                 {
                     let causes := counterBits(c) | Bits::ofFlags(64, [(58, freezes), (59, freezes), (62, true)]);
                     {
-                        let bufferless: MsrRule → MsrRule := λ rule => rule with { unmodelled = Masks::bitsAt([55, 62]) };
+                        let bufferless: MsrRule → MsrRule :=
+                            λ rule => rule with { unmodelled = Masks::bitsAt([55, 62]) };
                         [(MsrRule::gauge(Masks::everyBit), [pmc]), (counterRule(c, 0), [aPmc]), (counterRule(c, 0x4000), [fixedCtr]), (MsrRule::eventSelect, [perfEvtSel]), (MsrRule::enables(Masks::bitsAt(fixedFields)), [MsrRange::one(fixedCtrCtrl)]), (bufferless(MsrRule::status), [MsrRange::one(perfGlobalStatus)]), ((if freezes { MsrRule::enables } else { MsrRule::gauge })(counterBits(c)), [MsrRange::one(perfGlobalCtrl)]), (MsrRule::gauge(causes.setBit(63, true)), [MsrRange::one(perfGlobalStatusReset)]), (bufferless(if freezes { MsrRule::gauge(causes) } else { MsrRule::inert }), [MsrRange::one(perfGlobalStatusSet)]), (MsrRule::inertUnless(Masks::bitsAt([63])), pmcGpFx.each(4, 3)), (MsrRule::inert, [pmcGpFx, offcoreRsp, MsrRange::one(perfMetrics)])]
                     }
                 }
@@ -244,7 +256,9 @@ namespace IntelMsr {
     fn lbrToIp → MsrRange { MsrRange(first = 0x1600, last = 0x161F) }
 
     // The model-specific stack and the architectural one.
-    fn branchRecords → MsrTable { [(MsrRule::inert, [MsrRange::one(lbrSelect), MsrRange::one(lastBranchTos), MsrRange::one(lerInfo), lastBranchFromIp, lastBranchToIp, lastBranchInfo, lbrInfo, MsrRange::one(lbrCtl), MsrRange::one(lbrDepth), lbrFromIp, lbrToIp])] }
+    fn branchRecords → MsrTable {
+        [(MsrRule::inert, [MsrRange::one(lbrSelect), MsrRange::one(lastBranchTos), MsrRange::one(lerInfo), lastBranchFromIp, lastBranchToIp, lastBranchInfo, lbrInfo, MsrRange::one(lbrCtl), MsrRange::one(lbrDepth), lbrFromIp, lbrToIp])]
+    }
 
     fn pebsEnable → ℕ { 0x3F1 }
 
@@ -263,7 +277,9 @@ namespace IntelMsr {
     fn dsArea → ℕ { 0x600 }
 
     // Storing samples or traces in memory is not modelled.
-    fn tracing → MsrTable { [(MsrRule::inertUnless(Masks::everyBit), [MsrRange::one(pebsEnable)]), (MsrRule::inertUnless(bv(1, 64)), [MsrRange::one(rtitCtl)]), (MsrRule::inert, [pebsSettings, rtitOutput, MsrRange::one(rtitStatus), MsrRange::one(rtitCr3Match), rtitAddr, MsrRange::one(dsArea)])] }
+    fn tracing → MsrTable {
+        [(MsrRule::inertUnless(Masks::everyBit), [MsrRange::one(pebsEnable)]), (MsrRule::inertUnless(bv(1, 64)), [MsrRange::one(rtitCtl)]), (MsrRule::inert, [pebsSettings, rtitOutput, MsrRange::one(rtitStatus), MsrRange::one(rtitCr3Match), rtitAddr, MsrRange::one(dsArea)])]
+    }
 
     fn mcCtl2 → MsrRange { MsrRange(first = 0x280, last = 0x29F) }
 
@@ -272,5 +288,7 @@ namespace IntelMsr {
     fn errorLogs → MsrTable { [(MsrRule::inert, [mcCtl2, MsrRange::one(mcgExtCtl)])] }
 
     // Counters may be hidden by a hypervisor that CPUID does not report.
-    fn table(c: CpuModel, r: Regs) → MsrTable { (((((((capabilities ++ switches(c.asReported(), r)) ++ speculation(c.asReported())) ++ power) ++ thermal) ++ counters(c)) ++ branchRecords) ++ tracing) ++ errorLogs }
+    fn table(c: CpuModel, r: Regs) → MsrTable {
+        (((((((capabilities ++ switches(c.asReported(), r)) ++ speculation(c.asReported())) ++ power) ++ thermal) ++ counters(c)) ++ branchRecords) ++ tracing) ++ errorLogs
+    }
 }

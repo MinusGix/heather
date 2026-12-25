@@ -20,7 +20,9 @@ namespace Semiring<K: Semiring> {
     // `C(n, 0) * f(0) + … + C(n, m - 1) * f(m - 1)`.
     fn binomial(n, m: ℕ, f: ℕ → K) → K { ∑ i < m, K.of_nat(nat_choose(n, i)) * f(i) }
 
-    theorem pascal(n, m: ℕ, f: ℕ → K): K.binomial(Succ(n), Succ(m), f) ≈ K.binomial(n, m, λ i => f(Succ(i))) + K.binomial(n, Succ(m), f) {
+    theorem pascal(n, m: ℕ, f: ℕ → K):
+        K.binomial(Succ(n), Succ(m), f) ≈ K.binomial(n, m, λ i => f(Succ(i))) + K.binomial(n, Succ(m), f)
+    {
         match m {
             0 => {
                 have first: K.of_nat(nat_choose(n, 0)) = K.of_nat(1) := by rw(choose_zero_r(n));
@@ -38,14 +40,20 @@ namespace Semiring<K: Semiring> {
     }
 
     // All of a row: the last term on the right is zero.
-    theorem pascal_row(n: ℕ, f: ℕ → K): K.binomial(Succ(n), Succ(Succ(n)), f) ≈ K.binomial(n, Succ(n), λ i => f(Succ(i))) + K.binomial(n, Succ(n), f) {
-        have none: K.of_nat(nat_choose(n, Succ(n))) = K.of_nat(0) := by rw(choose_eq_zero(n, Succ(n), le_refl(Succ(n))));
-        have last: K.of_nat(nat_choose(n, Succ(n))) * f(Succ(n)) ≈ 0 := K.trans(K.mul_congr(K.trans(K.same_of_eq(none), K.of_nat_zero), K.refl(f(Succ(n)))), K.zero_mul(_));
+    theorem pascal_row(n: ℕ, f: ℕ → K):
+        K.binomial(Succ(n), Succ(Succ(n)), f) ≈ K.binomial(n, Succ(n), λ i => f(Succ(i))) + K.binomial(n, Succ(n), f)
+    {
+        have none: K.of_nat(nat_choose(n, Succ(n))) = K.of_nat(0) :=
+            by rw(choose_eq_zero(n, Succ(n), le_refl(Succ(n))));
+        have last: K.of_nat(nat_choose(n, Succ(n))) * f(Succ(n)) ≈ 0 :=
+            K.trans(K.mul_congr(K.trans(K.same_of_eq(none), K.of_nat_zero), K.refl(f(Succ(n)))), K.zero_mul(_));
         K.trans(K.pascal(n, Succ(n), f), K.add_congr(K.refl(_), K.trans(K.add_congr(K.refl(_), last), K.add_zero(_))))
     }
 }
 
-theorem CommRing::add_pow<K: CommRing>(x, y: K, n: ℕ): (x + y) ^ n ≈ K.binomial(n, Succ(n), λ i => x ^ i * y ^ sub(n, i)) {
+theorem CommRing::add_pow<K: CommRing>(x, y: K, n: ℕ):
+    (x + y) ^ n ≈ K.binomial(n, Succ(n), λ i => x ^ i * y ^ sub(n, i))
+{
     match n {
         0 => by ring,
         m + 1 with (ih) => {
@@ -79,13 +87,15 @@ theorem CommRing::newton<K: CommRing>(n: ℕ, f: ℕ → K): f(n) ≈ K.binomial
         0 => by ring,
         m + 1 with (ih) => calc {
             f(Succ(m)) ≈ K.delta(f, m) + f(m) := by ring,
-            ≈ K.binomial(m, Succ(m), λ k => K.delta_first(k, K.delta(f))) + K.binomial(m, Succ(m), λ k => K.delta_first(k, f)) := K.add_congr(ih(K.delta(f)), ih(f)),
-            ≈ K.binomial(Succ(m), Succ(Succ(m)), λ k => K.delta_first(k, f)) := K.symm(K.pascal_row(m, λ k => K.delta_first(k, f))),
+            _ ≈ K.binomial(m, Succ(m), λ k => K.delta_first(k, K.delta(f))) + K.binomial(m, Succ(m), λ k => K.delta_first(k, f)) := K.add_congr(ih(K.delta(f)), ih(f)),
+            _ ≈ K.binomial(Succ(m), Succ(Succ(m)), λ k => K.delta_first(k, f)) := K.symm(K.pascal_row(m, λ k => K.delta_first(k, f))),
         },
     }
 }
 
-theorem Nat::binomial_choose(a, b, n: ℕ): Semiring::binomial<ℕ>(a, Succ(n), λ i => nat_choose(b, sub(n, i))) = nat_choose(a + b, n) {
+theorem Nat::binomial_choose(a, b, n: ℕ):
+    Semiring::binomial<ℕ>(a, Succ(n), λ i => nat_choose(b, sub(n, i))) = nat_choose(a + b, n)
+{
     match a generalizing (n) {
         0 => {
             let f := λ(i: ℕ) => mul(nat_choose(0, i), nat_choose(b, sub(n, i)));
@@ -93,8 +103,8 @@ theorem Nat::binomial_choose(a, b, n: ℕ): Semiring::binomial<ℕ>(a, Succ(n), 
             have none: ∑ i < n, f(Succ(i)) = 0 := AddCommMonoid::sum_zero<ℕ>(n, λ i _ => Refl());
             calc {
                 ∑ i < Succ(n), f(i) = mul(1, c) + ∑ i < n, f(Succ(i)) := AddCommMonoid::sum_first<ℕ>(n, _),
-                = mul(1, c) + 0 := by rw(none),
-                = c := by omega,
+                _ = mul(1, c) + 0 := by rw(none),
+                _ = c := by omega,
             }
         },
         k + 1 with (ih) => match n {
@@ -104,7 +114,7 @@ theorem Nat::binomial_choose(a, b, n: ℕ): Semiring::binomial<ℕ>(a, Succ(n), 
                 calc {
                     Semiring::binomial<ℕ>(Succ(k), Succ(Succ(j)), f)
                         = Semiring::binomial<ℕ>(k, Succ(j), λ i => f(Succ(i))) + Semiring::binomial<ℕ>(k, Succ(Succ(j)), f) := Semiring::pascal<ℕ>(k, Succ(j), f),
-                    = nat_choose(k + b, j) + nat_choose(k + b, Succ(j)) := binary(add, _, _, _, _, ih(j), ih(Succ(j))),
+                    _ = nat_choose(k + b, j) + nat_choose(k + b, Succ(j)) := binary(add, _, _, _, _, ih(j), ih(Succ(j))),
                 }
             },
         },

@@ -14,12 +14,12 @@ import std::data::list::list;
 import std::num::nat;
 
 class Callable<F, X, Y> {
-    call: &mut F → X → Y
+    call: &mut F → X → Y,
 }
 
 // A function, which remembers nothing.
 struct Function<X, Y> {
-    does: X → Y
+    does: X → Y,
 }
 
 instance<X, Y> Callable<Function<X, Y>, X, Y> { call := λ f x => (f.does(x), f) }
@@ -35,7 +35,7 @@ fn List::map_with<X, Y, F: Callable<X, Y>>(xs: List<X>, f: &mut F) → List<Y> {
 
 // Adds what it is given, and answers with the sum so far.
 struct Total {
-    sum: ℕ
+    sum: ℕ,
 }
 
 instance Callable<Total, ℕ, ℕ> { call := λ total n => (total.sum + n, Total { sum: total.sum + n }) }

@@ -26,7 +26,8 @@ theorem List::nth_build<A>(n: ℕ, f: (k: ℕ) → k < n → A, i: ℕ, low: i <
         0 => false_elim(by omega),
         m + 1 with (ih) => match i {
             0 => cong_fn(λ x => Some(x), same_term(f, Refl())),
-            k + 1 => ih(λ k low => f(Succ(k), next_low(low)), k, by omega).trans(cong_fn(λ x => Some(x), same_term(f, Refl()))),
+            k + 1 =>
+                ih(λ k low => f(Succ(k), next_low(low)), k, by omega).trans(cong_fn(λ x => Some(x), same_term(f, Refl()))),
         },
     }
 }
@@ -34,5 +35,7 @@ theorem List::nth_build<A>(n: ℕ, f: (k: ℕ) → k < n → A, i: ℕ, low: i <
 namespace Array<A>({ n: ℕ }) {
     fn build(f: (k: ℕ) → k < n → A) → [A; n] { Array::of(List::build(n, f), List::len_build(n, f)) }
 
-    theorem build_at({ f: (k: ℕ) → k < n → A }, { i: ℕ }, { low: i < n }): (Array::build(f))[i] = f(i, low) { at_of_nth(_, i, _, _, List::nth_build(n, f, i, low)) }
+    theorem build_at({ f: (k: ℕ) → k < n → A }, { i: ℕ }, { low: i < n }): (Array::build(f))[i] = f(i, low) {
+        at_of_nth(_, i, _, _, List::nth_build(n, f, i, low))
+    }
 }

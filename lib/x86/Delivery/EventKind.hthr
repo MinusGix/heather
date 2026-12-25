@@ -21,7 +21,7 @@ inductive EventKind {
     softwareInterrupt,
     privilegedException,
     softwareException,
-    other
+    other,
 }
 
 namespace EventKind {
@@ -34,18 +34,20 @@ namespace EventKind {
             softwareInterrupt => 4,
             privilegedException => 5,
             softwareException => 6,
-            other => 7
+            other => 7,
         }
     }
 }
 
 instance DecidableEq<EventKind> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace EventKind {
     // In the order of their numbers.
-    fn all → List<EventKind> { [EventKind::external, EventKind::reserved, EventKind::nmi, EventKind::hardwareException, EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other] }
+    fn all → List<EventKind> {
+        [EventKind::external, EventKind::reserved, EventKind::nmi, EventKind::hardwareException, EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other]
+    }
 
     fn number(x: EventKind) → ℕ {
         match x {
@@ -56,7 +58,7 @@ namespace EventKind {
             softwareInterrupt => 4,
             privilegedException => 5,
             softwareException => 6,
-            other => 7
+            other => 7,
         }
     }
 }
@@ -67,7 +69,7 @@ namespace InjectedKind {
             exception => EventKind::hardwareException,
             int1 => EventKind::privilegedException,
             nmi => EventKind::nmi,
-            software => EventKind::softwareInterrupt
+            software => EventKind::softwareInterrupt,
         }
     }
 }
@@ -112,12 +114,14 @@ namespace Interrupt {
             injected(x) => x.kind.eventKind(),
             software(interrupt, _) => EventKind::softwareInterrupt,
             software(trap, _) => EventKind::softwareException,
-            software(systemCall, _) => EventKind::other
+            software(systemCall, _) => EventKind::other,
         }
     }
 
     // An instruction asked for `e`. Unlike `isSoftware`, this includes INT1.
-    fn byInstruction(e: Interrupt) → Bool { [EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other].contains(e.kind()) }
+    fn byInstruction(e: Interrupt) → Bool {
+        [EventKind::softwareInterrupt, EventKind::privilegedException, EventKind::softwareException, EventKind::other].contains(e.kind())
+    }
 
     fn isDoubleFault(e: Interrupt) → Bool { beq(e.exceptionClass(), ExceptionClass::doubleFault) }
 

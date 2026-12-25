@@ -22,18 +22,18 @@ namespace OrderedRing<K: OrderedRing> {
     theorem add_le({ x, x2, y, y2: K }, h: x <= x2, g: y <= y2): x + y <= x2 + y2 {
         calc {
             x + y <= x2 + y := K.add_le_right(h, y),
-            ≈ y + x2 := by ring,
-            <= y2 + x2 := K.add_le_right(g, x2),
-            ≈ x2 + y2 := by ring,
+            _ ≈ y + x2 := by ring,
+            _ <= y2 + x2 := K.add_le_right(g, x2),
+            _ ≈ x2 + y2 := by ring,
         }
     }
 
     theorem add_lt_le({ x, x2, y, y2: K }, h: x < x2, g: y <= y2): x + y < x2 + y2 {
         calc {
             x + y < x2 + y := K.add_lt(h, y),
-            ≈ y + x2 := by ring,
-            <= y2 + x2 := K.add_le_right(g, x2),
-            ≈ x2 + y2 := by ring,
+            _ ≈ y + x2 := by ring,
+            _ <= y2 + x2 := K.add_le_right(g, x2),
+            _ ≈ x2 + y2 := by ring,
         }
     }
 
@@ -117,7 +117,9 @@ namespace OrderedRing<K: OrderedRing> {
         })
     }
 
-    theorem mul_le({ x, y, z: K }, h: x <= y, hz: 0 <= z): x * z <= y * z { by linarith(K.mul_nonneg(K.sub_nonneg(h), hz)) }
+    theorem mul_le({ x, y, z: K }, h: x <= y, hz: 0 <= z): x * z <= y * z {
+        by linarith(K.mul_nonneg(K.sub_nonneg(h), hz))
+    }
 
     theorem le_of_mul_le({ c, x, y: K }, hc: 0 < c, h: c * x <= c * y): x <= y {
         apply K.le_of_not_lt;
@@ -141,9 +143,13 @@ namespace OrderedRing<K: OrderedRing> {
         })
     }
 
-    theorem square_lt({ x, y: K }, hx: 0 <= x, h: x < y): x * x < y * y { by linarith(K.mul_pos(K.sub_pos(h), (by linarith: 0 < x + y))) }
+    theorem square_lt({ x, y: K }, hx: 0 <= x, h: x < y): x * x < y * y {
+        by linarith(K.mul_pos(K.sub_pos(h), (by linarith: 0 < x + y)))
+    }
 
-    theorem le_of_square_le({ x, y: K }, hy: 0 <= y, h: x * x <= y * y): x <= y { K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.square_lt(hy, back))) }
+    theorem le_of_square_le({ x, y: K }, hy: 0 <= y, h: x * x <= y * y): x <= y {
+        K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.square_lt(hy, back)))
+    }
 
     theorem pow_two_nonneg(x: K): 0 <= x ^ 2 { by linarith(K.square_nonneg(x)) }
 
@@ -200,13 +206,21 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem mul_pos_neg({ x, y: K }, hx: 0 < x, hy: y < 0): x * y < 0 { by linarith(K.mul_pos(hx, K.neg_pos(hy))) }
 
-    theorem mul_neg_neg({ x, y: K }, hx: x < 0, hy: y < 0): 0 < x * y { by linarith(K.mul_pos(K.neg_pos(hx), K.neg_pos(hy))) }
+    theorem mul_neg_neg({ x, y: K }, hx: x < 0, hy: y < 0): 0 < x * y {
+        by linarith(K.mul_pos(K.neg_pos(hx), K.neg_pos(hy)))
+    }
 
-    theorem mul_nonpos_nonneg({ x, y: K }, hx: x <= 0, hy: 0 <= y): x * y <= 0 { by linarith(K.mul_nonneg(K.neg_nonneg(hx), hy)) }
+    theorem mul_nonpos_nonneg({ x, y: K }, hx: x <= 0, hy: 0 <= y): x * y <= 0 {
+        by linarith(K.mul_nonneg(K.neg_nonneg(hx), hy))
+    }
 
-    theorem mul_nonneg_nonpos({ x, y: K }, hx: 0 <= x, hy: y <= 0): x * y <= 0 { by linarith(K.mul_nonneg(hx, K.neg_nonneg(hy))) }
+    theorem mul_nonneg_nonpos({ x, y: K }, hx: 0 <= x, hy: y <= 0): x * y <= 0 {
+        by linarith(K.mul_nonneg(hx, K.neg_nonneg(hy)))
+    }
 
-    theorem mul_nonpos_nonpos({ x, y: K }, hx: x <= 0, hy: y <= 0): 0 <= x * y { by linarith(K.mul_nonneg(K.neg_nonneg(hx), K.neg_nonneg(hy))) }
+    theorem mul_nonpos_nonpos({ x, y: K }, hx: x <= 0, hy: y <= 0): 0 <= x * y {
+        by linarith(K.mul_nonneg(K.neg_nonneg(hx), K.neg_nonneg(hy)))
+    }
 
     theorem mul_apart({ x, y: K }, hx: x < 0 ∨ 0 < x, hy: y < 0 ∨ 0 < y): x * y < 0 ∨ 0 < x * y {
         match (hx, hy) {

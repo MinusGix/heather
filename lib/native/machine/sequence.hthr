@@ -35,6 +35,7 @@ import self::divide;
 
 namespace Native {
     // ## A sequence
+
     // The words of a sequence are numbered from its input on, which is word 0, so the first
     // operation gives word 1. In a routine the input is `x`, and the others are the words from
     // `n` on.
@@ -42,9 +43,9 @@ namespace Native {
         match a {
             at_(i) => match i {
                 0 => x,
-                i + 1 => Arg::at_(n + i)
+                i + 1 => Arg::at_(n + i),
             },
-            imm(c) => Arg::imm(c)
+            imm(c) => Arg::imm(c),
         }
     }
 
@@ -53,7 +54,7 @@ namespace Native {
     fn sequence(x: Arg, n: ℕ, os: List<WordOp>) → ℕ → List<WordIns> {
         match os {
             [] => λ _ => [],
-            [o, .._] with (rest) => λ m => [WordIns::def(m, placed_op(x, n, o)), ..rest(Succ(m))]
+            [o, .._] with (rest) => λ m => [WordIns::def(m, placed_op(x, n, o)), ..rest(Succ(m))],
         }
     }
 
@@ -61,7 +62,7 @@ namespace Native {
     fn past(os: List<WordOp>) → ℕ → ℕ {
         match os {
             [] => λ k => k,
-            [_, .._] with (rest) => λ k => rest(Succ(k))
+            [_, .._] with (rest) => λ k => rest(Succ(k)),
         }
     }
 
@@ -69,7 +70,7 @@ namespace Native {
     fn outcomes(m: Memory, os: List<WordOp>) → ℕ → (ℕ → Bits(64)) → ℕ → Bits(64) {
         match os {
             [] => λ _ xs => xs,
-            [o, .._] with (rest) => λ k xs => rest(Succ(k))(put(xs, Succ(k), op_value(o, Mach::mk(xs, m))))
+            [o, .._] with (rest) => λ k xs => rest(Succ(k))(put(xs, Succ(k), op_value(o, Mach::mk(xs, m)))),
         }
     }
 
@@ -77,21 +78,22 @@ namespace Native {
     fn no_memory(o: WordOp) → Bool {
         match o {
             load(_, _) => false,
-            _ => true
+            _ => true,
         }
     }
 
     fn all_below(xs: List<Arg>, n: ℕ) → Bool {
         match xs {
             [] => true,
-            [x, .._] with (rest) => and_then(arg_below(x, n), rest)
+            [x, .._] with (rest) => and_then(arg_below(x, n), rest),
         }
     }
 
     fn in_order(os: List<WordOp>) → ℕ → Bool {
         match os {
             [] => λ _ => true,
-            [o, .._] with (rest) => λ k => and_then(and_then(no_memory(o), all_below(op_args(o), Succ(k))), rest(Succ(k)))
+            [o, .._] with (rest) =>
+                λ k => and_then(and_then(no_memory(o), all_below(op_args(o), Succ(k))), rest(Succ(k))),
         }
     }
 
@@ -99,6 +101,7 @@ namespace Native {
     fn outcome_of(m: Memory, os: List<WordOp>, x: Bits(64)) → Bits(64) { outcomes(m, os)(0)(λ _ => x)(past(os)(0)) }
 
     // ## Counting bits
+
     fn long_op(o: AluOp, i: ℕ, c: BitVec(64)) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::imm(c)) }
 
     fn long_ops(o: AluOp, i, j: ℕ) → WordOp { WordOp::alu(o, Size::b64, Arg::at_(i), Arg::at_(j)) }
@@ -128,14 +131,18 @@ namespace Native {
             long_ops(AluOp::add, 7, 8),
             long_op(AluOp::and, 9, all_bytes),
             WordOp::times(Size16Up::b64, Arg::at_(10), Arg::imm(each_byte)),
-            long_right(11, 56)
+            long_right(11, 56),
         ]
     }
 
     // A scan of zero gives the number that is there before it: the width, as asked.
-    fn low_zeros_code(w: Width) → List<WordOp> { [WordOp::scan(Half::low, Arg::imm(BitVec::ofNat(bits(w))), Arg::at_(0))] }
+    fn low_zeros_code(w: Width) → List<WordOp> {
+        [WordOp::scan(Half::low, Arg::imm(BitVec::ofNat(bits(w))), Arg::at_(0))]
+    }
 
     // For the highest one at `r` there are `bits(w) - 1 - r` zeros above it, which is what
     // `xor` gives.
-    fn high_zeros_code(w: Width) → List<WordOp> { [WordOp::scan(Half::high, Arg::imm(BitVec::ofNat(2 * bits(w) - 1)), Arg::at_(0)), long_op(AluOp::xor, 1, BitVec::ofNat(bits(w) - 1))] }
+    fn high_zeros_code(w: Width) → List<WordOp> {
+        [WordOp::scan(Half::high, Arg::imm(BitVec::ofNat(2 * bits(w) - 1)), Arg::at_(0)), long_op(AluOp::xor, 1, BitVec::ofNat(bits(w) - 1))]
+    }
 }

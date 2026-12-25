@@ -25,11 +25,11 @@ fn find_twice(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 
     let r := find(xs, n, c, fits);
     let a: u64 := match r {
         Some(i) => i,
-        None => n
+        None => n,
     };
     let b: u64 := match r {
         Some(i) => i * i,
-        None => 1
+        None => 1,
     };
     a ⊕ b
 }
@@ -42,7 +42,7 @@ fn found_before(xs: &mut List<u8>, n: u64, fits: n.toNat() <= xs.len(), some: 0 
     xs[0] := 0;
     match r {
         Some(i) => i,
-        None => n
+        None => n,
     }
 }
 
@@ -65,12 +65,16 @@ inductive Kind {
     digit,
     letter,
     space,
-    other
+    other,
 }
 
 fn kind_of(c: u8) → Kind {
-    if c == 32 { Kind::space } else {
-        if 48 <= c && c <= 57 { Kind::digit } else {
+    if c == 32 {
+        Kind::space
+    } else {
+        if 48 <= c && c <= 57 {
+            Kind::digit
+        } else {
             if 97 <= c && c <= 122 { Kind::letter } else { Kind::other }
         }
     }
@@ -88,10 +92,10 @@ fn count_words(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
                     letter => {},
                     _ => {
                         words := words + 1;
-                    }
+                    },
                 }
             },
-            _ => {}
+            _ => {},
         }
         before := kind;
     }
@@ -105,7 +109,7 @@ inductive Shape {
     dot,
     square(side: u64),
     box(width: u64, height: u64),
-    line(long: u64, solid: Bool)
+    line(long: u64, solid: Bool),
 }
 
 fn area(s: Shape) → u64 {
@@ -113,7 +117,7 @@ fn area(s: Shape) → u64 {
         dot => 0,
         square(a) => a * a,
         box(a, b) => a * b,
-        line(long, solid) => if solid { long } else { 0 }
+        line(long, solid) => if solid { long } else { 0 },
     }
 }
 
@@ -126,7 +130,7 @@ fn turn_shape(s: Shape, i: u64, c: u8) → Shape {
         dot => Shape::box(i, 2),
         square(a) => Shape::line(a, c < 7),
         box(a, b) => Shape::box(b, a),
-        line(long, _) => Shape::square(long)
+        line(long, _) => Shape::square(long),
     }
 }
 
@@ -149,25 +153,26 @@ fn total_area::native → Native(total_area) { by read }
 // A field that is a choice, with a proof in it.
 struct Index(n: ℕ) {
     at: u64,
-    low: at.toNat() < n
+    low: at.toNat() < n,
 }
 
 struct Lookup(n: ℕ) {
     index: Option<Index(n)>,
-    fallback: u8
+    fallback: u8,
 }
 
 fn look_up(xs: List<u8>, l: Lookup(xs.len())) → u8 {
     match l.index {
         None => l.fallback,
-        Some(i) => at(xs, i.at.toNat(), i.low)
+        Some(i) => at(xs, i.at.toNat(), i.low),
     }
 }
 
 fn look_up::native → Native(look_up) { by read }
 
 // ## Once each
-theorem find_twice_once: (Native::counts(find_twice::native)).calls = 1 { Refl() }
+
+theorem find_twice_once: Native::counts(find_twice::native).calls = 1 { Refl() }
 
 theorem found_before_once: Native::counts(found_before::native) = Native::Counts::mk(0, 1, 1, 1) { Refl() }
 

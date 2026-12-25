@@ -16,8 +16,8 @@ namespace Members {
             0 => xs,
             m + 1 => match xs {
                 [] => [],
-                [y, ..ys] => from(ys, m)
-            }
+                [y, ..ys] => from(ys, m),
+            },
         }
     }
 
@@ -27,22 +27,22 @@ namespace Members {
             [] => Unit,
             [y, ..ys] => match n {
                 0 => P(y),
-                m + 1 => At(P, ys, m)
-            }
+                m + 1 => At(P, ys, m),
+            },
         }
     }
 
     fn Parts<A>(x: A, xs: List<A>) → Sort {
         match xs {
             [] => Bottom,
-            [y, ..ys] => Sum::<(x = y), Member<_>(x, ys)>
+            [y, ..ys] => Sum::<(x = y), Member<_>(x, ys)>,
         }
     }
 
     fn parts<A>({ x: A }, { xs: List<A> }, m: Member<_>(x, xs)) → Parts(x, xs) {
         match m {
             head(ys) => inl(Refl()),
-            tail(y, ys, k) => inr(k)
+            tail(y, ys, k) => inr(k),
         }
     }
 
@@ -51,8 +51,8 @@ namespace Members {
             [] => match parts(m) {},
             [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => by ground(h, e, List::all),
-                inr(k) => ih(k, by ground(h, List::all))
-            }
+                inr(k) => ih(k, by ground(h, List::all)),
+            },
         }
     }
 
@@ -64,27 +64,33 @@ namespace Members {
                 inr(k) => {
                     let later := ih(k);
                     by ground(later, List::any)
-                }
-            }
+                },
+            },
         }
     }
 
-    theorem contains<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, { x: A }, { xs: List<A> }, m: Member<_>(x, xs)): xs.contains(x) { any(λ y => beq(x, y), m, l.same(x)) }
+    theorem contains<A>(
+        inst d: DecidableEq<A>, inst l: LawfulEq<A>,
+        { x: A }, { xs: List<A> },
+        m: Member<_>(x, xs),
+    ): xs.contains(x) {
+        any(λ y => beq(x, y), m, l.same(x))
+    }
 
     theorem left<A>({ x: A }, { xs: List<A> }, ys: List<A>, m: Member<_>(x, xs)): Member<_>(x, xs ++ ys) {
         match xs {
             [] => match parts(m) {},
             [y, ..zs] with (ih) => match parts(m) {
                 inl(e) => Path::carry(λ y => Member<_>(x, [y, ..zs ++ ys]), e, Member::head(_)),
-                inr(k) => Member::tail(_, _, ih(k))
-            }
+                inr(k) => Member::tail(_, _, ih(k)),
+            },
         }
     }
 
     theorem right<A>({ x: A }, xs: List<A>, { ys: List<A> }, m: Member<_>(x, ys)): Member<_>(x, xs ++ ys) {
         match xs {
             [] => m,
-            [y, ..zs] with (ih) => Member::tail(_, _, ih)
+            [y, ..zs] with (ih) => Member::tail(_, _, ih),
         }
     }
 
@@ -95,9 +101,9 @@ namespace Members {
                 inl(e) => inl(Path::carry(λ y => Member<_>(x, [y, ..zs]), e, Member::head(_))),
                 inr(k) => match ih(k) {
                     inl(a) => inl(Member::tail(_, _, a)),
-                    inr(a) => inr(a)
-                }
-            }
+                    inr(a) => inr(a),
+                },
+            },
         }
     }
 
@@ -106,45 +112,58 @@ namespace Members {
             [] => match parts(m) {},
             [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => Path::carry(λ y => Member<_>(f(x), [f(y), ..List::map(f, ys)]), e, Member::head(_)),
-                inr(k) => Member::tail(_, _, ih(k))
-            }
+                inr(k) => Member::tail(_, _, ih(k)),
+            },
         }
     }
 
-    theorem flat<A, B>(g: A → List<B>, y: B, { x: A }, { xs: List<A> }, z: Member<_>(x, xs), m: Member<_>(y, g(x))): Member<_>(y, List::flatMap(g, xs)) {
+    theorem flat<A, B>(
+        g: A → List<B>, y: B, { x: A }, { xs: List<A> },
+        z: Member<_>(x, xs),
+        m: Member<_>(y, g(x)),
+    ): Member<_>(y, List::flatMap(g, xs)) {
         match xs {
             [] => match parts(z) {},
             [w, ..ws] with (ih) => match parts(z) {
                 inl(e) => left(List::flatMap(g, ws), Path::carry(λ w => Member<_>(y, g(w)), e, m)),
-                inr(k) => right(g(w), ih(k))
-            }
+                inr(k) => right(g(w), ih(k)),
+            },
         }
     }
 
-    theorem same_maps<A, B>(f, g: A → B, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: List::map(f, xs) = List::map(g, xs)): f(x) = g(x) {
+    theorem same_maps<A, B>(
+        f, g: A → B, { x: A }, { xs: List<A> },
+        m: Member<_>(x, xs),
+        h: List::map(f, xs) = List::map(g, xs),
+    ): f(x) = g(x) {
         match xs {
             [] => match parts(m) {},
             [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => by ground(h, e, List::map),
-                inr(k) => ih(k, by ground(h, List::map))
-            }
+                inr(k) => ih(k, by ground(h, List::map)),
+            },
         }
     }
 
     fn split(b: Bool, { C: Sort }, yes: b = true → C, no: b = false → C) → C {
         match b generalizing (yes, no) {
             true => yes(Refl()),
-            false => no(Refl())
+            false => no(Refl()),
         }
     }
 
-    theorem filter<A>(p: A → Bool, { x: A }, { xs: List<A> }, m: Member<_>(x, xs), h: p(x)): Member<_>(x, List::filter(p, xs)) {
+    theorem filter<A>(
+        p: A → Bool, { x: A }, { xs: List<A> },
+        m: Member<_>(x, xs),
+        h: p(x),
+    ): Member<_>(x, List::filter(p, xs)) {
         match xs {
             [] => match parts(m) {},
             [y, ..ys] with (ih) => match parts(m) {
                 inl(e) => by ground(-e, h, List::filter, then = Member::head(_)),
-                inr(k) => split(p(y), λ s => by ground(s, List::filter, then = Member::tail(_, _, ih(k))), λ s => by ground(s, List::filter, then = ih(k)))
-            }
+                inr(k) =>
+                    split(p(y), λ s => by ground(s, List::filter, then = Member::tail(_, _, ih(k))), λ s => by ground(s, List::filter, then = ih(k))),
+            },
         }
     }
 
@@ -157,8 +176,8 @@ namespace Members {
                 inr(k) => {
                     let r := ih(k);
                     (Succ(r.fst), r.snd)
-                }
-            }
+                },
+            },
         }
     }
 }

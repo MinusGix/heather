@@ -18,7 +18,13 @@ theorem barrett_computes: barrett(97, 64, 256, barrett_factor(97, 64, 256), 9000
 
 // The three divisions, with their remainders. All products of the algorithm are below
 // `b * b`, and `t` is below `a * b`.
-theorem barrett_low({ n, a, b, f, q, t, u: ℕ }, high: a * u <= t, factor: n * f <= a * b, quotient: b * q <= u * f, some: 0 < b): n * q <= t {
+theorem barrett_low(
+    { n, a, b, f, q, t, u: ℕ },
+    high: a * u <= t,
+    factor: n * f <= a * b,
+    quotient: b * q <= u * f,
+    some: 0 < b,
+): n * q <= t {
     Nat::le_of_mul_le(some, calc {
         b * (n * q) = n * (b * q) := by ring,
         _ <= n * (u * f) := Nat::mul_le(le_refl(n), quotient),
@@ -29,7 +35,14 @@ theorem barrett_low({ n, a, b, f, q, t, u: ℕ }, high: a * u <= t, factor: n * 
     })
 }
 
-theorem barrett_high({ n, a, b, f, q, t, u: ℕ }, high: t < a * (u + 1), factor: a * b < n * (f + 1), quotient: u * f < b * (q + 1), left: u < b, right: f <= b): t < n * (q + 3) {
+theorem barrett_high(
+    { n, a, b, f, q, t, u: ℕ },
+    high: t < a * (u + 1),
+    factor: a * b < n * (f + 1),
+    quotient: u * f < b * (q + 1),
+    left: u < b,
+    right: f <= b,
+): t < n * (q + 3) {
     have product: (f + 1) * (u + 1) = u * f + u + f + 1 := by ring;
     have three: b * (q + 3) = b * (q + 1) + b + b := by ring;
     Nat::lt_of_mul_lt(calc {
@@ -43,7 +56,12 @@ theorem barrett_high({ n, a, b, f, q, t, u: ℕ }, high: t < a * (u + 1), factor
 }
 
 // The factors of the product are at most `b`, so it needs twice the width of `b`.
-theorem barrett_factors({ n, a, b, t: ℕ }, some: 0 < a, le: a <= n, small: t < a * b): t / a < b ∧ barrett_factor(n, a, b) <= b {
+theorem barrett_factors(
+    { n, a, b, t: ℕ },
+    some: 0 < a,
+    le: a <= n,
+    small: t < a * b,
+): t / a < b ∧ barrett_factor(n, a, b) <= b {
     have wide: a * b <= n * b := Nat::mul_le(le, le_refl(b));
     ⟨div_lt_of_lt_mul(t, a, b, small), Nat::div_le_of_le_mul(by omega, wide)⟩
 }
@@ -62,7 +80,9 @@ theorem barrett_estimate({ n, a, b, t: ℕ }, some: 0 < a, le: a <= n, small: t 
 }
 
 // So what is left is below `3 * n`, and two subtractions make it `t % n`.
-theorem barrett_rest({ n, a, b, t: ℕ }, some: 0 < a, le: a <= n, small: t < a * b): t - n * barrett_quotient(a, b, barrett_factor(n, a, b), t) < 3 * n {
+theorem barrett_rest({ n, a, b, t: ℕ }, some: 0 < a, le: a <= n, small: t < a * b):
+    t - n * barrett_quotient(a, b, barrett_factor(n, a, b), t) < 3 * n
+{
     let q: ℕ := barrett_quotient(a, b, barrett_factor(n, a, b), t);
     have bounds: n * q <= t ∧ t < n * (q + 3) := barrett_estimate(some, le, small);
     have spread: ∀ x: ℕ, n * (x + 3) = n * x + 3 * n := λ x => by ring;
@@ -72,7 +92,12 @@ theorem barrett_rest({ n, a, b, t: ℕ }, some: 0 < a, le: a <= n, small: t < a 
     by omega
 }
 
-theorem barrett_mod({ n, a, b, t: ℕ }, some: 0 < a, le: a <= n, small: t < a * b): barrett(n, a, b, barrett_factor(n, a, b), t) = t % n {
+theorem barrett_mod(
+    { n, a, b, t: ℕ },
+    some: 0 < a,
+    le: a <= n,
+    small: t < a * b,
+): barrett(n, a, b, barrett_factor(n, a, b), t) = t % n {
     let q: ℕ := barrett_quotient(a, b, barrett_factor(n, a, b), t);
     let x: ℕ := t - n * q;
     have rest: x < 3 * n := barrett_rest(some, le, small);
@@ -82,6 +107,6 @@ theorem barrett_mod({ n, a, b, t: ℕ }, some: 0 < a, le: a <= n, small: t < a *
         barrett(n, a, b, barrett_factor(n, a, b), t) = subtract_once(n, subtract_once(n, x)) % n := by rw(mod_of_lt(_, n, second)),
         _ = subtract_once(n, x) % n := subtract_once_mod(n, subtract_once(n, x)),
         _ = x % n := subtract_once_mod(n, x),
-        _ = t % n := Nat::mod_sub_mul((barrett_estimate(some, le, small)).left),
+        _ = t % n := Nat::mod_sub_mul(barrett_estimate(some, le, small).left),
     }
 }

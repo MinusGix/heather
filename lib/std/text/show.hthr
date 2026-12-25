@@ -10,7 +10,7 @@ import std::num;
 import std::tactic::ground;
 
 class Show<A> {
-    shown: A → Text
+    shown: A → Text,
 }
 
 instance Show<Text> { shown := λ t => t }
@@ -24,6 +24,7 @@ fn Bool::text(b: Bool) → Text { if b { b"true" } else { b"false" } }
 instance Show<Bool> { shown := Bool::text }
 
 // # Another base, or a width
+
 //
 // `{n.hex(8)}` is a function like any other, and so there is no second language for it.
 

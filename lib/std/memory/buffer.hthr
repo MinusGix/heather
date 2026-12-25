@@ -10,7 +10,7 @@ import self::lists;
 
 struct Buffer<A, n: ℕ> {
     items: List<A>,
-    fits: items.len() <= n
+    fits: items.len() <= n,
 }
 
 namespace Buffer<A, n: Nat> {
@@ -37,7 +37,9 @@ namespace Buffer<A, n: Nat> {
 fn Buffer::new<A, n: ℕ>() → Buffer<A, n> { Buffer { items: [], fits: by omega } }
 
 // Full from the start, with `n` times `x`.
-fn Buffer::filled<A, n: ℕ>(x: A) → Buffer<A, n> { Buffer { items: List::replicate(n, x), fits: List::replicate_fits(n, x) } }
+fn Buffer::filled<A, n: ℕ>(x: A) → Buffer<A, n> {
+    Buffer { items: List::replicate(n, x), fits: List::replicate_fits(n, x) }
+}
 
 // What `omega` knows about a buffer.
 theorem Buffer::len_at_most<A, n: ℕ>(b: Buffer<A, n>): b.len() <= n { b.fits }
@@ -47,22 +49,31 @@ register omega Buffer::len_at_most;
 // `b[i]` and `b[i] := x`.
 instance<A, n: ℕ, I: Operator::Position> Operator::Index<Buffer<A, n>, I, A> {
     within := λ b i => I.position(i) < b.len(),
-    get := λ b i h => at(b.items, I.position(i), h)
+    get := λ b i h => at(b.items, I.position(i), h),
 }
 
 instance<A, n: ℕ, I: Operator::Position> Operator::Store<Buffer<A, n>, I, A> {
     room := λ b i => I.position(i) < b.len(),
-    put := λ b i x h => Buffer { items: put_at(b.items, I.position(i), x, h), fits: List::put_at_fits(b.items, x, h, b.fits) }
+    put := λ b i x h => Buffer { items: put_at(b.items, I.position(i), x, h), fits: List::put_at_fits(b.items, x, h, b.fits) },
 }
 
 // # What each operation does
-theorem Buffer::ext<A, n: ℕ>({ b, c: Buffer<A, n> }, same: b.items = c.items): b = c { List::with_fits(Buffer::mk<A, n>, same, b.fits, c.fits) }
 
-theorem Buffer::items_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.items = was.items ++ [x] { Refl() }
+theorem Buffer::ext<A, n: ℕ>({ b, c: Buffer<A, n> }, same: b.items = c.items): b = c {
+    List::with_fits(Buffer::mk<A, n>, same, b.fits, c.fits)
+}
 
-theorem Buffer::len_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.len() = was.len() + 1 { len_append(b.items, [x]) }
+theorem Buffer::items_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.items = was.items ++ [x] {
+    Refl()
+}
 
-theorem Buffer::get_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n, i: ℕ): let was := b; b.push(x); b.get(i) = if i = was.len() { Some(x) } else { was.get(i) } { List::nth_append_last(b.items, x, i) }
+theorem Buffer::len_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); b.len() = was.len() + 1 {
+    len_append(b.items, [x])
+}
+
+theorem Buffer::get_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n, i: ℕ): let was := b; b.push(x); b.get(i) = if i = was.len() { Some(x) } else { was.get(i) } {
+    List::nth_append_last(b.items, x, i)
+}
 
 // `pop` gives back what was pushed last, and leaves the buffer from before.
 theorem Buffer::pop_push<A, n: ℕ>(b: Buffer<A, n>, x: A, room: b.len() < n): let was := b; b.push(x); let last := b.pop(); last = Some(x) ∧ b = was {
@@ -76,4 +87,6 @@ theorem Buffer::get_set<A, n: ℕ>(b: Buffer<A, n>, i: ℕ, x: A, h: i < b.len()
     b.get(j) = if j = i { Some(x) } else { was.get(j) }
 } { List::nth_replace(b.items, x, i, j, h) }
 
-theorem Buffer::get_at<A, n: ℕ>(b: Buffer<A, n>, i: ℕ, h: i < b.len()): b.get(i) = Some(b[i]) { read_index(b.items, i, _).found }
+theorem Buffer::get_at<A, n: ℕ>(b: Buffer<A, n>, i: ℕ, h: i < b.len()): b.get(i) = Some(b[i]) {
+    read_index(b.items, i, _).found
+}

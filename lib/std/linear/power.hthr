@@ -15,21 +15,28 @@ theorem Matrix::pow_fast<K: Semiring + Short>({ n: ℕ }, A: Matrix<K, n, n>, k:
     Nat::strong_induction(claim, ?step, k, A);
     ?step := λ k smaller A => {
         rw(Matrix::fast_pow_eq(A, k));
-        if none: k = 0 { by rw(none) } else {
-            have half: (A * A).short() ^ (k / 2) ≈ (A * A).short().fast_pow(k / 2) := smaller(k / 2, by omega, (A * A).short());
+        if none: k = 0 {
+            by rw(none)
+        } else {
+            have half: (A * A).short() ^ (k / 2) ≈ (A * A).short().fast_pow(k / 2) :=
+                smaller(k / 2, by omega, (A * A).short());
             rw(Matrix::short_same, -half, Matrix::short_same);
             calc {
                 A ^ k ≈ A ^ (k / 2 * 2 + k % 2) := by rw(div_mul_add_mod(k, 2)),
-                ≈ A ^ (k / 2 * 2) * A ^ (k % 2) := Semiring::pow_add(A, k / 2 * 2, k % 2),
-                ≈ (A ^ 2) ^ (k / 2) * A ^ (k % 2) := by rw(Semiring::pow_mul(A, k / 2, 2)),
-                ≈ (A * A) ^ (k / 2) * A ^ (k % 2) := by rw(Semiring::pow_two(A)),
+                _ ≈ A ^ (k / 2 * 2) * A ^ (k % 2) := Semiring::pow_add(A, k / 2 * 2, k % 2),
+                _ ≈ (A ^ 2) ^ (k / 2) * A ^ (k % 2) := by rw(Semiring::pow_mul(A, k / 2, 2)),
+                _ ≈ (A * A) ^ (k / 2) * A ^ (k % 2) := by rw(Semiring::pow_two(A)),
             }
         }
     };
 }
 
 // What one step doesn't change, no number of steps does.
-theorem Matrix::pow_fixed<K: Semiring>({ n: ℕ }, A: Matrix<K, n, n>, x: Vector<K, n>, stays: A * x ≈ x, k: ℕ): A ^ k * x ≈ x {
+theorem Matrix::pow_fixed<K: Semiring>(
+    { n: ℕ }, A: Matrix<K, n, n>, x: Vector<K, n>,
+    stays: A * x ≈ x,
+    k: ℕ,
+): A ^ k * x ≈ x {
     match k {
         0 => Matrix::identity_apply(x),
         k + 1 with (before) => {
@@ -48,4 +55,6 @@ fn Matrix::example_fibonacci → Matrix<ℕ, 2, 2> { [[1, 1], [1, 0]] }
 
 theorem Matrix::example_hundredth: Matrix::example_fibonacci.fast_pow(100).rows()
     = [[573147844013817084101, 354224848179261915075], [354224848179261915075, 218922995834555169026]]
-{ Refl() }
+{
+    Refl()
+}

@@ -15,7 +15,7 @@
 // Nothing makes `Erased<A>` opaque to proofs: `g.value` is an ordinary
 // field, and a theorem about a function that takes one reads it freely.
 struct Erased<A> {
-    value: A
+    value: A,
 }
 
 // The value a function threads unchanged, as erased state is: a method

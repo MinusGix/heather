@@ -53,7 +53,13 @@ fn sieve::native → Native(sieve) { by read }
 
 namespace Native {
     // A step of `i` fits between `j` and `n` once less after it.
-    theorem crossing_goes_on(i, j, n: u64, { d: ℕ }, step: d = i.toNat(), some: 1 < i, inside: j < n, room: i < n - j): (n.toNat() - (j + i).toNat()) / d < (n.toNat() - j.toNat()) / d {
+    theorem crossing_goes_on(
+        i, j, n: u64, { d: ℕ },
+        step: d = i.toNat(),
+        some: 1 < i,
+        inside: j < n,
+        room: i < n - j,
+    ): (n.toNat() - (j + i).toNat()) / d < (n.toNat() - j.toNat()) / d {
         have left: n.toNat() - (j + i).toNat() = n.toNat() - j.toNat() - d := by omega;
         rw(left);
         Nat::div_sub_lt(by omega, by omega)
@@ -61,7 +67,11 @@ namespace Native {
 
     theorem after_two(i: u64, some: 1 < i): i.toNat() - 2 + 2 = i.toNat() { by omega }
 
-    theorem next_number(i, n: u64, some: 1 < i, below: i < n): i.toNat() - 2 < (i + 1).toNat() - 2 ∧ (i + 1).toNat() - 2 <= n.toNat() { ⟨by omega, by omega⟩ }
+    theorem next_number(i, n: u64, some: 1 < i, below: i < n):
+        i.toNat() - 2 < (i + 1).toNat() - 2 ∧ (i + 1).toNat() - 2 <= n.toNat()
+    {
+        ⟨by omega, by omega⟩
+    }
 
     // The number of steps for `i` is `n / i`, and `i` is `r + 2` in round `r`.
     theorem crossed_out(n, m: ℕ): ∑ r < m, 5 * (n / (r + 2)) + 13 <= 5 * (∑ r < m, n / Succ(r)) + 13 * m {
@@ -69,7 +79,8 @@ namespace Native {
             0 => le_refl(0),
             k + 1 with (ih) => {
                 let fewer: n / (k + 2) <= n / Succ(k) := Nat::div_anti(n, by omega, by omega);
-                let left: ∑ r < Succ(k), 5 * (n / (r + 2)) + 13 = (∑ r < k, 5 * (n / (r + 2)) + 13) + (5 * (n / (k + 2)) + 13) := Refl();
+                let left: ∑ r < Succ(k), 5 * (n / (r + 2)) + 13 = (∑ r < k, 5 * (n / (r + 2)) + 13) + (5 * (n / (k + 2)) + 13) :=
+                    Refl();
                 let right: ∑ r < Succ(k), n / Succ(r) = (∑ r < k, n / Succ(r)) + n / Succ(k) := Refl();
                 by omega
             },
@@ -86,12 +97,15 @@ namespace Native {
     theorem sieve_time: sieve::native.time_le(operations, λ xs n _ => (5 * n.toNat().log2() + 18) * n.toNat() + 5) {
         sieve::native.time_by(λ xs _ n _ _ => Account {
             says: each(n.toNat(), λ _ i => i.toNat() - 2, λ r => rounds(n.toNat() / (r + 2), λ _ j => (n.toNat() - j.toNat()) / (r + 2), done), done),
-            holds: λ _ _ => ⟨(by omega: 0 <= n.toNat()), λ _ i some => ⟨λ below => {
-                let some := is_below(some);
-                let next := next_number(i, n, some, is_below((Bool::and_true_split(_, _, below)).left));
-                have step: i.toNat() - 2 + 2 = i.toNat() := after_two(i, some);
-                ⟨λ _ => ⟨Nat::div_mono(_, sub_le(_, _)), λ _ j inside => ⟨λ room => crossing_goes_on(i, j, n, step, some, is_below(inside), is_below(room)), λ _ _ => next⟩⟩, λ _ => next⟩
-            }, λ _ => ()⟩⟩,
+            holds: λ _ _ => ⟨(by omega: 0 <= n.toNat()), λ _ i some => ⟨
+                λ below => {
+                    let some := is_below(some);
+                    let next := next_number(i, n, some, is_below(Bool::and_true_split(_, _, below).left));
+                    have step: i.toNat() - 2 + 2 = i.toNat() := after_two(i, some);
+                    ⟨λ _ => ⟨Nat::div_mono(_, sub_le(_, _)), λ _ j inside => ⟨λ room => crossing_goes_on(i, j, n, step, some, is_below(inside), is_below(room)), λ _ _ => next⟩⟩, λ _ => next⟩
+                },
+                λ _ => (),
+            ⟩⟩,
             bound: sieve_bound(n.toNat())
         })
     }

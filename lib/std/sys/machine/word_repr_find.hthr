@@ -18,18 +18,24 @@ struct ReprResolver {
 struct ReprHit {
     entry: WordReprEntry,
     g: ℕ,
-    ty: ℕ
+    ty: ℕ,
 }
 
 struct PackedHit {
     entry: PackedReprEntry,
     g: ℕ,
-    ty: ℕ
+    ty: ℕ,
 }
 
 // A WordRepr<T>(w) or PackedRepr<T>(w) has T as its first argument.
 // A missing or ill-typed declaration leaves later entries eligible.
-fn registered_hit_in<E, H>(host: ReprResolver, es: List<E>, hw: ℕ, repr: E → String, hit: E → ℕ → ℕ → H) → Tac<Option<H>> {
+fn registered_hit_in<E, H>(
+    host: ReprResolver,
+    es: List<E>,
+    hw: ℕ,
+    repr: E → String,
+    hit: E → ℕ → ℕ → H,
+) → Tac<Option<H>> {
     match es {
         [] => Pure(None),
         [en, ..rest] with (more) => match host.lookup(repr(en)) {
@@ -54,7 +60,12 @@ fn registered_hit_in<E, H>(host: ReprResolver, es: List<E>, hw: ℕ, repr: E →
 
 // Share the search order between total and packed representations.
 // An empty registry needs no requests.
-fn registered_hit<E, H>(es: List<E>, th: ℕ, carried: List<E> → ℕ → Tac<List<E>>, search: List<E> → ℕ → Tac<Option<H>>) → Tac<Option<H>> {
+fn registered_hit<E, H>(
+    es: List<E>,
+    th: ℕ,
+    carried: List<E> → ℕ → Tac<List<E>>,
+    search: List<E> → ℕ → Tac<Option<H>>,
+) → Tac<Option<H>> {
     match es {
         [] => Pure(None),
         [_, .._] => Ask<Option<H>>(Whnf(th), λ(reply: Option<ℕ>) => match reply {
@@ -78,18 +89,34 @@ fn term_registered<E, H>(es: List<E>, h: ℕ, find_type: List<E> → ℕ → Tac
     }
 }
 
-fn repr_hit_in(host: ReprResolver, es: List<WordReprEntry>, hw: ℕ) → Tac<Option<ReprHit>> { registered_hit_in<WordReprEntry, ReprHit>(host, es, hw, λ e => e.repr, λ e g ty => ReprHit::mk(e, g, ty)) }
+fn repr_hit_in(host: ReprResolver, es: List<WordReprEntry>, hw: ℕ) → Tac<Option<ReprHit>> {
+    registered_hit_in<WordReprEntry, ReprHit>(host, es, hw, λ e => e.repr, λ e g ty => ReprHit::mk(e, g, ty))
+}
 
-fn repr_carried(host: ReprResolver, es: List<WordReprEntry>, tg: ℕ) → Tac<List<WordReprEntry>> { Pure(es.filter(λ(e: WordReprEntry) => id_matches(tg, host.lookup(e.carrier)))) }
+fn repr_carried(host: ReprResolver, es: List<WordReprEntry>, tg: ℕ) → Tac<List<WordReprEntry>> {
+    Pure(es.filter(λ(e: WordReprEntry) => id_matches(tg, host.lookup(e.carrier))))
+}
 
-fn repr_hit(host: ReprResolver, es: List<WordReprEntry>, th: ℕ) → Tac<Option<ReprHit>> { registered_hit(es, th, repr_carried(host), repr_hit_in(host)) }
+fn repr_hit(host: ReprResolver, es: List<WordReprEntry>, th: ℕ) → Tac<Option<ReprHit>> {
+    registered_hit(es, th, repr_carried(host), repr_hit_in(host))
+}
 
-fn term_repr(host: ReprResolver, es: List<WordReprEntry>, h: ℕ) → Tac<Option<ReprHit>> { term_registered(es, h, repr_hit(host)) }
+fn term_repr(host: ReprResolver, es: List<WordReprEntry>, h: ℕ) → Tac<Option<ReprHit>> {
+    term_registered(es, h, repr_hit(host))
+}
 
-fn packed_hit_in(host: ReprResolver, es: List<PackedReprEntry>, hw: ℕ) → Tac<Option<PackedHit>> { registered_hit_in<PackedReprEntry, PackedHit>(host, es, hw, λ e => e.repr, λ e g ty => PackedHit::mk(e, g, ty)) }
+fn packed_hit_in(host: ReprResolver, es: List<PackedReprEntry>, hw: ℕ) → Tac<Option<PackedHit>> {
+    registered_hit_in<PackedReprEntry, PackedHit>(host, es, hw, λ e => e.repr, λ e g ty => PackedHit::mk(e, g, ty))
+}
 
-fn packed_carried(host: ReprResolver, es: List<PackedReprEntry>, tg: ℕ) → Tac<List<PackedReprEntry>> { Pure(es.filter(λ(e: PackedReprEntry) => id_matches(tg, host.lookup(e.carrier)))) }
+fn packed_carried(host: ReprResolver, es: List<PackedReprEntry>, tg: ℕ) → Tac<List<PackedReprEntry>> {
+    Pure(es.filter(λ(e: PackedReprEntry) => id_matches(tg, host.lookup(e.carrier))))
+}
 
-fn packed_hit(host: ReprResolver, es: List<PackedReprEntry>, th: ℕ) → Tac<Option<PackedHit>> { registered_hit(es, th, packed_carried(host), packed_hit_in(host)) }
+fn packed_hit(host: ReprResolver, es: List<PackedReprEntry>, th: ℕ) → Tac<Option<PackedHit>> {
+    registered_hit(es, th, packed_carried(host), packed_hit_in(host))
+}
 
-fn term_packed(host: ReprResolver, es: List<PackedReprEntry>, h: ℕ) → Tac<Option<PackedHit>> { term_registered(es, h, packed_hit(host)) }
+fn term_packed(host: ReprResolver, es: List<PackedReprEntry>, h: ℕ) → Tac<Option<PackedHit>> {
+    term_registered(es, h, packed_hit(host))
+}

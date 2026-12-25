@@ -83,4 +83,6 @@ struct MonoNatNames {
 
 fn mono_nat_order(n: MonoNatNames) → MonoEntry { MonoOrder(n.le, n.lt, n.reflexive, n.weaken, None) }
 
-fn mono_nat_rules(n: MonoNatNames) → MonoEntry { MonoRules(n.le, [mono_law(false, n.plus, [1], n.add_l), mono_law(false, n.plus, [0], n.add_r), mono_law(false, n.plus, [0, 1], n.add_both), mono_law(false, n.times, [1], n.mul_l), mono_law(false, n.times, [0], n.mul_r), mono_law(false, n.times, [0, 1], n.mul_both), mono_law(false, n.power, [1], n.pow_r)], []) }
+fn mono_nat_rules(n: MonoNatNames) → MonoEntry {
+    MonoRules(n.le, [mono_law(false, n.plus, [1], n.add_l), mono_law(false, n.plus, [0], n.add_r), mono_law(false, n.plus, [0, 1], n.add_both), mono_law(false, n.times, [1], n.mul_l), mono_law(false, n.times, [0], n.mul_r), mono_law(false, n.times, [0, 1], n.mul_both), mono_law(false, n.power, [1], n.pow_r)], [])
+}

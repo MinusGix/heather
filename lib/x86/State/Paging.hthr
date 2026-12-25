@@ -20,7 +20,7 @@ record Paging {
     pkru: Bits(32),
     pkrs: Bits(32),
     inGuest: Bool,
-    guest: GuestSpace
+    guest: GuestSpace,
 }
 
 namespace Paging {
@@ -40,7 +40,7 @@ namespace Paging {
     fn usesNpt(r: Paging) → Bool {
         match r.nested() {
             Some(npt(_, _)) => true,
-            _ => false
+            _ => false,
         }
     }
 }

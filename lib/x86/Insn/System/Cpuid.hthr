@@ -26,17 +26,29 @@ import x86::Std::List::{ List::filter, List::foldl };
 
 namespace Cpuid {
     // The leaves that ignore ECX, which are read at subleaf 0. SDM 1 21.3, APM 3 Appendix E.
-    fn wholeLeaves → List<ℕ> { [0, 1, 2, 3, 5, 6, 9, 0xA, 0x15, 0x16, 0x19, 0x1C] ++ List::map(λ i => 0x80000000 + i, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xA, 0x19, 0x1A, 0x1B, 0x1C, 0x1E, 0x1F, 0x21, 0x22, 0x23, 0x25]) }
+    fn wholeLeaves → List<ℕ> {
+        [0, 1, 2, 3, 5, 6, 9, 0xA, 0x15, 0x16, 0x19, 0x1C] ++ List::map(λ i => 0x80000000 + i, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0xA, 0x19, 0x1A, 0x1B, 0x1C, 0x1E, 0x1F, 0x21, 0x22, 0x23, 0x25])
+    }
 
     fn subleafFor(leaf, ecx: ℕ) → ℕ { if wholeLeaves.contains(leaf) { 0 } else { ecx } }
 
     // Three feature bits and the sizes of save areas follow the current state.
     fn cpuidDynamic(c: CpuModel, r: Regs, leaf, subleaf: ℕ) → CpuidResult {
         let x := c.cpuid(leaf, subleaf);
-        if beq(leaf, Feature::osxsave.leaf) { x with { ecx = x.ecx.setBit(Feature::osxsave.bit, r.cr4.osxsave) } } else if beq(leaf, Feature::ospke.leaf) && beq(subleaf, Feature::ospke.subleaf) { x with { ecx = x.ecx.setBit(Feature::ospke.bit, r.cr4.pke) } } else if beq(leaf, Feature::aesKeyLocker.leaf) && (! r.cr4.kl) { x.without(Feature::aesKeyLocker) } else if beq(leaf, XsaveOffsets::saveLeaf) && beq(subleaf, 0) && c.has(Feature::xsave) { x with { ebx = Bits::ofNat(32, XsaveFormat::standard.extent(c, r.xcr0.toBits())) } } else if beq(leaf, XsaveOffsets::saveLeaf) && beq(subleaf, 1) && (c.reports(Feature::xsavec) || c.reports(Feature::xsaves)) {
+        if beq(leaf, Feature::osxsave.leaf) {
+            x with { ecx = x.ecx.setBit(Feature::osxsave.bit, r.cr4.osxsave) }
+        } else if beq(leaf, Feature::ospke.leaf) && beq(subleaf, Feature::ospke.subleaf) {
+            x with { ecx = x.ecx.setBit(Feature::ospke.bit, r.cr4.pke) }
+        } else if beq(leaf, Feature::aesKeyLocker.leaf) && (! r.cr4.kl) {
+            x.without(Feature::aesKeyLocker)
+        } else if beq(leaf, XsaveOffsets::saveLeaf) && beq(subleaf, 0) && c.has(Feature::xsave) {
+            x with { ebx = Bits::ofNat(32, XsaveFormat::standard.extent(c, r.xcr0.toBits())) }
+        } else if beq(leaf, XsaveOffsets::saveLeaf) && beq(subleaf, 1) && (c.reports(Feature::xsavec) || c.reports(Feature::xsaves)) {
             let enabled := r.xcr0.toBits() | r.xss;
             x with { ebx = Bits::ofNat(32, XsaveFormat::compacted(enabled).extent(c, enabled)) }
-        } else { x }
+        } else {
+            x
+        }
     }
 
     fn hiddenIn(leaf, subleaf: ℕ, x: MsrSwitch × List<Feature>) → Sem(List<Feature>) {
@@ -48,7 +60,8 @@ namespace Cpuid {
     // A hypervisor may report SYSCALL in any mode.
     fn hiddenByMode(leaf: ℕ) → Sem(List<Feature>) {
         let c <- Sem::cpu;
-        let hides := beq(leaf, Feature::syscall.leaf) && c.hasQuirk(Quirk::syscallBitNeeds64) && (! Regs::in64BitMode((<- Sem::regs)));
+        let hides :=
+            beq(leaf, Feature::syscall.leaf) && c.hasQuirk(Quirk::syscallBitNeeds64) && (! Regs::in64BitMode((<- Sem::regs)));
         if ! hides { Sem::pure([]) } else if c.has(Feature::hypervisor) { Sem::anyOf([], [[Feature::syscall]]) } else { Sem::pure([Feature::syscall]) }
     }
 
@@ -63,7 +76,8 @@ namespace Cpuid {
         let c <- Sem::cpu;
         let last <- shownLeaf(top, ecx);
         let native := (! removed) && (! c.has(Feature::hypervisor));
-        let part: ℕ → Bits(32) → Sem(Bits(32)) := λ k x => { Sem::pure((<- Sem::undefinedResult(ChipResult::leafBeyond, 32))([native.toNat(), x.toNat(), leaf, ecx, k, top])) };
+        let part: ℕ → Bits(32) → Sem(Bits(32)) :=
+            λ k x => { Sem::pure((<- Sem::undefinedResult(ChipResult::leafBeyond, 32))([native.toNat(), x.toNat(), leaf, ecx, k, top])) };
         Sem::pure(CpuidResult(eax = (<- part(0, last.eax)), ebx = (<- part(1, last.ebx)), ecx = (<- part(2, last.ecx)), edx = (<- part(3, last.edx))))
     }
 

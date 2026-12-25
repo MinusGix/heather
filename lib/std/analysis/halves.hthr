@@ -14,20 +14,16 @@ theorem of_nat_lt_two_pow<K: OrderedField>(n: ℕ): K.of_nat(n) + 1 <= 2 ^ n {
 }
 
 theorem halve_until<K: OrderedField>(
-    { d: K → Sort },
-    R: K → K → Sort,
-    { t: K },
+    { d: K → Sort }, R: K → K → Sort, { t: K },
     cv: Convex(d),
     short: ∀ x, y: K, d(x) → d(y) → x <= y → y - x <= t → R(x, y),
     join: ∀ x, y: K, d(x) → d(y) → x <= y → R(x, mid(x, y)) → R(mid(x, y), y) → R(x, y),
-    n: ℕ,
-    { x, y: K },
+    n: ℕ, { x, y: K },
     dx: d(x),
     dy: d(y),
     xy: x <= y,
     width: y - x <= 2 ^ n * t,
-): R(x, y)
-{
+): R(x, y) {
     match n generalizing (x, y, dx, dy, xy, width) {
         0 => short(x, y, dx, dy, xy, by linarith),
         m + 1 with (ih) => {
@@ -40,19 +36,15 @@ theorem halve_until<K: OrderedField>(
 }
 
 theorem by_halves<K: OrderedField + Archimedean>(
-    { d: K → Sort },
-    R: K → K → Sort,
-    { t: K },
-    ht: 0 < t,
-    cv: Convex(d),
+    { d: K → Sort }, R: K → K → Sort, { t: K },
+    ht: 0 < t, cv: Convex(d),
     short: ∀ x, y: K, d(x) → d(y) → x <= y → y - x <= t → R(x, y),
     join: ∀ x, y: K, d(x) → d(y) → x <= y → R(x, mid(x, y)) → R(mid(x, y), y) → R(x, y),
     { x, y: K },
     dx: d(x),
     dy: d(y),
     xy: x <= y,
-): R(x, y)
-{
+): R(x, y) {
     let ⟨n, hn⟩ := K.below_nat((y - x) / t);
     have few: (y - x) / t <= 2 ^ n := by linarith(of_nat_lt_two_pow<K>(n));
     have all: (y - x) / t * t ≈ y - x := by ring;

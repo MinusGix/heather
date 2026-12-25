@@ -4,32 +4,51 @@ import std::num::nat::{ div, mod, mul };
 import self::shows;
 
 namespace Native {
-    theorem byte_place(k, b, n: ℕ, h: k < n * b): div(k, b) < n { div_lt_of_lt_mul(k, b, n, eq_subst_r(λ(m: ℕ) => k < m, mul_comm(n, b), h)) }
+    theorem byte_place(k, b, n: ℕ, h: k < n * b): div(k, b) < n {
+        div_lt_of_lt_mul(k, b, n, eq_subst_r(λ(m: ℕ) => k < m, mul_comm(n, b), h))
+    }
 
-    theorem byte_parts(k, b: ℕ): b * div(k, b) + mod(k, b) = k { map_eq(λ(m: ℕ) => m + mod(k, b), _, _, mul_comm(b, div(k, b))).trans(div_mul_add_mod(k, b)) }
+    theorem byte_parts(k, b: ℕ): b * div(k, b) + mod(k, b) = k {
+        map_eq(λ(m: ℕ) => m + mod(k, b), _, _, mul_comm(b, div(k, b))).trans(div_mul_add_mod(k, b))
+    }
 
-    theorem item_end(b, n, i: ℕ, h: i < n): b * i + b <= n * b { eq_subst_r(λ(m: ℕ) => m <= n * b, mul_comm(Succ(i), b).trans(mul_succ(b, i).trans(add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h)) }
+    theorem item_end(b, n, i: ℕ, h: i < n): b * i + b <= n * b {
+        eq_subst_r(λ(m: ℕ) => m <= n * b, mul_comm(Succ(i), b).trans(mul_succ(b, i).trans(add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h))
+    }
 
     theorem some_bytes(w: Width): 0 < bytes_of(w) {
         match w {
             w8 => by omega,
             w16 => by omega,
             w32 => by omega,
-            w64 => by omega
+            w64 => by omega,
         }
     }
 
     // An address among the bytes of a buffer is in one of its items.
-    theorem in_item(w: Width, p: Bits(64), n: ℕ, a: Linear, h: Range::mk(p, n * bytes_of(w)).Has(a)): element(w, p, div(a.sub(p).toNat(), bytes_of(w))).Has(a) {
+    theorem in_item(
+        w: Width, p: Bits(64), n: ℕ, a: Linear,
+        h: Range::mk(p, n * bytes_of(w)).Has(a),
+    ): element(w, p, div(a.sub(p).toNat(), bytes_of(w))).Has(a) {
         let b := bytes_of(w);
         let k := a.sub(p).toNat();
         let start_ := p.add(BitVec::ofNat(b * div(k, b)));
-        have there: start_.add(BitVec::ofNat(mod(k, b))) = a := Linear::plus_plus(p, b * div(k, b), mod(k, b)).trans(map_eq(λ(m: ℕ) => p.add(BitVec::ofNat(m)), _, _, byte_parts(k, b)).trans(Linear::reach(p, a)));
+        have there: start_.add(BitVec::ofNat(mod(k, b))) = a :=
+            Linear::plus_plus(p, b * div(k, b), mod(k, b)).trans(map_eq(λ(m: ℕ) => p.add(BitVec::ofNat(m)), _, _, byte_parts(k, b)).trans(Linear::reach(p, a)));
         eq_subst_r(λ(a: Linear) => element(w, p, div(k, b)).Has(a), there, Range::at(start_, b, mod(k, b), mod_lt(k, b, some_bytes(w))))
     }
 
     // And every item is among them.
-    theorem item_in(w: Width, p: Bits(64), n, i: ℕ, below: i < n): element(w, p, i).Inside(Range::mk(p, n * bytes_of(w))) { Range::part(p, n * bytes_of(w), bytes_of(w) * i, bytes_of(w), item_end(bytes_of(w), n, i, below)) }
+    theorem item_in(w: Width, p: Bits(64), n, i: ℕ, below: i < n):
+        element(w, p, i).Inside(Range::mk(p, n * bytes_of(w)))
+    {
+        Range::part(p, n * bytes_of(w), bytes_of(w) * i, bytes_of(w), item_end(bytes_of(w), n, i, below))
+    }
 
-    theorem bytes_inside(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Range::mk(p, xs.len() * bytes_of(w)).Inside(r) { λ a in_ => h.inside(_, byte_place(_, _, _, in_), a, in_item(w, p, xs.len(), a, in_)) }
+    theorem bytes_inside(
+        w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>,
+        h: Lies(w, m, r, p, xs),
+    ): Range::mk(p, xs.len() * bytes_of(w)).Inside(r) {
+        λ a in_ => h.inside(_, byte_place(_, _, _, in_), a, in_item(w, p, xs.len(), a, in_))
+    }
 }

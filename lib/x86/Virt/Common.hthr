@@ -26,7 +26,7 @@ inductive ActivityState {
     active,
     halted,
     shutdown,
-    waitForSipi
+    waitForSipi,
 }
 
 namespace ActivityState {
@@ -35,13 +35,13 @@ namespace ActivityState {
             active => 0,
             halted => 1,
             shutdown => 2,
-            waitForSipi => 3
+            waitForSipi => 3,
         }
     }
 }
 
 instance DecidableEq<ActivityState> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 namespace ActivityState {
@@ -52,7 +52,7 @@ namespace ActivityState {
             Some(shutdown) => ActivityState::shutdown,
             Some(waitForSipi) => ActivityState::waitForSipi,
             Some(waiting(_)) => ActivityState::active,
-            None => ActivityState::active
+            None => ActivityState::active,
         }
     }
 
@@ -62,7 +62,7 @@ namespace ActivityState {
             active => Exit::resume,
             halted => Exit::stop(Stop::halted),
             shutdown => Exit::stop(Stop::shutdown),
-            waitForSipi => Exit::stop(Stop::waitForSipi)
+            waitForSipi => Exit::stop(Stop::waitForSipi),
         }
     }
 }
@@ -112,13 +112,14 @@ namespace Virt {
     fn orAny(x: Option<Bits(64)>) → Sem(Bits(64)) {
         match x {
             Some(x) => Sem::pure(x),
-            None => Sem::anyBits(64)
+            None => Sem::anyBits(64),
         }
     }
 
     fn eventWord(kind: EventKind, e: Interrupt) → Sem(EventWord) {
         let code <- if Regs::inRealMode((<- Sem::regs)) { Sem::pure(None) } else { Delivery::errorCode(e) };
-        let low := Bits::ofFlags(32, [(11, code.isSome()), (31, true)]) | Bits::zext(32, Bits::ofNat(3, kind.number()).append(e.vector()));
+        let low :=
+            Bits::ofFlags(32, [(11, code.isSome()), (31, true)]) | Bits::zext(32, Bits::ofNat(3, kind.number()).append(e.vector()));
         let word: Bits(64) := Bits::zext(32, (<- orAny(code))).append(low);
         Sem::pure(word)
     }
@@ -142,8 +143,10 @@ namespace Virt {
         readsFirst: Option<Bool>,
         // The end of the instruction that faults.
         next: Option<Bits(64)>,
-        apicWrite: Option<ℕ>
+        apicWrite: Option<ℕ>,
     }
 
-    fn ExitContext_start(a: ActivityState) → ExitContext { ExitContext(event = None, began = a, activity = a, lockedBus = false, userInterrupt = false, readsFirst = None, next = None, apicWrite = None) }
+    fn ExitContext_start(a: ActivityState) → ExitContext {
+        ExitContext(event = None, began = a, activity = a, lockedBus = false, userInterrupt = false, readsFirst = None, next = None, apicWrite = None)
+    }
 }

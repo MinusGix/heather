@@ -25,7 +25,7 @@ namespace Native {
     // A piece, and whether it is in no loop inside the one that we look at.
     struct Item {
         id: ℕ,
-        own: Bool
+        own: Bool,
     }
 
     fn goes_to<I, C>(ps: List<Piece<I, C>>, id: ℕ) → List<Goto> {
@@ -33,29 +33,29 @@ namespace Native {
             None => [],
             Some(p) => match p.last {
                 on(to) => [to],
-                fork(_, yes, no) => [yes, no]
-            }
+                fork(_, yes, no) => [yes, no],
+            },
         }
     }
 
     fn has_number(ns: List<ℕ>, n: ℕ) → Bool {
         match ns {
             [] => false,
-            [m, .._] with (rest) => way(same(m, n), true, rest)
+            [m, .._] with (rest) => way(same(m, n), true, rest),
         }
     }
 
     fn is_among(ns: List<ℕ>, s: Goto) → Bool {
         match s {
             piece(n) => has_number(ns, n),
-            out(_) => false
+            out(_) => false,
         }
     }
 
     fn any_among(ns: List<ℕ>, to: List<Goto>) → Bool {
         match to {
             [] => false,
-            [s, .._] with (rest) => way(is_among(ns, s), true, rest)
+            [s, .._] with (rest) => way(is_among(ns, s), true, rest),
         }
     }
 
@@ -67,7 +67,7 @@ namespace Native {
             [x, .._] with (rest) => λ known => {
                 let now := rest(known);
                 way(any_among(now, goes_to(ps, x.id)), [x.id, ..now], now)
-            }
+            },
         }
     }
 
@@ -75,7 +75,8 @@ namespace Native {
     fn only(among: Bool, ns: List<ℕ>, items: List<Item>) → List<Item> {
         match items {
             [] => [],
-            [x, .._] with (rest) => way(has_number(ns, x.id), way(among, [x, ..rest], rest), way(among, rest, [x, ..rest]))
+            [x, .._] with (rest) =>
+                way(has_number(ns, x.id), way(among, [x, ..rest], rest), way(among, rest, [x, ..rest])),
         }
     }
 
@@ -85,8 +86,8 @@ namespace Native {
             None => false,
             Some(p) => match p.last {
                 on(_) => false,
-                fork(_, yes, no) => way(is_among(stay, yes), way(is_among(stay, no), false, true), is_among(stay, no))
-            }
+                fork(_, yes, no) => way(is_among(stay, yes), way(is_among(stay, no), false, true), is_among(stay, no)),
+            },
         }
     }
 
@@ -96,8 +97,8 @@ namespace Native {
             [] => None,
             [x, ..more] with (rest) => way(way(x.own, parts_ways(ps, stay, x.id), false), Some(([x], more)), match rest {
                 None => None,
-                Some(p) => Some(([x, ..p.fst], p.snd))
-            })
+                Some(p) => Some(([x, ..p.fst], p.snd)),
+            }),
         }
     }
 
@@ -107,8 +108,8 @@ namespace Native {
             None => false,
             Some(p) => match p.last {
                 on(to) => same_spot(to, Goto::piece(head)),
-                fork(_, _, _) => false
-            }
+                fork(_, _, _) => false,
+            },
         }
     }
 
@@ -118,8 +119,8 @@ namespace Native {
             [] => false,
             [x, ..more] with (rest) => match more {
                 [] => goes_back(ps, head, x.id),
-                [_, .._] => rest
-            }
+                [_, .._] => rest,
+            },
         }
     }
 
@@ -129,8 +130,8 @@ namespace Native {
             [] => 0,
             [x, .._] with (rest) => match ps.get(x.id) {
                 None => rest,
-                Some(p) => Succ(p.ins.len() + rest)
-            }
+                Some(p) => Succ(p.ins.len() + rest),
+            },
         }
     }
 
@@ -146,8 +147,8 @@ namespace Native {
             [] => [],
             [x, ..more] with (rest) => match more {
                 [] => [x],
-                [_, .._] => [x, ..way(goes_back(ps, head, x.id), test ++ rest, rest)]
-            }
+                [_, .._] => [x, ..way(goes_back(ps, head, x.id), test ++ rest, rest)],
+            },
         }
     }
 
@@ -158,31 +159,35 @@ namespace Native {
         let round := only(true, stay, items);
         let after := only(false, stay, items);
         let as_is := round ++ after;
-        way(ends_with_jump(ps, head, round), match split_off(ps, stay, round) {
-            None => as_is,
-            Some(p) => match p.snd {
-                [] => as_is,
-                [_, .._] => {
-                    let long := weight(ps, p.fst);
-                    let arms := way(leb(long, repeated_weight), with_tests(ps, head, p.fst, p.snd), p.snd);
-                    let turned := arms ++ p.fst ++ after;
-                    way(leb(long, copied_weight), p.fst ++ turned, turned)
-                }
-            }
-        }, as_is)
+        way(
+            ends_with_jump(ps, head, round),
+            match split_off(ps, stay, round) {
+                None => as_is,
+                Some(p) => match p.snd {
+                    [] => as_is,
+                    [_, .._] => {
+                        let long := weight(ps, p.fst);
+                        let arms := way(leb(long, repeated_weight), with_tests(ps, head, p.fst, p.snd), p.snd);
+                        let turned := arms ++ p.fst ++ after;
+                        way(leb(long, copied_weight), p.fst ++ turned, turned)
+                    },
+                },
+            },
+            as_is,
+        )
     }
 
     fn inside(items: List<Item>) → List<Item> {
         match items {
             [] => [],
-            [x, .._] with (rest) => [Item::mk(x.id, false), ..rest]
+            [x, .._] with (rest) => [Item::mk(x.id, false), ..rest],
         }
     }
 
     fn items_there(o: Option<ℕ>, n: ℕ, items: List<Item>) → List<Item> {
         match o {
             None => [Item::mk(n, true), ..items],
-            Some(_) => []
+            Some(_) => [],
         }
     }
 
@@ -199,14 +204,14 @@ namespace Native {
                 let j := n + more_pieces(a);
                 first(n) ++ items_there(leaves(b), j, then(Succ(j)))
             },
-            repeat(_) with (body) => λ n => inside(loop_order(ps, n, [Item::mk(n, true), ..body(Succ(n))]))
+            repeat(_) with (body) => λ n => inside(loop_order(ps, n, [Item::mk(n, true), ..body(Succ(n))])),
         }
     }
 
     fn numbers_of(items: List<Item>) → List<ℕ> {
         match items {
             [] => [],
-            [x, .._] with (rest) => [x.id, ..rest]
+            [x, .._] with (rest) => [x.id, ..rest],
         }
     }
 

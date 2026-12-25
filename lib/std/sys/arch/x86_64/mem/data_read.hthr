@@ -8,7 +8,9 @@ struct ByteReadAccess<M> {
     read: M → BitVec(64) → Option<BitVec(8)>,
 }
 
-fn read_half<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(16)> { access.read(memory, address).bind(λ(lo: BitVec(8)) => access.read(memory, advance_rip(address, 1)).map(λ(hi: BitVec(8)) => lo.concat(hi))) }
+fn read_half<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(16)> {
+    access.read(memory, address).bind(λ(lo: BitVec(8)) => access.read(memory, advance_rip(address, 1)).map(λ(hi: BitVec(8)) => lo.concat(hi)))
+}
 
 fn load_le32(a, b, c, d: BitVec(8)) → BitVec(32) { a.concat(b).concat(c.concat(d)) }
 
@@ -42,9 +44,23 @@ fn word_of_reads(o0, o1, o2, o3, o4, o5, o6, o7: Option<BitVec(8)>) → Option<B
     }
 }
 
-fn read_word<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(64)> { word_of_reads(access.read(memory, address), access.read(memory, advance_rip(address, 1)), access.read(memory, advance_rip(address, 2)), access.read(memory, advance_rip(address, 3)), access.read(memory, advance_rip(address, 4)), access.read(memory, advance_rip(address, 5)), access.read(memory, advance_rip(address, 6)), access.read(memory, advance_rip(address, 7))) }
+fn read_word<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(64)> {
+    word_of_reads(access.read(memory, address), access.read(memory, advance_rip(address, 1)), access.read(memory, advance_rip(address, 2)), access.read(memory, advance_rip(address, 3)), access.read(memory, advance_rip(address, 4)), access.read(memory, advance_rip(address, 5)), access.read(memory, advance_rip(address, 6)), access.read(memory, advance_rip(address, 7)))
+}
 
-theorem word_of_eight(o0, o1, o2, o3, o4, o5, o6, o7: Option<BitVec(8)>, b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8), e0: o0 = Some(b0), e1: o1 = Some(b1), e2: o2 = Some(b2), e3: o3 = Some(b3), e4: o4 = Some(b4), e5: o5 = Some(b5), e6: o6 = Some(b6), e7: o7 = Some(b7)): word_of_reads(o0, o1, o2, o3, o4, o5, o6, o7) = Some(load_le64(b0, b1, b2, b3, b4, b5, b6, b7)) { by rw(e0, e1, e2, e3, e4, e5, e6, e7) }
+theorem word_of_eight(
+    o0, o1, o2, o3, o4, o5, o6, o7: Option<BitVec(8)>, b0, b1, b2, b3, b4, b5, b6, b7: BitVec(8),
+    e0: o0 = Some(b0),
+    e1: o1 = Some(b1),
+    e2: o2 = Some(b2),
+    e3: o3 = Some(b3),
+    e4: o4 = Some(b4),
+    e5: o5 = Some(b5),
+    e6: o6 = Some(b6),
+    e7: o7 = Some(b7),
+): word_of_reads(o0, o1, o2, o3, o4, o5, o6, o7) = Some(load_le64(b0, b1, b2, b3, b4, b5, b6, b7)) {
+    by rw(e0, e1, e2, e3, e4, e5, e6, e7)
+}
 
 fn dword_of_reads(o0, o1, o2, o3: Option<BitVec(8)>) → Option<BitVec(32)> {
     match o0 {
@@ -62,9 +78,19 @@ fn dword_of_reads(o0, o1, o2, o3: Option<BitVec(8)>) → Option<BitVec(32)> {
     }
 }
 
-fn read_dword<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(32)> { dword_of_reads(access.read(memory, address), access.read(memory, advance_rip(address, 1)), access.read(memory, advance_rip(address, 2)), access.read(memory, advance_rip(address, 3))) }
+fn read_dword<M>(access: ByteReadAccess<M>, memory: M, address: BitVec(64)) → Option<BitVec(32)> {
+    dword_of_reads(access.read(memory, address), access.read(memory, advance_rip(address, 1)), access.read(memory, advance_rip(address, 2)), access.read(memory, advance_rip(address, 3)))
+}
 
-theorem dword_of_four(o0, o1, o2, o3: Option<BitVec(8)>, b0, b1, b2, b3: BitVec(8), e0: o0 = Some(b0), e1: o1 = Some(b1), e2: o2 = Some(b2), e3: o3 = Some(b3)): dword_of_reads(o0, o1, o2, o3) = Some(load_le32(b0, b1, b2, b3)) { by rw(e0, e1, e2, e3) }
+theorem dword_of_four(
+    o0, o1, o2, o3: Option<BitVec(8)>, b0, b1, b2, b3: BitVec(8),
+    e0: o0 = Some(b0),
+    e1: o1 = Some(b1),
+    e2: o2 = Some(b2),
+    e3: o3 = Some(b3),
+): dword_of_reads(o0, o1, o2, o3) = Some(load_le32(b0, b1, b2, b3)) {
+    by rw(e0, e1, e2, e3)
+}
 
 struct ByteLoad {
     destination: Gpr,
@@ -110,19 +136,29 @@ fn mem_ext(r: Gpr) → ℕ { div(r.index(), 8) }
 
 fn mem_rex(prefix: ℕ, base, reg: Gpr) → BitVec(8) { mem_byte(prefix + mul(4, mem_ext(reg)) + mem_ext(base)) }
 
-fn mem_modrm(base, reg: Gpr, displacement: Bool) → BitVec(8) { mem_byte(displacement.select(64, 0) + mul(8, mem_low(reg)) + mem_low(base)) }
+fn mem_modrm(base, reg: Gpr, displacement: Bool) → BitVec(8) {
+    mem_byte(displacement.select(64, 0) + mul(8, mem_low(reg)) + mem_low(base))
+}
 
-fn load_suffix(base, reg: Gpr) → List<BitVec(8)> { [mem_modrm(base, reg, byte_load_displaced(base)), ..byte_load_sib(base).select([mem_byte(36)], []) ++ byte_load_displaced(base).select([mem_byte(0)], [])] }
+fn load_suffix(base, reg: Gpr) → List<BitVec(8)> {
+    [mem_modrm(base, reg, byte_load_displaced(base)), ..byte_load_sib(base).select([mem_byte(36)], []) ++ byte_load_displaced(base).select([mem_byte(0)], [])]
+}
 
-fn movzx_load_bytes(destination, base: Gpr, opcode: BitVec(8)) → List<BitVec(8)> { [mem_rex(72, base, destination), mem_byte(15), opcode] ++ load_suffix(base, destination) }
+fn movzx_load_bytes(destination, base: Gpr, opcode: BitVec(8)) → List<BitVec(8)> {
+    [mem_rex(72, base, destination), mem_byte(15), opcode] ++ load_suffix(base, destination)
+}
 
 fn byte_load_bytes(load: ByteLoad) → List<BitVec(8)> { movzx_load_bytes(load.destination, load.base, mem_byte(182)) }
 
 fn half_load_bytes(load: HalfLoad) → List<BitVec(8)> { movzx_load_bytes(load.destination, load.base, mem_byte(183)) }
 
-fn word_load_bytes(load: WordLoad) → List<BitVec(8)> { [mem_rex(72, load.base, load.destination), mem_byte(139)] ++ load_suffix(load.base, load.destination) }
+fn word_load_bytes(load: WordLoad) → List<BitVec(8)> {
+    [mem_rex(72, load.base, load.destination), mem_byte(139)] ++ load_suffix(load.base, load.destination)
+}
 
-fn dword_load_bytes(load: DwordLoad) → List<BitVec(8)> { [mem_rex(64, load.base, load.destination), mem_byte(139)] ++ load_suffix(load.base, load.destination) }
+fn dword_load_bytes(load: DwordLoad) → List<BitVec(8)> {
+    [mem_rex(64, load.base, load.destination), mem_byte(139)] ++ load_suffix(load.base, load.destination)
+}
 
 fn ByteLoadDecodes(bytes: List<BitVec(8)>, load: ByteLoad) → Sort { bytes = byte_load_bytes(load) }
 
@@ -219,25 +255,47 @@ struct IndexedByteLoad {
 
 fn mem_index_rex(b: SibBase, i: SibIndex, reg: Gpr) → BitVec(8) { mem_rex(72 + mul(2, mem_ext(i.gpr())), b.gpr(), reg) }
 
-fn mem_sib(b: SibBase, i: SibIndex, scale: ℕ) → BitVec(8) { mem_byte(mul(64, scale) + mul(8, mem_low(i.gpr())) + mem_low(b.gpr())) }
+fn mem_sib(b: SibBase, i: SibIndex, scale: ℕ) → BitVec(8) {
+    mem_byte(mul(64, scale) + mul(8, mem_low(i.gpr())) + mem_low(b.gpr()))
+}
 
-fn mem_index_code(b: SibBase, i: SibIndex, reg: Gpr, opcode: BitVec(8)) → List<BitVec(8)> { [mem_index_rex(b, i, reg), opcode, mem_modrm(Rsp, reg, false), mem_sib(b, i, 3)] }
+fn mem_index_code(b: SibBase, i: SibIndex, reg: Gpr, opcode: BitVec(8)) → List<BitVec(8)> {
+    [mem_index_rex(b, i, reg), opcode, mem_modrm(Rsp, reg, false), mem_sib(b, i, 3)]
+}
 
-fn indexed_word_load_bytes(load: IndexedWordLoad) → List<BitVec(8)> { mem_index_code(load.base, load.index, load.destination, mem_byte(139)) }
+fn indexed_word_load_bytes(load: IndexedWordLoad) → List<BitVec(8)> {
+    mem_index_code(load.base, load.index, load.destination, mem_byte(139))
+}
 
-fn indexed_byte_load_bytes(load: IndexedByteLoad) → List<BitVec(8)> { [mem_index_rex(load.base, load.index, load.destination), mem_byte(15), mem_byte(182), mem_modrm(Rsp, load.destination, false), mem_sib(load.base, load.index, 0)] }
+fn indexed_byte_load_bytes(load: IndexedByteLoad) → List<BitVec(8)> {
+    [mem_index_rex(load.base, load.index, load.destination), mem_byte(15), mem_byte(182), mem_modrm(Rsp, load.destination, false), mem_sib(load.base, load.index, 0)]
+}
 
-fn indexed_address(load: IndexedWordLoad, gprs: Gprs) → BitVec(64) { read_gpr(load.base.gpr(), gprs).add(read_gpr(load.index.gpr(), gprs).shift_left(3)) }
+fn indexed_address(load: IndexedWordLoad, gprs: Gprs) → BitVec(64) {
+    read_gpr(load.base.gpr(), gprs).add(read_gpr(load.index.gpr(), gprs).shift_left(3))
+}
 
-fn indexed_byte_address(load: IndexedByteLoad, gprs: Gprs) → BitVec(64) { read_gpr(load.base.gpr(), gprs).add(read_gpr(load.index.gpr(), gprs)) }
+fn indexed_byte_address(load: IndexedByteLoad, gprs: Gprs) → BitVec(64) {
+    read_gpr(load.base.gpr(), gprs).add(read_gpr(load.index.gpr(), gprs))
+}
 
 theorem indexed_byte_load_length(load: IndexedByteLoad): indexed_byte_load_bytes(load).len() = 5 { Refl() }
 
 theorem indexed_word_load_length(load: IndexedWordLoad): indexed_word_load_bytes(load).len() = 4 { Refl() }
 
-theorem load_same<A, S>(read: Option<A>, run: A → S, left, right: A, first, second: S, l: read = Some(left), r: read = Some(right), a: first = run(left), b: second = run(right)): first = second { Eq::trans(a, Eq::trans(cong_fn(run, Option::some_inj(left, right, Eq::trans(l, r))), b)) }
+theorem load_same<A, S>(
+    read: Option<A>, run: A → S, left, right: A, first, second: S,
+    l: read = Some(left),
+    r: read = Some(right),
+    a: first = run(left),
+    b: second = run(right),
+): first = second {
+    Eq::trans(a, Eq::trans(cong_fn(run, Option::some_inj(left, right, Eq::trans(l, r))), b))
+}
 
-fn byte_load_after<M>(load: ByteLoad, value: BitVec(8), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, BitVec::zero_extend(56, value), before.gprs), rip = advance_rip(before.rip, byte_load_bytes(load).len()) } }
+fn byte_load_after<M>(load: ByteLoad, value: BitVec(8), before: MachineState<M>) → MachineState<M> {
+    before with { gprs = write_gpr(load.destination, BitVec::zero_extend(56, value), before.gprs), rip = advance_rip(before.rip, byte_load_bytes(load).len()) }
+}
 
 struct ByteLoadStep<M>(access: ByteReadAccess<M>, load: ByteLoad, value: BitVec(8), before, after: MachineState<M>) {
     canonical: read_gpr(load.base, before.gprs).toNat() + 1 <= pow(2, 47),
@@ -245,11 +303,23 @@ struct ByteLoadStep<M>(access: ByteReadAccess<M>, load: ByteLoad, value: BitVec(
     execution: after = byte_load_after(load, value, before),
 }
 
-theorem byte_load_same<M>(access: ByteReadAccess<M>, load: ByteLoad, before, first, second: MachineState<M>, left, right: BitVec(8), l: ByteLoadStep<M>(access, load, left, before, first), r: ByteLoadStep<M>(access, load, right, before, second)): first = second { load_same(access.read(before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(8)) => byte_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution) }
+theorem byte_load_same<M>(
+    access: ByteReadAccess<M>, load: ByteLoad, before, first, second: MachineState<M>, left, right: BitVec(8),
+    l: ByteLoadStep<M>(access, load, left, before, first),
+    r: ByteLoadStep<M>(access, load, right, before, second),
+): first = second {
+    load_same(access.read(before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(8)) => byte_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+}
 
-theorem byte_load_result<M>(load: ByteLoad, value: BitVec(8), before: MachineState<M>): read_gpr(load.destination, byte_load_after(load, value, before).gprs) = BitVec::zero_extend(56, value) { read_gpr_self(load.destination, BitVec::zero_extend(56, value), before.gprs) }
+theorem byte_load_result<M>(load: ByteLoad, value: BitVec(8), before: MachineState<M>):
+    read_gpr(load.destination, byte_load_after(load, value, before).gprs) = BitVec::zero_extend(56, value)
+{
+    read_gpr_self(load.destination, BitVec::zero_extend(56, value), before.gprs)
+}
 
-fn half_load_after<M>(load: HalfLoad, value: BitVec(16), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, BitVec::zero_extend(48, value), before.gprs), rip = advance_rip(before.rip, half_load_bytes(load).len()) } }
+fn half_load_after<M>(load: HalfLoad, value: BitVec(16), before: MachineState<M>) → MachineState<M> {
+    before with { gprs = write_gpr(load.destination, BitVec::zero_extend(48, value), before.gprs), rip = advance_rip(before.rip, half_load_bytes(load).len()) }
+}
 
 struct HalfLoadStep<M>(access: ByteReadAccess<M>, load: HalfLoad, value: BitVec(16), before, after: MachineState<M>) {
     canonical: read_gpr(load.base, before.gprs).toNat() + 2 <= pow(2, 47),
@@ -257,11 +327,23 @@ struct HalfLoadStep<M>(access: ByteReadAccess<M>, load: HalfLoad, value: BitVec(
     execution: after = half_load_after(load, value, before),
 }
 
-theorem half_load_same<M>(access: ByteReadAccess<M>, load: HalfLoad, before, first, second: MachineState<M>, left, right: BitVec(16), l: HalfLoadStep<M>(access, load, left, before, first), r: HalfLoadStep<M>(access, load, right, before, second)): first = second { load_same(read_half(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(16)) => half_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution) }
+theorem half_load_same<M>(
+    access: ByteReadAccess<M>, load: HalfLoad, before, first, second: MachineState<M>, left, right: BitVec(16),
+    l: HalfLoadStep<M>(access, load, left, before, first),
+    r: HalfLoadStep<M>(access, load, right, before, second),
+): first = second {
+    load_same(read_half(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(16)) => half_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+}
 
-theorem half_load_result<M>(load: HalfLoad, value: BitVec(16), before: MachineState<M>): read_gpr(load.destination, half_load_after(load, value, before).gprs) = BitVec::zero_extend(48, value) { read_gpr_self(load.destination, BitVec::zero_extend(48, value), before.gprs) }
+theorem half_load_result<M>(load: HalfLoad, value: BitVec(16), before: MachineState<M>):
+    read_gpr(load.destination, half_load_after(load, value, before).gprs) = BitVec::zero_extend(48, value)
+{
+    read_gpr_self(load.destination, BitVec::zero_extend(48, value), before.gprs)
+}
 
-fn dword_load_after<M>(load: DwordLoad, value: BitVec(32), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, BitVec::zero_extend(32, value), before.gprs), rip = advance_rip(before.rip, dword_load_bytes(load).len()) } }
+fn dword_load_after<M>(load: DwordLoad, value: BitVec(32), before: MachineState<M>) → MachineState<M> {
+    before with { gprs = write_gpr(load.destination, BitVec::zero_extend(32, value), before.gprs), rip = advance_rip(before.rip, dword_load_bytes(load).len()) }
+}
 
 struct DwordLoadStep<M>(access: ByteReadAccess<M>, load: DwordLoad, value: BitVec(32), before, after: MachineState<M>) {
     canonical: read_gpr(load.base, before.gprs).toNat() + 4 <= pow(2, 47),
@@ -269,11 +351,23 @@ struct DwordLoadStep<M>(access: ByteReadAccess<M>, load: DwordLoad, value: BitVe
     execution: after = dword_load_after(load, value, before),
 }
 
-theorem dword_load_same<M>(access: ByteReadAccess<M>, load: DwordLoad, before, first, second: MachineState<M>, left, right: BitVec(32), l: DwordLoadStep<M>(access, load, left, before, first), r: DwordLoadStep<M>(access, load, right, before, second)): first = second { load_same(read_dword(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(32)) => dword_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution) }
+theorem dword_load_same<M>(
+    access: ByteReadAccess<M>, load: DwordLoad, before, first, second: MachineState<M>, left, right: BitVec(32),
+    l: DwordLoadStep<M>(access, load, left, before, first),
+    r: DwordLoadStep<M>(access, load, right, before, second),
+): first = second {
+    load_same(read_dword(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(32)) => dword_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+}
 
-theorem dword_load_result<M>(load: DwordLoad, value: BitVec(32), before: MachineState<M>): read_gpr(load.destination, dword_load_after(load, value, before).gprs) = BitVec::zero_extend(32, value) { read_gpr_self(load.destination, BitVec::zero_extend(32, value), before.gprs) }
+theorem dword_load_result<M>(load: DwordLoad, value: BitVec(32), before: MachineState<M>):
+    read_gpr(load.destination, dword_load_after(load, value, before).gprs) = BitVec::zero_extend(32, value)
+{
+    read_gpr_self(load.destination, BitVec::zero_extend(32, value), before.gprs)
+}
 
-fn word_load_after<M>(load: WordLoad, value: BitVec(64), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, value, before.gprs), rip = advance_rip(before.rip, word_load_bytes(load).len()) } }
+fn word_load_after<M>(load: WordLoad, value: BitVec(64), before: MachineState<M>) → MachineState<M> {
+    before with { gprs = write_gpr(load.destination, value, before.gprs), rip = advance_rip(before.rip, word_load_bytes(load).len()) }
+}
 
 struct WordLoadStep<M>(access: ByteReadAccess<M>, load: WordLoad, value: BitVec(64), before, after: MachineState<M>) {
     canonical: read_gpr(load.base, before.gprs).toNat() + 8 <= pow(2, 47),
@@ -281,11 +375,23 @@ struct WordLoadStep<M>(access: ByteReadAccess<M>, load: WordLoad, value: BitVec(
     execution: after = word_load_after(load, value, before),
 }
 
-theorem word_load_same<M>(access: ByteReadAccess<M>, load: WordLoad, before, first, second: MachineState<M>, left, right: BitVec(64), l: WordLoadStep<M>(access, load, left, before, first), r: WordLoadStep<M>(access, load, right, before, second)): first = second { load_same(read_word(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(64)) => word_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution) }
+theorem word_load_same<M>(
+    access: ByteReadAccess<M>, load: WordLoad, before, first, second: MachineState<M>, left, right: BitVec(64),
+    l: WordLoadStep<M>(access, load, left, before, first),
+    r: WordLoadStep<M>(access, load, right, before, second),
+): first = second {
+    load_same(read_word(access, before.memory, read_gpr(load.base, before.gprs)), λ(v: BitVec(64)) => word_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+}
 
-theorem word_load_result<M>(load: WordLoad, value: BitVec(64), before: MachineState<M>): read_gpr(load.destination, word_load_after(load, value, before).gprs) = value { read_gpr_self(load.destination, value, before.gprs) }
+theorem word_load_result<M>(load: WordLoad, value: BitVec(64), before: MachineState<M>):
+    read_gpr(load.destination, word_load_after(load, value, before).gprs) = value
+{
+    read_gpr_self(load.destination, value, before.gprs)
+}
 
-fn indexed_word_load_after<M>(load: IndexedWordLoad, value: BitVec(64), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, value, before.gprs), rip = advance_rip(before.rip, indexed_word_load_bytes(load).len()) } }
+fn indexed_word_load_after<M>(load: IndexedWordLoad, value: BitVec(64), before: MachineState<M>) → MachineState<M> {
+    before with { gprs = write_gpr(load.destination, value, before.gprs), rip = advance_rip(before.rip, indexed_word_load_bytes(load).len()) }
+}
 
 struct IndexedWordLoadStep<M>(access: ByteReadAccess<M>, load: IndexedWordLoad, value: BitVec(64), before, after: MachineState<M>) {
     canonical: indexed_address(load, before.gprs).toNat() + 8 <= pow(2, 47),
@@ -293,9 +399,15 @@ struct IndexedWordLoadStep<M>(access: ByteReadAccess<M>, load: IndexedWordLoad, 
     execution: after = indexed_word_load_after(load, value, before),
 }
 
-theorem indexed_word_load_result<M>(load: IndexedWordLoad, value: BitVec(64), before: MachineState<M>): read_gpr(load.destination, indexed_word_load_after(load, value, before).gprs) = value { read_gpr_self(load.destination, value, before.gprs) }
+theorem indexed_word_load_result<M>(load: IndexedWordLoad, value: BitVec(64), before: MachineState<M>):
+    read_gpr(load.destination, indexed_word_load_after(load, value, before).gprs) = value
+{
+    read_gpr_self(load.destination, value, before.gprs)
+}
 
-fn indexed_byte_load_after<M>(load: IndexedByteLoad, value: BitVec(8), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, BitVec::zero_extend(56, value), before.gprs), rip = advance_rip(before.rip, indexed_byte_load_bytes(load).len()) } }
+fn indexed_byte_load_after<M>(load: IndexedByteLoad, value: BitVec(8), before: MachineState<M>) → MachineState<M> {
+    before with { gprs = write_gpr(load.destination, BitVec::zero_extend(56, value), before.gprs), rip = advance_rip(before.rip, indexed_byte_load_bytes(load).len()) }
+}
 
 struct IndexedByteLoadStep<M>(access: ByteReadAccess<M>, load: IndexedByteLoad, value: BitVec(8), before, after: MachineState<M>) {
     canonical: indexed_byte_address(load, before.gprs).toNat() + 1 <= pow(2, 47),
@@ -303,13 +415,25 @@ struct IndexedByteLoadStep<M>(access: ByteReadAccess<M>, load: IndexedByteLoad, 
     execution: after = indexed_byte_load_after(load, value, before),
 }
 
-theorem indexed_byte_load_same<M>(access: ByteReadAccess<M>, load: IndexedByteLoad, before, first, second: MachineState<M>, left, right: BitVec(8), l: IndexedByteLoadStep<M>(access, load, left, before, first), r: IndexedByteLoadStep<M>(access, load, right, before, second)): first = second { load_same(access.read(before.memory, indexed_byte_address(load, before.gprs)), λ(v: BitVec(8)) => indexed_byte_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution) }
+theorem indexed_byte_load_same<M>(
+    access: ByteReadAccess<M>, load: IndexedByteLoad, before, first, second: MachineState<M>, left, right: BitVec(8),
+    l: IndexedByteLoadStep<M>(access, load, left, before, first),
+    r: IndexedByteLoadStep<M>(access, load, right, before, second),
+): first = second {
+    load_same(access.read(before.memory, indexed_byte_address(load, before.gprs)), λ(v: BitVec(8)) => indexed_byte_load_after(load, v, before), left, right, first, second, l.present, r.present, l.execution, r.execution)
+}
 
-theorem indexed_byte_load_result<M>(load: IndexedByteLoad, value: BitVec(8), before: MachineState<M>): read_gpr(load.destination, indexed_byte_load_after(load, value, before).gprs) = BitVec::zero_extend(56, value) { read_gpr_self(load.destination, BitVec::zero_extend(56, value), before.gprs) }
+theorem indexed_byte_load_result<M>(load: IndexedByteLoad, value: BitVec(8), before: MachineState<M>):
+    read_gpr(load.destination, indexed_byte_load_after(load, value, before).gprs) = BitVec::zero_extend(56, value)
+{
+    read_gpr_self(load.destination, BitVec::zero_extend(56, value), before.gprs)
+}
 
 fn word_cmp_opcode(reg_left: Bool) → BitVec(8) { mem_byte(reg_left.select(59, 57)) }
 
-fn word_cmp_flags(reg_left: Bool, word, reg_val: BitVec(64)) → Flags { sub_flags(reg_left.select(reg_val, word), reg_left.select(word, reg_val)) }
+fn word_cmp_flags(reg_left: Bool, word, reg_val: BitVec(64)) → Flags {
+    sub_flags(reg_left.select(reg_val, word), reg_left.select(word, reg_val))
+}
 
 struct WordCmp {
     reg_left: Bool,
@@ -317,9 +441,13 @@ struct WordCmp {
     base: Gpr,
 }
 
-fn word_cmp_bytes(cmp: WordCmp) → List<BitVec(8)> { [mem_rex(72, cmp.base, cmp.reg), word_cmp_opcode(cmp.reg_left)] ++ load_suffix(cmp.base, cmp.reg) }
+fn word_cmp_bytes(cmp: WordCmp) → List<BitVec(8)> {
+    [mem_rex(72, cmp.base, cmp.reg), word_cmp_opcode(cmp.reg_left)] ++ load_suffix(cmp.base, cmp.reg)
+}
 
-fn word_cmp_after<M>(cmp: WordCmp, word: BitVec(64), s: MachineState<M>) → MachineState<M> { s with { flags = word_cmp_flags(cmp.reg_left, word, read_gpr(cmp.reg, s.gprs)), rip = advance_rip(s.rip, word_cmp_bytes(cmp).len()) } }
+fn word_cmp_after<M>(cmp: WordCmp, word: BitVec(64), s: MachineState<M>) → MachineState<M> {
+    s with { flags = word_cmp_flags(cmp.reg_left, word, read_gpr(cmp.reg, s.gprs)), rip = advance_rip(s.rip, word_cmp_bytes(cmp).len()) }
+}
 
 struct WordCmpStep<M>(access: ByteReadAccess<M>, cmp: WordCmp, word: BitVec(64), before, after: MachineState<M>) {
     canonical: read_gpr(cmp.base, before.gprs).toNat() + 8 <= pow(2, 47),
@@ -334,13 +462,19 @@ struct IndexedWordCmp {
     index: SibIndex,
 }
 
-fn indexed_word_cmp_bytes(cmp: IndexedWordCmp) → List<BitVec(8)> { mem_index_code(cmp.base, cmp.index, cmp.reg, word_cmp_opcode(cmp.reg_left)) }
+fn indexed_word_cmp_bytes(cmp: IndexedWordCmp) → List<BitVec(8)> {
+    mem_index_code(cmp.base, cmp.index, cmp.reg, word_cmp_opcode(cmp.reg_left))
+}
 
 theorem indexed_word_cmp_length(cmp: IndexedWordCmp): indexed_word_cmp_bytes(cmp).len() = 4 { Refl() }
 
-fn indexed_cmp_address(cmp: IndexedWordCmp, g: Gprs) → BitVec(64) { indexed_address(IndexedWordLoad::mk(cmp.reg, cmp.base, cmp.index), g) }
+fn indexed_cmp_address(cmp: IndexedWordCmp, g: Gprs) → BitVec(64) {
+    indexed_address(IndexedWordLoad::mk(cmp.reg, cmp.base, cmp.index), g)
+}
 
-fn indexed_word_cmp_after<M>(cmp: IndexedWordCmp, word: BitVec(64), s: MachineState<M>) → MachineState<M> { s with { flags = word_cmp_flags(cmp.reg_left, word, read_gpr(cmp.reg, s.gprs)), rip = advance_rip(s.rip, 4) } }
+fn indexed_word_cmp_after<M>(cmp: IndexedWordCmp, word: BitVec(64), s: MachineState<M>) → MachineState<M> {
+    s with { flags = word_cmp_flags(cmp.reg_left, word, read_gpr(cmp.reg, s.gprs)), rip = advance_rip(s.rip, 4) }
+}
 
 struct IndexedWordCmpStep<M>(access: ByteReadAccess<M>, cmp: IndexedWordCmp, word: BitVec(64), before, after: MachineState<M>) {
     canonical: indexed_cmp_address(cmp, before.gprs).toNat() + 8 <= pow(2, 47),

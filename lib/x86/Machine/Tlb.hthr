@@ -46,35 +46,48 @@ namespace Tlb {
             newControls => t ++ List::filterMap(λ x => x.reread(r), t),
             addPdptes(top) => t ++ List::map(λ x => Walk::ofPdpte(r, x.fst, x.snd), top.zipIdx()),
             faulted(la, acc) => t.afterFault(r, la, acc),
-            _ => List::filter(λ w => ! w.droppedBy(r, v), t)
+            _ => List::filter(λ w => ! w.droppedBy(r, v), t),
         }
     }
 
     // The walks usable for `la`.
-    fn lookup(t: Tlb, r: Paging, la: Bits(64)) → List<Walk> { if r.cr0.pg { List::filter(λ x => x.covers(r, la), [Walk::root(r), ..t]) } else { [] } }
+    fn lookup(t: Tlb, r: Paging, la: Bits(64)) → List<Walk> {
+        if r.cr0.pg { List::filter(λ x => x.covers(r, la), [Walk::root(r), ..t]) } else { [] }
+    }
 
     // A cached walk lets code run at this address, or paging is off.
-    fn executable(t: Tlb, isRam: PAddr → Bool, r: Paging, a: PAddr) → Bool { isRam(a) && ((! r.cr0.pg) || t.any(λ w => w.executes(r, a))) }
+    fn executable(t: Tlb, isRam: PAddr → Bool, r: Paging, a: PAddr) → Bool {
+        isRam(a) && ((! r.cr0.pg) || t.any(λ w => w.executes(r, a)))
+    }
 
     // The entries that a walk for `la` may read next, with their levels.
     fn entries(t: Tlb, r: Paging, la: Bits(64)) → List<PAddr × PageLevel> {
-        List::filterMap(λ w => match w.result {
-            table(table) => Some((w.entryAddress(table, la), w.level)),
-            _ => None
-        }, t.lookup(r, la))
+        List::filterMap(
+            λ w => match w.result {
+                table(table) => Some((w.entryAddress(table, la), w.level)),
+                _ => None,
+            },
+            t.lookup(r, la),
+        )
     }
 
     // Finished walks for `la`, and the cacheable addresses to which they lead.
     fn targets(t: Tlb, r: Paging, la: Bits(64)) → List<Walk × PAddr> {
-        List::filterMap(λ w => match w.result {
-            page(page) => if w.permissions.accessed && page.writeBack { Some((w, w.target(page, la))) } else { None },
-            _ => None
-        }, t.lookup(r, la))
+        List::filterMap(
+            λ w => match w.result {
+                page(page) =>
+                    if w.permissions.accessed && page.writeBack { Some((w, w.target(page, la))) } else { None },
+                _ => None,
+            },
+            t.lookup(r, la),
+        )
     }
 
     fn read(faults: Bool, loc: Loc, e: PageEntry) → MemEvent { MemEvent::walkRead(faults, loc.place(e)) }
 
-    fn markEvent(loc: Loc, e: PageEntry, f: PageEntry → PageEntry) → MemEvent { MemEvent::walkUpdate(loc.change(e, f(e))) }
+    fn markEvent(loc: Loc, e: PageEntry, f: PageEntry → PageEntry) → MemEvent {
+        MemEvent::walkUpdate(loc.change(e, f(e)))
+    }
 
     // At any time and for any address, the walker may read the entry below a table it holds, or
     // mark that entry accessed.
@@ -83,13 +96,17 @@ namespace Tlb {
         setAccessed(w: Walk, table: PhysFrame, la: Bits(64), e: PageEntry, held: Member<_>(w, t.lookup(r, la)), reached: w.result = WalkResult::table(table), valid: w.next(cpu, r, la, e).failed() = false, above: w.permissions.accessed, clear: w.next(cpu, r, la, e).permissions.accessed = false): Fill(p, cpu, r, t, markEvent(w.entry(table, la), e, PageEntry::setAccessed), [w.next(cpu, r, la, e.setAccessed()), ..t]),
         // As `extend`, but the entry fails the walk and the failed walk is kept. It needs
         // `earlyWalkFault` unless `w.level` is `.paePdpt`.
-        failEarly(w: Walk, table: PhysFrame, la: Bits(64), e: PageEntry, allowed: (p.allows(Choice::earlyWalkFault) || beq(w.level, PageLevel::paePdpt)) = true, held: Member<_>(w, t.lookup(r, la)), reached: w.result = WalkResult::table(table), invalid: w.next(cpu, r, la, e).failed()): Fill(p, cpu, r, t, read(false, w.entry(table, la), e), [w.next(cpu, r, la, e), ..t])
+        failEarly(w: Walk, table: PhysFrame, la: Bits(64), e: PageEntry, allowed: (p.allows(Choice::earlyWalkFault) || beq(w.level, PageLevel::paePdpt)) = true, held: Member<_>(w, t.lookup(r, la)), reached: w.result = WalkResult::table(table), invalid: w.next(cpu, r, la, e).failed()): Fill(p, cpu, r, t, read(false, w.entry(table, la), e), [w.next(cpu, r, la, e), ..t]),
     }
 
-    fn unpagedAddress(isRam: PAddr → Bool, r: Paging, la: Bits(64)) → Translation { if (! r.cr0.cd) && isRam(la.toNat()) { Translation::ok(la.toNat()) } else { Translation::unmodelled } }
+    fn unpagedAddress(isRam: PAddr → Bool, r: Paging, la: Bits(64)) → Translation {
+        if (! r.cr0.cd) && isRam(la.toNat()) { Translation::ok(la.toNat()) } else { Translation::unmodelled }
+    }
 
     // An Intel processor with CET marks no read-only entry while CR0.WP is set. SDM 3A 5.8.
-    fn sparesReadOnly(cpu: CpuModel) → Bool { cpu.hasQuirk(Quirk::readOnlyStaysClean) && (cpu.has(Feature::cetSs) || cpu.has(Feature::cetIbt)) }
+    fn sparesReadOnly(cpu: CpuModel) → Bool {
+        cpu.hasQuirk(Quirk::readOnlyStaysClean) && (cpu.has(Feature::cetSs) || cpu.has(Feature::cetIbt))
+    }
 
     // On a processor that `sparesReadOnly`, a write that a clear CR0.WP lets through need not mark a
     // read-only page.
@@ -111,21 +128,27 @@ namespace Tlb {
         stalePermissions(w: Walk, cause: PageFaultCause, allowed: p.allows(Choice::spuriousPageFault), held: Member<_>(w, t.lookup(r, la)), valid: w.failed() = false, kept: w.keeps(Walk::part(r, la, acc)), refused: w.faultCause(r, acc) = Some(cause)): Translate(p, cpu, isRam, r, la, acc, t, None, Translation::pageFault(cause), t.noteFault(r, la, acc)),
         // As `stalePermissions`, for a held walk that failed. It refuses a fetch, or any access if the
         // walk is `pinned`.
-        staleFailure(w: Walk, cause: PageFaultCause, held: Member<_>(w, t.lookup(r, la)), invalid: w.failed(), usable: (acc.isFetch() || w.pinned(r)) = true, refused: w.faultCause(r, acc) = Some(cause)): Translate(p, cpu, isRam, r, la, acc, t, None, Translation::pageFault(cause), t.noteFault(r, la, acc))
+        staleFailure(w: Walk, cause: PageFaultCause, held: Member<_>(w, t.lookup(r, la)), invalid: w.failed(), usable: (acc.isFetch() || w.pinned(r)) = true, refused: w.faultCause(r, acc) = Some(cause)): Translate(p, cpu, isRam, r, la, acc, t, None, Translation::pageFault(cause), t.noteFault(r, la, acc)),
     }
 
-    fn markable(cpu: CpuModel, r: Paging, acc: Access, e: PageEntry) → Bool { e.writable() || (! (acc.stores() && r.cr0.wp)) || (! sparesReadOnly(cpu)) }
+    fn markable(cpu: CpuModel, r: Paging, acc: Access, e: PageEntry) → Bool {
+        e.writable() || (! (acc.stores() && r.cr0.wp)) || (! sparesReadOnly(cpu))
+    }
 
     // The choice that allows marking dirty before the write, by whether the walk `now` through the
     // marked entry permits it. SDM 3A 5.8, first note.
-    fn marking(now: Walk, r: Paging, acc: Access) → Choice { if now.permits(r, acc) { Choice::dirtyMarkedApart } else { Choice::refusingEntryMarked } }
+    fn marking(now: Walk, r: Paging, acc: Access) → Choice {
+        if now.permits(r, acc) { Choice::dirtyMarkedApart } else { Choice::refusingEntryMarked }
+    }
 
     // The walk `old` counts as dirty if the marked entry maps the same page and is still writable.
-    fn afterSetDirty(t: Tlb, old: Walk, page: Page, level: PageLevel, marked: Page) → Tlb { if beq(old.level, level) && beq(page.base, marked.base) && marked.writable { [old with { result = WalkResult::page(page with { dirty = true }) }, ..t] } else { t } }
+    fn afterSetDirty(t: Tlb, old: Walk, page: Page, level: PageLevel, marked: Page) → Tlb {
+        if beq(old.level, level) && beq(page.base, marked.base) && marked.writable { [old with { result = WalkResult::page(page with { dirty = true }) }, ..t] } else { t }
+    }
 
     // While a write waits for its translation, an entry for its address may be marked dirty.
     // SDM 3A 5.8.
     inductive SetDirty(p: Profile, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access, t: Tlb): MemEvent → Tlb → Sort {
-        dirty(old, w: Walk, table: PhysFrame, page, now: Page, e: PageEntry, allowed: p.allows(marking(w.next(cpu, r, la, e.setDirty()), r, acc)), oldHeld: Member<_>(old, t.lookup(r, la)), oldReached: old.result = WalkResult::page(page), write: acc.needsDirty(), permits: old.faultCause(r, acc).isNone(), kept: old.keeps(Walk::part(r, la, acc)), unmarked: (page.dirty && old.permissions.accessed) = false, held: Member<_>(w, t.lookup(r, la)), reached: w.result = WalkResult::table(table), above: w.permissions.accessed, leaf: w.next(cpu, r, la, e).result = WalkResult::page(now), marks: markable(cpu, r, acc, e)): SetDirty(p, cpu, r, la, acc, t, markEvent(w.entry(table, la), e, PageEntry::setDirty), t.afterSetDirty(old, page, w.level, now))
+        dirty(old, w: Walk, table: PhysFrame, page, now: Page, e: PageEntry, allowed: p.allows(marking(w.next(cpu, r, la, e.setDirty()), r, acc)), oldHeld: Member<_>(old, t.lookup(r, la)), oldReached: old.result = WalkResult::page(page), write: acc.needsDirty(), permits: old.faultCause(r, acc).isNone(), kept: old.keeps(Walk::part(r, la, acc)), unmarked: (page.dirty && old.permissions.accessed) = false, held: Member<_>(w, t.lookup(r, la)), reached: w.result = WalkResult::table(table), above: w.permissions.accessed, leaf: w.next(cpu, r, la, e).result = WalkResult::page(now), marks: markable(cpu, r, acc, e)): SetDirty(p, cpu, r, la, acc, t, markEvent(w.entry(table, la), e, PageEntry::setDirty), t.afterSetDirty(old, page, w.level, now)),
     }
 }

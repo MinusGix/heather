@@ -51,6 +51,7 @@ fn all_but_one(t: Text) → u64 {
 fn all_but_one::native → Native(all_but_one) { by read }
 
 // ## The arguments of a program
+
 fn lengths(args: List<Text>) → u64 {
     match args {
         [word, name] => (BitVec::ofNat(word.len()): u64) + BitVec::ofNat(name.len()),
@@ -77,6 +78,7 @@ fn third_of(from: u64, stack: Text) → u64 { third(arguments(from, stack)) }
 fn third_of::native → Native(third_of) { by read }
 
 // ## A list that is written out
+
 // Then the match is done before the program runs.
 fn known(x: u8) → u8 {
     match ([x, 2]) {
@@ -92,6 +94,7 @@ theorem known_is_no_test: Native::counts(known::native) = Native::Counts::mk(0, 
 theorem first_or_asks_once: Native::counts(first_or::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
 
 // ## An arm that stands in several places
+
 // Three answers lead to `_` here: no item, one, or more than two. The code for it is there once, behind a label, and it
 // has a loop. So one loop in the code says that nothing was copied.
 fn product_or_hash(xs: List<u64>) → u64 {
@@ -109,7 +112,7 @@ fn product_or_hash(xs: List<u64>) → u64 {
 
 fn product_or_hash::native → Native(product_or_hash) { by read }
 
-theorem product_or_hash_has_one_loop: (Native::counts(product_or_hash::native)).loops = 1 { Refl() }
+theorem product_or_hash_has_one_loop: Native::counts(product_or_hash::native).loops = 1 { Refl() }
 
 // The same with four questions, one for each value.
 fn sum_or_hash(a, b, c, d: Option<u64>, xs: List<u64>) → u64 {
@@ -127,7 +130,7 @@ fn sum_or_hash(a, b, c, d: Option<u64>, xs: List<u64>) → u64 {
 
 fn sum_or_hash::native → Native(sum_or_hash) { by read }
 
-theorem sum_or_hash_has_one_loop: (Native::counts(sum_or_hash::native)).loops = 1 { Refl() }
+theorem sum_or_hash_has_one_loop: Native::counts(sum_or_hash::native).loops = 1 { Refl() }
 
 // Two arms that each stand in several places. `0` is a constant, and each jump just hands it over.
 fn six_or_two(xs: List<u64>) → u64 {

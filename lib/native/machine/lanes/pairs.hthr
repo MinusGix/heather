@@ -24,7 +24,7 @@ namespace Native {
         fn start_of(half: Half, p: ℕ) → ℕ {
             match half {
                 low => 0,
-                high => p
+                high => p,
             }
         }
 
@@ -39,16 +39,20 @@ namespace Native {
         theorem starts_at(half: Half, p: ℕ): half.index() * (2 * p) = 2 * start_of(half, p) {
             match half {
                 low => Refl(),
-                high => mul_left_one(2 * p)
+                high => mul_left_one(2 * p),
             }
         }
 
-        theorem even_lane(half: Half, l: Lane, p: ℕ, parts: 128 / l.bits() = 2 * p, a, b: Bits(128), j: ℕ, less: j < p): two_value(VecTwo::two_mixed(half, l), a, b).lane(l.bits(), 2 * j + 0) = a.lane(l.bits(), start_of(half, p) + j) {
+        theorem even_lane(half: Half, l: Lane, p: ℕ, parts: 128 / l.bits() = 2 * p, a, b: Bits(128), j: ℕ, less: j < p):
+            two_value(VecTwo::two_mixed(half, l), a, b).lane(l.bits(), 2 * j + 0) = a.lane(l.bits(), start_of(half, p) + j)
+        {
             have even: beq((2 * j + 0) % 2, 0) := cong_fn(λ(r: ℕ) => beq(r, 0), even_rest(j));
             mixed_lane(half, l, a, b, 2 * j + 0, eq_subst_l(λ(n: ℕ) => 2 * j + 0 < n, parts, by omega)).trans(cong_fn(λ(c: Bool) => Bits::lane(if c { a } else { b }, l.bits(), ((half.index() * (128 / l.bits())) + (2 * j + 0)) / 2), even).trans(cong_fn(a.lane(l.bits()), cong_fn(λ(n: ℕ) => ((half.index() * n) + (2 * j + 0)) / 2, parts).trans(even_half(_, _, j, starts_at(half, p))))))
         }
 
-        theorem odd_lane(half: Half, l: Lane, p: ℕ, parts: 128 / l.bits() = 2 * p, a, b: Bits(128), j: ℕ, less: j < p): two_value(VecTwo::two_mixed(half, l), a, b).lane(l.bits(), 2 * j + 1) = b.lane(l.bits(), start_of(half, p) + j) {
+        theorem odd_lane(half: Half, l: Lane, p: ℕ, parts: 128 / l.bits() = 2 * p, a, b: Bits(128), j: ℕ, less: j < p):
+            two_value(VecTwo::two_mixed(half, l), a, b).lane(l.bits(), 2 * j + 1) = b.lane(l.bits(), start_of(half, p) + j)
+        {
             have odd: beq((2 * j + 1) % 2, 0) = false := cong_fn(λ(r: ℕ) => beq(r, 0), odd_rest(j));
             mixed_lane(half, l, a, b, 2 * j + 1, eq_subst_l(λ(n: ℕ) => 2 * j + 1 < n, parts, by omega)).trans(cong_fn(λ(c: Bool) => Bits::lane(if c { a } else { b }, l.bits(), ((half.index() * (128 / l.bits())) + (2 * j + 1)) / 2), odd).trans(cong_fn(b.lane(l.bits()), cong_fn(λ(n: ℕ) => ((half.index() * n) + (2 * j + 1)) / 2, parts).trans(odd_half(_, _, j, starts_at(half, p))))))
         }
@@ -70,23 +74,24 @@ namespace Native {
                     let r := two_value(VecTwo::two_mixed(half, Lane::b32), a, b);
                     two_halves_32(r.lane(64, j)).trans(cong_args(pair_of(64), Lanes::inner(r, 64, 32, 2, j, 0, Refl(), by omega).trans(even_lane(half, Lane::b32, 2, Refl(), a, b, j, less)), Lanes::inner(r, 64, 32, 2, j, 1, Refl(), by omega).trans(odd_lane(half, Lane::b32, 2, Refl(), a, b, j, less))))
                 },
-                w64 => impossible_ft(h)
+                w64 => impossible_ft(h),
             }
         }
 
         theorem mixed_real(half: Half, w: Width): two_real(VecTwo::two_mixed(half, lane_of(w))) {
             match w {
-                _ => Refl()
+                _ => Refl(),
             }
         }
 
         // ## The code for it
+
         theorem two_of_each(w: Width, h: has_wider(w)): lanes_in(w) = lanes_in(wider(w)) + lanes_in(wider(w)) {
             match w {
                 w8 => Refl(),
                 w16 => Refl(),
                 w32 => Refl(),
-                w64 => impossible_ft(h)
+                w64 => impossible_ft(h),
             }
         }
 
@@ -98,45 +103,67 @@ namespace Native {
                 0 => Refl(),
                 m + 1 => match m {
                     0 => mul_left_one(p),
-                    m + 1 => false_elim(by omega)
-                }
+                    m + 1 => false_elim(by omega),
+                },
             };
             let k := div(q, 2);
             have twice: mul(k, p + p) = mul(k, p) + mul(k, p) := mul_add_distr(k, p, p);
-            have whole: mul(q, p) = mul(k, p) + mul(k, p) + mul(mod(q, 2), p) := cong_fn(λ(q: ℕ) => mul(q, p), (by omega: q = k + k + mod(q, 2))).trans(add_mul_distr(k + k, mod(q, 2), p).trans(cong_fn(λ(m: ℕ) => m + mul(mod(q, 2), p), add_mul_distr(k, k, p))));
+            have whole: mul(q, p) = mul(k, p) + mul(k, p) + mul(mod(q, 2), p) :=
+                cong_fn(λ(q: ℕ) => mul(q, p), (by omega: q = k + k + mod(q, 2))).trans(add_mul_distr(k + k, mod(q, 2), p).trans(cong_fn(λ(m: ℕ) => m + mul(mod(q, 2), p), add_mul_distr(k, k, p))));
             by omega
         }
 
         theorem start_in(q, p, j: ℕ, less: j < p): start_of(half_at(q), p) + j < p + p {
             match half_at(q) {
                 low => { by omega },
-                high => { by omega }
+                high => { by omega },
             }
         }
 
         theorem half_less(q, count: ℕ, less: q < 2 * count): div(q, 2) < count { by omega }
 
-        theorem pairs_code_shows(w: Width, h: has_wider(w), { n: ℕ }, low, high: Registers, d, count: ℕ, { x, y: Lanes<Bits(bits(w)), n> }, { s: Mach }, e: Shows(n, bits(w), lanes_in(w), count, x, low, s), g: Shows(n, bits(w), lanes_in(w), count, y, high, s), first: Low(low, count, d), second: Low(high, count, d)):
+        theorem pairs_code_shows(
+            w: Width,
+            h: has_wider(w),
+            { n: ℕ }, low, high: Registers, d, count: ℕ, { x, y: Lanes<Bits(bits(w)), n> }, { s: Mach },
+            e: Shows(n, bits(w), lanes_in(w), count, x, low, s),
+            g: Shows(n, bits(w), lanes_in(w), count, y, high, s),
+            first: Low(low, count, d),
+            second: Low(high, count, d),
+        ):
             Shows(n, bits(wider(w)), lanes_in(wider(w)), 2 * count, Lanes::both(pair_of(bits(wider(w))), x, y), from_(d), run_all(pairs_code(w, low, high, d, count))(s))
         {
-            let make := λ(q: ℕ) => VecOp::vec_two(VecTwo::two_mixed(half_at(q), lane_of(w)), register(low, div(q, 2)), register(high, div(q, 2)));
-            let r := code_fills(make, d, 2 * count, λ q less s t e => cong_args(two_value(VecTwo::two_mixed(half_at(q), lane_of(w))), same_both(e, first(div(q, 2), half_less(q, count, less))), same_both(e, second(div(q, 2), half_less(q, count, less)))), s);
+            let make :=
+                λ(q: ℕ) => VecOp::vec_two(VecTwo::two_mixed(half_at(q), lane_of(w)), register(low, div(q, 2)), register(high, div(q, 2)));
+            let r :=
+                code_fills(make, d, 2 * count, λ q less s t e => cong_args(two_value(VecTwo::two_mixed(half_at(q), lane_of(w))), same_both(e, first(div(q, 2), half_less(q, count, less))), same_both(e, second(div(q, 2), half_less(q, count, less)))), s);
             λ q less => InLanes::same(made_at(r, q, less), λ j below => {
                 let k := div(q, 2);
                 let p := lanes_in(wider(w));
                 let i := start_of(half_at(q), p) + j;
-                have inside: i < lanes_in(w) := eq_subst_r(λ(m: ℕ) => i < m, two_of_each(w, h), start_in(q, p, j, below));
-                have here: mul(k, lanes_in(w)) + i = mul(q, p) + j := cong_fn(λ(m: ℕ) => mul(k, m) + i, two_of_each(w, h)).trans(same_lane(p, q, j));
-                Eq::trans(cong_fn((Lanes::both(pair_of(bits(wider(w))), x, y)).items.get(), here), nth_pairwise(pair_of(bits(wider(w))), x.items, y.items, mul(k, lanes_in(w)) + i, e(k, half_less(q, count, less))(i, inside), g(k, half_less(q, count, less))(i, inside)).trans(cong_fn(λ v => Some(v), pair_lane(half_at(q), w, h, _, _, j, below).symm)))
+                have inside: i < lanes_in(w) :=
+                    eq_subst_r(λ(m: ℕ) => i < m, two_of_each(w, h), start_in(q, p, j, below));
+                have here: mul(k, lanes_in(w)) + i = mul(q, p) + j :=
+                    cong_fn(λ(m: ℕ) => mul(k, m) + i, two_of_each(w, h)).trans(same_lane(p, q, j));
+                Eq::trans(cong_fn(Lanes::both(pair_of(bits(wider(w))), x, y).items.get(), here), nth_pairwise(pair_of(bits(wider(w))), x.items, y.items, mul(k, lanes_in(w)) + i, e(k, half_less(q, count, less))(i, inside), g(k, half_less(q, count, less))(i, inside)).trans(cong_fn(λ v => Some(v), pair_lane(half_at(q), w, h, _, _, j, below).symm)))
             })
         }
 
-        theorem pairs_code_made({ own: Rights }, f: Frame(own), w: Width, low, high: Registers, d, count: ℕ, s: Mach, first: Low(low, count, d), second: Low(high, count, d)): Made(own, f, d, pairs_code(w, low, high, d, count), d + 2 * (2 * count), s) {
+        theorem pairs_code_made(
+            { own: Rights }, f: Frame(own), w: Width, low, high: Registers, d, count: ℕ, s: Mach,
+            first: Low(low, count, d),
+            second: Low(high, count, d),
+        ): Made(own, f, d, pairs_code(w, low, high, d, count), d + 2 * (2 * count), s) {
             code_made(f, λ q => VecOp::vec_two(VecTwo::two_mixed(half_at(q), lane_of(w)), register(low, div(q, 2)), register(high, div(q, 2))), d, 2 * count, λ q less s t e => cong_args(two_value(VecTwo::two_mixed(half_at(q), lane_of(w))), same_both(e, first(div(q, 2), half_less(q, count, less))), same_both(e, second(div(q, 2), half_less(q, count, less)))), s, λ q _ _ _ => mixed_real(half_at(q), w))
         }
 
         // A value that fills its registers fills twice as many afterwards.
-        theorem twice_as_many(w: Width, h: has_wider(w), m: ℕ, all: mul(registers_for(m, w), lanes_in(w)) = m): registers_for(m, wider(w)) = 2 * registers_for(m, w) {
+        theorem twice_as_many(
+            w: Width,
+            h: has_wider(w),
+            m: ℕ,
+            all: mul(registers_for(m, w), lanes_in(w)) = m,
+        ): registers_for(m, wider(w)) = 2 * registers_for(m, w) {
             match w {
                 w8 => {
                     have all: mul(div(m, 16), 16) = m := all;
@@ -150,7 +177,7 @@ namespace Native {
                     have all: mul(div(m, 4), 4) = m := all;
                     (by omega: div(m, 2) = 2 * div(m, 4))
                 },
-                w64 => impossible_ft(h)
+                w64 => impossible_ft(h),
             }
         }
     }

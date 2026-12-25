@@ -3,14 +3,14 @@ import self::requests;
 struct StatementView {
     binders: List<Opened>,
     result: ℕ,
-    head: Head
+    head: Head,
 }
 
 fn is_pi(h: Head) → Bool {
     match h {
         HPi => true,
         HGlobal(_, _) => false,
-        HOther => false
+        HOther => false,
     }
 }
 
@@ -18,12 +18,14 @@ fn view_result(ty: ℕ, h: Head) → Tac<StatementView> { Pure(StatementView::mk
 
 fn statement_view(limit, ty: ℕ) → Tac<StatementView> {
     match limit generalizing (ty) {
-        0 => Ask<StatementView>(View(ty), λ(h: Head) => choose(is_pi(h), fail<StatementView>(BinderLimit), view_result(ty, h))),
+        0 =>
+            Ask<StatementView>(View(ty), λ(h: Head) => choose(is_pi(h), fail<StatementView>(BinderLimit), view_result(ty, h))),
         d + 1 with (ih) => Ask<StatementView>(View(ty), λ(h: Head) => match is_pi(h) {
             false => view_result(ty, h),
             true => Ask<StatementView>(OpenBinder(ty), λ(reply: Option<Opened>) => match reply {
                 None => fail<StatementView>(CannotOpen),
-                Some(o) => bind(ih(o.body), λ(rest: StatementView) => Pure(rest with { binders = [o, ..rest.binders] })),
+                Some(o) =>
+                    bind(ih(o.body), λ(rest: StatementView) => Pure(rest with { binders = [o, ..rest.binders] })),
             }),
         }),
     }
@@ -39,7 +41,7 @@ fn call_pattern(bs: List<Opened>, h: ℕ) → Expr {
 
 struct TypedProof {
     proof: Expr,
-    ty: ℕ
+    ty: ℕ,
 }
 
 fn prepare_proofs(es: List<Expr>) → Tac<List<TypedProof>> {
@@ -54,14 +56,19 @@ fn prepare_proofs(es: List<Expr>) → Tac<List<TypedProof>> {
 
 // The supplied attempt runs slot completion under a checkpoint. Its None
 // response promises that the next candidate sees the original hole state.
-fn apply_matching(rules: List<TypedProof>, g: GoalInfo, premise: GoalInfo → Tac<Expr>, attempt: TypedSlots → TypedProof → GoalInfo → (GoalInfo → Tac<Expr>) → Tac<Option<Expr>>) → Tac<Option<Expr>> {
+fn apply_matching(
+    rules: List<TypedProof>,
+    g: GoalInfo,
+    premise: GoalInfo → Tac<Expr>,
+    attempt: TypedSlots → TypedProof → GoalInfo → (GoalInfo → Tac<Expr>) → Tac<Option<Expr>>,
+) → Tac<Option<Expr>> {
     match rules {
         [] => Pure(None<Expr>),
         [r, ..t] with (ih) => Ask<Option<Expr>>(MatchConclusion(r.ty, g.target), λ(reply: Option<TypedSlots>) => match reply {
             None => ih,
             Some(slots) => bind(attempt(slots, r, g, premise), λ(o: Option<Expr>) => match o {
                 None => ih,
-                Some(p) => Pure(Some(p))
+                Some(p) => Pure(Some(p)),
             }),
         }),
     }
@@ -81,7 +88,8 @@ fn within_requests<A>(n: ℕ, t: Tac<A>) → Tac<A> {
 fn collect_facts<A, B>(xs: List<A>, inspect: A → Tac<List<B>>) → Tac<List<B>> {
     match xs {
         [] => Pure(Nil<B>),
-        [x, ..t] with (ih) => bind(inspect(x), λ(here: List<B>) => bind(ih, λ(more: List<B>) => Pure(tactic_append(here, more)))),
+        [x, ..t] with (ih) =>
+            bind(inspect(x), λ(here: List<B>) => bind(ih, λ(more: List<B>) => Pure(tactic_append(here, more)))),
     }
 }
 
@@ -94,7 +102,12 @@ fn any_matches<A>(xs: List<A>, test: A → Tac<Bool>) → Tac<Bool> {
 
 // The focused goal keeps outer locals. The separate input list exposes
 // only the premises introduced by this traversal, newest first.
-fn under_inputs(limit: ℕ, g: GoalInfo, inputs: List<LocalInfo>, leaf: GoalInfo → List<LocalInfo> → Tac<Expr>) → Tac<Expr> {
+fn under_inputs(
+    limit: ℕ,
+    g: GoalInfo,
+    inputs: List<LocalInfo>,
+    leaf: GoalInfo → List<LocalInfo> → Tac<Expr>,
+) → Tac<Expr> {
     match limit generalizing (g, inputs) {
         0 => Ask<Expr>(View(g.target), λ(h: Head) => choose(is_pi(h), fail<Expr>(BinderLimit), leaf(g, inputs))),
         d + 1 with (ih) => Ask<Expr>(View(g.target), λ(h: Head) => match is_pi(h) {
@@ -112,7 +125,7 @@ fn under_inputs(limit: ℕ, g: GoalInfo, inputs: List<LocalInfo>, leaf: GoalInfo
 
 struct RecordCtor {
     term: Expr,
-    fields: List<FieldInfo>
+    fields: List<FieldInfo>,
 }
 
 fn record_ctor(w: ℕ) → Tac<RecordCtor> {
@@ -176,8 +189,14 @@ fn with_witnesses(xs: List<Expr>, g: GoalInfo, exists_name: ℕ, leaf: GoalInfo 
 
 theorem pure_free<A>(n: ℕ, x: A): within_requests(n, Pure(x)) = Pure(x) { Refl() }
 
-theorem exhausted_request<A>(r: Req, k: Resp(r) → Tac<A>): within_requests(0, Ask<A>(r, k)) = fail<A>(RequestLimit) { Refl() }
+theorem exhausted_request<A>(r: Req, k: Resp(r) → Tac<A>): within_requests(0, Ask<A>(r, k)) = fail<A>(RequestLimit) {
+    Refl()
+}
 
 theorem no_binders(h: ℕ): call_pattern([], h) = Equation(Hd(h), Hd(h)) { Refl() }
 
-theorem empty_fields(ctor: Expr, locals: List<LocalInfo>, field: GoalInfo → Tac<Expr>): supply_fields([], ctor, locals, field) = Pure(ctor) { Refl() }
+theorem empty_fields(
+    ctor: Expr, locals: List<LocalInfo>, field: GoalInfo → Tac<Expr>,
+): supply_fields([], ctor, locals, field) = Pure(ctor) {
+    Refl()
+}

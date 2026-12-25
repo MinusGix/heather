@@ -7,13 +7,13 @@ import std::tactic::ground;
 inductive Color {
     red,
     green,
-    blue
+    blue,
 }
 
 struct Dot {
     at: ℕ,
     color: Color,
-    name: Option<ℕ>
+    name: Option<ℕ>,
 }
 
 namespace Color {
@@ -21,7 +21,7 @@ namespace Color {
         match c {
             red => green,
             green => blue,
-            blue => red
+            blue => red,
         }
     }
 }
@@ -35,14 +35,14 @@ fn is_small(n: ℕ) → Bool { leb(Succ(n), 10) }
 fn size<A>(xs: List<A>) → ℕ {
     match xs {
         [] => 0,
-        [_, ..xs] => Succ(size(xs))
+        [_, ..xs] => Succ(size(xs)),
     }
 }
 
 fn is_some<A>(o: Option<A>) → Bool {
     match o {
         Some(_) => true,
-        None => false
+        None => false,
     }
 }
 
@@ -78,7 +78,12 @@ theorem opens_what_is_listed(n: ℕ, h: is_small(n)): n < 11 { by ground(is_smal
 theorem options(o: Option<ℕ>, h: is_some(o)): o = None → Empty { by ground(is_some) }
 
 // Records.
-theorem record_from_fields(d: Dot, h: d.at = 1, k: d.color = Color::red, m: d.name = None): d = Dot(at = 1, color = Color::red, name = None) { by ground() }
+theorem record_from_fields(
+    d: Dot,
+    h: d.at = 1, k: d.color = Color::red, m: d.name = None,
+): d = Dot(at = 1, color = Color::red, name = None) {
+    by ground()
+}
 
 theorem unchanged_field(d: Dot, n: ℕ): d.moved(n).color = d.color { by ground(Dot::moved) }
 
@@ -96,7 +101,7 @@ theorem recursion(x: ℕ, xs: List<ℕ>): size([x, ..xs]) = size(xs) + 1 { by gr
 theorem on_a_list<A>(xs, ys: List<A>): size(xs ++ ys) = size(xs) + size(ys) {
     match xs {
         [] => by ground(size, List::append),
-        [_, ..xs] => by ground(on_a_list(xs, ys), size, List::append)
+        [_, ..xs] => by ground(on_a_list(xs, ys), size, List::append),
     }
 }
 
@@ -114,14 +119,20 @@ theorem large_constants(x: ℕ, h: x < 4): std::num::nat::mul(1073741824, x) < 4
 
 theorem high_bits(x: ℕ, h: x < 32, k: div(x, 8) = 3, m: mod(x, 8) = 1): x = 25 { by ground() }
 
-theorem bits_of_a_sum(b: Bool, n: ℕ, h: n < 8): div(n + 8 * (if b { 1 } else { 0 }), 8) = (if b { 1 } else { 0 }) { by ground() }
+theorem bits_of_a_sum(b: Bool, n: ℕ, h: n < 8): div(n + 8 * (if b { 1 } else { 0 }), 8) = (if b { 1 } else { 0 }) {
+    by ground()
+}
 
 // What a hypothesis assumes counts once it is known.
 theorem premise_is_a_test(a, b: ℕ, h: a < b → b = 7, k: a + 1 = b): b = 7 { by ground() }
 
-theorem premise_is_a_refusal(n: ℕ, c: Color, h: (n = 0 → Empty) → c = Color::red, k: 1 < n): c = Color::red { by ground() }
+theorem premise_is_a_refusal(n: ℕ, c: Color, h: (n = 0 → Empty) → c = Color::red, k: 1 < n): c = Color::red {
+    by ground()
+}
 
-theorem premise_is_a_difference(c: Color, h: (Color::red = Color::blue → Empty) → c = Color::red): c = Color::red { by ground() }
+theorem premise_is_a_difference(c: Color, h: (Color::red = Color::blue → Empty) → c = Color::red): c = Color::red {
+    by ground()
+}
 
 theorem premise_is_evident(n: ℕ, h: 0 = 0 → n = 4): n = 4 { by ground() }
 
@@ -130,7 +141,9 @@ theorem impossible_goal(h: 1 <= 0): 8 <= 0 { by ground() }
 
 theorem impossible_equation(n, m: ℕ, h: n < m, k: m = 0): 1 = 2 { by ground() }
 
-theorem impossible_in_a_case(b: Bool, q, x: ℕ, h: q <= x, a: x = (if b { 0 } else { 8 }), k: x = 0 → 0 < q): x = 8 { by ground() }
+theorem impossible_in_a_case(b: Bool, q, x: ℕ, h: q <= x, a: x = (if b { 0 } else { 8 }), k: x = 0 → 0 < q): x = 8 {
+    by ground()
+}
 
 // Statements that have a name.
 theorem named_statement(n: ℕ, h: Small(n)): Small(n) { by ground() }
@@ -145,26 +158,33 @@ theorem rewrites_a_proof(f: ℕ → ℕ, a, b: ℕ, p: f(a) = 0, h: a = b): f(b)
 theorem several_claims(a, b: ℕ, h: a = 1, k: b = a): (b = 1) × (a < 2) × (b < 2) { by ground() }
 
 // The type of `s` mentions `b`, so `b` stays where a field of `s` is taken.
-theorem field_beside_a_claim(b: Bool, s: (b = true) × Bool, h: (if b { s.snd } else { true }) = true): s.snd { by ground(h) }
+theorem field_beside_a_claim(b: Bool, s: (b = true) × Bool, h: (if b { s.snd } else { true }) = true): s.snd {
+    by ground(h)
+}
 
 theorem field_with_a_claim(b: Bool, s: (b = true) × Sigma(λ(c: Bool) => c = b)): s.snd.fst { by ground() }
 
 // The second part is a claim about the first one, also if a theorem gives both.
 // So the first one stays there when an equation says what it is.
 record Choice(Q: Dot → Sort, P: ℕ → ℕ → Sort) {
-    choose: (d: Dot) → Q(d) → Sigma(λ(m: ℕ) => P(m, d.at))
+    choose: (d: Dot) → Q(d) → Sigma(λ(m: ℕ) => P(m, d.at)),
 }
 
 theorem same_dot(Q: Dot → Sort, p: Sigma(λ(d: Dot) => Q(d))): Sigma(λ(d: Dot) => Q(d)) { p }
 
-theorem claim_about_a_part(P: ℕ → ℕ → Sort, Q: Dot → Sort, p: Sigma(λ(d: Dot) => Q(d)), a: ℕ, c: Color, y: Choice(Q, P), s: same_dot(Q, p).fst = Dot(at = a, color = c, name = None)): P(y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).fst, a) { by ground(s, y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).snd) }
+theorem claim_about_a_part(
+    P: ℕ → ℕ → Sort, Q: Dot → Sort, p: Sigma(λ(d: Dot) => Q(d)), a: ℕ, c: Color, y: Choice(Q, P),
+    s: same_dot(Q, p).fst = Dot(at = a, color = c, name = None),
+): P(y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).fst, a) {
+    by ground(s, y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).snd)
+}
 
 // A call can leave a value to `ground`, if a fact says it inside something else.
 fn after(c: Color) → Option<Color> {
     match c {
         red => Some(green),
         green => Some(blue),
-        blue => None
+        blue => None,
     }
 }
 
@@ -178,13 +198,17 @@ theorem finds_a_value(c: Color, h: c = Color::red): Some(Color::green) = after(c
 // `Shade` is `Color`, also where a rule is about one of them and the goal about the other.
 fn Shade → Sort { Color }
 
-theorem named_type(nothing: (xs: List<Color>) → xs ++ [] = xs, shades: List<Shade>): shades ++ [] = shades { by ground(nothing(_)) }
+theorem named_type(nothing: (xs: List<Color>) → xs ++ [] = xs, shades: List<Shade>): shades ++ [] = shades {
+    by ground(nothing(_))
+}
 
 // `Unit` is a claim like any other, and easy to prove.
 theorem nothing_to_prove(n: ℕ, h: n = 1): n = 1 ∧ Unit { by ground() }
 
 // `*` doesn't compute, so a product of two numbers takes a law.
-theorem numbers_multiply(n: ℕ, h: n < 3): n <= 3 * (0 + 1) ∧ 30 * 20 = 600 ∧ 1000000 * 1000000 = 1000000000000 { by ground() }
+theorem numbers_multiply(n: ℕ, h: n < 3): n <= 3 * (0 + 1) ∧ 30 * 20 = 600 ∧ 1000000 * 1000000 = 1000000000000 {
+    by ground()
+}
 
 // `x` and `y` are values, though nobody knows what `S` is.
 theorem rule_for_any_type<S>(f: S → S → ℕ, rule: ∀ x, y: S, f(x, y) = 3, m, n: S): f(m, n) = 3 { by ground(rule) }
@@ -192,7 +216,7 @@ theorem rule_for_any_type<S>(f: S → S → ℕ, rule: ∀ x, y: S, f(x, y) = 3,
 // A rule for every type of a class. Which type is meant shows where it is used. With an
 // instance for lists of such a type there is no end to what `?` in `Marked<?>` could be.
 class Marked<A: Type> {
-    mark: A → Bool
+    mark: A → Bool,
 }
 
 instance Marked<Bool> { mark := λ b => b }
@@ -203,7 +227,7 @@ inst fn List::marked<A: Marked> → Marked<List<A>> {
     Marked {
         mark: λ xs => match xs {
             [] => false,
-            [x, .._] => A.mark(x)
+            [x, .._] => A.mark(x),
         }
     }
 }
@@ -212,7 +236,9 @@ fn keep_marked<A: Marked>(x, other: A) → A { if A.mark(x) = true { x } else { 
 
 theorem keep_marked_twice<A: Marked>(x: A): keep_marked(x, x) = x { by ground(keep_marked) }
 
-theorem rule_for_every_instance(n: ℕ, xs: List<ℕ>): keep_marked(n, n) = n ∧ keep_marked(xs, xs) = xs { by ground(keep_marked_twice) }
+theorem rule_for_every_instance(n: ℕ, xs: List<ℕ>): keep_marked(n, n) = n ∧ keep_marked(xs, xs) = xs {
+    by ground(keep_marked_twice)
+}
 
 // What the test on two numbers says about them, with and without an `if`.
 theorem not_one(m: ℕ, h: m < 2, e: same(m, 1) = false): m = 0 { by ground() }
@@ -220,16 +246,26 @@ theorem not_one(m: ℕ, h: m < 2, e: same(m, 1) = false): m = 0 { by ground() }
 theorem is_one(m, n: ℕ, h: same(m + n, 1)): n <= 1 { by ground() }
 
 // Two claims about a call contradict each other, whatever the function says.
-fn count(a, b, c, d: Bool) → ℕ { (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 3 } else { 0 }) + (if d { 4 } else { 0 }) }
+fn count(a, b, c, d: Bool) → ℕ {
+    (if a { 1 } else { 0 }) + (if b { 2 } else { 0 }) + (if c { 3 } else { 0 }) + (if d { 4 } else { 0 })
+}
 
-theorem no_need_to_count(a, b, c, d, e: Bool, h: count(a, b, c, d) < 5, k: 5 <= count(a, b, c, d)): e = true { by ground(h, k, count) }
+theorem no_need_to_count(a, b, c, d, e: Bool, h: count(a, b, c, d) < 5, k: 5 <= count(a, b, c, d)): e = true {
+    by ground(h, k, count)
+}
 
 // A fact may have a condition that is an `∧` or an `∨` of things that are known.
 theorem known_both({ x, y, z, p, q: ℕ }, e: y = z, h: x = x ∧ y = z → p = q): p = q { by ground(h, e) }
 
 theorem known_one({ x, y, p, q: ℕ }, h: x = 3 ∨ (x = x ∧ y = y) → p = q): p = q { by ground(h) }
 
-theorem known_other({ a, b: Bool }, { x, y: ℕ }, h: (a = true ↔ x = y ∨ (x = x ∧ b = true)), known: b = true): a = true { by ground(h, known) }
+theorem known_other(
+    { a, b: Bool }, { x, y: ℕ },
+    h: (a = true ↔ x = y ∨ (x = x ∧ b = true)),
+    known: b = true,
+): a = true {
+    by ground(h, known)
+}
 
 // So may an `¬` in it: from `¬p` or `¬q` follows `¬(p ∧ q)`, and from both `¬(p ∨ q)`.
 theorem known_and_not(P, Q, U: Sort, h: P ∧ ¬Q → U, p: P, n: ¬Q): U { by ground(h, p, n) }
@@ -262,7 +298,7 @@ theorem given_values_first(x: ℕ, around: up(1000000) = x, b: Bool, h: b = true
 inductive Tree {
     never,
     both(a, b: Tree),
-    three
+    three,
 }
 
 fn Holds(t: Tree) → ℕ → Sort {
@@ -295,12 +331,22 @@ theorem witness_with_numbers(n: ℕ, h: 5 <= n): ∃ k: ℕ, n = k ∧ 3 <= k { 
 theorem witness_beyond_a_bound(P: ℕ → Type, m, n: ℕ, h: 3 <= m, k: 5 <= n, p: P(n)): ∃ x: ℕ, 3 <= x ∧ P(x) { by ground }
 
 // The same parts in another order, which is what two descriptions of one grammar are.
-theorem witnesses_in_another_order<A, B, T>(w: List<T>, a: A, R: List<T> → A → Type, S: List<T> → B → Type): (∃ x: A, ∃ y, z: List<T>, w = y ++ z ∧ R(y, x) ∧ ∃ u: B, a = x ∧ S(z, u)) ↔ ∃ u, v: List<T>, w = u ++ v ∧ R(u, a) ∧ ∃ b: B, S(v, b) { by ground }
+theorem witnesses_in_another_order<A, B, T>(w: List<T>, a: A, R: List<T> → A → Type, S: List<T> → B → Type):
+    (∃ x: A, ∃ y, z: List<T>, w = y ++ z ∧ R(y, x) ∧ ∃ u: B, a = x ∧ S(z, u))
+        ↔ ∃ u, v: List<T>, w = u ++ v ∧ R(u, a) ∧ ∃ b: B, S(v, b)
+{
+    by ground
+}
 
 // Nothing that is known has this form, so it starts with `[]`, or as the other side does.
 theorem witnesses_of_nothing<A>: ∃ x, y: List<A>, [] = x ++ y { by ground }
 
-theorem witness_one_longer<A>(c: A, w, t: List<A>, h: ∃ x, y: List<A>, t = x ++ w ++ y): ∃ x, y: List<A>, [c, ..t] = x ++ w ++ y { by ground }
+theorem witness_one_longer<A>(
+    c: A, w, t: List<A>,
+    h: ∃ x, y: List<A>, t = x ++ w ++ y,
+): ∃ x, y: List<A>, [c, ..t] = x ++ w ++ y {
+    by ground
+}
 
 // A value of any type can be a witness. It isn't a claim, though nothing says so.
 fn First<A, B>(V: B → A → Type, ns: List<A>) → Type {
@@ -310,7 +356,9 @@ fn First<A, B>(V: B → A → Type, ns: List<A>) → Type {
     }
 }
 
-theorem witnesses_of_any_type<A, B>(V: B → A → Type, { ns: List<A> }, h: First(V, ns)): ∃ n: A, ∃ x: B, V(x, n) { by ground(First) }
+theorem witnesses_of_any_type<A, B>(V: B → A → Type, { ns: List<A> }, h: First(V, ns)): ∃ n: A, ∃ x: B, V(x, n) {
+    by ground(First)
+}
 
 // # `P(x) ↔ Q(x)` is a rule for claims
 
@@ -321,6 +369,17 @@ theorem other_words_back<A>(P, Q: A → Type, h: ∀ a: A, P(a) ↔ Q(a), k: ∃
 theorem other_words_turned<A>(P, Q: A → Type, h: ∀ a: A, Q(a) ↔ P(a), a: A, k: P(a)): Q(a) { by ground(-h) }
 
 // The value of a test is still known when the rule has said what it means.
-theorem other_words_for_a_test<A>(P: A → Type, f, b: Bool, k: ∀ u: Bool, u = true ↔ ∃ z: A, P(z)): (f || b) = true → b = false → ∃ y: A, P(y) { by ground(k) }
+theorem other_words_for_a_test<A>(
+    P: A → Type, f, b: Bool,
+    k: ∀ u: Bool, u = true ↔ ∃ z: A, P(z),
+): (f || b) = true → b = false → ∃ y: A, P(y) {
+    by ground(k)
+}
 
-theorem other_words_in_a_case<A>(f, g: List<A> → Bool, w: List<A>, c: A, t: List<A>, k: ∀ y: List<A>, f(y) ↔ ∃ z: List<A>, y = w ++ z, ih: g(t) ↔ ∃ x, y: List<A>, t = x ++ w ++ y): (∃ x, y: List<A>, [c, ..t] = x ++ w ++ y) → (f([c, ..t]) || g(t)) = true { by ground(k, ih) }
+theorem other_words_in_a_case<A>(
+    f, g: List<A> → Bool, w: List<A>, c: A, t: List<A>,
+    k: ∀ y: List<A>, f(y) ↔ ∃ z: List<A>, y = w ++ z,
+    ih: g(t) ↔ ∃ x, y: List<A>, t = x ++ w ++ y,
+): (∃ x, y: List<A>, [c, ..t] = x ++ w ++ y) → (f([c, ..t]) || g(t)) = true {
+    by ground(k, ih)
+}

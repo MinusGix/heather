@@ -21,7 +21,7 @@ namespace Native {
         // An operation on classes.
         struct Node {
             op: Op,
-            args: List<ℕ>
+            args: List<ℕ>,
         }
 
         // What a value costs. `time` is when it is there, if operations that don't need each other run
@@ -30,7 +30,7 @@ namespace Native {
         // two, so in a long row it says little.
         struct Cost {
             time: ℕ,
-            work: ℕ
+            work: ℕ,
         }
 
         namespace Cost {
@@ -62,7 +62,7 @@ namespace Native {
             // The class that speaks for this one, if it isn't this one.
             head: Option<ℕ>,
             // The place in scope that has the value.
-            held: Option<ℕ>
+            held: Option<ℕ>,
         }
 
         // That a rule was used: in place of `old`, or beside it, there is class `n`. `way` is the
@@ -73,21 +73,22 @@ namespace Native {
             old: Node,
             n: ℕ,
             way: Option<Node>,
-            brings: List<Op>
+            brings: List<Op>,
         }
 
         struct Graph(p: Property) {
             classes: Table<Class(p)>,
             shelf: Shelf<ℕ>,
             // The last one comes first.
-            used: List<Use>
+            used: List<Use>,
         }
 
         // ## What it says
+
         fn At(g: Table<Value>, n: Option<ℕ>, w: Value) → Sort {
             match n {
                 None => Unit,
-                Some(n) => g.get(n) = Some(w)
+                Some(n) => g.get(n) = Some(w),
             }
         }
 
@@ -96,12 +97,12 @@ namespace Native {
             match us {
                 [] => λ ns _ => match ns {
                     [] => Unit,
-                    [_, .._] => Empty
+                    [_, .._] => Empty,
                 },
                 [u, .._] with (ih) => λ ns v => match ns {
                     [] => Empty,
-                    [n, ..ns] => (g.get(n) = Some(Value::mk(u, v.fst))) × ih(ns, v.snd)
-                }
+                    [n, ..ns] => (g.get(n) = Some(Value::mk(u, v.fst))) × ih(ns, v.snd),
+                },
             }
         }
 
@@ -110,47 +111,50 @@ namespace Native {
             vs: Vals(takes(f.op)),
             args: HeldAll(g, takes(f.op))(f.args, vs),
             fine: Fine(f.op)(vs),
-            is: w = Value::mk(gives(f.op), compute(f.op)(vs))
+            is: w = Value::mk(gives(f.op), compute(f.op)(vs)),
         }
 
         fn NodesAre(g: Table<Value>, fs: List<Node>, w: Value) → Sort {
             match fs {
                 [] => Unit,
-                [f, .._] with (ih) => NodeIs(g, f, w) × ih
+                [f, .._] with (ih) => NodeIs(g, f, w) × ih,
             }
         }
 
         fn MaybeIs(g: Table<Value>, f: Option<Node>, w: Value) → Sort {
             match f {
                 None => Unit,
-                Some(f) => NodeIs(g, f, w)
+                Some(f) => NodeIs(g, f, w),
             }
         }
 
         fn AllBelow(n: ℕ, ms: List<ℕ>) → Sort {
             match ms {
                 [] => Unit,
-                [m, .._] with (ih) => (m < n) × ih
+                [m, .._] with (ih) => (m < n) × ih,
             }
         }
 
         struct Earlier(g: Table<Value>, n: ℕ, f: Node, w: Value) {
             is: NodeIs(g, f, w),
-            args: AllBelow(n, f.args)
+            args: AllBelow(n, f.args),
         }
 
         // Older classes give the value of class `n`, or it is in scope. So code can always have it.
         fn Ready(g: Table<Value>, n: ℕ, first: Option<Node>, held: Option<ℕ>, w: Value) → Sort {
             match first {
                 Some(f) => Earlier(g, n, f, w),
-                None => Has(held)
+                None => Has(held),
             }
         }
 
-        theorem ready_held(g: Table<Value>, n: ℕ, first: Option<Node>, held: Option<ℕ>, m: ℕ, w: Value, i: Ready(g, n, first, held, w)): Ready(g, n, first, Some(m), w) {
+        theorem ready_held(
+            g: Table<Value>, n: ℕ, first: Option<Node>, held: Option<ℕ>, m: ℕ, w: Value,
+            i: Ready(g, n, first, held, w),
+        ): Ready(g, n, first, Some(m), w) {
             match first {
                 Some(_) => i,
-                None => ()
+                None => (),
             }
         }
 
@@ -163,72 +167,109 @@ namespace Native {
             cheap: MaybeIs(g, c.cheap, Value::mk(c.ty, v)),
             head: At(g, c.head, Value::mk(c.ty, v)),
             held: At(vals, c.held, Value::mk(c.ty, v)),
-            ready: Ready(g, n, c.first, c.held, Value::mk(c.ty, v))
+            ready: Ready(g, n, c.first, c.held, Value::mk(c.ty, v)),
         }
 
         struct Holds(p: Property, g, vals: Table<Value>, G: Graph(p)) {
             size: G.classes.size = g.size,
-            each: (n: ℕ) → (c: Class(p)) → G.classes.get(n) = Some(c) → ClassIs(p, g, vals, n, c)
+            each: (n: ℕ) → (c: Class(p)) → G.classes.get(n) = Some(c) → ClassIs(p, g, vals, n, c),
         }
 
         // ## More values
+
         fn Grows(g, h: Table<Value>) → Sort { (n: ℕ) → (w: Value) → g.get(n) = Some(w) → h.get(n) = Some(w) }
 
         theorem grows_self(g: Table<Value>): Grows(g, g) { λ _ _ p => p }
 
-        theorem grows_after(g, h, k: Table<Value>, a: Grows(g, h), b: Grows(h, k)): Grows(g, k) { λ n w p => b(n, w, a(n, w, p)) }
+        theorem grows_after(g, h, k: Table<Value>, a: Grows(g, h), b: Grows(h, k)): Grows(g, k) {
+            λ n w p => b(n, w, a(n, w, p))
+        }
 
-        theorem grows_push(g: Table<Value>, w: Value): Grows(g, g.push(w)) { λ n u p => Table::get_older(g, w, n, Table::get_below(g, n, u, p)).trans(p) }
+        theorem grows_push(g: Table<Value>, w: Value): Grows(g, g.push(w)) {
+            λ n u p => Table::get_older(g, w, n, Table::get_below(g, n, u, p)).trans(p)
+        }
 
         theorem at_grows(g, h: Table<Value>, m: Grows(g, h), n: Option<ℕ>, w: Value): At(g, n, w) → At(h, n, w) {
             match n {
                 None => λ _ => (),
-                Some(n) => m(n, w)
+                Some(n) => m(n, w),
             }
         }
 
-        theorem all_grows(g, h: Table<Value>, m: Grows(g, h), us: List<Ty>): (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(h, us)(ns, v) {
+        theorem all_grows(g, h: Table<Value>, m: Grows(g, h), us: List<Ty>):
+            (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(h, us)(ns, v)
+        {
             match us {
                 [] => λ ns v => match ns {
                     [] => λ p => p,
-                    [_, .._] => λ p => p
+                    [_, .._] => λ p => p,
                 },
                 [u, .._] with (ih) => λ ns v => match ns {
                     [] => λ p => p,
-                    [n, ..ns] => λ p => (m(n, _, p.fst), ih(ns, v.snd, p.snd))
-                }
+                    [n, ..ns] => λ p => (m(n, _, p.fst), ih(ns, v.snd, p.snd)),
+                },
             }
         }
 
-        theorem node_grows(g, h: Table<Value>, m: Grows(g, h), f: Node, w: Value, p: NodeIs(g, f, w)): NodeIs(h, f, w) { NodeIs::mk(p.vs, all_grows(g, h, m, takes(f.op))(f.args, p.vs, p.args), p.fine, p.is) }
+        theorem node_grows(g, h: Table<Value>, m: Grows(g, h), f: Node, w: Value, p: NodeIs(g, f, w)): NodeIs(h, f, w) {
+            NodeIs::mk(p.vs, all_grows(g, h, m, takes(f.op))(f.args, p.vs, p.args), p.fine, p.is)
+        }
 
-        theorem nodes_grow(g, h: Table<Value>, m: Grows(g, h), fs: List<Node>, w: Value): NodesAre(g, fs, w) → NodesAre(h, fs, w) {
+        theorem nodes_grow(
+            g, h: Table<Value>,
+            m: Grows(g, h),
+            fs: List<Node>, w: Value,
+        ): NodesAre(g, fs, w) → NodesAre(h, fs, w) {
             match fs {
                 [] => λ _ => (),
-                [f, .._] with (ih) => λ p => (node_grows(g, h, m, f, w, p.fst), ih(p.snd))
+                [f, .._] with (ih) => λ p => (node_grows(g, h, m, f, w, p.fst), ih(p.snd)),
             }
         }
 
-        theorem maybe_grows(g, h: Table<Value>, m: Grows(g, h), f: Option<Node>, w: Value): MaybeIs(g, f, w) → MaybeIs(h, f, w) {
+        theorem maybe_grows(
+            g, h: Table<Value>,
+            m: Grows(g, h),
+            f: Option<Node>, w: Value,
+        ): MaybeIs(g, f, w) → MaybeIs(h, f, w) {
             match f {
                 None => λ _ => (),
-                Some(f) => node_grows(g, h, m, f, w)
+                Some(f) => node_grows(g, h, m, f, w),
             }
         }
 
-        theorem ready_grows(g, h: Table<Value>, m: Grows(g, h), n: ℕ, first: Option<Node>, held: Option<ℕ>, w: Value): Ready(g, n, first, held, w) → Ready(h, n, first, held, w) {
+        theorem ready_grows(
+            g, h: Table<Value>,
+            m: Grows(g, h),
+            n: ℕ, first: Option<Node>, held: Option<ℕ>, w: Value,
+        ): Ready(g, n, first, held, w) → Ready(h, n, first, held, w) {
             match first {
                 Some(f) => λ a => Earlier::mk(node_grows(g, h, m, f, w, a.is), a.args),
-                None => λ a => a
+                None => λ a => a,
             }
         }
 
-        theorem class_grows(p: Property, g, h, vals, ws: Table<Value>, m: Grows(g, h), l: Grows(vals, ws), n: ℕ, c: Class(p), i: ClassIs(p, g, vals, n, c)): ClassIs(p, h, ws, n, c) { ClassIs::mk(i.v, m(n, _, i.here), i.known, nodes_grow(g, h, m, c.forms, _, i.forms), maybe_grows(g, h, m, c.cheap, _, i.cheap), at_grows(g, h, m, c.head, _, i.head), at_grows(vals, ws, l, c.held, _, i.held), ready_grows(g, h, m, n, c.first, c.held, _, i.ready)) }
+        theorem class_grows(
+            p: Property, g, h, vals, ws: Table<Value>,
+            m: Grows(g, h),
+            l: Grows(vals, ws),
+            n: ℕ, c: Class(p),
+            i: ClassIs(p, g, vals, n, c),
+        ): ClassIs(p, h, ws, n, c) {
+            ClassIs::mk(i.v, m(n, _, i.here), i.known, nodes_grow(g, h, m, c.forms, _, i.forms), maybe_grows(g, h, m, c.cheap, _, i.cheap), at_grows(g, h, m, c.head, _, i.head), at_grows(vals, ws, l, c.held, _, i.held), ready_grows(g, h, m, n, c.first, c.held, _, i.ready))
+        }
 
         // More values in scope change nothing.
-        theorem holds_later(p: Property, g, vals, ws: Table<Value>, l: Grows(vals, ws), G: Graph(p), h: Holds(p, g, vals, G)): Holds(p, g, ws, G) { Holds::mk(h.size, λ n c q => class_grows(p, g, g, vals, ws, grows_self(g), l, n, c, h.each(n, c, q))) }
+        theorem holds_later(
+            p: Property, g, vals, ws: Table<Value>,
+            l: Grows(vals, ws),
+            G: Graph(p),
+            h: Holds(p, g, vals, G),
+        ): Holds(p, g, ws, G) {
+            Holds::mk(h.size, λ n c q => class_grows(p, g, g, vals, ws, grows_self(g), l, n, c, h.each(n, c, q)))
+        }
 
         // ## Changing it
+
         namespace Graph {
             fn empty(p: Property) → Graph(p) { Graph::mk(Table::empty, Shelf::bare, []) }
 
@@ -238,11 +279,13 @@ namespace Native {
             fn edited(p: Property, G: Graph(p), n: ℕ, c: Option<Class(p)>, f: Class(p) → Class(p)) → Graph(p) {
                 match c {
                     None => G,
-                    Some(c) => Graph::mk(G.classes.put(n, f(c)), G.shelf, G.used)
+                    Some(c) => Graph::mk(G.classes.put(n, f(c)), G.shelf, G.used),
                 }
             }
 
-            fn edit(p: Property, G: Graph(p), n: ℕ, f: Class(p) → Class(p)) → Graph(p) { edited(p, G, n, G.classes.get(n), f) }
+            fn edit(p: Property, G: Graph(p), n: ℕ, f: Class(p) → Class(p)) → Graph(p) {
+                edited(p, G, n, G.classes.get(n), f)
+            }
 
             fn push(p: Property, G: Graph(p), c: Class(p)) → Graph(p) { Graph::mk(G.classes.push(c), G.shelf, G.used) }
 
@@ -250,44 +293,73 @@ namespace Native {
             fn use_noted(p: Property, rule: List<u8>, old: Node, n: ℕ, brings: List<Op>, G: Graph(p)) → Graph(p) {
                 let way := match G.classes.get(n) {
                     None => None,
-                    Some(c) => c.cheap
+                    Some(c) => c.cheap,
                 };
                 Graph::mk(G.classes, G.shelf, [Use::mk(rule, old, n, way, brings), ..G.used])
             }
         }
 
-        theorem empty_holds(p: Property, vals: Table<Value>): Holds(p, Table::empty, vals, Graph::empty(p)) { Holds::mk(Refl(), λ n c q => nothing_there(n, c, q, _)) }
+        theorem empty_holds(p: Property, vals: Table<Value>): Holds(p, Table::empty, vals, Graph::empty(p)) {
+            Holds::mk(Refl(), λ n c q => nothing_there(n, c, q, _))
+        }
 
-        theorem edited_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ, f: Class(p) → Class(p), good: (c: Class(p)) → ClassIs(p, g, vals, n, c) → ClassIs(p, g, vals, n, f(c)), o: Option<Class(p)>): G.classes.get(n) = o → Holds(p, g, vals, Graph::edited(p, G, n, o, f)) {
+        theorem edited_holds(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            n: ℕ, f: Class(p) → Class(p),
+            good: (c: Class(p)) → ClassIs(p, g, vals, n, c) → ClassIs(p, g, vals, n, f(c)),
+            o: Option<Class(p)>,
+        ): G.classes.get(n) = o → Holds(p, g, vals, Graph::edited(p, G, n, o, f)) {
             match o {
                 None => λ _ => h,
                 Some(c) => λ q => {
                     let low := Table::get_below(G.classes, n, c, q);
                     Holds::mk(h.size, λ m d r => match eq_dec(n, m) {
                         Inl(e) => {
-                            let is: d = f(c) := Option::some_inj(d, f(c), Eq::trans(r, mapped(G.classes.put(n, f(c)).get(), e.symm).trans(Table::get_put(G.classes, n, f(c), low))));
+                            let is: d = f(c) :=
+                                Option::some_inj(d, f(c), Eq::trans(r, mapped(G.classes.put(n, f(c)).get(), e.symm).trans(Table::get_put(G.classes, n, f(c), low))));
                             carry(λ(m: ℕ) => ClassIs(p, g, vals, m, d), n, m, e, carry(ClassIs(p, g, vals, n), f(c), d, is, good(c, h.each(n, c, q))))
                         },
-                        Inr(no) => h.each(m, d, Table::get_put_other(G.classes, n, f(c), m, low, no).symm.trans(r))
+                        Inr(no) => h.each(m, d, Table::get_put_other(G.classes, n, f(c), m, low, no).symm.trans(r)),
                     })
-                }
+                },
             }
         }
 
         // It stays true if what is said of the class stays true.
-        theorem edit_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ, f: Class(p) → Class(p), good: (c: Class(p)) → ClassIs(p, g, vals, n, c) → ClassIs(p, g, vals, n, f(c))): Holds(p, g, vals, Graph::edit(p, G, n, f)) { edited_holds(p, g, vals, G, h, n, f, good, G.classes.get(n))(Refl()) }
+        theorem edit_holds(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            n: ℕ, f: Class(p) → Class(p),
+            good: (c: Class(p)) → ClassIs(p, g, vals, n, c) → ClassIs(p, g, vals, n, f(c)),
+        ): Holds(p, g, vals, Graph::edit(p, G, n, f)) {
+            edited_holds(p, g, vals, G, h, n, f, good, G.classes.get(n))(Refl())
+        }
 
-        theorem push_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), c: Class(p), w: Value, new: ClassIs(p, g.push(w), vals, g.size, c)): Holds(p, g.push(w), vals, Graph::push(p, G, c)) {
+        theorem push_holds(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            c: Class(p), w: Value,
+            new: ClassIs(p, g.push(w), vals, g.size, c),
+        ): Holds(p, g.push(w), vals, Graph::push(p, G, c)) {
             Holds::mk(mapped(λ(n: ℕ) => n + 1, h.size), λ n d q => match split(n, G.classes.size, Table::get_below(G.classes.push(c), n, d, q)) {
-                before(low) => class_grows(p, g, _, vals, vals, grows_push(g, w), grows_self(vals), n, d, h.each(n, d, Table::get_older(G.classes, c, n, low).symm.trans(q))),
+                before(low) =>
+                    class_grows(p, g, _, vals, vals, grows_push(g, w), grows_self(vals), n, d, h.each(n, d, Table::get_older(G.classes, c, n, low).symm.trans(q))),
                 last(e) => {
-                    let is: c = d := Option::some_inj(c, d, Eq::trans(Table::get_newest(G.classes, c), mapped(G.classes.push(c).get(), e.symm).trans(q)));
+                    let is: c = d :=
+                        Option::some_inj(c, d, Eq::trans(Table::get_newest(G.classes, c), mapped(G.classes.push(c).get(), e.symm).trans(q)));
                     carry(λ(n: ℕ) => ClassIs(p, g.push(w), vals, n, d), g.size, n, e.trans(h.size), carry(ClassIs(p, g.push(w), vals, g.size), c, d, is, new))
-                }
+                },
             })
         }
 
         // The shelf only suggests, and what is written down is for people.
-        theorem aside_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), s: Shelf<ℕ>, us: List<Use>): Holds(p, g, vals, Graph::mk(G.classes, s, us)) { Holds::mk(h.size, h.each) }
+        theorem aside_holds(
+            p: Property, g, vals: Table<Value>, G: Graph(p),
+            h: Holds(p, g, vals, G),
+            s: Shelf<ℕ>, us: List<Use>,
+        ): Holds(p, g, vals, Graph::mk(G.classes, s, us)) {
+            Holds::mk(h.size, h.each)
+        }
     }
 }

@@ -11,11 +11,12 @@ import native::scope;
 
 namespace Native {
     // ## Facts
+
     // Place `low` holds at least `gap` less than place `high`.
     struct Apart {
         low: ℕ,
         high: ℕ,
-        gap: ℕ
+        gap: ℕ,
     }
 
     // `None` is every fact at once: what cannot be true implies it.
@@ -96,7 +97,9 @@ namespace Native {
         }
     }
 
-    theorem among_with_if(b: Bool, y: Apart, xs: List<Apart>, x: Apart): among(with_if(b, y, xs), x) → (x = y ∧ b = true) ∨ among(xs, x) {
+    theorem among_with_if(b: Bool, y: Apart, xs: List<Apart>, x: Apart):
+        among(with_if(b, y, xs), x) → (x = y ∧ b = true) ∨ among(xs, x)
+    {
         match b {
             true => λ h => match Bool::or_true_split(same_fact(x, y), _, h) {
                 Inl(is) => Inl(⟨same_fact_is(is), Refl()⟩),
@@ -106,7 +109,9 @@ namespace Native {
         }
     }
 
-    theorem same_fact_self(x: Apart): same_fact(x, x) { (Bool::and_true_iff(_, _)).mpr(⟨(Bool::and_true_iff(_, _)).mpr(⟨same_self(_), same_self(_)⟩), same_self(_)⟩) }
+    theorem same_fact_self(x: Apart): same_fact(x, x) {
+        Bool::and_true_iff(_, _).mpr(⟨Bool::and_true_iff(_, _).mpr(⟨same_self(_), same_self(_)⟩), same_self(_)⟩)
+    }
 
     theorem among_kept(p: Apart → Bool, xs: List<Apart>, x: Apart): among(kept(p, xs), x) → among(xs, x) ∧ p(x) {
         match xs {
@@ -114,11 +119,11 @@ namespace Native {
             [y, ..xs] with (ih) => λ h => match among_with_if(p(y), y, kept(p, xs), x, h) {
                 Inl(is) => {
                     rw(is.left);
-                    ⟨(Bool::or_true_iff(_, _)).mpr(Inl(same_fact_self(y))), is.right⟩
+                    ⟨Bool::or_true_iff(_, _).mpr(Inl(same_fact_self(y))), is.right⟩
                 },
                 Inr(later) => {
                     let done := ih(later);
-                    ⟨(Bool::or_true_iff(_, _)).mpr(Inr(done.left)), done.right⟩
+                    ⟨Bool::or_true_iff(_, _).mpr(Inr(done.left)), done.right⟩
                 },
             },
         }
@@ -128,9 +133,9 @@ namespace Native {
         match xs {
             [] => λ h => Inr(h),
             [y, ..xs] with (ih) => λ h => match Bool::or_true_split(same_fact(x, y), _, h) {
-                Inl(is) => Inl((Bool::or_true_iff(_, _)).mpr(Inl(is))),
+                Inl(is) => Inl(Bool::or_true_iff(_, _).mpr(Inl(is))),
                 Inr(later) => match ih(later) {
-                    Inl(is) => Inl((Bool::or_true_iff(_, _)).mpr(Inr(is))),
+                    Inl(is) => Inl(Bool::or_true_iff(_, _).mpr(Inr(is))),
                     Inr(is) => Inr(is),
                 },
             },
@@ -144,7 +149,12 @@ namespace Native {
         }
     }
 
-    theorem all_filter({ P, Q: Apart → Sort }, p: Apart → Bool, f: ∀ x: Apart, P(x) → p(x) → Q(x), g: Facts, h: All(P, g)): All(Q, g.filter(p)) {
+    theorem all_filter(
+        { P, Q: Apart → Sort }, p: Apart → Bool,
+        f: ∀ x: Apart, P(x) → p(x) → Q(x),
+        g: Facts,
+        h: All(P, g),
+    ): All(Q, g.filter(p)) {
         match g {
             None => h,
             Some(xs) => λ x is => {
@@ -159,7 +169,7 @@ namespace Native {
             None => match h {},
             Some(xs) => match g {
                 None => h,
-                Some(ys) => λ x is => h(x, (among_kept(among(ys), xs, x, is)).left),
+                Some(ys) => λ x is => h(x, among_kept(among(ys), xs, x, is).left),
             },
         }
     }
@@ -169,7 +179,7 @@ namespace Native {
             None => h,
             Some(xs) => match g {
                 None => match h {},
-                Some(ys) => λ x is => h(x, (among_kept(among(ys), xs, x, is)).right),
+                Some(ys) => λ x is => h(x, among_kept(among(ys), xs, x, is).right),
             },
         }
     }
@@ -180,7 +190,7 @@ namespace Native {
             Some(xs) => match g {
                 None => k,
                 Some(ys) => λ x is => match among_append(_, xs, x, is) {
-                    Inl(is) => k(x, (among_kept(_, ys, x, is)).left),
+                    Inl(is) => k(x, among_kept(_, ys, x, is).left),
                     Inr(is) => h(x, is),
                 },
             },

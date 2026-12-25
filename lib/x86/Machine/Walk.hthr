@@ -29,7 +29,7 @@ record Permissions {
     executable: Bool,
     accessed: Bool,
     // Holds of every entry but the last.
-    writableAbove: Bool
+    writableAbove: Bool,
 }
 
 record PhysFrame {
@@ -37,7 +37,7 @@ record PhysFrame {
     // An index into the PAT register.
     type: ℕ,
     // The index named ordinary cached memory when the frame was found.
-    writeBack: Bool
+    writeBack: Bool,
 }
 
 record Page extends PhysFrame as toPhysFrame {
@@ -47,19 +47,19 @@ record Page extends PhysFrame as toPhysFrame {
     writable: Bool,
     dirty: Bool,
     // Selects two bits of PKRU or PKRS that can deny access.
-    key: Bits(4)
+    key: Bits(4),
 }
 
 inductive WalkResult {
     table(frame: PhysFrame),
     page(page: Page),
-    failed(reserved: Bool)
+    failed(reserved: Bool),
 }
 
 // A 4 KiB piece of a page, for fetches or for data. Each may be cached on its own.
 record PagePart {
     number: ℕ,
-    code: Bool
+    code: Bool,
 }
 
 namespace PagePart {
@@ -67,7 +67,7 @@ namespace PagePart {
 }
 
 instance DecidableEq<PagePart> {
-    beq := PagePart::same
+    beq := PagePart::same,
 }
 
 // What is known about the addresses whose upper bits equal `tag`.
@@ -84,25 +84,33 @@ record Walk {
     // A shootdown has dropped it, yet it may be used until the shootdown ends.
     stale: Bool,
     // The parts for which a lookup failed while it, or a walk above it, was held.
-    failures: List<PagePart>
+    failures: List<PagePart>,
 }
 
 namespace Permissions {
-    fn meet(g: Permissions, e: PageEntry, level: PageLevel) → Permissions { if beq(level, PageLevel::paePdpt) { g } else { Permissions(writable = g.writable && e.writable(), user = g.user && e.user(), executable = g.executable && (! e.noExecute()), accessed = g.accessed && e.accessed(), writableAbove = g.writable) } }
+    fn meet(g: Permissions, e: PageEntry, level: PageLevel) → Permissions {
+        if beq(level, PageLevel::paePdpt) { g } else { Permissions(writable = g.writable && e.writable(), user = g.user && e.user(), executable = g.executable && (! e.noExecute()), accessed = g.accessed && e.accessed(), writableAbove = g.writable) }
+    }
 }
 
 namespace Walk {
     fn checksWrite(r: Paging, acc: Access) → Bool { acc.stores() && (acc.isUser() || r.cr0.wp) }
 
     // Whether the kernel is barred from user pages.
-    fn guardsUserPages(r: Paging, acc: Access) → Bool { if acc.isFetch() { r.cr4.smep } else { r.cr4.smap && bne(acc.privilege, Privilege::supervisor(true)) } }
+    fn guardsUserPages(r: Paging, acc: Access) → Bool {
+        if acc.isFetch() { r.cr4.smep } else { r.cr4.smap && bne(acc.privilege, Privilege::supervisor(true)) }
+    }
 }
 
 namespace Permissions {
-    fn deny(g: Permissions, r: Paging, acc: Access) → Bool { (if acc.isUser() { ! g.user } else { g.user && Walk::guardsUserPages(r, acc) }) || (Walk::checksWrite(r, acc) && (! g.writable)) || (acc.isFetch() && (! g.executable)) }
+    fn deny(g: Permissions, r: Paging, acc: Access) → Bool {
+        (if acc.isUser() { ! g.user } else { g.user && Walk::guardsUserPages(r, acc) }) || (Walk::checksWrite(r, acc) && (! g.writable)) || (acc.isFetch() && (! g.executable))
+    }
 
     // A shadow-stack page is dirty, and read-only by its last entry alone.
-    fn denyShadow(g: Permissions, dirty: Bool, acc: Access) → Bool { bne(g.user, acc.isUser()) || g.writable || (! g.writableAbove) || (! dirty) }
+    fn denyShadow(g: Permissions, dirty: Bool, acc: Access) → Bool {
+        bne(g.user, acc.isUser()) || g.writable || (! g.writableAbove) || (! dirty)
+    }
 
     fn keyDenies(g: Permissions, key: Bits(4), r: Paging, acc: Access) → Bool {
         let disabled := Bits::lane(if g.user { r.pkru } else { r.pkrs }, 2, key.toNat());
@@ -117,7 +125,9 @@ namespace Walk {
 
 namespace PhysFrame {
     // Looks the index up in the PAT register. SDM 3A 14.12.
-    fn typed(r: Paging, base: PAddr, type: ℕ) → PhysFrame { PhysFrame(base = base, type = type, writeBack = (! r.cr0.cd) && beq(r.pat.lane(8, type), Walk::writeBackType)) }
+    fn typed(r: Paging, base: PAddr, type: ℕ) → PhysFrame {
+        PhysFrame(base = base, type = type, writeBack = (! r.cr0.cd) && beq(r.pat.lane(8, type), Walk::writeBackType))
+    }
 
     // The same frame, if its index no longer names ordinary cached memory.
     fn retyped(f: PhysFrame, r: Paging) → Option<PhysFrame> {
@@ -130,8 +140,9 @@ namespace WalkResult {
     fn retyped(r: Paging, y: WalkResult) → Option<WalkResult> {
         match y {
             table(frame) => Option::map(WalkResult::table, frame.retyped(r)),
-            page(leaf) => Option::map(λ frame => WalkResult::page(leaf with { toPhysFrame = frame }), leaf.toPhysFrame.retyped(r)),
-            failed(_) => None
+            page(leaf) =>
+                Option::map(λ frame => WalkResult::page(leaf with { toPhysFrame = frame }), leaf.toPhysFrame.retyped(r)),
+            failed(_) => None,
         }
     }
 }
@@ -141,7 +152,7 @@ namespace PageLevel {
         match y {
             pd => true,
             pdpt => cpu.has(Feature::page1gb),
-            _ => false
+            _ => false,
         }
     }
 }
@@ -163,41 +174,57 @@ namespace Walk {
 namespace PageEntry {
     // The entry sets a bit that must be zero. In the 8-byte entry of a large page, these include the
     // bits from 13 up to the start of its address.
-    fn hasReservedBit(e: PageEntry, cpu: CpuModel, r: Paging, level: PageLevel) → Bool { if PageLevel::is32(level) { reserved32(e, cpu, r, level) } else { bne(PageEntry::frame(e, CpuModel::physBits(cpu)), 0) || ((! r.efer.lma) && bne(Bits::field(e, 52, 11), 0)) || (beq(level, PageLevel::paePdpt) && bne(e & Walk::pdpteReserved, bv(0, 64))) || (PageEntry::noExecute(e) && (! r.efer.nxe)) || (bne(level, PageLevel::pt) && PageEntry::large(e) && ((! PageLevel::allowsLarge(cpu, level)) || bne(PageEntry::frame(e, 13), PageEntry::frame(e, PageLevel::shift(level))))) || ((beq(level, PageLevel::pml4) || beq(level, PageLevel::pml5)) && PageEntry::global(e) && CpuModel::hasQuirk(cpu, Quirk::topLevelGlobalReserved)) } }
+    fn hasReservedBit(e: PageEntry, cpu: CpuModel, r: Paging, level: PageLevel) → Bool {
+        if PageLevel::is32(level) { reserved32(e, cpu, r, level) } else { bne(PageEntry::frame(e, CpuModel::physBits(cpu)), 0) || ((! r.efer.lma) && bne(Bits::field(e, 52, 11), 0)) || (beq(level, PageLevel::paePdpt) && bne(e & Walk::pdpteReserved, bv(0, 64))) || (PageEntry::noExecute(e) && (! r.efer.nxe)) || (bne(level, PageLevel::pt) && PageEntry::large(e) && ((! PageLevel::allowsLarge(cpu, level)) || bne(PageEntry::frame(e, 13), PageEntry::frame(e, PageLevel::shift(level))))) || ((beq(level, PageLevel::pml4) || beq(level, PageLevel::pml5)) && PageEntry::global(e) && CpuModel::hasQuirk(cpu, Quirk::topLevelGlobalReserved)) }
+    }
 
-    fn page(e: PageEntry, r: Paging, level: PageLevel) → Page { Page(toPhysFrame = PhysFrame::typed(r, e.pageBase(level), e.pageType(level)), global = e.global() && r.cr4.pge, writable = e.writable(), dirty = e.dirty(), key = e.key()) }
+    fn page(e: PageEntry, r: Paging, level: PageLevel) → Page {
+        Page(toPhysFrame = PhysFrame::typed(r, e.pageBase(level), e.pageType(level)), global = e.global() && r.cr4.pge, writable = e.writable(), dirty = e.dirty(), key = e.key())
+    }
 
     // Where an entry of a table at `level` leads.
     fn follow_match(e: PageEntry, r: Paging, level: PageLevel, x: Option<PageLevel>, y: Bool) → PageLevel × WalkResult {
         match (x, y) {
             (Some(lower), false) => (lower, WalkResult::table(PhysFrame::typed(r, e.frame(12), e.tableType()))),
-            (_, _) => (level, WalkResult::page(e.page(r, level)))
+            (_, _) => (level, WalkResult::page(e.page(r, level))),
         }
     }
 
-    fn follow(e: PageEntry, cpu: CpuModel, r: Paging, level: PageLevel) → PageLevel × WalkResult { if ! e.present() { (level, WalkResult::failed(false)) } else if e.hasReservedBit(cpu, r, level) { (level, WalkResult::failed(true)) } else { e.follow_match(r, level, level.below(), e.isLarge(r, level)) } }
+    fn follow(e: PageEntry, cpu: CpuModel, r: Paging, level: PageLevel) → PageLevel × WalkResult {
+        if ! e.present() { (level, WalkResult::failed(false)) } else if e.hasReservedBit(cpu, r, level) { (level, WalkResult::failed(true)) } else { e.follow_match(r, level, level.below(), e.isLarge(r, level)) }
+    }
 }
 
 namespace Walk {
-    fn tagOf(r: Paging, la: Bits(64), shift: ℕ) → ℕ { la.field(shift, (if r.efer.lma { r.cr4.linearBits() } else { 32 }) - shift) }
+    fn tagOf(r: Paging, la: Bits(64), shift: ℕ) → ℕ {
+        la.field(shift, (if r.efer.lma { r.cr4.linearBits() } else { 32 }) - shift)
+    }
 
-    fn topLevel(r: Paging) → PageLevel { if r.efer.lma { if r.cr4.la57 { PageLevel::pml5 } else { PageLevel::pml4 } } else if r.cr4.pae { PageLevel::paePdpt } else { PageLevel::pd32 } }
+    fn topLevel(r: Paging) → PageLevel {
+        if r.efer.lma { if r.cr4.la57 { PageLevel::pml5 } else { PageLevel::pml4 } } else if r.cr4.pae { PageLevel::paePdpt } else { PageLevel::pd32 }
+    }
 
     fn topTable(r: Paging) → PAddr {
         match topLevel(r) {
             paePdpt => r.cr3.toBits().field(5, 27) * 32,
             pd32 => r.cr3.frame.field(0, 20) * Address::pageBytes,
-            _ => r.cr3.frame.toNat() * Address::pageBytes
+            _ => r.cr3.frame.toNat() * Address::pageBytes,
         }
     }
 
     // The walk that has read nothing.
-    fn root(r: Paging) → Walk { Walk(pcid = r.pcid(), level = topLevel(r), tag = 0, permissions = Permissions(writable = true, user = true, executable = true, accessed = true, writableAbove = true), result = WalkResult::table(PhysFrame::typed(r, topTable(r), r.rootType())), dropped = [], stale = false, failures = []) }
+    fn root(r: Paging) → Walk {
+        Walk(pcid = r.pcid(), level = topLevel(r), tag = 0, permissions = Permissions(writable = true, user = true, executable = true, accessed = true, writableAbove = true), result = WalkResult::table(PhysFrame::typed(r, topTable(r), r.rootType())), dropped = [], stale = false, failures = [])
+    }
 
     // The address of the next entry to read for `la`.
-    fn entryAddress(w: Walk, table: PhysFrame, la: Bits(64)) → PAddr { table.base + (w.level.entryBytes() * la.field(w.level.shift(), w.level.indexBits())) }
+    fn entryAddress(w: Walk, table: PhysFrame, la: Bits(64)) → PAddr {
+        table.base + (w.level.entryBytes() * la.field(w.level.shift(), w.level.indexBits()))
+    }
 
-    fn entry(w: Walk, table: PhysFrame, la: Bits(64)) → Loc { List::range'(w.entryAddress(table, la), w.level.entryBytes()) }
+    fn entry(w: Walk, table: PhysFrame, la: Bits(64)) → Loc {
+        List::range'(w.entryAddress(table, la), w.level.entryBytes())
+    }
 
     fn next(w: Walk, cpu: CpuModel, r: Paging, la: Bits(64), e: PageEntry) → Walk {
         let x := e.trim(w.level);
@@ -208,21 +235,21 @@ namespace Walk {
     fn shift(w: Walk) → ℕ {
         match w.result {
             table(_) => w.level.shift() + w.level.indexBits(),
-            _ => w.level.shift()
+            _ => w.level.shift(),
         }
     }
 
     fn global(w: Walk) → Bool {
         match w.result {
             page(leaf) => leaf.global,
-            _ => false
+            _ => false,
         }
     }
 
     fn failed(w: Walk) → Bool {
         match w.result {
             failed(_) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -236,9 +263,10 @@ namespace Walk {
             table(_) => None,
             failed(reserved) => Some(if reserved { PageFaultCause::reservedBit } else { PageFaultCause::notPresent }),
             page(leaf) => {
-                let denied := if acc.isShadow() { w.permissions.denyShadow(leaf.dirty, acc) } else { w.permissions.deny(r, acc) };
+                let denied :=
+                    if acc.isShadow() { w.permissions.denyShadow(leaf.dirty, acc) } else { w.permissions.deny(r, acc) };
                 if w.permissions.keyDenies(leaf.key, r, acc) { Some(PageFaultCause::protectionKey) } else if denied { Some(PageFaultCause::permissions) } else { None }
-            }
+            },
         }
     }
 
@@ -255,12 +283,15 @@ namespace Walk {
     // entries need not be marked accessed yet.
     fn executes(w: Walk, r: Paging, a: PAddr) → Bool {
         match w.result {
-            page(leaf) => w.current(r) && w.permissions.executable && ble(leaf.base, a) && blt(a, leaf.base + pow(2, w.level.shift())),
-            _ => false
+            page(leaf) =>
+                w.current(r) && w.permissions.executable && ble(leaf.base, a) && blt(a, leaf.base + pow(2, w.level.shift())),
+            _ => false,
         }
     }
 
-    fn part(r: Paging, la: Bits(64), acc: Access) → PagePart { PagePart(number = tagOf(r, la, 12), code = acc.isFetch()) }
+    fn part(r: Paging, la: Bits(64), acc: Access) → PagePart {
+        PagePart(number = tagOf(r, la, 12), code = acc.isFetch())
+    }
 
     fn keeps(w: Walk, x: PagePart) → Bool { ! w.dropped.contains(x) }
 
@@ -268,7 +299,7 @@ namespace Walk {
     fn without(w: Walk, x: PagePart) → Option<Walk> {
         match w.result {
             page(_) => Some(w with { dropped = [x, ..w.dropped] }),
-            _ => None
+            _ => None,
         }
     }
 
@@ -276,36 +307,47 @@ namespace Walk {
     fn lingering(w: Walk) → Option<Walk> {
         match w.result {
             page(_) => Some(w with { stale = true }),
-            _ => None
+            _ => None,
         }
     }
 
     // A copy that follows the current EFER.NXE and PAT register, if they make the walk executable
     // or its memory no longer write-back. SDM 3A 5.9.3 and 5.10.2.2.
     fn reread(w: Walk, r: Paging) → Option<Walk> {
-        let now := w with { permissions = w.permissions with { executable = w.permissions.executable || (! r.efer.nxe) } };
+        let now :=
+            w with { permissions = w.permissions with { executable = w.permissions.executable || (! r.efer.nxe) } };
         match WalkResult::retyped(r, w.result) {
             Some(x) => Some(now with { result = x }),
-            None => if w.permissions.executable || r.efer.nxe { None } else { Some(now) }
+            None => if w.permissions.executable || r.efer.nxe { None } else { Some(now) },
         }
     }
 
     // A copy of a `paePdpt` entry, present or not. It may last until CR3 is loaded, and may also be
     // read again at any time. SDM 3A 5.4.1, APM 2 5.5.3 and 15.25.10.
-    fn pinned(w: Walk, r: Paging) → Bool { r.usesPae() && beq(w.shift(), PageLevel::paePdpt.shift()) && (! r.usesNpt()) }
+    fn pinned(w: Walk, r: Paging) → Bool {
+        r.usesPae() && beq(w.shift(), PageLevel::paePdpt.shift()) && (! r.usesNpt())
+    }
 
     // A page fault concerns the unpinned walks for its address that keep the part, but not a global
     // page from another context that allows the access.
-    fn faultedBy(w: Walk, r: Paging, la: Bits(64), acc: Access) → Bool { (! w.pinned(r)) && w.covers(r, la) && w.keeps(part(r, la, acc)) && (beq(w.pcid, r.pcid()) || w.faultCause(r, acc).isSome()) }
+    fn faultedBy(w: Walk, r: Paging, la: Bits(64), acc: Access) → Bool {
+        (! w.pinned(r)) && w.covers(r, la) && w.keeps(part(r, la, acc)) && (beq(w.pcid, r.pcid()) || w.faultCause(r, acc).isSome())
+    }
 
     // The walk for top entry `k`, which was checked when it was loaded.
-    fn ofPdpte(r: Paging, e: PageEntry, k: ℕ) → Walk { if e.present() { root(r) with { level = PageLevel::pd, tag = k, result = WalkResult::table(PhysFrame::typed(r, e.frame(12), e.tableType())) } } else { root(r) with { tag = k, result = WalkResult::failed(false) } } }
+    fn ofPdpte(r: Paging, e: PageEntry, k: ℕ) → Walk {
+        if e.present() { root(r) with { level = PageLevel::pd, tag = k, result = WalkResult::table(PhysFrame::typed(r, e.frame(12), e.tableType())) } } else { root(r) with { tag = k, result = WalkResult::failed(false) } }
+    }
 
     // The paging mode can translate the address.
-    fn translatable(r: Paging, la: Bits(64)) → Bool { if r.efer.lma { Address::canonicalAt(r.cr4.linearBits(), la) } else { beq(la >> 32, bv(0, 64)) } }
+    fn translatable(r: Paging, la: Bits(64)) → Bool {
+        if r.efer.lma { Address::canonicalAt(r.cr4.linearBits(), la) } else { beq(la >> 32, bv(0, 64)) }
+    }
 
     // The walk is in a context that `f` names, and covers one of the addresses.
-    fn among(w: Walk, r: Paging, f: TlbFlush, addresses: Option<List<Bits(64)>>) → Bool { (if w.global() { f.globals } else { Option::all(λ x => beq(x, w.pcid), f.pcid) }) && Option::all(λ x => x.any(λ la => translatable(r, la) && beq(w.tag, tagOf(r, la, w.shift()))), addresses) }
+    fn among(w: Walk, r: Paging, f: TlbFlush, addresses: Option<List<Bits(64)>>) → Bool {
+        (if w.global() { f.globals } else { Option::all(λ x => beq(x, w.pcid), f.pcid) }) && Option::all(λ x => x.any(λ la => translatable(r, la) && beq(w.tag, tagOf(r, la, w.shift()))), addresses)
+    }
 
     // Besides the page at `la`, INVLPG matches the current PCID's walks that did not reach a page, or
     // with AMD's EFER.TCE only those for `la`. SDM 3A 5.10.4.1, APM 2 5.5.3.
@@ -326,7 +368,7 @@ namespace Walk {
             (invept(_), _) => false,
             (vmEntry, _) => false,
             (settle(_), _) => false,
-            (faulted(_, _), _) => false
+            (faulted(_, _), _) => false,
         }
     }
 
@@ -335,7 +377,7 @@ namespace Walk {
     fn droppedBy(w: Walk, r: Paging, v: TlbOp) → Bool {
         match v {
             dropPdptes => w.pinned(r),
-            _ => (! w.pinned(r)) && w.matchedBy(r, v)
+            _ => (! w.pinned(r)) && w.matchedBy(r, v),
         }
     }
 }

@@ -70,7 +70,11 @@ fn squares(n: ℕ) → RawVec<ℕ> {
 
 // It ends with the room that it began with, whatever `n` is. `grow` always makes it larger, so it was never called.
 theorem squares_ask_once(n: ℕ): squares(n).room = n {
-    have all := Loop::keeps(squares::loop(n), λ i v => v.len = i ∧ v.room = n, (0, RawVec::with_room<ℕ>(n)), Q = λ v => v.len = n ∧ v.room = n,
+    have all := Loop::keeps(
+        squares::loop(n),
+        λ i v => v.len = i ∧ v.room = n,
+        (0, RawVec::with_room<ℕ>(n)),
+        Q = λ v => v.len = n ∧ v.room = n,
         start = ⟨Refl(), Refl()⟩,
         round = λ i v more so_far => {
             let ⟨len, room⟩ := so_far;
@@ -78,6 +82,7 @@ theorem squares_ask_once(n: ℕ): squares(n).room = n {
             let ⟨same, next⟩ := push_stays(v, i * i, free);
             ⟨by omega, by omega⟩
         },
-        end = λ v so_far => so_far);
+        end = λ v so_far => so_far,
+    );
     all.right
 }

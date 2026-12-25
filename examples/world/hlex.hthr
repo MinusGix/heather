@@ -24,7 +24,12 @@ fn count_all<R: Read>(from: &mut R) → Result<Option<u64>, Error> {
     Ok(Some(all))
 }
 
-fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → Result<u8, Error> {
+fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
+    args: List<Text>,
+    out: &mut O,
+    errors: &mut E,
+    disk: &mut D,
+) → Result<u8, Error> {
     match args {
         [name] => {
             let mut file := disk.open(name)?;

@@ -41,16 +41,19 @@ namespace FarInstr {
             jmpFar(sz, mem(target)) => Form::op(0xFF, [When::digit(5)], [Field::opSize(sz), Field::mem(target)]),
             jmpFar(sz, target) => Form::op(0xEA, [When::not64], [Field::opSize(sz), GeneralField::farConstant(target)]),
             callFar(sz, mem(target)) => Form::op(0xFF, [When::digit(3)], [Field::opSize(sz), Field::mem(target)]),
-            callFar(sz, target) => Form::op(0x9A, [When::not64], [Field::opSize(sz), GeneralField::farConstant(target)]),
-            retFar(sz, popBytes) => Form::onlyIf(beq(popBytes, bv(0, 16)), Form::op(0xCB, [], [Field::opSize(sz)])) ++ Form::op(0xCA, [], [Field::opSize(sz), Field::unsigned(popBytes)]),
+            callFar(sz, target) =>
+                Form::op(0x9A, [When::not64], [Field::opSize(sz), GeneralField::farConstant(target)]),
+            retFar(sz, popBytes) =>
+                Form::onlyIf(beq(popBytes, bv(0, 16)), Form::op(0xCB, [], [Field::opSize(sz)])) ++ Form::op(0xCA, [], [Field::opSize(sz), Field::unsigned(popBytes)]),
             int(n) => Form::op(0xCD, [], [Field::imm8(n)]),
             int3 => Form::op(0xCC, [], []),
             int1 => Form::op(0xF1, [], []),
             into => Form::op(0xCE, [When::not64], []),
-            bound(sz, index, bounds) => Form::op(0x62, [When::not64], [Field::opSize16or32(sz), Field::regGpr(index), Field::mem(bounds)]),
+            bound(sz, index, bounds) =>
+                Form::op(0x62, [When::not64], [Field::opSize16or32(sz), Field::regGpr(index), Field::mem(bounds)]),
             iret(sz) => Form::op(0xCF, [], [Field::opSize(sz)]),
             syscall => Form::op(0x0F05, [When::only64], []) ++ Form::op(0x0F05, [When::amd], []),
-            sysenter => Form::op(0x0F34, [When::has(Feature::sep)], [])
+            sysenter => Form::op(0x0F34, [When::has(Feature::sep)], []),
         }
     }
 }

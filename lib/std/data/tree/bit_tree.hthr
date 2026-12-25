@@ -37,18 +37,21 @@ namespace BitLevels {
         }
     }
 
-    theorem room_empty(n: ℕ): n <= (empty(n)).room() {
+    theorem room_empty(n: ℕ): n <= empty(n).room() {
         rw(empty_eq(n));
-        if small: n <= 64 { small } else {
+        if small: n <= 64 {
+            small
+        } else {
             let words := (n + 63) / 64;
             have long: List::replicate(words, (0: u64)).len() = words := len_replicate(_, _);
-            have room: (level(List::replicate(words, 0), empty(words))).room() = 64 * words := map_eq(λ k => 64 * k, _, _, long);
+            have room: level(List::replicate(words, 0), empty(words)).room() = 64 * words :=
+                map_eq(λ k => 64 * k, _, _, long);
             rw(room);
             by omega
         }
     }
 
-    theorem has_empty(n, x: ℕ): (empty(n)).has(x) = false {
+    theorem has_empty(n, x: ℕ): empty(n).has(x) = false {
         rw(empty_eq(n));
         if small: n <= 64 {
             BitVec::bit_at_zero(64, x)
@@ -58,33 +61,39 @@ namespace BitLevels {
     }
 
     theorem sums_empty(n: ℕ): empty(n).Sums() {
-        Nat::strong_induction(λ n => empty(n).Sums(), λ n smaller => {
-            rw(empty_eq(n));
-            if small: n <= 64 {
-                Triv
-            } else {
-                let words := (n + 63) / 64;
-                ⟨
-                    smaller(words, by omega),
-                    {
-                        rw(len_replicate(words, (0: u64)));
-                        room_empty(words)
-                    },
-                    λ i => {
-                        rw(word_empty(words, i));
-                        has_empty(words, i)
-                    },
+        Nat::strong_induction(
+            λ n => empty(n).Sums(),
+            λ n smaller => {
+                rw(empty_eq(n));
+                if small: n <= 64 {
+                    Triv
+                } else {
+                    let words := (n + 63) / 64;
+                    ⟨
+                        smaller(words, by omega),
+                        {
+                            rw(len_replicate(words, (0: u64)));
+                            room_empty(words)
+                        },
+                        λ i => {
+                            rw(word_empty(words, i));
+                            has_empty(words, i)
+                        },
                     ⟩
-            }
-        }, n)
+                }
+            },
+            n,
+        )
     }
 
     theorem below_room(l: BitLevels, x: ℕ, there: l.has(x)): x < l.room() {
         match l {
             top(w) => BitVec::bit_at_lt_of_true(64, w, x, there),
             level(ws, above) => {
-                if inside: x < 64 * ws.len() { inside } else {
-                    have none: (level(ws, above)).has(x) = false := {
+                if inside: x < 64 * ws.len() {
+                    inside
+                } else {
+                    have none: level(ws, above).has(x) = false := {
                         have gone: word(ws, x / 64) = 0 := word_past(ws, x / 64, by omega);
                         map_eq(λ w => w.bit_at(x % 64), _, _, gone).trans(BitVec::bit_at_zero(64, _))
                     };
@@ -103,9 +112,13 @@ namespace BitTree {
 
     fn has(t: BitTree, x: ℕ) → Bool { t.levels.has(x) }
 
-    fn insert(t: BitTree, x: ℕ, inside: x < t.room() := by omega) → BitTree { BitTree { levels: t.levels.insert(x), sums: squash_map(t.sums, λ h => BitLevels::sums_insert(t.levels, x, h, inside)) } }
+    fn insert(t: BitTree, x: ℕ, inside: x < t.room() := by omega) → BitTree {
+        BitTree { levels: t.levels.insert(x), sums: squash_map(t.sums, λ h => BitLevels::sums_insert(t.levels, x, h, inside)) }
+    }
 
-    fn remove(t: BitTree, x: ℕ) → BitTree { BitTree { levels: t.levels.remove(x), sums: squash_map(t.sums, λ h => BitLevels::sums_remove(t.levels, x, h)) } }
+    fn remove(t: BitTree, x: ℕ) → BitTree {
+        BitTree { levels: t.levels.remove(x), sums: squash_map(t.sums, λ h => BitLevels::sums_remove(t.levels, x, h)) }
+    }
 
     // The smallest number of the set that isn't below `x`,
     fn next_ge(t: BitTree, x: ℕ) → Option<ℕ> { t.levels.next_ge(x) }
@@ -126,30 +139,47 @@ namespace BitTree {
 
 // What is in the set.
 namespace BitTree {
-    theorem room_empty(n: ℕ): n <= (empty(n)).room() { BitLevels::room_empty(n) }
+    theorem room_empty(n: ℕ): n <= empty(n).room() { BitLevels::room_empty(n) }
 
-    theorem has_empty(n, x: ℕ): (empty(n)).has(x) = false { BitLevels::has_empty(n, x) }
+    theorem has_empty(n, x: ℕ): empty(n).has(x) = false { BitLevels::has_empty(n, x) }
 
-    theorem below_room({ t: BitTree }, { x: ℕ }, there: t.has(x)): x < t.room() { BitLevels::below_room(t.levels, x, there) }
+    theorem below_room({ t: BitTree }, { x: ℕ }, there: t.has(x)): x < t.room() {
+        BitLevels::below_room(t.levels, x, there)
+    }
 
-    theorem has_insert(t: BitTree, x: ℕ, inside: x < t.room(), y: ℕ): (t.insert(x, inside)).has(y) = (if y = x { true } else { t.has(y) }) { BitLevels::has_insert(t.levels, x, y, inside) }
+    theorem has_insert(t: BitTree, x: ℕ, inside: x < t.room(), y: ℕ):
+        t.insert(x, inside).has(y) = (if y = x { true } else { t.has(y) })
+    {
+        BitLevels::has_insert(t.levels, x, y, inside)
+    }
 
-    theorem has_remove(t: BitTree, x, y: ℕ): (t.remove(x)).has(y) = (if y = x { false } else { t.has(y) }) { BitLevels::has_remove(t.levels, x, y) }
+    theorem has_remove(t: BitTree, x, y: ℕ): t.remove(x).has(y) = (if y = x { false } else { t.has(y) }) {
+        BitLevels::has_remove(t.levels, x, y)
+    }
 
-    theorem room_insert(t: BitTree, x: ℕ, inside: x < t.room()): (t.insert(x, inside)).room() = t.room() { BitLevels::room_insert(t.levels, x) }
+    theorem room_insert(t: BitTree, x: ℕ, inside: x < t.room()): t.insert(x, inside).room() = t.room() {
+        BitLevels::room_insert(t.levels, x)
+    }
 
-    theorem room_remove(t: BitTree, x: ℕ): (t.remove(x)).room() = t.room() { BitLevels::room_remove(t.levels, x) }
+    theorem room_remove(t: BitTree, x: ℕ): t.remove(x).room() = t.room() { BitLevels::room_remove(t.levels, x) }
 }
 
 // What the searches find.
 namespace BitTree {
     theorem agree(t: BitTree): t.levels.Sums() { BitLevels::recover(t.levels, t.sums) }
 
-    theorem next_ge_first(t: BitTree, x: ℕ): FirstFrom(t.has, x, t.next_ge(x)) { BitLevels::next_ge_first(t.levels, x, agree(t)) }
+    theorem next_ge_first(t: BitTree, x: ℕ): FirstFrom(t.has, x, t.next_ge(x)) {
+        BitLevels::next_ge_first(t.levels, x, agree(t))
+    }
 
-    theorem prev_le_last(t: BitTree, x: ℕ): LastTo(t.has, x, t.prev_le(x)) { BitLevels::prev_le_last(t.levels, x, agree(t)) }
+    theorem prev_le_last(t: BitTree, x: ℕ): LastTo(t.has, x, t.prev_le(x)) {
+        BitLevels::prev_le_last(t.levels, x, agree(t))
+    }
 
-    theorem next_ge_some({ t: BitTree }, { x, y: ℕ }, found: t.next_ge(x) = Some(y)): t.has(y) ∧ x <= y ∧ (∀ z: ℕ, x <= z → t.has(z) → y <= z) {
+    theorem next_ge_some(
+        { t: BitTree }, { x, y: ℕ },
+        found: t.next_ge(x) = Some(y),
+    ): t.has(y) ∧ x <= y ∧ (∀ z: ℕ, x <= z → t.has(z) → y <= z) {
         have first := next_ge_first(t, x);
         rw(found) in first;
         first
@@ -161,7 +191,10 @@ namespace BitTree {
         first(z, late)
     }
 
-    theorem prev_le_some({ t: BitTree }, { x, y: ℕ }, found: t.prev_le(x) = Some(y)): t.has(y) ∧ y <= x ∧ (∀ z <= x, t.has(z) → z <= y) {
+    theorem prev_le_some(
+        { t: BitTree }, { x, y: ℕ },
+        found: t.prev_le(x) = Some(y),
+    ): t.has(y) ∧ y <= x ∧ (∀ z <= x, t.has(z) → z <= y) {
         have last := prev_le_last(t, x);
         rw(found) in last;
         last
@@ -200,26 +233,32 @@ namespace BitTree {
 
 // Sets from a list.
 namespace BitTree {
-    theorem room_add(t: BitTree, x: ℕ): (t.add(x)).room() = t.room() { if inside: x < t.room() { room_insert(t, x, inside) } else { Refl() } }
+    theorem room_add(t: BitTree, x: ℕ): t.add(x).room() = t.room() {
+        if inside: x < t.room() { room_insert(t, x, inside) } else { Refl() }
+    }
 
-    theorem has_add(t: BitTree, x, y: ℕ): (t.add(x)).has(y) ↔ t.has(y) ∨ y = x ∧ y < t.room() {
+    theorem has_add(t: BitTree, x, y: ℕ): t.add(x).has(y) ↔ t.has(y) ∨ y = x ∧ y < t.room() {
         if inside: x < t.room() {
             rw(has_insert(t, x, inside, y));
             if here: y = x { ⟨λ _ => Inr(⟨here, by omega⟩), λ _ => Refl()⟩ } else { by ground(here) }
         } else {
             ⟨λ h => Inl(h), λ h => match h {
                 Inl(h) => h,
-                Inr(⟨here, small⟩) => match (by omega: Empty) {}
+                Inr(⟨here, small⟩) => match (by omega: Empty) {},
             }⟩
         }
     }
 
-    theorem first_or_rest({ all, some, old, first, rest, small: Sort }, later: all ↔ some ∨ rest ∧ small, now: some ↔ old ∨ first ∧ small): all ↔ old ∨ (first ∨ rest) ∧ small {
+    theorem first_or_rest(
+        { all, some, old, first, rest, small: Sort },
+        later: all ↔ some ∨ rest ∧ small,
+        now: some ↔ old ∨ first ∧ small,
+    ): all ↔ old ∨ (first ∨ rest) ∧ small {
         ⟨
             λ h => match later.mp(h) {
                 Inl(h) => match now.mp(h) {
                     Inl(h) => Inl(h),
-                    Inr(⟨h, low⟩) => Inr(⟨Inl(h), low⟩)
+                    Inr(⟨h, low⟩) => Inr(⟨Inl(h), low⟩),
                 },
                 Inr(⟨h, low⟩) => Inr(⟨Inr(h), low⟩),
             },
@@ -228,21 +267,21 @@ namespace BitTree {
                 Inr(⟨Inl(h), low⟩) => Inl(now.mpr(Inr(⟨h, low⟩))),
                 Inr(⟨Inr(h), low⟩) => Inr(⟨h, low⟩),
             }),
-            ⟩
+        ⟩
     }
 
-    theorem room_foldl(xs: List<ℕ>, t: BitTree): (xs.foldl(add, t)).room() = t.room() {
+    theorem room_foldl(xs: List<ℕ>, t: BitTree): xs.foldl(add, t).room() = t.room() {
         match xs generalizing (t) {
             [] => Refl(),
             [x, .._] with (ih) => ih(t.add(x)).trans(room_add(t, x)),
         }
     }
 
-    theorem has_foldl(xs: List<ℕ>, t: BitTree, y: ℕ): (xs.foldl(add, t)).has(y) ↔ t.has(y) ∨ Mem(y, xs) ∧ y < t.room() {
+    theorem has_foldl(xs: List<ℕ>, t: BitTree, y: ℕ): xs.foldl(add, t).has(y) ↔ t.has(y) ∨ Mem(y, xs) ∧ y < t.room() {
         match xs generalizing (t) {
             [] => ⟨λ h => Inl(h), λ h => match h {
                 Inl(h) => h,
-                Inr(⟨nowhere, _⟩) => match nowhere {}
+                Inr(⟨nowhere, _⟩) => match nowhere {},
             }⟩,
             [x, ..xs] with (ih) => {
                 have rest := ih(t.add(x));
@@ -252,13 +291,16 @@ namespace BitTree {
         }
     }
 
-    theorem has_of(n: ℕ, xs: List<ℕ>, y: ℕ): (of(n, xs)).has(y) ↔ Mem(y, xs) ∧ y < (empty(n)).room() {
+    theorem has_of(n: ℕ, xs: List<ℕ>, y: ℕ): of(n, xs).has(y) ↔ Mem(y, xs) ∧ y < empty(n).room() {
         have all := has_foldl(xs, empty(n), y);
         rw(has_empty(n, y)) in all;
-        ⟨λ h => match all.mp(h) {
-            Inl(no) => impossible_ft(no),
-            Inr(yes) => yes
-        }, λ h => all.mpr(Inr(h))⟩
+        ⟨
+            λ h => match all.mp(h) {
+                Inl(no) => impossible_ft(no),
+                Inr(yes) => yes,
+            },
+            λ h => all.mpr(Inr(h)),
+        ⟩
     }
 }
 
@@ -268,4 +310,4 @@ theorem BitTree::rooms_min: BitTree::rooms.min() = Some(3) { Refl() }
 
 theorem BitTree::rooms_next: BitTree::rooms.next_ge(4) = Some(40) { Refl() }
 
-theorem BitTree::rooms_prev: (BitTree::rooms.remove(40)).prev_le(40) = Some(3) { Refl() }
+theorem BitTree::rooms_prev: BitTree::rooms.remove(40).prev_le(40) = Some(3) { Refl() }

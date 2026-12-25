@@ -34,10 +34,11 @@ import std::data::store::support::{ List::map };
 
 namespace Elf {
     // ## The code
+
     fn ins_lines(is_: List<Native::Ins>) → List<AsmLine> {
         match is_ {
             [] => [],
-            [i, .._] with (rest) => Native::lines_of(Native::ins_code(i)) ++ rest
+            [i, .._] with (rest) => Native::lines_of(Native::ins_code(i)) ++ rest,
         }
     }
 
@@ -46,7 +47,9 @@ namespace Elf {
 
     // The registers in which a C function gets its first six words, in this order. Those that carry
     // nothing get a zero.
-    fn give_words(ws: List<Bits(64)>) → List<Native::Ins> { [(4, 0), (3, 1), (2, 2), (1, 3), (5, 4), (6, 5)].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(Native::word_at(ws, p.snd)))) }
+    fn give_words(ws: List<Bits(64)>) → List<Native::Ins> {
+        [(4, 0), (3, 1), (2, 2), (1, 3), (5, 4), (6, 5)].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(Native::word_at(ws, p.snd))))
+    }
 
     // The registers that a call leaves for its caller. If there is just one way to return, the
     // words of the result are in them in this order. If there are more, the first one has the
@@ -58,19 +61,28 @@ namespace Elf {
     fn keep_words(ps: List<ℕ>) → ℕ → List<Native::Ins> {
         match ps {
             [] => λ _ => [],
-            [p, .._] with (rest) => λ k => [Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), ..rest(8 + k)]
+            [p, .._] with (rest) =>
+                λ k => [Native::Ins::store(Size::b64, Native::Ref::mk(9, None, BitVec::ofNat(k)), Native::Arg::at_(p)), ..rest(8 + k)],
         }
     }
 
     // Request 1 writes to the output, which is file 1. The bytes are `size` ones from `home` on.
-    fn write_request(home: Linear, size: ℕ) → List<Native::Ins> { [(0, BitVec::ofNat(1)), (4, BitVec::ofNat(1)), (3, home), (2, BitVec::ofNat(size))].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd))) }
+    fn write_request(home: Linear, size: ℕ) → List<Native::Ins> {
+        [(0, BitVec::ofNat(1)), (4, BitVec::ofNat(1)), (3, home), (2, BitVec::ofNat(size))].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd)))
+    }
 
     // Request 60 ends the program.
-    fn end_request → List<Native::Ins> { [(0, BitVec::ofNat(60)), (4, BitVec::ofNat(0))].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd))) }
+    fn end_request → List<Native::Ins> {
+        [(0, BitVec::ofNat(60)), (4, BitVec::ofNat(0))].map(λ p => Native::Ins::copy(p.fst, Native::Arg::imm(p.snd)))
+    }
 
-    fn answer_code(home: Linear, size: ℕ) → List<Native::Ins> { [Native::Ins::copy(9, Native::Arg::imm(home)), ..keep_words(answer_places)(0) ++ write_request(home, size)] }
+    fn answer_code(home: Linear, size: ℕ) → List<Native::Ins> {
+        [Native::Ins::copy(9, Native::Arg::imm(home)), ..keep_words(answer_places)(0) ++ write_request(home, size)]
+    }
 
-    fn after_call(home: Linear, size: ℕ) → List<AsmLine> { ins_lines(answer_code(home, size)) ++ ask_linux ++ ins_lines(end_request) ++ ask_linux }
+    fn after_call(home: Linear, size: ℕ) → List<AsmLine> {
+        ins_lines(answer_code(home, size)) ++ ask_linux ++ ins_lines(end_request) ++ ask_linux
+    }
 
     // The function starts `start` bytes after this code.
     fn start_lines(ws: List<Bits(64)>, home: Linear, size, start: ℕ) → List<AsmLine> {
@@ -83,58 +95,89 @@ namespace Elf {
     theorem encoded_ins(is_: List<Native::Ins>): Native::From_encoder(ins_lines(is_)) {
         match is_ {
             [] => (),
-            [_, .._] with (ih) => Native::encoded_both(_, _, Native::encoded_lines(_), ih)
+            [_, .._] with (ih) => Native::encoded_both(_, _, Native::encoded_lines(_), ih),
         }
     }
 
     theorem encoded_ask: Native::From_encoder(ask_linux) { Native::encoded_lines([Instr::far(FarInstr::syscall)]) }
 
-    theorem encoded_after(home: Linear, size: ℕ): Native::From_encoder(after_call(home, size)) { Native::encoded_both(ins_lines(answer_code(home, size)), _, encoded_ins(_), Native::encoded_both(ask_linux, _, encoded_ask, Native::encoded_both(ins_lines(end_request), ask_linux, encoded_ins(_), encoded_ask))) }
+    theorem encoded_after(home: Linear, size: ℕ): Native::From_encoder(after_call(home, size)) {
+        Native::encoded_both(ins_lines(answer_code(home, size)), _, encoded_ins(_), Native::encoded_both(ask_linux, _, encoded_ask, Native::encoded_both(ins_lines(end_request), ask_linux, encoded_ins(_), encoded_ask)))
+    }
 
-    theorem encoded_call(by_: Bits(64), ls: List<AsmLine>, h: Native::From_encoder(ls)): Native::From_encoder([Native::call_line(by_)] ++ ls) { (Inl(Refl()), h) }
+    theorem encoded_call(
+        by_: Bits(64), ls: List<AsmLine>,
+        h: Native::From_encoder(ls),
+    ): Native::From_encoder([Native::call_line(by_)] ++ ls) {
+        (Inl(Refl()), h)
+    }
 
     // The start code is what the encoder gives, except for the call, whose bytes are written by hand.
-    theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: ℕ): Native::From_encoder(start_lines(ws, home, size, start)) { Native::encoded_both(ins_lines(give_words(ws)), _, encoded_ins(_), encoded_call(_, _, encoded_after(home, size))) }
+    theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: ℕ):
+        Native::From_encoder(start_lines(ws, home, size, start))
+    {
+        Native::encoded_both(ins_lines(give_words(ws)), _, encoded_ins(_), encoded_call(_, _, encoded_after(home, size)))
+    }
 
     // ## Instructions one after another
+
     // The start code only uses memory that the thread had from the start.
     fn OwnAll({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>) → Native::Mach → Sort {
         match is_ {
             [] => λ _ => Unit,
-            [i, .._] with (rest) => λ s => Native::OwnMem(f, i, s) × rest(Native::ins_after(i, s))
+            [i, .._] with (rest) => λ s => Native::OwnMem(f, i, s) × rest(Native::ins_after(i, s)),
         }
     }
 
-    theorem own_append({ own: Rights }, f: Native::Frame(own), xs, ys: List<Native::Ins>): (s: Native::Mach) → OwnAll(f, xs)(s) → OwnAll(f, ys)(Native::after_all(xs)(s)) → OwnAll(f, xs ++ ys)(s) {
+    theorem own_append({ own: Rights }, f: Native::Frame(own), xs, ys: List<Native::Ins>):
+        (s: Native::Mach) → OwnAll(f, xs)(s) → OwnAll(f, ys)(Native::after_all(xs)(s)) → OwnAll(f, xs ++ ys)(s)
+    {
         match xs {
             [] => λ _ _ h => h,
-            [i, .._] with (ih) => λ s h g => (h.fst, ih(Native::ins_after(i, s), h.snd, g))
+            [i, .._] with (ih) => λ s h g => (h.fst, ih(Native::ins_after(i, s), h.snd, g)),
         }
     }
 
     struct OwnRuns(own: Rights, f: Native::Frame(own), is_: List<Native::Ins>, s: Native::Mach) {
         ok: Native::all_ok(f.slots, is_),
-        mem: OwnAll(f, is_)(s)
+        mem: OwnAll(f, is_)(s),
     }
 
-    theorem ins_run({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>): (la: Linear) → (s: Native::Mach) → (v: View) → OwnRuns(own, f, is_, s) → Native::Holds(own, f, s, v) → v.rip = la → Native::Lines(own, la, ins_lines(is_)) → Native::Gets(own, Native::frame_shown(f), v, Native::after_bytes(la, Native::code_size(ins_lines(is_))), Native::after_all(is_)(s)) {
+    theorem ins_run({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>):
+        (la: Linear)
+            → (s: Native::Mach)
+            → (v: View)
+            → OwnRuns(own, f, is_, s)
+            → Native::Holds(own, f, s, v)
+            → v.rip = la
+            → Native::Lines(own, la, ins_lines(is_))
+            → Native::Gets(own, Native::frame_shown(f), v, Native::after_bytes(la, Native::code_size(ins_lines(is_))), Native::after_all(is_)(s))
+    {
         match is_ {
             [] => λ la s v _ h at_ _ => Eventually::now(v, (h, Eq::trans(at_, Native::after_none(la)))),
             [i, ..is_] with (ih) => λ la s v runs h at_ there => {
                 let one := Native::lines_of(Native::ins_code(i));
                 let ok := Native::both_true(_, _, runs.ok);
                 let two := Native::lines_append(own, la, one, ins_lines(is_), there);
-                have end: Native::after_bytes(Native::after_bytes(la, Native::code_size(one)), Native::code_size(ins_lines(is_))) = Native::after_bytes(la, Native::code_size(ins_lines([i, ..is_]))) := Eq::trans(Native::after_two(la, _, _), map_eq(Native::after_bytes(la), _, _, Native::size_append(one, ins_lines(is_))));
+                have end: Native::after_bytes(Native::after_bytes(la, Native::code_size(one)), Native::code_size(ins_lines(is_))) = Native::after_bytes(la, Native::code_size(ins_lines([i, ..is_]))) :=
+                    Eq::trans(Native::after_two(la, _, _), map_eq(Native::after_bytes(la), _, _, Native::size_append(one, ins_lines(is_))));
                 Eventually::then(Native::ins_runs(f, i, la, s, v, (ok.fst, runs.mem.fst), h, at_, two.fst), λ w g => Native::gets_same(own, Native::frame_shown(f), _, w, _, _, end, ih(_, _, w, OwnRuns::mk(ok.snd, runs.mem.snd), g.fst, g.snd.trans(Native::past_size(la, one)), two.snd)))
-            }
+            },
         }
     }
 
     // ## Registers in memory
-    theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x { map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a)) }
+
+    theorem no_index(a, x: Bits(64)): (a + 0) + x = a + x {
+        map_eq(λ(a: Bits(64)) => a + x, _, _, Linear::plus_zero(a))
+    }
 
     // Where the store `k` bytes on goes.
-    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: ℕ, small: k < 2147483648): Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = home.add(BitVec::ofNat(k)) { no_index(s.at(9), _).trans(cong_args(λ(a: Linear)(d: Bits(64)) => a.add(d), base, Native::small_far(k, small))) }
+    theorem kept_at(s: Native::Mach, home: Linear, base: s.at(9) = home, k: ℕ, small: k < 2147483648):
+        Native::ref_address(s, Native::Ref::mk(9, None, BitVec::ofNat(k))) = home.add(BitVec::ofNat(k))
+    {
+        no_index(s.at(9), _).trans(cong_args(λ(a: Linear) (d: Bits(64)) => a.add(d), base, Native::small_far(k, small)))
+    }
 
     theorem later_fits(k, n, m: ℕ, h: k + 8 * Succ(n) <= m): 8 + k + 8 * n <= m { by omega }
 
@@ -142,10 +185,17 @@ namespace Elf {
 
     theorem starts_below(k, n, m: ℕ, h: k + 8 * Succ(n) <= m): k < m { by omega }
 
-    theorem words_kept(home: Linear, ps: List<ℕ>): (k: ℕ) → k + 8 * ps.len() <= 2147483648 → (s: Native::Mach) → s.at(9) = home → Native::after_all(keep_words(ps)(k))(s) = Native::Mach::mk(s.at, Native::Memory::mk(s.mem.bytes.store(home, k, ps.map(s.at)), s.mem.world)) {
+    theorem words_kept(home: Linear, ps: List<ℕ>):
+        (k: ℕ)
+            → k + 8 * ps.len() <= 2147483648
+            → (s: Native::Mach)
+            → s.at(9) = home
+            → Native::after_all(keep_words(ps)(k))(s) = Native::Mach::mk(s.at, Native::Memory::mk(s.mem.bytes.store(home, k, ps.map(s.at)), s.mem.world))
+    {
         match ps {
             [] => λ _ _ _ _ => Refl(),
-            [p, ..ps] with (ih) => λ k low s base => map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, s.mem.write(8, a, s.at(p)))), _, _, kept_at(s, home, base, k, starts_below(k, _, _, low)).trans(Bytewise::spot_is(home, k).symm)).trans(ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, s.mem.write(8, Bytewise::spot(home, k), s.at(p))), base))
+            [p, ..ps] with (ih) =>
+                λ k low s base => map_eq(λ(a: Linear) => Native::after_all(keep_words(ps)(8 + k))(Native::Mach::mk(s.at, s.mem.write(8, a, s.at(p)))), _, _, kept_at(s, home, base, k, starts_below(k, _, _, low)).trans(Bytewise::spot_is(home, k).symm)).trans(ih(8 + k, later_fits(k, _, _, low), Native::Mach::mk(s.at, s.mem.write(8, Bytewise::spot(home, k), s.at(p))), base)),
         }
     }
 }

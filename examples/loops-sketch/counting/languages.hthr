@@ -11,11 +11,16 @@ import std::cost::merge_sort;
 struct Language {
     Gives: Type → Type,
     done: ∀ A: Type, A → Gives(A),
-    then: ∀ A, B: Type, Gives(A) → (A → Gives(B)) → Gives(B)
+    then: ∀ A, B: Type, Gives(A) → (A → Gives(B)) → Gives(B),
 }
 
 // Nothing here knows an order on `K`. It can only ask `before`.
-fn merge::program<A, K>(L: Language, before: K → K → L.Gives(Bool), key: A → K, xs, ys: List<A>) → L.Gives(List<A>) decreases xs.len() + ys.len() {
+fn merge::program<A, K>(
+    L: Language,
+    before: K → K → L.Gives(Bool),
+    key: A → K,
+    xs, ys: List<A>,
+) → L.Gives(List<A>) decreases xs.len() + ys.len() {
     match (xs, ys) {
         ([], _) => L.done(_, ys),
         (_, []) => L.done(_, xs),
@@ -28,6 +33,7 @@ fn merge::program<A, K>(L: Language, before: K → K → L.Gives(Bool), key: A �
 }
 
 // # Three languages
+
 // Values, and nothing else.
 fn plain → Language { Language { Gives: λ A => A, done: λ _ a => a, then: λ _ _ a go => go(a) } }
 
@@ -53,7 +59,9 @@ fn traced(Q: Type) → Language {
 
 fn le<K: Compare>(a, b: K) → Bool { if a <= b { true } else { false } }
 
-theorem le_is<K: Compare, T>(a, b: K, { p, q, r, s: T }, yes: p = r, no: q = s): (if le(a, b) { p } else { q }) = if a <= b { r } else { s } {
+theorem le_is<K: Compare, T>(a, b: K, { p, q, r, s: T }, yes: p = r, no: q = s):
+    (if le(a, b) { p } else { q }) = if a <= b { r } else { s }
+{
     rw(yes, no, le);
     if h: a <= b { Refl() } else { Refl() }
 }
@@ -72,17 +80,30 @@ theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::
     }
 }
 
-theorem costs: merge::program(priced, λ a b => (le(a, b), 1), λ(n: ℕ) => n, [1, 4], [2, 3]) = ([1, 2, 3, 4], 3) { Refl() }
+theorem costs: merge::program(priced, λ a b => (le(a, b), 1), λ(n: ℕ) => n, [1, 4], [2, 3]) = ([1, 2, 3, 4], 3) {
+    Refl()
+}
 
-theorem asks: merge::program(traced(ℕ × ℕ), λ a b => (le(a, b), [(a, b)]), λ(n: ℕ) => n, [1, 4], [2, 3]) = ([1, 2, 3, 4], [(1, 2), (4, 2), (4, 3)]) { Refl() }
+theorem asks:
+    merge::program(traced(ℕ × ℕ), λ a b => (le(a, b), [(a, b)]), λ(n: ℕ) => n, [1, 4], [2, 3]) = ([1, 2, 3, 4], [(1, 2), (4, 2), (4, 3)])
+{
+    Refl()
+}
 
 // # A reduction
+
 // Dates are compared by comparing numbers, two at most. That is a program too, in the same language.
 fn earlier(L: Language, less: ℕ → ℕ → L.Gives(Bool), a, b: ℕ × ℕ) → L.Gives(Bool) {
-    L.then(_, _, less(b.fst, a.fst), λ later => if later { L.done(_, false) } else {
+    L.then(_, _, less(b.fst, a.fst), λ later => if later {
+        L.done(_, false)
+    } else {
         L.then(_, _, less(a.fst, b.fst), λ before => if before { L.done(_, true) } else { less(a.snd, b.snd) })
     })
 }
 
 // So merging dates is `merge` with `earlier` as its question, and the price is in numbers.
-theorem dates: (merge::program(priced, earlier(priced, λ a b => (le(a + 1, b), 1)), λ(d: ℕ × ℕ) => d, [(1, 5), (3, 1)], [(2, 9)])).snd = 3 { Refl() }
+theorem dates:
+    merge::program(priced, earlier(priced, λ a b => (le(a + 1, b), 1)), λ(d: ℕ × ℕ) => d, [(1, 5), (3, 1)], [(2, 9)]).snd = 3
+{
+    Refl()
+}

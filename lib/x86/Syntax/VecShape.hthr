@@ -19,7 +19,7 @@ namespace Length {
         match x {
             v128 => 128,
             v256 => 256,
-            v512 => 512
+            v512 => 512,
         }
     }
 }
@@ -28,7 +28,7 @@ namespace VexLength {
     fn length(x: VexLength) → Length {
         match x {
             v128 => Length::v128,
-            v256 => Length::v256
+            v256 => Length::v256,
         }
     }
 }
@@ -37,7 +37,7 @@ namespace Half {
     fn index(x: Half) → ℕ {
         match x {
             low => 0,
-            high => 1
+            high => 1,
         }
     }
 }
@@ -55,7 +55,7 @@ namespace Writemask {
             k4 => KReg(number = bv(4, 3)),
             k5 => KReg(number = bv(5, 3)),
             k6 => KReg(number = bv(6, 3)),
-            k7 => KReg(number = bv(7, 3))
+            k7 => KReg(number = bv(7, 3)),
         }
     }
 }
@@ -66,7 +66,7 @@ namespace VecShape {
         encoding: Encoding,
         length: Length,
         lane: Size,
-        masking: Masking
+        masking: Masking,
     }
 }
 
@@ -78,7 +78,9 @@ namespace Shape {
     fn lanes(s: VecShape::Shape) → List<ℕ> { List::range(bits(s) / s.lane.bits()) }
 
     // A shape without a mask.
-    fn whole(encoding: Encoding, length: Length, lane: Size) → VecShape::Shape { VecShape::Shape(encoding = encoding, length = length, lane = lane, masking = Masking::none) }
+    fn whole(encoding: Encoding, length: Length, lane: Size) → VecShape::Shape {
+        VecShape::Shape(encoding = encoding, length = length, lane = lane, masking = Masking::none)
+    }
 }
 
 namespace VecForm {
@@ -86,7 +88,8 @@ namespace VecForm {
         match z {
             legacy => Shape::whole(Encoding::legacy, Length::v128, lane),
             vex(length) => Shape::whole(Encoding::vex, length.length(), lane),
-            evex(length, mask) => VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking(mask))
+            evex(length, mask) =>
+                VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking(mask)),
         }
     }
 }
@@ -99,7 +102,7 @@ namespace VecMem {
     fn source(x: VecMem) → VecSource {
         match x {
             reg(v) => VecSource::reg(v),
-            mem(a) => VecSource::mem(a)
+            mem(a) => VecSource::mem(a),
         }
     }
 }
@@ -109,7 +112,7 @@ namespace FloatSource {
         match x {
             reg(_, v) => VecSource::reg(v),
             mem(a) => VecSource::mem(a),
-            broadcast(a) => VecSource::broadcast(a)
+            broadcast(a) => VecSource::broadcast(a),
         }
     }
 }
@@ -118,7 +121,7 @@ namespace FloatScalar {
     fn source(x: FloatScalar) → VecSource {
         match x {
             reg(_, v) => VecSource::reg(v),
-            mem(a) => VecSource::mem(a)
+            mem(a) => VecSource::mem(a),
         }
     }
 }
@@ -127,7 +130,7 @@ namespace VecSource {
     fn names(v: VReg, y: VecSource) → Bool {
         match y {
             reg(u) => beq(u, v),
-            _ => false
+            _ => false,
         }
     }
 }
@@ -138,16 +141,19 @@ namespace VecShape {
         shape: Shape,
         dst: VReg,
         left: VReg,
-        right: VecSource
+        right: VecSource,
     }
 }
 
 namespace Unary {
     fn operands<Last>(source: Last → VecSource, lane: Size, z: Unary<Last>) → VecShape::Operands {
         match z {
-            legacy(dst, src) => VecShape::Operands(shape = Shape::whole(Encoding::legacy, Length::v128, lane), dst = dst, left = dst, right = src.source()),
-            vex(length, dst, src) => VecShape::Operands(shape = Shape::whole(Encoding::vex, length.length(), lane), dst = dst, left = dst, right = src.source()),
-            evex(length, masking, dst, src) => VecShape::Operands(shape = VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking), dst = dst, left = dst, right = source(src))
+            legacy(dst, src) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::legacy, Length::v128, lane), dst = dst, left = dst, right = src.source()),
+            vex(length, dst, src) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::vex, length.length(), lane), dst = dst, left = dst, right = src.source()),
+            evex(length, masking, dst, src) =>
+                VecShape::Operands(shape = VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking), dst = dst, left = dst, right = source(src)),
         }
     }
 }
@@ -155,9 +161,12 @@ namespace Unary {
 namespace Packed {
     fn operands<Last>(source: Last → VecSource, lane: Size, z: Packed<Last>) → VecShape::Operands {
         match z {
-            legacy(dst, right) => VecShape::Operands(shape = Shape::whole(Encoding::legacy, Length::v128, lane), dst = dst, left = dst, right = right.source()),
-            vex(length, dst, left, right) => VecShape::Operands(shape = Shape::whole(Encoding::vex, length.length(), lane), dst = dst, left = left, right = right.source()),
-            evex(length, masking, dst, left, right) => VecShape::Operands(shape = VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking), dst = dst, left = left, right = source(right))
+            legacy(dst, right) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::legacy, Length::v128, lane), dst = dst, left = dst, right = right.source()),
+            vex(length, dst, left, right) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::vex, length.length(), lane), dst = dst, left = left, right = right.source()),
+            evex(length, masking, dst, left, right) =>
+                VecShape::Operands(shape = VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking), dst = dst, left = left, right = source(right)),
         }
     }
 }
@@ -165,9 +174,12 @@ namespace Packed {
 namespace Unmasked {
     fn operands(x: Unmasked) → VecShape::Operands {
         match x {
-            legacy(dst, right) => VecShape::Operands(shape = Shape::whole(Encoding::legacy, Length::v128, Size::b64), dst = dst, left = dst, right = right.source()),
-            vex(length, dst, left, right) => VecShape::Operands(shape = Shape::whole(Encoding::vex, length.length(), Size::b64), dst = dst, left = left, right = right.source()),
-            evex(length, dst, left, right) => VecShape::Operands(shape = Shape::whole(Encoding::evex, length, Size::b64), dst = dst, left = left, right = right.source())
+            legacy(dst, right) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::legacy, Length::v128, Size::b64), dst = dst, left = dst, right = right.source()),
+            vex(length, dst, left, right) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::vex, length.length(), Size::b64), dst = dst, left = left, right = right.source()),
+            evex(length, dst, left, right) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::evex, length, Size::b64), dst = dst, left = left, right = right.source()),
         }
     }
 }
@@ -175,9 +187,12 @@ namespace Unmasked {
 namespace Scalar {
     fn operands<Last>(source: Last → VecSource, lane: Size, z: Scalar<Last>) → VecShape::Operands {
         match z {
-            legacy(dst, right) => VecShape::Operands(shape = Shape::whole(Encoding::legacy, Length::v128, lane), dst = dst, left = dst, right = right.source()),
-            vex(dst, left, right) => VecShape::Operands(shape = Shape::whole(Encoding::vex, Length::v128, lane), dst = dst, left = left, right = right.source()),
-            evex(masking, dst, left, right) => VecShape::Operands(shape = VecShape::Shape(encoding = Encoding::evex, length = Length::v128, lane = lane, masking = masking), dst = dst, left = left, right = source(right))
+            legacy(dst, right) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::legacy, Length::v128, lane), dst = dst, left = dst, right = right.source()),
+            vex(dst, left, right) =>
+                VecShape::Operands(shape = Shape::whole(Encoding::vex, Length::v128, lane), dst = dst, left = left, right = right.source()),
+            evex(masking, dst, left, right) =>
+                VecShape::Operands(shape = VecShape::Shape(encoding = Encoding::evex, length = Length::v128, lane = lane, masking = masking), dst = dst, left = left, right = source(right)),
         }
     }
 }
@@ -187,7 +202,7 @@ namespace ScalarSource {
         match y {
             legacy(_) => Shape::whole(Encoding::legacy, Length::v128, lane),
             vex(_) => Shape::whole(Encoding::vex, Length::v128, lane),
-            evex(_) => Shape::whole(Encoding::evex, Length::v128, lane)
+            evex(_) => Shape::whole(Encoding::evex, Length::v128, lane),
         }
     }
 
@@ -195,7 +210,7 @@ namespace ScalarSource {
         match x {
             legacy(src) => src.source(),
             vex(src) => src.source(),
-            evex(src) => src.source()
+            evex(src) => src.source(),
         }
     }
 }
@@ -205,7 +220,8 @@ namespace ScalarForm {
         match z {
             legacy => Shape::whole(Encoding::legacy, Length::v128, lane),
             vex => Shape::whole(Encoding::vex, Length::v128, lane),
-            evex(mask) => VecShape::Shape(encoding = Encoding::evex, length = Length::v128, lane = lane, masking = masking(mask))
+            evex(mask) =>
+                VecShape::Shape(encoding = Encoding::evex, length = Length::v128, lane = lane, masking = masking(mask)),
         }
     }
 }
@@ -215,7 +231,7 @@ namespace Merged {
         match x {
             legacy(_, _) => ScalarForm::legacy,
             vex(_, _, _) => ScalarForm::vex,
-            evex(mask, _, _, _) => ScalarForm::evex(mask)
+            evex(mask, _, _, _) => ScalarForm::evex(mask),
         }
     }
 
@@ -223,7 +239,7 @@ namespace Merged {
         match x {
             legacy(dst, _) => dst,
             vex(dst, _, _) => dst,
-            evex(_, dst, _, _) => dst
+            evex(_, dst, _, _) => dst,
         }
     }
 
@@ -232,7 +248,7 @@ namespace Merged {
         match x {
             legacy(left, _) => left,
             vex(_, left, _) => left,
-            evex(_, _, left, _) => left
+            evex(_, _, left, _) => left,
         }
     }
 
@@ -240,7 +256,7 @@ namespace Merged {
         match x {
             legacy(_, src) => src,
             vex(_, _, src) => src,
-            evex(_, _, _, src) => src
+            evex(_, _, _, src) => src,
         }
     }
 }
@@ -249,20 +265,22 @@ namespace VecDest {
     fn shape(lane: Size, y: VecDest) → VecShape::Shape {
         match y {
             reg(form, _, _) => VecForm::shape(λ x => x, lane, form),
-            mem(form, _, _) => VecForm::shape(VecShape::merging, lane, form)
+            mem(form, _, _) => VecForm::shape(VecShape::merging, lane, form),
         }
     }
 
     fn src(x: VecDest) → VReg {
         match x {
             reg(_, _, src) => src,
-            mem(_, _, src) => src
+            mem(_, _, src) => src,
         }
     }
 }
 
 namespace MaskOperands {
-    fn shape<Last>(lane: Size, t: MaskOperands<Last>) → VecShape::Shape { VecShape::Shape(encoding = Encoding::evex, length = t.length, lane = lane, masking = VecShape::merging(t.mask)) }
+    fn shape<Last>(lane: Size, t: MaskOperands<Last>) → VecShape::Shape {
+        VecShape::Shape(encoding = Encoding::evex, length = t.length, lane = lane, masking = VecShape::merging(t.mask))
+    }
 }
 
 namespace Shifted {
@@ -271,7 +289,7 @@ namespace Shifted {
             mmx(dst) => OrMmx::mmx(dst, MmxMem::reg(dst)),
             legacy(dst) => OrMmx::vec(legacy(dst, reg(dst))),
             vex(length, dst, src) => OrMmx::vec(vex(length, dst, reg(src))),
-            evex(length, masking, dst, src) => OrMmx::vec(evex(length, masking, dst, src))
+            evex(length, masking, dst, src) => OrMmx::vec(evex(length, masking, dst, src)),
         }
     }
 }
@@ -280,14 +298,14 @@ namespace SignBlend {
     fn sources(x: SignBlend) → Unmasked {
         match x {
             legacy(dst, right) => Unmasked::legacy(dst, right),
-            vex(length, dst, left, right, _) => Unmasked::vex(length, dst, left, right)
+            vex(length, dst, left, right, _) => Unmasked::vex(length, dst, left, right),
         }
     }
 
     fn selector(x: SignBlend) → VReg {
         match x {
             legacy(_, _) => VecShape::xmm0,
-            vex(_, _, _, _, selector) => selector
+            vex(_, _, _, _, selector) => selector,
         }
     }
 }
@@ -297,7 +315,7 @@ namespace VecForm {
         match x {
             legacy => Encoding::legacy,
             vex(_) => Encoding::vex,
-            evex(_, _) => Encoding::evex
+            evex(_, _) => Encoding::evex,
         }
     }
 }
@@ -307,7 +325,7 @@ namespace Unary {
         match x {
             legacy(_, _) => Encoding::legacy,
             vex(_, _, _) => Encoding::vex,
-            evex(_, _, _, _) => Encoding::evex
+            evex(_, _, _, _) => Encoding::evex,
         }
     }
 }
@@ -317,7 +335,7 @@ namespace Packed {
         match x {
             legacy(_, _) => Encoding::legacy,
             vex(_, _, _, _) => Encoding::vex,
-            evex(_, _, _, _, _) => Encoding::evex
+            evex(_, _, _, _, _) => Encoding::evex,
         }
     }
 }
@@ -327,7 +345,7 @@ namespace Unmasked {
         match x {
             legacy(_, _) => Encoding::legacy,
             vex(_, _, _, _) => Encoding::vex,
-            evex(_, _, _, _) => Encoding::evex
+            evex(_, _, _, _) => Encoding::evex,
         }
     }
 }
@@ -337,7 +355,7 @@ namespace Scalar {
         match x {
             legacy(_, _) => Encoding::legacy,
             vex(_, _, _) => Encoding::vex,
-            evex(_, _, _, _) => Encoding::evex
+            evex(_, _, _, _) => Encoding::evex,
         }
     }
 }
@@ -347,7 +365,7 @@ namespace ScalarSource {
         match x {
             legacy(_) => Encoding::legacy,
             vex(_) => Encoding::vex,
-            evex(_) => Encoding::evex
+            evex(_) => Encoding::evex,
         }
     }
 }
@@ -357,7 +375,7 @@ namespace Merged {
         match x {
             legacy(_, _) => Encoding::legacy,
             vex(_, _, _) => Encoding::vex,
-            evex(_, _, _, _) => Encoding::evex
+            evex(_, _, _, _) => Encoding::evex,
         }
     }
 }
@@ -366,7 +384,7 @@ namespace VecDest {
     fn encoding(x: VecDest) → Encoding {
         match x {
             reg(form, _, _) => form.encoding(),
-            mem(form, _, _) => form.encoding()
+            mem(form, _, _) => form.encoding(),
         }
     }
 }
@@ -375,7 +393,7 @@ namespace FloatSource {
     fn rounding(x: FloatSource) → Rounding {
         match x {
             reg(rounding, _) => rounding,
-            _ => Rounding::mxcsr
+            _ => Rounding::mxcsr,
         }
     }
 }
@@ -384,7 +402,7 @@ namespace FloatScalar {
     fn rounding(x: FloatScalar) → Rounding {
         match x {
             reg(rounding, _) => rounding,
-            mem(_) => Rounding::mxcsr
+            mem(_) => Rounding::mxcsr,
         }
     }
 }
@@ -393,7 +411,7 @@ namespace Unary {
     fn rounding<Last>(rounding: Last → Rounding, y: Unary<Last>) → Rounding {
         match y {
             evex(_, _, _, src) => rounding(src),
-            _ => Rounding::mxcsr
+            _ => Rounding::mxcsr,
         }
     }
 }
@@ -402,7 +420,7 @@ namespace Packed {
     fn rounding(x: Packed<FloatSource>) → Rounding {
         match x {
             evex(_, _, _, _, right) => right.rounding(),
-            _ => Rounding::mxcsr
+            _ => Rounding::mxcsr,
         }
     }
 }
@@ -411,7 +429,7 @@ namespace Scalar {
     fn rounding(x: Scalar<FloatScalar>) → Rounding {
         match x {
             evex(_, _, _, right) => right.rounding(),
-            _ => Rounding::mxcsr
+            _ => Rounding::mxcsr,
         }
     }
 }
@@ -420,7 +438,7 @@ namespace ScalarSource {
     fn rounding(x: ScalarSource) → Rounding {
         match x {
             evex(src) => src.rounding(),
-            _ => Rounding::mxcsr
+            _ => Rounding::mxcsr,
         }
     }
 }

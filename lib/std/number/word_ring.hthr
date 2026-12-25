@@ -26,7 +26,9 @@ namespace BitVec({ w: ℕ }) {
         Mod::of_nat_eq(mod_mod(_, 2 ^ w, pow_two_pos(w)))
     }
 
-    theorem of_residue({ x, y: BitVec(w) }, same: x.residue() = y.residue()): x = y { toNat_inj(x, y, Mod::same_number(toNat_lt_pow(x), toNat_lt_pow(y), same)) }
+    theorem of_residue({ x, y: BitVec(w) }, same: x.residue() = y.residue()): x = y {
+        toNat_inj(x, y, Mod::same_number(toNat_lt_pow(x), toNat_lt_pow(y), same))
+    }
 }
 
 // Mod 256, 171 is the inverse of 3. So multiplying a byte by 171 undoes a multiplication by 3, without a division.
@@ -37,7 +39,7 @@ theorem third({ x: u8 }): x * 3 * 171 = x {
             rw(BitVec::residue_mul, BitVec::residue_mul);
             Refl()
         },
-        = x.residue() := by ring(inverse),
+        _ = x.residue() := by ring(inverse),
     };
     BitVec::of_residue(in_ring)
 }

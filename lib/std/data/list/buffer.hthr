@@ -9,15 +9,26 @@ import self::facts;
 
 struct Buffer(A: Sort, n: ℕ) {
     items: List<A>,
-    room: n <= items.len()
+    room: n <= items.len(),
 }
 
 namespace Buffer {
-    theorem within<A>(n: ℕ, b: Buffer(A, n), i: ℕ, h: ∥i < n∥): ∥i < b.items.len()∥ { squash_map(h, λ h => lt_of_lt_of_le(_, _, _, h, b.room)) }
+    theorem within<A>(n: ℕ, b: Buffer(A, n), i: ℕ, h: ∥i < n∥): ∥i < b.items.len()∥ {
+        squash_map(h, λ h => lt_of_lt_of_le(_, _, _, h, b.room))
+    }
 
-    theorem keeps_room<A>(n: ℕ, xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥, room: n <= xs.len()): n <= put_at(xs, i, v, h).len() { by omega }
+    theorem keeps_room<A>(
+        n: ℕ, xs: List<A>, i: ℕ, v: A, h: ∥i < xs.len()∥,
+        room: n <= xs.len(),
+    ): n <= put_at(xs, i, v, h).len() {
+        by omega
+    }
 
-    theorem kept<A>(n: ℕ, b: Buffer(A, n), i: ℕ, v: A, h: ∥i < n∥): n <= put_at(b.items, i, v, within(n, b, i, h)).len() { keeps_room(n, b.items, i, v, within(n, b, i, h), b.room) }
+    theorem kept<A>(n: ℕ, b: Buffer(A, n), i: ℕ, v: A, h: ∥i < n∥):
+        n <= put_at(b.items, i, v, within(n, b, i, h)).len()
+    {
+        keeps_room(n, b.items, i, v, within(n, b, i, h), b.room)
+    }
 
     fn filled<A>(n: ℕ, v: A) → Buffer(A, n) {
         Buffer::mk(List::replicate(n, v), {
@@ -28,9 +39,21 @@ namespace Buffer {
 
     fn get<A>(n: ℕ, b: Buffer(A, n), i: ℕ, h: ∥i < n∥) → A { at(b.items, i, within(n, b, i, h)) }
 
-    fn set<A>(n: ℕ, b: Buffer(A, n), i: ℕ, v: A, h: ∥i < n∥) → Buffer(A, n) { Buffer::mk(put_at(b.items, i, v, within(n, b, i, h)), kept(n, b, i, v, h)) }
+    fn set<A>(n: ℕ, b: Buffer(A, n), i: ℕ, v: A, h: ∥i < n∥) → Buffer(A, n) {
+        Buffer::mk(put_at(b.items, i, v, within(n, b, i, h)), kept(n, b, i, v, h))
+    }
 
-    inst fn index<A: Sort, I: Sort>(implicit n: ℕ, inst p: Operator::Position<I>) → Operator::Index<Buffer(A, n), I, A> { Operator::Index::mk(λ b i => p.position(i) < n, λ b i h => get(n, b, p.position(i), h)) }
+    inst fn index<A: Sort, I: Sort>(
+        implicit n: ℕ,
+        inst p: Operator::Position<I>,
+    ) → Operator::Index<Buffer(A, n), I, A> {
+        Operator::Index::mk(λ b i => p.position(i) < n, λ b i h => get(n, b, p.position(i), h))
+    }
 
-    inst fn store<A: Sort, I: Sort>(implicit n: ℕ, inst p: Operator::Position<I>) → Operator::Store<Buffer(A, n), I, A> { Operator::Store::mk(λ b i => p.position(i) < n, λ b i v h => set(n, b, p.position(i), v, h)) }
+    inst fn store<A: Sort, I: Sort>(
+        implicit n: ℕ,
+        inst p: Operator::Position<I>,
+    ) → Operator::Store<Buffer(A, n), I, A> {
+        Operator::Store::mk(λ b i => p.position(i) < n, λ b i v h => set(n, b, p.position(i), v, h))
+    }
 }

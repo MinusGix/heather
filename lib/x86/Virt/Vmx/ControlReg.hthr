@@ -44,7 +44,7 @@ namespace ControlReg {
             cr4 => { Fault::gpIf(! (<- Sem::cpu).vmx.cr4().admits(Masks::everyBit, v)) },
             cr2 => Sem::pure(()),
             cr3 => Sem::pure(()),
-            cr8 => Sem::pure(())
+            cr8 => Sem::pure(()),
         }
     }
 }
@@ -56,7 +56,7 @@ namespace VmxGuest {
             cr4 => g.vmcs.get(Vmcs::cr4Mask),
             cr2 => bv(0, 64),
             cr3 => bv(0, 64),
-            cr8 => bv(0, 64)
+            cr8 => bv(0, 64),
         }
     }
 
@@ -67,19 +67,23 @@ namespace VmxGuest {
             cr4 => g.vmcs.get(Vmcs::cr4Shadow),
             cr2 => bv(0, 64),
             cr3 => bv(0, 64),
-            cr8 => bv(0, 64)
+            cr8 => bv(0, 64),
         }
     }
 
-    fn seen(g: VmxGuest, cr: ControlReg, real: Bits(64)) → Bits(64) { Words::selectBits(g.guestHostMask(cr), g.readShadow(cr), real) }
+    fn seen(g: VmxGuest, cr: ControlReg, real: Bits(64)) → Bits(64) {
+        Words::selectBits(g.guestHostMask(cr), g.readShadow(cr), real)
+    }
 
-    fn cr3TargetValues(g: VmxGuest) → List<Bits(64)> { List::map(λ k => g.vmcs.get(Vmcs::cr3Targets + (2 * k)), List::range(g.vmcs.get(Vmcs::cr3TargetCount).toNat())) }
+    fn cr3TargetValues(g: VmxGuest) → List<Bits(64)> {
+        List::map(λ k => g.vmcs.get(Vmcs::cr3Targets + (2 * k)), List::range(g.vmcs.get(Vmcs::cr3TargetCount).toNat()))
+    }
 
     fn writeExits(g: VmxGuest, v: Bits(64), cr: ControlReg) → Bool {
         match cr {
             cr3 => g.vmcs.has(VmxControl::cr3LoadExiting) && (! g.cr3TargetValues().contains(v)),
             cr8 => g.vmcs.has(VmxControl::cr8LoadExiting),
-            _ => bne(g.seen(cr, v), v)
+            _ => bne(g.seen(cr, v), v),
         }
     }
 
@@ -89,7 +93,7 @@ namespace VmxGuest {
             cr8 => g.vmcs.has(VmxControl::cr8StoreExiting),
             cr0 => false,
             cr2 => false,
-            cr4 => false
+            cr4 => false,
         }
     }
 
@@ -148,7 +152,8 @@ namespace VmxGuest {
     fn lmswReport(v: Bits(16), y: RegMem(Size::b16)) → Sem(ExitReport) {
         match y {
             reg(_) => Sem::pure(ExitReport::value(Bits::zext(64, v.append(bv(0x30, 16))))),
-            mem(a) => { Sem::pure(ExitReport(qualification = Bits::zext(64, v.append(bv(0x70, 16))), linear = Some((<- ReadWrite::linearPart(a, 0, 2, AccessKind::read))), info = [], details = [])) }
+            mem(a) =>
+                { Sem::pure(ExitReport(qualification = Bits::zext(64, v.append(bv(0x70, 16))), linear = Some((<- ReadWrite::linearPart(a, 0, 2, AccessKind::read))), info = [], details = [])) },
         }
     }
 }

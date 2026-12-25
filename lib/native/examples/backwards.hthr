@@ -21,8 +21,12 @@ import std::memory::examples::backwards::from_linux::{ main_on };
 import native::growing;
 import native::examples::primes::on_linux;
 
-fn main(input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 { main_on(&mut input, &mut memory, &mut out, &mut errors) }
+fn main(input: &mut Input<File<StandardInput>>, memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    main_on(&mut input, &mut memory, &mut out, &mut errors)
+}
 
 // **It does what `main_of` says:** all numbers that came are printed, the last one first, and the status is 0. If the input
 // broke off, a line says so, and the status is 1. Or it stops with `out of memory` and the status 71, since Linux gave no more.
-theorem main_says(linux: Thing, input: Input<File<StandardInput>>, out: Output, errors: Errors): let ran := main(input, Growing::new(linux), out, errors); AllOrOutOfMemory(main_of(input, out, errors), (ran.fst, ran.snd.snd.snd), ∃ n: u64, Linux_refused(linux, n)) { backwards_or_out_of_memory(linux, input, out, errors) }
+theorem main_says(linux: Thing, input: Input<File<StandardInput>>, out: Output, errors: Errors): let ran := main(input, Growing::new(linux), out, errors); AllOrOutOfMemory(main_of(input, out, errors), (ran.fst, ran.snd.snd.snd), ∃ n: u64, Linux_refused(linux, n)) {
+    backwards_or_out_of_memory(linux, input, out, errors)
+}

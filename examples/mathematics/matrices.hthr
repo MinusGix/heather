@@ -5,6 +5,7 @@ import std::number::field;
 import std::number::prime;
 
 // # The prices in a café
+
 //
 // Three coffees and two cakes cost 17, one coffee and four cakes cost 19. What does each cost?
 fn orders → Matrix<ℚ, 2, 2> { [[3, 2], [1, 4]] }
@@ -20,6 +21,7 @@ theorem prices(bills, x: Vector<ℚ, 2>): orders * x ≈ bills ↔ x ≈ from_bi
 }
 
 // # A parabola through three points
+
 //
 // `a + b * x + c * x²` shall be 1 at 1, 3 at 2 and 7 at 3. It is `1 - x + x²`.
 fn at_1_2_3 → Matrix<ℚ, 3, 3> { [[1, 1, 1], [1, 2, 4], [1, 3, 9]] }
@@ -27,6 +29,7 @@ fn at_1_2_3 → Matrix<ℚ, 3, 3> { [[1, 1, 1], [1, 2, 4], [1, 3, 9]] }
 theorem parabola: at_1_2_3.solve([1, 3, 7]).finds([1, -1, 1]) { Refl() }
 
 // # A line close to four points
+
 //
 // (0, 1), (1, 2), (2, 4) and (3, 4) aren't on one line `a + b * x`, and `solve` proves it.
 fn line → Matrix<ℚ, 4, 2> { [[1, 0], [1, 1], [1, 2], [1, 3]] }
@@ -40,6 +43,7 @@ theorem no_line: line.solve(heights).impossible_by([1, -2, 1, 0]) { Refl() }
 theorem closest_line: (lineᵀ * line).solve(lineᵀ * heights).finds([11 / 10, 11 / 10]) { Refl() }
 
 // # Burning propane
+
 //
 // How much of each is in `1 C₃H₈ + 5 O₂ → 3 CO₂ + 4 H₂O`? One row for C, one for H and one for O, and what comes out counts as negative.
 fn atoms → Matrix<ℤ, 3, 4> { [[3, 0, -1, 0], [8, 0, 0, -2], [0, 2, -2, -1]] }
@@ -47,6 +51,7 @@ fn atoms → Matrix<ℤ, 3, 4> { [[3, 0, -1, 0], [8, 0, 0, -2], [0, 2, -2, -1]] 
 theorem propane: atoms * ([1, 5, 3, 4]: Vector<ℤ, 4>) = 0 { Refl() }
 
 // # The weather
+
 //
 // After a sunny day the sun shines with probability 9 / 10, and after a rainy day with 1 / 2.
 fn weather → Matrix<ℚ, 2, 2> { [[9 / 10, 1 / 2], [1 / 10, 1 / 2]] }
@@ -63,12 +68,14 @@ theorem stays: weather * long_run ≈ long_run { by decide }
 theorem always(k: ℕ): weather ^ k * long_run ≈ long_run { Matrix::pow_fixed(weather, long_run, stays, k) }
 
 // # Fibonacci's numbers
+
 fn step → Matrix<ℕ, 2, 2> { [[1, 1], [1, 0]] }
 
 // `A ^ k` is for proofs, and `A.fast_pow(k)` for large `k`.
 theorem hundredth: (step.fast_pow(100))[0, 1] = 354224848179261915075 { Refl() }
 
 // # Flights
+
 //
 // From 0 to 1 and 2, from 1 to 2, from 2 to 0 and 3, and from 3 to 1.
 fn flights → Matrix<ℕ, 4, 4> { [[0, 1, 1, 0], [0, 0, 1, 0], [1, 0, 0, 1], [0, 1, 0, 0]] }
@@ -79,6 +86,7 @@ theorem two_flights: (flights ^ 2)[0, 3] = 1 { Refl() }
 theorem up_to_three: (flights + flights ^ 2 + flights ^ 3)[0, 3] = 2 { Refl() }
 
 // # Lights out
+
 //
 // Nine lights in a square, and each is a button: it switches itself and the ones next to it. All are on. Which buttons turn them off?
 // Pressing twice is the same as not at all, so one counts mod 2.
@@ -102,6 +110,6 @@ theorem always_one_way: buttons(3).det() ≈ 1 {
     let found := buttons(3).find_det();
     calc {
         buttons(3).det() ≈ found.witness := found.proof.symm,
-        ≈ 1 := Refl(),
+        _ ≈ 1 := Refl(),
     }
 }

@@ -53,7 +53,9 @@ namespace Invalidate {
     }
 
     // Nothing is cached for an address that paging cannot use. SDM 3A 4.5.4.
-    fn invalidatePageIn(pcid: Bits(12), la: Bits(64)) → Sem(Unit) { if Walk::translatable(Regs::paging((<- Sem::regs)), la) { invalidate(TlbOp::invpcidAddress(pcid, la)) } else { Access::serialize } }
+    fn invalidatePageIn(pcid: Bits(12), la: Bits(64)) → Sem(Unit) {
+        if Walk::translatable(Regs::paging((<- Sem::regs)), la) { invalidate(TlbOp::invpcidAddress(pcid, la)) } else { Access::serialize }
+    }
 
     // Kinds 0 to 3 drop one address, one context, everything, and all but global pages.
     fn execInvpcid_match(la: Bits(64), pcid: Bits(12), y, z: Bool) → Sem(Unit) {
@@ -64,7 +66,7 @@ namespace Invalidate {
             },
             (false, true) => invalidate(TlbOp::invpcidContext(pcid)),
             (true, false) => invalidate(TlbOp::dropAll),
-            (true, true) => invalidate(TlbOp::dropAllButGlobal)
+            (true, true) => invalidate(TlbOp::dropAllButGlobal),
         }
     }
 
@@ -79,7 +81,9 @@ namespace Invalidate {
     // APM 2 5.5.3, 15.16.2 and 15.25.1.
     fn execInvlpga(guest: Bits(32), la: Bits(64)) → Sem(Unit) {
         let r := Regs::paging((<- Sem::regs));
-        if beq(guest, r.asid()) { invalidate(TlbOp::flush(TlbFlush::invlpga(guest, la, NestedReach::guestTables) with { pcid = Some(r.pcid()) })) } else {
+        if beq(guest, r.asid()) {
+            invalidate(TlbOp::flush(TlbFlush::invlpga(guest, la, NestedReach::guestTables) with { pcid = Some(r.pcid()) }))
+        } else {
             let spares <- Sem::shows(Choice::invlpgaSparesNested);
             invalidate(TlbOp::flush(TlbFlush::invlpga(guest, la, if spares { NestedReach::nothing } else { NestedReach::guestTables })))
         }
@@ -90,7 +94,7 @@ namespace Invalidate {
 record Invlpgb {
     rax: Bits(64),
     ecx: Bits(32),
-    edx: Bits(32)
+    edx: Bits(32),
 }
 
 namespace Invlpgb {

@@ -18,7 +18,7 @@ namespace Counted {
     fn part(answer: Answer<Bits(64)>, t: List<Byte>) → List<Byte> {
         match answer {
             Answer::did(n) => t.take(n.toNat()),
-            _ => []
+            _ => [],
         }
     }
 
@@ -34,7 +34,7 @@ namespace Counted {
         match F.send(c.raw, t) {
             (Answer::did(_), _) => (),
             (Answer::interrupted, _) => less,
-            (Answer::failed(_), _) => ()
+            (Answer::failed(_), _) => (),
         }
     }
 }
@@ -42,7 +42,7 @@ namespace Counted {
 instance<F: Send> Send<Counted<F>> {
     send := Counted::send,
     signals := λ c => F.signals(c.raw),
-    less := Counted::fewer
+    less := Counted::fewer,
 }
 
 theorem Counted::took<F: Send>(c: Counted<F>, t: List<Byte>): Took(λ c => c.sent, c, t, Counted::send(c, t)) {
@@ -50,11 +50,11 @@ theorem Counted::took<F: Send>(c: Counted<F>, t: List<Byte>): Took(λ c => c.sen
     match F.send(c.raw, t) {
         (Answer::did(_), _) => Refl(),
         (Answer::interrupted, _) => append_nil(c.sent),
-        (Answer::failed(_), _) => append_nil(c.sent)
+        (Answer::failed(_), _) => append_nil(c.sent),
     }
 }
 
 instance<F: Send> TakesPart<Counted<F>> {
     sent := λ c => c.sent,
-    took := Counted::took
+    took := Counted::took,
 }

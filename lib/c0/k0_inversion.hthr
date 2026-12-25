@@ -1,6 +1,8 @@
 import spines;
 
-theorem k0_ctx_wf_of_has_type_at(env: K0Env, ctx: K0Ctx, n: ℕ, e, ty: K0Expr): K0Valid(n, env, ctx, JHasType(e, ty)) → Derivation(env, ctx, JCtxWF) {
+theorem k0_ctx_wf_of_has_type_at(env: K0Env, ctx: K0Ctx, n: ℕ, e, ty: K0Expr):
+    K0Valid(n, env, ctx, JHasType(e, ty)) → Derivation(env, ctx, JCtxWF)
+{
     match n generalizing (e, ty) {
         0 => λ(h: Empty) => ElimEmpty(λ(z: Empty) => Derivation(env, ctx, JCtxWF), h),
         k + 1 with (ih) => λ(step: HasTypeStep(env, K0Valid(k, env), ctx, e, ty)) => match step {
@@ -61,7 +63,9 @@ theorem k0_ctx_wf_of_has_type_at(env: K0Env, ctx: K0Ctx, n: ℕ, e, ty: K0Expr):
     }
 }
 
-theorem k0_ctx_wf_of_has_type(env: K0Env, ctx: K0Ctx, e, ty: K0Expr, h: K0HasType(env, ctx, e, ty)): K0CtxWF(env, ctx) { k0_ctx_wf_of_has_type_at(env, ctx, h.witness, e, ty, h.proof) }
+theorem k0_ctx_wf_of_has_type(env: K0Env, ctx: K0Ctx, e, ty: K0Expr, h: K0HasType(env, ctx, e, ty)): K0CtxWF(env, ctx) {
+    k0_ctx_wf_of_has_type_at(env, ctx, h.witness, e, ty, h.proof)
+}
 
 // Head witnesses flatten the nested dependent pairs in the source.
 struct ViewPi(env: K0Env, ctx: K0Ctx, ty: K0Expr, d: K0Expr, c: K0Expr) {
@@ -297,52 +301,93 @@ struct TypingEvidence(env: K0Env, ctx: K0Ctx, e, ty: K0Expr) {
     get: K0TypingView(env, ctx, e, ty),
 }
 
-theorem k0_view_cast(env: K0Env, ctx: K0Ctx, e, head, ty: K0Expr, he: e = head, h: K0TypingView(env, ctx, head, ty)): TypingEvidence(env, ctx, e, ty) { TypingEvidence::mk(J(λ(x: K0Expr, p: head = x) => K0TypingView(env, ctx, x, ty), h, flip(he))) }
+theorem k0_view_cast(
+    env: K0Env, ctx: K0Ctx, e, head, ty: K0Expr,
+    he: e = head,
+    h: K0TypingView(env, ctx, head, ty),
+): TypingEvidence(env, ctx, e, ty) {
+    TypingEvidence::mk(J(λ(x: K0Expr, p: head = x) => K0TypingView(env, ctx, x, ty), h, flip(he)))
+}
 
-theorem viewConv(env: K0Env, ctx: K0Ctx, raw, ty: K0Expr, { u: K0Expr }, eq: raw = u, h: K0DefEqTy(env, ctx, raw, ty)): K0DefEqTy(env, ctx, u, ty) { J(λ(x: K0Expr, p: raw = x) => K0DefEqTy(env, ctx, x, ty), h, eq) }
+theorem viewConv(
+    env: K0Env, ctx: K0Ctx, raw, ty: K0Expr, { u: K0Expr },
+    eq: raw = u,
+    h: K0DefEqTy(env, ctx, raw, ty),
+): K0DefEqTy(env, ctx, u, ty) {
+    J(λ(x: K0Expr, p: raw = x) => K0DefEqTy(env, ctx, x, ty), h, eq)
+}
 
-theorem k0_view_base(env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr, step: HasTypeBaseStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)): TypingEvidence(env, ctx, e, ty) {
+theorem k0_view_base(
+    env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr,
+    step: HasTypeBaseStep(env, K0Valid(k, env), ctx, e, raw),
+    conv: K0DefEqTy(env, ctx, raw, ty),
+): TypingEvidence(env, ctx, e, ty) {
     match step {
         HTVar(i, eq_e, _, _) => k0_view_cast(env, ctx, e, K0Var(i), ty, eq_e, Triv),
         HTConst(id, _, eq_e, _, _, _) => k0_view_cast(env, ctx, e, K0Const(id), ty, eq_e, Triv),
         HTSort(l, eq_e, _, _, _) => k0_view_cast(env, ctx, e, K0Sort(l), ty, eq_e, Triv),
-        HTPi(dom, cod, l1, l2, eq_e, eq_ty, h1, h2) => k0_view_cast(env, ctx, e, K0Pi(dom, cod), ty, eq_e, ViewPi::mk(l1, l2, Derivation::mk(k, h1), Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTPi(dom, cod, l1, l2, eq_e, eq_ty, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0Pi(dom, cod), ty, eq_e, ViewPi::mk(l1, l2, Derivation::mk(k, h1), Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
         HTLam(dom, body, _, _, eq_e, _, _, _) => k0_view_cast(env, ctx, e, K0Lam(dom, body), ty, eq_e, Triv),
-        HTApp(fun_, arg, dom, cod, eq_e, _, h1, h2) => k0_view_cast(env, ctx, e, K0App(fun_, arg), ty, eq_e, ViewApp::mk(dom, cod, Derivation::mk(k, h1), Derivation::mk(k, h2))),
+        HTApp(fun_, arg, dom, cod, eq_e, _, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0App(fun_, arg), ty, eq_e, ViewApp::mk(dom, cod, Derivation::mk(k, h1), Derivation::mk(k, h2))),
     }
 }
 
-theorem k0_view_pair_unit(env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr, step: HasTypePairUnitStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)): TypingEvidence(env, ctx, e, ty) {
+theorem k0_view_pair_unit(
+    env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr,
+    step: HasTypePairUnitStep(env, K0Valid(k, env), ctx, e, raw),
+    conv: K0DefEqTy(env, ctx, raw, ty),
+): TypingEvidence(env, ctx, e, ty) {
     match step {
-        HTSigma(a, b, l1, l2, eq_e, _, h1, h2) => k0_view_cast(env, ctx, e, K0Sigma(a, b), ty, eq_e, ViewSigma::mk(l1, l2, Derivation::mk(k, h1), Derivation::mk(k, h2))),
+        HTSigma(a, b, l1, l2, eq_e, _, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0Sigma(a, b), ty, eq_e, ViewSigma::mk(l1, l2, Derivation::mk(k, h1), Derivation::mk(k, h2))),
         HTPair(d, eq_e, _, _, _, _, _) => k0_view_cast(env, ctx, e, K0Pair(d.aT, d.bT, d.x, d.y), ty, eq_e, Triv),
-        HTFst(p, aT, bT, eq_e, _, h1) => k0_view_cast(env, ctx, e, K0Fst(p), ty, eq_e, ViewFst::mk(aT, bT, Derivation::mk(k, h1))),
-        HTSnd(p, aT, bT, eq_e, _, h1) => k0_view_cast(env, ctx, e, K0Snd(p), ty, eq_e, ViewSnd::mk(aT, bT, Derivation::mk(k, h1))),
+        HTFst(p, aT, bT, eq_e, _, h1) =>
+            k0_view_cast(env, ctx, e, K0Fst(p), ty, eq_e, ViewFst::mk(aT, bT, Derivation::mk(k, h1))),
+        HTSnd(p, aT, bT, eq_e, _, h1) =>
+            k0_view_cast(env, ctx, e, K0Snd(p), ty, eq_e, ViewSnd::mk(aT, bT, Derivation::mk(k, h1))),
         HTUnit(l, bound, eq_e, _, _) => k0_view_cast(env, ctx, e, K0Unit(l), ty, eq_e, bound),
         HTTriv(l, bound, eq_e, _, _) => k0_view_cast(env, ctx, e, K0Triv(l), ty, eq_e, bound),
         HTEmpty(l, bound, eq_e, _, _) => k0_view_cast(env, ctx, e, K0Empty(l), ty, eq_e, bound),
-        HTElimEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) => k0_view_cast(env, ctx, e, K0ElimEmpty(m, s), ty, eq_e, ViewElimEmpty::mk(ls, lm, Derivation::mk(k, h1), Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTElimEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0ElimEmpty(m, s), ty, eq_e, ViewElimEmpty::mk(ls, lm, Derivation::mk(k, h1), Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
     }
 }
 
-theorem k0_view_sum(env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr, step: HasTypeSumStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)): TypingEvidence(env, ctx, e, ty) {
+theorem k0_view_sum(
+    env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr,
+    step: HasTypeSumStep(env, K0Valid(k, env), ctx, e, raw),
+    conv: K0DefEqTy(env, ctx, raw, ty),
+): TypingEvidence(env, ctx, e, ty) {
     match step {
-        HTSum(a, b, l1, l2, eq_e, _, h1, h2) => k0_view_cast(env, ctx, e, K0Sum(a, b), ty, eq_e, ViewSum::mk(l1, l2, Derivation::mk(k, h1), Derivation::mk(k, h2))),
-        HTInl(a, b, x, _, _, eq_e, eq_ty, _, _, h3) => k0_view_cast(env, ctx, e, K0Inl(a, b, x), ty, eq_e, ViewInl::mk(Derivation::mk(k, h3), viewConv(env, ctx, raw, ty, eq_ty, conv))),
-        HTInr(a, b, y, _, _, eq_e, eq_ty, _, _, h3) => k0_view_cast(env, ctx, e, K0Inr(a, b, y), ty, eq_e, ViewInr::mk(Derivation::mk(k, h3), viewConv(env, ctx, raw, ty, eq_ty, conv))),
-        HTCase(d, eq_e, eq_ty, h1, h2, h3, h4) => k0_view_cast(env, ctx, e, K0Case(d.m, d.cl, d.cr, d.s), ty, eq_e, ViewCase::mk(d, Refl(), Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), Derivation::mk(k, h4), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTSum(a, b, l1, l2, eq_e, _, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0Sum(a, b), ty, eq_e, ViewSum::mk(l1, l2, Derivation::mk(k, h1), Derivation::mk(k, h2))),
+        HTInl(a, b, x, _, _, eq_e, eq_ty, _, _, h3) =>
+            k0_view_cast(env, ctx, e, K0Inl(a, b, x), ty, eq_e, ViewInl::mk(Derivation::mk(k, h3), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTInr(a, b, y, _, _, eq_e, eq_ty, _, _, h3) =>
+            k0_view_cast(env, ctx, e, K0Inr(a, b, y), ty, eq_e, ViewInr::mk(Derivation::mk(k, h3), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTCase(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            k0_view_cast(env, ctx, e, K0Case(d.m, d.cl, d.cr, d.s), ty, eq_e, ViewCase::mk(d, Refl(), Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), Derivation::mk(k, h4), viewConv(env, ctx, raw, ty, eq_ty, conv))),
     }
 }
 
-theorem k0_view_nat_id(env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr, step: HasTypeNatIdStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)): TypingEvidence(env, ctx, e, ty) {
+theorem k0_view_nat_id(
+    env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr,
+    step: HasTypeNatIdStep(env, K0Valid(k, env), ctx, e, raw),
+    conv: K0DefEqTy(env, ctx, raw, ty),
+): TypingEvidence(env, ctx, e, ty) {
     match step {
         HTNat(eq_e, _, _) => k0_view_cast(env, ctx, e, K0Nat, ty, eq_e, Triv),
         HTZero(eq_e, _, _) => k0_view_cast(env, ctx, e, K0Zero, ty, eq_e, Triv),
         HTNatLit(n, eq_e, _, _) => k0_view_cast(env, ctx, e, K0NatLit(n), ty, eq_e, Triv),
         HTSucc(n, eq_e, _, h1) => k0_view_cast(env, ctx, e, K0Succ(n), ty, eq_e, Derivation::mk(k, h1)),
-        HTElimNat(d, eq_e, eq_ty, h1, h2, h3, h4) => k0_view_cast(env, ctx, e, K0ElimNat(d.m, d.base, d.st, d.s), ty, eq_e, ViewElimNat::mk(d, Refl(), Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), Derivation::mk(k, h4), viewConv(env, ctx, raw, ty, eq_ty, conv))),
-        HTId(aTy, lhs, rhs, l, eq_e, _, h1, h2, h3) => k0_view_cast(env, ctx, e, K0Id(aTy, lhs, rhs), ty, eq_e, ViewId::mk(l, Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3))),
-        HTRefl(aTy, a, _, eq_e, eq_ty, _, h2) => k0_view_cast(env, ctx, e, K0Refl(aTy, a), ty, eq_e, ViewRefl::mk(Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTElimNat(d, eq_e, eq_ty, h1, h2, h3, h4) =>
+            k0_view_cast(env, ctx, e, K0ElimNat(d.m, d.base, d.st, d.s), ty, eq_e, ViewElimNat::mk(d, Refl(), Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), Derivation::mk(k, h4), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTId(aTy, lhs, rhs, l, eq_e, _, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0Id(aTy, lhs, rhs), ty, eq_e, ViewId::mk(l, Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3))),
+        HTRefl(aTy, a, _, eq_e, eq_ty, _, h2) =>
+            k0_view_cast(env, ctx, e, K0Refl(aTy, a), ty, eq_e, ViewRefl::mk(Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
         HTJ(d, eq_e, eq_ty, h1, h2, h3) => {
             let conversion := viewConv(env, ctx, raw, ty, eq_ty, conv);
             k0_view_cast(env, ctx, e, K0J(d.m, d.base, d.eq), ty, eq_e, ViewJ::mk(d, Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), conversion))
@@ -350,33 +395,54 @@ theorem k0_view_nat_id(env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr, step:
     }
 }
 
-theorem k0_view_irr(env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr, step: HasTypeIrrStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)): TypingEvidence(env, ctx, e, ty) {
+theorem k0_view_irr(
+    env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr,
+    step: HasTypeIrrStep(env, K0Valid(k, env), ctx, e, raw),
+    conv: K0DefEqTy(env, ctx, raw, ty),
+): TypingEvidence(env, ctx, e, ty) {
     match step {
-        HTSEq(aTy, lhs, rhs, l, eq_e, _, h1, h2, h3) => k0_view_cast(env, ctx, e, K0SEq(aTy, lhs, rhs), ty, eq_e, ViewSEq::mk(l, Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3))),
+        HTSEq(aTy, lhs, rhs, l, eq_e, _, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0SEq(aTy, lhs, rhs), ty, eq_e, ViewSEq::mk(l, Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3))),
         HTSRefl(aTy, a, _, eq_e, _, _, _) => k0_view_cast(env, ctx, e, K0SRefl(aTy, a), ty, eq_e, Triv),
         HTSEmpty(l, bound, eq_e, _, _) => k0_view_cast(env, ctx, e, K0SEmpty(l), ty, eq_e, bound),
-        HTElimSEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) => k0_view_cast(env, ctx, e, K0ElimSEmpty(m, s), ty, eq_e, ViewElimSEmpty::mk(ls, lm, Derivation::mk(k, h1), Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
-        HTSquash(aTy, l, eq_e, _, h1) => k0_view_cast(env, ctx, e, K0Squash(aTy), ty, eq_e, ViewSquash::mk(l, Derivation::mk(k, h1))),
+        HTElimSEmpty(m, s, ls, lm, eq_e, eq_ty, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0ElimSEmpty(m, s), ty, eq_e, ViewElimSEmpty::mk(ls, lm, Derivation::mk(k, h1), Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTSquash(aTy, l, eq_e, _, h1) =>
+            k0_view_cast(env, ctx, e, K0Squash(aTy), ty, eq_e, ViewSquash::mk(l, Derivation::mk(k, h1))),
         HTMkSquash(aTy, a, _, eq_e, _, _, _) => k0_view_cast(env, ctx, e, K0MkSquash(aTy, a), ty, eq_e, Triv),
-        HTElimSquash(d, eq_e, eq_ty, h1, h2, _) => k0_view_cast(env, ctx, e, K0ElimSquash(d.m, d.c, d.s), ty, eq_e, ViewElimSquash::mk(d.srcTy, d.lm, Derivation::mk(k, h1), Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTElimSquash(d, eq_e, eq_ty, h1, h2, _) =>
+            k0_view_cast(env, ctx, e, K0ElimSquash(d.m, d.c, d.s), ty, eq_e, ViewElimSquash::mk(d.srcTy, d.lm, Derivation::mk(k, h1), Derivation::mk(k, h2), viewConv(env, ctx, raw, ty, eq_ty, conv))),
         HTUnsquashEmpty(s, _, eq_e, _, _) => k0_view_cast(env, ctx, e, K0UnsquashEmpty(s), ty, eq_e, Triv),
     }
 }
 
-theorem k0_view_tree(env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr, step: HasTypeTreeStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)): TypingEvidence(env, ctx, e, ty) {
+theorem k0_view_tree(
+    env: K0Env, k: ℕ, ctx: K0Ctx, e, raw, ty: K0Expr,
+    step: HasTypeTreeStep(env, K0Valid(k, env), ctx, e, raw),
+    conv: K0DefEqTy(env, ctx, raw, ty),
+): TypingEvidence(env, ctx, e, ty) {
     match step {
-        HTW(shape, pos, l1, l2, eq_e, _, h1, h2) => k0_view_cast(env, ctx, e, K0W(shape, pos), ty, eq_e, ViewW::mk(l1, l2, Derivation::mk(k, h1), Derivation::mk(k, h2))),
-        HTSup(d, eq_e, eq_ty, _, _, h3, h4) => k0_view_cast(env, ctx, e, K0Sup(d.shape, d.pos, d.x, d.f), ty, eq_e, ViewSup::mk(d, Refl(), Refl(), Refl(), Refl(), Derivation::mk(k, h3), Derivation::mk(k, h4), viewConv(env, ctx, raw, ty, eq_ty, conv))),
-        HTElimW(d, eq_e, eq_ty, h1, h2, h3) => k0_view_cast(env, ctx, e, K0ElimW(d.m, d.st, d.s), ty, eq_e, ViewElimW::mk(d, Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), viewConv(env, ctx, raw, ty, eq_ty, conv))),
-        HTWf(l, shape, arity, eq_e, _, lt_max, h1, h2) => k0_view_cast(env, ctx, e, K0Wf(l, shape, arity), ty, eq_e, ViewWf::mk(lt_max, Derivation::mk(k, h1), Derivation::mk(k, h2))),
-        HTSupf(d, eq_e, eq_ty, _, _, _, h3, h4) => k0_view_cast(env, ctx, e, K0Supf(d.l, d.shape, d.arity, d.x, d.cs), ty, eq_e, ViewSupf::mk(d, Refl(), Refl(), Refl(), Refl(), Refl(), Derivation::mk(k, h3), Derivation::mk(k, h4), viewConv(env, ctx, raw, ty, eq_ty, conv))),
-        HTElimWf(d, eq_e, eq_ty, h1, h2, h3) => k0_view_cast(env, ctx, e, K0ElimWf(d.m, d.st, d.s), ty, eq_e, ViewElimWf::mk(d, Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTW(shape, pos, l1, l2, eq_e, _, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0W(shape, pos), ty, eq_e, ViewW::mk(l1, l2, Derivation::mk(k, h1), Derivation::mk(k, h2))),
+        HTSup(d, eq_e, eq_ty, _, _, h3, h4) =>
+            k0_view_cast(env, ctx, e, K0Sup(d.shape, d.pos, d.x, d.f), ty, eq_e, ViewSup::mk(d, Refl(), Refl(), Refl(), Refl(), Derivation::mk(k, h3), Derivation::mk(k, h4), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTElimW(d, eq_e, eq_ty, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0ElimW(d.m, d.st, d.s), ty, eq_e, ViewElimW::mk(d, Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTWf(l, shape, arity, eq_e, _, lt_max, h1, h2) =>
+            k0_view_cast(env, ctx, e, K0Wf(l, shape, arity), ty, eq_e, ViewWf::mk(lt_max, Derivation::mk(k, h1), Derivation::mk(k, h2))),
+        HTSupf(d, eq_e, eq_ty, _, _, _, h3, h4) =>
+            k0_view_cast(env, ctx, e, K0Supf(d.l, d.shape, d.arity, d.x, d.cs), ty, eq_e, ViewSupf::mk(d, Refl(), Refl(), Refl(), Refl(), Refl(), Derivation::mk(k, h3), Derivation::mk(k, h4), viewConv(env, ctx, raw, ty, eq_ty, conv))),
+        HTElimWf(d, eq_e, eq_ty, h1, h2, h3) =>
+            k0_view_cast(env, ctx, e, K0ElimWf(d.m, d.st, d.s), ty, eq_e, ViewElimWf::mk(d, Refl(), Refl(), Refl(), Derivation::mk(k, h1), Derivation::mk(k, h2), Derivation::mk(k, h3), viewConv(env, ctx, raw, ty, eq_ty, conv))),
     }
 }
 
-theorem k0_typing_view_at(env: K0Env, ctx: K0Ctx, e, ty: K0Expr, n: ℕ, raw: K0Expr): K0Valid(n, env, ctx, JHasType(e, raw)) → K0DefEqTy(env, ctx, raw, ty) → TypingEvidence(env, ctx, e, ty) {
+theorem k0_typing_view_at(env: K0Env, ctx: K0Ctx, e, ty: K0Expr, n: ℕ, raw: K0Expr):
+    K0Valid(n, env, ctx, JHasType(e, raw)) → K0DefEqTy(env, ctx, raw, ty) → TypingEvidence(env, ctx, e, ty)
+{
     match n generalizing (raw) {
-        0 => λ(h: Empty, c: K0DefEqTy(env, ctx, raw, ty)) => ElimEmpty(λ(z: Empty) => TypingEvidence(env, ctx, e, ty), h),
+        0 =>
+            λ(h: Empty, c: K0DefEqTy(env, ctx, raw, ty)) => ElimEmpty(λ(z: Empty) => TypingEvidence(env, ctx, e, ty), h),
         k + 1 with (ih) => λ(step: HasTypeStep(env, K0Valid(k, env), ctx, e, raw), conv: K0DefEqTy(env, ctx, raw, ty)) => match step {
             HTBase(s) => k0_view_base(env, k, ctx, e, raw, ty, s, conv),
             HTPairUnit(s) => k0_view_pair_unit(env, k, ctx, e, raw, ty, s, conv),
@@ -403,13 +469,19 @@ struct TopPi(env: K0Env, ctx: K0Ctx, a: K0Expr) {
     codomain: K0IsType(env, k0_ctx_push(ctx, d), c),
 }
 
-fn K0TypeView(env: K0Env, ctx: K0Ctx, a: K0Expr) → Sort { Or::<SortedType(env, ctx, a), Or::<(a = K0Sort(k0_max_level)), TopPi(env, ctx, a)>> }
+fn K0TypeView(env: K0Env, ctx: K0Ctx, a: K0Expr) → Sort {
+    Or::<SortedType(env, ctx, a), Or::<(a = K0Sort(k0_max_level)), TopPi(env, ctx, a)>>
+}
 
-fn K0DefEqRegular(env: K0Env) → Sort { (ctx: K0Ctx) → (ty: K0Expr) → (a: K0Expr) → (b: K0Expr) → K0DefEq(env, ctx, ty, a, b) → And::<K0HasType(env, ctx, a, ty), K0HasType(env, ctx, b, ty)> }
+fn K0DefEqRegular(env: K0Env) → Sort {
+    (ctx: K0Ctx) → (ty: K0Expr) → (a: K0Expr) → (b: K0Expr) → K0DefEq(env, ctx, ty, a, b) → And::<K0HasType(env, ctx, a, ty), K0HasType(env, ctx, b, ty)>
+}
 
 fn BothViews(env: K0Env, ctx: K0Ctx, a, b: K0Expr) → Sort { And::<K0TypeView(env, ctx, a), K0TypeView(env, ctx, b)> }
 
-theorem k0_type_views_at(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, n: ℕ, a, b: K0Expr): K0Valid(n, env, ctx, JDefEqTy(a, b)) → And::<K0TypeView(env, ctx, a), K0TypeView(env, ctx, b)> {
+theorem k0_type_views_at(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, n: ℕ, a, b: K0Expr):
+    K0Valid(n, env, ctx, JDefEqTy(a, b)) → And::<K0TypeView(env, ctx, a), K0TypeView(env, ctx, b)>
+{
     match n generalizing (a, b) {
         0 => λ(h: Empty) => ElimEmpty(λ(z: Empty) => BothViews(env, ctx, a, b), h),
         k + 1 with (ih) => λ(h: DefEqTyStep(env, K0Valid(k, env), ctx, a, b)) => match h {
@@ -432,29 +504,44 @@ theorem k0_type_views_at(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, n: �
     }
 }
 
-theorem k0_is_type_inv(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, a: K0Expr, h: K0IsType(env, ctx, a)): K0TypeView(env, ctx, a) { k0_type_views_at(env, reg, ctx, h.witness, a, a, h.proof).left }
+theorem k0_is_type_inv(
+    env: K0Env,
+    reg: K0DefEqRegular(env),
+    ctx: K0Ctx, a: K0Expr,
+    h: K0IsType(env, ctx, a),
+): K0TypeView(env, ctx, a) {
+    k0_type_views_at(env, reg, ctx, h.witness, a, a, h.proof).left
+}
 
 fn needsSortTag(e: K0Expr) → Bool {
     match e {
         K0Sort(_) => False,
         K0Pi(_, _) => False,
-        _ => True
+        _ => True,
     }
 }
 
 fn K0NeedsSort(a: K0Expr) → Sort {
     match needsSortTag(a) {
         True => Unit,
-        False => Empty
+        False => Empty,
     }
 }
 
-theorem k0_is_type_has_sort(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx, a: K0Expr, h: K0IsType(env, ctx, a), ordinary: K0NeedsSort(a)): SortedType(env, ctx, a) {
+theorem k0_is_type_has_sort(
+    env: K0Env,
+    reg: K0DefEqRegular(env),
+    ctx: K0Ctx, a: K0Expr,
+    h: K0IsType(env, ctx, a),
+    ordinary: K0NeedsSort(a),
+): SortedType(env, ctx, a) {
     match k0_is_type_inv(env, reg, ctx, a, h) {
         Inl(p) => p,
         Inr(q) => match q {
-            Inl(eq) => ElimEmpty(λ(z: Empty) => SortedType(env, ctx, a), J(λ(x: K0Expr, p: a = x) => K0NeedsSort(x), ordinary, eq)),
-            Inr(t) => ElimEmpty(λ(z: Empty) => SortedType(env, ctx, a), J(λ(x: K0Expr, p: a = x) => K0NeedsSort(x), ordinary, t.head)),
+            Inl(eq) =>
+                ElimEmpty(λ(z: Empty) => SortedType(env, ctx, a), J(λ(x: K0Expr, p: a = x) => K0NeedsSort(x), ordinary, eq)),
+            Inr(t) =>
+                ElimEmpty(λ(z: Empty) => SortedType(env, ctx, a), J(λ(x: K0Expr, p: a = x) => K0NeedsSort(x), ordinary, t.head)),
         },
     }
 }

@@ -15,6 +15,7 @@ runtime fn nested_true(a, b: BitVec(64)) → BitVec(64) {
         },
     }
 }
+
 runtime fn nested_false(a, b: BitVec(64)) → BitVec(64) {
     match a.unsigned_lt_bit(b) {
         False => match a.unsigned_lt_bit(BitVec::ofNat(10)) {
@@ -24,18 +25,21 @@ runtime fn nested_false(a, b: BitVec(64)) → BitVec(64) {
         True => b.add(a),
     }
 }
+
 fn unequal(a, b: BitVec(64)) → Bool {
     match a.unsigned_lt_bit(b) {
         False => b.unsigned_lt_bit(a),
         True => a.unsigned_lt_bit(b),
     }
 }
+
 fn composed(a, b: BitVec(64)) → BitVec(64) {
     match unequal(a, b) {
         False => a.sub(b),
         True => a.add(b),
     }
 }
+
 // A comparison against a constant that only the branch reads: CMP and a
 // Jcc on its flags, no bit materialised.
 runtime fn unsigned_threshold(a, b: BitVec(64)) → BitVec(64) {
@@ -44,6 +48,7 @@ runtime fn unsigned_threshold(a, b: BitVec(64)) → BitVec(64) {
         True => a.add(b),
     }
 }
+
 // The constant the comparison loads is the one the false arm takes away:
 // the arm reads the comparison's register instead of loading it again.
 runtime fn take_threshold(a, b: BitVec(64)) → BitVec(64) {
@@ -52,6 +57,7 @@ runtime fn take_threshold(a, b: BitVec(64)) → BitVec(64) {
         True => a.add(b),
     }
 }
+
 // A step that keeps its state below the threshold, applied twice: the outer
 // step's state is the inner one's result, dead after it, so the arm that
 // returns it unchanged is empty.
@@ -61,7 +67,9 @@ runtime fn keep_below(a, b: BitVec(64)) → BitVec(64) {
         False => a.sub(BitVec::ofNat(4294967296)).add(b),
     }
 }
+
 runtime fn keep_twice(a, b: BitVec(64)) → BitVec(64) { keep_below(keep_below(a, b), b) }
+
 // Constants an ADD takes as an immediate the processor sign-extends: 16 and
 // -1 as imm8, 65536 as imm32; 2^31, which an imm32 would read as negative,
 // is loaded.
@@ -71,12 +79,16 @@ runtime fn nudged(a, b: BitVec(64)) → BitVec(64) {
         False => a.add(BitVec::ofNat(65536)).add(BitVec::ofNat(2147483648)),
     }
 }
+
 // Connectives: each operand is tested only where the connective needs it,
 // and `!` swaps the arms.
 fn either(a, b: BitVec(64)) → BitVec(64) {
-    match a.unsigned_lt_bit(b) || (b.eq_bit(BitVec::ofNat(7)) && !a.signed_lt_bit(b)) {
+    match a.unsigned_lt_bit(b) || (b.eq_bit(BitVec::ofNat(7)) && ! a.signed_lt_bit(b)) {
         False => a.bxor(b),
-        True => match unequal(b, a.add(b)) { False => a, True => b.sub(a) },
+        True => match unequal(b, a.add(b)) {
+            False => a,
+            True => b.sub(a),
+        },
     }
 }
 

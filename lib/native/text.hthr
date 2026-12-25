@@ -81,13 +81,19 @@ namespace InLoops {
         None
     }
 
-    theorem starts_with_next(c, d: u8, rest, more: Text): starts_with([d, ..rest], [c, ..more]) = if [d, ..rest][0] != [c, ..more][0] { false } else { starts_with([d, ..rest].drop(1), [c, ..more].drop(1)) } {
+    theorem starts_with_next(c, d: u8, rest, more: Text):
+        starts_with([d, ..rest], [c, ..more]) = if [d, ..rest][0] != [c, ..more][0] { false } else { starts_with([d, ..rest].drop(1), [c, ..more].drop(1)) }
+    {
         rw(starts_with, starts_with::loop_eq([d, ..rest], [c, ..more]));
         if 0 < [c, ..more].len() {
             if 0 < [d, ..rest].len() && 0 < [c, ..more].len() {
                 if [d, ..rest][0] != [c, ..more][0] { Refl() } else { Refl() }
-            } else { by omega }
-        } else { by omega }
+            } else {
+                by omega
+            }
+        } else {
+            by omega
+        }
     }
 
     theorem starts_with_is(t, word: Text): t.starts_with(word) = starts_with(t, word) {
@@ -112,11 +118,15 @@ namespace InLoops {
         }
     }
 
-    theorem cut_next(t: Text, c: u8, rest: Text): cut_from(t, [c, ..rest]) = if [c, ..rest][0] = 10 { Some((t.take(t.len() - [c, ..rest].drop(1).len()), [c, ..rest].drop(1))) } else { cut_from(t, [c, ..rest].drop(1)) } {
+    theorem cut_next(t: Text, c: u8, rest: Text):
+        cut_from(t, [c, ..rest]) = if [c, ..rest][0] = 10 { Some((t.take(t.len() - [c, ..rest].drop(1).len()), [c, ..rest].drop(1))) } else { cut_from(t, [c, ..rest].drop(1)) }
+    {
         rw(cut_from, cut::loop_eq(t, [c, ..rest]));
         if some: 0 < [c, ..rest].len() {
             if [c, ..rest][0] = 10 { Refl() } else { Refl() }
-        } else { false_elim(some(by omega)) }
+        } else {
+            false_elim(some(by omega))
+        }
     }
 
     // `before` is what it has passed.
@@ -143,7 +153,8 @@ namespace InLoops {
                     rw(ih(before ++ [c], is));
                     match Text::cut(more) {
                         None => Refl(),
-                        Some((line, last)) => cong(λ(line: Text) => Some((line, last)), _, _, append_assoc(before, [c], line)),
+                        Some((line, last)) =>
+                            cong(λ(line: Text) => Some((line, last)), _, _, append_assoc(before, [c], line)),
                     }
                 }
             },
@@ -159,11 +170,15 @@ namespace InLoops {
         }
     }
 
-    theorem contains_next(c: u8, rest, word: Text): contains([c, ..rest], word) = if Text::starts_with([c, ..rest], word) { true } else { contains([c, ..rest].drop(1), word) } {
+    theorem contains_next(c: u8, rest, word: Text):
+        contains([c, ..rest], word) = if Text::starts_with([c, ..rest], word) { true } else { contains([c, ..rest].drop(1), word) }
+    {
         rw(contains, contains::loop_eq(word, [c, ..rest]));
         if 0 < [c, ..rest].len() {
             if Text::starts_with([c, ..rest], word) { Refl() } else { Refl() }
-        } else { by omega }
+        } else {
+            by omega
+        }
     }
 
     theorem contains_is(t, word: Text): t.contains(word) = contains(t, word) {
@@ -183,7 +198,9 @@ namespace InLoops {
             [] => Refl(),
             [c, ..rest] => match is: Text::cut([c, ..rest]) {
                 None => if fits([c, ..rest]) { Refl() } else { Refl() },
-                Some((line, after)) => if fits(line) { Refl() } else {
+                Some((line, after)) => if fits(line) {
+                    Refl()
+                } else {
                     have shorter: after.len() < [c, ..rest].len() := Text::cut_shorter(is);
                     if there: after.len() < [c, ..rest].len() { first_line_is(fits, after) } else { false_elim(there(shorter)) }
                 },
@@ -192,7 +209,9 @@ namespace InLoops {
     }
 
     // A part of a text from one place to another. `window` counts its length down.
-    theorem window_is(xs: Text, start, stop: ℕ): xs.window(start, stop) = xs.drop(start).take(stop - start) { by rw(List::window, std::data::list::window::index_sub_is(stop, start)) }
+    theorem window_is(xs: Text, start, stop: ℕ): xs.window(start, stop) = xs.drop(start).take(stop - start) {
+        by rw(List::window, std::data::list::window::index_sub_is(stop, start))
+    }
 
     register native window_is;
 

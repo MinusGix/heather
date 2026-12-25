@@ -30,7 +30,7 @@ import x86::Init::Basic::{ List::map };
 record Form {
     opcode: ℕ,
     variant: Variant,
-    operands: Operands
+    operands: Operands,
 }
 
 namespace Form {
@@ -38,7 +38,7 @@ namespace Form {
         match x {
             [] => MandatoryPrefix::np,
             [mandatory(p), .._] => p,
-            [_, ..rest] => prefixIn(rest)
+            [_, ..rest] => prefixIn(rest),
         }
     }
 
@@ -46,7 +46,7 @@ namespace Form {
         match x {
             w(w1) => true,
             w(size64) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -54,7 +54,7 @@ namespace Form {
         match x {
             digit(n) => Some(RegField::plain(n)),
             modrm(n) => Some(RegField::plain((n / 8) % 8)),
-            _ => None
+            _ => None,
         }
     }
 
@@ -62,38 +62,46 @@ namespace Form {
         match x {
             modrm(n) => Some(RmField::reg(RegField::plain(n % 8))),
             register => Some(RmField::reg(RegField::plain(0))),
-            _ => None
+            _ => None,
         }
     }
 
     fn shortest(x: When) → Option<Length> {
         match x {
             lengthIn(lengths) => lengths.head_opt(),
-            _ => None
+            _ => None,
         }
     }
 
     fn opcodeKey(f: Form) → ℕ { f.opcode + f.operands.low }
 
-    fn reg(f: Form) → RegField { f.operands.reg.or(List::findSome_opt(regBits, f.variant.conditions)).getD(RegField::plain(0)) }
+    fn reg(f: Form) → RegField {
+        f.operands.reg.or(List::findSome_opt(regBits, f.variant.conditions)).getD(RegField::plain(0))
+    }
 
     // With no r/m operand and none fixed by the opcode, there is no ModRM byte.
-    fn rm(f: Form) → RmField { f.operands.rm.or(List::findSome_opt(rmBits, f.variant.conditions)).getD(RmField::inOpcode(RegField::plain(0))) }
+    fn rm(f: Form) → RmField {
+        f.operands.rm.or(List::findSome_opt(rmBits, f.variant.conditions)).getD(RmField::inOpcode(RegField::plain(0)))
+    }
 
     fn vvvv(f: Form) → RegField { f.operands.vvvv.or(f.rm().vectorIndex()).getD(RegField::plain(0)) }
 
-    fn length(f: Form) → Length { f.operands.length.or(List::findSome_opt(shortest, f.variant.conditions)).getD(Length::v128) }
+    fn length(f: Form) → Length {
+        f.operands.length.or(List::findSome_opt(shortest, f.variant.conditions)).getD(Length::v128)
+    }
 
     fn lengthBits(f: Form) → Bits(2) {
         match f.operands.rounding {
             Some(static(mode)) => mode.toBits(),
             Some(_) => bv(0, 2),
-            None => Bits::ofNat(2, f.length().code())
+            None => Bits::ofNat(2, f.length().code()),
         }
     }
 
     // The segment, unless it is the usual one.
-    fn segOverride(f: Form) → Option<Seg> { Option::filter(λ x => bne(x, DecodeM::usualSeg(f.rm().base())), f.operands.seg) }
+    fn segOverride(f: Form) → Option<Seg> {
+        Option::filter(λ x => bne(x, DecodeM::usualSeg(f.rm().base())), f.operands.seg)
+    }
 
     // The map number of an opcode written as in the maps (`0x0F38F9`, `0x04F6`).
     fn mapOf(opcode: ℕ) → ℕ { List::lookup(opcode / 256, [(0x0F, 1), (0x0F38, 2), (0x0F3A, 3)]).getD(opcode / 256) }
@@ -111,15 +119,18 @@ namespace Form {
                 {
                     let p := prefixIn(f.variant.conditions);
                     {
-                        let otherSize := Option::any(λ s => bne(beq(s, Size16To32::b16), beq(d.mode.codeSize(), Size16Up::b16)), o.size);
+                        let otherSize :=
+                            Option::any(λ s => bne(beq(s, Size16To32::b16), beq(d.mode.codeSize(), Size16Up::b16)), o.size);
                         {
-                            let pp := if legacy { MandatoryPrefix::np } else if otherSize { MandatoryPrefix::p66 } else { p };
+                            let pp :=
+                                if legacy { MandatoryPrefix::np } else if otherSize { MandatoryPrefix::p66 } else { p };
                             {
                                 let w := o.w || f.variant.conditions.any(setsW);
                                 {
                                     let top := max(f.reg().number(), max(f.rm().baseNumber(), f.rm().indexNumber()));
                                     {
-                                        let rex2 := legacy && (ble(16, top) || f.variant.conditions.contains(When::rex2));
+                                        let rex2 :=
+                                            legacy && (ble(16, top) || f.variant.conditions.contains(When::rex2));
                                         Head(lock = o.lock, prefix66 = (legacy || beq(map, 4)) && (otherSize || beq(p, MandatoryPrefix::p66)), prefix67 = Option::any(λ x => bne(x, d.mode.codeSize()), o.addressSize), prefix3E = o.noTrack || beq(f.segOverride(), Some(Seg::ds)), rep = if legacy { o.rep.getD(p.rep()) } else if beq(map, 4) { pp.rep() } else { Rep::none }, seg = if o.noTrack && (d.allSegments || (! d.is64Bit())) { Some(Seg::ds) } else { f.segOverride() }, encoding = f.variant.encoding, rex = beq(map, 4) || rex2 || (legacy && (w || ble(8, top) || f.reg().needsRex() || f.rm().register().needsRex())), rex2 = rex2, w = w, r = upper(f.reg().number()), x = 8 * Prefixes::bit3(f.rm().indexNumber()), b = upper(f.rm().baseNumber()), x4 = 16 * Prefixes::bit4(f.rm().indexNumber()), vvvv = f.vvvv().number() % 16, v4 = 16 * Prefixes::bit4(f.vvvv().number()), pp = pp, ll = f.lengthBits(), aaa = o.mask.getD(bv(0, 3)), z = o.zeroing, evexB = o.broadcast || o.rounding.isSome(), nd = o.nd, map = map, opcode = Prefixes::byte(f.opcodeKey()), modrm = None)
                                     }
                                 }
@@ -132,14 +143,18 @@ namespace Form {
     }
 
     // A recorded ModRM byte fixes the width of the displacement and whether SIB follows.
-    fn writing(least: ℕ, d: Dialect, f: Form, sib: Bool) → Writing { Writing(dispUnit = DecodeM::dispScale(head(d, f), f.variant.tuple), least = Option::map(λ x => x.field(6, 2), f.operands.recorded).getD(least), sib = sib || beq(Bits::field(f.operands.recorded.getD(bv(0, 11)), 0, 3), 4)) }
+    fn writing(least: ℕ, d: Dialect, f: Form, sib: Bool) → Writing {
+        Writing(dispUnit = DecodeM::dispScale(head(d, f), f.variant.tuple), least = Option::map(λ x => x.field(6, 2), f.operands.recorded).getD(least), sib = sib || beq(Bits::field(f.operands.recorded.getD(bv(0, 11)), 0, 3), 4))
+    }
 
     fn operandBytes(least: ℕ, d: Dialect, f: Form) → Option<List<Byte>> {
         match f.rm() {
             inOpcode(_) => Some([]),
             reg(r) => Some(Address::modrmBytes(f.reg().number(), RmBytes(modBits = 3, rm = r.number() % 8, rest = []))),
-            mem(origin, disp, sib) => Option::map(Address::modrmBytes(f.reg().number()), Address::addressBytes(d.is64Bit(), f.operands.addressSize.getD(d.mode.codeSize()), writing(least, d, f, sib), disp, origin)),
-            vsib(base, index, scale, disp) => Option::map(Address::modrmBytes(f.reg().number()), Address::withSib(writing(least, d, f, true), scale, index, disp, base))
+            mem(origin, disp, sib) =>
+                Option::map(Address::modrmBytes(f.reg().number()), Address::addressBytes(d.is64Bit(), f.operands.addressSize.getD(d.mode.codeSize()), writing(least, d, f, sib), disp, origin)),
+            vsib(base, index, scale, disp) =>
+                Option::map(Address::modrmBytes(f.reg().number()), Address::withSib(writing(least, d, f, true), scale, index, disp, base)),
         }
     }
 
@@ -149,7 +164,7 @@ namespace Form {
             w0 => ! w,
             w1 => w,
             size32 => ! (d.is64Bit() && w),
-            size64 => d.is64Bit() && w
+            size64 => d.is64Bit() && w,
         }
     }
 
@@ -167,7 +182,8 @@ namespace Form {
             noRex2 => ! head(d, f).rex2,
             apx => d.apx(),
             digit(n) => beq(f.reg().number() % 8, n),
-            modrm(n) => (! f.rm().isMemory()) && beq(0xC0 + (8 * (f.reg().number() % 8)) + (f.rm().register().number() % 8), n),
+            modrm(n) =>
+                (! f.rm().isMemory()) && beq(0xC0 + (8 * (f.reg().number() % 8)) + (f.rm().register().number() % 8), n),
             register => ! f.rm().isMemory(),
             memory => f.rm().isMemory(),
             only64 => d.is64Bit(),
@@ -178,7 +194,7 @@ namespace Form {
             avx10v2 => ble(2, d.cpu.avx10Version()),
             avx10Aux => ble(2, d.cpu.avx10Version()) || (d.cpu.has(Feature::avx10) && d.cpu.has(Feature::avx10Aux)),
             amd => d.cpu.hasQuirk(Quirk::amdEncodings),
-            intel => ! d.cpu.hasQuirk(Quirk::amdEncodings)
+            intel => ! d.cpu.hasQuirk(Quirk::amdEncodings),
         }
     }
 
@@ -195,18 +211,24 @@ namespace Form {
             notMmx => ! isMmx(head(d, f)),
             noRounding => f.operands.rounding.isNone(),
             tracked => ! head(d, f).prefix3E,
-            impossible => false
+            impossible => false,
         }
     }
 
     // NOTRACK shares prefix 3E with DS, so it must leave the segment as it is.
-    fn segmentFits(h: Head, f: Form) → Bool { (! f.operands.noTrack) || Option::all(λ s => Option::all(λ x => beq(x, s), h.seg) && Option::all(λ x => beq(x, Seg::ds), f.segOverride()), f.operands.seg) }
+    fn segmentFits(h: Head, f: Form) → Bool {
+        (! f.operands.noTrack) || Option::all(λ s => Option::all(λ x => beq(x, s), h.seg) && Option::all(λ x => beq(x, Seg::ds), f.segOverride()), f.operands.seg)
+    }
 
     // Only a memory operand of a kind that has lanes can be broadcast.
-    fn broadcastFits(f: Form) → Bool { (! f.operands.broadcast) || (f.rm().isMemory() && DecodeM::broadcastBytes(f.variant.tuple).isSome()) }
+    fn broadcastFits(f: Form) → Bool {
+        (! f.operands.broadcast) || (f.rm().isMemory() && DecodeM::broadcastBytes(f.variant.tuple).isSome())
+    }
 
     // Rounding control needs a register operand and, if there is a length, 512 bits.
-    fn roundingFits(f: Form) → Bool { f.operands.rounding.isNone() || (f.rm().isRegister() && Option::all(λ x => beq(x, Length::v512), f.operands.length)) }
+    fn roundingFits(f: Form) → Bool {
+        f.operands.rounding.isNone() || (f.rm().isRegister() && Option::all(λ x => beq(x, Length::v512), f.operands.length))
+    }
 
     // The dialect can encode these fields, and every condition and need of the form holds.
     fn valid(d: Dialect, f: Form) → Bool {
@@ -226,16 +248,32 @@ namespace Form {
         })
     }
 
-    fn op(code: ℕ, conditions: List<When>, parts: List<Operands>) → List<Form> { [Form(opcode = code, variant = Variant(encoding = Encoding::legacy, conditions = conditions, tuple = TupleType::unscaled), operands = Operands::join(parts))] }
+    fn op(code: ℕ, conditions: List<When>, parts: List<Operands>) → List<Form> {
+        [Form(opcode = code, variant = Variant(encoding = Encoding::legacy, conditions = conditions, tuple = TupleType::unscaled), operands = Operands::join(parts))]
+    }
 
-    fn map4(code: ℕ, conditions: List<When>, parts: List<Operands>) → List<Form> { [Form(opcode = code, variant = Variant(encoding = Encoding::evex, conditions = [When::lengthIn([Length::v128]), ..conditions], tuple = TupleType::unscaled), operands = Operands::join(parts))] }
+    fn map4(code: ℕ, conditions: List<When>, parts: List<Operands>) → List<Form> {
+        [Form(opcode = code, variant = Variant(encoding = Encoding::evex, conditions = [When::lengthIn([Length::v128]), ..conditions], tuple = TupleType::unscaled), operands = Operands::join(parts))]
+    }
 
     // A legacy opcode and its twin in map 4, with the same conditions.
-    fn withApx(code, moved: ℕ, conditions: List<When>, parts: List<Operands>) → List<Form> { op(code, conditions, parts) ++ map4(moved, conditions, parts) }
+    fn withApx(code, moved: ℕ, conditions: List<When>, parts: List<Operands>) → List<Form> {
+        op(code, conditions, parts) ++ map4(moved, conditions, parts)
+    }
 
-    fn promoted(code: ℕ, conditions: List<When>) → List<Operands> → List<Form> { map4(code, [When::noRep, When::has(Feature::apxNciNddNf), ..conditions]) }
+    fn promoted(code: ℕ, conditions: List<When>) → List<Operands> → List<Form> {
+        map4(code, [When::noRep, When::has(Feature::apxNciNddNf), ..conditions])
+    }
 
-    fn vectorIf(conditions: List<When>, p: MandatoryPrefix, code: ℕ, encodings: List<Encodings>, parts: List<Operands>) → List<Form> { List::map(λ(v: Variant) => Form(opcode = code, variant = v with { conditions = conditions ++ v.conditions }, operands = Operands::join(parts)), List::flatMap(λ e => e(p), encodings)) }
+    fn vectorIf(
+        conditions: List<When>,
+        p: MandatoryPrefix,
+        code: ℕ,
+        encodings: List<Encodings>,
+        parts: List<Operands>,
+    ) → List<Form> {
+        List::map(λ(v: Variant) => Form(opcode = code, variant = v with { conditions = conditions ++ v.conditions }, operands = Operands::join(parts)), List::flatMap(λ e => e(p), encodings))
+    }
 
     fn vector → MandatoryPrefix → ℕ → List<Encodings> → List<Operands> → List<Form> { vectorIf([]) }
 

@@ -47,38 +47,48 @@ import self::renamed;
 
 namespace Native {
     // ## Running a list of instructions
+
     fn run_all(is_: List<WordIns>) → Mach → Mach {
         match is_ {
             [] => λ s => s,
-            [i, .._] with (rest) => λ s => rest(word_after(i, s))
+            [i, .._] with (rest) => λ s => rest(word_after(i, s)),
         }
     }
 
     fn AllFine({ own: Rights }, f: Frame(own), is_: List<WordIns>) → Mach → Sort {
         match is_ {
             [] => λ _ => Unit,
-            [i, .._] with (rest) => λ s => WordFine(f, i, s) × rest(word_after(i, s))
+            [i, .._] with (rest) => λ s => WordFine(f, i, s) × rest(word_after(i, s)),
         }
     }
 
     theorem run_append(xs, ys: List<WordIns>): (s: Mach) → run_all(xs ++ ys)(s) = run_all(ys)(run_all(xs)(s)) {
         match xs {
             [] => λ _ => Refl(),
-            [i, .._] with (ih) => λ s => ih(word_after(i, s))
+            [i, .._] with (ih) => λ s => ih(word_after(i, s)),
         }
     }
 
-    theorem fine_append({ own: Rights }, f: Frame(own), xs, ys: List<WordIns>): (s: Mach) → AllFine(f, xs)(s) → AllFine(f, ys)(run_all(xs)(s)) → AllFine(f, xs ++ ys)(s) {
+    theorem fine_append({ own: Rights }, f: Frame(own), xs, ys: List<WordIns>):
+        (s: Mach) → AllFine(f, xs)(s) → AllFine(f, ys)(run_all(xs)(s)) → AllFine(f, xs ++ ys)(s)
+    {
         match xs {
             [] => λ _ _ h => h,
-            [i, .._] with (ih) => λ s h g => (h.fst, ih(word_after(i, s), h.snd, g))
+            [i, .._] with (ih) => λ s h g => (h.fst, ih(word_after(i, s), h.snd, g)),
         }
     }
 
-    theorem run_words_ends({ own: Rights }, f: Frame(own), K: Calls, is_: List<WordIns>, rest: WordFlow, Q: ℕ → Mach → Sort): (s: Mach) → AllFine(f, is_)(s) → Ends(word_machine(f, K), rest)(Q)(run_all(is_)(s)) → Ends(word_machine(f, K), run_words(is_, rest))(Q)(s) {
+    theorem run_words_ends(
+        { own: Rights }, f: Frame(own), K: Calls, is_: List<WordIns>, rest: WordFlow, Q: ℕ → Mach → Sort,
+    ):
+        (s: Mach)
+            → AllFine(f, is_)(s)
+            → Ends(word_machine(f, K), rest)(Q)(run_all(is_)(s))
+            → Ends(word_machine(f, K), run_words(is_, rest))(Q)(s)
+    {
         match is_ {
             [] => λ _ _ h => h,
-            [i, ..more] with (ih) => λ s h g => (h.fst, ih(word_after(i, s), h.snd, g))
+            [i, ..more] with (ih) => λ s h g => (h.fst, ih(word_after(i, s), h.snd, g)),
         }
     }
 
@@ -88,146 +98,271 @@ namespace Native {
         fine: AllFine(f, is_)(s),
         le: n <= m,
         at_: Below(n, s.at, run_all(is_)(s).at),
-        mem: Wrote(own, f, may, A, who, next, areas, s.mem, run_all(is_)(s).mem)
+        mem: Wrote(own, f, may, A, who, next, areas, s.mem, run_all(is_)(s).mem),
     }
 
-    theorem wrote_none({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, areas: List<ℕ>, m: Memory): Wrote(own, f, may, A, who, next, areas, m, m) { Wrote::mk(λ _ _ _ _ _ => Refl(), λ k _ => Kept_thing::none(A.at_, k, m), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => Kept_thing::none(A.at_, k, m), λ _ _ => Refl())) }
+    theorem wrote_none(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ,
+        areas: List<ℕ>, m: Memory,
+    ): Wrote(own, f, may, A, who, next, areas, m, m) {
+        Wrote::mk(λ _ _ _ _ _ => Refl(), λ k _ => Kept_thing::none(A.at_, k, m), OnlyMay::mk(λ _ _ _ => Refl(), λ k _ => Kept_thing::none(A.at_, k, m), λ _ _ => Refl()))
+    }
 
-    theorem ran_nothing({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, s: Mach): Ran(own, f, may, A, who, next, n, [], n, [], s) { Ran::mk((), le_refl(n), λ _ _ => Refl(), wrote_none(A, who, next, [], s.mem)) }
+    theorem ran_nothing(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        s: Mach,
+    ): Ran(own, f, may, A, who, next, n, [], n, [], s) {
+        Ran::mk((), le_refl(n), λ _ _ => Refl(), wrote_none(A, who, next, [], s.mem))
+    }
 
     theorem above(k, n: ℕ, h: k < n): n = k → Empty { λ e => by omega }
 
     // One new word.
-    theorem ran_def({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, o: WordOp, s: Mach, mem: OpMem(f, o, s)): Ran(own, f, may, A, who, next, n, [WordIns::def(n, o)], n + 1, [], s) { Ran::mk((mem, ()), by omega, λ k low => put_other(s.at, n, k, op_value(o, s), above(k, n, low)), wrote_none(A, who, next, [], s.mem)) }
-
-    theorem only_then({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), a, b, c: Memory, h: OnlyMay(own, f, may, A, a, b), g: OnlyMay(own, f, may, A, b, c)): OnlyMay(own, f, may, A, a, c) { OnlyMay::mk(λ la out far => g.bytes(la, out, far).trans(h.bytes(la, out, far)), λ k no => Kept_thing::then(h.things(k, no), g.things(k, no)), λ i no => g.others(i, no).trans(h.others(i, no))) }
-
-    theorem wrote_then({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, xs, ys: List<ℕ>, a, b, c: Memory, h: Wrote(own, f, may, A, who, next, xs, a, b), g: Wrote(own, f, may, A, who, next, ys, b, c)): Wrote(own, f, may, A, who, next, xs ++ ys, a, c) {
-        Wrote::mk(λ j low out => {
-            let two := neither(_, _, within_append(j, xs, ys).symm.trans(out));
-            λ la in_ => g.others(j, low, two.snd)(la, in_).trans(h.others(j, low, two.fst)(la, in_))
-        }, λ k out => {
-            let two := neither(_, _, within_append(k.area(), xs, ys).symm.trans(out));
-            Kept_thing::then(h.things(k, two.fst), g.things(k, two.snd))
-        }, only_then(A, a, b, c, h.outside, g.outside))
+    theorem ran_def(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        o: WordOp, s: Mach,
+        mem: OpMem(f, o, s),
+    ): Ran(own, f, may, A, who, next, n, [WordIns::def(n, o)], n + 1, [], s) {
+        Ran::mk((mem, ()), by omega, λ k low => put_other(s.at, n, k, op_value(o, s), above(k, n, low)), wrote_none(A, who, next, [], s.mem))
     }
 
-    theorem ran_then({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, { A: Areas(own, f, may) }, { who: ℕ → ℕ }, { next: ℕ }, { n: ℕ }, { xs: List<WordIns> }, { m: ℕ }, { areas: List<ℕ> }, { s: Mach }, { ys: List<WordIns> }, { k: ℕ }, { more: List<ℕ> }, h: Ran(own, f, may, A, who, next, n, xs, m, areas, s), g: Ran(own, f, may, A, who, next, m, ys, k, more, run_all(xs)(s))): Ran(own, f, may, A, who, next, n, xs ++ ys, k, areas ++ more, s) {
+    theorem only_then(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), a, b, c: Memory,
+        h: OnlyMay(own, f, may, A, a, b),
+        g: OnlyMay(own, f, may, A, b, c),
+    ): OnlyMay(own, f, may, A, a, c) {
+        OnlyMay::mk(λ la out far => g.bytes(la, out, far).trans(h.bytes(la, out, far)), λ k no => Kept_thing::then(h.things(k, no), g.things(k, no)), λ i no => g.others(i, no).trans(h.others(i, no)))
+    }
+
+    theorem wrote_then(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ,
+        xs, ys: List<ℕ>, a, b, c: Memory,
+        h: Wrote(own, f, may, A, who, next, xs, a, b),
+        g: Wrote(own, f, may, A, who, next, ys, b, c),
+    ): Wrote(own, f, may, A, who, next, xs ++ ys, a, c) {
+        Wrote::mk(
+            λ j low out => {
+                let two := neither(_, _, within_append(j, xs, ys).symm.trans(out));
+                λ la in_ => g.others(j, low, two.snd)(la, in_).trans(h.others(j, low, two.fst)(la, in_))
+            },
+            λ k out => {
+                let two := neither(_, _, within_append(k.area(), xs, ys).symm.trans(out));
+                Kept_thing::then(h.things(k, two.fst), g.things(k, two.snd))
+            },
+            only_then(A, a, b, c, h.outside, g.outside),
+        )
+    }
+
+    theorem ran_then(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, { A: Areas(own, f, may) }, { who: ℕ → ℕ }, { next: ℕ },
+        { n: ℕ }, { xs: List<WordIns> }, { m: ℕ }, { areas: List<ℕ> }, { s: Mach }, { ys: List<WordIns> }, { k: ℕ },
+        { more: List<ℕ> },
+        h: Ran(own, f, may, A, who, next, n, xs, m, areas, s),
+        g: Ran(own, f, may, A, who, next, m, ys, k, more, run_all(xs)(s)),
+    ): Ran(own, f, may, A, who, next, n, xs ++ ys, k, areas ++ more, s) {
         let e: run_all(ys)(run_all(xs)(s)) = run_all(xs ++ ys)(s) := run_append(xs, ys)(s);
         Ran::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(_, _, _, h.le, g.le), eq_subst_r(λ(t: Mach) => Below(n, s.at, t.at), e, below_then(n, _, _, _, h.at_, below_less(n, m, _, _, h.le, g.at_))), eq_subst_r(λ(t: Mach) => Wrote(own, f, may, A, who, next, areas ++ more, s.mem, t.mem), e, wrote_then(A, who, next, areas, more, _, _, _, h.mem, g.mem)))
     }
 
     // ## Bits
+
     theorem ask_right(v: Bool, d: Desc, s: Mach, h: BitShows(v, d, s), is_: is_bit(d)): ask_holds(ask_of(d), s) = v {
         match d {
             known(b) => set_or_not(b).trans(h),
             asked(q) => h,
-            held(a) => map_eq(λ(x: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(Size::b8, x), Act::low(Size::b8, BitVec::ofNat(0)))(no_flags), Cond::notEqual), _, _, h).trans(set_or_not(v)),
-            _ => impossible_ft(is_)
+            held(a) =>
+                map_eq(λ(x: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(Size::b8, x), Act::low(Size::b8, BitVec::ofNat(0)))(no_flags), Cond::notEqual), _, _, h).trans(set_or_not(v)),
+            _ => impossible_ft(is_),
         }
     }
 
     // A bit as a word that is one or zero.
     struct SettledRight(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, c: Settled, v: Bool, s: Mach) {
         ran: Ran(own, f, may, A, who, next, n, c.code, c.next, [], s),
-        is_: (at': ℕ → Bits(64)) → Below(c.next, run_all(c.code)(s).at, at') → arg_value(Mach::mk(at', run_all(c.code)(s).mem), c.arg) = bit_word(v)
+        is_: (at': ℕ → Bits(64)) → Below(c.next, run_all(c.code)(s).at, at') → arg_value(Mach::mk(at', run_all(c.code)(s).mem), c.arg) = bit_word(v),
     }
 
-    theorem settled_flag({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, q: Ask, v: Bool, s: Mach, h: ask_holds(q, s) = v): SettledRight(own, f, may, A, who, next, n, Settled::mk([WordIns::def(n, WordOp::flag(q, zero_arg))], Arg::at_(n), n + 1), v, s) { SettledRight::mk(ran_def(A, who, next, n, WordOp::flag(q, zero_arg), s, ()), λ at' below => below(n, by omega).trans(put_same(s.at, n, _).trans(map_eq(λ(b: Bool) => put_over(Size::b8, BitVec::ofNat(0), Bits::ofBool(8, b)), _, _, h).trans(flag_word(v))))) }
+    theorem settled_flag(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, q: Ask,
+        v: Bool, s: Mach,
+        h: ask_holds(q, s) = v,
+    ):
+        SettledRight(own, f, may, A, who, next, n, Settled::mk([WordIns::def(n, WordOp::flag(q, zero_arg))], Arg::at_(n), n + 1), v, s)
+    {
+        SettledRight::mk(ran_def(A, who, next, n, WordOp::flag(q, zero_arg), s, ()), λ at' below => below(n, by omega).trans(put_same(s.at, n, _).trans(map_eq(λ(b: Bool) => put_over(Size::b8, BitVec::ofNat(0), Bits::ofBool(8, b)), _, _, h).trans(flag_word(v)))))
+    }
 
-    theorem settle_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, d: Desc, v: Bool, s: Mach, h: Stays(under(A, who), n, Ty::bit, v, d, s), is_: is_bit(d)): SettledRight(own, f, may, A, who, next, n, settle(d, n), v, s) {
+    theorem settle_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        d: Desc, v: Bool, s: Mach,
+        h: Stays(under(A, who), n, Ty::bit, v, d, s),
+        is_: is_bit(d),
+    ): SettledRight(own, f, may, A, who, next, n, settle(d, n), v, s) {
         match d {
-            known(b) => SettledRight::mk(ran_nothing(A, who, next, n, s), λ at' below => map_eq(bit_word, b, v, h(at', below))),
+            known(b) =>
+                SettledRight::mk(ran_nothing(A, who, next, n, s), λ at' below => map_eq(bit_word, b, v, h(at', below))),
             held(a) => SettledRight::mk(ran_nothing(A, who, next, n, s), λ at' below => h(at', below)),
-            asked(q) => settled_flag(A, who, next, n, q, v, s, shown_now(under(A, who), n, Ty::bit, v, Desc::asked(q), s, h)),
-            _ => impossible_ft(is_)
+            asked(q) =>
+                settled_flag(A, who, next, n, q, v, s, shown_now(under(A, who), n, Ty::bit, v, Desc::asked(q), s, h)),
+            _ => impossible_ft(is_),
         }
     }
 
-    theorem bit_untouched({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, v: Bool, d: Desc, at_: ℕ → Bits(64), m, m': Memory, h: BitShows(v, d, Mach::mk(at_, m))): Untouched(under(A, who), d, m, m') {
+    theorem bit_untouched(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        v: Bool, d: Desc, at_: ℕ → Bits(64), m, m': Memory,
+        h: BitShows(v, d, Mach::mk(at_, m)),
+    ): Untouched(under(A, who), d, m, m') {
         match d {
             buffer(_) => false_elim(h),
             thing(_, _) => false_elim(h),
-            _ => ()
+            _ => (),
         }
     }
 
     // A bit doesn't depend on memory.
-    theorem bit_later({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n, m: ℕ, v: Bool, d: Desc, s, u: Mach, le: n <= m, at_: Below(n, s.at, u.at), h: Stays(under(A, who), n, Ty::bit, v, d, s)): Stays(under(A, who), m, Ty::bit, v, d, u) {
+    theorem bit_later(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        n, m: ℕ, v: Bool, d: Desc, s, u: Mach,
+        le: n <= m,
+        at_: Below(n, s.at, u.at),
+        h: Stays(under(A, who), n, Ty::bit, v, d, s),
+    ): Stays(under(A, who), m, Ty::bit, v, d, u) {
         λ at' below => shows_later(under(A, who), Ty::bit, v, d, at', s.mem, u.mem, h(at', below_then(n, _, _, _, at_, below_less(n, m, _, _, le, below))), bit_untouched(A, who, next, v, d, at', s.mem, u.mem, h(at', below_then(n, _, _, _, at_, below_less(n, m, _, _, le, below)))))
     }
 
     // ## One operation
+
     struct ChosenRight(own: Rights, f: Frame(own), may: ℕ → Bool, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, c: Chosen, t: Ty, v: Val(t), s: Mach) {
         ran: Ran(own, f, may, A, who, next, n, c.code, c.next, c.wrote, s),
         shows: Stays(under(A, who), c.next, t, v, c.desc, run_all(c.code)(s)),
-        old: NotOld(next, bump_all(now, c.wrote), c.desc)
+        old: NotOld(next, bump_all(now, c.wrote), c.desc),
     }
 
-    theorem no_code({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, d: Desc, t: Ty, v: Val(t), s: Mach, h: Stays(under(A, who), n, t, v, d, s), old: NotOld(next, now, d)): ChosenRight(own, f, may, A, who, next, n, now, just(ok, d, n), t, v, s) { ChosenRight::mk(ran_nothing(A, who, next, n, s), h, old) }
+    theorem no_code(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, d: Desc, t: Ty, v: Val(t), s: Mach,
+        h: Stays(under(A, who), n, t, v, d, s),
+        old: NotOld(next, now, d),
+    ): ChosenRight(own, f, may, A, who, next, n, now, just(ok, d, n), t, v, s) {
+        ChosenRight::mk(ran_nothing(A, who, next, n, s), h, old)
+    }
 
-    theorem moved_here(n: ℕ, c: Bits(64), s: Mach): moved_to([(n, Arg::imm(c))], s)(n) = c { map_eq(λ(o: Option<Arg>) => arg_or(o, s, n), _, _, way_true(same(n, n), Some(Arg::imm(c)), None, same_self(n))) }
+    theorem moved_here(n: ℕ, c: Bits(64), s: Mach): moved_to([(n, Arg::imm(c))], s)(n) = c {
+        map_eq(λ(o: Option<Arg>) => arg_or(o, s, n), _, _, way_true(same(n, n), Some(Arg::imm(c)), None, same_self(n)))
+    }
 
-    theorem moved_other(n, k: ℕ, c: Bits(64), s: Mach, no: same(n, k) = false): moved_to([(n, Arg::imm(c))], s)(k) = s.at(k) { map_eq(λ(o: Option<Arg>) => arg_or(o, s, k), _, _, way_false(same(n, k), Some(Arg::imm(c)), None, no)) }
+    theorem moved_other(
+        n, k: ℕ, c: Bits(64), s: Mach,
+        no: same(n, k) = false,
+    ): moved_to([(n, Arg::imm(c))], s)(k) = s.at(k) {
+        map_eq(λ(o: Option<Arg>) => arg_or(o, s, k), _, _, way_false(same(n, k), Some(Arg::imm(c)), None, no))
+    }
 
     // A number in its place, or in a word of its own.
-    theorem constant_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, fits: Bool, w: Width, c: Bits(64), v: BitVec(bits(w)), s: Mach, h: low_part(w, c) = v, clear: Clear_from(w, c)): ChosenRight(own, f, may, A, who, next, n, now, constant_word(fits, w, c, n), Ty::word(w), v, s) {
+    theorem constant_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, fits: Bool, w: Width, c: Bits(64), v: BitVec(bits(w)), s: Mach,
+        h: low_part(w, c) = v,
+        clear: Clear_from(w, c),
+    ): ChosenRight(own, f, may, A, who, next, n, now, constant_word(fits, w, c, n), Ty::word(w), v, s) {
         match fits {
             true => no_code(A, who, next, n, now, true, _, _, _, s, λ _ _ => (h, clear), ()),
-            false => ChosenRight::mk(Ran::mk(((), ()), by omega, λ k low => moved_other(n, k, c, s, chosen_not(n, k, above(k, n, low))), wrote_none(A, who, next, [], s.mem)), λ at' below => {
-                let is_ := below(n, by omega).trans(moved_here(n, c, s));
-                (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ(x: Bits(64)) => Clear_from(w, x), is_, clear))
-            }, ())
+            false => ChosenRight::mk(
+                Ran::mk(((), ()), by omega, λ k low => moved_other(n, k, c, s, chosen_not(n, k, above(k, n, low))), wrote_none(A, who, next, [], s.mem)),
+                λ at' below => {
+                    let is_ := below(n, by omega).trans(moved_here(n, c, s));
+                    (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ(x: Bits(64)) => Clear_from(w, x), is_, clear))
+                },
+                (),
+            ),
         }
     }
 
-    theorem new_word({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, o: WordOp, w: Width, v: BitVec(bits(w)), s: Mach, mem: OpMem(f, o, s), h: low_part(w, op_value(o, s)) = v): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, o), Ty::word(w), v, s) {
-        ChosenRight::mk(ran_def(A, who, next, n, o, s, mem), λ at' below => {
-            let is_ := below(n, by omega).trans(put_same(s.at, n, _));
-            (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ(x: Bits(64)) => Clear_from(high_after(o), x), is_, clear_after(o, s)))
-        }, ())
+    theorem new_word(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, o: WordOp, w: Width, v: BitVec(bits(w)), s: Mach,
+        mem: OpMem(f, o, s),
+        h: low_part(w, op_value(o, s)) = v,
+    ): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, o), Ty::word(w), v, s) {
+        ChosenRight::mk(
+            ran_def(A, who, next, n, o, s, mem),
+            λ at' below => {
+                let is_ := below(n, by omega).trans(put_same(s.at, n, _));
+                (map_eq(low_part(w), _, _, is_).trans(h), eq_subst_l(λ(x: Bits(64)) => Clear_from(high_after(o), x), is_, clear_after(o, s)))
+            },
+            (),
+        )
     }
 
     // What an operand is worth.
-    theorem word_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, w: Width, v: BitVec(bits(w)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(w), v, d, s), is_: is_word(d)): low_part(w, arg_value(s, word_arg(d))) = v {
+    theorem word_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        n: ℕ, w: Width, v: BitVec(bits(w)), d: Desc, s: Mach,
+        h: Stays(under(A, who), n, Ty::word(w), v, d, s),
+        is_: is_word(d),
+    ): low_part(w, arg_value(s, word_arg(d))) = v {
         match d {
             word(a) => shown_now(under(A, who), n, Ty::word(w), v, Desc::word(a), s, h),
-            narrow(a, b) => (shown_now(under(A, who), n, Ty::word(w), v, Desc::narrow(a, b), s, h)).fst,
-            _ => impossible_ft(is_)
+            narrow(a, b) => shown_now(under(A, who), n, Ty::word(w), v, Desc::narrow(a, b), s, h).fst,
+            _ => impossible_ft(is_),
         }
     }
 
-    theorem buffer_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, w: Width, xs: List<BitVec(bits(w))>, d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::buffer(w), xs, d, s), is_: is_buffer(d)): (at': ℕ → Bits(64)) → Below(n, s.at, at') → BufShows(under(A, who), w, buf_of(d), xs, Mach::mk(at', s.mem)) {
+    theorem buffer_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        n: ℕ, w: Width, xs: List<BitVec(bits(w))>, d: Desc, s: Mach,
+        h: Stays(under(A, who), n, Ty::buffer(w), xs, d, s),
+        is_: is_buffer(d),
+    ): (at': ℕ → Bits(64)) → Below(n, s.at, at') → BufShows(under(A, who), w, buf_of(d), xs, Mach::mk(at', s.mem)) {
         match d {
             buffer(b) => h,
-            _ => impossible_ft(is_)
+            _ => impossible_ft(is_),
         }
     }
 
-    theorem size_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, w: Width, xs: List<BitVec(bits(w))>, d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::buffer(w), xs, d, s), is_: has_size(d)): (at': ℕ → Bits(64)) → Below(n, s.at, at') → arg_value(Mach::mk(at', s.mem), size_arg(d)) = BitVec::ofNat(xs.len()) {
+    theorem size_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        n: ℕ, w: Width, xs: List<BitVec(bits(w))>, d: Desc, s: Mach,
+        h: Stays(under(A, who), n, Ty::buffer(w), xs, d, s),
+        is_: has_size(d),
+    ):
+        (at': ℕ → Bits(64))
+            → Below(n, s.at, at')
+            → arg_value(Mach::mk(at', s.mem), size_arg(d)) = BitVec::ofNat(xs.len())
+    {
         match d {
-            buffer(b) => λ at' below => (h(at', below)).size,
+            buffer(b) => λ at' below => h(at', below).size,
             changed(_) => h,
-            _ => impossible_ft(is_)
+            _ => impossible_ft(is_),
         }
     }
 
     // Where a load or a store goes.
-    theorem place_right(w: Width, p, i: Arg, s: Mach): at_address(s, place_in(w, p, i)) = (element(w, arg_value(s, p), BitVec::toNat(arg_value(s, i)))).start {
+    theorem place_right(w: Width, p, i: Arg, s: Mach):
+        at_address(s, place_in(w, p, i)) = element(w, arg_value(s, p), BitVec::toNat(arg_value(s, i))).start
+    {
         match i {
-            at_(k) => BitVec::add_zero(_).trans(map_eq(λ(x: Bits(64)) => arg_value(s, p).add(x), _, _, scaled_is(w, s.at(k)))),
+            at_(k) =>
+                BitVec::add_zero(_).trans(map_eq(λ(x: Bits(64)) => arg_value(s, p).add(x), _, _, scaled_is(w, s.at(k)))),
             imm(c) => {
                 let a := arg_value(s, p);
                 let Right := λ(o: Option<Bits(32)>) => at_address(s, match o {
                     None => At::mk(p, Some((Arg::imm(c), scale_of(w))), BitVec::ofNat(0)),
-                    Some(k) => At::mk(p, None, k)
-                }) = (element(w, a, BitVec::toNat(c))).start;
+                    Some(k) => At::mk(p, None, k),
+                }) = element(w, a, BitVec::toNat(c)).start;
                 have each: ((o: Option<Bits(32)>) → near(Act::scaled(c, scale_of(w))) = o → Right(o)) := λ o => match o {
                     None => λ _ => BitVec::add_zero(_).trans(map_eq(λ(x: Bits(64)) => a.add(x), _, _, scaled_is(w, c))),
-                    Some(k) => λ is_ => cong_args(λ(x: Bits(64))(y: Bits(64)) => x.add(y), BitVec::add_zero(_), near_right(_, k, is_).trans(scaled_is(w, c)))
+                    Some(k) =>
+                        λ is_ => cong_args(λ(x: Bits(64)) (y: Bits(64)) => x.add(y), BitVec::add_zero(_), near_right(_, k, is_).trans(scaled_is(w, c))),
                 };
                 each(_, Refl())
-            }
+            },
         }
     }
 
@@ -236,74 +371,119 @@ namespace Native {
             w8 => Refl(),
             w16 => Refl(),
             w32 => Refl(),
-            w64 => Refl()
+            w64 => Refl(),
         }
     }
 
-    theorem loaded(w: Width, m: Bytewise, a: Linear): low_part(w, Bits::zext(64, m.word(size_of(w).bits(), size_of(w).bytes(), a))) = m.word(bits(w), bytes_of(w), a) {
+    theorem loaded(w: Width, m: Bytewise, a: Linear):
+        low_part(w, Bits::zext(64, m.word(size_of(w).bits(), size_of(w).bytes(), a))) = m.word(bits(w), bytes_of(w), a)
+    {
         match w {
             w8 => word_low8(_),
             w16 => word_low16(_),
             w32 => word_low32(_),
-            w64 => word_low64(_)
+            w64 => word_low64(_),
         }
     }
 
-    theorem stored(w: Width, m: Bytewise, a: Linear, x: Bits(64)): m.write(size_of(w).bytes(), a, Act::low(size_of(w), x)) = m.write(bytes_of(w), a, low_part(w, x)) {
+    theorem stored(w: Width, m: Bytewise, a: Linear, x: Bits(64)):
+        m.write(size_of(w).bytes(), a, Act::low(size_of(w), x)) = m.write(bytes_of(w), a, low_part(w, x))
+    {
         match w {
             w8 => Refl(),
             w16 => Refl(),
             w32 => Refl(),
-            w64 => Refl()
+            w64 => Refl(),
         }
     }
 
     theorem bit_of_right(w: Width, x, y: Bits(64), h: in_word(low_part(w, y))): {
-        let v := put_over(size_of(w), x, ShiftOp::apply(Act::low(size_of(w), x), low_count(size_of(w), y), ShiftOp::shr));
+        let v :=
+            put_over(size_of(w), x, ShiftOp::apply(Act::low(size_of(w), x), low_count(size_of(w), y), ShiftOp::shr));
         put_over(Size::b64, v, AluOp::apply(Act::low(Size::b64, v), Act::low(Size::b64, BitVec::ofNat(1)), AluOp::and))
     } = bit_word(low_part(w, x).bit_at(low_part(w, y).toNat())) {
         lowest_bit(_).trans(map_eq(bit_word, _, _, lowest_same(w, _).trans(map_eq(λ(z: BitVec(bits(w))) => z.bit_at(0), _, _, shift_right_is(Shift::right, w, x, y, h)).trans(BitVec::low_bit_shift_right(bits(w), low_part(w, x), low_part(w, y).toNat())))))
     }
 
     // ## Buffers
-    theorem same_range(w: Width, p, i: Arg, s: Mach, k: ℕ, q: BitVec::toNat(arg_value(s, i)) = k): Range::mk(at_address(s, place_in(w, p, i)), size_of(w).bytes()) = element(w, arg_value(s, p), k) { cong_args(λ(a: Linear)(n: ℕ) => Range::mk(a, n), place_right(w, p, i, s).trans(map_eq(λ(k: ℕ) => (element(w, arg_value(s, p), k)).start, _, _, q)), same_size(w)) }
 
-    theorem load_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, w: Width, b: Buf, i: Arg, xs: List<BitVec(bits(w))>, k: ℕ, s: Mach, h: BufShows(under(A, who), w, b, xs, s), q: BitVec::toNat(arg_value(s, i)) = k, below: k < xs.len()): OpMem(f, WordOp::load(size_of(w), place_in(w, b.ptr, i)), s) × (low_part(w, op_value(WordOp::load(size_of(w), place_in(w, b.ptr, i)), s)) = word_at(xs, k)) {
+    theorem same_range(w: Width, p, i: Arg, s: Mach, k: ℕ, q: BitVec::toNat(arg_value(s, i)) = k):
+        Range::mk(at_address(s, place_in(w, p, i)), size_of(w).bytes()) = element(w, arg_value(s, p), k)
+    {
+        cong_args(λ(a: Linear) (n: ℕ) => Range::mk(a, n), place_right(w, p, i, s).trans(map_eq(λ(k: ℕ) => element(w, arg_value(s, p), k).start, _, _, q)), same_size(w))
+    }
+
+    theorem load_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        w: Width, b: Buf, i: Arg, xs: List<BitVec(bits(w))>, k: ℕ, s: Mach,
+        h: BufShows(under(A, who), w, b, xs, s),
+        q: BitVec::toNat(arg_value(s, i)) = k,
+        below: k < xs.len(),
+    ):
+        OpMem(f, WordOp::load(size_of(w), place_in(w, b.ptr, i)), s) × (low_part(w, op_value(WordOp::load(size_of(w), place_in(w, b.ptr, i)), s)) = word_at(xs, k))
+    {
         let e := same_range(w, b.ptr, i, s, k, q);
         (Inl(eq_subst_l(λ(r: Range) => CanRead(f, r), e, read_part(f, _, A.at_(who(b.area)), h.lies.inside(k, below), A.reads(who(b.area))))), loaded(w, s.mem.bytes, _).trans(map_eq(λ(r: Range) => s.mem.bytes.word(bits(w), bytes_of(w), r.start), _, _, e).trans(h.lies.words(k, below))))
     }
 
     // ## An address that is worked out first
-    theorem word_address({ own: Rights }, { f: Frame(own) }, r: At, n: ℕ, s: Mach): at_address(run_all([WordIns::def(n, WordOp::address(r))])(s), at_word(n)) = at_address(s, r) { Linear::plus_zero(_).trans(Linear::plus_zero(_).trans(put_same(s.at, n, _))) }
+
+    theorem word_address({ own: Rights }, { f: Frame(own) }, r: At, n: ℕ, s: Mach):
+        at_address(run_all([WordIns::def(n, WordOp::address(r))])(s), at_word(n)) = at_address(s, r)
+    {
+        Linear::plus_zero(_).trans(Linear::plus_zero(_).trans(put_same(s.at, n, _)))
+    }
 
     // From the same address comes the same word.
-    theorem same_load({ own: Rights }, f: Frame(own), w: Width, r, r': At, s, t: Mach, v: BitVec(bits(w)), mem: t.mem = s.mem, e: at_address(t, r') = at_address(s, r), h: OpMem(f, WordOp::load(size_of(w), r), s) × (low_part(w, op_value(WordOp::load(size_of(w), r), s)) = v)): OpMem(f, WordOp::load(size_of(w), r'), t) × (low_part(w, op_value(WordOp::load(size_of(w), r'), t)) = v) {
-        let word := λ(m: Memory)(a: Linear) => low_part(w, Bits::zext(64, m.bytes.word(size_of(w).bits(), size_of(w).bytes(), a)));
+    theorem same_load(
+        { own: Rights }, f: Frame(own), w: Width, r, r': At, s, t: Mach, v: BitVec(bits(w)),
+        mem: t.mem = s.mem,
+        e: at_address(t, r') = at_address(s, r),
+        h: OpMem(f, WordOp::load(size_of(w), r), s) × (low_part(w, op_value(WordOp::load(size_of(w), r), s)) = v),
+    ): OpMem(f, WordOp::load(size_of(w), r'), t) × (low_part(w, op_value(WordOp::load(size_of(w), r'), t)) = v) {
+        let word :=
+            λ(m: Memory) (a: Linear) => low_part(w, Bits::zext(64, m.bytes.word(size_of(w).bits(), size_of(w).bytes(), a)));
         (eq_subst_l(λ(a: Linear) => MayRead(f, t.mem.world, Range::mk(a, size_of(w).bytes())), e, eq_subst_l(λ(m: Memory) => MayRead(f, m.world, Range::mk(at_address(s, r), size_of(w).bytes())), mem, h.fst)), cong_args(word, mem, e).trans(h.snd))
     }
 
-    theorem there_first_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, r: At, c: Chosen, t: Ty, v: Val(t), s: Mach, h: ChosenRight(own, f, may, A, who, next, n + 1, now, c, t, v, run_all([WordIns::def(n, WordOp::address(r))])(s))): ChosenRight(own, f, may, A, who, next, n, now, there_first(r, n, c), t, v, s) { ChosenRight::mk(ran_then(ran_def(A, who, next, n, WordOp::address(r), s, ()), h.ran), h.shows, h.old) }
+    theorem there_first_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, r: At, c: Chosen, t: Ty, v: Val(t), s: Mach,
+        h: ChosenRight(own, f, may, A, who, next, n + 1, now, c, t, v, run_all([WordIns::def(n, WordOp::address(r))])(s)),
+    ): ChosenRight(own, f, may, A, who, next, n, now, there_first(r, n, c), t, v, s) {
+        ChosenRight::mk(ran_then(ran_def(A, who, next, n, WordOp::address(r), s, ()), h.ran), h.shows, h.old)
+    }
 
-    theorem arg_kept(a: Arg, n: ℕ, h: arg_below(a, n), s: Mach, at': ℕ → Bits(64), m: Memory, below: Below(n, s.at, at')): arg_value(Mach::mk(at', m), a) = arg_value(s, a) {
+    theorem arg_kept(
+        a: Arg, n: ℕ,
+        h: arg_below(a, n),
+        s: Mach, at': ℕ → Bits(64), m: Memory,
+        below: Below(n, s.at, at'),
+    ): arg_value(Mach::mk(at', m), a) = arg_value(s, a) {
         match a {
             at_(k) => below(k, le_of_leb(_, _, h)),
-            imm(_) => Refl()
+            imm(_) => Refl(),
         }
     }
 
     theorem only_if(b: Bool, h: way(b, true, false)): b = true {
         match b {
             true => Refl(),
-            false => h
+            false => h,
         }
     }
 
     theorem only_one(i, a: ℕ, h: within(i, [a])): a = i { same_sound(a, i, only_if(same(a, i), h)) }
 
-    theorem buffer_known(next: ℕ, now: Versions, d: Desc, is_: is_buffer(d), old: NotOld(next, now, d)): (buf_of(d)).area < next {
+    theorem buffer_known(
+        next: ℕ, now: Versions, d: Desc,
+        is_: is_buffer(d),
+        old: NotOld(next, now, d),
+    ): buf_of(d).area < next {
         match d {
             buffer(_) => old.snd,
-            _ => impossible_ft(is_)
+            _ => impossible_ft(is_),
         }
     }
 
@@ -314,60 +494,115 @@ namespace Native {
         others: (b, j: ℕ) → b < next → j < next → within(j, touch(b)) = false → same(who(b), who(j)) = false,
         // The memory from Linux has the same number everywhere.
         common: who(six) = six,
-        low: six < next
+        low: six < next,
     }
 
-    theorem written_there({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, a: ℕ, ws: List<ℕ>, can: may(who(a)), others: ∀ j < next, within(j, ws) = false → same(who(a), who(j)) = false, m: Memory, w: Width, p: Bits(64), k: ℕ, v: BitVec(bits(w)), in_: element(w, p, k).Inside(A.at_(who(a)))): Wrote(own, f, may, A, who, next, ws, m, m.write(bytes_of(w), (element(w, p, k)).start, v)) {
-        have out_: ((la: Linear) → (A.at_(who(a)).Has(la) → Empty) → m.bytes.write(bytes_of(w), (element(w, p, k)).start, v)(la) = m.bytes(la)) := λ la out => Bytewise::write_out(m.bytes, bytes_of(w), (element(w, p, k)).start, v, la, not_true(_, λ yes => out(in_(la, le_of_leb(_, _, yes)))));
-        let m' := m.write(bytes_of(w), (element(w, p, k)).start, v);
-        have kept: ((k: Lent) → Kept_thing(A.at_, k, m, m')) := λ _ => Kept_thing::mk(Refl(), λ _ grows la in_ => out_(la, λ bad => (A.clear(grows)).areas(who(a), la, bad, in_)), λ _ had => had);
+    theorem written_there(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, a: ℕ,
+        ws: List<ℕ>,
+        can: may(who(a)),
+        others: ∀ j < next, within(j, ws) = false → same(who(a), who(j)) = false,
+        m: Memory, w: Width, p: Bits(64), k: ℕ, v: BitVec(bits(w)),
+        in_: element(w, p, k).Inside(A.at_(who(a))),
+    ): Wrote(own, f, may, A, who, next, ws, m, m.write(bytes_of(w), element(w, p, k).start, v)) {
+        have out_: ((la: Linear) → (A.at_(who(a)).Has(la) → Empty) → m.bytes.write(bytes_of(w), element(w, p, k).start, v)(la) = m.bytes(la)) :=
+            λ la out => Bytewise::write_out(m.bytes, bytes_of(w), element(w, p, k).start, v, la, not_true(_, λ yes => out(in_(la, le_of_leb(_, _, yes)))));
+        let m' := m.write(bytes_of(w), element(w, p, k).start, v);
+        have kept: ((k: Lent) → Kept_thing(A.at_, k, m, m')) :=
+            λ _ => Kept_thing::mk(Refl(), λ _ grows la in_ => out_(la, λ bad => A.clear(grows).areas(who(a), la, bad, in_)), λ _ had => had);
         Wrote::mk(λ j low free la has => out_(la, λ bad => A.apart(who(a), who(j), others(j, low, free), can, la, bad, has)), λ k _ => kept(k), OnlyMay::mk(λ la out _ => out_(la, λ bad => out(who(a), can, bad)), λ k _ => kept(k), λ _ _ => Refl()))
     }
 
-    theorem store_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, w: Width, b: Buf, ws: List<ℕ>, r: At, x: Arg, xs: List<BitVec(bits(w))>, k: ℕ, v: BitVec(bits(w)), s: Mach, h: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)), e: Range::mk(at_address(s, r), size_of(w).bytes()) = element(w, arg_value(s, b.ptr), k), new: low_part(w, arg_value(s, x)) = v, below: k < xs.len(), low: b.area < next, can: may(who(b.area)), others: ∀ j < next, within(j, ws) = false → same(who(b.area), who(j)) = false, ptr: arg_below(b.ptr, n)): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [WordIns::store(size_of(w), r, x)], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n, ws), Ty::buffer(w), xs.replace(k, v), s) {
+    theorem store_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, w: Width, b: Buf, ws: List<ℕ>, r: At, x: Arg, xs: List<BitVec(bits(w))>, k: ℕ,
+        v: BitVec(bits(w)), s: Mach,
+        h: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)),
+        e: Range::mk(at_address(s, r), size_of(w).bytes()) = element(w, arg_value(s, b.ptr), k),
+        new: low_part(w, arg_value(s, x)) = v,
+        below: k < xs.len(),
+        low: b.area < next,
+        can: may(who(b.area)),
+        others: ∀ j < next, within(j, ws) = false → same(who(b.area), who(j)) = false,
+        ptr: arg_below(b.ptr, n),
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [WordIns::store(size_of(w), r, x)], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n, ws), Ty::buffer(w), xs.replace(k, v), s)
+    {
         let here := h(s.at, λ _ _ => Refl());
         let area := A.at_(who(b.area));
-        let after: s.mem.write(size_of(w).bytes(), at_address(s, r), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), (element(w, arg_value(s, b.ptr), k)).start, v) := map_eq(λ(m: Bytewise) => Memory::mk(m, s.mem.world), _, _, stored(w, s.mem.bytes, _, arg_value(s, x)).trans(cong_args(λ(r: Range)(y: BitVec(bits(w))) => s.mem.bytes.write(bytes_of(w), r.start, y), e, new)));
-        ChosenRight::mk(Ran::mk((Inl(eq_subst_l(λ(r: Range) => CanWrite(f, r), e, write_part(f, _, area, here.lies.inside(k, below), A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ(m: Memory) => Wrote(own, f, may, A, who, next, ws, s.mem, m), after, written_there(A, who, next, b.area, ws, can, others, s.mem, w, _, k, v, here.lies.inside(k, below)))), λ at' g => {
-            let there := h(at', g);
-            let same_len := length_replace(xs, k, v);
-            BufShows::mk(Eq::trans(there.size, map_eq(λ(k: ℕ) => BitVec::ofNat(k), _, _, same_len)), eq_subst_l(λ(m: Memory) => Lies(w, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), xs.replace(k, v)), after, eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes.write(bytes_of(w), (element(w, arg_value(s, b.ptr), k)).start, v), area, p, xs.replace(k, v)), arg_kept(b.ptr, n, ptr, s, at', _, g), lies_stored(w, s.mem.bytes, area, _, xs, k, v, here.lies, below))))
-        }, (le_refl(_), low))
+        let after: s.mem.write(size_of(w).bytes(), at_address(s, r), Act::low(size_of(w), arg_value(s, x))) = s.mem.write(bytes_of(w), element(w, arg_value(s, b.ptr), k).start, v) :=
+            map_eq(λ(m: Bytewise) => Memory::mk(m, s.mem.world), _, _, stored(w, s.mem.bytes, _, arg_value(s, x)).trans(cong_args(λ(r: Range) (y: BitVec(bits(w))) => s.mem.bytes.write(bytes_of(w), r.start, y), e, new)));
+        ChosenRight::mk(
+            Ran::mk((Inl(eq_subst_l(λ(r: Range) => CanWrite(f, r), e, write_part(f, _, area, here.lies.inside(k, below), A.writes(who(b.area), can)))), ()), le_refl(n), λ _ _ => Refl(), eq_subst_l(λ(m: Memory) => Wrote(own, f, may, A, who, next, ws, s.mem, m), after, written_there(A, who, next, b.area, ws, can, others, s.mem, w, _, k, v, here.lies.inside(k, below)))),
+            λ at' g => {
+                let there := h(at', g);
+                let same_len := length_replace(xs, k, v);
+                BufShows::mk(Eq::trans(there.size, map_eq(λ(k: ℕ) => BitVec::ofNat(k), _, _, same_len)), eq_subst_l(λ(m: Memory) => Lies(w, m.bytes, area, arg_value(Mach::mk(at', m), b.ptr), xs.replace(k, v)), after, eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes.write(bytes_of(w), element(w, arg_value(s, b.ptr), k).start, v), area, p, xs.replace(k, v)), arg_kept(b.ptr, n, ptr, s, at', _, g), lies_stored(w, s.mem.bytes, area, _, xs, k, v, here.lies, below))))
+            },
+            (le_refl(_), low),
+        )
     }
 
     theorem arg_later(a: Arg, n: ℕ, h: arg_below(a, n)): arg_below(a, n + 1) {
         match a {
             at_(k) => leb_true(_, _, le_trans(_, n, _, le_of_leb(_, _, h), by omega)),
-            imm(_) => Refl()
+            imm(_) => Refl(),
         }
     }
 
     // Both ways to load, and both ways to store.
-    theorem load_ok(ahead, ok: Bool, w: Width, r: At, n: ℕ, h: (way(ahead, there_first(r, n, load_from(ok, w, at_word(n), n + 1)), load_from(ok, w, r, n))).ok): ok = true {
+    theorem load_ok(
+        ahead, ok: Bool, w: Width, r: At, n: ℕ,
+        h: way(ahead, there_first(r, n, load_from(ok, w, at_word(n), n + 1)), load_from(ok, w, r, n)).ok,
+    ): ok = true {
         match ahead {
             true => h,
-            false => h
+            false => h,
         }
     }
 
-    theorem loads_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ahead: Bool, ok: Bool, w: Width, r: At, v: BitVec(bits(w)), s: Mach, h: OpMem(f, WordOp::load(size_of(w), r), s) × (low_part(w, op_value(WordOp::load(size_of(w), r), s)) = v)): ChosenRight(own, f, may, A, who, next, n, now, way(ahead, there_first(r, n, load_from(ok, w, at_word(n), n + 1)), load_from(ok, w, r, n)), Ty::word(w), v, s) {
+    theorem loads_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ahead: Bool, ok: Bool, w: Width, r: At, v: BitVec(bits(w)), s: Mach,
+        h: OpMem(f, WordOp::load(size_of(w), r), s) × (low_part(w, op_value(WordOp::load(size_of(w), r), s)) = v),
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, way(ahead, there_first(r, n, load_from(ok, w, at_word(n), n + 1)), load_from(ok, w, r, n)), Ty::word(w), v, s)
+    {
         match ahead {
             true => {
-                let there := same_load(f, w, r, at_word(n), s, run_all([WordIns::def(n, WordOp::address(r))])(s), v, Refl(), word_address(f := f, r, n, s), h);
+                let there :=
+                    same_load(f, w, r, at_word(n), s, run_all([WordIns::def(n, WordOp::address(r))])(s), v, Refl(), word_address(f := f, r, n, s), h);
                 there_first_right(A, who, next, n, now, r, _, _, v, s, new_word(A, who, next, n + 1, now, ok, _, w, v, _, there.fst, there.snd))
             },
-            false => new_word(A, who, next, n, now, ok, _, w, v, s, h.fst, h.snd)
+            false => new_word(A, who, next, n, now, ok, _, w, v, s, h.fst, h.snd),
         }
     }
 
-    theorem store_ok(ahead, ok: Bool, w: Width, r: At, x: Arg, d: Desc, n: ℕ, ws: List<ℕ>, h: (way(ahead, there_first(r, n, store_to(ok, w, at_word(n), x, d, n + 1, ws)), store_to(ok, w, r, x, d, n, ws))).ok): ok = true {
+    theorem store_ok(
+        ahead, ok: Bool, w: Width, r: At, x: Arg, d: Desc, n: ℕ, ws: List<ℕ>,
+        h: way(ahead, there_first(r, n, store_to(ok, w, at_word(n), x, d, n + 1, ws)), store_to(ok, w, r, x, d, n, ws)).ok,
+    ): ok = true {
         match ahead {
             true => h,
-            false => h
+            false => h,
         }
     }
 
-    theorem stores_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ahead: Bool, ok: Bool, w: Width, b: Buf, ws: List<ℕ>, i, x: Arg, xs: List<BitVec(bits(w))>, k: ℕ, v: BitVec(bits(w)), s: Mach, h: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)), q: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BitVec::toNat(arg_value(Mach::mk(at', s.mem), i)) = k, new: (at': ℕ → Bits(64)) → Below(n, s.at, at') → low_part(w, arg_value(Mach::mk(at', s.mem), x)) = v, below: k < xs.len(), low: b.area < next, can: may(who(b.area)), others: ∀ j < next, within(j, ws) = false → same(who(b.area), who(j)) = false, ptr: arg_below(b.ptr, n)): ChosenRight(own, f, may, A, who, next, n, now, way(ahead, there_first(place_in(w, b.ptr, i), n, store_to(ok, w, at_word(n), x, Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n + 1, ws)), store_to(ok, w, place_in(w, b.ptr, i), x, Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n, ws)), Ty::buffer(w), xs.replace(k, v), s) {
+    theorem stores_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ahead: Bool, ok: Bool, w: Width, b: Buf, ws: List<ℕ>, i, x: Arg, xs: List<BitVec(bits(w))>, k: ℕ,
+        v: BitVec(bits(w)), s: Mach,
+        h: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BufShows(under(A, who), w, b, xs, Mach::mk(at', s.mem)),
+        q: (at': ℕ → Bits(64)) → Below(n, s.at, at') → BitVec::toNat(arg_value(Mach::mk(at', s.mem), i)) = k,
+        new: (at': ℕ → Bits(64)) → Below(n, s.at, at') → low_part(w, arg_value(Mach::mk(at', s.mem), x)) = v,
+        below: k < xs.len(),
+        low: b.area < next,
+        can: may(who(b.area)),
+        others: ∀ j < next, within(j, ws) = false → same(who(b.area), who(j)) = false,
+        ptr: arg_below(b.ptr, n),
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, way(ahead, there_first(place_in(w, b.ptr, i), n, store_to(ok, w, at_word(n), x, Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n + 1, ws)), store_to(ok, w, place_in(w, b.ptr, i), x, Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, ws), b.area))), n, ws)), Ty::buffer(w), xs.replace(k, v), s)
+    {
         have here: Below(n, s.at, s.at) := λ _ _ => Refl();
         let e := same_range(w, b.ptr, i, s, k, q(s.at, here));
         match ahead {
@@ -375,97 +610,187 @@ namespace Native {
                 let r := place_in(w, b.ptr, i);
                 let o := WordOp::address(r);
                 let t := run_all([WordIns::def(n, o)])(s);
-                have kept: Below(n, s.at, t.at) := (ran_def(A, who, next, n, o, s, ())).at_;
-                have e': Range::mk(at_address(t, at_word(n)), size_of(w).bytes()) = element(w, arg_value(t, b.ptr), k) := Eq::trans(map_eq(λ(a: Linear) => Range::mk(a, size_of(w).bytes()), _, _, word_address(f := f, r, n, s)), Eq::trans(e, map_eq(λ(p: Bits(64)) => element(w, p, k), _, _, arg_kept(b.ptr, n, ptr, s, t.at, _, kept))));
+                have kept: Below(n, s.at, t.at) := ran_def(A, who, next, n, o, s, ()).at_;
+                have e': Range::mk(at_address(t, at_word(n)), size_of(w).bytes()) = element(w, arg_value(t, b.ptr), k) :=
+                    Eq::trans(map_eq(λ(a: Linear) => Range::mk(a, size_of(w).bytes()), _, _, word_address(f := f, r, n, s)), Eq::trans(e, map_eq(λ(p: Bits(64)) => element(w, p, k), _, _, arg_kept(b.ptr, n, ptr, s, t.at, _, kept))));
                 there_first_right(A, who, next, n, now, r, _, _, _, s, store_right(A, who, next, n + 1, now, ok, w, b, ws, at_word(n), x, xs, k, v, t, λ at' g => h(at', below_then(n, _, _, _, kept, below_less(n, n + 1, _, _, by omega, g))), e', new(t.at, kept), below, low, can, others, arg_later(b.ptr, n, ptr)))
             },
-            false => store_right(A, who, next, n, now, ok, w, b, ws, place_in(w, b.ptr, i), x, xs, k, v, s, h, e, new(s.at, here), below, low, can, others, ptr)
+            false =>
+                store_right(A, who, next, n, now, ok, w, b, ws, place_in(w, b.ptr, i), x, xs, k, v, s, h, e, new(s.at, here), below, low, can, others, ptr),
         }
     }
 
-    theorem two_bits_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, k: Logic, a, b: Desc, x, y: Bool, s: Mach, h: Stays(under(A, who), n, Ty::bit, x, a, s), g: Stays(under(A, who), n, Ty::bit, y, b, s), is_a: is_bit(a), is_b: is_bit(b)): ChosenRight(own, f, may, A, who, next, n, now, two_bits(k, a, b, n), Ty::bit, logic_of(k, x, y), s) {
+    theorem two_bits_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, k: Logic, a, b: Desc, x, y: Bool, s: Mach,
+        h: Stays(under(A, who), n, Ty::bit, x, a, s),
+        g: Stays(under(A, who), n, Ty::bit, y, b, s),
+        is_a: is_bit(a), is_b: is_bit(b),
+    ): ChosenRight(own, f, may, A, who, next, n, now, two_bits(k, a, b, n), Ty::bit, logic_of(k, x, y), s) {
         let one := settle_right(A, who, next, n, a, x, s, h, is_a);
-        let m := (settle(a, n)).next;
-        let u := run_all((settle(a, n)).code)(s);
-        let g': Stays(under(A, who), m, Ty::bit, y, b, u) := bit_later(A, who, next, n, m, y, b, s, u, one.ran.le, one.ran.at_, g);
+        let m := settle(a, n).next;
+        let u := run_all(settle(a, n).code)(s);
+        let g': Stays(under(A, who), m, Ty::bit, y, b, u) :=
+            bit_later(A, who, next, n, m, y, b, s, u, one.ran.le, one.ran.at_, g);
         let two := settle_right(A, who, next, m, b, y, u, g', is_b);
-        let j := (settle(b, m)).next;
-        let t := run_all((settle(b, m)).code)(u);
-        let o := WordOp::alu(logic_op(k), Size::b32, (settle(a, n)).arg, (settle(b, m)).arg);
+        let j := settle(b, m).next;
+        let t := run_all(settle(b, m).code)(u);
+        let o := WordOp::alu(logic_op(k), Size::b32, settle(a, n).arg, settle(b, m).arg);
         let last_ := ran_def(A, who, next, j, o, t, ());
         let all := ran_then(one.ran, ran_then(two.ran, last_));
-        let end_ := run_append((settle(a, n)).code, (settle(b, m)).code ++ [WordIns::def(j, o)])(s).trans(run_append((settle(b, m)).code, [WordIns::def(j, o)])(u));
-        let value: op_value(o, t) = bit_word(logic_of(k, x, y)) := cong_args(λ(c: Bits(64))(d: Bits(64)) => put_over(Size::b32, c, AluOp::apply(Act::low(Size::b32, c), Act::low(Size::b32, d), logic_op(k))), one.is_(t.at, two.ran.at_), two.is_(t.at, λ _ _ => Refl())).trans(logic_right(k, x, y));
+        let end_ :=
+            run_append(settle(a, n).code, settle(b, m).code ++ [WordIns::def(j, o)])(s).trans(run_append(settle(b, m).code, [WordIns::def(j, o)])(u));
+        let value: op_value(o, t) = bit_word(logic_of(k, x, y)) :=
+            cong_args(λ(c: Bits(64)) (d: Bits(64)) => put_over(Size::b32, c, AluOp::apply(Act::low(Size::b32, c), Act::low(Size::b32, d), logic_op(k))), one.is_(t.at, two.ran.at_), two.is_(t.at, λ _ _ => Refl())).trans(logic_right(k, x, y));
         ChosenRight::mk(all, eq_subst_l(λ(e: Mach) => Stays(under(A, who), j + 1, Ty::bit, logic_of(k, x, y), Desc::held(Arg::at_(j)), e), end_, λ at' below => below(j, by omega).trans(put_same(t.at, j, _).trans(value))), ())
     }
 
-    theorem invert_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, x: Bool, d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::bit, x, d, s), is_: is_bit(d)): Stays(under(A, who), n, Ty::bit, x.not(), invert_desc(d), s) {
-        let turned := λ(q: Ask) => λ(t: Mach) => λ(p: ask_holds(q, t) = x) => opposite_right(_, q.cond).trans(map_eq(Bool::not, _, _, p));
+    theorem invert_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        n: ℕ, x: Bool, d: Desc, s: Mach,
+        h: Stays(under(A, who), n, Ty::bit, x, d, s),
+        is_: is_bit(d),
+    ): Stays(under(A, who), n, Ty::bit, x.not(), invert_desc(d), s) {
+        let turned :=
+            λ(q: Ask) => λ(t: Mach) => λ(p: ask_holds(q, t) = x) => opposite_right(_, q.cond).trans(map_eq(Bool::not, _, _, p));
         match d {
             known(b) => λ at' below => map_eq(Bool::not, _, _, h(at', below)),
             asked(q) => λ at' below => turned(q)(Mach::mk(at', s.mem))(h(at', below)),
-            held(a) => λ at' below => turned(ask_of(Desc::held(a)))(Mach::mk(at', s.mem))(ask_right(x, Desc::held(a), Mach::mk(at', s.mem), h(at', below), Refl())),
-            _ => impossible_ft(is_)
+            held(a) =>
+                λ at' below => turned(ask_of(Desc::held(a)))(Mach::mk(at', s.mem))(ask_right(x, Desc::held(a), Mach::mk(at', s.mem), h(at', below), Refl())),
+            _ => impossible_ft(is_),
         }
     }
 
-    theorem chosen_part(c: Bool, w: Width, x, y: Bits(64), v, u: BitVec(bits(w)), p: low_part(w, x) = v, r: low_part(w, y) = u): low_part(w, way(c, x, y)) = c.select(v, u) {
+    theorem chosen_part(
+        c: Bool, w: Width, x, y: Bits(64), v, u: BitVec(bits(w)),
+        p: low_part(w, x) = v,
+        r: low_part(w, y) = u,
+    ): low_part(w, way(c, x, y)) = c.select(v, u) {
         match c {
             true => p,
-            false => r
+            false => r,
         }
     }
 
-    theorem known_choice({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, w: Width, b, c: Bool, x, y: Arg, v, u: BitVec(bits(w)), s: Mach, e: b = c, p: Stays(under(A, who), n, Ty::word(w), v, Desc::word(x), s), r: Stays(under(A, who), n, Ty::word(w), u, Desc::word(y), s)): Stays(under(A, who), n, Ty::word(w), c.select(v, u), Desc::word(way(b, x, y)), s) {
+    theorem known_choice(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        n: ℕ, w: Width, b, c: Bool, x, y: Arg, v, u: BitVec(bits(w)), s: Mach,
+        e: b = c,
+        p: Stays(under(A, who), n, Ty::word(w), v, Desc::word(x), s),
+        r: Stays(under(A, who), n, Ty::word(w), u, Desc::word(y), s),
+    ): Stays(under(A, who), n, Ty::word(w), c.select(v, u), Desc::word(way(b, x, y)), s) {
         let goal: Stays(under(A, who), n, Ty::word(w), b.select(v, u), Desc::word(way(b, x, y)), s) := match b {
             true => p,
-            false => r
+            false => r,
         };
         eq_subst_r(λ(c: Bool) => Stays(under(A, who), n, Ty::word(w), c.select(v, u), Desc::word(way(b, x, y)), s), e, goal)
     }
 
     // One of two words, when the choice is known only at run time.
-    theorem choose_word({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, q: Ask, w: Width, c: Bool, x, y: Arg, v, u: BitVec(bits(w)), s: Mach, h: ask_holds(q, s) = c, p: low_part(w, arg_value(s, x)) = v, r: low_part(w, arg_value(s, y)) = u): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, WordOp::choose(q, y, x)), Ty::word(w), c.select(v, u), s) { new_word(A, who, next, n, now, ok, _, w, _, s, (), map_eq(λ(c: Bool) => low_part(w, way(c, arg_value(s, x), arg_value(s, y))), _, _, h).trans(chosen_part(c, w, _, _, v, u, p, r))) }
+    theorem choose_word(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, q: Ask, w: Width, c: Bool, x, y: Arg, v, u: BitVec(bits(w)), s: Mach,
+        h: ask_holds(q, s) = c,
+        p: low_part(w, arg_value(s, x)) = v,
+        r: low_part(w, arg_value(s, y)) = u,
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, WordOp::choose(q, y, x)), Ty::word(w), c.select(v, u), s)
+    {
+        new_word(A, who, next, n, now, ok, _, w, _, s, (), map_eq(λ(c: Bool) => low_part(w, way(c, arg_value(s, x), arg_value(s, y))), _, _, h).trans(chosen_part(c, w, _, _, v, u, p, r)))
+    }
 
     fn word_of_arg(d: Desc) → Desc { Desc::word(word_arg(d)) }
 
-    theorem word_stays({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, w: Width, v: BitVec(bits(w)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(w), v, d, s), is_: is_word(d)): Stays(under(A, who), n, Ty::word(w), v, word_of_arg(d), s) { λ at' below => word_right(A, who, next, n, w, v, d, Mach::mk(at', s.mem), λ at'' g => h(at'', below_then(n, _, _, _, below, g)), is_) }
+    theorem word_stays(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ,
+        next: ℕ,
+        n: ℕ, w: Width, v: BitVec(bits(w)), d: Desc, s: Mach,
+        h: Stays(under(A, who), n, Ty::word(w), v, d, s),
+        is_: is_word(d),
+    ): Stays(under(A, who), n, Ty::word(w), v, word_of_arg(d), s) {
+        λ at' below => word_right(A, who, next, n, w, v, d, Mach::mk(at', s.mem), λ at'' g => h(at'', below_then(n, _, _, _, below, g)), is_)
+    }
 
-    theorem select_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, w: Width, d, x, y: Desc, c: Bool, v, u: BitVec(bits(w)), s: Mach, h: Stays(under(A, who), n, Ty::bit, c, d, s), p: Stays(under(A, who), n, Ty::word(w), v, x, s), r: Stays(under(A, who), n, Ty::word(w), u, y, s), is_: (select_word(d, word_arg(x), word_arg(y), n)).ok, is_x: is_word(x), is_y: is_word(y)): ChosenRight(own, f, may, A, who, next, n, now, select_word(d, word_arg(x), word_arg(y), n), Ty::word(w), c.select(v, u), s) {
+    theorem select_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, w: Width, d, x, y: Desc, c: Bool, v, u: BitVec(bits(w)), s: Mach,
+        h: Stays(under(A, who), n, Ty::bit, c, d, s),
+        p: Stays(under(A, who), n, Ty::word(w), v, x, s),
+        r: Stays(under(A, who), n, Ty::word(w), u, y, s),
+        is_: select_word(d, word_arg(x), word_arg(y), n).ok,
+        is_x: is_word(x), is_y: is_word(y),
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, select_word(d, word_arg(x), word_arg(y), n), Ty::word(w), c.select(v, u), s)
+    {
         let at_x := word_right(A, who, next, n, w, v, x, s, p, is_x);
         let at_y := word_right(A, who, next, n, w, u, y, s, r, is_y);
         match d {
-            known(b) => no_code(A, who, next, n, now, true, _, Ty::word(w), _, s, known_choice(A, who, next, n, w, b, c, _, _, v, u, s, shown_now(under(A, who), n, Ty::bit, c, Desc::known(b), s, h), word_stays(A, who, next, n, w, v, x, s, p, is_x), word_stays(A, who, next, n, w, u, y, s, r, is_y)), ()),
-            asked(q) => choose_word(A, who, next, n, now, true, q, w, c, _, _, v, u, s, shown_now(under(A, who), n, Ty::bit, c, Desc::asked(q), s, h), at_x, at_y),
-            held(a) => choose_word(A, who, next, n, now, true, ask_of(Desc::held(a)), w, c, _, _, v, u, s, ask_right(c, Desc::held(a), s, shown_now(under(A, who), n, Ty::bit, c, Desc::held(a), s, h), Refl()), at_x, at_y),
-            _ => impossible_ft(is_)
+            known(b) =>
+                no_code(A, who, next, n, now, true, _, Ty::word(w), _, s, known_choice(A, who, next, n, w, b, c, _, _, v, u, s, shown_now(under(A, who), n, Ty::bit, c, Desc::known(b), s, h), word_stays(A, who, next, n, w, v, x, s, p, is_x), word_stays(A, who, next, n, w, u, y, s, r, is_y)), ()),
+            asked(q) =>
+                choose_word(A, who, next, n, now, true, q, w, c, _, _, v, u, s, shown_now(under(A, who), n, Ty::bit, c, Desc::asked(q), s, h), at_x, at_y),
+            held(a) =>
+                choose_word(A, who, next, n, now, true, ask_of(Desc::held(a)), w, c, _, _, v, u, s, ask_right(c, Desc::held(a), s, shown_now(under(A, who), n, Ty::bit, c, Desc::held(a), s, h), Refl()), at_x, at_y),
+            _ => impossible_ft(is_),
         }
     }
 
-    theorem set_bit({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, w: Width, x, y: Arg, v, u: BitVec(bits(w)), s: Mach, ok: Bool, p: low_part(w, arg_value(s, x)) = v, q: low_part(w, arg_value(s, y)) = u, g: in_word(u)): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))))], Desc::held(Arg::at_(n + 1)), n + 1 + 1, []), Ty::bit, v.bit_at(u.toNat()), s) {
+    theorem set_bit(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, w: Width, x, y: Arg, v, u: BitVec(bits(w)), s: Mach, ok: Bool,
+        p: low_part(w, arg_value(s, x)) = v,
+        q: low_part(w, arg_value(s, y)) = u,
+        g: in_word(u),
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))))], Desc::held(Arg::at_(n + 1)), n + 1 + 1, []), Ty::bit, v.bit_at(u.toNat()), s)
+    {
         let o := WordOp::shift_by(ShiftOp::shr, size_of(w), x, y);
         let t := s.set(n, op_value(o, s));
-        let two := ran_def(A, who, next, n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))), t, ());
-        let value := map_eq(λ(z: Bits(64)) => put_over(Size::b64, z, AluOp::apply(Act::low(Size::b64, z), Act::low(Size::b64, BitVec::ofNat(1)), AluOp::and)), _, _, put_same(s.at, n, _)).trans(bit_of_right(w, arg_value(s, x), arg_value(s, y), eq_subst_l(λ(u: BitVec(bits(w))) => in_word(u), q, g)).trans(map_eq(bit_word, _, _, cong_args(λ(v: BitVec(bits(w)))(u: BitVec(bits(w))) => v.bit_at(u.toNat()), p, q))));
+        let two :=
+            ran_def(A, who, next, n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))), t, ());
+        let value :=
+            map_eq(λ(z: Bits(64)) => put_over(Size::b64, z, AluOp::apply(Act::low(Size::b64, z), Act::low(Size::b64, BitVec::ofNat(1)), AluOp::and)), _, _, put_same(s.at, n, _)).trans(bit_of_right(w, arg_value(s, x), arg_value(s, y), eq_subst_l(λ(u: BitVec(bits(w))) => in_word(u), q, g)).trans(map_eq(bit_word, _, _, cong_args(λ(v: BitVec(bits(w))) (u: BitVec(bits(w))) => v.bit_at(u.toNat()), p, q))));
         ChosenRight::mk(ran_then(ran_def(A, who, next, n, o, s, ()), two), λ at' below => below(n + 1, by omega).trans(put_same(t.at, n + 1, _).trans(value)), ())
     }
 
-    theorem plain_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, k: Arith, is_: plain(k), w: Width, v: Vals(two(w)), at_: ℕ → Desc, s: Mach, h: ArgsShown(under(A, who), n, two(w))(v)(at_)(s), ok: and_then(is_word(at_(0)), is_word(at_(1)))): ChosenRight(own, f, may, A, who, next, n, now, word_is(and_then(is_word(at_(0)), is_word(at_(1))), n, WordOp::alu(alu_of(k), work_size(w), word_arg(at_(0)), word_arg(at_(1)))), Ty::word(w), arith_of(k, v.fst, v.snd.fst), s) {
+    theorem plain_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, k: Arith,
+        is_: plain(k),
+        w: Width, v: Vals(two(w)), at_: ℕ → Desc, s: Mach,
+        h: ArgsShown(under(A, who), n, two(w))(v)(at_)(s),
+        ok: and_then(is_word(at_(0)), is_word(at_(1))),
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, word_is(and_then(is_word(at_(0)), is_word(at_(1))), n, WordOp::alu(alu_of(k), work_size(w), word_arg(at_(0)), word_arg(at_(1)))), Ty::word(w), arith_of(k, v.fst, v.snd.fst), s)
+    {
         let b := both_true(_, _, ok);
-        new_word(A, who, next, n, now, _, _, w, _, s, (), alu_right(k, w, _, _, is_).trans(cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => arith_of(k, x, y), word_right(A, who, next, n, w, _, _, s, h.fst, b.fst), word_right(A, who, next, n, w, _, _, s, h.snd.fst, b.snd))))
+        new_word(A, who, next, n, now, _, _, w, _, s, (), alu_right(k, w, _, _, is_).trans(cong_args(λ(x: BitVec(bits(w))) (y: BitVec(bits(w))) => arith_of(k, x, y), word_right(A, who, next, n, w, _, _, s, h.fst, b.fst), word_right(A, who, next, n, w, _, _, s, h.snd.fst, b.snd))))
     }
 
-    theorem shifted_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, k: Shift, w: Width, x, y: Arg, v, u: BitVec(bits(w)), s: Mach, p: low_part(w, arg_value(s, x)) = v, q: low_part(w, arg_value(s, y)) = u, g: in_word(u)): ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, shift_for(k, w, x, y)), Ty::word(w), shift_of(k, v, u), s) {
+    theorem shifted_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, k: Shift, w: Width, x, y: Arg, v, u: BitVec(bits(w)), s: Mach,
+        p: low_part(w, arg_value(s, x)) = v,
+        q: low_part(w, arg_value(s, y)) = u,
+        g: in_word(u),
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, word_is(ok, n, shift_for(k, w, x, y)), Ty::word(w), shift_of(k, v, u), s)
+    {
         match y {
-            imm(c) => new_word(A, who, next, n, now, ok, _, w, _, s, (), shift_right_is(k, w, arg_value(s, x), _, eq_subst_l(λ(u: BitVec(bits(w))) => in_word(u), q, g)).trans(cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => shift_of(k, x, y), p, q))),
-            at_(j) => new_word(A, who, next, n, now, ok, _, w, _, s, (), shift_right_is(k, w, arg_value(s, x), _, eq_subst_l(λ(u: BitVec(bits(w))) => in_word(u), q, g)).trans(cong_args(λ(x: BitVec(bits(w)))(y: BitVec(bits(w))) => shift_of(k, x, y), p, q)))
+            imm(c) =>
+                new_word(A, who, next, n, now, ok, _, w, _, s, (), shift_right_is(k, w, arg_value(s, x), _, eq_subst_l(λ(u: BitVec(bits(w))) => in_word(u), q, g)).trans(cong_args(λ(x: BitVec(bits(w))) (y: BitVec(bits(w))) => shift_of(k, x, y), p, q))),
+            at_(j) =>
+                new_word(A, who, next, n, now, ok, _, w, _, s, (), shift_right_is(k, w, arg_value(s, x), _, eq_subst_l(λ(u: BitVec(bits(w))) => in_word(u), q, g)).trans(cong_args(λ(x: BitVec(bits(w))) (y: BitVec(bits(w))) => shift_of(k, x, y), p, q))),
         }
     }
 
     theorem not_a_buffer(next: ℕ, now: Versions, d: Desc): NotOld(next, now, invert_desc(d)) {
         match d {
             known(_) => (),
-            _ => ()
+            _ => (),
         }
     }
 
@@ -474,7 +799,7 @@ namespace Native {
             known(_) => (),
             asked(_) => (),
             held(_) => (),
-            _ => impossible_ft(h)
+            _ => impossible_ft(h),
         }
     }
 
@@ -482,117 +807,231 @@ namespace Native {
         match d {
             word(_) => (),
             narrow(_, _) => (),
-            _ => impossible_ft(h)
+            _ => impossible_ft(h),
         }
     }
 
     // How far it is clear.
-    theorem clear_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, n: ℕ, w: Width, v: BitVec(bits(w)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(w), v, d, s), is_: is_word(d)): Clear_from(high_of(d), arg_value(s, word_arg(d))) {
+    theorem clear_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, n: ℕ, w: Width,
+        v: BitVec(bits(w)), d: Desc, s: Mach,
+        h: Stays(under(A, who), n, Ty::word(w), v, d, s),
+        is_: is_word(d),
+    ): Clear_from(high_of(d), arg_value(s, word_arg(d))) {
         match d {
             word(_) => word_low64(_),
-            narrow(a, b) => (shown_now(under(A, who), n, Ty::word(w), v, Desc::narrow(a, b), s, h)).snd,
-            _ => impossible_ft(is_)
+            narrow(a, b) => shown_now(under(A, who), n, Ty::word(w), v, Desc::narrow(a, b), s, h).snd,
+            _ => impossible_ft(is_),
         }
     }
 
     // The same word with another width.
-    theorem cut({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, w: Width, a: Width, v: BitVec(bits(a)), d: Desc, u: BitVec(bits(w)), s: Mach, h: Stays(under(A, who), n, Ty::word(a), v, d, s), ok: is_word(d), is_: (x: Bits(64)) → Clear_from(high_of(d), x) → low_part(a, x) = v → low_part(w, x) = u): ChosenRight(own, f, may, A, who, next, n, now, just(is_word(d), d, n), Ty::word(w), u, s) {
-        no_code(A, who, next, n, now, is_word(d), d, Ty::word(w), u, s, match d {
-            word(x) => λ at' below => is_(_, word_low64(_), h(at', below)),
-            narrow(x, b) => λ at' below => {
-                let g := h(at', below);
-                (is_(_, g.snd, g.fst), g.snd)
+    theorem cut(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, w: Width, a: Width, v: BitVec(bits(a)), d: Desc, u: BitVec(bits(w)), s: Mach,
+        h: Stays(under(A, who), n, Ty::word(a), v, d, s),
+        ok: is_word(d),
+        is_: (x: Bits(64)) → Clear_from(high_of(d), x) → low_part(a, x) = v → low_part(w, x) = u,
+    ): ChosenRight(own, f, may, A, who, next, n, now, just(is_word(d), d, n), Ty::word(w), u, s) {
+        no_code(
+            A,
+            who,
+            next,
+            n,
+            now,
+            is_word(d),
+            d,
+            Ty::word(w),
+            u,
+            s,
+            match d {
+                word(x) => λ at' below => is_(_, word_low64(_), h(at', below)),
+                narrow(x, b) => λ at' below => {
+                    let g := h(at', below);
+                    (is_(_, g.snd, g.fst), g.snd)
+                },
+                _ => impossible_ft(ok),
             },
-            _ => impossible_ft(ok)
-        }, word_not_old(next, now, d, ok))
+            word_not_old(next, now, d, ok),
+        )
     }
 
-    theorem resized({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, a, w: Width, v: BitVec(bits(a)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(a), v, d, s), c: Bool, e: must_clear(a, w, d) = c, ok: (way(c, word_is(is_word(d), n, WordOp::extend(Sign::unsigned, from_size(a), word_arg(d))), just(is_word(d), d, n))).ok): ChosenRight(own, f, may, A, who, next, n, now, way(c, word_is(is_word(d), n, WordOp::extend(Sign::unsigned, from_size(a), word_arg(d))), just(is_word(d), d, n)), Ty::word(w), v.resize(bits(w)), s) {
+    theorem resized(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, a, w: Width, v: BitVec(bits(a)), d: Desc, s: Mach,
+        h: Stays(under(A, who), n, Ty::word(a), v, d, s),
+        c: Bool,
+        e: must_clear(a, w, d) = c,
+        ok: way(c, word_is(is_word(d), n, WordOp::extend(Sign::unsigned, from_size(a), word_arg(d))), just(is_word(d), d, n)).ok,
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, way(c, word_is(is_word(d), n, WordOp::extend(Sign::unsigned, from_size(a), word_arg(d))), just(is_word(d), d, n)), Ty::word(w), v.resize(bits(w)), s)
+    {
         match c {
-            true => new_word(A, who, next, n, now, _, _, w, _, s, (), wider_right(a, w, _, (both_true(_, _, e)).fst).trans(map_eq(λ(x: BitVec(bits(a))) => x.resize(bits(w)), _, _, word_right(A, who, next, n, a, v, d, s, h, ok)))),
+            true =>
+                new_word(A, who, next, n, now, _, _, w, _, s, (), wider_right(a, w, _, both_true(_, _, e).fst).trans(map_eq(λ(x: BitVec(bits(a))) => x.resize(bits(w)), _, _, word_right(A, who, next, n, a, v, d, s, h, ok)))),
             false => match bool_dec(narrower(a, w)) {
                 Inl(longer_) => {
-                    have small: narrower(a, high_of(d)) = false := map_eq(λ(b: Bool) => and_then(b, narrower(a, high_of(d))), _, _, longer_).symm.trans(e);
+                    have small: narrower(a, high_of(d)) = false :=
+                        map_eq(λ(b: Bool) => and_then(b, narrower(a, high_of(d))), _, _, longer_).symm.trans(e);
                     cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x c p => longer_clear(a, w, _, x, c, longer_, small).trans(map_eq(λ(x: BitVec(bits(a))) => x.resize(bits(w)), _, _, p)))
                 },
-                Inr(no) => cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x _ p => narrow_right(a, w, x, no).trans(map_eq(λ(x: BitVec(bits(a))) => x.resize(bits(w)), _, _, p)))
-            }
+                Inr(no) =>
+                    cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x _ p => narrow_right(a, w, x, no).trans(map_eq(λ(x: BitVec(bits(a))) => x.resize(bits(w)), _, _, p))),
+            },
         }
     }
 
-    theorem signed_resized({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, a, w: Width, v: BitVec(bits(a)), d: Desc, s: Mach, h: Stays(under(A, who), n, Ty::word(a), v, d, s), c: Bool, e: narrower(a, w) = c, ok: (way(c, word_is(is_word(d), n, WordOp::extend(Sign::signed, from_size(a), word_arg(d))), just(is_word(d), d, n))).ok): ChosenRight(own, f, may, A, who, next, n, now, way(c, word_is(is_word(d), n, WordOp::extend(Sign::signed, from_size(a), word_arg(d))), just(is_word(d), d, n)), Ty::word(w), v.sresize(bits(w)), s) {
+    theorem signed_resized(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, a, w: Width, v: BitVec(bits(a)), d: Desc, s: Mach,
+        h: Stays(under(A, who), n, Ty::word(a), v, d, s),
+        c: Bool,
+        e: narrower(a, w) = c,
+        ok: way(c, word_is(is_word(d), n, WordOp::extend(Sign::signed, from_size(a), word_arg(d))), just(is_word(d), d, n)).ok,
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, way(c, word_is(is_word(d), n, WordOp::extend(Sign::signed, from_size(a), word_arg(d))), just(is_word(d), d, n)), Ty::word(w), v.sresize(bits(w)), s)
+    {
         match c {
-            true => new_word(A, who, next, n, now, _, _, w, _, s, (), signed_right_is(a, w, _, e).trans(map_eq(λ(x: BitVec(bits(a))) => x.sresize(bits(w)), _, _, word_right(A, who, next, n, a, v, d, s, h, ok)))),
-            false => cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x _ p => signed_cut(a, w, x, e).trans(map_eq(λ(x: BitVec(bits(a))) => x.sresize(bits(w)), _, _, p)))
+            true =>
+                new_word(A, who, next, n, now, _, _, w, _, s, (), signed_right_is(a, w, _, e).trans(map_eq(λ(x: BitVec(bits(a))) => x.sresize(bits(w)), _, _, word_right(A, who, next, n, a, v, d, s, h, ok)))),
+            false =>
+                cut(A, who, next, n, now, w, a, v, d, _, s, h, ok, λ x _ p => signed_cut(a, w, x, e).trans(map_eq(λ(x: BitVec(bits(a))) => x.sresize(bits(w)), _, _, p))),
         }
     }
 
     // ## Division
-    fn division_value(k: Divide, wide: Bool, x, y: Bits(64)) → Bits(64) { grown(wide, part_of(takes_rest(k), sign_of(k), Act::low(long(wide), x), Act::low(long(wide), y))) }
 
-    fn CanDivideWords(k: Divide, wide: Bool, x, y: Bits(64)) → Sort { CanDivide(sign_of(k), Act::low(long(wide), x), Act::low(long(wide), y)) }
+    fn division_value(k: Divide, wide: Bool, x, y: Bits(64)) → Bits(64) {
+        grown(wide, part_of(takes_rest(k), sign_of(k), Act::low(long(wide), x), Act::low(long(wide), y)))
+    }
+
+    fn CanDivideWords(k: Divide, wide: Bool, x, y: Bits(64)) → Sort {
+        CanDivide(sign_of(k), Act::low(long(wide), x), Act::low(long(wide), y))
+    }
 
     // One of the two results of an instruction that has two.
-    fn pair_value(k: Paired, second: Bool, x, y: Bits(64)) → Bits(64) { grown(is_wide(k), one_result(k, second, Act::low(long(is_wide(k)), x), Act::low(long(is_wide(k)), y))) }
+    fn pair_value(k: Paired, second: Bool, x, y: Bits(64)) → Bits(64) {
+        grown(is_wide(k), one_result(k, second, Act::low(long(is_wide(k)), x), Act::low(long(is_wide(k)), y)))
+    }
 
-    theorem pair_chosen({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, k: Paired, second: Bool, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach, can: Possible(k)(Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y))), is_: low_part(w, pair_value(k, second, arg_value(s, x), arg_value(s, y))) = v): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [WordIns::pair(k, second, n, x, y)], Desc::word(Arg::at_(n)), n + 1, []), Ty::word(w), v, s) { ChosenRight::mk(Ran::mk((can, ()), by omega, λ j low => put_other(s.at, n, j, _, above(j, n, low)), wrote_none(A, who, next, [], s.mem)), λ at' below => map_eq(low_part(w), _, _, below(n, by omega).trans(put_same(s.at, n, _))).trans(is_), ()) }
+    theorem pair_chosen(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, k: Paired, second: Bool, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach,
+        can: Possible(k)(Act::low(long(is_wide(k)), arg_value(s, x)), Act::low(long(is_wide(k)), arg_value(s, y))),
+        is_: low_part(w, pair_value(k, second, arg_value(s, x), arg_value(s, y))) = v,
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [WordIns::pair(k, second, n, x, y)], Desc::word(Arg::at_(n)), n + 1, []), Ty::word(w), v, s)
+    {
+        ChosenRight::mk(Ran::mk((can, ()), by omega, λ j low => put_other(s.at, n, j, _, above(j, n, low)), wrote_none(A, who, next, [], s.mem)), λ at' below => map_eq(low_part(w), _, _, below(n, by omega).trans(put_same(s.at, n, _))).trans(is_), ())
+    }
 
-    theorem whole_division({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, k: Divide, wide: Bool, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach, can: CanDivideWords(k, wide, arg_value(s, x), arg_value(s, y)), is_: low_part(w, division_value(k, wide, arg_value(s, x), arg_value(s, y))) = v): ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [division(k, wide, n, x, y)], Desc::word(Arg::at_(n)), n + 1, []), Ty::word(w), v, s) { pair_chosen(A, who, next, n, now, ok, Paired::divide(sign_of(k), wide), takes_rest(k), w, x, y, v, s, can, is_) }
+    theorem whole_division(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, k: Divide, wide: Bool, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach,
+        can: CanDivideWords(k, wide, arg_value(s, x), arg_value(s, y)),
+        is_: low_part(w, division_value(k, wide, arg_value(s, x), arg_value(s, y))) = v,
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, Chosen::mk(ok, [division(k, wide, n, x, y)], Desc::word(Arg::at_(n)), n + 1, []), Ty::word(w), v, s)
+    {
+        pair_chosen(A, who, next, n, now, ok, Paired::divide(sign_of(k), wide), takes_rest(k), w, x, y, v, s, can, is_)
+    }
 
     theorem product_value(x, y: Bits(64)): pair_value(Paired::product, true, x, y) = high_half(x, y) { Refl() }
 
-    fn extended(sign: Sign, from: Size32Down, x: Bits(64)) → Bits(64) { Sign::extend(64, Act::low(from.size(), x), sign) }
+    fn extended(sign: Sign, from: Size32Down, x: Bits(64)) → Bits(64) {
+        Sign::extend(64, Act::low(from.size(), x), sign)
+    }
 
-    theorem short_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, k: Divide, from: Size32Down, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach, can: CanDivideWords(k, false, extended(sign_of(k), from, arg_value(s, x)), extended(sign_of(k), from, arg_value(s.set(n, extended(sign_of(k), from, arg_value(s, x))), y))), is_: low_part(w, division_value(k, false, extended(sign_of(k), from, arg_value(s, x)), extended(sign_of(k), from, arg_value(s.set(n, extended(sign_of(k), from, arg_value(s, x))), y)))) = v): ChosenRight(own, f, may, A, who, next, n, now, short_division(ok, k, from, x, y, n), Ty::word(w), v, s) {
+    theorem short_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, k: Divide, from: Size32Down, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach,
+        can: CanDivideWords(k, false, extended(sign_of(k), from, arg_value(s, x)), extended(sign_of(k), from, arg_value(s.set(n, extended(sign_of(k), from, arg_value(s, x))), y))),
+        is_: low_part(w, division_value(k, false, extended(sign_of(k), from, arg_value(s, x)), extended(sign_of(k), from, arg_value(s.set(n, extended(sign_of(k), from, arg_value(s, x))), y)))) = v,
+    ): ChosenRight(own, f, may, A, who, next, n, now, short_division(ok, k, from, x, y, n), Ty::word(w), v, s) {
         let a := extended(sign_of(k), from, arg_value(s, x));
         let s1 := s.set(n, a);
         let b := extended(sign_of(k), from, arg_value(s1, y));
         let s2 := s1.set(n + 1, b);
         have p: s2.at(n) = a := put_other(s1.at, n + 1, n, b, λ e => by omega).trans(put_same(s.at, n, a));
         have q: s2.at(n + 1) = b := put_same(s1.at, n + 1, b);
-        have can': CanDivideWords(k, false, s2.at(n), s2.at(n + 1)) := eq_subst_l(λ(x: Bits(64)) => CanDivideWords(k, false, x, s2.at(n + 1)), p, eq_subst_l(λ(y: Bits(64)) => CanDivideWords(k, false, a, y), q, can));
-        let last := whole_division(A, who, next, n + 1 + 1, now, ok, k, false, w, Arg::at_(n), Arg::at_(n + 1), v, s2, can', cong_args(λ(x: Bits(64))(y: Bits(64)) => low_part(w, division_value(k, false, x, y)), p, q).trans(is_));
+        have can': CanDivideWords(k, false, s2.at(n), s2.at(n + 1)) :=
+            eq_subst_l(λ(x: Bits(64)) => CanDivideWords(k, false, x, s2.at(n + 1)), p, eq_subst_l(λ(y: Bits(64)) => CanDivideWords(k, false, a, y), q, can));
+        let last :=
+            whole_division(A, who, next, n + 1 + 1, now, ok, k, false, w, Arg::at_(n), Arg::at_(n + 1), v, s2, can', cong_args(λ(x: Bits(64)) (y: Bits(64)) => low_part(w, division_value(k, false, x, y)), p, q).trans(is_));
         ChosenRight::mk(ran_then(ran_def(A, who, next, n, WordOp::extend(sign_of(k), from, x), s, ()), ran_then(ran_def(A, who, next, n + 1, WordOp::extend(sign_of(k), from, y), s1, ()), last.ran)), last.shows, last.old)
     }
 
-    theorem short_right8({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, k: Divide, x, y: Arg, v, u: Bits(8), s: Mach, p: Act::low(Size::b8, arg_value(s, x)) = v, q: (z: Bits(64)) → (Act::low(Size::b8, arg_value(s.set(n, z), y)) = u), some: u.eq_bit(BitVec::zero) = false): ChosenRight(own, f, may, A, who, next, n, now, short_division(ok, k, Size32Down::b8, x, y, n), Ty::word(Width::w8), divide_of(k, v, u), s) {
+    theorem short_right8(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, k: Divide, x, y: Arg, v, u: Bits(8), s: Mach,
+        p: Act::low(Size::b8, arg_value(s, x)) = v,
+        q: (z: Bits(64)) → (Act::low(Size::b8, arg_value(s.set(n, z), y)) = u),
+        some: u.eq_bit(BitVec::zero) = false,
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, short_division(ok, k, Size32Down::b8, x, y, n), Ty::word(Width::w8), divide_of(k, v, u), s)
+    {
         let sign := sign_of(k);
         let a := extended(sign, Size32Down::b8, arg_value(s, x));
         let b := extended(sign, Size32Down::b8, arg_value(s.set(n, a), y));
-        have p': Act::low(Size::b32, a) = longer(sign, v) := extended8(sign, _).trans(map_eq(λ(x: Bits(8)) => longer(sign, x), _, _, p));
-        have q': Act::low(Size::b32, b) = longer(sign, u) := extended8(sign, _).trans(map_eq(λ(x: Bits(8)) => longer(sign, x), _, _, q(a)));
-        have can: CanDivideWords(k, false, a, b) := eq_subst_l(λ(a: Bits(32)) => CanDivide(sign, a, Act::low(Size::b32, b)), p', eq_subst_l(λ(b: Bits(32)) => CanDivide(sign, longer(sign, v), b), q', longer_fine8(sign, v, u, some)));
-        short_right(A, who, next, n, now, ok, k, Size32Down::b8, Width::w8, x, y, _, s, can, low_low8(_).trans(cong_args(λ(a: Bits(32))(b: Bits(32)) => part_of(takes_rest(k), sign, a, b).resize(8), p', q').trans(shorter8(sign, takes_rest(k), v, u).trans(same_division(k, v, u)))))
+        have p': Act::low(Size::b32, a) = longer(sign, v) :=
+            extended8(sign, _).trans(map_eq(λ(x: Bits(8)) => longer(sign, x), _, _, p));
+        have q': Act::low(Size::b32, b) = longer(sign, u) :=
+            extended8(sign, _).trans(map_eq(λ(x: Bits(8)) => longer(sign, x), _, _, q(a)));
+        have can: CanDivideWords(k, false, a, b) :=
+            eq_subst_l(λ(a: Bits(32)) => CanDivide(sign, a, Act::low(Size::b32, b)), p', eq_subst_l(λ(b: Bits(32)) => CanDivide(sign, longer(sign, v), b), q', longer_fine8(sign, v, u, some)));
+        short_right(A, who, next, n, now, ok, k, Size32Down::b8, Width::w8, x, y, _, s, can, low_low8(_).trans(cong_args(λ(a: Bits(32)) (b: Bits(32)) => part_of(takes_rest(k), sign, a, b).resize(8), p', q').trans(shorter8(sign, takes_rest(k), v, u).trans(same_division(k, v, u)))))
     }
 
-    theorem short_right16({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, k: Divide, x, y: Arg, v, u: Bits(16), s: Mach, p: Act::low(Size::b16, arg_value(s, x)) = v, q: (z: Bits(64)) → (Act::low(Size::b16, arg_value(s.set(n, z), y)) = u), some: u.eq_bit(BitVec::zero) = false): ChosenRight(own, f, may, A, who, next, n, now, short_division(ok, k, Size32Down::b16, x, y, n), Ty::word(Width::w16), divide_of(k, v, u), s) {
+    theorem short_right16(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, k: Divide, x, y: Arg, v, u: Bits(16), s: Mach,
+        p: Act::low(Size::b16, arg_value(s, x)) = v,
+        q: (z: Bits(64)) → (Act::low(Size::b16, arg_value(s.set(n, z), y)) = u),
+        some: u.eq_bit(BitVec::zero) = false,
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, short_division(ok, k, Size32Down::b16, x, y, n), Ty::word(Width::w16), divide_of(k, v, u), s)
+    {
         let sign := sign_of(k);
         let a := extended(sign, Size32Down::b16, arg_value(s, x));
         let b := extended(sign, Size32Down::b16, arg_value(s.set(n, a), y));
-        have p': Act::low(Size::b32, a) = longer(sign, v) := extended16(sign, _).trans(map_eq(λ(x: Bits(16)) => longer(sign, x), _, _, p));
-        have q': Act::low(Size::b32, b) = longer(sign, u) := extended16(sign, _).trans(map_eq(λ(x: Bits(16)) => longer(sign, x), _, _, q(a)));
-        have can: CanDivideWords(k, false, a, b) := eq_subst_l(λ(a: Bits(32)) => CanDivide(sign, a, Act::low(Size::b32, b)), p', eq_subst_l(λ(b: Bits(32)) => CanDivide(sign, longer(sign, v), b), q', longer_fine16(sign, v, u, some)));
-        short_right(A, who, next, n, now, ok, k, Size32Down::b16, Width::w16, x, y, _, s, can, low_low16(_).trans(cong_args(λ(a: Bits(32))(b: Bits(32)) => part_of(takes_rest(k), sign, a, b).resize(16), p', q').trans(shorter16(sign, takes_rest(k), v, u).trans(same_division(k, v, u)))))
+        have p': Act::low(Size::b32, a) = longer(sign, v) :=
+            extended16(sign, _).trans(map_eq(λ(x: Bits(16)) => longer(sign, x), _, _, p));
+        have q': Act::low(Size::b32, b) = longer(sign, u) :=
+            extended16(sign, _).trans(map_eq(λ(x: Bits(16)) => longer(sign, x), _, _, q(a)));
+        have can: CanDivideWords(k, false, a, b) :=
+            eq_subst_l(λ(a: Bits(32)) => CanDivide(sign, a, Act::low(Size::b32, b)), p', eq_subst_l(λ(b: Bits(32)) => CanDivide(sign, longer(sign, v), b), q', longer_fine16(sign, v, u, some)));
+        short_right(A, who, next, n, now, ok, k, Size32Down::b16, Width::w16, x, y, _, s, can, low_low16(_).trans(cong_args(λ(a: Bits(32)) (b: Bits(32)) => part_of(takes_rest(k), sign, a, b).resize(16), p', q').trans(shorter16(sign, takes_rest(k), v, u).trans(same_division(k, v, u)))))
     }
 
-    theorem divide_words_ok(ok: Bool, k: Divide, w: Width, x, y: Arg, n: ℕ): (divide_words(ok, k, w, x, y, n)).ok = ok {
+    theorem divide_words_ok(ok: Bool, k: Divide, w: Width, x, y: Arg, n: ℕ): divide_words(ok, k, w, x, y, n).ok = ok {
         match w {
             w8 => Refl(),
             w16 => Refl(),
             w32 => Refl(),
-            w64 => Refl()
+            w64 => Refl(),
         }
     }
 
-    theorem division_right({ own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ, now: Versions, ok: Bool, k: Divide, w: Width, x, y: Arg, v, u: BitVec(bits(w)), s: Mach, p: low_part(w, arg_value(s, x)) = v, q: (at': ℕ → Bits(64)) → Below(n, s.at, at') → low_part(w, arg_value(Mach::mk(at', s.mem), y)) = u, h: divides(k, v, u)): ChosenRight(own, f, may, A, who, next, n, now, divide_words(ok, k, w, x, y, n), Ty::word(w), divide_of(k, v, u), s) {
+    theorem division_right(
+        { own: Rights }, { f: Frame(own) }, { may: ℕ → Bool }, A: Areas(own, f, may), who: ℕ → ℕ, next: ℕ, n: ℕ,
+        now: Versions, ok: Bool, k: Divide, w: Width, x, y: Arg, v, u: BitVec(bits(w)), s: Mach,
+        p: low_part(w, arg_value(s, x)) = v,
+        q: (at': ℕ → Bits(64)) → Below(n, s.at, at') → low_part(w, arg_value(Mach::mk(at', s.mem), y)) = u,
+        h: divides(k, v, u),
+    ):
+        ChosenRight(own, f, may, A, who, next, n, now, divide_words(ok, k, w, x, y, n), Ty::word(w), divide_of(k, v, u), s)
+    {
         have q0: low_part(w, arg_value(s, y)) = u := q(s.at, λ _ _ => Refl());
-        have qn: ((z: Bits(64)) → low_part(w, arg_value(s.set(n, z), y)) = u) := λ z => q((s.set(n, z)).at, λ j low => put_other(s.at, n, j, z, above(j, n, low)));
+        have qn: ((z: Bits(64)) → low_part(w, arg_value(s.set(n, z), y)) = u) :=
+            λ z => q(s.set(n, z).at, λ j low => put_other(s.at, n, j, z, above(j, n, low)));
         have can: CanDivide(sign_of(k), v, u) := division_fine(k, v, u, h);
         match w {
             w8 => short_right8(A, who, next, n, now, ok, k, x, y, v, u, s, p, qn, not_by_zero(_, v, u, can)),
             w16 => short_right16(A, who, next, n, now, ok, k, x, y, v, u, s, p, qn, not_by_zero(_, v, u, can)),
-            w32 => whole_division(A, who, next, n, now, ok, k, false, Width::w32, x, y, _, s, eq_subst_l(λ(a: Bits(32)) => CanDivide(sign_of(k), a, Act::low(Size::b32, arg_value(s, y))), p, eq_subst_l(λ(b: Bits(32)) => CanDivide(sign_of(k), v, b), q0, can)), low_low32(_).trans(cong_args(λ(a: Bits(32))(b: Bits(32)) => part_of(takes_rest(k), sign_of(k), a, b), p, q0).trans(same_division(k, v, u)))),
-            w64 => whole_division(A, who, next, n, now, ok, k, true, Width::w64, x, y, _, s, eq_subst_l(λ(a: Bits(64)) => CanDivide(sign_of(k), a, arg_value(s, y)), p, eq_subst_l(λ(b: Bits(64)) => CanDivide(sign_of(k), v, b), q0, can)), cong_args(λ(a: Bits(64))(b: Bits(64)) => part_of(takes_rest(k), sign_of(k), a, b), p, q0).trans(same_division(k, v, u)))
+            w32 =>
+                whole_division(A, who, next, n, now, ok, k, false, Width::w32, x, y, _, s, eq_subst_l(λ(a: Bits(32)) => CanDivide(sign_of(k), a, Act::low(Size::b32, arg_value(s, y))), p, eq_subst_l(λ(b: Bits(32)) => CanDivide(sign_of(k), v, b), q0, can)), low_low32(_).trans(cong_args(λ(a: Bits(32)) (b: Bits(32)) => part_of(takes_rest(k), sign_of(k), a, b), p, q0).trans(same_division(k, v, u)))),
+            w64 =>
+                whole_division(A, who, next, n, now, ok, k, true, Width::w64, x, y, _, s, eq_subst_l(λ(a: Bits(64)) => CanDivide(sign_of(k), a, arg_value(s, y)), p, eq_subst_l(λ(b: Bits(64)) => CanDivide(sign_of(k), v, b), q0, can)), cong_args(λ(a: Bits(64)) (b: Bits(64)) => part_of(takes_rest(k), sign_of(k), a, b), p, q0).trans(same_division(k, v, u))),
         }
     }
 }

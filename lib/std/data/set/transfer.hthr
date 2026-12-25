@@ -14,24 +14,62 @@ theorem enumerate_tree_of_list<A>(xs: List<A>): enumerate_tree(tree_of_list(xs))
     }
 }
 
-theorem tree_of_list_members<A>(xs: List<A>, a: A): tree_member(a, tree_of_list(xs)) ↔ Mem(a, xs) { same_members_of_eq(enumerate_tree(tree_of_list(xs)), xs, enumerate_tree_of_list(xs), a) }
+theorem tree_of_list_members<A>(xs: List<A>, a: A): tree_member(a, tree_of_list(xs)) ↔ Mem(a, xs) {
+    same_members_of_eq(enumerate_tree(tree_of_list(xs)), xs, enumerate_tree_of_list(xs), a)
+}
 
-theorem tree_round_trip<A>(xs: SetTree<A>): TreeSame(tree_of_list(enumerate_tree(xs)), xs) { tree_of_list_members(enumerate_tree(xs)) }
+theorem tree_round_trip<A>(xs: SetTree<A>): TreeSame(tree_of_list(enumerate_tree(xs)), xs) {
+    tree_of_list_members(enumerate_tree(xs))
+}
 
 theorem list_round_trip<A>(xs: List<A>): SameMembers(enumerate_tree(tree_of_list(xs)), xs) { tree_of_list_members(xs) }
 
-fn enumerate_selected<A>(xs: SetTree<A>, selected: SetElement<SetTree<A>, A>(tree_member<A>, xs)) → SetElement<List<A>, A>(Mem<A>, enumerate_tree(xs)) { SetElement::mk(selected.value, selected.belongs) }
+fn enumerate_selected<A>(
+    xs: SetTree<A>,
+    selected: SetElement<SetTree<A>, A>(tree_member<A>, xs),
+) → SetElement<List<A>, A>(Mem<A>, enumerate_tree(xs)) {
+    SetElement::mk(selected.value, selected.belongs)
+}
 
-theorem enumerate_members<A>(xs: SetTree<A>, a: A): Mem(a, enumerate_tree(xs)) ↔ tree_member(a, xs) { Iff::refl<tree_member(a, xs)> }
+theorem enumerate_members<A>(xs: SetTree<A>, a: A): Mem(a, enumerate_tree(xs)) ↔ tree_member(a, xs) {
+    Iff::refl<tree_member(a, xs)>
+}
 
-theorem enumerate_respects<A>(xs, ys: SetTree<A>, h: TreeSame(xs, ys)): SameMembers(enumerate_tree(xs), enumerate_tree(ys)) { h }
+theorem enumerate_respects<A>(xs, ys: SetTree<A>, h: TreeSame(xs, ys)):
+    SameMembers(enumerate_tree(xs), enumerate_tree(ys))
+{
+    h
+}
 
-theorem enumerate_reflects<A>(xs, ys: SetTree<A>, h: SameMembers(enumerate_tree(xs), enumerate_tree(ys))): TreeSame(xs, ys) { h }
+theorem enumerate_reflects<A>(
+    xs, ys: SetTree<A>,
+    h: SameMembers(enumerate_tree(xs), enumerate_tree(ys)),
+): TreeSame(xs, ys) {
+    h
+}
 
-theorem enumerate_image_forward<A, B>(xs: SetTree<A>, f: A → B, b: B, h: Mem(b, enumerate_tree(tree_image(f, xs)))): Mem(b, enumerate_tree(xs).map(f)) { enumerate_image(xs, f, b).mp(h) }
+theorem enumerate_image_forward<A, B>(
+    xs: SetTree<A>, f: A → B, b: B,
+    h: Mem(b, enumerate_tree(tree_image(f, xs))),
+): Mem(b, enumerate_tree(xs).map(f)) {
+    enumerate_image(xs, f, b).mp(h)
+}
 
-theorem enumerate_image_backward<A, B>(xs: SetTree<A>, f: A → B, b: B, h: Mem(b, enumerate_tree(xs).map(f))): Mem(b, enumerate_tree(tree_image(f, xs))) { enumerate_image(xs, f, b).mpr(h) }
+theorem enumerate_image_backward<A, B>(
+    xs: SetTree<A>, f: A → B, b: B,
+    h: Mem(b, enumerate_tree(xs).map(f)),
+): Mem(b, enumerate_tree(tree_image(f, xs))) {
+    enumerate_image(xs, f, b).mpr(h)
+}
 
-theorem tree_of_list_image<A, B>(xs: List<A>, f: A → B): TreeSame(tree_of_list(xs.map(f)), tree_image(f, tree_of_list(xs))) { λ(b: B) => tree_of_list_members(xs.map(f), b).trans(image_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), f, b).symm.trans(enumerate_image(tree_of_list(xs), f, b).symm)) }
+theorem tree_of_list_image<A, B>(xs: List<A>, f: A → B):
+    TreeSame(tree_of_list(xs.map(f)), tree_image(f, tree_of_list(xs)))
+{
+    λ(b: B) => tree_of_list_members(xs.map(f), b).trans(image_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), f, b).symm.trans(enumerate_image(tree_of_list(xs), f, b).symm))
+}
 
-theorem tree_of_list_union<A>(xs, ys: List<A>): TreeSame(tree_of_list(xs ++ ys), tree_union(tree_of_list(xs), tree_of_list(ys))) { λ(a: A) => tree_of_list_members(xs ++ ys, a).trans(append_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), enumerate_tree(tree_of_list(ys)), ys, list_round_trip(ys), a).symm) }
+theorem tree_of_list_union<A>(xs, ys: List<A>):
+    TreeSame(tree_of_list(xs ++ ys), tree_union(tree_of_list(xs), tree_of_list(ys)))
+{
+    λ(a: A) => tree_of_list_members(xs ++ ys, a).trans(append_same_members(enumerate_tree(tree_of_list(xs)), xs, list_round_trip(xs), enumerate_tree(tree_of_list(ys)), ys, list_round_trip(ys), a).symm)
+}

@@ -44,13 +44,13 @@ import x86::Std::List::{ List::drop, List::foldl, List::take, List::zip };
 record Run {
     at: ℕ,
     length: ℕ,
-    value: ℕ
+    value: ℕ,
 }
 
 // A register, by its place in `Observe::view`, and its value.
 record Change {
     place: ℕ,
-    value: ℕ
+    value: ℕ,
 }
 
 // What CPUID says in one register (EAX is 0) for a leaf and subleaf.
@@ -58,7 +58,7 @@ record Word {
     leaf: ℕ,
     subleaf: ℕ,
     reg: ℕ,
-    value: ℕ
+    value: ℕ,
 }
 
 // 4096 bytes of memory. `access` adds 4 if they can be read, 2 if written and 1 if executed. A byte
@@ -67,14 +67,14 @@ record Page {
     base: ℕ,
     access: ℕ,
     fill: ℕ,
-    runs: List<Run>
+    runs: List<Run>,
 }
 
 // Which chip ran the case, and the words of CPUID that say what it can do. No words stand for an
 // unknown list. The model then has all that the vendor may have.
 record Tested {
     chip: Chip,
-    leaves: List<Word>
+    leaves: List<Word>,
 }
 
 // What was loaded. `gpr` is in encoding order, and vector register `i` starts with number `i` of
@@ -91,7 +91,7 @@ record Loaded {
     x87: List<ℕ>,
     mask: List<ℕ>,
     vec: List<ℕ>,
-    pages: List<Page>
+    pages: List<Page>,
 }
 
 // Which registers were seen: bits of RFLAGS, MXCSR, bits of each vector register and how many of
@@ -102,7 +102,7 @@ record Scope {
     vecBits: ℕ,
     vecs: ℕ,
     bases: Bool,
-    masksAndX87: Bool
+    masksAndX87: Bool,
 }
 
 // What was seen. `stop` is empty at INT3. Otherwise it is the vector, with the error code of #GP
@@ -111,7 +111,7 @@ record Scope {
 record Seen {
     stop: List<ℕ>,
     regs: List<Change>,
-    memory: List<Run>
+    memory: List<Run>,
 }
 
 // Where a run of the model ended. `answers` are those left over.
@@ -119,7 +119,7 @@ record End {
     stop: List<ℕ>,
     regs: Regs,
     pages: List<Page>,
-    answers: List<ℕ>
+    answers: List<ℕ>,
 }
 
 // How to answer for a result that the manual leaves open: as the chip does, or with every bit
@@ -127,7 +127,7 @@ record End {
 inductive Fill {
     chip,
     zeros,
-    ones
+    ones,
 }
 
 namespace Tested {
@@ -136,16 +136,22 @@ namespace Tested {
     fn word(t: Tested, f: Feature) → ℕ {
         match List::find_opt(λ x => beq(x.leaf, f.leaf) && beq(x.subleaf, f.subleaf) && beq(x.reg, f.reg.position()), t.leaves) {
             Some(x) => x.value,
-            None => 0
+            None => 0,
         }
     }
 
     // Features that a chip of this vendor does not have, or that no tested case may rely on.
-    fn absent(t: Tested) → List<Feature> { [Feature::hypervisor, Feature::apx, Feature::avx10, Feature::avx10v2, Feature::fma4] ++ Feature::unknown ++ Feature::retired ++ t.vendor().foreign() }
+    fn absent(t: Tested) → List<Feature> {
+        [Feature::hypervisor, Feature::apx, Feature::avx10, Feature::avx10v2, Feature::fma4] ++ Feature::unknown ++ Feature::retired ++ t.vendor().foreign()
+    }
 
-    fn has(t: Tested, f: Feature) → Bool { if t.leaves.isEmpty() { ! t.absent().contains(f) } else { Bits::ofNat(32, t.word(f)).bit(f.bit) || t.vendor().chipFeatures().contains(f) } }
+    fn has(t: Tested, f: Feature) → Bool {
+        if t.leaves.isEmpty() { ! t.absent().contains(f) } else { Bits::ofNat(32, t.word(f)).bit(f.bit) || t.vendor().chipFeatures().contains(f) }
+    }
 
-    fn cpu(t: Tested) → CpuModel { CpuModel(vendor = t.vendor(), cpuid = λ _ _ => CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)), result = λ f n xs => t.chip.knownResult(f, n, xs).getD(bv(0, n)), lacksMsr = λ _ => true, features = t.has(), vmx = VmxSupport::absent) }
+    fn cpu(t: Tested) → CpuModel {
+        CpuModel(vendor = t.vendor(), cpuid = λ _ _ => CpuidResult(eax = bv(0, 32), ebx = bv(0, 32), ecx = bv(0, 32), edx = bv(0, 32)), result = λ f n xs => t.chip.knownResult(f, n, xs).getD(bv(0, n)), lacksMsr = λ _ => true, features = t.has(), vmx = VmxSupport::absent)
+    }
 
     fn profile(t: Tested) → Profile { t.vendor().profile().seenOn(t.chip) }
 }
@@ -156,7 +162,7 @@ namespace Page {
     fn byte(p: Page, a: ℕ) → ℕ {
         match List::find_opt(λ x => ble(x.at, a) && blt(a, x.at + x.length), p.runs) {
             Some(x) => (x.value / pow(256, a - x.at)) % 256,
-            None => p.fill
+            None => p.fill,
         }
     }
 
@@ -164,13 +170,16 @@ namespace Page {
     // little to do.
     fn slice(p: Page, a, length: ℕ) → ℕ {
         match List::find_opt(λ x => blt(a, x.at + x.length) && blt(x.at, a + length), p.runs) {
-            Some(x) => if ble(x.at, a) && ble(a + length, x.at + x.length) { (x.value / pow(256, a - x.at)) % pow(256, length) } else { List::foldl(λ v i => (v * 256) + p.byte(a + i), 0, List::range(length).reverse()) },
-            None => p.fill * ((pow(256, length) - 1) / 255)
+            Some(x) =>
+                if ble(x.at, a) && ble(a + length, x.at + x.length) { (x.value / pow(256, a - x.at)) % pow(256, length) } else { List::foldl(λ v i => (v * 256) + p.byte(a + i), 0, List::range(length).reverse()) },
+            None => p.fill * ((pow(256, length) - 1) / 255),
         }
     }
 
     // Write a run that lies in one page.
-    fn put(pages: List<Page>, x: Run) → List<Page> { List::map(λ p => if beq(p.base / 4096, x.at / 4096) { p with { runs = [x, ..p.runs] } } else { p }, pages) }
+    fn put(pages: List<Page>, x: Run) → List<Page> {
+        List::map(λ p => if beq(p.base / 4096, x.at / 4096) { p with { runs = [x, ..p.runs] } } else { p }, pages)
+    }
 
     // Whether these addresses follow one another in one page. Then their bytes are moved at once.
     fn together(loc: Loc) → Bool {
@@ -181,11 +190,13 @@ namespace Page {
     fn at(pages: List<Page>, a, length: ℕ) → ℕ {
         match find(pages, a) {
             Some(p) => p.slice(a, length),
-            None => 0
+            None => 0,
         }
     }
 
-    fn load(pages: List<Page>, loc: Loc) → ℕ { if together(loc) { at(pages, loc.headD(0), loc.length()) } else { List::foldl(λ v a => (v * 256) + at(pages, a, 1), 0, loc.reverse()) } }
+    fn load(pages: List<Page>, loc: Loc) → ℕ {
+        if together(loc) { at(pages, loc.headD(0), loc.length()) } else { List::foldl(λ v a => (v * 256) + at(pages, a, 1), 0, loc.reverse()) }
+    }
 
     fn store(pages: List<Page>, bytes: Bytes) → List<Page> {
         let loc := List::map(λ x => x.fst, bytes);
@@ -203,7 +214,8 @@ namespace Page {
     fn translate(pages: List<Page>, la: ℕ, a: Access) → Translation {
         match find(pages, la) {
             None => Translation::pageFault(PageFaultCause::notPresent),
-            Some(p) => if beq((p.access / permission(a)) % 2, 1) { Translation::ok(la) } else { Translation::pageFault(if beq(p.access, 0) { PageFaultCause::notPresent } else { PageFaultCause::permissions }) }
+            Some(p) =>
+                if beq((p.access / permission(a)) % 2, 1) { Translation::ok(la) } else { Translation::pageFault(if beq(p.access, 0) { PageFaultCause::notPresent } else { PageFaultCause::permissions }) },
         }
     }
 }
@@ -224,11 +236,14 @@ namespace Observe {
     fn view(s: Scope, r: Regs) → List<ℕ> {
         let vecs := List::map(λ n => r.vec.get(Bits::ofNat(5, n)).toNat() % pow(2, s.vecBits), List::range(s.vecs));
         let masks := List::map(λ n => r.mask.get(KReg(number = Bits::ofNat(3, n))).toNat(), List::range(8));
-        let x87 := List::map(λ n => r.x87.reg.get(Bits::ofNat(3, n)).toNat(), List::range(8)) ++ [r.x87.shortTags().toNat(), r.x87.statusWord().toNat(), r.x87.control.toBits().toNat(), r.x87.lastOpcode.toNat(), r.x87.lastIp.toNat(), r.x87.lastData.toNat()];
+        let x87 :=
+            List::map(λ n => r.x87.reg.get(Bits::ofNat(3, n)).toNat(), List::range(8)) ++ [r.x87.shortTags().toNat(), r.x87.statusWord().toNat(), r.x87.control.toBits().toNat(), r.x87.lastOpcode.toNat(), r.x87.lastIp.toNat(), r.x87.lastData.toNat()];
         List::map(λ n => r.gpr.get(Gpr::ofNumber(n)).toNat(), List::range(16)) ++ [r.rip.toNat(), (Regs::rflags(r) & Bits::ofNat(64, s.flags)).toNat(), if s.mxcsr { r.mxcsr.toBits().toNat() } else { 0 }, if s.bases { r.fs.base.toNat() } else { 0 }, if s.bases { r.gs.base.toNat() } else { 0 }] ++ vecs ++ (if s.masksAndX87 { masks ++ x87 } else { [] })
     }
 
-    fn faultCode(a: Access, cause: PageFaultCause) → ℕ { (if beq(cause, PageFaultCause::permissions) { 1 } else { 0 }) + (if a.stores() { 2 } else { 0 }) + (if a.isUser() { 4 } else { 0 }) + (if a.isFetch() { 16 } else { 0 }) }
+    fn faultCode(a: Access, cause: PageFaultCause) → ℕ {
+        (if beq(cause, PageFaultCause::permissions) { 1 } else { 0 }) + (if a.stores() { 2 } else { 0 }) + (if a.isUser() { 4 } else { 0 }) + (if a.isFetch() { 16 } else { 0 })
+    }
 
     fn stopOf(x: Exit) → List<ℕ> {
         match x {
@@ -236,11 +251,11 @@ namespace Observe {
                 stackFault(c) => [c.toBits().toNat()],
                 generalProtection(c) => [c.toBits().toNat()],
                 pageFault(la, a, cause) => [la.toNat(), faultCode(a, cause)],
-                _ => []
+                _ => [],
             }],
             stop(_) => [1000],
             resume => [1001],
-            stuck(_) => [1002]
+            stuck(_) => [1002],
         }
     }
 
@@ -248,13 +263,22 @@ namespace Observe {
         match (f, d) {
             (chip, _) => false,
             (_, free(_)) => t.vendor().profile().allows(d),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 
     // Answer the requests of `p`. `answers` settle what the chip may do either way, and then all
     // such answers are no or 0. `freed` says that an open result comes next.
-    fn drive(n: ℕ, t: Tested, f: Fill, freed: Bool, answers: List<ℕ>, pages: List<Page>, saved: Regs, p: Prog<Regs>) → End {
+    fn drive(
+        n: ℕ,
+        t: Tested,
+        f: Fill,
+        freed: Bool,
+        answers: List<ℕ>,
+        pages: List<Page>,
+        saved: Regs,
+        p: Prog<Regs>,
+    ) → End {
         match n generalizing (freed, answers, pages, saved, p) {
             0 => End(stop = [1003], regs = saved, pages = pages, answers = answers),
             m + 1 => match p {
@@ -264,19 +288,27 @@ namespace Observe {
                     any(b) => if freed {
                         drive(m, t, f, false, answers, pages, saved, k(match f {
                             ones => b,
-                            _ => 0
+                            _ => 0,
                         }))
-                    } else { drive(m, t, f, false, List::drop(1, answers), pages, saved, k(min(b, answers.headD(0)))) },
-                    choice(d) => if opens(t, f, d) { drive(m, t, f, true, answers, pages, saved, k(true)) } else {
+                    } else {
+                        drive(m, t, f, false, List::drop(1, answers), pages, saved, k(min(b, answers.headD(0))))
+                    },
+                    choice(d) => if opens(t, f, d) {
+                        drive(m, t, f, true, answers, pages, saved, k(true))
+                    } else {
                         match t.profile()(d) {
                             never => drive(m, t, f, false, answers, pages, saved, k(false)),
                             always => drive(m, t, f, false, answers, pages, saved, k(true)),
-                            may => drive(m, t, f, false, List::drop(1, answers), pages, saved, k(bne(answers.headD(0), 0)))
+                            may =>
+                                drive(m, t, f, false, List::drop(1, answers), pages, saved, k(bne(answers.headD(0), 0))),
                         }
                     },
-                    translate(la, a) => drive(m, t, f, freed, answers, pages, saved, k(Page::translate(pages, la.toNat(), a))),
-                    fetch(loc) => drive(m, t, f, freed, answers, pages, saved, k(Some(List::map(λ a => Bits::ofNat(8, Page::at(pages, a, 1)), loc)))),
-                    load(loc) => drive(m, t, f, freed, answers, pages, saved, k(Bits::ofNat(8 * loc.length(), Page::load(pages, loc)))),
+                    translate(la, a) =>
+                        drive(m, t, f, freed, answers, pages, saved, k(Page::translate(pages, la.toNat(), a))),
+                    fetch(loc) =>
+                        drive(m, t, f, freed, answers, pages, saved, k(Some(List::map(λ a => Bits::ofNat(8, Page::at(pages, a, 1)), loc)))),
+                    load(loc) =>
+                        drive(m, t, f, freed, answers, pages, saved, k(Bits::ofNat(8 * loc.length(), Page::load(pages, loc)))),
                     store(_, bytes) => drive(m, t, f, freed, answers, Page::store(pages, bytes), saved, k(())),
                     rmw(_, loc, g) => {
                         let old: loc.Value() := Bits::ofNat(8 * loc.length(), Page::load(pages, loc));
@@ -286,9 +318,9 @@ namespace Observe {
                     persist(g) => drive(m, t, f, freed, answers, pages, g(saved), k(())),
                     changeTlb(_) => drive(m, t, f, freed, answers, pages, saved, k(())),
                     // Nothing that a program under test may ask for.
-                    _ => End(stop = [1004], regs = saved, pages = pages, answers = answers)
-                }
-            }
+                    _ => End(stop = [1004], regs = saved, pages = pages, answers = answers),
+                },
+            },
         }
     }
 
@@ -300,17 +332,22 @@ namespace Observe {
                 let rip := e.regs.rip.toNat();
                 let trap := match Page::find(e.pages, rip) {
                     Some(p) => beq(p.access % 2, 1) && beq(p.byte(rip), 0xCC),
-                    None => false
+                    None => false,
                 };
-                if trap { e } else {
-                    let next := drive(5000, t, f, false, e.answers, e.pages, e.regs, Cycle::instructionCycle.run(t.cpu(), e.regs));
+                if trap {
+                    e
+                } else {
+                    let next :=
+                        drive(5000, t, f, false, e.answers, e.pages, e.regs, Cycle::instructionCycle.run(t.cpu(), e.regs));
                     if next.stop.isEmpty() { run(m, t, f, next) } else { next }
                 }
-            }
+            },
         }
     }
 
-    fn end(t: Tested, f: Fill, answers: List<ℕ>, l: Loaded) → End { run(200, t, f, End(stop = [], regs = start(l), pages = l.pages, answers = answers)) }
+    fn end(t: Tested, f: Fill, answers: List<ℕ>, l: Loaded) → End {
+        run(200, t, f, End(stop = [], regs = start(l), pages = l.pages, answers = answers))
+    }
 
     // The places where two lists differ, counted from `k`.
     fn differing(k: ℕ, xs, ys: List<ℕ>) → List<ℕ> {
@@ -318,12 +355,14 @@ namespace Observe {
             [] => if ys.isEmpty() { [] } else { [k] },
             [x, ..xs] => match ys {
                 [] => [k],
-                [y, ..ys] => if beq(x, y) { differing(k + 1, xs, ys) } else { [k, ..differing(k + 1, xs, ys)] }
-            }
+                [y, ..ys] => if beq(x, y) { differing(k + 1, xs, ys) } else { [k, ..differing(k + 1, xs, ys)] },
+            },
         }
     }
 
-    fn expected(s: Scope, l: Loaded, seen: Seen) → List<ℕ> { List::foldl(λ xs c => xs.set(c.place, c.value), view(s, start(l)), seen.regs) }
+    fn expected(s: Scope, l: Loaded, seen: Seen) → List<ℕ> {
+        List::foldl(λ xs c => xs.set(c.place, c.value), view(s, start(l)), seen.regs)
+    }
 
     // 2000 and on for each page that is not as these changes make it.
     fn strayPages(l: Loaded, after: List<Page>, memory: List<Run>) → List<ℕ> {
@@ -333,13 +372,19 @@ namespace Observe {
 
     // Where the model and the processor differ: 1000 for how they stop, the place of a register, or
     // 2000 and on for a page.
-    fn compare(s: Scope, l: Loaded, seen: Seen, e: End) → List<ℕ> { (if beq(e.stop, seen.stop) { [] } else { [1000] }) ++ differing(0, view(s, e.regs), expected(s, l, seen)) ++ strayPages(l, e.pages, seen.memory) }
+    fn compare(s: Scope, l: Loaded, seen: Seen, e: End) → List<ℕ> {
+        (if beq(e.stop, seen.stop) { [] } else { [1000] }) ++ differing(0, view(s, e.regs), expected(s, l, seen)) ++ strayPages(l, e.pages, seen.memory)
+    }
 
-    fn differences(t: Tested, s: Scope, answers: List<ℕ>, l: Loaded, seen: Seen) → List<ℕ> { compare(s, l, seen, end(t, Fill::chip, answers, l)) }
+    fn differences(t: Tested, s: Scope, answers: List<ℕ>, l: Loaded, seen: Seen) → List<ℕ> {
+        compare(s, l, seen, end(t, Fill::chip, answers, l))
+    }
 
     // The registers when every bit that the manual leaves open is clear, and then when each is set.
     // The bits that differ are the open ones.
-    fn open(t: Tested, s: Scope, answers: List<ℕ>, l: Loaded) → List<ℕ> { view(s, end(t, Fill::zeros, answers, l).regs) ++ view(s, end(t, Fill::ones, answers, l).regs) }
+    fn open(t: Tested, s: Scope, answers: List<ℕ>, l: Loaded) → List<ℕ> {
+        view(s, end(t, Fill::zeros, answers, l).regs) ++ view(s, end(t, Fill::ones, answers, l).regs)
+    }
 
     // The kinds of fault that x86-hol tells apart: 1 to 3 for a page fault on a fetch, load or store,
     // 4 for #DE, 5 for #GP and 6 for #UD or #XM. 0 is INT3.
@@ -349,17 +394,32 @@ namespace Observe {
             [vector, ..details] => if beq(vector, 14) {
                 let code := details.getD(1, 0);
                 if ble(16, code) { 1 } else if beq((code / 2) % 2, 1) { 3 } else { 2 }
-            } else if beq(vector, 0) { 4 } else if beq(vector, 13) { 5 } else if beq(vector, 6) || beq(vector, 19) { 6 } else { vector + 100 }
+            } else if beq(vector, 0) {
+                4
+            } else if beq(vector, 13) {
+                5
+            } else if beq(vector, 6) || beq(vector, 19) {
+                6
+            } else {
+                vector + 100
+            },
         }
     }
 
     // As `differences`, where only the kind of the fault, MXCSR and memory were recorded. No number
     // for MXCSR says that it was not.
-    fn faultDifferences(t: Tested, answers: List<ℕ>, l: Loaded, kind: ℕ, mxcsr: Option<ℕ>, memory: List<Run>) → List<ℕ> {
+    fn faultDifferences(
+        t: Tested,
+        answers: List<ℕ>,
+        l: Loaded,
+        kind: ℕ,
+        mxcsr: Option<ℕ>,
+        memory: List<Run>,
+    ) → List<ℕ> {
         let e := end(t, Fill::chip, answers, l);
         (if beq(faultKind(e.stop), kind) { [] } else { [1000] }) ++ (match mxcsr {
             Some(x) => if beq(e.regs.mxcsr.toBits().toNat(), x) { [] } else { [18] },
-            None => []
+            None => [],
         }) ++ strayPages(l, e.pages, memory)
     }
 }

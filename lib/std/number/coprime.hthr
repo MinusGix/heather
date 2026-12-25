@@ -11,8 +11,8 @@ namespace Coprime {
     theorem of_multiples({ g, q, r: ℕ }, pos: 0 < g, greatest: gcd(g * q, g * r) = g): Coprime(q, r) {
         Nat::mul_cancel(pos, calc {
             g * gcd(q, r) = gcd(g * q, g * r) := gcd_mul(g, q, r),
-            = g := greatest,
-            = g * 1 := by ring,
+            _ = g := greatest,
+            _ = g * 1 := by ring,
         })
     }
 

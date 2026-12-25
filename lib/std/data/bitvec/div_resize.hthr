@@ -16,20 +16,35 @@ namespace BitVec {
         J(λ(v: ℕ, h: n + k = v) => all_ones(n := v).resize(n) = all_ones, resize_truncate(n, k, all_ones).trans(low_bits_repeat_bit(n, true, k)), le_add(n, m, fits))
     }
 
-    theorem zero_of_toNat({ n: ℕ }, x: BitVec(n), h: x.toNat() = 0): x = zero { toNat_inj(x, zero, nchain(h, nflip(toNat_zero(n)))) }
+    theorem zero_of_toNat({ n: ℕ }, x: BitVec(n), h: x.toNat() = 0): x = zero {
+        toNat_inj(x, zero, nchain(h, nflip(toNat_zero(n))))
+    }
 
-    theorem resize_zero_of_toNat({ n: ℕ }, x: BitVec(n), m: ℕ, h: x.toNat() = 0): x.resize(m) = zero { map_eq(λ(v: ℕ) => ofNat(v, n := m), x.toNat(), 0, h).trans(ofNat_zero(m)) }
+    theorem resize_zero_of_toNat({ n: ℕ }, x: BitVec(n), m: ℕ, h: x.toNat() = 0): x.resize(m) = zero {
+        map_eq(λ(v: ℕ) => ofNat(v, n := m), x.toNat(), 0, h).trans(ofNat_zero(m))
+    }
 
-    theorem resize_value(n, m: ℕ, x: BitVec(m), y: BitVec(n), e: x.toNat() = y.toNat()): x.resize(n) = y { map_eq(λ(v: ℕ) => ofNat(v, n := n), x.toNat(), y.toNat(), e).trans(ofNat_toNat(y)) }
+    theorem resize_value(n, m: ℕ, x: BitVec(m), y: BitVec(n), e: x.toNat() = y.toNat()): x.resize(n) = y {
+        map_eq(λ(v: ℕ) => ofNat(v, n := n), x.toNat(), y.toNat(), e).trans(ofNat_toNat(y))
+    }
 
-    theorem resize_urem(n, m: ℕ, fits: n <= m, x, y: BitVec(n)): x.resize(m).urem(y.resize(m)).resize(n) = x.urem(y) { resize_value(n, m, x.resize(m).urem(y.resize(m)), x.urem(y), nchain(toNat_urem(x.resize(m), y.resize(m)), nchain(cong_args(mod, resize_toNat(n, m, fits, x), resize_toNat(n, m, fits, y)), nflip(toNat_urem(x, y))))) }
+    theorem resize_urem(n, m: ℕ, fits: n <= m, x, y: BitVec(n)): x.resize(m).urem(y.resize(m)).resize(n) = x.urem(y) {
+        resize_value(n, m, x.resize(m).urem(y.resize(m)), x.urem(y), nchain(toNat_urem(x.resize(m), y.resize(m)), nchain(cong_args(mod, resize_toNat(n, m, fits, x), resize_toNat(n, m, fits, y)), nflip(toNat_urem(x, y)))))
+    }
 
-    theorem resize_udiv_pos(n, m: ℕ, fits: n <= m, x, y: BitVec(n), p: 0 < y.toNat()): x.resize(m).udiv(y.resize(m)).resize(n) = x.udiv(y) {
+    theorem resize_udiv_pos(
+        n, m: ℕ,
+        fits: n <= m,
+        x, y: BitVec(n),
+        p: 0 < y.toNat(),
+    ): x.resize(m).udiv(y.resize(m)).resize(n) = x.udiv(y) {
         let q := lt_cast(0, 0, y.toNat(), y.resize(m).toNat(), Refl(), nflip(resize_toNat(n, m, fits, y)), p);
         resize_value(n, m, x.resize(m).udiv(y.resize(m)), x.udiv(y), nchain(toNat_udiv(x.resize(m), y.resize(m), q), nchain(cong_args(div, resize_toNat(n, m, fits, x), resize_toNat(n, m, fits, y)), nflip(toNat_udiv(x, y, p)))))
     }
 
-    theorem quotient_zero({ n: ℕ }, x, y: BitVec(n), h: y.toNat() = 0): x.udiv(y) = all_ones { map_eq(λ(d: BitVec(n)) => x.udiv(d), y, zero, zero_of_toNat(y, h)).trans(udiv_zero(x)) }
+    theorem quotient_zero({ n: ℕ }, x, y: BitVec(n), h: y.toNat() = 0): x.udiv(y) = all_ones {
+        map_eq(λ(d: BitVec(n)) => x.udiv(d), y, zero, zero_of_toNat(y, h)).trans(udiv_zero(x))
+    }
 
     theorem resize_udiv(n, m: ℕ, fits: n <= m, x, y: BitVec(n)): x.resize(m).udiv(y.resize(m)).resize(n) = x.udiv(y) {
         match lt_or_ge(0, y.toNat()) {
@@ -42,7 +57,9 @@ namespace BitVec {
         }
     }
 
-    theorem urem_of_toNat_one({ n: ℕ }, a, d: BitVec(n), h: d.toNat() = 1): a.urem(d) = zero { zero_of_toNat(a.urem(d), nchain(toNat_urem(a, d), nchain(nunder(mod(a.toNat()), h), mod_one(a.toNat())))) }
+    theorem urem_of_toNat_one({ n: ℕ }, a, d: BitVec(n), h: d.toNat() = 1): a.urem(d) = zero {
+        zero_of_toNat(a.urem(d), nchain(toNat_urem(a, d), nchain(nunder(mod(a.toNat()), h), mod_one(a.toNat()))))
+    }
 }
 
 namespace BitVec {
@@ -60,9 +77,15 @@ namespace BitVec {
         }
     }
 
-    theorem udiv_of_toNat_one({ n: ℕ }, a, d: BitVec(n), h: d.toNat() = 1): a.udiv(d) = a { toNat_inj(a.udiv(d), a, nchain(toNat_udiv(a, d, lt_cast(0, 0, 1, d.toNat(), Refl(), nflip(h), le_refl(1))), nchain(nunder(div(a.toNat()), h), div_one(a.toNat())))) }
+    theorem udiv_of_toNat_one({ n: ℕ }, a, d: BitVec(n), h: d.toNat() = 1): a.udiv(d) = a {
+        toNat_inj(a.udiv(d), a, nchain(toNat_udiv(a, d, lt_cast(0, 0, 1, d.toNat(), Refl(), nflip(h), le_refl(1))), nchain(nunder(div(a.toNat()), h), div_one(a.toNat()))))
+    }
 
-    theorem udiv_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.toNat() < d.toNat()): a.udiv(d) = zero { zero_of_toNat(a.udiv(d), nchain(toNat_udiv(a, d, bv_pos(a.toNat(), d.toNat(), h)), div_of_lt(a.toNat(), d.toNat(), h))) }
+    theorem udiv_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.toNat() < d.toNat()): a.udiv(d) = zero {
+        zero_of_toNat(a.udiv(d), nchain(toNat_udiv(a, d, bv_pos(a.toNat(), d.toNat(), h)), div_of_lt(a.toNat(), d.toNat(), h)))
+    }
 
-    theorem urem_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.toNat() < d.toNat()): a.urem(d) = a { toNat_inj(a.urem(d), a, nchain(toNat_urem(a, d), mod_of_lt(a.toNat(), d.toNat(), h))) }
+    theorem urem_of_lt({ n: ℕ }, a, d: BitVec(n), h: a.toNat() < d.toNat()): a.urem(d) = a {
+        toNat_inj(a.urem(d), a, nchain(toNat_urem(a, d), mod_of_lt(a.toNat(), d.toNat(), h)))
+    }
 }

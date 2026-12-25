@@ -4,12 +4,18 @@ import self::within;
 import std::data::list::equal;
 
 // # What a grep prints
+
 fn Pattern::grep(p: Pattern, text: Text) → List<Text> { p.in_line().wanted(text) }
 
 // Every line with the pattern in it, and no other.
-theorem Pattern::grep_iff(p: Pattern, text, line: Text): line ∈ p.grep(text) ↔ line ∈ text.lines() ∧ p.Within(letters(line)) { Mem::filter.trans(iff_and_congr(Iff::refl, p.in_line_iff(letters(line)))) }
+theorem Pattern::grep_iff(p: Pattern, text, line: Text):
+    line ∈ p.grep(text) ↔ line ∈ text.lines() ∧ p.Within(letters(line))
+{
+    Mem::filter.trans(iff_and_congr(Iff::refl, p.in_line_iff(letters(line))))
+}
 
 // # How many there are
+
 // `grep -c`, with a table for the pattern.
 fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut from: u64 := 0;
@@ -26,9 +32,13 @@ fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u6
     count
 }
 
-theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d), start: u64, first: start.toNat() = t.width, xs: Text, n: u64, fits: n.toNat() <= xs.len()):
-    (count_lines(t.class, t.next, start, xs, n, fits)).toNat() = d.wanted(xs.take(n.toNat())).len()
-{
+theorem count_lines_is<S>(
+    { t: ByteTable }, { d: Dfa<S> },
+    right: t.Searches(d),
+    start: u64,
+    first: start.toNat() = t.width,
+    xs: Text, n: u64, fits: n.toNat() <= xs.len(),
+): count_lines(t.class, t.next, start, xs, n, fits).toNat() = d.wanted(xs.take(n.toNat())).len() {
     rw(count_lines);
     apply Loop::repeat_rule(count_lines::loop(t.class, t.next, start, xs, n, fits), Refl(),
         λ(p: (from: u64, count: u64)) => p.from.toNat() <= n.toNat() ∧ p.count.toNat() <= p.from.toNat() ∧ p.count.toNat() + d.wanted(xs.window(p.from.toNat(), n.toNat())).len() = d.wanted(xs.take(n.toNat())).len(),
@@ -40,7 +50,7 @@ theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d),
         have next := next_line(right, start, first, xs, n, p.from, fits, inside, by omega);
         rw(next) in total;
         if found: _ {
-            have one: p.count.toNat() + (d.wanted(xs.window((find_line(t.class, t.next, start, xs, n, p.from, fits)).toNat(), n.toNat())).len() + 1) = d.wanted(xs.take(n.toNat())).len() := {
+            have one: p.count.toNat() + (d.wanted(xs.window(find_line(t.class, t.next, start, xs, n, p.from, fits).toNat(), n.toNat())).len() + 1) = d.wanted(xs.take(n.toNat())).len() := {
                 rw(-total);
                 if same: _ { false_elim(by omega) } else { by omega }
             };
@@ -61,6 +71,7 @@ theorem count_lines_is<S>({ t: ByteTable }, { d: Dfa<S> }, right: t.Searches(d),
 }
 
 // # From a pattern
+
 namespace Pattern {
     // The search also has to see a newline.
     fn or_newline(p: Pattern) → Pattern { Alt(Plain(Regex::Range(10, 10)), p) }
@@ -68,7 +79,9 @@ namespace Pattern {
     fn first_letters(p: Pattern) → List<ℕ> { [0, ..p.or_newline().cuts()].filter(λ c => c < 256) }
 
     // The table for a search. `None` if it doesn't fit into numbers of 16 bits.
-    fn found_table(p: Pattern) → Option<ByteTable> { p.in_line().search().table([None, Some(p.in_line().start)], p.or_newline().alike, p.first_letters()) }
+    fn found_table(p: Pattern) → Option<ByteTable> {
+        p.in_line().search().table([None, Some(p.in_line().start)], p.or_newline().alike, p.first_letters())
+    }
 
     fn has_table(p: Pattern) → Bool {
         match p.found_table() {
@@ -100,7 +113,13 @@ namespace Pattern {
     }
 
     // `again` is `p` or nothing.
-    theorem read_follows(p: Pattern, { again: List<Pattern> }, new: ∀ q ∈ again, q = p, { o: Open }, fine: p.Follows(Some(o)), d: ℕ): p.Follows(Some(o.read(again, d))) {
+    theorem read_follows(
+        p: Pattern, { again: List<Pattern> },
+        new: ∀ q ∈ again, q = p,
+        { o: Open },
+        fine: p.Follows(Some(o)),
+        d: ℕ,
+    ): p.Follows(Some(o.read(again, d))) {
         λ q m c e like => match Mem::append.mp(once_iff.mp(m)) {
             Inl(m) => {
                 rw(new(q, m));
@@ -113,12 +132,20 @@ namespace Pattern {
         }
     }
 
-    theorem read_alike(p: Pattern, { again: List<Pattern> }, new: ∀ q ∈ again, q = p, { o: Open }, fine: p.Follows(Some(o)), { c, e: ℕ }, like: p.alike(c, e)): o.read(again, c) = o.read(again, e) {
+    theorem read_alike(
+        p: Pattern, { again: List<Pattern> },
+        new: ∀ q ∈ again, q = p,
+        { o: Open },
+        fine: p.Follows(Some(o)),
+        { c, e: ℕ },
+        like: p.alike(c, e),
+    ): o.read(again, c) = o.read(again, e) {
         have after := p.read_follows(new, fine, c);
-        have moved: o.paths.map(λ q => q.next(o.behind, Some(c))) = o.paths.map(λ q => q.next(o.behind, Some(e))) := map_cong_mem(o.paths, _, _, λ q m => q.next_alike(fine(q, m, c, e, like)));
+        have moved: o.paths.map(λ q => q.next(o.behind, Some(c))) = o.paths.map(λ q => q.next(o.behind, Some(e))) :=
+            map_cong_mem(o.paths, _, _, λ q m => q.next_alike(fine(q, m, c, e, like)));
         rw(Open::read, List::flat_map) in after;
         rw(Open::read, List::flat_map, -moved);
-        let paths := once(again ++ (o.paths.map(λ q => q.next(o.behind, Some(c)))).flatten());
+        let paths := once(again ++ o.paths.map(λ q => q.next(o.behind, Some(c))).flatten());
         have side: paths.any(looks) → Side::of(c) = Side::of(e) := λ some => {
             let ⟨q, m, looks⟩ := List::any_iff.mp(some);
             q.looks_alike(looks, after(q, m, c, e, like))
@@ -127,15 +154,21 @@ namespace Pattern {
         if some: paths.any(looks) {
             rw(side(some));
             Refl()
-        } else { Refl() }
+        } else {
+            Refl()
+        }
     }
 
-    theorem follow_tells(p: Pattern, again: List<Pattern>, start: Open, new: ∀ q ∈ again, q = p): Dfa::Tells(follow(again, start), p.alike, p.Follows) {
+    theorem follow_tells(
+        p: Pattern, again: List<Pattern>, start: Open,
+        new: ∀ q ∈ again, q = p,
+    ): Dfa::Tells(follow(again, start), p.alike, p.Follows) {
         Dfa::Tells {
             next: λ s d fine => match s {
                 None => (),
                 Some(o) => {
-                    have step: (follow(again, start)).step(Some(o), d) = if o.done(Some(d)) { None } else { Some(o.read(again, d)) } := Refl();
+                    have step: follow(again, start).step(Some(o), d) = if o.done(Some(d)) { None } else { Some(o.read(again, d)) } :=
+                        Refl();
                     rw(step);
                     if o.done(Some(d)) { () } else { p.read_follows(new, fine, d) }
                 },
@@ -143,8 +176,10 @@ namespace Pattern {
             same: λ s c e fine like => match s {
                 None => Refl(),
                 Some(o) => {
-                    have step: ∀ d: ℕ, (follow(again, start)).step(Some(o), d) = if o.done(Some(d)) { None } else { Some(o.read(again, d)) } := λ _ => Refl();
-                    have done: o.done(Some(c)) = o.done(Some(e)) := any_same(o.paths, λ q m => q.stays_alike(fine(q, m, c, e, like)));
+                    have step: ∀ d: ℕ, follow(again, start).step(Some(o), d) = if o.done(Some(d)) { None } else { Some(o.read(again, d)) } :=
+                        λ _ => Refl();
+                    have done: o.done(Some(c)) = o.done(Some(e)) :=
+                        any_same(o.paths, λ q m => q.stays_alike(fine(q, m, c, e, like)));
                     rw(step(c), step(e), done, p.read_alike(new, fine, like));
                     Refl()
                 },
@@ -160,9 +195,12 @@ namespace Pattern {
     }
 
     // Of two letters that are alike to it, both are a newline or none.
-    theorem newline_alike(p: Pattern, { c, e: ℕ }, like: p.or_newline().alike(c, e)): (c = 10 ↔ e = 10) ∧ p.alike(c, e) {
+    theorem newline_alike(
+        p: Pattern, { c, e: ℕ },
+        like: p.or_newline().alike(c, e),
+    ): (c = 10 ↔ e = 10) ∧ p.alike(c, e) {
         have ⟨ten, like⟩ := Bool::and_true_iff(_, _).mp(like);
-        have same: Regex::in_range(10, 10, c) = Regex::in_range(10, 10, e) := (Regex::same_bit_iff(_, _)).mp(ten);
+        have same: Regex::in_range(10, 10, c) = Regex::in_range(10, 10, e) := Regex::same_bit_iff(_, _).mp(ten);
         ⟨⟨λ ten => only_ten(by rw(-same, ten)), λ ten => only_ten(by rw(same, ten))⟩, like⟩
     }
 
@@ -181,29 +219,42 @@ namespace Pattern {
             Inl(same) => same,
             Inr(none) => match none {},
         });
-        have line := tells_search(tells.finer(λ c e like => (p.newline_alike(like)).right), p.follows_start(Nothing), λ c e like => (p.newline_alike(like)).left);
+        have line :=
+            tells_search(tells.finer(λ c e like => p.newline_alike(like).right), p.follows_start(Nothing), λ c e like => p.newline_alike(like).left);
         rw(has_table) in has;
         rw(table);
         match found: p.found_table() {
             None => by ground(has),
             Some(t) => {
-                p.in_line().search().table_is([None, Some(p.in_line().start)], line, p.line_kinds, λ s m => match m {
-                    Inl(same) => {
-                        rw(same);
-                        ()
+                p.in_line().search().table_is(
+                    [None, Some(p.in_line().start)],
+                    line,
+                    p.line_kinds,
+                    λ s m => match m {
+                        Inl(same) => {
+                            rw(same);
+                            ()
+                        },
+                        Inr(Inl(same)) => {
+                            rw(same);
+                            p.follows_start(Nothing)
+                        },
+                        Inr(Inr(none)) => match none {},
                     },
-                    Inr(Inl(same)) => {
-                        rw(same);
-                        p.follows_start(Nothing)
-                    },
-                    Inr(Inr(none)) => match none {},
-                }, found)
+                    found,
+                )
             },
         }
     }
 
     // For a program that counts the lines with `p` in them.
-    theorem count_is(p: Pattern, has: p.has_table(), start: u64, first: start.toNat() = p.table().width, xs: Text, n: u64, fits: n.toNat() <= xs.len()):
-        (count_lines(p.table().class, p.table().next, start, xs, n, fits)).toNat() = p.grep(xs.take(n.toNat())).len()
-    { count_lines_is(p.table_searches(has), start, first, xs, n, fits) }
+    theorem count_is(
+        p: Pattern,
+        has: p.has_table(),
+        start: u64,
+        first: start.toNat() = p.table().width,
+        xs: Text, n: u64, fits: n.toNat() <= xs.len(),
+    ): count_lines(p.table().class, p.table().next, start, xs, n, fits).toNat() = p.grep(xs.take(n.toNat())).len() {
+        count_lines_is(p.table_searches(has), start, first, xs, n, fits)
+    }
 }

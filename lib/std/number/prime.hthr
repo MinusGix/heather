@@ -15,8 +15,12 @@ struct Prime(p: ℕ) {
 // The least number from `d` on that divides `n`. It looks no further than the square
 // root: with two factors from `d` on, `n` is at least `d * d`.
 fn factor_from(n, d: ℕ) → ℕ decreases n + 1 - d {
-    if n < d * d { n } else {
-        if n % d = 0 { d } else {
+    if n < d * d {
+        n
+    } else {
+        if n % d = 0 {
+            d
+        } else {
             have more: d <= d * d := Nat::le_square(d);
             factor_from(n, d + 1)
         }
@@ -46,7 +50,12 @@ struct LeastFactor(p, n: ℕ) {
 }
 
 // If `d * k = n < b * b`, then `d` and `k` can't both be `b` or more.
-theorem least_factor_self({ n, b: ℕ }, large: 2 <= n, short: n < b * b, tried: ∀ d: ℕ, 2 <= d → d ∣ n → b <= d): LeastFactor(n, n) {
+theorem least_factor_self(
+    { n, b: ℕ },
+    large: 2 <= n,
+    short: n < b * b,
+    tried: ∀ d: ℕ, 2 <= d → d ∣ n → b <= d,
+): LeastFactor(n, n) {
     ⟨large, Divides::refl(n), λ d from_two h => le_of_not_lt(d, n, λ less => {
         have ⟨k, more, hk⟩ := Divides::cofactor(h, less);
         have swap: d * k = k * d := by ring;
@@ -55,7 +64,12 @@ theorem least_factor_self({ n, b: ℕ }, large: 2 <= n, short: n < b * b, tried:
     })⟩
 }
 
-theorem factor_from_least(gap, n, b: ℕ, room: n < b + gap, large: 2 <= n, start: 2 <= b, tried: ∀ d: ℕ, 2 <= d → d ∣ n → b <= d): LeastFactor(factor_from(n, b), n) {
+theorem factor_from_least(
+    gap, n, b: ℕ,
+    room: n < b + gap,
+    large: 2 <= n, start: 2 <= b,
+    tried: ∀ d: ℕ, 2 <= d → d ∣ n → b <= d,
+): LeastFactor(factor_from(n, b), n) {
     match gap {
         0 => {
             have square: b <= b * b := Nat::le_square(b);
@@ -110,9 +124,9 @@ theorem least_factor_least({ n: ℕ }, large: 2 <= n): LeastFactor(least_factor(
     factor_from_least(n, n, 2, by omega, large, le_refl(2), λ d from_two h => from_two)
 }
 
-theorem least_factor_prime({ n: ℕ }, large: 2 <= n): Prime(least_factor(n)) { (least_factor_least(large)).prime }
+theorem least_factor_prime({ n: ℕ }, large: 2 <= n): Prime(least_factor(n)) { least_factor_least(large).prime }
 
-theorem least_factor_divides({ n: ℕ }, large: 2 <= n): least_factor(n) ∣ n { (least_factor_least(large)).divides }
+theorem least_factor_divides({ n: ℕ }, large: 2 <= n): least_factor(n) ∣ n { least_factor_least(large).divides }
 
 // A number that isn't its own least factor has another one, which is no smaller.
 theorem LeastFactor::square({ p, n: ℕ }, h: LeastFactor(p, n), pos: 0 < n, other: ¬(p = n)): p * p <= n {
@@ -127,29 +141,33 @@ theorem LeastFactor::square({ p, n: ℕ }, h: LeastFactor(p, n), pos: 0 < n, oth
 fn is_prime(n: ℕ) → Bool { 2 <= n && least_factor(n) = n }
 
 theorem Prime::test(n: ℕ): is_prime(n) ↔ Prime(n) {
-    ⟨λ h => {
-        have parts: 2 <= n ∧ least_factor(n) = n := Condition::yes(Condition::and(Nat::le_decide, Nat::eq_decide), h);
-        let ⟨large, own⟩ := parts;
-        have prime: Prime(least_factor(n)) := least_factor_prime(large);
-        rw(own) in prime;
-        prime
-    }, λ h => {
-        have own: least_factor(n) = n := match h.only(least_factor(n), least_factor_divides(h.large)) {
-            Inl(one) => {
-                have large: 2 <= least_factor(n) := (least_factor_least(h.large)).large;
-                by omega
-            },
-            Inr(same) => same,
-        };
-        have both: 2 <= n ∧ least_factor(n) = n := ⟨h.large, own⟩;
-        decide_bit_of(Condition::and(Nat::le_decide, Nat::eq_decide), both)
-    }⟩
+    ⟨
+        λ h => {
+            have parts: 2 <= n ∧ least_factor(n) = n :=
+                Condition::yes(Condition::and(Nat::le_decide, Nat::eq_decide), h);
+            let ⟨large, own⟩ := parts;
+            have prime: Prime(least_factor(n)) := least_factor_prime(large);
+            rw(own) in prime;
+            prime
+        },
+        λ h => {
+            have own: least_factor(n) = n := match h.only(least_factor(n), least_factor_divides(h.large)) {
+                Inl(one) => {
+                    have large: 2 <= least_factor(n) := least_factor_least(h.large).large;
+                    by omega
+                },
+                Inr(same) => same,
+            };
+            have both: 2 <= n ∧ least_factor(n) = n := ⟨h.large, own⟩;
+            decide_bit_of(Condition::and(Nat::le_decide, Nat::eq_decide), both)
+        },
+    ⟩
 }
 
-theorem Prime::by_test({ p: ℕ }, h: is_prime(p)): Prime(p) { (Prime::test(p)).mp(h) }
+theorem Prime::by_test({ p: ℕ }, h: is_prime(p)): Prime(p) { Prime::test(p).mp(h) }
 
 theorem Prime::not_by_test({ n: ℕ }, h: is_prime(n) = false): ¬Prime(n) {
-    λ prime => impossible_tf(Eq::trans((Prime::test(n)).mpr(prime), h))
+    λ prime => impossible_tf(Eq::trans(Prime::test(n).mpr(prime), h))
 }
 
 theorem ninety_seven: Prime(97) { Prime::by_test(Refl()) }

@@ -21,22 +21,27 @@ fn in_pages(log: List<Ask>) → List<Ask> {
         [] => [],
         [a, .._] with (rest) => match a {
             took(n) => took_pages(n) ++ rest,
-            gave(n) => gave_pages(n) ++ rest
-        }
+            gave(n) => gave_pages(n) ++ rest,
+        },
     }
 }
 
 // 700 words need two pages. Two blocks of 700 words at one time need four, and one after the
 // other two.
-theorem two_blocks: new_pages(λ _ => 0, in_pages([Ask::took(700), Ask::took(700)])) = 4 ∧ new_pages(λ _ => 0, in_pages([Ask::took(700), Ask::gave(700), Ask::took(700)])) = 2 { ⟨Refl(), Refl()⟩ }
+theorem two_blocks:
+    new_pages(λ _ => 0, in_pages([Ask::took(700), Ask::took(700)])) = 4
+        ∧ new_pages(λ _ => 0, in_pages([Ask::took(700), Ask::gave(700), Ask::took(700)])) = 2
+{
+    ⟨Refl(), Refl()⟩
+}
 
 theorem in_pages_both(log, more: List<Ask>): in_pages(more ++ log) = in_pages(more) ++ in_pages(log) {
     match more {
         [] => Refl(),
         [a, ..more] with (ih) => match a {
             took(n) => Eq::trans(cong(took_pages(n).append(), _, _, ih), append_assoc(_, _, _)),
-            gave(n) => Eq::trans(cong(gave_pages(n).append(), _, _, ih), append_assoc(_, _, _))
-        }
+            gave(n) => Eq::trans(cong(gave_pages(n).append(), _, _, ih), append_assoc(_, _, _)),
+        },
     }
 }
 
@@ -46,15 +51,15 @@ fn large(log: List<Ask>) → Bool {
         [] => false,
         [a, .._] with (before) => match a {
             took(n) => ! leb(n, 512) || before,
-            gave(_) => before
-        }
+            gave(_) => before,
+        },
     }
 }
 
 theorem or_on(b: Bool): (b || true) = true {
     match b {
         true => Refl(),
-        false => Refl()
+        false => Refl(),
     }
 }
 
@@ -63,30 +68,44 @@ theorem large_longer(log, more: List<Ask>, is: large(log)): large(more ++ log) {
         [] => is,
         [a, ..more] with (ih) => match a {
             took(n) => cong(λ(b: Bool) => ! leb(n, 512) || b, _, _, ih).trans(or_on(_)),
-            gave(_) => ih
-        }
+            gave(_) => ih,
+        },
     }
 }
 
-theorem large_first(n: ℕ, log: List<Ask>, more: 512 < n): large([Ask::took(n), ..log]) { cong(λ(b: Bool) => ! b || large(log), _, _, leb_false(n, 512, more)) }
+theorem large_first(n: ℕ, log: List<Ask>, more: 512 < n): large([Ask::took(n), ..log]) {
+    cong(λ(b: Bool) => ! b || large(log), _, _, leb_false(n, 512, more))
+}
 
 // # `k` pages at once
+
 fn with_more(k: ℕ, log: List<Ask>) → List<Ask> { times(k, Ask::took(512)) ++ log }
 
 theorem and_one({ x, y, k: ℕ }, before: x = y + k): x + 1 = y + Succ(k) { by omega }
 
 theorem as_before(n: ℕ): n = n + 0 { by omega }
 
-theorem took_more(log: List<Ask>): ∀ k: ℕ, took_of(with_more(k, log), 16) = took_of(log, 16) + k ∧ gave_of(with_more(k, log), 16) = gave_of(log, 16) {
+theorem took_more(log: List<Ask>):
+    ∀ k: ℕ, took_of(with_more(k, log), 16) = took_of(log, 16) + k ∧ gave_of(with_more(k, log), 16) = gave_of(log, 16)
+{
     λ k => match k {
         0 => ⟨as_before(_), Refl()⟩,
-        k + 1 with (ih) => ⟨and_one(ih.left), ih.right⟩
+        k + 1 with (ih) => ⟨and_one(ih.left), ih.right⟩,
     }
 }
 
-theorem most_so({ t, g, t2, g2, k, m: ℕ }, took: t2 = t + k, gave: g2 = g, most: t2 + 1 - g2 <= m): t + Succ(k) - g <= m { by omega }
+theorem most_so(
+    { t, g, t2, g2, k, m: ℕ },
+    took: t2 = t + k,
+    gave: g2 = g,
+    most: t2 + 1 - g2 <= m,
+): t + Succ(k) - g <= m {
+    by omega
+}
 
-theorem most_with(log: List<Ask>, k: ℕ): took_of(log, 16) + Succ(k) - gave_of(log, 16) <= most(with_more(Succ(k), log), 16) {
+theorem most_with(log: List<Ask>, k: ℕ):
+    took_of(log, 16) + Succ(k) - gave_of(log, 16) <= most(with_more(Succ(k), log), 16)
+{
     have ⟨took, gave⟩ := took_more(log, k);
     have last: took_of(with_more(k, log), 16) + 1 - gave_of(with_more(k, log), 16) <= most(with_more(Succ(k), log), 16) := {
         rw(most_same(with_more(k, log), Refl()));
@@ -98,7 +117,7 @@ theorem most_with(log: List<Ask>, k: ℕ): took_of(log, 16) + Succ(k) - gave_of(
 theorem most_longer(c: ℕ, log, more: List<Ask>): most(log, c) <= most(more ++ log, c) {
     match more {
         [] => le_refl(_),
-        [a, ..more] with (ih) => le_trans(_, _, _, ih, most_more(a, more ++ log, c))
+        [a, ..more] with (ih) => le_trans(_, _, _, ih, most_more(a, more ++ log, c)),
     }
 }
 
@@ -108,16 +127,38 @@ theorem page_each(n: ℕ): pages_for(16, n) = n ∧ mul(per_page(16), n) = n {
     ⟨one, mul_left_one(n)⟩
 }
 
-theorem pages_enough({ p, p0, f0, g, t, z, k, m, q: ℕ }, blocks: p + f0 + g = p0 + z + t, none: z = 0, most: t + k - g <= m, needs: q = m - f0): p + k <= p0 + q { by omega }
+theorem pages_enough(
+    { p, p0, f0, g, t, z, k, m, q: ℕ },
+    blocks: p + f0 + g = p0 + z + t,
+    none: z = 0,
+    most: t + k - g <= m,
+    needs: q = m - f0,
+): p + k <= p0 + q {
+    by omega
+}
 
-theorem too_many({ r, r0, s, s0, s1, a, m, k, u, v: ℕ }, all: r + s = r0 + s0, change: s + v = s1 + u, up: v = u + k, least: s1 <= a, parts: a = s0 + m, few: r < k): r0 < m { by omega }
+theorem too_many(
+    { r, r0, s, s0, s1, a, m, k, u, v: ℕ },
+    all: r + s = r0 + s0,
+    change: s + v = s1 + u,
+    up: v = u + k,
+    least: s1 <= a,
+    parts: a = s0 + m,
+    few: r < k,
+): r0 < m {
+    by omega
+}
 
 theorem plus_none_of({ p, i: ℕ }, none: i = 0): p + i = p { by omega }
 
 namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { live: Blocks }) {
     // If fewer than `k` pages are free, there were fewer at the start than the list needs with
     // `k` more.
-    theorem refused_pages(t: Tally(count, first, start, log, live), l: Lie(count, first, live), k: ℕ, few: free_pages(count, first, live) < Succ(k)): free_pages(count, first, start) < new_pages(free_of(count, start), with_more(Succ(k), log)) {
+    theorem refused_pages(
+        t: Tally(count, first, start, log, live), l: Lie(count, first, live),
+        k: ℕ,
+        few: free_pages(count, first, live) < Succ(k),
+    ): free_pages(count, first, start) < new_pages(free_of(count, start), with_more(Succ(k), log)) {
         let P := pages_of(count, live);
         let i := λ(c: ℕ) => if same(c, 16) { Succ(k) } else { 0 };
         let more := λ(c: ℕ) => P(c) + i(c);
@@ -127,15 +168,16 @@ namespace Tally({ count, first: Nat }, { start: Blocks }, { log: List<Ask> }, { 
                 rw(is);
                 have blocks: pages_of(count, live, 16) + free_of(count, start, 16) + gave_of(log, 16) = pages_of(count, start, 16) + free_of(count, live, 16) + took_of(log, 16) := {
                     have all := t.blocks(16);
-                    rw((page_each(pages_of(count, live, 16))).right, (page_each(pages_of(count, start, 16))).right) in all;
+                    rw(page_each(pages_of(count, live, 16)).right, page_each(pages_of(count, start, 16)).right) in all;
                     all
                 };
-                pages_enough(blocks, nothing_open(no_open(count, first, live, l)), most_with(log, k), (page_each(_)).left)
+                pages_enough(blocks, nothing_open(no_open(count, first, live, l)), most_with(log, k), page_each(_).left)
             },
             Inr(not) => {
-                have none: more(c) = P(c) := plus_none_of(cong(λ(b: Bool) => if b { Succ(k) } else { 0 }, _, _, not_true(_, λ e => not(same_sound(c, 16, e)))));
+                have none: more(c) = P(c) :=
+                    plus_none_of(cong(λ(b: Bool) => if b { Succ(k) } else { 0 }, _, _, not_true(_, λ e => not(same_sound(c, 16, e)))));
                 still_most(none, t.most(c, h), more_pages(c, h, less_left(most_longer(c, log, times(Succ(k), Ask::took(512))))))
-            }
+            },
         });
         too_many(t.all, sum_change(17, P, more, 16, by omega, λ c _ not => plus_none_of(cong(λ(b: Bool) => if b { Succ(k) } else { 0 }, _, _, not_true(_, λ e => not(same_sound(c, 16, e)))))), Refl(), least, sum_both(17, pages_of(count, start), extra), few)
     }

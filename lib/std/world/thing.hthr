@@ -39,8 +39,8 @@ namespace Linux {
             0 => [],
             _ + 1 with (rest) => match page {
                 [] => [],
-                [b, ..page] => if b.toNat() = 0 { [] } else { [b, ..rest(page)] }
-            }
+                [b, ..page] => if b.toNat() = 0 { [] } else { [b, ..rest(page)] },
+            },
         }
     }
 
@@ -54,8 +54,8 @@ namespace Linux {
             0 => [],
             _ + 1 with (rest) => match bytes {
                 [] => [BitVec::ofNat(0), ..rest([])],
-                [b, ..bytes] => [b, ..rest(bytes)]
-            }
+                [b, ..bytes] => [b, ..rest(bytes)],
+            },
         }
     }
 
@@ -64,15 +64,20 @@ namespace Linux {
             0 => Refl(),
             _ + 1 with (rest) => match bytes {
                 [] => map_eq(λ(k: ℕ) => Succ(k), _, _, rest([])),
-                [_, ..bytes] => map_eq(λ(k: ℕ) => Succ(k), _, _, rest(bytes))
-            }
+                [_, ..bytes] => map_eq(λ(k: ℕ) => Succ(k), _, _, rest(bytes)),
+            },
         }
     }
 
     // A page where Linux put up to `most` bytes, from `at_` on. The rest of it is as it was.
-    fn in_part(page: List<BitVec(8)>, at_, most: ℕ, bytes: List<BitVec(8)>) → List<BitVec(8)> { page.put_window(at_, in_buffer(bytes, most)) }
+    fn in_part(page: List<BitVec(8)>, at_, most: ℕ, bytes: List<BitVec(8)>) → List<BitVec(8)> {
+        page.put_window(at_, in_buffer(bytes, most))
+    }
 
-    theorem in_part_length(page: List<BitVec(8)>, at_, most: ℕ, bytes: List<BitVec(8)>, fits: at_ + most <= page.len()): in_part(page, at_, most, bytes).len() = page.len() {
+    theorem in_part_length(
+        page: List<BitVec(8)>, at_, most: ℕ, bytes: List<BitVec(8)>,
+        fits: at_ + most <= page.len(),
+    ): in_part(page, at_, most, bytes).len() = page.len() {
         len_put_window(page, at_, _, {
             rw(in_buffer_length(bytes, most));
             by omega
@@ -97,7 +102,7 @@ namespace Thing {
             [a, ..rest] => {
                 self.answers := rest;
                 a
-            }
+            },
         }
     }
 }

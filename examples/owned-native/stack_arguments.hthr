@@ -36,7 +36,18 @@ owned fn narrow_nine(a, b: u64, c: u32, d, e, f: u64, g: u16, h: u64, i: u8) →
     a + b + c.as_u64() + d + e + f + g.as_u64() - h + i.as_u64()
 }
 
-record NineInput { a: u64, b: u64, c: u32, d: u64, e: u64, f: u64, g: u16, h: u64, i: u8 }
+record NineInput {
+    a: u64,
+    b: u64,
+    c: u32,
+    d: u64,
+    e: u64,
+    f: u64,
+    g: u16,
+    h: u64,
+    i: u8,
+}
+
 def narrow_nine::PinInput: Type = NineInput;
 
 fn narrow_nine::pin_args(t: NineInput) → List<Dyn(spec_tys(narrow_nine::schema))> {
@@ -61,7 +72,7 @@ theorem narrow_nine::pin(t: NineInput):
     let source: (narrow_nine(t.a, t.b, t.c, t.d, t.e, t.f, t.g, t.h, t.i) =
         t.a + t.b + BitVec::ofNat(t.c.toNat()) + t.d + t.e + t.f + BitVec::ofNat(t.g.toNat()) - t.h + BitVec::ofNat(t.i.toNat())) =
         rewrite(sym(cast32), sym(cast16), sym(cast8), refl);
-    trans(leaf_denotes(ds, fs, narrow_nine::pin_args(t), refl), sym(cong_fn(λ (x: u64) => [pin_word(spec_tys(ds), x)], source)))
+    trans(leaf_denotes(ds, fs, narrow_nine::pin_args(t), refl), sym(cong_fn(λ(x: u64) => [pin_word(spec_tys(ds), x)], source)))
 }
 
 // Keep the seventh and ninth arguments narrow across recursive calls.

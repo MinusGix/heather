@@ -20,7 +20,7 @@ namespace Native {
         fn Agrees<A>(known: Option<A>, v: A) → Sort {
             match known {
                 None => Unit,
-                Some(w) => v = w
+                Some(w) => v = w,
             }
         }
 
@@ -28,14 +28,14 @@ namespace Native {
         fn is_true(b: Option<Bool>) → Bool {
             match b {
                 None => false,
-                Some(b) => b
+                Some(b) => b,
             }
         }
 
         theorem is_true_right(o: Option<Bool>, b: Bool): is_true(o) → Agrees(o, b) → b = true {
             match o {
                 None => λ q _ => impossible_ft(q),
-                Some(_) => λ q a => Eq::trans(a, q)
+                Some(_) => λ q a => Eq::trans(a, q),
             }
         }
 
@@ -55,21 +55,21 @@ namespace Native {
             exactly: (t: Ty) → Val(t) → About(t),
             exactly_right: (t: Ty) → (v: Val(t)) → Is(t, exactly(t, v), v),
             // Whether the first says more than the second. Nothing depends on it.
-            more: (t: Ty) → About(t) → About(t) → Bool
+            more: (t: Ty) → About(t) → About(t) → Bool,
         }
 
         // What is known about several values.
         fn Each(p: Property, us: List<Ty>) → Sort {
             match us {
                 [] => Unit,
-                [u, .._] with (ih) => p.About(u) × ih
+                [u, .._] with (ih) => p.About(u) × ih,
             }
         }
 
         fn EachIs(p: Property, us: List<Ty>) → Each(p, us) → Vals(us) → Sort {
             match us {
                 [] => λ _ _ => Unit,
-                [u, .._] with (ih) => λ k v => p.Is(u, k.fst, v.fst) × ih(k.snd, v.snd)
+                [u, .._] with (ih) => λ k v => p.Is(u, k.fst, v.fst) × ih(k.snd, v.snd),
             }
         }
 
@@ -84,31 +84,34 @@ namespace Native {
             allows: (o: Op) → Each(p, takes(o)) → Bool,
             allows_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → allows(o, k) → Fine(o)(v),
             needs: (o: Op) → Each(p, takes(o)) → Each(p, takes(o)),
-            needs_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → Fine(o)(v) → EachIs(p, takes(o), needs(o, k), v)
+            needs_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → Fine(o)(v) → EachIs(p, takes(o), needs(o, k), v),
         }
 
         // ## Rules
+
         // This many tests.
         fn tests(n: ℕ) → List<Ty> {
             match n {
                 0 => [],
-                _ + 1 with (ih) => [Ty::bit, ..ih]
+                _ + 1 with (ih) => [Ty::bit, ..ih],
             }
         }
 
         fn AllTrue(n: ℕ) → Vals(tests(n)) → Sort {
             match n {
                 0 => λ _ => Unit,
-                _ + 1 with (ih) => λ v => (v.fst = true) × ih(v.snd)
+                _ + 1 with (ih) => λ v => (v.fst = true) × ih(v.snd),
             }
         }
 
         // The new expression is allowed wherever the old one was, and gives the same.
-        fn Replaces({ vars, ts: List<Ty> }, old, new: Terms(vars, ts), v: Vals(vars)) → Sort { Allowed(old, v) → Allowed(new, v) × (worth(new, v) = worth(old, v)) }
+        fn Replaces({ vars, ts: List<Ty> }, old, new: Terms(vars, ts), v: Vals(vars)) → Sort {
+            Allowed(old, v) → Allowed(new, v) × (worth(new, v) = worth(old, v))
+        }
 
         record Instead(p: Property, vars: List<Ty>, t: Ty, old: Terms(vars, [t]), n: ℕ, when: Terms(vars, tests(n)), k: Each(p, vars)) {
             new: Terms(vars, [t]),
-            right: (v: Vals(vars)) → EachIs(p, vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)
+            right: (v: Vals(vars)) → EachIs(p, vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v),
         }
 
         // The same value, computed in another way. The old expression is the operation `top` on
@@ -121,35 +124,37 @@ namespace Native {
             args: Terms(vars, takes(top)),
             n: ℕ,
             when: Terms(vars, tests(n)),
-            new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, [], args, Terms::none), n, when, k)>
+            new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, [], args, Terms::none), n, when, k)>,
         }
 
         // The values that are the only possible ones.
         fn Constants(us: List<Ty>) → Sort {
             match us {
                 [] => Unit,
-                [u, .._] with (ih) => Option<Val(u)> × ih
+                [u, .._] with (ih) => Option<Val(u)> × ih,
             }
         }
 
         fn ConstantsAre(us: List<Ty>) → Constants(us) → Vals(us) → Sort {
             match us {
                 [] => λ _ _ => Unit,
-                [_, .._] with (ih) => λ k v => Agrees(k.fst, v.fst) × ih(k.snd, v.snd)
+                [_, .._] with (ih) => λ k v => Agrees(k.fst, v.fst) × ih(k.snd, v.snd),
             }
         }
 
         fn constants(p: Property, us: List<Ty>) → Each(p, us) → Constants(us) {
             match us {
                 [] => λ _ => (),
-                [u, .._] with (ih) => λ k => (p.only(u, k.fst), ih(k.snd))
+                [u, .._] with (ih) => λ k => (p.only(u, k.fst), ih(k.snd)),
             }
         }
 
-        theorem constants_are(p: Property, us: List<Ty>): (k: Each(p, us)) → (v: Vals(us)) → EachIs(p, us, k, v) → ConstantsAre(us, constants(p, us)(k), v) {
+        theorem constants_are(p: Property, us: List<Ty>):
+            (k: Each(p, us)) → (v: Vals(us)) → EachIs(p, us, k, v) → ConstantsAre(us, constants(p, us)(k), v)
+        {
             match us {
                 [] => λ _ _ _ => (),
-                [u, .._] with (ih) => λ k v i => (p.only_right(u, k.fst, v.fst, i.fst), ih(k.snd, v.snd, i.snd))
+                [u, .._] with (ih) => λ k v i => (p.only_right(u, k.fst, v.fst, i.fst), ih(k.snd, v.snd, i.snd)),
             }
         }
 
@@ -161,15 +166,15 @@ namespace Native {
                     [] => true,
                     [b, ..bs] => match b && ! k.fst.is_some() {
                         true => false,
-                        false => ih(bs, k.snd)
-                    }
-                }
+                        false => ih(bs, k.snd),
+                    },
+                },
             }
         }
 
         record Same(vars: List<Ty>, t: Ty, old: Terms(vars, [t]), n: ℕ, when: Terms(vars, tests(n)), k: Constants(vars)) {
             new: Terms(vars, [t]),
-            right: (v: Vals(vars)) → ConstantsAre(vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)
+            right: (v: Vals(vars)) → ConstantsAre(vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v),
         }
 
         // What a rule does to an expression, apart from what the compiler computes from constants.
@@ -181,7 +186,7 @@ namespace Native {
             // also be `x <= z - y` and `y <= z - x`, which go back and forth.
             reordered,
             // Others.
-            reshaped
+            reshaped,
         }
 
         // The operations of expressions that code has to do: how many, and the sum of their
@@ -189,19 +194,19 @@ namespace Native {
         struct ToDo {
             count: ℕ,
             sum: ℕ,
-            nothing: Bool
+            nothing: Bool,
         }
 
         fn is_marked(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → List<Bool> → Bool {
             match x {
                 here(_, _) => λ known => match known {
                     [] => false,
-                    [k, .._] => k
+                    [k, .._] => k,
                 },
                 there(_, _, _, _) with (ih) => λ known => match known {
                     [] => false,
-                    [_, ..known] => ih(known)
-                }
+                    [_, ..known] => ih(known),
+                },
             }
         }
 
@@ -210,19 +215,19 @@ namespace Native {
                 none => ToDo::mk(0, 0, true),
                 var (t, _, x, _) with (rest) => match is_marked(vars, t, x)(known) {
                     true => rest,
-                    false => ToDo::mk(rest.count, rest.sum, false)
+                    false => ToDo::mk(rest.count, rest.sum, false),
                 },
                 op(o, _, _, _) with (inside, rest) => match inside.nothing {
                     true => rest,
-                    false => ToDo::mk(inside.count + rest.count + 1, inside.sum + rest.sum + op_number(o), false)
-                }
+                    false => ToDo::mk(inside.count + rest.count + 1, inside.sum + rest.sum + op_number(o), false),
+                },
             }
         }
 
         fn some_marked(known: List<Bool>) → Bool {
             match known {
                 [] => false,
-                [k, .._] with (ih) => k || ih
+                [k, .._] with (ih) => k || ih,
             }
         }
 
@@ -230,12 +235,12 @@ namespace Native {
             match same(old.count, new.count) {
                 true => match some_marked(known) && same(old.sum, new.sum) {
                     true => Effect::reordered,
-                    false => Effect::reshaped
+                    false => Effect::reshaped,
                 },
                 false => match leb(new.count, old.count) {
                     true => Effect::shorter,
-                    false => Effect::reshaped
-                }
+                    false => Effect::reshaped,
+                },
             }
         }
 
@@ -251,11 +256,22 @@ namespace Native {
             effect: Effect,
             n: ℕ,
             when: Terms(vars, tests(n)),
-            new: (k: Constants(vars)) → Option<Same(vars, gives(top), Terms::op(top, [], args, Terms::none), n, when, k)>
+            new: (k: Constants(vars)) → Option<Same(vars, gives(top), Terms::op(top, [], args, Terms::none), n, when, k)>,
         }
 
         // One whose new side is always the same.
-        fn Equation::plain(known: List<Bool>, vars: List<Ty>, top: Op, args: Terms(vars, takes(top)), n: ℕ, when: Terms(vars, tests(n)), new: Terms(vars, [gives(top)]), right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, [], args, Terms::none), new, v)) → Equation { Equation::mk([], known, vars, top, args, effect_of(known, to_do(known, vars, _, Terms::op(top, [], args, Terms::none)), to_do(known, vars, _, new)), n, when, λ _ => Some(Same::mk(new, λ v _ h => right(v, h)))) }
+        fn Equation::plain(
+            known: List<Bool>,
+            vars: List<Ty>,
+            top: Op,
+            args: Terms(vars, takes(top)),
+            n: ℕ,
+            when: Terms(vars, tests(n)),
+            new: Terms(vars, [gives(top)]),
+            right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, [], args, Terms::none), new, v),
+        ) → Equation {
+            Equation::mk([], known, vars, top, args, effect_of(known, to_do(known, vars, _, Terms::op(top, [], args, Terms::none)), to_do(known, vars, _, new)), n, when, λ _ => Some(Same::mk(new, λ v _ h => right(v, h))))
+        }
 
         // What a `rule theorem` says, as expressions: under the tests `when`, the operation `top` on
         // `args` can be replaced by `new`.
@@ -266,14 +282,16 @@ namespace Native {
             args: Terms(vars, takes(top)),
             n: ℕ,
             when: Terms(vars, tests(n)),
-            new: Terms(vars, [gives(top)])
+            new: Terms(vars, [gives(top)]),
         }
 
-        fn Sides::Right(s: Sides) → Sort { (v: Vals(s.vars)) → AllTrue(s.n)(worth(s.when, v)) → Replaces(Terms::op(s.top, [], s.args, Terms::none), s.new, v) }
+        fn Sides::Right(s: Sides) → Sort {
+            (v: Vals(s.vars)) → AllTrue(s.n)(worth(s.when, v)) → Replaces(Terms::op(s.top, [], s.args, Terms::none), s.new, v)
+        }
 
         record Checked {
             sides: Sides,
-            right: sides.Right()
+            right: sides.Right(),
         }
 
         fn Checked::equation(x: Checked) → Equation {
@@ -284,7 +302,7 @@ namespace Native {
         fn AllRight(xs: List<Sides>) → Sort {
             match xs {
                 [] => Unit,
-                [x, .._] with (ih) => x.Right() × ih
+                [x, .._] with (ih) => x.Right() × ih,
             }
         }
 
@@ -293,7 +311,7 @@ namespace Native {
         theorem checked_right(xs: List<Checked>): AllRight(sides_of(xs)) {
             match xs {
                 [] => (),
-                [x, .._] with (ih) => (x.right, ih)
+                [x, .._] with (ih) => (x.right, ih),
             }
         }
 
@@ -304,7 +322,7 @@ namespace Native {
         fn rules_with(xs: List<Sides>) → AllRight(xs) → Rules {
             match xs {
                 [] => λ _ => [],
-                [x, .._] with (ih) => λ h => [Checked::mk(x, h.fst).equation(), ..ih(h.snd)]
+                [x, .._] with (ih) => λ h => [Checked::mk(x, h.fst).equation(), ..ih(h.snd)],
             }
         }
 
@@ -312,9 +330,9 @@ namespace Native {
             Rule::mk(e.vars, e.top, e.args, e.n, e.when, λ k => match all_constant(e.vars)(e.known, constants(p, e.vars)(k)) {
                 true => match e.new(constants(p, e.vars)(k)) {
                     Some(s) => Some(Instead::mk(s.new, λ v i h => s.right(v, constants_are(p, e.vars)(k, v, i), h))),
-                    None => None
+                    None => None,
                 },
-                false => None
+                false => None,
             })
         }
     }

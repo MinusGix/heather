@@ -9,7 +9,7 @@ import std::word;
 
 struct Place<A> {
     behind: List<A>,
-    ahead: List<A>
+    ahead: List<A>,
 }
 
 inductive Pattern<A> {
@@ -19,7 +19,7 @@ inductive Pattern<A> {
     Look(at: Option<A> → Option<A> → Bool),
     Seq(p, q: Pattern<A>),
     Alt(p, q: Pattern<A>),
-    Star(p: Pattern<A>)
+    Star(p: Pattern<A>),
 }
 
 fn first<A>(xs: List<A>) → Option<A> {
@@ -44,20 +44,30 @@ namespace Pattern<A> {
 }
 
 // Two looks at one place, such as `^\b`, are one look at both.
-theorem look_twice<A>(s, t: Option<A> → Option<A> → Bool, a, b: Place<A>): Pattern::Seq(Pattern::Look(s), Pattern::Look(t)).Goes(a, b) ↔ Pattern::Look(λ x y => s(x, y) && t(x, y)).Goes(a, b) {
-    ⟨λ h => {
-        let ⟨_, first, second⟩ := h;
-        by ground(first, second)
-    }, λ h => ⟨a, by ground(h), by ground(h)⟩⟩
+theorem look_twice<A>(s, t: Option<A> → Option<A> → Bool, a, b: Place<A>):
+    Pattern::Seq(Pattern::Look(s), Pattern::Look(t)).Goes(a, b) ↔ Pattern::Look(λ x y => s(x, y) && t(x, y)).Goes(a, b)
+{
+    ⟨
+        λ h => {
+            let ⟨_, first, second⟩ := h;
+            by ground(first, second)
+        },
+        λ h => ⟨a, by ground(h), by ground(h)⟩,
+    ⟩
 }
 
 // "One after the other" is associative for everything at once.
-theorem seq_seq<A>(p, q, r: Pattern<A>, a, b: Place<A>): Pattern::Seq(Pattern::Seq(p, q), r).Goes(a, b) ↔ Pattern::Seq(p, Pattern::Seq(q, r)).Goes(a, b) {
-    ⟨λ h => {
-        let ⟨n, ⟨m, x, y⟩, z⟩ := h;
-        ⟨m, x, ⟨n, y, z⟩⟩
-    }, λ h => {
-        let ⟨m, x, ⟨n, y, z⟩⟩ := h;
-        ⟨n, ⟨m, x, y⟩, z⟩
-    }⟩
+theorem seq_seq<A>(p, q, r: Pattern<A>, a, b: Place<A>):
+    Pattern::Seq(Pattern::Seq(p, q), r).Goes(a, b) ↔ Pattern::Seq(p, Pattern::Seq(q, r)).Goes(a, b)
+{
+    ⟨
+        λ h => {
+            let ⟨n, ⟨m, x, y⟩, z⟩ := h;
+            ⟨m, x, ⟨n, y, z⟩⟩
+        },
+        λ h => {
+            let ⟨m, x, ⟨n, y, z⟩⟩ := h;
+            ⟨n, ⟨m, x, y⟩, z⟩
+        },
+    ⟩
 }

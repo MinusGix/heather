@@ -34,7 +34,7 @@ namespace Field {
         match x {
             b16 => opSize16or32(Size16To32::b16),
             b32 => opSize16or32(Size16To32::b32),
-            b64 => needing(Need::holds(When::only64)) with { w = true }
+            b64 => needing(Need::holds(When::only64)) with { w = true },
         }
     }
 
@@ -43,21 +43,21 @@ namespace Field {
             b8 => Operands::blank,
             b16 => opSize(Size16Up::b16) with { low = 1 },
             b32 => opSize(Size16Up::b32) with { low = 1 },
-            b64 => opSize(Size16Up::b64) with { low = 1 }
+            b64 => opSize(Size16Up::b64) with { low = 1 },
         }
     }
 
     fn opSize32or64(x: Size32Up) → Operands {
         match x {
             b32 => needing(Need::holds(When::w(WBit::size32))),
-            b64 => opSize(Size16Up::b64)
+            b64 => opSize(Size16Up::b64),
         }
     }
 
     fn tableOpSize(s: Size16Up) → Operands {
         match s {
             b64 => needing(Need::holds(When::only64)),
-            _ => opSize(s) with { needs = [Need::holds(When::not64)] }
+            _ => opSize(s) with { needs = [Need::holds(When::not64)] },
         }
     }
 
@@ -65,14 +65,14 @@ namespace Field {
         match x {
             b16 => opSize(Size16Up::b16),
             b32 => opSize(Size16Up::b32) with { needs = [Need::holds(When::not64)] },
-            b64 => needing(Need::holds(When::only64))
+            b64 => needing(Need::holds(When::only64)),
         }
     }
 
     fn branchOpSize(s: Size16Up) → Operands {
         match s {
             b16 => opSize(Size16Up::b16) with { needs = [Need::either(When::not64, When::amd)] },
-            _ => stackOpSize(s)
+            _ => stackOpSize(s),
         }
     }
 
@@ -84,34 +84,41 @@ namespace Field {
         match x {
             b16 => needing(Need::holds(When::not64)) with { addressSize = Some(Size16Up::b16) },
             b32 => Operands::blank with { addressSize = Some(Size16Up::b32) },
-            b64 => needing(Need::holds(When::only64)) with { addressSize = Some(Size16Up::b64) }
+            b64 => needing(Need::holds(When::only64)) with { addressSize = Some(Size16Up::b64) },
         }
     }
 
     fn dataSeg(s: Seg) → Operands { Operands::blank with { seg = Some(s) } }
 
-    fn mem(a: Address) → Operands { addressSize(a.addressSize) with { seg = Some(a.seg), rm = Some(RmField::mem(a.origin, a.disp, false)) } }
+    fn mem(a: Address) → Operands {
+        addressSize(a.addressSize) with { seg = Some(a.seg), rm = Some(RmField::mem(a.origin, a.disp, false)) }
+    }
 
-    fn vsib(a: Vsib) → Operands { Operands::join([require(bne(a.addressSize, b16)), addressSize(a.addressSize)]) with { seg = Some(a.seg), rm = Some(RmField::vsib(a.base, a.index.toNat(), a.scale, a.disp)) } }
+    fn vsib(a: Vsib) → Operands {
+        Operands::join([require(bne(a.addressSize, b16)), addressSize(a.addressSize)]) with { seg = Some(a.seg), rm = Some(RmField::vsib(a.base, a.index.toNat(), a.scale, a.disp)) }
+    }
 
     fn signed({ n: ℕ }, bits: ℕ, v: Bits(n)) → Operands {
         match Address::signedBytes(bits, v) {
             Some(bytes) => Operands::blank with { imm = bytes },
-            None => impossible
+            None => impossible,
         }
     }
 
     fn moffs(a: Address) → Operands {
         match a.origin {
-            regs(None, None) => Operands::join([addressSize(a.addressSize), dataSeg(a.seg), signed(a.addressSize.bits(), a.disp)]),
-            _ => impossible
+            regs(None, None) =>
+                Operands::join([addressSize(a.addressSize), dataSeg(a.seg), signed(a.addressSize.bits(), a.disp)]),
+            _ => impossible,
         }
     }
 
     // Operands for instructions that ignore them.
     fn anyRegister → Operands { Operands::blank with { rm = Some(RmField::reg(RegField::plain(0))) } }
 
-    fn memoryAt(origin: AddrOrigin) → Operands { Operands::blank with { rm = Some(RmField::mem(origin, bv(0, 64), false)) } }
+    fn memoryAt(origin: AddrOrigin) → Operands {
+        Operands::blank with { rm = Some(RmField::mem(origin, bv(0, 64), false)) }
+    }
 
     fn anyMemory → Operands { memoryAt(AddrOrigin::regs(Some(Gpr::rbx), None)) }
 
@@ -121,7 +128,9 @@ namespace Field {
 
     fn inVvvv(r: RegField) → Operands { Operands::blank with { vvvv = Some(r) } }
 
-    fn inOpcode(r: RegField) → Operands { Operands::blank with { rm = Some(RmField::inOpcode(r)), low = r.number() % 8 } }
+    fn inOpcode(r: RegField) → Operands {
+        Operands::blank with { rm = Some(RmField::inOpcode(r)), low = r.number() % 8 }
+    }
 
     fn gpr(r: Gpr) → RegField { RegField::gpr(r.number()) }
 
@@ -130,14 +139,15 @@ namespace Field {
             ah => 4,
             ch => 5,
             dh => 6,
-            bh => 7
+            bh => 7,
         }
     }
 
     fn register({ sz: Size }, x: Reg(sz)) → RegField {
         match x {
             high(r) => RegField::noRex(highNumber(r)),
-            low(sz', r) => if bne(sz', Size::b8) { gpr(r) } else if beq(r.number() / 4, 1) { RegField::withRex(r.number()) } else { RegField::plain(r.number()) }
+            low(sz', r) =>
+                if bne(sz', Size::b8) { gpr(r) } else if beq(r.number() / 4, 1) { RegField::withRex(r.number()) } else { RegField::plain(r.number()) },
         }
     }
 
@@ -158,7 +168,7 @@ namespace Field {
     fn rm({ sz: Size }, x: RegMem(sz)) → Operands {
         match x {
             reg(r) => rmReg(r),
-            mem(a) => mem(a)
+            mem(a) => mem(a),
         }
     }
 
@@ -166,14 +176,14 @@ namespace Field {
         match x {
             reg(r) => rmReg(r),
             mem(a) => mem(a),
-            imm(_) => impossible
+            imm(_) => impossible,
         }
     }
 
     fn regMem16(x: RegMem16) → Operands {
         match x {
             reg(s, r) => Operands::join([opSize(s), rmGpr(r)]),
-            mem(a) => mem(a)
+            mem(a) => mem(a),
         }
     }
 
@@ -182,21 +192,23 @@ namespace Field {
         match x {
             reg(r) => rmGpr(r),
             mem(_) => impossible,
-            anyRsp => inRm(RegField::vec(20)) with { needs = [Need::holds(When::amd)] }
+            anyRsp => inRm(RegField::vec(20)) with { needs = [Need::holds(When::amd)] },
         }
     }
 
     fn gprMem(r: GprMem) → Operands {
         match r {
             mem(a) => mem(a),
-            _ => vectorGpr(r)
+            _ => vectorGpr(r),
         }
     }
 
     fn unsigned({ n: ℕ }, v: Bits(n)) → Operands { Operands::blank with { imm = v.toBytes() } }
 
     // The low bits of `v`, if the others are clear.
-    fn narrowed({ n: ℕ }, bits: ℕ, v: Bits(n)) → Operands { Operands::join([unsigned(Bits::zext(bits, v)), require(beq(Bits::zext(n, Bits::zext(bits, v)), v))]) }
+    fn narrowed({ n: ℕ }, bits: ℕ, v: Bits(n)) → Operands {
+        Operands::join([unsigned(Bits::zext(bits, v)), require(beq(Bits::zext(n, Bits::zext(bits, v)), v))])
+    }
 
     fn imm8(v: Byte) → Operands { unsigned(v) }
 
@@ -209,14 +221,14 @@ namespace Field {
     fn regSource({ sz: Size }, x: RegImm(sz)) → Operands {
         match x {
             reg(r) => reg(r),
-            imm(_) => impossible
+            imm(_) => impossible,
         }
     }
 
     fn immSource({ sz: Size }, write: Bits(sz.bits()) → Operands, y: RegImm(sz)) → Operands {
         match y {
             reg(_) => impossible,
-            imm(v) => write(v)
+            imm(v) => write(v),
         }
     }
 
@@ -229,7 +241,7 @@ namespace Field {
     fn rmwDest({ sz: Size }, x: RmwDest(sz)) → Operands {
         match x {
             reg(r) => rmReg(r),
-            mem(l, a) => Operands::join([lock(l), mem(a)])
+            mem(l, a) => Operands::join([lock(l), mem(a)]),
         }
     }
 
@@ -238,7 +250,7 @@ namespace Field {
             reg(left, reg(r)) => Operands::join([rmReg(left), right(RegImm::reg(r))]),
             reg(left, imm(v)) => Operands::join([rmReg(left), right(RegImm::imm(v))]),
             reg(_, mem(_)) => impossible,
-            mem(left, r) => Operands::join([mem(left), right(r)])
+            mem(left, r) => Operands::join([mem(left), right(r)]),
         }
     }
 
@@ -259,7 +271,7 @@ namespace Field {
             less => 12,
             greaterOrEqual => 13,
             lessOrEqual => 14,
-            greater => 15
+            greater => 15,
         }
     }
 
@@ -272,44 +284,46 @@ namespace Field {
     fn flagEffect(x: FlagEffect) → Operands {
         match x {
             set => Operands::blank,
-            keep => nf
+            keep => nf,
         }
     }
 
     fn ndd<α>({ sz: Size }, same: α → Operands, y: Ndd<α, RegMem(sz)>) → Operands {
         match y {
             inPlace(x) => same(x),
-            into(dst, src) => Operands::join([nd, vvvvGpr(dst), rm(src)])
+            into(dst, src) => Operands::join([nd, vvvvGpr(dst), rm(src)]),
         }
     }
 
     fn gprDest(x: Ndd<Gpr, Gpr>) → Operands {
         match x {
             inPlace(dst) => regGpr(dst),
-            into(dst, left) => Operands::join([nd, vvvvGpr(dst), regGpr(left)])
+            into(dst, left) => Operands::join([nd, vvvvGpr(dst), regGpr(left)]),
         }
     }
 
     fn unlocked({ sz: Size }, x: RmwOperands(sz)) → TwoOperands(sz) {
         match x {
             reg(dst, src) => TwoOperands::reg(dst, src),
-            mem(_, dst, src) => TwoOperands::mem(dst, src)
+            mem(_, dst, src) => TwoOperands::mem(dst, src),
         }
     }
 
     fn inPlace({ sz: Size }, x: RmwOperands(sz)) → Operands {
         match x {
             reg(_, _) => Operands::blank,
-            mem(l, _, _) => lock(l)
+            mem(l, _, _) => lock(l),
         }
     }
 
-    fn rmwOperands({ sz: Size }, right: RegImm(sz) → Operands, x: RmwOperands(sz)) → Operands { Operands::join([rmOperands(right, unlocked(x)), inPlace(x)]) }
+    fn rmwOperands({ sz: Size }, right: RegImm(sz) → Operands, x: RmwOperands(sz)) → Operands {
+        Operands::join([rmOperands(right, unlocked(x)), inPlace(x)])
+    }
 
     fn sources({ sz: Size }, x: Ndd<RmwOperands(sz), TwoOperands(sz)>) → TwoOperands(sz) {
         match x {
             inPlace(x) => unlocked(x),
-            into(_, x) => x
+            into(_, x) => x,
         }
     }
 
@@ -317,7 +331,7 @@ namespace Field {
     fn nddOperands({ sz: Size }, x: Ndd<RmwOperands(sz), TwoOperands(sz)>) → Operands {
         match x {
             inPlace(x) => inPlace(x),
-            into(dst, _) => Operands::join([nd, vvvvGpr(dst)])
+            into(dst, _) => Operands::join([nd, vvvvGpr(dst)]),
         }
     }
 
@@ -327,12 +341,14 @@ namespace Field {
 
     fn vecRm(v: VReg) → Operands { inRm(RegField::vec(v.toNat())) }
 
-    fn is4(v: VReg) → Operands { Operands::join([imm8(Prefixes::byte(16 * v.toNat())), require(blt(v.toNat(), 16)), if blt(v.toNat(), 8) { Operands::blank } else { needing(Need::holds(When::only64)) }]) }
+    fn is4(v: VReg) → Operands {
+        Operands::join([imm8(Prefixes::byte(16 * v.toNat())), require(blt(v.toNat(), 16)), if blt(v.toNat(), 8) { Operands::blank } else { needing(Need::holds(When::only64)) }])
+    }
 
     fn vecMem(x: VecMem) → Operands {
         match x {
             reg(v) => vecRm(v),
-            mem(a) => mem(a)
+            mem(a) => mem(a),
         }
     }
 
@@ -343,7 +359,7 @@ namespace Field {
     fn mmxMem(x: MmxMem) → Operands {
         match x {
             reg(m) => mmxRm(m),
-            mem(a) => mem(a)
+            mem(a) => mem(a),
         }
     }
 
@@ -353,13 +369,15 @@ namespace Field {
 
     fn maskRm(k: KReg) → Operands { inRm(RegField::plain(k.number.toNat())) }
 
-    fn mergeMask(k: Option<Writemask>) → Operands { Operands::blank with { mask = Option::map(λ x => x.reg().number, k) } }
+    fn mergeMask(k: Option<Writemask>) → Operands {
+        Operands::blank with { mask = Option::map(λ x => x.reg().number, k) }
+    }
 
     fn masking(x: Masking) → Operands {
         match x {
             none => Operands::blank,
             merge(k) => mergeMask(Some(k)),
-            zero(k) => mergeMask(Some(k)) with { zeroing = true }
+            zero(k) => mergeMask(Some(k)) with { zeroing = true },
         }
     }
 
@@ -369,14 +387,14 @@ namespace Field {
         match x {
             reg(v) => vecRm(v),
             mem(a) => mem(a),
-            broadcast(a) => broadcast(a)
+            broadcast(a) => broadcast(a),
         }
     }
 
     fn noEr(x: Rounding) → Operands {
         match x {
             mxcsr => Operands::blank,
-            _ => impossible
+            _ => impossible,
         }
     }
 
@@ -385,21 +403,21 @@ namespace Field {
     fn er(r: Rounding) → Operands {
         match r {
             static(mode) => Operands::blank with { rounding = Some(Rounding::static(mode)) },
-            _ => noEr(r)
+            _ => noEr(r),
         }
     }
 
     fn sae(r: Rounding) → Operands {
         match r {
             sae => Operands::blank with { rounding = Some(Rounding::sae) },
-            _ => noEr(r)
+            _ => noEr(r),
         }
     }
 
     fn modeByte(x: Option<RoundMode>) → Byte {
         match x {
             Some(mode) => Bits::zext(8, mode.toBits()),
-            None => bv(4, 8)
+            None => bv(4, 8),
         }
     }
 
@@ -407,14 +425,14 @@ namespace Field {
         match y {
             reg(r, v) => Operands::join([rounding(r), vecRm(v)]),
             mem(a) => mem(a),
-            broadcast(a) => broadcast(a)
+            broadcast(a) => broadcast(a),
         }
     }
 
     fn floatScalar(rounding: Rounding → Operands, y: FloatScalar) → Operands {
         match y {
             reg(r, v) => Operands::join([rounding(r), vecRm(v)]),
-            mem(a) => mem(a)
+            mem(a) => mem(a),
         }
     }
 
@@ -427,7 +445,7 @@ namespace Field {
         match y {
             legacy => Operands::join([encoding(Encoding::legacy)]),
             vex(l) => Operands::join([encoding(Encoding::vex), vexLength(l)]),
-            evex(l, k) => Operands::join([encoding(Encoding::evex), length(l), mask(k)])
+            evex(l, k) => Operands::join([encoding(Encoding::evex), length(l), mask(k)]),
         }
     }
 
@@ -435,23 +453,28 @@ namespace Field {
         match y {
             legacy(dst, src) => Operands::join([encoding(Encoding::legacy), vecReg(dst), vecMem(src)]),
             vex(l, dst, src) => Operands::join([encoding(Encoding::vex), vexLength(l), vecReg(dst), vecMem(src)]),
-            evex(l, k, dst, src) => Operands::join([encoding(Encoding::evex), length(l), masking(k), vecReg(dst), last(src)])
+            evex(l, k, dst, src) =>
+                Operands::join([encoding(Encoding::evex), length(l), masking(k), vecReg(dst), last(src)]),
         }
     }
 
     fn packed<α>(last: α → Operands, y: Packed<α>) → Operands {
         match y {
             legacy(dst, right) => Operands::join([encoding(Encoding::legacy), vecReg(dst), vecMem(right)]),
-            vex(l, dst, left, right) => Operands::join([encoding(Encoding::vex), vexLength(l), vecReg(dst), vvvvVec(left), vecMem(right)]),
-            evex(l, k, dst, left, right) => Operands::join([encoding(Encoding::evex), length(l), masking(k), vecReg(dst), vvvvVec(left), last(right)])
+            vex(l, dst, left, right) =>
+                Operands::join([encoding(Encoding::vex), vexLength(l), vecReg(dst), vvvvVec(left), vecMem(right)]),
+            evex(l, k, dst, left, right) =>
+                Operands::join([encoding(Encoding::evex), length(l), masking(k), vecReg(dst), vvvvVec(left), last(right)]),
         }
     }
 
     fn unmasked(x: Unmasked) → Operands {
         match x {
             legacy(dst, right) => Operands::join([encoding(Encoding::legacy), vecReg(dst), vecMem(right)]),
-            vex(l, dst, left, right) => Operands::join([encoding(Encoding::vex), vexLength(l), vecReg(dst), vvvvVec(left), vecMem(right)]),
-            evex(l, dst, left, right) => Operands::join([encoding(Encoding::evex), length(l), vecReg(dst), vvvvVec(left), vecMem(right)])
+            vex(l, dst, left, right) =>
+                Operands::join([encoding(Encoding::vex), vexLength(l), vecReg(dst), vvvvVec(left), vecMem(right)]),
+            evex(l, dst, left, right) =>
+                Operands::join([encoding(Encoding::evex), length(l), vecReg(dst), vvvvVec(left), vecMem(right)]),
         }
     }
 
@@ -459,32 +482,36 @@ namespace Field {
         match y {
             legacy(src) => Operands::join([encoding(Encoding::legacy), vecMem(src)]),
             vex(src) => Operands::join([encoding(Encoding::vex), vecMem(src)]),
-            evex(src) => Operands::join([encoding(Encoding::evex), floatScalar(rounding, src)])
+            evex(src) => Operands::join([encoding(Encoding::evex), floatScalar(rounding, src)]),
         }
     }
 
     fn scalar<α>(last: α → Operands, y: Scalar<α>) → Operands {
         match y {
             legacy(dst, right) => Operands::join([encoding(Encoding::legacy), vecReg(dst), vecMem(right)]),
-            vex(dst, left, right) => Operands::join([encoding(Encoding::vex), vecReg(dst), vvvvVec(left), vecMem(right)]),
-            evex(k, dst, left, right) => Operands::join([encoding(Encoding::evex), masking(k), vecReg(dst), vvvvVec(left), last(right)])
+            vex(dst, left, right) =>
+                Operands::join([encoding(Encoding::vex), vecReg(dst), vvvvVec(left), vecMem(right)]),
+            evex(k, dst, left, right) =>
+                Operands::join([encoding(Encoding::evex), masking(k), vecReg(dst), vvvvVec(left), last(right)]),
         }
     }
 
     fn vecDest(x: VecDest) → Operands {
         match x {
             reg(f, dst, src) => Operands::join([form(masking, f), vecRm(dst), vecReg(src)]),
-            mem(f, dst, src) => Operands::join([form(mergeMask, f), mem(dst), vecReg(src)])
+            mem(f, dst, src) => Operands::join([form(mergeMask, f), mem(dst), vecReg(src)]),
         }
     }
 
-    fn maskOperands<α>(last: α → Operands, x: MaskOperands<α>) → Operands { Operands::join([length(x.length), mergeMask(x.mask), maskReg(x.dst), vvvvVec(x.left), last(x.right)]) }
+    fn maskOperands<α>(last: α → Operands, x: MaskOperands<α>) → Operands {
+        Operands::join([length(x.length), mergeMask(x.mask), maskReg(x.dst), vvvvVec(x.left), last(x.right)])
+    }
 
     fn merged<α, β>(mask: α → Operands, dst: VReg → Operands, src: β → Operands, u: Merged<α, β>) → Operands {
         match u {
             legacy(d, s) => Operands::join([encoding(Encoding::legacy), dst(d), src(s)]),
             vex(d, left, s) => Operands::join([encoding(Encoding::vex), dst(d), vvvvVec(left), src(s)]),
-            evex(k, d, left, s) => Operands::join([encoding(Encoding::evex), mask(k), dst(d), vvvvVec(left), src(s)])
+            evex(k, d, left, s) => Operands::join([encoding(Encoding::evex), mask(k), dst(d), vvvvVec(left), src(s)]),
         }
     }
 
@@ -495,7 +522,7 @@ namespace Field {
     fn orMmx<α>(operands: α → Operands, y: OrMmx<α>) → Operands {
         match y {
             mmx(dst, src) => Operands::join([needing(Need::mmx), mmxReg(dst), mmxMem(src)]),
-            vec(x) => Operands::join([needing(Need::notMmx), operands(x)])
+            vec(x) => Operands::join([needing(Need::notMmx), operands(x)]),
         }
     }
 }

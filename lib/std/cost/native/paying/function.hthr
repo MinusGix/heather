@@ -34,25 +34,52 @@ namespace Native {
     }
 
     // The bound of `n` for all arguments, or `None`.
-    fn NativeCode::paid({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → For(n.how, Option<ℕ>) { for_all(n.how)(paid_by(p, n.routine, c, plan_for(p, n.routine, c, false))) }
+    fn NativeCode::paid(
+        { A: Sort },
+        { f: A },
+        n: NativeCode(A, f),
+        p: Prices,
+        c: Body(n.routine),
+    ) → For(n.how, Option<ℕ>) {
+        for_all(n.how)(paid_by(p, n.routine, c, plan_for(p, n.routine, c, false)))
+    }
 
-    fn NativeCode::paid_with({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → List<Part<ℕ>> {
+    fn NativeCode::paid_with(
+        { A: Sort },
+        { f: A },
+        n: NativeCode(A, f),
+        p: Prices,
+        c: Body(n.routine),
+    ) → List<Part<ℕ>> {
         match plan_for(p, n.routine, c, false) {
-            None => [Part::text("nobody pays for a loop in this function: no variable moves on by the same way in each round, or the code doesn't show where it ends. Say how many rounds are left of each loop, with time_by")],
-            Some(plan) => [Part::text("the bound that the code gives is ")] ++ say_sum(plan.bound) ++ [Part::text(", where #0 is the first argument")],
+            None =>
+                [Part::text("nobody pays for a loop in this function: no variable moves on by the same way in each round, or the code doesn't show where it ends. Say how many rounds are left of each loop, with time_by")],
+            Some(plan) =>
+                [Part::text("the bound that the code gives is ")] ++ say_sum(plan.bound) ++ [Part::text(", where #0 is the first argument")],
         }
     }
 
-    theorem paid_right(p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), most: ℕ, is: paid_by(p, f, c, plan, v) = Some(most)): Takes(p, f, c, v, most) {
+    theorem paid_right(
+        p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), most: ℕ,
+        is: paid_by(p, f, c, plan, v) = Some(most),
+    ): Takes(p, f, c, v, most) {
         λ D clock r h => match plan {
             None => Option::none_ne_some(most, is, _),
             Some(plan) => planned_right(p, f, c, plan, v, most, is)(D, clock, r, h),
         }
     }
 
-    theorem NativeCode::code_time_paid({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) }, is: OrSay(n.paid(p, c) = some_for(n.how)(most), n.paid_with(p, c))): n.code_time_le(p, c, most) {
+    theorem NativeCode::code_time_paid(
+        { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) },
+        is: OrSay(n.paid(p, c) = some_for(n.how)(most), n.paid_with(p, c)),
+    ): n.code_time_le(p, c, most) {
         each_from(n.how)(most, _, _, λ v b is => paid_right(p, n.routine, c, _, v, b, is), each_is(n.how)(_, most, is))
     }
 
-    theorem NativeCode::time_paid({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, is: OrSay(n.paid(p, n.code) = some_for(n.how)(most), n.paid_with(p, n.code))): n.time_le(p, most) { n.code_time_paid(is) }
+    theorem NativeCode::time_paid(
+        { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) },
+        is: OrSay(n.paid(p, n.code) = some_for(n.how)(most), n.paid_with(p, n.code)),
+    ): n.time_le(p, most) {
+        n.code_time_paid(is)
+    }
 }

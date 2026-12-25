@@ -33,47 +33,82 @@ namespace Lanes {
     theorem under(a, b, c, r: ℕ, h: a <= b, e: b + r = c): a <= c { by omega }
 
     // Bit `b` of lane `j` is a bit of the vector.
-    theorem fits(n, w, j, b: ℕ, h: Lt(j, n / w), g: Lt(b, w)): Lt(w * j + b, n) { in_lane(w, w * j, w * Succ(j), b, n, mul_succ(w, j), g, under(w * Succ(j), (n / w) * w, n, n % w, eq_subst_r(λ(t: ℕ) => Le(w * Succ(j), t), mul_comm(w, n / w), mul_le_mono_l(w, Succ(j), n / w, h)), div_mul_add_mod(n, w))) }
+    theorem fits(n, w, j, b: ℕ, h: Lt(j, n / w), g: Lt(b, w)): Lt(w * j + b, n) {
+        in_lane(w, w * j, w * Succ(j), b, n, mul_succ(w, j), g, under(w * Succ(j), (n / w) * w, n, n % w, eq_subst_r(λ(t: ℕ) => Le(w * Succ(j), t), mul_comm(w, n / w), mul_le_mono_l(w, Succ(j), n / w, h)), div_mul_add_mod(n, w)))
+    }
 
-    theorem list_digit({ w: ℕ }, xs: List<Bits(w)>, j, b: ℕ, h: Lt(b, w)): List::foldr(λ x v => x.toNat() + (pow(2, w) * v), 0, xs).digitAt(w * j + b) = Bits::bit(xs.getD(j, bv(0, w)), b) {
+    theorem list_digit({ w: ℕ }, xs: List<Bits(w)>, j, b: ℕ, h: Lt(b, w)):
+        List::foldr(λ x v => x.toNat() + (pow(2, w) * v), 0, xs).digitAt(w * j + b) = Bits::bit(xs.getD(j, bv(0, w)), b)
+    {
         match xs {
             [] => Eq::trans(Nat::digitAt_zero(w * j + b), BitVec::bit_at_ofNat_zero(w, b)),
             [x, ..rest] => {
                 let more := List::foldr(λ(x: Bits(w)) v => x.toNat() + (pow(2, w) * v), 0, rest);
                 match j {
-                    0 => eq_subst_r(λ(m: ℕ) => (x.toNat() + (pow(2, w) * more)).digitAt(m + b) = x.bit(b), mul_zero(w).symm, Nat::digit_low(x, more, b, h)),
-                    k + 1 => map_eq(λ i => (x.toNat() + (pow(2, w) * more)).digitAt(i), _, _, next_index(w, b, w * k, w * Succ(k), mul_succ(w, k))).trans(Nat::digit_high(x, more, w * k + b).trans(list_digit(rest, k, b, h)))
+                    0 =>
+                        eq_subst_r(λ(m: ℕ) => (x.toNat() + (pow(2, w) * more)).digitAt(m + b) = x.bit(b), mul_zero(w).symm, Nat::digit_low(x, more, b, h)),
+                    k + 1 =>
+                        map_eq(λ i => (x.toNat() + (pow(2, w) * more)).digitAt(i), _, _, next_index(w, b, w * k, w * Succ(k), mul_succ(w, k))).trans(Nat::digit_high(x, more, w * k + b).trans(list_digit(rest, k, b, h))),
                 }
-            }
+            },
         }
     }
 
-    theorem get_from<A>(f: ℕ → A, d: A, s, k, j: ℕ, h: Lt(j, k)): List::map(f, List::range'(s, k)).getD(j, d) = f(s + j) {
+    theorem get_from<A>(f: ℕ → A, d: A, s, k, j: ℕ, h: Lt(j, k)):
+        List::map(f, List::range'(s, k)).getD(j, d) = f(s + j)
+    {
         match k {
             0 => false_elim(no_index(j, h)),
             k' + 1 => match j {
                 0 => map_eq(f, _, _, by omega),
-                j' + 1 => Eq::trans(get_from(f, d, Succ(s), k', j', below_pred(j', k', h)), map_eq(f, _, _, by omega))
-            }
+                j' + 1 => Eq::trans(get_from(f, d, Succ(s), k', j', below_pred(j', k', h)), map_eq(f, _, _, by omega)),
+            },
         }
     }
 
-    theorem get<A>(f: ℕ → A, d: A, k, j: ℕ, h: Lt(j, k)): List::map(f, List::range(k)).getD(j, d) = f(j) { Eq::trans(get_from(f, d, 0, k, j, h), map_eq(f, _, _, by omega)) }
+    theorem get<A>(f: ℕ → A, d: A, k, j: ℕ, h: Lt(j, k)): List::map(f, List::range(k)).getD(j, d) = f(j) {
+        Eq::trans(get_from(f, d, 0, k, j, h), map_eq(f, _, _, by omega))
+    }
 
     // One bit of a lane is one of the vector.
-    theorem lane_bit({ n: ℕ }, x: Bits(n), w, j, b: ℕ, h: Lt(b, w)): x.lane(w, j).bit(b) = x.bit(w * j + b) { Bits::slice_bit(x, w * j, w, b, h) }
+    theorem lane_bit({ n: ℕ }, x: Bits(n), w, j, b: ℕ, h: Lt(b, w)): x.lane(w, j).bit(b) = x.bit(w * j + b) {
+        Bits::slice_bit(x, w * j, w, b, h)
+    }
 
-    theorem bit_of(n, w: ℕ, f: ℕ → Bits(w), j, b: ℕ, h: Lt(j, n / w), g: Lt(b, w)): Bits::ofLanes(n, w, f).bit(w * j + b) = f(j).bit(b) { Nat::bit_ofNat(n, _, w * j + b, fits(n, w, j, b, h, g)).trans(list_digit(List::map(f, List::range(n / w)), j, b, g).trans(map_eq(λ(x: Bits(w)) => x.bit(b), _, _, get(f, bv(0, w), n / w, j, h)))) }
+    theorem bit_of(
+        n, w: ℕ, f: ℕ → Bits(w), j, b: ℕ,
+        h: Lt(j, n / w),
+        g: Lt(b, w),
+    ): Bits::ofLanes(n, w, f).bit(w * j + b) = f(j).bit(b) {
+        Nat::bit_ofNat(n, _, w * j + b, fits(n, w, j, b, h, g)).trans(list_digit(List::map(f, List::range(n / w)), j, b, g).trans(map_eq(λ(x: Bits(w)) => x.bit(b), _, _, get(f, bv(0, w), n / w, j, h))))
+    }
 
     // Lane `j` of a vector that was made of a list of lanes.
-    theorem of_list(n: ℕ, { w: ℕ }, xs: List<Bits(w)>, j: ℕ, h: Lt(j, n / w)): Bits::ofList(n, xs).lane(w, j) = xs.getD(j, bv(0, w)) { BitVec::ext_bit_at(w, _, xs.getD(j, bv(0, w)), λ b g => lane_bit(Bits::ofList(n, xs), w, j, b, g).trans(Nat::bit_ofNat(n, _, w * j + b, fits(n, w, j, b, h, g)).trans(list_digit(xs, j, b, g)))) }
+    theorem of_list(
+        n: ℕ, { w: ℕ }, xs: List<Bits(w)>, j: ℕ,
+        h: Lt(j, n / w),
+    ): Bits::ofList(n, xs).lane(w, j) = xs.getD(j, bv(0, w)) {
+        BitVec::ext_bit_at(w, _, xs.getD(j, bv(0, w)), λ b g => lane_bit(Bits::ofList(n, xs), w, j, b, g).trans(Nat::bit_ofNat(n, _, w * j + b, fits(n, w, j, b, h, g)).trans(list_digit(xs, j, b, g))))
+    }
 
     // Lane `j` of a vector that was made lane by lane.
-    theorem of(n, w: ℕ, f: ℕ → Bits(w), j: ℕ, h: Lt(j, n / w)): Bits::ofLanes(n, w, f).lane(w, j) = f(j) { BitVec::ext_bit_at(w, _, f(j), λ b g => lane_bit(Bits::ofLanes(n, w, f), w, j, b, g).trans(bit_of(n, w, f, j, b, h, g))) }
+    theorem of(n, w: ℕ, f: ℕ → Bits(w), j: ℕ, h: Lt(j, n / w)): Bits::ofLanes(n, w, f).lane(w, j) = f(j) {
+        BitVec::ext_bit_at(w, _, f(j), λ b g => lane_bit(Bits::ofLanes(n, w, f), w, j, b, g).trans(bit_of(n, w, f, j, b, h, g)))
+    }
 
-    theorem zip({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(n), j: ℕ, h: Lt(j, n / w)): zipLanes(w, f, x, y).lane(w, j) = f(x.lane(w, j), y.lane(w, j)) { of(n, w, λ i => f(x.lane(w, i), y.lane(w, i)), j, h) }
+    theorem zip(
+        { n: ℕ }, w: ℕ, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(n), j: ℕ,
+        h: Lt(j, n / w),
+    ): zipLanes(w, f, x, y).lane(w, j) = f(x.lane(w, j), y.lane(w, j)) {
+        of(n, w, λ i => f(x.lane(w, i), y.lane(w, i)), j, h)
+    }
 
-    theorem map({ n: ℕ }, w: ℕ, f: Bits(w) → Bits(w), x: Bits(n), j: ℕ, h: Lt(j, n / w)): mapLanes(w, f, x).lane(w, j) = f(x.lane(w, j)) { of(n, w, λ i => f(x.lane(w, i)), j, h) }
+    theorem map(
+        { n: ℕ }, w: ℕ, f: Bits(w) → Bits(w), x: Bits(n), j: ℕ,
+        h: Lt(j, n / w),
+    ): mapLanes(w, f, x).lane(w, j) = f(x.lane(w, j)) {
+        of(n, w, λ i => f(x.lane(w, i)), j, h)
+    }
 
     theorem xor({ n: ℕ }, x, y: Bits(n), w, j: ℕ): (x ⊕ y).lane(w, j) = x.lane(w, j) ⊕ y.lane(w, j) {
         BitVec::ext_bit_at(w, _, _, λ b h => lane_bit(x ⊕ y, w, j, b, h).trans(BitVec::bit_at_bxor(n, x, y, w * j + b).trans(BitVec::bit_at_bxor(w, _, _, b).trans(eq_congr(cong_fn(Bool::xor, lane_bit(x, w, j, b, h)), lane_bit(y, w, j, b, h))).symm)))
@@ -93,16 +128,24 @@ namespace Lanes {
     }
 
     // A lane of a lane that is `h` times as wide.
-    theorem inner({ n: ℕ }, x: Bits(n), m, w, h, i, j: ℕ, wide: m = w * h, g: Lt(j, h)): x.lane(m, i).lane(w, j) = x.lane(w, h * i + j) {
+    theorem inner(
+        { n: ℕ }, x: Bits(n), m, w, h, i, j: ℕ,
+        wide: m = w * h,
+        g: Lt(j, h),
+    ): x.lane(m, i).lane(w, j) = x.lane(w, h * i + j) {
         BitVec::ext_bit_at(w, _, _, λ b l => {
-            have inside: Lt(w * j + b, m) := in_lane(w, w * j, w * Succ(j), b, m, mul_succ(w, j), l, le_trans(_, _, _, mul_le_mono_l(w, Succ(j), h, g), at_most_same(_, _, wide.symm)));
-            have at: m * i + (w * j + b) = w * (h * i + j) + b := inner_index(m * i, w * (h * i), w * j, w * (h * i + j), b, map_eq(λ(m: ℕ) => m * i, _, _, wide).trans(mul_assoc(w, h, i)), mul_add_distr(w, h * i, j));
+            have inside: Lt(w * j + b, m) :=
+                in_lane(w, w * j, w * Succ(j), b, m, mul_succ(w, j), l, le_trans(_, _, _, mul_le_mono_l(w, Succ(j), h, g), at_most_same(_, _, wide.symm)));
+            have at: m * i + (w * j + b) = w * (h * i + j) + b :=
+                inner_index(m * i, w * (h * i), w * j, w * (h * i + j), b, map_eq(λ(m: ℕ) => m * i, _, _, wide).trans(mul_assoc(w, h, i)), mul_add_distr(w, h * i, j));
             lane_bit(x.lane(m, i), w, j, b, l).trans(lane_bit(x, m, i, w * j + b, inside).trans(map_eq(x.bit(), _, _, at).trans(lane_bit(x, w, h * i + j, b, l).symm)))
         })
     }
 
     // The only lane of a vector is the vector.
-    theorem only({ n: ℕ }, x: Bits(n)): x.lane(n, 0) = x { BitVec::ext_bit_at(n, _, x, λ b h => lane_bit(x, n, 0, b, h).trans(map_eq(λ(m: ℕ) => x.bit(m + b), _, _, mul_zero(n)))) }
+    theorem only({ n: ℕ }, x: Bits(n)): x.lane(n, 0) = x {
+        BitVec::ext_bit_at(n, _, x, λ b h => lane_bit(x, n, 0, b, h).trans(map_eq(λ(m: ℕ) => x.bit(m + b), _, _, mul_zero(n))))
+    }
 
     // Two words are the same if their bytes are.
     theorem same_bytes(k: ℕ, x, y: Bits(8 * k), h: (q: ℕ) → Lt(q, k) → x.lane(8, q) = y.lane(8, q)): x = y {
@@ -114,7 +157,9 @@ namespace Lanes {
         })
     }
 
-    theorem copies(n: ℕ, { w: ℕ }, x: Bits(w), j: ℕ, h: Lt(j, n / w)): Shuffle::replicate(n, x).lane(w, j) = x { of(n, w, λ _ => x, j, h) }
+    theorem copies(n: ℕ, { w: ℕ }, x: Bits(w), j: ℕ, h: Lt(j, n / w)): Shuffle::replicate(n, x).lane(w, j) = x {
+        of(n, w, λ _ => x, j, h)
+    }
 }
 
 namespace Bits {
@@ -124,28 +169,45 @@ namespace Bits {
         List::foldl(λ x p => x.setBit(p.fst, p.snd), x, bits)
     }
 
-    theorem setBit_same({ n: ℕ }, x: Bits(n), i: ℕ, b: Bool, h: Lt(i, n)): x.setBit(i, b).bit(i) = b { setBit_at(x, i, b, i, h).trans(map_eq(λ(c: Bool) => if c { b } else { x.bit(i) }, _, _, alike(i, i, Refl()))) }
+    theorem setBit_same({ n: ℕ }, x: Bits(n), i: ℕ, b: Bool, h: Lt(i, n)): x.setBit(i, b).bit(i) = b {
+        setBit_at(x, i, b, i, h).trans(map_eq(λ(c: Bool) => if c { b } else { x.bit(i) }, _, _, alike(i, i, Refl())))
+    }
 
-    theorem setBit_other({ n: ℕ }, x: Bits(n), i: ℕ, b: Bool, q: ℕ, h: Lt(q, n), apart: q = i → Empty): x.setBit(i, b).bit(q) = x.bit(q) { setBit_at(x, i, b, q, h).trans(map_eq(λ(c: Bool) => if c { b } else { x.bit(q) }, _, _, differ(q, i, apart))) }
+    theorem setBit_other(
+        { n: ℕ }, x: Bits(n), i: ℕ, b: Bool, q: ℕ,
+        h: Lt(q, n),
+        apart: q = i → Empty,
+    ): x.setBit(i, b).bit(q) = x.bit(q) {
+        setBit_at(x, i, b, q, h).trans(map_eq(λ(c: Bool) => if c { b } else { x.bit(q) }, _, _, differ(q, i, apart)))
+    }
 
-    theorem filled_out({ n: ℕ }, f: ℕ → Bool, s, k: ℕ, x: Bits(n), q: ℕ, h: Lt(q, n), out: Or(Lt(q, s), Le(s + k, q))): filledFrom(f, s, k, x).bit(q) = x.bit(q) {
+    theorem filled_out(
+        { n: ℕ }, f: ℕ → Bool, s, k: ℕ, x: Bits(n), q: ℕ,
+        h: Lt(q, n),
+        out: Or(Lt(q, s), Le(s + k, q)),
+    ): filledFrom(f, s, k, x).bit(q) = x.bit(q) {
         match k {
             0 => Refl(),
             k' + 1 => {
                 have out': Or(Lt(q, Succ(s)), Le(Succ(s) + k', q)) := match out {
                     Inl(before) => Inl(by omega),
-                    Inr(past) => Inr(by omega)
+                    Inr(past) => Inr(by omega),
                 };
                 have apart: q = s → Empty := λ e => match out {
                     Inl(before) => by omega,
-                    Inr(past) => by omega
+                    Inr(past) => by omega,
                 };
                 filled_out(f, Succ(s), k', x.setBit(s, f(s)), q, h, out').trans(setBit_other(x, s, f(s), q, h, apart))
-            }
+            },
         }
     }
 
-    theorem filled_in({ n: ℕ }, f: ℕ → Bool, s, k: ℕ, x: Bits(n), q: ℕ, h: Lt(q, n), low: Le(s, q), high: Lt(q, s + k)): filledFrom(f, s, k, x).bit(q) = f(q) {
+    theorem filled_in(
+        { n: ℕ }, f: ℕ → Bool, s, k: ℕ, x: Bits(n), q: ℕ,
+        h: Lt(q, n),
+        low: Le(s, q),
+        high: Lt(q, s + k),
+    ): filledFrom(f, s, k, x).bit(q) = f(q) {
         match k {
             0 => false_elim(by omega),
             k' + 1 => match lt_or_ge(s, q) {
@@ -153,98 +215,131 @@ namespace Bits {
                 Inr(here) => {
                     have at: q = s := by omega;
                     eq_subst_r(λ(q: ℕ) => Lt(q, n) → filledFrom(f, s, Succ(k'), x).bit(q) = f(q), at.symm, λ h => filled_out(f, Succ(s), k', x.setBit(s, f(s)), s, h, Inl(by omega)).trans(setBit_same(x, s, f(s), h)), h)
-                }
-            }
+                },
+            },
         }
     }
 }
 
 namespace Packed {
-    theorem gathered(m, count: ℕ, f: ℕ → Bool, q: ℕ, h: Lt(q, m), g: Lt(q, count)): gatherBits(m, count, f).bit(q) = f(q) { Bits::filled_in(f, 0, count, bv(0, m), q, h, by omega, by omega) }
+    theorem gathered(
+        m, count: ℕ, f: ℕ → Bool, q: ℕ,
+        h: Lt(q, m),
+        g: Lt(q, count),
+    ): gatherBits(m, count, f).bit(q) = f(q) {
+        Bits::filled_in(f, 0, count, bv(0, m), q, h, by omega, by omega)
+    }
 
-    theorem gathered_none(m, count: ℕ, f: ℕ → Bool, q: ℕ, h: Lt(q, m), g: Le(count, q)): gatherBits(m, count, f).bit(q) = false { Bits::filled_out(f, 0, count, bv(0, m), q, h, Inr(by omega)).trans(BitVec::bit_at_ofNat_zero(m, q)) }
+    theorem gathered_none(
+        m, count: ℕ, f: ℕ → Bool, q: ℕ,
+        h: Lt(q, m),
+        g: Le(count, q),
+    ): gatherBits(m, count, f).bit(q) = false {
+        Bits::filled_out(f, 0, count, bv(0, m), q, h, Inr(by omega)).trans(BitVec::bit_at_ofNat_zero(m, q))
+    }
 
     // The top bit of a lane that a comparison filled.
     theorem filled_top(sz: Size, b: Bool): filled(sz.bits(), b).msb() = b {
         match b {
             true => match sz {
-                _ => Refl()
+                _ => Refl(),
             },
             false => match sz {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         }
     }
 
     // What `PMOVMSKB` has after a comparison of bytes.
-    theorem signs_of({ n: ℕ }, w: ℕ, x: Bits(n), q: ℕ, h: Lt(q, 64), g: Lt(q, n / w)): signBits(w, x).bit(q) = x.lane(w, q).msb() { gathered(64, n / w, λ i => x.lane(w, i).msb(), q, h, g) }
+    theorem signs_of(
+        { n: ℕ }, w: ℕ, x: Bits(n), q: ℕ,
+        h: Lt(q, 64),
+        g: Lt(q, n / w),
+    ): signBits(w, x).bit(q) = x.lane(w, q).msb() {
+        gathered(64, n / w, λ i => x.lane(w, i).msb(), q, h, g)
+    }
 
-    theorem signs_none({ n: ℕ }, w: ℕ, x: Bits(n), q: ℕ, h: Lt(q, 64), g: Le(n / w, q)): signBits(w, x).bit(q) = false { gathered_none(64, n / w, λ i => x.lane(w, i).msb(), q, h, g) }
+    theorem signs_none({ n: ℕ }, w: ℕ, x: Bits(n), q: ℕ, h: Lt(q, 64), g: Le(n / w, q)): signBits(w, x).bit(q) = false {
+        gathered_none(64, n / w, λ i => x.lane(w, i).msb(), q, h, g)
+    }
 }
 
 // ## The lowest bit that is set
+
 // `t` is the lowest place of `x` with a set bit, if there is one.
 inductive Lowest(n: ℕ, x: Bits(n), t: ℕ) {
     none(clear: (q: ℕ) → Lt(q, n) → x.bit(q) = false),
-    at(inside: Lt(t, n), set: x.bit(t), below: (q: ℕ) → Lt(q, t) → x.bit(q) = false)
+    at(inside: Lt(t, n), set: x.bit(t), below: (q: ℕ) → Lt(q, t) → x.bit(q) = false),
 }
 
 // `t` is the lowest place of `x` with a set bit.
 record LowestBit(n: ℕ, x: Bits(n), t: ℕ) {
     inside: Lt(t, n),
     set: x.bit(t),
-    below: (q: ℕ) → Lt(q, t) → x.bit(q) = false
+    below: (q: ℕ) → Lt(q, t) → x.bit(q) = false,
 }
 
 namespace Bits {
-    theorem lowest_from({ n: ℕ }, x: Bits(n), s, k: ℕ, whole: s + k = n, below: (q: ℕ) → Lt(q, s) → x.bit(q) = false): Lowest(n, x, List::filter(x.bit(), List::range'(s, k)).headD(n)) {
+    theorem lowest_from(
+        { n: ℕ }, x: Bits(n), s, k: ℕ,
+        whole: s + k = n,
+        below: (q: ℕ) → Lt(q, s) → x.bit(q) = false,
+    ): Lowest(n, x, List::filter(x.bit(), List::range'(s, k)).headD(n)) {
         match k {
             0 => Lowest::none(λ q h => below(q, by omega)),
             k' + 1 => {
-                have either: (b: Bool) → x.bit(s) = b → Lowest(n, x, List::headD(match b {
-                    true => [s, ..List::filter(x.bit(), List::range'(Succ(s), k'))],
-                    false => List::filter(x.bit(), List::range'(Succ(s), k'))
-                }, n)) := λ b => match b {
+                have either: (b: Bool) → x.bit(s) = b → Lowest(n, x, List::headD(
+                    match b {
+                        true => [s, ..List::filter(x.bit(), List::range'(Succ(s), k'))],
+                        false => List::filter(x.bit(), List::range'(Succ(s), k')),
+                    },
+                    n,
+                )) := λ b => match b {
                     true => λ here => Lowest::at(by omega, here, below),
                     false => λ clear => lowest_from(x, Succ(s), k', by omega, λ q h => match lt_or_ge(q, s) {
                         Inl(before) => below(q, before),
                         Inr(past) => {
                             have at: q = s := by omega;
                             eq_subst_r(λ(q: ℕ) => x.bit(q) = false, at, clear)
-                        }
-                    })
+                        },
+                    }),
                 };
                 either(x.bit(s), Refl())
-            }
+            },
         }
     }
 
     // What TZCNT finds, and BSF if there is a bit.
-    theorem lowest({ n: ℕ }, x: Bits(n)): Lowest(n, x, Lanes::trailingZeros(x)) { lowest_from(x, 0, n, by omega, λ q h => false_elim(no_index(q, h))) }
+    theorem lowest({ n: ℕ }, x: Bits(n)): Lowest(n, x, Lanes::trailingZeros(x)) {
+        lowest_from(x, 0, n, by omega, λ q h => false_elim(no_index(q, h)))
+    }
 
     theorem both_same({ n: ℕ }, x: Bits(n)): x & x = x {
         match x {
             BNil => Refl(),
             BCons(k, d, t) with (ih) => match d {
                 true => map_eq(BCons(k, true), _, _, ih),
-                false => map_eq(BCons(k, false), _, _, ih)
-            }
+                false => map_eq(BCons(k, false), _, _, ih),
+            },
         }
     }
 
     theorem same_reflexive({ n: ℕ }, x: Bits(n)): beq(x, x) { self_nat(x.toNat()) }
 
     // `TEST x, x` that finds nothing.
-    theorem test_none({ n: ℕ }, x: Bits(n), h: beq(x & x, bv(0, n)), q: ℕ): x.bit(q) = false { Eq::trans(map_eq(λ(y: Bits(n)) => y.bit(q), _, _, Eq::trans(both_same(x), BitVec::toNat_inj(x & x, bv(0, n), same_sound(_, _, h)))), BitVec::bit_at_ofNat_zero(n, q)) }
+    theorem test_none({ n: ℕ }, x: Bits(n), h: beq(x & x, bv(0, n)), q: ℕ): x.bit(q) = false {
+        Eq::trans(map_eq(λ(y: Bits(n)) => y.bit(q), _, _, Eq::trans(both_same(x), BitVec::toNat_inj(x & x, bv(0, n), same_sound(_, _, h)))), BitVec::bit_at_ofNat_zero(n, q))
+    }
 
     // `TEST x, x` that finds a bit: then TZCNT finds the lowest.
     theorem test_some({ n: ℕ }, x: Bits(n), h: beq(x & x, bv(0, n)) = false): LowestBit(n, x, Lanes::trailingZeros(x)) {
         match lowest(x) {
             none(clear) => {
-                have nothing: x & x = bv(0, n) := both_same(x).trans(BitVec::ext_bit_at(n, x, bv(0, n), λ q h => clear(q, h).trans(BitVec::bit_at_ofNat_zero(n, q).symm)));
+                have nothing: x & x = bv(0, n) :=
+                    both_same(x).trans(BitVec::ext_bit_at(n, x, bv(0, n), λ q h => clear(q, h).trans(BitVec::bit_at_ofNat_zero(n, q).symm)));
                 false_elim(impossible_ft(h.symm.trans(eq_subst_r(λ(y: Bits(n)) => beq(y, bv(0, n)), nothing, same_reflexive(bv(0, n))))))
             },
-            at(inside, set, below) => LowestBit(inside = inside, set = set, below = below)
+            at(inside, set, below) => LowestBit(inside = inside, set = set, below = below),
         }
     }
 }
@@ -256,5 +351,13 @@ namespace Packed {
     // What that and then `PMOVMSKB` say about each byte, and the same for wider lanes. `top` is `filled_top` of
     // a size. workaround: [[k1-projection-against-a-slice]]. The width is a number and the comparison has a name, so
     // that nothing computes the lanes to compare them.
-    theorem equal_lanes({ n, w: ℕ }, top: (b: Bool) → filled(w, b).msb() = b, a, b: Bits(n), q: ℕ, h: Lt(q, 64), g: Lt(q, n / w)): signBits(w, Lanes::zipLanes(w, equal(w), a, b)).bit(q) = beq(a.lane(w, q), b.lane(w, q)) { signs_of(w, _, q, h, g).trans(map_eq(λ(x: Bits(w)) => x.msb(), _, _, Lanes::zip(w, equal(w), a, b, q, g)).trans(top(_))) }
+    theorem equal_lanes(
+        { n, w: ℕ },
+        top: (b: Bool) → filled(w, b).msb() = b,
+        a, b: Bits(n), q: ℕ,
+        h: Lt(q, 64),
+        g: Lt(q, n / w),
+    ): signBits(w, Lanes::zipLanes(w, equal(w), a, b)).bit(q) = beq(a.lane(w, q), b.lane(w, q)) {
+        signs_of(w, _, q, h, g).trans(map_eq(λ(x: Bits(w)) => x.msb(), _, _, Lanes::zip(w, equal(w), a, b, q, g)).trans(top(_)))
+    }
 }

@@ -45,7 +45,9 @@ namespace Stack {
     fn moveStack(delta: Bits(64)) → Sem(Unit) { setStack((<- Registers::gpr(Gpr::rsp)) + delta) }
 
     // The stack slot `i` places below the stack pointer.
-    fn stackSlot(n, i: ℕ) → Sem(Loc) { Access::locate(Seg::ss, (<- stackOffset(Bits::ofNat(64, i * (n / 8)).neg())), n / 8, AccessKind::write) }
+    fn stackSlot(n, i: ℕ) → Sem(Loc) {
+        Access::locate(Seg::ss, (<- stackOffset(Bits::ofNat(64, i * (n / 8)).neg())), n / 8, AccessKind::write)
+    }
 
     fn pushValue({ n: ℕ }, v: Bits(n)) → Sem(Unit) {
         <- Access::store((<- stackSlot(n, 1)), v);
@@ -53,17 +55,35 @@ namespace Stack {
     }
 
     // Store to slots 1, 2 and so on, without moving the stack pointer.
-    fn fillSlots({ n: ℕ }, inOrder: Bool, slot: ℕ → Sem(Loc), srcs: List<Sem(MoveSource(n))>, guard: Sem(Unit)) → Sem(Unit) { Access::storeFrame(inOrder, List::map(λ x => { Sem::pure(DataMove(src = (<- x.fst), dst = (<- slot(x.snd + 1)))) }, srcs.zipIdx()), guard) }
+    fn fillSlots(
+        { n: ℕ },
+        inOrder: Bool,
+        slot: ℕ → Sem(Loc),
+        srcs: List<Sem(MoveSource(n))>,
+        guard: Sem(Unit),
+    ) → Sem(Unit) {
+        Access::storeFrame(inOrder, List::map(λ x => { Sem::pure(DataMove(src = (<- x.fst), dst = (<- slot(x.snd + 1)))) }, srcs.zipIdx()), guard)
+    }
 
-    fn pushTo({ n: ℕ }, inOrder: Bool, slot: ℕ → Sem(Loc), srcs: List<Sem(MoveSource(n))>, guard: Sem(Unit)) → Sem(Unit) {
+    fn pushTo(
+        { n: ℕ },
+        inOrder: Bool,
+        slot: ℕ → Sem(Loc),
+        srcs: List<Sem(MoveSource(n))>,
+        guard: Sem(Unit),
+    ) → Sem(Unit) {
         <- fillSlots(inOrder, slot, srcs, guard);
         moveStack(Bits::ofNat(64, srcs.length() * (n / 8)).neg())
     }
 
     // The pushes of ENTER, PUSHA and a far CALL.
-    fn pushWords({ n: ℕ }, srcs: List<Sem(MoveSource(n))>, guard: Sem(Unit)) → Sem(Unit) { pushTo((<- Sem::shows(Choice::wordsPushedInOrder)), stackSlot(n), srcs, guard) }
+    fn pushWords({ n: ℕ }, srcs: List<Sem(MoveSource(n))>, guard: Sem(Unit)) → Sem(Unit) {
+        pushTo((<- Sem::shows(Choice::wordsPushedInOrder)), stackSlot(n), srcs, guard)
+    }
 
-    fn pushAll({ n: ℕ }, srcs: List<Sem(MoveSource(n))>, guard: Sem(Unit)) → Sem(Unit) { pushTo(false, stackSlot(n), srcs, guard) }
+    fn pushAll({ n: ℕ }, srcs: List<Sem(MoveSource(n))>, guard: Sem(Unit)) → Sem(Unit) {
+        pushTo(false, stackSlot(n), srcs, guard)
+    }
 
     fn popValue(n: ℕ) → Sem(Bits(n)) {
         let v <- Access::load(n, (<- Access::locate(Seg::ss, (<- stackOffset(bv(0, 64))), n / 8, AccessKind::read)));
@@ -72,7 +92,9 @@ namespace Stack {
     }
 
     // CR4.LASS applies when code is fetched, not at the branch. SDM 3A 4.3.2.
-    fn checkTarget(target: Bits(64)) → Sem(Unit) { Access::linearAddress(Seg::cs, target, 1, AccessKind::execute).void() }
+    fn checkTarget(target: Bits(64)) → Sem(Unit) {
+        Access::linearAddress(Seg::cs, target, 1, AccessKind::execute).void()
+    }
 
     // Go on at `target`. Code that the processor wrote is then current, but for non-temporal stores.
     // SDM 1 10.4.6.2, 3A 11.1.3.

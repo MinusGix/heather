@@ -32,7 +32,11 @@ namespace Native {
 
             fn outline() → Outline::Drawn { Outline::routine(hows, routine_, Coded::increase()) }
 
-            theorem has_outline(): outline() = Outline::Drawn::ok(Outline::code_in(outline()), Outline::ends_in(outline())) { Refl() }
+            theorem has_outline():
+                outline() = Outline::Drawn::ok(Outline::code_in(outline()), Outline::ends_in(outline()))
+            {
+                Refl()
+            }
 
             // `x` is the place of the only owner, which holds 41.
             fn lent() → Vals(Coded::given()) { (Some([0]), (Coded::before(), ())) }
@@ -42,35 +46,46 @@ namespace Native {
             fn is_none(c: Places::Cell) → Bool {
                 match c {
                     none => true,
-                    _ => false
+                    _ => false,
                 }
             }
 
             theorem begins(): Outline::Begins(Coded::given(), lent(), at_start()) {
-                Outline::Begins::mk(λ i v h k => match i {
-                    0 => {
-                        rw(-Option::some_inj(_, _, h)) in k;
-                        false_elim(k)
-                    },
-                    i + 1 => match i {
+                Outline::Begins::mk(
+                    λ i v h k => match i {
                         0 => {
                             rw(-Option::some_inj(_, _, h)) in k;
                             false_elim(k)
                         },
-                        _ + 1 => Option::none_ne_some(v, h, _)
-                    }
-                }, ((Refl(), λ e => impossible_ft(Places::mapped(is_none, e))), ()), λ o e c => {
-                    rw(-Option::some_inj(_, _, e));
-                    Refl()
-                })
+                        i + 1 => match i {
+                            0 => {
+                                rw(-Option::some_inj(_, _, h)) in k;
+                                false_elim(k)
+                            },
+                            _ + 1 => Option::none_ne_some(v, h, _),
+                        },
+                    },
+                    ((Refl(), λ e => impossible_ft(Places::mapped(is_none, e))), ()),
+                    λ o e c => {
+                        rw(-Option::some_inj(_, _, e));
+                        Refl()
+                    },
+                )
             }
 
             // No step of this outline asks anything of the check.
-            theorem all_allowed(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort): Outline::Allowed(L, In, Outline::code_in(outline()))(at_start()) { Outline::nothing_asked(L, In, _, Refl(), at_start()) }
+            theorem all_allowed(
+                L: Places::Language(Places::State), In: Places::Call → Places::State → Sort,
+            ): Outline::Allowed(L, In, Outline::code_in(outline()))(at_start()) {
+                Outline::nothing_asked(L, In, _, Refl(), at_start())
+            }
 
             // The outline returns too. Its register 1 has the 42, and the tree is the one of the list after the write.
-            theorem follows(Z: Outline::Setting, ways: Z.hows = hows): ∃ t: Places::State, Places::Runs(Z.language, Outline::code_in(outline()))(at_start(), None, t) × (t.regs(1) = Places::Cell::num(42)) × Outline::Same_tree(t.tree, Coded::after()) {
-                let R := Outline::routine_right(Z, routine_, Coded::increase(), by ground, _, _, Places::mapped(λ(h: ℕ → List<Places::Way>) => Outline::routine(h, routine_, Coded::increase()), ways).trans(has_outline), lent(), at_start(), begins, all_allowed(Z.language, Z.at_calls), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(Z.does_));
+            theorem follows(Z: Outline::Setting, ways: Z.hows = hows):
+                ∃ t: Places::State, Places::Runs(Z.language, Outline::code_in(outline()))(at_start(), None, t) × (t.regs(1) = Places::Cell::num(42)) × Outline::Same_tree(t.tree, Coded::after())
+            {
+                let R :=
+                    Outline::routine_right(Z, routine_, Coded::increase(), by ground, _, _, Places::mapped(λ(h: ℕ → List<Places::Way>) => Outline::routine(h, routine_, Coded::increase()), ways).trans(has_outline), lent(), at_start(), begins, all_allowed(Z.language, Z.at_calls), Inl((BitVec::ofNat(42), (Coded::after(), ()))), Coded::runs(Z.does_));
                 ⟨R.t, (R.runs, (R.left.kept(0, Value::mk(index(), BitVec::ofNat(42)), Refl()), R.left.tree))⟩
             }
         }

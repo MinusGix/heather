@@ -20,77 +20,116 @@ import self::labels;
 namespace Native {
     namespace Optimize {
         // ## Where the old values are
+
         // The places `live` of the old scope are found in the new one.
         struct Shown(live: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>) {
             size: to.size = old.size,
-            each: (n: ℕ) → Places::has(n, live) → (w: Value) → old.get(n) = Some(w) → new.get(number_in(to, n)) = Some(w)
+            each: (n: ℕ) → Places::has(n, live) → (w: Value) → old.get(n) = Some(w) → new.get(number_in(to, n)) = Some(w),
         }
 
-        theorem shown_less(xs, ys: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>, m: Subset(xs, ys), a: Shown(ys, to, old, new)): Shown(xs, to, old, new) { Shown::mk(a.size, λ n h => a.each(n, m(n, h))) }
+        theorem shown_less(
+            xs, ys: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>,
+            m: Subset(xs, ys),
+            a: Shown(ys, to, old, new),
+        ): Shown(xs, to, old, new) {
+            Shown::mk(a.size, λ n h => a.each(n, m(n, h)))
+        }
 
-        theorem shown_later(xs: List<ℕ>, to: Table<ℕ>, old, new, now: Table<Value>, m: Grows(new, now), a: Shown(xs, to, old, new)): Shown(xs, to, old, now) { Shown::mk(a.size, λ n h w q => m(_, w, a.each(n, h, w, q))) }
+        theorem shown_later(
+            xs: List<ℕ>, to: Table<ℕ>, old, new, now: Table<Value>,
+            m: Grows(new, now),
+            a: Shown(xs, to, old, new),
+        ): Shown(xs, to, old, now) {
+            Shown::mk(a.size, λ n h w q => m(_, w, a.each(n, h, w, q)))
+        }
 
         // One more old value, at place `m` if it is used.
-        theorem shown_push(live: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>, w: Value, m: ℕ, a: Shown(live, to, old, new), i: Places::has(old.size, live) → new.get(m) = Some(w)): Shown(live, to.push(m), old.push(w), new) {
+        theorem shown_push(
+            live: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>, w: Value, m: ℕ,
+            a: Shown(live, to, old, new),
+            i: Places::has(old.size, live) → new.get(m) = Some(w),
+        ): Shown(live, to.push(m), old.push(w), new) {
             Shown::mk(mapped(λ(n: ℕ) => n + 1, a.size), λ n h u q => match split(n, old.size, Table::get_below(old.push(w), n, u, q)) {
-                before(low) => mapped(new.get(), number_older(to, m, n, carry(λ(k: ℕ) => n < k, old.size, to.size, a.size, low))).trans(a.each(n, h, u, Table::get_older(old, w, n, low).symm.trans(q))),
+                before(low) =>
+                    mapped(new.get(), number_older(to, m, n, carry(λ(k: ℕ) => n < k, old.size, to.size, a.size, low))).trans(a.each(n, h, u, Table::get_older(old, w, n, low).symm.trans(q))),
                 last(e) => {
-                    let is: w = u := Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(old.push(w).get(), e.symm).trans(q)));
+                    let is: w = u :=
+                        Option::some_inj(w, u, Eq::trans(Table::get_newest(old, w), mapped(old.push(w).get(), e.symm).trans(q)));
                     mapped(new.get(), number_newest(to, m, n, Eq::trans(e, a.size))).trans(i(carry(λ(n: ℕ) => Places::has(n, live), n, old.size, e, h)).trans(mapped(Some::<Value>, is)))
-                }
+                },
             })
         }
 
         // The places before the end of the scope are found if those that are left of `live` are.
-        theorem shown_below(live: List<ℕ>, k: ℕ, to: Table<ℕ>, old, new: Table<Value>, size: old.size = k, a: Shown(Places::below(k, live), to, old, new)): Shown(live, to, old, new) { Shown::mk(a.size, λ n h w q => a.each(n, has_below(k, n, carry(λ(k: ℕ) => n < k, old.size, k, size, Table::get_below(old, n, w, q)), live, h), w, q)) }
+        theorem shown_below(
+            live: List<ℕ>, k: ℕ, to: Table<ℕ>, old, new: Table<Value>,
+            size: old.size = k,
+            a: Shown(Places::below(k, live), to, old, new),
+        ): Shown(live, to, old, new) {
+            Shown::mk(a.size, λ n h w q => a.each(n, has_below(k, n, carry(λ(k: ℕ) => n < k, old.size, k, size, Table::get_below(old, n, w, q)), live, h), w, q))
+        }
 
         fn numbers(ts: Scope, us: List<Ty>) → Places(ts, us) → List<ℕ> {
             match us {
                 [] => λ _ => [],
-                [_, .._] with (ih) => λ xs => [xs.fst.n, ..ih(xs.snd)]
+                [_, .._] with (ih) => λ xs => [xs.fst.n, ..ih(xs.snd)],
             }
         }
 
-        theorem numbers_are(us: List<Ty>, ts: Scope, d: Env(ts)): (xs: Places(ts, us)) → HeldAll(d.vals, us)(numbers(ts, us)(xs), read(us, d)(xs)) {
+        theorem numbers_are(us: List<Ty>, ts: Scope, d: Env(ts)):
+            (xs: Places(ts, us)) → HeldAll(d.vals, us)(numbers(ts, us)(xs), read(us, d)(xs))
+        {
             match us {
                 [] => λ _ => (),
-                [_, .._] with (ih) => λ xs => (look_held(d, xs.fst), ih(xs.snd))
+                [_, .._] with (ih) => λ xs => (look_held(d, xs.fst), ih(xs.snd)),
             }
         }
 
         fn moved(to: Table<ℕ>, ns: List<ℕ>) → List<ℕ> {
             match ns {
                 [] => [],
-                [n, .._] with (ih) => [number_in(to, n), ..ih]
+                [n, .._] with (ih) => [number_in(to, n), ..ih],
             }
         }
 
-        theorem moved_held(live: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>, a: Shown(live, to, old, new), us: List<Ty>): (ns: List<ℕ>) → Subset(Places::all_of(ns), live) → (v: Vals(us)) → HeldAll(old, us)(ns, v) → HeldAll(new, us)(moved(to, ns), v) {
+        theorem moved_held(
+            live: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>,
+            a: Shown(live, to, old, new),
+            us: List<Ty>,
+        ):
+            (ns: List<ℕ>)
+                → Subset(Places::all_of(ns), live)
+                → (v: Vals(us))
+                → HeldAll(old, us)(ns, v)
+                → HeldAll(new, us)(moved(to, ns), v)
+        {
             match us {
                 [] => λ ns _ _ => match ns {
                     [] => λ b => b,
-                    [_, .._] => λ b => false_elim(b)
+                    [_, .._] => λ b => false_elim(b),
                 },
                 [u, ..us] with (ih) => λ ns => match ns {
                     [] => λ _ _ b => false_elim(b),
-                    [n, ..ns] => λ m v b => (a.each(n, m(n, has_left(n, [n])(Places::all_of(ns), same_first(n))), _, b.fst), ih(ns, subset_after(_, _, _, subset_right([n], Places::all_of(ns)), m), v.snd, b.snd))
-                }
+                    [n, ..ns] =>
+                        λ m v b => (a.each(n, m(n, has_left(n, [n])(Places::all_of(ns), same_first(n))), _, b.fst), ih(ns, subset_after(_, _, _, subset_right([n], Places::all_of(ns)), m), v.snd, b.snd)),
+                },
             }
         }
 
         // ## Values that come in
+
         // What becomes of each: it comes in, or it is at this place already, or nothing uses it.
         fn PlacesAre(g: Table<Value>, us: List<Ty>) → List<Option<ℕ>> → Vals(us) → Sort {
             match us {
                 [] => λ _ _ => Unit,
-                [u, .._] with (ih) => λ xs v => At(g, first_of(xs), Value::mk(u, v.fst)) × ih(rest_of(xs), v.snd)
+                [u, .._] with (ih) => λ xs v => At(g, first_of(xs), Value::mk(u, v.fst)) × ih(rest_of(xs), v.snd),
             }
         }
 
         fn or_zero(o: Option<ℕ>) → ℕ {
             match o {
                 None => 0,
-                Some(n) => n
+                Some(n) => n,
             }
         }
 
@@ -98,14 +137,15 @@ namespace Native {
         fn enter_one(b: Bool, m: ℕ, o: Option<ℕ>, to: Table<ℕ>, then: ℕ → Table<ℕ> → Table<ℕ>) → Table<ℕ> {
             match b {
                 true => then(m + 1, to.push(m)),
-                false => then(m, to.push(or_zero(o)))
+                false => then(m, to.push(or_zero(o))),
             }
         }
 
         fn entered(us: List<Ty>) → List<Bool> → List<Option<ℕ>> → (m: ℕ) → Table<ℕ> → Table<ℕ> {
             match us {
                 [] => λ _ _ _ to => to,
-                [_, .._] with (ih) => λ bs xs m to => enter_one(is_kept(bs), m, first_of(xs), to, ih(rest_kept(bs), rest_of(xs)))
+                [_, .._] with (ih) =>
+                    λ bs xs m to => enter_one(is_kept(bs), m, first_of(xs), to, ih(rest_kept(bs), rest_of(xs))),
             }
         }
 
@@ -114,42 +154,61 @@ namespace Native {
         fn enough(us: List<Ty>, live: List<ℕ>) → (k: ℕ) → List<Bool> → List<Option<ℕ>> → Bool {
             match us {
                 [] => λ _ _ _ => true,
-                [_, .._] with (ih) => λ k bs xs => one_of(one_of(is_kept(bs), true, one_of(is_found(first_of(xs)), true, ! Places::has(k, live))), ih(k + 1, rest_kept(bs), rest_of(xs)), false)
+                [_, .._] with (ih) =>
+                    λ k bs xs => one_of(one_of(is_kept(bs), true, one_of(is_found(first_of(xs)), true, ! Places::has(k, live))), ih(k + 1, rest_kept(bs), rest_of(xs)), false),
             }
         }
 
-        theorem enough_all(us: List<Ty>, live: List<ℕ>): (k: ℕ) → (xs: List<Option<ℕ>>) → enough(us, live)(k, [], xs) = true {
+        theorem enough_all(us: List<Ty>, live: List<ℕ>):
+            (k: ℕ) → (xs: List<Option<ℕ>>) → enough(us, live)(k, [], xs) = true
+        {
             match us {
                 [] => λ _ _ => Refl(),
-                [_, .._] with (ih) => λ k xs => ih(k + 1, rest_of(xs))
+                [_, .._] with (ih) => λ k xs => ih(k + 1, rest_of(xs)),
             }
         }
 
         theorem not_and(b: Bool, h: ! b = true): b = true → Empty {
             match b {
                 true => λ _ => impossible_ft(h),
-                false => λ q => impossible_ft(q)
+                false => λ q => impossible_ft(q),
             }
         }
 
-        theorem entered_shown(live: List<ℕ>, new: Table<Value>, us: List<Ty>): (bs: List<Bool>) → (xs: List<Option<ℕ>>) → (m: ℕ) → (to: Table<ℕ>) → (ts: Scope) → (d: Env(ts)) → (v: Vals(us)) → Shown(live, to, d.vals, new) → enough(us, live)(ts.size, bs, xs) = true → From(new, kept(us)(bs))(m, kept_vals(us)(bs, v)) → PlacesAre(new, us)(xs, v) → Shown(live, entered(us)(bs, xs, m, to), push_vals(us)(ts, d, v).vals, new) {
+        theorem entered_shown(live: List<ℕ>, new: Table<Value>, us: List<Ty>):
+            (bs: List<Bool>)
+                → (xs: List<Option<ℕ>>)
+                → (m: ℕ)
+                → (to: Table<ℕ>)
+                → (ts: Scope)
+                → (d: Env(ts))
+                → (v: Vals(us))
+                → Shown(live, to, d.vals, new)
+                → enough(us, live)(ts.size, bs, xs) = true
+                → From(new, kept(us)(bs))(m, kept_vals(us)(bs, v))
+                → PlacesAre(new, us)(xs, v)
+                → Shown(live, entered(us)(bs, xs, m, to), push_vals(us)(ts, d, v).vals, new)
+        {
             match us {
                 [] => λ _ _ _ _ _ _ _ a _ _ _ => a,
                 [u, ..us] with (ih) => λ bs xs m to ts d v a q f i => {
                     let both := both_true(_, _, q);
-                    let next := λ(m: ℕ, n: ℕ, b: Shown(live, to.push(n), push(d, v.fst).vals, new), g: From(new, kept(us)(rest_kept(bs)))(m, kept_vals(us)(rest_kept(bs), v.snd))) => ih(rest_kept(bs), rest_of(xs), m, to.push(n), ts.push(u), push(d, v.fst), v.snd, b, both.snd, g, i.snd);
+                    let next :=
+                        λ(m: ℕ, n: ℕ, b: Shown(live, to.push(n), push(d, v.fst).vals, new), g: From(new, kept(us)(rest_kept(bs)))(m, kept_vals(us)(rest_kept(bs), v.snd))) => ih(rest_kept(bs), rest_of(xs), m, to.push(n), ts.push(u), push(d, v.fst), v.snd, b, both.snd, g, i.snd);
                     let go: (b: Bool) → one_of(b, true, one_of(is_found(first_of(xs)), true, ! Places::has(ts.size, live))) → From(new, with_if(b, u, kept(us)(rest_kept(bs))))(m, val_if(b, u, kept(us)(rest_kept(bs)), v.fst, kept_vals(us)(rest_kept(bs), v.snd))) → Shown(live, enter_one(b, m, first_of(xs), to, entered(us)(rest_kept(bs), rest_of(xs))), push_vals(us)(ts.push(u), push(d, v.fst), v.snd).vals, new) := λ b => match b {
-                        true => λ _ f => next(m + 1, m, shown_push(live, to, d.vals, new, Value::mk(u, v.fst), m, a, λ _ => f.fst), f.snd),
+                        true =>
+                            λ _ f => next(m + 1, m, shown_push(live, to, d.vals, new, Value::mk(u, v.fst), m, a, λ _ => f.fst), f.snd),
                         false => λ q f => {
                             let at_: (o: Option<ℕ>) → At(new, o, Value::mk(u, v.fst)) → one_of(is_found(o), true, ! Places::has(ts.size, live)) → Places::has(d.vals.size, live) → new.get(or_zero(o)) = Some(Value::mk(u, v.fst)) := λ o => match o {
                                 Some(_) => λ i _ _ => i,
-                                None => λ _ q h => false_elim(not_and(_, q)(carry(λ(n: ℕ) => Places::has(n, live), _, _, env_size(d), h)))
+                                None =>
+                                    λ _ q h => false_elim(not_and(_, q)(carry(λ(n: ℕ) => Places::has(n, live), _, _, env_size(d), h))),
                             };
                             next(m, or_zero(first_of(xs)), shown_push(live, to, d.vals, new, Value::mk(u, v.fst), _, a, at_(first_of(xs), i.fst, q)), f)
-                        }
+                        },
                     };
                     go(is_kept(bs), both.fst, f)
-                }
+                },
             }
         }
 
@@ -157,82 +216,114 @@ namespace Native {
         fn needed(us: List<Ty>, live: List<ℕ>) → (k: ℕ) → List<Bool> → List<Option<ℕ>> → List<Option<ℕ>> {
             match us {
                 [] => λ _ _ _ => [],
-                [_, .._] with (ih) => λ k bs xs => [one_of(is_kept(bs), None, one_of(Places::has(k, live), first_of(xs), None)), ..ih(k + 1, rest_kept(bs), rest_of(xs))]
+                [_, .._] with (ih) =>
+                    λ k bs xs => [one_of(is_kept(bs), None, one_of(Places::has(k, live), first_of(xs), None)), ..ih(k + 1, rest_kept(bs), rest_of(xs))],
             }
         }
 
-        theorem needed_are(g: Table<Value>, us: List<Ty>, live: List<ℕ>): (k: ℕ) → (bs: List<Bool>) → (xs: List<Option<ℕ>>) → (v: Vals(us)) → PlacesAre(g, us)(xs, v) → PlacesAre(g, us)(needed(us, live)(k, bs, xs), v) {
+        theorem needed_are(g: Table<Value>, us: List<Ty>, live: List<ℕ>):
+            (k: ℕ)
+                → (bs: List<Bool>)
+                → (xs: List<Option<ℕ>>)
+                → (v: Vals(us))
+                → PlacesAre(g, us)(xs, v)
+                → PlacesAre(g, us)(needed(us, live)(k, bs, xs), v)
+        {
             match us {
                 [] => λ _ _ _ _ _ => (),
                 [u, .._] with (ih) => λ k bs xs v a => {
                     let P := λ(o: Option<ℕ>) => At(g, o, Value::mk(u, v.fst));
                     (one_of_is(P, is_kept(bs), None, _, (), one_of_is(P, Places::has(k, live), first_of(xs), None, a.fst, ())), ih(k + 1, rest_kept(bs), rest_of(xs), v.snd, a.snd))
-                }
+                },
             }
         }
 
         theorem and_true(a, b: Bool, p: a = true, q: b = true): one_of(a, b, false) {
             match a {
                 true => q,
-                false => p
+                false => p,
             }
         }
 
         fn moved_some(to: Table<ℕ>, xs: List<Option<ℕ>>) → List<Option<ℕ>> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => [match x {
-                    None => None,
-                    Some(n) => Some(number_in(to, n))
-                }, ..ih]
+                [x, .._] with (ih) => [
+                    match x {
+                        None => None,
+                        Some(n) => Some(number_in(to, n)),
+                    }, ..
+                    ih
+                ],
             }
         }
 
         theorem nowhere_are(g: Table<Value>, us: List<Ty>): (v: Vals(us)) → PlacesAre(g, us)([], v) {
             match us {
                 [] => λ _ => (),
-                [_, .._] with (ih) => λ v => ((), ih(v.snd))
+                [_, .._] with (ih) => λ v => ((), ih(v.snd)),
             }
         }
 
-        theorem moved_some_are(live: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>, a: Shown(live, to, old, new), us: List<Ty>): (xs: List<Option<ℕ>>) → Subset(Places::somes(xs), live) → (v: Vals(us)) → PlacesAre(old, us)(xs, v) → PlacesAre(new, us)(moved_some(to, xs), v) {
+        theorem moved_some_are(
+            live: List<ℕ>, to: Table<ℕ>, old, new: Table<Value>,
+            a: Shown(live, to, old, new),
+            us: List<Ty>,
+        ):
+            (xs: List<Option<ℕ>>)
+                → Subset(Places::somes(xs), live)
+                → (v: Vals(us))
+                → PlacesAre(old, us)(xs, v)
+                → PlacesAre(new, us)(moved_some(to, xs), v)
+        {
             match us {
                 [] => λ _ _ _ _ => (),
                 [u, ..us] with (ih) => λ xs => match xs {
                     [] => λ _ v _ => nowhere_are(new, [u, ..us])(v),
                     [x, ..xs] => match x {
                         None => λ m v b => ((), ih(xs, m, v.snd, b.snd)),
-                        Some(n) => λ m v b => (a.each(n, m(n, has_left(n, [n])(Places::somes(xs), same_first(n))), _, b.fst), ih(xs, subset_after(_, _, _, subset_right([n], Places::somes(xs)), m), v.snd, b.snd))
-                    }
-                }
+                        Some(n) =>
+                            λ m v b => (a.each(n, m(n, has_left(n, [n])(Places::somes(xs), same_first(n))), _, b.fst), ih(xs, subset_after(_, _, _, subset_right([n], Places::somes(xs)), m), v.snd, b.snd)),
+                    },
+                },
             }
         }
 
         fn all_off(us: List<Ty>) → List<Bool> {
             match us {
                 [] => [],
-                [_, .._] with (ih) => [false, ..ih]
+                [_, .._] with (ih) => [false, ..ih],
             }
         }
 
         // Nothing comes in.
-        theorem from_off(new: Table<Value>, us: List<Ty>): (m: ℕ) → (v: Vals(us)) → From(new, kept(us)(all_off(us)))(m, kept_vals(us)(all_off(us), v)) {
+        theorem from_off(new: Table<Value>, us: List<Ty>):
+            (m: ℕ) → (v: Vals(us)) → From(new, kept(us)(all_off(us)))(m, kept_vals(us)(all_off(us), v))
+        {
             match us {
                 [] => λ _ _ => (),
-                [_, .._] with (ih) => λ m v => ih(m, v.snd)
+                [_, .._] with (ih) => λ m v => ih(m, v.snd),
             }
         }
 
-        theorem enough_moved(us: List<Ty>, live: List<ℕ>, to: Table<ℕ>): (k: ℕ) → (bs: List<Bool>) → (xs: List<Option<ℕ>>) → enough(us, live)(k, bs, xs) = true → enough(us, live)(k, bs, moved_some(to, xs)) = true {
+        theorem enough_moved(us: List<Ty>, live: List<ℕ>, to: Table<ℕ>):
+            (k: ℕ)
+                → (bs: List<Bool>)
+                → (xs: List<Option<ℕ>>)
+                → enough(us, live)(k, bs, xs) = true
+                → enough(us, live)(k, bs, moved_some(to, xs)) = true
+        {
             match us {
                 [] => λ _ _ _ _ => Refl(),
                 [_, .._] with (ih) => λ k bs xs => match xs {
                     [] => λ q => q,
                     [x, ..xs] => match x {
-                        None => λ q => and_true(_, _, (both_true(_, _, q)).fst, ih(k + 1, rest_kept(bs), xs, (both_true(_, _, q)).snd)),
-                        Some(_) => λ q => and_true(_, _, (both_true(_, _, q)).fst, ih(k + 1, rest_kept(bs), xs, (both_true(_, _, q)).snd))
-                    }
-                }
+                        None =>
+                            λ q => and_true(_, _, both_true(_, _, q).fst, ih(k + 1, rest_kept(bs), xs, both_true(_, _, q).snd)),
+                        Some(_) =>
+                            λ q => and_true(_, _, both_true(_, _, q).fst, ih(k + 1, rest_kept(bs), xs, both_true(_, _, q).snd)),
+                    },
+                },
             }
         }
     }

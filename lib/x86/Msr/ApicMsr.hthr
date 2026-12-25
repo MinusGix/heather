@@ -30,7 +30,9 @@ import x86::Std::Option;
 
 namespace ApicMsr {
     // The higher of the task priority and the class in service. SDM 3A 13.8.3.1, APM 2 16.6.4.
-    fn processorPriority(task: Bits(8), busy: Bits(4)) → Bits(8) { if Apic::priorityClass(task).ult(busy) { busy.append(bv(0, 4)) } else { task } }
+    fn processorPriority(task: Bits(8), busy: Bits(4)) → Bits(8) {
+        if Apic::priorityClass(task).ult(busy) { busy.append(bv(0, 4)) } else { task }
+    }
 }
 
 inductive ApicMsr {
@@ -54,16 +56,18 @@ inductive ApicMsr {
     initialCount,
     currentCount,
     divConf,
-    tscDeadline
+    tscDeadline,
 }
 
 namespace ApicMsr {
     fn ofIndex(index: Bits(32)) → Option<ApicMsr> {
         let word := index.slice(0, 3);
         {
-            let blocks: List<Bits(32) × ApicMsr> := [(bv(0x810, 32), ApicMsr::isr(word)), (bv(0x818, 32), ApicMsr::tmr(word)), (bv(0x820, 32), ApicMsr::irr(word)), (bv(0x850, 32), ApicMsr::lvt(LvtSource::extended(word)))];
+            let blocks: List<Bits(32) × ApicMsr> :=
+                [(bv(0x810, 32), ApicMsr::isr(word)), (bv(0x818, 32), ApicMsr::tmr(word)), (bv(0x820, 32), ApicMsr::irr(word)), (bv(0x850, 32), ApicMsr::lvt(LvtSource::extended(word)))];
             {
-                let single: List<Bits(32) × ApicMsr> := [(bv(0x1B, 32), ApicMsr::base), (bv(0x6E0, 32), ApicMsr::tscDeadline), (bv(0x802, 32), ApicMsr::id), (bv(0x803, 32), ApicMsr::version), (bv(0x808, 32), ApicMsr::tpr), (bv(0x80A, 32), ApicMsr::ppr), (bv(0x80B, 32), ApicMsr::eoi), (bv(0x80D, 32), ApicMsr::ldr), (bv(0x80F, 32), ApicMsr::svr), (bv(0x828, 32), ApicMsr::esr), (bv(0x82F, 32), ApicMsr::lvt(LvtSource::cmci)), (bv(0x830, 32), ApicMsr::icr), (bv(0x832, 32), ApicMsr::lvtTimer), (bv(0x833, 32), ApicMsr::lvt(LvtSource::thermal)), (bv(0x834, 32), ApicMsr::lvt(LvtSource::counters)), (bv(0x835, 32), ApicMsr::lvt(LvtSource::lint0)), (bv(0x836, 32), ApicMsr::lvt(LvtSource::lint1)), (bv(0x837, 32), ApicMsr::lvt(LvtSource::error)), (bv(0x838, 32), ApicMsr::initialCount), (bv(0x839, 32), ApicMsr::currentCount), (bv(0x83E, 32), ApicMsr::divConf), (bv(0x83F, 32), ApicMsr::selfIpi)];
+                let single: List<Bits(32) × ApicMsr> :=
+                    [(bv(0x1B, 32), ApicMsr::base), (bv(0x6E0, 32), ApicMsr::tscDeadline), (bv(0x802, 32), ApicMsr::id), (bv(0x803, 32), ApicMsr::version), (bv(0x808, 32), ApicMsr::tpr), (bv(0x80A, 32), ApicMsr::ppr), (bv(0x80B, 32), ApicMsr::eoi), (bv(0x80D, 32), ApicMsr::ldr), (bv(0x80F, 32), ApicMsr::svr), (bv(0x828, 32), ApicMsr::esr), (bv(0x82F, 32), ApicMsr::lvt(LvtSource::cmci)), (bv(0x830, 32), ApicMsr::icr), (bv(0x832, 32), ApicMsr::lvtTimer), (bv(0x833, 32), ApicMsr::lvt(LvtSource::thermal)), (bv(0x834, 32), ApicMsr::lvt(LvtSource::counters)), (bv(0x835, 32), ApicMsr::lvt(LvtSource::lint0)), (bv(0x836, 32), ApicMsr::lvt(LvtSource::lint1)), (bv(0x837, 32), ApicMsr::lvt(LvtSource::error)), (bv(0x838, 32), ApicMsr::initialCount), (bv(0x839, 32), ApicMsr::currentCount), (bv(0x83E, 32), ApicMsr::divConf), (bv(0x83F, 32), ApicMsr::selfIpi)];
                 List::lookup(index & (bv(7, 32).complement()), blocks).or(List::lookup(index, single))
             }
         }
@@ -74,14 +78,16 @@ namespace ApicMsr {
 
     // Numbers in range, except AMD's 809H and 840H to 84FH. APM 2 16.11.1 lists those, apart from 843H
     // to 847H. Named registers are found by `ofIndex` first.
-    fn reserved(c: CpuModel, index: Bits(32)) → Bool { inRange(index) && (! (c.hasQuirk(Quirk::amdApic) && (beq(index, bv(0x809, 32)) || beq(index >> 4, bv(0x84, 32))))) }
+    fn reserved(c: CpuModel, index: Bits(32)) → Bool {
+        inRange(index) && (! (c.hasQuirk(Quirk::amdApic) && (beq(index, bv(0x809, 32)) || beq(index >> 4, bv(0x84, 32)))))
+    }
 
     fn implemented(c: CpuModel, y: ApicMsr) → Bool {
         match y {
             tscDeadline => c.has(Feature::tscDeadline),
             lvt(cmci) => (! c.hasQuirk(Quirk::amdApic)) && (! c.lacksMsr(bv(0x82F, 32))),
             lvt(extended(n)) => c.hasQuirk(Quirk::amdApic) && (! c.lacksMsr(bv(0x850, 32) + Bits::zext(32, n))),
-            _ => true
+            _ => true,
         }
     }
 
@@ -89,20 +95,26 @@ namespace ApicMsr {
     fn readVersion → Sem(Bits(64)) {
         match (<- Sem::askPlatform(PlatformReq::readMsr(bv(0x803, 32)))) {
             Some(v) => Sem::pure(v),
-            None => Masks::anyWithin(Masks::bitsBelow(32))
+            None => Masks::anyWithin(Masks::bitsBelow(32)),
         }
     }
 
     // The usual address. Bit 11 says that the controller is on.
-    fn baseBits(bootstrap, x2Mode: Bool) → Bits(64) { bv(0xFEE00000, 64) | Bits::ofFlags(64, [(8, bootstrap), (10, x2Mode), (11, true)]) }
+    fn baseBits(bootstrap, x2Mode: Bool) → Bits(64) {
+        bv(0xFEE00000, 64) | Bits::ofFlags(64, [(8, bootstrap), (10, x2Mode), (11, true)])
+    }
 
     // Vector, modes and status (0 to 12), level and trigger, shorthand, and destination.
     fn icrBits → Bits(64) { Masks::bitsBelow(13) | Masks::bitsAt([14, 15, 18, 19]) | Masks::high32 }
 
-    fn svrBits(a: Apic) → Bits(64) { Bits::zext(64, a.spuriousVector) | Bits::ofFlags(64, [(8, a.enabled), (9, a.focusOff), (12, a.suppressEoiBroadcast)]) }
+    fn svrBits(a: Apic) → Bits(64) {
+        Bits::zext(64, a.spuriousVector) | Bits::ofFlags(64, [(8, a.enabled), (9, a.focusOff), (12, a.suppressEoiBroadcast)])
+    }
 
     // TPR may read as anything after MOV to CR8, whose old value and arrival are untracked.
-    fn readTpr(a: Apic) → Sem(Bits(8)) { if (<- Sem::showsIf(Choice::tprReadPassesCr8, a.priorityMoved)) { Sem::anyBits(8) } else { Sem::pure((<- Sem::regs).cr8.append(a.subPriority)) } }
+    fn readTpr(a: Apic) → Sem(Bits(8)) {
+        if (<- Sem::showsIf(Choice::tprReadPassesCr8, a.priorityMoved)) { Sem::anyBits(8) } else { Sem::pure((<- Sem::regs).cr8.append(a.subPriority)) }
+    }
 
     // If the task priority's class equals the class in service, the low half is usually zero
     // (SDM 3A 13.8.3.1, against APM 2 16.6.4).
@@ -140,7 +152,7 @@ namespace ApicMsr {
             (tscDeadline, _) => Sem::pure(bv(0, 64)),
             (divConf, _) => Sem::pure(Bits::zext(64, a.divider)),
             (eoi, _) => Fault::gp,
-            (selfIpi, _) => Fault::gp
+            (selfIpi, _) => Fault::gp,
         }
     }
 
@@ -169,11 +181,12 @@ namespace ApicMsr {
             lvt(lint1) => Some(Lvt::basicBits | Lvt::modeBits | Lvt::pinBits),
             lvt(error) => Some(Lvt::basicBits | amd(Lvt::modeBits)),
             lvt(_) => Some(Lvt::basicBits | Lvt::modeBits),
-            lvtTimer => Some(Lvt::basicBits | amd(Lvt::modeBits) | Bits::ofFlags(64, [(17, true), (18, c.has(Feature::tscDeadline))])),
+            lvtTimer =>
+                Some(Lvt::basicBits | amd(Lvt::modeBits) | Bits::ofFlags(64, [(17, true), (18, c.has(Feature::tscDeadline))])),
             initialCount => Some(Masks::bitsBelow(32)),
             divConf => Some(Masks::bitsAt([0, 1, 3])),
             tscDeadline => Some(Masks::everyBit),
-            _ => None
+            _ => None,
         }
     }
 
@@ -184,13 +197,15 @@ namespace ApicMsr {
             icr => Masks::bitsAt([12]),
             lvt(lint0) => Bits::ofFlags(64, [(13, c.hasQuirk(Quirk::amdApic))]),
             lvt(lint1) => Bits::ofFlags(64, [(13, c.hasQuirk(Quirk::amdApic))]),
-            _ => bv(0, 64)
+            _ => bv(0, 64),
         }
     }
 
     // A doubtful bit faults, is kept or is dropped.
     fn keptOf(v, bits: Bits(64)) → Sem(Bits(64)) {
-        if beq(v & bits, bv(0, 64)) { Sem::pure(v) } else {
+        if beq(v & bits, bv(0, 64)) {
+            Sem::pure(v)
+        } else {
             <- Fault::gp.maybe();
             Sem::anyOf(v, [v & (bits.complement())])
         }
@@ -254,7 +269,8 @@ namespace ApicMsr {
     // A message that the sender does not take itself may be reported as not accepted.
     fn writeIcr(a: Apic, v: Bits(64)) → Sem(Unit) {
         let own := (<- Sem::cpu).apicId();
-        let taken := beq(Icr::shorthand(v), Shorthand::self) || (a.enabled && Destination::includes(own, Icr::destination(own, v)));
+        let taken :=
+            beq(Icr::shorthand(v), Shorthand::self) || (a.enabled && Destination::includes(own, Icr::destination(own, v)));
         <- Icr::send(v);
         Sem::whenShownIf(Choice::apicErrorsFree, ! taken, Icr::report(ApicError::notAccepted))
     }
@@ -284,7 +300,7 @@ namespace ApicMsr {
             initialCount => Lvt::setCountdown(Lvt::startCount(Bits::zext(32, v))),
             tscDeadline => Lvt::writeDeadline(v),
             divConf => Lvt::writeDivider(v.slice(0, 4)),
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
@@ -302,16 +318,18 @@ namespace ApicMsr {
         match x {
             base => false,
             tscDeadline => false,
-            _ => true
+            _ => true,
         }
     }
 
     fn afterWrite(x: ApicMsr) → Sem(Unit) {
         match x {
             base => Access::serialize,
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
-    fn spec(reg: ApicMsr) → MsrSpec { MsrSpec(implemented = λ x => implemented(x, reg), read = λ _ => reg.read(), write = reg.write(), needsX2Mode = reg.needsX2Mode(), afterWrite = reg.afterWrite()) }
+    fn spec(reg: ApicMsr) → MsrSpec {
+        MsrSpec(implemented = λ x => implemented(x, reg), read = λ _ => reg.read(), write = reg.write(), needsX2Mode = reg.needsX2Mode(), afterWrite = reg.afterWrite())
+    }
 }

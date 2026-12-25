@@ -20,6 +20,7 @@ import self::gcm;
 
 namespace Gcm {
     // # The field
+
     // The modulus without `x ^ 128`.
     fn modulus → BitVec(128) { 0xc2000000000000000000000000000001 }
 
@@ -37,15 +38,17 @@ namespace Gcm {
             let others := Poly2::bit_shifted(v.shift_right_one(), i, h);
             BitVec::bit_at_bxor(128, _, _, i).trans(eq_congr(cong_fn(Bool::xor, lowest), others).trans(match i {
                 0 => Bool::xor_false_r(_),
-                k + 1 => BitVec::bit_at_shift_right_step(128, v, k)
+                k + 1 => BitVec::bit_at_shift_right_step(128, v, k),
             }))
         })
     }
 
     theorem up_shifted(v: BitVec(128)): up(shifted(v)) = v {
         let half := v.shift_right_one();
-        have small: half.sign_bit() = false := BitVec::bit_at_shift_right_step(128, v, 127).trans(BitVec::bit_at_ge(128, v, 128, le_refl(128)));
-        have parts: up(shifted(v)) = Poly2::when(v.bit_at(0), up(r)) ⊕ up(half) := cong_fn(up, Poly2::plus_if_is(v.bit_at(0), r, half)).trans(Poly2::times_x_add(modulus, _, half).trans(cong_fn(λ a => a ⊕ up(half), Poly2::times_x_when(modulus, _, r))));
+        have small: half.sign_bit() = false :=
+            BitVec::bit_at_shift_right_step(128, v, 127).trans(BitVec::bit_at_ge(128, v, 128, le_refl(128)));
+        have parts: up(shifted(v)) = Poly2::when(v.bit_at(0), up(r)) ⊕ up(half) :=
+            cong_fn(up, Poly2::plus_if_is(v.bit_at(0), r, half)).trans(Poly2::times_x_add(modulus, _, half).trans(cong_fn(λ a => a ⊕ up(half), Poly2::times_x_when(modulus, _, r))));
         parts.trans(cong_fn(Poly2::when(v.bit_at(0), up(r)).bxor(), Poly2::times_x_small(modulus, half, small)).trans(down_up(v)))
     }
 
@@ -55,7 +58,8 @@ namespace Gcm {
 
     // `x` has an inverse, so nothing is lost on the way up.
     theorem back_down(d, a: BitVec(128), inverse: up(d) = BitVec::one): product(d, up(a)) = a {
-        have moved: product(d, up(a)) = product(up(d), a) := product_comm(d, up(a)).trans(up_product(a, d).trans(cong_fn(up, product_comm(a, d)).trans(up_product(d, a).symm)));
+        have moved: product(d, up(a)) = product(up(d), a) :=
+            product_comm(d, up(a)).trans(up_product(a, d).trans(cong_fn(up, product_comm(a, d)).trans(up_product(d, a).symm)));
         moved.trans(cong_fn(λ u => product(u, a), inverse).trans(Poly2::one_mul(modulus, a)))
     }
 
@@ -69,27 +73,30 @@ namespace Gcm {
     fn ups(n: ℕ, a: BitVec(128)) → BitVec(128) {
         match n {
             0 => a,
-            _ + 1 with (before) => up(before)
+            _ + 1 with (before) => up(before),
         }
     }
 
     theorem ups_same(n: ℕ, a, b: BitVec(128), same: ups(n, a) = ups(n, b)): a = b {
         match n {
             0 => same,
-            k + 1 with (ih) => ih(up_same(_, _, same))
+            k + 1 with (ih) => ih(up_same(_, _, same)),
         }
     }
 
     theorem ups_times(n: ℕ, a, b: BitVec(128)): ups(n, product(a, b)) = product(ups(n, a), b) {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(up, ih).trans(up_product(ups(k, a), b).symm)
+            k + 1 with (ih) => cong_fn(up, ih).trans(up_product(ups(k, a), b).symm),
         }
     }
 
-    theorem ups_is(n: ℕ, a: BitVec(128)): ups(n, a) = product(ups(n, BitVec::one), a) { cong_fn(ups(n), Poly2::one_mul(modulus, a).symm).trans(ups_times(n, _, a)) }
+    theorem ups_is(n: ℕ, a: BitVec(128)): ups(n, a) = product(ups(n, BitVec::one), a) {
+        cong_fn(ups(n), Poly2::one_mul(modulus, a).symm).trans(ups_times(n, _, a))
+    }
 
     // # The product of the standard
+
     // `x ^ 127` is the first bit of the block, and the one of `times`.
     fn first → BitVec(128) { 0x80000000000000000000000000000000 }
 
@@ -97,67 +104,81 @@ namespace Gcm {
     fn part(x, y: BitVec(128), s, n: ℕ) → BitVec(128) {
         match n generalizing (s) {
             0 => 0,
-            k + 1 with (ih) => Poly2::when(x.bit_at(s), y) ⊕ up(ih(Succ(s)))
+            k + 1 with (ih) => Poly2::when(x.bit_at(s), y) ⊕ up(ih(Succ(s))),
         }
     }
 
-    theorem part_is({ n: ℕ }, x, y: BitVec(128), s: ℕ, b: BitVec(n), same: ∀ i < n, x.bit_at(s + i) = b.bit_at(i)): part(x, y, s, n) = Poly2::times(modulus, y, b) {
+    theorem part_is(
+        { n: ℕ }, x, y: BitVec(128), s: ℕ, b: BitVec(n),
+        same: ∀ i < n, x.bit_at(s + i) = b.bit_at(i),
+    ): part(x, y, s, n) = Poly2::times(modulus, y, b) {
         match b generalizing (s, same) {
             BNil => Refl(),
             BCons(k, bit, rest) with (ih) => {
                 have here: x.bit_at(s) = bit := Eq::trans(cong_fn(x.bit_at(), by omega), same(0, by omega));
-                have later: part(x, y, Succ(s), k) = Poly2::times(modulus, y, rest) := ih(Succ(s), λ i h => Eq::trans(cong_fn(x.bit_at(), by omega), same(Succ(i), by omega)));
+                have later: part(x, y, Succ(s), k) = Poly2::times(modulus, y, rest) :=
+                    ih(Succ(s), λ i h => Eq::trans(cong_fn(x.bit_at(), by omega), same(Succ(i), by omega)));
                 eq_congr(cong_fn(λ b r => Poly2::when(b, y) ⊕ up(r), here), later).trans(Poly2::times_is(modulus, y, bit, rest).symm)
-            }
+            },
         }
     }
 
     theorem ups_when(n: ℕ, b: Bool, v: BitVec(128)): ups(n, Poly2::when(b, v)) = Poly2::when(b, ups(n, v)) {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(up, ih).trans(Poly2::times_x_when(modulus, b, _))
+            k + 1 with (ih) => cong_fn(up, ih).trans(Poly2::times_x_when(modulus, b, _)),
         }
     }
 
     theorem ups_add(n: ℕ, a, b: BitVec(128)): ups(n, a ⊕ b) = ups(n, a) ⊕ ups(n, b) {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(up, ih).trans(Poly2::times_x_add(modulus, _, _))
+            k + 1 with (ih) => cong_fn(up, ih).trans(Poly2::times_x_add(modulus, _, _)),
         }
     }
 
     theorem ups_up(n: ℕ, a: BitVec(128)): ups(n, up(a)) = up(ups(n, a)) {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => cong_fn(up, ih)
+            k + 1 with (ih) => cong_fn(up, ih),
         }
     }
 
     theorem times_is(x, y: BitVec(128)): product(first, times(x, y)) = product(x, y) {
         // After `i` rounds `v` is `y / x ^ i`, and `z` holds the product with the `i` highest bits of `x`.
-        let done := Loop::count_rule(times::loop(x), Refl(), λ i s => ∀ k: ℕ, k + i = 128 → (ups(i, s.snd) = y) ∧ (ups(i, s.fst) = up(part(x, y, k, i))), λ i s h before k all => {
-            let z := s.fst;
-            let v := s.snd;
-            let bit := x.bit_at(127 - i);
-            let so_far := before(Succ(k), by omega);
-            have at: x.bit_at(127 - i) = x.bit_at(k) := cong_fn(x.bit_at(), by omega);
-            have lower: ups(Succ(i), shifted(v)) = y := Eq::trans(ups_up(i, _), cong_fn(ups(i), up_shifted(v)).trans(so_far.left));
-            have added: ups(i, if bit { z ⊕ v } else { z }) = Poly2::when(x.bit_at(k), y) ⊕ up(part(x, y, Succ(k), i)) :=
-                cong_fn(ups(i), Poly2::plus_if_is(bit, v, z)).trans(ups_add(i, _, z).trans(eq_congr(cong_fn(BitVec::bxor, ups_when(i, bit, v).trans(eq_congr(cong_fn(Poly2::when, at), so_far.left))), so_far.right)));
-            ⟨lower, cong_fn(up, added)⟩
-        }, (0, y), λ k all => ⟨Refl(), Poly2::times_x_zero(modulus)⟩);
-        have whole: ups(127, times(x, y)) = part(x, y, 0, 128) := ups_same(1, _, _, (done(0, Refl())).right);
+        let done := Loop::count_rule(
+            times::loop(x),
+            Refl(),
+            λ i s => ∀ k: ℕ, k + i = 128 → (ups(i, s.snd) = y) ∧ (ups(i, s.fst) = up(part(x, y, k, i))),
+            λ i s h before k all => {
+                let z := s.fst;
+                let v := s.snd;
+                let bit := x.bit_at(127 - i);
+                let so_far := before(Succ(k), by omega);
+                have at: x.bit_at(127 - i) = x.bit_at(k) := cong_fn(x.bit_at(), by omega);
+                have lower: ups(Succ(i), shifted(v)) = y :=
+                    Eq::trans(ups_up(i, _), cong_fn(ups(i), up_shifted(v)).trans(so_far.left));
+                have added: ups(i, if bit { z ⊕ v } else { z }) = Poly2::when(x.bit_at(k), y) ⊕ up(part(x, y, Succ(k), i)) :=
+                    cong_fn(ups(i), Poly2::plus_if_is(bit, v, z)).trans(ups_add(i, _, z).trans(eq_congr(cong_fn(BitVec::bxor, ups_when(i, bit, v).trans(eq_congr(cong_fn(Poly2::when, at), so_far.left))), so_far.right)));
+                ⟨lower, cong_fn(up, added)⟩
+            },
+            (0, y),
+            λ k all => ⟨Refl(), Poly2::times_x_zero(modulus)⟩,
+        );
+        have whole: ups(127, times(x, y)) = part(x, y, 0, 128) := ups_same(1, _, _, done(0, Refl()).right);
         have power: ups(127, BitVec::one) = first := Refl();
         Eq::trans(ups_is(127, times(x, y)).trans(cong_fn(λ p => product(p, times(x, y)), power)), whole.trans(part_is(x, y, 0, x, λ i h => cong_fn(x.bit_at(), by omega)).trans(product_comm(y, x))))
     }
 
     // So whatever has this product is the product of the standard.
     theorem only(x, y, z: BitVec(128), same: product(first, z) = product(x, y)): z = times(x, y) {
-        have powers: ups(127, z) = ups(127, times(x, y)) := ups_is(127, z).trans(same.trans(times_is(x, y).symm.trans(ups_is(127, _).symm)));
+        have powers: ups(127, z) = ups(127, times(x, y)) :=
+            ups_is(127, z).trans(same.trans(times_is(x, y).symm.trans(ups_is(127, _).symm)));
         ups_same(127, _, _, powers)
     }
 
     // # By halves
+
     fn half(a: BitVec(128), i: ℕ) → BitVec(64) { a.bits_from(mul(64, i)) }
 
     fn wide(a: BitVec(64)) → BitVec(128) { a.resize(128) }
@@ -168,20 +189,28 @@ namespace Gcm {
     fn carryless(a, b: BitVec(64)) → BitVec(128) { Poly2::product(128, a, b) }
 
     theorem carryless_is(a, b: BitVec(64)): carryless(a, b) = product(wide(a), wide(b)) {
-        have fits: Poly2::reduce(modulus, a) = wide(a) := BitVec::ext_bit_at(128, _, _, λ i h => Poly2::bit_reduced(modulus, a, le_of_leb(64, 128, Refl()), i, h).trans(BitVec::bit_at_resize(a, 128, i, h).symm));
-        have longer: Poly2::times(modulus, wide(a), b) = product(wide(a), wide(b)) := Poly2::times_same(modulus, wide(a), b, wide(b), λ i => Poly2::bit_resized(128, b, le_of_leb(64, 128, Refl()), i));
+        have fits: Poly2::reduce(modulus, a) = wide(a) :=
+            BitVec::ext_bit_at(128, _, _, λ i h => Poly2::bit_reduced(modulus, a, le_of_leb(64, 128, Refl()), i, h).trans(BitVec::bit_at_resize(a, 128, i, h).symm));
+        have longer: Poly2::times(modulus, wide(a), b) = product(wide(a), wide(b)) :=
+            Poly2::times_same(modulus, wide(a), b, wide(b), λ i => Poly2::bit_resized(128, b, le_of_leb(64, 128, Refl()), i));
         Poly2::reduce_same(modulus, _).symm.trans(Poly2::reduce_product(128, modulus, a, b, le_refl(128)).trans(cong_fn(λ u => Poly2::times(modulus, u, b), fits).trans(longer)))
     }
 
     // `w * x ^ k`, if nothing comes out at the top.
     fn moved(w: BitVec(128), k, i: ℕ) → Bool { if k <= i { w.bit_at(sub(i, k)) } else { false } }
 
-    theorem bit_of_ups(k: ℕ, w: BitVec(128), room: ∀ j: ℕ, 128 <= k + j → w.bit_at(j) = false, i: ℕ, h: i < 128): ups(k, w).bit_at(i) = moved(w, k, i) {
+    theorem bit_of_ups(
+        k: ℕ, w: BitVec(128),
+        room: ∀ j: ℕ, 128 <= k + j → w.bit_at(j) = false,
+        i: ℕ,
+        h: i < 128,
+    ): ups(k, w).bit_at(i) = moved(w, k, i) {
         match k generalizing (room, i, h) {
             0 => Refl(),
             k + 1 with (ih) => {
                 let before := ih(λ j far => room(j, by omega));
-                have none: ups(k, w).sign_bit() = false := before(127, by omega).trans(if low: k <= 127 { room(sub(127, k), by omega) } else { Refl() });
+                have none: ups(k, w).sign_bit() = false :=
+                    before(127, by omega).trans(if low: k <= 127 { room(sub(127, k), by omega) } else { Refl() });
                 Eq::trans(cong_fn(λ v => v.bit_at(i), Poly2::times_x_small(modulus, _, none)), Eq::trans(Poly2::bit_shifted(ups(k, w), i, h), match i {
                     0 => Refl(),
                     j + 1 => Eq::trans(before(j, by omega), if low: k <= j {
@@ -190,15 +219,17 @@ namespace Gcm {
                     } else {
                         have high: ¬(Succ(k) <= Succ(j)) := λ g => low(by omega);
                         Condition::skipped(high)
-                    })
+                    }),
                 }))
-            }
+            },
         }
     }
 
     fn x64 → BitVec(128) { 0x10000000000000000 }
 
-    theorem wide_bit(a: BitVec(64), i: ℕ): wide(a).bit_at(i) = a.bit_at(i) { Poly2::bit_resized(128, a, le_of_leb(64, 128, Refl()), i) }
+    theorem wide_bit(a: BitVec(64), i: ℕ): wide(a).bit_at(i) = a.bit_at(i) {
+        Poly2::bit_resized(128, a, le_of_leb(64, 128, Refl()), i)
+    }
 
     theorem above(a: BitVec(64), i: ℕ, h: i < 128): product(x64, wide(a)).bit_at(i) = moved(wide(a), 64, i) {
         have power: ups(64, BitVec::one) = x64 := Refl();
@@ -208,10 +239,13 @@ namespace Gcm {
     // The two halves of `a`, at `low` and `high`.
     record Halves(a: BitVec(128), low, high: BitVec(64)) {
         lower: ∀ i < 64, a.bit_at(i) = low.bit_at(i),
-        upper: ∀ i < 64, a.bit_at(64 + i) = high.bit_at(i)
+        upper: ∀ i < 64, a.bit_at(64 + i) = high.bit_at(i),
     }
 
-    theorem Halves::sum({ a: BitVec(128) }, { low, high: BitVec(64) }, h: Halves(a, low, high)): a = wide(low) ⊕ product(x64, wide(high)) {
+    theorem Halves::sum(
+        { a: BitVec(128) }, { low, high: BitVec(64) },
+        h: Halves(a, low, high),
+    ): a = wide(low) ⊕ product(x64, wide(high)) {
         BitVec::ext_bit_at(128, _, _, λ i there => Eq::trans(BitVec::bit_at_bxor(128, _, _, i), Eq::trans(eq_congr(cong_fn(Bool::xor, wide_bit(low, i)), above(high, i, there)), if far: 64 <= i {
             Eq::trans(eq_congr(cong_fn(Bool::xor, BitVec::bit_at_ge(64, low, i, far)), wide_bit(high, _)), Eq::trans(h.upper(sub(i, 64), by omega).symm, cong_fn(a.bit_at(), by omega)))
         } else {
@@ -224,34 +258,46 @@ namespace Gcm {
     }
 
     theorem Halves::of_swapped(a: BitVec(128)): Halves(swapped(a), half(a, 1), half(a, 0)) {
-        Halves(lower = λ i h => {
-            have inside: leb(Succ(i), 64) := leb_true(_, _, h);
-            BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), i).trans(cong_fn(λ c => c.select(half(a, 1).bit_at(i), half(a, 0).bit_at(sub(i, 64))), inside))
-        }, upper = λ i h => {
-            have outside: leb(Succ(64 + i), 64) = false := leb_false(_, _, by omega);
-            Eq::trans(BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), 64 + i), Eq::trans(cong_fn(λ c => c.select(half(a, 1).bit_at(64 + i), half(a, 0).bit_at(sub(64 + i, 64))), outside), cong_fn(half(a, 0).bit_at(), by omega)))
-        })
+        Halves(
+            lower = λ i h => {
+                have inside: leb(Succ(i), 64) := leb_true(_, _, h);
+                BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), i).trans(cong_fn(λ c => c.select(half(a, 1).bit_at(i), half(a, 0).bit_at(sub(i, 64))), inside))
+            },
+            upper = λ i h => {
+                have outside: leb(Succ(64 + i), 64) = false := leb_false(_, _, by omega);
+                Eq::trans(BvDecide::concat_bit(64, 64, half(a, 1), half(a, 0), 64 + i), Eq::trans(cong_fn(λ c => c.select(half(a, 1).bit_at(64 + i), half(a, 0).bit_at(sub(64 + i, 64))), outside), cong_fn(half(a, 0).bit_at(), by omega)))
+            },
+        )
     }
 
-    theorem Halves::are({ a: BitVec(128) }, { low, high: BitVec(64) }, h: Halves(a, low, high)): (half(a, 0) = low) ∧ (half(a, 1) = high) {
+    theorem Halves::are(
+        { a: BitVec(128) }, { low, high: BitVec(64) },
+        h: Halves(a, low, high),
+    ): (half(a, 0) = low) ∧ (half(a, 1) = high) {
         ⟨BitVec::ext_bit_at(64, _, _, λ i below => BitVec::bit_at_bits_from(128, 64, a, 0, i, below).trans(h.lower(i, below))),
             BitVec::ext_bit_at(64, _, _, λ i below => BitVec::bit_at_bits_from(128, 64, a, 64, i, below).trans(h.upper(i, below)))⟩
     }
 
     // # Without a remainder
+
     // Division by `x ^ 64` is easy: the modulus ends in 1, and so the lower half can be cleared by adding a
     // multiple of it. What that adds to the upper half is one product. `product(x64, folded(a))` is `a`.
     fn folding → BitVec(64) { 0xc200000000000000 }
 
     fn folded(a: BitVec(128)) → BitVec(128) { swapped(a) ⊕ carryless(half(a, 0), folding) }
 
-    theorem fold_sum<K: CommRing>(x, c, low, high: K): x * ((high + x * low) + low * c) ≈ (x * x + x * c) * low + x * high { by ring }
+    theorem fold_sum<K: CommRing>(x, c, low, high: K):
+        x * ((high + x * low) + low * c) ≈ (x * x + x * c) * low + x * high
+    {
+        by ring
+    }
 
     theorem folded_is(a: BitVec(128)): product(x64, folded(a)) = a {
         let low := wide(half(a, 0));
         let high := wide(half(a, 1));
         have turn: product(x64, x64) ⊕ product(x64, wide(folding)) = BitVec::one := Refl();
-        have parts: folded(a) = (high ⊕ product(x64, low)) ⊕ product(low, wide(folding)) := eq_congr(cong_fn(BitVec::bxor, Halves::sum(Halves::of_swapped(a))), carryless_is(_, folding));
+        have parts: folded(a) = (high ⊕ product(x64, low)) ⊕ product(low, wide(folding)) :=
+            eq_congr(cong_fn(BitVec::bxor, Halves::sum(Halves::of_swapped(a))), carryless_is(_, folding));
         cong_fn(product(x64), parts).trans(@fold_sum(BitVec(128), field, x64, wide(folding), low, high).trans(cong_fn(λ u => product(u, low) ⊕ product(x64, high), turn).trans(cong_fn(λ u => u ⊕ product(x64, high), Poly2::one_mul(modulus, low)).trans(Halves::sum(Halves::of(a)).symm))))
     }
 
@@ -265,9 +311,15 @@ namespace Gcm {
 
     theorem split_high<K: CommRing>(x, h, f: K): (x * x) * (h + f) ≈ (x * x) * h + x * (x * f) { by ring }
 
-    theorem split_middle<K: CommRing>(x, h, m, f: K): (x * x) * h + x * (m + f) ≈ ((x * x) * h + x * m) + x * f { by ring }
+    theorem split_middle<K: CommRing>(x, h, m, f: K): (x * x) * h + x * (m + f) ≈ ((x * x) * h + x * m) + x * f {
+        by ring
+    }
 
-    theorem gather<K: CommRing>(x, a0, a1, k0, k1: K): ((x * x) * (a1 * k1) + x * (a1 * k0 + a0 * k1)) + a0 * k0 ≈ (a0 + x * a1) * (k0 + x * k1) { by ring }
+    theorem gather<K: CommRing>(x, a0, a1, k0, k1: K):
+        ((x * x) * (a1 * k1) + x * (a1 * k0 + a0 * k1)) + a0 * k0 ≈ (a0 + x * a1) * (k0 + x * k1)
+    {
+        by ring
+    }
 
     theorem reduced_is(a, k: BitVec(128)): product(product(x64, x64), reduced(a, k)) = product(a, k) {
         let a0 := wide(half(a, 0));
@@ -278,13 +330,15 @@ namespace Gcm {
         let middle := product(a1, k0) ⊕ product(a0, k1);
         let high := product(a1, k1);
         let at := λ(l, m, n, h: BitVec(128)) => h ⊕ folded((m ⊕ n) ⊕ folded(l));
-        have wides: reduced(a, k) = high ⊕ folded(middle ⊕ folded(low)) := eq_congr(eq_congr(eq_congr(cong_fn(at, carryless_is(_, _)), carryless_is(_, _)), carryless_is(_, _)), carryless_is(_, _));
+        have wides: reduced(a, k) = high ⊕ folded(middle ⊕ folded(low)) :=
+            eq_congr(eq_congr(eq_congr(cong_fn(at, carryless_is(_, _)), carryless_is(_, _)), carryless_is(_, _)), carryless_is(_, _));
         let power := product(x64, x64);
         have first_fold: product(power, high ⊕ folded(middle ⊕ folded(low))) = product(power, high) ⊕ product(x64, middle ⊕ folded(low)) :=
             @split_high(BitVec(128), field, x64, high, folded(middle ⊕ folded(low))).trans(cong_fn(λ u => product(power, high) ⊕ product(x64, u), folded_is(_)));
         have second_fold: product(power, high) ⊕ product(x64, middle ⊕ folded(low)) = (product(power, high) ⊕ product(x64, middle)) ⊕ low :=
             @split_middle(BitVec(128), field, x64, high, middle, folded(low)).trans(cong_fn((product(power, high) ⊕ product(x64, middle)).bxor(), folded_is(low)));
-        have whole: product(a0 ⊕ product(x64, a1), k0 ⊕ product(x64, k1)) = product(a, k) := eq_congr(cong_fn(product, Halves::sum(Halves::of(a))), Halves::sum(Halves::of(k)));
+        have whole: product(a0 ⊕ product(x64, a1), k0 ⊕ product(x64, k1)) = product(a, k) :=
+            eq_congr(cong_fn(product, Halves::sum(Halves::of(a))), Halves::sum(Halves::of(k)));
         cong_fn(product(power), wides).trans(first_fold.trans(second_fold.trans(@gather(BitVec(128), field, x64, a0, a1, k0, k1).trans(whole))))
     }
 
@@ -292,7 +346,8 @@ namespace Gcm {
     // once, and then used for every block.
     theorem reduced_times(a, h: BitVec(128)): reduced(a, up(h)) = times(a, h) {
         have power: product(x64, x64) = up(first) := Refl();
-        have once_more: up(product(first, reduced(a, up(h)))) = up(product(a, h)) := up_product(first, _).symm.trans(cong_fn(λ p => product(p, reduced(a, up(h))), power).trans(reduced_is(a, up(h)).trans(product_comm(a, up(h)).trans(up_product(h, a).trans(cong_fn(up, product_comm(h, a)))))));
+        have once_more: up(product(first, reduced(a, up(h)))) = up(product(a, h)) :=
+            up_product(first, _).symm.trans(cong_fn(λ p => product(p, reduced(a, up(h))), power).trans(reduced_is(a, up(h)).trans(product_comm(a, up(h)).trans(up_product(h, a).trans(cong_fn(up, product_comm(h, a)))))));
         only(a, h, _, up_same(_, _, once_more))
     }
 }

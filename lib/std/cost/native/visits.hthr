@@ -54,7 +54,9 @@ namespace Native {
         ⟨Refl(), ⟨Refl(), Refl()⟩⟩
     }
 
-    fn visits(k: ℕ) → CostModel<Unit> { CostModel { step: λ _ o _ v => ((), visited(k, o, v)), test: 0, constant: λ _ => 0 } }
+    fn visits(k: ℕ) → CostModel<Unit> {
+        CostModel { step: λ _ o _ v => ((), visited(k, o, v)), test: 0, constant: λ _ => 0 }
+    }
 
     // How often place `k` comes in a loop that goes up and is at `i`.
     fn to_come(k, i: ℕ) → ℕ { if i <= k { 1 } else { 0 } }
@@ -68,24 +70,35 @@ namespace Native {
     theorem next_places(k, i, n: ℕ): among_places(k, i, n) + to_come(k, i + n) <= to_come(k, i) {
         rw(among_places, to_come);
         if here: i <= k ∧ k < i + n {
-            if _ { by omega } else {
+            if _ {
+                by omega
+            } else {
                 if _ { by omega } else { by omega }
             }
         } else {
             if _ {
                 if _ { by omega } else { by omega }
-            } else { by omega }
+            } else {
+                by omega
+            }
         }
     }
 
     // A round of the loop: what was spent before it and what is still to come stay within `total`.
-    theorem round_goes_on(k, i, j, n: ℕ, { spent, total: ℕ }, up: j = i + n, so: spent + to_come(k, i) <= total): added(spent, among_places(k, i, n)) + to_come(k, j) <= total {
+    theorem round_goes_on(
+        k, i, j, n: ℕ, { spent, total: ℕ },
+        up: j = i + n,
+        so: spent + to_come(k, i) <= total,
+    ): added(spent, among_places(k, i, n)) + to_come(k, j) <= total {
         let next := next_places(k, i, n);
         rw(added_is, up);
         by omega
     }
 
-    theorem round_leaves(k, i, n: ℕ, { spent, total: ℕ }, so: spent + to_come(k, i) <= total): added(spent, among_places(k, i, n)) <= total {
+    theorem round_leaves(
+        k, i, n: ℕ, { spent, total: ℕ },
+        so: spent + to_come(k, i) <= total,
+    ): added(spent, among_places(k, i, n)) <= total {
         let next := next_places(k, i, n);
         rw(added_is);
         by omega
@@ -102,7 +115,10 @@ namespace Native {
     }
 
     // The same places again.
-    theorem once_more(k, i, n: ℕ, { spent, most: ℕ }, h: spent <= most): added(spent, among_places(k, i, n)) <= most + 1 {
+    theorem once_more(
+        k, i, n: ℕ, { spent, most: ℕ },
+        h: spent <= most,
+    ): added(spent, among_places(k, i, n)) <= most + 1 {
         have one: among_places(k, i, n) <= 1 := {
             rw(among_places);
             if _ { le_refl(1) } else { by omega }

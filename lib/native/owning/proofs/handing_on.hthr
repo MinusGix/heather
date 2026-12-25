@@ -28,7 +28,7 @@ namespace Native {
             fn Distinct(vs: List<ℕ>) → Sort {
                 match vs {
                     [] => Unit,
-                    [v, ..vs] with (ih) => (Places::has(vs, v) = false) × ih
+                    [v, ..vs] with (ih) => (Places::has(vs, v) = false) × ih,
                 }
             }
 
@@ -44,69 +44,108 @@ namespace Native {
                 used: (v: ℕ) → Places::has(vs, v) → is_spent(after, v),
                 others: (v: ℕ) → Places::has(vs, v) = false → Places::has(after.ours, v) = Places::has(now.ours, v),
                 gone: (v: ℕ) → Places::has(vs, v) → (Places::has(after.ours, v) = false) × Places::has(now.ours, v),
-                distinct: Distinct(vs)
+                distinct: Distinct(vs),
             }
 
             struct Hand_on(vs: List<ℕ>, now: Now, more: Now → Out, c: Raw) {
                 after: Now,
                 on: Handed_on(now, after, vs),
-                went: more(after) = Out::ok(c)
+                went: more(after) = Out::ok(c),
             }
 
-            fn now_without(now: Now, v: ℕ) → Now { Now::mk(now.size, now.heap, without(now.ours, [v]), now.lent, now.places, now.things, [(v, now.at), ..now.spent], now.at) }
+            fn now_without(now: Now, v: ℕ) → Now {
+                Now::mk(now.size, now.heap, without(now.ours, [v]), now.lent, now.places, now.things, [(v, now.at), ..now.spent], now.at)
+            }
 
-            theorem hand_on_ok(vs: List<ℕ>): (now: Now) → (more: Now → Out) → (c: Raw) → hand_on(vs)(now, more) = Out::ok(c) → Hand_on(vs, now, more, c) {
+            theorem hand_on_ok(vs: List<ℕ>):
+                (now: Now)
+                    → (more: Now → Out)
+                    → (c: Raw)
+                    → hand_on(vs)(now, more) = Out::ok(c)
+                    → Hand_on(vs, now, more, c)
+            {
                 match vs {
-                    [] => λ now more c is => Hand_on::mk(now, Handed_on::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), λ _ _ => Refl(), λ _ no => impossible_tf(no.symm), λ _ _ => Refl(), λ _ no => impossible_tf(no.symm), ()), is),
+                    [] =>
+                        λ now more c is => Hand_on::mk(now, Handed_on::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), λ _ _ => Refl(), λ _ no => impossible_tf(no.symm), λ _ _ => Refl(), λ _ no => impossible_tf(no.symm), ()), is),
                     [v, ..vs] with (ih) => λ now more c => match e: Places::has(now.ours, v) {
                         false => λ is => out_no(is, _),
                         true => λ is => {
                             let h := ih(now_without(now, v), more, c, is);
                             let on := h.on;
-                            have once: Places::has(vs, v) = false := not_so(_, λ in_ => impossible_tf((on.gone(v, in_)).snd.symm.trans(without_here(now.ours, v))));
-                            Hand_on::mk(h.after, Handed_on::mk(on.size, on.heap, on.places, on.lent, on.things, on.at_, λ u no => {
-                                let n := not_in_cons(v, vs, u, no);
-                                (on.spent(u, n.snd)).trans(has_cons_else(v, now.spent.map(λ(x: ℕ × ℕ) => x.fst), u, n.fst))
-                            }, λ u in_ => match is_or_not(u, v) {
-                                Inl(here) => (mapped(is_spent(h.after), here)).trans((on.spent(v, once)).trans(has_cons_here(v, now.spent.map(λ(x: ℕ × ℕ) => x.fst)))),
-                                Inr(other) => on.used(u, (has_cons_else(v, vs, u, other)).symm.trans(in_))
-                            }, λ u no => {
-                                let n := not_in_cons(v, vs, u, no);
-                                (on.others(u, n.snd)).trans(without_else(now.ours, v, u, n.fst))
-                            }, λ u in_ => match is_or_not(u, v) {
-                                Inl(here) => ((mapped(Places::has(h.after.ours), here)).trans((on.others(v, once)).trans(without_here(now.ours, v))), (mapped(Places::has(now.ours), here)).trans(e)),
-                                Inr(other) => {
-                                    let g := on.gone(u, (has_cons_else(v, vs, u, other)).symm.trans(in_));
-                                    (g.fst, (without_else(now.ours, v, u, other)).symm.trans(g.snd))
-                                }
-                            }, (once, on.distinct)), h.went)
-                        }
-                    }
+                            have once: Places::has(vs, v) = false :=
+                                not_so(_, λ in_ => impossible_tf(on.gone(v, in_).snd.symm.trans(without_here(now.ours, v))));
+                            Hand_on::mk(
+                                h.after,
+                                Handed_on::mk(
+                                    on.size,
+                                    on.heap,
+                                    on.places,
+                                    on.lent,
+                                    on.things,
+                                    on.at_,
+                                    λ u no => {
+                                        let n := not_in_cons(v, vs, u, no);
+                                        on.spent(u, n.snd).trans(has_cons_else(v, now.spent.map(λ(x: ℕ × ℕ) => x.fst), u, n.fst))
+                                    },
+                                    λ u in_ => match is_or_not(u, v) {
+                                        Inl(here) =>
+                                            mapped(is_spent(h.after), here).trans(on.spent(v, once).trans(has_cons_here(v, now.spent.map(λ(x: ℕ × ℕ) => x.fst)))),
+                                        Inr(other) => on.used(u, has_cons_else(v, vs, u, other).symm.trans(in_)),
+                                    },
+                                    λ u no => {
+                                        let n := not_in_cons(v, vs, u, no);
+                                        on.others(u, n.snd).trans(without_else(now.ours, v, u, n.fst))
+                                    },
+                                    λ u in_ => match is_or_not(u, v) {
+                                        Inl(here) =>
+                                            (mapped(Places::has(h.after.ours), here).trans(on.others(v, once).trans(without_here(now.ours, v))), mapped(Places::has(now.ours), here).trans(e)),
+                                        Inr(other) => {
+                                            let g := on.gone(u, has_cons_else(v, vs, u, other).symm.trans(in_));
+                                            (g.fst, without_else(now.ours, v, u, other).symm.trans(g.snd))
+                                        },
+                                    },
+                                    (once, on.distinct),
+                                ),
+                                h.went,
+                            )
+                        },
+                    },
                 }
             }
 
-            theorem still_free({ now, after: Now }, { vs: List<ℕ> }, on: Handed_on(now, after, vs), v: ℕ, free: is_spent(after, v) = false): is_spent(now, v) = false {
+            theorem still_free(
+                { now, after: Now }, { vs: List<ℕ> },
+                on: Handed_on(now, after, vs),
+                v: ℕ,
+                free: is_spent(after, v) = false,
+            ): is_spent(now, v) = false {
                 match e: Places::has(vs, v) {
-                    true => impossible_tf((on.used(v, e)).symm.trans(free)),
-                    false => (on.spent(v, e)).symm.trans(free)
+                    true => impossible_tf(on.used(v, e).symm.trans(free)),
+                    false => on.spent(v, e).symm.trans(free),
                 }
             }
 
-            theorem ours_before({ now, after: Now }, { vs: List<ℕ> }, on: Handed_on(now, after, vs), v: ℕ, mine: Places::has(after.ours, v)): Places::has(now.ours, v) {
+            theorem ours_before(
+                { now, after: Now }, { vs: List<ℕ> },
+                on: Handed_on(now, after, vs),
+                v: ℕ,
+                mine: Places::has(after.ours, v),
+            ): Places::has(now.ours, v) {
                 match e: Places::has(vs, v) {
-                    true => impossible_tf(mine.symm.trans((on.gone(v, e)).fst)),
-                    false => (on.others(v, e)).symm.trans(mine)
+                    true => impossible_tf(mine.symm.trans(on.gone(v, e).fst)),
+                    false => on.others(v, e).symm.trans(mine),
                 }
             }
 
             // # Their blocks
+
             theorem mem_has(c: ℕ, xs: List<ℕ>): Mem(c, xs) → Places::has(xs, c) {
                 match xs {
                     [] => λ no => false_elim(no),
                     [x, ..xs] with (ih) => λ m => match m {
-                        Inl(here) => (mapped(Places::has([x, ..xs]), here)).trans(has_cons_here(x, xs)),
-                        Inr(later) => (mapped(λ(b: Bool) => same(x, c) || b, ih(later))).trans(or_true_(_))
-                    }
+                        Inl(here) => mapped(Places::has([x, ..xs]), here).trans(has_cons_here(x, xs)),
+                        Inr(later) => mapped(λ(b: Bool) => same(x, c) || b, ih(later)).trans(or_true_(_)),
+                    },
                 }
             }
 
@@ -115,8 +154,8 @@ namespace Native {
                     [] => λ no => impossible_tf(no.symm),
                     [x, ..xs] with (ih) => λ in_ => match in_cons(x, xs, c, in_) {
                         Inl(here) => Inl(here),
-                        Inr(later) => Inr(ih(later))
-                    }
+                        Inr(later) => Inr(ih(later)),
+                    },
                 }
             }
 
@@ -124,17 +163,26 @@ namespace Native {
             fn spot(wide: Width, at_: u64, slots: List<Option<BitVec(bits(wide))>>) → Option<ℕ> {
                 match slots {
                     [] => None,
-                    [_, .._] => Some(at_.toNat())
+                    [_, .._] => Some(at_.toNat()),
                 }
             }
 
-            theorem kept_spot({ bs: Contents }, { at_, n: u64 }, { wide: Width }, { slots: List<Option<BitVec(bits(wide))>> }, l: Lies(wide, bs, at_, n, slots), { old, new: List<Value> }, { blocks: List<Option<ℕ>> }, rest: Kept(bs, old, new, blocks)): Kept(bs, [Value::mk(block_ty(wide), slots), ..old], [word_value(at_), word_value(n), ..new], [spot(wide, at_, slots), ..blocks]) {
+            theorem kept_spot(
+                { bs: Contents }, { at_, n: u64 }, { wide: Width }, { slots: List<Option<BitVec(bits(wide))>> },
+                l: Lies(wide, bs, at_, n, slots),
+                { old, new: List<Value> }, { blocks: List<Option<ℕ>> },
+                rest: Kept(bs, old, new, blocks),
+            ):
+                Kept(bs, [Value::mk(block_ty(wide), slots), ..old], [word_value(at_), word_value(n), ..new], [spot(wide, at_, slots), ..blocks])
+            {
                 match slots {
                     [] => {
-                        let none: n = BitVec::ofNat(0) := (BitVec::ofNat_toNat(n)).symm.trans(mapped(λ(k: ℕ) => (BitVec::ofNat(k): u64), l.size.symm));
+                        let none: n = BitVec::ofNat(0) :=
+                            BitVec::ofNat_toNat(n).symm.trans(mapped(λ(k: ℕ) => (BitVec::ofNat(k): u64), l.size.symm));
                         carry(λ(n: u64) => Kept(bs, [Value::mk(block_ty(wide), []), ..old], [word_value(at_), word_value(n), ..new], [None, ..blocks]), _, _, none.symm, Kept::no_places(wide, at_, old, new, blocks, rest))
                     },
-                    [_, .._] => Kept::block(wide, _, at_, n, old, new, blocks, l.size, some_more(_), l.there(some_more(_)), rest)
+                    [_, .._] =>
+                        Kept::block(wide, _, at_, n, old, new, blocks, l.size, some_more(_), l.there(some_more(_)), rest),
                 }
             }
 
@@ -146,73 +194,143 @@ namespace Native {
                 kept: Kept(bs, zs, new, blocks),
                 named: (c: ℕ) → Places::has(there_are(blocks), c) → ∃ v: ℕ, Places::has(vs, v) × (who(c) = Some(v)),
                 all_: (c, v: ℕ) → Places::has(vs, v) → who(c) = Some(v) → Places::has(there_are(blocks), c),
-                apart: NoDup(there_are(blocks))
+                apart: NoDup(there_are(blocks)),
             }
 
             // One more block before them, and `v` has it.
-            theorem going_block({ bs: Contents }, { t: Table<Value> }, { who: Names }, { ns: List<ℕ> }, { zs: List<Value> }, { vs: List<ℕ> }, g: Going(bs, t, who, ns, zs, vs), v: ℕ, new_: Places::has(vs, v) = false, start, size: ℕ, at_, n: u64, wide: Width, slots: List<Option<BitVec(bits(wide))>>, begins: t.get(start) = Some(word_value(at_)), places: t.get(size) = Some(word_value(n)), lies: Lies(wide, bs, at_, n, slots), name: Has_name(wide, who, v, at_, slots), once: Only_there(wide, who, v, at_, slots)): Going(bs, t, who, [start, size, ..ns], [Value::mk(block_ty(wide), slots), ..zs], [v, ..vs]) {
+            theorem going_block(
+                { bs: Contents }, { t: Table<Value> }, { who: Names }, { ns: List<ℕ> }, { zs: List<Value> },
+                { vs: List<ℕ> },
+                g: Going(bs, t, who, ns, zs, vs),
+                v: ℕ,
+                new_: Places::has(vs, v) = false,
+                start, size: ℕ, at_, n: u64, wide: Width, slots: List<Option<BitVec(bits(wide))>>,
+                begins: t.get(start) = Some(word_value(at_)),
+                places: t.get(size) = Some(word_value(n)),
+                lies: Lies(wide, bs, at_, n, slots),
+                name: Has_name(wide, who, v, at_, slots),
+                once: Only_there(wide, who, v, at_, slots),
+            ): Going(bs, t, who, [start, size, ..ns], [Value::mk(block_ty(wide), slots), ..zs], [v, ..vs]) {
                 have old: (c: ℕ) → Places::has(there_are(g.blocks), c) → ∃ u: ℕ, Places::has([v, ..vs], u) × (who(c) = Some(u)) := λ c in_ => {
                     let u := g.named(c, in_);
-                    ⟨u.witness, ((mapped(λ(b: Bool) => same(v, u.witness) || b, u.proof.fst)).trans(or_true_(_)), u.proof.snd)⟩
+                    ⟨u.witness, (mapped(λ(b: Bool) => same(v, u.witness) || b, u.proof.fst).trans(or_true_(_)), u.proof.snd)⟩
                 };
                 have all_: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → Only_there(wide, who, v, at_, slots) → (c, u: ℕ) → Places::has([v, ..vs], u) → who(c) = Some(u) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) := λ wide slots => match slots {
                     [] => λ once c u in_ has_ => match in_cons(v, vs, u, in_) {
-                        Inl(here) => false_elim(lt_irrefl(0, (once(c, has_.trans(mapped(λ(u: ℕ) => Some(u), here)))).fst)),
-                        Inr(later) => g.all_(c, u, later, has_)
+                        Inl(here) =>
+                            false_elim(lt_irrefl(0, once(c, has_.trans(mapped(λ(u: ℕ) => Some(u), here))).fst)),
+                        Inr(later) => g.all_(c, u, later, has_),
                     },
                     [_, .._] => λ once c u in_ has_ => match in_cons(v, vs, u, in_) {
                         Inl(here) => {
-                            let at2 := (once(c, has_.trans(mapped(λ(u: ℕ) => Some(u), here)))).snd;
-                            (mapped(Places::has([at_.toNat(), ..there_are(g.blocks)]), at2)).trans(has_cons_here(_, _))
+                            let at2 := once(c, has_.trans(mapped(λ(u: ℕ) => Some(u), here))).snd;
+                            mapped(Places::has([at_.toNat(), ..there_are(g.blocks)]), at2).trans(has_cons_here(_, _))
                         },
-                        Inr(later) => (mapped(λ(b: Bool) => same(at_.toNat(), c) || b, g.all_(c, u, later, has_))).trans(or_true_(_))
-                    }
+                        Inr(later) =>
+                            mapped(λ(b: Bool) => same(at_.toNat(), c) || b, g.all_(c, u, later, has_)).trans(or_true_(_)),
+                    },
                 };
                 have both: (wide: Width) → (slots: List<Option<BitVec(bits(wide))>>) → Has_name(wide, who, v, at_, slots) → ((c: ℕ) → Places::has(there_are([spot(wide, at_, slots), ..g.blocks]), c) → ∃ u: ℕ, Places::has([v, ..vs], u) × (who(c) = Some(u))) × NoDup(there_are([spot(wide, at_, slots), ..g.blocks])) := λ wide slots => match slots {
                     [] => λ _ => (old, g.apart),
                     [_, .._] => λ name => {
                         let mine := name(some_more(_));
-                        (λ c in_ => match in_cons(at_.toNat(), there_are(g.blocks), c, in_) {
-                            Inl(here) => ⟨v, (has_cons_here(v, vs), (mapped(who, here)).trans(mine))⟩,
-                            Inr(later) => old(c, later)
-                        }, (λ m => {
-                            let u := g.named(_, mem_has(_, _, m));
-                            impossible_tf(u.proof.fst.symm.trans((mapped(Places::has(vs), Option::some_inj(_, _, u.proof.snd.symm.trans(mine)))).trans(new_)))
-                        }, g.apart))
-                    }
+                        (
+                            λ c in_ => match in_cons(at_.toNat(), there_are(g.blocks), c, in_) {
+                                Inl(here) => ⟨v, (has_cons_here(v, vs), mapped(who, here).trans(mine))⟩,
+                                Inr(later) => old(c, later),
+                            },
+                            (
+                                λ m => {
+                                    let u := g.named(_, mem_has(_, _, m));
+                                    impossible_tf(u.proof.fst.symm.trans(mapped(Places::has(vs), Option::some_inj(_, _, u.proof.snd.symm.trans(mine))).trans(new_)))
+                                },
+                                g.apart,
+                            ),
+                        )
+                    },
                 };
                 let b := both(wide, slots, name);
                 Going::mk(_, [spot(wide, at_, slots), ..g.blocks], vals_cons(begins, vals_cons(places, g.there)), kept_spot(lies, g.kept), b.fst, all_(wide, slots, once), b.snd)
             }
 
             // One more value that is no block. It may be a thing from outside, and then it is one of `vs` too.
-            theorem going_plain({ bs: Contents }, { t: Table<Value> }, { who: Names }, { ns: List<ℕ> }, { zs: List<Value> }, { vs: List<ℕ> }, g: Going(bs, t, who, ns, zs, vs), y: Value, plain: is_block(y.ty) = false, m: ℕ, there: t.get(m) = Some(y), v: ℕ, none: (c: ℕ) → who(c) = Some(v) → Empty, b: Bool): Going(bs, t, who, [m, ..ns], [y, ..zs], on_side(b, [v, ..vs], vs)) {
-                Going::mk([y, ..g.new], g.blocks, vals_cons(there, g.there), Kept::same_value(y, zs, g.new, g.blocks, plain, g.kept), λ c in_ => {
-                    let u := g.named(c, in_);
-                    ⟨u.witness, (match b {
-                        true => (mapped(λ(b: Bool) => same(v, u.witness) || b, u.proof.fst)).trans(or_true_(_)),
-                        false => u.proof.fst
-                    }, u.proof.snd)⟩
-                }, λ c u in_ has_ => match b {
-                    true => match in_cons(v, vs, u, in_) {
-                        Inl(here) => false_elim(none(c, has_.trans(mapped(λ(u: ℕ) => Some(u), here)))),
-                        Inr(later) => g.all_(c, u, later, has_)
+            theorem going_plain(
+                { bs: Contents }, { t: Table<Value> }, { who: Names }, { ns: List<ℕ> }, { zs: List<Value> },
+                { vs: List<ℕ> },
+                g: Going(bs, t, who, ns, zs, vs),
+                y: Value,
+                plain: is_block(y.ty) = false,
+                m: ℕ,
+                there: t.get(m) = Some(y),
+                v: ℕ,
+                none: (c: ℕ) → who(c) = Some(v) → Empty,
+                b: Bool,
+            ): Going(bs, t, who, [m, ..ns], [y, ..zs], on_side(b, [v, ..vs], vs)) {
+                Going::mk(
+                    [y, ..g.new],
+                    g.blocks,
+                    vals_cons(there, g.there),
+                    Kept::same_value(y, zs, g.new, g.blocks, plain, g.kept),
+                    λ c in_ => {
+                        let u := g.named(c, in_);
+                        ⟨u.witness, (
+                            match b {
+                                true => mapped(λ(b: Bool) => same(v, u.witness) || b, u.proof.fst).trans(or_true_(_)),
+                                false => u.proof.fst,
+                            },
+                            u.proof.snd,
+                        )⟩
                     },
-                    false => g.all_(c, u, in_, has_)
-                }, g.apart)
+                    λ c u in_ has_ => match b {
+                        true => match in_cons(v, vs, u, in_) {
+                            Inl(here) => false_elim(none(c, has_.trans(mapped(λ(u: ℕ) => Some(u), here)))),
+                            Inr(later) => g.all_(c, u, later, has_),
+                        },
+                        false => g.all_(c, u, in_, has_),
+                    },
+                    g.apart,
+                )
             }
 
             // What `x` has lies only where the new code has it.
-            theorem same_once<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), x: ℕ, wide: Width, slots: List<Option<BitVec(bits(wide))>>, is: vals.get(x) = Some(Value::mk(block_ty(wide), slots)), mine: Places::has(now.ours, x), start, size: ℕ, placed: now.places(x) = Where::block(start, size, wide), at_: u64, begins: t.get(start) = Some(word_value(at_))): Only_there(wide, s.who, x, at_, slots) {
+            theorem same_once<X>(
+                { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+                { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), x: ℕ, wide: Width,
+                slots: List<Option<BitVec(bits(wide))>>,
+                is: vals.get(x) = Some(Value::mk(block_ty(wide), slots)),
+                mine: Places::has(now.ours, x),
+                start, size: ℕ,
+                placed: now.places(x) = Where::block(start, size, wide),
+                at_: u64,
+                begins: t.get(start) = Some(word_value(at_)),
+            ): Only_there(wide, s.who, x, at_, slots) {
                 let o := ours_is(s, x, wide, slots, is, mine, start, size, wide, placed);
                 carry(λ(at_: u64) => Only_there(wide, s.who, x, at_, slots), _, _, Value::inj(w64_, _, _, Option::some_inj(_, _, o.begins.symm.trans(begins))), o.once)
             }
 
-            theorem going_one<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), y: Value, x: ℕ, is: vals.get(x) = Some(y), b: Bool, once: used_once(y.ty) = b, { ns: List<ℕ> }, { zs: List<Value> }, { vs: List<ℕ> }, g: Going(s.bs, t, s.who, ns, zs, vs), distinct: Distinct(on_side(b, [x, ..vs], vs)), ours: b = true → Places::has(now.ours, x), w: Where, placed: now.places(x) = w): Stands_at(now, t, was, given, s.who, s.bs, x, y, w) → (n1: List<ℕ>) → find_at(now, x, w) = Found::ok(n1) → Going(s.bs, t, s.who, n1 ++ ns, [y, ..zs], on_side(b, [x, ..vs], vs)) {
+            theorem going_one<X>(
+                { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+                { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), y: Value, x: ℕ,
+                is: vals.get(x) = Some(y),
+                b: Bool,
+                once: used_once(y.ty) = b,
+                { ns: List<ℕ> }, { zs: List<Value> }, { vs: List<ℕ> },
+                g: Going(s.bs, t, s.who, ns, zs, vs),
+                distinct: Distinct(on_side(b, [x, ..vs], vs)),
+                ours: b = true → Places::has(now.ours, x),
+                w: Where,
+                placed: now.places(x) = w,
+            ):
+                Stands_at(now, t, was, given, s.who, s.bs, x, y, w)
+                    → (n1: List<ℕ>)
+                    → find_at(now, x, w) = Found::ok(n1)
+                    → Going(s.bs, t, s.who, n1 ++ ns, [y, ..zs], on_side(b, [x, ..vs], vs))
+            {
                 match w {
                     here(m) => λ st n1 => match e: is_spent(now, x) {
                         true => λ no => found_no(no, _),
-                        false => λ ok_ => carry(λ(n1: List<ℕ>) => Going(s.bs, t, s.who, n1 ++ ns, [y, ..zs], on_side(b, [x, ..vs], vs)), _, _, found_ok(_, _, ok_), going_plain(g, y, st.fst, m, st.snd(e), x, λ c has_ => no_place(m, _, _, _, placed.symm.trans((s.owned(c, x, has_)).placed)), b))
+                        false =>
+                            λ ok_ => carry(λ(n1: List<ℕ>) => Going(s.bs, t, s.who, n1 ++ ns, [y, ..zs], on_side(b, [x, ..vs], vs)), _, _, found_ok(_, _, ok_), going_plain(g, y, st.fst, m, st.snd(e), x, λ c has_ => no_place(m, _, _, _, placed.symm.trans(s.owned(c, x, has_).placed)), b)),
                     },
                     block(start, size, wide) => λ st n1 => match e: readable(now, x) {
                         false => λ no => found_no(no, _),
@@ -223,50 +341,68 @@ namespace Native {
                             let mine := ours(yes);
                             have name: Has_name(wide, s.who, x, h.at_, slots) := match h.whose {
                                 Inl(mine2) => mine2.snd,
-                                Inr(no) => impossible_tf(mine.symm.trans(no.fst))
+                                Inr(no) => impossible_tf(mine.symm.trans(no.fst)),
                             };
                             let d := carry(λ(b: Bool) => Distinct(on_side(b, [x, ..vs], vs)), _, _, yes, distinct);
-                            let one := going_block(g, x, d.fst, start, size, h.at_, h.n, wide, slots, h.begins, h.places, h.lies, name, same_once(s, x, wide, slots, is.trans(mapped(λ(y: Value) => Some(y), st.proof.fst)), mine, start, size, placed, h.at_, h.begins));
+                            let one :=
+                                going_block(g, x, d.fst, start, size, h.at_, h.n, wide, slots, h.begins, h.places, h.lies, name, same_once(s, x, wide, slots, is.trans(mapped(λ(y: Value) => Some(y), st.proof.fst)), mine, start, size, placed, h.at_, h.begins));
                             carry(λ(b: Bool) => Going(s.bs, t, s.who, n1 ++ ns, [y, ..zs], on_side(b, [x, ..vs], vs)), _, _, yes.symm, carry(λ(n1: List<ℕ>) => Going(s.bs, t, s.who, n1 ++ ns, [y, ..zs], [x, ..vs]), _, _, found_ok(_, _, ok_), carry(λ(y: Value) => Going(s.bs, t, s.who, [start, size, ..ns], [y, ..zs], [x, ..vs]), _, _, st.proof.fst.symm, one)))
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
             theorem distinct_rest(b: Bool, x: ℕ, vs: List<ℕ>): Distinct(on_side(b, [x, ..vs], vs)) → Distinct(vs) {
                 match b {
                     true => λ d => d.snd,
-                    false => λ d => d
+                    false => λ d => d,
                 }
             }
 
-            theorem in_rest(b: Bool, x: ℕ, vs: List<ℕ>, u: ℕ, in_: Places::has(vs, u)): Places::has(on_side(b, [x, ..vs], vs), u) {
+            theorem in_rest(
+                b: Bool, x: ℕ, vs: List<ℕ>, u: ℕ,
+                in_: Places::has(vs, u),
+            ): Places::has(on_side(b, [x, ..vs], vs), u) {
                 match b {
-                    true => (mapped(λ(b: Bool) => same(x, u) || b, in_)).trans(or_true_(_)),
-                    false => in_
+                    true => mapped(λ(b: Bool) => same(x, u) || b, in_).trans(or_true_(_)),
+                    false => in_,
                 }
             }
 
             // **The values that go to a label, with their blocks.** `zs` are what the old code has for `xs`.
-            theorem going_right<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), us: List<Ty>): (xs: List<ℕ>) → (v: Vals(us)) → vals_at(vals, xs) = Some(listed(us)(v)) → Distinct(once_in(us)(xs)) → ((u: ℕ) → Places::has(once_in(us)(xs), u) → Places::has(now.ours, u)) → (ns: List<ℕ>) → find_all(now, xs) = Found::ok(ns) → Going(s.bs, t, s.who, ns, listed(us)(v), once_in(us)(xs)) {
+            theorem going_right<X>(
+                { C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents }, { given: List<ℕ> }, { now: Now },
+                { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), us: List<Ty>,
+            ):
+                (xs: List<ℕ>)
+                    → (v: Vals(us))
+                    → vals_at(vals, xs) = Some(listed(us)(v))
+                    → Distinct(once_in(us)(xs))
+                    → ((u: ℕ) → Places::has(once_in(us)(xs), u) → Places::has(now.ours, u))
+                    → (ns: List<ℕ>)
+                    → find_all(now, xs) = Found::ok(ns)
+                    → Going(s.bs, t, s.who, ns, listed(us)(v), once_in(us)(xs))
+            {
                 match us {
                     [] => λ xs => match xs {
-                        [] => λ v is _ _ ns ok_ => carry(λ(ns: List<ℕ>) => Going(s.bs, t, s.who, ns, [], []), _, _, found_ok(_, _, ok_), Going::mk([], [], Refl(), Kept::none, λ c no => impossible_tf(no.symm), λ _ _ no _ => impossible_tf(no.symm), ())),
-                        [x, ..xs] => λ v is => false_elim(cons_ne_nil(_, _, (vals_split(is)).is_))
+                        [] =>
+                            λ v is _ _ ns ok_ => carry(λ(ns: List<ℕ>) => Going(s.bs, t, s.who, ns, [], []), _, _, found_ok(_, _, ok_), Going::mk([], [], Refl(), Kept::none, λ c no => impossible_tf(no.symm), λ _ _ no _ => impossible_tf(no.symm), ())),
+                        [x, ..xs] => λ v is => false_elim(cons_ne_nil(_, _, vals_split(is).is_)),
                     },
                     [u, ..us] with (ih) => λ xs => match xs {
-                        [] => λ v is => false_elim(cons_ne_nil(_, _, (Option::some_inj(_, _, is)).symm)),
+                        [] => λ v is => false_elim(cons_ne_nil(_, _, Option::some_inj(_, _, is).symm)),
                         [x, ..xs] => λ v is distinct ours ns ok_ => {
                             let vs := once_in(us)(xs);
                             let b := used_once(u);
                             let p := vals_split(is);
                             let eq := cons_inj(_, _, _, _, p.is_);
                             let f := both_ok(find_one(now, x), find_all(now, xs), ns, ok_);
-                            let more := ih(xs, v.snd, p.more.trans(mapped(λ(vs: List<Value>) => Some(vs), eq.snd)), distinct_rest(b, x, vs, distinct), λ u in_ => ours(u, in_rest(b, x, vs, u, in_)), f.proof.witness, f.proof.proof.fst.snd);
+                            let more :=
+                                ih(xs, v.snd, p.more.trans(mapped(λ(vs: List<Value>) => Some(vs), eq.snd)), distinct_rest(b, x, vs, distinct), λ u in_ => ours(u, in_rest(b, x, vs, u, in_)), f.proof.witness, f.proof.proof.fst.snd);
                             let one := p.one.trans(mapped(λ(v: Value) => Some(v), eq.fst));
-                            carry(λ(ns: List<ℕ>) => Going(s.bs, t, s.who, ns, listed([u, ..us])(v), on_side(b, [x, ..vs], vs)), _, _, f.proof.proof.snd, going_one(s, Value::mk(u, v.fst), x, one, b, Refl(), more, distinct, λ yes => ours(x, (mapped(λ(b: Bool) => Places::has(on_side(b, [x, ..vs], vs), x), yes)).trans(has_cons_here(x, vs))), now.places(x), Refl())(s.values(x, _, one), f.witness, f.proof.proof.fst.fst))
-                        }
-                    }
+                            carry(λ(ns: List<ℕ>) => Going(s.bs, t, s.who, ns, listed([u, ..us])(v), on_side(b, [x, ..vs], vs)), _, _, f.proof.proof.snd, going_one(s, Value::mk(u, v.fst), x, one, b, Refl(), more, distinct, λ yes => ours(x, mapped(λ(b: Bool) => Places::has(on_side(b, [x, ..vs], vs), x), yes).trans(has_cons_here(x, vs))), now.places(x), Refl())(s.values(x, _, one), f.witness, f.proof.proof.fst.fst))
+                        },
+                    },
                 }
             }
         }

@@ -14,7 +14,10 @@ namespace Automaton {
     fn Stands(a: u8, c: Char) → Sort { letters.get(a.toNat()) = Some(c.stands_for()) }
 
     // # ASCII
-    theorem ascii_letters: List::tabulate(128, λ i => if i = 11 || i = 12 { 32 } else { i }) = letters.take(128) { Refl() }
+
+    theorem ascii_letters: List::tabulate(128, λ i => if i = 11 || i = 12 { 32 } else { i }) = letters.take(128) {
+        Refl()
+    }
 
     theorem ascii_is(a: u8, c: Char, same: a.toNat() = c.code, small: c.code < 0x80): Stands(a, c) {
         have there := List::nth_tabulate(128, λ i => if i = 11 || i = 12 { 32 } else { i }, a.toNat(), by omega);
@@ -24,10 +27,15 @@ namespace Automaton {
     }
 
     // # Signs
+
     theorem signs_are_letters: signs.map(λ s => s.toNat()) = letters.drop(130) { Refl() }
 
     // None of the signs is a letter, a numeral or white space.
-    theorem signs_are_apart: signs.all(λ s => ! Char::among(Char::letters(), s.toNat()) && ! Char::among(Char::numerals(), s.toNat()) && ! Char::among(Char::spaces(), s.toNat())) { Refl() }
+    theorem signs_are_apart:
+        signs.all(λ s => ! Char::among(Char::letters(), s.toNat()) && ! Char::among(Char::numerals(), s.toNat()) && ! Char::among(Char::spaces(), s.toNat()))
+    {
+        Refl()
+    }
 
     theorem place_of_is(xs: List<u32>, n: u64, x: u32, fits: n.toNat() <= xs.len()): {
         let i := place_of(xs, n, x, fits);
@@ -37,55 +45,86 @@ namespace Automaton {
         apply Loop::keeps(place_of::loop(xs, n, x, fits), λ i => i <= n ∧ ∀ j < i.toNat(), xs.get(j) != Some(x));
         ?start := ⟨by omega, λ j none => false_elim(by omega)⟩;
         ?round := λ i more before => if inside: i < n {
-            if same: xs[i] = x { by ground(more, inside, same) } else {
+            if same: xs[i] = x {
+                by ground(more, inside, same)
+            } else {
                 have here: xs.get(i.toNat()) = Some(xs[i]) := at_nth(xs, i.toNat(), _);
                 ⟨by omega, λ j small => if last: j = i.toNat() {
                     rw(last, here);
                     λ is => same(Option::some_inj(_, _, is))
-                } else { before.right(j, by omega) }⟩
+                } else {
+                    before.right(j, by omega)
+                }⟩
             }
-        } else { by ground(more, inside) };
-        ?end := λ i over before => ⟨λ inside => if same: xs[i] = x {
-            rw(-same);
-            at_nth(xs, i.toNat(), _)
-        } else { by ground(over, inside, same) }, λ outside j small => before.right(j, by omega)⟩;
+        } else {
+            by ground(more, inside)
+        };
+        ?end := λ i over before => ⟨
+            λ inside => if same: xs[i] = x {
+                rw(-same);
+                at_nth(xs, i.toNat(), _)
+            } else {
+                by ground(over, inside, same)
+            },
+            λ outside j small => before.right(j, by omega),
+        ⟩;
     }
 
     // # Letters, numerals and white space
-    theorem among_right(changes: List<u32>, x, p: ℕ, even: changes.len() % 2 = 0, inside: p <= changes.len(), left: ∀ i < p, ∀ y: u32, changes.get(i) = Some(y) → y.toNat() <= x, right: ∀ i: ℕ, p <= i → ∀ y: u32, changes.get(i) = Some(y) → x < y.toNat()): Char::among(changes, x) ↔ p % 2 = 1 {
+
+    theorem among_right(
+        changes: List<u32>, x, p: ℕ,
+        even: changes.len() % 2 = 0,
+        inside: p <= changes.len(),
+        left: ∀ i < p, ∀ y: u32, changes.get(i) = Some(y) → y.toNat() <= x,
+        right: ∀ i: ℕ, p <= i → ∀ y: u32, changes.get(i) = Some(y) → x < y.toNat(),
+    ): Char::among(changes, x) ↔ p % 2 = 1 {
         match changes {
             [] => ⟨λ no => impossible(no), λ odd => false_elim(by omega)⟩,
             [_] => false_elim(by omega),
             [from, to, ..rest] => {
-                have step: Char::among([from, to, ..rest], x) = if x < from.toNat() { false } else if x < to.toNat() { true } else { Char::among(rest, x) } := Refl();
+                have step: Char::among([from, to, ..rest], x) = if x < from.toNat() { false } else if x < to.toNat() { true } else { Char::among(rest, x) } :=
+                    Refl();
                 rw(step);
                 if before: x < from.toNat() {
                     have none: p = 0 := if some: 0 < p {
                         have low := left(0, some, from, Refl());
                         false_elim(by omega)
-                    } else { by omega };
+                    } else {
+                        by omega
+                    };
                     ⟨λ no => impossible(no), λ odd => false_elim(by omega)⟩
                 } else {
                     have some: 0 < p := if none: p <= 0 {
                         have high := right(0, none, from, Refl());
                         false_elim(by omega)
-                    } else { by omega };
+                    } else {
+                        by omega
+                    };
                     if here: x < to.toNat() {
                         have one: p = 1 := if more: 1 < p {
                             have low := left(1, more, to, Refl());
                             false_elim(by omega)
-                        } else { by omega };
+                        } else {
+                            by omega
+                        };
                         ⟨λ _ => by omega, λ _ => Refl()⟩
                     } else {
                         have two: 2 <= p := if few: p <= 1 {
                             have high := right(1, few, to, Refl());
                             false_elim(by omega)
-                        } else { by omega };
-                        have later := among_right(rest, x, p - 2, by omega, by omega, λ i low y there => left(Succ(Succ(i)), by omega, y, there), λ i high y there => right(Succ(Succ(i)), by omega, y, there));
-                        ⟨λ yes => {
-                            have odd := later.mp(yes);
+                        } else {
                             by omega
-                        }, λ odd => later.mpr(by omega)⟩
+                        };
+                        have later :=
+                            among_right(rest, x, p - 2, by omega, by omega, λ i low y there => left(Succ(Succ(i)), by omega, y, there), λ i high y there => right(Succ(Succ(i)), by omega, y, there));
+                        ⟨
+                            λ yes => {
+                                have odd := later.mp(yes);
+                                by omega
+                            },
+                            λ odd => later.mpr(by omega),
+                        ⟩
                     }
                 }
             },
@@ -111,18 +150,23 @@ namespace Automaton {
                 [second, ..more] => {
                     have ⟨less, later⟩ := Bool::and_true_iff(_, _).mp(up);
                     have later := ih(later);
-                    ⟨λ y m => {
-                        have next: second.toNat() <= y.toNat() := Sorted::head_le(later, m);
-                        have less: first.toNat() < second.toNat() := std::num::nat::le_of_leb(_, _, less);
-                        have both: first.toNat() <= y.toNat() := by omega;
-                        both
-                    }, later⟩
+                    ⟨
+                        λ y m => {
+                            have next: second.toNat() <= y.toNat() := Sorted::head_le(later, m);
+                            have less: first.toNat() < second.toNat() := std::num::nat::le_of_leb(_, _, less);
+                            have both: first.toNat() <= y.toNat() := by omega;
+                            both
+                        },
+                        later,
+                    ⟩
                 },
             },
         }
     }
 
-    theorem letters_go_up: goes_up(Char::letters()) ∧ goes_up(Char::numerals()) ∧ goes_up(Char::spaces()) { ⟨Refl(), Refl(), Refl()⟩ }
+    theorem letters_go_up: goes_up(Char::letters()) ∧ goes_up(Char::numerals()) ∧ goes_up(Char::spaces()) {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
 
     theorem odd_bit(p: u64): p & 1 = 1 ↔ p.toNat() % 2 = 1 {
         have halves: p = (p >> 1) + (p >> 1) + (p & 1) := by bv_decide;
@@ -130,32 +174,46 @@ namespace Automaton {
         ⟨λ h => by omega, λ h => by omega⟩
     }
 
-    theorem among_is(changes: List<u32>, x: u32, small: x < 0x110000, even: changes.len() % 2 = 0, fits: changes.len() < 2 ^ 64, up: goes_up(changes)): among(changes, x) ↔ Char::among(changes, x.toNat()) {
+    theorem among_is(
+        changes: List<u32>, x: u32,
+        small: x < 0x110000, even: changes.len() % 2 = 0, fits: changes.len() < 2 ^ 64, up: goes_up(changes),
+    ): among(changes, x) ↔ Char::among(changes, x.toNat()) {
         have found := lower_bound_finds<u64, u32>(changes, x + 1, goes_up::sorted(changes, up), fits);
         let p: u64 := lower_bound(changes, x + 1);
-        have linear := among_right(changes, x.toNat(), p.toNat(), even, found.inside, λ i early y there => {
-            have inside: i < changes.len() := nth_some_below(_, _, _, there);
-            have less := found.left(i, early);
-            have is: changes[i] = y := Option::some_inj(_, _, (at_nth(changes, i, inside)).symm.trans(there));
-            rw(is) in less;
-            have less: y.toNat() < (x + 1).toNat() := less;
-            by omega
-        }, λ i late y there => {
-            have inside: i < changes.len() := nth_some_below(_, _, _, there);
-            have more := found.right(i, inside, late);
-            have is: changes[i] = y := Option::some_inj(_, _, (at_nth(changes, i, inside)).symm.trans(there));
-            rw(is) in more;
-            have more: (x + 1).toNat() <= y.toNat() := more;
-            by omega
-        });
+        have linear := among_right(
+            changes,
+            x.toNat(),
+            p.toNat(),
+            even,
+            found.inside,
+            λ i early y there => {
+                have inside: i < changes.len() := nth_some_below(_, _, _, there);
+                have less := found.left(i, early);
+                have is: changes[i] = y := Option::some_inj(_, _, at_nth(changes, i, inside).symm.trans(there));
+                rw(is) in less;
+                have less: y.toNat() < (x + 1).toNat() := less;
+                by omega
+            },
+            λ i late y there => {
+                have inside: i < changes.len() := nth_some_below(_, _, _, there);
+                have more := found.right(i, inside, late);
+                have is: changes[i] = y := Option::some_inj(_, _, at_nth(changes, i, inside).symm.trans(there));
+                rw(is) in more;
+                have more: (x + 1).toNat() <= y.toNat() := more;
+                by omega
+            },
+        );
         rw(among);
-        ⟨λ odd => {
-            linear.mpr((odd_bit(p)).mp(Condition::yes(DecEq::decides, odd)))
-        }, λ yes => {
-            have odd: p & 1 = 1 := (odd_bit(p)).mpr(linear.mp(yes));
-            rw(odd);
-            Refl()
-        }⟩
+        ⟨
+            λ odd => {
+                linear.mpr(odd_bit(p).mp(Condition::yes(DecEq::decides, odd)))
+            },
+            λ yes => {
+                have odd: p & 1 = 1 := odd_bit(p).mpr(linear.mp(yes));
+                rw(odd);
+                Refl()
+            },
+        ⟩
     }
 
     theorem short({ xs: List<u32> }, n: ℕ, is: xs.len() = n, small: n < 2 ^ 64): xs.len() < 2 ^ 64 {
@@ -164,6 +222,7 @@ namespace Automaton {
     }
 
     // # Any character
+
     // `Char::stands_for` outside of ASCII, in terms of the lists.
     theorem no_white_ascii(n: ℕ, large: 0x80 <= n, b: Bool): (n = 32 || 9 <= n && n <= 13 || b) = b {
         have not_space: ¬(n = 32) := λ is => by omega;
@@ -171,7 +230,9 @@ namespace Automaton {
         by ground(not_space, not_low)
     }
 
-    theorem stands_outside(c: Char, large: 0x80 <= c.code): c.stands_for() = if Char::among(Char::letters(), c.code) && c != 'ᵀ' { 955 } else if Char::among(Char::numerals(), c.code) { 178 } else if Char::among(Char::spaces(), c.code) { 32 } else if c ∈ Kind::signs_outside_ascii.chars { c.code } else { 35 } {
+    theorem stands_outside(c: Char, large: 0x80 <= c.code):
+        c.stands_for() = if Char::among(Char::letters(), c.code) && c != 'ᵀ' { 955 } else if Char::among(Char::numerals(), c.code) { 178 } else if Char::among(Char::spaces(), c.code) { 32 } else if c ∈ Kind::signs_outside_ascii.chars { c.code } else { 35 }
+    {
         have not_ascii: ¬(c.code < 0x80) := by omega;
         rw(Char::stands_for, Condition::skipped(not_ascii), Char::is_letter, Condition::skipped(not_ascii), Char::is_numeral, Condition::skipped(not_ascii), Char::is_white);
         rw(no_white_ascii(c.code, large, _));
@@ -179,19 +240,26 @@ namespace Automaton {
     }
 
     theorem transposed(x: u32, c: Char, same: x.toNat() = c.code): x = 0x1d40 ↔ c = 'ᵀ' {
-        ⟨λ is => {
-            have code: c.code = 7488 := by omega;
-            Char::of_code(code)
-        }, λ is => {
-            have code: c.code = 7488 := cong(λ c => c.code, _, _, is);
-            by omega
-        }⟩
+        ⟨
+            λ is => {
+                have code: c.code = 7488 := by omega;
+                Char::of_code(code)
+            },
+            λ is => {
+                have code: c.code = 7488 := cong(λ c => c.code, _, _, is);
+                by omega
+            },
+        ⟩
     }
 
     theorem signs_are_these: Regex::codes(Kind::signs_outside_ascii) = signs.map(λ s => s.toNat()) { Refl() }
 
     // The sign at a place in the list has its letter behind the other 130.
-    theorem sign_letter(i: ℕ, x: u32, c: Char, same: x.toNat() = c.code, there: signs.get(i) = Some(x)): letters.get(130 + i) = Some(c.code) ∧ c ∈ Kind::signs_outside_ascii.chars {
+    theorem sign_letter(
+        i: ℕ, x: u32, c: Char,
+        same: x.toNat() = c.code,
+        there: signs.get(i) = Some(x),
+    ): letters.get(130 + i) = Some(c.code) ∧ c ∈ Kind::signs_outside_ascii.chars {
         have place := nth_map_some(signs, λ s => s.toNat(), i, x, there);
         have there := mem_map(x, signs, λ s => s.toNat(), nth_mem(_, _, _, there));
         rw(-signs_are_these, same) in there;
@@ -202,7 +270,12 @@ namespace Automaton {
         ⟨place, known⟩
     }
 
-    theorem no_sign(x: u32, c: Char, same: x.toNat() = c.code, none: ∀ j < 19, signs.get(j) != Some(x), there: c ∈ Kind::signs_outside_ascii.chars): Empty {
+    theorem no_sign(
+        x: u32, c: Char,
+        same: x.toNat() = c.code,
+        none: ∀ j < 19, signs.get(j) != Some(x),
+        there: c ∈ Kind::signs_outside_ascii.chars,
+    ): Empty {
         have there := mem_map(c, Kind::signs_outside_ascii.chars, λ c => c.code, there);
         have there: c.code ∈ signs.map(λ s => s.toNat()) := {
             rw(-signs_are_these);
@@ -217,10 +290,14 @@ namespace Automaton {
     }
 
     // A sign isn't a letter, a numeral or white space.
-    theorem sign_is_apart(i: ℕ, x: u32, there: signs.get(i) = Some(x)): Char::among(Char::letters(), x.toNat()) = false ∧ Char::among(Char::numerals(), x.toNat()) = false ∧ Char::among(Char::spaces(), x.toNat()) = false {
+    theorem sign_is_apart(i: ℕ, x: u32, there: signs.get(i) = Some(x)):
+        Char::among(Char::letters(), x.toNat()) = false
+            ∧ Char::among(Char::numerals(), x.toNat()) = false
+            ∧ Char::among(Char::spaces(), x.toNat()) = false
+    {
         have apart := List::all_iff.mp(signs_are_apart, x, nth_mem(_, _, _, there));
         match (Char::among(Char::letters(), x.toNat()), Char::among(Char::numerals(), x.toNat()), Char::among(Char::spaces(), x.toNat())) {
-            _ => by ground(apart)
+            _ => by ground(apart),
         }
     }
 
@@ -247,7 +324,8 @@ namespace Automaton {
         rw(stands_outside(c, large));
         if there: _ {
             have sign := sign.left(there);
-            have number: (130 + (place_of(signs, 19, x, is_long(signs, 19, Refl()))).resize(8): u8).toNat() = 130 + (place_of(signs, 19, x, is_long(signs, 19, Refl()))).toNat() := number_of_sign(_, there);
+            have number: (130 + place_of(signs, 19, x, is_long(signs, 19, Refl())).resize(8): u8).toNat() = 130 + place_of(signs, 19, x, is_long(signs, 19, Refl())).toNat() :=
+                number_of_sign(_, there);
             have ⟨letter, known⟩ := sign_letter(_, x, c, same, sign);
             have ⟨no_letter, no_numeral, no_space⟩ := sign_is_apart(_, x, sign);
             rw(same) in no_letter;
@@ -261,24 +339,47 @@ namespace Automaton {
         } else {
             have not_t: c != 'ᵀ' := λ is => is_t(transposed(x, c, same).mpr(is));
             // The program asks first, and then the specification.
-            if l: _ { if a: _ { Refl() } else { false_elim(a(⟨letters_is.mp(l), λ same => not_t(Condition::yes(DecEq::decides, same))⟩)) } } else if n: _ {
+            if l: _ {
+                if a: _ { Refl() } else { false_elim(a(⟨letters_is.mp(l), λ same => not_t(Condition::yes(DecEq::decides, same))⟩)) }
+            } else if n: _ {
                 if a: _ { impossible_ft(l.symm.trans(letters_is.mpr(a.left))) } else if b: _ { Refl() } else { impossible_ft(b.symm.trans(numerals_is.mp(n))) }
             } else if s: _ {
                 if a: _ { impossible_ft(l.symm.trans(letters_is.mpr(a.left))) } else if b: _ { impossible_ft(n.symm.trans(numerals_is.mpr(b))) } else if d: _ { Refl() } else { impossible_ft(d.symm.trans(spaces_is.mp(s))) }
             } else {
-                if a: _ { impossible_ft(l.symm.trans(letters_is.mpr(a.left))) } else if b: _ { impossible_ft(n.symm.trans(numerals_is.mpr(b))) } else if d: _ { impossible_ft(s.symm.trans(spaces_is.mpr(d))) } else if e: _ {
+                if a: _ {
+                    impossible_ft(l.symm.trans(letters_is.mpr(a.left)))
+                } else if b: _ {
+                    impossible_ft(n.symm.trans(numerals_is.mpr(b)))
+                } else if d: _ {
+                    impossible_ft(s.symm.trans(spaces_is.mpr(d)))
+                } else if e: _ {
                     have before: ∀ j < 19, signs.get(j) != Some(x) := sign.right(there);
                     false_elim(no_sign(x, c, same, before, e))
-                } else { Refl() }
+                } else {
+                    Refl()
+                }
             }
         }
     }
 
-    theorem small_byte(b, c, d, e: u8, small: b < 0x80): Utf8::width(b, c, d, e) = 1 ∧ Utf8::read(b, c, d, e) = b.resize(32) { by bv_decide }
+    theorem small_byte(b, c, d, e: u8, small: b < 0x80):
+        Utf8::width(b, c, d, e) = 1 ∧ Utf8::read(b, c, d, e) = b.resize(32)
+    {
+        by bv_decide
+    }
 
-    theorem large_byte(b, c, d, e: u8, large: ¬(b < 0x80), some: 0 < Utf8::width(b, c, d, e)): 0x80 <= Utf8::read(b, c, d, e) { by bv_decide }
+    theorem large_byte(
+        b, c, d, e: u8,
+        large: ¬(b < 0x80),
+        some: 0 < Utf8::width(b, c, d, e),
+    ): 0x80 <= Utf8::read(b, c, d, e) {
+        by bv_decide
+    }
 
-    theorem read_is(text: List<u8>, n, i: u64, fits: n.toNat() <= text.len(), here: i < n, c: Char, rest: List<Char>, there: Utf8::left(text, n, i) = Utf8::encode_chars([c, ..rest])): {
+    theorem read_is(
+        text: List<u8>, n, i: u64, fits: n.toNat() <= text.len(), here: i < n, c: Char, rest: List<Char>,
+        there: Utf8::left(text, n, i) = Utf8::encode_chars([c, ..rest]),
+    ): {
         let now := read(text, n, i, fits, here);
         Stands(now.letter, c) ∧ now.width.toNat() = Utf8::encode_char(c).len()
     } {
@@ -288,7 +389,7 @@ namespace Automaton {
         have size: bs.len() = n.toNat() - i.toNat() := len_window(text, i.toNat(), n.toNat(), fits);
         have written: Utf8::encode_char(c) = bs.take(Utf8::encode_char(c).len()) := {
             rw(there);
-            (take_append_len(Utf8::encode_char(c), Utf8::encode_chars(rest))).symm
+            take_append_len(Utf8::encode_char(c), Utf8::encode_chars(rest)).symm
         };
         have length := Utf8::write_length(x);
         have few: Utf8::encode_char(c).len() <= bs.len() := {
@@ -297,10 +398,12 @@ namespace Automaton {
         };
         have first: text.get(i.toNat()) = Some(text[i]) := at_nth(text, i.toNat(), by omega);
         have begins := Utf8::left_begins(text, n, i, fits, here, first);
-        have ⟨wide, is⟩ := Utf8::read_write(x, Utf8::word_scalar(c), _, _, _, _, written.trans((Utf8::begins_take(begins, _, length.right, few)).symm));
+        have ⟨wide, is⟩ :=
+            Utf8::read_write(x, Utf8::word_scalar(c), _, _, _, _, written.trans(Utf8::begins_take(begins, _, length.right, few).symm));
         rw(read);
         if small: _ {
-            have ⟨one, same⟩ := small_byte(_, Utf8::byte_at(text, n, i + 1, fits), Utf8::byte_at(text, n, i + 2, fits), Utf8::byte_at(text, n, i + 3, fits), small);
+            have ⟨one, same⟩ :=
+                small_byte(_, Utf8::byte_at(text, n, i + 1, fits), Utf8::byte_at(text, n, i + 2, fits), Utf8::byte_at(text, n, i + 3, fits), small);
             rw(one) in wide;
             rw(is) in same;
             have number: (text[i]).toNat() = c.code := by omega;
@@ -310,7 +413,8 @@ namespace Automaton {
                 rw(Utf8::byte_at);
                 if yes: i < n { Refl() } else { false_elim(yes(here)) }
             };
-            have some: 0 < Utf8::width(text[i], Utf8::byte_at(text, n, i + 1, fits), Utf8::byte_at(text, n, i + 2, fits), Utf8::byte_at(text, n, i + 3, fits)) := by omega;
+            have some: 0 < Utf8::width(text[i], Utf8::byte_at(text, n, i + 1, fits), Utf8::byte_at(text, n, i + 2, fits), Utf8::byte_at(text, n, i + 3, fits)) :=
+                by omega;
             have large := large_byte(_, _, _, _, small, some);
             rw(is) in large;
             rw(Automaton::wide, byte);
@@ -321,7 +425,9 @@ namespace Automaton {
             if no: _ {
                 rw(is);
                 ⟨letter_of_is(x, c, code, by omega), wide⟩
-            } else { false_elim(no(⟨some, by omega⟩)) }
+            } else {
+                false_elim(no(⟨some, by omega⟩))
+            }
         }
     }
 }

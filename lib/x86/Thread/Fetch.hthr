@@ -62,30 +62,43 @@ import x86::Std::List::{ List::drop };
 fn Rights::Holds(own: Rights, la: Linear, bytes: List<Byte>) → Sort {
     match bytes {
         [] => Unit,
-        [b, ..rest] => (own.code(la) = Some(b)) × Holds(own, la + bv(1, 64), rest)
+        [b, ..rest] => (own.code(la) = Some(b)) × Holds(own, la + bv(1, 64), rest),
     }
 }
 
 // The bytes encode `i` in 64-bit code on every processor, with APX or without.
-fn Decodes(bytes: List<Byte>, i: Instr) → Sort { (cpu: CpuModel, apx: Bool) → Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), bytes) = Some(i) }
+fn Decodes(bytes: List<Byte>, i: Instr) → Sort {
+    (cpu: CpuModel, apx: Bool) → Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), bytes) = Some(i)
+}
 
 // The same for every processor that has these features.
-fn DecodesWith(features: List<Feature>, bytes: List<Byte>, i: Instr) → Sort { (cpu: CpuModel, apx: Bool) → cpu.HasAll(features) → Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), bytes) = Some(i) }
+fn DecodesWith(features: List<Feature>, bytes: List<Byte>, i: Instr) → Sort {
+    (cpu: CpuModel, apx: Bool) → cpu.HasAll(features) → Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), bytes) = Some(i)
+}
 
-theorem Decodes::with_features(features: List<Feature>, bytes: List<Byte>, i: Instr, h: Decodes(bytes, i)): DecodesWith(features, bytes, i) { λ cpu apx _ => h(cpu, apx) }
+theorem Decodes::with_features(
+    features: List<Feature>, bytes: List<Byte>, i: Instr,
+    h: Decodes(bytes, i),
+): DecodesWith(features, bytes, i) {
+    λ cpu apx _ => h(cpu, apx)
+}
 
 theorem self_bytes(xs: List<Byte>): beq(xs, xs) {
     match xs {
         [] => Refl(),
-        [x, ..rest] => map_eq(λ(b: Bool) => b && beq(rest, rest), _, _, self_nat(BitVec::toNat(x))).trans(self_bytes(rest))
+        [x, ..rest] =>
+            map_eq(λ(b: Bool) => b && beq(rest, rest), _, _, self_nat(BitVec::toNat(x))).trans(self_bytes(rest)),
     }
 }
 
-theorem none_not_some<A>({ P: Sort }, { x: A }, h: None<A> = Some(x)): P { impossible_ft(map_eq(λ(o: Option<A>) => o.isSome(), None, Some(x), h)) }
+theorem none_not_some<A>({ P: Sort }, { x: A }, h: None<A> = Some(x)): P {
+    impossible_ft(map_eq(λ(o: Option<A>) => o.isSome(), None, Some(x), h))
+}
 
 theorem at_rip(v: View, la: Linear, e: v.rip = la): v = v with { rip = la } {
     match v {
-        View::mk(gpr, flags, rip, mem, vec, kept) => map_eq(λ(la: Linear) => View(gpr = gpr, flags = flags, rip = la, mem = mem, vec = vec, kept = kept), rip, la, e)
+        View::mk(gpr, flags, rip, mem, vec, kept) =>
+            map_eq(λ(la: Linear) => View(gpr = gpr, flags = flags, rip = la, mem = mem, vec = vec, kept = kept), rip, la, e),
     }
 }
 
@@ -95,35 +108,55 @@ namespace Follows {
 
     fn translated(la: Linear) → Sem(PAddr) { Sem::lift(Physical::translate(la, Access::ofUser(AccessKind::execute))) }
 
-    theorem locate_code_tree(env: Env, q: Regs, la: Linear, low: Low(la)): Access::locateCode(la)(env, Regs::asUser(q)) = translated(la)(env, Regs::asUser(q)) {
-        have half: InHalf(la, 1) := InHalf(first = low, last = eq_subst_r(λ(a: Linear) => Low(a), Linear::plus_zero(la), low));
+    theorem locate_code_tree(env: Env, q: Regs, la: Linear, low: Low(la)):
+        Access::locateCode(la)(env, Regs::asUser(q)) = translated(la)(env, Regs::asUser(q))
+    {
+        have half: InHalf(la, 1) :=
+            InHalf(first = low, last = eq_subst_r(λ(a: Linear) => Low(a), Linear::plus_zero(la), low));
         let r := Regs::asUser(q);
         map_eq(λ(t: Prog<Linear × Regs>) => t.bind(λ x => Access::checkLass(Seg::cs, x.fst, 1, AccessKind::execute).bind(λ _ => Access::translateLinear(x.fst, AccessKind::execute))(env, x.snd)), _, Prog::ret((la, r)), InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half)).trans(map_eq(λ(b: Bool) => Sem::raiseIf(b, Segmentation::fault(Seg::cs)).bind(λ _ => Access::translateLinear(la, AccessKind::execute))(env, r), _, false, InHalf::no_lass(q, la, 1, AccessKind::execute, half)))
     }
 
-    theorem locate_code(cx: Running, la: Linear, may: cx.own.Permits(AccessKind::execute, la)): Follows(cx, false, false, Access::locateCode(la), λ _ => Act::pure(cx.frames.place(la))) {
+    theorem locate_code(cx: Running, la: Linear, may: cx.own.Permits(AccessKind::execute, la)):
+        Follows(cx, false, false, Access::locateCode(la), λ _ => Act::pure(cx.frames.place(la)))
+    {
         at_user(cx := cx, a := false, b := false, Access::locateCode(la), λ _ => Act::pure(cx.frames.place(la)), λ v q s m w same clean met => {
             let place := cx.frames.place();
             let user := Regs::asUser(q);
-            let Done := λ(a: PAddr × Regs, s: Regs, m: Bytewise) => Sigma(λ(u: Undefined) => Good<_>(cx, false, Act::pure(place(la))(v), a, s, m));
+            let Done :=
+                λ(a: PAddr × Regs, s: Regs, m: Bytewise) => Sigma(λ(u: Undefined) => Good<_>(cx, false, Act::pure(place(la))(v), a, s, m));
             let Fault := λ(e: Exception, s: Regs, m: Bytewise) => Refused(cx.own, cx.again, cx.env.start, e, s, m);
             let look := Physical::translate(la, Access::ofUser(AccessKind::execute));
-            have quiet: Prog::Quiet(cx.own, place, m, PageFault(cx.own), λ a => a = place(la), look) := Prog::quiet_translate(own := cx.own, place := place, m := m, AccessKind::execute, la, may);
-            have ends: (l: PAddr) → l = place(la) → Done((l, user), s, m) := λ l e => (Undefined::some, Good(value = e, regs = w, mem = same, clean = clean));
-            have faults: (e: Exception) → PageFault(cx.own, e) → Fault(e, s, m) := λ e h => Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean(Refl()));
-            have found: Prog::Runs(cx.own, place, Done, Fault, look.bind(λ l => Prog::ret((l, user))), s, m) := Prog::runs_bind(own := cx.own, place := place, done := Done, fault := Fault, λ(l: PAddr) => Prog::ret((l, user)), look, s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, fault := PageFault(cx.own), done := λ(a: PAddr) => a == place(la), done' := λ(l: PAddr, s: Regs, m: Bytewise) => Done((l, user), s, m), fault' := Fault, s, ends, faults, look, quiet));
+            have quiet: Prog::Quiet(cx.own, place, m, PageFault(cx.own), λ a => a = place(la), look) :=
+                Prog::quiet_translate(own := cx.own, place := place, m := m, AccessKind::execute, la, may);
+            have ends: (l: PAddr) → l = place(la) → Done((l, user), s, m) :=
+                λ l e => (Undefined::some, Good(value = e, regs = w, mem = same, clean = clean));
+            have faults: (e: Exception) → PageFault(cx.own, e) → Fault(e, s, m) :=
+                λ e h => Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean(Refl()));
+            have found: Prog::Runs(cx.own, place, Done, Fault, look.bind(λ l => Prog::ret((l, user))), s, m) :=
+                Prog::runs_bind(own := cx.own, place := place, done := Done, fault := Fault, λ(l: PAddr) => Prog::ret((l, user)), look, s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, fault := PageFault(cx.own), done := λ(a: PAddr) => a == place(la), done' := λ(l: PAddr, s: Regs, m: Bytewise) => Done((l, user), s, m), fault' := Fault, s, ends, faults, look, quiet));
             eq_subst_r(λ(t: Prog<PAddr × Regs>) => Prog::Runs(cx.own, place, Done, Fault, t, s, m), locate_code_tree(cx.env, q, la, Low::of_nat(la, cx.low(AccessKind::execute, la, may))), found)
         })
     }
 
-    theorem fetch_code(cx: Running, hs: Stored, coded: Coded(cx.own, hs)): Follows(cx, false, false, Access::fetchCode(Stored::at(cx.frames.place(), hs).loc()), λ _ => Act::pure(List::map(λ x => x.snd, hs))) { λ v p s m w same clean _ => (hs, ((Refl(), coded), (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean)))) }
+    theorem fetch_code(cx: Running, hs: Stored, coded: Coded(cx.own, hs)):
+        Follows(cx, false, false, Access::fetchCode(Stored::at(cx.frames.place(), hs).loc()), λ _ => Act::pure(List::map(λ x => x.snd, hs)))
+    {
+        λ v p s m w same clean _ => (hs, ((Refl(), coded), (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean))))
+    }
 
-    theorem set_rip_from(cx: Running, la: Linear, v: View): From(cx, false, false, v, Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) }), λ _ => setRip(v.rip + bv(1, 64))) { λ p s m w same clean => eq_subst_r(λ(pc: Linear) => Attains(cx, false, v, λ _ => setRip(v.rip + bv(1, 64)), Prog::ret(((), p with { rip = pc + bv(1, 64) })), s, m), w.regs.rip, set_rip(cx, b := false, v.rip + bv(1, 64))(v)(p, s, m, w, same, clean)) }
+    theorem set_rip_from(cx: Running, la: Linear, v: View):
+        From(cx, false, false, v, Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) }), λ _ => setRip(v.rip + bv(1, 64)))
+    {
+        λ p s m w same clean => eq_subst_r(λ(pc: Linear) => Attains(cx, false, v, λ _ => setRip(v.rip + bv(1, 64)), Prog::ret(((), p with { rip = pc + bv(1, 64) })), s, m), w.regs.rip, set_rip(cx, b := false, v.rip + bv(1, 64))(v)(p, s, m, w, same, clean))
+    }
 
     fn onward(la: Linear, b: Byte, hs: Stored) → Stored { [(la, b), ..hs] }
 
     // The answer of `nextByte`, once the bytes held are known.
-    fn answer(place: Placement, la: Linear, b: Byte, hs: Stored) → Option<Byte × Bytes> { Some((b, Stored::at(place, onward(la, b, hs)))) }
+    fn answer(place: Placement, la: Linear, b: Byte, hs: Stored) → Option<Byte × Bytes> {
+        Some((b, Stored::at(place, onward(la, b, hs))))
+    }
 
     // `nextByte`, once it is known which bytes are still held.
     fn nextFrom(a: PAddr, block: Bytes) → Sem(Option<Byte × Bytes>) {
@@ -133,58 +166,96 @@ namespace Follows {
         Sem::pure(if beq(List::drop(1, bytes), List::map(λ x => x.snd, block)) { Some((b, [(a, b), ..block])) } else { None })
     }
 
-    theorem values_at(place: Placement, hs: Stored): List::map(λ x => x.snd, Stored::at(place, hs)) = List::map(λ x => x.snd, hs) {
+    theorem values_at(place: Placement, hs: Stored):
+        List::map(λ x => x.snd, Stored::at(place, hs)) = List::map(λ x => x.snd, hs)
+    {
         match hs {
             [] => Refl(),
-            [x, ..rest] => Prog::cons_eq(Refl(), values_at(place, rest))
+            [x, ..rest] => Prog::cons_eq(Refl(), values_at(place, rest)),
         }
     }
 
-    theorem next_from(cx: Running, v: View, la: Linear, b: Byte, code: cx.own.code(la) = Some(b), hs: Stored, coded: Coded(cx.own, hs)): From(cx, false, false, v, nextFrom(cx.frames.place(la), Stored::at(cx.frames.place(), hs)), λ _ => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(cx.frames.place(), la, b, hs)))) {
+    theorem next_from(
+        cx: Running, v: View, la: Linear, b: Byte,
+        code: cx.own.code(la) = Some(b),
+        hs: Stored,
+        coded: Coded(cx.own, hs),
+    ):
+        From(cx, false, false, v, nextFrom(cx.frames.place(la), Stored::at(cx.frames.place(), hs)), λ _ => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(cx.frames.place(), la, b, hs))))
+    {
         let place := cx.frames.place();
         let block := Stored::at(place, hs);
         let values := List::map(λ(x: Linear × Byte) => x.snd, hs);
-        let last := λ(bytes: List<Byte>) => Sem::pure(if beq(List::drop(1, bytes), List::map(λ x => x.snd, block)) { Some((bytes.headD(bv(0, 8)), [(place(la), bytes.headD(bv(0, 8))), ..block])) } else { None });
-        let rest := λ(bytes: List<Byte>) => Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) }).bind(λ _ => last(bytes));
-        let y := λ(bs: List<Byte>, u: Undefined) => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, la, b, hs)));
-        have same: beq(values, List::map(λ(x: PAddr × Byte) => x.snd, block)) := map_eq(λ(xs: List<Byte>) => beq(values, xs), _, _, values_at(place, hs)).trans(self_bytes(values));
-        have ends: Follows(cx, false, false, last([b, ..values]), λ _ => Act::pure(answer(place, la, b, hs))) := eq_subst_r(λ(c: Bool) => Follows(cx, false, false, Sem::pure(if c { answer(place, la, b, hs) } else { None }), λ _ => Act::pure(answer(place, la, b, hs))), same.symm, pure(cx := cx, b := false, answer(place, la, b, hs)));
+        let last :=
+            λ(bytes: List<Byte>) => Sem::pure(if beq(List::drop(1, bytes), List::map(λ x => x.snd, block)) { Some((bytes.headD(bv(0, 8)), [(place(la), bytes.headD(bv(0, 8))), ..block])) } else { None });
+        let rest :=
+            λ(bytes: List<Byte>) => Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) }).bind(λ _ => last(bytes));
+        let y :=
+            λ(bs: List<Byte>, u: Undefined) => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, la, b, hs)));
+        have same: beq(values, List::map(λ(x: PAddr × Byte) => x.snd, block)) :=
+            map_eq(λ(xs: List<Byte>) => beq(values, xs), _, _, values_at(place, hs)).trans(self_bytes(values));
+        have ends: Follows(cx, false, false, last([b, ..values]), λ _ => Act::pure(answer(place, la, b, hs))) :=
+            eq_subst_r(λ(c: Bool) => Follows(cx, false, false, Sem::pure(if c { answer(place, la, b, hs) } else { None }), λ _ => Act::pure(answer(place, la, b, hs))), same.symm, pure(cx := cx, b := false, answer(place, la, b, hs)));
         step(cx := cx, a := false, b := false, c := false, Access::fetchCode([place(la), ..block.loc()]), rest, Act::pure([b, ..values]), y, v, fetch_code(cx, onward(la, b, hs), (code, coded))(v), step(cx := cx, a := false, b := false, c := false, Sem::modifyRegs(λ r => r with { rip = r.rip + bv(1, 64) }), λ _ => last([b, ..values]), setRip(v.rip + bv(1, 64)), λ _ _ => Act::pure(answer(place, la, b, hs)), v, set_rip_from(cx, la, v), ends(v with { rip = v.rip + bv(1, 64) })))
     }
 
     fn held(place: Placement, la: Linear, hs: Stored) → Stored { if Physical::aligned(place(la), 8) { [] } else { hs } }
 
-    theorem next_byte(cx: Running, v: View, b: Byte, code: cx.own.code(v.rip) = Some(b), hs: Stored, coded: Coded(cx.own, hs)): From(cx, false, false, v, Fetch::nextByte(Stored::at(cx.frames.place(), hs)), λ _ => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(cx.frames.place(), v.rip, b, held(cx.frames.place(), v.rip, hs))))) {
+    theorem next_byte(
+        cx: Running, v: View, b: Byte,
+        code: cx.own.code(v.rip) = Some(b),
+        hs: Stored,
+        coded: Coded(cx.own, hs),
+    ):
+        From(cx, false, false, v, Fetch::nextByte(Stored::at(cx.frames.place(), hs)), λ _ => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(cx.frames.place(), v.rip, b, held(cx.frames.place(), v.rip, hs)))))
+    {
         let place := cx.frames.place();
-        let goal := λ(u: Undefined) => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, v.rip, b, held(place, v.rip, hs))));
+        let goal :=
+            λ(u: Undefined) => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, v.rip, b, held(place, v.rip, hs))));
         let rest := λ(a: PAddr) => nextFrom(a, if Physical::aligned(a, 8) { [] } else { Stored::at(place, hs) });
         have either: (c: Bool) → From(cx, false, false, v, nextFrom(place(v.rip), if c { [] } else { Stored::at(place, hs) }), λ _ => setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, v.rip, b, if c { [] } else { hs })))) := λ c => match c {
             true => next_from(cx, v, v.rip, b, code, [], ()),
-            false => next_from(cx, v, v.rip, b, code, hs, coded)
+            false => next_from(cx, v, v.rip, b, code, hs, coded),
         };
-        have at: From(cx, false, false, v, Access::locateCode(v.rip).bind(rest), goal) := step(cx := cx, a := false, b := false, c := false, Access::locateCode(v.rip), rest, Act::pure(place(v.rip)), λ _ u => goal(u), v, locate_code(cx, v.rip, (b, code))(v), either(Physical::aligned(place(v.rip), 8)));
+        have at: From(cx, false, false, v, Access::locateCode(v.rip).bind(rest), goal) :=
+            step(cx := cx, a := false, b := false, c := false, Access::locateCode(v.rip), rest, Act::pure(place(v.rip)), λ _ u => goal(u), v, locate_code(cx, v.rip, (b, code))(v), either(Physical::aligned(place(v.rip), 8)));
         λ p s m w same clean => eq_subst_r(λ(pc: Linear) => Attains(cx, false, v, goal, Access::locateCode(pc).bind(rest)(cx.env, p), s, m), w.regs.rip, at(p, s, m, w, same, clean))
     }
 
-    theorem held_coded(own: Rights, place: Placement, la: Linear, hs: Stored, coded: Coded(own, hs)): Coded(own, held(place, la, hs)) {
+    theorem held_coded(
+        own: Rights, place: Placement, la: Linear, hs: Stored,
+        coded: Coded(own, hs),
+    ): Coded(own, held(place, la, hs)) {
         have either: (c: Bool) → Coded(own, if c { [] } else { hs }) := λ c => match c {
             true => (),
-            false => coded
+            false => coded,
         };
         either(Physical::aligned(place(la), 8))
     }
 
     // What fetching `n` bytes that encode `i` does.
-    fn fetched(i: Instr, n: ℕ) → Act(Option<Instr>) { λ v => Outcome(value = Some(i), view = v with { rip = v.rip + bv(n, 64) }, needs = []) }
+    fn fetched(i: Instr, n: ℕ) → Act(Option<Instr>) {
+        λ v => Outcome(value = Some(i), view = v with { rip = v.rip + bv(n, 64) }, needs = [])
+    }
 
-    theorem fetch_all(cx: Running, i: Instr, bytes: List<Byte>, u: Parser<Instr>, parse: u.run(bytes) = Some(i), v: View, code: cx.own.Holds(v.rip, bytes), seen: List<Byte>, hs: Stored, coded: Coded(cx.own, hs)): From(cx, false, false, v, Fetch::fetch(λ _ _ => true, seen, Stored::at(cx.frames.place(), hs), u), λ _ => fetched(i, bytes.length())) {
+    theorem fetch_all(
+        cx: Running, i: Instr, bytes: List<Byte>, u: Parser<Instr>,
+        parse: u.run(bytes) = Some(i),
+        v: View,
+        code: cx.own.Holds(v.rip, bytes),
+        seen: List<Byte>, hs: Stored,
+        coded: Coded(cx.own, hs),
+    ):
+        From(cx, false, false, v, Fetch::fetch(λ _ _ => true, seen, Stored::at(cx.frames.place(), hs), u), λ _ => fetched(i, bytes.length()))
+    {
         match bytes {
             [] => match u {
                 ret(j) => {
-                    have there: v = v with { rip = v.rip + bv(0, 64) } := at_rip(v, v.rip + bv(0, 64), Linear::plus_zero(v.rip));
+                    have there: v = v with { rip = v.rip + bv(0, 64) } :=
+                        at_rip(v, v.rip + bv(0, 64), Linear::plus_zero(v.rip));
                     covered_from(cx := cx, a := false, b := false, v, Sem::pure(Some(j)), λ _ => Act::pure(Some(j)), λ _ => fetched(i, 0), λ _ => covers(Act::pure(Some(j))(v), fetched(i, 0)(v), parse, there, λ _ => ()), pure(cx := cx, b := false, Some(j))(v))
                 },
-                _ => none_not_some(parse)
+                _ => none_not_some(parse),
             },
             [b, ..rest] => match u {
                 next(k) => {
@@ -193,16 +264,19 @@ namespace Follows {
                     let w := v with { rip = v.rip + bv(1, 64) };
                     let f := λ(o: Option<Byte × Bytes>) => match o {
                         None => Sem::pure(None),
-                        Some(x) => Fetch::fetch(λ _ _ => true, seen ++ [x.fst], x.snd, k(x.fst))
+                        Some(x) => Fetch::fetch(λ _ _ => true, seen ++ [x.fst], x.snd, k(x.fst)),
                     };
-                    let one := setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, v.rip, b, held(place, v.rip, hs))));
+                    let one :=
+                        setRip(v.rip + bv(1, 64)).bind(λ _ => Act::pure(answer(place, v.rip, b, held(place, v.rip, hs))));
                     let long := one.bind(λ _ => fetched(i, rest.length()));
-                    have more: From(cx, false, false, w, Fetch::fetch(λ _ _ => true, seen ++ [b], Stored::at(place, hs'), k(b)), λ _ => fetched(i, rest.length())) := fetch_all(cx, i, rest, k(b), parse, w, code.snd, seen ++ [b], hs', (code.fst, held_coded(cx.own, place, v.rip, hs, coded)));
-                    have there: long(v).view = fetched(i, Succ(rest.length()))(v).view := map_eq(λ(la: Linear) => v with { rip = la }, _, _, Linear::plus_plus(v.rip, 1, rest.length()));
+                    have more: From(cx, false, false, w, Fetch::fetch(λ _ _ => true, seen ++ [b], Stored::at(place, hs'), k(b)), λ _ => fetched(i, rest.length())) :=
+                        fetch_all(cx, i, rest, k(b), parse, w, code.snd, seen ++ [b], hs', (code.fst, held_coded(cx.own, place, v.rip, hs, coded)));
+                    have there: long(v).view = fetched(i, Succ(rest.length()))(v).view :=
+                        map_eq(λ(la: Linear) => v with { rip = la }, _, _, Linear::plus_plus(v.rip, 1, rest.length()));
                     covered_from(cx := cx, a := false, b := false, v, Fetch::fetch(λ _ _ => true, seen, Stored::at(place, hs), Parser::next(k)), λ _ => long, λ _ => fetched(i, Succ(rest.length())), λ _ => covers(long(v), fetched(i, Succ(rest.length()))(v), Refl(), there, λ met => met), step(cx := cx, a := false, b := false, c := false, Fetch::nextByte(Stored::at(place, hs)), f, one, λ _ _ => fetched(i, rest.length()), v, next_byte(cx, v, b, code.fst, hs, coded), more))
                 },
-                _ => none_not_some(parse)
-            }
+                _ => none_not_some(parse),
+            },
         }
     }
 }

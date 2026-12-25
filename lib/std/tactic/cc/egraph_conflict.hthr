@@ -8,7 +8,7 @@ import self::incremental_grind;
 struct EHead<Op> {
     op: Op,
     arity: ℕ,
-    id: ℕ
+    id: ℕ,
 }
 
 struct EEncoding<Op> {
@@ -55,7 +55,7 @@ fn encode_nodes<Op>(ns: List<ENode<Op>>, eq: Op → Op → Bool, t: EEncoding<Op
             };
             match next {
                 None => None,
-                Some(u) => ih(u)
+                Some(u) => ih(u),
             }
         },
     }
@@ -128,7 +128,7 @@ fn trial_problem<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Opti
 
 struct ECore<R, D> {
     problem: EProblem<R, D>,
-    assumptions: List<UfEdge<R>>
+    assumptions: List<UfEdge<R>>,
 }
 
 fn ecore_replay<R, D>(p: EProblem<R, D>, fs: List<UfEdge<R>>) → Option<IncrementalCC<ProofEdge>> {
@@ -163,7 +163,9 @@ fn ecore_essential<R, D>(p: EProblem<R, D>, kept, todo: List<UfEdge<R>>) → Boo
     }
 }
 
-fn ecore_check<R, D>(c: ECore<R, D>) → Bool { both(ecore_clash(c.problem, c.assumptions), ecore_essential(c.problem, [], c.assumptions)) }
+fn ecore_check<R, D>(c: ECore<R, D>) → Bool {
+    both(ecore_clash(c.problem, c.assumptions), ecore_essential(c.problem, [], c.assumptions))
+}
 
 fn ecore_accept<R, D>(c: ECore<R, D>) → Option<ECore<R, D>> { choose(ecore_check(c), Some(c), None) }
 
@@ -174,13 +176,17 @@ fn eproblem_solve<R, D>(p: EProblem<R, D>) → Option<ECore<R, D>> { ecore_accep
 fn ecore_validate<R, D>(candidate: Option<ECore<R, D>>) → Option<ECore<R, D>> {
     match candidate {
         None => None,
-        Some(k) => ecore_accept(k)
+        Some(k) => ecore_accept(k),
     }
 }
 
-fn minimal_conflict<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Option<ECore<R, D>> { ecore_validate(trial_problem(t, eq).map(ecore_candidate<R, D>)) }
+fn minimal_conflict<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Option<ECore<R, D>> {
+    ecore_validate(trial_problem(t, eq).map(ecore_candidate<R, D>))
+}
 
-theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool): check(candidate) = v → choose(v, Some(candidate), None) = Some(c) → check(c) {
+theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool):
+    check(candidate) = v → choose(v, Some(candidate), None) = Some(c) → check(c)
+{
     match v {
         false => λ(b: check(candidate) = false, bad: None<A> = Some(c)) => false_elim(lookup_none_ne_some(c, bad)),
         true => λ(b: check(candidate), hit: Some(candidate) = Some(c)) => {
@@ -190,11 +196,15 @@ theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool): chec
     }
 }
 
-theorem eproblem_solve_sound<R, D>(k, c: ECore<R, D>): ecore_accept(k) = Some(c) → ecore_check(c) { ecore_accept_sound(ecore_check<R, D>, k, c, ecore_check(k), Refl()) }
+theorem eproblem_solve_sound<R, D>(k, c: ECore<R, D>): ecore_accept(k) = Some(c) → ecore_check(c) {
+    ecore_accept_sound(ecore_check<R, D>, k, c, ecore_check(k), Refl())
+}
 
 // Even an arbitrary candidate must pass the independent clash and
 // deletion checks. The search strategy is irrelevant to this guarantee.
-theorem minimal_conflict_sound<R, D>(candidate: Option<ECore<R, D>>, c: ECore<R, D>): ecore_validate(candidate) = Some(c) → ecore_check(c) {
+theorem minimal_conflict_sound<R, D>(candidate: Option<ECore<R, D>>, c: ECore<R, D>):
+    ecore_validate(candidate) = Some(c) → ecore_check(c)
+{
     match candidate {
         None => λ(bad: None<ECore<R, D>> = Some(c)) => false_elim(lookup_none_ne_some(c, bad)),
         Some(k) => eproblem_solve_sound(k, c),
@@ -202,6 +212,10 @@ theorem minimal_conflict_sound<R, D>(candidate: Option<ECore<R, D>>, c: ECore<R,
 }
 
 // An induced application edge is not a second explanation of its premise.
-theorem rewrite_facts_sample(): rewrite_facts([EEdge::mk(0, 1, EGiven(7)), EEdge::mk(2, 3, ECong)]) = [UfEdge::mk(0, 1, 7)] { Refl() }
+theorem rewrite_facts_sample():
+    rewrite_facts([EEdge::mk(0, 1, EGiven(7)), EEdge::mk(2, 3, ECong)]) = [UfEdge::mk(0, 1, 7)]
+{
+    Refl()
+}
 
 theorem encoded_head_arity(): encoded_head([EHead::mk(3, 0, 1)], same, 3, 1) = None<ℕ> { Refl() }

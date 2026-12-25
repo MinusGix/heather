@@ -20,7 +20,7 @@ namespace Apic {
     fn pulse(a: Apic, r: Regs, time: ℕ, u: TimerKind) → Apic × Option<ApicSignal> {
         match u {
             apic => (a.timerStep(Regs::timerTime(r, time)), a.timerSignal(Regs::timerTime(r, time))),
-            preemption => (a.preemptionStep(time), None)
+            preemption => (a.preemptionStep(time), None),
         }
     }
 }

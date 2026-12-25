@@ -46,7 +46,7 @@ owned fn digit_sum(n: u64) → u64 {
     let mut left: u64 = 20;
     while 0 < left decreases left.toNat() {
         left -= 1;
-        sum += rest % 10;
+        sum + = rest % 10;
         rest := rest / 10;
     }
     sum
@@ -60,7 +60,7 @@ owned fn decimal_len(n: u64) → u64 {
     while 0 < left decreases left.toNat() {
         left -= 1;
         if 0 < rest {
-            len += 1;
+            len + = 1;
         }
         rest := rest / 10;
     }

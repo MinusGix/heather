@@ -32,13 +32,21 @@ namespace Access {
         Sem::pure(Access(kind = kind, privilege = if Regs::inUserMode(r) { Privilege::user } else { Privilege::supervisor(r.systemFlags.ac) }, width = Regs::addressWidth(r)))
     }
 
-    fn translateLinear(la: Bits(64), kind: AccessKind) → Sem(PAddr) { Sem::lift(Physical::translate(la, (<- programAccess(kind)))) }
+    fn translateLinear(la: Bits(64), kind: AccessKind) → Sem(PAddr) {
+        Sem::lift(Physical::translate(la, (<- programAccess(kind))))
+    }
 
-    fn locatePages(la: Bits(64), size: ℕ, kind: AccessKind) → Sem(Loc) { Sem::lift(Physical::locate(la, size, (<- programAccess(kind)))) }
+    fn locatePages(la: Bits(64), size: ℕ, kind: AccessKind) → Sem(Loc) {
+        Sem::lift(Physical::locate(la, size, (<- programAccess(kind))))
+    }
 
-    fn loadLinear(atomicity: Atomicity, la: Bits(64), n: ℕ) → Sem(Bits(n)) { Sem::lift(Physical::loadLinear((<- Sem::cpu), atomicity, (<- programAccess(AccessKind::read)), la, n)) }
+    fn loadLinear(atomicity: Atomicity, la: Bits(64), n: ℕ) → Sem(Bits(n)) {
+        Sem::lift(Physical::loadLinear((<- Sem::cpu), atomicity, (<- programAccess(AccessKind::read)), la, n))
+    }
 
-    fn storeLinear({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, la: Bits(64), v: Bits(n)) → Sem(Unit) { Sem::lift(Physical::storeLinear((<- Sem::cpu), atomicity, kind, (<- programAccess(AccessKind::write)), la, v)) }
+    fn storeLinear({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, la: Bits(64), v: Bits(n)) → Sem(Unit) {
+        Sem::lift(Physical::storeLinear((<- Sem::cpu), atomicity, kind, (<- programAccess(AccessKind::write)), la, v))
+    }
 
     fn checkLass(s: Seg, la: Bits(64), size: ℕ, kind: AccessKind) → Sem(Unit) {
         let acc <- programAccess(kind);
@@ -48,7 +56,7 @@ namespace Access {
     fn baseCheck(x: Size32Up) → Choice {
         match x {
             b64 => Choice::baseChecked64,
-            b32 => Choice::baseChecked32
+            b32 => Choice::baseChecked32,
         }
     }
 
@@ -97,49 +105,69 @@ namespace Access {
             inl(e) => {
                 let start <- linearAddress(s, offset, 1, kind);
                 let r <- Sem::regs;
-                let misaligned := checksAlignment(r) && Regs::in64BitMode(r) && ble(size, 8) && bne(start.toNat() % size, 0);
+                let misaligned :=
+                    checksAlignment(r) && Regs::in64BitMode(r) && ble(size, 8) && bne(start.toNat() % size, 0);
                 <- Sem::whenShown(if misaligned { Choice::endBeforeAlignment } else { Choice::endFaultsFirst }, Sem::raise(e));
                 <- checkAlignment(start, size);
                 <- translateLinear(start, kind).void();
                 Sem::raise(e)
-            }
+            },
         }
     }
 
-    fn locate(s: Seg, offset: Bits(64), size: ℕ, kind: AccessKind) → Sem(Loc) { locatePages((<- linearAligned(s, offset, size, kind)), size, kind) }
+    fn locate(s: Seg, offset: Bits(64), size: ℕ, kind: AccessKind) → Sem(Loc) {
+        locatePages((<- linearAligned(s, offset, size, kind)), size, kind)
+    }
 
-    fn loadAs(atomicity: Atomicity, n: ℕ, loc: Loc) → Sem(Bits(n)) { Sem::lift(Physical::load((<- Sem::cpu), atomicity, n, loc)) }
+    fn loadAs(atomicity: Atomicity, n: ℕ, loc: Loc) → Sem(Bits(n)) {
+        Sem::lift(Physical::load((<- Sem::cpu), atomicity, n, loc))
+    }
 
     fn load(n: ℕ, loc: Loc) → Sem(Bits(n)) { loadAs(Atomicity::ordinary, n, loc) }
 
     // A load of no bytes, which later loads do not pass.
     fn orderLoads → Sem(Unit) { load(8, []).void() }
 
-    fn storeAs({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, loc: Loc, v: Bits(n)) → Sem(Unit) { Sem::lift(Physical::store((<- Sem::cpu), atomicity, kind, loc, v)) }
+    fn storeAs({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, loc: Loc, v: Bits(n)) → Sem(Unit) {
+        Sem::lift(Physical::store((<- Sem::cpu), atomicity, kind, loc, v))
+    }
 
     fn store({ n: ℕ }, loc: Loc, v: Bits(n)) → Sem(Unit) { storeAs(Atomicity::ordinary, StoreKind::plain, loc, v) }
 
     // An ordinary access, or single bytes under `d`.
-    fn atomicUnless(d: Choice) → Sem(Atomicity) { Sem::pure(if (<- Sem::shows(d)) { Atomicity::bytewise } else { Atomicity::ordinary }) }
+    fn atomicUnless(d: Choice) → Sem(Atomicity) {
+        Sem::pure(if (<- Sem::shows(d)) { Atomicity::bytewise } else { Atomicity::ordinary })
+    }
 
-    fn transfer({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, order: MoveOrder, ms: List<DataMove(n)>) → Sem(Unit) { Sem::lift(Physical::transfer((<- Sem::cpu), atomicity, kind, order, ms)) }
+    fn transfer({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, order: MoveOrder, ms: List<DataMove(n)>) → Sem(Unit) {
+        Sem::lift(Physical::transfer((<- Sem::cpu), atomicity, kind, order, ms))
+    }
 
     // Make the moves and run `guard`, one after another if `inOrder`. Otherwise every check comes
     // first, so that a fault stores nothing, except under `partialStoreOnFault`.
     fn storeFrame({ n: ℕ }, inOrder: Bool, moves: List<Sem(DataMove(n))>, guard: Sem(Unit)) → Sem(Unit) {
-        let made := List::map(λ m => { transfer(Atomicity::ordinary, StoreKind::plain, MoveOrder::inOrder, [(<- m)]) }, moves);
-        if inOrder { Sem::forM(λ x => x, made ++ [guard]) } else {
-            if (<- Sem::shows(Choice::partialStoreOnFault)) { Sem::parAll(made ++ [guard]).void() } else {
+        let made :=
+            List::map(λ m => { transfer(Atomicity::ordinary, StoreKind::plain, MoveOrder::inOrder, [(<- m)]) }, moves);
+        if inOrder {
+            Sem::forM(λ x => x, made ++ [guard])
+        } else {
+            if (<- Sem::shows(Choice::partialStoreOnFault)) {
+                Sem::parAll(made ++ [guard]).void()
+            } else {
                 let found <- guard.par(Sem::parAll(moves));
                 transfer(Atomicity::ordinary, StoreKind::plain, if (<- Sem::shows(Choice::accessesReorder)) { MoveOrder::free } else { MoveOrder::inOrder }, found.snd)
             }
         }
     }
 
-    fn loadAt(atomicity: Atomicity, s: Seg, offset: Bits(64), n: ℕ) → Sem(Bits(n)) { loadLinear(atomicity, (<- linearAligned(s, offset, n / 8, AccessKind::read)), n) }
+    fn loadAt(atomicity: Atomicity, s: Seg, offset: Bits(64), n: ℕ) → Sem(Bits(n)) {
+        loadLinear(atomicity, (<- linearAligned(s, offset, n / 8, AccessKind::read)), n)
+    }
 
     // Locate and store. A wide store may fault part of the way through.
-    fn storeAt({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, s: Seg, offset: Bits(64), v: Bits(n)) → Sem(Unit) { storeLinear(atomicity, kind, (<- linearAligned(s, offset, n / 8, AccessKind::write)), v) }
+    fn storeAt({ n: ℕ }, atomicity: Atomicity, kind: StoreKind, s: Seg, offset: Bits(64), v: Bits(n)) → Sem(Unit) {
+        storeLinear(atomicity, kind, (<- linearAligned(s, offset, n / 8, AccessKind::write)), v)
+    }
 
     // The atomic read-modify-write of an instruction with the LOCK prefix. Returns the old value.
     fn lockedRmw({ n: ℕ }, loc: Loc, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
@@ -148,7 +176,9 @@ namespace Access {
     }
 
     // An atomic update of a system structure, which need not wait for older stores.
-    fn implicitRmw({ n: ℕ }, loc: Loc, f: Bits(n) → Bits(n)) → Sem(Bits(n)) { Sem::lift(Physical::rmw(RmwKind::implicit_, loc, f)) }
+    fn implicitRmw({ n: ℕ }, loc: Loc, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
+        Sem::lift(Physical::rmw(RmwKind::implicit_, loc, f))
+    }
 
     fn fence(f: Fence) → Sem(Unit) { Sem::ask(Req::fence(f)) }
 
@@ -173,12 +203,14 @@ namespace Access {
     fn fetchCode(loc: Loc) → Sem(List<Byte>) {
         match (<- Sem::ask(Req::fetch(loc))) {
             Some(bytes) => Sem::pure(bytes),
-            None => Sem::stuck(Unmodelled::staleCode)
+            None => Sem::stuck(Unmodelled::staleCode),
         }
     }
 
     fn checkFetch(offset: Bits(64)) → Sem(Unit) { fetchCode([(<- locateCode(offset))]).void() }
 
     // A value to copy, which may be loaded before its slot is translated.
-    fn copyFrom(n: ℕ, loc: Loc) → Sem(MoveSource(n)) { if (<- Sem::shows(Choice::accessesReorder)) { Sem::pure(MoveSource::value((<- load(n, loc)))) } else { Sem::pure(MoveSource::memory(loc)) } }
+    fn copyFrom(n: ℕ, loc: Loc) → Sem(MoveSource(n)) {
+        if (<- Sem::shows(Choice::accessesReorder)) { Sem::pure(MoveSource::value((<- load(n, loc)))) } else { Sem::pure(MoveSource::memory(loc)) }
+    }
 }

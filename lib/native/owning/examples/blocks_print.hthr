@@ -45,14 +45,18 @@ namespace Native {
             // 0: the output, 1: the limit, 2: 0, 3: a block without places, 4: 2. In the loop 5: the output, 6: the block,
             // 7: how many are used, 8: n.
             fn print_primes() → Raw {
-                let search := Raw::repeat([W], [2], steps([below(10, 7)], Raw::branch(11, steps([read_(6, 10), rest_of(8, 12), equals(13, 2)], Raw::branch(14, steps([flag_(true)], Raw::jump(1, [15])), steps([let_(1), plus(10, 15)], Raw::jump(0, [16])))), steps([flag_(false)], Raw::jump(1, [12])))));
+                let search :=
+                    Raw::repeat([W], [2], steps([below(10, 7)], Raw::branch(11, steps([read_(6, 10), rest_of(8, 12), equals(13, 2)], Raw::branch(14, steps([flag_(true)], Raw::jump(1, [15])), steps([let_(1), plus(10, 15)], Raw::jump(0, [16])))), steps([flag_(false)], Raw::jump(1, [12])))));
                 let skip := steps([let_(1), plus(8, 11)], Raw::jump(0, [5, 6, 7, 12]));
-                let keep := Raw::block([B, W], Raw::call(push_is, [6, 7, 8], [0]), Raw::block([T], Raw::call(number::native.routine, [5, 8], [0]), steps([let_(1), plus(8, 14)], Raw::jump(0, [13, 11, 12, 15]))));
+                let keep :=
+                    Raw::block([B, W], Raw::call(push_is, [6, 7, 8], [0]), Raw::block([T], Raw::call(number::native.routine, [5, 8], [0]), steps([let_(1), plus(8, 14)], Raw::jump(0, [13, 11, 12, 15]))));
                 steps([let_(0), new_(2, 2), let_(2)], Raw::repeat([T, B, W, W], [0, 3, 2, 4], steps([below(8, 1)], Raw::branch(9, Raw::block([Ty::bit], search, Raw::branch(10, skip, keep)), Raw::jump(1, [5])))))
             }
 
             // What reading already gave: `number` and what it calls.
-            fn printing(p: Program) → Program { p.with_native(number::native).with_native(digit::native).with_native(Native::write::native) }
+            fn printing(p: Program) → Program {
+                p.with_native(number::native).with_native(digit::native).with_native(Native::write::native)
+            }
 
             fn plans2 → InHeap::Plans { λ n => on_side(same(n, 107), Some([]), plans(n)) }
 
@@ -60,18 +64,25 @@ namespace Native {
 
             fn before2 → Program { printing(with_code(before(parts), primes_is, code2)) }
 
-            fn after2 → Program { printing(with_code(after(parts), InHeap::routine_with(H_, primes_is), code2.bind(λ c => InHeap::in_memory(H_, plans2, primes_is, [], c)))) }
+            fn after2 → Program {
+                printing(with_code(after(parts), InHeap::routine_with(H_, primes_is), code2.bind(λ c => InHeap::in_memory(H_, plans2, primes_is, [], c))))
+            }
 
-            theorem it_has_code: (has(before2, primes_is), has(after2, InHeap::routine_with(H_, primes_is))) = (true, true) { Refl() }
+            theorem it_has_code:
+                (has(before2, primes_is), has(after2, InHeap::routine_with(H_, primes_is))) = (true, true)
+            {
+                Refl()
+            }
 
             // # What they print
+
             fn texts(rs: List<Linux::Request>) → List<u8> {
                 match rs {
                     [] => [],
                     [r, .._] with (ih) => match r {
                         Linux::Request::write(_, t) => t ++ ih,
-                        _ => ih
-                    }
+                        _ => ih,
+                    },
                 }
             }
 
@@ -79,9 +90,9 @@ namespace Native {
                 match us {
                     [] => λ _ => [],
                     [u, .._] with (ih) => λ v => match u generalizing (v) {
-                        thing(k) => texts((k.thing()(v.fst)).asked),
-                        _ => ih(v.snd)
-                    }
+                        thing(k) => texts(k.thing()(v.fst).asked),
+                        _ => ih(v.snd),
+                    },
                 }
             }
 
@@ -94,17 +105,23 @@ namespace Native {
                         Inr(y) => {
                             let r := ih(y);
                             (Succ(r.fst), r.snd)
-                        }
-                    }
+                        },
+                    },
                 }
             }
 
             // Linux takes all that it is given.
-            fn output_ → std::world::thing::Thing { std::world::thing::Thing { answers: List::replicate(40, Linux::Reply { word: 1, bytes: [] }), asked: [] } }
+            fn output_ → std::world::thing::Thing {
+                std::world::thing::Thing { answers: List::replicate(40, Linux::Reply { word: 1, bytes: [] }), asked: [] }
+            }
 
-            fn old_print(limit: u64) → Option<ℕ × List<u8>> { runs(true, before2, 100, 8)(primes_is, (output_, (limit, ()))).map(printed(_)) }
+            fn old_print(limit: u64) → Option<ℕ × List<u8>> {
+                runs(true, before2, 100, 8)(primes_is, (output_, (limit, ()))).map(printed(_))
+            }
 
-            fn new_print(count: u64, heap: List<u64>, limit: u64) → Option<ℕ × List<u8>> { runs(false, after2, 100, 9)(InHeap::routine_with(H_, primes_is), (count, (heap, (output_, (limit, ()))))).map(printed(_)) }
+            fn new_print(count: u64, heap: List<u64>, limit: u64) → Option<ℕ × List<u8>> {
+                runs(false, after2, 100, 9)(InHeap::routine_with(H_, primes_is), (count, (heap, (output_, (limit, ()))))).map(printed(_))
+            }
 
             theorem old_prints: old_print(12) = Some((0, b"2\n3\n5\n7\n11\n")) { Refl() }
 

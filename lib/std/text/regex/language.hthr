@@ -20,20 +20,27 @@ namespace Regex {
             NoMatch => by ground,
             Eps => ⟨λ _ => Refl(), λ _ => Refl()⟩,
             Range(_, _) => ⟨λ h => by ground(h), λ h => by ground(h.proof)⟩,
-            Seq(a, b) => Bool::and_true_iff(_, _).trans(iff_and_congr(a.nullable_iff, b.nullable_iff)).trans(Language::then_has_nil.symm),
+            Seq(a, b) =>
+                Bool::and_true_iff(_, _).trans(iff_and_congr(a.nullable_iff, b.nullable_iff)).trans(Language::then_has_nil.symm),
             Alt(a, b) => Bool::or_true_iff(_, _).trans(iff_or_congr(a.nullable_iff, b.nullable_iff)),
             Star(_) => ⟨λ _ => Language::many_has_nil, λ _ => Refl()⟩,
         }
     }
 
-    theorem deriv_range({ lo, hi, c: ℕ }): Range(lo, hi).deriv(c).Denotes() ≈ Language::nil().when(lo <= c ∧ c <= hi) { λ _ => ⟨λ h => by ground(h, deriv, Denotes), λ h => by ground(h, deriv, Denotes)⟩ }
+    theorem deriv_range({ lo, hi, c: ℕ }): Range(lo, hi).deriv(c).Denotes() ≈ Language::nil().when(lo <= c ∧ c <= hi) {
+        λ _ => ⟨λ h => by ground(h, deriv, Denotes), λ h => by ground(h, deriv, Denotes)⟩
+    }
 
-    theorem deriv_seq({ a, b: Regex }, { c: ℕ }): Seq(a, b).deriv(c).Denotes() ≈ a.deriv(c).Denotes().then(b.Denotes()).or(b.deriv(c).Denotes().when(a.Denotes([]))) {
+    theorem deriv_seq({ a, b: Regex }, { c: ℕ }):
+        Seq(a, b).deriv(c).Denotes() ≈ a.deriv(c).Denotes().then(b.Denotes()).or(b.deriv(c).Denotes().when(a.Denotes([])))
+    {
         rw(deriv);
-        if empty: a.nullable() { λ _ => iff_or_congr(Iff::refl, ⟨λ h => ⟨a.nullable_iff.mp(empty), h⟩, λ h => h.right⟩) } else {
+        if empty: a.nullable() {
+            λ _ => iff_or_congr(Iff::refl, ⟨λ h => ⟨a.nullable_iff.mp(empty), h⟩, λ h => h.right⟩)
+        } else {
             λ _ => ⟨Inl, λ h => match h {
                 Inl(h) => h,
-                Inr(⟨h, _⟩) => impossible((a.nullable_iff.mpr(h)).symm.trans(empty)),
+                Inr(⟨h, _⟩) => impossible(a.nullable_iff.mpr(h).symm.trans(empty)),
             }⟩
         }
     }
@@ -59,7 +66,8 @@ namespace Regex {
 
     // So `if r.Denotes(w)` works.
     inst fn decide({ r: Regex }, { w: List<ℕ> }) → Decide<r.Denotes(w)> {
-        have reflects: Reflects(r.Denotes(w), r.matches(w)) := ⟨r.matches_iff(w).mp, λ no d => impossible((r.matches_iff(w).mpr(d)).symm.trans(no))⟩;
+        have reflects: Reflects(r.Denotes(w), r.matches(w)) :=
+            ⟨r.matches_iff(w).mp, λ no d => impossible(r.matches_iff(w).mpr(d).symm.trans(no))⟩;
         Decide { dec: dec_of_reflects(_, reflects), bit: r.matches(w), reflects }
     }
 

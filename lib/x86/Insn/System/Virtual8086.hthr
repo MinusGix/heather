@@ -71,11 +71,15 @@ namespace Vme {
     // A 16-bit task has no map (SDM 3A 10.6), but chips read one. Only Intel's obey what they read.
     fn redirects(vector: Bits(8)) → Sem(Bool) {
         let task <- Tss::current;
-        if beq(task.size, Size16To32::b32) { Tss::redirects(task, vector) } else {
+        if beq(task.size, Size16To32::b32) {
+            Tss::redirects(task, vector)
+        } else {
             if (<- Sem::shows(Choice::narrowTaskMapFree)) {
                 <- Fault::gp.maybe();
                 Sem::pure(false)
-            } else { Sem::quirkIf(Quirk::narrowTaskRedirects, (<- Tss::redirects(task, vector))) }
+            } else {
+                Sem::quirkIf(Quirk::narrowTaskRedirects, (<- Tss::redirects(task, vector)))
+            }
         }
     }
 
@@ -119,14 +123,16 @@ namespace Virtual8086 {
     // it reads them, and APM 3 IRET after. Only the SDM refuses user CET.
     fn iretToV86(flags: SystemFlags) → Sem(Unit) {
         let old <- Sem::regs;
-        let allowed := { Sem::when(Regs::userCetEnabled(old), if (<- Sem::quirk(Quirk::narrowCetDiffers)) { Fault::gp.maybe() } else { Fault::gp }) };
+        let allowed :=
+            { Sem::when(Regs::userCetEnabled(old), if (<- Sem::quirk(Quirk::narrowCetDiffers)) { Fault::gp.maybe() } else { Fault::gp }) };
         let stack: Sem(Regs → Regs) := {
             let v <- Stack::stackWord(Size::b32, 12);
             Sem::pure(λ r => r with { gpr = r.gpr.set(Gpr::rsp, v) })
         };
         let segments: List<Seg × ℕ> := [(Seg::ss, 4), (Seg::es, 5), (Seg::ds, 6), (Seg::fs, 7), (Seg::gs, 8)];
         let reader := if (<- Sem::anyBool) { old with { systemFlags = flags with { vm = false } } } else { old };
-        let frame := Order::allInTurn(Choice::frameFaultsReorder, [virtualSegment(Seg::cs, 1), virtualTarget] ++ List::map(Sem::withRegs(reader), [stack, ..List::map(λ x => virtualSegment(x.fst, x.snd), segments)]));
+        let frame :=
+            Order::allInTurn(Choice::frameFaultsReorder, [virtualSegment(Seg::cs, 1), virtualTarget] ++ List::map(Sem::withRegs(reader), [stack, ..List::map(λ x => virtualSegment(x.fst, x.snd), segments)]));
         <- Sem::forM(Sem::modifyRegs, (<- allowed.par(frame)).snd);
         <- Sem::raiseIf(Regs::shadowActive(old) && bne(old.ssp.toNat() % 8, 0), Exception::controlProtection(ControlFault::farReturn));
         <- Sem::when(Regs::shadowActive(old), ShadowFrame::freeToken(old, old.ssp));

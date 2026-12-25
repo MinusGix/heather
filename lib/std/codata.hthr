@@ -11,38 +11,58 @@ export import self::codata::coitree::bridge;
 export import self::codata::coitree::lag;
 export import self::codata::coitree::rec;
 
-inst fn CoTree::iteration(implicit E: Events) → Iterate(λ R => CoTree<R>(E)) { Iterate::mk(λ A B body a => CoTree::iter(E, body, a)) }
+inst fn CoTree::iteration(implicit E: Events) → Iterate(λ R => CoTree<R>(E)) {
+    Iterate::mk(λ A B body a => CoTree::iter(E, body, a))
+}
 
 // Read the counter, increment it, and return the old value.
-fn counter_tick() → ITree<ℕ>(Events::state<ℕ>().sum(Events::none())) { Vis(Inl(Get), λ n => Vis(Inl(Put(Succ(n))), λ _ => Ret(n))) }
+fn counter_tick() → ITree<ℕ>(Events::state<ℕ>().sum(Events::none())) {
+    Vis(Inl(Get), λ n => Vis(Inl(Put(Succ(n))), λ _ => Ret(n)))
+}
 
 theorem counter_tick_result(): ITree::thread<ℕ, ℕ>(counter_tick(), 41) = Some((42, 41)) { Refl() }
 
 // The silent step consumes depth but does not change the trace.
-theorem silent_result(n: ℕ): CallSystem::Holds(Events::none(), CallSystem::tree<ℕ>(Events::none()), TRet(n), Tau(Ret(n))) { IsTrace::holds<ℕ>(Events::none(), Tau(Ret(n)), TRet(n), TraceReturned(Refl())) }
+theorem silent_result(n: ℕ):
+    CallSystem::Holds(Events::none(), CallSystem::tree<ℕ>(Events::none()), TRet(n), Tau(Ret(n)))
+{
+    IsTrace::holds<ℕ>(Events::none(), Tau(Ret(n)), TRet(n), TraceReturned(Refl()))
+}
 
 theorem silent_depth(): ITree::Deep<ℕ>(Events::none(), Tau(Cut), 1) { Refl() }
 
-theorem coinductive_depth(): CoTree::approx<ℕ>(Events::none(), 2, CoTree::spin(Events::none())) = Tau(Tau(Cut)) { Refl() }
+theorem coinductive_depth(): CoTree::approx<ℕ>(Events::none(), 2, CoTree::spin(Events::none())) = Tau(Tau(Cut)) {
+    Refl()
+}
 
-theorem silent_equivalence(n: ℕ): Eutt<ℕ>(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n))) { Lag::eutt(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n)), Lag::tau_r(Events::none(), CRet(Events::none(), n))) }
+theorem silent_equivalence(n: ℕ):
+    Eutt<ℕ>(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n)))
+{
+    Lag::eutt(Events::none(), CRet(Events::none(), n), CTau(Events::none(), CRet(Events::none(), n)), Lag::tau_r(Events::none(), CRet(Events::none(), n)))
+}
 
 // Each nonzero activation calls its predecessor. Two observations per
 // body suffice, independently of the depth of the resulting call stack.
 fn countdown_body(n: ℕ) → CoTree<ℕ>(Events::calls(ℕ, ℕ).sum(Events::none())) {
     match n {
         0 => CRet(Events::calls(ℕ, ℕ).sum(Events::none()), 0),
-        k + 1 => CoTree::call<ℕ, ℕ>(Events::none(), k)
+        k + 1 => CoTree::call<ℕ, ℕ>(Events::none(), k),
     }
 }
 
 fn countdown_post(n, x: ℕ) → Sort { x = 0 }
 
-theorem countdown_reaches(n: ℕ): CoTree::Reaches<ℕ>(Events::calls(ℕ, ℕ), Events::none(), countdown_post, λ k => k < n, countdown_body(n), countdown_post(n)) {
+theorem countdown_reaches(n: ℕ):
+    CoTree::Reaches<ℕ>(Events::calls(ℕ, ℕ), Events::none(), countdown_post, λ k => k < n, countdown_body(n), countdown_post(n))
+{
     match n {
         0 => ⟨1, Refl()⟩,
-        k + 1 => ⟨2, And::mk<k < Succ(k), (x: ℕ) → x = 0 → x = 0>(le_refl(Succ(k)), λ x ok => ok)⟩
+        k + 1 => ⟨2, And::mk<k < Succ(k), (x: ℕ) → x = 0 → x = 0>(le_refl(Succ(k)), λ x ok => ok)⟩,
     }
 }
 
-theorem countdown_terminates(n: ℕ): ∃ x: ℕ, CoReturns<ℕ>(Events::none(), CoTree::rec(Events::calls(ℕ, ℕ), Events::none(), countdown_body, n), x) ∧ x = 0 { CoTree::rec_total(Events::calls(ℕ, ℕ), Events::none(), countdown_body, countdown_post, λ i => i, countdown_reaches, n) }
+theorem countdown_terminates(n: ℕ):
+    ∃ x: ℕ, CoReturns<ℕ>(Events::none(), CoTree::rec(Events::calls(ℕ, ℕ), Events::none(), countdown_body, n), x) ∧ x = 0
+{
+    CoTree::rec_total(Events::calls(ℕ, ℕ), Events::none(), countdown_body, countdown_post, λ i => i, countdown_reaches, n)
+}

@@ -10,21 +10,23 @@ import std::tactic::bv::word;
 namespace BvDecide {
     theorem difference_next(p, x, d, e: ℕ, a: d + x = p, b: e + Succ(x) = p): d = Succ(e) { by omega }
 
-    theorem negative_form(x, p: ℕ, h: x < p): subNatNat(x, p) = NegSucc(sub(p, Succ(x))) { bv_sub_negative(x, p, h).trans(map_eq(negOfNat, sub(p, x), Succ(sub(p, Succ(x))), difference_next(p, x, sub(p, x), sub(p, Succ(x)), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h)))) }
+    theorem negative_form(x, p: ℕ, h: x < p): subNatNat(x, p) = NegSucc(sub(p, Succ(x))) {
+        bv_sub_negative(x, p, h).trans(map_eq(negOfNat, sub(p, x), Succ(sub(p, Succ(x))), difference_next(p, x, sub(p, x), sub(p, Succ(x)), sub_add_cancel(x, p, le_of_lt(x, p, h)), sub_add_cancel(Succ(x), p, h))))
+    }
 
     fn int_less(a, b: Int) → Bool { ileb(isucc(a), b) }
 
     theorem both_negative(d, e: ℕ): int_less(NegSucc(d), NegSucc(e)) = leb(Succ(e), d) {
         match d {
             0 => Refl(),
-            k + 1 => Refl()
+            k + 1 => Refl(),
         }
     }
 
     theorem negative_first(d, b: ℕ): int_less(NegSucc(d), OfNat(b)) {
         match d {
             0 => leb_true(0, b, nonneg(b)),
-            k + 1 => Refl()
+            k + 1 => Refl(),
         }
     }
 
@@ -32,37 +34,53 @@ namespace BvDecide {
 
     theorem flipped_from(d, e, a, b, p: ℕ, x: d + Succ(a) = p, y: e + Succ(b) = p, h: a < b): e < d { by omega }
 
-    theorem flipped_less(d, e, a, b, p: ℕ, x: d + Succ(a) = p, y: e + Succ(b) = p): leb(Succ(e), d) = leb(Succ(a), b) { same_truth(leb(Succ(e), d), leb(Succ(a), b), λ h => leb_true(Succ(a), b, flipped_to(d, e, a, b, p, x, y, le_of_leb(Succ(e), d, h))), λ h => leb_true(Succ(e), d, flipped_from(d, e, a, b, p, x, y, le_of_leb(Succ(a), b, h)))) }
+    theorem flipped_less(d, e, a, b, p: ℕ, x: d + Succ(a) = p, y: e + Succ(b) = p): leb(Succ(e), d) = leb(Succ(a), b) {
+        same_truth(leb(Succ(e), d), leb(Succ(a), b), λ h => leb_true(Succ(a), b, flipped_to(d, e, a, b, p, x, y, le_of_leb(Succ(e), d, h))), λ h => leb_true(Succ(e), d, flipped_from(d, e, a, b, p, x, y, le_of_leb(Succ(a), b, h))))
+    }
 
-    theorem negative_word(k: ℕ, x: BitVec(Succ(k)), h: x.sign_bit()): x.toInt() = NegSucc(sub(bv_limit(Succ(k)), Succ(x.toNat()))) { BitVec::toInt_eq_of_sign_true(Succ(k), x, h).trans(negative_form(x.toNat(), bv_limit(Succ(k)), BitVec::toNat_lt_pow(x))) }
+    theorem negative_word(k: ℕ, x: BitVec(Succ(k)), h: x.sign_bit()):
+        x.toInt() = NegSucc(sub(bv_limit(Succ(k)), Succ(x.toNat())))
+    {
+        BitVec::toInt_eq_of_sign_true(Succ(k), x, h).trans(negative_form(x.toNat(), bv_limit(Succ(k)), BitVec::toNat_lt_pow(x)))
+    }
 
     theorem xor_nothing(b: Bool): b = b.xor(false) {
         match b {
             false => Refl(),
-            true => Refl()
+            true => Refl(),
         }
     }
 
-    theorem signs_cases(k: ℕ, x, y: BitVec(Succ(k)), s, t: Bool, hs: x.sign_bit() = s, ht: y.sign_bit() = t): int_less(x.toInt(), y.toInt()) = x.unsigned_lt_bit(y).xor(s.xor(t)) {
+    theorem signs_cases(
+        k: ℕ, x, y: BitVec(Succ(k)), s, t: Bool,
+        hs: x.sign_bit() = s,
+        ht: y.sign_bit() = t,
+    ): int_less(x.toInt(), y.toInt()) = x.unsigned_lt_bit(y).xor(s.xor(t)) {
         let a := x.toNat();
         let b := y.toNat();
         let p := bv_limit(Succ(k));
         match s {
             false => match t {
-                false => cong_args(int_less, BitVec::toInt_eq_of_sign_false(Succ(k), x, hs), BitVec::toInt_eq_of_sign_false(Succ(k), y, ht)).trans(xor_nothing(leb(Succ(a), b))),
-                true => Eq::trans(cong_args(int_less, BitVec::toInt_eq_of_sign_false(Succ(k), x, hs), negative_word(k, y, ht)), map_eq(λ(v: Bool) => v.xor(true), leb(Succ(a), b), true, leb_true(Succ(a), b, lt_of_lt_of_le(a, bv_limit(k), b, BitVec::toNat_lt_half_of_sign_false(k, x, hs), BitVec::half_le_toNat_of_sign_true(k, y, ht)))))
+                false =>
+                    cong_args(int_less, BitVec::toInt_eq_of_sign_false(Succ(k), x, hs), BitVec::toInt_eq_of_sign_false(Succ(k), y, ht)).trans(xor_nothing(leb(Succ(a), b))),
+                true =>
+                    Eq::trans(cong_args(int_less, BitVec::toInt_eq_of_sign_false(Succ(k), x, hs), negative_word(k, y, ht)), map_eq(λ(v: Bool) => v.xor(true), leb(Succ(a), b), true, leb_true(Succ(a), b, lt_of_lt_of_le(a, bv_limit(k), b, BitVec::toNat_lt_half_of_sign_false(k, x, hs), BitVec::half_le_toNat_of_sign_true(k, y, ht))))),
             },
             true => match t {
-                false => Eq::trans(cong_args(int_less, negative_word(k, x, hs), BitVec::toInt_eq_of_sign_false(Succ(k), y, ht)), Eq::trans(negative_first(sub(p, Succ(a)), b), map_eq(λ(v: Bool) => v.xor(true), leb(Succ(a), b), false, leb_false(Succ(a), b, nat_lift_le(b, a, le_of_lt(b, a, lt_of_lt_of_le(b, bv_limit(k), a, BitVec::toNat_lt_half_of_sign_false(k, y, ht), BitVec::half_le_toNat_of_sign_true(k, x, hs)))))))),
-                true => cong_args(int_less, negative_word(k, x, hs), negative_word(k, y, ht)).trans(both_negative(sub(p, Succ(a)), sub(p, Succ(b))).trans(flipped_less(sub(p, Succ(a)), sub(p, Succ(b)), a, b, p, sub_add_cancel(Succ(a), p, BitVec::toNat_lt_pow(x)), sub_add_cancel(Succ(b), p, BitVec::toNat_lt_pow(y)))).trans(xor_nothing(leb(Succ(a), b))))
-            }
+                false =>
+                    Eq::trans(cong_args(int_less, negative_word(k, x, hs), BitVec::toInt_eq_of_sign_false(Succ(k), y, ht)), Eq::trans(negative_first(sub(p, Succ(a)), b), map_eq(λ(v: Bool) => v.xor(true), leb(Succ(a), b), false, leb_false(Succ(a), b, nat_lift_le(b, a, le_of_lt(b, a, lt_of_lt_of_le(b, bv_limit(k), a, BitVec::toNat_lt_half_of_sign_false(k, y, ht), BitVec::half_le_toNat_of_sign_true(k, x, hs)))))))),
+                true =>
+                    cong_args(int_less, negative_word(k, x, hs), negative_word(k, y, ht)).trans(both_negative(sub(p, Succ(a)), sub(p, Succ(b))).trans(flipped_less(sub(p, Succ(a)), sub(p, Succ(b)), a, b, p, sub_add_cancel(Succ(a), p, BitVec::toNat_lt_pow(x)), sub_add_cancel(Succ(b), p, BitVec::toNat_lt_pow(y)))).trans(xor_nothing(leb(Succ(a), b)))),
+            },
         }
     }
 
-    theorem signed_less(n: ℕ, x, y: BitVec(n), some: leb(1, n)): x.signed_lt_bit(y) = x.unsigned_lt_bit(y).xor(x.sign_bit().xor(y.sign_bit())) {
+    theorem signed_less(n: ℕ, x, y: BitVec(n), some: leb(1, n)):
+        x.signed_lt_bit(y) = x.unsigned_lt_bit(y).xor(x.sign_bit().xor(y.sign_bit()))
+    {
         match n {
             0 => false_elim(clash(some)),
-            k + 1 => signs_cases(k, x, y, x.sign_bit(), y.sign_bit(), Refl(), Refl())
+            k + 1 => signs_cases(k, x, y, x.sign_bit(), y.sign_bit(), Refl(), Refl()),
         }
     }
 }

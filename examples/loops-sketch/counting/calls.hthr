@@ -35,7 +35,7 @@ namespace Calls<S, R> {
 // A function that calls itself, as a value.
 struct Recursion<S, R> {
     size: S → ℕ,
-    calls: ∀ s: S, Calls<S, R>(size, s)
+    calls: ∀ s: S, Calls<S, R>(size, s),
 }
 
 // `price(t)` for each call down to a depth of `n`, added up. The size of `s` is deep enough, since each call is smaller.
@@ -46,7 +46,9 @@ fn Recursion::work_down<S, R>(r: Recursion<S, R>, f: S → R, price: S → ℕ, 
     }
 }
 
-fn Recursion::work<S, R>(r: Recursion<S, R>, f: S → R, price: S → ℕ, s: S) → ℕ { r.work_down(f, price, r.size(s) + 1, s) }
+fn Recursion::work<S, R>(r: Recursion<S, R>, f: S → R, price: S → ℕ, s: S) → ℕ {
+    r.work_down(f, price, r.size(s) + 1, s)
+}
 
 // Each call that is made has the property `I`.
 fn Calls::Each<S, R>({ size: S → ℕ }, { s: S }, c: Calls<S, R>(size, s), f: S → R, I: S → Sort) → Sort {
@@ -56,7 +58,10 @@ fn Calls::Each<S, R>({ size: S → ℕ }, { s: S }, c: Calls<S, R>(size, s), f: 
     }
 }
 
-theorem Calls::total_le<S, R>({ size: S → ℕ }, { s: S }, c: Calls<S, R>(size, s), f: S → R, I: S → Sort, { each, most: S → ℕ }, le: ∀ t: S, I(t) → each(t) <= most(t)): c.Each(f, I) → c.total(f, each) <= c.total(f, most) {
+theorem Calls::total_le<S, R>(
+    { size: S → ℕ }, { s: S }, c: Calls<S, R>(size, s), f: S → R, I: S → Sort, { each, most: S → ℕ },
+    le: ∀ t: S, I(t) → each(t) <= most(t),
+): c.Each(f, I) → c.total(f, each) <= c.total(f, most) {
     match c {
         done(_) => λ _ => le_refl(0),
         call(t, _, _) with (then) => λ known => {
@@ -68,10 +73,12 @@ theorem Calls::total_le<S, R>({ size: S → ℕ }, { s: S }, c: Calls<S, R>(size
 }
 
 // The recurrence: if `most` pays for a call and for those that it makes, it pays for everything.
-theorem Recursion::work_le<S, R>(r: Recursion<S, R>, f: S → R, price, most: S → ℕ, I: S → Sort,
+theorem Recursion::work_le<S, R>(
+    r: Recursion<S, R>, f: S → R, price, most: S → ℕ, I: S → Sort,
     step: ∀ s: S, I(s) → price(s) + r.calls(s).total(f, most) <= most(s) ∧ r.calls(s).Each(f, I),
-    s: S, start: I(s)): r.work(f, price, s) <= most(s)
-{
+    s: S,
+    start: I(s),
+): r.work(f, price, s) <= most(s) {
     have all: ∀ n: ℕ, ∀ s: S, I(s) → r.work_down(f, price, n, s) <= most(s) := λ n => match n {
         0 => λ s _ => by omega,
         k + 1 with (deeper) => λ s known => {
@@ -84,6 +91,7 @@ theorem Recursion::work_le<S, R>(r: Recursion<S, R>, f: S → R, price, most: S 
 }
 
 // ## gcd, from std::number::gcd
+
 fn gcd::calls → Recursion<(a: ℕ, b: ℕ), ℕ> {
     Recursion {
         size: λ now => now.b,
@@ -97,12 +105,16 @@ theorem gcd::calls_eq(a, b: ℕ): gcd(a, b) = gcd::calls.calls((a, b)).result(λ
 }
 
 // How often `gcd` is called, with the first time.
-theorem gcd_calls(a, b: ℕ, h: b <= a): gcd::calls.work(λ now => gcd(now.a, now.b), λ _ => 1, (a, b)) <= a.width() + b.width() + 1 {
+theorem gcd_calls(a, b: ℕ, h: b <= a):
+    gcd::calls.work(λ now => gcd(now.a, now.b), λ _ => 1, (a, b)) <= a.width() + b.width() + 1
+{
     apply Recursion::work_le(gcd::calls, _, _, λ now => now.a.width() + now.b.width() + 1, λ now => now.b <= now.a);
     ?start := h;
     ?step := λ now known => {
         rw(gcd::calls);
-        if none: _ { ⟨by omega, Refl()⟩ } else {
+        if none: _ {
+            ⟨by omega, Refl()⟩
+        } else {
             have shorter := width_mod_lt(now.a, now.b, by omega, known);
             have rest := mod_lt(now.a, now.b, by omega);
             ⟨by omega, ⟨by omega, Refl()⟩⟩
@@ -113,13 +125,15 @@ theorem gcd_calls(a, b: ℕ, h: b <= a): gcd::calls.work(λ now => gcd(now.a, no
 theorem gcd_calls_example: gcd::calls.work(λ now => gcd(now.a, now.b), λ _ => 1, (1071, 462)) = 4 { Refl() }
 
 // ## merge sort
+
 fn merge::calls<A, K: Compare>(key: A → K) → Recursion<(xs: List<A>, ys: List<A>), List<A>> {
     Recursion {
         size: λ now => now.xs.len() + now.ys.len(),
         calls: λ now => match now {
             ([], ys) => Calls::done(ys),
             ([x, ..more], []) => Calls::done([x, ..more]),
-            ([x, ..more], [y, ..rest]) => if key(x) <= key(y) { Calls::call((more, [y, ..rest]), by omega, λ out => Calls::done([x, ..out])) } else { Calls::call(([x, ..more], rest), by omega, λ out => Calls::done([y, ..out])) },
+            ([x, ..more], [y, ..rest]) =>
+                if key(x) <= key(y) { Calls::call((more, [y, ..rest]), by omega, λ out => Calls::done([x, ..out])) } else { Calls::call(([x, ..more], rest), by omega, λ out => Calls::done([y, ..out])) },
         }
     }
 }
@@ -127,23 +141,30 @@ fn merge::calls<A, K: Compare>(key: A → K) → Recursion<(xs: List<A>, ys: Lis
 fn merge_sort::calls<A, K: Compare>(key: A → K) → Recursion<List<A>, List<A>> {
     Recursion {
         size: λ xs => xs.len(),
-        calls: λ xs => if few: xs.len() < 2 { Calls::done(xs) } else {
+        calls: λ xs => if few: xs.len() < 2 {
+            Calls::done(xs)
+        } else {
             let half := xs.len() / 2;
             Calls::call(xs.take(half), (by omega: xs.take(half).len() < xs.len()), λ left => Calls::call(xs.drop(half), (by omega: xs.drop(half).len() < xs.len()), λ right => Calls::done(merge(key, left, right))))
         }
     }
 }
 
-theorem merge_sort_calls<A, K: Compare>(key: A → K, xs: List<A>): Recursion::work(merge_sort::calls(key), λ xs => merge_sort(key, xs), λ xs => if xs.len() < 2 { 0 } else { xs.len() }, xs) <= xs.len() * xs.len().log2_up() {
+theorem merge_sort_calls<A, K: Compare>(key: A → K, xs: List<A>):
+    Recursion::work(merge_sort::calls(key), λ xs => merge_sort(key, xs), λ xs => if xs.len() < 2 { 0 } else { xs.len() }, xs) <= xs.len() * xs.len().log2_up()
+{
     apply Recursion::work_le(merge_sort::calls(key), _, _, λ xs => xs.len() * xs.len().log2_up(), λ _ => 0 = 0);
     ?start := Refl();
     ?step := λ xs _ => {
         rw(merge_sort::calls);
-        if few: _ { ⟨by omega, Refl()⟩ } else {
+        if few: _ {
+            ⟨by omega, Refl()⟩
+        } else {
             let a := xs.take(xs.len() / 2).len();
             let b := xs.drop(xs.len() / 2).len();
             have level := Nat::halves_log2_up(n = xs.len(), a = a, b = b, by omega, by omega, by omega, by omega);
-            have both_halves: xs.len() + (a * a.log2_up() + (b * b.log2_up() + 0)) <= xs.len() * xs.len().log2_up() := by omega;
+            have both_halves: xs.len() + (a * a.log2_up() + (b * b.log2_up() + 0)) <= xs.len() * xs.len().log2_up() :=
+                by omega;
             ⟨both_halves, ⟨Refl(), ⟨Refl(), Refl()⟩⟩⟩
         }
     };

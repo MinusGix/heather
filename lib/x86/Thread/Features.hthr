@@ -16,7 +16,7 @@ record Switches {
     paging: Paging,
     xcr0: Xcr0,
     // Where SYSCALL goes on.
-    entry: Bits(64)
+    entry: Bits(64),
 }
 
 namespace Regs {
@@ -33,7 +33,9 @@ namespace Switches {
 
     // The kernel has switched SYSCALL on, and it goes on at an address that fits. It doesn't use FRED, with
     // which SYSCALL also writes to a stack of the kernel.
-    fn calls(s: Switches) → Bool { s.paging.efer.sce && (! s.paging.cr4.fred) && Address::canonicalAt(s.paging.cr4.linearBits(), s.entry) }
+    fn calls(s: Switches) → Bool {
+        s.paging.efer.sce && (! s.paging.cr4.fred) && Address::canonicalAt(s.paging.cr4.linearBits(), s.entry)
+    }
 }
 
 // The processor has all of these features.
@@ -46,7 +48,13 @@ record Offers(features: List<Feature>, cpu: CpuModel, s: Switches) {
     has: cpu.HasAll(features),
     sse: features.contains(Feature::sse2) → s.sse(),
     avx: features.contains(Feature::avx) → s.avx(),
-    calls: features.contains(Feature::syscall) → s.calls()
+    calls: features.contains(Feature::syscall) → s.calls(),
 }
 
-theorem Offers::fewer(some, more: List<Feature>, cpu: CpuModel, s: Switches, within: (f: Feature) → some.contains(f) → more.contains(f), h: Offers(more, cpu, s)): Offers(some, cpu, s) { Offers(has = λ f in' => h.has(f, within(f, in')), sse = λ in' => h.sse(within(Feature::sse2, in')), avx = λ in' => h.avx(within(Feature::avx, in')), calls = λ in' => h.calls(within(Feature::syscall, in'))) }
+theorem Offers::fewer(
+    some, more: List<Feature>, cpu: CpuModel, s: Switches,
+    within: (f: Feature) → some.contains(f) → more.contains(f),
+    h: Offers(more, cpu, s),
+): Offers(some, cpu, s) {
+    Offers(has = λ f in' => h.has(f, within(f, in')), sse = λ in' => h.sse(within(Feature::sse2, in')), avx = λ in' => h.avx(within(Feature::avx, in')), calls = λ in' => h.calls(within(Feature::syscall, in')))
+}

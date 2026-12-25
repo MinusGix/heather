@@ -17,7 +17,7 @@ namespace Precision {
             half => Ieee::half,
             single => Ieee::single,
             double => Ieee::double,
-            bfloat16 => Ieee::bfloat16
+            bfloat16 => Ieee::bfloat16,
         }
     }
 }
@@ -26,12 +26,14 @@ namespace CompareKind {
     fn invalidOn(x: CompareKind) → FloatValue → Bool {
         match x {
             quiet => Ieee::isSignaling,
-            signaling => Ieee::isNan
+            signaling => Ieee::isNan,
         }
     }
 
     // The exceptions of comparing `a` with `b`.
-    fn raises(kind: CompareKind, t: FloatFormat, a, b: FloatValue) → List<FloatException> { if Ieee::isNan(a) || Ieee::isNan(b) { Ieee::raisedIf(kind.invalidOn(a) || kind.invalidOn(b), FloatException::invalid) } else { Ieee::raisedIf(Ieee::subnormal(t, a) || Ieee::subnormal(t, b), FloatException::denormal) } }
+    fn raises(kind: CompareKind, t: FloatFormat, a, b: FloatValue) → List<FloatException> {
+        if Ieee::isNan(a) || Ieee::isNan(b) { Ieee::raisedIf(kind.invalidOn(a) || kind.invalidOn(b), FloatException::invalid) } else { Ieee::raisedIf(Ieee::subnormal(t, a) || Ieee::subnormal(t, b), FloatException::denormal) }
+    }
 }
 
 namespace FloatCompare {
@@ -51,7 +53,7 @@ namespace FloatPredicate {
             less => q.less,
             equal => q.equal,
             greater => q.greater,
-            unordered => q.unordered
+            unordered => q.unordered,
         }
     }
 
@@ -71,5 +73,7 @@ namespace FloatOrder {
     }
 
     // Unsigned conditions test for greater and signed ones for less; both fail on a NaN.
-    fn extendedFlags(order: FloatOrder, f: Flags) → Flags { order.flags(f) with { zf = beq(order, FloatOrder::equal), of = bne(order, FloatOrder::greater), sf = beq(order, FloatOrder::equal) || beq(order, FloatOrder::unordered) } }
+    fn extendedFlags(order: FloatOrder, f: Flags) → Flags {
+        order.flags(f) with { zf = beq(order, FloatOrder::equal), of = bne(order, FloatOrder::greater), sf = beq(order, FloatOrder::equal) || beq(order, FloatOrder::unordered) }
+    }
 }

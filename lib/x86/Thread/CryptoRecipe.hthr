@@ -28,7 +28,9 @@ import x86::Thread::VecRecipe;
 import x86::Thread::VecSteps;
 
 namespace Crypto {
-    fn blocks(v: Unmasked, f: (left, right: Bits(128)) → Bits(128)) → Option<Described> { Operands::recipe(v.operands(), Shape::faultSuppression, λ _ _ left right => Lanes::zipLanes(128, f, left, right)) }
+    fn blocks(v: Unmasked, f: (left, right: Bits(128)) → Bits(128)) → Option<Described> {
+        Operands::recipe(v.operands(), Shape::faultSuppression, λ _ _ left right => Lanes::zipLanes(128, f, left, right))
+    }
 
     // `f` takes the old destination, the operand and XMM0.
     fn shaRecipe(dst: VReg, src: VecMem, f: (old, x, k: Bits(128)) → Bits(128)) → Option<Described> {
@@ -39,22 +41,30 @@ namespace Crypto {
     fn recipe(i: Crypto) → Option<Described> {
         match i {
             aes(round, v) => blocks(v, λ state key => AesRound::apply(state, round) ⊕ key),
-            aesimc(encoding, dst, src) => VecOperand::recipeAt(encoding, Length::v128, dst, dst, src, λ _ _ x => Aes::invMixColumns(x)),
-            aeskeygenassist(encoding, dst, src, roundConstant) => VecOperand::recipeAt(encoding, Length::v128, dst, dst, src, λ _ _ x => Lanes::mapLanes(64, Aes::keyWords(roundConstant), x)),
+            aesimc(encoding, dst, src) =>
+                VecOperand::recipeAt(encoding, Length::v128, dst, dst, src, λ _ _ x => Aes::invMixColumns(x)),
+            aeskeygenassist(encoding, dst, src, roundConstant) =>
+                VecOperand::recipeAt(encoding, Length::v128, dst, dst, src, λ _ _ x => Lanes::mapLanes(64, Aes::keyWords(roundConstant), x)),
             sha(op, dst, src) => shaRecipe(dst, src, λ old x k => ShaOp::apply(old, x, k, op)),
-            sha512msg(step, dst, src) => VecOperand::recipeAt(Encoding::vex, Length::v256, dst, dst, VecMem::reg(src), λ old _ x => Sha::sha512.schedule(old, x, step)),
-            sha512rnds2(dst, left, right) => VecOperand::recipeAt(Encoding::vex, Length::v256, dst, left, VecMem::reg(right), Sha::sha512.twoRounds()),
-            sm3(op, dst, left, right) => VecOperand::recipeAt(Encoding::vex, Length::v128, dst, left, right, λ old x y => Sm3Op::apply(old, x, y, op)),
+            sha512msg(step, dst, src) =>
+                VecOperand::recipeAt(Encoding::vex, Length::v256, dst, dst, VecMem::reg(src), λ old _ x => Sha::sha512.schedule(old, x, step)),
+            sha512rnds2(dst, left, right) =>
+                VecOperand::recipeAt(Encoding::vex, Length::v256, dst, left, VecMem::reg(right), Sha::sha512.twoRounds()),
+            sm3(op, dst, left, right) =>
+                VecOperand::recipeAt(Encoding::vex, Length::v128, dst, left, right, λ old x y => Sm3Op::apply(old, x, y, op)),
             sm4(op, v) => blocks(v, Words::recurrence(op.round())),
-            pclmulqdq(v, leftHalf, rightHalf) => blocks(v, λ x y => Polynomial::mul(x.lane(64, leftHalf.index()), y.lane(64, rightHalf.index()))),
-            gf2p8mulb(v) => Operands::recipe(Packed::operands(VecMem::source, Size::b8, v), Shape::faultSuppression, λ _ _ x y => Lanes::zipLanes(8, Aes::mul, x, y)),
-            gf2p8affine(input, v, constant) => Operands::recipe(Packed::operands(λ x => x, Size::b8, v), Shape::allLanesOf(Size::b64), λ _ _ xs matrices => Lanes::zipLanes(64, input.transform(constant), xs, matrices))
+            pclmulqdq(v, leftHalf, rightHalf) =>
+                blocks(v, λ x y => Polynomial::mul(x.lane(64, leftHalf.index()), y.lane(64, rightHalf.index()))),
+            gf2p8mulb(v) =>
+                Operands::recipe(Packed::operands(VecMem::source, Size::b8, v), Shape::faultSuppression, λ _ _ x y => Lanes::zipLanes(8, Aes::mul, x, y)),
+            gf2p8affine(input, v, constant) =>
+                Operands::recipe(Packed::operands(λ x => x, Size::b8, v), Shape::allLanesOf(Size::b64), λ _ _ xs matrices => Lanes::zipLanes(64, input.transform(constant), xs, matrices)),
         }
     }
 
     theorem recipe_fits(i: Crypto): Described::fit(i.recipe()) {
         match i {
-            _ => Refl()
+            _ => Refl(),
         }
     }
 }
@@ -63,13 +73,13 @@ namespace StateInstr {
     fn recipe(i: StateInstr) → Option<Described> {
         match i {
             vzeroupper => Recipe::clearUpper.told(),
-            _ => None
+            _ => None,
         }
     }
 
     theorem recipe_fits(i: StateInstr): Described::fit(i.recipe()) {
         match i {
-            _ => Refl()
+            _ => Refl(),
         }
     }
 }

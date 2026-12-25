@@ -23,12 +23,16 @@ import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
 
 namespace SimdCompare {
-    fn setZeroCarry(zf, cf: Bool) → Sem(Unit) { Registers::setFlags(λ f => f with { zf = zf, cf = cf, pf = false, af = false, sf = false, of = false }) }
+    fn setZeroCarry(zf, cf: Bool) → Sem(Unit) {
+        Registers::setFlags(λ f => f with { zf = zf, cf = cf, pf = false, af = false, sf = false, of = false })
+    }
 
     // ZF: no bit of `b` is in `a`. CF: every bit of `b` is in `a`.
     fn setTestFlags({ n: ℕ }, a, b: Bits(n)) → Sem(Unit) { setZeroCarry(beq(a & b, bv(0, n)), beq(a & b, b)) }
 
-    fn compareLanes(predicate: IntPredicate, lane: Size, v: OrMmx<Packed<Bottom>>) → Sem(Unit) { OrMmx::run(Packed::operands(Bottom::elim, lane), Shape::faultSuppression, λ _ _ a b => Lanes::zipLanes(lane.bits(), λ x y => Packed::filled(lane.bits(), IntPredicate::holds(x, y, predicate)), a, b), v) }
+    fn compareLanes(predicate: IntPredicate, lane: Size, v: OrMmx<Packed<Bottom>>) → Sem(Unit) {
+        OrMmx::run(Packed::operands(Bottom::elim, lane), Shape::faultSuppression, λ _ _ a b => Lanes::zipLanes(lane.bits(), λ x y => Packed::filled(lane.bits(), IntPredicate::holds(x, y, predicate)), a, b), v)
+    }
 
     fn run(x: SimdCompare) → Sem(Unit) {
         match x {
@@ -46,13 +50,14 @@ namespace SimdCompare {
                 let pair <- VecOperand::readPair(Shape::whole(Encoding::vex, length.length(), lane.size()), left, right.source());
                 setTestFlags(Packed::signBits(lane.bits(), pair.fst), Packed::signBits(lane.bits(), pair.snd))
             },
-            vpconflict(lane, v) => Operands::run(Unary::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ _ _ _ x => Packed::conflicts(lane.bits(), x)),
+            vpconflict(lane, v) =>
+                Operands::run(Unary::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ _ _ _ x => Packed::conflicts(lane.bits(), x)),
             vp2intersect(lane, length, pair, left, right) => {
                 let pair' <- VecOperand::readPair(Shape::whole(Encoding::evex, length, lane.size()), left, right);
                 <- VecMemory::writeMask(KReg(number = pair.append(bv(0, 1))), Packed::occursIn(lane.bits(), pair'.fst, pair'.snd));
                 VecMemory::writeMask(KReg(number = pair.append(bv(1, 1))), Packed::occursIn(lane.bits(), pair'.snd, pair'.fst))
             },
-            pcmpstr(encoding, left, right, control) => control.run(encoding, left, right)
+            pcmpstr(encoding, left, right, control) => control.run(encoding, left, right),
         }
     }
 }

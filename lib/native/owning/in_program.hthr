@@ -13,11 +13,21 @@ namespace Native {
                     branch(_, _, _, _, _) with (yes, no) => yes && no,
                     block(_, _, _, _, _) with (first, then) => first && then,
                     repeat(_, _, _, _, _) with (body) => body,
-                    call(_, _, f, _, _) => q(f).is_some()
+                    call(_, _, f, _, _) => q(f).is_some(),
                 }
             }
 
-            theorem goes_in(q: Program, D, E: Does, same_: (f: Native::Routine) → q(f).is_some() → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → E(f, v, x), outs: Ways, ts: Scope, c: Code(outs, ts)): calls_in(q, outs, ts, c) → (e: Env(ts)) → (r: Left(outs)) → Native::Goes(D, outs, ts, c)(e, r) → Native::Goes(E, outs, ts, c)(e, r) {
+            theorem goes_in(
+                q: Program, D, E: Does,
+                same_: (f: Native::Routine) → q(f).is_some() → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → E(f, v, x),
+                outs: Ways, ts: Scope, c: Code(outs, ts),
+            ):
+                calls_in(q, outs, ts, c)
+                    → (e: Env(ts))
+                    → (r: Left(outs))
+                    → Native::Goes(D, outs, ts, c)(e, r)
+                    → Native::Goes(E, outs, ts, c)(e, r)
+            {
                 match c {
                     jump(_, _, _, _, _) => λ _ e r h => h,
                     set(outs, ts, o, xs, _) with (rest) => λ all e r h => (h.fst, rest(all, _, r, h.snd)),
@@ -29,27 +39,39 @@ namespace Native {
                         let b := and_both(_, _, all);
                         ⟨h.witness, (first(b.fst, e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, λ v => then(b.snd, push_vals(us)(ts, e, v), r))(h.proof.snd))⟩
                     },
-                    repeat(outs, ts, us, _, _) with (body) => λ all e r h => rounds_same(_, _, λ s x => body(all, push_vals(us)(ts, e, s), x), _, r, h),
-                    call(outs, ts, f, xs, ls) => λ all e r h => ⟨h.witness, (same_(f, all, _, h.witness, h.proof.fst), h.proof.snd)⟩
+                    repeat(outs, ts, us, _, _) with (body) =>
+                        λ all e r h => rounds_same(_, _, λ s x => body(all, push_vals(us)(ts, e, s), x), _, r, h),
+                    call(outs, ts, f, xs, ls) =>
+                        λ all e r h => ⟨h.witness, (same_(f, all, _, h.witness, h.proof.fst), h.proof.snd)⟩,
                 }
             }
 
             // `p` has all routines of `q`, and these call only each other.
-            fn In_program(q, p: Program) → Sort { (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → q(f) = Some(c) → (p(f) = Some(c)) × calls_in(q, f.ways, Table::of_list(f.params), c) }
+            fn In_program(q, p: Program) → Sort {
+                (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) → q(f) = Some(c) → (p(f) = Some(c)) × calls_in(q, f.ways, Table::of_list(f.params), c)
+            }
 
-            theorem runs_in(q, p: Program, all: In_program(q, p), depth: ℕ): (f: Native::Routine) → q(f).is_some() → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsTo(q, depth)(f, v, x) → RunsTo(p, depth)(f, v, x) {
+            theorem runs_in(q, p: Program, all: In_program(q, p), depth: ℕ):
+                (f: Native::Routine)
+                    → q(f).is_some()
+                    → (v: Vals(f.params))
+                    → (x: Left(f.ways))
+                    → RunsTo(q, depth)(f, v, x)
+                    → RunsTo(p, depth)(f, v, x)
+            {
                 match depth {
                     0 => λ _ _ _ _ no => no,
                     d + 1 with (ih) => λ f there v x => {
                         have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → q(f) = b → RunsOnce(RunsTo(q, d), f, b, v, x) → RunsOnce(RunsTo(p, d), f, p(f), v, x) := λ b => match b {
-                            None => λ is _ => impossible_tf(there.symm.trans(mapped(λ(o: Option<Code(f.ways, Table::of_list(f.params))>) => o.is_some(), is))),
+                            None =>
+                                λ is _ => impossible_tf(there.symm.trans(mapped(λ(o: Option<Code(f.ways, Table::of_list(f.params))>) => o.is_some(), is))),
                             Some(c) => λ is h => {
                                 let a := all(f, c, is);
                                 carry(λ(b: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnce(RunsTo(p, d), f, b, v, x), _, _, a.fst.symm, goes_in(q, RunsTo(q, d), RunsTo(p, d), ih, f.ways, Table::of_list(f.params), c)(a.snd, start(f.params, v), x, h))
-                            }
+                            },
                         };
                         by_side(q(f), Refl())
-                    }
+                    },
                 }
             }
 
@@ -58,19 +80,27 @@ namespace Native {
                     [] => λ x _ _ => false_elim(x),
                     [us, ..outs] with (ih) => λ x y => match x {
                         Inl(v) => match y {
-                            Inl(w) => λ is => mapped(λ(v: Vals(us)) => Inl(v), listed_inj(us)(v, w, mapped(λ(p: ℕ × List<Value>) => p.snd, is))),
-                            Inr(_) => λ no => false_elim(zero_ne_succ(_, mapped(λ(p: ℕ × List<Value>) => p.fst, no)))
+                            Inl(w) =>
+                                λ is => mapped(λ(v: Vals(us)) => Inl(v), listed_inj(us)(v, w, mapped(λ(p: ℕ × List<Value>) => p.snd, is))),
+                            Inr(_) => λ no => false_elim(zero_ne_succ(_, mapped(λ(p: ℕ × List<Value>) => p.fst, no))),
                         },
                         Inr(x) => match y {
-                            Inl(_) => λ no => false_elim(zero_ne_succ(_, (mapped(λ(p: ℕ × List<Value>) => p.fst, no)).symm)),
-                            Inr(y) => λ is => mapped(λ(x: Left(outs)) => Inr(x), ih(x, y, Native::both_same(succ_inj(_, _, mapped(λ(p: ℕ × List<Value>) => p.fst, is)), mapped(λ(p: ℕ × List<Value>) => p.snd, is))))
-                        }
-                    }
+                            Inl(_) =>
+                                λ no => false_elim(zero_ne_succ(_, mapped(λ(p: ℕ × List<Value>) => p.fst, no).symm)),
+                            Inr(y) =>
+                                λ is => mapped(λ(x: Left(outs)) => Inr(x), ih(x, y, Native::both_same(succ_inj(_, _, mapped(λ(p: ℕ × List<Value>) => p.fst, is)), mapped(λ(p: ℕ × List<Value>) => p.snd, is)))),
+                        },
+                    },
                 }
             }
 
             // From lists of values to the arguments and the result.
-            theorem does_this(D: Does, f: Native::Routine, v: Vals(f.params), y: Left(f.ways), { vs, ys: List<Value> }, { way: ℕ }, h: Does_so(D, f, vs, way, ys), in_: listed(f.params)(v) = vs, out: returned(f.ways)(y) = (way, ys)): D(f, v, y) {
+            theorem does_this(
+                D: Does, f: Native::Routine, v: Vals(f.params), y: Left(f.ways), { vs, ys: List<Value> }, { way: ℕ },
+                h: Does_so(D, f, vs, way, ys),
+                in_: listed(f.params)(v) = vs,
+                out: returned(f.ways)(y) = (way, ys),
+            ): D(f, v, y) {
                 let a := h.proof.proof;
                 have v_is: h.witness = v := listed_inj(f.params)(h.witness, v, a.fst.fst.trans(in_.symm));
                 have y_is: h.proof.witness = y := returned_inj(f.ways)(h.proof.witness, y, a.fst.snd.trans(out.symm));

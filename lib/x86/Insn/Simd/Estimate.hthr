@@ -25,14 +25,14 @@ import x86::Std::List::{ List::zip };
 
 inductive Accuracy {
     coarse,
-    fine(precision: Precision)
+    fine(precision: Precision),
 }
 
 namespace Accuracy {
     fn precision(x: Accuracy) → Precision {
         match x {
             coarse => Precision::single,
-            fine(p) => p
+            fine(p) => p,
         }
     }
 
@@ -42,7 +42,7 @@ namespace Accuracy {
             coarse => 6,
             fine(half) => 9,
             fine(bfloat16) => 65,
-            fine(_) => 1
+            fine(_) => 1,
         }
     }
 
@@ -51,7 +51,7 @@ namespace Accuracy {
         match z {
             coarse => ble(x, y),
             fine(half) => ble(x, y),
-            fine(_) => blt(x, y)
+            fine(_) => blt(x, y),
         }
     }
 }
@@ -61,7 +61,7 @@ namespace EstimateOp {
     fn root(x: EstimateOp) → ℕ {
         match x {
             rcp => 1,
-            rsqrt => 2
+            rsqrt => 2,
         }
     }
 
@@ -72,17 +72,18 @@ namespace EstimateOp {
             (rcp, fine(bfloat16)) => ChipResult::rcpBf16,
             (rsqrt, fine(bfloat16)) => ChipResult::rsqrtBf16,
             (rcp, fine(_)) => ChipResult::rcp14,
-            (rsqrt, fine(_)) => ChipResult::rsqrt14
+            (rsqrt, fine(_)) => ChipResult::rsqrt14,
         }
     }
 
     // The true result; a root is rounded down to a whole unit.
     fn exact(t: FloatFormat, y: EstimateOp, v: FloatValue) → ExactResult {
         match (y, v) {
-            (rsqrt, finite(false, u)) => if beq(u, 0) { ExactResult::infinite(false) } else { ExactResult::ratio(false, (pow(Ieee::one(t), 3) / u).sqrt(), 1) },
+            (rsqrt, finite(false, u)) =>
+                if beq(u, 0) { ExactResult::infinite(false) } else { ExactResult::ratio(false, (pow(Ieee::one(t), 3) / u).sqrt(), 1) },
             (rsqrt, finite(true, u)) => if beq(u, 0) { ExactResult::infinite(true) } else { ExactResult::invalid },
             (rsqrt, infinity(true)) => ExactResult::invalid,
-            (_, _) => Ieee::div(t, FloatValue::finite(false, Ieee::one(t)), v)
+            (_, _) => Ieee::div(t, FloatValue::finite(false, Ieee::one(t)), v),
         }
     }
 }
@@ -97,8 +98,9 @@ namespace Estimate {
             {
                 let high := pow(pow(2, 14) + a.error(), root) * pow(Ieee::one(t), root + 1);
                 match result {
-                    finite(_, v) => if ble(Ieee::smallestNormal(t), v) { Accuracy::within(low, product(v), a) && Accuracy::within(product(v), high, a) } else if c.flushToZero { beq(v, 0) && blt(low, product(Ieee::smallestNormal(t))) } else { Accuracy::within(low, product(v + 1), a) && Accuracy::within(product(v - 1), high, a) },
-                    _ => false
+                    finite(_, v) =>
+                        if ble(Ieee::smallestNormal(t), v) { Accuracy::within(low, product(v), a) && Accuracy::within(product(v), high, a) } else if c.flushToZero { beq(v, 0) && blt(low, product(Ieee::smallestNormal(t))) } else { Accuracy::within(low, product(v + 1), a) && Accuracy::within(product(v - 1), high, a) },
+                    _ => false,
                 }
             }
         }
@@ -110,7 +112,7 @@ namespace Accuracy {
     fn exactOn(root, u: ℕ, z: Accuracy) → Bool {
         match z {
             coarse => false,
-            fine(p) => beq(u, pow(2, u.log2())) && beq((u.log2() + Ieee::one(p.format()).log2()) % root, 0)
+            fine(p) => beq(u, pow(2, u.log2())) && beq((u.log2() + Ieee::one(p.format()).log2()) % root, 0),
         }
     }
 
@@ -119,23 +121,30 @@ namespace Accuracy {
         match x {
             coarse => Sem::pure(Mxcsr::flushing),
             fine(bfloat16) => Sem::pure(Mxcsr::flushing),
-            fine(half) => { Sem::pure(if (<- Sem::shows(Choice::halfEstimateFlushes)) { Mxcsr::flushing } else { Mxcsr::initial }) },
-            fine(_) => { Sem::pure(Rounding::apply((<- Sem::regs).mxcsr, Rounding::static(RoundMode::nearest))) }
+            fine(half) =>
+                { Sem::pure(if (<- Sem::shows(Choice::halfEstimateFlushes)) { Mxcsr::flushing } else { Mxcsr::initial }) },
+            fine(_) => { Sem::pure(Rounding::apply((<- Sem::regs).mxcsr, Rounding::static(RoundMode::nearest))) },
         }
     }
 }
 
 namespace Estimate {
-    fn estimate(op: EstimateOp, a: Accuracy, c: Mxcsr, x: Bits(a.precision().format().width())) → Sem(Bits(a.precision().format().width())) {
+    fn estimate(
+        op: EstimateOp,
+        a: Accuracy,
+        c: Mxcsr,
+        x: Bits(a.precision().format().width()),
+    ) → Sem(Bits(a.precision().format().width())) {
         let t := a.precision().format();
         {
             let best := Ieee::unary(t, c, EstimateOp::exact(t, op), x).value;
             match Ieee::unpack(t, c, x) {
                 finite(s, u) => match Ieee::unpack(t, c, best) {
-                    finite(_, _) => { if (<- Sem::usuallyIf(Choice::estimateOnlyBounded, true, Accuracy::exactOn(op.root(), u, a))) { Sem::pure(best) } else { Sem::boundedResult(op.result(a), [x.toNat(), if c.flushToZero { 1 } else { 0 }], λ y => beq(y.msb(), s) && withinError(t, c, a, op.root(), u, Ieee::unpack(t, Mxcsr::initial, y)), best) } },
-                    _ => Sem::pure(best)
+                    finite(_, _) =>
+                        { if (<- Sem::usuallyIf(Choice::estimateOnlyBounded, true, Accuracy::exactOn(op.root(), u, a))) { Sem::pure(best) } else { Sem::boundedResult(op.result(a), [x.toNat(), if c.flushToZero { 1 } else { 0 }], λ y => beq(y.msb(), s) && withinError(t, c, a, op.root(), u, Ieee::unpack(t, Mxcsr::initial, y)), best) } },
+                    _ => Sem::pure(best),
                 },
-                _ => Sem::pure(best)
+                _ => Sem::pure(best),
             }
         }
     }

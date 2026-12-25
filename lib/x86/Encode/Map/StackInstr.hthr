@@ -40,17 +40,23 @@ import x86::Encode::GeneralField::{ GeneralField::registerPair };
 namespace StackInstr {
     fn stackForms(x: StackInstr) → List<Form> {
         match x {
-            push(sz, reg(src)) => Form::op(0x50, [], [Field::stackOpSize(sz), Field::opcodeReg(src)]) ++ Form::op(0xFF, [When::digit(6)], [Field::stackOpSize(sz), Field::rmSource(RegMemImm::reg(src))]),
-            push(sz, imm(src)) => Form::op(0x6A, [], [Field::stackOpSize(sz), Field::signedImm8(sz.size(), src)]) ++ Form::op(0x68, [], [Field::stackOpSize(sz), Field::imm(sz.size(), src)]),
+            push(sz, reg(src)) =>
+                Form::op(0x50, [], [Field::stackOpSize(sz), Field::opcodeReg(src)]) ++ Form::op(0xFF, [When::digit(6)], [Field::stackOpSize(sz), Field::rmSource(RegMemImm::reg(src))]),
+            push(sz, imm(src)) =>
+                Form::op(0x6A, [], [Field::stackOpSize(sz), Field::signedImm8(sz.size(), src)]) ++ Form::op(0x68, [], [Field::stackOpSize(sz), Field::imm(sz.size(), src)]),
             push(sz, src) => Form::op(0xFF, [When::digit(6)], [Field::stackOpSize(sz), Field::rmSource(src)]),
-            pop(sz, reg(dst)) => Form::op(0x58, [], [Field::stackOpSize(sz), Field::opcodeReg(dst)]) ++ Form::op(0x8F, [When::digit(0)], [Field::stackOpSize(sz), Field::rm(RegMem::reg(dst))]),
+            pop(sz, reg(dst)) =>
+                Form::op(0x58, [], [Field::stackOpSize(sz), Field::opcodeReg(dst)]) ++ Form::op(0x8F, [When::digit(0)], [Field::stackOpSize(sz), Field::rm(RegMem::reg(dst))]),
             pop(sz, dst) => Form::op(0x8F, [When::digit(0)], [Field::stackOpSize(sz), Field::rm(dst)]),
-            push2(first, second) => Form::map4(0x04FF, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(6)], [GeneralField::registerPair(first, second)]),
-            pop2(first, second) => Form::map4(0x048F, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(0)], [GeneralField::registerPair(first, second), Field::require(bne(first, second))]),
+            push2(first, second) =>
+                Form::map4(0x04FF, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(6)], [GeneralField::registerPair(first, second)]),
+            pop2(first, second) =>
+                Form::map4(0x048F, [When::mandatory(MandatoryPrefix::np), When::register, When::digit(0)], [GeneralField::registerPair(first, second), Field::require(bne(first, second))]),
             pusha(sz) => Form::op(0x60, [When::not64], [Field::opSize16or32(sz)]),
             popa(sz) => Form::op(0x61, [When::not64], [Field::opSize16or32(sz)]),
-            enter(sz, frameSize, level) => Form::op(0xC8, [], [Field::stackOpSize(sz), Field::unsigned(frameSize), Field::imm8(level)]),
-            leave(sz) => Form::op(0xC9, [], [Field::stackOpSize(sz)])
+            enter(sz, frameSize, level) =>
+                Form::op(0xC8, [], [Field::stackOpSize(sz), Field::unsigned(frameSize), Field::imm8(level)]),
+            leave(sz) => Form::op(0xC9, [], [Field::stackOpSize(sz)]),
         }
     }
 }

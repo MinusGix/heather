@@ -9,7 +9,9 @@ namespace Nat({ a, b: Nat }) {
 
     fn eq_again(p: a = b) → a = b { le_antisym(a, b, at_most(p), at_least(p)) }
 
-    theorem eq_again_same(p, q: a = b): eq_again(p) = eq_again(q) { by rw(le_unique(a, b, at_most(p), at_most(q)), le_unique(b, a, at_least(p), at_least(q))) }
+    theorem eq_again_same(p, q: a = b): eq_again(p) = eq_again(q) {
+        by rw(le_unique(a, b, at_most(p), at_most(q)), le_unique(b, a, at_least(p), at_least(q)))
+    }
 }
 
 fn undone<A>({ x, y, z: A }, p: x = y, q: x = z) → y = z { J(λ y _ => y = z, q, p) }
@@ -18,10 +20,11 @@ theorem undone_self<A>({ x, y: A }, p: x = y): undone(p, p) = Refl(y) { J(λ y p
 
 theorem Nat::eq_unique({ a, b: ℕ }, p, q: a = b): p = q {
     let first := Nat::eq_again(Refl(a));
-    have one: ∀ p: a = b, undone(first, Nat::eq_again(p)) = p := λ p => J(λ b p => undone(first, Nat::eq_again(p)) = p, undone_self(first), p);
+    have one: ∀ p: a = b, undone(first, Nat::eq_again(p)) = p :=
+        λ p => J(λ b p => undone(first, Nat::eq_again(p)) = p, undone_self(first), p);
     calc {
         p = undone(first, Nat::eq_again(p)) := by rw(one(p)),
-        = undone(first, Nat::eq_again(q)) := by rw(Nat::eq_again_same(p, q)),
-        = q := one(q),
+        _ = undone(first, Nat::eq_again(q)) := by rw(Nat::eq_again_same(p, q)),
+        _ = q := one(q),
     }
 }

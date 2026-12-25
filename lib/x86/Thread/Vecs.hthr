@@ -28,7 +28,7 @@ inductive Xmm {
     x12,
     x13,
     x14,
-    x15
+    x15,
 }
 
 namespace Xmm {
@@ -49,7 +49,7 @@ namespace Xmm {
             x12 => 12,
             x13 => 13,
             x14 => 14,
-            x15 => 15
+            x15 => 15,
         }
     }
 
@@ -74,7 +74,7 @@ namespace Xmm {
             13 => Some(x13),
             14 => Some(x14),
             15 => Some(x15),
-            _ => None
+            _ => None,
         }
     }
 
@@ -83,7 +83,7 @@ namespace Xmm {
     fn Is(o: Option<Xmm>, n: ℕ) → Sort {
         match o {
             Some(x) => x.number() = n,
-            None => Unit
+            None => Unit,
         }
     }
 
@@ -105,19 +105,23 @@ namespace Xmm {
             13 => Refl(),
             14 => Refl(),
             15 => Refl(),
-            _ => ()
+            _ => (),
         }
     }
 
-    theorem number_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.number() = r.toNat() { eq_subst_r(λ(o: Option<Xmm>) => Is(o, r.toNat()), h, at_is(r.toNat())) }
+    theorem number_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.number() = r.toNat() {
+        eq_subst_r(λ(o: Option<Xmm>) => Is(o, r.toNat()), h, at_is(r.toNat()))
+    }
 
-    theorem reg_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.reg() = r { map_eq(λ(n: ℕ) => bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::ofNat_toNat(r)) }
+    theorem reg_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.reg() = r {
+        map_eq(λ(n: ℕ) => bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::ofNat_toNat(r))
+    }
 
     theorem reg_eq(k, x: Xmm): beq(k.reg(), x.reg()) = beq(k.number(), x.number()) {
         match x {
             _ => match k {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         }
     }
 }
@@ -126,21 +130,21 @@ namespace Xmm {
 // is the value that another one wrote, and not a part of a sum of parts.
 inductive Ymm {
     whole(x: Bits(256)),
-    halves(low, high: Bits(128))
+    halves(low, high: Bits(128)),
 }
 
 namespace Ymm {
     fn bits(y: Ymm) → Bits(256) {
         match y {
             whole(x) => x,
-            halves(low, high) => high.append(low)
+            halves(low, high) => high.append(low),
         }
     }
 
     fn of<A>(y: Ymm, whole': Bits(256) → A, halves': Bits(128) → Bits(128) → A) → A {
         match y {
             whole(x) => whole'(x),
-            halves(low, high) => halves'(low, high)
+            halves(low, high) => halves'(low, high),
         }
     }
 
@@ -150,9 +154,15 @@ namespace Ymm {
     fn high(y: Ymm) → Bits(128) { y.of(λ x => x.slice(128, 128), λ _ high => high) }
 
     // With any function in the place of `Bits::slice`, the kernel need not look at bits.
-    theorem of_whole<A>(x: Bits(256), whole': Bits(256) → A, halves': Bits(128) → Bits(128) → A): whole(x).of(whole', halves') = whole'(x) { Refl() }
+    theorem of_whole<A>(
+        x: Bits(256), whole': Bits(256) → A, halves': Bits(128) → Bits(128) → A,
+    ): whole(x).of(whole', halves') = whole'(x) {
+        Refl()
+    }
 
-    theorem high_whole(x: Bits(256)): whole(x).high() = x.slice(128, 128) { of_whole(x, λ x => x.slice(128, 128), λ _ high => high) }
+    theorem high_whole(x: Bits(256)): whole(x).high() = x.slice(128, 128) {
+        of_whole(x, λ x => x.slice(128, 128), λ _ high => high)
+    }
 }
 
 record Vecs {
@@ -171,7 +181,7 @@ record Vecs {
     y12: Ymm,
     y13: Ymm,
     y14: Ymm,
-    y15: Ymm
+    y15: Ymm,
 }
 
 namespace Vecs {
@@ -192,7 +202,7 @@ namespace Vecs {
             x12 => v.y12,
             x13 => v.y13,
             x14 => v.y14,
-            x15 => v.y15
+            x15 => v.y15,
         }
     }
 
@@ -213,15 +223,17 @@ namespace Vecs {
             x12 => v with { y12 = y },
             x13 => v with { y13 = y },
             x14 => v with { y14 = y },
-            x15 => v with { y15 = y }
+            x15 => v with { y15 = y },
         }
     }
 
-    theorem get_set(v: Vecs, x: Xmm, y: Ymm, k: Xmm): v.set(x, y).get(k) = (if beq(k.number(), x.number()) { y } else { v.get(k) }) {
+    theorem get_set(v: Vecs, x: Xmm, y: Ymm, k: Xmm):
+        v.set(x, y).get(k) = (if beq(k.number(), x.number()) { y } else { v.get(k) })
+    {
         match x {
             _ => match k {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         }
     }
 
@@ -232,15 +244,18 @@ namespace Vecs {
 
 // The registers side by side. It is not a record, so a `match` on it computes it.
 inductive VecState {
-    mk(y0, y1, y2, y3, y4, y5, y6, y7, y8, y9, y10, y11, y12, y13, y14, y15: Ymm)
+    mk(y0, y1, y2, y3, y4, y5, y6, y7, y8, y9, y10, y11, y12, y13, y14, y15: Ymm),
 }
 
 namespace VecState {
-    fn of(v: Vecs) → VecState { VecState::mk(v.y0, v.y1, v.y2, v.y3, v.y4, v.y5, v.y6, v.y7, v.y8, v.y9, v.y10, v.y11, v.y12, v.y13, v.y14, v.y15) }
+    fn of(v: Vecs) → VecState {
+        VecState::mk(v.y0, v.y1, v.y2, v.y3, v.y4, v.y5, v.y6, v.y7, v.y8, v.y9, v.y10, v.y11, v.y12, v.y13, v.y14, v.y15)
+    }
 
     fn vecs(s: VecState) → Vecs {
         match s {
-            VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y15') => Vecs::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y15')
+            VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y15') =>
+                Vecs::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y15'),
         }
     }
 
@@ -262,8 +277,8 @@ namespace VecState {
                 x12 => y12',
                 x13 => y13',
                 x14 => y14',
-                x15 => y15'
-            }
+                x15 => y15',
+            },
         }
     }
 
@@ -285,24 +300,24 @@ namespace VecState {
                 x12 => VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y, y13', y14', y15'),
                 x13 => VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y, y14', y15'),
                 x14 => VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y, y15'),
-                x15 => VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y)
-            }
+                x15 => VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y),
+            },
         }
     }
 
     theorem get_of(s: VecState, x: Xmm): s.get(x) = s.vecs().get(x) {
         match s {
             VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y15') => match x {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         }
     }
 
     theorem set_of(s: VecState, x: Xmm, y: Ymm): s.set(x, y).vecs() = s.vecs().set(x, y) {
         match s {
             VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y15') => match x {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         }
     }
 }

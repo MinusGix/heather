@@ -13,14 +13,14 @@ struct Names {
     unit: ℕ,
     letter: ℕ,
     times: ℕ,
-    by_solving: ℕ
+    by_solving: ℕ,
 }
 
 // ## a * (1 * b) = b * a
 
 struct Read {
     word: Expr,
-    letters: List<ℕ>
+    letters: List<ℕ>,
 }
 
 fn place(letters: List<ℕ>, h: ℕ) → Option<ℕ> {
@@ -28,7 +28,7 @@ fn place(letters: List<ℕ>, h: ℕ) → Option<ℕ> {
         [] => None,
         [l, ..rest] with (later) => choose(same(l, h), Some(0), match later {
             Some(i) => Some(Succ(i)),
-            None => None
+            None => None,
         }),
     }
 }
@@ -46,12 +46,16 @@ fn read(k: Names, fuel, h: ℕ, letters: List<ℕ>) → Tac<Read> {
         0 => fail<Read>(BinderLimit),
         _ + 1 with (next) => Ask<Read>(View(h), λ v => match v {
             HGlobal(name, args) => choose(same(name, k.one), Pure(Read::mk(Global(k.unit), letters)),
-                choose(same(name, k.mul), match args {
-                    // The type, the instance and the two factors. Another number of arguments is a mistake that only a test finds.
-                    [_, _, a, b] => bind(next(a, letters), λ x => bind(next(b, x.letters), λ y =>
-                        Pure(Read::mk(App(App(Global(k.times), x.word), y.word), y.letters)))),
-                    _ => fail<Read>(InvalidType),
-                }, Pure(read_letter(k, h, letters)))),
+                choose(
+                    same(name, k.mul),
+                    match args {
+                        // The type, the instance and the two factors. Another number of arguments is a mistake that only a test finds.
+                        [_, _, a, b] => bind(next(a, letters), λ x => bind(next(b, x.letters), λ y =>
+                            Pure(Read::mk(App(App(Global(k.times), x.word), y.word), y.letters)))),
+                        _ => fail<Read>(InvalidType),
+                    },
+                    Pure(read_letter(k, h, letters)),
+                )),
             _ => Pure(read_letter(k, h, letters)),
         }),
     }
@@ -61,7 +65,7 @@ fn monoid(k: Names, left, right: ℕ) → Tac<Expr> {
     bind(read(k, 100, left, []), λ x => bind(
         read(k, 100, right, x.letters), λ y =>
         // The letters' values and the type are left for the elaborator to find.
-        Pure(App(App(App(App(Global(k.by_solving), Blank), x.word), y.word), Blank))
+        Pure(App(App(App(App(Global(k.by_solving), Blank), x.word), y.word), Blank)),
     ))
 }
 
@@ -75,7 +79,7 @@ fn from_facts(facts: List<ℕ>, target: ℕ, otherwise: Tac<Expr>) → Tac<Expr>
             None => others,
             Some(ty) => Ask<Expr>(MatchConclusion(ty, target), λ fits => match fits {
                 Some(_) => Pure(Hd(fact)),
-                None => others
+                None => others,
             }),
         }),
     }

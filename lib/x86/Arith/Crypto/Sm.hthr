@@ -63,11 +63,12 @@ namespace Sm3 {
     // The last new word depends on the first. `p1` is linear, so `msg2` can add that term later.
     fn schedule(old, left, right: Bits(128), u: ScheduleStep) → Bits(128) {
         match u {
-            msg1 => Lanes::mapLanes(32, p1, old ⊕ right ⊕ Lanes::mapLanes(32, Words::rotateLeft(15), Lanes::setLanes(left, [(3, bv(0, 32))]))),
+            msg1 =>
+                Lanes::mapLanes(32, p1, old ⊕ right ⊕ Lanes::mapLanes(32, Words::rotateLeft(15), Lanes::setLanes(left, [(3, bv(0, 32))]))),
             msg2 => {
                 let x := old ⊕ right ⊕ Lanes::mapLanes(32, Words::rotateLeft(7), left);
                 x ⊕ Lanes::setLanes(bv(0, 128), [(3, p1(Words::rotateLeft(15, x.lane(32, 0))))])
-            }
+            },
         }
     }
 }
@@ -76,7 +77,7 @@ namespace Sm3Op {
     fn apply(old, left, right: Bits(128), u: Sm3Op) → Bits(128) {
         match u {
             msg(step) => Sm3::schedule(old, left, right, step),
-            rnds2(pair) => Sm3::twoRounds(2 * pair.toNat(), old, left, right)
+            rnds2(pair) => Sm3::twoRounds(2 * pair.toNat(), old, left, right),
         }
     }
 }
@@ -95,7 +96,7 @@ namespace Sm4Op {
     fn rotations(x: Sm4Op) → List<ℕ> {
         match x {
             key4 => [0, 13, 23],
-            rnds4 => [0, 2, 10, 18, 24]
+            rnds4 => [0, 2, 10, 18, 24],
         }
     }
 

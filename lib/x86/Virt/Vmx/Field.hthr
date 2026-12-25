@@ -27,7 +27,9 @@ import x86::Virt::Vmx::Format;
 import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
-    fn hold(x: VmxRoot, address: PAddr, v: Vmcs) → VmxRoot { x with { active = [(address, v), ..List::filter(λ y => bne(y.fst, address), x.active)] } }
+    fn hold(x: VmxRoot, address: PAddr, v: Vmcs) → VmxRoot {
+        x with { active = [(address, v), ..List::filter(λ y => bne(y.fst, address), x.active)] }
+    }
 
     fn vmSucceed → Sem(Unit) { Registers::setOnlyFlag(Flag::cf, false) }
 
@@ -36,7 +38,9 @@ namespace VmxRoot {
     // The processor's own bytes of a region, from `first`.
     fn occupyFrom(a: PAddr, first: ℕ) → Sem(Unit) { Virt::occupy(a + first, (<- Sem::cpu).vmx.regionBytes() - first) }
 
-    fn image(a: PAddr) → Sem(VmcsImage) { Sem::pure(Bits::zext(32704, (<- Virt::loadPhysical(8 * ((<- Sem::cpu).vmx.regionBytes() - 8), a + 8)))) }
+    fn image(a: PAddr) → Sem(VmcsImage) {
+        Sem::pure(Bits::zext(32704, (<- Virt::loadPhysical(8 * ((<- Sem::cpu).vmx.regionBytes() - 8), a + 8))))
+    }
 
     // Bit 31 of the region marks a shadow VMCS. Software must leave its byte alone.
     fn activate(a: PAddr) → Sem(Vmcs) {
@@ -47,30 +51,58 @@ namespace VmxRoot {
         Sem::pure(v)
     }
 
-    fn activated(x: VmxRoot, a: PAddr) → Sem(Vmcs) { Option::map(Sem::pure, List::lookup(a, x.active)).getD(activate(a)) }
+    fn activated(x: VmxRoot, a: PAddr) → Sem(Vmcs) {
+        Option::map(Sem::pure, List::lookup(a, x.active)).getD(activate(a))
+    }
 
     // An odd number names the upper half of a 64-bit field. `stray` is for an undocumented field.
-    fn withField(fail: (error: ℕ) → Sem(Unit), number: Gpr, stray: Sem(Unit), m: (field, shift: ℕ, kept: Bits(64)) → Sem(Unit)) → Sem(Unit) {
+    fn withField(
+        fail: (error: ℕ) → Sem(Unit),
+        number: Gpr,
+        stray: Sem(Unit),
+        m: (field, shift: ℕ, kept: Bits(64)) → Sem(Unit),
+    ) → Sem(Unit) {
         let e <- Privileged::readNative(number);
         let field := e.setBit(0, false).toNat();
         let s := (<- Sem::cpu).vmx;
-        if (! e.subsetOf(Vmcs::numberBits)) || (e.bit(0) && (! Vmcs::hasUpperHalf(field))) { fail(VmxError::noSuchField) } else if s.hasField(field) { m(field, if e.bit(0) { 32 } else { 0 }, s.kept(field)) } else if ! s.undocumented(e.toNat()) { fail(VmxError::noSuchField) } else {
+        if (! e.subsetOf(Vmcs::numberBits)) || (e.bit(0) && (! Vmcs::hasUpperHalf(field))) {
+            fail(VmxError::noSuchField)
+        } else if s.hasField(field) {
+            m(field, if e.bit(0) { 32 } else { 0 }, s.kept(field))
+        } else if ! s.undocumented(e.toNat()) {
+            fail(VmxError::noSuchField)
+        } else {
             <- stray;
             vmSucceed
         }
     }
 
-    fn readField(fail: (error: ℕ) → Sem(Unit), v: Vmcs, size: Size32Up, dst: RegMem(size.size()), number: Gpr) → Sem(Unit) {
+    fn readField(
+        fail: (error: ℕ) → Sem(Unit),
+        v: Vmcs,
+        size: Size32Up,
+        dst: RegMem(size.size()),
+        number: Gpr,
+    ) → Sem(Unit) {
         withField(fail, number, { dst.write((<- Sem::anyBits(size.bits()))) }, λ field shift kept => {
             <- dst.write((v.get(field) & kept).slice(shift, size.bits()));
             vmSucceed
         })
     }
 
-    fn writeField(fail: (error: ℕ) → Sem(Unit), update: Vmcs → Sem(Unit), v: Vmcs, size: Size32Up, number: Gpr, src: RegMem(size.size())) → Sem(Unit) {
+    fn writeField(
+        fail: (error: ℕ) → Sem(Unit),
+        update: Vmcs → Sem(Unit),
+        v: Vmcs,
+        size: Size32Up,
+        number: Gpr,
+        src: RegMem(size.size()),
+    ) → Sem(Unit) {
         let value := Bits::zext(64, (<- src.read()));
         withField(fail, number, Sem::pure(()), λ field shift kept => {
-            if Vmcs::reportsExit(field) && (! (<- Sem::cpu).vmx.writesExitFields()) { fail(VmxError::readOnlyField) } else {
+            if Vmcs::reportsExit(field) && (! (<- Sem::cpu).vmx.writesExitFields()) {
+                fail(VmxError::readOnlyField)
+            } else {
                 <- update(v.set(field, v.get(field).splice(shift, value) & kept));
                 vmSucceed
             }

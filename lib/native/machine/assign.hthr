@@ -33,6 +33,7 @@ import self::calling;
 
 namespace Native {
     // ## Whole flows
+
     // A plan has the shape of the code. `cs` are copies to make first.
     inductive Plan {
         go(cs: List<ℕ × Arg>),
@@ -42,18 +43,18 @@ namespace Native {
         block(want: Know, first, then: Plan),
         repeat(cs: List<ℕ × Arg>, want: Know, body: Plan),
         // For code that no plan was made for.
-        lost
+        lost,
     }
 
     struct Done {
         ok: Bool,
-        code: PlaceFlow
+        code: PlaceFlow,
     }
 
     fn run_all(is_: List<Ins>, rest: PlaceFlow) → PlaceFlow {
         match is_ {
             [] => rest,
-            [i, .._] with (more) => Native::Flow::run(Step::simple(i), more)
+            [i, .._] with (more) => Native::Flow::run(Step::simple(i), more),
         }
     }
 
@@ -62,12 +63,14 @@ namespace Native {
     fn with_know(want: Know, at_: ℕ → Know) → ℕ → Know {
         λ l => match l {
             0 => want,
-            l + 1 => at_(l)
+            l + 1 => at_(l),
         }
     }
 
     // What came first, and what comes then if it is right.
-    fn made_then(n: ℕ, m: Made, rest: Done) → Done { Done::mk(and_then(and_then(m.ok, all_ok(n, m.code)), rest.ok), run_all(m.code, rest.code)) }
+    fn made_then(n: ℕ, m: Made, rest: Done) → Done {
+        Done::mk(and_then(and_then(m.ok, all_ok(n, m.code)), rest.ok), run_all(m.code, rest.code))
+    }
 
     // `n` is how many slots there are, `conv` says how each routine is called, and `ends`
     // says for each label where the words have to be.
@@ -78,7 +81,7 @@ namespace Native {
                     let m := copies(cs)(hs);
                     made_then(n, m, Done::mk(all_in(ends(l), m.know), Native::Flow::go(l)))
                 },
-                _ => not_done
+                _ => not_done,
             },
             run(i, _) with (rest) => λ p ends hs => match p {
                 run(cs, xs, d, p) => {
@@ -96,10 +99,10 @@ namespace Native {
                         address(j, k) => {
                             let later := rest(p, ends, [(d, Arg::at_(j)), ..renewed(m.know, j, d)]);
                             made_then(n, m, Done::mk(and_then(is_reg(d), later.ok), Native::Flow::run(Step::address(d, k), later.code)))
-                        }
+                        },
                     }
                 },
-                _ => not_done
+                _ => not_done,
             },
             branch(q, _, _) with (yes, no) => λ p ends hs => match p {
                 branch(cs, xs, a, b) => {
@@ -110,7 +113,7 @@ namespace Native {
                     let two := no(b, ends, m.know);
                     made_then(n, m, Done::mk(and_then(and_then(agree(m.know, [q.left, q.right], nth_arg(xs)), and_then(is_at(x), test_ok(n, t))), and_then(one.ok, two.ok)), Native::Flow::branch(t, one.code, two.code)))
                 },
-                _ => not_done
+                _ => not_done,
             },
             block(_, _) with (first, then) => λ p ends hs => match p {
                 block(want, a, b) => {
@@ -118,7 +121,7 @@ namespace Native {
                     let two := then(b, ends, want);
                     Done::mk(and_then(one.ok, two.ok), Native::Flow::block(one.code, two.code))
                 },
-                _ => not_done
+                _ => not_done,
             },
             repeat(_) with (body) => λ p ends hs => match p {
                 repeat(cs, want, p) => {
@@ -126,27 +129,44 @@ namespace Native {
                     let round := body(p, with_know(want, ends), want);
                     made_then(n, m, Done::mk(and_then(all_in(want, m.know), round.ok), Native::Flow::repeat(round.code)))
                 },
-                _ => not_done
-            }
+                _ => not_done,
+            },
         }
     }
 
     // ## It does the same
-    // At a label where `Q` holds of the words, they are where they have to be.
-    fn Landed(ends: ℕ → Know, Q: ℕ → Mach → Sort) → ℕ → Mach → Sort { λ l t => ∃ w: Mach, Q(l)(w) × Known(ends(l), w, t) × (t.mem = w.mem) }
 
-    theorem runs_all({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, is_: List<Ins>, rest: PlaceFlow, Q: ℕ → Mach → Sort): (s: Mach) → all_ok(f.slots, is_) → AllMem(f, is_)(s) → Ends(machine(f, conv, K), rest)(Q)(after_all(is_)(s)) → Ends(machine(f, conv, K), run_all(is_, rest))(Q)(s) {
+    // At a label where `Q` holds of the words, they are where they have to be.
+    fn Landed(ends: ℕ → Know, Q: ℕ → Mach → Sort) → ℕ → Mach → Sort {
+        λ l t => ∃ w: Mach, Q(l)(w) × Known(ends(l), w, t) × (t.mem = w.mem)
+    }
+
+    theorem runs_all(
+        { own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, is_: List<Ins>, rest: PlaceFlow,
+        Q: ℕ → Mach → Sort,
+    ):
+        (s: Mach)
+            → all_ok(f.slots, is_)
+            → AllMem(f, is_)(s)
+            → Ends(machine(f, conv, K), rest)(Q)(after_all(is_)(s))
+            → Ends(machine(f, conv, K), run_all(is_, rest))(Q)(s)
+    {
         match is_ {
             [] => λ s ok mem h => h,
             [i, ..is_] with (ih) => λ s ok mem h => {
                 let b := both_true(_, _, ok);
                 ((b.fst, mem.fst), ih(_, b.snd, mem.snd, h))
-            }
+            },
         }
     }
 
     // After instructions that passed, the rest is only asked about the state after them.
-    theorem made_right({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, m: Made, rest: Done, Q: ℕ → Mach → Sort, v: Mach, s: Mach, ok: made_then(f.slots, m, rest).ok, first: m.ok → Follows_(f, m, v, s), then: rest.ok → (t: Mach) → Known(m.know, v, t) → t.mem = v.mem → Ends(machine(f, conv, K), rest.code)(Q)(t)): Ends(machine(f, conv, K), made_then(f.slots, m, rest).code)(Q)(s) {
+    theorem made_right(
+        { own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, m: Made, rest: Done, Q: ℕ → Mach → Sort,
+        v: Mach, s: Mach, ok: made_then(f.slots, m, rest).ok,
+        first: m.ok → Follows_(f, m, v, s),
+        then: rest.ok → (t: Mach) → Known(m.know, v, t) → t.mem = v.mem → Ends(machine(f, conv, K), rest.code)(Q)(t),
+    ): Ends(machine(f, conv, K), made_then(f.slots, m, rest).code)(Q)(s) {
         let b := both_true(_, _, ok);
         let c := both_true(_, _, b.fst);
         let now := first(c.fst);
@@ -154,9 +174,18 @@ namespace Native {
     }
 
     // However the words get to `Q`, the instructions do as well.
-    fn Assigned({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, c: WordFlow) → Sort(1) { (Q: ℕ → Mach → Sort) → (w: Mach) → Ends(word_machine(f, K), c)(Q)(w) → (p: Plan) → (ends: ℕ → Know) → (hs: Know) → (s: Mach) → assign(f.slots, conv, c)(p, ends, hs).ok → Known(hs, w, s) → s.mem = w.mem → Ends(machine(f, conv, K), assign(f.slots, conv, c)(p, ends, hs).code)(Landed(ends, Q))(s) }
+    fn Assigned({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, c: WordFlow) → Sort(1) {
+        (Q: ℕ → Mach → Sort) → (w: Mach) → Ends(word_machine(f, K), c)(Q)(w) → (p: Plan) → (ends: ℕ → Know) → (hs: Know) → (s: Mach) → assign(f.slots, conv, c)(p, ends, hs).ok → Known(hs, w, s) → s.mem = w.mem → Ends(machine(f, conv, K), assign(f.slots, conv, c)(p, ends, hs).code)(Landed(ends, Q))(s)
+    }
 
-    theorem asked({ own: Rights }, f: Frame(own), q: Ask, xs: List<Arg>, hs: Know, w, s: Mach, b: Bool, k: Known(hs, w, s), ok: and_then(agree(hs, [q.left, q.right], nth_arg(xs)), and_then(is_at(nth_arg(xs)(0)), test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))))), h: ask_holds(q, w) = b): test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))) × (test_holds(test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1))), s) = b) {
+    theorem asked(
+        { own: Rights }, f: Frame(own), q: Ask, xs: List<Arg>, hs: Know, w, s: Mach, b: Bool,
+        k: Known(hs, w, s),
+        ok: and_then(agree(hs, [q.left, q.right], nth_arg(xs)), and_then(is_at(nth_arg(xs)(0)), test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))))),
+        h: ask_holds(q, w) = b,
+    ):
+        test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))) × (test_holds(test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1))), s) = b)
+    {
         let o := both_true(_, _, ok);
         let c := both_true(_, _, o.snd);
         have a: Agree([q.left, q.right], nth_arg(xs), w, s) := agree_right(hs, _, _, w, s, k, o.fst);
@@ -166,25 +195,48 @@ namespace Native {
     theorem not_ok<T>(h: not_done.ok): T { impossible_ft(h) }
 
     // The rounds of a loop, once it runs.
-    theorem turns_assigned({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, a: WordFlow, round: Assigned(f, conv, K, a), Q: ℕ → Mach → Sort, p: Plan, ends: ℕ → Know, want: Know, ok: assign(f.slots, conv, a)(p, with_know(want, ends), want).ok, n: ℕ): (w, s: Mach) → Turns(Ends(word_machine(f, K), a), Q, n)(w) → Known(want, w, s) → s.mem = w.mem → Turns(Ends(machine(f, conv, K), assign(f.slots, conv, a)(p, with_know(want, ends), want).code), Landed(ends, Q), n)(s) {
+    theorem turns_assigned(
+        { own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, a: WordFlow,
+        round: Assigned(f, conv, K, a),
+        Q: ℕ → Mach → Sort, p: Plan, ends: ℕ → Know, want: Know,
+        ok: assign(f.slots, conv, a)(p, with_know(want, ends), want).ok,
+        n: ℕ,
+    ):
+        (w, s: Mach)
+            → Turns(Ends(word_machine(f, K), a), Q, n)(w)
+            → Known(want, w, s)
+            → s.mem = w.mem
+            → Turns(Ends(machine(f, conv, K), assign(f.slots, conv, a)(p, with_know(want, ends), want).code), Landed(ends, Q), n)(s)
+    {
         match n {
             0 => λ _ _ no _ _ => no,
-            n + 1 with (more) => λ w s h k mem => ends_weaken(machine(f, conv, K), _, _, _, λ l => match l {
-                0 => λ t g => more(g.witness, t, g.proof.fst, g.proof.snd.fst, g.proof.snd.snd),
-                l + 1 => λ t g => g
-            }, s, round(with_first(Turns(Ends(word_machine(f, K), a), Q, n), Q), w, h, p, with_know(want, ends), want, s, ok, k, mem))
+            n + 1 with (more) => λ w s h k mem => ends_weaken(
+                machine(f, conv, K),
+                _,
+                _,
+                _,
+                λ l => match l {
+                    0 => λ t g => more(g.witness, t, g.proof.fst, g.proof.snd.fst, g.proof.snd.snd),
+                    l + 1 => λ t g => g,
+                },
+                s,
+                round(with_first(Turns(Ends(word_machine(f, K), a), Q, n), Q), w, h, p, with_know(want, ends), want, s, ok, k, mem),
+            ),
         }
     }
 
-    theorem assign_right({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, c: WordFlow): Assigned(f, conv, K, c) {
+    theorem assign_right(
+        { own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, c: WordFlow,
+    ): Assigned(f, conv, K, c) {
         match c {
             go(l) => λ Q w h p ends hs s ok k mem => match p {
-                go(cs) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => ⟨w, (h, (all_known(ends(l), _, w, t, k, ok), mem))⟩),
+                go(cs) =>
+                    made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => ⟨w, (h, (all_known(ends(l), _, w, t, k, ok), mem))⟩),
                 run(_, _, _, _) => not_ok(ok),
                 branch(_, _, _, _) => not_ok(ok),
                 block(_, _, _) => not_ok(ok),
                 repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
+                lost => not_ok(ok),
             },
             run(i, _) with (rest) => λ Q w h p ends hs s ok k mem => match p {
                 run(cs, xs, d, p) => match i {
@@ -197,42 +249,54 @@ namespace Native {
                         let x := constant_at(K.home, a);
                         (b.fst, rest(Q, w.set(j, x), h, p, ends, _, t.set(d, x), b.snd, (put_same(t.at, d, x).trans(put_same(w.at, j, x).symm), renewed_known(_, j, d, x, w, t, _, k, got_set(t, d, x, x, Refl()))), mem))
                     }),
-                    simple(i) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => made_right(f, conv, K, make(i, xs, d, copies(cs)(hs).know), _, _, word_after(i, w), t, ok, λ ok => make_right(f, i, xs, d, copies(cs)(hs).know, w, t, ok, h.fst, k, mem), λ ok t k mem => rest(Q, word_after(i, w), h.snd, p, ends, _, t, ok, k, mem)))
+                    simple(i) =>
+                        made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => made_right(f, conv, K, make(i, xs, d, copies(cs)(hs).know), _, _, word_after(i, w), t, ok, λ ok => make_right(f, i, xs, d, copies(cs)(hs).know, w, t, ok, h.fst, k, mem), λ ok t k mem => rest(Q, word_after(i, w), h.snd, p, ends, _, t, ok, k, mem))),
                 },
                 go(_) => not_ok(ok),
                 branch(_, _, _, _) => not_ok(ok),
                 block(_, _, _) => not_ok(ok),
                 repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
+                lost => not_ok(ok),
             },
             branch(q, _, _) with (yes, no) => λ Q w h p ends hs s ok k mem => match p {
                 branch(cs, xs, pa, pb) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
                     let o := both_true(_, _, ok);
                     let both := both_true(_, _, o.snd);
                     match h {
-                        Inl(h) => Inl((asked(f, q, xs, _, w, t, true, k, o.fst, h.fst), yes(Q, w, h.snd, pa, ends, _, t, both.fst, k, mem))),
-                        Inr(h) => Inr((asked(f, q, xs, _, w, t, false, k, o.fst, h.fst), no(Q, w, h.snd, pb, ends, _, t, both.snd, k, mem)))
+                        Inl(h) =>
+                            Inl((asked(f, q, xs, _, w, t, true, k, o.fst, h.fst), yes(Q, w, h.snd, pa, ends, _, t, both.fst, k, mem))),
+                        Inr(h) =>
+                            Inr((asked(f, q, xs, _, w, t, false, k, o.fst, h.fst), no(Q, w, h.snd, pb, ends, _, t, both.snd, k, mem))),
                     }
                 }),
                 go(_) => not_ok(ok),
                 run(_, _, _, _) => not_ok(ok),
                 block(_, _, _) => not_ok(ok),
                 repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
+                lost => not_ok(ok),
             },
             block(_, b) with (first, then) => λ Q w h p ends hs s ok k mem => match p {
                 block(want, pa, pb) => {
                     let o := both_true(_, _, ok);
-                    ends_weaken(machine(f, conv, K), _, _, _, λ l => match l {
-                        0 => λ t g => then(Q, g.witness, g.proof.fst, pb, ends, want, t, o.snd, g.proof.snd.fst, g.proof.snd.snd),
-                        l + 1 => λ t g => g
-                    }, s, first(with_first(Ends(word_machine(f, K), b)(Q), Q), w, h, pa, with_know(want, ends), hs, s, o.fst, k, mem))
+                    ends_weaken(
+                        machine(f, conv, K),
+                        _,
+                        _,
+                        _,
+                        λ l => match l {
+                            0 =>
+                                λ t g => then(Q, g.witness, g.proof.fst, pb, ends, want, t, o.snd, g.proof.snd.fst, g.proof.snd.snd),
+                            l + 1 => λ t g => g,
+                        },
+                        s,
+                        first(with_first(Ends(word_machine(f, K), b)(Q), Q), w, h, pa, with_know(want, ends), hs, s, o.fst, k, mem),
+                    )
                 },
                 go(_) => not_ok(ok),
                 run(_, _, _, _) => not_ok(ok),
                 branch(_, _, _, _) => not_ok(ok),
                 repeat(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
+                lost => not_ok(ok),
             },
             repeat(a) with (body) => λ Q w h p ends hs s ok k mem => match p {
                 repeat(cs, want, p) => made_right(f, conv, K, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => {
@@ -243,8 +307,8 @@ namespace Native {
                 run(_, _, _, _) => not_ok(ok),
                 branch(_, _, _, _) => not_ok(ok),
                 block(_, _, _) => not_ok(ok),
-                lost => not_ok(ok)
-            }
+                lost => not_ok(ok),
+            },
         }
     }
 }

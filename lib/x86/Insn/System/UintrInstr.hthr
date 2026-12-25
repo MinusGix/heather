@@ -68,10 +68,14 @@ namespace Upid {
     fn notificationVector(d: Upid) → Bits(8) { d.slice(16, 8) }
 
     // An invalid descriptor is left as it is.
-    fn post(d: Upid, vector: ℕ) → Upid { if d.valid() { d | Bits::ofFlags(128, [(0, d.wantsNotification()), (64 + vector, true)]) } else { d } }
+    fn post(d: Upid, vector: ℕ) → Upid {
+        if d.valid() { d | Bits::ofFlags(128, [(0, d.wantsNotification()), (64 + vector, true)]) } else { d }
+    }
 
     // In xAPIC mode an ID has 8 bits, and FFH is a broadcast. SDM 2 SENDUIPI, 3A 13.6.2.1.
-    fn destination(d: Upid, x2Mode: Bool) → Bits(32) { if x2Mode { d.slice(32, 32) } else if beq(d.slice(40, 8), bv(0xFF, 8)) { Bits::allOnes(32) } else { Bits::zext(32, d.slice(40, 8)) } }
+    fn destination(d: Upid, x2Mode: Bool) → Bits(32) {
+        if x2Mode { d.slice(32, 32) } else if beq(d.slice(40, 8), bv(0xFF, 8)) { Bits::allOnes(32) } else { Bits::zext(32, d.slice(40, 8)) }
+    }
 
     // The notification is a command to the interrupt controller.
     fn notify(d: Upid) → Sem(Unit) {
@@ -123,7 +127,7 @@ namespace UintrInstr {
             stui => Registers::setUintr(λ u => u with { uif = true }),
             testui => Registers::setOnlyFlag(Flag::cf, r.uintr.uif),
             uiret => execUiret,
-            senduipi(index) => execSenduipi(Upid::notify, r.gpr.get(index))
+            senduipi(index) => execSenduipi(Upid::notify, r.gpr.get(index)),
         }
     }
 }

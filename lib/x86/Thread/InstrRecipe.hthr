@@ -29,7 +29,7 @@ namespace Instr {
             simdFloat(i) => i.recipe(),
             simdMath(i) => i.recipe(),
             simdConvert(i) => i.recipe(),
-            _ => None
+            _ => None,
         }
     }
 
@@ -38,45 +38,45 @@ namespace Instr {
         match i {
             move(i) => match i {
                 bswap(size, _) => match size {
-                    _ => Refl()
+                    _ => Refl(),
                 },
-                _ => Refl()
+                _ => Refl(),
             },
             arithmetic(i) => match i {
                 adx(_, _, dst, _) => match dst {
-                    _ => Refl()
+                    _ => Refl(),
                 },
-                _ => Refl()
+                _ => Refl(),
             },
             shift(i) => match i {
                 doubleShift(_, _, dst, _, _, _) => match dst {
-                    _ => Refl()
+                    _ => Refl(),
                 },
-                _ => Refl()
+                _ => Refl(),
             },
             bitOps(i) => match i {
                 bt(_, base, _) => match base {
-                    _ => Refl()
+                    _ => Refl(),
                 },
                 bitModify(_, _, base, _) => match base {
                     reg(_) => Refl(),
                     mem(lock, _) => match lock {
-                        _ => Refl()
-                    }
+                        _ => Refl(),
+                    },
                 },
-                _ => Refl()
+                _ => Refl(),
             },
             exchange(i) => match i {
                 xchg(_, left, _) => match left {
-                    _ => Refl()
+                    _ => Refl(),
                 },
                 xadd(_, dst, _) => match dst {
-                    _ => Refl()
+                    _ => Refl(),
                 },
-                _ => Refl()
+                _ => Refl(),
             },
             flag(i) => match i {
-                _ => Refl()
+                _ => Refl(),
             },
             simdMove(i) => SimdMove::recipe_fits(i),
             simdInt(i) => SimdInt::recipe_fits(i),
@@ -87,7 +87,7 @@ namespace Instr {
             simdFloat(i) => SimdFloat::recipe_fits(i),
             simdMath(i) => SimdMath::recipe_fits(i),
             simdConvert(i) => SimdConvert::recipe_fits(i),
-            _ => Refl()
+            _ => Refl(),
         }
     }
 }

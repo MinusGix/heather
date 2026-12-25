@@ -54,7 +54,7 @@ namespace VmxRoot {
     fn withCurrent(x: VmxRoot, m: PAddr → Vmcs → Sem(Unit)) → Sem(Unit) {
         match List::find_opt(λ y => beq(Some(y.fst), x.current), x.active) {
             Some(c) => m(c.fst, c.snd),
-            None => VmxRoot::vmFailInvalid
+            None => VmxRoot::vmFailInvalid,
         }
     }
 
@@ -83,7 +83,9 @@ namespace VmxRoot {
     fn execVmptrld(x: VmxRoot, a: PAddr) → Sem(Unit) {
         let s := (<- Sem::cpu).vmx;
         let header <- Virt::loadPhysical(32, a);
-        if bne(header.slice(0, 31), s.revision()) || (header.msb() && (! s.allows(VmxControl::shadowing))) { x.vmFail(VmxError::wrongRevision) } else {
+        if bne(header.slice(0, 31), s.revision()) || (header.msb() && (! s.allows(VmxControl::shadowing))) {
+            x.vmFail(VmxError::wrongRevision)
+        } else {
             <- (x with { current = Some(a) }).update(a, (<- x.activated(a)));
             VmxRoot::vmSucceed
         }
@@ -92,13 +94,19 @@ namespace VmxRoot {
     // The checks that VMRESUME skips are not known if the last exit came before the run.
     fn vmEntry(x: VmxRoot, launched: Bool, wrongState: ℕ) → Sem(Unit) {
         x.withCurrent(λ a v => {
-            if (<- Virt::loadPhysical(8, a + 3)).msb() { VmxRoot::vmFailInvalid } else {
-                if beq((<- Sem::startRegs).interruptShadow, InterruptShadow::movSs) { x.vmFail(VmxError::afterMovSs) } else if bne(v.launched, launched) { x.vmFail(wrongState) } else {
+            if (<- Virt::loadPhysical(8, a + 3)).msb() {
+                VmxRoot::vmFailInvalid
+            } else {
+                if beq((<- Sem::startRegs).interruptShadow, InterruptShadow::movSs) {
+                    x.vmFail(VmxError::afterMovSs)
+                } else if bne(v.launched, launched) {
+                    x.vmFail(wrongState)
+                } else {
                     let left := List::lookup(a, x.left);
                     <- Fault::stuckIf(((<- Sem::regs).virt.pastUnknown && v.has(VmxControl::ept)) || (launched && left.isNone()));
                     match (<- v.entryError(left)) {
                         Some(error) => x.vmFail(error),
-                        None => VmxGuest::ofRoot(x, a, v).enter()
+                        None => VmxGuest::ofRoot(x, a, v).enter(),
                     }
                 }
             }
@@ -108,15 +116,24 @@ namespace VmxRoot {
     fn dropsAllEpt(x: TlbOp) → Bool {
         match x {
             invept(root) => root.isNone(),
-            _ => false
+            _ => false,
         }
     }
 
     // Bit `first + kind` of the capabilities offers a kind of invalidation. Kind 0, by address, is not
     // modelled for a host without PAE.
-    fn invalidation(x: VmxRoot, kind: Gpr, descriptor: Address, first: ℕ, kinds: List<ℕ>, change: CpuModel → ℕ → Bits(128) → Option<TlbOp>) → Sem(Unit) {
+    fn invalidation(
+        x: VmxRoot,
+        kind: Gpr,
+        descriptor: Address,
+        first: ℕ,
+        kinds: List<ℕ>,
+        change: CpuModel → ℕ → Bits(128) → Option<TlbOp>,
+    ) → Sem(Unit) {
         let k := (<- Privileged::readNative(kind)).toNat();
-        if ! (kinds.contains(k) && (<- Sem::cpu).vmx.eptVpid().bit(first + k)) { x.vmFail(VmxError::badInvalidation) } else {
+        if ! (kinds.contains(k) && (<- Sem::cpu).vmx.eptVpid().bit(first + k)) {
+            x.vmFail(VmxError::badInvalidation)
+        } else {
             match change((<- Sem::cpu), k, (<- Access::load(128, (<- ReadWrite::locateRun(descriptor, 0, 16, AccessKind::read))))) {
                 Some(v) => {
                     <- Fault::stuckIf(beq(k, 0) && (! (<- Sem::regs).cr4.pae));
@@ -124,7 +141,7 @@ namespace VmxRoot {
                     <- Sem::when(dropsAllEpt(v), Virt::forgetPast);
                     VmxRoot::vmSucceed
                 },
-                None => x.vmFail(VmxError::badInvalidation)
+                None => x.vmFail(VmxError::badInvalidation),
             }
         }
     }
@@ -163,24 +180,27 @@ namespace VmxRoot {
         match y {
             vmxon(_) => x.vmFail(VmxError::alreadyOn),
             vmxoff => x.execVmxoff(),
-            vmclear(pointer) => x.withPage(pointer, VmxError::clearBadAddress, VmxError::clearOwnRegion, x.execVmclear()),
+            vmclear(pointer) =>
+                x.withPage(pointer, VmxError::clearBadAddress, VmxError::clearOwnRegion, x.execVmclear()),
             vmptrld(pointer) => x.withPage(pointer, VmxError::loadBadAddress, VmxError::loadOwnRegion, x.execVmptrld()),
             vmptrst(dst) => {
                 <- Access::store((<- ReadWrite::locateMem(dst, 8, AccessKind::write)), Option::map(Bits::ofNat(64), x.current).getD(Masks::everyBit));
                 VmxRoot::vmSucceed
             },
             vmread(size, dst, number) => x.withCurrent(λ _ v => VmxRoot::readField(x.vmFail(), v, size, dst, number)),
-            vmwrite(size, number, src) => x.withCurrent(λ a v => VmxRoot::writeField(x.vmFail(), x.update(a), v, size, number, src)),
+            vmwrite(size, number, src) =>
+                x.withCurrent(λ a v => VmxRoot::writeField(x.vmFail(), x.update(a), v, size, number, src)),
             vmlaunch => x.vmEntry(false, VmxError::notClear),
             vmresume => x.vmEntry(true, VmxError::notLaunched),
             invept(kind, descriptor) => x.invalidation(kind, descriptor, EptCapability::inveptKinds, [1, 2], inveptOp),
-            invvpid(kind, descriptor) => x.invalidation(kind, descriptor, EptCapability::invvpidKinds, [0, 1, 2, 3], invvpidOp),
+            invvpid(kind, descriptor) =>
+                x.invalidation(kind, descriptor, EptCapability::invvpidKinds, [0, 1, 2, 3], invvpidOp),
             vmcall => x.execVmcall(),
             vmfunc => Sem::stuck(Unmodelled::system),
             enclv => Sem::stuck(Unmodelled::system),
             seamcall => Sem::stuck(Unmodelled::system),
             seamops => Sem::stuck(Unmodelled::system),
-            seamret => Sem::stuck(Unmodelled::system)
+            seamret => Sem::stuck(Unmodelled::system),
         }
     }
 
@@ -191,8 +211,12 @@ namespace VmxRoot {
         <- Fault::gpIf((! s.cr0().admits(Masks::everyBit, r.cr0.toBits())) || (! s.cr4().admits(Masks::everyBit, r.cr4.toBits())));
         <- Fault::gpIf(! Option::any(Masks::bitsAt([0, 2]).subsetOf(), (<- PlatformMsr::setting(IntelMsr::featureControl))));
         let page <- ReadWrite::readMem(Size::b64, pointer);
-        if ! (<- Sem::cpu).aligned(12, page) { VmxRoot::vmFailInvalid } else {
-            if bne((<- Virt::loadPhysical(32, page.toNat())), Bits::zext(32, s.revision())) { VmxRoot::vmFailInvalid } else {
+        if ! (<- Sem::cpu).aligned(12, page) {
+            VmxRoot::vmFailInvalid
+        } else {
+            if bne((<- Virt::loadPhysical(32, page.toNat())), Bits::zext(32, s.revision())) {
+                VmxRoot::vmFailInvalid
+            } else {
                 <- Virt::lease(page.toNat(), 4);
                 <- VmxRoot::occupyFrom(page.toNat(), 4);
                 <- Virt::setMode(VirtMode::vmxRoot(VmxRoot(region = page.toNat(), current = None, active = [], left = [])));
@@ -208,7 +232,7 @@ namespace VmxOp {
         match (x, y) {
             (vmxRoot(x), _) => x.run(op),
             (_, vmxon(pointer)) => VmxRoot::execVmxon(pointer),
-            (_, _) => Sem::stuck(Unmodelled::system)
+            (_, _) => Sem::stuck(Unmodelled::system),
         }
     }
 

@@ -11,20 +11,28 @@ import std::word;
 import self::sha2;
 
 // # Every word has its number
+
 namespace Sha2 {
     // Word `t` of the schedule. The standard has as many as there are rounds, and the rule goes on for ever.
-    fn scheduled(p: Sha2, block: List<BitVec(p.width())>, t: ℕ) → BitVec(p.width()) { p.window_word(p.extend(t, block.rev()), 15) }
+    fn scheduled(p: Sha2, block: List<BitVec(p.width())>, t: ℕ) → BitVec(p.width()) {
+        p.window_word(p.extend(t, block.rev()), 15)
+    }
 
     // Words that are added move the older ones back.
-    theorem moved_back(p: Sha2, w: List<BitVec(p.width())>, k, back: ℕ): p.window_word(p.extend(k, w), k + back) = p.window_word(w, back) {
+    theorem moved_back(p: Sha2, w: List<BitVec(p.width())>, k, back: ℕ):
+        p.window_word(p.extend(k, w), k + back) = p.window_word(w, back)
+    {
         match k {
             0 => cong_fn(p.window_word(w), by omega),
-            k + 1 with (ih) => cong_fn(p.window_word(p.extend(Succ(k), w)), (by omega: Succ(k) + back = Succ(k + back))).trans(ih)
+            k + 1 with (ih) =>
+                cong_fn(p.window_word(p.extend(Succ(k), w)), (by omega: Succ(k) + back = Succ(k + back))).trans(ih),
         }
     }
 
     // The sixteen newest words after `t` more.
-    theorem scheduled_back(p: Sha2, block: List<BitVec(p.width())>, t, k, back: ℕ, h: k + back = 15): p.window_word(p.extend(t, block.rev()), back) = p.scheduled(block, t + k) {
+    theorem scheduled_back(p: Sha2, block: List<BitVec(p.width())>, t, k, back: ℕ, h: k + back = 15):
+        p.window_word(p.extend(t, block.rev()), back) = p.scheduled(block, t + k)
+    {
         Eq::trans(moved_back(p, p.extend(t, block.rev()), k, back), cong_fn(p.window_word(p.extend(k, p.extend(t, block.rev()))), h).trans(cong_fn(λ w => p.window_word(w, 15), extend_add(p, t, block.rev(), k).symm)))
     }
 
@@ -33,27 +41,30 @@ namespace Sha2 {
         p.scheduled(block, t + 16) = p.scheduled(block, t + 0).add(p.small0.small(p.scheduled(block, t + 1))).add(p.scheduled(block, t + 9)).add(p.small1.small(p.scheduled(block, t + 14)))
     {
         let w := p.extend(t, block.rev());
-        have newest: p.window_word(p.push(w), 0) = p.scheduled(block, Succ(t) + 15) := scheduled_back(p, block, Succ(t), 15, 0, Refl());
+        have newest: p.window_word(p.push(w), 0) = p.scheduled(block, Succ(t) + 15) :=
+            scheduled_back(p, block, Succ(t), 15, 0, Refl());
         have second: p.window_word(w, 1) = p.scheduled(block, t + 14) := scheduled_back(p, block, t, 14, 1, Refl());
         have seventh: p.window_word(w, 6) = p.scheduled(block, t + 9) := scheduled_back(p, block, t, 9, 6, Refl());
         have fifteenth: p.window_word(w, 14) = p.scheduled(block, t + 1) := scheduled_back(p, block, t, 1, 14, Refl());
         have oldest: p.window_word(w, 15) = p.scheduled(block, t + 0) := scheduled_back(p, block, t, 0, 15, Refl());
         calc {
             p.scheduled(block, t + 16) = p.scheduled(block, Succ(t) + 15) := cong_fn(p.scheduled(block), by omega),
-            = p.next_word(w) := newest,
-            = p.window_word(w, 15).add(p.small0.small(p.window_word(w, 14))).add(p.window_word(w, 6)).add(p.small1.small(p.window_word(w, 1))) := by ring,
-            = p.scheduled(block, t + 0).add(p.small0.small(p.scheduled(block, t + 1))).add(p.scheduled(block, t + 9)).add(p.small1.small(p.scheduled(block, t + 14))) := eq_congr(cong_fn(BitVec::add, eq_congr(cong_fn(BitVec::add, eq_congr(cong_fn(BitVec::add, oldest), cong_fn(p.small0.small(), fifteenth))), seventh)), cong_fn(p.small1.small(), second)),
+            _ = p.next_word(w) := newest,
+            _ = p.window_word(w, 15).add(p.small0.small(p.window_word(w, 14))).add(p.window_word(w, 6)).add(p.small1.small(p.window_word(w, 1))) := by ring,
+            _ = p.scheduled(block, t + 0).add(p.small0.small(p.scheduled(block, t + 1))).add(p.scheduled(block, t + 9)).add(p.small1.small(p.scheduled(block, t + 14))) := eq_congr(cong_fn(BitVec::add, eq_congr(cong_fn(BitVec::add, eq_congr(cong_fn(BitVec::add, oldest), cong_fn(p.small0.small(), fifteenth))), seventh)), cong_fn(p.small1.small(), second)),
         }
     }
 }
 
 // # The standard's list has these words
+
 theorem nth_rev<A>(xs: List<A>): ∀ i, j: ℕ, i + Succ(j) = xs.len() → xs.rev().get(i) = xs.get(j) {
     match xs {
         [] => λ i j h => false_elim(by omega),
         [x, ..rest] with (ih) => λ i j h => match j {
             0 => {
-                have last: i = rest.rev().len() + 0 := Eq::trans((by omega: i = rest.len()), Eq::trans(rev_len(rest).symm, by omega));
+                have last: i = rest.rev().len() + 0 :=
+                    Eq::trans((by omega: i = rest.len()), Eq::trans(rev_len(rest).symm, by omega));
                 cong_fn((rest.rev() ++ [x]).get(), last).trans(nth_append_r(rest.rev(), [x], 0))
             },
             j + 1 => {
@@ -62,18 +73,26 @@ theorem nth_rev<A>(xs: List<A>): ∀ i, j: ℕ, i + Succ(j) = xs.len() → xs.re
                     by omega
                 };
                 nth_append_lt(rest.rev(), [x], i, inside).trans(ih(i, j, by omega))
-            }
-        }
+            },
+        },
     }
 }
 
 namespace Sha2 {
-    theorem schedule_word(p: Sha2, block: List<BitVec(p.width())>, full: block.len() = 16, i: ℕ, below: i < p.rounds(), enough: 16 <= p.rounds()): p.window_word(p.schedule(block), i) = p.scheduled(block, i) {
+    theorem schedule_word(
+        p: Sha2, block: List<BitVec(p.width())>,
+        full: block.len() = 16,
+        i: ℕ,
+        below: i < p.rounds(),
+        enough: 16 <= p.rounds(),
+    ): p.window_word(p.schedule(block), i) = p.scheduled(block, i) {
         let n := sub(p.rounds(), 16);
         let all := p.extend(n, block.rev());
-        have many: all.len() = n + 16 := len_extend(p, n, block.rev()).trans(cong_fn(add(n), rev_len(block).trans(full)));
+        have many: all.len() = n + 16 :=
+            len_extend(p, n, block.rev()).trans(cong_fn(add(n), rev_len(block).trans(full)));
         let back := sub(n + 15, i);
-        have turned: p.window_word(p.schedule(block), i) = p.window_word(all, back) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), nth_rev(all, i, back, by omega));
+        have turned: p.window_word(p.schedule(block), i) = p.window_word(all, back) :=
+            cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), nth_rev(all, i, back, by omega));
         if late: n <= i {
             // One of the sixteen newest.
             let k := sub(i, n);
@@ -88,20 +107,26 @@ namespace Sha2 {
 
 namespace Sha2 {
     // The first sixteen are the block.
-    theorem scheduled_first(p: Sha2, block: List<BitVec(p.width())>, full: block.len() = 16, i: ℕ, below: i < 16): block.get(i) = Some(p.scheduled(block, i)) {
+    theorem scheduled_first(
+        p: Sha2, block: List<BitVec(p.width())>,
+        full: block.len() = 16,
+        i: ℕ,
+        below: i < 16,
+    ): block.get(i) = Some(p.scheduled(block, i)) {
         have there: i < block.len() := by omega;
         have item: block.get(i) = Some(at(block, i, there)) := at_nth(block, i, there);
         have found: p.scheduled(block, i) = at(block, i, there) := calc {
             p.scheduled(block, i) = p.scheduled(block, 0 + i) := cong_fn(p.scheduled(block), by omega),
-            = p.window_word(block.rev(), sub(15, i)) := scheduled_back(p, block, 0, i, sub(15, i), by omega),
-            = p.window_word(block, i) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), nth_rev(block, sub(15, i), i, by omega)),
-            = at(block, i, there) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), item),
+            _ = p.window_word(block.rev(), sub(15, i)) := scheduled_back(p, block, 0, i, sub(15, i), by omega),
+            _ = p.window_word(block, i) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), nth_rev(block, sub(15, i), i, by omega)),
+            _ = at(block, i, there) := cong_fn(λ x => or_pad(x, BitVec::zero(n := p.width())), item),
         };
         item.trans(cong_fn(λ x => Some(x), found.symm))
     }
 }
 
 // # Four at a time
+
 namespace Sha2 {
     // Four of the sixteen words of a block.
     fn four_from<A>(block: Lanes<A, 16>, i: ℕ, there: i + 4 <= 16 := by omega) → Lanes<A, 4> {
@@ -124,38 +149,66 @@ namespace Sha2 {
     }
 
     // The words from seven back to four back.
-    fn between(p: Sha2, c, d: Lanes<BitVec(p.width()), 4>) → Lanes<BitVec(p.width()), 4> { Lanes::four(c.lane(1), c.lane(2), c.lane(3), d.lane(0)) }
+    fn between(p: Sha2, c, d: Lanes<BitVec(p.width()), 4>) → Lanes<BitVec(p.width()), 4> {
+        Lanes::four(c.lane(1), c.lane(2), c.lane(3), d.lane(0))
+    }
 
-    fn next_four(p: Sha2, a, b, c, d: Lanes<BitVec(p.width()), 4>) → Lanes<BitVec(p.width()), 4> { p.from_newest(Lanes::both(BitVec::add, p.from_older(a, b), p.between(c, d)), d) }
+    fn next_four(p: Sha2, a, b, c, d: Lanes<BitVec(p.width()), 4>) → Lanes<BitVec(p.width()), 4> {
+        p.from_newest(Lanes::both(BitVec::add, p.from_older(a, b), p.between(c, d)), d)
+    }
 
     // The vector has the four words from number `t` on.
-    fn HasWords(p: Sha2, block: List<BitVec(p.width())>, t: ℕ, x: Lanes<BitVec(p.width()), 4>) → Sort { ∀ j: ℕ, ∀ less: j < 4, x.lane(j, less) = p.scheduled(block, t + j) }
+    fn HasWords(p: Sha2, block: List<BitVec(p.width())>, t: ℕ, x: Lanes<BitVec(p.width()), 4>) → Sort {
+        ∀ j: ℕ, ∀ less: j < 4, x.lane(j, less) = p.scheduled(block, t + j)
+    }
 
-    theorem word_made(p: Sha2, block: List<BitVec(p.width())>, t: ℕ, { x0, x1, x9, x14: BitVec(p.width()) }, oldest: x0 = p.scheduled(block, t + 0), next: x1 = p.scheduled(block, t + 1), ninth: x9 = p.scheduled(block, t + 9), last: x14 = p.scheduled(block, t + 14)):
-        x0.add(p.small0.small(x1)).add(x9).add(p.small1.small(x14)) = p.scheduled(block, t + 16)
-    {
+    theorem word_made(
+        p: Sha2, block: List<BitVec(p.width())>, t: ℕ, { x0, x1, x9, x14: BitVec(p.width()) },
+        oldest: x0 = p.scheduled(block, t + 0),
+        next: x1 = p.scheduled(block, t + 1),
+        ninth: x9 = p.scheduled(block, t + 9),
+        last: x14 = p.scheduled(block, t + 14),
+    ): x0.add(p.small0.small(x1)).add(x9).add(p.small1.small(x14)) = p.scheduled(block, t + 16) {
         eq_congr(cong_fn(BitVec::add, eq_congr(cong_fn(BitVec::add, eq_congr(cong_fn(BitVec::add, oldest), cong_fn(p.small0.small(), next))), ninth)), cong_fn(p.small1.small(), last)).trans(scheduled_next(p, block, t).symm)
     }
 
-    theorem renumbered(p: Sha2, block: List<BitVec(p.width())>, { x: BitVec(p.width()) }, { i, k: ℕ }, h: x = p.scheduled(block, i), e: i = k): x = p.scheduled(block, k) { h.trans(cong_fn(p.scheduled(block), e)) }
+    theorem renumbered(
+        p: Sha2, block: List<BitVec(p.width())>, { x: BitVec(p.width()) }, { i, k: ℕ },
+        h: x = p.scheduled(block, i),
+        e: i = k,
+    ): x = p.scheduled(block, k) {
+        h.trans(cong_fn(p.scheduled(block), e))
+    }
 
-    theorem next_four_is(p: Sha2, block: List<BitVec(p.width())>, t: ℕ, a, b, c, d: Lanes<BitVec(p.width()), 4>, h0: p.HasWords(block, t, a), h1: p.HasWords(block, t + 4, b), h2: p.HasWords(block, t + 8, c), h3: p.HasWords(block, t + 12, d)): p.HasWords(block, t + 16, p.next_four(a, b, c, d)) {
+    theorem next_four_is(
+        p: Sha2, block: List<BitVec(p.width())>, t: ℕ, a, b, c, d: Lanes<BitVec(p.width()), 4>,
+        h0: p.HasWords(block, t, a),
+        h1: p.HasWords(block, t + 4, b),
+        h2: p.HasWords(block, t + 8, c),
+        h3: p.HasWords(block, t + 12, d),
+    ): p.HasWords(block, t + 16, p.next_four(a, b, c, d)) {
         let W := p.scheduled(block);
         let new := p.next_four(a, b, c, d);
-        have first: new.lane(0) = W(t + 0 + 16) := word_made(p, block, t + 0, renumbered(p, block, h0(0, _), by omega), renumbered(p, block, h0(1, _), by omega), renumbered(p, block, h2(1, _), by omega), renumbered(p, block, h3(2, _), by omega));
-        have second: new.lane(1) = W(t + 1 + 16) := word_made(p, block, t + 1, renumbered(p, block, h0(1, _), by omega), renumbered(p, block, h0(2, _), by omega), renumbered(p, block, h2(2, _), by omega), renumbered(p, block, h3(3, _), by omega));
-        have third: new.lane(2) = W(t + 2 + 16) := word_made(p, block, t + 2, renumbered(p, block, h0(2, _), by omega), renumbered(p, block, h0(3, _), by omega), renumbered(p, block, h2(3, _), by omega), renumbered(p, block, first, by omega));
-        have fourth: new.lane(3) = W(t + 3 + 16) := word_made(p, block, t + 3, renumbered(p, block, h0(3, _), by omega), renumbered(p, block, h1(0, _), by omega), renumbered(p, block, h3(0, _), by omega), renumbered(p, block, second, by omega));
+        have first: new.lane(0) = W(t + 0 + 16) :=
+            word_made(p, block, t + 0, renumbered(p, block, h0(0, _), by omega), renumbered(p, block, h0(1, _), by omega), renumbered(p, block, h2(1, _), by omega), renumbered(p, block, h3(2, _), by omega));
+        have second: new.lane(1) = W(t + 1 + 16) :=
+            word_made(p, block, t + 1, renumbered(p, block, h0(1, _), by omega), renumbered(p, block, h0(2, _), by omega), renumbered(p, block, h2(2, _), by omega), renumbered(p, block, h3(3, _), by omega));
+        have third: new.lane(2) = W(t + 2 + 16) :=
+            word_made(p, block, t + 2, renumbered(p, block, h0(2, _), by omega), renumbered(p, block, h0(3, _), by omega), renumbered(p, block, h2(3, _), by omega), renumbered(p, block, first, by omega));
+        have fourth: new.lane(3) = W(t + 3 + 16) :=
+            word_made(p, block, t + 3, renumbered(p, block, h0(3, _), by omega), renumbered(p, block, h1(0, _), by omega), renumbered(p, block, h3(0, _), by omega), renumbered(p, block, second, by omega));
         λ j less => match j {
             0 => renumbered(p, block, first, by omega),
             1 => renumbered(p, block, second, by omega),
             2 => renumbered(p, block, third, by omega),
             3 => renumbered(p, block, fourth, by omega),
-            j + 4 => false_elim(by omega)
+            j + 4 => false_elim(by omega),
         }
     }
 
-    theorem first_words(p: Sha2, block: Lanes<BitVec(p.width()), 16>, i: ℕ, there: i + 4 <= 16): p.HasWords(block.items, i, four_from(block, i, there)) {
+    theorem first_words(
+        p: Sha2, block: Lanes<BitVec(p.width()), 16>, i: ℕ, there: i + 4 <= 16,
+    ): p.HasWords(block.items, i, four_from(block, i, there)) {
         have all: block.items.len() = 16 := block.full;
         have inside: i + 4 <= block.items.len() := by omega;
         λ j less => at_of_nth(_, j, _, _, Lanes::nth_load(block.items, i, 4, inside, j, less).trans(scheduled_first(p, block.items, block.full, i + j, by omega)))

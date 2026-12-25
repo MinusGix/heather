@@ -57,7 +57,7 @@ namespace About {
             (clock, clock) => true,
             (memory, memory) => true,
             (file(m), file(n)) => beq(m, n),
-            _ => false
+            _ => false,
         }
     }
 
@@ -65,7 +65,7 @@ namespace About {
     fn apart(file: Option<ℕ>) → About {
         match file {
             Some(n) => About::file(n),
-            None => process
+            None => process,
         }
     }
 
@@ -75,9 +75,9 @@ namespace About {
                 0 => input,
                 1 => output,
                 2 => errors,
-                _ => disk
+                _ => disk,
             },
-            None => disk
+            None => disk,
         }
     }
 
@@ -85,24 +85,24 @@ namespace About {
         match a {
             process => match b {
                 process => Refl(),
-                _ => impossible_ft(h)
+                _ => impossible_ft(h),
             },
             disk => match b {
                 disk => Refl(),
-                _ => impossible_ft(h)
+                _ => impossible_ft(h),
             },
             clock => match b {
                 clock => Refl(),
-                _ => impossible_ft(h)
+                _ => impossible_ft(h),
             },
             memory => match b {
                 memory => Refl(),
-                _ => impossible_ft(h)
+                _ => impossible_ft(h),
             },
             file(m) => match b {
                 file(n) => map_eq(About::file, _, _, same_nat(m, n, h)),
-                _ => impossible_ft(h)
-            }
+                _ => impossible_ft(h),
+            },
         }
     }
 
@@ -112,7 +112,7 @@ namespace About {
             disk => Refl(),
             clock => Refl(),
             memory => Refl(),
-            file(n) => std::num::nat::same_self(n)
+            file(n) => std::num::nat::same_self(n),
         }
     }
 }
@@ -126,7 +126,9 @@ struct Numbers {
 }
 
 namespace Numbers {
-    fn start(sorts: Option<ℕ> → About) → Numbers { Numbers { file: λ x => if blt(x.toNat(), 3) { Some(x.toNat()) } else { None }, count: 3, sorts: sorts } }
+    fn start(sorts: Option<ℕ> → About) → Numbers {
+        Numbers { file: λ x => if blt(x.toNat(), 3) { Some(x.toNat()) } else { None }, count: 3, sorts: sorts }
+    }
 
     // What a call is about.
     fn about(self: Numbers, r: Linux::Request) → About {
@@ -139,7 +141,7 @@ namespace Numbers {
             time(_) => About::clock,
             exit(_) => About::process,
             memory(_, _) => About::memory,
-            other(_, _, _) => About::process
+            other(_, _, _) => About::process,
         }
     }
 
@@ -147,11 +149,13 @@ namespace Numbers {
     fn after(self: Numbers, r: Linux::Request, a: Linux::Reply) → Numbers {
         match r {
             open(_) => match Answer::of(a.word) {
-                did(_) => Numbers { file: λ x => if beq(x, a.word) { Some(self.count) } else { self.file(x) }, count: Succ(self.count), sorts: self.sorts },
-                _ => self
+                did(_) =>
+                    Numbers { file: λ x => if beq(x, a.word) { Some(self.count) } else { self.file(x) }, count: Succ(self.count), sorts: self.sorts },
+                _ => self,
             },
-            close(x) => Numbers { file: λ y => if beq(y, x) { None } else { self.file(y) }, count: self.count, sorts: self.sorts },
-            _ => self
+            close(x) =>
+                Numbers { file: λ y => if beq(y, x) { None } else { self.file(y) }, count: self.count, sorts: self.sorts },
+            _ => self,
         }
     }
 
@@ -160,37 +164,42 @@ namespace Numbers {
         match r {
             open(_) => match Answer::of(a.word) {
                 did(_) => self.file(a.word) = None,
-                _ => Unit
+                _ => Unit,
             },
-            _ => Unit
+            _ => Unit,
         }
     }
 
     // How the calls are sorted has nothing to do with who has which number.
-    theorem after_sorted(self: Numbers, sorts: Option<ℕ> → About, r: Linux::Request, a: Linux::Reply): (self with { sorts = sorts }).after(r, a) = self.after(r, a) with { sorts = sorts } {
+    theorem after_sorted(self: Numbers, sorts: Option<ℕ> → About, r: Linux::Request, a: Linux::Reply):
+        (self with { sorts = sorts }).after(r, a) = self.after(r, a) with { sorts = sorts }
+    {
         match r {
             open(_) => {
                 rw(after);
                 match Answer::of(a.word) {
                     did(_) => Refl(),
-                    _ => Refl()
+                    _ => Refl(),
                 }
             },
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem free_as_before(self: Numbers, sorts: Option<ℕ> → About, r: Linux::Request, a: Linux::Reply, free: self.Free(r, a)): (self with { sorts = sorts }).Free(r, a) {
+    theorem free_as_before(
+        self: Numbers, sorts: Option<ℕ> → About, r: Linux::Request, a: Linux::Reply,
+        free: self.Free(r, a),
+    ): (self with { sorts = sorts }).Free(r, a) {
         match r {
             open(_) => {
                 rw(Numbers::Free) in free;
                 rw(Numbers::Free);
                 match Answer::of(a.word) {
                     did(_) => free,
-                    _ => ()
+                    _ => (),
                 }
             },
-            _ => ()
+            _ => (),
         }
     }
 
@@ -201,12 +210,12 @@ namespace Numbers {
                 match Answer::of(a.word) {
                     did(_) => match self.file(a.word) {
                         None => Inl(Refl()),
-                        Some(_) => Inr(λ h => none_some(h.symm))
+                        Some(_) => Inr(λ h => none_some(h.symm)),
                     },
-                    _ => Inl(())
+                    _ => Inl(()),
                 }
             },
-            _ => Inl(())
+            _ => Inl(()),
         }
     }
 }
@@ -227,7 +236,9 @@ namespace World {
     }
 
     // At the start nothing was asked.
-    fn start(sorts: Option<ℕ> → About, answers: About → List<Linux::Reply>) → World { World { thing: λ i => Thing { answers: answers(i), asked: [] }, numbers: Numbers::start(sorts), given: [] } }
+    fn start(sorts: Option<ℕ> → About, answers: About → List<Linux::Reply>) → World {
+        World { thing: λ i => Thing { answers: answers(i), asked: [] }, numbers: Numbers::start(sorts), given: [] }
+    }
 }
 
 // What a call leaves behind besides its answer: anything in RCX, R11 and the flags.
@@ -240,14 +251,17 @@ record Spoilt {
 namespace Linux {
     // The bytes from `start` on, up to `size` of them, are now these. If there are fewer, the others are 0. That
     // never happens in a run, where all bytes of the buffer are given.
-    fn overlay(mem: Bytewise, start: Linear, size: ℕ, bytes: List<Byte>) → Bytewise { λ la => if Fills::within(start, size, la) { bytes.getD(Bits::toNat(la - start), bv(0, 8)) } else { mem(la) } }
+    fn overlay(mem: Bytewise, start: Linear, size: ℕ, bytes: List<Byte>) → Bytewise {
+        λ la => if Fills::within(start, size, la) { bytes.getD(Bits::toNat(la - start), bv(0, 8)) } else { mem(la) }
+    }
 
     fn Fills::lay(f: Fills, g: Gprs, mem: Bytewise, answer: Bits(64), bytes: List<Byte>) → Bytewise {
         match f {
             nothing => mem,
             some(start, size) => overlay(mem, Fills::word(g, start), size, bytes),
             counted(start, size) => overlay(mem, Fills::word(g, start), Fills::word(g, size).toNat(), bytes),
-            fresh(start, size) => if beq(answer, Fills::word(g, start)) { overlay(mem, Fills::word(g, start), Fills::word(g, size).toNat(), bytes) } else { mem }
+            fresh(start, size) =>
+                if beq(answer, Fills::word(g, start)) { overlay(mem, Fills::word(g, start), Fills::word(g, size).toNat(), bytes) } else { mem },
         }
     }
 
@@ -255,7 +269,9 @@ namespace Linux {
     fn request(v: View) → Request { asked(Fills::word(v.gpr, Gpr::rax), Fills::word(v.gpr), v.mem) }
 
     // The thread behind the SYSCALL at `v`, with this answer.
-    fn behind(v: View, call: Service, a: Linux::Reply, u: Spoilt) → View { v with { gpr = v.gpr with { rax = a.word, rcx = u.rcx, r11 = u.r11 }, flags = u.flags, rip = v.rip + bv(2, 64), mem = call.fills.lay(v.gpr, v.mem, a.word, a.bytes) } }
+    fn behind(v: View, call: Service, a: Linux::Reply, u: Spoilt) → View {
+        v with { gpr = v.gpr with { rax = a.word, rcx = u.rcx, r11 = u.r11 }, flags = u.flags, rip = v.rip + bv(2, 64), mem = call.fills.lay(v.gpr, v.mem, a.word, a.bytes) }
+    }
 }
 
 // What a thread may do in the world `o`, if it could do `own` at the start.
@@ -269,35 +285,69 @@ inductive Proceeds(own: Rights, Q: World → Views, Stopped: World → Sort): Wo
     goes(o: World, v: View, K: Views, gets: Eventually(o.may(own), K, v), next: (w: View) → K(w) → Proceeds(own, Q, Stopped, o, w)): Proceeds(own, Q, Stopped, o, v),
     // It asks something of the thing `i`. If an answer is left, and the call is one that comes back, the thread
     // goes on behind it with this answer.
-    calls(o: World, v: View, i: About, asks: Linux::Asks(o.may(own), v), about: o.numbers.about(Linux::request(v)) = i, waits: (o.thing(i)).answers = [] → Stopped(o.ask(i, Linux::request(v))), next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = [a, ..rest] → o.numbers.Free(Linux::request(v), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::request(v)), Linux::behind(v, asks.known.call, a, u))): Proceeds(own, Q, Stopped, o, v)
+    calls(o: World, v: View, i: About, asks: Linux::Asks(o.may(own), v), about: o.numbers.about(Linux::request(v)) = i, waits: o.thing(i).answers = [] → Stopped(o.ask(i, Linux::request(v))), next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(Linux::request(v), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::request(v)), Linux::behind(v, asks.known.call, a, u))): Proceeds(own, Q, Stopped, o, v),
 }
 
 namespace Proceeds {
     // Code that touches nothing but what the program had from the start.
-    theorem runs({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, o: World, v: View, K: Views, gets: Eventually(own, K, v), next: (w: View) → K(w) → Proceeds(own, Q, Stopped, o, w)): Proceeds(own, Q, Stopped, o, v) { Proceeds::goes(o, v, K, Eventually::with_more(Rights::having_within(own, o.given), gets), next) }
+    theorem runs(
+        { own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, o: World, v: View, K: Views,
+        gets: Eventually(own, K, v),
+        next: (w: View) → K(w) → Proceeds(own, Q, Stopped, o, w),
+    ): Proceeds(own, Q, Stopped, o, v) {
+        Proceeds::goes(o, v, K, Eventually::with_more(Rights::having_within(own, o.given), gets), next)
+    }
 
-    theorem asks({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, o: World, v: View, i: About, asks: Linux::Asks(own, v), about: o.numbers.about(Linux::request(v)) = i, waits: (o.thing(i)).answers = [] → Stopped(o.ask(i, Linux::request(v))), next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → (o.thing(i)).answers = [a, ..rest] → o.numbers.Free(Linux::request(v), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::request(v)), Linux::behind(v, asks.known.call, a, u))): Proceeds(own, Q, Stopped, o, v) { Proceeds::calls(o, v, i, Linux::Asks::with_more(Rights::having_within(own, o.given), asks), about, waits, next) }
+    theorem asks(
+        { own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, o: World, v: View, i: About,
+        asks: Linux::Asks(own, v),
+        about: o.numbers.about(Linux::request(v)) = i,
+        waits: o.thing(i).answers = [] → Stopped(o.ask(i, Linux::request(v))),
+        next: asks.known.call.returns → (a: Linux::Reply, rest: List<Linux::Reply>) → o.thing(i).answers = [a, ..rest] → o.numbers.Free(Linux::request(v), a) → (u: Spoilt) → Proceeds(own, Q, Stopped, o.ask(i, Linux::request(v)), Linux::behind(v, asks.known.call, a, u)),
+    ): Proceeds(own, Q, Stopped, o, v) {
+        Proceeds::calls(o, v, i, Linux::Asks::with_more(Rights::having_within(own, o.given), asks), about, waits, next)
+    }
 
     // One part of a program after another, or the rest of a program after a routine that it calls.
-    theorem then({ own: Rights }, { K, Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, first: Proceeds(own, K, Stopped, o, v), next: (o: World, w: View) → K(o, w) → Proceeds(own, Q, Stopped, o, w)): Proceeds(own, Q, Stopped, o, v) {
+    theorem then(
+        { own: Rights }, { K, Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View },
+        first: Proceeds(own, K, Stopped, o, v),
+        next: (o: World, w: View) → K(o, w) → Proceeds(own, Q, Stopped, o, w),
+    ): Proceeds(own, Q, Stopped, o, v) {
         match first {
             ends(o, v, holds) => next(o, v, holds),
             goes(o, v, K', gets, _) with (later) => Proceeds::goes(o, v, K', gets, later),
-            calls(o, v, i, asks, about, waits, _) with (later) => Proceeds::calls(o, v, i, asks, about, waits, later)
+            calls(o, v, i, asks, about, waits, _) with (later) => Proceeds::calls(o, v, i, asks, about, waits, later),
         }
     }
 
     // A caller may know less about where a routine stopped.
-    theorem allow({ own: Rights }, { Q: World → Views }, { Stopped, Stopped': World → Sort }, { o: World }, { v: View }, sub: (o: World) → Stopped(o) → Stopped'(o), h: Proceeds(own, Q, Stopped, o, v)): Proceeds(own, Q, Stopped', o, v) {
+    theorem allow(
+        { own: Rights }, { Q: World → Views }, { Stopped, Stopped': World → Sort }, { o: World }, { v: View },
+        sub: (o: World) → Stopped(o) → Stopped'(o),
+        h: Proceeds(own, Q, Stopped, o, v),
+    ): Proceeds(own, Q, Stopped', o, v) {
         match h {
             ends(o, v, holds) => Proceeds::ends(o, v, holds),
             goes(o, v, K, gets, _) with (later) => Proceeds::goes(o, v, K, gets, later),
-            calls(o, v, i, asks, about, waits, _) with (later) => Proceeds::calls(o, v, i, asks, about, λ none => sub(_, waits(none)), later)
+            calls(o, v, i, asks, about, waits, _) with (later) =>
+                Proceeds::calls(o, v, i, asks, about, λ none => sub(_, waits(none)), later),
         }
     }
 
-    theorem mono({ own: Rights }, { K, Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, sub: (o: World, w: View) → K(o, w) → Q(o, w), h: Proceeds(own, K, Stopped, o, v)): Proceeds(own, Q, Stopped, o, v) { then(h, λ o w holds => Proceeds::ends(o, w, sub(o, w, holds))) }
+    theorem mono(
+        { own: Rights }, { K, Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View },
+        sub: (o: World, w: View) → K(o, w) → Q(o, w),
+        h: Proceeds(own, K, Stopped, o, v),
+    ): Proceeds(own, Q, Stopped, o, v) {
+        then(h, λ o w holds => Proceeds::ends(o, w, sub(o, w, holds)))
+    }
 
     // Code that makes no call.
-    theorem quietly({ own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View }, h: Eventually(own, Q(o), v)): Proceeds(own, Q, Stopped, o, v) { Proceeds::runs(o, v, Q(o), h, λ w holds => Proceeds::ends(o, w, holds)) }
+    theorem quietly(
+        { own: Rights }, { Q: World → Views }, { Stopped: World → Sort }, { o: World }, { v: View },
+        h: Eventually(own, Q(o), v),
+    ): Proceeds(own, Q, Stopped, o, v) {
+        Proceeds::runs(o, v, Q(o), h, λ w holds => Proceeds::ends(o, w, holds))
+    }
 }

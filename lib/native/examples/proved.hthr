@@ -43,7 +43,7 @@ fn first_of_two::native → Native(first_of_two) { by read }
 // A hypothesis can also be a field, or come from a `have`.
 struct Byte {
     value: u64,
-    small: value < 256
+    small: value < 256,
 }
 
 fn both_bytes(a, b: Byte) → u64 {
@@ -100,12 +100,12 @@ namespace Native {
             jump(_, _, _, _, _) => 0,
             set(_, _, o, _, _) with (rest) => (match o {
                 known => 1,
-                _ => 0
+                _ => 0,
             }) + rest,
             branch(_, _, _, _, _) with (yes, no) => yes + no,
             block(_, _, _, _, _) with (first, then) => first + then,
             repeat(_, _, _, _, _) with (body) => body,
-            call(_, _, _, _, _) => 0
+            call(_, _, _, _, _) => 0,
         }
     }
 

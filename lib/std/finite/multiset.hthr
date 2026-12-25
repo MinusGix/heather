@@ -31,7 +31,9 @@ namespace Multiset<A: Compare> {
     theorem count_of(xs: List<A>, a: A): of(xs).count(a) = xs.count(a) { List::count_sort(xs, a) }
 
     // Two multisets with the same elements are equal, whatever proved that they are sorted.
-    theorem eq_of_elems({ m, n: Multiset<A> }, h: m.elems = n.elems): m = n { eq_subst_r(λ xs => ∀ s: ∥Sorted(xs)∥, m = Multiset::mk(xs, s), h, λ _ => Refl())(n.sorted) }
+    theorem eq_of_elems({ m, n: Multiset<A> }, h: m.elems = n.elems): m = n {
+        eq_subst_r(λ xs => ∀ s: ∥Sorted(xs)∥, m = Multiset::mk(xs, s), h, λ _ => Refl())(n.sorted)
+    }
 
     theorem ext({ m, n: Multiset<A> }, same: ∀ a: A, m.count(a) = n.count(a)): m = n {
         eq_of_elems(Sorted::unique(m.elems, n.elems, Sorted::recover(m.sorted), Sorted::recover(n.sorted), same))
@@ -42,10 +44,13 @@ namespace Multiset<A: Compare> {
     theorem of_perm({ xs, ys: List<A> }, p: Perm(A, xs, ys)): of(xs) = of(ys) { eq_of_elems(List::sort_perm(p)) }
 
     theorem of_eq_iff_perm(xs, ys: List<A>): of(xs) = of(ys) ↔ Perm(A, xs, ys) {
-        ⟨λ h => List::perm_of_count(λ a => {
-            rw(-count_of(xs, a), -count_of(ys, a), h);
-            Refl()
-        }), λ p => of_perm(p)⟩
+        ⟨
+            λ h => List::perm_of_count(λ a => {
+                rw(-count_of(xs, a), -count_of(ys, a), h);
+                Refl()
+            }),
+            λ p => of_perm(p),
+        ⟩
     }
 
     fn eq_dec(m, n: Multiset<A>) → m = n ∨ ¬(m = n) {
@@ -94,7 +99,7 @@ namespace Multiset<A: Compare> {
 
     instance Operator::Order<Multiset<A>> {
         lt := λ m n => m.le(n) ∧ ¬(n.le(m)),
-        le := le
+        le := le,
     }
 
     fn size(m: Multiset<A>) → ℕ { m.elems.len() }
@@ -109,14 +114,18 @@ namespace Multiset<A: Compare> {
 
 fn Multiset::filter<A: Compare>(m: Multiset<A>, p: A → Bool) → Multiset<A> { Multiset::of(m.elems.filter(p)) }
 
-theorem Multiset::count_filter<A: Compare>(m: Multiset<A>, p: A → Bool, a: A): m.filter(p).count(a) = (if p(a) { m.count(a) } else { 0 }) {
+theorem Multiset::count_filter<A: Compare>(m: Multiset<A>, p: A → Bool, a: A):
+    m.filter(p).count(a) = (if p(a) { m.count(a) } else { 0 })
+{
     rw(Multiset::count_of(_, a));
     List::count_filter(m.elems, p, a)
 }
 
 fn Multiset::image<A: Compare, B: Compare>(m: Multiset<A>, f: A → B) → Multiset<B> { Multiset::of(m.elems.map(f)) }
 
-theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B): Multiset::of(xs).image(f) = Multiset::of(xs.map(f)) {
+theorem Multiset::image_of<A: Compare, B: Compare>(xs: List<A>, f: A → B):
+    Multiset::of(xs).image(f) = Multiset::of(xs.map(f))
+{
     Multiset::of_perm(perm_map(xs.sort(), f, xs, perm_sym(xs, xs.sort(), List::perm_sort(xs))))
 }
 
@@ -163,9 +172,13 @@ namespace Multiset<A: Compare> {
         })
     }
 
-    theorem add_sub({ m, n: Multiset<A> }, h: m <= n): m + (n - m) = n { ext(λ a => by ground(count_add(m, n - m, a), count_sub(n, m, a), h(a))) }
+    theorem add_sub({ m, n: Multiset<A> }, h: m <= n): m + (n - m) = n {
+        ext(λ a => by ground(count_add(m, n - m, a), count_sub(n, m, a), h(a)))
+    }
 
-    theorem le_antisymm({ m, n: Multiset<A> }, h: m <= n, g: n <= m): m = n { ext(λ a => le_antisym(m.count(a), n.count(a), h(a), g(a))) }
+    theorem le_antisymm({ m, n: Multiset<A> }, h: m <= n, g: n <= m): m = n {
+        ext(λ a => le_antisym(m.count(a), n.count(a), h(a), g(a)))
+    }
 
     instance Discrete<Multiset<A>> { eq_of_same := λ m n h => h }
 
@@ -197,17 +210,27 @@ namespace Multiset<A: Compare> {
 
     // To prove `P(m)` for every multiset, prove it for the empty one, and that one
     // more element keeps it.
-    theorem induct_of(P: Multiset<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ m: Multiset<A>, P(m) → P(single(x) + m), xs: List<A>): P(of(xs)) {
+    theorem induct_of(
+        P: Multiset<A> → Sort,
+        zero: P(empty),
+        step: ∀ x: A, ∀ m: Multiset<A>, P(m) → P(single(x) + m),
+        xs: List<A>,
+    ): P(of(xs)) {
         match xs {
             [] => zero,
             [x, ..t] with (ih) => {
                 rw(of_cons(x, t));
                 step(x, of(t), ih)
-            }
+            },
         }
     }
 
-    theorem induct(P: Multiset<A> → Sort, zero: P(empty), step: ∀ x: A, ∀ m: Multiset<A>, P(m) → P(single(x) + m), m: Multiset<A>): P(m) {
+    theorem induct(
+        P: Multiset<A> → Sort,
+        zero: P(empty),
+        step: ∀ x: A, ∀ m: Multiset<A>, P(m) → P(single(x) + m),
+        m: Multiset<A>,
+    ): P(m) {
         rw(-of_elems(m));
         induct_of(P, zero, step, m.elems)
     }

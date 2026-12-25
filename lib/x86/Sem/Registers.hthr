@@ -33,7 +33,9 @@ namespace Registers {
     // Give `flags` any values, or the processor's own function of the old flags, the width and the
     // operands.
     fn undefine(u: ChipResult, { n: ℕ }, operands: List<Bits(n)>, flags: List<Flag>) → Sem(Unit) {
-        if (<- Sem::shows(Choice::free(u))) { Sem::forM(λ flag => { setFlag(flag, (<- Sem::anyBool)) }, flags) } else {
+        if (<- Sem::shows(Choice::free(u))) {
+            Sem::forM(λ flag => { setFlag(flag, (<- Sem::anyBool)) }, flags)
+        } else {
             let inputs := [(<- Sem::startRegs).flags.toBits().toNat(), n, ..List::map(Bits::toNat, operands)];
             let own := Flags::ofBits((<- Sem::cpu).result(u, 64, inputs));
             Sem::forM(λ flag => setFlag(flag, own.get(flag)), flags)
@@ -44,11 +46,17 @@ namespace Registers {
 
     fn forgetUpperHalf(g: Gpr) → Sem(Unit) { setGpr(g, (<- gpr(g)).splice(32, (<- Sem::anyBits(32)))) }
 
-    fn usuallyKeepUpperHalves(d: Choice) → Sem(Unit) { Sem::whenShown(d, Sem::forM(forgetUpperHalf, [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi])) }
+    fn usuallyKeepUpperHalves(d: Choice) → Sem(Unit) {
+        Sem::whenShown(d, Sem::forM(forgetUpperHalf, [Gpr::rax, Gpr::rcx, Gpr::rdx, Gpr::rbx, Gpr::rsp, Gpr::rbp, Gpr::rsi, Gpr::rdi]))
+    }
 
-    fn setSystemFlags(f: SystemFlags → SystemFlags) → Sem(Unit) { Sem::modifyRegs(λ r => r with { systemFlags = f(r.systemFlags) }) }
+    fn setSystemFlags(f: SystemFlags → SystemFlags) → Sem(Unit) {
+        Sem::modifyRegs(λ r => r with { systemFlags = f(r.systemFlags) })
+    }
 
-    fn setRflags(v: Bits(64)) → Sem(Unit) { Sem::modifyRegs(λ r => r with { flags = Flags::ofBits(v), systemFlags = SystemFlags::ofBits(v) }) }
+    fn setRflags(v: Bits(64)) → Sem(Unit) {
+        Sem::modifyRegs(λ r => r with { flags = Flags::ofBits(v), systemFlags = SystemFlags::ofBits(v) })
+    }
 
     fn setUintr(f: Uintr → Uintr) → Sem(Unit) { Sem::modifyRegs(λ r => r with { uintr = f(r.uintr) }) }
 
@@ -70,7 +78,8 @@ namespace Registers {
         writeApic(λ a => {
             let offered := Option::map(Apic::priorityClass, a.deliverable());
             {
-                let raced := (a.raced() || Option::any(old.ult(), offered)) && Option::all(λ x => x.ule(Apic::priorityClass(v)), offered);
+                let raced :=
+                    (a.raced() || Option::any(old.ult(), offered)) && Option::all(λ x => x.ule(Apic::priorityClass(v)), offered);
                 a with { subPriority = v.slice(0, 4), priorityRaced = raced, priorityReset = false, priorityMoved = false }
             }
         })

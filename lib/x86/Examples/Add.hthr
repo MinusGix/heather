@@ -18,9 +18,13 @@ import x86::Syntax::Operand;
 import x86::Init::Basic::{ List::map };
 
 // `add rax, rcx`
-fn operation → Arithmetic { Arithmetic::alu(AluOp::add, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::reg(Reg::low(_, Gpr::rcx)))), FlagEffect::set) }
+fn operation → Arithmetic {
+    Arithmetic::alu(AluOp::add, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::reg(Reg::low(_, Gpr::rcx)))), FlagEffect::set)
+}
 
-fn decoded(bytes: List<ℕ>) → Option<Instr> { Encodable::decodeBytes(Portable::baseline(Mode::long64, []), List::map(λ x => bv(x, 8), bytes)) }
+fn decoded(bytes: List<ℕ>) → Option<Instr> {
+    Encodable::decodeBytes(Portable::baseline(Mode::long64, []), List::map(λ x => bv(x, 8), bytes))
+}
 
 theorem decodes: decoded([0x48, 0x01, 0xC8]) = Some(Instr::arithmetic(operation)) { Refl() }
 
@@ -37,7 +41,7 @@ fn rax(p: Prog<Unit × Regs>) → Option<Bits(64)> {
     match p {
         ret(x) => Some(x.snd.gpr.get(Gpr::rax)),
         exit(_) => None,
-        ask(_, _) => None
+        ask(_, _) => None,
     }
 }
 
@@ -46,7 +50,9 @@ fn widened({ n: ℕ }, x: Bits(n)) → Bits(n) { BitVec::setWidth(n, x) }
 
 theorem widened_self({ n: ℕ }, x: Bits(n)): widened(x) = x { BitVec::ofNat_toNat(x) }
 
-theorem widened_sum({ n: ℕ }, a, b: Bits(n)): Some(widened(widened(a) + widened(b))) = Some(a + b) { by rw(widened_self(widened(a) + widened(b)), widened_self(a), widened_self(b)) }
+theorem widened_sum({ n: ℕ }, a, b: Bits(n)): Some(widened(widened(a) + widened(b))) = Some(a + b) {
+    by rw(widened_self(widened(a) + widened(b)), widened_self(a), widened_self(b))
+}
 
 // On any processor and from any registers, it leaves the sum in rax.
 theorem adds(c: CpuModel, r: Regs): rax(after(c, r)) = Some(r.gpr.get(Gpr::rax) + r.gpr.get(Gpr::rcx)) {

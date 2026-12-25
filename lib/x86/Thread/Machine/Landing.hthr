@@ -26,41 +26,88 @@ import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
 
-theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q { eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl()) }
+theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
+    eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
+}
 
-theorem other_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A, b: Agent<Fin(n)>, h: beq(b, a) = false): t.set(a, q).get(b) = t.get(b) { eq_subst_l(λ(c: Bool) => (if c { q } else { t.get(b) }) = t.get(b), h, Refl()) }
+theorem other_key<A>(
+    { n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A, b: Agent<Fin(n)>,
+    h: beq(b, a) = false,
+): t.set(a, q).get(b) = t.get(b) {
+    eq_subst_l(λ(c: Bool) => (if c { q } else { t.get(b) }) = t.get(b), h, Refl())
+}
 
 // A change of memory that the thread doesn't see.
 record Change(own: Rights, f: Frames, t: Tables, m, m': Contents) {
     entries: (a: PAddr, e: PageEntry) → t(a) = Some(e) → Memory::Says(m, a, e) → Memory::Says(m', a, e),
-    bytes: (la: Linear) → own.Owned(la) → m'.get(f.place(la)) = m.get(f.place(la))
+    bytes: (la: Linear) → own.Owned(la) → m'.get(f.place(la)) = m.get(f.place(la)),
 }
 
 namespace Change {
     // Reading and building `Says` here, for any memory, keeps the checker from unfolding a written one.
-    theorem says_of(m: Contents, a: PAddr, e: PageEntry, h: PageEntry::Agree(Memory::entryAt(m, a), e)): Memory::Says(m, a, e) { Memory::Says(agree = h) }
+    theorem says_of(
+        m: Contents, a: PAddr, e: PageEntry,
+        h: PageEntry::Agree(Memory::entryAt(m, a), e),
+    ): Memory::Says(m, a, e) {
+        Memory::Says(agree = h)
+    }
 
-    theorem agreed(m: Contents, a: PAddr, e: PageEntry, h: Memory::Says(m, a, e)): PageEntry::Agree(Memory::entryAt(m, a), e) { h.agree }
+    theorem agreed(
+        m: Contents, a: PAddr, e: PageEntry,
+        h: Memory::Says(m, a, e),
+    ): PageEntry::Agree(Memory::entryAt(m, a), e) {
+        h.agree
+    }
 
-    theorem says(m, m': Contents, a: PAddr, e: PageEntry, same: Memory::entryAt(m', a) = Memory::entryAt(m, a), h: Memory::Says(m, a, e)): Memory::Says(m', a, e) { Memory::Says(agree = PageEntry::agree_trans(PageEntry::agree_same(same), h.agree)) }
+    theorem says(
+        m, m': Contents, a: PAddr, e: PageEntry,
+        same: Memory::entryAt(m', a) = Memory::entryAt(m, a),
+        h: Memory::Says(m, a, e),
+    ): Memory::Says(m', a, e) {
+        Memory::Says(agree = PageEntry::agree_trans(PageEntry::agree_same(same), h.agree))
+    }
 
     // Writes elsewhere.
-    theorem elsewhere({ own: Rights }, { f: Frames }, { t: Tables }, { bytes: Bytes }, m: Contents, h: Avoids(own, f, t, bytes)): Change(own, f, t, m, m.write(bytes)) { Change(entries = λ a e here h' => says(m, m.write(bytes), a, e, Holding::entry_kept(m, h, a, (e, here)), h'), bytes = λ la owned => Holding::untouched(m, bytes, f.place(la), Holding::avoid_byte(h, la, owned))) }
+    theorem elsewhere(
+        { own: Rights }, { f: Frames }, { t: Tables }, { bytes: Bytes }, m: Contents,
+        h: Avoids(own, f, t, bytes),
+    ): Change(own, f, t, m, m.write(bytes)) {
+        Change(entries = λ a e here h' => says(m, m.write(bytes), a, e, Holding::entry_kept(m, h, a, (e, here)), h'), bytes = λ la owned => Holding::untouched(m, bytes, f.place(la), Holding::avoid_byte(h, la, owned)))
+    }
 
-    theorem marked(m: Contents, a: PAddr, old, new, e: PageEntry, flags: PageEntry::Agree(new, old), current: m.holds(Bytes::run(a, bytesOf(old))), h: Memory::Says(m, a, e)): Memory::Says(m.write(Bytes::run(a, bytesOf(new))), a, e) {
-        have now: PageEntry::Agree(Memory::entryAt(m.write(Bytes::run(a, bytesOf(new))), a), new) := PageEntry::agree_same(Memory::entry_written(m, a, new));
-        have was: PageEntry::Agree(old, Memory::entryAt(m, a)) := PageEntry::agree_turn(PageEntry::agree_same(Memory::entry_held(m, a, old, current)));
+    theorem marked(
+        m: Contents, a: PAddr, old, new, e: PageEntry,
+        flags: PageEntry::Agree(new, old),
+        current: m.holds(Bytes::run(a, bytesOf(old))),
+        h: Memory::Says(m, a, e),
+    ): Memory::Says(m.write(Bytes::run(a, bytesOf(new))), a, e) {
+        have now: PageEntry::Agree(Memory::entryAt(m.write(Bytes::run(a, bytesOf(new))), a), new) :=
+            PageEntry::agree_same(Memory::entry_written(m, a, new));
+        have was: PageEntry::Agree(old, Memory::entryAt(m, a)) :=
+            PageEntry::agree_turn(PageEntry::agree_same(Memory::entry_held(m, a, old, current)));
         have before: PageEntry::Agree(old, e) := PageEntry::agree_trans(was, agreed(m, a, e, h));
         says_of(m.write(Bytes::run(a, bytesOf(new))), a, e, PageEntry::agree_trans(now, PageEntry::agree_trans(flags, before)))
     }
 
     // A mark in one entry.
-    theorem mark({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), m: Contents, a: PAddr, holds: t.Holds(a), old, new: PageEntry, flags: PageEntry::Agree(new, old), current: m.holds(Bytes::run(a, bytesOf(old)))): Change(own, f, t, m, m.write(Bytes::run(a, bytesOf(new)))) {
+    theorem mark(
+        { own: Rights }, { f: Frames }, { t: Tables },
+        placed: Placed(own, f, t),
+        m: Contents, a: PAddr, holds: t.Holds(a), old, new: PageEntry,
+        flags: PageEntry::Agree(new, old),
+        current: m.holds(Bytes::run(a, bytesOf(old))),
+    ): Change(own, f, t, m, m.write(Bytes::run(a, bytesOf(new)))) {
         let bytes := Bytes::run(a, bytesOf(new));
-        have clear: (x: PAddr) → (Le(a, x) → Lt(x, a + 8) → Empty) → bytes.Miss(x) := λ x h b held => h(Bytes::in_run(a, bytesOf(new), held).fst, Bytes::in_run(a, bytesOf(new), held).snd);
-        Change(entries = λ b e here h => match beq(a, b).decide() {
-            Inl(same) => eq_subst_r(λ(b: PAddr) => Memory::Says(m.write(bytes), b, e), same_nat(a, b, same), marked(m, a, old, new, e, flags, current, eq_subst_l(λ(b: PAddr) => Memory::Says(m, b, e), same_nat(a, b, same), h))),
-            Inr(other) => says(m, m.write(bytes), b, e, Memory::entry_same(m, m.write(bytes), b, λ x low high => Holding::untouched(m, bytes, x, clear(x, λ low' high' => other_nat(other, same_entry(a, b, x, placed.aligned(a, holds), placed.aligned(b, (e, here)), low', high', low, high))))), h)
-        }, bytes = λ la owned => Holding::untouched(m, bytes, f.place(la), clear(f.place(la), λ low high => placed.outside(la, a, owned, holds, low, high))))
+        have clear: (x: PAddr) → (Le(a, x) → Lt(x, a + 8) → Empty) → bytes.Miss(x) :=
+            λ x h b held => h(Bytes::in_run(a, bytesOf(new), held).fst, Bytes::in_run(a, bytesOf(new), held).snd);
+        Change(
+            entries = λ b e here h => match beq(a, b).decide() {
+                Inl(same) =>
+                    eq_subst_r(λ(b: PAddr) => Memory::Says(m.write(bytes), b, e), same_nat(a, b, same), marked(m, a, old, new, e, flags, current, eq_subst_l(λ(b: PAddr) => Memory::Says(m, b, e), same_nat(a, b, same), h))),
+                Inr(other) =>
+                    says(m, m.write(bytes), b, e, Memory::entry_same(m, m.write(bytes), b, λ x low high => Holding::untouched(m, bytes, x, clear(x, λ low' high' => other_nat(other, same_entry(a, b, x, placed.aligned(a, holds), placed.aligned(b, (e, here)), low', high', low, high))))), h),
+            },
+            bytes = λ la owned => Holding::untouched(m, bytes, f.place(la), clear(f.place(la), λ low high => placed.outside(la, a, owned, holds, low, high))),
+        )
     }
 }

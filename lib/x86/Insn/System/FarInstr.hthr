@@ -35,12 +35,13 @@ namespace FarInstr {
                     <- Sem::whenQuirk(Quirk::lowerBoundFirst, Sem::raiseIf(x.slt(low), Exception::boundRange));
                     Sem::pure(low)
                 };
-                let upper := { Sem::raiseIf((<- ReadWrite::readMem(size.size(), bounds.plus(size.size().bytes()))).slt(x), Exception::boundRange) };
+                let upper :=
+                    { Sem::raiseIf((<- ReadWrite::readMem(size.size(), bounds.plus(size.size().bytes()))).slt(x), Exception::boundRange) };
                 Sem::raiseIf(x.slt((<- Order::inTurn(Choice::partOrderFree, lower, upper)).fst), Exception::boundRange)
             },
             iret(size) => KernelEntry::execIret(size.size()),
             syscall => KernelEntry::execSyscall,
-            sysenter => KernelEntry::execSysenter
+            sysenter => KernelEntry::execSysenter,
         }
     }
 }

@@ -22,14 +22,16 @@ import x86::Std::Nat;
 inductive DebugReg {
     address(i: Bits(2)),
     dr6,
-    dr7
+    dr7,
 }
 
 namespace DebugReg {
     // Numbers 4 and 5 are old names for 6 and 7.
     fn isAlias(n: Bits(3)) → Bool { beq(n.slice(1, 2), bv(2, 2)) }
 
-    fn checkGuard → Sem(Unit) { Sem::raiseIf((<- Sem::regs).debug.dr7.gd, Exception::debug(DebugCause::registerAccess)) }
+    fn checkGuard → Sem(Unit) {
+        Sem::raiseIf((<- Sem::regs).debug.dr7.gd, Exception::debug(DebugCause::registerAccess))
+    }
 
     fn named(n: Bits(3)) → Sem(DebugReg) {
         <- checkGuard;
@@ -40,7 +42,7 @@ namespace DebugReg {
         match y {
             address(i) => d.address.get(i),
             dr6 => d.dr6.toBits(),
-            dr7 => d.dr7.toBits()
+            dr7 => d.dr7.toBits(),
         }
     }
 
@@ -51,7 +53,7 @@ namespace DebugReg {
                 let fixed := Bits::ofFlags(64, [(11, ! c.has(Feature::busLockDetect)), (16, ! c.has(Feature::rtm))]);
                 d with { dr6 = Dr6::ofBits(v | fixed) }
             },
-            dr7 => d with { dr7 = Dr7::ofBits(v) }
+            dr7 => d with { dr7 = Dr7::ofBits(v) },
         }
     }
 
@@ -75,7 +77,7 @@ namespace DebugReg {
             dr7 => {
                 <- checkUpperDr7(v);
                 if v.bit(11) && (! (<- Sem::cpu).reports(Feature::rtm)) { Sem::pure(v.setBit(11, (<- Sem::quirk(Quirk::rtmBitsKept)))) } else { Sem::pure(v) }
-            }
+            },
         }
     }
 

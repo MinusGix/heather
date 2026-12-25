@@ -11,7 +11,11 @@ theorem along<T>(good: T → Sort, { call, body: T }, same: call = body, h: good
     h
 }
 
-theorem either_branch<T>(test: Bool, good: T → Sort, { p, q: T }, yes: test = true → good(p), no: test = false → good(q)): good(if test { p } else { q }) {
+theorem either_branch<T>(
+    test: Bool, good: T → Sort, { p, q: T },
+    yes: test = true → good(p),
+    no: test = false → good(q),
+): good(if test { p } else { q }) {
     match test {
         true => yes(Refl()),
         false => no(Refl()),
@@ -19,7 +23,14 @@ theorem either_branch<T>(test: Bool, good: T → Sort, { p, q: T }, yes: test = 
 }
 
 // For a call whose body is an `if` on the proposition `P`.
-theorem either_case<T>(P: Sort, inst test: Decide<P>, good: T → Sort, { call, p, q: T }, same: call = if P { p } else { q }, yes: P → good(p), no: ¬P → good(q)): good(call) {
+theorem either_case<T>(
+    P: Sort,
+    inst test: Decide<P>,
+    good: T → Sort, { call, p, q: T },
+    same: call = if P { p } else { q },
+    yes: P → good(p),
+    no: ¬P → good(q),
+): good(call) {
     match test.dec {
         Inl(h) => along(good, same, along(good, Condition::taken(h), yes(h))),
         Inr(h) => along(good, same, along(good, Condition::skipped(h), no(h))),

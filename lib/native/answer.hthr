@@ -33,14 +33,14 @@ namespace Elf {
     fn lines<A>(each: List<List<A>>) → List<A> {
         match each {
             [] => [],
-            [line, .._] with (more) => line ++ more
+            [line, .._] with (more) => line ++ more,
         }
     }
 
     fn is_program(o: Option<List<u8>>, file: List<u8>) → Bool {
         match o {
             None => false,
-            Some(made) => Native::same_line(made)(file)
+            Some(made) => Native::same_line(made)(file),
         }
     }
 
@@ -48,7 +48,7 @@ namespace Elf {
     theorem program_is(o: Option<List<u8>>, file: List<u8>, h: is_program(o, file)): o = Some(file) {
         match o {
             None => impossible_ft(h),
-            Some(made) => map_eq(λ(xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h))
+            Some(made) => map_eq(λ(xs: List<u8>) => Some(xs), _, _, Native::same_line_right(made)(file, h)),
         }
     }
 }

@@ -35,24 +35,55 @@ import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
 import x86::Std::List::{ List::filter, List::foldl };
 
-theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q { eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl()) }
+theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q {
+    eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl())
+}
 
 namespace Holding {
-    theorem holds_same(m, m': Contents, bytes: Bytes, same: (x: PAddr, b: Byte) → Member<_>((x, b), bytes) → m'.get(x) = m.get(x), h: m.holds(bytes)): m'.holds(bytes) {
+    theorem holds_same(
+        m, m': Contents, bytes: Bytes,
+        same: (x: PAddr, b: Byte) → Member<_>((x, b), bytes) → m'.get(x) = m.get(x),
+        h: m.holds(bytes),
+    ): m'.holds(bytes) {
         match bytes {
             [] => Refl(),
-            [x, ..rest] => both_true(eq_subst_l(λ(b: Byte) => beq(b, x.snd), same(x.fst, x.snd, Member::here(rest, pair_parts(x))), and_left(h)), holds_same(m, m', rest, λ y b held => same(y, b, Member::tail(x, rest, held)), and_right(h)))
+            [x, ..rest] =>
+                both_true(eq_subst_l(λ(b: Byte) => beq(b, x.snd), same(x.fst, x.snd, Member::here(rest, pair_parts(x))), and_left(h)), holds_same(m, m', rest, λ y b held => same(y, b, Member::tail(x, rest, held)), and_right(h))),
         }
     }
 
     // An entry read from memory says what the tables say.
-    theorem read_entry({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), a: PAddr, x, e: PageEntry, says: t(a) = Some(e), current: m.contents.holds(Bytes::run(a, bytesOf(x)))): PageEntry::Agree(x, e) { PageEntry::agree_trans(PageEntry::agree_turn(PageEntry::agree_same(Memory::entry_held(m.contents, a, x, current))), Change::agreed(m.contents, a, e, h.entries(a, e, says))) }
+    theorem read_entry(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> },
+        { mem: Bytewise },
+        h: Holding(_, own, f, t, j, m, mem),
+        a: PAddr, x, e: PageEntry,
+        says: t(a) = Some(e),
+        current: m.contents.holds(Bytes::run(a, bytesOf(x))),
+    ): PageEntry::Agree(x, e) {
+        PageEntry::agree_trans(PageEntry::agree_turn(PageEntry::agree_same(Memory::entry_held(m.contents, a, x, current))), Change::agreed(m.contents, a, e, h.entries(a, e, says)))
+    }
 
     // The same through the own buffer, which has no byte of a table.
-    theorem view_entry({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), a: PAddr, x, e: PageEntry, says: t(a) = Some(e), current: m.view(Agent::processor(j)).holds(Bytes::run(a, bytesOf(x)))): PageEntry::Agree(x, e) { read_entry(h, a, x, e, says, holds_same(m.view(Agent::processor(j)), m.contents, Bytes::run(a, bytesOf(x)), λ y b held => own_entry(h, a, (e, says), y, Bytes::in_run(a, bytesOf(x), held).fst, Bytes::in_run(a, bytesOf(x), held).snd), current)) }
+    theorem view_entry(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> },
+        { mem: Bytewise },
+        h: Holding(_, own, f, t, j, m, mem),
+        a: PAddr, x, e: PageEntry,
+        says: t(a) = Some(e),
+        current: m.view(Agent::processor(j)).holds(Bytes::run(a, bytesOf(x))),
+    ): PageEntry::Agree(x, e) {
+        read_entry(h, a, x, e, says, holds_same(m.view(Agent::processor(j)), m.contents, Bytes::run(a, bytesOf(x)), λ y b held => own_entry(h, a, (e, says), y, Bytes::in_run(a, bytesOf(x), held).fst, Bytes::in_run(a, bytesOf(x), held).snd), current))
+    }
 
     // The code of a thread as fetches are sure to see it.
-    theorem code_view({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), la: Linear, c: Byte, code: own.code(la) = Some(c)): m.codeView(Agent::processor(j)).get(f.place(la)) = c {
+    theorem code_view(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> },
+        { mem: Bytewise },
+        h: Holding(_, own, f, t, j, m, mem),
+        la: Linear, c: Byte,
+        code: own.code(la) = Some(c),
+    ): m.codeView(Agent::processor(j)).get(f.place(la)) = c {
         let q := m.buffer.get(Agent::processor(j));
         let a := f.place(la);
         have some: List::foldl(Address::byteAfter(a), m.contents.get(a), List::map(BufferEntry::bytes, List::filter(BufferEntry::snooped, q))) = m.contents.get(a) := Bytes::all_missed(List::map(BufferEntry::bytes, List::filter(BufferEntry::snooped, q)), a, m.contents.get(a), λ s held => {
@@ -67,11 +98,17 @@ namespace Holding {
     }
 
     // A new copy of code is right.
-    theorem copied({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), a: PAddr): Holding(_, own, f, t, j, m.addPrefetched(Agent::processor(j), a), mem) {
+    theorem copied(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> },
+        { mem: Bytewise },
+        h: Holding(_, own, f, t, j, m, mem),
+        a: PAddr,
+    ): Holding(_, own, f, t, j, m.addPrefetched(Agent::processor(j), a), mem) {
         let me := Agent::processor(j);
         let below := List::map(λ k => (a - 1 - k, m.view(me).get(a - 1 - k)), List::range(a % 8));
         let streamed := m.unsettled(me, [a]);
-        let x := Prefetched(addr = a, val = m.codeView(me).get(a), below = below, rewritten = streamed, missed = false, streamed = streamed);
+        let x :=
+            Prefetched(addr = a, val = m.codeView(me).get(a), below = below, rewritten = streamed, missed = false, streamed = streamed);
         dropped(h, [x, ..m.prefetched.get(me)], λ y a' b la c held byte code here => match Member::cases(held) {
             Inr(old) => h.copies(y, a', b, la, c, old, byte, code, here),
             Inl(new) => match Member::cases(eq_subst_r(λ(y: Prefetched) => Member<_>((a', b), y.bytes()), new, byte)) {
@@ -81,62 +118,94 @@ namespace Holding {
                     val.trans(Eq::trans(same_image(m.codeView(me).get(), here.trans(at_a)), code_view(h, la, c, code)))
                 },
                 Inr(rest) => {
-                    let w := Member::of_map(λ(k: ℕ) => (a - 1 - k, m.view(me).get(a - 1 - k)), List::range(a % 8), rest);
+                    let w :=
+                        Member::of_map(λ(k: ℕ) => (a - 1 - k, m.view(me).get(a - 1 - k)), List::range(a % 8), rest);
                     have at_k: a' = a - 1 - w.from := same_image(λ(z: PAddr × Byte) => z.fst, w.is);
                     have val: b = m.view(me).get(a - 1 - w.from) := same_image(λ(z: PAddr × Byte) => z.snd, w.is);
                     val.trans(Eq::trans(same_image(m.view(me).get(), here.trans(at_k)), h.code(la, c, code)))
-                }
-            }
+                },
+            },
         })
     }
 }
 
 // What `j` learns from the event `e`, which takes memory from `m` to `m'`. The kind that it says
 // nothing of is one that the thread never asks for.
-fn Learned(n: ℕ, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise, e: MemEvent, m': Memory<Fin(n)>) → Sort {
+fn Learned(
+    n: ℕ,
+    own: Rights,
+    f: Frames,
+    t: Tables,
+    j: Fin(n),
+    m: Memory<Fin(n)>,
+    mem: Bytewise,
+    e: MemEvent,
+    m': Memory<Fin(n)>,
+) → Sort {
     match e {
         load(bytes) => Holding(_, own, f, t, j, m', mem) × m.view(Agent::processor(j)).holds(bytes),
-        store(kind, bytes) => (s: Stored) → bytes = Stored::at(f.place(), s) → Each(λ x => own.writes(x.fst), s) → Holding(_, own, f, t, j, m', s.after(mem)),
+        store(kind, bytes) =>
+            (s: Stored) → bytes = Stored::at(f.place(), s) → Each(λ x => own.writes(x.fst), s) → Holding(_, own, f, t, j, m', s.after(mem)),
         rmw(_, _) => Unit,
         fence(_) => Holding(_, own, f, t, j, m', mem),
         fetch(loc, v) => Holding::Fetched(_, own, f, t, j, m', mem, loc, v),
         prefetch(_) => Holding(_, own, f, t, j, m', mem),
-        walkRead(_, bytes) => Holding(_, own, f, t, j, m', mem) × (a: PAddr, x, e: PageEntry) → bytes = Bytes::run(a, bytesOf(x)) → t(a) = Some(e) → PageEntry::Agree(x, e),
-        walkUpdate(changes) => (a: PAddr, old, new, e: PageEntry) → changes = Loc::change(List::range'(a, 8), old, new) → t(a) = Some(e) → PageEntry::Agree(new, old) → Holding(_, own, f, t, j, m', mem) × PageEntry::Agree(old, e)
+        walkRead(_, bytes) =>
+            Holding(_, own, f, t, j, m', mem) × (a: PAddr, x, e: PageEntry) → bytes = Bytes::run(a, bytesOf(x)) → t(a) = Some(e) → PageEntry::Agree(x, e),
+        walkUpdate(changes) =>
+            (a: PAddr, old, new, e: PageEntry) → changes = Loc::change(List::range'(a, 8), old, new) → t(a) = Some(e) → PageEntry::Agree(new, old) → Holding(_, own, f, t, j, m', mem) × PageEntry::Agree(old, e),
     }
 }
 
 namespace Holding {
-    theorem learned({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), e: MemEvent, s: Memory::Serve<_>(p, m, Agent::processor(j), e, m')): Learned(_, own, f, t, j, m, mem, e, m') {
+    theorem learned(
+        { n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> },
+        { mem: Bytewise }, p: Profile,
+        placed: Placed(own, f, t),
+        h: Holding(_, own, f, t, j, m, mem),
+        e: MemEvent,
+        s: Memory::Serve<_>(p, m, Agent::processor(j), e, m'),
+    ): Learned(_, own, f, t, j, m, mem, e, m') {
         let me := Agent::processor(j);
         match s {
             load(_, _, current) => (h, current),
-            store(kind, bytes) => λ s at may => eq_subst_l(λ(bytes: Bytes) => Holding(_, own, f, t, j, m.enqueue(me, BufferEntry::write(kind, bytes)).noteWrites(me, kind, bytes.loc()), s.after(mem)), at, stores(placed, h, kind, s, may)),
+            store(kind, bytes) =>
+                λ s at may => eq_subst_l(λ(bytes: Bytes) => Holding(_, own, f, t, j, m.enqueue(me, BufferEntry::write(kind, bytes)).noteWrites(me, kind, bytes.loc()), s.after(mem)), at, stores(placed, h, kind, s, may)),
             rmw(_, _, _, _) => (),
             buffered(k) => waits(placed, h, [], (), BufferEntry::fence(k), Refl()),
             lfence(_) => h,
             drain(_) => h,
             discardPrefetch => dropped(h, [], λ _ _ _ _ _ held _ _ _ => Member::none(held)),
-            discardRewritten => dropped(h, List::filter(λ x => (! x.rewritten) || x.streamed, m.prefetched.get(me)), RightCopies::fewer(h.copies, λ y held => Member::of_filter(λ(x: Prefetched) => (! x.rewritten) || x.streamed, m.prefetched.get(me), held).fst)),
-            fetch(loc) => fetches(h, m.afterFetch(me, [], m.prefetched.get(me)), dropped(h, List::filter(λ x => x.rewritten || x.missed, m.prefetched.get(me)), RightCopies::fewer(h.copies, λ y held => Member::of_filter(λ(x: Prefetched) => x.rewritten || x.missed, m.prefetched.get(me), held).fst)), loc),
+            discardRewritten =>
+                dropped(h, List::filter(λ x => (! x.rewritten) || x.streamed, m.prefetched.get(me)), RightCopies::fewer(h.copies, λ y held => Member::of_filter(λ(x: Prefetched) => (! x.rewritten) || x.streamed, m.prefetched.get(me), held).fst)),
+            fetch(loc) =>
+                fetches(h, m.afterFetch(me, [], m.prefetched.get(me)), dropped(h, List::filter(λ x => x.rewritten || x.missed, m.prefetched.get(me)), RightCopies::fewer(h.copies, λ y held => Member::of_filter(λ(x: Prefetched) => x.rewritten || x.missed, m.prefetched.get(me), held).fst)), loc),
             fetchEarly(newer, x, older, bytes, held, _, first) => fetches_early(h, newer, x, older, bytes, held, first),
             fetchKeeping(loc, _) => fetches(h, m, h, loc),
-            fetchPatched(loc, _, kept) => fetch_fails(h, loc, λ s at code => no_failure(h, s, code, λ x => ! x.rewritten, eq_subst_r(λ(loc: Loc) => List::flatMap(m.stale(me), loc).any(λ x => ! x.rewritten), at, kept))),
-            fetchRewritten(loc, _, kept) => fetch_fails(h, loc, λ s at code => no_failure(h, s, code, λ x => x.rewritten, eq_subst_r(λ(loc: Loc) => List::flatMap(m.stale(me), loc).any(λ x => x.rewritten), at, kept))),
+            fetchPatched(loc, _, kept) =>
+                fetch_fails(h, loc, λ s at code => no_failure(h, s, code, λ x => ! x.rewritten, eq_subst_r(λ(loc: Loc) => List::flatMap(m.stale(me), loc).any(λ x => ! x.rewritten), at, kept))),
+            fetchRewritten(loc, _, kept) =>
+                fetch_fails(h, loc, λ s at code => no_failure(h, s, code, λ x => x.rewritten, eq_subst_r(λ(loc: Loc) => List::flatMap(m.stale(me), loc).any(λ x => x.rewritten), at, kept))),
             fetchUnsettled(loc, _, kept) => fetch_fails(h, loc, λ s at code => match or_cases(eq_subst_r(λ(loc: Loc) => (m.unsettled(me, loc) || List::flatMap(m.stale(me), loc).any(λ x => x.streamed)) = true, at, kept)) {
                 Inl(waits) => impossible_tf(Eq::trans(waits, settled(h, s, code))),
-                Inr(kept) => no_failure(h, s, code, λ x => x.streamed, kept)
+                Inr(kept) => no_failure(h, s, code, λ x => x.streamed, kept),
             }),
             prefetch(a) => copied(h, a),
-            walkRead(_, bytes, current) => (h, λ a x e at says => view_entry(h, a, x, e, says, eq_subst_r(λ(bytes: Bytes) => m.view(me).holds(bytes), at, current))),
-            walkReadPastBuffer(_, bytes, _, current) => (h, λ a x e at says => read_entry(h, a, x, e, says, eq_subst_r(λ(bytes: Bytes) => m.contents.holds(bytes), at, current))),
+            walkRead(_, bytes, current) =>
+                (h, λ a x e at says => view_entry(h, a, x, e, says, eq_subst_r(λ(bytes: Bytes) => m.view(me).holds(bytes), at, current))),
+            walkReadPastBuffer(_, bytes, _, current) =>
+                (h, λ a x e at says => read_entry(h, a, x, e, says, eq_subst_r(λ(bytes: Bytes) => m.contents.holds(bytes), at, current))),
             walkUpdate(changes, _, current) => λ a old new e at says flags => {
-                have new_run: Address::newBytes(changes) = Bytes::run(a, bytesOf(new)) := same_image(Address::newBytes, at).trans(mark_bytes(a, old, new));
-                have old_run: Address::oldBytes(changes) = Bytes::run(a, bytesOf(old)) := same_image(Address::oldBytes, at).trans(marked_bytes(a, old, new));
-                have found: m.contents.holds(Bytes::run(a, bytesOf(old))) := eq_subst_r(λ(b: Bytes) => m.contents.holds(b), old_run, current);
-                have change: Change(own, f, t, m.contents, m.contents.write(Address::newBytes(changes))) := eq_subst_l(λ(b: Bytes) => Change(own, f, t, m.contents, m.contents.write(b)), new_run, Change::mark(placed, m.contents, a, (e, says), old, new, flags, found));
+                have new_run: Address::newBytes(changes) = Bytes::run(a, bytesOf(new)) :=
+                    same_image(Address::newBytes, at).trans(mark_bytes(a, old, new));
+                have old_run: Address::oldBytes(changes) = Bytes::run(a, bytesOf(old)) :=
+                    same_image(Address::oldBytes, at).trans(marked_bytes(a, old, new));
+                have found: m.contents.holds(Bytes::run(a, bytesOf(old))) :=
+                    eq_subst_r(λ(b: Bytes) => m.contents.holds(b), old_run, current);
+                have change: Change(own, f, t, m.contents, m.contents.write(Address::newBytes(changes))) :=
+                    eq_subst_l(λ(b: Bytes) => Change(own, f, t, m.contents, m.contents.write(b)), new_run, Change::mark(placed, m.contents, a, (e, says), old, new, flags, found));
                 (landed(h, false, Address::newBytes(changes), change), read_entry(h, a, old, e, says, found))
-            }
+            },
         }
     }
 }

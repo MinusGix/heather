@@ -37,7 +37,7 @@ fn Bytes → Sort { List<PAddr × Byte> }
 record ByteUpdate {
     addr: PAddr,
     old: Byte,
-    new: Byte
+    new: Byte,
 }
 
 fn Contents → Sort { Table<PAddr, Byte> }
@@ -49,7 +49,9 @@ namespace Address {
 namespace Loc {
     fn place({ n: ℕ }, loc: Loc, v: Bits(n)) → Bytes { List::map(λ x => (x.fst, v.lane(8, x.snd)), loc.zipIdx()) }
 
-    fn change({ n: ℕ }, loc: Loc, old, new: Bits(n)) → List<ByteUpdate> { List::map(λ x => ByteUpdate(addr = x.fst, old = old.lane(8, x.snd), new = new.lane(8, x.snd)), loc.zipIdx()) }
+    fn change({ n: ℕ }, loc: Loc, old, new: Bits(n)) → List<ByteUpdate> {
+        List::map(λ x => ByteUpdate(addr = x.fst, old = old.lane(8, x.snd), new = new.lane(8, x.snd)), loc.zipIdx())
+    }
 }
 
 namespace Bytes {
@@ -62,7 +64,9 @@ namespace Address {
     fn newBytes(changes: List<ByteUpdate>) → Bytes { List::map(λ c => (c.addr, c.new), changes) }
 
     // The byte at `a` after writing `bytes` over `b`.
-    fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte { List::foldl(λ b x => if beq(a, x.fst) { x.snd } else { b }, b, bytes) }
+    fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte {
+        List::foldl(λ b x => if beq(a, x.fst) { x.snd } else { b }, b, bytes)
+    }
 }
 
 namespace Contents {
@@ -75,7 +79,9 @@ namespace Contents {
 
 namespace Address {
     // Bits `width - 1` to 63 are all equal, as in a linear address of `width` bits.
-    fn canonicalAt(width: ℕ, la: Bits(64)) → Bool { beq(la >>(width - 1), bv(0, 64)) || beq((la.complement()) >>(width - 1), bv(0, 64)) }
+    fn canonicalAt(width: ℕ, la: Bits(64)) → Bool {
+        beq(la >>(width - 1), bv(0, 64)) || beq((la.complement()) >>(width - 1), bv(0, 64))
+    }
 }
 
 namespace Size32Up {

@@ -11,28 +11,91 @@ class Pcm<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A �
 
 fn Pcm::Compatible<A>(op as ⋄: A → A → A, valid: A → Sort, x, y: A) → Sort { valid(x ⋄ y) }
 
-theorem Pcm::valid_r<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y: A, h: valid(x ⋄ y)): valid(y) { d.valid_l(y, x, d.valid_respects(x ⋄ y, y ⋄ x, d.cm.comm(x, y), h)) }
+theorem Pcm::valid_r<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, y: A,
+    h: valid(x ⋄ y),
+): valid(y) {
+    d.valid_l(y, x, d.valid_respects(x ⋄ y, y ⋄ x, d.cm.comm(x, y), h))
+}
 
-theorem Pcm::compatible_symm<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y: A, h: Pcm::Compatible(op, valid, x, y)): Pcm::Compatible(op, valid, y, x) { d.valid_respects(x ⋄ y, y ⋄ x, d.cm.comm(x, y), h) }
+theorem Pcm::compatible_symm<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, y: A,
+    h: Pcm::Compatible(op, valid, x, y),
+): Pcm::Compatible(op, valid, y, x) {
+    d.valid_respects(x ⋄ y, y ⋄ x, d.cm.comm(x, y), h)
+}
 
-theorem Pcm::op_cong<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, x2, y, y2: A, hx: x ≈ x2, hy: y ≈ y2): x ⋄ y ≈ x2 ⋄ y2 { d.cm.monoid.cong(x, x2, y, y2, hx, hy) }
+theorem Pcm::op_cong<A>(
+    same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, x2, y, y2: A,
+    hx: x ≈ x2,
+    hy: y ≈ y2,
+): x ⋄ y ≈ x2 ⋄ y2 {
+    d.cm.monoid.cong(x, x2, y, y2, hx, hy)
+}
 
-theorem Pcm::compatible_unit<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x: A, h: valid(x)): Pcm::Compatible(op, valid, x, d.cm.monoid.unit) { d.valid_respects(x, x ⋄ d.cm.monoid.unit, d.cm.monoid.sym(x ⋄ d.cm.monoid.unit, x, d.cm.monoid.unit_r(x)), h) }
+theorem Pcm::compatible_unit<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x: A,
+    h: valid(x),
+): Pcm::Compatible(op, valid, x, d.cm.monoid.unit) {
+    d.valid_respects(x, x ⋄ d.cm.monoid.unit, d.cm.monoid.sym(x ⋄ d.cm.monoid.unit, x, d.cm.monoid.unit_r(x)), h)
+}
 
-theorem Pcm::valid_inner<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y, z: A, h: valid(x ⋄ (y ⋄ z))): valid(y ⋄ z) { Pcm::valid_r(same, op, valid, d, x, y ⋄ z, h) }
+theorem Pcm::valid_inner<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, y, z: A,
+    h: valid(x ⋄ (y ⋄ z)),
+): valid(y ⋄ z) {
+    Pcm::valid_r(same, op, valid, d, x, y ⋄ z, h)
+}
 
-theorem Pcm::valid_outer<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y, z: A, h: valid(x ⋄ (y ⋄ z))): valid(x ⋄ y) { d.valid_l(x ⋄ y, z, d.valid_respects(x ⋄ (y ⋄ z), x ⋄ y ⋄ z, d.cm.monoid.sym(x ⋄ y ⋄ z, x ⋄ (y ⋄ z), d.cm.monoid.assoc(x, y, z)), h)) }
+theorem Pcm::valid_outer<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, y, z: A,
+    h: valid(x ⋄ (y ⋄ z)),
+): valid(x ⋄ y) {
+    d.valid_l(x ⋄ y, z, d.valid_respects(x ⋄ (y ⋄ z), x ⋄ y ⋄ z, d.cm.monoid.sym(x ⋄ y ⋄ z, x ⋄ (y ⋄ z), d.cm.monoid.assoc(x, y, z)), h))
+}
 
-fn Pcm::Exclusive<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x: A) → Sort { ∀ y: A, valid(x ⋄ y) → y ≈ d.cm.monoid.unit }
+fn Pcm::Exclusive<A>(
+    same as ≈: A → A → Sort,
+    op as ⋄: A → A → A,
+    valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x: A,
+) → Sort {
+    ∀ y: A, valid(x ⋄ y) → y ≈ d.cm.monoid.unit
+}
 
 // Updates preserve validity in every frame.
 fn Pcm::Update<A>(op as ⋄: A → A → A, valid: A → Sort, x, y: A) → Sort { ∀ f: A, valid(x ⋄ f) → valid(y ⋄ f) }
 
-theorem Pcm::update_refl<A>(op as ⋄: A → A → A, valid: A → Sort, x: A): ∀ f: A, valid(x ⋄ f) → valid(x ⋄ f) { λ f h => h }
+theorem Pcm::update_refl<A>(op as ⋄: A → A → A, valid: A → Sort, x: A): ∀ f: A, valid(x ⋄ f) → valid(x ⋄ f) {
+    λ f h => h
+}
 
-theorem Pcm::update_trans<A>(op as ⋄: A → A → A, valid: A → Sort, x, y, z: A, xy: ∀ f: A, valid(x ⋄ f) → valid(y ⋄ f), yz: ∀ f: A, valid(y ⋄ f) → valid(z ⋄ f)): ∀ f: A, valid(x ⋄ f) → valid(z ⋄ f) { λ f h => yz(f, xy(f, h)) }
+theorem Pcm::update_trans<A>(
+    op as ⋄: A → A → A,
+    valid: A → Sort, x, y, z: A,
+    xy: ∀ f: A, valid(x ⋄ f) → valid(y ⋄ f),
+    yz: ∀ f: A, valid(y ⋄ f) → valid(z ⋄ f),
+): ∀ f: A, valid(x ⋄ f) → valid(z ⋄ f) {
+    λ f h => yz(f, xy(f, h))
+}
 
-theorem Pcm::update_frame<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y, z: A, step: ∀ f: A, valid(x ⋄ f) → valid(y ⋄ f)): ∀ f: A, valid(x ⋄ z ⋄ f) → valid(y ⋄ z ⋄ f) {
+theorem Pcm::update_frame<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, y, z: A,
+    step: ∀ f: A, valid(x ⋄ f) → valid(y ⋄ f),
+): ∀ f: A, valid(x ⋄ z ⋄ f) → valid(y ⋄ z ⋄ f) {
     λ f h => {
         let inner := d.valid_respects(x ⋄ z ⋄ f, x ⋄ (z ⋄ f), d.cm.monoid.assoc(x, z, f), h);
         let moved := step(z ⋄ f, inner);
@@ -40,10 +103,15 @@ theorem Pcm::update_frame<A>(same: A → A → Sort, op as ⋄: A → A → A, v
     }
 }
 
-theorem Pcm::update_exclusive<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y: A, excl: ∀ f: A, valid(x ⋄ f) → f ≈ d.cm.monoid.unit, ok: valid(y)): ∀ f: A, valid(x ⋄ f) → valid(y ⋄ f) {
+theorem Pcm::update_exclusive<A>(
+    same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y: A,
+    excl: ∀ f: A, valid(x ⋄ f) → f ≈ d.cm.monoid.unit,
+    ok: valid(y),
+): ∀ f: A, valid(x ⋄ f) → valid(y ⋄ f) {
     λ f h => {
         let empty := excl(f, h);
-        let back := d.cm.monoid.trans(y, y ⋄ d.cm.monoid.unit, y ⋄ f, d.cm.monoid.sym(y ⋄ d.cm.monoid.unit, y, d.cm.monoid.unit_r(y)), Pcm::op_cong(same, op, valid, d, y, y, d.cm.monoid.unit, f, d.cm.monoid.refl(y), d.cm.monoid.sym(f, d.cm.monoid.unit, empty)));
+        let back :=
+            d.cm.monoid.trans(y, y ⋄ d.cm.monoid.unit, y ⋄ f, d.cm.monoid.sym(y ⋄ d.cm.monoid.unit, y, d.cm.monoid.unit_r(y)), Pcm::op_cong(same, op, valid, d, y, y, d.cm.monoid.unit, f, d.cm.monoid.refl(y), d.cm.monoid.sym(f, d.cm.monoid.unit, empty)));
         d.valid_respects(y, y ⋄ f, back, ok)
     }
 }
@@ -64,52 +132,136 @@ fn Sep::Own<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, x, r: A)
 
 fn Sep::Respects<A>(same as ≈: A → A → Sort, P: A → Sort) → Sort { ∀ x, y: A, x ≈ y → P(x) → P(y) }
 
-theorem Sep::frame<A>(same: A → A → Sort, op: A → A → A, P, P2, R: A → Sort, step: ∀ x: A, P(x) → P2(x), r: A, h: Sep<A>(same, op, P, R, r)): Sep<A>(same, op, P2, R, r) { Sep::mk(h.left, h.right, h.parts, step(h.left, h.holds_l), h.holds_r) }
+theorem Sep::frame<A>(
+    same: A → A → Sort, op: A → A → A, P, P2, R: A → Sort,
+    step: ∀ x: A, P(x) → P2(x),
+    r: A,
+    h: Sep<A>(same, op, P, R, r),
+): Sep<A>(same, op, P2, R, r) {
+    Sep::mk(h.left, h.right, h.parts, step(h.left, h.holds_l), h.holds_r)
+}
 
-theorem Sep::mono<A>(same: A → A → Sort, op: A → A → A, P, P2, Q, Q2: A → Sort, sp: ∀ x: A, P(x) → P2(x), sq: ∀ x: A, Q(x) → Q2(x), r: A, h: Sep<A>(same, op, P, Q, r)): Sep<A>(same, op, P2, Q2, r) { Sep::mk(h.left, h.right, h.parts, sp(h.left, h.holds_l), sq(h.right, h.holds_r)) }
+theorem Sep::mono<A>(
+    same: A → A → Sort, op: A → A → A, P, P2, Q, Q2: A → Sort,
+    sp: ∀ x: A, P(x) → P2(x),
+    sq: ∀ x: A, Q(x) → Q2(x),
+    r: A,
+    h: Sep<A>(same, op, P, Q, r),
+): Sep<A>(same, op, P2, Q2, r) {
+    Sep::mk(h.left, h.right, h.parts, sp(h.left, h.holds_l), sq(h.right, h.holds_r))
+}
 
-theorem Sep::respects<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P, Q: A → Sort, r, r2: A, e: r ≈ r2, h: Sep<A>(same, op, P, Q, r)): Sep<A>(same, op, P, Q, r2) { Sep::mk(h.left, h.right, d.cm.monoid.trans(h.left ⋄ h.right, r, r2, h.parts, e), h.holds_l, h.holds_r) }
+theorem Sep::respects<A>(
+    same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    P, Q: A → Sort, r, r2: A,
+    e: r ≈ r2,
+    h: Sep<A>(same, op, P, Q, r),
+): Sep<A>(same, op, P, Q, r2) {
+    Sep::mk(h.left, h.right, d.cm.monoid.trans(h.left ⋄ h.right, r, r2, h.parts, e), h.holds_l, h.holds_r)
+}
 
-theorem Sep::swap<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P, Q: A → Sort, r: A, h: Sep<A>(same, op, P, Q, r)): Sep<A>(same, op, Q, P, r) { Sep::mk(h.right, h.left, d.cm.monoid.trans(h.right ⋄ h.left, h.left ⋄ h.right, r, d.cm.comm(h.right, h.left), h.parts), h.holds_r, h.holds_l) }
+theorem Sep::swap<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    P, Q: A → Sort, r: A,
+    h: Sep<A>(same, op, P, Q, r),
+): Sep<A>(same, op, Q, P, r) {
+    Sep::mk(h.right, h.left, d.cm.monoid.trans(h.right ⋄ h.left, h.left ⋄ h.right, r, d.cm.comm(h.right, h.left), h.parts), h.holds_r, h.holds_l)
+}
 
-theorem Sep::assoc_parts<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P, Q, R: A → Sort, a, c, r: A, outer: a ⋄ c ≈ r, holds_c: R(c), inner: Sep<A>(same, op, P, Q, a)): Sep<A>(same, op, P, λ x => Sep<A>(same, op, Q, R, x), r) {
+theorem Sep::assoc_parts<A>(
+    same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    P, Q, R: A → Sort, a, c, r: A,
+    outer: a ⋄ c ≈ r,
+    holds_c: R(c),
+    inner: Sep<A>(same, op, P, Q, a),
+): Sep<A>(same, op, P, λ x => Sep<A>(same, op, Q, R, x), r) {
     let a1 := inner.left;
     let a2 := inner.right;
-    let regroup := d.cm.monoid.trans(a1 ⋄ (a2 ⋄ c), a1 ⋄ a2 ⋄ c, r, d.cm.monoid.sym(a1 ⋄ a2 ⋄ c, a1 ⋄ (a2 ⋄ c), d.cm.monoid.assoc(a1, a2, c)), d.cm.monoid.trans(a1 ⋄ a2 ⋄ c, a ⋄ c, r, Pcm::op_cong(same, op, valid, d, a1 ⋄ a2, a, c, c, inner.parts, d.cm.monoid.refl(c)), outer));
+    let regroup :=
+        d.cm.monoid.trans(a1 ⋄ (a2 ⋄ c), a1 ⋄ a2 ⋄ c, r, d.cm.monoid.sym(a1 ⋄ a2 ⋄ c, a1 ⋄ (a2 ⋄ c), d.cm.monoid.assoc(a1, a2, c)), d.cm.monoid.trans(a1 ⋄ a2 ⋄ c, a ⋄ c, r, Pcm::op_cong(same, op, valid, d, a1 ⋄ a2, a, c, c, inner.parts, d.cm.monoid.refl(c)), outer));
     Sep::mk(a1, a2 ⋄ c, regroup, inner.holds_l, Sep::mk(a2, c, d.cm.monoid.refl(a2 ⋄ c), inner.holds_r, holds_c))
 }
 
-theorem Sep::regroup<A>(same: A → A → Sort, op: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P, Q, R: A → Sort, r: A, h: Sep<A>(same, op, λ x => Sep<A>(same, op, P, Q, x), R, r)): Sep<A>(same, op, P, λ x => Sep<A>(same, op, Q, R, x), r) { Sep::assoc_parts(same, op, valid, d, P, Q, R, h.left, h.right, r, h.parts, h.holds_r, h.holds_l) }
+theorem Sep::regroup<A>(
+    same: A → A → Sort, op: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    P, Q, R: A → Sort, r: A,
+    h: Sep<A>(same, op, λ x => Sep<A>(same, op, P, Q, x), R, r),
+): Sep<A>(same, op, P, λ x => Sep<A>(same, op, Q, R, x), r) {
+    Sep::assoc_parts(same, op, valid, d, P, Q, R, h.left, h.right, r, h.parts, h.holds_r, h.holds_l)
+}
 
-theorem Sep::emp_intro<A>(same: A → A → Sort, op: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P: A → Sort, r: A, h: P(r)): Sep<A>(same, op, λ x => Sep::Emp(same, op, d.cm.monoid, x), P, r) { Sep::mk(d.cm.monoid.unit, r, d.cm.monoid.unit_l(r), d.cm.monoid.refl(d.cm.monoid.unit), h) }
+theorem Sep::emp_intro<A>(
+    same: A → A → Sort, op: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P: A → Sort, r: A,
+    h: P(r),
+): Sep<A>(same, op, λ x => Sep::Emp(same, op, d.cm.monoid, x), P, r) {
+    Sep::mk(d.cm.monoid.unit, r, d.cm.monoid.unit_l(r), d.cm.monoid.refl(d.cm.monoid.unit), h)
+}
 
-theorem Sep::emp_elim<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P: A → Sort, resp: ∀ x, y: A, x ≈ y → P(x) → P(y), r: A, h: Sep<A>(same, op, λ x => Sep::Emp(same, op, d.cm.monoid, x), P, r)): P(r) {
+theorem Sep::emp_elim<A>(
+    same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P: A → Sort,
+    resp: ∀ x, y: A, x ≈ y → P(x) → P(y),
+    r: A,
+    h: Sep<A>(same, op, λ x => Sep::Emp(same, op, d.cm.monoid, x), P, r),
+): P(r) {
     let e := h.left;
     let b := h.right;
-    let unit_part := Pcm::op_cong(same, op, valid, d, d.cm.monoid.unit, e, b, b, d.cm.monoid.sym(e, d.cm.monoid.unit, h.holds_l), d.cm.monoid.refl(b));
-    let same_r := d.cm.monoid.trans(b, d.cm.monoid.unit ⋄ b, r, d.cm.monoid.sym(d.cm.monoid.unit ⋄ b, b, d.cm.monoid.unit_l(b)), d.cm.monoid.trans(d.cm.monoid.unit ⋄ b, e ⋄ b, r, unit_part, h.parts));
+    let unit_part :=
+        Pcm::op_cong(same, op, valid, d, d.cm.monoid.unit, e, b, b, d.cm.monoid.sym(e, d.cm.monoid.unit, h.holds_l), d.cm.monoid.refl(b));
+    let same_r :=
+        d.cm.monoid.trans(b, d.cm.monoid.unit ⋄ b, r, d.cm.monoid.sym(d.cm.monoid.unit ⋄ b, b, d.cm.monoid.unit_l(b)), d.cm.monoid.trans(d.cm.monoid.unit ⋄ b, e ⋄ b, r, unit_part, h.parts));
     resp(b, r, same_r, h.holds_r)
 }
 
-theorem Sep::valid_parts<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), P, Q: A → Sort, r: A, ok: valid(r), h: Sep<A>(same, op, P, Q, r)): valid(h.left) ∧ valid(h.right) {
+theorem Sep::valid_parts<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    P, Q: A → Sort, r: A,
+    ok: valid(r),
+    h: Sep<A>(same, op, P, Q, r),
+): valid(h.left) ∧ valid(h.right) {
     let whole := d.valid_respects(r, h.left ⋄ h.right, d.cm.monoid.sym(h.left ⋄ h.right, r, h.parts), ok);
     ⟨d.valid_l(h.left, h.right, whole), Pcm::valid_r(same, op, valid, d, h.left, h.right, whole)⟩
 }
 
-theorem Sep::own_split<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y, r: A, h: Sep::Own(same, op, x ⋄ y, r)): Sep<A>(same, op, λ s => Sep::Own(same, op, x, s), λ s => Sep::Own(same, op, y, s), r) {
+theorem Sep::own_split<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, y, r: A,
+    h: Sep::Own(same, op, x ⋄ y, r),
+): Sep<A>(same, op, λ s => Sep::Own(same, op, x, s), λ s => Sep::Own(same, op, y, s), r) {
     let f := h.witness;
-    let regroup := d.cm.monoid.trans(x ⋄ f ⋄ y, x ⋄ (f ⋄ y), r, d.cm.monoid.assoc(x, f, y), d.cm.monoid.trans(x ⋄ (f ⋄ y), x ⋄ (y ⋄ f), r, Pcm::op_cong(same, op, valid, d, x, x, f ⋄ y, y ⋄ f, d.cm.monoid.refl(x), d.cm.comm(f, y)), d.cm.monoid.trans(x ⋄ (y ⋄ f), x ⋄ y ⋄ f, r, d.cm.monoid.sym(x ⋄ y ⋄ f, x ⋄ (y ⋄ f), d.cm.monoid.assoc(x, y, f)), h.proof)));
+    let regroup :=
+        d.cm.monoid.trans(x ⋄ f ⋄ y, x ⋄ (f ⋄ y), r, d.cm.monoid.assoc(x, f, y), d.cm.monoid.trans(x ⋄ (f ⋄ y), x ⋄ (y ⋄ f), r, Pcm::op_cong(same, op, valid, d, x, x, f ⋄ y, y ⋄ f, d.cm.monoid.refl(x), d.cm.comm(f, y)), d.cm.monoid.trans(x ⋄ (y ⋄ f), x ⋄ y ⋄ f, r, d.cm.monoid.sym(x ⋄ y ⋄ f, x ⋄ (y ⋄ f), d.cm.monoid.assoc(x, y, f)), h.proof)));
     Sep::mk(x ⋄ f, y, regroup, ⟨f, d.cm.monoid.refl(x ⋄ f)⟩, ⟨d.cm.monoid.unit, d.cm.monoid.unit_r(y)⟩)
 }
 
-theorem Sep::own_join_parts<A>(same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y, l, m, r: A, joined: l ⋄ m ≈ r, hl: Sep::Own(same, op, x, l), hm: Sep::Own(same, op, y, m)): Sep::Own(same, op, x ⋄ y, r) {
+theorem Sep::own_join_parts<A>(
+    same as ≈: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, y, l, m, r: A,
+    joined: l ⋄ m ≈ r,
+    hl: Sep::Own(same, op, x, l),
+    hm: Sep::Own(same, op, y, m),
+): Sep::Own(same, op, x ⋄ y, r) {
     let f := hl.witness;
     let g := hm.witness;
-    let regroup := d.cm.monoid.trans(x ⋄ y ⋄ (f ⋄ g), x ⋄ f ⋄ (y ⋄ g), r, CommMonoidRel::interchange(same, op, d.cm, x, y, f, g), d.cm.monoid.trans(x ⋄ f ⋄ (y ⋄ g), l ⋄ m, r, Pcm::op_cong(same, op, valid, d, x ⋄ f, l, y ⋄ g, m, hl.proof, hm.proof), joined));
+    let regroup :=
+        d.cm.monoid.trans(x ⋄ y ⋄ (f ⋄ g), x ⋄ f ⋄ (y ⋄ g), r, CommMonoidRel::interchange(same, op, d.cm, x, y, f, g), d.cm.monoid.trans(x ⋄ f ⋄ (y ⋄ g), l ⋄ m, r, Pcm::op_cong(same, op, valid, d, x ⋄ f, l, y ⋄ g, m, hl.proof, hm.proof), joined));
     ⟨f ⋄ g, regroup⟩
 }
 
-theorem Sep::own_join<A>(same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort, d: Pcm<A>(same, op, valid), x, y, r: A, h: Sep<A>(same, op, λ s => Sep::Own(same, op, x, s), λ s => Sep::Own(same, op, y, s), r)): Sep::Own(same, op, x ⋄ y, r) { Sep::own_join_parts(same, op, valid, d, x, y, h.left, h.right, r, h.parts, h.holds_l, h.holds_r) }
+theorem Sep::own_join<A>(
+    same: A → A → Sort, op as ⋄: A → A → A, valid: A → Sort,
+    d: Pcm<A>(same, op, valid),
+    x, y, r: A,
+    h: Sep<A>(same, op, λ s => Sep::Own(same, op, x, s), λ s => Sep::Own(same, op, y, s), r),
+): Sep::Own(same, op, x ⋄ y, r) {
+    Sep::own_join_parts(same, op, valid, d, x, y, h.left, h.right, r, h.parts, h.holds_l, h.holds_r)
+}
 
 // Independent resources compose componentwise.
 fn Pcm::PairSame<A, B>(sa: A → A → Sort, sb: B → B → Sort, p, q: A × B) → Sort { sa(p.fst, q.fst) ∧ sb(p.snd, q.snd) }
@@ -118,7 +270,16 @@ fn Pcm::pair_op<A, B>(oa: A → A → A, ob: B → B → B, p, q: A × B) → A 
 
 fn Pcm::PairValid<A, B>(va: A → Sort, vb: B → Sort, p: A × B) → Sort { va(p.fst) ∧ vb(p.snd) }
 
-fn Pcm::product<A, B>(sa: A → A → Sort, oa: A → A → A, va: A → Sort, sb: B → B → Sort, ob: B → B → B, vb: B → Sort, a: Pcm<A>(sa, oa, va), b: Pcm<B>(sb, ob, vb)) → Pcm<A × B>(Pcm::PairSame(sa, sb), Pcm::pair_op(oa, ob), Pcm::PairValid(va, vb)) {
+fn Pcm::product<A, B>(
+    sa: A → A → Sort,
+    oa: A → A → A,
+    va: A → Sort,
+    sb: B → B → Sort,
+    ob: B → B → B,
+    vb: B → Sort,
+    a: Pcm<A>(sa, oa, va),
+    b: Pcm<B>(sb, ob, vb),
+) → Pcm<A × B>(Pcm::PairSame(sa, sb), Pcm::pair_op(oa, ob), Pcm::PairValid(va, vb)) {
     let l := a.cm.monoid;
     let r := b.cm.monoid;
     Pcm::mk(CommMonoidRel::mk(MonoidRel::mk(λ p => ⟨l.refl(p.fst), r.refl(p.snd)⟩, λ p q h => ⟨l.sym(p.fst, q.fst, h.left), r.sym(p.snd, q.snd, h.right)⟩, λ p q z h k => ⟨l.trans(p.fst, q.fst, z.fst, h.left, k.left), r.trans(p.snd, q.snd, z.snd, h.right, k.right)⟩, λ p p2 q q2 h k => ⟨l.cong(p.fst, p2.fst, q.fst, q2.fst, h.left, k.left), r.cong(p.snd, p2.snd, q.snd, q2.snd, h.right, k.right)⟩, λ p q z => ⟨l.assoc(p.fst, q.fst, z.fst), r.assoc(p.snd, q.snd, z.snd)⟩, (l.unit, r.unit), λ p => ⟨l.unit_l(p.fst), r.unit_l(p.snd)⟩, λ p => ⟨l.unit_r(p.fst), r.unit_r(p.snd)⟩), λ p q => ⟨a.cm.comm(p.fst, q.fst), b.cm.comm(p.snd, q.snd)⟩), ⟨a.valid_unit, b.valid_unit⟩, λ p q h => ⟨a.valid_l(p.fst, q.fst, h.left), b.valid_l(p.snd, q.snd, h.right)⟩, λ p q e h => ⟨a.valid_respects(p.fst, q.fst, e.left, h.left), b.valid_respects(p.snd, q.snd, e.right, h.right)⟩)
@@ -131,7 +292,12 @@ fn Pcm::point_op<X, A>(op as ⋄: A → A → A, f, g: X → A) → X → A { λ
 
 fn Pcm::PointValid<X, A>(valid: A → Sort, f: X → A) → Sort { ∀ x: X, valid(f(x)) }
 
-fn Pcm::pointwise<X, A>(same: A → A → Sort, op: A → A → A, valid: A → Sort, a: Pcm<A>(same, op, valid)) → Pcm<X → A>(Pcm::PointSame<X, A>(same), Pcm::point_op<X, A>(op), Pcm::PointValid<X, A>(valid)) {
+fn Pcm::pointwise<X, A>(
+    same: A → A → Sort,
+    op: A → A → A,
+    valid: A → Sort,
+    a: Pcm<A>(same, op, valid),
+) → Pcm<X → A>(Pcm::PointSame<X, A>(same), Pcm::point_op<X, A>(op), Pcm::PointValid<X, A>(valid)) {
     let m := a.cm.monoid;
     Pcm::mk(CommMonoidRel::mk(MonoidRel::mk(λ f x => m.refl(f(x)), λ f g h x => m.sym(f(x), g(x), h(x)), λ f g k h p x => m.trans(f(x), g(x), k(x), h(x), p(x)), λ f f2 g g2 h p x => m.cong(f(x), f2(x), g(x), g2(x), h(x), p(x)), λ f g k x => m.assoc(f(x), g(x), k(x)), λ x => m.unit, λ f x => m.unit_l(f(x)), λ f x => m.unit_r(f(x))), λ f g x => a.cm.comm(f(x), g(x))), λ x => a.valid_unit, λ f g h x => a.valid_l(f(x), g(x), h(x)), λ f g e h x => a.valid_respects(f(x), g(x), e(x), h(x)))
 }

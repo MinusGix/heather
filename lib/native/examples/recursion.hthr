@@ -9,7 +9,9 @@ fn fibonacci(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { fibonac
 fn fibonacci::native → Native(fibonacci) { by read }
 
 // Another argument, a proof, and a call that comes last.
-fn add_up(xs: List<u8>, n: u64, total: u8, room: n.toNat() <= xs.len()) → u8 decreases n.toNat() { if n == 0 { total } else { add_up(xs, n - 1, total + xs[n - 1], by omega) } }
+fn add_up(xs: List<u8>, n: u64, total: u8, room: n.toNat() <= xs.len()) → u8 decreases n.toNat() {
+    if n == 0 { total } else { add_up(xs, n - 1, total + xs[n - 1], by omega) }
+}
 
 fn add_up::native → Native(add_up) { by read }
 
@@ -17,15 +19,17 @@ fn add_up::native → Native(add_up) { by read }
 inductive Side {
     left_side,
     middle_side,
-    right_side
+    right_side,
 }
 
 fn side(n: u64) → Side decreases n.toNat() {
-    if n < 2 { Side::left_side } else {
+    if n < 2 {
+        Side::left_side
+    } else {
         match side(n - 1) {
             left_side => Side::middle_side,
             middle_side => Side::right_side,
-            right_side => side(n - 2)
+            right_side => side(n - 2),
         }
     }
 }
