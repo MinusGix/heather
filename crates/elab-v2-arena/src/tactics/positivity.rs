@@ -183,7 +183,8 @@ impl Elab<'_, '_> {
         for part in self.either(goal).map_or(vec![goal], |e| e.1.to_vec()) {
             if order.is_none() { order = self.goal_order(part, 0)?; }
         }
-        let Some(o) = order else {
+        // An `Order` alone has no 0, as that of ℕ with `std::finite::compare`.
+        let Some(o) = order.filter(Order::has_sums) else {
             for &(proof, ty, _) in &scope { if self.a.equal_within(self.module, ty, goal) { return Ok(proof) } }
             let text = self.format_local(goal, self.ctx.len());
             return Err(err(format!("positivity proves `0 < x`, `0 <= x`, `x < 0`, `x <= 0` and `x < 0 ∨ 0 < x` in an ordered ring, and this is `{text}`")))

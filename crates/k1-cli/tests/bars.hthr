@@ -1,6 +1,8 @@
 // Any two proofs of `∥P∥` are the same, so `f(k, p)` and `f(k, q)` are one term, for the elaborator
 // and for every tactic.
 import std::data;
+// With it ℕ has an order, and no 0 in that.
+import std::finite::compare;
 import std::num;
 import std::num::int::ring;
 import std::tactic::ground;
