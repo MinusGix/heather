@@ -33,3 +33,15 @@ inst fn Lanes::Count::of_u16 → Lanes::Count<u16> { Lanes::Count::mk(16, by ome
 inst fn Lanes::Count::of_u32 → Lanes::Count<u32> { Lanes::Count::mk(8, by omega, 0) }
 
 inst fn Lanes::Count::of_u64 → Lanes::Count<u64> { Lanes::Count::mk(4, by omega, 0) }
+
+// What to try if a register can't hold what so many places have. A `u64` that adds up bytes would take four in a round, and four
+// bytes fill no register. 16 of them do. There are eight registers for the totals then, so this is only for loops that have no
+// lanes otherwise.
+class Lanes::More<A> {
+    count: ℕ,
+    some: 0 < count,
+}
+
+inst fn Lanes::More::of_u32 → Lanes::More<u32> { Lanes::More::mk(16, by omega) }
+
+inst fn Lanes::More::of_u64 → Lanes::More<u64> { Lanes::More::mk(16, by omega) }

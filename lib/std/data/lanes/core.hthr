@@ -244,7 +244,9 @@ namespace Gives({ n, m: Nat }) {
         p: Gives(n, m, c, cs),
         q: Gives(n, m, x, xs),
         r: Gives(n, m, y, ys),
-    ): Gives(n, m, λ i h => c(i, h).select(x(i, h), y(i, h)), λ i there => cs(i, there).pick(xs(i, there), ys(i, there))) {
+    ):
+        Gives(n, m, λ i h => c(i, h).select(x(i, h), y(i, h)), λ i there => cs(i, there).pick(xs(i, there), ys(i, there)))
+    {
         both(λ(choose: A → A) b => choose(b), both(λ c a b => c.select(a, b), p, q), r)
     }
 }

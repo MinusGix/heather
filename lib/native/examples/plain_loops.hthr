@@ -74,6 +74,98 @@ fn terms(m: u64, a, b, c: List<u16>, p: m.toNat() <= a.len(), q: m.toNat() <= b.
 
 fn terms::native → Native(terms) { by read }
 
+// Words of 32 bits in a total of 64, so four in a round.
+fn total_wide(xs: List<u32>) → u64 {
+    let mut total: u64 := 0;
+    for x in xs {
+        total := total + x.resize(64);
+    }
+    total
+}
+
+fn total_wide::native → Native(total_wide) { by read }
+
+// Four bytes fill no register. So these are sixteen in a round.
+fn total_bytes(xs: List<u8>) → u64 {
+    let mut total: u64 := 0;
+    for x in xs {
+        total := total + x.resize(64);
+    }
+    total
+}
+
+fn total_bytes::native → Native(total_bytes) { by read }
+
+// The buffer has more places than the loop has rounds.
+fn masked_part(m, k: u64, key: u32, p: m <= k, out: &mut Buffer(u32, k.toNat())) {
+    for i in m {
+        out[i] := out[i] ⊕ key;
+    }
+}
+
+fn masked_part::native → Native(masked_part) { by read }
+
+// An `if` adds something or nothing. In a register that is `x` or 0.
+fn between(xs: List<u32>, a, b: u32) → u32 {
+    let mut total: u32 := 0;
+    for x in xs {
+        if a <= x && x < b {
+            total := total + x;
+        }
+    }
+    total
+}
+
+fn between::native → Native(between) { by read }
+
+fn how_many(xs: List<u8>, b: u8) → u64 {
+    let mut found: u64 := 0;
+    for x in xs {
+        if x = b {
+            found := found + 1;
+        }
+    }
+    found
+}
+
+fn how_many::native → Native(how_many) { by read }
+
+// And around a write it writes the new one or what is there.
+fn upper(m: u64, text: &mut Buffer(u8, m.toNat())) {
+    for i in m {
+        if 97 <= text[i] && text[i] <= 122 {
+            text[i] := text[i] - 32;
+        }
+    }
+}
+
+fn upper::native → Native(upper) { by read }
+
+fn replaced(m: u64, old, new: u8, xs: List<u8>, p: m.toNat() <= xs.len(), out: &mut Buffer(u8, m.toNat())) {
+    for i in m {
+        if xs[i] = old {
+            out[i] := new;
+        } else {
+            out[i] := xs[i];
+        }
+    }
+}
+
+fn replaced::native → Native(replaced) { by read }
+
+// The largest one is no sum. There is no instance for it yet.
+fn largest(xs: List<u32>) → u32 {
+    let mut most: u32 := 0;
+    for x in xs {
+        if most < x {
+            most := x;
+        }
+    }
+    most
+}
+
+fn largest::native → Native(largest) { by read }
+
 // This is no total: what was added before counts twice in each round.
 fn doubled(xs: List<u32>) → u32 {
     let mut total = 0;
@@ -142,6 +234,22 @@ namespace Native {
     theorem keyed_in_lanes: counts(keyed::native).loops = 2 { Refl() }
 
     theorem terms_in_lanes: counts(terms::native).loops = 2 { Refl() }
+
+    theorem total_wide_in_lanes: counts(total_wide::native).loops = 2 { Refl() }
+
+    theorem total_bytes_in_lanes: counts(total_bytes::native).loops = 2 { Refl() }
+
+    theorem masked_part_in_lanes: counts(masked_part::native).loops = 2 { Refl() }
+
+    theorem between_in_lanes: counts(between::native).loops = 2 { Refl() }
+
+    theorem how_many_in_lanes: counts(how_many::native).loops = 2 { Refl() }
+
+    theorem upper_in_lanes: counts(upper::native).loops = 2 { Refl() }
+
+    theorem replaced_in_lanes: counts(replaced::native).loops = 2 { Refl() }
+
+    theorem largest_stays: counts(largest::native).loops = 1 { Refl() }
 
     theorem doubled_stays: counts(doubled::native).loops = 1 { Refl() }
 

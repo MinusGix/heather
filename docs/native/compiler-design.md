@@ -471,14 +471,31 @@ The right side is what the second one has found, and the reader reads that as if
 ```
 
 For a loop like `h := (h ⊕ x) * 16777619` it names the instance that is missing. Lanes are only for speed, so the reader refuses nothing with the import that it reads without it.
-A search for an instance that finds two, or takes too many steps, counts as "none", and the same line says so.
+If two instances fit, any will do, since each is a proof. So the search takes the first one, and one in your own file comes before those of the library. A search that takes too many steps counts as "none", and the same line says so.
 
 Lanes that somebody *wrote* are never refused for this. There the reader takes each lane out, divides it, and puts it back. For a loop that is plain in the source, that would be eight
 divisions in a round, where one by one a multiplication is enough. So here an operation without an instruction counts as a refusal.
 
 *Decided against:* instances only for what the processor can do. Then the library would have the list of instructions a second time, and each new instruction would have to be written down in both places.
 
-The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md), first of all `total + x.resize(64)`.
+**An `if` in the loop is a value, too.** No register jumps, so both arms are worked out for all lanes, and each lane takes the one that its test says:
+
+```heather
+for i in m {
+    if 97 <= text[i] && text[i] <= 122 { text[i] := text[i] - 32; }
+}
+```
+
+| In the source | As a value for each place | In the registers |
+| --- | --- | --- |
+| `if c { text[i] := x; }` | `text[i] := if c { x } else { text[i] }` | 32 answers, which are bytes of ones or zeros, and `mask & (new ⊕ old) ⊕ old` |
+| `if c { total := total + x; }` | `total := total + (if c { x } else { 0 })` | `mask & x`, and one addition. What stands for 0 is the unit of the `+` |
+
+Each row is one theorem and one instance (`round_change_if`, `round_add_if`). `upper`, the loop above, is 10 times as fast as without lanes from 200 bytes on, since there is nothing left for the processor to guess.
+
+**A total that is wider than what it adds.** The type of the total says how many places a round does, and that is four for a `u64`. For `total + x.resize(64)` with words of 32 bits, that is one register of words. Four bytes fill no register, so there the reader takes its step back, and the next equation tries 16 places (`Lanes::More`). They need eight registers for the totals, and adding up bytes is still twice as fast as one by one.
+
+The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md), first of all the largest item of a list.
 
 **What the source proves is said in the code.** A proof has no register, so nothing of it was left for the optimizer. But often it is the reason why shorter code is right. Here is a function that adds two bytes, and
 looks at the length of a buffer:

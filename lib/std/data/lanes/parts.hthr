@@ -223,9 +223,10 @@ namespace Lanes {
         Adds::mk(value, v.block, v.gives, λ _ _ _ => Refl())
     }
 
-    theorem add_if<A>({ op: A → A → A }, laws: CommMonoid<A>(op), c: Bool, t, x, sum: A, same: op(t, x) = sum):
-        op(t, c.select(x, laws.laws.monoid.unit)) = c.select(sum, t)
-    {
+    theorem add_if<A>(
+        { op: A → A → A }, laws: CommMonoid<A>(op), c: Bool, t, x, sum: A,
+        same: op(t, x) = sum,
+    ): op(t, c.select(x, laws.laws.monoid.unit)) = c.select(sum, t) {
         match c {
             true => same,
             false => laws.laws.monoid.unit_r(t),
@@ -242,7 +243,7 @@ namespace Lanes {
         inst u: Block(n, m, c),
         inst a: Adds(n, m, op, λ i t h => op(x(i, t, h), y(i, t, h))),
     ) → Round(n, m, λ i t h => c(i, h).select(op(x(i, t, h), y(i, t, h)), t)) {
-        Round::mk(λ s => (Widened::add(Gives::pick(u.gives, a.gives, Gives::all(n, m, laws.laws.monoid.unit)), s)).alike(λ i t h => add_if(laws, c(i, h), t, _, _, a.same(i, t, h))))
+        Round::mk(λ s => Widened::add(Gives::pick(u.gives, a.gives, Gives::all(n, m, laws.laws.monoid.unit)), s).alike(λ i t h => add_if(laws, c(i, h), t, _, _, a.same(i, t, h))))
     }
 
     inst fn round_add<A>(
@@ -294,7 +295,7 @@ namespace Lanes {
         inst v: There(n, m, k, x),
         inst w: There(n, m, k, y),
     ) → @There(A, B, n, m, k, λ i out h => c(i, out, h).select(x(i, out, h), y(i, out, h))) {
-        There::mk(λ i h now => u.now(i, h, now).select(v.now(i, h, now), w.now(i, h, now)), λ i out h g => cong_args(λ(choose: B → B) y => choose(y), cong_args(λ(c: Bool) x y => c.select(x, y), u.same(i, out, h, g), v.same(i, out, h, g)), w.same(i, out, h, g)), λ i there now => (u.block(i, there, now)).pick(v.block(i, there, now), w.block(i, there, now)), λ out => Gives::pick(u.gives(out), v.gives(out), w.gives(out)))
+        There::mk(λ i h now => u.now(i, h, now).select(v.now(i, h, now), w.now(i, h, now)), λ i out h g => cong_args(λ(choose: B → B) y => choose(y), cong_args(λ(c: Bool) x y => c.select(x, y), u.same(i, out, h, g), v.same(i, out, h, g)), w.same(i, out, h, g)), λ i there now => u.block(i, there, now).pick(v.block(i, there, now), w.block(i, there, now)), λ out => Gives::pick(u.gives(out), v.gives(out), w.gives(out)))
     }
 
     inst fn there_at_most<A>(
@@ -335,7 +336,11 @@ namespace Lanes {
     }
 
     // If each round has a place, there are no more rounds than places.
-    theorem rounds_fit({ m, k: ℕ }, { place: (i: ℕ) → i < m → ℕ }, p: Place(m, place), low: ∀ i: ℕ, ∀ h: i < m, place(i, h) < k): m <= k {
+    theorem rounds_fit(
+        { m, k: ℕ }, { place: (i: ℕ) → i < m → ℕ },
+        p: Place(m, place),
+        low: ∀ i: ℕ, ∀ h: i < m, place(i, h) < k,
+    ): m <= k {
         have each: (∀ i < m, i < k) := λ i h => {
             have is: place(i, h) = i := p.is(i, h);
             have there: place(i, h) < k := low(i, h);
@@ -359,13 +364,19 @@ namespace Lanes {
     }
 
     // Writing what is there changes nothing.
-    theorem set_now<A>({ k: ℕ }, out: Buffer(A, k), i: ℕ, { h, g: ∥i < k∥ }): Buffer::set(k, out, i, Buffer::get(k, out, i, h), g) = out {
+    theorem set_now<A>({ k: ℕ }, out: Buffer(A, k), i: ℕ, { h, g: ∥i < k∥ }):
+        Buffer::set(k, out, i, Buffer::get(k, out, i, h), g) = out
+    {
         let low := Buffer::within(k, out, i, h);
-        Buffer::same_items(Buffer::set(k, out, i, Buffer::get(k, out, i, h), g), ext_nth(_, _, len_put_at(out.items, i, _, low), λ j _ => if here: j = i {
-            cong_fn(λ j => out.items.replace(i, at(out.items, i, low)).get(j), here).trans(written(out.items, i, _, low).trans(at_nth(out.items, i, low).symm.trans(cong_fn(out.items.get(), here.symm))))
-        } else {
-            unchanged(out.items, i, j, _, here)
-        }), _)
+        Buffer::same_items(
+            Buffer::set(k, out, i, Buffer::get(k, out, i, h), g),
+            ext_nth(_, _, len_put_at(out.items, i, _, low), λ j _ => if here: j = i {
+                cong_fn(λ j => out.items.replace(i, at(out.items, i, low)).get(j), here).trans(written(out.items, i, _, low).trans(at_nth(out.items, i, low).symm.trans(cong_fn(out.items.get(), here.symm))))
+            } else {
+                unchanged(out.items, i, j, _, here)
+            }),
+            _,
+        )
     }
 
     theorem set_if<A>(c: Bool, { k: ℕ }, out: Buffer(A, k), i: ℕ, x: A, { h: ∥i < k∥ }):
@@ -397,11 +408,10 @@ namespace Lanes {
         inst u: There(n, m, k, c),
         inst v: There(n, m, k, x),
         inst w: There(n, m, k, y),
-    ) →
-        Round(n, m, λ i out h => c(i, out, h).select(Buffer::set(k, out, place(i, h), x(i, out, h), low(i, h)), Buffer::set(k, out, place(i, h), y(i, out, h), low(i, h))))
-    {
-        let whole := change_at(value = λ i out h => c(i, out, h).select(x(i, out, h), y(i, out, h)), low = low, p, there_pick);
-        Round::mk(λ out => (whole.body(out)).alike(λ i out h => set_either(c(i, out, h), out, place(i, h), x(i, out, h), y(i, out, h))))
+    ) → Round(n, m, λ i out h => c(i, out, h).select(Buffer::set(k, out, place(i, h), x(i, out, h), low(i, h)), Buffer::set(k, out, place(i, h), y(i, out, h), low(i, h)))) {
+        let whole :=
+            change_at(value = λ i out h => c(i, out, h).select(x(i, out, h), y(i, out, h)), low = low, p, there_pick);
+        Round::mk(λ out => whole.body(out).alike(λ i out h => set_either(c(i, out, h), out, place(i, h), x(i, out, h), y(i, out, h))))
     }
 
     // `if c { out[i] := x; }` is `out[i] := if c { x } else { out[i] }`.
@@ -414,11 +424,10 @@ namespace Lanes {
         inst p: Place(m, place),
         inst u: There(n, m, k, c),
         inst v: There(n, m, k, value),
-    ) →
-        Round(n, m, λ i out h => c(i, out, h).select(Buffer::set(k, out, place(i, h), value(i, out, h), low(i, h)), out))
-    {
-        let whole := change_at(value = λ i out h => c(i, out, h).select(value(i, out, h), Buffer::get(k, out, place(i, h), low(i, h))), low = low, p, there_pick);
-        Round::mk(λ out => (whole.body(out)).alike(λ i out h => set_if(c(i, out, h), out, place(i, h), value(i, out, h))))
+    ) → Round(n, m, λ i out h => c(i, out, h).select(Buffer::set(k, out, place(i, h), value(i, out, h), low(i, h)), out)) {
+        let whole :=
+            change_at(value = λ i out h => c(i, out, h).select(value(i, out, h), Buffer::get(k, out, place(i, h), low(i, h))), low = low, p, there_pick);
+        Round::mk(λ out => whole.body(out).alike(λ i out h => set_if(c(i, out, h), out, place(i, h), value(i, out, h))))
     }
 
     inst fn round_change<A>(
@@ -438,6 +447,12 @@ namespace Lanes {
 
     inst fn count_both<S, S'>(inst c: Count<S>, inst d: Count<S'>) → Count<S × S'> {
         Count::mk(min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some), if c.count = d.count { min(c.then, d.then) } else { 0 })
+    }
+
+    inst fn more_buffer<A>({ m: ℕ }, inst c: More<A>) → More<Buffer(A, m)> { More::mk(c.count, c.some) }
+
+    inst fn more_both<S, S'>(inst c: More<S>, inst d: More<S'>) → More<S × S'> {
+        More::mk(min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some))
     }
 }
 
