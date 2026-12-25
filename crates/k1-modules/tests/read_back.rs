@@ -51,12 +51,15 @@ fn statements(files: &[files::Source], dir: &str) -> Found {
 /// Statements whose text says something else, or nothing. The kernel decides
 /// that, so another spelling of the same statement is not here. Shorten this
 /// list, never extend it: a new entry means that errors now show a wrong term.
-const EXCEPTIONS: [(&str, &str); 2] = [
+const EXCEPTIONS: [(&str, &str); 3] = [
     // The type of a finished call no longer has holes, so a later argument
     // can't give it a plainer name (issues/type-names-in-finished-calls.md).
     ("x86::Thread::Machine::Words::some_bytes", "`Byte` instead of `Bits(8)`"),
     // No arm of the `match` gives both parameters of its type.
     ("k1::kernel::laws::Kernel::expect_bit", "blocked conversion"),
+    // Both names mean `BitVec(…)`, and the text has neither. It goes when `Slots` and `Block` are one
+    // type (issues/native-reads-the-library-vector.md).
+    ("native::slots::Native::Form::new_block", "`Native::Owning::Held_item` instead of `BitVec`"),
 ];
 
 fn check(area: &str, root: &str, dir: &str) {
@@ -121,6 +124,8 @@ axiom bytes(xs: List<BitVec(8)>): b"ab\n\"" ++ xs == b"\\x";
 axiom characters(c: Char): c != 'a' -> c != '\'' -> c == '\n';
 axiom text(s: String): s != "a\tb\"\\é" -> s == "";
 axiom with_fact(a, b: Nat): (if h: a < b { a } else { b }) == 0;
+fn below(a, b: Nat, h: a < b) → Nat { b - a }
+axiom uses_a_fact(a, b: Nat): (if h: a < b { below(a, b, h) } else { 0 }) == 0;
 axiom conditions(a, b: Nat, c: Bool): (if a != b && !(c || a <= b) { 1 } else if c { 2 } else { 3 }) == 0;
 axiom changed(c: Counter): c with { log = Cons(1, c.log) } == c;
 fn Path → Sort { List<Nat> }

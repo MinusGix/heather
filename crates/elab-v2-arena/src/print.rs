@@ -295,6 +295,8 @@ pub(super) struct Printer<'a> {
     message: bool,
     /// Show `leb(Succ(n), 5)` as `n < 5`, everywhere.
     tests: bool,
+    /// The places in `scope` of what an `if h: …` has named.
+    tested: Vec<usize>,
     /// For a text that says the same when it is read again.
     statement: bool,
     /// The next term stands where nothing says that it is a proposition, so
@@ -307,7 +309,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, statement: false, in_full: false, halves: vec![] }
+        Self { m, a, ast, scope, types: HashMap::default(), signs: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, tested: vec![], statement: false, in_full: false, halves: vec![] }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -963,6 +965,12 @@ impl<'a> Printer<'a> {
             && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library(PAIR, "Pair"))
         {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
+        }
+        // In `if h: x < y { … }` the source writes `h` for the claim, and the term has this for it.
+        if let [.., e] = args[..] && let Var(i) = self.a.get(e) && self.scope.len().checked_sub(1 + i as usize).is_some_and(|at| self.tested.contains(&at))
+            && ["Condition::yes", "Condition::no"].iter().any(|name| self.is(id, "std::core::condition", name))
+        {
+            return self.term(e, ATOM, true)
         }
         // The state of a loop is its variables, and Heather finds the proof of what it keeps.
         if let [_, _, now, _] = args[..] && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library("std::core::loop", "Loop::KeptState")) {
@@ -2119,10 +2127,14 @@ impl<'a> Printer<'a> {
             let used = arms.iter().any(|&x| self.mentions(x, 0));
             let h = self.bind(used.then(|| "h".into()), E::NAT, used);
             name = used.then_some(h);
+            self.tested.push(self.scope.len() - 1);
         }
         let yes = self.term(arms[0], 0, known);
         let no = self.term(arms[1], 0, true);
-        if facts { self.scope.pop(); }
+        if facts {
+            self.tested.pop();
+            self.scope.pop();
+        }
         let capture = name.map_or(String::new(), |h| format!("{h}: "));
         let no = if no.starts_with("if ") { no } else { format!("{{ {no} }}") };
         let text = format!("if {capture}{condition} {{ {yes} }} else {no}");
