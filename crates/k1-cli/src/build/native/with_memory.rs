@@ -74,7 +74,7 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
         [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
         _ => return Err(refuse("the compiler gave no answer")),
     };
-    let proof = proof(&questions.head, questions.written.as_deref(), &format!("{}{whole}", questions.natives.borrow()), function, shape, code, &steps, &file);
+    let proof = proof(questions, &format!("{}{whole}", questions.natives.borrow()), function, shape, code, &steps, &file);
     ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
     Ok(Some(Program { file, proof: questions.alone(proof) }))
 }
@@ -151,8 +151,8 @@ fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String 
 }
 
 /// The module that says what the file is.
-fn proof(head: &str, written: Option<&str>, whole: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, file: &[u8]) -> String {
-    let source = program::said_of(main, shape, written, "old", "source", "source_does");
+fn proof(questions: &Questions, whole: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, steps: &Steps, file: &[u8]) -> String {
+    let source = program::said_of(main, shape, questions.written.as_deref(), "old", "source", "source_does");
     let place = |part: &str, number: Option<u64>| code.routines.iter().position(|r| r.part == part || number.is_some() && r.number == number).expect("compiled");
     let at = |c: usize| place(&code.called[c].part(), code.called[c].number);
     let numbers = |of: &[usize]| format!("{:?}", of.iter().map(|&c| at(c)).collect::<Vec<_>>());
@@ -176,7 +176,7 @@ fn proof(head: &str, written: Option<&str>, whole: &str, main: &Compiled<'_>, sh
     };
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
-{head}
+{}
 namespace Proof {{
 {whole}    // # What the source says
     // It is a program too, for which there is always memory.
@@ -211,5 +211,5 @@ namespace Proof {{
     // Whoever starts the file gets something that keeps the promise.
     theorem made: whole.MadeSo(promise, file) {{ whole.made_so(right, promise, keeps, file, passes) }}
 }}
-", numbers(&steps.heap), numbers(&steps.olds), place("start_part", None), literal(file))
+", questions.head, numbers(&steps.heap), numbers(&steps.olds), place("start_part", None), literal(file))
 }

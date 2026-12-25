@@ -249,7 +249,7 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
             [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
             _ => return Err(refuse("the compiler gave no answer")),
         };
-        let proof = proof(&questions.head, questions.written.as_deref(), &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &file);
+        let proof = proof(questions, &format!("{}{definitions}", questions.natives.borrow()), function, &shape, &code, &file);
         ask(client, "check the proof", &proof).map_err(|e| code.unproved(questions, exports, &e))?;
         Ok(Program { file, proof: questions.alone(proof) })
     }))
@@ -407,11 +407,11 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, written: Option<&str>,
 }
 
 /// The module that says what the file is.
-fn proof(head: &str, written: Option<&str>, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
+fn proof(questions: &Questions, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
     let (each, made) = made(code, true);
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
-{head}
+{}
 namespace Proof {{
 {definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
 {}{}
@@ -429,5 +429,5 @@ namespace Proof {{
     // Whoever starts the file gets what `main` says.
     theorem made: whole.Made(main, file) {{ whole.made(right, main, does, file, passes) }}
 }}
-", links(code), said_of(main, shape, written, "whole", "main", "does"), literal(file))
+", questions.head, links(code), said_of(main, shape, questions.written.as_deref(), "whole", "main", "does"), literal(file))
 }
