@@ -1,0 +1,68 @@
+import std::core;
+import std::core::result::{ Result };
+import std::word;
+import std::world::answer;
+import std::world::disk;
+import std::world::input;
+import std::world::line_disk;
+import std::world::paged;
+import std::world::write;
+import std::data::list::list;
+import std::data::list::buffer;
+import std::text::find;
+import std::world::error;
+import std::world::files;
+import std::world::linux;
+import std::world::output;
+import std::world::read;
+import native::native;
+import native::native::{ Native };
+import native::forms;
+import native::lent;
+import native::files;
+import native::text;
+import native::arguments;
+import std::text::word_lines;
+import std::text::find_word;
+import std::text::lines;
+import std::data::list::window;
+import native::vectors;
+import native::in_bytes;
+import std::world::in_bytes;
+import std::text::show;
+import native::sending;
+import native::routines;
+
+fn has_newline(t: Text) → Bool {
+    let mut found := false;
+    for c in t {
+        if c = 10 { found := true; }
+    }
+    found
+}
+
+fn next2(word, text: Text) → Option<(line: Text, rest: Text)> {
+    let m: u64 = BitVec::ofNat(len(word));
+    let n: u64 = BitVec::ofNat(len(text));
+    if usable: 0 < m.toNat() ∧ m.toNat() = len(word) ∧ n.toNat() = len(text) ∧ has_newline(word) = false {
+        let i = find_word(word, text, m, n, 0, usable.left, WordLines::all_of(usable.right.left), WordLines::all_of(usable.right.right.left));
+        if there: i.toNat() < n.toNat() {
+            let start = line_start(text, 0, i + 1, next_fits(WordLines::all_of(usable.right.right.left), there));
+            let stop = line_stop(text, n, i, WordLines::all_of(usable.right.right.left));
+            Some((window(text, start.toNat(), stop.toNat()), window(text, stop.toNat(), n.toNat())))
+        } else { None }
+    } else { first_line(λ line => line.contains(word), text) }
+}
+
+fn w(word, text: Text, out: Output) → Pair<Bool, Output> {
+    let mut out := out;
+    match next2(word, text) {
+        Some(found) => {
+            let _ := out.write(found.line);
+            (true, out)
+        },
+        None => (false, out),
+    }
+}
+
+fn w::native → Native(w) { by read }

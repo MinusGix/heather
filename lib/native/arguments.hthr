@@ -216,6 +216,38 @@ namespace Arguments {
     }
 }
 
+// # Taking the list apart
+// The arguments from place `k` on.
+fn arguments_from(from: u64, stack: Text, k: u64) → List<Text> { drop(arguments(from, stack), k.toNat()) }
+
+// `match args { [word, name] => …, _ => … }` is a row of tests of how many there are. This says so for whatever is done with
+// the list.
+theorem Arguments::taken_apart<R>(f: List<Text> → R, from: u64, stack: Text, k: u64): f(arguments_from(from, stack, k)) == if k < Arguments::count(stack) { f([Arguments::text(from, stack, k), ..arguments_from(from, stack, k + 1)]) } else { f([]) } {
+    let args := arguments(from, stack);
+    have all := Arguments::counted(from, stack);
+    if more: k < Arguments::count(stack) {
+        have here: k.toNat() < len(args) := by omega;
+        have next: (k + 1).toNat() = Succ(k.toNat()) := by omega;
+        have apart: arguments_from(from, stack, k) = [Arguments::text(from, stack, k), ..arguments_from(from, stack, k + 1)] := {
+            rw(arguments_from, next, drop_here(args, k.toNat(), here), Arguments::each(from, stack, k, k.toNat(), here, Refl()));
+            Refl()
+        };
+        cong(f, _, _, apart)
+    } else {
+        have none: arguments_from(from, stack, k) = [] := Native::Form::none_past(args, k.toNat(), by omega);
+        cong(f, _, _, none)
+    }
+}
+
+theorem Arguments::taken_from_the_first<R>(f: List<Text> → R, from: u64, stack: Text): f(arguments(from, stack)) == if 0 < Arguments::count(stack) { f([Arguments::text(from, stack, 0), ..arguments_from(from, stack, 1)]) } else { f([]) } {
+    have all: arguments(from, stack) = arguments_from(from, stack, 0) := (drop_zero(_)).symm;
+    (cong(f, _, _, all)).trans(Arguments::taken_apart(f, from, stack, 0))
+}
+
+register native Arguments::taken_apart;
+
+register native Arguments::taken_from_the_first;
+
 register native Arguments::marked_is;
 
 register native Arguments::counted;

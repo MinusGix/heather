@@ -121,12 +121,5 @@ theorem first_line_right(fits: Text → Bool, text: Text): text.fitting(fits) = 
 
 fn LineSearch::plain(fits: Text → Bool) → LineSearch { LineSearch { fits: fits, next: first_line(fits), right: first_line_right(fits) } }
 
-// The lines with a word in them. It tries every place.
-fn next_with(word, text: Text) → Option<(line: Text, rest: Text)> { first_line(λ line => line.contains(word), text) }
-
-fn LineSearch::word(word: Text) → LineSearch {
-    let fits := λ(line: Text) => line.contains(word);
-    LineSearch { fits: fits, next: next_with(word), right: first_line_right(fits) }
-}
-
+// For the lines with a word in them there is a faster one, `LineSearch::word(word)` in `word_lines.hthr`.
 theorem plain_one: coming((LineSearch::plain(λ line => len(line) < 4)).lines(b"one\ntwo\nthree\nfo")) = [b"fo"] { Refl() }

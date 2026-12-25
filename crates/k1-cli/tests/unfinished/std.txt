@@ -912,6 +912,7 @@ std::world::error::says_another
 std::world::error::says_missing
 std::world::error::says_number
 std::world::files::Files::finds
+std::world::in_bytes::InBytes::write_append
 std::world::input::StandardInput::end
 std::world::input::StandardInput::fewer
 std::world::line_disk::$instance

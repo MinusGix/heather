@@ -142,7 +142,8 @@ In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build
 - `out.write(text)` writes all of the text or says why it couldn't. The program above ends with 1 if its disk is full.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
-- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> { for a in args { out.write(a)?; } Ok(()) }`.
+- `args: List<Text>` has the arguments of the command line, without the name of the program. `match args { [word, name] => …, _ => … }` takes them apart. *Example:* `fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> { for a in args { out.write(a)?; } Ok(()) }`.
+- `errors.write(f"cat: {name}: {why}\n")` writes a text with values in it, if the errors are of any kind: `fn main<E: Write>(errors: &mut E, …)`. The same for `out` isn't there yet.
 - Not there yet: files to write to. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object

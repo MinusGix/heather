@@ -1511,6 +1511,37 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 "#;
 
 #[test]
+fn a_program_takes_its_arguments_apart() {
+    let at = Place::new("apart");
+    at.write("copies.hthr", "import std::std;
+import std::world::error;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) → Result<u8, Error> {
+    match args {
+        [from, to] => {
+            out.write(from)?;
+            out.write(b\" to \")?;
+            out.write(to)?;
+            Ok(0)
+        },
+        [name] => {
+            out.write(name)?;
+            Ok(1)
+        },
+        _ => Ok(2),
+    }
+}
+");
+    at.beside(&["build", "copies.hthr"]);
+    for (args, status, said) in [(&["a", "bc"][..], 0, "a to bc"), (&["", ""], 0, " to "), (&["a"], 1, "a"), (&[], 2, ""), (&["a", "b", "c"], 2, "")] {
+        let out = Command::new(at.0.join("copies")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
+    }
+}
+
+#[test]
 fn a_program_gets_its_arguments() {
     let at = Place::new("arguments");
     at.write("says.hthr", SAYS);
@@ -1598,43 +1629,11 @@ fn main(out: &mut Output) → Result<Unit, Error> { out.write(b\"Hello!\\n\") }\
     }
 }
 
-/// `main` of examples/world/hgrep.hthr, with two things written out that the reader can't take yet: a `match` on the list
-/// of the arguments, and a text with values in it (issues/hgrep-as-it-is-written.md).
-const HGREP: &str = r#"import std::world;
-import std::world::tell;
-import std::text::search;
-
-fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → Result<u8, Error> {
-    if two: len(args) = 2 {
-        let name := args[1];
-        let mut noted := Noted::new(out);
-        let copied := copy_lines_of(LineSearch::word(args[0]), &mut disk, name, &mut noted);
-        out := noted.inner;
-        match copied {
-            Ok(_) => if noted.some { Ok(0) } else { Ok(1) },
-            Err(CopyError::reading(why)) => {
-                errors.write(b"hgrep: ")?;
-                errors.write(name)?;
-                errors.write(b": ")?;
-                write_error(&mut errors, why)?;
-                errors.write(b"\n")?;
-                Ok(2)
-            },
-            Err(CopyError::writing(why)) => Err(why),
-        }
-    } else {
-        errors.write(b"usage: hgrep WORD FILE\n")?;
-        Ok(2)
-    }
-}
-
-fn main::failed() → u8 { 2 }
-"#;
-
+/// The example as it stands, with its theorems.
 #[test]
 fn a_program_finds_the_lines_with_a_word() {
     let at = Place::new("hgrep");
-    at.write("hgrep.hthr", HGREP);
+    at.write("hgrep.hthr", &fs::read_to_string(format!("{ROOT}/examples/world/hgrep.hthr")).unwrap());
     at.beside(&["build", "hgrep.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
     let hgrep = |args: &[&str], to: Stdio| {
