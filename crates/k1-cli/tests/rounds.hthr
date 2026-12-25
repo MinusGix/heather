@@ -3,9 +3,9 @@
 import std::data::lanes;
 import std::data::lanes::parts;
 
-theorem count_rounds<S>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, inst r: Lanes::Round(n, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = r.body.run(some, fits) { Loop::count_widened(some, fits, r.body) }
+theorem count_rounds<S>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, inst r: Lanes::Round(n, m, one)): Loop::run(Loop::count(m, one), (0, s)) = (r.body(s)).run(some, fits) { Loop::count_widened(some, fits, r.body(s)) }
 
-theorem each_rounds<A, S>(n: Nat, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: len(xs) < pow(2, 64), { s: S }, inst r: Lanes::Round(n, len(xs), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = r.body.run(some, fits) { Loop::each_widened(some, xs, fits, r.body) }
+theorem each_rounds<A, S>(n: Nat, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: len(xs) < pow(2, 64), { s: S }, inst r: Lanes::Round(n, len(xs), λ i s h => step(at(xs, i, h), s))): Loop::run(Loop::each(step), (xs, s)) = (r.body(s)).run(some, fits) { Loop::each_widened(some, xs, fits, r.body(s)) }
 
 // ## Totals
 fn plain(xs: List<u64>) → u64 {

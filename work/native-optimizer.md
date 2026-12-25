@@ -23,7 +23,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 
 ## Remaining
 - A row of tests on numbers that are far apart, with a large last `else`, stays a row ([[optimizer-tree-with-a-large-else]]).
-- A build finds out again each time which functions need a routine ([[heather-build-tries-a-choice-of-routines-again]]).
+- After a change in a function a build finds out anew which functions need a routine ([[heather-build-tries-a-choice-of-routines-again]]).
 - The test that six buffers are separate takes nearly all of the steps that a proof may take ([[native-separate-test-costs-as-much-as-a-program]]).
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
 - `x % c == 0` still computes the quotient, and a division by 7 of a `u64` that is known to be small still takes the long form.
@@ -41,7 +41,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 Questions 300 to 305 and 309 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-Lanes in plain loops: the reader finds the loop, and `Lanes::Count`, the tests around it and the report are ready ([the border](../docs/native/vectors-in-the-source.md)). Next is [a smaller block after the large one](../issues/lanes-a-smaller-block-after-the-large-one.md), measured and worth it, as soon as the reader's branch with `native::vectors` is in, since it changes the same files. [Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) wait for the reader, with [an example that is proved](../examples/loops-sketch/known_sorted.hthr). Meanwhile: overwritten stores past labels and loops, and `copy_bytes` as `copy_over`. The processor model has another owner ([[optimizer-infers-from-a-processor-model]]).
+Lanes in plain loops: the reader finds the loop, and `Lanes::Count`, the tests around it and the report are ready ([the border](../docs/native/vectors-in-the-source.md)). A plain loop over `u8` or `u16` has [one smaller block after the large ones](../docs/native/vectors-in-the-source.md#one-smaller-block). [Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) wait for the reader, with [an example that is proved](../examples/loops-sketch/known_sorted.hthr). Meanwhile: overwritten stores past labels and loops, and `copy_bytes` as `copy_over`. The processor model has another owner ([[optimizer-infers-from-a-processor-model]]).
 
 ## Handoff
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `choose` what makes a choice of an `if`, `standard` and its neighbours the rules, `missing` the report.

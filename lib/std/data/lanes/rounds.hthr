@@ -271,9 +271,64 @@ namespace Widened({ n, m: Nat }) {
 
 fn Widened::run<S>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), some: 0 < n, fits: m < pow(2, 64)) → S { Lanes::rounds(n, m, some, fits, body.round, body.finish, one, body.start) }
 
+// One round of `k` places, if there are so many more, and where the loop is then. Without any, `k` is 0.
+fn small_block<S>({ m: Nat }, k: Nat, { one: (i: Nat) → S → i < m → S }, small: ∀ s: S, Widened(k, m, one, s), i: u64, s: S) → (i: u64, s: S) {
+    match k generalizing (small) {
+        Zero => (i, s),
+        Succ(k) => if there: i.toNat() + Succ(k) <= m { (i + BitVec::ofNat(Succ(k)), (small(s)).finish((small(s)).round(i.toNat(), there, (small(s)).start))) } else { (i, s) }
+    }
+}
+
+// The rounds of `n` places, and where the loop is then. Without any, nothing is put into lanes and added up again.
+fn large_blocks<S>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), some: 0 < n, fits: m < pow(2, 64)) → (i: u64, s: S) {
+    if n <= m {
+        let blocks := Loop::run(Lanes::rounds::loop(n, m, some, fits, body.round), (body.start, 0));
+        (blocks.i, body.finish(blocks.wide))
+    } else {
+        (0, s)
+    }
+}
+
+// The large blocks, then a smaller one, and the rest one by one. After blocks of 32, up to 31 are left.
+fn Widened::run_then<S>({ n, m, k: Nat }, { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), small: ∀ s: S, Widened(k, m, one, s), some: 0 < n, fits: m < pow(2, 64)) → S {
+    let large := large_blocks(body, some, fits);
+    (Loop::run(Lanes::rounds::loop2(m, fits, one), small_block(k, small, large.i, large.s))).snd
+}
+
+theorem large_blocks_same<S>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), some: 0 < n, fits: m < pow(2, 64)):
+    Loop::run(Loop::count(m, one), (0, s)) = Loop::run(Loop::count(m, one), ((large_blocks(body, some, fits)).i.toNat(), (large_blocks(body, some, fits)).s))
+{
+    rw(large_blocks);
+    if h: _ { cong_fn(λ s => Loop::run(Loop::count(m, one), (0, s)), body.begins.symm).trans(Loop::blocks_same(n, m, some, fits, body.right, (body.start, 0))) } else { Refl() }
+}
+
+theorem small_block_same<S>({ m: Nat }, k: Nat, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, small: ∀ s: S, Widened(k, m, one, s), i: u64, s: S):
+    Loop::run(Loop::count(m, one), (i.toNat(), s)) = Loop::run(Loop::count(m, one), ((small_block(k, small, i, s)).i.toNat(), (small_block(k, small, i, s)).s))
+{
+    let from := λ(i: Nat)(s: S) => Loop::run(Loop::count(m, one), (i, s));
+    match k generalizing (small) {
+        Zero => Refl(),
+        Succ(k) => {
+            rw(small_block);
+            if there: _ {
+                let b := small(s);
+                have next: i.toNat() + Succ(k) = (i + BitVec::ofNat(Succ(k))).toNat() := by omega;
+                cong_fn(from(i.toNat()), b.begins.symm).trans(Eq::trans(one_by_one_on(one, from, λ i s h => Loop::count_on(i, s, h), i.toNat(), there, b.finish(b.start)), binary(from, _, _, _, _, next, (b.right(i.toNat(), there, b.start)).symm)))
+            } else {
+                Refl()
+            }
+        }
+    }
+}
+
 namespace Loop {
     theorem count_widened<S>({ n, m: Nat }, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = body.run(some, fits) {
         cong_fn(λ s => Loop::run(Loop::count(m, one), (0, s)), body.begins.symm).trans(count_in_rounds(n, m, some, fits, body.right, body.start))
+    }
+
+    // The same with one smaller block between the large ones and the rest.
+    theorem count_widened_twice<S>({ n, m, k: Nat }, some: 0 < n, fits: m < pow(2, 64), { one: (i: Nat) → S → i < m → S }, { s: S }, body: Widened(n, m, one, s), small: ∀ s: S, Widened(k, m, one, s)): Loop::run(Loop::count(m, one), (0, s)) = body.run_then(small, some, fits) {
+        (large_blocks_same(body, some, fits)).trans((small_block_same(k, fits, small, _, _)).trans(rest_same(m, fits, _, _)))
     }
 
     theorem each_widened<A, S>({ n: Nat }, some: 0 < n, { step: A → S → S }, xs: List<A>, fits: len(xs) < pow(2, 64), { s: S }, body: Widened(n, len(xs), λ i s h => step(at(xs, i, h), s), s)): Loop::run(Loop::each(step), (xs, s)) = body.run(some, fits) {
