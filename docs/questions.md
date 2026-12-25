@@ -54,6 +54,12 @@ Lean has this as `example`, also without a name.
 - (b) `test theorem name: …`, a theorem that isn't exported.
 - (c) A folder of its own for them, as was planned for the old toolchain. Then they no longer stand beside what they explain.
 
+#### 434. How is code laid out?
+
+`heather fmt` keeps every line break that an author made and never makes one, so one theorem has a line for each parameter, and the next is 190 characters long. [Eight rules to choose from](library/layout-design.md), each with code from a real file as it is and as it would be. All are built and wait for the choice, and for a moment in which `lib/` can be written again.
+
+*Recommended:* all of them. The first is that a head of more than 120 characters breaks by what its parameters are.
+
 ### Needs some thought, and holds up little
 
 #### 164. Are `^`, `$` and `\b` in the type `Regex`, or in one around it?

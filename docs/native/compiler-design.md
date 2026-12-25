@@ -2388,52 +2388,50 @@ and Linux puts new pages behind the old ones or refuses. So it takes no register
 | | For | Costs | State |
 | --- | --- | --- | --- |
 | **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on a part of this memory | `take`, `give`, moving a list, a loop over a list | two instructions and a jump, once for each call | **built.** `heather build` makes programs with it |
-| **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | proposed. [See below](#one-word-of-the-memory-from-linux) |
+| **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | **built.** [See below](#one-word-of-the-memory-from-linux) |
 
-**Items that aren't as wide as the heap's words** don't work yet. `load(w8)` reads from a buffer of bytes. For `Vec<u8>` in a heap of `u64` I would add one operation: a part of a buffer, seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. If the block's type has the width of its items from the start, this can come later.
+**Items that aren't as wide as the heap's words** don't work yet: `load(w8)` reads from a buffer of bytes, and the heap is one of `u64`. **How it will work, so that ownership can build packed blocks on it:**
+
+- *The step stays as it is.* For a block of bytes it calls two routines of the heap, `byte_` and `set_byte_`, as it calls `word_` and `set_word_` for one of `u64`. They are [tiny](#tiny-routines), so a byte costs one load in a loop. What stands in them is machine code's part and can change without the step.
+- *What they mean is one function of the library,* for each width: the bytes of these words, lowest first (`little` and `words_of` in [`space`](../../lib/std/memory/space.hthr) go the other way). Two laws are enough for a block: what was written is read, and all other bytes of the same word stay. **These can be proved now, without any operation.**
+- *In a fixed room* the code is one new operation, a part of a buffer seen as words of another width. It does nothing on the machine, and `load` and `store` of that width follow.
+- *In the memory from Linux* that doesn't help, since it is no buffer. There `peek` and `poke` get a width. The proof is the same but for the size of the range.
 
 ### One word of the memory from Linux
 
-`v[i]` in a loop should be one load. **Most of it is there:** the source and the ownership step need nothing new. `read_block` and `write_block` are the two operations for a program. The step that puts the memory in makes calls of the heap's routines `word_` and `set_word_` out of them, whatever heap it is, and these are [tiny](#tiny-routines). So their code
-ends up in the loop. For a fixed room that works today.
-
-For the memory from Linux, these two routines need something to say. It is a thing and no buffer, so `load` and `store` don't fit. I propose two operations on it:
+*Built (2026-12-25).* `v[i]` in a loop is one load, also if the list lies in memory that Linux gave while the program ran. This memory is a thing and no buffer, so there are two operations for it:
 
 | Operation | Takes | Gives | Allowed if | Code |
 | --- | --- | --- | --- | --- |
-| `look` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
-| `put` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
+| `peek` | the memory, `i` | `words[i]` | `i < len(words)` | `mov rax, [r + 8*i]` |
+| `poke` | the memory, `i`, `x` | the memory with `x` at `i` | `i < len(words)` | `mov [r + 8*i], x` |
 
-`r` has the start, `0x10_0000_0000`. That doesn't fit into an instruction, so it is a constant in a register, and a loop loads it once before it starts.
-
-*Example:* `for i in v.len { s := s + v[i]; }`, where the list lies in this memory from word `b` on.
+`r` has the start of this memory, `0x10_0000_0000`, which is the same in every program. *Example:* [`sum_block`](../../lib/native/examples/later_word.hthr), with `s := s + h.word(b, i)` in a loop over a block of 1,000 words:
 
 ```text
-through an entrance, for each word        with `look`, for each word
+before, 1.6 ns for a word or more                now, 0.4 ns
 
-mov  rdi, …      the place                lea  r9, [rsi + rax]      b + i
-mov  rsi, …                               mov  r9, [r8 + 8*r9]
-call word                                 add  rax, 1
-  movabs, lea, jmp, mov, ret              add  rcx, r9
-add  rbx, rax                             cmp  rax, rdx
-add  r12, 1                               jb   …
-cmp  r12, rbp
-jb   …
+the call of `word`, and in it                     lea    r10, [rsi + r9]       b + i
+  the test, a call through the entrance:          cmp    r10, rdi              is it there?
+  movabs, lea, jmp, mov, ret                      jae    …
+                                                  movabs r11, 0x1000000000
+                                                  mov    r11, [r11 + 8*r10]
+                                                  add    r9, 1
+                                                  add    r8, r11
+                                                  cmp    r9, rdx
+                                                  jb     …
 ```
 
-Neither is built. The left side is what an entrance would cost, from its design, and the right side is the loop that a buffer has today.
+`sum_block_calls_nothing` says that there is no call left. **The address is still loaded in each round.** It should be loaded once before the loop, as should [every number that is too large for an instruction](../../issues/native-large-number-in-a-loop.md).
 
-**The test** `i < len(words)` has to come from somewhere, since the length is known only in the proof and no register has it. `Remembers` knows for each block that is there that its places are. So `word_` either gets that as a fact, or asks the list of pieces, which costs a load and a comparison.
+*Why it is right.* An instruction may use only memory that the thread has, and nobody had this at the start. But the program has the word `i`, and that says that Linux has given its bytes since (`SpaceLies.came`). So the proof gives the thread this one range more, just for this instruction, as an entrance does for a whole routine (`Later` in [`ins`](../../lib/native/machine/ins.hthr),
+`ins_runs_may`, and [`later_word`](../../lib/native/machine/later_word.hthr)). The test comes from the memory itself: [`Growing`](../../lib/std/memory/memory/growing.hthr) carries its length in a register and compares.
 
-Who has to change what:
-
-| | |
+| | What was changed |
 | --- | --- |
-| **Reader** | nothing for `v[i]`: it makes `read_block`. For the code of `word_` it needs a form for each operation |
-| **Optimizer** | the two are like `load` and `store`: `put` gives a new memory, so what was read from the old one isn't mixed up with it, and a second `look` at the same word is the first one. **It may move a `look` only where the place is known to be there.** That is the condition, as for `load`. With another thing, such as the output, neither has anything to do |
-| **Ownership** | nothing. The step calls `word_` and `set_word_` as now |
-| **Memory** | `word_` and `set_word_` of the memory that asks Linux, written with these operations, and its `RoutinesDo` |
-| **Machine code** (I) | both operations, from words to bytes, with the proof that the byte is the thread's (`Came_later`) |
+| **Reader** | nothing for `v[i]`. A form may now give back a thing, and there is one for each of the two operations ([`growing`](../../lib/native/growing.hthr)) |
+| **Optimizer** | they stay in order, as loads and stores do. A `peek` isn't moved out of a loop or before a test, since only the proof knows how long the memory is. It doesn't know yet that a word that was just written is read again |
+| **Ownership** | in code with blocks both are refused. The step calls `word_` and `set_word_` as before |
 
 ### The target
 
