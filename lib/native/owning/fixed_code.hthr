@@ -118,6 +118,15 @@ namespace Native {
 
             fn fixed_code_for(use8, use16, use32: Bool) → Heap_code { Heap_code::mk([w64_], [Ty::buffer(Width::w64)], fixed_items(use8, use16, use32)) }
 
+            // The widths beside `u64` that a program has blocks for.
+            struct Uses {
+                use8: Bool,
+                use16: Bool,
+                use32: Bool
+            }
+
+            fn fixed_code_of(u: Uses) → Heap_code { fixed_code_for(u.use8, u.use16, u.use32) }
+
             fn fixed_code → Heap_code { fixed_code_for(false, false, false) }
 
             // They have the types that the step expects.
