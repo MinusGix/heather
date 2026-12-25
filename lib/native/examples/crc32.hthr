@@ -25,3 +25,8 @@ fn crc32(xs: List<u8>) → u32 {
 }
 
 fn crc32::native → Native(crc32) { by read }
+
+// How long the table is, is known, so this is a test against a number.
+fn crc_entry_or_zero(k: u64) → u32 { if k.toNat() < len(crc_table()) { crc_table()[k] } else { 0 } }
+
+fn crc_entry_or_zero::native → Native(crc_entry_or_zero) { by read }

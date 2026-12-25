@@ -66,3 +66,4 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 ## Log
 
 - 2026-12-24: Step 2 for any automaton that reads a line: lib/std/text/regex/bytes.hthr checks a table of bytes against a Dfa, and lib/std/text/regex/search.hthr has the loop on words, find_line, with next_line: the lines from a place on that are wanted are the one it finds, and those after it. Still to come: a table in a program of the race, and the spelling of patterns.
+- 2026-12-25: A table that is made from the pattern, with a theorem that it is right (`Dfa::table_is`), `r.grep(text)` with `grep_iff`, a loop that counts lines, and a program in the race, grep_count. The search for a word says where its line begins and ends (lib/std/text/word_lines.hthr), so it is a `LineSearch`, and hgrep uses it with the promise that it had. Next, in the order that the race beside rg measured: a word of the pattern first, only the letters around it, a loop for the start of the table.
