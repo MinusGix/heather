@@ -8,6 +8,7 @@ import x86::Std::List;
 import x86::Std::Fin::{ Fin };
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Std::List::{ List::drop, List::filter, List::foldl };
 
 // A `Bool` with the equation that a match on it forgets.
 fn Bool::decide(b: Bool) → Or::<b == true, b == false> {
@@ -101,7 +102,7 @@ theorem same_pair<A, B>(x, y: Pair<A, B>, h: x.fst == y.fst, k: x.snd == y.snd):
     }
 }
 
-theorem both_nil<A>({ xs, ys: List<A> }, h: xs == Nil, k: ys == Nil): append(xs, ys) == Nil { by rw(h, k) }
+theorem both_nil<A>({ xs, ys: List<A> }, h: xs == Nil, k: ys == Nil): xs ++ ys == Nil { by rw(h, k) }
 
 theorem both_true({ a, b: Bool }, h: a == true, k: b == true): (a && b) == true { by rw(h, k) }
 
@@ -166,24 +167,24 @@ namespace Member {
 
     theorem here<A>({ x, y: A }, rest: List<A>, h: x == y): Member<_>(x, Cons(y, rest)) { eq_subst_r(|y| Member<_>(x, Cons(y, rest)), h, Member::head(rest)) }
 
-    theorem left<A>({ x: A }, xs, ys: List<A>, h: Member<_>(x, xs)): Member<_>(x, append(xs, ys)) {
+    theorem left<A>({ x: A }, xs, ys: List<A>, h: Member<_>(x, xs)): Member<_>(x, xs ++ ys) {
         match xs generalizing (h) {
             Nil => none(h),
             Cons(y, rest) => match cases(h) {
-                Inl(h) => here(append(rest, ys), h),
-                Inr(h) => Member::tail(y, append(rest, ys), left(rest, ys, h))
+                Inl(h) => here(rest ++ ys, h),
+                Inr(h) => Member::tail(y, rest ++ ys, left(rest, ys, h))
             }
         }
     }
 
-    theorem right<A>({ x: A }, xs, ys: List<A>, h: Member<_>(x, ys)): Member<_>(x, append(xs, ys)) {
+    theorem right<A>({ x: A }, xs, ys: List<A>, h: Member<_>(x, ys)): Member<_>(x, xs ++ ys) {
         match xs {
             Nil => h,
-            Cons(y, rest) => Member::tail(y, append(rest, ys), right(rest, ys, h))
+            Cons(y, rest) => Member::tail(y, rest ++ ys, right(rest, ys, h))
         }
     }
 
-    theorem split<A>({ x: A }, xs, ys: List<A>, h: Member<_>(x, append(xs, ys))): Or::<Member<_>(x, xs), Member<_>(x, ys)> {
+    theorem split<A>({ x: A }, xs, ys: List<A>, h: Member<_>(x, xs ++ ys)): Or::<Member<_>(x, xs), Member<_>(x, ys)> {
         match xs generalizing (h) {
             Nil => Inr(h),
             Cons(y, rest) => match cases(h) {
@@ -197,14 +198,14 @@ namespace Member {
     }
 
     // A list with one element less.
-    theorem insert<A>({ x: A }, xs: List<A>, y: A, ys: List<A>, h: Member<_>(x, append(xs, ys))): Member<_>(x, append(xs, Cons(y, ys))) {
+    theorem insert<A>({ x: A }, xs: List<A>, y: A, ys: List<A>, h: Member<_>(x, xs ++ ys)): Member<_>(x, xs ++ Cons(y, ys)) {
         match split(xs, ys, h) {
             Inl(h) => left(xs, Cons(y, ys), h),
             Inr(h) => right(xs, Cons(y, ys), Member::tail(y, ys, h))
         }
     }
 
-    theorem middle<A>(xs: List<A>, y: A, ys: List<A>): Member<_>(y, append(xs, Cons(y, ys))) { right(xs, Cons(y, ys), Member::head(ys)) }
+    theorem middle<A>(xs: List<A>, y: A, ys: List<A>): Member<_>(y, xs ++ Cons(y, ys)) { right(xs, Cons(y, ys), Member::head(ys)) }
 
     // Where an element of `map(f, xs)` comes from.
     record Mapped<A, B>(f: A → B, xs: List<A>, y: B) {
@@ -344,17 +345,17 @@ namespace List {
     }
 
     // `foldl` over a list in two parts.
-    theorem foldl_append<A, B>(f: B → A → B, b: B, xs, ys: List<A>): List::foldl(f, b, append(xs, ys)) == List::foldl(f, List::foldl(f, b, xs), ys) {
+    theorem foldl_append<A, B>(f: B → A → B, b: B, xs, ys: List<A>): List::foldl(f, b, xs ++ ys) == List::foldl(f, List::foldl(f, b, xs), ys) {
         match xs generalizing (b) {
             Nil => Refl(),
             Cons(x, rest) => foldl_append(f, f(b, x), rest, ys)
         }
     }
 
-    theorem map_append<A, B>(f: A → B, xs, ys: List<A>): List::map(f, append(xs, ys)) == append(List::map(f, xs), List::map(f, ys)) {
+    theorem map_append<A, B>(f: A → B, xs, ys: List<A>): List::map(f, xs ++ ys) == List::map(f, xs) ++ List::map(f, ys) {
         match xs {
             Nil => Refl(),
-            Cons(x, rest) => eq_subst_l(|r: List<B>| Cons(f(x), r) == Cons(f(x), append(List::map(f, rest), List::map(f, ys))), map_append(f, rest, ys), Refl())
+            Cons(x, rest) => eq_subst_l(|r: List<B>| Cons(f(x), r) == Cons(f(x), List::map(f, rest) ++ List::map(f, ys)), map_append(f, rest, ys), Refl())
         }
     }
 
@@ -405,14 +406,14 @@ namespace List {
 
     theorem map_reverse<A, B>(f: A → B, xs: List<A>): map(f, reverse(xs)) == reverse(map(f, xs)) { map_onto(f, xs, Nil) }
 
-    theorem onto_twice<A>(xs, done, last: List<A>): reverse_onto(reverse_onto(xs, done), last) == reverse_onto(done, append(xs, last)) {
+    theorem onto_twice<A>(xs, done, last: List<A>): reverse_onto(reverse_onto(xs, done), last) == reverse_onto(done, xs ++ last) {
         match xs generalizing (done) {
             Nil => Refl(),
             Cons(x, rest) => onto_twice(rest, Cons(x, done), last)
         }
     }
 
-    theorem append_nothing<A>(xs: List<A>): append(xs, Nil) == xs {
+    theorem append_nothing<A>(xs: List<A>): xs ++ Nil == xs {
         match xs {
             Nil => Refl(),
             Cons(x, rest) => same_cons(Refl(), append_nothing(rest))

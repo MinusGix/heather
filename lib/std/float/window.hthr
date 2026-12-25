@@ -93,13 +93,13 @@ theorem win_max_even(F: Format, j, c: Nat, top: j + c == F.span, par: Or::<1 <= 
     ⟨λ(w: MaxEven(fwindow(F, j, c))) => nchain(e, w), λ(f: MaxEven(F)) => nchain(nflip(e), f)⟩
 }
 
-theorem win_fits(F: Format, j, c: Nat, x: Rat, iw: InWindow(F, j, c, x), par: Or::<1 <= F.frac, Even(j)>, even: Bool, fi: fFits(fwindow(F, j, c), even, x), has: Truth(has_inf(F.specials))): Or::<rLt(rabs(x), ovf(F)), And::<TieStays(F, even), rSame(rabs(x), ovf(F))>> {
+theorem win_fits(F: Format, j, c: Nat, x: Rat, iw: InWindow(F, j, c, x), par: Or::<1 <= F.frac, Even(j)>, even: Bool, fi: fFits(fwindow(F, j, c), even, x), has: Truth(has_inf(F.specials))): Or::<rLt(x.abs(), ovf(F)), And::<TieStays(F, even), rSame(x.abs(), ovf(F))>> {
     let w = fwindow(F, j, c);
     match fi(has) {
-        Inl(lt) => Inl(rlt_of_lt_of_le(rabs(x), ovf(w), ovf(F), lt, win_ovf_le(F, j, c, iw.left))),
+        Inl(lt) => Inl(rlt_of_lt_of_le(x.abs(), ovf(w), ovf(F), lt, win_ovf_le(F, j, c, iw.left))),
         Inr(t) => match iw.right.right.right {
-            Inl(top) => Inr(⟨⟨t.left.left, win_max_even(F, j, c, top, par).left(t.left.right)⟩, same_trans(rabs(x), ovf(w), ovf(F), t.right, win_ovf_same(F, j, c, top))⟩),
-            Inr(lt) => Inl(lt_of_same_l(rabs(x), x, ovf(F), rabs_of_nonneg(x, iw.right.left), rlt_of_lt_of_le(x, fval(w, win_hi(F, j, c)), ovf(F), lt, rle_trans(fval(w, win_hi(F, j, c)), ovf(w), ovf(F), win_hi_le_ovf(F, j, c), win_ovf_le(F, j, c, iw.left))))),
+            Inl(top) => Inr(⟨⟨t.left.left, win_max_even(F, j, c, top, par).left(t.left.right)⟩, same_trans(x.abs(), ovf(w), ovf(F), t.right, win_ovf_same(F, j, c, top))⟩),
+            Inr(lt) => Inl(lt_of_same_l(x.abs(), x, ovf(F), rabs_of_nonneg(x, iw.right.left), rlt_of_lt_of_le(x, fval(w, win_hi(F, j, c)), ovf(F), lt, rle_trans(fval(w, win_hi(F, j, c)), ovf(w), ovf(F), win_hi_le_ovf(F, j, c), win_ovf_le(F, j, c, iw.left))))),
         },
     }
 }

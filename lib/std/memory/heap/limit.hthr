@@ -158,13 +158,13 @@ namespace State<M: Moves, count: u64> {
 
     fn Tallied(s0: State<M, count>, log: List<Ask>, s: State<M, count>) → Sort { Tally(count.toNat(), table_pages(count.toNat()), s0.known, in_pages(log), s.known) }
 
-    theorem gave_tally(s: State<M, count>, { s0: State<M, count> }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old: List<u64>, had: s.block(b) = Some(old)): s0.Tallied(Cons(Ask::gave(len(old)), log), s.give(b, len(old))) {
+    theorem gave_tally(s: State<M, count>, { s0: State<M, count> }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old: List<u64>, had: s.block(b) = Some(old)): s0.Tallied(Cons(Ask::gave(old.len()), log), s.give(b, old.len())) {
         have ⟨m, there, long⟩ := s.size_of_block(b, old, had);
         rw(long);
         s.give_is(b, m, there, λ after => s0.Tallied(Cons(Ask::gave(m.toNat()), log), after), λ has => (s.whole.give(as_word(b), m, has)).step.counts(s0.known, in_pages(log), t))
     }
 
-    theorem wrote_tally(s: State<M, count>, { s0: State<M, count> }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old, xs: List<u64>, had: s.block(b) = Some(old), long: len(xs) = len(old)): s0.Tallied(log, s.store(b, xs)) {
+    theorem wrote_tally(s: State<M, count>, { s0: State<M, count> }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old, xs: List<u64>, had: s.block(b) = Some(old), long: xs.len() = old.len()): s0.Tallied(log, s.store(b, xs)) {
         have ⟨m, there, size⟩ := s.size_of_block(b, old, had);
         s.storing_is(b, xs, m, long.trans(size), λ after => s0.Tallied(log, after), λ has fits => match has {
             Inl(_) => t,
@@ -184,7 +184,7 @@ namespace State<M: Moves, count: u64> {
     theorem short_for(s0, s: State<M, count>, log: List<Ask>, t: s0.Tallied(log, s), n: Nat, large: 512 < n, few: s.free() < whole(n)): s0.Short(Cons(Ask::took(n), log)) {
         have next: whole(n) = Succ(whole(n) - 1) := one_before(whole_some(n, large));
         have less := t.refused_pages(s.whole.tidy.fits.right.lie, whole(n) - 1, eq_subst_r(λ(k: Nat) => s.free() < k, next, few));
-        eq_subst_l(λ(asks: List<Ask>) => s0.free() < new_pages(s0.spare, append(asks, in_pages(log))), took_large(n, large).trans(cong(λ(k: Nat) => times(k, Ask::took(512)), _, _, next)), less)
+        eq_subst_l(λ(asks: List<Ask>) => s0.free() < new_pages(s0.spare, asks ++ in_pages(log)), took_large(n, large).trans(cong(λ(k: Nat) => times(k, Ask::took(512)), _, _, next)), less)
     }
 
     theorem refused_little(s0: State<M, count>, log: List<Ask>, s: State<M, count>, heard: Heard(heap<M>(count), s0, log, s), n: Nat, no: s.Refused(n)): s0.Little(Cons(Ask::took(n), log)) {
@@ -192,7 +192,7 @@ namespace State<M: Moves, count: u64> {
         match no {
             Inl(small) => {
                 have less := t.refused(n, small.right);
-                Inl(eq_subst_l(λ(asks: List<Ask>) => s0.free() < new_pages(s0.spare, append(asks, in_pages(log))), took_small(n, small.left), less))
+                Inl(eq_subst_l(λ(asks: List<Ask>) => s0.free() < new_pages(s0.spare, asks ++ in_pages(log)), took_small(n, small.left), less))
             },
             Inr(large) => match large.right {
                 Inl(few) => Inl(short_for(s0, s, log, t, n, large.left, few)),
@@ -204,7 +204,7 @@ namespace State<M: Moves, count: u64> {
         }
     }
 
-    theorem little_longer(s: State<M, count>, log, more: List<Ask>, little: s.Little(log)): s.Little(append(more, log)) {
+    theorem little_longer(s: State<M, count>, log, more: List<Ask>, little: s.Little(log)): s.Little(more ++ log) {
         match little {
             Inl(short) => {
                 rw(in_pages_both(log, more));
@@ -390,20 +390,20 @@ theorem pages_behind(first: Nat): ∀ n: Nat, sum(n, λ p => one(leb(first, p)))
 
 namespace State<M: Moves, count: u64> {
     // Its pages are free, but for those of the table.
-    theorem new_free(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0): (State::new(words, room, region, mover, begin, none)).free() = count.toNat() - table_pages(count.toNat()) {
+    theorem new_free(words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0): (State::new(words, room, region, mover, begin, none)).free() = count.toNat() - table_pages(count.toNat()) {
         have ⟨same, _, _⟩ := same_counts(Pages::nothing_away(words, room, region), count.toNat(), table_pages(count.toNat()));
         same.trans(sum_same(count.toNat(), _, _, λ p _ => cong(one, _, _, cong(λ(o: Option<Nat>) => leb(table_pages(count.toNat()), p) && o.is_none(), _, _, nothing_kind(p)).trans(Bool::and_true_r(_)))).trans(pages_behind(table_pages(count.toNat()), count.toNat())))
     }
 
     // And no class has a page.
-    theorem new_spare(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, c: Nat): (State::new(words, room, region, mover, begin, none)).spare(c) = 0 {
+    theorem new_spare(words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, c: Nat): (State::new(words, room, region, mover, begin, none)).spare(c) = 0 {
         have ⟨_, _, same⟩ := same_counts(Pages::nothing_away(words, room, region), count.toNat(), table_pages(count.toNat()));
         same(c).trans(sum_none(count.toNat(), _, λ p _ => place_no(λ _ => None, c, p, cong(λ(o: Option<Nat>) => is_class(o, c), _, _, nothing_kind(p)))))
     }
 
     // So for a new heap the need is a number that one can compute: the pages for `log` and those
     // of the table.
-    theorem new_short(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, log: List<Ask>, short: (State::new(words, room, region, mover, begin, none)).Short(log)): count.toNat() < table_pages(count.toNat()) + new_pages(λ _ => 0, in_pages(log)) {
+    theorem new_short(words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, log: List<Ask>, short: (State::new(words, room, region, mover, begin, none)).Short(log)): count.toNat() < table_pages(count.toNat()) + new_pages(λ _ => 0, in_pages(log)) {
         let s := State::new(words, room, region, mover, begin, none);
         have needs: new_pages(s.spare, in_pages(log)) = new_pages(λ _ => 0, in_pages(log)) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(in_pages(log), c) - n), _, _, new_spare(words, room, region, mover, begin, none, c)));
         with_table(short, new_free(words, room, region, mover, begin, none), needs)

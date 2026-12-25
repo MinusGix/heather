@@ -50,6 +50,7 @@ import x86::Decode::SimdField::{ SimdField::evexTileRm, SimdField::maskPair, Sim
 import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugReg, SystemField::x87Opcode };
 import x86::Encode::Field::{ Field::gpr, Field::register };
 import x86::Init::Basic::{ Option::map };
+import x86::Std::List::{ List::filter };
 
 namespace PutsOperand {
     // By hand.

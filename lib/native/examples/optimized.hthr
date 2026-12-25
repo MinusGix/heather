@@ -84,7 +84,7 @@ namespace Native {
 
         fn jumps_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { jumps(_, _, Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code)) }
 
-        fn calls_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { len(calls_in(Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code))) }
+        fn calls_after({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { calls_in(Optimize::improved_code(Optimize::by_rules(usual_rules), n.routine)(n.code)).len() }
 
         // A last call of the function itself is the next round of a loop.
         theorem common_is_a_loop: calls_after(common::native) = 0 { Refl() }
@@ -100,7 +100,7 @@ namespace Native {
         theorem mix_stands_in_twice: calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(twice::native), part(mix::native)]), part(twice::native))).code) = Nil { Refl() }
 
         // A word of the memory from Linux is read and written in place: the memory's own routines for it are tiny.
-        fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { len(calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(growing_at::native), part(growing_put::native)]), part(n))).code)) }
+        fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(growing_at::native), part(growing_put::native)]), part(n))).code).len() }
 
         theorem sum_block_calls_nothing: calls_with_memory(sum_block::native) = 0 { Refl() }
 
@@ -160,7 +160,7 @@ namespace Native {
 
         // Before and after, outside loops and inside. What a loop does once when it ends counts
         // as inside, where the optimizer has put it there. The numbers before count what the
-        // source proves too, such as `i < len(xs)`. Nothing of that is left afterwards.
+        // source proves too, such as `i < xs.len()`. Nothing of that is left afterwards.
         theorem sum_less: (before(work, sum::native), after(work, sum::native)) == ((1, 4), (1, 4)) { Refl() }
 
         theorem memchr_less: (before(work, memchr::native), after(work, memchr::native)) == ((1, 5), (0, 4)) { Refl() }

@@ -18,7 +18,7 @@ import loops;
 import search;
 
 // Is `c` among the first `n`?
-fn contains(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → Bool {
+fn contains(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → Bool {
     let mut found = false;
     for i in n {
         if xs[i] == c {
@@ -29,7 +29,7 @@ fn contains(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → Bool 
 }
 
 // The first word that isn't smaller is `c`, or `c` isn't there.
-fn contains_sorted(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → Bool {
+fn contains_sorted(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → Bool {
     let first = lower_bound(xs, c, n, fits);
     if first < n { xs[first] == c } else { false }
 }
@@ -70,7 +70,7 @@ theorem or_same_answers({ P: Sort }, { x, y: u32 }, rest: Bool, yes: x = y → P
     if here: _ { yes(here) } else { no(here) }
 }
 
-theorem contains_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)): Answers(contains(xs, c, n, fits), Has(xs, c, n.toNat())) {
+theorem contains_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()): Answers(contains(xs, c, n, fits), Has(xs, c, n.toNat())) {
     // for i in n
     apply Loop::keeps(contains::loop(xs, c, n, fits), λ i found => Answers(found, Has(xs, c, i)), _, Q = λ found => Answers(found, Has(xs, c, n.toNat())));
     ?start := λ has => {
@@ -96,7 +96,7 @@ theorem contains_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(x
     };
 }
 
-theorem contains_sorted_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)): Answers(contains_sorted(xs, c, n, fits), Has(xs, c, n.toNat())) {
+theorem contains_sorted_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(), sorted: Sorted(xs)): Answers(contains_sorted(xs, c, n, fits), Has(xs, c, n.toNat())) {
     let ⟨inside, smaller, others⟩ := lower_bound_is(xs, c, n, fits, sorted);
     if there: lower_bound(xs, c, n, fits) < n {
         have least := others(_, le_refl(_), there);
@@ -122,12 +122,12 @@ theorem contains_sorted_answers(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <
     }
 }
 
-theorem contains_sorted_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)): contains(xs, c, n, fits) = contains_sorted(xs, c, n, fits) {
+theorem contains_sorted_is(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(), sorted: Sorted(xs)): contains(xs, c, n, fits) = contains_sorted(xs, c, n, fits) {
     one_answer(_, _, contains_answers(xs, c, n, fits), contains_sorted_answers(xs, c, n, fits, sorted))
 }
 
 // # Two programs that ask
 // The first would get the binary search, and the second goes through the list. Neither says so.
-fn known(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)) → u64 { if contains(xs, c, n, fits) { 1 } else { 0 } }
+fn known(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len(), sorted: Sorted(xs)) → u64 { if contains(xs, c, n, fits) { 1 } else { 0 } }
 
-fn unknown(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { if contains(xs, c, n, fits) { 1 } else { 0 } }
+fn unknown(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= xs.len()) → u64 { if contains(xs, c, n, fits) { 1 } else { 0 } }

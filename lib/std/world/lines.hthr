@@ -126,7 +126,7 @@ namespace Lines {
         match got {
             (None, _) => all.lines() = [] ∧ all.trouble = None,
             (Some(piece), after) => match piece {
-                Ok(line) => all.lines() = [line, ..after.rest.lines()] ∧ all.trouble = after.rest.trouble ∧ all.text = line ++ after.rest.text ∧ 0 < len(line),
+                Ok(line) => all.lines() = [line, ..after.rest.lines()] ∧ all.trouble = after.rest.trouble ∧ all.text = line ++ after.rest.text ∧ 0 < line.len(),
                 Err(why) => all.lines() = [] ∧ all.trouble = Some(why) ∧ after.ended = true,
             },
         }
@@ -139,7 +139,7 @@ namespace Lines {
         };
         match t generalizing (last) {
             Nil => ⟨last, Refl()⟩,
-            Cons(c, rest) => ⟨last, Refl(), append_nil(Cons(c, rest)), by ground(len)⟩,
+            Cons(c, rest) => ⟨last, Refl(), append_nil(Cons(c, rest)), by ground(List::len)⟩,
         }
     }
 
@@ -210,7 +210,7 @@ namespace Lines {
         }
     }
 
-    fn left<R: Read>(self: Lines<R>) → Nat { if self.ended { 0 } else { 1 + len(self.rest.text) } }
+    fn left<R: Read>(self: Lines<R>) → Nat { if self.ended { 0 } else { 1 + self.rest.text.len() } }
 
     theorem less<R: Read>(from: Lines<R>): Source::Less(left, from, next(from)) {
         match from {

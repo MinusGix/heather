@@ -2,7 +2,7 @@
 // there is something else, or if the number doesn't fit.
 import std::word;
 
-fn parse_decimal(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
+fn parse_decimal(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Option<u64> {
     let mut i = 0;
     let mut total: u64 = 0;
     while i < n && xs[i] - 48 < 10 && (total < 1844674407370955161 || total == 1844674407370955161 && xs[i] - 48 < 6) {

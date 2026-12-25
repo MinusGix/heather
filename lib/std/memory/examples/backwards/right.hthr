@@ -120,22 +120,22 @@ theorem keep_all_right<M: Remembers, R: Read>({ s: M }, from: R): ∀ text: List
 // # Printing them
 theorem print_first(out: Output, n: u64, ns: List<u64>): print_all(out, Cons(n, ns)) = print_all(Output::number(out, n), ns) { Loop::each_unfold(λ n out => Output::number(out, n), print_all::loop, Refl(), n, ns, out) }
 
-theorem last_first(xs: List<u64>, k: Nat, { x: u64 }, there: nth(xs, k) = Some(x)): rev(take(xs, k + 1)) = Cons(x, rev(take(xs, k))) {
-    rw(take_next(xs, k, there), rev_append(take(xs, k), [x]));
+theorem last_first(xs: List<u64>, k: Nat, { x: u64 }, there: xs.get(k) = Some(x)): xs.take(k + 1).rev() = Cons(x, xs.take(k).rev()) {
+    rw(take_next(xs, k, there), rev_append(xs.take(k), [x]));
     Refl()
 }
 
-theorem say_all_right<M: Remembers>({ s, h: M }, { all: VecAt }, { xs: List<u64> }, l: Lies(s, h, all, xs), out: Output): say_all(all, h, out) = print_all(out, rev(xs)) {
+theorem say_all_right<M: Remembers>({ s, h: M }, { all: VecAt }, { xs: List<u64> }, l: Lies(s, h, all, xs), out: Output): say_all(all, h, out) = print_all(out, xs.rev()) {
     have size := l.size;
-    have end: print_all(say_all(all, h, out), rev(take(xs, len(xs) - all.len.toNat()))) = print_all(out, rev(xs)) := Loop::words_rule(say_all::loop(all, h), Refl(), λ k now => print_all(now, rev(take(xs, len(xs) - k))) = print_all(out, rev(xs)), λ i now low so_far => {
-        let k := len(xs) - Succ(i.toNat());
+    have end: print_all(say_all(all, h, out), xs.take(xs.len() - all.len.toNat()).rev()) = print_all(out, xs.rev()) := Loop::words_rule(say_all::loop(all, h), Refl(), λ k now => print_all(now, xs.take(xs.len() - k).rev()) = print_all(out, xs.rev()), λ i now low so_far => {
+        let k := xs.len() - Succ(i.toNat());
         have place: (all.len - 1 - i).toNat() = k := by omega;
-        have one_more: len(xs) - i.toNat() = k + 1 := by omega;
-        have there: nth(xs, k) = Some(all.at(h, all.len - 1 - i)) := eq_subst_r(λ(k: Nat) => nth(xs, k) = Some(all.at(h, all.len - 1 - i)), place, l.at(all.len - 1 - i, by omega));
+        have one_more: xs.len() - i.toNat() = k + 1 := by omega;
+        have there: xs.get(k) = Some(all.at(h, all.len - 1 - i)) := eq_subst_r(λ(k: Nat) => xs.get(k) = Some(all.at(h, all.len - 1 - i)), place, l.at(all.len - 1 - i, by omega));
         rw(one_more, last_first(xs, k, there), print_first) in so_far;
         so_far
-    }, out, cong(λ(ns: List<u64>) => print_all(out, rev(ns)), _, _, take_len(xs)));
-    have none: len(xs) - all.len.toNat() = 0 := by omega;
+    }, out, cong(λ(ns: List<u64>) => print_all(out, ns.rev()), _, _, take_len(xs)));
+    have none: xs.len() - all.len.toNat() = 0 := by omega;
     rw(none, take_zero(xs)) in end;
     end
 }

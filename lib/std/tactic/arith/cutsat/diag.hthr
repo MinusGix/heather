@@ -247,7 +247,7 @@ fn engine_binary(tag: Nat) → Option<List<Nat>> {
     let ops: List<List<Nat>> := [text_add(), text_sub(), text_mul(), text_shl(), text_shr(), text_band(), text_bor(), text_add(), text_sub(), text_mul(), text_div(), text_mod(), text_add(), text_sub(), text_mul()];
     match tag {
         Zero => None,
-        Succ(i) => nth(ops, i)
+        Succ(i) => ops.get(i)
     }
 }
 
@@ -265,14 +265,14 @@ fn tag_of(h: SnapHead) → Nat {
 fn cs_is_compound_node(s: EngineSnapInfo, i: Nat) → Bool {
     match engine_binary(tag_of(s.headOf(i))) {
         None => false,
-        Some(_) => same(len(s.argsOf(i)), 2)
+        Some(_) => same(s.argsOf(i).len(), 2)
     }
 }
 
 fn pp_call(name: List<Nat>, args: List<Nat>, pp: Nat → List<Nat>) → List<Nat> {
     match args {
         Nil => name,
-        Cons(_, _) => concat([name, text_open(), cs_join_str(text_comma(), map(args, pp)), text_close()])
+        Cons(_, _) => concat([name, text_open(), cs_join_str(text_comma(), args.map(pp)), text_close()])
     }
 }
 
@@ -291,11 +291,11 @@ fn literal(h: SnapHead) → Bool {
 // 21 toInt, 22 bv.neg, 23 int.neg, 24 all-ones/max, 25 wordOfNat.
 fn pp_global(s: EngineSnapInfo, t: Nat, name: List<Nat>, args: List<Nat>, pp, arg: Nat → List<Nat>) → List<Nat> {
     let short := cs_short_name(name);
-    let a := unwrap(nth(args, 0), 0);
-    let b := unwrap(nth(args, 1), 0);
-    let one := same(len(args), 1);
+    let a := unwrap(args.get(0), 0);
+    let b := unwrap(args.get(1), 0);
+    let one := same(args.len(), 1);
     match engine_binary(t) {
-        Some(op) => choose(same(len(args), 2), concat([arg(a), op, arg(b)]), short),
+        Some(op) => choose(same(args.len(), 2), concat([arg(a), op, arg(b)]), short),
         None => choose(same(t, 16), text_zero(), choose(same(t, 17), text_one(), choose(same(t, 18), choose(one, choose(literal(s.headOf(a)), pp(a), concat([text_of_nat_open(), pp(a), text_close()])), text_of_nat()), choose(same(t, 19), choose(one, pp(a), text_int_of_nat()), choose(same(t, 20), choose(one, engine_append(arg(a), text_dot_nat()), text_to_nat()), choose(same(t, 21), choose(one, engine_append(arg(a), text_dot_int()), text_to_int()), choose(member([22, 23], t), choose(one, Cons(45, arg(a)), text_minus()), pp_call(short, args, pp))))))))
     }
 }
@@ -330,7 +330,7 @@ fn cs_is_const_atom(s: EngineSnapInfo, a: AtomEntry) → Bool {
         Some(i) => {
             let t := tag_of(s.headOf(i));
             let args := s.argsOf(i);
-            either(member([16, 17, 24], t), both(same(t, 18), both(same(len(args), 1), literal(s.headOf(unwrap(nth(args, 0), 0))))))
+            either(member([16, 17, 24], t), both(same(t, 18), both(same(args.len(), 1), literal(s.headOf(unwrap(args.get(0), 0))))))
         }
     }
 }
@@ -452,7 +452,7 @@ fn cs_classify_wrap_atoms(s: EngineSnapInfo, xs: List<AtomEntry>, idx: Nat, u, v
 fn cs_single_var_in(vars, ids: List<Nat>) → Bool {
     match vars {
         Nil => false,
-        Cons(v, rest) => both(same(len(rest), 0), member(ids, v))
+        Cons(v, rest) => both(same(rest.len(), 0), member(ids, v))
     }
 }
 
@@ -481,7 +481,7 @@ fn cs_relax_bv_hyps_go(hs: List<HypEntry>, allIds, signedIds: List<Nat>, next: N
 fn cs_format_widths(ws: List<Nat>) → List<Nat> {
     match ws {
         Nil => text_width(),
-        Cons(_, _) => cs_join_str(text_slash(), map(ws, cs_nat_dec_str))
+        Cons(_, _) => cs_join_str(text_slash(), ws.map(cs_nat_dec_str))
     }
 }
 
@@ -517,9 +517,9 @@ struct Solvers {
 }
 
 fn cs_check_int_relaxation(k: Solvers, n: Nat, rows: List<Row>) → CsRelaxRes {
-    match cs_try_native_diag(k.native, n, rows, len(rows)) {
+    match cs_try_native_diag(k.native, n, rows, rows.len()) {
         NTUnsat(_) => CsRelaxUnsat,
-        NTFallback(_) => match k.solve(32, 4, rows, len(rows)) {
+        NTFallback(_) => match k.solve(32, 4, rows, rows.len()) {
             Unsat(_) => CsRelaxUnsat,
             Sat(m) => CsRelaxSat(m),
             Unknown(_) => CsRelaxUnknown
@@ -575,7 +575,7 @@ fn cs_diagnose_sat(k: Solvers, s: EngineSnapInfo, xs: List<AtomEntry>, hs: List<
         },
         true => {
             let rows := cs_relax_bv_hyps_go(hs, engine_append(info.unsigned, info.signed), info.signed, 0, Nil);
-            match cs_check_int_relaxation(k, len(xs), rows) {
+            match cs_check_int_relaxation(k, xs.len(), rows) {
                 CsRelaxUnsat => {
                     let culprit := cs_wrap_culprit(hs, m, w);
                     let wrap := text_modular();

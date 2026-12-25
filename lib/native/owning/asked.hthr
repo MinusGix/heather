@@ -2,6 +2,7 @@
 // again what it says.
 import native::object::outcome;
 import self::program_on_linux;
+import std::data::store::support::{ List::map };
 
 namespace Native {
     namespace Owning {
@@ -21,7 +22,7 @@ namespace Native {
             }
 
             // That for each routine of the program. And for each of the memory's own, where it is in `heap`.
-            fn steps_outcome(G: Plans(), olds, heap: List<Part>) → ℕ { answer(append(map(olds, λ x => as_byte(step_state(G, x))), map(growing_parts, λ x => as_byte(place_of(heap, x.f.name))))) }
+            fn steps_outcome(G: Plans(), olds, heap: List<Part>) → ℕ { answer(olds.map(λ x => as_byte(step_state(G, x))) ++ growing_parts.map(λ x => as_byte(place_of(heap, x.f.name)))) }
         }
     }
 }

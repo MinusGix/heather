@@ -56,7 +56,7 @@ namespace Native {
         // Two values are the same as far as `S` goes. For anything but a buffer that is everything.
         fn Near(t: Ty, S: Nat → Sort) → Val(t) → Val(t) → Sort {
             match t {
-                buffer(_) => |xs, ys| Pair<len(xs) == len(ys), (m: Nat) → S(m) → nth(xs, m) == nth(ys, m)>,
+                buffer(_) => |xs, ys| Pair<xs.len() == ys.len(), (m: Nat) → S(m) → xs.get(m) == ys.get(m)>,
                 _ => |x, y| x == y
             }
         }
@@ -91,7 +91,7 @@ namespace Native {
             }
         }
 
-        theorem looks_split(to: Table<Nat>, old, new: Table<Value>, xs, ys: List<Look>): Looks(to, old, new, append(xs, ys)) → Pair<Looks(to, old, new, xs), Looks(to, old, new, ys)> {
+        theorem looks_split(to: Table<Nat>, old, new: Table<Value>, xs, ys: List<Look>): Looks(to, old, new, xs ++ ys) → Pair<Looks(to, old, new, xs), Looks(to, old, new, ys)> {
             match xs {
                 Nil => |a| ((), a),
                 Cons(_, _) with (ih) => |a| {
@@ -304,19 +304,19 @@ namespace Native {
         }
 
         // A store to both.
-        theorem near_store(w: Width, S, T: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), low: i < len(ys), f: (m: Nat) → (m == i → Empty) → T(m) → S(m), a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), T)(replace(xs, i, x), replace(ys, i, x)) {
+        theorem near_store(w: Width, S, T: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), low: i < ys.len(), f: (m: Nat) → (m == i → Empty) → T(m) → S(m), a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), T)(xs.replace(i, x), ys.replace(i, x)) {
             (Eq::trans(length_replace(xs, i, x), Eq::trans(a.fst, length_replace(ys, i, x))), |m, t| match eq_dec(m, i) {
-                Inl(e) => carry(|m: Nat| nth(replace(xs, i, x), m) == nth(replace(ys, i, x), m), i, m, e, Eq::trans(std::data::list::words::written(xs, i, x, carry(|n: Nat| i < n, _, _, a.fst.symm, low)), std::data::list::words::written(ys, i, x, low))),
+                Inl(e) => carry(|m: Nat| xs.replace(i, x).get(m) == ys.replace(i, x).get(m), i, m, e, Eq::trans(std::data::list::words::written(xs, i, x, carry(|n: Nat| i < n, _, _, a.fst.symm, low)), std::data::list::words::written(ys, i, x, low))),
                 Inr(no) => Eq::trans(unchanged(xs, i, m, x, no), Eq::trans(a.snd(m, f(m, no, t)), unchanged(ys, i, m, x, no)))
             })
         }
 
         // A store that isn't looked at.
-        theorem near_skip(w: Width, S: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), f: (m: Nat) → S(m) → m == i → Empty, a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), S)(xs, replace(ys, i, x)) { (a.fst.trans(length_replace(ys, i, x).symm), |m, t| a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm)) }
+        theorem near_skip(w: Width, S: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), f: (m: Nat) → S(m) → m == i → Empty, a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), S)(xs, ys.replace(i, x)) { (a.fst.trans(length_replace(ys, i, x).symm), |m, t| a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm)) }
 
         theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) == Some(Value::mk(t, v))): u == v { Option::some_inj(u, v, Eq::trans(Value::as_own(t, u), mapped(|o: Option<Value>| val_of(o, t), h).trans(Value::as_own(t, v)))) }
 
-        theorem hidden_nears(to: Table<Nat>, g, h: Table<Value>, b: Nat, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: Table::get(g, b) == Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), low: v.toNat() < len(ys), xs: List<BitVec(bits(w))>, is: Table::get(h, number_in(to, b)) == Some(Value::mk(Ty::buffer(w), xs)), ss: List<Seen>): Looks(to, g, h, looks_of(b, Seen::hide(i), ss)) → NearAll(Ty::buffer(w), g, replace(xs, v.toNat(), x), replace(ys, v.toNat(), x), ss) {
+        theorem hidden_nears(to: Table<Nat>, g, h: Table<Value>, b: Nat, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: Table::get(g, b) == Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), low: v.toNat() < ys.len(), xs: List<BitVec(bits(w))>, is: Table::get(h, number_in(to, b)) == Some(Value::mk(Ty::buffer(w), xs)), ss: List<Seen>): Looks(to, g, h, looks_of(b, Seen::hide(i), ss)) → NearAll(Ty::buffer(w), g, xs.replace(v.toNat(), x), ys.replace(v.toNat(), x), ss) {
             match ss {
                 Nil => |_| (),
                 Cons(s, _) with (ih) => |a| {
@@ -411,7 +411,7 @@ namespace Native {
         }
 
         // What serves the buffer before the store then serves the one after it.
-        theorem skipped_serves(to: Table<Nat>, g, h: Table<Value>, b: Nat, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: Table::get(g, b) == Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), ss: List<Seen>): all_skip(i, ss) == true → Looks(to, g, h, looks_of(b, |s| s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(Ty::buffer(w), replace(ys, v.toNat(), x)), ss) {
+        theorem skipped_serves(to: Table<Nat>, g, h: Table<Value>, b: Nat, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: Table::get(g, b) == Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), ss: List<Seen>): all_skip(i, ss) == true → Looks(to, g, h, looks_of(b, |s| s, ss)) → ServesAll(g, h, number_in(to, b), Value::mk(Ty::buffer(w), ys.replace(v.toNat(), x)), ss) {
             match ss {
                 Nil => |_, _| (),
                 Cons(s, _) with (ih) => |q, a| {

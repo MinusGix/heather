@@ -59,14 +59,14 @@ namespace Lanes {
         }
     }
 
-    inst fn block_load<A>({ n, m: Nat }, { xs: List<A> }, { place: (i: Nat) → i < m → Nat }, { one: ∀ i: Nat, ∀ h: i < m, ∥place(i, h) < len(xs)∥ }, inst p: Place(m, place)) → Block(n, m, λ i h => at(xs, place(i, h), one(i, h))) {
-        have here: (∀ i: Nat, i < m → i < len(xs)) := λ i h => {
+    inst fn block_load<A>({ n, m: Nat }, { xs: List<A> }, { place: (i: Nat) → i < m → Nat }, { one: ∀ i: Nat, ∀ h: i < m, ∥place(i, h) < xs.len()∥ }, inst p: Place(m, place)) → Block(n, m, λ i h => at(xs, place(i, h), one(i, h))) {
+        have here: (∀ i: Nat, i < m → i < xs.len()) := λ i h => {
             have is: place(i, h) = i := p.is(i, h);
-            have there: ∥place(i, h) < len(xs)∥ := one(i, h);
+            have there: ∥place(i, h) < xs.len()∥ := one(i, h);
             by omega
         };
-        have there: (∀ i: Nat, i + n <= m → i + n <= len(xs)) := λ i there => many_of(n, m, len(xs), here, i, there);
-        Block::mk(λ i inside => Lanes::load(xs, i, n, there(i, inside)), λ i j inside h less => Gives::load(n, m, xs, one = λ i h => Squash::mk(here(i, h)), many = there)(i, j, inside, h, less).trans(cong_fn(λ x => Some(x), at_of_nth_eq(xs, xs, _, _, _, one(i + j, h), cong(nth(xs), _, _, p.is(i + j, h).symm)))))
+        have there: (∀ i: Nat, i + n <= m → i + n <= xs.len()) := λ i there => many_of(n, m, xs.len(), here, i, there);
+        Block::mk(λ i inside => Lanes::load(xs, i, n, there(i, inside)), λ i j inside h less => Gives::load(n, m, xs, one = λ i h => Squash::mk(here(i, h)), many = there)(i, j, inside, h, less).trans(cong_fn(λ x => Some(x), at_of_nth_eq(xs, xs, _, _, _, one(i + j, h), cong(List::get(xs), _, _, p.is(i + j, h).symm)))))
     }
 
     inst fn block_each<A, B>({ n, m: Nat }, { f: A → B }, { x: (i: Nat) → i < m → A }, inst v: Block(n, m, x)) → Block(n, m, λ i h => f(x(i, h))) { Block::mk(_, Gives::each(f, v.gives)) }

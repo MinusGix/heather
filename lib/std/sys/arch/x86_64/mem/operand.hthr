@@ -237,7 +237,7 @@ fn MemoryForm::body(form: MemoryForm) → List<BitVec(8)> {
     match form {
         ByteRead(sign, destination, address) => Cons(BitVec::ofNat(0x0f), Cons(read_opcode(sign), mem_operand(gpr_bit0(destination), gpr_bit1(destination), gpr_bit2(destination), address))),
         CompareByteReg(address, right) => Cons(BitVec::ofNat(0x38), mem_operand(gpr_bit0(low_byte_gpr(right)), gpr_bit1(low_byte_gpr(right)), gpr_bit2(low_byte_gpr(right)), address)),
-        CompareByteImm(address, immediate) => Cons(BitVec::ofNat(0x80), append(mem_operand(true, true, true, address), [immediate])),
+        CompareByteImm(address, immediate) => Cons(BitVec::ofNat(0x80), mem_operand(true, true, true, address) ++ [immediate]),
     }
 }
 
@@ -495,7 +495,7 @@ fn memory_effect(form: MemoryForm, byte: BitVec(8), gprs: Gprs, flags: Flags) �
 
 fn memory_after<M>(form: MemoryForm, byte: BitVec(8), before: MachineState<M>) → MachineState<M> {
     let effect := memory_effect(form, byte, before.gprs, before.flags);
-    MachineState::mk(effect.gprs, effect.flags, advance_rip(before.rip, len(MemoryForm::bytes(form))), before.memory)
+    MachineState::mk(effect.gprs, effect.flags, advance_rip(before.rip, MemoryForm::bytes(form).len()), before.memory)
 }
 
 struct MemoryStep<M>(access: ByteReadAccess<M>, form: MemoryForm, byte: BitVec(8), before, after: MachineState<M>) {
@@ -521,7 +521,7 @@ theorem operand_imm32_roundtrip(d: BitVec(32)): imm32_from_bytes(imm32_byte0(d),
     cong(BitVec::concat(imm32_byte0(d), m := 24), BitVec::concat(imm32_byte1(d), BitVec::concat(imm32_byte2(d), imm32_byte3(d))), hi, cong(BitVec::concat(imm32_byte1(d), m := 16), BitVec::concat(imm32_byte2(d), imm32_byte3(d)), top, x).trans(y)).trans(z)
 }
 
-theorem disp32_back(make: BitVec(32) → MemAddress, d: BitVec(32), rest: List<BitVec(8)>): read_disp32(make, append(imm32_list(d), rest)) == Some(MemFound::mk(make(d), rest)) { cong(|v: BitVec(32)| Some(MemFound::mk(make(v), rest)), imm32_from_bytes(imm32_byte0(d), imm32_byte1(d), imm32_byte2(d), imm32_byte3(d)), d, operand_imm32_roundtrip(d)) }
+theorem disp32_back(make: BitVec(32) → MemAddress, d: BitVec(32), rest: List<BitVec(8)>): read_disp32(make, imm32_list(d) ++ rest) == Some(MemFound::mk(make(d), rest)) { cong(|v: BitVec(32)| Some(MemFound::mk(make(v), rest)), imm32_from_bytes(imm32_byte0(d), imm32_byte1(d), imm32_byte2(d), imm32_byte3(d)), d, operand_imm32_roundtrip(d)) }
 
 theorem step_gpr_fields(a: Gpr): gpr_from_fields(gpr_bit0(a), gpr_bit1(a), gpr_bit2(a), gpr_extended(a)) == a {
     match a {
@@ -564,7 +564,7 @@ theorem found_back(make: Gpr → Gpr → Scale → MemAddress, b, i: Gpr, s: Sca
     by rw(x, y, z)
 }
 
-theorem read_plain_complete(r0, r1, r2: Bool, base: PlainBase, rest: List<BitVec(8)>): read_address(MemAddress::base_ext(AtBase(base)), false, append(mem_operand(r0, r1, r2, AtBase(base)), rest)) == Some(MemFound::mk(AtBase(base), rest)) {
+theorem read_plain_complete(r0, r1, r2: Bool, base: PlainBase, rest: List<BitVec(8)>): read_address(MemAddress::base_ext(AtBase(base)), false, mem_operand(r0, r1, r2, AtBase(base)) ++ rest) == Some(MemFound::mk(AtBase(base), rest)) {
     match base {
         PRax => Refl(),
         PRcx => Refl(),
@@ -581,7 +581,7 @@ theorem read_plain_complete(r0, r1, r2: Bool, base: PlainBase, rest: List<BitVec
     }
 }
 
-fn OperandRoundTrip(r0, r1, r2: Bool, a: MemAddress, rest: List<BitVec(8)>) → Sort { read_address(MemAddress::base_ext(a), MemAddress::index_ext(a), append(mem_operand(r0, r1, r2, a), rest)) == Some(MemFound::mk(a, rest)) }
+fn OperandRoundTrip(r0, r1, r2: Bool, a: MemAddress, rest: List<BitVec(8)>) → Sort { read_address(MemAddress::base_ext(a), MemAddress::index_ext(a), mem_operand(r0, r1, r2, a) ++ rest) == Some(MemFound::mk(a, rest)) }
 
 theorem read_base8_complete(r0, r1, r2: Bool, base: RmBase, d: BitVec(8), rest: List<BitVec(8)>): OperandRoundTrip(r0, r1, r2, AtLea(BaseDisp8(base, d)), rest) {
     match base {

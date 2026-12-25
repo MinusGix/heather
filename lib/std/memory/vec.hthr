@@ -26,9 +26,9 @@ namespace Vec<A> {
     // Takes room for `n` more, so that the next `n` pushes don't have to.
     fn reserve(self: &mut Vec<A>, n: Nat) {}
 
-    fn len(self: Vec<A>) → Nat { std::data::store::support::len(self.items) }
+    fn len(self: Vec<A>) → Nat { self.items.len() }
 
-    fn get(self: Vec<A>, i: Nat) → Option<A> { nth(self.items, i) }
+    fn get(self: Vec<A>, i: Nat) → Option<A> { self.items.get(i) }
 
     fn push(self: &mut Vec<A>, x: A) {
         self.items := self.items ++ [x];
@@ -47,7 +47,7 @@ namespace Vec<A> {
 
     // Keeps the first `n` items, and the room.
     fn truncate(self: &mut Vec<A>, n: Nat) {
-        self.items := take(self.items, n);
+        self.items := self.items.take(n);
     }
 
     fn clear(self: &mut Vec<A>) {

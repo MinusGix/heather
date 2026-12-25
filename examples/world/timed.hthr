@@ -49,32 +49,32 @@ struct Slow {
 
 instance Clock<Slow> { now := λ on => (on.time, on) }
 
-instance Write<Slow> { write := λ on t => (Ok(()), Slow { time: on.time + 3 * len(t), text: on.text ++ t }) }
+instance Write<Slow> { write := λ on t => (Ok(()), Slow { time: on.time + 3 * t.len(), text: on.text ++ t }) }
 
 theorem copy_takes<R: Read>(from: R): ∀ on: Slow, {
     let all := (Read::all(from)).fst;
     let mut from := from;
     let mut now := on;
     let copied := copy(&mut from, &mut now);
-    now.time = on.time + 3 * len(all.text) ∧ copied = match all.trouble {
+    now.time = on.time + 3 * all.text.len() ∧ copied = match all.trouble {
         None => Ok(()),
         Some(why) => Err(CopyError::reading(why)),
     }
 } {
-    let Takes := λ(from: R) => ∀ on: Slow, (copy(from, on)).snd.snd.time = on.time + 3 * len((Read::all(from)).fst.text) ∧ (copy(from, on)).fst = match (Read::all(from)).fst.trouble {
+    let Takes := λ(from: R) => ∀ on: Slow, (copy(from, on)).snd.snd.time = on.time + 3 * (Read::all(from)).fst.text.len() ∧ (copy(from, on)).fst = match (Read::all(from)).fst.trouble {
         None => Ok(()),
         Some(why) => Err(CopyError::reading(why)),
     };
     Read::induct(Takes, λ from later on => {
         rw(copy_next(from, on), Read::all_next(from));
         match R.next(from) generalizing (later) {
-            (None, _) => ⟨by ground(len), Refl()⟩,
+            (None, _) => ⟨by ground(List::len), Refl()⟩,
             (Some(piece), after) => match piece {
-                Err(_) => ⟨by ground(len), Refl()⟩,
+                Err(_) => ⟨by ground(List::len), Refl()⟩,
                 Ok(t) => {
-                    let then := Slow { time: on.time + 3 * len(t), text: on.text ++ t };
+                    let then := Slow { time: on.time + 3 * t.len(), text: on.text ++ t };
                     let ⟨time, answer⟩ := later(then);
-                    have time: (copy(after, then)).snd.snd.time = (on.time + 3 * len(t)) + 3 * len((Read::all(after)).fst.text) := time;
+                    have time: (copy(after, then)).snd.snd.time = (on.time + 3 * t.len()) + 3 * (Read::all(after)).fst.text.len() := time;
                     ⟨by ground(Reading::after, time, len_append(t, (Read::all(after)).fst.text)), answer⟩
                 },
             },
@@ -87,7 +87,7 @@ theorem says_what_it_took<R: Read>(from: R, on: Slow): {
     let all := (Read::all(from)).fst;
     let took := timed_copy(&mut from, &mut on);
     took = match all.trouble {
-        None => Ok(3 * len(all.text)),
+        None => Ok(3 * all.text.len()),
         Some(why) => Err(CopyError::reading(why)),
     }
 } {
@@ -99,8 +99,8 @@ theorem says_what_it_took<R: Read>(from: R, on: Slow): {
             Some(_) => by rw(copied),
             None => {
                 rw(copied);
-                have time: after.time = on.time + 3 * len((Read::all(from)).fst.text) := time;
-                have took: after.time - on.time = 3 * len((Read::all(from)).fst.text) := by omega;
+                have time: after.time = on.time + 3 * (Read::all(from)).fst.text.len() := time;
+                have took: after.time - on.time = 3 * (Read::all(from)).fst.text.len() := by omega;
                 map_eq(λ took => Ok<Nat, CopyError>(took), _, _, took)
             },
         },

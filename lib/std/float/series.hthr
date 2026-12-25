@@ -7,7 +7,7 @@ struct Series {
     first: Rat,
     ratio: Nat → Rat,
     start: Nat,
-    small: Pi(|k: Nat| start <= k → rLe(rabs(ratio(k)), inv_succ(1))),
+    small: Pi(|k: Nat| start <= k → rLe(ratio(k).abs(), inv_succ(1))),
 }
 
 fn series_term(s: Series, k: Nat) → Rat {
@@ -20,13 +20,13 @@ fn series_term(s: Series, k: Nat) → Rat {
 fn series_sum(s: Series, k: Nat) → Rat { rat_sum(k, series_term(s)) }
 
 fn series_err(s: Series, k: Nat) → Rat {
-    let x = rabs(series_term(s, k));
+    let x = series_term(s, k).abs();
     radd(x, x)
 }
 
 theorem series_err_nonneg(s: Series, k: Nat): NonNeg(series_err(s, k)) {
     let t = series_term(s, k);
-    add_nonneg(rabs(t), rabs(t), rabs_nonneg(t), rabs_nonneg(t))
+    add_nonneg(t.abs(), t.abs(), rabs_nonneg(t), rabs_nonneg(t))
 }
 
 theorem twice_product(x, y: Rat): rSame(radd(rmul(x, y), rmul(x, y)), rmul(x, radd(y, y))) = same_sym(rmul(x, radd(y, y)), radd(rmul(x, y), rmul(x, y)), rmul_add_distr(x, y, y));
@@ -36,25 +36,25 @@ theorem twice_half(x: Rat): rSame(radd(rmul(x, inv_succ(1)), rmul(x, inv_succ(1)
     same_trans(radd(rmul(x, h), rmul(x, h)), rmul(x, radd(h, h)), x, twice_product(x, h), same_trans(rmul(x, radd(h, h)), rmul(x, rone()), x, rmul_respects(x, x, radd(h, h), rone(), same_refl(x), inv_succ_half(0)), rmul_one(x)))
 }
 
-theorem series_err_step(s: Series, k: Nat, hk: s.start <= k): rLe(series_err(s, Succ(k)), rabs(series_term(s, k))) {
+theorem series_err_step(s: Series, k: Nat, hk: s.start <= k): rLe(series_err(s, Succ(k)), series_term(s, k).abs()) {
     let t = series_term(s, k);
     let r = s.ratio(k);
-    let a = rabs(t);
-    let b = rabs(rmul(t, r));
+    let a = t.abs();
+    let b = rmul(t, r).abs();
     let u = rmul(a, inv_succ(1));
-    let p = le_of_same_of_le(b, rmul(a, rabs(r)), u, rabs_mul(t, r), rmul_le_mono_l(rabs(r), inv_succ(1), a, s.small(k, hk), rabs_nonneg(t)));
+    let p = le_of_same_of_le(b, rmul(a, r.abs()), u, rabs_mul(t, r), rmul_le_mono_l(r.abs(), inv_succ(1), a, s.small(k, hk), rabs_nonneg(t)));
     le_of_le_of_same(radd(b, b), radd(u, u), a, radd_le_mono(b, u, b, u, p, p), twice_half(a))
 }
 
 theorem series_err_half(s: Series, k: Nat, hk: s.start <= k): rLe(radd(series_err(s, Succ(k)), series_err(s, Succ(k))), series_err(s, k)) {
     let e = series_err(s, Succ(k));
-    let a = rabs(series_term(s, k));
+    let a = series_term(s, k).abs();
     let h = series_err_step(s, k, hk);
     radd_le_mono(e, a, e, a, h, h)
 }
 
 // The budget for the distance between partial sums telescopes.
-theorem series_tail(s: Series, n: Nat, h: s.start <= n, j: Nat): rLe(radd(rabs(rsub(series_sum(s, j + n), series_sum(s, n))), series_err(s, j + n)), series_err(s, n)) {
+theorem series_tail(s: Series, n: Nat, h: s.start <= n, j: Nat): rLe(radd(rsub(series_sum(s, j + n), series_sum(s, n)).abs(), series_err(s, j + n)), series_err(s, n)) {
     let a = series_sum(s, n);
     match j {
         Zero => by linarith(abs_sub_self(a)),
@@ -82,7 +82,7 @@ theorem series_decay(s: Series, j: Nat): rLe(series_err(s, j + s.start), rmul(se
     }
 }
 
-fn series_scale(s: Series) → Nat { width(abs_ceil(series_err(s, s.start))) }
+fn series_scale(s: Series) → Nat { abs_ceil(series_err(s, s.start)).width() }
 
 fn series_index(s: Series, n: Nat) → Nat { (n + series_scale(s)) + s.start }
 
@@ -92,28 +92,28 @@ theorem series_fine(s: Series, n: Nat): rLe(series_err(s, series_index(s, n)), i
     rle_trans(series_err(s, series_index(s, n)), rmul(b, inv_pow2(k)), inv_pow2(n), series_decay(s, k), cscaled(b, series_err_nonneg(s, s.start), n, k, le_refl(k)))
 }
 
-theorem series_sum_close(s: Series, n, m: Nat, h: s.start <= n, g: n <= m): rLe(rabs(rsub(series_sum(s, m), series_sum(s, n))), series_err(s, n)) {
+theorem series_sum_close(s: Series, n, m: Nat, h: s.start <= n, g: n <= m): rLe(rsub(series_sum(s, m), series_sum(s, n)).abs(), series_err(s, n)) {
     let k = sub(m, n) + n;
-    let v = rabs(rsub(series_sum(s, k), series_sum(s, n)));
+    let v = rsub(series_sum(s, k), series_sum(s, n)).abs();
     let e = series_err(s, k);
-    J(|j: Nat, r: k == j| rLe(rabs(rsub(series_sum(s, j), series_sum(s, n))), series_err(s, n)), rle_trans(v, radd(v, e), series_err(s, n), le_add_nonneg(v, e, series_err_nonneg(s, k)), series_tail(s, n, h, sub(m, n))), sub_add_cancel(n, m, g))
+    J(|j: Nat, r: k == j| rLe(rsub(series_sum(s, j), series_sum(s, n)).abs(), series_err(s, n)), rle_trans(v, radd(v, e), series_err(s, n), le_add_nonneg(v, e, series_err_nonneg(s, k)), series_tail(s, n, h, sub(m, n))), sub_add_cancel(n, m, g))
 }
 
 fn series_sample(s: Series, n: Nat) → Rat { series_sum(s, series_index(s, n)) }
 
-theorem series_ordered(s: Series, n, m: Nat, h: series_index(s, n) <= series_index(s, m)): rLe(rabs(rsub(series_sample(s, m), series_sample(s, n))), inv_pow2(n)) {
+theorem series_ordered(s: Series, n, m: Nat, h: series_index(s, n) <= series_index(s, m)): rLe(rsub(series_sample(s, m), series_sample(s, n)).abs(), inv_pow2(n)) {
     let i = series_index(s, n);
-    rle_trans(rabs(rsub(series_sample(s, m), series_sample(s, n))), series_err(s, i), inv_pow2(n), series_sum_close(s, i, series_index(s, m), le_add_r(n + series_scale(s), s.start), h), series_fine(s, n))
+    rle_trans(rsub(series_sample(s, m), series_sample(s, n)).abs(), series_err(s, i), inv_pow2(n), series_sum_close(s, i, series_index(s, m), le_add_r(n + series_scale(s), s.start), h), series_fine(s, n))
 }
 
-theorem series_regular(s: Series, m, n: Nat): rLe(rabs(rsub(series_sample(s, m), series_sample(s, n))), errsum(m, n)) {
+theorem series_regular(s: Series, m, n: Nat): rLe(rsub(series_sample(s, m), series_sample(s, n)).abs(), errsum(m, n)) {
     let a = series_sample(s, m);
     let b = series_sample(s, n);
     let u = inv_pow2(m);
     let v = inv_pow2(n);
     match le_total(series_index(s, m), series_index(s, n)) {
-        Inl(h) => rle_trans(rabs(rsub(a, b)), u, radd(u, v), dist_reverse(b, a, u, series_ordered(s, m, n, h)), le_add_nonneg(u, v, inv_pow2_nonneg(n))),
-        Inr(h) => rle_trans(rabs(rsub(a, b)), v, radd(u, v), series_ordered(s, n, m, h), le_of_le_of_same(v, radd(v, u), radd(u, v), le_add_nonneg(v, u, inv_pow2_nonneg(m)), radd_comm(v, u))),
+        Inl(h) => rle_trans(rsub(a, b).abs(), u, radd(u, v), dist_reverse(b, a, u, series_ordered(s, m, n, h)), le_add_nonneg(u, v, inv_pow2_nonneg(n))),
+        Inr(h) => rle_trans(rsub(a, b).abs(), v, radd(u, v), series_ordered(s, n, m, h), le_of_le_of_same(v, radd(v, u), radd(u, v), le_add_nonneg(v, u, inv_pow2_nonneg(m)), radd_comm(v, u))),
     }
 }
 
@@ -214,7 +214,7 @@ theorem series_below(s: Series, i: Nat, h: s.start <= i): cLe(ofRat(rsub(series_
 theorem series_same_of_exact(s: Series, i: Nat, h: s.start <= i, z: rSame(series_term(s, i), rzero())): RealSame(series_real(s), ofRat(series_sum(s, i))) {
     let a = series_sum(s, i);
     let e = series_err(s, i);
-    let v = rabs(series_term(s, i));
+    let v = series_term(s, i).abs();
     let r = abs_respects(series_term(s, i), rzero(), z);
     let p = same_trans(e, radd(rzero(), rzero()), rzero(), radd_respects(v, rzero(), v, rzero(), r, r), radd_zero(rzero()));
     let u = same_trans(radd(a, e), radd(a, rzero()), a, radd_respects(a, a, e, rzero(), same_refl(a), p), radd_zero(a));
@@ -240,7 +240,7 @@ theorem series_box_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(li
 
 theorem series_err_mono(s: Series, i, j: Nat, h: s.start <= i, g: i <= j): rLe(series_err(s, j), series_err(s, i)) {
     let k = sub(j, i) + i;
-    let a = rabs(rsub(series_sum(s, k), series_sum(s, i)));
+    let a = rsub(series_sum(s, k), series_sum(s, i)).abs();
     let b = series_err(s, k);
     J(|v: Nat, e: k == v| rLe(series_err(s, v), series_err(s, i)), rle_trans(b, radd(a, b), series_err(s, i), le_of_le_of_same(b, radd(b, a), radd(a, b), le_add_nonneg(b, a, rabs_nonneg(rsub(series_sum(s, k), series_sum(s, i)))), radd_comm(b, a)), series_tail(s, i, h, sub(j, i))), sub_add_cancel(i, j, g))
 }
@@ -248,10 +248,10 @@ theorem series_err_mono(s: Series, i, j: Nat, h: s.start <= i, g: i <= j): rLe(s
 theorem series_err_small(s: Series, n, j: Nat, h: series_index(s, n) <= j): rLe(series_err(s, j), inv_pow2(n)) = rle_trans(series_err(s, j), series_err(s, series_index(s, n)), inv_pow2(n), series_err_mono(s, series_index(s, n), j, series_index_start(s, n), h), series_fine(s, n));
 
 // Widen by twice the larger absolute endpoint of the next term.
-theorem series_radius_bound(m: Dyadic, x: Rat, p: rLe(rneg(x), drat(m)), g: rLe(x, drat(m))): rLe(radd(rabs(x), rabs(x)), drat(dadd(m, m))) {
+theorem series_radius_bound(m: Dyadic, x: Rat, p: rLe(rneg(x), drat(m)), g: rLe(x, drat(m))): rLe(radd(x.abs(), x.abs()), drat(dadd(m, m))) {
     let v = drat(m);
     let q = abs_le(x, v, le_of_le_of_same(rneg(v), rneg(rneg(x)), x, neg_le(rneg(x), v, p), rneg_neg(x)), g);
-    le_of_same_r(radd(rabs(x), rabs(x)), radd(v, v), drat(dadd(m, m)), drat_add(m, m), radd_le_mono(rabs(x), v, rabs(x), v, q, q))
+    le_of_same_r(radd(x.abs(), x.abs()), radd(v, v), drat(dadd(m, m)), drat_add(m, m), radd_le_mono(x.abs(), v, x.abs(), v, q, q))
 }
 
 theorem series_widen_bounds(s: Series, k, p: Nat, h: s.start <= k, a, c, d: Dyadic, e: rLe(series_err(s, k), drat(d)), b: interval_has(Bnd(a, c), series_sum(s, k))): interval_has_real(Bnd(ddown(dsub(a, d), p), dup(dadd(c, d), p)), series_real(s)) {

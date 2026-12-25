@@ -49,14 +49,14 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem has_head(xs: List<A>, a, other: A): xs.has(a) → xs.has(head_or(xs, other)) {
+    theorem has_head(xs: List<A>, a, other: A): xs.has(a) → xs.has(xs.head_or(other)) {
         match xs {
             Nil => λ none => impossible_ft(none),
             Cons(x, t) => λ _ => has_iff_mem([x, ..t], x).mpr(Inl(Refl()))
         }
     }
 
-    theorem head_eq(xs: List<A>, a, x, y: A): xs.has(a) → head_or(xs, x) = head_or(xs, y) {
+    theorem head_eq(xs: List<A>, a, x, y: A): xs.has(a) → xs.head_or(x) = xs.head_or(y) {
         match xs {
             Nil => λ none => impossible_ft(none),
             Cons(_, _) => λ _ => Refl()
@@ -70,7 +70,7 @@ namespace List<A: Compare> {
         }
     }
 
-    theorem has_filter(xs: List<A>, p: A → Bool, a: A): filter(xs, p).has(a) = (xs.has(a) && p(a)) {
+    theorem has_filter(xs: List<A>, p: A → Bool, a: A): xs.filter(p).has(a) = (xs.has(a) && p(a)) {
         match xs {
             Nil => Refl(),
             Cons(x, t) with (ih) => by ground(ih, A.eq_bit(a, x))
@@ -192,17 +192,17 @@ namespace Increasing<A: Compare> {
 }
 
 // Lists of any type in which nothing occurs twice, turned around and taken apart.
-theorem List::mem_rev_iff<A>(xs: List<A>, a: A): a ∈ rev(xs) ↔ a ∈ xs {
-    ⟨mem_rev(xs, a), λ m => mem_rev(rev(xs), a, {
+theorem List::mem_rev_iff<A>(xs: List<A>, a: A): a ∈ xs.rev() ↔ a ∈ xs {
+    ⟨mem_rev(xs, a), λ m => mem_rev(xs.rev(), a, {
         rw(rev_involutive(xs));
         m
     })⟩
 }
 
-theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(rev(xs)) {
+theorem List::nodup_rev<A>(xs: List<A>): NoDup(xs) → NoDup(xs.rev()) {
     match xs {
         Nil => λ h => h,
-        Cons(x, t) with (ih) => λ h => nodup_append(rev(t), [x], λ a m same => match same {
+        Cons(x, t) with (ih) => λ h => nodup_append(t.rev(), [x], λ a m same => match same {
             Inl(e) => h.fst({
                 rw(-e);
                 mem_rev(t, a, m)

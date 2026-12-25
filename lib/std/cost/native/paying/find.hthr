@@ -57,7 +57,7 @@ namespace Native {
     }
 
     fn walk_from_start(p: Prices, f: Routine, c: Body(f), rules: ℕ → List<Rule>, loops: ℕ → Bool, k: Ahead(f.ways)) → List<Trouble> {
-        walk(p, rules, loops, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, k)
+        walk(p, rules, loops, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: f.params.len(), spent: just(0) }, k)
     }
 
     // ## Who pays
@@ -408,9 +408,9 @@ namespace Native {
     fn plan_for(p: Prices, f: Routine, c: Body(f), answers: Bool) → Option<Plan> {
         let ts = Table::of_list(f.params);
         let loops = loops_in(f.ways, ts, c);
-        all_rules(p, f, c, λ rules => match bound_of(len(f.params), answers, stops_of(loops, walk_from_start(p, f, c, rules_for_loop(rules), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
+        all_rules(p, f, c, λ rules => match bound_of(f.params.len(), answers, stops_of(loops, walk_from_start(p, f, c, rules_for_loop(rules), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
             None => None,
-            Some(b) => Some(Plan { rules: rules, bound: as_terms(len(f.params), b) }),
+            Some(b) => Some(Plan { rules: rules, bound: as_terms(f.params.len(), b) }),
         }, in_order(f.ways, ts, c)(0))([])
     }
 }

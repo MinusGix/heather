@@ -13,6 +13,7 @@ import x86::State::Virt;
 import x86::State::VmxState;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace Lease {
     // The lease, with all its bytes seen as `memory` holds them.

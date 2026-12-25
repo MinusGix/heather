@@ -246,7 +246,7 @@ namespace Aes {
 
     fn block(value: Nat) → State {
         let bytes := hex(16, value);
-        State::read(λ i => or_pad(nth(bytes.items, i), 0))
+        State::read(λ i => or_pad(bytes.items.get(i), 0))
     }
 
     // 4.2
@@ -256,11 +256,11 @@ namespace Aes {
     theorem example_sbox: sbox(0x53) == 0xed { Refl() }
 
     // Appendix A, the last word of each key schedule
-    theorem example_key_128: nth(key_expansion(4, hex(16, 0x2b7e151628aed2a6abf7158809cf4f3c)).items, 43) == Some(Word::mk(0xb6, 0x63, 0x0c, 0xa6)) { Refl() }
+    theorem example_key_128: key_expansion(4, hex(16, 0x2b7e151628aed2a6abf7158809cf4f3c)).items.get(43) == Some(Word::mk(0xb6, 0x63, 0x0c, 0xa6)) { Refl() }
 
-    theorem example_key_192: nth(key_expansion(6, hex(24, 0x8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b)).items, 51) == Some(Word::mk(0x01, 0x00, 0x22, 0x02)) { Refl() }
+    theorem example_key_192: key_expansion(6, hex(24, 0x8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b)).items.get(51) == Some(Word::mk(0x01, 0x00, 0x22, 0x02)) { Refl() }
 
-    theorem example_key_256: nth(key_expansion(8, hex(32, 0x603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4)).items, 59) == Some(Word::mk(0x70, 0x6c, 0x63, 0x1e)) { Refl() }
+    theorem example_key_256: key_expansion(8, hex(32, 0x603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4)).items.get(59) == Some(Word::mk(0x70, 0x6c, 0x63, 0x1e)) { Refl() }
 
     // Appendix B
     theorem example_cipher: encrypt(4, hex(16, 0x2b7e151628aed2a6abf7158809cf4f3c), block(0x3243f6a8885a308d313198a2e0370734)) == block(0x3925841d02dc09fbdc118597196a0b32) { Refl() }
@@ -315,7 +315,7 @@ namespace Aes {
         ]
     }
 
-    fn lookup(table: List<u8>, b: u8) → u8 { or_pad(nth(table, BitVec::toNat(b)), 0) }
+    fn lookup(table: List<u8>, b: u8) → u8 { or_pad(table.get(BitVec::toNat(b)), 0) }
 
     // What holds for each of the 256 bytes holds for all.
     theorem each_byte({ f, g: u8 → u8 }, same: agree((BitVec::finite: Fintype<u8>), DataDecEq::mk(λ(x, y: u8) => BitVec::eq_bit(x, y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8)), f, g) == true): ∀ b: u8, f(b) == g(b) { agree_sound(_, _, f, g, same) }

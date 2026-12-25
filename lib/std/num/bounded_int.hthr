@@ -76,7 +76,7 @@ fn bitvec_unsigned(w: Nat, x: Word(w)) → Int { OfNat(x.value) }
 
 fn fin_val(n: Nat, x: Fin(n)) → Int { OfNat(x.value) }
 
-theorem nat_toNat_lt(z: Int, b: Nat): iLe(OfNat(0), z) → iLt(z, OfNat(b)) → toNat(z) < b {
+theorem nat_toNat_lt(z: Int, b: Nat): iLe(OfNat(0), z) → iLt(z, OfNat(b)) → z.toNat() < b {
     match z {
         OfNat(n) => |h: 0 <= n, q: n < b| q,
         NegSucc(k) => |h: Empty, q: iLt(NegSucc(k), OfNat(b))| ElimEmpty(|e: Empty| 0 < b, h),
@@ -171,22 +171,22 @@ fn signed_word_ops(k: Nat) → SignedArith<SignedWord(k)>(project(in_signed(k)),
 // Lift any unsigned range along the nonnegative inclusion.
 fn unsigned<C>(f: C → Nat, x: C) → Int { OfNat(f(x)) }
 
-fn nonnegative_fit(F: Nat → Sort, z: Int) → Sort { And::<iLe(OfNat(0), z), F(toNat(z))> }
+fn nonnegative_fit(F: Nat → Sort, z: Int) → Sort { And::<iLe(OfNat(0), z), F(z.toNat())> }
 
-theorem unsigned_fit(F: Nat → Sort, z: Int, h: Squash(nonnegative_fit(F, z))): Squash(F(toNat(z))) = ElimSquash(|q: Squash(nonnegative_fit(F, z))| F(toNat(z)), |p: nonnegative_fit(F, z)| Squash::mk(p.right), h);
+theorem unsigned_fit(F: Nat → Sort, z: Int, h: Squash(nonnegative_fit(F, z))): Squash(F(z.toNat())) = ElimSquash(|q: Squash(nonnegative_fit(F, z))| F(z.toNat()), |p: nonnegative_fit(F, z)| Squash::mk(p.right), h);
 
 theorem unsigned_sign(F: Nat → Sort, z: Int, h: Squash(nonnegative_fit(F, z))): iLe(OfNat(0), z) = recover(ElimSquash(|q: Squash(nonnegative_fit(F, z))| iLe(OfNat(0), z), |p: nonnegative_fit(F, z)| Squash::mk(p.left), h), ile_dec(OfNat(0), z));
 
-fn unsigned_repr<C>(f: C → Nat, F: Nat → Sort, r: SubRepr<C, Nat>(f, F)) → SubRepr<C, Int>(unsigned(f), nonnegative_fit(F)) { SubRepr::mk(|x: C| ⟨nonneg(f(x)), r.self_fit(x)⟩, |z: Int, h: Squash(nonnegative_fit(F, z))| r.of_model(toNat(z), unsigned_fit(F, z, h)), |z: Int, h: Squash(nonnegative_fit(F, z))| cong_ofnat(f(r.of_model(toNat(z), unsigned_fit(F, z, h))), toNat(z), r.section(toNat(z), unsigned_fit(F, z, h))).trans(ofNat_toNat(z, unsigned_sign(F, z, h))), |a, b: C, e: unsigned(f, a) == unsigned(f, b)| r.inj(a, b, ofnat_inj(f(a), f(b), e))) }
+fn unsigned_repr<C>(f: C → Nat, F: Nat → Sort, r: SubRepr<C, Nat>(f, F)) → SubRepr<C, Int>(unsigned(f), nonnegative_fit(F)) { SubRepr::mk(|x: C| ⟨nonneg(f(x)), r.self_fit(x)⟩, |z: Int, h: Squash(nonnegative_fit(F, z))| r.of_model(z.toNat(), unsigned_fit(F, z, h)), |z: Int, h: Squash(nonnegative_fit(F, z))| cong_ofnat(f(r.of_model(z.toNat(), unsigned_fit(F, z, h))), z.toNat(), r.section(z.toNat(), unsigned_fit(F, z, h))).trans(ofNat_toNat(z, unsigned_sign(F, z, h))), |a, b: C, e: unsigned(f, a) == unsigned(f, b)| r.inj(a, b, ofnat_inj(f(a), f(b), e))) }
 
-theorem toNat_mono(x, b: Int): iLe(x, b) → toNat(x) <= toNat(b) {
+theorem toNat_mono(x, b: Int): iLe(x, b) → x.toNat() <= b.toNat() {
     match x {
         OfNat(n) => match b {
             OfNat(m) => |h: n <= m| h,
             NegSucc(k) => |h: Empty| ElimEmpty(|e: Empty| n <= 0, h),
         },
-        NegSucc(k) => |h: iLe(NegSucc(k), b)| nonneg(toNat(b)),
+        NegSucc(k) => |h: iLe(NegSucc(k), b)| nonneg(b.toNat()),
     }
 }
 
-fn unsigned_model<C>(f: C → Nat, F: Nat → Sort, d: SubNat<C>(f, F)) → SubInt<C>(unsigned(f), nonnegative_fit(F)) { SubInt::mk(unsigned_repr(f, F, d.repr), ⟨le_refl(0), d.origin⟩, |a, x, b: Int, l: iLe(a, x), u: iLe(x, b), p: nonnegative_fit(F, a), q: nonnegative_fit(F, b)| ⟨ile_trans(OfNat(0), a, x, p.left, l), d.mono(toNat(x), toNat(b), toNat_mono(x, b, u), q.right)⟩) }
+fn unsigned_model<C>(f: C → Nat, F: Nat → Sort, d: SubNat<C>(f, F)) → SubInt<C>(unsigned(f), nonnegative_fit(F)) { SubInt::mk(unsigned_repr(f, F, d.repr), ⟨le_refl(0), d.origin⟩, |a, x, b: Int, l: iLe(a, x), u: iLe(x, b), p: nonnegative_fit(F, a), q: nonnegative_fit(F, b)| ⟨ile_trans(OfNat(0), a, x, p.left, l), d.mono(x.toNat(), b.toNat(), toNat_mono(x, b, u), q.right)⟩) }

@@ -38,6 +38,8 @@ import x86::Virt::Common;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Vmcb {
     fn bitsIf(b: Bool, bits: Bits(64)) → Bits(64) { if b { bits } else { bv(0, 64) } }
@@ -57,9 +59,9 @@ namespace Vmcb {
     fn partlyDefined(c: CpuModel) → List<Pair<Nat, Bits(64)>> { [(Vmcb::exceptionIntercepts, BitVec::complement(Masks::bitsAt([2, 9]))), (Vmcb::svmIntercepts, span(0, 15) | span(32, if CpuModel::has(c, Feature::invlpgb) { 4 } else { 5 }) | CpuModel::bitsFor(c, [(36, Feature::tlbiControl), (37, Feature::busLockThreshold), (38, Feature::idleHltIntercept)])), (Vmcb::pauseFilter, bitsIf(CpuModel::has(c, Feature::pauseFilter), span(48, 16)) | bitsIf(CpuModel::has(c, Feature::pauseThreshold), span(32, 16))), (Vmcb::asid, Bits::zext(64, asidBits(c)) | span(32, 8) | CpuModel::bitsFor(c, [(40, Feature::eraps), (41, Feature::eraps)])), (Vmcb::intControl, span(0, 4) | span(16, 4) | span(32, 8) | Masks::bitsAt([Vmcb::vIrq, Vmcb::vIgnTpr, Vmcb::vIntrMasking]) | CpuModel::bitsFor(c, [(Vmcb::vGif, Feature::vgif), (Vmcb::vGifEnable, Feature::vgif), (Vmcb::vNmi, Feature::vnmi), (Vmcb::vNmiMask, Feature::vnmi), (Vmcb::vNmiEnable, Feature::vnmi), (Vmcb::x2AvicEnable, Feature::x2avic), (Vmcb::avicEnable, Feature::avic)])), (Vmcb::interruptShadow, span(0, 2)), (Vmcb::nestedControl, CpuModel::bitsFor(c, [(Vmcb::npEnable, Feature::nestedPaging), (Vmcb::gmetEnable, Feature::gmet), (Vmcb::sssEnable, Feature::sssCheck), (Vmcb::rogptEnable, Feature::rogpt), (Vmcb::tlbiEnable, Feature::tlbiControl), (Vmcb::pmlEnable, Feature::pml)])), (Vmcb::eventInj, BitVec::complement(span(12, 19))), (Vmcb::virtEnables, CpuModel::bitsFor(c, [(0, Feature::lbrVirt), (1, Feature::vmsaveVirt)])), (Vmcb::cleanBits, BitVec::complement(Masks::high32)), (Vmcb::pmlIndex, span(0, 16)), (Vmcb::vmsaPointer, span(12, 40)), (Vmcb::vmgexitCpl, span(0, 8)), (Vmcb::busLocks, span(0, 16)), (Vmcb::updateIrr - 4, Masks::bitsAt([32])), (Vmcb::allowedSevFeatures, BitVec::complement(Masks::bitsAt([62]))), (Vmcb::guestSevFeatures, span(0, 62)), (Save::specCtrl, BitVec::complement(bitsIf(CpuModel::has(c, Feature::specCtrlVirt), BitVec::complement(CpuModel::bitsFor(c, AmdMsr::specCtrlBits)))))] }
 
     // The reserved words of Table B-1.
-    fn unusedWords → List<Nat> { append([0x18, 0x20, 0x28, 0x30, 0xE8, 0x100, 0x128, 0x148], append(List::map(|x| 0x180 + (8 * x), List::range(9)), List::map(|x| 0x1D8 + (8 * x), List::range(65)))) }
+    fn unusedWords → List<Nat> { [0x18, 0x20, 0x28, 0x30, 0xE8, 0x100, 0x128, 0x148] ++ List::map(|x| 0x180 + (8 * x), List::range(9)) ++ List::map(|x| 0x1D8 + (8 * x), List::range(65)) }
 
-    fn defined(c: CpuModel) → Vmcb { Vmcb::setWords(Bits::allOnes(16384), append(partlyDefined(c), List::map(|x| (x, bv(0, 64)), unusedWords))) }
+    fn defined(c: CpuModel) → Vmcb { Vmcb::setWords(Bits::allOnes(16384), partlyDefined(c) ++ List::map(|x| (x, bv(0, 64)), unusedWords)) }
 
     fn knownFlushes(v: Vmcb, c: CpuModel) → Option<List<TlbFlush>> { Option::filter(|_| CpuModel::has(c, Feature::flushByAsid) || ble(Vmcb::tlbCommand(v), 1), Vmcb::flushes(v)) }
 

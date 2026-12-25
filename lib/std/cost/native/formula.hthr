@@ -107,7 +107,7 @@ namespace Native {
         }
     }
 
-    fn stands_before(xs, ys: List<Top>) → Bool { leb(Succ(len(ys)), len(xs)) || same(len(xs), len(ys)) && ranks_before(xs)(ys) }
+    fn stands_before(xs, ys: List<Top>) → Bool { leb(Succ(ys.len()), xs.len()) || same(xs.len(), ys.len()) && ranks_before(xs)(ys) }
 
     fn insert_term(t: Term, ts: List<Term>) → List<Term> {
         match ts {

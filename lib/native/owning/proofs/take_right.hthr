@@ -91,7 +91,7 @@ namespace Native {
                         let f = both_ok(thing_now(now, back, k), things_now(now, back, ks), ns, is);
                         let one = each(k, f.witness, f.proof.proof.fst.fst);
                         let more = ih(f.proof.witness, f.proof.proof.fst.snd);
-                        have ns_is: ns == Cons(one.m, f.proof.witness) = f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| append(a, f.proof.witness), one.is_));
+                        have ns_is: ns == Cons(one.m, f.proof.witness) = f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| a ++ f.proof.witness, one.is_));
                         Found_things::mk(Cons(one.x, more.things), (mapped(vals_at(u), ns_is)).trans(vals_cons(one.there, more.there)), (mapped(|o: Option<Value>| Option::bind(o, |t| Option::map(things_then(ks, w), |rest| Cons(t, rest))), one.then)).trans(mapped(|o: Option<List<Value>>| Option::map(o, |rest| Cons(one.x, rest)), more.then)))
                     }
                 }
@@ -149,11 +149,11 @@ namespace Native {
                             let after = now_taken(C, wide, now1, ts.size);
                             let w = with_found_ok(_, _, _, two.two);
                             let h = things_found(after, Nil, u, outside(e), |k, ns| own_thing(e, s1, after, u, v.grows, Refl(), |n, low| place_else(now1.places, ts.size, _, n, |is| lt_irrefl(ts.size, carry(|n: Nat| n < ts.size, _, _, is, carry(|k: Nat| n < k, _, _, env_size(e), low)))), |_, free| free, k, ns), A.mine)(w.ns, w.found);
-                            have heap: vals_at(u, after.heap) == Some(A.K.is_.moving(m2)) = (mapped(|n: Nat| vals_at(u, Outline::from_on(n + 3, len(C.moving))), s1.size)).symm.trans(v.heap);
+                            have heap: vals_at(u, after.heap) == Some(A.K.is_.moving(m2)) = (mapped(|n: Nat| vals_at(u, Outline::from_on(n + 3, C.moving.len())), s1.size)).symm.trans(v.heap);
                             let asked = Wanted::mk(wide, both_(x, y));
                             have why2: Or<Beyond(asked), A.K.No(m2, asked)> = why;
                             let out = Out_of::mk(m2, s1.bs, h.things, why2, holds, Refl(), h.then, |c, no, there| (s1.tidy.theirs(c, no, there)).snd);
-                            have ran: Ends(D, Raw::jump(len(ls), append(after.heap, w.ns)), u, Good_end(A, now1, t, s1.who, s1.bs, ls, outs, goes, asks)) = ends_jump(D, len(ls), _, append(A.K.is_.moving(m2), h.things), vals_append(after.heap, w.ns, h.things, h.there)(_, heap), Inr((Refl(), ⟨asked, ⟨outside(e), (Inl((Refl(), |_| Refl())), out)⟩⟩)));
+                            have ran: Ends(D, Raw::jump(ls.len(), after.heap ++ w.ns), u, Good_end(A, now1, t, s1.who, s1.bs, ls, outs, goes, asks)) = ends_jump(D, ls.len(), _, A.K.is_.moving(m2) ++ h.things, vals_append(after.heap, w.ns, h.things, h.there)(_, heap), Inr((Refl(), ⟨asked, ⟨outside(e), (Inl((Refl(), |_| Refl())), out)⟩⟩)));
                             carry(|c: Raw| Ends(D, c, u, Good_end(A, now1, t, s1.who, s1.bs, ls, outs, goes, asks)), _, _, out_ok(_, _, w.went), ran)
                         });
                     let code_of = |ns: List<Nat>| Raw::set(sum_, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1)], call_then(take_routine(C, wide), heap_and(C, now1, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(now1.size + 1, two.first, two.second)));

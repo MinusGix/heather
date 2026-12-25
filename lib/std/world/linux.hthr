@@ -120,7 +120,7 @@ theorem insist_rule<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less:
     }, Succ(left(from)), from, below_next(left(from)))
 }
 
-theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.toNat() <= len(t)): len(drop(t, n.toNat())) < len(t) { by ground(len_drop(t, n.toNat()), index_sub_is(len(t), n.toNat()), some) }
+theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.toNat() <= t.len()): t.drop(n.toNat()).len() < t.len() { by ground(len_drop(t, n.toNat()), index_sub_is(t.len(), n.toNat()), some) }
 
 // An open file. `F` is what stands for it in the calls: a descriptor.
 struct File<F> {
@@ -137,7 +137,7 @@ class Send<F: Type> {
 
 fn Took<F>(sent: F → Text, file: F, t: Text, got: Pair<Answer<u64>, F>) → Sort {
     match got {
-        (Answer::did(n), after) => sent(after) = sent(file) ++ take(t, n.toNat()),
+        (Answer::did(n), after) => sent(after) = sent(file) ++ t.take(n.toNat()),
         (_, after) => sent(after) = sent(file),
     }
 }
@@ -158,21 +158,21 @@ namespace File {
     }
 
     // All of `t`. Linux may take less than it is given, and then it is given the rest.
-    fn send_all<F: Send>(file: &mut F, t: Text) → Result<Unit, Error> decreases len(t) {
+    fn send_all<F: Send>(file: &mut F, t: Text) → Result<Unit, Error> decreases t.len() {
         if t = b"" {
             return Ok(());
         }
         let n := send_some(&mut file, t)?;
-        if some: 0 < n && n.toNat() <= len(t) {
-            have shorter: len(drop(t, n.toNat())) < len(t) := drop_shorter(t, n, some);
-            send_all(&mut file, drop(t, n.toNat()))
+        if some: 0 < n && n.toNat() <= t.len() {
+            have shorter: t.drop(n.toNat()).len() < t.len() := drop_shorter(t, n, some);
+            send_all(&mut file, t.drop(n.toNat()))
         } else { Err(Error::impossible) }
     }
 }
 
 fn Asked<F>(sent: F → Text, t: Text, file: F, got: Pair<Result<u64, Error>, F>) → Sort {
     match got {
-        (Ok(n), after) => sent(after) = sent(file) ++ take(t, n.toNat()),
+        (Ok(n), after) => sent(after) = sent(file) ++ t.take(n.toNat()),
         (Err(_), after) => sent(after) = sent(file),
     }
 }
@@ -198,7 +198,7 @@ theorem File::sends_some<F: TakesPart>(file: F, t: Text): Asked(F.sent, t, file,
 }
 
 theorem File::sends_all<F: TakesPart>(t: Text, file: F): Told(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst) {
-    measure_induction(λ(t: Text) => len(t), λ t => ∀ file: F, Told(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst), λ t shorter file => {
+    measure_induction(λ(t: Text) => t.len(), λ t => ∀ file: F, Told(F.sent((File::send_all(file, t)).snd), F.sent(file) ++ t, (File::send_all(file, t)).fst), λ t shorter file => {
         have asked := File::sends_some(file, t);
         rw(File::send_all);
         if empty: t = b"" {
@@ -212,26 +212,26 @@ theorem File::sends_all<F: TakesPart>(t: Text, file: F): Told(F.sent((File::send
                         Refl()
                     }⟩,
                     Ok(n) => {
-                        have whole: F.sent(after) ++ drop(t, n.toNat()) = F.sent(file) ++ t := calc {
-                            F.sent(after) ++ drop(t, n.toNat()) = (F.sent(file) ++ take(t, n.toNat())) ++ drop(t, n.toNat()) := {
+                        have whole: F.sent(after) ++ t.drop(n.toNat()) = F.sent(file) ++ t := calc {
+                            F.sent(after) ++ t.drop(n.toNat()) = (F.sent(file) ++ t.take(n.toNat())) ++ t.drop(n.toNat()) := {
                                 rw(asked);
                                 Refl()
                             },
-                            = F.sent(file) ++ take(t, n.toNat()) ++ drop(t, n.toNat()) := append_assoc(_, _, _),
+                            = F.sent(file) ++ t.take(n.toNat()) ++ t.drop(n.toNat()) := append_assoc(_, _, _),
                             = F.sent(file) ++ t := by rw(take_append_drop(t, n.toNat())),
                         };
-                        if some: 0 < n && n.toNat() <= len(t) {
-                            let rest := shorter(drop(t, n.toNat()), drop_shorter(t, n, some), after);
+                        if some: 0 < n && n.toNat() <= t.len() {
+                            let rest := shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after);
                             rw(whole) in rest;
                             rest
                         } else {
-                            ⟨drop(t, n.toNat()), whole.symm⟩
+                            ⟨t.drop(n.toNat()), whole.symm⟩
                         }
                     },
                 },
             }
         }
-    }, Succ(len(t)), t, below_next(len(t)), file)
+    }, Succ(t.len()), t, below_next(t.len()), file)
 }
 
 instance<F: Send> Write<File<F>> {
@@ -379,7 +379,7 @@ instance<F: Gives> Fetches<File<F>> {
 fn Received::Smaller<F>(size: F → Nat, file: F, got: Pair<Answer<Text>, F>) → Sort {
     match got {
         (Answer::did(Nil), after) => size(after) <= size(file),
-        (Answer::did(t), after) => len(t) + size(after) < size(file),
+        (Answer::did(t), after) => t.len() + size(after) < size(file),
         (_, after) => size(after) <= size(file),
     }
 }
@@ -396,8 +396,8 @@ class Talk<F: TakesPart + Receive> {
 theorem TwoWay::smaller_later<F>({ size: F → Nat }, { before, file: F }, same: size(file) <= size(before), got: Pair<Got, F>, h: TwoWay::Smaller(size, file, got)): TwoWay::Smaller(size, before, got) {
     match got generalizing (h) {
         (Got::some(t), after) => {
-            have h: len(t) + size(after) < size(file) := h;
-            have less: len(t) + size(after) < size(before) := by omega;
+            have h: t.len() + size(after) < size(file) := h;
+            have less: t.len() + size(after) < size(before) := by omega;
             less
         },
         (Got::end, _) => le_trans(_, _, _, h, same),
@@ -442,16 +442,16 @@ namespace File {
     }
 
     theorem send_all_quiet<F: Talk>(t: Text, file: F): F.size((send_all(file, t)).snd) <= F.size(file) {
-        measure_induction(λ(t: Text) => len(t), λ t => ∀ file: F, F.size((send_all(file, t)).snd) <= F.size(file), λ t shorter file => {
+        measure_induction(λ(t: Text) => t.len(), λ t => ∀ file: F, F.size((send_all(file, t)).snd) <= F.size(file), λ t shorter file => {
             have quiet := send_some_quiet(file, t);
             rw(send_all);
             if empty: t = b"" { le_refl(_) } else {
                 match send_some(file, t) generalizing (quiet) {
                     (Err(_), _) => quiet,
-                    (Ok(n), after) => if some: 0 < n && n.toNat() <= len(t) { le_trans(_, _, _, shorter(drop(t, n.toNat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
+                    (Ok(n), after) => if some: 0 < n && n.toNat() <= t.len() { le_trans(_, _, _, shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
                 }
             }
-        }, Succ(len(t)), t, below_next(len(t)), file)
+        }, Succ(t.len()), t, below_next(t.len()), file)
     }
 }
 

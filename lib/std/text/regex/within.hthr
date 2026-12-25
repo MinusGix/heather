@@ -89,7 +89,7 @@ theorem once_iff<A: DecEq>({ xs: List<A> }, { x: A }): x ∈ once(xs) ↔ x ∈ 
 
 namespace Regex {
     // What is left to find, for each place where a match may have begun. One can begin at each letter.
-    fn under_way(r: Regex, open: List<Regex>) → List<Regex> { once([r, ..filter(open, λ q => ! (q == NoMatch))]) }
+    fn under_way(r: Regex, open: List<Regex>) → List<Regex> { once([r, ..open.filter(λ q => ! (q == NoMatch))]) }
 
     // `None` once a match was found.
     fn in_line(r: Regex) → Dfa<Option<List<Regex>>> {
@@ -97,7 +97,7 @@ namespace Regex {
             start: Some([r]),
             step: λ s c => match s {
                 None => None,
-                Some(open) => if open.any(nullable) { None } else { Some(r.under_way(map(open, λ q => q.deriv_simp(c)))) },
+                Some(open) => if open.any(nullable) { None } else { Some(r.under_way(open.map(λ q => q.deriv_simp(c)))) },
             },
             accept: λ s => match s {
                 None => true,
@@ -131,13 +131,13 @@ namespace Regex {
                     rw(none) in begins;
                     match begins.proof.proof.right {}
                 };
-                have kept: q ∈ [r, ..filter(open, λ q => ! (q == NoMatch))] := Inr(Mem::filter.mpr(⟨m, by ground(some)⟩));
+                have kept: q ∈ [r, ..open.filter(λ q => ! (q == NoMatch))] := Inr(Mem::filter.mpr(⟨m, by ground(some)⟩));
                 ⟨q, once_iff.mpr(kept), begins⟩
             },
         }⟩
     }
 
-    theorem moved_iff(open: List<Regex>, c: ℕ, w: List<ℕ>, none: open.any(nullable) = false): (∃ q ∈ map(open, λ q => q.deriv_simp(c)), q.Begins(w)) ↔ ∃ q ∈ open, q.Begins([c, ..w]) {
+    theorem moved_iff(open: List<Regex>, c: ℕ, w: List<ℕ>, none: open.any(nullable) = false): (∃ q ∈ open.map(λ q => q.deriv_simp(c)), q.Begins(w)) ↔ ∃ q ∈ open, q.Begins([c, ..w]) {
         have not_yet: ∀ q ∈ open, ¬q.nullable() := λ q m empty => {
             have some: open.any(nullable) := List::any_iff.mpr(⟨q, m, empty⟩);
             by ground(some, none)
@@ -165,7 +165,7 @@ namespace Regex {
                         Inl(⟨q, m, q.begins_now([c, ..w], empty)⟩)
                     }, λ _ => ()⟩
                 } else {
-                    have here := (r.under_way_iff(map(open, λ q => q.deriv_simp(c)), w)).trans(iff_or_congr(Iff::refl, moved_iff(open, c, w, found)));
+                    have here := (r.under_way_iff(open.map(λ q => q.deriv_simp(c)), w)).trans(iff_or_congr(Iff::refl, moved_iff(open, c, w, found)));
                     have rest := r.within_iff(w);
                     ⟨λ h => match h {
                         Inl(h) => match here.mp(h) {
@@ -208,7 +208,7 @@ namespace Regex {
 }
 
 // # Letters that a pattern doesn't tell apart
-theorem map_cong_mem<A, B>(xs: List<A>, f, g: A → B, same: ∀ x ∈ xs, f(x) = g(x)): map(xs, f) = map(xs, g) {
+theorem map_cong_mem<A, B>(xs: List<A>, f, g: A → B, same: ∀ x ∈ xs, f(x) = g(x)): xs.map(f) = xs.map(g) {
     match xs {
         [] => Refl(),
         [x, .._] with (ih) => cong_args(λ(y: B, ys: List<B>) => [y, ..ys], same(x, Inl(Refl())), ih(λ y m => same(y, Inr(m)))),

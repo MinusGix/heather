@@ -46,19 +46,19 @@ namespace Space<K: CommRing, V: Space<K>> {
 // # Bases
 
 // `e₀ * x₀ + e₁ * x₁ + …`
-fn combine<K: CommRing, V: Space<K>>(e: List<V>, x: Vector<K, len(e)>) → V { ∑ j < len(e), e[j].scale(x[j]) }
+fn combine<K: CommRing, V: Space<K>>(e: List<V>, x: Vector<K, e.len()>) → V { ∑ j < e.len(), e[j].scale(x[j]) }
 
 // Every element is a combination of the basis, and only the numbers 0 give the element 0.
 struct Basis<K: CommRing, V: Space<K>>(e: List<V>) {
-    spans: ∀ v: V, ∃ x: Vector<K, len(e)>, combine(e, x) ≈ v,
-    independent: ∀ x: Vector<K, len(e)>, combine(e, x) ≈ 0 → x ≈ 0,
+    spans: ∀ v: V, ∃ x: Vector<K, e.len()>, combine(e, x) ≈ v,
+    independent: ∀ x: Vector<K, e.len()>, combine(e, x) ≈ 0 → x ≈ 0,
 }
 
 // `e * (A * x) = (e * A) * x`
-theorem combine_mul<K: CommRing, V: Space<K>>(e: List<V>, { n: ℕ }, A: Matrix<K, len(e), n>, x: Vector<K, n>):
-    combine(e, A * x) ≈ ∑ j < n, (∑ i < len(e), e[i].scale(A[i, j])).scale(x[j])
+theorem combine_mul<K: CommRing, V: Space<K>>(e: List<V>, { n: ℕ }, A: Matrix<K, e.len(), n>, x: Vector<K, n>):
+    combine(e, A * x) ≈ ∑ j < n, (∑ i < e.len(), e[i].scale(A[i, j])).scale(x[j])
 {
-    let m := len(e);
+    let m := e.len();
     calc {
         combine(e, A * x) ≈ ∑ i < m, ∑ j < n, e[i].scale(A[i, j] * x[j]) := V.sum_congr(m, λ i row => {
             rw(Matrix::apply_at);
@@ -70,26 +70,26 @@ theorem combine_mul<K: CommRing, V: Space<K>>(e: List<V>, { n: ℕ }, A: Matrix<
     }
 }
 
-theorem combine_congr<K: CommRing, V: Space<K>>(e: List<V>, { x, y: Vector<K, len(e)> }, h: x ≈ y): combine(e, x) ≈ combine(e, y) { V.sum_congr(len(e), λ j low => V.scale_congr(V.refl, h(j, low))) }
+theorem combine_congr<K: CommRing, V: Space<K>>(e: List<V>, { x, y: Vector<K, e.len()> }, h: x ≈ y): combine(e, x) ≈ combine(e, y) { V.sum_congr(e.len(), λ j low => V.scale_congr(V.refl, h(j, low))) }
 
 register rw combine_congr;
 
-theorem combine_zero<K: CommRing, V: Space<K>>(e: List<V>): combine(e, (0: Vector<K, len(e)>)) ≈ 0 {
-    V.sum_zero(len(e), λ j low => {
+theorem combine_zero<K: CommRing, V: Space<K>>(e: List<V>): combine(e, (0: Vector<K, e.len()>)) ≈ 0 {
+    V.sum_zero(e.len(), λ j low => {
         rw(Vector::zero_at);
         V.scale_zero
     })
 }
 
 namespace Basis<K: CommRing, V: Space<K>>({ e: List<V> }) {
-    fn coordinates(h: Basis<K, V>(e), v: V) → Vector<K, len(e)> { h.spans(v).witness }
+    fn coordinates(h: Basis<K, V>(e), v: V) → Vector<K, e.len()> { h.spans(v).witness }
 
     // The matrix of `v(0), …, v(n - 1)`: column `j` has the coordinates of `v(j)`.
-    fn matrix(h: Basis<K, V>(e), { n: ℕ }, v: (j: ℕ) → j < n → V) → Matrix<K, len(e), n> { Matrix::build(λ i j row column => (h.coordinates(v(j, column)))[i]) }
+    fn matrix(h: Basis<K, V>(e), { n: ℕ }, v: (j: ℕ) → j < n → V) → Matrix<K, e.len(), n> { Matrix::build(λ i j row column => (h.coordinates(v(j, column)))[i]) }
 
     theorem matrix_right(h: Basis<K, V>(e), { n: ℕ }, v: (j: ℕ) → j < n → V, x: Vector<K, n>): combine(e, h.matrix(v) * x) ≈ V.sum(n, λ j low => v(j, low).scale(x[j])) {
         V.trans(combine_mul(e, h.matrix(v), x), V.sum_congr(n, λ j column => {
-            have coordinates: (∑ i < len(e), e[i].scale((h.matrix(v))[i, j])) ≈ combine(e, h.coordinates(v(j, column))) := V.sum_congr(len(e), λ i row => {
+            have coordinates: (∑ i < e.len(), e[i].scale((h.matrix(v))[i, j])) ≈ combine(e, h.coordinates(v(j, column))) := V.sum_congr(e.len(), λ i row => {
                 rw(Matrix::build_at);
                 V.refl
             });
@@ -102,9 +102,9 @@ namespace Basis<K: CommRing, V: Space<K>>({ e: List<V> }) {
 
 // `m` elements span the space, and there are more in `f`. Then `A * x ≈ 0` has an answer apart from 0, for the matrix `A` that says how `f` is made of
 // them, and the combination of `f` with the numbers `x` is 0.
-theorem Basis::not_longer<K: CommRing + DecidableField, V: Space<K>>({ e, f: List<V> }, he: Basis<K, V>(e), hf: Basis<K, V>(f)): len(f) <= len(e) {
-    if more: len(e) < len(f) {
-        let A: Matrix<K, len(e), len(f)> := he.matrix(λ j low => f[j]);
+theorem Basis::not_longer<K: CommRing + DecidableField, V: Space<K>>({ e, f: List<V> }, he: Basis<K, V>(e), hf: Basis<K, V>(f)): f.len() <= e.len() {
+    if more: e.len() < f.len() {
+        let A: Matrix<K, e.len(), f.len()> := he.matrix(λ j low => f[j]);
         have ⟨x, gone, j, inside, one⟩ := A.more_unknowns(more);
         have nothing: combine(e, A * x) ≈ combine(f, x) := he.matrix_right(λ j low => f[j], x);
         rw(gone, combine_zero) in nothing;
@@ -114,13 +114,13 @@ theorem Basis::not_longer<K: CommRing + DecidableField, V: Space<K>>({ e, f: Lis
 }
 
 // Two bases have the same number of elements. That number is the dimension.
-theorem Basis::same_length<K: CommRing + DecidableField, V: Space<K>>({ e, f: List<V> }, he: Basis<K, V>(e), hf: Basis<K, V>(f)): len(e) = len(f) {
+theorem Basis::same_length<K: CommRing + DecidableField, V: Space<K>>({ e, f: List<V> }, he: Basis<K, V>(e), hf: Basis<K, V>(f)): e.len() = f.len() {
     have less := he.not_longer(hf);
     have more := hf.not_longer(he);
     by omega
 }
 
-fn Dimension<K: CommRing, V: Space<K>>(n: ℕ) → Sort { ∃ e: List<V>, len(e) = n ∧ Basis<K, V>(e) }
+fn Dimension<K: CommRing, V: Space<K>>(n: ℕ) → Sort { ∃ e: List<V>, e.len() = n ∧ Basis<K, V>(e) }
 
 theorem Dimension::unique<K: CommRing + DecidableField, V: Space<K>>({ m, n: ℕ }, h: Dimension<K, V>(m), g: Dimension<K, V>(n)): m = n {
     let ⟨e, m_is, he⟩ := h;
@@ -154,15 +154,15 @@ namespace Linear<K: CommRing, V: Space<K>, W: Space<K>>({ map: V → W }) {
     }
 
     // Column `j` says where the element `j` of the basis goes.
-    fn matrix(h: Linear<K, V, W>(map), { e: List<V> }, he: Basis<K, V>(e), { f: List<W> }, hf: Basis<K, W>(f)) → Matrix<K, len(f), len(e)> { hf.matrix(λ j low => map(e[j])) }
+    fn matrix(h: Linear<K, V, W>(map), { e: List<V> }, he: Basis<K, V>(e), { f: List<W> }, hf: Basis<K, W>(f)) → Matrix<K, f.len(), e.len()> { hf.matrix(λ j low => map(e[j])) }
 
     // A linear map is a matrix.
-    theorem is_matrix(h: Linear<K, V, W>(map), { e: List<V> }, he: Basis<K, V>(e), { f: List<W> }, hf: Basis<K, W>(f), x: Vector<K, len(e)>):
+    theorem is_matrix(h: Linear<K, V, W>(map), { e: List<V> }, he: Basis<K, V>(e), { f: List<W> }, hf: Basis<K, W>(f), x: Vector<K, e.len()>):
         map(combine(e, x)) ≈ combine(f, h.matrix(he, hf) * x)
     {
         calc {
-            map(combine(e, x)) ≈ ∑ j < len(e), map(e[j].scale(x[j])) := h.sum(len(e), _),
-            ≈ ∑ j < len(e), map(e[j]).scale(x[j]) := W.sum_congr(len(e), λ j _ => h.scale),
+            map(combine(e, x)) ≈ ∑ j < e.len(), map(e[j].scale(x[j])) := h.sum(e.len(), _),
+            ≈ ∑ j < e.len(), map(e[j]).scale(x[j]) := W.sum_congr(e.len(), λ j _ => h.scale),
             ≈ combine(f, h.matrix(he, hf) * x) := W.symm(hf.matrix_right(λ j low => map(e[j]), x)),
         }
     }
@@ -214,19 +214,19 @@ theorem Vector::sum_at<K: CommRing>({ n: ℕ }, c: ℕ, v: (k: ℕ) → k < c �
 // `(1, 0, …, 0)`, `(0, 1, …, 0)`, …, `(0, 0, …, 1)`.
 fn Vector::units<K: CommRing, n: ℕ> → List<Vector<K, n>> { List::build(n, λ j _ => Vector::single(j, 1)) }
 
-theorem Vector::units_len<K: CommRing, n: ℕ>: len(Vector::units<K, n>) = n { List::len_build(n, _) }
+theorem Vector::units_len<K: CommRing, n: ℕ>: (Vector::units<K, n>).len() = n { List::len_build(n, _) }
 
-theorem Vector::combine_units<K: CommRing>({ n: ℕ }, x: Vector<K, len(Vector::units<K, n>)>, i: ℕ, inside: i < n, there: i < len(Vector::units<K, n>)): (combine(Vector::units<K, n>, x))[i] ≈ x[i] {
+theorem Vector::combine_units<K: CommRing>({ n: ℕ }, x: Vector<K, (Vector::units<K, n>).len()>, i: ℕ, inside: i < n, there: i < (Vector::units<K, n>).len()): (combine(Vector::units<K, n>, x))[i] ≈ x[i] {
     let units := Vector::units<K, n>;
-    have size: len(units) = n := Vector::units_len;
-    have term: ((k: ℕ) → (low: k < len(units)) → (units[k].scale(x[k]))[i] = (if i = k { (1: K) } else { 0 }) * x[k]) := λ k low => {
+    have size: units.len() = n := Vector::units_len;
+    have term: ((k: ℕ) → (low: k < units.len()) → (units[k].scale(x[k]))[i] = (if i = k { (1: K) } else { 0 }) * x[k]) := λ k low => {
         have unit: units[k] = Vector::single(k, 1) := at_of_nth(units, k, low, _, List::nth_build(n, λ j _ => Vector::single<K>(j, 1), k, by omega));
         rw(Vector::times_at, unit, Vector::build_at);
         Refl()
     };
     calc {
-        (combine(units, x))[i] ≈ ∑ k < len(units), (units[k].scale(x[k]))[i] := K.same_of_eq(Vector::sum_at(len(units), _, i, inside)),
-        ≈ ∑ k < len(units), (if i = k { (1: K) } else { 0 }) * x[k] := K.sum_congr(len(units), λ k low => K.same_of_eq(term(k, low))),
+        (combine(units, x))[i] ≈ ∑ k < units.len(), (units[k].scale(x[k]))[i] := K.same_of_eq(Vector::sum_at(units.len(), _, i, inside)),
+        ≈ ∑ k < units.len(), (if i = k { (1: K) } else { 0 }) * x[k] := K.sum_congr(units.len(), λ k low => K.same_of_eq(term(k, low))),
         ≈ (if i = i { (1: K) } else { 0 }) * x[i] := K.sum_single(i, there, λ k low other => {
             have apart: ¬(i = k) := λ same => other(by omega);
             rw(Condition::skipped(apart));
@@ -240,10 +240,10 @@ theorem Vector::combine_units<K: CommRing>({ n: ℕ }, x: Vector<K, len(Vector::
 }
 
 fn Vector::basis<K: CommRing, n: ℕ> → Basis<K, Vector<K, n>>(Vector::units) {
-    have size: len(Vector::units<K, n>) = n := Vector::units_len;
+    have size: (Vector::units<K, n>).len() = n := Vector::units_len;
     Basis {
         spans: λ v => {
-            let x: Vector<K, len(Vector::units<K, n>)> := Vector::build(λ i low => v[i]);
+            let x: Vector<K, (Vector::units<K, n>).len()> := Vector::build(λ i low => v[i]);
             ⟨x, λ i inside => K.trans(Vector::combine_units(x, i, inside, by omega), K.same_of_eq(Vector::build_at))⟩
         },
         independent: λ x nothing i there => {

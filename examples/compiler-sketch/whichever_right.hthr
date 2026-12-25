@@ -149,7 +149,7 @@ namespace Whichever {
         }
     }
 
-    theorem at_part(p: List<Bool>, b: Bool): (t: Kept) → at(append(p, [b]))(t) == at([b])(at(p)(t)) {
+    theorem at_part(p: List<Bool>, b: Bool): (t: Kept) → at(p ++ [b])(t) == at([b])(at(p)(t)) {
         match p {
             Nil => |_| Refl(),
             Cons(a, _) with (ih) => |t| match t {
@@ -186,9 +186,9 @@ namespace Whichever {
 
     // # A run and what it means
     // `orig` is what the owners were at the start. It says what a name means as long as it may be used.
-    fn Named(orig: Nat → Kept, env: List<Place>, vs: List<Tree>) → Sort { (x: Nat) → (p: Place) → nth(env, x) == Some(p) → at(p.path)(orig(p.owner)) == keep(value(vs, x)) }
+    fn Named(orig: Nat → Kept, env: List<Place>, vs: List<Tree>) → Sort { (x: Nat) → (p: Place) → env.get(x) == Some(p) → at(p.path)(orig(p.owner)) == keep(value(vs, x)) }
 
-    fn Known(env: List<Place>, n: Nat) → Sort { (x: Nat) → (p: Place) → nth(env, x) == Some(p) → p.owner < n }
+    fn Known(env: List<Place>, n: Nat) → Sort { (x: Nat) → (p: Place) → env.get(x) == Some(p) → p.owner < n }
 
     // What isn't gone is as it was.
     fn Good(orig, own: Nat → Kept, gone: List<Place>, n: Nat) → Sort { (q: Place) → q.owner < n → free(gone, q) == true → at(q.path)(own(q.owner)) == at(q.path)(orig(q.owner)) }
@@ -239,7 +239,7 @@ namespace Whichever {
     }
 
     theorem looks_right({ orig: Nat → Kept }, { env: List<Place> }, { vs: List<Tree> }, { n: Nat }, { gone: List<Place> }, N: Named(orig, env, vs), K: Known(env, n), s: State, G: Good(orig, s.own, gone, n), x: Nat, h: read(env, gone, x) == true): look(env, s, x) == Some(value(vs, x)) {
-        let go: (o: Option<Place>) → nth(env, x) == o → (match o {
+        let go: (o: Option<Place>) → env.get(x) == o → (match o {
             None => false,
             Some(p) => free(gone, p)
         }) == true → look(env, s, x) == Some(value(vs, x)) = |o| match o {
@@ -268,7 +268,7 @@ namespace Whichever {
     }
 
     // ## What is gone stays gone
-    theorem free_append(a, b: List<Place>, q: Place): free(append(a, b), q) == true → Pair<free(a, q) == true, free(b, q) == true> {
+    theorem free_append(a, b: List<Place>, q: Place): free(a ++ b, q) == true → Pair<free(a, q) == true, free(b, q) == true> {
         match a {
             Nil => |h| (Refl(), h),
             Cons(g, a) with (ih) => |h| {
@@ -279,7 +279,7 @@ namespace Whichever {
         }
     }
 
-    theorem out_append(a, b: List<Place>, i: Nat): Or<out_of(a, i) == true, out_of(b, i) == true> → out_of(append(a, b), i) == true {
+    theorem out_append(a, b: List<Place>, i: Nat): Or<out_of(a, i) == true, out_of(b, i) == true> → out_of(a ++ b, i) == true {
         match a {
             Nil => |h| match h {
                 Inl(h) => impossible_ft(h),
@@ -364,8 +364,8 @@ namespace Whichever {
         }
     }
 
-    theorem opened(count: Nat → Nat, takes: Nat → Nat → Bool, x: Nat, w, d: Code, env: List<Place>, n: Nat, gone, gone2: List<Place>, h: check(count, takes, Code::open(x, w, d))(env, n, gone) == Some(gone2)): Exists<Place>(|p| Pair<nth(env, x) == Some(p), when(free(gone, p), after(check(count, takes, w)(env, n, gone), |a| after(check(count, takes, d)(Cons(part(p, false), Cons(part(p, true), env)), n, gone), |b| Some(append(a, b))))) == Some(gone2)>) {
-        let F = |p: Place| when(free(gone, p), after(check(count, takes, w)(env, n, gone), |a| after(check(count, takes, d)(Cons(part(p, false), Cons(part(p, true), env)), n, gone), |b| Some(append(a, b)))));
+    theorem opened(count: Nat → Nat, takes: Nat → Nat → Bool, x: Nat, w, d: Code, env: List<Place>, n: Nat, gone, gone2: List<Place>, h: check(count, takes, Code::open(x, w, d))(env, n, gone) == Some(gone2)): Exists<Place>(|p| Pair<env.get(x) == Some(p), when(free(gone, p), after(check(count, takes, w)(env, n, gone), |a| after(check(count, takes, d)(Cons(part(p, false), Cons(part(p, true), env)), n, gone), |b| Some(a ++ b)))) == Some(gone2)>) {
+        let F = |p: Place| when(free(gone, p), after(check(count, takes, w)(env, n, gone), |a| after(check(count, takes, d)(Cons(part(p, false), Cons(part(p, true), env)), n, gone), |b| Some(a ++ b))));
         let go: (o: Option<Place>) → (match o {
             None => None<List<Place>>,
             Some(p) => F(p)
@@ -502,7 +502,7 @@ namespace Whichever {
         }
     }
 
-    theorem len_each<A, B>(f: A → B, xs: List<A>): len(each(f, xs)) == len(xs) {
+    theorem len_each<A, B>(f: A → B, xs: List<A>): each(f, xs).len() == xs.len() {
         match xs {
             Nil => Refl(),
             Cons(_, _) with (ih) => mapped(|n: Nat| Succ(n), ih)
@@ -511,7 +511,7 @@ namespace Whichever {
 
     // # Any code
     // Each version of a function that takes at least what it must gives the right answer.
-    fn Calls_right(calls: Nat → List<Tree> → Option<Tree>, does: Nat → (Nat → Bool) → List<Tree> → Option<Made>, count: Nat → Nat, takes: Nat → Nat → Bool) → Sort { (f: Nat) → (ts: List<Tree>) → (v: Tree) → calls(f)(ts) == Some(v) → len(ts) == count(f) → (mine: Nat → Bool) → ((i: Nat) → i < count(f) → takes(f)(i) == true → mine(i) == true) → Exists<Made>(|m| Pair<does(f, mine, ts) == Some(m), m.value == v>) }
+    fn Calls_right(calls: Nat → List<Tree> → Option<Tree>, does: Nat → (Nat → Bool) → List<Tree> → Option<Made>, count: Nat → Nat, takes: Nat → Nat → Bool) → Sort { (f: Nat) → (ts: List<Tree>) → (v: Tree) → calls(f)(ts) == Some(v) → ts.len() == count(f) → (mine: Nat → Bool) → ((i: Nat) → i < count(f) → takes(f)(i) == true → mine(i) == true) → Exists<Made>(|m| Pair<does(f, mine, ts) == Some(m), m.value == v>) }
 
     // What a run starts with.
     struct Start(orig: Nat → Kept, env: List<Place>, vs: List<Tree>, n: Nat, gone: List<Place>, s: State) {
@@ -675,7 +675,7 @@ namespace Whichever {
     theorem args_same(env, later: List<Place>, mine: Nat → Bool, vs: List<Tree>, xs: List<Arg>): (seen: List<Place>) → each(|a: Arg| value(vs, a.x), choose_args(env, later, mine, xs)(seen)) == each(|a: Arg| value(vs, a.x), xs) {
         match xs {
             Nil => |_| Refl(),
-            Cons(a, _) with (ih) => |seen| mapped(|ts: List<Tree>| Cons(value(vs, a.x), ts), ih(append(one(env, a.x), seen)))
+            Cons(a, _) with (ih) => |seen| mapped(|ts: List<Tree>| Cons(value(vs, a.x), ts), ih(one(env, a.x) ++ seen))
         }
     }
 
@@ -687,7 +687,7 @@ namespace Whichever {
             call(f, xs) => |env, _, mine, later, vs| mapped(calls(f), args_same(env, later, mine, vs, xs, Nil)),
             bind(e, d) with (first, rest) => |env, n, mine, later, vs| {
                 let inner = Cons(Place::mk(n, Nil), env);
-                let later1 = append(before(n, uses(d)(inner, Succ(n))), later);
+                let later1 = before(n, uses(d)(inner, Succ(n))) ++ later;
                 let mine1 = set(mine, n, true);
                 chain(mapped(|o: Option<Tree>| after(o, |v| mean(calls, choose(d)(inner, Succ(n), mine1, later))(Cons(v, vs))), first(env, n, mine, later1, vs)), after_same(mean(calls, e)(vs), _, |v| mean(calls, d)(Cons(v, vs)), |v| rest(inner, Succ(n), mine1, later, Cons(v, vs))))
             },
@@ -725,7 +725,7 @@ namespace Whichever {
                         go(value(vs, x))
                     }
                 };
-                go(nth(env, x))
+                go(env.get(x))
             }
         }
     }
@@ -777,7 +777,7 @@ namespace Whichever {
         }, h), below_all(n, _, one))
     }
 
-    theorem past<A>(xs: List<A>, d: A): (i: Nat) → len(xs) <= i → at_or(xs, d)(i) == d {
+    theorem past<A>(xs: List<A>, d: A): (i: Nat) → xs.len() <= i → at_or(xs, d)(i) == d {
         match xs {
             Nil => |_, _| Refl(),
             Cons(_, _) with (ih) => |i| match i {
@@ -789,8 +789,8 @@ namespace Whichever {
 
     // The test of a program is about each function in it.
     theorem passes_all(fs: List<Fun>, takes: Nat → Nat → Bool, h: passes(fs, takes) == true, f: Nat): fits(program(fs), takes, (program(fs)(f)).count, takes(f), (program(fs)(f)).body) == true {
-        match lt_or_ge(f, len(fs)) {
-            Inl(low) => below_says(len(fs), _, h, f, low),
+        match lt_or_ge(f, fs.len()) {
+            Inl(low) => below_says(fs.len(), _, h, f, low),
             Inr(high) => along(|F: Fun| fits(program(fs), takes, F.count, takes(f), F.body) == true, flip(past(fs, _, f, high)), Refl())
         }
     }
@@ -824,14 +824,14 @@ namespace Whichever {
         go(_)
     }
 
-    theorem last_owner(n: Nat): len(owners_to(n)) == n {
+    theorem last_owner(n: Nat): owners_to(n).len() == n {
         match n {
             Zero => Refl(),
             Succ(n) with (ih) => chain(len_append(owners_to(n), _), chain(mapped(|k: Nat| k + 1, ih), one_more(n)))
         }
     }
 
-    theorem owners_are(n: Nat): (x: Nat) → (p: Place) → nth(owners_to(n), x) == Some(p) → Pair<p == Place::mk(x, Nil), x < n> {
+    theorem owners_are(n: Nat): (x: Nat) → (p: Place) → owners_to(n).get(x) == Some(p) → Pair<p == Place::mk(x, Nil), x < n> {
         match n {
             Zero => |x, p, h| Option::none_ne_some(p, h, _),
             Succ(n) with (ih) => |x, p, h| match lt_or_ge(x, n) {
@@ -842,8 +842,8 @@ namespace Whichever {
                 Inr(high) => {
                     let inside: x < Succ(n) = along(|k: Nat| x < k, last_owner(Succ(n)), nth_some_below(_, x, p, h));
                     let is_: x == n = just(x, n, inside, high);
-                    let there: nth(owners_to(Succ(n)), n) == Some(Place::mk(n, Nil)) = chain(mapped(|k: Nat| nth(owners_to(Succ(n)), k), flip(chain(plus_zero_right(_), last_owner(n)))), nth_append_r(owners_to(n), [Place::mk(n, Nil)], 0));
-                    (chain(Option::some_inj(_, _, chain(flip(h), chain(mapped(|k: Nat| nth(owners_to(Succ(n)), k), is_), there))), mapped(|k: Nat| Place::mk(k, Nil), flip(is_))), inside)
+                    let there: owners_to(Succ(n)).get(n) == Some(Place::mk(n, Nil)) = chain(mapped(|k: Nat| owners_to(Succ(n)).get(k), flip(chain(plus_zero_right(_), last_owner(n)))), nth_append_r(owners_to(n), [Place::mk(n, Nil)], 0));
+                    (chain(Option::some_inj(_, _, chain(flip(h), chain(mapped(|k: Nat| owners_to(Succ(n)).get(k), is_), there))), mapped(|k: Nat| Place::mk(k, Nil), flip(is_))), inside)
                 }
             }
         }
@@ -1080,10 +1080,10 @@ namespace Whichever {
         }
     }
 
-    theorem held_sum(ts: List<Tree>): (mine: Nat → Bool) → held(len(ts), mine, |i| keep(value(ts, i))) == sum(ts)(mine) {
+    theorem held_sum(ts: List<Tree>): (mine: Nat → Bool) → held(ts.len(), mine, |i| keep(value(ts, i))) == sum(ts)(mine) {
         match ts {
             Nil => |_| Refl(),
-            Cons(t, ts) with (ih) => |mine| chain(held_front(len(ts), mine, |i| keep(value(Cons(t, ts), i))), mapped(|n: Nat| if_(mine(0), size(t)) + n, ih(|i| mine(Succ(i)))))
+            Cons(t, ts) with (ih) => |mine| chain(held_front(ts.len(), mine, |i| keep(value(Cons(t, ts), i))), mapped(|n: Nat| if_(mine(0), size(t)) + n, ih(|i| mine(Succ(i)))))
         }
     }
 
@@ -1154,15 +1154,15 @@ namespace Whichever {
 
     theorem less_more({ a, b: List<Place> }, L: Less(a, b), p: Place): Less(a, Cons(p, b)) { Less::mk(|q, f| L.free_(q, (both(_, _, f)).snd), |i, o| or_second(_, _, L.out(i, o))) }
 
-    theorem free_both(a, b: List<Place>, q: Place, x: free(a, q) == true, y: free(b, q) == true): free(append(a, b), q) == true {
-        let go: (a: List<Place>) → free(a, q) == true → free(append(a, b), q) == true = |a| match a {
+    theorem free_both(a, b: List<Place>, q: Place, x: free(a, q) == true, y: free(b, q) == true): free(a ++ b, q) == true {
+        let go: (a: List<Place>) → free(a, q) == true → free(a ++ b, q) == true = |a| match a {
             Nil => |_| y,
             Cons(_, _) with (ih) => |h| and_(_, _, (both(_, _, h)).fst, ih((both(_, _, h)).snd))
         };
         go(a, x)
     }
 
-    theorem out_either(a, b: List<Place>, i: Nat): out_of(append(a, b), i) == true → Or<out_of(a, i) == true, out_of(b, i) == true> {
+    theorem out_either(a, b: List<Place>, i: Nat): out_of(a ++ b, i) == true → Or<out_of(a, i) == true, out_of(b, i) == true> {
         match a {
             Nil => |h| Inr(h),
             Cons(_, _) with (ih) => |h| match either(_, _, h) {
@@ -1175,7 +1175,7 @@ namespace Whichever {
         }
     }
 
-    theorem less_append({ a, b, c, d: List<Place> }, L: Less(a, b), M: Less(c, d)): Less(append(a, c), append(b, d)) {
+    theorem less_append({ a, b, c, d: List<Place> }, L: Less(a, b), M: Less(c, d)): Less(a ++ c, b ++ d) {
         Less::mk(|q, f| {
             let two = free_append(b, d, q, f);
             free_both(a, c, q, L.free_(q, two.fst), M.free_(q, two.snd))
@@ -1274,14 +1274,14 @@ namespace Whichever {
     // `p` is one of those that are gone.
     fn Gone(p: Place, g: List<Place>) → Sort { (q: Place) → free(g, q) == true → apart(p, q) == true }
 
-    theorem read_is(env, g: List<Place>, x: Nat, p: Place, h: nth(env, x) == Some(p)): read(env, g, x) == free(g, p) {
+    theorem read_is(env, g: List<Place>, x: Nat, p: Place, h: env.get(x) == Some(p)): read(env, g, x) == free(g, p) {
         mapped(|o: Option<Place>| match o {
             None => false,
             Some(p) => free(g, p)
         }, h)
     }
 
-    theorem given_free(env, g: List<Place>, x: Nat, g2: List<Place>, h: gives(env, g, x) == Some(g2), p: Place, there: nth(env, x) == Some(p)): free(g, p) == true { (when_some(_, _, _, chain(flip(after_is(|p| when(free(g, p), Some(Cons(p, g))), there)), h))).fst }
+    theorem given_free(env, g: List<Place>, x: Nat, g2: List<Place>, h: gives(env, g, x) == Some(g2), p: Place, there: env.get(x) == Some(p)): free(g, p) == true { (when_some(_, _, _, chain(flip(after_is(|p| when(free(g, p), Some(Cons(p, g))), there)), h))).fst }
 
     struct Args_less(env: List<Place>, xs: List<Arg>, takes: Nat → Bool, a, b: List<Place>, o: Option<List<Place>>, most: List<Place>) {
         gone: List<Place>,
@@ -1292,13 +1292,13 @@ namespace Whichever {
         still: (p: Place) → Gone(p, b) → free(a, p) == true → free(gone, p) == true
     }
 
-    theorem args_less(env: List<Place>, xs: List<Arg>): (few, many: Nat → Bool) → ((i: Nat) → i < len(xs) → few(i) == true → many(i) == true) → (a, b: List<Place>) → Less(a, b) → (c: List<Place>) → give_args(env, xs)(many, b) == Some(c) → read_args(env, c, xs)(many) == true → Args_less(env, xs, few, a, b, give_args(env, xs)(few, a), c) {
+    theorem args_less(env: List<Place>, xs: List<Arg>): (few, many: Nat → Bool) → ((i: Nat) → i < xs.len() → few(i) == true → many(i) == true) → (a, b: List<Place>) → Less(a, b) → (c: List<Place>) → give_args(env, xs)(many, b) == Some(c) → read_args(env, c, xs)(many) == true → Args_less(env, xs, few, a, b, give_args(env, xs)(few, a), c) {
         match xs {
             Nil => |_, _, _, a, _, L, _, h, _| Args_less::mk(a, Refl(), along(Less(a), Option::some_inj(_, _, h), L), Refl(), |_, _, f| f),
             Cons(x, xs) with (ih) => |few, many, less_, a, b, L, c, h, reads| {
                 let few1 = |i: Nat| few(Succ(i));
                 let many1 = |i: Nat| many(Succ(i));
-                let less1: (i: Nat) → i < len(xs) → few1(i) == true → many1(i) == true = |i, low| less_(Succ(i), up_both(_, _, low));
+                let less1: (i: Nat) → i < xs.len() → few1(i) == true → many1(i) == true = |i, low| less_(Succ(i), up_both(_, _, low));
                 let reads = both(_, _, reads);
                 let go: (j, k: Bool) → given(many, 0, x) == j → given(few, 0, x) == k → after(match j {
                     true => gives(env, b, x.x),
@@ -1380,7 +1380,7 @@ namespace Whichever {
                 let ⟨g2, other, h⟩ = after_some(_, _, _, h);
                 let r = yes(env, n, a, b, L, g, one);
                 let t = no(env, n, a, b, L, g2, other);
-                Passed::mk(append(r.gone, t.gone), chain(when_is(_, reads_less(L, env, x, two.fst)), chain(after_is(_, r.is_), after_is(_, t.is_))), along(Less(append(r.gone, t.gone)), Option::some_inj(_, _, h), less_append(r.less, t.less)))
+                Passed::mk(r.gone ++ t.gone, chain(when_is(_, reads_less(L, env, x, two.fst)), chain(after_is(_, r.is_), after_is(_, t.is_))), along(Less(r.gone ++ t.gone), Option::some_inj(_, _, h), less_append(r.less, t.less)))
             },
             open(x, w, e) with (word_, node_) => |env, n, a, b, L, d, h| {
                 let ⟨p, there, h⟩ = opened(count, many, x, w, e, env, n, b, d, h);
@@ -1390,10 +1390,10 @@ namespace Whichever {
                 let r = word_(env, n, a, b, L, g, one);
                 let t = node_(_, n, a, b, L, g2, other);
                 let is_ = chain(when_is(_, L.free_(p, two.fst)), chain(after_is(_, r.is_), after_is(_, t.is_)));
-                Passed::mk(append(r.gone, t.gone), chain(mapped(|o: Option<Place>| match o {
+                Passed::mk(r.gone ++ t.gone, chain(mapped(|o: Option<Place>| match o {
                     None => None,
-                    Some(p) => when(free(a, p), after(check(count, few, w)(env, n, a), |g| after(check(count, few, e)(Cons(part(p, false), Cons(part(p, true), env)), n, a), |h| Some(append(g, h)))))
-                }, there), is_), along(Less(append(r.gone, t.gone)), Option::some_inj(_, _, h), less_append(r.less, t.less)))
+                    Some(p) => when(free(a, p), after(check(count, few, w)(env, n, a), |g| after(check(count, few, e)(Cons(part(p, false), Cons(part(p, true), env)), n, a), |h| Some(g ++ h))))
+                }, there), is_), along(Less(r.gone ++ t.gone), Option::some_inj(_, _, h), less_append(r.less, t.less)))
             }
         }
     }
@@ -1430,7 +1430,7 @@ namespace Whichever {
     // So the compiler goes on until a round changes nothing. If any table passes, that one does.
     theorem finds(fs: List<Fun>, takes: Nat → Nat → Bool, h: passes(fs, takes) == true, m: Nat, done: (f, i: Nat) → i < (program(fs)(f)).count → rounds(program(fs), Succ(m))(f, i) == true → rounds(program(fs), m)(f, i) == true): passes(fs, rounds(program(fs), m)) == true {
         let P = program(fs);
-        below_all(len(fs), _, |f, _| {
+        below_all(fs.len(), _, |f, _| {
             let ⟨gone, is_⟩ = (least(fs, takes, h, m)).fine(f);
             fits_if(P, rounds(P, m), (P(f)).count, rounds(P, m)(f), (P(f)).body, gone, is_, |i, low, o| done(f, i, low, chain(mapped(|r: Option<List<Place>>| match r {
                 None => true,

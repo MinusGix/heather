@@ -118,7 +118,7 @@ namespace Places {
             go(row_at(t, i), a, Refl(), h)
         }
 
-        theorem at_over(xs: List<Nat>): (r: Nat) → len(xs) <= r → at_or(xs, 0)(r) == 0 {
+        theorem at_over(xs: List<Nat>): (r: Nat) → xs.len() <= r → at_or(xs, 0)(r) == 0 {
             match xs {
                 Nil => |_, _| Refl(),
                 Cons(_, _) with (ih) => |r, h| match r {
@@ -144,16 +144,16 @@ namespace Places {
                 };
                 go(row_at(t, j), every_one(t.size, row_good(k, t), more.fst, j, lt_past(_, _, _, low, big)))
             };
-            let name_: (r: Nat) → r < len(p.now) → name_good(k, p, r) == true = |r, low| every_one(len(p.now), name_good(k, p), more.snd, r, low);
-            let listed: (r: Nat) → (now(p)(r) == 0 → Empty) → r < len(p.now) = |r, some| match below_or_ge(r, len(p.now)) {
+            let name_: (r: Nat) → r < p.now.len() → name_good(k, p, r) == true = |r, low| every_one(p.now.len(), name_good(k, p), more.snd, r, low);
+            let listed: (r: Nat) → (now(p)(r) == 0 → Empty) → r < p.now.len() = |r, some| match below_or_ge(r, p.now.len()) {
                 Inl(low) => low,
                 Inr(over) => false_elim(some(at_over(p.now)(r, over)))
             };
-            Fine::mk(Good::mk(owners, |i, j, no, a, b| (row(i, a)).pairs(j, here_below(t, j, b), no, b), |i, n, over| nothing_said(t, i, n, |a| (row(i, a)).fresh(n, over)), |i, a| (row(i, a)).own), |i, over, a| (row(i, a)).alone(over), |a| impossible_ft(mapped(Bool::not, here_there(_, a)).symm.trans(first.snd)), |r| match below_or_ge(r, len(p.now)) {
+            Fine::mk(Good::mk(owners, |i, j, no, a, b| (row(i, a)).pairs(j, here_below(t, j, b), no, b), |i, n, over| nothing_said(t, i, n, |a| (row(i, a)).fresh(n, over)), |i, a| (row(i, a)).own), |i, over, a| (row(i, a)).alone(over), |a| impossible_ft(mapped(Bool::not, here_there(_, a)).symm.trans(first.snd)), |r| match below_or_ge(r, p.now.len()) {
                 Inl(low) => less_now(_, _, (and_parts_(_, _, name_(r, low))).fst),
                 Inr(over) => along(|n: Nat| up(k, n) < t.size, at_over(p.now)(r, over), along(|m: Nat| m < t.size, up_is(k, 0).trans(zero_plus(k)).symm, big))
             }, |r, q, e, some| {
-                let test = every_one(len(p.now), _, (and_parts_(_, _, name_(r, listed(r, some)))).snd, q, listed(q, |z| some(e.trans(z))));
+                let test = every_one(p.now.len(), _, (and_parts_(_, _, name_(r, listed(r, some)))).snd, q, listed(q, |z| some(e.trans(z))));
                 match Places::either(_, _, test) {
                     Inl(e) => same_eq(_, _, e),
                     Inr(test) => match Places::either(_, _, test) {
@@ -179,8 +179,8 @@ namespace Places {
 
         theorem counted(k: Nat, p: Known, x: Name, some: Named(now(p), x)): Counted(k, p, x) {
             match x generalizing (some) {
-                reg(r) => match below_or_ge(r, len(p.now)) {
-                    Inl(low) => Counted::numbered(up(k, r), along(|n: Nat| n < k + len(p.now), up_is(k, r), swap_lt(r, k, _, low)), name_number(k, Name::reg(r), up(k, r), Refl())),
+                reg(r) => match below_or_ge(r, p.now.len()) {
+                    Inl(low) => Counted::numbered(up(k, r), along(|n: Nat| n < k + p.now.len(), up_is(k, r), swap_lt(r, k, _, low)), name_number(k, Name::reg(r), up(k, r), Refl())),
                     Inr(over) => false_elim(some(at_over(p.now)(r, over)))
                 },
                 root(j) => match below_or_ge(j, k) {
@@ -329,7 +329,7 @@ namespace Places {
             let each_: (j: Nat) → n <= j → j < n + own → stays_out(g, own, t, j) == None = |j, over, low| along(|j: Nat| stays_out(g, own, t, j) == None, away_back(n, j, over), none_below(own, _, none_, j - n, away(n, own, j, over, low)));
             Leaves_none::mk(finish_told(g, own, E, t, F, word_), |r, j, u, over, low| {
                 let here_: gives(g, r) == true = here_there(_, used_here(reg_row(n, g.finish, r))(u));
-                let small: r < len(g.finish.now) = match below_or_ge(r, len(g.finish.now)) {
+                let small: r < g.finish.now.len() = match below_or_ge(r, g.finish.now.len()) {
                     Inl(low) => low,
                     Inr(over) => false_elim(E.nameless(along(|i: Nat| Here(row_at(g.finish.rows, i)), mapped(up(n), at_over(g.finish.now)(r, over)).trans(up_is(n, 0).trans(zero_plus(n))), there_here(_)(here_))))
                 };

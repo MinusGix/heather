@@ -46,14 +46,14 @@ namespace Native {
         }
 
         // ## Two lists of values as one
-        fn join_vals(us, cs: List<Ty>) → Vals(us) → Vals(cs) → Vals(append(us, cs)) {
+        fn join_vals(us, cs: List<Ty>) → Vals(us) → Vals(cs) → Vals(us ++ cs) {
             match us {
                 Nil => |_, c| c,
                 Cons(_, _) with (ih) => |v, c| (v.fst, ih(v.snd, c))
             }
         }
 
-        theorem held_join(g: Table<Value>, us, cs: List<Ty>): (ns, ms: List<Nat>) → (v: Vals(us)) → (c: Vals(cs)) → HeldAll(g, us)(ns, v) → HeldAll(g, cs)(ms, c) → HeldAll(g, append(us, cs))(append(ns, ms), join_vals(us, cs)(v, c)) {
+        theorem held_join(g: Table<Value>, us, cs: List<Ty>): (ns, ms: List<Nat>) → (v: Vals(us)) → (c: Vals(cs)) → HeldAll(g, us)(ns, v) → HeldAll(g, cs)(ms, c) → HeldAll(g, us ++ cs)(ns ++ ms, join_vals(us, cs)(v, c)) {
             match us {
                 Nil => |ns, ms, v, c| match ns {
                     Nil => |_, b| b,
@@ -74,7 +74,7 @@ namespace Native {
             }
         }
 
-        theorem from_joined(vals: Table<Value>, us, cs: List<Ty>): (k: Nat) → (v: Vals(us)) → (c: Vals(cs)) → From(vals, append(us, cs))(k, join_vals(us, cs)(v, c)) → Pair<From(vals, us)(k, v), From(vals, cs)(behind(us)(k), c)> {
+        theorem from_joined(vals: Table<Value>, us, cs: List<Ty>): (k: Nat) → (v: Vals(us)) → (c: Vals(cs)) → From(vals, us ++ cs)(k, join_vals(us, cs)(v, c)) → Pair<From(vals, us)(k, v), From(vals, cs)(behind(us)(k), c)> {
             match us {
                 Nil => |_, _, _, a| ((), a),
                 Cons(_, _) with (ih) => |k, v, c, a| {
@@ -91,8 +91,8 @@ namespace Native {
             cs: List<Ty>,
             from: List<Nat>,
             ts: List<Ty>,
-            news: Terms(append(us, cs), ts),
-            fine: (v: Vals(append(us, cs))) → Allowed(news, v)
+            news: Terms(us ++ cs, ts),
+            fine: (v: Vals(us ++ cs)) → Allowed(news, v)
         }
 
         fn no_more(us: List<Ty>) → More(us) { More::mk(Nil, Nil, Nil, Terms::none, |_| ()) }
@@ -101,8 +101,8 @@ namespace Native {
         record Guess(us: List<Ty>) {
             cs: List<Ty>,
             from: List<Nat>,
-            test: Terms(append(us, cs), [Ty::bit]),
-            fine: (v: Vals(append(us, cs))) → Allowed(test, v)
+            test: Terms(us ++ cs, [Ty::bit]),
+            fine: (v: Vals(us ++ cs)) → Allowed(test, v)
         }
 
         // What a new loop carries besides the values of the old one: how to find the classes of
@@ -120,12 +120,12 @@ namespace Native {
         theorem right_later(p: Property, g, h: Table<Value>, m: Grows(g, h), us: List<Ty>, E: Extra(p, us), worth: Vals(us) → Vals(E.ts), a: Right(p, g, us, E, worth)): Right(p, h, us, E, worth) { |vals, k, G, ns, v, l| a(vals, k, G, ns, v, grows_after(g, h, k, m, l)) }
 
         // Where the values from before the loop have the classes `ks`.
-        fn extra_of(p: Property, make: Maker(p), us: List<Ty>, m: More(us), ks: List<Nat>) → Extra(p, us) { Extra::mk(m.ts, |ns, G| Graph::place(p, make, append(us, m.cs), m.ts, m.news)(append(ns, ks), G)) }
+        fn extra_of(p: Property, make: Maker(p), us: List<Ty>, m: More(us), ks: List<Nat>) → Extra(p, us) { Extra::mk(m.ts, |ns, G| Graph::place(p, make, us ++ m.cs, m.ts, m.news)(ns ++ ks, G)) }
 
-        theorem extra_of_right(p: Property, make: Maker(p), makes: (vals: Table<Value>) → Makes(p, vals, make), us: List<Ty>, m: More(us), ks: List<Nat>, c: Vals(m.cs), g: Table<Value>, a: HeldAll(g, m.cs)(ks, c)): Right(p, g, us, extra_of(p, make, us, m, ks), |v| worth(m.news, join_vals(us, m.cs)(v, c))) { |vals, h, G, ns, v, l, i, b| place_is(p, vals, make, makes(vals), append(us, m.cs), m.ts, m.news)(append(ns, ks), join_vals(us, m.cs)(v, c), h, G, i, held_join(h, us, m.cs)(ns, ks, v, c, b, all_grows(g, h, l, m.cs)(ks, c, a)), m.fine(_)) }
+        theorem extra_of_right(p: Property, make: Maker(p), makes: (vals: Table<Value>) → Makes(p, vals, make), us: List<Ty>, m: More(us), ks: List<Nat>, c: Vals(m.cs), g: Table<Value>, a: HeldAll(g, m.cs)(ks, c)): Right(p, g, us, extra_of(p, make, us, m, ks), |v| worth(m.news, join_vals(us, m.cs)(v, c))) { |vals, h, G, ns, v, l, i, b| place_is(p, vals, make, makes(vals), us ++ m.cs, m.ts, m.news)(ns ++ ks, join_vals(us, m.cs)(v, c), h, G, i, held_join(h, us, m.cs)(ns, ks, v, c, b, all_grows(g, h, l, m.cs)(ks, c, a)), m.fine(_)) }
 
         // All that the new loop carries.
-        fn with_extra(p: Property, us: List<Ty>, E: Extra(p, us)) → List<Ty> { append(us, E.ts) }
+        fn with_extra(p: Property, us: List<Ty>, E: Extra(p, us)) → List<Ty> { us ++ E.ts }
 
         fn all_worth(p: Property, us: List<Ty>, E: Extra(p, us), worth: Vals(us) → Vals(E.ts), v: Vals(us)) → Vals(with_extra(p, us, E)) { join_vals(us, E.ts)(v, worth(v)) }
 
@@ -133,7 +133,7 @@ namespace Native {
             // The classes of all that is carried, from those of the old values.
             fn carried_on(p: Property, us: List<Ty>, E: Extra(p, us), ns: List<Nat>, G: Graph(p)) → Placed(p) {
                 let P = E.place(ns, G);
-                Placed::mk(P.graph, append(ns, P.ns))
+                Placed::mk(P.graph, ns ++ P.ns)
             }
 
             // The classes of these are at the places from number `k` on.

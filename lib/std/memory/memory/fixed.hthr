@@ -32,7 +32,7 @@ struct Fixed(count: u64) {
 }
 
 namespace Fixed({ count: u64 }) {
-    fn new(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed(count) { Fixed::mk(Room::mk(Pages::new(words, room, region), Alone::mk()), small) }
+    fn new(words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed(count) { Fixed::mk(Room::mk(Pages::new(words, room, region), Alone::mk()), small) }
 
     fn see<R>(h: Fixed(count), b, n: u64, f: List<u64> → R) → R {
         if inside(b, n, 512 * count) { f(List::part(h.room.pages.words, b.toNat(), n.toNat())) } else { f(Nil) }
@@ -110,13 +110,13 @@ instance({ count: u64 }) Remembers<Fixed(count)> {
     },
     given := λ s log h bs t b n ws had long => {
         have here := t.had(had);
-        t.changed(t.now.give(b.toNat(), len(ws)), b.toNat(), None, State::give_says(t.now, b, n, ws, here, long).trans(cong(λ(r: Room<Alone(count), count>) => Room::give(r, b, n), _, _, t.same)), eq_subst_r(λ(k: Nat) => Heard(heap(count), t.was, Cons(Ask::gave(k), log), t.now.give(b.toNat(), len(ws))), long, Heard::gave(_, _, _, _, t.heard, here)), State::give_right(t.now, b.toNat(), ws, here))
+        t.changed(t.now.give(b.toNat(), ws.len()), b.toNat(), None, State::give_says(t.now, b, n, ws, here, long).trans(cong(λ(r: Room<Alone(count), count>) => Room::give(r, b, n), _, _, t.same)), eq_subst_r(λ(k: Nat) => Heard(heap(count), t.was, Cons(Ask::gave(k), log), t.now.give(b.toNat(), ws.len())), long, Heard::gave(_, _, _, _, t.heard, here)), State::give_right(t.now, b.toNat(), ws, here))
     },
     read := λ s log h bs t b i ws had low => State::word_is(t.now, b, i, ws, t.had(had), low).trans(cong(λ(r: Room<Alone(count), count>) => Some(r.pages.word(b, i)), _, _, t.same)),
     written := λ s log h bs t b i x ws had low => {
         have here := t.had(had);
         let ys := put_at(ws, i.toNat(), x, low);
-        have long: len(ys) = len(ws) := length_replace(_, _, _);
+        have long: ys.len() = ws.len() := length_replace(_, _, _);
         have pages: (t.now.store(b.toNat(), ys)).room.pages = Pages::set_word(h.room.pages, b, i, x) := State::set_word_is(t.now, b, i, ws, here, low, x).trans(cong(λ(r: Room<Alone(count), count>) => Pages::set_word(r.pages, b, i, x), _, _, t.same));
         t.changed(t.now.store(b.toNat(), ys), b.toNat(), Some(ys), Room::alone(_, _, h.room.mover, pages), Heard::wrote(_, _, _, _, _, t.heard, here, long), State::store_right(t.now, b.toNat(), ws, ys, here, long))
     },
@@ -141,9 +141,9 @@ instance({ count: u64 }) Remembers<Fixed(count)> {
 }
 
 // # A new one
-fn new_own({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → Own(count) { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }
+fn new_own({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count)) → Own(count) { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }
 
-theorem new_unused({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): Unused(count, new_own(words, room, region)) { Unused::mk(State::new_free(words, room, region, Alone::mk(), le_refl(_), Refl()), State::new_spare(words, room, region, Alone::mk(), le_refl(_), Refl())) }
+theorem new_unused({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count)): Unused(count, new_own(words, room, region)) { Unused::mk(State::new_free(words, room, region, Alone::mk(), le_refl(_), Refl()), State::new_spare(words, room, region, Alone::mk(), le_refl(_), Refl())) }
 
 // It has no blocks, whatever is in the words.
-fn Fixed::begins({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed::Now(count, Fixed::new(words, room, region, small), Nil, Fixed::new(words, room, region, small), λ _ => None) { Fixed::Now::mk(new_own(words, room, region), new_unused(words, room, region), new_own(words, room, region), Refl(), Refl(), Heard::begins, λ _ => Refl()) }
+fn Fixed::begins({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed::Now(count, Fixed::new(words, room, region, small), Nil, Fixed::new(words, room, region, small), λ _ => None) { Fixed::Now::mk(new_own(words, room, region), new_unused(words, room, region), new_own(words, room, region), Refl(), Refl(), Heard::begins, λ _ => Refl()) }

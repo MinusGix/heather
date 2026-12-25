@@ -222,7 +222,7 @@ theorem Search::led<V: Compare>({ g: Graph<V> }, { seen, todo, found: List<V> },
 namespace Graph<V: Compare> {
     fn reverse_postorder(g: Graph<V>, s: V) → List<V> { [s, ..g.search([s], g.next(s).elems)] }
 
-    fn postorder(g: Graph<V>, s: V) → List<V> { rev(g.reverse_postorder(s)) }
+    fn postorder(g: Graph<V>, s: V) → List<V> { g.reverse_postorder(s).rev() }
 
     theorem searched_next(g: Graph<V>, s: V): Search(g, [s], g.next(s).elems, g.search([s], g.next(s).elems)) {
         g.searched([s], g.next(s).elems, λ x m => by ground(g.has_next(s, x), g.ends(a := s, b := x)))

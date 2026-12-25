@@ -15,7 +15,7 @@ fn gcd::divisions(a, b: ℕ) → ℕ decreases b {
     if b = 0 { 0 } else { 1 + gcd::divisions(b, a % b) }
 }
 
-theorem gcd_divisions(a, b: ℕ, h: b <= a): gcd::divisions(a, b) <= width(a) + width(b) decreases b {
+theorem gcd_divisions(a, b: ℕ, h: b <= a): gcd::divisions(a, b) <= a.width() + b.width() decreases b {
     rw(gcd::divisions);
     if none: b = 0 { by omega } else {
         have smaller := mod_lt(a, b, by omega);
@@ -31,7 +31,7 @@ theorem gcd_divisions_example: gcd::divisions(1071, 462) = 3 { Refl() }
 // `counted` is the text of the program again, and passes a number along that grows by 1 at each comparison. It gives the same
 // list as `merge_sort`, and the number that `comparisons` says. The proofs have the shape of the program: take the step of each `if`, use the
 // theorem for each call, and both sides are the same.
-fn merge::counted<A, K: Compare>(key: A → K, xs, ys: List<A>) → Pair<List<A>, ℕ> decreases len(xs) + len(ys) {
+fn merge::counted<A, K: Compare>(key: A → K, xs, ys: List<A>) → Pair<List<A>, ℕ> decreases xs.len() + ys.len() {
     match (xs, ys) {
         (Nil, _) => (ys, 0),
         (_, Nil) => (xs, 0),
@@ -45,17 +45,17 @@ fn merge::counted<A, K: Compare>(key: A → K, xs, ys: List<A>) → Pair<List<A>
     }
 }
 
-fn merge_sort::counted<A, K: Compare>(key: A → K, xs: List<A>) → Pair<List<A>, ℕ> decreases len(xs) {
-    if len(xs) < 2 { (xs, 0) } else {
-        let half := len(xs) / 2;
-        let (left, a) := merge_sort::counted(key, take(xs, half));
-        let (right, b) := merge_sort::counted(key, drop(xs, half));
+fn merge_sort::counted<A, K: Compare>(key: A → K, xs: List<A>) → Pair<List<A>, ℕ> decreases xs.len() {
+    if xs.len() < 2 { (xs, 0) } else {
+        let half := xs.len() / 2;
+        let (left, a) := merge_sort::counted(key, xs.take(half));
+        let (right, b) := merge_sort::counted(key, xs.drop(half));
         let (out, c) := merge::counted(key, left, right);
         (out, a + b + c)
     }
 }
 
-theorem merge_same<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::counted(key, xs, ys) = (merge(key, xs, ys), merge::comparisons(key, xs, ys)) decreases len(xs) + len(ys) {
+theorem merge_same<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::counted(key, xs, ys) = (merge(key, xs, ys), merge::comparisons(key, xs, ys)) decreases xs.len() + ys.len() {
     rw(merge::counted, merge, merge::comparisons);
     match (xs, ys) {
         (Nil, _) => Refl(),
@@ -70,10 +70,10 @@ theorem merge_same<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::counted
     }
 }
 
-theorem merge_sort_same<A, K: Compare>(key: A → K, xs: List<A>): merge_sort::counted(key, xs) = (merge_sort(key, xs), merge_sort::comparisons(key, xs)) decreases len(xs) {
+theorem merge_sort_same<A, K: Compare>(key: A → K, xs: List<A>): merge_sort::counted(key, xs) = (merge_sort(key, xs), merge_sort::comparisons(key, xs)) decreases xs.len() {
     rw(merge_sort::counted, merge_sort, merge_sort::comparisons);
-    if few: len(xs) < 2 { Refl() } else {
-        rw(merge_sort_same(key, take(xs, len(xs) / 2)), merge_sort_same(key, drop(xs, len(xs) / 2)), merge_same);
+    if few: xs.len() < 2 { Refl() } else {
+        rw(merge_sort_same(key, xs.take(xs.len() / 2)), merge_sort_same(key, xs.drop(xs.len() / 2)), merge_same);
         Refl()
     }
 }

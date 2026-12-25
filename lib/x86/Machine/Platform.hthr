@@ -17,6 +17,8 @@ import x86::Std::BitVec;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 // The unit that holds a copy of a model-specific register.
 inductive MsrOwner(n: Nat) {
@@ -84,13 +86,13 @@ namespace Platform {
 
     fn targets({ n: Nat }, cfg: Config(n), m: ApicMessage) → List<Pair<Fin(n), ApicSignal>> { List::map(|i| (i, m.signal), List::filter(|i| Destination::includes(CpuModel::apicId(cfg.cpu(i)), m.dest), List::finRange(n))) }
 
-    fn post({ n: Nat }, s: Platform(n), signals: List<Pair<Fin(n), ApicSignal>>) → Platform(n) { s with { inFlight = append(s.inFlight, signals) } }
+    fn post({ n: Nat }, s: Platform(n), signals: List<Pair<Fin(n), ApicSignal>>) → Platform(n) { s with { inFlight = s.inFlight ++ signals } }
 
     // Whether `m` may reach processor `i` ahead of the signals sent `before` it. INIT may always
     // pass a startup signal.
     fn mayArrive({ n: Nat }, cfg: Config(n), before: List<Pair<Fin(n), ApicSignal>>, i: Fin(n), m: ApicSignal) → Bool { Profile::allows(cfg.profile, Choice::startupUnordered) || (! ApicSignal::boots(m)) || List::all(before, |x| bne(x.fst, i) || (beq(m, ApicSignal::init) && ApicSignal::boots(x.snd))) }
 
-    fn startShootdown({ n: Nat }, s: Platform(n), i: Fin(n), f: TlbFlush) → Platform(n) { s with { shootdowns = append(s.shootdowns, List::map(|j| PendingShootdown(issuer = i, target = j, request = f, expired = false), List::finRange(n))) } }
+    fn startShootdown({ n: Nat }, s: Platform(n), i: Fin(n), f: TlbFlush) → Platform(n) { s with { shootdowns = s.shootdowns ++ List::map(|j| PendingShootdown(issuer = i, target = j, request = f, expired = false), List::finRange(n)) } }
 
     fn shootdownPending({ n: Nat }, s: Platform(n), i: Fin(n)) → Bool { List::any(s.shootdowns, |x| beq(x.issuer, i)) }
 

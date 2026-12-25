@@ -22,8 +22,8 @@ namespace Matmul {
 
     // A matrix does: it has 1024 words.
     theorem matrix_fits(a: Matrix<u32, 32, 32>): fits(items(a)) {
-        have size: len(items(a)) = 1024 := a.items.len_value;
-        have small: len(items(a)) < 2 ^ 64 := by omega;
+        have size: items(a).len() = 1024 := a.items.len_value;
+        have small: items(a).len() < 2 ^ 64 := by omega;
         ⟨small, ()⟩
     }
 

@@ -110,10 +110,10 @@ theorem less_left({ n, m, k: Nat }, more: n <= m): n - k <= m - k { by omega }
 
 theorem new_pages_more(free: Nat → Nat, a: Ask, log: List<Ask>): new_pages(free, log) <= new_pages(free, Cons(a, log)) { sum_least(17, _, _, λ c h => more_pages(c, h, less_left(most_more(a, log, c)))) }
 
-theorem new_pages_longer(free: Nat → Nat, log, more: List<Ask>): new_pages(free, log) <= new_pages(free, append(more, log)) {
+theorem new_pages_longer(free: Nat → Nat, log, more: List<Ask>): new_pages(free, log) <= new_pages(free, more ++ log) {
     match more {
         Nil => le_refl(_),
-        Cons(a, more) with (ih) => le_trans(_, _, _, ih, new_pages_more(free, a, append(more, log)))
+        Cons(a, more) with (ih) => le_trans(_, _, _, ih, new_pages_more(free, a, more ++ log))
     }
 }
 

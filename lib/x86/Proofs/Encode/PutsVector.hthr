@@ -37,6 +37,7 @@ import x86::Syntax::Simd;
 import x86::Decode::Field::{ Field::floatScalar, Field::floatSource, Field::form, Field::imm8, Field::maskOperands, Field::maskReg, Field::mergeInto, Field::merged, Field::mmxMem, Field::mmxReg, Field::noEr, Field::orMmx, Field::packed, Field::scalar, Field::scalarSource, Field::unary, Field::unmasked, Field::vecDest, Field::vecMem, Field::vecSource, Field::vvvvMask };
 import x86::Decode::SimdField::{ SimdField::fromGprRounding, SimdField::neededMask, SimdField::scalarForm, SimdField::shifted, SimdField::shiftedUnmasked, SimdField::tileReg, SimdField::vvvvTile };
 import x86::Encode::Field::{ Field::encoding, Field::gprMem, Field::maskRm, Field::masking, Field::mergeMask, Field::rmGpr, Field::sae, Field::vecReg, Field::vecRm, Field::vectorGpr, Field::vvvvVec };
+import x86::Std::List::{ List::filter };
 
 namespace PutsVector {
     fn sourceSlots → Slots { Cons(Slots::Slot::broadcast, Slots::rmSlots) }
@@ -90,7 +91,7 @@ namespace Puts {
         }
     }
 
-    theorem floatSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], append(T, PutsVector::sourceSlots)) == true, k₂: PutsRule::fitMem([Cons(Slots::Slot::broadcast, Slots::memSlots)], append(T, PutsVector::sourceSlots)) == true, { x: FloatSource }): Puts<_>(append(T, PutsVector::sourceSlots), Field::floatSource(m), x, x86::Encode::Field::Field::floatSource(w, x)) {
+    theorem floatSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ PutsVector::sourceSlots) == true, k₂: PutsRule::fitMem([Cons(Slots::Slot::broadcast, Slots::memSlots)], T ++ PutsVector::sourceSlots) == true, { x: FloatSource }): Puts<_>(T ++ PutsVector::sourceSlots, Field::floatSource(m), x, x86::Encode::Field::Field::floatSource(w, x)) {
         match x {
             reg(rounding, _) => Steps::ifReg(Field::memOrBroadcast(FloatSource::mem, FloatSource::broadcast), Puts::next(_, last(rounding), Puts::next(_, Puts::vecRm, Steps::done)), k₁),
             mem(a1) => Steps::ifMem(_, Puts::one(Puts::whole(FloatSource::mem, FloatSource::broadcast, a1)), k₂),
@@ -98,14 +99,14 @@ namespace Puts {
         }
     }
 
-    theorem floatScalar({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], append(T, Slots::rmSlots)) == true, k₂: PutsRule::fitMem([Slots::memSlots], append(T, Slots::rmSlots)) == true, { x: FloatScalar }): Puts<_>(append(T, Slots::rmSlots), Field::floatScalar(m), x, x86::Encode::Field::Field::floatScalar(w, x)) {
+    theorem floatScalar({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots) == true, k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots) == true, { x: FloatScalar }): Puts<_>(T ++ Slots::rmSlots, Field::floatScalar(m), x, x86::Encode::Field::Field::floatScalar(w, x)) {
         match x {
             reg(rounding, _) => Steps::ifReg(_, Puts::next(_, last(rounding), Puts::next(_, Puts::vecRm, Steps::done)), k₁),
             mem(_) => Steps::ifMem(_, Puts::one(Puts::map(FloatScalar::mem, Puts::mem)), k₂)
         }
     }
 
-    theorem scalarSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], append(T, Slots::rmSlots)) == true, k₂: PutsRule::fitMem([Slots::memSlots], append(T, Slots::rmSlots)) == true, k₃: PutsRule::fit(Some(Encoding::legacy), [Slots::rmSlots], append(T, Slots::rmSlots)) == true, k₄: PutsRule::fit(Some(Encoding::vex), [Slots::rmSlots], append(T, Slots::rmSlots)) == true, k₅: PutsRule::fit(Some(Encoding::evex), [append(T, Slots::rmSlots)], append(T, Slots::rmSlots)) == true, { x: ScalarSource }): Puts<_>(append(T, Slots::rmSlots), Field::scalarSource(m), x, x86::Encode::Field::Field::scalarSource(w, x)) {
+    theorem scalarSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots) == true, k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots) == true, k₃: PutsRule::fit(Some(Encoding::legacy), [Slots::rmSlots], T ++ Slots::rmSlots) == true, k₄: PutsRule::fit(Some(Encoding::vex), [Slots::rmSlots], T ++ Slots::rmSlots) == true, k₅: PutsRule::fit(Some(Encoding::evex), [T ++ Slots::rmSlots], T ++ Slots::rmSlots) == true, { x: ScalarSource }): Puts<_>(T ++ Slots::rmSlots, Field::scalarSource(m), x, x86::Encode::Field::Field::scalarSource(w, x)) {
         match x {
             legacy(_) => Steps::legacy(_, _, Puts::next(_, vecMem, Steps::done), k₃),
             vex(_) => Steps::vex(_, _, Puts::next(_, vecMem, Steps::done), k₄),
@@ -183,7 +184,7 @@ namespace Puts {
     theorem maskOperands<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, { x: MaskOperands<α> }, last: (a: α) → Puts<_>(T, m, a, w(a)), k: PutsRule::fit(None, [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T)) == true): Puts<_>(PutsVector::packedSlots(T), Field::maskOperands(m), x, x86::Encode::Field::Field::maskOperands(w, x)) { Steps::to(Puts::next(_, Puts::length, Puts::next(_, Puts::mergeMask, Puts::next(_, maskReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, last(x.right), Steps::done))))), k) }
 
     // By hand.
-    theorem merged<α, β>({ T, D, S: Slots }, { m: DecodeM(α) }, w: α → Operands, { d: DecodeM(VReg) }, wd: VReg → Operands, { s: DecodeM(β) }, ws: β → Operands, mask: (a: α) → Puts<_>(T, m, a, w(a)), dst: (a1: VReg) → Puts<_>(D, d, a1, wd(a1)), src: (a2: β) → Puts<_>(S, s, a2, ws(a2)), k₁: PutsRule::fit(Some(Encoding::legacy), [D, S], append(append(Cons(Slots::Slot::vvvv, T), D), S)) == true, k₂: PutsRule::fit(Some(Encoding::vex), [D, [Slots::Slot::vvvv], S], append(append(Cons(Slots::Slot::vvvv, T), D), S)) == true, k₃: PutsRule::fit(Some(Encoding::evex), [T, D, [Slots::Slot::vvvv], S], append(append(Cons(Slots::Slot::vvvv, T), D), S)) == true, { x: Merged<α, β> }): Puts<_>(append(append(Cons(Slots::Slot::vvvv, T), D), S), Field::merged(m, d, s), x, x86::Encode::Field::Field::merged(w, wd, ws, x)) {
+    theorem merged<α, β>({ T, D, S: Slots }, { m: DecodeM(α) }, w: α → Operands, { d: DecodeM(VReg) }, wd: VReg → Operands, { s: DecodeM(β) }, ws: β → Operands, mask: (a: α) → Puts<_>(T, m, a, w(a)), dst: (a1: VReg) → Puts<_>(D, d, a1, wd(a1)), src: (a2: β) → Puts<_>(S, s, a2, ws(a2)), k₁: PutsRule::fit(Some(Encoding::legacy), [D, S], (Cons(Slots::Slot::vvvv, T) ++ D) ++ S) == true, k₂: PutsRule::fit(Some(Encoding::vex), [D, [Slots::Slot::vvvv], S], (Cons(Slots::Slot::vvvv, T) ++ D) ++ S) == true, k₃: PutsRule::fit(Some(Encoding::evex), [T, D, [Slots::Slot::vvvv], S], (Cons(Slots::Slot::vvvv, T) ++ D) ++ S) == true, { x: Merged<α, β> }): Puts<_>((Cons(Slots::Slot::vvvv, T) ++ D) ++ S, Field::merged(m, d, s), x, x86::Encode::Field::Field::merged(w, wd, ws, x)) {
         let vvvv = x86::Decode::Field::Field::vvvvVec;
         match x {
             legacy(dst1, src1) => Steps::legacy(_, _,
@@ -201,7 +202,7 @@ namespace Puts {
         }
     }
 
-    theorem mergeInto<α>({ m: DecodeM(α) }, w: α → Operands, { x: Merged<Unit, α> }, last: (a: α) → Puts<_>(Slots::rmSlots, m, a, w(a))): Puts<_>(append(Cons(Slots::Slot::vvvv, Slots::regSlots), Slots::rmSlots), Field::mergeInto(m), x, x86::Encode::Field::Field::mergeInto(w, x)) { merged(_, Field::vecReg, w, |_| Puts::pure(Refl()), |_| Puts::vecReg, last, Refl(), Refl(), Refl()) }
+    theorem mergeInto<α>({ m: DecodeM(α) }, w: α → Operands, { x: Merged<Unit, α> }, last: (a: α) → Puts<_>(Slots::rmSlots, m, a, w(a))): Puts<_>(Cons(Slots::Slot::vvvv, Slots::regSlots) ++ Slots::rmSlots, Field::mergeInto(m), x, x86::Encode::Field::Field::mergeInto(w, x)) { merged(_, Field::vecReg, w, |_| Puts::pure(Refl()), |_| Puts::vecReg, last, Refl(), Refl(), Refl()) }
 
     theorem orMmx<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], Cons(Slots::Slot::split, T)) == true, { x: OrMmx<α> }): Puts<_>(Cons(Slots::Slot::split, T), Field::orMmx(m), x, x86::Encode::Field::Field::orMmx(w, x)) {
         match x {
@@ -286,7 +287,7 @@ namespace Puts {
 }
 
 namespace Twin {
-    theorem floatSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Twin<_>(T, m, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], append(T, PutsVector::sourceSlots)) == true, k₂: PutsRule::fitMem([Cons(Slots::Slot::broadcast, Slots::memSlots)], append(T, PutsVector::sourceSlots)) == true, x: FloatSource): Twin<_>(append(T, PutsVector::sourceSlots), Field::floatSource(m), x86::Encode::Field::Field::floatSource(w, x)) {
+    theorem floatSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Twin<_>(T, m, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ PutsVector::sourceSlots) == true, k₂: PutsRule::fitMem([Cons(Slots::Slot::broadcast, Slots::memSlots)], T ++ PutsVector::sourceSlots) == true, x: FloatSource): Twin<_>(T ++ PutsVector::sourceSlots, Field::floatSource(m), x86::Encode::Field::Field::floatSource(w, x)) {
         match x {
             reg(rounding, _) => Twins::ifReg(Field::memOrBroadcast(FloatSource::mem, FloatSource::broadcast), Twin::next(_, last(rounding), rounding, |x1| Puts::still(_, Puts::vecRm, Refl(), |x2| Twins::done(FloatSource::reg(x1, x2)))), k₁),
             mem(a1) => Twins::ifMem(_, Twin::one(Twin::same(Puts::whole(FloatSource::mem, FloatSource::broadcast, a1), Refl())), k₂),
@@ -294,7 +295,7 @@ namespace Twin {
         }
     }
 
-    theorem floatScalar({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Twin<_>(T, m, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], append(T, Slots::rmSlots)) == true, k₂: PutsRule::fitMem([Slots::memSlots], append(T, Slots::rmSlots)) == true, x: FloatScalar): Twin<_>(append(T, Slots::rmSlots), Field::floatScalar(m), x86::Encode::Field::Field::floatScalar(w, x)) {
+    theorem floatScalar({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Twin<_>(T, m, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots) == true, k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots) == true, x: FloatScalar): Twin<_>(T ++ Slots::rmSlots, Field::floatScalar(m), x86::Encode::Field::Field::floatScalar(w, x)) {
         match x {
             reg(rounding, _) => Twins::ifReg(_, Twin::next(_, last(rounding), rounding, |x1| Puts::still(_, Puts::vecRm, Refl(), |x2| Twins::done(FloatScalar::reg(x1, x2)))), k₁),
             mem(_) => Twins::ifMem(_, Twin::one(Twin::same(Puts::map(FloatScalar::mem, Puts::mem), Refl())), k₂)

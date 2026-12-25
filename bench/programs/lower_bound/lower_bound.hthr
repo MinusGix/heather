@@ -1,7 +1,7 @@
 // The first place in a sorted list that isn't below `c`.
 import std::word;
 
-fn lower_bound(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= len(xs)) → u64 {
+fn lower_bound(xs: List<u32>, n: u64, c: u32, fits: n.toNat() <= xs.len()) → u64 {
     let mut lo = 0;
     let mut hi = n;
     while lo < hi {

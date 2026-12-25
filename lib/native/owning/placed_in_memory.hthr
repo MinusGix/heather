@@ -3,6 +3,7 @@
 // program with its parts in the order of the file, and what is known of the one holds for the other.
 // docs/native/push-to-memory.md, "One theorem for a whole program"
 import self::program_in_memory;
+import std::data::store::support::{ List::map };
 
 namespace Native {
     namespace Owning {
@@ -32,14 +33,14 @@ namespace Native {
                 }
             }
 
-            theorem program_of_both(xs, ys: List<Part>, f: Native::Routine): program_of(append(xs, ys))(f) == or_later(program_of(xs)(f), program_of(ys)(f)) {
+            theorem program_of_both(xs, ys: List<Part>, f: Native::Routine): program_of(xs ++ ys)(f) == or_later(program_of(xs)(f), program_of(ys)(f)) {
                 match xs {
                     Nil => Refl(),
                     Cons(x, rest) with (ih) => (mapped(|c: Option<Code(f.ways, Table::of_list(f.params))>| or_later(the_code(x, f), c), ih)).trans((later_twice(the_code(x, f), program_of(rest)(f), program_of(ys)(f))).symm)
                 }
             }
 
-            theorem at_the_end(x: Part, xs: List<Part>, own: own_names(Cons(x, xs)) == true, f: Native::Routine): program_of(Cons(x, xs))(f) == program_of(append(xs, [x]))(f) {
+            theorem at_the_end(x: Part, xs: List<Part>, own: own_names(Cons(x, xs)) == true, f: Native::Routine): program_of(Cons(x, xs))(f) == program_of(xs ++ [x])(f) {
                 let rest = program_of(xs)(f);
                 have there: or_later(the_code(x, f), rest) == or_later(rest, the_code(x, f)) = match e: same(x.f.name, f.name) {
                     true => {
@@ -72,9 +73,9 @@ namespace Native {
 
             fn start_of(m: Main_there) → Part { part_or(start_part(m), part(heap_mark::native)) }
 
-            fn news_of(C: Heap_code, G: Plans(), olds: List<Part>) → List<Part> { map(olds, new_of(C, G)) }
+            fn news_of(C: Heap_code, G: Plans(), olds: List<Part>) → List<Part> { olds.map(new_of(C, G)) }
 
-            fn file_parts(m: Main_there, G: Plans(), olds: List<Part>) → List<Part> { append(append(heap_for(m.uses), news_of(fixed_code_of(m.uses), G, olds)), [start_of(m)]) }
+            fn file_parts(m: Main_there, G: Plans(), olds: List<Part>) → List<Part> { (heap_for(m.uses) ++ news_of(fixed_code_of(m.uses), G, olds)) ++ [start_of(m)] }
 
             theorem news_are(C: Heap_code, G: Plans(), olds: List<Part>): all_new(C, G, olds) == true → new_parts(C, G, olds) == news_of(C, G, olds) {
                 match olds {
@@ -101,8 +102,8 @@ namespace Native {
                 let heap = heap_for(m.uses);
                 let a = and_both(all_new(C, G, olds), _, t.parts);
                 let own = (and_both(own_names(memory_parts(m, G, olds)), _, a.snd)).fst;
-                have is_: memory_parts(m, G, olds) == Cons(start_of(m), append(heap, news_of(C, G, olds))) = (mapped(|o: Option<Part>| append(with_it(o, heap), new_parts(C, G, olds)), start_is_there(m, t.start))).trans(mapped(|xs: List<Part>| Cons(start_of(m), append(heap, xs)), news_are(C, G, olds)(a.fst)));
-                (mapped(|xs: List<Part>| program_of(xs)(f), is_)).trans(at_the_end(start_of(m), append(heap, news_of(C, G, olds)), carry(|xs: List<Part>| own_names(xs) == true, _, _, is_, own), f))
+                have is_: memory_parts(m, G, olds) == Cons(start_of(m), heap ++ news_of(C, G, olds)) = (mapped(|o: Option<Part>| with_it(o, heap) ++ new_parts(C, G, olds), start_is_there(m, t.start))).trans(mapped(|xs: List<Part>| Cons(start_of(m), heap ++ xs), news_are(C, G, olds)(a.fst)));
+                (mapped(|xs: List<Part>| program_of(xs)(f), is_)).trans(at_the_end(start_of(m), heap ++ news_of(C, G, olds), carry(|xs: List<Part>| own_names(xs) == true, _, _, is_, own), f))
             }
 
             // # What Linux starts

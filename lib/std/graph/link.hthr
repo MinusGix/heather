@@ -150,7 +150,7 @@ fn List::Free<V: Compare>(f: List<Link<V>>) → Sort {
 
 // Without circles, an edge connects what nothing else does.
 namespace Link<V: Compare> {
-    fn without(f: List<Link<V>>, x, y: V) → List<Link<V>> { filter(f, λ e => ! e.joins(x, y)) }
+    fn without(f: List<Link<V>>, x, y: V) → List<Link<V>> { f.filter(λ e => ! e.joins(x, y)) }
 
     theorem keeps_without(f: List<Link<V>>, x, y: V): Keeps(without(f, x, y), f) { keeps_of(λ e m => label_mem(mem_filter(f, e, _, m))) }
 
@@ -161,7 +161,7 @@ namespace Link<V: Compare> {
                 let rest := without(t, x, y);
                 let keep := keeps_without(t, x, y);
                 if here: d.joins(x, y) {
-                    have less: without([d, ..t], x, y) = rest := by ground(without, filter, here);
+                    have less: without([d, ..t], x, y) = rest := by ground(without, List::filter, here);
                     rw(less) in same;
                     by ground(keep(x, y, same), d.joins_iff(x, y).mp(here), free.left)
                 } else {
@@ -170,7 +170,7 @@ namespace Link<V: Compare> {
                         Inl(is_d) => by ground(here, is_d, joined),
                         Inr(m) => m,
                     };
-                    have more: without([d, ..t], x, y) = [d, ..rest] := by ground(without, filter, here);
+                    have more: without([d, ..t], x, y) = [d, ..rest] := by ground(without, List::filter, here);
                     rw(more) in same;
                     by ground(label_cons(d, rest, x, y).mp(same), ih(free.right, ⟨e, there, joined⟩), label_mem(there), e.joins_iff(x, y).mp(joined), keep(x, d.a), keep(y, d.b), keep(x, d.b), keep(y, d.a), free.left)
                 }
@@ -200,7 +200,7 @@ namespace Link<V: Compare> {
 }
 
 // Each edge without a circle makes one part of two. `s.image(f.label)` has one node of each part.
-theorem Link::count_parts<V: Compare>(f: List<Link<V>>, s: FinSet<V>): f.Free() → Link::Within(f, s) → len(f) + s.image(f.label).size() = s.size() {
+theorem Link::count_parts<V: Compare>(f: List<Link<V>>, s: FinSet<V>): f.Free() → Link::Within(f, s) → f.len() + s.image(f.label).size() = s.size() {
     match f {
         Nil => λ _ _ => FinSet::size_image(s, λ x => x, λ _ _ _ _ e => e),
         Cons(e, t) with (ih) => λ free within => {
@@ -233,7 +233,7 @@ theorem Link::count_parts<V: Compare>(f: List<Link<V>>, s: FinSet<V>): f.Free() 
             have size := FinSet::size_diff(one);
             have before := ih(free.right, λ d m => within(d, Inr(m)));
             have single: FinSet::of([b]).size() = 1 := Refl();
-            have longer: len([e, ..t]) = Succ(len(t)) := Refl();
+            have longer: [e, ..t].len() = Succ(t.len()) := Refl();
             by omega
         }
     }

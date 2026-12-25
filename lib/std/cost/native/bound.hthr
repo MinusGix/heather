@@ -406,14 +406,14 @@ namespace Native {
     }
 
     // ## Whichever way it ends
-    theorem way_below(outs: Ways()): ∀ x: Left(outs), way(outs)(x) < len(outs) {
+    theorem way_below(outs: Ways()): ∀ x: Left(outs), way(outs)(x) < outs.len() {
         match outs {
             Nil => λ x => match x {},
             Cons(us, rest) with (ih) => λ(x: Or<Vals(us), Left(rest)>) => match x {
-                Inl(_) => (by omega: 0 < Succ(len(rest))),
+                Inl(_) => (by omega: 0 < Succ(rest.len())),
                 Inr(y) => {
                     let below := ih(y);
-                    (by omega: Succ(way(rest)(y)) < Succ(len(rest)))
+                    (by omega: Succ(way(rest)(y)) < Succ(rest.len()))
                 },
             },
         }
@@ -435,8 +435,8 @@ namespace Native {
     theorem within(p: Prices, { D: Does() }, clock: Clock(D), { outs: Ways() }, { ts: Scope() }, { c: Code(outs, ts) }, { e: Env(ts) }, { r: Left(outs) }, h: Goes(D, outs, ts, c)(e, r), m: Said(outs, ts, c)(End), so: Ensures(D, clock, outs, ts, c)(End, m, e, λ _ => Unit)):
         time(p, D, clock, outs, ts, c)(e, r, h) <= dearest_way(p, outs, ts, c)(m)
     {
-        have all: AtMost(loops_amount(outs, ts, c, End, m), time(p, D, clock, outs, ts, c)(e, r, h), dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs))) := at_most_dearest(loops_amount(outs, ts, c, End, m), dearer_right(outs, ts, c, End, m), dearest(p, outs, ts, c), _, way(outs)(r), _, (ensured(p, D, clock, outs, ts, c)(End, m, e, _, r, h, so)).right, way_below(outs)(r));
-        match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), len(outs)) generalizing (all) {
+        have all: AtMost(loops_amount(outs, ts, c, End, m), time(p, D, clock, outs, ts, c)(e, r, h), dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len())) := at_most_dearest(loops_amount(outs, ts, c, End, m), dearer_right(outs, ts, c, End, m), dearest(p, outs, ts, c), _, way(outs)(r), _, (ensured(p, D, clock, outs, ts, c)(End, m, e, _, r, h, so)).right, way_below(outs)(r));
+        match dearest_of(dearer_loops(outs, ts, c), dearest(p, outs, ts, c), outs.len()) generalizing (all) {
             None => match all {},
             Some(x) => {
                 rw(total_amount);

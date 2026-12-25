@@ -41,6 +41,8 @@ import x86::Std::Option;
 import x86::Exec::Paging::{ Tlb::setDirty };
 import x86::Machine::Processor::{ Processor::changeTlb };
 import x86::Machine::Shootdown::{ Machine::shootdown, Machine::splitShootdown };
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::take };
 
 // An answer for each kind of request.
 record Oracle {
@@ -126,7 +128,7 @@ namespace Interp {
     fn propagate<π>(inst eqπ: DecidableEq<π>, p: Profile, m: Memory<π>, i: Agent<π>, k: Nat) → Option<Memory<π>> {
         let q = Table::get(m.buffer, i);
         let e <- List::get_opt(q, k);
-        Paging::guardThen(List::all(List::take(k, q), BufferEntry::passes(p, e)), Memory::setBuffer(Memory::land(m, Agent::isProcessor(i), BufferEntry::bytes(e)), i, append(List::take(k, q), List::drop(k + 1, q))))
+        Paging::guardThen(List::all(List::take(k, q), BufferEntry::passes(p, e)), Memory::setBuffer(Memory::land(m, Agent::isProcessor(i), BufferEntry::bytes(e)), i, List::take(k, q) ++ List::drop(k + 1, q)))
     }
 
     fn repeatStore<π>(p: Profile, m: Memory<π>, i: Agent<π>, k: Nat) → Option<Memory<π>> {
@@ -250,7 +252,7 @@ namespace Interp {
                 let y <- answeredEarly(x, c.status);
                 Option::pure((ProcessorEvent::early(y.fst), c with { status = y.snd, readAhead = Some(ReadAhead::pop(x)) }))
             },
-            evict(k) => Paging::guardThen(blt(k, List::length(c.tlb)), (ProcessorEvent::evict, c with { tlb = append(List::take(k, c.tlb), List::drop(k + 1, c.tlb)) })),
+            evict(k) => Paging::guardThen(blt(k, List::length(c.tlb)), (ProcessorEvent::evict, c with { tlb = List::take(k, c.tlb) ++ List::drop(k + 1, c.tlb) })),
             guestWalk(entry, a) => {
                 let y <- GuestTlb::fill(p, cpu, Regs::paging(c.regs), c.guestTlb, entry, a);
                 Paging::guardThen(Virt::inGuest(c.regs.virt), (ProcessorEvent::speculative(y.fst), c with { guestTlb = y.snd }))
@@ -294,7 +296,7 @@ namespace Interp {
             platform(q, a) => { Option::pure(s with { platform = (<- servePlatform(cfg, s.platform, i, q, a)) }) },
             receive(m) => {
                 let sent = s.platform.inFlight;
-                Paging::guardThen(beq(List::get_opt(sent, k), Some((i, m))) && Platform::mayArrive(cfg, List::take(k, sent), i, m), s with { platform = s.platform with { inFlight = append(List::take(k, sent), List::drop(k + 1, sent)) } })
+                Paging::guardThen(beq(List::get_opt(sent, k), Some((i, m))) && Platform::mayArrive(cfg, List::take(k, sent), i, m), s with { platform = s.platform with { inFlight = List::take(k, sent) ++ List::drop(k + 1, sent) } })
             }
         }
     }
@@ -324,17 +326,17 @@ namespace Interp {
             shootdown(k, keepCode) => {
                 let x <- List::get_opt(s.platform.shootdowns, k);
                 let m <- shootdownPrefetch(cfg, s, x.target, keepCode);
-                let rest = append(List::take(k, s.platform.shootdowns), List::drop(k + 1, s.platform.shootdowns));
+                let rest = List::take(k, s.platform.shootdowns) ++ List::drop(k + 1, s.platform.shootdowns);
                 Paging::guardThen((! Status::asking(Table::get(s.processors, x.target).status)) && shootdownOrdered(cfg, s, x, x.issuer) && shootdownOrdered(cfg, s, x, x.target), (Label::shootdown(x), Machine::shootdown(s with { mem = m }, x, rest)))
             },
             skipShootdown(k) => {
                 let x <- List::get_opt(s.platform.shootdowns, k);
-                let rest = append(List::take(k, s.platform.shootdowns), List::drop(k + 1, s.platform.shootdowns));
+                let rest = List::take(k, s.platform.shootdowns) ++ List::drop(k + 1, s.platform.shootdowns);
                 Paging::guardThen(Profile::allows(cfg.profile, Processor::skippedUnder(Table::get(s.processors, x.target), x.request)) && Processor::bystander(Table::get(s.processors, x.target), x) && shootdownOrdered(cfg, s, x, x.issuer), (Label::shootdown(x), s with { platform = s.platform with { shootdowns = rest } }))
             },
             splitShootdown(k) => {
                 let x <- List::get_opt(s.platform.shootdowns, k);
-                let rest = append(List::take(k, s.platform.shootdowns), List::drop(k + 1, s.platform.shootdowns));
+                let rest = List::take(k, s.platform.shootdowns) ++ List::drop(k + 1, s.platform.shootdowns);
                 Paging::guardThen(Profile::allows(cfg.profile, Choice::invlpgbSplits) && (! x.expired) && shootdownOrdered(cfg, s, x, x.issuer), (Label::shootdown(x), Machine::splitShootdown(s, x, rest)))
             }
         }

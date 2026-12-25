@@ -93,7 +93,7 @@ theorem most_less({ log, less: List<Ask> }, f: Fewer(log, less), c: Nat): most(l
 // From the same heap, with `free(c)` blocks of class `c` to be had without a new page.
 theorem pages_less(free: Nat → Nat, { log, less: List<Ask> }, f: Fewer(log, less)): new_pages(free, less) <= new_pages(free, log) { sum_least(17, _, _, λ c h => more_pages(c, h, less_left(most_less(f, c)))) }
 
-theorem both_more({ log, less: List<Ask> }, more: List<Ask>, f: Fewer(log, less)): Fewer(append(more, log), append(more, less)) {
+theorem both_more({ log, less: List<Ask> }, more: List<Ask>, f: Fewer(log, less)): Fewer(more ++ log, more ++ less) {
     match more {
         Nil => f,
         Cons(a, _) with (ih) => Fewer::both(_, _, a, ih)

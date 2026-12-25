@@ -27,7 +27,7 @@ namespace Elf {
     fn lines<A>(each: List<List<A>>) → List<A> {
         match each {
             Nil => Nil,
-            Cons(line, _) with (more) => append(line, more)
+            Cons(line, _) with (more) => line ++ more
         }
     }
 
