@@ -434,6 +434,17 @@ impl Reader<'_, '_, '_> {
             let (Some(n), Some(w)) = (self.literal(args[0])?, w) else { return Err(err("`read`: a rule's lanes aren't fixed")) };
             return Ok(Ty::Lanes(n, w))
         }
+        if id == self.t.id("Ty::owning") {
+            // `Kind::block(Item::word(n))`.
+            let kind = self.t.whnf(args[0])?;
+            let (kind, items) = self.t.el.a.head_args(kind);
+            if let (N::Global(kind, _), [item]) = (kind, &items[..]) && kind == self.t.id("Owning::Kind::block") {
+                let item = self.t.whnf(*item)?;
+                let (_, bits) = self.t.el.a.head_args(item);
+                if let [n] = bits[..] && let Some(w) = self.width(n)? { return Ok(Ty::Block(w)) }
+            }
+            return Err(err("`read`: a rule's block isn't one of words"))
+        }
         let w = self.t.call("bits", &args)?;
         let Some(w) = self.width(w)? else { return Err(err("`read`: a rule's width isn't fixed")) };
         Ok(if id == self.t.id("Ty::word") { Ty::Word(w) } else { Ty::Buffer(w) })

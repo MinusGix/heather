@@ -1,0 +1,63 @@
+// `Block<A>` of the library in the code: one value of the type `Owning::block_ty`, and an operation for each function on it.
+// The reader finds these rules as it does those in `forms`.
+import std::word;
+import std::num;
+import std::memory::lists;
+import std::memory::block;
+import self::table;
+import self::value;
+import self::op;
+import self::owning::op;
+import self::read;
+import self::sums;
+
+namespace Native {
+    namespace Form {
+        namespace block {
+            theorem same_few({ a, b: BitVec(64) }, { m, n: ℕ }, p: a.toNat() = m, q: b.toNat() = n, few: m + n < pow(2, 64)): a.toNat() + b.toNat() < pow(2, 64) { by omega }
+
+            theorem same_sum({ a, b: BitVec(64) }, { m, n: ℕ }, p: a.toNat() = m, q: b.toNat() = n): a.toNat() + b.toNat() = m + n { by omega }
+
+            theorem take(w: Width, a, b: BitVec(64), m, n: ℕ, p: a.toNat() = m, q: b.toNat() = n, few: m + n < pow(2, 64)): Computes(Op::owning(Owning::Op::take_block(w)), (a, (b, ())), new_places<BitVec(bits(w))>(m, n, few)) { (same_few(p, q, few), mapped(λ(n: ℕ) => replicate(n, (None: Option<BitVec(bits(w))>)), same_sum(p, q))) }
+
+            theorem count(w: Width, xs: List<Option<BitVec(bits(w))>>, h: small(Owning::block_ty(w))(xs)): Computes(Op::owning(Owning::Op::size_of_block(w)), (xs, ()), BitVec::ofNat(len(xs), n := 64)) { ((), Refl()) }
+
+            theorem length(w: Width, xs: List<Option<BitVec(bits(w))>>, h: small(Owning::block_ty(w))(xs)): BitVec::toNat(BitVec::ofNat(len(xs), n := 64)) = len(xs) { BitVec::toNat_ofNat(64, len(xs), h) }
+
+            theorem at_is<A>(xs: List<Option<A>>, i: ℕ): Owning::place_at(xs, i) = xs.slot(i) {
+                rw(Owning::place_at, List::slot);
+                match nth(xs, i) {
+                    None => Refl(),
+                    Some(_) => Refl()
+                }
+            }
+
+            theorem there({ k: ℕ }, o: Option<BitVec(k)>, h: Bool::IsTrue(o.is_some())): Option::IsSome(o) ∧ Owning::or_zero(o) = Option::get(o, h) {
+                match o generalizing (h) {
+                    None => false_elim(h),
+                    Some(_) => ⟨(), Refl()⟩,
+                }
+            }
+
+            theorem get(w: Width, xs: List<Option<BitVec(bits(w))>>, i: BitVec(64), n: ℕ, h: (xs.slot(n)).is_some() = true, p: i.toNat() = n): Computes(Op::owning(Owning::Op::read_block(w)), (xs, (i, ())), place_get(xs, n, h)) {
+                have ⟨some, is⟩ := there(xs.slot(n), Bool::is_true_of_eq(_, h));
+                have here: Owning::place_at(xs, i.toNat()) = xs.slot(n) := (mapped(λ(n: ℕ) => Owning::place_at(xs, n), p)).trans(at_is(xs, n));
+                (eq_subst_l(λ(o: Option<BitVec(bits(w))>) => Option::IsSome(o), here.symm, some), (mapped(λ(o: Option<BitVec(bits(w))>) => Owning::or_zero(o), here)).trans(is))
+            }
+
+            theorem low_word({ i: BitVec(64) }, { n, m: ℕ }, p: i.toNat() = n, low: n < m): i.toNat() < m { by omega }
+
+            theorem put(w: Width, xs: List<Option<BitVec(bits(w))>>, i: BitVec(64), x: BitVec(bits(w)), n: ℕ, low: n < len(xs), p: i.toNat() = n): Computes(Op::owning(Owning::Op::write_block(w)), (xs, (i, (x, ()))), place_put(xs, n, x, low)) { (low_word(p, low), mapped(λ(n: ℕ) => replace(xs, n, Some(x)), p)) }
+        }
+    }
+}
+
+register native Native::Form::block::take;
+
+register native Native::Form::block::count;
+
+register native Native::Form::block::length;
+
+register native Native::Form::block::get;
+
+register native Native::Form::block::put;

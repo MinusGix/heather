@@ -8,7 +8,9 @@ use super::*;
 /// The library's names, by the module that declares them.
 const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
-    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
+    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "Ty::owning", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
+    ("native::owning::things", &["Owning::Kind::block"]),
+    ("native::owning::op", &["Owning::block_ty"]),
     ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk", "Lent::memory"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
     ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::lanes", "LaneOp::gather_lanes", "gives"]),
@@ -88,7 +90,8 @@ pub(super) struct Exp { pub head: Src, pub args: Vec<Src> }
 pub(super) struct Fun { pub f: Local, pub level: usize }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Thing(Lent), Lanes(u64, Width), Answers(u64) }
+/// A `Block` is memory of one's own: a list of places, of which each has a word or nobody has written it yet.
+pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Block(Width), Thing(Lent), Lanes(u64, Width), Answers(u64) }
 /// Something of the outside world that a program is lent. It takes no register, and its type
 /// says which one it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -533,6 +536,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             Ty::Bit => self.global("Ty::bit"),
             Ty::Word(w) => { let w = self.width(w)?; self.call("Ty::word", &[w]) }
             Ty::Buffer(w) => { let w = self.width(w)?; self.call("Ty::buffer", &[w]) }
+            Ty::Block(w) => { let w = self.width(w)?; self.call("Owning::block_ty", &[w]) }
             Ty::Thing(k) => { let k = self.global(match k { Lent::Output => "Lent::output", Lent::Errors => "Lent::errors", Lent::Input => "Lent::input", Lent::Disk => "Lent::disk", Lent::Memory => "Lent::memory" })?; self.call("Ty::thing", &[k]) }
             Ty::Lanes(n, w) => {
                 let (n, w) = (self.number(n as usize)?, self.width(w)?);

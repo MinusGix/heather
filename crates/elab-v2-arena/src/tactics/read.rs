@@ -110,6 +110,7 @@ struct Reader<'e, 'a, 'b> {
     /// How many values are being read, each for the one before it.
     deep: usize,
     boolean: u32,
+    option: u32,
     list: u32,
     word: u32,
     lanes: u32,
@@ -168,14 +169,14 @@ impl Elab<'_, '_> {
 impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Terms::new(el, d)?;
-        let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
+        let (boolean, option, list, word, to_nat) = (t.known("Bool")?, t.known("Option")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
         let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input),
             ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, space, thing, no_case };
+            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, option, list, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -249,7 +250,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(if id == self.boolean { Some(Ty::Bit) }
         else if id == self.word { self.width(args[0])?.map(Ty::Word) }
         else if id == self.list {
-            match self.machine(args[0])? { Some(Ty::Word(w)) => Some(Ty::Buffer(w)), _ => None }
+            match self.machine(args[0])? { Some(Ty::Word(w)) => Some(Ty::Buffer(w)), Some(_) => None, None => self.places(args[0])?.map(Ty::Block) }
         } else if id == self.lanes {
             // They fill one vector register or more.
             match (self.machine(args[0])?, self.literal(args[1])?) {
@@ -258,6 +259,15 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 _ => None,
             }
         } else if self.space == Some(id) { Some(Ty::Thing(Lent::Memory)) } else { None })
+    }
+
+    /// The width of the words, if this is what one place of a block has: a word, or nobody has written it.
+    fn places(&mut self, item: Local) -> Result<Option<Width>> {
+        let item = self.t.whnf(item)?;
+        let (head, args) = self.t.el.a.head_args(item);
+        let (N::Global(id, _), [of]) = (head, &args[..]) else { return Ok(None) };
+        if id != self.option { return Ok(None) }
+        Ok(match self.machine(*of)? { Some(Ty::Word(w)) => Some(w), _ => None })
     }
 
     fn width(&mut self, n: Local) -> Result<Option<Width>> {
@@ -405,8 +415,39 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn key(&mut self, x: Local) -> Result<Key> {
         if let N::Var(i) = self.t.el.a.get(x) { return Ok(Key::Var(self.t.level() - 1 - i as usize)) }
         // The parameters of a field's type can have names of their own.
-        let x = if self.is_path(x) { self.t.written(x, &mut HashMap::default())? } else { x };
+        let x = if self.is_path(x) { let x = self.path(x)?; self.t.written(x, &mut HashMap::default())? } else { x };
         Ok(Key::Fun(self.t.name(x)?))
+    }
+
+    /// A field of a field … of a variable, with one spelling for the types that it mentions: a field of a
+    /// `Block<u64>` is one of a `Block<BitVec(64)>`.
+    fn path(&mut self, x: Local) -> Result<Local> {
+        match self.t.el.a.get(x) {
+            N::Fst(y) => { let y = self.path(y)?; self.t.put(N::Fst(y)) }
+            N::Snd(y) => { let y = self.path(y)?; self.t.put(N::Snd(y)) }
+            N::App(_, y) => {
+                let (head, mut args) = self.t.el.a.head_args(x);
+                args.pop();
+                for of in &mut args { *of = self.without_names(*of)?; }
+                args.push(self.path(y)?);
+                let head = self.t.put(head)?;
+                self.t.apply(head, &args)
+            }
+            _ => Ok(x),
+        }
+    }
+
+    /// A type without the names that stand for one, such as `u64`.
+    fn without_names(&mut self, x: Local) -> Result<Local> {
+        let (N::Global(id, ls), mut args) = self.t.el.a.head_args(x) else { return Ok(x) };
+        if args.is_empty() {
+            let y = self.t.el.a.unfold(self.t.el.module, x)?;
+            let y = self.t.copy(y)?;
+            return if y == x { Ok(x) } else { self.without_names(y) }
+        }
+        for a in &mut args { *a = self.without_names(*a)?; }
+        let head = self.t.put(N::Global(id, ls))?;
+        self.t.apply(head, &args)
     }
 
     fn held(&mut self, key: Key) -> Result<Local> {
@@ -507,8 +548,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn constant(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Option<Held>> {
         if e.args.iter().chain([&e.head]).any(|s| self.t.is_open(s)) { return Ok(None) }
         let Some(t) = self.machine(ty)? else { return Ok(None) };
-        // Lanes come from a word or a buffer, which can be the constant.
-        if t.has_lanes() { return Ok(None) }
+        // Lanes come from a word or a buffer, which can be the constant. And a block isn't there before somebody takes it.
+        if t.has_lanes() || matches!(t, Ty::Block(_)) { return Ok(None) }
         let x = self.t.whole(e)?;
         if !self.t.el.a.is_closed(x) { return Ok(None) }
         let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
@@ -545,6 +586,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
             Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
+            Ty::Block(_) => return self.refuse(x, "a block of places has to be taken with `Block::new`"),
             Ty::Lanes(..) | Ty::Answers(_) => unreachable!("lanes that are written out have an operation of their own"),
         };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
