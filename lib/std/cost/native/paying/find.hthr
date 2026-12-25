@@ -18,7 +18,7 @@ import self::walk;
 import std::core;
 import std::core::loop;
 import std::cost::native::formula;
-import std::cost::native::function;
+import std::cost::native::claim;
 import std::cost::native::notes;
 import std::cost::native::time;
 import std::data::list::list;

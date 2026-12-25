@@ -1,0 +1,214 @@
+// What a theorem about the time of a function says, and what its proof is made of.
+//
+//     theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
+//
+// says: whatever `xs`, `c` and `n` are, every run of the code of `lower_bound` takes at most
+// this many operations. The bound is a function of the same arguments as `lower_bound`. The
+// last one is the proof that `n` isn't larger than the list.
+//
+// Heather finds most bounds by itself (function.hthr). For `lower_bound` it doesn't, and one gives an `Account` for
+// these arguments, with what is left of each loop. [examples.hthr](examples.hthr) has it.
+//
+// `time_le` is about the code as the compiler reads it, before the optimizer. `code_time_le` is
+// about any code for the same function, such as what the optimizer makes of it
+// ([optimized.hthr](optimized.hthr)).
+import self::bill;
+import self::bound;
+import self::loops;
+import self::time;
+import std::core;
+import std::core::loop;
+import std::num;
+import std::num::facts;
+import std::word;
+import native::table;
+import native::value;
+import native::scope;
+import native::op::{ Native::Op };
+import native::code;
+import native::program;
+import native::read;
+import native::native;
+
+namespace Native {
+    fn Body(f: Routine) → Sort { Code(f.ways, Table::of_list(f.params)) }
+
+    // An `R` for each choice of arguments.
+    fn For({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways), R: Sort) → Sort {
+        match how {
+            takes(T, _, _, _, _, _, _) with (rest) => ∀ x: T, rest(x),
+            knows(T, _, _, _, _) with (rest) => ∀ x: T, rest(x),
+            gives(_, _, _) => R,
+        }
+    }
+
+    fn Bound({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)) → Sort { For(how, ℕ) }
+
+    fn Each.[u](
+        { A: Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        how: Passing(A, ps, ways),
+    ) → Bound(how) → (Vals(ps) → ℕ → Sort(u)) → Sort(u) {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) =>
+                λ most K => ∀ x: T, small_all(us)(put(x)) → rest(x)(most(x), λ v n => K(joined(us, ps)(put(x), v), n)),
+            knows(T, _, _, _, _) with (rest) => λ most K => ∀ x: T, rest(x)(most(x), K),
+            gives(_, _, _) => λ most K => K((), most),
+        }
+    }
+
+    // However this code gets from these arguments to an end, it takes no longer than this.
+    fn Takes(p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) → Sort(1) {
+        ∀ D: Does, ∀ clock: Clock(D), ∀ r: Left(f.ways), ∀ h: Goes(D, f.ways, _, c)(start(f.params, v), r), time(p, D, clock, f.ways, _, c)(start(f.params, v), r, h) <= most
+    }
+
+    // `c` is any code that computes `f`, so it can be what the optimizer makes of it.
+    fn NativeCode::code_time_le(
+        { A: Sort },
+        { f: A },
+        n: NativeCode(A, f),
+        p: Prices,
+        c: Body(n.routine),
+        most: Bound(n.how),
+    ) → Sort(1) {
+        Each(n.how)(most, Takes(p, n.routine, c))
+    }
+
+    fn NativeCode::time_le({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, most: Bound(n.how)) → Sort(1) {
+        n.code_time_le(p, n.code, most)
+    }
+
+    // ## To prove it
+
+    // What one says of the loops for these arguments, that it is so, and that the bound follows.
+    struct Account(p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ) {
+        says: Said(f.ways, Table::of_list(f.params), c)(End),
+        holds: ∀ D: Does, ∀ clock: Clock(D), Ensures(D, clock, f.ways, Table::of_list(f.params), c)(End, says, start(f.params, v), λ _ => Unit),
+        bound: dearest_way(p, f.ways, Table::of_list(f.params), c)(says) <= most,
+    }
+
+    theorem account_right(
+        { p: Prices }, { f: Routine }, { c: Body(f) }, { v: Vals(f.params) }, { most: ℕ },
+        a: Account(p, f, c, v, most),
+    ): Takes(p, f, c, v, most) {
+        λ D clock r h => le_trans(_, _, _, within(p, clock, h, a.says, a.holds(D, clock)), a.bound)
+    }
+
+    theorem each_from.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        ∀ most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(u), ∀ L: Vals(ps) → ℕ → Sort(w), (∀ v: Vals(ps), ∀ n: ℕ, K(v, n) → L(v, n)) → Each(how)(most, K) → Each(how)(most, L)
+    {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) => λ most K L f h x small => {
+                let all := λ(v: Vals(ps)) => joined(us, ps)(put(x), v);
+                rest(x)(most(x), λ v => K(all(v)), λ v => L(all(v)), λ v => f(all(v)), h(x, small))
+            },
+            knows(T, _, _, _, _) with (rest) => λ most K L f h x => rest(x)(most(x), K, L, f, h(x)),
+            gives(_, _, _) => λ most K L f h => f((), most, h),
+        }
+    }
+
+    theorem NativeCode::code_time_by(
+        { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) },
+        account: Each(n.how)(most, Account(p, n.routine, c)),
+    ): n.code_time_le(p, c, most) {
+        each_from(n.how)(most, _, _, λ v b a => account_right(a), account)
+    }
+
+    theorem NativeCode::time_by(
+        { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) },
+        account: Each(n.how)(most, Account(p, n.routine, n.code)),
+    ): n.time_le(p, most) {
+        n.code_time_by(account)
+    }
+
+    // ## A bound that is easier to say
+
+    // For all arguments, `less` is at most `most`.
+    fn Smaller(
+        { A: Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        how: Passing(A, ps, ways),
+    ) → Bound(how) → Bound(how) → Sort {
+        match how {
+            takes(T, _, _, _, _, _, _) with (rest) => λ less most => ∀ x: T, rest(x)(less(x), most(x)),
+            knows(T, _, _, _, _) with (rest) => λ less most => ∀ x: T, rest(x)(less(x), most(x)),
+            gives(_, _, _) => λ less most => less <= most,
+        }
+    }
+
+    theorem each_smaller({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        ∀ less, most: Bound(how), ∀ K: Vals(ps) → ℕ → Sort(1), (∀ v: Vals(ps), ∀ m, n: ℕ, m <= n → K(v, m) → K(v, n)) → Smaller(how)(less, most) → Each(how)(less, K) → Each(how)(most, K)
+    {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) =>
+                λ less most K up le h x small => rest(x)(less(x), most(x), λ v => K(joined(us, ps)(put(x), v)), λ v => up(joined(us, ps)(put(x), v)), le(x), h(x, small)),
+            knows(T, _, _, _, _) with (rest) =>
+                λ less most K up le h x => rest(x)(less(x), most(x), K, up, le(x), h(x)),
+            gives(_, _, _) => λ less most K up le h => up((), less, most, le, h),
+        }
+    }
+
+    theorem NativeCode::time_at_most(
+        { A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { less, most: Bound(n.how) },
+        h: n.time_le(p, less),
+        le: Smaller(n.how)(less, most),
+    ): n.time_le(p, most) {
+        each_smaller(n.how)(less, most, _, λ v m k le fits D clock r run => le_trans(_, _, _, fits(D, clock, r, run), le), le, h)
+    }
+
+    // ## A bound that is worked out
+
+    // It is a number for all arguments, and here it is a function of them.
+    fn for_all(
+        { A: Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        how: Passing(A, ps, ways),
+        { R: Sort },
+    ) → (Vals(ps) → R) → For(how, R) {
+        match how {
+            takes(_, us, put, _, ps, _, _) with (rest) => λ g x => rest(x)(λ v => g(joined(us, ps)(put(x), v))),
+            knows(_, _, _, _, _) with (rest) => λ g x => rest(x)(g),
+            gives(_, _, _) => λ g => g(()),
+        }
+    }
+
+    fn some_for(
+        { A: Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        how: Passing(A, ps, ways),
+        { R: Sort },
+    ) → For(how, R) → For(how, Option<R>) {
+        match how {
+            takes(_, _, _, _, _, _, _) with (rest) => λ g x => rest(x)(g(x)),
+            knows(_, _, _, _, _) with (rest) => λ g x => rest(x)(g(x)),
+            gives(_, _, _) => λ n => Some(n),
+        }
+    }
+
+    theorem each_is({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        ∀ g: Vals(ps) → Option<ℕ>, ∀ most: Bound(how), for_all(how)(g) = some_for(how)(most) → Each(how)(most, λ v n => g(v) = Some(n))
+    {
+        match how {
+            takes(T, us, put, _, ps, _, _) with (rest) =>
+                λ g most same x _ => rest(x)(λ v => g(joined(us, ps)(put(x), v)), most(x), mapped(λ f => f(x), same)),
+            knows(T, _, _, _, _) with (rest) => λ g most same x => rest(x)(g, most(x), mapped(λ f => f(x), same)),
+            gives(_, _, _) => λ g most same => same,
+        }
+    }
+
+    // ## Counting up
+
+    // `n - i` is how many rounds are left of a loop that counts `i` up to `n`. The difference is
+    // one of natural numbers: that of two words is large where `i` starts above `n`.
+    theorem up_starts(i, n: u64): n.toNat() - i.toNat() <= n.toNat() { by omega }
+
+    theorem up_goes_on(i, n: u64, below: i < n): n.toNat() - (i + 1).toNat() < n.toNat() - i.toNat() { by omega }
+
+    // What the code tests is a bit.
+    // workaround: [[omega-closes-arbitrary-goal-by-contradiction]]. `up_goes_on` could take the bit.
+    theorem is_below({ a, b: u64 }, on: a.unsigned_lt_bit(b)): a < b { le_of_leb(_, _, on) }
+}

@@ -63,6 +63,102 @@ namespace Offsets {
         BitVec::toNat_inj(_, _, is)
     }
 
+    // The same, byte by byte.
+    theorem no_slack_bytes(
+        p, q: u64, n: ℕ,
+        some: 0 < n, small: n < pow(2, 60),
+        first: (p - q).toNat() < n,
+        last: ((p + BitVec::ofNat(past(n, 1))) - q).toNat() < n,
+    ): p = q {
+        have is_last := past_is(n, 1, by omega);
+        have k_is := of_small(past(n, 1), by omega);
+        have is: p.toNat() = q.toNat() := by omega;
+        BitVec::toNat_inj(_, _, is)
+    }
+
+    // Item `i` of `b` bytes and the `n` items from `j` on have a byte in common.
+    theorem run_index(
+        b, i, j, n, x: ℕ,
+        low: b * i <= x,
+        high: x < b * i + b,
+        from: b * j <= x,
+        to: x < b * j + b * n,
+    ): j <= i ∧ i < j + n {
+        have later: ∀ u, v: ℕ, u < v → b * u + b <= b * v := λ u v h => {
+            have one: b * Succ(u) <= b * v := mul_le_mono_l(b, Succ(u), v, h);
+            have two: b * Succ(u) = b + b * u := mul_succ(b, u);
+            by omega
+        };
+        have both: b * (j + n) = b * j + b * n := mul_add_distr(b, j, n);
+        ⟨
+            match lt_or_ge(i, j) {
+                Inl(h) => {
+                    have far := later(i, j, h);
+                    false_elim((by omega: Empty))
+                },
+                Inr(h) => h,
+            },
+            match lt_or_ge(i, j + n) {
+                Inl(h) => h,
+                Inr(h) => {
+                    have far: b * (j + n) <= b * i := mul_le_mono_l(b, j + n, i, h);
+                    false_elim((by omega: Empty))
+                },
+            },
+        ⟩
+    }
+
+    theorem one_more_item(b, i, n: ℕ, low: i < n): b * i + b <= b * n {
+        have one: b * Succ(i) <= b * n := mul_le_mono_l(b, Succ(i), n, low);
+        have two: b * Succ(i) = b + b * i := mul_succ(b, i);
+        by omega
+    }
+
+    // The last byte of the last item.
+    theorem last_byte(b, n: ℕ, some: 0 < n, wide: 0 < b):
+        b * past(n, 1) + past(b, 1) = past(b * n, 1) ∧ past(b, 1) < b ∧ past(n, 1) < n ∧ 0 < b * n
+    {
+        have n_is := past_is(n, 1, by omega);
+        have b_is := past_is(b, 1, by omega);
+        have whole: b * n = b + b * past(n, 1) :=
+            cong(λ(k: ℕ) => b * k, _, _, (by omega: n = Succ(past(n, 1)))).trans(mul_succ(b, past(n, 1)));
+        have some_: 0 < b * n := by omega;
+        have all_is := past_is(b * n, 1, by omega);
+        ⟨by omega, ⟨by omega, ⟨by omega, some_⟩⟩⟩
+    }
+
+    theorem few_enough(
+        i, c, b, d, all, most: ℕ,
+        a: i <= c,
+        one: c + b <= d,
+        is: d = 8 * all,
+        few: all <= most,
+        small: 8 * most < pow(2, 60),
+    ): i < pow(2, 64) {
+        by omega
+    }
+
+    theorem later_part(a, b, all, most: ℕ, h: a + b <= all, small: all < most): b < most { by omega }
+
+    theorem in_space(a, all, most: ℕ, h: a <= 8 * all, few: all <= most, small: 8 * most < pow(2, 60)): a < pow(2, 64) {
+        by omega
+    }
+
+    theorem in_space_60(
+        a, b, all, most: ℕ,
+        h: a + b <= 8 * all,
+        few: all <= most,
+        small: 8 * most < pow(2, 60),
+    ): b < pow(2, 60) {
+        by omega
+    }
+
+    // Item `k` of word `j`.
+    theorem item_of_word(b, j, k, n: ℕ, small: k < b, low: j < n): b * j + k < b * n {
+        have one := one_more_item(b, j, n, low);
+        by omega
+    }
+
     theorem last_low(n: ℕ, some: 0 < n): past(n, 1) < n {
         have is_last := past_is(n, 1, by omega);
         by omega

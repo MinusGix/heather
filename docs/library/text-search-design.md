@@ -125,27 +125,41 @@ Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::loa
 
 It takes half as long as `memmem` of the C library. Then [`line_around`](../../lib/std/text/lines.hthr) says which line that place is in, and [`next_line_with`](../../lib/std/text/word_lines.hthr) is the equation of section 1 for it. As a value it is `LineSearch::word(word)`.
 
-**2. Only around the word.** This is all that a program has to say ([`grep_word`](../../bench/programs/grep_word/grep_word.hthr) in the race):
+**2. For a pattern: two of its letters, and two short walks there.** This is all that a program has to say. `p.search(Refl())` is a [`LineSearch`](../../lib/std/text/search.hthr), like the one for a word, so it fits wherever that does:
 
 ```heather
-fn grep_word(xs: List<u8>, n: u64, fits: …) → u64 { cat.count_near(Refl(), xs, n, fits) }     // cat is `\bcat\b`
+fn wanted → Pattern { Pattern::of("\\btheorem\\b").utf8() }
 
-theorem grep_word_is(…): grep_word(xs, n, fits).toNat() = cat.grep(xs.take(n.toNat())).len() { cat.count_near_is(Refl(), xs, n, fits) }
+copy_lines(wanted.search(Refl()), &mut file, &mut out)
 ```
 
-[`p.around()`](../../lib/std/text/regex/parts.hthr) finds the longest word that stands in a row in `p`, and gives what is before it, the word, and what is after it. For `[0-9]+\.[0-9]+` it is `.`, since one letter is a word too. `around_goes` says that this goes where `p` goes.
+What the compiler works out for it, with `p` in three patterns:
 
-Where the word is found, two short walks are enough: one forwards for `after`, and one backwards for `before`, turned around (`p.back()`). Each stops as soon as it knows, which is after one letter for `[0-9]+` and for `\b`. Then the search goes to the end of the line. If a walk fails, it goes on behind this place, since the word may stand in the line a second time. The theorem has three parts:
+| | `\btheorem\b` | `[0-9]+\.[0-9]+` | `[A-Z][0-9][A-Z]` |
+| --- | --- | --- | --- |
+| cut in two | `\bt` · `heorem\b` | `[0-9]+` · `\.[0-9]+` | nothing · all of it |
+| two letters to look for | `h`, and `m` five places on | `.`, and a digit right after it | a capital, and a digit right after it |
+
+1. **Which letters.** [`p.begins()`](../../lib/std/text/regex/begins.hthr) says for the first few places of a match which letters can stand there. `begins_right` says that every match begins like this. It works for any pattern, and the longest word of an earlier version is only one case of it.
+2. **Which place to cut at.** [`p.plan()`](../../lib/std/text/regex/marks.hthr) tries each place between two parts of the pattern, and each two places behind it, and takes the letters that are the rarest together. How often a letter is comes from a list for texts and programs. Nothing rests on that list: another one makes the search slower or faster, and it finds the same.
+3. **A test for vector registers.** [`LetterTest`](../../lib/std/text/letter_test.hthr) is `(x & mask) + shift < limit`, which is one letter, a range of them, or a letter in both cases. It may say yes too often, and `m.fits(…)` tests that it never says no where a match can be. So a round looks at 64 places at once, as for a word.
+4. **Two short walks** where both letters are right: forwards for what is after the cut, and backwards for what is before it, turned around (`p.back()`). Each stops as soon as it knows, which is after one letter for `[0-9]+` and for `\b`. If a walk fails, the search goes on behind this place, since the line may have a match further on.
+
+The theorem has these parts:
 
 - `Pattern::back_iff`: `p.back()` goes from `b` to `a` exactly if `p` goes from `a` to `b`, seen from behind.
-- `Around::within_iff`: a line has a match exactly if the word stands in it at a place from where both sides go on.
+- `Cut::within_iff`: a line has a match exactly if there is a place in it from where both sides go on.
+- `Marks::seen`: at such a place both letters are right, so the search doesn't miss it.
 - `next_line_near`: the equation of section 1. The lines from a place on that have a match are the one that is found, and those after it.
 
-`\bcat\b` takes half as long as C with `memmem`, `memchr` and tests that were written by hand.
+`\b` depends on the letter behind the place. So a table has a first row for each of the 256 letters that can stand there, and [Unicode](../../issues/unicode-in-patterns.md) will only change what is in these rows.
 
-**What is missing** is a way out for a line with the word at very many places, where the walks go far each time. It takes time with the square of its length now. After too many letters the search has to go over to the table for the whole line.
+In the frame of [the race](../../bench/search/README.md), `\btheorem\b` takes as long as `rg` with this, `[0-9]+\.[0-9]+` half as long, and `[A-Z][0-9][A-Z]` a sixth, for which `rg` walks its table over every byte.
+One thing isn't the same: `rg` makes its table when it starts, and here the compiler has made it.
 
-**3. A loop for the start of the table,** for patterns without such a word, like `[A-Z][0-9][A-Z]`. While nothing has begun, the next row is the one that it is at, and no load has to wait.
+**What is missing** is a way out for a line where the walks go far again and again. It takes time with the square of its length now. After too many letters the search has to go over to the table for the whole line.
+
+**3. A loop for the start of the table,** for patterns whose letters are all common, like `\w+\s+\w+`. There a search for two letters stops at every fourth place, and the table is better. While nothing has begun, the next row is the one that it is at, and no load has to wait. `p.plan().rate` says how common the letters are, so the compiler can choose.
 
 **4. Several words at once,** for `cat|dog`. A table of 16 bytes for each half of a letter (`pshufb`) says to which of eight groups of words the letter can belong. The theorem is the same as for one word: where a word starts, the answer is yes. A yes too much only costs time.
 
@@ -155,8 +169,8 @@ Where the word is found, two short walks are enough: one forwards for `after`, a
 | --- | --- | --- |
 | 1 | The meaning of `^`, `$` and `\b`, and that derivatives decide it: **done** | `p.within(line) ↔ p.Within(line)` |
 | 2 | The table of bytes for any `Dfa`, and the walk over a buffer: **done** | one program in the race, whose table the compiler makes |
-| 3 | The spelling: `.`, `\d`, `\w`, `\b`, `[^a]`, `^`, `$`, `{2,5}`, `-i` | the parser reads them, each with an example |
-| 4 | Words by vector registers: one word, and a pattern only around its word, are **done**. Then a loop for the start, and several words | each is a `LineSearch`, and a program in the race beside `rg` |
+| 3 | The spelling: `.`, `\d`, `\w`, `\b`, `[^a]`, `^`, `$`, `{2,5}`: **done** (`Pattern::of`). Then `-i` | the parser reads them, each with an example |
+| 4 | Vector registers: one word, and a pattern by two of its letters, are **done**. Then a loop for the start of the table, and several words | each is a `LineSearch`, and a program in the race beside `rg` |
 | 5 | The table when the program runs, row by row | after memory that grows. Then `hgrep PATTERN FILE` |
 
 Step 4 goes on first, since it brings the most.
@@ -176,3 +190,4 @@ Step 4 goes on first, since it brings the most.
 | `t.next[row + t.class[b]]` for any `Table` | nothing shows that the place is in range. It is, for each table that is `closed` | a test in the loop, which costs nothing here |
 | `Lanes::load(xs, i.toNat() + gap.toNat(), 64)`, and `xs[i.toNat() + j.toNat()]` | "a match on a number, which no word holds" ([issue](../../issues/place-that-is-a-sum-of-two-words.md)) | `(i + gap).toNat()`, and a proof that the sum fits |
 | `λ a b => a && b` for two lanes of `Bool` | `a` and `b` are taken for propositions | `λ (a, b: Bool) => a && b` |
+| `copy_lines(wanted.search(Refl()), …)` in `main`, and nothing else | the proof about `main` takes too many steps, since the loop over the lines is written into it. `heather build` can't cut the loop out, as it takes a function ([issue](../../issues/loop-that-takes-a-search-as-its-own-routine.md)) | a function `copy_wanted` without the search as an argument, the equation that they are the same, and both registered |

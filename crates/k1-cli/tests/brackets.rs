@@ -3,9 +3,9 @@ mod programs;
 use programs::{check, check_files};
 
 #[test]
-fn what_is_written_as_agreed_has_no_warning() {
+fn what_is_written_as_agreed_checks() {
     let (ok, text) = check("brackets", &[include_str!("brackets.hthr").to_owned()]).remove(0);
-    assert!(ok && !text.contains("warning"), "{text}");
+    assert!(ok, "{text}");
 }
 
 const BEFORE: &str = "import std::std;
@@ -20,8 +20,8 @@ theorem small: 1 < 2 { by omega }
 class Sized<A> { size(a: A): ℕ }
 ";
 
-/// Each source, and all that it is warned about.
-const WARNED: &[(&str, &[&str])] = &[
+/// Each source, and all of its errors.
+const REFUSED: &[(&str, &[&str])] = &[
     ("fn f(t: Two) → ℕ { t.sum }", &["`sum` is a function: write `t.sum()`"]),
     ("fn f(t: Two) → ℕ { start + origin.sum }", &["`start` is a function: write `start()`", "`sum` is a function: write `origin.sum()`"]),
     ("fn f → List<ℕ> { nothing<ℕ> }", &["`nothing` is a function: write `nothing<ℕ>()`"]),
@@ -44,26 +44,23 @@ const WARNED: &[(&str, &[&str])] = &[
 ];
 
 #[test]
-fn what_is_written_differently_is_told() {
-    let sources: Vec<_> = WARNED.iter().map(|(text, _)| format!("{BEFORE}{text}\n")).collect();
-    // The second time, the results are in the cache.
-    for round in ["warned", "warned_again"] {
-        for ((source, expected), (ok, text)) in WARNED.iter().zip(check(round, &sources)) {
-            assert!(ok, "{source}\n{text}");
-            let found: Vec<_> = text.lines().filter_map(|line| Some(line.split_once(": warning: ")?.1)).collect();
-            assert_eq!(&found, expected, "{source}\n{text}");
-        }
+fn what_is_written_differently_is_refused() {
+    let sources: Vec<_> = REFUSED.iter().map(|(text, _)| format!("{BEFORE}{text}\n")).collect();
+    for ((source, expected), (ok, text)) in REFUSED.iter().zip(check("brackets_refused", &sources)) {
+        assert!(!ok, "{source}\n{text}");
+        let found: Vec<_> = text.lines().filter_map(|line| Some(line.split_once(": error: ")?.1)).collect();
+        assert_eq!(&found, expected, "{source}\n{text}");
     }
 }
 
 #[test]
-fn a_warning_says_where_and_many_are_counted() {
-    let source = format!("{BEFORE}fn f(t: Two) → ℕ {{ {} }}\n", ["t.sum"; 14].join(" + "));
-    let (ok, text) = check("many_warnings", &[source]).remove(0);
-    assert!(ok, "{text}");
-    assert!(text.contains(".hthr:11:22: warning: `sum`"), "{text}");
-    assert_eq!(text.matches(": warning: ").count(), 10, "{text}");
-    assert!(text.contains("and 4 more of these warnings"), "{text}");
+fn each_place_is_told_and_nothing_follows_from_it() {
+    let source = format!("{BEFORE}fn f(t: Two) → ℕ {{ {} }}\nfn uses_it(t: Two) → ℕ {{ f(t) }}\nfn wrong → ℕ {{ nowhere }}\n", ["t.sum"; 14].join(" + "));
+    let (ok, text) = check("many_brackets", &[source]).remove(0);
+    assert!(!ok, "{text}");
+    assert!(text.contains(".hthr:11:22: error: `sum` is a function: write `t.sum()`\n"), "{text}");
+    assert_eq!(text.matches("write `t.sum()`").count(), 14, "{text}");
+    assert!(text.contains("unknown name `nowhere`") && text.contains("15 errors in 1 file") && !text.contains("uses `f`"), "{text}");
 }
 
 /// What a goal shows can be written as it is.
@@ -77,10 +74,10 @@ fn a_goal_has_the_brackets_too() {
 /// A caller has the same text as before, but the function that it calls has its `()` now.
 #[test]
 fn callers_are_looked_at_again_when_the_declaration_changes() {
-    let warned = |declared: &str| {
+    let refused = |declared: &str| {
         let (ok, text) = check_files("changed_brackets", &[format!("fn {declared} -> Nat {{ 3 }}\n"), "import a;\nfn f(n: Nat) -> Nat { start }\n".to_owned()]);
-        assert!(ok, "{text}");
-        text.contains("`start` is a function: write `start()`")
+        assert_eq!(!ok, text.contains("`start` is a function: write `start()`"), "{text}");
+        !ok
     };
-    assert_eq!(["start", "start()", "start"].map(warned), [false, true, false]);
+    assert_eq!(["start", "start()", "start"].map(refused), [false, true, false]);
 }
