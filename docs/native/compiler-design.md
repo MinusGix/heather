@@ -615,7 +615,7 @@ v9 = add v8 v5
 What goes first is the smallest expression with a value for registers that has a meaning in that place. That can be a call, or a whole loop that adds up the old block. If the test of an `if` uses the changed block and an arm the old one, it goes before the `if`.
 
 Two blocks remain where both values are changed or kept, as in `(a, old)`. Then the program has two of them, too. If the block came from outside, as a parameter, or from before a loop that would change it in each round, then no expression makes it again, and the function is refused.
-The [examples](../../lib/native/examples/own_blocks.hthr) have theorems about how many blocks each function takes, writes and reads. [own_vector.hthr](../../lib/native/examples/own_vector.hthr) is a vector on such a block that grows by itself.
+The [examples](../../lib/native/examples/own_blocks.hthr) have theorems about how many blocks each function takes, writes and reads. [own_vector.hthr](../../lib/native/examples/own_vector.hthr) is a vector on such a block that grows by itself. The one of the library, [`RoomVec`](../../lib/std/memory/vec/room.hthr), is read the same way ([squares_in_room.hthr](../../lib/native/examples/squares_in_room.hthr)). Where the memory comes from is on [another page](program-memory.md#a-program-that-says-nothing-about-memory).
 
 *What we decided against:*
 
