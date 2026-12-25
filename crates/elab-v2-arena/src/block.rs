@@ -81,11 +81,12 @@ impl Arena {
     pub(super) fn in_place_of(&mut self, v: E, x: E) -> Result<E> {
         fn go(a: &mut Arena, v: E, x: E, depth: u32, memo: &mut HashMap<(E, u32), E>) -> Result<E> {
             a.tick(depth as usize)?;
-            if a.loose(x) <= depth { return Ok(x) }
-            if a.loose(x) == a.loose(v) + depth && matches!(a.get(x), App(..) | Pair(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
+            let closed = a.is_closed(v);
+            if a.loose(x) <= depth && !closed { return Ok(x) }
+            if a.loose(x) == (if closed { 0 } else { a.loose(v) + depth }) && matches!(a.get(x), App(..) | Pair(..)) && a.shift(v, depth)? == x { return a.put(Var(depth)) }
             if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
             let y = match a.get(x) {
-                Var(i) => a.put(Var(i + 1))?,
+                Var(i) => a.put(Var(if i < depth { i } else { i + 1 }))?,
                 node => { let node = node.map(|y, under| go(a, v, y, depth + under, memo))?; a.put(node)? }
             };
             memo.insert((x, depth), y);
@@ -188,7 +189,7 @@ impl Elab<'_, '_> {
     /// from a theorem, as nothing more is known about that, and for other types.
     pub(super) fn named_parts(&mut self, (x, ty): (E, E), arm: &s::Arm, goal: Option<E>, d: usize) -> Result<Option<(E, E)>> {
         let (x, ty) = (self.a.zonk(x)?, self.a.zonk(ty)?);
-        if let Global(id, _) = self.a.head_of(x) && self.module.built_by(id).is_none() && self.proves(id) { return Ok(None) }
+        if let Global(id, _) = self.a.head_of(self.a.state_shown(self.module, x, false)) && self.module.built_by(id).is_none() && self.proves(id) { return Ok(None) }
         let mut parts = vec![];
         if !self.parts_of(arm.pat, (x, ty), &mut parts, d)? { return Ok(None) }
         let start = self.lets.len();

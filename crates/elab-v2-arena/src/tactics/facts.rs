@@ -182,6 +182,7 @@ impl Match {
     }
 }
 
+#[derive(Clone)]
 struct Unknown {
     term: E,
     reduced: Option<E>,
@@ -191,6 +192,7 @@ struct Unknown {
 
 /// A term with a small value, and the proof of `value == term`. The kernel
 /// would take long to compute it.
+#[derive(Clone)]
 struct Value { term: E, value: u64, proof: E }
 
 /// A linear relation between the unknowns, and its proof.
@@ -204,6 +206,18 @@ struct Choice { claim: E, proof: E, sides: std::rc::Rc<[Reading; 2]> }
 /// What an assumption says. In a side of a choice, `CASE` proves it.
 #[derive(Clone, Default)]
 struct Reading { known: Vec<Known>, choices: Vec<Choice>, unknowns: Vec<usize> }
+
+/// What the assumptions around a goal say, as it was read once.
+#[derive(Clone)]
+pub(in crate) struct Read {
+    /// The assumptions and their universes, if other goals can use this.
+    around: Option<(Vec<E>, u16)>,
+    unknowns: Vec<Unknown>,
+    values: Vec<Value>,
+    assumed: Vec<Reading>,
+    /// The goal, for another try of the same one.
+    wanted: Option<E>,
+}
 
 /// Numbers for the unknowns.
 type Model = [(usize, i128)];
@@ -815,24 +829,31 @@ impl Elab<'_, '_> {
     }
 
     fn with_facts(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E]) -> Result<E> {
-        let (mut how, mut more) = (How::default(), How::default());
-        let mut found = self.with_assumptions(goal, rules, signature, domains, how, &mut more);
+        let (mut how, mut more, mut read) = (How::default(), How::default(), None);
+        let mut found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
+        if self.one_try { return found }
         // A fact can link the others to the goal, and numbers that break them
         // are no counterexample. Neither are numbers for which a literal would
         // have another value.
         if more.all && found.is_err() {
             how.all = true;
-            found = self.with_assumptions(goal, rules, signature, domains, how, &mut more);
+            found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
         }
         if more.exact && found.is_err() {
             how.exact = true;
-            found = self.with_assumptions(goal, rules, signature, domains, how, &mut more);
+            found = self.with_assumptions(goal, rules, signature, domains, how, &mut more, &mut read);
         }
         found
     }
 
-    /// `more` says what else could help if this fails.
-    fn with_assumptions(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], how: How, more: &mut How) -> Result<E> {
+    /// `more` says what else could help if this fails. The assumptions are only
+    /// read if `read` doesn't have them.
+    #[allow(clippy::too_many_arguments)]
+    fn with_assumptions(&mut self, goal: &E, rules: &[Rule], signature: Signature, domains: &[E], how: How, more: &mut How, read: &mut Option<Read>) -> Result<E> {
+        // Many guesses are tried in the same place. A term there can hold large
+        // proofs, and reading `a[j] < a[i]` can take longer than all the rest.
+        let around = (self.guessing_kept && read.is_none()).then(|| (domains.to_vec(), self.a.levels.tactic_params()));
+        if let Some(around) = &around { *read = self.read_before.borrow().as_ref().filter(|r| r.around.as_ref() == Some(around)).cloned(); }
         let compare = self.module.library("std::num::nat", "le_of_leb");
         let [large_power, power_gap] = ["large_power", "power_gap"].map(|n| self.module.library("std::num::facts", &format!("Nat::{n}")));
         let pow = self.module.library("std::num::nat", "pow");
@@ -849,18 +870,33 @@ impl Elab<'_, '_> {
         }));
         let mut p = Problem { laws, env, signature, rules, domains, universes: el.a.levels.tactic_params(),
             unknowns: vec![], values: vec![], module: el.module, fields, cases: 0, how };
-        let Some(wanted) = p.relation(goal, el)? else {
-            return Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"))
-        };
+        let unsupported = || err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)");
         // Read every assumption, and keep those that share an unknown with
         // the goal, directly or through others.
-        let mut assumed = vec![];
-        for (level, t) in domains.iter().enumerate() {
-            if matches!(**t, Nat | Sort(_)) { continue }
-            let by = domains.len() - level;
-            let mut r = Reading::default();
-            if p.read(&up(t, by)?, &var(by - 1), &mut r, el)? { assumed.push(r) }
-        }
+        let read_all = |p: &mut Problem<'_>| -> Result<Vec<Reading>> {
+            let mut assumed = vec![];
+            for (level, t) in domains.iter().enumerate() {
+                if matches!(**t, Nat | Sort(_)) { continue }
+                let by = domains.len() - level;
+                let mut r = Reading::default();
+                if p.read(&up(t, by)?, &var(by - 1), &mut r, el)? { assumed.push(r) }
+            }
+            Ok(assumed)
+        };
+        let (mut assumed, wanted) = if let Some(read) = read {
+            (p.unknowns, p.values) = (read.unknowns.clone(), read.values.clone());
+            let wanted = match &read.wanted { Some(x) => x.clone(), None => p.relation(goal, el)?.ok_or_else(unsupported)? };
+            (read.assumed.clone(), wanted)
+        } else if let Some(around) = around {
+            let assumed = read_all(&mut p)?;
+            *el.read_before.borrow_mut() = Some(Read { around: Some(around), unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: None });
+            let wanted = p.relation(goal, el)?.ok_or_else(unsupported)?;
+            (assumed, wanted)
+        } else {
+            let wanted = p.relation(goal, el)?.ok_or_else(unsupported)?;
+            (read_all(&mut p)?, wanted)
+        };
+        *read = Some(Read { around: None, unknowns: p.unknowns.clone(), values: p.values.clone(), assumed: assumed.clone(), wanted: Some(wanted.clone()) });
         let (mut known, mut choices) = (vec![], vec![]);
         let (mut live, mut next) = (vec![], 0);
         mentioned(&wanted, &mut live);

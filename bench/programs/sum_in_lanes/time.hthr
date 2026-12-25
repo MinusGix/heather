@@ -1,0 +1,19 @@
+// How long the sum in the vector registers takes: `38 * (n / 8) + 6 * n + 24` operations for `n` words.
+//
+// It goes through the list in steps of 8, and then through what is left one by one. So the bound has two parts:
+// `n / 8` rounds of 38, and at most `n` of 6. The second is far too much, since fewer than 8 words are left. Heather
+// only sees that this loop goes up to `n`, and not where it starts.
+//
+// An operation on 8 lanes counts as 8, as if they were done one after the other. A register does them together,
+// so with `operations` this isn't faster than a plain loop. A price of 1 for them is another `Prices`.
+import self::sum_in_lanes;
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn sum_in_lanes::native → native::native::Native(sum_in_lanes) { by read }
+
+theorem sum_in_lanes_time: sum_in_lanes::native.time_le(Native::operations, λ xs _ => 6 * len(xs) + 38 * (len(xs) / 8) + 24) { sum_in_lanes::native.time_counted(Refl()) }

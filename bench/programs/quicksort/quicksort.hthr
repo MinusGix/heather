@@ -8,7 +8,7 @@ fn partition(n: Nat, a: &mut Buffer(u32, n), lo, hi: u64, some: lo < hi, fits: h
     let pivot = a[hi - 1];
     let mut i = lo;
     let mut j = lo;
-    while lo <= i && i <= j && j < hi - 1 {
+    while j < hi - 1 {
         let x = a[j];
         if x < pivot {
             a[j] := a[i];
@@ -17,10 +17,8 @@ fn partition(n: Nat, a: &mut Buffer(u32, n), lo, hi: u64, some: lo < hi, fits: h
         }
         j := j + 1;
     }
-    if i < hi {
-        a[hi - 1] := a[i];
-        a[i] := pivot;
-    }
+    a[hi - 1] := a[i];
+    a[i] := pivot;
     i
 }
 

@@ -84,14 +84,14 @@ namespace Native {
             }
 
             // # Values whose blocks stay as they were
-            theorem lies_too({ bs, after: Contents() }, { at_: Nat }, { slots: List<Option<u64>> }, l: Lies_there(bs, at_, slots), same_: after(at_) == bs(at_)): Lies_there(after, at_, slots) { Lies_there::mk(l.ws, same_.trans(l.here), l.kept) }
+            theorem lies_too({ bs, after: Contents() }, { at_: Nat }, { wide: Width }, { slots: List<Option<BitVec(bits(wide))>> }, l: Lies_there(wide, bs, at_, slots), same_: after(at_) == bs(at_)): Lies_there(wide, after, at_, slots) { Lies_there::mk(l.ws, same_.trans(l.here), l.kept) }
 
             theorem kept_too({ bs: Contents() }, after: Contents(), { zs, new: List<Value> }, { blocks: List<Option<Nat>> }, k: Kept(bs, zs, new, blocks)): ((c: Nat) → Places::has(there_are(blocks), c) == true → after(c) == bs(c)) → Kept(after, zs, new, blocks) {
                 match k {
                     none => |_| Kept::none,
                     same_value(v, old, new, bs, plain, _) with (ih) => |same_| Kept::same_value(v, old, new, bs, plain, ih(same_)),
-                    block(slots, at_, n, old, new, bs, size, some, lies, _) with (ih) => |same_| Kept::block(slots, at_, n, old, new, bs, size, some, lies_too(lies, same_(_, has_cons_here(_, _))), ih(|c, in_| same_(c, (mapped(|b: Bool| Bool::or(same(BitVec::toNat(at_), c), b), in_)).trans(or_true_(_))))),
-                    no_places(at_, old, new, bs, _) with (ih) => |same_| Kept::no_places(at_, old, new, bs, ih(same_))
+                    block(wide, slots, at_, n, old, new, bs, size, some, lies, _) with (ih) => |same_| Kept::block(wide, slots, at_, n, old, new, bs, size, some, lies_too(lies, same_(_, has_cons_here(_, _))), ih(|c, in_| same_(c, (mapped(|b: Bool| Bool::or(same(BitVec::toNat(at_), c), b), in_)).trans(or_true_(_))))),
+                    no_places(wide, at_, old, new, bs, _) with (ih) => |same_| Kept::no_places(wide, at_, old, new, bs, ih(same_))
                 }
             }
 
@@ -157,7 +157,7 @@ namespace Native {
                         true => Inl(Refl()),
                         false => {
                             have mine: Places::has(after.ours, v) == true = (b.on.others(v, e)).trans(b.gave.fewer(v, o.ours));
-                            impossible_tf(o.ours.symm.trans(b.gave.gone(v, in_without(after.ours, keeps, v, mine, k), o.start, o.size, (mapped(|f: Nat → Where| f(v), b.gave.places)).symm.trans(o.placed))))
+                            impossible_tf(o.ours.symm.trans(b.gave.gone(v, in_without(after.ours, keeps, v, mine, k), o.start, o.size, o.wide, (mapped(|f: Nat → Where| f(v), b.gave.places)).symm.trans(o.placed))))
                         }
                     }
                 }

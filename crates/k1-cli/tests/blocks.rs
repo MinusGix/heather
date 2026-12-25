@@ -26,18 +26,53 @@ int main(void) {
 }
 "#;
 
-#[test]
-fn a_block_lies_in_the_room_that_c_gives() {
-    let dir = std::env::temp_dir().join(format!("heather-blocks-{}", std::process::id()));
+/// The memory only knows words. C sees arrays of 1000 and one items there, and what is behind the last one in its word is as it was.
+const PACKED: &str = r#"#include <string.h>
+#include "bytes.h"
+static uint64_t room[2048];
+#define CHECK(bits, code) do { \
+    enum { per_page = 4096 / (bits / 8) }; \
+    memset(room, 0xA5, sizeof room); \
+    struct through_##bits##_result r = through_##bits(room, 2048, 1001, 1000, 7); \
+    if (r.way != through_##bits##_Some || r.value != (uint##bits##_t)1007) return code; \
+    /* The first page is the heap's own, and then comes the block. */ \
+    const uint##bits##_t *items = (const uint##bits##_t *)(const void *)(room + 512); \
+    for (int i = 0; i < 1001; i++) if (items[i] != (uint##bits##_t)(7 + i)) return code + 1; \
+    if (items[1001] != (uint##bits##_t)0xA5A5A5A5) return code + 2; \
+    /* Three pages are free. */ \
+    if (through_##bits(room, 2048, 3 * per_page, 5, 1).way != through_##bits##_Some) return code + 3; \
+    if (through_##bits(room, 2048, 3 * per_page + 1, 5, 1).way != through_##bits##_None) return code + 4; \
+    if (through_##bits(room, 2048, UINT64_MAX, 5, 1).way != through_##bits##_None) return code + 5; \
+} while (0)
+int main(void) {
+    CHECK(8, 10);
+    CHECK(16, 20);
+    CHECK(32, 30);
+    return 0;
+}
+"#;
+
+/// Builds `functions` of the example `source` as `name.o`, and runs `program` with it.
+fn runs_with_c(source: &str, functions: &[&str], name: &str, program: &str) {
+    let dir = std::env::temp_dir().join(format!("heather-blocks-{name}-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let run = |program: &str, args: &[&str]| {
         let out = Command::new(program).args(args).current_dir(&dir).output().unwrap();
         assert!(out.status.success(), "{program} {args:?}: {}\n{}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     };
-    let (source, lib, cache) = (format!("{ROOT}/lib/native/owning/examples/squares_in_memory.hthr"), format!("{ROOT}/lib"), format!("{ROOT}/target/k1-cache"));
-    run(env!("CARGO_BIN_EXE_heather"), &["build", &source, "--root", &lib, "--cache", &cache, "--export", "square_through_block", "--obj", "squares.o", "--header", "squares.h"]);
-    fs::write(dir.join("calls.c"), CALLS).unwrap();
-    run("cc", &["-Wall", "-Werror", "calls.c", "squares.o", "-o", "calls"]);
+    let (source, lib, cache) = (format!("{ROOT}/lib/native/owning/examples/{source}"), format!("{ROOT}/lib"), format!("{ROOT}/target/k1-cache"));
+    let (object, header) = (format!("{name}.o"), format!("{name}.h"));
+    let mut args = vec!["build", &source, "--root", &lib, "--cache", &cache, "--obj", &object, "--header", &header];
+    for function in functions { args.extend(["--export", function]) }
+    run(env!("CARGO_BIN_EXE_heather"), &args);
+    fs::write(dir.join("calls.c"), program).unwrap();
+    run("cc", &["-Wall", "-Werror", "calls.c", &object, "-o", "calls"]);
     run("./calls", &[]);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_block_lies_in_the_room_that_c_gives() { runs_with_c("squares_in_memory.hthr", &["square_through_block"], "squares", CALLS) }
+
+#[test]
+fn small_items_lie_packed_as_in_c() { runs_with_c("bytes_in_memory.hthr", &["through_8", "through_16", "through_32"], "bytes", PACKED) }
