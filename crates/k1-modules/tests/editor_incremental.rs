@@ -463,6 +463,24 @@ fn goals_follow_an_edit_above_them() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A function that calls itself with a measure is elaborated in another way, and an editor asks about it all the same.
+#[test]
+fn a_function_with_decreases_says_its_types() {
+    use heather_elab_v2_arena::{Stop, member_at, type_at};
+    let dir = temp_dir("measured");
+    let (cache, path) = (dir.join("cache"), dir.join("main.hthr"));
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let text = "import std::num;\nimport std::data::list::list;\n\nfn count(xs: List<Bool>, n: Nat) → Nat decreases n {\n    if more: 0 < n { let k = xs.len(); count(xs, n - 1) + k } else { 0 }\n}\n";
+    let mut session = EditorSession::default();
+    assert_eq!(session.check(&cache, &path, text, &roots, &BTreeMap::new(), &BTreeSet::new(), &CheckControl::default(), &mut |_| {}).diagnostics, vec![]);
+    let at = |what: &str| text.find(what).unwrap() as u32;
+    let items = session.info_at(text, at("fn count"), &Stop::default());
+    assert_eq!(type_at(&items, at("k = xs")).unwrap().inferred, Some("Nat"));
+    assert_eq!(type_at(&items, at("xs.len")).unwrap().inferred, Some("List<Bool>"));
+    assert!(member_at(&items, at("len()")).is_some());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Another version of the checker deletes the folder in the cache only if it
 /// gets the exclusive lock (`src/folder.rs`).
 #[cfg(unix)]
