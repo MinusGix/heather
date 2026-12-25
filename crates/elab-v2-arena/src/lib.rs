@@ -336,6 +336,9 @@ pub struct Module {
     families: HashMap<u32, Family>,
     has_parents: bool,
     recursors: HashMap<u32, u32>,
+    /// The recursor of `Acc`, on which `decreases` rests. It is no family here,
+    /// so only the kernel computes it.
+    along_measures: Option<u32>,
     observations: HashMap<u32, (u32, bool)>,
     instances: Trie,
     delta: RegistryDelta,
@@ -385,6 +388,8 @@ pub struct Module {
     /// A refusal that belongs where the source of a function is, and the
     /// expressions of the function that is looked at for that.
     blamed: std::cell::RefCell<Option<blame::Blamed>>,
+    /// What `read` says about code that could have been better.
+    remarks: std::cell::RefCell<Vec<String>>,
     written: std::cell::RefCell<Option<blame::Written>>,
 }
 impl Default for Module {
@@ -433,6 +438,7 @@ impl Module {
             families: HashMap::default(),
             has_parents: false,
             recursors: HashMap::default(),
+            along_measures: None,
             observations: HashMap::default(),
             instances: Trie::default(),
             derivations: Default::default(),
@@ -463,6 +469,7 @@ impl Module {
             plan: None,
             dry: false,
             blamed: Default::default(),
+            remarks: Default::default(),
             written: Default::default(),
         }
     }
@@ -719,10 +726,17 @@ impl Module {
         let started = if let Err(e) = self.fresh_parts(ast, root) { Err(e) } else if self.begins_with_tactics(ast, root) { Err(hooks::SYNC.into()) } else { self.item(ast, root, accept, scratch) };
         started
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e))
-            .or_else(|e| self.retry_forward(ast, root, accept, scratch, e))
-            .or_else(|e| self.retry_certain(ast, root, accept, scratch, e))
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_forward(ast, root, accept, scratch, e) })
+            .or_else(|e| if self.cant_read(&e) { Err(e) } else { self.retry_certain(ast, root, accept, scratch, e) })
             .or_else(|e| self.explain(ast, root, accept, scratch, e))
     }
+
+    /// What `read` says about the loops that it could have made better code for, and why it didn't.
+    pub fn remarks(&self) -> Vec<String> { self.remarks.borrow().clone() }
+
+    /// Whether `read` refused the function that it is about. The other ways only differ in how the
+    /// declaration here is elaborated, so they must not lead to other code.
+    fn cant_read(&self, e: &Error) -> bool { self.blamed.borrow().as_ref().is_some_and(|b| b.message == e.message) }
 
     /// Arguments are checked from left to right, and what is expected of a
     /// call comes last. If that leaves a hole or meets a type that isn't known

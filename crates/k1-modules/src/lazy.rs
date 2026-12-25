@@ -785,6 +785,9 @@ impl Elaborated<'_> {
     /// A function with its types as one could write it (`Module::in_source`).
     pub fn in_source(&self, x: &Expr) -> Option<String> { self.module.in_source(x) }
 
+    /// What `read` says about loops that it could have made better code for.
+    pub fn remarks(&self) -> Vec<String> { self.module.remarks() }
+
     /// The imported declaration that a constant is.
     pub fn import(&self, id: u32) -> Option<&Symbol> { self.imports.get(id as usize) }
 

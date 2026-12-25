@@ -11,7 +11,7 @@ const PLACES: Listed = &[
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk", "Lent::memory"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
-    ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::lanes", "LaneOp::gather_lanes", "gives"]),
+    ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Op::lanes", "LaneOp::gather_lanes", "Logic::or", "Logic::and", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
@@ -22,7 +22,7 @@ const PLACES: Listed = &[
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::sums", &["Sum", "Sum::word", "Sum::number", "Sum::plus", "Sum::times", "Sum::timed", "Sum::can_test", "Sum::direct", "Sum::total"]),
     ("std::num::nat", &["add", "sub"]),
-    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
+    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened", "proved"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
     ("std::data::lanes::core", &["Lanes", "Lanes::all", "Lanes::each", "Lanes::both", "Lanes::together"]),
     ("std::data::lanes::apart", &["Lanes::apart::same_one", "Lanes::apart::first_of_two", "Lanes::apart::second_of_two", "Lanes::apart::known_of_one", "Lanes::apart::known_of_two",
@@ -76,8 +76,7 @@ pub(super) struct Used { pub id: u32, pub by: Option<Rc<Spot>> }
 /// before it. Without a function it is a term that the reader made.
 pub(super) struct Spot { pub of: Of, pub at: Local, pub env: Env, pub up: Option<Rc<Spot>> }
 pub(super) type Env = Option<Rc<Link>>;
-/// `named` counts the binders that aren't only the start of a block.
-pub(super) struct Link { value: (Local, usize), up: Env, len: usize, named: usize }
+pub(super) struct Link { value: (Local, usize), up: Env, len: usize }
 
 /// A source term applied to arguments.
 #[derive(Clone)]
@@ -119,7 +118,7 @@ struct Tree { size: usize, ty: Local, whole: Local, value: Fun, alike: Fun }
 /// scope has the one before it in it, or the last one would nest as deep as the
 /// code is long. They share their trees.
 #[derive(Clone)]
-pub(super) struct Scope { pub size: usize, trees: Vec<Tree>, pub ts: Local, pub env: Fun }
+pub(super) struct Scope { pub size: usize, trees: Vec<Tree>, pub ts: Local, pub env: Fun, pub facts: Facts }
 
 pub(super) struct Terms<'e, 'a, 'b> {
     pub el: &'e mut Elab<'a, 'b>,
@@ -425,16 +424,15 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
 
     /// The body of a binder, whose variable stands for `x`.
     pub fn bind(&self, s: &Src, body: Local, x: Local) -> Src {
-        let (len, named) = s.env.as_ref().map_or((1, 0), |e| (e.len + 1, e.named));
-        let named = named + usize::from(!matches!(self.el.a.get(s.x), N::Lam(ty, _) if matches!(self.el.a.get(ty), N::Unit(_))));
-        Src { x: body, env: Some(Rc::new(Link { value: (x, self.ctx.len()), up: s.env.clone(), len, named })), level: s.level, of: s.of.clone() }
+        let len = s.env.as_ref().map_or(1, |e| e.len + 1);
+        Src { x: body, env: Some(Rc::new(Link { value: (x, self.ctx.len()), up: s.env.clone(), len })), level: s.level, of: s.of.clone() }
     }
 
     /// Which binder of its function each variable of a source term belongs to,
-    /// from the outside in, without those that only start a block.
+    /// from the outside in.
     pub fn outside(&self, env: &Env) -> Vec<usize> {
         let (mut out, mut env) = (vec![], env);
-        while let Some(e) = env { out.push(e.named.wrapping_sub(1)); env = &e.up; }
+        while let Some(e) = env { out.push(e.len - 1); env = &e.up; }
         out
     }
 
@@ -702,7 +700,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let ty = self.global("Ty")?;
         let ts = self.call("Table::empty", &[ty])?;
         let env = self.global("no_values")?;
-        Ok(Scope { size: 0, trees: vec![], ts, env: Fun { f: env, level: 0 } })
+        Ok(Scope { size: 0, trees: vec![], ts, env: Fun { f: env, level: 0 }, facts: Facts::default() })
     }
 
     /// The scope with one more value.
@@ -746,6 +744,6 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let size = self.number(count)?;
         let ts = self.call("filled", &[elem, size, types, whole])?;
         let env = self.call("valued", &[ts, values, alike])?;
-        Ok(Scope { size: count, trees, ts, env: self.name(env)? })
+        Ok(Scope { size: count, trees, ts, env: self.name(env)?, facts: s.facts.clone() })
     }
 }

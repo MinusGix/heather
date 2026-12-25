@@ -20,7 +20,7 @@ text and checked the file. They say that a proof can be written so, and not that
 | How do I put one proof of a call later? | `f(x, ?h); ?h := …;` |
 | What if I leave it open? | The check prints the goal and what is in scope |
 | `give`, `all_goals`, `split_all` | Don't come back. `match x { _ => t }` runs `t` in every case |
-| `rw(h); p` | Changes any goal, at every place, along `=` and `≈`. `rw(h) in p;` changes a hypothesis |
+| `rw(h); p` | Changes any goal, at every place, along `=`, `≈` and `↔`. `rw(h) in p;` changes a hypothesis |
 | How does `rw` know what respects `≈`? | A theorem says it, and `register rw name;` adds the theorem |
 | Order tactic | It is `linarith`. Without a `+` it looks for a chain. No second name |
 | `induct f(x)` | Refused for now. It comes with the work on verified programs |
@@ -370,6 +370,24 @@ theorem in_a_sum<K: Ring>(n: Nat, f: Nat → K, a, b, c: K, h: a ≈ b, p: c ≈
 
 The same works for a limit: `rw(-same); h` turns the integral `u` into `v`, where `same: u ≈ v`.
 
+### Along `↔`
+
+`P ↔ Q` is `≈` for statements: `std::core::relation::setoid` has the `Setoid`, and names the theorems for `∧`, `∨`, `¬`, `∃` and `↔`.
+What is around the place is then a value like any other, and the new goal goes back to the old one by `.mpr`.
+
+```text
+theorem either<A>(xs, ys: List<A>, P: A → Sort, h: ∀ x: A, x ∈ xs ∨ x ∈ ys → P(x)): ∀ x ∈ xs ++ ys, P(x) {
+    rw(Mem::append);
+    h
+}
+```
+
+- `→`, `∀` and `∥…∥` have no name that a theorem could be registered for, so `rw` knows theirs.
+- If the rule fits nothing outside of the binders, it is read again below each of them, and there its first place says what it is about.
+  Along `=` that doesn't work, since a function that is changed at every argument isn't the same function.
+- A step along `a ≈ b` goes into `a <= c ∧ c < d` by the same way: the theorem about `<=` proves the new part from the old one, and,
+  with `b ≈ a`, the old part from the new one.
+
 ### Refused
 
 ```
@@ -383,7 +401,7 @@ It names the part that it can't change, here `f(a)`, and not the whole goal. The
 ```
 error: rw found no `a` in the goal
   b < c
-error: rw takes proofs of `=` and `≈`, and this proves `a < b`
+error: rw takes proofs of `=`, `≈` and `↔`, and this proves `a < b`
 error: `rw` works on a goal, and nothing here says what to prove
 ```
 

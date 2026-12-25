@@ -100,6 +100,8 @@ pub(crate) struct Compiled<'a> {
     pub ways: Vec<(String, Vec<Type>)>,
     /// The number of its routine, which is the same for all native code of this function.
     number: Option<u64>,
+    /// What the reader says about its loops.
+    remarks: Vec<String>,
     /// The native code that it calls itself, by its place in [`Code::called`].
     calls: Vec<usize>,
     guard: Option<Guard>,
@@ -391,7 +393,7 @@ impl Questions {
         }
         let odd = || refuse("the reader's answer isn't code");
         self.learn(&trial, 0);
-        let calls = code.callees(&mut trial, 0, NEEDS).ok_or_else(odd)?;
+        let (calls, remarks) = (code.callees(&mut trial, 0, NEEDS).ok_or_else(odd)?, trial.remarks());
         let number = trial.body(0).and_then(number);
         let (tested, open) = trial.body(1).and_then(|guard| Some((bits(&trial, guard, TESTED)?, bits(&trial, guard, OPEN)?))).ok_or_else(odd)?;
         let guard = if tested.contains(&true) { Some(Guard { tested: tested.clone(), calls: code.callees(&mut trial, 1, GUARD_NEEDS).ok_or_else(odd)? }) } else { None };
@@ -407,12 +409,13 @@ impl Questions {
             let proofs = if tested.next() == Some(true) { Proofs::Tested } else if open { Proofs::None } else { Proofs::Assumed(String::new()) };
             Param { name, text, passed, proofs }
         }).collect::<Vec<_>>();
+        let names: String = params.iter().enumerate().map(|(i, p)| if p.name == "_" { format!(", arg{}", i + 1) } else { format!(", {}", p.name) }).collect();
         for (i, p) in params.iter_mut().enumerate() {
             let Proofs::Assumed(reason) = &mut p.proofs else { continue };
-            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
+            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), before: String::new(), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default() })
+        Ok(Compiled { name: short(export.name), before: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
     }
 
     /// The source of a question.
@@ -423,7 +426,7 @@ impl Questions {
         // Each question has only the function that it is about, or it would be read once for every other one.
         let mut all: Vec<_> = functions.iter().map(|f| {
             let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
-            self.report(client, code, &natives(f, code), About { path: &f.path, part: &f.part(), names: &f.value_names(), params: &params })
+            self.report(client, code, &natives(f, code), About { path: &f.path, part: &f.part(), names: &f.value_names(), params: &params }).map(|mut report| { report.remarks.clone_from(&f.remarks); report })
         }).collect();
         // Nobody asked for the names of these parameters. The source has them where a place is found.
         for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, "", About { path: &c.of, part: &c.part(), names: "[]", params: &[] }).map(|mut r| {

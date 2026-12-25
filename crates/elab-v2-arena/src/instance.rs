@@ -12,6 +12,8 @@ pub(super) enum Head {
     Any,
 }
 type Key = Vec<Head>;
+/// How large a term is as it is written, and how many different parts it has.
+type Size = (usize, usize);
 /// The declaration, its parameters, its priority, and how many heads it names.
 type Entry = (u32, Vec<Mode>, i32, u8);
 #[derive(Clone, Default)]
@@ -208,35 +210,38 @@ impl Arena {
         Ok(about.peek().is_some() && about.all(|(_, &x)| self.open_head(x)))
     }
 
-    fn weight(&mut self, t: E) -> Result<usize> {
-        let mut todo = vec![t];
-        let mut size = 0;
-        while let Some(e) = todo.pop() {
-            self.tick(0)?;
-            size += 1;
-            if let App(f, a) | Pi(f, a) = self.get(e) {
-                todo.extend([f, a])
+    /// How large a term is, for the search to end: a need can only lead to a smaller
+    /// one of its kind. `parts` says what a term has besides its parts, and those.
+    /// A part that is there many times is counted as often, but looked at once. If
+    /// that is too many to count, the number of different parts tells terms apart.
+    fn size_by(&mut self, t: E, mut parts: impl FnMut(&mut Self, E) -> Result<(usize, Vec<E>)>) -> Result<Size> {
+        let mut sizes: HashMap<E, usize> = HashMap::default();
+        let mut todo = vec![(t, None)];
+        while let Some((e, seen)) = todo.pop() {
+            if sizes.contains_key(&e) { continue }
+            let (own, kids) = match seen {
+                Some(seen) => seen,
+                None => { self.tick(0)?; parts(self, e)? }
+            };
+            let mut size = own;
+            let mut missing = vec![];
+            for k in &kids {
+                match sizes.get(k) { Some(&n) => size = size.saturating_add(n), None => missing.push((*k, None)) }
             }
+            if missing.is_empty() { sizes.insert(e, size); continue }
+            todo.push((e, Some((own, kids))));
+            todo.extend(missing);
         }
-        Ok(size)
+        Ok((sizes[&t], sizes.len()))
     }
 
-    /// The same with what is under a `λ`, and with all that is known by now. After a loop, a
-    /// variable stands for the whole loop, and that has the ones before it in it many times. So
-    /// each part is counted once, and its size taken as often as it occurs.
-    fn whole_weight(&mut self, t: E) -> Result<usize> {
-        let t = self.zonk(t)?;
-        let (mut todo, mut sizes) = (vec![t], HashMap::<E, usize>::default());
-        while let Some(&e) = todo.last() {
-            self.tick(0)?;
-            let parts = match self.get(e) { App(f, a) | Pi(f, a) | Lam(f, a) => [f, a], _ => { sizes.insert(e, 1); todo.pop(); continue } };
-            match parts.map(|x| sizes.get(&x).copied()) {
-                [Some(f), Some(a)] => { sizes.insert(e, f.saturating_add(a).saturating_add(1)); todo.pop(); }
-                found => todo.extend(parts.into_iter().zip(found).filter(|(_, size)| size.is_none()).map(|(x, _)| x)),
-            }
-        }
-        Ok(sizes[&t])
+    fn weight(&mut self, t: E) -> Result<Size> {
+        self.size_by(t, |a, e| Ok((1, a.get(e).children().collect())))
     }
+
+    /// The same with all that is known by now. After a loop, a variable stands for the whole
+    /// loop, and that has the ones before it in it many times.
+    fn whole_weight(&mut self, t: E) -> Result<usize> { let t = self.zonk(t)?; Ok(self.weight(t)?.0) }
 
     /// Whether two goals are the same but for what isn't known in them.
     fn looks_like(&mut self, x: E, y: E) -> Result<bool> {
@@ -253,22 +258,24 @@ impl Arena {
         Ok(true)
     }
 
-    // An alias is as large as what it stands for, wherever it occurs.
-    fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<usize> {
-        let mut todo = vec![t];
-        let mut size = 0;
-        while let Some(e) = todo.pop() {
-            let e = self.whnf(module, e, 0)?;
-            if let Pi(a, b) = self.get(e) {
-                size += 1;
-                todo.extend([a, b]);
-                continue
-            }
-            let (_, args) = self.head_args(e);
-            size += 1 + args.len();
-            todo.extend(args);
-        }
-        Ok(size)
+    /// Whether the head of `t` is a name for types, as in `Text` or `Buffer(u8, n)`.
+    fn is_named_type(&mut self, module: &Module, t: E) -> Result<bool> {
+        let Global(id, ls) = self.head_of(t) else { return Ok(false) };
+        let ty = module.db.borrow().decl_type(id).map_err(|_| "missing definition")?;
+        let mut ty = self.import(module, ty, ls, 0)?;
+        while let Pi(_, b) = self.get(ty) { ty = b; }
+        Ok(matches!(self.get(ty), Sort(_)))
+    }
+
+    // An alias is as large as what it stands for, wherever it occurs. Only a type has one. A value can
+    // open to a whole program, and `1000000 * n + 1` to one `Succ` after another.
+    fn unfolded_weight(&mut self, module: &Module, t: E) -> Result<Size> {
+        self.size_by(t, |a, e| {
+            let e = if a.is_named_type(module, e)? { a.whnf(module, e, 0)? } else { e };
+            if let Pi(x, y) | Lam(x, y) | Sigma(x, y) = a.get(e) { return Ok((1, vec![x, y])) }
+            let (_, args) = a.head_args(e);
+            Ok((1 + args.len(), args))
+        })
     }
 
     fn is_about_a_hole(&self, class: E) -> bool { self.head_args(class).1.first().is_some_and(|&of| self.open_head(of)) }
@@ -731,7 +738,7 @@ type Path = Vec<Within>;
 /// A goal with its class and its size, and what the candidate that is tried for it says.
 /// That can be larger than the goal, if the goal has a name for something long. The goal
 /// is `under` so many variables.
-struct Within { class: Head, size: usize, goal: E, said: Option<E>, under: usize }
+struct Within { class: Head, size: Size, goal: E, said: Option<E>, under: usize }
 
 impl<'a> Search<'a> {
     fn new(ctx: &'a [(Option<SymId>, E)], locals: &'a [usize]) -> Self {
@@ -786,8 +793,10 @@ impl<'a> Search<'a> {
     fn candidates<'m>(&self, module: &'m Module, a: &Arena, ty: E, key: Key) -> Vec<&'m Entry> {
         let mut found = module.candidates(key);
         if self.ways.is_none() { return found }
-        let (mut homes, mut todo) = (HashSet::default(), vec![ty]);
+        let (mut homes, mut seen, mut todo) = (HashSet::default(), HashSet::default(), vec![ty]);
         while let Some(x) = todo.pop() {
+            // A claim about a value has its whole computation in it, and each step can be there twice.
+            if !seen.insert(x) { continue }
             if let Global(id, _) = a.get(x) { homes.insert(module.origin(id)); }
             todo.extend(a.get(x).children());
         }
@@ -1068,7 +1077,7 @@ impl<'a> Search<'a> {
         for mode in modes {
             let Pi(dom, cod) = a.get(says) else { return Err("instance arity".into()) };
             let arg = a.fresh(self.ctx, dom)?;
-            if *mode == Mode::Inst { needs.push_back((arg, dom)) }
+            if *mode == Mode::Inst { needs.push_back((arg, dom)) } else if matches!(a.get(dom), Pi(..)) { a.is_asked(arg); }
             x = a.put(App(x, arg))?;
             says = a.sub(cod, arg)?;
         }

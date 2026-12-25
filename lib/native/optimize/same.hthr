@@ -441,6 +441,14 @@ namespace Native {
                     random => Some(Refl()),
                     _ => None
                 },
+                peek => match b {
+                    peek => Some(Refl()),
+                    _ => None
+                },
+                poke => match b {
+                    poke => Some(Refl()),
+                    _ => None
+                },
                 lanes(n, o) => match b {
                     lanes(m, p) => same_with(Op::lanes, same_count(n)(m), same_lane_op(o, p)),
                     _ => None
@@ -497,6 +505,8 @@ namespace Native {
                 suffix(w) => 690 + width_number(w),
                 known => 611,
                 random => 613,
+                peek => 615,
+                poke => 616,
                 lanes(n, o) => 1000 + mul(200, n) + lane_op_number(o)
             }
         }

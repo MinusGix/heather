@@ -359,6 +359,7 @@ namespace Weighted<V: Compare> {
         rw(same) in parts;
         have all := Link::count_parts(g.chosen(), s, Link::take_free(g.links(), Nil, Triv), g.chosen_within());
         have nodes: g.graph.condensed().nodes = s.image(root) := Refl();
+        rw(nodes);
         by omega
     }
 }

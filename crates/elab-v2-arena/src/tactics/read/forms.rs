@@ -33,6 +33,8 @@ enum Kind {
     Known { m: Local },
     /// A test that has to come out as `want` before the code is run.
     Test { test: Local, want: Local },
+    /// An instance of a class, `given` by the expression or looked for. Without one, the next rule is tried.
+    Instance { given: bool },
 }
 
 /// Why a rule applies, given that the buffers in scope fit in memory.
@@ -48,14 +50,27 @@ pub(super) struct Same { rule: Rc<Rule>, reasons: Rc<Vec<Reason>> }
 type Filled = (Vec<Local>, Vec<Reason>, HashMap<usize, (usize, Ty)>);
 
 /// `a + b`, or `k * a` or `a * k` with a constant, in the order in which they are
-/// written. The number is the one of the function `*`.
-enum Parts { Plus([Local; 2]), Times(u32, Local, Local), Timed(u32, Local, Local) }
+/// written. The number is the one of the function `*`. `Product` has no constant.
+enum Parts { Plus([Local; 2]), Times(u32, Local, Local), Timed(u32, Local, Local), Product }
 
 /// A number, the word that holds it, and why.
 pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at: usize, pub why: Reason }
 
+/// A rule with an instance that didn't read an expression, and why.
+pub(super) struct Missing { rule: u32, why: String, of: String, at: Option<Rc<Spot>>, is_loop: bool }
+
+/// What a try can change, to take it back.
+pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, placed: Vec<Key> }
+
+impl Binder {
+    fn asks(&self) -> bool { matches!(self.kind, Kind::Instance { given: false }) }
+}
+
 impl Rule {
     pub fn sums(&self) -> bool { self.binders.iter().any(|b| matches!(b.kind, Kind::Sum)) }
+    /// Whether it needs an instance that isn't in the expression. `send_all(file, text)` has the one that
+    /// says how `file` is written to, so an equation about it doesn't ask.
+    pub fn asks(&self) -> bool { self.binders.iter().any(Binder::asks) }
 }
 
 impl Reader<'_, '_, '_> {
@@ -81,8 +96,9 @@ impl Reader<'_, '_, '_> {
             };
             self.rules.entry(head).or_default().push(Rc::new(rule));
         }
-        // One operation is better than an equation that says how to do without.
-        for rules in self.rules.values_mut() { rules.sort_by_key(|r| (matches!(r.does, Does::Same { .. }), r.id)); }
+        // One operation is better than an equation that says how to do without. And who
+        // asks for an instance has better code for those that have one.
+        for rules in self.rules.values_mut() { rules.sort_by_key(|r| (matches!(r.does, Does::Same { .. }), !r.asks(), r.id)); }
         Ok(())
     }
 
@@ -147,6 +163,11 @@ impl Reader<'_, '_, '_> {
                 (N::Global(w, _), _) if Some(w) == self.t.el.module.built_by(self.t.id("Width::w8")) => Kind::Width,
                 (N::Global(s, _), _) if s == self.t.id("Sum") => { sums = true; Kind::Sum }
                 (N::Nat, _) if sums => Kind::Rest,
+                (N::Global(c, _), _) if self.t.el.module.families.get(&c).is_some_and(|f| f.class) => {
+                    let mut given = false;
+                    for &x in &args { given = given || self.t.el.a.depends_on(x, (domains.len() - 1 - i) as u32, self.t.d)?; }
+                    Kind::Instance { given }
+                }
                 (N::Global(s, _), args) if s == self.t.id("small") => match self.t.el.a.get(args[1]) {
                     N::Var(j) => Kind::Small { of: place(j) },
                     _ => Kind::Plain,
@@ -187,6 +208,22 @@ impl Reader<'_, '_, '_> {
         // The constants of a sum are known when it is taken apart.
         if rule.sums() { return Ok(Some(found)) }
         for (i, b) in rule.binders.iter().enumerate() {
+            if let (Kind::Instance { .. }, None) = (&b.kind, &found[i]) {
+                let env = self.filled(&found[..i]);
+                let class = self.t.term(&Src { x: b.ty, ..env })?;
+                let (class, about) = self.t.el.a.head_args(class);
+                let about = about.into_iter().map(|x| self.taken_out(x)).collect::<Result<Vec<_>>>()?;
+                let class = self.t.put(class)?;
+                let class = self.t.apply(class, &about)?;
+                let x = match self.instance(class)? { Ok(x) => self.numbers_known(x)?, Err(why) => {
+                    let mut of = self.t.global_id(rule.head)?;
+                    for a in args { let a = self.t.term(a)?; of = self.t.apply(of, &[a])?; }
+                    let missing = self.missed(rule, of, why);
+                    self.missing.push(missing);
+                    return Ok(None)
+                } };
+                found[i] = Some(self.t.src(x));
+            }
             if let (Kind::Test { test, want }, None) = (&b.kind, &found[i]) {
                 let env = self.filled(&found[..i]);
                 let x = self.t.term(&Src { x: *test, ..env })?;
@@ -194,6 +231,136 @@ impl Reader<'_, '_, '_> {
             }
         }
         Ok(Some(found))
+    }
+
+    /// An instance with its numbers worked out: `8` for the lanes of a `Buffer(u32, m)`, and not a term
+    /// with `m` in it.
+    fn numbers_known(&mut self, x: Local) -> Result<Local> {
+        let open = self.t.whnf(x)?;
+        let (N::Global(id, ls), mut args) = self.t.el.a.head_args(open) else { return Ok(x) };
+        let Some(family) = self.t.el.module.built_by(id) else { return Ok(x) };
+        let params = self.t.el.module.families[&family].params.len();
+        let (fields, mut any) = (self.statement(id)?.0, false);
+        for (arg, ty) in args.iter_mut().zip(fields).skip(params) {
+            if matches!(self.t.el.a.get(ty), N::Nat) && let Some(n) = self.literal(*arg)? { *arg = self.t.put(N::Lit(n))?; any = true; }
+        }
+        if !any { return Ok(x) }
+        let head = self.t.put(N::Global(id, ls))?;
+        self.t.apply(head, &args)
+    }
+
+    /// An instance of this class, over the variables in scope, or why there is none. The code is right
+    /// without it, so nothing that ends the search ends the reading. That can be two that fit, or that
+    /// it takes too long. And the answer is the same whichever way the declaration around this is
+    /// elaborated.
+    fn instance(&mut self, class: Local) -> Result<std::result::Result<Local, String>> { self.searched(class, |el| el.algebra_instance(class)) }
+
+    pub(super) fn searched(&mut self, class: Local, find: impl FnOnce(&mut Elab) -> Result<Local>) -> Result<std::result::Result<Local, String>> {
+        let ctx = self.t.ctx.iter().map(|&ty| (None, ty)).collect();
+        let outer = (std::mem::replace(self.t.el.ctx, ctx), std::mem::take(&mut self.t.el.locals));
+        let (certain, rest) = (self.t.el.module.certain.replace(false), self.t.el.a.allot(crate::calls::TRIAL));
+        // Whatever ends the search is undone.
+        let found = self.t.el.tried(|el| match find(el).and_then(|x| el.a.zonk(x)) {
+            Err(e) => Err(Box::new(Error { resource: false, ..*e })),
+            found => found,
+        })?;
+        self.t.el.a.give_back(rest);
+        self.t.el.module.certain.set(certain);
+        (*self.t.el.ctx, self.t.el.locals) = outer;
+        match found {
+            Ok(x) => self.t.copy(x).map(Ok),
+            Err(e) if e.message == crate::instance::NONE => Ok(Err(format!("there is no instance of `{}`", self.t.show(class)))),
+            Err(e) if e.message == "fuel" => Ok(Err(format!("the search for an instance of `{}` takes too many steps", self.t.show(class)))),
+            Err(e) => Ok(Err(format!("the search for an instance of `{}` ends with: {}", self.t.show(class), e.shown.as_deref().unwrap_or(&e.message)))),
+        }
+    }
+
+    /// For a refusal at this spot: an instance that would have helped.
+    pub(super) fn would_help(&self, at: &Rc<Spot>) -> Option<String> {
+        let missing = self.missing.iter().find(|m| m.at.as_ref().is_some_and(|x| Rc::ptr_eq(x, at)))?;
+        self.says(missing)
+    }
+
+    fn missed(&mut self, rule: &Rule, of: Local, why: String) -> Missing {
+        Missing { rule: rule.id, why, of: self.t.show(of), at: self.spot.clone(), is_loop: rule.head == self.t.id("Loop::run") }
+    }
+
+    fn says(&self, missing: &Missing) -> Option<String> {
+        Some(format!("`{}` could read `{}`, but {}", self.t.el.module.display_name(missing.rule)?, missing.of, missing.why))
+    }
+
+    /// Everything has been read. Say which loops could have had better code, and why they don't.
+    pub(super) fn remark(&self) {
+        let mut remarks = self.t.el.module.remarks.borrow_mut();
+        for missing in self.passed.iter().chain(&self.missing).filter(|m| m.is_loop) {
+            if let Some(text) = self.says(missing) && !remarks.contains(&text) { remarks.push(text); }
+        }
+    }
+
+    pub(super) fn before(&self, line: &Line) -> Before {
+        Before {
+            log: self.log.len(), level: self.t.level(), facts: self.facts.len(), called: self.called.len(), missing: self.missing.len(), passed: self.passed.len(),
+            in_vain: self.in_vain.len(), steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep, placed: self.placed.clone(),
+        }
+    }
+
+    /// Take back all that came after `before`, with the refusal that ended it.
+    pub(super) fn take_back(&mut self, before: Before, line: &mut Line) {
+        self.forget(before.log);
+        self.t.ctx.truncate(before.level);
+        self.facts.truncate(before.facts);
+        self.called.truncate(before.called);
+        self.missing.truncate(before.missing);
+        self.passed.truncate(before.passed);
+        self.in_vain.truncate(before.in_vain);
+        line.steps.truncate(before.steps);
+        (line.scope, self.spot, self.deep, self.placed) = (before.scope, before.spot, before.deep, before.placed);
+        *self.t.el.module.blamed.borrow_mut() = None;
+    }
+
+    /// Whether what this view stands for can be read in another way, if this one ends in a refusal.
+    pub(super) fn has_other_way(&self, view: &View) -> bool {
+        matches!(view, View::Run(key, view::Run::Same(rule, _)) if rule.asks() && self.chosen != Some((rule.id, *key)))
+    }
+
+    /// Read what a rule with an instance makes of an expression. That can have something in it that
+    /// can't be read, such as an operation on lanes that no instruction does. Nobody wrote that, so
+    /// then everything is as before, and the answer is what is there without this rule. The report
+    /// says why.
+    pub(super) fn or_without<T>(&mut self, view: View, line: &mut Line, read: impl FnOnce(&mut Self, View, &mut Line) -> Result<T>) -> Result<std::result::Result<T, View>> {
+        let View::Run(key, view::Run::Same(rule, _)) = &view else { return read(self, view, line).map(Ok) };
+        let (rule, key) = (rule.clone(), *key);
+        let x = self.view_term(&view)?;
+        let (before, chosen, for_speed) = (self.before(line), self.chosen.replace((rule.id, key)), self.for_speed);
+        self.for_speed |= rule.head == self.t.id("Loop::run");
+        let out = read(self, view, line);
+        (self.chosen, self.for_speed) = (chosen, for_speed);
+        let e = match out { Ok(out) => return Ok(Ok(out)), Err(e) => e };
+        if !self.t.el.module.cant_read(&e) { return Err(e) }
+        self.take_back(before, line);
+        let why = format!("what it gives can't be read. {}", e.message);
+        let missed = self.missed(&rule, x, why);
+        self.passed.push(missed);
+        let e = self.t.exp(x);
+        let again = self.spelled(&e)?;
+        self.barred.extend([(rule.id, key), (rule.id, again)]);
+        self.view(e, line).map(Err)
+    }
+
+    /// The classes that a rule asks for.
+    pub(super) fn classes(&self, rule: &Rule) -> Vec<u32> {
+        rule.binders.iter().filter(|b| b.asks()).filter_map(|b| match self.t.el.a.head_of(b.ty) { N::Global(id, _) => Some(id), _ => None }).collect()
+    }
+
+    /// `y` is the expression at `key` in another form, by a rule that asks for nothing. What was asked
+    /// for in vain there isn't asked for again: a loop that counts with a number becomes one that
+    /// counts with a word, and there is an equation with lanes for each of them.
+    pub(super) fn same_in_vain(&mut self, rule: &Rule, key: Key, y: Local) -> Result<()> {
+        if rule.asks() || !self.in_vain.iter().any(|x| x.0 == key) { return Ok(()) }
+        let now = self.spelled(&self.t.exp(y))?;
+        let all: Vec<_> = self.in_vain.iter().filter(|x| x.0 == key).map(|x| (now, x.1.clone(), true)).collect();
+        self.in_vain.extend(all);
+        Ok(())
     }
 
     /// Whether each number that a rule is about is in a word already, or is known.
@@ -230,7 +397,7 @@ impl Reader<'_, '_, '_> {
             }
             N::Succ(p) => {
                 let x = self.t.term(arg)?;
-                let x = self.t.whnf(x)?;
+                let x = self.opened(x)?;
                 let y = match self.t.el.a.get(x) {
                     N::Succ(y) => y,
                     N::Lit(n) if n > 0 => self.t.put(N::Lit(n - 1))?,
@@ -262,12 +429,13 @@ impl Reader<'_, '_, '_> {
                         return Ok(true)
                     }
                     let y = match self.t.el.a.head_of(x) {
-                        N::Global(..) => self.t.el.a.unfold(self.t.el.module, x)?,
+                        N::Global(..) => self.t.el.a.open_once(self.t.el.module, x)?,
+                        // A value that was put in the place of its variable.
                         N::Lam(..) => self.t.el.a.beta(x)?,
                         _ => x,
                     };
                     let y = self.t.copy(y)?;
-                    let y = if y == x { self.t.whnf(x)? } else { y };
+                    let y = if y == x { self.opened(x)? } else { y };
                     if y == x { break }
                     x = y;
                 }
@@ -299,8 +467,8 @@ impl Reader<'_, '_, '_> {
                 }
                 return Ok(Some(args))
             }
-            let y = if matches!(self.t.el.a.head_of(body), N::Global(..)) { self.t.el.a.unfold(self.t.el.module, body)? } else { body };
-            let y = if y == body { self.t.whnf(body)? } else { self.t.copy(y)? };
+            let y = if matches!(self.t.el.a.head_of(body), N::Global(..)) { self.t.el.a.open_once(self.t.el.module, body)? } else { body };
+            let y = if y == body { self.opened(body)? } else { self.t.copy(y)? };
             if y == body { return Ok(None) }
             body = y;
         }
@@ -427,6 +595,12 @@ impl Reader<'_, '_, '_> {
         let t = self.t.whnf(t)?;
         let (N::Global(id, _), args) = self.t.el.a.head_args(t) else { return Err(err("`read`: a rule's type isn't fixed")) };
         if id == self.t.id("Ty::bit") { return Ok(Ty::Bit) }
+        if id == self.t.id("Ty::thing") {
+            let which = self.t.whnf(args[0])?;
+            let (N::Global(which, _), _) = self.t.el.a.head_args(which) else { return Err(err("`read`: a rule's type isn't fixed")) };
+            let lent = [("Lent::output", Lent::Output), ("Lent::errors", Lent::Errors), ("Lent::input", Lent::Input), ("Lent::disk", Lent::Disk), ("Lent::memory", Lent::Memory)];
+            return lent.iter().find(|(name, _)| which == self.t.id(name)).map(|&(_, k)| Ty::Thing(k)).ok_or_else(|| err("`read`: a rule's type isn't fixed"))
+        }
         if id == self.t.id("Ty::lanes") {
             let lane = self.t.whnf(args[1])?;
             let (head, of) = self.t.el.a.head_args(lane);
@@ -502,6 +676,7 @@ impl Reader<'_, '_, '_> {
         let env = self.with(&terms);
         let mut out = [ty, e, f, ty];
         for x in &mut out[..3] { *x = self.t.term(&Src { x: *x, ..env.clone() })?; }
+        if rule.asks() { out[2] = self.taken_out(out[2])?; }
         if rule.sums() {
             // The proofs in the sums aren't in the numbers.
             out[1] = self.t.global_id(rule.head)?;
@@ -569,10 +744,12 @@ impl Reader<'_, '_, '_> {
 
     /// Find or make a word that holds the number `m`.
     pub(super) fn number(&mut self, m: &Src, want: Option<Width>, line: &mut Line) -> Result<Number> {
-        // Reading further would open the product, down to the bits of a word.
+        // Reading further would open the sum or the product, down to the bits of a word.
         let x = self.t.term(m)?;
-        if self.product_in(x) == Some(x) && !self.is_known(x)? {
-            return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them")
+        match self.parts_of_sum(x)? {
+            Some(Parts::Product) => return self.refuse(x, "a product of two numbers that are only known when the program runs can be larger than every word. Multiply words, and use `toNat` for what is said about them"),
+            Some(_) => return self.refuse(x, "a sum of numbers that are only known when the program runs can be larger than every word. Add words, and use `toNat` for what is said about them"),
+            None => {}
         }
         let view = self.view(Exp { head: m.clone(), args: vec![] }, line)?;
         let have = match view {
@@ -627,8 +804,8 @@ impl Reader<'_, '_, '_> {
         Ok(Number { m: have.m, x, width: w, at: held.at[0].0, why: Reason::By(f, args.into()) })
     }
 
-    /// How a number is written, if it is a sum, or a product with a constant. It isn't
-    /// a constant itself, and no word holds it as it is.
+    /// How a number is written, if it is a sum or a product. It isn't a constant itself,
+    /// and no word holds it as it is.
     fn parts_of_sum(&mut self, m: Local) -> Result<Option<Parts>> {
         let (plus, times) = self.t.el.state().omega.as_ref().map(|laws| (laws.add, laws.mul)).unzip();
         let (to_nat, rules) = (self.to_nat, &self.rules);
@@ -640,7 +817,7 @@ impl Reader<'_, '_, '_> {
             (N::Succ(m), _) => Parts::Plus([self.t.put(N::Lit(1))?, m]),
             (N::Global(id, _), args) if Some(id) == times && args.len() == 2 => {
                 let [a, b] = args[..] else { unreachable!() };
-                if self.is_known(a)? { Parts::Times(id, a, b) } else if self.is_known(b)? { Parts::Timed(id, a, b) } else { return Ok(None) }
+                if self.is_known(a)? { Parts::Times(id, a, b) } else if self.is_known(b)? { Parts::Timed(id, a, b) } else { Parts::Product }
             }
             _ => return Ok(None),
         };
@@ -673,7 +850,8 @@ impl Reader<'_, '_, '_> {
                     (Reason::By(self.t.global("Sum::timed")?, vec![a, why].into()), self.t.apply(times, &[m, j])?)
                 })
             }
-            None => {}
+            // [Self::number] refuses this product, and says why.
+            Some(Parts::Product) | None => {}
         }
         if let Some(n) = self.literal(m)? {
             *known = match n.checked_mul(k).and_then(|n| known.checked_add(n)) { Some(k) => k, None => return self.refuse(m, "with the other constants here, this number doesn't fit in 64 bits") };

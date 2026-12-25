@@ -143,6 +143,8 @@ impl Questions {
         let choice = &self.choice;
         if choice.settled { return None }
         if let Some((whole, before)) = &choice.trial && (path == whole || choice.newest.as_deref() == Some(path)) && steps * 3 > before * 2 { return Some(Stuck::NoHelp) }
+        // The memory's own routines are the same in every program. Trying to cut `heap_mark` never came to an end.
+        if path.starts_with("native::") { return None }
         let much = Stuck::Much(path.to_owned(), steps);
         (steps > MUCH && Functions::of(self).next(&much, choice).is_some()).then_some(much)
     }

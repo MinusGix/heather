@@ -40,6 +40,7 @@ import native::machine::does::{ Native::Does };
 import self::does;
 import self::divide;
 import self::ins;
+import self::later;
 import self::wide;
 import self::target;
 
@@ -119,7 +120,7 @@ namespace Native {
         }
     }
 
-    theorem ins_runs({ own: Rights }, f: Frame(own), i: Ins, la: Linear, s: Mach, v: View, fine: InsFine(f, i, s), h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, lines_of(ins_code(i)))): Gets(own, frame_shown(f), v, past_lines(la, lines_of(ins_code(i))), ins_after(i, s)) {
+    theorem ins_runs({ own: Rights }, f: Frame(own), i: Ins, la: Linear, s: Mach, v: View, fine: Pair<ins_ok(f.slots, i) = true, OwnMem(f, i, s)>, h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, lines_of(ins_code(i)))): Gets(own, frame_shown(f), v, past_lines(la, lines_of(ins_code(i))), ins_after(i, s)) {
         match i generalizing (fine, there) {
             copy(d, a) => {
                 let ok := both_true(_, _, fine.fst);
@@ -176,6 +177,36 @@ namespace Native {
             },
             pair(k, l) => pair_runs(f, v, la, k, l, s, fine.fst, fine.snd, at_, h, there),
             wide(w) => one_runs(f, v, la, _, Wide::wide_plain(w), s, _, at_, h, there, λ v h => Wide::wide_does(h, f.offers(Feature::sse2, Refl()), w, fine.fst, fine.snd))
+        }
+    }
+
+    // The same for memory that Linux gave later: with this range more it is one of the thread's own.
+    theorem ins_runs_later({ own: Rights }, f: Frame(own), r: Range, i: Ins, la: Linear, s: Mach, v: View, l: Later(own, f, s.mem.world, r), fine: Pair<ins_ok(f.slots, i) = true, OwnMem(part_frame(f, r, l.sound), i, s)>, h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, lines_of(ins_code(i)))): Eventually((s.mem.world).may(own), λ w => Pair<Holds(own, f, ins_after(i, s), w), w.rip = past_lines(la, lines_of(ins_code(i)))>, v) {
+        let g := part_frame(f, r, l.sound);
+        let more := own.with_range(r);
+        have now: Holds(more, g, s, v) := Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row, h.up);
+        have goes: Eventually(more, λ w => Pair<Holds(more, g, ins_after(i, s), w), w.rip = past_lines(la, lines_of(ins_code(i)))>, v) := ins_runs(g, i, la, s, v, fine, now, at_, there);
+        Eventually::weaken(Eventually::with_more(part_within(r, s.mem.world, l.came), Eventually::with_more(Rights::having_within(more, (s.mem.world).given), goes)), λ w e => (Holds::mk(e.fst.regs, e.fst.sp, e.fst.slots, e.fst.mem, e.fst.kept, e.fst.row, e.fst.up), e.snd))
+    }
+
+    theorem ins_runs_may({ own: Rights }, f: Frame(own), i: Ins, la: Linear, s: Mach, v: View, fine: InsFine(f, i, s), h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, lines_of(ins_code(i)))): Eventually((s.mem.world).may(own), λ w => Pair<Holds(own, f, ins_after(i, s), w), w.rip = past_lines(la, lines_of(ins_code(i)))>, v) {
+        have had: Pair<ins_ok(f.slots, i) = true, OwnMem(f, i, s)> → Eventually((s.mem.world).may(own), λ w => Pair<Holds(own, f, ins_after(i, s), w), w.rip = past_lines(la, lines_of(ins_code(i)))>, v) := λ fine => Eventually::with_more(Rights::having_within(own, (s.mem.world).given), ins_runs(f, i, la, s, v, fine, h, at_, there));
+        match i generalizing (fine, there, had) {
+            load(size, d, r) => match fine.snd {
+                Inl(mine) => had((fine.fst, mine)),
+                Inr(l) => {
+                    let q := Range::mk(ref_address(s, r), Size::bytes(size));
+                    ins_runs_later(f, q, Ins::load(size, d, r), la, s, v, l, (fine.fst, (λ a in_ => Inr(Rights::or_right(_, _, leb_true(_, _, in_))), l.outside)), h, at_, there)
+                }
+            },
+            store(size, r, a) => match fine.snd {
+                Inl(mine) => had((fine.fst, mine)),
+                Inr(l) => {
+                    let q := Range::mk(ref_address(s, r), Size::bytes(size));
+                    ins_runs_later(f, q, Ins::store(size, r, a), la, s, v, l, (fine.fst, (λ a in_ => Rights::or_right(_, _, leb_true(_, _, in_)), l.outside)), h, at_, there)
+                }
+            },
+            _ => had(fine)
         }
     }
 
@@ -259,7 +290,7 @@ namespace Native {
 
     theorem step_does({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, program: InProgram(own, f, conv, K, base, at_), i: PlaceStep(), k: Nat, s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = after_bytes(base, k), there: Lines(own, after_bytes(base, k), code_of_step(at_, k, i)), low: Low(past_lines(after_bytes(base, k), code_of_step(at_, k, i)))): Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) {
         match i generalizing (can, there, low) {
-            simple(i) => Arrives::runs(s, v, gets_some(frame_shown(f), ins_after(i, s), v, _), ins_runs(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
+            simple(i) => Walk::by_itself(s.mem.world, v, λ w => Pair<Holds(own, f, ins_after(i, s), w), w.rip = past_lines(after_bytes(base, k), lines_of(ins_code(i)))>, gets_some(frame_shown(f), ins_after(i, s), v, _), ins_runs_may(f, i, _, s, v, can.fst, h, here, there), λ w g => Walk::along(same_world(i, s), Arrives::now(ins_after(i, s), w, (can.snd, g)))),
             call(c) => program.calls(c, k, s, v, Q, can, h, here, there, low),
             address(d, i) => address_runs(f, conv, K, base, at_, program, d, i, k, s, v, Q, can, h, here, there)
         }
