@@ -11,8 +11,8 @@ fn Values::kind_of(values: Values(), text: List<Char>) → Option<Kind> {
     let table := Kind::table(values.may_end());
     match text {
         [] => None,
-        [c] => Some((Rules::kind_of(table, [c.stands_for()])).unwrap_or(Other)),
-        _ => Rules::kind_of(table, text.map(Char::stands_for)),
+        [c] => Some((table.kind_of([c.stands_for()])).unwrap_or(Other)),
+        _ => table.kind_of(text.map(Char::stands_for)),
     }
 }
 
@@ -31,7 +31,7 @@ fn IsCut(pieces: List<Piece>, values: Values(), text: List<Char>) → Sort {
 
 // # The first piece
 // In terms of the rules after `c`, which is how it is found.
-theorem Values::kind_of_is(values: Values(), c: Char, more: List<Char>): values.kind_of([c, ..more]) = match Rules::kind_of(Rules::after(Kind::table(values.may_end()), c.stands_for()), more.map(Char::stands_for)) {
+theorem Values::kind_of_is(values: Values(), c: Char, more: List<Char>): values.kind_of([c, ..more]) = match Kind::table(values.may_end()).after(c.stands_for()).kind_of(more.map(Char::stands_for)) {
     Some(kind) => Some(kind),
     None => if more.len() = 0 { Some(Other) } else { None },
 } {
@@ -56,7 +56,7 @@ theorem Values::kind_of_is(values: Values(), c: Char, more: List<Char>): values.
 
 // What the longest of these rules says of anything else that the text begins with.
 theorem Values::longest_is(values: Values(), c: Char, rest: List<Char>, { o: Option<(kind: Kind, len: ℕ)> },
-    found: Rules::IsLongest(Rules::after(Kind::table(values.may_end()), c.stands_for()), rest.map(Char::stands_for), o),
+    found: Kind::table(values.may_end()).after(c.stands_for()).IsLongest(rest.map(Char::stands_for), o),
     other, more: List<Char>, is: [c, ..rest] = other ++ more, has: values.kind_of(other) != None): other.len() <= 1 + (match o {
     None => 0,
     Some((_, n)) => n
@@ -91,11 +91,11 @@ theorem first_piece::is_first(values: Values(), c: Char, rest: List<Char>): {
     let (kind, more) := first_piece(values, c, rest);
     Piece::IsFirst(Piece { kind: kind, text: [c, ..rest.take(more)] }, values, [c, ..rest])
 } {
-    let begun := Rules::after(Kind::table(values.may_end()), c.stands_for());
+    let begun := Kind::table(values.may_end()).after(c.stands_for());
     have found := Rules::longest_is(rest.map(Char::stands_for), begun);
     have longest := values.longest_is(c, rest, found);
     rw(first_piece);
-    match Rules::longest(rest.map(Char::stands_for))(begun) generalizing (found, longest) {
+    match Rules::longest(rest.map(Char::stands_for))(begun) {
         None => {
             have none := found(0);
             rw(take_zero) in none;
@@ -155,7 +155,7 @@ theorem pieces_cut(text: List<Char>, values: Values()): IsCut(pieces(text, value
         [c, ..rest] => {
             have first := first_piece::is_first(values, c, rest);
             rw(pieces);
-            match first_piece(values, c, rest) generalizing (first) {
+            match first_piece(values, c, rest) {
                 (kind, more) => ⟨rest.drop(more), cong(λ xs => [c, ..xs], _, _, (take_append_drop(rest, more)).symm), first, pieces_cut(rest.drop(more), kind.then_in(values))⟩,
             }
         },
@@ -174,7 +174,7 @@ theorem only_cut(ps: List<Piece>): ∀ values: Values(), ∀ text: List<Char>, I
             [c, ..rest] => {
                 have first := first_piece::is_first(values, c, rest);
                 rw(pieces);
-                match first_piece(values, c, rest) generalizing (first) {
+                match first_piece(values, c, rest) {
                     (kind, more) => {
                         have whole: [c, ..rest] = [c, ..rest.take(more)] ++ rest.drop(more) := cong(λ xs => [c, ..xs], _, _, (take_append_drop(rest, more)).symm);
                         let ⟨same, left⟩ := f.unique(first, is_p, whole);

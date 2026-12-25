@@ -18,11 +18,12 @@ mod folder;
 pub use folder::folder;
 mod nominal;
 mod lazy;
+mod answers;
 mod content;
 mod symbol;
 pub use symbol::Symbol;
 use symbol::{Names, Slots, Symbols};
-pub use lazy::{Client, Elaborated, Statements};
+pub use lazy::{Client, Elaborated, Number, Statements};
 pub use heather_elab_v2_arena::{registry, Warning};
 mod registry_cache;
 use heather_elab_v2_arena::sha;
@@ -36,11 +37,14 @@ mod together;
 pub use registry::{
     DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
 };
+pub use answers::{keep, kept};
+pub use sha::digest;
+pub use schedule::map;
 use content::Contents;
 use receipt::Receipt;
 use schedule::Finished;
 use seen::Seen;
-use sha::{Sha256, digest};
+use sha::Sha256;
 use together::{Crew, Turn, Walker};
 pub use storage::{Linked, Segment, prune_registry_sidecars};
 

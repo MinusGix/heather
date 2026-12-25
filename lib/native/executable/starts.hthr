@@ -52,7 +52,7 @@ namespace Elf {
     // ## Ranges below 2^47
     fn is_in(r: Range, a: Linear) → Bool { blt(a.sub(r.start).toNat(), r.size) }
 
-    theorem is_in_true(r: Range, a: Linear, h: Range::Has(r, a)): is_in(r, a) { leb_true(_, _, h) }
+    theorem is_in_true(r: Range, a: Linear, h: r.Has(a)): is_in(r, a) { leb_true(_, _, h) }
 
     theorem is_in_has(r: Range, a: Linear, h: is_in(r, a)): r.Has(a) { le_of_leb(_, _, h) }
 

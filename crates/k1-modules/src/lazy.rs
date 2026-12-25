@@ -6,7 +6,8 @@
 //! elaborator says what a declaration asked for, and just that one is redone.
 use super::*;
 use heather_elab_v2_arena::{Imports, registry::LAWS};
-use std::{cell::RefCell, sync::Arc};
+use answers::Answer;
+use std::{cell::{OnceCell, RefCell}, sync::{Arc, Mutex, PoisonError}};
 
 #[derive(Clone, Copy)]
 struct Row {
@@ -248,6 +249,12 @@ struct Loaded<'i, 'a> {
     restart: Option<Vec<usize>>,
 }
 
+/// One thread's way through the declarations, from one on.
+type Way<'w> = dyn Fn(usize, &mut Module, &mut dyn Load) -> Result<Pass> + 'w;
+
+/// What lets one go, from a fork or from the start.
+type Begin<'b> = dyn Fn(Option<Fork>, &Way<'_>) -> Result<Found<Pass>> + Sync + 'b;
+
 /// What loading on demand came to.
 pub(super) struct Found<T> {
     pub(super) value: T,
@@ -330,6 +337,13 @@ impl<'a> Index<'a> {
     fn class_of(&self, row: &DesignationRow) -> Result<usize> { class_of(self.deps, self.slots, row, &self.named(&row.class_sym)) }
 
     pub(super) fn compile(&self, crew: &Crew, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
+        let found = self.on_all(crew, name, unit, 0, &|fork, run| self.within(name, unit, fork, run))?;
+        Ok((assemble(unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
+    }
+
+    /// Go over a module on as many threads as there is work for. `begin` lets one go, from a
+    /// fork or from declaration `start`.
+    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, begin: &Begin<'_>) -> Result<Found<Pass>> {
         let ast = unit.ast();
         // A tactic written in Heather looks at the proofs of what it uses, and
         // `grind` uses all theorems of its module, but no axioms. The first
@@ -338,19 +352,19 @@ impl<'a> Index<'a> {
         let together = !mentioned(unit.source, &ast).iter().chain(&implied).any(|name| *name == "grind" || self.tactics.contains_key(name))
             && !ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic"))
             && (self.slots.iter().any(|s| phase_of(&s.name) == 2) || !Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX }));
-        let theorems: Vec<_> = ast.roots.iter()
-            .map(|&root| together && matches!(ast[leaf(&ast, root).1].kind.item, Item::Theorem(..))).collect();
+        let theorems: Vec<_> = ast.roots.iter().enumerate()
+            .map(|(i, &root)| together && i >= start && matches!(ast[leaf(&ast, root).1].kind.item, Item::Theorem(..))).collect();
         let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork|
-            self.within(name, unit, fork, |first, m, load| pass(unit, first, m, load, Some(walker))))?;
+            begin(fork, &|first, m, load| pass(unit, first, m, load, Some(walker))))?;
         let others = passes.split_off(1);
         let mut first = passes.pop().unwrap();
-        let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first..]).all(|(a, b)| a == b));
+        let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first - first.value.first..]).all(|(a, b)| a == b));
         if !agreed {
             let _again = trace::phase_of("check again on one core", name);
-            first = self.within(name, unit, None, |first, m, load| pass::<()>(unit, first, m, load, None))?;
+            first = begin(None, &|first, m, load| pass::<()>(unit, first, m, load, None))?;
             first.restarts += 1;
         }
-        let mut touched: BTreeSet<_> = first.touched.into_iter().collect();
+        let mut touched: BTreeSet<_> = std::mem::take(&mut first.touched).into_iter().collect();
         for (other, mine) in others.into_iter().zip(1..).filter(|_| agreed) {
             for ((rows, owner), all) in other.value.roots.into_iter().zip(&owners).zip(&mut first.value.roots) {
                 if *owner == mine { *all = rows }
@@ -364,7 +378,8 @@ impl<'a> Index<'a> {
             touched.extend(other.touched);
             first.restarts = first.restarts.max(other.restarts);
         }
-        Ok((assemble(unit, first.value, &first.module, touched.into_iter().collect(), first.restarts)?, first.module))
+        first.touched = touched.into_iter().collect();
+        Ok(first)
     }
 
     /// Run something in a module that has just the imports it asks for. It
@@ -627,11 +642,30 @@ pub struct Client<'a> {
     original: &'a Unit<'a>,
     /// What the sources so far have loaded.
     kept: RefCell<Option<Kept>>,
+    /// Where the answers are that the kernel has worked out before.
+    answers: Option<&'a Path>,
 }
 
-/// A module with imports and nothing else. The next source goes on from a copy,
-/// as if it came after the others in one file, whose declarations it can't see.
-struct Kept { start: Start, module: Module, slots: Vec<bool> }
+/// A module with imports, and with what every source begins with. The next source goes on from a
+/// copy, as if it came after the others in one file, whose declarations it can't see.
+struct Kept {
+    start: Start,
+    module: Module,
+    slots: Vec<bool>,
+    /// The declarations that are there: their names and text, and what came out.
+    begun: Vec<(Text, Output)>,
+}
+
+/// What a declaration is by the source alone.
+type Text = (Vec<String>, String);
+
+/// The declarations of a source in order.
+fn declared<'u>(unit: &'u Unit<'_>) -> impl Iterator<Item = Text> + use<'u> {
+    let ast = unit.ast();
+    let mut names = unit.rows.iter().map(|row| &row.0);
+    let texts: Vec<_> = ast.roots.iter().map(|&root| { let span = ast[leaf(&ast, root).1].span; unit.source[span.start as usize..span.end as usize].to_owned() }).collect();
+    texts.into_iter().zip(&unit.widths).map(move |(text, &width)| (names.by_ref().take(width).cloned().collect(), text))
+}
 
 impl Opened<'_> {
     /// Prepare lookup tables once for a sequence of edits. All source and
@@ -643,7 +677,7 @@ impl Opened<'_> {
         let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
         if slots != seg.imported() { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
-        run(&Client { name: name.to_owned(), index, original, kept: Default::default() })
+        run(&Client { name: name.to_owned(), index, original, kept: Default::default(), answers: self.build._folders.as_ref().map(folder::Folders::answers) })
     }
 }
 
@@ -716,35 +750,72 @@ impl Client<'_> {
     /// Elaborate an edit against the pinned imports. Returns the number of
     /// imported slots in the checking arena. No segment is published.
     pub fn check(&self, source: &str) -> Result<usize> {
-        Ok(self.compile(source)?.0.touched.len())
+        Ok(self.compile(&self.unit(source)?)?.0.touched.len())
     }
 
     /// The same, and keep what came out.
     pub fn elaborate(&self, source: &str) -> Result<Elaborated<'_>> {
-        let (out, module) = self.compile(source)?;
-        Ok(Elaborated { output: out.output, module, imports: self.index.slots })
+        let unit = self.unit(source)?;
+        let (out, module) = self.compile(&unit)?;
+        self.elaborated(&unit, out, module)
     }
 
-    fn compile(&self, source: &str) -> Result<(Compiled, Module)> {
+    /// The same, and all later sources begin with these declarations. They aren't
+    /// elaborated again. A source that begins in another way has only the imports.
+    pub fn begin(&self, source: &str) -> Result<Elaborated<'_>> {
+        let unit = self.unit(source)?;
+        let mut kept = self.kept.borrow_mut();
+        let found = self.go(&unit, &mut kept)?;
+        let start = kept.take().expect("what this went on from").start;
+        let mut slots = vec![false; self.index.slots.len()];
+        for &i in &found.touched { slots[i] = true; }
+        let begun = declared(&unit).zip(found.value.roots.iter().cloned()).collect();
+        *kept = Some(Kept { start, module: found.module.copy(), slots, begun });
+        let out = assemble(&unit, found.value, &found.module, found.touched, found.restarts)?;
+        self.elaborated(&unit, out, found.module)
+    }
+
+    fn elaborated(&self, unit: &Unit<'_>, out: Compiled, module: Module) -> Result<Elaborated<'_>> {
+        let (rows, names) = storage::expand(unit, &out.layout, &self.name, self.index.slots)?;
+        Ok(Elaborated { output: out.output, module, client: self, rows, names, contents: OnceCell::new() })
+    }
+
+    fn unit<'s>(&self, source: &'s str) -> Result<Unit<'s>> {
         let unit = Unit::parse_in(source, self.index.slots)?;
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }
-        let start = self.index.start(source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
-        let mut kept = self.kept.borrow_mut();
-        let all = self.with(kept.take(), start)?;
-        let fork = Fork { module: all.module.copy(), slots: all.slots.clone(), next: 0 };
+        Ok(unit)
+    }
+
+    fn compile(&self, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
+        let found = self.go(unit, &mut self.kept.borrow_mut())?;
+        Ok((assemble(unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
+    }
+
+    /// Go over a source from where all sources have the same.
+    fn go(&self, unit: &Unit<'_>, kept: &mut Option<Kept>) -> Result<Found<Pass>> {
+        let start = self.index.start(unit.source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
+        let fits = |kept: &Kept| kept.begun.is_empty() || kept.begun.len() <= unit.widths.len() && kept.begun.iter().zip(declared(unit)).all(|(begun, new)| begun.0 == new);
+        let all = self.with(kept.take().filter(fits), start)?;
+        let first = all.begun.len();
+        let copy = Mutex::new(Some(Fork { module: all.module.copy(), slots: all.slots.clone(), next: first }));
         let all = kept.insert(all);
-        let found = self.index.within_start(&self.name, all.start.clone(), Some(fork), |first, m, load| pass::<()>(&unit, first, m, load, None))?;
+        let (index, name, start) = (&self.index, &*self.name, &all.start);
+        let mut found = index.on_all(&Crew::new(schedule::width()), name, unit, first, &|fork, run| {
+            let fork = fork.or_else(|| copy.lock().unwrap_or_else(PoisonError::into_inner).take());
+            index.within_start(name, start.clone(), fork, run)
+        })?;
         // The next one probably asks for the same.
         all.start.wanted.extend(&found.touched);
-        Ok((assemble(&unit, found.value, &found.module, found.touched, found.restarts)?, found.module))
+        for (rows, begun) in found.value.roots[..found.value.first].iter_mut().zip(&all.begun) { rows.clone_from(&begun.1); }
+        Ok(found)
     }
 
     /// Load what a source needs besides what is there. `grind` tries every rule
     /// that is, so a source that uses it has only its own imports.
     fn with(&self, old: Option<Kept>, mut start: Start) -> Result<Kept> {
-        if let Some(Kept { start: before, mut module, slots }) = old.filter(|old| !old.start.needs.grind && !start.needs.grind) {
+        if let Some(Kept { start: before, mut module, slots, begun }) = old.filter(|old| !old.start.needs.grind && !start.needs.grind) {
             // A tactic that looks at proofs needs those of what is there, too.
             let enough = before.needs.live() || !start.needs.live();
             start.needs.join(before.needs);
@@ -757,17 +828,28 @@ impl Client<'_> {
                 loaded.import(&mut module, &new)?;
                 loaded.link(&mut module, &start.needs)?;
                 module.import_registrations(&RegistryView::merge(&[&self.index.registered(&start.needs)])).map_err(invalid)?;
-                return Ok(Kept { start, module, slots: loaded.slots })
+                return Ok(Kept { start, module, slots: loaded.slots, begun })
             }
         }
         let mut loaded = Loaded::new(&self.index, &start);
         let module = loaded.begin(&self.name, &start)?;
-        Ok(Kept { start, module, slots: loaded.slots })
+        Ok(Kept { start, module, slots: loaded.slots, begun: vec![] })
     }
 }
 
+/// A number by its words, the lowest first, and the steps that it took.
+pub type Number = (Vec<u64>, u64);
+
 /// The declarations of a source that no segment has, to look at and compute with.
-pub struct Elaborated<'a> { output: Output, module: Module, imports: &'a [Symbol] }
+pub struct Elaborated<'a> {
+    output: Output,
+    module: Module,
+    client: &'a Client<'a>,
+    /// All that the source declares, and the names by their slots.
+    rows: Vec<super::Row>,
+    names: Vec<Symbol>,
+    contents: OnceCell<Vec<Hash>>,
+}
 
 impl Elaborated<'_> {
     /// How many declarations the source has.
@@ -793,11 +875,42 @@ impl Elaborated<'_> {
     pub fn remarks(&self) -> Vec<String> { self.module.remarks() }
 
     /// The imported declaration that a constant is.
-    pub fn import(&self, id: u32) -> Option<&Symbol> { self.imports.get(id as usize) }
+    pub fn import(&self, id: u32) -> Option<&Symbol> { self.client.index.slots.get(id as usize) }
 
     /// What declaration `i` computes to, as far as its outermost constructor.
     pub fn value(&mut self, i: usize, fuel: &mut k::Fuel) -> k::Result<Expr> {
-        self.module.evaluate((self.imports.len() + i) as u32, fuel)
+        self.module.evaluate((self.client.index.slots.len() + i) as u32, fuel)
+    }
+
+    /// The number that declaration `i` computes to, and in how many steps. None if it is no
+    /// number. If the kernel worked out the same before, it doesn't do so again.
+    pub fn number(&mut self, i: usize, most: u64) -> k::Result<Option<Number>> { self.numbers(&[(i, most)]).pop().unwrap() }
+
+    /// The same for several, each within its own number of steps, side by side.
+    pub fn numbers(&mut self, these: &[(usize, u64)]) -> Vec<k::Result<Option<Number>>> {
+        let dir = self.client.answers;
+        let content = |i: usize| Some((dir?, *self.contents().get(i)?));
+        let known: Vec<_> = these.iter().map(|&(i, most)| content(i).and_then(|(dir, content)| Answer::read(dir, &content)).filter(|a| a.settles(most))).collect();
+        let new: Vec<_> = these.iter().zip(&known).filter(|(_, known)| known.is_none()).map(|(&these, _)| these).collect();
+        let first = self.client.index.slots.len();
+        let copies: Vec<_> = new.iter().map(|&(i, most)| ((first + i) as u32, most, &self.rows[i].0, content(i), Mutex::new(Some(self.module.copy())))).collect();
+        let mut found = schedule::map(&copies, |(id, most, name, content, module)| {
+            // How often this is needed says whether the answers are kept well.
+            let _job = trace::job("work out", || (*name).clone());
+            let mut module = module.lock().unwrap_or_else(PoisonError::into_inner).take().expect("each once");
+            let answer = Answer::compute(&mut module, *id, *most)?;
+            if let (Some(answer), Some((dir, content))) = (&answer, content) { answer.keep(dir, content) }
+            Ok(answer)
+        }).into_iter();
+        known.into_iter().map(|known| match known { Some(known) => Ok(Some(known)), None => found.next().unwrap() })
+            .map(|answer| answer?.map_or(Ok(None), |a| a.words.map(|words| Some((words, a.steps))).ok_or(k::Error::Fuel))).collect()
+    }
+
+    /// All that the kernel goes by in each declaration.
+    fn contents(&self) -> &[Hash] {
+        let index = &self.client.index;
+        let own = || Contents::new(index.deps, index.slots).own(&self.module, &self.names, &self.rows).unwrap_or_default();
+        self.contents.get_or_init(own)
     }
 
     /// The same for an imported declaration that the source uses.
@@ -909,7 +1022,7 @@ mod tests {
             "fn a → Nat { three }",
         ].map(|q| format!("import base; {q}"));
         let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
-        let ask = |client: &Client<'_>, q: &str| client.compile(q).map(|(found, _)| (found.output, found.layout)).map_err(|e| e.to_string());
+        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(q).unwrap()).map(|(found, _)| (found.output, found.layout)).map_err(|e| e.to_string());
         let alone = questions.each_ref().map(|q| build.with_client("client", |client| Ok(ask(client, q))).unwrap());
         assert_eq!(alone.each_ref().map(|found| found.is_ok()), [true, true, true, false, true, true, false, true]);
         for order in [[0, 1, 2, 3, 4, 5, 6, 7], [7, 6, 5, 4, 3, 2, 1, 0], [3, 6, 1, 5, 0, 4, 2, 7]] {
@@ -940,7 +1053,7 @@ mod tests {
         let two = "import base; inst fn named_two() → Named<Color> { Named { name: λ _ => 2 } }";
         let imports = "import base; import one; import two;";
         let build = open(&dir, &[("base", base), ("one", one), ("two", two), ("client", imports)]).unwrap();
-        let ask = |client: &Client<'_>, q: &str| client.compile(&format!("{imports} {q}")).map(|(found, _)| found.output).map_err(|e| e.to_string());
+        let ask = |client: &Client<'_>, q: &str| client.compile(&client.unit(&format!("{imports} {q}")).unwrap()).map(|(found, _)| found.output).map_err(|e| e.to_string());
         let used = "fn a → Nat { Red.name() }";
         let alone = build.with_client("client", |client| Ok(ask(client, used))).unwrap().unwrap_err();
         assert!(alone.contains("named_one") && alone.contains("named_two"), "{alone}");

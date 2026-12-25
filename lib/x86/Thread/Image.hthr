@@ -214,11 +214,11 @@ theorem small_address({ a: ℕ }, h: a < 0x8000_0000_0000): Bits::toNat(bv(a, 64
 theorem before_top({ first, i, n, end: ℕ }, h: i < n, k: first + n <= end): first + i < end { by omega }
 
 // A byte of these is where one thinks it is.
-theorem Range::place({ end: ℕ }, ends: end <= pow(2, 47), first, n: ℕ, to: first + n <= end, la: Linear, inside: Range::Has(Range(start = bv(first, 64), size = n), la)): first <= Bits::toNat(la) ∧ Bits::toNat(la) < end {
+theorem Range::place({ end: ℕ }, ends: end <= pow(2, 47), first, n: ℕ, to: first + n <= end, la: Linear, inside: Range(start = bv(first, 64), size = n).Has(la)): first <= la.toNat() ∧ la.toNat() < end {
     let i := Bits::toNat(la - bv(first, 64));
     have inside: i < n := inside;
     have before: first + i < end := before_top(inside, to);
-    have here: Bits::toNat(la) = first + i := Eq::trans(map_eq(λ(a: Linear) => Bits::toNat(a), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
+    have here: la.toNat() = first + i := Eq::trans(map_eq(λ(a: Linear) => a.toNat(), _, _, Eq::trans(Linear::reach(bv(first, 64), la), BitVec::ofNat_add(64, first, i).symm)), small_address(lt_of_lt_of_le(_, _, _, before, ends)));
     ⟨eq_subst_l(λ(a: ℕ) => first <= a, here, from_start(first, i)), eq_subst_l(λ(a: ℕ) => a < end, here, before)⟩
 }
 

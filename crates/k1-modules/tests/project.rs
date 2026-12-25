@@ -356,8 +356,8 @@ fn default_edit_rebuilds_caller_like_cold_build() {
 fn universe_reorder_rebuilds_default_caller_like_cold_build() {
     let cache = Cache::new();
     let project = |dir: &Cache, binders: &str| build(&dir.0, &[
-        ("a", &format!("axiom seed.[u](): Nat;
-            fn pick.[{binders}](x: Nat := seed.[u]()) -> Nat {{ x }}")),
+        ("a", &format!("axiom seed.[u]: Nat;
+            fn pick.[{binders}](x: Nat := seed.[u]) -> Nat {{ x }}")),
         ("b", "import a; fn answer -> Nat { pick.[0,1]() }"),
     ]).unwrap();
     let first = project(&cache, "u,v");
@@ -425,7 +425,7 @@ fn universe_arities_follow_slots_across_imports_and_blocks() {
         ("mid", "import base; axiom a.[u](): Nat;
             inductive Flag { On }
             axiom b.[u,v](): Nat; axiom c(): Nat;"),
-        ("app", "import mid; fn answer -> Nat { b.[0,1]() }"),
+        ("app", "import mid; fn answer -> Nat { b.[0,1] }"),
     ];
     for expected in [&["base", "mid", "app"][..], &[]] {
         let b = build(&cache.0, &sources).unwrap();
@@ -655,7 +655,7 @@ const TACTIC_B: &str = "
 fn shared_tactics_and_opaque_edits() {
     let c = Cache::new();
     let load = |a: &str, b: &str, misses: &[&str]| {
-        let build = build(&c.0, &[("a", a), ("b", b), ("app", "import b; theorem app(): 1 == 1 = use_a();")]).unwrap();
+        let build = build(&c.0, &[("a", a), ("b", b), ("app", "import b; theorem app(): 1 == 1 = use_a;")]).unwrap();
         checked(&build, misses);
         build.verify_project_arena(FUEL).unwrap();
         build.verify_project_k1(FUEL).unwrap();
@@ -912,7 +912,7 @@ fn instance_body_invalidates_search_and_explicit_references_only() {
         ("dict", &format!("class D {{ value: Nat }}
             inst fn d -> D {{ D::mk({value}) }} fn read(inst x: D) -> Nat {{ x.value }}")),
         ("explicit", "import dict; fn direct -> Nat { d.value }"),
-        ("inferred", "import dict; fn selected -> Nat { read() }"),
+        ("inferred", "import dict; fn selected -> Nat { read }"),
         ("pure", "import dict; fn unchanged -> Nat { 42 }"),
     ]).unwrap();
     let old = project(1);

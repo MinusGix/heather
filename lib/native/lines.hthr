@@ -1,7 +1,6 @@
 // The routines of a program that goes through the lines of a file: the next piece, the next line with a word, and the loop
 // that copies these lines.
 import std::text::search;
-import std::text::find_word;
 import std::text::word_lines;
 import std::word;
 import std::world::copy_lines;
@@ -11,6 +10,7 @@ import std::world::copy;
 import std::world::line_disk;
 import std::world::text;
 import self::files;
+import self::find;
 import self::lent;
 import self::routines;
 import self::forms;
@@ -21,10 +21,6 @@ import self::text;
 fn LineFile::next::native → Native(LineFile::next) { by read }
 
 register native LineFile::next::native;
-
-fn find_word::native → Native(find_word) { by read }
-
-register native find_word::native;
 
 fn WordLines::plain::native → Native(WordLines::plain) { by read }
 

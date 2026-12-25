@@ -120,8 +120,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   [what it reads and what it costs](tactics/bv-decide-design.md).
 - `by ground(facts, functions, …)` evaluates, rewrites with the facts, splits on what
   computations wait for, and leaves numbers to `omega`. List the functions that it may
-  unfold and the lemmas that it needs. A function with `decreases` is replaced by what its equation `f_eq`
-  says, in each call that is written, and the calls inside of that stay. If it fails, it shows the case that is left. Put
+  unfold and the lemmas that it needs, also `P(x) ↔ Q(x)` to say `Q` for each `P`. A function with `decreases` is
+  replaced by what its equation `f_eq` says, in each call that is written, and the calls inside of that stay. It finds what
+  an `∃` in the goal speaks of, if the facts say it, so don't take `∃` and `∧` apart to put them together in another
+  order. If it fails, it shows the case that is left. Put
   `import std::tactic::ground;` in the file. See
   [how it works and what it can't do](tactics/ground-design.md).
 - `by read` proves `Native(f)`: it finds code for an ordinary function `f`, with the proof that the code computes

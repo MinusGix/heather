@@ -32,13 +32,13 @@ namespace Native {
         }
 
         // A word that isn't among them is apart from these 16 bytes.
-        theorem apart_from_part(w: Width, p: Bits(64), i, parts, k, n: ℕ, whole: mul(bytes_of(w), parts) = 16, there: i + parts <= n, low: k < n, small: bytes_of(w) * n < pow(2, 64), out: i <= k → k < i + parts → Empty): Range::Apart(Range::mk(word_place(w, p, i), 16), element(w, p, k)) {
+        theorem apart_from_part(w: Width, p: Bits(64), i, parts, k, n: ℕ, whole: mul(bytes_of(w), parts) = 16, there: i + parts <= n, low: k < n, small: bytes_of(w) * n < pow(2, 64), out: i <= k → k < i + parts → Empty): Range::mk(word_place(w, p, i), 16).Apart(element(w, p, k)) {
             λ a in_part in_word => {
                 let start := word_place(w, p, i);
-                have inside: Range::Has(Range::mk(start, mul(parts, bytes_of(w))), a) := eq_subst_l(λ(b: ℕ) => Range::Has(Range::mk(start, b), a), mul_comm(parts, bytes_of(w)).trans(whole), in_part);
-                let j := div(BitVec::toNat(BitVec::sub(a, start)), bytes_of(w));
+                have inside: Range::mk(start, mul(parts, bytes_of(w))).Has(a) := eq_subst_l(λ(b: ℕ) => Range::mk(start, b).Has(a), mul_comm(parts, bytes_of(w)).trans(whole), in_part);
+                let j := div(a.sub(start).toNat(), bytes_of(w));
                 have less: j < parts := byte_place(_, bytes_of(w), parts, inside);
-                have here: Range::Has(element(w, p, i + j), a) := eq_subst_r(λ(la: Linear) => Range::Has(Range::mk(la, bytes_of(w)), a), next_place(w, p, i, j), in_item(w, start, parts, a, inside));
+                have here: element(w, p, i + j).Has(a) := eq_subst_r(λ(la: Linear) => Range::mk(la, bytes_of(w)).Has(a), next_place(w, p, i, j), in_item(w, start, parts, a, inside));
                 elements_apart(w, p, i + j, k, n, by omega, low, small, λ same_ => out(by omega, by omega))(a, here, in_word)
             }
         }

@@ -106,14 +106,14 @@ namespace Sum {
 
 namespace Sum {
     // The total depends only on the bytes of the array.
-    theorem total_same(m, m': Bytewise, p: Linear, n: ℕ, h: Bytewise::Agree(m, m', Range::mk(p, 8 * n))): total(m, p, n) = total(m', p, n) {
+    theorem total_same(m, m': Bytewise, p: Linear, n: ℕ, h: m.Agree(m', Range::mk(p, 8 * n))): total(m, p, n) = total(m', p, n) {
         match n {
             0 => Refl(),
             i + 1 => {
                 let here := p + bv(8 * i, 64);
-                have word: Bytewise::word(m, 64, 8, here) = Bytewise::word(m', 64, 8, here) := Bytewise::same_word(m, m', 64, 8, here, λ a at => h(a, Range::part(p, 8 * Succ(i), 8 * i, 8, eight_parts(i, Succ(i), next_above(i)), a, at)));
-                have before: Bytewise::Agree(m, m', Range::mk(p, 8 * i)) := λ a at => h(a, le_trans(Succ(Bits::toNat(a - p)), 8 * i, 8 * Succ(i), at, eight_more(i)));
-                map_eq(λ(t: Bits(64)) => t + Bytewise::word(m, 64, 8, here), _, _, total_same(m, m', p, i, before)).trans(map_eq(λ(x: Bits(64)) => total(m', p, i) + x, _, _, word))
+                have word: m.word(64, 8, here) = m'.word(64, 8, here) := Bytewise::same_word(m, m', 64, 8, here, λ a at => h(a, Range::part(p, 8 * Succ(i), 8 * i, 8, eight_parts(i, Succ(i), next_above(i)), a, at)));
+                have before: m.Agree(m', Range::mk(p, 8 * i)) := λ a at => h(a, le_trans(Succ(Bits::toNat(a - p)), 8 * i, 8 * Succ(i), at, eight_more(i)));
+                map_eq(λ(t: Bits(64)) => t + m.word(64, 8, here), _, _, total_same(m, m', p, i, before)).trans(map_eq(λ(x: Bits(64)) => total(m', p, i) + x, _, _, word))
             }
         }
     }
