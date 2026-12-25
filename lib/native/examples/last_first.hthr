@@ -15,7 +15,7 @@ import std::world::output;
 import std::world::read;
 import std::world::tell;
 
-fn with_digit(n: u64, b: u8) → u64 { n * 10 + BitVec::resize(b - 48, 64) }
+fn with_digit(n: u64, b: u8) → u64 { n * 10 + (b - 48).resize(64) }
 
 // A line ends the number `now`. Any other byte is its next digit.
 fn keep(all: &mut RoomVec<u64>, now: &mut u64, piece: List<u8>) {

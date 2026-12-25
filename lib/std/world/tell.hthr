@@ -35,7 +35,7 @@ fn Error::words(self: Error) → Text {
 
 // What `why.text` says.
 fn write_error<W: Write>(out: &mut W, why: Error) → Result<Unit, Error> {
-    let words := why.words;
+    let words := why.words();
     if words = b"" {
         out.write(b"error ")?;
         write_number(&mut out, why.number)
@@ -110,17 +110,17 @@ fn Thing::Begins(some, all: Thing) → Sort { ∃ rest: List<Linux::Request>, al
 // Either that is the same. Or it has written a beginning of it, then `out of memory` on the errors, and the status is 71. And
 // then `why` holds, such as that Linux refused to give more. Without a reason, a program that always gives up would keep
 // this promise too.
-fn AllOrOutOfMemory(main, ran: Pair<u8, Pair<Output, Errors>>, why: Sort) → Sort {
+fn AllOrOutOfMemory(main, ran: u8 × Output × Errors, why: Sort) → Sort {
     ran = main ∨ ∃ out: Output, ∃ errors: Errors,
-        Thing::Begins(out.thing, main.snd.fst.thing) ∧ Thing::Begins(errors.thing, main.snd.snd.thing) ∧ ran = (71, (out, (Errors::out_of_memory(errors)).snd)) ∧ why
+        out.thing.Begins(main.snd.fst.thing) ∧ errors.thing.Begins(main.snd.snd.thing) ∧ ran = (71, (out, (Errors::out_of_memory(errors)).snd)) ∧ why
 }
 
 // How a program ends that had enough memory, or not. In a `main` it stands written out.
 fn Errors::ends(self: &mut Errors, enough: Bool) → u8 { if enough { 0 } else { self.out_of_memory() } }
 
 // For a program that writes nothing to its errors before. `all` is what it would print, and `out` what it has printed.
-theorem ends_so({ why: Sort }, enough: Bool, all, out: Output, errors: Errors, h: (enough = true ∧ out = all) ∨ (enough = false ∧ Thing::Begins(out.thing, all.thing) ∧ why)): AllOrOutOfMemory((0, (all, errors)), ((Errors::ends(errors, enough)).fst, (out, (Errors::ends(errors, enough)).snd)), why) {
-    match enough generalizing (h) {
+theorem ends_so({ why: Sort }, enough: Bool, all, out: Output, errors: Errors, h: (enough = true ∧ out = all) ∨ (enough = false ∧ out.thing.Begins(all.thing) ∧ why)): AllOrOutOfMemory((0, (all, errors)), ((Errors::ends(errors, enough)).fst, (out, (Errors::ends(errors, enough)).snd)), why) {
+    match enough {
         true => match h {
             Inl(yes) => {
                 rw(yes.right);
@@ -130,7 +130,7 @@ theorem ends_so({ why: Sort }, enough: Bool, all, out: Output, errors: Errors, h
         },
         false => match h {
             Inl(no) => impossible_tf(no.left.symm),
-            Inr(some) => Inr(⟨out, ⟨errors, ⟨some.right.left, ⟨Nil, (append_nil(_)).symm⟩, Refl(), some.right.right⟩⟩⟩),
+            Inr(some) => Inr(⟨out, ⟨errors, ⟨some.right.left, ⟨[], (append_nil(_)).symm⟩, Refl(), some.right.right⟩⟩⟩),
         },
     }
 }
