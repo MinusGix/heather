@@ -1,6 +1,6 @@
 # Where a program's memory comes from
 
-Status, 2026-12-25: everything on this page is there and proved, and the first two memories run as machine code ([what runs today](#what-runs-today)). **A program with a vector gets its memory by itself now.** The vector is called [`RoomVec`](../../lib/std/memory/vec/room.hthr) until the reader puts it in the place of `Vec`.
+Status, 2026-12-25: everything on this page is there and proved, and the first two memories run as machine code ([what runs today](#what-runs-today)). **A program with a `Vec` gets its memory by itself now,** and its source says nothing about that. (One thing is open: `main` says `out: &mut Output` and not yet `W: Write`, [below](#a-program-that-says-nothing-about-memory).)
 
 ```heather
 // Prints each prime below `limit`, found by dividing by those before it.
@@ -117,7 +117,7 @@ fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Uni
 
 > Whatever Linux answers, there is a result that keeps this promise, and the program asks Linux for what the result says: *it is what `main` returns. Or Linux refused to give more memory, and then everything that the program wrote is a beginning of what `main` says, and after that come `out of memory` and the status 71.*
 
-There is no third case: a program can't run out for another reason ([`only_refused`](../../lib/native/owning/start_on_linux.hthr)). For a program with only an output, the promise is `AllOrOutOfMemory(…)` in the words of the source.
+For a program with a `RoomVec`, which counts in words, there is no third case: it can't run out for another reason ([`only_refused`](../../lib/native/owning/start_on_linux.hthr)). **With a `Vec` the promise names one more:** `main` asks for more places at once than a word can count, 2^64 of them. In the source a vector can be as long as it likes, so a theorem has to say what happens then. No computer gets there. What the program wrote before is a beginning of what `main` says in this case too ([`arrives_on_linux`](../../lib/native/owning/arrives_on_linux.hthr)). For a program with only an output, the promise is `AllOrOutOfMemory(…)` in the words of the source.
 
 *Why "there is a result", and not "it returns this"?* Whether the memory is enough could depend on more than the words that the program was started with, such as the place where they lie. Nobody has proved that it doesn't, and nobody needs it: [`promised.hthr`](../../lib/native/promised.hthr) says what a program does that keeps a promise. So a program with a vector can take arguments, an input or a disk like any other.
 
@@ -149,7 +149,9 @@ Most of that is the proof. It says something about each of the 45 routines *in t
 | One function does much with vectors, such as two of them and two loops that print | can be over the 100 million steps that one proof may take. The message says to split it into shorter functions |
 | It prints much | it works, and it is slow: [each digit is a request to Linux](../../issues/write-number-asks-linux-for-each-digit.md). Of the 1.4 s for two million numbers into `/dev/null`, more than half is that |
 | `main` computes for long with a number that stands in the source: `squares(1000)` | [can't be compiled](../../issues/constant-in-main-is-computed-by-the-kernel.md), with or without a vector. The kernel computes it too while it checks the proof |
-| `Vec` in the place of `RoomVec` | the [rule](push-to-memory.md#one-program-all-the-way) for that is the reader's |
+| `Vec` | works. The build compiles the program with a [`RawVec`](../../lib/std/memory/vec/raw.hthr) in its place, and proves that it does the same ([how](push-to-memory.md#vec-in-the-source)) |
+| `Vec`, and `main` takes any output: `fn main<W: Write>(…, out: &mut W)` | not yet. Such an output has a page in front, and the reader can't follow what was printed through that. With `out: &mut Output` it works |
+| The program looks into a vector as a list: `v.items` | refused, and it says why. `items` is for proofs |
 
 **A program can still have the memory in its hands,** to choose another one, or to go on when there is none left ([on_linux.hthr](../../lib/native/examples/primes/on_linux.hthr)):
 

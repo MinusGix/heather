@@ -204,7 +204,10 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     let make = || once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice, &refused),
         |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]));
     // The second time it is compiled as it is.
-    let made = match make() { Err(_) if refused.get() => make(), made => made };
+    let made = match make() {
+        Err(_) if refused.get() => make().map_err(|e| if e.contains("cannot compile") { format!("{e}\nA `Vec` is compiled as a block of memory. Its `items`, the list of what is in it, are for proofs. A program has `v[i]`, `v.len()`, `push` and the other methods") } else { e }),
+        made => made,
+    };
     let [file, proof] = made?;
     Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })
 }

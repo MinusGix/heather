@@ -1703,6 +1703,71 @@ fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
     }
 }
 
+/// The same with the vector of the library, whose items are a list. It is compiled as a `RawVec`, and the promise is about this
+/// `main`. The proof says so by itself.
+#[test]
+fn a_program_with_vec_is_compiled_with_room() {
+    let at = Place::new("vec");
+    at.write("sorted.hthr", &format!("{}{}", WITH_VECTOR.replace("vec::room;", "vec;"), r#"// The even and the odd numbers of the lines, each in a vector of a struct.
+struct Sorted { even: Vec<u64>, odd: Vec<u64>, sum: u64 }
+
+fn Sorted::add(self: &mut Sorted, n: u64) {
+    if n & 1 = 0 { self.even.push(n); } else { self.odd.push(n); }
+    self.sum := self.sum + n;
+}
+
+fn all<W: Write>(v: Vec<u64>, out: &mut W) → Result<Unit, Error> {
+    for i in v.len() {
+        write_number(&mut out, v[i])?;
+        out.write(b" ")?;
+    }
+    out.write(b"\n")
+}
+
+fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Unit, Error> {
+    let mut s := Sorted { even: Vec::new<u64>(), odd: Vec::new<u64>(), sum: 0 };
+    let mut now: u64 := 0;
+    for piece in &mut input {
+        for b in piece? {
+            if b = 10 { s.add(now); now := 0; } else { now := now * 10 + (b - 48).resize(64); }
+        }
+    }
+    all(s.even, &mut out)?;
+    all(s.odd, &mut out)?;
+    write_number(&mut out, s.sum)?;
+    out.write(b"\n")
+}
+"#));
+    at.beside(&["build", "sorted.hthr", "--proof", "proof.hthr"]);
+    let proof = at.read("proof.hthr");
+    for part in ["namespace with_room {", "even: RawVec<u64>, odd: RawVec<u64>", "∨ Native::Owning::InHeap::Too_large(old, words, o)", "(by through: ", "theorem made: whole.MadeSo(promise, file)"] { assert!(proof.contains(part), "{part}") }
+    assert!(!proof.contains("import with_room"));
+    at.beside(&["check", "--deny-axioms", "proof.hthr"]);
+    let run = |input: &str, limit: &str| {
+        at.write("in", input);
+        let out = Command::new("sh").current_dir(&at.0).args(["-c", &format!("{limit} exec ./sorted < in")]).output().unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    let expected = |count: u64| {
+        let all = |rest: u64| (1..=count).filter(|n| n % 2 == rest).map(|n| format!("{n} ")).collect::<String>();
+        format!("{}\n{}\n{}\n", all(0), all(1), count * (count + 1) / 2)
+    };
+    let lines = |count: u64| (1..=count).map(|n| format!("{n}\n")).collect::<String>();
+    for count in [0, 1, 9, 40_000] { assert!(run(&lines(count), "") == (Some(0), expected(count), String::new()), "{count}") }
+    assert_eq!(run(&lines(40_000), "ulimit -v 400;"), (Some(71), String::new(), "out of memory\n".into()));
+}
+
+/// Nothing is said about `RawVec` to someone who wrote `Vec`.
+#[test]
+fn what_is_wrong_with_a_vec_is_said_of_a_vec() {
+    let at = Place::new("vec-refused");
+    for (body, why) in [("BitVec::ofNat(v.itms.len())", "error: unknown field or method `itms` on `Vec`"), ("BitVec::ofNat(v.items.len())", "Its `items`, the list of what is in it, are for proofs")] {
+        at.write("items.hthr", &format!("{}fn sum(v: Vec<u64>) → u64 {{ {body} }}\n\nfn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {{\n    let mut v := Vec::new<u64>();\n    for a in args {{ v.push(1); }}\n    write_number(&mut out, sum(v))\n}}\n", WITH_VECTOR.replace("vec::room;", "vec;")));
+        let (good, said) = at.heather(&["build", "items.hthr"]);
+        assert!(!good && said.contains(why) && !said.contains("RawVec"), "{said}");
+    }
+}
+
 /// Importing vectors asks for nothing.
 #[test]
 fn a_program_that_imports_vectors_and_has_none_is_as_any_other() {

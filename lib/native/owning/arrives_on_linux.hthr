@@ -18,7 +18,7 @@ namespace Native {
             // # What it had printed
 
             theorem earlier_trans(a, b, c: Value, h: Earlier(a, b), g: Earlier(b, c)): Earlier(a, c) {
-                ⟨h.witness ++ g.witness, (append_assoc(asked_of(a), h.witness, g.witness)).symm.trans(mapped(λ(xs: List<Linux::Request>) => xs ++ g.witness, h.proof).trans(g.proof))⟩
+                ⟨h.witness ++ g.witness, append_assoc(asked_of(a), h.witness, g.witness).symm.trans(mapped(λ(xs: List<Linux::Request>) => xs ++ g.witness, h.proof).trans(g.proof))⟩
             }
 
             fn kind_in(t: Ty) → Option<Lent> {
@@ -29,7 +29,12 @@ namespace Native {
             }
 
             // What `Since_then` says of all that comes back, for one of it.
-            theorem since_then_at(w: Outside, k: Lent, a, b: Value, at_: w(k) = Some(a), kind: b.ty = Ty::thing(k), us: List<Ty>): (v: Vals(us)) → Since_then(w, us)(v) → (i: ℕ) → listed(us)(v).get(i) = Some(b) → Earlier(a, b) {
+            theorem since_then_at(
+                w: Outside, k: Lent, a, b: Value,
+                at_: w(k) = Some(a),
+                kind: b.ty = Ty::thing(k),
+                us: List<Ty>,
+            ): (v: Vals(us)) → Since_then(w, us)(v) → (i: ℕ) → listed(us)(v).get(i) = Some(b) → Earlier(a, b) {
                 match us {
                     [] => λ _ _ _ no => Option::none_ne_some(_, no, _),
                     [u, ..us] with (ih) => λ v h i => match i {
@@ -40,7 +45,8 @@ namespace Native {
                             have by_type: (t: Ty) → t = Ty::thing(k) → (x: Val(t)) → (match t {
                                 thing(k) => λ x => (a: Value) → w(k) = Some(a) → Earlier(a, Value::mk(Ty::thing(k), x)),
                                 _ => λ _ => Unit,
-                            }: Val(t) → Sort)(x) → Earlier(a, Value::mk(t, x)) := λ t => match t {
+                            }
+                            : Val(t) → Sort)(x) → Earlier(a, Value::mk(t, x)) := λ t => match t {
                                 thing(l) => λ is x h => {
                                     have same_: l = k := Option::some_inj(_, _, mapped(kind_in, is));
                                     h(a, mapped(w, same_).trans(at_))
@@ -54,16 +60,29 @@ namespace Native {
             }
 
             // The one way back of `main`.
-            theorem before_at(us: List<Ty>, x: Left([us]), w: Outside, k: Lent, a, b: Value, before: Before([us])(x)(w), at_: w(k) = Some(a), i: ℕ, is: returned([us])(x).snd.get(i) = Some(b), kind: b.ty = Ty::thing(k)): Earlier(a, b) {
+            theorem before_at(
+                us: List<Ty>, x: Left([us]), w: Outside, k: Lent, a, b: Value,
+                before: Before([us])(x)(w),
+                at_: w(k) = Some(a),
+                i: ℕ,
+                is: returned([us])(x).snd.get(i) = Some(b),
+                kind: b.ty = Ty::thing(k),
+            ): Earlier(a, b) {
                 let y := way_only(x);
-                have before: Since_then(w, us)(y.witness) := carry(λ(x: Left([us])) => Before([us])(x)(w), _, _, y.proof, before);
-                have is: listed(us)(y.witness).get(i) = Some(b) := carry(λ(x: Left([us])) => returned([us])(x).snd.get(i) = Some(b), _, _, y.proof, is);
+                have before: Since_then(w, us)(y.witness) :=
+                    carry(λ(x: Left([us])) => Before([us])(x)(w), _, _, y.proof, before);
+                have is: listed(us)(y.witness).get(i) = Some(b) :=
+                    carry(λ(x: Left([us])) => returned([us])(x).snd.get(i) = Some(b), _, _, y.proof, is);
                 since_then_at(w, k, a, b, at_, kind, us)(y.witness, before, i, is)
             }
 
             // # What the program does
 
-            theorem ends_for({ ks: List<Lent> }, { at_: ℕ }, { x: Left([back_types(true, ks)]) }, { r: Back_on(ks) }, { W, V: Sort }, f: W → V, h: Ends_with(ks, at_, x, r, W)): Ends_with(ks, at_, x, r, V) {
+            theorem ends_for(
+                { ks: List<Lent> }, { at_: ℕ }, { x: Left([back_types(true, ks)]) }, { r: Back_on(ks) }, { W, V: Sort },
+                f: W → V,
+                h: Ends_with(ks, at_, x, r, W),
+            ): Ends_with(ks, at_, x, r, V) {
                 match h {
                     Inl(same_) => Inl(same_),
                     Inr(e) => Inr(Ends_early::mk(f(e.why), e.ts, e.begins, e.e, e.there, e.is_)),
@@ -94,7 +113,8 @@ namespace Native {
                 let Why := Refused_or_short(p)(linux)(f, v, x);
                 match arrives_ {
                     Inl(ran) => {
-                        let e := start_on_right(p, parts, G, step_, main, name, front, ks, at_, s, plan, bare, linux, before, lent, x, ran);
+                        let e :=
+                            start_on_right(p, parts, G, step_, main, name, front, ks, at_, s, plan, bare, linux, before, lent, x, ran);
                         ⟨e.witness, e.proof.left, ends_for(λ(h: ∃ n: u64, Linux_refused(linux, n)) => (Inl(h): Why), e.proof.right)⟩
                     },
                     Inr(short) => {
@@ -108,7 +128,8 @@ namespace Native {
                             Inr(⟨short.n, ⟨short.w, (short.beyond, last)⟩⟩),
                             λ y came => false_elim(not_both(short.n, runs_few(p, depth)(f, v, y, short.n, short.w, came, last), short.beyond)),
                             λ n w asks k lent a is_a i b there kind => {
-                                let c := asks_in_order(growing_code_of(u), p, program_of(parts), G, step_, depth, f, [], plan, v, n, w, asks, short.n, short.w, last, short.beyond, k, lent, a, is_a);
+                                let c :=
+                                    asks_in_order(growing_code_of(u), p, program_of(parts), G, step_, depth, f, [], plan, v, n, w, asks, short.n, short.w, last, short.beyond, k, lent, a, is_a);
                                 earlier_trans(a, c.witness, b, c.proof.snd, before_at(back_types(true, ks), x, short.w, k, c.witness, b, short.before, c.proof.fst, i, there, kind))
                             },
                             λ n _ after _ why => reason(n, after, why),
@@ -126,7 +147,14 @@ namespace Native {
             }
 
             // One step of the proof of this, as `Gives` is for `Does`.
-            fn May_give<R: Sort>(self: Standalone, o: World, { words: List<Text> }, m: Filled(self.room, words), after: R, back: R → Vals(back_types(self.status, self.lent))) → Sort {
+            fn May_give<R: Sort>(
+                self: Standalone,
+                o: World,
+                { words: List<Text> },
+                m: Filled(self.room, words),
+                after: R,
+                back: R → Vals(back_types(self.status, self.lent)),
+            ) → Sort {
                 Arrives(program_of(self.parts))(self.routine(), main_given(self.room, self.lent, m, o), Inl(back(after)))
             }
 
@@ -145,7 +173,12 @@ namespace Native {
             }
 
             // **The promise: it does what `main` says, or it ended early,** since Linux refused or since `main` asks for more than a word can count.
-            fn Main_on::may_promise(m: Main_on, { olds, parts: List<Part> }, code: Compiled, main: m.old(olds, code).Main()) → m.program(parts, code).Promise() {
+            fn Main_on::may_promise(
+                m: Main_on,
+                { olds, parts: List<Part> },
+                code: Compiled,
+                main: m.old(olds, code).Main(),
+            ) → m.program(parts, code).Promise() {
                 λ words o r => Ends_with(m.ks, m.at_, Inl(main(words, o)), r, (∃ n: u64, Linux_refused(memory_of(o), n)) ∨ Too_large(m.old(olds, code), words, o))
             }
 
@@ -159,11 +192,15 @@ namespace Native {
                     ⟨got(m.code(), t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start)⟩;
                 let p := program_of(olds);
                 Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, there), λ o words filled => {
-                    let e := in_room(Arrives(p), Refused_or_short(p), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x h => start_on_arrives(p, parts, G, step_on_linux(t), m.main, m.name, m.front(), m.ks, m.at_, has_start(t), t.plan, bare_front(m.room), linux, before, lent, x, h), filled, o, Inl(main(words, o)), does.arrives_(o, words, filled));
-                    ⟨e.witness, e.proof.left, ends_for(λ why => match why {
-                        Inl(refused) => Inl(refused),
-                        Inr(short) => Inr(⟨filled, ⟨short.n, ⟨short.w, (short.beyond, short.comes)⟩⟩⟩),
-                    }, e.proof.right)⟩
+                    let e :=
+                        in_room(Arrives(p), Refused_or_short(p), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x h => start_on_arrives(p, parts, G, step_on_linux(t), m.main, m.name, m.front(), m.ks, m.at_, has_start(t), t.plan, bare_front(m.room), linux, before, lent, x, h), filled, o, Inl(main(words, o)), does.arrives_(o, words, filled));
+                    ⟨e.witness, e.proof.left, ends_for(
+                        λ why => match why {
+                            Inl(refused) => Inl(refused),
+                            Inr(short) => Inr(⟨filled, ⟨short.n, ⟨short.w, (short.beyond, short.comes)⟩⟩⟩),
+                        },
+                        e.proof.right,
+                    )⟩
                 })
             }
 
@@ -171,8 +208,8 @@ namespace Native {
 
             // The promise in the words of `std::world::tell`, whatever the reason is.
             theorem all_or_early(
-                x: Vals(back_types(true, [Lent::output, Lent::errors])),
-                r: Back_on([Lent::output, Lent::errors]), { Why: Sort },
+                x: Vals(back_types(true, [Lent::output, Lent::errors])), r: Back_on([Lent::output, Lent::errors]),
+                { Why: Sort },
                 h: Ends_with([Lent::output, Lent::errors], 1, Inl(x), r, Why),
             ): AllOrOutOfMemory(told(x), told_on(r), Why) {
                 match h {

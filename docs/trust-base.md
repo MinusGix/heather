@@ -344,7 +344,7 @@ in the same order for each of the output and the errors, and then for its end wi
 is in which order it asks the output and the errors, since `main` has them as two values that know nothing of each other.
 
 **A program with a vector** has `main` as if there were memory without end, and a computer has not. So its theorem (`MadeSo` in [`promised.hthr`](../lib/native/promised.hthr)) says that the program does something that keeps a promise: what `main` says. Or Linux refused to give more memory, and then all that it wrote is a beginning of that,
-then `out of memory`, and the status 71 ([the promise in full](native/program-memory.md#a-program-that-says-nothing-about-memory)). One thing more is assumed for it than for the others: that Linux gives memory as documented (`mmap`, below).
+then `out of memory`, and the status 71 ([the promise in full](native/program-memory.md#a-program-that-says-nothing-about-memory)). With a `Vec`, which can be as long as it likes in the source, the promise has one more reason to stop early: `main` asks for 2^64 places or more at once. The program is compiled with another vector then, and that both do the same is a part of the proof, not an assumption. One thing more is assumed for it than for the others: that Linux gives memory as documented (`mmap`, below).
 
 ### Proofs about machine code in `lib/x86/Thread`
 

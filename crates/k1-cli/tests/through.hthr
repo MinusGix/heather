@@ -396,3 +396,44 @@ namespace in_pairs {
         }
     }
 }
+
+// Places in different functions have as many variables, with other types.
+// theorem in_three_widths(args: List<List<u8>>, out: Output): main(args, out)
+namespace in_three_widths {
+    fn bytes(args: List<List<u8>>) → Vec<u8> {
+        let mut all := Vec::new<u8>();
+        for a in args {
+            for b in a {
+                all.push(b);
+            }
+        }
+        all
+    }
+
+    fn sums(all: Vec<u8>) → Vec<u16> {
+        let mut sums := Vec::new<u16>();
+        let mut sum: u16 := 0;
+        for i in all.len() {
+            sum := sum * 7 + all[all.len() - 1 - i].resize(16);
+            sums.push(sum);
+        }
+        sums
+    }
+
+    fn twice(all: Vec<u16>) → Vec<u32> {
+        let mut wide := Vec::new<u32>();
+        for i in all.len() {
+            wide.push(all[i].resize(32) * 65537);
+        }
+        wide
+    }
+
+    fn main(args: List<List<u8>>, out: &mut Output) → Result<Unit, Error> {
+        let wide := twice(sums(bytes(args)));
+        for i in wide.len() {
+            write_number(&mut out, wide[i].resize(64))?;
+            out.write(b" ")?;
+        }
+        Ok(())
+    }
+}
