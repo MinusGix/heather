@@ -15,6 +15,7 @@ use heather_k1::{hash::{HashMap, HashSet}, nesting};
 use std::{cell::RefCell, rc::Rc};
 
 mod choice;
+mod counts;
 mod facts;
 mod forms;
 mod guard;
@@ -96,7 +97,7 @@ const MOST: usize = 4000;
 const TOO_LONG: &str = "with this, the code has more than 4,000 steps in a row. If something recurs on a constant here, have it recur on a word, and it becomes a loop";
 
 /// What to take back when a scope ends.
-enum Undo { Known(Bare, Option<Held>), Gone(usize) }
+enum Undo { Known(Bare, Option<Held>), Counted(Bare, Option<counts::Counted>), Gone(usize) }
 
 /// Something reads a block that the code before it has used up. Then the reader goes back to where that
 /// was, and reads `by` first: an expression and its type. `from` is where the block is in `used`.
@@ -171,6 +172,10 @@ struct Reader<'e, 'a, 'b> {
     recursion: Option<native::Recursion>,
     /// How a choice of each type is held.
     choices_kept: HashMap<Local, Option<Rc<choice::Kept>>>,
+    /// What the numbers in each struct type are in registers.
+    counts_kept: HashMap<Fun, Rc<Vec<counts::Count>>>,
+    /// The numbers that are in registers now, by what they are in the source.
+    counted: HashMap<Bare, counts::Counted>,
     /// The functions that are done to all lanes at once, when they are asked for.
     lane_functions: Option<Rc<Vec<lanes::Done>>>,
     /// For messages: the function that `read` was called for, and what is read.
@@ -252,7 +257,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
         let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
+            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), counts_kept: HashMap::default(), counted: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         reader.blocks = reader.t.el.module.known("native::slots::Native::Form::new_block").is_some();
         Ok(reader)
@@ -459,8 +464,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mut out = vec![];
         // The thing comes first, and its type doesn't say which one it is.
         let mut lent = self.lent(ty)?;
-        for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
-            match lent.take() { Some(t) => out.push((x, t)), None => out.extend(self.parts(ty, x)?) }
+        let counts = self.counts(ty)?;
+        for (i, (x, ty)) in self.fields(ty, x)?.unwrap_or_default().into_iter().enumerate() {
+            match (lent.take(), counts.get(i)) {
+                (Some(t), _) => out.push((x, t)),
+                (None, Some(counts::Count::Word { .. })) => out.push((self.word_for(x)?, Ty::Word(Width::W64))),
+                _ => out.extend(self.parts(ty, x)?),
+            }
         }
         Ok(out)
     }
@@ -530,7 +540,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         // No field's type matters by its value.
         let x = self.t.put(N::Triv(0))?;
         let Some(fields) = self.fields(ty, x)? else { return Ok(Some(ty)) };
-        for (_, ty) in fields { if let Some(part) = self.speaks(ty, held)? { return Ok(Some(part)) } }
+        let counts = self.counts(ty)?;
+        for (i, (_, ty)) in fields.into_iter().enumerate() {
+            if held && counts.get(i).is_some_and(|count| !matches!(count, counts::Count::Unknown)) { continue }
+            if let Some(part) = self.speaks(ty, held)? { return Ok(Some(part)) }
+        }
         Ok(None)
     }
 
@@ -611,7 +625,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let x = self.held(key)?;
             let mut from = 0;
             let mut lent = self.lent(ty)?;
-            for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
+            self.count_fields(x, ty, at)?;
+            let counts = self.counts(ty)?;
+            for (i, (x, ty)) in self.fields(ty, x)?.unwrap_or_default().into_iter().enumerate() {
+                if let Some(counts::Count::Word { .. }) = counts.get(i) { from += 1; continue }
                 // The type of the thing itself says nothing.
                 let count = if lent.take().is_some() { let key = self.key(x)?; self.note(key, Held { term: key, at: vec![at[0]] }); 1 } else {
                     let count = self.parts(ty, x)?.len();
@@ -645,6 +662,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             match self.log.pop().unwrap() {
                 Undo::Known(key, Some(held)) => { self.known.insert(key, held); }
                 Undo::Known(key, None) => { self.known.remove(&key); }
+                Undo::Counted(key, Some(counted)) => { self.counted.insert(key, counted); }
+                Undo::Counted(key, None) => { self.counted.remove(&key); }
                 Undo::Gone(at) => { self.gone.remove(&at); }
             }
         }
@@ -813,7 +832,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let ty = self.t.whnf(ty)?;
         if matches!(self.t.el.a.get(ty), N::Pi(..)) && self.speaks(ty, false)?.is_some() { return Ok(None) }
         let mut out = vec![];
-        for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
+        let counts = self.counts(ty)?;
+        for (i, (x, ty)) in self.fields(ty, x)?.unwrap_or_default().into_iter().enumerate() {
+            if let Some(counts::Count::Word { .. }) = counts.get(i) { out.push((self.word_for(x)?, Ty::Word(Width::W64))); continue }
             let Some(parts) = self.known_parts(ty, x)? else { return Ok(None) };
             out.extend(parts);
         }
@@ -1549,13 +1570,18 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let family = self.t.put(N::Global(self.t.el.module.built_by(id).unwrap(), ls))?;
         let family = self.t.apply(family, &params)?;
         let mut lent = self.lent(family)?;
+        let counts = self.counts(family)?;
         let (mut x, mut at, mut inputs) = (self.t.apply(head, &params)?, vec![], params);
-        for f in fields {
+        for (i, f) in fields.iter().enumerate() {
             let rest = self.t.el.a.fields(self.t.el.module, id, ls, &inputs)?;
             let N::Pi(dom, _) = self.t.el.a.get(rest) else { return Err(err("missing field")) };
             let dom = self.t.copy(dom)?;
             let (arg, more) = match lent.take() { Some(t) => self.thing_of(f, t, line)?, None => self.field_value(f, dom, line)? };
             at.extend(more);
+            if let Some(counts::Count::Word { .. }) = counts.get(i) {
+                let (word, ty) = (self.word_for(arg)?, self.t.word_type(Width::W64)?);
+                at.extend(self.value(&self.t.exp(word), ty, line)?.at);
+            }
             x = self.t.apply(x, &[arg])?;
             inputs.push(arg);
         }

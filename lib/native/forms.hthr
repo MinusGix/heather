@@ -236,6 +236,12 @@ namespace Native {
             BitVec::toNat_ofNat(64, xs.len(), h)
         }
 
+        // A number in a struct that is at most as large as something in memory, such as the length of a vector.
+        theorem counted(n: ℕ, h: n < pow(2, 64)): BitVec::ofNat(n, n := 64).toNat() = n { BitVec::toNat_ofNat(64, n, h) }
+
+        // The room of a vector is how many places its block has.
+        theorem counted_as(x: u64, m, n: ℕ, p: x.toNat() = m, is: m = n): x.toNat() = n { p.trans(is) }
+
         // The word for a number that another word holds.
         theorem word_for(
             v, w: Width, x: BitVec(bits(v)), n: ℕ,
