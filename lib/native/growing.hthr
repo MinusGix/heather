@@ -183,7 +183,7 @@ fn space_give_types::native → Native(space_give_types) { by read }
 namespace Native {
     // The entrance of the routine behind this code.
     fn through({ A: Sort }, { f: A }, n: NativeCode(A, f), rest: List<Ty>) → Entrance {
-        Entrance::mk(n.routine.name, rest, n.routine.ways)
+        Entrance::mk(Width::w64, n.routine.name, rest, n.routine.ways)
     }
 
     fn w → Ty { Ty::word(Width::w64) }
@@ -196,7 +196,7 @@ namespace Native {
         none: p(e.outside()) = None,
         no_call: native::given::Native::given(e.outside()) = None,
         v: Vals(f.params), x: Left(f.ways), v': Vals(e.params()), x': Left(ways_out(e.ways)),
-        w: Vals([the_words, ..e.rest]), r: Left(e.ways),
+        w: Vals([Ty::buffer(e.item), ..e.rest]), r: Left(e.ways),
         opens_: (D: Does) → D(e.inside(), w, r) → Opens(D, e.outside(), v', x'),
         goes: (D: Does) → D(e.outside(), v', x') → Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x),
         runs: Returns(p)(e.inside(), w, r),

@@ -414,10 +414,10 @@ namespace Native {
 
     theorem conv_behind(
         x: Option<Placed>, e: Entrance,
-        h: is_guard(x) = false,
+        fine: e.fine(), h: is_guard(x) = false,
     ): conv_of(x, e.inside()) = plain_convention(e.inside()) {
         match x {
-            None => usual_inside(e),
+            None => usual_inside(e, fine),
             Some(x) => map_eq(λ(b: Bool) => convention_of(b, e.inside()), _, _, h),
         }
     }
@@ -425,6 +425,7 @@ namespace Native {
     // What takes a buffer of words is neither a call of Linux nor an entrance.
     theorem stranger_inside<A>(
         e: Entrance, call: Given → A, entrance: Entrance → A, other: A,
+        fine: e.fine(),
     ): stranger(e.inside(), call, entrance, other) = other {
         let f := e.inside();
         map_eq(
@@ -437,7 +438,7 @@ namespace Native {
             },
             _,
             _,
-            not_given(f, inside_no_call(e.name, e.rest, e.ways, _)),
+            not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(_, _, fine).left, _)),
         ).trans(map_eq(
             λ(o: Option<Entrance>) => match o {
                 Some(e) => entrance(e),
@@ -445,15 +446,16 @@ namespace Native {
             },
             _,
             _,
-            inside_no_entrance(e.name, e.rest, e.ways),
+            inside_no_entrance(e.item, e.name, e.rest, e.ways),
         ))
     }
 
-    theorem slots_behind(all: Contents, x: Option<Placed>, e: Entrance):
-        facts_of(x).slots = slots_of(all, x, e.inside())
-    {
+    theorem slots_behind(
+        all: Contents, x: Option<Placed>, e: Entrance,
+        fine: e.fine(),
+    ): facts_of(x).slots = slots_of(all, x, e.inside()) {
         match x {
-            None => stranger_inside(e, _, _, _),
+            None => stranger_inside(e, _, _, _, fine),
             Some(_) => Refl(),
         }
     }
@@ -598,6 +600,7 @@ namespace Native {
             },
             λ f c found g in_ none not_call e is_ => {
                 let i := e.inside();
+                have fine: e.fine() := entrance_types(g.name, g.params, g.ways, e, is_).fine;
                 let o := layout_in(asks, all);
                 have among: has_entrance(e, all.entrances) :=
                     door_right(all.entrances, g, _, in_, e, is_)(both_true(_, _, checked(f, c, found)).snd);
@@ -608,13 +611,13 @@ namespace Native {
                 let t3 := both_true(_, _, t2.snd);
                 have not_ours: find(all, g) = None := not_found(all, g, before_none(t, routines(all), g, none));
                 have conv: o.conv(g) = o.conv(i) :=
-                    Eq::trans(map_eq(λ(x: Option<Placed>) => conv_of(x, g), _, _, not_ours), Eq::trans(stranger_entrance(g, not_call, e, is_, _, _, _), conv_behind(_, e, no_guard(all, _, rest.fst, e, among))));
+                    Eq::trans(map_eq(λ(x: Option<Placed>) => conv_of(x, g), _, _, not_ours), Eq::trans(stranger_entrance(g, not_call, e, is_, _, _, _), conv_behind(_, e, fine, no_guard(all, _, rest.fst, e, among))));
                 have start_: o.start(g) = entrance_start(all.entrances)(doors(all), e) :=
                     map_eq(λ(x: Option<Placed>) => start_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
                 let there_ := front_there(own, base, all, there).snd;
                 have lines: Lines(own, after_bytes(base, doors(all)), jumps(all)) :=
                     code_there(own, Target::usual, there_.offers, _, _, encoded_entrances(_, all.entrances)(_), tests.fst, there_.there);
-                EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, map_eq(λ(x: Option<Placed>) => sum_of(x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e))), eq_subst_l(λ(n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
+                EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, map_eq(λ(x: Option<Placed>) => sum_of(x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e, fine))), eq_subst_l(λ(n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(e.item, jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
             },
         )
     }
