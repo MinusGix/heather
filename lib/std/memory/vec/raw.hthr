@@ -325,11 +325,24 @@ namespace RawVec<A> {
     }
 }
 
-// **`v[i]` is the same item,** also if the `Vec` and the place were computed in another way.
-theorem RawVec::same_item<A>(v: RawVec<A>, w: Vec<A>, i, j: ℕ, there: v.view() = w, place: i = j, low: i < v.len(), low_too: j < w.len()): v.at(i, low) = w[j] {
-    have one: v.view().get(i) = Some(v.at(i, low)) := v.view_at(i, low);
-    have two: w.get(j) = Some(w[j]) := w.get_at(j, low_too);
-    have both: v.view().get(i) = w.get(j) := {
+// # The same, whatever the two were computed from
+// `by through` puts the proof about a whole program together from these: `w` is the `Vec` in the program that somebody wrote, and
+// `v` the vector in the compiled one.
+theorem RawVec::push_seen<A>(v: RawVec<A>, w: Vec<A>, x, y: A, there: v.view() = w, item: x = y): RawVec::push(v, x).view() = Vec::push(w, y) {
+    rw(-there, -item);
+    v.view_push(x)
+}
+
+theorem RawVec::len_seen<A>(v: RawVec<A>, w: Vec<A>, there: v.view() = w): v.len() = w.len() {
+    rw(-there);
+    v.view_len
+}
+
+// **`v[i]` is the same item,** also if the items and the place were computed in another way.
+theorem RawVec::same_item<A>(v: RawVec<A>, xs: List<A>, i, j: ℕ, there: v.view().items = xs, place: i = j, low: i < v.len(), low_too: j < xs.len()): v.at(i, low) = xs[j] {
+    have one: v.view().items.get(i) = Some(v.at(i, low)) := v.view_at(i, low);
+    have two: xs.get(j) = Some(xs[j]) := read_index(xs, j, low_too).found;
+    have both: v.view().items.get(i) = xs.get(j) := {
         rw(there, place);
         Refl()
     };
