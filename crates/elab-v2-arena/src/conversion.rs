@@ -112,6 +112,32 @@ impl Arena {
         self.apply(next, &args).map(Some)
     }
 
+    /// Open the name at the head of `x`, or take the field that it asks for, and no more than that.
+    /// `laws.monoid.unit` is `BitVec::ofNat(0)` then, and not yet what that computes to. A field of
+    /// what a loop gives stays as it is, since finding it would run the loop.
+    pub(super) fn open_once(&mut self, module: &Module, x: E) -> Result<E> {
+        let (Global(id, _), args) = self.head_args(x) else { return Ok(x) };
+        let Some(&(of, _)) = module.observations.get(&id) else { return self.unfold(module, x) };
+        let params = module.families[&of].params.len();
+        let Some(&(mut record)) = args.get(params) else { return Ok(x) };
+        loop {
+            self.tick(0)?;
+            let (head, given) = self.head_args(record);
+            let opened = match head {
+                Global(ctor, _) if module.built_by(ctor) == Some(of) => {
+                    let Some(&field) = given.get(params + (id - of - 2) as usize) else { return Ok(x) };
+                    let x = self.apply(field, &args[params + 1..])?;
+                    return self.beta(x)
+                }
+                Global(..) => self.open_once(module, record)?,
+                Lam(..) => self.beta(record)?,
+                _ => return Ok(x),
+            };
+            if opened == record { return Ok(x) }
+            record = opened;
+        }
+    }
+
     // Only a saturated projection can take a corecursor step. Recursive
     // observations return another suspended corecursor at the field's indices.
     fn observe(
@@ -196,6 +222,24 @@ impl Arena {
         }
         args.reverse();
         self.apply(head, &args)
+    }
+
+    /// Whether a head normal form is no value: it takes something apart that
+    /// isn't known.
+    pub(super) fn stands_still(&self, module: &Module, x: E) -> bool {
+        match self.head_of(x) {
+            Rec(..) | ElimNat(..) | J(..) | Fst(_) | Snd(_) | ElimSquash(..) | UnsquashEmpty(_) => true,
+            Global(id, _) => module.along_measures == Some(id) || module.observations.contains_key(&id),
+            _ => false,
+        }
+    }
+
+    /// Whether a recursion along a measure keeps a head normal form from having a
+    /// value. It has a rule only in the kernel.
+    pub(super) fn is_measured(&mut self, module: &Module, x: E, d: usize) -> Result<bool> {
+        if module.along_measures.is_none() || !self.stands_still(module, x) { return Ok(false) }
+        let on = self.blocking(module, x, d)?;
+        Ok(matches!(self.head_of(on), Global(id, _) if module.along_measures == Some(id)))
     }
 
     /// The next form of a call: what its definition says, or the arm that a

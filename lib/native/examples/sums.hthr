@@ -1,8 +1,9 @@
-// Tests with sums. The sum of an index and 2 may not fit in a word, so the code
+// Tests and places with sums. The sum of an index and 2 may not fit in a word, so the code
 // never makes it: `i + 2 < len(xs)` is `3 <= len(xs) && i <= len(xs) - 3`. Nor may `2 * i`
 // fit, so that only counts if `i` is at most half of the largest word. Most of them have no
 // branch, and the optimizer makes one where that is better.
 import std::word;
+import std::data::lanes;
 import std::data::list::buffer;
 import native::native;
 import native::forms;
@@ -51,6 +52,75 @@ fn in_either(xs, ys: List<u32>, i, j: u64) → Bool { 3 * i.toNat() + 5 * j.toNa
 
 fn in_either::native → Native(in_either) { by read }
 
+// ## Places
+// Here the code does add. A place in a buffer is less than its length, and so less than
+// 2 ^ 64, and then the sum of the words is the word of the sum.
+fn later(m: u64, xs: List<u8>, p: m.toNat() + 1 <= len(xs)) → u8 {
+    let mut t = 0;
+    for i in m.toNat() {
+        t := t + xs[i + 1];
+    }
+    t
+}
+
+fn later::native → Native(later) { by read }
+
+fn every_second(m: u64, xs: List<u32>, p: 2 * m.toNat() + 1 <= len(xs)) → u32 {
+    let mut t = 0;
+    for i in m.toNat() {
+        t := t + xs[2 * i + 1];
+    }
+    t
+}
+
+fn every_second::native → Native(every_second) { by read }
+
+fn shifted(m: u64, xs, out: Buffer(u16, m.toNat() + 1)) → Buffer(u16, m.toNat() + 1) {
+    let mut out = out;
+    for i in m.toNat() {
+        out[i + 1] := xs[i];
+    }
+    out
+}
+
+fn shifted::native → Native(shifted) { by read }
+
+theorem in_table(i, j, w, h, n: Nat, row: i < h, column: j < w, all: h * w <= n): i * w + j < n {
+    have rows: Succ(i) * w <= h * w := std::num::nat::mul_le_mono_r(w, Succ(i), h, row);
+    have last: Succ(i) * w = i * w + w := by ring;
+    by omega
+}
+
+// One column of a table with rows of `w`. A product of two words is no problem for a place.
+fn column(w, h, j: u64, xs: List<u32>, one: j.toNat() < w.toNat(), all: h.toNat() * w.toNat() <= len(xs)) → u32 {
+    let mut t = 0;
+    for i in h.toNat() {
+        have here: i * w.toNat() + j.toNat() < len(xs) := in_table(i, _, _, h.toNat(), _, _, one, all);
+        t := t + xs[i * w.toNat() + j.toNat()];
+    }
+    t
+}
+
+fn column::native → Native(column) { by read }
+
+fn without_head(k: u32, xs: List<u8>) → u64 { BitVec::ofNat(len(drop(xs, 2 * k.toNat() + 4))) }
+
+fn without_head::native → Native(without_head) { by read }
+
+// Four lanes from `i` on, and four from `i + 4` on.
+fn eight(xs: List<u32>, i: u64, h: i.toNat() + 8 <= len(xs)) → u32 {
+    let low = Lanes::load(xs, i.toNat(), 4, by omega);
+    let high = Lanes::load(xs, i.toNat() + 4, 4, by omega);
+    Lanes::together(λ x y => x + y, 0, Lanes::both(λ x y => x + y, low, high))
+}
+
+fn eight::native → Native(eight) { by read }
+
+// The word for a sum wraps, as `BitVec::ofNat` does.
+fn next_byte(x: u64) → u8 { BitVec::ofNat(x.toNat() + 1) }
+
+fn next_byte::native → Native(next_byte) { by read }
+
 theorem has_two_once: Native::counts(has_two::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
 theorem up_to_end_once: Native::counts(up_to_end::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
@@ -70,3 +140,18 @@ theorem below_bytes_once: Native::counts(below_bytes::native()) = Native::Counts
 theorem in_bytes_once: Native::counts(in_bytes::native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
 
 theorem in_either_once: Native::counts(in_either::native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+
+theorem next_byte_once: Native::counts(next_byte::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+
+// One loop, and its test. No test is there for the place, as in `sum`.
+theorem later_once: Native::counts(later::native()) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+
+theorem every_second_once: Native::counts(every_second::native()) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+
+theorem shifted_once: Native::counts(shifted::native()) = Native::Counts::mk(1, 0, 1, 1) { Refl() }
+
+theorem column_once: Native::counts(column::native()) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+
+theorem eight_once: Native::counts(eight::native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+
+theorem without_head_once: Native::counts(without_head::native()) = Native::Counts::mk(0, 0, 1, 0) { Refl() }

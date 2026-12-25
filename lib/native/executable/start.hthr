@@ -96,7 +96,27 @@ namespace Elf {
     theorem encoded_start(ws: List<Bits(64)>, home: Linear, size, start: Nat): Native::From_encoder(start_lines(ws, home, size, start)) { Native::encoded_both(ins_lines(give_words(ws)), _, encoded_ins(_), encoded_call(_, _, encoded_after(home, size))) }
 
     // ## Instructions one after another
-    theorem ins_run({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>): (la: Linear) → (s: Native::Mach) → (v: View) → Native::Runs_(own, f, is_, s) → Native::Holds(own, f, s, v) → v.rip = la → Native::Lines(own, la, ins_lines(is_)) → Native::Gets(own, Native::frame_shown(f), v, Native::after_bytes(la, Native::code_size(ins_lines(is_))), Native::after_all(is_)(s)) {
+    // The start code only uses memory that the thread had from the start.
+    fn OwnAll({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>) → Native::Mach → Sort {
+        match is_ {
+            Nil => λ _ => Unit,
+            Cons(i, _) with (rest) => λ s => Pair<Native::OwnMem(f, i, s), rest(Native::ins_after(i, s))>
+        }
+    }
+
+    theorem own_append({ own: Rights }, f: Native::Frame(own), xs, ys: List<Native::Ins>): (s: Native::Mach) → OwnAll(f, xs)(s) → OwnAll(f, ys)(Native::after_all(xs)(s)) → OwnAll(f, append(xs, ys))(s) {
+        match xs {
+            Nil => λ _ _ h => h,
+            Cons(i, _) with (ih) => λ s h g => (h.fst, ih(Native::ins_after(i, s), h.snd, g))
+        }
+    }
+
+    struct OwnRuns(own: Rights, f: Native::Frame(own), is_: List<Native::Ins>, s: Native::Mach) {
+        ok: Native::all_ok(f.slots, is_) = true,
+        mem: OwnAll(f, is_)(s)
+    }
+
+    theorem ins_run({ own: Rights }, f: Native::Frame(own), is_: List<Native::Ins>): (la: Linear) → (s: Native::Mach) → (v: View) → OwnRuns(own, f, is_, s) → Native::Holds(own, f, s, v) → v.rip = la → Native::Lines(own, la, ins_lines(is_)) → Native::Gets(own, Native::frame_shown(f), v, Native::after_bytes(la, Native::code_size(ins_lines(is_))), Native::after_all(is_)(s)) {
         match is_ {
             Nil => λ la s v _ h at_ _ => Eventually::now(v, (h, Eq::trans(at_, Native::after_none(la)))),
             Cons(i, is_) with (ih) => λ la s v runs h at_ there => {
@@ -104,7 +124,7 @@ namespace Elf {
                 let ok := Native::both_true(_, _, runs.ok);
                 let two := Native::lines_append(own, la, one, ins_lines(is_), there);
                 have end: Native::after_bytes(Native::after_bytes(la, Native::code_size(one)), Native::code_size(ins_lines(is_))) = Native::after_bytes(la, Native::code_size(ins_lines(Cons(i, is_)))) := Eq::trans(Native::after_two(la, _, _), map_eq(Native::after_bytes(la), _, _, Native::size_append(one, ins_lines(is_))));
-                Eventually::then(Native::ins_runs(f, i, la, s, v, (ok.fst, runs.mem.fst), h, at_, two.fst), λ w g => Native::gets_same(own, Native::frame_shown(f), _, w, _, _, end, ih(_, _, w, Native::Runs_::mk(ok.snd, runs.mem.snd), g.fst, g.snd.trans(Native::past_size(la, one)), two.snd)))
+                Eventually::then(Native::ins_runs(f, i, la, s, v, (ok.fst, runs.mem.fst), h, at_, two.fst), λ w g => Native::gets_same(own, Native::frame_shown(f), _, w, _, _, end, ih(_, _, w, OwnRuns::mk(ok.snd, runs.mem.snd), g.fst, g.snd.trans(Native::past_size(la, one)), two.snd)))
             }
         }
     }

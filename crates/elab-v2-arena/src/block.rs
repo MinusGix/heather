@@ -4,9 +4,22 @@ use super::{lend::Ending, *};
 use s::Stmt;
 
 impl Arena {
-    /// A `let` in front of others in a block, as `closed_block` writes it:
-    /// the function `λ _: T. λ u: Unit. u`, the value, and the others.
-    pub(super) fn earlier_let(&self, x: E) -> Option<(E, E, E)> {
+    /// The `let`s of a block and its value, if `x` is one as `closed_block` writes it.
+    pub(super) fn block(&self, x: E) -> Option<(E, E)> {
+        let App(f, lets) = self.get(x) else { return None };
+        let App(f, value) = self.get(f) else { return None };
+        (self.starts_block(f) && self.a_let(lets).is_some()).then_some((lets, value))
+    }
+
+    /// Whether this is `λ x: T. λ _: Unit. x`.
+    pub(super) fn starts_block(&self, f: E) -> bool {
+        let Lam(_, body) = self.get(f) else { return false };
+        matches!(self.get(body), Lam(unit, x) if matches!(self.get(unit), Unit(_)) && self.get(x) == Var(1))
+    }
+
+    /// The first `let` of a block and those after it: the function
+    /// `λ _: T. λ u: Unit. u`, the value, and the others.
+    pub(super) fn a_let(&self, x: E) -> Option<(E, E, E)> {
         let App(f, rest) = self.get(x) else { return None };
         let App(f, value) = self.get(f) else { return None };
         let Lam(_, body) = self.get(f) else { return None };
@@ -16,32 +29,45 @@ impl Arena {
 }
 
 impl Arena {
-    /// The value `x` after these `let`s, each with its value and its type:
-    /// `(λ _: T. x)(v)`. If there are earlier ones, it is
-    /// `(λ _: Unit. λ _: T. x)(before)(v)`, where `before` is
-    /// `(λ _: T1. λ u: Unit. u)(v1)(…)` and ends with `triv`. So no value is
-    /// under a binder, and no type is written twice. If each `let` had a
-    /// binder over the rest, everything after it would be copied.
-    fn after_lets(&mut self, lets: &[(E, E)], x: E) -> Result<E> {
+    /// The value `x: ty` of a block with these `let`s, each with its value and its
+    /// type: `(λ x: ty. λ _: Unit. x)(x)(lets)`, where `lets` is
+    /// `(λ _: T1. λ u: Unit. u)(v1)(…)` and ends with `triv`. So neither `x` nor any
+    /// value is under a binder, and `ty` is written once.
+    /// If `x` is the last of them, as in `{ let y: T = v; y }` and in `(v: T)`, its
+    /// `let` is left out, and the block has the type that this names. Without others
+    /// it is `(λ y: T. y)(v)`.
+    ///
+    /// Why that matters: a value is written out at every use. In a row of `if`s,
+    /// each has the one before it in its `let`s and in its result. Terms at two
+    /// depths would be two for the kernel, and it would look at the first one
+    /// `2ⁿ` times. And `x` comes first, since `rw` takes the first place that fits.
+    fn after_lets(&mut self, mut lets: &[(E, E)], x: E, ty: E) -> Result<E> {
         // Uses share the actual value. Keep even discarded versions and
         // unused proofs in the term so K1 checks deferred conversions.
-        let Some((&(value, ty), before)) = lets.split_last() else { return Ok(x) };
-        let mut f = self.shift(x, 1)?;
-        f = self.put(Lam(ty, f))?;
-        if !before.is_empty() {
-            let (unit, same) = (self.put(Unit(0))?, self.put(Var(0))?);
-            let same = self.put(Lam(unit, same))?;
-            let mut all = self.put(Triv(0))?;
-            for &(v, t) in before.iter().rev() {
-                let g = self.put(Lam(t, same))?;
-                let g = self.put(App(g, v))?;
-                all = self.put(App(g, all))?;
-            }
-            f = self.shift(f, 1)?;
-            f = self.put(Lam(unit, f))?;
-            f = self.put(App(f, all))?;
+        let mut ty = ty;
+        match lets.split_last() {
+            None => return Ok(x),
+            Some((last, before)) if last.0 == x => (ty, lets) = (last.1, before),
+            _ => {}
         }
-        self.put(App(f, value))
+        let ty = self.zonk(ty)?;
+        if lets.is_empty() {
+            let same = self.put(Var(0))?;
+            let same = self.put(Lam(ty, same))?;
+            return self.put(App(same, x))
+        }
+        let [unit, same, first] = [Unit(0), Var(0), Var(1)].map(|n| self.put(n));
+        let (unit, mut all) = (unit?, self.put(Triv(0))?);
+        let rest = self.put(Lam(unit, same?))?;
+        for &(v, t) in lets.iter().rev() {
+            let g = self.put(Lam(t, rest))?;
+            let g = self.put(App(g, v))?;
+            all = self.put(App(g, all))?;
+        }
+        let f = self.put(Lam(unit, first?))?;
+        let f = self.put(Lam(ty, f))?;
+        let f = self.put(App(f, x))?;
+        self.put(App(f, all))
     }
 
     /// `x` one binder further in, with that variable in the place of `v`.
@@ -85,20 +111,16 @@ impl Elab<'_, '_> {
     /// Whether a slot is still what its name means here.
     pub(super) fn shown(&self, id: usize) -> bool { self.lets[id].0.is_some_and(|name| self.visible(name) == Some(id)) }
 
-    fn close_block(&mut self, start: usize, x: E) -> Result<E> {
-        let x = self.closed_block(start, x);
+    fn close_block(&mut self, start: usize, (x, ty): (E, E)) -> Result<(E, E)> {
+        let x = self.closed_block(start, x, ty);
         self.lets.truncate(start);
-        x
+        Ok((x?, ty))
     }
 
-    /// The value `x` after the block's `let`s: `(λ _: T. x)(v)`. If there are
-    /// earlier ones, it is `(λ _: Unit. λ _: T. x)(before)(v)`, where `before`
-    /// is `(λ _: T1. λ u: Unit. u)(v1)(…)` and ends with `triv`. So no value is
-    /// under a binder, and no type is written twice. If each `let` had a
-    /// binder over the rest, everything after it would be copied.
-    pub(super) fn closed_block(&mut self, start: usize, x: E) -> Result<E> {
+    /// The value `x: ty` of a block with its `let`s, as [Arena::after_lets] writes it.
+    pub(super) fn closed_block(&mut self, start: usize, x: E, ty: E) -> Result<E> {
         let lets: Vec<_> = self.lets[start..].iter().map(|&(_, _, value, ty)| (value, ty)).collect();
-        self.a.after_lets(&lets, x)
+        self.a.after_lets(&lets, x, ty)
     }
 
     /// A block with a value. The parameters at `own` may change in it.
@@ -115,7 +137,7 @@ impl Elab<'_, '_> {
             if slots.is_empty() {
                 let (x, ty) = self.after_fact(&ss[at..], tail, goal, d)?;
                 self.guessed.truncate(guesses);
-                return Ok((self.close_block(start, x)?, ty))
+                return self.close_block(start, (x, ty))
             }
             self.statements(&ss[at..], &mut slots, tail.zip(goal), d)?;
         } else { self.statements(ss, &mut slots, tail.zip(goal), d)?; }
@@ -133,7 +155,7 @@ impl Elab<'_, '_> {
             }
         };
         self.guessed.truncate(guesses);
-        Ok((self.close_block(start, x)?, ty))
+        self.close_block(start, (x, ty))
     }
 
     /// A block that starts with `have h: T := v;`, as `(λ h: T. …)(v)`.
@@ -174,7 +196,7 @@ impl Elab<'_, '_> {
             Some(goal) => (self.check(arm.body, goal, d)?, goal),
             None => self.infer(arm.body, d)?,
         };
-        Ok(Some((self.close_block(start, body)?, ty)))
+        self.close_block(start, (body, ty)).map(Some)
     }
 
     /// The names in a pattern, with what each one is. False if the pattern

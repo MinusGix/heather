@@ -440,10 +440,10 @@ impl Elab<'_, '_> {
         Ok(((now, self.a.shift(k.plain, by)?), self.kept_part(k, PROOF, &[state], by)?))
     }
 
-    /// The next state, from its variables in `slots`. If a round doesn't keep
+    /// The next state and its type, from its variables in `slots`. If a round doesn't keep
     /// something, this goes on to see what else isn't kept, and then the
     /// declaration is read again without it.
-    pub(super) fn next_kept(&mut self, k: &Keeping, slots: &[usize], now: E, d: usize) -> Result<E> {
+    pub(super) fn next_kept(&mut self, k: &Keeping, slots: &[usize], now: E, d: usize) -> Result<(E, E)> {
         let mut values = vec![];
         for &i in slots { values.push(self.read_slot(i)?.0) }
         let goals = self.claims_for(k, &values)?;
@@ -451,7 +451,8 @@ impl Elab<'_, '_> {
             let all: Vec<_> = (0..goals.len()).collect();
             self.keep_some(k, &goals, &all, d)?
         };
-        self.kept_state(k, now, proof)
+        let ty = self.a.shift(k.ty, (self.ctx.len() - k.outer) as u32)?;
+        Ok((self.kept_state(k, now, proof)?, ty))
     }
 
     /// Prove the claims that something used, and those that their proofs use.

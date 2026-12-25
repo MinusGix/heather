@@ -100,6 +100,8 @@ namespace Native {
                 bit_of_word(_) => true,
                 load(_) => true,
                 store(_) => true,
+                peek => true,
+                poke => true,
                 size(_) => true,
                 prefix(_) => true,
                 suffix(_) => true,

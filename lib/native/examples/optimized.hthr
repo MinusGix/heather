@@ -4,6 +4,7 @@ import std::core;
 import std::num::nat;
 import native::native;
 import native::compile;
+import native::growing;
 import native::optimize::rounds;
 import native::optimize::tools;
 import self::again;
@@ -15,6 +16,7 @@ import self::crc32;
 import self::division;
 import self::guessing;
 import self::cases;
+import self::later_word;
 import self::loops;
 import self::many;
 import self::proved;
@@ -97,6 +99,13 @@ namespace Native {
         // `mix` is tiny, so `twice` has its code in place of the calls.
         theorem mix_stands_in_twice: calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(twice::native), part(mix::native)]), part(twice::native))).code) = Nil { Refl() }
 
+        // A word of the memory from Linux is read and written in place: the memory's own routines for it are tiny.
+        fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { len(calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(growing_at::native), part(growing_put::native)]), part(n))).code)) }
+
+        theorem sum_block_calls_nothing: calls_with_memory(sum_block::native) = 0 { Refl() }
+
+        theorem fill_block_calls_nothing: calls_with_memory(fill_block::native) = 0 { Refl() }
+
         fn is_choice(o: Op) → Bool {
             match o {
                 select(_) => true,
@@ -150,7 +159,8 @@ namespace Native {
         }
 
         // Before and after, outside loops and inside. What a loop does once when it ends counts
-        // as inside, where the optimizer has put it there.
+        // as inside, where the optimizer has put it there. The numbers before count what the
+        // source proves too, such as `i < len(xs)`. Nothing of that is left afterwards.
         theorem sum_less: (before(work, sum::native), after(work, sum::native)) == ((1, 4), (1, 4)) { Refl() }
 
         theorem memchr_less: (before(work, memchr::native), after(work, memchr::native)) == ((1, 5), (0, 4)) { Refl() }
@@ -199,7 +209,7 @@ namespace Native {
         // The place of its table is computed once, and not in each round.
         theorem crc32_finds_its_table_once: (before(tables, crc32::native), after(tables, crc32::native)) == ((0, 1), (1, 0)) { Refl() }
 
-        theorem sort_less: (before(work, sort::native), after(work, sort::native)) == ((0, 15), (0, 12)) { Refl() }
+        theorem sort_less: (before(work, sort::native), after(work, sort::native)) == ((0, 23), (0, 12)) { Refl() }
 
         theorem fill_sum_less: (before(work, fill_sum::native), after(work, fill_sum::native)) == ((0, 7), (2, 5)) { Refl() }
 
@@ -231,7 +241,7 @@ namespace Native {
 
         // A test, a load, and three additions, one of which steps to the next row. The product
         // is gone.
-        theorem column_sum_less: (before(work, column_sum::native), after(work, column_sum::native)) == ((0, 6), (0, 5)) { Refl() }
+        theorem column_sum_less: (before(work, column_sum::native), after(work, column_sum::native)) == ((2, 6), (0, 5)) { Refl() }
 
         theorem column_sum_steps: (before(products, column_sum::native), after(products, column_sum::native)) == ((0, 1), (0, 0)) { Refl() }
 
@@ -242,7 +252,7 @@ namespace Native {
         // has 21 operations.
         theorem character_width_less: (before(work, character_width::native), after(work, character_width::native)) == ((21, 0), (23, 0)) { Refl() }
 
-        theorem swapped_less: (before(work, swapped::native), after(work, swapped::native)) == ((8, 0), (6, 0)) { Refl() }
+        theorem swapped_less: (before(work, swapped::native), after(work, swapped::native)) == ((12, 0), (6, 0)) { Refl() }
 
         theorem digit_less: (before(work, digit::native), after(work, digit::native)) == ((2, 0), (6, 0)) { Refl() }
 
@@ -277,6 +287,14 @@ namespace Native {
         // The source proves that it doesn't divide by 0. So the division is before the loop, and
         // nothing tests for 0.
         theorem scaled_down_divides_once: after(divisions, scaled_down::native) == (1, 0) { Refl() }
+
+        // Nothing asks whether the list is empty. The one operation is the load.
+        theorem first_of_two_loads: after(work, first_of_two::native) == (1, 0) { Refl() }
+
+        // The two sums are left, and no `& 255` or `& 511`.
+        theorem both_bytes_adds: after(work, both_bytes::native) == (2, 0) { Refl() }
+
+        theorem all_below_stays: after(work, all_below::native) == (1, 0) { Refl() }
 
         // A store, a step and one test are left, with the 1.
         theorem mark_every_less: (before(work, mark_every::native), after(work, mark_every::native)) == ((3, 7), (3, 3)) { Refl() }
@@ -314,7 +332,8 @@ namespace Native {
         // The loop's own test is still a jump.
         theorem largest_jumps: (jumps_before(largest::native), jumps_after(largest::native)) == (2, 1) { Refl() }
 
-        // The word decides from where the next round loads, so the jump stays.
+        // The word decides from where the next round loads, so that jump stays. The other one is
+        // the loop's test. It would be there twice if the source didn't say `0 < n`.
         theorem largest_at_jumps: (jumps_before(largest_at::native), jumps_after(largest_at::native)) == (2, 2) { Refl() }
 
         theorem lower_bound_jumps: (jumps_before(lower_bound::native), jumps_after(lower_bound::native)) == (2, 2) { Refl() }
@@ -325,7 +344,8 @@ namespace Native {
         theorem divided_always_jumps: (jumps_before(divided_always::native), jumps_after(divided_always::native)) == (1, 0) { Refl() }
 
         // Three tests that keep a loop going, and the two that always hold are gone. The words are compared too.
-        theorem count_below_tests: (before(compares, count_below::native), after(compares, count_below::native)) == ((0, 4), (0, 2)) { Refl() }
+        // The one before the loop is the hypothesis `lo < hi`.
+        theorem count_below_tests: (before(compares, count_below::native), after(compares, count_below::native)) == ((1, 4), (0, 2)) { Refl() }
 
         theorem every_sixteenth_tests: (before(compares, every_sixteenth::native), after(compares, every_sixteenth::native)) == ((0, 2), (1, 1)) { Refl() }
 
