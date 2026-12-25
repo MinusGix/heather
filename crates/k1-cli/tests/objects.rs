@@ -380,7 +380,7 @@ fn hash(xs: List<u32>) → u32 { let mut h = 0; for x in xs { h := (h ⊕ x) * 1
     let thirds = why("thirds").unwrap();
     assert!(thirds.starts_with("    `Native::count_in_lanes` could read `Loop::run(") && thirds.contains("`read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once"), "{thirds}");
     let hash = why("hash").unwrap();
-    assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, len(arg1), |n, x, h| (x ⊕ arg1[n]) * 16777619, 0)`"), "{hash}");
+    assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, len(arg1), |n, x, h| (x ⊕ arg1[n]) * 16777619)`"), "{hash}");
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
     let counts: Vec<_> = json.as_array().unwrap().iter().map(|f| f["one_by_one"].as_array().unwrap().len()).collect();
     assert_eq!(counts, [0, 1, 1]);

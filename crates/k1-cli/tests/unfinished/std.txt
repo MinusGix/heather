@@ -129,6 +129,7 @@ std::data::lanes::rounds::Lanes::rounds_while::loop_eq
 std::data::lanes::rounds::Loop::count_in_rounds
 std::data::lanes::rounds::Loop::count_widened
 std::data::lanes::rounds::Loop::while_in_rounds
+std::data::lanes::rounds::large_blocks_same
 std::data::lanes::word::Loop::both_in_lanes
 std::data::lanes::word::Loop::change_in_lanes
 std::data::lanes::word::Loop::count_in_lanes

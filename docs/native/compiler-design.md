@@ -459,7 +459,7 @@ There is one equation for all loops that count with a number, and one for those 
 | The equation asks for | Found | Says |
 | --- | --- | --- |
 | `Lanes::Count<Buffer(u32, m)>` | `count_buffer`, `Lanes::Count::of_u32` | 8 places in a round |
-| `Lanes::Round(8, m, λ i out h => …, out)` | `round_change`, and for `out[i] ⊕ key` a `There`: it looks at `out[i]` and at no other place | how a round does its 8 places, with the proof that this is the same |
+| `Lanes::Round(8, m, λ i out h => …)` | `round_change`, and for `out[i] ⊕ key` a `There`: it looks at `out[i]` and at no other place | how a round does its 8 places, with the proof that this is the same |
 
 The right side is what the second one has found, and the reader reads that as if it stood in the source. [parts.hthr](../../lib/std/data/lanes/parts.hthr) has the instances: a total, a buffer, both together, and what goes into them.
 
