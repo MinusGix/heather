@@ -28,7 +28,7 @@ pub fn chosen(option: Option<&str>, project: Option<&Project>) -> Result<String,
     }
 }
 
-/// What a report says about it.
+/// What a report about all functions says about it.
 pub fn says(name: &str) -> String {
     format!("costs of each thing: {name}{}. No choice rests on them yet\n", if name == profile::USUAL { ", the usual profile" } else { "" })
 }

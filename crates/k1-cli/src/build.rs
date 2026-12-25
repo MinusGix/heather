@@ -190,7 +190,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         Reporting::Nothing => {}
         Reporting::Short => print!("\n{}{}", report::short(&reports), processor::says(out.processor)),
         Reporting::One(name) => match reports.iter().find(|r| r.path == name || r.name == name) {
-            Some(r) => print!("\n{}{}", r.long(), processor::says(out.processor)),
+            Some(r) => print!("\n{}", r.long()),
             None => return Err(format!("--report={name}: there is no such function here. The report is about {}", reports.iter().map(|r| r.path.as_str()).collect::<Vec<_>>().join(", "))),
         },
         Reporting::Json => print!("{}", report::json(&reports, out.processor)),
