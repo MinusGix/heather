@@ -1,13 +1,9 @@
 // An expression over characters as one over bytes, for input in UTF-8.
+import self::chars;
 import self::dfa;
 import std::text::utf8;
 
 namespace Regex {
-    fn byte_codes(bs: List<u8>) → List<ℕ> { bs.map(λ b => b.toNat()) }
-
-    // The bytes of these characters.
-    fn spelled(cs: List<Char>) → List<ℕ> { byte_codes(Utf8::encode_chars(cs)) }
-
     theorem spelled_joins: Joins(spelled) {
         ⟨Refl(), λ xs ys => {
             rw(spelled, Utf8::encode_chars_append(xs, ys));
@@ -15,17 +11,6 @@ namespace Regex {
         }⟩
     }
 
-    theorem spelled_small(c: Char, h: c.code < 128): spelled([c]) = [c.code] {
-        have code := Utf8::word_code(c);
-        have written: Utf8::encode_chars([c]) = [Utf8::word(c).resize(8)] := append_nil(_).trans(Utf8::write_ascii(Utf8::word(c), by omega));
-        have byte: Utf8::word(c).resize(8).toNat() = c.code := by omega;
-        rw(spelled, written);
-        cong(λ n => [n], _, _, byte)
-    }
-
-    // # A range of characters
-    //
-    // One branch for each. Below 128 a character is a byte, and the range can stay.
     theorem literal_iff(w: List<ℕ>): ∀ v: List<ℕ>, literal(w).Denotes(v) ↔ v = w {
         match w {
             [] => λ _ => Iff::refl,
@@ -36,62 +21,10 @@ namespace Regex {
         }
     }
 
-    fn spelling(n: ℕ) → Regex { if h: is_scalar(n) { literal(spelled([Char { code: n, valid: h }])) } else { NoMatch } }
-
-    // The characters that `P` holds for, as bytes.
-    fn Spelled(P: Char → Sort) → Language(ℕ) { λ w => ∃ c: Char, w = spelled([c]) ∧ P(c) }
-
-    theorem spelled_same({ P, Q: Char → Sort }, h: ∀ c: Char, P(c) ↔ Q(c)): Spelled(P) ≈ Spelled(Q) { λ _ => ⟨λ ⟨c, is, p⟩ => ⟨c, is, h(c).mp(p)⟩, λ ⟨c, is, q⟩ => ⟨c, is, h(c).mpr(q)⟩⟩ }
-
-    theorem spelling_same(n: ℕ): spelling(n).Denotes() ≈ Spelled(λ c => c.code = n) {
-        rw(spelling);
-        if h: is_scalar(n) {
-            let char := Char { code: n, valid: h };
-            λ w => ⟨λ d => ⟨char, literal_iff(_, w).mp(d), Refl()⟩, λ ⟨c, is, code⟩ => {
-                have same: c = char := Char::of_code(code);
-                literal_iff(_, w).mpr(by rw(is, same))
-            }⟩
-        } else {
-            λ _ => ⟨λ d => match d {}, λ ⟨c, _, code⟩ => by ground(h, code, c.valid)⟩
-        }
-    }
-
-    // The first `n` from `lo`.
-    fn each_from(lo, n: ℕ) → Regex {
-        match n {
-            0 => NoMatch,
-            Succ(k) => spelling(lo + k).alt(each_from(lo, k)),
-        }
-    }
-
-    theorem each_from_same(lo, n: ℕ): each_from(lo, n).Denotes() ≈ Spelled(λ c => lo <= c.code ∧ c.code < lo + n) {
-        match n {
-            0 => λ _ => ⟨λ d => match d {}, λ ⟨_, _, low, high⟩ => by omega⟩,
-            Succ(k) with (ih) => λ w => alt_same(spelling(lo + k), each_from(lo, k), w).trans(iff_or_congr(spelling_same(lo + k, w), ih(w))).trans(⟨λ h => match h {
-                Inl(⟨c, is, code⟩) => ⟨c, is, by omega, by omega⟩,
-                Inr(⟨c, is, low, high⟩) => ⟨c, is, low, by omega⟩,
-            }, λ ⟨c, is, low, high⟩ => if last: c.code = lo + k { Inl(⟨c, is, last⟩) } else { Inr(⟨c, is, low, by omega⟩) }⟩),
-        }
-    }
-
-    fn utf8_range(lo, hi: ℕ) → Regex { if hi < 128 { Range(lo, hi) } else { each_from(lo, hi + 1 - lo) } }
-
-    theorem utf8_range_same(lo, hi: ℕ): utf8_range(lo, hi).Denotes() ≈ Spelled(λ c => lo <= c.code ∧ c.code <= hi) {
-        rw(utf8_range);
-        if small: hi < 128 {
-            λ _ => ⟨λ ⟨n, one, low, high⟩ => {
-                let c := Char { code: n, valid: Char::is_scalar_iff.mpr(⟨by omega, λ gap => by omega⟩) };
-                ⟨c, one.trans(spelled_small(c, by omega).symm), low, high⟩
-            }, λ ⟨c, is, low, high⟩ => ⟨c.code, by rw(is, spelled_small(c, by omega)), low, high⟩⟩
-        } else {
-            λ w => each_from_same(lo, hi + 1 - lo, w).trans(spelled_same(λ c => ⟨λ _ => by omega, λ _ => by omega⟩, w))
-        }
-    }
-
     // # Any expression
     fn utf8(r: Regex) → Regex {
         match r {
-            Range(lo, hi) => utf8_range(lo, hi),
+            Range(lo, hi) => char_range(lo, hi),
             Seq(a, b) => Seq(a.utf8(), b.utf8()),
             Alt(a, b) => Alt(a.utf8(), b.utf8()),
             Star(s) => Star(s.utf8()),
@@ -115,7 +48,7 @@ namespace Regex {
                 [] => is,
                 [_, .._] => by ground(none),
             }⟩,
-            Range(lo, hi) => λ w => utf8_range_same(lo, hi, w).trans(spelled_letter(w).symm),
+            Range(lo, hi) => λ w => char_range_same(lo, hi, w).trans(spelled_letter(w).symm),
             Seq(_, _) with (f, g) => by rw(utf8, Denotes, f, g, Language::through_then, Language::image_then(spelled_joins)),
             Alt(_, _) with (f, g) => by rw(utf8, Denotes, f, g, Language::image_or),
             Star(_) with (f) => by rw(utf8, Denotes, f, Language::through_many, Language::image_many(spelled_joins)),
