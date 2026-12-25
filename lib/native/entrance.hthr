@@ -436,6 +436,55 @@ namespace Native {
         }
     }
 
+    // Each part begins where the one before it ends, or later.
+    fn In_order(xs: List<Bytes_of>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, ..ys] with (rest) => match ys {
+                [] => Unit,
+                [y, .._] => (x.from + x.size <= y.from) × rest,
+            },
+        }
+    }
+
+    theorem apart_from_later(x: Bytes_of, ys: List<Bytes_of>):
+        (end: ℕ)
+        → x.from + x.size <= end
+            → match ys {
+                [] => Unit,
+                [y, .._] => end <= y.from,
+            }
+            → In_order(ys)
+            → Apart_from(x, ys)
+    {
+        match ys {
+            [] => λ _ _ _ _ => (),
+            [y, ..zs] with (ih) => λ end before next h => {
+                have next: end <= y.from := next;
+                (λ _ => Inl((by omega: x.from + x.size <= y.from)), match zs generalizing (ih, h) {
+                    [] => (),
+                    [z, .._] => {
+                        have after: y.from + y.size <= z.from := h.fst;
+                        ih(z.from, by omega, le_refl(_), h.snd)
+                    },
+                })
+            },
+        }
+    }
+
+    // **Then no two of them overlap.** So a caller who lays them out like this has one step to show for each, and not one
+    // for each two.
+    theorem apart_in_order(xs: List<Bytes_of>): In_order(xs) → All_apart(xs) {
+        match xs {
+            [] => λ _ => (),
+            [x, ..ys] with (ih) => match ys generalizing (ih) {
+                [] => λ _ => ((), ()),
+                [y, ..zs] =>
+                    λ h => (apart_from_later(x, [y, ..zs], x.from + x.size, by omega, h.fst, h.snd), ih(h.snd)),
+            },
+        }
+    }
+
     // Where a part that comes back has to go: the number of its first item, and how many it has.
     struct Goes_back {
         start: u64,
@@ -455,18 +504,23 @@ namespace Native {
         }
     }
 
-    // The memory with these buffers in their places.
+    // The memory with these buffers in their places. Each goes back to its part, and to nothing behind it.
     fn put_back(us: List<Ty>) → Vals(us) → List<Goes_back> → Space → Space {
         match us {
             [] => λ _ _ s => s,
             [u, .._] with (rest) => match u {
                 buffer(w) => λ v ps s => match ps {
                     [] => s,
-                    [p, ..ps] => rest(v.snd, ps, s.with_run(w, p.start)(v.fst)),
+                    [p, ..ps] => rest(v.snd, ps, s.with_run(w, p.start)(v.fst.take(p.count))),
                 },
                 _ => λ v ps s => rest(v.snd, ps, s),
             },
         }
+    }
+
+    // All of a buffer goes back if it is just as long as its part.
+    theorem take_whole({ A: Type }, { xs: List<A> }, { n: ℕ }, long: xs.len() = n): xs.take(n) = xs {
+        eq_subst_r(λ(n: ℕ) => xs.take(n) = xs, long, take_len(xs))
     }
 
     // The results as the caller gets them.

@@ -235,6 +235,20 @@ The parser writes this order anyway, and `x{2,5}` copies a piece of the row.
 `make_table_is` is the theorem: if the result isn't 0, the table `Searches` for `Row::in_line(row)`, so the loop over the text can use it as if the compiler had made it. The proof has the same parts as the program. For the letters it only needs that "all states step the same on `c` and `e`" goes from neighbour to neighbour, so a cut too many costs a column and never the theorem.
 What if there are too many states? Then the marks can still walk over the text without a table, slowly. Making rows only when they are first reached, as `rg` does, comes after that.
 
+**Where it lies.** All that `make_table` works on is one block of the memory from Linux, 1.2 MB, with fixed places in it ([pattern_table.hthr](../../lib/native/pattern_table.hthr)). So the program asks for memory once and tests once whether it is there.
+`make_table` and `find_line` know nothing of that memory. They work on buffers, and are called on parts of it ([entrances](../native/compiler-design.md#more-memory-while-the-program-runs)): seven parts for the first, and two beside the page of the file for the second.
+
+```
+write the row into the block
+let width := make_table_at(&mut memory, block, n);
+if made: width != 0 {
+    let table := table_at(before, block, n)(made);
+    copy_lines_of(table.search(), label, &mut disk, name, &mut out)
+}
+```
+
+`table_at` is the theorem that the program needs: if the width isn't 0, the memory has a table for the pattern, and `table.search()` is a search like any other, for the lines that fit.
+
 **In this order,** and each can be used by itself:
 
 | | Piece | Done when |

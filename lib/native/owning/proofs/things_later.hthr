@@ -389,7 +389,7 @@ namespace Native {
                     [u, .._] with (ih) => match u {
                         buffer(w) => λ v ps s held => match ps {
                             [] => held,
-                            [p, ..ps] => ih(v.snd, ps, _, since_run(k, a, s, p.start, held, w)(v.fst)),
+                            [p, ..ps] => ih(v.snd, ps, _, since_run(k, a, s, p.start, held, w)(v.fst.take(p.count))),
                         },
                         word(_) => λ v ps s held => ih(v.snd, ps, s, held),
                         bit => λ v ps s held => ih(v.snd, ps, s, held),

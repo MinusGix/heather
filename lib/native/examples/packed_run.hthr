@@ -107,7 +107,7 @@ namespace Native {
             let ys := keyed(xs, key);
             have as_many := keyed_kept(xs, key).long.trans(run_long(s, w8, at_, n, there.there));
             have keeps: n.toNat() <= ys.len() := by omega;
-            one_call(p, keyed_run_routine, keyed_run_code, found, through(keyed::native, keyed_gets), needs.fst, Refl(), (s, (at_, (n, (key, ())))), _, (s, (item_address(w8, at_), (n, (key, ())))), Inl((s.with_run(w8, at_)(ys), ())), (xs, (key, ())), Inl((ys, ())), λ D h => ⟨(at_, (n, (key, ()))), ⟨_, ThroughAs::mk(Refl(), (there, ()), ((), ()), h, (keeps, ()), Refl())⟩⟩, λ D h => ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))), keyed::native.right(p, needs.snd.found, needs.snd.needs)(xs, (run_small(s, w8, at_, n, there.there), ()), key, ((), ())))
+            one_call(p, keyed_run_routine, keyed_run_code, found, through(keyed::native, keyed_gets), needs.fst, Refl(), (s, (at_, (n, (key, ())))), _, (s, (item_address(w8, at_), (n, (key, ())))), Inl((s.with_run(w8, at_)(ys), ())), (xs, (key, ())), Inl((ys, ())), λ D h => ⟨(at_, (n, (key, ()))), ⟨_, ThroughAs::mk(Refl(), (there, ()), ((), ()), h, (keeps, ()), cong(λ(zs: List<u8>) => Inl((s.with_run(w8, at_)(zs), ())), _, _, take_whole(as_many)))⟩⟩, λ D h => ((), ((), ((), ((), ⟨_, (h, Refl())⟩)))), keyed::native.right(p, needs.snd.found, needs.snd.needs)(xs, (run_small(s, w8, at_, n, there.there), ()), key, ((), ())))
         })
     }
 }

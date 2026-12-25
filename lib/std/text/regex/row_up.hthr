@@ -245,9 +245,7 @@ theorem Climbed::write(
     { nodes: List<(node: Node, read: Bool)> }, { behind, ahead: Side }, { m: ℕ }, { stack, notes: Buffer(u8, m) },
     { n, top: u64 }, room: n.toNat() < m,
     short: n.toNat() + 1 < 2 ^ 64,
-    { i: ℕ },
-    inside: i < n.toNat(),
-    { u: Up },
+    { i: ℕ }, inside: i < n.toNat(), { u: Up },
     c: Climbed(nodes, behind, ahead, stack.items, notes.items, top, i, u),
     { node: (node: Node, read: Bool) },
     here: nodes.get(i) = Some(node),
@@ -258,7 +256,7 @@ theorem Climbed::write(
     is: Here::of_byte(x) = says,
 ): {
     let (top, stack) := push_byte(m, stack, n, below, x, room);
-    Climbed(nodes, behind, ahead, stack.items, Buffer::set(m, notes, i, first, by omega).items, top, Succ(i), Up::step(behind, ahead, u, node))
+    Climbed(nodes, behind, ahead, stack.items, Buffer::set(m, notes, i, first, lt_trans(_, _, _, inside, room)).items, top, Succ(i), Up::step(behind, ahead, u, node))
 } {
     c.more(node, here, says, under, first, step, lower,
         Stacked::pushed(room, short, by omega, stacked, is),
@@ -270,9 +268,7 @@ theorem Climbed::two(
     { nodes: List<(node: Node, read: Bool)> }, { behind, ahead: Side }, { m: ℕ }, { stack, notes: Buffer(u8, m) },
     { n, top: u64 }, room: n.toNat() < m,
     short: n.toNat() + 1 < 2 ^ 64,
-    { i: ℕ },
-    inside: i < n.toNat(),
-    { u: Up },
+    { i: ℕ }, inside: i < n.toNat(), { u: Up },
     c: Climbed(nodes, behind, ahead, stack.items, notes.items, top, i, u),
     { w: u32 }, { read: Bool },
     here: nodes.get(i) = Some((Node::of_word(w), read)),
@@ -281,7 +277,7 @@ theorem Climbed::two(
     let (last, under) := pop_byte(m, stack, n, top, room);
     let (first, under) := pop_byte(m, stack, n, under, room);
     let (top, stack) := push_byte(m, stack, n, under, if w & 255 = 7 { seq_says(first, last) } else { first | last }, room);
-    Climbed(nodes, behind, ahead, stack.items, Buffer::set(m, notes, i, first, by omega).items, top, Succ(i), Up::step(behind, ahead, u, (Node::of_word(w), read)))
+    Climbed(nodes, behind, ahead, stack.items, Buffer::set(m, notes, i, first, lt_trans(_, _, _, inside, room)).items, top, Succ(i), Up::step(behind, ahead, u, (Node::of_word(w), read)))
 } {
     have few := c.few;
     have ⟨q, st⟩ := Stacked::popped(room, Here::none, zero_says, short, by omega, c.stacked);
@@ -305,9 +301,7 @@ theorem Climbed::star(
     { nodes: List<(node: Node, read: Bool)> }, { behind, ahead: Side }, { m: ℕ }, { stack, notes: Buffer(u8, m) },
     { n, top: u64 }, room: n.toNat() < m,
     short: n.toNat() + 1 < 2 ^ 64,
-    { i: ℕ },
-    inside: i < n.toNat(),
-    { u: Up },
+    { i: ℕ }, inside: i < n.toNat(), { u: Up },
     c: Climbed(nodes, behind, ahead, stack.items, notes.items, top, i, u),
     { w: u32 }, { read: Bool },
     here: nodes.get(i) = Some((Node::of_word(w), read)),
@@ -315,7 +309,7 @@ theorem Climbed::star(
 ): {
     let (last, under) := pop_byte(m, stack, n, top, room);
     let (top, stack) := push_byte(m, stack, n, under, last | 1, room);
-    Climbed(nodes, behind, ahead, stack.items, Buffer::set(m, notes, i, last, by omega).items, top, Succ(i), Up::step(behind, ahead, u, (Node::of_word(w), read)))
+    Climbed(nodes, behind, ahead, stack.items, Buffer::set(m, notes, i, last, lt_trans(_, _, _, inside, room)).items, top, Succ(i), Up::step(behind, ahead, u, (Node::of_word(w), read)))
 } {
     have few := c.few;
     have ⟨p, st⟩ := Stacked::popped(room, Here::none, zero_says, short, by omega, c.stacked);

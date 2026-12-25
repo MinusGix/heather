@@ -67,14 +67,14 @@ theorem star_down(x: Bool, b: u8): b >> 1 & 1 | one_if(x) = one_if(x || Here::of
 // # The nodes with their notes, and the walk
 
 // The row and the notes in the buffers are these nodes.
-struct Noted(row: List<u32>, notes: List<u8>, n: ℕ, noted: List<(node: Node, first: Here)>) {
+struct With_notes(row: List<u32>, notes: List<u8>, n: ℕ, noted: List<(node: Node, first: Here)>) {
     many: noted.len() = n,
     each: ∀ i < n, ∃ w: u32, ∃ b: u8, row.get(i) = Some(w) ∧ notes.get(i) = Some(b) ∧ noted.get(i) = Some((Node::of_word(w), Here::of_byte(b))),
 }
 
 theorem noted_node(
     { row: List<u32> }, { notes: List<u8> }, { n: ℕ }, { noted: List<(node: Node, first: Here)> },
-    known: Noted(row, notes, n, noted),
+    known: With_notes(row, notes, n, noted),
     i: ℕ,
     low: i < n,
     { w: u32 }, { b: u8 },
@@ -295,7 +295,7 @@ theorem walk_down_is(
     small: size < 2 ^ 64,
     short: n.toNat() + 1 < 2 ^ 64,
     { noted: List<(node: Node, first: Here)> },
-    known: Noted(row, notes.items, n.toNat(), noted),
+    known: With_notes(row, notes.items, n.toNat(), noted),
 ): {
     let (_, after) := walk_down(m, size, stack, states, notes, row, n, to, c, room, fits, marks, small);
     (∀ j < n.toNat(), after.items.get(to.toNat() + j) = Row::down(noted, c.toNat()).map(one_if).get(j))

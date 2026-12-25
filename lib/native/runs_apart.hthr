@@ -1,0 +1,254 @@
+// **Writing a run of items leaves another run as it is, if they have no byte in common.** The two may have items of different
+// widths: a list of bytes behind a table of `u16`. `item_parts` says the same for one width.
+import std::core;
+import std::word;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::data::list::words;
+import std::memory::space;
+import self::value;
+import self::op;
+import self::owning::item_in_word;
+import self::owning::packed;
+import self::item_parts;
+import self::entrance;
+import self::growing;
+
+namespace Native {
+    // `a` items of `n` bytes end where the others begin, or the other way round.
+    fn Bytes_apart(from, size, from', size': ℕ) → Sort { from + size <= from' ∨ from' + size' <= from }
+
+    // ## Within a word
+
+    theorem some_bits(w: Width): 0 < bits(w) {
+        match w {
+            w8 => by omega,
+            w16 => by omega,
+            w32 => by omega,
+            w64 => by omega,
+        }
+    }
+
+    theorem other_item(
+        w, v: Width, word, k, j: u64, x: BitVec(bits(w)),
+        low: k <= Owning::InHeap::last_in(w),
+        low2: j <= Owning::InHeap::last_in(v),
+        ways: Bytes_apart(k.toNat() * bits(w), bits(w), j.toNat() * bits(v), bits(v)),
+    ): Owning::InHeap::item_in(v, Owning::InHeap::with_item(w, word, k, x), j) = Owning::InHeap::item_in(v, word, j) {
+        have ⟨at_, fits⟩ := Owning::InHeap::below_is(w, k, low);
+        have ⟨at2, fits2⟩ := Owning::InHeap::below_is(v, j, low2);
+        have some := some_bits(w);
+        BitVec::ext_bit_at(bits(v), _, _, λ t low_t => {
+            let s := Owning::InHeap::below(w, k).toNat();
+            let i := Owning::InHeap::below(v, j).toNat() + t;
+            have same_: Owning::InHeap::with_item(w, word, k, x).bit_at(i) = word.bit_at(i) := if before: i < s {
+                Owning::InHeap::bit_before(bits(w), word, Owning::InHeap::all_ones(w), s, x, i, before, by omega)
+            } else {
+                have is: i = s + (i - s) := by omega;
+                have high: bits(w) <= i - s := match ways {
+                    Inl(_) => by omega,
+                    Inr(_) => by omega,
+                };
+                eq_subst_r(λ(i: ℕ) => Owning::InHeap::with_item(w, word, k, x).bit_at(i) = word.bit_at(i), is, Owning::InHeap::bit_after(bits(w), word, Owning::InHeap::all_ones(w), s, x, Owning::InHeap::ones_high(w), i - s, high, by omega))
+            };
+            Owning::InHeap::item_bit(v, _, j, t, low_t).trans(same_.trans(Owning::InHeap::item_bit(v, word, j, t, low_t).symm))
+        })
+    }
+
+    // ## In a list of words
+
+    // Item `i` in bits: which word, and where in it.
+    theorem bits_place(w: Width, i: ℕ):
+        (BitVec::ofNat(i % Owning::InHeap::per(w)): u64).toNat() * bits(w) + 64 * (i / Owning::InHeap::per(w)) = 8 * (bytes_of(w) * i)
+    {
+        match w {
+            w8 => by omega,
+            w16 => by omega,
+            w32 => by omega,
+            w64 => by omega,
+        }
+    }
+
+    theorem eight_bits(w: Width): bits(w) = 8 * bytes_of(w) {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl(),
+        }
+    }
+
+    // Two items of one word, by where their bytes are.
+    theorem apart_in_word(
+        { a, b, x, y, i, j, q: ℕ },
+        first: x + 64 * q = 8 * i,
+        second: y + 64 * q = 8 * j,
+        ways: Bytes_apart(i, a, j, b),
+    ): Bytes_apart(x, 8 * a, y, 8 * b) {
+        match ways {
+            Inl(_) => Inl(by omega),
+            Inr(_) => Inr(by omega),
+        }
+    }
+
+    // One item is written, and one with other bytes is as it was.
+    theorem others_stay_too(
+        w: Width, ws: List<u64>, i: ℕ, x: BitVec(bits(w)), v: Width, j: ℕ,
+        low: i < items_in(w, ws.len()),
+        ways: Bytes_apart(bytes_of(w) * i, bytes_of(w), bytes_of(v) * j, bytes_of(v)),
+    ): item_nth(v, put_nth(w, ws, i, x), j) = item_nth(v, ws, j) {
+        let m := Owning::InHeap::per(w);
+        let n := Owning::InHeap::per(v);
+        let k: u64 := BitVec::ofNat(i % m);
+        let l: u64 := BitVec::ofNat(j % n);
+        if same_: j / n = i / m {
+            have here: word_at(put_nth(w, ws, i, x), j / n) = Owning::InHeap::with_item(w, word_at(ws, i / m), k, x) :=
+                cong(word_at(put_nth(w, ws, i, x)), _, _, same_).trans(word_replaced(ws, _, _, word_inside(w, i, _, low)));
+            have first := bits_place(w, i);
+            have second: l.toNat() * bits(v) + 64 * (i / m) = 8 * (bytes_of(v) * j) :=
+                eq_subst_r(λ(q: ℕ) => l.toNat() * bits(v) + 64 * q = 8 * (bytes_of(v) * j), same_, bits_place(v, j));
+            have ways: Bytes_apart(k.toNat() * bits(w), 8 * bytes_of(w), l.toNat() * bits(v), 8 * bytes_of(v)) :=
+                apart_in_word(first, second, ways);
+            have ways: Bytes_apart(k.toNat() * bits(w), bits(w), l.toNat() * bits(v), bits(v)) := {
+                rw(-eight_bits(w), -eight_bits(v)) in ways;
+                ways
+            };
+            cong(λ(z: u64) => Owning::InHeap::item_in(v, z, l), _, _, here).trans(other_item(w, v, _, k, l, x, Owning::InHeap::number_is(w, i, i).left, Owning::InHeap::number_is(v, j, j).left, ways).trans(cong(λ(q: ℕ) => Owning::InHeap::item_in(v, word_at(ws, q), l), _, _, same_.symm)))
+        } else {
+            cong(λ(z: u64) => Owning::InHeap::item_in(v, z, l), _, _, word_not_replaced(ws, _, _, _, same_))
+        }
+    }
+
+    // ## Whole runs
+
+    theorem one_more(b, k: ℕ): b * (k + 1) = b * k + b {
+        cong(mul(b), _, _, (by omega: k + 1 = Succ(k))).trans(mul_succ(b, k).trans(add_comm(b, b * k)))
+    }
+
+    theorem ways_first(
+        { b, i, k, from, size: ℕ },
+        ways: Bytes_apart(b * i, b * Succ(k), from, size),
+    ): Bytes_apart(b * i, b, from, size) {
+        have more := mul_succ(b, k);
+        match ways {
+            Inl(_) => Inl(by omega),
+            Inr(_) => Inr(by omega),
+        }
+    }
+
+    theorem ways_later(
+        { b, i, k, from, size: ℕ },
+        ways: Bytes_apart(b * i, b * Succ(k), from, size),
+    ): Bytes_apart(b * (i + 1), b * k, from, size) {
+        have more := mul_succ(b, k);
+        have next := one_more(b, i);
+        match ways {
+            Inl(_) => Inl(by omega),
+            Inr(_) => Inr(by omega),
+        }
+    }
+
+    theorem run_stays(w: Width, xs: List<BitVec(bits(w))>, v: Width):
+        (ws: List<u64>)
+            → (start, j: ℕ)
+            → start + xs.len() <= items_in(w, ws.len())
+            → Bytes_apart(bytes_of(w) * start, bytes_of(w) * xs.len(), bytes_of(v) * j, bytes_of(v))
+            → item_nth(v, put_items(w, ws, start, xs), j) = item_nth(v, ws, j)
+    {
+        match xs {
+            [] => λ _ _ _ _ _ => Refl(),
+            [x, ..more] with (ih) => λ ws start j there ways => {
+                have there: start + (more.len() + 1) <= items_in(w, ws.len()) := by omega;
+                let vs := put_nth(w, ws, start, x);
+                have long: items_in(w, vs.len()) = items_in(w, ws.len()) :=
+                    cong(items_in(w), _, _, put_nth_long(w, ws, start, x));
+                ih(vs, start + 1, j, eq_subst_l(λ(n: ℕ) => (start + 1) + more.len() <= n, long, run_rest_low(k = more.len(), there)), ways_later(ways)).trans(others_stay_too(w, ws, start, x, v, j, run_first_low(k = more.len(), there), ways_first(ways)))
+            },
+        }
+    }
+
+    // ## In the memory
+
+    theorem within_run(
+        { b, i, a, m, from, size: ℕ },
+        low: i < m,
+        ways: Bytes_apart(from, size, b * a, b * m),
+    ): Bytes_apart(from, size, b * (a + i), b) {
+        have place := mul_add_distr(b, a, i);
+        have most := mul_le_mono_l(b, Succ(i), m, low);
+        have one := mul_succ(b, i);
+        match ways {
+            Inl(_) => Inl(by omega),
+            Inr(_) => Inr(by omega),
+        }
+    }
+
+    theorem put_fits(
+        s: Space, w: Width, start, n: u64, xs: List<BitVec(bits(w))>,
+        there: s.has_run(w, start, n),
+        long: xs.len() = n.toNat(),
+    ): start.toNat() + xs.len() <= items_in(w, s.words.len()) {
+        eq_subst_l(λ(k: ℕ) => start.toNat() + k <= items_in(w, s.words.len()), long, run_there(s, w, start, n)(there))
+    }
+
+    theorem has_same_run(
+        s, t: Space, v: Width, a, m: u64,
+        long: t.words.len() = s.words.len(),
+    ): s.has_run(v, a, m) → t.has_run(v, a, m) {
+        match v {
+            w64 => λ seen => eq_subst_l(λ(k: ℕ) => a.toNat() + m.toNat() <= k, long, seen),
+            w8 => λ seen => eq_subst_l(λ(k: ℕ) => a.toNat() + m.toNat() <= items_in(w8, k), long, seen),
+            w16 => λ seen => eq_subst_l(λ(k: ℕ) => a.toNat() + m.toNat() <= items_in(w16, k), long, seen),
+            w32 => λ seen => eq_subst_l(λ(k: ℕ) => a.toNat() + m.toNat() <= items_in(w32, k), long, seen),
+        }
+    }
+
+    // There are as many words as before, so what was there still is.
+    theorem with_run_long(
+        s: Space, w: Width, start, n: u64, xs: List<BitVec(bits(w))>,
+        there: s.has_run(w, start, n),
+        long: xs.len() = n.toNat(),
+    ): s.with_run(w, start)(xs).words.len() = s.words.len() {
+        cong(λ(t: Space) => t.words.len(), _, _, with_run_is(s, w, start)(xs, put_fits(s, w, start, n, xs, there, long))).trans(put_items_long(w, xs, s.words, start.toNat()))
+    }
+
+    // The items of a run are there after it was written,
+    theorem run_back(
+        s: Space, w: Width, start, n: u64, xs: List<BitVec(bits(w))>,
+        there: s.has_run(w, start, n),
+        long: xs.len() = n.toNat(),
+    ): s.with_run(w, start)(xs).run(w, start, n) = xs {
+        let t := s.with_run(w, start)(xs);
+        have fits := put_fits(s, w, start, n, xs, there, long);
+        have is_ := with_run_is(s, w, start)(xs, fits);
+        have here: t.run(w, start, n) = items_of(w, put_items(w, s.words, start.toNat(), xs), start.toNat(), n.toNat()) :=
+            run_is(t, w, start, n)(has_same_run(s, t, w, start, n, with_run_long(s, w, start, n, xs, there, long), there)).trans(cong(λ(t: Space) => items_of(w, t.words, start.toNat(), n.toNat()), _, _, is_));
+        here.trans(same_word_lists(_, _, items_long(w, _, _, _).trans(long.symm), λ i low => {
+            have low: i < n.toNat() := eq_subst_l(λ(k: ℕ) => i < k, items_long(w, _, _, _).symm, low);
+            items_nth(w, _, _, _, i, low).trans(inside_put(w, xs, s.words, start.toNat(), i, fits, eq_subst_l(λ(k: ℕ) => i < k, long, low)))
+        }))
+    }
+
+    // **and a run elsewhere is as it was.**
+    theorem run_elsewhere(
+        s: Space, w: Width, start, n: u64, xs: List<BitVec(bits(w))>, v: Width, a, m: u64,
+        there: s.has_run(w, start, n),
+        long: xs.len() = n.toNat(),
+        seen: s.has_run(v, a, m),
+        ways: Bytes_apart(bytes_of(w) * start.toNat(), bytes_of(w) * n.toNat(), bytes_of(v) * a.toNat(), bytes_of(v) * m.toNat()),
+    ): s.with_run(w, start)(xs).run(v, a, m) = s.run(v, a, m) {
+        let t := s.with_run(w, start)(xs);
+        have fits := put_fits(s, w, start, n, xs, there, long);
+        have is_ := with_run_is(s, w, start)(xs, fits);
+        have now: t.run(v, a, m) = items_of(v, put_items(w, s.words, start.toNat(), xs), a.toNat(), m.toNat()) :=
+            run_is(t, v, a, m)(has_same_run(s, t, v, a, m, with_run_long(s, w, start, n, xs, there, long), seen)).trans(cong(λ(t: Space) => items_of(v, t.words, a.toNat(), m.toNat()), _, _, is_));
+        have before := run_is(s, v, a, m)(seen);
+        now.trans(same_word_lists(_, _, items_long(v, _, _, _).trans(items_long(v, _, _, _).symm), λ i low => {
+            have low: i < m.toNat() := eq_subst_l(λ(k: ℕ) => i < k, items_long(v, _, _, _).symm, low);
+            have ways: Bytes_apart(bytes_of(w) * start.toNat(), bytes_of(w) * xs.len(), bytes_of(v) * (a.toNat() + i), bytes_of(v)) :=
+                eq_subst_l(λ(k: ℕ) => Bytes_apart(bytes_of(w) * start.toNat(), bytes_of(w) * k, bytes_of(v) * (a.toNat() + i), bytes_of(v)), long, within_run(low, ways));
+            items_nth(v, _, _, _, i, low).trans(run_stays(w, xs, v, s.words, start.toNat(), a.toNat() + i, fits, ways).trans(items_nth(v, _, _, _, i, low).symm))
+        })).trans(before.symm)
+    }
+}
