@@ -42,7 +42,7 @@ import native::value;
 namespace Native {
     // ## Without a loop
     // Here every run takes the same time, and `time` computes to it.
-    theorem both_halves_time(D: Does(), clock: Clock(D), v: Vals(both_halves::native.routine.params), r: Left(both_halves::native.routine.ways), run: Goes(D, both_halves::native.routine.ways, _, both_halves::native.code)(start(both_halves::native.routine.params, v), r)):
+    theorem both_halves_time(D: Does, clock: Clock(D), v: Vals(both_halves::native.routine.params), r: Left(both_halves::native.routine.ways), run: Goes(D, both_halves::native.routine.ways, _, both_halves::native.code)(start(both_halves::native.routine.params, v), r)):
         time(operations, D, clock, _, _, both_halves::native.code)(_, r, run) = 2
     {
         Refl()
@@ -78,8 +78,8 @@ namespace Native {
 
     // The end can be computed from the arguments.
     fn up_to_half(n: u64) → u64 {
-        let mut sum: u64 = 0;
-        let mut i: u64 = 0;
+        let mut sum: u64 := 0;
+        let mut i: u64 := 0;
         while i < n / 2 {
             sum := sum + i;
             i := i + 1;
@@ -92,7 +92,7 @@ namespace Native {
     theorem up_to_half_time: up_to_half::native.time_le(operations, λ n => 4 * (n.toNat() / 2) + 2) { up_to_half::native.time_counted(Refl()) }
 
     fn up_to_product(n, m: u64) → u64 {
-        let mut sum: u64 = 0;
+        let mut sum: u64 := 0;
         for i in n * m {
             sum := sum + i;
         }

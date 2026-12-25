@@ -23,7 +23,7 @@ namespace Yield {
                 let c <- Sem::cpu;
                 Sem::when(a.initPending && Regs::takes((<- Sem::regs), a, Arrival::init), {
                     Sem::when((<- Sem::showsBare(Choice::initBeforeStep)), {
-                        <- Sem::persist(|x| Regs::afterInit(x, c));
+                        <- Sem::persist(λ x => Regs::afterInit(x, c));
                         Sem::stop(Stop::waitForSipi)
                     })
                 })

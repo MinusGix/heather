@@ -83,17 +83,17 @@ namespace Sha256Rounds {
 
     record Given(own: Rights, v: View) {
         call: Called(own, v),
-        state: Rights::Writes(own, target(v)),
-        words: Rights::Reads(own, Range::mk(v.gpr.rsi, 16)),
-        constants: Rights::Reads(own, Range::mk(v.gpr.rdx, 16)),
+        state: own.Writes(target(v)),
+        words: own.Reads(Range::mk(v.gpr.rsi, 16)),
+        constants: own.Reads(Range::mk(v.gpr.rdx, 16)),
         // The return address isn't written over.
-        below: Range::Apart(target(v), View::top(v))
+        below: target(v).Apart(v.top())
     }
 
     record Done(v, w: View) {
         returned: HasReturned(v, w),
-        state: Sha256::in_memory(w.mem, v.gpr.rdi) == four(v.mem, v.gpr.rsi, v.gpr.rdx, Sha256::in_memory(v.mem, v.gpr.rdi)),
-        rest: (a: Linear) → (Range::Has(target(v), a) → Empty) → w.mem(a) == v.mem(a)
+        state: Sha256::in_memory(w.mem, v.gpr.rdi) = four(v.mem, v.gpr.rsi, v.gpr.rdx, Sha256::in_memory(v.mem, v.gpr.rdi)),
+        rest: (a: Linear) → (target(v).Has(a) → Empty) → w.mem(a) = v.mem(a)
     }
 
     // ## The values in the registers
@@ -105,23 +105,23 @@ namespace Sha256Rounds {
     fn abef4(v: View) → Bits(128) { Sha256::twice(Sha256::abef(v.mem, v.gpr.rdi), abef2(v), Sha256::upper(words(v))) }
 
     theorem rounds(v: View): Sha256::Held(four(v.mem, v.gpr.rsi, v.gpr.rdx, Sha256::in_memory(v.mem, v.gpr.rdi)), abef4(v), abef2(v)) {
-        let added = Quad::sum(old := Sha256::load(v.mem, v.gpr.rsi), Quad::loaded(v.mem, v.gpr.rsi), Quad::loaded(v.mem, v.gpr.rdx));
-        let two = Sha256::two_rounds(_, _, _, _, Sha256::taken(v.mem, v.gpr.rdi), _, _, _, _, _, _, added);
+        let added := Quad::sum(old := Sha256::load(v.mem, v.gpr.rsi), Quad::loaded(v.mem, v.gpr.rsi), Quad::loaded(v.mem, v.gpr.rdx));
+        let two := Sha256::two_rounds(_, _, _, _, Sha256::taken(v.mem, v.gpr.rdi), _, _, _, _, _, _, added);
         Sha256::two_rounds(_, _, _, _, two, _, _, _, _, _, _, Quad::upper(old := words(v), left := words(v), added))
     }
 
     fn after(v: View) → Bytewise { Sha256::put_back(v.mem, v.gpr.rdi, abef4(v), abef2(v)) }
 
-    theorem elsewhere(v: View, r: Range, h: Range::Apart(target(v), r)): Bytewise::Agree(after(v), v.mem, r) { Sha256::stored_elsewhere(v.mem, v.gpr.rdi, _, _, r, h) }
+    theorem elsewhere(v: View, r: Range, h: target(v).Apart(r)): after(v).Agree(v.mem, r) { Sha256::stored_elsewhere(v.mem, v.gpr.rdi, _, _, r, h) }
 
-    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Done(v), v) {
-        let mine = Rights::using(own, features);
-        let p' = v.gpr.rdi;
-        have load0: Need::Met(mine, Need::reads(p', 16)) = Rights::reading(p', 16, |a, at| Inr(g.state(a, Bytewise::front(p', 32, 16, le_of_leb(16, 32, Refl()), a, at))));
-        have load16: Need::Met(mine, Need::reads(p' + bv(16, 64), 16)) = Rights::reading(p' + bv(16, 64), 16, |a, at| Inr(g.state(a, Range::part(p', 32, 16, 16, le_of_leb(32, 32, Refl()), a, at))));
-        have put0: Need::Met(mine, Need::writes(p', 16)) = Rights::writing(p', 16, |a, at| g.state(a, Bytewise::front(p', 32, 16, le_of_leb(16, 32, Refl()), a, at)));
-        have put16: Need::Met(mine, Need::writes(p' + bv(16, 64), 16)) = Rights::writing(p' + bv(16, 64), 16, |a, at| g.state(a, Range::part(p', 32, 16, 16, le_of_leb(32, 32, Refl()), a, at)));
-        have back: Bytewise::word(after(v), 64, 8, v.gpr.rsp) == View::returnTo(v) = Bytewise::same_word(after(v), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, View::top(v), g.below));
-        Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), |us| (load0, (load16, (Rights::reading(v.gpr.rsi, 16, g.words), (Rights::reading(v.gpr.rdx, 16, g.constants), (put0, (put16, (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), back, g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), state = Sha256::put_back_is(v.mem, v.gpr.rdi, abef4(v), abef2(v), _, rounds(v)), rest = |a, no| elsewhere(v, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a))))))))))))
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own.using(features), Done(v), v) {
+        let mine := own.using(features);
+        let p' := v.gpr.rdi;
+        have load0: Need::Met(mine, Need::reads(p', 16)) := Rights::reading(p', 16, λ a at => Inr(g.state(a, Bytewise::front(p', 32, 16, le_of_leb(16, 32, Refl()), a, at))));
+        have load16: Need::Met(mine, Need::reads(p' + bv(16, 64), 16)) := Rights::reading(p' + bv(16, 64), 16, λ a at => Inr(g.state(a, Range::part(p', 32, 16, 16, le_of_leb(32, 32, Refl()), a, at))));
+        have put0: Need::Met(mine, Need::writes(p', 16)) := Rights::writing(p', 16, λ a at => g.state(a, Bytewise::front(p', 32, 16, le_of_leb(16, 32, Refl()), a, at)));
+        have put16: Need::Met(mine, Need::writes(p' + bv(16, 64), 16)) := Rights::writing(p' + bv(16, 64), 16, λ a at => g.state(a, Range::part(p', 32, 16, 16, le_of_leb(32, 32, Refl()), a, at)));
+        have back: after(v).word(64, 8, v.gpr.rsp) = v.returnTo() := Bytewise::same_word(after(v), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, v.top(), g.below));
+        Program::run(own := mine, base := base, lines := code, p, [], Done(v), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => (load0, (load16, (Rights::reading(v.gpr.rsi, 16, g.words), (Rights::reading(v.gpr.rdx, 16, g.constants), (put0, (put16, (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), back, g.call.lands), Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = g.call.up), state = Sha256::put_back_is(v.mem, v.gpr.rdi, abef4(v), abef2(v), _, rounds(v)), rest = λ a no => elsewhere(v, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ(b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a))))))))))))
     }
 }

@@ -3,149 +3,149 @@
 // a sum. This file is ours.
 import std::num;
 
-theorem no_index(i: Nat, h: i < 0): Empty { by omega }
+theorem no_index(i: ℕ, h: i < 0): Empty { by omega }
 
-theorem below_pred(j, m: Nat, h: Succ(j) < Succ(m)): j < m { by omega }
+theorem below_pred(j, m: ℕ, h: Succ(j) < Succ(m)): j < m { by omega }
 
-theorem halves'(x, b, p, q: Nat, h: q == p + p): (x + x + b) + q == (x + p) + (x + p) + b { by omega }
+theorem halves'(x, b, p, q: ℕ, h: q = p + p): (x + x + b) + q = (x + p) + (x + p) + b { by omega }
 
-theorem halves(x, w, v, b: Nat): (x + x + b) + mul(w + w, v) == (x + mul(w, v)) + (x + mul(w, v)) + b { halves'(x, b, mul(w, v), mul(w + w, v), add_mul_distr(w, w, v)) }
+theorem halves(x, w, v, b: ℕ): (x + x + b) + mul(w + w, v) = (x + mul(w, v)) + (x + mul(w, v)) + b { halves'(x, b, mul(w, v), mul(w + w, v), add_mul_distr(w, w, v)) }
 
-theorem one_times'(v, p: Nat, h: p == v): 0 + p == v { by omega }
+theorem one_times'(v, p: ℕ, h: p = v): 0 + p = v { by omega }
 
-theorem one_times(v: Nat): 0 + mul(1, v) == v { one_times'(v, mul(1, v), mul_left_one(v)) }
+theorem one_times(v: ℕ): 0 + mul(1, v) = v { one_times'(v, mul(1, v), mul_left_one(v)) }
 
-theorem eight(k: Nat): mul(8, k) == k + (k + (k + (k + (k + (k + (k + (k + 0))))))) { Refl() }
+theorem eight(k: ℕ): mul(8, k) = k + (k + (k + (k + (k + (k + (k + (k + 0))))))) { Refl() }
 
-theorem next_byte'(j, b, x, y: Nat, hx: x == j + (j + (j + (j + (j + (j + (j + (j + 0))))))), hy: y == Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + 0)))))))): y + b == 8 + (x + b) { by omega }
+theorem next_byte'(j, b, x, y: ℕ, hx: x = j + (j + (j + (j + (j + (j + (j + (j + 0))))))), hy: y = Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + (Succ(j) + 0)))))))): y + b = 8 + (x + b) { by omega }
 
-theorem next_byte(j, b: Nat): mul(8, Succ(j)) + b == 8 + (mul(8, j) + b) { next_byte'(j, b, mul(8, j), mul(8, Succ(j)), eight(j), eight(Succ(j))) }
+theorem next_byte(j, b: ℕ): mul(8, Succ(j)) + b = 8 + (mul(8, j) + b) { next_byte'(j, b, mul(8, j), mul(8, Succ(j)), eight(j), eight(Succ(j))) }
 
-theorem byte_before'(j, k, b, x, y: Nat, hx: x == j + (j + (j + (j + (j + (j + (j + (j + 0))))))), hy: y == k + (k + (k + (k + (k + (k + (k + (k + 0))))))), h: j < k, g: b < 8): x + b < y { by omega }
+theorem byte_before'(j, k, b, x, y: ℕ, hx: x = j + (j + (j + (j + (j + (j + (j + (j + 0))))))), hy: y = k + (k + (k + (k + (k + (k + (k + (k + 0))))))), h: j < k, g: b < 8): x + b < y { by omega }
 
-theorem byte_before(j, k, b: Nat, h: j < k, g: b < 8): mul(8, j) + b < mul(8, k) { byte_before'(j, k, b, mul(8, j), mul(8, k), eight(j), eight(k), h, g) }
+theorem byte_before(j, k, b: ℕ, h: j < k, g: b < 8): mul(8, j) + b < mul(8, k) { byte_before'(j, k, b, mul(8, j), mul(8, k), eight(j), eight(k), h, g) }
 
-theorem byte_shift'(k, d, b, s, x, y, z: Nat, hs: s == k + d, hx: x == s + (s + (s + (s + (s + (s + (s + (s + 0))))))), hy: y == k + (k + (k + (k + (k + (k + (k + (k + 0))))))), hz: z == d + (d + (d + (d + (d + (d + (d + (d + 0)))))))): x + b == y + (z + b) { by omega }
+theorem byte_shift'(k, d, b, s, x, y, z: ℕ, hs: s = k + d, hx: x = s + (s + (s + (s + (s + (s + (s + (s + 0))))))), hy: y = k + (k + (k + (k + (k + (k + (k + (k + 0))))))), hz: z = d + (d + (d + (d + (d + (d + (d + (d + 0)))))))): x + b = y + (z + b) { by omega }
 
-theorem byte_shift(k, d, b: Nat): mul(8, k + d) + b == mul(8, k) + (mul(8, d) + b) { byte_shift'(k, d, b, k + d, mul(8, k + d), mul(8, k), mul(8, d), Refl(), eight(k + d), eight(k), eight(d)) }
+theorem byte_shift(k, d, b: ℕ): mul(8, k + d) + b = mul(8, k) + (mul(8, d) + b) { byte_shift'(k, d, b, k + d, mul(8, k + d), mul(8, k), mul(8, d), Refl(), eight(k + d), eight(k), eight(d)) }
 
-theorem byte_beyond'(k, d, b, x, y: Nat, hx: x == k + (k + (k + (k + (k + (k + (k + (k + 0))))))), hy: y == d + (d + (d + (d + (d + (d + (d + (d + 0))))))), h: k <= d): x <= y + b { by omega }
+theorem byte_beyond'(k, d, b, x, y: ℕ, hx: x = k + (k + (k + (k + (k + (k + (k + (k + 0))))))), hy: y = d + (d + (d + (d + (d + (d + (d + (d + 0))))))), h: k <= d): x <= y + b { by omega }
 
-theorem byte_beyond(k, d, b: Nat, h: k <= d): mul(8, k) <= mul(8, d) + b { byte_beyond'(k, d, b, mul(8, k), mul(8, d), eight(k), eight(d), h) }
+theorem byte_beyond(k, d, b: ℕ, h: k <= d): mul(8, k) <= mul(8, d) + b { byte_beyond'(k, d, b, mul(8, k), mul(8, d), eight(k), eight(d), h) }
 
-theorem beyond(n, c, i: Nat, h: n <= c): n <= c + i { by omega }
+theorem beyond(n, c, i: ℕ, h: n <= c): n <= c + i { by omega }
 
-theorem left_below(c, d, n: Nat, h: c + d < n): c < n { by omega }
+theorem left_below(c, d, n: ℕ, h: c + d < n): c < n { by omega }
 
-theorem right_below(c, d, n: Nat, h: c + d < n): d < n { by omega }
+theorem right_below(c, d, n: ℕ, h: c + d < n): d < n { by omega }
 
-theorem bump(k, j, e: Nat, h: (k + 1) + j == e): k + Succ(j) == e { by omega }
+theorem bump(k, j, e: ℕ, h: (k + 1) + j = e): k + Succ(j) = e { by omega }
 
-theorem plus_one(k: Nat): k + 1 == Succ(k) { by omega }
+theorem plus_one(k: ℕ): k + 1 = Succ(k) { by omega }
 
-theorem end_here(k: Nat): k + 0 == k { by omega }
+theorem end_here(k: ℕ): k + 0 = k { by omega }
 
-theorem longer(k, l, n: Nat, h: n == (k + 1) + l): n == k + Succ(l) { by omega }
+theorem longer(k, l, n: ℕ, h: n = (k + 1) + l): n = k + Succ(l) { by omega }
 
-theorem later_start(k, j: Nat): (k + 1) + j == k + Succ(j) { by omega }
+theorem later_start(k, j: ℕ): (k + 1) + j = k + Succ(j) { by omega }
 
-theorem ends_before(k, l, n, e: Nat, h: n == k + l, g: n <= e): k + l <= e { by omega }
+theorem ends_before(k, l, n, e: ℕ, h: n = k + l, g: n <= e): k + l <= e { by omega }
 
-theorem starts_before(k, l, n, e: Nat, h: n == k + l, g: n <= e): k <= e { by omega }
+theorem starts_before(k, l, n, e: ℕ, h: n = k + l, g: n <= e): k <= e { by omega }
 
-theorem in_first(k, l, n, j: Nat, h: n == k + l, g: j < n, f: k <= j, d: Nat, e: k + d == j): d < l { by omega }
+theorem in_first(k, l, n, j: ℕ, h: n = k + l, g: j < n, f: k <= j, d: ℕ, e: k + d = j): d < l { by omega }
 
-theorem split_at(k, j: Nat, h: k <= j): k + sub(j, k) == j { le_add(k, j, h) }
+theorem split_at(k, j: ℕ, h: k <= j): k + sub(j, k) = j { le_add(k, j, h) }
 
-theorem byte_in'(j, b, n, x, y: Nat, hx: x == j + (j + (j + (j + (j + (j + (j + (j + 0))))))), hy: y == n + (n + (n + (n + (n + (n + (n + (n + 0))))))), h: x + b < y): j < n { by omega }
+theorem byte_in'(j, b, n, x, y: ℕ, hx: x = j + (j + (j + (j + (j + (j + (j + (j + 0))))))), hy: y = n + (n + (n + (n + (n + (n + (n + (n + 0))))))), h: x + b < y): j < n { by omega }
 
-theorem byte_in(j, b, n: Nat, h: mul(8, j) + b < mul(8, n)): j < n { byte_in'(j, b, n, mul(8, j), mul(8, n), eight(j), eight(n), h) }
+theorem byte_in(j, b, n: ℕ, h: mul(8, j) + b < mul(8, n)): j < n { byte_in'(j, b, n, mul(8, j), mul(8, n), eight(j), eight(n), h) }
 
 // Every number is a byte's place and a bit's place in it.
-record InByte(i: Nat) {
-    byte: Nat,
-    bit: Nat,
-    is: i == mul(8, byte) + bit,
+record InByte(i: ℕ) {
+    byte: ℕ,
+    bit: ℕ,
+    is: i = mul(8, byte) + bit,
     small: bit < 8
 }
 
 theorem eight_positive(): 0 < 8 { by omega }
 
-fn in_byte(i: Nat) → InByte(i) { InByte(byte = div(i, 8), bit = mod(i, 8), is = nflip(div_mul_add_mod(i, 8)).trans(nunder(|x: Nat| x + mod(i, 8), mul_comm(div(i, 8), 8))), small = mod_lt(i, 8, eight_positive())) }
+fn in_byte(i: ℕ) → InByte(i) { InByte(byte = div(i, 8), bit = mod(i, 8), is = nflip(div_mul_add_mod(i, 8)).trans(nunder(λ(x: ℕ) => x + mod(i, 8), mul_comm(div(i, 8), 8))), small = mod_lt(i, 8, eight_positive)) }
 
-theorem at_most_same(a, b: Nat, h: a == b): a <= b { by omega }
+theorem at_most_same(a, b: ℕ, h: a = b): a <= b { by omega }
 
-theorem next_or_here(k, l, n, j: Nat, h: n == k + l, d: Nat, e: k + d == j, g: l <= d): n <= j { by omega }
+theorem next_or_here(k, l, n, j: ℕ, h: n = k + l, d: ℕ, e: k + d = j, g: l <= d): n <= j { by omega }
 
-theorem zero_below(k: Nat): 0 < Succ(k) { by omega }
+theorem zero_below(k: ℕ): 0 < Succ(k) { by omega }
 
-theorem up_below(j, k: Nat, h: j < k): Succ(j) < Succ(k) { by omega }
+theorem up_below(j, k: ℕ, h: j < k): Succ(j) < Succ(k) { by omega }
 
-theorem piece_below(k, j, l, n: Nat, h: j < l, g: k + l <= n): k + j < n { by omega }
+theorem piece_below(k, j, l, n: ℕ, h: j < l, g: k + l <= n): k + j < n { by omega }
 
-theorem byte_up(k, i, b: Nat): mul(8, k) + (mul(8, i) + b) == mul(8, k + i) + b { nflip(byte_shift(k, i, b)) }
+theorem byte_up(k, i, b: ℕ): mul(8, k) + (mul(8, i) + b) = mul(8, k + i) + b { nflip(byte_shift(k, i, b)) }
 
-theorem shift_index(i, j: Nat): Succ(i) + j == i + Succ(j) { by omega }
+theorem shift_index(i, j: ℕ): Succ(i) + j = i + Succ(j) { by omega }
 
-theorem index_here(i: Nat): i + 0 == i { by omega }
+theorem index_here(i: ℕ): i + 0 = i { by omega }
 
-theorem same_page'(r, x, k, p: Nat, h: p + r == x): p + (r + k) == x + k { by omega }
+theorem same_page'(r, x, k, p: ℕ, h: p + r = x): p + (r + k) = x + k { by omega }
 
 // Moving on by `k` inside a block of `d`.
-theorem same_page(x, d, k: Nat, h: mod(x, d) + k < d): And::<div(x + k, d) == div(x, d), mod(x + k, d) == mod(x, d) + k> { div_mod_unique(x + k, d, div(x, d), mod(x, d) + k, same_page'(mod(x, d), x, k, mul(div(x, d), d), div_mul_add_mod(x, d)), h) }
+theorem same_page(x, d, k: ℕ, h: mod(x, d) + k < d): div(x + k, d) = div(x, d) ∧ mod(x + k, d) = mod(x, d) + k { div_mod_unique(x + k, d, div(x, d), mod(x, d) + k, same_page'(mod(x, d), x, k, mul(div(x, d), d), div_mul_add_mod(x, d)), h) }
 
-theorem next_page'(d, r, x, k, p, s: Nat, hs: s == d + p, h: p + r == x, g: r + k == d): s + 0 == x + k { by omega }
+theorem next_page'(d, r, x, k, p, s: ℕ, hs: s = d + p, h: p + r = x, g: r + k = d): s + 0 = x + k { by omega }
 
-theorem next_page(x, d, k: Nat, pos: 0 < d, h: mod(x, d) + k == d): mod(x + k, d) == 0 { div_mod_unique(x + k, d, Succ(div(x, d)), 0, next_page'(d, mod(x, d), x, k, mul(div(x, d), d), mul(Succ(div(x, d)), d), Refl(), div_mul_add_mod(x, d), h), pos).right }
+theorem next_page(x, d, k: ℕ, pos: 0 < d, h: mod(x, d) + k = d): mod(x + k, d) = 0 { div_mod_unique(x + k, d, Succ(div(x, d)), 0, next_page'(d, mod(x, d), x, k, mul(div(x, d), d), mul(Succ(div(x, d)), d), Refl(), div_mul_add_mod(x, d), h), pos).right }
 
-theorem page_step(p, r, x, y: Nat, hx: x == p + r, hy: y == p + (r + 1)): y == Succ(x) { by omega }
+theorem page_step(p, r, x, y: ℕ, hx: x = p + r, hy: y = p + (r + 1)): y = Succ(x) { by omega }
 
-theorem fits_step(r, k, p: Nat, h: r + Succ(k) <= p): (r + 1) + k <= p { by omega }
+theorem fits_step(r, k, p: ℕ, h: r + Succ(k) <= p): (r + 1) + k <= p { by omega }
 
-theorem fits_first(r, k, p: Nat, h: r + Succ(k) <= p): r + 0 < p { by omega }
+theorem fits_first(r, k, p: ℕ, h: r + Succ(k) <= p): r + 0 < p { by omega }
 
-theorem still_inside(r, k, p: Nat, h: r + Succ(Succ(k)) <= p): r + 1 < p { by omega }
+theorem still_inside(r, k, p: ℕ, h: r + Succ(Succ(k)) <= p): r + 1 < p { by omega }
 
-theorem inside_next(r, k, p: Nat, some: 0 < k, h: r + Succ(k) <= p): r + 1 < p { by omega }
+theorem inside_next(r, k, p: ℕ, some: 0 < k, h: r + Succ(k) <= p): r + 1 < p { by omega }
 
-theorem room_left(size, first, d: Nat, at: first + d == size, h: first < size): 0 < d { by omega }
+theorem room_left(size, first, d: ℕ, at: first + d = size, h: first < size): 0 < d { by omega }
 
-theorem room_at_least(r, d, x: Nat, h: r < d, at: r + x == d): 0 < x { by omega }
+theorem room_at_least(r, d, x: ℕ, h: r < d, at: r + x = d): 0 < x { by omega }
 
-theorem second_fits(l, first, d, size, p: Nat, at: first + d == size, h: l + size <= p): (l + first) + d <= p { by omega }
+theorem second_fits(l, first, d, size, p: ℕ, at: first + d = size, h: l + size <= p): (l + first) + d <= p { by omega }
 
-theorem first_fits(l, first, size, p: Nat, at: first < size, h: l + size <= p): l + first <= p { by omega }
+theorem first_fits(l, first, size, p: ℕ, at: first < size, h: l + size <= p): l + first <= p { by omega }
 
-theorem first_below(l, first, size, p: Nat, at: first < size, h: l + size <= p): l + first < p { by omega }
+theorem first_below(l, first, size, p: ℕ, at: first < size, h: l + size <= p): l + first < p { by omega }
 
-theorem second_below(first, d, size, j: Nat, at: first + d == size, h: j < d): first + j < size { by omega }
+theorem second_below(first, d, size, j: ℕ, at: first + d = size, h: j < d): first + j < size { by omega }
 
-theorem page_full(r, x, d: Nat, h: r + x == d, size: Nat, g: size <= x): r + size <= d { by omega }
+theorem page_full(r, x, d: ℕ, h: r + x = d, size: ℕ, g: size <= x): r + size <= d { by omega }
 
-theorem rest_small(first, d, e, size, p: Nat, at: first + d == size, pos: 0 < first, pre: d == Succ(e), h: size <= p): e < p { by omega }
+theorem rest_small(first, d, e, size, p: ℕ, at: first + d = size, pos: 0 < first, pre: d = Succ(e), h: size <= p): e < p { by omega }
 
-theorem rest_fits(first, d, size, p: Nat, at: first + d == size, h: size <= p): 0 + d <= p { by omega }
+theorem rest_fits(first, d, size, p: ℕ, at: first + d = size, h: size <= p): 0 + d <= p { by omega }
 
-theorem at_most_last(first, d, size, p: Nat, at: first + d == size, h: size <= p): d <= p { by omega }
+theorem at_most_last(first, d, size, p: ℕ, at: first + d = size, h: size <= p): d <= p { by omega }
 
-theorem page_zero(k: Nat): k + mul(4096, 0) == k { nunder(|x: Nat| k + x, mul_comm(4096, 0)).trans(end_here(k)) }
+theorem page_zero(k: ℕ): k + mul(4096, 0) = k { nunder(λ(x: ℕ) => k + x, mul_comm(4096, 0)).trans(end_here(k)) }
 
-theorem rest_below(first, e, n, p: Nat, at: first + Succ(e) == n, h: n <= p): e < p { by omega }
+theorem rest_below(first, e, n, p: ℕ, at: first + Succ(e) = n, h: n <= p): e < p { by omega }
 
-theorem one_less(first, d, n, p: Nat, at: first + d == n, h: n <= p, pos: 0 < p): sub(d, 1) < p {
-    match d generalizing (at) {
-        Zero => pos,
-        Succ(e) => rest_below(first, e, n, p, at, h)
+theorem one_less(first, d, n, p: ℕ, at: first + d = n, h: n <= p, pos: 0 < p): sub(d, 1) < p {
+    match d {
+        0 => pos,
+        e + 1 => rest_below(first, e, n, p, at, h)
     }
 }
 
-theorem fits_low(a, n, p, q, r: Nat, h: a < p, g: n <= q, k: p + q <= r): a + n <= r { by omega }
+theorem fits_low(a, n, p, q, r: ℕ, h: a < p, g: n <= q, k: p + q <= r): a + n <= r { by omega }
 
-theorem below_next(k: Nat): k < Succ(k) { by omega }
+theorem below_next(k: ℕ): k < Succ(k) { by omega }
 
-theorem last_below(n: Nat, h: 0 < n): sub(n, 1) < n {
-    match n generalizing (h) {
-        Zero => h,
-        Succ(k) => below_next(k)
+theorem last_below(n: ℕ, h: 0 < n): sub(n, 1) < n {
+    match n {
+        0 => h,
+        k + 1 => below_next(k)
     }
 }

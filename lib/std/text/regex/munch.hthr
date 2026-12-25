@@ -20,8 +20,8 @@ namespace Rules {
     // `o` has the length of the longest beginning of `w` that has a kind, and its kind.
     fn IsLongest<K>(rules: Rules(K), w: List<ℕ>, o: Option<(kind: K, len: ℕ)>) → Sort {
         match o {
-            None => ∀ n: ℕ, kind_of(rules, w.take(n)) = None,
-            Some((k, n)) => n <= w.len() ∧ kind_of(rules, w.take(n)) = Some(k) ∧ ∀ m: ℕ, n < m → m <= w.len() → kind_of(rules, w.take(m)) = None,
+            None => ∀ n: ℕ, rules.kind_of(w.take(n)) = None,
+            Some((k, n)) => n <= w.len() ∧ rules.kind_of(w.take(n)) = Some(k) ∧ ∀ m: ℕ, n < m → m <= w.len() → rules.kind_of(w.take(m)) = None,
         }
     }
 }
@@ -51,12 +51,12 @@ namespace Rules {
 
     fn longest<K>(w: List<ℕ>) → Rules(K) → Option<(kind: K, len: ℕ)> {
         match w {
-            [] => λ rules => (ends(rules)).map(λ k => (k, 0)),
+            [] => λ rules => (rules.ends()).map(λ k => (k, 0)),
             [c, ..rest] => λ rules => match rules {
                 [] => None,
-                [_, .._] => match longest(rest)(after(rules, c)) {
+                [_, .._] => match longest(rest)(rules.after(c)) {
                     Some((k, n)) => Some((k, Succ(n))),
-                    None => (ends(rules)).map(λ k => (k, 0)),
+                    None => (rules.ends()).map(λ k => (k, 0)),
                 },
             },
         }
@@ -79,14 +79,14 @@ theorem Regex::no_match(w: List<ℕ>): Regex::NoMatch.matches(w) = false {
 }
 
 namespace Rules {
-    theorem ends_is<K>(rules: Rules(K)): ends(rules) = kind_of(rules, []) {
+    theorem ends_is<K>(rules: Rules(K)): rules.ends() = rules.kind_of([]) {
         match rules {
             [] => Refl(),
             [rule, ..rest] => by ground(ends, kind_of, ends_is(rest), Regex::matches, List::foldl),
         }
     }
 
-    theorem after_is<K>(rules: Rules(K), c: ℕ, w: List<ℕ>): kind_of(after(rules, c), w) = kind_of(rules, [c, ..w]) {
+    theorem after_is<K>(rules: Rules(K), c: ℕ, w: List<ℕ>): rules.after(c).kind_of(w) = rules.kind_of([c, ..w]) {
         match rules {
             [] => Refl(),
             [rule, ..rest] => {
@@ -103,37 +103,37 @@ namespace Rules {
     }
 
     // One character more in front.
-    theorem longest_next<K>({ rules: Rules(K) }, { c: ℕ }, { rest: List<ℕ> }, { o: Option<(kind: K, len: ℕ)> }, later: IsLongest(after(rules, c), rest, o)): IsLongest(rules, [c, ..rest], match o {
+    theorem longest_next<K>({ rules: Rules(K) }, { c: ℕ }, { rest: List<ℕ> }, { o: Option<(kind: K, len: ℕ)> }, later: rules.after(c).IsLongest(rest, o)): rules.IsLongest([c, ..rest], match o {
         Some((k, n)) => Some((k, Succ(n))),
-        None => (ends(rules)).map(λ k => (k, 0)),
+        None => (rules.ends()).map(λ k => (k, 0)),
     }) {
         match o {
             Some((k, n)) => {
                 let ⟨inside, is, most⟩ := later;
                 ⟨by omega, (after_is(rules, c, rest.take(n))).symm.trans(is), λ m longer fits => match m {
                     0 => false_elim(by omega),
-                    Succ(m) => (after_is(rules, c, rest.take(m))).symm.trans(most(m, by omega, by omega)),
+                    m + 1 => (after_is(rules, c, rest.take(m))).symm.trans(most(m, by omega, by omega)),
                 }⟩
             },
             None => {
-                have none: ∀ n: ℕ, kind_of(rules, [c, ..rest].take(Succ(n))) = None := λ n => (after_is(rules, c, rest.take(n))).symm.trans(later(n));
-                match ending: ends(rules) {
+                have none: ∀ n: ℕ, rules.kind_of([c, ..rest].take(Succ(n))) = None := λ n => (after_is(rules, c, rest.take(n))).symm.trans(later(n));
+                match ending: rules.ends() {
                     Some(k) => ⟨by omega, ends_is(rules).symm.trans(ending), λ m longer fits => match m {
                         0 => false_elim(by omega),
-                        Succ(m) => none(m),
+                        m + 1 => none(m),
                     }⟩,
                     None => λ n => match n {
                         0 => ends_is(rules).symm.trans(ending),
-                        Succ(n) => none(n),
+                        n + 1 => none(n),
                     },
                 }
             },
         }
     }
 
-    theorem longest_is<K>(w: List<ℕ>): ∀ rules: Rules(K), IsLongest(rules, w, longest(w)(rules)) {
+    theorem longest_is<K>(w: List<ℕ>): ∀ rules: Rules(K), rules.IsLongest(w, longest(w)(rules)) {
         match w {
-            [] => λ rules => match ending: ends(rules) {
+            [] => λ rules => match ending: rules.ends() {
                 Some(_) => ⟨le_refl(0), ends_is(rules).symm.trans(ending), λ m longer fits => false_elim(by omega)⟩,
                 None => λ n => match n {
                     _ => ends_is(rules).symm.trans(ending)
@@ -141,15 +141,15 @@ namespace Rules {
             },
             [c, ..rest] => λ rules => match rules {
                 [] => λ _ => Refl(),
-                [_, .._] => longest_next(longest_is(rest)(after(rules, c))),
+                [_, .._] => longest_next(longest_is(rest)(rules.after(c))),
             },
         }
     }
 
     // What that means for a beginning `u`.
-    theorem IsLongest::beginning<K>({ rules: Rules(K) }, { w: List<ℕ> }, { o: Option<(kind: K, len: ℕ)> }, h: IsLongest(rules, w, o), u, v: List<ℕ>, is: w = u ++ v): match o {
-        None => kind_of(rules, u) = None,
-        Some((_, n)) => n < u.len() → kind_of(rules, u) = None,
+    theorem IsLongest::beginning<K>({ rules: Rules(K) }, { w: List<ℕ> }, { o: Option<(kind: K, len: ℕ)> }, h: rules.IsLongest(w, o), u, v: List<ℕ>, is: w = u ++ v): match o {
+        None => rules.kind_of(u) = None,
+        Some((_, n)) => n < u.len() → rules.kind_of(u) = None,
     } {
         have itself: w.take(u.len()) = u := {
             rw(is);
@@ -181,7 +181,7 @@ theorem map_take<A, B>(xs: List<A>, f: A → B): ∀ n: ℕ, xs.take(n).map(f) =
         },
         [x, ..rest] with (ih) => λ n => match n {
             0 => Refl(),
-            Succ(n) => cong(λ ys => [f(x), ..ys], _, _, ih(n)),
+            n + 1 => cong(λ ys => [f(x), ..ys], _, _, ih(n)),
         },
     }
 }

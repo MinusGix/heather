@@ -34,12 +34,12 @@ import self::finds;
 namespace Pages({ count: u64 }) {
     // Word `i` of the block at `b`.
     fn word(s: Pages(count), b, i: u64) → u64 {
-        if low: b + i < 512 * count { s.get(b + i, eq_subst_r(λ(n: Nat) => (b + i).toNat() < n, s.region.fits, low)) } else { 0 }
+        if low: b + i < 512 * count { s.get(b + i, eq_subst_r(λ(n: ℕ) => (b + i).toNat() < n, s.region.fits, low)) } else { 0 }
     }
 
     fn set_word(self: &mut Pages(count), b, i, x: u64) {
         if low: b + i < 512 * count {
-            self.set(b + i, x, eq_subst_r(λ(n: Nat) => (b + i).toNat() < n, self.region.fits, low));
+            self.set(b + i, x, eq_subst_r(λ(n: ℕ) => (b + i).toNat() < n, self.region.fits, low));
         }
     }
 }
@@ -49,14 +49,14 @@ namespace Pages({ count: u64 }) {
 fn Own(count: u64) → Type { State<Alone(count), count> }
 
 theorem Pages::same({ count: u64 }, s, t: Pages(count), words: s.words = t.words, region: s.region = t.region): s = t {
-    match s generalizing (words, region) {
-        Pages::mk(xs, p, r) => match t generalizing (words, region) {
+    match s {
+        Pages::mk(xs, p, r) => match t {
             Pages::mk(ys, q, r2) => eq_subst_r(λ(ys: List<u64>) => ∀ q: 512 * count.toNat() <= ys.len(), Pages::mk(xs, p, r) = Pages::mk(ys, q, r), words, λ q => cong(λ p => Pages::mk(xs, p, r), _, _, le_unique(_, _, p, q)))(q).trans(cong(Pages::mk(ys, q), _, _, region))
         }
     }
 }
 
-theorem word_sum(b, i, m: u64, { end: Nat }, room: b.toNat() + m.toNat() <= end, low: i.toNat() < m.toNat(), { count: u64 }, fits: (512 * count).toNat() = end): (b + i).toNat() = b.toNat() + i.toNat() ∧ b + i < 512 * count {
+theorem word_sum(b, i, m: u64, { end: ℕ }, room: b.toNat() + m.toNat() <= end, low: i.toNat() < m.toNat(), { count: u64 }, fits: (512 * count).toNat() = end): (b + i).toNat() = b.toNat() + i.toNat() ∧ b + i < 512 * count {
     have sum: (b + i).toNat() = b.toNat() + i.toNat() := plus(b, i, 512 * count, _, _, Refl(), Refl(), by omega);
     ⟨sum, by omega⟩
 }
@@ -72,17 +72,17 @@ theorem Pages::word_set({ count: u64 }, s: Pages(count), b, i, x: u64, low: b + 
 }
 
 // A block is `m` words of the heap.
-struct Lying(count: u64, s: Own(count), b: Nat, ws: List<u64>) {
+struct Lying(count: u64, s: Own(count), b: ℕ, ws: List<u64>) {
     m: u64,
     here: s.mine(b) = Some(m),
     long: ws.len() = m.toNat(),
-    is: ws = List::part(s.room.pages.words, b, m.toNat()),
+    is: ws = s.room.pages.words.part(b, m.toNat()),
     inside: b + m.toNat() <= 512 * count.toNat()
 }
 
 namespace State({ count: u64 }) {
     // Nobody moves pages, so all blocks are in the memory of the heap.
-    theorem none_far(s: Own(count), b: Nat): s.far(b) = None {
+    theorem none_far(s: Own(count), b: ℕ): s.far(b) = None {
         have at: (∀ o: Option<u64>, s.far(b) = o → o = None) := λ o => match o {
             None => λ _ => Refl(),
             Some(n) => λ there => {
@@ -95,7 +95,7 @@ namespace State({ count: u64 }) {
         at(_, Refl())
     }
 
-    theorem lying(s: Own(count), b: Nat, ws: List<u64>, had: s.block(b) = Some(ws)): Lying(count, s, b, ws) {
+    theorem lying(s: Own(count), b: ℕ, ws: List<u64>, had: s.block(b) = Some(ws)): Lying(count, s, b, ws) {
         have ⟨m, there, long⟩ := s.size_of_block(b, ws, had);
         have none := s.none_far(b);
         have here: s.mine(b) = Some(m) := match s.size_has(b, m, there) {
@@ -123,7 +123,7 @@ namespace State({ count: u64 }) {
     // Writing one word in the memory is writing it in the block.
     theorem set_word_is(s: Own(count), b, i: u64, ws: List<u64>, had: s.block(b.toNat()) = Some(ws), low: i.toNat() < ws.len(), x: u64): (s.store(b.toNat(), put_at(ws, i.toNat(), x, low))).room.pages = Pages::set_word(s.room.pages, b, i, x) {
         let l := s.lying(b.toNat(), ws, had);
-        have less: i.toNat() < l.m.toNat() := eq_subst_r(λ(n: Nat) => i.toNat() < n, l.long, low);
+        have less: i.toNat() < l.m.toNat() := eq_subst_r(λ(n: ℕ) => i.toNat() < n, l.long, low);
         have ⟨sum, in_heap⟩ := word_sum(b, i, l.m, l.inside, less, s.room.pages.region.fits);
         have room := le_trans(_, _, _, l.inside, s.room.pages.room);
         have there: (b + i).toNat() < s.room.pages.words.len() := by omega;
@@ -136,31 +136,31 @@ namespace State({ count: u64 }) {
 // Reading one word in the memory is reading it in the block.
 theorem State::word_is({ count: u64 }, s: Own(count), b, i: u64, ws: List<u64>, had: s.block(b.toNat()) = Some(ws), low: i.toNat() < ws.len()): ws.get(i.toNat()) = Some(s.room.pages.word(b, i)) {
     let l := s.lying(b.toNat(), ws, had);
-    have less: i.toNat() < l.m.toNat() := eq_subst_r(λ(n: Nat) => i.toNat() < n, l.long, low);
+    have less: i.toNat() < l.m.toNat() := eq_subst_r(λ(n: ℕ) => i.toNat() < n, l.long, low);
     have ⟨sum, in_heap⟩ := word_sum(b, i, l.m, l.inside, less, s.room.pages.region.fits);
-    have here: ws.get(i.toNat()) = s.room.pages.words.get((b + i).toNat()) := cong(λ(ys: List<u64>) => ys.get(i.toNat()), _, _, l.is).trans(List::nth_start(_, _, _, less).trans(List::nth_from(_, _, _).trans(cong(λ(k: Nat) => s.room.pages.words.get(k), _, _, sum.symm))));
+    have here: ws.get(i.toNat()) = s.room.pages.words.get((b + i).toNat()) := cong(λ(ys: List<u64>) => ys.get(i.toNat()), _, _, l.is).trans(List::nth_start(_, _, _, less).trans(List::nth_from(_, _, _).trans(cong(λ(k: ℕ) => s.room.pages.words.get(k), _, _, sum.symm))));
     rw(here, Pages::word);
     if on: b + i < 512 * count { at_nth(s.room.pages.words, (b + i).toNat(), _) } else { false_elim(on(in_heap)) }
 }
 
 // # Whole blocks
 // The block of `n` words at `b` has just come from the heap `s`.
-struct Fresh(count: u64, s: Own(count), n, b: Nat, r: Room<Alone(count), count>) {
+struct Fresh(count: u64, s: Own(count), n, b: ℕ, r: Room<Alone(count), count>) {
     now: Own(count),
     same: now.room = r,
     found: List<u64>,
     here: now.block(b) = Some(found),
     long: found.len() = n,
     free: s.block(b) = None,
-    others: ∀ c: Nat, ¬(c = b) → now.block(c) = s.block(c),
+    others: ∀ c: ℕ, ¬(c = b) → now.block(c) = s.block(c),
     took: s.Took(n, now)
 }
 
 // `n` words can't be had. Up to a page: no page is free, and no place among the blocks of this size.
 // For more: there are not so many free pages side by side.
-fn Nowhere(count: u64, s: Own(count), n: Nat) → Sort { (n <= 512 ∧ Full(count.toNat(), table_pages(count.toNat()), s.known, as_word(n))) ∨ (512 < n ∧ ∀ p: Nat, ¬FreeRun(count, s.room.pages, p, whole(n))) }
+fn Nowhere(count: u64, s: Own(count), n: ℕ) → Sort { (n <= 512 ∧ Full(count.toNat(), table_pages(count.toNat()), s.known(), as_word(n))) ∨ (512 < n ∧ ∀ p: ℕ, ¬FreeRun(count, s.room.pages, p, whole(n))) }
 
-theorem State::large_none({ count: u64 }, s: Own(count), n: u64, large: 512 < n.toNat(), no: (Room::take(s.room, n)).fst = None): ∀ p: Nat, ¬FreeRun(count, s.room.pages, p, whole(n.toNat())) {
+theorem State::large_none({ count: u64 }, s: Own(count), n: u64, large: 512 < n.toNat(), no: (Room::take(s.room, n)).fst = None): ∀ p: ℕ, ¬FreeRun(count, s.room.pages, p, whole(n.toNat())) {
     rw(Room::take) in no;
     have pages: (whole_pages(n)).toNat() = whole(n.toNat()) := size_of_pages(n, large);
     if small: n <= 512 { false_elim(by omega) } else {
@@ -174,7 +174,7 @@ theorem State::large_none({ count: u64 }, s: Own(count), n: u64, large: 512 < n.
             λ p run => s.room.pages.run_none(whole_pages(n), {
                 have some := whole_some(n.toNat(), large);
                 by omega
-            }, none, p, eq_subst_l(λ(k: Nat) => FreeRun(count, s.room.pages, p, k), pages, run))
+            }, none, p, eq_subst_l(λ(k: ℕ) => FreeRun(count, s.room.pages, p, k), pages, run))
         } else {
             λ p run => {
                 have more := past_words(low, s.room.pages.region.fits);
@@ -193,10 +193,10 @@ fn TakeSays(count: u64, s: Own(count), n: u64, r: Option<u64>, after: Room<Alone
 }
 
 theorem State::answer_says({ count: u64 }, s: Own(count), n: u64, r: Option<u64>, after: Room<Alone(count), count>, none: r = None → (Room::take(s.room, n)).fst = None, a: Answered(count, s.room, s.live, s.mine, s.far, n, r, after)): TakeSays(count, s, n, r, after) {
-    match r generalizing (none, a) {
+    match r {
         None => ⟨a.left, match a.right {
             Inl(no) => {
-                have full := eq_subst_l(λ(w: u64) => Full(count.toNat(), table_pages(count.toNat()), s.known, w), BitVec::ofNat_toNat(n), no.right);
+                have full := eq_subst_l(λ(w: u64) => Full(count.toNat(), table_pages(count.toNat()), s.known(), w), BitVec::ofNat_toNat(n), no.right);
                 ⟨Inl(⟨no.left, full⟩), Inl(⟨no.left, full⟩)⟩
             },
             Inr(large) => ⟨Inr(large), Inr(⟨large.left, s.large_none(n, large.left, none(Refl()))⟩)⟩
@@ -220,7 +220,7 @@ theorem State::give_says({ count: u64 }, s: Own(count), b, n: u64, ws: List<u64>
 
 // Nobody is the same as nobody.
 theorem Room::alone({ count: u64 }, r: Room<Alone(count), count>, p: Pages(count), m: Alone(count), is: r.pages = p): r = Room::mk(p, m) {
-    match r generalizing (is) {
+    match r {
         Room::mk(pages, mover) => match mover {
             Alone::mk() => match m {
                 Alone::mk() => cong(λ(p: Pages(count)) => Room::mk(p, Alone::mk()), _, _, is)

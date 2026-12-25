@@ -5,79 +5,79 @@ import std::order::order;
 
 // Pull the natural order back along the injective unsigned value.
 namespace BitVec {
-    fn word_le(n: Nat, x, y: BitVec(n)) → Sort { unsigned_le(x, y) }
+    fn word_le(n: ℕ, x, y: BitVec(n)) → Sort { x.unsigned_le(y) }
 
-    inst fn linear_order(implicit n: Nat) → Relation::LinearOrder<BitVec(n)>(word_le(n)) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(λ x => le_refl(toNat(x)), λ x y z h k => le_trans(toNat(x), toNat(y), toNat(z), h, k)), λ x y h k => toNat_inj(x, y, le_antisym(toNat(x), toNat(y), h, k))), λ x y => le_total(toNat(x), toNat(y))) }
+    inst fn linear_order(implicit n: ℕ) → Relation::LinearOrder<BitVec(n)>(word_le(n)) { Relation::LinearOrder::mk(Relation::PartialOrder::mk(Relation::Preorder::mk(λ x => le_refl(x.toNat()), λ x y z h k => le_trans(x.toNat(), y.toNat(), z.toNat(), h, k)), λ x y h k => toNat_inj(x, y, le_antisym(x.toNat(), y.toNat(), h, k))), λ x y => le_total(x.toNat(), y.toNat())) }
 }
 
 // Pull minimum back along the same embedding as the order.
-theorem word_min_comm(a, b: Nat): min(a, b) == min(b, a) = le_antisym(min(a, b), min(b, a), le_min(b, a, min(a, b), min_le_r(a, b), min_le_l(a, b)), le_min(a, b, min(b, a), min_le_r(b, a), min_le_l(b, a)));
+theorem word_min_comm(a, b: ℕ): min(a, b) = min(b, a) { le_antisym(min(a, b), min(b, a), le_min(b, a, min(a, b), min_le_r(a, b), min_le_l(a, b)), le_min(a, b, min(b, a), min_le_r(b, a), min_le_l(b, a))) }
 
-theorem word_min_assoc(a, b, c: Nat): min(min(a, b), c) == min(a, min(b, c)) {
-    let x = min(min(a, b), c);
-    let y = min(a, min(b, c));
-    let p = min_le_l(min(a, b), c);
-    let q = min_le_r(a, min(b, c));
+theorem word_min_assoc(a, b, c: ℕ): min(min(a, b), c) = min(a, min(b, c)) {
+    let x := min(min(a, b), c);
+    let y := min(a, min(b, c));
+    let p := min_le_l(min(a, b), c);
+    let q := min_le_r(a, min(b, c));
     le_antisym(x, y, le_min(a, min(b, c), x, le_trans(x, min(a, b), a, p, min_le_l(a, b)), le_min(b, c, x, le_trans(x, min(a, b), b, p, min_le_r(a, b)), min_le_r(min(a, b), c))), le_min(min(a, b), c, y, le_min(a, b, y, min_le_l(a, min(b, c)), le_trans(y, min(b, c), b, q, min_le_l(b, c))), le_trans(y, min(b, c), c, q, min_le_r(b, c))))
 }
 
-theorem word_ones_bound(a, b, p: Nat, h: a < p, e: b + 1 == p): a <= b = by omega;
+theorem word_ones_bound(a, b, p: ℕ, h: a < p, e: b + 1 = p): a <= b { by omega }
 
 namespace BitVec {
-    theorem read_selected({ n: Nat }, b: Bool, x, y: BitVec(n)): toNat(select(b, x, y)) == select(b, toNat(x), toNat(y)) {
+    theorem read_selected({ n: ℕ }, b: Bool, x, y: BitVec(n)): select(b, x, y).toNat() = select(b, x.toNat(), y.toNat()) {
         match b {
             true => Refl(),
             false => Refl()
         }
     }
 
-    theorem toNat_umin({ n: Nat }, x, y: BitVec(n)): toNat(umin(x, y)) == min(toNat(x), toNat(y)) = read_selected(unsigned_le_bit(x, y), x, y);
+    theorem toNat_umin({ n: ℕ }, x, y: BitVec(n)): x.umin(y).toNat() = min(x.toNat(), y.toNat()) { read_selected(x.unsigned_le_bit(y), x, y) }
 
-    theorem toNat_le_all_ones({ n: Nat }, x: BitVec(n)): toNat(x) <= toNat(all_ones(n := n)) = word_ones_bound(toNat(x), toNat(all_ones(n := n)), bv_limit(n), toNat_lt_pow(x), toNat_all_ones(n));
+    theorem toNat_le_all_ones({ n: ℕ }, x: BitVec(n)): x.toNat() <= all_ones(n := n).toNat() { word_ones_bound(x.toNat(), all_ones(n := n).toNat(), bv_limit(n), toNat_lt_pow(x), toNat_all_ones(n)) }
 
-    theorem umin_comm({ n: Nat }, x, y: BitVec(n)): umin(x, y) == umin(y, x) = toNat_inj(umin(x, y), umin(y, x), nchain(toNat_umin(x, y), nchain(word_min_comm(toNat(x), toNat(y)), nflip(toNat_umin(y, x)))));
+    theorem umin_comm({ n: ℕ }, x, y: BitVec(n)): x.umin(y) = y.umin(x) { toNat_inj(x.umin(y), y.umin(x), nchain(toNat_umin(x, y), nchain(word_min_comm(x.toNat(), y.toNat()), nflip(toNat_umin(y, x))))) }
 
-    theorem umin_assoc({ n: Nat }, x, y, z: BitVec(n)): umin(umin(x, y), z) == umin(x, umin(y, z)) {
-        let l = nchain(toNat_umin(umin(x, y), z), nunder(|a: Nat| min(a, toNat(z)), toNat_umin(x, y)));
-        let r = nchain(toNat_umin(x, umin(y, z)), nunder(min(toNat(x)), toNat_umin(y, z)));
-        toNat_inj(umin(umin(x, y), z), umin(x, umin(y, z)), nchain(l, nchain(word_min_assoc(toNat(x), toNat(y), toNat(z)), nflip(r))))
+    theorem umin_assoc({ n: ℕ }, x, y, z: BitVec(n)): x.umin(y).umin(z) = x.umin(y.umin(z)) {
+        let l := nchain(toNat_umin(x.umin(y), z), nunder(λ(a: ℕ) => min(a, z.toNat()), toNat_umin(x, y)));
+        let r := nchain(toNat_umin(x, y.umin(z)), nunder(min(x.toNat()), toNat_umin(y, z)));
+        toNat_inj(x.umin(y).umin(z), x.umin(y.umin(z)), nchain(l, nchain(word_min_assoc(x.toNat(), y.toNat(), z.toNat()), nflip(r))))
     }
 
-    theorem umin_all_ones_l({ n: Nat }, x: BitVec(n)): umin(all_ones(), x) == x = toNat_inj(umin(all_ones(), x), x, nchain(toNat_umin(all_ones(), x), min_eq_r(toNat(all_ones(n := n)), toNat(x), toNat_le_all_ones(x))));
+    theorem umin_all_ones_l({ n: ℕ }, x: BitVec(n)): umin(all_ones, x) = x { toNat_inj(umin(all_ones, x), x, nchain(toNat_umin(all_ones, x), min_eq_r(all_ones(n := n).toNat(), x.toNat(), toNat_le_all_ones(x)))) }
 
-    theorem umin_all_ones_r({ n: Nat }, x: BitVec(n)): umin(x, all_ones()) == x = umin_comm(x, all_ones()).trans(umin_all_ones_l(x));
+    theorem umin_all_ones_r({ n: ℕ }, x: BitVec(n)): x.umin(all_ones) = x { umin_comm(x, all_ones).trans(umin_all_ones_l(x)) }
 }
 
 namespace BitVec {
-    fn word_umin(n: Nat, x, y: BitVec(n)) → BitVec(n) { umin(x, y) }
+    fn word_umin(n: ℕ, x, y: BitVec(n)) → BitVec(n) { x.umin(y) }
 
-    inst fn umin_monoid(implicit n: Nat) → CommMonoid<BitVec(n)>(word_umin(n)) { identity_comm_monoid(word_umin(n), all_ones(), λ a b c => umin_assoc(a, b, c), λ a => umin_all_ones_l(a), λ a b => umin_comm(a, b)) }
+    inst fn umin_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_umin(n)) { identity_comm_monoid(word_umin(n), all_ones, λ a b c => umin_assoc(a, b, c), λ a => umin_all_ones_l(a), λ a b => umin_comm(a, b)) }
 }
 
 // The larger of two words, by the same embedding.
-theorem word_max_comm(a, b: Nat): max(a, b) = max(b, a) { by omega }
+theorem word_max_comm(a, b: ℕ): max(a, b) = max(b, a) { by omega }
 
-theorem word_max_assoc(a, b, c: Nat): max(max(a, b), c) = max(a, max(b, c)) { by omega }
+theorem word_max_assoc(a, b, c: ℕ): max(max(a, b), c) = max(a, max(b, c)) { by omega }
 
 namespace BitVec {
-    fn umax({ n: Nat }, a, b: BitVec(n)) → BitVec(n) { select(unsigned_le_bit(a, b), b, a) }
+    fn umax({ n: ℕ }, a, b: BitVec(n)) → BitVec(n) { select(a.unsigned_le_bit(b), b, a) }
 
-    theorem toNat_umax({ n: Nat }, x, y: BitVec(n)): toNat(umax(x, y)) = max(toNat(x), toNat(y)) { read_selected(unsigned_le_bit(x, y), y, x) }
+    theorem toNat_umax({ n: ℕ }, x, y: BitVec(n)): x.umax(y).toNat() = max(x.toNat(), y.toNat()) { read_selected(x.unsigned_le_bit(y), y, x) }
 
-    fn word_umax(n: Nat, x, y: BitVec(n)) → BitVec(n) { umax(x, y) }
+    fn word_umax(n: ℕ, x, y: BitVec(n)) → BitVec(n) { x.umax(y) }
 
-    theorem umax_comm({ n: Nat }, x, y: BitVec(n)): umax(x, y) = umax(y, x) { toNat_inj(_, _, nchain(toNat_umax(x, y), nchain(word_max_comm(toNat(x), toNat(y)), nflip(toNat_umax(y, x))))) }
+    theorem umax_comm({ n: ℕ }, x, y: BitVec(n)): x.umax(y) = y.umax(x) { toNat_inj(_, _, nchain(toNat_umax(x, y), nchain(word_max_comm(x.toNat(), y.toNat()), nflip(toNat_umax(y, x))))) }
 
-    theorem umax_assoc({ n: Nat }, x, y, z: BitVec(n)): umax(umax(x, y), z) = umax(x, umax(y, z)) {
-        let l = nchain(toNat_umax(umax(x, y), z), nunder(λ a => max(a, toNat(z)), toNat_umax(x, y)));
-        let r = nchain(toNat_umax(x, umax(y, z)), nunder(max(toNat(x)), toNat_umax(y, z)));
-        toNat_inj(_, _, nchain(l, nchain(word_max_assoc(toNat(x), toNat(y), toNat(z)), nflip(r))))
+    theorem umax_assoc({ n: ℕ }, x, y, z: BitVec(n)): x.umax(y).umax(z) = x.umax(y.umax(z)) {
+        let l := nchain(toNat_umax(x.umax(y), z), nunder(λ a => max(a, z.toNat()), toNat_umax(x, y)));
+        let r := nchain(toNat_umax(x, y.umax(z)), nunder(max(x.toNat()), toNat_umax(y, z)));
+        toNat_inj(_, _, nchain(l, nchain(word_max_assoc(x.toNat(), y.toNat(), z.toNat()), nflip(r))))
     }
 
-    theorem umax_zero_l({ n: Nat }, x: BitVec(n)): umax(ofNat(0), x) = x {
-        have zero_is: toNat(ofNat(0, n := n)) = 0 := by rw(ofNat_zero(n), toNat_zero(n));
+    theorem umax_zero_l({ n: ℕ }, x: BitVec(n)): umax(ofNat(0), x) = x {
+        have zero_is: ofNat(0, n := n).toNat() = 0 := by rw(ofNat_zero(n), toNat_zero(n));
         toNat_inj(_, _, nchain(toNat_umax(ofNat(0), x), by omega))
     }
 
-    inst fn umax_monoid(implicit n: Nat) → CommMonoid<BitVec(n)>(word_umax(n)) { identity_comm_monoid(word_umax(n), ofNat(0), λ a b c => umax_assoc(a, b, c), λ a => umax_zero_l(a), λ a b => umax_comm(a, b)) }
+    inst fn umax_monoid(implicit n: ℕ) → CommMonoid<BitVec(n)>(word_umax(n)) { identity_comm_monoid(word_umax(n), ofNat(0), λ a b c => umax_assoc(a, b, c), λ a => umax_zero_l(a), λ a b => umax_comm(a, b)) }
 }

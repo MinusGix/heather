@@ -288,11 +288,11 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
 fn Matrix::solve<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<K, m, n>, b: Vector<K, m>) → Solved<K, m, n>(A, b) {
     match n generalizing (A, b) {
         // Without unknowns, equation `i` says `0 = b[i]`.
-        0 => match b.find_inverse {
+        0 => match b.find_inverse() {
             Inl(⟨p, inside, d, inverse⟩) => Solved::none(Vector::single(p, d), λ j column => false_elim(by omega), K.trans(Vector::dot_single(b, p, d, inside), inverse)),
             Inr(zero) => Solved::solution(0, λ i inside => K.trans(A.apply_zero(i, inside), K.symm(zero(i, inside)))),
         },
-        k + 1 with (rest) => match A.first().find_inverse {
+        k + 1 with (rest) => match A.first().find_inverse() {
             Inl(⟨p, inside, d, inverse⟩) => {
                 let c := A.first().times(d);
                 let others := A.others().take_row(p, inside, c);

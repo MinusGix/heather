@@ -7,7 +7,7 @@ import native::forms;
 
 // Everything is cleared, and then three of four places are filled. Only one 0 is written.
 fn filled(xs: List<u64>, n, a, b: u64, room: n.toNat() <= xs.len(), fits: 4 <= n.toNat()) → List<u64> {
-    let mut ys = Buffer::mk(xs, room);
+    let mut ys := Buffer::mk(xs, room);
     ys[0] := 0;
     ys[1] := 0;
     ys[2] := 0;
@@ -22,9 +22,9 @@ fn filled::native → Native(filled) { by read }
 
 // What is read in between is at another place, so the first store can go.
 fn between(xs: List<u64>, n, i, a: u64, room: n.toNat() <= xs.len(), fits: i.toNat() + 1 < n.toNat()) → List<u64> {
-    let mut ys = Buffer::mk(xs, room);
+    let mut ys := Buffer::mk(xs, room);
     ys[i] := a;
-    let next = ys[i + 1];
+    let next := ys[i + 1];
     ys[i] := next;
     ys.items
 }
@@ -33,7 +33,7 @@ fn between::native → Native(between) { by read }
 
 // Both sides of the test write there.
 fn chosen(xs: List<u64>, n, i, a: u64, room: n.toNat() <= xs.len(), fits: i < n) → List<u64> {
-    let mut ys = Buffer::mk(xs, room);
+    let mut ys := Buffer::mk(xs, room);
     ys[i] := 0;
     if a < 10 {
         ys[i] := a;
@@ -47,9 +47,9 @@ fn chosen::native → Native(chosen) { by read }
 
 // `i` and `j` can be the same. Then the first store is seen by the load.
 fn seen(xs: List<u64>, n, i, j, a: u64, room: n.toNat() <= xs.len(), fits: i < n, also: j < n) → List<u64> {
-    let mut ys = Buffer::mk(xs, room);
+    let mut ys := Buffer::mk(xs, room);
     ys[i] := a;
-    let v = ys[j];
+    let v := ys[j];
     ys[i] := v + 1;
     ys.items
 }

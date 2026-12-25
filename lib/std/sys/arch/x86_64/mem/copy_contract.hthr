@@ -1,22 +1,22 @@
 import self::contract;
 import std::core::loop;
 
-fn CopyApart(dst: Loc, n, c, i: Nat) → Sort { Or<¬(dst.block == c), Or<i < dst.offset, dst.offset + n <= i>> }
+fn CopyApart(dst: Loc, n, c, i: ℕ) → Sort { ¬(dst.block = c) ∨ i < dst.offset ∨ dst.offset + n <= i }
 
-fn copy_at(src: Loc, i: Nat) → Loc { Loc::plus(src, i) }
+fn copy_at(src: Loc, i: ℕ) → Loc { src.plus(i) }
 
-fn copy_read<M>(data: ByteReadAccess<M>, spans: Spans, m: M, src: Loc, i: Nat) → Option<BitVec(8)> { data.read(m, Spans::byte(spans, src.block, src.offset + i)) }
+fn copy_read<M>(data: ByteReadAccess<M>, spans: Spans, m: M, src: Loc, i: ℕ) → Option<BitVec(8)> { data.read(m, spans.byte(src.block, src.offset + i)) }
 
-struct SpanCopy<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: Nat) {
-    moved: Pi(|t: Nat| t < n → copy_read(data, spans, after, dst, t) == copy_read(data, spans, before, src, t)),
-    kept: Pi(|c, i: Nat| i < spans.size(c) → CopyApart(dst, n, c, i) → data.read(after, Spans::byte(spans, c, i)) == data.read(before, Spans::byte(spans, c, i))),
+struct SpanCopy<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: ℕ) {
+    moved: ∀ t < n, copy_read(data, spans, after, dst, t) = copy_read(data, spans, before, src, t),
+    kept: ∀ c: ℕ, ∀ i < spans.size(c), CopyApart(dst, n, c, i) → data.read(after, spans.byte(c, i)) = data.read(before, spans.byte(c, i)),
 }
 
-fn moved_pointers(sh: List<Pointer>, dst, src: Loc, n: Nat) → List<Pointer> {
+fn moved_pointers(sh: List<Pointer>, dst, src: Loc, n: ℕ) → List<Pointer> {
     match sh {
-        Nil => Nil,
-        Cons(e, t) with (ih) => Bool::select(Pointer::within(e, src.block, src.offset, n), Cons(Pointer::mk(dst.block, dst.offset + sub(e.at, src.offset), e.target), ih), ih),
+        [] => [],
+        [e, ..t] with (ih) => e.within(src.block, src.offset, n).select([Pointer::mk(dst.block, dst.offset + sub(e.at, src.offset), e.target), ..ih], ih),
     }
 }
 
-theorem SpanCopy::bytes<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: Nat, copy: SpanCopy<M>(data, spans, before, after, dst, src, n), i: Nat, short: i < n, b: BitVec(8), present: copy_read(data, spans, before, src, i) == Some(b)): copy_read(data, spans, after, dst, i) == Some(b) { copy.moved(i, short).trans(present) }
+theorem SpanCopy::bytes<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: ℕ, copy: SpanCopy<M>(data, spans, before, after, dst, src, n), i: ℕ, short: i < n, b: BitVec(8), present: copy_read(data, spans, before, src, i) = Some(b)): copy_read(data, spans, after, dst, i) = Some(b) { copy.moved(i, short).trans(present) }

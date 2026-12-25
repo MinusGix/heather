@@ -41,7 +41,7 @@ namespace Parser<T> {
     }
 
     // Reads an `A`, and then what `next` says of it. `let a <- p; q` is `p.bind(λ a => q)`.
-    fn bind<A, B>(p: Parser<T, A>, next: A → Parser<T, B>) → Parser<T, B> { Parser { run: λ _ begin => Reply::then(p.run(begin), next) } }
+    fn bind<A, B>(p: Parser<T, A>, next: A → Parser<T, B>) → Parser<T, B> { Parser { run: λ _ begin => p.run(begin).then(next) } }
 
     fn map<A, B>(p: Parser<T, A>, f: A → B) → Parser<T, B> {
         let a <- p;
@@ -116,7 +116,7 @@ namespace Parser<T> {
         }
     }
 
-    theorem from_then<A, B>({ text: List<T> }, { begin, middle: Cursor(text) }, forward: ∥begin.offset <= middle.offset∥, stopped: Option<Failure(text)>, r: Reply(middle, A), next: A → Parser<T, B>): Reply::then(from(forward, stopped, r), next) = from(forward, stopped, Reply::then(r, next)) {
+    theorem from_then<A, B>({ text: List<T> }, { begin, middle: Cursor(text) }, forward: ∥begin.offset <= middle.offset∥, stopped: Option<Failure(text)>, r: Reply(middle, A), next: A → Parser<T, B>): from(forward, stopped, r).then(next) = from(forward, stopped, r.then(next)) {
         match r {
             Ok(s) => (from_from(forward, s.forward, _, _, _, _)).symm,
             Err(_) => Refl(),

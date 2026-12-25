@@ -27,7 +27,7 @@ theorem Divides::pred({ p, r: ℕ }, large: 2 <= p, same: r % p = 1 % p): p ∣ 
 
 // `F` is the product of `primes`, and `n - 1` is a multiple of it.
 theorem Prime::pocklington({ n: ℕ }, a: ℕ, primes: List<ℕ>, all: AllPrime(primes), large: 2 <= n, part: Nat::product(primes) ∣ n - 1, enough: n <= Nat::product(primes) * Nat::product(primes),
-    round: (↑a: Mod(n)) ^ (n - 1) = 1, apart: ∀ q ∈ primes, Coprime(((↑a: Mod(n)) ^ ((n - 1) / q)).remainder - 1, n)): Prime(n)
+    round: (↑a: Mod(n)) ^ (n - 1) = 1, apart: ∀ q ∈ primes, Coprime(((↑a: Mod(n)) ^ ((n - 1) / q)).remainder() - 1, n)): Prime(n)
 {
     let F := Nat::product(primes);
     let p := least_factor(n);
@@ -60,7 +60,7 @@ theorem Prime::pocklington({ n: ℕ }, a: ℕ, primes: List<ℕ>, all: AllPrime(
         have again: q * k = n - 1 := Divides::times_quotient(Divides::trans(Divides::of(d, Refl()), Divides::of(m, whole)));
         have multiple: d ∣ k := Divides::cancel(q_prime.pos, Divides::of(m, again.trans(whole)));
         have power: x ^ k = 1 := (order_divides(prime.pos, unit, k)).mpr(multiple);
-        let r := ((↑a: Mod(n)) ^ k).remainder;
+        let r := ((↑a: Mod(n)) ^ k).remainder();
         have rest: x ^ k = ↑r := Mod::pow_below(below, a, k, r, (Mod::of_nat_remainder(by omega, (↑a: Mod(n)) ^ k)).symm);
         have divides: p ∣ r - 1 := Divides::pred(prime.large, Mod::of_nat_inj(rest.symm.trans(power)));
         have p_one: p = 1 := (apart(q, in_list)).common(divides, below);
@@ -100,7 +100,7 @@ fn Prime::reason(known: List<ℕ × ℕ × List<ℕ>>, n, a: ℕ, primes: List<�
     let part := Nat::product(primes);
     let power := λ(k: ℕ) => fast_pow((↑a: Mod(n)), k);
     2 <= n && part ∣ n - 1 && n <= part * part && power(n - 1) = 1
-        && primes.all(λ q => (Prime::listed(known, q) || is_prime(q)) && gcd((power((n - 1) / q)).remainder - 1, n) = 1)
+        && primes.all(λ q => (Prime::listed(known, q) || is_prime(q)) && gcd((power((n - 1) / q)).remainder() - 1, n) = 1)
 }
 
 theorem Prime::by_reason({ known: List<ℕ × ℕ × List<ℕ>> }, all: ∀ p: ℕ, Prime::listed(known, p) → Prime(p), { n, a: ℕ }, { primes: List<ℕ> }, reason: Prime::reason(known, n, a, primes)): Prime(n) {
@@ -108,7 +108,7 @@ theorem Prime::by_reason({ known: List<ℕ × ℕ × List<ℕ>> }, all: ∀ p: �
     let ⟨three, round⟩ := (Bool::and_true_iff(_, _)).mp(four);
     let ⟨two, enough⟩ := (Bool::and_true_iff(_, _)).mp(three);
     let ⟨large, part⟩ := (Bool::and_true_iff(_, _)).mp(two);
-    have every: (∀ q ∈ primes, Prime(q) ∧ Coprime((fast_pow((↑a: Mod(n)), (n - 1) / q)).remainder - 1, n)) := λ q here => {
+    have every: (∀ q ∈ primes, Prime(q) ∧ Coprime((fast_pow((↑a: Mod(n)), (n - 1) / q)).remainder() - 1, n)) := λ q here => {
         let ⟨prime, apart⟩ := (Bool::and_true_iff(_, _)).mp(List::all_iff.mp(each)(q, here));
         ⟨match (Bool::or_true_iff(_, _)).mp(prime) {
             Inl(before) => all(q, before),
@@ -151,7 +151,7 @@ theorem Prime::by_reasons(steps: List<ℕ × ℕ × List<ℕ>>, h: Prime::reason
 
 fn Prime::certified(steps: List<ℕ × ℕ × List<ℕ>>, n: ℕ) → Bool { Prime::reasons(steps) && Prime::listed(steps, n) }
 
-theorem Prime::by_certificate({ n: ℕ }, steps: List<ℕ × ℕ × List<ℕ>>, h: Prime::certified(steps, n) = true): Prime(n) {
+theorem Prime::by_certificate({ n: ℕ }, steps: List<ℕ × ℕ × List<ℕ>>, h: Prime::certified(steps, n)): Prime(n) {
     let ⟨right, here⟩ := (Bool::and_true_iff(_, _)).mp(h);
     Prime::by_reasons(steps, right, n, here)
 }

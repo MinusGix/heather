@@ -15,20 +15,20 @@ import std::num;
 import std::tactic::ground;
 
 class Clock<C: Type> {
-    now: &mut C → Nat,
+    now: &mut C → ℕ,
 }
 
 // # A clock for a test
 // It shows these times one after the other, and then stays at the last one.
 struct Times {
-    coming: List<Nat>,
-    last: Nat,
+    coming: List<ℕ>,
+    last: ℕ,
 }
 
-fn Times::now(self: &mut Times) → Nat {
+fn Times::now(self: &mut Times) → ℕ {
     match self.coming {
-        Nil => self.last,
-        Cons(time, rest) => {
+        [] => self.last,
+        [time, ..rest] => {
             self := Times { coming: rest, last: time };
             time
         },
@@ -42,13 +42,13 @@ instance Clock<Times> { now := Times::now }
 // believe it.
 struct Forward<C> {
     inner: C,
-    last: Nat,
+    last: ℕ,
 }
 
 namespace Forward {
     fn new<C>(clock: C) → Forward<C> { Forward { inner: clock, last: 0 } }
 
-    fn now<C: Clock>(self: &mut Forward<C>) → Nat {
+    fn now<C: Clock>(self: &mut Forward<C>) → ℕ {
         let time := self.inner.now();
         if self.last < time {
             self.last := time;
@@ -75,7 +75,7 @@ struct Beside<C, W> {
 }
 
 namespace Beside {
-    fn now<C: Clock, W>(self: &mut Beside<C, W>) → Nat { self.clock.now() }
+    fn now<C: Clock, W>(self: &mut Beside<C, W>) → ℕ { self.clock.now() }
 
     fn write<C, W: Write>(self: &mut Beside<C, W>, t: Text) → Result<Unit, Error> {
         self.out.write(t)

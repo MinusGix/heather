@@ -19,7 +19,7 @@ fn CCTables::users(t: CCTables, i: ℕ) → List<ℕ> { cc_row(t.uses, i) }
 namespace CCTables {
     theorem lookup_other(t: CCTables, l, r, id, k, q: ℕ, other: ¬(k = l ∧ q = r)): (cc_index(t, l, r, id)).lookup(k, q) = t.lookup(k, q) {
         let row := nat_map_set(cc_sig_row(t, l), r, id);
-        let read := λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(Option::unwrap_or(o, MEmpty), q);
+        let read := λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(o.unwrap_or(MEmpty), q);
         if one: k = l {
             rw(one);
             cong(read, _, _, nat_map_get_set_same(t.signatures, l, row)).trans(nat_map_get_set_other(cc_sig_row(t, l), r, id, q, λ e => other(⟨one, e⟩)))
@@ -27,19 +27,19 @@ namespace CCTables {
     }
 
     theorem row_moved_other(m: DataNatMap<List<ℕ>>, { loser, winner, i: ℕ }, not_l: ¬(i = loser), not_w: ¬(i = winner)): cc_row(cc_move_rows(m, loser, winner), i) = cc_row(m, i) {
-        cong(λ(o: Option<List<ℕ>>) => Option::unwrap_or(o, Nil), _, _, nat_map_get_set_other(nat_map_set(m, loser, Nil), winner, _, i, λ e => not_w(e)).trans(nat_map_get_set_other(m, loser, Nil, i, λ e => not_l(e))))
+        cong(λ(o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_other(nat_map_set(m, loser, []), winner, _, i, λ e => not_w(e)).trans(nat_map_get_set_other(m, loser, [], i, λ e => not_l(e))))
     }
 }
 
 // The roots of the first `n` elements.
-fn Roots(n: ℕ, find: ℕ → ℕ) → Sort { ∀ i: ℕ, i < n → find(i) < n ∧ find(find(i)) = find(i) }
+fn Roots(n: ℕ, find: ℕ → ℕ) → Sort { ∀ i < n, find(i) < n ∧ find(find(i)) = find(i) }
 
 // The class of the root `loser` went to the root `winner`.
 struct Moved(n: ℕ, old, new: ℕ → ℕ, loser, winner: ℕ) {
     apart: ¬(loser = winner),
     lost: loser < n ∧ old(loser) = loser,
     won: winner < n ∧ old(winner) = winner,
-    now: ∀ i: ℕ, i < n → new(i) = if old(i) = loser { winner } else { old(i) },
+    now: ∀ i < n, new(i) = if old(i) = loser { winner } else { old(i) },
 }
 
 namespace Moved {
@@ -106,7 +106,7 @@ namespace Tabled {
 
     theorem moved({ n: ℕ }, { old, new: ℕ → ℕ }, { t: CCTables }, { todo: List<ℕ> }, h: Tabled(n, old, t, todo), roots: Roots(n, old), { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner)): Tabled(n, new, cc_moved(t, loser, winner), todo) {
         let after := cc_moved(t, loser, winner);
-        have users: ∀ i, k: ℕ, k < n → Mem(i, t.users(old(k))) → Mem(i, after.users(new(k))) := λ i k in_k here => {
+        have users: ∀ i: ℕ, ∀ k < n, Mem(i, t.users(old(k))) → Mem(i, after.users(new(k))) := λ i k in_k here => {
             if lost: old(k) = loser {
                 rw(lost) in here;
                 rw(m.gone(in_k, lost), cc_moved_winner(t.uses, loser, winner));
@@ -248,7 +248,7 @@ namespace UnionFind {
         };
         have with_a: Together(uf_find(s), a, b, w, a) := (union_joins(made, in_a, in_b, in_w, in_a)).mp(top_w);
         have one_of: (w = uf_find(s, a) ∨ w = uf_find(s, b)) := by ground(Together, with_a, was);
-        have rest: (∀ i: ℕ, i < n → (uf_find(after, i) = w ∧ (uf_find(s, i) = uf_find(s, a) ∨ uf_find(s, i) = uf_find(s, b))) ∨ (uf_find(after, i) = uf_find(s, i) ∧ ¬(uf_find(s, i) = uf_find(s, a)) ∧ ¬(uf_find(s, i) = uf_find(s, b)))) := λ i in_i => {
+        have rest: (∀ i < n, (uf_find(after, i) = w ∧ (uf_find(s, i) = uf_find(s, a) ∨ uf_find(s, i) = uf_find(s, b))) ∨ (uf_find(after, i) = uf_find(s, i) ∧ ¬(uf_find(s, i) = uf_find(s, a)) ∧ ¬(uf_find(s, i) = uf_find(s, b)))) := λ i in_i => {
             let joins := union_joins(made, in_a, in_b, in_i, in_a);
             if at_a: uf_find(s, i) = uf_find(s, a) {
                 Inl(⟨joins.mpr(Inl(at_a)), Inl(at_a)⟩)
@@ -292,7 +292,7 @@ theorem tops_le(find: ℕ → ℕ, n: ℕ): tops(find, n) <= n {
 namespace Moved {
     // There is one root less, since the loser was one.
     theorem fewer_below({ n: ℕ }, { old, new: ℕ → ℕ }, { loser, winner: ℕ }, m: Moved(n, old, new, loser, winner), k: ℕ, below: k <= n): tops(new, k) <= tops(old, k) ∧ (loser < k → tops(new, k) < tops(old, k)) {
-        match k generalizing (below) {
+        match k {
             0 => ⟨by omega, λ no => by omega⟩,
             i + 1 with (ih) => {
                 let ⟨le, lt⟩ := ih(by omega);
@@ -329,13 +329,13 @@ namespace Moved {
 
 namespace CCTables {
     theorem row_added(m: DataNatMap<List<ℕ>>, i, id: ℕ): Mem(id, cc_row(cc_add(m, i, id), i)) {
-        have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] := cong(λ(o: Option<List<ℕ>>) => Option::unwrap_or(o, Nil), _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
+        have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] := cong(λ(o: Option<List<ℕ>>) => o.unwrap_or([]), _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
         rw(here);
         Inl(Refl())
     }
 
     theorem row_grows(m: DataNatMap<List<ℕ>>, i, id, k: ℕ, { x: ℕ }, h: Mem(x, cc_row(m, k))): Mem(x, cc_row(cc_add(m, i, id), k)) {
-        let read := λ(o: Option<List<ℕ>>) => Option::unwrap_or(o, Nil);
+        let read := λ(o: Option<List<ℕ>>) => o.unwrap_or([]);
         if one: i = k {
             have here: cc_row(cc_add(m, i, id), i) = [id, ..cc_row(m, i)] := cong(read, _, _, nat_map_get_set_same(m, i, [id, ..cc_row(m, i)]));
             rw(-one) in h;
@@ -362,7 +362,7 @@ namespace CCTables {
 
 namespace Tabled {
     // One more element, which is alone.
-    theorem pushed({ n: ℕ }, { old, new: ℕ → ℕ }, { t: CCTables }, { todo: List<ℕ> }, h: Tabled(n, old, t, todo), roots: Roots(n, old), kept: ∀ i: ℕ, i < n → new(i) = old(i)): Tabled(Succ(n), new, t, todo) {
+    theorem pushed({ n: ℕ }, { old, new: ℕ → ℕ }, { t: CCTables }, { todo: List<ℕ> }, h: Tabled(n, old, t, todo), roots: Roots(n, old), kept: ∀ i < n, new(i) = old(i)): Tabled(Succ(n), new, t, todo) {
         Tabled::mk(λ i x is_x => {
             let ⟨in_i, in_l, in_r⟩ := h.inside(i, x, is_x);
             ⟨by omega, by omega, by omega⟩

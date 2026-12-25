@@ -14,7 +14,7 @@ import self::forms;
 // # A call that is made again after a signal
 // What comes after the answer `got`. An arm may be told what `got` is equal to, but the compiler
 // reads none that is given something else about it. So `less` is about `now`, which is the same.
-fn Answer::pass<F, A>({ left: F → Nat }, { from: F }, { now: Answer<A> }, after: F, less: Answer::Less(left, from, (now, after)), got: Answer<A>, is: now = got) → Pass<F, Pair<Result<A, Error>, F>>(left, from) {
+fn Answer::pass<F, A>({ left: F → ℕ }, { from: F }, { now: Answer<A> }, after: F, less: Answer::Less(left, from, (now, after)), got: Answer<A>, is: now = got) → Pass<F, Result<A, Error> × F>(left, from) {
     match got generalizing (is) {
         Answer::did(a) => Done((Ok(a), after)),
         Answer::interrupted => Again(Lower { next: after, less: Squash::mk(eq_subst_r(λ now => Answer::Less(left, from, (now, after)), is, less)) }),
@@ -22,47 +22,47 @@ fn Answer::pass<F, A>({ left: F → Nat }, { from: F }, { now: Answer<A> }, afte
     }
 }
 
-fn insists<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from: F, Answer::Less(left, from, call(from))) → Loop<F, Pair<Result<A, Error>, F>> {
+fn insists<F, A>(left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from))) → Loop<F, Result<A, Error> × F> {
     Loop {
         measure: left,
         step: λ from => Answer::pass((call(from)).snd, less(from), (call(from)).fst, Refl())
     }
 }
 
-theorem Answer::goes_on<F, A>({ left: F → Nat }, { from: F }, f, g: F → Pair<Result<A, Error>, F>, same: ∀ after: F, left(after) < left(from) → f(after) = g(after), { now: Answer<A> }, after: F, less: Answer::Less(left, from, (now, after)), got: Answer<A>, is: now = got): settled((got, after), f) = Pass::fold(left, from, Answer::pass(after, less, got, is), λ after _ => g(after)) {
-    match got generalizing (is) {
+theorem Answer::goes_on<F, A>({ left: F → ℕ }, { from: F }, f, g: F → Result<A, Error> × F, same: ∀ after: F, left(after) < left(from) → f(after) = g(after), { now: Answer<A> }, after: F, less: Answer::Less(left, from, (now, after)), got: Answer<A>, is: now = got): settled((got, after), f) = Pass::fold(left, from, Answer::pass(after, less, got, is), λ after _ => g(after)) {
+    match got {
         Answer::did(_) => Refl(),
         Answer::interrupted => same(after, eq_subst_r(λ now => Answer::Less(left, from, (now, after)), is, less)),
         Answer::failed(_) => Refl(),
     }
 }
 
-theorem insist_loops<F, A>(left: F → Nat, call: F → Pair<Answer<A>, F>, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F): insist(left, call, less, from) = Loop::run(insists(left, call, less), from) {
-    measure_induction(left, λ from => insist(left, call, less, from) = Loop::run(insists(left, call, less), from), λ from all => {
+theorem insist_loops<F, A>(left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)), from: F): insist(left, call, less, from) = insists(left, call, less).run(from) {
+    measure_induction(left, λ from => insist(left, call, less, from) = insists(left, call, less).run(from), λ from all => {
         rw(insist_is, Loop::run_unfold(insists(left, call, less), from));
-        Answer::goes_on(insist(left, call, less), Loop::run(insists(left, call, less)), all, (call(from)).snd, less(from), (call(from)).fst, Refl())
+        Answer::goes_on(insist(left, call, less), insists(left, call, less).run(), all, (call(from)).snd, less(from), (call(from)).fst, Refl())
     }, Succ(left(from)), from, below_next(left(from)))
 }
 
 // # All of a text
 // The state is the file, and what is left of the text.
-fn File::to_send<F>(s: Pair<F, Text>) → Nat { s.snd.len() }
+fn File::to_send<F>(s: F × Text) → ℕ { s.snd.len() }
 
-fn File::pass<F>(s: Pair<F, Text>, got: Pair<Result<u64, Error>, F>) → Pass<Pair<F, Text>, Pair<Result<Unit, Error>, F>>(File::to_send, s) {
+fn File::pass<F>(s: F × Text, got: Result<u64, Error> × F) → Pass<F × Text, Result<Unit, Error> × F>(File::to_send, s) {
     match got {
         (Ok(n), after) => if some: 0 < n && n.toNat() <= s.snd.len() { Again(Lower { next: (after, s.snd.drop(n.toNat())), less: Squash::mk(drop_shorter(s.snd, n, some)) }) } else { Done((Err(Error::impossible), after)) },
         (Err(why), after) => Done((Err(why), after)),
     }
 }
 
-fn File::sending<F: Send> → Loop<Pair<F, Text>, Pair<Result<Unit, Error>, F>> {
+fn File::sending<F: Send> → Loop<F × Text, Result<Unit, Error> × F> {
     Loop {
         measure: File::to_send,
         step: λ s => if s.snd = b"" { Done((Ok(()), s.fst)) } else { File::pass(s, File::send_some(s.fst, s.snd)) }
     }
 }
 
-theorem File::goes_on<F>(before: F, t: Text, f: F → Text → Pair<Result<Unit, Error>, F>, g: Pair<F, Text> → Pair<Result<Unit, Error>, F>, same: ∀ rest: Text, rest.len() < t.len() → ∀ after: F, f(after, rest) = g((after, rest)), got: Pair<Result<u64, Error>, F>): (match got {
+theorem File::goes_on<F>(before: F, t: Text, f: F → Text → Result<Unit, Error> × F, g: F × Text → Result<Unit, Error> × F, same: ∀ rest: Text, rest.len() < t.len() → ∀ after: F, f(after, rest) = g((after, rest)), got: Result<u64, Error> × F): (match got {
     (Ok(n), after) => if 0 < n && n.toNat() <= t.len() { f(after, t.drop(n.toNat())) } else { (Err(Error::impossible), after) },
     (Err(why), after) => (Err(why), after),
 }) = Pass::fold(File::to_send, (before, t), File::pass((before, t), got), λ s _ => g(s)) {
@@ -99,13 +99,13 @@ theorem File::send_all_loops<F: Send>(file: F, t: Text): File::send_all(file, t)
 
 // # What was read
 // No bytes mean the end, and a buffer is asked for its length.
-theorem Got::tests<F>(answer: Pair<Result<Text, Error>, F>): Got::of(answer) = match answer {
+theorem Got::tests<F>(answer: Result<Text, Error> × F): Got::of(answer) = match answer {
     (Ok(t), after) => if t = b"" { (Got::end, after) } else { (Got::some(t), after) },
     (Err(why), after) => (Got::failed(why), after),
 } {
     match answer {
-        (Ok(Nil), _) => Refl(),
-        (Ok(Cons(_, _)), _) => Refl(),
+        (Ok([]), _) => Refl(),
+        (Ok([_, .._]), _) => Refl(),
         (Err(_), _) => Refl(),
     }
 }

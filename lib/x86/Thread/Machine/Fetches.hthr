@@ -32,35 +32,35 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Init::Basic::{ List::map };
 
-theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
+theorem same_key<A>({ n: ℕ }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): t.set(a, q).get(a) = q { eq_subst_l(λ(b: Bool) => (if b { q } else { t.get(a) }) = q, Agent::self(a), Refl()) }
 
 // Bytes fetched from places of the thread's code are its code.
-fn RightCode(own: Rights, f: Frames, bytes: Bytes) → Sort { (a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>((a, b), bytes) → own.code(la) == Some(c) → Frames::place(f, la) == a → b == c }
+fn RightCode(own: Rights, f: Frames, bytes: Bytes) → Sort { (a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>((a, b), bytes) → own.code(la) = Some(c) → f.place(la) = a → b = c }
 
 namespace Bytes {
-    theorem same_parts(xs, ys: Bytes, l: loc(xs) == loc(ys), v: List::map(|y| y.snd, xs) == List::map(|y| y.snd, ys)): xs == ys {
-        match xs generalizing (ys, l, v) {
-            Nil => match ys generalizing (l, v) {
-                Nil => Refl(),
-                Cons(y, ys) => false_elim(nil_cons(l))
+    theorem same_parts(xs, ys: Bytes, l: xs.loc() = ys.loc(), v: List::map(λ y => y.snd, xs) = List::map(λ y => y.snd, ys)): xs = ys {
+        match xs {
+            [] => match ys {
+                [] => Refl(),
+                [y, ..ys] => false_elim(nil_cons(l))
             },
-            Cons(x, xs) => match ys generalizing (l, v) {
-                Nil => false_elim(nil_cons(l.symm)),
-                Cons(y, ys) => same_cons(same_pair(x, y, cons_head(l), cons_head(v)), same_parts(xs, ys, cons_tail(l), cons_tail(v)))
+            [x, ..xs] => match ys {
+                [] => false_elim(nil_cons(l.symm)),
+                [y, ..ys] => same_cons(same_pair(x, y, cons_head(l), cons_head(v)), same_parts(xs, ys, cons_tail(l), cons_tail(v)))
             }
         }
     }
 
     // The bytes at the places of `s`, if they are its code, have the values of `s`.
-    theorem code_values({ own: Rights }, { f: Frames }, xs: Bytes, s: Stored, l: loc(xs) == loc(Stored::at(Frames::place(f), s)), code: Each(|x| own.code(x.fst) == Some(x.snd), s), right: RightCode(own, f, xs)): List::map(|x| x.snd, xs) == List::map(|x| x.snd, s) {
-        match xs generalizing (s, l, code, right) {
-            Nil => match s generalizing (l, code) {
-                Nil => Refl(),
-                Cons(y, s) => false_elim(nil_cons(l))
+    theorem code_values({ own: Rights }, { f: Frames }, xs: Bytes, s: Stored, l: xs.loc() = Stored::at(f.place(), s).loc(), code: Each(λ x => own.code(x.fst) = Some(x.snd), s), right: RightCode(own, f, xs)): List::map(λ x => x.snd, xs) = List::map(λ x => x.snd, s) {
+        match xs {
+            [] => match s {
+                [] => Refl(),
+                [y, ..s] => false_elim(nil_cons(l))
             },
-            Cons(x, xs) => match s generalizing (l, code) {
-                Nil => false_elim(nil_cons(l.symm)),
-                Cons(y, s) => same_cons(right(x.fst, x.snd, y.fst, y.snd, Member::here(xs, pair_parts(x)), code.fst, cons_head(l)), code_values(xs, s, cons_tail(l), code.snd, |a, b, la, c, held| right(a, b, la, c, Member::tail(x, xs, held))))
+            [x, ..xs] => match s {
+                [] => false_elim(nil_cons(l.symm)),
+                [y, ..s] => same_cons(right(x.fst, x.snd, y.fst, y.snd, Member::here(xs, pair_parts(x)), code.fst, cons_head(l)), code_values(xs, s, cons_tail(l), code.snd, λ a b la c held => right(a, b, la, c, Member::tail(x, xs, held))))
             }
         }
     }
@@ -68,73 +68,73 @@ namespace Bytes {
 
 namespace Holding {
     // Every address of `s`, and that no store waits there.
-    theorem code_clear({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), la: Linear, c: Byte, code: own.code(la) == Some(c), e: BufferEntry, held: Member<_>(e, Table::get(m.buffer, Agent::processor(j)))): Bytes::Miss(BufferEntry::bytes(e), Frames::place(f, la)) { |b, here| h.pending(e, held)(Frames::place(f, la), b, here, Private::byte(la, Inr((c, code)), Refl())) }
+    theorem code_clear({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), la: Linear, c: Byte, code: own.code(la) = Some(c), e: BufferEntry, held: Member<_>(e, m.buffer.get(Agent::processor(j)))): e.bytes().Miss(f.place(la)) { λ b here => h.pending(e, held)(f.place(la), b, here, Private::byte(la, Inr((c, code)), Refl())) }
 
     // No copy of a byte of code is stale.
-    theorem not_stale({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), la: Linear, c: Byte, code: own.code(la) == Some(c)): Memory::stale(m, Agent::processor(j), Frames::place(f, la)) == Nil {
-        let a = Frames::place(f, la);
-        List::filter_none(|x: Prefetched| beq(x.addr, a) && bne(x.val, Table::get(Memory::view(m, Agent::processor(j)), a)), Table::get(m.prefetched, Agent::processor(j)), |x, held| match Bool::decide(beq(x.addr, a)) {
+    theorem not_stale({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), la: Linear, c: Byte, code: own.code(la) = Some(c)): m.stale(Agent::processor(j), f.place(la)) = [] {
+        let a := f.place(la);
+        List::filter_none(λ(x: Prefetched) => beq(x.addr, a) && bne(x.val, m.view(Agent::processor(j)).get(a)), m.prefetched.get(Agent::processor(j)), λ x held => match beq(x.addr, a).decide() {
             Inr(other) => and_first(other),
             Inl(here) => {
-                have right: x.val == c = h.copies(x, x.addr, x.val, la, c, held, Member::head(x.below), code, same_nat(x.addr, a, here));
+                have right: x.val = c := h.copies(x, x.addr, x.val, la, c, held, Member::head(x.below), code, same_nat(x.addr, a, here));
                 and_second(beq(x.addr, a), same_differs(right.trans(h.code(la, c, code).symm)))
             }
         })
     }
 
-    theorem none_stale({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), s: Stored, code: Each(|x| own.code(x.fst) == Some(x.snd), s)): List::flatMap(Memory::stale(m, Agent::processor(j)), Bytes::loc(Stored::at(Frames::place(f), s))) == Nil {
-        match s generalizing (code) {
-            Nil => Refl(),
-            Cons(x, s) => both_nil(not_stale(h, x.fst, x.snd, code.fst), none_stale(h, s, code.snd))
+    theorem none_stale({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), s: Stored, code: Each(λ x => own.code(x.fst) = Some(x.snd), s)): List::flatMap(m.stale(Agent::processor(j)), Stored::at(f.place(), s).loc()) = [] {
+        match s {
+            [] => Refl(),
+            [x, ..s] => both_nil(not_stale(h, x.fst, x.snd, code.fst), none_stale(h, s, code.snd))
         }
     }
 
     // And its bytes are what `j` sees.
-    theorem seen_code({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), s: Stored, code: Each(|x| own.code(x.fst) == Some(x.snd), s)): List::map(Table::get(Memory::view(m, Agent::processor(j))), Bytes::loc(Stored::at(Frames::place(f), s))) == List::map(|x| x.snd, s) {
-        match s generalizing (code) {
-            Nil => Refl(),
-            Cons(x, s) => same_cons(h.code(x.fst, x.snd, code.fst), seen_code(h, s, code.snd))
+    theorem seen_code({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), s: Stored, code: Each(λ x => own.code(x.fst) = Some(x.snd), s)): List::map(m.view(Agent::processor(j)).get(), Stored::at(f.place(), s).loc()) = List::map(λ x => x.snd, s) {
+        match s {
+            [] => Refl(),
+            [x, ..s] => same_cons(h.code(x.fst, x.snd, code.fst), seen_code(h, s, code.snd))
         }
     }
 
     // What the thread is told when it fetches its code, and what holds after any fetch.
-    record Fetched(n: Nat, own: Rights, f: Frames, t: Tables, j: Fin(n), m': Memory<Fin(n)>, mem: Bytewise, loc: Loc, v: Option<List<Byte>>) {
+    record Fetched(n: ℕ, own: Rights, f: Frames, t: Tables, j: Fin(n), m': Memory<Fin(n)>, mem: Bytewise, loc: Loc, v: Option<List<Byte>>) {
         after: Holding(_, own, f, t, j, m', mem),
-        told: (s: Stored) → loc == Bytes::loc(Stored::at(Frames::place(f), s)) → Each(|x| own.code(x.fst) == Some(x.snd), s) → v == Some(List::map(|x| x.snd, s)),
-        right: (bs: Bytes) → loc == Bytes::loc(bs) → v == Some(List::map(|y| y.snd, bs)) → RightCode(own, f, bs)
+        told: (s: Stored) → loc = Stored::at(f.place(), s).loc() → Each(λ x => own.code(x.fst) = Some(x.snd), s) → v = Some(List::map(λ x => x.snd, s)),
+        right: (bs: Bytes) → loc = bs.loc() → v = Some(List::map(λ y => y.snd, bs)) → RightCode(own, f, bs)
     }
 
     // The memory after somebody drops some of the copies of processor `j`.
-    theorem dropped({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), xs: List<Prefetched>, right: RightCopies(own, f, xs)): Holding(_, own, f, t, j, Memory::setPrefetched(m, Agent::processor(j), xs), mem) { changed(h, Memory::setPrefetched(m, Agent::processor(j), xs), unchanged(own, f, t, m.contents), Refl(), h.others, eq_subst_l(RightCopies(own, f), same_key(m.prefetched, Agent::processor(j), xs), right)) }
+    theorem dropped({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), xs: List<Prefetched>, right: RightCopies(own, f, xs)): Holding(_, own, f, t, j, m.setPrefetched(Agent::processor(j), xs), mem) { changed(h, m.setPrefetched(Agent::processor(j), xs), unchanged(own, f, t, m.contents), Refl(), h.others, eq_subst_l(RightCopies(own, f), same_key(m.prefetched, Agent::processor(j), xs), right)) }
 
     // The bytes that `fetched` gives for places of the code.
-    theorem fetched_code({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), s: Stored, code: Each(|x| own.code(x.fst) == Some(x.snd), s)): Memory::fetched(m, Agent::processor(j), Bytes::loc(Stored::at(Frames::place(f), s))) == Some(List::map(|x| x.snd, s)) {
-        let loc = Bytes::loc(Stored::at(Frames::place(f), s));
-        have fresh: List::any(List::flatMap(Memory::stale(m, Agent::processor(j)), loc), |x| x.missed) == false = eq_subst_l(|xs: List<Prefetched>| List::any(xs, |x| x.missed) == false, none_stale(h, s, code), Refl());
-        Eq::trans(same_image(|b: Bool| if b { None } else { Some(List::map(Table::get(Memory::view(m, Agent::processor(j))), loc)) }, fresh), same_image(|v: List<Byte>| Some(v), seen_code(h, s, code)))
+    theorem fetched_code({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), s: Stored, code: Each(λ x => own.code(x.fst) = Some(x.snd), s)): m.fetched(Agent::processor(j), Stored::at(f.place(), s).loc()) = Some(List::map(λ x => x.snd, s)) {
+        let loc := Stored::at(f.place(), s).loc();
+        have fresh: List::flatMap(m.stale(Agent::processor(j)), loc).any(λ x => x.missed) = false := eq_subst_l(λ(xs: List<Prefetched>) => xs.any(λ x => x.missed) = false, none_stale(h, s, code), Refl());
+        Eq::trans(same_image(λ(b: Bool) => if b { None } else { Some(List::map(m.view(Agent::processor(j)).get(), loc)) }, fresh), same_image(λ(v: List<Byte>) => Some(v), seen_code(h, s, code)))
     }
 
-    theorem if_some<A>(b: Bool, { x, y: A }, h: (if b { None } else { Some(x) }) == Some(y)): x == y {
-        match b generalizing (h) {
-            true => impossible_ft(eq_subst_r(|o: Option<A>| false == Option::isSome(o), h, Refl())),
-            false => eq_subst_r(|o: Option<A>| x == Option::getD(o, x), h, Refl())
+    theorem if_some<A>(b: Bool, { x, y: A }, h: (if b { None } else { Some(x) }) = Some(y)): x = y {
+        match b {
+            true => impossible_ft(eq_subst_r(λ(o: Option<A>) => false = o.isSome(), h, Refl())),
+            false => eq_subst_r(λ(o: Option<A>) => x = o.getD(x), h, Refl())
         }
     }
 
-    theorem seen_at(view: PAddr → Byte, bs: Bytes, h: List::map(view, Bytes::loc(bs)) == List::map(|y| y.snd, bs), a: PAddr, b: Byte, held: Member<_>((a, b), bs)): view(a) == b {
-        match bs generalizing (h, held) {
-            Nil => Member::none(held),
-            Cons(x, rest) => match Member::cases(held) {
-                Inl(first) => same_image(|z: Pair<PAddr, Byte>| view(z.fst), first).trans(cons_head(h).trans(same_image(|z: Pair<PAddr, Byte>| z.snd, first).symm)),
+    theorem seen_at(view: PAddr → Byte, bs: Bytes, h: List::map(view, bs.loc()) = List::map(λ y => y.snd, bs), a: PAddr, b: Byte, held: Member<_>((a, b), bs)): view(a) = b {
+        match bs {
+            [] => Member::none(held),
+            [x, ..rest] => match Member::cases(held) {
+                Inl(first) => same_image(λ(z: PAddr × Byte) => view(z.fst), first).trans(cons_head(h).trans(same_image(λ(z: PAddr × Byte) => z.snd, first).symm)),
                 Inr(later) => seen_at(view, rest, cons_tail(h), a, b, later)
             }
         }
     }
 
     // And for any places.
-    theorem fetched_right({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), bs: Bytes, v: Memory::fetched(m, Agent::processor(j), Bytes::loc(bs)) == Some(List::map(|y| y.snd, bs))): RightCode(own, f, bs) {
-        let view = Table::get(Memory::view(m, Agent::processor(j)));
-        have values: List::map(view, Bytes::loc(bs)) == List::map(|y| y.snd, bs) = if_some(List::any(List::flatMap(Memory::stale(m, Agent::processor(j)), Bytes::loc(bs)), |x| x.missed), v);
-        |a, b, la, c, held, code, here| Eq::trans(seen_at(view, bs, values, a, b, held), eq_subst_r(|a: PAddr| view(a) == c, here, h.code(la, c, code)))
+    theorem fetched_right({ n: ℕ }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), bs: Bytes, v: m.fetched(Agent::processor(j), bs.loc()) = Some(List::map(λ y => y.snd, bs))): RightCode(own, f, bs) {
+        let view := m.view(Agent::processor(j)).get();
+        have values: List::map(view, bs.loc()) = List::map(λ y => y.snd, bs) := if_some(List::flatMap(m.stale(Agent::processor(j)), bs.loc()).any(λ x => x.missed), v);
+        λ a b la c held code here => Eq::trans(seen_at(view, bs, values, a, b, held), eq_subst_r(λ(a: PAddr) => view(a) = c, here, h.code(la, c, code)))
     }
 }

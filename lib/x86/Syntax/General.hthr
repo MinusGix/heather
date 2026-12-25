@@ -45,20 +45,20 @@ inductive Move {
     mov(size: Size, operands: TwoOperands(size)),
     // MOVZX, MOVSX and MOVSXD; on RAX also CBW, CWDE and CDQE. Some encodings have a source as
     // wide as the destination, or wider.
-    extend(sign: Sign, size: Size16Up, dst: Gpr, srcSize: Size32Down, src: RegMem(Size32Down::size(srcSize))),
+    extend(sign: Sign, size: Size16Up, dst: Gpr, srcSize: Size32Down, src: RegMem(srcSize.size())),
     // CWD, CDQ and CQO fill RDX with the sign of RAX.
     cwd(size: Size16Up),
     // A load with a hint that other processors will read the line too. It only steers caches.
     movrs(size: Size, dst: Reg(size), src: Address),
     // MOVBE reverses the bytes.
-    movbeLoad(size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size))),
+    movbeLoad(size: Size16Up, dst: Gpr, src: RegMem(size.size())),
     movbeStore(size: Size16Up, dst: Address, src: Gpr),
     bswap(size: Size16Up, dst: Gpr),
     // Load AL from the table at RBX, indexed by AL.
     xlat(seg: Seg, addressSize: Size16Up),
     lea(size: Size16Up, dst: Gpr, src: Address),
-    cmovcc(cond: Cond, size: Size16Up, dst: Ndd<Gpr, Gpr>, src: RegMem(Size16Up::size(size))),
-    cfcmovcc(cond: Cond, size: Size16Up, operands: CfcmovOperands(Size16Up::size(size))),
+    cmovcc(cond: Cond, size: Size16Up, dst: Ndd<Gpr, Gpr>, src: RegMem(size.size())),
+    cfcmovcc(cond: Cond, size: Size16Up, operands: CfcmovOperands(size.size())),
     // A non-temporal store.
     movnti(size: Size32Up, dst: Address, src: Gpr),
     // A non-temporal store that is atomic when aligned.
@@ -93,8 +93,8 @@ inductive Exchange {
 
 // `size` is the width of a slot.
 inductive StackInstr {
-    push(size: Size16Up, src: RegMemImm(Size16Up::size(size))),
-    pop(size: Size16Up, dst: RegMem(Size16Up::size(size))),
+    push(size: Size16Up, src: RegMemImm(size.size())),
+    pop(size: Size16Up, dst: RegMem(size.size())),
     push2(first, second: Gpr),
     pop2(first, second: Gpr),
     pusha(size: Size16To32),
@@ -153,7 +153,7 @@ inductive Arithmetic {
     alu(op: AluOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>, effect: FlagEffect),
     withCarry(op: CarryOp, size: Size, operands: Ndd<RmwOperands(size), TwoOperands(size)>),
     // Add with a carry in CF or OF, and change no other flag.
-    adx(op: AdxOp, size: Size32Up, dst: Ndd<Gpr, Gpr>, src: RegMem(Size32Up::size(size))),
+    adx(op: AdxOp, size: Size32Up, dst: Ndd<Gpr, Gpr>, src: RegMem(size.size())),
     unary(op: UnaryOp, size: Size, dst: Ndd<RmwDest(size), RegMem(size)>, effect: FlagEffect),
     not(size: Size, dst: Ndd<RmwDest(size), RegMem(size)>),
     cmp(size: Size, operands: TwoOperands(size)),
@@ -162,11 +162,11 @@ inductive Arithmetic {
     ctest(guard: Guard, size: Size, left: RegMem(size), right: RegImm(size)),
     // One-operand MUL and IMUL.
     mul(sign: Sign, size: Size, src: RegMem(size), effect: FlagEffect),
-    imul(size: Size16Up, dst: Ndd<Gpr, Gpr>, src: RegMem(Size16Up::size(size)), effect: FlagEffect),
-    imulImm(size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size)), factor: Bits(Size16Up::bits(size)), effect: FlagEffect),
+    imul(size: Size16Up, dst: Ndd<Gpr, Gpr>, src: RegMem(size.size()), effect: FlagEffect),
+    imulImm(size: Size16Up, dst: Gpr, src: RegMem(size.size()), factor: Bits(size.bits()), effect: FlagEffect),
     // The 16-bit form that clears the rest of the register.
     imulzu(dst: Gpr, src: RegMem(Size::b16), factor: Bits(16), effect: FlagEffect),
-    mulx(size: Size32Up, high, low: Gpr, src: RegMem(Size32Up::size(size))),
+    mulx(size: Size32Up, high, low: Gpr, src: RegMem(size.size())),
     div(sign: Sign, size: Size, src: RegMem(size), effect: FlagEffect),
     // AAA and AAS correct one decimal digit in AL and carry into AH.
     asciiAdjust(result: Adjusted),
@@ -193,12 +193,12 @@ inductive PlainShift {
 inductive Shift {
     shift(op: ShiftOp, size: Size, dst: Ndd<RegMem(size), RegMem(size)>, count: ShiftCount, effect: FlagEffect),
     // SHLD and SHRD.
-    doubleShift(direction: Direction, size: Size16Up, dst: Ndd<RegMem(Size16Up::size(size)), RegMem(Size16Up::size(size))>, fill: Gpr, count: ShiftCount, effect: FlagEffect),
+    doubleShift(direction: Direction, size: Size16Up, dst: Ndd<RegMem(size.size()), RegMem(size.size())>, fill: Gpr, count: ShiftCount, effect: FlagEffect),
     // RCL and RCR.
     carryRotate(direction: Direction, size: Size, dst: Ndd<RegMem(size), RegMem(size)>, count: ShiftCount),
     // SHLX, SHRX and SARX, which like RORX keep the flags.
-    shiftx(op: PlainShift, size: Size32Up, dst: Gpr, src: RegMem(Size32Up::size(size)), count: Gpr),
-    rorx(size: Size32Up, dst: Gpr, src: RegMem(Size32Up::size(size)), count: Bits(8))
+    shiftx(op: PlainShift, size: Size32Up, dst: Gpr, src: RegMem(size.size()), count: Gpr),
+    rorx(size: Size32Up, dst: Gpr, src: RegMem(size.size()), count: Bits(8))
 }
 
 inductive BtOp {
@@ -214,19 +214,19 @@ inductive BlsOp {
 }
 
 inductive BitOps {
-    bt(size: Size16Up, base: RegMem(Size16Up::size(size)), offset: RegImm(Size16Up::size(size))),
-    bitModify(op: BtOp, size: Size16Up, base: RmwDest(Size16Up::size(size)), offset: RegImm(Size16Up::size(size))),
+    bt(size: Size16Up, base: RegMem(size.size()), offset: RegImm(size.size())),
+    bitModify(op: BtOp, size: Size16Up, base: RmwDest(size.size()), offset: RegImm(size.size())),
     // BSF and BSR.
-    scan(start: Half, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size))),
+    scan(start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size())),
     // TZCNT and LZCNT.
-    countZeros(start: Half, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size)), effect: FlagEffect),
-    popcnt(size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size)), effect: FlagEffect),
-    bls(op: BlsOp, size: Size32Up, dst: Gpr, src: RegMem(Size32Up::size(size)), effect: FlagEffect),
-    andn(size: Size32Up, dst, left: Gpr, right: RegMem(Size32Up::size(size)), effect: FlagEffect),
-    bextr(size: Size32Up, dst: Gpr, src: RegMem(Size32Up::size(size)), control: Gpr, effect: FlagEffect),
-    bzhi(size: Size32Up, dst: Gpr, src: RegMem(Size32Up::size(size)), index: Gpr, effect: FlagEffect),
-    pdep(size: Size32Up, dst, src: Gpr, mask: RegMem(Size32Up::size(size))),
-    pext(size: Size32Up, dst, src: Gpr, mask: RegMem(Size32Up::size(size))),
+    countZeros(start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect),
+    popcnt(size: Size16Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect),
+    bls(op: BlsOp, size: Size32Up, dst: Gpr, src: RegMem(size.size()), effect: FlagEffect),
+    andn(size: Size32Up, dst, left: Gpr, right: RegMem(size.size()), effect: FlagEffect),
+    bextr(size: Size32Up, dst: Gpr, src: RegMem(size.size()), control: Gpr, effect: FlagEffect),
+    bzhi(size: Size32Up, dst: Gpr, src: RegMem(size.size()), index: Gpr, effect: FlagEffect),
+    pdep(size: Size32Up, dst, src: Gpr, mask: RegMem(size.size())),
+    pext(size: Size32Up, dst, src: Gpr, mask: RegMem(size.size())),
     setcc(cond: Cond, dst: RegMem(Size::b8)),
     // SETcc on the whole register.
     setzucc(cond: Cond, dst: Gpr),
@@ -246,7 +246,7 @@ inductive Tracking {
 }
 
 namespace Tracking {
-    fn position(x: Tracking) → Nat {
+    fn position(x: Tracking) → ℕ {
         match x {
             tracked => 0,
             noTrack => 1
@@ -255,7 +255,7 @@ namespace Tracking {
 }
 
 instance DecidableEq<Tracking> {
-    beq := |a, b| beq(Tracking::position(a), Tracking::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // `size` is the width of the target and of the return address.
@@ -267,21 +267,21 @@ inductive Branch {
     loop(op: LoopOp, counter, size: Size16Up, offset: Bits(64)),
     jmp(size: Size16Up, offset: Bits(64)),
     jmpabs(target: Bits(64)),
-    jmpIndirect(tracking: Tracking, size: Size16Up, target: RegMem(Size16Up::size(size))),
+    jmpIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())),
     call(size: Size16Up, offset: Bits(64)),
-    callIndirect(tracking: Tracking, size: Size16Up, target: RegMem(Size16Up::size(size))),
+    callIndirect(tracking: Tracking, size: Size16Up, target: RegMem(size.size())),
     ret(size: Size16Up, popBytes: Bits(16))
 }
 
 // A segment selector with an offset. In memory the offset comes first.
 inductive FarPointer(sz: Size) {
-    imm(selector: Bits(16), offset: Bits(Size::bits(sz))),
+    imm(selector: Bits(16), offset: Bits(sz.bits())),
     mem(a: Address)
 }
 
 inductive FarInstr {
-    jmpFar(size: Size16Up, target: FarPointer(Size16Up::size(size))),
-    callFar(size: Size16Up, target: FarPointer(Size16Up::size(size))),
+    jmpFar(size: Size16Up, target: FarPointer(size.size())),
+    callFar(size: Size16Up, target: FarPointer(size.size())),
     retFar(size: Size16Up, popBytes: Bits(16)),
     int(vector: Bits(8)),
     int3,

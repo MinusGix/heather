@@ -6,55 +6,55 @@ import x86::Init::Basic::{ Option::map };
 import std::data::bitvec::core;
 import std::data::bitvec::div;
 
-instance({ n: Nat }) Add<BitVec(n)> {
+instance({ n: ℕ }) Add<BitVec(n)> {
     add := BitVec::add
 }
 
-instance({ n: Nat }) Sub<BitVec(n)> {
+instance({ n: ℕ }) Sub<BitVec(n)> {
     sub := BitVec::sub
 }
 
-instance({ n: Nat }) Mul<BitVec(n)> {
+instance({ n: ℕ }) Mul<BitVec(n)> {
     mul := BitVec::mul
 }
 
-instance({ n: Nat }) DecidableEq<BitVec(n)> {
+instance({ n: ℕ }) DecidableEq<BitVec(n)> {
     beq := BitVec::eq_bit
 }
 
 // `x # n` upstream: the word of n bits that holds x.
-fn bv(x, n: Nat) → BitVec(n) { BitVec::ofNat(x) }
+fn bv(x, n: ℕ) → BitVec(n) { BitVec::ofNat(x) }
 
 namespace BitVec {
-    fn div_nat({ n: Nat }, x, y: BitVec(n)) → BitVec(n) { bv(toNat(x) / toNat(y), n) }
+    fn div_nat({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { bv(x.toNat() / y.toNat(), n) }
 
-    fn mod_nat({ n: Nat }, x, y: BitVec(n)) → BitVec(n) { bv(toNat(x) % toNat(y), n) }
+    fn mod_nat({ n: ℕ }, x, y: BitVec(n)) → BitVec(n) { bv(x.toNat() % y.toNat(), n) }
 
-    fn of_nat(n, x: Nat) → BitVec(n) { bv(x, n) }
+    fn of_nat(n, x: ℕ) → BitVec(n) { bv(x, n) }
 
     // The low bits of a negative number are those of its two's complement.
-    fn of_int(n: Nat, x: Int) → BitVec(n) { bv(Int::natAbs(x % OfNat(std::num::nat::pow(2, n))), n) }
+    fn of_int(n: ℕ, x: Int) → BitVec(n) { bv((x % OfNat(std::num::nat::pow(2, n))).natAbs(), n) }
 
-    fn allOnes(n: Nat) → BitVec(n) { bv(std::num::nat::pow(2, n) - 1, n) }
+    fn allOnes(n: ℕ) → BitVec(n) { bv(std::num::nat::pow(2, n) - 1, n) }
 
     // The count is capped so that a large one costs nothing to evaluate.
-    fn shl({ n: Nat }, x: BitVec(n), k: Nat) → BitVec(n) { shift_left(x, min(k, n)) }
+    fn shl({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.shift_left(min(k, n)) }
 
-    fn shr({ n: Nat }, x: BitVec(n), k: Nat) → BitVec(n) { shift_right(x, min(k, n)) }
+    fn shr({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.shift_right(min(k, n)) }
 
-    fn getLsbD({ n: Nat }, x: BitVec(n), i: Nat) → Bool { bit_at(x, i) }
+    fn getLsbD({ n: ℕ }, x: BitVec(n), i: ℕ) → Bool { x.bit_at(i) }
 
-    fn setWidth({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { bv(toNat(x), m) }
+    fn setWidth({ n: ℕ }, m: ℕ, x: BitVec(n)) → BitVec(m) { bv(x.toNat(), m) }
 
-    fn signExtend({ n: Nat }, m: Nat, x: BitVec(n)) → BitVec(m) { sresize(x, m) }
+    fn signExtend({ n: ℕ }, m: ℕ, x: BitVec(n)) → BitVec(m) { x.sresize(m) }
 
-    fn sshiftRight({ n: Nat }, x: BitVec(n), k: Nat) → BitVec(n) { arithmetic_shift_right(x, min(k, n)) }
+    fn sshiftRight({ n: ℕ }, x: BitVec(n), k: ℕ) → BitVec(n) { x.arithmetic_shift_right(min(k, n)) }
 
     // `x +++ y` upstream: x above y.
-    fn append({ n, m: Nat }, x: BitVec(n), y: BitVec(m)) → BitVec(n + m) { bv(toNat(x) * std::num::nat::pow(2, m) + toNat(y), n + m) }
+    fn append({ n, m: ℕ }, x: BitVec(n), y: BitVec(m)) → BitVec(n + m) { bv(x.toNat() * std::num::nat::pow(2, m) + y.toNat(), n + m) }
 }
 
-instance({ n: Nat }) Bitwise<BitVec(n)> {
+instance({ n: ℕ }) Bitwise<BitVec(n)> {
     and := BitVec::band,
     or := BitVec::bor,
     xor := BitVec::bxor,
@@ -62,10 +62,10 @@ instance({ n: Nat }) Bitwise<BitVec(n)> {
     shr := BitVec::shr
 }
 
-instance({ n: Nat }) Div<BitVec(n)> {
+instance({ n: ℕ }) Div<BitVec(n)> {
     div := BitVec::div_nat
 }
 
-instance({ n: Nat }) Mod<BitVec(n)> {
+instance({ n: ℕ }) Mod<BitVec(n)> {
     rem := BitVec::mod_nat
 }

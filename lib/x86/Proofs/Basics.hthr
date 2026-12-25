@@ -12,76 +12,76 @@ import x86::Std::List;
 import x86::Std::Nat;
 
 namespace Basics {
-    theorem and_left(a, b: Bool, h: (a && b) == true): a == true {
-        match a generalizing (h) {
+    theorem and_left(a, b: Bool, h: (a && b) = true): a = true {
+        match a {
             true => Refl(),
             false => h
         }
     }
 
-    theorem and_right(a, b: Bool, h: (a && b) == true): b == true {
-        match a generalizing (h) {
+    theorem and_right(a, b: Bool, h: (a && b) = true): b = true {
+        match a {
             true => h,
             false => by ground(h)
         }
     }
 
-    theorem all_mono<α>(xs: List<α>, f, g: α → Bool, le: (x: α) → f(x) == true → g(x) == true, h: List::all(xs, f) == true): List::all(xs, g) == true {
-        match xs generalizing (h) {
-            Nil => Refl(),
-            Cons(x, xs) => by ground(le(x, and_left(_, _, h)), List::all, then = all_mono(xs, f, g, le, and_right(_, _, h)))
+    theorem all_mono<α>(xs: List<α>, f, g: α → Bool, le: (x: α) → f(x) → g(x), h: xs.all(f)): xs.all(g) {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] => by ground(le(x, and_left(_, _, h)), List::all, then = all_mono(xs, f, g, le, and_right(_, _, h)))
         }
     }
 
     // By hand.
-    theorem eq_of_beq<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: A, h: beq(a, b) == true): a == b { l.sound(a, b, h) }
+    theorem eq_of_beq<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: A, h: beq(a, b)): a = b { l.sound(a, b, h) }
 
     // By hand.
-    theorem beq_self<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a: A): beq(a, a) == true { l.same(a) }
+    theorem beq_self<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a: A): beq(a, a) { l.same(a) }
 
     // The result, if any, satisfies `P`.
     record Always<α>(P: α → Sort, o: Option<α>) {
-        holds: (a: α) → o == Some(a) → P(a)
+        holds: (a: α) → o = Some(a) → P(a)
     }
 
-    theorem always_some<α>({ P: α → Sort }, { a: α }, x: P(a)): Always<_>(P, Some(a)) { Always(holds = |c, h| by ground(x)) }
+    theorem always_some<α>({ P: α → Sort }, { a: α }, x: P(a)): Always<_>(P, Some(a)) { Always(holds = λ c h => by ground(x)) }
 
-    theorem always_none<α>({ P: α → Sort }): Always<_>(P, None) { Always(holds = |c, h| by ground()) }
+    theorem always_none<α>({ P: α → Sort }): Always<_>(P, None) { Always(holds = λ c h => by ground()) }
 
-    theorem always_if<α>({ P: α → Sort }, b: Bool, x, y: Option<α>, f: b == true → Always<_>(P, x), g: b == false → Always<_>(P, y)): Always<_>(P, if b { x } else { y }) {
-        match b generalizing (f, g) {
+    theorem always_if<α>({ P: α → Sort }, b: Bool, x, y: Option<α>, f: b = true → Always<_>(P, x), g: b = false → Always<_>(P, y)): Always<_>(P, if b { x } else { y }) {
+        match b {
             true => f(Refl()),
             false => g(Refl())
         }
     }
 
-    theorem by_cases<A>(b: Bool, f: b == true → A, g: b == false → A): A {
-        match b generalizing (f, g) {
+    theorem by_cases<A>(b: Bool, f: b = true → A, g: b = false → A): A {
+        match b {
             true => f(Refl()),
             false => g(Refl())
         }
     }
 
-    theorem or_true(a: Bool): (a || true) == true {
+    theorem or_true(a: Bool): (a || true) = true {
         match a {
             true => Refl(),
             false => Refl()
         }
     }
 
-    theorem false_of_not(b: Bool, h: ¬(b == true)): b == false {
-        match b generalizing (h) {
+    theorem false_of_not(b: Bool, h: ¬(b = true)): b = false {
+        match b {
             true => by ground(h(Refl())),
             false => Refl()
         }
     }
 
-    theorem by_option<α, A>(o: Option<α>, f: o == None → A, g: (a: α) → o == Some(a) → A): A {
-        match o generalizing (f, g) {
+    theorem by_option<α, A>(o: Option<α>, f: o = None → A, g: (a: α) → o = Some(a) → A): A {
+        match o {
             None => f(Refl()),
             Some(a) => g(a, Refl())
         }
     }
 
-    theorem beq_false_of_ne<α>(inst eq: DecidableEq<α>, inst eq_law: LawfulEq<α>, a, b: α, h: ¬(a == b)): beq(a, b) == false { false_of_not(_, |c| h(eq_of_beq(a, b, c))) }
+    theorem beq_false_of_ne<α>(inst eq: DecidableEq<α>, inst eq_law: LawfulEq<α>, a, b: α, h: ¬(a = b)): beq(a, b) = false { false_of_not(_, λ c => h(eq_of_beq(a, b, c))) }
 }

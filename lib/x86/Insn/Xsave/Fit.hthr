@@ -17,23 +17,23 @@ import x86::Std::Nat;
 
 namespace XsaveComponent {
     // The reported size holds every field. Components 0 and 1 have no reported size.
-    fn fits(c: CpuModel, k: XsaveComponent) → Bool { blt(XsaveComponent::number(k), 2) || List::all(XsaveComponent::contents(XsaveView(cpu = c, mode = Mode::long64, pointers = Size32Up::b64, format = XsaveFormat::standard), k), |x| ble(x.offset + x.bytes, CpuModel::componentSize(c, XsaveComponent::number(k)))) }
+    fn fits(c: CpuModel, k: XsaveComponent) → Bool { blt(k.number(), 2) || XsaveComponent::contents(XsaveView(cpu = c, mode = Mode::long64, pointers = Size32Up::b64, format = XsaveFormat::standard), k).all(λ x => ble(x.offset + x.bytes, c.componentSize(k.number()))) }
 }
 
 namespace CpuModel {
     // In the standard layout, component `i` ends before `j` starts.
-    fn savedBefore(c: CpuModel, i, j: Nat) → Bool { ble(XsaveFormat::offset(XsaveFormat::standard, c, i) + CpuModel::componentSize(c, i), XsaveFormat::offset(XsaveFormat::standard, c, j)) }
+    fn savedBefore(c: CpuModel, i, j: ℕ) → Bool { ble(XsaveFormat::standard.offset(c, i) + c.componentSize(i), XsaveFormat::standard.offset(c, j)) }
 
     // The standard places follow the header and do not overlap.
-    fn savedApart(c: CpuModel, numbers: List<Nat>) → Bool { List::all(numbers, |i| ble(XsaveOffsets::headerEnd, XsaveFormat::offset(XsaveFormat::standard, c, i)) && List::all(numbers, |j| beq(i, j) || savedBefore(c, i, j) || savedBefore(c, j, i))) }
+    fn savedApart(c: CpuModel, numbers: List<ℕ>) → Bool { numbers.all(λ i => ble(XsaveOffsets::headerEnd, XsaveFormat::standard.offset(c, i)) && numbers.all(λ j => beq(i, j) || c.savedBefore(i, j) || c.savedBefore(j, i))) }
 
     // Every component fits, the user components lie apart (the others have no standard place), and
     // no component or layout reaches 64 KiB.
     fn saveAreaFits(c: CpuModel) → Bool {
-        let user = CpuModel::userComponents(c);
+        let user := c.userComponents();
         {
-            let every = user | CpuModel::supervisorComponents(c);
-            List::all(XsaveComponent::among(every), XsaveComponent::fits(c)) && savedApart(c, XsaveFormat::extended(user, 63)) && blt(max(XsaveFormat::extent(XsaveFormat::standard, c, user), XsaveFormat::extent(XsaveFormat::compacted(every), c, every)), pow(2, 16)) && List::all(List::range'(2, 61), |i| blt(CpuModel::componentSize(c, i), pow(2, 16)))
+            let every := user | c.supervisorComponents();
+            XsaveComponent::among(every).all(XsaveComponent::fits(c)) && c.savedApart(XsaveFormat::extended(user, 63)) && blt(max(XsaveFormat::standard.extent(c, user), XsaveFormat::compacted(every).extent(c, every)), pow(2, 16)) && List::range'(2, 61).all(λ i => blt(c.componentSize(i), pow(2, 16)))
         }
     }
 }

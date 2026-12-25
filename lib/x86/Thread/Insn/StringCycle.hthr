@@ -98,28 +98,28 @@ namespace Reaches {
     // Code that does what a function on views says, before anything is stored. The saved registers and
     // the memory stay those of a view in `Before`, which are some of those where the instruction may
     // start again.
-    theorem after<α, β>({ cx: Running }, Before: Views, less: (w: View) → Before(w) → cx.again(w), { done: β → Regs → Regs → Bytewise → Sort }, f: α → Sem(β), code: Sem(α), x: Act(α), v: View, does: From(cx with { again = Before }, false, false, v, code, |_| x), needs: Meets(cx.own, (x(v)).needs), { r, s: Regs }, { m: Bytewise }, w: Working(cx, v, r), same: SameBytes(m, v.mem), clean: Clean(cx with { again = Before }, s, m), next: (a: α, r', s': Regs, m': Bytewise) → a == (x(v)).value → Working(cx, (x(v)).view, r') → SameBytes(m', (x(v)).view.mem) → Clean(cx with { again = Before }, s', m') → Reaches(cx, done, f(a), r', s', m')): Reaches(cx, done, Sem::bind(code, f), r, s, m) {
-        then(cx := cx, f, code, Prog::runs_mono(own := cx.own, |p, s', m', h| next(p.fst, p.snd, s', m', h.snd.value, Follows::working_at(cx := cx, (x(v)).view, p.snd, h.snd.regs.switches, h.snd.regs.regs), h.snd.mem, h.snd.clean(Refl())), |_, _, _, h| Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = Follows::ends_at(cx.again, cx.env.start, _, _, h.again.view, h.again.switches, h.again.regs, h.again.mem, less(h.again.view, h.again.post))), code(cx.env, r), s, m, does(r, s, m, Follows::working_at(cx := cx with { again = Before }, v, r, w.switches, w.regs), same, |_| clean, |_| needs)))
+    theorem after<α, β>({ cx: Running }, Before: Views, less: (w: View) → Before(w) → cx.again(w), { done: β → Regs → Regs → Bytewise → Sort }, f: α → Sem(β), code: Sem(α), x: Act(α), v: View, does: From(cx with { again = Before }, false, false, v, code, λ _ => x), needs: Meets(cx.own, (x(v)).needs), { r, s: Regs }, { m: Bytewise }, w: Working(cx, v, r), same: SameBytes(m, v.mem), clean: Clean(cx with { again = Before }, s, m), next: (a: α, r', s': Regs, m': Bytewise) → a = (x(v)).value → Working(cx, (x(v)).view, r') → SameBytes(m', (x(v)).view.mem) → Clean(cx with { again = Before }, s', m') → Reaches(cx, done, f(a), r', s', m')): Reaches(cx, done, code.bind(f), r, s, m) {
+        then(cx := cx, f, code, Prog::runs_mono(own := cx.own, λ p s' m' h => next(p.fst, p.snd, s', m', h.snd.value, Follows::working_at(cx := cx, (x(v)).view, p.snd, h.snd.regs.switches, h.snd.regs.regs), h.snd.mem, h.snd.clean(Refl())), λ _ _ _ h => Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = Follows::ends_at(cx.again, cx.env.start, _, _, h.again.view, h.again.switches, h.again.regs, h.again.mem, less(h.again.view, h.again.post))), code(cx.env, r), s, m, does(r, s, m, Follows::working_at(cx := cx with { again = Before }, v, r, w.switches, w.regs), same, λ _ => clean, λ _ => needs)))
     }
 }
 
-theorem succ_not_zero(n: Nat, h: Succ(n) == 0): Empty { by omega }
+theorem succ_not_zero(n: ℕ, h: Succ(n) = 0): Empty { by omega }
 
 namespace Strings {
     // ## The views where a string instruction may start again
     // It is at view `v`, and at least `first` elements are done.
-    record Stage(op: StringOp, sz: Size, v: View, first: Nat, w: View) {
-        d: Nat,
+    record Stage(op: StringOp, sz: Size, v: View, first: ℕ, w: View) {
+        d: ℕ,
         m: Bytewise,
         low: Le(first, d),
         high: Le(d, total(op, v)),
         stops: MayStop(op, 0, d),
         half: Halfway(op, sz, v, d, m),
-        is: w == partway(op, sz, v, d, m)
+        is: w = partway(op, sz, v, d, m)
     }
 
     // Exactly here.
-    fn Here(w: View) → Views { |w'| w' == w }
+    fn Here(w: View) → Views { λ w' => w' == w }
 
     fn isOnce(t: Times) → Bool {
         match t {
@@ -128,12 +128,12 @@ namespace Strings {
         }
     }
 
-    theorem not_both(t: Times, h: t == Times::once, g: t == Times::counted): Empty { impossible_tf(map_eq(isOnce, _, _, h).symm.trans(map_eq(isOnce, _, _, g))) }
+    theorem not_both(t: Times, h: t = Times::once, g: t = Times::counted): Empty { impossible_tf(map_eq(isOnce, _, _, h).symm.trans(map_eq(isOnce, _, _, g))) }
 
-    theorem once_halts({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { q, s: Regs }, { m: Bytewise }, run: Runs(cx, op, sz, v, first), single: times(op) == Times::once, start: MayStop(op, 0, first), now: Now(cx, op, sz, v, end, first, q), way: Progress(cx, op, sz, v, first, first, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), Sem::bind(StringInstr::elements(wide(op, sz), StringBatch(ahead = 0, order = MoveOrder::inOrder, redo = false)), StringInstr::advance(wide(op, sz))), Regs::asUser(q), s, m) {
-        match first generalizing (run, start, now, way) {
-            Zero => once(run, single, now, way),
-            Succ(n) => match start {
+    theorem once_halts({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: ℕ }, { end: Linear }, { q, s: Regs }, { m: Bytewise }, run: Runs(cx, op, sz, v, first), single: times(op) = Times::once, start: MayStop(op, 0, first), now: Now(cx, op, sz, v, end, first, q), way: Progress(cx, op, sz, v, first, first, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), wide(op, sz).elements(StringBatch(ahead = 0, order = MoveOrder::inOrder, redo = false)).bind(wide(op, sz).advance()), Regs::asUser(q), s, m) {
+        match first {
+            0 => once(run, single, now, way),
+            n + 1 => match start {
                 Inl(e) => false_elim(not_both(times(op), single, e)),
                 Inr(e) => false_elim(succ_not_zero(n, e))
             }
@@ -141,13 +141,13 @@ namespace Strings {
     }
 
     // From the registers after the fetch to where the instruction halts.
-    theorem code_halts({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { end: Linear }, { q, s: Regs }, { m: Bytewise }, run: Runs(cx, op, sz, v, first), at_start: MayStop(op, 0, first), now: Now(cx, op, sz, v, end, first, q), way: Progress(cx, op, sz, v, first, first, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), StringInstr::run(wide(op, sz)), Regs::asUser(q), s, m) {
-        match op generalizing (run, at_start, now, way) {
-            movs(seg, t) => match t generalizing (run, at_start, now, way) {
+    theorem code_halts({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: ℕ }, { end: Linear }, { q, s: Regs }, { m: Bytewise }, run: Runs(cx, op, sz, v, first), at_start: MayStop(op, 0, first), now: Now(cx, op, sz, v, end, first, q), way: Progress(cx, op, sz, v, first, first, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), wide(op, sz).run(), Regs::asUser(q), s, m) {
+        match op {
+            movs(seg, t) => match t {
                 once => once_halts(run, Refl(), at_start, now, way),
                 counted => repeated(run, Refl(), now, way)
             },
-            stos(t) => match t generalizing (run, at_start, now, way) {
+            stos(t) => match t {
                 once => once_halts(run, Refl(), at_start, now, way),
                 counted => repeated(run, Refl(), now, way)
             },
@@ -159,53 +159,53 @@ namespace Strings {
 }
 
 namespace Strings {
-    theorem halfway_same({ op: StringOp }, { sz: Size }, { v: View }, { d: Nat }, { m: Bytewise }, m': Bytewise, h: Halfway(op, sz, v, d, m), same: SameBytes(m', m)): Halfway(op, sz, v, d, m') { halfway_torn(m', h, |a| Inl(same(a))) }
+    theorem halfway_same({ op: StringOp }, { sz: Size }, { v: View }, { d: ℕ }, { m: Bytewise }, m': Bytewise, h: Halfway(op, sz, v, d, m), same: SameBytes(m', m)): Halfway(op, sz, v, d, m') { halfway_torn(m', h, λ a => Inl(same(a))) }
 
     // Nothing is done yet in this cycle, and the instruction pointer is past the instruction.
-    theorem begun({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: Nat }, { m0: Bytewise }, end: Linear, run: Runs(cx, op, sz, v, first), at_start: MayStop(op, 0, first), half: Halfway(op, sz, v, first, m0), { r, s: Regs }, { m: Bytewise }, w: Working(cx, partway(op, sz, v, first, m0) with { rip = end }, r), clean: Clean(cx with { again = Here(partway(op, sz, v, first, m0)) }, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), StringInstr::run(wide(op, sz)), r, s, m) {
-        let w0 = partway(op, sz, v, first, m0);
-        have saves: View::Registers(w0, s) = eq_subst_r(|w: View| View::Registers(w, s), clean.post, clean.regs);
-        have mem: SameBytes(m, m0) = |a| clean.mem(a).trans(map_eq(|w: View| w.mem(a), _, _, clean.post));
-        have kept: Working(cx, partway(op, sz, v, first, m), s) = Follows::working_mem(cx, w0, s, Follows::working_at(cx := cx, w0, s, clean.switches, saves), m);
-        have user: r == Regs::asUser(r) = w.regs.user.switches;
-        have now: Now(cx, op, sz, v, end, first, r) = eq_subst_r(|r: Regs| Working(cx, partway(op, sz, v with { rip = end }, first, v.mem), r), user, Follows::working_mem(cx, w0 with { rip = end }, r, w, v.mem));
-        eq_subst_r(|r: Regs| Reaches(cx, End(cx, op, sz, v, end, first), StringInstr::run(wide(op, sz)), r, s, m), user, code_halts(run, at_start, now, Progress(at = first, least = le_refl(first), most = le_refl(first), stops = Inr(Refl()), kept = kept, half = halfway_same(m, half, mem))))
+    theorem begun({ cx: Running }, { op: StringOp }, { sz: Size }, { v: View }, { first: ℕ }, { m0: Bytewise }, end: Linear, run: Runs(cx, op, sz, v, first), at_start: MayStop(op, 0, first), half: Halfway(op, sz, v, first, m0), { r, s: Regs }, { m: Bytewise }, w: Working(cx, partway(op, sz, v, first, m0) with { rip = end }, r), clean: Clean(cx with { again = Here(partway(op, sz, v, first, m0)) }, s, m)): Reaches(cx, End(cx, op, sz, v, end, first), wide(op, sz).run(), r, s, m) {
+        let w0 := partway(op, sz, v, first, m0);
+        have saves: View::Registers(w0, s) := eq_subst_r(λ(w: View) => View::Registers(w, s), clean.post, clean.regs);
+        have mem: SameBytes(m, m0) := λ a => clean.mem(a).trans(map_eq(λ(w: View) => w.mem(a), _, _, clean.post));
+        have kept: Working(cx, partway(op, sz, v, first, m), s) := Follows::working_mem(cx, w0, s, Follows::working_at(cx := cx, w0, s, clean.switches, saves), m);
+        have user: r = Regs::asUser(r) := w.regs.user.switches;
+        have now: Now(cx, op, sz, v, end, first, r) := eq_subst_r(λ(r: Regs) => Working(cx, partway(op, sz, v with { rip = end }, first, v.mem), r), user, Follows::working_mem(cx, w0 with { rip = end }, r, w, v.mem));
+        eq_subst_r(λ(r: Regs) => Reaches(cx, End(cx, op, sz, v, end, first), wide(op, sz).run(), r, s, m), user, code_halts(run, at_start, now, Progress(at = first, least = le_refl(first), most = le_refl(first), stops = Inr(Refl()), kept = kept, half = halfway_same(m, half, mem))))
     }
 
     // From the start of a cycle at the instruction to where it halts.
-    theorem cycle_halts({ cx: Running }, op: StringOp, sz: Size, v: View, first: Nat, m0: Bytewise, bytes: List<Byte>, run: Runs(cx, op, sz, v, first), at_start: MayStop(op, 0, first), half: Halfway(op, sz, v, first, m0), decodes: DecodesWith(cx.own.features, bytes, Instr::string(wide(op, sz))), here: Rights::Holds(cx.own, v.rip, bytes)): Reaches(cx, End(cx, op, sz, v, v.rip + bv(List::length(bytes), 64), first), Cycle::cycleWithin(Follows::every), cx.env.start, cx.env.start, m0) {
-        let i = Instr::string(wide(op, sz));
-        let n = List::length(bytes);
-        let end = v.rip + bv(n, 64);
-        let done = End(cx, op, sz, v, end, first);
-        let w0 = partway(op, sz, v, first, m0);
-        let w1 = w0 with { rip = end };
-        let B = Here(w0);
-        let cx0 = cx with { again = B };
-        let q0 = cx.env.start;
-        let start = Regs::asUser(q0);
-        let d = Follows::dialect(cx0, q0);
-        have user: q0 == start = run.began.user.switches;
-        have less: (w: View) → B(w) → cx.again(w) = |w, e| eq_subst_r(cx.again, Eq::symm(e), run.resumes(first, m0, le_refl(first), run.fits, Inr(Refl()), half));
-        have regs0: View::Registers(w0, q0) = Follows::registers_at(w0, q0, run.began.user, run.began.gpr, run.began.flags, run.began.rip, run.began.vec, run.began.kept);
-        have clean0: Clean(cx0, q0, m0) = Follows::ends_at(B, q0, q0, m0, w0, Refl(), regs0, |_| Refl(), Refl());
-        let step = Cycle::singleStep(i, start);
-        let watch = Breakpoint::watchingAccesses(Instr::trapChoice(i), Instr::run(i));
+    theorem cycle_halts({ cx: Running }, op: StringOp, sz: Size, v: View, first: ℕ, m0: Bytewise, bytes: List<Byte>, run: Runs(cx, op, sz, v, first), at_start: MayStop(op, 0, first), half: Halfway(op, sz, v, first, m0), decodes: DecodesWith(cx.own.features, bytes, Instr::string(wide(op, sz))), here: cx.own.Holds(v.rip, bytes)): Reaches(cx, End(cx, op, sz, v, v.rip + bv(bytes.length(), 64), first), Cycle::cycleWithin(Follows::every), cx.env.start, cx.env.start, m0) {
+        let i := Instr::string(wide(op, sz));
+        let n := bytes.length();
+        let end := v.rip + bv(n, 64);
+        let done := End(cx, op, sz, v, end, first);
+        let w0 := partway(op, sz, v, first, m0);
+        let w1 := w0 with { rip = end };
+        let B := Here(w0);
+        let cx0 := cx with { again = B };
+        let q0 := cx.env.start;
+        let start := Regs::asUser(q0);
+        let d := Follows::dialect(cx0, q0);
+        have user: q0 = start := run.began.user.switches;
+        have less: (w: View) → B(w) → cx.again(w) := λ w e => eq_subst_r(cx.again, Eq::symm(e), run.resumes(first, m0, le_refl(first), run.fits, Inr(Refl()), half));
+        have regs0: View::Registers(w0, q0) := Follows::registers_at(w0, q0, run.began.user, run.began.gpr, run.began.flags, run.began.rip, run.began.vec, run.began.kept);
+        have clean0: Clean(cx0, q0, m0) := Follows::ends_at(B, q0, q0, m0, w0, Refl(), regs0, λ _ => Refl(), Refl());
+        let step := Cycle::singleStep(i, start);
+        let watch := Breakpoint::watchingAccesses(i.trapChoice(), i.run());
         // The instruction itself.
-        have runs: (r, s: Regs, m: Bytewise) → Working(cx, w1, r) → SameBytes(m, w1.mem) → Clean(cx0, s, m) → Reaches(cx, done, Instr::run(i), r, s, m) = |r, s, m, w, same, clean| {
-            let c = ! Instr::isBranchTarget(r, i);
-            Reaches::after(cx := cx, B, less, done := done, |_| Instr::dispatch(i), Sem::when(c, ControlFlow::checkEndbranch), Act::pure(()), w1, Follows::no_endbranch(cx0, run.began.user, c)(w1), (), w, same, clean, |_, r', s', m', _, w', _, clean'| begun(end, run, at_start, half, w', clean'))
+        have runs: (r, s: Regs, m: Bytewise) → Working(cx, w1, r) → SameBytes(m, w1.mem) → Clean(cx0, s, m) → Reaches(cx, done, i.run(), r, s, m) := λ r s m w same clean => {
+            let c := ! Instr::isBranchTarget(r, i);
+            Reaches::after(cx := cx, B, less, done := done, λ _ => i.dispatch(), Sem::when(c, ControlFlow::checkEndbranch), Act::pure(()), w1, Follows::no_endbranch(cx0, run.began.user, c)(w1), (), w, same, clean, λ _ r' s' m' _ w' _ clean' => begun(end, run, at_start, half, w', clean'))
         };
-        have watched: (r, s: Regs, m: Bytewise) → Working(cx, w1, r) → SameBytes(m, w1.mem) → Clean(cx0, s, m) → Reaches(cx, done, Sem::bind(watch, |_| step), r, s, m) = |r, s, m, w, same, clean| {
-            have user: r == Regs::asUser(r) = w.regs.user.switches;
-            have plain: Reaches(cx, done, watch, Regs::asUser(r), s, m) = eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Prog::Runs(cx.own, Frames::place(cx.frames), |p, s, m| done(p.fst, p.snd, s, m), |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m), Follows::unwatched_tree(Instr::trapChoice(i), Instr::run(i), cx.env, r), eq_subst_r(|r: Regs| Reaches(cx, done, Instr::run(i), r, s, m), user, runs(r, s, m, w, same, clean)));
+        have watched: (r, s: Regs, m: Bytewise) → Working(cx, w1, r) → SameBytes(m, w1.mem) → Clean(cx0, s, m) → Reaches(cx, done, watch.bind(λ _ => step), r, s, m) := λ r s m w same clean => {
+            have user: r = Regs::asUser(r) := w.regs.user.switches;
+            have plain: Reaches(cx, done, watch, Regs::asUser(r), s, m) := eq_subst_r(λ(t: Prog<Unit × Regs>) => Prog::Runs(cx.own, cx.frames.place(), λ p s m => done(p.fst, p.snd, s, m), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), t, s, m), Follows::unwatched_tree(i.trapChoice(), i.run(), cx.env, r), eq_subst_r(λ(r: Regs) => Reaches(cx, done, i.run(), r, s, m), user, runs(r, s, m, w, same, clean)));
             // User code is not run step by step.
-            have stepped: Reaches(cx, |_, r, s, m| Reaches(cx, done, step, r, s, m), watch, Regs::asUser(r), s, m) = Prog::runs_mono(own := cx.own, |p, s, m, h| eq_subst_r(|r: Regs| Reaches(cx, done, step, r, s, m), halts_user(h).symm, eq_subst_r(|r: Regs| Halts(cx, op, sz, v, end, first, r, m), halts_user(h), h)), |_, _, _, h| h, watch(cx.env, Regs::asUser(r)), s, m, plain);
-            eq_subst_r(|r: Regs| Reaches(cx, done, Sem::bind(watch, |_| step), r, s, m), user.symm, Reaches::then(cx := cx, done := done, |_| step, watch, stepped))
+            have stepped: Reaches(cx, λ _ r s m => Reaches(cx, done, step, r, s, m), watch, Regs::asUser(r), s, m) := Prog::runs_mono(own := cx.own, λ p s m h => eq_subst_r(λ(r: Regs) => Reaches(cx, done, step, r, s, m), halts_user(h).symm, eq_subst_r(λ(r: Regs) => Halts(cx, op, sz, v, end, first, r, m), halts_user(h), h)), λ _ _ _ h => h, watch(cx.env, Regs::asUser(r)), s, m, plain);
+            eq_subst_r(λ(r: Regs) => Reaches(cx, done, watch.bind(λ _ => step), r, s, m), user.symm, Reaches::then(cx := cx, done := done, λ _ => step, watch, stepped))
         };
-        have fetches: From(cx0, false, false, w0, Follows::fetchFrom(start, d), |_| Follows::fetched(i, n)) = Follows::fetch_all(cx0, i, bytes, Decoder::decode(d), decodes(cx.env.cpu, q0.cr4.osxsave && q0.xcr0.apx, cx.offers.has), w0, here, Nil, Nil, ());
-        let run_ = |d: Dialect| Sem::bind(Follows::fetchFrom(start, d), Cycle::runFetched(start));
-        have from_start: Reaches(cx, done, Follows::cycleFrom(start), q0, q0, m0) = Reaches::after(cx := cx, B, less, done := done, |_| Sem::bind(Fetch::dialectOf(start), run_), Cycle::beforeFetch(start), Act::pure(()), w0, Follows::before_fetch(cx0, q0)(w0), (), Follows::working_at(cx := cx, w0, q0, Refl(), regs0), |_| Refl(), clean0, |_, r, s, m, _, w, same, clean| Reaches::after(cx := cx, B, less, done := done, run_, Fetch::dialectOf(start), Act::pure(d), w0, Follows::dialect_of(cx0, q0)(w0), (), w, same, clean, |d', r, s, m, e, w, same, clean| eq_subst_r(|d: Dialect| Reaches(cx, done, run_(d), r, s, m), e.symm, Reaches::after(cx := cx, B, less, done := done, Cycle::runFetched(start), Follows::fetchFrom(start, d), Follows::fetched(i, n), w0, fetches, (), w, same, clean, |i', r, s, m, e, w, same, clean| eq_subst_r(|i: Option<Instr>| Reaches(cx, done, Cycle::runFetched(start, i), r, s, m), e.symm, Reaches::after(cx := cx, B, less, done := done, |_| Sem::bind(watch, |_| step), Sem::modifyRegs(Follows::begin), Act::pure(()), w1, Follows::begins(cx0)(w1), (), w, same, clean, |_, r, s, m, _, w, same, clean| watched(r, s, m, w, same, clean)))))));
-        eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Prog::Runs(cx.own, Frames::place(cx.frames), |p, s, m| done(p.fst, p.snd, s, m), |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), t, q0, m0), Follows::cycle_tree(cx.env, q0), eq_subst_r(|r: Regs| Reaches(cx, done, Follows::cycleFrom(r), q0, q0, m0), user.symm, from_start))
+        have fetches: From(cx0, false, false, w0, Follows::fetchFrom(start, d), λ _ => Follows::fetched(i, n)) := Follows::fetch_all(cx0, i, bytes, Decoder::decode(d), decodes(cx.env.cpu, q0.cr4.osxsave && q0.xcr0.apx, cx.offers.has), w0, here, [], [], ());
+        let run_ := λ(d: Dialect) => Follows::fetchFrom(start, d).bind(Cycle::runFetched(start));
+        have from_start: Reaches(cx, done, Follows::cycleFrom(start), q0, q0, m0) := Reaches::after(cx := cx, B, less, done := done, λ _ => Fetch::dialectOf(start).bind(run_), Cycle::beforeFetch(start), Act::pure(()), w0, Follows::before_fetch(cx0, q0)(w0), (), Follows::working_at(cx := cx, w0, q0, Refl(), regs0), λ _ => Refl(), clean0, λ _ r s m _ w same clean => Reaches::after(cx := cx, B, less, done := done, run_, Fetch::dialectOf(start), Act::pure(d), w0, Follows::dialect_of(cx0, q0)(w0), (), w, same, clean, λ d' r s m e w same clean => eq_subst_r(λ(d: Dialect) => Reaches(cx, done, run_(d), r, s, m), e.symm, Reaches::after(cx := cx, B, less, done := done, Cycle::runFetched(start), Follows::fetchFrom(start, d), Follows::fetched(i, n), w0, fetches, (), w, same, clean, λ i' r s m e w same clean => eq_subst_r(λ(i: Option<Instr>) => Reaches(cx, done, Cycle::runFetched(start, i), r, s, m), e.symm, Reaches::after(cx := cx, B, less, done := done, λ _ => watch.bind(λ _ => step), Sem::modifyRegs(Follows::begin), Act::pure(()), w1, Follows::begins(cx0)(w1), (), w, same, clean, λ _ r s m _ w same clean => watched(r, s, m, w, same, clean)))))));
+        eq_subst_r(λ(t: Prog<Unit × Regs>) => Prog::Runs(cx.own, cx.frames.place(), λ p s m => done(p.fst, p.snd, s, m), λ e s m => Refused(cx.own, cx.again, cx.env.start, e, s, m), t, q0, m0), Follows::cycle_tree(cx.env, q0), eq_subst_r(λ(r: Regs) => Reaches(cx, done, Follows::cycleFrom(r), q0, q0, m0), user.symm, from_start))
     }
 }

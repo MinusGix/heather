@@ -31,48 +31,48 @@ namespace Native {
         namespace Reciprocal {
             // ## Numbers
             // The error of the factor, times any `x`, stays below one step of the result.
-            theorem close_enough(e, x, n, k: Nat, close: mul(e, 2 ^ n) <= 2 ^ k, small: x < 2 ^ n): mul(e, x) < 2 ^ k {
-                match e generalizing (close) {
-                    Zero => pow_two_pos(k),
-                    Succ(e) => lt_of_lt_of_le(_, _, _, mul_lt_mono_l(Succ(e), x, pow(2, n), { by omega }, small), close)
+            theorem close_enough(e, x, n, k: ℕ, close: mul(e, 2 ^ n) <= 2 ^ k, small: x < 2 ^ n): mul(e, x) < 2 ^ k {
+                match e {
+                    0 => pow_two_pos(k),
+                    e + 1 => lt_of_lt_of_le(_, _, _, mul_lt_mono_l(Succ(e), x, pow(2, n), { by omega }, small), close)
                 }
             }
 
-            theorem quotient(x, d, m, n, k: Nat, some: 0 < d, low: 2 ^ k <= mul(m, d), close: mul(sub(mul(m, d), 2 ^ k), 2 ^ n) <= 2 ^ k, small: x < 2 ^ n): div(mul(x, m), 2 ^ k) == div(x, d) { div_by_reciprocal(x, d, m, pow(2, k), some, low, close_enough(_, x, n, k, close, small)) }
+            theorem quotient(x, d, m, n, k: ℕ, some: 0 < d, low: 2 ^ k <= mul(m, d), close: mul(sub(mul(m, d), 2 ^ k), 2 ^ n) <= 2 ^ k, small: x < 2 ^ n): div(mul(x, m), 2 ^ k) = div(x, d) { div_by_reciprocal(x, d, m, pow(2, k), some, low, close_enough(_, x, n, k, close, small)) }
 
             // ## Words
-            fn wide({ n: Nat }, x: BitVec(n)) → BitVec(64) { BitVec::resize(x, 64) }
+            fn wide({ n: ℕ }, x: BitVec(n)) → BitVec(64) { x.resize(64) }
 
             // What has to be true of a factor `m` and an amount `k`, for numbers of `n` bits: `m / 2^k`
             // isn't less than `1 / d`, and not much more.
-            struct Good(n, d, m, k: Nat) {
+            struct Good(n, d, m, k: ℕ) {
                 some: 0 < d,
                 low: 2 ^ k <= mul(m, d),
                 close: mul(sub(mul(m, d), 2 ^ k), 2 ^ n) <= 2 ^ k
             }
 
-            theorem quotient_by(x, d, m, n, k: Nat, g: Good(n, d, m, k), small: x < 2 ^ n): div(mul(x, m), 2 ^ k) == div(x, d) { quotient(x, d, m, n, k, g.some, g.low, g.close, small) }
+            theorem quotient_by(x, d, m, n, k: ℕ, g: Good(n, d, m, k), small: x < 2 ^ n): div(mul(x, m), 2 ^ k) = div(x, d) { quotient(x, d, m, n, k, g.some, g.low, g.close, small) }
 
-            theorem multiplied({ n: Nat }, x: BitVec(n), m: BitVec(64), narrow: n <= 32, fits: mul(2 ^ n, m.toNat()) < 2 ^ 64): (wide(x) * m).toNat() == mul(x.toNat(), m.toNat()) {
-                have same_x: (wide(x)).toNat() == x.toNat() := BitVec::resize_toNat(n, 64, le_trans(n, 32, 64, narrow, le_of_leb(32, 64, Refl())), x);
-                let M = m.toNat();
+            theorem multiplied({ n: ℕ }, x: BitVec(n), m: BitVec(64), narrow: n <= 32, fits: mul(2 ^ n, m.toNat()) < 2 ^ 64): (wide(x) * m).toNat() = mul(x.toNat(), m.toNat()) {
+                have same_x: (wide(x)).toNat() = x.toNat() := BitVec::resize_toNat(n, 64, le_trans(n, 32, 64, narrow, le_of_leb(32, 64, Refl())), x);
+                let M := m.toNat();
                 have most: mul(x.toNat(), M) <= mul(pow(2, n), M) := mul_le_mono_r(M, x.toNat(), pow(2, n), le_of_lt(x.toNat(), pow(2, n), BitVec::toNat_lt_pow(x)));
                 have below: mul(x.toNat(), M) < pow(2, 64) := lt_of_lt_of_le(mul(x.toNat(), M), Succ(mul(pow(2, n), M)), pow(2, 64), succ_mono_le(_, _, most), fits);
-                have wraps: mod(mul((wide(x)).toNat(), M), pow(2, 64)) == mul(x.toNat(), M) := mapped(|x: Nat| mod(mul(x, M), pow(2, 64)), same_x).trans(mod_of_lt(mul(x.toNat(), M), pow(2, 64), below));
+                have wraps: mod(mul((wide(x)).toNat(), M), pow(2, 64)) = mul(x.toNat(), M) := mapped(λ(x: ℕ) => mod(mul(x, M), pow(2, 64)), same_x).trans(mod_of_lt(mul(x.toNat(), M), pow(2, 64), below));
                 BitVec::toNat_mul_mod(wide(x), m).trans(wraps)
             }
 
-            theorem cut_down({ n: Nat }, x, d: BitVec(n), q: BitVec(64), value: q.toNat() == (BitVec::udiv(x, d)).toNat()): BitVec::udiv(x, d) == BitVec::resize(q, n) { BitVec::toNat_inj(_, _, value.symm.trans(BitVec::toNat_ofNat(n, _, carry(|v: Nat| v < pow(2, n), _, _, value.symm, BitVec::toNat_lt_pow(_))).symm)) }
+            theorem cut_down({ n: ℕ }, x, d: BitVec(n), q: BitVec(64), value: q.toNat() = (x.udiv(d)).toNat()): x.udiv(d) = q.resize(n) { BitVec::toNat_inj(_, _, value.symm.trans(BitVec::toNat_ofNat(n, _, carry(λ(v: ℕ) => v < pow(2, n), _, _, value.symm, BitVec::toNat_lt_pow(_))).symm)) }
 
-            theorem divided({ n: Nat }, x, d: BitVec(n), m: BitVec(64), k: Nat, narrow: n <= 32, g: Good(n, d.toNat(), m.toNat(), k), fits: mul(2 ^ n, m.toNat()) < 2 ^ 64): BitVec::udiv(x, d) == BitVec::resize((wide(x) * m) >> k, n) {
-                have value: ((wide(x) * m) >> k).toNat() == (BitVec::udiv(x, d)).toNat() := BitVec::toNat_shift_right(64, _, k).trans(mapped(|p: Nat| div(p, pow(2, k)), multiplied(x, m, narrow, fits)).trans(quotient_by(x.toNat(), d.toNat(), m.toNat(), n, k, g, BitVec::toNat_lt_pow(x)).trans(BitVec::toNat_udiv(x, d, g.some).symm)));
+            theorem divided({ n: ℕ }, x, d: BitVec(n), m: BitVec(64), k: ℕ, narrow: n <= 32, g: Good(n, d.toNat(), m.toNat(), k), fits: mul(2 ^ n, m.toNat()) < 2 ^ 64): x.udiv(d) = ((wide(x) * m) >> k).resize(n) {
+                have value: ((wide(x) * m) >> k).toNat() = (x.udiv(d)).toNat() := BitVec::toNat_shift_right(64, _, k).trans(mapped(λ(p: ℕ) => div(p, pow(2, k)), multiplied(x, m, narrow, fits)).trans(quotient_by(x.toNat(), d.toNat(), m.toNat(), n, k, g, BitVec::toNat_lt_pow(x)).trans(BitVec::toNat_udiv(x, d, g.some).symm)));
                 cut_down(x, d, _, value)
             }
 
-            theorem and_more(a, c, k: Nat, pos: 0 < k): div(a + mul(c, k), k) == div(a, k) + c {
-                have parts: mul(div(a, k) + c, k) + mod(a, k) == a + mul(c, k) := {
-                    let both = add_mul_distr(div(a, k), c, k);
-                    let whole = div_mul_add_mod(a, k);
+            theorem and_more(a, c, k: ℕ, pos: 0 < k): div(a + mul(c, k), k) = div(a, k) + c {
+                have parts: mul(div(a, k) + c, k) + mod(a, k) = a + mul(c, k) := {
+                    let both := add_mul_distr(div(a, k), c, k);
+                    let whole := div_mul_add_mod(a, k);
                     by omega
                 };
                 (div_mod_unique(_, k, _, _, parts, mod_lt(a, k, pos))).left
@@ -80,31 +80,31 @@ namespace Native {
 
             // `m` can have one bit too many for the product. Then `x` is multiplied by the rest of it,
             // `m - 2^n`, and added afterwards.
-            theorem parts(x, m, r, n: Nat, h: m == r + 2 ^ n): div(mul(x, r), 2 ^ n) + x == div(mul(x, m), 2 ^ n) {
-                have split: mul(x, m) == mul(x, r) + mul(x, pow(2, n)) := mapped(mul(x), h).trans(mul_add_distr(x, r, pow(2, n)));
-                mapped(|v: Nat| div(v, pow(2, n)), split).trans(and_more(mul(x, r), x, pow(2, n), pow_two_pos(n))).symm
+            theorem parts(x, m, r, n: ℕ, h: m = r + 2 ^ n): div(mul(x, r), 2 ^ n) + x = div(mul(x, m), 2 ^ n) {
+                have split: mul(x, m) = mul(x, r) + mul(x, pow(2, n)) := mapped(mul(x), h).trans(mul_add_distr(x, r, pow(2, n)));
+                mapped(λ(v: ℕ) => div(v, pow(2, n)), split).trans(and_more(mul(x, r), x, pow(2, n), pow_two_pos(n))).symm
             }
 
-            theorem divided_adding({ n: Nat }, x, d: BitVec(n), m, r: BitVec(64), k, j: Nat, narrow: n <= 32, g: Good(n, d.toNat(), m.toNat(), k), rest: m.toNat() == r.toNat() + 2 ^ n, fits: mul(2 ^ n, r.toNat()) < 2 ^ 64, all: n + j == k): BitVec::udiv(x, d) == BitVec::resize((((wide(x) * r) >> n) + wide(x)) >> j, n) {
-                have same_x: (wide(x)).toNat() == x.toNat() := BitVec::resize_toNat(n, 64, le_trans(n, 32, 64, narrow, le_of_leb(32, 64, Refl())), x);
-                have high: ((wide(x) * r) >> n).toNat() == div(mul(x.toNat(), r.toNat()), pow(2, n)) := BitVec::toNat_shift_right(64, _, n).trans(mapped(|p: Nat| div(p, pow(2, n)), multiplied(x, r, narrow, fits)));
-                have sum: ((wide(x) * r) >> n).toNat() + (wide(x)).toNat() == div(mul(x.toNat(), m.toNat()), pow(2, n)) := cong_args(|a, b: Nat| a + b, high, same_x).trans(parts(x.toNat(), m.toNat(), r.toNat(), n, rest));
+            theorem divided_adding({ n: ℕ }, x, d: BitVec(n), m, r: BitVec(64), k, j: ℕ, narrow: n <= 32, g: Good(n, d.toNat(), m.toNat(), k), rest: m.toNat() = r.toNat() + 2 ^ n, fits: mul(2 ^ n, r.toNat()) < 2 ^ 64, all: n + j = k): x.udiv(d) = ((((wide(x) * r) >> n) + wide(x)) >> j).resize(n) {
+                have same_x: (wide(x)).toNat() = x.toNat() := BitVec::resize_toNat(n, 64, le_trans(n, 32, 64, narrow, le_of_leb(32, 64, Refl())), x);
+                have high: ((wide(x) * r) >> n).toNat() = div(mul(x.toNat(), r.toNat()), pow(2, n)) := BitVec::toNat_shift_right(64, _, n).trans(mapped(λ(p: ℕ) => div(p, pow(2, n)), multiplied(x, r, narrow, fits)));
+                have sum: ((wide(x) * r) >> n).toNat() + (wide(x)).toNat() = div(mul(x.toNat(), m.toNat()), pow(2, n)) := cong_args(λ(a, b: ℕ) => a + b, high, same_x).trans(parts(x.toNat(), m.toNat(), r.toNat(), n, rest));
                 have small: div(mul(x.toNat(), m.toNat()), pow(2, n)) < Succ(m.toNat()) := {
-                    let most = mul_le_mono_r(m.toNat(), x.toNat(), pow(2, n), le_of_lt(x.toNat(), pow(2, n), BitVec::toNat_lt_pow(x)));
+                    let most := mul_le_mono_r(m.toNat(), x.toNat(), pow(2, n), le_of_lt(x.toNat(), pow(2, n), BitVec::toNat_lt_pow(x)));
                     div_lt_of_lt_mul(_, pow(2, n), Succ(m.toNat()), lt_of_lt_of_le(_, _, _, succ_mono_le(_, _, most), mul_lt_mono_l(pow(2, n), m.toNat(), Succ(m.toNat()), pow_two_pos(n), le_refl(_))))
                 };
-                let T = ((wide(x) * r) >> n) + wide(x);
-                have whole: T.toNat() == div(mul(x.toNat(), m.toNat()), pow(2, n)) := {
-                    let word = BitVec::toNat_lt_pow(m);
-                    BitVec::toNat_add_mod((wide(x) * r) >> n, wide(x)).trans(mapped(|v: Nat| mod(v, pow(2, 64)), sum).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, small, word))))
+                let T := ((wide(x) * r) >> n) + wide(x);
+                have whole: T.toNat() = div(mul(x.toNat(), m.toNat()), pow(2, n)) := {
+                    let word := BitVec::toNat_lt_pow(m);
+                    BitVec::toNat_add_mod((wide(x) * r) >> n, wide(x)).trans(mapped(λ(v: ℕ) => mod(v, pow(2, 64)), sum).trans(mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, small, word))))
                 };
-                have twice: div(div(mul(x.toNat(), m.toNat()), pow(2, n)), pow(2, j)) == div(mul(x.toNat(), m.toNat()), pow(2, k)) := div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)).trans(mapped(div(mul(x.toNat(), m.toNat())), pow_add(2, n, j).symm.trans(mapped(pow(2), all))));
-                have value: (T >> j).toNat() == (BitVec::udiv(x, d)).toNat() := BitVec::toNat_shift_right(64, T, j).trans(mapped(|v: Nat| div(v, pow(2, j)), whole).trans(twice.trans(quotient_by(x.toNat(), d.toNat(), m.toNat(), n, k, g, BitVec::toNat_lt_pow(x)).trans(BitVec::toNat_udiv(x, d, g.some).symm))));
+                have twice: div(div(mul(x.toNat(), m.toNat()), pow(2, n)), pow(2, j)) = div(mul(x.toNat(), m.toNat()), pow(2, k)) := div_div(_, pow(2, n), pow(2, j), pow_two_pos(n), pow_two_pos(j)).trans(mapped(div(mul(x.toNat(), m.toNat())), pow_add(2, n, j).symm.trans(mapped(pow(2), all))));
+                have value: (T >> j).toNat() = (x.udiv(d)).toNat() := BitVec::toNat_shift_right(64, T, j).trans(mapped(λ(v: ℕ) => div(v, pow(2, j)), whole).trans(twice.trans(quotient_by(x.toNat(), d.toNat(), m.toNat(), n, k, g, BitVec::toNat_lt_pow(x)).trans(BitVec::toNat_udiv(x, d, g.some).symm))));
                 cut_down(x, d, _, value)
             }
 
             // The shift by the width, with the number that is in the code.
-            theorem adding_at({ n: Nat }, x, d: BitVec(n), r, s, j: BitVec(64), h: BitVec::udiv(x, d) == BitVec::resize((((wide(x) * r) >> n) + wide(x)) >> j.toNat(), n), whole: s.toNat() == n): BitVec::udiv(x, d) == BitVec::resize((((wide(x) * r) >> s.toNat()) + wide(x)) >> j.toNat(), n) { h.trans(mapped(|a: Nat| BitVec::resize((((wide(x) * r) >> a) + wide(x)) >> j.toNat(), n), whole.symm)) }
+            theorem adding_at({ n: ℕ }, x, d: BitVec(n), r, s, j: BitVec(64), h: x.udiv(d) = ((((wide(x) * r) >> n) + wide(x)) >> j.toNat()).resize(n), whole: s.toNat() = n): x.udiv(d) = ((((wide(x) * r) >> s.toNat()) + wide(x)) >> j.toNat()).resize(n) { h.trans(mapped(λ(a: ℕ) => ((((wide(x) * r) >> a) + wide(x)) >> j.toNat()).resize(n), whole.symm)) }
 
             // ## The rules
             fn sides(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
@@ -131,7 +131,7 @@ namespace Native {
 
             // ## Finding the factor
             // `let x <- a; …` goes on with what `a` found.
-            fn bind<A, B>(o: Option<A>, next: A → Option<B>) → Option<B> { Option::bind(o, next) }
+            fn bind<A, B>(o: Option<A>, next: A → Option<B>) → Option<B> { o.bind(next) }
 
             record Shown(P: Sort) {
                 is: P
@@ -145,23 +145,23 @@ namespace Native {
                 }
             }
 
-            fn below(a, b: Nat) → Option<Shown(a < b)> { Option::map(sure(leb(Succ(a), b)), |h| Shown::mk(le_of_leb(Succ(a), b, h.is))) }
+            fn below(a, b: ℕ) → Option<Shown(a < b)> { sure(leb(Succ(a), b)).map(λ h => Shown::mk(le_of_leb(Succ(a), b, h.is))) }
 
-            fn at_most(a, b: Nat) → Option<Shown(a <= b)> { Option::map(sure(leb(a, b)), |h| Shown::mk(le_of_leb(a, b, h.is))) }
+            fn at_most(a, b: ℕ) → Option<Shown(a <= b)> { sure(leb(a, b)).map(λ h => Shown::mk(le_of_leb(a, b, h.is))) }
 
-            fn is_good(n, d, m, k: Nat) → Option<Shown(Good(n, d, m, k))> {
+            fn is_good(n, d, m, k: ℕ) → Option<Shown(Good(n, d, m, k))> {
                 let some <- below(0, d);
                 let low <- at_most(2 ^ k, mul(m, d));
                 let close <- at_most(mul(sub(mul(m, d), 2 ^ k), 2 ^ n), 2 ^ k);
                 Some(Shown::mk(Good::mk(some.is, low.is, close.is)))
             }
 
-            fn answer({ n: Nat }, x: BitVec(n)) → Pair<BitVec(n), Unit> { (x, ()) }
+            fn answer({ n: ℕ }, x: BitVec(n)) → BitVec(n) × Unit { (x, ()) }
 
             // Another expression for `x / c` with this `c`.
             struct Found(w: Width, c: BitVec(bits(w))) {
                 new: Terms(sides(w), [Ty::word(w)]),
-                right: (x: BitVec(bits(w))) → (u: Unit) → Pair<Allowed(new, (x, (c, u))), worth(new, (x, (c, u))) == answer(BitVec::udiv(x, c))>
+                right: (x: BitVec(bits(w))) → (u: Unit) → Allowed(new, (x, (c, u))) × (worth(new, (x, (c, u))) = answer(x.udiv(c)))
             }
 
             // Nothing but shifts can be refused here.
@@ -169,33 +169,33 @@ namespace Native {
 
             theorem shifted_allowed(w: Width, m, k: BitVec(64), v: Vals(sides(w))): Allowed(shifted(w, m, k), v) { ((((((), ()), number_allowed(w, m, v)), ()), number_allowed(w, k, v))) }
 
-            theorem found_as({ n: Nat }, x, d, q: BitVec(n), h: BitVec::udiv(x, d) == q): answer(q) == answer(BitVec::udiv(x, d)) { mapped(answer, h.symm) }
+            theorem found_as({ n: ℕ }, x, d, q: BitVec(n), h: x.udiv(d) = q): answer(q) = answer(x.udiv(d)) { mapped(answer, h.symm) }
 
             fn by_multiplying(w: Width, c: BitVec(bits(w)), m, k: BitVec(64)) → Option<Found(w, c)> {
                 let narrow <- at_most(bits(w), 32);
-                let inside <- sure(BitVec::unsigned_lt_bit(k, BitVec::ofNat(64)));
+                let inside <- sure(k.unsigned_lt_bit(BitVec::ofNat(64)));
                 let fits <- below(mul(2 ^ bits(w), m.toNat()), 2 ^ 64);
                 let good <- is_good(bits(w), c.toNat(), m.toNat(), k.toNat());
-                Some(Found::mk(multiply(w, m, k), |x, _| (((((shifted_allowed(w, m, k, _), inside.is), ()), ()), ()), found_as(x, c, _, divided(x, c, m, k.toNat(), narrow.is, good.is, fits.is)))))
+                Some(Found::mk(multiply(w, m, k), λ x _ => (((((shifted_allowed(w, m, k, _), inside.is), ()), ()), ()), found_as(x, c, _, divided(x, c, m, k.toNat(), narrow.is, good.is, fits.is)))))
             }
 
             // `m` is `r + 2^n` here, and `k` is `n + j`.
             fn by_adding(w: Width, c: BitVec(bits(w)), m, r, n, j: BitVec(64)) → Option<Found(w, c)> {
                 let narrow <- at_most(bits(w), 32);
-                let first <- sure(BitVec::unsigned_lt_bit(n, BitVec::ofNat(64)));
-                let second <- sure(BitVec::unsigned_lt_bit(j, BitVec::ofNat(64)));
+                let first <- sure(n.unsigned_lt_bit(BitVec::ofNat(64)));
+                let second <- sure(j.unsigned_lt_bit(BitVec::ofNat(64)));
                 let fits <- below(mul(2 ^ bits(w), r.toNat()), 2 ^ 64);
                 let good <- is_good(bits(w), c.toNat(), m.toNat(), bits(w) + j.toNat());
                 let rest <- sure(same(m.toNat(), r.toNat() + 2 ^ bits(w)));
                 let whole <- sure(same(n.toNat(), bits(w)));
-                Some(Found::mk(multiply_add(w, r, n, j), |x, _| (((((((((shifted_allowed(w, r, n, _), first.is), (((), ()), ())), ()), number_allowed(w, j, _)), second.is), ()), ()), ()), found_as(x, c, _, adding_at(x, c, r, n, j, divided_adding(x, c, m, r, _, j.toNat(), narrow.is, good.is, same_sound(_, _, rest.is), fits.is, Refl()), same_sound(_, _, whole.is))))))
+                Some(Found::mk(multiply_add(w, r, n, j), λ x _ => (((((((((shifted_allowed(w, r, n, _), first.is), (((), ()), ())), ()), number_allowed(w, j, _)), second.is), ()), ()), ()), found_as(x, c, _, adding_at(x, c, r, n, j, divided_adding(x, c, m, r, _, j.toNat(), narrow.is, good.is, same_sound(_, _, rest.is), fits.is, Refl()), same_sound(_, _, whole.is))))))
             }
 
             // `2^k / c`, rounded up.
-            fn factor(c, k: Nat) → Nat { div(2 ^ k + sub(c, 1), c) }
+            fn factor(c, k: ℕ) → ℕ { div(2 ^ k + sub(c, 1), c) }
 
             // How many bits `c` has.
-            fn size({ n: Nat }, c: BitVec(n)) → Nat { sub(n, (BitVec::clz(c)).toNat()) }
+            fn size({ n: ℕ }, c: BitVec(n)) → ℕ { sub(n, (c.clz()).toNat()) }
 
             fn or_other<A>(a, b: Option<A>) → Option<A> {
                 match a {
@@ -207,24 +207,24 @@ namespace Native {
             // A smaller factor is enough for some constants, such as 3 and 10. The next one is
             // always enough, and for 32 bits it can be too large for the product.
             fn find(w: Width, c: BitVec(bits(w))) → Option<Found(w, c)> {
-                let n = bits(w);
-                let s = size(c);
-                let k = n + sub(s, 1);
-                let m = factor(c.toNat(), n + s);
+                let n := bits(w);
+                let s := size(c);
+                let k := n + sub(s, 1);
+                let m := factor(c.toNat(), n + s);
                 or_other(by_multiplying(w, c, BitVec::ofNat(factor(c.toNat(), k)), BitVec::ofNat(k)), or_other(by_multiplying(w, c, BitVec::ofNat(m), BitVec::ofNat(n + s)), by_adding(w, c, BitVec::ofNat(m), BitVec::ofNat(sub(m, 2 ^ n)), BitVec::ofNat(n), BitVec::ofNat(s))))
             }
 
             // The rule for a division, given what finds another expression for a constant.
             fn divide(w: Width, find: (c: BitVec(bits(w))) → Option<Found(w, c)>) → Equation {
-                let old = Terms::op(Op::divide(Divide::quotient, w), Nil, quotient_of(w), Terms::none);
-                Equation::mk(Nil, [false, true], sides(w), Op::divide(Divide::quotient, w), quotient_of(w), Effect::reshaped, 0, Terms::none, |k| {
-                    let go: (c: Option<BitVec(bits(w))>) → k.snd.fst == c → Option<Same(sides(w), Ty::word(w), old, 0, Terms::none, k)> = |c| match c {
-                        None => |_| None,
-                        Some(c) => |q| {
+                let old := Terms::op(Op::divide(Divide::quotient, w), [], quotient_of(w), Terms::none);
+                Equation::mk([], [false, true], sides(w), Op::divide(Divide::quotient, w), quotient_of(w), Effect::reshaped, 0, Terms::none, λ k => {
+                    let go: (c: Option<BitVec(bits(w))>) → k.snd.fst = c → Option<Same(sides(w), Ty::word(w), old, 0, Terms::none, k)> := λ c => match c {
+                        None => λ _ => None,
+                        Some(c) => λ q => {
                             let f <- find(c);
-                            Some(Same::mk(f.new, |v, i, _| {
-                                let is: v.snd.fst == c = carry(|o: Option<BitVec(bits(w))>| Agrees(o, v.snd.fst), _, _, q, i.snd.fst);
-                                carry(|d: BitVec(bits(w))| Replaces(old, f.new, (v.fst, (d, v.snd.snd))), _, _, is.symm, |_| f.right(v.fst, v.snd.snd))
+                            Some(Same::mk(f.new, λ v i _ => {
+                                let is: v.snd.fst = c := carry(λ(o: Option<BitVec(bits(w))>) => Agrees(o, v.snd.fst), _, _, q, i.snd.fst);
+                                carry(λ(d: BitVec(bits(w))) => Replaces(old, f.new, (v.fst, (d, v.snd.snd))), _, _, is.symm, λ _ => f.right(v.fst, v.snd.snd))
                             }))
                         }
                     };
@@ -232,7 +232,7 @@ namespace Native {
                 })
             }
 
-            fn rules → Rules() { [divide(Width::w8, find(Width::w8)), divide(Width::w16, find(Width::w16)), divide(Width::w32, find(Width::w32))] }
+            fn rules → Rules { [divide(Width::w8, find(Width::w8)), divide(Width::w16, find(Width::w16)), divide(Width::w32, find(Width::w32))] }
 
             register rule rules;
         }

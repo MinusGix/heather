@@ -21,7 +21,7 @@ import x86::Syntax::General;
 import x86::Syntax::Operand;
 
 namespace Decimal {
-    fn lowDigitCarries → Sem(Bool) { Sem::pure(blt(9, Bits::field((<- Registers::gpr(Gpr::rax)), 0, 4)) || (<- Sem::regs).flags.af) }
+    fn lowDigitCarries → Sem(Bool) { Sem::pure(blt(9, (<- Registers::gpr(Gpr::rax)).field(0, 4)) || (<- Sem::regs).flags.af) }
 }
 
 namespace Adjusted {
@@ -30,15 +30,15 @@ namespace Adjusted {
             sum => Decimal::lowDigitCarries,
             difference => {
                 let low <- Decimal::lowDigitCarries;
-                Sem::pure(low || (<- Sem::showsIf(Choice::aasTestsByte, (! low) && blt(9, Bits::field((<- Registers::gpr(Gpr::rax)), 0, 8)))))
+                Sem::pure(low || (<- Sem::showsIf(Choice::aasTestsByte, (! low) && blt(9, (<- Registers::gpr(Gpr::rax)).field(0, 8)))))
             }
         }
     }
 
     // AX after AAA or AAS, before the upper digit of AL is cleared.
     fn digits(result: Adjusted, carry: Bool) → Sem(Bits(16)) {
-        let x = Adjusted::apply((<- ReadWrite::readGpr(Size::b16, Gpr::rax)), if carry { bv(0x106, 16) } else { bv(0, 16) }, result);
-        let apart = Bits::splice(x, 8, Adjusted::apply((<- ReadWrite::readReg(Reg::high(HighByte::ah))), Bits::ofBool(8, carry), result));
+        let x := Adjusted::apply((<- ReadWrite::readGpr(Size::b16, Gpr::rax)), if carry { bv(0x106, 16) } else { bv(0, 16) }, result);
+        let apart := x.splice(8, Adjusted::apply((<- ReadWrite::readReg(Reg::high(HighByte::ah))), Bits::ofBool(8, carry), result));
         Sem::pure(if (<- Sem::showsIf(Choice::digitsApart, bne(apart, x))) { apart } else { x })
     }
 }
@@ -47,7 +47,7 @@ namespace Decimal {
     // The flags follow the low digit.
     fn setDigits(u: ChipResult, base, high, low: Bits(8)) → Sem(Unit) {
         let old <- ReadWrite::readGpr(Size::b16, Gpr::rax);
-        <- ReadWrite::writeGpr(Size::b16, Gpr::rax, BitVec::append(high, low));
+        <- ReadWrite::writeGpr(Size::b16, Gpr::rax, high.append(low));
         <- Registers::setFlags(Scalar::resultFlags(low));
         Registers::undefine(u, [old, Bits::zext(16, base)], [Flag::cf, Flag::af, Flag::of])
     }

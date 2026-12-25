@@ -12,7 +12,7 @@ fn When::val<T, P>(w: When<T, P>, holds: Squash(P)) → T {
     }
 }
 
-fn When::decision<T, P>(w: When<T, P>) → Or<P, ¬P> {
+fn When::decision<T, P>(w: When<T, P>) → P ∨ ¬P {
     match w {
         Present(_, holds) => Inl(holds),
         Absent(fails) => Inr(fails)
@@ -61,7 +61,7 @@ fn When::and_then<T, U, P, Q>(w: When<T, P>, k: T → P → When<U, Q>, back: Q 
     }
 }
 
-fn When::of_bit<P, T>(d: Decide<P>, f: P → T, bit: Bool) → d.bit == bit → When<T, P> {
+fn When::of_bit<P, T>(d: Decide<P>, f: P → T, bit: Bool) → d.bit = bit → When<T, P> {
     match bit {
         true => λ e => Present(f(decide_true(d, e)), decide_true(d, e)),
         false => λ e => Absent(decide_false(d, e)),
@@ -70,9 +70,9 @@ fn When::of_bit<P, T>(d: Decide<P>, f: P → T, bit: Bool) → d.bit == bit → 
 
 fn When::of<P, T>(d: Decide<P>, f: P → T) → When<T, P> { When::of_bit(d, f, d.bit, Refl()) }
 
-theorem When::of_unfold<P, T>(d: Decide<P>, f: P → T): When::of(d, f) == When::of_bit(d, f, d.bit, Refl()) { Refl() }
+theorem When::of_unfold<P, T>(d: Decide<P>, f: P → T): When::of(d, f) = When::of_bit(d, f, d.bit, Refl()) { Refl() }
 
-theorem When::of_bit_cases<P, T>(d: Decide<P>, f: P → T, M: When<T, P> → Sort, yes: (h: P) → M(Present(f(h), h)), no: (n: ¬P) → M(Absent<T, P>(n)), bit: Bool): (e: d.bit == bit) → M(When::of_bit(d, f, bit, e)) {
+theorem When::of_bit_cases<P, T>(d: Decide<P>, f: P → T, M: When<T, P> → Sort, yes: (h: P) → M(Present(f(h), h)), no: (n: ¬P) → M(Absent<T, P>(n)), bit: Bool): (e: d.bit = bit) → M(When::of_bit(d, f, bit, e)) {
     match bit {
         true => λ e => yes(decide_true(d, e)),
         false => λ e => no(decide_false(d, e)),
@@ -81,88 +81,88 @@ theorem When::of_bit_cases<P, T>(d: Decide<P>, f: P → T, M: When<T, P> → Sor
 
 theorem When::of_cases<P, T>(d: Decide<P>, f: P → T, M: When<T, P> → Sort, yes: (h: P) → M(Present(f(h), h)), no: (n: ¬P) → M(Absent<T, P>(n))): M(When::of(d, f)) { When::of_bit_cases(d, f, M, yes, no, d.bit, Refl()) }
 
-theorem When::val_irrel<T, P>(w: When<T, P>, h1, h2: Squash(P)): When::val(w, h1) == When::val(w, h2) { Refl() }
+theorem When::val_irrel<T, P>(w: When<T, P>, h1, h2: Squash(P)): w.val(h1) = w.val(h2) { Refl() }
 
-theorem When::val_congr<T, P>(w1, w2: When<T, P>, eq: w1 == w2, h1, h2: Squash(P)): When::val(w1, h1) == When::val(w2, h2) { by rw(eq) }
+theorem When::val_congr<T, P>(w1, w2: When<T, P>, eq: w1 = w2, h1, h2: Squash(P)): w1.val(h1) = w2.val(h2) { by rw(eq) }
 
-theorem When::val_present<T, P>(value: T, holds: P, h: Squash(P)): When::val(Present<T, P>(value, holds), h) == value { Refl(value) }
+theorem When::val_present<T, P>(value: T, holds: P, h: Squash(P)): Present<T, P>(value, holds).val(h) = value { Refl(value) }
 
-theorem When::map_val<T, U, P>(w: When<T, P>, f: T → U, h: Squash(P)): When::val(When::map(w, f), h) == f(When::val(w, h)) {
+theorem When::map_val<T, U, P>(w: When<T, P>, f: T → U, h: Squash(P)): w.map(f).val(h) = f(w.val(h)) {
     match w {
         Present(_, _) => Refl(),
         Absent(fails) => false_elim(UnsquashEmpty(squash_map(h, fails))),
     }
 }
 
-theorem When::and_then_present<T, U, P, Q>(value: T, holds: P, k: T → P → When<U, Q>, back: Q → P): When::and_then(Present<T, P>(value, holds), k, back) == k(value, holds) { Refl(k(value, holds)) }
+theorem When::and_then_present<T, U, P, Q>(value: T, holds: P, k: T → P → When<U, Q>, back: Q → P): Present<T, P>(value, holds).and_then(k, back) = k(value, holds) { Refl(k(value, holds)) }
 
-theorem When::and_then_absent<T, U, P, Q>(w: When<T, P>, k: T → P → When<U, Q>, back: Q → P, fails: ¬P): When::is_present(When::and_then(w, k, back)) == false {
+theorem When::and_then_absent<T, U, P, Q>(w: When<T, P>, k: T → P → When<U, Q>, back: Q → P, fails: ¬P): w.and_then(k, back).is_present() = false {
     match w {
         Present(_, holds) => false_elim(fails(holds)),
         Absent(_) => Refl()
     }
 }
 
-theorem When::holds_of_present<T, P>(w: When<T, P>): When::is_present(w) == true → P {
+theorem When::holds_of_present<T, P>(w: When<T, P>): w.is_present() → P {
     match w {
         Present(_, holds) => λ h => holds,
         Absent(_) => λ h => impossible_ft(h)
     }
 }
 
-theorem When::present_of_holds<T, P>(w: When<T, P>, h: P): When::is_present(w) == true {
+theorem When::present_of_holds<T, P>(w: When<T, P>, h: P): w.is_present() {
     match w {
         Present(_, _) => Refl(),
         Absent(fails) => false_elim(fails(h))
     }
 }
 
-theorem When::is_present_iff<T, P>(w: When<T, P>): Iff::<When::is_present(w) == true, P> { ⟨λ e => When::holds_of_present(w, e), λ h => When::present_of_holds(w, h)⟩ }
+theorem When::is_present_iff<T, P>(w: When<T, P>): w.is_present() ↔ P { ⟨λ e => When::holds_of_present(w, e), λ h => When::present_of_holds(w, h)⟩ }
 
-theorem When::option_val<T, P>(w: When<T, P>, h: P): When::option(w) == Some(When::val(w, Squash::mk(h))) {
+theorem When::option_val<T, P>(w: When<T, P>, h: P): w.option() = Some(w.val(Squash::mk(h))) {
     match w {
         Present(_, _) => Refl(),
         Absent(fails) => false_elim(fails(h))
     }
 }
 
-theorem When::option_some_iff<T, P>(w: When<T, P>): Iff::<Exists<T>(λ v => When::option(w) == Some(v)), P> {
+theorem When::option_some_iff<T, P>(w: When<T, P>): (∃ v: T, w.option() = Some(v)) ↔ P {
     match w {
         Present(v, p) => ⟨λ e => p, λ h => ⟨v, Refl(Some(v))⟩⟩,
         Absent(n) => ⟨λ e => Option::none_ne_some(e.witness, e.proof, P), λ h => false_elim(n(h))⟩,
     }
 }
 
-theorem When::option_none<T, P>(w: When<T, P>, fails: ¬P): When::option(w) == None {
+theorem When::option_none<T, P>(w: When<T, P>, fails: ¬P): w.option() = None {
     match w {
         Present(_, holds) => false_elim(fails(holds)),
         Absent(_) => Refl()
     }
 }
 
-theorem When::of_val<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) == f(b), h: P): When::val<T, P>(When::of<P, T>(d, f), Squash::mk(h)) == f(h) { When::of_cases<P, T>(d, f, λ w => When::val(w, Squash::mk(h)) == f(h), λ p => same(p, h), λ n => false_elim(n(h))) }
+theorem When::of_val<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) = f(b), h: P): When::val<T, P>(When::of<P, T>(d, f), Squash::mk(h)) = f(h) { When::of_cases<P, T>(d, f, λ w => w.val(Squash::mk(h)) = f(h), λ p => same(p, h), λ n => false_elim(n(h))) }
 
-theorem When::of_squashed_val<P, T>(d: Decide<P>, f: Squash(P) → T, h: Squash(P)): When::val<T, P>(When::of<P, T>(d, λ p => f(Squash::mk(p))), h) == f(h) { When::of_cases<P, T>(d, λ p => f(Squash::mk(p)), λ w => When::val(w, h) == f(h), λ p => J(|x: Squash(P), q: Squash::mk(p) == x| f(Squash::mk(p)) == f(x), Refl(), squash_unique(Squash::mk(p), h)), λ n => false_elim(UnsquashEmpty(squash_map(h, n)))) }
+theorem When::of_squashed_val<P, T>(d: Decide<P>, f: Squash(P) → T, h: Squash(P)): When::val<T, P>(When::of<P, T>(d, λ p => f(Squash::mk(p))), h) = f(h) { When::of_cases<P, T>(d, λ p => f(Squash::mk(p)), λ w => w.val(h) = f(h), λ p => J(λ(x: Squash(P), q: Squash::mk(p) = x) => f(Squash::mk(p)) = f(x), Refl(), squash_unique(Squash::mk(p), h)), λ n => false_elim(UnsquashEmpty(squash_map(h, n)))) }
 
-theorem When::of_option<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) == f(b), h: P): When::option(When::of<P, T>(d, f)) == Some(f(h)) { When::of_cases<P, T>(d, f, λ w => When::option(w) == Some(f(h)), λ p => J(|y: T, q: f(p) == y| Some(f(p)) == Some(y), Refl(), same(p, h)), λ n => false_elim(n(h))) }
+theorem When::of_option<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) = f(b), h: P): When::of<P, T>(d, f).option() = Some(f(h)) { When::of_cases<P, T>(d, f, λ w => w.option() = Some(f(h)), λ p => J(λ(y: T, q: f(p) = y) => Some(f(p)) = Some(y), Refl(), same(p, h)), λ n => false_elim(n(h))) }
 
-theorem When::of_option_none<P, T>(d: Decide<P>, f: P → T, fails: ¬P): When::option(When::of<P, T>(d, f)) == None { When::option_none(When::of<P, T>(d, f), fails) }
+theorem When::of_option_none<P, T>(d: Decide<P>, f: P → T, fails: ¬P): When::of<P, T>(d, f).option() = None { When::option_none(When::of<P, T>(d, f), fails) }
 
-fn When::from_option<T>(o: Option<T>) → When<T, Option::IsSome(o)> {
+fn When::from_option<T>(o: Option<T>) → When<T, o.IsSome()> {
     match o {
         Some(v) => Present(v, Triv),
-        None => Absent<T, Empty>(|h: Empty| h)
+        None => Absent<T, Empty>(λ(h: Empty) => h)
     }
 }
 
-theorem When::from_option_val_some<T>(o: Option<T>, v: T, eq: o == Some(v), h: Squash(Option::IsSome(o))): When::val(When::from_option(o), h) == v { eq_subst_l<Option<T>>(|x: Option<T>| (p: Squash(Option::IsSome(x))) → When::val(When::from_option(x), p) == v, eq, λ p => Refl(v), h) }
+theorem When::from_option_val_some<T>(o: Option<T>, v: T, eq: o = Some(v), h: Squash(o.IsSome())): When::from_option(o).val(h) = v { eq_subst_l<Option<T>>(λ(x: Option<T>) => (p: Squash(x.IsSome())) → When::from_option(x).val(p) = v, eq, λ p => Refl(v), h) }
 
-theorem When::from_option_val_eq<T>(a, b: Option<T>, eq: a == b, ha: Squash(Option::IsSome(a)), hb: Squash(Option::IsSome(b))): When::val(When::from_option(a), ha) == When::val(When::from_option(b), hb) { J(|x: Option<T>, q: a == x| (p: Squash(Option::IsSome(x))) → When::val(When::from_option(a), ha) == When::val(When::from_option(x), p), λ p => Refl(), eq)(hb) }
+theorem When::from_option_val_eq<T>(a, b: Option<T>, eq: a = b, ha: Squash(a.IsSome()), hb: Squash(b.IsSome())): When::from_option(a).val(ha) = When::from_option(b).val(hb) { J(λ(x: Option<T>, q: a = x) => (p: Squash(x.IsSome())) → When::from_option(a).val(ha) = When::from_option(x).val(p), λ p => Refl(), eq)(hb) }
 
-theorem When::restate_val<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q): (h: Squash(Q)) → When::val(When::restate<T, P, Q>(w, to, from), h) == When::val(w, squash_map(h, to)) {
+theorem When::restate_val<T, P, Q>(w: When<T, P>, to: Q → P, from: P → Q): (h: Squash(Q)) → When::restate<T, P, Q>(w, to, from).val(h) = w.val(squash_map(h, to)) {
     match w {
         Present(v, p) => λ h => Refl(v),
-        Absent(n) => λ h => false_elim(UnsquashEmpty(squash_map(h, |q: Q| n(to(q))))),
+        Absent(n) => λ h => false_elim(UnsquashEmpty(squash_map(h, λ(q: Q) => n(to(q))))),
     }
 }
 

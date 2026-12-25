@@ -17,16 +17,16 @@ fn rewrite_family(env: ElabEnv, target, x: Expr) → Expr {
 
 fn rewrite_steps(env: ElabEnv, s: LocalScope, steps: List<STerm>, target: Expr, go: TermStep) → Option<Expr> {
     match steps generalizing (target) {
-        Nil => goal_refl(env, Some(target)),
-        Cons(a, _) with (next) => match go(s, a, None) {
+        [] => goal_refl(env, Some(target)),
+        [a, .._] with (next) => match go(s, a, None) {
             None => None,
             Some(p) => match term_type(env, s, p) {
                 Some(EId(t, x, y)) => {
-                    let family_body = rewrite_family(env, target, x);
-                    let path = EId(shift(t, 1, 0), shift(x, 1, 0), Var(0));
-                    let motive = Lam(t, Lam(path, Pi(shift(family_body, 1, 0), shift(target, 3, 0))));
-                    let back = EJ(motive, Lam(target, Var(0)), p);
-                    Option::map(next(subst(family_body, y)), |proof: Expr| App(back, proof))
+                    let family_body := rewrite_family(env, target, x);
+                    let path := EId(shift(t, 1, 0), shift(x, 1, 0), Var(0));
+                    let motive := Lam(t, Lam(path, Pi(shift(family_body, 1, 0), shift(target, 3, 0))));
+                    let back := EJ(motive, Lam(target, Var(0)), p);
+                    next(subst(family_body, y)).map(λ(proof: Expr) => App(back, proof))
                 },
                 _ => None,
             },
@@ -35,7 +35,7 @@ fn rewrite_steps(env: ElabEnv, s: LocalScope, steps: List<STerm>, target: Expr, 
 }
 
 fn elab_rewrite(env: ElabEnv, s: LocalScope, tac: STerm, goal: Option<Expr>, go: TermStep) → Option<Expr> {
-    match call_spine(tac, Nil) {
+    match call_spine(tac, []) {
         CallOf(SName(n), args) => match both(textEq(n, [114, 119]), non_empty(args)) {
             false => None,
             true => match goal {

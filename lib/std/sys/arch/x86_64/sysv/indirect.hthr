@@ -10,23 +10,23 @@ import std::data::list::list;
 // itself may contain a result, so the extended adapter saves RBX.
 inductive Scatter {
     Compact(four: Bool),
-    Extended(tail: Nat)
+    Extended(tail: ℕ)
 }
 
-fn scatter_plan(outputs: Nat) → Scatter { Bool::select(Bool::or(same(outputs, 3), same(outputs, 4)), Compact(same(outputs, 4)), Extended(sub(outputs, 1))) }
+fn scatter_plan(outputs: ℕ) → Scatter { (same(outputs, 3) || same(outputs, 4)).select(Compact(same(outputs, 4)), Extended(sub(outputs, 1))) }
 
 fn Scatter::registers(plan: Scatter) → List<Gpr> {
     match plan {
-        Compact(four) => Bool::select(four, [Rdx, Rcx, Rsi], [Rdx, Rcx]),
+        Compact(four) => four.select([Rdx, Rcx, Rsi], [Rdx, Rcx]),
         Extended(n) => answer_registers().take(n),
     }
 }
 
-fn Scatter::count(plan: Scatter) → Nat { Succ(Scatter::registers(plan).len()) }
+fn Scatter::count(plan: Scatter) → ℕ { Succ(plan.registers().len()) }
 
-fn Scatter::capacity(plan: Scatter) → Nat { mul(8, Scatter::count(plan)) }
+fn Scatter::capacity(plan: Scatter) → ℕ { mul(8, plan.count()) }
 
-fn Scatter::words(plan: Scatter, g: Gprs) → List<BitVec(64)> { Cons(g.rax, scalar_regs(Scatter::registers(plan), g)) }
+fn Scatter::words(plan: Scatter, g: Gprs) → List<BitVec(64)> { [g.rax, ..scalar_regs(plan.registers(), g)] }
 
 fn Scatter::bytes(plan: Scatter) → List<BitVec(8)> {
     match plan {
@@ -35,19 +35,19 @@ fn Scatter::bytes(plan: Scatter) → List<BitVec(8)> {
     }
 }
 
-theorem Scatter::words_len(plan: Scatter, g: Gprs): Scatter::words(plan, g).len() == Scatter::count(plan) { next_eq(scalar_len(Scatter::registers(plan), g)) }
+theorem Scatter::words_len(plan: Scatter, g: Gprs): plan.words(g).len() = plan.count() { next_eq(scalar_len(plan.registers(), g)) }
 
-theorem scatter_taken(rs: List<Gpr>): (n: Nat) → rs.take(n).len() <= rs.len() {
+theorem scatter_taken(rs: List<Gpr>): (n: ℕ) → rs.take(n).len() <= rs.len() {
     match rs {
-        Nil => λ n => le_refl(0),
-        Cons(r, t) with (ih) => λ n => match n {
-            Zero => nonneg(Succ(t.len())),
-            Succ(k) => nat_lift_le(t.take(k).len(), t.len(), ih(k)),
+        [] => λ n => le_refl(0),
+        [r, ..t] with (ih) => λ n => match n {
+            0 => nonneg(Succ(t.len())),
+            k + 1 => nat_lift_le(t.take(k).len(), t.len(), ih(k)),
         },
     }
 }
 
-theorem Scatter::max(plan: Scatter): Scatter::count(plan) <= 9 {
+theorem Scatter::max(plan: Scatter): plan.count() <= 9 {
     match plan {
         Compact(four) => match four {
             false => nat_lift_le(2, 8, nat_lift_le(1, 7, nat_lift_le(0, 6, nonneg(6)))),

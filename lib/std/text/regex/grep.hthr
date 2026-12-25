@@ -12,10 +12,10 @@ theorem Regex::grep_iff(r: Regex, text, line: Text): line ∈ r.grep(text) ↔ l
 // # How many there are
 // `grep -c`, with a table for the pattern.
 fn count_lines(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut from: u64 = 0;
-    let mut count: u64 = 0;
+    let mut from: u64 := 0;
+    let mut count: u64 := 0;
     while from < n {
-        let stop = find_line(class, next, start, xs, n, from, fits);
+        let stop := find_line(class, next, start, xs, n, from, fits);
         if from < stop && stop <= n {
             from := stop;
             count := count + 1;
@@ -158,7 +158,7 @@ namespace Regex {
         });
         rw(has_table) in has;
         rw(table);
-        match found: r.found_table() generalizing (has) {
+        match found: r.found_table() {
             None => by ground(has),
             Some(t) => {
                 r.in_line().search().table_is([None, Some(r.in_line().start)], line, r.line_kinds, λ s m => match m {

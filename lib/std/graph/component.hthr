@@ -124,16 +124,16 @@ namespace Graph<V: Compare> {
 
     theorem reaches_condensed(g: Graph<V>, a, b: V): Reaches(g.condensed(), g.root(a), g.root(b)) ↔ Reaches(g, a, b) {
         have down: (∀ via: List<V>, ∀ r, t: V, Path(g.condensed(), r, via, t) → Reaches(g, r, t)) := λ via => match via {
-            Nil => λ r t p => ⟨Nil, p⟩,
-            Cons(x, _) with (ih) => λ r t p => Reaches::trans(g.edge_condensed(r, x, p.left), ih(x, t, p.right))
+            [] => λ r t p => ⟨[], p⟩,
+            [x, .._] with (ih) => λ r t p => Reaches::trans(g.edge_condensed(r, x, p.left), ih(x, t, p.right))
         };
         have up: (∀ via: List<V>, ∀ a: V, Path(g, a, via, b) → Reaches(g.condensed(), g.root(a), g.root(b))) := λ via => match via {
-            Nil => λ a p => {
+            [] => λ a p => {
                 have same: a = b := p;
                 rw(same);
                 Reaches::refl(g.condensed(), g.root(b))
             },
-            Cons(x, _) with (ih) => λ a p => Reaches::trans(g.to_condensed(p.left), ih(x, p.right))
+            [x, .._] with (ih) => λ a p => Reaches::trans(g.to_condensed(p.left), ih(x, p.right))
         };
         ⟨λ h => {
             let ⟨via, p⟩ := h;

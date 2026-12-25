@@ -19,19 +19,19 @@ import x86::Std::List::{ List::filter };
 
 namespace FloatLane {
     // The number nearest to `a / b`.
-    fn nearest(t: FloatFormat, negative: Bool, a, b: Nat) → Bits(FloatFormat::width(t)) { Ieee::round(t, Mxcsr::initial, negative, a * Ieee::one(t), b).value }
+    fn nearest(t: FloatFormat, negative: Bool, a, b: ℕ) → Bits(t.width()) { Ieee::round(t, Mxcsr::initial, negative, a * Ieee::one(t), b).value }
 }
 
 namespace RoundGrid {
-    fn control(g: RoundGrid, c: Mxcsr) → Mxcsr { c with { mode = Option::getD(g.mode, c.mode) } }
+    fn control(g: RoundGrid, c: Mxcsr) → Mxcsr { c with { mode = g.mode.getD(c.mode) } }
 
-    fn step(g: RoundGrid, t: FloatFormat) → Nat { Ieee::one(t) / pow(2, Bits::toNat(g.places)) }
+    fn step(g: RoundGrid, t: FloatFormat) → ℕ { Ieee::one(t) / pow(2, g.places.toNat()) }
 }
 
 namespace Inexact {
     fn ignored(x: Inexact) → List<FloatException> {
         match x {
-            reported => Nil,
+            reported => [],
             suppressed => [FloatException::inexact]
         }
     }
@@ -39,21 +39,21 @@ namespace Inexact {
 
 namespace FloatLane {
     // Only half precision has a denormal on the grid, so only it can underflow.
-    fn roundToGrid(t: FloatFormat, c: Mxcsr, step: Nat, x: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) {
-        let before = Ieee::unpack(t, c, x);
+    fn roundToGrid(t: FloatFormat, c: Mxcsr, step: ℕ, x: Bits(t.width())) → FloatResult(t.width()) {
+        let before := Ieee::unpack(t, c, x);
         {
-            let after = Ieee::roundToMultiple(c.mode, step, before);
+            let after := Ieee::roundToMultiple(c.mode, step, before);
             {
-                let lost = (! Ieee::isNan(before)) && bne(Ieee::compare(before, after), FloatOrder::equal);
+                let lost := (! Ieee::isNan(before)) && bne(Ieee::compare(before, after), FloatOrder::equal);
                 {
-                    let r = Ieee::operate(t, c, [x], Ieee::exactly(after));
+                    let r := Ieee::operate(t, c, [x], Ieee::exactly(after));
                     FloatResult(value = r.value, raised = (r.raised ++ Ieee::raisedIf(lost && Ieee::subnormal(t, after), FloatException::underflow)) ++ Ieee::raisedIf(lost, FloatException::inexact))
                 }
             }
         }
     }
 
-    fn remainderOnGrid(mode: RoundMode, step: Nat, v: FloatValue) → ExactResult {
+    fn remainderOnGrid(mode: RoundMode, step: ℕ, v: FloatValue) → ExactResult {
         match v {
             infinity(_) => ExactResult::ratio(false, 0, 1),
             _ => Ieee::sub(mode, v, Ieee::roundToMultiple(mode, step, v))
@@ -70,12 +70,12 @@ namespace FloatLane {
 
 namespace Interval {
     // Is the significand of `u` units, in [1, 2), halved to lie in the interval?
-    fn halves(t: FloatFormat, u: Nat, z: Interval) → Bool {
+    fn halves(t: FloatFormat, u: ℕ, z: Interval) → Bool {
         match z {
             oneToTwo => false,
-            halfToTwo => beq((Nat::log2(u) + Nat::log2(Ieee::one(t))) % 2, 1),
+            halfToTwo => beq((u.log2() + Ieee::one(t).log2()) % 2, 1),
             halfToOne => true,
-            aroundOne => ble(3 * pow(2, Nat::log2(u)), 2 * u)
+            aroundOne => ble(3 * pow(2, u.log2()), 2 * u)
         }
     }
 }
@@ -102,7 +102,7 @@ namespace FloatLane {
     fn significandOf(t: FloatFormat, interval: Interval, sign: SignKept, negatives: Negatives, v: FloatValue) → ExactResult {
         match v {
             finite(s, u) => {
-                let shift = if Interval::halves(t, u, interval) { Nat::log2(u) + 1 } else { Nat::log2(u) };
+                let shift := if Interval::halves(t, u, interval) { u.log2() + 1 } else { u.log2() };
                 if beq(u, 0) { ExactResult::ratio(SignKept::apply(s, sign), Ieee::one(t), 1) } else if Negatives::rejects(s, negatives) { ExactResult::invalid } else { ExactResult::ratio(SignKept::apply(s, sign), u * Ieee::one(t), pow(2, shift)) }
             },
             infinity(s) => if Negatives::rejects(s, negatives) { ExactResult::invalid } else { ExactResult::ratio(SignKept::apply(s, sign), Ieee::one(t), 1) },
@@ -112,10 +112,10 @@ namespace FloatLane {
 }
 
 namespace FloatUnaryOp {
-    fn apply(t: FloatFormat, c: Mxcsr, x: Bits(FloatFormat::width(t)), u: FloatUnaryOp) → FloatResult(FloatFormat::width(t)) {
+    fn apply(t: FloatFormat, c: Mxcsr, x: Bits(t.width()), u: FloatUnaryOp) → FloatResult(t.width()) {
         match u {
-            round(g) => FloatResult::without(FloatLane::roundToGrid(t, RoundGrid::control(g, c), RoundGrid::step(g, t), x), Cons(FloatException::denormal, Inexact::ignored(g.inexact))),
-            reduce(g) => FloatResult::without(Ieee::unary(t, RoundGrid::control(g, c), FloatLane::remainderOnGrid(RoundGrid::control(g, c).mode, RoundGrid::step(g, t)), x), Cons(FloatException::denormal, Cons(FloatException::underflow, Inexact::ignored(g.inexact)))),
+            round(g) => FloatLane::roundToGrid(t, g.control(c), g.step(t), x).without([FloatException::denormal, ..g.inexact.ignored()]),
+            reduce(g) => Ieee::unary(t, g.control(c), FloatLane::remainderOnGrid(g.control(c).mode, g.step(t)), x).without([FloatException::denormal, FloatException::underflow, ..g.inexact.ignored()]),
             getexp => Ieee::unary(t, c, FloatLane::exponentOf(t), x),
             getmant(interval, sign, negatives) => Ieee::unary(t, c, FloatLane::significandOf(t, interval, sign, negatives), x)
         }
@@ -127,7 +127,7 @@ namespace FloatLane {
     fn timesPower(t: FloatFormat, a, z: FloatValue) → ExactResult {
         match z {
             finite(s, v) => {
-                let power = pow(2, min(Ieee::roundDiv(RoundMode::down, s, v, Ieee::one(t)), pow(2, t.exponent) + t.fraction));
+                let power := pow(2, min(Ieee::roundDiv(RoundMode::down, s, v, Ieee::one(t)), pow(2, t.exponent) + t.fraction));
                 if s { Ieee::scale(1, power, Ieee::exactly(a)) } else { Ieee::scale(power, 1, Ieee::exactly(a)) }
             },
             infinity(false) => Ieee::mul(t, a, FloatValue::infinity(false)),
@@ -136,30 +136,30 @@ namespace FloatLane {
     }
 
     // An infinite power overrides a quiet NaN, and a denormal power is not reported.
-    fn scaleByPower_match(t: FloatFormat, c: Mxcsr, x, y: Bits(FloatFormat::width(t)), a, b: FloatValue) → FloatResult(FloatFormat::width(t)) {
+    fn scaleByPower_match(t: FloatFormat, c: Mxcsr, x, y: Bits(t.width()), a, b: FloatValue) → FloatResult(t.width()) {
         match (a, b) {
-            (nan(false), infinity(s)) => FloatResult(value = Ieee::pack(t, false, if s { 0 } else { Ieee::infinityCode(t) }), raised = Nil),
+            (nan(false), infinity(s)) => FloatResult(value = Ieee::pack(t, false, if s { 0 } else { Ieee::infinityCode(t) }), raised = []),
             (_, nan(_)) => Ieee::operate(t, c, [x, y], ExactResult::invalid),
             (_, _) => Ieee::operate(t, c, [x], timesPower(t, a, b))
         }
     }
 
-    fn scaleByPower(t: FloatFormat, c: Mxcsr, x, y: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) { scaleByPower_match(t, c, x, y, Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) }
+    fn scaleByPower(t: FloatFormat, c: Mxcsr, x, y: Bits(t.width())) → FloatResult(t.width()) { scaleByPower_match(t, c, x, y, Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) }
 }
 
 namespace RangeOp {
     // A total order on numbers. Ties of value or of magnitude put the negative one first.
-    fn rank({ n: Nat }, x: Bits(n), y: RangeOp) → Nat {
+    fn rank({ n: ℕ }, x: Bits(n), y: RangeOp) → ℕ {
         match y {
-            min => Bits::toNat(if Bits::msb(x) { BitVec::complement(x) } else { Bits::setBit(x, n - 1, true) }),
-            max => Bits::toNat(if Bits::msb(x) { BitVec::complement(x) } else { Bits::setBit(x, n - 1, true) }),
-            minAbs => (2 * Bits::field(x, 0, n - 1)) + (if Bits::msb(x) { 0 } else { 1 }),
-            maxAbs => (2 * Bits::field(x, 0, n - 1)) + (if Bits::msb(x) { 0 } else { 1 })
+            min => Bits::toNat(if x.msb() { x.complement() } else { x.setBit(n - 1, true) }),
+            max => Bits::toNat(if x.msb() { x.complement() } else { x.setBit(n - 1, true) }),
+            minAbs => (2 * x.field(0, n - 1)) + (if x.msb() { 0 } else { 1 }),
+            maxAbs => (2 * x.field(0, n - 1)) + (if x.msb() { 0 } else { 1 })
         }
     }
 
-    fn select({ n: Nat }, op: RangeOp, x, y: Bits(n)) → Bits(n) {
-        let ordered = ble(rank(x, op), rank(y, op));
+    fn select({ n: ℕ }, op: RangeOp, x, y: Bits(n)) → Bits(n) {
+        let ordered := ble(rank(x, op), rank(y, op));
         match op {
             min => if ordered { x } else { y },
             minAbs => if ordered { x } else { y },
@@ -170,34 +170,34 @@ namespace RangeOp {
 }
 
 namespace RangeSign {
-    fn apply({ n: Nat }, first, chosen: Bits(n), z: RangeSign) → Bits(n) {
+    fn apply({ n: ℕ }, first, chosen: Bits(n), z: RangeSign) → Bits(n) {
         match z {
-            left => Bits::setBit(chosen, n - 1, Bits::msb(first)),
+            left => chosen.setBit(n - 1, first.msb()),
             selected => chosen,
-            positive => Bits::setBit(chosen, n - 1, false),
-            negative => Bits::setBit(chosen, n - 1, true)
+            positive => chosen.setBit(n - 1, false),
+            negative => chosen.setBit(n - 1, true)
         }
     }
 }
 
 namespace FloatLane {
     // A quiet NaN loses to a number.
-    fn selectInRange_match(t: FloatFormat, c: Mxcsr, op: RangeOp, sign: RangeSign, x, y: Bits(FloatFormat::width(t)), a, b: FloatValue) → FloatResult(FloatFormat::width(t)) {
+    fn selectInRange_match(t: FloatFormat, c: Mxcsr, op: RangeOp, sign: RangeSign, x, y: Bits(t.width()), a, b: FloatValue) → FloatResult(t.width()) {
         match (a, b) {
             (nan(true), _) => FloatResult(value = Ieee::quiet(t, x), raised = [FloatException::invalid]),
             (_, nan(true)) => FloatResult(value = Ieee::quiet(t, y), raised = [FloatException::invalid]),
-            (_, nan(false)) => FloatResult(value = RangeSign::apply(x, Ieee::asRead(t, c, x), sign), raised = Nil),
-            (nan(false), _) => FloatResult(value = RangeSign::apply(x, Ieee::asRead(t, c, y), sign), raised = Nil),
-            (_, _) => FloatResult(value = RangeSign::apply(x, RangeOp::select(op, Ieee::asRead(t, c, x), Ieee::asRead(t, c, y)), sign), raised = Ieee::raisedIf(Ieee::subnormal(t, a) || Ieee::subnormal(t, b), FloatException::denormal))
+            (_, nan(false)) => FloatResult(value = RangeSign::apply(x, Ieee::asRead(t, c, x), sign), raised = []),
+            (nan(false), _) => FloatResult(value = RangeSign::apply(x, Ieee::asRead(t, c, y), sign), raised = []),
+            (_, _) => FloatResult(value = RangeSign::apply(x, op.select(Ieee::asRead(t, c, x), Ieee::asRead(t, c, y)), sign), raised = Ieee::raisedIf(Ieee::subnormal(t, a) || Ieee::subnormal(t, b), FloatException::denormal))
         }
     }
 
-    fn selectInRange(t: FloatFormat, c: Mxcsr, op: RangeOp, sign: RangeSign, x, y: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) { selectInRange_match(t, c, op, sign, x, y, Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) }
+    fn selectInRange(t: FloatFormat, c: Mxcsr, op: RangeOp, sign: RangeSign, x, y: Bits(t.width())) → FloatResult(t.width()) { selectInRange_match(t, c, op, sign, x, y, Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) }
 }
 
 namespace NanRule {
     // The operands that compete: a NaN that loses is replaced by the number.
-    fn replace(t: FloatFormat, c: Mxcsr, x, other: Bits(FloatFormat::width(t)), v: NanRule) → Bits(FloatFormat::width(t)) {
+    fn replace(t: FloatFormat, c: Mxcsr, x, other: Bits(t.width()), v: NanRule) → Bits(t.width()) {
         match v {
             nan => x,
             number => if Ieee::isNan(Ieee::unpack(t, c, x)) && (! Ieee::isNan(Ieee::unpack(t, c, other))) { other } else { x }
@@ -207,47 +207,47 @@ namespace NanRule {
 
 namespace FloatLane {
     // A signaling NaN wins over a quiet one, and a NaN keeps its sign. AVX10.2 11.2.
-    fn minOrMaxNumber_match(t: FloatFormat, c: Mxcsr, op: RangeOp, sign: RangeSign, x, y: Bits(FloatFormat::width(t)), x', y': FloatValue) → Bits(FloatFormat::width(t)) {
+    fn minOrMaxNumber_match(t: FloatFormat, c: Mxcsr, op: RangeOp, sign: RangeSign, x, y: Bits(t.width()), x', y': FloatValue) → Bits(t.width()) {
         match (x', y') {
             (nan(false), nan(true)) => Ieee::quiet(t, y),
             (nan(_), _) => Ieee::quiet(t, x),
             (_, nan(_)) => Ieee::quiet(t, y),
-            (_, _) => RangeSign::apply(x, RangeOp::select(op, Ieee::asRead(t, c, x), Ieee::asRead(t, c, y)), sign)
+            (_, _) => RangeSign::apply(x, op.select(Ieee::asRead(t, c, x), Ieee::asRead(t, c, y)), sign)
         }
     }
 
-    fn minOrMaxNumber(t: FloatFormat, c: Mxcsr, op: RangeOp, sign: RangeSign, x, y: Bits(FloatFormat::width(t))) → Bits(FloatFormat::width(t)) { minOrMaxNumber_match(t, c, op, sign, x, y, Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) }
+    fn minOrMaxNumber(t: FloatFormat, c: Mxcsr, op: RangeOp, sign: RangeSign, x, y: Bits(t.width())) → Bits(t.width()) { minOrMaxNumber_match(t, c, op, sign, x, y, Ieee::unpack(t, c, x), Ieee::unpack(t, c, y)) }
 
     // The position of a number's entry in the table, and the exception each bit of the constant
     // enables for it.
-    fn fixupClass(t: FloatFormat, y: FloatValue) → Pair<Nat, List<Pair<Nat, FloatException>>> {
+    fn fixupClass(t: FloatFormat, y: FloatValue) → ℕ × List<ℕ × FloatException> {
         match y {
-            nan(false) => (0, Nil),
+            nan(false) => (0, []),
             nan(true) => (1, [(4, invalid)]),
             infinity(true) => (4, [(5, invalid)]),
             infinity(false) => (5, [(7, invalid)]),
-            finite(s, u) => if beq(u, 0) { (2, [(0, FloatException::zeroDivide), (1, invalid)]) } else if s { (6, [(6, invalid)]) } else if beq(u, Ieee::one(t)) { (3, [(2, FloatException::zeroDivide), (3, invalid)]) } else { (7, Nil) }
+            finite(s, u) => if beq(u, 0) { (2, [(0, FloatException::zeroDivide), (1, invalid)]) } else if s { (6, [(6, invalid)]) } else if beq(u, Ieee::one(t)) { (3, [(2, FloatException::zeroDivide), (3, invalid)]) } else { (7, []) }
         }
     }
 
     // The results an entry can name. The long ratio is π/2.
-    fn fixupResults(t: FloatFormat, old, x: Bits(FloatFormat::width(t))) → List<Bits(FloatFormat::width(t))> {
-        let infinity = Ieee::infinityCode(t);
-        [old, x, Ieee::quiet(t, x | Ieee::pack(t, false, infinity)), Ieee::defaultNan(t), Ieee::pack(t, true, infinity), Ieee::pack(t, false, infinity), Ieee::pack(t, Bits::msb(x), infinity), Ieee::pack(t, true, 0), Ieee::pack(t, false, 0), nearest(t, true, 1, 1), nearest(t, false, 1, 1), nearest(t, false, 1, 2), nearest(t, false, 90, 1), nearest(t, false, 157079632679489661923, pow(10, 20)), Ieee::pack(t, false, infinity - 1), Ieee::pack(t, true, infinity - 1)]
+    fn fixupResults(t: FloatFormat, old, x: Bits(t.width())) → List<Bits(t.width())> {
+        let infinity := Ieee::infinityCode(t);
+        [old, x, Ieee::quiet(t, x | Ieee::pack(t, false, infinity)), Ieee::defaultNan(t), Ieee::pack(t, true, infinity), Ieee::pack(t, false, infinity), Ieee::pack(t, x.msb(), infinity), Ieee::pack(t, true, 0), Ieee::pack(t, false, 0), nearest(t, true, 1, 1), nearest(t, false, 1, 1), nearest(t, false, 1, 2), nearest(t, false, 90, 1), nearest(t, false, 157079632679489661923, pow(10, 20)), Ieee::pack(t, false, infinity - 1), Ieee::pack(t, true, infinity - 1)]
     }
 
-    fn fixUp(t: FloatFormat, c: Mxcsr, raises: Byte, old, x, table: Bits(FloatFormat::width(t))) → FloatResult(FloatFormat::width(t)) {
-        let entry = fixupClass(t, Ieee::unpack(t, c, x));
-        FloatResult(value = List::getD(fixupResults(t, old, Ieee::asRead(t, c, x)), Bits::field(table, 4 * entry.fst, 4), old), raised = List::map(|e| e.snd, List::filter(|e| Bits::bit(raises, e.fst), entry.snd)))
+    fn fixUp(t: FloatFormat, c: Mxcsr, raises: Byte, old, x, table: Bits(t.width())) → FloatResult(t.width()) {
+        let entry := fixupClass(t, Ieee::unpack(t, c, x));
+        FloatResult(value = fixupResults(t, old, Ieee::asRead(t, c, x)).getD(table.field(4 * entry.fst, 4), old), raised = List::map(λ e => e.snd, List::filter(λ e => raises.bit(e.fst), entry.snd)))
     }
 }
 
 namespace FloatBinaryOp {
-    fn apply(t: FloatFormat, c: Mxcsr, old, x, y: Bits(FloatFormat::width(t)), w: FloatBinaryOp) → FloatResult(FloatFormat::width(t)) {
+    fn apply(t: FloatFormat, c: Mxcsr, old, x, y: Bits(t.width()), w: FloatBinaryOp) → FloatResult(t.width()) {
         match w {
             scalef => FloatLane::scaleByPower(t, c, x, y),
             range(op, sign) => FloatLane::selectInRange(t, c, op, sign, x, y),
-            minmax(op, sign, rule) => FloatResult(value = FloatLane::minOrMaxNumber(t, c, op, sign, NanRule::replace(t, c, x, y, rule), NanRule::replace(t, c, y, x, rule)), raised = CompareKind::raises(CompareKind::quiet, t, Ieee::unpack(t, c, x), Ieee::unpack(t, c, y))),
+            minmax(op, sign, rule) => FloatResult(value = FloatLane::minOrMaxNumber(t, c, op, sign, NanRule::replace(t, c, x, y, rule), NanRule::replace(t, c, y, x, rule)), raised = CompareKind::quiet.raises(t, Ieee::unpack(t, c, x), Ieee::unpack(t, c, y))),
             fixupimm(raises) => FloatLane::fixUp(t, c, raises, old, x, y)
         }
     }
@@ -257,9 +257,9 @@ namespace FloatLane {
     // Is the number in one of the classes? SDM 2C VFPCLASSPD.
     fn inClasses(t: FloatFormat, classes: Byte, z: FloatValue) → Bool {
         match z {
-            nan(signaling) => Bits::bit(classes, if signaling { 7 } else { 0 }),
-            infinity(s) => Bits::bit(classes, if s { 4 } else { 3 }),
-            finite(s, u) => if beq(u, 0) { Bits::bit(classes, if s { 2 } else { 1 }) } else { (blt(u, Ieee::smallestNormal(t)) && Bits::bit(classes, 5)) || (s && Bits::bit(classes, 6)) }
+            nan(signaling) => classes.bit(if signaling { 7 } else { 0 }),
+            infinity(s) => classes.bit(if s { 4 } else { 3 }),
+            finite(s, u) => if beq(u, 0) { classes.bit(if s { 2 } else { 1 }) } else { (blt(u, Ieee::smallestNormal(t)) && classes.bit(5)) || (s && classes.bit(6)) }
         }
     }
 }

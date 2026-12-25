@@ -10,7 +10,7 @@ import x86::Std::BitVec;
 import x86::Std::Nat;
 
 // Field values, by the number that VMREAD and VMWRITE take.
-fn VmcsFields → Sort { List<Pair<Nat, Bits(64)>> }
+fn VmcsFields → Sort { List<ℕ × Bits(64)> }
 
 record Vmcs {
     fields: VmcsFields,
@@ -23,11 +23,11 @@ fn VmcsImage → Sort { Bits(32704) }
 // What is fixed about a processor's VMX.
 record VmxSupport {
     // The MSRs from 480H to 493H.
-    capability: (index: Nat) → Bits(64),
+    capability: (index: ℕ) → Bits(64),
     // The bits of a field that are stored. A field with none does not exist.
-    kept: (field: Nat) → Bits(64),
+    kept: (field: ℕ) → Bits(64),
     // Other numbers that VMREAD and VMWRITE accept. Intel erratum SPR153.
-    undocumented: (field: Nat) → Bool,
+    undocumented: (field: ℕ) → Bool,
     // The layout of a VMCS in memory, which is not documented. An image that VMCLEAR could not
     // have left reads as launched. SDM 3C 27.2 and 27.11.3.
     read: VmcsImage → Vmcs,
@@ -36,5 +36,5 @@ record VmxSupport {
 }
 
 namespace VmxSupport {
-    fn absent → VmxSupport { VmxSupport(capability = |_| bv(0, 64), kept = |_| bv(0, 64), undocumented = |_| false, read = |_| Vmcs(fields = Nil, launched = true), write = |_, old| old) }
+    fn absent → VmxSupport { VmxSupport(capability = λ _ => bv(0, 64), kept = λ _ => bv(0, 64), undocumented = λ _ => false, read = λ _ => Vmcs(fields = [], launched = true), write = λ _ old => old) }
 }

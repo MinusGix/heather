@@ -75,7 +75,7 @@ theorem goes_before(i, k: ℕ, h: i < k): belongs_at(k)(i) = true { leb_true(_, 
 theorem goes_after(i, k: ℕ, h: k <= i): belongs_at(k)(i) = false { leb_false(_, _, by omega) }
 
 // What holds after a question and its answer.
-theorem next_question(i: ℕ, then: Bool → Method<ℕ, Bool, ℕ>, k, q: ℕ, answer: Bool, is: belongs_at(k)(i) = answer, h: Method::result(Method::ask(i, then), belongs_at(k)) = k ∧ Method::questions(Method::ask(i, then), belongs_at(k)) <= Succ(q)):
+theorem next_question(i: ℕ, then: Bool → Method<ℕ, Bool, ℕ>, k, q: ℕ, answer: Bool, is: belongs_at(k)(i) = answer, h: Method::ask(i, then).result(belongs_at(k)) = k ∧ Method::ask(i, then).questions(belongs_at(k)) <= Succ(q)):
     (then(answer)).result(belongs_at(k)) = k ∧ (then(answer)).questions(belongs_at(k)) <= q
 {
     rw(-is);
@@ -152,7 +152,7 @@ theorem halves_place(k, lo, hi: ℕ, from: lo <= k, to: k <= hi): (halves(lo, hi
 }
 
 // `m` finds the place of each key among `n` elements, with at most `q` questions.
-fn Finds(m: Method<ℕ, Bool, ℕ>, n, q: ℕ) → Sort { ∀ k: ℕ, k <= n → m.result(belongs_at(k)) = k ∧ m.questions(belongs_at(k)) <= q }
+fn Finds(m: Method<ℕ, Bool, ℕ>, n, q: ℕ) → Sort { ∀ k <= n, m.result(belongs_at(k)) = k ∧ m.questions(belongs_at(k)) <= q }
 
 // `n.width()` is `log₂ n + 1`, rounded down.
 theorem halves_finds(n: ℕ): Finds(halves(0, n), n, n.width()) { λ k le => ⟨halves_place(k, 0, n, by omega, le), halves_questions(_, 0, n)⟩ }
@@ -202,7 +202,7 @@ theorem halves_over({ lo, hi: ℕ }, none: hi <= lo): halves(lo, hi) = Method::d
 // kind of number that has the length of the list.
 theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits: Fits<N>(xs.len())): {
     let method := halves(0, xs.len());
-    (lower_bound(xs, key): N).toNat() = method.result(goes(xs, key)) ∧ Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(xs.len()))) = method.questions(goes(xs, key))
+    (lower_bound(xs, key): N).toNat() = method.result(goes(xs, key)) ∧ lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) = method.questions(goes(xs, key))
 } {
     let says := goes(xs, key);
     let place := (halves(0, xs.len())).result(says);
@@ -230,7 +230,7 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
             rw(zero, whole);
             Refl()
         };
-        have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(xs.len()))) = (halves((N.of(0)).toNat(), (N.of(xs.len())).toNat())).questions(says) := {
+        have rounds: lower_bound::loop<N, A>(xs, key).round_count((0, N.of(xs.len()))) = (halves((N.of(0)).toNat(), (N.of(xs.len())).toNat())).questions(says) := {
             apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => (halves(now.lo.toNat(), now.hi.toNat())).questions(says), λ now => now.hi.toNat() <= xs.len());
             ?round := λ now more inside => {
                 let ⟨is, next⟩ := middle_is(now.lo, now.hi, more);

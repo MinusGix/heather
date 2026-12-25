@@ -25,8 +25,8 @@ namespace FloatPredicate {
     // Bits 1:0 give equal, less, at most, or unordered. Bit 2 negates that, bit 3 flips the
     // answer for unordered operands, and bit 4 flips the test. SDM 2 CMPPD.
     fn ofByte(k: Byte) → FloatPredicate {
-        let less = bne(Bits::bit(k, 0), Bits::bit(k, 1));
-        FloatPredicate(less = bne(less, Bits::bit(k, 2)), equal = beq(Bits::bit(k, 0), Bits::bit(k, 2)), greater = Bits::bit(k, 2), unordered = bne(Bits::bit(k, 0) && Bits::bit(k, 1), bne(Bits::bit(k, 2), Bits::bit(k, 3))), kind = if bne(less, Bits::bit(k, 4)) { CompareKind::signaling } else { CompareKind::quiet })
+        let less := bne(k.bit(0), k.bit(1));
+        FloatPredicate(less = bne(less, k.bit(2)), equal = beq(k.bit(0), k.bit(2)), greater = k.bit(2), unordered = bne(k.bit(0) && k.bit(1), bne(k.bit(2), k.bit(3))), kind = if bne(less, k.bit(4)) { CompareKind::signaling } else { CompareKind::quiet })
     }
 }
 
@@ -40,19 +40,19 @@ namespace SimdField {
     fn shifted → DecodeM(Shifted) { if (<- Field::isMmx) { DecodeM::pure(Shifted::mmx((<- Field::mmxRm))) } else { Field::byEncoding({ DecodeM::pure(Shifted::legacy((<- Field::vecRm))) }, { DecodeM::pure(Shifted::vex((<- DecodeM::vexLength), (<- Field::vvvvVec), (<- Field::vecRm))) }, { DecodeM::pure(Shifted::evex((<- DecodeM::length), (<- Field::masking), (<- Field::vvvvVec), (<- Field::vecSource))) }) } }
 
     // `tests` are the predicates for immediates 0 to 6; 7 is always true.
-    fn intPredicate(tests: List<IntPredicate>) → DecodeM(IntPredicate) { DecodeM::pure(List::getD(tests, Bits::field((<- Field::controlByte(Choice::vpcmpImmediate, 3)), 0, 3), IntPredicate::always)) }
+    fn intPredicate(tests: List<IntPredicate>) → DecodeM(IntPredicate) { DecodeM::pure(tests.getD((<- Field::controlByte(Choice::vpcmpImmediate, 3)).field(0, 3), IntPredicate::always)) }
 
     fn signedPredicate → DecodeM(IntPredicate) { intPredicate([IntPredicate::equal, IntPredicate::less, IntPredicate::lessOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::greaterOrEqual, IntPredicate::greater]) }
 
     fn unsignedPredicate → DecodeM(IntPredicate) { intPredicate([IntPredicate::equal, IntPredicate::below, IntPredicate::belowOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::aboveOrEqual, IntPredicate::above]) }
 
-    fn maskPair → DecodeM(Bits(2)) { DecodeM::pure(Bits::slice((<- Field::maskReg).number, 1, 2)) }
+    fn maskPair → DecodeM(Bits(2)) { DecodeM::pure((<- Field::maskReg).number.slice(1, 2)) }
 
     // The control byte. SDM 2B 4.1.
     fn strControl(length: StrLength, ifClear, ifSet: StrOutput) → DecodeM(StrCompare) {
         let c <- Field::imm8;
-        let sign = if Bits::bit(c, 1) { Sign::signed } else { Sign::unsigned };
-        DecodeM::pure(StrCompare(char = if Bits::bit(c, 0) { Size16Down::b16 } else { Size16Down::b8 }, length = length, aggregation = DecodeM::byTwoBits(c, 2, Aggregation::equalAny, Aggregation::ranges(sign), Aggregation::equalEach, Aggregation::equalOrdered), polarity = DecodeM::byTwoBits(c, 4, Polarity::positive, Polarity::negative, Polarity::positive, Polarity::maskedNegative), output = if Bits::bit(c, 6) { ifSet } else { ifClear }))
+        let sign := if c.bit(1) { Sign::signed } else { Sign::unsigned };
+        DecodeM::pure(StrCompare(char = if c.bit(0) { Size16Down::b16 } else { Size16Down::b8 }, length = length, aggregation = DecodeM::byTwoBits(c, 2, Aggregation::equalAny, Aggregation::ranges(sign), Aggregation::equalEach, Aggregation::equalOrdered), polarity = DecodeM::byTwoBits(c, 4, Polarity::positive, Polarity::negative, Polarity::positive, Polarity::maskedNegative), output = if c.bit(6) { ifSet } else { ifClear }))
     }
 
     fn shiftedUnmasked → DecodeM(Shifted) { Field::byEncoding({ DecodeM::pure(Shifted::legacy((<- Field::vecRm))) }, { DecodeM::pure(Shifted::vex((<- DecodeM::vexLength), (<- Field::vvvvVec), (<- Field::vecRm))) }, { DecodeM::pure(Shifted::evex((<- DecodeM::length), Masking::none, (<- Field::vvvvVec), (<- Field::vecSource))) }) }
@@ -73,26 +73,26 @@ namespace SimdField {
     // ROUND reserves the high four bits, and BF16 ignores the low four.
     fn grid(x: Precision) → DecodeM(RoundGrid) {
         match x {
-            bfloat16 => { DecodeM::pure(RoundGrid(places = Bits::slice((<- Field::imm8), 4, 4), mode = Some(RoundMode::nearest), inexact = Inexact::suppressed)) },
+            bfloat16 => { DecodeM::pure(RoundGrid(places = (<- Field::imm8).slice(4, 4), mode = Some(RoundMode::nearest), inexact = Inexact::suppressed)) },
             _ => {
-                let scales = beq((<- DecodeM::head).encoding, Encoding::evex);
+                let scales := beq((<- DecodeM::head).encoding, Encoding::evex);
                 let b <- Field::controlByte(Choice::roundImmediate, if scales { 8 } else { 4 });
-                DecodeM::pure(RoundGrid(places = if scales { Bits::slice(b, 4, 4) } else { bv(0, 4) }, mode = Field::modeIn(b), inexact = if Bits::bit(b, 3) { Inexact::suppressed } else { Inexact::reported }))
+                DecodeM::pure(RoundGrid(places = if scales { b.slice(4, 4) } else { bv(0, 4) }, mode = Field::modeIn(b), inexact = if b.bit(3) { Inexact::suppressed } else { Inexact::reported }))
             }
         }
     }
 
     fn getmantOp → DecodeM(FloatUnaryOp) {
         let b <- Field::controlByte(Choice::vgetmantImmediate, 4);
-        DecodeM::pure(FloatUnaryOp::getmant(DecodeM::byTwoBits(b, 0, Interval::oneToTwo, Interval::halfToTwo, Interval::halfToOne, Interval::aroundOne), if Bits::bit(b, 2) { SignKept::cleared } else { SignKept::kept }, if Bits::bit(b, 3) { Negatives::invalid } else { Negatives::allowed }))
+        DecodeM::pure(FloatUnaryOp::getmant(DecodeM::byTwoBits(b, 0, Interval::oneToTwo, Interval::halfToTwo, Interval::halfToOne, Interval::aroundOne), if b.bit(2) { SignKept::cleared } else { SignKept::kept }, if b.bit(3) { Negatives::invalid } else { Negatives::allowed }))
     }
 
-    fn selection(d: Choice, used: Nat, build: RangeOp → RangeSign → NanRule → FloatBinaryOp) → DecodeM(FloatBinaryOp) {
+    fn selection(d: Choice, used: ℕ, build: RangeOp → RangeSign → NanRule → FloatBinaryOp) → DecodeM(FloatBinaryOp) {
         let b <- Field::controlByte(d, used);
-        DecodeM::pure(build(DecodeM::byTwoBits(b, 0, RangeOp::min, RangeOp::max, RangeOp::minAbs, RangeOp::maxAbs), DecodeM::byTwoBits(b, 2, RangeSign::left, RangeSign::selected, RangeSign::positive, RangeSign::negative), if Bits::bit(b, 4) { NanRule::number } else { NanRule::nan }))
+        DecodeM::pure(build(DecodeM::byTwoBits(b, 0, RangeOp::min, RangeOp::max, RangeOp::minAbs, RangeOp::maxAbs), DecodeM::byTwoBits(b, 2, RangeSign::left, RangeSign::selected, RangeSign::positive, RangeSign::negative), if b.bit(4) { NanRule::number } else { NanRule::nan }))
     }
 
-    fn rangeOp → DecodeM(FloatBinaryOp) { selection(Choice::rangeImmediate, 4, |o, sign, _| FloatBinaryOp::range(o, sign)) }
+    fn rangeOp → DecodeM(FloatBinaryOp) { selection(Choice::rangeImmediate, 4, λ o sign _ => FloatBinaryOp::range(o, sign)) }
 
     fn minmaxOp → DecodeM(FloatBinaryOp) { selection(Choice::minmaxImmediate, 5, FloatBinaryOp::minmax) }
 
@@ -126,7 +126,7 @@ namespace SimdField {
 
     fn sha1Stage → DecodeM(Sha1Stage) { DecodeM::pure(DecodeM::byTwoBits((<- Field::imm8), 0, Sha1Stage::first, Sha1Stage::second, Sha1Stage::third, Sha1Stage::fourth)) }
 
-    fn halfAt(control: Byte, i: Nat) → Half { if Bits::bit(control, i) { Half::high } else { Half::low } }
+    fn halfAt(control: Byte, i: ℕ) → Half { if control.bit(i) { Half::high } else { Half::low } }
 
     fn tileReg → DecodeM(TReg) { DecodeM::pure(TReg(number = (<- Field::maskOrTileReg))) }
 

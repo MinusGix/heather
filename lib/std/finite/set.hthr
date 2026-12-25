@@ -43,7 +43,7 @@ namespace FinSet<A: Compare> {
     theorem of_elems(s: FinSet<A>): of(s.elems) = s { ext(λ a => has_of(s.elems, a)) }
 
     fn eq_dec(s, t: FinSet<A>) → s = t ∨ ¬(s = t) {
-        match List::eq_dec(s.elems, t.elems) {
+        match s.elems.eq_dec(t.elems) {
             Inl(e) => Inl(eq_of_elems(e)),
             Inr(no) => Inr(λ h => no(by rw(h))),
         }
@@ -77,7 +77,7 @@ namespace FinSet<A: Compare> {
 
     fn le as ⊆(s, t: FinSet<A>) → Sort { ∀ a ∈ s, a ∈ t }
 
-    fn size(s: FinSet<A>) → Nat { s.elems.len() }
+    fn size(s: FinSet<A>) → ℕ { s.elems.len() }
 }
 
 fn FinSet::filter<A: Compare>(s: FinSet<A>, p: A → Bool) → FinSet<A> { FinSet::of(s.elems.filter(p)) }
@@ -218,16 +218,16 @@ namespace FinSet<A: Compare> {
         if h: s.all(t.has) { Inl(all_iff(s, t.has).mp(h)) } else { Inr(λ le => by ground(h, all_iff(s, t.has).mpr(le))) }
     }
 
-    inst fn eq_test({ s, t: FinSet<A> }) → Decide<s = t> { Decide::of(eq_dec(s, t)) }
+    inst fn eq_test({ s, t: FinSet<A> }) → Decide<s = t> { Decide::of(s.eq_dec(t)) }
 
-    inst fn le_test({ s, t: FinSet<A> }) → Decide<s ⊆ t> { Decide::of(le_dec(s, t)) }
+    inst fn le_test({ s, t: FinSet<A> }) → Decide<s ⊆ t> { Decide::of(s.le_dec(t)) }
 
     // To prove `P(s)` for every set, prove it for the empty one, and that one new
     // element keeps it.
     theorem induct_of(P: FinSet<A> → Sort, zero: P([]), step: ∀ x: A, ∀ s: FinSet<A>, x ∉ s → P(s) → P([x] ∪ s), xs: List<A>): Increasing(xs) → P(of(xs)) {
         match xs {
-            Nil => λ _ => zero,
-            Cons(x, t) with (ih) => λ h => {
+            [] => λ _ => zero,
+            [x, ..t] with (ih) => λ h => {
                 rw(of_cons(x, t));
                 step(x, of(t), {
                     rw(has_of(t, x));

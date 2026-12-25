@@ -33,50 +33,50 @@ namespace DebugMsr {
     fn implemented(c: CpuModel, y: DebugMsr) → Bool {
         match y {
             debugCtl => true,
-            mask(_) => CpuModel::has(c, Feature::breakpointMasks)
+            mask(_) => c.has(Feature::breakpointMasks)
         }
     }
 
     // Branch recording may be absent, or stopped by a counter's interrupt.
     fn read(d: Debug, y: DebugMsr) → Sem(Bits(64)) {
         match y {
-            debugCtl => Masks::disturb(Bits::ofBool(64, d.debugCtl.lbr), DebugCtl::toBits(d.debugCtl)),
-            mask(i) => Sem::pure(Bits::zext(64, Table::get(d.mask, i)))
+            debugCtl => Masks::disturb(Bits::ofBool(64, d.debugCtl.lbr), d.debugCtl.toBits()),
+            mask(i) => Sem::pure(Bits::zext(64, d.mask.get(i)))
         }
     }
 
     // Storing branches in memory (bit 7) is not modelled. AMD's unused bits vary by family.
     fn debugCtlRule(c: CpuModel) → MsrRule {
-        let writable = Masks::bitsAt([0, 1]) | CpuModel::bitsFor(c, [(2, Feature::busLockDetect), (15, Feature::rtm)]);
+        let writable := Masks::bitsAt([0, 1]) | c.bitsFor([(2, Feature::busLockDetect), (15, Feature::rtm)]);
         {
-            let intelDefined = Masks::bitsBelow(16) & (BitVec::complement(Masks::bitsAt([3, 4, 5])));
-            if CpuModel::hasQuirk(c, Quirk::amdRegisters) { MsrRule::control(writable, Masks::everyBit) } else { MsrRule::control(writable, intelDefined) with { unmodelled = Masks::bitsAt([7]) } }
+            let intelDefined := Masks::bitsBelow(16) & (Masks::bitsAt([3, 4, 5]).complement());
+            if c.hasQuirk(Quirk::amdRegisters) { MsrRule::control(writable, Masks::everyBit) } else { MsrRule::control(writable, intelDefined) with { unmodelled = Masks::bitsAt([7]) } }
         }
     }
 
     // Bit 14 can change if a capability register reports it. SDM 3B 22.8.
     fn debugCtlRuleFor(changed: Bits(64)) → Sem(MsrRule) {
-        let rule = debugCtlRule(CpuModel::asReported((<- Sem::cpu)));
-        if ! Bits::bit(changed, 14) { Sem::pure(rule) } else { Sem::pure(rule with { writable = Bits::setBit(rule.writable, 14, (<- PlatformMsr::freezesInSmm)) }) }
+        let rule := debugCtlRule((<- Sem::cpu).asReported());
+        if ! changed.bit(14) { Sem::pure(rule) } else { Sem::pure(rule with { writable = rule.writable.setBit(14, (<- PlatformMsr::freezesInSmm)) }) }
     }
 
     // The bits that some kind of breakpoint uses.
-    fn maskRule(c: CpuModel, i: Bits(2)) → MsrRule { MsrRule::control(Masks::bitsBelow(if CpuModel::has(c, Feature::wideBreakpointMasks) || beq(i, bv(0, 2)) { 32 } else { 12 }), Masks::everyBit) }
+    fn maskRule(c: CpuModel, i: Bits(2)) → MsrRule { MsrRule::control(Masks::bitsBelow(if c.has(Feature::wideBreakpointMasks) || beq(i, bv(0, 2)) { 32 } else { 12 }), Masks::everyBit) }
 
     fn write(reg: DebugMsr, v: Bits(64)) → Sem(Unit) {
-        let d = (<- Sem::regs).debug;
+        let d := (<- Sem::regs).debug;
         match reg {
             debugCtl => {
-                let old = DebugCtl::toBits(d.debugCtl);
-                let kept <- MsrRule::accept((<- debugCtlRuleFor(old ⊕ v)), old, v);
-                Sem::modifyRegs(|r| r with { debug = d with { debugCtl = DebugCtl::ofBits(kept) } })
+                let old := d.debugCtl.toBits();
+                let kept <- (<- debugCtlRuleFor(old ⊕ v)).accept(old, v);
+                Sem::modifyRegs(λ r => r with { debug = d with { debugCtl = DebugCtl::ofBits(kept) } })
             },
             mask(i) => {
-                let kept <- MsrRule::accept(maskRule(CpuModel::asReported((<- Sem::cpu)), i), Bits::zext(64, Table::get(d.mask, i)), v);
-                Sem::modifyRegs(|r| r with { debug = d with { mask = Table::set(d.mask, i, Bits::zext(32, kept)) } })
+                let kept <- maskRule((<- Sem::cpu).asReported(), i).accept(Bits::zext(64, d.mask.get(i)), v);
+                Sem::modifyRegs(λ r => r with { debug = d with { mask = d.mask.set(i, Bits::zext(32, kept)) } })
             }
         }
     }
 
-    fn spec(reg: DebugMsr) → MsrSpec { MsrSpec::serializing(|x| implemented(x, reg), |r| read(r.debug, reg), write(reg)) }
+    fn spec(reg: DebugMsr) → MsrSpec { MsrSpec::serializing(λ x => implemented(x, reg), λ r => read(r.debug, reg), reg.write()) }
 }

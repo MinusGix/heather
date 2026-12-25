@@ -73,7 +73,7 @@ fn Trace::Valid<R>(E: Events, ct: Contract(E), tr: Trace<R>(E)) → Sort {
         TEnd => Unit,
         TRet(_) => Unit,
         TCall(_) => Unit,
-        TAns(c, a, rest) => And<ct.valid(c, a), Valid(E, ct, rest)>,
+        TAns(c, a, rest) => ct.valid(c, a) ∧ Valid(E, ct, rest),
     }
 }
 
@@ -82,7 +82,7 @@ fn Trace::Owes<R>(E: Events, ct: Contract(E), tr: Trace<R>(E)) → Sort {
         TEnd => Unit,
         TRet(_) => Unit,
         TCall(c) => ct.owes(c),
-        TAns(c, _, rest) => And<ct.owes(c), Owes(E, ct, rest)>,
+        TAns(c, _, rest) => ct.owes(c) ∧ Owes(E, ct, rest),
     }
 }
 
@@ -146,11 +146,11 @@ theorem ITree::below_next<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), h: ITree
     match t generalizing (u, h) {
         Ret(r) => tree_cong<ITree<R>(E), TreeNext<R>(E)>(λ y => ITree::next(E, y), u, Ret(r), h),
         Tau(s) with (rec) => {
-            let g: SameTau<R>(E, u, λ v => ITree::Below(E, s, v)) = h;
+            let g: SameTau<R>(E, u, λ v => ITree::Below(E, s, v)) := h;
             tree_subst(tree_flip(g.at), λ y q => TreeNext::Below(E, ITree::next(E, s), ITree::next(E, y)), rec(g.t, g.sub))
         },
         Vis(c, k) with (rec) => {
-            let g: SameVis<R>(E, c, u, λ a v => ITree::Below(E, k(a), v)) = h;
+            let g: SameVis<R>(E, c, u, λ a v => ITree::Below(E, k(a), v)) := h;
             CallsBelow::mk(g.k, tree_cong<ITree<R>(E), TreeNext<R>(E)>(λ y => ITree::next(E, y), u, Vis(c, g.k), g.at), g.sub)
         },
         Cut => Triv,
@@ -211,7 +211,7 @@ theorem ITree::sim_next<A, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contr
 
 // More fuel for the spec keeps a simulation.
 theorem SimRet::below<B>(F: Events, s: ITree<B>(F), s2: ITree<B>(F), P: B → Sort, b: ITree::Below(F, s, s2), g: SimRet<B>(F, s, P)): SimRet<B>(F, s2, P) {
-    let nb: TreeNext::Below<B>(F, Exits(g.y), ITree::next(F, s2)) = tree_subst(g.at, λ z q => TreeNext::Below(F, z, ITree::next(F, s2)), ITree::below_next(F, s, s2, b));
+    let nb: TreeNext::Below<B>(F, Exits(g.y), ITree::next(F, s2)) := tree_subst(g.at, λ z q => TreeNext::Below(F, z, ITree::next(F, s2)), ITree::below_next(F, s, s2, b));
     SimRet::mk(g.y, nb, g.ok)
 }
 
@@ -220,8 +220,8 @@ theorem ITree::sim_below<A, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Cont
         Ret(x) => λ(h: SimRet<B>(F, s, λ y => Q(x, y))) => SimRet::below<B>(F, s, s2, λ y => Q(x, y), b, h),
         Tau(t2) with (rec) => rec(s, s2, b),
         Vis(c, k) with (rec) => λ(g: SimVis<B>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v))) => {
-            let nb: CallsBelow<B>(F, m.cmd(c), g.k2, ITree::next(F, s2)) = tree_subst(g.at, λ z q => TreeNext::Below(F, z, ITree::next(F, s2)), ITree::below_next(F, s, s2, b));
-            let out: SimVis<B>(E, F, m, ct, c, s2, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v)) = SimVis::mk(g.owes, nb.k2, nb.at, λ a v => rec(a, g.k2(m.ans(c, a)), nb.k2(m.ans(c, a)), nb.sub(m.ans(c, a)), g.sub(a, v)));
+            let nb: CallsBelow<B>(F, m.cmd(c), g.k2, ITree::next(F, s2)) := tree_subst(g.at, λ z q => TreeNext::Below(F, z, ITree::next(F, s2)), ITree::below_next(F, s, s2, b));
+            let out: SimVis<B>(E, F, m, ct, c, s2, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v)) := SimVis::mk(g.owes, nb.k2, nb.at, λ a v => rec(a, g.k2(m.ans(c, a)), nb.k2(m.ans(c, a)), nb.sub(m.ans(c, a)), g.sub(a, v)));
             out
         },
         Cut => λ h => Triv,
@@ -233,12 +233,12 @@ theorem ITree::sim_below<A, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Cont
 theorem ITree::sim_bind<A, B, C, D>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), Q: A → B → Sort, P: C → D → Sort, t: ITree<A>(E), s: ITree<B>(F), h: A → ITree<C>(E), h2: B → ITree<D>(F), sh: (x: A) → (y: B) → Q(x, y) → ITree::Sim(E, F, m, ct, P, h(x), h2(y))): ITree::Sim(E, F, m, ct, Q, t, s) → ITree::Sim(E, F, m, ct, P, ITree::bind(E, t, h), ITree::bind(F, s, h2)) {
     match t generalizing (s) {
         Ret(x) => λ(g: SimRet<B>(F, s, λ y => Q(x, y))) => {
-            let e: (ITree::next(F, h2(g.y)) = ITree::next(F, ITree::bind(F, s, h2))) = tree_flip(tree_trans(ITree::next_bind(F, s, h2), tree_cong<TreeNext<B>(F), TreeNext<D>(F)>(λ z => TreeNext::bind(F, z, h2), ITree::next(F, s), Exits(g.y), g.at)));
+            let e: (ITree::next(F, h2(g.y)) = ITree::next(F, ITree::bind(F, s, h2))) := tree_flip(tree_trans(ITree::next_bind(F, s, h2), tree_cong<TreeNext<B>(F), TreeNext<D>(F)>(λ z => TreeNext::bind(F, z, h2), ITree::next(F, s), Exits(g.y), g.at)));
             ITree::sim_next(E, F, m, ct, P, h(x), h2(g.y), ITree::bind(F, s, h2), e, sh(x, g.y, g.ok))
         },
         Tau(t2) with (rec) => rec(s),
         Vis(c, k) with (rec) => λ(g: SimVis<B>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, Q, k(a), v))) => {
-            let out: SimVis<D>(E, F, m, ct, c, ITree::bind(F, s, h2), λ a v => ITree::Sim(E, F, m, ct, P, ITree::bind(E, k(a), h), v)) = SimVis::mk(g.owes, λ b => ITree::bind(F, g.k2(b), h2), tree_trans(ITree::next_bind(F, s, h2), tree_cong<TreeNext<B>(F), TreeNext<D>(F)>(λ z => TreeNext::bind(F, z, h2), ITree::next(F, s), Calls(m.cmd(c), g.k2), g.at)), λ a v => rec(a, g.k2(m.ans(c, a)), g.sub(a, v)));
+            let out: SimVis<D>(E, F, m, ct, c, ITree::bind(F, s, h2), λ a v => ITree::Sim(E, F, m, ct, P, ITree::bind(E, k(a), h), v)) := SimVis::mk(g.owes, λ b => ITree::bind(F, g.k2(b), h2), tree_trans(ITree::next_bind(F, s, h2), tree_cong<TreeNext<B>(F), TreeNext<D>(F)>(λ z => TreeNext::bind(F, z, h2), ITree::next(F, s), Calls(m.cmd(c), g.k2), g.at)), λ a v => rec(a, g.k2(m.ans(c, a)), g.sub(a, v)));
             out
         },
         Cut => λ st => Triv,
@@ -248,27 +248,27 @@ theorem ITree::sim_bind<A, B, C, D>(E: Events, F: Events, m: TraceMap(E, F), ct:
 // ---------------------------------------------------------------------------
 // Traces
 // One answered call of the source, as the spec's trace.
-theorem ITree::sim_trace_vis<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), c: E.Cmd, k: E.Resp(c) → ITree<R>(E), s: ITree<R>(F), g: SimVis<R>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, λ x y => x = y, k(a), v)), ih: (a: E.Resp(c)) → (v: ITree<R>(F)) → ITree::Sim(E, F, m, ct, λ x y => x = y, k(a), v) → (rest: Trace<R>(E)) → IsTrace(E, k(a), rest) → Trace::Valid(E, ct, rest) → And<Trace::Owes(E, ct, rest), IsTrace(F, v, Trace::along(E, F, m, rest))>, tr: Trace<R>(E), w: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest)), valid: Trace::Valid(E, ct, tr)): And<Trace::Owes(E, ct, tr), IsTrace(F, s, Trace::along(E, F, m, tr))> {
-    let goal = λ(y: Trace<R>(E)) => And<Trace::Owes(E, ct, y), IsTrace(F, s, Trace::along(E, F, m, y))>;
-    let spec = λ(z: Trace<R>(F))(n: TreeNext<R>(F)) => NextTrace(F, n, z);
+theorem ITree::sim_trace_vis<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), c: E.Cmd, k: E.Resp(c) → ITree<R>(E), s: ITree<R>(F), g: SimVis<R>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, λ x y => x = y, k(a), v)), ih: (a: E.Resp(c)) → (v: ITree<R>(F)) → ITree::Sim(E, F, m, ct, λ x y => x = y, k(a), v) → (rest: Trace<R>(E)) → IsTrace(E, k(a), rest) → Trace::Valid(E, ct, rest) → Trace::Owes(E, ct, rest) ∧ IsTrace(F, v, Trace::along(E, F, m, rest)), tr: Trace<R>(E), w: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest)), valid: Trace::Valid(E, ct, tr)): Trace::Owes(E, ct, tr) ∧ IsTrace(F, s, Trace::along(E, F, m, tr)) {
+    let goal := λ(y: Trace<R>(E)) => Trace::Owes(E, ct, y) ∧ IsTrace(F, s, Trace::along(E, F, m, y));
+    let spec := λ(z: Trace<R>(F))(n: TreeNext<R>(F)) => NextTrace(F, n, z);
     match w {
         Prefix(e) => tree_subst(tree_flip(e), λ y q => goal(y), ⟨Triv, IsTrace::nil(F, s)⟩),
         TracePending(e) => tree_subst(tree_flip(e), λ y q => goal(y), ⟨g.owes, IsTrace::of_next(F, s, TCall(m.cmd(c)), tree_subst(tree_flip(g.at), λ n q => spec(TCall(m.cmd(c)), n), TracePending(Refl())))⟩),
         Answered(a, rest, e, sub) => {
-            let moved: Trace::Valid<R>(E, ct, TAns(c, a, rest)) = tree_subst(e, λ y q => Trace::Valid(E, ct, y), valid);
-            let after = ih(a, g.k2(m.ans(c, a)), g.sub(a, moved.left), rest, sub, moved.right);
-            let here: NextTrace<R>(F, Calls(m.cmd(c), g.k2), TAns(m.cmd(c), m.ans(c, a), Trace::along(E, F, m, rest))) = Answered(m.ans(c, a), Trace::along(E, F, m, rest), Refl(), after.right);
+            let moved: Trace::Valid<R>(E, ct, TAns(c, a, rest)) := tree_subst(e, λ y q => Trace::Valid(E, ct, y), valid);
+            let after := ih(a, g.k2(m.ans(c, a)), g.sub(a, moved.left), rest, sub, moved.right);
+            let here: NextTrace<R>(F, Calls(m.cmd(c), g.k2), TAns(m.cmd(c), m.ans(c, a), Trace::along(E, F, m, rest))) := Answered(m.ans(c, a), Trace::along(E, F, m, rest), Refl(), after.right);
             tree_subst(tree_flip(e), λ y q => goal(y), ⟨⟨g.owes, after.left⟩, IsTrace::of_next(F, s, TAns(m.cmd(c), m.ans(c, a), Trace::along(E, F, m, rest)), tree_subst(tree_flip(g.at), λ n q => spec(TAns(m.cmd(c), m.ans(c, a), Trace::along(E, F, m, rest)), n), here))⟩)
         },
     }
 }
 
-theorem ITree::sim_trace_ret<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), x: R, s: ITree<R>(F), g: SimRet<R>(F, s, λ y => x = y), tr: Trace<R>(E), w: RetTrace<R>(E, x, tr)): And<Trace::Owes(E, ct, tr), IsTrace(F, s, Trace::along(E, F, m, tr))> {
-    let goal = λ(y: Trace<R>(E)) => And<Trace::Owes(E, ct, y), IsTrace(F, s, Trace::along(E, F, m, y))>;
+theorem ITree::sim_trace_ret<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), x: R, s: ITree<R>(F), g: SimRet<R>(F, s, λ y => x = y), tr: Trace<R>(E), w: RetTrace<R>(E, x, tr)): Trace::Owes(E, ct, tr) ∧ IsTrace(F, s, Trace::along(E, F, m, tr)) {
+    let goal := λ(y: Trace<R>(E)) => Trace::Owes(E, ct, y) ∧ IsTrace(F, s, Trace::along(E, F, m, y));
     match w {
         Stopped(e) => tree_subst(tree_flip(e), λ y q => goal(y), ⟨Triv, IsTrace::nil(F, s)⟩),
         TraceReturned(e) => {
-            let here: NextTrace<R>(F, Exits(g.y), TRet(x)) = TraceReturned(tree_cong<R, Trace<R>(F)>(λ z => TRet(z), x, g.y, g.ok));
+            let here: NextTrace<R>(F, Exits(g.y), TRet(x)) := TraceReturned(tree_cong<R, Trace<R>(F)>(λ z => TRet(z), x, g.y, g.ok));
             tree_subst(tree_flip(e), λ y q => goal(y), ⟨Triv, IsTrace::of_next(F, s, TRet(x), tree_subst(tree_flip(g.at), λ n q => NextTrace(F, n, TRet(x)), here))⟩)
         },
     }
@@ -276,12 +276,12 @@ theorem ITree::sim_trace_ret<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Con
 
 // The trace statement: every valid trace of the source pays its debts and,
 // read through `m`, is a trace of the spec.
-theorem ITree::sim_trace<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), t: ITree<R>(E), s: ITree<R>(F)): ITree::Sim(E, F, m, ct, λ x y => x = y, t, s) → (tr: Trace<R>(E)) → IsTrace(E, t, tr) → Trace::Valid(E, ct, tr) → And<Trace::Owes(E, ct, tr), IsTrace(F, s, Trace::along(E, F, m, tr))> {
+theorem ITree::sim_trace<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), t: ITree<R>(E), s: ITree<R>(F)): ITree::Sim(E, F, m, ct, λ x y => x = y, t, s) → (tr: Trace<R>(E)) → IsTrace(E, t, tr) → Trace::Valid(E, ct, tr) → Trace::Owes(E, ct, tr) ∧ IsTrace(F, s, Trace::along(E, F, m, tr)) {
     match t generalizing (s) {
         Ret(x) => λ(h: SimRet<R>(F, s, λ y => x = y)) tr it valid => ITree::sim_trace_ret(E, F, m, ct, x, s, h, tr, it),
         Tau(t2) with (rec) => rec(s),
         Vis(c, k) with (rec) => λ(h: SimVis<R>(E, F, m, ct, c, s, λ a v => ITree::Sim(E, F, m, ct, λ x y => x = y, k(a), v))) tr it valid => ITree::sim_trace_vis(E, F, m, ct, c, k, s, h, λ a v sub => rec(a, v, sub), tr, it, valid),
-        Cut => λ h tr(it: CutTrace<R>(E, tr)) valid => tree_subst(tree_flip(CutTrace::ended(E, tr, it)), λ y q => And<Trace::Owes(E, ct, y), IsTrace(F, s, Trace::along(E, F, m, y))>, ⟨Triv, IsTrace::nil(F, s)⟩),
+        Cut => λ h tr(it: CutTrace<R>(E, tr)) valid => tree_subst(tree_flip(CutTrace::ended(E, tr, it)), λ y q => Trace::Owes(E, ct, y) ∧ IsTrace(F, s, Trace::along(E, F, m, y)), ⟨Triv, IsTrace::nil(F, s)⟩),
     }
 }
 
@@ -289,12 +289,12 @@ theorem ITree::sim_trace<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contrac
 // Programs
 // Every valid trace a source program produces pays its debts and, read
 // through `m`, is one the spec program produces.
-fn Program::Simulates<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), p: Program<R>(E), q: Program<R>(F)) → Sort { (tr: Trace<R>(E)) → Program::Produces(E, p, tr) → Trace::Valid(E, ct, tr) → And<Trace::Owes(E, ct, tr), Program::Produces(F, q, Trace::along(E, F, m, tr))> }
+fn Program::Simulates<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), p: Program<R>(E), q: Program<R>(F)) → Sort { (tr: Trace<R>(E)) → Program::Produces(E, p, tr) → Trace::Valid(E, ct, tr) → Trace::Owes(E, ct, tr) ∧ Program::Produces(F, q, Trace::along(E, F, m, tr)) }
 
 // Simulation at every fuel, the spec at the same fuel as the source.
-theorem Program::simulates_of_trees<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), p: Program<R>(E), q: Program<R>(F), h: (n: Nat) → ITree::Sim(E, F, m, ct, λ x y => x = y, p.at(n), q.at(n))): Program::Simulates(E, F, m, ct, p, q) {
+theorem Program::simulates_of_trees<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), p: Program<R>(E), q: Program<R>(F), h: (n: ℕ) → ITree::Sim(E, F, m, ct, λ x y => x = y, p.at(n), q.at(n))): Program::Simulates(E, F, m, ct, p, q) {
     λ tr(c: Converges<R>(E, p.at, tr)) valid => {
-        let both = ITree::sim_trace(E, F, m, ct, p.at(c.n), q.at(c.n), h(c.n), tr, c.h, valid);
+        let both := ITree::sim_trace(E, F, m, ct, p.at(c.n), q.at(c.n), h(c.n), tr, c.h, valid);
         ⟨both.left, Converges::mk(c.n, both.right)⟩
     }
 }
@@ -327,10 +327,10 @@ fn ITree::stay<A2, B>(F: Events, a2: A2) → ITree<ITreeStep<A2, B>>(F) { Ret(Co
 // simulates it, or it makes no call and goes round again from a state related
 // to the spec's unchanged one (simulated by `ITree::stay`, which has no call
 // to offer).
-fn ITree::PassSim<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), a: A, a2: A2) → Sort { Or<ITree::Sim<ITreeStep<A, B>, ITreeStep<A2, B>>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), body(a), body2(a2)), ITree::Sim<ITreeStep<A, B>, ITreeStep<A2, B>>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), body(a), ITree::stay<A2, B>(F, a2))> }
+fn ITree::PassSim<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), a: A, a2: A2) → Sort { ITree::Sim<ITreeStep<A, B>, ITreeStep<A2, B>>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), body(a), body2(a2)) ∨ ITree::Sim<ITreeStep<A, B>, ITreeStep<A2, B>>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), body(a), ITree::stay<A2, B>(F, a2)) }
 
 // One pass's outcome, continued.
-theorem ITree::sim_iter_next<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), n: Nat, ih: (a: A) → (a2: A2) → R(a, a2) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2)), x: ITreeStep<A, B>, y: ITreeStep<A2, B>): ITreeStep::Rel(R, x, y) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter_next(E, n, body, x), ITree::iter_next(F, n, body2, y)) {
+theorem ITree::sim_iter_next<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), n: ℕ, ih: (a: A) → (a2: A2) → R(a, a2) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2)), x: ITreeStep<A, B>, y: ITreeStep<A2, B>): ITreeStep::Rel(R, x, y) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter_next(E, n, body, x), ITree::iter_next(F, n, body2, y)) {
     match x {
         Continue(a) => match y {
             Continue(a2) => λ(r: R(a, a2)) => ITree::sim_next(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2), Tau(ITree::iter(F, n, body2, a2)), Refl(), ih(a, a2, r)),
@@ -345,12 +345,12 @@ theorem ITree::sim_iter_next<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), 
 
 // The loop rule. The spec runs at the source's fuel: it needs no more passes
 // than the source makes, and a silent pass leaves it fuel to spare.
-theorem ITree::sim_iter<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), pass: (a: A) → (a2: A2) → R(a, a2) → ITree::PassSim(E, F, m, ct, R, body, body2, a, a2), n: Nat): (a: A) → (a2: A2) → R(a, a2) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2)) {
+theorem ITree::sim_iter<A, A2, B>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), R: A → A2 → Sort, body: A → ITree<ITreeStep<A, B>>(E), body2: A2 → ITree<ITreeStep<A2, B>>(F), pass: (a: A) → (a2: A2) → R(a, a2) → ITree::PassSim(E, F, m, ct, R, body, body2, a, a2), n: ℕ): (a: A) → (a2: A2) → R(a, a2) → ITree::Sim(E, F, m, ct, λ x y => x = y, ITree::iter(E, n, body, a), ITree::iter(F, n, body2, a2)) {
     match n {
-        Zero => λ a a2 r => Triv,
-        Succ(k) => λ a a2 r => {
-            let ih = sim_iter(E, F, m, ct, R, body, body2, pass, k);
-            let cont = λ(x: ITreeStep<A, B>)(y: ITreeStep<A2, B>)(q: ITreeStep::Rel(R, x, y)) => ITree::sim_iter_next(E, F, m, ct, R, body, body2, k, ih, x, y, q);
+        0 => λ a a2 r => Triv,
+        k + 1 => λ a a2 r => {
+            let ih := sim_iter(E, F, m, ct, R, body, body2, pass, k);
+            let cont := λ(x: ITreeStep<A, B>)(y: ITreeStep<A2, B>)(q: ITreeStep::Rel(R, x, y)) => ITree::sim_iter_next(E, F, m, ct, R, body, body2, k, ih, x, y, q);
             match pass(a, a2, r) {
                 Inl(moves) => ITree::sim_bind<ITreeStep<A, B>, ITreeStep<A2, B>, B, B>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), λ x y => x = y, body(a), body2(a2), λ x => ITree::iter_next(E, k, body, x), λ y => ITree::iter_next(F, k, body2, y), cont, moves),
                 Inr(stays) => ITree::sim_below(E, F, m, ct, λ x y => x = y, ITree::iter(E, Succ(k), body, a), ITree::iter(F, k, body2, a2), ITree::iter(F, Succ(k), body2, a2), ITree::iter_grows(F, k, body2, a2), ITree::sim_next(E, F, m, ct, λ x y => x = y, ITree::iter(E, Succ(k), body, a), Tau(ITree::iter(F, k, body2, a2)), ITree::iter(F, k, body2, a2), Refl(), ITree::sim_bind<ITreeStep<A, B>, ITreeStep<A2, B>, B, B>(E, F, m, ct, λ x y => ITreeStep::Rel(R, x, y), λ x y => x = y, body(a), ITree::stay<A2, B>(F, a2), λ x => ITree::iter_next(E, k, body, x), λ y => ITree::iter_next(F, k, body2, y), cont, stays))),
@@ -370,7 +370,7 @@ theorem ITree::simk_bind<A, B, C>(E: Events, F: Events, m: TraceMap(E, F), ct: C
         Ret(x) => λ(g: K(x, s)) => sh(x, s, g),
         Tau(t2) with (rec) => rec(s),
         Vis(c, k) with (rec) => λ(g: SimVis<C>(E, F, m, ct, c, s, λ a v => ITree::SimK(E, F, m, ct, K, k(a), v))) => {
-            let out: SimVis<C>(E, F, m, ct, c, s, λ a v => ITree::SimK(E, F, m, ct, P, ITree::bind(E, k(a), h), v)) = SimVis::mk(g.owes, g.k2, g.at, λ a v => rec(a, g.k2(m.ans(c, a)), g.sub(a, v)));
+            let out: SimVis<C>(E, F, m, ct, c, s, λ a v => ITree::SimK(E, F, m, ct, P, ITree::bind(E, k(a), h), v)) := SimVis::mk(g.owes, g.k2, g.at, λ a v => rec(a, g.k2(m.ans(c, a)), g.sub(a, v)));
             out
         },
         Cut => λ g => Triv,
@@ -386,7 +386,7 @@ fn ITree::StepK<A, B, C>(F: Events, I: A → ITree<C>(F) → Sort, K: B → ITre
     }
 }
 
-theorem ITree::simk_iter_next<A, B, C>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), body: A → ITree<ITreeStep<A, B>>(E), I: A → ITree<C>(F) → Sort, K: B → ITree<C>(F) → Sort, n: Nat, ih: (a: A) → (v: ITree<C>(F)) → I(a, v) → ITree::SimK(E, F, m, ct, K, ITree::iter(E, n, body, a), v), x: ITreeStep<A, B>, v: ITree<C>(F)): ITree::StepK(F, I, K, x, v) → ITree::SimK(E, F, m, ct, K, ITree::iter_next(E, n, body, x), v) {
+theorem ITree::simk_iter_next<A, B, C>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), body: A → ITree<ITreeStep<A, B>>(E), I: A → ITree<C>(F) → Sort, K: B → ITree<C>(F) → Sort, n: ℕ, ih: (a: A) → (v: ITree<C>(F)) → I(a, v) → ITree::SimK(E, F, m, ct, K, ITree::iter(E, n, body, a), v), x: ITreeStep<A, B>, v: ITree<C>(F)): ITree::StepK(F, I, K, x, v) → ITree::SimK(E, F, m, ct, K, ITree::iter_next(E, n, body, x), v) {
     match x {
         Continue(a) => λ(i: I(a, v)) => ih(a, v, i),
         TreeBreak(b) => λ(q: K(b, v)) => q,
@@ -399,18 +399,18 @@ theorem ITree::simk_iter_next<A, B, C>(E: Events, F: Events, m: TraceMap(E, F), 
 // loop ends. The spec is never run in step: it may take any number of passes
 // for one of the source's, which the invariant pays for by asking enough of
 // the spec's fuel at each `k`.
-theorem ITree::simk_iter<A, B, C>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), body: A → ITree<ITreeStep<A, B>>(E), I: Nat → A → ITree<C>(F) → Sort, K: B → ITree<C>(F) → Sort, pass: (k: Nat) → (a: A) → (v: ITree<C>(F)) → I(Succ(k), a, v) → ITree::SimK<ITreeStep<A, B>, C>(E, F, m, ct, λ x w => ITree::StepK(F, I(k), K, x, w), body(a), v), n: Nat): (a: A) → (v: ITree<C>(F)) → I(n, a, v) → ITree::SimK(E, F, m, ct, K, ITree::iter(E, n, body, a), v) {
+theorem ITree::simk_iter<A, B, C>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), body: A → ITree<ITreeStep<A, B>>(E), I: ℕ → A → ITree<C>(F) → Sort, K: B → ITree<C>(F) → Sort, pass: (k: ℕ) → (a: A) → (v: ITree<C>(F)) → I(Succ(k), a, v) → ITree::SimK<ITreeStep<A, B>, C>(E, F, m, ct, λ x w => ITree::StepK(F, I(k), K, x, w), body(a), v), n: ℕ): (a: A) → (v: ITree<C>(F)) → I(n, a, v) → ITree::SimK(E, F, m, ct, K, ITree::iter(E, n, body, a), v) {
     match n {
-        Zero => λ a v i => Triv,
-        Succ(k) => λ a v i => ITree::simk_bind<ITreeStep<A, B>, B, C>(E, F, m, ct, λ x w => ITree::StepK(F, I(k), K, x, w), K, body(a), v, λ x => ITree::iter_next(E, k, body, x), λ x w q => ITree::simk_iter_next(E, F, m, ct, body, I(k), K, k, λ a2 w2 i2 => simk_iter(E, F, m, ct, body, I, K, pass, k, a2, w2, i2), x, w, q), pass(k, a, v, i)),
+        0 => λ a v i => Triv,
+        k + 1 => λ a v i => ITree::simk_bind<ITreeStep<A, B>, B, C>(E, F, m, ct, λ x w => ITree::StepK(F, I(k), K, x, w), K, body(a), v, λ x => ITree::iter_next(E, k, body, x), λ x w q => ITree::simk_iter_next(E, F, m, ct, body, I(k), K, k, λ a2 w2 i2 => simk_iter(E, F, m, ct, body, I, K, pass, k, a2, w2, i2), x, w, q), pass(k, a, v, i)),
     }
 }
 
 // Simulation with the spec at a fuel of the source's: one that grows with it
 // as fast as the spec's passes outnumber the source's.
-theorem Program::simulates_at<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), p: Program<R>(E), q: Program<R>(F), fuel: Nat → Nat, h: (n: Nat) → ITree::Sim(E, F, m, ct, λ x y => x = y, p.at(n), q.at(fuel(n)))): Program::Simulates(E, F, m, ct, p, q) {
+theorem Program::simulates_at<R>(E: Events, F: Events, m: TraceMap(E, F), ct: Contract(E), p: Program<R>(E), q: Program<R>(F), fuel: ℕ → ℕ, h: (n: ℕ) → ITree::Sim(E, F, m, ct, λ x y => x = y, p.at(n), q.at(fuel(n)))): Program::Simulates(E, F, m, ct, p, q) {
     λ tr(c: Converges<R>(E, p.at, tr)) valid => {
-        let both = ITree::sim_trace(E, F, m, ct, p.at(c.n), q.at(fuel(c.n)), h(c.n), tr, c.h, valid);
+        let both := ITree::sim_trace(E, F, m, ct, p.at(c.n), q.at(fuel(c.n)), h(c.n), tr, c.h, valid);
         ⟨both.left, Converges::mk(fuel(c.n), both.right)⟩
     }
 }
