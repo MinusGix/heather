@@ -18,6 +18,24 @@ const LENGTH: usize = 400;
 pub(super) const FUEL: usize = 1 << 22;
 
 const BOUND: &str = "$bound of ";
+/// How the type of a parameter `x: impl Order` starts, which has no other name.
+const OPAQUE: &str = "impl ";
+
+/// Whether a goal can leave this out of its context, since `x: impl Order` says it.
+pub(super) fn said_by_impl(name: &str) -> bool { name.strip_prefix(BOUND).unwrap_or(name).starts_with(OPAQUE) }
+
+/// `A: Order` or `impl Order`, where one of them can be written for a type.
+pub(super) fn with_bound(ty: &str, bound: &str) -> String {
+    if ty.starts_with(OPAQUE) { format!("{OPAQUE}{bound}") } else { format!("{ty}: {bound}") }
+}
+
+pub(super) fn mismatched([expected, found]: [String; 2]) -> String {
+    let mut text = format!("type mismatch\nexpected: {expected}\n   found: {found}");
+    if expected == found && let Some(bound) = expected.strip_prefix(OPAQUE) {
+        text += &format!("\neach `impl` is a type of its own. If both are the same type, give it a name, as in `<A: {bound}>`");
+    }
+    text
+}
 
 // Binding powers, as in the parser.
 const ARROW: u8 = 1;
@@ -1721,7 +1739,7 @@ impl<'a> Printer<'a> {
         // An unnamed bound is reached through its type.
         if let Var(i) = self.a.get(x) && let Some(name) = self.scope.len().checked_sub(i as usize + 1).map(|at| &self.scope[at])
             && let Some(of) = name.strip_prefix(BOUND) {
-            let text = of.to_owned();
+            let text = if of.starts_with(OPAQUE) { format!("({of})") } else { of.to_owned() };
             return self.write(text);
         }
         self.term(x, ATOM, false)
