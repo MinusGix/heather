@@ -1,0 +1,27 @@
+// The files with these names, one after the other: what a program in Heather needs for reading and printing, without a search.
+import std::std;
+import std::world::disk;
+import std::world::error;
+import std::world::files;
+import std::world::output;
+import std::world::read;
+import std::world::text;
+import std::world::write;
+
+fn main(args: List<Text>, out: &mut Output, disk: &mut StandardDisk) → Result<Unit, Error> {
+    for name in args {
+        let mut file := disk.open(name)?;
+        let copied := copy(&mut file, &mut out);
+        disk.close(file);
+        match copied {
+            Ok(_) => {},
+            Err(CopyError::reading(why)) => {
+                return Err(why);
+            },
+            Err(CopyError::writing(why)) => {
+                return Err(why);
+            },
+        }
+    }
+    Ok(())
+}
