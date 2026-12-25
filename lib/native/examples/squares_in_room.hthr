@@ -1,0 +1,25 @@
+// **A function with a vector, read from its source.** `square_in_room` puts `n` squares into a `RoomVec` and gives back number `k`.
+// Its code has blocks, and knows nothing of a memory. A program puts one in (`lib/native/owning/memory.hthr`).
+//
+// In `lib/native/owning/examples/squares.hthr` the same was written by hand, before the reader knew blocks.
+import std::word;
+import std::memory::vec::room;
+import std::memory::vec::room::programs;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::slots;
+
+fn square_in_room::native → Native(square_in_room) { by read }
+
+// One that is lent a vector, and one that returns one.
+fn push_twice(v: &mut RoomVec<u64>, x: u64) {
+    v.push(x);
+    v.push(x);
+}
+
+fn push_twice::native → Native(push_twice) { by read }
+
+fn some_squares(n: u64) → RoomVec<u64> { squares_in_room(n, 4) }
+
+fn some_squares::native → Native(some_squares) { by read }

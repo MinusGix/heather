@@ -26,13 +26,6 @@ namespace Regex {
     // # A range of characters
     //
     // One branch for each. Below 128 a character is a byte, and the range can stay.
-    fn literal(w: List<ℕ>) → Regex {
-        match w {
-            [] => Eps,
-            [c, ..rest] => Seq(one(c), literal(rest)),
-        }
-    }
-
     theorem literal_iff(w: List<ℕ>): ∀ v: List<ℕ>, literal(w).Denotes(v) ↔ v = w {
         match w {
             [] => λ _ => Iff::refl,

@@ -16,9 +16,9 @@ import self::rounds;
 import self::write;
 
 namespace Lanes {
-    // A plain body, and how it is done `n` places at a time.
-    class Round<S>(n, m: Nat, one: (i: Nat) → S → i < m → S, s: S) {
-        body: Widened(n, m, one, s)
+    // A plain body, and how it is done `n` places at a time, wherever that starts.
+    class Round<S>(n, m: Nat, one: (i: Nat) → S → i < m → S) {
+        body: ∀ s: S, Widened(n, m, one, s)
     }
 
     // A value at each place, and how `n` of them are made at once.
@@ -73,7 +73,7 @@ namespace Lanes {
 
     inst fn block_both<A, B, C>({ n, m: Nat }, { f: A → B → C }, { x: (i: Nat) → i < m → A }, { y: (i: Nat) → i < m → B }, inst v: Block(n, m, x), inst w: Block(n, m, y)) → Block(n, m, λ i h => f(x(i, h), y(i, h))) { Block::mk(_, Gives::both(f, v.gives, w.gives)) }
 
-    inst fn round_both<S, S'>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, { s: S }, { s': S' }, inst p: Round(n, m, one, s), inst q: Round(n, m, one', s')) → @Round(S × S', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h)), (s, s')) { Round::mk(Widened::both(p.body, q.body)) }
+    inst fn round_both<S, S'>({ n, m: Nat }, { one: (i: Nat) → S → i < m → S }, { one': (i: Nat) → S' → i < m → S' }, inst p: Round(n, m, one), inst q: Round(n, m, one')) → @Round(S × S', n, m, λ i s h => (one(i, s.fst, h), one'(i, s.snd, h))) { Round::mk(λ s => Widened::both(p.body(s.fst), q.body(s.snd))) }
 
     // `out[i] := value`, where `value` may look at `out[i]`.
     theorem one_by_one_same<S>(n: Nat, one, other: (j: Nat) → j < n → S → S, all: ∀ j: Nat, ∀ less: j < n, ∀ s: S, one(j, less, s) = other(j, less, s), s: S): one_by_one(n, one, s) = one_by_one(n, other, s) {
@@ -113,8 +113,8 @@ namespace Lanes {
         There::mk(λ i h now => f(v.now(i, h, now), w.now(i, h, now)), λ i out h => cong_args(f, v.same(i, out, h), w.same(i, out, h)), λ i there now => Lanes::both(f, v.block(i, there, now), w.block(i, there, now)), λ out => Gives::both(f, v.gives(out), w.gives(out)))
     }
 
-    inst fn round_change<A>({ n, m: Nat }, { value: (i: Nat) → Buffer(A, m) → i < m → A }, { place: (i: Nat) → i < m → Nat }, { low: ∀ i: Nat, ∀ h: i < m, place(i, h) < m }, inst p: Place(m, place), inst v: There(n, m, value), { out: Buffer(A, m) }) → Round(n, m, λ i out h => Buffer::set(m, out, place(i, h), value(i, out, h), low(i, h)), out) {
-        Round::mk(Widened::alike(Widened::change(v.now, block = v.block, v.gives, out), λ i out h => cong_fn(λ x => Buffer::set(m, out, i, x, h), v.same(i, out, h)).trans(at_place(λ k g => Buffer::set(m, out, k, value(i, out, h), g), p.is(i, h), h, low(i, h)))))
+    inst fn round_change<A>({ n, m: Nat }, { value: (i: Nat) → Buffer(A, m) → i < m → A }, { place: (i: Nat) → i < m → Nat }, { low: ∀ i: Nat, ∀ h: i < m, place(i, h) < m }, inst p: Place(m, place), inst v: There(n, m, value)) → Round(n, m, λ i out h => Buffer::set(m, out, place(i, h), value(i, out, h), low(i, h))) {
+        Round::mk(λ out => Widened::alike(Widened::change(v.now, block = v.block, v.gives, out), λ i out h => cong_fn(λ x => Buffer::set(m, out, i, x, h), v.same(i, out, h)).trans(at_place(λ k g => Buffer::set(m, out, k, value(i, out, h), g), p.is(i, h), h, low(i, h)))))
     }
 
     // # Totals
@@ -138,13 +138,13 @@ namespace Lanes {
         Adds::mk(λ i h => op(a.value(i, h), value(i, h)), λ i there => Lanes::both(op, a.block(i, there), v.block(i, there)), Gives::both(op, a.gives, v.gives), λ i t h => Eq::trans(laws.laws.monoid.assoc(_, _, _), laws.laws.comm(_, _).trans(cong_fn(op(value(i, h)), a.same(i, t, h)))))
     }
 
-    inst fn round_add<A>({ n, m: Nat }, { op: A → A → A }, { x, y: (i: Nat) → A → i < m → A }, inst laws: CommMonoid<A>(op), inst a: Adds(n, m, op, λ i t h => op(x(i, t, h), y(i, t, h))), { s: A }) → Round(n, m, λ i t h => op(x(i, t, h), y(i, t, h)), s) { Round::mk(Widened::alike(Widened::add(a.gives, s), a.same)) }
+    inst fn round_add<A>({ n, m: Nat }, { op: A → A → A }, { x, y: (i: Nat) → A → i < m → A }, inst laws: CommMonoid<A>(op), inst a: Adds(n, m, op, λ i t h => op(x(i, t, h), y(i, t, h)))) → Round(n, m, λ i t h => op(x(i, t, h), y(i, t, h))) { Round::mk(λ s => Widened::alike(Widened::add(a.gives, s), a.same)) }
 
     // How many places a round of this loop does. `Count` has the number for each kind of word. Where a loop
-    // has several parts, the widest ones say it.
-    inst fn count_buffer<A>({ m: Nat }, inst c: Count<A>) → Count<Buffer(A, m)> { Count::mk(c.count, c.some) }
+    // has several parts, the widest ones say it. If they differ, there is no smaller block.
+    inst fn count_buffer<A>({ m: Nat }, inst c: Count<A>) → Count<Buffer(A, m)> { Count::mk(c.count, c.some, c.then) }
 
-    inst fn count_both<S, S'>(inst c: Count<S>, inst d: Count<S'>) → Count<S × S'> { Count::mk(min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some)) }
+    inst fn count_both<S, S'>(inst c: Count<S>, inst d: Count<S'>) → Count<S × S'> { Count::mk(min(c.count, d.count), le_min(c.count, d.count, 1, c.some, d.some), if c.count = d.count { min(c.then, d.then) } else { 0 }) }
 }
 
 // # Loops that count with a word

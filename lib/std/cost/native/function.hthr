@@ -144,7 +144,7 @@ namespace Native {
     // What a wrong bound is told. `#5` is the argument in place 5.
     fn NativeCode::found({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → List<Part<ℕ>> {
         match formula_for(p, n.routine, c) {
-            None => [Part::text("a loop in this function doesn't count up or down in steps that the code shows. Say how many rounds are left of each, with time_by")],
+            None => [Part::text("a loop in this function doesn't count up or down in steps that the code shows. Try time_paid, or say how many rounds are left of each, with time_by")],
             Some(ts) => [Part::text("the bound that the code gives is ")] ++ say_sum(ts) ++ [Part::text(", where #0 is the first argument")],
         }
     }

@@ -22,9 +22,9 @@ import native::op;
 namespace Native {
     inductive Known {
         // The number is this sum.
-        sum(p: Sum),
+        sum(p: Balance),
         // What follows if the bit is `true`, and if it isn't.
-        test(yes: List<Sum>, no: List<Sum>),
+        test(yes: List<Balance>, no: List<Balance>),
         nothing
     }
 
@@ -70,7 +70,7 @@ namespace Native {
     }
 
     // ## Operations
-    fn never → Sum { just(1) }
+    fn never → Balance { just(1) }
 
     fn if_so(b: Bool, k: Known) → Known {
         match b {
@@ -86,14 +86,14 @@ namespace Native {
         }
     }
 
-    fn with_sum(a: Known, f: Sum → Known) → Known {
+    fn with_sum(a: Known, f: Balance → Known) → Known {
         match a {
             sum(p) => f(p),
             _ => nothing,
         }
     }
 
-    theorem with_sum_right({ env: Open() }, k: Known, f: Sum → Known, a, b: ℕ, h: k.means(env, a), then: ∀ p: Sum, Worth(env, p, a) → (f(p)).means(env, b)): (with_sum(k, f)).means(env, b) {
+    theorem with_sum_right({ env: Open() }, k: Known, f: Balance → Known, a, b: ℕ, h: k.means(env, a), then: ∀ p: Balance, Worth(env, p, a) → (f(p)).means(env, b)): (with_sum(k, f)).means(env, b) {
         match k {
             sum(p) => then(p, h),
             test(_, _) => (),
@@ -102,7 +102,7 @@ namespace Native {
     }
 
     // The optimizer writes `x - 1` as `x + 18446744073709551615`. So a large number is what is missing to `2 ^ n`.
-    fn missing(n: ℕ, q: Sum) → Option<ℕ> {
+    fn missing(n: ℕ, q: Balance) → Option<ℕ> {
         match q.parts {
             Nil => if leb(2 ^ (n - 1), q.plus - q.minus) { Some(2 ^ n - (q.plus - q.minus)) } else { None },
             Cons(_, _) => None,
@@ -111,7 +111,7 @@ namespace Native {
 
     theorem plain_worth(b, x, y, p, m: ℕ, f: x = 0, g: y = 0, h: b + (y + m) = x + p): p - m = b { by omega }
 
-    theorem missing_is({ env: Open() }, n: ℕ, q: Sum, b: ℕ, h: Worth(env, q, b)): ∀ d: ℕ, missing(n, q) = Some(d) → d = 2 ^ n - b {
+    theorem missing_is({ env: Open() }, n: ℕ, q: Balance, b: ℕ, h: Worth(env, q, b)): ∀ d: ℕ, missing(n, q) = Some(d) → d = 2 ^ n - b {
         let ⟨parts, plus, minus⟩ := q;
         match parts generalizing (h) {
             Nil => λ d is => {
@@ -125,14 +125,14 @@ namespace Native {
     }
 
     // `x + y`, if it follows that it fits.
-    fn known_sum(facts: List<Sum>, n: ℕ, p, q: Sum) → Known {
+    fn known_sum(facts: List<Balance>, n: ℕ, p, q: Balance) → Known {
         match missing(n, q) {
             None => if_so(follows(facts, plus_sum(plus_sum(p, q), just(1)), just(2 ^ n)), sum(plus_sum(p, q))),
             Some(d) => if_so(follows(facts, just(d), p), sum(minus_sum(p, just(d)))),
         }
     }
 
-    theorem known_sum_right({ env: Open() }, facts: List<Sum>, all: All_hold(env, facts), { n: ℕ }, x, y: BitVec(n), p, q: Sum, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_sum(facts, n, p, q)).means(env, (x + y).toNat()) {
+    theorem known_sum_right({ env: Open() }, facts: List<Balance>, all: All_hold(env, facts), { n: ℕ }, x, y: BitVec(n), p, q: Balance, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_sum(facts, n, p, q)).means(env, (x + y).toNat()) {
         rw(known_sum);
         match large: missing(n, q) {
             None => if_so_right(_, _, _, λ ok => {
@@ -151,9 +151,9 @@ namespace Native {
         }
     }
 
-    fn known_difference(facts: List<Sum>, p, q: Sum) → Known { if_so(follows(facts, q, p), sum(minus_sum(p, q))) }
+    fn known_difference(facts: List<Balance>, p, q: Balance) → Known { if_so(follows(facts, q, p), sum(minus_sum(p, q))) }
 
-    theorem known_difference_right({ env: Open() }, facts: List<Sum>, all: All_hold(env, facts), { n: ℕ }, x, y: BitVec(n), p, q: Sum, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_difference(facts, p, q)).means(env, (x - y).toNat()) {
+    theorem known_difference_right({ env: Open() }, facts: List<Balance>, all: All_hold(env, facts), { n: ℕ }, x, y: BitVec(n), p, q: Balance, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_difference(facts, p, q)).means(env, (x - y).toNat()) {
         if_so_right(_, _, _, λ ok => {
             have some := follows_right(facts, ok, all, g, h);
             have same: (x - y).toNat() = x.toNat() - y.toNat() := by omega;
@@ -163,9 +163,9 @@ namespace Native {
     }
 
     // The same number in another type.
-    fn known_resized(facts: List<Sum>, w: ℕ, p: Sum) → Known { if_so(follows(facts, plus_sum(p, just(1)), just(2 ^ w)), sum(p)) }
+    fn known_resized(facts: List<Balance>, w: ℕ, p: Balance) → Known { if_so(follows(facts, plus_sum(p, just(1)), just(2 ^ w)), sum(p)) }
 
-    theorem known_resized_right({ env: Open() }, facts: List<Sum>, all: All_hold(env, facts), { v: ℕ }, w: ℕ, x: BitVec(v), p: Sum, h: Worth(env, p, x.toNat())): (known_resized(facts, w, p)).means(env, (BitVec::resize(x, w)).toNat()) {
+    theorem known_resized_right({ env: Open() }, facts: List<Balance>, all: All_hold(env, facts), { v: ℕ }, w: ℕ, x: BitVec(v), p: Balance, h: Worth(env, p, x.toNat())): (known_resized(facts, w, p)).means(env, (BitVec::resize(x, w)).toNat()) {
         if_so_right(_, _, _, λ ok => {
             have fits := follows_right(facts, ok, all, worth_plus(h, worth_just(env, 1)), worth_just(env, 2 ^ w));
             have same: (BitVec::resize(x, w)).toNat() = x.toNat() := BitVec::toNat_ofNat(w, x.toNat(), by omega);
@@ -179,14 +179,14 @@ namespace Native {
 
     theorem no_less(a, b: ℕ, h: ¬(Succ(a) <= b)): b <= a { by omega }
 
-    theorem bit_means({ env: Open() }, yes, no: List<Sum>, b: Bool, f: b = true → All_hold(env, yes), g: b = false → All_hold(env, no)): (test(yes, no)).means(env, as_number(Ty::bit)(b)) {
+    theorem bit_means({ env: Open() }, yes, no: List<Balance>, b: Bool, f: b = true → All_hold(env, yes), g: b = false → All_hold(env, no)): (test(yes, no)).means(env, as_number(Ty::bit)(b)) {
         match b {
             true => ⟨λ _ => f(Refl()), λ no => false_elim(succ_ne_zero(0, no))⟩,
             false => ⟨λ no => false_elim(below_zero(0, no)), λ _ => g(Refl())⟩,
         }
     }
 
-    fn known_compare(k: Compare, p, q: Sum) → Known {
+    fn known_compare(k: Compare, p, q: Balance) → Known {
         match k {
             below => test([at_most_sum(plus_sum(p, just(1)), q)], [at_most_sum(q, p)]),
             at_most => test([at_most_sum(p, q)], [at_most_sum(plus_sum(q, just(1)), p)]),
@@ -195,7 +195,7 @@ namespace Native {
         }
     }
 
-    theorem known_compare_right({ env: Open() }, k: Compare, { n: ℕ }, x, y: BitVec(n), p, q: Sum, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_compare(k, p, q)).means(env, as_number(Ty::bit)(compare_of(k, x, y))) {
+    theorem known_compare_right({ env: Open() }, k: Compare, { n: ℕ }, x, y: BitVec(n), p, q: Balance, h: Worth(env, p, x.toNat()), g: Worth(env, q, y.toNat())): (known_compare(k, p, q)).means(env, as_number(Ty::bit)(compare_of(k, x, y))) {
         match k {
             below => bit_means(_, _, x.unsigned_lt_bit(y), λ is => ⟨at_most_holds(worth_plus(h, worth_just(env, 1)), g, one_apart(_, _, le_of_leb(_, _, is))), ()⟩, λ is => ⟨at_most_holds(g, h, no_less(_, _, not_le_of_leb(_, _, is))), ()⟩),
             at_most => bit_means(_, _, x.unsigned_le_bit(y), λ is => ⟨at_most_holds(h, g, le_of_leb(_, _, is)), ()⟩, λ is => ⟨at_most_holds(worth_plus(g, worth_just(env, 1)), h, not_at_most(_, _, not_le_of_leb(_, _, is))), ()⟩),
@@ -208,14 +208,14 @@ namespace Native {
     }
 
     // What follows from a bit. Nothing is known of most.
-    fn Known::yes(k: Known) → List<Sum> {
+    fn Known::yes(k: Known) → List<Balance> {
         match k {
             test(yes, _) => yes,
             _ => [],
         }
     }
 
-    fn Known::no(k: Known) → List<Sum> {
+    fn Known::no(k: Known) → List<Balance> {
         match k {
             test(_, no) => no,
             _ => [],
@@ -238,7 +238,7 @@ namespace Native {
         }
     }
 
-    theorem together_hold(env: Open(), xs, ys: List<Sum>, h: All_hold(env, xs), g: All_hold(env, ys)): All_hold(env, xs ++ ys) {
+    theorem together_hold(env: Open(), xs, ys: List<Balance>, h: All_hold(env, xs), g: All_hold(env, ys)): All_hold(env, xs ++ ys) {
         match xs generalizing (h) {
             Nil => g,
             Cons(_, _) with (ih) => ⟨h.left, ih(h.right)⟩,
@@ -246,7 +246,7 @@ namespace Native {
     }
 
     // Nothing is open in it, and it is above 0.
-    fn above_zero(p: Sum) → Bool {
+    fn above_zero(p: Balance) → Bool {
         match p.parts {
             Nil => ! leb(p.plus, p.minus),
             Cons(_, _) => false,
@@ -255,7 +255,7 @@ namespace Native {
 
     theorem plainly_above(x, y, p, m: ℕ, f: x = 0, g: y = 0, low: x + p <= y + m): p <= m { by omega }
 
-    theorem above_zero_right(env: Open(), p: Sum): above_zero(p) = true → Low(env, p) → Empty {
+    theorem above_zero_right(env: Open(), p: Balance): above_zero(p) = true → Low(env, p) → Empty {
         let ⟨parts, plus, minus⟩ := p;
         match parts {
             Nil => λ h low => {
@@ -268,14 +268,14 @@ namespace Native {
     }
 
     // They can never be so. Only what is plain to see is found.
-    fn hopeless(facts: List<Sum>) → Bool {
+    fn hopeless(facts: List<Balance>) → Bool {
         match facts {
             Nil => false,
             Cons(p, _) with (rest) => above_zero(p) || rest,
         }
     }
 
-    theorem hopeless_right(env: Open(), facts: List<Sum>): hopeless(facts) = true → All_hold(env, facts) → Empty {
+    theorem hopeless_right(env: Open(), facts: List<Balance>): hopeless(facts) = true → All_hold(env, facts) → Empty {
         match facts {
             Nil => λ no => impossible_ft(no),
             Cons(p, _) with (ih) => λ h all => match Bool::or_true_split(_, _, h) {
@@ -286,9 +286,9 @@ namespace Native {
     }
 
     // What follows from one of the two, if it isn't known which. Behind a constant `true` it is known.
-    fn either(xs, ys: List<Sum>) → List<Sum> { if hopeless(xs) { ys } else { if hopeless(ys) { xs } else { [] } } }
+    fn either(xs, ys: List<Balance>) → List<Balance> { if hopeless(xs) { ys } else { if hopeless(ys) { xs } else { [] } } }
 
-    theorem either_left(env: Open(), xs, ys: List<Sum>, h: All_hold(env, xs)): All_hold(env, either(xs, ys)) {
+    theorem either_left(env: Open(), xs, ys: List<Balance>, h: All_hold(env, xs)): All_hold(env, either(xs, ys)) {
         rw(either);
         match no: hopeless(xs) {
             true => match hopeless_right(env, xs, no, h) {},
@@ -299,7 +299,7 @@ namespace Native {
         }
     }
 
-    theorem either_right(env: Open(), xs, ys: List<Sum>, h: All_hold(env, ys)): All_hold(env, either(xs, ys)) {
+    theorem either_right(env: Open(), xs, ys: List<Balance>, h: All_hold(env, ys)): All_hold(env, either(xs, ys)) {
         rw(either);
         match hopeless(xs) {
             true => h,
@@ -343,7 +343,7 @@ namespace Native {
     }
 
     // ## Every operation
-    fn known_arith(facts: List<Sum>, n: ℕ, k: Arith, a, b: Known) → Known {
+    fn known_arith(facts: List<Balance>, n: ℕ, k: Arith, a, b: Known) → Known {
         match k {
             plus => with_sum(a, λ p => with_sum(b, λ q => known_sum(facts, n, p, q))),
             minus => with_sum(a, λ p => with_sum(b, λ q => known_difference(facts, p, q))),
@@ -351,7 +351,7 @@ namespace Native {
         }
     }
 
-    theorem known_arith_right({ env: Open() }, facts: List<Sum>, all: All_hold(env, facts), { n: ℕ }, k: Arith, a, b: Known, x, y: BitVec(n), h: a.means(env, x.toNat()), g: b.means(env, y.toNat())): (known_arith(facts, n, k, a, b)).means(env, (arith_of(k, x, y)).toNat()) {
+    theorem known_arith_right({ env: Open() }, facts: List<Balance>, all: All_hold(env, facts), { n: ℕ }, k: Arith, a, b: Known, x, y: BitVec(n), h: a.means(env, x.toNat()), g: b.means(env, y.toNat())): (known_arith(facts, n, k, a, b)).means(env, (arith_of(k, x, y)).toNat()) {
         match k {
             plus => with_sum_right(_, _, _, _, h, λ p f => with_sum_right(_, _, _, _, g, λ q g => known_sum_right(facts, all, x, y, p, q, f, g))),
             minus => with_sum_right(_, _, _, _, h, λ p f => with_sum_right(_, _, _, _, g, λ q g => known_difference_right(facts, all, x, y, p, q, f, g))),
@@ -362,7 +362,7 @@ namespace Native {
         }
     }
 
-    fn known_of(known: Table<Known>, facts: List<Sum>, o: Op, { ts: Scope() }) → Places(ts, takes(o)) → Known {
+    fn known_of(known: Table<Known>, facts: List<Balance>, o: Op, { ts: Scope() }) → Places(ts, takes(o)) → Known {
         match o {
             word(_, v) => λ _ => sum(just(v.toNat())),
             flag(b) => λ _ => match b {
@@ -395,7 +395,7 @@ namespace Native {
         h
     }
 
-    theorem known_of_right({ env: Open() }, { known: Table<Known> }, { facts: List<Sum> }, all: All_hold(env, facts), { ts: Scope() }, { e: Env(ts) }, h: Knows(ts, env, known, e), o: Op):
+    theorem known_of_right({ env: Open() }, { known: Table<Known> }, { facts: List<Balance> }, all: All_hold(env, facts), { ts: Scope() }, { e: Env(ts) }, h: Knows(ts, env, known, e), o: Op):
         ∀ xs: Places(ts, takes(o)), Fine(o)(read(takes(o), e)(xs)) → (known_of(known, facts, o)(xs)).means(env, as_number(gives(o))(compute(o)(read(takes(o), e)(xs))))
     {
         match o {
