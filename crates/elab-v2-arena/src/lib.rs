@@ -16,6 +16,7 @@ mod decreases;
 mod tactics;
 mod plainer;
 mod scope;
+mod given;
 mod goals;
 mod print;
 mod read_back;

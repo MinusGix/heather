@@ -219,8 +219,9 @@ impl Questions {
         let shape = Shape { args, lent, own, status, fails, failed };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(module, said(e))))?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(client, module, &before, &path, said(e))))?;
         let last = trial.len() - 1;
+        self.learn(&trial, last);
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
         let main = Compiled { name: "main", before, path, signature, params: vec![], ways: vec![], number, remarks: vec![], calls, guard: None, separate: None, answer: Answer::default() };
