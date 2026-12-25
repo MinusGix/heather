@@ -1041,6 +1041,12 @@ impl Arena {
         }
         (self.get(head), args)
     }
+    /// How many arguments a lambda binds.
+    pub(super) fn head_arity(&self, mut f: E) -> usize {
+        let mut n = 0;
+        while let Lam(_, body) = self.get(f) { (f, n) = (body, n + 1) }
+        n
+    }
     /// The first part of [Self::head_args].
     pub(super) fn head_of(&self, mut e: E) -> solve::Node {
         while let App(f, _) = self.get(e) { e = f }

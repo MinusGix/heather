@@ -124,24 +124,24 @@ namespace Native {
             // # The values
             // The block of the old value `v` in the new code: the number of where it begins, and of its size. It is ours, or it was
             // lent to us, and then it is one of those that were there at the beginning.
-            struct Lent_block(was: Contents(), given: List<Nat>, at_: u64, slots: List<Option<u64>>) {
-                stays: 0 < len(slots) → Pair<Places::has(given, BitVec::toNat(at_)) == false, Lies_there(was, BitVec::toNat(at_), slots)>
+            struct Lent_block(wide: Width, was: Contents(), given: List<Nat>, at_: u64, slots: List<Option<BitVec(bits(wide))>>) {
+                stays: 0 < len(slots) → Pair<Places::has(given, BitVec::toNat(at_)) == false, Lies_there(wide, was, BitVec::toNat(at_), slots)>
             }
 
-            struct Block_here(now: Now, t: Table<Value>, was: Contents(), given: List<Nat>, who: Names(), bs: Contents(), v, start, size: Nat, slots: List<Option<u64>>) {
+            struct Block_here(wide: Width, now: Now, t: Table<Value>, was: Contents(), given: List<Nat>, who: Names(), bs: Contents(), v, start, size: Nat, slots: List<Option<BitVec(bits(wide))>>) {
                 at_: u64,
                 n: u64,
                 begins: Table::get(t, start) == Some(word_value(at_)),
                 places: Table::get(t, size) == Some(word_value(n)),
-                lies: Lies(bs, at_, n, slots),
-                whose: Or<Pair<Places::has(now.ours, v) == true, Has_name(who, v, at_, slots)>, Pair<Places::has(now.ours, v) == false, Lent_block(was, given, at_, slots)>>
+                lies: Lies(wide, bs, at_, n, slots),
+                whose: Or<Pair<Places::has(now.ours, v) == true, Has_name(wide, who, v, at_, slots)>, Pair<Places::has(now.ours, v) == false, Lent_block(wide, was, given, at_, slots)>>
             }
 
             // The value `x` of the old code is there, unless it is used up.
             fn Stands_at(now: Now, t: Table<Value>, was: Contents(), given: List<Nat>, who: Names(), bs: Contents(), v: Nat, x: Value, w: Where) → Sort {
                 match w {
                     here(m) => Pair<is_block(x.ty) == false, is_spent(now, v) == false → Table::get(t, m) == Some(x)>,
-                    block(start, size) => Exists<List<Option<u64>>>(|slots| Pair<x == Value::mk(block_ty(Width::w64), slots), readable(now, v) == true → Block_here(now, t, was, given, who, bs, v, start, size, slots)>)
+                    block(start, size, wide) => Exists<List<Option<BitVec(bits(wide))>>>(|slots| Pair<x == Value::mk(block_ty(wide), slots), readable(now, v) == true → Block_here(wide, now, t, was, given, who, bs, v, start, size, slots)>)
                 }
             }
 
@@ -151,11 +151,12 @@ namespace Native {
             struct Owned(now: Now, vals: Table<Value>, t: Table<Value>, c, v: Nat) {
                 start: Nat,
                 size: Nat,
-                slots: List<Option<u64>>,
+                wide: Width,
+                slots: List<Option<BitVec(bits(wide))>>,
                 at_: u64,
-                placed: now.places(v) == Where::block(start, size),
+                placed: now.places(v) == Where::block(start, size, wide),
                 ours: Places::has(now.ours, v) == true,
-                value: Table::get(vals, v) == Some(Value::mk(block_ty(Width::w64), slots)),
+                value: Table::get(vals, v) == Some(Value::mk(block_ty(wide), slots)),
                 some: 0 < len(slots),
                 begins: Table::get(t, start) == Some(word_value(at_)),
                 is_: c == BitVec::toNat(at_)
@@ -205,13 +206,13 @@ namespace Native {
             }
 
             // A block that lies there, and the values after it.
-            theorem kept_block({ bs: Contents() }, { at_, n: u64 }, { slots: List<Option<u64>> }, l: Lies(bs, at_, n, slots), { old, new: List<Value> }, { blocks: List<Option<Nat>> }, rest: Kept(bs, old, new, blocks)): Exists<List<Option<Nat>>>(|blocks| Kept(bs, Cons(Value::mk(block_ty(Width::w64), slots), old), Cons(word_value(at_), Cons(word_value(n), new)), blocks)) {
+            theorem kept_block({ bs: Contents() }, { at_, n: u64 }, { wide: Width }, { slots: List<Option<BitVec(bits(wide))>> }, l: Lies(wide, bs, at_, n, slots), { old, new: List<Value> }, { blocks: List<Option<Nat>> }, rest: Kept(bs, old, new, blocks)): Exists<List<Option<Nat>>>(|blocks| Kept(bs, Cons(Value::mk(block_ty(wide), slots), old), Cons(word_value(at_), Cons(word_value(n), new)), blocks)) {
                 match slots {
                     Nil => {
                         let none: n == BitVec::ofNat(0) = (BitVec::ofNat_toNat(n)).symm.trans(mapped(|k: Nat| (BitVec::ofNat(k): u64), l.size.symm));
-                        ⟨Cons(None, blocks), carry(|n: u64| Kept(bs, Cons(Value::mk(block_ty(Width::w64), Nil), old), Cons(word_value(at_), Cons(word_value(n), new)), Cons(None, blocks)), _, _, none.symm, Kept::no_places(at_, old, new, blocks, rest))⟩
+                        ⟨Cons(None, blocks), carry(|n: u64| Kept(bs, Cons(Value::mk(block_ty(wide), Nil), old), Cons(word_value(at_), Cons(word_value(n), new)), Cons(None, blocks)), _, _, none.symm, Kept::no_places(wide, at_, old, new, blocks, rest))⟩
                     },
-                    Cons(_, _) => ⟨Cons(Some(BitVec::toNat(at_)), blocks), Kept::block(_, at_, n, old, new, blocks, l.size, some_more(_), l.there(some_more(_)), rest)⟩
+                    Cons(_, _) => ⟨Cons(Some(BitVec::toNat(at_)), blocks), Kept::block(wide, _, at_, n, old, new, blocks, l.size, some_more(_), l.there(some_more(_)), rest)⟩
                 }
             }
 
@@ -219,7 +220,7 @@ namespace Native {
             fn find_at(now: Now, v: Nat, w: Where) → Found {
                 match w {
                     here(m) => on_side(is_spent(now, v), Found::no(gone_(now, v)), Found::ok([m])),
-                    block(start, size) => on_side(readable(now, v), Found::ok([start, size]), Found::no(gone_(now, v)))
+                    block(start, size, wide) => on_side(readable(now, v), Found::ok([start, size]), Found::no(gone_(now, v)))
                 }
             }
 
@@ -229,11 +230,11 @@ namespace Native {
                         true => |_, ns, no| found_no(no, _),
                         false => |s, ns, is| carry(|ns: List<Nat>| Found_vals(bs, t, append(ns, ms), Cons(x, old)), _, _, found_ok(_, _, is), Found_vals::mk(Cons(x, more.new), more.blocks, vals_cons(s.snd(Refl()), more.there), Kept::same_value(x, old, more.new, more.blocks, s.fst, more.kept)))
                     },
-                    block(start, size) => match e: readable(now, v) {
+                    block(start, size, wide) => match e: readable(now, v) {
                         true => |s, ns, is| {
                             let b = s.proof.snd(Refl());
                             let k = kept_block(b.lies, more.kept);
-                            carry(|x: Value| Found_vals(bs, t, append(ns, ms), Cons(x, old)), _, _, s.proof.fst.symm, carry(|ns: List<Nat>| Found_vals(bs, t, append(ns, ms), Cons(Value::mk(block_ty(Width::w64), s.witness), old)), _, _, found_ok(_, _, is), Found_vals::mk(Cons(word_value(b.at_), Cons(word_value(b.n), more.new)), k.witness, vals_cons(b.begins, vals_cons(b.places, more.there)), k.proof)))
+                            carry(|x: Value| Found_vals(bs, t, append(ns, ms), Cons(x, old)), _, _, s.proof.fst.symm, carry(|ns: List<Nat>| Found_vals(bs, t, append(ns, ms), Cons(Value::mk(block_ty(wide), s.witness), old)), _, _, found_ok(_, _, is), Found_vals::mk(Cons(word_value(b.at_), Cons(word_value(b.n), more.new)), k.witness, vals_cons(b.begins, vals_cons(b.places, more.there)), k.proof)))
                         },
                         false => |_, ns, no| found_no(no, _)
                     }
@@ -279,7 +280,7 @@ namespace Native {
             theorem stands_on({ now, next: Now }, { t, u: Table<Value> }, { was: Contents() }, { given: List<Nat> }, { who, names: Names() }, { bs, after: Contents() }, { v: Nat }, { x: Value }, g: Grows(t, u), same_: Same_for(now, next, v), still: (c: Nat) → who(c) == Some(v) → Pair<names(c) == Some(v), after(c) == bs(c)>, tidy: Tidy(was, given, names, after), w: Where): Stands_at(now, t, was, given, who, bs, v, x, w) → Stands_at(next, u, was, given, names, after, v, x, w) {
                 match w {
                     here(m) => |s| (s.fst, |free| g(m, x, s.snd(same_.spent(free)))),
-                    block(start, size) => |s| ⟨s.witness, (s.proof.fst, |can| {
+                    block(start, size, wide) => |s| ⟨s.witness, (s.proof.fst, |can| {
                         let b = s.proof.snd((same_readable(same_)).symm.trans(can));
                         match b.whose {
                             Inl(mine) => Block_here::mk(b.at_, b.n, g(_, _, b.begins), g(_, _, b.places), Lies::mk(b.lies.size, |some| {
@@ -312,7 +313,7 @@ namespace Native {
                     Inl(before) => {
                         let o = s.owned(c, v, before.fst);
                         let same2 = same_(v, some_there(o.value), before.snd);
-                        Owned::mk(o.start, o.size, o.slots, o.at_, same2.place.trans(o.placed), same2.ours.trans(o.ours), olds(_, _, o.value), o.some, g(_, _, o.begins), o.is_)
+                        Owned::mk(o.start, o.size, o.wide, o.slots, o.at_, same2.place.trans(o.placed), same2.ours.trans(o.ours), olds(_, _, o.value), o.some, g(_, _, o.begins), o.is_)
                     },
                     Inr(shown) => shown
                 }, things, lent, ours_old)

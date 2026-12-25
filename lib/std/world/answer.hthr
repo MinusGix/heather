@@ -26,6 +26,9 @@ namespace Error {
 
     fn long_name → Error { Error { number: 36 } }
 
+    // A line has no room in the page. Linux says 90 (`EMSGSIZE`) for a message like that, and never for a file.
+    fn long_line → Error { Error { number: 90 } }
+
     // An argument that means nothing, such as a name with a zero in it.
     fn no_sense → Error { Error { number: 22 } }
 

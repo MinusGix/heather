@@ -144,14 +144,15 @@ pub(super) struct Terms<'e, 'a, 'b> {
     /// The environments that `terms` has addresses of.
     kept: Vec<Rc<Link>>,
     globals: HashMap<&'static str, u32>,
-    /// One list for each row of universes.
-    lists: HashMap<Vec<u32>, u32>,
+    /// One list for each row of universes, as they are written and as they are.
+    lists: HashMap<u32, u32>,
+    rows: HashMap<Vec<k::LevelExpr>, u32>,
 }
 
 impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
-            innermost: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default() };
+            innermost: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default(), rows: HashMap::default() };
         // A file may do without the module of `Guard`, and then has no such goal.
         t.also(&GUARD[..1]);
         let missing = [PLACES, &GUARD[1..]].map(|places| t.also(places));
@@ -186,8 +187,8 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
 
     pub fn put(&mut self, node: N) -> Result<Local> {
         let node = match node {
-            N::Global(id, ls) if ls != 0 => N::Global(id, self.universes(ls)),
-            N::Rec(id, ls) if ls != 0 => N::Rec(id, self.universes(ls)),
+            N::Global(id, ls) if ls != 0 => N::Global(id, self.universes(ls)?),
+            N::Rec(id, ls) if ls != 0 => N::Rec(id, self.universes(ls)?),
             node => node,
         };
         if let Some(&x) = self.nodes.get(&node) { return Ok(x) }
@@ -197,9 +198,13 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         Ok(x)
     }
 
-    fn universes(&mut self, ls: u32) -> u32 {
-        let row = self.el.a.levels.args(ls).to_vec();
-        *self.lists.entry(row).or_insert(ls)
+    fn universes(&mut self, ls: u32) -> Result<u32> {
+        if let Some(&known) = self.lists.get(&ls) { return Ok(known) }
+        // One that was found out while the goal was read is written as a variable still.
+        let row = self.el.a.levels.args(ls).to_vec().into_iter().map(|l| self.el.a.levels.resolve(l)).collect::<Result<Vec<_>>>()?;
+        let one = *self.rows.entry(row).or_insert(ls);
+        self.lists.insert(ls, one);
+        Ok(one)
     }
 
     pub fn copy(&mut self, x: Local) -> Result<Local> {
