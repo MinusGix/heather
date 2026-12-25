@@ -102,7 +102,7 @@ namespace Native {
                 regs: Nat → Places::Cell,
                 runs: Through(L, l.code)(s, Places::State::mk(regs, s.tree)),
                 places: Has_places(regs, l.regs)(ps),
-                in_: All_in(l.regs, size, free, free + len(refs)),
+                in_: All_in(l.regs, size, free, free + refs.len()),
                 low: (n: Nat) → n < free → regs(n) == s.regs(n),
                 same_: Same_ways(refs)(ways, hows)
             }
@@ -153,7 +153,7 @@ namespace Native {
                 one: Pair<List<Places::Code>, Nat>,
                 rest_: rest == Lending::ok(more),
                 taken: taken_as(a, x, free, along_way(way)) == Some(one),
-                all_: Lent::mk(append(one.fst, more.code), Cons(one.snd, more.regs)) == l,
+                all_: Lent::mk(one.fst ++ more.code, Cons(one.snd, more.regs)) == l,
                 same_: stays(how) == read_only(way)
             }
 
@@ -244,7 +244,7 @@ namespace Native {
                             let T = taken_right(S, sh, x, free, _, O.one, p, s, le, old, at_.fst, ok.fst, there_.fst, O.taken);
                             let t = Places::State::mk(T.regs, s.tree);
                             let R = ih(Places::Short::tail(ways), Places::Short::tail(hows), Succ(free), ps, O.more, t, le_next(le), |n, low| T.low(n, lt_of_lt_of_le(n, size, free, low, le)).trans(old(n, low)), at_.snd, ok.snd, there_.snd, O.rest_);
-                            Places::along(|l: Lent| Lends_so(L, l, size, free, Cons(x, refs), Cons(p, ps), ways, hows, s), O.all_, Lends_so::mk(R.regs, through_both(L, O.one.fst, O.more.code)(s, t, _, T.runs, R.runs), (R.low(O.one.snd, lent_low(size, free, O.one.snd, le, T.where_)).trans(T.place), R.places), (in_here(size, free, len(refs), O.one.snd, T.where_), all_in_up(O.more.regs, size, free, len(refs), R.in_)), |n, low| R.low(n, still_less(n, free, low)).trans(T.low(n, low)), (O.same_, R.same_)))
+                            Places::along(|l: Lent| Lends_so(L, l, size, free, Cons(x, refs), Cons(p, ps), ways, hows, s), O.all_, Lends_so::mk(R.regs, through_both(L, O.one.fst, O.more.code)(s, t, _, T.runs, R.runs), (R.low(O.one.snd, lent_low(size, free, O.one.snd, le, T.where_)).trans(T.place), R.places), (in_here(size, free, refs.len(), O.one.snd, T.where_), all_in_up(O.more.regs, size, free, refs.len(), R.in_)), |n, low| R.low(n, still_less(n, free, low)).trans(T.low(n, low)), (O.same_, R.same_)))
                         }
                     }
                 }
@@ -285,16 +285,16 @@ namespace Native {
                 }
             }
 
-            theorem as_many_loans(ps: List<Place()>): (ways: List<How>) → len(loans_of(ps)(ways)) == len(ps) {
+            theorem as_many_loans(ps: List<Place()>): (ways: List<How>) → loans_of(ps)(ways).len() == ps.len() {
                 match ps {
                     Nil => |_| Refl(),
                     Cons(_, _) with (ih) => |ways| Places::mapped(|n: Nat| Succ(n), ih(Places::Short::tail(ways)))
                 }
             }
 
-            theorem as_many_regs(at_: Nat → Places::Cell, regs: List<Nat>): (ps: List<Place()>) → Has_places(at_, regs)(ps) → len(regs) == len(ps) {
+            theorem as_many_regs(at_: Nat → Places::Cell, regs: List<Nat>): (ps: List<Place()>) → Has_places(at_, regs)(ps) → regs.len() == ps.len() {
                 match regs {
-                    Nil => |ps, e| Places::mapped(|ps: List<Place()>| len(ps), e),
+                    Nil => |ps, e| Places::mapped(|ps: List<Place()>| ps.len(), e),
                     Cons(_, _) with (ih) => |ps| match ps {
                         Nil => |h| false_elim(h),
                         Cons(_, ps) => |h| Places::mapped(|n: Nat| Succ(n), ih(ps, h.snd))
@@ -302,9 +302,9 @@ namespace Native {
                 }
             }
 
-            theorem as_many_places(g: Values(), ns: List<Nat>): (ps: List<Place()>) → Places_at(g, ns)(ps) → len(ns) == len(ps) {
+            theorem as_many_places(g: Values(), ns: List<Nat>): (ps: List<Place()>) → Places_at(g, ns)(ps) → ns.len() == ps.len() {
                 match ns {
-                    Nil => |ps, e| Places::mapped(|ps: List<Place()>| len(ps), e),
+                    Nil => |ps, e| Places::mapped(|ps: List<Place()>| ps.len(), e),
                     Cons(_, _) with (ih) => |ps| match ps {
                         Nil => |h| false_elim(h),
                         Cons(_, ps) => |h| Places::mapped(|n: Nat| Succ(n), ih(ps, h.snd))
@@ -324,7 +324,7 @@ namespace Native {
             }
 
             // Place number `j` of those that are lent.
-            theorem nth_place(g: Values(), ns: List<Nat>): (ps: List<Place()>) → (j: Nat) → j < len(ns) → Places_at(g, ns)(ps) → All_some(ps) → Exists<Places::Path()>(|q| Place_at(g, Places::at_or(ns, 0)(j), Some(q))) {
+            theorem nth_place(g: Values(), ns: List<Nat>): (ps: List<Place()>) → (j: Nat) → j < ns.len() → Places_at(g, ns)(ps) → All_some(ps) → Exists<Places::Path()>(|q| Place_at(g, Places::at_or(ns, 0)(j), Some(q))) {
                 match ns {
                     Nil => |_, j, low, _, _| false_elim(no_low(j, low)),
                     Cons(n, ns) with (ih) => |ps, j, low| match ps {
@@ -334,21 +334,21 @@ namespace Native {
                                 let ⟨q, e⟩ = some.fst;
                                 ⟨q, Places::along(Place_at(g, n), e, h.fst)⟩
                             },
-                            Succ(j) => ih(ps, j, less_one(j, len(ns), low), h.snd, some.snd)
+                            Succ(j) => ih(ps, j, less_one(j, ns.len(), low), h.snd, some.snd)
                         }
                     }
                 }
             }
 
             theorem named_place({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), refs: List<Nat>, ps: List<Place()>, at_: Places_at(g, refs)(ps), some: All_some(ps), j, x: Nat, v: Value, is_: g(x) == Some(v), ok: (match is_at(a, x) {
-                named(i, y) => or_not(Bool::and(same(i, j), Bool::and(leb(Succ(j), len(refs)), same(y, Places::at_or(refs, 0)(j)))), Not::unpaired(x)),
+                named(i, y) => or_not(Bool::and(same(i, j), Bool::and(leb(Succ(j), refs.len()), same(y, Places::at_or(refs, 0)(j)))), Not::unpaired(x)),
                 _ => Some(Not::unpaired(x))
-            }) == None<Not>, { t: Places::Tree() }, there_: (j: Nat) → j < len(refs) → Places::There(t, [j])): Pair<place_in(v) == Some([j]), Places::There(t, [j])> {
+            }) == None<Not>, { t: Places::Tree() }, there_: (j: Nat) → j < refs.len() → Places::There(t, [j])): Pair<place_in(v) == Some([j]), Places::There(t, [j])> {
                 match e: is_at(a, x) {
                     named(i, y) => {
                         let two = Places::and_parts_(_, _, is_yes(_, _, ok));
                         let more = Places::and_parts_(_, _, two.snd);
-                        have low: j < len(refs) := le_of_leb(_, _, more.fst);
+                        have low: j < refs.len() := le_of_leb(_, _, more.fst);
                         let it: Right(Is::named(i, y), v, g, s.regs(x)) = Places::along(|i: Is| Right(i, v, g, s.regs(x)), e, sh.values(x, v, is_));
                         let ⟨p, h⟩ = it;
                         let ⟨q, lent_⟩ = nth_place(g, refs)(ps, j, low, at_, some);
@@ -371,14 +371,14 @@ namespace Native {
                 }
             }
 
-            theorem args_right({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), refs: List<Nat>, ps: List<Place()>, at_: Places_at(g, refs)(ps), some: All_some(ps), t: Places::Tree(), there_: (j: Nat) → j < len(refs) → Places::There(t, [j]), us: List<Ty>): (j: Nat) → (xs: List<Nat>) → (vs: Vals(us)) → Args(g, us)(xs, vs) → args(a, refs, us)(j, xs) == None<Not> → Pair<Own_places(t, us)(j, vs), Words_of(a, us)(xs)> {
+            theorem args_right({ a: At }, { size: Nat }, { g: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), refs: List<Nat>, ps: List<Place()>, at_: Places_at(g, refs)(ps), some: All_some(ps), t: Places::Tree(), there_: (j: Nat) → j < refs.len() → Places::There(t, [j]), us: List<Ty>): (j: Nat) → (xs: List<Nat>) → (vs: Vals(us)) → Args(g, us)(xs, vs) → args(a, refs, us)(j, xs) == None<Not> → Pair<Own_places(t, us)(j, vs), Words_of(a, us)(xs)> {
                 match us {
                     Nil => |_, _, _, _, _| ((), ()),
                     Cons(u, us) with (ih) => |j, xs, vs| match xs {
                         Nil => |h, _| false_elim(h),
                         Cons(x, xs) => |h| {
                             let on: (b: Bool) → is_ref(u) == b → Places::on_side(b, first_not(match is_at(a, x) {
-                                named(i, y) => or_not(Bool::and(same(i, j), Bool::and(leb(Succ(j), len(refs)), same(y, Places::at_or(refs, 0)(j)))), Not::unpaired(x)),
+                                named(i, y) => or_not(Bool::and(same(i, j), Bool::and(leb(Succ(j), refs.len()), same(y, Places::at_or(refs, 0)(j)))), Not::unpaired(x)),
                                 _ => Some(Not::unpaired(x))
                             }, args(a, refs, us)(Succ(j), xs)), first_not(no_value_there(a, u, x), args(a, refs, us)(j, xs))) == None<Not> → Pair<Places::on_side(b, Pair<Pair<place_in(Value::mk(u, vs.fst)) == Some([j]), Places::There(t, [j])>, Own_places(t, us)(Succ(j), vs.snd)>, Own_places(t, us)(j, vs.snd)), Pair<Bool::or(b, is_owners(u)) == false → Pair<Numeric(u), no_place(a, x) == None<Not>>, Words_of(a, us)(xs)>> = |b| match b {
                                 true => |_, ok| {

@@ -14,7 +14,7 @@ import std::word;
 
 // The digit of `n` at `place`, which is 1, 10, 100 and so on. Zeros in front are left out.
 fn write_digit<W: Write>(out: &mut W, n, place: u64) → Result<Unit, Error> {
-    if place <= n || place = 1 { out.write(take(drop(b"0123456789", (n / place % 10).toNat()), 1)) } else { Ok(()) }
+    if place <= n || place = 1 { out.write(b"0123456789".drop((n / place % 10).toNat()).take(1)) } else { Ok(()) }
 }
 
 // All of `n`, as `show` writes it.

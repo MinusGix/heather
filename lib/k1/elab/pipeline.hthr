@@ -92,8 +92,8 @@ fn publish_block(env: ElabEnv, names: List<List<Nat>>, params: Ctx, cs: Ctors, e
             let p = size(params);
             let tail = Cons(0, env.implicits);
             let counts = match eta {
-                Zero => Cons(0, append(replicate(ctor_count(cs), p), tail)),
-                Succ(_) => append(replicate(subtract(i, Succ(env.next)), p), tail),
+                Zero => Cons(0, List::replicate(ctor_count(cs), p) ++ tail),
+                Succ(_) => List::replicate(subtract(i, Succ(env.next)), p) ++ tail,
             };
             Some(extend_env(env, g, i, names, counts, d))
         },
@@ -268,7 +268,7 @@ fn matchTokens() → List<Token> { [KFn, Word([109]), Arrow, Word(spellingNat())
 theorem matchLexed(): lex(matchProgram()) == matchTokens() { Refl() }
 
 fn acceptTokens(ts: List<Token>) → Bool {
-    match check_parsed(parseItems(Succ(len(ts)), ts)) {
+    match check_parsed(parseItems(Succ(ts.len()), ts)) {
         None => false,
         Some(_) => true
     }

@@ -53,10 +53,10 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("fn f(n: ℕ, m: Bool) → ℕ decreases n { match (n, m) { (0, _) => 0, (a + 1, true) => f(a, false) } }", &["missing arm for `(_ + 1, false)`\n"]),
     ("fn f(n: ℕ) → ℕ { match n { 0 => 0, 1 => 1, k + 3 => f(k) } }", &["missing arm for `2`\n"]),
     // `let` and `λ` have room for one case.
-    ("fn f(xs: List<Option<ℕ>>) → List<ℕ> { map(xs, λ Some(x) => x) }", &["this pattern doesn't fit `None`. Use a `match`, with an arm for each case\n"]),
+    ("fn f(xs: List<Option<ℕ>>) → List<ℕ> { xs.map(λ Some(x) => x) }", &["this pattern doesn't fit `None`. Use a `match`, with an arm for each case\n"]),
     ("theorem t(P, Q: Type, h: ∃ x: ℕ, P ∨ Q): ℕ { let ⟨x, Inl(p)⟩ := h; x }", &["this pattern doesn't fit `⟨_, Inr(_)⟩`. Use a `match`"]),
-    ("fn f(xs: List<Pair<ℕ, Option<ℕ>>>) → List<ℕ> { map(xs, λ (a, b) => match b { None => a }) }", &["missing arm for `Some(_)`\n"]),
-    ("fn f(xs: List<Pair<ℕ, ℕ>>) → List<ℕ> { map(xs, λ (a, b, c) => a) }", &["takes a type with one constructor apart, and `Nat` isn't one\n"]),
+    ("fn f(xs: List<Pair<ℕ, Option<ℕ>>>) → List<ℕ> { xs.map(λ (a, b) => match b { None => a }) }", &["missing arm for `Some(_)`\n"]),
+    ("fn f(xs: List<Pair<ℕ, ℕ>>) → List<ℕ> { xs.map(λ (a, b, c) => a) }", &["takes a type with one constructor apart, and `Nat` isn't one\n"]),
     // What was taken apart has no name of its own.
     ("theorem t(P: ℕ → Type): (∃ x: ℕ, P(x)) → ∃ x: ℕ, P(x) { λ ⟨x, p⟩ => ?g }", &["\ncontext:\n  P: Nat -> Type\n  x: Nat\n  p: P(x)\n"]),
     ("theorem t(a: ℕ): a = a { match a: a = a { 0 => Refl(), _ + 1 => Refl() } }", &["expected {, found `=`"]),

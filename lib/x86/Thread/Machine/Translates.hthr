@@ -33,6 +33,7 @@ import x86::Thread::Machine::Walks;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Std::List::{ List::filter };
 
 // A translation of `la` for the thread leads to its byte, or is a page fault.
 inductive Leads::Answer(f: Frames, la: Linear, a: Translation) {

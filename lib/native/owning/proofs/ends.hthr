@@ -60,7 +60,7 @@ namespace Native {
             fn ends_block(D: Does(), { t: Table<Value> }, { Q: End() }, us: List<Ty>, { first, then: Raw }, h: Ends(D, first, t, Behind(D, then, t, Q))) → Ends(D, Raw::block(us, first, then), t, Q) { joined_block(D, t, Q, us, first, then, h.k, h.ys, h.goes)(h.is_) }
 
             // # A routine
-            fn ends_call(D: Does(), { t: Table<Value> }, { Q: End() }, f: Native::Routine, xs, to: List<Nat>, vs: List<Value>, there: vals_at(t, xs) == Some(vs), j, k: Nat, ys: List<Value>, does_: Does_so(D, f, vs, j, ys), way: nth(to, j) == Some(k), is_: Q(k, ys)) → Ends(D, Raw::call(f, xs, to), t, Q) { Ends::mk(k, ys, ⟨j, ⟨vs, ((there, way), does_)⟩⟩, is_) }
+            fn ends_call(D: Does(), { t: Table<Value> }, { Q: End() }, f: Native::Routine, xs, to: List<Nat>, vs: List<Value>, there: vals_at(t, xs) == Some(vs), j, k: Nat, ys: List<Value>, does_: Does_so(D, f, vs, j, ys), way: to.get(j) == Some(k), is_: Q(k, ys)) → Ends(D, Raw::call(f, xs, to), t, Q) { Ends::mk(k, ys, ⟨j, ⟨vs, ((there, way), does_)⟩⟩, is_) }
 
             // It returns in one way, and what it returns are the newest values in `then`.
             fn ends_call_then(D: Does(), { t: Table<Value> }, { Q: End() }, f: Native::Routine, xs: List<Nat>, us: List<Ty>, { then: Raw }, vs, ys: List<Value>, there: vals_at(t, xs) == Some(vs), does_: Does_so(D, f, vs, 0, ys), on: Ends(D, then, Table::push_all(ys)(t), Q)) → Ends(D, call_then(f, xs, us, then), t, Q) { ends_block(D, us, ends_call(D, f, xs, [0], vs, there, 0, 0, ys, does_, Refl(), on)) }

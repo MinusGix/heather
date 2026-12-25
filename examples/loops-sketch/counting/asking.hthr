@@ -42,7 +42,7 @@ namespace Method<Q, A, R> {
 }
 
 // Merge sort, which knows nothing of an order. It asks whether one key is at most another.
-fn merge::asking<A, K>(key: A → K, xs, ys: List<A>) → Method<K × K, Bool, List<A>> decreases len(xs) + len(ys) {
+fn merge::asking<A, K>(key: A → K, xs, ys: List<A>) → Method<K × K, Bool, List<A>> decreases xs.len() + ys.len() {
     match (xs, ys) {
         (Nil, _) => Method::done(ys),
         (_, Nil) => Method::done(xs),
@@ -54,10 +54,10 @@ fn merge::asking<A, K>(key: A → K, xs, ys: List<A>) → Method<K × K, Bool, L
     }
 }
 
-fn merge_sort::asking<A, K>(key: A → K, xs: List<A>) → Method<K × K, Bool, List<A>> decreases len(xs) {
-    if len(xs) < 2 { Method::done(xs) } else {
-        let half := len(xs) / 2;
-        (merge_sort::asking(key, take(xs, half))).and_then(λ left => (merge_sort::asking(key, drop(xs, half))).and_then(λ right => merge::asking(key, left, right)))
+fn merge_sort::asking<A, K>(key: A → K, xs: List<A>) → Method<K × K, Bool, List<A>> decreases xs.len() {
+    if xs.len() < 2 { Method::done(xs) } else {
+        let half := xs.len() / 2;
+        (merge_sort::asking(key, xs.take(half))).and_then(λ left => (merge_sort::asking(key, xs.drop(half))).and_then(λ right => merge::asking(key, left, right)))
     }
 }
 
@@ -65,7 +65,7 @@ fn at_most<K: Compare>(p: K × K) → Bool { if p.fst <= p.snd { true } else { f
 
 theorem merge_is<A, K: Compare>(key: A → K, xs, ys: List<A>):
     (merge::asking(key, xs, ys)).result(at_most) = merge(key, xs, ys) ∧ (merge::asking(key, xs, ys)).questions(at_most) = merge::comparisons(key, xs, ys)
-    decreases len(xs) + len(ys)
+    decreases xs.len() + ys.len()
 {
     rw(merge, merge::comparisons);
     match (xs, ys) {
@@ -104,12 +104,12 @@ theorem merge_is<A, K: Compare>(key: A → K, xs, ys: List<A>):
 theorem merge_sort_is<A, K: Compare>(key: A → K, xs: List<A>): {
     let m := merge_sort::asking(key, xs);
     m.result(at_most) = merge_sort(key, xs) ∧ m.questions(at_most) = merge_sort::comparisons(key, xs)
-} decreases len(xs) {
+} decreases xs.len() {
     rw(merge_sort::asking, merge_sort, merge_sort::comparisons);
-    if few: len(xs) < 2 { ⟨Refl(), Refl()⟩ } else {
-        let ⟨left, count_left⟩ := merge_sort_is(key, take(xs, len(xs) / 2));
-        let ⟨right, count_right⟩ := merge_sort_is(key, drop(xs, len(xs) / 2));
-        let ⟨merged, count_merge⟩ := merge_is(key, merge_sort(key, take(xs, len(xs) / 2)), merge_sort(key, drop(xs, len(xs) / 2)));
+    if few: xs.len() < 2 { ⟨Refl(), Refl()⟩ } else {
+        let ⟨left, count_left⟩ := merge_sort_is(key, xs.take(xs.len() / 2));
+        let ⟨right, count_right⟩ := merge_sort_is(key, xs.drop(xs.len() / 2));
+        let ⟨merged, count_merge⟩ := merge_is(key, merge_sort(key, xs.take(xs.len() / 2)), merge_sort(key, xs.drop(xs.len() / 2)));
         let ⟨result, asked⟩ := Method::and_then_from(left, count_left, Method::and_then_from(right, count_right, merged, count_merge).left, Method::and_then_from(right, count_right, merged, count_merge).right);
         ⟨result, by omega⟩
     }

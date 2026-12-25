@@ -157,16 +157,16 @@ fn first<A>(pieces: &mut List<A>) → Option<A> {
     }
 }
 
-theorem first_less<A>(pieces: List<A>): Source::Less(λ ps => len(ps), pieces, first(pieces)) {
+theorem first_less<A>(pieces: List<A>): Source::Less(λ ps => ps.len(), pieces, first(pieces)) {
     match pieces {
         Nil => (),
-        Cons(_, rest) => below_next(len(rest)),
+        Cons(_, rest) => below_next(rest.len()),
     }
 }
 
 instance Read<List<Result<Text, Error>>> {
     next := first,
-    left := λ pieces => len(pieces),
+    left := λ pieces => pieces.len(),
     less := first_less
 }
 

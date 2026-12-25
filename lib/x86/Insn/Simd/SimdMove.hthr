@@ -33,6 +33,7 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
 
 namespace Merged {
     fn withLane<Mask, Source>({ w: Nat }, v: Merged<Mask, Source>, i: Nat, x: Bits(w)) → Sem(Bits(128)) { Sem::pure(Lanes::setLaneAt(i, (<- VecOperand::readVec(128, Merged::left(v))), x)) }

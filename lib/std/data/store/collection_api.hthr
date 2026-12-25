@@ -76,10 +76,10 @@ struct SeqPut<C, V>(l: CollectionLen<C>, r: SeqRead<C, V>(l)) {
     other: (c: C) → (i: Nat) → (j: Nat) → (v: V) → (p: i < l.size(c)) → (q: j < l.size(put(c, i, v, p))) → (s: j < l.size(c)) → ((j == i) → Empty) → r.at(put(c, i, v, p), j, q) == r.at(c, j, s),
 }
 
-fn collection_list_len<A>() → CollectionLen<List<A>> { CollectionLen::mk(len<A>) }
+fn collection_list_len<A>() → CollectionLen<List<A>> { CollectionLen::mk(List::len<A>) }
 
 fn collection_list_read<A>() → SeqRead<List<A>, A>(collection_list_len<A>()) { SeqRead::mk(λ xs i h => at(xs, i, h)) }
 
-fn collection_list_push<A>() → SeqPush<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { SeqPush::mk(|xs: List<A>, v: A| append(xs, [v]), |xs: List<A>, v: A| len_append(xs, [v]), |xs: List<A>, v: A, h: len(xs) < len(append(xs, [v]))| at_of_nth(append(xs, [v]), len(xs), h, v, list_nth_snoc_here(xs, v)), |xs: List<A>, v: A, i: Nat, p: i < len(append(xs, [v])), q: i < len(xs)| at_of_nth_eq(append(xs, [v]), xs, i, i, p, q, nth_append_lt(xs, [v], i, q))) }
+fn collection_list_push<A>() → SeqPush<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { SeqPush::mk(|xs: List<A>, v: A| xs ++ [v], |xs: List<A>, v: A| len_append(xs, [v]), |xs: List<A>, v: A, h: xs.len() < (xs ++ [v]).len()| at_of_nth(xs ++ [v], xs.len(), h, v, list_nth_snoc_here(xs, v)), |xs: List<A>, v: A, i: Nat, p: i < (xs ++ [v]).len(), q: i < xs.len()| at_of_nth_eq(xs ++ [v], xs, i, i, p, q, nth_append_lt(xs, [v], i, q))) }
 
-fn collection_list_put<A>() → SeqPut<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { SeqPut::mk(|xs: List<A>, i: Nat, v: A, p: i < len(xs)| update(xs, i, |x: A| v), |xs: List<A>, i: Nat, v: A, p: i < len(xs)| len_update(xs, i, |x: A| v), |xs: List<A>, i: Nat, v: A, p: i < len(xs), q: i < len(update(xs, i, |x: A| v))| at_update_same(xs, i, |x: A| v, q, p), |xs: List<A>, i, j: Nat, v: A, p: i < len(xs), q: j < len(update(xs, i, |x: A| v)), s: j < len(xs), ne: (j == i) → Empty| at_update_other(xs, i, |x: A| v, j, q, s, ne)) }
+fn collection_list_put<A>() → SeqPut<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { SeqPut::mk(|xs: List<A>, i: Nat, v: A, p: i < xs.len()| xs.update(i, |x: A| v), |xs: List<A>, i: Nat, v: A, p: i < xs.len()| len_update(xs, i, |x: A| v), |xs: List<A>, i: Nat, v: A, p: i < xs.len(), q: i < xs.update(i, |x: A| v).len()| at_update_same(xs, i, |x: A| v, q, p), |xs: List<A>, i, j: Nat, v: A, p: i < xs.len(), q: j < xs.update(i, |x: A| v).len(), s: j < xs.len(), ne: (j == i) → Empty| at_update_other(xs, i, |x: A| v, j, q, s, ne)) }

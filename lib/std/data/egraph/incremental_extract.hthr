@@ -32,16 +32,16 @@ fn eg_cost_fell<Op>(old, next: Option<EChoice<Op>>) → Bool {
 
 fn eg_changed<Op>(old, next: DataNatMap<EChoice<Op>>, c: Nat) → Bool { eg_cost_fell(nat_map_get(old, c), nat_map_get(next, c)) }
 
-fn eg_wake<Op, R>(b: EGraph<Op, R>, ids: List<Nat>, old, next: DataNatMap<EChoice<Op>>) → List<Nat> { eg_parents(b, filter(eg_finds(b, ids), eg_changed(old, next))) }
+fn eg_wake<Op, R>(b: EGraph<Op, R>, ids: List<Nat>, old, next: DataNatMap<EChoice<Op>>) → List<Nat> { eg_parents(b, eg_finds(b, ids).filter(eg_changed(old, next))) }
 
 fn eg_propagate<Op, R>(fuel: Nat, b: EGraph<Op, R>, w: Op → Nat, ids: List<Nat>, t: DataNatMap<EChoice<Op>>, visits: Nat) → EDelta<Op> {
     match fuel generalizing (ids, t, visits) {
-        Zero => choose(is_nil(ids), EDelta::mk(t, visits, false), EDelta::mk(eg_extract_table(eg_size(b), b, w), visits + mul(eg_size(b), eg_size(b)), true)),
+        Zero => choose(ids.is_nil(), EDelta::mk(t, visits, false), EDelta::mk(eg_extract_table(eg_size(b), b, w), visits + mul(eg_size(b), eg_size(b)), true)),
         Succ(k) with (ih) => match ids {
             Nil => EDelta::mk(t, visits, false),
             Cons(i, rest) => {
                 let next := eg_extract_round(ids, b, w, t, t);
-                ih(eg_wake(b, ids, t, next), next, visits + len(ids))
+                ih(eg_wake(b, ids, t, next), next, visits + ids.len())
             },
         },
     }
@@ -56,4 +56,4 @@ theorem eg_no_work<Op, R>(fuel: Nat, b: EGraph<Op, R>, w: Op → Nat, t: DataNat
     }
 }
 
-theorem eg_wake_bound<Op, R>(b: EGraph<Op, R>, ids: List<Nat>, old, next: DataNatMap<EChoice<Op>>): len(eg_wake(b, ids, old, next)) <= eg_size(b) { eg_parents_bound(b, filter(eg_finds(b, ids), eg_changed(old, next))) }
+theorem eg_wake_bound<Op, R>(b: EGraph<Op, R>, ids: List<Nat>, old, next: DataNatMap<EChoice<Op>>): eg_wake(b, ids, old, next).len() <= eg_size(b) { eg_parents_bound(b, eg_finds(b, ids).filter(eg_changed(old, next))) }

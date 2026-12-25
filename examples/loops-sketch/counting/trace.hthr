@@ -11,7 +11,7 @@ struct Trace<Q, R> {
     asked: List<Q>
 }
 
-fn merge::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, List<A>> decreases len(xs) + len(ys) {
+fn merge::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, List<A>> decreases xs.len() + ys.len() {
     match (xs, ys) {
         ([], _) => Trace { result: ys, asked: [] },
         (_, []) => Trace { result: xs, asked: [] },
@@ -28,7 +28,7 @@ fn merge::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, 
 // One can look at it: 1 and 2, then 4 and 2, then 4 and 3.
 theorem look: merge::trace(λ(n: ℕ) => n, [1, 4], [2, 3]) = Trace { result: [1, 2, 3, 4], asked: [(1, 2), (4, 2), (4, 3)] } { Refl() }
 
-theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::trace(key, xs, ys)).result = merge(key, xs, ys) decreases len(xs) + len(ys) {
+theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::trace(key, xs, ys)).result = merge(key, xs, ys) decreases xs.len() + ys.len() {
     rw(merge::trace, merge);
     match (xs, ys) {
         ([], _) => Refl(),
@@ -38,7 +38,7 @@ theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::t
 }
 
 // It asks once for each element that it puts out, but for the last ones.
-theorem merge::asks_little<A, K: Compare>(key: A → K, xs, ys: List<A>): len((merge::trace(key, xs, ys)).asked) <= len(xs) + len(ys) decreases len(xs) + len(ys) {
+theorem merge::asks_little<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::trace(key, xs, ys)).asked.len() <= xs.len() + ys.len() decreases xs.len() + ys.len() {
     rw(merge::trace);
     match (xs, ys) {
         ([], _) => by omega,
@@ -48,7 +48,7 @@ theorem merge::asks_little<A, K: Compare>(key: A → K, xs, ys: List<A>): len((m
 }
 
 // A `merge` that looks at each pair twice is the same function, and its trace isn't the same.
-fn merge_twice::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, List<A>> decreases len(xs) + len(ys) {
+fn merge_twice::trace<A, K: Compare>(key: A → K, xs, ys: List<A>) → Trace<K × K, List<A>> decreases xs.len() + ys.len() {
     match (xs, ys) {
         ([], _) => Trace { result: ys, asked: [] },
         (_, []) => Trace { result: xs, asked: [] },

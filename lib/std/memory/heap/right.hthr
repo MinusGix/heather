@@ -11,27 +11,27 @@ import self::pages;
 
 // Bit `k` of word `i`.
 fn bit(words: List<u64>, i, k: Nat) → Bool {
-    match nth(words, i) {
+    match words.get(i) {
         None => false,
         Some(w) => BitVec::bit_at(w, k)
     }
 }
 
-theorem bit_at_word(words: List<u64>, i: Nat, h: i < len(words), k: Nat): bit(words, i, k) = BitVec::bit_at(at(words, i, h), k) {
+theorem bit_at_word(words: List<u64>, i: Nat, h: i < words.len(), k: Nat): bit(words, i, k) = BitVec::bit_at(at(words, i, h), k) {
     cong(λ(o: Option<u64>) => match o {
         None => false,
         Some(w) => BitVec::bit_at(w, k)
     }, _, _, at_nth(words, i, h))
 }
 
-theorem bit_put_same(words: List<u64>, i: Nat, x: u64, h: i < len(words), k: Nat): bit(put_at(words, i, x, h), i, k) = BitVec::bit_at(x, k) {
+theorem bit_put_same(words: List<u64>, i: Nat, x: u64, h: i < words.len(), k: Nat): bit(put_at(words, i, x, h), i, k) = BitVec::bit_at(x, k) {
     cong(λ(o: Option<u64>) => match o {
         None => false,
         Some(w) => BitVec::bit_at(w, k)
     }, _, _, nth_put_at_same(words, i, x, h))
 }
 
-theorem bit_put_other(words: List<u64>, i: Nat, x: u64, h: i < len(words), j, k: Nat, other: ¬(j = i)): bit(put_at(words, i, x, h), j, k) = bit(words, j, k) {
+theorem bit_put_other(words: List<u64>, i: Nat, x: u64, h: i < words.len(), j, k: Nat, other: ¬(j = i)): bit(put_at(words, i, x, h), j, k) = bit(words, j, k) {
     cong(λ(o: Option<u64>) => match o {
         None => false,
         Some(w) => BitVec::bit_at(w, k)

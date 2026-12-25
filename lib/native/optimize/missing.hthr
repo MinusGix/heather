@@ -7,7 +7,7 @@ import std::core::option::{ Option::map };
 import std::num::nat;
 import std::word;
 import std::data::bitvec::core;
-import std::data::list::list::{ map };
+import std::data::list::list::{ List::map };
 import native::table;
 import native::value;
 import native::scope;
@@ -118,7 +118,7 @@ namespace Native {
                                 Cons(_, _) => {
                                     let new = nth_text(terms_shown(names, G, r.vars, [gives(r.top)], i.new)(op_shown, b.ns), 0);
                                     let gain = std::num::nat::sub(t.price(f.op), terms_price(t.price, r.vars, [gives(r.top)], i.new));
-                                    [hint(Kind::fact, worth(gain), node_shown(names, G, f), joined([b" is ", quoted(new)])) with { rule = name, needs = listed(map(open_, quoted)), data = holds_for_one(b.ns, about_data(G, 4)) }]
+                                    [hint(Kind::fact, worth(gain), node_shown(names, G, f), joined([b" is ", quoted(new)])) with { rule = name, needs = listed(open_.map(quoted)), data = holds_for_one(b.ns, about_data(G, 4)) }]
                                 }
                             }
                         }
@@ -141,11 +141,11 @@ namespace Native {
                 match o {
                     shift(_, w) => joined([nth_text(xs, 1), b" < ", number_shown(bits(w))]),
                     bit_of_word(w) => joined([nth_text(xs, 1), b" < ", number_shown(bits(w))]),
-                    _ => append(nth_text(xs, 1), b" != 0")
+                    _ => nth_text(xs, 1) ++ b" != 0"
                 }
             }
 
-            fn kept(names: List<Text()>, price: Op → Nat, G: Graph(facts()), o: Op, ns: List<Nat>) → Hint() { hint(Kind::fact, worth(price(o)), node_shown(names, G, Node::mk(o, ns)), b" is computed in every round, and could be before the loop") with { needs = quoted(condition_shown(o, map(ns, class_shown(names, G, 4)(part_shown)))) } }
+            fn kept(names: List<Text()>, price: Op → Nat, G: Graph(facts()), o: Op, ns: List<Nat>) → Hint() { hint(Kind::fact, worth(price(o)), node_shown(names, G, Node::mk(o, ns)), b" is computed in every round, and could be before the loop") with { needs = quoted(condition_shown(o, ns.map(class_shown(names, G, 4)(part_shown)))) } }
 
             fn stays(names: List<Text()>, t: Tools(facts()), make: Maker(facts()), xs: List<Early>) → (us: Scope()) → Table<Nat> → Graph(facts()) → List<Hint> {
                 match xs {
@@ -214,7 +214,7 @@ namespace Native {
             }
 
             fn about(names: List<Text()>, t: Tools(facts()), G: Graph(facts()), s: Stretch) → List<Hint> {
-                for_all(s.did, |d| append(still_there(names, t.price, G, d), match Table::get(G.classes, Graph::root(facts(), G, d.n)) {
+                for_all(s.did, |d| still_there(names, t.price, G, d) ++ (match Table::get(G.classes, Graph::root(facts(), G, d.n)) {
                     None => Nil,
                     Some(c) => match one_of(Graph::has_type(facts(), Ty::bit, Some(c)), None, c.first) {
                         None => Nil,
@@ -244,7 +244,7 @@ namespace Native {
             // The facts that would help, a line for each. `names` are the parameters.
             fn would_help(rules: Rules(), names: List<Text()>, x: Part) → List<Text()> {
                 let t = usual_tools(rules);
-                map(those(help(t, names, x.f, last_code(t, x)), |h| Bool::not(is_left(h))), with_gain)
+                those(help(t, names, x.f, last_code(t, x)), |h| Bool::not(is_left(h))).map(with_gain)
             }
         }
     }

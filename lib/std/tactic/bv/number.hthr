@@ -1,6 +1,6 @@
 // Numbers built from words, as wider words.
 //
-// `toNat(x) + toNat(y)` can't overflow, so it's the value of a sum of one more
+// `x.toNat() + y.toNat()` can't overflow, so it's the value of a sum of one more
 // bit. Each theorem here replaces one operation on numbers in this way, or an
 // operation on words by simpler ones.
 import std::data::bitvec::bits;

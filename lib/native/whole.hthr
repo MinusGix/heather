@@ -36,6 +36,7 @@ import self::machine::compiled;
 import self::machine::main;
 import self::machine::room;
 import self::optimize::program;
+import std::data::store::support::{ List::map };
 
 namespace Native {
     // A program: its parts, what someone made of them, the name of its `main`, its memory, what
@@ -62,14 +63,14 @@ namespace Native {
         }
     }
 
-    theorem only_zeros(n: Nat): Elf::with_zeros(Nil, n) = replicate(n, 0) {
+    theorem only_zeros(n: Nat): Elf::with_zeros(Nil, n) = List::replicate(n, 0) {
         match n {
             Zero => Refl(),
             Succ(_) => Refl()
         }
     }
 
-    theorem room_is(r: Room): map(map(room_stored(r), Elf::Stored::segment), Part::of) = room_part(r) {
+    theorem room_is(r: Room): room_stored(r).map(Elf::Stored::segment).map(Part::of) = room_part(r) {
         match r {
             Room::mk(w, count, args, behind) => match count {
                 Zero => Refl(),

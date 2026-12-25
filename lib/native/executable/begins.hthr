@@ -80,22 +80,22 @@ namespace Elf {
     theorem below_it(room, words, n: Nat, h: words + n <= room): words <= sub(room, n) { by omega }
 
     // ## Parts of a segment
-    theorem part_self(xs: List<u8>): Native::Part_of(xs, xs, 0) { Native::Part_of::mk(eq_subst_l(λ(n: Nat) => n <= len(xs), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i))) }
+    theorem part_self(xs: List<u8>): Native::Part_of(xs, xs, 0) { Native::Part_of::mk(eq_subst_l(λ(n: Nat) => n <= xs.len(), Native::zero_first(_), le_refl(_)), λ i _ => map_eq(Native::word_at(xs), _, _, Native::zero_first(i))) }
 
     theorem fits_after(a, n, m, t: Nat, h: 0 + n <= m, g: t = a + m): a + n <= t { by omega }
 
     // What `all` starts with comes right after `front` in both together.
-    theorem part_after(front, all, xs: List<u8>, h: Native::Part_of(xs, all, 0)): Native::Part_of(xs, append(front, all), len(front)) { Native::Part_of::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(map_eq(Native::word_at(all), _, _, Native::zero_first(i)).trans(h.same_(i, small)))) }
+    theorem part_after(front, all, xs: List<u8>, h: Native::Part_of(xs, all, 0)): Native::Part_of(xs, front ++ all, front.len()) { Native::Part_of::mk(fits_after(_, _, _, _, h.fits, Native::len_append(front, all)), λ i small => Native::at_second_list(front, all, i).trans(map_eq(Native::word_at(all), _, _, Native::zero_first(i)).trans(h.same_(i, small)))) }
 
     theorem place_below(k, n, m, i: Nat, h: k + n <= m, small: i < n): k + i < m { by omega }
 
     // The bytes of a part are in memory after the ones before it.
-    theorem part_there(own: Rights, m: Bytewise, s: Segment, h: Mapped(own, m, s), xs: List<u8>, k: Nat, part: Native::Part_of(xs, s.content, k), i: Nat, small: i < len(xs)): m(Native::constant_at(Native::after_bytes(s.start, k), i)) = Native::word_at(xs, i) {
+    theorem part_there(own: Rights, m: Bytewise, s: Segment, h: Mapped(own, m, s), xs: List<u8>, k: Nat, part: Native::Part_of(xs, s.content, k), i: Nat, small: i < xs.len()): m(Native::constant_at(Native::after_bytes(s.start, k), i)) = Native::word_at(xs, i) {
         have at_: Native::constant_at(Native::after_bytes(s.start, k), i) = BitVec::add(s.start, BitVec::ofNat(k + i)) := Linear::plus_plus(s.start, k, i);
         map_eq(m, _, _, at_).trans(map_eq(λ(o: Option<u8>) => native::op::Native::or_zero(o), _, _, h.bytes(k + i, place_below(_, _, _, _, part.fits, small))).symm.trans(part.same_(i, small)))
     }
 
-    theorem part_range(s: Segment, xs: List<u8>, k: Nat, part: Native::Part_of(xs, s.content, k)): Range::Inside(Range::mk(Native::after_bytes(s.start, k), len(xs)), s.range) { Range::part(s.start, len(s.content), k, len(xs), part.fits) }
+    theorem part_range(s: Segment, xs: List<u8>, k: Nat, part: Native::Part_of(xs, s.content, k)): Range::Inside(Range::mk(Native::after_bytes(s.start, k), xs.len()), s.range) { Range::part(s.start, s.content.len(), k, xs.len(), part.fits) }
 
     // ## The program that is written
     theorem file_parts(ok: Bool, o: Option<List<u8>>, file: List<u8>, h: (if ok { o } else { None }) = Some(file)): Pair<ok = true, o = Some(file)> {
@@ -125,28 +125,28 @@ namespace Elf {
     theorem word_room(a, n: Nat, h: a + n < pow(2, 47)): n < pow(2, 64) { just_size(a, n, _, _, h, le_of_leb(pow(2, 47), pow(2, 64), Refl())) }
 
     // The code starts with the tables, and the start code `first` is before it.
-    theorem ready_there({ own: Rights }, { tables, code: List<u8> }, first, buffers: List<u8>, a, under, slots: Nat, { x: View }, sound: Rights::Sound(own), offers: Native::Target::Offered(Native::Target::usual, own.features), low: Linear, top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * (under + slots))), stack: Rights::Writes(own, Range::mk(low, 8 * (under + slots))), small: 8 * (under + slots) < pow(2, 31), front: Native::Part_of(tables, code, 0), few_tables: len(tables) < pow(2, 64), few_buffers: kept_size + len(buffers) < pow(2, 64), b: Both(own, x.mem, Range::mk(low, 8 * (under + slots)), Segment::mk(data_at, May::write, append(replicate(kept_size, 0), buffers)), Segment::mk(a, May::run, append(first, code)))): Ready(own, tables, Native::after_bytes(BitVec::ofNat(a), len(first)), buffers, under, slots, x) {
-        let d := Segment::mk(data_at, May::write, append(replicate(kept_size, 0), buffers));
-        let t := Segment::mk(a, May::run, append(first, code));
-        have tables_part: Native::Part_of(tables, t.content, len(first)) := part_after(first, code, tables, front);
-        have buffers_part: Native::Part_of(buffers, d.content, kept_size) := part_after(replicate(kept_size, 0), buffers, buffers, part_self(buffers));
-        have tables_in: Range::Inside(Range::mk(Native::after_bytes(t.start, len(first)), len(tables)), t.range) := part_range(t, tables, len(first), tables_part);
-        have range: d.range = Range::mk(home, kept_size + len(buffers)) := map_eq(Range::mk(home), _, _, Native::len_append(replicate(kept_size, 0), buffers));
-        Ready::mk(sound, offers, low, top, stack, small, few_tables, λ i small => part_there(own, x.mem, t, b.text, tables, len(first), tables_part, i, small), λ a in_ => b.text.reads(a, tables_in(a, in_)), λ a in_ can => b.text.fixed(not_writable, a, tables_in(a, in_), can), λ a here there => b.text_out(a, here, tables_in(a, there)), few_buffers, λ i small => part_there(own, x.mem, d, b.vars, buffers, kept_size, buffers_part, i, small), eq_subst_r(Rights::Reads(own), range, b.vars.reads), eq_subst_r(Rights::Writes(own), range, b.vars.writes(Refl())), eq_subst_r(Range::Apart(Range::mk(low, 8 * (under + slots))), range, b.vars_out))
+    theorem ready_there({ own: Rights }, { tables, code: List<u8> }, first, buffers: List<u8>, a, under, slots: Nat, { x: View }, sound: Rights::Sound(own), offers: Native::Target::Offered(Native::Target::usual, own.features), low: Linear, top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * (under + slots))), stack: Rights::Writes(own, Range::mk(low, 8 * (under + slots))), small: 8 * (under + slots) < pow(2, 31), front: Native::Part_of(tables, code, 0), few_tables: tables.len() < pow(2, 64), few_buffers: kept_size + buffers.len() < pow(2, 64), b: Both(own, x.mem, Range::mk(low, 8 * (under + slots)), Segment::mk(data_at, May::write, List::replicate(kept_size, 0) ++ buffers), Segment::mk(a, May::run, first ++ code))): Ready(own, tables, Native::after_bytes(BitVec::ofNat(a), first.len()), buffers, under, slots, x) {
+        let d := Segment::mk(data_at, May::write, List::replicate(kept_size, 0) ++ buffers);
+        let t := Segment::mk(a, May::run, first ++ code);
+        have tables_part: Native::Part_of(tables, t.content, first.len()) := part_after(first, code, tables, front);
+        have buffers_part: Native::Part_of(buffers, d.content, kept_size) := part_after(List::replicate(kept_size, 0), buffers, buffers, part_self(buffers));
+        have tables_in: Range::Inside(Range::mk(Native::after_bytes(t.start, first.len()), tables.len()), t.range) := part_range(t, tables, first.len(), tables_part);
+        have range: d.range = Range::mk(home, kept_size + buffers.len()) := map_eq(Range::mk(home), _, _, Native::len_append(List::replicate(kept_size, 0), buffers));
+        Ready::mk(sound, offers, low, top, stack, small, few_tables, λ i small => part_there(own, x.mem, t, b.text, tables, first.len(), tables_part, i, small), λ a in_ => b.text.reads(a, tables_in(a, in_)), λ a in_ can => b.text.fixed(not_writable, a, tables_in(a, in_), can), λ a here there => b.text_out(a, here, tables_in(a, there)), few_buffers, λ i small => part_there(own, x.mem, d, b.vars, buffers, kept_size, buffers_part, i, small), eq_subst_r(Rights::Reads(own), range, b.vars.reads), eq_subst_r(Rights::Writes(own), range, b.vars.writes(Refl())), eq_subst_r(Range::Apart(Range::mk(low, 8 * (under + slots))), range, b.vars_out))
     }
 
     // The same for a program that is written.
     struct Written(code: List<u8>, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params), start: Nat, file: List<u8>) {
         ok: CanCall(start, o, g, vs),
-        few: kept_size + len(buffer_bytes(g.params)(vs)) < pow(2, 64),
+        few: kept_size + buffer_bytes(g.params)(vs).len() < pow(2, 64),
         reads: read_program(file) = Some(call_of(code, start, g, vs))
     }
 
-    theorem first_low(entry: Nat, d, t: Segment, h: can_start(Program::mk(entry, [d, t])) = true): len(d.content) < pow(2, 64) {
+    theorem first_low(entry: Nat, d, t: Segment, h: can_start(Program::mk(entry, [d, t])) = true): d.content.len() < pow(2, 64) {
         let at_ := d.stored.place_of(before_segments(2));
         have placed: well_placed(at_, d.address, (d.stored).size, 0) = true := (both(_, _, (can_store_parts((Program::mk(entry, [d, t])).written, h)).placed)).fst;
         rw(stored_size(d)) in placed;
-        word_room(d.address, len(d.content), well_low(at_, d.address, len(d.content), 0, placed))
+        word_room(d.address, d.content.len(), well_low(at_, d.address, d.content.len(), 0, placed))
     }
 
     theorem is_written(code: List<u8>, o: Native::Layout, g: Native::Routine, vs: Native::Vals(g.params), start: Nat, file: List<u8>, written: call_file(code, start, o, g, vs) = Some(file)): Written(code, o, g, vs, start, file) {
@@ -159,20 +159,20 @@ namespace Elf {
     // Where the code of the file is, and the start code before it.
     struct CodeLies(own: Rights, la: Linear, lines: List<AsmLine>, code: List<u8>) {
         first: Loaded(own, la, Native::bytes_of_lines(lines)),
-        size: len(Native::bytes_of_lines(lines)) = Native::code_size(lines),
+        size: Native::bytes_of_lines(lines).len() = Native::code_size(lines),
         then: Loaded(own, Native::after_bytes(la, Native::code_size(lines)), code)
     }
 
-    theorem code_lies(own: Rights, la: Linear, lines: List<AsmLine>, code: List<u8>, h: Loaded(own, la, append(Native::bytes_of_lines(lines), code))): CodeLies(own, la, lines, code) {
+    theorem code_lies(own: Rights, la: Linear, lines: List<AsmLine>, code: List<u8>, h: Loaded(own, la, Native::bytes_of_lines(lines) ++ code)): CodeLies(own, la, lines, code) {
         let two := loaded_parts(own, la, Native::bytes_of_lines(lines), code, h);
-        have size: len(Native::bytes_of_lines(lines)) = Native::code_size(lines) := length_same(_).trans(Native::size_bytes(lines));
+        have size: Native::bytes_of_lines(lines).len() = Native::code_size(lines) := length_same(_).trans(Native::size_bytes(lines));
         CodeLies::mk(two.fst, size, eq_subst_r(λ(k: Nat) => Loaded(own, Native::after_bytes(la, k), code), size, two.snd))
     }
 
     theorem sized(ws: List<Bits(64)>, size, start: Nat): first_size(ws) + 5 <= Native::code_size(start_lines(ws, home, size, start)) { eq_subst_l(λ(k: Nat) => first_size(ws) + 5 <= k, Native::size_append(ins_lines(give_words(ws)), _), back_in(_, _)) }
 
     // Whatever the address `a` of the code is.
-    theorem begins_at({ own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine, vs: Native::Vals(g.params), { start: Nat }, a: Nat, ok: CanCall(start, facts.layout(tables), g, vs), few: kept_size + len(buffer_bytes(g.params)(vs)) < pow(2, 64), front: Native::Part_of(tables, code, 0), inside: start <= len(code), { room: Nat }, { x: View }, sound: Rights::Sound(own), low: Linear, top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * room)), stack: Rights::Writes(own, Range::mk(low, 8 * room)), at_: x.rip = BitVec::ofNat(a), b: Both(own, x.mem, Range::mk(low, 8 * room), Segment::mk(data_at, May::write, data_of(g, vs)), Segment::mk(a, May::run, append(Native::bytes_of_lines(lines_for(start, g, vs)), code))), words: Nat, enough: words + call_slots(facts, tables, g) <= room, small: 8 * room < pow(2, 31)): Begins(own, facts, tables, g, vs, start, sub(room, call_slots(facts, tables, g)), BitVec::ofNat(a), x) {
+    theorem begins_at({ own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine, vs: Native::Vals(g.params), { start: Nat }, a: Nat, ok: CanCall(start, facts.layout(tables), g, vs), few: kept_size + buffer_bytes(g.params)(vs).len() < pow(2, 64), front: Native::Part_of(tables, code, 0), inside: start <= code.len(), { room: Nat }, { x: View }, sound: Rights::Sound(own), low: Linear, top: x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * room)), stack: Rights::Writes(own, Range::mk(low, 8 * room)), at_: x.rip = BitVec::ofNat(a), b: Both(own, x.mem, Range::mk(low, 8 * room), Segment::mk(data_at, May::write, data_of(g, vs)), Segment::mk(a, May::run, Native::bytes_of_lines(lines_for(start, g, vs)) ++ code)), words: Nat, enough: words + call_slots(facts, tables, g) <= room, small: 8 * room < pow(2, 31)): Begins(own, facts, tables, g, vs, start, sub(room, call_slots(facts, tables, g)), BitVec::ofNat(a), x) {
         let lines := lines_for(start, g, vs);
         let first := Native::bytes_of_lines(lines);
         let buffers := buffer_bytes(g.params)(vs);
@@ -180,9 +180,9 @@ namespace Elf {
         let n := call_slots(facts, tables, g);
         let c := code_lies(own, la, lines, code, b.text.runs(Refl()));
         have all: room = sub(room, n) + n := all_stack(room, words, n, enough);
-        have ready: Ready(own, tables, Native::after_bytes(la, len(first)), buffers, sub(room, n), n, x) := ready_there(first, buffers, a, sub(room, n), n, sound, c.first.offers, low, eq_subst_r(λ(k: Nat) => x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * k)), all, top), eq_subst_r(λ(k: Nat) => Rights::Writes(own, Range::mk(low, 8 * k)), all, stack), eq_subst_r(λ(k: Nat) => 8 * k < pow(2, 31), all, small), front, word_room(_, _, small_part(_, _, _, _, c.then.low, front.fits)), few, eq_subst_r(λ(k: Nat) => Both(own, x.mem, Range::mk(low, 8 * k), Segment::mk(data_at, May::write, data_of(g, vs)), Segment::mk(a, May::run, append(first, code))), all, b));
+        have ready: Ready(own, tables, Native::after_bytes(la, first.len()), buffers, sub(room, n), n, x) := ready_there(first, buffers, a, sub(room, n), n, sound, c.first.offers, low, eq_subst_r(λ(k: Nat) => x.gpr.rsp = BitVec::add(low, BitVec::ofNat(8 * k)), all, top), eq_subst_r(λ(k: Nat) => Rights::Writes(own, Range::mk(low, 8 * k)), all, stack), eq_subst_r(λ(k: Nat) => 8 * k < pow(2, 31), all, small), front, word_room(_, _, small_part(_, _, _, _, c.then.low, front.fits)), few, eq_subst_r(λ(k: Nat) => Both(own, x.mem, Range::mk(low, 8 * k), Segment::mk(data_at, May::write, data_of(g, vs)), Segment::mk(a, May::run, first ++ code)), all, b));
         have low_first: BitVec::toNat(la) + Native::code_size(lines) < pow(2, 47) := eq_subst_r(λ(k: Nat) => BitVec::toNat(la) + k < pow(2, 47), c.size, c.first.low);
-        Begins::mk(eq_subst_r(λ(k: Nat) => Ready(own, tables, Native::after_bytes(la, k), buffers, sub(room, n), n, x), c.size, ready), ok, at_, Native::code_there(own, Native::Target::usual, c.first.offers, la, lines, encoded_start(_, _, _, _), ok.encoded, c.first.there), eq_subst_l(Native::Low, Native::after_two(la, _, 5), low_within(la, _, _, low_first, sized(words_for(g, vs), len(data_of(g, vs)), start))), low_within(_, _, _, c.then.low, inside))
+        Begins::mk(eq_subst_r(λ(k: Nat) => Ready(own, tables, Native::after_bytes(la, k), buffers, sub(room, n), n, x), c.size, ready), ok, at_, Native::code_there(own, Native::Target::usual, c.first.offers, la, lines, encoded_start(_, _, _, _), ok.encoded, c.first.there), eq_subst_l(Native::Low, Native::after_two(la, _, 5), low_within(la, _, _, low_first, sized(words_for(g, vs), data_of(g, vs).len(), start))), low_within(_, _, _, c.then.low, inside))
     }
 
     // The code of the file is in the program, right after the start code.
@@ -193,7 +193,7 @@ namespace Elf {
 
     // **Linux starts the program, and there is enough stack:** then the program begins as the theorems
     // about it need. `front` says that the code of the file starts with the tables.
-    theorem begins({ own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine, vs: Native::Vals(g.params), { start: Nat }, { file: List<u8> }, written: call_file(code, start, facts.layout(tables), g, vs) = Some(file), front: Native::Part_of(tables, code, 0), inside: start <= len(code), { room: Nat }, { x: View }, s: Started(file, room, own, x), words: Nat, enough: words + call_slots(facts, tables, g) <= room, small: 8 * room < pow(2, 31)): Begins(own, facts, tables, g, vs, start, sub(room, call_slots(facts, tables, g)), BitVec::ofNat(text_at(data_of(g, vs))), x) {
+    theorem begins({ own: Rights }, facts: Native::Facts, { tables, code: List<u8> }, g: Native::Routine, vs: Native::Vals(g.params), { start: Nat }, { file: List<u8> }, written: call_file(code, start, facts.layout(tables), g, vs) = Some(file), front: Native::Part_of(tables, code, 0), inside: start <= code.len(), { room: Nat }, { x: View }, s: Started(file, room, own, x), words: Nat, enough: words + call_slots(facts, tables, g) <= room, small: 8 * room < pow(2, 31)): Begins(own, facts, tables, g, vs, start, sub(room, call_slots(facts, tables, g)), BitVec::ofNat(text_at(data_of(g, vs))), x) {
         let w := is_written(code, facts.layout(tables), g, vs, start, file, written);
         let there := both_there(s, _, _, _, w.reads);
         begins_at(facts, g, vs, _, w.ok, w.few, front, inside, s.sound, s.low, s.top, s.stack, there.fst, there.snd, words, enough, small)

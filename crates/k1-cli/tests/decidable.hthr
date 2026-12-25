@@ -48,4 +48,4 @@ fn Top::raise<A: Order + Decidable(<)>(t: Top<A>, x: A) → A { larger(t.top, x)
 class Sorts<A: Order + Decidable(<)> { sorted: List<A> → List<A> }
 
 // An operator in parentheses is a function, for any operator.
-theorem summed: foldr([1, 2, 3], (+), (0: ℕ)) = 6 { Refl() }
+theorem summed: List::foldr([1, 2, 3], (+), (0: ℕ)) = 6 { Refl() }

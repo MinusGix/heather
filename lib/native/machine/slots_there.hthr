@@ -113,17 +113,17 @@ namespace Native {
             }
         }
 
-        theorem operands_there(up, m, n: Nat, le: up + n <= m, xs: List<Arg>, few: len(xs) <= 4, top: args_top(xs) <= n): all_ok(m, fetch(up, operands(xs)(0))) = true { fetch_there(up, m, n, le, operands(xs)(0), operands_regs(xs)(0, by omega), eq_subst_l(λ(k: Nat) => k <= n, operands_top(xs)(0), top)) }
+        theorem operands_there(up, m, n: Nat, le: up + n <= m, xs: List<Arg>, few: xs.len() <= 4, top: args_top(xs) <= n): all_ok(m, fetch(up, operands(xs)(0))) = true { fetch_there(up, m, n, le, operands(xs)(0), operands_regs(xs)(0, by omega), eq_subst_l(λ(k: Nat) => k <= n, operands_top(xs)(0), top)) }
 
         theorem one_there(m: Nat, i: Ins, h: ins_ok(m, i) = true): all_ok(m, [i]) = true { both_hold(_, _, h, Refl()) }
 
         theorem put_there(up, m, n, d, p: Nat, le: up + n <= m, h: Succ(d) <= n, r: is_reg(p) = true): all_ok(m, [Ins::save(15 + (up + d), p)]) = true { one_there(m, _, save_ok(up, m, d, p, r, slot_room(up, d, n, m, h, le))) }
 
-        theorem stash_there(up, m, n: Nat, le: up + n <= m, ms: List<Pair<Nat, Arg>>): (k: Nat) → up + (k + len(ms)) <= m → moves_top(ms) <= n → all_ok(m, stash(up, ms)(k)) = true {
+        theorem stash_there(up, m, n: Nat, le: up + n <= m, ms: List<Pair<Nat, Arg>>): (k: Nat) → up + (k + ms.len()) <= m → moves_top(ms) <= n → all_ok(m, stash(up, ms)(k)) = true {
             match ms {
                 Nil => λ _ _ _ => Refl(),
                 Cons(x, ms) with (ih) => λ k room top => {
-                    have room': up + (k + Succ(len(ms))) <= m := room;
+                    have room': up + (k + Succ(ms.len())) <= m := room;
                     let t := larger_right(_, _, _, top);
                     let o := larger_right(_, _, _, t.fst);
                     both_hold(_, _, both_hold(_, _, Refl(), slot_arg_ok(up, x.snd, m, n, le, o.snd)), both_hold(_, _, save_ok(up, m, k, 0, Refl(), by omega), ih(Succ(k), by omega, t.snd)))
@@ -131,11 +131,11 @@ namespace Native {
             }
         }
 
-        theorem deliver_there(up, m, n, top: Nat, le: up + n <= m, ms: List<Pair<Nat, Arg>>): (k: Nat) → (rest: PlaceFlow()) → up + (k + len(ms)) <= m → moves_top(ms) <= n → Flow_there(m, top, rest) → Flow_there(m, top, deliver(up, ms)(k, rest)) {
+        theorem deliver_there(up, m, n, top: Nat, le: up + n <= m, ms: List<Pair<Nat, Arg>>): (k: Nat) → (rest: PlaceFlow()) → up + (k + ms.len()) <= m → moves_top(ms) <= n → Flow_there(m, top, rest) → Flow_there(m, top, deliver(up, ms)(k, rest)) {
             match ms {
                 Nil => λ _ _ _ _ h => h,
                 Cons(x, ms) with (ih) => λ k rest room small h => {
-                    have room': up + (k + Succ(len(ms))) <= m := room;
+                    have room': up + (k + Succ(ms.len())) <= m := room;
                     let t := larger_right(_, _, _, small);
                     let o := larger_right(_, _, _, t.fst);
                     have here: in_frame(m, 15 + (up + k)) = true := slot_in(up, m, Succ(k), k, le_refl(_), by omega);

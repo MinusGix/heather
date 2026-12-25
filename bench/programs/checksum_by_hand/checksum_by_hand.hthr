@@ -13,7 +13,7 @@ fn one_by_one(xs: List<u32>) → u32 {
 
 // Sixteen totals side by side, and then what is left one by one.
 fn checksum_by_hand(xs: List<u32>) → u32 {
-    let n: u64 = BitVec::ofNat(len(xs));
+    let n: u64 = BitVec::ofNat(xs.len());
     let mut totals: Lanes<u32, 16> = Lanes::all(16, 0);
     let mut i: u64 = 0;
     while i.toNat() + 16 <= n.toNat() {
@@ -39,9 +39,9 @@ theorem one_by_one_adds(xs: List<u32>): one_by_one(xs) = ∑ x ∈ xs, x {
     }
 }
 
-theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = ∑ x ∈ xs, x {
+theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum_by_hand(xs) = ∑ x ∈ xs, x {
     let all := ∑ x ∈ xs, x;
-    let left := λ(i: u64) => ∑ x ∈ drop(xs, i.toNat()), x;
+    let left := λ(i: u64) => ∑ x ∈ xs.drop(i.toNat()), x;
     rw(checksum_by_hand);
 
     // sixteen at a time
@@ -57,4 +57,4 @@ theorem checksum_by_hand_adds(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum
     };
 }
 
-theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(len(xs))): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }
+theorem checksum_by_hand_is_the_loop(xs: List<u32>, fits: Fits<u64>(xs.len())): checksum_by_hand(xs) = one_by_one(xs) { chain(checksum_by_hand_adds(xs, fits), flip(one_by_one_adds(xs))) }

@@ -76,7 +76,7 @@ fn Trace::sent<Size, R>(fd: BitVec(64), tr: Trace<R>(Events::linux_sized<Size>()
         TEnd => Nil,
         TRet(_) => Nil,
         TCall(_) => Nil,
-        TAns(c, a, rest) => append(LinuxCmd::sent(c, fd, a), sent(fd, rest)),
+        TAns(c, a, rest) => LinuxCmd::sent(c, fd, a) ++ sent(fd, rest),
     }
 }
 
@@ -85,7 +85,7 @@ fn Trace::received<Size, R>(fd: BitVec(64), tr: Trace<R>(Events::linux_sized<Siz
         TEnd => Nil,
         TRet(_) => Nil,
         TCall(_) => Nil,
-        TAns(c, a, rest) => append(LinuxCmd::received(c, fd, a), received(fd, rest)),
+        TAns(c, a, rest) => LinuxCmd::received(c, fd, a) ++ received(fd, rest),
     }
 }
 
@@ -95,7 +95,7 @@ theorem Trace::sent_events(fd: BitVec(64), tr: Trace<BitVec(64)>(Events::linux()
         TEnd => Refl(),
         TRet(_) => Refl(),
         TCall(_) => Refl(),
-        TAns(c, a, rest) => linux_cong(λ(bytes: List<BitVec(8)>) => append(LinuxCmd::sent(c, fd, a), bytes), sent_events(fd, rest)),
+        TAns(c, a, rest) => linux_cong(λ(bytes: List<BitVec(8)>) => LinuxCmd::sent(c, fd, a) ++ bytes, sent_events(fd, rest)),
     }
 }
 
@@ -104,7 +104,7 @@ theorem Trace::received_events(fd: BitVec(64), tr: Trace<BitVec(64)>(Events::lin
         TEnd => Refl(),
         TRet(_) => Refl(),
         TCall(_) => Refl(),
-        TAns(c, a, rest) => linux_cong(λ(bytes: List<BitVec(8)>) => append(LinuxCmd::received(c, fd, a), bytes), received_events(fd, rest)),
+        TAns(c, a, rest) => linux_cong(λ(bytes: List<BitVec(8)>) => LinuxCmd::received(c, fd, a) ++ bytes, received_events(fd, rest)),
     }
 }
 
@@ -148,7 +148,7 @@ fn Trace::forget<R>(tr: Trace<R>(Events::linux())) → Trace<R>(Events::linux_sp
 
 fn Trace::AsksSome<R>(tr: Trace<R>(Events::linux())) → Sort { Trace::Owes(Events::linux(), Contract::linux(), tr) }
 
-theorem linux_append<A>(a, b, c, d: List<A>, ab: a = b, cd: c = d): append(a, c) = append(b, d) { tree_trans(cong_append_l(a, b, c, ab), cong_append_r(b, c, d, cd)) }
+theorem linux_append<A>(a, b, c, d: List<A>, ab: a = b, cd: c = d): a ++ c = b ++ d { tree_trans(cong_append_l(a, b, c, ab), cong_append_r(b, c, d, cd)) }
 
 // Forgetting keeps what was sent and read.
 theorem LinuxCmd::forget_sent(fd: BitVec(64), d: LinuxCmd<Nat>): (a: LinuxCmd::Resp(d)) → LinuxCmd::sent(LinuxCmd::forget(d), fd, LinuxCmd::forget_answer(d, a)) = LinuxCmd::sent(d, fd, a) {

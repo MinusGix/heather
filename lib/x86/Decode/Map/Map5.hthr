@@ -281,5 +281,5 @@ namespace Map5 {
         }))]
     }
 
-    fn map5Lines → List<Line> { append(row051x, append(row052x, append(row055x, append(row056x, append(row057x, row05Fx))))) }
+    fn map5Lines → List<Line> { row051x ++ row052x ++ row055x ++ row056x ++ row057x ++ row05Fx }
 }

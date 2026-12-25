@@ -20,7 +20,7 @@ theorem sorted_le_mem<A>(r: A → A → Sort, d: Relation::Preorder<A>(r), h: A,
 
 theorem sorted_nodup<A>(r: A → A → Sort, irr: (x: A) → r(x, x) → Empty, tr: (a, b, c: A) → r(a, b) → r(b, c) → r(a, c), xs: List<A>, s: Sorted(xs, r)): NoDup(xs) { pairwise_nodup(xs, r, irr, chain_pairs(xs, r, tr, s)) }
 
-fn SortedNth<A>(r: A → A → Sort, xs: List<A>) → Sort { (i, j: Nat) → (a, b: A) → i < j → nth(xs, i) == Some(a) → nth(xs, j) == Some(b) → r(a, b) }
+fn SortedNth<A>(r: A → A → Sort, xs: List<A>) → Sort { (i, j: Nat) → (a, b: A) → i < j → xs.get(i) == Some(a) → xs.get(j) == Some(b) → r(a, b) }
 
 theorem sorted_nth<A>(r: A → A → Sort, d: Relation::Preorder<A>(r), xs: List<A>, s: Sorted(xs, r)): SortedNth(r, xs) { λ i j a b => pairwise_nth(xs, r, i, j, a, b, chain_pairs(xs, r, d.rel_trans, s)) }
 
@@ -175,25 +175,25 @@ theorem filter_step_swap<A>(a, b: Bool, x, y: A, t: List<A>): (a == true → b =
 
 theorem swap_clash<A>(r: A → A → Sort, p: A → Bool, x, h: A, c: FilterChain<A>(r, p), n: r(x, h) → Empty, a: p(h) == true, b: p(x) == true): Empty { n(c(x, h, b, a)) }
 
-theorem filter_swap<A>(r: A → A → Sort, p: A → Bool, x, h: A, t: List<A>, c: FilterChain<A>(r, p), n: r(x, h) → Empty): filter(Cons(h, Cons(x, t)), p) == filter(Cons(x, Cons(h, t)), p) { filter_step_swap<A>(p(h), p(x), h, x, filter(t, p), swap_clash(r, p, x, h, c, n)) }
+theorem filter_swap<A>(r: A → A → Sort, p: A → Bool, x, h: A, t: List<A>, c: FilterChain<A>(r, p), n: r(x, h) → Empty): Cons(h, Cons(x, t)).filter(p) == Cons(x, Cons(h, t)).filter(p) { filter_step_swap<A>(p(h), p(x), h, x, t.filter(p), swap_clash(r, p, x, h, c, n)) }
 
-theorem filter_cons_cong<A>(p: A → Bool, h: A, ys, zs: List<A>, e: filter(ys, p) == filter(zs, p)): filter(Cons(h, ys), p) == filter(Cons(h, zs), p) { cong(filter_step(p(h), h), filter(ys, p), filter(zs, p), e) }
+theorem filter_cons_cong<A>(p: A → Bool, h: A, ys, zs: List<A>, e: ys.filter(p) == zs.filter(p)): Cons(h, ys).filter(p) == Cons(h, zs).filter(p) { cong(filter_step(p(h), h), ys.filter(p), zs.filter(p), e) }
 
-theorem ordered_step_filter<A>(r: A → A → Sort, p: A → Bool, c: FilterChain<A>(r, p), x, h: A, t, u: List<A>, e: filter(u, p) == filter(Cons(x, t), p), cmp: Or<r(x, h), ¬r(x, h)>): filter(ordered_step(x, h, t, u, cmp), p) == filter(Cons(x, Cons(h, t)), p) {
+theorem ordered_step_filter<A>(r: A → A → Sort, p: A → Bool, c: FilterChain<A>(r, p), x, h: A, t, u: List<A>, e: u.filter(p) == Cons(x, t).filter(p), cmp: Or<r(x, h), ¬r(x, h)>): ordered_step(x, h, t, u, cmp).filter(p) == Cons(x, Cons(h, t)).filter(p) {
     match cmp {
         Inl(a) => Refl(),
         Inr(n) => filter_cons_cong(p, h, u, Cons(x, t), e).trans(filter_swap(r, p, x, h, t, c, n)),
     }
 }
 
-theorem insert_ordered_filter<A>(r: A → A → Sort, d: Decidable<A>(r), p: A → Bool, c: FilterChain<A>(r, p), x: A, xs: List<A>): filter(insert_ordered(r, d, x, xs), p) == filter(Cons(x, xs), p) {
+theorem insert_ordered_filter<A>(r: A → A → Sort, d: Decidable<A>(r), p: A → Bool, c: FilterChain<A>(r, p), x: A, xs: List<A>): insert_ordered(r, d, x, xs).filter(p) == Cons(x, xs).filter(p) {
     match xs {
         Nil => Refl(),
         Cons(h, t) with (ih) => ordered_step_filter(r, p, c, x, h, t, insert_ordered(r, d, x, t), ih, d(x, h).dec),
     }
 }
 
-theorem insertion_sort_stable<A>(r: A → A → Sort, d: Decidable<A>(r), p: A → Bool, c: FilterChain<A>(r, p), xs: List<A>): filter(insertion_sort(r, d, xs), p) == filter(xs, p) {
+theorem insertion_sort_stable<A>(r: A → A → Sort, d: Decidable<A>(r), p: A → Bool, c: FilterChain<A>(r, p), xs: List<A>): insertion_sort(r, d, xs).filter(p) == xs.filter(p) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => {
@@ -295,28 +295,28 @@ inst fn Lex::test<A>({ r: A → A → Sort }, inst d: Decidable<A>(r), { xs, ys:
 
 inst fn list_lex_linear_order<A>(implicit r: A → A → Sort, inst d: Decidable<A>(r), inst o: Relation::LinearOrder<A>(r)) → Relation::LinearOrder<List<A>>(Lex(r)) { lex_linear_order(r, d, o) }
 
-theorem le_head_prefix<A>(r: A → A → Sort, x: A, t, zs: List<A>): LeHead(r, x, append(t, zs)) → LeHead(r, x, t) {
+theorem le_head_prefix<A>(r: A → A → Sort, x: A, t, zs: List<A>): LeHead(r, x, t ++ zs) → LeHead(r, x, t) {
     match t {
         Nil => λ h => Triv,
         Cons(y, u) => λ h => h
     }
 }
 
-theorem sorted_append_left<A>(r: A → A → Sort, ys, zs: List<A>): Sorted(append(ys, zs), r) → Sorted(ys, r) {
+theorem sorted_append_left<A>(r: A → A → Sort, ys, zs: List<A>): Sorted(ys ++ zs, r) → Sorted(ys, r) {
     match ys {
         Nil => λ s => Triv,
         Cons(x, t) with (ih) => λ s => (le_head_prefix(r, x, t, zs, s.fst), ih(s.snd)),
     }
 }
 
-theorem le_head_snoc<A>(r: A → A → Sort, h, a, x: A, t: List<A>): LeHead(r, h, append(t, [a])) → LeHead(r, h, append(t, [a, x])) {
+theorem le_head_snoc<A>(r: A → A → Sort, h, a, x: A, t: List<A>): LeHead(r, h, t ++ [a]) → LeHead(r, h, t ++ [a, x]) {
     match t {
         Nil => λ p => p,
         Cons(y, u) => λ p => p
     }
 }
 
-theorem sorted_snoc<A>(r: A → A → Sort, ys: List<A>, a, x: A): Sorted(append(ys, [a]), r) → r(a, x) → Sorted(append(ys, [a, x]), r) {
+theorem sorted_snoc<A>(r: A → A → Sort, ys: List<A>, a, x: A): Sorted(ys ++ [a], r) → r(a, x) → Sorted(ys ++ [a, x], r) {
     match ys {
         Nil => λ s ax => (ax, (Triv, Triv)),
         Cons(h, t) with (ih) => λ s ax => (le_head_snoc(r, h, a, x, t, s.fst), ih(s.snd, ax)),
@@ -330,17 +330,17 @@ theorem ordered_step_first<A, P>(x, a: A, p: P, cmp: Or<P, ¬P>): ordered_step(x
     }
 }
 
-theorem ordered_step_append<A, P>(x, y: A, t, u, v, zs: List<A>, e: v == append(u, zs), cmp: Or<P, ¬P>): ordered_step(x, y, append(t, zs), v, cmp) == append(ordered_step(x, y, t, u, cmp), zs) {
+theorem ordered_step_append<A, P>(x, y: A, t, u, v, zs: List<A>, e: v == u ++ zs, cmp: Or<P, ¬P>): ordered_step(x, y, t ++ zs, v, cmp) == ordered_step(x, y, t, u, cmp) ++ zs {
     match cmp {
         Inl(g) => Refl(),
-        Inr(n) => cong(Cons<A>(y), v, append(u, zs), e)
+        Inr(n) => cong(Cons<A>(y), v, u ++ zs, e)
     }
 }
 
-theorem insert_ordered_snoc<A>(r: A → A → Sort, d: Decidable<A>(r), x, a: A, ys: List<A>, xa: r(x, a)): insert_ordered(r, d, x, append(ys, [a])) == append(insert_ordered(r, d, x, ys), [a]) {
+theorem insert_ordered_snoc<A>(r: A → A → Sort, d: Decidable<A>(r), x, a: A, ys: List<A>, xa: r(x, a)): insert_ordered(r, d, x, ys ++ [a]) == insert_ordered(r, d, x, ys) ++ [a] {
     match ys {
         Nil => ordered_step_first(x, a, xa, d(x, a).dec),
-        Cons(y, t) with (ih) => ordered_step_append(x, y, t, insert_ordered(r, d, x, t), insert_ordered(r, d, x, append(t, [a])), [a], ih, d(x, y).dec),
+        Cons(y, t) with (ih) => ordered_step_append(x, y, t, insert_ordered(r, d, x, t), insert_ordered(r, d, x, t ++ [a]), [a], ih, d(x, y).dec),
     }
 }
 

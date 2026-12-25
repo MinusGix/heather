@@ -42,7 +42,7 @@ import self::placed;
 namespace Native {
     // How many words of stack a routine needs below its own, for the routines that it calls.
     // `None` if one of them can come back to itself, since then it depends on the arguments.
-    fn stack_below(o: Layout, parts: List<Part>, f: Routine) → Option<Nat> { if calls_end(callees(parts), len(parts))(f) { Some(room_in(o, parts, len(parts))(f)) } else { None } }
+    fn stack_below(o: Layout, parts: List<Part>, f: Routine) → Option<Nat> { if calls_end(callees(parts), parts.len())(f) { Some(room_in(o, parts, parts.len())(f)) } else { None } }
 
     // The layout of a file as a caller of one function sees it, when the file starts with
     // these tables of constants.
@@ -147,9 +147,9 @@ namespace Native {
         let o := file_layout(all);
         let parts := routines(all);
         let K := λ(words: Nat) => Serves_alone(own, o, words, base, after_bytes(base, o.start(f)), f, vs, r);
-        match bool_dec(calls_end(callees(parts), len(parts))(f)) {
-            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), ends.symm, serves_alone(own, o, _, _, _, f, vs, r, Refl(), answers_there(own, base, o, parts, h.answers, f, found, ends, vs, r, goes))),
-            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, len(parts))(f)) } else { None }, K), more.symm, Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), serves_alone(own, o, _, _, _, f, vs, r, Refl(), h.answers(goes.witness, f, found, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof)))))
+        match bool_dec(calls_end(callees(parts), parts.len())(f)) {
+            Inl(ends) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, parts.len())(f)) } else { None }, K), ends.symm, serves_alone(own, o, _, _, _, f, vs, r, Refl(), answers_there(own, base, o, parts, h.answers, f, found, ends, vs, r, goes))),
+            Inr(more) => Elf::same_claim(λ(b: Bool) => Elf::WithStack(if b { Some(room_in(o, parts, parts.len())(f)) } else { None }, K), more.symm, Elf::SomeStack::mk(room_in(o, parts, goes.witness)(f), serves_alone(own, o, _, _, _, f, vs, r, Refl(), h.answers(goes.witness, f, found, vs, r, runs_next(program_of(parts), goes.witness)(f, vs, r, goes.proof)))))
         }
     }
 }

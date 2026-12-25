@@ -42,6 +42,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Sum;
+import x86::Init::Basic::{ List::map };
 
 namespace FarTransfer {
     // The offset to jump to, once CS is loaded. It may be checked before it is cut.
@@ -188,7 +189,7 @@ namespace FarTransfer {
         let free <- Sem::showsIf(Choice::errorCodeFree, bne(count, 0));
         let code: ErrorCode = ErrorCode(index = (<- Sem::anyOf(stack, if free { [ErrorIndex::none] } else { Nil })), external = false);
         let copied = List::map(|p| Sem::onFault(Sem::lift(p), if free { Gate::frameFault(code) } else { Sem::raise }), parameters);
-        <- Gate::pushGateFrame(code, count, append(append(far(r.ss.selector, Table::get(r.gpr, Gpr::rsp)), copied), far(r.cs.selector, r.rip)), rip);
+        <- Gate::pushGateFrame(code, count, (far(r.ss.selector, Table::get(r.gpr, Gpr::rsp)) ++ copied) ++ far(r.cs.selector, r.rip), rip);
         <- Stack::jump(rip);
         enforceCall(size, r)
     }
@@ -342,7 +343,7 @@ namespace FarTransfer {
         let r <- Sem::regs;
         let words = List::map(|k| Sem::void(Stack::stackWord(size, k)), offsets);
         let shadow: List<Sem(Unit)> = List::map(|k| { Sem::void(Sem::withRegs((<- ShadowFrame::leavingState(r)), ControlFlow::loadShadow(64, r.ssp + k))) }, [bv(0, 64), bv(8, 64), bv(16, 64)]);
-        Order::readingAhead(append(if Regs::inUserMode(r) { Nil } else { words }, if Regs::shadowActive(r) { shadow } else { Nil }), m)
+        Order::readingAhead((if Regs::inUserMode(r) { Nil } else { words }) ++ (if Regs::shadowActive(r) { shadow } else { Nil }), m)
     }
 
     fn farReturn(size: Size, parameters: Bits(16)) → Sem(Unit) {

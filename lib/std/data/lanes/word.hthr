@@ -26,18 +26,18 @@ namespace Lanes {
     }
 
     // Going over a list. `f` is what is added for an item.
-    fn each_by<A, B>(n: Nat, some: 0 < n, op: B → B → B, unit: B, f: A → B, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)) → B {
-        rounds(n, len(xs), some, fits, λ i there totals => both(op, totals, each(f, load(xs, i, n, there))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
+    fn each_by<A, B>(n: Nat, some: 0 < n, op: B → B → B, unit: B, f: A → B, xs: List<A>, start: B, fits: xs.len() < pow(2, 64)) → B {
+        rounds(n, xs.len(), some, fits, λ i there totals => both(op, totals, each(f, load(xs, i, n, there))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
     }
 
     // Going over two lists in step, up to place `m`. `f` is what is added for two items.
-    fn both_by<A, B, C>(n, m: Nat, some: 0 < n, op: C → C → C, unit: C, f: A → B → C, xs: List<A>, ys: List<B>, start: C, p: m <= len(xs), q: m <= len(ys), fits: m < pow(2, 64)) → C {
+    fn both_by<A, B, C>(n, m: Nat, some: 0 < n, op: C → C → C, unit: C, f: A → B → C, xs: List<A>, ys: List<B>, start: C, p: m <= xs.len(), q: m <= ys.len(), fits: m < pow(2, 64)) → C {
         rounds(n, m, some, fits, λ i there totals => both(op, totals, both(f, load(xs, i, n, le_trans(_, _, _, there, p)), load(ys, i, n, le_trans(_, _, _, there, q)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, lt_of_lt_of_le(_, _, _, h, p)), at(ys, i, lt_of_lt_of_le(_, _, _, h, q)))), all(n, unit))
     }
 
     // The same with `n` totals of `g` neighbours each.
-    fn each_groups_by<A, B>(n, g: Nat, some: 0 < n * g, op: B → B → B, unit: B, f: A → B, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)) → B {
-        rounds(n * g, len(xs), some, fits, λ i there totals => both(op, totals, neighbours(n, g, op, unit, each(f, load(xs, i, n * g, there)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
+    fn each_groups_by<A, B>(n, g: Nat, some: 0 < n * g, op: B → B → B, unit: B, f: A → B, xs: List<A>, start: B, fits: xs.len() < pow(2, 64)) → B {
+        rounds(n * g, xs.len(), some, fits, λ i there totals => both(op, totals, neighbours(n, g, op, unit, each(f, load(xs, i, n * g, there)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
     }
 }
 
@@ -50,14 +50,14 @@ namespace Loop {
         count_widened(some, fits, Widened::add(Gives::of(n, m, value), start))
     }
 
-    theorem each_in_lanes<A, B>(n: Nat, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
+    theorem each_in_lanes<A, B>(n: Nat, some: 0 < n, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: xs.len() < pow(2, 64)):
         Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start)) = Lanes::each_by(n, some, op, laws.laws.monoid.unit, f, xs, start, fits)
     {
-        each_widened(some, xs, fits, Widened::add(Gives::each(f, Gives::load(n, len(xs), xs)), start))
+        each_widened(some, xs, fits, Widened::add(Gives::each(f, Gives::load(n, xs.len(), xs)), start))
     }
 
     // `here` and `there` are the loop's own proofs that the place is in both lists.
-    theorem both_in_lanes<A, B, C>(n, m: Nat, some: 0 < n, { op: C → C → C }, inst laws: CommMonoid<C>(op), { f: A → B → C }, xs: List<A>, ys: List<B>, start: C, p: m <= len(xs), q: m <= len(ys), { here: ∀ i: Nat, i < m → i < len(xs) }, { there: ∀ i: Nat, i < m → i < len(ys) }, fits: m < pow(2, 64)):
+    theorem both_in_lanes<A, B, C>(n, m: Nat, some: 0 < n, { op: C → C → C }, inst laws: CommMonoid<C>(op), { f: A → B → C }, xs: List<A>, ys: List<B>, start: C, p: m <= xs.len(), q: m <= ys.len(), { here: ∀ i: Nat, i < m → i < xs.len() }, { there: ∀ i: Nat, i < m → i < ys.len() }, fits: m < pow(2, 64)):
         Loop::run(Loop::count(m, λ i total h => op(total, f(at(xs, i, here(i, h)), at(ys, i, there(i, h))))), (0, start)) = Lanes::both_by(n, m, some, op, laws.laws.monoid.unit, f, xs, ys, start, p, q, fits)
     {
         let xs_ := Gives::load(n, m, xs, one := λ i h => lt_of_lt_of_le(_, _, _, h, p), many := λ i there => le_trans(_, _, _, there, p));
@@ -65,10 +65,10 @@ namespace Loop {
         count_same(_, _, Refl(), Refl(), λ i total h => cong_args(λ g g' => op(total, f(at(xs, i, g), at(ys, i, g'))), le_unique(_, _, _, _), le_unique(_, _, _, _)), start).trans(count_widened(some, fits, Widened::add(Gives::both(f, xs_, ys_), start)))
     }
 
-    theorem each_in_groups<A, B>(n, g: Nat, some: 0 < n * g, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: len(xs) < pow(2, 64)):
+    theorem each_in_groups<A, B>(n, g: Nat, some: 0 < n * g, { op: B → B → B }, inst laws: CommMonoid<B>(op), { f: A → B }, xs: List<A>, start: B, fits: xs.len() < pow(2, 64)):
         Loop::run(Loop::each(λ x total => op(total, f(x))), (xs, start)) = Lanes::each_groups_by(n, g, some, op, laws.laws.monoid.unit, f, xs, start, fits)
     {
-        each_widened(some, xs, fits, Widened::groups(Gives::each(f, Gives::load(n * g, len(xs), xs)), start))
+        each_widened(some, xs, fits, Widened::groups(Gives::each(f, Gives::load(n * g, xs.len(), xs)), start))
     }
 }
 

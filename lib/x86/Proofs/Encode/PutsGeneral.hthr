@@ -42,6 +42,7 @@ import x86::Decode::GeneralField::{ GeneralField::bitIndex, GeneralField::exchan
 import x86::Decode::SimdField::{ SimdField::rowInImm };
 import x86::Decode::SystemField::{ SystemField::stackPos, SystemField::x87Layout };
 import x86::Encode::Field::{ Field::cond, Field::imm, Field::nd, Field::nf, Field::regGpr, Field::rmGpr, Field::signedImm8, Field::vvvvGpr };
+import x86::Std::List::{ List::filter };
 
 namespace Puts {
     theorem opSize16or32({ s: Size16To32 }): Puts<_>(Slots::sizeSlots, Field::opSize16or32, s, x86::Encode::Field::Field::opSize16or32(s)) {

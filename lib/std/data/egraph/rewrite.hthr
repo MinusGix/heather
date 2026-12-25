@@ -35,7 +35,7 @@ fn eg_rebuild_with<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewri
 
 fn eg_clash<Op, R, D>(g: EGraph<Op, R>, h: UfEdge<D>) → Bool { eg_same_class(g, h.a, h.b) }
 
-fn eg_violated<Op, R, D>(g: EGraph<Op, R>, guards: List<UfEdge<D>>) → Option<UfEdge<D>> { find(guards, eg_clash<Op, R, D>(g)) }
+fn eg_violated<Op, R, D>(g: EGraph<Op, R>, guards: List<UfEdge<D>>) → Option<UfEdge<D>> { guards.find(eg_clash<Op, R, D>(g)) }
 
 theorem eg_violated_sound<Op, R, D>(g: EGraph<Op, R>, guards: List<UfEdge<D>>, h: UfEdge<D>, p: eg_violated(g, guards) == Some(h)): Pair<Mem(h, guards), eg_same_class(g, h.a, h.b) == true> { list_find_sound(guards, eg_clash<Op, R, D>(g), h, p) }
 

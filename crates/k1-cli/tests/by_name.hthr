@@ -61,7 +61,7 @@ fn join<A>(xs: List<List<A>>, is: List<Nat>) → List<A> {
 theorem join_append<A>(xs: List<List<A>>, is, js: List<Nat>): join(xs, is ++ js) = join(xs, is) ++ join(xs, js) {
     match is {
         Nil => Refl(),
-        Cons(i, rest) with (ih) => trans(_, _, _, cong_fn(append(piece_at(xs, i)), ih), sym(_, _, append_assoc(piece_at(xs, i), join(xs, rest), join(xs, js)))),
+        Cons(i, rest) with (ih) => trans(_, _, _, cong_fn(List::append(piece_at(xs, i)), ih), sym(_, _, append_assoc(piece_at(xs, i), join(xs, rest), join(xs, js)))),
     }
 }
 
@@ -76,7 +76,7 @@ inst fn reads_piece<A>({ xs: List<List<A>> }, { i: Nat }) → Reads<A>(xs, piece
 inst fn reads_nil<A>({ xs: List<List<A>> }) → Reads<A>(xs, []) { Reads::mk(nothing, Refl()) }
 
 inst fn reads_append<A>({ xs: List<List<A>> }, { x, y: List<A> }, inst a: Reads<A>(xs, x), inst b: Reads<A>(xs, y)) → Reads<A>(xs, x ++ y) {
-    Reads::mk(both(a.e, b.e), trans(_, _, _, join_append(xs, pieces(a.e), pieces(b.e)), cong_args(append, a.means, b.means)))
+    Reads::mk(both(a.e, b.e), trans(_, _, _, join_append(xs, pieces(a.e), pieces(b.e)), cong_args(List::append, a.means, b.means)))
 }
 
 // The first place where two sides differ.
@@ -109,7 +109,7 @@ theorem of_numbers(x: List<Nat>): (x ++ x) ++ x = x ++ (x ++ x) { by lists() }
 fn show_product<K>(xs: List<K>, m: RingMono) → List<Part<K>> {
     match m {
         MOne => [],
-        MPow(i, n, _) with (rest) => append(if n == 1 { [text(" * "), entry(xs, i)] } else { [text(" * "), entry(xs, i), text(" ^ "), number(n)] }, rest),
+        MPow(i, n, _) with (rest) => (if n == 1 { [text(" * "), entry(xs, i)] } else { [text(" * "), entry(xs, i), text(" ^ "), number(n)] }) ++ rest,
     }
 }
 
@@ -123,16 +123,16 @@ fn show_term<K>(xs: List<K>, n: Nat, m: RingMono) → List<Part<K>> {
 fn show_rest<K>(xs: List<K>, p: RingPoly) → List<Part<K>> {
     match p {
         PZero => [],
-        PTerm(OfNat(n), m, _) with (rest) => Cons(text(" + "), append(show_term(xs, n, m), rest)),
-        PTerm(NegSucc(n), m, _) with (rest) => Cons(text(" - "), append(show_term(xs, n + 1, m), rest)),
+        PTerm(OfNat(n), m, _) with (rest) => Cons(text(" + "), show_term(xs, n, m) ++ rest),
+        PTerm(NegSucc(n), m, _) with (rest) => Cons(text(" - "), show_term(xs, n + 1, m) ++ rest),
     }
 }
 
 fn show<K>(xs: List<K>, p: RingPoly) → List<Part<K>> {
     match p {
         PZero => [number(0)],
-        PTerm(OfNat(n), m, rest) => append(show_term(xs, n, m), show_rest(xs, rest)),
-        PTerm(NegSucc(n), m, rest) => Cons(text("-"), append(show_term(xs, n + 1, m), show_rest(xs, rest))),
+        PTerm(OfNat(n), m, rest) => show_term(xs, n, m) ++ show_rest(xs, rest),
+        PTerm(NegSucc(n), m, rest) => Cons(text("-"), show_term(xs, n + 1, m) ++ show_rest(xs, rest)),
     }
 }
 

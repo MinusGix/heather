@@ -18,6 +18,8 @@ import x86::Thread::Start;
 import x86::Thread::SystemCalls;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import std::data::list::list::{ List::drop, List::take };
+import x86::Init::Basic::{ List::map };
 
 struct Ticks {
     number: Bits(64),
@@ -31,7 +33,7 @@ namespace Ticks {
 
     // The seconds and then the nanoseconds, as Linux leaves them in the buffer.
     fn moment(a: Linux::Reply) → Moment {
-        let word := λ(from: Nat) => Bits::toNat(Bits::ofBytes(64, take(drop(a.text(16), from), 8)));
+        let word := λ(from: Nat) => Bits::toNat(Bits::ofBytes(64, a.text(16).drop(from).take(8)));
         Moment { seconds: word(0), nanoseconds: word(8) }
     }
 
@@ -57,20 +59,20 @@ namespace World {
 
 // # In memory
 // A thread that finds the text `t` finds `n` bytes of it in a span.
-theorem Linux::Text::spans({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, n: Nat, h: Linux::Text(own, mem, start, t), fits: n <= List::length(t)): List::map(mem, Linear::span(start, n)) = take(t, n) {
+theorem Linux::Text::spans({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, n: Nat, h: Linux::Text(own, mem, start, t), fits: n <= List::length(t)): List::map(mem, Linear::span(start, n)) = t.take(n) {
     match n generalizing (start, t, h, fits) {
         Zero => take_zero(t),
         Succ(n) with (rest) => match t generalizing (h, fits) {
             Nil => false_elim(by omega),
             Cons(b, t) => {
-                have later: List::map(mem, Linear::span(start + bv(1, 64), n)) = take(t, n) := rest(start + bv(1, 64), t, h.snd, by omega);
+                have later: List::map(mem, Linear::span(start + bv(1, 64), n)) = t.take(n) := rest(start + bv(1, 64), t, h.snd, by omega);
                 map_eq(λ(x: Byte) => Cons(x, List::map(mem, Linear::span(start + bv(1, 64), n))), _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
             }
         }
     }
 }
 
-theorem Linux::Text::part({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: Nat, h: Linux::Text(own, mem, start, t)): Linux::Text(own, mem, start + bv(k, 64), drop(t, k)) {
+theorem Linux::Text::part({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: Nat, h: Linux::Text(own, mem, start, t)): Linux::Text(own, mem, start + bv(k, 64), t.drop(k)) {
     match k generalizing (start, t, h) {
         Zero => {
             rw(drop_zero(t), Linear::plus_zero(start));
@@ -78,12 +80,12 @@ theorem Linux::Text::part({ own: Rights }, { mem: Bytewise }, start: Linear, t: 
         },
         Succ(k) with (rest) => match t generalizing (h) {
             Nil => (),
-            Cons(_, t) => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, drop(t, k)), Linear::step(start, k), rest(start + bv(1, 64), t, h.snd))
+            Cons(_, t) => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, t.drop(k)), Linear::step(start, k), rest(start + bv(1, 64), t, h.snd))
         }
     }
 }
 
-theorem left_after(t: List<Byte>, k, n: Nat, fits: k + n <= List::length(t)): n <= List::length(drop(t, k)) {
+theorem left_after(t: List<Byte>, k, n: Nat, fits: k + n <= List::length(t)): n <= List::length(t.drop(k)) {
     match k generalizing (t, fits) {
         Zero => {
             rw(drop_zero(t));
@@ -102,7 +104,7 @@ theorem left_after(t: List<Byte>, k, n: Nat, fits: k + n <= List::length(t)): n 
 
 namespace Linux {
     // The word at place `k` of a text in memory.
-    theorem Text::word({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: Nat, h: Text(own, mem, start, t), fits: k + 8 <= List::length(t)): Bytewise::word(mem, 64, 8, start + bv(k, 64)) = Bits::ofBytes(64, take(drop(t, k), 8)) { map_eq(Bits::ofBytes(64), _, _, Text::spans(start + bv(k, 64), drop(t, k), 8, Text::part(start, t, k, h), left_after(t, k, 8, fits))) }
+    theorem Text::word({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: Nat, h: Text(own, mem, start, t), fits: k + 8 <= List::length(t)): Bytewise::word(mem, 64, 8, start + bv(k, 64)) = Bits::ofBytes(64, t.drop(k).take(8)) { map_eq(Bits::ofBytes(64), _, _, Text::spans(start + bv(k, 64), t.drop(k), 8, Text::part(start, t, k, h), left_after(t, k, 8, fits))) }
 
     // After the call the two words in the buffer are the time that `Ticks::tell` gives.
     theorem Timing::words({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock), a: Reply, u: Spoilt): {

@@ -14,7 +14,7 @@ fn table<A>(n: ℕ, f: ℕ → A) → List<A> {
 // ask the round before for the same entries again and again.
 fn kept(entry: ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ {
     let rows := table(4, λ i => table(4, entry(i)));
-    λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0)
+    λ i j => or_pad(or_pad(rows.get(i), Nil).get(j), 0)
 }
 
 fn sum(n: ℕ, f: ℕ → ℕ) → ℕ {

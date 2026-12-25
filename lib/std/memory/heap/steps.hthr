@@ -66,13 +66,13 @@ fn times<A>(n: Nat, a: A) → List<A> {
 }
 
 // What a step means for the count of requests: as if a program had asked for `asks`.
-fn Counts(count: u64, live, after: Blocks(), asks: List<Ask>) → Sort { ∀ start: Blocks(), ∀ log: List<Ask>, Tally(count.toNat(), table_pages(count.toNat()), start, log, live) → Tally(count.toNat(), table_pages(count.toNat()), start, append(asks, log), after) }
+fn Counts(count: u64, live, after: Blocks(), asks: List<Ask>) → Sort { ∀ start: Blocks(), ∀ log: List<Ask>, Tally(count.toNat(), table_pages(count.toNat()), start, log, live) → Tally(count.toNat(), table_pages(count.toNat()), start, asks ++ log, after) }
 
 theorem counts_took(count: u64, { live, after: Blocks() }, { b: Nat }, n: Nat, a: Added(count.toNat(), table_pages(count.toNat()), live, after, b, as_word(n)), last: kind(live, b / 512) = None → NoOpen(count.toNat(), live, kind_of(as_word(n)))): Counts(count, live, after, [Ask::took(n)]) { λ start log t => t.took(n, a, λ none => nothing_open(last(none))) }
 
 theorem counts_gave(count: u64, { live, after: Blocks() }, { b: Nat }, n: Nat, a: Added(count.toNat(), table_pages(count.toNat()), after, live, b, as_word(n))): Counts(count, live, after, [Ask::gave(n)]) { λ start log t => t.gave(n, a) }
 
-theorem counts_next({ count: u64 }, { live, now, after: Blocks() }, { asks: List<Ask> }, { a: Ask }, first: Counts(count, live, now, asks), then: Counts(count, now, after, [a])): Counts(count, live, after, Cons(a, asks)) { λ start log t => then(start, append(asks, log), first(start, log, t)) }
+theorem counts_next({ count: u64 }, { live, now, after: Blocks() }, { asks: List<Ask> }, { a: Ask }, first: Counts(count, live, now, asks), then: Counts(count, now, after, [a])): Counts(count, live, after, Cons(a, asks)) { λ start log t => then(start, asks ++ log, first(start, log, t)) }
 
 // # Taking pages side by side
 theorem run_place(p, i, count: u64, fits: (512 * count).toNat() = 512 * count.toNat(), room: p.toNat() + i.toNat() < count.toNat()): p + i < count ∧ (512 * (p + i)).toNat() = 512 * p.toNat() + 512 * i.toNat() {

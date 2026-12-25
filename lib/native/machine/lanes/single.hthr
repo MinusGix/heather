@@ -65,7 +65,7 @@ namespace Native {
                             by omega
                         };
                         have same_: Bits::lane(u, w, j) = Bits::lane(a0, w, j) := Eq::trans(cong_fn(Bits::lane(u, w), here), in_lowest(Lane::bits(l), w, p, 0, j, a0, u, size, lower, lowest_first(l, a0, a1)));
-                        cong_fn(nth(x.items), (by omega: mul(q, p + p) + j = mul(q + q, p) + j)).trans(h(q + q, by omega)(j, lower).trans(cong_fn(λ v => Some(v), same_.symm)))
+                        cong_fn(List::get(x.items), (by omega: mul(q, p + p) + j = mul(q + q, p) + j)).trans(h(q + q, by omega)(j, lower).trans(cong_fn(λ v => Some(v), same_.symm)))
                     },
                     Inr(past) => {
                         let k := std::num::nat::sub(j, p);
@@ -76,7 +76,7 @@ namespace Native {
                         };
                         have same_: Bits::lane(u, w, j) = Bits::lane(a1, w, k) := Eq::trans(cong_fn(Bits::lane(u, w), here), in_lowest(Lane::bits(l), w, p, 1, k, a1, u, size, small, lowest_second(l, a0, a1)));
                         have next: mul(Succ(q + q), p) = p + mul(q + q, p) := Refl();
-                        cong_fn(nth(x.items), (by omega: mul(q, p + p) + j = mul(Succ(q + q), p) + k)).trans(h(Succ(q + q), by omega)(k, small).trans(cong_fn(λ v => Some(v), same_.symm)))
+                        cong_fn(List::get(x.items), (by omega: mul(q, p + p) + j = mul(Succ(q + q), p) + k)).trans(h(Succ(q + q), by omega)(k, small).trans(cong_fn(λ v => Some(v), same_.symm)))
                     }
                 }
             })
@@ -151,10 +151,10 @@ namespace Native {
             }
         }
 
-        theorem words_first({ m: Nat }, w: Width, x: Nat → Arg, { xs: Lanes<Bits(bits(w)), m> }, d: Nat, s: Mach, h: (q: Nat) → q < m → Pair<arg_below(x(q), d) = true, nth(xs.items, q) = Some(low_part(w, arg_value(s, x(q))))>): Shows(m, bits(w), 1, m, xs, from_(d), run_all(code_for(λ q => VecOp::vec_from(x(q)), d, m))(s)) {
+        theorem words_first({ m: Nat }, w: Width, x: Nat → Arg, { xs: Lanes<Bits(bits(w)), m> }, d: Nat, s: Mach, h: (q: Nat) → q < m → Pair<arg_below(x(q), d) = true, xs.items.get(q) = Some(low_part(w, arg_value(s, x(q))))>): Shows(m, bits(w), 1, m, xs, from_(d), run_all(code_for(λ q => VecOp::vec_from(x(q)), d, m))(s)) {
             let r := code_fills(λ q => VecOp::vec_from(x(q)), d, m, λ q less s t e => cong_fn(λ(v: Bits(64)) => Bits::zext(128, v), arg_kept(x(q), d, (h(q, less)).fst, s, t.at, t.mem, e.words)), s);
             λ q less => InLanes::same(made_at(r, q, less), λ j below => match j generalizing (below) {
-                Zero => cong_fn(nth(xs.items), (by omega: mul(q, 1) + 0 = q)).trans((h(q, less)).snd.trans(cong_fn(λ v => Some(v), lowest_lane(w, arg_value(s, x(q))).symm))),
+                Zero => cong_fn(List::get(xs.items), (by omega: mul(q, 1) + 0 = q)).trans((h(q, less)).snd.trans(cong_fn(λ v => Some(v), lowest_lane(w, arg_value(s, x(q))).symm))),
                 Succ(_) => false_elim(by omega)
             })
         }
@@ -178,7 +178,7 @@ namespace Native {
         }
 
         // **Lanes from as many words.**
-        theorem gathered_right({ own: Rights }, f: Frame(own), { m: Nat }, w: Width, x: Nat → Arg, xs: Lanes<Bits(bits(w)), m>, count, d: Nat, s: Mach, h: (q: Nat) → q < m → Pair<arg_below(x(q), d) = true, nth(xs.items, q) = Some(low_part(w, arg_value(s, x(q))))>, all: doubled_from(count, steps(w)) = m): Zipped(own, f, m, bits(w), mul(1, doubled(steps(w))), count, xs, d, gathered_next(w, count, d), gathered(w, count, d), gather_from(x, w, count, d), s) {
+        theorem gathered_right({ own: Rights }, f: Frame(own), { m: Nat }, w: Width, x: Nat → Arg, xs: Lanes<Bits(bits(w)), m>, count, d: Nat, s: Mach, h: (q: Nat) → q < m → Pair<arg_below(x(q), d) = true, xs.items.get(q) = Some(low_part(w, arg_value(s, x(q))))>, all: doubled_from(count, steps(w)) = m): Zipped(own, f, m, bits(w), mul(1, doubled(steps(w))), count, xs, d, gathered_next(w, count, d), gathered(w, count, d), gather_from(x, w, count, d), s) {
             let c := doubled_from(count, steps(w));
             let first := code_for(λ q => VecOp::vec_from(x(q)), d, c);
             let rest := zip_code(count, steps(w))(from_(d))(d + 2 * c);
@@ -329,7 +329,7 @@ namespace Native {
             let s1 := run_all(half_code(u, register(a, q), d))(s);
             let two := down_right_to(f, w, k, d + 2, s1, mod_lt(j, half_lanes(w), (halves(w)).snd));
             have lane: Bits::lane(s1.at(d + 2), bits(w), k) = Bits::lane(v, bits(w), j) := cong_fn(λ(v: Bits(64)) => Bits::lane(v, bits(w), k), one.value).trans(Lanes::inner(v, 64, bits(w), half_lanes(w), half_of_it(u), k, half_fits(w), mod_lt(j, half_lanes(w), (halves(w)).snd)).trans(cong_fn(Bits::lane(v, bits(w)), in_which_half(w, j, small))));
-            have held: word_at(x.items, i) = Bits::lane(v, bits(w), j) := cong_fn(λ(o: Option<Bits(bits(w))>) => or_zero(o), Eq::trans(cong_fn(nth(x.items), parts), h(q, there)(j, small)));
+            have held: word_at(x.items, i) = Bits::lane(v, bits(w), j) := cong_fn(λ(o: Option<Bits(bits(w))>) => or_zero(o), Eq::trans(cong_fn(List::get(x.items), parts), h(q, there)(j, small)));
             Gets::mk(made_more(made_then(one.made, two.made), by omega), lt_of_lt_of_le(_, _, _, two.there, (by omega: Succ(Succ(d + 2)) <= d + 4)), eq_subst_l(λ(t: Mach) => low_part(w, t.at(lane_place(w, i, d))) = word_at(x.items, i), run_append(half_code(u, register(a, q), d), down_code(w, k, d + 2))(s), Eq::trans(two.value, Eq::trans(lane, held))))
         }
     }

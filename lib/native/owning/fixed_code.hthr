@@ -16,6 +16,7 @@ import self::memory;
 import self::memory_says;
 import self::heap_in_code;
 import self::items;
+import self::item_places;
 import self::packed;
 import native::program;
 import native::native::{ Linked };
@@ -142,23 +143,23 @@ namespace Native {
 }
 
 // # What the four do
-fn FixedFits({ count: u64 }, h: Fixed(count)) → Sort { len(h.room.pages.words) < pow(2, 64) }
+fn FixedFits({ count: u64 }, h: Fixed(count)) → Sort { h.room.pages.words.len() < pow(2, 64) }
 
 fn fixed_steady(count: u64) → List<Native::Value> { [Native::Owning::InHeap::word_value(count)] }
 
 fn fixed_moving({ count: u64 }, h: Fixed(count)) → List<Native::Value> { [Native::Value::mk(Native::Ty::buffer(Native::w64), h.room.pages.words)] }
 
-theorem taken_long({ count: u64 }, h: Fixed(count), a, b: u64): len(((block_take(h, a, b)).snd).room.pages.words) = len(h.room.pages.words) {
+theorem taken_long({ count: u64 }, h: Fixed(count), a, b: u64): ((block_take(h, a, b)).snd).room.pages.words.len() = h.room.pages.words.len() {
     rw(block_take);
     if a + b < a { Refl() } else { if a + b = 0 { Refl() } else { Room::take_long(h.room, a + b) } }
 }
 
-theorem given_long({ count: u64 }, h: Fixed(count), b, n: u64): len((block_give(h, b, n)).room.pages.words) = len(h.room.pages.words) {
+theorem given_long({ count: u64 }, h: Fixed(count), b, n: u64): (block_give(h, b, n)).room.pages.words.len() = h.room.pages.words.len() {
     rw(block_give);
     if n != 0 { Room::give_long(h.room, b, n) } else { Refl() }
 }
 
-theorem set_long({ count: u64 }, h: Fixed(count), b, i, x: u64): len((Pages::set_word(h.room.pages, b, i, x)).words) = len(h.room.pages.words) {
+theorem set_long({ count: u64 }, h: Fixed(count), b, i, x: u64): (Pages::set_word(h.room.pages, b, i, x)).words.len() = h.room.pages.words.len() {
     rw(Pages::set_word);
     if b + i < 512 * count { length_replace(_, _, _) } else { Refl() }
 }
@@ -179,7 +180,7 @@ fn fixed_do(use8, use16, use32: Bool, count: u64, q: Native::Program(), take_: L
     )
 }
 
-theorem items_taken_long(w: Native::Width, { count: u64 }, h: Fixed(count), a, b: u64): len(((items_take(w, h, a, b)).snd).room.pages.words) = len(h.room.pages.words) {
+theorem items_taken_long(w: Native::Width, { count: u64 }, h: Fixed(count), a, b: u64): ((items_take(w, h, a, b)).snd).room.pages.words.len() = h.room.pages.words.len() {
     rw(items_take);
     if a + b < a { Refl() } else { taken_long(h, _, 0) }
 }

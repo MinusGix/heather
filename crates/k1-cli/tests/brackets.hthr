@@ -1,0 +1,37 @@
+import std::std;
+import std::data::list::sum;
+
+// A function that is called has its `()`, a proof and a field have none. This file has no warning.
+
+struct Two { left: ℕ, right: ℕ }
+
+// Without `()` in its declaration this is a value, and a type is one too.
+fn origin → Two { Two { left: 0, right: 0 } }
+fn Point → Type { Two }
+fn start() → ℕ { 3 }
+fn nothing<A>() → List<A> { [] }
+
+fn Two::sum(t: Two) → ℕ { t.left + t.right }
+fn Two::plus(t: Two, n: ℕ) → ℕ { t.left + n }
+theorem Two::sum_is(t: Two): t.sum() = t.left + t.right { Refl() }
+theorem small: 1 < 2 { by omega }
+
+fn uses(p: Point) → ℕ { p.sum() + start() + origin.left + (nothing<ℕ>()).sum(λ x => x) }
+theorem same(t: Two): t.sum() = t.left + t.right { t.sum_is }
+theorem still_small: 1 < 2 { small }
+
+// What takes more isn't called yet.
+fn adder(t: Two) → (ℕ → ℕ) { t.plus }
+fn sums(xs: List<Two>) → ℕ { xs.sum(Two::sum) }
+theorem later(f: ∀ t: Two, t.sum() = t.left + t.right): origin.sum() = 0 { f(origin) }
+theorem uses_later: origin.sum() = 0 { later(Two::sum_is) }
+
+// A function in its own definition is the same.
+fn List::total(xs: List<ℕ>) → ℕ { match xs { [] => 0, [x, ..xs] => x + xs.total() } }
+fn Nat::halves(n: ℕ) → ℕ decreases n { if h: n < 2 { 0 } else { (n - 2).halves() + 1 } }
+theorem List::fine(xs: List<ℕ>): xs.total() = xs.total() { match xs { [] => Refl(), [x, ..xs] => cong(λ n => x + n, _, _, xs.fine) } }
+
+// The operation of a class.
+class Sized<A> { size(a: A): ℕ, unit: A }
+inst fn sized_two → Sized<Two> { Sized::mk(λ t => t.left, origin) }
+fn sizes<A: Sized>(a: A) → ℕ { a.size() + A.unit.size() }

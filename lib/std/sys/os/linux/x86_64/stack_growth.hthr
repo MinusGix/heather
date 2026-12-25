@@ -81,34 +81,34 @@ fn stack_touch_block(step: Nat) → List<Instruction> { [MovRI(Rcx, BitVec::ofNa
 
 fn stack_touch_store() → ByteStore { ByteStore::mk(Rbx, Rax) }
 
-fn stack_touch_bytes(step: Nat) → List<BitVec(8)> { append(canonical_block_bytes(stack_touch_block(step)), byte_store_bytes(stack_touch_store())) }
+fn stack_touch_bytes(step: Nat) → List<BitVec(8)> { canonical_block_bytes(stack_touch_block(step)) ++ byte_store_bytes(stack_touch_store()) }
 
 fn stack_touch_leave() → List<Instruction> { [MovRR(Rsp, Rdi)] }
 
 fn touches_with(emit: Nat → List<BitVec(8)>, deltas: List<Nat>, tail: List<BitVec(8)>) → List<BitVec(8)> {
     match deltas {
         Nil => tail,
-        Cons(step, _) with (ih) => append(emit(step), ih)
+        Cons(step, _) with (ih) => emit(step) ++ ih
     }
 }
 
-theorem touches_with_append(emit: Nat → List<BitVec(8)>, deltas: List<Nat>, tail, more: List<BitVec(8)>): append(touches_with(emit, deltas, tail), more) == touches_with(emit, deltas, append(tail, more)) {
+theorem touches_with_append(emit: Nat → List<BitVec(8)>, deltas: List<Nat>, tail, more: List<BitVec(8)>): touches_with(emit, deltas, tail) ++ more == touches_with(emit, deltas, tail ++ more) {
     match deltas {
         Nil => Refl(),
         Cons(step, rest) with (ih) => {
             let bs = emit(step);
             let xs = touches_with(emit, rest, tail);
-            let ys = touches_with(emit, rest, append(tail, more));
-            append_assoc(bs, xs, more).trans(map_eq(|l: List<BitVec(8)>| append(bs, l), append(xs, more), ys, ih))
+            let ys = touches_with(emit, rest, tail ++ more);
+            append_assoc(bs, xs, more).trans(map_eq(|l: List<BitVec(8)>| bs ++ l, xs ++ more, ys, ih))
         },
     }
 }
 
 fn stack_touches_bytes(deltas: List<Nat>, tail: List<BitVec(8)>) → List<BitVec(8)> { touches_with(stack_touch_bytes, deltas, tail) }
 
-theorem stack_touches_bytes_append(deltas: List<Nat>, tail, more: List<BitVec(8)>): append(stack_touches_bytes(deltas, tail), more) == stack_touches_bytes(deltas, append(tail, more)) { touches_with_append(stack_touch_bytes, deltas, tail, more) }
+theorem stack_touches_bytes_append(deltas: List<Nat>, tail, more: List<BitVec(8)>): stack_touches_bytes(deltas, tail) ++ more == stack_touches_bytes(deltas, tail ++ more) { touches_with_append(stack_touch_bytes, deltas, tail, more) }
 
-fn stack_touched_entry(room: Nat) → List<BitVec(8)> { append(canonical_block_bytes(stack_touch_enter(room)), stack_touches_bytes(stack_strides(room, room), canonical_block_bytes(stack_touch_leave()))) }
+fn stack_touched_entry(room: Nat) → List<BitVec(8)> { canonical_block_bytes(stack_touch_enter(room)) ++ stack_touches_bytes(stack_strides(room, room), canonical_block_bytes(stack_touch_leave())) }
 
 // A successful fault handler extends the mapping without changing cells.
 // Permissions outside the affected pages must remain unchanged.

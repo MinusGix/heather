@@ -119,7 +119,7 @@ namespace Native {
     fn setup(r: Room) → List<Instr> {
         match r.count {
             Zero => Nil,
-            Succ(_) => append([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, r.count)], setup_second(r))
+            Succ(_) => [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, r.count)] ++ setup_second(r)
         }
     }
 
@@ -252,7 +252,7 @@ namespace Native {
         }
     }
 
-    theorem items_count(w: Width, m: Bytewise, p: Linear, n: Nat): len(items_at(w, m, p, n)) = n {
+    theorem items_count(w: Width, m: Bytewise, p: Linear, n: Nat): items_at(w, m, p, n).len() = n {
         match n generalizing (p) {
             Zero => Refl(),
             Succ(_) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih(_))

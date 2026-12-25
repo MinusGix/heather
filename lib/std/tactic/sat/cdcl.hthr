@@ -51,7 +51,7 @@ fn cd_load<T, E>(cs: List<List<Nat>>, i: Nat, s: CDState<T, E>) → CDState<T, E
         Nil => s,
         Cons(c, t) with (ih) => {
             let d := cd_unique(c, vacant<Bool>);
-            let next := choose(same(len(c), len(d)), set_watch(s, watch_insert(s.watch, i, c)), cd_insert(s, d, CDAddition<E>(s.next, d, [i])));
+            let next := choose(same(c.len(), d.len()), set_watch(s, watch_insert(s.watch, i, c)), cd_insert(s, d, CDAddition<E>(s.next, d, [i])));
             ih(Succ(i), next)
         },
     }
@@ -59,7 +59,7 @@ fn cd_load<T, E>(cs: List<List<Nat>>, i: Nat, s: CDState<T, E>) → CDState<T, E
 
 fn cd_start<T, E>(cs: List<List<Nat>>, data: T) → CDState<T, E> {
     let frame := CDFrame::mk(data, vacant<Bool>, vacant<Nat>, Nil<CDPoint>);
-    cd_load<T, E>(cs, 1, CDState::mk<T, E>(frame, Nil, 0, empty_watch(), Succ(len(cs)), Nil, 0))
+    cd_load<T, E>(cs, 1, CDState::mk<T, E>(frame, Nil, 0, empty_watch(), Succ(cs.len()), Nil, 0))
 }
 
 fn cd_assign<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, lit, reason: Nat) → Option<CDState<T, E>> {

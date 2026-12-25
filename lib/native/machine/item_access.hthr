@@ -90,15 +90,15 @@ namespace Native {
         let q := word_of_item(w, i);
         let m' := Bytewise::write(m, bytes_of(w), (element(w, p, i.toNat())).start, x);
         let y := Owning::InHeap::with_item(w, word_at(ws, q), in_its_word(w, i), x);
-        have long: len(replace(ws, q, y)) = len(ws) := length_replace(ws, q, y);
+        have long: ws.replace(q, y).len() = ws.len() := length_replace(ws, q, y);
         Lies::mk(eq_subst_l(λ(n: Nat) => 8 * n < pow(2, 64), long.symm, h.small), λ j low => h.inside(j, eq_subst_l(λ(n: Nat) => j < n, long, low)), λ j low => {
-            have low: j < len(ws) := eq_subst_l(λ(n: Nat) => j < n, long, low);
+            have low: j < ws.len() := eq_subst_l(λ(n: Nat) => j < n, long, low);
             match eq_dec(j, q) {
                 Inl(e) => {
                     have here: Bytewise::word(m', 64, 8, (element(Width::w64, p, q)).start) = y := (map_eq(λ(a: Linear) => Bytewise::word(Bytewise::write(m, bytes_of(w), a, x), 64, 8, (element(Width::w64, p, q)).start), _, _, item_is_at(w, p, i))).trans((item_stored(w, m, _, in_its_word(w, i), x, in_word_low(w, i))).trans(map_eq(λ(z: Bits(64)) => Owning::InHeap::with_item(w, z, in_its_word(w, i), x), _, _, h.words(q, below))));
-                    eq_subst_l(λ(j: Nat) => Bytewise::word(m', 64, 8, (element(Width::w64, p, j)).start) = word_at(replace(ws, q, y), j), e.symm, here.trans((word_at_here(ws, q, y, below)).symm))
+                    eq_subst_l(λ(j: Nat) => Bytewise::word(m', 64, 8, (element(Width::w64, p, j)).start) = word_at(ws.replace(q, y), j), e.symm, here.trans((word_at_here(ws, q, y, below)).symm))
                 },
-                Inr(no) => (Bytewise::same_word(m', m, 64, 8, _, Bytewise::write_elsewhere(m, bytes_of(w), _, x, element(Width::w64, p, j), λ a in_i in_j => elements_apart(Width::w64, p, q, j, len(ws), below, low, h.small, λ e => no(e.symm), a, item_inside(w, p, i, a, in_i), in_j)))).trans((h.words(j, low)).trans((word_at_other(ws, q, j, y, λ e => no(e))).symm))
+                Inr(no) => (Bytewise::same_word(m', m, 64, 8, _, Bytewise::write_elsewhere(m, bytes_of(w), _, x, element(Width::w64, p, j), λ a in_i in_j => elements_apart(Width::w64, p, q, j, ws.len(), below, low, h.small, λ e => no(e.symm), a, item_inside(w, p, i, a, in_i), in_j)))).trans((h.words(j, low)).trans((word_at_other(ws, q, j, y, λ e => no(e))).symm))
             }
         })
     }

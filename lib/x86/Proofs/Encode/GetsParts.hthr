@@ -40,6 +40,7 @@ import x86::Syntax::Operand;
 import x86::Encode::Field::{ Field::cond, Field::lock, Field::masking, Field::mergeMask, Field::opSize16or32, Field::register, Field::unsigned };
 import x86::Encode::GeneralField::{ GeneralField::rep, GeneralField::tracking };
 import x86::Encode::SystemField::{ SystemField::x87Opcode };
+import x86::Std::List::{ List::filter };
 
 namespace GetsParts {
     fn byteSlots → Slots { [Slots::Slot::size, Slots::Slot::w, Slots::Slot::low, Slots::Slot::low2] }

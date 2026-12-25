@@ -69,7 +69,7 @@ fn Reciprocal::shrink(d, limit, m, k: ℕ) → Pair<ℕ, ℕ> {
 
 // The multiplier and the shift for dividing words of `w` bits by `d`.
 fn reciprocal(d, w: ℕ) → Pair<ℕ, ℕ> {
-    let k: ℕ := w + width(d);
+    let k: ℕ := w + d.width();
     Reciprocal::shrink(d, 2 ^ w, 2 ^ k / d + 1, k)
 }
 
@@ -83,8 +83,8 @@ theorem Reciprocal::shrink_good(d, limit, m, k: ℕ, h: Reciprocal(d, limit, m, 
 theorem reciprocal_good({ d: ℕ }, pos: 0 < d, w: ℕ): Reciprocal(d, 2 ^ w, reciprocal(d, w).fst, reciprocal(d, w).snd) {
     Reciprocal::shrink_good(_, _, _, _, Reciprocal::of_large(pos, ?large));
     ?large := calc {
-        2 ^ w * d <= 2 ^ w * 2 ^ width(d) := Nat::mul_le(le_refl(2 ^ w), le_of_lt(d, 2 ^ width(d), lt_pow_width(d))),
-        _ = 2 ^ (w + width(d)) := by rw(Nat::pow_sum(2, w, width(d))),
+        2 ^ w * d <= 2 ^ w * 2 ^ d.width() := Nat::mul_le(le_refl(2 ^ w), le_of_lt(d, 2 ^ d.width(), lt_pow_width(d))),
+        _ = 2 ^ (w + d.width()) := by rw(Nat::pow_sum(2, w, d.width())),
     };
 }
 
@@ -107,10 +107,10 @@ theorem Reciprocal::shrink_le(d, limit, m, k: ℕ): (shrink(d, limit, m, k)).fst
 
 // The multiplier has at most one binary digit more than a word.
 theorem reciprocal_le({ d: ℕ }, pos: 0 < d, w: ℕ): reciprocal(d, w).fst <= 2 * 2 ^ w + 1 {
-    let k: ℕ := w + width(d);
+    let k: ℕ := w + d.width();
     have swap: ∀ x: ℕ, x * (d + d) = d * (2 * x) := λ x => by ring;
     have high: 2 ^ k <= d * (2 * 2 ^ w) := calc {
-        2 ^ k = 2 ^ w * 2 ^ width(d) := Nat::pow_sum(2, w, width(d)),
+        2 ^ k = 2 ^ w * 2 ^ d.width() := Nat::pow_sum(2, w, d.width()),
         _ <= 2 ^ w * (d + d) := Nat::mul_le(le_refl(2 ^ w), pow_width_le(d, pos)),
         _ = d * (2 * 2 ^ w) := swap(2 ^ w),
     };

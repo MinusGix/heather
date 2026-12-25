@@ -15,6 +15,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import self::laid;
+import x86::Std::List::{ List::filter };
 
 namespace Native {
     // ## Numbers

@@ -30,62 +30,62 @@ namespace Meaning {
     fn body<A>(f: A → A, more: List<A> → Iter → List<A>, xs: List<A>, r: Pair<Option<Nat>, Iter>) → List<A> {
         match r.fst {
             None => xs,
-            Some(x) => more(update(xs, x, f), r.snd)
+            Some(x) => more(xs.update(x, f), r.snd)
         }
     }
 
     fn goes<A>(f: A → A, n: Nat) → List<A> → Iter → List<A> {
         match n {
             Zero => |xs, _| xs,
-            Succ(_) with (more) => |xs, it| body(f, more, xs, next(nth(xs, it.at), it))
+            Succ(_) with (more) => |xs, it| body(f, more, xs, next(xs.get(it.at), it))
         }
     }
 
-    fn for_each<A>(xs: List<A>, f: A → A) → List<A> { goes(f, len(xs))(xs)(Iter::mk(0)) }
+    fn for_each<A>(xs: List<A>, f: A → A) → List<A> { goes(f, xs.len())(xs)(Iter::mk(0)) }
 
-    theorem next_there<A>(front: List<A>, x: A, xs: List<A>): nth(append(front, Cons(x, xs)), len(front)) == Some(x) {
+    theorem next_there<A>(front: List<A>, x: A, xs: List<A>): (front ++ Cons(x, xs)).get(front.len()) == Some(x) {
         match front {
             Nil => Refl(),
             Cons(_, _) with (ih) => ih
         }
     }
 
-    theorem next_changes<A>(front: List<A>, x: A, xs: List<A>, f: A → A): update(append(front, Cons(x, xs)), len(front), f) == append(front, Cons(f(x), xs)) {
+    theorem next_changes<A>(front: List<A>, x: A, xs: List<A>, f: A → A): (front ++ Cons(x, xs)).update(front.len(), f) == front ++ Cons(f(x), xs) {
         match front {
             Nil => Refl(),
             Cons(y, _) with (ih) => mapped(|xs: List<A>| Cons(y, xs), ih)
         }
     }
 
-    theorem next_end<A>(front: List<A>, x: A, xs: List<A>): append(front, Cons(x, xs)) == append(append(front, [x]), xs) { flip(append_assoc(front, [x], xs)) }
+    theorem next_end<A>(front: List<A>, x: A, xs: List<A>): front ++ Cons(x, xs) == (front ++ [x]) ++ xs { flip(append_assoc(front, [x], xs)) }
 
-    theorem len_end<A>(front: List<A>, x: A): len(append(front, [x])) == Succ(len(front)) {
+    theorem len_end<A>(front: List<A>, x: A): (front ++ [x]).len() == Succ(front.len()) {
         match front {
             Nil => Refl(),
             Cons(_, _) with (ih) => mapped(|n: Nat| Succ(n), ih)
         }
     }
 
-    theorem goes_on<A>(f: A → A, xs: List<A>): (front: List<A>) → goes(f, len(xs))(append(front, xs))(Iter::mk(len(front))) == append(front, map(xs, f)) {
+    theorem goes_on<A>(f: A → A, xs: List<A>): (front: List<A>) → goes(f, xs.len())(front ++ xs)(Iter::mk(front.len())) == front ++ xs.map(f) {
         match xs {
             Nil => |_| Refl(),
             Cons(x, xs) with (ih) => |front| {
-                let more = goes(f, len(xs));
-                let it = Iter::mk(len(front));
-                let all = append(front, Cons(x, xs));
+                let more = goes(f, xs.len());
+                let it = Iter::mk(front.len());
+                let all = front ++ Cons(x, xs);
                 let here = mapped(|o: Option<A>| body(f, more, all, next(o, it)), next_there(front, x, xs));
-                let write = mapped(|ys: List<A>| more(ys)(Iter::mk(Succ(len(front)))), chain(next_changes(front, x, xs, f), next_end(front, f(x), xs)));
-                let place = mapped(|n: Nat| more(append(append(front, [f(x)]), xs))(Iter::mk(n)), flip(len_end(front, f(x))));
-                chain(here, chain(write, chain(place, chain(ih(append(front, [f(x)])), flip(next_end(front, f(x), map(xs, f)))))))
+                let write = mapped(|ys: List<A>| more(ys)(Iter::mk(Succ(front.len()))), chain(next_changes(front, x, xs, f), next_end(front, f(x), xs)));
+                let place = mapped(|n: Nat| more((front ++ [f(x)]) ++ xs)(Iter::mk(n)), flip(len_end(front, f(x))));
+                chain(here, chain(write, chain(place, chain(ih(front ++ [f(x)]), flip(next_end(front, f(x), xs.map(f)))))))
             }
         }
     }
 
     // The library proves this once, for every body.
-    theorem each_place<A>(xs: List<A>, f: A → A): for_each(xs, f) == map(xs, f) { goes_on(f, xs, Nil) }
+    theorem each_place<A>(xs: List<A>, f: A → A): for_each(xs, f) == xs.map(f) { goes_on(f, xs, Nil) }
 
     // So a program with `iter_mut` is a `map` for its proof.
-    theorem add_one_keeps_length(xs: List<Nat>): len(for_each(xs, |n| n + 1)) == len(xs) { chain(mapped(|ys: List<Nat>| len(ys), each_place(xs, |n: Nat| n + 1)), len_map(xs, |n: Nat| n + 1)) }
+    theorem add_one_keeps_length(xs: List<Nat>): for_each(xs, |n| n + 1).len() == xs.len() { chain(mapped(|ys: List<Nat>| ys.len(), each_place(xs, |n: Nat| n + 1)), len_map(xs, |n: Nat| n + 1)) }
 
     // # A loop that walks down
     // let mut r = &mut *xs;
@@ -127,7 +127,7 @@ namespace Meaning {
         }
     }
 
-    theorem push_right<A>(xs: List<A>, x: A): push(xs, x) == append(xs, [x]) {
+    theorem push_right<A>(xs: List<A>, x: A): push(xs, x) == xs ++ [x] {
         match xs {
             Nil => Refl(),
             Cons(y, _) with (ih) => mapped(|xs: List<A>| Cons(y, xs), ih)
@@ -142,7 +142,7 @@ namespace Meaning {
     }
 
     fn longest(a, b: List<Nat>, i, j: Nat) → Which(List<Nat>, List<Nat>) {
-        match leb(len(a), len(b)) {
+        match leb(a.len(), b.len()) {
             true => Which::second(j),
             false => Which::first(i)
         }
@@ -150,12 +150,12 @@ namespace Meaning {
 
     fn write(a, b: List<Nat>, r: Which(List<Nat>, List<Nat>), x: Nat) → Pair<List<Nat>, List<Nat>> {
         match r {
-            first(i) => (update(a, i, |_| x), b),
-            second(j) => (a, update(b, j, |_| x))
+            first(i) => (a.update(i, |_| x), b),
+            second(j) => (a, b.update(j, |_| x))
         }
     }
 
-    theorem lengths_stay(a, b: List<Nat>, r: Which(List<Nat>, List<Nat>), x: Nat): Pair<len((write(a, b, r, x)).fst) == len(a), len((write(a, b, r, x)).snd) == len(b)> {
+    theorem lengths_stay(a, b: List<Nat>, r: Which(List<Nat>, List<Nat>), x: Nat): Pair<(write(a, b, r, x)).fst.len() == a.len(), (write(a, b, r, x)).snd.len() == b.len()> {
         match r {
             first(i) => (len_update(a, i, |_| x), Refl()),
             second(j) => (Refl(), len_update(b, j, |_| x))

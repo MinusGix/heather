@@ -17,6 +17,7 @@ import x86::State::Regs;
 import x86::State::Tiles;
 import x86::Std::BitVec;
 import x86::Std::List;
+import x86::Init::Basic::{ List::map };
 
 inductive XsaveMsr {
     xss,

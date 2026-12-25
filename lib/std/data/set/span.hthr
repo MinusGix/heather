@@ -52,12 +52,12 @@ fn span_set_empty → SpanSet { SpanSet::mk(Nil) }
 
 fn span_set_of(s: Span) → SpanSet { SpanSet::mk([s]) }
 
-fn span_set_union(a, b: SpanSet) → SpanSet { SpanSet::mk(append(a.spans, b.spans)) }
+fn span_set_union(a, b: SpanSet) → SpanSet { SpanSet::mk(a.spans ++ b.spans) }
 
 fn span_inter_spans(ss, ts: List<Span>) → List<Span> {
     match ss {
         Nil => Nil,
-        Cons(s, t) with (ih) => append(map(ts, span_meet(s)), ih),
+        Cons(s, t) with (ih) => ts.map(span_meet(s)) ++ ih,
     }
 }
 
@@ -66,7 +66,7 @@ fn span_set_inter(a, b: SpanSet) → SpanSet { SpanSet::mk(span_inter_spans(a.sp
 fn span_cut_all(ss: List<Span>, t: Span) → List<Span> {
     match ss {
         Nil => Nil,
-        Cons(s, r) with (ih) => append(span_cut(s, t), ih),
+        Cons(s, r) with (ih) => span_cut(s, t) ++ ih,
     }
 }
 
@@ -291,7 +291,7 @@ theorem span_any_head(s: Span, v: Option<Span>, b: Bool): present(choose(b, Some
     }
 }
 
-theorem span_any_cons(s: Span, ss: List<Span>, x: Nat): span_any(Cons(s, ss), x) == either(span_has(s, x), span_any(ss, x)) { span_any_head(s, find(ss, |t: Span| span_has(t, x)), span_has(s, x)) }
+theorem span_any_cons(s: Span, ss: List<Span>, x: Nat): span_any(Cons(s, ss), x) == either(span_has(s, x), span_any(ss, x)) { span_any_head(s, ss.find(|t: Span| span_has(t, x)), span_has(s, x)) }
 
 theorem span_or_zero(a: Bool): either(a, false) == a {
     match a {
@@ -330,7 +330,7 @@ theorem span_map_step(a, b, c, h, t, l: Bool, p: h == both(a, b), q: t == both(a
 
 theorem span_fold_step(a, b, c, h, t, l: Bool, p: h == both(a, c), q: t == both(b, c), e: l == either(a, b)): either(h, t) == both(l, c) = by rw(p, q, e, span_dist_r(a, b, c));
 
-theorem span_any_meets(s: Span, ts: List<Span>, x: Nat): span_any(map(ts, span_meet(s)), x) == both(span_has(s, x), span_any(ts, x)) {
+theorem span_any_meets(s: Span, ts: List<Span>, x: Nat): span_any(ts.map(span_meet(s)), x) == both(span_has(s, x), span_any(ts, x)) {
     match ts {
         Nil => span_and_zero(span_has(s, x)),
         Cons(t, r) with (ih) => {
@@ -338,8 +338,8 @@ theorem span_any_meets(s: Span, ts: List<Span>, x: Nat): span_any(map(ts, span_m
             let b := span_has(t, x);
             let c := span_any(r, x);
             let head := span_has(span_meet(s, t), x);
-            let tail := span_any(map(r, span_meet(s)), x);
-            span_any_cons(span_meet(s, t), map(r, span_meet(s)), x).trans(span_map_step(a, b, c, head, tail, span_any(Cons(t, r), x), span_meet_has(s, t, x), ih, span_any_cons(t, r, x)))
+            let tail := span_any(r.map(span_meet(s)), x);
+            span_any_cons(span_meet(s, t), r.map(span_meet(s)), x).trans(span_map_step(a, b, c, head, tail, span_any(Cons(t, r), x), span_meet_has(s, t, x), ih, span_any_cons(t, r, x)))
         },
     }
 }
@@ -348,7 +348,7 @@ theorem span_any_inter(ss, ts: List<Span>, x: Nat): span_any(span_inter_spans(ss
     match ss {
         Nil => Refl(),
         Cons(s, r) with (ih) => {
-            let u := map(ts, span_meet(s));
+            let u := ts.map(span_meet(s));
             let v := span_inter_spans(r, ts);
             set_any_append(u, v, |t: Span| span_has(t, x)).trans(span_fold_step(span_has(s, x), span_any(r, x), span_any(ts, x), span_any(u, x), span_any(v, x), span_any(Cons(s, r), x), span_any_meets(s, ts, x), ih, span_any_cons(s, r, x)))
         },
@@ -589,40 +589,40 @@ fn span_pack(base: Nat, sizes: List<Nat>) → List<Span> {
     }
 }
 
-fn span_packed(base: Nat, sizes: List<Nat>, i, n: Nat) → Span { Span::mk(base + span_total(take(sizes, i)), n) }
+fn span_packed(base: Nat, sizes: List<Nat>, i, n: Nat) → Span { Span::mk(base + span_total(sizes.take(i)), n) }
 
 theorem span_first_fits(n, m, t: Nat, e: n == m): 0 + m <= n + t { by omega }
 
 theorem span_next_fits(n, p, m, t: Nat, h: p + m <= t): (n + p) + m <= n + t { by omega }
 
-theorem span_total_take_nth(sizes: List<Nat>, i, m: Nat): nth(sizes, i) == Some(m) → span_total(take(sizes, i)) + m <= span_total(sizes) {
+theorem span_total_take_nth(sizes: List<Nat>, i, m: Nat): sizes.get(i) == Some(m) → span_total(sizes.take(i)) + m <= span_total(sizes) {
     match sizes generalizing (i) {
         Nil => |h: None<Nat> == Some(m)| false_elim(lookup_none_ne_some(m, h)),
         Cons(n, r) with (ih) => match i {
             Zero => |h: Some(n) == Some(m)| span_first_fits(n, m, span_total(r), lookup_some_injective(n, m, h)),
-            Succ(k) => |h: nth(r, k) == Some(m)| span_next_fits(n, span_total(take(r, k)), m, span_total(r), ih(k, h)),
+            Succ(k) => |h: r.get(k) == Some(m)| span_next_fits(n, span_total(r.take(k)), m, span_total(r), ih(k, h)),
         },
     }
 }
 
-theorem span_total_take_apart(sizes: List<Nat>, i, m, j: Nat): nth(sizes, i) == Some(m) → i < j → span_total(take(sizes, i)) + m <= span_total(take(sizes, j)) {
+theorem span_total_take_apart(sizes: List<Nat>, i, m, j: Nat): sizes.get(i) == Some(m) → i < j → span_total(sizes.take(i)) + m <= span_total(sizes.take(j)) {
     match sizes generalizing (i, j) {
         Nil => |h: None<Nat> == Some(m), p: i < j| false_elim(lookup_none_ne_some(m, h)),
         Cons(n, r) with (ih) => match j {
-            Zero => |h: nth(Cons(n, r), i) == Some(m), p: i < 0| false_elim(nat_succ_not_le_zero(i, p)),
+            Zero => |h: Cons(n, r).get(i) == Some(m), p: i < 0| false_elim(nat_succ_not_le_zero(i, p)),
             Succ(l) => match i {
-                Zero => |h: Some(n) == Some(m), p: 0 < Succ(l)| span_first_fits(n, m, span_total(take(r, l)), lookup_some_injective(n, m, h)),
-                Succ(k) => |h: nth(r, k) == Some(m), p: Succ(k) < Succ(l)| span_next_fits(n, span_total(take(r, k)), m, span_total(take(r, l)), ih(k, l, h, list_le_pred(Succ(k), l, p))),
+                Zero => |h: Some(n) == Some(m), p: 0 < Succ(l)| span_first_fits(n, m, span_total(r.take(l)), lookup_some_injective(n, m, h)),
+                Succ(k) => |h: r.get(k) == Some(m), p: Succ(k) < Succ(l)| span_next_fits(n, span_total(r.take(k)), m, span_total(r.take(l)), ih(k, l, h, list_le_pred(Succ(k), l, p))),
             },
         },
     }
 }
 
-theorem span_packed_within(base: Nat, sizes: List<Nat>, i, n: Nat, h: nth(sizes, i) == Some(n)): SpanWithin(span_packed(base, sizes, i, n), Span::mk(base, span_total(sizes))) { span_within_of_ends(span_packed(base, sizes, i, n), Span::mk(base, span_total(sizes)), le_add_l(base, span_total(take(sizes, i))), span_next_fits(base, span_total(take(sizes, i)), n, span_total(sizes), span_total_take_nth(sizes, i, n, h))) }
+theorem span_packed_within(base: Nat, sizes: List<Nat>, i, n: Nat, h: sizes.get(i) == Some(n)): SpanWithin(span_packed(base, sizes, i, n), Span::mk(base, span_total(sizes))) { span_within_of_ends(span_packed(base, sizes, i, n), Span::mk(base, span_total(sizes)), le_add_l(base, span_total(sizes.take(i))), span_next_fits(base, span_total(sizes.take(i)), n, span_total(sizes), span_total_take_nth(sizes, i, n, h))) }
 
-theorem span_packed_before(base: Nat, sizes: List<Nat>, i, n, j: Nat, h: nth(sizes, i) == Some(n), p: i < j): span_end(span_packed(base, sizes, i, n)) <= base + span_total(take(sizes, j)) { span_next_fits(base, span_total(take(sizes, i)), n, span_total(take(sizes, j)), span_total_take_apart(sizes, i, n, j, h, p)) }
+theorem span_packed_before(base: Nat, sizes: List<Nat>, i, n, j: Nat, h: sizes.get(i) == Some(n), p: i < j): span_end(span_packed(base, sizes, i, n)) <= base + span_total(sizes.take(j)) { span_next_fits(base, span_total(sizes.take(i)), n, span_total(sizes.take(j)), span_total_take_apart(sizes, i, n, j, h, p)) }
 
-theorem span_packed_disjoint(base: Nat, sizes: List<Nat>, i, n, j, m: Nat, h: nth(sizes, i) == Some(n), k: nth(sizes, j) == Some(m), ne: i == j → Empty): SpanDisjoint(span_packed(base, sizes, i, n), span_packed(base, sizes, j, m)) {
+theorem span_packed_disjoint(base: Nat, sizes: List<Nat>, i, n, j, m: Nat, h: sizes.get(i) == Some(n), k: sizes.get(j) == Some(m), ne: i == j → Empty): SpanDisjoint(span_packed(base, sizes, i, n), span_packed(base, sizes, j, m)) {
     let s := span_packed(base, sizes, i, n);
     let t := span_packed(base, sizes, j, m);
     match lt_trichotomy(i, j) {
@@ -634,12 +634,12 @@ theorem span_packed_disjoint(base: Nat, sizes: List<Nat>, i, n, j, m: Nat, h: nt
     }
 }
 
-theorem span_pack_nth(sizes: List<Nat>, base, i, m: Nat): nth(sizes, i) == Some(m) → nth(span_pack(base, sizes), i) == Some(span_packed(base, sizes, i, m)) {
+theorem span_pack_nth(sizes: List<Nat>, base, i, m: Nat): sizes.get(i) == Some(m) → span_pack(base, sizes).get(i) == Some(span_packed(base, sizes, i, m)) {
     match sizes generalizing (base, i) {
         Nil => |h: None<Nat> == Some(m)| false_elim(lookup_none_ne_some(m, h)),
         Cons(n, r) with (ih) => match i {
             Zero => |h: Some(n) == Some(m)| binary(|a: Nat, l: Nat| Some(Span::mk(a, l)), base, base + 0, n, m, span_add_zero(base), lookup_some_injective(n, m, h)),
-            Succ(k) => |h: nth(r, k) == Some(m)| ih(base + n, k, h).trans(cong(|a: Nat| Some(Span::mk(a, m)), (base + n) + span_total(take(r, k)), base + (n + span_total(take(r, k))), add_assoc(base, n, span_total(take(r, k))))),
+            Succ(k) => |h: r.get(k) == Some(m)| ih(base + n, k, h).trans(cong(|a: Nat| Some(Span::mk(a, m)), (base + n) + span_total(r.take(k)), base + (n + span_total(r.take(k))), add_assoc(base, n, span_total(r.take(k))))),
         },
     }
 }

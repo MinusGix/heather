@@ -65,7 +65,7 @@ namespace Native {
     }
 
     // The code in front of everything else.
-    fn arguments_code(r: Room) → List<AsmLine> { if r.args { append(LastText::code, hands_over(r)) } else { Nil } }
+    fn arguments_code(r: Room) → List<AsmLine> { if r.args { LastText::code ++ hands_over(r) } else { Nil } }
 
     // Whether the address of the stack is in the second row.
     fn Room::keeps_address(r: Room) → Bool {

@@ -302,7 +302,7 @@ namespace Native {
             Cons(c, _) with (rest) => λ hs => {
                 let one := one_copy(c.fst, c.snd, hs);
                 let m := rest(one.know);
-                Made::mk(and_then(one.ok, m.ok), append(one.code, m.code), m.know)
+                Made::mk(and_then(one.ok, m.ok), one.code ++ m.code, m.know)
             }
         }
     }
@@ -368,14 +368,14 @@ namespace Native {
     }
 
     // Code, and then more code.
-    theorem after_append(xs, ys: List<Ins>): (s: Mach) → after_all(append(xs, ys))(s) = after_all(ys)(after_all(xs)(s)) {
+    theorem after_append(xs, ys: List<Ins>): (s: Mach) → after_all(xs ++ ys)(s) = after_all(ys)(after_all(xs)(s)) {
         match xs {
             Nil => λ _ => Refl(),
             Cons(i, _) with (ih) => λ s => ih(ins_after(i, s))
         }
     }
 
-    theorem mem_append({ own: Rights }, f: Frame(own), xs, ys: List<Ins>): (s: Mach) → AllMem(f, xs)(s) → AllMem(f, ys)(after_all(xs)(s)) → AllMem(f, append(xs, ys))(s) {
+    theorem mem_append({ own: Rights }, f: Frame(own), xs, ys: List<Ins>): (s: Mach) → AllMem(f, xs)(s) → AllMem(f, ys)(after_all(xs)(s)) → AllMem(f, xs ++ ys)(s) {
         match xs {
             Nil => λ _ _ h => h,
             Cons(i, _) with (ih) => λ s h g => (h.fst, ih(ins_after(i, s), h.snd, g))

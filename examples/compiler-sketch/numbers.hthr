@@ -115,8 +115,8 @@ theorem in_the_arms(b: Bool, lo, hi: u64): (if b { (middle(lo, hi) + 1, hi) } el
 // # Binary search on ℕ
 fn lower_bound(xs: List<u32>, c: u32) → ℕ {
     let mut lo := 0;
-    let mut hi := len(xs);
-    while lo < hi && hi <= len(xs) {
+    let mut hi := xs.len();
+    while lo < hi && hi <= xs.len() {
         let m := (lo + hi) / 2;
         if xs[m] < c {
             lo := m + 1;
@@ -135,14 +135,14 @@ theorem in_both(b: Bool, lo, hi: ℕ, P: ((lo: ℕ, hi: ℕ)) → Sort, one: P((
 }
 
 // The round of `lower_bound`, on ℕ.
-fn round(xs: List<u32>, c: u32, s: (lo: ℕ, hi: ℕ), h: s.fst < s.snd ∧ s.snd <= len(xs)) → (lo: ℕ, hi: ℕ) {
+fn round(xs: List<u32>, c: u32, s: (lo: ℕ, hi: ℕ), h: s.fst < s.snd ∧ s.snd <= xs.len()) → (lo: ℕ, hi: ℕ) {
     have more: s.fst < s.snd := h.left;
-    have low: s.snd <= len(xs) := h.right;
-    have inside: (s.fst + s.snd) / 2 < len(xs) := by omega;
+    have low: s.snd <= xs.len() := h.right;
+    have inside: (s.fst + s.snd) / 2 < xs.len() := by omega;
     if xs[(s.fst + s.snd) / 2] < c { ((s.fst + s.snd) / 2 + 1, s.snd) } else { (s.fst, (s.fst + s.snd) / 2) }
 }
 
-theorem round_less(xs: List<u32>, c: u32, s: (lo: ℕ, hi: ℕ), h: s.fst < s.snd ∧ s.snd <= len(xs)): (round(xs, c, s, h)).snd - (round(xs, c, s, h)).fst < s.snd - s.fst {
+theorem round_less(xs: List<u32>, c: u32, s: (lo: ℕ, hi: ℕ), h: s.fst < s.snd ∧ s.snd <= xs.len()): (round(xs, c, s, h)).snd - (round(xs, c, s, h)).fst < s.snd - s.fst {
     have more: s.fst < s.snd := h.left;
     have one: s.snd - ((s.fst + s.snd) / 2 + 1) < s.snd - s.fst := by omega;
     have other: (s.fst + s.snd) / 2 - s.fst < s.snd - s.fst := by omega;
@@ -150,46 +150,46 @@ theorem round_less(xs: List<u32>, c: u32, s: (lo: ℕ, hi: ℕ), h: s.fst < s.sn
 }
 
 // Why its numbers fit. The reasons come from three places: the length of the list, what the loop tests, and what it keeps.
-theorem round_fits(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64, s: (lo: ℕ, hi: ℕ), small: two.Small(s), h: s.fst < s.snd ∧ s.snd <= len(xs)): two.Small(round(xs, c, s, h)) {
+theorem round_fits(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64, s: (lo: ℕ, hi: ℕ), small: two.Small(s), h: s.fst < s.snd ∧ s.snd <= xs.len()): two.Small(round(xs, c, s, h)) {
     have more: s.fst < s.snd := h.left;
-    have low: s.snd <= len(xs) := h.right;
+    have low: s.snd <= xs.len() := h.right;
     have up: (s.fst + s.snd) / 2 + 1 < 2 ^ 64 := by omega;
     have down: (s.fst + s.snd) / 2 < 2 ^ 64 := by omega;
     in_both(_, s.fst, s.snd, two.Small, (up, small.snd), (small.fst, down))
 }
 
 // The round on words.
-fn round_in_words(xs: List<u32>, c: u32, r: Sigma(λ(_: u64) => u64), h: r.fst.toNat() < r.snd.toNat() ∧ r.snd.toNat() <= len(xs)) → Sigma(λ(_: u64) => u64) {
+fn round_in_words(xs: List<u32>, c: u32, r: Sigma(λ(_: u64) => u64), h: r.fst.toNat() < r.snd.toNat() ∧ r.snd.toNat() <= xs.len()) → Sigma(λ(_: u64) => u64) {
     have more: r.fst.toNat() < r.snd.toNat() := h.left;
-    have low: r.snd.toNat() <= len(xs) := h.right;
-    have inside: (r.fst.toNat() + r.snd.toNat()) / 2 < len(xs) := by omega;
+    have low: r.snd.toNat() <= xs.len() := h.right;
+    have inside: (r.fst.toNat() + r.snd.toNat()) / 2 < xs.len() := by omega;
     if xs[(r.fst.toNat() + r.snd.toNat()) / 2] < c { (middle(r.fst, r.snd) + 1, r.snd) } else { (r.fst, middle(r.fst, r.snd)) }
 }
 
-fn both(xs: List<u32>, s: (lo: ℕ, hi: ℕ)) → Decide<s.fst < s.snd ∧ s.snd <= len(xs)> { Decide::and_dec(p = Nat::le_decide(), q = Nat::le_decide()) }
+fn both(xs: List<u32>, s: (lo: ℕ, hi: ℕ)) → Decide<s.fst < s.snd ∧ s.snd <= xs.len()> { Decide::and_dec(p = Nat::le_decide(), q = Nat::le_decide()) }
 
-fn lower_bound_in_words(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64) → u64 {
-    let end := Loop::run(While::in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= len(xs), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd)), two.put((0, len(xs))));
+fn lower_bound_in_words(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64) → u64 {
+    let end := Loop::run(While::in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd)), two.put((0, xs.len())));
     end.fst
 }
 
 // **Both find the same place,** in every list that is shorter than 2⁶⁴.
-theorem same_place(xs: List<u32>, c: u32, fits: len(xs) < 2 ^ 64): lower_bound(xs, c) = (lower_bound_in_words(xs, c, fits)).toNat() {
-    have start: two.Small((0, len(xs))) := ((by omega: 0 < 2 ^ 64), fits);
-    cong(λ(s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= len(xs), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, len(xs)), start))
+theorem same_place(xs: List<u32>, c: u32, fits: xs.len() < 2 ^ 64): lower_bound(xs, c) = (lower_bound_in_words(xs, c, fits)).toNat() {
+    have start: two.Small((0, xs.len())) := ((by omega: 0 < 2 ^ 64), fits);
+    cong(λ(s: (lo: ℕ, hi: ℕ)) => s.fst, _, _, While::runs_in_words(w = two, v = two, λ s => s.snd - s.fst, λ s => s.fst < s.snd ∧ s.snd <= xs.len(), both(xs), round(xs, c), round_less(xs, c), λ s => (s.fst, s.snd), round_fits(xs, c, fits), round_in_words(xs, c), λ r h => in_the_arms(_, r.fst, r.snd), λ s small _ => small, (0, xs.len()), start))
 }
 
 // # What a function gives back
 // A place in `xs`, or its end. It is a `u64`, and the fact takes no memory.
 struct Place<A>(xs: List<A>) {
     at: u64,
-    inside: at.toNat() <= len(xs),
+    inside: at.toNat() <= xs.len(),
 }
 
 // **It always fits,** and whoever gets it knows that without a theorem about the function that made it.
 theorem Place::fits<A>({ xs: List<A> }, p: Place(xs)): p.at.toNat() < 2 ^ 64 { by omega }
 
-fn Place::next<A>({ xs: List<A> }, p: Place(xs), more: p.at.toNat() < len(xs)) → Place(xs) { Place { at: p.at + 1, inside: by omega } }
+fn Place::next<A>({ xs: List<A> }, p: Place(xs), more: p.at.toNat() < xs.len()) → Place(xs) { Place { at: p.at + 1, inside: by omega } }
 
 // If the list changes, it is no longer a place in it. Whoever goes on with it has to say why it still is.
 fn Place::after_push<A>({ xs: List<A> }, p: Place(xs), x: A) → Place(xs ++ [x]) {
@@ -199,6 +199,6 @@ fn Place::after_push<A>({ xs: List<A> }, p: Place(xs), x: A) → Place(xs ++ [x]
 }
 
 // # Where it isn't wanted
-// Runs of equal bytes, with one byte for the length. As a number the length is at most `len(xs)`, so it fits in a `u64` and all is well.
+// Runs of equal bytes, with one byte for the length. As a number the length is at most `xs.len()`, so it fits in a `u64` and all is well.
 // But the output has 8 bits for it, and says 44 for a run of 300. The program is *about* the limit: `if run = 255 { … }`.
 theorem run_of_300: (BitVec::ofNat(300): u8) = 44 { Refl() }

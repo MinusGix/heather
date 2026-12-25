@@ -76,7 +76,7 @@ namespace Native {
         }
     }
 
-    theorem nth_set<A>(xs: List<A>, x: A): (n, k: Nat) → n < len(xs) → nth(set_nth(xs, x)(n), k) = way(same(n, k), Some(x), nth(xs, k)) {
+    theorem nth_set<A>(xs: List<A>, x: A): (n, k: Nat) → n < xs.len() → set_nth(xs, x)(n).get(k) = way(same(n, k), Some(x), xs.get(k)) {
         match xs {
             Nil => λ n k h => false_elim(below_zero(n, h)),
             Cons(y, ys) with (ih) => λ n k h => match n generalizing (h) {
@@ -86,7 +86,7 @@ namespace Native {
                 },
                 Succ(n) => match k {
                     Zero => Refl(),
-                    Succ(k) => ih(n, k, below_pred(n, len(ys), h))
+                    Succ(k) => ih(n, k, below_pred(n, ys.len(), h))
                 }
             }
         }
@@ -110,7 +110,7 @@ namespace Native {
         }
     }
 
-    theorem reg_get(g: Gprs, n: Nat, h: n < 15): Gprs::get(g, reg(n)) = nth(all_regs(g), n) { for_each(15, λ n => Gprs::get(g, reg(n)) = nth(all_regs(g), n), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h) }
+    theorem reg_get(g: Gprs, n: Nat, h: n < 15): Gprs::get(g, reg(n)) = all_regs(g).get(n) { for_each(15, λ n => Gprs::get(g, reg(n)) = all_regs(g).get(n), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h) }
 
     theorem reg_set(g: Gprs, n: Nat, x: Bits(64), h: n < 15): all_regs(Gprs::set(g, reg(n), x)) = set_nth(all_regs(g), x)(n) { for_each(15, λ n => all_regs(Gprs::set(g, reg(n), x)) = set_nth(all_regs(g), x)(n), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h) }
 }
@@ -160,7 +160,7 @@ namespace Native {
     theorem slot_not_wide(j, n, u: Nat, h: j < n, small: 8 * (u + n) < pow(2, 31)): 15 + j < pow(2, 32) { by omega }
 
     struct Holds(own: Rights, f: Frame(own), s: Mach, v: View) {
-        regs: (l: Nat) → l < 15 → nth(all_regs(v.gpr), l) = Some(s.at(l)),
+        regs: (l: Nat) → l < 15 → all_regs(v.gpr).get(l) = Some(s.at(l)),
         sp: v.gpr.rsp = f.sp,
         slots: (j: Nat) → j < f.slots → Bytewise::word(v.mem, 64, 8, slot_at(f, j)) = s.at(15 + j),
         // This part of the stack isn't the program's own memory.
@@ -209,7 +209,7 @@ namespace Native {
 
     theorem reg_not_wide(l: Nat, h: l < 15): l < pow(2, 32) { by omega }
 
-    theorem holds_set({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, below: l < 15, x: Bits(64)): Holds(own, f, Mach::set(s, l, x), v with { gpr = Gprs::set(v.gpr, reg(l), x) }) { Holds::mk(λ k g => map_eq(λ(xs: List<Bits(64)>) => nth(xs, k), _, _, reg_set(v.gpr, l, x, below)).trans(nth_set(all_regs(v.gpr), x)(l, k, below).trans(map_eq(way(same(l, k), Some(x)), _, _, h.regs(k, g)).trans(way_some(same(l, k), x, s.at(k))))), rsp_set(v.gpr, l, x, below).trans(h.sp), λ j g => h.slots(j, g).trans(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)).symm), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up) }
+    theorem holds_set({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, below: l < 15, x: Bits(64)): Holds(own, f, Mach::set(s, l, x), v with { gpr = Gprs::set(v.gpr, reg(l), x) }) { Holds::mk(λ k g => map_eq(λ(xs: List<Bits(64)>) => xs.get(k), _, _, reg_set(v.gpr, l, x, below)).trans(nth_set(all_regs(v.gpr), x)(l, k, below).trans(map_eq(way(same(l, k), Some(x)), _, _, h.regs(k, g)).trans(way_some(same(l, k), x, s.at(k))))), rsp_set(v.gpr, l, x, below).trans(h.sp), λ j g => h.slots(j, g).trans(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)).symm), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up) }
 }
 
 namespace Native {
@@ -285,7 +285,7 @@ namespace Native {
         let at_ := s.at;
         let g := Gprs(rax = at_(0), rcx = at_(1), rdx = at_(2), rsi = at_(3), rdi = at_(4), r8 = at_(5), r9 = at_(6), r10 = at_(7), r11 = at_(8), rbx = at_(9), rbp = at_(10), r12 = at_(11), r13 = at_(12), r14 = at_(13), r15 = at_(14), rsp = f.sp);
         let w := v with { gpr = g, vec = row_of(at_), mem = with_slots(f, s, f.slots), kept = f.kept, flags = v.flags with { df = false } };
-        have regs: ((l: Nat) → l < 15 → nth(all_regs(g), l) = Some(at_(l))) := for_each(15, λ l => nth(all_regs(g), l) = Some(at_(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))));
+        have regs: ((l: Nat) → l < 15 → all_regs(g).get(l) = Some(at_(l))) := for_each(15, λ l => all_regs(g).get(l) = Some(at_(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))));
         ⟨w, (Holds::mk(regs, Refl(), slots_in(f, s, f.slots, le_refl(f.slots)), λ a out => slots_out(f, s, a, out, f.slots, le_refl(f.slots)), Refl(), row_shows(at_, w, Refl()), λ _ => Refl()), (Refl(), λ c => up_alike(v.flags, c)))⟩
     }
 

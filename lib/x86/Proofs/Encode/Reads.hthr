@@ -34,6 +34,7 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ Option::map };
+import x86::Std::List::{ List::filter };
 
 fn Parses(d: Dialect, h: Head, t: TupleType, size: Size16Up, rest: List<Byte>, A: ModrmAddress) → Sort {
     (o: Option<ModrmAddress>, u: List<PrefixField>, bs: List<Byte>) → Address::run(Address::addressParser(size), DecodeState(
@@ -42,7 +43,7 @@ fn Parses(d: Dialect, h: Head, t: TupleType, size: Size16Up, rest: List<Byte>, A
         tuple = t,
         address = o,
         unused = u
-    ), append(rest, bs)) == Some(((A, DecodeState(
+    ), rest ++ bs) == Some(((A, DecodeState(
         dialect = d,
         head = h,
         tuple = t,
@@ -148,7 +149,7 @@ namespace Ctx {
 
     fn state({ f: Form }, c: Ctx(f), a: Pos) → DecodeState { stateWith(c, f.variant.tuple, a) }
 
-    fn bytes({ f: Form }, c: Ctx(f), p: Pos) → List<Byte> { append(append(Prefixes::byteIf(beq(p.phase, Phase::start) && (! RmField::bare(Form::rm(f))), c.m), if beq(p.phase, Phase::address) { Nil } else { c.rest }), p.imm) }
+    fn bytes({ f: Form }, c: Ctx(f), p: Pos) → List<Byte> { (Prefixes::byteIf(beq(p.phase, Phase::start) && (! RmField::bare(Form::rm(f))), c.m) ++ (if beq(p.phase, Phase::address) { Nil } else { c.rest })) ++ p.imm }
 }
 
 record Reads<α>(f: Form, c: Ctx(f), m: DecodeM(α), p: Pos, a: α, q: Pos) {
@@ -277,7 +278,7 @@ record Passes(T: Slots, o: Operands, p, q: Pos, rest: List<Byte>) {
 }
 
 // In a form that holds `o`, the reader finds a value of which `P` holds.
-fn Finds<α>(T: Slots, m: DecodeM(α), P: α → Sort, o: Operands) → Sort { (f: Form, c: Ctx(f), p: Pos, rest: List<Byte>) → Carries(_, c, T, o) → (List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p)) → p.imm == append(o.imm, rest) → Sigma(|a: α| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, m, p, a, q), Passes(T, o, p, q, rest)>>)) }
+fn Finds<α>(T: Slots, m: DecodeM(α), P: α → Sort, o: Operands) → Sort { (f: Form, c: Ctx(f), p: Pos, rest: List<Byte>) → Carries(_, c, T, o) → (List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p)) → p.imm == o.imm ++ rest → Sigma(|a: α| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, m, p, a, q), Passes(T, o, p, q, rest)>>)) }
 
 record Puts<α>(T: Slots, m: DecodeM(α), a: α, o: Operands) {
     only: Only(T, o),
@@ -331,9 +332,9 @@ namespace Carries {
 
 namespace Reads {
     // By hand.
-    theorem mem_left<α>({ a: α }, { xs: List<α> }, ys: List<α>, y: Member<_>(a, xs)): Member<_>(a, append(xs, ys)) { Members::left(ys, y) }
+    theorem mem_left<α>({ a: α }, { xs: List<α> }, ys: List<α>, y: Member<_>(a, xs)): Member<_>(a, xs ++ ys) { Members::left(ys, y) }
 
-    theorem mem_right<α>({ a: α }, xs: List<α>, { ys: List<α> }, m: Member<_>(a, ys)): Member<_>(a, append(xs, ys)) {
+    theorem mem_right<α>({ a: α }, xs: List<α>, { ys: List<α> }, m: Member<_>(a, ys)): Member<_>(a, xs ++ ys) {
         match xs {
             Nil => m,
             Cons(x, xs) => Member::tail(_, _, mem_right(xs, m))
@@ -410,12 +411,12 @@ namespace Finds {
         by ground(s, t, Slots::has_seq(T, U, Slots::Slot::operand))
     }
 
-    theorem bind<α, β>({ T, U: Slots }, { m: DecodeM(α) }, { o, o': Operands }, k: α → DecodeM(β), P: α → Sort, Q: β → Sort, h: Finds(T, m, P, o), r: (a: α) → P(a) → Finds(U, k(a), Q, o'), l: Only(T, o), l': Only(U, o'), ok: Slots::apart(T, U) == true, f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, Slots::seq(T, U), Operands::merge(o, o')), first: List::contains(Slots::seq(T, U), Slots::Slot::immFirst) == true → Ready(f, p), e: p.imm == append(Operands::merge(o, o').imm, rest)): Sigma(|a: β| Sigma(|q: Pos| Pair::<Q(a), Pair::<Reads<_>(_, c, DecodeM::bind(m, k), p, a, q), Passes(Slots::seq(T, U), Operands::merge(o, o'), p, q, rest)>>)) {
+    theorem bind<α, β>({ T, U: Slots }, { m: DecodeM(α) }, { o, o': Operands }, k: α → DecodeM(β), P: α → Sort, Q: β → Sort, h: Finds(T, m, P, o), r: (a: α) → P(a) → Finds(U, k(a), Q, o'), l: Only(T, o), l': Only(U, o'), ok: Slots::apart(T, U) == true, f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, Slots::seq(T, U), Operands::merge(o, o')), first: List::contains(Slots::seq(T, U), Slots::Slot::immFirst) == true → Ready(f, p), e: p.imm == Operands::merge(o, o').imm ++ rest): Sigma(|a: β| Sigma(|q: Pos| Pair::<Q(a), Pair::<Reads<_>(_, c, DecodeM::bind(m, k), p, a, q), Passes(Slots::seq(T, U), Operands::merge(o, o'), p, q, rest)>>)) {
         let parts = Carries::split(l, l', ok, x);
-        let e': p.imm == append(o.imm, append(o'.imm, rest)) = Path::then(e, Native::append_assoc(o.imm, o'.imm, rest));
+        let e': p.imm == o.imm ++ o'.imm ++ rest = Path::then(e, Native::append_assoc(o.imm, o'.imm, rest));
         let one = h(f, c, p, _, parts.fst, |i| first(Slots::seq_left(T, U, Slots::Slot::immFirst, i)), e');
         let q = one.snd.fst;
-        let s: Passes(T, o, p, q, append(o'.imm, rest)) = one.snd.snd.snd.snd;
+        let s: Passes(T, o, p, q, o'.imm ++ rest) = one.snd.snd.snd.snd;
         let ready: List::contains(U, Slots::Slot::immFirst) == true → Ready(f, q) = bind_ready(T, U, f, p, q, s.phase, first);
         let two = r(one.fst, one.snd.snd.fst, f, c, q, rest, parts.snd, ready, s.imm);
         let t: Passes(U, o', q, two.snd.fst, rest) = two.snd.snd.snd.snd;
@@ -445,7 +446,7 @@ namespace Finds {
         }
     }
 
-    theorem widen<α>({ T, U: Slots }, { m: DecodeM(α) }, { o: Operands }, e: Option<Encoding>, P: α → Sort, h: Finds(T, m, P, o), k: Slots::widens(e, T, U) == true, f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, U, o), first: List::contains(U, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == append(o.imm, rest)): Sigma(|a: α| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, m, p, a, q), Passes(U, o, p, q, rest)>>)) {
+    theorem widen<α>({ T, U: Slots }, { m: DecodeM(α) }, { o: Operands }, e: Option<Encoding>, P: α → Sort, h: Finds(T, m, P, o), k: Slots::widens(e, T, U) == true, f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, U, o), first: List::contains(U, Slots::Slot::immFirst) == true → Ready(f, p), i: p.imm == o.imm ++ rest): Sigma(|a: α| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, m, p, a, q), Passes(U, o, p, q, rest)>>)) {
         let known: Bool = beq(e, Some(Encoding::vex));
         let sub: (s: Slots::Slot) → Reads::lost(s) == false → List::contains(T, s) == true → List::contains(U, s) == true = |s, l, g| widen_has(s, _, known, l, Slots::widens_has(e, T, U, s, k, g));
         let part: Carries(_, c, T, o) = Carries::part(a = o, x, sub, |_, _| Refl(), |_, m| m, Sum::inl(Slots::widens_lows(e, T, U, k).snd), |g| (g, Refl()));
@@ -457,12 +458,12 @@ namespace Finds {
         (pair.fst, (pair.snd.fst, (pair.snd.snd.fst, (pair.snd.snd.snd.fst, Passes(imm = s.imm, uses = s.uses, phase = phase)))))
     }
 
-    theorem map<α, β>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, g: α → β, P: β → Sort, h: Finds(T, m, |a| P(g(a)), o), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), y: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), z: p.imm == append(o.imm, rest)): Sigma(|a: β| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, DecodeM::bind(m, |x| DecodeM::pure(g(x))), p, a, q), Passes(T, o, p, q, rest)>>)) {
+    theorem map<α, β>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, g: α → β, P: β → Sort, h: Finds(T, m, |a| P(g(a)), o), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), y: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), z: p.imm == o.imm ++ rest): Sigma(|a: β| Sigma(|q: Pos| Pair::<P(a), Pair::<Reads<_>(_, c, DecodeM::bind(m, |x| DecodeM::pure(g(x))), p, a, q), Passes(T, o, p, q, rest)>>)) {
         let pair = h(f, c, p, rest, x, y, z);
         (g(pair.fst), (pair.snd.fst, (pair.snd.snd.fst, (Reads::map(g, pair.snd.snd.snd.fst), pair.snd.snd.snd.snd))))
     }
 
-    theorem mono<α>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, P, Q: α → Sort, h: Finds(T, m, P, o), k: (a: α) → P(a) → Q(a), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), y: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), z: p.imm == append(o.imm, rest)): Sigma(|a: α| Sigma(|q: Pos| Pair::<Q(a), Pair::<Reads<_>(_, c, m, p, a, q), Passes(T, o, p, q, rest)>>)) {
+    theorem mono<α>({ T: Slots }, { m: DecodeM(α) }, { o: Operands }, P, Q: α → Sort, h: Finds(T, m, P, o), k: (a: α) → P(a) → Q(a), f: Form, c: Ctx(f), p: Pos, rest: List<Byte>, x: Carries(_, c, T, o), y: List::contains(T, Slots::Slot::immFirst) == true → Ready(f, p), z: p.imm == o.imm ++ rest): Sigma(|a: α| Sigma(|q: Pos| Pair::<Q(a), Pair::<Reads<_>(_, c, m, p, a, q), Passes(T, o, p, q, rest)>>)) {
         let pair = h(f, c, p, rest, x, y, z);
         (pair.fst, (pair.snd.fst, (k(pair.fst, pair.snd.snd.fst), pair.snd.snd.snd)))
     }

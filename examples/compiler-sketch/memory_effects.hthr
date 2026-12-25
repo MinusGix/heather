@@ -132,16 +132,16 @@ record Vec<A> {
 
 fn push_if<A>(v: Vec<A>, x: A, fits: Bool) → Takes<Vec<A>> {
     if fits {
-        Takes::done(Vec(items = append(v.items, [x]), room = v.room))
+        Takes::done(Vec(items = v.items ++ [x], room = v.room))
     } else {
         let bigger := v.room + v.room + 4;
         <- must(bigger);
         <- give_back(v.room);
-        Takes::done(Vec(items = append(v.items, [x]), room = bigger))
+        Takes::done(Vec(items = v.items ++ [x], room = bigger))
     }
 }
 
-fn push<A>(v: Vec<A>, x: A) → Takes<Vec<A>> { push_if(v, x, leb(Succ(len(v.items)), v.room)) }
+fn push<A>(v: Vec<A>, x: A) → Takes<Vec<A>> { push_if(v, x, leb(Succ(v.items.len()), v.room)) }
 
 fn push_all<A>(xs: List<A>) → Vec<A> → Takes<Vec<A>> {
     match xs {
@@ -154,9 +154,9 @@ fn push_all<A>(xs: List<A>) → Vec<A> → Takes<Vec<A>> {
 }
 
 // The same as a plain function: what `push` computes, if all goes well.
-fn pushed_if<A>(v: Vec<A>, x: A, fits: Bool) → Vec<A> { Vec(items = append(v.items, [x]), room = if fits { v.room } else { v.room + v.room + 4 }) }
+fn pushed_if<A>(v: Vec<A>, x: A, fits: Bool) → Vec<A> { Vec(items = v.items ++ [x], room = if fits { v.room } else { v.room + v.room + 4 }) }
 
-fn pushed<A>(v: Vec<A>, x: A) → Vec<A> { pushed_if(v, x, leb(Succ(len(v.items)), v.room)) }
+fn pushed<A>(v: Vec<A>, x: A) → Vec<A> { pushed_if(v, x, leb(Succ(v.items.len()), v.room)) }
 
 fn all_pushed<A>(xs: List<A>) → Vec<A> → Vec<A> {
     match xs {
@@ -179,7 +179,7 @@ theorem push_all_does<A>(xs: List<A>): (v: Vec<A>) → value(push_all(xs)(v)) = 
     }
 }
 
-theorem all_there<A>(xs: List<A>): (v: Vec<A>) → all_pushed(xs)(v).items = append(v.items, xs) {
+theorem all_there<A>(xs: List<A>): (v: Vec<A>) → all_pushed(xs)(v).items = v.items ++ xs {
     match xs {
         Nil => λ v => flip(append_nil(v.items)),
         Cons(x, xs) with (ih) => λ v => chain(ih(pushed(v, x)), append_assoc(v.items, [x], xs))
@@ -217,21 +217,21 @@ theorem five_dont: run(push_all([1, 2, 3, 4, 5])(Vec(items = Nil, room = 0)), 15
 
 // # Going on with less
 fn sort_with(fast, small: List<Nat> → List<Nat>, xs: List<Nat>) → Takes<List<Nat>> {
-    let room <- may(len(xs));
+    let room <- may(xs.len());
     if room {
-        <- give_back(len(xs));
+        <- give_back(xs.len());
         Takes::done(fast(xs))
     } else { Takes::done(small(xs)) }
 }
 
-theorem sort_with_if<H>(inst heap: Heap<H>, fast, small: List<Nat> → List<Nat>, xs: List<Nat>, same: fast(xs) = small(xs), yes: Bool, h: H): run(if yes { Takes::bind(give_back(len(xs)), λ _ => Takes::done(fast(xs))) } else { Takes::done(small(xs)) }, h).fst = Some(small(xs)) {
+theorem sort_with_if<H>(inst heap: Heap<H>, fast, small: List<Nat> → List<Nat>, xs: List<Nat>, same: fast(xs) = small(xs), yes: Bool, h: H): run(if yes { Takes::bind(give_back(xs.len()), λ _ => Takes::done(fast(xs))) } else { Takes::done(small(xs)) }, h).fst = Some(small(xs)) {
     match yes {
         true => map_eq(λ(ys: List<Nat>) => Some(ys), _, _, same),
         false => Refl()
     }
 }
 
-theorem sort_with_does<H>(inst heap: Heap<H>, fast, small: List<Nat> → List<Nat>, xs: List<Nat>, same: fast(xs) = small(xs), h: H): run(sort_with(fast, small, xs), h).fst = Some(small(xs)) { sort_with_if(fast, small, xs, same, heap.take(h, len(xs)).fst, heap.take(h, len(xs)).snd) }
+theorem sort_with_does<H>(inst heap: Heap<H>, fast, small: List<Nat> → List<Nat>, xs: List<Nat>, same: fast(xs) = small(xs), h: H): run(sort_with(fast, small, xs), h).fst = Some(small(xs)) { sort_with_if(fast, small, xs, same, heap.take(h, xs.len()).fst, heap.take(h, xs.len()).snd) }
 
 // # Recovery, for any program
 // `held` is what the program has taken so far. If it gives up, that is given back.
@@ -334,7 +334,7 @@ theorem value_bind<A, B>(p: Takes<A>, f: A → Takes<B>): value(Takes::bind(p, f
 }
 
 // If `f` computes `g`, `map_in` computes `map`.
-theorem map_in_does<A, B>(f: A → Takes<B>, g: A → B, same: (x: A) → value(f(x)) = Some(g(x)), xs: List<A>): value(map_in(xs, f)) = Some(map(xs, g)) {
+theorem map_in_does<A, B>(f: A → Takes<B>, g: A → B, same: (x: A) → value(f(x)) = Some(g(x)), xs: List<A>): value(map_in(xs, f)) = Some(xs.map(g)) {
     match xs {
         Nil => Refl(),
         Cons(x, xs) with (ih) => {
@@ -352,13 +352,13 @@ theorem map_in_insists<A, B>(f: A → Takes<B>, each: (x: A) → Insists(f(x)), 
 }
 
 // So for every callback that insists, and for every heap: the usual `map`, or stopped.
-theorem map_in_right<A, B, H>(inst heap: Heap<H>, f: A → Takes<B>, g: A → B, same: (x: A) → value(f(x)) = Some(g(x)), each: (x: A) → Insists(f(x)), xs: List<A>, h: H): RightOrStopped(run(map_in(xs, f), h).fst, Some(map(xs, g))) {
+theorem map_in_right<A, B, H>(inst heap: Heap<H>, f: A → Takes<B>, g: A → B, same: (x: A) → value(f(x)) = Some(g(x)), each: (x: A) → Insists(f(x)), xs: List<A>, h: H): RightOrStopped(run(map_in(xs, f), h).fst, Some(xs.map(g))) {
     rw(-map_in_does(f, g, same, xs));
     right_or_stopped(map_in(xs, f), map_in_insists(f, each, xs), h)
 }
 
 // A callback that doesn't allocate gives the plain one, and the tree is gone.
-theorem map_in_plain<A, B>(g: A → B, xs: List<A>): map_in(xs, λ(x: A) => Takes::done(g(x))) = Takes::done(map(xs, g)) {
+theorem map_in_plain<A, B>(g: A → B, xs: List<A>): map_in(xs, λ(x: A) => Takes::done(g(x))) = Takes::done(xs.map(g)) {
     match xs {
         Nil => Refl(),
         Cons(x, xs) with (ih) => map_eq(λ(p: Takes<List<B>>) => Takes::bind(p, λ(ys: List<B>) => Takes::done(Cons(g(x), ys))), _, _, ih)
@@ -385,7 +385,7 @@ fn both_answers<A>(p: Takes<A>) → Takes<List<A>> {
         take(n, _) with (ih) => Takes::take(n, λ yes => if yes {
             let one <- ih(true);
             let two <- ih(false);
-            Takes::done(append(one, two))
+            Takes::done(one ++ two)
         } else { ih(false) }),
         give(n, _) with (ih) => Takes::give(n, ih)
     }
