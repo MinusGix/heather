@@ -150,6 +150,7 @@ impl Needs {
         if reads { Module::read_names().for_each(|name| add(&name)); }
         if rules { Module::rule_names().for_each(|name| add(&name)); }
         if uses("ground") { Module::ground_names().for_each(&mut add); }
+        if uses("through") { Module::through_names().for_each(|name| add(&name)); }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
         if !ast.labels.is_empty() { ["Pair", "Pair::mk", "Pair::Named"].into_iter().for_each(&mut add); }
