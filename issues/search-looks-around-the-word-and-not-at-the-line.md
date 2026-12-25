@@ -36,3 +36,7 @@ The theorem: `(a ++ word ++ b).Within(line)` if and only if the word stands some
 ## Done when
 
 `[0-9]+\.[0-9]+` takes less than 70 ms in [the race](../bench/search/README.md), with the theorem of `next_line`.
+
+## Log
+
+- 2026-12-25: Built with its theorem, on claude/more-instructions: lib/std/text/regex/{back,walk,around,near,near_tables}.hthr. `Around { before, word, after }` is a pattern with a word in it, `p.count(Refl(), xs, n, fits)` counts its lines, and `next_line_near` is the equation of `next_line`. In memory, on 54 MB of Heather's files, `\btheorem\b` takes 0.7 to 1.0 cycles a byte and `[0-9]+\.[0-9]+` 1.0 to 1.4, with the counts of `rg`. In the race it is `grep_word`. Still to come: to read an `Around` off a pattern, to put it into a whole program beside `rg`, and a way out for a line where the walks go far again and again.

@@ -56,7 +56,7 @@ fn Goes(p: Pattern) → Place → Place → Type {
 fn Within(p: Pattern, line: List<ℕ>) → Type { ∃ a, b: Place, a.behind.reverse() ++ a.ahead = line ∧ p.Goes(a, b) }
 ```
 
-`p.within(line)` decides this by derivatives, as `r.matches(w)` does. A way from a place either stays there or takes the letter ahead, and one theorem is to say so for both. For `Regex` alone this is done: `r.in_line_iff` in [within.hthr](../../lib/std/text/regex/within.hthr).
+`p.within(line)` decides this by derivatives, as `r.matches(w)` does. A way from a place either stays there or takes the letter ahead, and one theorem says so for both (`follow_iff` in [within.hthr](../../lib/std/text/regex/within.hthr)). `p.in_line()` is the automaton for a whole line, with `in_line_iff`.
 
 **Why a type around `Regex`** (question 164). The meaning is that of [places.hthr](../../examples/compiler-sketch/places.hthr), where one type has letters and anchors. I tried that one too, and two things get worse:
 
@@ -70,7 +70,7 @@ With the type around it, a lexer never sees an anchor, and `Plain(r)` takes over
 ## 3. The table
 
 A search needs an automaton that knows what a line is. At a newline it knows whether the line had the pattern in it. If so, it stops, and if not, it starts again. So nobody has to look for the ends of lines first.
-`d.search()` makes one of any `Dfa` that reads a line, and `r.in_line()` is the one for "somewhere in it", with `r.in_line().run(w) ↔ r.Within(w)`.
+`d.search()` makes one of any `Dfa` that reads a line, and `p.in_line()` is the one for "somewhere in it", with `p.in_line().run(line) ↔ p.Within(line)`.
 
 ```heather
 struct ByteTable { class: List<u8>, next: List<u16>, width: ℕ }
@@ -125,15 +125,26 @@ Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::loa
 
 It takes half as long as `memmem` of the C library. Then [`line_around`](../../lib/std/text/lines.hthr) says which line that place is in, and [`next_line_with`](../../lib/std/text/word_lines.hthr) is the equation of section 1 for it. As a value it is `LineSearch::word(word)`.
 
-This is built. What is missing is `r.sure()`, such a word of a pattern: `cat` for `\bcat\b`, and `.` for `[0-9]+\.[0-9]+`, since one letter is a word too. Its theorem is "if `r.Within(line)`, the word is in the line". So a line without it needs no table.
-
-**2. Only around the word.** A pattern with a word in it is `before ++ word ++ after`. Two short walks from the word are enough, one forwards for `after` and one backwards for `before`, reversed. Each stops as soon as it knows, which is after one letter for `[0-9]+`:
+**2. Only around the word.** A pattern with a word in it is [`Around`](../../lib/std/text/regex/around.hthr): something before the word, the word, and something after it. This is all that a program has to say ([`grep_word`](../../bench/programs/grep_word/grep_word.hthr) in the race):
 
 ```heather
-(p.seq(Plain(word)).seq(q)).Within(line) ↔ ∃ a, b: Place, word stands between a and b in line ∧ p.Ends(a) ∧ q.Begins(b)
+fn cat → Around { Around { before: At(WordEdge), word: b"cat", after: At(WordEdge) } }
+
+fn grep_word(xs: List<u8>, n: u64, fits: …) → u64 { cat().count(Refl(), xs, n, fits) }
+
+theorem grep_word_is(…): grep_word(xs, n, fits).toNat() = len(cat().pattern().grep(take(xs, n.toNat()))) { cat().count_is(Refl(), xs, n, fits) }
 ```
 
-If the walks fail, the search goes on behind this place, since the word may stand in the line a second time.
+Where the word is found, two short walks are enough: one forwards for `after`, and one backwards for `before`, turned around (`p.back()`). Each stops as soon as it knows, which is after one letter for `[0-9]+` and for `\b`. Then the search goes to the end of the line. If a walk fails, it goes on behind this place, since the word may stand in the line a second time. The theorem has three parts:
+
+- `Pattern::back_iff`: `p.back()` goes from `b` to `a` exactly if `p` goes from `a` to `b`, seen from behind.
+- `Around::within_iff`: a line has a match exactly if the word stands in it at a place from where both sides go on.
+- `next_line_near`: the equation of section 1. The lines from a place on that have a match are the one that is found, and those after it.
+
+`\bcat\b` takes half as long as C with `memmem`, `memchr` and tests that were written by hand.
+
+**What is missing** is to read an `Around` off a pattern, so that nobody writes one: `cat` for `\bcat\b`, and `.` for `[0-9]+\.[0-9]+`, since one letter is a word too.
+And a line with the word at very many places, where the walks go far each time, takes time with the square of its length. After too many letters the search has to go over to the table for the whole line.
 
 **3. A loop for the start of the table,** for patterns without such a word, like `[A-Z][0-9][A-Z]`. While nothing has begun, the next row is the one that it is at, and no load has to wait.
 
@@ -143,13 +154,13 @@ If the walks fail, the search goes on behind this place, since the word may stan
 
 | | Step | Done when |
 | --- | --- | --- |
-| 1 | The meaning of `^`, `$` and `\b`, and that derivatives decide it | `p.within(line) ↔ p.Within(line)` |
+| 1 | The meaning of `^`, `$` and `\b`, and that derivatives decide it: **done** | `p.within(line) ↔ p.Within(line)` |
 | 2 | The table of bytes for any `Dfa`, and the walk over a buffer: **done** | one program in the race, whose table the compiler makes |
 | 3 | The spelling: `.`, `\d`, `\w`, `\b`, `[^a]`, `^`, `$`, `{2,5}`, `-i` | the parser reads them, each with an example |
-| 4 | Words by vector registers: one word is **done**. Then a word of the pattern, only around it, a loop for the start, and several words | each is a `LineSearch`, and a program in the race beside `rg` |
+| 4 | Words by vector registers: one word, and a pattern only around its word, are **done**. Then `Around` read off a pattern, a loop for the start, and several words | each is a `LineSearch`, and a program in the race beside `rg` |
 | 5 | The table when the program runs, row by row | after memory that grows. Then `hgrep PATTERN FILE` |
 
-Step 4 goes on first, since it brings the most, and step 1 beside it.
+Step 4 goes on first, since it brings the most.
 
 ## 6. What was decided
 
