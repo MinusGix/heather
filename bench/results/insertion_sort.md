@@ -1,7 +1,7 @@
 # insertion_sort: a short loop inside a loop, on one buffer
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone. gcc steps a pointer where we have an index. **This was written for older machine code, with 139.45 instructions.**
@@ -10,8 +10,8 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 64 | 47.25 (46.07–50.00) | 43.21 (42.77–47.62) | 43.74 (42.84–47.62) | 50.73 (49.60–51.55) |
-| 1,024 | 284.83 (275.67–298.37) | 272.55 (271.41–292.25) | 272.45 (272.24–291.51) | 381.03 (357.75–386.51) |
+| 64 | 47.04 (46.87–49.76) | 45.08 (42.65–46.37) | 44.48 (42.34–47.35) | 50.78 (49.90–52.53) |
+| 1,024 | 280.32 (270.92–294.87) | 271.28 (267.33–291.54) | 271.71 (266.47–290.06) | 377.24 (360.71–382.00) |
 | instructions | 136.58 | 136.55 | 136.55 | 107.39 |
 | bytes of code | 136 | 81 | 81 | 84 |
 
@@ -22,18 +22,16 @@ Cycles for one word: the middle of four places for the code, and from the best t
 import std::word;
 import std::data::list::buffer;
 
-fn insertion_sort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
-    let mut a = Buffer::mk(xs, fits);
+fn insertion_sort(xs: List<u32>, n: u64, fits: n.toNat() <= xs.len()) → List<u32> {
+    let mut a := Buffer::mk(xs, fits);
     for i in n {
-        let x = a[i];
-        let mut j = i;
-        while j <= i && j > 0 && a[j - 1] > x {
+        let x := a[i];
+        let mut j := i;
+        while j > 0 && a[j - 1] > x {
             a[j] := a[j - 1];
             j := j - 1;
         }
-        if j < n {
-            a[j] := x;
-        }
+        a[j] := x;
     }
     a.items
 }
