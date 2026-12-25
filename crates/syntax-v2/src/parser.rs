@@ -543,7 +543,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         let sign = &self.source[span];
         let kind = if self.kind() == Assign { Eq } else { self.kind() };
         let op = infix(kind).map(|x| x.0).filter(|op| *op != Binary::Arrow);
-        let head = match kind { Approx => Some("Same"), Concat => Some("Concat"), Pipe => Some("|"), _ => self.symbol_infix(0).map(|x| x.0) }.filter(|name| *name != "∉");
+        let head = match kind { Approx => Some("Same"), Concat => Some("++"), Pipe => Some("|"), _ => self.symbol_infix(0).map(|x| x.0) }.filter(|name| *name != "∉");
         if op.is_none() && head.is_none() { return None }
         self.bump();
         if sign == DIAMOND && let Some(&kind) = self.diamonds.last() {
@@ -2343,7 +2343,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if let Some((name, right)) = match k {
                     Dot if min <= 4 && self.ast[TokId(self.pos.0+1)].kind == Dot
                         && self.ast[self.pos].span.end == self.ast[TokId(self.pos.0+1)].span.start => Some(("..", 5)),
-                    Concat if min <= 11 => Some(("Concat", 10)),
+                    Concat if min <= 11 => Some(("++", 10)),
                     Pipe if min <= 1 && self.ast[TokId(self.pos.0+1)].kind == Minus
                         && self.ast[self.pos].span.end == self.ast[TokId(self.pos.0+1)].span.start => Some(("|-", 1)),
                     Pipe if min <= 6 && self.ast[TokId(self.pos.0+1)].kind != RAngle && (delimiters > 0 || context != Context::LambdaType
