@@ -62,6 +62,7 @@ structure Memo (D : Signature) where
   full : HashMap Nat (Machine.Full D) := {}
   /-- The values of closed terms. A table is computed once, and each of its entries too. -/
   closedDone : HashMap Expr (Machine.Done D) := {}
+  plain : Bool := false
   older : Older D := {}
   next : Nat := 0
   reds : DHashMap (Ctx × Expr × Expr × Level) fun k => Option (Machine.Red D k.1 k.2.1 k.2.2.1 k.2.2.2) := {}
@@ -95,6 +96,28 @@ def limited {α : Type} (n : Nat) (x : M D α) : M D (Option α) := do
   let r ← tryCatch (some <$> x) fun _ => return none
   modify fun m => { m with steps := before.steps - (min n before.steps - m.steps), apart := before.apart, asking := before.asking, rests := before.rests }
   return r
+
+/-- What recognizes a function goes by how a term looks after some steps. The machine would write it in another way. -/
+def plainly {α : Type} (x : M D α) : M D (Option α) := do
+  let before ← get
+  modify fun m => { m with plain := true, heads := {} }
+  let r ← limited 10000 x
+  modify fun m => { m with plain := before.plain, heads := before.heads }
+  return r
+
+/-- Try `x` for a while, then `y`, and then `x` to the end. -/
+def guess {α : Type} (x y : M D α) : M D α := do
+  if let some r ← limited 3000 x then return r
+  if let some r ← attempt y then return r
+  x
+
+/-- Whether a constructor or a literal is at the head. -/
+def built (D : Signature) (e : Expr) : Bool :=
+  match e with
+  | .NatLit _ | .Zero | .Succ _ => true
+  | e => match e.spine.1 with
+    | .Const i ls => (D.bodyAt i ls).isNone && (D.target i).isNone && !((D.typeAt i ls) matches .Sort _)
+    | _ => false
 
 /-- A term without variables. -/
 def fixed (e : Expr) : M D (PLift (Count.Fixed e)) :=
@@ -1091,6 +1114,9 @@ partial def machined (G : Ctx) (T e : Expr) (_ : HasType D G e T) : M D (Option 
     let ⟨q⟩ ← agree G tA (eq ▸ tT)
     have good : Machine.Good D G (.mk G e A u .top) := .mk .base d tA
     let ⟨v, r⟩ ← eval cl G _ good
+    let ⟨v, r⟩ : { v // Machine.Result D G (.mk G e A u .top) v } := match ← numeral cl G v r.good with
+      | some ⟨w, q⟩ => ⟨w, r.trans cl q⟩
+      | none => ⟨v, r⟩
     return some ⟨v.read, by
       have := Machine.cast r.same (good.has cl) (r.has cl) (by rw [show (Machine.Clo.mk G e A u .top).type = A from Machine.put_var A]; exact q)
       rwa [show (Machine.Clo.mk G e A u .top).read = e from Machine.put_var e] at this⟩
@@ -1322,14 +1348,14 @@ partial def words (w : Nat) : M D (Option { P // Word.Words D P }) := do
   if let some r := (← get).words.get? w then return r
   modify fun m => { m with words := m.words.insert w none }
   let some ⟨c⟩ := (← get).closed | return none
-  let r ← limited 10000 (tools.wordType c w)
+  let r ← plainly (tools.wordType c w)
   modify fun m => { m with words := m.words.insert w r }
   return r
 
 partial def operation (P : Word.Parts) (W : Word.Words D P) (i : Nat) (g : Option Expr) : M D (Option (Word.Op D P i g)) := do
   if let some r := (← get).ops.get? (P, i, g) then return r
   modify fun m => { m with ops := m.ops.insert (P, i, g) none }
-  let r ← limited 10000 (tools.operation W.closed i W g)
+  let r ← plainly (tools.operation W.closed i W g)
   modify fun m => { m with ops := m.ops.insert (P, i, g) r }
   return r
 
@@ -1376,7 +1402,7 @@ partial def quick (i : Nat) : M D (Option (Count.Quick D i)) := do
   let some ⟨c⟩ := (← get).closed | return none
   if h : InstanceOf D i [] then
     if Count.shape D i then
-      let r ← limited 10000 (tools.recognize c i h)
+      let r ← plainly (tools.recognize c i h)
       modify fun m => { m with quick := m.quick.insert i r }
       return r
   return none
@@ -1390,7 +1416,7 @@ partial def whnf (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv 
       let ⟨_, p⟩ ← whnf t.ctx _ _ h
       pure ⟨_, t.becomes c p⟩
     else do
-      let ⟨t, p⟩ ← match ← (if G.isEmpty then attempt (machined G T e h) else return none) with
+      let ⟨t, p⟩ ← match ← (if (← get).plain then return none else attempt (machined G T e h)) with
         | some (some r) => pure r
         | _ => force G T e h
       if let some r ← opened G t then
@@ -1449,14 +1475,15 @@ partial def same (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D
 /-- First whether the two are built alike, then by the head of their type. -/
 partial def compare (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D G b T) :
     M D (PLift (Conv D G T a b)) := do
-  if (head a).isSome && head a == head b then
-    if let some p ← attempt (alike G T a b ha hb) then return p
-  let ⟨_, hT⟩ ← formation G T
-  let ⟨S, p⟩ ← whnf G _ T hT
-  let ⟨l⟩ ← verify G a S
-  let ⟨r⟩ ← verify G b S
-  let ⟨q⟩ ← compareAt G S a b l r
-  return ⟨.single ha hb (.change p.symm q)⟩
+  let byHead : M D (PLift (Conv D G T a b)) := do
+    let ⟨_, hT⟩ ← formation G T
+    let ⟨S, p⟩ ← whnf G _ T hT
+    let ⟨l⟩ ← verify G a S
+    let ⟨r⟩ ← verify G b S
+    let ⟨q⟩ ← compareAt G S a b l r
+    return ⟨.single ha hb (.change p.symm q)⟩
+  -- `f x = f y` doesn't need `x = y`, and to find that out can take much longer than to compute both.
+  if (head a).isSome && head a == head b then guess (alike G T a b ha hb) byHead else byHead
 
 /-- At a type that shows its head. Terms of some types are equal without a look at them. -/
 partial def compareAt (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D G b T) :
@@ -1468,7 +1495,7 @@ partial def compareAt (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasT
   | .SEq .. => return ⟨.single ha hb .seqProof⟩
   | .Squash _ => return ⟨.single ha hb .packed⟩
   | T =>
-    if G.isEmpty && ((head T).isSome || T matches .Nat) then
+    if !(← get).plain && (G.isEmpty || built D a || built D b) && ((head T).isSome || T matches .Nat) then
       if let some (some p) ← attempt (computed G T a b ha hb) then return p
     let ⟨x, p⟩ ← force G T a ha
     let ⟨y, q⟩ ← force G T b hb
@@ -1489,9 +1516,8 @@ partial def meet (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D
     return ⟨(Conv.link hb (.compute s) p.symm).symm⟩
   match unfold? D a, unfold? D b with
   | some ⟨x, s⟩, some ⟨y, t⟩ =>
-    if head a == head b then
-      if let some p ← attempt (alike G T a b ha hb) then return p
-    if (head a).getD 0 < (head b).getD 0 then right y t else left x s
+    let next := if (head a).getD 0 < (head b).getD 0 then right y t else left x s
+    if head a == head b then guess (alike G T a b ha hb) next else next
   | some ⟨x, s⟩, none => left x s
   | none, some ⟨y, t⟩ => right y t
   | none, none => stuck G T a b ha hb
