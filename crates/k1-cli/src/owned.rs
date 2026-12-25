@@ -24,6 +24,8 @@ type Def = (usize, u32);
 /// A function for these types: whether what it is given for each of its generics is owned. `get` copies a number out of a
 /// list, and takes an owned item with the list.
 type Fun = (Def, Vec<Owns>);
+/// A type as text, in a file, and what its generics are.
+type PrintedType = (usize, String, Vec<(String, Owns)>);
 
 struct File {
     path: PathBuf,
@@ -178,7 +180,7 @@ struct World {
     does: BTreeMap<Fun, Vec<Does>>,
     /// Those that are being looked at now.
     open: Vec<Fun>,
-    texts: HashMap<(usize, String, Vec<(String, Owns)>), Owns>,
+    texts: HashMap<PrintedType, Owns>,
     refusals: Vec<Refusal>,
     unknown: BTreeMap<String, usize>,
     unresolved: BTreeMap<String, usize>,
@@ -1360,7 +1362,7 @@ pub fn run(args: &Args) -> Result<(), String> {
         for ((def, types), does) in &w.does {
             let file = &w.files[def.0];
             let rest = &file.text[def.1 as usize..];
-            println!("  {} {types:?}: {}", rest.split(|c: char| matches!(c, '(' | '<' | ' ')).next().unwrap(), does.iter().map(|d| match d { Does::Nothing => "a proof", Does::Reads => "reads", Does::Gives(_) => "gives a part", Does::Takes(..) => "takes", Does::Sets => "sets numbers", Does::Changes => "changes" }).collect::<Vec<_>>().join(", "));
+            println!("  {} {types:?}: {}", rest.split(['(', '<', ' ']).next().unwrap(), does.iter().map(|d| match d { Does::Nothing => "a proof", Does::Reads => "reads", Does::Gives(_) => "gives a part", Does::Takes(..) => "takes", Does::Sets => "sets numbers", Does::Changes => "changes" }).collect::<Vec<_>>().join(", "));
         }
     }
     if !w.unresolved.is_empty() {

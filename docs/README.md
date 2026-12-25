@@ -51,6 +51,7 @@ Language:
 - [Method calls, operators on functions, and bundles](language/calls-and-bundles-design.md): `hf.add(hg)`, `f * g`, and structs for arguments that travel together.
 - [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value. §13 shows the library for it, `std::world`, with `cat`, `wc` and `grep` proved down to Linux's calls.
 - [Ownership for the new compiler](language/ownership-k1-design.md): what a reference is, which ones may still be used, what one writes, the proof, and what we take from the old checker.
+- [Ownership in the source, a trial](language/ownership-in-the-source.md): what a check on ordinary functions would refuse, in 2139 of them, and what I'd do.
 - [Operations on places](native/place-operations.md): what references add to the compiler's language. One page, for whoever works on the reader, the optimizer or machine code.
 - [Running out of memory](native/ran-out.md), as a second way to return: what comes back, what a caller does, the two theorems, and what it costs. One page, for the same readers.
 - [From `Vec` to memory](native/push-to-memory.md): `Vec` as library code on owned blocks, what the compiler has to know of a block, and what the reader, memory and ownership each do for it.
