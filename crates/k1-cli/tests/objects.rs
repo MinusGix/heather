@@ -1875,6 +1875,21 @@ fn main<R: Read, W: Write>(args: List<Text>, input: &mut R, out: &mut W) → Res
     at.beside(&["build", "marks.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
     at.beside(&["build", "hello.hthr"]);
+    // Here nothing comes from outside. The kernel could run it to see what it gives, and that would take too long.
+    at.write("many.hthr", r#"import std::world;
+
+fn main(out: &mut impl Write) → Result<Unit, Error> {
+    let mut i: u64 := 0;
+    while i < 3000 {
+        out.write(b"Hello!\n")?;
+        i := i + 1;
+    }
+    Ok(())
+}
+"#);
+    at.beside(&["build", "many.hthr"]);
+    let out = Command::new(at.0.join("many")).output().unwrap();
+    assert_eq!((out.status.code(), out.stdout), (Some(0), b"Hello!\n".repeat(3000)));
     at.write("roses", &"a rose is a rose\n".repeat(700));
     let marks = |to: Stdio| {
         let mut run = Command::new(at.0.join("marks"));
@@ -2001,9 +2016,10 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     assert_eq!(cat(&["roses", "violets", "roses"], Stdio::piped()), (0, format!("{roses}Violets are blue.\n{roses}"), String::new()));
     // One that can't be read doesn't stop it.
     assert_eq!(cat(&["lilies", ".", "violets"], Stdio::piped()), (1, "Violets are blue.\n".into(), "cat: lilies: no such file\ncat: .: is a directory\n".into()));
-    // If the output takes no more, there is no use in going on.
-    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
-    assert_eq!(cat(&["violets", "lilies"], full.into()), (1, String::new(), "cat: no space left\n".into()));
+    // If the output takes no more, there is no use in going on. It is seen when a page is full, or at the end.
+    let full = || Stdio::from(fs::OpenOptions::new().write(true).open("/dev/full").unwrap());
+    assert_eq!(cat(&["roses", "lilies"], full()), (1, String::new(), "cat: no space left\n".into()));
+    assert_eq!(cat(&["violets", "lilies"], full()), (1, String::new(), "cat: lilies: no such file\ncat: no space left\n".into()));
 }
 
 /// A name that no `import` takes.

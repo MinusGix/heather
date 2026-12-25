@@ -99,15 +99,20 @@ impl Shape {
     /// The same if `words` are all that it was started with.
     fn first_of(&self, page: &str, out_page: &str, words: &str) -> String { self.first(page, out_page, &format!("Arguments::first({words})"), &format!("Arguments::rest({words})")) }
 
+    /// The type of what comes back from `main`.
+    fn result(&self) -> String {
+        let types = self.lent.iter().map(|k| k.raw().into());
+        nested(self.status.then(|| "u8".into()).into_iter().chain(types).collect(), "Pair<", ">", "Unit")
+    }
+
     /// What Linux starts. That is `main` itself, if nothing needs a page, it has no memory, takes no arguments and it
     /// can't fail. Else the input or the disk gets the page first, which is zeros, as all memory of a program at its start.
     /// And the arguments are read from the stack. The memory that asks Linux has no words yet. And an `Err` becomes a line and a status.
     fn starts(&self, path: &str) -> (String, String) {
         if !self.is_wrapped() { return (String::new(), path.to_owned()) }
-        let nested = |all: Vec<String>, open: &str, close: &str, none: &str| all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into());
         let types: Vec<_> = self.lent.iter().map(|k| k.raw()).collect();
+        let result = self.result();
         let lent: Vec<_> = self.lent.iter().zip(&types).map(|(k, ty)| format!("{}: {ty}{}", k.names().1, if *k == Lent::Memory { ", none: memory.words = Nil" } else { "" })).collect();
-        let result = nested([if self.status { vec!["u8".into()] } else { vec![] }, types].concat(), "Pair<", ">", "Unit");
         let owned: String = self.lent.iter().map(|k| match k {
             Lent::Input => "        let mut input := std::world::read::Input::new(std::world::linux::File { raw: std::world::input::StandardInput { thing: input.thing, page: page } });\n".into(),
             Lent::Disk => "        let mut disk := std::world::disk::StandardDisk::new(disk, page);\n".into(),
@@ -173,6 +178,8 @@ impl Shape {
         format!("{back}(){}", ")".repeat(count))
     }
 }
+
+fn nested(all: Vec<String>, open: &str, close: &str, none: &str) -> String { all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into()) }
 
 /// The file, and the proof about it.
 pub(crate) struct Program { pub file: Vec<u8>, pub proof: String }
@@ -322,52 +329,69 @@ impl Questions {
 }
 
 /// What `main` in Heather says of a program, `whole`, and why its routine does that: a function of this `name` and a theorem.
+/// The theorem goes from the call that the routine makes to the one that the function makes, one step after the other
+/// (`Standalone::Gives` in lib/native/whole.hthr).
 pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &str, does: &str) -> String {
     let given: Vec<_> = shape.lent.iter().map(|k| k.passed("")).collect();
-    let back = shape.back();
-    let wrapped = shape.is_wrapped();
-    let call = |page: &str, out_page: &str, words: &str| {
-        if wrapped { return format!("started({}{})", shape.first_of(page, out_page, words), given.join(", ")).replace(", )", ")") }
-        if given.is_empty() { main.path.clone() } else { format!("{}({})", main.path, given.join(", ")) }
+    let call = |of: &str, first: String| {
+        let all = format!("{first}{}", given.join(", "));
+        // A function that takes nothing is its value.
+        if all.is_empty() { of.to_owned() } else { format!("{of}({})", all.trim_end_matches(", ")) }
     };
+    let wrapped = shape.is_wrapped();
+    let started = |page: &str, out_page: &str, words: &str| if wrapped { call("started", shape.first_of(page, out_page, words)) } else { call(&main.path, String::new()) };
     let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
-    let mut passed = vec![];
-    if shape.page() > 0 { passed.push(format!("m.xs, (Native::{}(m.xs, m.long), ())", if shape.reads() { "page_small" } else { "room_small" })) }
+    // What the routine gets: the pages, and where its words are.
     let two = shape.behind() > 0;
-    if two { passed.push("m.second, (Native::second_small(m.second, m.second_long), ()), m.stack, (m.few, ())".to_owned()) } else if shape.asks_words() { passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned()) }
+    let (mut first, mut passed) = (String::new(), vec![]);
+    if shape.page() > 0 {
+        first += "m.xs, ";
+        passed.push(format!("m.xs, (Native::{}(m.xs, m.long), ())", if shape.reads() { "page_small" } else { "room_small" }))
+    }
+    if two {
+        first += "m.second, m.stack, ";
+        passed.push("m.second, (Native::second_small(m.second, m.second_long), ()), m.stack, (m.few, ())".to_owned())
+    } else if shape.asks_words() {
+        first += "m.from, m.stack, ";
+        passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned())
+    }
     passed.extend(shape.lent.iter().map(|k| k.passed(", ((), ())")));
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
-    // What the routine gives, if `main` gets these pages and was started with these words.
-    let gives = |page: &str, out_page: &str, words: &str| format!("Native::Returns(program)({whole}.routine, Native::main_given({whole}.room, {whole}.lent, m, o), Inl({{
-            let after := {};
-            {back}
-        }}))", call(page, out_page, words));
     let (zeros, blank) = ("Native::zero_page", "Native::zero_room");
-    // One of these is something else, and the same.
-    let along = |x: &str, gives: String, why: &str, returns: String| format!("Native::along(λ({x}) => {gives}, {why}, {returns})");
-    let mut returns = runs;
-    // The pages are zeros at first.
+    let from = if two { "Arguments::word(m.second, 0)" } else { "m.from" };
+    let here = format!("Arguments::words({from}, m.stack)");
+    let mut steps = vec![(call(&main.path, first), runs)];
+    let mut step = |now: String, why: String| steps.push((now, why));
+    let at = |x: &str, now: String, is: &str| format!("{whole}.gives_at(λ({x}) => {now}, {is}, _)");
+    // Its page, and the one of its output. A program that doesn't read has that in the place of the other.
+    let page = if shape.reads() { zeros } else { blank };
+    let behind = if two { "Native::out_page(m.second)" } else { "m.xs" };
+    if shape.asks_words() { step(started("m.xs", behind, &here), "_".into()) }
+    if shape.page() > 0 { step(started(page, if two { behind } else { blank }, &here), at("page: List<u8>", started("page", if two { behind } else { "page" }, &here), "m.zeros")) }
     if two {
-        let from = "Arguments::word(m.second, 0)";
-        returns = along("page: List<u8>", gives("page", "Native::out_page(m.second)", &format!("Arguments::words({from}, m.stack)")), "m.zeros", returns);
-        returns = along("page: List<u8>", gives(zeros, "page", &format!("Arguments::words({from}, m.stack)")), "Native::out_page_is(m.second, m.second_long, m.blank)", returns);
-        returns = along("from: u64", gives(zeros, blank, "Arguments::words(from, m.stack)"), "m.kept(Refl())", returns);
-    } else if shape.page() > 0 { returns = along("page: List<u8>", gives("page", "page", "Arguments::words(m.from, m.stack)"), "m.zeros", returns) }
+        step(started(page, blank, &here), at("page: List<u8>", started(page, "page", &here), "Native::out_page_is(m.second, m.second_long, m.blank)"));
+        step(started(page, blank, "Arguments::words(m.from, m.stack)"), at("from: u64", started(page, blank, "Arguments::words(from, m.stack)"), "m.kept(Refl())"));
+    }
     // And what is on the stack are the words.
-    if shape.asks_words() { returns = along("words: List<List<u8>>", gives(zeros, blank, "words"), "m.has", returns) }
-    let words = if shape.asks_words() { "words" } else { "_" };
-    let (returns, call) = (format!("λ o {words} {} => {returns}", if wrapped { "m" } else { "_" }), call(zeros, blank, "words"));
+    if shape.asks_words() { step(started(page, blank, "words"), at("words: List<List<u8>>", started(page, blank, "words"), "m.has")) }
+    let last = steps.len() - 1;
+    let steps: String = steps.iter().enumerate().map(|(i, (now, why))| {
+        let why = match (why.as_str(), i) { ("_", _) => format!("given_{}", i - 1), (_, 0) => why.clone(), _ => why.replace(", _)", &format!(", given_{})", i - 1)) };
+        format!("            have given_{i}: {whole}.Gives(o, m, {now}, {name}_back) := {why};\n")
+    }).collect();
     format!("
-    // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
-    fn {name} → {whole}.Main {{
-        λ {words} o => {{
-            let after := {call};
-            {back}
-        }}
-    }}
+    // How the things of the program are after `main`, from what it gives back. The status comes first.
+    fn {name}_back(after: {}) → Native::Vals(Native::back_types({whole}.status, {whole}.lent)) {{ {} }}
 
-    theorem {does}: {whole}.Does({name}) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, {returns}) }}
-")
+    // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
+    fn {name} → {whole}.Main {{ λ words o => {name}_back({}) }}
+
+    theorem {does}: {whole}.Does({name}) {{
+        Native::Standalone::Does::mk(⟨_, Refl()⟩, λ o words m => {{
+{steps}            given_{last}
+        }})
+    }}
+", shape.result(), shape.back(), started(page, blank, "words"))
 }
 
 /// The module that says what the file is.

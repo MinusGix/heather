@@ -118,6 +118,13 @@ namespace Native {
             returns: (o: World) → (words: List<Text>) → (m: Filled(self.room, words)) → Returns(program_of(self.parts))(self.routine(), main_given(self.room, self.lent, m, o), Inl(main(words, o)))
         }
 
+        // What the routine does if `main` gives `after`. That is a call of `main` with all that it gets, and the proof about a program
+        // goes from one such call to the next: two calls are compared by what they are given, and nobody runs the program.
+        fn Gives<R: Sort>(self: Standalone, o: World, { words: List<Text> }, m: Filled(self.room, words), after: R, back: R → Vals(back_types(self.status, self.lent))) → Sort { Returns(program_of(self.parts))(self.routine(), main_given(self.room, self.lent, m, o), Inl(back(after))) }
+
+        // The same call with something else that is equal.
+        theorem gives_at<X: Sort, R: Sort>(self: Standalone, { o: World }, { words: List<Text> }, { m: Filled(self.room, words) }, { back: R → Vals(back_types(self.status, self.lent)) }, { x, y: X }, f: X → R, is: x = y, h: self.Gives(o, m, f(x), back)): self.Gives(o, m, f(y), back) { along(λ x => self.Gives(o, m, f(x), back), is, h) }
+
         // It asks for what `main` asks for, and then for its end.
         fn plan(self: Standalone, main: self.Main(), words: List<Text>) → World::Plan { main_plan(self.lent, self.status, main(words)) }
 
