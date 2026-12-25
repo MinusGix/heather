@@ -90,7 +90,7 @@ theorem Option::bind_ext<A: Sort, B: Sort>(f, g: A â†’ Option<B>, same: (v: A) â
 
 theorem Option::is_some_of_eq_some<A>(o: Option<A>, v: A, eq: o == Some(v)): Option::IsSome(o) { eq_subst_l(Option::IsSome<A>, eq, Triv) }
 
-theorem Option::is_some_iff_of_eq<A>(a, b: Option<A>, eq: a == b): Iff<Option::IsSome(a), Option::IsSome(b)> { J(|x: Option<A>, q: a == x| Iff<Option::IsSome(a), Option::IsSome(x)>, iff_refl<Option::IsSome(a)>(), eq) }
+theorem Option::is_some_iff_of_eq<A>(a, b: Option<A>, eq: a == b): Iff<Option::IsSome(a), Option::IsSome(b)> { J(|x: Option<A>, q: a == x| Iff<Option::IsSome(a), Option::IsSome(x)>, iff_refl<Option::IsSome(a)>, eq) }
 
 theorem Option::some_inj<A>(a, b: A, p: Some(a) == Some(b)): a == b { J(|y: Option<A>, q: Some(a) == y| a == Option::unwrap_or(y, a), Refl(), p) }
 

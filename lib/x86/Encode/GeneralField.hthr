@@ -21,7 +21,7 @@ namespace GeneralField {
     // The forms for operands wider than a byte.
     fn wide(forms: Size16Up → List<Form>, y: Size) → List<Form> {
         match y {
-            b8 => Nil,
+            b8 => [],
             b16 => forms(Size16Up::b16),
             b32 => forms(Size16Up::b32),
             b64 => forms(Size16Up::b64)
@@ -33,7 +33,7 @@ namespace GeneralField {
     fn registerPair(first, second: Gpr) → Operands { Operands::join([Field::vvvvGpr(first), Field::rmGpr(second), Field::require(bne(first, Gpr::rsp) && bne(second, Gpr::rsp))]) with { nd = true } }
 
     // The codes of the two parity conditions stand for always and never.
-    fn sourceCode(x: SourceCond) → Option<Nat> {
+    fn sourceCode(x: SourceCond) → Option<ℕ> {
         match x {
             always => Some(10),
             never => Some(11),
@@ -46,7 +46,7 @@ namespace GeneralField {
     fn dfv(g: Guard) → Operands {
         match sourceCode(g.cond) {
             Some(code) => {
-                let flags = (8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf);
+                let flags := (8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf);
                 Field::inVvvv(RegField::plain(31 - ((16 * (code / 8)) + flags))) with { mask = Some(Bits::ofNat(3, code)) }
             },
             None => Field::impossible
@@ -78,7 +78,7 @@ namespace GeneralField {
         }
     }
 
-    fn portSize(s: Size32Down) → Operands { Field::opSizeOrByte(Size32Down::size(s)) }
+    fn portSize(s: Size32Down) → Operands { Field::opSizeOrByte(s.size()) }
 
     fn segReg(x: Seg) → Operands {
         match x {

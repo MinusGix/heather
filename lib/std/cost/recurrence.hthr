@@ -98,7 +98,7 @@ namespace Nat {
                 rw(zero);
                 none(0)
             },
-            j + 1 with (ih) => match n generalizing (levels) {
+            j + 1 with (ih) => match n {
                 0 => none(Succ(j)),
                 m + 1 => next(j, Succ(m), by omega, ih(_, div_lt_pow(levels))),
             },
@@ -112,9 +112,9 @@ namespace Nat {
     theorem by_halves({ P: ℕ → Sort }, zero: P(0), step: ∀ n: ℕ, 0 < n → P(n / 2) → P(n), n: ℕ): P(n) { by_division((by omega: 2 <= 2), zero, step, n) }
 
     theorem by_both_halves({ P: ℕ → Sort }, zero: P(0), one: P(1), step: ∀ n: ℕ, 2 <= n → P(n / 2) → P(n - n / 2) → P(n), n: ℕ): P(n) {
-        have all: ∀ m, n: ℕ, n < m → P(n) := λ m => match m {
+        have all: ∀ m: ℕ, ∀ n < m, P(n) := λ m => match m {
             0 => λ n h => match (by omega: Empty) {},
-            k + 1 with (ih) => λ n h => match n generalizing (h) {
+            k + 1 with (ih) => λ n h => match n {
                 0 => zero,
                 1 => one,
                 j + 2 => step(_, by omega, ih(_, by omega), ih(_, by omega)),
@@ -124,7 +124,7 @@ namespace Nat {
     }
 
     theorem width_half({ n: ℕ }, pos: 0 < n): n.width() = Succ((n / 2).width()) {
-        match n generalizing (pos) {
+        match n {
             0 => match (by omega: Empty) {},
             1 => Refl(),
             m + 2 => {

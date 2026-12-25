@@ -4,21 +4,21 @@ import self::reflect_kit;
 // Scoped goals are explicit arguments, so a focused leaf cannot change
 // which context the caller sees after it returns.
 struct GoalInfo {
-    target: Nat,
+    target: ℕ,
     locals: List<LocalInfo>
 }
 
 struct Opened {
     local: LocalInfo,
-    body: Nat
+    body: ℕ
 }
 
 struct FieldInfo {
-    ty: Option<Nat>
+    ty: Option<ℕ>
 }
 
 struct Constructor {
-    ctor: Option<Nat>,
+    ctor: Option<ℕ>,
     fields: List<FieldInfo>
 }
 
@@ -28,7 +28,7 @@ struct TypedSlots {
 
 inductive Head {
     HPi,
-    HGlobal(name: Nat, args: List<Nat>),
+    HGlobal(name: ℕ, args: List<ℕ>),
     HOther,
 }
 
@@ -45,13 +45,13 @@ inductive Failure {
 }
 
 inductive Req {
-    View(h: Nat),
-    OpenBinder(h: Nat),
+    View(h: ℕ),
+    OpenBinder(h: ℕ),
     Infer(expr: Expr),
-    MatchConclusion(ty: Nat, target: Nat),
-    CompleteSlots(slots: TypedSlots, proof: Expr, ty: Nat, goal: GoalInfo),
-    Constructors(h: Nat),
-    Whnf(h: Nat),
+    MatchConclusion(ty: ℕ, target: ℕ),
+    CompleteSlots(slots: TypedSlots, proof: Expr, ty: ℕ, goal: GoalInfo),
+    Constructors(h: ℕ),
+    Whnf(h: ℕ),
     AsType(expr: Expr),
     Fail(reason: Failure),
 }
@@ -60,12 +60,12 @@ fn Resp(r: Req) → Sort {
     match r {
         View(_) => Head,
         OpenBinder(_) => Option<Opened>,
-        Infer(_) => Option<Nat>,
+        Infer(_) => Option<ℕ>,
         MatchConclusion(_, _) => Option<TypedSlots>,
         CompleteSlots(_, _, _, _) => Option<Expr>,
         Constructors(_) => List<Constructor>,
-        Whnf(_) => Option<Nat>,
-        AsType(_) => Option<Nat>,
+        Whnf(_) => Option<ℕ>,
+        AsType(_) => Option<ℕ>,
         Fail(_) => Empty,
     }
 }
@@ -82,4 +82,4 @@ fn bind<A, B>(t: Tac<A>, f: A → Tac<B>) → Tac<B> {
     }
 }
 
-fn fail<A>(reason: Failure) → Tac<A> { Ask<A>(Fail(reason), |e: Empty| ElimEmpty(|u: Empty| Tac<A>, e)) }
+fn fail<A>(reason: Failure) → Tac<A> { Ask<A>(Fail(reason), λ(e: Empty) => ElimEmpty(λ(u: Empty) => Tac<A>, e)) }

@@ -6,26 +6,26 @@ export import self::elab::pipeline;
 export import self::elab::examples;
 
 // Bridge the scalar stream to the validated std text representation.
-fn sourceCodes(s: String) → List<Nat> { s.chars.map(|c: Char| c.code) }
+fn sourceCodes(s: String) → List<ℕ> { s.chars.map(λ(c: Char) => c.code) }
 
 fn lexString(s: String) → List<Token> { lex(sourceCodes(s)) }
 
 fn checkString(s: String) → Bool { accepts(sourceCodes(s)) }
 
 // Restore admission order before assigning wire node indices.
-fn encode_env(env: ElabEnv) → List<Nat> { encode(rev_fast(env.history)) }
+fn encode_env(env: ElabEnv) → List<ℕ> { encode(rev_fast(env.history)) }
 
-fn compile_source(src: List<Nat>) → Option<List<Nat>> { Option::map(pipeline(src), encode_env) }
+fn compile_source(src: List<ℕ>) → Option<List<ℕ>> { pipeline(src).map(encode_env) }
 
 // Entering and leaving a namespace changes only lookup. Both declarations
 // remain available for export under their qualified names.
 fn namespace_example() → Option<ElabEnv> {
-    let nat = SName(spellingNat());
-    let a = SFn([97], SEnd, nat, SNum(0));
-    let b = SFn([98], SEnd, nat, SName([97]));
-    elaborate(empty_env(), SNamespace([78], SSeq(a, b)))
+    let nat := SName(spellingNat());
+    let a := SFn([97], SEnd, nat, SNum(0));
+    let b := SFn([98], SEnd, nat, SName([97]));
+    elaborate(empty_env, SNamespace([78], SSeq(a, b)))
 }
 
-theorem namespace_slots(): Option::map(namespace_example(), |env: ElabEnv| global_index(env, [78, 58, 58, 98])) == Some(Some(1)) { Refl() }
+theorem namespace_slots(): namespace_example().map(λ(env: ElabEnv) => global_index(env, [78, 58, 58, 98])) = Some(Some(1)) { Refl() }
 
-theorem namespace_private_spelling(): Option::map(namespace_example(), |env: ElabEnv| global_index(env, [98])) == Some(None<Nat>) { Refl() }
+theorem namespace_private_spelling(): namespace_example().map(λ(env: ElabEnv) => global_index(env, [98])) = Some(None<ℕ>) { Refl() }

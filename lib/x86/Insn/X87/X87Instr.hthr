@@ -40,13 +40,13 @@ import x86::Syntax::X87Instr;
 namespace X87Instr {
     // FCOMI clears OF, SF and AF, except under `fcomiKeepsFlags`.
     fn clearOtherFlags → Sem(Unit) {
-        let old = (<- Sem::regs).flags;
-        Sem::unlessShownIf(Choice::fcomiKeepsFlags, old.of || old.sf || old.af, Registers::setFlags(|f| f with { of = false, sf = false, af = false }))
+        let old := (<- Sem::regs).flags;
+        Sem::unlessShownIf(Choice::fcomiKeepsFlags, old.of || old.sf || old.af, Registers::setFlags(λ f => f with { of = false, sf = false, af = false }))
     }
 
     // A denormal is pushed even if its exception is unmasked, except under `denormalLoadStops`. SDM
     // 2 FLD.
-    fn pushLoaded(x: Bits(80)) → Sem(Unit) { Sem::unlessShownIf(Choice::denormalLoadStops, X87::stopped((<- Stack::x87), [FloatException::denormal]), Stack::pushSt(x)) }
+    fn pushLoaded(x: Bits(80)) → Sem(Unit) { Sem::unlessShownIf(Choice::denormalLoadStops, (<- Stack::x87).stopped([FloatException::denormal]), Stack::pushSt(x)) }
 
     fn popTwice → Sem(Unit) {
         <- Stack::popSt;
@@ -75,7 +75,7 @@ namespace X87Numeric {
     // FCOMPP FUCOMPP
     fn exec_match(cond: X87Cond, x, y: Option<Bits(80)>) → Sem(Unit) {
         match (x, y) {
-            (Some(x), Some(y)) => { Stack::writeSt(X87::st0, if Cond::holds((<- Sem::regs).flags, X87Cond::toCond(cond)) { y } else { x }) },
+            (Some(x), Some(y)) => { Stack::writeSt(X87::st0, if Cond::holds((<- Sem::regs).flags, cond.toCond()) { y } else { x }) },
             (_, _) => Stack::writeSt(X87::st0, Extended::indefinite)
         }
     }
@@ -83,21 +83,21 @@ namespace X87Numeric {
     fn exec(x: X87Numeric) → Sem(Unit) {
         match x {
             fld(src) => { // FLD FILD FBLD
-                X87Instr::pushLoaded((<- StMem::loaded(src)))
+                X87Instr::pushLoaded((<- src.loaded()))
             },
-            fldConst(c) => { Stack::pushSt((<- Stack::beforePush(Extended::indefinite, X87Constant::value(c)))) },
+            fldConst(c) => { Stack::pushSt((<- Stack::beforePush(Extended::indefinite, c.value()))) },
             fst(dst) => StMem::writeTop(X87Format::short, dst),
             fstp(dst) => { // FSTP FISTP FBSTP
-                <- StMem::writeTop(|x| x, dst);
+                <- StMem::writeTop(λ x => x, dst);
                 Stack::popSt
             },
             fstpnce(i) => {
                 let f <- Stack::x87;
-                <- Sem::when(X87::holds(f, X87::st0), Stack::writeSt(i, X87::st(f, X87::st0)));
+                <- Sem::when(f.holds(X87::st0), Stack::writeSt(i, f.st(X87::st0)));
                 Stack::popSt
             },
             fisttp(size, a) => {
-                <- LoadStore::writeConverted(a, |_| Extended::toSigned(Size16Up::bits(size), RoundMode::towardZero));
+                <- LoadStore::writeConverted(a, λ _ => Extended::toSigned(size.bits(), RoundMode::towardZero));
                 Stack::popSt
             },
             fxch(i) => {
@@ -107,47 +107,47 @@ namespace X87Numeric {
             },
             fcmov(cond, i) => { exec_match(cond, (<- Stack::readSt(X87::st0)), (<- Stack::readSt(i))) },
             arithSt0(op, src) => { // FADD FSUBR FIADD FIDIVR and so on
-                X87Op::run(op, X87::st0, (<- StMem::value(src)))
+                op.run(X87::st0, (<- src.value()))
             },
             arithSti(op, dst, after) => {
                 // FADD FMUL FSUB FSUBR FDIV FDIVR, and FADDP and so on
-                <- X87Op::run(op, dst, (<- Stack::valueSt(X87::st0)));
-                Pop::run(after)
+                <- op.run(dst, (<- Stack::valueSt(X87::st0)));
+                after.run()
             },
-            fcom(src, after) => Arithmetic::compareTop(CompareKind::signaling, StMem::value(src), Pop::run(after), Arithmetic::setCodes),
-            fucom(src, after) => Arithmetic::compareTop(CompareKind::quiet, Stack::valueSt(src), Pop::run(after), Arithmetic::setCodes),
+            fcom(src, after) => Arithmetic::compareTop(CompareKind::signaling, src.value(), after.run(), Arithmetic::setCodes),
+            fucom(src, after) => Arithmetic::compareTop(CompareKind::quiet, Stack::valueSt(src), after.run(), Arithmetic::setCodes),
             fcompp(kind) => Arithmetic::compareTop(kind, Stack::valueSt(X87::st1), X87Instr::popTwice, Arithmetic::setCodes),
             fcomi(kind, src, after) => { // FCOMI FUCOMI
                 <- X87Instr::clearOtherFlags;
-                Arithmetic::compareTop(kind, Stack::valueSt(src), Pop::run(after), |zf, pf, cf| Registers::setFlags(|f| f with { zf = zf, pf = pf, cf = cf }))
+                Arithmetic::compareTop(kind, Stack::valueSt(src), after.run(), λ zf pf cf => Registers::setFlags(λ f => f with { zf = zf, pf = pf, cf = cf }))
             },
             ftst => Arithmetic::compareTop(CompareKind::signaling, Sem::pure(X87Value::number(FloatValue::finite(false, 0), false)), Sem::pure(()), Arithmetic::setCodes),
             fxam => Arithmetic::execFxam,
-            fprem(op) => Arithmetic::adjustTop(X87Value::isInfinite, FpremOp::remainder(op)),
-            fscale => Arithmetic::adjustTop(X87Value::isZero, |x, y| Sem::pure(Extended::scale(x, y))),
-            fabs => Arithmetic::changeSign(|_| false),
-            fchs => Arithmetic::changeSign(|s| ! s),
+            fprem(op) => Arithmetic::adjustTop(X87Value::isInfinite, op.remainder()),
+            fscale => Arithmetic::adjustTop(X87Value::isZero, λ x y => Sem::pure(Extended::scale(x, y))),
+            fabs => Arithmetic::changeSign(λ _ => false),
+            fchs => Arithmetic::changeSign(λ s => ! s),
             fsqrt => {
-                let root: FloatValue → FloatValue → Sem(ExactResult) = |x, _| Sem::pure(Ieee::sqrt(Extended::format, x));
+                let root: FloatValue → FloatValue → Sem(ExactResult) := λ x _ => Sem::pure(Ieee::sqrt(Extended::format, x));
                 Arithmetic::computeInto(X87::st0, (<- Stack::chosenPrecision), root, (<- Stack::valueSt(X87::st0)))
             },
-            frndint => { Arithmetic::computeInto(X87::st0, (<- Stack::fullPrecision), |x, _| Arithmetic::roundToWhole(x), (<- Stack::valueSt(X87::st0))) },
+            frndint => { Arithmetic::computeInto(X87::st0, (<- Stack::fullPrecision), λ x _ => Arithmetic::roundToWhole(x), (<- Stack::valueSt(X87::st0))) },
             fxtract => {
                 let x <- Stack::beforePush(X87Value::unsupported, Stack::valueSt(X87::st0));
                 <- Stack::writeSt(X87::st0, (<- Stack::computeOne(Extended::exponent, x)));
                 Stack::pushSt((<- Stack::computeOne(Extended::significand, x)))
             },
-            trigonometric(op) => Trigonometric::run(op),
+            trigonometric(op) => op.run(),
             fpatan => Arithmetic::approximatedTwo(ChipResult::atan, Series::fpatan),
             f2xm1 => Arithmetic::execF2xm1,
             fyl2x => Arithmetic::approximatedTwo(ChipResult::log2, Series::fyl2x),
             fyl2xp1 => Arithmetic::execFyl2xp1,
             ffree(i, after) => {
                 <- Stack::freeSt(i);
-                Pop::run(after)
+                after.run()
             },
             fincstp => Stack::moveTop(bv(1, 3)),
-            fdecstp => Stack::moveTop(BitVec::neg(bv(1, 3))),
+            fdecstp => Stack::moveTop(bv(1, 3).neg()),
             fnop => Sem::pure(())
         }
     }
@@ -158,8 +158,8 @@ namespace X87Numeric {
             fcmov(_, _) => Sem::pure(()),
             fnop => Sem::pure(()),
             fcomi(_, _, _) => { Sem::whenShownIf(Choice::fcomiClearsC1, (<- Stack::x87).status.c1, Stack::setC1(false)) },
-            fprem(_) => Stack::setX87Status(|s| s with { c1 = false, c2 = false }),
-            trigonometric(_) => Stack::setX87Status(|s| s with { c1 = false, c2 = false }),
+            fprem(_) => Stack::setX87Status(λ s => s with { c1 = false, c2 = false }),
+            trigonometric(_) => Stack::setX87Status(λ s => s with { c1 = false, c2 = false }),
             _ => Stack::setC1(false)
         }
     }
@@ -190,11 +190,11 @@ namespace X87Numeric {
     // The exceptions that stop the instruction if unmasked. Comparisons stop themselves.
     fn stops(x: X87Numeric) → List<FloatException> {
         match x {
-            fcom(_, _) => Nil,
-            fucom(_, _) => Nil,
-            fcompp(_) => Nil,
-            fcomi(_, _, _) => Nil,
-            ftst => Nil,
+            fcom(_, _) => [],
+            fucom(_, _) => [],
+            fcompp(_) => [],
+            fcomi(_, _, _) => [],
+            ftst => [],
             fld(_) => [FloatException::invalid],
             fst(_) => Stack::storeStops,
             fstp(_) => Stack::storeStops,
@@ -253,13 +253,13 @@ namespace X87Instr {
             Some(a) => {
                 let r <- Sem::regs;
                 let offset <- ReadWrite::effectiveAddress(a);
-                let tag <- if Segmentation::tagged(r, offset) { Sem::anyBits(16) } else { Sem::pure(Bits::slice(offset, 48, 16)) };
-                let selector = Selector::toBits(Regs::segment(r, a.seg).selector);
-                Stack::setX87(|f| f with { lastData = Bits::splice(offset, 48, tag), lastDs = selector })
+                let tag <- if Segmentation::tagged(r, offset) { Sem::anyBits(16) } else { Sem::pure(offset.slice(48, 16)) };
+                let selector := Regs::segment(r, a.seg).selector.toBits();
+                Stack::setX87(λ f => f with { lastData = offset.splice(48, tag), lastDs = selector })
             },
             None => Sem::whenShown(Choice::dataPointerLost, {
                 let x <- Sem::anyBits(80);
-                Stack::setX87(|f| f with { lastData = Bits::zext(64, x), lastDs = Bits::slice(x, 64, 16) })
+                Stack::setX87(λ f => f with { lastData = Bits::zext(64, x), lastDs = x.slice(64, 16) })
             })
         }
     }
@@ -267,10 +267,10 @@ namespace X87Instr {
     // Note the instruction for exception handlers. SDM 1 8.1.8 and 8.1.9, APM 1 6.2.5.
     fn recordInstruction(opcode: Bits(11), data: Option<Address>) → Sem(Unit) {
         let start <- Sem::startRegs;
-        let pending = X87::pending((<- Stack::x87));
-        <- Stack::setX87(|f| f with { lastIp = start.rip, lastCs = Selector::toBits(start.cs.selector) });
-        <- Sem::when(pending || (! (<- Sem::quirk(Quirk::opcodeOnException))), Stack::setX87(|f| f with { lastOpcode = opcode }));
-        Sem::when(pending || (! CpuModel::has((<- Sem::cpu), Feature::x87DataOnException)), recordData(data))
+        let pending := (<- Stack::x87).pending();
+        <- Stack::setX87(λ f => f with { lastIp = start.rip, lastCs = start.cs.selector.toBits() });
+        <- Sem::when(pending || (! (<- Sem::quirk(Quirk::opcodeOnException))), Stack::setX87(λ f => f with { lastOpcode = opcode }));
+        Sem::when(pending || (! (<- Sem::cpu).has(Feature::x87DataOnException)), recordData(data))
     }
 
     fn waits(x: X87Instr) → Bool {
@@ -297,32 +297,32 @@ namespace X87Instr {
     fn exec(x: X87Instr) → Sem(Unit) {
         match x {
             numeric(opcode, i) => Stack::withOwnExceptions({
-                <- X87Numeric::clearCodes(i);
-                <- Stack::stoppable(X87Numeric::stops(i), X87Numeric::exec(i));
-                <- X87Numeric::undefineCodes(i);
-                recordInstruction(opcode, X87Numeric::memory(i))
+                <- i.clearCodes();
+                <- Stack::stoppable(i.stops(), i.exec());
+                <- i.undefineCodes();
+                recordInstruction(opcode, i.memory())
             }),
             fldcw(src) => {
                 let x <- ReadWrite::readMem(Size::b16, src);
-                <- Stack::setX87(|f| f with { control = X87Control::ofBits(x) });
+                <- Stack::setX87(λ f => f with { control = X87Control::ofBits(x) });
                 mayUndefine(Stack::undefineAllCodes)
             },
             fnstcw(dst) => {
-                <- Access::store((<- ReadWrite::locateMem(dst, 2, AccessKind::write)), X87Control::toBits((<- Stack::x87).control));
+                <- Access::store((<- ReadWrite::locateMem(dst, 2, AccessKind::write)), (<- Stack::x87).control.toBits());
                 mayUndefine(Stack::undefineAllCodes)
             },
             fnstsw(Some(dst)) => {
-                <- Access::store((<- ReadWrite::locateMem(dst, 2, AccessKind::write)), X87::statusWord((<- Stack::x87)));
+                <- Access::store((<- ReadWrite::locateMem(dst, 2, AccessKind::write)), (<- Stack::x87).statusWord());
                 mayUndefine(Stack::undefineAllCodes)
             },
             fnstsw(None) => {
-                <- ReadWrite::writeGpr(Size::b16, Gpr::rax, X87::statusWord((<- Stack::x87)));
+                <- ReadWrite::writeGpr(Size::b16, Gpr::rax, (<- Stack::x87).statusWord());
                 mayUndefine(Stack::undefineAllCodes)
             },
             fldenv(layout, src) => Environment::restoreX87(layout, 0, src),
             fnstenv(layout, dst) => {
                 <- Environment::saveX87(layout, 0, dst);
-                <- Stack::setX87(|f| f with { control = f.control with { masked = Table::const_(true) } });
+                <- Stack::setX87(λ f => f with { control = f.control with { masked = Table::const_(true) } });
                 mayUndefine(Stack::undefineAllCodes)
             },
             frstor(layout, src) => Environment::restoreX87(layout, 8, src),
@@ -332,7 +332,7 @@ namespace X87Instr {
             },
             fninit => Environment::execFninit,
             fnclex => {
-                <- Stack::setX87Status(|s| s with { raised = Table::const_(false), stackFault = false });
+                <- Stack::setX87Status(λ s => s with { raised = Table::const_(false), stackFault = false });
                 mayUndefine(Stack::undefineAllCodes)
             },
             fwait => Sem::pure(()),
@@ -343,7 +343,7 @@ namespace X87Instr {
     }
 
     fn run(i: X87Instr) → Sem(Unit) {
-        <- Sem::when(waits(i), Wait::x87Wait);
-        exec(i)
+        <- Sem::when(i.waits(), Wait::x87Wait);
+        i.exec()
     }
 }

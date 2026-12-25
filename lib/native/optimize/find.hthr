@@ -18,84 +18,84 @@ namespace Native {
     namespace Optimize {
         // ## The class that speaks for another
         namespace Graph {
-            fn onward(n: Nat, further: Nat → Nat, m: Option<Nat>) → Nat {
+            fn onward(n: ℕ, further: ℕ → ℕ, m: Option<ℕ>) → ℕ {
                 match m {
                     None => n,
                     Some(m) => further(m)
                 }
             }
 
-            fn ahead(p: Property, n: Nat, further: Nat → Nat, c: Option<Class(p)>) → Nat {
+            fn ahead(p: Property, n: ℕ, further: ℕ → ℕ, c: Option<Class(p)>) → ℕ {
                 match c {
                     None => n,
                     Some(c) => onward(n, further, c.head)
                 }
             }
 
-            fn follow(p: Property, G: Graph(p), steps: Nat) → Nat → Nat {
+            fn follow(p: Property, G: Graph(p), steps: ℕ) → ℕ → ℕ {
                 match steps {
-                    Zero => |n| n,
-                    Succ(_) with (further) => |n| ahead(p, n, further, Table::get(G.classes, n))
+                    0 => λ n => n,
+                    _ + 1 with (further) => λ n => ahead(p, n, further, G.classes.get(n))
                 }
             }
 
             // Every other class leads to its head in a few steps, since the older one of two stays.
-            fn root(p: Property, G: Graph(p), n: Nat) → Nat { once(follow(p, G, 1000)(n)) }
+            fn root(p: Property, G: Graph(p), n: ℕ) → ℕ { once(follow(p, G, 1000)(n)) }
 
-            fn roots(p: Property, G: Graph(p), ns: List<Nat>) → List<Nat> {
+            fn roots(p: Property, G: Graph(p), ns: List<ℕ>) → List<ℕ> {
                 match ns {
-                    Nil => Nil,
-                    Cons(n, _) with (ih) => Cons(root(p, G, n), ih)
+                    [] => [],
+                    [n, .._] with (ih) => [root(p, G, n), ..ih]
                 }
             }
         }
 
-        theorem head_is(p: Property, g, vals: Table<Value>, n: Nat, c: Class(p), i: ClassIs(p, g, vals, n, c), w: Value, q: Table::get(g, n) == Some(w)): At(g, c.head, w) { carry(At(g, c.head), Value::mk(c.ty, i.v), w, Option::some_inj(_, _, Eq::trans(i.here, q)), i.head) }
+        theorem head_is(p: Property, g, vals: Table<Value>, n: ℕ, c: Class(p), i: ClassIs(p, g, vals, n, c), w: Value, q: g.get(n) = Some(w)): At(g, c.head, w) { carry(At(g, c.head), Value::mk(c.ty, i.v), w, Option::some_inj(_, _, Eq::trans(i.here, q)), i.head) }
 
-        theorem onward_is(g: Table<Value>, n: Nat, further: Nat → Nat, w: Value, q: Table::get(g, n) == Some(w), ih: (n: Nat) → Table::get(g, n) == Some(w) → Table::get(g, further(n)) == Some(w), m: Option<Nat>): At(g, m, w) → Table::get(g, Graph::onward(n, further, m)) == Some(w) {
+        theorem onward_is(g: Table<Value>, n: ℕ, further: ℕ → ℕ, w: Value, q: g.get(n) = Some(w), ih: (n: ℕ) → g.get(n) = Some(w) → g.get(further(n)) = Some(w), m: Option<ℕ>): At(g, m, w) → g.get(Graph::onward(n, further, m)) = Some(w) {
             match m {
-                None => |_| q,
+                None => λ _ => q,
                 Some(m) => ih(m)
             }
         }
 
-        theorem ahead_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, further: Nat → Nat, w: Value, q: Table::get(g, n) == Some(w), ih: (n: Nat) → Table::get(g, n) == Some(w) → Table::get(g, further(n)) == Some(w), o: Option<Class(p)>): Table::get(G.classes, n) == o → Table::get(g, Graph::ahead(p, n, further, o)) == Some(w) {
+        theorem ahead_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ, further: ℕ → ℕ, w: Value, q: g.get(n) = Some(w), ih: (n: ℕ) → g.get(n) = Some(w) → g.get(further(n)) = Some(w), o: Option<Class(p)>): G.classes.get(n) = o → g.get(Graph::ahead(p, n, further, o)) = Some(w) {
             match o {
-                None => |_| q,
-                Some(c) => |r| onward_is(g, n, further, w, q, ih, c.head)(head_is(p, g, vals, n, c, h.each(n, c, r), w, q))
+                None => λ _ => q,
+                Some(c) => λ r => onward_is(g, n, further, w, q, ih, c.head)(head_is(p, g, vals, n, c, h.each(n, c, r), w, q))
             }
         }
 
-        theorem follow_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), steps: Nat): (n: Nat) → (w: Value) → Table::get(g, n) == Some(w) → Table::get(g, Graph::follow(p, G, steps)(n)) == Some(w) {
+        theorem follow_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), steps: ℕ): (n: ℕ) → (w: Value) → g.get(n) = Some(w) → g.get(Graph::follow(p, G, steps)(n)) = Some(w) {
             match steps {
-                Zero => |n, w, q| q,
-                Succ(_) with (ih) => |n, w, q| ahead_is(p, g, vals, G, h, n, _, w, q, |n| ih(n, w), Table::get(G.classes, n))(Refl())
+                0 => λ n w q => q,
+                _ + 1 with (ih) => λ n w q => ahead_is(p, g, vals, G, h, n, _, w, q, λ n => ih(n, w), G.classes.get(n))(Refl())
             }
         }
 
-        theorem root_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, q: Table::get(g, n) == Some(w)): Table::get(g, Graph::root(p, G, n)) == Some(w) { follow_is(p, g, vals, G, h, 1000)(n, w, q) }
+        theorem root_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ, w: Value, q: g.get(n) = Some(w)): g.get(Graph::root(p, G, n)) = Some(w) { follow_is(p, g, vals, G, h, 1000)(n, w, q) }
 
-        theorem roots_are(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), us: List<Ty>): (ns: List<Nat>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(g, us)(Graph::roots(p, G, ns), v) {
+        theorem roots_are(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), us: List<Ty>): (ns: List<ℕ>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(g, us)(Graph::roots(p, G, ns), v) {
             match us {
-                Nil => |ns, v| match ns {
-                    Nil => |q| q,
-                    Cons(_, _) => |q| q
+                [] => λ ns v => match ns {
+                    [] => λ q => q,
+                    [_, .._] => λ q => q
                 },
-                Cons(u, _) with (ih) => |ns, v| match ns {
-                    Nil => |q| q,
-                    Cons(n, ns) => |q| (root_is(p, g, vals, G, h, n, _, q.fst), ih(ns, v.snd, q.snd))
+                [u, .._] with (ih) => λ ns v => match ns {
+                    [] => λ q => q,
+                    [n, ..ns] => λ q => (root_is(p, g, vals, G, h, n, _, q.fst), ih(ns, v.snd, q.snd))
                 }
             }
         }
 
         // ## Which operation it is
         // The classes of an operation's arguments have only one value.
-        theorem all_same(g: Table<Value>, us: List<Ty>): (ns: List<Nat>) → (v, w: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(g, us)(ns, w) → v == w {
+        theorem all_same(g: Table<Value>, us: List<Ty>): (ns: List<ℕ>) → (v, w: Vals(us)) → HeldAll(g, us)(ns, v) → HeldAll(g, us)(ns, w) → v = w {
             match us {
-                Nil => |ns, v, w, _, _| Refl(),
-                Cons(u, _) with (ih) => |ns, v, w| match ns {
-                    Nil => |a, _| false_elim(a),
-                    Cons(n, ns) => |a, b| match (v, w) {
+                [] => λ ns v w _ _ => Refl(),
+                [u, .._] with (ih) => λ ns v w => match ns {
+                    [] => λ a _ => false_elim(a),
+                    [n, ..ns] => λ a b => match (v, w) {
                         ((x, v), (y, w)) => both_same(Value::inj(u, x, y, Option::some_inj(_, _, Eq::trans(a.fst, b.fst))), ih(ns, v, w, a.snd, b.snd))
                     }
                 }
@@ -103,28 +103,28 @@ namespace Native {
         }
 
         // What an operation on these classes gives.
-        theorem node_gives(g: Table<Value>, o: Op, ns: List<Nat>, w: Value, i: NodeIs(g, Node::mk(o, ns), w), vs: Vals(takes(o)), a: HeldAll(g, takes(o))(ns, vs)): w == Value::mk(gives(o), compute(o)(vs)) { i.is.trans(mapped(|v: Vals(takes(o))| Value::mk(gives(o), compute(o)(v)), all_same(g, takes(o))(ns, i.vs, vs, i.args, a))) }
+        theorem node_gives(g: Table<Value>, o: Op, ns: List<ℕ>, w: Value, i: NodeIs(g, Node::mk(o, ns), w), vs: Vals(takes(o)), a: HeldAll(g, takes(o))(ns, vs)): w = Value::mk(gives(o), compute(o)(vs)) { i.is.trans(mapped(λ(v: Vals(takes(o))) => Value::mk(gives(o), compute(o)(v)), all_same(g, takes(o))(ns, i.vs, vs, i.args, a))) }
 
-        fn same_numbers(xs: List<Nat>) → (ys: List<Nat>) → Option<xs == ys> {
+        fn same_numbers(xs: List<ℕ>) → (ys: List<ℕ>) → Option<(xs = ys)> {
             match xs {
-                Nil => |ys| match ys {
-                    Nil => Some(Refl()),
-                    Cons(_, _) => None
+                [] => λ ys => match ys {
+                    [] => Some(Refl()),
+                    [_, .._] => None
                 },
-                Cons(x, _) with (ih) => |ys| match ys {
-                    Nil => None,
-                    Cons(y, ys) => match eq_dec(x, y) {
+                [x, .._] with (ih) => λ ys => match ys {
+                    [] => None,
+                    [y, ..ys] => match eq_dec(x, y) {
                         Inr(_) => None,
                         Inl(p) => match ih(ys) {
                             None => None,
-                            Some(q) => Some(cong_args(|x: Nat, xs: List<Nat>| Cons(x, xs), p, q))
+                            Some(q) => Some(cong_args(λ(x: ℕ, xs: List<ℕ>) => [x, ..xs], p, q))
                         }
                     }
                 }
             }
         }
 
-        fn same_node(e, f: Node) → Option<e == f> {
+        fn same_node(e, f: Node) → Option<(e = f)> {
             match same_numbers(e.args)(f.args) {
                 None => None,
                 Some(q) => match same_op(e.op, f.op) {
@@ -143,8 +143,8 @@ namespace Native {
 
         fn has_node(f: Node, fs: List<Node>) → Bool {
             match fs {
-                Nil => false,
-                Cons(e, _) with (ih) => match is_found(same_node(f, e)) {
+                [] => false,
+                [e, .._] with (ih) => match is_found(same_node(f, e)) {
                     true => true,
                     false => ih
                 }
@@ -153,22 +153,22 @@ namespace Native {
 
         fn without(f: Node, fs: List<Node>) → List<Node> {
             match fs {
-                Nil => Nil,
-                Cons(e, _) with (ih) => match is_found(same_node(f, e)) {
+                [] => [],
+                [e, .._] with (ih) => match is_found(same_node(f, e)) {
                     true => ih,
-                    false => Cons(e, ih)
+                    false => [e, ..ih]
                 }
             }
         }
 
         theorem without_are(g: Table<Value>, f: Node, w: Value, fs: List<Node>): NodesAre(g, fs, w) → NodesAre(g, without(f, fs), w) {
             match fs {
-                Nil => |a| a,
-                Cons(e, fs) with (ih) => |a| {
+                [] => λ a => a,
+                [e, ..fs] with (ih) => λ a => {
                     let go: (b: Bool) → NodesAre(g, match b {
                         true => without(f, fs),
-                        false => Cons(e, without(f, fs))
-                    }, w) = |b| match b {
+                        false => [e, ..without(f, fs)]
+                    }, w) := λ b => match b {
                         true => ih(a.snd),
                         false => (a.fst, ih(a.snd))
                     };
@@ -177,16 +177,16 @@ namespace Native {
             }
         }
 
-        theorem has_node_is(g: Table<Value>, f: Node, w: Value, fs: List<Node>): has_node(f, fs) == true → NodesAre(g, fs, w) → NodeIs(g, f, w) {
+        theorem has_node_is(g: Table<Value>, f: Node, w: Value, fs: List<Node>): has_node(f, fs) → NodesAre(g, fs, w) → NodeIs(g, f, w) {
             match fs {
-                Nil => |q, _| impossible_ft(q),
-                Cons(e, fs) with (ih) => |q, a| {
-                    let go: (o: Option<f == e>) → (match is_found(o) {
+                [] => λ q _ => impossible_ft(q),
+                [e, ..fs] with (ih) => λ q a => {
+                    let go: (o: Option<(f = e)>) → (match is_found(o) {
                         true => true,
                         false => has_node(f, fs)
-                    }) == true → NodeIs(g, f, w) = |o| match o {
-                        None => |q| ih(q, a.snd),
-                        Some(r) => |_| carry(|e: Node| NodeIs(g, e, w), e, f, r, a.fst)
+                    }) = true → NodeIs(g, f, w) := λ o => match o {
+                        None => λ q => ih(q, a.snd),
+                        Some(r) => λ _ => carry(λ(e: Node) => NodeIs(g, e, w), e, f, r, a.fst)
                     };
                     go(same_node(f, e), q)
                 }
@@ -195,27 +195,27 @@ namespace Native {
 
         // ## Looking up
         // The number that an operation on these classes is found by.
-        fn key_from(ns: List<Nat>) → Nat {
+        fn key_from(ns: List<ℕ>) → ℕ {
             match ns {
-                Nil => 0,
-                Cons(n, _) with (ih) => n + mul(31, ih)
+                [] => 0,
+                [n, .._] with (ih) => n + mul(31, ih)
             }
         }
 
-        fn key_of(o: Op, ns: List<Nat>) → Nat { mul(7919, key_from(ns)) + op_number(o) }
+        fn key_of(o: Op, ns: List<ℕ>) → ℕ { mul(7919, key_from(ns)) + op_number(o) }
 
         namespace Graph {
-            fn has(p: Property, G: Graph(p), n: Nat, f: Node) → Bool {
-                match Table::get(G.classes, n) {
+            fn has(p: Property, G: Graph(p), n: ℕ, f: Node) → Bool {
+                match G.classes.get(n) {
                     None => false,
                     Some(c) => has_node(f, c.forms)
                 }
             }
 
-            fn first_with(p: Property, G: Graph(p), f: Node, ns: List<Nat>) → Option<Nat> {
+            fn first_with(p: Property, G: Graph(p), f: Node, ns: List<ℕ>) → Option<ℕ> {
                 match ns {
-                    Nil => None,
-                    Cons(n, _) with (ih) => match has(p, G, root(p, G, n), f) {
+                    [] => None,
+                    [n, .._] with (ih) => match has(p, G, root(p, G, n), f) {
                         true => Some(root(p, G, n)),
                         false => ih
                     }
@@ -223,42 +223,42 @@ namespace Native {
             }
 
             // The class that is computed this way, if there is one.
-            fn find(p: Property, G: Graph(p), o: Op, ns: List<Nat>) → Option<Nat> { first_with(p, G, Node::mk(o, ns), Shelf::find(G.shelf)(key_of(o, ns))) }
+            fn find(p: Property, G: Graph(p), o: Op, ns: List<ℕ>) → Option<ℕ> { first_with(p, G, Node::mk(o, ns), G.shelf.find()(key_of(o, ns))) }
         }
 
-        theorem has_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, q: Graph::has(p, G, n, f) == true): Exists<Value>(|w| Pair<Table::get(g, n) == Some(w), NodeIs(g, f, w)>) {
-            let go: (o: Option<Class(p)>) → Table::get(G.classes, n) == o → (match o {
+        theorem has_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: ℕ, f: Node, q: Graph::has(p, G, n, f)): ∃ w: Value, (g.get(n) = Some(w)) × NodeIs(g, f, w) {
+            let go: (o: Option<Class(p)>) → G.classes.get(n) = o → (match o {
                 None => false,
                 Some(c) => has_node(f, c.forms)
-            }) == true → Exists<Value>(|w| Pair<Table::get(g, n) == Some(w), NodeIs(g, f, w)>) = |o| match o {
-                None => |_, q| impossible_ft(q),
-                Some(c) => |r, q| {
-                    let i = h.each(n, c, r);
+            }) = true → ∃ w: Value, (g.get(n) = Some(w)) × NodeIs(g, f, w) := λ o => match o {
+                None => λ _ q => impossible_ft(q),
+                Some(c) => λ r q => {
+                    let i := h.each(n, c, r);
                     ⟨Value::mk(c.ty, i.v), (i.here, has_node_is(g, f, _, c.forms)(q, i.forms))⟩
                 }
             };
-            go(Table::get(G.classes, n), Refl(), q)
+            go(G.classes.get(n), Refl(), q)
         }
 
-        theorem first_with_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), f: Node, m: Nat, ns: List<Nat>): Graph::first_with(p, G, f, ns) == Some(m) → Graph::has(p, G, m, f) == true {
+        theorem first_with_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), f: Node, m: ℕ, ns: List<ℕ>): Graph::first_with(p, G, f, ns) = Some(m) → Graph::has(p, G, m, f) {
             match ns {
-                Nil => |q| Option::none_ne_some(m, q)(_),
-                Cons(n, ns) with (ih) => {
-                    let go: (b: Bool) → Graph::has(p, G, Graph::root(p, G, n), f) == b → (match b {
+                [] => λ q => Option::none_ne_some(m, q)(_),
+                [n, ..ns] with (ih) => {
+                    let go: (b: Bool) → Graph::has(p, G, Graph::root(p, G, n), f) = b → (match b {
                         true => Some(Graph::root(p, G, n)),
                         false => Graph::first_with(p, G, f, ns)
-                    }) == Some(m) → Graph::has(p, G, m, f) == true = |b| match b {
-                        true => |r, q| carry(|n: Nat| Graph::has(p, G, n, f) == true, _, m, Option::some_inj(_, _, q), r),
-                        false => |_, q| ih(q)
+                    }) = Some(m) → Graph::has(p, G, m, f) := λ b => match b {
+                        true => λ r q => carry(λ(n: ℕ) => Graph::has(p, G, n, f), _, m, Option::some_inj(_, _, q), r),
+                        false => λ _ q => ih(q)
                     };
                     go(Graph::has(p, G, Graph::root(p, G, n), f), Refl())
                 }
             }
         }
 
-        theorem find_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op, ns: List<Nat>, n: Nat, q: Graph::find(p, G, o, ns) == Some(n)): Exists<Value>(|w| Pair<Table::get(g, n) == Some(w), NodeIs(g, Node::mk(o, ns), w)>) { has_is(p, g, vals, G, h, n, Node::mk(o, ns), first_with_is(p, g, vals, G, h, Node::mk(o, ns), n, Shelf::find(G.shelf)(key_of(o, ns)))(q)) }
+        theorem find_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op, ns: List<ℕ>, n: ℕ, q: Graph::find(p, G, o, ns) = Some(n)): ∃ w: Value, (g.get(n) = Some(w)) × NodeIs(g, Node::mk(o, ns), w) { has_is(p, g, vals, G, h, n, Node::mk(o, ns), first_with_is(p, g, vals, G, h, Node::mk(o, ns), n, G.shelf.find()(key_of(o, ns)))(q)) }
 
         // One operation on the same classes gives one value.
-        theorem node_once(g: Table<Value>, f: Node, v, w: Value, a: NodeIs(g, f, v), b: NodeIs(g, f, w)): v == w { node_gives(g, f.op, f.args, v, a, b.vs, b.args).trans(b.is.symm) }
+        theorem node_once(g: Table<Value>, f: Node, v, w: Value, a: NodeIs(g, f, v), b: NodeIs(g, f, w)): v = w { node_gives(g, f.op, f.args, v, a, b.vs, b.args).trans(b.is.symm) }
     }
 }

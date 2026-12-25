@@ -77,7 +77,7 @@ instance DecidableEq<NptControls> {
 
 // The second page table.
 inductive NestedPaging {
-    ept(root: Nat, controls: EptControls),
+    ept(root: ℕ, controls: EptControls),
     npt(cr3: Bits(64), controls: NptControls)
 }
 
@@ -98,11 +98,11 @@ instance DecidableEq<NestedPaging> {
 // One use of a guest-physical page: by whom, through which linear page, and whether for code.
 record GuestUse {
     asid: Bits(32),
-    eptRoot: Option<Nat>,
+    eptRoot: Option<ℕ>,
     pcid: Bits(12),
-    linear: Option<Nat>,
+    linear: Option<ℕ>,
     code: Bool,
-    frame: Nat
+    frame: ℕ
 }
 
 namespace GuestUse {
@@ -116,8 +116,8 @@ instance DecidableEq<GuestUse> {
 // The page that stands for a guest's interrupt controller, by its number before or after the
 // second table. SDM 3C 32.4, APM 2 15.29.3.
 inductive ApicPage {
-    guest(frame, backing: Nat),
-    host(frame: Nat)
+    guest(frame, backing: ℕ),
+    host(frame: ℕ)
 }
 
 namespace ApicPage {
@@ -142,7 +142,7 @@ record GuestSpace {
     // The top entries of PAE paging as last loaded, under EPT.
     pdptes: List<Bits(64)>,
     // How many pages may still be logged as dirty, counted at entry, if they are logged.
-    logRoom: Option<Nat>,
+    logRoom: Option<ℕ>,
     // The use that the second table refused, until the exit is over.
     refused: Option<GuestUse>,
     apicPage: Option<ApicPage>,
@@ -159,5 +159,5 @@ instance DecidableEq<GuestSpace> {
 }
 
 namespace GuestSpace {
-    fn blank → GuestSpace { GuestSpace(asid = bv(0, 32), nested = None, host = HostPaging(lma = false, la57 = false, pae = false, pse = false, nxe = false, cd = false, pat = bv(0, 64)), pdptes = Nil, logRoom = None, refused = None, apicPage = None, sharesMisses = false) }
+    fn blank → GuestSpace { GuestSpace(asid = bv(0, 32), nested = None, host = HostPaging(lma = false, la57 = false, pae = false, pse = false, nxe = false, cd = false, pat = bv(0, 64)), pdptes = [], logRoom = None, refused = None, apicPage = None, sharesMisses = false) }
 }

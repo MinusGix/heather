@@ -15,15 +15,15 @@ struct RunsAs<M>(io: LinuxIo<M>, tr: Trace<BitVec(64)>(Events::linux()), state: 
     holds: CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), tr, state)
 }
 
-fn Sim<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { λ state => (tr: Trace<BitVec(64)>(Events::linux())) → IsTrace(Events::linux(), t, tr) → Trace::LinuxValid(tr) → RunsAs<M>(io, tr, state) }
+fn Sim<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { λ state => (tr: Trace<BitVec(64)>(Events::linux())) → IsTrace(Events::linux(), t, tr) → tr.LinuxValid() → RunsAs<M>(io, tr, state) }
 
 // `Sim` is refinement of the tree, as a system, by the machine's claims.
-theorem sim_refines<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: Sim(io, t, state)): CallSystem::Refines(Events::linux(), CallSystem::tree<BitVec(64)>(Events::linux()), CallSystem::linux_claims(io), λ tr => Trace::LinuxValid(tr), t, state) { λ tr holds valid => sim(tr, CallSystem::tree_is_trace(Events::linux(), tr, t, holds), valid).holds }
+theorem sim_refines<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: Sim(io, t, state)): CallSystem::Refines(Events::linux(), CallSystem::tree<BitVec(64)>(Events::linux()), CallSystem::linux_claims(io), λ tr => tr.LinuxValid(), t, state) { λ tr holds valid => sim(tr, CallSystem::tree_is_trace(Events::linux(), tr, t, holds), valid).holds }
 
-theorem refines_sim<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state: MachineState<M>, refines: CallSystem::Refines(Events::linux(), CallSystem::tree<BitVec(64)>(Events::linux()), CallSystem::linux_claims(io), λ tr => Trace::LinuxValid(tr), t, state)): Sim(io, t, state) { λ tr it valid => RunsAs::mk(refines(tr, IsTrace::holds(Events::linux(), t, tr, it), valid)) }
+theorem refines_sim<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state: MachineState<M>, refines: CallSystem::Refines(Events::linux(), CallSystem::tree<BitVec(64)>(Events::linux()), CallSystem::linux_claims(io), λ tr => tr.LinuxValid(), t, state)): Sim(io, t, state) { λ tr it valid => RunsAs::mk(refines(tr, IsTrace::holds(Events::linux(), t, tr, it), valid)) }
 
 // A program meets its spec at every fuel.
-fn SimProgram<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { λ state => (n: Nat) → Sim(io, p.at(n), state) }
+fn SimProgram<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux())) → MachineState<M> → Sort { λ state => (n: ℕ) → Sim(io, p.at(n), state) }
 
 // ---------------------------------------------------------------------------
 // Steps before a claim are part of it.
@@ -58,27 +58,27 @@ theorem call_pending<A, R>(E: Events, sys: CallSystem<A, R>(E), c: E.Cmd, state,
 
 theorem call_answer<A, R>(E: Events, sys: CallSystem<A, R>(E), c: E.Cmd, a: E.Resp(c), rest: Trace<R>(E), state, at: A, steps: Star(sys.silent, state, at), stop: sys.stop(at), answered: sys.answered(at, c, a, CallSystem::Holds(E, sys, rest))): CallSystem::Holds(E, sys, TAns(c, a, rest), state) { ⟨at, steps, stop, answered⟩ }
 
-theorem linux_pending<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c)): RunsAs<M>(io, @TCall(BitVec(64), Events::linux(), c), state) { RunsAs::mk(call_pending(Events::linux(), CallSystem::linux_claims(io), c, state, at, steps, syscall, requests)) }
+theorem linux_pending<M>(io: LinuxIo<M>, c: LinuxCmd<ℕ>, state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c)): RunsAs<M>(io, @TCall(BitVec(64), Events::linux(), c), state) { RunsAs::mk(call_pending(Events::linux(), CallSystem::linux_claims(io), c, state, at, steps, syscall, requests)) }
 
-theorem sim_vis_trace<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd::Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a))), tr: Trace<BitVec(64)>(Events::linux()), w: VisTrace<BitVec(64)>(Events::linux(), c, tr, λ a rest => IsTrace(Events::linux(), k(a), rest)), valid: Trace::LinuxValid(tr)): RunsAs<M>(io, tr, state) {
+theorem sim_vis_trace<M>(io: LinuxIo<M>, c: LinuxCmd<ℕ>, k: c.Resp() → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: c.Resp()) → c.Answers(a) → LinuxResumes(io, at, c, a, Sim(io, k(a))), tr: Trace<BitVec(64)>(Events::linux()), w: VisTrace<BitVec(64)>(Events::linux(), c, tr, λ a rest => IsTrace(Events::linux(), k(a), rest)), valid: tr.LinuxValid()): RunsAs<M>(io, tr, state) {
     match w {
         Prefix(e) => tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), @RunsAs::mk(M, io, @TEnd(BitVec(64), Events::linux()), state, Triv)),
         TracePending(e) => tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), linux_pending(io, c, state, at, steps, syscall, requests)),
         Answered(a, rest, e, sub) => {
-            let moved: And<LinuxCmd::Answers(c, a), Trace::LinuxValid(rest)> = tree_subst(e, λ y _ => Trace::LinuxValid(y), valid);
+            let moved: c.Answers(a) ∧ rest.LinuxValid() := tree_subst(e, λ y _ => y.LinuxValid(), valid);
             tree_subst(tree_flip(e), λ y _ => RunsAs<M>(io, y, state), @RunsAs::mk(M, io, @TAns(BitVec(64), Events::linux(), c, a, rest), state, call_answer(Events::linux(), CallSystem::linux_claims(io), c, a, rest, state, at, steps, syscall, LinuxAnswered::mk(requests, moved.left, linux_resumes_mono(io, at, c, a, Sim(io, k(a)), CallSystem::Holds(Events::linux(), CallSystem::linux_claims(io), rest), λ resumed sim => sim(rest, sub, moved.right).holds, answers(a, moved.left))))))
         },
     }
 }
 
-theorem sim_vis<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd::Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a)))): Sim<M>(io, Vis(c, k), state) { λ tr w valid => sim_vis_trace(io, c, k, state, at, steps, syscall, requests, answers, tr, w, valid) }
+theorem sim_vis<M>(io: LinuxIo<M>, c: LinuxCmd<ℕ>, k: c.Resp() → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: c.Resp()) → c.Answers(a) → LinuxResumes(io, at, c, a, Sim(io, k(a)))): Sim<M>(io, Vis(c, k), state) { λ tr w valid => sim_vis_trace(io, c, k, state, at, steps, syscall, requests, answers, tr, w, valid) }
 
 // What `Sim` asks of the tree's next move: the exit, the call, or nothing at
 // a cut. This is what a program logic evaluates.
 fn SimNext<M>(io: LinuxIo<M>, n: TreeNext<BitVec(64)>(Events::linux())) → MachineState<M> → Sort {
     match n {
-        Exits(status) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), LinuxExits(at, status)>>),
-        Calls(c, k) => λ state => Exists<MachineState<M>>(λ at => And<LinuxSteps(io, state, at), And<LinuxSyscallAt(io, at), And<LinuxRequests<M>(io, at, c), ((a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, Sim(io, k(a))))>>>),
+        Exits(status) => λ state => ∃ at: MachineState<M>, LinuxSteps(io, state, at) ∧ LinuxSyscallAt(io, at) ∧ LinuxExits(at, status),
+        Calls(c, k) => λ state => ∃ at: MachineState<M>, LinuxSteps(io, state, at) ∧ LinuxSyscallAt(io, at) ∧ LinuxRequests<M>(io, at, c) ∧ ((a: c.Resp()) → c.Answers(a) → LinuxResumes(io, at, c, a, Sim(io, k(a)))),
         Stops => λ state => Unit,
     }
 }
@@ -102,7 +102,7 @@ theorem sim_of_below<M>(io: LinuxIo<M>, t, u: ITree<BitVec(64)>(Events::linux())
 theorem sim_of_same<M>(io: LinuxIo<M>, t, u: ITree<BitVec(64)>(Events::linux()), same: ITree::Same(Events::linux(), t, u), state: MachineState<M>, sim: Sim(io, u, state)): Sim(io, t, state) { sim_of_traces(io, t, u, λ tr it => IsTrace::of_same(Events::linux(), t, u, tr, same, it), state, sim) }
 
 // A program's claim covers every trace it produces, at whatever fuel.
-theorem Program::sim_produces<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: SimProgram(io, p, state), tr: Trace<BitVec(64)>(Events::linux()), produces: Program::Produces(Events::linux(), p, tr), valid: Trace::LinuxValid(tr)): RunsAs<M>(io, tr, state) { sim(produces.n, tr, produces.h, valid) }
+theorem Program::sim_produces<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux()), state: MachineState<M>, sim: SimProgram(io, p, state), tr: Trace<BitVec(64)>(Events::linux()), produces: Program::Produces(Events::linux(), p, tr), valid: tr.LinuxValid()): RunsAs<M>(io, tr, state) { sim(produces.n, tr, produces.h, valid) }
 
 // …so it passes to a program that refines it.
 theorem Program::sim_refines<M>(io: LinuxIo<M>, p, q: Program<BitVec(64)>(Events::linux()), refines: Program::Refines(Events::linux(), p, q), state: MachineState<M>, sim: SimProgram(io, q, state)): SimProgram(io, p, state) { λ n tr it valid => Program::sim_produces(io, q, state, sim, tr, refines(tr, Converges::mk(n, it)), valid) }

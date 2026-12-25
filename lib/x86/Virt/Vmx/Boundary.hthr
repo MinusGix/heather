@@ -46,7 +46,7 @@ import x86::Virt::Vmx::Timer;
 namespace Virt {
     // An event that stands for an instruction returns to `next`.
     fn deliverSoftware(e: Interrupt, next: Bits(64)) → Sem(Unit) {
-        <- Sem::modifyRegs(|r| r with { rip = next, interruptShadow = InterruptShadow::none });
+        <- Sem::modifyRegs(λ r => r with { rip = next, interruptShadow = InterruptShadow::none });
         Breakpoint::watchingAccesses(Choice::debugTrapsInexact, Delivery::enter(e))
     }
 }
@@ -54,35 +54,35 @@ namespace Virt {
 namespace VmxGuest {
     // Vectors above 20 are benign, and so is 20 where #VE does not exist (SDM 3C 29.6.1.1), which a
     // hypervisor may hide. Vector 21 may be contributory.
-    fn injectedClass(vector: Nat) → Sem(ExceptionClass) {
-        let used = blt(vector, 20) || (beq(vector, 20) && VmxSupport::hasField((<- Sem::cpu).vmx, Vmcs::eptpIndex));
+    fn injectedClass(vector: ℕ) → Sem(ExceptionClass) {
+        let used := blt(vector, 20) || (beq(vector, 20) && (<- Sem::cpu).vmx.hasField(Vmcs::eptpIndex));
         let counts <- Sem::showsIf(Choice::injectedControlFaultCounts, beq(vector, 21));
-        let hidden <- Sem::anyBoolIf(beq(vector, 20) && CpuModel::has((<- Sem::cpu), Feature::hypervisor));
+        let hidden <- Sem::anyBoolIf(beq(vector, 20) && (<- Sem::cpu).has(Feature::hypervisor));
         Sem::pure(if used || counts || hidden { ExceptionClass::ofVector(vector) } else { ExceptionClass::benign })
     }
 
     fn injectException(event: EventWord) → Sem(Unit) {
-        let exceptionClass <- injectedClass(Bits::toNat(EventWord::vector(event)));
-        Delivery::run(Interrupt::injected(Injected(kind = InjectedKind::exception, vector = EventWord::vector(event), errorCode = EventWord::errorCode(event), exceptionClass = exceptionClass)))
+        let exceptionClass <- injectedClass(event.vector().toNat());
+        Delivery::run(Interrupt::injected(Injected(kind = InjectedKind::exception, vector = event.vector(), errorCode = event.errorCode(), exceptionClass = exceptionClass)))
     }
 
     fn injectExternal(g: VmxGuest, vector: Bits(8)) → Sem(Unit) {
         if ! Regs::notifiedBy((<- Sem::regs), Interrupt::external(vector)) { Delivery::run(Interrupt::external(vector)) } else {
-            <- Sem::persist(|r| r with { interruptShadow = InterruptShadow::none });
-            UserDelivery::process(if Vmcs::inState(g.vmcs, ActivityState::halted) { Some(Stop::halted) } else { None })
+            <- Sem::persist(λ r => r with { interruptShadow = InterruptShadow::none });
+            UserDelivery::process(if g.vmcs.inState(ActivityState::halted) { Some(Stop::halted) } else { None })
         }
     }
 
     fn injectNmi(g: VmxGuest) → Sem(Unit) {
-        let virtual = Vmcs::has(g.vmcs, VmxControl::virtualNmis);
-        let blocks = virtual || (<- Sem::showsIf(Choice::injectedNmiBlocks, ! (virtual || (<- Sem::regs).cr4.fred)));
+        let virtual := g.vmcs.has(VmxControl::virtualNmis);
+        let blocks := virtual || (<- Sem::showsIf(Choice::injectedNmiBlocks, ! (virtual || (<- Sem::regs).cr4.fred)));
         Delivery::run(if blocks { Interrupt::nmi(bv(0, 16)) } else { Interrupt::injected(Injected(kind = InjectedKind::nmi, vector = VectorOf::nmi, errorCode = None, exceptionClass = ExceptionClass::benign)) })
     }
 
     // IOPL is not checked.
     fn injectInt(vector: Bits(8), next: Bits(64)) → Sem(Unit) {
         <- Sem::notifyHost(GuestNotice::delivering(Interrupt::software(SoftwareKind::interrupt, vector), next));
-        <- Sem::modifyRegs(|s| s with { rip = next, interruptShadow = InterruptShadow::none });
+        <- Sem::modifyRegs(λ s => s with { rip = next, interruptShadow = InterruptShadow::none });
         Breakpoint::watchingAccesses(Choice::debugTrapsInexact, {
             if ! (<- Vme::takes(vector)) { Delivery::enter(Interrupt::software(SoftwareKind::interrupt, vector)) } else {
                 <- Vme::deliver(vector);
@@ -92,18 +92,18 @@ namespace VmxGuest {
     }
 
     fn inject(g: VmxGuest) → Sem(Unit) {
-        let event = Vmcs::injected(g.vmcs);
-        let vector = EventWord::vector(event);
+        let event := g.vmcs.injected();
+        let vector := event.vector();
         let r <- Sem::regs;
-        let next = Size32Up::wrap(Regs::addressWidth(r), r.rip + Vmcs::get(g.vmcs, Vmcs::injectedLength));
-        let extra: InjectedData = InjectedData(data = Vmcs::get(g.vmcs, Vmcs::injectedData), nestedException = EventWord::nestedException(event));
-        <- VmxGuest::persistGuest(g with { injecting = false });
-        <- VmxGuest::mayDropNoted(g with { injecting = false });
-        <- Virt::persistVirt(|v| v with { injected = Some(extra) });
-        match EventWord::kind(event) {
-            external => injectExternal(g, vector),
+        let next := Regs::addressWidth(r).wrap(r.rip + g.vmcs.get(Vmcs::injectedLength));
+        let extra: InjectedData := InjectedData(data = g.vmcs.get(Vmcs::injectedData), nestedException = event.nestedException());
+        <- (g with { injecting = false }).persistGuest();
+        <- (g with { injecting = false }).mayDropNoted();
+        <- Virt::persistVirt(λ v => v with { injected = Some(extra) });
+        match event.kind() {
+            external => g.injectExternal(vector),
             reserved => Sem::stuck(Unmodelled::system),
-            nmi => injectNmi(g),
+            nmi => g.injectNmi(),
             hardwareException => injectException(event),
             softwareInterrupt => injectInt(vector, next),
             privilegedException => Virt::deliverSoftware(Interrupt::injected(Injected(kind = InjectedKind::int1, vector = vector, errorCode = None, exceptionClass = ExceptionClass::benign)), next),
@@ -115,58 +115,58 @@ namespace VmxGuest {
     // Most urgent first. The exits for a bus lock and for the TPR threshold are not ranked.
     fn exitIfDue(g: VmxGuest) → Sem(Unit) {
         let r <- Sem::regs;
-        let exitFor: Nat → Sem(Unit) = |code| Virt::vmExit(VmExit::vmx(VmxExit::plain(code)));
-        let interruptFor: Nat → Sem(Unit) = |code| {
+        let exitFor: ℕ → Sem(Unit) := λ code => Virt::vmExit(VmExit::vmx(VmxExit::plain(code)));
+        let interruptFor: ℕ → Sem(Unit) := λ code => {
             <- Delivery::afterHiddenExit;
             exitFor(code)
         };
-        <- Sem::when(Option::isSome(g.deepWait), { VmxGuest::persistGuest((<- VmxGuest::awoken(g))) });
-        <- Sem::when(g.lockExit && Option::any(|x| beq(x.code, VmxExit::tprThreshold), g.trapExit), Sem::maybe(exitFor(VmxExit::busLock)));
-        <- Sem::forM(|x| Virt::vmExit(VmExit::vmx(x)), List::ofOption(g.trapExit));
+        <- Sem::when(g.deepWait.isSome(), { (<- g.awoken()).persistGuest() });
+        <- Sem::when(g.lockExit && Option::any(λ x => beq(x.code, VmxExit::tprThreshold), g.trapExit), exitFor(VmxExit::busLock).maybe());
+        <- Sem::forM(λ x => Virt::vmExit(VmExit::vmx(x)), List::ofOption(g.trapExit));
         <- Sem::when(g.lockExit, exitFor(VmxExit::busLock));
         <- Sem::when(g.mtfExit, exitFor(VmxExit::monitorTrap));
-        <- Sem::raiseIf(VmxGuest::trapDue(g, r), Exception::debug(if g.stepTrap { DebugCause::singleStep } else { DebugCause::memory }));
-        <- Sem::when((<- VmxGuest::timesOut(g.timeout)), { Virt::vmExit(VmExit::vmx((<- VmxGuest::timeoutExit(g, Virt::ExitContext_start(ActivityState::active))))) });
-        <- Sem::when((<- VmxGuest::expired(g)), interruptFor(VmxExit::preemption));
-        <- Sem::when(VmxGuest::nmiWindowOpen(g, r), interruptFor(VmxExit::nmiWindow));
-        <- Sem::when((! g.delaysExits) && beq(r.interruptShadow, InterruptShadow::sti) && VmxGuest::awaitsNmiWindow(g, r), Sem::maybe(interruptFor(VmxExit::nmiWindow)));
-        Sem::when(VmxGuest::takesInterruptWindow(g, r) && (! g.recognized), interruptFor(VmxExit::interruptWindow))
+        <- Sem::raiseIf(g.trapDue(r), Exception::debug(if g.stepTrap { DebugCause::singleStep } else { DebugCause::memory }));
+        <- Sem::when((<- VmxGuest::timesOut(g.timeout)), { Virt::vmExit(VmExit::vmx((<- g.timeoutExit(Virt::ExitContext_start(ActivityState::active))))) });
+        <- Sem::when((<- g.expired()), interruptFor(VmxExit::preemption));
+        <- Sem::when(g.nmiWindowOpen(r), interruptFor(VmxExit::nmiWindow));
+        <- Sem::when((! g.delaysExits) && beq(r.interruptShadow, InterruptShadow::sti) && g.awaitsNmiWindow(r), interruptFor(VmxExit::nmiWindow).maybe());
+        Sem::when(g.takesInterruptWindow(r) && (! g.recognized), interruptFor(VmxExit::interruptWindow))
     }
 
     // Beyond SDM 3C 32.2.3, EOI and the word above it may be cleared, and the next request is
     // usually seen at once.
     fn endNotification(g: VmxGuest) → Sem(VmxGuest) {
-        <- Sem::forM(|x| Sem::maySkip(VirtualApic::write(VmxGuest::apic(g), x, bv(0, 32))), [VirtualApic::eoi, VirtualApic::eoi + 4]);
-        let ended <- VmxGuest::endService(g);
-        Sem::pure(if (<- Sem::shows(Choice::notificationHidesRequest)) { ended } else { VmxGuest::evaluate(ended) })
+        <- Sem::forM(λ x => g.apic().write(x, bv(0, 32)).maySkip(), [VirtualApic::eoi, VirtualApic::eoi + 4]);
+        let ended <- g.endService();
+        Sem::pure(if (<- Sem::shows(Choice::notificationHidesRequest)) { ended } else { ended.evaluate() })
     }
 
     // A notification of user interrupts is ended at once. SDM 3C 32.2.2 and 32.2.3.
     fn deliverVirtual(g: VmxGuest, stopped: Option<Stop>) → Sem(Unit) {
-        let e = Interrupt::external(VmxGuest::rvi(g));
+        let e := Interrupt::external(g.rvi());
         <- Delivery::afterHiddenExit;
-        let next <- VmxGuest::changingApic(g, VmxGuest::takeRequested(g));
+        let next <- g.changingApic(g.takeRequested());
         if Regs::notifiedBy((<- Sem::regs), e) {
-            <- VmxGuest::persistGuest((<- VmxGuest::changingApic(next, endNotification(next))));
+            <- (<- next.changingApic(next.endNotification())).persistGuest();
             UserDelivery::process(stopped)
         } else {
-            <- VmxGuest::persistGuest(next);
+            <- next.persistGuest();
             Delivery::run(e)
         }
     }
 
-    fn finishWrite(g: VmxGuest, offset: Nat) → Sem(Unit) {
-        let next = g with { apicWrite = None };
-        <- VmxGuest::setGuest((<- VmxGuest::changingApic(next, VmxGuest::emulateWrite(next, offset))));
+    fn finishWrite(g: VmxGuest, offset: ℕ) → Sem(Unit) {
+        let next := g with { apicWrite = None };
+        <- (<- next.changingApic(next.emulateWrite(offset))).setGuest();
         Virt::resume(ActivityState::active)
     }
 
     fn boundary(g: VmxGuest, stopped: Option<Stop>, otherwise: Sem(Unit)) → Sem(Unit) {
-        if g.injecting { VmxGuest::throughApic(g, VmxGuest::Operation::other, inject(g)) } else {
-            let due = VmxGuest::takesInterruptWindow(g, (<- Sem::regs));
-            <- Sem::forM(finishWrite(g), List::ofOption(g.apicWrite));
-            <- exitIfDue(g);
-            if due { VmxGuest::throughApic(g, VmxGuest::Operation::other, deliverVirtual(g with { deepWait = None }, stopped)) } else { otherwise }
+        if g.injecting { g.throughApic(VmxGuest::Operation::other, g.inject()) } else {
+            let due := g.takesInterruptWindow((<- Sem::regs));
+            <- Sem::forM(g.finishWrite(), List::ofOption(g.apicWrite));
+            <- g.exitIfDue();
+            if due { g.throughApic(VmxGuest::Operation::other, (g with { deepWait = None }).deliverVirtual(stopped)) } else { otherwise }
         }
     }
 }

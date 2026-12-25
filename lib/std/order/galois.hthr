@@ -48,7 +48,7 @@ theorem Galois::meaning_sound<A: Preorder, B: Preorder>(
     { x: A },
     start: x <= u(b),
     n: ℕ,
-): Nat::iterate(n, f, x) <= u(b)
+): n.iterate(f, x) <= u(b)
 {
     Monotone::iterate_le(mono, start, A.le_trans(covers(b), meaning(step(b), b, stable)), n)
 }
@@ -67,7 +67,7 @@ theorem Galois::analysis_sound<A: Preorder, B: Preorder>(
     { x: A },
     start: l(x) <= b,
     n: ℕ,
-): l(Nat::iterate(n, f, x)) <= b
+): l(n.iterate(f, x)) <= b
 {
-    g(Nat::iterate(n, f, x), b).mpr(Galois::meaning_sound(Galois::upper_mono(g), mono, λ b => g(f(u(b)), step(b)).mp(covers(b)), stable, g(x, b).mp(start), n))
+    g(n.iterate(f, x), b).mpr(Galois::meaning_sound(Galois::upper_mono(g), mono, λ b => g(f(u(b)), step(b)).mp(covers(b)), stable, g(x, b).mp(start), n))
 }

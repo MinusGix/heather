@@ -45,22 +45,22 @@ import x86::Decode::GeneralField::{ GeneralField::exchanged, GeneralField::farCo
 
 namespace OneByte {
     fn row0x → List<Line> {
-        [Line::ops(0x00, 2, Nil, { // ADD
+        [Line::ops(0x00, 2, [], { // ADD
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwOperands(Field::regSource))), FlagEffect::set)))
-        }), Line::ops(0x02, 2, Nil, { // ADD
+        }), Line::ops(0x02, 2, [], { // ADD
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, (<- DecodeM::opSizeOrByte), Ndd::inPlace(RmwOperands::reg((<- Field::reg), (<- Field::rmSource))), FlagEffect::set)))
-        }), Line::ops(0x04, 2, Nil, { // ADD
+        }), Line::ops(0x04, 2, [], { // ADD
             let sz <- DecodeM::opSizeOrByte;
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::imm((<- Field::imm(sz))))), FlagEffect::set)))
         }), Line::op(0x06, [When::not64], { // PUSH
             DecodeM::pure(Instr::segment(SegmentInstr::pushSeg((<- DecodeM::stackOpSize), Seg::es)))
         }), Line::op(0x07, [When::not64], { // POP
             DecodeM::pure(Instr::segment(SegmentInstr::popSeg((<- DecodeM::stackOpSize), LoadableSeg::es)))
-        }), Line::ops(0x08, 2, Nil, { // OR
+        }), Line::ops(0x08, 2, [], { // OR
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwOperands(Field::regSource))), FlagEffect::set)))
-        }), Line::ops(0x0A, 2, Nil, { // OR
+        }), Line::ops(0x0A, 2, [], { // OR
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, (<- DecodeM::opSizeOrByte), Ndd::inPlace(RmwOperands::reg((<- Field::reg), (<- Field::rmSource))), FlagEffect::set)))
-        }), Line::ops(0x0C, 2, Nil, { // OR
+        }), Line::ops(0x0C, 2, [], { // OR
             let sz <- DecodeM::opSizeOrByte;
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::imm((<- Field::imm(sz))))), FlagEffect::set)))
         }), Line::op(0x0E, [When::not64], { // PUSH
@@ -69,22 +69,22 @@ namespace OneByte {
     }
 
     fn row1x → List<Line> {
-        [Line::ops(0x10, 2, Nil, { // ADC
+        [Line::ops(0x10, 2, [], { // ADC
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwOperands(Field::regSource))))))
-        }), Line::ops(0x12, 2, Nil, { // ADC
+        }), Line::ops(0x12, 2, [], { // ADC
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, (<- DecodeM::opSizeOrByte), Ndd::inPlace(RmwOperands::reg((<- Field::reg), (<- Field::rmSource))))))
-        }), Line::ops(0x14, 2, Nil, { // ADC
+        }), Line::ops(0x14, 2, [], { // ADC
             let sz <- DecodeM::opSizeOrByte;
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::imm((<- Field::imm(sz))))))))
         }), Line::op(0x16, [When::not64], { // PUSH
             DecodeM::pure(Instr::segment(SegmentInstr::pushSeg((<- DecodeM::stackOpSize), Seg::ss)))
         }), Line::op(0x17, [When::not64], { // POP
             DecodeM::pure(Instr::segment(SegmentInstr::popSeg((<- DecodeM::stackOpSize), LoadableSeg::ss)))
-        }), Line::ops(0x18, 2, Nil, { // SBB
+        }), Line::ops(0x18, 2, [], { // SBB
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwOperands(Field::regSource))))))
-        }), Line::ops(0x1A, 2, Nil, { // SBB
+        }), Line::ops(0x1A, 2, [], { // SBB
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, (<- DecodeM::opSizeOrByte), Ndd::inPlace(RmwOperands::reg((<- Field::reg), (<- Field::rmSource))))))
-        }), Line::ops(0x1C, 2, Nil, { // SBB
+        }), Line::ops(0x1C, 2, [], { // SBB
             let sz <- DecodeM::opSizeOrByte;
             DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::imm((<- Field::imm(sz))))))))
         }), Line::op(0x1E, [When::not64], { // PUSH
@@ -97,18 +97,18 @@ namespace OneByte {
     // DAA
     // DAS
     fn row2x → List<Line> {
-        [Line::ops(0x20, 2, Nil, { // AND
+        [Line::ops(0x20, 2, [], { // AND
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwOperands(Field::regSource))), FlagEffect::set)))
-        }), Line::ops(0x22, 2, Nil, { // AND
+        }), Line::ops(0x22, 2, [], { // AND
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, (<- DecodeM::opSizeOrByte), Ndd::inPlace(RmwOperands::reg((<- Field::reg), (<- Field::rmSource))), FlagEffect::set)))
-        }), Line::ops(0x24, 2, Nil, { // AND
+        }), Line::ops(0x24, 2, [], { // AND
             let sz <- DecodeM::opSizeOrByte;
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::imm((<- Field::imm(sz))))), FlagEffect::set)))
-        }), Line::op(0x27, [When::not64], DecodeM::pure(Instr::arithmetic(Arithmetic::decimalAdjust(Adjusted::sum)))), Line::ops(0x28, 2, Nil, { // SUB
+        }), Line::op(0x27, [When::not64], DecodeM::pure(Instr::arithmetic(Arithmetic::decimalAdjust(Adjusted::sum)))), Line::ops(0x28, 2, [], { // SUB
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwOperands(Field::regSource))), FlagEffect::set)))
-        }), Line::ops(0x2A, 2, Nil, { // SUB
+        }), Line::ops(0x2A, 2, [], { // SUB
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, (<- DecodeM::opSizeOrByte), Ndd::inPlace(RmwOperands::reg((<- Field::reg), (<- Field::rmSource))), FlagEffect::set)))
-        }), Line::ops(0x2C, 2, Nil, { // SUB
+        }), Line::ops(0x2C, 2, [], { // SUB
             let sz <- DecodeM::opSizeOrByte;
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::imm((<- Field::imm(sz))))), FlagEffect::set)))
         }), Line::op(0x2F, [When::not64], DecodeM::pure(Instr::arithmetic(Arithmetic::decimalAdjust(Adjusted::difference))))]
@@ -117,18 +117,18 @@ namespace OneByte {
     // AAA
     // AAS
     fn row3x → List<Line> {
-        [Line::ops(0x30, 2, Nil, { // XOR
+        [Line::ops(0x30, 2, [], { // XOR
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwOperands(Field::regSource))), FlagEffect::set)))
-        }), Line::ops(0x32, 2, Nil, { // XOR
+        }), Line::ops(0x32, 2, [], { // XOR
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, (<- DecodeM::opSizeOrByte), Ndd::inPlace(RmwOperands::reg((<- Field::reg), (<- Field::rmSource))), FlagEffect::set)))
-        }), Line::ops(0x34, 2, Nil, { // XOR
+        }), Line::ops(0x34, 2, [], { // XOR
             let sz <- DecodeM::opSizeOrByte;
             DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::imm((<- Field::imm(sz))))), FlagEffect::set)))
-        }), Line::op(0x37, [When::not64], DecodeM::pure(Instr::arithmetic(Arithmetic::asciiAdjust(Adjusted::sum)))), Line::ops(0x38, 2, Nil, { // CMP
+        }), Line::op(0x37, [When::not64], DecodeM::pure(Instr::arithmetic(Arithmetic::asciiAdjust(Adjusted::sum)))), Line::ops(0x38, 2, [], { // CMP
             DecodeM::pure(Instr::arithmetic(Arithmetic::cmp((<- DecodeM::opSizeOrByte), (<- Field::rmOperands(Field::regSource)))))
-        }), Line::ops(0x3A, 2, Nil, { // CMP
+        }), Line::ops(0x3A, 2, [], { // CMP
             DecodeM::pure(Instr::arithmetic(Arithmetic::cmp((<- DecodeM::opSizeOrByte), TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))))
-        }), Line::ops(0x3C, 2, Nil, { // CMP
+        }), Line::ops(0x3C, 2, [], { // CMP
             let sz <- DecodeM::opSizeOrByte;
             DecodeM::pure(Instr::arithmetic(Arithmetic::cmp(sz, TwoOperands::reg(Reg::low(_, Gpr::rax), RegMemImm::imm((<- Field::imm(sz)))))))
         }), Line::op(0x3F, [When::not64], DecodeM::pure(Instr::arithmetic(Arithmetic::asciiAdjust(Adjusted::difference))))]
@@ -136,16 +136,16 @@ namespace OneByte {
 
     fn row4x → List<Line> {
         [Line::ops(0x40, 8, [When::not64], { // INC
-            DecodeM::pure(Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace(RmwDest::reg((<- Field::opcodeReg))), FlagEffect::set)))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, (<- DecodeM::opSize).size(), Ndd::inPlace(RmwDest::reg((<- Field::opcodeReg))), FlagEffect::set)))
         }), Line::ops(0x48, 8, [When::not64], { // DEC
-            DecodeM::pure(Instr::arithmetic(Arithmetic::unary(UnaryOp::dec, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace(RmwDest::reg((<- Field::opcodeReg))), FlagEffect::set)))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::unary(UnaryOp::dec, (<- DecodeM::opSize).size(), Ndd::inPlace(RmwDest::reg((<- Field::opcodeReg))), FlagEffect::set)))
         })]
     }
 
     fn row5x → List<Line> {
-        [Line::ops(0x50, 8, Nil, { // PUSH
+        [Line::ops(0x50, 8, [], { // PUSH
             DecodeM::pure(Instr::stack(StackInstr::push((<- DecodeM::stackOpSize), RegMemImm::reg((<- Field::opcodeReg)))))
-        }), Line::ops(0x58, 8, Nil, { // POP
+        }), Line::ops(0x58, 8, [], { // POP
             DecodeM::pure(Instr::stack(StackInstr::pop((<- DecodeM::stackOpSize), RegMem::reg((<- Field::opcodeReg)))))
         })]
     }
@@ -172,27 +172,27 @@ namespace OneByte {
             DecodeM::pure(Instr::move(Move::extend(Sign::signed, (<- DecodeM::opSize), (<- Field::regGpr), Size32Down::b32, (<- Field::rm))))
         }), Line::op(0x63, [When::not64], { // ARPL
             DecodeM::pure(Instr::segment(SegmentInstr::arpl((<- Field::rm), (<- Field::regGpr))))
-        }), Line::op(0x68, Nil, { // PUSH
+        }), Line::op(0x68, [], { // PUSH
             let sz <- DecodeM::stackOpSize;
-            DecodeM::pure(Instr::stack(StackInstr::push(sz, RegMemImm::imm((<- Field::imm(Size16Up::size(sz)))))))
-        }), Line::op(0x69, Nil, { // IMUL
+            DecodeM::pure(Instr::stack(StackInstr::push(sz, RegMemImm::imm((<- Field::imm(sz.size()))))))
+        }), Line::op(0x69, [], { // IMUL
             let sz <- DecodeM::opSize;
-            DecodeM::pure(Instr::arithmetic(Arithmetic::imulImm(sz, (<- Field::regGpr), (<- Field::rm), (<- Field::imm(Size16Up::size(sz))), FlagEffect::set)))
-        }), Line::op(0x6A, Nil, { // PUSH
+            DecodeM::pure(Instr::arithmetic(Arithmetic::imulImm(sz, (<- Field::regGpr), (<- Field::rm), (<- Field::imm(sz.size())), FlagEffect::set)))
+        }), Line::op(0x6A, [], { // PUSH
             let sz <- DecodeM::stackOpSize;
-            DecodeM::pure(Instr::stack(StackInstr::push(sz, RegMemImm::imm((<- Field::signedImm8(Size16Up::size(sz)))))))
-        }), Line::op(0x6B, Nil, { // IMUL
+            DecodeM::pure(Instr::stack(StackInstr::push(sz, RegMemImm::imm((<- Field::signedImm8(sz.size()))))))
+        }), Line::op(0x6B, [], { // IMUL
             let sz <- DecodeM::opSize;
-            DecodeM::pure(Instr::arithmetic(Arithmetic::imulImm(sz, (<- Field::regGpr), (<- Field::rm), (<- Field::signedImm8(Size16Up::size(sz))), FlagEffect::set)))
-        }), Line::ops(0x6C, 2, Nil, { // INS
+            DecodeM::pure(Instr::arithmetic(Arithmetic::imulImm(sz, (<- Field::regGpr), (<- Field::rm), (<- Field::signedImm8(sz.size())), FlagEffect::set)))
+        }), Line::ops(0x6C, 2, [], { // INS
             DecodeM::pure(Instr::port(PortInstr::ins((<- GeneralField::portSize), (<- DecodeM::addressSize), (<- GeneralField::times))))
-        }), Line::ops(0x6E, 2, Nil, { // OUTS
+        }), Line::ops(0x6E, 2, [], { // OUTS
             DecodeM::pure(Instr::port(PortInstr::outs((<- GeneralField::portSize), (<- DecodeM::dataSeg), (<- DecodeM::addressSize), (<- GeneralField::times))))
         })]
     }
 
     fn row7x → List<Line> {
-        [Line::ops(0x70, 16, Nil, { // Jcc
+        [Line::ops(0x70, 16, [], { // Jcc
             DecodeM::pure(Instr::branch(Branch::jcc((<- Field::cond), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8)))))
         })]
     }
@@ -231,34 +231,34 @@ namespace OneByte {
         }), Line::op(0x82, [When::digit(7), When::not64], { // CMP
             DecodeM::pure(Instr::arithmetic(Arithmetic::cmp(Size::b8, (<- Field::rmOperands(Field::fullImm)))))
         }), Line::op(0x83, [When::digit(0)], { // ADD
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::add, (<- DecodeM::opSize).size(), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
         }), Line::op(0x83, [When::digit(1)], { // OR
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::or, (<- DecodeM::opSize).size(), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
         }), Line::op(0x83, [When::digit(2)], { // ADC
-            DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::adc, (<- DecodeM::opSize).size(), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))))))
         }), Line::op(0x83, [When::digit(3)], { // SBB
-            DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))))))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::withCarry(CarryOp::sbb, (<- DecodeM::opSize).size(), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))))))
         }), Line::op(0x83, [When::digit(4)], { // AND
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::and, (<- DecodeM::opSize).size(), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
         }), Line::op(0x83, [When::digit(5)], { // SUB
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::sub, (<- DecodeM::opSize).size(), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
         }), Line::op(0x83, [When::digit(6)], { // XOR
-            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, Size16Up::size((<- DecodeM::opSize)), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
+            DecodeM::pure(Instr::arithmetic(Arithmetic::alu(AluOp::xor, (<- DecodeM::opSize).size(), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
         }), Line::op(0x83, [When::digit(7)], { // CMP
-            DecodeM::pure(Instr::arithmetic(Arithmetic::cmp(Size16Up::size((<- DecodeM::opSize)), (<- Field::rmOperands(Field::byteImm)))))
-        }), Line::ops(0x84, 2, Nil, { // TEST
+            DecodeM::pure(Instr::arithmetic(Arithmetic::cmp((<- DecodeM::opSize).size(), (<- Field::rmOperands(Field::byteImm)))))
+        }), Line::ops(0x84, 2, [], { // TEST
             DecodeM::pure(Instr::arithmetic(Arithmetic::test((<- DecodeM::opSizeOrByte), (<- Field::rm), (<- Field::regSource))))
-        }), Line::ops(0x86, 2, Nil, { // XCHG
+        }), Line::ops(0x86, 2, [], { // XCHG
             DecodeM::pure(Instr::exchange(Exchange::xchg((<- DecodeM::opSizeOrByte), (<- GeneralField::exchanged), (<- Field::reg))))
-        }), Line::ops(0x88, 2, Nil, { // MOV
+        }), Line::ops(0x88, 2, [], { // MOV
             DecodeM::pure(Instr::move(Move::mov((<- DecodeM::opSizeOrByte), (<- Field::rmOperands(Field::regSource)))))
-        }), Line::ops(0x8A, 2, Nil, { // MOV
+        }), Line::ops(0x8A, 2, [], { // MOV
             DecodeM::pure(Instr::move(Move::mov((<- DecodeM::opSizeOrByte), TwoOperands::reg((<- Field::reg), (<- Field::rmSource)))))
-        }), Line::op(0x8C, Nil, { // MOV
+        }), Line::op(0x8C, [], { // MOV
             DecodeM::pure(Instr::segment(SegmentInstr::movFromSeg((<- Field::regMem16), (<- GeneralField::segReg))))
-        }), Line::op(0x8D, Nil, { // LEA
+        }), Line::op(0x8D, [], { // LEA
             DecodeM::pure(Instr::move(Move::lea((<- DecodeM::opSize), (<- Field::regGpr), (<- DecodeM::mem))))
-        }), Line::op(0x8E, Nil, { // MOV
+        }), Line::op(0x8E, [], { // MOV
             DecodeM::pure(Instr::segment(SegmentInstr::movToSeg((<- GeneralField::loadableSeg), (<- Field::rm))))
         }), Line::op(0x8F, [When::digit(0)], { // POP
             DecodeM::pure(Instr::stack(StackInstr::pop((<- DecodeM::stackOpSize), (<- Field::rm))))
@@ -275,27 +275,27 @@ namespace OneByte {
     // LAHF
     fn row9x → List<Line> {
         [Line::reserved(Choice::pauseWithRexInvalid, Line::op(0x90, [When::amd, When::mandatory(MandatoryPrefix::pF3), When::rexB], { // XCHG
-            DecodeM::pure(Instr::exchange(Exchange::xchg(Size16Up::size((<- DecodeM::opSize)), RegMem::reg((<- Field::opcodeReg)), Reg::low(_, Gpr::rax))))
+            DecodeM::pure(Instr::exchange(Exchange::xchg((<- DecodeM::opSize).size(), RegMem::reg((<- Field::opcodeReg)), Reg::low(_, Gpr::rax))))
         })), Line::op(0x90, [When::noRep, When::rexB], { // XCHG
-            DecodeM::pure(Instr::exchange(Exchange::xchg(Size16Up::size((<- DecodeM::opSize)), RegMem::reg((<- Field::opcodeReg)), Reg::low(_, Gpr::rax))))
+            DecodeM::pure(Instr::exchange(Exchange::xchg((<- DecodeM::opSize).size(), RegMem::reg((<- Field::opcodeReg)), Reg::low(_, Gpr::rax))))
         }), Line::op(0x90, [When::mandatory(MandatoryPrefix::pF2), When::rexB], { // XCHG
-            DecodeM::pure(Instr::exchange(Exchange::xchg(Size16Up::size((<- DecodeM::opSize)), RegMem::reg((<- Field::opcodeReg)), Reg::low(_, Gpr::rax))))
+            DecodeM::pure(Instr::exchange(Exchange::xchg((<- DecodeM::opSize).size(), RegMem::reg((<- Field::opcodeReg)), Reg::low(_, Gpr::rax))))
         }), Line::reserved(Choice::pauseWithRexInvalid, Line::op(0x90, [When::mandatory(MandatoryPrefix::pF3), When::rexB], DecodeM::pure(Instr::cache(CacheInstr::pause)))), Line::op(0x90, [
             // PAUSE
             When::mandatory(MandatoryPrefix::pF3)
-        ], DecodeM::pure(Instr::cache(CacheInstr::pause))), Line::op(0x90, Nil, DecodeM::pure(Instr::move(Move::nop))), Line::ops(0x91, 7, Nil, { // XCHG
-            DecodeM::pure(Instr::exchange(Exchange::xchg(Size16Up::size((<- DecodeM::opSize)), RegMem::reg((<- Field::opcodeReg)), Reg::low(_, Gpr::rax))))
-        }), Line::op(0x98, Nil, { // CBW CWDE CDQE
+        ], DecodeM::pure(Instr::cache(CacheInstr::pause))), Line::op(0x90, [], DecodeM::pure(Instr::move(Move::nop))), Line::ops(0x91, 7, [], { // XCHG
+            DecodeM::pure(Instr::exchange(Exchange::xchg((<- DecodeM::opSize).size(), RegMem::reg((<- Field::opcodeReg)), Reg::low(_, Gpr::rax))))
+        }), Line::op(0x98, [], { // CBW CWDE CDQE
             let sz <- DecodeM::opSize;
             DecodeM::pure(Instr::move(Move::extend(Sign::signed, sz, Gpr::rax, GeneralField::halfOf(sz), RegMem::reg(Reg::low(_, Gpr::rax)))))
-        }), Line::op(0x99, Nil, { // CWD CDQ CQO
+        }), Line::op(0x99, [], { // CWD CDQ CQO
             DecodeM::pure(Instr::move(Move::cwd((<- DecodeM::opSize))))
         }), Line::op(0x9A, [When::not64], { // CALL
             let sz <- DecodeM::opSize;
-            DecodeM::pure(Instr::far(FarInstr::callFar(sz, (<- GeneralField::farConstant(Size16Up::size(sz))))))
-        }), Line::op(0x9B, Nil, DecodeM::pure(Instr::x87(X87Instr::fwait))), Line::op(0x9C, Nil, { // PUSHF
+            DecodeM::pure(Instr::far(FarInstr::callFar(sz, (<- GeneralField::farConstant(sz.size())))))
+        }), Line::op(0x9B, [], DecodeM::pure(Instr::x87(X87Instr::fwait))), Line::op(0x9C, [], { // PUSHF
             DecodeM::pure(Instr::flag(FlagInstr::pushf((<- DecodeM::stackOpSize))))
-        }), Line::op(0x9D, Nil, { // POPF
+        }), Line::op(0x9D, [], { // POPF
             DecodeM::pure(Instr::flag(FlagInstr::popf((<- DecodeM::stackOpSize))))
         }), Line::op(0x9E, [
             // Only 64-bit mode needs the feature.
@@ -310,31 +310,31 @@ namespace OneByte {
             }), Line::op(0xA1, [When::mandatory(MandatoryPrefix::np), When::rex2, When::w(WBit::w0)], { // JMPABS
                 <- DecodeM::require(! (<- DecodeM::head).prefix67);
                 DecodeM::pure(Instr::branch(Branch::jmpabs((<- Field::unsigned(64)))))
-            }), Line::ops(0xA2, 2, Nil, { // MOV
+            }), Line::ops(0xA2, 2, [], { // MOV
                 DecodeM::pure(Instr::move(Move::mov((<- DecodeM::opSizeOrByte), TwoOperands::mem((<- DecodeM::moffs), RegImm::reg(Reg::low(_, Gpr::rax))))))
-            }), Line::ops(0xA4, 2, Nil, { // MOVS
+            }), Line::ops(0xA4, 2, [], { // MOVS
                 DecodeM::pure(Instr::string(StringInstr(op = StringOp::movs((<- DecodeM::dataSeg), (<- GeneralField::times)), size = (<- DecodeM::opSizeOrByte), addressSize = (<- DecodeM::addressSize))))
-            }), Line::ops(0xA6, 2, Nil, { // CMPS
+            }), Line::ops(0xA6, 2, [], { // CMPS
                 DecodeM::pure(Instr::string(StringInstr(op = StringOp::cmps((<- DecodeM::dataSeg), (<- GeneralField::rep)), size = (<- DecodeM::opSizeOrByte), addressSize = (<- DecodeM::addressSize))))
-            }), Line::ops(0xA8, 2, Nil, { // TEST
+            }), Line::ops(0xA8, 2, [], { // TEST
                 let sz <- DecodeM::opSizeOrByte;
                 DecodeM::pure(Instr::arithmetic(Arithmetic::test(sz, RegMem::reg(Reg::low(_, Gpr::rax)), RegImm::imm((<- Field::imm(sz))))))
             }),
             // STOS
-            Line::ops(0xAA, 2, Nil, { DecodeM::pure(Instr::string(StringInstr(op = StringOp::stos((<- GeneralField::times)), size = (<- DecodeM::opSizeOrByte), addressSize = (<- DecodeM::addressSize)))) }), Line::ops(0xAC, 2, Nil, { // LODS
+            Line::ops(0xAA, 2, [], { DecodeM::pure(Instr::string(StringInstr(op = StringOp::stos((<- GeneralField::times)), size = (<- DecodeM::opSizeOrByte), addressSize = (<- DecodeM::addressSize)))) }), Line::ops(0xAC, 2, [], { // LODS
                 DecodeM::pure(Instr::string(StringInstr(op = StringOp::lods((<- DecodeM::dataSeg), (<- GeneralField::times)), size = (<- DecodeM::opSizeOrByte), addressSize = (<- DecodeM::addressSize))))
             }),
             // SCAS
-            Line::ops(0xAE, 2, Nil, { DecodeM::pure(Instr::string(StringInstr(op = StringOp::scas((<- GeneralField::rep)), size = (<- DecodeM::opSizeOrByte), addressSize = (<- DecodeM::addressSize)))) })
+            Line::ops(0xAE, 2, [], { DecodeM::pure(Instr::string(StringInstr(op = StringOp::scas((<- GeneralField::rep)), size = (<- DecodeM::opSizeOrByte), addressSize = (<- DecodeM::addressSize)))) })
         ]
     }
 
     fn rowBx → List<Line> {
-        [Line::ops(0xB0, 8, Nil, { // MOV
+        [Line::ops(0xB0, 8, [], { // MOV
             DecodeM::pure(Instr::move(Move::mov(Size::b8, TwoOperands::reg((<- Field::opcodeReg), RegMemImm::imm((<- Field::unsigned(8)))))))
-        }), Line::ops(0xB8, 8, Nil, { // MOV
+        }), Line::ops(0xB8, 8, [], { // MOV
             let sz <- DecodeM::opSize;
-            DecodeM::pure(Instr::move(Move::mov(Size16Up::size(sz), TwoOperands::reg((<- Field::opcodeReg), RegMemImm::imm((<- Field::unsigned(Size16Up::bits(sz))))))))
+            DecodeM::pure(Instr::move(Move::mov(sz.size(), TwoOperands::reg((<- Field::opcodeReg), RegMemImm::imm((<- Field::unsigned(sz.bits())))))))
         })]
     }
 
@@ -357,9 +357,9 @@ namespace OneByte {
             DecodeM::pure(Instr::shift(Shift::shift(ShiftOp::shl, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rm)), ShiftCount::imm((<- Field::imm8)), FlagEffect::set)))
         }), Line::ops(0xC0, 2, [When::digit(7)], { // SAR
             DecodeM::pure(Instr::shift(Shift::shift(ShiftOp::sar, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rm)), ShiftCount::imm((<- Field::imm8)), FlagEffect::set)))
-        }), Line::op(0xC2, Nil, { // RET
+        }), Line::op(0xC2, [], { // RET
             DecodeM::pure(Instr::branch(Branch::ret((<- DecodeM::branchOpSize), (<- Field::unsigned(16)))))
-        }), Line::op(0xC3, Nil, { // RET
+        }), Line::op(0xC3, [], { // RET
             DecodeM::pure(Instr::branch(Branch::ret((<- DecodeM::branchOpSize), bv(0, 16))))
         }), Line::op(0xC4, [When::not64], { // LES
             DecodeM::pure(Instr::segment(SegmentInstr::loadFar((<- DecodeM::opSize), LoadableSeg::es, (<- Field::regGpr), (<- DecodeM::mem))))
@@ -370,18 +370,18 @@ namespace OneByte {
         }), Line::op(0xC6, [When::modrm(0xF8), When::has(Feature::rtm)], { // XABORT
             DecodeM::pure(Instr::tsx(TsxInstr::xabort((<- Field::imm8))))
         }), Line::op(0xC7, [When::modrm(0xF8), When::has(Feature::rtm)], { // XBEGIN
-            DecodeM::pure(Instr::tsx(TsxInstr::xbegin((<- Field::signedFor(Size16Up::size((<- DecodeM::opSize)))))))
-        }), Line::op(0xC8, Nil, { // ENTER
+            DecodeM::pure(Instr::tsx(TsxInstr::xbegin((<- Field::signedFor((<- DecodeM::opSize).size())))))
+        }), Line::op(0xC8, [], { // ENTER
             DecodeM::pure(Instr::stack(StackInstr::enter((<- DecodeM::stackOpSize), (<- Field::unsigned(16)), (<- Field::imm8))))
-        }), Line::op(0xC9, Nil, { // LEAVE
+        }), Line::op(0xC9, [], { // LEAVE
             DecodeM::pure(Instr::stack(StackInstr::leave((<- DecodeM::stackOpSize))))
-        }), Line::op(0xCA, Nil, { // RET
+        }), Line::op(0xCA, [], { // RET
             DecodeM::pure(Instr::far(FarInstr::retFar((<- DecodeM::opSize), (<- Field::unsigned(16)))))
-        }), Line::op(0xCB, Nil, { // RET
+        }), Line::op(0xCB, [], { // RET
             DecodeM::pure(Instr::far(FarInstr::retFar((<- DecodeM::opSize), bv(0, 16))))
-        }), Line::op(0xCC, Nil, DecodeM::pure(Instr::far(FarInstr::int3))), Line::op(0xCD, Nil, { // INT
+        }), Line::op(0xCC, [], DecodeM::pure(Instr::far(FarInstr::int3))), Line::op(0xCD, [], { // INT
             DecodeM::pure(Instr::far(FarInstr::int((<- Field::imm8))))
-        }), Line::op(0xCE, [When::not64], DecodeM::pure(Instr::far(FarInstr::into))), Line::op(0xCF, Nil, { // IRET
+        }), Line::op(0xCE, [When::not64], DecodeM::pure(Instr::far(FarInstr::into))), Line::op(0xCF, [], { // IRET
             DecodeM::pure(Instr::far(FarInstr::iret((<- DecodeM::opSize))))
         })]
     }
@@ -425,39 +425,39 @@ namespace OneByte {
             DecodeM::pure(Instr::arithmetic(Arithmetic::aam((<- Field::imm8))))
         }), Line::op(0xD5, [When::not64], { // AAD
             DecodeM::pure(Instr::arithmetic(Arithmetic::aad((<- Field::imm8))))
-        }), Line::op(0xD6, [When::only64], DecodeM::pure(Instr::move(Move::ud2))), Line::op(0xD6, [When::not64], DecodeM::pure(Instr::flag(FlagInstr::salc))), Line::op(0xD7, Nil, { // XLAT
+        }), Line::op(0xD6, [When::only64], DecodeM::pure(Instr::move(Move::ud2))), Line::op(0xD6, [When::not64], DecodeM::pure(Instr::flag(FlagInstr::salc))), Line::op(0xD7, [], { // XLAT
             DecodeM::pure(Instr::move(Move::xlat((<- DecodeM::dataSeg), (<- DecodeM::addressSize))))
         })]
     }
 
     // On AMD F3 makes E0 LOOPE, and F2 makes E1 LOOPNE.
     fn rowEx → List<Line> {
-        [Line::op(0xE0, [When::amd, When::mandatory(MandatoryPrefix::pF3)], { DecodeM::pure(Instr::branch(Branch::loop(LoopOp::loope, (<- DecodeM::addressSize), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8))))) }), Line::op(0xE0, Nil, { // LOOPNE
+        [Line::op(0xE0, [When::amd, When::mandatory(MandatoryPrefix::pF3)], { DecodeM::pure(Instr::branch(Branch::loop(LoopOp::loope, (<- DecodeM::addressSize), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8))))) }), Line::op(0xE0, [], { // LOOPNE
             DecodeM::pure(Instr::branch(Branch::loop(LoopOp::loopne, (<- DecodeM::addressSize), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8)))))
-        }), Line::op(0xE1, [When::amd, When::mandatory(MandatoryPrefix::pF2)], { DecodeM::pure(Instr::branch(Branch::loop(LoopOp::loopne, (<- DecodeM::addressSize), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8))))) }), Line::op(0xE1, Nil, { // LOOPE
+        }), Line::op(0xE1, [When::amd, When::mandatory(MandatoryPrefix::pF2)], { DecodeM::pure(Instr::branch(Branch::loop(LoopOp::loopne, (<- DecodeM::addressSize), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8))))) }), Line::op(0xE1, [], { // LOOPE
             DecodeM::pure(Instr::branch(Branch::loop(LoopOp::loope, (<- DecodeM::addressSize), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8)))))
-        }), Line::op(0xE2, Nil, { // LOOP
+        }), Line::op(0xE2, [], { // LOOP
             DecodeM::pure(Instr::branch(Branch::loop(LoopOp::loop, (<- DecodeM::addressSize), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8)))))
-        }), Line::op(0xE3, Nil, { // JRCXZ JCXZ JECXZ
+        }), Line::op(0xE3, [], { // JRCXZ JCXZ JECXZ
             DecodeM::pure(Instr::branch(Branch::jrcxz((<- DecodeM::addressSize), (<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8)))))
-        }), Line::ops(0xE4, 2, Nil, { // IN
+        }), Line::ops(0xE4, 2, [], { // IN
             DecodeM::pure(Instr::port(PortInstr::inPort((<- GeneralField::portSize), Some((<- Field::imm8)))))
-        }), Line::ops(0xE6, 2, Nil, { // OUT
+        }), Line::ops(0xE6, 2, [], { // OUT
             DecodeM::pure(Instr::port(PortInstr::outPort((<- GeneralField::portSize), Some((<- Field::imm8)))))
-        }), Line::op(0xE8, Nil, { // CALL
+        }), Line::op(0xE8, [], { // CALL
             let sz <- DecodeM::branchOpSize;
-            DecodeM::pure(Instr::branch(Branch::call(sz, (<- Field::signedFor(Size16Up::size(sz))))))
-        }), Line::op(0xE9, Nil, { // JMP
+            DecodeM::pure(Instr::branch(Branch::call(sz, (<- Field::signedFor(sz.size())))))
+        }), Line::op(0xE9, [], { // JMP
             let sz <- DecodeM::branchOpSize;
-            DecodeM::pure(Instr::branch(Branch::jmp(sz, (<- Field::signedFor(Size16Up::size(sz))))))
+            DecodeM::pure(Instr::branch(Branch::jmp(sz, (<- Field::signedFor(sz.size())))))
         }), Line::op(0xEA, [When::not64], { // JMP
             let sz <- DecodeM::opSize;
-            DecodeM::pure(Instr::far(FarInstr::jmpFar(sz, (<- GeneralField::farConstant(Size16Up::size(sz))))))
-        }), Line::op(0xEB, Nil, { // JMP
+            DecodeM::pure(Instr::far(FarInstr::jmpFar(sz, (<- GeneralField::farConstant(sz.size())))))
+        }), Line::op(0xEB, [], { // JMP
             DecodeM::pure(Instr::branch(Branch::jmp((<- DecodeM::branchOpSize), (<- Field::signedFor(Size::b8)))))
-        }), Line::ops(0xEC, 2, Nil, { // IN
+        }), Line::ops(0xEC, 2, [], { // IN
             DecodeM::pure(Instr::port(PortInstr::inPort((<- GeneralField::portSize), None)))
-        }), Line::ops(0xEE, 2, Nil, { // OUT
+        }), Line::ops(0xEE, 2, [], { // OUT
             DecodeM::pure(Instr::port(PortInstr::outPort((<- GeneralField::portSize), None)))
         })]
     }
@@ -472,7 +472,7 @@ namespace OneByte {
     // CLD
     // STD
     fn rowFx → List<Line> {
-        [Line::op(0xF1, Nil, DecodeM::pure(Instr::far(FarInstr::int1))), Line::op(0xF4, Nil, DecodeM::pure(Instr::privileged(Privileged::hlt))), Line::op(0xF5, Nil, DecodeM::pure(Instr::flag(FlagInstr::cmc))), Line::ops(0xF6, 2, [When::digit(0)], { // TEST
+        [Line::op(0xF1, [], DecodeM::pure(Instr::far(FarInstr::int1))), Line::op(0xF4, [], DecodeM::pure(Instr::privileged(Privileged::hlt))), Line::op(0xF5, [], DecodeM::pure(Instr::flag(FlagInstr::cmc))), Line::ops(0xF6, 2, [When::digit(0)], { // TEST
             DecodeM::pure(Instr::arithmetic(Arithmetic::test((<- DecodeM::opSizeOrByte), (<- Field::rm), (<- Field::fullImm))))
         }), Line::ops(0xF6, 2, [When::digit(1)], { // TEST
             DecodeM::pure(Instr::arithmetic(Arithmetic::test((<- DecodeM::opSizeOrByte), (<- Field::rm), (<- Field::fullImm))))
@@ -488,7 +488,7 @@ namespace OneByte {
             DecodeM::pure(Instr::arithmetic(Arithmetic::div(Sign::unsigned, (<- DecodeM::opSizeOrByte), (<- Field::rm), FlagEffect::set)))
         }), Line::ops(0xF6, 2, [When::digit(7)], { // IDIV
             DecodeM::pure(Instr::arithmetic(Arithmetic::div(Sign::signed, (<- DecodeM::opSizeOrByte), (<- Field::rm), FlagEffect::set)))
-        }), Line::op(0xF8, Nil, DecodeM::pure(Instr::flag(FlagInstr::clc))), Line::op(0xF9, Nil, DecodeM::pure(Instr::flag(FlagInstr::stc))), Line::op(0xFA, Nil, DecodeM::pure(Instr::flag(FlagInstr::cli))), Line::op(0xFB, Nil, DecodeM::pure(Instr::flag(FlagInstr::sti))), Line::op(0xFC, Nil, DecodeM::pure(Instr::flag(FlagInstr::cld))), Line::op(0xFD, Nil, DecodeM::pure(Instr::flag(FlagInstr::std))), Line::ops(0xFE, 2, [When::digit(0)], { // INC
+        }), Line::op(0xF8, [], DecodeM::pure(Instr::flag(FlagInstr::clc))), Line::op(0xF9, [], DecodeM::pure(Instr::flag(FlagInstr::stc))), Line::op(0xFA, [], DecodeM::pure(Instr::flag(FlagInstr::cli))), Line::op(0xFB, [], DecodeM::pure(Instr::flag(FlagInstr::sti))), Line::op(0xFC, [], DecodeM::pure(Instr::flag(FlagInstr::cld))), Line::op(0xFD, [], DecodeM::pure(Instr::flag(FlagInstr::std))), Line::ops(0xFE, 2, [When::digit(0)], { // INC
             DecodeM::pure(Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwDest)), FlagEffect::set)))
         }), Line::ops(0xFE, 2, [When::digit(1)], { // DEC
             DecodeM::pure(Instr::arithmetic(Arithmetic::unary(UnaryOp::dec, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwDest)), FlagEffect::set)))

@@ -19,8 +19,8 @@ import x86::Init::Basic::{ List::map };
 
 // Applies when the bit has the given value.
 record MsrSwitch {
-    reg: Nat,
-    bit: Nat,
+    reg: ℕ,
+    bit: ℕ,
     value: Bool
 }
 
@@ -43,20 +43,20 @@ namespace MsrSwitch {
 
     fn hiddenRdseed → MsrSwitch { MsrSwitch(reg = AmdMsr::cpuid7Features, bit = 18, value = false) }
 
-    fn transactionControls → List<Nat> { [IntelMsr::tsxForceAbort, IntelMsr::tsxCtrl] }
+    fn transactionControls → List<ℕ> { [IntelMsr::tsxForceAbort, IntelMsr::tsxCtrl] }
 
-    fn transactionsAbort → List<MsrSwitch> { List::map(|reg| MsrSwitch(reg = reg, bit = 0, value = true), transactionControls) }
+    fn transactionsAbort → List<MsrSwitch> { List::map(λ reg => MsrSwitch(reg = reg, bit = 0, value = true), transactionControls) }
 
-    fn hiddenTransactions → List<MsrSwitch> { List::map(|reg| MsrSwitch(reg = reg, bit = 1, value = true), transactionControls) }
+    fn hiddenTransactions → List<MsrSwitch> { List::map(λ reg => MsrSwitch(reg = reg, bit = 1, value = true), transactionControls) }
 
     // Intel's bit is in application note 323850, not the SDM.
     fn kernelOnlyCpuid → List<MsrSwitch> { [MsrSwitch(reg = IntelMsr::miscFeatureEnables, bit = 0, value = true), MsrSwitch(reg = AmdMsr::hwcr, bit = 35, value = true)] }
 
     // The features that CPUID stops reporting.
-    fn hidden → List<Pair<MsrSwitch, List<Feature>>> { [(noSpeedStep, [Feature::speedStep]), (noMonitor, [Feature::monitor, Feature::mwait]), (noExecuteOff, [Feature::nx]), (noTurbo, [Feature::turbo]), (hiddenRdseed, [Feature::rdseed])] ++ List::map(|x| (x, [Feature::hle, Feature::rtm]), hiddenTransactions) }
+    fn hidden → List<MsrSwitch × List<Feature>> { [(noSpeedStep, [Feature::speedStep]), (noMonitor, [Feature::monitor, Feature::mwait]), (noExecuteOff, [Feature::nx]), (noTurbo, [Feature::turbo]), (hiddenRdseed, [Feature::rdseed])] ++ List::map(λ x => (x, [Feature::hle, Feature::rtm]), hiddenTransactions) }
 
     // Chosen again at each check if the platform does not hold the register.
-    fn applies(x: MsrSwitch) → Sem(Bool) { Sem::pure(Option::any(|v| beq(Bits::bit(v, x.bit), x.value), (<- PlatformMsr::setting(x.reg)))) }
+    fn applies(x: MsrSwitch) → Sem(Bool) { Sem::pure(Option::any(λ v => beq(v.bit(x.bit), x.value), (<- PlatformMsr::setting(x.reg)))) }
 
-    fn anyApplies(all: List<MsrSwitch>) → Sem(Bool) { Sem::pure(List::contains((<- Sem::mapM(applies, all)), true)) }
+    fn anyApplies(all: List<MsrSwitch>) → Sem(Bool) { Sem::pure((<- Sem::mapM(applies, all)).contains(true)) }
 }

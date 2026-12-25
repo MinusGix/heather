@@ -33,7 +33,7 @@ namespace InLoops {
         true
     }
 
-    fn cut(t: Text) → Option<Pair<Text, Text>> {
+    fn cut(t: Text) → Option<Text × Text> {
         let mut rest := t;
         while 0 < rest.len() decreasing rest.len() {
             if some: 0 < rest.len() {
@@ -50,7 +50,7 @@ namespace InLoops {
     fn contains(t, word: Text) → Bool {
         let mut rest := t;
         while 0 < rest.len() decreasing rest.len() {
-            if Text::starts_with(rest, word) {
+            if rest.starts_with(word) {
                 return true;
             }
             rest := rest.drop(1);
@@ -90,7 +90,7 @@ namespace InLoops {
         } else { by omega }
     }
 
-    theorem starts_with_is(t, word: Text): Text::starts_with(t, word) = starts_with(t, word) {
+    theorem starts_with_is(t, word: Text): t.starts_with(word) = starts_with(t, word) {
         match word generalizing (t) {
             [] => by ground(starts_with, starts_with::loop_eq),
             [c, ..more] with (ih) => match t {
@@ -105,8 +105,8 @@ namespace InLoops {
         }
     }
 
-    fn cut_from(t, rest: Text) → Option<Pair<Text, Text>> {
-        match Loop::run(cut::loop(t), rest) {
+    fn cut_from(t, rest: Text) → Option<Text × Text> {
+        match cut::loop(t).run(rest) {
             Stay(_) => None,
             Leave(found) => found,
         }
@@ -120,7 +120,7 @@ namespace InLoops {
     }
 
     // `before` is what it has passed.
-    theorem cut_along(t, before, rest: Text, is: t = before ++ rest): cut_from(t, rest) = match Text::cut(rest) {
+    theorem cut_along(t, before, rest: Text, is: t = before ++ rest): cut_from(t, rest) = match rest.cut() {
         None => None,
         Some((line, more)) => Some((before ++ line, more)),
     } {
@@ -150,10 +150,10 @@ namespace InLoops {
         }
     }
 
-    theorem cut_is(t: Text): Text::cut(t) = cut(t) {
+    theorem cut_is(t: Text): t.cut() = cut(t) {
         have all: cut(t) = cut_from(t, t) := Refl();
         rw(all, cut_along(t, [], t, Refl()));
-        match Text::cut(t) {
+        match t.cut() {
             None => Refl(),
             Some((_, _)) => Refl(),
         }
@@ -166,7 +166,7 @@ namespace InLoops {
         } else { by omega }
     }
 
-    theorem contains_is(t, word: Text): Text::contains(t, word) = contains(t, word) {
+    theorem contains_is(t, word: Text): t.contains(word) = contains(t, word) {
         match t {
             [] => by ground(contains, contains::loop_eq),
             [c, ..rest] with (ih) => {
@@ -179,7 +179,7 @@ namespace InLoops {
 
     theorem first_line_is(fits: Text → Bool, text: Text): std::text::search::first_line(fits, text) = first_line(fits, text) decreases text.len() {
         rw(std::text::search::first_line, first_line, first_line::loop_eq(fits, text));
-        match text generalizing (first_line_is) {
+        match text {
             [] => Refl(),
             [c, ..rest] => match is: Text::cut([c, ..rest]) {
                 None => if fits([c, ..rest]) { Refl() } else { Refl() },

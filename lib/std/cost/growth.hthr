@@ -55,8 +55,8 @@ struct Theta<K: OrderedRing>(f, g: ℕ → K) {
 }
 
 namespace OrderedRing<K: OrderedRing> {
-    theorem le_sum(n: ℕ, { f: ℕ → K }, h: ∀ i: ℕ, i < n → 0 <= f(i), i: ℕ, hi: i < n): f(i) <= ∑ j < n, f(j) {
-        match n generalizing (h, hi) {
+    theorem le_sum(n: ℕ, { f: ℕ → K }, h: ∀ i < n, 0 <= f(i), i: ℕ, hi: i < n): f(i) <= ∑ j < n, f(j) {
+        match n {
             0 => match (by omega: Empty) {},
             m + 1 with (ih) => match lt_or_ge(i, m) {
                 Inl(less) => by linarith(ih(λ j hj => h(j, by omega), less), h(m, by omega)),
@@ -323,7 +323,7 @@ namespace OrderedRing<K: OrderedRing> {
     theorem two_pow_le_fact(n: ℕ): 2 ^ n <= 2 * K.of_nat(fact(n)) {
         match n {
             0 => by linarith,
-            m + 1 with (ih) => match m generalizing (ih) {
+            m + 1 with (ih) => match m {
                 0 => by linarith,
                 j + 1 => by linarith(ih, K.mul_nonneg(K.of_nat_nonneg(j), K.of_nat_nonneg(fact(Succ(j)))), of_nat_fact(Succ(j))),
             },

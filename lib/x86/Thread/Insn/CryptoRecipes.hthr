@@ -22,17 +22,17 @@ namespace Crypto {
     fn shaWith(dst: VReg, src: VecMem, f: (old, x, k: Bits(128)) → Bits(128)) → Sem(Unit) { VecOperand::writeVec(Encoding::legacy, dst, f((<- VecOperand::readVec(128, dst)), (<- readShaSource(src)), (<- VecOperand::readVec(128, VecShape::xmm0)))) }
 }
 
-theorem Crypto::blocks_run(v: Unmasked, f: (left, right: Bits(128)) → Bits(128)): Recipe::Runs(Unmasked::runBlocks(v, f), Crypto::blocks(v, f)) { Refl() }
+theorem Crypto::blocks_run(v: Unmasked, f: (left, right: Bits(128)) → Bits(128)): Recipe::Runs(v.runBlocks(f), Crypto::blocks(v, f)) { Refl() }
 
 // With any function in the place of `ShaOp::apply`, the kernel need not look into it.
 theorem Crypto::sha_runs(dst: VReg, src: VecMem, f: (old, x, k: Bits(128)) → Bits(128)): Recipe::Runs(Crypto::shaWith(dst, src, f), Crypto::shaRecipe(dst, src, f)) { Refl() }
 
-theorem Crypto::recipe_runs(i: Crypto): Recipe::Runs(Crypto::run(i), Crypto::recipe(i)) {
+theorem Crypto::recipe_runs(i: Crypto): Recipe::Runs(i.run(), i.recipe()) {
     match i {
         aes(round, v) => Crypto::blocks_run(v, _),
         aesimc(encoding, dst, src) => VecOperand::recipe_runs(encoding, Length::v128, dst, dst, src, _),
         aeskeygenassist(encoding, dst, src, roundConstant) => VecOperand::recipe_runs(encoding, Length::v128, dst, dst, src, _),
-        sha(op, dst, src) => Crypto::sha_runs(dst, src, |old, x, k| ShaOp::apply(old, x, k, op)),
+        sha(op, dst, src) => Crypto::sha_runs(dst, src, λ old x k => ShaOp::apply(old, x, k, op)),
         sha512msg(step, dst, src) => VecOperand::recipe_runs(Encoding::vex, Length::v256, dst, dst, VecMem::reg(src), _),
         sha512rnds2(dst, left, right) => VecOperand::recipe_runs(Encoding::vex, Length::v256, dst, left, VecMem::reg(right), _),
         sm3(op, dst, left, right) => VecOperand::recipe_runs(Encoding::vex, Length::v128, dst, left, right, _),
@@ -43,7 +43,7 @@ theorem Crypto::recipe_runs(i: Crypto): Recipe::Runs(Crypto::run(i), Crypto::rec
     }
 }
 
-theorem StateInstr::recipe_runs(i: StateInstr): Recipe::Runs(StateInstr::run(i), StateInstr::recipe(i)) {
+theorem StateInstr::recipe_runs(i: StateInstr): Recipe::Runs(i.run(), i.recipe()) {
     match i {
         vzeroupper => Refl(),
         _ => ()

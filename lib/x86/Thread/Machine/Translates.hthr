@@ -37,40 +37,40 @@ import x86::Std::List::{ List::filter };
 
 // A translation of `la` for the thread leads to its byte, or is a page fault.
 inductive Leads::Answer(f: Frames, la: Linear, a: Translation) {
-    found(is: a == Translation::ok(Frames::place(f, la))),
-    faults(cause: PageFaultCause, is: a == Translation::pageFault(cause))
+    found(is: a = Translation::ok(f.place(la))),
+    faults(cause: PageFaultCause, is: a = Translation::pageFault(cause))
 }
 
 // The answer `a`, with the event `e` if it took one, and the lookups it leaves.
 fn Translated(cpu: CpuModel, r: Paging, f: Frames, t: Tables, la: Linear, e: Option<MemEvent>, a: Translation, tlb: Tlb) → Sort {
     match e {
-        None => Pair<Leads::Answer(f, la, a), Cached(cpu, r, t, tlb)>,
-        Some(e) => Pair<WalkEvent(t, e), Told(t, e) → Pair<Leads::Answer(f, la, a), Cached(cpu, r, t, tlb)>>
+        None => Leads::Answer(f, la, a) × Cached(cpu, r, t, tlb),
+        Some(e) => WalkEvent(t, e) × (Told(t, e) → Leads::Answer(f, la, a) × Cached(cpu, r, t, tlb))
     }
 }
 
 namespace Tlb {
-    theorem translated({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { tlb, tlb': Tlb }, { e: Option<MemEvent> }, { a: Translation }, la: Linear, acc: Access, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, owned: Rights::Owned(own, la), h: Cached(cpu, r, t, tlb), s: Tlb::Translate(p, cpu, isRam, r, la, acc, tlb, e, a, tlb')): Translated(cpu, r, f, t, la, e, a, tlb') {
+    theorem translated({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { tlb, tlb': Tlb }, { e: Option<MemEvent> }, { a: Translation }, la: Linear, acc: Access, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg, owned: own.Owned(la), h: Cached(cpu, r, t, tlb), s: Tlb::Translate(p, cpu, isRam, r, la, acc, tlb, e, a, tlb')): Translated(cpu, r, f, t, la, e, a, tlb') {
         match s {
             unpaged(off) => impossible_tf(Eq::trans(on, off)),
             tableOutsideRam(w, table, other, held, reached, outside) => impossible_tf(Eq::trans(mapped.tables(w, table, Cached::usable(h, on, w, other, held).leads, reached), outside)),
             hit(w, page, held, reached, _, _, _) => {
-                let u = Cached::usable(h, on, w, la, held);
+                let u := Cached::usable(h, on, w, la, held);
                 (Leads::Answer::found(mapped.pages(w, page, la, u.leads, reached, u.covers, owned)), h)
             },
             setDirty(w, last, table, page, e, held, reached, _, _, step, leaf, _) => {
-                let u = Cached::usable(h, on, w, la, held);
-                let b = Mapped::below(mapped, w, table, la, u, reached);
-                (Below::mark_event(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e)), |told| {
-                    have leads: Leads(cpu, r, t, last) = eq_subst_l(Leads(cpu, r, t), step, Below::leads(w, table, la, b, u, reached, PageEntry::setDirty(e), PageEntry::agree_trans(PageEntry::dirty_agrees(e), Below::told_mark(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e), told))));
-                    have covers: Walk::covers(last, r, la) == true = eq_subst_l(|w: Walk| Walk::covers(w, r, la) == true, step, Walk::next_covers(w, cpu, r, la, PageEntry::setDirty(e), table, page, reached, u.covers, eq_subst_r(|w: Walk| w.result == WalkResult::page(page), step, leaf)));
+                let u := Cached::usable(h, on, w, la, held);
+                let b := Mapped::below(mapped, w, table, la, u, reached);
+                (Below::mark_event(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e)), λ told => {
+                    have leads: Leads(cpu, r, t, last) := eq_subst_l(Leads(cpu, r, t), step, Below::leads(w, table, la, b, u, reached, e.setDirty(), PageEntry::agree_trans(PageEntry::dirty_agrees(e), Below::told_mark(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e), told))));
+                    have covers: last.covers(r, la) := eq_subst_l(λ(w: Walk) => w.covers(r, la), step, Walk::next_covers(w, cpu, r, la, e.setDirty(), table, page, reached, u.covers, eq_subst_r(λ(w: Walk) => w.result = WalkResult::page(page), step, leaf)));
                     (Leads::Answer::found(mapped.pages(last, page, la, leads, leaf, covers, owned)), Cached::more(h, last, leads))
                 })
             },
             fault(w, table, e, cause, held, reached, _) => {
-                let u = Cached::usable(h, on, w, la, held);
-                let b = Mapped::below(mapped, w, table, la, u, reached);
-                (Below::read_event(w, table, la, b, ! Access::isFetch(acc), e), |told| (Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc)))
+                let u := Cached::usable(h, on, w, la, held);
+                let b := Mapped::below(mapped, w, table, la, u, reached);
+                (Below::read_event(w, table, la, b, ! acc.isFetch(), e), λ told => (Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc)))
             },
             stalePermissions(_, cause, _, _, _, _, _) => (Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc)),
             staleFailure(_, cause, _, _, _, _) => (Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc))
@@ -78,16 +78,16 @@ namespace Tlb {
     }
 
     // A flush only drops lookups.
-    theorem flushed(tlb: Tlb, r: Paging, x: TlbFlush, w: Walk, held: Member<_>(w, changeHost(tlb, r, TlbOp::flush(x)))): Member<_>(w, tlb) {
-        have by_test: (r': Paging, b: Bool) → Member<_>(w, if b { change(tlb, r', TlbOp::flush(x)) } else { tlb }) → Member<_>(w, tlb) = |r', b, h| match b generalizing (h) {
-            true => Member::of_filter(|w: Walk| ! Walk::droppedBy(w, r', TlbOp::flush(x)), tlb, h).fst,
+    theorem flushed(tlb: Tlb, r: Paging, x: TlbFlush, w: Walk, held: Member<_>(w, tlb.changeHost(r, TlbOp::flush(x)))): Member<_>(w, tlb) {
+        have by_test: (r': Paging, b: Bool) → Member<_>(w, if b { tlb.change(r', TlbOp::flush(x)) } else { tlb }) → Member<_>(w, tlb) := λ r' b h => match b {
+            true => Member::of_filter(λ(w: Walk) => ! w.droppedBy(r', TlbOp::flush(x)), tlb, h).fst,
             false => h
         };
-        have by_space: (y: Option<GuestSpace>) → Member<_>(w, changeHost_match(tlb, r, TlbOp::flush(x), TlbOp::flush(x), y)) → Member<_>(w, tlb) = |y, h| match y generalizing (h) {
+        have by_space: (y: Option<GuestSpace>) → Member<_>(w, tlb.changeHost_match(r, TlbOp::flush(x), TlbOp::flush(x), y)) → Member<_>(w, tlb) := λ y h => match y {
             None => by_test(r, Asids::has(bv(0, 32), x.asids), h),
-            Some(s) => by_test(HostPaging::view(s.host, r), Asids::has(bv(0, 32), x.asids), h)
+            Some(s) => by_test(s.host.view(r), Asids::has(bv(0, 32), x.asids), h)
         };
-        by_space(Paging::space(r), held)
+        by_space(r.space(), held)
     }
 }
 
@@ -95,15 +95,15 @@ namespace Mmu {
     // The answer to a request for a translation, of a processor that runs no guest.
     fn Translates(cpu: CpuModel, own: Rights, r: Paging, f: Frames, t: Tables, q: Lookup, e: Option<MemEvent>, a: Translation, m: Mmu) → Sort {
         match q {
-            linear(la, acc) => Rights::Owned(own, la) → Translated(cpu, r, f, t, la, e, a, m.tlb),
+            linear(la, acc) => own.Owned(la) → Translated(cpu, r, f, t, la, e, a, m.tlb),
             _ => Unit
         }
     }
 
-    theorem translates({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { m, m': Mmu }, { q: Lookup }, { e: Option<MemEvent> }, { a: Translation }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, host: r.inGuest == false, h: Cached(cpu, r, t, m.tlb), s: Mmu::Translate(p, cpu, isRam, r, m, q, e, a, m')): Translates(cpu, own, r, f, t, q, e, a, m') {
+    theorem translates({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { m, m': Mmu }, { q: Lookup }, { e: Option<MemEvent> }, { a: Translation }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg, host: r.inGuest = false, h: Cached(cpu, r, t, m.tlb), s: Mmu::Translate(p, cpu, isRam, r, m, q, e, a, m')): Translates(cpu, own, r, f, t, q, e, a, m') {
         match s {
-            host(la, acc, e, a, tlb, answer, _) => |owned| Tlb::translated(la, acc, mapped, on, owned, h, answer),
-            guest(q, e, a, g, _, inside) => match q generalizing (inside) {
+            host(la, acc, e, a, tlb, answer, _) => λ owned => Tlb::translated(la, acc, mapped, on, owned, h, answer),
+            guest(q, e, a, g, _, inside) => match q {
                 linear(la, acc) => match or_cases(inside) {
                     Inl(guest) => impossible_tf(Eq::trans(guest, host)),
                     Inr(none) => impossible_ft(none)
@@ -113,14 +113,14 @@ namespace Mmu {
         }
     }
 
-    theorem fills({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { m, m': Mmu }, { e: MemEvent }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, host: r.inGuest == false, h: Cached(cpu, r, t, m.tlb), s: Mmu::Fill(p, cpu, r, m, e, m')): Walked(cpu, r, t, e, m'.tlb) {
+    theorem fills({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { m, m': Mmu }, { e: MemEvent }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg, host: r.inGuest = false, h: Cached(cpu, r, t, m.tlb), s: Mmu::Fill(p, cpu, r, m, e, m')): Walked(cpu, r, t, e, m'.tlb) {
         match s {
             host(_, fill, _) => Walked::fill(mapped, on, h, fill),
             guest(_, _, inside) => impossible_tf(Eq::trans(inside, host))
         }
     }
 
-    theorem marks({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { m, m': Mmu }, { q: Lookup }, { nested: Bool }, { e: MemEvent }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, host: r.inGuest == false, h: Cached(cpu, r, t, m.tlb), s: Mmu::SetDirty(p, cpu, r, m, q, nested, e, m')): Walked(cpu, r, t, e, m'.tlb) {
+    theorem marks({ p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { m, m': Mmu }, { q: Lookup }, { nested: Bool }, { e: MemEvent }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg, host: r.inGuest = false, h: Cached(cpu, r, t, m.tlb), s: Mmu::SetDirty(p, cpu, r, m, q, nested, e, m')): Walked(cpu, r, t, e, m'.tlb) {
         match s {
             host(_, _, _, _, marked, _) => Walked::dirty(mapped, on, h, marked),
             guest(_, _, _, _, _, inside) => impossible_tf(Eq::trans(inside, host))
@@ -129,42 +129,42 @@ namespace Mmu {
 
     theorem evicts(cpu: CpuModel, r: Paging, t: Tables, m, m': Mmu, h: Cached(cpu, r, t, m.tlb), s: Evict(m, m')): Cached(cpu, r, t, m'.tlb) {
         match s {
-            host(before, after, w, held) => Cached::fewer(h, |x, x'| eq_subst_l(|tlb: Tlb| Member<_>(x, tlb), held, Member::insert(before, w, after, x'))),
+            host(before, after, w, held) => Cached::fewer(h, λ x x' => eq_subst_l(λ(tlb: Tlb) => Member<_>(x, tlb), held, Member::insert(before, w, after, x'))),
             linear(_, _) => h,
             nested(_, _) => h
         }
     }
 
     // A broadcast invalidation, whole or in two steps.
-    theorem changes({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { m: Mmu }, h: Cached(cpu, r, t, m.tlb), r': Paging, x: TlbFlush): Cached(cpu, r, t, (change(r', m, TlbOp::flush(x))).tlb) { Cached::fewer(h, |w, held| Tlb::flushed(m.tlb, r', x, w, held)) }
+    theorem changes({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { m: Mmu }, h: Cached(cpu, r, t, m.tlb), r': Paging, x: TlbFlush): Cached(cpu, r, t, (change(r', m, TlbOp::flush(x))).tlb) { Cached::fewer(h, λ w held => Tlb::flushed(m.tlb, r', x, w, held)) }
 
-    theorem sweeps({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { m: Mmu }, h: Cached(cpu, r, t, m.tlb), r': Paging, x: TlbFlush): Cached(cpu, r, t, (sweep(r', m, x)).tlb) { Cached::fewer(h, |w, held| Member::of_filter(|w: Walk| ! (w.stale && TlbFlush::dropsHost(x, r', w)), m.tlb, held).fst) }
+    theorem sweeps({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { m: Mmu }, h: Cached(cpu, r, t, m.tlb), r': Paging, x: TlbFlush): Cached(cpu, r, t, (sweep(r', m, x)).tlb) { Cached::fewer(h, λ w held => Member::of_filter(λ(w: Walk) => ! (w.stale && x.dropsHost(r', w)), m.tlb, held).fst) }
 
     // What stays of a dropped lookup until the invalidation ends.
-    theorem lingers({ cpu: CpuModel }, { r: Paging }, { t: Tables }, w, w': Walk, current: Walk::current(w', r) == true, leads: Walk::current(w, r) == true → Leads(cpu, r, t, w), is: Walk::lingering(w) == Some(w')): Leads(cpu, r, t, w') {
-        have of_page: w with { stale = true } == w' → Leads(cpu, r, t, w') = |same| {
-            have before: Walk::current(w, r) == true = eq_subst_l(|w: Walk| Walk::current(w, r) == true, same, current);
+    theorem lingers({ cpu: CpuModel }, { r: Paging }, { t: Tables }, w, w': Walk, current: w'.current(r), leads: w.current(r) → Leads(cpu, r, t, w), is: w.lingering() = Some(w')): Leads(cpu, r, t, w') {
+        have of_page: w with { stale = true } = w' → Leads(cpu, r, t, w') := λ same => {
+            have before: w.current(r) := eq_subst_l(λ(w: Walk) => w.current(r), same, current);
             eq_subst_r(Leads(cpu, r, t), same, Leads::noted(w, w.dropped, true, w.failures, leads(before)))
         };
         have by_result: (x: WalkResult) → (match x {
             page(_) => Some(w with { stale = true }),
             _ => None
-        }) == Some(w') → Leads(cpu, r, t, w') = |x, is| match x generalizing (is) {
-            page(_) => of_page(eq_subst_r(|o: Option<Walk>| w with { stale = true } == Option::getD(o, w), is, Refl())),
-            table(_) => impossible_ft(eq_subst_r(|o: Option<Walk>| false == Option::isSome(o), is, Refl())),
-            failed(_) => impossible_ft(eq_subst_r(|o: Option<Walk>| false == Option::isSome(o), is, Refl()))
+        }) = Some(w') → Leads(cpu, r, t, w') := λ x is => match x {
+            page(_) => of_page(eq_subst_r(λ(o: Option<Walk>) => w with { stale = true } = o.getD(w), is, Refl())),
+            table(_) => impossible_ft(eq_subst_r(λ(o: Option<Walk>) => false = o.isSome(), is, Refl())),
+            failed(_) => impossible_ft(eq_subst_r(λ(o: Option<Walk>) => false = o.isSome(), is, Refl()))
         };
         by_result(w.result, is)
     }
 
     theorem expires({ cpu: CpuModel }, { r: Paging }, { t: Tables }, { m: Mmu }, h: Cached(cpu, r, t, m.tlb), r': Paging, x: TlbFlush): Cached(cpu, r, t, (expire(r', m, x)).tlb) {
-        let host = List::filter(TlbFlush::dropsHost(x, r'), m.tlb);
-        |w, held, current| match Member::split((change(r', m, TlbOp::flush(x))).tlb, List::filterMap(Walk::lingering, host), held) {
+        let host := List::filter(x.dropsHost(r'), m.tlb);
+        λ w held current => match Member::split((change(r', m, TlbOp::flush(x))).tlb, List::filterMap(Walk::lingering, host), held) {
             Inl(kept) => h(w, Tlb::flushed(m.tlb, r', x, w, kept), current),
             Inr(stale) => {
-                let k = Member::of_filterMap(Walk::lingering, host, stale);
-                have was: Member<_>(k.from, m.tlb) = Member::of_filter(TlbFlush::dropsHost(x, r'), m.tlb, k.held).fst;
-                lingers(k.from, w, current, |c| h(k.from, was, c), k.is)
+                let k := Member::of_filterMap(Walk::lingering, host, stale);
+                have was: Member<_>(k.from, m.tlb) := Member::of_filter(x.dropsHost(r'), m.tlb, k.held).fst;
+                lingers(k.from, w, current, λ c => h(k.from, was, c), k.is)
             }
         }
     }

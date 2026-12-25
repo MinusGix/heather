@@ -12,11 +12,11 @@ import x86::Std::Fin;
 import x86::Std::Nat;
 
 // `Mem` is the state of the memory system.
-record Machine<Mem>(n: Nat) {
+record Machine<Mem>(n: ℕ) {
     processors: Table<Fin(n), Processor>,
     mem: Mem,
     platform: Platform(n)
 }
 
 // The machine over x86 memory.
-fn X86Machine(n: Nat) → Sort { Machine<Memory<Fin(n)>>(n) }
+fn X86Machine(n: ℕ) → Sort { Machine<Memory<Fin(n)>>(n) }

@@ -25,23 +25,23 @@ inductive CetMsr {
 }
 
 namespace CetMsr {
-    fn ofIndex(index: Bits(32)) → Option<CetMsr> { if beq(index & (BitVec::complement(bv(3, 32))), bv(0x6A4, 32)) { Some(CetMsr::plSsp(Bits::slice(index, 0, 2))) } else { List::lookup(index, [(bv(0x6A0, 32), CetMsr::uCet), (bv(0x6A2, 32), CetMsr::sCet), (bv(0x6A8, 32), CetMsr::isstAddr)]) } }
+    fn ofIndex(index: Bits(32)) → Option<CetMsr> { if beq(index & (bv(3, 32).complement()), bv(0x6A4, 32)) { Some(CetMsr::plSsp(index.slice(0, 2))) } else { List::lookup(index, [(bv(0x6A0, 32), CetMsr::uCet), (bv(0x6A2, 32), CetMsr::sCet), (bv(0x6A8, 32), CetMsr::isstAddr)]) } }
 
     fn implemented(c: CpuModel, y: CetMsr) → Bool {
         match y {
-            uCet => CpuModel::has(c, Feature::cetSs) || CpuModel::has(c, Feature::cetIbt),
-            sCet => CpuModel::has(c, Feature::cetSs) || CpuModel::has(c, Feature::cetIbt),
-            isstAddr => CpuModel::has(c, Feature::cetSs),
-            plSsp(level) => CpuModel::has(c, Feature::cetSs) || (CpuModel::has(c, Feature::fred) && beq(level, Segment::ring0))
+            uCet => c.has(Feature::cetSs) || c.has(Feature::cetIbt),
+            sCet => c.has(Feature::cetSs) || c.has(Feature::cetIbt),
+            isstAddr => c.has(Feature::cetSs),
+            plSsp(level) => c.has(Feature::cetSs) || (c.has(Feature::fred) && beq(level, Segment::ring0))
         }
     }
 
     fn read(x: Cet, y: CetMsr) → Bits(64) {
         match y {
-            uCet => CetControl::toBits(x.user),
-            sCet => CetControl::toBits(x.kernel),
+            uCet => x.user.toBits(),
+            sCet => x.kernel.toBits(),
             isstAddr => x.isstAddr,
-            plSsp(level) => Table::get(x.plSsp, level)
+            plSsp(level) => x.plSsp.get(level)
         }
     }
 
@@ -50,32 +50,32 @@ namespace CetMsr {
             uCet => x with { user = CetControl::ofBits(v) },
             sCet => x with { kernel = CetControl::ofBits(v) },
             isstAddr => x with { isstAddr = v },
-            plSsp(level) => Cet::save(x, level, v)
+            plSsp(level) => x.save(level, v)
         }
     }
 
-    fn lacksBits(c: CpuModel, v: Bits(64)) → Bool { ((! CpuModel::has(c, Feature::cetSs)) && bne(Bits::slice(v, 0, 2), bv(0, 2))) || ((! CpuModel::has(c, Feature::cetIbt)) && bne(v >> 2, bv(0, 64))) }
+    fn lacksBits(c: CpuModel, v: Bits(64)) → Bool { ((! c.has(Feature::cetSs)) && bne(v.slice(0, 2), bv(0, 2))) || ((! c.has(Feature::cetIbt)) && bne(v >> 2, bv(0, 64))) }
 
     // Reserved bits, and a tracker both waiting and suppressed, do not survive `ofBits`.
     fn admitControl(c: CpuModel, v: Bits(64)) → Sem(Unit) {
-        <- Fault::gpIf(bne(CetControl::toBits(CetControl::ofBits(v)), v) || (! CpuModel::canonical(c, v)));
+        <- Fault::gpIf(bne(CetControl::ofBits(v).toBits(), v) || (! c.canonical(v)));
         <- Fault::gpIf(lacksBits(c, v));
-        Fault::mayGpIf(lacksBits(CpuModel::asReported(c), v))
+        Fault::mayGpIf(lacksBits(c.asReported(), v))
     }
 
     fn admit(c: CpuModel, v: Bits(64), z: CetMsr) → Sem(Unit) {
         match z {
             uCet => admitControl(c, v),
             sCet => admitControl(c, v),
-            isstAddr => Fault::gpIf(! CpuModel::canonical(c, v)),
-            plSsp(_) => Fault::gpIf(bne(Bits::slice(v, 0, 2), bv(0, 2)) || (! CpuModel::canonical(c, v)))
+            isstAddr => Fault::gpIf(! c.canonical(v)),
+            plSsp(_) => Fault::gpIf(bne(v.slice(0, 2), bv(0, 2)) || (! c.canonical(v)))
         }
     }
 
     fn write(reg: CetMsr, v: Bits(64)) → Sem(Unit) {
         <- admit((<- Sem::cpu), v, reg);
-        Sem::modifyRegs(|r| r with { cet = assign(r.cet, v, reg) })
+        Sem::modifyRegs(λ r => r with { cet = assign(r.cet, v, reg) })
     }
 
-    fn spec(reg: CetMsr) → MsrSpec { MsrSpec::serializing(|x| implemented(x, reg), |r| Sem::pure(read(r.cet, reg)), write(reg)) }
+    fn spec(reg: CetMsr) → MsrSpec { MsrSpec::serializing(λ x => implemented(x, reg), λ r => Sem::pure(read(r.cet, reg)), reg.write()) }
 }

@@ -38,8 +38,8 @@ theorem terminal_iso.[u](C: Category.[u], p, q: C.obj, P: Terminal(C, p), Q: Ter
 theorem terminal_iso_unique.[u](C: Category.[u], p, q: C.obj, Q: Terminal(C, q), f, g: Iso(C, p, q)): C.eqv(p, q, f.to, g.to) { Q.terminal_ext(p, f.to, g.to) }
 
 theorem product_retraction.[u](C: Category.[u], a, b, p, q: C.obj, P: BinaryProduct(C, a, b, p), Q: BinaryProduct(C, a, b, q)): C.eqv(p, p, C.comp(p, q, p, Q.pair(p, P.proj1, P.proj2), P.pair(q, Q.proj1, Q.proj2)), C.ident(p)) {
-    let f = Q.pair(p, P.proj1, P.proj2);
-    let g = P.pair(q, Q.proj1, Q.proj2);
+    let f := Q.pair(p, P.proj1, P.proj2);
+    let g := P.pair(q, Q.proj1, Q.proj2);
     P.pair_ext(p, C.comp(p, q, p, f, g), C.ident(p), cone_roundtrip(C, p, q, a, f, g, P.proj1, Q.proj1, P.beta1(q, Q.proj1, Q.proj2), Q.beta1(p, P.proj1, P.proj2)), cone_roundtrip(C, p, q, b, f, g, P.proj2, Q.proj2, P.beta2(q, Q.proj1, Q.proj2), Q.beta2(p, P.proj1, P.proj2)))
 }
 
@@ -66,14 +66,14 @@ fn triple_product.[u](C: Category.[u], a, b, c, p, t: C.obj, P: BinaryProduct(C,
 fn triple_rotate.[u](C: Category.[u], a, b, c, p: C.obj, T: TripleProduct(C, b, c, a, p)) → TripleProduct(C, a, b, c, p) { TripleProduct::mk(T.pc, T.pa, T.pb, λ x f g h => T.triple(x, g, h, f), λ x f g h => T.at_c(x, g, h, f), λ x f g h => T.at_a(x, g, h, f), λ x f g h => T.at_b(x, g, h, f), λ x f g i j k => T.triple_ext(x, f, g, j, k, i)) }
 
 theorem triple_retraction.[u](C: Category.[u], a, b, c, p, q: C.obj, P: TripleProduct(C, a, b, c, p), Q: TripleProduct(C, a, b, c, q)): C.eqv(p, p, C.comp(p, q, p, Q.triple(p, P.pa, P.pb, P.pc), P.triple(q, Q.pa, Q.pb, Q.pc)), C.ident(p)) {
-    let f = Q.triple(p, P.pa, P.pb, P.pc);
-    let g = P.triple(q, Q.pa, Q.pb, Q.pc);
+    let f := Q.triple(p, P.pa, P.pb, P.pc);
+    let g := P.triple(q, Q.pa, Q.pb, Q.pc);
     P.triple_ext(p, C.comp(p, q, p, f, g), C.ident(p), cone_roundtrip(C, p, q, a, f, g, P.pa, Q.pa, P.at_a(q, Q.pa, Q.pb, Q.pc), Q.at_a(p, P.pa, P.pb, P.pc)), cone_roundtrip(C, p, q, b, f, g, P.pb, Q.pb, P.at_b(q, Q.pa, Q.pb, Q.pc), Q.at_b(p, P.pa, P.pb, P.pc)), cone_roundtrip(C, p, q, c, f, g, P.pc, Q.pc, P.at_c(q, Q.pa, Q.pb, Q.pc), Q.at_c(p, P.pa, P.pb, P.pc)))
 }
 
 theorem product_associativity.[u](C: Category.[u], a, b, c, ab, bc, p, q: C.obj, U: BinaryProduct(C, a, b, ab), V: BinaryProduct(C, b, c, bc), S: BinaryProduct(C, ab, c, p), T: BinaryProduct(C, a, bc, q)): Iso(C, p, q) {
-    let P = triple_product(C, a, b, c, ab, p, U, S);
-    let Q = triple_rotate(C, a, b, c, q, triple_product(C, b, c, a, bc, q, V, product_swap(C, a, bc, q, T)));
+    let P := triple_product(C, a, b, c, ab, p, U, S);
+    let Q := triple_rotate(C, a, b, c, q, triple_product(C, b, c, a, bc, q, V, product_swap(C, a, bc, q, T)));
     Iso::mk(Q.triple(p, P.pa, P.pb, P.pc), P.triple(q, Q.pa, Q.pb, Q.pc), triple_retraction(C, a, b, c, p, q, P, Q), triple_retraction(C, a, b, c, q, p, Q, P))
 }
 
@@ -101,10 +101,10 @@ struct Equalizer.[u](C: Category.[u], a, b: C.obj, f, g: C.hom(a, b), p: C.obj, 
 }
 
 theorem equalizer_iso.[u](C: Category.[u], a, b: C.obj, f, g: C.hom(a, b), p, q: C.obj, i: C.hom(p, a), j: C.hom(q, a), P: Equalizer(C, a, b, f, g, p, i), Q: Equalizer(C, a, b, f, g, q, j)): Iso(C, p, q) {
-    let u = Q.factor(p, i, P.equalizes);
-    let v = P.factor(q, j, Q.equalizes);
-    let h = Q.factor_beta(p, i, P.equalizes);
-    let k = P.factor_beta(q, j, Q.equalizes);
+    let u := Q.factor(p, i, P.equalizes);
+    let v := P.factor(q, j, Q.equalizes);
+    let h := Q.factor_beta(p, i, P.equalizes);
+    let k := P.factor_beta(q, j, Q.equalizes);
     Iso::mk(u, v, P.factor_ext(p, C.comp(p, q, p, u, v), C.ident(p), cone_roundtrip(C, p, q, a, u, v, i, j, k, h)), Q.factor_ext(q, C.comp(q, p, q, v, u), C.ident(q), cone_roundtrip(C, q, p, a, v, u, j, i, h, k)))
 }
 
@@ -121,10 +121,10 @@ theorem square_pre.[u](C: Category.[u], x, p, a, b, c: C.obj, u: C.hom(x, p), i:
 
 // To compare the middle legs of two cones, use their agreement on the left.
 theorem square_compare.[u](C: Category.[u], x, p, a, b, c: C.obj, u, v: C.hom(x, p), i: C.hom(p, a), j: C.hom(p, b), f: C.hom(a, c), g: C.hom(b, c), h: C.eqv(p, c, C.comp(p, a, c, i, f), C.comp(p, b, c, j, g)), d: C.eqv(x, a, C.comp(x, p, a, u, i), C.comp(x, p, a, v, i))): C.eqv(x, c, C.comp(x, b, c, C.comp(x, p, b, u, j), g), C.comp(x, b, c, C.comp(x, p, b, v, j), g)) {
-    let l = C.comp(x, a, c, C.comp(x, p, a, u, i), f);
-    let r = C.comp(x, a, c, C.comp(x, p, a, v, i), f);
-    let s = C.comp(x, b, c, C.comp(x, p, b, u, j), g);
-    let t = C.comp(x, b, c, C.comp(x, p, b, v, j), g);
+    let l := C.comp(x, a, c, C.comp(x, p, a, u, i), f);
+    let r := C.comp(x, a, c, C.comp(x, p, a, v, i), f);
+    let s := C.comp(x, b, c, C.comp(x, p, b, u, j), g);
+    let t := C.comp(x, b, c, C.comp(x, p, b, v, j), g);
     C.htrans(x, c, s, l, t, C.hsym(x, c, l, s, square_pre(C, x, p, a, b, c, u, i, j, f, g, h)), C.htrans(x, c, l, r, t, C.resp(x, a, c, C.comp(x, p, a, u, i), C.comp(x, p, a, v, i), f, f, d, C.hrefl(a, c, f)), square_pre(C, x, p, a, b, c, v, i, j, f, g, h)))
 }
 
@@ -136,20 +136,20 @@ theorem square_paste.[u](C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z
 // First lift to y through the right square, then lift to p through the left.
 theorem pullback_pasting.[u](C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z), g: C.hom(z, c), i: C.hom(p, a), j: C.hom(p, y), m: C.hom(y, z), n: C.hom(y, b), k: C.hom(b, c), L: IsPullback(C, a, y, z, f, m, p, i, j), R: IsPullback(C, z, b, c, g, k, y, m, n)): IsPullback(C, a, b, c, C.comp(a, z, c, f, g), k, p, i, C.comp(p, y, b, j, n)) {
     IsPullback::mk(square_paste(C, a, z, c, p, y, b, f, g, i, j, m, n, k, L.square, R.square), λ x u v h => {
-        let t = C.comp(x, a, z, u, f);
-        let d = C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
-        let w = R.lift(x, t, v, d);
+        let t := C.comp(x, a, z, u, f);
+        let d := C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
+        let w := R.lift(x, t, v, d);
         L.lift(x, u, w, C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d)))
     }, λ x u v h => {
-        let t = C.comp(x, a, z, u, f);
-        let d = C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
-        let w = R.lift(x, t, v, d);
+        let t := C.comp(x, a, z, u, f);
+        let d := C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
+        let w := R.lift(x, t, v, d);
         L.lift1(x, u, w, C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d)))
     }, λ x u v h => {
-        let t = C.comp(x, a, z, u, f);
-        let d = C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
-        let w = R.lift(x, t, v, d);
-        let e = C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d));
+        let t := C.comp(x, a, z, u, f);
+        let d := C.htrans(x, c, C.comp(x, z, c, t, g), C.comp(x, a, c, u, C.comp(a, z, c, f, g)), C.comp(x, b, c, v, k), C.assoc(x, a, z, c, u, f, g), h);
+        let w := R.lift(x, t, v, d);
+        let e := C.hsym(x, z, C.comp(x, y, z, w, m), t, R.lift1(x, t, v, d));
         C.htrans(x, b, C.comp(x, p, b, L.lift(x, u, w, e), C.comp(p, y, b, j, n)), C.comp(x, y, b, w, n), v, cone_expand(C, x, p, y, b, L.lift(x, u, w, e), j, n, w, L.lift2(x, u, w, e)), R.lift2(x, t, v, d))
     }, λ x u v h d => L.lift_ext(x, u, v, h, R.lift_ext(x, C.comp(x, p, y, u, j), C.comp(x, p, y, v, j), square_compare(C, x, p, a, y, z, u, v, i, j, f, m, L.square, h), cone_contract(C, x, p, y, b, u, v, j, n, d))))
 }
@@ -159,11 +159,11 @@ theorem pullback_pasting.[u](C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(
 // and uniqueness in the right square recovers the missing middle leg.
 theorem pullback_cancel_right.[u](C: Category.[u], a, z, c, p, y, b: C.obj, f: C.hom(a, z), g: C.hom(z, c), i: C.hom(p, a), j: C.hom(p, y), m: C.hom(y, z), n: C.hom(y, b), k: C.hom(b, c), h: C.eqv(p, z, C.comp(p, a, z, i, f), C.comp(p, y, z, j, m)), S: IsPullback(C, a, b, c, C.comp(a, z, c, f, g), k, p, i, C.comp(p, y, b, j, n)), R: IsPullback(C, z, b, c, g, k, y, m, n)): IsPullback(C, a, y, z, f, m, p, i, j) {
     IsPullback::mk(h, λ x u v e => S.lift(x, u, C.comp(x, y, b, v, n), square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square)), λ x u v e => S.lift1(x, u, C.comp(x, y, b, v, n), square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square)), λ x u v e => {
-        let d = square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square);
-        let t = C.comp(x, y, b, v, n);
-        let w = S.lift(x, u, t, d);
-        let l = C.comp(x, a, z, C.comp(x, p, a, w, i), f);
-        let r = C.comp(x, y, z, C.comp(x, p, y, w, j), m);
+        let d := square_paste(C, a, z, c, x, y, b, f, g, u, v, m, n, k, e, R.square);
+        let t := C.comp(x, y, b, v, n);
+        let w := S.lift(x, u, t, d);
+        let l := C.comp(x, a, z, C.comp(x, p, a, w, i), f);
+        let r := C.comp(x, y, z, C.comp(x, p, y, w, j), m);
         R.lift_ext(x, C.comp(x, p, y, w, j), v, C.htrans(x, z, r, l, C.comp(x, y, z, v, m), C.hsym(x, z, l, r, square_pre(C, x, p, a, y, z, w, i, j, f, m, h)), C.htrans(x, z, l, C.comp(x, a, z, u, f), C.comp(x, y, z, v, m), C.resp(x, a, z, C.comp(x, p, a, w, i), u, f, f, S.lift1(x, u, t, d), C.hrefl(a, z, f)), e)), C.htrans(x, b, C.comp(x, y, b, C.comp(x, p, y, w, j), n), C.comp(x, p, b, w, C.comp(p, y, b, j, n)), t, C.assoc(x, p, y, b, w, j, n), S.lift2(x, u, t, d)))
     }, λ x u v e d => S.lift_ext(x, u, v, e, C.htrans(x, b, C.comp(x, p, b, u, C.comp(p, y, b, j, n)), C.comp(x, y, b, C.comp(x, p, y, v, j), n), C.comp(x, p, b, v, C.comp(p, y, b, j, n)), cone_expand(C, x, p, y, b, u, j, n, C.comp(x, p, y, v, j), d), C.assoc(x, p, y, b, v, j, n))))
 }
@@ -171,26 +171,26 @@ theorem pullback_cancel_right.[u](C: Category.[u], a, z, c, p, y, b: C.obj, f: C
 // Naturality in the codomain carries each projection triangle across
 // the hom equivalence. Use the inverse direction to reflect uniqueness.
 theorem transpose_projection.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), x: C.obj, p, a: D.obj, w: D.hom(L.fobj(x), p), i: D.hom(p, a), f: C.hom(x, R.fobj(a)), h: D.eqv(L.fobj(x), a, D.comp(L.fobj(x), p, a, w, i), H.back(x, a, f))): C.eqv(x, R.fobj(a), C.comp(x, R.fobj(p), R.fobj(a), H.forth(x, p, w), R.fmap(p, a, i)), f) {
-    let b = R.fobj(a);
-    let u = C.comp(x, R.fobj(p), b, H.forth(x, p, w), R.fmap(p, a, i));
-    let t = D.comp(L.fobj(x), p, a, w, i);
+    let b := R.fobj(a);
+    let u := C.comp(x, R.fobj(p), b, H.forth(x, p, w), R.fmap(p, a, i));
+    let t := D.comp(L.fobj(x), p, a, w, i);
     C.htrans(x, b, u, H.forth(x, a, t), f, C.hsym(x, b, H.forth(x, a, t), u, H.forth_post(x, p, a, w, i)), C.htrans(x, b, H.forth(x, a, t), H.forth(x, a, H.back(x, a, f)), f, H.forth_resp(x, a, t, H.back(x, a, f), h), H.forth_back(x, a, f)))
 }
 
 theorem reflect_projection.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), x: C.obj, p, a: D.obj, f, g: C.hom(x, R.fobj(p)), i: D.hom(p, a), h: C.eqv(x, R.fobj(a), C.comp(x, R.fobj(p), R.fobj(a), f, R.fmap(p, a, i)), C.comp(x, R.fobj(p), R.fobj(a), g, R.fmap(p, a, i)))): D.eqv(L.fobj(x), a, D.comp(L.fobj(x), p, a, H.back(x, p, f), i), D.comp(L.fobj(x), p, a, H.back(x, p, g), i)) {
-    let y = L.fobj(x);
-    let s = C.comp(x, R.fobj(p), R.fobj(a), f, R.fmap(p, a, i));
-    let t = C.comp(x, R.fobj(p), R.fobj(a), g, R.fmap(p, a, i));
-    let l = D.comp(y, p, a, H.back(x, p, f), i);
-    let r = D.comp(y, p, a, H.back(x, p, g), i);
+    let y := L.fobj(x);
+    let s := C.comp(x, R.fobj(p), R.fobj(a), f, R.fmap(p, a, i));
+    let t := C.comp(x, R.fobj(p), R.fobj(a), g, R.fmap(p, a, i));
+    let l := D.comp(y, p, a, H.back(x, p, f), i);
+    let r := D.comp(y, p, a, H.back(x, p, g), i);
     D.htrans(y, a, l, H.back(x, a, s), r, D.hsym(y, a, H.back(x, a, s), l, H.back_post(x, p, a, f, i)), D.htrans(y, a, H.back(x, a, s), H.back(x, a, t), r, H.back_resp(x, a, s, t, h), H.back_post(x, p, a, g, i)))
 }
 
 fn hom_adj_product.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), a, b, p: D.obj, P: BinaryProduct(D, a, b, p)) → BinaryProduct(C, R.fobj(a), R.fobj(b), R.fobj(p)) {
     BinaryProduct::mk(R.fmap(p, a, P.proj1), R.fmap(p, b, P.proj2), λ x f g => H.forth(x, p, P.pair(L.fobj(x), H.back(x, a, f), H.back(x, b, g))), λ x f g => transpose_projection(C, D, L, R, H, x, p, a, P.pair(L.fobj(x), H.back(x, a, f), H.back(x, b, g)), P.proj1, f, P.beta1(L.fobj(x), H.back(x, a, f), H.back(x, b, g))), λ x f g => transpose_projection(C, D, L, R, H, x, p, b, P.pair(L.fobj(x), H.back(x, a, f), H.back(x, b, g)), P.proj2, g, P.beta2(L.fobj(x), H.back(x, a, f), H.back(x, b, g))), λ x f g h k => {
-        let s = H.back(x, p, f);
-        let t = H.back(x, p, g);
-        let e = P.pair_ext(L.fobj(x), s, t, reflect_projection(C, D, L, R, H, x, p, a, f, g, P.proj1, h), reflect_projection(C, D, L, R, H, x, p, b, f, g, P.proj2, k));
+        let s := H.back(x, p, f);
+        let t := H.back(x, p, g);
+        let e := P.pair_ext(L.fobj(x), s, t, reflect_projection(C, D, L, R, H, x, p, a, f, g, P.proj1, h), reflect_projection(C, D, L, R, H, x, p, b, f, g, P.proj2, k));
         C.htrans(x, R.fobj(p), f, H.forth(x, p, s), g, C.hsym(x, R.fobj(p), H.forth(x, p, s), f, H.forth_back(x, p, f)), C.htrans(x, R.fobj(p), H.forth(x, p, s), H.forth(x, p, t), g, H.forth_resp(x, p, s, t, e), H.forth_back(x, p, g)))
     })
 }

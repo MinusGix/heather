@@ -175,7 +175,7 @@ namespace SimdInt {
             (shiftv(rol), b64) => Form::vector(MandatoryPrefix::p66, 0x0F3815, [Line::evex64], x),
             (shiftv(ror), b32) => Form::vector(MandatoryPrefix::p66, 0x0F3814, [Line::evex32], x),
             (shiftv(ror), b64) => Form::vector(MandatoryPrefix::p66, 0x0F3814, [Line::evex64], x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -183,7 +183,7 @@ namespace SimdInt {
     // ANDNPS ANDNPD
     // ORPS ORPD
     // XORPS XORPD
-    fn logicCode(x: LogicOp) → Nat {
+    fn logicCode(x: LogicOp) → ℕ {
         match x {
             and => 0x0F54,
             andn => 0x0F55,
@@ -214,7 +214,7 @@ namespace SimdInt {
             (vpopcnt, b16) => Form::vector(MandatoryPrefix::p66, 0x0F3854, [Line::evex([Feature::avx512bitalg], WBit::w1, TupleType::fullMem)], x),
             (vpopcnt, b32) => Form::vector(MandatoryPrefix::p66, 0x0F3855, [Line::evex([Feature::avx512vpopcntdq], WBit::w0, TupleType::full(4))], x),
             (vpopcnt, b64) => Form::vector(MandatoryPrefix::p66, 0x0F3855, [Line::evex([Feature::avx512vpopcntdq], WBit::w1, TupleType::full(8))], x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 
@@ -241,14 +241,14 @@ namespace SimdInt {
     fn laneShift(x: List<Operands>, y: PlainShift, z: Size16Up) → List<Form> {
         match (y, z) {
             (shl, b16) => Form::vector(MandatoryPrefix::p66, 0x0FF1, [Line::sinceMmx, Line::evex([Feature::avx512bw], WBit::wig, TupleType::bytes(16))], x),
-            (shl, b32) => Form::vector(MandatoryPrefix::p66, 0x0FF2, [Line::sinceMmx, Line::evex(Nil, WBit::w0, TupleType::bytes(16))], x),
-            (shl, b64) => Form::vector(MandatoryPrefix::p66, 0x0FF3, [Line::sinceMmx, Line::evex(Nil, WBit::w1, TupleType::bytes(16))], x),
+            (shl, b32) => Form::vector(MandatoryPrefix::p66, 0x0FF2, [Line::sinceMmx, Line::evex([], WBit::w0, TupleType::bytes(16))], x),
+            (shl, b64) => Form::vector(MandatoryPrefix::p66, 0x0FF3, [Line::sinceMmx, Line::evex([], WBit::w1, TupleType::bytes(16))], x),
             (shr, b16) => Form::vector(MandatoryPrefix::p66, 0x0FD1, [Line::sinceMmx, Line::evex([Feature::avx512bw], WBit::wig, TupleType::bytes(16))], x),
-            (shr, b32) => Form::vector(MandatoryPrefix::p66, 0x0FD2, [Line::sinceMmx, Line::evex(Nil, WBit::w0, TupleType::bytes(16))], x),
-            (shr, b64) => Form::vector(MandatoryPrefix::p66, 0x0FD3, [Line::sinceMmx, Line::evex(Nil, WBit::w1, TupleType::bytes(16))], x),
+            (shr, b32) => Form::vector(MandatoryPrefix::p66, 0x0FD2, [Line::sinceMmx, Line::evex([], WBit::w0, TupleType::bytes(16))], x),
+            (shr, b64) => Form::vector(MandatoryPrefix::p66, 0x0FD3, [Line::sinceMmx, Line::evex([], WBit::w1, TupleType::bytes(16))], x),
             (sar, b16) => Form::vector(MandatoryPrefix::p66, 0x0FE1, [Line::sinceMmx, Line::evex([Feature::avx512bw], WBit::wig, TupleType::bytes(16))], x),
-            (sar, b32) => Form::vector(MandatoryPrefix::p66, 0x0FE2, [Line::sinceMmx, Line::evex(Nil, WBit::w0, TupleType::bytes(16))], x),
-            (sar, b64) => Form::vector(MandatoryPrefix::p66, 0x0FE2, [Line::evex(Nil, WBit::w1, TupleType::bytes(16))], x)
+            (sar, b32) => Form::vector(MandatoryPrefix::p66, 0x0FE2, [Line::sinceMmx, Line::evex([], WBit::w0, TupleType::bytes(16))], x),
+            (sar, b64) => Form::vector(MandatoryPrefix::p66, 0x0FE2, [Line::evex([], WBit::w1, TupleType::bytes(16))], x)
         }
     }
 
@@ -280,7 +280,7 @@ namespace SimdInt {
             (rol, b64) => Form::vectorIf([When::digit(1)], MandatoryPrefix::p66, 0x0F72, [Line::evex64], x),
             (ror, b32) => Form::vectorIf([When::digit(0)], MandatoryPrefix::p66, 0x0F72, [Line::evex32], x),
             (ror, b64) => Form::vectorIf([When::digit(0)], MandatoryPrefix::p66, 0x0F72, [Line::evex64], x),
-            (_, _) => Nil
+            (_, _) => []
         }
     }
 

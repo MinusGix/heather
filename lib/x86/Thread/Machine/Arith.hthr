@@ -2,66 +2,66 @@
 // operators of `x86::Init::Basic`, which the other files use. This file is ours.
 import std::num;
 
-theorem eight_more(k: Nat): mul(8, Succ(k)) == (mul(8, k) + 8) { mul_succ(8, k).trans(add_comm(8, mul(8, k))) }
+theorem eight_more(k: ℕ): mul(8, Succ(k)) = (mul(8, k) + 8) { mul_succ(8, k).trans(add_comm(8, mul(8, k))) }
 
-theorem over_one(k, m: Nat): (k + Succ(m)) == (Succ(k) + m) { by omega }
+theorem over_one(k, m: ℕ): (k + Succ(m)) = (Succ(k) + m) { by omega }
 
-theorem one_down(k, m: Nat, { n: Nat }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, (Succ(k) + m)), n) { le_cast(mul(8, (k + Succ(m))), mul(8, (Succ(k) + m)), n, n, nat_cong(|v: Nat| mul(8, v), (k + Succ(m)), (Succ(k) + m), over_one(k, m)), Refl(), h) }
+theorem one_down(k, m: ℕ, { n: ℕ }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, (Succ(k) + m)), n) { le_cast(mul(8, (k + Succ(m))), mul(8, (Succ(k) + m)), n, n, nat_cong(λ(v: ℕ) => mul(8, v), (k + Succ(m)), (Succ(k) + m), over_one(k, m)), Refl(), h) }
 
-theorem below_sum(k, m: Nat): k <= (k + m) { by omega }
+theorem below_sum(k, m: ℕ): k <= (k + m) { by omega }
 
-theorem byte_within(k, m: Nat, { n: Nat }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, k), n) { le_trans(mul(8, k), mul(8, (k + Succ(m))), n, mul_le_mono_l(8, k, (k + Succ(m)), below_sum(k, Succ(m))), h) }
+theorem byte_within(k, m: ℕ, { n: ℕ }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, k), n) { le_trans(mul(8, k), mul(8, (k + Succ(m))), n, mul_le_mono_l(8, k, (k + Succ(m)), below_sum(k, Succ(m))), h) }
 
 theorem pos256: 0 < 256 { by omega }
 
-theorem after_one({ a, x: Nat }, h: Le(Succ(a), x)): Le(a, x) { by omega }
+theorem after_one({ a, x: ℕ }, h: Le(Succ(a), x)): Le(a, x) { by omega }
 
-theorem run_first(a, n: Nat): Lt(a, a + Succ(n)) { by omega }
+theorem run_first(a, n: ℕ): Lt(a, a + Succ(n)) { by omega }
 
-theorem run_later({ a, x, n: Nat }, h: Lt(x, Succ(a) + n)): Lt(x, a + Succ(n)) { by omega }
+theorem run_later({ a, x, n: ℕ }, h: Lt(x, Succ(a) + n)): Lt(x, a + Succ(n)) { by omega }
 
-theorem not_before({ a: Nat }, h: Le(Succ(a), a)): Empty { lt_irrefl(a, h) }
+theorem not_before({ a: ℕ }, h: Le(Succ(a), a)): Empty { lt_irrefl(a, h) }
 
-theorem gap(a, x: Nat, h: Le(a, x)): a + sub(x, a) == x { le_add(a, x, h) }
+theorem gap(a, x: ℕ, h: Le(a, x)): a + sub(x, a) = x { le_add(a, x, h) }
 
-theorem small(a, x, d: Nat, h: a + d == x, i: Lt(x, a + 8)): d < 8 { by omega }
+theorem small(a, x, d: ℕ, h: a + d = x, i: Lt(x, a + 8)): d < 8 { by omega }
 
-theorem short_gap(a, x: Nat, h: Le(a, x), i: Lt(x, a + 8)): sub(x, a) < 8 { small(a, x, sub(x, a), gap(a, x, h), i) }
+theorem short_gap(a, x: ℕ, h: Le(a, x), i: Lt(x, a + 8)): sub(x, a) < 8 { small(a, x, sub(x, a), gap(a, x, h), i) }
 
-theorem eighth(a, x: Nat, p: mod(a, 8) == 0, h: Le(a, x), i: Lt(x, a + 8)): div(x, 8) == div(a, 8) {
-    have whole: mul(div(a, 8), 8) == a = div_mul_of_dvd(a, 8, p);
-    have parts: mul(div(a, 8), 8) + sub(x, a) == x = Eq::trans(by rw(whole), gap(a, x, h));
+theorem eighth(a, x: ℕ, p: mod(a, 8) = 0, h: Le(a, x), i: Lt(x, a + 8)): div(x, 8) = div(a, 8) {
+    have whole: mul(div(a, 8), 8) = a := div_mul_of_dvd(a, 8, p);
+    have parts: mul(div(a, 8), 8) + sub(x, a) = x := Eq::trans(by rw(whole), gap(a, x, h));
     div_mod_unique(x, 8, div(a, 8), sub(x, a), parts, short_gap(a, x, h, i)).left
 }
 
 // Two aligned entries that share a byte are the same.
-theorem same_entry(a, b, x: Nat, p: mod(a, 8) == 0, q: mod(b, 8) == 0, h: Le(a, x), i: Lt(x, a + 8), j: Le(b, x), k: Lt(x, b + 8)): a == b {
-    have same: div(a, 8) == div(b, 8) = Eq::trans(eighth(a, x, p, h, i), eighth(b, x, q, j, k));
+theorem same_entry(a, b, x: ℕ, p: mod(a, 8) = 0, q: mod(b, 8) = 0, h: Le(a, x), i: Lt(x, a + 8), j: Le(b, x), k: Lt(x, b + 8)): a = b {
+    have same: div(a, 8) = div(b, 8) := Eq::trans(eighth(a, x, p, h, i), eighth(b, x, q, j, k));
     div_mul_of_dvd(a, 8, p).symm.trans(Eq::trans(by rw(same), div_mul_of_dvd(b, 8, q)))
 }
 
-theorem from_zero(n: Nat): 0 + n == n { by omega }
+theorem from_zero(n: ℕ): 0 + n = n { by omega }
 
-theorem last_or_before(y, x: Nat, h: Lt(y, x + 1)): Or::<Lt(y, x), y == x> {
+theorem last_or_before(y, x: ℕ, h: Lt(y, x + 1)): Lt(y, x) ∨ y = x {
     match lt_or_ge(y, x) {
         Inl(below) => Inl(below),
         Inr(above) => Inr(by omega)
     }
 }
 
-theorem up_one({ t, x: Nat }, h: Le(t, x)): Le(t, x + 1) { by omega }
+theorem up_one({ t, x: ℕ }, h: Le(t, x)): Le(t, x + 1) { by omega }
 
-theorem one_later(x, d: Nat): (x + 1) + d == x + Succ(d) { by omega }
+theorem one_later(x, d: ℕ): (x + 1) + d = x + Succ(d) { by omega }
 
-theorem no_later({ x, u: Nat }, h: x + 0 == u): x == u { by omega }
+theorem no_later({ x, u: ℕ }, h: x + 0 = u): x = u { by omega }
 
-theorem soon_or_later(x, u: Nat, h: Lt(x, u)): Or::<x + 1 == u, Lt(x + 1, u)> {
+theorem soon_or_later(x, u: ℕ, h: Lt(x, u)): x + 1 = u ∨ Lt(x + 1, u) {
     match lt_or_ge(x + 1, u) {
         Inl(later) => Inr(later),
         Inr(soon) => Inl(by omega)
     }
 }
 
-theorem past({ x, w: Nat }, h: Le(x + 1, w)): Lt(x, w) { by omega }
+theorem past({ x, w: ℕ }, h: Le(x + 1, w)): Lt(x, w) { by omega }
 
-theorem no_time({ u, y: Nat }, h: Le(u, y), i: Lt(y, u)): Empty { by omega }
+theorem no_time({ u, y: ℕ }, h: Le(u, y), i: Lt(y, u)): Empty { by omega }

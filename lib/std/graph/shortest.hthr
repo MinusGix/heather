@@ -27,8 +27,8 @@ namespace Dijkstra<V: Compare> {
     // can be reached that way.
     fn relax(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, queue: PriorityQueue<V, ℕ>) → PriorityQueue<V, ℕ> {
         match next {
-            Nil => queue,
-            Cons(b, _) with (rest) => if known.get(b).is_some() { rest } else { rest.lower(b, d + g.weight(v, b)) },
+            [] => queue,
+            [b, .._] with (rest) => if known.get(b).is_some() { rest } else { rest.lower(b, d + g.weight(v, b)) },
         }
     }
 
@@ -47,7 +47,7 @@ namespace Dijkstra<V: Compare> {
         }
     }
 
-    fn start(s: V) → Dijkstra<V> { Dijkstra { known: TreeMap::empty(), queue: PriorityQueue::empty().insert(s, 0) } }
+    fn start(s: V) → Dijkstra<V> { Dijkstra { known: TreeMap::empty, queue: PriorityQueue::empty.insert(s, 0) } }
 }
 
 namespace Weighted<V: Compare> {
@@ -59,10 +59,10 @@ namespace Weighted<V: Compare> {
 
 // What `relax` does to the queue.
 namespace Dijkstra<V: Compare> {
-    theorem relax_within(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, { queue: PriorityQueue<V, ℕ> }, { a: V }, { c: ℕ }, h: PriorityQueue::Within(queue, a, c)): PriorityQueue::Within(relax(g, known, v, d, next, queue), a, c) {
+    theorem relax_within(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, { queue: PriorityQueue<V, ℕ> }, { a: V }, { c: ℕ }, h: queue.Within(a, c)): relax(g, known, v, d, next, queue).Within(a, c) {
         match next {
-            Nil => h,
-            Cons(b, _) with (ih) => {
+            [] => h,
+            [b, .._] with (ih) => {
                 rw(relax);
                 match known.get(b) {
                     Some(_) => ih,
@@ -72,10 +72,10 @@ namespace Dijkstra<V: Compare> {
         }
     }
 
-    theorem relax_new(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, queue: PriorityQueue<V, ℕ>, a: V, new: known.get(a) = None): a ∈ next → PriorityQueue::Within(relax(g, known, v, d, next, queue), a, d + g.weight(v, a)) {
+    theorem relax_new(g: Weighted<V>, known: TreeMap<V, ℕ>, v: V, d: ℕ, next: List<V>, queue: PriorityQueue<V, ℕ>, a: V, new: known.get(a) = None): a ∈ next → relax(g, known, v, d, next, queue).Within(a, d + g.weight(v, a)) {
         match next {
-            Nil => λ none => match none {},
-            Cons(b, t) with (ih) => λ m => match m {
+            [] => λ none => match none {},
+            [b, ..t] with (ih) => λ m => match m {
                 Inl(here) => {
                     have same: a = b := here;
                     rw(-same, relax, new);
@@ -96,9 +96,9 @@ namespace Dijkstra<V: Compare> {
         relax(g, known, v, d, next, queue).get(a) = Some(c) → queue.get(a) = Some(c) ∨ known.get(a) = None ∧ a ∈ next ∧ c = d + g.weight(v, a)
     {
         match next {
-            Nil => λ h => Inl(h),
-            Cons(b, t) with (ih) => {
-                have later: (relax(g, known, v, d, t, queue).get(a) = Some(c) → queue.get(a) = Some(c) ∨ known.get(a) = None ∧ a ∈ Cons(b, t) ∧ c = d + g.weight(v, a)) := λ h => match ih(h) {
+            [] => λ h => Inl(h),
+            [b, ..t] with (ih) => {
+                have later: (relax(g, known, v, d, t, queue).get(a) = Some(c) → queue.get(a) = Some(c) ∨ known.get(a) = None ∧ a ∈ [b, ..t] ∧ c = d + g.weight(v, a)) := λ h => match ih(h) {
                     Inl(old) => Inl(old),
                     Inr(new) => Inr(⟨new.left, Inr(new.right.left), new.right.right⟩),
                 };
@@ -121,35 +121,35 @@ struct Dijkstra::Right<V: Compare>(g: Weighted<V>, s: V, now: Dijkstra<V>) {
     // Who waits in the queue isn't known, and there is a path with this cost.
     waits: ∀ a: V, ∀ d: ℕ, now.queue.get(a) = Some(d) → now.known.get(a) = None ∧ Costs(g, s, a, d),
     // An edge from a known node leads to a known one, or to one in the queue.
-    edges: ∀ a, b: V, ∀ d: ℕ, now.known.get(a) = Some(d) → g.graph.edge(a, b) → now.known.get(b) = None → PriorityQueue::Within(now.queue, b, d + g.weight(a, b)),
-    begins: now.known.get(s) = None → PriorityQueue::Within(now.queue, s, 0),
+    edges: ∀ a, b: V, ∀ d: ℕ, now.known.get(a) = Some(d) → g.graph.edge(a, b) → now.known.get(b) = None → now.queue.Within(b, d + g.weight(a, b)),
+    begins: now.known.get(s) = None → now.queue.Within(s, 0),
 }
 
 namespace Dijkstra<V: Compare> {
     // A path from a known node to one that isn't goes through the queue.
     theorem crosses({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now), b: V, new: now.known.get(b) = None, via: List<V>):
-        ∀ a: V, ∀ d: ℕ, now.known.get(a) = Some(d) → Path(g.graph, a, via, b) → (∃ x: V, PriorityQueue::Within(now.queue, x, d + g.cost(a, via)))
+        ∀ a: V, ∀ d: ℕ, now.known.get(a) = Some(d) → Path(g.graph, a, via, b) → (∃ x: V, now.queue.Within(x, d + g.cost(a, via)))
     {
         match via {
-            Nil => λ a d known p => {
+            [] => λ a d known p => {
                 have same: a = b := p;
                 rw(same, new) in known;
                 Option::none_ne_some(d, known, _)
             },
-            Cons(x, t) with (ih) => λ a d known p => match found: now.known.get(x) {
+            [x, ..t] with (ih) => λ a d known p => match found: now.known.get(x) {
                 None => ⟨x, PriorityQueue::within_le(h.edges(a, x, d, known, p.left, found), by ground(Weighted::cost))⟩,
                 Some(e) => {
                     let ⟨y, waits⟩ := ih(x, e, found, p.right);
                     have near: e <= d + g.weight(a, x) := h.known(x, e, found).right(_, Costs::trans(h.known(a, d, known).left, Costs::edge(g, p.left)));
-                    have far: g.cost(a, Cons(x, t)) = g.weight(a, x) + g.cost(x, t) := Refl();
-                    have less: e + g.cost(x, t) <= d + g.cost(a, Cons(x, t)) := by omega;
+                    have far: g.cost(a, [x, ..t]) = g.weight(a, x) + g.cost(x, t) := Refl();
+                    have less: e + g.cost(x, t) <= d + g.cost(a, [x, ..t]) := by omega;
                     ⟨y, PriorityQueue::within_le(waits, less)⟩
                 },
             },
         }
     }
 
-    theorem crosses_from({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now), { b: V }, new: now.known.get(b) = None, { c: ℕ }, way: Costs(g, s, b, c)): ∃ x: V, PriorityQueue::Within(now.queue, x, c) {
+    theorem crosses_from({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now), { b: V }, new: now.known.get(b) = None, { c: ℕ }, way: Costs(g, s, b, c)): ∃ x: V, now.queue.Within(x, c) {
         match found: now.known.get(s) {
             None => {
                 have least: 0 <= c := by omega;
@@ -189,7 +189,7 @@ namespace Dijkstra<V: Compare> {
         Right {
             known: λ a d none => Option::none_ne_some(d, none, _),
             waits: λ a d h => {
-                rw(PriorityQueue::get_insert(PriorityQueue::empty(), s, 0, a)) in h;
+                rw(PriorityQueue::get_insert(PriorityQueue::empty, s, 0, a)) in h;
                 if same: a = s {
                     rw(same, -Option::some_inj(0, d, h));
                     ⟨Refl(), Costs::refl(g, s)⟩
@@ -198,7 +198,7 @@ namespace Dijkstra<V: Compare> {
                 }
             },
             edges: λ a b d none _ _ => Option::none_ne_some(d, none, _),
-            begins: λ _ => PriorityQueue::within_insert(PriorityQueue::empty(), s, 0),
+            begins: λ _ => PriorityQueue::within_insert(PriorityQueue::empty, s, 0),
         }
     }
 
@@ -212,7 +212,7 @@ namespace Dijkstra<V: Compare> {
             rw(same, SummaryMap::get_insert_here(now.known, v, d)) in none;
             Option::none_ne_some(d, none, _)
         };
-        have stays: (∀ a: V, ∀ c: ℕ, ¬(a = v) → PriorityQueue::Within(now.queue, a, c) → PriorityQueue::Within(step(g, now, v, d).queue, a, c)) := λ a c other w => {
+        have stays: (∀ a: V, ∀ c: ℕ, ¬(a = v) → now.queue.Within(a, c) → step(g, now, v, d).queue.Within(a, c)) := λ a c other w => {
             let ⟨r, has, small⟩ := w;
             relax_within(g, known, v, d, next, ⟨r, SummaryMap::get_remove_other(now.queue.priorities, other).trans(has), small⟩)
         };

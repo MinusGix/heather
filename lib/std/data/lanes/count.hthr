@@ -20,10 +20,10 @@
 import std::word;
 
 class Lanes::Count<A> {
-    count: Nat,
+    count: ℕ,
     some: 0 < count,
     // How many are done at once after that, if there are so many more. 0 is for none.
-    then: Nat,
+    then: ℕ,
 }
 
 inst fn Lanes::Count::of_u8 → Lanes::Count<u8> { Lanes::Count::mk(32, by omega, 16) }

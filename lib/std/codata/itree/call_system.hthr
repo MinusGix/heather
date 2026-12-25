@@ -49,9 +49,9 @@ struct CallSystem<A, R>(E: Events) {
 fn CallSystem::Holds<A, R>(E: Events, sys: CallSystem<A, R>(E), tr: Trace<R>(E)) → A → Sort {
     match tr {
         TEnd => λ start => Unit,
-        TRet(r) => λ start => Exists<A>(λ at => And<Star(sys.silent, start, at), And<sys.stop(at), sys.returns(at, r)>>),
-        TCall(c) => λ start => Exists<A>(λ at => And<Star(sys.silent, start, at), And<sys.stop(at), sys.asks(at, c)>>),
-        TAns(c, x, rest) => λ start => Exists<A>(λ at => And<Star(sys.silent, start, at), And<sys.stop(at), sys.answered(at, c, x, Holds(E, sys, rest))>>),
+        TRet(r) => λ start => ∃ at: A, Star(sys.silent, start, at) ∧ sys.stop(at) ∧ sys.returns(at, r),
+        TCall(c) => λ start => ∃ at: A, Star(sys.silent, start, at) ∧ sys.stop(at) ∧ sys.asks(at, c),
+        TAns(c, x, rest) => λ start => ∃ at: A, Star(sys.silent, start, at) ∧ sys.stop(at) ∧ sys.answered(at, c, x, Holds(E, sys, rest)),
     }
 }
 
@@ -67,16 +67,16 @@ theorem CallSystem::after_star<A, R>(E: Events, sys: CallSystem<A, R>(E), tr: Tr
 
 // The two readings of an answer, from a resumption relation: some
 // resumption meets `next` (a run), or every one does (a claim).
-fn ResumesSome<A>(resumed: A → Sort, next: A → Sort) → Sort { Exists<A>(λ b => And<resumed(b), next(b)>) }
+fn ResumesSome<A>(resumed: A → Sort, next: A → Sort) → Sort { ∃ b: A, resumed(b) ∧ next(b) }
 
 fn ResumesEvery<A>(resumed: A → Sort, next: A → Sort) → Sort { (b: A) → resumed(b) → next(b) }
 
-fn CallSystem::of_resumes<A, R>(E: Events, silent: A → A → Sort, stop: A → Sort, returns: A → R → Sort, asks: A → E.Cmd → Sort, resumes: (a: A) → (c: E.Cmd) → E.Resp(c) → A → Sort) → CallSystem<A, R>(E) { @CallSystem::mk(A, R, E, silent, stop, returns, asks, λ a c x next => And<asks(a, c), ResumesSome<A>(λ b => resumes(a, c, x, b), next)>) }
+fn CallSystem::of_resumes<A, R>(E: Events, silent: A → A → Sort, stop: A → Sort, returns: A → R → Sort, asks: A → E.Cmd → Sort, resumes: (a: A) → (c: E.Cmd) → E.Resp(c) → A → Sort) → CallSystem<A, R>(E) { @CallSystem::mk(A, R, E, silent, stop, returns, asks, λ a c x next => asks(a, c) ∧ ResumesSome<A>(λ b => resumes(a, c, x, b), next)) }
 
-fn CallSystem::claiming<A, R>(E: Events, silent: A → A → Sort, stop: A → Sort, returns: A → R → Sort, asks: A → E.Cmd → Sort, resumes: (a: A) → (c: E.Cmd) → E.Resp(c) → A → Sort) → CallSystem<A, R>(E) { @CallSystem::mk(A, R, E, silent, stop, returns, asks, λ a c x next => And<asks(a, c), ResumesEvery<A>(λ b => resumes(a, c, x, b), next)>) }
+fn CallSystem::claiming<A, R>(E: Events, silent: A → A → Sort, stop: A → Sort, returns: A → R → Sort, asks: A → E.Cmd → Sort, resumes: (a: A) → (c: E.Cmd) → E.Resp(c) → A → Sort) → CallSystem<A, R>(E) { @CallSystem::mk(A, R, E, silent, stop, returns, asks, λ a c x next => asks(a, c) ∧ ResumesEvery<A>(λ b => resumes(a, c, x, b), next)) }
 
 // A claim is a run when the environment can always resume.
-theorem CallSystem::claim_is_run<A, R>(E: Events, silent: A → A → Sort, stop: A → Sort, returns: A → R → Sort, asks: A → E.Cmd → Sort, resumes: (a: A) → (c: E.Cmd) → E.Resp(c) → A → Sort, resumable: (a: A) → (c: E.Cmd) → (x: E.Resp(c)) → asks(a, c) → Exists<A>(λ b => resumes(a, c, x, b)), tr: Trace<R>(E)): (a: A) → CallSystem::Holds(E, CallSystem::claiming(E, silent, stop, returns, asks, resumes), tr, a) → CallSystem::Holds(E, CallSystem::of_resumes(E, silent, stop, returns, asks, resumes), tr, a) {
+theorem CallSystem::claim_is_run<A, R>(E: Events, silent: A → A → Sort, stop: A → Sort, returns: A → R → Sort, asks: A → E.Cmd → Sort, resumes: (a: A) → (c: E.Cmd) → E.Resp(c) → A → Sort, resumable: (a: A) → (c: E.Cmd) → (x: E.Resp(c)) → asks(a, c) → ∃ b: A, resumes(a, c, x, b), tr: Trace<R>(E)): (a: A) → CallSystem::Holds(E, CallSystem::claiming(E, silent, stop, returns, asks, resumes), tr, a) → CallSystem::Holds(E, CallSystem::of_resumes(E, silent, stop, returns, asks, resumes), tr, a) {
     match tr {
         TEnd => λ a claim => Triv,
         TRet(_) => λ a claim => claim,
@@ -162,7 +162,7 @@ fn Trace::with_tail<R>(E: Events, tr: Trace<R>(E), tail: Trace<R>(E)) → Trace<
 theorem call_refl<A>(x: A): x = x { Refl() }
 
 theorem IsTrace::holds<R>(E: Events, t: ITree<R>(E)): (tr: Trace<R>(E)) → IsTrace(E, t, tr) → CallSystem::Holds(E, CallSystem::tree<R>(E), tr, t) {
-    let sys = CallSystem::tree<R>(E);
+    let sys := CallSystem::tree<R>(E);
     match t {
         Ret(r) => λ tr w => match w {
             Stopped(at) => tree_subst(tree_flip(at), λ x _ => CallSystem::Holds(E, sys, x, Ret(r)), Triv),
@@ -191,10 +191,10 @@ theorem IsTrace::prefix<R>(E: Events, t: ITree<R>(E)): IsTrace(E, t, TEnd) {
 }
 
 // A trace of where silent steps lead is one of where they start.
-theorem IsTrace::before<R>(E: Events, tr: Trace<R>(E), n: Nat): (t, u: ITree<R>(E)) → StarN<ITree<R>(E)>(λ x y => ITree::silent(E, x, y), n, t, u) → IsTrace(E, u, tr) → IsTrace(E, t, tr) {
+theorem IsTrace::before<R>(E: Events, tr: Trace<R>(E), n: ℕ): (t, u: ITree<R>(E)) → StarN<ITree<R>(E)>(λ x y => ITree::silent(E, x, y), n, t, u) → IsTrace(E, u, tr) → IsTrace(E, t, tr) {
     match n {
-        Zero => λ t u same w => tree_subst(tree_flip(same), λ x _ => IsTrace(E, x, tr), w),
-        Succ(_) with (ih) => λ t u run w => tree_subst(tree_flip(run.proof.left), λ x _ => IsTrace(E, x, tr), ih(run.witness, u, run.proof.right, w)),
+        0 => λ t u same w => tree_subst(tree_flip(same), λ x _ => IsTrace(E, x, tr), w),
+        _ + 1 with (ih) => λ t u run w => tree_subst(tree_flip(run.proof.left), λ x _ => IsTrace(E, x, tr), ih(run.witness, u, run.proof.right, w)),
     }
 }
 
@@ -202,8 +202,8 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)): (t: ITree<R>(E
     match tr {
         TEnd => λ t _ => IsTrace::prefix(E, t),
         TRet(r) => λ t holds => {
-            let at = holds.witness;
-            let here: IsTrace(E, at, TRet(r)) = (match at as λ u => ITree::returns(E, u, r) → IsTrace(E, u, TRet(r)) {
+            let at := holds.witness;
+            let here: IsTrace(E, at, TRet(r)) := (match at as λ u => ITree::returns(E, u, r) → IsTrace(E, u, TRet(r)) {
                 Ret(x) => λ(same: x = r) => tree_subst(same, λ y _ => RetTrace<R>(E, x, Trace::returned(E, y)), TraceReturned(Refl())),
                 Tau(_) => λ never => false_elim(never),
                 Vis(_, _) => λ never => false_elim(never),
@@ -212,8 +212,8 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)): (t: ITree<R>(E
             IsTrace::before(E, TRet(r), holds.proof.left.witness, t, at, holds.proof.left.proof, here)
         },
         TCall(c) => λ t holds => {
-            let at = holds.witness;
-            let here: IsTrace(E, at, TCall(c)) = (match at as λ u => ITree::asks(E, u, c) → IsTrace(E, u, TCall(c)) {
+            let at := holds.witness;
+            let here: IsTrace(E, at, TCall(c)) := (match at as λ u => ITree::asks(E, u, c) → IsTrace(E, u, TCall(c)) {
                 Ret(_) => λ never => false_elim(never),
                 Tau(_) => λ never => false_elim(never),
                 Vis(d, _) => λ(same: c = d) => TracePending(call_cong(λ(e: E.Cmd) => Trace::calling<R>(E, e), same)),
@@ -222,8 +222,8 @@ theorem CallSystem::tree_is_trace<R>(E: Events, tr: Trace<R>(E)): (t: ITree<R>(E
             IsTrace::before(E, TCall(c), holds.proof.left.witness, t, at, holds.proof.left.proof, here)
         },
         TAns(c, x, rest) => λ t holds => {
-            let at = holds.witness;
-            let here: IsTrace(E, at, TAns(c, x, rest)) = (match at as λ u => ITree::answers(E, u, c, x, CallSystem::Holds(E, CallSystem::tree<R>(E), rest)) → IsTrace(E, u, TAns(c, x, rest)) {
+            let at := holds.witness;
+            let here: IsTrace(E, at, TAns(c, x, rest)) := (match at as λ u => ITree::answers(E, u, c, x, CallSystem::Holds(E, CallSystem::tree<R>(E), rest)) → IsTrace(E, u, TAns(c, x, rest)) {
                 Ret(_) => λ never => false_elim(never),
                 Tau(_) => λ never => false_elim(never),
                 Vis(_, k) => λ answer => Answered(answer.a, rest, call_cong(λ(u: Trace<R>(E)) => Trace::with_tail(E, u, rest), answer.at), tree_is_trace(E, rest, k(answer.a), answer.sub)),
@@ -262,7 +262,7 @@ fn CallSystem::Agree<R>(E: Events, Alike: (c: E.Cmd) → E.Resp(c) → (d: E.Cmd
             _ => Empty
         },
         TAns(c, x, rest) => λ other => match other {
-            TAns(d, y, more) => And<Alike(c, x, d, y), Agree(E, Alike, rest, more)>,
+            TAns(d, y, more) => Alike(c, x, d, y) ∧ Agree(E, Alike, rest, more),
             _ => Empty,
         },
     }
@@ -275,28 +275,28 @@ struct Meets<A, R>(E: Events, C, D: CallSystem<A, R>(E), Same: A → A → Sort,
     stop_right: (a, a2, b: A) → Same(a, a2) → C.silent(a, b) → D.stop(a2) → Empty,
     returns: (a, a2: A) → (r, r2: R) → Same(a, a2) → C.stop(a) → D.stop(a2) → C.returns(a, r) → D.returns(a2, r2) → r = r2,
     asks: (a, a2: A) → (c, d: E.Cmd) → Same(a, a2) → C.stop(a) → D.stop(a2) → C.asks(a, c) → D.asks(a2, d) → c = d,
-    answered: (a, a2: A) → (c, d: E.Cmd) → (x: E.Resp(c)) → (y: E.Resp(d)) → (next, next2: A → Sort) → Same(a, a2) → C.stop(a) → D.stop(a2) → C.answered(a, c, x, next) → D.answered(a2, d, y, next2) → Alike(c, x, d, y) → And<(rest: Trace<R>(E)) → TAns(c, x, rest) = TAns(d, y, rest), Exists<A>(λ b => Exists<A>(λ b2 => And<Same(b, b2), And<next(b), next2(b2)>>))>,
+    answered: (a, a2: A) → (c, d: E.Cmd) → (x: E.Resp(c)) → (y: E.Resp(d)) → (next, next2: A → Sort) → Same(a, a2) → C.stop(a) → D.stop(a2) → C.answered(a, c, x, next) → D.answered(a2, d, y, next2) → Alike(c, x, d, y) → ((rest: Trace<R>(E)) → TAns(c, x, rest) = TAns(d, y, rest)) ∧ ∃ b: A, ∃ b2: A, Same(b, b2) ∧ next(b) ∧ next2(b2),
 }
 
 // Silent runs from related states to stop states meet there.
-theorem Meets::meet<A, R>(E: Events, C, D: CallSystem<A, R>(E), Same: A → A → Sort, Alike: (c: E.Cmd) → E.Resp(c) → (d: E.Cmd) → E.Resp(d) → Sort, meets: Meets<A, R>(E, C, D, Same, Alike), n: Nat): (m: Nat) → (a, a2, at, at2: A) → Same(a, a2) → StarN<A>(C.silent, n, a, at) → StarN<A>(D.silent, m, a2, at2) → C.stop(at) → D.stop(at2) → Same(at, at2) {
+theorem Meets::meet<A, R>(E: Events, C, D: CallSystem<A, R>(E), Same: A → A → Sort, Alike: (c: E.Cmd) → E.Resp(c) → (d: E.Cmd) → E.Resp(d) → Sort, meets: Meets<A, R>(E, C, D, Same, Alike), n: ℕ): (m: ℕ) → (a, a2, at, at2: A) → Same(a, a2) → StarN<A>(C.silent, n, a, at) → StarN<A>(D.silent, m, a2, at2) → C.stop(at) → D.stop(at2) → Same(at, at2) {
     match n {
-        Zero => λ m => match m {
-            Zero => λ a a2 at at2 same here there left right => tree_subst(there, λ s _ => Same(at, s), tree_subst(here, λ s _ => Same(s, a2), same)),
-            Succ(_) => λ a a2 at at2 same here there stopped _ => false_elim(meets.stop_left(a, a2, there.witness, same, tree_subst(tree_flip(here), λ s _ => C.stop(s), stopped), there.proof.left)),
+        0 => λ m => match m {
+            0 => λ a a2 at at2 same here there left right => tree_subst(there, λ s _ => Same(at, s), tree_subst(here, λ s _ => Same(s, a2), same)),
+            _ + 1 => λ a a2 at at2 same here there stopped _ => false_elim(meets.stop_left(a, a2, there.witness, same, tree_subst(tree_flip(here), λ s _ => C.stop(s), stopped), there.proof.left)),
         },
-        Succ(k) => λ m => match m {
-            Zero => λ a a2 at at2 same here there _ stopped => false_elim(meets.stop_right(a, a2, here.witness, same, here.proof.left, tree_subst(tree_flip(there), λ s _ => D.stop(s), stopped))),
-            Succ(k2) => λ a a2 at at2 same here there left right => meet(E, C, D, Same, Alike, meets, k, k2, here.witness, there.witness, at, at2, meets.silent(a, a2, here.witness, there.witness, same, here.proof.left, there.proof.left), here.proof.right, there.proof.right, left, right),
+        k + 1 => λ m => match m {
+            0 => λ a a2 at at2 same here there _ stopped => false_elim(meets.stop_right(a, a2, here.witness, same, here.proof.left, tree_subst(tree_flip(there), λ s _ => D.stop(s), stopped))),
+            k2 + 1 => λ a a2 at at2 same here there left right => meet(E, C, D, Same, Alike, meets, k, k2, here.witness, there.witness, at, at2, meets.silent(a, a2, here.witness, there.witness, same, here.proof.left, there.proof.left), here.proof.right, there.proof.right, left, right),
         },
     }
 }
 
-theorem CallSystem::equal_answer<A, R>(E: Events, C, D: CallSystem<A, R>(E), Same: A → A → Sort, Alike: (c: E.Cmd) → E.Resp(c) → (d: E.Cmd) → E.Resp(d) → Sort, c: E.Cmd, x: E.Resp(c), rest: Trace<R>(E), d: E.Cmd, y: E.Resp(d), more: Trace<R>(E), ih: (other: Trace<R>(E)) → (a, a2: A) → Same(a, a2) → CallSystem::Holds(E, C, rest, a) → CallSystem::Holds(E, D, other, a2) → CallSystem::Agree(E, Alike, rest, other) → rest = other): CallSystem::Agree(E, Alike, rest, more) → And<(tr: Trace<R>(E)) → TAns(c, x, tr) = TAns(d, y, tr), Exists<A>(λ b => Exists<A>(λ b2 => And<Same(b, b2), And<CallSystem::Holds(E, C, rest, b), CallSystem::Holds(E, D, more, b2)>>))> → TAns(c, x, rest) = TAns(d, y, more) {
+theorem CallSystem::equal_answer<A, R>(E: Events, C, D: CallSystem<A, R>(E), Same: A → A → Sort, Alike: (c: E.Cmd) → E.Resp(c) → (d: E.Cmd) → E.Resp(d) → Sort, c: E.Cmd, x: E.Resp(c), rest: Trace<R>(E), d: E.Cmd, y: E.Resp(d), more: Trace<R>(E), ih: (other: Trace<R>(E)) → (a, a2: A) → Same(a, a2) → CallSystem::Holds(E, C, rest, a) → CallSystem::Holds(E, D, other, a2) → CallSystem::Agree(E, Alike, rest, other) → rest = other): CallSystem::Agree(E, Alike, rest, more) → ((tr: Trace<R>(E)) → TAns(c, x, tr) = TAns(d, y, tr)) ∧ (∃ b: A, ∃ b2: A, Same(b, b2) ∧ CallSystem::Holds(E, C, rest, b) ∧ CallSystem::Holds(E, D, more, b2)) → TAns(c, x, rest) = TAns(d, y, more) {
     λ agree answer => {
-        let b = answer.right.witness;
-        let b2 = answer.right.proof.witness;
-        let after = answer.right.proof.proof;
+        let b := answer.right.witness;
+        let b2 := answer.right.proof.witness;
+        let after := answer.right.proof.proof;
         tree_trans(answer.left(rest), call_cong(λ(u: Trace<R>(E)) => TAns(d, y, u), ih(more, b, b2, after.left, after.right.left, after.right.right, agree)))
     }
 }
@@ -305,8 +305,8 @@ theorem CallSystem::determined_answer<A, R>(E: Events, C, D: CallSystem<A, R>(E)
     λ a a2 same claim run agree => match claim {
         ⟨b, left⟩ => match run {
             ⟨b2, right⟩ => {
-                let met = Meets::meet<A, R>(E, C, D, Same, Alike, meets, left.left.witness, right.left.witness, a, a2, b, b2, same, left.left.proof, right.left.proof, left.right.left, right.right.left);
-                let answer = meets.answered(b, b2, c, d, x, y, CallSystem::Holds(E, C, rest), CallSystem::Holds(E, D, more), met, left.right.left, right.right.left, left.right.right, right.right.right, agree.left);
+                let met := Meets::meet<A, R>(E, C, D, Same, Alike, meets, left.left.witness, right.left.witness, a, a2, b, b2, same, left.left.proof, right.left.proof, left.right.left, right.right.left);
+                let answer := meets.answered(b, b2, c, d, x, y, CallSystem::Holds(E, C, rest), CallSystem::Holds(E, D, more), met, left.right.left, right.right.left, left.right.right, right.right.right, agree.left);
                 CallSystem::equal_answer<A, R>(E, C, D, Same, Alike, c, x, rest, d, y, more, ih, agree.right, answer)
             },
         },
@@ -323,7 +323,7 @@ theorem CallSystem::determined<A, R>(E: Events, C, D: CallSystem<A, R>(E), Same:
         },
         TRet(r) => λ other => match other {
             TRet(r2) => λ a a2 same claim run agree => {
-                let met = Meets::meet<A, R>(E, C, D, Same, Alike, meets, claim.proof.left.witness, run.proof.left.witness, a, a2, claim.witness, run.witness, same, claim.proof.left.proof, run.proof.left.proof, claim.proof.right.left, run.proof.right.left);
+                let met := Meets::meet<A, R>(E, C, D, Same, Alike, meets, claim.proof.left.witness, run.proof.left.witness, a, a2, claim.witness, run.witness, same, claim.proof.left.proof, run.proof.left.proof, claim.proof.right.left, run.proof.right.left);
                 call_cong(λ(x: R) => Trace::returned<R>(E, x), meets.returns(claim.witness, run.witness, r, r2, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
             },
             TEnd => λ a a2 same claim run never => false_elim(never),
@@ -332,7 +332,7 @@ theorem CallSystem::determined<A, R>(E: Events, C, D: CallSystem<A, R>(E), Same:
         },
         TCall(c) => λ other => match other {
             TCall(d) => λ a a2 same claim run agree => {
-                let met = Meets::meet<A, R>(E, C, D, Same, Alike, meets, claim.proof.left.witness, run.proof.left.witness, a, a2, claim.witness, run.witness, same, claim.proof.left.proof, run.proof.left.proof, claim.proof.right.left, run.proof.right.left);
+                let met := Meets::meet<A, R>(E, C, D, Same, Alike, meets, claim.proof.left.witness, run.proof.left.witness, a, a2, claim.witness, run.witness, same, claim.proof.left.proof, run.proof.left.proof, claim.proof.right.left, run.proof.right.left);
                 call_cong(λ(e: E.Cmd) => Trace::calling<R>(E, e), meets.asks(claim.witness, run.witness, c, d, met, claim.proof.right.left, run.proof.right.left, claim.proof.right.right, run.proof.right.right))
             },
             TEnd => λ a a2 same claim run never => false_elim(never),

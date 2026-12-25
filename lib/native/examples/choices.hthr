@@ -9,7 +9,7 @@ import native::examples::once;
 
 // Where the first `c` is, among the first `n` bytes.
 fn find(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → Option<u64> {
-    let mut i = 0;
+    let mut i := 0;
     while i < n && xs[i] != c {
         i := i + 1;
     }
@@ -22,12 +22,12 @@ register native find::native;
 
 // Two matches on what one call gives back.
 fn find_twice(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
-    let r = find(xs, n, c, fits);
-    let a: u64 = match r {
+    let r := find(xs, n, c, fits);
+    let a: u64 := match r {
         Some(i) => i,
         None => n
     };
-    let b: u64 = match r {
+    let b: u64 := match r {
         Some(i) => i * i,
         None => 1
     };
@@ -38,7 +38,7 @@ fn find_twice::native → Native(find_twice) { by read }
 
 // The buffer is changed between the search and the match on what it found.
 fn found_before(xs: &mut List<u8>, n: u64, fits: n.toNat() <= xs.len(), some: 0 < xs.len()) → u64 {
-    let r = find(xs, n, 0, fits);
+    let r := find(xs, n, 0, fits);
     xs[0] := 0;
     match r {
         Some(i) => i,
@@ -50,7 +50,7 @@ fn found_before::native → Native(found_before) { by read }
 
 // A choice that a loop changes.
 fn last_zero(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → Option<u64> {
-    let mut last: Option<u64> = None;
+    let mut last: Option<u64> := None;
     for i in n {
         if xs[i] == 0 {
             last := Some(i);
@@ -78,10 +78,10 @@ fn kind_of(c: u8) → Kind {
 
 // A word starts at a letter that has no letter before it.
 fn count_words(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut words: u64 = 0;
-    let mut before = Kind::space;
+    let mut words: u64 := 0;
+    let mut before := Kind::space;
     for i in n {
-        let kind = kind_of(xs[i]);
+        let kind := kind_of(xs[i]);
         match kind {
             letter => {
                 match before {
@@ -135,8 +135,8 @@ fn turn_shape::native → Native(turn_shape) { by read }
 register native turn_shape::native;
 
 fn total_area(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut s = Shape::dot;
-    let mut total: u64 = 0;
+    let mut s := Shape::dot;
+    let mut total: u64 := 0;
     for i in n {
         total := total + area(s);
         s := turn_shape(s, i, xs[i]);
@@ -147,12 +147,12 @@ fn total_area(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
 fn total_area::native → Native(total_area) { by read }
 
 // A field that is a choice, with a proof in it.
-struct Index(n: Nat) {
+struct Index(n: ℕ) {
     at: u64,
     low: at.toNat() < n
 }
 
-struct Lookup(n: Nat) {
+struct Lookup(n: ℕ) {
     index: Option<Index(n)>,
     fallback: u8
 }
@@ -169,9 +169,9 @@ fn look_up::native → Native(look_up) { by read }
 // ## Once each
 theorem find_twice_once: (Native::counts(find_twice::native)).calls = 1 { Refl() }
 
-theorem found_before_once: Native::counts(found_before::native()) = Native::Counts::mk(0, 1, 1, 1) { Refl() }
+theorem found_before_once: Native::counts(found_before::native) = Native::Counts::mk(0, 1, 1, 1) { Refl() }
 
 // The end of the loop, and whether the byte is 0.
-theorem last_zero_once: Native::counts(last_zero::native()) = Native::Counts::mk(1, 0, 3, 0) { Refl() }
+theorem last_zero_once: Native::counts(last_zero::native) = Native::Counts::mk(1, 0, 3, 0) { Refl() }
 
-theorem total_area_once: Native::counts(total_area::native()) = Native::Counts::mk(1, 2, 1, 0) { Refl() }
+theorem total_area_once: Native::counts(total_area::native) = Native::Counts::mk(1, 2, 1, 0) { Refl() }

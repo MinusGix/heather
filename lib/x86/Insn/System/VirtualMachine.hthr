@@ -22,10 +22,10 @@ import x86::Syntax::System;
 namespace VmxOp {
     fn offered(c: CpuModel, y: VmxOp) → Bool {
         match y {
-            invept(_, _) => VmxSupport::allows(c.vmx, VmxControl::ept) && Bits::bit(VmxSupport::eptVpid(c.vmx), EptCapability::invept),
-            invvpid(_, _) => VmxSupport::allows(c.vmx, VmxControl::enableVpid) && Bits::bit(VmxSupport::eptVpid(c.vmx), EptCapability::invvpid),
-            seamcall => VmxSupport::allows(c.vmx, VmxControl::seamWidth),
-            enclv => CpuModel::has(c, Feature::sgx),
+            invept(_, _) => c.vmx.allows(VmxControl::ept) && c.vmx.eptVpid().bit(EptCapability::invept),
+            invvpid(_, _) => c.vmx.allows(VmxControl::enableVpid) && c.vmx.eptVpid().bit(EptCapability::invvpid),
+            seamcall => c.vmx.allows(VmxControl::seamWidth),
+            enclv => c.has(Feature::sgx),
             vmfunc => false,
             seamops => false,
             seamret => false,
@@ -37,14 +37,14 @@ namespace VmxOp {
     fn requireDefined(op: VmxOp) → Sem(Unit) {
         let r <- Sem::regs;
         <- Fault::udIf(Regs::in8086Mode(r) || bne(r.efer.lma, Regs::in64BitMode(r)));
-        Sem::when(! offered((<- Sem::cpu), op), if Virt::inGuest(r.virt) { Fault::udUnlessHidden } else { Fault::udWithoutVm })
+        Sem::when(! offered((<- Sem::cpu), op), if r.virt.inGuest() { Fault::udUnlessHidden } else { Fault::udWithoutVm })
     }
 }
 
 namespace VirtualMachine {
     // A call to a hypervisor below the modelled machine is not modelled.
     fn hypercall → Sem(Unit) {
-        <- Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor), Sem::stuck(Unmodelled::instruction));
+        <- Sem::when((<- Sem::cpu).has(Feature::hypervisor), Sem::stuck(Unmodelled::instruction));
         Fault::ud
     }
 }
@@ -53,7 +53,7 @@ namespace VmxOp {
     fn requireOutside(x: VmxOp) → Sem(Unit) {
         match x {
             vmxon(pointer) => {
-                <- requireDefined(VmxOp::vmxon(pointer));
+                <- VmxOp::vmxon(pointer).requireDefined();
                 <- Fault::udIf(! (<- Sem::regs).cr4.vmxe);
                 Fault::requireCpl0
             },
@@ -66,27 +66,27 @@ namespace VmxOp {
     fn requireInRoot(op: VmxOp) → Sem(Unit) {
         match op {
             enclv => {
-                <- requireDefined(VmxOp::enclv);
-                <- Sem::when(bne((<- Sem::regs).cpl, Segment::ring0), Sem::maybe(Fault::ud));
+                <- VmxOp::enclv.requireDefined();
+                <- Sem::when(bne((<- Sem::regs).cpl, Segment::ring0), Fault::ud.maybe());
                 Fault::requireCpl0
             },
             vmcall => {
-                <- Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor), VirtualMachine::hypercall);
-                <- requireDefined(VmxOp::vmcall);
+                <- Sem::when((<- Sem::cpu).has(Feature::hypervisor), VirtualMachine::hypercall);
+                <- VmxOp::vmcall.requireDefined();
                 Fault::requireCpl0
             },
             vmfunc => VirtualMachine::hypercall,
             _ => {
-                <- requireDefined(op);
+                <- op.requireDefined();
                 Fault::requireCpl0
             }
         }
     }
 
-    fn require(op: VmxOp) → Sem(Unit) { if Virt::isBare((<- Sem::regs).virt) { requireOutside(op) } else { requireInRoot(op) } }
+    fn require(op: VmxOp) → Sem(Unit) { if (<- Sem::regs).virt.isBare() { op.requireOutside() } else { op.requireInRoot() } }
 
     fn run(op: VmxOp) → Sem(Unit) {
-        <- require(op);
+        <- op.require();
         Sem::stuck(Unmodelled::system)
     }
 }
@@ -95,8 +95,8 @@ namespace SvmOp {
     // Runs even if EFER.SVME is clear. APM 3 STGI and SKINIT.
     fn alwaysEnabled(c: CpuModel, y: SvmOp) → Bool {
         match y {
-            stgi => CpuModel::has(c, Feature::svmLock) || CpuModel::has(c, Feature::skinit),
-            skinit => CpuModel::has(c, Feature::svmLock) || CpuModel::has(c, Feature::skinit),
+            stgi => c.has(Feature::svmLock) || c.has(Feature::skinit),
+            skinit => c.has(Feature::svmLock) || c.has(Feature::skinit),
             _ => false
         }
     }
@@ -117,7 +117,7 @@ namespace SvmOp {
 
     // STGI changes nothing while the global interrupt flag is set.
     fn run(op: SvmOp) → Sem(Unit) {
-        <- require(op);
+        <- op.require();
         match op {
             stgi => { Fault::stuckUnless((<- Sem::regs).virt.gif) },
             _ => Sem::stuck(Unmodelled::system)

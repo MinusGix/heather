@@ -1,24 +1,24 @@
 import k0_5_arena;
 
-fn load_ctx(dst: Slot, field: Nat) → FCmd { FSeq(FReload(S0, 0), FSeq(FBase(CStmt(Assign(S1, imm64(field)))), FBase(CIndexedLoad(dst, S0, S1)))) }
+fn load_ctx(dst: Slot, field: ℕ) → FCmd { FSeq(FReload(S0, 0), FSeq(FBase(CStmt(Assign(S1, imm64(field)))), FBase(CIndexedLoad(dst, S0, S1)))) }
 
 // Store `val_slot` (must not be `S0` or `S1`) into `ctx[field]` (clobbers `S0`, `S1`).
-fn store_ctx(field: Nat, val_slot: Slot) → FCmd { FSeq(FReload(S0, 0), FSeq(FBase(CStmt(Bin(S0, OpAdd, Var(S0), imm64(byteOffset(field))))), FBase(CStore(S0, val_slot)))) }
+fn store_ctx(field: ℕ, val_slot: Slot) → FCmd { FSeq(FReload(S0, 0), FSeq(FBase(CStmt(Bin(S0, OpAdd, Var(S0), imm64(byteOffset(field))))), FBase(CStore(S0, val_slot)))) }
 
 // Store constant `val` into `ctx[field]` (clobbers `S0`, `S2`).
-fn store_ctx_imm(field, val: Nat) → FCmd { FSeq(FBase(CStmt(Assign(S2, imm64(val)))), store_ctx(field, S2)) }
+fn store_ctx_imm(field, val: ℕ) → FCmd { FSeq(FBase(CStmt(Assign(S2, imm64(val)))), store_ctx(field, S2)) }
 
 // Load `arena[(node_slot << 3) + field]` into `dst` (node_slot != S0, S1; clobbers S0, S1).
-fn load_arena(dst, node_slot: Slot, field: Nat) → FCmd { FSeq(load_ctx(S0, 0), FSeq(FBase(CShiftImm(S1, OpShl, Var(node_slot), 3)), FSeq(FBase(CStmt(Bin(S1, OpAdd, Var(S1), imm64(field)))), FBase(CIndexedLoad(dst, S0, S1))))) }
+fn load_arena(dst, node_slot: Slot, field: ℕ) → FCmd { FSeq(load_ctx(S0, 0), FSeq(FBase(CShiftImm(S1, OpShl, Var(node_slot), 3)), FSeq(FBase(CStmt(Bin(S1, OpAdd, Var(S1), imm64(field)))), FBase(CIndexedLoad(dst, S0, S1))))) }
 
 // Store `val_slot` into `arena[(node_slot << 3) + field]` (node_slot, val_slot not S0, S1).
-fn store_arena(node_slot: Slot, field: Nat, val_slot: Slot) → FCmd { FSeq(load_ctx(S0, 0), FSeq(FBase(CShiftImm(S1, OpShl, Var(node_slot), 3)), FSeq(FBase(CStmt(Bin(S1, OpAdd, Var(S1), imm64(field)))), FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), 3)), FSeq(FBase(CStmt(Bin(S0, OpAdd, Var(S0), Var(S1)))), FBase(CStore(S0, val_slot))))))) }
+fn store_arena(node_slot: Slot, field: ℕ, val_slot: Slot) → FCmd { FSeq(load_ctx(S0, 0), FSeq(FBase(CShiftImm(S1, OpShl, Var(node_slot), 3)), FSeq(FBase(CStmt(Bin(S1, OpAdd, Var(S1), imm64(field)))), FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), 3)), FSeq(FBase(CStmt(Bin(S0, OpAdd, Var(S0), Var(S1)))), FBase(CStore(S0, val_slot))))))) }
 
 // Load `work[idx_slot + off]` into `dst` (idx_slot != S0, S1; clobbers S0, S1).
-fn load_work(dst, idx_slot: Slot, off: Nat) → FCmd { FSeq(load_ctx(S0, 5), FSeq(FBase(CStmt(Bin(S1, OpAdd, Var(idx_slot), imm64(off)))), FBase(CIndexedLoad(dst, S0, S1)))) }
+fn load_work(dst, idx_slot: Slot, off: ℕ) → FCmd { FSeq(load_ctx(S0, 5), FSeq(FBase(CStmt(Bin(S1, OpAdd, Var(idx_slot), imm64(off)))), FBase(CIndexedLoad(dst, S0, S1)))) }
 
 // Store `val_slot` into `work[idx_slot + off]` (idx_slot, val_slot not S0, S1).
-fn store_work(idx_slot: Slot, off: Nat, val_slot: Slot) → FCmd { FSeq(load_ctx(S0, 5), FSeq(FBase(CStmt(Bin(S1, OpAdd, Var(idx_slot), imm64(off)))), FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), 3)), FSeq(FBase(CStmt(Bin(S0, OpAdd, Var(S0), Var(S1)))), FBase(CStore(S0, val_slot)))))) }
+fn store_work(idx_slot: Slot, off: ℕ, val_slot: Slot) → FCmd { FSeq(load_ctx(S0, 5), FSeq(FBase(CStmt(Bin(S1, OpAdd, Var(idx_slot), imm64(off)))), FSeq(FBase(CShiftImm(S1, OpShl, Var(S1), 3)), FSeq(FBase(CStmt(Bin(S0, OpAdd, Var(S0), Var(S1)))), FBase(CStore(S0, val_slot)))))) }
 
 // Reserve 1 node slot in `arena`: checks `arena_len < arena_cap`.
 // On success: bumps `ctx[1]`, sets `S7 := 1` and `S2 := new_id`.
@@ -272,7 +272,7 @@ fn run_pending_subst → FCmd { run_pending_subst_of(subst_lift_step) }
 // 3. Iterative `whnf` (β/ι/δ) over the flat 64-byte arena
 // Push `cur` (`L1`) onto `whnf` continuation stack (`w_sp -= 1; work[w_sp] = cur`),
 // checking `s_sp < w_sp` (else `ctx[7] := 3`), and replace `L1` with child at `field`.
-fn whnf_push_and_descend(child_field: Nat) → FCmd {
+fn whnf_push_and_descend(child_field: ℕ) → FCmd {
     FSeq(
         FReload(S2, 3), // w_sp
         FSeq(
@@ -583,11 +583,11 @@ fn k0_5_whnf_body_of(rps, wos: FCmd) → FCmd { FSeq(k0_5_whnf_init, FSeq(FWhile
 
 fn k0_5_whnf_body → FCmd { k0_5_whnf_body_of(run_pending_subst, whnf_outer_step) }
 
-theorem whnfContext(dst: Slot, field: Nat): load_ctx(dst, field) == FSeq(FReload(S0, 0), FSeq(FBase(CStmt(Assign(S1, imm64(field)))), FBase(CIndexedLoad(dst, S0, S1)))) { Refl() }
+theorem whnfContext(dst: Slot, field: ℕ): load_ctx(dst, field) = FSeq(FReload(S0, 0), FSeq(FBase(CStmt(Assign(S1, imm64(field)))), FBase(CIndexedLoad(dst, S0, S1)))) { Refl() }
 
 // Interpret the register fragment of whnf_loop_cond. Only flags enter
 // the bitwise operations here. Loads read a word-indexed context.
-fn slotIndex(r: Slot) → Nat {
+fn slotIndex(r: Slot) → ℕ {
     match r {
         S0 => 0,
         S1 => 1,
@@ -600,21 +600,21 @@ fn slotIndex(r: Slot) → Nat {
     }
 }
 
-fn operand(a: Atom, r: Nat → Nat) → Nat {
+fn operand(a: Atom, r: ℕ → ℕ) → ℕ {
     match a {
         Imm(v) => v,
         Var(s) => r(slotIndex(s))
     }
 }
 
-fn setReg(r: Nat → Nat, dst: Slot, v, i: Nat) → Nat {
+fn setReg(r: ℕ → ℕ, dst: Slot, v, i: ℕ) → ℕ {
     match k0_nat_eqb(i, slotIndex(dst)) {
         True => v,
         False => r(i)
     }
 }
 
-fn flagStmt(c: Stmt, r: Nat → Nat) → Option<Nat → Nat> {
+fn flagStmt(c: Stmt, r: ℕ → ℕ) → Option<ℕ → ℕ> {
     match c generalizing (r) {
         Assign(d, a) => Some(setReg(r, d, operand(a, r))),
         SelectEq(d, a, b, t, f) => Some(setReg(r, d, operand(match k0_nat_eqb(operand(a, r), operand(b, r)) {
@@ -623,12 +623,12 @@ fn flagStmt(c: Stmt, r: Nat → Nat) → Option<Nat → Nat> {
         }, r))),
         Bin(d, op, a, b) => match op {
             OpAnd => Some(setReg(r, d, match operand(a, r) {
-                Zero => 0,
-                Succ(_) => operand(b, r)
+                0 => 0,
+                _ + 1 => operand(b, r)
             })),
             BitOr => Some(setReg(r, d, match operand(a, r) {
-                Zero => operand(b, r),
-                Succ(_) => 1
+                0 => operand(b, r),
+                _ + 1 => 1
             })),
             _ => None,
         },
@@ -640,7 +640,7 @@ fn flagStmt(c: Stmt, r: Nat → Nat) → Option<Nat → Nat> {
     }
 }
 
-fn flagCode(c: FCmd, frame, mem, r: Nat → Nat) → Option<Nat → Nat> {
+fn flagCode(c: FCmd, frame, mem, r: ℕ → ℕ) → Option<ℕ → ℕ> {
     match c generalizing (r) {
         FReload(d, k) => Some(setReg(r, d, frame(k))),
         FBase(cmd) => match cmd {
@@ -656,19 +656,19 @@ fn flagCode(c: FCmd, frame, mem, r: Nat → Nat) → Option<Nat → Nat> {
     }
 }
 
-fn loopFlag(done, pending, err: Nat) → Bool {
-    let frame = |i: Nat| match k0_nat_eqb(i, 5) {
+fn loopFlag(done, pending, err: ℕ) → Bool {
+    let frame := λ(i: ℕ) => match k0_nat_eqb(i, 5) {
         True => done,
         False => match k0_nat_eqb(i, 10) {
             True => pending,
             False => 0
         },
     };
-    let mem = |i: Nat| match k0_nat_eqb(i, 7) {
+    let mem := λ(i: ℕ) => match k0_nat_eqb(i, 7) {
         True => err,
         False => 0
     };
-    match flagCode(whnf_loop_cond, frame, mem, |i: Nat| 0) {
+    match flagCode(whnf_loop_cond, frame, mem, λ(i: ℕ) => 0) {
         None => False,
         Some(r) => k0_nat_eqb(r(7), 1),
     }
@@ -676,40 +676,40 @@ fn loopFlag(done, pending, err: Nat) → Bool {
 
 fn k0_5_whnf_prog → Prog { compile_sysv_fn(Start, 0, 1, 12, k0_5_whnf_body, S0).prog }
 
-theorem len_rebuild_loose_calc: fcmd_len(rebuild_loose_calc) == 1818 { Refl() }
+theorem len_rebuild_loose_calc: fcmd_len(rebuild_loose_calc) = 1818 { Refl() }
 
-theorem len_rebuild_top_frame: fcmd_len(rebuild_top_frame) == 3492 { Refl() }
+theorem len_rebuild_top_frame: fcmd_len(rebuild_top_frame) = 3492 { Refl() }
 
-theorem len_subst_stage0_var: fcmd_len(subst_stage0_var) == 2640 { Refl() }
+theorem len_subst_stage0_var: fcmd_len(subst_stage0_var) = 2640 { Refl() }
 
-theorem len_subst_stage0_internal: fcmd_len(subst_stage0_internal) == 1355 { Refl() }
+theorem len_subst_stage0_internal: fcmd_len(subst_stage0_internal) = 1355 { Refl() }
 
-theorem len_subst_stage0: fcmd_len(subst_stage0) == 4318 { Refl() }
+theorem len_subst_stage0: fcmd_len(subst_stage0) = 4318 { Refl() }
 
-theorem len_subst_stage1: fcmd_len(subst_stage1) == 1601 { Refl() }
+theorem len_subst_stage1: fcmd_len(subst_stage1) = 1601 { Refl() }
 
-theorem len_subst_stage2: fcmd_len(subst_stage2) == 1360 { Refl() }
+theorem len_subst_stage2: fcmd_len(subst_stage2) = 1360 { Refl() }
 
-theorem len_subst_stage3: fcmd_len(subst_stage3) == 1206 { Refl() }
+theorem len_subst_stage3: fcmd_len(subst_stage3) = 1206 { Refl() }
 
-theorem len_subst_lift_step: fcmd_len(subst_lift_step) == 12259 { Refl() }
+theorem len_subst_lift_step: fcmd_len(subst_lift_step) = 12259 { Refl() }
 
-theorem len_run_pending_subst: fcmd_len(run_pending_subst) == 13400 { Refl() }
+theorem len_run_pending_subst: fcmd_len(run_pending_subst) = 13400 { Refl() }
 
-theorem len_whnf_elim_nat_succ: fcmd_len(whnf_elim_nat_succ) == 1884 { Refl() }
+theorem len_whnf_elim_nat_succ: fcmd_len(whnf_elim_nat_succ) = 1884 { Refl() }
 
-theorem len_whnf_elim_nat_lit: fcmd_len(whnf_elim_nat_lit) == 2912 { Refl() }
+theorem len_whnf_elim_nat_lit: fcmd_len(whnf_elim_nat_lit) = 2912 { Refl() }
 
-theorem len_whnf_unwind_elim_nat: fcmd_len(whnf_unwind_elim_nat) == 5035 { Refl() }
+theorem len_whnf_unwind_elim_nat: fcmd_len(whnf_unwind_elim_nat) = 5035 { Refl() }
 
-theorem len_rebuild_stuck_frame_dyn: fcmd_len(rebuild_stuck_frame_dyn) == 1449 { Refl() }
+theorem len_rebuild_stuck_frame_dyn: fcmd_len(rebuild_stuck_frame_dyn) = 1449 { Refl() }
 
-theorem len_whnf_unwind_step: fcmd_len(whnf_unwind_step) == 8096 { Refl() }
+theorem len_whnf_unwind_step: fcmd_len(whnf_unwind_step) = 8096 { Refl() }
 
-theorem len_whnf_outer_step: fcmd_len(whnf_outer_step) == 9642 { Refl() }
+theorem len_whnf_outer_step: fcmd_len(whnf_outer_step) = 9642 { Refl() }
 
-theorem len_k0_5_whnf_body: fcmd_len(k0_5_whnf_body) == 23648 { Refl() }
+theorem len_k0_5_whnf_body: fcmd_len(k0_5_whnf_body) = 23648 { Refl() }
 
 theorem k0_5_whnf_prog_bound: SysvBound(k0_5_whnf_body) { smallProgram(k0_5_whnf_body, sysvBytes(Start, 0, 1, k0_5_whnf_body, 0, Refl()), 2147459917, Refl()) }
 
-theorem k0_5_whnf_returns<M>(sem: SysvSemantics<M>, s: SysvCaller<M>, fuel: Nat, post: (Slot → Nat) → M → Sort, t: SysvBodyState<M>, step: sem.step(fuel, k0_5_whnf_body, sysvEnterState(s), t), safe: SysvStackPost::<M>(s, t), ok: post(t.regs, t.mem)): SysvReturns::<M>(sem, k0_5_whnf_body, s, post) { sysvBodyReturns(sem, k0_5_whnf_body, s, post, fuel, t, step, safe, ok, k0_5_whnf_prog_bound) }
+theorem k0_5_whnf_returns<M>(sem: SysvSemantics<M>, s: SysvCaller<M>, fuel: ℕ, post: (Slot → ℕ) → M → Sort, t: SysvBodyState<M>, step: sem.step(fuel, k0_5_whnf_body, sysvEnterState(s), t), safe: SysvStackPost::<M>(s, t), ok: post(t.regs, t.mem)): SysvReturns::<M>(sem, k0_5_whnf_body, s, post) { sysvBodyReturns(sem, k0_5_whnf_body, s, post, fuel, t, step, safe, ok, k0_5_whnf_prog_bound) }

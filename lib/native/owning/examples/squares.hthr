@@ -10,7 +10,7 @@ import native::slots;
 namespace Native {
     namespace Owning {
         namespace Squares {
-            fn square(i: Nat) → u64 {
+            fn square(i: ℕ) → u64 {
                 let x: u64 := BitVec::ofNat(i);
                 x * x
             }
@@ -23,8 +23,8 @@ namespace Native {
                 s
             }
 
-            theorem filled_look(n: u64, k: Nat, low: k < n.toNat()): (filled(n)).look(k) = Some(square(k)) {
-                have all := Loop::keeps(filled::loop(n), λ i s => ∀ k: Nat, k < i → s.look(k) = Some(square(k)), (0, Slots::new<u64, n.toNat()>()), Q = λ s => ∀ k: Nat, k < n.toNat() → s.look(k) = Some(square(k)),
+            theorem filled_look(n: u64, k: ℕ, low: k < n.toNat()): (filled(n)).look(k) = Some(square(k)) {
+                have all := Loop::keeps(filled::loop(n), λ i s => ∀ k < i, s.look(k) = Some(square(k)), (0, Slots::new<u64, n.toNat()>()), Q = λ s => ∀ k < n.toNat(), s.look(k) = Some(square(k)),
                     start = λ k none => false_elim(by omega),
                     round = λ i s more so_far k low => {
                         rw(Slots::look_set(s, i, square(i), by omega, k));
@@ -38,9 +38,9 @@ namespace Native {
             }
 
             // New memory holds something, and nobody knows what. So to read a place takes a proof that it was written.
-            theorem filled_written(n: u64, k: Nat, low: k < n.toNat()): (filled(n)).Written(k) {
-                have sure: Bool::IsTrue((Some(square(k))).is_some()) := Bool::is_true_of_eq(true, Refl());
-                eq_subst_r(λ(place: Option<u64>) => Bool::IsTrue(place.is_some()), filled_look(n, k, low), sure)
+            theorem filled_written(n: u64, k: ℕ, low: k < n.toNat()): (filled(n)).Written(k) {
+                have sure: (Some(square(k))).is_some().IsTrue() := Bool::is_true_of_eq(true, Refl());
+                eq_subst_r(λ(place: Option<u64>) => place.is_some().IsTrue(), filled_look(n, k, low), sure)
             }
 
             fn square_of(n, k: u64) → Option<u64> {

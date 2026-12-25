@@ -7,33 +7,33 @@ import super::list::written;
 import self::core;
 
 namespace Lanes {
-    theorem room({ n, m, i: Nat }, { A: Sort }, x: Lanes<A, n>, there: i + n <= m): i + x.items.len() <= m {
+    theorem room({ n, m, i: ℕ }, { A: Sort }, x: Lanes<A, n>, there: i + n <= m): i + x.items.len() <= m {
         have full: x.items.len() = n := x.full;
         by omega
     }
 
     // `x` in place of the `n` items from place `i` on.
-    fn put<A>({ n: Nat }, xs: List<A>, i: Nat, x: Lanes<A, n>, there: i + n <= xs.len()) → List<A> { stored(xs, i, x.items) }
+    fn put<A>({ n: ℕ }, xs: List<A>, i: ℕ, x: Lanes<A, n>, there: i + n <= xs.len()) → List<A> { stored(xs, i, x.items) }
 
-    theorem len_put<A>({ n: Nat }, xs: List<A>, i: Nat, x: Lanes<A, n>, there: i + n <= xs.len()): put(xs, i, x, there).len() = xs.len() { len_stored(xs, i, x.items, room(x, there)) }
+    theorem len_put<A>({ n: ℕ }, xs: List<A>, i: ℕ, x: Lanes<A, n>, there: i + n <= xs.len()): put(xs, i, x, there).len() = xs.len() { len_stored(xs, i, x.items, room(x, there)) }
 
     // Writes them to the places from `i` on.
-    fn store<A>({ n, m: Nat }, out: Buffer(A, m), i: Nat, x: Lanes<A, n>, there: i + n <= m) → Buffer(A, m) {
+    fn store<A>({ n, m: ℕ }, out: Buffer(A, m), i: ℕ, x: Lanes<A, n>, there: i + n <= m) → Buffer(A, m) {
         have inside: i + n <= out.items.len() := le_trans(_, _, _, there, out.room);
         Buffer::mk(put(out.items, i, x, inside), eq_subst_l(λ k => m <= k, len_put(out.items, i, x, inside), out.room))
     }
 
-    theorem store_is<A>({ n, m: Nat }, out: Buffer(A, m), i: Nat, x: Lanes<A, n>, there: i + n <= m): Buffer::set_all(out, i, x.items, room(x, there)) = store(out, i, x, there) {
-        have same: (Buffer::set_all(out, i, x.items, room(x, there))).items = (store(out, i, x, there)).items := Refl();
-        Buffer::same_items(Buffer::set_all(out, i, x.items, room(x, there)), same, _)
+    theorem store_is<A>({ n, m: ℕ }, out: Buffer(A, m), i: ℕ, x: Lanes<A, n>, there: i + n <= m): out.set_all(i, x.items, room(x, there)) = store(out, i, x, there) {
+        have same: (out.set_all(i, x.items, room(x, there))).items = (store(out, i, x, there)).items := Refl();
+        Buffer::same_items(out.set_all(i, x.items, room(x, there)), same, _)
     }
 
     // The lanes that are there now.
-    fn present<A>(n: Nat, { m: Nat }, out: Buffer(A, m), i: Nat, there: i + n <= m) → Lanes<A, n> { load(out.items, i, n, le_trans(_, _, _, there, out.room)) }
+    fn present<A>(n: ℕ, { m: ℕ }, out: Buffer(A, m), i: ℕ, there: i + n <= m) → Lanes<A, n> { load(out.items, i, n, le_trans(_, _, _, there, out.room)) }
 
     // `out[i] := value(i, out[i])` for all places.
-    fn write<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n>, out: Buffer(A, m)) → Buffer(A, m) {
-        let mut out = out;
+    fn write<A>(n, m: ℕ, value: (i: ℕ) → i < m → A → A, block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<A, n>, out: Buffer(A, m)) → Buffer(A, m) {
+        let mut out := out;
         for k in m / n {
             have there: n * k + n <= m := round_there(n, m, k, by omega);
             out := store(out, n * k, block(n * k, there, present(n, out, n * k, there)), there);
@@ -45,16 +45,16 @@ namespace Lanes {
         out
     }
 
-    theorem present_gives<A>(n: Nat, { m: Nat }, b: Buffer(A, m)): Gives(n, m, λ i h => Buffer::get(m, b, i, h), λ i there => present(n, b, i, there)) {
+    theorem present_gives<A>(n: ℕ, { m: ℕ }, b: Buffer(A, m)): Gives(n, m, λ i h => Buffer::get(m, b, i, h), λ i there => present(n, b, i, there)) {
         λ i j there h less => nth_load(b.items, i, n, le_trans(_, _, _, there, b.room), j, less).trans(at_nth(b.items, i + j, _))
     }
 
     // `block` gives the values, whatever there is now.
-    fn GivesNew<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n>) → Sort {
+    fn GivesNew<A>(n, m: ℕ, value: (i: ℕ) → i < m → A → A, block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<A, n>) → Sort {
         ∀ b: Buffer(A, m), Gives(n, m, λ i h => value(i, h, Buffer::get(m, b, i, h)), λ i there => block(i, there, present(n, b, i, there)))
     }
 
-    theorem write_round<A>({ n, m: Nat }, { value: (i: Nat) → i < m → A → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n> }, gives: GivesNew(n, m, value, block), b: Buffer(A, m), i: Nat, there: i + n <= m):
+    theorem write_round<A>({ n, m: ℕ }, { value: (i: ℕ) → i < m → A → A }, { block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<A, n> }, gives: GivesNew(n, m, value, block), b: Buffer(A, m), i: ℕ, there: i + n <= m):
         Written(m, value, i, i + n, b, store(b, i, block(i, there, present(n, b, i, there)), there))
     {
         let x := block(i, there, present(n, b, i, there));
@@ -62,10 +62,10 @@ namespace Lanes {
         eq_subst_r(λ after => Written(m, value, i, i + n, b, after), store_is(b, i, x, there), Written::up_to(cong_fn(add(i), full), Written::many(b, i, x.items, room(x, there), λ j h less => gives(b, i, j, there, h, by omega))))
     }
 
-    theorem write_same<A>(n, m: Nat, { value: (i: Nat) → i < m → A → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n> }, gives: GivesNew(n, m, value, block), out: Buffer(A, m)): write(n, m, value, block, out) = write_each(m, value, out) {
+    theorem write_same<A>(n, m: ℕ, { value: (i: ℕ) → i < m → A → A }, { block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<A, n> }, gives: GivesNew(n, m, value, block), out: Buffer(A, m)): write(n, m, value, block, out) = write_each(m, value, out) {
         let done := n * (m / n);
         have parts: done + m % n = m := Nat::div_add_mod(m, n);
-        let blocked := Loop::run(write::loop(n, m, block), (0, out));
+        let blocked := write::loop(n, m, block).run((0, out));
         have first: Written(m, value, 0, done, out, blocked) := Loop::count_rule(write::loop(n, m, block), Refl(), λ k b => Written(m, value, 0, n * k, out, b),
             λ k b h before => {
                 have next: n * k + n = n * Succ(k) := by ring;

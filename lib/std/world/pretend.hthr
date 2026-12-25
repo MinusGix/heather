@@ -34,12 +34,12 @@ fn Takers::new(answers: List<Answer<u64>>) → Takers { Takers { answers: answer
 fn Takers::send(self: &mut Takers, t: Text) → Answer<u64> {
     self.calls := self.calls ++ [t];
     match self.answers {
-        Nil => {
+        [] => {
             let n: u64 := BitVec::ofNat(t.len());
             self.sent := self.sent ++ t.take(n.toNat());
             Answer::did(n)
         },
-        Cons(answer, rest) => {
+        [answer, ..rest] => {
             self.answers := rest;
             match answer {
                 Answer::did(n) => {
@@ -63,10 +63,10 @@ instance TakesPart<Takers> {
     took := λ _ _ => by ground(Takers::send, Took, take_len)
 }
 
-fn greeted(answers: List<Answer<u64>>) → Pair<Result<Unit, Error>, Takers> {
+fn greeted(answers: List<Answer<u64>>) → Result<Unit, Error> × Takers {
     let mut out := Buffered::new(File { raw: Takers::new(answers) });
     let _ := greet(&mut out, b"Ada");
-    let (answer, file) := out.close;
+    let (answer, file) := out.close();
     (answer, file.raw)
 }
 
@@ -100,8 +100,8 @@ struct Givers {
 
 fn Givers::receive(self: &mut Givers) → Answer<Text> {
     match self.answers {
-        Nil => Answer::did(b""),
-        Cons(answer, rest) => {
+        [] => Answer::did(b""),
+        [answer, ..rest] => {
             self.answers := rest;
             answer
         },
@@ -117,11 +117,11 @@ instance Receive<Givers> {
 namespace Givers {
     fn rest(answers: List<Answer<Text>>) → Text {
         match answers {
-            Nil => b"",
-            Cons(answer, later) => match answer {
+            [] => b"",
+            [answer, ..later] => match answer {
                 Answer::did(t) => match t {
-                    Nil => b"",
-                    Cons(_, _) => t ++ rest(later),
+                    [] => b"",
+                    [_, .._] => t ++ rest(later),
                 },
                 Answer::interrupted => rest(later),
                 Answer::failed(_) => b"",
@@ -132,11 +132,11 @@ namespace Givers {
 
 theorem Givers::gives(answers: List<Answer<Text>>): Gave(λ file => Givers::rest(file.answers), Givers { answers: answers }, Givers::receive(Givers { answers: answers })) {
     match answers {
-        Nil => Refl(),
-        Cons(answer, _) => match answer {
+        [] => Refl(),
+        [answer, .._] => match answer {
             Answer::did(t) => match t {
-                Nil => Refl(),
-                Cons(_, _) => Refl(),
+                [] => Refl(),
+                [_, .._] => Refl(),
             },
             Answer::interrupted => Refl(),
             Answer::failed(_) => (),
@@ -181,8 +181,8 @@ namespace Keyboard {
     fn receive(self: &mut Keyboard) → Answer<Text> {
         self.calls := self.calls ++ [Call::waited];
         match self.typed {
-            Nil => Answer::did(b""),
-            Cons(answer, rest) => {
+            [] => Answer::did(b""),
+            [answer, ..rest] => {
                 self.typed := rest;
                 answer
             },
@@ -190,25 +190,25 @@ namespace Keyboard {
     }
 
     // One for each answer, and one for each byte.
-    fn size(typed: List<Answer<Text>>) → Nat {
+    fn size(typed: List<Answer<Text>>) → ℕ {
         match typed {
-            Nil => 0,
-            Cons(answer, rest) => match answer {
+            [] => 0,
+            [answer, ..rest] => match answer {
                 Answer::did(t) => 1 + t.len() + size(rest),
                 _ => 1 + size(rest),
             },
         }
     }
 
-    theorem more(n, m: Nat): m <= n + m { by omega }
+    theorem more(n, m: ℕ): m <= n + m { by omega }
 
     theorem smaller(typed: List<Answer<Text>>, shown: Text, calls: List<Call>): Received::Smaller(λ keyboard => size(keyboard.typed), Keyboard { typed: typed, shown: shown, calls: calls }, receive(Keyboard { typed: typed, shown: shown, calls: calls })) {
         match typed {
-            Nil => le_refl(_),
-            Cons(answer, rest) => match answer {
+            [] => le_refl(_),
+            [answer, ..rest] => match answer {
                 Answer::did(t) => match t {
-                    Nil => more(1, size(rest)),
-                    Cons(c, t) => below_next(Cons(c, t).len() + size(rest)),
+                    [] => more(1, size(rest)),
+                    [c, ..t] => below_next(Cons(c, t).len() + size(rest)),
                 },
                 Answer::interrupted => more(1, size(rest)),
                 Answer::failed(_) => more(1, size(rest)),
@@ -253,7 +253,7 @@ fn welcomes<T: Terminal>(terminal: &mut T) → Result<Unit, Error> {
 theorem in_turn: {
     let mut terminal := Console::new(File { raw: Keyboard::new([Answer::interrupted, Answer::did(b"A"), Answer::did(b"da\nmore")]) });
     let _ := welcomes(&mut terminal);
-    let (_, file) := terminal.close;
+    let (_, file) := terminal.close();
     file.raw.calls = [Call::wrote(b"Who is there? "), Call::waited, Call::waited, Call::waited, Call::wrote(b"Hello, Ada\n")]
 } { Refl() }
 

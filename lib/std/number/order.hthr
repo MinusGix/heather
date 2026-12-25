@@ -11,19 +11,19 @@ fn first_from(test: ℕ → Bool, from, tries: ℕ) → ℕ {
 }
 
 struct First(test: ℕ → Bool, from, k: ℕ) {
-    passes: test(k) = true,
+    passes: test(k),
     low: from <= k,
-    least: ∀ j: ℕ, from <= j → test(j) = true → k <= j,
+    least: ∀ j: ℕ, from <= j → test(j) → k <= j,
 }
 
-theorem first_from_first(test: ℕ → Bool, from, tries, k: ℕ, low: from <= k, high: k < from + tries, h: test(k) = true): First(test, from, first_from(test, from, tries)) {
-    match tries generalizing (from, low, high) {
+theorem first_from_first(test: ℕ → Bool, from, tries, k: ℕ, low: from <= k, high: k < from + tries, h: test(k)): First(test, from, first_from(test, from, tries)) {
+    match tries {
         0 => false_elim(by omega),
         t + 1 => {
             have cases: ∀ b: Bool, test(from) = b → First(test, from, choose(b, from, first_from(test, from + 1, t))) := λ b => match b {
                 true => λ yes => ⟨yes, le_refl(from), λ j below _ => below⟩,
                 false => λ no => {
-                    have apart: ∀ j: ℕ, from <= j → test(j) = true → from + 1 <= j := λ j below g => ?apart;
+                    have apart: ∀ j: ℕ, from <= j → test(j) → from + 1 <= j := λ j below g => ?apart;
                     have rest: First(test, from + 1, first_from(test, from + 1, t)) := first_from_first(test, from + 1, t, k, apart(k, low, h), by omega, h);
                     have above: from + 1 <= first_from(test, from + 1, t) := rest.low;
                     ⟨rest.passes, by omega, λ j below g => rest.least(j, apart(j, below, g), g)⟩;

@@ -29,7 +29,7 @@ fn divided_often(a, b, c, d, e, g: u64) → u64 {
 fn divided_often::native → Native(divided_often) { by read }
 
 // The compiler divides by a constant with a multiplication.
-fn digit(x: u32) → Pair<u32, u32> { (x / 10, x % 10) }
+fn digit(x: u32) → u32 × u32 { (x / 10, x % 10) }
 
 fn digit::native → Native(digit) { by read }
 
@@ -42,7 +42,7 @@ fn thousands(x: u16) → u16 { x / 1000 }
 fn thousands::native → Native(thousands) { by read }
 
 // The two halves of a product of 128 bits.
-fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
+fn both_halves(x, y: u64) → u64 × u64 { (x * y, Native::high_half(x, y)) }
 
 fn both_halves::native → Native(both_halves) { by read }
 

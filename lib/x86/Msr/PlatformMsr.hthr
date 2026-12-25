@@ -26,19 +26,19 @@ import x86::Std::Nat;
 import x86::Std::Option;
 
 namespace PlatformMsr {
-    fn mperf → Nat { 0xE7 }
+    fn mperf → ℕ { 0xE7 }
 
-    fn aperf → Nat { 0xE8 }
+    fn aperf → ℕ { 0xE8 }
 
-    fn mtrrCap → Nat { 0xFE }
+    fn mtrrCap → ℕ { 0xFE }
 
-    fn flushCmd → Nat { 0x10B }
+    fn flushCmd → ℕ { 0x10B }
 
-    fn mcgCap → Nat { 0x179 }
+    fn mcgCap → ℕ { 0x179 }
 
-    fn mcgStatus → Nat { 0x17A }
+    fn mcgStatus → ℕ { 0x17A }
 
-    fn mcgCtl → Nat { 0x17B }
+    fn mcgCtl → ℕ { 0x17B }
 
     fn lastBranchAndInt → MsrRange { MsrRange(first = 0x1DB, last = 0x1DE) }
 
@@ -46,81 +46,81 @@ namespace PlatformMsr {
 
     fn fixedMtrrs → List<MsrRange> { [MsrRange::one(0x250), MsrRange(first = 0x258, last = 0x259), MsrRange(first = 0x268, last = 0x26F)] }
 
-    fn mtrrDefType → Nat { 0x2FF }
+    fn mtrrDefType → ℕ { 0x2FF }
 
     fn mcBanks → MsrRange { MsrRange(first = 0x400, last = 0x47F) }
 
     fn qosCfg → MsrRange { MsrRange(first = 0xC81, last = 0xC83) }
 
-    fn qmEvtSel → Nat { 0xC8D }
+    fn qmEvtSel → ℕ { 0xC8D }
 
-    fn pqrAssoc → Nat { 0xC8F }
+    fn pqrAssoc → ℕ { 0xC8F }
 
     fn qosMasks → MsrRange { MsrRange(first = 0xC90, last = 0xD8F) }
 
     // The registers that both vendors number alike. Changing a memory type range is not modelled.
     // Error logs that exist can be read and enabled, and their status cleared. SDM 3B 18.3, APM 2 9.3.
-    fn common → MsrTable { [(MsrRule::constant, [MsrRange::one(mtrrCap), MsrRange::one(mcgCap)]), (MsrRule::partlyKnown(bv(0, 64), bv(0, 64)), Cons(variableMtrrs, Cons(MsrRange::one(mtrrDefType), fixedMtrrs))), (MsrRule::gauge(bv(0, 64)), [MsrRange::one(mperf), MsrRange::one(aperf), MsrRange::one(mcgStatus)] ++ MsrRange::each(mcBanks, 4, 1)), (MsrRule::gauge(Masks::everyBit), MsrRange::each(mcBanks, 4, 0)), (MsrRule::status, [mcBanks]), (MsrRule::command(bv(1, 64), bv(1, 64)), [MsrRange::one(flushCmd)]), (MsrRule::inert, [MsrRange::one(mcgCtl), lastBranchAndInt, qosCfg, MsrRange::one(qmEvtSel), MsrRange::one(pqrAssoc), qosMasks])] }
+    fn common → MsrTable { [(MsrRule::constant, [MsrRange::one(mtrrCap), MsrRange::one(mcgCap)]), (MsrRule::partlyKnown(bv(0, 64), bv(0, 64)), [variableMtrrs, MsrRange::one(mtrrDefType), ..fixedMtrrs]), (MsrRule::gauge(bv(0, 64)), [MsrRange::one(mperf), MsrRange::one(aperf), MsrRange::one(mcgStatus)] ++ mcBanks.each(4, 1)), (MsrRule::gauge(Masks::everyBit), mcBanks.each(4, 0)), (MsrRule::status, [mcBanks]), (MsrRule::command(bv(1, 64), bv(1, 64)), [MsrRange::one(flushCmd)]), (MsrRule::inert, [MsrRange::one(mcgCtl), lastBranchAndInt, qosCfg, MsrRange::one(qmEvtSel), MsrRange::one(pqrAssoc), qosMasks])] }
 
-    fn listed(c: CpuModel, r: Regs, index: Nat) → Option<MsrRule> {
-        let rows = common ++ (if CpuModel::hasQuirk(c, Quirk::amdRegisters) { AmdMsr::table(CpuModel::asReported(c), r) } else { IntelMsr::table(c, r) });
-        Option::map(|x| x.fst, List::find_opt(|row| List::any(row.snd, |x| MsrRange::contains(x, index)), rows))
+    fn listed(c: CpuModel, r: Regs, index: ℕ) → Option<MsrRule> {
+        let rows := common ++ (if c.hasQuirk(Quirk::amdRegisters) { AmdMsr::table(c.asReported(), r) } else { IntelMsr::table(c, r) });
+        Option::map(λ x => x.fst, List::find_opt(λ row => row.snd.any(λ x => x.contains(index)), rows))
     }
 
     fn held(index: Bits(32)) → Sem(Option<Bits(64)>) { Sem::askPlatform(PlatformReq::readMsr(index)) }
 
     // Bit 15 of IA32_PERF_CAPABILITIES lists Intel's metrics.
     fn hasMetrics → Sem(Bool) {
-        let index = Bits::ofNat(32, IntelMsr::perfCapabilities);
-        Sem::pure((! (<- Sem::cpu).lacksMsr(index)) && Bits::bit((<- MsrRule::observe(MsrRule::constant, (<- held(index)))), 15))
+        let index := Bits::ofNat(32, IntelMsr::perfCapabilities);
+        Sem::pure((! (<- Sem::cpu).lacksMsr(index)) && (<- MsrRule::constant.observe((<- held(index)))).bit(15))
     }
 
     // Bit 48 of the counters' global controls is for metrics.
     fn described(index: Bits(32)) → Sem(Option<MsrRule>) {
-        let global: MsrRange = MsrRange(first = IntelMsr::perfGlobalCtrl, last = IntelMsr::perfGlobalStatusSet);
-        let metrics <- if MsrRange::contains(global, Bits::toNat(index)) { hasMetrics } else { Sem::pure(false) };
-        let rule = listed((<- Sem::cpu), (<- Sem::regs), Bits::toNat(index));
-        Sem::pure(Option::map(|x| MsrRule::accepting(x, Bits::ofFlags(64, [(48, metrics)])), rule))
+        let global: MsrRange := MsrRange(first = IntelMsr::perfGlobalCtrl, last = IntelMsr::perfGlobalStatusSet);
+        let metrics <- if global.contains(index.toNat()) { hasMetrics } else { Sem::pure(false) };
+        let rule := listed((<- Sem::cpu), (<- Sem::regs), index.toNat());
+        Sem::pure(Option::map(λ x => x.accepting(Bits::ofFlags(64, [(48, metrics)])), rule))
     }
 
     // A register that is not described reads as anything.
     fn read(index: Bits(32)) → Sem(Bits(64)) {
         let c <- Sem::cpu;
-        if CpuModel::describesVmx(c, index) { Sem::pure(c.vmx.capability(Bits::toNat(index))) } else { MsrRule::read(Option::getD((<- described(index)), MsrRule::inert), (<- held(index))) }
+        if c.describesVmx(index) { Sem::pure(c.vmx.capability(index.toNat())) } else { (<- described(index)).getD(MsrRule::inert).read((<- held(index))) }
     }
 
-    fn forgetSaveArea → Sem(Unit) { Sem::when(Virt::isBare((<- Sem::regs).virt), Sem::modifyRegs(|r| r with { virt = r.virt with { leases = Nil, saveAreaUnknown = false } })) }
+    fn forgetSaveArea → Sem(Unit) { Sem::when((<- Sem::regs).virt.isBare(), Sem::modifyRegs(λ r => r with { virt = r.virt with { leases = [], saveAreaUnknown = false } })) }
 
     // A page outside RAM may be refused as the save area.
-    fn checkSaveArea(v: Bits(64)) → Sem(Unit) { Fault::mayGpIf(bne(v, bv(0, 64)) && (! (<- Sem::ask(Req::virt(VirtReq::isRam(Bits::toNat(v))))))) }
+    fn checkSaveArea(v: Bits(64)) → Sem(Unit) { Fault::mayGpIf(bne(v, bv(0, 64)) && (! (<- Sem::ask(Req::virt(VirtReq::isRam(v.toNat())))))) }
 
     // Writing a register that is not described may have any effect. Enabling enclaves and
     // defining power states are not modelled.
     fn write(index: Bits(32), v: Bits(64)) → Sem(Unit) {
-        <- Fault::gpIf(CpuModel::describesVmx((<- Sem::cpu), index));
+        <- Fault::gpIf((<- Sem::cpu).describesVmx(index));
         match (<- described(index)) {
             Some(rule) => {
-                <- Fault::stuckIf(MsrRange::contains(AmdMsr::pStateDef, Bits::toNat(index)));
-                <- Sem::when(beq(Bits::toNat(index), AmdMsr::vmHsavePa), checkSaveArea(v));
-                <- MsrRule::write(rule, index, (<- held(index)), v);
-                <- Fault::stuckUnless(bne(Bits::toNat(index), IntelMsr::featureControl) || (! IntelMsr::enablesEnclaves(v)));
-                Sem::when(beq(Bits::toNat(index), AmdMsr::vmHsavePa), forgetSaveArea)
+                <- Fault::stuckIf(AmdMsr::pStateDef.contains(index.toNat()));
+                <- Sem::when(beq(index.toNat(), AmdMsr::vmHsavePa), checkSaveArea(v));
+                <- rule.write(index, (<- held(index)), v);
+                <- Fault::stuckUnless(bne(index.toNat(), IntelMsr::featureControl) || (! IntelMsr::enablesEnclaves(v)));
+                Sem::when(beq(index.toNat(), AmdMsr::vmHsavePa), forgetSaveArea)
             },
             None => Sem::stuck(Unmodelled::system)
         }
     }
 
     // What other instructions find in the register, if the processor has it.
-    fn setting(reg: Nat) → Sem(Option<Bits(64)>) {
-        let index = Bits::ofNat(32, reg);
+    fn setting(reg: ℕ) → Sem(Option<Bits(64)>) {
+        let index := Bits::ofNat(32, reg);
         let c <- Sem::cpu;
-        match Option::filter(|_| ! c.lacksMsr(index), (<- described(index))) {
-            Some(rule) => { Sem::pure(Some((<- MsrRule::observe(rule, (<- held(index)))))) },
+        match Option::filter(λ _ => ! c.lacksMsr(index), (<- described(index))) {
+            Some(rule) => { Sem::pure(Some((<- rule.observe((<- held(index)))))) },
             None => Sem::pure(None)
         }
     }
 
-    fn isSet(reg, bit: Nat) → Sem(Bool) { Sem::pure(Option::any(|x| Bits::bit(x, bit), (<- setting(reg)))) }
+    fn isSet(reg, bit: ℕ) → Sem(Bool) { Sem::pure(Option::any(λ x => x.bit(bit), (<- setting(reg)))) }
 
     fn freezesInSmm → Sem(Bool) { isSet(IntelMsr::perfCapabilities, 12) }
 }

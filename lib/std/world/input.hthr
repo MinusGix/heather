@@ -39,12 +39,12 @@ namespace StandardInput {
         given(Answer::of(word), self.page)
     }
 
-    fn left(input: StandardInput) → Nat { input.thing.answers.len() }
+    fn left(input: StandardInput) → ℕ { input.thing.answers.len() }
 
     theorem end(from: StandardInput, page: Text, after: StandardInput): Received::Less(left, from, (given(Answer::did(0), page), after)) {
         match page {
-            Nil => (),
-            Cons(_, _) => (),
+            [] => (),
+            [_, .._] => (),
         }
     }
 
@@ -53,13 +53,13 @@ namespace StandardInput {
         match input {
             StandardInput::mk(thing, page) => match thing {
                 Thing::mk(answers, asked) => match answers {
-                    Nil => end(_, Linux::in_buffer(Nil, page.len()), _),
-                    Cons(a, rest) => {
-                        let from := StandardInput { thing: Thing { answers: Cons(a, rest), asked: asked }, page: page };
+                    [] => end(_, Linux::in_buffer([], page.len()), _),
+                    [a, ..rest] => {
+                        let from := StandardInput { thing: Thing { answers: [a, ..rest], asked: asked }, page: page };
                         let after := (receive(from)).snd;
                         have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
-                            Answer::did(Nil) => (),
-                            Answer::did(Cons(_, _)) => le_refl(Succ(rest.len())),
+                            Answer::did([]) => (),
+                            Answer::did([_, .._]) => le_refl(Succ(rest.len())),
                             Answer::interrupted => le_refl(Succ(rest.len())),
                             Answer::failed(_) => (),
                         };

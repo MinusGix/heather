@@ -47,7 +47,7 @@ namespace Native {
     }
 
     // `fib(n)` and the one after it.
-    fn fib_two(n: ℕ) → Pair<ℕ, ℕ> {
+    fn fib_two(n: ℕ) → ℕ × ℕ {
         match n {
             0 => (0, 1),
             _ + 1 with (two) => (two.snd, two.fst + two.snd),

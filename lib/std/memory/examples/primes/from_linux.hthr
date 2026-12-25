@@ -15,7 +15,7 @@ import self::on_memory;
 import self::right::{ Began, Prints, print_primes_right };
 
 theorem either(linux: Thing, limit: u64, out0: Output, fine: Bool, out: Output, says: Prints(Growing::new(linux), limit, out0, fine, out)): (fine = true ∧ out = print_primes(out0, limit)) ∨ (fine = false ∧ Began(out, print_primes(out0, limit)) ∧ ∃ n: u64, Linux_refused(linux, n)) {
-    match fine generalizing (says) {
+    match fine {
         true => Inl(⟨Refl(), says⟩),
         false => {
             have ⟨began, more⟩ := says;
@@ -27,6 +27,6 @@ theorem either(linux: Thing, limit: u64, out0: Output, fine: Bool, out: Output, 
 }
 
 // **All primes below `limit` are printed. Or the beginning of them, and then Linux refused.**
-theorem all_or_refused(linux: Thing, limit: u64, out: Output): let ran := print_primes_on(Growing::new(linux), out, limit); (ran.fst = true ∧ ran.snd.snd = print_primes(out, limit)) ∨ (ran.fst = false ∧ Began(ran.snd.snd, print_primes(out, limit)) ∧ ∃ n: u64, Linux_refused(linux, n)) {
+theorem all_or_refused(linux: Thing, limit: u64, out: Output): let ran := print_primes_on(Growing::new(linux), out, limit); (ran.fst ∧ ran.snd.snd = print_primes(out, limit)) ∨ (ran.fst = false ∧ Began(ran.snd.snd, print_primes(out, limit)) ∧ ∃ n: u64, Linux_refused(linux, n)) {
     either(linux, limit, out, _, _, print_primes_right(Growing::begins(linux), limit, out))
 }

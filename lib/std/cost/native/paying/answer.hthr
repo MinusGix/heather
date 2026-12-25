@@ -32,7 +32,7 @@ import native::native;
 
 namespace Native {
     // ## A run without calls
-    fn calls_nothing(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Bool {
+    fn calls_nothing(outs: Ways, ts: Scope, c: Code(outs, ts)) → Bool {
         match c {
             jump(_, _, _, _, _) => true,
             set(_, _, _, _, _) with (rest) => rest,
@@ -43,14 +43,14 @@ namespace Native {
         }
     }
 
-    theorem same_rounds<S, R>({ a, b: S → Or<S, R> → Sort }, f: ∀ s: S, ∀ x: Or<S, R>, a(s, x) → b(s, x), { s: S }, { r: R }, h: Rounds<S, R>(a, s, r)): Rounds<S, R>(b, s, r) {
+    theorem same_rounds<S, R>({ a, b: S → S ∨ R → Sort }, f: ∀ s: S, ∀ x: S ∨ R, a(s, x) → b(s, x), { s: S }, { r: R }, h: Rounds<S, R>(a, s, r)): Rounds<S, R>(b, s, r) {
         match h {
             last(s, r, h) => Rounds::last(s, r, f(s, Inr(r), h)),
             next(s, t, r, h, _) with (rest) => Rounds::next(s, t, r, f(s, Inl(t), h), rest),
         }
     }
 
-    theorem same_after<V, R>(x: Or<V, R>, { a, b: V → Sort }, r: R, f: ∀ v: V, a(v) → b(v)): After(x, a, r) → After(x, b, r) {
+    theorem same_after<V, R>(x: V ∨ R, { a, b: V → Sort }, r: R, f: ∀ v: V, a(v) → b(v)): After(x, a, r) → After(x, b, r) {
         match x {
             Inl(v) => f(v),
             Inr(_) => λ h => h,
@@ -65,7 +65,7 @@ namespace Native {
     }
 
     // What other routines do makes no difference then.
-    theorem goes_alone(D, E: Does(), outs: Ways(), ts: Scope(), c: Code(outs, ts)): calls_nothing(outs, ts, c) = true → ∀ e: Env(ts), ∀ r: Left(outs), Goes(D, outs, ts, c)(e, r) → Goes(E, outs, ts, c)(e, r) {
+    theorem goes_alone(D, E: Does, outs: Ways, ts: Scope, c: Code(outs, ts)): calls_nothing(outs, ts, c) → ∀ e: Env(ts), ∀ r: Left(outs), Goes(D, outs, ts, c)(e, r) → Goes(E, outs, ts, c)(e, r) {
         match c {
             jump(_, _, _, _, _) => λ _ _ _ h => h,
             set(_, _, _, _, _) with (rest) => λ none e r h => (h.fst, rest(none, _, r, h.snd)),
@@ -84,14 +84,14 @@ namespace Native {
 
     // ## What a run gives back
     // The program that has this code and nothing else.
-    fn alone({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Program() { Program::with_native(Program::empty(), n) }
+    fn alone({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Program { Program::empty.with_native(n) }
 
-    theorem moved_nowhere(a: List<Ty>, w: Ways(), c: Code(w, Table::of_list(a))): moved(a, a, w, w, same_all(same_ty, a)(a), same_all(same_all(same_ty), w)(w), c) = Some(c) {
+    theorem moved_nowhere(a: List<Ty>, w: Ways, c: Code(w, Table::of_list(a))): moved(a, a, w, w, same_all(same_ty, a)(a), same_all(same_all(same_ty), w)(w), c) = Some(c) {
         rw(same_all_self(same_ty, same_ty_self, a), same_all_self(same_all(same_ty), same_all_self(same_ty, same_ty_self), w));
         Refl()
     }
 
-    theorem alone_finds(f: Routine, c: Body(f)): Program::with (Program::empty(), f, c)(f) = Some(c) {
+    theorem alone_finds(f: Routine, c: Body(f)): Program::with (Program::empty, f, c)(f) = Some(c) {
         rw(Program::with, same_self(f.name), moved_nowhere(f.params, f.ways, c));
         Refl()
     }
@@ -99,9 +99,9 @@ namespace Native {
     theorem alone_has({ A: Sort }, { f: A }, n: NativeCode(A, f)): alone(n)(n.routine) = Some(n.code) { alone_finds(n.routine, n.code) }
 
     // Two runs of code that calls nothing leave in the same way.
-    theorem one_answer(f: Routine, c: Body(f), none: calls_nothing(f.ways, _, c) = true, p: Program(), has: p(f) = Some(c), v: Vals(f.params), x: Left(f.ways), h: Returns(p)(f, v, x), D: Does(), y: Left(f.ways), g: Goes(D, f.ways, _, c)(start(f.params, v), y)): x = y {
+    theorem one_answer(f: Routine, c: Body(f), none: calls_nothing(f.ways, _, c), p: Program, has: p(f) = Some(c), v: Vals(f.params), x: Left(f.ways), h: Returns(p)(f, v, x), D: Does, y: Left(f.ways), g: Goes(D, f.ways, _, c)(start(f.params, v), y)): x = y {
         let ⟨depth, run⟩ := h;
-        match depth generalizing (run) {
+        match depth {
             0 => match run {},
             n + 1 => {
                 have run: RunsOnce(RunsTo(p, n), f, p(f), v, x) := run;
@@ -112,31 +112,31 @@ namespace Native {
     }
 
     // The numbers of the arguments, and then those of the answer.
-    fn answer_numbers(outs: Ways()) → Left(outs) → ℕ → ℕ {
+    fn answer_numbers(outs: Ways) → Left(outs) → ℕ → ℕ {
         match outs {
-            Nil => λ _ _ => 0,
-            Cons(us, _) with (rest) => λ x => match x {
+            [] => λ _ _ => 0,
+            [us, .._] with (rest) => λ x => match x {
                 Inl(w) => numbers(us)(w),
                 Inr(y) => rest(y),
             },
         }
     }
 
-    fn with_answer(params: List<Ty>, outs: Ways(), v: Vals(params), x: Left(outs)) → ℕ → ℕ { λ k => if leb(Succ(k), params.len()) { numbers(params)(v)(k) } else { answer_numbers(outs)(x)(k - params.len()) } }
+    fn with_answer(params: List<Ty>, outs: Ways, v: Vals(params), x: Left(outs)) → ℕ → ℕ { λ k => if leb(Succ(k), params.len()) { numbers(params)(v)(k) } else { answer_numbers(outs)(x)(k - params.len()) } }
 
-    theorem ends_with_answer(params: List<Ty>, v: Vals(params), args: ℕ → ℕ, outs: Ways()):
-        ∀ x: Left(outs), (∀ k: ℕ, k < params.len() → args(k) = numbers(params)(v)(k)) → (∀ k: ℕ, args(params.len() + k) = answer_numbers(outs)(x)(k)) → Ends_as(args, params, true, v, outs)(x)
+    theorem ends_with_answer(params: List<Ty>, v: Vals(params), args: ℕ → ℕ, outs: Ways):
+        ∀ x: Left(outs), (∀ k < params.len(), args(k) = numbers(params)(v)(k)) → (∀ k: ℕ, args(params.len() + k) = answer_numbers(outs)(x)(k)) → Ends_as(args, params, true, v, outs)(x)
     {
         match outs {
-            Nil => λ _ _ _ => (),
-            Cons(us, _) with (ih) => λ x f g => match x generalizing (g) {
+            [] => λ _ _ _ => (),
+            [us, .._] with (ih) => λ x f g => match x {
                 Inl(w) => Read_as { arguments: f, answer: λ _ => g, one: Refl() },
                 Inr(y) => ih(y, f, g),
             },
         }
     }
 
-    theorem reads_answer(params: List<Ty>, outs: Ways(), v: Vals(params), x: Left(outs)): Ends_as(with_answer(params, outs, v, x), params, true, v, outs)(x) {
+    theorem reads_answer(params: List<Ty>, outs: Ways, v: Vals(params), x: Left(outs)): Ends_as(with_answer(params, outs, v, x), params, true, v, outs)(x) {
         ends_with_answer(params, v, _, outs)(x, λ k small => {
             rw(with_answer, leb_true(_, _, small));
             Refl()
@@ -157,20 +157,20 @@ namespace Native {
 
     theorem if_none_is<A>(xs: List<A>, n, m: ℕ): if_none(xs, n) = Some(m) → xs = [] ∧ n = m {
         match xs {
-            Nil => λ h => ⟨Refl(), Option::some_inj(_, _, h)⟩,
-            Cons(_, _) => λ no => Option::none_ne_some(m, no, _),
+            [] => λ h => ⟨Refl(), Option::some_inj(_, _, h)⟩,
+            [_, .._] => λ no => Option::none_ne_some(m, no, _),
         }
     }
 
     theorem answer_paid_right(
-        p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), x: Left(f.ways), most: ℕ, is: answer_paid(p, f, c, plan, v, x) = Some(most), right: ∀ D: Does(), ∀ y: Left(f.ways), calls_nothing(f.ways, _, c) = true → Goes(D, f.ways, _, c)(start(f.params, v), y) → x = y
+        p: Prices, f: Routine, c: Body(f), plan: Option<Plan>, v: Vals(f.params), x: Left(f.ways), most: ℕ, is: answer_paid(p, f, c, plan, v, x) = Some(most), right: ∀ D: Does, ∀ y: Left(f.ways), calls_nothing(f.ways, _, c) → Goes(D, f.ways, _, c)(start(f.params, v), y) → x = y
     ): Takes(p, f, c, v, most)
     {
-        λ D clock r h => match plan generalizing (is) {
+        λ D clock r h => match plan {
             None => Option::none_ne_some(most, is, _),
             Some(plan) => {
                 have is: (if calls_nothing(f.ways, Table::of_list(f.params), c) { if_none(problems(p, f, c, true, plan), sum_worth(with_answer(f.params, f.ways, v, x), plan.bound)) } else { None }) = Some(most) := is;
-                match none: calls_nothing(f.ways, Table::of_list(f.params), c) generalizing (is) {
+                match none: calls_nothing(f.ways, Table::of_list(f.params), c) {
                     false => Option::none_ne_some(most, is, _),
                     true => {
                         let ⟨clean, same⟩ := if_none_is(_, _, _, is);
@@ -186,7 +186,7 @@ namespace Native {
     }
 
     // An `R` for each choice of arguments, made of them and of what the function gives.
-    fn for_answers({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways), { R: Sort }) → A → (Vals(ps) → Left(ways) → R) → For(how, R) {
+    fn for_answers({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways), { R: Sort }) → A → (Vals(ps) → Left(ways) → R) → For(how, R) {
         match how {
             takes(_, us, put, _, ps, _, _) with (rest) => λ f g x => rest(x)(f(x), λ v r => g(joined(us, ps)(put(x), v), r)),
             knows(_, _, _, _, _) with (rest) => λ f g x => rest(x)(f(x), g),
@@ -194,7 +194,7 @@ namespace Native {
         }
     }
 
-    theorem each_answer.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)):
+    theorem each_answer.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
         ∀ f: A, ∀ g: Vals(ps) → Left(ways) → Option<ℕ>, ∀ most: Bound(how), for_answers(how)(f, g) = some_for(how)(most) → ∀ P: Vals(ps) → Left(ways) → Sort, Implements(how)(f, P) → ∀ K: Vals(ps) → ℕ → Sort(u), (∀ v: Vals(ps), ∀ x: Left(ways), ∀ n: ℕ, P(v, x) → g(v, x) = Some(n) → K(v, n)) → Each(how)(most, K)
     {
         match how {

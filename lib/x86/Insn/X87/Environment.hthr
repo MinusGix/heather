@@ -27,7 +27,7 @@ import x86::Syntax::X87Instr;
 import x86::Init::Basic::{ List::map };
 
 namespace X87Layout {
-    fn bits(x: X87Layout) → Nat {
+    fn bits(x: X87Layout) → ℕ {
         match x {
             b16 => 16,
             b32 => 32
@@ -35,26 +35,26 @@ namespace X87Layout {
     }
 
     // The length of the environment and the top `registers` of the stack.
-    fn bytes(layout: X87Layout, registers: Nat) → Nat { ((7 * bits(layout)) / 8) + (10 * registers) }
+    fn bytes(layout: X87Layout, registers: ℕ) → ℕ { ((7 * layout.bits()) / 8) + (10 * registers) }
 
     // Field `i` of seven. The narrow layout has the low half of each.
-    fn field(layout: X87Layout, i: Nat, get: X87 → Bits(32), set: Bits(32) → X87 → X87) → XsaveField { XsaveField::ofX87(i * (bits(layout) / 8), bits(layout) / 8, 4, get, set) }
+    fn field(layout: X87Layout, i: ℕ, get: X87 → Bits(32), set: Bits(32) → X87 → X87) → XsaveField { XsaveField::ofX87(i * (layout.bits() / 8), layout.bits() / 8, 4, get, set) }
 
     // A field whose upper half is reserved, and usually all ones.
-    fn half(layout: X87Layout, i: Nat, get: X87 → Bits(16), set: Bits(32) → X87 → X87) → XsaveField { field(layout, i, |f| BitVec::append(Bits::allOnes(16), get(f)), set) with { used = 2 } }
+    fn half(layout: X87Layout, i: ℕ, get: X87 → Bits(16), set: Bits(32) → X87 → X87) → XsaveField { layout.field(i, λ f => Bits::allOnes(16).append(get(f)), set) with { used = 2 } }
 
-    fn words(layout: X87Layout) → List<XsaveField> { [half(layout, 0, |x| X87Control::toBits(x.control), |x, f| f with { control = X87Control::ofBits(Bits::zext(16, x)) }), half(layout, 1, X87::statusWord, |x, f| f with { status = X87Status::ofBits(Bits::zext(16, x)) }), half(layout, 2, X87::tagWord, |x, f| X87::withTagWord(f, Bits::zext(16, x)))] }
+    fn words(layout: X87Layout) → List<XsaveField> { [layout.half(0, λ x => x.control.toBits(), λ x f => f with { control = X87Control::ofBits(Bits::zext(16, x)) }), layout.half(1, X87::statusWord, λ x f => f with { status = X87Status::ofBits(Bits::zext(16, x)) }), layout.half(2, X87::tagWord, λ x f => f.withTagWord(Bits::zext(16, x)))] }
 
-    fn pointers(layout: X87Layout, c: CpuModel) → List<XsaveField> { [field(layout, 3, |x| Bits::zext(32, x.lastIp), |x, f| f with { lastIp = Bits::zext(64, x) }), field(layout, 4, |f| BitVec::append(Bits::zext(16, f.lastOpcode), CpuModel::savedSelector(c, f.lastCs)), |x, f| f with { lastCs = Bits::zext(16, x), lastOpcode = Bits::slice(x, 16, 11) }), field(layout, 5, |x| Bits::zext(32, x.lastData), |x, f| f with { lastData = Bits::zext(64, x) }), half(layout, 6, |f| CpuModel::savedSelector(c, f.lastDs), |x, f| f with { lastDs = Bits::zext(16, x) })] }
+    fn pointers(layout: X87Layout, c: CpuModel) → List<XsaveField> { [layout.field(3, λ x => Bits::zext(32, x.lastIp), λ x f => f with { lastIp = Bits::zext(64, x) }), layout.field(4, λ f => Bits::zext(16, f.lastOpcode).append(c.savedSelector(f.lastCs)), λ x f => f with { lastCs = Bits::zext(16, x), lastOpcode = x.slice(16, 11) }), layout.field(5, λ x => Bits::zext(32, x.lastData), λ x f => f with { lastData = Bits::zext(64, x) }), layout.half(6, λ f => c.savedSelector(f.lastDs), λ x f => f with { lastDs = Bits::zext(16, x) })] }
 
     // The 8086 modes store linear addresses, each split over two fields, restored low part first.
     fn pointers8086(layout: X87Layout, ds: Bits(16)) → List<XsaveField> {
-        let ip: X87 → Bits(32) = |f| Bits::zext(32, f.lastIp) + (bv(16, 32) * Bits::zext(32, f.lastCs));
+        let ip: X87 → Bits(32) := λ f => Bits::zext(32, f.lastIp) + (bv(16, 32) * Bits::zext(32, f.lastCs));
         {
-            let data: X87 → Bits(32) = |f| Bits::zext(32, f.lastData) + (bv(16, 32) * Bits::zext(32, ds));
+            let data: X87 → Bits(32) := λ f => Bits::zext(32, f.lastData) + (bv(16, 32) * Bits::zext(32, ds));
             {
-                let low: Bits(32) → Bits(64) = |x| Bits::zext(64, Bits::zext(16, x));
-                [half(layout, 3, |f| Bits::zext(16, ip(f)), |x, f| f with { lastIp = low(x), lastCs = bv(0, 16) }), field(layout, 4, |f| ((ip(f) >> 16) << 12) | Bits::zext(32, f.lastOpcode), |x, f| f with { lastIp = Bits::splice(f.lastIp, 16, Bits::slice(x, 12, 16)), lastOpcode = Bits::zext(11, x) }), half(layout, 5, |f| Bits::zext(16, data(f)), |x, f| f with { lastData = low(x), lastDs = bv(0, 16) }), field(layout, 6, |f| (data(f) >> 16) << 12, |x, f| f with { lastData = Bits::splice(f.lastData, 16, Bits::slice(x, 12, 16)) })]
+                let low: Bits(32) → Bits(64) := λ x => Bits::zext(64, Bits::zext(16, x));
+                [layout.half(3, λ f => Bits::zext(16, ip(f)), λ x f => f with { lastIp = low(x), lastCs = bv(0, 16) }), layout.field(4, λ f => ((ip(f) >> 16) << 12) | Bits::zext(32, f.lastOpcode), λ x f => f with { lastIp = f.lastIp.splice(16, x.slice(12, 16)), lastOpcode = Bits::zext(11, x) }), layout.half(5, λ f => Bits::zext(16, data(f)), λ x f => f with { lastData = low(x), lastDs = bv(0, 16) }), layout.field(6, λ f => (data(f) >> 16) << 12, λ x f => f with { lastData = f.lastData.splice(16, x.slice(12, 16)) })]
             }
         }
     }
@@ -64,39 +64,39 @@ namespace Environment {
     // If the data offset is recorded only for exceptions, its selector may have moved on.
     fn pointerFields(layout: X87Layout) → Sem(List<XsaveField>) {
         if Regs::in8086Mode((<- Sem::regs)) {
-            let ds <- if CpuModel::has((<- Sem::cpu), Feature::x87DataOnException) { Sem::anyBits(16) } else { Sem::pure((<- Stack::x87).lastDs) };
-            Sem::pure(X87Layout::pointers8086(layout, ds))
-        } else { Sem::pure(X87Layout::pointers(layout, (<- Sem::cpu))) }
+            let ds <- if (<- Sem::cpu).has(Feature::x87DataOnException) { Sem::anyBits(16) } else { Sem::pure((<- Stack::x87).lastDs) };
+            Sem::pure(layout.pointers8086(ds))
+        } else { Sem::pure(layout.pointers((<- Sem::cpu))) }
     }
 
     // The environment, followed by the top `registers` of the stack, which are not all aligned.
     // SDM 3A 7.15, vector 17.
-    fn x87Fields(layout: X87Layout, registers: Nat, a: Address, kind: AccessKind) → Sem(List<XsaveField>) {
-        <- Sem::void(Access::linearAligned(a.seg, (<- ReadWrite::effectiveAddress(a)), X87Layout::bits(layout) / 8, kind));
+    fn x87Fields(layout: X87Layout, registers: ℕ, a: Address, kind: AccessKind) → Sem(List<XsaveField>) {
+        <- Access::linearAligned(a.seg, (<- ReadWrite::effectiveAddress(a)), layout.bits() / 8, kind).void();
         <- Sem::whenShownIf(Choice::x87AreaAlignmentChecked, bne(registers, 0) && Access::checksAlignment((<- Sem::regs)), Fault::alignmentFault);
-        Sem::pure((X87Layout::words(layout) ++ (<- pointerFields(layout))) ++ List::map(|i| XsaveField::stack(i) with { offset = X87Layout::bytes(layout, i), bytes = 10 }, List::range(registers)))
+        Sem::pure((layout.words() ++ (<- pointerFields(layout))) ++ List::map(λ i => XsaveField::stack(i) with { offset = layout.bytes(i), bytes = 10 }, List::range(registers)))
     }
 
-    fn touchX87(layout: X87Layout, registers: Nat, a: Address, kind: AccessKind) → Sem(Unit) {
-        let size = X87Layout::bytes(layout, registers);
-        Area::touchSmallArea(a, kind, size, [(0, X87Layout::bits(layout) / 8), (size - 1, 1)])
+    fn touchX87(layout: X87Layout, registers: ℕ, a: Address, kind: AccessKind) → Sem(Unit) {
+        let size := layout.bytes(registers);
+        Area::touchSmallArea(a, kind, size, [(0, layout.bits() / 8), (size - 1, 1)])
     }
 
-    fn saveX87(layout: X87Layout, registers: Nat, a: Address) → Sem(Unit) {
+    fn saveX87(layout: X87Layout, registers: ℕ, a: Address) → Sem(Unit) {
         let fields <- x87Fields(layout, registers, a, AccessKind::write);
         <- touchX87(layout, registers, a, AccessKind::write);
         Area::writeArea(Choice::storesReorder, a, (<- Area::fieldWrites((<- Sem::regs), fields)))
     }
 
     // A fault may leave a new status, but unmasks no exception. SDM 2 FLDENV.
-    fn restoreX87(layout: X87Layout, registers: Nat, a: Address) → Sem(Unit) {
+    fn restoreX87(layout: X87Layout, registers: ℕ, a: Address) → Sem(Unit) {
         let fields <- x87Fields(layout, registers, a, AccessKind::read);
-        let probe = touchX87(layout, registers, a, AccessKind::read);
-        Sem::beforeFault(Area::restoreFields(false, probe, Area::loadedFrom(a, fields)), {
+        let probe := touchX87(layout, registers, a, AccessKind::read);
+        Area::restoreFields(false, probe, Area::loadedFrom(a, fields)).beforeFault({
             let old <- Stack::x87;
-            Sem::persist(|r| r with { x87 = X87::keepingControl(r.x87, old) })
+            Sem::persist(λ r => r with { x87 = r.x87.keepingControl(old) })
         })
     }
 
-    fn execFninit → Sem(Unit) { Stack::setX87(|f| X87::initial with { reg = f.reg }) }
+    fn execFninit → Sem(Unit) { Stack::setX87(λ f => X87::initial with { reg = f.reg }) }
 }

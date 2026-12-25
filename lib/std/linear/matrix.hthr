@@ -32,7 +32,7 @@ fn Matrix::entry<K>({ m, n: ℕ }, A: Matrix<K, m, n>, i, j: ℕ, row: ∥i < m�
 }
 
 // `A[i, j]`
-instance<K, m: ℕ, n: ℕ> Operator::Index<Matrix<K, m, n>, Pair<ℕ, ℕ>, K> {
+instance<K, m: ℕ, n: ℕ> Operator::Index<Matrix<K, m, n>, ℕ × ℕ, K> {
     within := λ A at => at.fst < m ∧ at.snd < n,
     get := λ A at inside => A.entry(at.fst, at.snd, inside.left, inside.right)
 }

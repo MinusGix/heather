@@ -30,32 +30,32 @@ import x86::Virt::Svm::AvicAccess;
 import x86::Virt::Svm::Branch;
 
 namespace Virt {
-    fn isDoorbell(index: Bits(32)) → Sem(Bool) { Sem::pure(beq(Bits::toNat(index), AmdMsr::doorbell) && CpuModel::has((<- Sem::cpu), Feature::avic)) }
+    fn isDoorbell(index: Bits(32)) → Sem(Bool) { Sem::pure(beq(index.toNat(), AmdMsr::doorbell) && (<- Sem::cpu).has(Feature::avic)) }
 
     // The manual defines 8 bits, but tables name processors by 12, which x2AVIC needs.
     fn ringDoorbell(v: Bits(64)) → Sem(Unit) {
         <- Fault::gpIf(bne(v >> 32, bv(0, 64)));
-        <- Fault::mayGpIf(bne(v >> 8, bv(0, 64)) && (! CpuModel::has((<- Sem::cpu), Feature::x2avic)));
+        <- Fault::mayGpIf(bne(v >> 8, bv(0, 64)) && (! (<- Sem::cpu).has(Feature::x2avic)));
         <- Fault::stuckUnless(beq(v >> 12, bv(0, 64)));
         <- Sem::unlessShown(Choice::apicWriteKeepsBuffer, Access::fence(Fence::drain));
-        Icr::post(ApicSignal::doorbell, Destination::one(Bits::slice(v, 0, 32)))
+        Icr::post(ApicSignal::doorbell, Destination::one(v.slice(0, 32)))
     }
 
     // The records exist where VMRUN can swap them.
-    fn readBranchMsr(index: Bits(32), k: Nat) → Sem(Bits(64)) {
-        <- Msr::checkPresent(Msr::ofIndex(index));
-        <- Fault::mayGpIf(! CpuModel::reports((<- Sem::cpu), Feature::lbrVirt));
+    fn readBranchMsr(index: Bits(32), k: ℕ) → Sem(Bits(64)) {
+        <- Msr::ofIndex(index).checkPresent();
+        <- Fault::mayGpIf(! (<- Sem::cpu).reports(Feature::lbrVirt));
         Virt::readBranch(k)
     }
 
     // The doorbell and the branch records.
     fn svmMsrs → SystemAccess {
         SystemAccess::direct with {
-            readMsr = |index| {
+            readMsr = λ index => {
                 <- Fault::gpIf((<- isDoorbell(index)));
-                if beq(index, DebugMsr::debugCtlIndex) && (<- Virt::recordsSurely) { Sem::pure(DebugCtl::toBits((<- Sem::regs).debug.debugCtl)) } else { Option::getD(Option::map(readBranchMsr(index), Virt::branchNumber(index)), SystemAccess::direct.readMsr(index)) }
-            }, writeMsr = |index, v| {
-                <- Sem::when(Option::isSome(Virt::branchNumber(index)), Sem::modifyRegs(Regs::forgetBranches));
+                if beq(index, DebugMsr::debugCtlIndex) && (<- Virt::recordsSurely) { Sem::pure((<- Sem::regs).debug.debugCtl.toBits()) } else { Option::map(readBranchMsr(index), Virt::branchNumber(index)).getD(SystemAccess::direct.readMsr(index)) }
+            }, writeMsr = λ index v => {
+                <- Sem::when(Virt::branchNumber(index).isSome(), Sem::modifyRegs(Regs::forgetBranches));
                 if (<- isDoorbell(index)) { ringDoorbell(v) } else { SystemAccess::direct.writeMsr(index, v) }
             }
         }
@@ -68,14 +68,14 @@ namespace Virt {
     fn scaledBy(ratio, v: Bits(64)) → Bits(128) { Bits::zext(128, v) * Bits::zext(128, ratio) }
 
     fn tscRatio → Sem(Bits(64)) {
-        let held <- if CpuModel::has((<- Sem::cpu), Feature::tscRatio) { PlatformMsr::setting(AmdMsr::tscRatio) } else { Sem::pure(None) };
-        Sem::pure(Option::getD(held, unscaled))
+        let held <- if (<- Sem::cpu).has(Feature::tscRatio) { PlatformMsr::setting(AmdMsr::tscRatio) } else { Sem::pure(None) };
+        Sem::pure(held.getD(unscaled))
     }
 
     // A guest usually sees TSC_ADJUST scaled as an unsigned number, with halves rounded up.
     fn readInGuest(index: Bits(32)) → Sem(Bits(64)) {
         let v <- svmMsrs.readMsr(index);
-        if bne(index, TscMsr::index(TscMsr::tscAdjust)) { Sem::pure(v) } else {
+        if bne(index, TscMsr::tscAdjust.index()) { Sem::pure(v) } else {
             let ratio <- tscRatio;
             if (<- Sem::showsIf(Choice::scaledAdjustFree, bne(ratio, unscaled))) { Sem::anyBits(64) } else { Sem::pure(Bits::slice(scaledBy(ratio, v) + (bv(1, 128) << 31), 32, 64)) }
         }
@@ -83,11 +83,11 @@ namespace Virt {
 
     // A write to a scaled counter is not modelled where it moves TSC_ADJUST.
     fn writeInGuest(index: Bits(32), v: Bits(64)) → Sem(Unit) {
-        <- Sem::when(beq(index, TscMsr::index(TscMsr::tsc)) && CpuModel::has((<- Sem::cpu), Feature::tscAdjust), { Fault::stuckUnless(beq((<- tscRatio), unscaled)) });
+        <- Sem::when(beq(index, TscMsr::tsc.index()) && (<- Sem::cpu).has(Feature::tscAdjust), { Fault::stuckUnless(beq((<- tscRatio), unscaled)) });
         svmMsrs.writeMsr(index, v)
     }
 }
 
 namespace SvmGuest {
-    fn msrs(g: SvmGuest) → SystemAccess { Virt::svmMsrs with { readMsr = |index| if SvmGuest::isVirtualMsr(g, index) { SvmGuest::readApicMsr(g, index) } else { Virt::readInGuest(index) }, writeMsr = |index, v| if SvmGuest::isVirtualMsr(g, index) { SvmGuest::writeApicMsr(g, index, v) } else { Virt::writeInGuest(index, v) } } }
+    fn msrs(g: SvmGuest) → SystemAccess { Virt::svmMsrs with { readMsr = λ index => if g.isVirtualMsr(index) { g.readApicMsr(index) } else { Virt::readInGuest(index) }, writeMsr = λ index v => if g.isVirtualMsr(index) { g.writeApicMsr(index, v) } else { Virt::writeInGuest(index, v) } } }
 }

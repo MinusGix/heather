@@ -18,10 +18,10 @@ fn Prog::no_holes(p: Prog) → Bool {
     }
 }
 
-fn Prog::lacks(p: Prog, name: Nat) → Bool {
+fn Prog::lacks(p: Prog, name: ℕ) → Bool {
     match p {
         Start => true,
-        At(_, m, _) with (ih) => Bool::and(Bool::not(same(name, m)), ih)
+        At(_, m, _) with (ih) => ! same(name, m) && ih
     }
 }
 
@@ -29,37 +29,37 @@ fn Prog::names_unique(p: Prog) → Bool {
     match p {
         Start => true,
         At(q, n, _) with (ih) => match n {
-            Zero => ih,
-            Succ(_) => Bool::and(Prog::lacks(q, n), ih)
+            0 => ih,
+            _ + 1 => q.lacks(n) && ih
         }
     }
 }
 
-fn jcc_item(short: Bool, cc: ConditionCode, t: Nat) → Asm {
+fn jcc_item(short: Bool, cc: ConditionCode, t: ℕ) → Asm {
     match short {
         true => JccShort(cc, t),
         false => Jcc(cc, t)
     }
 }
 
-fn jmp_item(short: Bool, t: Nat) → Asm {
+fn jmp_item(short: Bool, t: ℕ) → Asm {
     match short {
         true => JmpShort(t),
         false => Jmp(t)
     }
 }
 
-fn near_lands_at(here, size, to: Nat) → Bool {
-    let d = near_rel(here + size, to);
-    Bool::or(near_check_forward(here, size, d, to), near_check_back(here, size, d, to))
+fn near_lands_at(here, size, to: ℕ) → Bool {
+    let d := near_rel(here + size, to);
+    near_check_forward(here, size, d, to) || near_check_back(here, size, d, to)
 }
 
-fn short_lands_at(here, to: Nat) → Bool {
-    let d = short_rel(here + 2, to);
-    Bool::or(short_check_forward(here, d, to), short_check_back(here, d, to))
+fn short_lands_at(here, to: ℕ) → Bool {
+    let d := short_rel(here + 2, to);
+    short_check_forward(here, d, to) || short_check_back(here, d, to)
 }
 
-fn item_lands(labels: Nat → Nat, here: Nat, item: Asm) → Bool {
+fn item_lands(labels: ℕ → ℕ, here: ℕ, item: Asm) → Bool {
     match item {
         Jcc(_, t) => near_lands_at(here, 6, labels(t)),
         Jmp(t) => near_lands_at(here, 5, labels(t)),
@@ -70,10 +70,10 @@ fn item_lands(labels: Nat → Nat, here: Nat, item: Asm) → Bool {
     }
 }
 
-fn jumps_land_in(labels: Nat → Nat, p: Prog) → Bool {
+fn jumps_land_in(labels: ℕ → ℕ, p: Prog) → Bool {
     match p {
         Start => true,
-        At(q, _, i) with (ih) => Bool::and(item_lands(labels, prog_len(q), i), ih)
+        At(q, _, i) with (ih) => item_lands(labels, prog_len(q), i) && ih
     }
 }
 
@@ -89,8 +89,8 @@ struct Site<M> {
 
 fn Site::Resident<M>(site: Site<M>, memory: M) → Sort { CodeResident(site.fetch, memory, assemble(no_fills(), site.program, site.last), advance_rip(site.origin, 0)) }
 
-fn Site::Reaches<M>(site: Site<M>, s: MachineState<M>, to: Nat, post: Gprs → Sort) → Sort { ∃ t: MachineState<M>, And::<FetchedSteps(site.fetch, site.data, s, t), And::<t.rip == advance_rip(site.origin, to), And::<t.memory == s.memory, post(t.gprs)>>> }
+fn Site::Reaches<M>(site: Site<M>, s: MachineState<M>, to: ℕ, post: Gprs → Sort) → Sort { ∃ t: MachineState<M>, FetchedSteps(site.fetch, site.data, s, t) ∧ t.rip = advance_rip(site.origin, to) ∧ t.memory = s.memory ∧ post(t.gprs) }
 
-fn Site::Runs<M>(site: Site<M>, from, to: Nat, pre, post: Gprs → Sort) → Sort { (s: MachineState<M>) → s.rip == advance_rip(site.origin, from) → Site::Resident(site, s.memory) → pre(s.gprs) → Site::Reaches(site, s, to, post) }
+fn Site::Runs<M>(site: Site<M>, from, to: ℕ, pre, post: Gprs → Sort) → Sort { (s: MachineState<M>) → s.rip = advance_rip(site.origin, from) → site.Resident(s.memory) → pre(s.gprs) → site.Reaches(s, to, post) }
 
-theorem Site::runs_weaken<M>(site: Site<M>, from, to: Nat, pre, entry, post: Gprs → Sort, run: Site::Runs(site, from, to, pre, post), into: (g: Gprs) → entry(g) → pre(g)): Site::Runs(site, from, to, entry, post) { λ s here resident ok => run(s, here, resident, into(s.gprs, ok)) }
+theorem Site::runs_weaken<M>(site: Site<M>, from, to: ℕ, pre, entry, post: Gprs → Sort, run: site.Runs(from, to, pre, post), into: (g: Gprs) → entry(g) → pre(g)): site.Runs(from, to, entry, post) { λ s here resident ok => run(s, here, resident, into(s.gprs, ok)) }

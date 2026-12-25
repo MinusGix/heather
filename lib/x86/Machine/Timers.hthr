@@ -17,21 +17,21 @@ import x86::Init::Basic::{ List::map };
 
 namespace Apic {
     // The controller after one step of a timer, and what the timer signals.
-    fn pulse(a: Apic, r: Regs, time: Nat, u: TimerKind) → Pair<Apic, Option<ApicSignal>> {
+    fn pulse(a: Apic, r: Regs, time: ℕ, u: TimerKind) → Apic × Option<ApicSignal> {
         match u {
-            apic => (Apic::timerStep(a, Regs::timerTime(r, time)), Apic::timerSignal(a, Regs::timerTime(r, time))),
-            preemption => (Apic::preemptionStep(a, time), None)
+            apic => (a.timerStep(Regs::timerTime(r, time)), a.timerSignal(Regs::timerTime(r, time))),
+            preemption => (a.preemptionStep(time), None)
         }
     }
 }
 
 namespace Machine {
     // One step of a timer of processor `i`.
-    fn timerStep<Mem>({ n: Nat }, s: Machine<Mem>(n), i: Fin(n), which: TimerKind) → Machine<Mem>(n) {
-        let c = Table::get(s.processors, i);
+    fn timerStep<Mem>({ n: ℕ }, s: Machine<Mem>(n), i: Fin(n), which: TimerKind) → Machine<Mem>(n) {
+        let c := s.processors.get(i);
         {
-            let pulse = Apic::pulse(c.apic, c.regs, Table::get(s.platform.time, i), which);
-            s with { processors = Table::set(s.processors, i, c with { apic = pulse.fst }), platform = Platform::post(s.platform, List::map(|signal| (i, signal), List::ofOption(pulse.snd))) }
+            let pulse := c.apic.pulse(c.regs, s.platform.time.get(i), which);
+            s with { processors = s.processors.set(i, c with { apic = pulse.fst }), platform = s.platform.post(List::map(λ signal => (i, signal), List::ofOption(pulse.snd))) }
         }
     }
 }
