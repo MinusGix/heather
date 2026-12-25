@@ -325,7 +325,7 @@ namespace Holds({ n, homes: u64 }, { room: Nat }, { r: Rows(n) }, { m: FinMap<u6
         let t := h.table;
         let p := place(homes.toNat(), k);
         have found: t.entries().lookup(p).is_some() = true := cong(λ(o: Option<u64>) => o.is_some(), _, _, t.read_entries(k).symm.trans(t.get_map(k).trans(cong(λ(m: FinMap<u64, u64>) => m.get(k), _, _, h.means)))).trans(there);
-        have length: len(t.entries()) = Succ(len(t.entries().without(p))) := List::len_without(p, t.entries(), t.ordered()).trans(cong(λ(b: Bool) => if b { Succ(len(t.entries().without(p))) } else { len(t.entries().without(p)) }, _, _, found));
+        have length: len(t.entries()) = Succ(len(t.entries().without(p))) := by rw(List::len_without(p, t.entries(), t.ordered()), found);
         have size: m.size() = Succ(len(t.entries().without(p))) := h.count().symm.trans(t.size().symm.trans(length));
         rw(size);
         by omega

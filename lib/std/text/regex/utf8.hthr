@@ -36,7 +36,7 @@ namespace Regex {
         }
     }
 
-    fn spelling(n: ℕ) → Regex { if h: scalar(n) { literal(spelled([Char { code: n, valid: h }])) } else { NoMatch } }
+    fn spelling(n: ℕ) → Regex { if h: is_scalar(n) { literal(spelled([Char { code: n, valid: h }])) } else { NoMatch } }
 
     // The characters that `P` holds for, as bytes.
     fn Spelled(P: Char → Sort) → Language(ℕ) { λ w => ∃ c: Char, w = spelled([c]) ∧ P(c) }
@@ -45,17 +45,14 @@ namespace Regex {
 
     theorem spelling_same(n: ℕ): spelling(n).Denotes() ≈ Spelled(λ c => c.code = n) {
         rw(spelling);
-        if h: scalar(n) {
+        if h: is_scalar(n) {
             let char := Char { code: n, valid: h };
             λ w => ⟨λ d => ⟨char, literal_iff(_, w).mp(d), Refl()⟩, λ ⟨c, is, code⟩ => {
-                have same: c = char := code_injective(c, char, code);
+                have same: c = char := Char::of_code(code);
                 literal_iff(_, w).mpr(by rw(is, same))
             }⟩
         } else {
-            λ _ => ⟨λ d => match d {}, λ ⟨c, _, code⟩ => match h({
-                rw(-code);
-                c.valid
-            }) {}⟩
+            λ _ => ⟨λ d => match d {}, λ ⟨c, _, code⟩ => by ground(h, code, c.valid)⟩
         }
     }
 
@@ -83,7 +80,7 @@ namespace Regex {
         rw(utf8_range);
         if small: hi < 128 {
             λ _ => ⟨λ ⟨n, one, low, high⟩ => {
-                let c := Char { code: n, valid: scalar_complete(n, by omega, λ gap => by omega) };
+                let c := Char { code: n, valid: Char::is_scalar_iff.mpr(⟨by omega, λ gap => by omega⟩) };
                 ⟨c, one.trans(spelled_small(c, by omega).symm), low, high⟩
             }, λ ⟨c, is, low, high⟩ => ⟨c.code, by rw(is, spelled_small(c, by omega)), low, high⟩⟩
         } else {

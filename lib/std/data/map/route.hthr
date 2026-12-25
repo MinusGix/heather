@@ -147,19 +147,19 @@ inst fn Pair::route<A: Route, B: Route> → Route<Pair<A, B>> {
 // A character is its code, and a string is the list of its characters.
 inst fn Char::setoid → Setoid<Char> { Setoid::eq }
 
-inst fn Char::order → Order<Char> { Order::along(λ c => c.code, code_injective, λ _ _ h => h) }
+inst fn Char::order → Order<Char> { Order::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h) }
 
-inst fn Char::comparable → Compare<Char> { Compare::testing(Compare::along(λ c => c.code, code_injective, λ _ _ h => h), λ x y => char_decide) }
+inst fn Char::comparable → Compare<Char> { Compare::testing(Compare::along(λ c => c.code, λ _ _ => Char::of_code, λ _ _ h => h), λ _ _ => DecEq::decides) }
 
-inst fn Char::route → Route<Char> { Route::along(λ c => c.code, code_injective) }
+inst fn Char::route → Route<Char> { Route::along(λ c => c.code, λ _ _ => Char::of_code) }
 
 inst fn String::setoid → Setoid<String> { Setoid::eq }
 
-inst fn String::order → Order<String> { Order::along(λ s => s.chars, chars_injective, λ _ _ h => h) }
+inst fn String::order → Order<String> { Order::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h) }
 
-inst fn String::comparable → Compare<String> { Compare::testing(Compare::along(λ s => s.chars, chars_injective, λ _ _ h => h), λ x y => string_decide) }
+inst fn String::comparable → Compare<String> { Compare::testing(Compare::along(λ s => s.chars, λ _ _ => String::of_chars, λ _ _ h => h), λ _ _ => DecEq::decides) }
 
-inst fn String::route → Route<String> { Route::along(λ s => s.chars, chars_injective) }
+inst fn String::route → Route<String> { Route::along(λ s => s.chars, λ _ _ => String::of_chars) }
 
 // # Examples
 theorem path_of_six: Nat::bits(6) = [false, true, true] { Refl() }

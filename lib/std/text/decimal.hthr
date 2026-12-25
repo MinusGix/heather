@@ -1,279 +1,64 @@
 import std::data::bitvec::byte;
-import std::data::bitvec::concat;
-import std::data::bitvec::nat;
-import std::num::nat;
-import std::num::natural;
 import std::data::list::list;
 import std::data::list::mem;
+import std::num;
+import std::num::facts;
 import std::tactic::ground;
 
-// Decimal digits, most significant first. One unit of fuel buys one division.
-fn digit(d: Nat) → BitVec(8) { BitVec::ofNat(d + 48, n := 8) }
+// Numbers in decimal, as bytes.
 
-fn decimal_step(small: Bool, m: Nat, more: List<BitVec(8)>) → List<BitVec(8)> {
-    match small {
-        true => [digit(m)],
-        false => append(more, [digit(mod(m, 10))])
-    }
+// The byte that stands for a number below 10.
+fn digit(d: ℕ) → u8 { BitVec::ofNat(d + 48) }
+
+fn decimal(n: ℕ) → List<u8> { if n < 10 { [digit(n)] } else { decimal(n / 10) ++ [digit(n % 10)] } }
+
+// The number that these digits stand for.
+fn decimal_value(ds: List<u8>) → ℕ { foldl(ds, λ n d => n * 10 + (d.toNat() - 48), 0) }
+
+theorem decimal_value_append(ds: List<u8>, d: u8): decimal_value(ds ++ [d]) = decimal_value(ds) * 10 + (d.toNat() - 48) { foldl_append(ds, [d], _, 0) }
+
+theorem decimal_one({ n: ℕ }, small: n < 10): decimal(n) = [digit(n)] {
+    rw(decimal);
+    Condition::taken(small)
 }
 
-fn decimal_digits(fuel, n: Nat) → List<BitVec(8)> {
-    match fuel generalizing (n) {
-        Zero => [digit(n)],
-        Succ(rest) with (ih) => decimal_step(leb(n, 9), n, ih(div(n, 10))),
-    }
+theorem decimal_more({ n: ℕ }, big: 10 <= n): decimal(n) = decimal(n / 10) ++ [digit(n % 10)] {
+    rw(decimal);
+    Condition::skipped(λ small => lt_irrefl(n, lt_of_lt_of_le(_, _, _, small, big)))
 }
 
-fn decimal(n: Nat) → List<BitVec(8)> { decimal_digits(n, n) }
+theorem digit_value({ d: ℕ }, small: d < 10): (digit(d)).toNat() = d + 48 { BitVec::toNat_ofNat(8, d + 48, by omega) }
 
-fn decimal_line(n: Nat) → List<BitVec(8)> { append(decimal(n), [BitVec::ofNat(10, n := 8)]) }
-
-theorem leb_yes(a, b: Nat, h: a <= b): leb(a, b) == true { leb_true(a, b, h) }
-
-theorem leb_no(a, b: Nat, h: b < a): leb(a, b) == false { leb_false(a, b, h) }
-
-theorem decimal_one(fuel, m: Nat, small: m <= 9): decimal_digits(fuel, m) == [digit(m)] {
-    match fuel {
-        Zero => Refl(),
-        Succ(rest) => cong(|b: Bool| decimal_step(b, m, decimal_digits(rest, div(m, 10))), leb(m, 9), true, leb_yes(m, 9, small)),
-    }
-}
-
-theorem decimal_more(fuel, m: Nat, big: 10 <= m): decimal_digits(Succ(fuel), m) == append(decimal_digits(fuel, div(m, 10)), [digit(mod(m, 10))]) { cong(|b: Bool| decimal_step(b, m, decimal_digits(fuel, div(m, 10))), leb(m, 9), false, leb_no(m, 9, big)) }
-
-theorem decimal_extend(fuel, m: Nat, big: 10 <= m, xs: List<BitVec(8)>, h: decimal_digits(fuel, div(m, 10)) == xs): decimal_digits(Succ(fuel), m) == append(xs, [digit(mod(m, 10))]) { decimal_more(fuel, m, big).trans(cong_append_l(decimal_digits(fuel, div(m, 10)), xs, [digit(mod(m, 10))], h)) }
-
-theorem decimal_lt_10(x, m: Nat, e: x == 10, hi: m <= 99): m < x + (x + (x + (x + (x + (x + (x + (x + (x + (x + (0)))))))))) { by omega }
-
-theorem decimal_hi_10(x, m: Nat, e: x == 10, hi: m <= 99): div(m, 10) <= 9 {
-    let h := div_lt_of_lt_mul(m, 10, x, decimal_lt_10(x, m, e, hi));
-    nat_lower_le(div(m, 10), 9, J(|v: Nat, p: x == v| div(m, 10) < v, h, e))
-}
-
-theorem decimal_ge_10(x, m: Nat, e: x == 10, lo: 100 <= m): x + (x + (x + (x + (x + (x + (x + (x + (x + (x + (0)))))))))) <= m { by omega }
-
-theorem decimal_lo_10(x, m: Nat, e: x == 10, lo: 100 <= m): 10 <= div(m, 10) {
-    let h := le_div_of_mul_le(m, 10, x, nat_lift_le(0, 9, nonneg(9)), decimal_ge_10(x, m, e, lo));
-    J(|v: Nat, p: x == v| v <= div(m, 10), h, e)
-}
-
-theorem decimal_lt_100(x, m: Nat, e: x == 100, hi: m <= 999): m < x + (x + (x + (x + (x + (x + (x + (x + (x + (x + (0)))))))))) { by omega }
-
-theorem decimal_hi_100(x, m: Nat, e: x == 100, hi: m <= 999): div(m, 10) <= 99 {
-    let h := div_lt_of_lt_mul(m, 10, x, decimal_lt_100(x, m, e, hi));
-    nat_lower_le(div(m, 10), 99, J(|v: Nat, p: x == v| div(m, 10) < v, h, e))
-}
-
-theorem decimal_ge_100(x, m: Nat, e: x == 100, lo: 1000 <= m): x + (x + (x + (x + (x + (x + (x + (x + (x + (x + (0)))))))))) <= m { by omega }
-
-theorem decimal_lo_100(x, m: Nat, e: x == 100, lo: 1000 <= m): 100 <= div(m, 10) {
-    let h := le_div_of_mul_le(m, 10, x, nat_lift_le(0, 9, nonneg(9)), decimal_ge_100(x, m, e, lo));
-    J(|v: Nat, p: x == v| v <= div(m, 10), h, e)
-}
-
-theorem decimal_lt_1000(x, m: Nat, e: x == 1000, hi: m <= 9999): m < x + (x + (x + (x + (x + (x + (x + (x + (x + (x + (0)))))))))) { by omega }
-
-theorem decimal_hi_1000(x, m: Nat, e: x == 1000, hi: m <= 9999): div(m, 10) <= 999 {
-    let h := div_lt_of_lt_mul(m, 10, x, decimal_lt_1000(x, m, e, hi));
-    nat_lower_le(div(m, 10), 999, J(|v: Nat, p: x == v| div(m, 10) < v, h, e))
-}
-
-theorem decimal_two(fuel, m: Nat, lo: 10 <= m, hi: m <= 99, room: 1 <= fuel): decimal_digits(fuel, m) == [digit(div(m, 10)), digit(mod(m, 10))] {
-    match fuel generalizing (room) {
-        Zero => false_elim(nat_succ_not_le_zero(0, room)),
-        Succ(rest) => {
-            let big: 10 <= m := by omega;
-            let top: div(m, 10) <= 9 := decimal_hi_10(10, m, Refl(), hi);
-            decimal_extend(rest, m, big, [digit(div(m, 10))], decimal_one(rest, div(m, 10), top))
-        },
-    }
-}
-
-theorem decimal_three(fuel, m: Nat, lo: 100 <= m, hi: m <= 999, room: 2 <= fuel): decimal_digits(fuel, m) == [digit(div(div(m, 10), 10)), digit(mod(div(m, 10), 10)), digit(mod(m, 10))] {
-    match fuel generalizing (room) {
-        Zero => false_elim(nat_succ_not_le_zero(1, room)),
-        Succ(rest) => {
-            let big: 10 <= m := by omega;
-            let top: div(m, 10) <= 99 := decimal_hi_100(100, m, Refl(), hi);
-            decimal_extend(rest, m, big, [digit(div(div(m, 10), 10)), digit(mod(div(m, 10), 10))], decimal_two(rest, div(m, 10), decimal_lo_10(10, m, Refl(), lo), top, nat_lower_le(1, rest, room)))
-        },
-    }
-}
-
-theorem decimal_four(fuel, m: Nat, lo: 1000 <= m, hi: m <= 9999, room: 3 <= fuel): decimal_digits(fuel, m) == [digit(div(div(div(m, 10), 10), 10)), digit(mod(div(div(m, 10), 10), 10)), digit(mod(div(m, 10), 10)), digit(mod(m, 10))] {
-    match fuel generalizing (room) {
-        Zero => false_elim(nat_succ_not_le_zero(2, room)),
-        Succ(rest) => {
-            let big: 10 <= m := by omega;
-            let top: div(m, 10) <= 999 := decimal_hi_1000(1000, m, Refl(), hi);
-            decimal_extend(rest, m, big, [digit(div(div(div(m, 10), 10), 10)), digit(mod(div(div(m, 10), 10), 10)), digit(mod(div(m, 10), 10))], decimal_three(rest, div(m, 10), decimal_lo_100(100, m, Refl(), lo), top, nat_lower_le(2, rest, room)))
-        },
-    }
-}
-
-fn tens(k, n: Nat) → Nat {
-    match k generalizing (n) {
-        Zero => n,
-        Succ(j) with (ih) => ih(div(n, 10))
-    }
-}
-
-fn places(k, n: Nat) → List<BitVec(8)> {
-    match k generalizing (n) {
-        Zero => Nil,
-        Succ(j) with (ih) => append(ih(div(n, 10)), [digit(mod(n, 10))])
-    }
-}
-
-fn pad_left(width: Nat, fill: BitVec(8), bytes: List<BitVec(8)>) → List<BitVec(8)> { append(replicate(sub(width, len(bytes)), fill), bytes) }
-
-theorem tens_of_zero(k: Nat): tens(k, 0) == 0 {
-    match k {
-        Zero => Refl(),
-        Succ(j) with (ih) => ih
-    }
-}
-
-theorem tens_lead(j, m: Nat, lead: 1 <= tens(j, div(m, 10))): 10 <= m {
-    match lt_or_ge(m, 10) {
-        Inr(big) => big,
-        Inl(small) => {
-            let e := nat_cong(tens(j), div(m, 10), 0, div_of_lt(m, 10, small)).trans(tens_of_zero(j));
-            false_elim(nat_succ_not_le_zero(0, J(|v: Nat, q: tens(j, div(m, 10)) == v| 1 <= v, lead, e)))
-        },
-    }
-}
-
-fn Leads(k, m: Nat) → Sort {
-    match k {
-        Zero => Unit,
-        Succ(i) => 1 <= tens(Succ(i), m)
-    }
-}
-
-theorem decimal_inner(j, n: Nat, h: 1 <= tens(j, n)): Leads(j, n) {
-    match j generalizing (h) {
-        Zero => Triv,
-        Succ(i) => h
-    }
-}
-
-theorem decimal_places(k, fuel, m: Nat, room: k <= fuel, top: tens(k, m) <= 9, lead: Leads(k, m)): decimal_digits(fuel, m) == places(Succ(k), m) {
-    match k generalizing (fuel, m, room, top, lead) {
-        Zero => decimal_one(fuel, m, top).trans(cong(|v: Nat| [digit(v)], m, mod(m, 10), mod_of_lt(m, 10, nat_lift_le(m, 9, top)))),
-        Succ(j) with (ih) => match fuel generalizing (room) {
-            Zero => false_elim(nat_succ_not_le_zero(j, room)),
-            Succ(rest) => decimal_extend(rest, m, tens_lead(j, m, lead), places(Succ(j), div(m, 10)), ih(rest, div(m, 10), nat_lower_le(j, rest, room), top, decimal_inner(j, div(m, 10), lead))),
-        },
-    }
-}
-
-theorem ten_pow_positive(k: Nat): 0 < pow(10, k) {
-    match k {
-        Zero => le_refl(1),
-        Succ(j) with (ih) => mul_pos(pow(10, j), 10, ih, nat_lift_le(0, 9, nonneg(9)))
-    }
-}
-
-theorem tens_is_div(k, n: Nat): tens(k, n) == div(n, pow(10, k)) {
-    match k generalizing (n) {
-        Zero => div_one(n),
-        Succ(j) with (ih) => ih(div(n, 10)).trans(div_div(n, 10, pow(10, j), nat_lift_le(0, 9, nonneg(9)), ten_pow_positive(j)).trans(nat_cong(div(n), mul(10, pow(10, j)), mul(pow(10, j), 10), mul_comm(10, pow(10, j))))),
-    }
-}
-
-// GNU wc's three seven-column fields, separated by spaces.
-fn three_fields_line(a, b, c: Nat) → List<BitVec(8)> {
-    let sp := BitVec::ofNat(32, n := 8);
-    append(pad_left(7, sp, decimal(a)), Cons(sp, append(pad_left(7, sp, decimal(b)), Cons(sp, append(pad_left(7, sp, decimal(c)), [BitVec::ofNat(10, n := 8)])))))
-}
-
-// Read the ASCII digits produced by decimal, most significant first.
-fn decimal_unshift(x, base: Nat) → Nat { sub(x, base) }
-
-fn decimal_accumulate(a: Nat, b: BitVec(8)) → Nat { mul(a, 10) + decimal_unshift(BitVec::toNat(b), 48) }
-
-fn decimal_value(bs: List<BitVec(8)>) → Nat { foldl(bs, decimal_accumulate, 0) }
-
-theorem digit_value_bound(d: Nat, small: d < 10): d + 48 < 256 { by omega }
-
-theorem digit_value(d: Nat, small: d < 10): BitVec::toNat(digit(d)) == d + 48 { BitVec::toNat_ofNat(8, d + 48, J(|x: Nat, p: 256 == x| d + 48 < x, digit_value_bound(d, small), nflip(byte_factor()))) }
-
-// # A number has at least one digit, and nothing but digits
-
-theorem digit_is(d: ℕ, small: d < 10): (digit(d)).is_digit() {
-    have value := digit_value(d, small);
+theorem digit_is({ d: ℕ }, small: d < 10): (digit(d)).is_digit() {
+    have value := digit_value(small);
     BitVec::is_digit_iff.mpr(⟨by omega, by omega⟩)
 }
 
-theorem decimal_digits_are(fuel, n: ℕ, room: n <= fuel): ¬(decimal_digits(fuel, n) = []) ∧ (decimal_digits(fuel, n)).all(BitVec::is_digit) {
+// A number has at least one digit, and nothing but digits.
+theorem decimal_is_digits(n: ℕ): ¬(decimal(n) = []) ∧ (decimal(n)).all(BitVec::is_digit) {
     if small: n < 10 {
-        rw(decimal_one(fuel, n, by omega));
-        ⟨λ h => by ground(h), by ground(digit_is(n, small), List::all)⟩
+        rw(decimal_one(small), List::all_one);
+        ⟨λ h => cons_ne_nil(_, _, h), digit_is(small)⟩
     } else {
-        match fuel {
-            0 => match (by omega: Empty) {},
-            k + 1 => {
-                have ⟨some, all⟩ := decimal_digits_are(k, n / 10, by omega);
-                rw(decimal_more(k, n, by omega), List::all_append);
-                ⟨λ h => some((append_nil_parts(_, _, h)).fst), by ground(all, digit_is(n % 10, by omega), List::all)⟩
-            },
-        }
+        have ⟨some, all⟩ := decimal_is_digits(n / 10);
+        rw(decimal_more(n := n, by omega), List::all_append, List::all_one, all);
+        ⟨λ h => some((append_nil_parts(_, _, h)).fst), digit_is(mod_lt(n, 10, by omega))⟩
     }
 }
 
-theorem decimal_is_digits(n: ℕ): ¬(decimal(n) = []) ∧ (decimal(n)).all(BitVec::is_digit) { decimal_digits_are(n, n, le_refl(n)) }
-
-// # Reading it back
-
-theorem decimal_accumulate_value(a, d, base: Nat, b: BitVec(8), h: BitVec::toNat(b) == d + base): mul(a, 10) + decimal_unshift(BitVec::toNat(b), base) == mul(a, 10) + d { nunder(|x: Nat| mul(a, 10) + x, nchain(nunder(|x: Nat| decimal_unshift(x, base), h), add_sub_cancel(d, base))) }
-
-theorem decimal_accumulate_digit(a, d: Nat, small: d < 10): decimal_accumulate(a, digit(d)) == mul(a, 10) + d { decimal_accumulate_value(a, d, 48, digit(d), digit_value(d, small)) }
-
-fn DecimalStep(f: Nat → BitVec(8) → Nat) → Sort { (a, d: Nat) → d < 10 → f(a, digit(d)) == mul(a, 10) + d }
-
-theorem decimal_value_one(f: Nat → BitVec(8) → Nat, step: DecimalStep(f), fuel, m: Nat, small: m < 10): foldl(decimal_digits(fuel, m), f, 0) == m { nchain(cong_fn(|bs: List<BitVec(8)>| foldl(bs, f, 0), decimal_one(fuel, m, nat_lower_le(m, 9, small))), nchain(step(0, m, small), add_left_zero(m))) }
-
-theorem decimal_value_more(f: Nat → BitVec(8) → Nat, step: DecimalStep(f), bs: List<BitVec(8)>, m: Nat, h: foldl(bs, f, 0) == div(m, 10)): foldl(append(bs, [digit(mod(m, 10))]), f, 0) == m {
-    let d = mod(m, 10);
-    nchain(foldl_append(bs, [digit(d)], f, 0), nchain(step(foldl(bs, f, 0), d, mod_lt(m, 10, nat_lift_le(0, 9, nonneg(9)))), nchain(nunder(|x: Nat| mul(x, 10) + d, h), div_mul_add_mod(m, 10))))
+theorem digit_read({ d: ℕ }, small: d < 10): (digit(d)).toNat() - 48 = d {
+    rw(digit_value(small));
+    add_sub_cancel(d, 48)
 }
 
-theorem decimal_decrease(m: Nat, big: 10 <= m): div(m, 10) < m {
-    lt_of_not_le(div(m, 10), m, λ h => {
-        let pos: 0 < div(m, 10) := le_trans(1, m, div(m, 10), le_trans(1, 10, m, nat_lift_le(0, 9, nonneg(9)), big), h);
-        let absurd = divisor_le_one(m, 10, div(m, 10), mod(m, 10), divmod_spec(m, 10), h, pos);
-        nat_succ_not_le_zero(8, nat_lower_le(9, 0, absurd))
-    })
-}
-
-theorem decimal_value_digits(f: Nat → BitVec(8) → Nat, step: DecimalStep(f), fuel, m: Nat, room: m <= fuel): foldl(decimal_digits(fuel, m), f, 0) == m {
-    match fuel generalizing (m, room) {
-        Zero => decimal_value_one(f, step, 0, m, nat_lift_le(m, 9, le_trans(m, 0, 9, room, nonneg(9)))),
-        Succ(rest) with (ih) => match lt_or_ge(m, 10) {
-            Inl(small) => decimal_value_one(f, step, Succ(rest), m, small),
-            Inr(big) => {
-                let next = nat_lower_le(div(m, 10), rest, le_trans(Succ(div(m, 10)), m, Succ(rest), decimal_decrease(m, big), room));
-                nchain(cong_fn(|bs: List<BitVec(8)>| foldl(bs, f, 0), decimal_more(rest, m, big)), decimal_value_more(f, step, decimal_digits(rest, div(m, 10)), m, ih(div(m, 10), next)))
-            },
-        },
+theorem decimal_roundtrip(n: ℕ): decimal_value(decimal(n)) = n {
+    if small: n < 10 {
+        rw(decimal_one(small));
+        digit_read(small)
+    } else {
+        rw(decimal_more(n := n, by omega), decimal_value_append(_, _), decimal_roundtrip(n / 10), digit_read(mod_lt(n, 10, by omega)));
+        div_mul_add_mod(n, 10)
     }
 }
 
-theorem decimal_roundtrip(n: Nat): decimal_value(decimal(n)) == n { decimal_value_digits(decimal_accumulate, decimal_accumulate_digit, n, n, le_refl(n)) }
-
-theorem decimal_injective(n, m: Nat, h: decimal(n) == decimal(m)): n == m { nchain(nflip(decimal_roundtrip(n)), nchain(cong_fn(decimal_value, h), decimal_roundtrip(m))) }
-
-theorem places_step(j: Nat): j + 1 == Succ(j) { by omega }
-
-theorem places_length(k, n: Nat): len(places(k, n)) == k {
-    match k generalizing (n) {
-        Zero => Refl(),
-        Succ(j) with (ih) => nchain(len_append(places(j, div(n, 10)), [digit(mod(n, 10))]), nchain(nunder(|x: Nat| x + 1, ih(div(n, 10))), places_step(j))),
-    }
-}
-
-theorem pad_left_length(width: Nat, fill: BitVec(8), bs: List<BitVec(8)>, fits: len(bs) <= width): len(pad_left(width, fill, bs)) == width {
-    let k = sub(width, len(bs));
-    nchain(len_append(replicate(k, fill), bs), nchain(nunder(|x: Nat| x + len(bs), len_replicate(k, fill)), sub_add_cancel(len(bs), width, fits)))
-}
+theorem decimal_injective({ m, n: ℕ }, same: decimal(m) = decimal(n)): m = n { by rw(-decimal_roundtrip(m), same, decimal_roundtrip(n)) }

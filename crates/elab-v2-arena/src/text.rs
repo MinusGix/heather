@@ -72,8 +72,8 @@ impl Elab<'_, '_> {
         Ok((self.global(id, None)?.0, self.global(make, None)?.0))
     }
 
-    // A character is a code and a proof that Unicode has it. The proof is that
-    // a test comes out true, so it is the same small term for all of them.
+    // A character is a code and a proof in bars that Unicode has it. The proof is
+    // that a test comes out true, so it is the same small term for all of them.
     fn characters(&mut self, codes: &[u32], d: usize) -> Result<(E, Vec<E>)> {
         let (char, make) = self.text_type("Char", "mk")?;
         let id = self.module.known("Char").and_then(|id| self.module.families[&id].named_constructor("mk")).unwrap();
@@ -86,9 +86,11 @@ impl Elab<'_, '_> {
             let code = self.a.put(Lit(c.into()))?;
             let rest = self.a.sub(valid, code)?;
             let Pi(goal, _) = self.a.get(rest) else { return Err("unexpected `Char`".into()) };
-            let goal = self.a.whnf(self.module, goal, d)?;
-            let Unit(level) = self.a.get(goal) else { return Err("unexpected `Char`".into()) };
-            let proof = self.a.put(Triv(level))?;
+            let Squash(claim) = self.a.get(goal) else { return Err("unexpected `Char`".into()) };
+            let test = self.a.whnf(self.module, claim, d)?;
+            let Id(bool, _, yes) = self.a.get(test) else { return Err("unexpected `Char`".into()) };
+            let proof = self.a.put(Refl(bool, yes))?;
+            let proof = self.a.put(MkSquash(claim, proof))?;
             let x = self.a.put(App(make, code))?;
             let x = self.a.put(App(x, proof))?;
             made.insert(c, x);

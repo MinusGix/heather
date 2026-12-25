@@ -1,53 +1,31 @@
 import self::char;
+import std::data::list::equal;
 import std::data::list::list;
 
-// A string is a sequence of Unicode scalar values. Positions and lengths
-// count characters, independently of the encoding used to store the string.
+// A text is a list of characters. Positions and lengths count characters, and nothing here
+// says with which bytes they are stored. `utf8.hthr` does.
 struct String {
     chars: List<Char>,
 }
 
-fn string_append(s, t: String) → String { String::mk(append(s.chars, t.chars)) }
+namespace String {
+    theorem of_chars({ s, t: String }, same: s.chars = t.chars): s = t { cong(String::mk, _, _, same) }
 
-fn string_len(s: String) → Nat { len(s.chars) }
+    fn append as ++ (s, t: String) → String { String::mk(s.chars ++ t.chars) }
 
-fn string_nth(s: String, i: ListIndex(string_len(s))) → Char { at_fin(s.chars, i) }
+    fn len(s: String) → ℕ { std::data::store::support::len(s.chars) }
 
-fn string_take(s: String, n: Nat) → String { String::mk(take(s.chars, n)) }
+    // The first `n` characters, and those after them.
+    fn take(s: String, n: ℕ) → String { String::mk(std::data::list::list::take(s.chars, n)) }
 
-fn string_drop(s: String, n: Nat) → String { String::mk(drop(s.chars, n)) }
+    fn drop(s: String, n: ℕ) → String { String::mk(std::data::list::list::drop(s.chars, n)) }
 
-theorem chars_injective(s, t: String, p: s.chars == t.chars): s == t {
-    match s generalizing (t, p) {
-        String::mk(xs) => match t generalizing (p) {
-            String::mk(ys) => J(|y: List<Char>, q: xs == y| String::mk(xs) == String::mk(y), Refl(), p),
-        },
-    }
+    theorem take_drop(s: String, n: ℕ): s.take(n) ++ s.drop(n) = s { of_chars(take_append_drop(s.chars, n)) }
+
+    theorem len_append(s, t: String): (s ++ t).len() = s.len() + t.len() { std::data::list::list::len_append(s.chars, t.chars) }
 }
 
-theorem cong_chars(s, t: String, p: s == t): s.chars == t.chars { by rw(p) }
-
-theorem string_take_drop(s: String, n: Nat): string_append(string_take(s, n), string_drop(s, n)) == s { chars_injective(string_append(string_take(s, n), string_drop(s, n)), s, take_append_drop(s.chars, n)) }
-
-theorem string_len_append(s, t: String): string_len(string_append(s, t)) == string_len(s) + string_len(t) { len_append(s.chars, t.chars) }
-
-theorem string_len_nil: string_len(String::mk(Nil)) == 0 { Refl() }
-
-// Adapt the two directions of character reflection for the list library.
-fn char_data_dec_eq → DataDecEq<Char> { DataDecEq::mk::<Char>(char_eq_bit, λ a b => char_eq_bit_reflects(a, b).left, λ a b => char_eq_bit_reflects(a, b).right) }
-
-fn string_eq_bit(s, t: String) → Bool { list_eq_bit(char_data_dec_eq(), s.chars, t.chars) }
-
-theorem string_eq_bit_reflects(s, t: String): Reflects(s == t, string_eq_bit(s, t)) {
-    let r = list_eq_bit_reflects(char_data_dec_eq(), s.chars, t.chars);
-    And::mk::<(string_eq_bit(s, t) == true) → s == t, (string_eq_bit(s, t) == false) → ¬(s == t)>(λ e => chars_injective(s, t, r.yes(e)), λ e h => r.no(e, cong_chars(s, t, h)))
-}
-
-fn string_eq_dec(s, t: String) → Or::<s == t, ¬(s == t)> { dec_of_reflects::<s == t>(string_eq_bit(s, t), string_eq_bit_reflects(s, t)) }
-
-inst fn string_decide(implicit s: String, implicit t: String) → Decide::<s == t> { Decide::mk(string_eq_dec(s, t), string_eq_bit(s, t), string_eq_bit_reflects(s, t)) }
-
-inst fn string_dec_eq() → DecEq<String> { DecEq::mk(string_eq_dec, string_eq_bit, string_eq_bit_reflects) }
+inst fn string_dec_eq → DecEq<String> { DecEq::along(λ s => s.chars, λ _ _ => String::of_chars) }
 
 class StringLiteral<A> {
     ofString: String → A,
