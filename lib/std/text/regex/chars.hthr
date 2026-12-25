@@ -414,7 +414,7 @@ namespace Regex {
         ⟩)
     }
 
-    theorem ascii: char_range('a'.code, 'z'.code) = Range(97, 122) { Refl() }
+    test char_range('a'.code, 'z'.code) = Range(97, 122);
 
-    theorem cyrillic: char_range(0x400, 0x4ff) = Seq(Range(0xd0, 0xd3), Range(0x80, 0xbf)) { Refl() }
+    test char_range(0x400, 0x4ff) = Seq(Range(0xd0, 0xd3), Range(0x80, 0xbf));
 }

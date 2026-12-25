@@ -4,14 +4,14 @@ import std::tactic::ground;
 
 fn ages → TrieMap<ℕ, ℕ> { TrieMap::of([(3, 40), (1, 25), (2, 31), (5, 8), (4, 62), (3, 0)]) }
 
-theorem found: ages.get(4) = Some(62) { Refl() }
+test ages.get(4) = Some(62);
 
-theorem missing: ages.get(1000000) = None { Refl() }
+test ages.get(1000000) = None;
 
-theorem size: ages.size() = 5 { Refl() }
+test ages.size() = 5;
 
 // In the order of the paths. `to_map` puts the keys in order.
-theorem entries: ages.entries() = [(4, 62), (2, 31), (1, 25), (5, 8), (3, 40)] { Refl() }
+test ages.entries() = [(4, 62), (2, 31), (1, 25), (5, 8), (3, 40)];
 
 theorem in_order: ages.to_map().entries = [(1, 25), (2, 31), (3, 40), (4, 62), (5, 8)] { Refl() }
 
@@ -19,7 +19,7 @@ theorem in_order: ages.to_map().entries = [(1, 25), (2, 31), (3, 40), (4, 62), (
 
 fn birthdays → TrieMap<ℕ, ℕ> { TrieMap::of([(3, 41), (6, 1)]) }
 
-theorem merged: ages.merge(birthdays).to_map().entries = [(1, 25), (2, 31), (3, 40), (4, 62), (5, 8), (6, 1)] { Refl() }
+test ages.merge(birthdays).to_map().entries = [(1, 25), (2, 31), (3, 40), (4, 62), (5, 8), (6, 1)];
 
 theorem in_both: ages.intersect(birthdays).entries() = [(3, 40)] { Refl() }
 
@@ -35,9 +35,9 @@ fn ten → List<ℕ> { [20, 5, 14] }
 
 fn words → TrieMap<List<ℕ>, ℕ> { TrieMap::of([(tea, 1), (team, 2), (ten, 3)]) }
 
-theorem starts: words.starting_with(tea).size() = 2 { Refl() }
+test words.starting_with(tea).size() = 2;
 
-theorem longest: words.longest([20, 5, 1, 13, 19]) = Some((team, 2)) { Refl() }
+test words.longest([20, 5, 1, 13, 19]) = Some((team, 2));
 
 // # By the laws
 

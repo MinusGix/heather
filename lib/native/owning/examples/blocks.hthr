@@ -512,17 +512,9 @@ namespace Native {
 
             fn has(p: Program, f: Native::Routine) → Bool { p(f).is_some() }
 
-            theorem have_types:
-                [has(before(parts), push_is), has(before(parts), remember_is), has(before(parts), turns_is), has(before(parts), peek_is), has(before(parts), waits_is)] = [true, true, true, true, true]
-            {
-                Refl()
-            }
+            test [has(before(parts), push_is), has(before(parts), remember_is), has(before(parts), turns_is), has(before(parts), peek_is), has(before(parts), waits_is)] = [true, true, true, true, true];
 
-            theorem have_memory:
-                [has(after(parts), InHeap::routine_with(H_, push_is)), has(after(parts), InHeap::routine_with(H_, remember_is)), has(after(parts), InHeap::routine_with(H_, turns_is)), has(after(parts), InHeap::routine_with(H_, peek_is)), has(after(parts), InHeap::routine_with(H_, waits_is))] = [true, true, true, true, true]
-            {
-                Refl()
-            }
+            test [has(after(parts), InHeap::routine_with(H_, push_is)), has(after(parts), InHeap::routine_with(H_, remember_is)), has(after(parts), InHeap::routine_with(H_, turns_is)), has(after(parts), InHeap::routine_with(H_, peek_is)), has(after(parts), InHeap::routine_with(H_, waits_is))] = [true, true, true, true, true];
 
             // # What they return
 
@@ -657,36 +649,20 @@ namespace Native {
             }
 
             // From 0 places to 4 and to 12, and then number 7 is read.
-            theorem remembers_nine:
-                (old(remember_is, (9, (7, ()))), answer2(remember_is, remembers(9, 7))) = (Answer::words([49]), Answer::words([49]))
-            {
-                Refl()
-            }
+            test (old(remember_is, (9, (7, ()))), answer2(remember_is, remembers(9, 7))) = (Answer::words([49]), Answer::words([49]));
 
-            theorem not_so_many:
-                (old(remember_is, (3, (7, ()))), answer2(remember_is, remembers(3, 7))) = (Answer::words([0]), Answer::words([0]))
-            {
-                Refl()
-            }
+            test (old(remember_is, (3, (7, ()))), answer2(remember_is, remembers(3, 7))) = (Answer::words([0]), Answer::words([0]));
 
-            theorem turns_four:
-                (old(turns_is, (4, (3, ()))), answer2(turns_is, turned(4, 3))) = (Answer::words([3, 9]), Answer::words([3, 9]))
-            {
-                Refl()
-            }
+            test (old(turns_is, (4, (3, ()))), answer2(turns_is, turned(4, 3))) = (Answer::words([3, 9]), Answer::words([3, 9]));
 
-            theorem waits_four:
-                (old(waits_is, (4, ())), answer2(waits_is, waited(4))) = (Answer::words([77]), Answer::words([77]))
-            {
-                Refl()
-            }
+            test (old(waits_is, (4, ())), answer2(waits_is, waited(4))) = (Answer::words([77]), Answer::words([77]));
 
             // With two pages there is one for blocks of 4 places, and none for those of 12.
             fn little(n: u64) → Answer { answer2(remember_is, new(remember_is, (2, (heap2, (n, (0, ())))))) }
 
-            theorem enough_for_four: little(4) = Answer::words([0]) { Refl() }
+            test little(4) = Answer::words([0]);
 
-            theorem runs_out: little(5) = Answer::ran_out { Refl() }
+            test little(5) = Answer::ran_out;
 
             fn after_two → Option<Left(InHeap::routine_with(H_, remember_is).ways)> {
                 new(remember_is, (2, (heap2, (2, (1, ())))))
@@ -694,14 +670,10 @@ namespace Native {
 
             theorem gives_back: as_before(remember_is, heap2, 0, 16, after_two) { Refl() }
 
-            theorem pages_free_again: as_before(remember_is, heap2, 152, 37, after_two) { Refl() }
+            test as_before(remember_is, heap2, 152, 37, after_two);
 
             // `push` alone returns its block, so that one is still taken.
-            theorem still_taken:
-                as_before(push_is, heap2, 0, 16, new(push_is, (2, (heap2, (0, (0, (0, (9, ())))))))) = false
-            {
-                Refl()
-            }
+            test as_before(push_is, heap2, 0, 16, new(push_is, (2, (heap2, (0, (0, (0, (9, ())))))))) = false;
         }
     }
 }

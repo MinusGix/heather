@@ -92,7 +92,7 @@ theorem disk_full: {
 } { ⟨Refl(), Refl()⟩ }
 
 // It can't have taken 100 bytes of 12.
-theorem not_believed: greeted([Answer::did(100)]).fst = Err(Error::impossible) { Refl() }
+test greeted([Answer::did(100)]).fst = Err(Error::impossible);
 
 // # Reading
 
@@ -157,17 +157,9 @@ fn received(answers: List<Answer<Text>>) → Reading {
     Read::all(Input::new(File { raw: Givers { answers: answers } })).fst
 }
 
-theorem past_a_signal:
-    received([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = Reading { text: b"Hello", trouble: None }
-{
-    Refl()
-}
+test received([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = Reading { text: b"Hello", trouble: None };
 
-theorem up_to_the_trouble:
-    received([Answer::did(b"Hel"), Answer::failed(Error { number: 5 }), Answer::did(b"lo")]) = Reading { text: b"Hel", trouble: Some(Error { number: 5 }) }
-{
-    Refl()
-}
+test received([Answer::did(b"Hel"), Answer::failed(Error { number: 5 }), Answer::did(b"lo")]) = Reading { text: b"Hel", trouble: Some(Error { number: 5 }) };
 
 // # A terminal
 

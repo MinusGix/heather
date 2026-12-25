@@ -26,9 +26,9 @@ namespace Error {
 
 instance Show<Error> { shown := Error::text }
 
-theorem says_missing: Error::missing.text() = b"no such file" { Refl() }
+test Error::missing.text() = b"no such file";
 
-theorem says_another: (Error { number: 104 }).text() = b"error 104" { Refl() }
+test (Error { number: 104 }).text() = b"error 104";
 
 // Linux has more errors than these. They are told with their numbers.
 theorem says_number(

@@ -18,7 +18,7 @@ fn Rat::divided(x: Rat, g: ℕ) → Rat {
 
 fn Rat::reduced(x: Rat) → Rat { x.divided(gcd(x.num.natAbs(), x.den())) }
 
-theorem Rat::reduced_example: Rat::mk(-12, 17).reduced() = Rat::mk(-2, 2) { Refl() }
+test Rat::mk(-12, 17).reduced() = Rat::mk(-2, 2);
 
 namespace Divides {
     theorem not_zero({ g, d: ℕ }, r: ℕ, whole: g * r = Succ(d)): Succ(r.pred()) = r {

@@ -252,10 +252,10 @@ instance Talks<Someone> {
 }
 
 // They answer only when they see the question.
-theorem says_hello: {
+test {
     let mut someone := Someone::new([(b"Who is there? ", b"Ada\n")]);
     let answer := ask(&mut someone, b"Who is there? ");
     answer = Ok(Some(b"Ada\n")) ∧ someone.said = [Said::shown(b"Who is there? "), Said::typed(b"Ada\n")]
-} { ⟨Refl(), Refl()⟩ }
+}
 
-theorem sees_nothing: Someone::line(Someone::new([(b"Who is there? ", b"Ada\n")])).fst = Ok(None) { Refl() }
+test Someone::line(Someone::new([(b"Who is there? ", b"Ada\n")])).fst = Ok(None);

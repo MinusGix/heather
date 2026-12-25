@@ -29,7 +29,7 @@ fn u64::join(first, second: u64) → u64 { (first * 3 + second).mix() }
 
 instance Hash<u64> { hash := u64::mix }
 
-theorem mix_zero: u64::mix(0) = 0xe220a8397b1dcdaf { Refl() }
+test u64::mix(0) = 0xe220a8397b1dcdaf;
 
 namespace Nat {
     theorem quotient_less({ n, d: ℕ }, h: 0 < n, large: 2 <= d): n / d < n {

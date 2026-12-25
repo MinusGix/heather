@@ -1,28 +1,20 @@
 # std::cost: examples that count in unary, and what rests on the equations of merge_sort and of the loop of lower_bound (issues/small-kernel-repeats-shared-terms.md)
-std::cost::euclid::euclid_computes
-std::cost::growing_vector::nine_pushes
-std::cost::growth::starts_for_100
+std::cost::euclid::$test
+std::cost::growing_vector::$test
+std::cost::growth::$test
 # std::cost::kruskal: a union-find is a structure that holds lists, and one example counts in unary (issues/small-kernel-opens-structures-first.md)
-std::cost::kruskal::towns_cost
-std::cost::lower_bound::eleven
+std::cost::kruskal::$test
+std::cost::lower_bound::$test
 std::cost::lower_bound::lower_bound::loop
 std::cost::lower_bound::lower_bound::loop_eq
 std::cost::lower_bound::lower_bound_finds
 std::cost::lower_bound::lower_bound_rounds
-std::cost::merge_sort::by_age
+std::cost::merge_sort::$test
 std::cost::merge_sort::merge_sort#agrees
 std::cost::merge_sort::merge_sort_eq
-std::cost::merge_sort::ten_cards
 std::cost::methods::lower_bound_is_halves
 # std::cost::processor: examples that count cycles in unary, up to some thousand (issues/small-kernel-repeats-shared-terms.md)
-std::cost::processor::Processor::fnv1a_has_room
-std::cost::processor::Processor::fnv1a_takes
-std::cost::processor::Processor::fnv1a_waits
-std::cost::processor::choices::Processor::either_wants_one_jump
-std::cost::processor::choices::Processor::from_which_guess
-std::cost::processor::choices::Processor::merge_wants_a_jump
-std::cost::processor::choices::Processor::search_wants_a_choice
-std::cost::processor::choices::Processor::what_it_decides
-std::cost::processor::choices::Processor::what_it_decides_there
-std::cost::recurrence::the_table
-std::cost::union_find::UnionFind::eight_elements
+std::cost::processor::$test
+std::cost::processor::choices::$test
+std::cost::recurrence::$test
+std::cost::union_find::$test

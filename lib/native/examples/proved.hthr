@@ -112,10 +112,10 @@ namespace Native {
     fn facts_said({ A: Sort }, { f: A }, n: NativeCode(A, f)) → ℕ { facts_in(n.code) }
 }
 
-theorem low_byte_says: Native::facts_said(low_byte::native) = 1 { Refl() }
+test Native::facts_said(low_byte::native) = 1;
 
-theorem kept_says: Native::facts_said(kept::native) = 3 { Refl() }
+test Native::facts_said(kept::native) = 3;
 
-theorem four_at_once_says: Native::facts_said(four_at_once::native) = 0 { Refl() }
+test Native::facts_said(four_at_once::native) = 0;
 
-theorem halvings_says: Native::facts_said(halvings::native) = 0 { Refl() }
+test Native::facts_said(halvings::native) = 0;

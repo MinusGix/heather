@@ -36,7 +36,7 @@ fn copy<R: Read, W: Write>(from: &mut R, to: &mut W) → Result<Unit, CopyError>
     Ok(())
 }
 
-theorem copies: copy([Ok(b"Hello, "), Ok(b"Ada!")], b"> ") = (Ok(()), ([], b"> Hello, Ada!")) { Refl() }
+test copy([Ok(b"Hello, "), Ok(b"Ada!")], b"> ") = (Ok(()), ([], b"> Hello, Ada!"));
 
 theorem breaks_off:
     copy([Ok(b"Hello, "), Err(Error::missing), Ok(b"Ada!")], b"> ") = (Err(CopyError::reading(Error::missing)), ([Ok(b"Ada!")], b"> Hello, "))

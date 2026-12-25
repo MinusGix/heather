@@ -63,20 +63,12 @@ namespace Marks {
     }
 }
 
-theorem digits:
-    LetterTest::between(0xff, 48, 57).covers(λ b => 48 <= b && b <= 57) = true
-        ∧ LetterTest::between(0xff, 48, 57).holds(58) = false
-        ∧ LetterTest::between(0xff, 48, 57).holds(47) = false
-{
-    ⟨Refl(), Refl(), Refl()⟩
-}
+test LetterTest::between(0xff, 48, 57).covers(λ b => 48 <= b && b <= 57) = true
+    ∧ LetterTest::between(0xff, 48, 57).holds(58) = false
+    ∧ LetterTest::between(0xff, 48, 57).holds(47) = false;
 
-theorem any_case:
-    LetterTest::between(0xdf, 67, 67).holds(67) = true
-        ∧ LetterTest::between(0xdf, 67, 67).holds(99) = true
-        ∧ LetterTest::between(0xdf, 67, 67).holds(68) = false
-{
-    ⟨Refl(), Refl(), Refl()⟩
-}
+test LetterTest::between(0xdf, 67, 67).holds(67) = true
+    ∧ LetterTest::between(0xdf, 67, 67).holds(99) = true
+    ∧ LetterTest::between(0xdf, 67, 67).holds(68) = false;
 
-theorem everything: LetterTest::between(0xff, 0, 255).covers(λ _ => true) = true { Refl() }
+test LetterTest::between(0xff, 0, 255).covers(λ _ => true) = true;

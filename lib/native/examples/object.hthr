@@ -27,28 +27,28 @@ namespace Elf {
 
     fn two_file → List<u8> { file_of(3, parts_of(two_code, inside_two, two_functions)) }
 
-    theorem two_written: object(two_code, inside_two, two_functions) = Some(two_file) { Refl() }
+    test object(two_code, inside_two, two_functions) = Some(two_file);
 
-    theorem two_size: two_file.len() = 547 { Refl() }
+    test two_file.len() = 547;
 
     fn with_byte(file: List<u8>, place, b: ℕ) → List<u8> {
         file.take(place) ++ [BitVec::ofNat(b), ..file.drop(Succ(place))]
     }
 
-    theorem two_read: read(two_file) = Some(object_of(two_code, inside_two, two_functions)) { Refl() }
+    test read(two_file) = Some(object_of(two_code, inside_two, two_functions));
 
     // ## Refused files
 
     theorem cut_short: read(two_file.take(546)) = None { Refl() }
 
     // The machine is number 62 for x86-64, and 183 for 64-bit ARM.
-    theorem other_machine: read(with_byte(two_file, 18, 183)) = None { Refl() }
+    test read(with_byte(two_file, 18, 183)) = None;
 
     // `.text` is the row at 192, its kind is at 196 and its flags are at 200. A section with
     // relocations has kind 4. The format has them, but `read` doesn't know what they say yet.
     theorem relocations: read(with_byte(two_file, 196, 4)) = None { Refl() }
 
-    theorem writable_code: read(with_byte(two_file, 200, 7)) = None { Refl() }
+    test read(with_byte(two_file, 200, 7)) = None;
 
     // `zero` has its row at 456: its value is at 464, and its size at 472.
     theorem past_the_end: read(with_byte(two_file, 472, 4)) = None { Refl() }
@@ -56,11 +56,11 @@ namespace Elf {
     // `inside::one` has its row at 408, and byte 412 says what it is and who can use it. The table
     // of symbols has its row at 128, and at 172 the number of those that are only for people,
     // with "none".
-    theorem shared_too_early: read(with_byte(two_file, 412, 18)) = None { Refl() }
+    test read(with_byte(two_file, 412, 18)) = None;
 
     theorem not_shared: read(with_byte(two_file, 172, 3)) = None { Refl() }
 
-    theorem more_than_there_are: read(with_byte(two_file, 172, 5)) = None { Refl() }
+    test read(with_byte(two_file, 172, 5)) = None;
 
     // ## Refused functions
 
@@ -78,15 +78,11 @@ namespace Elf {
     }
 
     // Only people read the names inside, so these may be the same.
-    theorem same_names_inside:
-        object([195, 195], [Named::mk(b"one", What::function, 0, 1), Named::mk(b"one", What::data, 1, 1)], [Named::mk(b"one", What::function, 1, 1)]).is_some()
-    {
-        Refl()
-    }
+    test object([195, 195], [Named::mk(b"one", What::function, 0, 1), Named::mk(b"one", What::data, 1, 1)], [Named::mk(b"one", What::function, 1, 1)]).is_some();
 
-    theorem zero_in_name: object([195], [], [Named::mk(b"on\0e", What::function, 0, 1)]) = None { Refl() }
+    test object([195], [], [Named::mk(b"on\0e", What::function, 0, 1)]) = None;
 
-    theorem outside: object([195], [], [Named::mk(b"one", What::function, 1, 1)]) = None { Refl() }
+    test object([195], [], [Named::mk(b"one", What::function, 1, 1)]) = None;
 
     // ## A symbol at the wrong place
 

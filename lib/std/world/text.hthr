@@ -61,7 +61,7 @@ namespace Text {
         }
     }
 
-    theorem lines_of_a_poem: lines(b"roses\n\nviolets") = [b"roses\n", b"\n", b"violets"] { Refl() }
+    test lines(b"roses\n\nviolets") = [b"roses\n", b"\n", b"violets"];
 
     theorem onto_flatten(c: u8, ls: List<Text>): onto(c, ls).flatten() = [c, ..ls.flatten()] {
         match ls {

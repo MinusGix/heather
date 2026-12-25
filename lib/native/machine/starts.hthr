@@ -101,5 +101,5 @@ namespace Native {
 
     // *Example:* the loop of `sum` goes from 19 to 38. After 30 other bytes it would be in two lines, and 15 more
     // bring it to the start of the next one.
-    theorem moved_to_a_line: bytes_until(best_places([Span_::mk(19, 38)])(line_size)(2)([]), 30) = 15 { Refl() }
+    test bytes_until(best_places([Span_::mk(19, 38)])(line_size)(2)([]), 30) = 15;
 }

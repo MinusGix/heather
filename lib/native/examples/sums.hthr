@@ -122,37 +122,37 @@ fn next_byte(x: u64) → u8 { BitVec::ofNat(x.toNat() + 1) }
 
 fn next_byte::native → Native(next_byte) { by read }
 
-theorem has_two_once: Native::counts(has_two::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(has_two::native) = Native::Counts::mk(0, 0, 0, 0);
 
-theorem up_to_end_once: Native::counts(up_to_end::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(up_to_end::native) = Native::Counts::mk(0, 0, 0, 0);
 
-theorem all_together_once: Native::counts(all_together::native) = Native::Counts::mk(0, 0, 3, 0) { Refl() }
+test Native::counts(all_together::native) = Native::Counts::mk(0, 0, 3, 0);
 
-theorem is_last_once: Native::counts(is_last::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+test Native::counts(is_last::native) = Native::Counts::mk(0, 0, 1, 0);
 
-theorem before_last_once: Native::counts(before_last::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+test Native::counts(before_last::native) = Native::Counts::mk(0, 0, 1, 0);
 
-theorem has_child_once: Native::counts(has_child::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(has_child::native) = Native::Counts::mk(0, 0, 0, 0);
 
-theorem in_rows_once: Native::counts(in_rows::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(in_rows::native) = Native::Counts::mk(0, 0, 0, 0);
 
-theorem below_bytes_once: Native::counts(below_bytes::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(below_bytes::native) = Native::Counts::mk(0, 0, 0, 0);
 
-theorem in_bytes_once: Native::counts(in_bytes::native) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+test Native::counts(in_bytes::native) = Native::Counts::mk(0, 0, 2, 0);
 
-theorem in_either_once: Native::counts(in_either::native) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+test Native::counts(in_either::native) = Native::Counts::mk(0, 0, 2, 0);
 
-theorem next_byte_once: Native::counts(next_byte::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(next_byte::native) = Native::Counts::mk(0, 0, 0, 0);
 
 // One loop, and its test. No test is there for the place, as in `sum`.
-theorem later_once: Native::counts(later::native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+test Native::counts(later::native) = Native::Counts::mk(1, 0, 1, 0);
 
-theorem every_second_once: Native::counts(every_second::native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+test Native::counts(every_second::native) = Native::Counts::mk(1, 0, 1, 0);
 
-theorem shifted_once: Native::counts(shifted::native) = Native::Counts::mk(1, 0, 1, 1) { Refl() }
+test Native::counts(shifted::native) = Native::Counts::mk(1, 0, 1, 1);
 
-theorem column_once: Native::counts(column::native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+test Native::counts(column::native) = Native::Counts::mk(1, 0, 1, 0);
 
-theorem eight_once: Native::counts(eight::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+test Native::counts(eight::native) = Native::Counts::mk(0, 0, 0, 0);
 
-theorem without_head_once: Native::counts(without_head::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+test Native::counts(without_head::native) = Native::Counts::mk(0, 0, 1, 0);

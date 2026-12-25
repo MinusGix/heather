@@ -487,13 +487,9 @@ fn mono_tactic(h: MonoHost, g: GoalInfo, depth: ℕ, es: List<MonoEntry>) → Op
 // difference at argument zero, provided the goal is non-strict.
 fn mono_sample_laws → List<Law> { [Law::mk(false, KGlobal(2), [1], 3), Law::mk(false, KGlobal(2), [0, 1], 4)] }
 
-theorem mono_law_priority:
-    mono_law_for(mono_sample_laws, false, KGlobal(2), [0]) = Some(Law::mk(false, KGlobal(2), [0, 1], 4))
-{
-    Refl()
-}
+test mono_law_for(mono_sample_laws, false, KGlobal(2), [0]) = Some(Law::mk(false, KGlobal(2), [0, 1], 4));
 
-theorem mono_law_strict: mono_law_for(mono_sample_laws, true, KGlobal(2), [0]) = None<Law> { Refl() }
+test mono_law_for(mono_sample_laws, true, KGlobal(2), [0]) = None<Law>;
 
 // Goal 0 is f(x) <= f(y). The selected law opens premise 3 (x <= y),
 // which the local context supplies at handle 7. One step cannot close it.
@@ -517,6 +513,6 @@ fn mono_sample(depth: ℕ) → Option<Expr> {
     mono_tactic(host, GoalInfo::mk(0, [LocalInfo::mk(7, 3)]), depth, [MonoOrder(0, 1, 2, 3, None), MonoRules(0, [mono_law(false, 2, [0], 4)], [])])
 }
 
-theorem mono_recursive: mono_sample(2) = Some(App(Global(4), Hd(7))) { Refl() }
+test mono_sample(2) = Some(App(Global(4), Hd(7)));
 
-theorem mono_depth_limit: mono_sample(1) = None<Expr> { Refl() }
+test mono_sample(1) = None<Expr>;

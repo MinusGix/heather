@@ -427,7 +427,7 @@ fn small_streets() → Weighted<ℕ> {
     }
 }
 
-theorem small_distances: small_streets().distances(0).entries() = [(0, 0), (1, 1), (2, 3)] { Refl() }
+test small_streets().distances(0).entries() = [(0, 0), (1, 1), (2, 3)];
 
 theorem small_distance: Distance(small_streets(), 0, 2, 3) { Weighted::get_distances.mp(Refl()) }
 

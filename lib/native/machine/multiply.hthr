@@ -77,9 +77,9 @@ namespace Native {
         }
     }
 
-    theorem five_is_an_address: multiple_of(Arg::imm(BitVec::ofNat(5))) = Some(Scale::x4) { Refl() }
+    test multiple_of(Arg::imm(BitVec::ofNat(5))) = Some(Scale::x4);
 
-    theorem ten_is_a_product: multiple_of(Arg::imm(BitVec::ofNat(10))) = None { Refl() }
+    test multiple_of(Arg::imm(BitVec::ofNat(10))) = None;
 
     theorem multiple_right(x: BitVec(64), s: Scale):
         x.add(Act::scaled(x, s)).add(signed_far(BitVec::ofNat(0))) = x.mul(multiple(s))

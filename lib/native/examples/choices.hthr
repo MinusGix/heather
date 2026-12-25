@@ -172,11 +172,11 @@ fn look_up::native → Native(look_up) { by read }
 
 // ## Once each
 
-theorem find_twice_once: Native::counts(find_twice::native).calls = 1 { Refl() }
+test Native::counts(find_twice::native).calls = 1;
 
-theorem found_before_once: Native::counts(found_before::native) = Native::Counts::mk(0, 1, 1, 1) { Refl() }
+test Native::counts(found_before::native) = Native::Counts::mk(0, 1, 1, 1);
 
 // The end of the loop, and whether the byte is 0.
-theorem last_zero_once: Native::counts(last_zero::native) = Native::Counts::mk(1, 0, 3, 0) { Refl() }
+test Native::counts(last_zero::native) = Native::Counts::mk(1, 0, 3, 0);
 
-theorem total_area_once: Native::counts(total_area::native) = Native::Counts::mk(1, 2, 1, 0) { Refl() }
+test Native::counts(total_area::native) = Native::Counts::mk(1, 2, 1, 0);

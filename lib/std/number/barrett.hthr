@@ -14,7 +14,7 @@ fn barrett(n, a, b, factor, t: ℕ) → ℕ {
     subtract_once(n, subtract_once(n, t - n * q))
 }
 
-theorem barrett_computes: barrett(97, 64, 256, barrett_factor(97, 64, 256), 9000) = 76 { Refl() }
+test barrett(97, 64, 256, barrett_factor(97, 64, 256), 9000) = 76;
 
 // The three divisions, with their remainders. All products of the algorithm are below
 // `b * b`, and `t` is below `a * b`.

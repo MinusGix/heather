@@ -174,8 +174,8 @@ inst fn String::route → Route<String> { Route::along(λ s => s.chars, λ _ _ =
 
 // # Examples
 
-theorem path_of_six: Nat::bits(6) = [false, true, true] { Refl() }
+test Nat::bits(6) = [false, true, true];
 
-theorem path_of_a_list: [6, 1].path() = [true, false, true, true, true, true, false, true, true, false] { Refl() }
+test [6, 1].path() = [true, false, true, true, true, true, false, true, true, false];
 
-theorem path_of_a_million: Nat::bits(1000000).len() = 20 { Refl() }
+test Nat::bits(1000000).len() = 20;

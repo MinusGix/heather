@@ -226,6 +226,8 @@ pub enum Surface {
     /// `impl Write` in the type of a parameter: the name of the type that it
     /// stands for, which is one of the generics, and what it says after `impl`.
     Opaque(Name, ExprId),
+    /// `test P;`, a theorem without a name. See [COMPUTES].
+    Test(DeclId),
     /// `a ∉ s`, which is the call `¬(a ∈ s)`.
     NotIn(ExprId),
     LoopMeasure(StmtId, ExprId),
@@ -320,6 +322,17 @@ pub struct Header {
     pub name: Name,
     pub universes: Vec<Name>,
     pub params: Vec<Node<Param>>,
+}
+
+/// What a `test` without a proof calls, with the two proofs that it can have,
+/// `Refl()` and `by decide`, and its claim.
+pub const COMPUTES: &str = ":computes";
+
+impl Ast<'_> {
+    /// Whether this is a `test`, whose name is that word at its start. A thread that leaves the proof to another one has it as an axiom.
+    pub fn is_test(&self, id: DeclId) -> bool {
+        matches!(&self[id].kind.item, Item::Theorem(h, ..) | Item::Axiom(h, _) if h.name.span.start == self[id].span.start && self[h.name.kind] == "test")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

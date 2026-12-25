@@ -135,20 +135,20 @@ theorem reciprocal_le({ d: ℕ }, pos: 0 < d, w: ℕ): reciprocal(d, w).fst <= 2
     }
 }
 
-theorem by_three: reciprocal(3, 32) = (0xAAAAAAAB, 33) { Refl() }
+test reciprocal(3, 32) = (0xAAAAAAAB, 33);
 
-theorem by_seven: reciprocal(7, 32) = (0x124924925, 35) { Refl() }
+test reciprocal(7, 32) = (0x124924925, 35);
 
-theorem by_ten: reciprocal(10, 32) = (0xCCCCCCCD, 35) { Refl() }
+test reciprocal(10, 32) = (0xCCCCCCCD, 35);
 
-theorem by_three_wide: reciprocal(3, 64) = (0xAAAAAAAAAAAAAAAB, 65) { Refl() }
+test reciprocal(3, 64) = (0xAAAAAAAAAAAAAAAB, 65);
 
-theorem by_seven_wide: reciprocal(7, 64) = (0x12492492492492493, 67) { Refl() }
+test reciprocal(7, 64) = (0x12492492492492493, 67);
 
-theorem by_ten_wide: reciprocal(10, 64) = (0xCCCCCCCCCCCCCCCD, 67) { Refl() }
+test reciprocal(10, 64) = (0xCCCCCCCCCCCCCCCD, 67);
 
 // A power of two needs the shift only.
-theorem by_eight: reciprocal(8, 32) = (1, 3) { Refl() }
+test reciprocal(8, 32) = (1, 3);
 
 theorem div_by_ten({ n: ℕ }, h: n < 2 ^ 32): n * 0xCCCCCCCD / 2 ^ 35 = n / 10 { div_by_constant(10, by omega, h) }
 

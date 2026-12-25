@@ -132,6 +132,4 @@ fn LineSearch::plain(fits: Text → Bool) → LineSearch {
 }
 
 // For the lines with a word in them there is a faster one, `LineSearch::word(word)` in `word_lines.hthr`.
-theorem plain_one: coming(LineSearch::plain(λ line => line.len() < 4).lines(b"one\ntwo\nthree\nfo")) = [b"fo"] {
-    Refl()
-}
+test coming(LineSearch::plain(λ line => line.len() < 4).lines(b"one\ntwo\nthree\nfo")) = [b"fo"];

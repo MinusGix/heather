@@ -44,7 +44,10 @@ fn checked<'a>(src: &str, mut a: Ast<'a>) -> Ast<'a> {
     let signs: Vec<_> = a.syntax.iter().filter_map(|s| if let Surface::Sign(id) = s { Some(a[*id].span) } else { None }).collect();
     for e in &mut a.exprs {
         use Expr::*;
-        if signs.contains(&e.span) { *node(src, e) = Hole(None); continue }
+        // Nor are the two proofs of a test that has none.
+        let made = |p: &[Name]| { let word = a.symbols[p[0].kind.0 as usize]; [COMPUTES, "Refl", "decide"].contains(&word) && word != &src[e.span] };
+        let hidden = matches!(&e.kind, Path(p) if made(p));
+        if hidden || signs.contains(&e.span) { *node(src, e) = Hole(None); continue }
         match node(src, e) {
             Path(path) => path.iter_mut().for_each(name),
             Hole(Some(n)) | Project(_, n) | If { capture: Some(n), .. } => name(n),
@@ -114,6 +117,12 @@ fn grammar() {
         pub mutual { inductive T { a() b(x: T): T } }
         fn w<A, B: Show>(x: A, out: impl Write, ys: List<impl Show + Order>, d: impl Files<impl Read>) -> Unit { x }
         theorem w(f: impl Order → T): f = f { p }
+        test f(1, 2) = 3;
+        test (a, b) = c ∧ d < e;
+        test (x, y: Nat, h: x < y): x = y { by simp(h) }
+        test <A: Show>(x: impl Show): x = x;
+        test { let y := x; f(y) = 2 }
+        test x = y { p }
         axiom p: !a ∨ b ∧ -c*d/e%f+g-h == i ≠ j ≤ k ≥ l < m > n ↔ x → y -> z;
         axiom q: (x || y && z, x != y, x <= y, x >= y, |x: T| |y: T| x, a-(b-c));
     "#] { round_trip(src, parse_file(src)); }

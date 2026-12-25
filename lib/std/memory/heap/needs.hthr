@@ -60,11 +60,7 @@ fn pages_for(c, n: ℕ) → ℕ { (n + (per_page(c) - 1)) / per_page(c) }
 fn new_pages(free: ℕ → ℕ, log: List<Ask>) → ℕ { sum(17, λ c => pages_for(c, most(log, c) - free(c))) }
 
 // Six blocks of 4 words, held at one time, need a page. So do 128 of them, and 129 need two.
-theorem some_needs:
-    [pages_for(class_for(4), 6), pages_for(class_for(4), 128), pages_for(class_for(4), 129)] = [1, 1, 2]
-{
-    Refl()
-}
+test [pages_for(class_for(4), 6), pages_for(class_for(4), 128), pages_for(class_for(4), 129)] = [1, 1, 2];
 
 // # What is easy to say about it
 

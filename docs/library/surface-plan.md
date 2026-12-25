@@ -333,6 +333,7 @@ Decided (Minus, 2026-12-24):
 - **428.** A function says in its signature what it tests: `<A: Order + Decidable(<)>`. `Decidable(R)` is the one notion for every relation, and took the place of `DecidableRel` and `DecideLe`
   ([[decidable-relations-and-comparison]], [examples](../../crates/k1-cli/tests/decidable.hthr)). Built.
 - **432.** `out: &mut impl Write` for `<W: Write>(out: &mut W)`, as in Rust. In a result it is refused, since nobody would learn the type. [The type of an open file](../../issues/type-of-a-file-follows-from-the-disk.md) could then go away, too
+- **433.** `test gcd(1071, 462) = 21;` for a theorem about one value that nobody uses. It has no name and is not in the interface of its module. Without a proof Heather computes, and it can have variables, statements and a proof
 
 Other things that exist twice are listed in [[classes-made-twice]].
 

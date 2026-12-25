@@ -25,7 +25,7 @@ namespace Text {
         }
     }
 
-    theorem half_a_rose: split_lines(b"a rose\nis\na ro") = (b"a rose\nis\n", b"a ro") { Refl() }
+    test split_lines(b"a rose\nis\na ro") = (b"a rose\nis\n", b"a ro");
 
     // The same for `whole_lines`. See [[lines_append]].
     theorem whole_lines_append({ w, more: Text }):

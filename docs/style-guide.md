@@ -191,6 +191,9 @@ designation ∘ := Comp::compose;
 
 ## Proofs and comments
 
+A theorem that only computes one value and that nobody uses is a `test`: `test gcd(1071, 462) = 21;`. Put it below the function that it is about.
+The editor shows the tests of the same file with the function.
+
 Try `by decide` for closed decidable goals and `by grind` for facts that
 follow from the local context. Use `by omega`, `by ring`, `by abel` or
 `by linarith` for the corresponding arithmetic or algebraic reasoning.

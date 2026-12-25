@@ -20,11 +20,11 @@ fn number(line: Text) → Option<ℕ> {
     if ! digits.is_nil() && digits.all(BitVec::is_digit) { Some(decimal_value(digits)) } else { None }
 }
 
-theorem number_seven: number(b"7\n") = Some(7) { Refl() }
+test number(b"7\n") = Some(7);
 
-theorem number_maybe: number(b"seven\n") = None { Refl() }
+test number(b"seven\n") = None;
 
-theorem number_empty: number(b"\n") = None { Refl() }
+test number(b"\n") = None;
 
 theorem before_newline_digits(ds: Text, all: ds.all(BitVec::is_digit)): before_newline(ds ++ b"\n") = ds {
     match ds {

@@ -78,7 +78,7 @@ namespace StoreBuffering {
         (final.outcome(), loaded(final))
     }
 
-    theorem inOrder: result(100) = (Outcome::halted, [0, 1]) { Refl() }
+    test result(100) = (Outcome::halted, [0, 1]);
 
-    theorem swapping: result(1) = (Outcome::halted, [0, 0]) { Refl() }
+    test result(1) = (Outcome::halted, [0, 0]);
 }

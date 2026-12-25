@@ -77,47 +77,35 @@ namespace Native {
 
     theorem sum_compiles: compile_native(Target::usual, usual_rules, sum_only).ok { Refl() }
 
-    theorem memchr_compiles: compile_native(Target::usual, usual_rules, [part(memchr::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(memchr::native)]).ok;
 
-    theorem memcmp_compiles: compile_native(Target::usual, usual_rules, [part(memcmp::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(memcmp::native)]).ok;
 
     theorem memcpy_compiles: compile_native(Target::usual, usual_rules, [part(memcpy::native)]).ok { Refl() }
 
     // `ys` is `xs` with another first word, and there is one place in memory for both. The
     // caller wants the first word of the old one too, so it is refused.
-    theorem first_replaced_refused:
-        compile_native(Target::usual, usual_rules, [part(first_replaced::native)]).ok = false
-    {
-        Refl()
-    }
+    test compile_native(Target::usual, usual_rules, [part(first_replaced::native)]).ok = false;
 
     // Here nobody does: what was stored is known, so the store isn't needed.
-    theorem both_firsts_compiles: compile_native(Target::usual, usual_rules, [part(both_firsts::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(both_firsts::native)]).ok;
 
     // The old length is still right.
-    theorem first_and_length_compiles: compile_native(Target::usual, usual_rules, [part(first_and_length::native)]).ok {
-        Refl()
-    }
+    test compile_native(Target::usual, usual_rules, [part(first_and_length::native)]).ok;
 
     // The arm that doesn't store still has the buffer that it was given.
-    theorem first_or_clear_compiles: compile_native(Target::usual, usual_rules, [part(first_or_clear::native)]).ok {
-        Refl()
-    }
+    test compile_native(Target::usual, usual_rules, [part(first_or_clear::native)]).ok;
 
     // The buffer is sorted in its place.
-    theorem sort_compiles: compile_native(Target::usual, usual_rules, [part(sort::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(sort::native)]).ok;
 
-    theorem lower_bound_compiles: compile_native(Target::usual, usual_rules, [part(lower_bound::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(lower_bound::native)]).ok;
 
     // The arms that store are apart, so each still finds the buffer that it was given.
-    theorem planned_compiles: compile_native(Target::usual, usual_rules, [part(planned::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(planned::native)]).ok;
 
     // Buffers that two calls change, one after the other.
-    theorem trade_first_compiles:
-        compile_native(Target::usual, usual_rules, [part(trade_first::native), part(put_first::native)]).ok
-    {
-        Refl()
-    }
+    test compile_native(Target::usual, usual_rules, [part(trade_first::native), part(put_first::native)]).ok;
 
     theorem fill_often_compiles:
         compile_native(Target::usual, usual_rules, [part(fill_often::native), part(fill::native)]).ok
@@ -125,38 +113,28 @@ namespace Native {
         Eq::trans(Refl(), Refl())
     }
 
-    theorem fill_twice_compiles: compile_native(Target::usual, usual_rules, [part(fill_twice::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(fill_twice::native)]).ok;
 
     // Choices that are kept. The first is found before its buffer is changed.
-    theorem found_before_compiles:
-        compile_native(Target::usual, usual_rules, [part(found_before::native), part(find::native)]).ok
-    {
-        Refl()
-    }
+    test compile_native(Target::usual, usual_rules, [part(found_before::native), part(find::native)]).ok;
 
-    theorem find_twice_compiles:
-        compile_native(Target::usual, usual_rules, [part(find_twice::native), part(find::native)]).ok
-    {
-        Refl()
-    }
+    test compile_native(Target::usual, usual_rules, [part(find_twice::native), part(find::native)]).ok;
 
-    theorem last_zero_compiles: compile_native(Target::usual, usual_rules, [part(last_zero::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(last_zero::native)]).ok;
 
-    theorem turn_shape_compiles: compile_native(Target::usual, usual_rules, [part(turn_shape::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(turn_shape::native)]).ok;
 
-    theorem far_item_compiles: compile_native(Target::usual, usual_rules, [part(far_item::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(far_item::native)]).ok;
 
-    theorem far_store_compiles: compile_native(Target::usual, usual_rules, [part(far_store::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(far_store::native)]).ok;
 
-    theorem look_up_compiles: compile_native(Target::usual, usual_rules, [part(look_up::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(look_up::native)]).ok;
 
     // Narrow words, and several divisions. For one `Refl()` the last two take too many steps.
     // Two of them have the limit of a tactic's proof, which is ten times higher.
-    theorem quotient_8_compiles: compile_native(Target::usual, usual_rules, [part(quotient_8::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(quotient_8::native)]).ok;
 
-    theorem remainder_16_compiles: compile_native(Target::usual, usual_rules, [part(remainder_16::native)]).ok {
-        Refl()
-    }
+    test compile_native(Target::usual, usual_rules, [part(remainder_16::native)]).ok;
 
     theorem divided_mix_compiles: compile_native(Target::usual, usual_rules, [part(divided_mix::native)]).ok {
         Eq::trans(Refl(), Refl())
@@ -167,16 +145,16 @@ namespace Native {
     }
 
     // The base processors have no instruction that counts ones, and none for zeros that is right for the word 0.
-    theorem popcount_32_compiles: compile_native(Target::usual, usual_rules, [part(popcount_32::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(popcount_32::native)]).ok;
 
-    theorem clz_64_compiles: compile_native(Target::usual, usual_rules, [part(clz_64::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(clz_64::native)]).ok;
 
-    theorem ctz_8_compiles: compile_native(Target::usual, usual_rules, [part(ctz_8::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(ctz_8::native)]).ok;
 
     // A table of constants lies after the code.
-    theorem table_compiles: compile_native(Target::usual, usual_rules, [part(table::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(table::native)]).ok;
 
-    theorem crc32_compiles: compile_native(Target::usual, usual_rules, [part(crc32::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(crc32::native)]).ok;
 
     // ## One routine
 
@@ -279,7 +257,7 @@ fn picked(
 fn picked::native → native::native::Native(picked) { by read }
 
 namespace Native {
-    theorem picked_compiles: compile_native(Target::usual, usual_rules, [part(picked::native)]).ok { Refl() }
+    test compile_native(Target::usual, usual_rules, [part(picked::native)]).ok;
 }
 
 // ## Without a plan
@@ -288,5 +266,5 @@ namespace Native {
     // No plan ever passes here, so each word is in a slot of its own.
     fn no_plan(x: Part, picked: Picked) → Planned { Planned::mk(0, Plan::lost) }
 
-    theorem mix_needs_no_plan: compile_with(Target::usual, usual_convention, no_plan, [part(mix::native)]).ok { Refl() }
+    test compile_with(Target::usual, usual_convention, no_plan, [part(mix::native)]).ok;
 }

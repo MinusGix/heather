@@ -41,7 +41,7 @@ fn row_of(n, j: ℕ) → ℕ {
     }
 }
 
-theorem for_eight: [pages_in(2), row_has(8, 2), row_of(8, 2)] = [8, 2, 32] { Refl() }
+test [pages_in(2), row_has(8, 2), row_of(8, 2)] = [8, 2, 32];
 
 // Place `number` of a size.
 struct Spot {

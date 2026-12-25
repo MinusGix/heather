@@ -1475,3 +1475,30 @@ fn f(x: Box) -> Nat { match x { Box::mk(size := inner) => inner } }
     client.shutdown();
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// A function shows the tests beside it that mention it, and the outline has each test.
+#[test]
+fn tests_are_examples_of_a_function() {
+    let dir = temp_dir("hover-tests");
+    fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.hthr");
+    let source = "\
+fn twice(n: Nat) -> Nat { n + n }
+test twice(2) = 4;
+test 1 = 1;
+fn other(n: Nat) -> Nat { twice(n) }
+";
+    fs::write(&main, source).unwrap();
+    let uri = uri_of(&main);
+    let mut client = LspClient::start_in(&dir);
+    client.open(&uri, source);
+    assert_eq!(client.diagnostics(&uri), Vec::<Value>::new());
+    let hover = client.request(2, "textDocument/hover", at(&uri, 3, 28));
+    let text = hover["contents"]["value"].as_str().unwrap();
+    assert!(text.contains("```heather\ntest twice(2) = 4\n```") && !text.contains("1 = 1"), "{text}");
+    let outline = client.request(3, "textDocument/documentSymbol", json!({ "textDocument": { "uri": uri } }));
+    let names: Vec<_> = outline.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["twice", "test twice(2) = 4", "test 1 = 1", "other"]);
+    client.shutdown();
+    let _ = fs::remove_dir_all(&dir);
+}

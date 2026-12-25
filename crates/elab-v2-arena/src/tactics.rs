@@ -467,9 +467,8 @@ impl Elab<'_, '_> {
         e
     }
 
-    // The value of a closed Nat, or a head normal form that is no longer than
-    // its source. A stuck recursor would only show the encoding.
-    fn computed(&mut self, mut t: Local, d: usize) -> Option<String> {
+    /// The value of a closed Nat.
+    pub(super) fn number_in(&mut self, mut t: Local, d: usize) -> Option<String> {
         use super::solve::Node as S;
         for n in 0..=10_000 {
             t = self.a.whnf(self.module, t, d).ok()?;
@@ -481,14 +480,20 @@ impl Elab<'_, '_> {
                     let n = if n == 0 { vec![] } else { vec![n] };
                     return Some(nat::decimal(&nat::add(&n, &self.a.words(k)?)));
                 }
-                _ if n > 0 => return None,
-                _ => {
-                    let text = self.format_local(t, self.ctx.len());
-                    return (!text.contains(['…', '#']) && !text.contains("match ") && !text.contains("::rec(")).then_some(text);
-                }
+                _ => return None,
             }
         }
         None
+    }
+
+    // That, or a head normal form that is no longer than its source. A stuck
+    // recursor would only show the encoding.
+    fn computed(&mut self, t: Local, d: usize) -> Option<String> {
+        if let Some(n) = self.number_in(t, d) { return Some(n) }
+        let t = self.a.whnf(self.module, t, d).ok()?;
+        if matches!(self.a.get(t), super::solve::Node::Succ(_)) { return None }
+        let text = self.format_local(t, self.ctx.len());
+        (!text.contains(['…', '#']) && !text.contains("match ") && !text.contains("::rec(")).then_some(text)
     }
 
     #[cold]

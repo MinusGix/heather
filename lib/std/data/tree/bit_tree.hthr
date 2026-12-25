@@ -306,8 +306,8 @@ namespace BitTree {
 
 fn BitTree::rooms → BitTree { BitTree::of(60, [3, 40, 41]) }
 
-theorem BitTree::rooms_min: BitTree::rooms.min() = Some(3) { Refl() }
+test BitTree::rooms.min() = Some(3);
 
-theorem BitTree::rooms_next: BitTree::rooms.next_ge(4) = Some(40) { Refl() }
+test BitTree::rooms.next_ge(4) = Some(40);
 
-theorem BitTree::rooms_prev: BitTree::rooms.remove(40).prev_le(40) = Some(3) { Refl() }
+test BitTree::rooms.remove(40).prev_le(40) = Some(3);

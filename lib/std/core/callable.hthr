@@ -40,10 +40,8 @@ struct Total {
 
 instance Callable<Total, ℕ, ℕ> { call := λ total n => (total.sum + n, Total { sum: total.sum + n }) }
 
-theorem running_total: {
+test {
     let mut total := Total { sum: 0 };
     let sums := [3, 1, 4, 1, 5].map_with(&mut total);
     sums = [3, 4, 8, 9, 14] ∧ total.sum = 14
-} {
-    ⟨Refl(), Refl()⟩
 }

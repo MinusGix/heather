@@ -85,7 +85,7 @@ namespace Native {
             // that is there, and "there weren't so many" isn't true for each of them.
             theorem gives_600: block_take(heap_, 600, 0).fst = Some(512) { Refl() }
 
-            theorem gives_no_1600: block_take(heap_, 1600, 0).fst = None { Refl() }
+            test block_take(heap_, 1600, 0).fst = None;
 
             // The code gives the same block, and then the heap has it.
             theorem code_gives_600(q: Program, h: InHeap::Has_heap(q)):

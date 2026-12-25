@@ -86,6 +86,7 @@ impl Segment {
         let mut bytes = self.interface.to_vec();
         let symbols = |bytes: &mut Vec<u8>, found: &Symbols| {
             let mut found = found.list();
+            found.retain(|s| !s.name.starts_with(TEST));
             found.sort_unstable();
             bytes.extend((found.len() as u64).to_le_bytes());
             for sym in found {
@@ -98,7 +99,7 @@ impl Segment {
         if let Some(scope) = &self.scope { symbols(&mut bytes, scope) }
         bytes.extend(self.registry_hash);
         // The interface leaves out instances, which only some importers use.
-        for row in &self.rows {
+        for row in self.rows.iter().filter(|row| !row.name.starts_with(TEST)) {
             field(&mut bytes, row.name.as_bytes());
             bytes.extend(row.interface);
         }
@@ -705,7 +706,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, (context, for
                 else { return Err(invalid("signature")) };
             let learned_by = learned.get(&i).map(|l| learned_hash(l, &numbered, univ_params)).transpose()?;
             let interface = digest(&[&facts[..], &content, learned_by.as_ref().map_or(&[], |l| &l[..])].concat());
-            if !instance_ids.contains(&(loaded.len() + i)) {
+            if !instance_ids.contains(&(loaded.len() + i)) && !name.starts_with(TEST) {
                 exported.update(&(name.len() as u64).to_le_bytes());
                 exported.update(name.as_bytes());
                 exported.update(&interface);

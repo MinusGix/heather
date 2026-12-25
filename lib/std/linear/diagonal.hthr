@@ -38,8 +38,4 @@ namespace Matrix<K: Semiring>({ n: ℕ }) {
 
 fn Matrix::example_weights → Matrix<ℕ, 3, 3> { [[2, 0, 0], [0, 3, 0], [0, 0, 5]] }
 
-theorem Matrix::example_scaled:
-    Matrix::example_weights.scale_rows(Matrix::example_right) = [[2, 4], [9, 12], [25, 30]]
-{
-    Refl()
-}
+test Matrix::example_weights.scale_rows(Matrix::example_right) = [[2, 4], [9, 12], [25, 30]];

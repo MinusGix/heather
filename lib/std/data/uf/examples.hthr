@@ -4,18 +4,14 @@ import self::constraints;
 // 0 = 1 by 10, 2 = 1 by 20, and 3 = 4 by 30.
 fn three → Equalities<ℕ> { Equalities::new(5).add(0, 1, 10).add(2, 1, 20).add(3, 4, 30) }
 
-theorem follows: three.equal(0, 2) { Refl() }
+test three.equal(0, 2);
 
 theorem apart: three.equal(0, 3) = false { Refl() }
 
 // From 0 to 1, and then the second equality from its right to its left.
-theorem why:
-    three.explain(0, 2) = Some([UfStep::mk(UfEdge::mk(0, 1, 10), true), UfStep::mk(UfEdge::mk(2, 1, 20), false)])
-{
-    Refl()
-}
+test three.explain(0, 2) = Some([UfStep::mk(UfEdge::mk(0, 1, 10), true), UfStep::mk(UfEdge::mk(2, 1, 20), false)]);
 
-theorem no_reason: three.explain(0, 3) = None { Refl() }
+test three.explain(0, 3) = None;
 
 // The union-find with checkpoints is back where it was.
 theorem undone:
@@ -34,8 +30,4 @@ fn refused → Result<Constraints<ℕ, ℕ>, UfConflict<ℕ, ℕ>> {
     Constraints::new<ℕ, ℕ>(3).keep_apart(0, 2, 70).bind(λ s => s.join(0, 1, 10).bind(λ s => s.join(1, 2, 20)))
 }
 
-theorem because:
-    refused = Err(UfConflict::mk(UfEdge::mk(0, 2, 70), [UfStep::mk(UfEdge::mk(0, 1, 10), true), UfStep::mk(UfEdge::mk(1, 2, 20), true)]))
-{
-    Refl()
-}
+test refused = Err(UfConflict::mk(UfEdge::mk(0, 2, 70), [UfStep::mk(UfEdge::mk(0, 1, 10), true), UfStep::mk(UfEdge::mk(1, 2, 20), true)]));

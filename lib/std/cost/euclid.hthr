@@ -31,7 +31,7 @@ fn euclid(a, b: ℕ) → ℕ {
     a
 }
 
-theorem euclid_computes: euclid(1071, 462) = 21 ∧ euclid::loop.round_count((1071, 462)) = 3 { ⟨Refl(), Refl()⟩ }
+test euclid(1071, 462) = 21 ∧ euclid::loop.round_count((1071, 462)) = 3;
 
 theorem width_mod_lt(a, b: ℕ, some: 0 < b, h: b <= a): (a % b).width() < a.width() {
     have less: a % b <= a - b := {

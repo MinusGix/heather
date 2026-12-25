@@ -10,6 +10,10 @@ file for arithmetic and check it from the repository root:
 target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 ```
 
+- `test gcd(1071, 462) = 21;` is a theorem without a name, for a value that a definition should have. Nobody can use or import it, and a change to it makes no other file check again.
+  Heather computes both sides, and both parts of an `∧`. Anything else, as `3 < 4` or `x ∈ xs`, is `by decide`. If it fails, the message has both values and the place where they differ.
+  It can have variables and a proof, `test (x: u8): x ⊕ x = 0 { by bv_decide }`, and statements in braces that lead up to the claim, `test { let mut p := start(); p.move(3); p.x = 3 }`
+  ([examples](../crates/k1-cli/tests/tests.hthr)).
 - `Refl()` proves an equality whose sides compute to the same value, such as
   `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
   `a * b = b * a` doesn't compute. Use `by ring`. `by compute` proves the same as `Refl()`, and

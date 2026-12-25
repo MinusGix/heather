@@ -127,7 +127,7 @@ fn filled(n: ℕ) → HashMap<ℕ, ℕ> {
 
 theorem grows: [0, 3, 4, 6, 7, 12, 13].map(λ n => filled(n).level) = [0, 0, 1, 1, 2, 2, 3] { Refl() }
 
-theorem finds: [0, 5, 12, 13].map(filled(13).get) = [Some(100), Some(105), Some(112), None] { Refl() }
+test [0, 5, 12, 13].map(filled(13).get) = [Some(100), Some(105), Some(112), None];
 
 fn emptied → HashMap<ℕ, ℕ> {
     let mut m := filled(7);
@@ -137,4 +137,4 @@ fn emptied → HashMap<ℕ, ℕ> {
     m
 }
 
-theorem small_again: emptied.level = 0 ∧ emptied.len() = 1 ∧ emptied.get(6) = Some(106) { ⟨Refl(), Refl(), Refl()⟩ }
+test emptied.level = 0 ∧ emptied.len() = 1 ∧ emptied.get(6) = Some(106);

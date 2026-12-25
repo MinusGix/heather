@@ -238,9 +238,9 @@ namespace Processor {
         ]
     }
 
-    theorem fnv1a_waits: golden_cove.chain(fnv1a) = 400 { by decide }
+    test golden_cove.chain(fnv1a) = 400;
 
-    theorem fnv1a_has_room: golden_cove.crowd(fnv1a) = 100 { by decide }
+    test golden_cove.crowd(fnv1a) = 100;
 
-    theorem fnv1a_takes: golden_cove.for_100(fnv1a) = 400 { by decide }
+    test golden_cove.for_100(fnv1a) = 400;
 }

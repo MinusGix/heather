@@ -26,7 +26,7 @@ pub fn load(entry: &str) -> (Module, Env) {
         let mut ast = parse_file(&file.text);
         assert!(ast.errors.is_empty(), "{}: {:?}", file.name, ast.errors.first());
         // The parser has read the whole file, and left nothing out.
-        let written = file.text.lines().filter(|line| line.trim_start().trim_start_matches("priv ").starts_with("theorem ")).count();
+        let written = file.text.lines().filter(|line| ["theorem ", "test "].iter().any(|word| line.trim_start().trim_start_matches("priv ").starts_with(word))).count();
         let read = ast.decls.iter().filter(|d| matches!(d.kind.item, Item::Theorem(..))).count();
         assert_eq!(read, written, "{}: theorems", file.name);
         ast.roots.drain(..file.imports.len());

@@ -53,9 +53,9 @@ impl Module {
 /// Each declaration of the source was made. The source says which there are, so
 /// no test has to know a number that changes with the library.
 pub fn has_all(module: &arena::Module, ast: &Ast<'_>, start: usize) {
-    // An instance can have no name, and `generate decidable_eq(T);` says what to make.
+    // An instance can have no name, a test has none, and `generate decidable_eq(T);` says what to make.
     let other = ast.syntax.iter().filter_map(|s| match s {
-        Surface::Instance(id) | Surface::Generate(id) | Surface::GeneratorCall(id) => Some(*id),
+        Surface::Instance(id) | Surface::Test(id) | Surface::Generate(id) | Surface::GeneratorCall(id) => Some(*id),
         _ => None,
     }).collect();
     // `fn A::f` is `f` in the namespace `A`.

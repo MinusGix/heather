@@ -14,9 +14,7 @@ fn List::put_window<A>(xs: List<A>, start: ℕ, ys: List<A>) → List<A> {
     xs.take(start) ++ ys ++ xs.drop(start).drop(ys.len())
 }
 
-theorem window_example: [5, 6, 7, 8].window(1, 3) = [6, 7] ∧ [5, 6, 7, 8].put_window(1, [0, 1]) = [5, 0, 1, 8] {
-    ⟨Refl(), Refl()⟩
-}
+test [5, 6, 7, 8].window(1, 3) = [6, 7] ∧ [5, 6, 7, 8].put_window(1, [0, 1]) = [5, 0, 1, 8];
 
 theorem window_drop_prefix<A>(xs, ys: List<A>): (xs ++ ys).drop(xs.len()) = ys {
     match xs {

@@ -1,5 +1,5 @@
 //! Hover (`textDocument/hover`), goal queries (`heather/goal`), and doc comment extraction.
-use crate::nav::{Target, View, resolve_target};
+use crate::nav::{Target, View, resolve_target, tests_of};
 use crate::protocol::range;
 use heather_elab_v2_arena::{InfoItem, goal_at, type_at};
 use heather_syntax_v2::Span;
@@ -42,6 +42,7 @@ pub fn goal_response(source: &str, items: &[InfoItem], pos: u32) -> Value {
 /// - import path info when hovering an `import`,
 /// - inferred/expected type at cursor,
 /// - leading `//` documentation comment for the hovered declaration/symbol,
+/// - tests in the same file as that declaration that mention it,
 /// - current proof goal and context when inside a checked proof expression.
 pub fn hover_response(view: View<'_>, pos: u32) -> Value {
     let View { source, items, session, .. } = view;
@@ -58,12 +59,12 @@ pub fn hover_response(view: View<'_>, pos: u32) -> Value {
 
     let ty = type_at(items, pos);
     let goal = goal_at(items, pos);
-    let doc = match resolve_target(view, pos) {
-        Some(Target::Global { source, start, .. }) => leading_comment(&source, start as usize),
-        _ => None,
+    let (doc, tests) = match resolve_target(view, pos) {
+        Some(Target::Global { source, start, short, .. }) => (leading_comment(&source, start as usize), tests_of(&source, &short)),
+        _ => (None, vec![]),
     };
 
-    if ty.is_none() && goal.is_none() && doc.is_none() {
+    if ty.is_none() && goal.is_none() && doc.is_none() && tests.is_empty() {
         return Value::Null;
     }
 
@@ -93,6 +94,8 @@ pub fn hover_response(view: View<'_>, pos: u32) -> Value {
     if let Some(doc_text) = doc {
         sections.push(doc_text);
     }
+    // They are examples of what it gives.
+    if !tests.is_empty() { sections.push(format!("```heather\n{}\n```", tests.join("\n"))); }
 
     if let Some(g) = &goal {
         let rendered = render_goal(g.context, g.goal);

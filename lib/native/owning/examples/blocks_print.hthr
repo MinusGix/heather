@@ -68,11 +68,7 @@ namespace Native {
                 printing(with_code(after(parts), InHeap::routine_with(H_, primes_is), code2.bind(λ c => InHeap::in_memory(H_, plans2, primes_is, [], c))))
             }
 
-            theorem it_has_code:
-                (has(before2, primes_is), has(after2, InHeap::routine_with(H_, primes_is))) = (true, true)
-            {
-                Refl()
-            }
+            test (has(before2, primes_is), has(after2, InHeap::routine_with(H_, primes_is))) = (true, true);
 
             // # What they print
 
@@ -123,13 +119,13 @@ namespace Native {
                 runs(false, after2, 100, 9)(InHeap::routine_with(H_, primes_is), (count, (heap, (output_, (limit, ()))))).map(printed(_))
             }
 
-            theorem old_prints: old_print(12) = Some((0, b"2\n3\n5\n7\n11\n")) { Refl() }
+            test old_print(12) = Some((0, b"2\n3\n5\n7\n11\n"));
 
-            theorem new_prints: new_print(4, heap4, 8) = Some((0, b"2\n3\n5\n7\n")) { Refl() }
+            test new_print(4, heap4, 8) = Some((0, b"2\n3\n5\n7\n"));
 
             // With two pages there is room for four primes. It returns the way that the step has added (number 1), and what it
             // has printed is a beginning of the line above.
-            theorem runs_out_later: new_print(2, heap2, 12) = Some((1, b"2\n3\n5\n7\n")) { Refl() }
+            test new_print(2, heap2, 12) = Some((1, b"2\n3\n5\n7\n"));
         }
     }
 }

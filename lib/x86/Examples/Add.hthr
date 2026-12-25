@@ -26,14 +26,14 @@ fn decoded(bytes: List<ℕ>) → Option<Instr> {
     Encodable::decodeBytes(Portable::baseline(Mode::long64, []), List::map(λ x => bv(x, 8), bytes))
 }
 
-theorem decodes: decoded([0x48, 0x01, 0xC8]) = Some(Instr::arithmetic(operation)) { Refl() }
+test decoded([0x48, 0x01, 0xC8]) = Some(Instr::arithmetic(operation));
 
 // The other encoding of the same instruction.
-theorem decodes_too: decoded([0x48, 0x03, 0xC1]) = Some(Instr::arithmetic(operation)) { Refl() }
+test decoded([0x48, 0x03, 0xC1]) = Some(Instr::arithmetic(operation));
 
-theorem needs_operand_byte: decoded([0x48, 0x01]) = None { Refl() }
+test decoded([0x48, 0x01]) = None;
 
-theorem takes_no_more_bytes: decoded([0x48, 0x01, 0xC8, 0x90]) = None { Refl() }
+test decoded([0x48, 0x01, 0xC8, 0x90]) = None;
 
 fn after(c: CpuModel, r: Regs) → Prog<Unit × Regs> { operation.run(Env(cpu = c, start = r), r) }
 

@@ -347,6 +347,6 @@ namespace Nat {
 }
 
 // These compute.
-theorem comparisons_for_ten_cards: ∑ i < 10, Succ(i).log2_up() = 25 { Refl() }
+test ∑ i < 10, Succ(i).log2_up() = 25;
 
-theorem copies_in_1000_pushes: ∑ i < 10, 2 ^ i = 1023 { Refl() }
+test ∑ i < 10, 2 ^ i = 1023;

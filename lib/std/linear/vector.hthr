@@ -166,4 +166,4 @@ namespace Vector<K: Semiring>({ n: ℕ }) {
     }
 }
 
-theorem Vector::example_dot: ([1, 2, 3]: Vector<ℕ, 3>).dot([4, 5, 6]) = 32 { Refl() }
+test ([1, 2, 3]: Vector<ℕ, 3>).dot([4, 5, 6]) = 32;

@@ -126,6 +126,11 @@
           "captures": { "1": { "name": "entity.name.function.macro.generator.heather" } }
         },
         {
+          "comment": "A theorem without a name: `test gcd(1071, 462) = 21;`.",
+          "match": "^\\s*(test)\\s+(?![:=,)])",
+          "captures": { "1": { "name": "storage.type.function.heather" } }
+        },
+        {
           "match": "\\b(fn|theorem|axiom|def)\\s+((?:[A-Za-z_][\\w]*::)*)([A-Za-z_][\\w]*)",
           "captures": {
             "1": { "name": "storage.type.function.heather" },

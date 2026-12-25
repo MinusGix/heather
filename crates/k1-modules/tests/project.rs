@@ -90,6 +90,25 @@ fn opaque_cutoff_and_trivia() {
     checked(&c.diamond(CORE), &[]);
 }
 
+/// Only the module itself is checked again when a test comes, goes or changes.
+#[test]
+fn a_test_is_not_in_the_interface() {
+    let c = Cache::new();
+    let load = |test: &str| build(&c.0, &[("a", &format!("fn one -> Nat {{ 1 }} {test} fn two -> Nat {{ 2 }}")), ("b", "import a; theorem t: two == 2 = Refl();")]).unwrap();
+    let without = load("");
+    checked(&without, &["a", "b"]);
+    for test in ["test one = 1;", "test two = one; ", "test 2 = 2; test 1 + 1 = 2;", ""] {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load(test)));
+        // `two` stands below it.
+        if test.contains("two") { assert!(result.is_err()); continue }
+        let now = result.unwrap();
+        checked(&now, if test.is_empty() { &[] } else { &["a"] });
+        assert_eq!(without.modules["a"].interface(), now.modules["a"].interface());
+        now.verify_segment_arena("b", 10_000_000).unwrap();
+        now.verify_project_k1(FUEL).unwrap();
+    }
+}
+
 #[test]
 fn transparent_and_signature_edits() {
     let c = Cache::new();

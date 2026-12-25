@@ -52,4 +52,4 @@ fn Text::right(t: Text, width: ℕ) → Text { List::replicate(width - t.len(), 
 
 fn Text::left(t: Text, width: ℕ) → Text { t ++ List::replicate(width - t.len(), b' ') }
 
-theorem shown_in_hex: f"{48879.hex(8)}" = b"0000beef" { Refl() }
+test f"{48879.hex(8)}" = b"0000beef";

@@ -108,21 +108,13 @@ theorem span_union_has(a, b: SpanSet, x: ℕ):
 
 fn span_union_law → SetUnion<SpanSet, ℕ>(span_set_has, span_set_union) { SetUnion::mk(span_union_has) }
 
-theorem span_cut_middle:
-    span_set_minus(span_set_of(Span::mk(1, 5)), span_set_of(Span::mk(2, 2))) = SpanSet::mk([Span::mk(1, 1), Span::mk(4, 2)])
-{
-    Refl()
-}
+test span_set_minus(span_set_of(Span::mk(1, 5)), span_set_of(Span::mk(2, 2))) = SpanSet::mk([Span::mk(1, 1), Span::mk(4, 2)]);
 
-theorem span_adjacent: span_set_disjoint(span_set_of(Span::mk(2, 3)), span_set_of(Span::mk(5, 1))) { Refl() }
+test span_set_disjoint(span_set_of(Span::mk(2, 3)), span_set_of(Span::mk(5, 1)));
 
-theorem span_overlap: span_set_disjoint(span_set_of(Span::mk(2, 3)), span_set_of(Span::mk(4, 2))) = false { Refl() }
+test span_set_disjoint(span_set_of(Span::mk(2, 3)), span_set_of(Span::mk(4, 2))) = false;
 
-theorem span_union_covers:
-    span_set_within(span_set_of(Span::mk(1, 4)), span_set_union(span_set_of(Span::mk(1, 2)), span_set_of(Span::mk(3, 2))))
-{
-    Refl()
-}
+test span_set_within(span_set_of(Span::mk(1, 4)), span_set_union(span_set_of(Span::mk(1, 2)), span_set_of(Span::mk(3, 2))));
 
 // Translate the executable half-open test to arithmetic bounds.
 theorem span_both(a, b: Bool): both(a, b) → (a = true) × (b = true) {

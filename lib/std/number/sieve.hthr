@@ -22,7 +22,7 @@ fn sieve_from(n: ℕ, xs: List<ℕ>) → List<ℕ> decreases xs.len() {
 
 fn sieve(n: ℕ) → List<ℕ> { sieve_from(n, count_from(2, n - 2)) }
 
-theorem primes_below_30: sieve(30) = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29] { Refl() }
+test sieve(30) = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29];
 
 theorem mem_strike(p, x: ℕ, xs: List<ℕ>): Mem(x, strike(p, xs)) ↔ Mem(x, xs) ∧ ¬(p ∣ x) {
     ⟨λ m => ⟨mem_filter(xs, x, _, m), ?apart⟩, λ h => mem_filter_of(xs, x, _, h.left, ?kept)⟩;

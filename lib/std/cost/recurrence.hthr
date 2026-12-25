@@ -524,6 +524,4 @@ namespace OrderedField<K: OrderedField> {
 // These compute: the rows of the table at the top.
 fn work_for_1000(parts: Int) → Int { ∑ i < 10, parts ^ i * OfNat(1000 / 2 ^ i) }
 
-theorem the_table: work_for_1000(1) = 1994 ∧ work_for_1000(2) = 9120 ∧ work_for_1000(3) = 86290 {
-    ⟨Refl(), Refl(), Refl()⟩
-}
+test work_for_1000(1) = 1994 ∧ work_for_1000(2) = 9120 ∧ work_for_1000(3) = 86290;

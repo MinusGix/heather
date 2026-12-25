@@ -331,44 +331,26 @@ namespace Pattern {
         Refl()
     }
 
-    theorem edges:
-        of("\\bcat\\b").finds("a cat.") ∧ of("\\bcat\\b").finds("cats") = false ∧ of("cat\\B").finds("cats")
-    {
-        ⟨Refl(), Refl(), Refl()⟩
-    }
+    test of("\\bcat\\b").finds("a cat.") ∧ of("\\bcat\\b").finds("cats") = false ∧ of("cat\\B").finds("cats");
 
-    theorem ends: of("^cat$").finds("cat") ∧ of("^cat$").finds("a cat") = false ∧ of("^$").finds("") {
-        ⟨Refl(), Refl(), Refl()⟩
-    }
+    test of("^cat$").finds("cat") ∧ of("^cat$").finds("a cat") = false ∧ of("^$").finds("");
 
-    theorem groups: of("^(?:cat|dog)s?$").finds("dogs") ∧ of("^(cat|dog)s?$").finds("cow") = false { ⟨Refl(), Refl()⟩ }
+    test of("^(?:cat|dog)s?$").finds("dogs") ∧ of("^(cat|dog)s?$").finds("cow") = false;
 
-    theorem counts:
-        of("^[0-9]{2,3}$").finds("1") = false
-            ∧ of("^\\d{2,3}$").finds("123")
-            ∧ of("^\\d{2,3}$").finds("1234") = false
-            ∧ of("^\\d{2,}?$").finds("1234")
-    {
-        ⟨Refl(), Refl(), Refl(), Refl()⟩
-    }
+    test of("^[0-9]{2,3}$").finds("1") = false
+        ∧ of("^\\d{2,3}$").finds("123")
+        ∧ of("^\\d{2,3}$").finds("1234") = false
+        ∧ of("^\\d{2,}?$").finds("1234");
 
-    theorem classes:
-        of("^[^a-c]$").finds("b") = false
-            ∧ of("^[^a-c]$").finds("λ")
-            ∧ of("^[]a-]+$").finds("]-a")
-            ∧ of("^.$").finds("λ")
-    {
-        ⟨Refl(), Refl(), Refl(), Refl()⟩
-    }
+    test of("^[^a-c]$").finds("b") = false
+        ∧ of("^[^a-c]$").finds("λ")
+        ∧ of("^[]a-]+$").finds("]-a")
+        ∧ of("^.$").finds("λ");
 
-    theorem unfinished:
-        parse("(a") = None
-            ∧ parse("a)") = None
-            ∧ parse("*a") = None
-            ∧ parse("[a") = None
-            ∧ parse("a{3,2}") = None
-            ∧ parse("\\y") = None
-    {
-        ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
-    }
+    test parse("(a") = None
+        ∧ parse("a)") = None
+        ∧ parse("*a") = None
+        ∧ parse("[a") = None
+        ∧ parse("a{3,2}") = None
+        ∧ parse("\\y") = None;
 }
