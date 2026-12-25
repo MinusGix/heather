@@ -11,30 +11,30 @@ import self::machine;
 
 namespace Automaton {
     // Which letter a number stands for, in the list of all letters.
-    fn Stands(a: u8, c: Char) → Sort { letters().get(a.toNat()) = Some(c.stands_for()) }
+    fn Stands(a: u8, c: Char) → Sort { letters.get(a.toNat()) = Some(c.stands_for()) }
 
     // # ASCII
-    theorem ascii_letters: List::tabulate(128, λ i => if i = 11 || i = 12 { 32 } else { i }) = letters().take(128) { Refl() }
+    theorem ascii_letters: List::tabulate(128, λ i => if i = 11 || i = 12 { 32 } else { i }) = letters.take(128) { Refl() }
 
     theorem ascii_is(a: u8, c: Char, same: a.toNat() = c.code, small: c.code < 0x80): Stands(a, c) {
         have there := List::nth_tabulate(128, λ i => if i = 11 || i = 12 { 32 } else { i }, a.toNat(), by omega);
-        rw(ascii_letters, nth_of_take(letters(), 128, a.toNat(), by omega)) in there;
+        rw(ascii_letters, nth_of_take(letters, 128, a.toNat(), by omega)) in there;
         rw(Stands, there, same, Char::stands_for, Condition::taken(small));
         Refl()
     }
 
     // # Signs
-    theorem signs_are_letters: signs().map(λ s => s.toNat()) = letters().drop(130) { Refl() }
+    theorem signs_are_letters: signs.map(λ s => s.toNat()) = letters.drop(130) { Refl() }
 
     // None of the signs is a letter, a numeral or white space.
-    theorem signs_are_apart: List::all(signs(), λ s => ! Char::among(Char::letters(), s.toNat()) && ! Char::among(Char::numerals(), s.toNat()) && ! Char::among(Char::spaces(), s.toNat())) { Refl() }
+    theorem signs_are_apart: signs.all(λ s => ! Char::among(Char::letters(), s.toNat()) && ! Char::among(Char::numerals(), s.toNat()) && ! Char::among(Char::spaces(), s.toNat())) { Refl() }
 
     theorem place_of_is(xs: List<u32>, n: u64, x: u32, fits: n.toNat() <= xs.len()): {
         let i := place_of(xs, n, x, fits);
         (i < n → xs.get(i.toNat()) = Some(x)) ∧ (¬(i < n) → ∀ j < n.toNat(), xs.get(j) != Some(x))
     } {
         rw(place_of);
-        apply Loop::keeps(place_of::loop(xs, n, x, fits), λ i => i <= n ∧ ∀ j: ℕ, j < i.toNat() → xs.get(j) != Some(x));
+        apply Loop::keeps(place_of::loop(xs, n, x, fits), λ i => i <= n ∧ ∀ j < i.toNat(), xs.get(j) != Some(x));
         ?start := ⟨by omega, λ j none => false_elim(by omega)⟩;
         ?round := λ i more before => if inside: i < n {
             if same: xs[i] = x { by ground(more, inside, same) } else {
@@ -52,8 +52,8 @@ namespace Automaton {
     }
 
     // # Letters, numerals and white space
-    theorem among_right(changes: List<u32>, x, p: ℕ, even: changes.len() % 2 = 0, inside: p <= changes.len(), left: ∀ i: ℕ, i < p → ∀ y: u32, changes.get(i) = Some(y) → y.toNat() <= x, right: ∀ i: ℕ, p <= i → ∀ y: u32, changes.get(i) = Some(y) → x < y.toNat()): Char::among(changes, x) ↔ p % 2 = 1 {
-        match changes generalizing (p, even, inside, left, right) {
+    theorem among_right(changes: List<u32>, x, p: ℕ, even: changes.len() % 2 = 0, inside: p <= changes.len(), left: ∀ i < p, ∀ y: u32, changes.get(i) = Some(y) → y.toNat() <= x, right: ∀ i: ℕ, p <= i → ∀ y: u32, changes.get(i) = Some(y) → x < y.toNat()): Char::among(changes, x) ↔ p % 2 = 1 {
+        match changes {
             [] => ⟨λ no => impossible(no), λ odd => false_elim(by omega)⟩,
             [_] => false_elim(by omega),
             [from, to, ..rest] => {
@@ -171,7 +171,7 @@ namespace Automaton {
         by ground(not_space, not_low)
     }
 
-    theorem stands_outside(c: Char, large: 0x80 <= c.code): c.stands_for() = if Char::among(Char::letters(), c.code) && c != 'ᵀ' { 955 } else if Char::among(Char::numerals(), c.code) { 178 } else if Char::among(Char::spaces(), c.code) { 32 } else if c ∈ Kind::signs_outside_ascii().chars { c.code } else { 35 } {
+    theorem stands_outside(c: Char, large: 0x80 <= c.code): c.stands_for() = if Char::among(Char::letters(), c.code) && c != 'ᵀ' { 955 } else if Char::among(Char::numerals(), c.code) { 178 } else if Char::among(Char::spaces(), c.code) { 32 } else if c ∈ Kind::signs_outside_ascii.chars { c.code } else { 35 } {
         have not_ascii: ¬(c.code < 0x80) := by omega;
         rw(Char::stands_for, Condition::skipped(not_ascii), Char::is_letter, Condition::skipped(not_ascii), Char::is_numeral, Condition::skipped(not_ascii), Char::is_white);
         rw(no_white_ascii(c.code, large, _));
@@ -188,36 +188,36 @@ namespace Automaton {
         }⟩
     }
 
-    theorem signs_are_these: Regex::codes(Kind::signs_outside_ascii()) = signs().map(λ s => s.toNat()) { Refl() }
+    theorem signs_are_these: Regex::codes(Kind::signs_outside_ascii) = signs.map(λ s => s.toNat()) { Refl() }
 
     // The sign at a place in the list has its letter behind the other 130.
-    theorem sign_letter(i: ℕ, x: u32, c: Char, same: x.toNat() = c.code, there: signs().get(i) = Some(x)): letters().get(130 + i) = Some(c.code) ∧ c ∈ Kind::signs_outside_ascii().chars {
-        have place := nth_map_some(signs(), λ s => s.toNat(), i, x, there);
-        have there := mem_map(x, signs(), λ s => s.toNat(), nth_mem(_, _, _, there));
+    theorem sign_letter(i: ℕ, x: u32, c: Char, same: x.toNat() = c.code, there: signs.get(i) = Some(x)): letters.get(130 + i) = Some(c.code) ∧ c ∈ Kind::signs_outside_ascii.chars {
+        have place := nth_map_some(signs, λ s => s.toNat(), i, x, there);
+        have there := mem_map(x, signs, λ s => s.toNat(), nth_mem(_, _, _, there));
         rw(-signs_are_these, same) in there;
-        rw(signs_are_letters, nth_from(letters(), 130, i), same) in place;
+        rw(signs_are_letters, nth_from(letters, 130, i), same) in place;
         have ⟨d, known, is⟩ := mem_map_inv(_, _, _, there);
         have is: d = c := Char::of_code(is);
         rw(is) in known;
         ⟨place, known⟩
     }
 
-    theorem no_sign(x: u32, c: Char, same: x.toNat() = c.code, none: ∀ j < 19, signs().get(j) != Some(x), there: c ∈ Kind::signs_outside_ascii().chars): Empty {
-        have there := mem_map(c, Kind::signs_outside_ascii().chars, λ c => c.code, there);
-        have there: c.code ∈ signs().map(λ s => s.toNat()) := {
+    theorem no_sign(x: u32, c: Char, same: x.toNat() = c.code, none: ∀ j < 19, signs.get(j) != Some(x), there: c ∈ Kind::signs_outside_ascii.chars): Empty {
+        have there := mem_map(c, Kind::signs_outside_ascii.chars, λ c => c.code, there);
+        have there: c.code ∈ signs.map(λ s => s.toNat()) := {
             rw(-signs_are_these);
             there
         };
         have ⟨s, known, is⟩ := mem_map_inv(_, _, _, there);
         have is: s = x := BitVec::toNat_inj(s, x, is.trans(same.symm));
-        have ⟨j, low, at⟩ := mem_to_nth(signs(), s, known);
+        have ⟨j, low, at⟩ := mem_to_nth(signs, s, known);
         rw(is) in at;
         have low: j < 19 := low;
         none(j, low, at)
     }
 
     // A sign isn't a letter, a numeral or white space.
-    theorem sign_is_apart(i: ℕ, x: u32, there: signs().get(i) = Some(x)): Char::among(Char::letters(), x.toNat()) = false ∧ Char::among(Char::numerals(), x.toNat()) = false ∧ Char::among(Char::spaces(), x.toNat()) = false {
+    theorem sign_is_apart(i: ℕ, x: u32, there: signs.get(i) = Some(x)): Char::among(Char::letters(), x.toNat()) = false ∧ Char::among(Char::numerals(), x.toNat()) = false ∧ Char::among(Char::spaces(), x.toNat()) = false {
         have apart := List::all_iff.mp(signs_are_apart, x, nth_mem(_, _, _, there));
         match (Char::among(Char::letters(), x.toNat()), Char::among(Char::numerals(), x.toNat()), Char::among(Char::spaces(), x.toNat())) {
             _ => by ground(apart)
@@ -242,12 +242,12 @@ namespace Automaton {
         rw(same) in letters_is;
         rw(same) in numerals_is;
         rw(same) in spaces_is;
-        have sign := place_of_is(signs(), 19, x, is_long(signs(), 19, Refl()));
+        have sign := place_of_is(signs, 19, x, is_long(signs, 19, Refl()));
         rw(letter_of);
         rw(stands_outside(c, large));
         if there: _ {
             have sign := sign.left(there);
-            have number: (130 + (place_of(signs(), 19, x, is_long(signs(), 19, Refl()))).resize(8): u8).toNat() = 130 + (place_of(signs(), 19, x, is_long(signs(), 19, Refl()))).toNat() := number_of_sign(_, there);
+            have number: (130 + (place_of(signs, 19, x, is_long(signs, 19, Refl()))).resize(8): u8).toNat() = 130 + (place_of(signs, 19, x, is_long(signs, 19, Refl()))).toNat() := number_of_sign(_, there);
             have ⟨letter, known⟩ := sign_letter(_, x, c, same, sign);
             have ⟨no_letter, no_numeral, no_space⟩ := sign_is_apart(_, x, sign);
             rw(same) in no_letter;
@@ -267,7 +267,7 @@ namespace Automaton {
                 if a: _ { impossible_ft(l.symm.trans(letters_is.mpr(a.left))) } else if b: _ { impossible_ft(n.symm.trans(numerals_is.mpr(b))) } else if d: _ { Refl() } else { impossible_ft(d.symm.trans(spaces_is.mp(s))) }
             } else {
                 if a: _ { impossible_ft(l.symm.trans(letters_is.mpr(a.left))) } else if b: _ { impossible_ft(n.symm.trans(numerals_is.mpr(b))) } else if d: _ { impossible_ft(s.symm.trans(spaces_is.mpr(d))) } else if e: _ {
-                    have before: ∀ j < 19, signs().get(j) != Some(x) := sign.right(there);
+                    have before: ∀ j < 19, signs.get(j) != Some(x) := sign.right(there);
                     false_elim(no_sign(x, c, same, before, e))
                 } else { Refl() }
             }

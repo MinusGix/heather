@@ -111,7 +111,10 @@ def pattern(text):
 def literal(word): return EPS if not word else ("seq", one(ord(word[0])), literal(word[1:]))
 
 
-def expression(x): return any_of([literal(word) for word in x]) if isinstance(x, list) else x
+def expression(x):
+    if isinstance(x, list): return any_of([literal(word) for word in x])
+    if isinstance(x, tuple): return x
+    sys.exit(f"scripts/lexer-table can't read {x!r} in token.hthr as an expression")
 
 
 def row(rs): return expression(rs[0]) if len(rs) == 1 else ("seq", expression(rs[0]), row(rs[1:]))
@@ -138,11 +141,13 @@ class Regex:
 
 
 class Names(dict):
-    def __missing__(self, name): return name
+    """`Import` is a kind, and `inside` another part of the table."""
+    def __missing__(self, name): return name if name[0].isupper() else value(name)
 
 
+@functools.cache
 def value(name):
-    names = Names(Regex=Regex, **{f: functools.partial(value, f) for f in ("inside", "character", "between")})
+    names = Names(Regex=Regex)
     *lets, last = re.split(r";\n", body(name))
     for line in lets:
         found = re.match(r"\s*let (\w+) := (.*)", line, re.S)

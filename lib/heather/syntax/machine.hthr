@@ -19,21 +19,21 @@ namespace Automaton {
         le_refl(n)
     }
 
-    fn first_table → Buffer(u8, 256) { Buffer { items: first(), room: is_long(first(), 256, Refl()) } }
+    fn first_table → Buffer(u8, 256) { Buffer { items: first, room: is_long(first, 256, Refl()) } }
 
-    fn last_table → Buffer(u8, 256) { Buffer { items: last(), room: is_long(last(), 256, Refl()) } }
+    fn last_table → Buffer(u8, 256) { Buffer { items: last, room: is_long(last, 256, Refl()) } }
 
-    fn column_table → Buffer(u8, 256) { Buffer { items: column(), room: is_long(column(), 256, Refl()) } }
+    fn column_table → Buffer(u8, 256) { Buffer { items: column, room: is_long(column, 256, Refl()) } }
 
-    fn all_rows → List<u8> { rows().flatten() }
+    fn all_rows → List<u8> { rows.flatten() }
 
-    fn row_table → Buffer(u8, 16384) { Buffer { items: all_rows(), room: is_long(all_rows(), 16384, Refl()) } }
+    fn row_table → Buffer(u8, 16384) { Buffer { items: all_rows, room: is_long(all_rows, 16384, Refl()) } }
 
     // The state after one more letter.
     fn step(state, letter: u8) → u8 {
-        let place: u64 := state.resize(64) << 6 | (column_table()[letter] & 63).resize(64);
+        let place: u64 := state.resize(64) << 6 | (column_table[letter] & 63).resize(64);
         have inside: place < 16384 := by bv_decide;
-        row_table()[place]
+        row_table[place]
     }
 
     // # Characters
@@ -58,7 +58,7 @@ namespace Automaton {
 
     // Which letter of the automaton a character outside of ASCII stands for.
     fn letter_of(x: u32) → u8 {
-        let sign := place_of(signs(), 19, x, is_long(signs(), 19, Refl()));
+        let sign := place_of(signs, 19, x, is_long(signs, 19, Refl()));
         if sign < 19 { 130 + sign.resize(8) } else if x = 0x1d40 { 35 } else if among(Char::letters(), x) { 129 } else if among(Char::numerals(), x) { 128 } else if among(Char::spaces(), x) { 32 } else { 35 }
     }
 
@@ -92,16 +92,16 @@ namespace Automaton {
     // begins there, and then the piece is one character.
     fn piece(text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= text.len(), here: from < n) → (rule: u8, end: u64) {
         let first := read(text, n, from, fits, here);
-        let mut state: u8 := if ends_value && first.letter = 125 { 238 } else { first_table()[first.letter] };
+        let mut state: u8 := if ends_value && first.letter = 125 { 238 } else { first_table[first.letter] };
         let mut at := from + first.width;
-        let mut rule := last_table()[state];
+        let mut rule := last_table[state];
         let mut end := at;
         while at < n && state != 0 decreases n.toNat() - at.toNat() {
             have further := (read::goes_on(text, n, at, fits, by omega)).left;
             let next := read(text, n, at, fits, by omega);
             state := step(state, next.letter);
             at := at + next.width;
-            let ends := last_table()[state];
+            let ends := last_table[state];
             if ends != 96 {
                 rule := ends;
                 end := at;

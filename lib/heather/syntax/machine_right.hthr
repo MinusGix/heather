@@ -79,7 +79,7 @@ namespace Automaton {
 
     // The rule and the end that `piece` holds are those of the longest piece so far, if it can end here.
     fn UpToDate(now: Rules(ℕ), at: u64, rule: u8, end: u64) → Sort {
-        match Rules::ends(now) {
+        match now.ends() {
             None => Unit,
             Some(r) => rule.toNat() = r ∧ end = at,
         }
@@ -97,20 +97,20 @@ namespace Automaton {
     theorem UpToDate::fresh({ now: Rules(ℕ) }, at: u64, { rule: u8 }, is: Ends(now, rule), some: rule != 96): UpToDate(now, at, rule, at) {
         rw(UpToDate);
         rw(Ends) in is;
-        match Rules::ends(now) generalizing (is) {
+        match now.ends() {
             None => (),
             Some(_) => ⟨is.left, Refl()⟩,
         }
     }
 
-    theorem UpToDate::quiet({ now: Rules(ℕ) }, at: u64, rule: u8, end: u64, none: Rules::ends(now) = None): UpToDate(now, at, rule, end) {
+    theorem UpToDate::quiet({ now: Rules(ℕ) }, at: u64, rule: u8, end: u64, none: now.ends() = None): UpToDate(now, at, rule, end) {
         rw(UpToDate, none);
         ()
     }
 
-    theorem Ends::none({ now: Rules(ℕ) }, { rule: u8 }, is: Ends(now, rule), none: ¬(rule != 96)): Rules::ends(now) = None {
+    theorem Ends::none({ now: Rules(ℕ) }, { rule: u8 }, is: Ends(now, rule), none: ¬(rule != 96)): now.ends() = None {
         rw(Ends) in is;
-        match Rules::ends(now) generalizing (is) {
+        match now.ends() {
             None => Refl(),
             Some(_) => false_elim(none(is.right)),
         }
@@ -121,11 +121,11 @@ namespace Automaton {
         later: Finds(found, rest, next, held, after), up: UpToDate(now, at, rule, end), is: next.toNat() = at.toNat() + Utf8::encode_char(c).len(), kept: found = None → held = (rule, end)):
         Finds(match found {
             Some((k, n)) => Some((k, Succ(n))),
-            None => (Rules::ends(now)).map(λ k => (k, 0))
+            None => (now.ends()).map(λ k => (k, 0))
         }, [c, ..rest], at, (rule, end), after)
     {
         rw(UpToDate) in up;
-        match found generalizing (later, kept) {
+        match found {
             Some((k, n)) => {
                 have ⟨same, ends⟩ := later;
                 have longer: Utf8::encode_chars([c, ..rest].take(Succ(n))).len() = Utf8::encode_char(c).len() + Utf8::encode_chars(rest.take(n)).len() := len_append(_, _);
@@ -138,7 +138,7 @@ namespace Automaton {
                 have later: after = held := later;
                 have same: after = (rule, end) := later.trans(kept(Refl()));
                 rw(same);
-                match Rules::ends(now) generalizing (up) {
+                match now.ends() {
                     None => Refl(),
                     Some(_) => ⟨up.left, {
                         have none: Utf8::encode_chars([c, ..rest].take(0)).len() = 0 := Refl();
@@ -153,7 +153,7 @@ namespace Automaton {
     theorem piece::loop_is(text: List<u8>, n, from: u64, ends_value: Bool, fits: n.toNat() <= text.len(), rest: List<Char>): ∀ now: Rules(ℕ), ∀ state: u8, ∀ at: u64, ∀ rule: u8, ∀ end: u64,
         Is(state, now) → Rest(text, n, at, rest) → UpToDate(now, at, rule, end) →
         Finds(Rules::longest(rest.map(Char::stands_for))(now), rest, at, (rule, end), {
-            let ended := Loop::run(piece::loop(text, n, from, ends_value, fits), (state, at, rule, end));
+            let ended := piece::loop(text, n, from, ends_value, fits).run((state, at, rule, end));
             (ended.rule, ended.end)
         }) {
             match rest {
@@ -165,10 +165,10 @@ namespace Automaton {
                         rw(over) in inside;
                         false_elim(by omega)
                     } else {
-                        have here: Rules::longest(List::map([], Char::stands_for))(now) = (Rules::ends(now)).map(λ k => (k, 0)) := Refl();
+                        have here: Rules::longest(List::map([], Char::stands_for))(now) = (now.ends()).map(λ k => (k, 0)) := Refl();
                         rw(here);
                         rw(UpToDate) in up;
-                        match Rules::ends(now) generalizing (up) {
+                        match now.ends() {
                             None => Refl(),
                             Some(_) => ⟨up.left, {
                                 have none: Utf8::encode_chars(List::take(Nil<Char>, 0)).len() = 0 := Refl();
@@ -215,20 +215,20 @@ namespace Automaton {
     theorem UpToDate::first({ now: Rules(ℕ) }, at: u64, { rule: u8 }, is: Ends(now, rule)): UpToDate(now, at, rule, at) {
         rw(UpToDate);
         rw(Ends) in is;
-        match Rules::ends(now) generalizing (is) {
+        match now.ends() {
             None => (),
             Some(_) => ⟨is.left, Refl()⟩,
         }
     }
 
     // `first_piece` in terms of the numbered rules.
-    theorem first_piece_is(values: Values(), c: Char, rest: List<Char>): first_piece(values, c, rest) = match Rules::longest(rest.map(Char::stands_for))(Rules::after(start(values.may_end()), c.stands_for())) {
+    theorem first_piece_is(values: Values(), c: Char, rest: List<Char>): first_piece(values, c, rest) = match Rules::longest(rest.map(Char::stands_for))(start(values.may_end()).after(c.stands_for())) {
         Some((rule, len_)) => (kind_at(rule), len_),
         None => (Other, 0),
     } {
-        have labels: Kind::table(values.may_end()) = Rules::relabel(start(values.may_end()), kind_at) := start_is(values.may_end());
+        have labels: Kind::table(values.may_end()) = start(values.may_end()).relabel(kind_at) := start_is(values.may_end());
         rw(first_piece, labels, Rules::after_relabel, Rules::longest_relabel);
-        match Rules::longest(rest.map(Char::stands_for))(Rules::after(start(values.may_end()), c.stands_for())) {
+        match Rules::longest(rest.map(Char::stands_for))(start(values.may_end()).after(c.stands_for())) {
             _ => Refl()
         }
     }
@@ -247,7 +247,7 @@ namespace Automaton {
         have ends := last_is(begun);
         have found := piece::loop_is(text, n, from, values.may_end(), fits, rest, _, _, _, _, _, begun, left, UpToDate::first(_, ends));
         rw(first_piece_is, piece);
-        match none: Rules::longest(rest.map(Char::stands_for))(Rules::after(start(values.may_end()), c.stands_for())) generalizing (found) {
+        match none: Rules::longest(rest.map(Char::stands_for))(start(values.may_end()).after(c.stands_for())) {
             None => {
                 have quiet := Rules::longest_none(_, _, none);
                 rw(Ends, quiet) in ends;
