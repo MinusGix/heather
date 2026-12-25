@@ -33,6 +33,7 @@ import x86::Thread::View;
 import x86::Thread::View::{ View };
 import self::encoded;
 import self::last_text;
+import self::offsets;
 import self::room;
 import self::stack;
 
@@ -74,6 +75,13 @@ namespace Native {
             Succ(_) => r.args
         }
     }
+
+    // How many bytes at the beginning of the second row are that address. All behind them is zeros.
+    fn Room::address_size(r: Room) → Nat { if r.keeps_address() { 8 } else { 0 } }
+
+    fn Room::blank_size(r: Room) → Nat { Offsets::past(r.second(), r.address_size()) }
+
+    fn blank_range(r: Room) → Range { Range::mk(second_start + bv(r.address_size(), 64), r.blank_size()) }
 
     fn address_range → Range { Range::mk(second_start, 8) }
 
