@@ -594,6 +594,32 @@ The equations are [`match_first` and `match_from`](../../lib/native/forms.hthr).
 *Decided against:* one test `len(args) == 2` in place of three. It would be shorter here, but patterns such as `[45, ..rest]` test the items in between, and those need the steps anyway.
 The [examples](../../lib/native/examples/patterns.hthr) have one of each.
 
+**An arm that stands in several places is compiled once.** In the program above, three answers lead to `_`: no arguments, one, or more than two. Heather's matches ask one question at
+a time, so the elaborator writes `usage()` in three places. The reader finds the copies, and reads this instead:
+
+```text
+block {
+    match args {
+        [word, name] => Some(search(word, name)),
+        _ => None,
+    }
+} rest: usage()
+```
+
+`Some(r)` isn't a value in the code. It says that `r` goes where the result of the whole match goes. `None` is a jump to the label `rest`, with nothing to hand over. So the code is what one would write by hand: three tests, and a jump
+to one place from each. The proof is one equation, `match args { … } == or_shared(match args { … }, usage())`. Both sides are the same match with other arms, and in each arm it is `Refl()`. That such code computes `or_shared` is
+[`read_shared`](../../lib/native/read.hthr), once for all programs.
+
+It doesn't matter who made the copies. `if x < w { if y < h { a } else { n } } else { n }` has one `n` as well. The examples are in [patterns.hthr](../../lib/native/examples/patterns.hthr). There a theorem counts the loops in the code: an arm with a loop stands
+in four places, and the code has one loop. With four copies, that function took 301 bytes and 13.0 million steps of the kernel, and now 118 bytes and 5.2 million.
+
+- An arm that is just handed over, such as `0` or a variable, isn't shared. A jump can hand it over by itself.
+- An arm that uses what its pattern binds belongs to one place, and has no copies.
+- An arm can need a test that came before it, such as `i < len(xs)` for `xs[i]`. Behind the label, that isn't known. If it can't be read there, it is read in each place, as before.
+
+*We decided against* having the elaborator write such an arm once, as a `let` around the match. A `let` is computed before the match, and this arm can write to a file. We also decided against leaving it to the optimizer. It does join equal
+ends of the code, but only after the reader has read each copy, and the kernel has checked each. With patterns in patterns, there can be many.
+
 **A block of one's own.** `Slots<u64, n>` in the source is `n` places in memory. The first three rows are all that there is for one, and they come with `import native::slots;` ([slots.hthr](../../lib/native/slots.hthr)):
 
 | Source | Code |

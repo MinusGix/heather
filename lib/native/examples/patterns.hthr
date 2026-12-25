@@ -90,3 +90,59 @@ fn known::native → Native(known) { by read }
 theorem known_is_no_test: Native::counts(known::native) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
 
 theorem first_or_asks_once: Native::counts(first_or::native) = Native::Counts::mk(0, 0, 1, 0) { Refl() }
+
+// ## An arm that stands in several places
+// Three answers lead to `_` here: no item, one, or more than two. The code for it is there once, behind a label, and it
+// has a loop. So one loop in the code says that nothing was copied.
+fn product_or_hash(xs: List<u64>) → u64 {
+    match xs {
+        [a, b] => a * b,
+        _ => {
+            let mut hash: u64 = 7;
+            for x in xs {
+                hash := hash * 31 + x;
+            }
+            hash
+        },
+    }
+}
+
+fn product_or_hash::native → Native(product_or_hash) { by read }
+
+theorem product_or_hash_has_one_loop: (Native::counts(product_or_hash::native)).loops = 1 { Refl() }
+
+// The same with four questions, one for each value.
+fn sum_or_hash(a, b, c, d: Option<u64>, xs: List<u64>) → u64 {
+    match (a, b, c, d) {
+        (Some(x), Some(y), Some(z), Some(w)) => x + y + z + w,
+        _ => {
+            let mut hash: u64 = 7;
+            for x in xs {
+                hash := hash * 31 + x;
+            }
+            hash
+        },
+    }
+}
+
+fn sum_or_hash::native → Native(sum_or_hash) { by read }
+
+theorem sum_or_hash_has_one_loop: (Native::counts(sum_or_hash::native)).loops = 1 { Refl() }
+
+// Two arms that each stand in several places. `0` is a constant, and each jump just hands it over.
+fn six_or_two(xs: List<u64>) → u64 {
+    match xs {
+        [a, b, c, d, e, f] => a + b + c + d + e + f,
+        [a, b] => a * b,
+        _ => 0,
+    }
+}
+
+fn six_or_two::native → Native(six_or_two) { by read }
+
+// An arm that is the same as another one because somebody wrote it twice is one arm as well.
+fn inside(x, y, wide, high: u64) → u64 {
+    if x < wide { if y < high { y * wide + x } else { wide * high + 1 } } else { wide * high + 1 }
+}
+
+fn inside::native → Native(inside) { by read }

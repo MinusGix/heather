@@ -189,17 +189,7 @@ impl Reader<'_, '_, '_> {
 
     /// Whether the body of a function needs its argument when it runs. A match on the rest of a list doesn't: it asks for
     /// the places of the whole one, as [Self::by_places] says.
-    fn is_used(&mut self, mut body: Local) -> Result<bool> {
-        let mut i = 0;
-        while let N::Lam(_, inner) = self.t.el.a.get(body) { (body, i) = (inner, i + 1); }
-        if let (N::Rec(id, _), args) = self.t.el.a.head_args(body)
-            && self.t.el.module.recursors.get(&id) == Some(&self.list) && args.len() >= 5 && self.t.el.a.get(args[4]) == N::Var(i) {
-            // The type of the items, the motive and the two arms come before the list.
-            for &x in args[2..4].iter().chain(&args[5..]) { if self.t.el.a.depends_on(x, i, self.t.d)? { return Ok(true) } }
-            return Ok(false)
-        }
-        self.asks(body, i)
-    }
+    fn is_used(&mut self, body: Local) -> Result<bool> { self.asks_for(body, 0, true) }
 
     /// The values of a row of `let`s, and then what comes after them.
     fn one_by_one(&self, mut lets: Local, end: Local) -> Vec<Local> {
@@ -393,10 +383,23 @@ impl Reader<'_, '_, '_> {
 
     /// Whether `x` can ask for its variable `i` when it runs. A match can be handed what
     /// is in scope around it, and that counts only if one of its arms uses it.
-    fn asks(&mut self, x: Local, i: u32) -> Result<bool> {
+    fn asks(&mut self, x: Local, i: u32) -> Result<bool> { self.asks_for(x, i, false) }
+
+    /// The same, where a match on the variable itself can count as none, if that is a list.
+    fn asks_for(&mut self, x: Local, i: u32, places: bool) -> Result<bool> {
+        if self.t.el.a.loose(x) <= i { return Ok(false) }
+        if let Some(&known) = self.asked.get(&(x, i, places)) { return Ok(known) }
+        let known = self.does_ask(x, i, places)?;
+        self.asked.insert((x, i, places), known);
+        Ok(known)
+    }
+
+    fn does_ask(&mut self, x: Local, i: u32, places: bool) -> Result<bool> {
         if !self.t.el.a.depends_on(x, i, self.t.d)? { return Ok(false) }
         let (h, mut args) = self.t.el.a.head_args(x);
         let arms = match h {
+            // What type it takes doesn't matter when it runs.
+            N::Lam(_, body) if args.is_empty() => return self.asks_for(body, i + 1, places),
             N::Lam(..) => vec![(self.t.put(h)?, 0)],
             N::ElimNat(_, zero, next, n) if !self.t.el.a.depends_on(n, i, self.t.d)? => vec![(zero, 0), (next, 2)],
             N::Rec(id, _) if let Some(&family) = self.t.el.module.recursors.get(&id) => {
@@ -406,18 +409,22 @@ impl Reader<'_, '_, '_> {
                 let count = first + ctors + shape.indices + 1;
                 if args.len() < count { return Ok(true) }
                 let arms = (0..ctors).map(|k| (args[first + k], shape.inputs_of(k))).collect();
-                if self.t.el.a.depends_on(args[count - 1], i, self.t.d)? { return Ok(true) }
+                let on = args[count - 1];
+                if !(places && family == self.list && self.t.el.a.get(on) == N::Var(i)) && self.t.el.a.depends_on(on, i, self.t.d)? { return Ok(true) }
                 args.drain(..count);
                 arms
             }
             _ => return Ok(true),
         };
-        for (mut arm, inputs) in arms {
-            if self.t.el.a.depends_on(arm, i, self.t.d)? { return Ok(true) }
-            for k in 0..inputs + args.len() {
-                let N::Lam(_, body) = self.t.el.a.get(arm) else { return Ok(true) };
-                if k >= inputs && self.t.el.a.depends_on(args[k - inputs], i, self.t.d)? && self.asks(body, 0)? { return Ok(true) }
-                arm = body;
+        for (arm, inputs) in arms {
+            let (mut body, mut under) = (arm, 0);
+            while under < inputs + args.len() && let N::Lam(_, inner) = self.t.el.a.get(body) { (body, under) = (inner, under + 1); }
+            if self.asks_for(body, i + under as u32, places)? { return Ok(true) }
+            for (k, &x) in args.iter().enumerate() {
+                if !self.t.el.a.depends_on(x, i, self.t.d)? { continue }
+                // It is variable `under - 1 - at` of the body, unless that isn't written out so far.
+                let at = inputs + k;
+                if at >= under || self.asks_for(body, (under - 1 - at) as u32, places)? { return Ok(true) }
             }
         }
         Ok(false)

@@ -18,7 +18,7 @@ const PLACES: Listed = &[
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
     ("std::core::loop", &["Loop", "Loop::mk", "Loop::run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "Lower::mk"]),
-    ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split",
+    ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split", "or_shared", "shared", "read_shared",
         "read_if", "read_loop", "read_call", "read_same", "computes_same", "step_same", "with_small", "never", "read_never",
         "whole_one", "whole_node", "whole_none", "whole_more", "filled", "alike_one", "alike_node", "alike_none", "alike_more", "valued"]),
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),

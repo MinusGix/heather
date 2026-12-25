@@ -387,6 +387,31 @@ namespace Native {
         }
     }
 
+    // ## An arm that stands in several places
+    // `match args { [word, name] => a, _ => n }` asks three questions, and three answers lead to `n`. The elaborator writes
+    // `n` three times. The code has it once, behind a label: where `n` stood there is `None`, and `Some(r)` anywhere else.
+    fn or_shared<B>(x: Option<B>, n: B) → B {
+        match x {
+            None => n,
+            Some(r) => r,
+        }
+    }
+
+    // `Some(r)` goes where the whole match goes, and `None` to the label.
+    fn shared<B>(outs: Ways, out: B → Left(outs), x: Option<B>) → Left([[], ..outs]) {
+        match x {
+            None => Inl(()),
+            Some(r) => Inr(out(r)),
+        }
+    }
+
+    theorem read_shared<B>(p: Program, outs: Ways, ts: Scope, first: Code([[], ..outs], ts), then: Code(outs, ts), e: Env(ts), out: B → Left(outs), x: Option<B>, n: B, h: Reads(p, [[], ..outs], ts, first, e, shared(outs, out, x)), g: Reads(p, outs, ts, then, e, out(n))): Reads(p, outs, ts, Code::block(outs, ts, [], first, then), e, out(or_shared(x, n))) {
+        read_split(p, outs, ts, [], first, then, e, shared(outs, out, x), out(or_shared(x, n)), h, match x {
+            None => g,
+            Some(_) => Refl(),
+        })
+    }
+
     theorem both_ways<R>(b: Bool, P: (c: Bool) → b == c → R, Q, Q2: R → Sort, y: (h: b == true) → Q(P(true, h)), n: (h: b == false) → Q2(P(false, h))): (c: Bool) → (h: b == c) → Taken(c, Q(P(c, h)), Q2(P(c, h))) {
         |c| match c {
             true => y,

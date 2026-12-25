@@ -59,7 +59,6 @@ const EXCEPTIONS: [(&str, &str); 3] = [
     ("k1::kernel::laws::Kernel::expect_bit", "blocked conversion"),
     // Both names mean `BitVec(…)`, and the text has neither. It goes when `Slots` and `Block` are one
     // type (issues/native-reads-the-library-vector.md).
-    ("native::slots::Native::Form::new_block", "`Native::Owning::Held_item` instead of `BitVec`"),
 ];
 
 fn check(area: &str, root: &str, dir: &str) {
