@@ -8,6 +8,7 @@
 // `native::vectors` is what the compiler does with it.
 import std::algebra::algebra;
 import std::core::loop;
+import std::data::bitvec::order;
 import super::list::buffer;
 import self::core;
 import self::count;
@@ -244,6 +245,23 @@ namespace Lanes {
         inst a: Adds(n, m, op, λ i t h => op(x(i, t, h), y(i, t, h))),
     ) → Round(n, m, λ i t h => c(i, h).select(op(x(i, t, h), y(i, t, h)), t)) {
         Round::mk(λ s => Widened::add(Gives::pick(u.gives, a.gives, Gives::all(n, m, laws.laws.monoid.unit)), s).alike(λ i t h => add_if(laws, c(i, h), t, _, _, a.same(i, t, h))))
+    }
+
+    // `if most < x { most := x; }` is a total with `max`, and the other way round one with `min`.
+    inst fn round_most(
+        { n, m, w: ℕ },
+        { x: (i: ℕ) → i < m → BitVec(w) },
+        inst v: Block(n, m, x),
+    ) → @Round(BitVec(w), n, m, λ i t h => leb(Succ(t.toNat()), x(i, h).toNat()).select(x(i, h), t)) {
+        Round::mk(λ s => Widened::add(op = BitVec::word_umax(w), v.gives, s).alike(λ i t h => BitVec::umax_is(t, x(i, h))))
+    }
+
+    inst fn round_least(
+        { n, m, w: ℕ },
+        { x: (i: ℕ) → i < m → BitVec(w) },
+        inst v: Block(n, m, x),
+    ) → @Round(BitVec(w), n, m, λ i t h => leb(Succ(x(i, h).toNat()), t.toNat()).select(x(i, h), t)) {
+        Round::mk(λ s => Widened::add(op = BitVec::word_umin(w), v.gives, s).alike(λ i t h => BitVec::umin_is(t, x(i, h))))
     }
 
     inst fn round_add<A>(

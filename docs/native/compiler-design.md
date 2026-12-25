@@ -490,12 +490,13 @@ for i in m {
 | --- | --- | --- |
 | `if c { text[i] := x; }` | `text[i] := if c { x } else { text[i] }` | 32 answers, which are bytes of ones or zeros, and `mask & (new ⊕ old) ⊕ old` |
 | `if c { total := total + x; }` | `total := total + (if c { x } else { 0 })` | `mask & x`, and one addition. What stands for 0 is the unit of the `+` |
+| `if most < x { most := x; }` | `most := max(most, x)`, a total with `max` | a comparison, and a choice between the two sides. At the end the lanes are put together one after the other, once |
 
-Each row is one theorem and one instance (`round_change_if`, `round_add_if`). `upper`, the loop above, is 10 times as fast as without lanes from 200 bytes on, since there is nothing left for the processor to guess.
+Each row is one theorem and one instance (`round_change_if`, `round_add_if`, `round_most`). `upper`, the loop above, is 10 times as fast as without lanes from 200 bytes on, since there is nothing left for the processor to guess.
 
 **A total that is wider than what it adds.** The type of the total says how many places a round does, and that is four for a `u64`. For `total + x.resize(64)` with words of 32 bits, that is one register of words. Four bytes fill no register, so there the reader takes its step back, and the next equation tries 16 places (`Lanes::More`). They need eight registers for the totals, and adding up bytes is still twice as fast as one by one.
 
-The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md), first of all the largest item of a list.
+The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md).
 
 **What the source proves is said in the code.** A proof has no register, so nothing of it was left for the optimizer. But often it is the reason why shorter code is right. Here is a function that adds two bytes, and
 looks at the length of a buffer:

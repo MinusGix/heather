@@ -1949,7 +1949,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let claim = self.t.at(claim)?;
             let claim = self.t.apply(claim, &[on, same])?;
             let left = self.t.at(first.left)?;
-            let (q, up) = if first.stops { (self.claim(&to, on)?, self.adds_after(&to, dest, on, on_ty, ty, x, same)?) } else { (claim, self.same_claim(claim)?) };
+            let (q, up) = if first.stops { (self.claim(&to, on)?, self.adds_after(&to, dest, [on, on_ty, ty, same], x)?) } else { (claim, self.same_claim(claim)?) };
             proof = self.or(first.stops, [p, to.ways, ts, first.code, env, left], q, proof)?;
             claims = Some((q, claim, up));
         }

@@ -105,3 +105,34 @@ namespace BitVec {
         identity_comm_monoid(word_umax(n), ofNat(0), λ a b c => umax_assoc(a, b, c), λ a => umax_zero_l(a), λ a b => umax_comm(a, b))
     }
 }
+
+// Which one it is, said as a loop says it: `if most < x { most := x; }`.
+theorem larger_number(a, b: ℕ): max(a, b) = (if a < b { b } else { a }) {
+    if h: a < b {
+        have m: max(a, b) = b := by omega;
+        m.trans(Condition::taken(h, x := b, y := a).symm)
+    } else {
+        have m: max(a, b) = a := by omega;
+        m.trans(Condition::skipped(h, x := b, y := a).symm)
+    }
+}
+
+theorem smaller_number(a, b: ℕ): min(a, b) = (if b < a { b } else { a }) {
+    if h: b < a {
+        have m: min(a, b) = b := by omega;
+        m.trans(Condition::taken(h, x := b, y := a).symm)
+    } else {
+        have m: min(a, b) = a := by omega;
+        m.trans(Condition::skipped(h, x := b, y := a).symm)
+    }
+}
+
+namespace BitVec {
+    theorem umax_is({ n: ℕ }, t, x: BitVec(n)): word_umax(n, t, x) = leb(Succ(t.toNat()), x.toNat()).select(x, t) {
+        toNat_inj(_, _, toNat_umax(t, x).trans(Eq::trans(larger_number(t.toNat(), x.toNat()), read_selected(leb(Succ(t.toNat()), x.toNat()), x, t).symm)))
+    }
+
+    theorem umin_is({ n: ℕ }, t, x: BitVec(n)): word_umin(n, t, x) = leb(Succ(x.toNat()), t.toNat()).select(x, t) {
+        toNat_inj(_, _, toNat_umin(t, x).trans(Eq::trans(smaller_number(t.toNat(), x.toNat()), read_selected(leb(Succ(x.toNat()), t.toNat()), x, t).symm)))
+    }
+}

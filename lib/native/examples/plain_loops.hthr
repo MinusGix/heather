@@ -153,7 +153,8 @@ fn replaced(m: u64, old, new: u8, xs: List<u8>, p: m.toNat() <= xs.len(), out: &
 
 fn replaced::native → Native(replaced) { by read }
 
-// The largest one is no sum. There is no instance for it yet.
+// The largest one is a total, too, with `max` in the place of `+`. No instruction puts the lanes together at the end, so that is done
+// one after the other, once.
 fn largest(xs: List<u32>) → u32 {
     let mut most: u32 := 0;
     for x in xs {
@@ -165,6 +166,18 @@ fn largest(xs: List<u32>) → u32 {
 }
 
 fn largest::native → Native(largest) { by read }
+
+fn smallest(xs: List<u8>) → u8 {
+    let mut least: u8 := 255;
+    for x in xs {
+        if x < least {
+            least := x;
+        }
+    }
+    least
+}
+
+fn smallest::native → Native(smallest) { by read }
 
 // This is no total: what was added before counts twice in each round.
 fn doubled(xs: List<u32>) → u32 {
@@ -249,7 +262,9 @@ namespace Native {
 
     theorem replaced_in_lanes: counts(replaced::native).loops = 2 { Refl() }
 
-    theorem largest_stays: counts(largest::native).loops = 1 { Refl() }
+    theorem largest_in_lanes: counts(largest::native).loops = 2 { Refl() }
+
+    theorem smallest_in_lanes: counts(smallest::native).loops = 2 { Refl() }
 
     theorem doubled_stays: counts(doubled::native).loops = 1 { Refl() }
 
