@@ -1,7 +1,7 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-25 02:33 UTC, commit ffca562f7  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-25 07:20 UTC, commit fe564a19a  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Each word is counted with masks and a multiplication, in place. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word. **This was written for older machine code, with 25.02 instructions.**
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 4.02 (3.99–4.06) | 4.70 (4.65–4.71) | 0.30 (0.29–0.31) | 2.22 (2.14–2.24) |
-| 65,536 | 3.98 (3.97–4.01) | 4.67 (4.61–4.67) | 0.29 (0.28–0.29) | 2.20 (2.19–2.24) |
-| 2,097,152 | 15.90 (15.04–16.41) | 14.33 (11.07–14.89) | 1.02 (1.00–1.04) | 3.03 (2.78–7.00) |
+| 2,048 | 3.99 (3.94–4.06) | 4.64 (4.63–4.70) | 0.30 (0.30–0.31) | 2.24 (2.21–2.24) |
+| 65,536 | 3.98 (3.90–4.01) | 4.58 (4.47–4.67) | 0.28 (0.25–0.29) | 2.20 (2.06–2.23) |
+| 2,097,152 | 6.69 (6.33–12.54) | 6.90 (6.46–13.02) | 0.94 (0.92–1.02) | 3.45 (3.22–3.55) |
 | instructions | 24.02 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 132 | 74 | 193 | 386 |
 
@@ -25,7 +25,7 @@ import std::data::list::sum;
 import std::word;
 
 fn count_bits(xs: List<u64>) → u64 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + x.popcount();
     }
@@ -33,25 +33,28 @@ fn count_bits(xs: List<u64>) → u64 {
 }
 
 // The answer is how many bits are set in all the words, if that fits in a word.
-theorem count_bits_adds(xs: List<u64>, fits: Fits<u64>(xs.sum(BitVec::count_ones))): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
-    apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() == xs.sum(BitVec::count_ones), start = by omega);
+theorem count_bits_adds(
+    xs: List<u64>,
+    fits: Fits<u64>(xs.sum(BitVec::count_ones)),
+): count_bits(xs).toNat() = xs.sum(BitVec::count_ones) {
+    apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() = xs.sum(BitVec::count_ones), start = by omega);
     ?keeps := λ x rest total before => {
-        have here: x.popcount().toNat() == x.count_ones() := BitVec::popcount_toNat(x);
-        have next: (total + x.popcount()).toNat() == total.toNat() + x.count_ones() := by omega;
+        have here: x.popcount().toNat() = x.count_ones() := BitVec::popcount_toNat(x);
+        have next: (total + x.popcount()).toNat() = total.toNat() + x.count_ones() := by omega;
         by omega
     };
 }
 
 // The same without an instruction for it, by adding up neighbours.
 fn ones(x: u64) → u64 {
-    let a = x - ((x >> 1) & 0x5555555555555555);
-    let b = (a & 0x3333333333333333) + ((a >> 2) & 0x3333333333333333);
-    let c = (b + (b >> 4)) & 0x0f0f0f0f0f0f0f0f;
+    let a := x - ((x >> 1) & 0x5555555555555555);
+    let b := (a & 0x3333333333333333) + ((a >> 2) & 0x3333333333333333);
+    let c := (b + (b >> 4)) & 0x0f0f0f0f0f0f0f0f;
     (c * 0x0101010101010101) >> 56
 }
 
 fn count_bits_by_hand(xs: List<u64>) → u64 {
-    let mut total = 0;
+    let mut total := 0;
     for x in xs {
         total := total + ones(x);
     }
