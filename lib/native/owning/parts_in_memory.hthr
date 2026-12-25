@@ -164,7 +164,7 @@ namespace Native {
             }
 
             // The numbers of the routines that nobody compiles, such as the one that asks Linux to write.
-            fn asked_numbers → List<ℕ> { [1, 2, 3, 4, 5, 6, 7, 8] }
+            fn asked_numbers → List<ℕ> { [1, 2, 3, 4, 5, 6, 7, 8, 9] }
 
             // None of these has a plan, or a routine in the new program.
             fn stay_outside(G: Plans, news: List<Part>, ns: List<ℕ>) → Bool {
@@ -229,7 +229,8 @@ namespace Native {
                         6 => λ _ => Refl(),
                         7 => λ _ => Refl(),
                         8 => λ _ => Refl(),
-                        _ + 9 => λ no => false_elim(no),
+                        9 => λ _ => Refl(),
+                        _ + 10 => λ no => false_elim(no),
                     },
                 }
             }

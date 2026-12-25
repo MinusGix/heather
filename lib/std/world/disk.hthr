@@ -66,6 +66,22 @@ namespace LinuxDisk {
         }
     }
 
+    // The same for a folder that was opened: the next names in it, as many as fit (`folder.hthr` takes them apart).
+    fn names_into(
+        self: &mut LinuxDisk,
+        number, at, most: u64,
+        page: &mut Text,
+        fits: at.toNat() + most.toNat() <= page.len(),
+    ) → u64 {
+        if 3 <= number.toNat() {
+            let answer := self.thing.ask(Linux::Request::names(number, most.toNat()));
+            page := Linux::in_part(page, at.toNat(), most.toNat(), answer.bytes);
+            answer.word
+        } else {
+            wrong
+        }
+    }
+
     // As much as the whole page can hold.
     fn read(self: &mut LinuxDisk, number: u64, page: &mut Text) → u64 {
         self.read_into(number, 0, BitVec::ofNat(page.len()), &mut page, whole_page(page))

@@ -51,7 +51,7 @@ namespace Native {
             }
 
             fn step_ → InHeap::Step_of(C_, before_, after_, plans_) {
-                InHeap::Step_of::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(d, no, _)), λ f _ some => Blocks::outside_of(plans_, after_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans_)
+                InHeap::Step_of::mk(Whole::with_each(in_step, Program::empty, square_is, square_code, square_in_step, λ _ d no => Option::none_ne_some(d, no, _)), λ f _ some => Blocks::outside_of(plans_, after_, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans_)
             }
 
             // A heap of so many pages.

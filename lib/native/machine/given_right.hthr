@@ -77,7 +77,8 @@ namespace Native {
             LinuxCall::write(to) => g with { rdi = BitVec::ofNat(to.file()), rax = BitVec::ofNat(1) },
             LinuxCall::receive => g with { rdi = BitVec::ofNat(0), rax = BitVec::ofNat(0) },
             LinuxCall::open => g with { rdi = Linux::here, rdx = Linux::to_read, rax = BitVec::ofNat(257) },
-            LinuxCall::fetch => g with { rsi = g.r9.add(g.r8).add(BitVec::ofNat(0)), rax = BitVec::ofNat(0) },
+            LinuxCall::fetch(what) =>
+                g with { rsi = g.r9.add(g.r8).add(BitVec::ofNat(0)), rax = BitVec::ofNat(what.number()) },
             LinuxCall::close => g with { rax = BitVec::ofNat(3) },
             LinuxCall::more =>
                 g with { rdx = BitVec::ofNat(3), r10 = BitVec::ofNat(0x10_0022), r8 = BitVec::ofNat(0xFFFF_FFFF), r9 = BitVec::ofNat(0), rax = BitVec::ofNat(9) },
@@ -148,14 +149,25 @@ namespace Native {
                     two_parts(own, _, [Asm::movImm(Size::b32, Gpr::rdx, 0x80000)], [Asm::movImm(Size::b32, Gpr::rax, 257)], two.snd);
                 one_set(own, sound, v, la, Size::b32, Gpr::rdi, 0xFFFF_FF9C, folder, at_, two.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rdx, 0x80000, how, Refl(), more.fst, λ u => ((), Refl()), one_set(own, sound, _, _, Size::b32, Gpr::rax, 257, how with { rax = Bits::zext(64, BitVec::ofNat(257, n := 32)) }, Refl(), more.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl())))))
             },
-            LinuxCall::fetch => {
-                let two := two_parts(own, la, [LinuxCall::to_part], [Asm::movImm(Size::b32, Gpr::rax, 0)], there);
-                let to := v.gpr with { rsi = v.gpr.r9.add(v.gpr.r8).add(BitVec::ofNat(0)) };
-                let P := λ(w: View) => (w.gpr = to) × (w.mem = v.mem) × (w.kept = v.kept);
-                Eventually::then(line_does(own, sound, P, v, la, _, LinuxCall::to_part, Refl(), at_, two.fst, λ u => Does::bind(_, _, _, _, Does::scaled_offset(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0), v.gpr.r9, v.gpr.r8, _, _, Refl(), Refl(), ((), (Refl(), (Refl(), Refl())))))), λ w h => {
-                    let zero := λ(g: Gprs) => g with { rax = Bits::zext(64, BitVec::ofNat(0, n := 32)) };
-                    one_set(own, sound, w, _, Size::b32, Gpr::rax, 0, zero(w.gpr), h.snd, two.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), map_eq(zero, _, _, h.fst.fst), h.fst.snd.fst, h.fst.snd.snd)))
-                })
+            LinuxCall::fetch(what) => match what {
+                Linux::Contents::data => {
+                    let two := two_parts(own, la, [LinuxCall::to_part], [Asm::movImm(Size::b32, Gpr::rax, 0)], there);
+                    let to := v.gpr with { rsi = v.gpr.r9.add(v.gpr.r8).add(BitVec::ofNat(0)) };
+                    let P := λ(w: View) => (w.gpr = to) × (w.mem = v.mem) × (w.kept = v.kept);
+                    Eventually::then(line_does(own, sound, P, v, la, _, LinuxCall::to_part, Refl(), at_, two.fst, λ u => Does::bind(_, _, _, _, Does::scaled_offset(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0), v.gpr.r9, v.gpr.r8, _, _, Refl(), Refl(), ((), (Refl(), (Refl(), Refl())))))), λ w h => {
+                        let number := λ(g: Gprs) => g with { rax = Bits::zext(64, BitVec::ofNat(0, n := 32)) };
+                        one_set(own, sound, w, _, Size::b32, Gpr::rax, 0, number(w.gpr), h.snd, two.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), map_eq(number, _, _, h.fst.fst), h.fst.snd.fst, h.fst.snd.snd)))
+                    })
+                },
+                Linux::Contents::names => {
+                    let two := two_parts(own, la, [LinuxCall::to_part], [Asm::movImm(Size::b32, Gpr::rax, 217)], there);
+                    let to := v.gpr with { rsi = v.gpr.r9.add(v.gpr.r8).add(BitVec::ofNat(0)) };
+                    let P := λ(w: View) => (w.gpr = to) × (w.mem = v.mem) × (w.kept = v.kept);
+                    Eventually::then(line_does(own, sound, P, v, la, _, LinuxCall::to_part, Refl(), at_, two.fst, λ u => Does::bind(_, _, _, _, Does::scaled_offset(Gpr::r9, Gpr::r8, Scale::x1, BitVec::ofNat(0), v.gpr.r9, v.gpr.r8, _, _, Refl(), Refl(), ((), (Refl(), (Refl(), Refl())))))), λ w h => {
+                        let number := λ(g: Gprs) => g with { rax = Bits::zext(64, BitVec::ofNat(217, n := 32)) };
+                        one_set(own, sound, w, _, Size::b32, Gpr::rax, 217, number(w.gpr), h.snd, two.snd, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), map_eq(number, _, _, h.fst.fst), h.fst.snd.fst, h.fst.snd.snd)))
+                    })
+                },
             },
             LinuxCall::close =>
                 one_set(own, sound, v, la, Size::b32, Gpr::rax, 3, v.gpr with { rax = Bits::zext(64, BitVec::ofNat(3, n := 32)) }, at_, there, λ u => ((), Refl()), Eventually::now(_, AtCall::mk(Refl(), Refl(), Refl(), Refl()))),
@@ -245,6 +257,10 @@ namespace Native {
             LinuxCall::write(k) => match k {
                 Sink::output => Refl(),
                 Sink::errors => Refl(),
+            },
+            LinuxCall::fetch(what) => match what {
+                Linux::Contents::data => Refl(),
+                Linux::Contents::names => Refl(),
             },
             _ => Refl(),
         };
@@ -378,7 +394,7 @@ namespace Native {
         match c {
             LinuxCall::open => [0, 1, 2, 4, 8],
             LinuxCall::more => [0, 1, 2, 5, 6, 7, 8],
-            LinuxCall::fetch => [0, 1, 3, 4, 8],
+            LinuxCall::fetch(_) => [0, 1, 3, 4, 8],
             _ => [0, 1, 4, 8],
         }
     }
@@ -410,7 +426,7 @@ namespace Native {
                 (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
             LinuxCall::open =>
                 (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
-            LinuxCall::fetch =>
+            LinuxCall::fetch(what) =>
                 (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
             LinuxCall::close =>
                 (λ no => impossible_ft(no), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ no => impossible_ft(no), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), (λ _ => Refl(), ()))))))))))))))),
@@ -1082,18 +1098,19 @@ namespace Native {
 
     // The page is in r9 and r10, and stays there. The bytes go to `r9 + r8`, which is in rsi at the call.
     theorem fetch_facts(
-        { own: Rights }, f: Frame(own), A: Areas(own, f, changing(LinuxCall::fetch.summary().wrote)),
-        vs: Vals(LinuxCall::fetch.params()), regs: ℕ → Bits(64), o: World, x: View,
+        { own: Rights }, what: Linux::Contents, f: Frame(own),
+        A: Areas(own, f, changing(LinuxCall::fetch(what).summary().wrote)), vs: Vals(LinuxCall::fetch(what).params()),
+        regs: ℕ → Bits(64), o: World, x: View,
         reg: ∀ l < 15, reg_words(x.gpr)(l) = regs(l),
-        given: GivenInside(A, 0, LinuxCall::fetch.convention(), LinuxCall::fetch.params(), vs, entered(f, regs, Memory::mk(x.mem, o))),
+        given: GivenInside(A, 0, LinuxCall::fetch(what).convention(), LinuxCall::fetch(what).params(), vs, entered(f, regs, Memory::mk(x.mem, o))),
         large: 3 <= Bits::toNat(vs.snd.fst),
         room: vs.snd.snd.fst.toNat() + vs.snd.snd.snd.fst.toNat() <= vs.snd.snd.snd.snd.fst.len(),
-    ): CallFacts(own, f, LinuxCall::fetch, A, vs, x, o, Linux::Service::read, Lent::disk) {
+    ): CallFacts(own, f, LinuxCall::fetch(what), A, vs, x, o, Linux::Service::fetches(what), Lent::disk) {
         let xs := vs.snd.snd.snd.snd.fst;
         let n := xs.len();
         let at_ := vs.snd.snd.fst.toNat();
         let most := vs.snd.snd.snd.fst.toNat();
-        let r := LinuxCall::fetch.request()(vs);
+        let r := LinuxCall::fetch(what).request()(vs);
         let buf := given.snd.snd.snd.snd.fst;
         let page := x.gpr.r9;
         let part := page.add(BitVec::ofNat(at_));
@@ -1107,14 +1124,14 @@ namespace Native {
         have r9: x.gpr.r9 = regs(6) := reg(6, le_of_leb(_, _, Refl()));
         have r10: x.gpr.r10 = regs(7) := reg(7, le_of_leb(_, _, Refl()));
         have size: x.gpr.rdx.toNat() = most := map_eq(λ(x: Bits(64)) => x.toNat(), _, _, rdx);
-        have to: set_numbers(LinuxCall::fetch, x.gpr).rsi = part :=
+        have to: set_numbers(LinuxCall::fetch(what), x.gpr).rsi = part :=
             BitVec::add_zero(_).trans(map_eq(λ(x: Bits(64)) => page.add(x), _, _, r8.trans(BitVec::ofNat_toNat(vs.snd.snd.fst).symm)));
         have lies: Lies(Width::w8, x.mem, A.at_(first_own), page, xs) :=
             eq_subst_l(λ(p: Bits(64)) => Lies(Width::w8, x.mem, A.at_(first_own), p, xs), r9, buf.lies);
         have inside: Range::mk(part, most).Inside(Range::mk(page, n)) := Range::part(page, n, at_, most, room);
         have all_mine: own.Writes(Range::mk(page, n)) := room_of(f, _, _, _, xs, lies, A.writes(first_own, Refl()));
         have mine: own.Writes(Range::mk(part, most)) := λ a in_ => all_mine(a, inside(a, in_));
-        have laid: ((answer: Bits(64)) → (bytes: List<Byte>) → mem_after(Linux::Service::read, LinuxCall::fetch, x, answer, bytes) = Linux::overlay(x.mem, part, most, bytes)) :=
+        have laid: ((answer: Bits(64)) → (bytes: List<Byte>) → mem_after(Linux::Service::fetches(what), LinuxCall::fetch(what), x, answer, bytes) = Linux::overlay(x.mem, part, most, bytes)) :=
             λ _ bytes => cong_args(λ(p: Bits(64), n: ℕ) => Linux::overlay(x.mem, p, n, bytes), to, size);
         CallFacts::mk(
             λ w _ at_call here => {
@@ -1122,11 +1139,17 @@ namespace Native {
                 have size': w.gpr.rdx.toNat() = most :=
                     map_eq(λ(g: Gprs) => g.rdx.toNat(), _, _, at_call.gpr).trans(size);
                 let reading :=
-                    Linux::Reading(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), file = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr).trans(number_), size = size', mine = eq_subst_r(λ(p: Linear) => own.Writes(Range::mk(p, most)), rsi', mine));
+                    Linux::Fetching(here = here, number = map_eq(λ(g: Gprs) => g.rax, _, _, at_call.gpr), file = map_eq(λ(g: Gprs) => g.rdi, _, _, at_call.gpr).trans(number_), size = size', mine = eq_subst_r(λ(p: Linear) => own.Writes(Range::mk(p, most)), rsi', mine));
                 Asking::mk(reading.asks(), reading.is, Refl(), Refl())
             },
-            λ stand => stand.about(vs.snd.fst, large),
-            λ stand _ => Standing::same(Refl(), stand),
+            λ stand => match what {
+                Linux::Contents::data => stand.about(vs.snd.fst, large),
+                Linux::Contents::names => stand.about(vs.snd.fst, large),
+            },
+            λ stand _ => match what {
+                Linux::Contents::data => Standing::same(Refl(), stand),
+                Linux::Contents::names => Standing::same(Refl(), stand),
+            },
             λ is_ => false_elim(one_memory(Lent::disk, Lent::memory, is_, Refl(), Refl())),
             λ answer bytes a no _ => map_eq(λ(m: Bytewise) => m(a), _, _, laid(answer, bytes)).trans(overlay_outside(x.mem, part, most, bytes, a, λ in_ => no(first_own, Refl(), bytes_inside(Width::w8, _, _, _, xs, lies, a, eq_subst_l(λ(n: ℕ) => Range::mk(page, n).Has(a), as_bytes(n), inside(a, in_)))))),
             λ j no => neither(_, _, no).fst,
@@ -1155,11 +1178,12 @@ namespace Native {
 
     // The buffer comes back as it was.
     theorem fetch_refuses(
-        { own: Rights }, f: Frame(own), A: Areas(own, f, changing(LinuxCall::fetch.summary().wrote)),
-        vs: Vals(LinuxCall::fetch.params()), regs: ℕ → Bits(64), o: World, x: View,
+        { own: Rights }, what: Linux::Contents, f: Frame(own),
+        A: Areas(own, f, changing(LinuxCall::fetch(what).summary().wrote)), vs: Vals(LinuxCall::fetch(what).params()),
+        regs: ℕ → Bits(64), o: World, x: View,
         reg: ∀ l < 15, reg_words(x.gpr)(l) = regs(l),
-        given: GivenInside(A, 0, LinuxCall::fetch.convention(), LinuxCall::fetch.params(), vs, entered(f, regs, Memory::mk(x.mem, o))),
-    ): NotAsked(own, f, LinuxCall::fetch, A, vs, x, o, (Gpr::rdi, 3), vs.snd.fst) {
+        given: GivenInside(A, 0, LinuxCall::fetch(what).convention(), LinuxCall::fetch(what).params(), vs, entered(f, regs, Memory::mk(x.mem, o))),
+    ): NotAsked(own, f, LinuxCall::fetch(what), A, vs, x, o, (Gpr::rdi, 3), vs.snd.fst) {
         let xs := vs.snd.snd.snd.snd.fst;
         let buf := given.snd.snd.snd.snd.fst;
         have number_: x.gpr.rdi = vs.snd.fst :=
@@ -1322,8 +1346,12 @@ namespace Native {
                 call_serves(own, offers, LinuxCall::receive, start, all, words, base, there, vs, Linux::Service::read, Lent::input, λ f A regs o x reg given => receive_facts(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::open =>
                 serves_if_allowed(own, offers, LinuxCall::open, (Gpr::rdx, 4096), Refl(), Inr(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::open, Lent::disk, BitVec::ofNat(vs.snd.fst.len()), λ may f A regs o x reg given => open_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(4096, _, may)), λ f A regs o x reg given => open_refuses(f, A, vs, regs, o, x, reg, given)),
-            LinuxCall::fetch =>
-                serves_if_allowed(own, offers, LinuxCall::fetch, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::read, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => fetch_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may), le_of_leb(_, _, right)), λ f A regs o x reg given => fetch_refuses(f, A, vs, regs, o, x, reg, given)),
+            LinuxCall::fetch(what) => match what {
+                Linux::Contents::data =>
+                    serves_if_allowed(own, offers, LinuxCall::fetch(Linux::Contents::data), (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::fetches(Linux::Contents::data), Lent::disk, vs.snd.fst, λ may f A regs o x reg given => fetch_facts(Linux::Contents::data, f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may), le_of_leb(_, _, right)), λ f A regs o x reg given => fetch_refuses(Linux::Contents::data, f, A, vs, regs, o, x, reg, given)),
+                Linux::Contents::names =>
+                    serves_if_allowed(own, offers, LinuxCall::fetch(Linux::Contents::names), (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::fetches(Linux::Contents::names), Lent::disk, vs.snd.fst, λ may f A regs o x reg given => fetch_facts(Linux::Contents::names, f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may), le_of_leb(_, _, right)), λ f A regs o x reg given => fetch_refuses(Linux::Contents::names, f, A, vs, regs, o, x, reg, given)),
+            },
             LinuxCall::close =>
                 serves_if_allowed(own, offers, LinuxCall::close, (Gpr::rdi, 3), Refl(), Inl(Refl()), Refl(), Refl(), start, all, words, base, there, vs, Linux::Service::close, Lent::disk, vs.snd.fst, λ may f A regs o x reg given => close_facts(f, A, vs, regs, o, x, reg, given, le_of_leb(3, _, may)), λ f A regs o x reg given => close_refuses(f, A, vs, regs, o, x, reg, given)),
             LinuxCall::more =>

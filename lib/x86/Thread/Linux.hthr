@@ -101,6 +101,8 @@ namespace Linux {
             Service(number = 9, looks = [], fills = Fills::fresh(Gpr::rdi, Gpr::rsi), returns = true),
             // fsync(file)
             Service(number = 74, looks = [], fills = Fills::nothing, returns = true),
+            // getdents64(folder, start, size)
+            Service(number = 217, looks = [], fills = Fills::counted(Gpr::rsi, Gpr::rdx), returns = true),
             // clock_gettime(clock, start)
             Service(number = 228, looks = [], fills = Fills::some(Gpr::rsi, 16), returns = true),
             // exit_group(status)
@@ -112,6 +114,14 @@ namespace Linux {
             // renameat(folder, name, folder, name)
             Service(number = 264, looks = [Look::name(Gpr::rsi), Look::name(Gpr::r10)], fills = Fills::nothing, returns = true),
         ]
+    }
+
+    // The number of the call for what comes out of a file, and of the one for a folder.
+    fn Contents::number(what: Contents) → ℕ {
+        match what {
+            data => 0,
+            names => 217,
+        }
     }
 
     fn find(number: Bits(64), services: List<Service>) → Option<Service> {
@@ -196,6 +206,8 @@ namespace Linux {
             Request::open(first_text(texts))
         } else if beq(number, bv(3, 64)) {
             Request::close(rdi)
+        } else if beq(number, bv(217, 64)) {
+            Request::names(rdi, rdx.toNat())
         } else if beq(number, bv(228, 64)) {
             Request::time(rdi)
         } else if beq(number, bv(231, 64)) {
