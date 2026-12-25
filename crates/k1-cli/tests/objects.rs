@@ -346,6 +346,9 @@ fn the_report_has_three_forms() {
     assert!(row.contains(&format!("`(hi - lo) / 2` is `(hi - lo) >> 1` (line {})", line("(hi - lo) / 2").split(':').nth(1).unwrap())) && row.ends_with("2 tests"), "{short}");
     assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 2 cycles in each round\n"), "{short}");
 
+    // By what costs the compiler chooses.
+    assert!(short.ends_with("costs of each thing: golden_cove, the usual profile. No choice rests on them yet\n"), "{short}");
+
     // Nothing but JSON, with the same lines.
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
     let of = |name: &str| json.as_array().unwrap().iter().find(|f| f["function"].as_str().unwrap().ends_with(name)).unwrap();

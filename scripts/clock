@@ -329,8 +329,11 @@ def here():
     for name in [own, *(["zen3"] if amd else []), "golden_cove"]:
         for more in [], ["--small", "--versions", "heather,gcc"]:
             said += say(f"The {'small ' if more else ''}model with {name if isinstance(name, str) else 'the measured profile'}" + (", about ten minutes" if name is own and not more else ""), sys.executable, __file__, "--processor", name, *more)
+    # The first of the small model is the one with the measured profile.
+    off = re.findall(r"off by a factor of ([\d.]+)", said)[1]
+    said += f"\nWith the measured profile the small model is off by {float(off) - 1:.0%} here: `off = {round(100 * float(off)) - 100}` in the profile\n"
     out.write_text(said)
-    print(f"wrote {out.relative_to(ROOT)}")
+    print(said.splitlines()[-1] + f"\nwrote {out.relative_to(ROOT)}")
 
 
 def encode(check):
