@@ -1893,7 +1893,7 @@ fn main(out: &mut impl Write) → Result<Unit, Error> {
     at.beside(&["build", "many.hthr"]);
     let out = Command::new(at.0.join("many")).output().unwrap();
     assert_eq!((out.status.code(), out.stdout), (Some(0), b"Hello!\n".repeat(3000)));
-    at.write("roses", &"a rose is a rose\n".repeat(700));
+    at.write("roses", &"a rose is a rose\n".repeat(9000));
     let marks = |to: Stdio| {
         let mut run = Command::new(at.0.join("marks"));
         run.arg0("marks").args(["one", "", "two"]).stdin(fs::File::open(at.0.join("roses")).unwrap()).stdout(to).stderr(Stdio::piped());
@@ -1903,7 +1903,7 @@ fn main(out: &mut impl Write) → Result<Unit, Error> {
     here.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
     let mut child = marks(OwnedFd::from(there).into()).spawn().unwrap();
     let text = fs::read(at.0.join("roses")).unwrap();
-    let whole = [text.chunks(4096).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n11900 bytes\n".to_vec()].concat();
+    let whole = [text.chunks(1 << 16).flat_map(|piece| [piece, b"|"].concat()).collect(), b"one\n\ntwo\n153000 bytes\n".to_vec()].concat();
     let mut sent: Vec<Vec<u8>> = Vec::new();
     while sent.concat().len() < whole.len() {
         let mut message = vec![0; 2 * 4096];
@@ -1946,10 +1946,13 @@ fn a_program_finds_the_lines_with_a_word() {
     // The last line needs no newline, and each line has the empty word.
     assert_eq!(found("rose", "is\na rose"), (0, "a rose".into(), String::new()));
     assert_eq!(found("", "\n\nis"), (0, "\n\nis".into(), String::new()));
-    // A line may be as long as a page, and no longer.
-    let (full, more) = (format!("{}rose\n", "-".repeat(4091)), format!("rose\n{}rose\n", "-".repeat(4092)));
-    assert_eq!(found("rose", &full), (0, full.clone(), String::new()));
-    assert_eq!(found("rose", &more), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
+    // A line may have 16 MiB with its newline, and no more. It is read in many parts.
+    let line = |size: usize| format!("rose\n{}rose\n", "-".repeat(size - 5));
+    for size in [4096, 4097, (1 << 16) + 1, 1 << 24] {
+        let (status, lines, said) = found("rose", &line(size));
+        assert!(status == 0 && lines == line(size) && said.is_empty(), "{size}: {status} {said}");
+    }
+    assert_eq!(found("rose", &line((1 << 24) + 1)), (2, "rose\n".into(), "hgrep: text: line too long\n".into()));
     assert_eq!(hgrep(&["rose", "lilies"], Stdio::piped()), (2, String::new(), "hgrep: lilies: no such file\n".into()));
     assert_eq!(hgrep(&["rose"], Stdio::piped()), (2, String::new(), "usage: hgrep WORD FILE\n".into()));
     at.write("text", "a rose\n");

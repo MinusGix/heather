@@ -180,7 +180,10 @@ fn Filling::Loses(from: Filling, got: Result<Text, Error> × Filling) → Sort {
     }
 }
 
-theorem Filling::adds(all, used, n: u64, room: used < all, fits: n <= all - used): (used + n).toNat() = used.toNat() + n.toNat() { by omega }
+theorem Filling::adds(all, used, n: u64, room: used < all, fits: n <= Filling::at_once(all - used)): (used + n).toNat() = used.toNat() + n.toNat() {
+    have part := Filling::at_once_fits(all - used);
+    by omega
+}
 
 // `a` is what Linux answers this time.
 theorem Filling::one_call(raw, later: LinuxDisk, number: u64, page: Text, used, most: u64, a: Linux::Reply, sent: Linux::sent(raw.thing.answers) = Linux::sends(a, Linux::sent(later.thing.answers)), room: used.toNat() + most.toNat() <= page.len(), sum: ∀ n: u64, n <= most → (used + n).toNat() = used.toNat() + n.toNat()): {
@@ -244,7 +247,7 @@ theorem Filling::keeps(file: Filling): Insist(Filling::Loses, file, Filling::rec
     if room: file.used < all {
         rw(LinuxDisk::read_into);
         if there: 3 <= file.number.toNat() {
-            let most := all - file.used;
+            let most := Filling::at_once(all - file.used);
             let asked := Thing::ask(file.raw.thing, Linux::Request::read(file.number, most.toNat()));
             Filling::one_call(file.raw, LinuxDisk { thing: asked.snd }, file.number, file.page, file.used, most, asked.fst, Linux::sent_by_one(file.raw.thing, _), Filling::has_room(file.page, file.used, room), λ n fits => Filling::adds(all, file.used, n, room, fits))
         } else { λ _ => () }
