@@ -233,7 +233,16 @@ fn signs() -> Signs {
     let mut sources = Vec::new();
     files_in("lib/std", |path| path.ends_with(".hthr"), &mut sources);
     let mut signs = Signs::new();
-    for line in sources.iter().flat_map(|path| read(path).lines().map(str::to_owned).collect::<Vec<_>>()) {
+    // A parameter can be written `op as ⋄: A → A → A` too, on a line of its own, and is no operation of a class.
+    let in_classes = |text: String| {
+        let mut end = None;
+        text.lines().filter(|line| {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            if line.trim_start().starts_with("class ") { end = Some(format!("{indent}}}")) } else if end.as_deref() == Some(line) { end = None }
+            end.is_some()
+        }).map(str::to_owned).collect::<Vec<_>>()
+    };
+    for line in sources.iter().flat_map(|path| in_classes(read(path))) {
         let Some((name, rest)) = line.trim().split_once(" as ") else { continue };
         let Some((sign, ty)) = rest.split_once(": ") else { continue };
         let arguments = ty.matches('→').count();
