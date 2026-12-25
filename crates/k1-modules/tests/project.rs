@@ -1493,7 +1493,7 @@ fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
             let xs = Cons(units(), Nil);
-            Pair::swap(Pair::mk(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
+            Pair::swap(Pair::mk(default_selected(), Cons(same(xs.len(), 1), Nil).get(0)))
         }
         theorem combined_ok(): combined().fst == Some(true) = Refl();")
 }
@@ -1772,8 +1772,8 @@ fn measured_functions_keep_their_parameters() {
 #[test]
 fn unnamed_needs_are_loaded() {
     let facts = "import std::num; import std::data::list::list;
-        struct Row<A>(n: Nat) { items: List<A>, size: len(items) = n }
-        theorem Row::has_size<A>({ n: Nat }, r: Row<A>(n)): len(r.items) = n { r.size }
+        struct Row<A>(n: Nat) { items: List<A>, size: items.len() = n }
+        theorem Row::has_size<A>({ n: Nat }, r: Row<A>(n)): r.items.len() = n { r.size }
         register omega Row::has_size;";
     let loops = "import std::core; import std::num;
         fn up({ n: Nat }, f: Nat → Bool, least: n = n) → Nat {
@@ -1783,7 +1783,7 @@ fn unnamed_needs_are_loaded() {
         }";
     let cache = Cache::new();
     for (base, text, app) in [
-        ("facts", facts, "import self::facts; import std::num; theorem below({ n: Nat }, r: Row<Nat>(n), i: Nat, h: i < n): i < len(r.items) { by omega }"),
+        ("facts", facts, "import self::facts; import std::num; theorem below({ n: Nat }, r: Row<Nat>(n), i: Nat, h: i < n): i < r.items.len() { by omega }"),
         ("loops", loops, "import self::loops; fn high(n: Nat, f: Nat → Bool) → Nat { up(f, Refl(n)) }"),
     ] {
         std_project(&cache, base, text);

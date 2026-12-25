@@ -274,7 +274,7 @@ fn is_digit(c: u8) → Bool { c - b'0' < 10 }
 fn product(x, y: u32) → u32 { x * y }
 fn both(x, y: u64) → Pair<u64, u64> { (x + y, x - y) }
 fn next(x: u8, up: Bool) → Option<u8> { if up { Some(x + 1) } else { None } }
-fn at(xs: List<u64>, i: u64, h: i.toNat() < len(xs)) → u64 { xs[i] }
+fn at(xs: List<u64>, i: u64, h: i.toNat() < xs.len()) → u64 { xs[i] }
 fn known(xs: List<u64>, h: xs == [1]) → u64 { 1 }
 fn same(xs: List<u16>) → List<u16> { xs }
 fn seven() → u64 { 7 }
@@ -319,7 +319,7 @@ fn of_known(k: Known) → u64 { 1 }
         (&["more::many", "1", "2", "3", "4"], "cannot run more::many: its arguments take 7 registers, and there are 6"),
         (&["main::smu", "1"], "Did you mean `main::sum`?"),
         (&["main::total", "1"], "Use a loop"),
-        (&["more::at", "1,2", "2"], "more::at stopped, because `h: i.toNat() < len(xs)` does not hold for these arguments."),
+        (&["more::at", "1,2", "2"], "more::at stopped, because `h: i.toNat() < xs.len()` does not hold for these arguments."),
         (&["more::next_digit", "10"], "more::next_digit stopped, because `d: Digit` does not hold for these arguments."),
         (&["more::of_known", "1"], "more::of_known takes `k: Known`, and the code can't test whether the arguments make one: the field `one`: "),
         (&["more::known", "1,2"], "more::known needs a proof, `h: xs == [1]`. The command line has no way to give one, and the code can't test it."),

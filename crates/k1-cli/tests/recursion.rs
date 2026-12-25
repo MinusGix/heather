@@ -28,7 +28,7 @@ fn recursion_that_may_not_end_is_refused() {
         ("fn f(n, m: ℕ) → ℕ { if n < m { f(n + 1, m + 1) } else { 0 } }",
             &format!("`f` {NOT_SHOWN} None of these gets smaller at each call: `n`, `m`, ")),
         ("fn f(xs: List<ℕ>) → ℕ { Succ(match xs { Nil => 0, Cons(x, r) => f(Cons(0, r)) }) }",
-            &format!("`f` {NOT_SHOWN} `len(xs)` doesn't get smaller at each call")),
+            &format!("`f` {NOT_SHOWN} `xs.len()` doesn't get smaller at each call")),
         // Without a call there is nothing to look for.
         ("fn f(n: ℕ) → ℕ { let g := f; 3 }",
             &format!(":2:27: error: `f` {NOT_SHOWN} It does if each call is on a part of a parameter")),
@@ -41,7 +41,7 @@ fn recursion_that_may_not_end_is_refused() {
         ("theorem t(n: ℕ): n = n decreases n { t(n) }",
             "decreases proof failed for `t`: omega: counterexample to n < n [n = 0]\n"),
         // The other values keep what is known about the ones that are matched.
-        ("fn f(xs, ys: List<ℕ>) → ℕ decreases len(xs) { match (xs, ys) { (Cons(_, _), Cons(_, r)) => f(xs, ys), _ => 0 } }",
+        ("fn f(xs, ys: List<ℕ>) → ℕ decreases xs.len() { match (xs, ys) { (Cons(_, _), Cons(_, r)) => f(xs, ys), _ => 0 } }",
             "decreases proof failed for `f`: omega: counterexample to"),
         // Errors in the body are told once, though it is read once per constructor.
         ("fn f(n: ℕ) → ℕ { let z := 1; match n { 0 => 0, 0 => 1, k + 1 => f(k) } }",

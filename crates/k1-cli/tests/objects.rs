@@ -200,7 +200,7 @@ fn taken(x: &mut u64, y: u8) → u8 {
     x := x + 1;
     y
 }
-fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u16> {
+fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len()) → List<u16> {
     let mut out = Buffer::mk(to, room);
     for i in n {
         out[i] := from[i];
@@ -210,7 +210,7 @@ fn copied(from, to: List<u16>, n: u64, room: n.toNat() <= len(to), fits: n.toNat
 fn odds → List<u16> { [1, 3, 5, 7, 65535] }
 fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
 fn the_odds(n: u64) → List<u16> { odds() }
-fn odd_or(xs: List<u16>, some: 5 <= len(xs), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
+fn odd_or(xs: List<u16>, some: 5 <= xs.len(), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
 fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
 // Each constant takes another way: a word as its factor, one of 65 bits, and a shift first.
 fn tenth(x: u64) → u64 { x / 10 }
@@ -380,7 +380,7 @@ fn hash(xs: List<u32>) → u32 { let mut h = 0; for x in xs { h := (h ⊕ x) * 1
     let thirds = why("thirds").unwrap();
     assert!(thirds.starts_with("    `Native::count_in_lanes` could read `Loop::count(") && thirds.contains("`read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once"), "{thirds}");
     let hash = why("hash").unwrap();
-    assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, len(arg1), |n, x, h| (x ⊕ arg1[n]) * 16777619)`"), "{hash}");
+    assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, arg1.len(), |n, x, h| (x ⊕ arg1[n]) * 16777619)`"), "{hash}");
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
     let counts: Vec<_> = json.as_array().unwrap().iter().map(|f| f["one_by_one"].as_array().unwrap().len()).collect();
     assert_eq!(counts, [0, 1, 1]);
@@ -393,7 +393,7 @@ fn the_header_fits_the_code() {
     let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth", "seventh", "fourteenth", "after_seconds", "by_the_largest"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
-    for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
+    for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= to.len()\n",
         " *   - to has no byte in common with from\n * Assumed", "  - to points to to_length items that can be read and written, or to_length is 0\n", "const uint16_t *from", "x is passed by value"] {
         assert!(header.contains(part), "{part}\n{header}");
     }
@@ -415,26 +415,26 @@ const TESTED: &str = "import std::data::list::buffer;
 fn even(n: u64) → Bool { n % 2 == 0 }
 fn even::native → Native(even) { by read }
 register native even::native;
-fn joined(xs: List<u8>, ys: List<u32>, i, j: u64, a: i.toNat() < len(xs), b: j.toNat() < len(ys)) → u64 { xs[i].resize(64) * 1000 + ys[j].resize(64) }
+fn joined(xs: List<u8>, ys: List<u32>, i, j: u64, a: i.toNat() < xs.len(), b: j.toNat() < ys.len()) → u64 { xs[i].resize(64) * 1000 + ys[j].resize(64) }
 fn halved(n: u64, h: even(n) == true) → u64 { if even(n / 2) { n / 2 } else { n / 2 + 1 } }
 fn fibonacci(n, one: u64, h: one == 1) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1, one, h) + fibonacci(n - 2, one, h) } }
-fn filled(xs: List<u8>, n: u64, c: u8, room: n.toNat() <= len(xs)) → List<u8> {
+fn filled(xs: List<u8>, n: u64, c: u8, room: n.toNat() <= xs.len()) → List<u8> {
     let mut out = Buffer::mk(xs, room);
     for i in n { out[i] := c; }
     out.items
 }
-fn widened(to: List<u32>, xs: List<u8>, ys: List<u16>, a: 3 <= len(to), b: 3 <= len(xs), c: 3 <= len(ys)) → List<u32> {
+fn widened(to: List<u32>, xs: List<u8>, ys: List<u16>, a: 3 <= to.len(), b: 3 <= xs.len(), c: 3 <= ys.len()) → List<u32> {
     let mut out = Buffer::mk(to, a);
     out[0] := xs[0].resize(32) + ys[0].resize(32);
     out[2] := xs[2].resize(32) + ys[2].resize(32);
     out.items
 }
-fn copied(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u32> {
+fn copied(to, from: List<u32>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len()) → List<u32> {
     let mut out = Buffer::mk(to, room);
     for i in n { out[i] := from[i]; }
     out.items
 }
-fn doubled(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u32> {
+fn doubled(to, from: List<u32>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len()) → List<u32> {
     let mut out = Buffer::mk(to, room);
     for i in n { out[i] := from[i] + from[i]; }
     out.items
@@ -442,8 +442,8 @@ fn doubled(to, from: List<u32>, n: u64, room: n.toNat() <= len(to), fits: n.toNa
 struct Digit { value: u64, small: value < 10 }
 fn digit(d: Digit, low: d.value < 5) → u64 { d.value }
 fn listed(xs: List<u8>, h: xs == [1, 2]) → u64 { 7 }
-struct Rows<m: Nat, n: Nat, K> { items: List<K>, full: len(items) == m * n }
-fn entry(R: Rows<2, 3, u32>, i: u64, inside: i.toNat() < len(R.items)) → u32 { R.items[i] }
+struct Rows<m: Nat, n: Nat, K> { items: List<K>, full: items.len() == m * n }
+fn entry(R: Rows<2, 3, u32>, i: u64, inside: i.toNat() < R.items.len()) → u32 { R.items[i] }
 struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }
 fn known(k: Known) → u64 { k.value }
 ";
@@ -526,9 +526,9 @@ fn preconditions_are_tested_before_anything_else() {
     at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
     let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "doubled", "digit", "listed", "entry", "known"].map(|name| ["--export", name]).concat();
     let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
-    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: what is passed for d is of type Digit; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2] (not tested: `read` can't make code for `xs`",
-        "c: 3 <= len(ys); to has no byte in common with xs or ys\n",
-        "\n  entry: what is passed for R is of type Rows<2, 3, u32>; inside: i.toNat() < len(R.items)\n",
+    for part in ["\n  joined: a: i.toNat() < xs.len(); b: j.toNat() < ys.len()\n", "\n  digit: what is passed for d is of type Digit; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2] (not tested: `read` can't make code for `xs`",
+        "c: 3 <= ys.len(); to has no byte in common with xs or ys\n",
+        "\n  entry: what is passed for R is of type Rows<2, 3, u32>; inside: i.toNat() < R.items.len()\n",
         // One proof of two isn't enough, and the output names the other.
         "; what is passed for k is of type Known (not tested: the field `all`: this proposition has no `Decide` instance"] {
         assert!(said.contains(part), "{part}\n{said}");
@@ -882,10 +882,10 @@ register native turned::native;
 
 // Four buffers, so the last one and more are on the stack. The tests of the preconditions
 // find them there.
-fn four(a, b, c, d: List<u8>, i: u64, ha: i.toNat() < len(a), hb: i.toNat() < len(b), hc: i.toNat() < len(c), hd: i.toNat() < len(d)) → u8 { a[i] + b[i] * 2 + c[i] * 4 + d[i] * 8 }
+fn four(a, b, c, d: List<u8>, i: u64, ha: i.toNat() < a.len(), hb: i.toNat() < b.len(), hc: i.toNat() < c.len(), hd: i.toNat() < d.len()) → u8 { a[i] + b[i] * 2 + c[i] * 4 + d[i] * 8 }
 
 // A buffer on the stack that changes, a test of the others against it, and a number after it.
-fn added(a, b, c, to: List<u16>, n: u64, room: n.toNat() <= len(to), fa: n.toNat() <= len(a), fb: n.toNat() <= len(b), fc: n.toNat() <= len(c)) → List<u16> {
+fn added(a, b, c, to: List<u16>, n: u64, room: n.toNat() <= to.len(), fa: n.toNat() <= a.len(), fb: n.toNat() <= b.len(), fc: n.toNat() <= c.len()) → List<u16> {
     let mut out = Buffer::mk(to, room);
     for i in n { out[i] := a[i] + b[i] + c[i]; }
     out.items
@@ -981,7 +981,7 @@ struct Five { a: List<u8>, b: List<u8>, c: List<u8>, d: List<u8>, e: List<u8> }
 fn moved(a, b, c, d, e: List<u8>) → Five { Five::mk(e, c, a, b, d) }
 fn moved::native → Native(moved) { by read }
 register native moved::native;
-fn read_moved(a, b, c, d, e: List<u8>, i: u64, ha: i.toNat() < len(a), hb: i.toNat() < len(b), hc: i.toNat() < len(c), hd: i.toNat() < len(d), he: i.toNat() < len(e)) → u8 {
+fn read_moved(a, b, c, d, e: List<u8>, i: u64, ha: i.toNat() < a.len(), hb: i.toNat() < b.len(), hc: i.toNat() < c.len(), hd: i.toNat() < d.len(), he: i.toNat() < e.len()) → u8 {
     let m := moved(a, b, c, d, e);
     let n := moved(m.a, m.b, m.c, m.d, m.e);
     n.a[i] + 2 * n.b[i] + 4 * n.c[i] + 8 * n.d[i] + 16 * n.e[i]
@@ -1037,7 +1037,7 @@ fn twice(to, from: List<u8>, a, b: u8) → List<u8> {
     let first := copy_over(to, small());
     let c := a * b;
     let mut out := copy_over(first, from);
-    if h: 0 < len(out) { out[0] := out[0] + c + a; }
+    if h: 0 < out.len() { out[0] := out[0] + c + a; }
     out
 }
 ";
@@ -1090,12 +1090,12 @@ const CHOSEN: &str = r#"
 fn pick(xs, ys: List<u8>, n: u64) → List<u8> { if n == 0 { ys } else { xs } }
 fn first_of(xs, ys: List<u8>, n: u64) → u8 {
     let zs := if n == 0 { ys } else { xs };
-    if h: 0 < len(zs) { zs[0] } else { 0 }
+    if h: 0 < zs.len() { zs[0] } else { 0 }
 }
 fn down(xs: List<u64>, n: u64) → List<u64> decreases n.toNat() {
     if n == 0 { xs } else {
         let mut ys := xs;
-        if h: 0 < len(ys) { ys[0] := ys[0] * 3 + n; }
+        if h: 0 < ys.len() { ys[0] := ys[0] * 3 + n; }
         down(ys, n - 1)
     }
 }
@@ -1155,7 +1155,7 @@ fn f(xs: List<u32>, key: u32) → u64 { lower_bound(xs, key) }
     let words = r#"
 import std::word;
 fn f(xs: List<u32>, key: u32) → u64 {
-    let n: u64 := BitVec::ofNat(len(xs));
+    let n: u64 := BitVec::ofNat(xs.len());
     let mut lo := 0;
     let mut hi := n;
     while lo < hi && hi <= n {
@@ -1171,9 +1171,9 @@ fn f(xs: List<u32>, key: u32) → u64 {
 /// The compiler has rules about `n < 2 ^ 64`, and has to see that `Fits<u64>(n)` is that.
 #[test]
 fn a_limit_is_tested_the_same_with_and_without_its_name() {
-    let program = |list: &str, byte: &str| format!("import std::word;\nfn f(xs: List<u32>, x: u64, a: {list}, b: {byte}) → u64 {{ BitVec::ofNat(len(xs)) + x }}\n");
-    let named = program("Fits<u64>(len(xs))", "Fits<u8>(x.toNat())");
-    let written = program("len(xs) < 2 ^ 64", "x.toNat() < 2 ^ 8");
+    let program = |list: &str, byte: &str| format!("import std::word;\nfn f(xs: List<u32>, x: u64, a: {list}, b: {byte}) → u64 {{ BitVec::ofNat(xs.len()) + x }}\n");
+    let named = program("Fits<u64>(xs.len())", "Fits<u8>(x.toNat())");
+    let written = program("xs.len() < 2 ^ 64", "x.toNat() < 2 ^ 8");
     assert!(object_of("named-limit", &named) == object_of("written-limit", &written), "`Fits` has another test than the limit written out");
 }
 
@@ -1201,7 +1201,7 @@ fn buffers_and_tables_that_are_chosen_when_the_program_runs() {
 const REFUSED: &[(&str, &str)] = &[
     ("fn small → List<u16> { [5, 6, 65535] }\nfn f(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}", "it writes to a table of constants"),
     ("fn small → List<u16> { [5, 6, 65535] }\nfn at(x: u16, i: u64, h: i.toNat() < 3) → u16 {\n    let mut ys = small();\n    ys[1] := x;\n    ys[i]\n}\nfn at::native → Native(at) { by read }\nregister native at::native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(7, x, h) + 1 }", "it calls a function without machine code: it writes to a table of constants"),
-    ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < len(zs) { zs[0] := 7; }\n    let a := if h: 0 < len(xs) { xs[0] } else { 0 };\n    if h: 0 < len(zs) { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
+    ("fn f(xs, ys: List<u8>, n: u64) → u8 {\n    let mut zs := if n == 0 { ys } else { xs };\n    if h: 0 < zs.len() { zs[0] := 7; }\n    let a := if h: 0 < xs.len() { xs[0] } else { 0 };\n    if h: 0 < zs.len() { a + zs[0] } else { a }\n}", "it needs a buffer as it was before it changed"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
     ("import std::memory::slots;\nimport native::slots;\nfn f(x: u64) → u64 {\n    let mut s := Slots::new<u64, 4>();\n    s[0] := x;\n    s.get(0, by ground())\n}", "it takes blocks of memory, as `Slots::new` does. A program with a `main` gets memory from Linux for them, and an object file has none"),
@@ -1277,10 +1277,10 @@ import std::world::output;
 fn main(out: &mut Output, errors: &mut Errors) → u8 {
     let t := b"Hello\n";
     let n := errors.call(t);
-    let _ := errors.call(drop(t, (n - 3).toNat()));
-    let _ := errors.call(take(drop(t, (n - 5).toNat()), (n - 5).toNat()));
-    let _ := errors.call(drop(t, (n + 1).toNat()));
-    let _ := errors.call(take(t, (n + 1).toNat()));
+    let _ := errors.call(t.drop((n - 3).toNat()));
+    let _ := errors.call(t.drop((n - 5).toNat()).take((n - 5).toNat()));
+    let _ := errors.call(t.drop((n + 1).toNat()));
+    let _ := errors.call(t.take((n + 1).toNat()));
     match File::send_all(&mut out, b"TEXT") {
         Ok(_) => 0,
         Err(why) => BitVec::resize(why.number, 8),
@@ -1381,7 +1381,7 @@ fn main(args: List<Text>, input: &mut Input<File<StandardInput>>, memory: &mut G
     let mut n: u64 := 0;
     let mut enough := true;
     for a in args {
-        if enough { enough := all.push(&mut memory, BitVec::ofNat(len(a))); }
+        if enough { enough := all.push(&mut memory, BitVec::ofNat(a.len())); }
     }
     keep_all(&mut all, &mut n, &mut memory, &mut enough, &mut input)?;
     if enough {
@@ -1709,7 +1709,7 @@ import std::world::write;
 fn main<R: Read, O: Write, E: Write>(errors: &mut E, input: &mut R, args: List<Text>, out: &mut O) → u8 {{
     for a in args {{ let _ := errors.write(a); }}
     let _ := copy(&mut input, &mut out);
-    BitVec::ofNat(len(args))
+    BitVec::ofNat(args.len())
 }}
 "));
     at.beside(&["build", "all.hthr"]);
@@ -1734,7 +1734,7 @@ fn a_program_says_what_went_wrong() {
     // The number of an error can be any word, and it is written without zeros in front. Here `main` has a status and `errors` too.
     at.write("numbers.hthr", &format!("{imports}fn main(args: List<Text>, errors: &mut Errors) → Result<u8, Error> {{
     let mut n: u64 := 0;
-    for a in args {{ n := n * 10 + (BitVec::ofNat(len(a)): u64); }}
+    for a in args {{ n := n * 10 + (BitVec::ofNat(a.len()): u64); }}
     if n = 7 {{ Ok(7) }} else {{ Err(Error {{ number: n - 1 }}) }}
 }}\n"));
     at.beside(&["build", "numbers.hthr"]);
