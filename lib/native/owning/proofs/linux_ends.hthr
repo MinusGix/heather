@@ -1,30 +1,52 @@
 // What the start of a program with the memory from Linux does, on lists of values. So it is for any things that `main` is lent.
 import self::start_ends;
 import native::owning::growing_code;
+import native::machine::main::{ Native::lent_types };
 
 namespace Native {
     namespace Owning {
         namespace InHeap {
-            // Where the memory is among the things that the program starts with, where all else is, which `main` gets, and how many values
-            // that is. The arguments of the command line are two of them, and come first. `k` is the number of things.
-            fn memory_at(args: Bool) → ℕ {
-                match args {
-                    true => 2,
-                    false => 0,
+            // # Where everything is
+            // What a program starts with: `front` comes first, such as a page for its input or the arguments of the command line. Then come
+            // the things that it is lent, and of these the memory is the first one. `main` gets all of it but the memory. `f` is how many
+            // values `front` has, and `k` the number of things.
+            fn others_at(f, k: ℕ) → List<ℕ> { append(Outline::from_on(0, f), Outline::from_on(f + 1, k)) }
+
+            fn count_at(f, k: ℕ) → ℕ { f + 1 + k }
+
+            // The types of all that `main` gets.
+            fn with_front(front: List<Ty>, ks: List<Lent>) → List<Ty> { append(front, lent_types(ks)) }
+
+            // In front there is no thing and no block.
+            struct Bare(front: List<Ty>) {
+                things: things_of(front) = Nil,
+                blocks: some_block(front) = false
+            }
+
+            theorem things_behind(us, vs: List<Ty>): things_of(append(us, vs)) = append(things_of(us), things_of(vs)) {
+                match us {
+                    Nil => Refl(),
+                    Cons(u, _) with (ih) => match u {
+                        thing(k) => mapped(λ(ks: List<Lent>) => Cons(k, ks), ih),
+                        _ => ih,
+                    }
                 }
             }
 
-            fn others_at(args: Bool, k: ℕ) → List<ℕ> {
-                match args {
-                    true => Cons(0, Cons(1, Outline::from_on(3, k))),
-                    false => Outline::from_on(1, k),
+            theorem blocks_behind(us, vs: List<Ty>, none: some_block(vs) = false): some_block(us) = false → some_block(append(us, vs)) = false {
+                match us {
+                    Nil => λ _ => none,
+                    Cons(u, _) with (ih) => λ no => {
+                        let b := both_false(_, _, no);
+                        (mapped(λ(b: Bool) => Bool::or(is_block(u), b), ih(b.snd))).trans(mapped(λ(b: Bool) => Bool::or(b, false), b.fst))
+                    }
                 }
             }
 
-            fn count_at(args: Bool, k: ℕ) → ℕ {
-                match args {
-                    true => 3 + k,
-                    false => 1 + k,
+            theorem listed_joined(us, ps: List<Ty>, w: Vals(ps)): ∀ v: Vals(us), listed(append(us, ps))(joined(us, ps)(v, w)) = append(listed(us)(v), listed(ps)(w)) {
+                match us {
+                    Nil => λ _ => Refl(),
+                    Cons(u, _) with (ih) => λ v => mapped(λ(vs: List<Value>) => Cons(Value::mk(u, v.fst), vs), ih(v.snd)),
                 }
             }
 
