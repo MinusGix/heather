@@ -207,6 +207,8 @@ impl Elab<'_, '_> {
         };
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
+        // A `main` is read with all that it calls, in one piece. `cat` takes 10 million steps.
+        self.a.levels.raise(2 * crate::GAS as usize);
         let goal = self.a.zonk(goal)?;
         let (native, guard, args) = {
             let mut t = Terms::new(self, d)?;
@@ -379,7 +381,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn literal(&mut self, n: Local) -> Result<Option<u64>> {
         // The length of a table can take millions of steps. The kernel is fast, and it
         // works out both sides of a product before it gives an answer.
-        if matches!(self.t.el.a.get(n), N::App(..) | N::Global(..)) && self.t.el.a.is_closed(n)
+        if matches!(self.t.el.a.get(n), N::App(..) | N::Global(..) | N::Succ(..)) && self.t.el.a.is_closed(n)
             && let Some(times) = self.t.el.state().omega.as_ref().map(|laws| laws.mul)
         {
             let (times, one) = (self.t.global_id(times)?, self.t.put(N::Lit(1))?);
