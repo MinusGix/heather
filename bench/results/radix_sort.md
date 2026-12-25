@@ -1,7 +1,7 @@
 # radix_sort: counting, places that come from the data, and two buffers that change roles
 
-2026-12-24 22:33 UTC, commit 4b5743dd6  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 23:54 UTC, commit ecc394e5a  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Faster than gcc -O2 with more instructions. The counter of the last loop is a `u32`, and each round copies it to look at it as a `u64`.
@@ -10,10 +10,10 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 16.72 (15.23–18.54) | 17.05 (16.49–17.46) | 15.20 (13.92–16.52) | 12.64 (12.18–15.25) |
-| 131,072 | 19.07 (18.94–19.10) | 20.11 (19.81–20.47) | 17.83 (17.66–25.20) | 15.99 (15.64–16.96) |
-| 1,048,576 | 30.29 (29.62–30.62) | 32.94 (29.17–36.53) | 28.34 (27.58–35.16) | 25.43 (24.83–28.55) |
-| instructions | 106.32 | 90.64 | 74.18 | 66.75 |
+| 4,096 | 16.00 (15.85–16.02) | 17.46 (16.97–18.06) | 14.16 (13.79–15.68) | 12.58 (11.99–13.29) |
+| 131,072 | 18.52 (18.38–18.55) | 19.87 (19.33–20.20) | 17.66 (17.55–17.80) | 15.74 (15.34–20.46) |
+| 1,048,576 | 23.51 (23.20–24.02) | 23.96 (23.50–24.10) | 23.41 (21.80–23.74) | 20.25 (19.55–24.82) |
+| instructions | 106.32 | 90.64 | 74.32 | 66.75 |
 | bytes of code | 1454 | 90 | 114 | 977 |
 
 ## Heather
@@ -23,8 +23,6 @@ Cycles for one word: the middle of four places for the code, and from the best t
 // there, turns the counts into places, and moves the words to the other list.
 import std::word;
 import std::data::list::buffer;
-import native::native;
-import native::forms;
 
 fn byte_of(x: u32, shift: u32) → u8 { (x >> shift).resize(8) }
 
@@ -53,10 +51,7 @@ fn pass(n: Nat, to: &mut Buffer(u32, n), from: Buffer(u32, n), places: &mut Buff
     }
 }
 
-// workaround: [[optimizer-chooses-what-is-a-routine]]. With all in one, the proof takes more steps than it may.
-fn pass::native → Native(pass) { by read }
 
-register native pass::native;
 
 fn radix_sort(xs, other, counts: List<u32>, n: u32, fits: n.toNat() <= len(xs), room: n.toNat() <= len(other), bytes: 256 <= len(counts)) → List<u32> {
     let mut a: Buffer(u32, n.toNat()) = Buffer::mk(xs, fits);

@@ -1,18 +1,18 @@
 # lz4: loops in a loop, lengths from the data, and copies that overlap
 
-2026-12-24 22:33 UTC, commit 4b5743dd6  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 23:54 UTC, commit ecc394e5a  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-In the first cache gcc takes 0.6 times as long. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. With larger data there is no difference. All functions are in one routine. With [one more](../../issues/optimizer-chooses-what-is-a-routine.md) it took 3.6 cycles, and with four 5.8. The first form gives back the length too, and C can't receive that.
+In the first cache gcc is 1.6 times as fast. We copy one byte at a time, and gcc calls `memcpy` for the bytes that come as they are. Larger data is 1.1 times gcc's, and as fast as Rust's. [Which functions are routines](../../docs/native/compiler-design.md#which-functions-are-routines) matters: now it's all one, and with four routines it took 5.8 cycles. The first form gives back the length too, and C can't receive that.
 
 Cycles for one byte: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 3.06 (2.62–3.24) | 1.83 (1.68–2.53) | 1.87 (1.82–2.54) | 3.48 (3.24–3.77) |
-| 262,144 | 6.46 (6.40–6.54) | 6.49 (6.11–7.44) | 6.27 (6.21–6.44) | 7.54 (7.27–7.71) |
-| 8,388,608 | 6.58 (6.35–6.64) | 6.63 (6.29–7.77) | 6.50 (6.37–6.58) | 7.69 (7.42–7.83) |
+| 16,384 | 3.04 (2.64–3.38) | 1.82 (1.66–2.59) | 1.85 (1.79–2.60) | 3.52 (3.28–3.81) |
+| 262,144 | 6.44 (6.40–6.48) | 6.35 (6.11–6.57) | 6.21 (6.10–6.23) | 7.39 (6.67–7.54) |
+| 8,388,608 | 6.52 (6.44–6.57) | 6.38 (6.20–6.65) | 6.38 (6.30–6.43) | 7.70 (6.99–7.86) |
 | instructions | 9.97 | 4.11 | 4.30 | 6.40 |
 | bytes of code | 835 | 640 | 1306 | 600 |
 

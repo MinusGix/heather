@@ -1,18 +1,18 @@
 # heapsort: places that double in each round, so no test may wrap
 
-2026-12-24 22:33 UTC, commit 4b5743dd6  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 23:54 UTC, commit ecc394e5a  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster. **This was written for older machine code, with 220.01 instructions.**
+The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster. **This was written for older machine code, with 189.35 instructions.**
 
 Cycles for one word: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 219.99 (218.54–226.73) | 216.80 (212.30–220.53) | 215.76 (207.46–221.63) | 197.01 (194.80–200.59) |
-| 131,072 | 333.42 (325.19–340.63) | 331.90 (314.61–335.24) | 322.63 (312.06–330.52) | 294.09 (288.71–307.65) |
-| 1,048,576 | 461.98 (446.01–467.60) | 456.99 (429.39–463.18) | 456.85 (429.92–466.93) | 406.93 (401.63–431.92) |
+| 4,096 | 220.72 (219.37–228.43) | 216.36 (211.72–224.17) | 214.71 (207.99–221.12) | 199.52 (195.27–202.70) |
+| 131,072 | 329.02 (297.88–335.44) | 327.44 (313.64–333.41) | 322.22 (307.15–333.95) | 293.25 (214.69–302.66) |
+| 1,048,576 | 432.27 (303.66–444.51) | 429.81 (412.71–434.60) | 419.97 (401.27–430.93) | 389.17 (380.77–403.28) |
 | instructions | 198.85 | 156.21 | 145.77 | 133.68 |
 | bytes of code | 413 | 73 | 283 | 289 |
 
@@ -22,8 +22,6 @@ Cycles for one word: the middle of four places for the code, and from the best t
 // Heapsort in place. The word at `i` is at least as large as those at `2 * i + 1` and
 // `2 * i + 2`, so the largest is in front.
 import std::word;
-import native::native;
-import native::forms;
 import std::data::list::buffer;
 
 // The larger of the words at `left` and next to it.
@@ -68,9 +66,7 @@ fn sink(n: Nat, a: &mut Buffer(u32, n), start, m: u64, fits: m.toNat() <= n) →
 }
 
 // Functions that others call need these two lines to be compiled.
-fn sink::native → Native(sink) { by read }
 
-register native sink::native;
 
 fn heapsort(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
     let mut a = Buffer::mk(xs, fits);

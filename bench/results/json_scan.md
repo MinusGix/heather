@@ -1,18 +1,18 @@
 # json_scan: branches that depend on each byte, with small loops behind them
 
-2026-12-24 22:33 UTC, commit 4b5743dd6  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 23:54 UTC, commit ecc394e5a  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One comparison and then four, without a jump, for each byte of a number or word, to find where it ends. The compiler [asks the first one by itself](../../docs/native/compiler-design.md#one-word-against-many-numbers). Without it the program took 6.5 cycles. **This was written for older machine code, with 21.03 instructions.**
+One comparison and then four, without a jump, for each byte of a number or word, to find where it ends. The compiler [asks the first one by itself](../../docs/native/compiler-design.md#one-word-against-many-numbers). Without it the program took 6.5 cycles. **This was written for older machine code, with 20.46 instructions.**
 
 Cycles for one byte: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 4.59 (4.15–5.67) | 2.91 (2.34–3.51) | 2.75 (2.42–3.30) | 3.05 (2.56–3.61) |
-| 524,288 | 9.08 (8.82–9.43) | 7.72 (7.03–8.14) | 7.56 (7.23–7.94) | 7.83 (7.47–8.27) |
-| 16,777,216 | 9.49 (9.30–9.78) | 8.09 (7.79–8.49) | 7.97 (7.51–8.44) | 8.11 (7.89–8.50) |
+| 16,384 | 4.40 (4.25–5.50) | 2.89 (2.42–3.51) | 2.63 (2.41–2.91) | 3.00 (2.40–3.63) |
+| 524,288 | 9.07 (8.91–9.42) | 7.73 (7.40–8.08) | 7.51 (7.17–7.92) | 7.89 (7.47–8.27) |
+| 16,777,216 | 9.33 (9.21–9.69) | 8.02 (7.68–8.55) | 7.54 (6.59–8.04) | 8.21 (7.82–8.50) |
 | instructions | 21.35 | 12.17 | 12.17 | 11.71 |
 | bytes of code | 1140 | 398 | 391 | 355 |
 
@@ -21,8 +21,6 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 ```heather
 // Go through a text in JSON and count its values. `None` if a string has no end, or if the brackets don't match.
 import std::word;
-import native::native;
-import native::forms;
 
 fn is_space(b: u8) → Bool { b == 32 || b == 10 || b == 13 || b == 9 }
 
@@ -46,11 +44,6 @@ fn word_end(xs: List<u8>, n, i: u64, fits: n.toNat() <= len(xs)) → u64 {
     }
     i
 }
-
-// workaround: [[optimizer-chooses-what-is-a-routine]]. With all in one, the proof takes more steps than it may.
-fn word_end::native → Native(word_end) { by read }
-
-register native word_end::native;
 
 fn json_scan(xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → Option<u64> {
     let mut i: u64 = 0;

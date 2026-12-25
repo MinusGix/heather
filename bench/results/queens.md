@@ -1,7 +1,7 @@
 # queens: a function that calls itself in a loop
 
-2026-12-24 22:33 UTC, commit 4b5743dd6  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 23:54 UTC, commit ecc394e5a  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The second call is a loop with a sum in our code, as in gcc's. Before the first call, the words that it gets are moved into the registers for its arguments one by one, where gcc computes them there.
@@ -10,9 +10,9 @@ Cycles for one queen: the middle of four places for the code, and from the best 
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 8 | 9.18 (9.17–9.23) | 7.25 (7.11–7.51) | 4.46 (4.39–4.50) | 8.10 (7.76–8.33) |
-| 10 | 22.12 (21.63–22.94) | 20.71 (20.36–20.87) | 15.56 (14.71–15.95) | 21.13 (20.61–21.98) |
-| 12 | 25.10 (25.00–25.13) | 24.18 (23.19–24.66) | 20.03 (19.52–20.19) | 24.96 (24.81–25.51) |
+| 8 | 9.17 (8.77–9.21) | 7.52 (7.48–7.54) | 4.50 (4.49–4.50) | 7.80 (7.65–7.91) |
+| 10 | 22.14 (22.01–22.98) | 20.93 (20.72–21.07) | 16.22 (15.96–16.51) | 21.25 (20.72–22.26) |
+| 12 | 24.93 (24.79–25.69) | 24.14 (24.05–24.19) | 19.90 (19.75–20.11) | 24.89 (24.65–25.43) |
 | instructions | 57.98 | 48.57 | 28.93 | 48.82 |
 | bytes of code | 286 | 27 | 114 | 26 |
 
@@ -22,8 +22,6 @@ Cycles for one queen: the middle of four places for the code, and from the best 
 // In how many ways can `n` queens stand on a board of `n` rows, so that none attacks another?
 // Each row is a word with a bit for each place.
 import std::word;
-import native::native;
-import native::forms;
 
 // workaround: [[loop-around-a-call-of-the-function-itself]]. The second call is the loop over the free places.
 // All ways to fill the rows from here on. `down`, `left` and `right` are the places that the queens above attack, and
@@ -45,9 +43,7 @@ fn place(all, down, left, right, free, rows: u32) → u64 decreases rows.toNat()
     }
 }
 
-fn place::native → Native(place) { by read }
 
-register native place::native;
 
 fn queens(n: u32) → u64 {
     let all: u32 = (1 << n) - 1;

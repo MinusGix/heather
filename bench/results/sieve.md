@@ -1,7 +1,7 @@
 # sieve: stores with a stride, in a loop inside a loop
 
-2026-12-24 22:33 UTC, commit 4b5743dd6  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 23:54 UTC, commit ecc394e5a  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The inner loop is as short as gcc's, but for the number to store, which goes [through a register](../../issues/native-store-a-constant.md) in each round. The source tests the step in two parts, `n - i` and then `p < n - i`, since `i + p` could wrap. The optimizer computes `n - i` once, before the loop. The loops for 2 and 3 are there a second time, where the optimizer wrote out known rounds. **This was written for older machine code, with 7.48 instructions.**
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 1.41 (1.35–1.42) | 1.82 (1.81–1.82) | 1.80 (1.71–1.84) | 1.85 (1.82–1.86) |
-| 524,288 | 3.17 (3.12–3.20) | 3.46 (3.38–3.55) | 3.55 (3.52–3.87) | 3.55 (3.49–3.55) |
-| 16,777,216 | 14.25 (12.98–15.26) | 15.45 (14.06–15.66) | 13.93 (13.16–15.18) | 15.32 (14.52–15.53) |
+| 16,384 | 1.42 (1.41–1.44) | 1.82 (1.38–1.83) | 1.79 (1.78–1.81) | 1.86 (1.46–1.86) |
+| 524,288 | 3.16 (3.15–3.17) | 3.52 (3.05–3.54) | 3.54 (3.53–3.54) | 3.55 (3.17–3.55) |
+| 16,777,216 | 12.06 (11.29–12.12) | 12.09 (11.20–12.22) | 12.25 (11.96–12.31) | 12.33 (12.24–12.72) |
 | instructions | 6.03 | 5.90 | 5.93 | 8.93 |
 | bytes of code | 352 | 78 | 152 | 159 |
 
