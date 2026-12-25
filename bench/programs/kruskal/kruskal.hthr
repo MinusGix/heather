@@ -54,7 +54,7 @@ fn sort(k: Nat, a: &mut Buffer(u64, k), n: u64, fits: n.toNat() <= k) → Unit {
         sink(k, &mut a, i, n, fits);
     }
     let mut m = n;
-    while 1 < m && m <= n {
+    while 1 < m {
         m := m - 1;
         let x = a[0];
         a[0] := a[m];

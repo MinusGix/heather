@@ -1,0 +1,585 @@
+{
+ "date": "2026-12-25 01:06 UTC",
+ "commit": "ce73f4b88",
+ "texts": "082b5205a7be6e1f3e6a1e401818de81e5c6b300",
+ "starting": {
+  "rg": 2.871788,
+  "rg, pieces": 2.824121,
+  "grep": 1.32106,
+  "ours": 1.384834,
+  "ours, pieces": 1.279049,
+  "ours, 4 KB": 1.387984,
+  "rust, pieces": 1.423846
+ },
+ "copies": {
+  "log": {
+   "cat": 4.601452,
+   "ours": 3.976257
+  },
+  "english": {
+   "cat": 6.68842,
+   "ours": 10.040524
+  },
+  "source": {
+   "cat": 22.670171,
+   "ours": 37.033183
+  }
+ },
+ "cases": [
+  {
+   "text": "source",
+   "what": "theorem",
+   "pattern": false,
+   "asks": "frequent",
+   "bytes": 8993456,
+   "lines": 49364,
+   "size": 78097662,
+   "ms": {
+    "rg": 25.720354,
+    "rg, pieces": 31.235524,
+    "grep": 62.062084,
+    "ours": 27.167513,
+    "ours, pieces": 26.94535,
+    "ours, 4 KB": 28.480818,
+    "rust, pieces": 22.070401
+   },
+   "cycles": {
+    "heather-word": 0.6224,
+    "libc-word": 1.3579,
+    "rust-word": 0.558,
+    "heather-table": 6.4269
+   },
+   "parts": {
+    "rg": {
+     "unmapping": 1.1529038688974902,
+     "starting": 2.3736046226883647,
+     "reading": 1.654957642818496,
+     "around each line": 1.0636974414061957,
+     "printing": 5.935438859560772,
+     "finding the word": 10.949910561701419,
+     "ends of lines": 2.558440340450327,
+     "the table": 0.03140066247693567
+    },
+    "ours, pieces": {
+     "starting": 1.3039125250865051,
+     "reading": 12.501616798442907,
+     "printing": 3.7089481764705883,
+     "finding the word": 7.488289914359862,
+     "ends of lines": 1.7337328140138408,
+     "around each line": 0.175750812283737,
+     "unmapping": 0.033098959342560554
+    }
+   }
+  },
+  {
+   "text": "source",
+   "what": "umbrella",
+   "pattern": false,
+   "asks": "rare",
+   "bytes": 10325,
+   "lines": 61,
+   "size": 78097662,
+   "ms": {
+    "rg": 18.909417,
+    "rg, pieces": 22.636419,
+    "grep": 61.668069,
+    "ours": 20.79948,
+    "ours, pieces": 19.913769,
+    "ours, 4 KB": 23.504524,
+    "rust, pieces": 17.944145
+   },
+   "cycles": {
+    "heather-word": 0.4581,
+    "libc-word": 0.9229,
+    "rust-word": 0.277,
+    "heather-table": 6.2138
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.5422827515488486,
+     "unmapping": 1.1588296853587505,
+     "reading": 1.697859046491925,
+     "around each line": 0.5353579537198835,
+     "printing": 0.1355083099814668,
+     "the table": 0.03471148827111464,
+     "ends of lines": 0.01835703706645486,
+     "finding the word": 12.786510727561557
+    },
+    "ours, pieces": {
+     "starting": 1.3475685308109988,
+     "unmapping": 0.03655597099572955,
+     "reading": 13.561880439720971,
+     "finding the word": 4.855402547622268,
+     "printing": 0.05002396030994569,
+     "around each line": 0.03501677221696199,
+     "ends of lines": 0.027320778323124188
+    }
+   }
+  },
+  {
+   "text": "source",
+   "what": "ferret",
+   "pattern": false,
+   "asks": "isn't there",
+   "bytes": 0,
+   "lines": 0,
+   "size": 78097662,
+   "ms": {
+    "rg": 21.426228,
+    "rg, pieces": 23.982126,
+    "grep": 75.414102,
+    "ours": 20.533485,
+    "ours, pieces": 20.115927,
+    "ours, 4 KB": 24.768439,
+    "rust, pieces": 19.67342
+   },
+   "cycles": {
+    "heather-word": 0.5805,
+    "libc-word": 1.5418,
+    "rust-word": 0.4615,
+    "heather-table": 6.3683
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.793544159319758,
+     "reading": 1.9013839608413514,
+     "around each line": 0.5885140942045199,
+     "printing": 0.09029476258670843,
+     "the table": 0.041951106511523825,
+     "ends of lines": 0.01238556477959275,
+     "finding the word": 14.701265859028863,
+     "unmapping": 1.2968884927276796
+    },
+    "ours, pieces": {
+     "starting": 1.2815249176680115,
+     "unmapping": 0.037552262659857526,
+     "reading": 13.735495429448116,
+     "finding the word": 4.988839676122221,
+     "ends of lines": 0.016833772916487855,
+     "printing": 0.018560313728435328,
+     "around each line": 0.037120627456870656
+    }
+   }
+  },
+  {
+   "text": "source",
+   "what": "[0-9]+\\.[0-9]+",
+   "pattern": true,
+   "asks": "a number with a dot in it",
+   "bytes": 2550733,
+   "lines": 21973,
+   "size": 78097662,
+   "ms": {
+    "rg": 52.542617,
+    "rg, pieces": 57.32149,
+    "grep": 69.929523,
+    "ours": 112.05374,
+    "ours, pieces": 121.648841,
+    "ours, 4 KB": 122.837466,
+    "ours, table": 172.434277,
+    "ours, start": 86.916545,
+    "rust, pieces": 50.500845
+   },
+   "cycles": {
+    "heather-both": 4.8788,
+    "heather-table": 6.3771,
+    "heather-skip": 3.8091,
+    "c-table": 6.8458,
+    "c-skip": 3.1847,
+    "rust-regex": 1.751,
+    "c-near": 1.2156
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.685965875131515,
+     "reading": 1.8418302423721171,
+     "ends of lines": 16.463277278411464,
+     "around each line": 2.866726727884567,
+     "printing": 2.8614618486781676,
+     "the table": 14.373120233470832,
+     "finding the word": 11.399340961722807,
+     "unmapping": 0.050893832328529204
+    },
+    "ours, pieces": {
+     "starting": 1.5179770949870115,
+     "reading": 13.163325539924543,
+     "ends of lines": 15.183532974888669,
+     "the table": 78.07142419756619,
+     "around each line": 3.8372655189262748,
+     "printing": 1.4408555821066305,
+     "finding the word": 8.38179174134092,
+     "unmapping": 0.052668350259772394
+    }
+   }
+  },
+  {
+   "text": "source",
+   "what": "\\btheorem\\b",
+   "pattern": true,
+   "asks": "a word that stands alone",
+   "bytes": 8676960,
+   "lines": 46056,
+   "size": 78097662,
+   "ms": {
+    "rg": 28.127947,
+    "rg, pieces": 33.257621,
+    "grep": 63.172045,
+    "ours": 42.69563,
+    "ours, pieces": 43.082417,
+    "ours, 4 KB": 49.358612,
+    "ours, table": 172.358428,
+    "ours, start": 260.56056,
+    "rust, pieces": 28.696097
+   },
+   "cycles": {
+    "heather-both": 1.2512,
+    "heather-table": 6.8682,
+    "heather-skip": 10.253,
+    "c-table": 7.307,
+    "c-skip": 12.1004,
+    "rust-regex": 0.5121
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.5149163568686133,
+     "reading": 1.6666901299957675,
+     "around each line": 1.3069911886752525,
+     "printing": 5.8631777787351105,
+     "the table": 1.853767593566721,
+     "ends of lines": 2.1420369578874174,
+     "finding the word": 11.587748164006289,
+     "unmapping": 1.1926188302648284
+    },
+    "ours, pieces": {
+     "starting": 1.4067145553928488,
+     "unmapping": 0.03830349296584906,
+     "reading": 12.607106527936125,
+     "finding the word": 6.0128973467566205,
+     "printing": 3.399247238498684,
+     "the table": 17.49943894322124,
+     "ends of lines": 1.5772026515349615,
+     "around each line": 0.5415062436936702
+    }
+   }
+  },
+  {
+   "text": "source",
+   "what": "[A-Z][0-9][A-Z]",
+   "pattern": true,
+   "asks": "no letter is sure, and it is rare",
+   "bytes": 1248393,
+   "lines": 4226,
+   "size": 78097662,
+   "ms": {
+    "rg": 154.046297,
+    "rg, pieces": 167.483555,
+    "grep": 102.800378,
+    "ours": 154.071266,
+    "ours, pieces": 161.906515,
+    "ours, 4 KB": 167.01345,
+    "ours, table": 163.101534,
+    "ours, start": 94.975326,
+    "rust, pieces": 160.425936
+   },
+   "cycles": {
+    "heather-both": 6.2264,
+    "heather-table": 6.2231,
+    "heather-skip": 4.2901,
+    "c-table": 6.622,
+    "c-skip": 3.7032,
+    "rust-regex": 6.7263
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.7591206201145497,
+     "unmapping": 1.3053161381768459,
+     "reading": 2.004592640771585,
+     "around each line": 0.8166858906847196,
+     "printing": 1.1792737068449546,
+     "the table": 145.67397166399533,
+     "ends of lines": 0.29697668752171624,
+     "finding the word": 0.010359651890292428
+    },
+    "ours, pieces": {
+     "starting": 1.4855241635671796,
+     "reading": 12.847354419261483,
+     "the table": 145.8989508823088,
+     "ends of lines": 0.7913539936759741,
+     "around each line": 0.12321520515568896,
+     "printing": 0.7167307004126695,
+     "unmapping": 0.04338563561820034
+    }
+   }
+  },
+  {
+   "text": "english",
+   "what": "the",
+   "pattern": false,
+   "asks": "in two of five lines",
+   "bytes": 14079692,
+   "lines": 138446,
+   "size": 22996626,
+   "ms": {
+    "rg": 28.398406,
+    "rg, pieces": 29.218427,
+    "grep": 44.592946,
+    "ours": 21.178062,
+    "ours, pieces": 20.764425,
+    "ours, 4 KB": 23.811236,
+    "rust, pieces": 20.75416
+   },
+   "cycles": {
+    "heather-word": 1.655,
+    "libc-word": 2.3388,
+    "rust-word": 1.2858,
+    "heather-table": 7.6827
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.0969064966162976,
+     "reading": 0.7318769693149161,
+     "around each line": 1.9376311130063966,
+     "printing": 11.612623423194586,
+     "the table": 0.033785687432403205,
+     "ends of lines": 5.854576979357869,
+     "finding the word": 5.645720002503013,
+     "unmapping": 0.4852853285745187
+    },
+    "ours, pieces": {
+     "starting": 1.1027431018459681,
+     "reading": 3.580039151760183,
+     "finding the word": 5.8109250619559,
+     "ends of lines": 4.7349011318866365,
+     "printing": 5.1396471043559755,
+     "around each line": 0.36846067746393846,
+     "unmapping": 0.02770877073139734
+    }
+   }
+  },
+  {
+   "text": "english",
+   "what": "umbrella",
+   "pattern": false,
+   "asks": "rare",
+   "bytes": 10325,
+   "lines": 61,
+   "size": 22996626,
+   "ms": {
+    "rg": 7.045922,
+    "rg, pieces": 7.488279,
+    "grep": 20.234877,
+    "ours": 6.052779,
+    "ours, pieces": 6.298258,
+    "ours, 4 KB": 7.325516,
+    "rust, pieces": 5.400796
+   },
+   "cycles": {
+    "heather-word": 0.2807,
+    "libc-word": 0.6862,
+    "rust-word": 0.2011,
+    "heather-table": 6.1659
+   },
+   "parts": {
+    "rg": {
+     "starting": 1.964690516178875,
+     "around each line": 0.47547535945669167,
+     "reading": 0.5920655634129252,
+     "printing": 0.10342475204369464,
+     "finding the word": 3.449728173736503,
+     "unmapping": 0.41888923440952947,
+     "the table": 0.02671067647640094,
+     "ends of lines": 0.014937724285380621
+    },
+    "ours, pieces": {
+     "starting": 1.0941260956331007,
+     "unmapping": 0.03127151030907278,
+     "reading": 3.3998034360518443,
+     "finding the word": 1.7273427822931207,
+     "printing": 0.023861795014955132,
+     "ends of lines": 0.011428543928215355,
+     "around each line": 0.010423836769690926
+    }
+   }
+  },
+  {
+   "text": "english",
+   "what": "ferret",
+   "pattern": false,
+   "asks": "isn't there",
+   "bytes": 0,
+   "lines": 0,
+   "size": 22996626,
+   "ms": {
+    "rg": 8.378481,
+    "rg, pieces": 8.766113,
+    "grep": 24.88792,
+    "ours": 6.984142,
+    "ours, pieces": 6.003716,
+    "ours, 4 KB": 7.597812,
+    "rust, pieces": 6.331459
+   },
+   "cycles": {
+    "heather-word": 0.2517,
+    "libc-word": 0.8157,
+    "rust-word": 0.2419,
+    "heather-table": 6.1125
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.1598611119334494,
+     "reading": 0.6634525269972076,
+     "unmapping": 0.4499369788513738,
+     "around each line": 0.5024568952918432,
+     "the table": 0.03746747932980531,
+     "printing": 0.06560899218887305,
+     "finding the word": 4.49037104893671,
+     "ends of lines": 0.009325966470737567
+    },
+    "ours, pieces": {
+     "unmapping": 0.030567943645843983,
+     "starting": 1.0833819384521008,
+     "reading": 3.0607227750127795,
+     "finding the word": 1.8071915598814028,
+     "around each line": 0.010066551722727737,
+     "printing": 0.0050332758613638685,
+     "ends of lines": 0.0067519554237808
+    }
+   }
+  },
+  {
+   "text": "log",
+   "what": "issues/",
+   "pattern": false,
+   "asks": "in one of four lines",
+   "bytes": 3305488,
+   "lines": 75104,
+   "size": 12163144,
+   "ms": {
+    "rg": 13.581262,
+    "rg, pieces": 12.335324,
+    "grep": 16.26071,
+    "ours": 8.162505,
+    "ours, pieces": 7.986039,
+    "ours, 4 KB": 9.602689,
+    "rust, pieces": 7.308191
+   },
+   "cycles": {
+    "heather-word": 0.9079,
+    "libc-word": 1.2886,
+    "rust-word": 0.8202,
+    "heather-table": 7.4185
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.0133327729688117,
+     "reading": 0.4554543803068142,
+     "around each line": 1.1962690358450532,
+     "printing": 4.792726552903844,
+     "the table": 0.030346624443735096,
+     "ends of lines": 2.109217905664983,
+     "finding the word": 2.7077349440636915,
+     "unmapping": 0.2761797838030681
+    },
+    "ours, pieces": {
+     "starting": 1.0106726741206276,
+     "reading": 1.992165141430381,
+     "finding the word": 2.587571050180259,
+     "printing": 1.3910528811263763,
+     "ends of lines": 0.8350726740231901,
+     "around each line": 0.14032437230829192,
+     "unmapping": 0.029180206810874014
+    }
+   }
+  },
+  {
+   "text": "log",
+   "what": "quicksort",
+   "pattern": false,
+   "asks": "rare",
+   "bytes": 17832,
+   "lines": 456,
+   "size": 12163144,
+   "ms": {
+    "rg": 5.25937,
+    "rg, pieces": 5.375855,
+    "grep": 10.955215,
+    "ours": 3.565825,
+    "ours, pieces": 3.748186,
+    "ours, 4 KB": 4.707109,
+    "rust, pieces": 3.54883
+   },
+   "cycles": {
+    "heather-word": 0.1721,
+    "libc-word": 0.4427,
+    "rust-word": 0.1848,
+    "heather-table": 6.131
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.075253369720076,
+     "reading": 0.44135016233570784,
+     "printing": 0.14352850807665296,
+     "around each line": 0.5303167302096919,
+     "finding the word": 1.7022903200561852,
+     "the table": 0.03451016333901876,
+     "ends of lines": 0.0312385576402127,
+     "unmapping": 0.3008821886224541
+    },
+    "ours, pieces": {
+     "starting": 1.2562241430435532,
+     "reading": 1.6510954504764015,
+     "finding the word": 0.7453553517492676,
+     "ends of lines": 0.01744114912475072,
+     "printing": 0.03248298672969446,
+     "unmapping": 0.03654336007090627,
+     "around each line": 0.009043558805426299
+    }
+   }
+  },
+  {
+   "text": "log",
+   "what": "ferret",
+   "pattern": false,
+   "asks": "isn't there",
+   "bytes": 0,
+   "lines": 0,
+   "size": 12163144,
+   "ms": {
+    "rg": 5.953042,
+    "rg, pieces": 5.88036,
+    "grep": 13.509068,
+    "ours": 4.16353,
+    "ours, pieces": 4.059294,
+    "ours, 4 KB": 5.324825,
+    "rust, pieces": 3.89859
+   },
+   "cycles": {
+    "heather-word": 0.1964,
+    "libc-word": 0.7354,
+    "rust-word": 0.1796,
+    "heather-table": 6.3622
+   },
+   "parts": {
+    "rg": {
+     "starting": 2.5139556640879905,
+     "reading": 0.5333677510262078,
+     "unmapping": 0.35557850068413854,
+     "around each line": 0.6245336926113041,
+     "printing": 0.08082753583833281,
+     "finding the word": 1.797629459846332,
+     "the table": 0.038690700294705824,
+     "ends of lines": 0.008458695610988318
+    },
+    "ours, pieces": {
+     "starting": 1.2916781458046769,
+     "reading": 1.6929153432273945,
+     "finding the word": 1.0260152357923695,
+     "around each line": 0.00705299761094621,
+     "unmapping": 0.03467723825381887,
+     "ends of lines": 0.0032326239050170136,
+     "printing": 0.003722415405777167
+    }
+   }
+  }
+ ]
+}

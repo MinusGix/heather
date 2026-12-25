@@ -1,0 +1,26 @@
+// What a grep needs to search, for `frame.c`. The parts with a proof of what they find are elsewhere:
+// `find_word` and `find_in_lanes` beside the other programs of the race, and these two in the library.
+import std::word;
+import std::text::regex::search;
+
+// Where the first line stops that the automaton of the table wants, or `from`.
+fn table_line(class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs)) → u64 { find_line(class, next, start, xs, n, from, fits) }
+
+// Where the line starts that has the byte before `stop` in it.
+fn back(xs: List<u8>, from, stop: u64, fits: stop.toNat() <= len(xs)) → u64 { line_start(xs, from, stop, fits) }
+
+// The same with a test for the row at the start. `stays` says which bytes don't lead away from it. While nothing has begun,
+// `row` doesn't change, so no load waits for the one before. That is worth it if few bytes lead away. No theorem yet.
+fn table_from(stays, class: List<u8>, next: List<u16>, start: u64, xs: List<u8>, n, from: u64, fits: n.toNat() <= len(xs), all: 256 <= len(stays)) → u64 {
+    let mut row = start;
+    let mut i = from;
+    while i < n && row != 0 {
+        if row != start || stays[xs[i]] == 0 {
+            row := ByteTable::step(class, next, row, xs[i]);
+        }
+        i := i + 1;
+    }
+    if row == 0 { i } else {
+        if from < i && i <= n && xs[i - 1] != 10 && ByteTable::step(class, next, row, 10) == 0 { i } else { from }
+    }
+}
