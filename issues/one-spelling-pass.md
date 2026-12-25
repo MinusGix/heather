@@ -30,6 +30,7 @@ of `lib/` worked.
 
 - 2026-12-24: `scripts/respell` is ready. On a copy of all of `lib/` it changed 1360 files, and everything checks and says the same afterwards ([numbers](../docs/library/spelling-pass.md)). It hasn't been run on `lib/` itself.
 - 2026-12-24: It also writes `[x, ..xs]`, `&&`, `ℕ` and `h.symm` for `↔` now, and compares the terms of each declaration by itself. On a copy it changed 1512 files, and none of them says something else.
+- 2026-12-25: It also gives calls their `()` and takes away that of proofs, fields and values: 471 files of a copy, and none of them says something else. The full test suite ran on a converted copy, and found five more files that the parser in `lib/k1` reads. The script leaves them out now.
 
 ## From the audit of 2026-12-24
 
