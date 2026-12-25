@@ -125,15 +125,15 @@ Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::loa
 
 It takes half as long as `memmem` of the C library. Then [`line_around`](../../lib/std/text/lines.hthr) says which line that place is in, and [`next_line_with`](../../lib/std/text/word_lines.hthr) is the equation of section 1 for it. As a value it is `LineSearch::word(word)`.
 
-**2. Only around the word.** A pattern with a word in it is [`Around`](../../lib/std/text/regex/around.hthr): something before the word, the word, and something after it. This is all that a program has to say ([`grep_word`](../../bench/programs/grep_word/grep_word.hthr) in the race):
+**2. Only around the word.** This is all that a program has to say ([`grep_word`](../../bench/programs/grep_word/grep_word.hthr) in the race):
 
 ```heather
-fn cat → Around { Around { before: At(WordEdge), word: b"cat", after: At(WordEdge) } }
+fn grep_word(xs: List<u8>, n: u64, fits: …) → u64 { cat().count_near(Refl(), xs, n, fits) }     // cat() is `\bcat\b`
 
-fn grep_word(xs: List<u8>, n: u64, fits: …) → u64 { cat().count(Refl(), xs, n, fits) }
-
-theorem grep_word_is(…): grep_word(xs, n, fits).toNat() = len(cat().pattern().grep(take(xs, n.toNat()))) { cat().count_is(Refl(), xs, n, fits) }
+theorem grep_word_is(…): grep_word(xs, n, fits).toNat() = len(cat().grep(take(xs, n.toNat()))) { cat().count_near_is(Refl(), xs, n, fits) }
 ```
+
+[`p.around()`](../../lib/std/text/regex/parts.hthr) finds the longest word that stands in a row in `p`, and gives what is before it, the word, and what is after it. For `[0-9]+\.[0-9]+` it is `.`, since one letter is a word too. `around_goes` says that this goes where `p` goes.
 
 Where the word is found, two short walks are enough: one forwards for `after`, and one backwards for `before`, turned around (`p.back()`). Each stops as soon as it knows, which is after one letter for `[0-9]+` and for `\b`. Then the search goes to the end of the line. If a walk fails, it goes on behind this place, since the word may stand in the line a second time. The theorem has three parts:
 
@@ -143,8 +143,7 @@ Where the word is found, two short walks are enough: one forwards for `after`, a
 
 `\bcat\b` takes half as long as C with `memmem`, `memchr` and tests that were written by hand.
 
-**What is missing** is to read an `Around` off a pattern, so that nobody writes one: `cat` for `\bcat\b`, and `.` for `[0-9]+\.[0-9]+`, since one letter is a word too.
-And a line with the word at very many places, where the walks go far each time, takes time with the square of its length. After too many letters the search has to go over to the table for the whole line.
+**What is missing** is a way out for a line with the word at very many places, where the walks go far each time. It takes time with the square of its length now. After too many letters the search has to go over to the table for the whole line.
 
 **3. A loop for the start of the table,** for patterns without such a word, like `[A-Z][0-9][A-Z]`. While nothing has begun, the next row is the one that it is at, and no load has to wait.
 
@@ -157,7 +156,7 @@ And a line with the word at very many places, where the walks go far each time, 
 | 1 | The meaning of `^`, `$` and `\b`, and that derivatives decide it: **done** | `p.within(line) ↔ p.Within(line)` |
 | 2 | The table of bytes for any `Dfa`, and the walk over a buffer: **done** | one program in the race, whose table the compiler makes |
 | 3 | The spelling: `.`, `\d`, `\w`, `\b`, `[^a]`, `^`, `$`, `{2,5}`, `-i` | the parser reads them, each with an example |
-| 4 | Words by vector registers: one word, and a pattern only around its word, are **done**. Then `Around` read off a pattern, a loop for the start, and several words | each is a `LineSearch`, and a program in the race beside `rg` |
+| 4 | Words by vector registers: one word, and a pattern only around its word, are **done**. Then a loop for the start, and several words | each is a `LineSearch`, and a program in the race beside `rg` |
 | 5 | The table when the program runs, row by row | after memory that grows. Then `hgrep PATTERN FILE` |
 
 Step 4 goes on first, since it brings the most.

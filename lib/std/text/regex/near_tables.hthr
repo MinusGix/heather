@@ -1,13 +1,12 @@
-// The tables of a pattern around a word are made from it, by the compiler if it knows the pattern.
+// The tables for a pattern around its word are made from the pattern, by the compiler if it knows the pattern.
 //
-//     fn whole_word → Around { Around { before: At(WordEdge), word: b"theorem", after: At(WordEdge) } }
-//
-//     whole_word().count(Refl(), xs, n, fits)       // how many lines have `\btheorem\b` in them
+//     p.count_near(Refl(), xs, n, fits)       // how many lines have `p` in them
 import self::around;
 import self::back;
 import self::bytes;
 import self::grep;
 import self::near;
+import self::parts;
 import self::pattern;
 import self::walk;
 import self::within;
@@ -142,4 +141,16 @@ namespace Around {
     fn count(p: Around, has: p.has_tables(), xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 { count_near(p.word, p.back_table(), p.on_table(), xs, p.size(), n, p.size_some(has), p.size_fits(has), fits) }
 
     theorem count_is(p: Around, has: p.has_tables(), xs: Text, n: u64, fits: n.toNat() <= len(xs)): (p.count(has, xs, n, fits)).toNat() = len(p.pattern().grep(take(xs, n.toNat()))) { count_near_is(p.tables(has), xs, p.size(), n, p.size_is(has), _, _, fits) }
+}
+
+namespace Pattern {
+    // The search can look for the longest word in `p`. That fails if it has none, or if a table gets too large.
+    fn has_near(p: Pattern) → Bool { p.around().has_tables() }
+
+    fn count_near(p: Pattern, has: p.has_near(), xs: List<u8>, n: u64, fits: n.toNat() <= len(xs)) → u64 { p.around().count(has, xs, n, fits) }
+
+    theorem count_near_is(p: Pattern, has: p.has_near(), xs: Text, n: u64, fits: n.toNat() <= len(xs)): (p.count_near(has, xs, n, fits)).toNat() = len(p.grep(take(xs, n.toNat()))) {
+        rw(-p.around_grep(take(xs, n.toNat())));
+        p.around().count_is(has, xs, n, fits)
+    }
 }
