@@ -33,7 +33,8 @@ namespace Slots<A, n: Nat> {
     fn get(self: Slots<A, n>, i: Nat, h: self.Written(i)) → A { Option::get(self.look(i), h) }
 
     fn set(self: &mut Slots<A, n>, i: Nat, x: A, h: ∥i < n∥ := by omega) {
-        self := Slots { slots: replace(self.slots, i, Some(x)), size: Squash::mk(List::size_replace(self.slots, i, Some(x), self.has_size())) };
+        have size := self.has_size();
+        self := Slots { slots: put_at(self.slots, i, Some(x), by omega), size: Squash::mk(List::size_replace(self.slots, i, Some(x), size)) };
     }
 
     // Moves the item out. After that the slot counts as not written.
@@ -65,6 +66,14 @@ theorem Slots::written_below<A, n: Nat>(s: Slots<A, n>, i: Nat, h: s.Written(i))
     have below: i < len(s.slots) := List::slot_below(s.slots, i, h);
     by omega
 }
+
+// A slot is written if one can say what is in it.
+theorem Slots::written_of<A, n: Nat>(s: Slots<A, n>, i: Nat, x: A, is: s.look(i) = Some(x)): s.Written(i) {
+    have sure: Bool::IsTrue((Some(x)).is_some()) := Bool::is_true_of_eq(true, Refl());
+    eq_subst_r(λ(o: Option<A>) => Bool::IsTrue(o.is_some()), is, sure)
+}
+
+theorem Slots::written_set<A, n: Nat>(s: Slots<A, n>, i: Nat, x: A, h: i < n): (Slots::set(s, i, x, h)).Written(i) { Slots::written_of(_, i, x, (Slots::look_set(s, i, x, h, i)).trans(Condition::taken((Refl(): i = i)))) }
 
 // Beyond the last slot there is nothing.
 theorem Slots::look_past<A, n: Nat>(s: Slots<A, n>, i: Nat, h: n <= i): s.look(i) = None {

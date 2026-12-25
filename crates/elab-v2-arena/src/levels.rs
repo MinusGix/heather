@@ -321,7 +321,7 @@ impl Levels {
             for i in 0..self.generic.len() {
                 if self.resolve(self.generic[i].1)?.offsets() == [(p, 0)] { header = true; break }
             }
-            ensure(header, "tactic needs a fully resolved goal and rules")?;
+            ensure(header, crate::solve::OPEN)?;
         }
         Ok(value)
     }

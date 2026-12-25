@@ -36,16 +36,17 @@ namespace Native {
         spent: Sum
     }
 
-    // A rule that doesn't follow: which one, of which loop, and what is known there. At the start of the loop, or for the next round.
+    // A rule that doesn't follow: which one, of which loop, and what is known there. If it is for the next round, `begin` is what
+    // was known when this one began.
     inductive Trouble {
         called,
-        broken(loop: ℕ, rule: ℕ, again: Bool, seen: Seen, at: Source → Option<Sum>)
+        broken(loop: ℕ, rule: ℕ, begin: Option<Source → Option<Sum>>, seen: Seen, at: Source → Option<Sum>)
     }
 
-    fn check(loop: ℕ, again: Bool, seen: Seen, at: Source → Option<Sum>, rules: List<Rule>) → ℕ → List<Trouble> {
+    fn check(loop: ℕ, begin: Option<Source → Option<Sum>>, seen: Seen, at: Source → Option<Sum>, rules: List<Rule>) → ℕ → List<Trouble> {
         match rules {
             Nil => λ _ => [],
-            Cons(r, _) with (rest) => λ n => if r.checked(seen.facts, at) { rest(Succ(n)) } else { Cons(broken(loop, n, again, seen, at), rest(Succ(n))) },
+            Cons(r, _) with (rest) => λ n => if r.checked(seen.facts, at) { rest(Succ(n)) } else { Cons(broken(loop, n, begin, seen, at), rest(Succ(n))) },
         }
     }
 
@@ -149,8 +150,10 @@ namespace Native {
             block(outs, ts, us, a, _) with (first, then) => λ n known seen k => first(n, known, seen, (λ ks later => then(n + loops_in(Cons(us, outs), ts, a), push_known(us)(known, ks), later, k), k)),
             repeat(outs, ts, us, start, _) with (body) => λ n known seen k => {
                 let begin = known_places(known, us)(start);
+                let new = opened(us)(seen.next);
                 let mine = rules(n);
-                check(n, false, seen, seen_at(us, us, known, seen.spent, begin, begin, seen.spent), mine)(0) ++ body(Succ(n), push_known(us)(known, opened(us)(seen.next)), head(us, known, seen, begin, mine), (λ ks later => check(n, true, later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0), k))
+                check(n, None, seen, seen_at(us, us, known, seen.spent, begin, begin, seen.spent), mine)(0) ++
+                    body(Succ(n), push_known(us)(known, new), head(us, known, seen, begin, mine), (λ ks later => check(n, Some(seen_at(us, us, known, seen.spent, begin, new, open_number(seen.next + len(us)))), later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0), k))
             },
             call(_, _, _, _, _) => λ _ _ _ _ => [called],
         }
