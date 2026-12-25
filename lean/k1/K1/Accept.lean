@@ -99,14 +99,11 @@ def fieldSorts (base : Nat) (us : List Level) (p : Nat) (G : Ctx) (n : Nat) : Li
     let ⟨u, _⟩ ← formation G t
     return (f, u) :: (← fieldSorts base us p (t :: G) (n+1) fs)
 
-/-- How many steps one check may take. -/
+/-- How many steps one check may take without the machine. If that isn't enough, the machine and the checker without it take turns with more. -/
 structure Budget where
-  /-- For the checker without the machine. -/
   steps : Nat
-  /-- For another try with the machine. Its steps are short. -/
-  machine : Nat := 20 * steps
-  /-- For a last try without the machine. -/
-  last : Nat := 10 * steps
+  /-- The turns, by how many times `steps` each takes. Those of the machine have `true`. Its steps are shorter. -/
+  turns : List (Bool × Nat) := [(true, 2), (false, 10), (true, 20)]
 
 /-- Whether all globals so far are closed. Without the proof, the checker works too, but slower. -/
 abbrev Tidy (D : Signature) := Option (PLift D.Closed)
@@ -301,17 +298,19 @@ def accept (budget : Budget) (d : Dev) (c : Tidy d.signature) (older : ∀ k, Ol
       let ⟨h⟩ ← verify [] e t
       return ⟨a, b, ⟨u, c⟩, h⟩
     -- Most need few steps. For the others, some are quick with the machine, and some without it but with more steps.
-    let without (steps : Nat) := work.run.run { steps, closed := c.params k, plain := true }
-    let (p, memo) := match without budget.steps with
-      | (.error .late, m) =>
+    let rec go : List (Bool × Nat) → Memo D → Except Stop _ × Memo D
+      | [], m => (.error .late, m)
+      | (machine, times) :: turns, m =>
         -- What wasn't recognized may only have run out of steps.
         let quick := m.quick.filter (fun _ => Option.isSome)
         let words := m.words.filter (fun _ => Option.isSome)
         let ops := m.ops.filter (fun _ => Option.isSome)
-        match work.run.run { steps := budget.machine, closed := c.params k, older := older k, types := m.types, quick, words, ops } with
-        | (.error _, _) => without budget.last
+        let m := { steps := times * budget.steps, closed := m.closed, older := m.older, types := m.types, quick, words, ops, plain := !machine }
+        match work.run.run m with
+        | (.error .late, m) => go turns m
+        | (.error (.refused why), m) => if machine then go turns m else (.error (.refused why), m)
         | r => r
-      | r => r
+    let (p, memo) := go ((false, 1) :: budget.turns) { steps := 0, closed := c.params k, older := older k }
     (p.map fun ⟨p⟩ => ⟨fun h => let ⟨a, b, ⟨_, c⟩, e⟩ := p; Dev.good_push (.defn r h a b c e)⟩, some ⟨k, memo⟩)
   | x => (block budget d c x, none)
 where block (budget : Budget) (d : Dev) (c : Tidy d.signature) : (x : Decl) → Except Stop (PLift (d.Good → (d.add x).Good))

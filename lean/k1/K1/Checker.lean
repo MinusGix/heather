@@ -540,8 +540,6 @@ partial def infer (G : Ctx) (e : Expr) : M D { A // Direct D G e A } := do
       pure ⟨_, t.typed c h⟩
     else do
       tick
-      -- Very large terms take long. The machine is the better one for those.
-      if e.size ≥ 65536 then modify fun m => { m with steps := m.steps - e.size / 65536 }
       synthesize G e
   modify fun m => { m with types := m.types.insert (G, e) r }
   return r
