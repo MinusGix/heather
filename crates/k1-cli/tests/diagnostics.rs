@@ -746,7 +746,11 @@ fn goals_print_as_source() {
         ("n: Nat", "(match n { 0 => 1, Succ(k) with (ih) => ih + k }) == n"),
         ("s: String", r#"s == "Hi""#),
         ("s: String", r#"s == "a\n\"b\"" -> 'x' == '\''"#),
-        ("n, i, t: Nat", "Loop::run(sum::loop(n), (t, i)) == Loop::run(sum::loop(n), (i, t))"),
+        ("n, i, t: Nat", "sum::loop(n).run((t, i)) == sum::loop(n).run((i, t))"),
+        // A function in the namespace of its first argument's type. A proof has no `()`.
+        ("o: Option<Nat>, f: Nat -> Nat", "o.map(f).unwrap_or(0) == 3 ∨ o.is_some() ∨ Some(3).is_none()"),
+        ("p: 0 == 0 ↔ 1 == 1", "p.symm.symm == p"),
+        ("n: Nat", "Option::unwrap_or(None, n) == n"),
         ("xs: List<Nat>", "[1, 2, 3] ++ xs == []"),
         ("x: Nat, xs: List<Nat>", "[x, ..xs] == [1, x, ..xs]"),
         ("a, b: Nat", "(a, b) == (b, a)"),

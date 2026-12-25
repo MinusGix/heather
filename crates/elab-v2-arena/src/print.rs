@@ -926,6 +926,45 @@ impl<'a> Printer<'a> {
         format!("{head}({})", args.join(", "))
     }
 
+    /// `xs.len()`, for a function that stands in the namespace of the type of its first argument.
+    fn by_dot(&mut self, id: u32, args: &[E], shown: &[(usize, bool)]) -> Option<String> {
+        // A statement that is read again has to mean the same whatever is imported.
+        if self.full || self.statement || self.m.built_by(id).is_some() || self.m.observations.contains_key(&id) { return None }
+        let (&(first, _), rest) = shown.split_first()?;
+        let name = self.name(id)?;
+        let (owner, method) = name.rsplit_once("::")?;
+        let signature = self.signature(id)?;
+        if args.len() < signature.domains.len() { return None }
+        let x = args[first];
+        match self.a.head_of(*signature.domains.get(first)?) {
+            Global(family, _) if *self.name(family)? == *owner => {
+                // `lines` is for a `Text`, and not for every `List<u8>`.
+                if !self.m.families.contains_key(&family) {
+                    let ty = self.type_of(x)?;
+                    if !matches!(self.a.head_of(ty), Global(of, _) if of == family) { return None }
+                }
+            }
+            of if of == self.a.get(E::NAT) && owner == "Nat" => {}
+            _ => return None,
+        }
+        // What stands in front has to say what type it has, and `None` or `3` doesn't.
+        let tells = match self.a.head_args(x) {
+            (Var(_), _) => true,
+            (Global(of, _), given) => match self.m.built_by(of) {
+                Some(family) if matches!(&*self.m.families[&family].owner, "List" | "String") => false,
+                Some(_) => given.is_empty() || !matches!(self.shown(of, &given, false), Shown::Some(parts) | Shown::Angles(_, parts) if parts.is_empty()),
+                None => true,
+            },
+            _ => owner == "Nat",
+        };
+        if !tells || self.is_number(x) || self.global(id) != *name { return None }
+        let head = format!("{}.{method}", self.term(x, ATOM, false));
+        let rest: Vec<_> = rest.iter().map(|&(i, known)| (args[i], known)).collect();
+        // A proof has no `()`.
+        let empty = rest.is_empty() && matches!(self.m.definitions.get(id as usize), Some(Some(_)));
+        Some(self.applied(head, &rest) + if empty { "()" } else { "" })
+    }
+
     fn call(&mut self, id: u32, ls: u32, args: &[E], known: bool) -> String {
         let shown = self.shown(id, args, known);
         // A pair is written `(x, y)`, unless its types have to be there.
@@ -934,7 +973,9 @@ impl<'a> Printer<'a> {
         {
             return format!("({}, {})", self.value(args[x], 0, first), self.value(args[y], 0, second))
         }
-        let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
+        let levels = self.at_levels(id, ls, args.len(), known);
+        if let Shown::Some(parts) = &shown && levels.is_empty() && let Some(text) = self.by_dot(id, args, parts) { return text }
+        let name = self.global(id) + &levels;
         match shown {
             Shown::Some(shown) => self.applied(name, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
             Shown::All => self.applied(format!("@{name}"), &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()),

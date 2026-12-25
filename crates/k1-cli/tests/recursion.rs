@@ -70,7 +70,7 @@ fn an_order_has_to_go_down() {
         ("fn f(n: ℕ) → ℕ decreases missing { if 0 < n { f(n - 1) } else { 0 } }",
             "this can't be what gets smaller: unknown name `missing`\n"),
         ("import std::data::list::work;\nfn f(todo: List<ℕ>) → ℕ decreases Work::mk(todo) { match todo { Nil => 0, Cons(n, rest) => f(rest) } }",
-            "a proof of `Work::less(Work::mk(rest), Work::mk([n, ..rest]))` has to be in scope, as from `have`\n"),
+            "a proof of `Work::mk(rest).less(Work::mk([n, ..rest]))` has to be in scope, as from `have`\n"),
         ("fn f(m, n: ℕ) → ℕ decreases (m, n) { if 0 < n { g(m, n - 1) } else { 0 } }\nfn g(m, n: ℕ) → ℕ decreases n { if 0 < n { f(m, n - 1) } else { 0 } }",
             "`f` and `g` call each other, so what gets smaller has to be of one type for all of them\n"),
         ("fn f(n, m: ℕ) → ℕ { if n < m { f(n + 1, m + 1) } else { 0 } }",
