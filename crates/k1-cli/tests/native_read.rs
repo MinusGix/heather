@@ -54,9 +54,14 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * (5000000000 * i.toNat()) < len(xs) }", "5000000000 * i.toNat()", "(5000000000 * i.toNat())", "this factor doesn't fit in 64 bits"),
     ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < len(xs) }", "n", "i.toNat() + n < len(xs)", "no word holds this number"),
     ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "n", "for i in n", "no word holds this number"),
+    ("fn f(n: u64, x: u8) → u8 {\n    let mut t = 0;\n    for i in n.toNat() + 1 { t := t + x; }\n    t\n}", "n.toNat() + 1", "n.toNat() + 1", "a sum of numbers that are only known when the program runs can be larger than every word"),
+    // The place is fine as it is, and a part of it isn't.
+    ("fn f(xs: List<u8>, n: Nat, h: n + 1 < len(xs)) → u8 { xs[n + 1] }", "n", "xs[n + 1]", "no word holds this number"),
     ("inductive Tree {\n    leaf,\n    node(left: Tree, item: u8, right: Tree)\n}\n\nfn f(x: Tree) → u8 {\n    match x {\n        leaf => 0,\n        node(_, item, _) => item\n    }\n}", "x", "x {", "values of its type have others of the same type in them"),
     ("fn f(x: u8, h: x == 0 ∨ x == 1) → u8 {\n    match h {\n        Inl(_) => 5,\n        Inr(_) => 6\n    }\n}", "h", "h {", "a disjunction is a proof"),
     ("fn f(x: Option<Nat>, y: u8) → u8 {\n    match x {\n        None => y,\n        Some(n) => if n == 0 { 0 } else { y }\n    }\n}", "v4", "if n == 0", "no word holds this number"),
+    // A form that needs an instance, and none is there.
+    ("import native::totals;\n\nfn mixed(x, h: u64) → u64 { (h ⊕ x) * 1099511628211 }\n\nfn f(xs: List<u64>) → u64 { foldr(xs, mixed, 7) }", "xs", "xs, mixed", "`Native::foldr_loops` could read `foldr(xs, mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`"),
     ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "g(x)", "g(x)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
     ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
@@ -129,6 +134,19 @@ fn long_functions_are_read() {
     assert!(mixed.0, "{}", mixed.1);
     assert!(bound.0, "{}", bound.1);
     assert!(!deep.0 && deep.1.contains(":6:1: error: the term that `f::native` was elaborated to nests more than 4000 levels deep"), "{}", deep.1);
+}
+
+/// What a call asks for is about values, and a value is a whole computation. Each step is in the
+/// next one twice, so written out it would have a million million parts. The second function has
+/// a number that no register holds, so one of its hypotheses isn't said.
+#[test]
+fn a_hypothesis_about_a_long_computation_is_read() {
+    let steps: String = (0..40).map(|k| format!("    let a{} = a{k} * a{k} + x;\n", k + 1)).collect();
+    let source = format!("fn next(y: u64, m: Nat, small: y < 100, fits: y.toNat() < m) → u64 {{ y + 1 }}\n\n\
+        fn f(x, n: u64, m: Nat, all: ∀ y: u64, y.toNat() < m) → u64 {{\n    let a0 = x;\n{steps}    \
+        if small: a40 < 100 {{ next(a40, m, small, all(a40)) }} else {{ 0 }}\n}}\n\nfn f::native → Native(f) {{ by read }}");
+    let (ok, text) = check("claims", &[source]).remove(0);
+    assert!(ok, "{text}");
 }
 
 /// Whether the first message is about the part of the source that starts so.

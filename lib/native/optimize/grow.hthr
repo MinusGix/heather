@@ -530,7 +530,8 @@ namespace Native {
             // Class `n` is computed by `f`, and these rules may know other ways.
             fn try_these(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), es: List<Entry(p)>, n: Nat, f: Node) → Graph(p) → Graph(p) { for_each(p, |e, G| for_each(p, accept(p, again, make, n, f), suggestions(p, t.derive, G, e.name, e.rule, f))(G), es) }
 
-            fn try_rules(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node) → Graph(p) → Graph(p) { |G| try_these(p, t, again, make, fitting(p, t, G, f), n, f)(G) }
+            // If only one value is left for the class, no rule can say more.
+            fn try_rules(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node) → Graph(p) → Graph(p) { |G| one_of(constant_class(p, Table::get(G.classes, root(p, G, n))), G, try_these(p, t, again, make, fitting(p, t, G, f), n, f)(G)) }
         }
 
         // Whatever is done with a class that is computed by `f`, the graph stays true.
@@ -917,7 +918,7 @@ namespace Native {
                 },
                 Succ(d) with (ih) => {
                     let less = worker(p, t, d);
-                    let after: Follows(p, vals, Graph::try_rules(p, t, less.again, less.make)) = |n, f, w, g, G| try_these_keeps(p, t, vals, less.again, ih.again, less.make, ih.make, _)(n, f, w, g, G);
+                    let after: Follows(p, vals, Graph::try_rules(p, t, less.again, less.make)) = |n, f, w, g, G, h, x, i| one_of_is(Later(p, g, vals), _, G, _, later_self(p, g, vals, G, h), try_these_keeps(p, t, vals, less.again, ih.again, less.make, ih.make, _)(n, f, w, g, G, h, x, i));
                     Works::mk(|n, g, G, h| visit_at_keeps(p, t, vals, less.again, ih.again, _, after, g, G, h, _, _)(Refl()), make_short_is(p, t, vals, less.again, ih.again, less.make, ih.make))
                 }
             }

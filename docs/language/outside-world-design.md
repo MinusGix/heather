@@ -90,7 +90,7 @@ theorem copy_tells<R: Read, W: Write>(from: R, to: W): {
     let was := to;
     let all := (Read::all(from)).fst;
     let copied := copy(&mut from, &mut to);
-    Copied(all.trouble, all.text, was, to, copied)
+    Outcome(all.trouble, all.text, was, to, copied)
 }
 ```
 
@@ -487,51 +487,75 @@ proved, not even for a tiny program. Both come before more library.
 
 | | What it speaks of | In |
 | --- | --- | --- |
-| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `lines` `number` `files` `drafts` `terminal` `clock` `logged` |
+| **What a program sees** | A text that grows, and pieces that come: `Write`, `Read`, `Lines`, `Blocks`, `Files`, `Drafts`, `Terminal`, `Clock`, `Logged` | `write` `read` `copy` `lines` `blocks` `copy_lines` `noted` `number` `files` `drafts` `terminal` `clock` `logged` |
 | **What buffers and failures do** | Small writes are collected. After trouble nothing more is written, and it isn't forgotten: `Buffered`, `Input`, `Console` | `write` `paged` `read` `console` |
 | **What Linux's calls answer** | It did it, a signal came first, or it failed. It may take or give less than was asked for: `Send`, `Receive`, `Open`, `Rename`, `Tell` | `linux` |
 
 `main` has what stands around a `main`, and `pretend` a Linux for tests, which answers what the test says. All three assumptions hold there, so they don't contradict each other.
 
-**From top to bottom, with [`hgrep`](../../examples/world/hgrep.hthr).** The program is written and proved for anything to read and write:
+**From top to bottom, with [`hgrep`](../../examples/world/hgrep.hthr).** The program is written and proved for any disk and any outputs:
 
 ```heather
-fn print_matches<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), lines: &mut R, out: &mut W, some: &mut Bool) → Result<Unit, CopyError> {
-    for line in &mut lines {
-        let line := line.map_err(CopyError::reading)?;
-        if search.finds(line) {
-            out.write(line).map_err(CopyError::writing)?;
-            some := true;
-        }
+fn main<R: WholeLines, D: Files<R>, O: Write, E: Write>(
+    args: List<Text>,
+    out: &mut O,
+    errors: &mut E,
+    disk: &mut D,
+) → Result<u8, Error>
+{
+    match args {
+        [word, name] => {
+            let mut noted := Noted::new(out);
+            let copied := copy_lines_of(LineSearch::word(word), &mut disk, name, &mut noted);
+            out := noted.inner;
+            match copied {
+                Ok(_) => if noted.some { Ok(0) } else { Ok(1) },
+                Err(CopyError::reading(why)) => {
+                    errors.write(f"hgrep: {name}: {why}\n")?;
+                    Ok(2)
+                },
+                Err(CopyError::writing(why)) => Err(why),
+            }
+        },
+        _ => {
+            errors.write(b"usage: hgrep WORD FILE\n")?;
+            Ok(2)
+        },
     }
-    Ok(())
 }
 ```
 
-**The search is a value, and it brings its proof along:** that it finds the lines which it should (`Fits`). A faster one can take its place, or one for a pattern. The program and its theorems stay as they are.
+- **[`copy_lines`](../../lib/std/world/copy_lines.hthr) is a `copy` that only takes the lines that fit.** It gives each piece to the search, and `copy_lines::tells` says what comes out. `copy` and it are both loops over an input, so they share one theorem, `EachPiece::tells` in [`copy.hthr`](../../lib/std/world/copy.hthr).
+- **`R: WholeLines`** is an input whose pieces end where a line ends ([`blocks.hthr`](../../lib/std/world/blocks.hthr)). So the search gets many lines at once and needn't think of half ones. `Blocks::new(input)` makes one of any input, and `ByLines { disk: … }` a disk with such files.
+- **The search is a value** that brings its proof along ([`search.hthr`](../../lib/std/text/search.hthr)):
+
+  ```heather
+  struct LineSearch {
+      fits: Text → Bool,
+      // The next line that fits, and what comes after it.
+      next: Text → Option<(line: Text, rest: Text)>,
+      right: ∀ text: Text, text.fitting(fits) = match next(text) {
+          None => [],
+          Some((line, rest)) => [line, ..rest.fitting(fits)],
+      },
+  }
+  ```
+
+  `LineSearch::word(word)` tries every place. [`SearchTable::search`](../../lib/std/text/regex/line_search.hthr) goes through the text with a table of bytes and only stops at a line that fits. The program and its theorems are the same for both.
+- **[`Noted`](../../lib/std/world/noted.hthr)** is an output that remembers whether it was given something. That is what a `grep` says with its status.
+
+`main` for any disk and any outputs has two theorems, `main::gives` and `main::works`. The layers below turn them into a claim about a run of `hgrep WORD FILE > arrived` on Linux:
 
 ```heather
-struct Search(Fits: Text → Sort) {
-    finds: Text → Bool,
-    right: ∀ line: Text, finds(line) = true ↔ Fits(line),
-}
-
-fn Search::word(word: Text) → Search(Has(word)) { Search { finds: has(word), right: has_iff(word) } }
-```
-
-`grep_tells` says what each answer means for any input and output. The layers below turn that into a claim about a run of `hgrep WORD FILE > found` on Linux:
-
-```heather
-theorem hgrep_promises<I: Receive, R: Receive, D: Open<R>, O: TakesPart, E: Write>(word, name: Text, input: I, out: O, errors: E, disk: D): {
-    let mut found := File { raw: out };
-    let mut folder := Folder { raw: disk };
-    let file := (Files::find(folder, name)).fst;
-    let lines := filter(file.text.lines(), has(word));
-    let status := run(started([word, name]), b"hgrep", File { raw: input }, &mut found, &mut errors, &mut folder);
-    let arrived := O.sent(found.raw);
+theorem hgrep_promises<I: Fetch, R: WholeLines, D: Files<R>, O: TakesPart, E: Write>(word, name: Text, input: I, out: O, errors: E, disk: D): {
+    let file := (Files::find(disk, name)).fst;
+    let lines := filter(file.text.lines(), λ line => line.contains(word));
+    let mut to := File { raw: out };
+    let status := run(started([word, name]), b"hgrep", input, &mut to, &mut errors, &mut disk);
+    let arrived := O.sent(to.raw);
 
     // `lines` are the lines of the file with the word in them, and no others.
-    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines() ∧ Has(word, line)) ∧
+    (∀ line: Text, line ∈ lines ↔ line ∈ file.text.lines() ∧ line.Has(word)) ∧
         if status = 0 {
             // There are some, and all of them arrived, in the order of the file.
             file.trouble = None ∧ lines != [] ∧ arrived = O.sent(out) ++ lines.flatten()
@@ -992,7 +1016,7 @@ There is no theorem about the text of an open buffer any more. What should it be
 As in the sketch, with `CopyError::reading(why)` and `CopyError::writing(why)`. `cat` has to know which one it was, since it goes on after the first and stops after the second. What the answer means is said once, for everything that reads one thing and writes another:
 
 ```heather
-fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Result<Unit, CopyError>) → Sort {
+fn Outcome<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Result<Unit, CopyError>) → Sort {
     match answer {
         Ok(_) => trouble = None ∧ Given(was, shown, out, Ok(())),
         Err(CopyError::reading(why)) => trouble = Some(why) ∧ Given(was, shown, out, Ok(())),
@@ -1007,10 +1031,10 @@ fn Copied<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: Re
 
 ### The second program: `grep`
 
-`print_matches_tells` in [hgrep.hthr](../../examples/world/hgrep.hthr) is `Copied(first_error(pieces), found.flatten, was, out, printed)`, and its proof is the one of `copy` with an `if` in it. So the form isn't only for `cat`. Where it gets in the way:
+`copy_lines::tells` is `Outcome(read.trouble, filter(read.lines(), search.fits).flatten(), was, to, copied)`. Its proof was the one of `copy` with an `if` in it, until both became uses of one theorem about loops over an input, `EachPiece::tells`. So the form isn't only for `cat`. Where it gets in the way:
 
 - **A last line that breaks off.** The file gives `or`, and then an error. Is that a line? The statement asks, and without the question one wouldn't have noticed. No, says Minus (question 159), since nobody knows how it would have gone on, and a program that acts on lines would act on half of one. So `Reading::lines` looks at the trouble. A last line without a newline in a file that ends well is a line, as today.
-- **`match` in the statement or a name for it?** `cat_tells` is read best with the `match` in it. Three programs with the same three cases are read best with `Copied`. A name pays off from the second program on.
+- **`match` in the statement or a name for it?** `cat_tells` is read best with the `match` in it. Three programs with the same three cases are read best with `Outcome`. A name pays off from the second program on.
 - **Two outputs make the `Err` case of `cat_gives` long:** one was refused something, and the other was given a beginning. With three outputs it would be three such cases. `cat_tells` doesn't have this problem, since `¬room` doesn't say which one it was. If a program has more than two, one thing that holds them all is better (§5).
 
 ### `main`
@@ -1033,7 +1057,7 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 | Gone | `Attempt`, `Attempts`, `Careful`, `finish` |
 | Meant to go, and still there | `Fetch` and `Input`: a file says "nothing more" with an empty piece, and `Input` turns that into the end. Programs don't see them, since they ask for a `Read` |
 | Another name | `Takes` of Linux is `TakesPart`, since `Takes(out, t)` says now that there is room. The raw call of `Output` is `out.call(t)`, since `out.write(t)` means what it means everywhere |
-| New | `Given`, `Began` and `Copied` for proofs, and `Read::sees_all` for programs that go through an input in pieces: if it doesn't matter where the text is cut, one round is all there is to show. `wc` uses it |
+| New | `Given`, `Began` and `Outcome` for proofs, and `Read::sees_all` for programs that go through an input in pieces: if it doesn't matter where the text is cut, one round is all there is to show. `wc` uses it |
 
 **Around the loops** the work was in three places, and all three are done:
 
@@ -1067,10 +1091,10 @@ fn main(args: List<Text>, out: &mut Output) → Result<Unit, Error> {
 }
 ```
 
-This is `echo` with one argument on each line, a program of 2717 bytes. With `/dev/full` as its output it writes `no space left` once, and its status is 1. `cat a b c`, with a disk and a line for each file that can't be read, has 4460. Both are tests in `crates/k1-cli/tests/objects.rs`.
+This is `echo` with one argument on each line, a program of 2883 bytes. With `/dev/full` as its output it writes `echo: no space left` once, and its status is 1. `cat a b c`, with a disk and a line for each file that can't be read, has 4621, and nothing in its source is about machine code. Both are tests in `crates/k1-cli/tests/objects.rs`.
 
 - **There is one way to write,** `out.write(t)`. `Output::call` is the single call of Linux, for whoever wants to see its answer.
-- **An `Err` of `main`** is a line on the errors, `why.text`, and the status 1. The name of the program isn't in front of it yet (question 158).
+- **An `Err` of `main`** is a line on the errors, `cat: no space left`, and the status 1. The name is the one that the program was called by, so it is `./cat` if that was typed (question 158).
 - **What has no text yet** is written in pieces: `write_number(&mut out, n)` and `write_error(&mut errors, why)` ([`tell`](../../lib/std/world/tell.hthr)). [`writes_number`](../../lib/std/world/tells.hthr) and `writes_error` prove that this gives the output `n.shown` and `why.text`. They hold for any `W: Write`, and `Given::tells` says what is there afterwards.
 - **If the memory runs out,** `errors.out_of_memory()` is the ending, with the status 71 (`AllOrOutOfMemory`).
 - **One loop can't be left with `return` yet:** one that has an output beside it and [doesn't use it](../../issues/reader-leaves-a-loop-beside-an-output.md).

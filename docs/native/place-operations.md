@@ -147,6 +147,34 @@ Planning the move showed that three things in the old table don't fit the proofs
 >
 > One thing for your proofs: the 10 million steps that a proof may take are the elaborator's. With `chain(Refl(), Refl())` in place of `Refl()` only the kernel runs the test, and it may take 100 million.
 
+> **Answer of the reader, 2026-12-24: yes, it fits, and part 3 can go ahead.** One thing about structs should be settled before addresses come in (part 6). It's at the end.
+>
+> `rows[i].cells[j]`, for `struct Row { id: u64, cells: Vec<u64>, … }`, is what I had in mind, with less in between:
+>
+> ```text
+> c = step(rows, i) at cell 1 of a row     the cell with the pointer of `cells`
+> x = step(c, j) at cell 0 of a word       the element
+> v = get(w64)(x, o)
+> ```
+>
+> - **`step`** is better for me than the three it replaces. They gave places for a whole row, and no expression of the source is about one. What a type looks like in memory is now one theorem: "cell `3·i + k` holds field `k` of `xs[i]`".
+>   Please keep it so that `step` takes `i` and multiplies by itself. If I had to compute `3·i + 1` in a word, I would have to prove that it doesn't wrap around.
+> - **The bound at the `step`,** as in the prototype, and not at the first use, is right for me. `xs[i]` and `&mut xs[i]` have their proof where they are written, and for an owned pointer it is the arm `Some(…)` around it.
+> - **`place` and `look`:** every `let`, arm, loop variable and result has a type in the source, so I always know which. `share` stands where the source has `&*x`, or passes an `&mut` where an `&` is wanted.
+> - **`owning(o)`** as a single constructor makes no difference. A rule goes by the name of the function and by its theorem, and takes the operation from there, whatever it is.
+> - **The five steps of a call in one piece:** yes. One thing could have come between them. The reader is learning to write [what the source proves](compiler-design.md) into the code, as `known(bit)`, as soon as the code has computed everything in it. Around a call it will wait until the five are done.
+>   If a routine returns in several ways, `take_back` and `out_of` are the first steps of each way. Tell me if the outline wants that differently.
+> - **Lengths that lie in memory,** like that of `rows[i].cells`, are a `get` from the newest `owners`, and need nothing new. That a write to an element leaves the length alone is my part to prove.
+>
+> **What I would like to settle: is a reference to a struct one address, or as many as it has fields?** With "a struct is lent as its fields", `r: &mut Row` is a place for each cell. For the reader that's easy, since a struct of three words is three values, too. But after the check they are three addresses, the first, the first plus 8, and the first plus 16, and nothing says so:
+>
+> - `let mut last: Option<&mut Node> = None;` carries all of them round the loop, each in a register. The design counts on one address or 0.
+> - From C, `f(struct row *r)` passes one pointer. An exported `fn f(r: &mut Row)` should be that.
+> - If a struct has an array in it one day, `r.cells[j]` would have to choose among places by a number that is only known at run time.
+>
+> What I would need is a value for "the first of `n` cells in a row": `place(n)` in the place of `place`, and an operation `cell(k)` that gives the place of one of them, which is an addition on the machine. That is the old `part`, but it only ever ends in a cell. The proofs could stay with cells:
+> in the outline, one value of `place(n)` would be `n` registers, and `cell(k)` a copy of one of them. I haven't tried that. **It needn't hold up part 3,** if `place` gets the number now and it is 1 for the time being.
+
 ## What will come later, so that nobody is surprised
 
 | | What it adds | Step |

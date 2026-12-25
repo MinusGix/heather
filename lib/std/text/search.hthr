@@ -1,0 +1,128 @@
+// Looking for lines in a text.
+//
+//   search.fits(line)     whether a line is wanted. This is said of one line, as plainly as possible
+//   search.next(text)     the next one that is, with the proof that it is the next one (`right`)
+//   search.lines(text)    all of them, one after the other
+//
+// A search needn't go line by line. A fast one jumps over many lines at once and only looks for where the next
+// one stands. A program gets it as a value, and what the program promises speaks only of `fits`.
+import std::core::source;
+import std::data::list::mem;
+import std::text::find;
+import std::world::text;
+import std::tactic::ground;
+
+// The lines of a text that fit.
+fn Text::fitting(text: Text, fits: Text → Bool) → List<Text> { filter(text.lines(), fits) }
+
+struct LineSearch {
+    fits: Text → Bool,
+    // The next line that fits, and what comes after it.
+    next: Text → Option<(line: Text, rest: Text)>,
+    right: ∀ text: Text, text.fitting(fits) = match next(text) {
+        None => [],
+        Some((line, rest)) => [line, ..rest.fitting(fits)],
+    },
+}
+
+// # Going through a text
+// What is left to be searched.
+struct Finds {
+    search: LineSearch,
+    text: Text,
+}
+
+fn LineSearch::lines(search: LineSearch, text: Text) → Finds { Finds { search: search, text: text } }
+
+namespace Finds {
+    fn next(self: &mut Finds) → Option<Text> {
+        match self.search.next(self.text) {
+            None => None,
+            Some((line, rest)) => {
+                self.text := rest;
+                Some(line)
+            },
+        }
+    }
+
+    theorem next_is(from: Finds): next(from) = match from.search.next(from.text) {
+        None => (None, from),
+        Some((line, rest)) => (Some(line), Finds { search: from.search, text: rest }),
+    } { by ground(next) }
+
+    // With each line there is one less to come.
+    fn left(self: Finds) → Nat { len(self.text.fitting(self.search.fits)) }
+
+    theorem less(from: Finds): Source::Less(left, from, next(from)) {
+        have right := from.search.right(from.text);
+        rw(next);
+        match from.search.next(from.text) generalizing (right) {
+            None => (),
+            Some((_, _)) => by ground(left, right, len),
+        }
+    }
+}
+
+instance Operator::Source<Finds, Text> {
+    next := Finds::next,
+    left := Finds::left,
+    less := Finds::less
+}
+
+theorem Finds::coming_is(from: Finds): coming(from) = match Finds::next(from) {
+    (None, _) => [],
+    (Some(line), after) => [line, ..coming(after)],
+} { coming_next(from) }
+
+// **What comes are the lines that fit,** in the order of the text.
+theorem Finds::come(from: Finds): coming(from) = from.text.fitting(from.search.fits) {
+    Source::induct(λ(from: Finds) => coming(from) = from.text.fitting(from.search.fits), λ from later => {
+        have right := from.search.right(from.text);
+        have next := Finds::next_is(from);
+        rw(coming_next(from), right);
+        rw(next) in later;
+        rw(next);
+        match from.search.next(from.text) generalizing (later) {
+            None => Refl(),
+            Some((line, _)) => by rw(later),
+        }
+    }, from)
+}
+
+// # The plain search
+// It asks of one line after the other whether it fits. Every fast search gives the same.
+fn first_line(fits: Text → Bool, text: Text) → Option<(line: Text, rest: Text)> decreases len(text) {
+    match cut: text.cut() {
+        None => if 0 < len(text) && fits(text) { Some((text, b"")) } else { None },
+        Some((line, rest)) => if fits(line) { Some((line, rest)) } else {
+            have shorter: len(rest) < len(text) := Text::cut_shorter(cut);
+            first_line(fits, rest)
+        },
+    }
+}
+
+theorem first_line_right(fits: Text → Bool, text: Text): text.fitting(fits) = match first_line(fits, text) {
+    None => [],
+    Some((line, rest)) => [line, ..rest.fitting(fits)],
+} decreases len(text) {
+    rw(Text::fitting, text.lines_cut, first_line);
+    match cut: text.cut() {
+        None => match text {
+            [] => Refl(),
+            [_, .._] => by ground(Text::last_line, filter),
+        },
+        Some((line, rest)) => {
+            have shorter: len(rest) < len(text) := Text::cut_shorter(cut);
+            have later := first_line_right(fits, rest);
+            rw(filter);
+            if fits(line) { Refl() } else { later }
+        },
+    }
+}
+
+fn LineSearch::plain(fits: Text → Bool) → LineSearch { LineSearch { fits: fits, next: first_line(fits), right: first_line_right(fits) } }
+
+// The lines with a word in them. It tries every place.
+fn LineSearch::word(word: Text) → LineSearch { LineSearch::plain(λ line => line.contains(word)) }
+
+theorem plain_one: coming((LineSearch::plain(λ line => len(line) < 4)).lines(b"one\ntwo\nthree\nfo")) = [b"fo"] { Refl() }

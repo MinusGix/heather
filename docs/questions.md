@@ -9,7 +9,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
-165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../examples/compiler-sketch/parse.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
+165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../lib/std/parse/core.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
 
 204: Heather writes no function that counts, for now. With [an elaborator in Heather](library/counting-design.md#what-connects-a-program-with-its-function) a text is a value, and "this text compares at most so often" is a theorem about it, which is neater.
 
@@ -21,6 +21,44 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 428: a function says in its signature what it tests, [`<A: Order + Decidable(<)>`](../examples/compiler-sketch/asks_for_a_test.hthr), with one notion for every relation. The nightly check of the kernels runs every night. 203: programs are [written for every kind of number](library/cost-design.md#one-program-for-every-kind-of-number) where it helps, and not everywhere. 158 and 159, [errors in programs](language/outside-world-design.md): `cat: no space left` and status 1 if `main` returns an error, and half a line before an error isn't given to the loop. 194 to 199, [what a program costs](library/cost-design.md#several-cost-models): the guard and the complexity of a method are two things, and the rest goes on as recommended. 104: the fast kernel may remember what a call computes by the variables that it mentions. It has no word for ownership, so nothing changes there. 421 to 427: [proofs that follow the program](tactics/proofs-that-follow-the-program-design.md#10-questions) are built as designed. 103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
+
+### New: how programs and tests read
+
+#### 432. May one write `out: &mut impl Write`?
+
+A function that writes to anything names a type for it, and says each name twice. This is `grep` in [hgrep.hthr](../examples/world/hgrep.hthr), and what it would be:
+
+```heather
+fn grep<R: Read, W: Write>(search: LineSearch, input: &mut R, out: &mut W) → Result<Bool, CopyError>
+fn grep(search: LineSearch, input: &mut impl Read, out: &mut impl Write) → Result<Bool, CopyError>
+```
+
+`impl Write` stands for "some type that can be written to", as in Rust. It means the same as the first line, and each `impl` is a type of its own. Whoever needs the name, for two things of one type or for `R.next(input)`, writes the first line.
+
+- (a) `impl Write`. *Recommended:* it is known from Rust.
+- (b) `&mut Write` without a word. Shorter, but one can't see that each stands for another type.
+
+#### 433. Do tests get a word of their own?
+
+`std` has about 200 theorems about one value, such as `gcd_computes: gcd(1071, 462) = 21`. They test a definition, and nobody uses them in a proof. But they have a name, and they are offered as any theorem is.
+
+```heather
+theorem gcd_computes: gcd(1071, 462) = 21 { Refl() }      // now
+test gcd(1071, 462) = 21;                                 // then
+```
+
+A `test` has no name, and no other file sees it. Heather computes both sides, and `{ … }` can hold a proof if that isn't enough. It is checked with its own file, so a change to it makes nobody else check again. The editor can show it as an example of the functions in it.
+Lean has this as `example`, also without a name.
+
+- (a) `test`. *Recommended.*
+- (b) `test theorem name: …`, a theorem that isn't exported.
+- (c) A folder of its own for them, as was planned for the old toolchain. Then they no longer stand beside what they explain.
+
+#### 434. How is code laid out?
+
+`heather fmt` keeps every line break that an author made and never makes one, so one theorem has a line for each parameter, and the next is 190 characters long. [Eight rules to choose from](library/layout-design.md), each with code from a real file as it is and as it would be. All are built and wait for the choice, and for a moment in which `lib/` can be written again.
+
+*Recommended:* all of them. The first is that a head of more than 120 characters breaks by what its parameters are.
 
 ### Needs some thought, and holds up little
 
@@ -122,7 +160,7 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 
 ### How much work a program does
 
-A theorem can say how long a compiled program takes at most, such as `(13 * n + 8) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
+A theorem can say how long a compiled program takes at most, such as `(17 * n + 10) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
 [The reasons for each](library/cost-design.md#a-guard-and-the-complexity-of-a-method), with an example and what a textbook does.
 
 | | Question | Recommended | Waits |

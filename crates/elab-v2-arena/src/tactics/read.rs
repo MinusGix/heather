@@ -11,10 +11,11 @@
 //! with the source, once. docs/native/compiler-design.md, section 7, says more.
 use super::*;
 use crate::{blame::{Blamed, Form, Text}, ensure, solve::Node as N};
-use heather_k1::{hash::HashMap, nesting};
+use heather_k1::{hash::{HashMap, HashSet}, nesting};
 use std::rc::Rc;
 
 mod choice;
+mod facts;
 mod forms;
 mod guard;
 mod lanes;
@@ -22,6 +23,7 @@ mod native;
 mod rule;
 mod terms;
 mod view;
+use facts::{Asking, Facts};
 use forms::{Reason, Rule, Same};
 use terms::{Exp, Fun, Lent, Scope, Spot, Src, Terms, Ty, Width};
 use view::{Callee, Cases, Run, View};
@@ -83,6 +85,9 @@ const TOO_LONG: &str = "with this, the code has more than 4,000 steps in a row. 
 /// Code that is being read from the start on.
 struct Line { scope: Scope, steps: Vec<Step>, outs: Rc<Vec<Vec<Ty>>> }
 
+/// How many steps it may take to compute a term with variables. See [Reader::near].
+const NEAR: usize = 1 << 14;
+
 struct Reader<'e, 'a, 'b> {
     t: Terms<'e, 'a, 'b>,
     /// The values in scope. `log` is what to take back when a scope ends.
@@ -98,6 +103,20 @@ struct Reader<'e, 'a, 'b> {
     called: Vec<u32>,
     /// Tests that are known to come out this way, with the proof.
     facts: Vec<(Fun, bool, Fun)>,
+    /// The instances that weren't there, for messages.
+    missing: Vec<forms::Missing>,
+    /// The same for what something else has read. See [Self::remark].
+    passed: Vec<forms::Missing>,
+    /// The rules with instances that led to a refusal, and for which expression. And the last one that was chosen.
+    barred: HashSet<(u32, Key)>,
+    chosen: Option<(u32, Key)>,
+    /// Whether this is a plain loop that a rule with instances puts into lanes. It has code without them too.
+    for_speed: bool,
+    /// The classes that a rule asked for in vain, for which expression, and whether that was for
+    /// another form of it. See [Self::same_in_vain].
+    in_vain: Vec<(Key, Vec<u32>, bool)>,
+    /// Whether a hypothesis is being read, which may only take operations.
+    asking: Asking,
     /// The function being read, if it calls itself.
     recursion: Option<native::Recursion>,
     /// How a choice of each type is held.
@@ -126,10 +145,14 @@ struct Reader<'e, 'a, 'b> {
 
 impl Elab<'_, '_> {
     pub(super) fn read(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
-        let wanted = match args {
-            [] => None,
-            [one] if let X::Nat(n) = self.ast[one.kind.value].kind => self.ast[n].parse().ok(),
-            _ => return Err(err("`read` takes no arguments, or the number of a precondition that has to be tested")),
+        let odd = || err("`read` takes no arguments, or the number of a precondition that has to be tested and the names of all parameters");
+        let (wanted, names) = match args {
+            [] => (None, vec![]),
+            [one, names @ ..] if let X::Nat(n) = self.ast[one.kind.value].kind => (self.ast[n].parse().ok(), names.iter().map(|name| match &self.ast[name.kind.value].kind {
+                X::Path(path) if let [name] = path.as_slice() => Ok(self.ast[name.kind].to_owned()),
+                _ => Err(odd()),
+            }).collect::<Result<_>>()?),
+            _ => return Err(odd()),
         };
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
@@ -143,7 +166,7 @@ impl Elab<'_, '_> {
         };
         ensure(native || guard, "`read` proves `Native(f)` for a function `f`, or `Guard(n)` for its native code")?;
         ensure(args.iter().all(|&x| self.a.is_closed(x)), "`read` needs a function that doesn't depend on anything local")?;
-        if guard { return self.guard([args[0], args[1], args[2]], wanted, d) }
+        if guard { return self.guard([args[0], args[1], args[2]], wanted, &names, d) }
         ensure(wanted.is_none(), "`read` takes the number of a precondition only for `Guard(n)`")?;
         self.reading(d, |reader| {
             let (a, f) = (reader.t.copy(args[0])?, reader.t.copy(args[1])?);
@@ -159,7 +182,7 @@ impl Elab<'_, '_> {
             let mut reader = Reader::new(self, d)?;
             reader.called.clone_from(&called);
             let out = run(&mut reader)?;
-            if reader.called == called { return Ok(out) }
+            if reader.called == called { reader.remark(); return Ok(out) }
             called = reader.called;
         }
     }
@@ -175,7 +198,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, space, thing, no_case };
+            called: vec![], facts: vec![], missing: vec![], passed: vec![], barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -208,13 +231,21 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     fn refuse<T>(&mut self, x: Local, why: &str) -> Result<T> {
+        // What a hypothesis says can be about numbers that no register holds. Then it isn't said, and
+        // nobody asks why. To write that out takes long, since it can be about a whole computation.
+        if self.asking != facts::Asking::No {
+            *self.t.el.module.blamed.borrow_mut() = Some(Blamed { message: why.into(), within: vec![], made: vec![] });
+            return Err(err(why))
+        }
         let mut out = format!("`read` can't make code for `{}`: {why}", self.t.show(x));
         // Every function on the way, with what is at fault in it, and around that.
         let (mut within, mut made, mut memo, mut scope): (Vec<(u32, Vec<Form>)>, _, _, _) = (vec![], vec![], HashMap::default(), 0);
         let (mut spot, mut last): (_, terms::Of) = (self.spot.clone(), None);
+        let mut help = None;
         made.push(self.plain_text(x));
         while let Some(now) = spot.or_else(|| last.take().and_then(|of| of.by.clone())) {
             scope += 1;
+            help = help.or_else(|| self.would_help(&now));
             match &now.of {
                 None => if made.len() < 100 { made.push(self.plain_text(now.at)) },
                 Some(of) => {
@@ -226,8 +257,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             }
             spot = now.up.clone();
         }
-        let names: Vec<_> = within.iter().filter_map(|(id, _)| self.t.el.module.display_name(*id)).take(8).collect();
+        // An instance that a test needed isn't something that anyone wrote there.
+        let instance = |id: u32| self.t.el.module.instances.ids().any(|x| x == id);
+        let names: Vec<_> = within.iter().enumerate().filter(|&(i, x)| i == 0 || !instance(x.0)).map(|x| x.1).filter_map(|(id, _)| self.t.el.module.display_name(*id)).take(8).collect();
         if !names.is_empty() { out.push_str(&format!(" (in `{}`)", names.join("`, used by `"))); }
+        if let Some(help) = help { out.push_str(&format!(". {help}")); }
         if within.is_empty() && let Some(id) = self.root { within.push((id, vec![])); }
         *self.t.el.module.blamed.borrow_mut() = Some(Blamed { message: out.clone(), within, made });
         Err(err(out))
@@ -267,7 +301,22 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     /// The number that a term computes to, if it is a small one.
-    fn literal(&mut self, n: Local) -> Result<Option<u64>> {
+    fn literal(&mut self, n: Local) -> Result<Option<u64>> { Ok(self.near(n, Self::computed)?.flatten()) }
+
+    /// What a term computes to, or itself if that isn't near by.
+    fn opened(&mut self, x: Local) -> Result<Local> { Ok(self.near(x, |me, x| me.t.whnf(x))?.unwrap_or(x)) }
+
+    /// Compute a term. With variables in it, it can be what a loop gives, and nobody wants to run that
+    /// here. So then it may only take a few steps.
+    fn near<T>(&mut self, x: Local, compute: impl FnOnce(&mut Self, Local) -> Result<T>) -> Result<Option<T>> {
+        if self.t.el.a.is_closed(x) { return compute(self, x).map(Some) }
+        let rest = self.t.el.a.allot(NEAR);
+        let found = compute(self, x);
+        self.t.el.a.give_back(rest);
+        match found { Err(e) if e.message == "fuel" && rest > 0 => Ok(None), found => found.map(Some) }
+    }
+
+    fn computed(&mut self, n: Local) -> Result<Option<u64>> {
         let (mut n, mut more) = (self.t.whnf(n)?, 0);
         loop {
             match self.t.el.a.get(n) {
@@ -582,18 +631,25 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, why: (Reason, Option<Same>), line: &mut Line) -> Result<Held> {
         if let Some(held) = self.look(x)? { return Ok(held) }
         if line.scope.size >= MOST { return self.refuse(x, TOO_LONG) }
+        if self.asking != Asking::No { self.may_ask(op, &xs, x, line)?; }
         let value = self.t.name(x)?;
         let before = line.scope.clone();
         line.scope = self.grow(&line.scope, gives, x)?;
+        if gives == Ty::Bit { self.is_test(op, &xs, &mut line.scope)?; }
         line.steps.push(Step::Set { op, xs, value, why, before });
         let key = self.key(x)?;
         let held = Held { term: key, at: vec![(line.scope.size - 1, gives)] };
         self.note(key, held.clone());
+        self.say_waiting(key, line)?;
         Ok(held)
     }
 
     fn value_of(&mut self, view: View, ty: Local, line: &mut Line) -> Result<Held> {
         match view {
+            view if self.has_other_way(&view) => match self.or_without(view, line, |me, view, line| me.value_of(view, ty, line))? {
+                Ok(held) => Ok(held),
+                Err(view) => self.value_of(view, ty, line),
+            },
             View::Held(held) => Ok(held),
             View::Op(rule, found) => self.operation(&rule, found, line),
             View::Make { head, params, fields } => {
@@ -638,6 +694,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let called = matches!(self.t.el.a.head_args(x), (N::Var(_), args) if !args.is_empty());
                 self.refuse(x, if called { "the function that is called here isn't known" } else { "this is not there at run time" })
             }
+            View::Run(..) | View::Never(..) if self.asking != Asking::No && !matches!(view, View::Run(_, Run::Same(..))) => Err(err("this takes more than operations")),
             other => {
                 // Something with control flow of its own. From here on it is known
                 // by the way it was written, for each use of it that comes later.
@@ -652,6 +709,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let dest = self.dest(outs, To::Label(0), ty, put)?;
                 let first = if let View::Run(_, Run::Same(rule, found)) = other {
                     let (equation, same) = self.equation(&rule, found, line)?;
+                    self.same_in_vain(&rule, key.unwrap(), equation[2])?;
                     let (e, ty1) = (self.t.exp(equation[2]), self.t.shift(ty, 1)?);
                     let mark = self.log.len();
                     let inside = |line: &Line| Line { scope: line.scope.clone(), steps: vec![], outs: dest.outs.clone() };
@@ -663,6 +721,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                             self.note(key.unwrap(), held.clone());
                             return Ok(held)
                         }
+                        if self.asking != Asking::No { return Err(err("this takes more than operations")) }
                         self.forget(mark);
                         steps = inside(line);
                         view = self.view(e, &mut steps)?;
@@ -866,6 +925,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     fn tail_now(&mut self, e: Exp, ty: Local, scope: Scope, dest: &Dest) -> Result<Read> {
         let mark = self.log.len();
         let mut line = Line { scope, steps: vec![], outs: dest.outs.clone() };
+        self.say_facts(&mut line)?;
         let view = match (self.machine(ty)?.is_some()).then(|| self.constant(&e, ty, &mut line)).transpose()?.flatten() {
             Some(held) => View::Held(held),
             None => self.view(e, &mut line)?,
@@ -922,6 +982,12 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     fn end(&mut self, view: View, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
+        if self.has_other_way(&view) {
+            return match self.or_without(view, line, |me, view, line| me.end(view, ty, line, dest))? {
+                Ok(read) => Ok(read),
+                Err(view) => self.end(view, ty, line, dest),
+            }
+        }
         match (view, &dest.to) {
             (View::Run(_, Run::Cases(cases)), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
             (View::Run(_, Run::Cases(cases)), _) => match self.inward(&cases, ty, line, dest)? {
@@ -936,8 +1002,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let proof = self.t.call("read_never", &[p, dest.ways, line.scope.ts, env, r, h])?;
                 self.done(code, proof, value, dest)
             }
-            (View::Run(_, Run::Same(rule, found)), _) => {
+            (View::Run(key, Run::Same(rule, found)), _) => {
                 let (equation, _) = self.equation(&rule, found, line)?;
+                self.same_in_vain(&rule, key, equation[2])?;
                 let e = self.t.exp(equation[2]);
                 let ty1 = self.t.shift(ty, 1)?;
                 let rest = self.tail(e, ty1, line.scope.clone(), dest)?;
@@ -1108,7 +1175,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let q = self.t.src(q);
             let args = cases.extra.iter().zip(&facts).map(|(x, &fact)| if fact { q.clone() } else { x.clone() }).collect();
             let ty = self.t.shift(ty, 1)?;
-            let read = self.tail(Exp { head: arm.clone(), args }, ty, line.scope.clone(), dest)?;
+            let mut scope = line.scope.clone();
+            if k == 1 { scope.facts.is_true(held.at[0].0); }
+            let read = self.tail(Exp { head: arm.clone(), args }, ty, scope, dest)?;
             let proof = self.t.at(read.proof)?;
             let value = self.t.at(read.value)?;
             let proof = self.t.leave(proof)?;
@@ -1233,6 +1302,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let mut at = vec![];
         for (x, t) in self.parts(s1, state)? { at.push((scope.size, t)); scope = self.grow(&scope, t, x)?; }
         self.hold(state, s1, &at)?;
+        self.has_facts(state, s1, &mut scope)?;
         let done = self.inner(dest, std::slice::from_ref(&us))?;
         let (r1, m) = (self.t.shift(r, 1)?, self.t.at(measure)?);
         let pass = self.t.call("Pass", &[s1, r1, m, state])?;
@@ -1305,6 +1375,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let mut at = vec![];
                 for (x, t) in self.parts(a, x)? { at.push((scope.size, t)); scope = self.grow(&scope, t, x)?; }
                 if !at.is_empty() { self.hold(x, a, &at)?; }
+                self.has_facts(x, a, &mut scope)?;
             }
             let (on, on_ty) = (self.t.shift(on, domains.len())?, self.t.shift(on_ty, domains.len())?);
             let fact = self.t.put(N::Id(on_ty, on, made))?;

@@ -114,7 +114,7 @@ namespace Elf {
         have sized: Native::code_size(start_lines(ws, home, size, start)) = n + (5 + Native::code_size(last)) := Native::size_append(first, append([Native::call_line(by_)], last));
         have goes: Native::after_bytes(la, goal) = to := Eq::trans(Native::after_two(la, _, start), map_eq(λ(k: Nat) => Native::after_bytes(Native::after_bytes(la, k), start), _, _, sized.symm));
         let s := Native::after_all(give_words(ws))(seen(x));
-        have runs: Native::Runs_(own, f, give_words(ws), seen(x)) := Native::Runs_::mk(Refl(), ((), ((), ((), ((), ((), ((), ())))))));
+        have runs: OwnRuns(own, f, give_words(ws), seen(x)) := OwnRuns::mk(Refl(), ((), ((), ((), ((), ((), ((), ())))))));
         Eventually::then(ins_run(f, give_words(ws))(la, seen(x), x, runs, seen_holds(h), at_, one.fst), λ w g_ => {
             have room: Rights::Writes(own, Range::mk(View::down(w), 8)) := λ a in_ => h.stack(a, Native::slot_inside(h.inner, facts.slots, Native::return_slot(facts.slots, ((facts.layout(tables)).conv(g)).over), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_there(facts, g, few, fits, h, w, g_.fst.sp), in_)));
             Native::call_on(h.sound, w, Native::after_bytes(la, n), by_, to, g_.snd, two.fst, Native::jump_there(la, n, 5, goal).trans(goes), low, room, then(s, w, AtCall::mk(g_.fst, Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))), two.snd))

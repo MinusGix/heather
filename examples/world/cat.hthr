@@ -86,7 +86,7 @@ theorem print_file_tells<R: Read, D: Files<R>, O: Write>(disk: D, name: Text, ou
     let mut after := disk;
     let file := Files::find(&mut after, name);
     let printed := print_file(&mut disk, name, &mut out);
-    Copied(file.trouble, file.text, was, out, printed) ∧ match printed {
+    Outcome(file.trouble, file.text, was, out, printed) ∧ match printed {
         Err(CopyError::writing(_)) => Unit,
         _ => disk = after,
     }
