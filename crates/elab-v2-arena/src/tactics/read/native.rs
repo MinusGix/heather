@@ -149,7 +149,7 @@ impl Reader<'_, '_, '_> {
         // `NativeCode` is about functions between values.
         if self.t.el.carrier_level(a, 0)? != 0 {
             let f = self.t.show(f);
-            return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. For a function that works for any type, say which one you want, as in `Native({f}<u64>)`")))
+            return Err(err(format!("`read` can't make code for `{f}`: it takes or gives types, and there are none at run time. If it works for any type, say which one you want, as in `Native(twice<Output>)`")))
         }
         // The context of all that follows: a program, what the calls need of
         // it, for a recursion what holds of smaller calls, and the parameters.
@@ -675,7 +675,7 @@ impl Reader<'_, '_, '_> {
         }
         // Those that it only reads first: another input can be the same block, and that one is changed.
         for good in [false, true] {
-            for j in 0..at.len() { if uses.contains(&j) == good { at[j] = self.block_at(at[j], good, line)?; } }
+            for (j, x) in at.iter_mut().enumerate() { if uses.contains(&j) == good { *x = self.block_at(*x, good, line)?; } }
         }
         let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
         let routine = match by { Callee::Native(id) => self.part(id, 0)?, Callee::Itself(_) => self.recursion.as_ref().unwrap().routine };

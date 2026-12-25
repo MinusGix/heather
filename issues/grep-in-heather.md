@@ -56,8 +56,15 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 - **The source as it stands** can't be built yet: [[hgrep-as-it-is-written]].
 - **An output with a page.** Each line that fits is a call of Linux, 6,400 for those 3 MB, and they take most of the time. `Paged` is there with its proof (`Paged::same`), but a program has one page today (`Native::Room`), and the lines are in it.
 - **A fast search:** `find_word` in place of `next_with`.
-- **That the lines are those of the file.** `hgrep_promises` speaks of the text that the disk gives. That this is what Linux sent, all of it and in order, is a theorem about `LineFile` that is still to come.
-- **A line that doesn't fit into the page is an error,** `line too long`, with status 2. Heather's own repository has 86 lines with more than 4 KB, so [this can't stay](a-line-that-is-longer-than-the-page.md).
+
+`hgrep_promises` speaks of the text that the disk gives, and [`LineDisk::reads`](../lib/std/world/line_disk_right.hthr) says that this is what Linux sent, all of it and in order, or a beginning of it with a trouble.
+
+**What's next, in this order** (2026-12-25, from "files, terminal and clock"):
+
+1. The source as it stands: [[hgrep-as-it-is-written]] says how far that is.
+2. An output with a page: the second page of a program, or blocks from Linux.
+3. A line longer than the page. In Heather's own repository there are 86. The memory from Linux is there for it.
+4. The fast search in the compiled program: `LineSearch::word` is [`WordLines::next`](../lib/std/text/word_lines.hthr) now, with vector registers, and the program has code only for `next_with` so far.
 
 ## Done when
 
@@ -66,3 +73,4 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 ## Log
 
 - 2026-12-24: Step 2 for any automaton that reads a line: lib/std/text/regex/bytes.hthr checks a table of bytes against a Dfa, and lib/std/text/regex/search.hthr has the loop on words, find_line, with next_line: the lines from a place on that are wanted are the one it finds, and those after it. Still to come: a table in a program of the race, and the spelling of patterns.
+- 2026-12-25: A table that is made from the pattern, with a theorem that it is right (`Dfa::table_is`), `r.grep(text)` with `grep_iff`, a loop that counts lines, and a program in the race, grep_count. The search for a word says where its line begins and ends (lib/std/text/word_lines.hthr), so it is a `LineSearch`, and hgrep uses it with the promise that it had. Next, in the order that the race beside rg measured: a word of the pattern first, only the letters around it, a loop for the start of the table.

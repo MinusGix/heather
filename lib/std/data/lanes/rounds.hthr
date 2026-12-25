@@ -1,6 +1,6 @@
 // Loops with anything in them, `n` places in a round.
 //
-// A round is right if it does what the plain body does `n` times: `Takes`. There is one way to get
+// A round is right if it does what the plain body does `n` times: `Lanes::Takes`. There is one way to get
 // that for a total (`Rounds::gathered`) and one for a loop that writes (`Rounds::write`), and
 // `Rounds::both` puts two together. So a loop with two totals, or one that copies and adds up,
 // needs no theorem of its own.
@@ -57,11 +57,11 @@ theorem one_by_one_rule<S>(n: Nat, one: (j: Nat) → j < n → S → S, I: Nat �
     }
 }
 
-fn Takes<S, T>(n: Nat, one: (j: Nat) → j < n → S → S, round: T → T, finish: T → S) → Sort { ∀ t: T, finish(round(t)) = one_by_one(n, one, finish(t)) }
+fn Lanes::Takes<S, T>(n: Nat, one: (j: Nat) → j < n → S → S, round: T → T, finish: T → S) → Sort { ∀ t: T, finish(round(t)) = one_by_one(n, one, finish(t)) }
 
 // The same for every block of the places below `m`.
 fn Rounds<S, T>(n, m: Nat, one: (i: Nat) → S → i < m → S, round: (i: Nat) → i + n <= m → T → T, finish: T → S) → Sort {
-    ∀ i: Nat, ∀ there: i + n <= m, Takes(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), round(i, there), finish)
+    ∀ i: Nat, ∀ there: i + n <= m, Lanes::Takes(n, λ j less s => one(i + j, s, Lanes::in_block(there, less)), round(i, there), finish)
 }
 
 // If a round of the plain loop doesn't change what `f` says, a block doesn't.

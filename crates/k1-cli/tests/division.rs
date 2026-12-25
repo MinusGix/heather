@@ -46,6 +46,9 @@ fn rw_says_which_proof_it_lacks() {
             "rw can't change `f(x)` to `y` here: `hf` in the goal is about `f(x)`. With a new proof the value is only `≈` the old one"),
         ("fn get(n, i: Nat, h: i < n) → Nat { n }\ntheorem t(n, i, j: Nat, same: i = j, h: i < n, hj: j < n): get(n, i, h) = n { rw(same); Refl() }",
             "rw can't change `i` to `j` here: `h` in the goal is about `i`, and would have to change too"),
+        // A proof that a tactic made is called by what it proves.
+        ("fn get(n, i: Nat, h: i < n) → Nat { i }\nfn far(n: Nat) → Nat { n + 7 }\ntheorem t(n, j: Nat, same: far(n) = j, h: far(n) < n, k: get(n, far(n), by omega) = 0): j = 0 { rw(same) in k; k }",
+            "rw can't change `far(n)` to `j` here: the proof of `far(n) < n` in the goal is about `far(n)`, and would have to change too"),
     ]);
 }
 

@@ -1789,7 +1789,7 @@ fn a_program_finds_the_lines_with_a_word() {
 }
 
 /// `cat a b c`, with nothing in it about machine code, and for any disk and outputs. It is too much for one proof, so
-/// `heather build` makes a routine of `complain`, for the output that the program has.
+/// `heather build` makes a routine of one of its functions, for the disk and the outputs that the program has.
 const CAT: &str = r#"import std::std;
 import std::world::disk;
 import std::world::error;
@@ -1840,7 +1840,8 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     at.write("cat.hthr", CAT);
     at.beside(&["build", "cat.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
-    assert!(at.read("proof.hthr").contains("fn cat::complain::for_1::native → Native(cat::complain<std::world::output::Errors>)"));
+    // Which function that is depends on what the proofs cost. Each is generic, so the routine is for certain types.
+    assert!(at.read("proof.hthr").contains("::for_1::native → Native(cat::"));
     let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");
