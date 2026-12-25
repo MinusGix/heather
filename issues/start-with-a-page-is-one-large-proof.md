@@ -12,7 +12,7 @@ Since the output of a program waits in a page, `last_first` prints two million n
 In one full test run the build of `hlex` was refused: "`start` takes more than the 100 million steps that one proof may take".
 
 `start` is what begins such a program: it gets the arguments, the pages and the memory, calls `main`, writes what is left in the page, and says the status. With the page it has become one large proof. `heather build` then looks for a routine to cut out, which means a second try from the beginning
-(`a_program_with_a_vector_gets_memory_by_itself` in `crates/k1-cli/tests/objects.rs` counts the tries, and allowed one before).
+(`a_program_with_a_vector_gets_memory_by_itself` in `crates/k1-cli/tests/executables_with_memory.rs` counts the tries, and allowed one before).
 
 Measured on be0355f68 with what came in after it, on 16 cores: `heather build lib/native/examples/last_first.hthr`, 593 seconds of CPU.
 
