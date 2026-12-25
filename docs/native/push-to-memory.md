@@ -224,13 +224,13 @@ heather build lib/native/owning/examples/squares_in_memory.hthr --root lib --exp
 | 1536, 1535 | 2356225. That is all of the three free pages |
 | 1537, 0 | ran out |
 
-`square_through_block_right` says it for all arguments: the square, or it ran out. [A test](../../crates/k1-cli/tests/blocks.rs) does what the table says. One thing in it is written by hand and should not be: the code with the block, and the proof that it computes `square_of` ([`squares.hthr`](../../lib/native/owning/examples/squares.hthr)). That is the reader's work.
+`square_through_block_right` says it for all arguments: the square, or it ran out. [A test](../../crates/k1-cli/tests/blocks.rs) does what the table says. The code with the block, and the proof that it computes `square_of`, come from the source ([`squares.hthr`](../../lib/native/owning/examples/squares.hthr)): `by read` makes both.
 
 **What joins the reader to all this** is one theorem, [`native_on_memory`](../../lib/native/owning/on_memory.hthr). It takes the `Native(f)` that the reader makes for any function, here with blocks in its code. It says for all arguments and any memory: the new routine returns what `f` returns, or it runs out, and what it had printed is a beginning.
 
 | From whom | What | Why |
 | --- | --- | --- |
-| **the reader** | **1.** `Slots<u64, n>` is a value of type `Ty::owning(block)`, and that is its `slots`. `Slots::new` is `take_block`, `s[i] := x` is `write_block`, and `s.get(i, _)` is `read_block`. Its types are fixed in `tactics/read.rs`, so no `register native` can add one | then `by read` makes what I wrote by hand in `squares.hthr` |
+| **the reader** | **1.** *Done* ([how](compiler-design.md#7-reading-a-function)). `Slots<u64, n>` is a value of type `Ty::owning(block)`, and that is its `slots`. `Slots::new` is `take_block`, `s[i] := x` is `write_block`, and `s.get(i, _)` is `read_block`. Its types are fixed in `tactics/read.rs`, so no `register native` can add one | `by read` makes what was written by hand in `squares.hthr`. For `RoomVec` [three things are missing](../../issues/native-reads-the-library-vector.md), and one of them is a clause in what `Native(f)` says |
 | | **2.** The function with a `Vec` becomes the one with a block by [the rule](#one-program-all-the-way), before it is read | nobody writes blocks |
 | | **3.** `heather build` compiles `memory_parts(…)` in place of its own list of routines, if one of them has a block. [What it has to write](#one-theorem-for-a-whole-program) | then no function needs a text of its own |
 | **the start of a program** | **4.** *Done.* `Filled` says that the room is zeros (`m.zeros`), and `Standalone::Does` is only asked about that. So `main` is what the code does with a room of zeros | [`pass.hthr`](../../lib/native/examples/pass.hthr) shows how a proof uses it, with its page: `along(…, m.zeros, …)` |
@@ -301,7 +301,7 @@ I tried it with today's reader:
 | `struct V { room: u64, block: Sized(room.toNat()), len: u64, fits: len <= room }` | **works.** It is three words. The type that depends on the room and the proof `fits` make no trouble |
 | `if free: v.len < v.room { put(v, x, free) } else { v }`, in a loop that has `v` as its state | **works** |
 | `room: ℕ` | refused: "no word holds this number" |
-| `Slots<u64, n>` | refused, since it is a list of `Option`. **This is the form that is missing:** a `Slots` is one value, the block |
+| `Slots<u64, n>` | was refused, since it is a list of `Option`. **Since 25 December it is one value,** the block |
 | `Slots::new<A, n>()` | comes with it, as `take` |
 
 So the vector in the library, [`RoomVec`](../../lib/std/memory/vec/room.hthr), has two things otherwise than the sketch `raw_vec.hthr`. Its `len` is a `u64`. And its `room` is a `ℕ` in the type and isn't stored a second time: it is the size of the block, as `len(xs)` is that of a buffer.
