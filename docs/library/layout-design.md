@@ -1,6 +1,6 @@
 # How code is laid out: rules to choose from
 
-Minus, after reading [hgrep](https://github.com/MinusGix/heather/blob/claude/outside-world/examples/world/hgrep.hthr): "I will eventually make the formatting consistent!!!!"
+Minus, after reading [hgrep.hthr](../../examples/world/hgrep.hthr): "I will eventually make the formatting consistent!!!!"
 
 **Why it isn't today.** `heather fmt` keeps every line break that the author made, and never makes one. So the same thing looks as its author left it. In `lib/std` and `lib/native`, 31,097 of 266,869 lines are longer than 120 characters, and 12,331 longer than 200. Of 19,391 theorems, 87 have their parameters on several lines.
 
