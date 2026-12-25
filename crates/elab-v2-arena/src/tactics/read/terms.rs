@@ -10,7 +10,7 @@ const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "Ty::owning", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::owning::things", &["Owning::Kind::block", "Owning::Item::word"]),
-    ("native::owning::op", &["Owning::block_ty", "Owning::Op::write_block"]),
+    ("native::owning::op", &["Owning::block_ty", "Owning::Op::write_block", "Owning::Op::take_block"]),
     ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk", "Lent::memory"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
     ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Op::owning", "Op::lanes", "LaneOp::gather_lanes", "Logic::or", "Logic::and", "gives"]),
@@ -24,7 +24,7 @@ const PLACES: Listed = &[
     ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::sums", &["Sum", "Sum::word", "Sum::number", "Sum::plus", "Sum::times", "Sum::timed", "Sum::can_test", "Sum::direct", "Sum::total"]),
     ("std::num::nat", &["add", "sub"]),
-    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened", "Form::match_from", "Form::match_first", "proved"]),
+    ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened", "Form::counted", "Form::counted_as", "Form::match_from", "Form::match_first", "proved"]),
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
     ("std::data::lanes::core", &["Lanes", "Lanes::all", "Lanes::each", "Lanes::both", "Lanes::together"]),
     ("std::data::lanes::apart", &["Lanes::apart::same_one", "Lanes::apart::first_of_two", "Lanes::apart::second_of_two", "Lanes::apart::known_of_one", "Lanes::apart::known_of_two",
@@ -41,6 +41,19 @@ const GUARD: Listed = &[
     ("std::core::logic", &["Exists", "Exists::mk"]),
 ];
 
+/// The names for a goal `Asking(…)`.
+const ASKING: Listed = &[
+    ("native::asking", &["AskingCode", "AskingCode::mk", "LinkedAsking", "LinkedAsking::found", "LinkedAsking::needs", "quiet_right", "asking_right", "always_arrives",
+        "holds_exactly", "holds_more", "holds_times", "holds_timed", "enough_places", "enough_alone", "more_places", "times_places", "first_places", "second_places", "no_more_places"]),
+    ("native::read_or", &["Arrives", "Before", "Reads_or", "anything", "or_never_asks", "or_set", "or_take", "or_split", "or_block", "or_with_shared", "or_if", "or_call", "or_same", "or_with_small", "quiet_loop"]),
+    ("native::read_loud", &["Lasts", "Last", "Last::any", "Last::is", "Within", "Up_to", "Adds", "All_add", "within_later", "within_now", "up_to_now", "since_last", "adds_self", "lasts", "each_thing",
+        "Grows", "grows_self", "grows_trans", "grows_asked", "grown_same", "after_pass", "loud_loop"]),
+    ("native::outside", &["Lent", "Lent::clock"]),
+    ("native::owning::asks", &["Owning::InHeap::Outside", "Owning::InHeap::outside", "Owning::InHeap::over", "Owning::InHeap::things_of"]),
+    ("std::world::thing", &["Thing::ask"]),
+    ("std::core::loop", &["Loop::rule", "Pass::Keeps"]),
+];
+
 /// What the reader uses of the standard library.
 const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "BitVec::ofNat", "BitVec::eq_bit", "false_elim", "impossible_tf", "impossible_ft", "Or", "Option", "Some", "List::len", "List::drop"];
 
@@ -53,7 +66,7 @@ fn full(module: &str, name: &str) -> String {
 
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
-    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(GUARD)).chain(BASICS.iter().map(|&name| name.to_owned())) }
+    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(GUARD)).chain(names(ASKING)).chain(BASICS.iter().map(|&name| name.to_owned())) }
 }
 
 /// Library names by the module that declares them.
@@ -134,6 +147,8 @@ pub(super) struct Terms<'e, 'a, 'b> {
     pub parameters: (usize, usize),
     /// Their names, if the function is in this file.
     pub names: Vec<String>,
+    /// Whether the goal is `Asking(f)`: the code may come to a `take` of more than a word can count.
+    pub asks: bool,
     nodes: HashMap<N, Local>,
     copies: HashMap<Local, Local>,
     /// Functions without one of their parameters.
@@ -158,10 +173,11 @@ pub(super) struct Terms<'e, 'a, 'b> {
 
 impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
-        let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
+        let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], asks: false, nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
             innermost: HashMap::default(), bares: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default(), rows: HashMap::default() };
         // A file may do without the module of `Guard`, and then has no such goal.
         t.also(&GUARD[..1]);
+        t.also(ASKING);
         let missing = [PLACES, &GUARD[1..]].map(|places| t.also(places));
         if let Some(name) = missing.into_iter().flatten().next() { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
         Ok(t)
@@ -357,6 +373,13 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             x = self.put(N::App(x, arg))?;
         }
         Ok(x)
+    }
+
+    /// What is in a closed function, behind the context that it is a function of.
+    pub fn inside(&self, v: Fun) -> Local {
+        let mut x = v.f;
+        for _ in 0..v.level { let N::Lam(_, body) = self.el.a.get(x) else { return x }; x = body; }
+        x
     }
 
     /// Whether the kernel can go over `x` again and again. Only what isn't

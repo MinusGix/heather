@@ -189,7 +189,7 @@ impl Reader<'_, '_, '_> {
     fn built(&mut self, ty: Local, field: Option<&str>, parts: &mut dyn Iterator<Item = Fun>, proof: &mut Prove<'_, Self>) -> Result<Option<Fun>> {
         if self.machine(ty)?.is_some() || self.is_thing(ty)? { return Ok(parts.next()) }
         if self.parts_types(ty)?.is_empty() { let x = proof(self, ty, field)?; return self.t.name(x).map(Some) }
-        if self.kept(ty)?.is_some() { return Ok(None) }
+        if self.kept(ty)?.is_some() || !self.counts(ty)?.is_empty() { return Ok(None) }
         let ty = self.t.whnf(ty)?;
         let (N::Global(id, ls), args) = self.t.el.a.head_args(ty) else { return Ok(None) };
         let Some(names) = self.t.el.module.families.get(&id).filter(|f| f.eta).map(|f| f.projections.clone()) else { return Ok(None) };

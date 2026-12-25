@@ -62,6 +62,20 @@ namespace Native {
             (few, mapped(λ n => List::replicate(n, None<BitVec(bits(w))>), all))
         }
 
+        // The memory knows how many places a block has.
+        theorem places(w: Width, xs: List<Option<BitVec(bits(w))>>):
+            Computes(Op::owning(Owning::size_of_block(w)), (xs, ()), BitVec::ofNat(xs.len(), n := 64))
+        {
+            ((), Refl())
+        }
+
+        theorem places_count(
+            w: Width, xs: List<Option<BitVec(bits(w))>>,
+            h: small(Owning::block_ty(w))(xs),
+        ): BitVec::ofNat(xs.len(), n := 64).toNat() = xs.len() {
+            BitVec::toNat_ofNat(64, xs.len(), h)
+        }
+
         theorem write_place(
             w: Width, xs: List<Option<BitVec(bits(w))>>, k: u64, x: BitVec(bits(w)), i: ℕ, h: ∥i < xs.len()∥,
             p: k.toNat() = i,
@@ -138,6 +152,10 @@ namespace Native {
 }
 
 register native Native::Form::new_block;
+
+register native Native::Form::places;
+
+register native Native::Form::places_count;
 
 register native Native::Form::write_place;
 

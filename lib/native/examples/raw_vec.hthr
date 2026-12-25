@@ -1,0 +1,196 @@
+// **Numbers in ℕ in a struct.** `RawVec` has its room and its length in ℕ, so that `push` always adds an item, as with a `Vec`.
+// In the code it is two registers:
+//
+// - `used` is a word. The struct has a proof of `used <= room`, and every block that is there has fewer than 2^64 places.
+// - `room` is no register. It is how many places the block has, and the block knows that.
+//
+// A larger block has `room + (room + 4)` places, and that can be more than a word can count. So `push` gets `Asking(push)`:
+// its code computes `push`, or it asks for more than a word can count, and then the program has run out of memory.
+import std::word;
+import std::num;
+import std::data::list::buffer;
+import std::memory::slots;
+import std::memory::vec::raw;
+import native::native;
+import native::native::{ Native };
+import native::asking;
+import native::forms;
+import native::slots;
+import native::examples::once;
+import native::examples::own_blocks::{ Native::BlockCounts, Native::blocks, Native::blocks_in };
+
+// # What asks for no memory
+
+fn number(v: RawVec<u64>, i: u64) → Option<u64> { v.get(i.toNat()) }
+
+fn number::native → Native(number) { by read }
+
+fn put_if_free(v: &mut RawVec<u64>, x: u64) → Bool {
+    if free: v.used < v.room {
+        v := v.put(x, free);
+        true
+    } else {
+        false
+    }
+}
+
+fn put_if_free::native → Native(put_if_free) { by read }
+
+fn last_two(v: &mut RawVec<u64>) → Option<u64> {
+    let a := v.pop();
+    let b := v.pop();
+    match a {
+        None => None,
+        Some(a) => match b {
+            None => Some(a),
+            Some(b) => Some(a + b),
+        },
+    }
+}
+
+fn last_two::native → Native(last_two) { by read }
+
+fn sort(v: &mut RawVec<u64>) {
+    for i in v.len() {
+        for j in i {
+            if both: i < v.used && j < v.used {
+                if v[i] < v[j] {
+                    let x := v[i];
+                    v[i] := v[j];
+                    v[j] := x;
+                }
+            }
+        }
+    }
+}
+
+fn sort::native → Native(sort) { by read }
+
+// # What asks for memory
+
+fn push(v: &mut RawVec<u64>, x: u64) {
+    v.push(x);
+}
+
+fn push::native → Native::Asking(push) { by read }
+
+fn reserve(v: &mut RawVec<u64>, n: u64) {
+    v.reserve(n.toNat());
+}
+
+fn reserve::native → Native::Asking(reserve) { by read }
+
+// A block of one's own size: some times as many places, and a few more.
+fn with_places(v: RawVec<u64>, n: u64) → RawVec<u64> { RawVec::with_room(3 * v.room + (n.toNat() + 7)) }
+
+fn with_places::native → Native::Asking(with_places) { by read }
+
+fn square(n, k: u64) → Option<u64> {
+    let mut v := RawVec::new();
+    for i in n.toNat() {
+        let x: u64 := BitVec::ofNat(i);
+        v.push(x * x);
+    }
+    v.get(k.toNat())
+}
+
+fn square::native → Native::Asking(square) { by read }
+
+// Two that grow in turn.
+fn turns(n: u64) → Option<u64> × Option<u64> {
+    let mut a := RawVec::new();
+    let mut b := RawVec::new();
+    for i in n.toNat() {
+        let x: u64 := BitVec::ofNat(i);
+        a.push(x);
+        b.push(x * x);
+    }
+    (a.pop(), b.pop())
+}
+
+fn turns::native → Native::Asking(turns) { by read }
+
+// One that calls itself, and one that calls `push` as a routine.
+fn down(v: &mut RawVec<u64>, n: u64) → Unit decreases n.toNat() {
+    if some: 0 < n {
+        v.push(n);
+        down(&mut v, n - 1);
+    }
+}
+
+fn down::native → Native::Asking(down) { by read }
+
+fn push_item::native → Native::Asking(RawVec::push<u64>) { by read }
+
+register native push_item::native;
+
+fn extend(v: &mut RawVec<u64>, xs: List<u64>) {
+    v.extend(xs);
+}
+
+fn extend::native → Native::Asking(extend) { by read }
+
+// # Any other struct
+
+// A text, and how far it was read. The place is at most the end, so it is a word.
+struct Reading {
+    text: List<u8>,
+    at_: ℕ,
+    inside: at_ <= text.len(),
+}
+
+fn Reading::next(r: &mut Reading) → Option<u8> {
+    if low: r.at_ < r.text.len() {
+        let b := r.text[r.at_];
+        r := Reading { text: r.text, at_: r.at_ + 1, inside: by omega };
+        Some(b)
+    } else {
+        None
+    }
+}
+
+fn Reading::next::native → Native(Reading::next) { by read }
+
+fn Reading::digits(r: &mut Reading) → u64 {
+    let mut n: u64 := 0;
+    for _ in r.text.len() {
+        match r.next() {
+            None => {},
+            Some(b) => {
+                n := n * 10 + (b - 48).resize(64);
+            },
+        }
+    }
+    n
+}
+
+fn Reading::digits::native → Native(Reading::digits) { by read }
+
+namespace Native {
+    // No block is taken for any of these.
+    theorem number_has: blocks(number::native) = BlockCounts::mk(0, 0, 1) { Refl() }
+
+    theorem put_if_free_has: blocks(put_if_free::native) = BlockCounts::mk(0, 1, 0) { Refl() }
+
+    theorem last_two_has: blocks(last_two::native) = BlockCounts::mk(0, 0, 2) { Refl() }
+
+    // `push` takes one in one place. It writes the new item there or into the old block, and moves the others in one loop.
+    theorem push_has: blocks_in(push::native.code) = BlockCounts::mk(1, 3, 1) { Refl() }
+
+    theorem push_loops: counts_in(push::native.code).loops = 1 { Refl() }
+
+    // An empty one for the start, and `push` once in the loop.
+    theorem square_has: blocks_in(square::native.code) = BlockCounts::mk(2, 3, 2) { Refl() }
+
+    theorem square_loops: counts_in(square::native.code).loops = 2 { Refl() }
+
+    theorem turns_has: blocks_in(turns::native.code).taken = 4 { Refl() }
+
+    // The routine for `push` is called, so the blocks are taken there.
+    theorem extend_has: blocks_in(extend::native.code) = BlockCounts::mk(0, 0, 0) { Refl() }
+
+    // Three registers: where the text is, how long it is, and the place.
+    theorem reading_is: Reading::next::native.routine.params = [Ty::buffer(w8), Ty::word(w64)] { Refl() }
+
+    theorem vector_is: number::native.routine.params = [Owning::block_ty(w64), Ty::word(w64), Ty::word(w64)] { Refl() }
+}

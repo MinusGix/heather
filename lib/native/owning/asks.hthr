@@ -1,0 +1,162 @@
+// Where a program asks for memory, and what the things from outside are at that moment: what it was asked so far.
+//
+// The step that puts the memory in says with this what a program that runs out has done (memory_says.hthr). And the reader
+// says it of a function that may ask for more than a word can count (native/asking.hthr).
+import std::core;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::world::thing;
+import native::table;
+import native::value;
+import native::outside;
+import native::scope;
+import native::op;
+import native::code;
+import native::given;
+import native::program;
+import self::paths;
+import self::things;
+import self::op;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            fn things_of(us: List<Ty>) → List<Lent> {
+                match us {
+                    [] => [],
+                    [u, .._] with (ih) => match u {
+                        thing(k) => [k, ..ih],
+                        _ => ih,
+                    },
+                }
+            }
+
+            fn is_kind(k: Lent, ks: List<Lent>) → Bool {
+                match ks {
+                    [] => false,
+                    [l, .._] with (ih) => k.same_(l).is_some() || ih,
+                }
+            }
+
+            // # How far a program comes
+
+            // What each of the things from outside is at one moment: what it was asked so far, and what it will answer.
+            fn Outside → Sort { Lent → Option<Value> }
+
+            fn thing_in(v: Value, k: Lent) → Option<Value> {
+                match v {
+                    mk(t, _) => match t {
+                        thing(l) => on_side(l.same_(k).is_some(), Some(v), None),
+                        _ => None,
+                    },
+                }
+            }
+
+            // The newest one among the first `n` values.
+            fn newest_in(vals: Table<Value>, k: Lent, n: ℕ) → Option<Value> {
+                match n {
+                    0 => None,
+                    n + 1 with (older) => match vals.get(n).bind(λ v => thing_in(v, k)) {
+                        None => older,
+                        Some(t) => Some(t),
+                    },
+                }
+            }
+
+            fn outside({ ts: Scope }, e: Env(ts)) → Outside { λ k => newest_in(e.vals, k, ts.size) }
+
+            // What a routine that was called had by then, of the kinds `ks` that it was lent, and for all else what was there before
+            // the call.
+            fn over(ks: List<Lent>, a, b: Outside) → Outside { λ k => on_side(is_kind(k, ks), a(k), b(k)) }
+
+            fn Same_outside(a, b: Outside) → Sort { (k: Lent) → a(k) = b(k) }
+
+            // Where a loop gets to.
+            inductive Some_rounds<A>(round: A → A → Sort): A → A → Sort {
+                none(a: A): Some_rounds(round, a, a),
+                more(a, b, c: A, one: round(a, b), rest: Some_rounds(round, b, c)): Some_rounds(round, a, c),
+            }
+
+            // What a program asks for: so many items, and how wide each is.
+            struct Wanted {
+                w: Width,
+                count: ℕ,
+            }
+
+            // More than a word can count. No machine has so many.
+            fn Beyond(n: Wanted) → Sort { pow(2, 64) <= n.count }
+
+            // With these arguments the routine comes to a `take_block` for `n`, and at that moment the things from outside are these.
+            fn Comes → Sort(1) { (f: Native::Routine) → Vals(f.params) → Wanted → Outside → Sort }
+
+            fn asks_now(o: Op) → Vals(takes(o)) → Wanted → Sort {
+                match o {
+                    take_block(w) => λ v n => Wanted::mk(w, v.fst.toNat() + v.snd.fst.toNat()) == n,
+                    _ => λ _ _ => Empty,
+                }
+            }
+
+            fn asks_here(o: Native::Op) → Vals(native::op::Native::takes(o)) → Wanted → Sort {
+                match o {
+                    owning(o) => asks_now(o),
+                    _ => λ _ _ => Empty,
+                }
+            }
+
+            fn Asks(D: Does, C: Comes, outs: Ways, ts: Scope, c: Code(outs, ts)) → Env(ts) → Wanted → Outside → Sort {
+                match c {
+                    jump(_, _, _, _, _) => λ _ _ _ => Empty,
+                    set(outs, ts, o, xs, _) with (rest) => λ e n w => {
+                        let v := Native::read(native::op::Native::takes(o), e)(xs);
+                        asks_here(o)(v)(n) × Same_outside(w, outside(e)) ∨ native::op::Native::Fine(o)(v) × rest(push(e, native::op::Native::compute(o)(v)), n, w)
+                    },
+                    branch(_, _, c, _, _) with (yes, no) =>
+                        λ e n w => Taken(Native::look(e, c), yes(e, n, w), no(e, n, w)),
+                    block(outs, ts, us, first_, _) with (first, then) =>
+                        λ e n w => first(e, n, w) ∨ ∃ v: Vals(us), Native::Goes(D, [us, ..outs], ts, first_)(e, Inl(v)) × then(push_vals(us)(ts, e, v), n, w),
+                    repeat(outs, ts, us, begin_, body_) with (body) =>
+                        λ e n w => ∃ v: Vals(us), Some_rounds::<Vals(us)>(λ s t => Native::Goes(D, [us, ..outs], Table::push_all(us)(ts), body_)(push_vals(us)(ts, e, s), Inl(t)), Native::read(us, e)(begin_), v) × body(push_vals(us)(ts, e, v), n, w),
+                    call(outs, ts, f, xs, _) =>
+                        λ e n w => ∃ inner: Outside, C(f, Native::read(f.params, e)(xs), n, inner) × Same_outside(w, over(things_of(f.params), inner, outside(e))),
+                }
+            }
+
+            fn Asks_once(
+                D: Does,
+                C: Comes,
+                f: Native::Routine,
+                body: Option<Code(f.ways, Table::of_list(f.params))>,
+                v: Vals(f.params),
+                n: Wanted,
+                w: Outside,
+            ) → Sort {
+                match body {
+                    None => Empty,
+                    Some(c) => Asks(D, C, f.ways, Table::of_list(f.params), c)(start(f.params, v), n, w),
+                }
+            }
+
+            // As `RunsTo`, for calls that go at most so deep.
+            fn Asks_to(p: Program, depth: ℕ) → Comes {
+                match depth {
+                    0 => λ _ _ _ _ => Empty,
+                    depth + 1 with (deeper) => λ f v n w => Asks_once(RunsTo(p, depth), deeper, f, p(f), v, n, w),
+                }
+            }
+
+            // What a thing was asked so far.
+            fn asked_of(v: Value) → List<Linux::Request> {
+                match v {
+                    mk(t, v) => match t generalizing (v) {
+                        thing(k) => k.thing()(v).asked,
+                        _ => [],
+                    },
+                }
+            }
+
+            // `a` is the same thing earlier: it has asked for the first ones of what `b` has asked for.
+            fn Earlier(a, b: Value) → Sort { ∃ more: List<Linux::Request>, asked_of(a) ++ more = asked_of(b) }
+        }
+    }
+}
