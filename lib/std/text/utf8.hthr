@@ -139,32 +139,32 @@ namespace Utf8 {
     fn word(c: Char) → u32 { BitVec::ofNat(c.code) }
 
     theorem word_code(c: Char): (word(c)).toNat() = c.code {
-        have top: c.code < 0x110000 := (scalar_sound(c.code, c.valid)).left;
+        have top := c.bounds.left;
         BitVec::toNat_ofNat(32, c.code, by omega)
     }
 
     theorem word_scalar(c: Char): Scalar(word(c)) {
-        let ⟨top, gap⟩ := scalar_sound(c.code, c.valid);
+        let ⟨top, gap⟩ := c.bounds;
         let code := word_code(c);
         if low: word(c) < 0xd800 { Inl(low) } else if high: 0xe000 <= word(c) { Inr(⟨high, by omega⟩) } else { match gap(⟨by omega, by omega⟩) {} }
     }
 
-    theorem scalar_number(x: u32, h: Scalar(x)): scalar(x.toNat()) {
+    theorem scalar_number(x: u32, h: Scalar(x)): is_scalar(x.toNat()) {
         match h {
-            Inl(low) => scalar_complete(x.toNat(), by omega, λ inside => by omega),
+            Inl(low) => Char::is_scalar_iff.mpr(⟨by omega, λ inside => by omega⟩),
             Inr(high) => {
                 let ⟨above, top⟩ := high;
-                scalar_complete(x.toNat(), by omega, λ inside => by omega)
+                Char::is_scalar_iff.mpr(⟨by omega, λ inside => by omega⟩)
             },
         }
     }
 
     // The character with this number. For a number that no character has, it is
     // U+FFFD, the sign that stands for what can't be read.
-    fn char(x: u32) → Char { if h: Scalar(x) { Char::mk(x.toNat(), scalar_number(x, h)) } else { Char::mk(0xfffd, Triv) } }
+    fn char(x: u32) → Char { if h: Scalar(x) { Char::mk(x.toNat(), scalar_number(x, h)) } else { '\u{FFFD}' } }
 
     theorem char_is(x: u32, c: Char, scalar: Scalar(x), same: c.code = x.toNat()): char(x) = c {
-        Condition::choose_is(_, _, _, _, λ h => code_injective(c, Char::mk(x.toNat(), scalar_number(x, h)), same), λ no => false_elim(no(scalar))).symm
+        if h: Scalar(x) { Char::of_code(same.symm) } else { false_elim(h(scalar)) }
     }
 
     theorem word_char(x: u32, h: Scalar(x)): word(char(x)) = x {
@@ -373,7 +373,7 @@ namespace Utf8 {
         }
     }
 
-    theorem encode_append(s, t: String): encode(string_append(s, t)) = append(encode(s), encode(t)) { encode_chars_append(s.chars, t.chars) }
+    theorem encode_append(s, t: String): encode(s ++ t) = encode(s) ++ encode(t) { encode_chars_append(s.chars, t.chars) }
 
     // Whether these bytes are a text.
     fn IsText(bs: List<u8>) → Sort { ∃ cs: List<Char>, encode_chars(cs) = bs }

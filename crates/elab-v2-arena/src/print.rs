@@ -1926,7 +1926,7 @@ impl<'a> Printer<'a> {
     fn character(&self, t: E) -> Option<u32> {
         let args = self.constructed(t, "Char", "mk")?;
         match (self.a.get(*args.first()?), self.a.get(*args.get(1)?)) {
-            (Lit(c), Triv(_)) => u32::try_from(c).ok(),
+            (Lit(c), MkSquash(..)) => u32::try_from(c).ok(),
             _ => None,
         }
     }
