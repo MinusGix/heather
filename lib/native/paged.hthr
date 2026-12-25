@@ -4,6 +4,7 @@ import std::num;
 import std::world::copy;
 import std::world::disk;
 import std::world::error;
+import std::world::input;
 import std::world::output;
 import std::world::paged;
 import std::world::parts;
@@ -12,6 +13,7 @@ import std::world::tell;
 import std::world::text;
 import std::world::write;
 import std::world::linux;
+import self::arguments;
 import self::files;
 import self::forms;
 import self::lent;
@@ -30,6 +32,13 @@ namespace Native {
         rw(long) in no;
         impossible_tf(no)
     }
+
+    // Where the stack begins, which stands at the beginning of the second room.
+    fn stack_from(room: List<u8>) → u64 { Arguments::word(room, 0) }
+
+    fn stack_from::native → Native(stack_from) { by read }
+
+    register native stack_from::native;
 
     // The second room of a program: an address, and a page.
     theorem second_small(room: List<u8>, long: room.len() = 4120): room.len() < pow(2, 64) { by omega }
@@ -107,6 +116,29 @@ register native Errors::closes::native;
 fn Errors::closes_of::native → Native(Errors::closes_of<Output>) { by read }
 
 register native Errors::closes_of::native;
+
+// The next piece of an input and of a file. A `for` over one of them only has calls then.
+fn StandardInput::piece(from: &mut Input<File<StandardInput>>) → Option<Result<Text, Error>> { from.next() }
+
+fn OpenedFile::piece(from: &mut Input<File<OpenedFile>>) → Option<Result<Text, Error>> { from.next() }
+
+theorem StandardInput::piece_is(from: Input<File<StandardInput>>): Input::next(from) = StandardInput::piece(from) {
+    Refl()
+}
+
+theorem OpenedFile::piece_is(from: Input<File<OpenedFile>>): Input::next(from) = OpenedFile::piece(from) { Refl() }
+
+fn StandardInput::piece::native → Native(StandardInput::piece) { by read }
+
+register native StandardInput::piece::native;
+
+register native StandardInput::piece_is;
+
+fn OpenedFile::piece::native → Native(OpenedFile::piece) { by read }
+
+register native OpenedFile::piece::native;
+
+register native OpenedFile::piece_is;
 
 // A file to the output, as `cat` does it.
 fn OpenedFile::copy_out(from: &mut Input<File<OpenedFile>>, to: &mut Paged<Output>) → Result<Unit, CopyError> {
