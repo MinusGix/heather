@@ -44,7 +44,7 @@ pub(super) enum Stuck {
 
 /// A function with a routine of its own, and why.
 #[derive(Clone)]
-pub(super) struct Chosen { pub path: String, pub why: String }
+pub(super) struct Chosen { pub path: String, pub why: String, called: bool }
 
 /// The function, without the types that it is given: `twice` of `twice<Output>`.
 fn function(path: &str) -> &str { path.split_once('<').map_or(path, |(f, _)| f) }
@@ -83,7 +83,7 @@ pub(super) struct Choice {
 pub(super) fn import() -> String { format!("import {MODULE};\n") }
 
 pub(super) fn declarations(chosen: &[Chosen]) -> String {
-    chosen.iter().zip(names(chosen)).map(|(Chosen { path, .. }, name)| format!("fn {name}::native → Native({path}) {{ by read }}\n\nregister native {name}::native;\n\n")).collect()
+    chosen.iter().zip(names(chosen)).map(|(Chosen { path, called, .. }, name)| format!("fn {name}::native → Native({path}{}) {{ by read }}\n\nregister native {name}::native;\n\n", if *called { "()" } else { "" })).collect()
 }
 
 /// Try, and choose other routines as long as something says that this could be better. `memory` is for what
@@ -177,13 +177,13 @@ impl Memory {
         let text = fs::read_to_string(&self.file).ok()?;
         let mut lines = text.lines();
         if lines.next() != Some(&self.key) { return None }
-        let chosen = lines.map(|line| line.split_once('\t').map(|(path, why)| Chosen { path: path.into(), why: why.into() })).collect::<Option<_>>()?;
+        let chosen = lines.map(|line| line.split_once('\t').map(|(path, why)| Chosen { path: path.trim_end_matches("()").into(), why: why.into(), called: path.ends_with("()") })).collect::<Option<_>>()?;
         Some(Choice { chosen, settled: true, ..Choice::default() })
     }
 
     /// Failing to write it is no reason to fail a build.
     fn write(&self, choice: &Choice) {
-        let text: String = std::iter::once(self.key.clone()).chain(choice.chosen.iter().map(|c| format!("{}\t{}", c.path, c.why))).map(|line| line + "\n").collect();
+        let text: String = std::iter::once(self.key.clone()).chain(choice.chosen.iter().map(|c| format!("{}{}\t{}", c.path, if c.called { "()" } else { "" }, c.why))).map(|line| line + "\n").collect();
         let new = self.file.with_extension(std::process::id().to_string());
         let _ = fs::create_dir_all(self.file.parent().unwrap()).and_then(|()| fs::write(&new, text)).and_then(|()| fs::rename(&new, &self.file));
     }
@@ -324,7 +324,8 @@ impl Functions {
         };
         let path = found?;
         let mut next = Choice { newest: Some(path.clone()), trial, ..choice.clone() };
-        next.chosen.push(Chosen { path, why });
+        let called = self.at(&path).is_some_and(|at| super::takes_brackets(&self.0[at].source));
+        next.chosen.push(Chosen { path, why, called });
         let order = self.in_order(&next.chosen.iter().map(|c| c.path.clone()).collect::<Vec<_>>());
         next.chosen.sort_by_key(|c| order.iter().position(|path| *path == c.path));
         Some(next)

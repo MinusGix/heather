@@ -92,7 +92,7 @@ impl Shape {
     /// What Linux starts. That is `main` itself, if nothing needs a page, it has no memory, takes no arguments and it
     /// can't fail. Else the input or the disk gets the page first, which is zeros, as all memory of a program at its start.
     /// And the arguments are read from the stack. The memory that asks Linux has no words yet. And an `Err` becomes a line and a status.
-    fn starts(&self, path: &str) -> (String, String) {
+    fn starts(&self, path: &str, signature: &str) -> (String, String) {
         if !self.is_wrapped() { return (String::new(), path.to_owned()) }
         let nested = |all: Vec<String>, open: &str, close: &str, none: &str| all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into());
         let types: Vec<_> = self.lent.iter().map(|k| k.raw()).collect();
@@ -108,7 +108,7 @@ impl Shape {
         }).collect();
         let mut passed: Vec<_> = self.lent[..self.own].iter().map(|k| format!("&mut {}", k.names().1)).collect();
         if let Some(i) = self.args { passed.insert(i, "args".into()) }
-        let call = format!("{path}({})", passed.join(", "));
+        let call = if passed.is_empty() { asked(path, signature) } else { format!("{path}({})", passed.join(", ")) };
         let mut back = if self.status { vec!["status".to_owned()] } else { vec![] };
         back.extend(self.lent.iter().map(|k| match k {
             Lent::Input => "Native::Unread { thing: input.inner.raw.thing }".into(),
@@ -255,9 +255,10 @@ impl Questions {
         let any = params.iter().any(|p| p.0 == "errors" && !p.1.ends_with("&mut Errors") && Lent::of(&p.1, &params) == Some(Lent::Errors));
         let in_bytes = any && self.files.iter().any(|f| f.name == *module && has_values_in_text(&f.text));
         let shape = Shape { args, lent, own, status: status || blocks, quiet: blocks && !status, fails, failed, in_bytes };
-        let (before, path) = shape.starts(&path);
+        let (before, path) = shape.starts(&path, &signature);
+        let term = if before.is_empty() { asked(&path, &signature) } else { path.clone() };
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = self.begin(client, native_of("main", &before, &path, "by read")).map_err(|e| refuse(&self.unread(client, module, &before, &path, said(e))))?;
+        let mut trial = self.begin(client, native_of("main", &before, &term, "by read")).map_err(|e| refuse(&self.unread(client, module, &before, &term, said(e))))?;
         let last = trial.len() - 1;
         self.learn(&trial, last);
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
@@ -298,7 +299,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
     let wrapped = shape.is_wrapped();
     let call = |page: &str, words: &str| {
         if wrapped { return format!("started({}{})", shape.first_of(page, words), given.join(", ")).replace(", )", ")") }
-        if given.is_empty() { main.path.clone() } else { format!("{}({})", main.path, given.join(", ")) }
+        if given.is_empty() { asked(&main.path, &main.signature) } else { format!("{}({})", main.path, given.join(", ")) }
     };
     let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
     let mut passed = vec![];
