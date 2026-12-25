@@ -563,8 +563,9 @@ impl Questions {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
             let path = self.whose(code, routine);
             let (answer, steps) = bytes_of(answer).map_err(|e| {
-                if e == too_long(THIS) { *self.stuck.borrow_mut() = Some(if self.most_of(code, routine) < STEPS { Stuck::NoHelp } else { Stuck::TooLarge(path.clone()) }) }
-                refuse(&e)
+                if e != too_long(THIS) { return refuse(&e) }
+                *self.stuck.borrow_mut() = Some(if self.most_of(code, routine) < STEPS { Stuck::NoHelp } else { Stuck::TooLarge(path.clone()) });
+                refuse(&too_long(&format!("`{}`", routine.name)))
             })?;
             if !routine.guard && let Some(stuck) = self.better(&path, steps) {
                 *self.stuck.borrow_mut() = Some(stuck);
