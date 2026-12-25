@@ -52,7 +52,7 @@ impl Ground<'_, '_, '_> {
             if !seen.insert(x) || self.rules[i].vars.contains(&x) { continue }
             self.el.a.tick(0)?;
             let mut fit = HashMap::default();
-            if self.fits(i, self.rules[i].left, x, &mut fit)? { return Ok(true) }
+            if self.fits_left(i, x, &mut fit)? { return Ok(true) }
             todo.extend(self.el.a.get(x).children());
         }
         Ok(false)
@@ -67,6 +67,87 @@ impl Ground<'_, '_, '_> {
         self.loose = false;
         self.offers.extend(offer?);
         Ok(())
+    }
+
+    /// Keep `P(x) ↔ Q(x)` with variables as a rule for claims: where a fact or the goal says
+    /// `P`, it says `Q`.
+    pub(super) fn both_ways(&mut self, f: Fact, back: bool) -> Result<bool> {
+        let loose = self.loose_in(f.prop)?;
+        self.loose = !loose.is_empty();
+        let rule = self.sides_from(f, back, loose);
+        self.loose = false;
+        let Some(rule) = rule? else { return Ok(false) };
+        self.sides.push((rule, back));
+        Ok(true)
+    }
+
+    fn sides_from(&mut self, f: Fact, back: bool, loose: Vec<u16>) -> Result<Option<Rule>> {
+        let (mut vars, mut conditions, mut memo) = (vec![], vec![], HashMap::default());
+        let (mut prop, mut proof) = (self.unfilled(f.prop, &mut vars, &mut memo)?, self.unfilled(f.proof, &mut vars, &mut memo)?);
+        while let N::Pi(a, b) = self.el.a.get(prop) {
+            let x = self.variable(a)?;
+            if self.is_condition(a, b)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
+            prop = self.el.a.sub(b, x)?;
+            proof = self.el.a.put(N::App(proof, x))?;
+        }
+        let prop = self.value(prop)?;
+        let Some((left, right, ..)) = self.directions(prop, proof)? else { return Ok(None) };
+        let (left, right) = if back { (right, left) } else { (left, right) };
+        let (left, right) = (self.value(left)?, self.value(right)?);
+        if vars.is_empty() || left == right || vars.contains(&left) { return Ok(None) }
+        for &x in &vars { if !self.mentions(left, x)? { return Ok(None) } }
+        Ok(Some(Rule { vars, conditions, ty: prop, left, right, proof, loose }))
+    }
+
+    /// `P` and `Q`, and the proofs of `P → Q` and `Q → P`, from one of `P ↔ Q`.
+    fn directions(&mut self, prop: Local, proof: Local) -> Result<Option<(Local, Local, Local, Local)>> {
+        let Some(parts) = self.parts_of(prop, proof)? else { return Ok(None) };
+        let &[there, back] = &parts[..] else { return Ok(None) };
+        let (N::Pi(p, q), N::Pi(r, s)) = (self.el.a.get(there.prop), self.el.a.get(back.prop)) else { return Ok(None) };
+        Ok(if p == s && q == r && self.el.a.is_closed(q) && self.el.a.is_closed(s) { Some((p, q, there.proof, back.proof)) } else { None })
+    }
+
+    /// What a rule says instead of this claim, with the proofs of one from the other.
+    pub(super) fn side_of(&mut self, s: &State, claim: Local) -> Result<Option<(Local, Local, Local)>> {
+        if let Some(found) = self.side_for(s, claim)? { return Ok(Some(found)) }
+        // An equation can stand the other way round.
+        let N::Id(ty, x, y) = self.el.a.get(claim) else { return Ok(None) };
+        let turned = self.equal(ty, y, x)?;
+        let Some((other, there, back)) = self.side_for(s, turned)? else { return Ok(None) };
+        let h = self.variable(claim)?;
+        let same = self.turned(ty, x, h)?;
+        let there = self.el.a.put(N::App(there, same))?;
+        let there = self.lambda(claim, h, there)?;
+        let h = self.variable(other)?;
+        let same = self.el.a.put(N::App(back, h))?;
+        let same = self.turned(ty, y, same)?;
+        let back = self.lambda(other, h, same)?;
+        Ok(Some((other, there, back)))
+    }
+
+    fn side_for(&mut self, s: &State, claim: Local) -> Result<Option<(Local, Local, Local)>> {
+        for i in 0..self.sides.len() {
+            // Rules are looked up by place, so it takes a turn as the last one.
+            let turned = self.sides[i].1;
+            let side = std::mem::replace(&mut self.sides[i].0, Rule::none(claim));
+            self.rules.push(side);
+            let k = self.rules.len() - 1;
+            let found = self.side_by(k, s, claim);
+            self.sides[i].0 = self.rules.pop().unwrap();
+            let Some(e) = found? else { continue };
+            let Some((_, _, there, back)) = self.directions(e.ty, e.proof)? else { continue };
+            self.steps += 1;
+            if self.steps > STEPS { return Err(err("ground: the rules rewrite without end")) }
+            return Ok(Some(if turned { (e.right, back, there) } else { (e.right, there, back) }))
+        }
+        Ok(None)
+    }
+
+    fn side_by(&mut self, k: usize, s: &State, claim: Local) -> Result<Option<Equation>> {
+        let mut fit = HashMap::default();
+        let right = self.rules[k].right;
+        let Some(levels) = self.fits_rule(k, claim, &mut fit)? else { return Ok(None) };
+        self.instantiated(k, s, &mut fit, &levels, right)
     }
 
     /// Whether `a` is what a rule assumes, in `a → b`. What `b` mentions is a value
@@ -173,6 +254,12 @@ impl Ground<'_, '_, '_> {
 
     /// Leave the functions that rules look for as they are.
     pub(super) fn keep_rules(&mut self) -> Result<()> {
+        // Of a claim, only what it is about stays.
+        for i in 0..self.sides.len() {
+            let left = self.sides[i].0.left;
+            let call = if let N::Id(_, x, _) = self.el.a.get(left) { x } else { left };
+            if let N::Global(id, _) = self.el.a.head_of(call) && self.el.module.built_by(id).is_none() && !self.known.contains_key(&id) { self.kept.insert(id); }
+        }
         let mut todo: Vec<Local> = self.rules.iter().map(|r| r.left).collect();
         let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
@@ -273,7 +360,7 @@ impl Ground<'_, '_, '_> {
     fn fits_rule(&mut self, i: usize, x: Local, fit: &mut HashMap<Local, Local>) -> Result<Option<HashMap<u16, u32>>> {
         self.unequal.clear();
         let left = self.rules[i].left;
-        if x != left && !self.fits(i, left, x, fit)? { return Ok(None) }
+        if x != left && !self.fits_left(i, x, fit)? { return Ok(None) }
         let mut levels = HashMap::default();
         if self.rules[i].loose.is_empty() { return Ok(if self.unequal.is_empty() { Some(levels) } else { None }) }
         for p in self.rules[i].loose.clone() {
@@ -313,7 +400,7 @@ impl Ground<'_, '_, '_> {
     /// Whether a rule fits `x` once its conditions are known.
     pub(super) fn may_fit(&mut self, x: Local) -> Result<bool> {
         for i in 0..self.rules.len() {
-            let fits = self.rules[i].is_conditional() && self.fits(i, self.rules[i].left, x, &mut HashMap::default())?;
+            let fits = self.rules[i].is_conditional() && self.fits_left(i, x, &mut HashMap::default())?;
             self.unequal.clear();
             if fits { return Ok(true) }
         }
@@ -344,9 +431,17 @@ impl Ground<'_, '_, '_> {
         Ok(y)
     }
 
-    fn fits(&mut self, i: usize, pattern: Local, x: Local, fit: &mut HashMap<Local, Local>) -> Result<bool> {
+    fn fits_left(&mut self, i: usize, x: Local, fit: &mut HashMap<Local, Local>) -> Result<bool> {
+        let vars = std::mem::take(&mut self.rules[i].vars);
+        let fits = self.fits(&vars, self.rules[i].left, x, fit);
+        self.rules[i].vars = vars;
+        fits
+    }
+
+    /// Whether `pattern` is `x` for some values of these variables.
+    pub(super) fn fits(&mut self, vars: &[Local], pattern: Local, x: Local, fit: &mut HashMap<Local, Local>) -> Result<bool> {
         self.el.a.tick(0)?;
-        if self.rules[i].vars.contains(&pattern) {
+        if vars.contains(&pattern) {
             if !self.el.a.is_closed(x) { return Ok(false) }
             return Ok(*fit.entry(pattern).or_insert(x) == x);
         }
@@ -355,7 +450,7 @@ impl Ground<'_, '_, '_> {
         // `Succ(n)` is also how a numeral starts.
         if let (N::Succ(p), N::Lit(k)) = (p, t) && k > 0 {
             let less = self.el.a.put(N::Lit(k - 1))?;
-            return self.fits(i, p, less, fit);
+            return self.fits(vars, p, less, fit);
         }
         match (p, t) {
             (N::Global(i, a), N::Global(j, b)) | (N::Rec(i, a), N::Rec(j, b)) if i == j => {
@@ -371,10 +466,10 @@ impl Ground<'_, '_, '_> {
         if a.is_empty() { return Ok(false) }
         // Any proof fits. If it is a variable, the rule can use this one.
         if let N::App(f, proof) = p && self.el.a.call_takes_bars(self.el.module, f) {
-            if self.rules[i].vars.contains(&proof) && self.el.a.is_closed(b[1]) { fit.entry(proof).or_insert(b[1]); }
-            return self.fits(i, f, b[0], fit)
+            if vars.contains(&proof) && self.el.a.is_closed(b[1]) { fit.entry(proof).or_insert(b[1]); }
+            return self.fits(vars, f, b[0], fit)
         }
-        for (a, b) in a.into_iter().zip(b) { if !self.fits(i, a, b, fit)? { return Ok(false) } }
+        for (a, b) in a.into_iter().zip(b) { if !self.fits(vars, a, b, fit)? { return Ok(false) } }
         Ok(true)
     }
 
@@ -434,7 +529,7 @@ impl Ground<'_, '_, '_> {
     /// with the claim that has a variable in the places that change.
     fn rewrite(&mut self, claim: Local, facts: &[(Local, Local, bool)]) -> Result<(Local, Vec<(Equation, Local)>)> {
         let known: Vec<Fact> = self.enter_context()?.into();
-        let known = State { facts: known, equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal: claim, depth: 0 };
+        let known = State { facts: known, equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal: claim, depth: 0, said: vec![] };
         for &(proof, prop, back) in facts {
             let f = self.enter_fact(prop, proof)?;
             let Some(rule) = self.rule_from(f, back)? else {

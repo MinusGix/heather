@@ -1,4 +1,4 @@
-# `ground`: goals without quantifiers
+# `ground`: goals that follow from what is known
 
 `by ground(…)` proves what follows from the facts at hand by evaluation, rewriting,
 case splits and linear arithmetic. It was made for the proofs translated from Rattle
@@ -25,7 +25,8 @@ ground: can't prove `m + 2 <= n`
 | --- | --- |
 | `f(x)`, `h` | A fact. Hypotheses and `let`s in scope are used without being listed. |
 | `h` with variables, `(x: A) → p(x) == q(x)` | A rule. It rewrites wherever its left side fits. Only listed ones are used. |
-| `-h` | Use the equation from right to left. |
+| `h` with variables, `∀ x: A, P(x) ↔ Q(x)` | A rule for claims. Where a fact or the goal says `P`, it says `Q`. |
+| `-h` | Use the equation or the `↔` from right to left. |
 | `f` | A function to unfold. Others stay closed, unless they only tell a few cases apart. |
 | `then = p` | Rewrite the goal first, then take `p` as its proof. |
 | `at = p` | Rewrite what `p` proves, and give that. |
@@ -51,10 +52,27 @@ the value of usually means that its name isn't listed.
    to the goal first. A few small numbers are tried before, since most claims that don't
    follow fail for one of those. If the claims don't suffice, `model.rs` looks for numbers that show it,
    and tries those again in the next branch.
-6. **Split.** What remains waits for a value: the `b` in `if b { … }`. `ground` picks
+6. **Find witnesses** (`witness.rs`). See below.
+7. **Split.** What remains waits for a value: the `b` in `if b { … }`. `ground` picks
    the one closest to the goal, with the fewest cases, that most depends on, and
    proves each case. What one branch showed is kept with the assumptions that it used
    (`lemmas.rs`), so the others don't have to find it again.
+
+**What an `∃` speaks of.** `h: ∃ x, P(x)` says `P(h.witness)`. In a goal, each `∃` gets an unknown, also those further
+inside, and then the parts of the goal say what they are. From `w = u ++ v`, `R(u, a)` and `S(v, b)` follows
+
+```heather
+∃ x: A, ∃ y, z: List<T>, w = y ++ z ∧ R(y, x) ∧ ∃ c: B, a = x ∧ S(z, c)
+```
+
+- An equation leaves no choice: `a = x` says that `x` is `a`, in all parts.
+- Then comes the part with the fewest unknowns, compared with everything known: `R(y, a)` fits `R(u, a)`, so `y` is `u`.
+  Several facts can fit, and each is tried.
+- If nothing fits a part such as `[c, ..t] = y ++ z`, `y` is `[]`, or starts as the other side does.
+- Of the answers, the one that leaves the fewest parts unexplained is proved first. All `∃` of the goal take their
+  witness from the same answer.
+
+At most 64 answers are looked at, and 8 are tried. A wrong one costs time and proves nothing.
 
 Before all that, it looks at the claims as they are written (`unopened`). If the goal is among them, or
 `omega` can prove it from those about numbers with every call as an unknown, nothing has to be opened. So
@@ -84,8 +102,10 @@ a proof fail. It can't make a false claim pass.
 
 ## Limits
 
-- It does no induction and doesn't guess what a quantified variable should be. Use a
-  recursive theorem, and list the call for the smaller value.
+- It does no induction. Use a recursive theorem, and list the call for the smaller value.
+- It uses `∀ x, P(x)` only as a rule, if it is listed.
+- It finds a witness that some fact or equation has, and doesn't calculate one: for `∃ k, n = m + k` from `m <= n`,
+  write `⟨n - m, by omega⟩`.
 - 3000 splits, and as much evaluation as one declaration may use, for each `by ground`.
   A list or a number is taken apart at most three times on the way to one case.
 - Products of variables are atoms to it.

@@ -1,6 +1,6 @@
 ---
 title: "No tactic proves `∃ x, P(x) ∧ Q(x)` from facts that say which `x`"
-status: open
+status: closed
 labels: [tactics,ground]
 area: tactics
 created: 2026-12-24
@@ -27,3 +27,7 @@ Two ways, of which the first may be enough:
 ## Done when
 
 The theorem above checks with one tactic, and the proofs in that file are one line each.
+
+## Log
+
+- 2026-12-24: Closed. `ground` finds the witnesses by matching, the first of the two ways (`crates/elab-v2-arena/src/tactics/ground/witness.rs`, [how it does it](../docs/tactics/ground-design.md)). The theorem above is `witnesses_in_another_order` in its tests. The five proofs in parse_numbers.hthr are one call each, and so are the cases of `starts_with_iff` and `contains_iff`. `rw` isn't needed there: a listed `P(x) ↔ Q(x)` is now a rule for claims in `ground`.

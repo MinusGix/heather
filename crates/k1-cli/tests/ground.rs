@@ -47,6 +47,21 @@ fn half_a_condition_is_not_enough() {
     refused("half", &goals.each_ref().map(|goal| (&**goal, &["ground: can't prove `U`"][..])));
 }
 
+/// A witness that only one part of the goal speaks for is a wrong guess, and the message doesn't show what
+/// is left of it. If there is just one, it does.
+#[test]
+fn a_wrong_witness_proves_nothing() {
+    let left: &[&str] = &["ground: can't prove `∃"];
+    refused("witness", &[
+        ("theorem a(P, Q: Nat → Type, h: P(3), k: Q(4)): ∃ x: Nat, P(x) ∧ Q(x) { by ground }", &["ground: can't prove `Q(3)`"]),
+        ("theorem a(P: Nat → Type): ∃ x: Nat, P(x) { by ground }", left),
+        ("theorem a(P: Nat → Nat → Type, h: ∃ x: Nat, P(x, x)): ∃ x: Nat, P(x, 0) { by ground }", left),
+        ("theorem a(u, v, w: Nat, R: Nat → Type, h: R(u), k: R(v)): ∃ x, y: Nat, w = x + y ∧ R(x) ∧ R(y) { by ground }", left),
+        // The rule goes from left to right, and `Q` says nothing of `P`.
+        ("theorem a(P, Q: Nat → Type, h: ∀ n: Nat, P(n) ↔ Q(n), k: Q(3)): ∃ x: Nat, P(x) ∧ x = 4 { by ground(h) }", &["ground: can't prove `Q(4)`"]),
+    ]);
+}
+
 #[test]
 fn a_rule_that_fits_nowhere_is_named() {
     refused("rules", &[

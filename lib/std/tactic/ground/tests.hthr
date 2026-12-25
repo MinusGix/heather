@@ -276,3 +276,51 @@ fn Holds(t: Tree) → ℕ → Sort {
 theorem left_never(t: Tree, n: ℕ, h: Holds(both(never, t))(n)): Holds(t)(n) { by ground(h) }
 
 theorem both_three(n: ℕ, h: Holds(both(three, both(three, never)))(n)): n = 3 { by ground(h) }
+
+// # What an `∃` speaks of
+
+// The facts say which one it is. An equation says it at once, and what is known of one part goes for the others.
+theorem witness_of_one(a: ℕ, R: ℕ → Type): (∃ x: ℕ, a = x ∧ R(x)) ↔ R(a) { by ground }
+
+theorem witnesses_of_two(P: ℕ → ℕ → Type, h: P(3, 4), g: P(5, 6)): ∃ x, y: ℕ, P(x, y) ∧ x = 3 { by ground }
+
+theorem witness_of_both(P, Q: ℕ → Type, h: P(3), g: P(5), k: Q(3)): ∃ x: ℕ, P(x) ∧ Q(x) { by ground }
+
+theorem witness_in_each_case(P: ℕ → Type, h: P(3) ∨ P(4)): ∃ x: ℕ, P(x) { by ground }
+
+theorem witness_on_one_side(P: ℕ → Type): (∃ x: ℕ, P(x)) → ∃ y: ℕ, P(y) ∨ y = 0 { by ground }
+
+theorem witness_with_numbers(n: ℕ, h: 5 <= n): ∃ k: ℕ, n = k ∧ 3 <= k { by ground }
+
+theorem witness_beyond_a_bound(P: ℕ → Type, m, n: ℕ, h: 3 <= m, k: 5 <= n, p: P(n)): ∃ x: ℕ, 3 <= x ∧ P(x) { by ground }
+
+// The same parts in another order, which is what two descriptions of one grammar are.
+theorem witnesses_in_another_order<A, B, T>(w: List<T>, a: A, R: List<T> → A → Type, S: List<T> → B → Type): (∃ x: A, ∃ y, z: List<T>, w = y ++ z ∧ R(y, x) ∧ ∃ u: B, a = x ∧ S(z, u)) ↔ ∃ u, v: List<T>, w = u ++ v ∧ R(u, a) ∧ ∃ b: B, S(v, b) { by ground }
+
+// Nothing that is known has this form, so it starts with `[]`, or as the other side does.
+theorem witnesses_of_nothing<A>: ∃ x, y: List<A>, [] = x ++ y { by ground }
+
+theorem witness_one_longer<A>(c: A, w, t: List<A>, h: ∃ x, y: List<A>, t = x ++ w ++ y): ∃ x, y: List<A>, [c, ..t] = x ++ w ++ y { by ground }
+
+// A value of any type can be a witness. It isn't a claim, though nothing says so.
+fn First<A, B>(V: B → A → Type, ns: List<A>) → Type {
+    match ns {
+        [] => Empty,
+        [a, .._] => ∃ u: B, V(u, a),
+    }
+}
+
+theorem witnesses_of_any_type<A, B>(V: B → A → Type, { ns: List<A> }, h: First(V, ns)): ∃ n: A, ∃ x: B, V(x, n) { by ground(First) }
+
+// # `P(x) ↔ Q(x)` is a rule for claims
+
+theorem other_words<A>(P, Q: A → Type, h: ∀ a: A, P(a) ↔ Q(a), k: ∃ a: A, P(a)): ∃ a: A, Q(a) { by ground(h) }
+
+theorem other_words_back<A>(P, Q: A → Type, h: ∀ a: A, P(a) ↔ Q(a), k: ∃ a: A, Q(a)): ∃ a: A, P(a) { by ground(h) }
+
+theorem other_words_turned<A>(P, Q: A → Type, h: ∀ a: A, Q(a) ↔ P(a), a: A, k: P(a)): Q(a) { by ground(-h) }
+
+// The value of a test is still known when the rule has said what it means.
+theorem other_words_for_a_test<A>(P: A → Type, f, b: Bool, k: ∀ u: Bool, u = true ↔ ∃ z: A, P(z)): (f || b) = true → b = false → ∃ y: A, P(y) { by ground(k) }
+
+theorem other_words_in_a_case<A>(f, g: List<A> → Bool, w: List<A>, c: A, t: List<A>, k: ∀ y: List<A>, f(y) = true ↔ ∃ z: List<A>, y = w ++ z, ih: g(t) = true ↔ ∃ x, y: List<A>, t = x ++ w ++ y): (∃ x, y: List<A>, [c, ..t] = x ++ w ++ y) → (f([c, ..t]) || g(t)) = true { by ground(k, ih) }
