@@ -163,7 +163,7 @@ namespace Pattern {
 
     // Whether `p` begins at a place. `None` if the table is too large for numbers of 16 bits.
     fn found_walk(p: Pattern) → Option<ByteTable> {
-        p.from_here(Nothing).to_answer(sure).table(Answer::first_rows(p.starts()), p.or_newline().alike, p.first_letters())
+        p.from_here(Nothing).to_answer(sure).table(Answer::first_rows(p.starts()), p.key, p.first_letters())
     }
 
     fn has_walk(p: Pattern) → Bool {
@@ -260,7 +260,8 @@ theorem Pattern::walk_is(p: Pattern, has: p.has_walk()): p.walk().Walks(p.from_h
             p.from_here(Nothing).to_answer(sure).table_is(
                 Answer::first_rows(p.starts()),
                 answers,
-                p.line_kinds,
+                p.key_alike,
+                p.each_key,
                 λ a m => match m {
                     Inl(same) => {
                         rw(same);
