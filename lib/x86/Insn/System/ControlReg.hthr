@@ -39,6 +39,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Cr4 {
     // Bits above 10 exist only with a feature.

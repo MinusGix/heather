@@ -50,6 +50,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
+import x86::Std::List::{ List::filter };
 
 namespace Encoder {
     // The ways to write an instruction: one form for each decoder line that reads it, except a few

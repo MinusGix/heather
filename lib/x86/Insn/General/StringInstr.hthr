@@ -38,6 +38,8 @@ import x86::Std::Option;
 import x86::Std::Sum;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::take, List::zip };
 
 // How one batch runs: its extra elements, the order of its accesses, and whether stores repeat.
 record StringBatch {

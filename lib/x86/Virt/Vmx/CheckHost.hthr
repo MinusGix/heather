@@ -25,6 +25,7 @@ import x86::Virt::Vmx::Check;
 import x86::Virt::Vmx::CheckControls;
 import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Swap;
+import x86::Init::Basic::{ List::map };
 
 namespace Vmcs {
     // Canonical in the paging mode that an exit enters. SDM 3A 4.5.2.
@@ -47,12 +48,12 @@ namespace Vmcs {
     fn entryError(v: Vmcs, left: Option<Vmcs>) → Sem(Option<Nat>) {
         let c <- Sem::cpu;
         let r <- Sem::regs;
-        <- Fault::stuckUnless(Vmcs::usesOnly(v, c, append(VmxControl::modelled, VmxControl::checkedOnly)));
+        <- Fault::stuckUnless(Vmcs::usesOnly(v, c, VmxControl::modelled ++ VmxControl::checkedOnly));
         <- Sem::whenShownIf(Choice::entryTrimsTpr, Vmcs::hasVirtualTpr(v, c), Virt::storePhysical(Vmcs::virtualTpr(v) + 1, bv(0, 24)));
         let sizesAreHost <- Sem::showsIf(Choice::sizesAreHostState, ! sizesAgree(v, r));
         let low = Vmcs::set(v, Vmcs::secondaryExitControls, Vmcs::get(v, Vmcs::secondaryExitControls) & (BitVec::complement(Masks::high32)));
         let narrow <- Sem::showsIf(Choice::exitControlsNarrow, ! Vmcs::fits(v, 32, Vmcs::secondaryExitControls));
         let checked = if narrow { low } else { v };
-        EntryCheck::anyFailure([EntryCheck(number = VmxError::invalidControls, passes = Sem::pure(EntryRules::hold(append(append(Vmcs::controlRules(checked, c), Vmcs::msrListRules(v, c)), Vmcs::injectionRules(v, c))))), EntryCheck(number = VmxError::invalidControls, passes = Vmcs::thresholdReached(v, c, left)), EntryCheck(number = if sizesAreHost { VmxError::invalidHost } else { VmxError::invalidControls }, passes = Sem::pure(sizesAgree(v, r))), EntryCheck(number = VmxError::invalidHost, passes = Sem::pure(EntryRules::hold(hostRules(v, c, r)))), EntryCheck(number = VmxError::invalidHost, passes = Vmcs::loadable(v, c, left, VmcsRegister::loadedAtExit))])
+        EntryCheck::anyFailure([EntryCheck(number = VmxError::invalidControls, passes = Sem::pure(EntryRules::hold((Vmcs::controlRules(checked, c) ++ Vmcs::msrListRules(v, c)) ++ Vmcs::injectionRules(v, c)))), EntryCheck(number = VmxError::invalidControls, passes = Vmcs::thresholdReached(v, c, left)), EntryCheck(number = if sizesAreHost { VmxError::invalidHost } else { VmxError::invalidControls }, passes = Sem::pure(sizesAgree(v, r))), EntryCheck(number = VmxError::invalidHost, passes = Sem::pure(EntryRules::hold(hostRules(v, c, r)))), EntryCheck(number = VmxError::invalidHost, passes = Vmcs::loadable(v, c, left, VmcsRegister::loadedAtExit))])
     }
 }

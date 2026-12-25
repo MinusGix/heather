@@ -24,6 +24,7 @@ import x86::State::Regs;
 import x86::State::Translation;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace Access {
     fn programAccess(kind: AccessKind) → Sem(Access) {
@@ -127,8 +128,8 @@ namespace Access {
     // first, so that a fault stores nothing, except under `partialStoreOnFault`.
     fn storeFrame({ n: Nat }, inOrder: Bool, moves: List<Sem(DataMove(n))>, guard: Sem(Unit)) → Sem(Unit) {
         let made = List::map(|m| { transfer(Atomicity::ordinary, StoreKind::plain, MoveOrder::inOrder, [(<- m)]) }, moves);
-        if inOrder { Sem::forM(|x| x, append(made, [guard])) } else {
-            if (<- Sem::shows(Choice::partialStoreOnFault)) { Sem::void(Sem::parAll(append(made, [guard]))) } else {
+        if inOrder { Sem::forM(|x| x, made ++ [guard]) } else {
+            if (<- Sem::shows(Choice::partialStoreOnFault)) { Sem::void(Sem::parAll(made ++ [guard])) } else {
                 let found <- Sem::par(guard, Sem::parAll(moves));
                 transfer(Atomicity::ordinary, StoreKind::plain, if (<- Sem::shows(Choice::accessesReorder)) { MoveOrder::free } else { MoveOrder::inOrder }, found.snd)
             }

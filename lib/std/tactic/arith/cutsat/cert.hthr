@@ -1340,7 +1340,7 @@ theorem int_neg_eq_of_add_zero(x, y: Int, h: engine_iadd(x, y) == OfNat(0)): ine
     int_sub_eq_of_add(y, x, OfNat(0), g).trans(int_zero_add(ineg(x)))
 }
 
-fn atomEnv(atoms: List<Int>, i: Nat) → Int { unwrap(nth(atoms, i), OfNat(0)) }
+fn atomEnv(atoms: List<Int>, i: Nat) → Int { unwrap(atoms.get(i), OfNat(0)) }
 
 theorem catom_eq(atoms: List<Int>, a, b: IExpr, h: int_eval(a, atomEnv(atoms)) == int_eval(b, atomEnv(atoms))): engine_denote(CEq(to_poly(ISub(a, b))), atomEnv(atoms)) {
     let env = atomEnv(atoms);

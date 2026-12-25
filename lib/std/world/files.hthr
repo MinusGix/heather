@@ -120,10 +120,10 @@ fn taken(t: &mut Text) → Got {
     }
 }
 
-theorem taken_less(t: Text): Got::Less(λ t => len(t), t, taken(t)) {
+theorem taken_less(t: Text): Got::Less(λ t => t.len(), t, taken(t)) {
     match t {
         Nil => (),
-        Cons(_, rest) => by ground(taken, Got::Less, len),
+        Cons(_, rest) => by ground(taken, Got::Less, List::len),
     }
 }
 
@@ -136,7 +136,7 @@ theorem taken_comes(t: Text): Got::Comes(λ t => t, t, taken(t)) {
 
 instance Fetch<Text> {
     fetch := taken,
-    left := λ t => len(t),
+    left := λ t => t.len(),
     less := taken_less
 }
 

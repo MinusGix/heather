@@ -5,7 +5,7 @@ import std::data::lanes;
 
 namespace WordPlaces {
     // Whether the word stands at place `i`.
-    fn stands(word, xs: List<u8>, m, i: u64, fits: m.toNat() <= len(word), there: i.toNat() + m.toNat() <= len(xs), small: i.toNat() + m.toNat() < 2 ^ 64) → Bool {
+    fn stands(word, xs: List<u8>, m, i: u64, fits: m.toNat() <= word.len(), there: i.toNat() + m.toNat() <= xs.len(), small: i.toNat() + m.toNat() < 2 ^ 64) → Bool {
         let mut j = 0;
         while j < m && xs[i + j] == word[j] {
             j := j + 1;
@@ -14,12 +14,12 @@ namespace WordPlaces {
     }
 
     // At which of the 64 places from `i` on both the first letter and the last one, `gap` further, are right.
-    fn may(xs: List<u8>, first, last: u8, i, gap: u64, there: i.toNat() + gap.toNat() + 64 <= len(xs), small: i.toNat() + gap.toNat() < 2 ^ 64) → Lanes<Bool, 64> {
+    fn may(xs: List<u8>, first, last: u8, i, gap: u64, there: i.toNat() + gap.toNat() + 64 <= xs.len(), small: i.toNat() + gap.toNat() < 2 ^ 64) → Lanes<Bool, 64> {
         Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::load(xs, i.toNat(), 64, by omega)), Lanes::each(λ x => x == last, Lanes::load(xs, (i + gap).toNat(), 64, by omega)))
     }
 
     // Goes over the blocks in which no word starts.
-    fn skip(xs: List<u8>, n: u64, first, last: u8, gap, from: u64, fits: n.toNat() <= len(xs)) → u64 {
+    fn skip(xs: List<u8>, n: u64, first, last: u8, gap, from: u64, fits: n.toNat() <= xs.len()) → u64 {
         let mut i = from;
         while i.toNat() + gap.toNat() + 64 <= n.toNat() && ! Lanes::any(may(xs, first, last, i, gap, by omega, by omega)) decreases n.toNat() - i.toNat() {
             i := i + 64;
@@ -28,7 +28,7 @@ namespace WordPlaces {
     }
 
     // The next place where the word may stand, or one of the last 64.
-    fn next(xs: List<u8>, n: u64, first, last: u8, gap, from: u64, fits: n.toNat() <= len(xs)) → u64 {
+    fn next(xs: List<u8>, n: u64, first, last: u8, gap, from: u64, fits: n.toNat() <= xs.len()) → u64 {
         let i = skip(xs, n, first, last, gap, from, fits);
         if there: i.toNat() + gap.toNat() + 64 <= n.toNat() {
             let found: u64 = Lanes::bits(may(xs, first, last, i, gap, by omega, by omega));
@@ -36,7 +36,7 @@ namespace WordPlaces {
         } else { i }
     }
 
-    theorem skip_after(xs: List<u8>, n: u64, first, last: u8, gap, from: u64, fits: n.toNat() <= len(xs)): from.toNat() <= (skip(xs, n, first, last, gap, from, fits)).toNat() {
+    theorem skip_after(xs: List<u8>, n: u64, first, last: u8, gap, from: u64, fits: n.toNat() <= xs.len()): from.toNat() <= (skip(xs, n, first, last, gap, from, fits)).toNat() {
         rw(skip);
         apply Loop::repeat_rule(skip::loop(xs, n, first, last, gap, from, fits), Refl(), λ(i: u64) => from.toNat() <= i.toNat(), λ(i: u64) => from.toNat() <= i.toNat(), start = le_refl(_), done = λ i _ h => h);
         ?keeps := λ i more h => {
@@ -47,7 +47,7 @@ namespace WordPlaces {
         };
     }
 
-    theorem next_after(xs: List<u8>, n: u64, first, last: u8, gap, from: u64, fits: n.toNat() <= len(xs)): from.toNat() <= (next(xs, n, first, last, gap, from, fits)).toNat() {
+    theorem next_after(xs: List<u8>, n: u64, first, last: u8, gap, from: u64, fits: n.toNat() <= xs.len()): from.toNat() <= (next(xs, n, first, last, gap, from, fits)).toNat() {
         have before := skip_after(xs, n, first, last, gap, from, fits);
         let i := skip(xs, n, first, last, gap, from, fits);
         if there: i.toNat() + gap.toNat() + 64 <= n.toNat() {
@@ -63,7 +63,7 @@ namespace WordPlaces {
 }
 
 // The first place from `from` on where the word stands, or `n`.
-fn find_word(word, xs: List<u8>, m, n, from: u64, some: 0 < m.toNat(), all: m.toNat() <= len(word), fits: n.toNat() <= len(xs)) → u64 {
+fn find_word(word, xs: List<u8>, m, n, from: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()) → u64 {
     let first = word[0];
     let last = word[m - 1];
     let mut i = WordPlaces::next(xs, n, first, last, m - 1, from, fits);
@@ -77,16 +77,16 @@ fn find_word(word, xs: List<u8>, m, n, from: u64, some: 0 < m.toNat(), all: m.to
 // # It finds the first one
 namespace WordPlaces {
     // The word stands at place `i`.
-    fn Stands(word, xs: List<u8>, m, i: ℕ) → Type { ∀ j: ℕ, j < m → nth(xs, i + j) = nth(word, j) }
+    fn Stands(word, xs: List<u8>, m, i: ℕ) → Type { ∀ j: ℕ, j < m → xs.get(i + j) = word.get(j) }
 
     // What a read of two bytes says about the two lists.
-    theorem same_there(xs, ys: List<u8>, i, j: ℕ, p: i < len(xs), q: j < len(ys)): xs[i] = ys[j] ↔ nth(xs, i) = nth(ys, j) {
+    theorem same_there(xs, ys: List<u8>, i, j: ℕ, p: i < xs.len(), q: j < ys.len()): xs[i] = ys[j] ↔ xs.get(i) = ys.get(j) {
         rw(at_nth(xs, i, p));
         rw(at_nth(ys, j, q));
         ⟨λ h => cong_fn(λ x => Some(x), h), λ h => Option::some_inj(_, _, h)⟩
     }
 
-    theorem stands_right(word, xs: List<u8>, m, i: u64, fits: m.toNat() <= len(word), there: i.toNat() + m.toNat() <= len(xs), small: i.toNat() + m.toNat() < 2 ^ 64): stands(word, xs, m, i, fits, there, small) ↔ Stands(word, xs, m.toNat(), i.toNat()) {
+    theorem stands_right(word, xs: List<u8>, m, i: u64, fits: m.toNat() <= word.len(), there: i.toNat() + m.toNat() <= xs.len(), small: i.toNat() + m.toNat() < 2 ^ 64): stands(word, xs, m, i, fits, there, small) ↔ Stands(word, xs, m.toNat(), i.toNat()) {
         rw(stands);
         apply Loop::repeat_rule(stands::loop(word, xs, m, i, fits, there, small), Refl(), λ(j: u64) => j.toNat() <= m.toNat() ∧ Stands(word, xs, j.toNat(), i.toNat()), λ(j: u64) => BitVec::eq_bit(j, m) ↔ Stands(word, xs, m.toNat(), i.toNat()));
         ?start := ⟨by omega, λ j less => false_elim(by omega)⟩;
@@ -125,30 +125,30 @@ namespace WordPlaces {
         };
     }
 
-    theorem letter({ word, xs: List<u8> }, { m, i: ℕ }, h: Stands(word, xs, m, i), j: ℕ, less: j < m, { place: ℕ }, same: place = i + j): nth(xs, place) = nth(word, j) {
+    theorem letter({ word, xs: List<u8> }, { m, i: ℕ }, h: Stands(word, xs, m, i), j: ℕ, less: j < m, { place: ℕ }, same: place = i + j): xs.get(place) = word.get(j) {
         rw(same);
         h(j, less)
     }
 
     // `first` and `last` are the ends of the word, `gap` places apart.
     struct Ends(word: List<u8>, m: ℕ, first, last: u8, gap: u64) {
-        starts: nth(word, 0) = Some(first),
-        stops: nth(word, gap.toNat()) = Some(last),
+        starts: word.get(0) = Some(first),
+        stops: word.get(gap.toNat()) = Some(last),
         apart: gap.toNat() + 1 = m
     }
 
     // Where the word stands, the lane says yes.
-    theorem yes_there({ word, xs: List<u8> }, { m: ℕ }, { first, last: u8 }, { i, gap: u64 }, { there: i.toNat() + gap.toNat() + 64 <= len(xs) }, { small: i.toNat() + gap.toNat() < 2 ^ 64 }, ends: Ends(word, m, first, last, gap), j: ℕ, less: j < 64, stands: Stands(word, xs, m, i.toNat() + j)):
-        nth((may(xs, first, last, i, gap, there, small)).items, j) = Some(true)
+    theorem yes_there({ word, xs: List<u8> }, { m: ℕ }, { first, last: u8 }, { i, gap: u64 }, { there: i.toNat() + gap.toNat() + 64 <= xs.len() }, { small: i.toNat() + gap.toNat() < 2 ^ 64 }, ends: Ends(word, m, first, last, gap), j: ℕ, less: j < 64, stands: Stands(word, xs, m, i.toNat() + j)):
+        (may(xs, first, last, i, gap, there, small)).items.get(j) = Some(true)
     {
         have wide := ends.apart;
         have place: (i + gap).toNat() = i.toNat() + gap.toNat() := by omega;
-        have one: nth(xs, i.toNat() + j) = nth(word, 0) := letter(stands, 0, by omega, by omega);
-        have two: nth(xs, (i + gap).toNat() + j) = nth(word, gap.toNat()) := letter(stands, gap.toNat(), by omega, by omega);
+        have one: xs.get(i.toNat() + j) = word.get(0) := letter(stands, 0, by omega, by omega);
+        have two: xs.get((i + gap).toNat() + j) = word.get(gap.toNat()) := letter(stands, gap.toNat(), by omega, by omega);
         have left: BitVec::eq_bit(first, first) = true := same_self(_);
         have right: BitVec::eq_bit(last, last) = true := same_self(_);
-        have all: ∀ p: i.toNat() + 64 <= len(xs), ∀ q: (i + gap).toNat() + 64 <= len(xs),
-            nth((Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::load(xs, i.toNat(), 64, p)), Lanes::each(λ x => x == last, Lanes::load(xs, (i + gap).toNat(), 64, q)))).items, j) = Some(true) := λ p q => {
+        have all: ∀ p: i.toNat() + 64 <= xs.len(), ∀ q: (i + gap).toNat() + 64 <= xs.len(),
+            (Lanes::both(λ(a, b: Bool) => a && b, Lanes::each(λ x => x == first, Lanes::load(xs, i.toNat(), 64, p)), Lanes::each(λ x => x == last, Lanes::load(xs, (i + gap).toNat(), 64, q)))).items.get(j) = Some(true) := λ p q => {
                 have start := (Lanes::nth_load(xs, i.toNat(), 64, p, j, less)).trans(one.trans(ends.starts));
                 have stop := (Lanes::nth_load(xs, (i + gap).toNat(), 64, q, j, less)).trans(two.trans(ends.stops));
                 have both := nth_pairwise(λ(a, b: Bool) => a && b, _, _, j, nth_map_some(_, λ x => x == first, j, _, start), nth_map_some(_, λ x => x == last, j, _, stop));
@@ -159,13 +159,13 @@ namespace WordPlaces {
     }
 
     // So it stands nowhere in a block without a yes, and nowhere before the first yes.
-    theorem none_there({ word, xs: List<u8> }, { m: ℕ }, { first, last: u8 }, { i, gap: u64 }, { there: i.toNat() + gap.toNat() + 64 <= len(xs) }, { small: i.toNat() + gap.toNat() < 2 ^ 64 }, ends: Ends(word, m, first, last, gap), none: Lanes::any(may(xs, first, last, i, gap, there, small)) = false, j: ℕ, less: j < 64):
+    theorem none_there({ word, xs: List<u8> }, { m: ℕ }, { first, last: u8 }, { i, gap: u64 }, { there: i.toNat() + gap.toNat() + 64 <= xs.len() }, { small: i.toNat() + gap.toNat() < 2 ^ 64 }, ends: Ends(word, m, first, last, gap), none: Lanes::any(may(xs, first, last, i, gap, there, small)) = false, j: ℕ, less: j < 64):
         ¬Stands(word, xs, m, i.toNat() + j)
     {
         λ stands => impossible_tf(any_bit_refute(_, _, none, true, nth_mem(_, j, true, yes_there(there := there, small := small, ends, j, less, stands))))
     }
 
-    theorem none_before({ word, xs: List<u8> }, { m: ℕ }, { first, last: u8 }, { i, gap: u64 }, { there: i.toNat() + gap.toNat() + 64 <= len(xs) }, { small: i.toNat() + gap.toNat() < 2 ^ 64 }, { t: ℕ }, ends: Ends(word, m, first, last, gap), yes: Lanes::FirstLane(64, may(xs, first, last, i, gap, there, small), t), j: ℕ, less: j < t):
+    theorem none_before({ word, xs: List<u8> }, { m: ℕ }, { first, last: u8 }, { i, gap: u64 }, { there: i.toNat() + gap.toNat() + 64 <= xs.len() }, { small: i.toNat() + gap.toNat() < 2 ^ 64 }, { t: ℕ }, ends: Ends(word, m, first, last, gap), yes: Lanes::FirstLane(64, may(xs, first, last, i, gap, there, small), t), j: ℕ, less: j < t):
         ¬Stands(word, xs, m, i.toNat() + j)
     {
         have inside := yes.there;
@@ -173,7 +173,7 @@ namespace WordPlaces {
     }
 
     // No place where the word stands is jumped over.
-    theorem lowest_stays({ word, xs: List<u8> }, { m: ℕ }, { first, last: u8 }, { i, gap: u64 }, { there: i.toNat() + gap.toNat() + 64 <= len(xs) }, { small: i.toNat() + gap.toNat() < 2 ^ 64 }, ends: Ends(word, m, first, last, gap), k: ℕ, on: i.toNat() <= k, stands: Stands(word, xs, m, k)):
+    theorem lowest_stays({ word, xs: List<u8> }, { m: ℕ }, { first, last: u8 }, { i, gap: u64 }, { there: i.toNat() + gap.toNat() + 64 <= xs.len() }, { small: i.toNat() + gap.toNat() < 2 ^ 64 }, ends: Ends(word, m, first, last, gap), k: ℕ, on: i.toNat() <= k, stands: Stands(word, xs, m, k)):
         i.toNat() + BitVec::trailing_zeros((Lanes::bits(may(xs, first, last, i, gap, there, small)): u64)) <= k
     {
         let block := may(xs, first, last, i, gap, there, small);
@@ -189,7 +189,7 @@ namespace WordPlaces {
         }
     }
 
-    theorem skip_stays({ word: List<u8> }, xs: List<u8>, { m: ℕ }, n: u64, { first, last: u8 }, { gap: u64 }, from: u64, fits: n.toNat() <= len(xs), ends: Ends(word, m, first, last, gap), k: ℕ, on: from.toNat() <= k, stands: Stands(word, xs, m, k)):
+    theorem skip_stays({ word: List<u8> }, xs: List<u8>, { m: ℕ }, n: u64, { first, last: u8 }, { gap: u64 }, from: u64, fits: n.toNat() <= xs.len(), ends: Ends(word, m, first, last, gap), k: ℕ, on: from.toNat() <= k, stands: Stands(word, xs, m, k)):
         (skip(xs, n, first, last, gap, from, fits)).toNat() <= k
     {
         rw(skip);
@@ -206,7 +206,7 @@ namespace WordPlaces {
         };
     }
 
-    theorem next_stays({ word: List<u8> }, xs: List<u8>, { m: ℕ }, n: u64, { first, last: u8 }, { gap: u64 }, from: u64, fits: n.toNat() <= len(xs), ends: Ends(word, m, first, last, gap), k: ℕ, on: from.toNat() <= k, stands: Stands(word, xs, m, k)):
+    theorem next_stays({ word: List<u8> }, xs: List<u8>, { m: ℕ }, n: u64, { first, last: u8 }, { gap: u64 }, from: u64, fits: n.toNat() <= xs.len(), ends: Ends(word, m, first, last, gap), k: ℕ, on: from.toNat() <= k, stands: Stands(word, xs, m, k)):
         (next(xs, n, first, last, gap, from, fits)).toNat() <= k
     {
         have so_far := skip_stays(xs, n, from, fits, ends, k, on, stands);
@@ -228,7 +228,7 @@ struct FirstPlace(word, xs: List<u8>, m, n, from, i: ℕ) {
     here: i = n ∨ (from <= i ∧ i + m <= n ∧ WordPlaces::Stands(word, xs, m, i))
 }
 
-theorem find_word_finds(word, xs: List<u8>, m, n, from: u64, some: 0 < m.toNat(), all: m.toNat() <= len(word), fits: n.toNat() <= len(xs)):
+theorem find_word_finds(word, xs: List<u8>, m, n, from: u64, some: 0 < m.toNat(), all: m.toNat() <= word.len(), fits: n.toNat() <= xs.len()):
     FirstPlace(word, xs, m.toNat(), n.toNat(), from.toNat(), (find_word(word, xs, m, n, from, some, all, fits)).toNat())
 {
     have ends: WordPlaces::Ends(word, m.toNat(), word[0], word[m - 1], m - 1) := WordPlaces::Ends::mk(at_nth(word, 0, by omega), at_nth(word, _, by omega), by omega);

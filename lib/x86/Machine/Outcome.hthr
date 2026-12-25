@@ -24,6 +24,7 @@ import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::foldr };
 
 inductive Outcome {
     // A processor has not stopped or may wake, or its store or a shootdown is pending. A timer or a

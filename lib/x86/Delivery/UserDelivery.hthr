@@ -32,6 +32,7 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
 
 namespace UserDelivery {
     // Breakpoints watch the accesses. FRED may report a fault as nested; SDM 3A 8.3 is silent.

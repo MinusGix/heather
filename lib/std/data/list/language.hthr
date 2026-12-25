@@ -35,7 +35,7 @@ namespace Language {
     fn image<A, B>(P: Language(A), f: List<A> → List<B>) → Language(B) { λ w => ∃ v: List<A>, w = f(v) ∧ P(v) }
 
     // The words that are in `Q` with `g` applied to each letter.
-    fn through<A, B>(Q: Language(B), g: A → B) → Language(A) { λ v => Q(map(v, g)) }
+    fn through<A, B>(Q: Language(B), g: A → B) → Language(A) { λ v => Q(v.map(g)) }
 
     inst fn setoid<A> → Setoid<Language(A)> {
         Setoid {
@@ -163,7 +163,7 @@ namespace Language {
     }
 
     theorem image_many<A, B>({ P: Language(A) }, { f: List<A> → List<B> }, joins: Joins(f)): P.many().image(f) ≈ P.image(f).many() {
-        λ _ => ⟨λ ⟨_, is, parts, whole, each⟩ => ⟨map(parts, f), by rw(is, whole, List::through_flatten(joins.left, joins.right, parts)), List::each_map.mpr(λ v m => ⟨v, Refl(), each(v, m)⟩)⟩, λ ⟨parts, whole, each⟩ => {
+        λ _ => ⟨λ ⟨_, is, parts, whole, each⟩ => ⟨parts.map(f), by rw(is, whole, List::through_flatten(joins.left, joins.right, parts)), List::each_map.mpr(λ v m => ⟨v, Refl(), each(v, m)⟩)⟩, λ ⟨parts, whole, each⟩ => {
             let ⟨vs, all, are⟩ := List::all_come_from(parts, each);
             ⟨vs.flatten(), by rw(whole, all, List::through_flatten(joins.left, joins.right, vs)), vs, Refl(), are⟩
         }⟩
@@ -173,7 +173,7 @@ namespace Language {
         λ w => ⟨λ ⟨u, _, joined, p, q⟩ => {
             let ⟨xs, ys, cut, left, right⟩ := List::map_is_append(u, w, joined);
             ⟨xs, ys, cut, by ground(left, p), by ground(right, q)⟩
-        }, λ ⟨xs, ys, joined, p, q⟩ => ⟨map(xs, g), map(ys, g), by rw(joined, map_append(xs, ys, g)), p, q⟩⟩
+        }, λ ⟨xs, ys, joined, p, q⟩ => ⟨xs.map(g), ys.map(g), by rw(joined, map_append(xs, ys, g)), p, q⟩⟩
     }
 
     theorem through_many<A, B>({ P: Language(B) }, { g: A → B }): P.many().through(g) ≈ P.through(g).many() {
@@ -181,6 +181,6 @@ namespace Language {
             let ⟨pieces, cut, same⟩ := List::map_is_flatten(parts, w, whole);
             rw(-same) in each;
             ⟨pieces, cut, List::each_map.mp(each)⟩
-        }, λ ⟨pieces, cut, each⟩ => ⟨map(pieces, λ p => map(p, g)), by rw(cut, List::map_flatten(g, pieces)), List::each_map.mpr(each)⟩⟩
+        }, λ ⟨pieces, cut, each⟩ => ⟨pieces.map(λ p => p.map(g)), by rw(cut, List::map_flatten(g, pieces)), List::each_map.mpr(each)⟩⟩
     }
 }

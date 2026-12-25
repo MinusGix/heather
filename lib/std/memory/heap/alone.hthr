@@ -26,7 +26,7 @@ instance({ count: u64 }) Mover<Alone(count)> {
     long_back := λ _ _ _ _ _ => Refl()
 }
 
-theorem nothing_fits(xs: List<u64>, none: len(xs) = 0): xs = Nil {
+theorem nothing_fits(xs: List<u64>, none: xs.len() = 0): xs = Nil {
     match xs {
         Nil => Refl(),
         Cons(_, _) => false_elim(succ_ne_zero(_, none))
@@ -58,4 +58,4 @@ instance({ count: u64 }) Moves<Alone(count)> {
 }
 
 // A heap in a region of its own.
-fn State::alone<count: u64>(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → State<Alone(count), count> { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }
+fn State::alone<count: u64>(words: List<u64>, room: 512 * count.toNat() <= words.len(), region: Region(count)) → State<Alone(count), count> { State::new(words, room, region, Alone::mk(), le_refl(_), Refl()) }

@@ -47,21 +47,21 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("fn f(x: BitVec(8), g: BitVec(8) → BitVec(8)) → Pair<BitVec(8), BitVec(8) → BitVec(8)> { Pair::mk(x, g) }", "BitVec(8) -> BitVec(8)", "Pair<", "no register or buffer holds it"),
     // Values that are not there at run time.
     ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "n", "match n {", "this is a match on a number, which no word holds"),
-    ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < len(xs)) → BitVec(8) { at(xs, i, h) }", "i", "at(xs, i, h)", "no word holds this number"),
-    ("fn f(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 { xs[i] }", "i", "xs[i]", "no word holds this number"),
-    ("fn f(xs: List<u8>, i: u64) → Bool { i.toNat() * len(xs) + 1 < 9 }", "i.toNat() * len(xs)", "i.toNat() * len(xs)", "a product of two numbers"),
-    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * i.toNat() + 1 < 2 * len(xs) }", "5000000000 * i.toNat()", "5000000000 * i.toNat()", "less than 2 ^ 32 together"),
-    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * (5000000000 * i.toNat()) < len(xs) }", "5000000000 * i.toNat()", "(5000000000 * i.toNat())", "this factor doesn't fit in 64 bits"),
-    ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < len(xs) }", "n", "i.toNat() + n < len(xs)", "no word holds this number"),
+    ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < xs.len()) → BitVec(8) { at(xs, i, h) }", "i", "at(xs, i, h)", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: Nat, h: i < xs.len()) → u8 { xs[i] }", "i", "xs[i]", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { i.toNat() * xs.len() + 1 < 9 }", "i.toNat() * xs.len()", "i.toNat() * xs.len()", "a product of two numbers"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * i.toNat() + 1 < 2 * xs.len() }", "5000000000 * i.toNat()", "5000000000 * i.toNat()", "less than 2 ^ 32 together"),
+    ("fn f(xs: List<u8>, i: u64) → Bool { 5000000000 * (5000000000 * i.toNat()) < xs.len() }", "5000000000 * i.toNat()", "(5000000000 * i.toNat())", "this factor doesn't fit in 64 bits"),
+    ("fn f(xs: List<u8>, i: u64, n: Nat) → Bool { i.toNat() + n < xs.len() }", "n", "i.toNat() + n < xs.len()", "no word holds this number"),
     ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "n", "for i in n", "no word holds this number"),
     ("fn f(n: u64, x: u8) → u8 {\n    let mut t = 0;\n    for i in n.toNat() + 1 { t := t + x; }\n    t\n}", "n.toNat() + 1", "n.toNat() + 1", "a sum of numbers that are only known when the program runs can be larger than every word"),
     // The place is fine as it is, and a part of it isn't.
-    ("fn f(xs: List<u8>, n: Nat, h: n + 1 < len(xs)) → u8 { xs[n + 1] }", "n", "xs[n + 1]", "no word holds this number"),
+    ("fn f(xs: List<u8>, n: Nat, h: n + 1 < xs.len()) → u8 { xs[n + 1] }", "n", "xs[n + 1]", "no word holds this number"),
     ("inductive Tree {\n    leaf,\n    node(left: Tree, item: u8, right: Tree)\n}\n\nfn f(x: Tree) → u8 {\n    match x {\n        leaf => 0,\n        node(_, item, _) => item\n    }\n}", "x", "x {", "values of its type have others of the same type in them"),
     ("fn f(x: u8, h: x == 0 ∨ x == 1) → u8 {\n    match h {\n        Inl(_) => 5,\n        Inr(_) => 6\n    }\n}", "h", "h {", "a disjunction is a proof"),
     ("fn f(x: Option<Nat>, y: u8) → u8 {\n    match x {\n        None => y,\n        Some(n) => if n == 0 { 0 } else { y }\n    }\n}", "v4", "if n == 0", "no word holds this number"),
     // A form that needs an instance, and none is there.
-    ("import native::totals;\n\nfn mixed(x, h: u64) → u64 { (h ⊕ x) * 1099511628211 }\n\nfn f(xs: List<u64>) → u64 { foldr(xs, mixed, 7) }", "xs", "xs, mixed", "`Native::foldr_loops` could read `foldr(xs, mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`"),
+    ("import native::totals;\n\nfn mixed(x, h: u64) → u64 { (h ⊕ x) * 1099511628211 }\n\nfn f(xs: List<u64>) → u64 { xs.foldr(mixed, 7) }", "xs", "xs, mixed", "`Native::foldr_loops` could read `xs.foldr(mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`"),
     ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "g(x)", "g(x)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
     ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "xs", "xs {", "Use a loop over its places"),
@@ -78,9 +78,9 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
 
 /// The same where the function has others in it, or loops.
 const REFUSED_WITHIN: &[(&str, &str, &str, &str)] = &[
-    ("fn pick(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 {\n    let y: u8 = 5;\n    y + xs[i]\n}\n\nfn f(xs: List<u8>, h: 7 < len(xs), i: u8) → u8 {\n    let mut t = i;\n    for j in i { t := t + pick(xs, len(xs) / 2, by omega); }\n    t\n}", "match xs { [] => 0, [_, .._] with (ih) => Succ(ih) }", "y + xs[i]", "used by `pick`"),
+    ("fn pick(xs: List<u8>, i: Nat, h: i < xs.len()) → u8 {\n    let y: u8 = 5;\n    y + xs[i]\n}\n\nfn f(xs: List<u8>, h: 7 < xs.len(), i: u8) → u8 {\n    let mut t = i;\n    for j in i { t := t + pick(xs, xs.len() / 2, by omega); }\n    t\n}", "match xs { [] => 0, [_, .._] with (ih) => Succ(ih) }", "y + xs[i]", "used by `pick`"),
     ("struct Range {\n    from: u64,\n    to: u64\n}\n\nfn width(r: Range, n: Nat) → u64 {\n    if r.from < r.to { r.to - r.from } else {\n        let y: u64 = if n == 2 { 1 } else { 2 };\n        r.from * y\n    }\n}\n\nfn f(r: Range, n: Nat, x: u64) → u64 {\n    let once = width(r, n) + x;\n    once * once\n}", "n", "n == 2", "(in `width`, used by `f`)"),
-    ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs), g: u8 → u8) → u8 {\n    let mut t: u8 = 0;\n    for i in n {\n        let x = xs[i];\n        t := t + x;\n        if x < 10 {\n            t := t + g(x);\n        }\n    }\n    t\n}", "g(xs[v6.fst])", "g(x)", "the function that is called here isn't known"),
+    ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= xs.len(), g: u8 → u8) → u8 {\n    let mut t: u8 = 0;\n    for i in n {\n        let x = xs[i];\n        t := t + x;\n        if x < 10 {\n            t := t + g(x);\n        }\n    }\n    t\n}", "g(xs[v6.fst])", "g(x)", "the function that is called here isn't known"),
 ];
 
 /// Goals that aren't a function to read, and what the message says.
@@ -93,7 +93,7 @@ const GOALS: &[(&str, &str)] = &[
     ("fn IsZero(x: u8) → Sort { x = 0 }\nfn t → Native(IsZero) { by read }", "can't make code for `IsZero`: it takes or gives types, and there are none at run time"),
     ("fn first(A: Type, x: A, y: u8) → u8 { y }\nfn t → Native(first) { by read }", "If it works for any type, say which one you want, as in `Native(twice<Output>)`"),
     // Nobody could find `h` by looking at a term. Written as `h: ∥0 < len(xs)∥` it is fine.
-    ("theorem first(xs: List<u8>, h: 0 < len(xs)): std::data::list::words::at(xs, 0, h) = std::data::list::words::at(xs, 0, h) { Refl() }\nregister native first;", "nothing says what its parameter 2 is"),
+    ("theorem first(xs: List<u8>, h: 0 < xs.len()): std::data::list::words::at(xs, 0, h) = std::data::list::words::at(xs, 0, h) { Refl() }\nregister native first;", "nothing says what its parameter 2 is"),
 ];
 
 /// A `rule theorem` that can't be a rule for the optimizer, and what the message says.
@@ -105,7 +105,7 @@ const RULES: &[(&str, &str)] = &[
     ("rule theorem t(x, y: BitVec(64)): x - x == y - y { by bv_decide }", "the left side of this rule doesn't mention `y`"),
     ("rule theorem t(x: BitVec(64)): x == x + 0 { by bv_decide }", "the left side of a rule is an operation on something"),
     ("rule theorem t(x: BitVec(64)): x + 0 == (if x < 5 { x } else { x }) { by bv_decide }", "a side of this rule has an `if`, a `match` or a loop"),
-    ("rule theorem t(xs: List<u8>): len(xs) == len(xs) { Refl() }", "a variable of a rule is a word or a bit"),
+    ("rule theorem t(xs: List<u8>): xs.len() == xs.len() { Refl() }", "a variable of a rule is a word or a bit"),
     ("rule theorem t(x: BitVec(64), k: Nat): x << k == x << k { Refl() }", "A width comes before all of those"),
     ("rule theorem t(x, y: BitVec(64), h: Native::Constant(x + y)): x + y == y + x { by bv_decide }", "`Constant` takes a variable of the rule"),
     ("rule theorem t({ n: Nat }, x: BitVec(n), h: n < 8): x + x == x + x { Refl() }", "no widths fulfill the conditions of this rule"),
@@ -160,7 +160,7 @@ const BLOCKS: &[(&str, &str, &str)] = &[
     // Each round would change it.
     ("fn f(n: u64, s: Slots<u64, 4>) → u64 {\n    let mut sum := 0;\n    for i in n {\n        let mut t := s;\n        t[0] := i;\n        sum := sum + t.get(0, Slots::written_set(s, 0, i, by omega));\n    }\n    sum\n}", "t.get(0", "this block comes from outside of the loop, and each round would change it"),
     // Its length is in its type, and no operation tells it.
-    ("fn f(n: u64, s: Slots<u64, n.toNat()>) → u64 { BitVec::ofNat(len(s.slots)) }", "s.slots", "this goes through a block, place by place"),
+    ("fn f(n: u64, s: Slots<u64, n.toNat()>) → u64 { BitVec::ofNat(s.slots.len()) }", "s.slots", "this goes through a block, place by place"),
     ("fn f(n: Nat) → Slots<u64, n> { Slots::new<u64, n>() }", "n>()", "no word holds this number"),
     ("fn f(n: u64) → Slots<Bool, n.toNat()> { Slots::new<Bool, n.toNat()>() }", "Slots<Bool", "so far each place of a block holds a word"),
 ];

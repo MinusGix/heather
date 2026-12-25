@@ -215,7 +215,7 @@ namespace Blocks {
         match got {
             (None, _) => all.lines() = [] ∧ all.trouble = None,
             (Some(piece), after) => match piece {
-                Ok(block) => all.lines() = block.lines() ++ after.rest().lines() ∧ all.trouble = after.rest().trouble ∧ len(after.rest().text) < len(all.text),
+                Ok(block) => all.lines() = block.lines() ++ after.rest().lines() ∧ all.trouble = after.rest().trouble ∧ after.rest().text.len() < all.text.len(),
                 Err(why) => all.lines() = [] ∧ all.trouble = Some(why) ∧ after.ended = true,
             },
         }
@@ -232,7 +232,7 @@ namespace Blocks {
                     have is: held = [c, ..whole] ++ rest := is;
                     have same: held ++ all.text = [c, ..whole] ++ (rest ++ all.text) := by rw(is, append_assoc([c, ..whole], rest, all.text));
                     rw(Reading::after, same);
-                    ⟨Reading::lines_then([c, ..whole], rest ++ all.text, all.trouble, lines, full), Refl(), by ground(len_append([c, ..whole], rest ++ all.text), len)⟩
+                    ⟨Reading::lines_then([c, ..whole], rest ++ all.text, all.trouble, lines, full), Refl(), by ground(len_append([c, ..whole], rest ++ all.text), List::len)⟩
                 },
                 ([], rest) => {
                     rw(Read::all_next(from));
@@ -241,7 +241,7 @@ namespace Blocks {
                             rw(Reading::after, append_nil(held));
                             match held {
                                 [] => ⟨Refl(), Refl()⟩,
-                                [_, .._] => ⟨(append_nil(_)).symm, Refl(), by ground(len)⟩,
+                                [_, .._] => ⟨(append_nil(_)).symm, Refl(), by ground(List::len)⟩,
                             }
                         },
                         (Some(piece), after) => match piece {
@@ -271,7 +271,7 @@ namespace Blocks {
         }
     }
 
-    fn left<R: Read>(self: Blocks<R>) → Nat { if self.ended { 0 } else { 1 + len(self.rest().text) } }
+    fn left<R: Read>(self: Blocks<R>) → Nat { if self.ended { 0 } else { 1 + self.rest().text.len() } }
 
     theorem less<R: Read>(from: Blocks<R>): Source::Less(left, from, next(from)) {
         match from {

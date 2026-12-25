@@ -21,16 +21,16 @@ theorem regex_plus_example: match Regex::parse("a+") {
 
 theorem longest_digit_prefix: Regex::Star(Regex::Range('0'.code, '9'.code)).automaton_simp().longest(Regex::codes("12a")) = Some(2) { Refl() }
 
-theorem decimal_zero(): decimal(0) == [digit(0)] { Refl() }
+theorem decimal_zero(): 0.decimal() == [digit(0)] { Refl() }
 
 // Literals. A string holds characters, and `b"…"` is a list of bytes.
 fn literal_escapes → String { "a \"b\" \\ \u{1F600} 'c'" }
 
-theorem literal_append(): string_append("Hel", "lo") == "Hello" { Refl() }
+theorem literal_append(): "Hel" ++ "lo" = "Hello" { Refl() }
 
 theorem literal_empty(): "" == String::mk(Nil) { Refl() }
 
-theorem literal_escapes_len(): string_len(literal_escapes()) == 13 { Refl() }
+theorem literal_escapes_len(): literal_escapes().len() = 13 { Refl() }
 
 theorem literal_char(): 'é'.code == 233 { Refl() }
 

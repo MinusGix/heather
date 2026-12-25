@@ -20,8 +20,8 @@ fn in_pages(log: List<Ask>) → List<Ask> {
     match log {
         Nil => Nil,
         Cons(a, _) with (rest) => match a {
-            took(n) => append(took_pages(n), rest),
-            gave(n) => append(gave_pages(n), rest)
+            took(n) => took_pages(n) ++ rest,
+            gave(n) => gave_pages(n) ++ rest
         }
     }
 }
@@ -30,12 +30,12 @@ fn in_pages(log: List<Ask>) → List<Ask> {
 // other two.
 theorem two_blocks: new_pages(λ _ => 0, in_pages([Ask::took(700), Ask::took(700)])) = 4 ∧ new_pages(λ _ => 0, in_pages([Ask::took(700), Ask::gave(700), Ask::took(700)])) = 2 { ⟨Refl(), Refl()⟩ }
 
-theorem in_pages_both(log, more: List<Ask>): in_pages(append(more, log)) = append(in_pages(more), in_pages(log)) {
+theorem in_pages_both(log, more: List<Ask>): in_pages(more ++ log) = in_pages(more) ++ in_pages(log) {
     match more {
         Nil => Refl(),
         Cons(a, more) with (ih) => match a {
-            took(n) => Eq::trans(cong(append(took_pages(n)), _, _, ih), append_assoc(_, _, _)),
-            gave(n) => Eq::trans(cong(append(gave_pages(n)), _, _, ih), append_assoc(_, _, _))
+            took(n) => Eq::trans(cong(List::append(took_pages(n)), _, _, ih), append_assoc(_, _, _)),
+            gave(n) => Eq::trans(cong(List::append(gave_pages(n)), _, _, ih), append_assoc(_, _, _))
         }
     }
 }
@@ -58,7 +58,7 @@ theorem or_on(b: Bool): (b || true) = true {
     }
 }
 
-theorem large_longer(log, more: List<Ask>, is: large(log) = true): large(append(more, log)) = true {
+theorem large_longer(log, more: List<Ask>, is: large(log) = true): large(more ++ log) = true {
     match more {
         Nil => is,
         Cons(a, more) with (ih) => match a {
@@ -71,7 +71,7 @@ theorem large_longer(log, more: List<Ask>, is: large(log) = true): large(append(
 theorem large_first(n: Nat, log: List<Ask>, more: 512 < n): large(Cons(Ask::took(n), log)) = true { cong(λ(b: Bool) => ! b || large(log), _, _, leb_false(n, 512, more)) }
 
 // # `k` pages at once
-fn with_more(k: Nat, log: List<Ask>) → List<Ask> { append(times(k, Ask::took(512)), log) }
+fn with_more(k: Nat, log: List<Ask>) → List<Ask> { times(k, Ask::took(512)) ++ log }
 
 theorem and_one({ x, y, k: Nat }, before: x = y + k): x + 1 = y + Succ(k) { by omega }
 
@@ -95,10 +95,10 @@ theorem most_with(log: List<Ask>, k: Nat): took_of(log, 16) + Succ(k) - gave_of(
     most_so(took, gave, last)
 }
 
-theorem most_longer(c: Nat, log, more: List<Ask>): most(log, c) <= most(append(more, log), c) {
+theorem most_longer(c: Nat, log, more: List<Ask>): most(log, c) <= most(more ++ log, c) {
     match more {
         Nil => le_refl(_),
-        Cons(a, more) with (ih) => le_trans(_, _, _, ih, most_more(a, append(more, log), c))
+        Cons(a, more) with (ih) => le_trans(_, _, _, ih, most_more(a, more ++ log, c))
     }
 }
 

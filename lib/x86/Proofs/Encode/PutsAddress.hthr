@@ -39,6 +39,7 @@ import x86::Std::Option;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Decode::SimdField::{ SimdField::tileAddress };
+import x86::Std::List::{ List::filter };
 
 namespace Ctx {
     fn size({ f: Form }, c: Ctx(f)) → Size16Up { Address::addressSizeOf(c.d, Option::any(|x| bne(x, Mode::codeSize(c.d.mode)), f.operands.addressSize)) }

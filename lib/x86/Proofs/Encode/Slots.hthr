@@ -17,6 +17,8 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::foldr };
+import x86::Std::List::{ List::filter };
 
 namespace Slots {
     inductive Slot {
@@ -408,7 +410,7 @@ record Only(T: Slots, o: Operands) {
 
 namespace Slots {
     // One reader after another.
-    fn seq(T, U: Slots) → Slots { append(T, if List::contains(T, Slot::operand) { List::filter(|x| bne(x, Slot::immFirst), U) } else { U }) }
+    fn seq(T, U: Slots) → Slots { T ++ (if List::contains(T, Slot::operand) { List::filter(|x| bne(x, Slot::immFirst), U) } else { U }) }
 
     fn apart(T, U: Slots) → Bool { List::all(fieldSlots, |s| ! (List::contains(T, s) && List::contains(U, s))) }
 
@@ -417,14 +419,14 @@ namespace Slots {
     // What holds for `T` holds for `U`, in a branch with encoding `e`.
     fn widens(e: Option<Encoding>, T, U: Slots) → Bool { wellFormed(U) && List::all(T, |s| List::contains(U, s) || beq(s, Slot::notReg) || (beq(s, Slot::vexOnly) && beq(e, Some(Encoding::vex)))) && List::all([Slot::operand, Slot::notReg, Slot::low, Slot::low2, Slot::odd, Slot::low8, Slot::low16], |s1| List::contains(T, s1) || (! List::contains(U, s1))) && (List::contains(T, Slot::length) || (! List::contains(U, Slot::length)) || beq(e, Some(Encoding::legacy))) && (List::contains(T, Slot::broadcast) || (! List::contains(U, Slot::broadcast)) || (! List::contains(T, Slot::memory)) || Option::any(|x| bne(x, Encoding::evex), e)) }
 
-    theorem any_append<α>(xs, ys: List<α>, p: α → Bool): List::any(append(xs, ys), p) == (List::any(xs, p) || List::any(ys, p)) {
+    theorem any_append<α>(xs, ys: List<α>, p: α → Bool): List::any(xs ++ ys, p) == (List::any(xs, p) || List::any(ys, p)) {
         match xs {
             Nil => Refl(),
             Cons(x, xs) => by ground(any_append(xs, ys, p), List::any)
         }
     }
 
-    theorem all_append<α>(xs, ys: List<α>, p: α → Bool): List::all(append(xs, ys), p) == (List::all(xs, p) && List::all(ys, p)) {
+    theorem all_append<α>(xs, ys: List<α>, p: α → Bool): List::all(xs ++ ys, p) == (List::all(xs, p) && List::all(ys, p)) {
         match xs {
             Nil => Refl(),
             Cons(x, xs) => by ground(all_append(xs, ys, p), List::all)
@@ -621,7 +623,7 @@ namespace Only {
             within = Slots::within_of(_, _, both_out(T, U, a, b, x, y), |e| {
                 let left: a.imm == Nil = imm(x, both_left(T, U, Slots::Slot::imm, e));
                 let right: b.imm == Nil = imm(y, both_right(T, U, Slots::Slot::imm, Refl(), e));
-                Path::then(Path::along(|l: List<Byte>| append(l, b.imm), left), right)
+                Path::then(Path::along(|l: List<Byte>| l ++ b.imm, left), right)
             }),
             marked = Path::carry(|s: Bool| (s || Slots::marked(Slots::seq(T, U), Operands::merge(a, b))) == true, Path::back(Slots::any_append(a.needs, b.needs, Need::never)), marked)
         )

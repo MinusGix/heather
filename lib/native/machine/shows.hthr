@@ -85,8 +85,8 @@ namespace Native {
         reads: (i: Nat) → CanRead(f, at_(i)),
         writes: (i: Nat) → may(i) = true → CanWrite(f, at_(i)),
         constants: List<BitVec(8)>,
-        few: len(constants) < pow(2, 64),
-        full: (at_(0)).size = len(constants),
+        few: constants.len() < pow(2, 64),
+        full: (at_(0)).size = constants.len(),
         fixed: (a: Linear) → Range::Has(at_(0), a) → own.writes(a) = true → Empty,
         clear: Grows(at_) → Clear(own, f, at_)
     }
@@ -97,7 +97,7 @@ namespace Native {
     fn under({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat) → Nat → Range { λ i => A.at_(who(i)) }
 
     // The constants are in memory.
-    fn Stocked({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m: Bytewise) → Sort { (i: Nat) → i < len(A.constants) → m(constant_at(home_of(A), i)) = word_at(A.constants, i) }
+    fn Stocked({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), m: Bytewise) → Sort { (i: Nat) → i < A.constants.len() → m(constant_at(home_of(A), i)) = word_at(A.constants, i) }
 
     theorem read_part({ own: Rights }, f: Frame(own), r, s: Range, in_: Range::Inside(r, s), h: CanRead(f, s)): CanRead(f, r) { (λ a x => h.fst(a, in_(a, x)), λ a x y => h.snd(a, x, in_(a, y))) }
 
@@ -108,18 +108,18 @@ namespace Native {
 
     // The buffer `xs` starts at `p`, in the area `r`.
     struct Lies(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>) {
-        small: bytes_of(w) * len(xs) < pow(2, 64),
-        inside: (i: Nat) → i < len(xs) → Range::Inside(element(w, p, i), r),
-        words: (i: Nat) → i < len(xs) → Bytewise::word(m, bits(w), bytes_of(w), (element(w, p, i)).start) = word_at(xs, i)
+        small: bytes_of(w) * xs.len() < pow(2, 64),
+        inside: (i: Nat) → i < xs.len() → Range::Inside(element(w, p, i), r),
+        words: (i: Nat) → i < xs.len() → Bytewise::word(m, bits(w), bytes_of(w), (element(w, p, i)).start) = word_at(xs, i)
     }
 
     // The words that the program has are in memory.
     struct SpaceLies(at_: Nat → Range, v: Space, m: Memory) {
         grows: Grows(at_),
         thing: m.world.thing(About::memory) = v.linux,
-        most: len(v.words) <= Space::most,
-        there: Lies(Width::w64, m.bytes, Range::mk(later_start, 8 * len(v.words)), later_start, v.words),
-        came: (a: Linear) → Range::Has(Range::mk(later_start, 8 * len(v.words)), a) → Came_later(m.world, a)
+        most: v.words.len() <= Space::most,
+        there: Lies(Width::w64, m.bytes, Range::mk(later_start, 8 * v.words.len()), later_start, v.words),
+        came: (a: Linear) → Range::Has(Range::mk(later_start, 8 * v.words.len()), a) → Came_later(m.world, a)
     }
 
     // The program has this of the thing `k`.
@@ -135,7 +135,7 @@ namespace Native {
     }
 
     struct BufShows(at_: Nat → Range, w: Width, b: Buf, xs: List<BitVec(bits(w))>, s: Mach) {
-        size: arg_value(s, b.size) = BitVec::ofNat(len(xs)),
+        size: arg_value(s, b.size) = BitVec::ofNat(xs.len()),
         lies: Lies(w, s.mem.bytes, at_(b.area), arg_value(s, b.ptr), xs)
     }
 
@@ -162,7 +162,7 @@ namespace Native {
     fn BufferShows(area: Nat → Range, w: Width, xs: List<BitVec(bits(w))>, d: Desc, s: Mach) → Sort {
         match d {
             buffer(b) => BufShows(area, w, b, xs, s),
-            changed(a) => arg_value(s, a) = BitVec::ofNat(len(xs)),
+            changed(a) => arg_value(s, a) = BitVec::ofNat(xs.len()),
             gone => Unit,
             _ => Empty
         }
@@ -236,7 +236,7 @@ namespace Native {
 
     theorem lies_same(w: Width, m, m': Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs), g: Bytewise::Agree(m', m, r)): Lies(w, m', r, p, xs) { Lies::mk(h.small, h.inside, λ i below => Bytewise::same_word(m', m, bits(w), bytes_of(w), (element(w, p, i)).start, λ a in_ => g(a, h.inside(i, below, a, in_))).trans(h.words(i, below))) }
 
-    theorem in_stock({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), a: Linear, h: Range::Has(Range::mk(home_of(A), len(A.constants)), a)): Range::Has(A.at_(0), a) { eq_subst_l(λ(n: Nat) => Bits::toNat(BitVec::sub(a, home_of(A))) < n, A.full, h) }
+    theorem in_stock({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), a: Linear, h: Range::Has(Range::mk(home_of(A), A.constants.len()), a)): Range::Has(A.at_(0), a) { eq_subst_l(λ(n: Nat) => Bits::toNat(BitVec::sub(a, home_of(A))) < n, A.full, h) }
 
     theorem stocked_later({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, areas: List<Nat>, m, m': Memory, mem: Wrote(own, f, may, A, who, next, areas, m, m'), h: Stocked(A, m.bytes)): Stocked(A, m'.bytes) { λ i small => mem.outside.bytes(_, λ j on bad => A.fixed(_, in_stock(A, _, Range::at(home_of(A), _, i, small)), (A.writes(j, on)).fst(_, bad)), λ grows has => (A.clear(grows)).areas(0, _, in_stock(A, _, Range::at(_, _, i, small)), has)).trans(h(i, small)) }
 
@@ -359,13 +359,13 @@ namespace Native {
         }
     }
 
-    theorem word_at_here({ n: Nat }, xs: List<BitVec(n)>, i: Nat, v: BitVec(n), h: i < len(xs)): word_at(replace(xs, i, v), i) = v { map_eq(or_zero::<n>, _, _, nth_update_here(xs, i, λ _ => v, at(xs, i, h), read_index(xs, i, h).found)) }
+    theorem word_at_here({ n: Nat }, xs: List<BitVec(n)>, i: Nat, v: BitVec(n), h: i < xs.len()): word_at(xs.replace(i, v), i) = v { map_eq(or_zero::<n>, _, _, nth_update_here(xs, i, λ _ => v, at(xs, i, h), read_index(xs, i, h).found)) }
 
-    theorem word_at_other({ n: Nat }, xs: List<BitVec(n)>, i, k: Nat, v: BitVec(n), no: k = i → Empty): word_at(replace(xs, i, v), k) = word_at(xs, k) { map_eq(or_zero::<n>, _, _, nth_update_other(xs, i, λ _ => v, k, no)) }
+    theorem word_at_other({ n: Nat }, xs: List<BitVec(n)>, i, k: Nat, v: BitVec(n), no: k = i → Empty): word_at(xs.replace(i, v), k) = word_at(xs, k) { map_eq(or_zero::<n>, _, _, nth_update_other(xs, i, λ _ => v, k, no)) }
 
-    theorem put_here(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, i: Nat, v: BitVec(bits(w)), h: Lies(w, m, r, p, xs), below: i < len(xs), k: Nat, low: k < len(xs)): Bytewise::word(Bytewise::write(m, bytes_of(w), (element(w, p, i)).start, v), bits(w), bytes_of(w), (element(w, p, k)).start) = word_at(replace(xs, i, v), k) {
+    theorem put_here(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, i: Nat, v: BitVec(bits(w)), h: Lies(w, m, r, p, xs), below: i < xs.len(), k: Nat, low: k < xs.len()): Bytewise::word(Bytewise::write(m, bytes_of(w), (element(w, p, i)).start, v), bits(w), bytes_of(w), (element(w, p, k)).start) = word_at(xs.replace(i, v), k) {
         match eq_dec(k, i) {
-            Inl(e) => eq_subst_l(λ(k: Nat) => Bytewise::word(Bytewise::write(m, bytes_of(w), (element(w, p, i)).start, v), bits(w), bytes_of(w), (element(w, p, k)).start) = word_at(replace(xs, i, v), k), e, Bytewise::word_written(m, bits(w), bytes_of(w), _, v, match w {
+            Inl(e) => eq_subst_l(λ(k: Nat) => Bytewise::word(Bytewise::write(m, bytes_of(w), (element(w, p, i)).start, v), bits(w), bytes_of(w), (element(w, p, k)).start) = word_at(xs.replace(i, v), k), e, Bytewise::word_written(m, bits(w), bytes_of(w), _, v, match w {
                 w8 => Refl(),
                 w16 => Refl(),
                 w32 => Refl(),
@@ -376,11 +376,11 @@ namespace Native {
                 w32 => by omega,
                 w64 => by omega
             }).trans(word_at_here(xs, i, v, below).symm)),
-            Inr(no) => Bytewise::same_word(_, _, bits(w), bytes_of(w), (element(w, p, k)).start, Bytewise::write_elsewhere(m, bytes_of(w), (element(w, p, i)).start, v, element(w, p, k), elements_apart(w, p, i, k, len(xs), below, low, h.small, λ e => no(e)))).trans(h.words(k, low).trans(word_at_other(xs, i, k, v, no).symm))
+            Inr(no) => Bytewise::same_word(_, _, bits(w), bytes_of(w), (element(w, p, k)).start, Bytewise::write_elsewhere(m, bytes_of(w), (element(w, p, i)).start, v, element(w, p, k), elements_apart(w, p, i, k, xs.len(), below, low, h.small, λ e => no(e)))).trans(h.words(k, low).trans(word_at_other(xs, i, k, v, no).symm))
         }
     }
 
-    theorem lies_stored(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, i: Nat, v: BitVec(bits(w)), h: Lies(w, m, r, p, xs), below: i < len(xs)): Lies(w, Bytewise::write(m, bytes_of(w), (element(w, p, i)).start, v), r, p, replace(xs, i, v)) {
+    theorem lies_stored(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, i: Nat, v: BitVec(bits(w)), h: Lies(w, m, r, p, xs), below: i < xs.len()): Lies(w, Bytewise::write(m, bytes_of(w), (element(w, p, i)).start, v), r, p, xs.replace(i, v)) {
         let same_len := length_replace(xs, i, v);
         Lies::mk(eq_subst_l(λ(n: Nat) => bytes_of(w) * n < pow(2, 64), same_len, h.small), λ k low => h.inside(k, eq_subst_r(λ(n: Nat) => k < n, same_len, low)), λ k low => put_here(w, m, r, p, xs, i, v, h, below, k, eq_subst_r(λ(n: Nat) => k < n, same_len, low)))
     }
@@ -411,17 +411,17 @@ namespace Native {
     theorem part_below(k, a, m, n: Nat, h: a < m, g: k + m <= n): k + a < n { by omega }
 
     // A table that is among bytes in memory, as a buffer.
-    theorem table_lies(w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, home: Linear, all: List<BitVec(8)>, few: len(all) < pow(2, 64), h: (i: Nat) → i < len(all) → m(constant_at(home, i)) = word_at(all, i), k: Nat, at_: Part_of(table_bytes(w, xs), all, k)): Lies(w, m, Range::mk(home, len(all)), constant_at(home, k), xs) {
-        let n := len(all);
-        have size: len(table_bytes(w, xs)) = bytes_of(w) * len(xs) := table_size(w, xs);
-        have fits: k + bytes_of(w) * len(xs) <= n := eq_subst_r(λ(a: Nat) => k + a <= n, size, at_.fits);
-        Lies::mk(part_small(k, _, n, _, fits, few), λ i below a in_ => Range::part(home, n, k + bytes_of(w) * i, bytes_of(w), table_fits(k, _, _, _, n, element_below(w, i, len(xs), below), fits), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, bytes_of(w)), a), joined_offset(home, k, bytes_of(w) * i), in_)), λ i below => word_of_bytes(m, bits(w), bytes_of(w), _, word_at(xs, i), match w {
+    theorem table_lies(w: Width, xs: List<BitVec(bits(w))>, m: Bytewise, home: Linear, all: List<BitVec(8)>, few: all.len() < pow(2, 64), h: (i: Nat) → i < all.len() → m(constant_at(home, i)) = word_at(all, i), k: Nat, at_: Part_of(table_bytes(w, xs), all, k)): Lies(w, m, Range::mk(home, all.len()), constant_at(home, k), xs) {
+        let n := all.len();
+        have size: table_bytes(w, xs).len() = bytes_of(w) * xs.len() := table_size(w, xs);
+        have fits: k + bytes_of(w) * xs.len() <= n := eq_subst_r(λ(a: Nat) => k + a <= n, size, at_.fits);
+        Lies::mk(part_small(k, _, n, _, fits, few), λ i below a in_ => Range::part(home, n, k + bytes_of(w) * i, bytes_of(w), table_fits(k, _, _, _, n, element_below(w, i, xs.len(), below), fits), a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, bytes_of(w)), a), joined_offset(home, k, bytes_of(w) * i), in_)), λ i below => word_of_bytes(m, bits(w), bytes_of(w), _, word_at(xs, i), match w {
             w8 => Refl(),
             w16 => Refl(),
             w32 => Refl(),
             w64 => Refl()
         }, λ j small => {
-            have inside: bytes_of(w) * i + j < bytes_of(w) * len(xs) := byte_below(w, i, j, len(xs), below, small);
+            have inside: bytes_of(w) * i + j < bytes_of(w) * xs.len() := byte_below(w, i, j, xs.len(), below, small);
             have goes: BitVec::add((element(w, constant_at(home, k), i)).start, BitVec::ofNat(j)) = constant_at(home, k + (bytes_of(w) * i + j)) := joined_offset(constant_at(home, k), bytes_of(w) * i, j).trans(joined_offset(home, k, bytes_of(w) * i + j));
             map_eq(m, _, _, goes).trans(h(k + (bytes_of(w) * i + j), part_below(k, _, _, n, inside, fits)).trans(at_.same_(bytes_of(w) * i + j, eq_subst_l(λ(a: Nat) => bytes_of(w) * i + j < a, size, inside)).trans(table_byte(w, xs)(i, j, below, small))))
         }))

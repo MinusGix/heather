@@ -41,7 +41,7 @@ namespace Native {
             }
 
             // Behind some steps, what comes next is allowed.
-            theorem allowed_then(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs: List<Places::Code>, c: Places::Code): (s, t: Places::State) → Allowed(L, In, one_after(append(xs, [c])))(s) → Through(L, xs)(s, t) → Allowed(L, In, c)(t) {
+            theorem allowed_then(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs: List<Places::Code>, c: Places::Code): (s, t: Places::State) → Allowed(L, In, one_after(xs ++ [c]))(s) → Through(L, xs)(s, t) → Allowed(L, In, c)(t) {
                 match xs {
                     Nil => |s, t, h, e| Places::along(Allowed(L, In, c), e, h),
                     Cons(d, xs) with (ih) => |s, t, h, run| match xs generalizing (ih, h, run) {
@@ -69,7 +69,7 @@ namespace Native {
                 }
             }
 
-            theorem allowed_on(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs, ys: List<Places::Code>): (s, t: Places::State) → All_allowed(L, In, append(xs, ys))(s) → Through(L, xs)(s, t) → All_allowed(L, In, ys)(t) {
+            theorem allowed_on(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs, ys: List<Places::Code>): (s, t: Places::State) → All_allowed(L, In, xs ++ ys)(s) → Through(L, xs)(s, t) → All_allowed(L, In, ys)(t) {
                 match xs {
                     Nil => |s, t, h, e| Places::along(All_allowed(L, In, ys), e, h),
                     Cons(_, _) with (ih) => |s, t, h, run| ih(run.witness, t, h.snd(run.witness, run.proof.fst), run.proof.snd)

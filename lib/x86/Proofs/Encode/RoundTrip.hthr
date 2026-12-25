@@ -45,6 +45,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Instr;
+import x86::Std::List::{ List::filter };
 
 namespace RoundTrip {
     theorem allForms(i: Instr): Good(i, Encoder::forms(i)) {

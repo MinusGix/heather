@@ -958,5 +958,5 @@ namespace Map0F38 {
         })]
     }
 
-    fn map0F38Lines → List<Line> { append(row0F380x, append(row0F381x, append(row0F382x, append(row0F383x, append(row0F384x, append(row0F385x, append(row0F386x, append(row0F387x, append(row0F388x, append(row0F389x, append(row0F38Ax, append(row0F38Bx, append(row0F38Cx, append(row0F38Dx, append(row0F38Ex, row0F38Fx))))))))))))))) }
+    fn map0F38Lines → List<Line> { row0F380x ++ row0F381x ++ row0F382x ++ row0F383x ++ row0F384x ++ row0F385x ++ row0F386x ++ row0F387x ++ row0F388x ++ row0F389x ++ row0F38Ax ++ row0F38Bx ++ row0F38Cx ++ row0F38Dx ++ row0F38Ex ++ row0F38Fx }
 }

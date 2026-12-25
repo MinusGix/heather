@@ -143,7 +143,15 @@ impl Ground<'_, '_, '_> {
     fn leaf(&mut self, s: &State, goal: Local, way: Way) -> Result<Option<Local>> {
         if let Some(proof) = self.part_proof(s, goal, way)? { return Ok(Some(proof)) }
         let N::Id(ty, x, y) = self.el.a.get(goal) else { return Ok(None) };
-        self.alike(s, ty, x, y)
+        if let Some(proof) = self.alike(s, ty, x, y)? { return Ok(Some(proof)) }
+        // An implication among the facts can ask for the same `∃` again.
+        if self.whole { return Ok(None) }
+        // The two sides can be the same value, opened to different depths.
+        self.whole = true;
+        let before = self.stuck.take();
+        let proof = self.solve(State { goal, ..s.clone() });
+        (self.whole, self.stuck) = (false, before);
+        proof
     }
 
     /// Take a goal apart into claims, with an unknown for each value.

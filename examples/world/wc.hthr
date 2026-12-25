@@ -80,7 +80,7 @@ fn begun(t: Text, inside: Bool) → Nat {
     }
 }
 
-theorem len_onto(c: u8, ws: List<Text>, some: 0 < len(ws)): len(Text::onto(c, ws)) = len(ws) {
+theorem len_onto(c: u8, ws: List<Text>, some: 0 < ws.len()): Text::onto(c, ws).len() = ws.len() {
     match ws {
         Nil => by omega,
         Cons(_, _) => Refl(),
@@ -88,8 +88,8 @@ theorem len_onto(c: u8, ws: List<Text>, some: 0 < len(ws)): len(Text::onto(c, ws
 }
 
 theorem begun_words(t: Text):
-    begun(t, false) = len(words(t))
-    ∧ begun(t, true) + (if starts_word(t) { 1 } else { 0 }) = len(words(t))
+    begun(t, false) = words(t).len()
+    ∧ begun(t, true) + (if starts_word(t) { 1 } else { 0 }) = words(t).len()
 {
     match t {
         Nil => ⟨Refl(), Refl()⟩,
@@ -97,11 +97,11 @@ theorem begun_words(t: Text):
     }
 }
 
-fn counts(t: Text) → Counts { Counts { lines: count(t, λ c => c == b'\n'), words: len(words(t)), bytes: len(t) } }
+fn counts(t: Text) → Counts { Counts { lines: t.count_if(λ c => c == b'\n'), words: words(t).len(), bytes: t.len() } }
 
 theorem see_counts(t: Text): (Seen::see(Seen::nothing, t)).counts = counts(t) {
     // The counts, with what the bytes that are left will add.
-    let same := Loop::each_same(Seen::see::loop, Refl(), λ rest seen => Counts { lines: seen.lines + count(rest, λ c => c == b'\n'), words: seen.words + begun(rest, seen.inside), bytes: seen.bytes + len(rest) }, λ c rest seen => by ground(is_space, len, begun, count), t, Seen::nothing);
+    let same := Loop::each_same(Seen::see::loop, Refl(), λ rest seen => Counts { lines: seen.lines + rest.count_if(λ c => c == b'\n'), words: seen.words + begun(rest, seen.inside), bytes: seen.bytes + rest.len() }, λ c rest seen => by ground(is_space, List::len, begun, List::count_if), t, Seen::nothing);
     by ground(Seen::see, Seen::nothing, Seen::counts, counts, same, begun_words(t))
 }
 

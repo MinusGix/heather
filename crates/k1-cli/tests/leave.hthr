@@ -159,7 +159,7 @@ theorem write_done: write_all([], [Some(1), Some(2)]) = (Some(2), [2, 1]) { Refl
 
 fn search(xs: List<Nat>, n: Nat) → Nat {
     let mut lo := 0;
-    let mut hi := len(xs);
+    let mut hi := xs.len();
     while lo < hi {
         if lo * lo = n {
             return lo;
@@ -383,7 +383,7 @@ fn Disk::close(d: &mut Disk, file: Nat) {
 fn copy(file: &mut Nat, out: &mut List<Nat>) → Result<Nat, Nat> {
     out := Cons(file, out);
     file := 0;
-    if len(out) > 2 {
+    if out.len() > 2 {
         return Err(500);
     }
     Ok(1)
@@ -433,17 +433,17 @@ instance Operator::Source<List<Text>, Text> {
         Nil => (None, Nil),
         Cons(t, rest) => (Some(t), rest),
     },
-    left := λ from => len(from),
+    left := λ from => from.len(),
     less := λ from => match from {
         Nil => (),
-        Cons(_, rest) => below_next(len(rest)),
+        Cons(_, rest) => below_next(rest.len()),
     },
 }
 
 fn count_to_seven(from: &mut List<Text>) → Nat {
     let mut n := 0;
     for t in &mut from {
-        if len(t) = 7 {
+        if t.len() = 7 {
             break;
         }
         n := n + 1;
@@ -463,10 +463,10 @@ struct Two {
 // From a field, and with `continue`.
 fn long_ones(two: &mut Two, out: &mut Text) → Result<Unit, Nat> {
     for t in &mut two.left {
-        if len(t) = 1 {
+        if t.len() = 1 {
             continue;
         }
-        if len(t) = 3 {
+        if t.len() = 3 {
             return Err(3);
         }
         out := out ++ t;
@@ -481,7 +481,7 @@ fn pairs(a: &mut List<Text>, b: &mut List<Text>, out: &mut Text) → Option<Nat>
     for x in &mut a {
         for y in &mut b {
             if x == y {
-                return Some(len(y));
+                return Some(y.len());
             }
             out := out ++ y;
         }

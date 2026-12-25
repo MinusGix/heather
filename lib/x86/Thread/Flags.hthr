@@ -23,6 +23,7 @@ import x86::Thread::Follows;
 import x86::Thread::Operands;
 import x86::Thread::Tree;
 import x86::Thread::View::{ View };
+import x86::Init::Basic::{ List::map };
 
 fn Flag::index(x: Flag) → Nat {
     match x {

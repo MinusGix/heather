@@ -3091,7 +3091,7 @@ namespace Places {
             }
         }
 
-        theorem about_append(xs, ys: List<Near>, i: Nat): about(append(xs, ys), i) == either(about(xs, i), about(ys, i)) {
+        theorem about_append(xs, ys: List<Near>, i: Nat): about(xs ++ ys, i) == either(about(xs, i), about(ys, i)) {
             match xs {
                 Nil => Refl(),
                 Cons(e, xs) with (ih) => mapped(either(of_name(e, i)), ih).trans(either_all_ways(_, _, _))

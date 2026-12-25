@@ -74,6 +74,8 @@ inside, and then the parts of the goal say what they are. From `w = u ++ v`, `R(
 
 At most 64 answers are looked at, and 8 are tried. A wrong one costs time and proves nothing.
 
+The state of a loop is read in the same way, if the loop keeps something: it is the variables with a proof about them.
+
 Before all that, it looks at the claims as they are written (`unopened`). If the goal is among them, or
 `omega` can prove it from those about numbers with every call as an unknown, nothing has to be opened. So
 `f(x) < 5` and `5 <= f(x)` contradict each other without a look at `f`.

@@ -93,10 +93,10 @@ theorem rule_backwards(f, g: Nat → Nat, a: Nat, h: (n: Nat) → f(n) == g(n)):
 
 theorem recursion(x: Nat, xs: List<Nat>): size(Cons(x, xs)) == size(xs) + 1 { by ground(size) }
 
-theorem on_a_list<A>(xs, ys: List<A>): size(append(xs, ys)) == size(xs) + size(ys) {
+theorem on_a_list<A>(xs, ys: List<A>): size(xs ++ ys) == size(xs) + size(ys) {
     match xs {
-        Nil => by ground(size, append),
-        Cons(_, xs) => by ground(on_a_list(xs, ys), size, append)
+        Nil => by ground(size, List::append),
+        Cons(_, xs) => by ground(on_a_list(xs, ys), size, List::append)
     }
 }
 

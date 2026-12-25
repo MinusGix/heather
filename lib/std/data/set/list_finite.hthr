@@ -2,16 +2,16 @@ import self::list_setoid;
 
 fn ImageWitness<A, B>(xs: List<A>, f: A → B, b: B) → Sort { ∃ a: A, Pair<Mem(a, xs), f(a) == b> }
 
-theorem mem_image_source<A, B>(xs: List<A>, f: A → B, b: B): Iff<Mem(b, map(xs, f)), ImageWitness(xs, f, b)> { ⟨mem_map_inv(xs, f, b), λ(w: ImageWitness(xs, f, b)) => mem_move(f(w.witness), b, map(xs, f), w.proof.snd, mem_map(w.witness, xs, f, w.proof.fst))⟩ }
+theorem mem_image_source<A, B>(xs: List<A>, f: A → B, b: B): Iff<Mem(b, xs.map(f)), ImageWitness(xs, f, b)> { ⟨mem_map_inv(xs, f, b), λ(w: ImageWitness(xs, f, b)) => mem_move(f(w.witness), b, xs.map(f), w.proof.snd, mem_map(w.witness, xs, f, w.proof.fst))⟩ }
 
-theorem mem_image_transport<A, B>(xs, ys: List<A>, f: A → B, h: SameMembers(xs, ys), b: B, m: Mem(b, map(xs, f))): Mem(b, map(ys, f)) {
+theorem mem_image_transport<A, B>(xs, ys: List<A>, f: A → B, h: SameMembers(xs, ys), b: B, m: Mem(b, xs.map(f))): Mem(b, ys.map(f)) {
     let w := mem_map_inv(xs, f, b, m);
-    mem_move(f(w.witness), b, map(ys, f), w.proof.snd, mem_map(w.witness, ys, f, h(w.witness).mp(w.proof.fst)))
+    mem_move(f(w.witness), b, ys.map(f), w.proof.snd, mem_map(w.witness, ys, f, h(w.witness).mp(w.proof.fst)))
 }
 
-theorem image_same_members<A, B>(xs, ys: List<A>, h: SameMembers(xs, ys), f: A → B): SameMembers(map(xs, f), map(ys, f)) { |b: B| Iff::mk(mem_image_transport(xs, ys, f, h, b), mem_image_transport(ys, xs, f, same_members_sym(xs, ys, h), b)) }
+theorem image_same_members<A, B>(xs, ys: List<A>, h: SameMembers(xs, ys), f: A → B): SameMembers(xs.map(f), ys.map(f)) { |b: B| Iff::mk(mem_image_transport(xs, ys, f, h, b), mem_image_transport(ys, xs, f, same_members_sym(xs, ys, h), b)) }
 
-fn set_image<A>(f: A → A, xs: List<A>) → List<A> { map(xs, f) }
+fn set_image<A>(f: A → A, xs: List<A>) → List<A> { xs.map(f) }
 
 fn list_operations<A> → SetOperations<List<A>, A> { SetOperations::mk(Nil, set_image<A>, Mem<A>, |x: A| [x]) }
 
@@ -22,4 +22,4 @@ theorem set_singleton_iff<A>(a, b: A): Iff<Mem(a, [b]), a == b> {
     }, λ(e: a == b) => Inl(e)⟩
 }
 
-fn list_finite_sets<A> → FiniteSets<List<A>, A>(append<A>, list_operations<A>()) { FiniteSets::mk(|a: A, h: Empty| h, |a: A, x: List<A>, y: List<A>| mem_append_iff(x, y, a), set_singleton_iff<A>, |f: A → A, x: List<A>, b: A| mem_image_source(x, f, b)) }
+fn list_finite_sets<A> → FiniteSets<List<A>, A>(List::append<A>, list_operations<A>()) { FiniteSets::mk(|a: A, h: Empty| h, |a: A, x: List<A>, y: List<A>| mem_append_iff(x, y, a), set_singleton_iff<A>, |f: A → A, x: List<A>, b: A| mem_image_source(x, f, b)) }

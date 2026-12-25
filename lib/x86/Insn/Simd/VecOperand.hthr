@@ -28,6 +28,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::Operand;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
 
 namespace VecOperand {
     // The operating system must have enabled the register state. SDM 2A 2.5, 2.8.

@@ -35,6 +35,7 @@ import x86::Std::BitVec;
 import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace StoreBuffering {
     // An Intel processor with no optional feature. It is too small to be `Config.Valid`.

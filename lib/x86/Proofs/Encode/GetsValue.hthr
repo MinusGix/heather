@@ -44,6 +44,7 @@ import x86::Decode::Field::{ Field::imm8 };
 import x86::Encode::Field::{ Field::gpr, Field::mergeMask, Field::nd, Field::nf, Field::register };
 import x86::Init::Basic::{ Option::map };
 import x86::Proofs::Encode::Address::{ Written };
+import x86::Std::List::{ List::filter };
 
 namespace Yields {
     theorem amd({ w: Seen }, { p: Spot }, { Q: Bool → Spot → Sort }, k: Q(CpuModel::hasQuirk(w.d.cpu, Quirk::amdEncodings), p)): Yields<_>(w, DecodeM::amd, p, Q) { Yields::map(_, Yields::dialect(k)) }

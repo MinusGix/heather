@@ -12,7 +12,7 @@ fn loops_keep_what_their_proofs_need() {
 /// The search of `kept.hthr`, with another line before the test and another end.
 macro_rules! SEARCH { ($before:literal, $high:literal) => { concat!("fn search(xs: List<u32>, key: u32) → ℕ {
     let mut lo := 0;
-    let mut hi := len(xs);
+    let mut hi := xs.len();
     while lo < hi {
         let m := (lo + hi) / 2;
         ", $before, "
@@ -26,39 +26,39 @@ macro_rules! SEARCH { ($before:literal, $high:literal) => { concat!("fn search(x
 const REFUSED: &[(&str, &[&str])] = &[
     // At a goal in the loop, all that it keeps. The variables have their names.
     (SEARCH!("have low: m < hi := ?here;", "m"),
-        &["unsolved hole `?here`\n", "\ngoal: (lo + hi) / 2 < hi\n", "\n  the loop keeps: lo <= hi ∧ hi <= len(xs)\n"]),
+        &["unsolved hole `?here`\n", "\ngoal: (lo + hi) / 2 < hi\n", "\n  the loop keeps: lo <= hi ∧ hi <= xs.len()\n"]),
     // In a proof about the loop, only what the program needs, and nothing of how it's stored.
-    (concat!(SEARCH!("", "m"), "theorem t(xs: List<u32>, key: u32): search(xs, key) <= len(xs) {
+    (concat!(SEARCH!("", "m"), "theorem t(xs: List<u32>, key: u32): search(xs, key) <= 7 {
             rw(search);
             apply Loop::keeps(search::loop(xs, key), λ now => now.lo <= now.hi);
             ?round := λ now more so_far => { ?goal };
         }"),
-        &["\n  ?end: (x: (lo: Nat, hi: Nat)) -> ¬(x.lo < x.hi) -> x.lo <= x.hi -> x.lo <= len(xs)\n",
-          "\n  now: (lo: Nat, hi: Nat), and the loop keeps now.hi <= len(xs)\n", "\n  more: now.lo < now.hi\n"]),
+        &["\n  ?end: (x: (lo: Nat, hi: Nat)) -> ¬(x.lo < x.hi) -> x.lo <= x.hi -> x.lo <= 7\n",
+          "\n  now: (lo: Nat, hi: Nat), and the loop keeps now.hi <= xs.len()\n", "\n  more: now.lo < now.hi\n"]),
     // A start that doesn't have it.
-    (concat!(SEARCH!("", "m"), "theorem t(xs: List<u32>, key: u32): Loop::run(search::loop(xs, key), (0, len(xs) + 1)) = (0, 0) { ?p }"),
-        &["the loop keeps `len(xs) + 1 <= len(xs)`, so this has to be true here: counterexample to "]),
+    (concat!(SEARCH!("", "m"), "theorem t(xs: List<u32>, key: u32): Loop::run(search::loop(xs, key), (0, xs.len() + 1)) = (0, 0) { ?p }"),
+        &["the loop keeps `xs.len() + 1 <= xs.len()`, so this has to be true here: counterexample to "]),
     // The place is wrong, whatever the loop keeps.
     ("fn next(xs: List<u32>, key: u32) → ℕ {
         let mut lo := 0;
-        let mut hi := len(xs);
+        let mut hi := xs.len();
         while lo < hi {
             let m := (lo + hi) / 2;
             if xs[m + 1] < key { lo := m + 1; } else { hi := m; }
         }
         lo
-    }", &["this position is in range: counterexample to (lo + hi) / 2 + 1 < len(xs) ["]),
+    }", &["this position is in range: counterexample to (lo + hi) / 2 + 1 < xs.len() ["]),
     // It is true at the start, and a round doesn't keep it.
     ("fn up(xs: List<u32>) → u32 {
-        let mut k := len(xs);
+        let mut k := xs.len();
         let mut s: u32 := 0;
         for i in xs {
             if 0 < k { s := s + xs[k - 1]; }
             k := k + 1;
         }
         s
-    }", &["counterexample to k - 1 < len(xs) [", "\nIt would follow if each round of the loop kept `k <= len(xs)`, which is true at the start"]),
-    ("fn wanders(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    }", &["counterexample to k - 1 < xs.len() [", "\nIt would follow if each round of the loop kept `k <= xs.len()`, which is true at the start"]),
+    ("fn wanders(xs: List<u64>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
         let mut lo: u64 := 0;
         let mut hi: u64 := n;
         while lo < n {
@@ -71,12 +71,12 @@ const REFUSED: &[(&str, &[&str])] = &[
     // After a loop, its variables have their names too.
     ("fn past(xs: List<u32>) → u32 {
         let mut i := 0;
-        while i < len(xs) { i := i + 1; }
+        while i < xs.len() { i := i + 1; }
         xs[i]
-    }", &["this position is in range: counterexample to i < len(xs) [len(xs) = 0, i = 0]\n"]),
+    }", &["this position is in range: counterexample to i < xs.len() [xs.len() = 0, i = 0]\n"]),
     // Something else that is wrong is what the message is about.
     (concat!(SEARCH!("", "m"), "fn both(xs: List<u32>) → u32 {
-        let mut k := len(xs);
+        let mut k := xs.len();
         let mut s: u32 := 0;
         while 0 < k { k := k - 1; s := s + xs[k]; }
         s + true

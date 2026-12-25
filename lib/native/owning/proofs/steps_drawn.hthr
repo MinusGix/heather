@@ -21,7 +21,7 @@ namespace Native {
                 }
             }
 
-            theorem through_both(L: Places::Language(Places::State), xs, ys: List<Places::Code>): (s, t, u: Places::State) → Through(L, xs)(s, t) → Through(L, ys)(t, u) → Through(L, append(xs, ys))(s, u) {
+            theorem through_both(L: Places::Language(Places::State), xs, ys: List<Places::Code>): (s, t, u: Places::State) → Through(L, xs)(s, t) → Through(L, ys)(t, u) → Through(L, xs ++ ys)(s, u) {
                 match xs {
                     Nil => |s, t, u, h, g| Places::along(|s: Places::State| Through(L, ys)(s, u), h, g),
                     Cons(_, _) with (ih) => |s, t, u, h, g| ⟨h.witness, (h.proof.fst, ih(h.witness, t, u, h.proof.snd, g))⟩
@@ -29,7 +29,7 @@ namespace Native {
             }
 
             // And then the last one, which may leave.
-            theorem through_then(L: Places::Language(Places::State), xs: List<Places::Code>, c: Places::Code): (s, t, u: Places::State) → (x: Option<Nat>) → Through(L, xs)(s, t) → Places::Runs(L, c)(t, x, u) → Places::Runs(L, one_after(append(xs, [c])))(s, x, u) {
+            theorem through_then(L: Places::Language(Places::State), xs: List<Places::Code>, c: Places::Code): (s, t, u: Places::State) → (x: Option<Nat>) → Through(L, xs)(s, t) → Places::Runs(L, c)(t, x, u) → Places::Runs(L, one_after(xs ++ [c]))(s, x, u) {
                 match xs {
                     Nil => |s, t, u, x, h, g| Places::along(|s: Places::State| Places::Runs(L, c)(s, x, u), h, g),
                     Cons(d, xs) with (ih) => |s, t, u, x, h, g| match xs generalizing (ih, h) {

@@ -59,7 +59,7 @@ namespace Native {
 
             // # All of them
             // `x` has become number `i` of the new parts.
-            fn Stepped(G: Plans(), parts: List<Part>, x: Part, i: ℕ) → Sort { ∃ can: can_step(G, x, G(x.f.name)) = true, nth(parts, i) = Some(new_part_of(G, x, can)) }
+            fn Stepped(G: Plans(), parts: List<Part>, x: Part, i: ℕ) → Sort { ∃ can: can_step(G, x, G(x.f.name)) = true, parts.get(i) = Some(new_part_of(G, x, can)) }
 
             // The numbers `at_` of the new parts are where the old ones have gone.
             fn All_stepped(G: Plans(), parts: List<Part>, olds: List<Part>) → List<ℕ> → Sort {
@@ -78,12 +78,12 @@ namespace Native {
                     Nil => λ _ => Unit,
                     Cons(x, _) with (rest) => λ at_ => match at_ {
                         Nil => Empty,
-                        Cons(i, at_) => Pair<nth(parts, i) = Some(x), rest(at_)>,
+                        Cons(i, at_) => Pair<parts.get(i) = Some(x), rest(at_)>,
                     }
                 }
             }
 
-            theorem stepped_there(G: Plans(), parts: List<Part>, olds: List<Part>): ∀ at_: List<ℕ>, All_stepped(G, parts, olds)(at_) → ∀ k: ℕ, ∀ x: Part, nth(olds, k) = Some(x) → ∃ i: ℕ, Stepped(G, parts, x, i) {
+            theorem stepped_there(G: Plans(), parts: List<Part>, olds: List<Part>): ∀ at_: List<ℕ>, All_stepped(G, parts, olds)(at_) → ∀ k: ℕ, ∀ x: Part, olds.get(k) = Some(x) → ∃ i: ℕ, Stepped(G, parts, x, i) {
                 match olds {
                     Nil => λ _ _ _ x no => Option::none_ne_some(x, no, _),
                     Cons(_, _) with (rest) => λ at_ => match at_ {
@@ -96,7 +96,7 @@ namespace Native {
                 }
             }
 
-            theorem all_found(parts: List<Part>, own: own_names(parts) = true, xs: List<Part>): ∀ at_: List<ℕ>, All_there(parts, xs)(at_) → ∀ x: Part, ∀ k: ℕ, nth(xs, k) = Some(x) → program_of(parts)(x.f) = Some(x.code) {
+            theorem all_found(parts: List<Part>, own: own_names(parts) = true, xs: List<Part>): ∀ at_: List<ℕ>, All_there(parts, xs)(at_) → ∀ x: Part, ∀ k: ℕ, xs.get(k) = Some(x) → program_of(parts)(x.f) = Some(x.code) {
                 match xs {
                     Nil => λ _ _ x _ no => Option::none_ne_some(x, no, _),
                     Cons(_, _) with (rest) => λ at_ => match at_ {
@@ -156,13 +156,13 @@ namespace Native {
                 stepped: All_stepped(G, parts, olds)(at_),
                 can_start: Option::is_some(m.code) = true,
                 start_at: ℕ,
-                start: nth(parts, start_at) = Some(m.part(can_start)),
+                start: parts.get(start_at) = Some(m.part(can_start)),
                 own: own_names(parts) = true,
                 doors: none_named(parts, entered) = true,
                 outside: stay_outside(G, parts, asked_numbers) = true,
                 small: below_doors(olds) = true,
                 plans: G = plans_of(olds),
-                errors: nth(m.ks, m.at_) = Some(Lent::errors),
+                errors: m.ks.get(m.at_) = Some(Lent::errors),
                 plan: G(m.main) = Some(Nil),
                 // The old program can say that there is no memory left, and needs none for it.
                 last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)),

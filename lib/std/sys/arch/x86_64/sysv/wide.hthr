@@ -13,13 +13,13 @@ fn wide_shift() → List<BitVec(8)> { canonical_block_bytes([MovRR(Rdx, Rcx), Mo
 
 fn wide_sixth() → StackLoad { StackLoad::mk(R9, stack_byte(16)) }
 
-fn wide_fourth(four: Bool) → List<BitVec(8)> { Bool::select(four, append(sret_next(), append(sret_out(Rsi), sysv_back())), sysv_back()) }
+fn wide_fourth(four: Bool) → List<BitVec(8)> { Bool::select(four, sret_next() ++ sret_out(Rsi) ++ sysv_back(), sysv_back()) }
 
 fn wide_reload(six: Bool) → List<BitVec(8)> { Bool::select(six, StackLoad::bytes(wide_sixth()), Nil) }
 
 fn wide_gap(six: Bool) → Nat { Bool::select(six, 8, 0) }
 
-fn wide_begin(six: Bool) → List<BitVec(8)> { append(sret_lead(), append(wide_shift(), wide_reload(six))) }
+fn wide_begin(six: Bool) → List<BitVec(8)> { sret_lead() ++ wide_shift() ++ wide_reload(six) }
 
 fn wide_shifted(g: Gprs) → Gprs { write_gpr(R8, g.r9, write_gpr(Rcx, g.r8, write_gpr(Rdx, g.rcx, g))) }
 

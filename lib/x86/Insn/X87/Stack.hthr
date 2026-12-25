@@ -19,6 +19,7 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Syntax::X87Instr;
+import x86::Std::List::{ List::filter };
 
 namespace Stack {
     fn x87 → Sem(X87) { Sem::pure((<- Sem::regs).x87) }

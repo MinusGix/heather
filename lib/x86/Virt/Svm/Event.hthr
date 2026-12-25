@@ -52,6 +52,7 @@ import x86::Virt::Svm::Exit;
 import x86::Virt::Svm::Slot;
 import x86::Virt::Svm::Space;
 import x86::Virt::Svm::Swap;
+import x86::Std::List::{ List::take };
 
 namespace SvmGuest {
     // Save the guest, with an event on its way.

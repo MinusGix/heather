@@ -68,7 +68,7 @@ theorem written_out: ([1, 2]: Sack<ℕ>).items = [1, 2] { Refl() }
 theorem inside: [[1], []] = Cons(Cons(1, Nil), Cons(Nil, Nil)) { Refl() }
 
 // It is still a list where nothing says anything else.
-theorem still_a_list: len([1, 2]) = 2 { Refl() }
+theorem still_a_list: List::len([1, 2]) = 2 { Refl() }
 
 // `∑ x ∈ s, f(x)` is the `sum` that belongs to `s`.
 theorem over_list(xs: List<ℕ>, f: ℕ → ℕ): ∑ x ∈ xs, f(x) + 1 = xs.sum(λ x => f(x) + 1) { Refl() }
@@ -169,7 +169,7 @@ theorem some_list: Some([1]) = Some(Cons(1, Nil)) { Refl() }
 
 fn first_of_some → ℕ {
     match Some([1, 2]) {
-        Some(xs) => len(xs),
+        Some(xs) => xs.len(),
         None => 0
     }
 }
@@ -201,11 +201,11 @@ namespace Own {
 // A type can ask for a list of a certain length. How long it is gets counted where the list is written.
 struct Row<A, n: ℕ> {
     items: List<A>,
-    size: len(items) = n
+    size: items.len() = n
 }
 
 instance<A, n: ℕ> Operator::FromList<Row<A, n>, A> {
-    fits := λ xs => len(xs) = n,
+    fits := λ xs => xs.len() = n,
     from_list := λ xs size => Row { items: xs, size: size }
 }
 
@@ -216,7 +216,7 @@ fn Row::none → Row<ℕ, 0> { [] }
 fn Row::nested → Row<Row<ℕ, 2>, 3> { [[1, 2], [3, 4], [5, 6]] }
 
 // Or it is known from something else.
-fn Row::longer(xs: List<ℕ>, size: len(xs) = 4) → Row<ℕ, 5> { [0, ..xs] }
+fn Row::longer(xs: List<ℕ>, size: xs.len() = 4) → Row<ℕ, 5> { [0, ..xs] }
 
 fn Row::known(n: ℕ, size: n = 2) → Row<ℕ, n> { [1, 2] }
 
@@ -224,3 +224,16 @@ fn Row::known(n: ℕ, size: n = 2) → Row<ℕ, n> { [1, 2] }
 fn Row::width<A>({ n: ℕ }, r: Row<A, n>) → ℕ { n }
 
 theorem Row::width_is: Row::width<ℕ>([4, 5, 6]) = 3 { Refl() }
+
+// `++` is for the type of what it joins, where several types have it.
+struct Log {
+    lines: List<ℕ>
+}
+
+fn Log::append as ++ (a, b: Log) → Log { Log { lines: a.lines ++ b.lines } }
+
+theorem log_lines(a, b: Log, xs: List<ℕ>): (a ++ b).lines ++ xs = a.lines ++ (b.lines ++ xs) { append_assoc(a.lines, b.lines, xs) }
+
+fn listed_after(xs: List<ℕ>) → List<ℕ> { [1, 2] ++ xs ++ [] }
+
+theorem listed_first(xs: List<ℕ>): [] ++ xs = xs ∧ [1] ++ [2] = [1, 2] ∧ (listed_after([3])).sum(λ x => x) = 6 { by ground(listed_after) }

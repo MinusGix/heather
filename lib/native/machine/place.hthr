@@ -168,12 +168,12 @@ namespace Native {
             },
             branch(c, a, b) with (yes, no) => λ n to => {
                 let j := n + count_there(leaves(a), more_pieces(a));
-                Cut::mk(Piece::mk(Nil, Onward::fork(c, target(leaves(a), n, to), target(leaves(b), j, to))), append(pieces_there(leaves(a), yes(Succ(n), to)), pieces_there(leaves(b), no(Succ(j), to))))
+                Cut::mk(Piece::mk(Nil, Onward::fork(c, target(leaves(a), n, to), target(leaves(b), j, to))), pieces_there(leaves(a), yes(Succ(n), to)) ++ pieces_there(leaves(b), no(Succ(j), to)))
             },
             block(a, b) with (first, then) => λ n to => {
                 let j := n + more_pieces(a);
                 let c := first(n, spot_at(target(leaves(b), j, to), to));
-                Cut::mk(c.first, append(c.more, pieces_there(leaves(b), then(Succ(j), to))))
+                Cut::mk(c.first, c.more ++ pieces_there(leaves(b), then(Succ(j), to)))
             },
             repeat(_) with (body) => λ n to => {
                 let c := body(Succ(n), spot_at(Goto::piece(n), to));
@@ -206,7 +206,7 @@ namespace Native {
     fn last_lines<I, C>(z: Coding<I, C>, e: Onward<C>, k: Nat, at_: Goto → Nat, next: Goto) → Code {
         match e {
             on(to) => way(same_spot(next, to), Nil, [jump_to(k, at_(to))]),
-            fork(c, yes, no) => append(z.test(c), fork_lines(z.cond(c), k + z.size.test(c), at_, yes, no, next))
+            fork(c, yes, no) => z.test(c) ++ fork_lines(z.cond(c), k + z.size.test(c), at_, yes, no, next)
         }
     }
 
@@ -220,7 +220,7 @@ namespace Native {
     fn piece_lines<I, C>(z: Coding<I, C>, is_: List<I>, e: Onward<C>) → Nat → (Goto → Nat) → Goto → Code {
         match is_ {
             Nil => λ k at_ next => last_lines(z, e, k, at_, next),
-            Cons(i, _) with (rest) => λ k at_ next => append(z.lines(k, i), rest(k + z.size.ins(i), at_, next))
+            Cons(i, _) with (rest) => λ k at_ next => z.lines(k, i) ++ rest(k + z.size.ins(i), at_, next)
         }
     }
 
@@ -264,7 +264,7 @@ namespace Native {
     fn rows_lines<I, C>(z: Coding<I, C>, rows: List<Row<I, C>>) → Nat → (Goto → Nat) → Code {
         match rows {
             Nil => λ _ _ => Nil,
-            Cons(r, more) with (rest) => λ k at_ => append(piece_lines(z, r.piece.ins, r.piece.last)(k, at_, next_of(more)), rest(k + piece_size(z.size, r.piece.ins, r.piece.last, next_of(more)), at_))
+            Cons(r, more) with (rest) => λ k at_ => piece_lines(z, r.piece.ins, r.piece.last)(k, at_, next_of(more)) ++ rest(k + piece_size(z.size, r.piece.ins, r.piece.last, next_of(more)), at_)
         }
     }
 
@@ -301,7 +301,7 @@ namespace Native {
     fn rows_for<I, C>(ps: List<Piece<I, C>>, order: List<Nat>) → List<Row<I, C>> {
         match order {
             Nil => Nil,
-            Cons(n, _) with (rest) => match nth(ps, n) {
+            Cons(n, _) with (rest) => match ps.get(n) {
                 None => rest,
                 Some(p) => Cons(Row::mk(n, p), rest)
             }
@@ -329,7 +329,7 @@ namespace Native {
         let c := cut(f)(1, λ l => Goto::out(l));
         let first := Row::mk(0, c.first);
         let rows := Cons(first, rows_for(Cons(c.first, c.more), order));
-        append(rows, left_out(rows, numbered_from(c.more)(1)))
+        rows ++ left_out(rows, numbered_from(c.more)(1))
     }
 
     fn stand<I, C>(z: Coding<I, C>, rows: List<Row<I, C>>, s: Starts_, out: Nat → Nat, k: Nat) → Code { rows_lines(z, rows)(k, where_(s.at_, out)) }
@@ -350,14 +350,14 @@ namespace Native {
 
     theorem add_assoc_r(a, b, c: Nat): a + (b + c) = (a + b) + c { by omega }
 
-    theorem size_append(xs, ys: Code): code_size(append(xs, ys)) = code_size(xs) + code_size(ys) {
+    theorem size_append(xs, ys: Code): code_size(xs ++ ys) = code_size(xs) + code_size(ys) {
         match xs {
             Nil => Refl(),
             Cons(l, _) with (ih) => map_eq(λ(n: Nat) => AsmLine::size(l) + n, _, _, ih).trans(add_assoc_r(_, _, _))
         }
     }
 
-    theorem lines_append(own: Rights, la: Linear, xs, ys: Code, h: Lines(own, la, append(xs, ys))): Pair<Lines(own, la, xs), Lines(own, after_bytes(la, code_size(xs)), ys)> {
+    theorem lines_append(own: Rights, la: Linear, xs, ys: Code, h: Lines(own, la, xs ++ ys)): Pair<Lines(own, la, xs), Lines(own, after_bytes(la, code_size(xs)), ys)> {
         match xs generalizing (la, h) {
             Nil => (((), ()), eq_subst_l(λ(a: Linear) => Lines(own, a, ys), after_none(la), h)),
             Cons(l, xs) => {
@@ -386,7 +386,7 @@ namespace Native {
         }
     }
 
-    theorem both_sums(xs, ys: Code, m, n: Nat, p: code_size(xs) = m, q: code_size(ys) = n): code_size(append(xs, ys)) = m + n { size_append(xs, ys).trans(cong_args(λ(a: Nat)(b: Nat) => a + b, p, q)) }
+    theorem both_sums(xs, ys: Code, m, n: Nat, p: code_size(xs) = m, q: code_size(ys) = n): code_size(xs ++ ys) = m + n { size_append(xs, ys).trans(cong_args(λ(a: Nat)(b: Nat) => a + b, p, q)) }
 
     // The jump gets there.
     theorem jump_there(base: Linear, k, n, to: Nat): BitVec::add(after_bytes(after_bytes(base, k), n), from_to(k, n, to)) = after_bytes(base, to) { map_eq(λ(a: Linear) => BitVec::add(a, from_to(k, n, to)), _, _, after_two(base, k, n)).trans(BitVec::add_assoc(base, _, _).trans(map_eq(λ(x: Bits(64)) => BitVec::add(base, x), _, _, BitVec::add_comm(_, _).trans(BitVec::sub_add_cancel(_, _))))) }
@@ -457,12 +457,12 @@ namespace Native {
 
     theorem next_number(n, k: Nat): Succ(n) + k = n + Succ(k) { by omega }
 
-    theorem stand_apart<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → Nat, spots: Goto → List<Linear>, ps, qs: List<Piece<I, C>>): (n: Nat) → All_stand(own, base, z, at_, spots, append(ps, qs))(n) → Pair<All_stand(own, base, z, at_, spots, ps)(n), All_stand(own, base, z, at_, spots, qs)(n + len(ps))> {
+    theorem stand_apart<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → Nat, spots: Goto → List<Linear>, ps, qs: List<Piece<I, C>>): (n: Nat) → All_stand(own, base, z, at_, spots, ps ++ qs)(n) → Pair<All_stand(own, base, z, at_, spots, ps)(n), All_stand(own, base, z, at_, spots, qs)(n + ps.len())> {
         match ps {
             Nil => λ n h => ((), eq_subst_r(All_stand(own, base, z, at_, spots, qs), plus_none(n), h)),
             Cons(p, ps) with (ih) => λ n h => {
                 let two := ih(Succ(n), h.snd);
-                ((h.fst, two.fst), eq_subst_r(All_stand(own, base, z, at_, spots, qs), next_number(n, len(ps)), two.snd))
+                ((h.fst, two.fst), eq_subst_r(All_stand(own, base, z, at_, spots, qs), next_number(n, ps.len()), two.snd))
             }
         }
     }
@@ -471,21 +471,21 @@ namespace Native {
 
     theorem from_none_(k: Nat): 0 + k = k { by omega }
 
-    theorem count_append<A>(xs, ys: List<A>): len(append(xs, ys)) = len(xs) + len(ys) {
+    theorem count_append<A>(xs, ys: List<A>): (xs ++ ys).len() = xs.len() + ys.len() {
         match xs {
-            Nil => from_none_(len(ys)),
-            Cons(_, xs) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih).trans(next_number_l(len(xs), len(ys)))
+            Nil => from_none_(ys.len()),
+            Cons(_, xs) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih).trans(next_number_l(xs.len(), ys.len()))
         }
     }
 
-    theorem there_counted<I, C>(o: Option<Nat>, c: Cut<I, C>, n: Nat, h: len(c.more) = n): len(pieces_there(o, c)) = count_there(o, n) {
+    theorem there_counted<I, C>(o: Option<Nat>, c: Cut<I, C>, n: Nat, h: c.more.len() = n): pieces_there(o, c).len() = count_there(o, n) {
         match o {
             None => map_eq(λ(n: Nat) => Succ(n), _, _, h),
             Some(_) => Refl()
         }
     }
 
-    theorem cut_counted<I, C>(f: Native::Flow<I, C>): (n: Nat) → (to: Nat → Goto) → len((cut(f)(n, to)).more) = more_pieces(f) {
+    theorem cut_counted<I, C>(f: Native::Flow<I, C>): (n: Nat) → (to: Nat → Goto) → (cut(f)(n, to)).more.len() = more_pieces(f) {
         match f {
             go(_) => λ _ _ => Refl(),
             run(_, _) with (ih) => ih,
@@ -599,7 +599,7 @@ namespace Native {
                 let ca := cut(a)(Succ(n), to);
                 let j := n + count_there(leaves(a), more_pieces(a));
                 let two := stand_apart(own, base, coding(z), at_, spots, pieces_there(leaves(a), ca), pieces_there(leaves(b), cut(b)(Succ(j), to)))(n, more);
-                have count: len(pieces_there(leaves(a), ca)) = count_there(leaves(a), more_pieces(a)) := there_counted(leaves(a), ca, _, cut_counted(a)(Succ(n), to));
+                have count: pieces_there(leaves(a), ca).len() = count_there(leaves(a), more_pieces(a)) := there_counted(leaves(a), ca, _, cut_counted(a)(Succ(n), to));
                 let on_yes := target_right(own, base, z, at_, spots, a, yes, n, to, far, agree, lands, leaves(a), Refl(), two.fst);
                 let on_no := target_right(own, base, z, at_, spots, b, no, j, to, far, agree, lands, leaves(b), Refl(), eq_subst_r(λ(i: Nat) => All_stand(own, base, coding(z), at_, spots, pieces_there(leaves(b), cut(b)(Succ(j), to)))(n + i), count, two.snd));
                 let k := h.k;
@@ -665,7 +665,7 @@ namespace Native {
         }
     }
 
-    theorem in_append<A>(a: A, xs, ys: List<A>, h: Member(a, append(xs, ys))): Or<Member(a, xs), Member(a, ys)> {
+    theorem in_append<A>(a: A, xs, ys: List<A>, h: Member(a, xs ++ ys)): Or<Member(a, xs), Member(a, ys)> {
         match xs generalizing (h) {
             Nil => Inr(h),
             Cons(x, xs) with (ih) => match in_list(a, _, h) {
@@ -787,19 +787,19 @@ namespace Native {
     }
 
     // A row has the piece that its number says.
-    fn Rows_from<I, C>(ps: List<Piece<I, C>>, rows: List<Row<I, C>>) → Sort { (r: Row<I, C>) → Member(r, rows) → nth(ps, r.id) = Some(r.piece) }
+    fn Rows_from<I, C>(ps: List<Piece<I, C>>, rows: List<Row<I, C>>) → Sort { (r: Row<I, C>) → Member(r, rows) → ps.get(r.id) = Some(r.piece) }
 
     theorem rows_for_from<I, C>(ps: List<Piece<I, C>>, order: List<Nat>): Rows_from(ps, rows_for(ps, order)) {
         match order {
             Nil => λ r no => false_elim(in_list(r, _, no)),
             Cons(n, order) with (ih) => {
-                have by_: ((o: Option<Piece<I, C>>) → nth(ps, n) = o → Rows_from(ps, match o {
+                have by_: ((o: Option<Piece<I, C>>) → ps.get(n) = o → Rows_from(ps, match o {
                     None => rows_for(ps, order),
                     Some(p) => Cons(Row::mk(n, p), rows_for(ps, order))
                 })) := λ o => match o {
                     None => λ _ => ih,
                     Some(p) => λ is_ r in_ => match in_list(r, _, in_) {
-                        Inl(same_) => eq_subst_l(λ(r: Row<I, C>) => nth(ps, r.id) = Some(r.piece), same_, is_),
+                        Inl(same_) => eq_subst_l(λ(r: Row<I, C>) => ps.get(r.id) = Some(r.piece), same_, is_),
                         Inr(in_) => ih(r, in_)
                     }
                 };
@@ -808,12 +808,12 @@ namespace Native {
         }
     }
 
-    theorem numbered_are<I, C>(whole, ps: List<Piece<I, C>>): (n: Nat) → ((j: Nat) → (p: Piece<I, C>) → nth(ps, j) = Some(p) → nth(whole, n + j) = Some(p)) → Rows_from(whole, numbered_from(ps)(n)) {
+    theorem numbered_are<I, C>(whole, ps: List<Piece<I, C>>): (n: Nat) → ((j: Nat) → (p: Piece<I, C>) → ps.get(j) = Some(p) → whole.get(n + j) = Some(p)) → Rows_from(whole, numbered_from(ps)(n)) {
         match ps {
             Nil => λ _ _ r no => false_elim(in_list(r, _, no)),
             Cons(p, ps) with (ih) => λ n h r in_ => match in_list(r, _, in_) {
-                Inl(same_) => eq_subst_l(λ(r: Row<I, C>) => nth(whole, r.id) = Some(r.piece), same_, eq_subst_l(λ(i: Nat) => nth(whole, i) = Some(p), plus_none(n), h(0, p, Refl()))),
-                Inr(in_) => ih(Succ(n), λ j q is_ => eq_subst_l(λ(i: Nat) => nth(whole, i) = Some(q), next_number(n, j), h(Succ(j), q, is_)), r, in_)
+                Inl(same_) => eq_subst_l(λ(r: Row<I, C>) => whole.get(r.id) = Some(r.piece), same_, eq_subst_l(λ(i: Nat) => whole.get(i) = Some(p), plus_none(n), h(0, p, Refl()))),
+                Inr(in_) => ih(Succ(n), λ j q is_ => eq_subst_l(λ(i: Nat) => whole.get(i) = Some(q), next_number(n, j), h(Succ(j), q, is_)), r, in_)
             }
         }
     }
@@ -834,14 +834,14 @@ namespace Native {
         }
     }
 
-    theorem has_either<I, C>(xs, ys: List<Row<I, C>>, n: Nat, h: Or<has_row(xs, n) = true, has_row(ys, n) = true>): has_row(append(xs, ys), n) = true {
+    theorem has_either<I, C>(xs, ys: List<Row<I, C>>, n: Nat, h: Or<has_row(xs, n) = true, has_row(ys, n) = true>): has_row(xs ++ ys, n) = true {
         match xs generalizing (h) {
             Nil => match h {
                 Inl(no) => impossible_ft(no),
                 Inr(h) => h
             },
             Cons(x, xs) with (ih) => {
-                have by_: ((b: Bool) → Or<way(b, true, has_row(xs, n)) = true, has_row(ys, n) = true> → way(b, true, has_row(append(xs, ys), n)) = true) := λ b => match b {
+                have by_: ((b: Bool) → Or<way(b, true, has_row(xs, n)) = true, has_row(ys, n) = true> → way(b, true, has_row(xs ++ ys, n)) = true) := λ b => match b {
                     true => λ _ => Refl(),
                     false => ih
                 };
@@ -873,7 +873,7 @@ namespace Native {
         }
     }
 
-    theorem numbered_all<I, C>(ps: List<Piece<I, C>>): (n, j: Nat) → (p: Piece<I, C>) → nth(ps, j) = Some(p) → has_row(numbered_from(ps)(n), n + j) = true {
+    theorem numbered_all<I, C>(ps: List<Piece<I, C>>): (n, j: Nat) → (p: Piece<I, C>) → ps.get(j) = Some(p) → has_row(numbered_from(ps)(n), n + j) = true {
         match ps {
             Nil => λ _ _ p no => Option::none_ne_some(p, no, _),
             Cons(q, ps) with (ih) => λ n j => match j {
@@ -890,7 +890,7 @@ namespace Native {
         }
     }
 
-    theorem each_stands<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → Nat, spots: Goto → List<Linear>, ps: List<Piece<I, C>>): (n: Nat) → ((j: Nat) → (p: Piece<I, C>) → nth(ps, j) = Some(p) → Pair<Jumps_there(base, at_, spots, Goto::piece(n + j)), (a: Linear) → Member(a, spots(Goto::piece(n + j))) → Stands(own, base, z, at_, spots, p.ins, p.last, a)>) → All_stand(own, base, z, at_, spots, ps)(n) {
+    theorem each_stands<I, C>(own: Rights, base: Linear, z: Coding<I, C>, at_: Goto → Nat, spots: Goto → List<Linear>, ps: List<Piece<I, C>>): (n: Nat) → ((j: Nat) → (p: Piece<I, C>) → ps.get(j) = Some(p) → Pair<Jumps_there(base, at_, spots, Goto::piece(n + j)), (a: Linear) → Member(a, spots(Goto::piece(n + j))) → Stands(own, base, z, at_, spots, p.ins, p.last, a)>) → All_stand(own, base, z, at_, spots, ps)(n) {
         match ps {
             Nil => λ _ _ => (),
             Cons(p, ps) with (ih) => λ n h => {
@@ -917,17 +917,17 @@ namespace Native {
         let stood := rows_stand(own, sound, base, coding(z), z.ins_right, z.test_right, goes, spots, rows)(k, λ n a in_ => in_, eq_subst_l(λ(a: Linear) => Member(a, spots(Goto::out(0))), end_is, Member::head(Nil)), low_at(_, _, end_is, lows(0)), h);
         have from_: Rows_from(ps, rows) := λ r in_ => match in_append(r, asked, _, in_) {
             Inl(in_) => match in_list(r, _, in_) {
-                Inl(is_) => eq_subst_l(λ(r: Row<I, C>) => nth(ps, r.id) = Some(r.piece), is_, Refl()),
+                Inl(is_) => eq_subst_l(λ(r: Row<I, C>) => ps.get(r.id) = Some(r.piece), is_, Refl()),
                 Inr(in_) => rows_for_from(ps, order)(r, in_)
             },
-            Inr(in_) => numbered_are(ps, c.more)(1, λ j p is_ => eq_subst_l(λ(i: Nat) => nth(ps, i) = Some(p), one_and(j), is_), r, left_in(asked, all, r)(in_))
+            Inr(in_) => numbered_are(ps, c.more)(1, λ j p is_ => eq_subst_l(λ(i: Nat) => ps.get(i) = Some(p), one_and(j), is_), r, left_in(asked, all, r)(in_))
         };
-        have stands: ((n: Nat) → (p: Piece<I, C>) → nth(ps, n) = Some(p) → (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, coding(z), goes, spots, p.ins, p.last, a)) := λ n p is_ a in_ => {
+        have stands: ((n: Nat) → (p: Piece<I, C>) → ps.get(n) = Some(p) → (a: Linear) → Member(a, spots(Goto::piece(n))) → Stands(own, base, coding(z), goes, spots, p.ins, p.last, a)) := λ n p is_ a in_ => {
             let r := stood.snd(n, a, in_);
-            have same_: r.row.piece = p := Option::some_inj(_, _, Eq::trans(from_(r.row, r.in_), map_eq(λ(i: Nat) => nth(ps, i), _, _, r.is_).trans(is_)));
+            have same_: r.row.piece = p := Option::some_inj(_, _, Eq::trans(from_(r.row, r.in_), map_eq(λ(i: Nat) => ps.get(i), _, _, r.is_).trans(is_)));
             eq_subst_r(λ(p: Piece<I, C>) => Stands(own, base, coding(z), goes, spots, p.ins, p.last, a), same_, r.stands)
         };
-        have lands: ((j: Nat) → (p: Piece<I, C>) → nth(c.more, j) = Some(p) → Jumps_there(base, goes, spots, Goto::piece(1 + j))) := λ j p is_ => {
+        have lands: ((j: Nat) → (p: Piece<I, C>) → c.more.get(j) = Some(p) → Jumps_there(base, goes, spots, Goto::piece(1 + j))) := λ j p is_ => {
             let g := row_found((coding(z)).size, rows, 1 + j)(k, has_either(asked, _, 1 + j, none_left(asked, all, 1 + j)(numbered_all(c.more)(1, j, p, is_))));
             eq_subst_l(λ(o: Option<Nat>) => Member(after_bytes(base, match o {
                 None => 0,
@@ -941,6 +941,6 @@ namespace Native {
                 Inr(no) => false_elim(in_list(a, _, no))
             }
         });
-        cut_right(own, base, z, goes, spots, ground, f)(1, to, λ l => [after_bytes(base, out(l))], λ l => Refl(), λ l => Member::head(Nil), after_bytes(base, k), stands(0, c.first, Refl(), after_bytes(base, k), stood.fst), each_stands(own, base, coding(z), goes, spots, c.more)(1, λ j p is_ => (lands(j, p, is_), stands(1 + j, p, eq_subst_l(λ(i: Nat) => nth(ps, i) = Some(p), one_and(j), is_)))))
+        cut_right(own, base, z, goes, spots, ground, f)(1, to, λ l => [after_bytes(base, out(l))], λ l => Refl(), λ l => Member::head(Nil), after_bytes(base, k), stands(0, c.first, Refl(), after_bytes(base, k), stood.fst), each_stands(own, base, coding(z), goes, spots, c.more)(1, λ j p is_ => (lands(j, p, is_), stands(1 + j, p, eq_subst_l(λ(i: Nat) => ps.get(i) = Some(p), one_and(j), is_)))))
     }
 }

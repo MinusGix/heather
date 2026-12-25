@@ -9,7 +9,7 @@ fn sysv_open() → List<BitVec(8)> { canonical_bytes(AddRI8(Rsp, BitVec::ofNat(2
 
 fn sysv_close() → List<BitVec(8)> { canonical_bytes(AddRI8(Rsp, BitVec::ofNat(8))) }
 
-fn sysv_back() → List<BitVec(8)> { append(sysv_close(), [BitVec::ofNat(195)]) }
+fn sysv_back() → List<BitVec(8)> { sysv_close() ++ [BitVec::ofNat(195)] }
 
 fn SysvWidth::via_rax(w: SysvWidth) → List<BitVec(8)> {
     canonical_bytes(match w {
@@ -27,7 +27,7 @@ theorem sysv_stack_full_word(raw: BitVec(64)): sysv_stack_clear(8, raw) == raw {
 
 theorem sysv_stack_full_code(): sysv_stack_norm(8) == Nil<BitVec(8)> { Refl() }
 
-theorem sysv_back_size(): len(sysv_back()) == 5 { Refl() }
+theorem sysv_back_size(): sysv_back().len() == 5 { Refl() }
 
 theorem sysv_range_after(a, b: Nat): a + Succ(b) == Succ(a + b) { by omega }
 
@@ -38,11 +38,11 @@ theorem sysv_rip_add(pc: BitVec(64), a, b: Nat): advance_rip(advance_rip(pc, a),
     }
 }
 
-theorem sysv_rip_append(pc: BitVec(64), xs, ys: List<BitVec(8)>): advance_rip(advance_rip(pc, len(xs)), len(ys)) == advance_rip(pc, len(append(xs, ys))) { sysv_rip_add(pc, len(xs), len(ys)).trans(map_eq(|n: Nat| advance_rip(pc, n), len(xs) + len(ys), len(append(xs, ys)), len_append(xs, ys))) }
+theorem sysv_rip_append(pc: BitVec(64), xs, ys: List<BitVec(8)>): advance_rip(advance_rip(pc, xs.len()), ys.len()) == advance_rip(pc, (xs ++ ys).len()) { sysv_rip_add(pc, xs.len(), ys.len()).trans(map_eq(|n: Nat| advance_rip(pc, n), xs.len() + ys.len(), (xs ++ ys).len(), len_append(xs, ys))) }
 
-theorem sysv_cons_state<M>(e: RegisterEffect, n: Nat, bytes: List<BitVec(8)>, rest: List<SysvNarrow>, s: MachineState<M>, g: Gprs, effect: e == RegisterEffect::mk(g, s.flags), size: n == len(bytes)): sysv_after(rest, sysv_prefix(rest), MachineState::mk(e.gprs, e.flags, advance_rip(s.rip, n), s.memory)) == MachineState::mk(sysv_normalize(rest, g), s.flags, advance_rip(s.rip, len(append(bytes, sysv_prefix(rest)))), s.memory) {
+theorem sysv_cons_state<M>(e: RegisterEffect, n: Nat, bytes: List<BitVec(8)>, rest: List<SysvNarrow>, s: MachineState<M>, g: Gprs, effect: e == RegisterEffect::mk(g, s.flags), size: n == bytes.len()): sysv_after(rest, sysv_prefix(rest), MachineState::mk(e.gprs, e.flags, advance_rip(s.rip, n), s.memory)) == MachineState::mk(sysv_normalize(rest, g), s.flags, advance_rip(s.rip, (bytes ++ sysv_prefix(rest)).len()), s.memory) {
     let build = |x: RegisterEffect, pc: BitVec(64)| MachineState::mk(sysv_normalize(rest, x.gprs), x.flags, pc, s.memory);
-    let pc = |k: Nat| advance_rip(advance_rip(s.rip, k), len(sysv_prefix(rest)));
-    let end = advance_rip(s.rip, len(append(bytes, sysv_prefix(rest))));
-    binary(build, e, RegisterEffect::mk(g, s.flags), pc(n), end, effect, map_eq(pc, n, len(bytes), size).trans(sysv_rip_append(s.rip, bytes, sysv_prefix(rest))))
+    let pc = |k: Nat| advance_rip(advance_rip(s.rip, k), sysv_prefix(rest).len());
+    let end = advance_rip(s.rip, (bytes ++ sysv_prefix(rest)).len());
+    binary(build, e, RegisterEffect::mk(g, s.flags), pc(n), end, effect, map_eq(pc, n, bytes.len(), size).trans(sysv_rip_append(s.rip, bytes, sysv_prefix(rest))))
 }

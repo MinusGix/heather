@@ -20,8 +20,8 @@ namespace Rules {
     // `o` has the length of the longest beginning of `w` that has a kind, and its kind.
     fn IsLongest<K>(rules: Rules(K), w: List<ℕ>, o: Option<(kind: K, len: ℕ)>) → Sort {
         match o {
-            None => ∀ n: ℕ, kind_of(rules, take(w, n)) = None,
-            Some((k, n)) => n <= len(w) ∧ kind_of(rules, take(w, n)) = Some(k) ∧ ∀ m: ℕ, n < m → m <= len(w) → kind_of(rules, take(w, m)) = None,
+            None => ∀ n: ℕ, kind_of(rules, w.take(n)) = None,
+            Some((k, n)) => n <= w.len() ∧ kind_of(rules, w.take(n)) = Some(k) ∧ ∀ m: ℕ, n < m → m <= w.len() → kind_of(rules, w.take(m)) = None,
         }
     }
 }
@@ -82,7 +82,7 @@ namespace Rules {
     theorem ends_is<K>(rules: Rules(K)): ends(rules) = kind_of(rules, []) {
         match rules {
             [] => Refl(),
-            [rule, ..rest] => by ground(ends, kind_of, ends_is(rest), Regex::matches, foldl),
+            [rule, ..rest] => by ground(ends, kind_of, ends_is(rest), Regex::matches, List::foldl),
         }
     }
 
@@ -110,13 +110,13 @@ namespace Rules {
         match o {
             Some((k, n)) => {
                 let ⟨inside, is, most⟩ := later;
-                ⟨by omega, (after_is(rules, c, take(rest, n))).symm.trans(is), λ m longer fits => match m {
+                ⟨by omega, (after_is(rules, c, rest.take(n))).symm.trans(is), λ m longer fits => match m {
                     0 => false_elim(by omega),
-                    Succ(m) => (after_is(rules, c, take(rest, m))).symm.trans(most(m, by omega, by omega)),
+                    Succ(m) => (after_is(rules, c, rest.take(m))).symm.trans(most(m, by omega, by omega)),
                 }⟩
             },
             None => {
-                have none: ∀ n: ℕ, kind_of(rules, take([c, ..rest], Succ(n))) = None := λ n => (after_is(rules, c, take(rest, n))).symm.trans(later(n));
+                have none: ∀ n: ℕ, kind_of(rules, [c, ..rest].take(Succ(n))) = None := λ n => (after_is(rules, c, rest.take(n))).symm.trans(later(n));
                 match ending: ends(rules) {
                     Some(k) => ⟨by omega, ends_is(rules).symm.trans(ending), λ m longer fits => match m {
                         0 => false_elim(by omega),
@@ -149,24 +149,24 @@ namespace Rules {
     // What that means for a beginning `u`.
     theorem IsLongest::beginning<K>({ rules: Rules(K) }, { w: List<ℕ> }, { o: Option<(kind: K, len: ℕ)> }, h: IsLongest(rules, w, o), u, v: List<ℕ>, is: w = u ++ v): match o {
         None => kind_of(rules, u) = None,
-        Some((_, n)) => n < len(u) → kind_of(rules, u) = None,
+        Some((_, n)) => n < u.len() → kind_of(rules, u) = None,
     } {
-        have itself: take(w, len(u)) = u := {
+        have itself: w.take(u.len()) = u := {
             rw(is);
             take_append_len(u, v)
         };
         match o {
             None => {
-                have none := h(len(u));
+                have none := h(u.len());
                 rw(itself) in none;
                 none
             },
             Some((_, n)) => λ longer => {
-                have inside: len(u) <= len(w) := {
+                have inside: u.len() <= w.len() := {
                     rw(is, len_append);
                     by omega
                 };
-                have none := h.right.right(len(u), longer, inside);
+                have none := h.right.right(u.len(), longer, inside);
                 rw(itself) in none;
                 none
             },
@@ -174,7 +174,7 @@ namespace Rules {
     }
 }
 
-theorem map_take<A, B>(xs: List<A>, f: A → B): ∀ n: ℕ, map(take(xs, n), f) = take(map(xs, f), n) {
+theorem map_take<A, B>(xs: List<A>, f: A → B): ∀ n: ℕ, xs.take(n).map(f) = xs.map(f).take(n) {
     match xs {
         [] => λ n => match n {
             _ => Refl()

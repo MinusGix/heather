@@ -40,6 +40,8 @@ import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Virt::Common;
 import x86::Virt::ControlMemory;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Swap {
     // Bit 48 is for metrics.
@@ -162,7 +164,7 @@ namespace VmcsRegister {
     fn alwaysSaved → List<Pair<VmxControl, Places>> { [(VmxControl::loadBndcfgs, [(Vmcs::guestBndcfgs, bounds)]), (VmxControl::loadRtitCtl, [(Vmcs::guestRtitCtl, trace)]), (VmxControl::loadLbrCtl, [(Vmcs::guestLbrCtl, branches)]), (VmxControl::loadUinv, [(Vmcs::guestUinv, VmcsRegister::uinv)]), (VmxControl::loadGuestCet, cetFrom(Vmcs::guestCet)), (VmxControl::loadGuestPkrs, [(Vmcs::guestPkrs, VmcsRegister::pkrs)]), (VmxControl::loadGuestSpecCtrl, [(Vmcs::guestSpecCtrl, speculation)])] }
 
     // Loaded at entry, and not reset by every exit.
-    fn outlastingEntry → List<Pair<VmxControl, Places>> { append([(VmxControl::loadGuestPerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::loadGuestPat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::loadGuestEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::loadGuestFred, fredIn(Vmcs::guestFred))], alwaysSaved) }
+    fn outlastingEntry → List<Pair<VmxControl, Places>> { [(VmxControl::loadGuestPerf, [(Vmcs::guestPerfControl, perf)]), (VmxControl::loadGuestPat, [(Vmcs::guestPat, VmcsRegister::pat)]), (VmxControl::loadGuestEfer, [(Vmcs::guestEfer, VmcsRegister::efer)]), (VmxControl::loadGuestFred, fredIn(Vmcs::guestFred))] ++ alwaysSaved }
 
     fn loadedAtEntry → List<Pair<VmxControl, Places>> { Cons((VmxControl::loadDebug, debugControls), outlastingEntry) }
 

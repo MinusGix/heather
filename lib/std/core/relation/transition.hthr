@@ -253,10 +253,10 @@ fn Pending::StepFrom<I, S>(step: I → S → S, code: List<I>, state: S, next: P
 
 fn Pending::Step<I, S>(step: I → S → S, a, b: Pending<I, S>) → Sort { Pending::StepFrom<I, S>(step, a.code, a.state, b) }
 
-theorem Pending::runs<I, S>(step: I → S → S, code: List<I>): (rest: List<I>) → (state: S) → StarN<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), len(code), Pending::mk(append(code, rest), state), Pending::mk(rest, execute_steps(step, code, state))) {
+theorem Pending::runs<I, S>(step: I → S → S, code: List<I>): (rest: List<I>) → (state: S) → StarN<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), code.len(), Pending::mk(code ++ rest, state), Pending::mk(rest, execute_steps(step, code, state))) {
     match code {
         Nil => λ rest state => StarN::zero<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), Pending::mk(rest, state)),
-        Cons(command, more) with (ih) => λ rest state => StarN::cons<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), len(more), Pending::mk(append(Cons(command, more), rest), state), Pending::mk(append(more, rest), step(command, state)), Pending::mk(rest, execute_steps(step, more, step(command, state))), Refl(), ih(rest, step(command, state))),
+        Cons(command, more) with (ih) => λ rest state => StarN::cons<Pending<I, S>>(λ a b => Pending::Step<I, S>(step, a, b), more.len(), Pending::mk(Cons(command, more) ++ rest, state), Pending::mk(more ++ rest, step(command, state)), Pending::mk(rest, execute_steps(step, more, step(command, state))), Refl(), ih(rest, step(command, state))),
     }
 }
 

@@ -39,7 +39,7 @@ fn bump(s: Store<GraphNode>, k: Key, valid: data_check(s, k) == true) → Store<
 fn successor(i: Nat, o: Option<GraphNode>) → Option<Key> {
     match o {
         None => None,
-        Some(n) => nth(n.next, i)
+        Some(n) => n.next.get(i)
     }
 }
 

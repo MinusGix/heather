@@ -25,7 +25,7 @@ namespace Places {
             cell: Nat,
             small: cell < size,
             rest: Path(),
-            path: append(rest, Cons(k * size + cell, p)) == q
+            path: rest ++ Cons(k * size + cell, p) == q
         }
 
         struct InWindow(w: Window, q: Path()) {
@@ -59,7 +59,7 @@ namespace Places {
             }
         }
 
-        theorem last_is(rest: Path(), i: Nat): last_of(append(rest, [i])) == i {
+        theorem last_is(rest: Path(), i: Nat): last_of(rest ++ [i]) == i {
             match rest {
                 Nil => Refl(),
                 Cons(_, rest) with (ih) => match rest generalizing (ih) {
@@ -70,14 +70,14 @@ namespace Places {
         }
 
         // Two cells of one block that both lead to the same place are the same cell.
-        theorem same_cell(p: Path(), i, j: Nat, q, r: Path(), h: append(q, Cons(i, p)) == append(r, Cons(j, p))): i == j {
-            have ends := append_same(append(q, [i]), append(r, [j]), p, chain(append_assoc(q, [i], p), chain(h, flip(append_assoc(r, [j], p)))));
+        theorem same_cell(p: Path(), i, j: Nat, q, r: Path(), h: q ++ Cons(i, p) == r ++ Cons(j, p)): i == j {
+            have ends := append_same(q ++ [i], r ++ [j], p, chain(append_assoc(q, [i], p), chain(h, flip(append_assoc(r, [j], p)))));
             chain(flip(last_is(q, i)), chain(mapped(last_of, ends), last_is(r, j)))
         }
 
         // Two elements with different numbers are apart, with all that they lead to.
         theorem elements_apart({ p, q, r: Path() }, { size, j, k: Nat }, a: InElement(p, size, j, q), b: InElement(p, size, k, r), no: j == k → Empty): Apart(q, r) {
-            Apart::mk(|h| same_element(j, k, size, a.cell, b.cell, no, a.small, b.small, same_cell(p, _, _, a.rest, append(h.witness, b.rest), chain(a.path, chain(flip(h.proof), chain(mapped(append(h.witness), flip(b.path)), flip(append_assoc(h.witness, b.rest, _))))))), |h| same_element(k, j, size, b.cell, a.cell, |e| no(flip(e)), b.small, a.small, same_cell(p, _, _, b.rest, append(h.witness, a.rest), chain(b.path, chain(flip(h.proof), chain(mapped(append(h.witness), flip(a.path)), flip(append_assoc(h.witness, a.rest, _))))))))
+            Apart::mk(|h| same_element(j, k, size, a.cell, b.cell, no, a.small, b.small, same_cell(p, _, _, a.rest, h.witness ++ b.rest, chain(a.path, chain(flip(h.proof), chain(mapped(List::append(h.witness), flip(b.path)), flip(append_assoc(h.witness, b.rest, _))))))), |h| same_element(k, j, size, b.cell, a.cell, |e| no(flip(e)), b.small, a.small, same_cell(p, _, _, b.rest, h.witness ++ a.rest, chain(b.path, chain(flip(h.proof), chain(mapped(List::append(h.witness), flip(a.path)), flip(append_assoc(h.witness, a.rest, _))))))))
         }
 
         // Two windows are apart if one ends before the other begins. That is a question about numbers.
