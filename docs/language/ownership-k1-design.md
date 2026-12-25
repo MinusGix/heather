@@ -601,6 +601,8 @@ fn len(xs: List<u8>) → u64
 
 **When it applies.** A function is open in this way if it doesn't change the parameter and doesn't return a reference into it. That is Minus's condition, and I take it as the rule. In both versions the result is then the same kind of thing: something of its own.
 
+*A [trial on real code](ownership-in-the-source.md#an-item-is-only-looked-at) says the opposite: 55 functions of the library need a view here ([question 481](../questions.md)).*
+
 I had proposed more: the reading version could return a *view* into `xs`. But then `→ List<u8>` sometimes means a list and sometimes a view that a later `xs.push(1)` spoils, and the signature doesn't say which. So whoever wants a view writes `&`. Views can be added later without breaking a program, since they only make more programs pass.
 
 The compiler can make two versions of a function: one that **reads** `xs`, as if `&` stood there, and one that **takes** it, as if `move` stood there. Five functions show what happens:

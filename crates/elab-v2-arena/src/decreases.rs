@@ -721,15 +721,18 @@ impl<'a> Elab<'a, '_> {
         self.naming = Some((name, if theorem { "theorem" } else { "function" }));
         self.own = lends.map(|lends| (name, lends.clone()));
         self.proving = theorem;
-        self.facts.push(k);
-        self.ctx.push(((!hidden).then_some(name), callback));
-        let expected = self.a.shift(ret, 1)?;
-        let changing = if theorem { self.changing_proof(body, expected, &h.params)? } else { None };
-        let body = match changing { Some(x) => x, None => self.check_body(body, expected, &h.params, lends)? };
-        self.resolve()?;
-        self.all_filled()?;
-        ensure(!self.module.has_holes(), crate::HAS_HOLE)?;
-        Ok(body)
+        self.run_and_harvest(|el| {
+            if el.module.record_info { el.note_header(h, ret); }
+            el.facts.push(k);
+            el.ctx.push(((!hidden).then_some(name), callback));
+            let expected = el.a.shift(ret, 1)?;
+            let changing = if theorem { el.changing_proof(body, expected, &h.params)? } else { None };
+            let body = match changing { Some(x) => x, None => el.check_body(body, expected, &h.params, lends)? };
+            el.resolve()?;
+            el.all_filled()?;
+            ensure(!el.module.has_holes(), crate::HAS_HOLE)?;
+            Ok(body)
+        })
     }
 }
 

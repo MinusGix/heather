@@ -1,0 +1,208 @@
+// What `heather owned` says about these functions. A line with `REFUSED` in its comment is refused, and no other one.
+// `UNLESS VIEWS` means that it passes if the result of a function may be a view into its argument.
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::data::list::words;
+import std::memory::slots;
+
+struct Items {
+    items: List<u8>,
+    n: u64,
+}
+
+fn put(p: &mut Items, n: u64) {
+    p.n := n;
+}
+
+fn Items::go(self: &mut Items, n: u64) {
+    self.n := n;
+}
+
+// It writes into the list.
+fn blank(p: &mut Items) {
+    p.items := p.items.replace(0, 32);
+}
+
+fn reads(p: Items) → ℕ { p.n.toNat() + p.items.len() }
+
+fn keeps(p: Items) → Items { p }
+
+// # Two names
+
+// Question 105.
+fn both(x: u64) → Slots<u64, 2> × Slots<u64, 2> {
+    let mut a := Slots::new<u64, 2>();
+    a[0] := x;
+    let old := a;
+    a[0] := 5;
+    (a, old) // REFUSED
+}
+
+// Reading under two names is fine, and so is a change under the last one.
+fn fine(xs: List<u8>) → Items {
+    let mut p := Items { items: xs, n: 3 };
+    put(&mut p, 4);
+    p.go(p.n);
+    let q := p;
+    if reads(q) = 7 {
+        blank(&mut p);
+    }
+    p
+}
+
+fn twice(xs: List<u8>) → List<u8> × List<u8> {
+    (xs, xs) // REFUSED
+}
+
+// In the second round `first` is gone.
+fn rounds(p: Items, n: u64) → Items {
+    let mut p := p;
+    let first := p;
+    for i in n {
+        if reads(first) = 7 { // REFUSED
+            blank(&mut p);
+        }
+    }
+    p
+}
+
+// In one of two ways.
+fn one_way(p: Items, c: Bool) → Items × ℕ {
+    let mut q := p;
+    if c {
+        blank(&mut q);
+    }
+    let n := reads(p); // REFUSED
+    (q, n)
+}
+
+fn other_way(p: Items, c: Bool) → Items × ℕ {
+    let mut q := p;
+    let n := if c { reads(p) } else { 0 };
+    if ! c {
+        blank(&mut q);
+    }
+    let both := (q, n);
+    both
+}
+
+// A number beside the list is in a register, and each name has its own.
+fn number_beside(p: Items) → Items × ℕ {
+    let mut q := p;
+    q.n := 1;
+    put(&mut q, 2);
+    let n := reads(p);
+    (q, n)
+}
+
+// Without `&mut` it gives a new value back, and in the machine that is the old one, changed.
+fn in_an_arm(s: Slots<u64, 4>, x: u64, h: s.Written(0)) → u64 {
+    let t := Slots::set(s, 0, x, by omega);
+    if t.get(0, Slots::written_set(s, 0, x, by omega)) = 5 {
+        s.get(0, h) // REFUSED
+    } else {
+        0
+    }
+}
+
+// # What a function does with it
+
+fn after(p: Items) → ℕ {
+    let q := keeps(p);
+    reads(p) + reads(q) // REFUSED UNLESS VIEWS
+}
+
+fn first_of(xs: List<List<u8>>) → Option<List<u8>> {
+    match xs {
+        [] => None,
+        [x, .._] => Some(x),
+    }
+}
+
+fn looks(xs: List<List<u8>>) → List<List<u8>> × Bool {
+    let some := first_of(xs).is_some();
+    (xs, some) // REFUSED UNLESS VIEWS
+}
+
+// A number is copied out.
+fn first_byte(xs: List<u8>) → List<u8> × u8 {
+    let b: u8 := match xs {
+        [] => 0,
+        [b, .._] => b,
+    };
+    (xs, b)
+}
+
+// With a measure the function is elaborated in another way.
+fn counts_down(p: Items, n: ℕ) → Items decreases n {
+    if more: 0 < n {
+        let mut q := p;
+        blank(&mut q);
+        let few := reads(p); // REFUSED
+        counts_down(q, n - 1 - few)
+    } else {
+        p
+    }
+}
+
+// # One inside of the other
+
+fn inside(xs: List<u8>) → ℕ × Option<List<u8>> {
+    let w := Some(xs);
+    (xs.len(), w)
+}
+
+// Only the number beside it changes, and then another list is there.
+fn inside_changed(x: List<u8>, y: Items) → Items × ℕ {
+    let mut p := Items { items: x, n: 1 };
+    p.n := 2;
+    let before := x.len();
+    p.items := y.items;
+    (p, before + x.len())
+}
+
+fn inside_lost(x: List<u8>) → Items × ℕ {
+    let mut p := Items { items: x, n: 1 };
+    blank(&mut p);
+    (p, x.len()) // REFUSED
+}
+
+fn wraps(xs: List<u8>) → Option<List<u8>> { Some(xs) }
+
+// `p` has to be whole at the end.
+fn two_owners(p: &mut Items) → Option<List<u8>> {
+    wraps(p.items)
+} // REFUSED
+
+fn takes_out(p: &mut Items) → Option<List<u8>> {
+    let w := wraps(p.items);
+    p.items := [];
+    w
+}
+
+fn next(pieces: &mut List<List<u8>>) → Option<List<u8>> {
+    match pieces {
+        [] => None,
+        [piece, ..rest] => {
+            pieces := rest;
+            Some(piece)
+        },
+    }
+}
+
+fn puts(xs: List<List<u8>>, x: List<u8>) → List<List<u8>> { xs.replace(0, x) }
+
+fn puts_twice(xs: List<List<u8>>, x: List<u8>) → List<List<u8>> {
+    let once := puts(xs, x);
+    once.replace(1, x) // REFUSED
+}
+
+// Each item is in both blocks.
+fn moves(old: Slots<List<u8>, 4>, n: ℕ, low: ∀ i: ℕ, old.Written(i), few: n <= 4) → Slots<List<u8>, 4> {
+    let mut new := Slots::new<List<u8>, 4>();
+    for i in n {
+        new.set(i, old.get(i, low(i)), by omega); // REFUSED
+    }
+    new
+}
