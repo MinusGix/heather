@@ -252,6 +252,9 @@ struct Loaded<'i, 'a> {
 /// One thread's way through the declarations, from one on.
 type Way<'w> = dyn Fn(usize, &mut Module, &mut dyn Load) -> Result<Pass> + 'w;
 
+/// What lets one go, from a fork or from the start.
+type Begin<'b> = dyn Fn(Option<Fork>, &Way<'_>) -> Result<Found<Pass>> + Sync + 'b;
+
 /// What loading on demand came to.
 pub(super) struct Found<T> {
     pub(super) value: T,
@@ -339,7 +342,7 @@ impl<'a> Index<'a> {
 
     /// Go over a module on as many threads as there is work for. `begin` lets one go, from a
     /// fork or from declaration `start`.
-    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, begin: &(dyn Fn(Option<Fork>, &Way<'_>) -> Result<Found<Pass>> + Sync)) -> Result<Found<Pass>> {
+    fn on_all(&self, crew: &Crew, name: &str, unit: &Unit<'_>, start: usize, begin: &Begin<'_>) -> Result<Found<Pass>> {
         let ast = unit.ast();
         // A tactic written in Heather looks at the proofs of what it uses, and
         // `grind` uses all theorems of its module, but no axioms. The first
@@ -830,6 +833,9 @@ impl Client<'_> {
     }
 }
 
+/// A number by its words, the lowest first, and the steps that it took.
+pub type Number = (Vec<u64>, u64);
+
 /// The declarations of a source that no segment has, to look at and compute with.
 pub struct Elaborated<'a> {
     output: Output,
@@ -874,10 +880,10 @@ impl Elaborated<'_> {
 
     /// The number that declaration `i` computes to, and in how many steps. None if it is no
     /// number. If the kernel worked out the same before, it doesn't do so again.
-    pub fn number(&mut self, i: usize, most: u64) -> k::Result<Option<(Vec<u64>, u64)>> { self.numbers(&[(i, most)]).pop().unwrap() }
+    pub fn number(&mut self, i: usize, most: u64) -> k::Result<Option<Number>> { self.numbers(&[(i, most)]).pop().unwrap() }
 
     /// The same for several, each within its own number of steps, side by side.
-    pub fn numbers(&mut self, these: &[(usize, u64)]) -> Vec<k::Result<Option<(Vec<u64>, u64)>>> {
+    pub fn numbers(&mut self, these: &[(usize, u64)]) -> Vec<k::Result<Option<Number>>> {
         let dir = self.client.answers;
         let content = |i: usize| Some((dir?, *self.contents().get(i)?));
         let known: Vec<_> = these.iter().map(|&(i, most)| content(i).and_then(|(dir, content)| Answer::read(dir, &content)).filter(|a| a.settles(most))).collect();

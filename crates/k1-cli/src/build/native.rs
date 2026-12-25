@@ -8,7 +8,7 @@ mod with_memory;
 
 use super::{*, report::Report};
 use heather_k1::{Decl, Fuel};
-use heather_k1_modules::{Client, Elaborated, Hash, digest};
+use heather_k1_modules::{Client, Elaborated, Hash, Number, digest};
 use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
 use heather_trace as trace;
 use routines::{Choice, Stuck};
@@ -727,7 +727,7 @@ impl Code {
             ALONE => start,
             CALLED.. => {
                 let c = r.calls.iter().filter_map(|&c| self.called(c)).nth(((to - CALLED) / APART) as usize)?;
-                if (to - CALLED) % APART != 0 { return None }
+                if !(to - CALLED).is_multiple_of(APART) { return None }
                 c.start
             }
             _ if to as usize >= own_entrances => to as usize - own_entrances + entrances,
@@ -1039,7 +1039,7 @@ fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> { Ok(te
 fn text_within(trial: &mut Elaborated<'_>, i: usize, most: u64) -> Result<(Vec<u8>, u64), String> { bytes_of(trial.number(i, most)) }
 
 /// A text that the compiler gives as a number, and the steps that this took.
-fn bytes_of(answer: heather_k1::Result<Option<(Vec<u64>, u64)>>) -> Result<(Vec<u8>, u64), String> {
+fn bytes_of(answer: heather_k1::Result<Option<Number>>) -> Result<(Vec<u8>, u64), String> {
     let (words, steps) = answer.map_err(|e| match e {
         heather_k1::Error::Fuel => too_long(THIS),
         e => format!("the kernel can't run the compiler on it ({e:?})"),
