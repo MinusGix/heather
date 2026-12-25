@@ -1,0 +1,99 @@
+// The primes with their list in a block of its own, on the memory that asks Linux: a program that runs.
+//
+//     fn print_primes(out: &mut Output, limit: u64) {
+//         let mut primes := Vec::new();
+//         for n in 2..limit { if !divided(primes, n) { primes.push(n); out.number(n); } }
+//     }
+//
+// `print_primes` and `push` are the code of `blocks_print` and `blocks`. They know of blocks, and of no address and no
+// memory. The step (`in_memory`) puts the memory in, and here that is the one that asks Linux. So no number says how much
+// there may be. `start` is what Linux starts: if the program ran out, it says so.
+//
+// It runs: 95 primes, two calls of `mmap`, and `out of memory` with status 71 if Linux refuses one of them. The step is
+// proved for any memory whose four routines are compiled (`proofs/step_right`), and `growing_in_code` has them for this
+// one. This file has no theorem of its own yet: `heather build` will make it, when it calls the step. To have the file,
+// see `examples/primes/file`. It takes 402 million steps, and is called `Native::Owning::Blocks::outcome` here.
+import std::std;
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import std::world::output;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::given;
+import native::outside;
+import native::native;
+import native::program;
+import native::heap;
+import native::growing;
+import native::lent;
+import native::whole;
+import native::machine::target;
+import native::machine::parts;
+import native::machine::room::{ Native::Room };
+import native::machine::room;
+import native::optimize::standard;
+import native::examples::primes::in_room;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::growing_code;
+import self::blocks;
+import self::blocks_print;
+
+namespace Native {
+    namespace Owning {
+        namespace Blocks {
+            fn L_ → InHeap::Heap_code { InHeap::growing_code }
+
+            fn M → Ty { Ty::thing(Lent::memory) }
+
+            fn E → Ty { Ty::thing(Lent::errors) }
+
+            fn w8_ → Ty { Ty::word(Width::w8) }
+
+            fn status(n: Nat) → Pair<Native::Op, List<Nat>> { (Native::Op::word(Width::w8, BitVec::ofNat(n)), Nil) }
+
+            // What the step makes of a routine: its code with the memory, if there is any.
+            fn made(f: Native::Routine, takes: List<Bool>, c: Option<Code(f.ways, Table::of_list(f.params))>) → List<Native::Part> {
+                match Option::bind(c, |c| InHeap::in_memory(L_, plans2, f, takes, c)) {
+                    None => Nil,
+                    Some(c) => [Native::Part::mk(InHeap::routine_with(L_, f), c)]
+                }
+            }
+
+            fn start_is → Native::Routine { Native::Routine::mk(110, [M, T, E], [[w8_, M, T, E]]) }
+
+            // 0: the memory, 1: the output, 2: the errors, 3: how many words there are, 4: the limit. Then what comes back: 5, 6 the
+            // memory, 7 the output. By the first way all was printed, by the second there was no memory left.
+            fn start_() → Raw {
+                let ran_out = steps([(Native::Op::data(Width::w8, b"out of memory\n"), Nil)], Raw::block([W, E], Raw::call(write_errors::native.routine, [2, 8], [0]), steps([status(71)], Raw::jump(1, [11, 5, 7, 10]))));
+                let done = steps([status(0)], Raw::jump(0, [8, 5, 7, 2]));
+                steps([let_(0), let_(500)], Raw::block([M, W, T], Raw::block([M, W, T], Raw::call(InHeap::routine_with(L_, primes_is), [0, 3, 1, 4], [1, 0]), ran_out), done))
+            }
+
+            fn start_part → List<Native::Part> {
+                match typed(start_())(start_is.ways, Table::of_list(start_is.params)) {
+                    None => Nil,
+                    Some(c) => [Native::Part::mk(start_is, c)]
+                }
+            }
+
+            fn ours → List<Native::Part> { append(made(push_is, [true], typed(push_())(_, _)), append(made(primes_is, Nil, code2), start_part)) }
+
+            // Each of the three has code.
+            theorem all_made: len(ours) = 3 { Refl() }
+
+            // What reading gave: the memory, and `number`.
+            fn theirs → List<Native::Part> { [part(write::native), part(write_errors::native), part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(heap_run::native), part(heap_take_run::native), part(heap_give_run::native), part(new_heap::native), part(room_take::native), part(room_give::native), part(first_word::native), part(set_first::native), part(piece_new::native), part(piece_take::native), part(piece_give::native), part(space_word::native), part(space_set::native), part(space_new::native), part(space_take::native), part(space_give::native), part(space_ask::native), part(growing_at::native), part(growing_put::native), part(growing_take_in::native), part(growing_take_any::native), part(growing_give::native), part(growing_grow::native), part(growing_add::native), part(growing_add_large::native), part(growing_begin::native), part(growing_take_more::native), part(growing_take_new::native), part(growing_take::native), part(growing_block_take::native), part(growing_block_give::native), part(growing_word::native), part(growing_set_word::native), part(digit::native), part(number::native)] }
+
+            fn program → Standalone { Standalone::in_one(Target::usual, usual_rules, append(theirs, ours), start_is.name, Room::none, [Lent::memory, Lent::output, Lent::errors], true) }
+
+            fn outcome → Nat { program.outcome }
+        }
+    }
+}

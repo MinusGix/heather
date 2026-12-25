@@ -246,11 +246,29 @@ std::linear::solve::Matrix::parallel_answer
 std::linear::solve::Matrix::textbook_answer
 std::linear::unknowns::Matrix::more_unknowns
 # std::memory: hash tables, which are structures that hold finite maps (issues/small-kernel-opens-structures-first.md)
+std::memory::examples::backwards::from_linux::backwards_or_out_of_memory
+std::memory::examples::backwards::from_linux::backwards_or_refused
+std::memory::examples::backwards::from_linux::either
+std::memory::examples::backwards::keep_piece::loop_eq
+std::memory::examples::backwards::right::backwards_right
+std::memory::examples::backwards::right::keep_all_right
+std::memory::examples::backwards::right::keep_piece_right
+std::memory::examples::backwards::right::read_more
+std::memory::examples::backwards::right::say_all_right
 std::memory::examples::count_words::loop_eq
 std::memory::examples::count_words_right
 std::memory::examples::finds
 std::memory::examples::grows
 std::memory::examples::more_after
+std::memory::examples::primes::Output::number::loop
+std::memory::examples::primes::Output::number::loop_eq
+std::memory::examples::primes::asks::Along::memory_says
+std::memory::examples::primes::asks::as_many_primes
+std::memory::examples::primes::asks::counted
+std::memory::examples::primes::asks::linux_is_asked_six_times
+std::memory::examples::primes::asks::primes_ask_for
+std::memory::examples::primes::asks::room_with_95
+std::memory::examples::primes::asks::same_primes
 std::memory::examples::primes::ends::primes_or_out_of_memory
 std::memory::examples::primes::from_linux::all_or_refused
 std::memory::examples::primes::from_linux::either
@@ -263,14 +281,19 @@ std::memory::examples::primes::on_memory::print_primes_on::loop_eq
 std::memory::examples::primes::print_primes::loop_eq
 std::memory::examples::primes::right::Along::prints
 std::memory::examples::primes::right::Along::start
+std::memory::examples::primes::right::Going::ends
 std::memory::examples::primes::right::Rest::next
 std::memory::examples::primes::right::digit_began
-std::memory::examples::primes::right::number_began
+std::memory::examples::primes::right::digits_began
+std::memory::examples::primes::right::place_began
 std::memory::examples::primes::right::print_primes_is
 std::memory::examples::primes::right::print_primes_right
 std::memory::examples::primes::right::rest_began
 std::memory::examples::primes::right::rounds_right
 std::memory::examples::small_again
+std::memory::examples::squares::one_answer
+std::memory::examples::squares::quiet_fill
+std::memory::examples::squares::squares_ask_once
 std::memory::hash::Nat::hash#agrees
 std::memory::hash::Nat::hash_eq
 std::memory::hash::mix_zero
@@ -520,6 +543,7 @@ std::memory::memory::growing::held::as_words
 std::memory::memory::growing::held::few_pages
 std::memory::memory::growing::held::piece_yes
 std::memory::memory::growing::held::words_long
+std::memory::memory::growing::last_word
 std::memory::memory::growing::longer
 std::memory::memory::growing::one_is_few
 std::memory::memory::growing::piece_new_long
@@ -546,6 +570,7 @@ std::memory::memory::growing::right::small_page
 std::memory::memory::growing::right::some_below
 std::memory::memory::growing::right::with_table_pages
 std::memory::memory::growing::set_first
+std::memory::memory::growing::set_first_long
 std::memory::memory::growing::taking::Growing::take_any_right
 std::memory::memory::growing::taking::Growing::take_from_right
 std::memory::memory::growing::taking::Growing::take_in_right
@@ -556,6 +581,7 @@ std::memory::probing::Marked::shift_in#agrees
 std::memory::probing::Marked::shift_in_eq
 std::memory::rounds::Loop::words_rule
 std::memory::rounds::round_first
+std::memory::space::bytes::little_bit
 # std::memory::store: the hash table on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::store::examples::it_grows
 std::memory::store::examples::it_is_busy
