@@ -426,6 +426,101 @@ structs and choices of these, inside each other. They can be parameters, results
   that no processor gives, is an example. `for` is another: `counts_by_word` turns a count to a number that a word holds into
   one with a word, and `each_counts` turns a loop over a list into one over its places. Rust knows neither.
 
+**A form can ask for laws.** Here the source says by recursion what the bytes add up to. The last one comes first, so with a list of a million, a million calls would wait for each other:
+
+```heather
+fn checksum(xs: List<u8>) → u8 { foldr(xs, λ x t => x ⊕ t, 0) }
+```
+
+If the operation may be grouped and ordered as one likes, a loop from the first byte gives the same. That is one theorem for every type and operation ([totals.hthr](../../lib/native/totals.hthr)), and `laws` is an instance:
+
+```heather
+theorem foldr_loops<A>(op: A → A → A, inst laws: CommMonoid<A>(op), xs: List<A>, s: A): foldr(xs, op, s) == Loop::run(Loop::each(λ a s => op(s, a)), (xs, s))
+```
+
+The reader takes `op` from the source and looks for `CommMonoid<u8>(λ x t => x ⊕ t)`, the way the source itself would find it. If there is one, it reads the right side. Otherwise it goes on with the next form.
+If no form is left, the refusal says what would have helped:
+
+```text
+error: `read` can't make code for `xs`: this takes a buffer or word apart one piece at a time. Use a loop over its places (in `foldr`, used by `hash`).
+`Native::foldr_loops` could read `foldr(xs, mixed, 7)`, but there is no instance of `CommMonoid<u64>(mixed)`
+```
+
+The operation can also depend on an argument, such as `x & y` or `x | y` after a test ([examples](../../lib/native/examples/totals.hthr)). A form that asks for an instance comes before one that doesn't, since it's there for better code.
+
+**A plain loop can get the vector registers this way.** With `import native::vectors;` in the file, this changes eight places in a round, and then the rest one by one:
+
+```heather
+for i in m.toNat() { out[i] := out[i] ⊕ key; }
+```
+
+There is one equation for all loops that count with a number, and one for those that count with a word, `for i in m` ([vectors.hthr](../../lib/native/vectors.hthr)). Both ask for two instances:
+
+| The equation asks for | Found | Says |
+| --- | --- | --- |
+| `Lanes::Count<Buffer(u32, m)>` | `count_buffer`, `Lanes::Count::of_u32` | 8 places in a round |
+| `Lanes::Round(8, m, λ i out h => …, out)` | `round_change`, and for `out[i] ⊕ key` a `There`: it looks at `out[i]` and at no other place | how a round does its 8 places, with the proof that this is the same |
+
+The right side is what the second one has found, and the reader reads that as if it stood in the source. [parts.hthr](../../lib/std/data/lanes/parts.hthr) has the instances: a total, a buffer, both together, and what goes into them.
+
+**If the right side can't be read, the reader takes the step back** and reads the loop as it stands. With other forms this can't happen, since their right side always has code. Here it can: `total + x / 3` has a `Round`, but no instruction divides four words at once. `heather build --report=thirds` tells it:
+
+```text
+  stays one by one
+    `Native::count_in_lanes` could read `Loop::run(Loop::count(…), (0, 0))`, but what it gives can't be read. `read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once. …
+```
+
+For a loop like `h := (h ⊕ x) * 16777619` it names the instance that is missing. Lanes are only for speed, so the reader refuses nothing with the import that it reads without it.
+A search for an instance that finds two, or takes too many steps, counts as "none", and the same line says so.
+
+Lanes that somebody *wrote* are never refused for this. There the reader takes each lane out, divides it, and puts it back. For a loop that is plain in the source, that would be eight
+divisions in a round, where one by one a multiplication is enough. So here an operation without an instruction counts as a refusal.
+
+*Decided against:* instances only for what the processor can do. Then the library would have the list of instructions a second time, and each new instruction would have to be written down in both places.
+
+The [examples](../../lib/native/examples/plain_loops.hthr) have theorems about which loops become two. [What isn't found yet](../../issues/native-plain-loops-in-lanes.md), first of all `total + x.resize(64)`.
+
+**What the source proves is said in the code.** A proof has no register, so nothing of it was left for the optimizer. But often it is the reason why shorter code is right. Here is a function that adds two bytes, and
+looks at the length of a buffer:
+
+```heather
+fn low_sum(xs: List<u64>, n, x: u64, small: x < 256, room: n.toNat() <= len(xs), some: 0 < n) → u64 {
+    if h: 0 < len(xs) { xs[0] + (x & 255) } else { 0 }
+}
+```
+
+| The reader is at | What it does |
+| --- | --- |
+| `small: x < 256` | reads `Native::proved(small)`, as if the source had it: a comparison, and `known` of the bit. `known` is an operation that computes nothing. Its condition is that the bit is `true`, which `small` proves |
+| `room: n <= len(xs)` | tries the same, and finds that this needs a length that the code hasn't asked for. So it takes the attempt back, and `room` waits |
+| `some: 0 < n` | `known(0 < n)` |
+| `0 < len(xs)` | asks for the length. Now `room` can be said: `known(n <= len(xs))`. Then the comparison and the branch |
+| `x & 255` | an operation. The optimizer knows `x < 256` from the first row and leaves `x` |
+
+The rule: **every proof that comes into scope and can be tested is said once, as soon as the code has computed everything in it but the tests.** It comes into scope as a parameter, as a `have`, as a
+field of a struct, of an arm or of what a loop changes, and also as what a function that is read in place asks for. `known` is no instruction, and a comparison that only `known` uses is dropped with it.
+So a fact that nobody needs leaves nothing in the machine code.
+
+The test is looked for by the type of the proof alone, in the order that the tests at the start of an exported function use. So an import with other ways to decide something changes nothing.
+What the proof is about stays closed: in `have low := small(out);`, `out` can be the result of a loop, and a search that begins to compute it wouldn't come to an end.
+
+*Why facts wait:* almost every function on buffers has a hypothesis such as `room`, so that its accesses are allowed. If the code never asks how long the buffer is, no test can depend on the answer.
+Said right away, `room` alone made the compiler take 13% more steps for a function with one loop, for nothing. The same holds for a sum that is only in a hypothesis: `known(a + b < 511)` helps where the code adds `a` and `b`, and it is said there.
+
+*What isn't said:*
+
+- `∀ y, y < x → y < 256`, or a bound `x.toNat() < m` for a number `m` that no word holds. No operation can ask it. That is no reason to refuse the function, since it is right without it.
+- `P ∨ Q`. Nothing follows from it for `P` or for `Q`. Every test in the library carries a proof of `P ∨ ¬P`, and that would be written into every loop.
+- What a test on the way has given already. After `if lo < hi && hi <= n`, neither `lo < hi` nor `hi <= n` is said again.
+- What is so anyway: `x == x`, and a test that comes out as a constant, such as `len(xs) < 2^64`. That isn't only for tidiness. The theorem for a test with a sum has such a proof for each word,
+  and with those in the test of a loop, the optimizer didn't make a jump for each part of it. `checksum` in the race took a third more instructions.
+
+*What we decided against:* leaving it to the source, with `if Native::proved(h) { … } else { … }`. That worked, but whether code is good would depend on whether someone thought of it. Saying every fact right away, see above.
+And looking only at the function's own hypotheses and not at those of functions that are read in place. That would save the reader half of its time and the compiler less than 1% of its steps, mostly, but whether
+a helper has a name shouldn't matter for the code.
+
+[proved.hthr](../../lib/native/examples/proved.hthr) has seven functions about this, with theorems on how many facts are said, and [optimized.hthr](../../lib/native/examples/optimized.hthr) says what is left of them.
+
 **A test with a sum in it.** `i.toNat() + 2 < len(xs)` is about numbers, and no word may be large enough for `i + 2`. If the code added first, a large `i` would wrap around
 and pass the test. So the reader never adds. It takes away, and tests before that:
 
@@ -463,6 +558,20 @@ the sum of the lower halves fits in a word, and so does that of the upper ones. 
 [`Sum::compares`](../../lib/native/sums.hthr) is one theorem for all of these, and the halves are in [halves.hthr](../../lib/native/halves.hthr). A sum without a product gets the same code as before.
 *We decided against* dividing, `i <= (len(xs) - 2) / 2`, since that works only for one product, and against always using halves, since a test like the one above would take 20 instructions and not 8.
 A product of two words, `i * width + j < n`, is refused with that reason. It would need the upper half of a multiplication ([issue](../../issues/native-reader-product-of-two-words.md)).
+
+**A place with a sum in it.** In `t := t + xs[i + 1]`, no word holds `i + 1` either, but here the code may add. The source has a proof `h` that `i + 1` is a place in `xs`, and a buffer
+that is held is shorter than 2^64. So the reader goes on in these steps, and each one is a theorem in [forms.hthr](../../lib/native/forms.hthr):
+
+```text
+xs[i + 1]
+  xs[toNat(ofNat(i + 1))]             i + 1 fits in 64 bits: by `h`, and since `xs` is held (`at_sum`)
+  a load at the word ofNat(i + 1)     now a word holds the place
+  ofNat(i) + ofNat(1)                 the word for a sum is the sum of the words, also if it wraps (`word_for_sum`)
+```
+
+The same goes for writing, for `take` and `drop`, for lanes, and for products. There it doesn't matter whether a factor is a constant, so `xs[i * width + j]` is read. The place costs no test.
+`BitVec::ofNat(i + 1)` alone needs only the last step, and no proof. *We decided against* looking for a proof that each sum fits, wherever one is found: only at a place is there one for certain.
+Where a sum has to fit and nothing says so, as in `for i in m.toNat() + 1`, it is refused with that reason.
 
 **What it refuses.** The message is at the expression in the source, also if that is in a loop or in another function of the file. There is a [test](../../crates/k1-cli/tests/native_read.rs) for each of these:
 

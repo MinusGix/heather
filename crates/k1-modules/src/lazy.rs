@@ -775,6 +775,9 @@ impl Elaborated<'_> {
         match self.output.get(i)? { (Decl::Def { body, .. }, _) => Some(body), _ => None }
     }
 
+    /// What `read` says about loops that it could have made better code for.
+    pub fn remarks(&self) -> Vec<String> { self.module.remarks() }
+
     /// The imported declaration that a constant is.
     pub fn import(&self, id: u32) -> Option<&Symbol> { self.imports.get(id as usize) }
 
