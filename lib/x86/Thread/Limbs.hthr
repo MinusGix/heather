@@ -11,6 +11,7 @@ import x86::Thread::Calls;
 import x86::Thread::Carry;
 import x86::Thread::Ranges;
 import x86::Thread::Tree::{ Linear, Bytewise };
+import x86::Init::Basic::{ List::map };
 
 theorem nothing_below(r: Nat, h: r < 0): Empty { by omega }
 

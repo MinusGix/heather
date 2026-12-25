@@ -272,7 +272,7 @@ namespace Native {
                 let known := all_known(h, us)(xs);
                 let x := send_right(A, who, h.common.memory, k, now, us)(vs, at_, n, m, s, known, args_shown(same_, us)(xs), b.fst);
                 let j := handed(A, who, k, us, vs, n, m, more, areas, sent, s, x, sends_sorted(us, at_, n, m));
-                let is_ := append(sent.code, [WordIns::moves(sent.moves)]);
+                let is_ := sent.code ++ [WordIns::moves(sent.moves)];
                 let t := run_all(is_)(s);
                 let args := λ(i: Nat) => t.at(n + i);
                 have given: ParamsAt(under(A, who), us)(vs)(0)(areas)(Mach::mk(args, t.mem)) := params_moved(under(A, who), t, Mach::mk(args, t.mem), Refl(), us)(vs, n, 0, areas, λ j _ => map_eq(λ(j: Nat) => t.at(n + j), _, _, zero_first(j)), j.params);

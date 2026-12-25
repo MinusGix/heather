@@ -151,16 +151,16 @@ namespace LastText {
 
     // ## All texts
     // Each text from number `k` on ends within `size` bytes.
-    fn Seen(m: Bytewise, sp: Linear, texts: List<List<Byte>>, k, size: Nat) → Sort { (i: Nat) → (t: List<Byte>) → nth(texts, i) = Some(t) → k <= i → Native::OnStack(m, sp, size, i, t) }
+    fn Seen(m: Bytewise, sp: Linear, texts: List<List<Byte>>, k, size: Nat) → Sort { (i: Nat) → (t: List<Byte>) → texts.get(i) = Some(t) → k <= i → Native::OnStack(m, sp, size, i, t) }
 
     theorem more_room({ m: Bytewise }, { sp: Linear }, { size, larger, i: Nat }, { t: List<Byte> }, one: Native::OnStack(m, sp, size, i, t), up: size <= larger): Native::OnStack(m, sp, larger, i, t) { Native::OnStack { off: one.off, address: one.address, ends: le_trans(_, _, _, one.ends, up), text: one.text } }
 
     theorem last_or_later(i, j: Nat, h: i <= j): i = j ∨ Succ(i) <= j { if same: i = j { Inl(same) } else { Inr(by omega) } }
 
-    theorem seen_more({ m: Bytewise }, { sp: Linear }, { texts: List<List<Byte>> }, { i, size, larger: Nat }, { t: List<Byte> }, seen: Seen(m, sp, texts, Succ(i), size), up: size <= larger, there: nth(texts, i) = Some(t), one: Native::OnStack(m, sp, larger, i, t)): Seen(m, sp, texts, i, larger) {
+    theorem seen_more({ m: Bytewise }, { sp: Linear }, { texts: List<List<Byte>> }, { i, size, larger: Nat }, { t: List<Byte> }, seen: Seen(m, sp, texts, Succ(i), size), up: size <= larger, there: texts.get(i) = Some(t), one: Native::OnStack(m, sp, larger, i, t)): Seen(m, sp, texts, i, larger) {
         λ j u at from => match last_or_later(i, j, from) {
             Inl(same) => {
-                have is: t = u := lookup_some_injective(_, _, Eq::trans(there, map_eq(nth(texts), _, _, same).trans(at)));
+                have is: t = u := lookup_some_injective(_, _, Eq::trans(there, map_eq(List::get(texts), _, _, same).trans(at)));
                 eq_subst_r(λ(u: List<Byte>) => Native::OnStack(m, sp, larger, j, u), is, eq_subst_r(λ(j: Nat) => Native::OnStack(m, sp, larger, j, t), same, one))
             },
             Inr(later) => more_room(seen(j, u, at, later), up)
@@ -198,7 +198,7 @@ namespace LastText {
     theorem at_text(v: View, base: Linear, k: Nat, e, n: Bits(64), { p, q: Bits(64) }, f: Flags, same: p = q): sight(v, base, k, p, bv(0, 64), e, n, f) = sight(v, base, k, q, bv(0, 64), e, n, f) { map_eq(λ(p: Bits(64)) => sight(v, base, k, p, bv(0, 64), e, n, f), _, _, same) }
 
     // The address of text `i`.
-    theorem loads({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, most: Nat, texts: List<List<Byte>>, g: Given(own, v, most, texts), i: Nat, few: Succ(i) <= List::length(texts), t: List<Byte>, there: nth(texts, i) = Some(t), a, e: Bits(64), f: Flags): Eventually(own, λ w => Sigma(λ(f: Flags) => w = sight(v, base, 15, v.gpr.rsp + bv((g.all.each(i, t, there)).off, 64), bv(0, 64), e, bv(Succ(i), 64), f)), sight(v, base, 11, a, bv(0, 64), e, bv(Succ(i), 64), f)) {
+    theorem loads({ own: Rights }, { base: Linear }, pr: Program(own, base, code), v: View, most: Nat, texts: List<List<Byte>>, g: Given(own, v, most, texts), i: Nat, few: Succ(i) <= List::length(texts), t: List<Byte>, there: texts.get(i) = Some(t), a, e: Bits(64), f: Flags): Eventually(own, λ w => Sigma(λ(f: Flags) => w = sight(v, base, 15, v.gpr.rsp + bv((g.all.each(i, t, there)).off, 64), bv(0, 64), e, bv(Succ(i), 64), f)), sight(v, base, 11, a, bv(0, 64), e, bv(Succ(i), 64), f)) {
         let one := g.all.each(i, t, there);
         have whole := g.all.few;
         have inside: Rights::Reads(own, Range::mk(slot(v.gpr.rsp, i), 8)) := eq_subst_r(λ(p: Linear) => Rights::Reads(own, Range::mk(p, 8)), slot_is(v.gpr.rsp, i).symm, λ a at => g.reads(a, Range::part(v.gpr.rsp, most, 8 * i + 8, 8, by omega, a, at)));
@@ -317,7 +317,7 @@ namespace LastText {
 
     theorem list_ends(sp: Linear, n: Nat): end_of_list(sp, bv(n, 64)) = sp + bv(8 * n + 8, 64) { map_eq(λ(x: Bits(64)) => (sp + x) + bv(8, 64), _, _, Bits::times8(bv(n, 64)).trans(BitVec::ofNat_mul(64, 8, n).symm)).trans(Linear::plus_plus(sp, 8 * n, 8)) }
 
-    theorem not_inside(texts: List<List<Byte>>, i: Nat, t: List<Byte>, there: nth(texts, i) = Some(t), past: List::length(texts) <= i): Empty {
+    theorem not_inside(texts: List<List<Byte>>, i: Nat, t: List<Byte>, there: texts.get(i) = Some(t), past: List::length(texts) <= i): Empty {
         have low: i < List::length(texts) := nth_some_below(texts, i, t)(there);
         by omega
     }

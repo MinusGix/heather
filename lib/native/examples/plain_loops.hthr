@@ -30,7 +30,7 @@ fn masked(m: u64, key: u32, out: Buffer(u32, m.toNat())) → Buffer(u32, m.toNat
 fn masked::native → Native(masked) { by read }
 
 // Two results of one loop.
-fn copied(m: u64, xs: List<u8>, p: m.toNat() <= len(xs), out: Buffer(u8, m.toNat())) → Buffer(u8, m.toNat()) × u8 {
+fn copied(m: u64, xs: List<u8>, p: m.toNat() <= xs.len(), out: Buffer(u8, m.toNat())) → Buffer(u8, m.toNat()) × u8 {
     let mut out = out;
     let mut check = 0;
     for i in m.toNat() {
@@ -43,7 +43,7 @@ fn copied(m: u64, xs: List<u8>, p: m.toNat() <= len(xs), out: Buffer(u8, m.toNat
 fn copied::native → Native(copied) { by read }
 
 // Loops that count with a word, which is how most are written.
-fn differences(m: u64, xs, ys: List<u32>, p: m.toNat() <= len(xs), q: m.toNat() <= len(ys)) → u32 {
+fn differences(m: u64, xs, ys: List<u32>, p: m.toNat() <= xs.len(), q: m.toNat() <= ys.len()) → u32 {
     let mut total = 0;
     for i in m {
         total := total + (xs[i] ⊕ ys[i]);
@@ -64,7 +64,7 @@ fn keyed(m: u64, key: u8, out: Buffer(u8, m.toNat())) → Buffer(u8, m.toNat()) 
 fn keyed::native → Native(keyed) { by read }
 
 // More than one term is added, and `total` needn't be the first.
-fn terms(m: u64, a, b, c: List<u16>, p: m.toNat() <= len(a), q: m.toNat() <= len(b), r: m.toNat() <= len(c)) → u16 {
+fn terms(m: u64, a, b, c: List<u16>, p: m.toNat() <= a.len(), q: m.toNat() <= b.len(), r: m.toNat() <= c.len()) → u16 {
     let mut total = 0;
     for i in m {
         total := c[i] + (total + a[i] * b[i]);

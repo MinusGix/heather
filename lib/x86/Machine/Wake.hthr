@@ -22,6 +22,7 @@ import x86::Std::Fin;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Std::List::{ List::filter };
 
 namespace Apic {
     // Fairness may demand the vector. The spurious vector, and what a disabled controller holds, may

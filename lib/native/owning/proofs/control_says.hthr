@@ -81,7 +81,7 @@ namespace Native {
                 things: List<Value>,
                 why: Or<Beyond(n), A.K.No(m, n)>,
                 holds: A.K.is_.Holds(m, after),
-                is_: ys == append(A.K.is_.moving(m), things),
+                is_: ys == A.K.is_.moving(m) ++ things,
                 then: things_then(A.mine, w) == Some(things),
                 stays: (c: Nat) → Places::has(A.given, c) == false → There(A.was(c)) → after(c) == A.was(c)
             }
@@ -93,7 +93,7 @@ namespace Native {
             // Of the new code, seen from the state at its beginning. It leaves to the same label with what is due there, or by the way
             // behind all others, since it ran out.
             fn Good_end<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), now: Now, t: Table<Value>, who: Names(), bs: Contents(), ls: List<Label>, outs: Ways(), goes: Left(outs) → Sort, asks: Wanted → Outside() → Sort) → End() {
-                |k, ys| Or<Exists<Left(outs)>(|r| Pair<goes(r), Exists<List<Value>>(|zs| Pair<returned(outs)(r) == (k, zs), Handed(C, A.K.is_, A.was, A.given, now, t, who, bs, label_at(ls, k), zs, ys)>)>), Pair<k == len(ls), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<asks(n, w), Out_of(C, D, A, n, w, ys)>))>>
+                |k, ys| Or<Exists<Left(outs)>(|r| Pair<goes(r), Exists<List<Value>>(|zs| Pair<returned(outs)(r) == (k, zs), Handed(C, A.K.is_, A.was, A.given, now, t, who, bs, label_at(ls, k), zs, ys)>)>), Pair<k == ls.len(), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<asks(n, w), Out_of(C, D, A, n, w, ys)>))>>
             }
 
             // Every label can be used from here.
@@ -101,7 +101,7 @@ namespace Native {
 
             // **What the step does for this code is right.** The step's code `d` is run from any state in which both are in step.
             fn Right_at<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts), step: List<Label> → Now → Out) → Sort {
-                (ls: List<Label>) → len(ls) == len(outs) → (now: Now) → (d: Raw) → step(ls, now) == Out::ok(d) → (e: Env(ts)) → (t: Table<Value>) → (m: X) → (s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m)) → Labels_fit(ls, e.vals, t) → Gets_there(outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)) → Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)))
+                (ls: List<Label>) → ls.len() == outs.len() → (now: Now) → (d: Raw) → step(ls, now) == Out::ok(d) → (e: Env(ts)) → (t: Table<Value>) → (m: X) → (s: In_step(C, A.K.is_, A.was, A.given, now, e.vals, t, m)) → Labels_fit(ls, e.vals, t) → Gets_there(outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)) → Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, c)(e), Asks(A.does_, A.asks, outs, ts, c)(e)))
             }
 
             fn Right_for<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Sort { Right_at(A, outs, ts, c, place(C, A.plans, A.mine, outs, ts, c)) }

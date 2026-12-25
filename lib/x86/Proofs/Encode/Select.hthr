@@ -41,6 +41,8 @@ import x86::Std::Option;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Init::Basic::{ Option::map };
+import x86::Init::Basic::{ List::foldr, List::map };
+import x86::Std::List::{ List::filter };
 
 namespace Select {
     fn lengthOf(h: Head, m: Byte) → Nat { if h.evexB && beq(Bits::field(m, 6, 2), 3) { 2 } else { Bits::toNat(h.ll) } }
@@ -329,16 +331,16 @@ namespace Select {
 
     fn spans(key: Nat, l: Line) → Bool { Nat::ble(l.first, key) && Nat::blt(key, l.first + l.count) }
 
-    fn rowsAt(n: Nat, rows: List<Pair::<Nat, List<Line>>>) → List<Line> { List::foldr(|r, rest| if same(r.fst, n) { append(r.snd, rest) } else { rest }, Nil, rows) }
+    fn rowsAt(n: Nat, rows: List<Pair::<Nat, List<Line>>>) → List<Line> { List::foldr(|r, rest| if same(r.fst, n) { r.snd ++ rest } else { rest }, Nil, rows) }
 
-    theorem filter_both(p: Line → Bool, xs, ys, zs: List<Line>, e: List::filter(p, ys) == List::filter(p, zs)): List::filter(p, append(xs, ys)) == List::filter(p, append(xs, zs)) {
+    theorem filter_both(p: Line → Bool, xs, ys, zs: List<Line>, e: List::filter(p, ys) == List::filter(p, zs)): List::filter(p, xs ++ ys) == List::filter(p, xs ++ zs) {
         match xs {
             Nil => e,
             Cons(x, xs) => by ground(filter_both(p, xs, ys, zs, e), List::filter)
         }
     }
 
-    theorem filter_none(p: Line → Bool, xs, ys: List<Line>, h: (l: Line) → Member<_>(l, xs) → ¬(p(l) == true)): List::filter(p, ys) == List::filter(p, append(xs, ys)) {
+    theorem filter_none(p: Line → Bool, xs, ys: List<Line>, h: (l: Line) → Member<_>(l, xs) → ¬(p(l) == true)): List::filter(p, ys) == List::filter(p, xs ++ ys) {
         match xs generalizing (h) {
             Nil => Refl(),
             Cons(x, xs) => by ground(filter_none(p, xs, ys, |l, m| h(l, Member::tail(_, _, m))), h(x, Member::head(_)), List::filter)

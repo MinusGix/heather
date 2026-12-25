@@ -113,7 +113,7 @@ theorem with_alike({ live, after: Blocks() }, { b, c: Nat }, { o: Option<u64> },
 
 // # What blocks hold
 // The words of the blocks `mine` are the same.
-fn Still({ count: u64 }, s, after: Pages(count), mine: Blocks()) → Type { ∀ b: Nat, ∀ n: u64, mine(b) = Some(n) → ∀ i: Nat, b <= i → i < b + n.toNat() → nth(after.words, i) = nth(s.words, i) }
+fn Still({ count: u64 }, s, after: Pages(count), mine: Blocks()) → Type { ∀ b: Nat, ∀ n: u64, mine(b) = Some(n) → ∀ i: Nat, b <= i → i < b + n.toNat() → after.words.get(i) = s.words.get(i) }
 
 theorem still_both({ count: u64 }, { s, t, u: Pages(count) }, { mine: Blocks() }, one: Still(s, t, mine), two: Still(t, u, mine)): Still(s, u, mine) { λ b n had i from to => two(b, n, had, i, from, to).trans(one(b, n, had, i, from, to)) }
 

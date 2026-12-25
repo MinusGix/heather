@@ -35,7 +35,7 @@ namespace Kept {
     // What is seen at `seen` grows by `adds` of what each round reads.
     fn adds<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → Pair<B, D> }, { s: S }, seen: S → Text, adds: B → Text, each: ∀ x: A, ∀ now: S, seen(body(x, now)) = seen(now) ++ adds((step(world(now), x)).fst)) → Kept(body, world, step, s) {
         Kept {
-            says: λ read now => seen(now) = seen(s) ++ (map(read, adds)).flatten,
+            says: λ read now => seen(now) = seen(s) ++ (read.map(adds)).flatten,
             start: flip(append_nil(seen(s))),
             round: λ read x now so_far => {
                 rw(map_append, List::flatten_append, -append_assoc(seen(s), _, _), -so_far);

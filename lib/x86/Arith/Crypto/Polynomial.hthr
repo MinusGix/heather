@@ -11,6 +11,8 @@ import x86::Init::Basic;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::foldr, List::map };
+import x86::Std::List::{ List::foldl };
 
 namespace Polynomial {
     fn mul({ n: Nat }, a, b: Bits(n)) → Bits(2 * n) { Words::xorAll(List::map(|i| Bits::zext(2 * n, a) << i, Bits::onePositions(b))) }

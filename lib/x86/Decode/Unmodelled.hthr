@@ -19,7 +19,7 @@ namespace Unmodelled {
     fn xeonPhiFeatures → List<Feature> { [Feature::avx512pf, Feature::avx512er, Feature::avx512x4vnniw, Feature::avx512x4fmaps] }
 
     // Retired extensions.
-    fn retiredFeatures → List<Feature> { append([Feature::xop, Feature::lwp, Feature::fma4, Feature::tbm, Feature::amd3dNow], xeonPhiFeatures) }
+    fn retiredFeatures → List<Feature> { [Feature::xop, Feature::lwp, Feature::fma4, Feature::tbm, Feature::amd3dNow] ++ xeonPhiFeatures }
 }
 
 namespace Head {

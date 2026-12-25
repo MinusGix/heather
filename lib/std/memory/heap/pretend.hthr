@@ -14,16 +14,16 @@ import self::shelves;
 struct Willing {}
 
 // Zeros in `k` pages from page `p` on.
-fn zeros(row: List<u64>, p, k: Nat) → List<u64> { if fits: 512 * p + 512 * k <= len(row) { put_window(row, 512 * p, replicate(512 * k, 0)) } else { row } }
+fn zeros(row: List<u64>, p, k: Nat) → List<u64> { if fits: 512 * p + 512 * k <= row.len() { row.put_window(512 * p, List::replicate(512 * k, 0)) } else { row } }
 
 // The first page of `page`, over page `q`.
-fn put_page(row: List<u64>, q: Nat, page: List<u64>) → List<u64> { if fits: 512 * q + 512 <= len(row) ∧ len(page) = 512 { put_window(row, 512 * q, page) } else { row } }
+fn put_page(row: List<u64>, q: Nat, page: List<u64>) → List<u64> { if fits: 512 * q + 512 <= row.len() ∧ page.len() = 512 { row.put_window(512 * q, page) } else { row } }
 
 theorem zeros_only(row: List<u64>, p, k: Nat): OnlyPages(row, zeros(row, p, k), p, k) {
-    if fits: 512 * p + 512 * k <= len(row) {
-        let page := replicate(512 * k, (0: u64));
-        have long: len(page) = 512 * k := len_replicate(_, _);
-        have room: 512 * p + len(page) <= len(row) := by omega;
+    if fits: 512 * p + 512 * k <= row.len() {
+        let page := List::replicate(512 * k, (0: u64));
+        have long: page.len() = 512 * k := len_replicate(_, _);
+        have room: 512 * p + page.len() <= row.len() := by omega;
         OnlyPages::mk(List::len_written(row, page, _, room), λ i out => List::written_other(row, page, _, i, room, match out {
             Inl(before) => Inl(before),
             Inr(behind) => Inr(by omega)
@@ -32,9 +32,9 @@ theorem zeros_only(row: List<u64>, p, k: Nat): OnlyPages(row, zeros(row, p, k), 
 }
 
 theorem put_page_only(row: List<u64>, q: Nat, page: List<u64>): OnlyPages(row, put_page(row, q, page), q, 1) {
-    if both: 512 * q + 512 <= len(row) ∧ len(page) = 512 {
+    if both: 512 * q + 512 <= row.len() ∧ page.len() = 512 {
         have ⟨fits, long⟩ := both;
-        have room: 512 * q + len(page) <= len(row) := by omega;
+        have room: 512 * q + page.len() <= row.len() := by omega;
         OnlyPages::mk(List::len_written(row, page, _, room), λ i out => List::written_other(row, page, _, i, room, match out {
             Inl(before) => Inl(before),
             Inr(behind) => Inr(by omega)
@@ -52,7 +52,7 @@ instance PageCalls<Willing> {
 fn move_page<L: PageCalls>(linux: L, from: List<u64>, p: u64, to: List<u64>, q: u64) → Pair<List<u64>, List<u64>> { (L.move_page(linux, from, p, to, q)).snd }
 
 // A page of sevens goes behind a page of ones.
-theorem goes_along: move_page(Willing::mk(), replicate(512, 7), 0, replicate(1024, 1), 1) = (replicate(512, 0), append(replicate(512, 1), replicate(512, 7))) { Refl() }
+theorem goes_along: move_page(Willing::mk(), List::replicate(512, 7), 0, List::replicate(1024, 1), 1) = (List::replicate(512, 0), List::replicate(512, 1) ++ List::replicate(512, 7)) { Refl() }
 
 struct Refusing {}
 

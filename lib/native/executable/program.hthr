@@ -39,19 +39,19 @@ namespace Elf {
 
     fn buffers_at → Linear { BitVec::add(home, BitVec::ofNat(kept_size)) }
 
-    fn data_of(g: Native::Routine, vs: Native::Vals(g.params)) → List<u8> { append(replicate(kept_size, 0), buffer_bytes(g.params)(vs)) }
+    fn data_of(g: Native::Routine, vs: Native::Vals(g.params)) → List<u8> { List::replicate(kept_size, 0) ++ buffer_bytes(g.params)(vs) }
 
-    fn text_at(data: List<u8>) → Nat { 0x1_0000_0000 + before_segments(2) + len(data) }
+    fn text_at(data: List<u8>) → Nat { 0x1_0000_0000 + before_segments(2) + data.len() }
 
     // ## The program
     fn words_for(g: Native::Routine, vs: Native::Vals(g.params)) → List<Bits(64)> { argument_words(g.params)(vs, buffers_at, 0) }
 
-    fn lines_for(start: Nat, g: Native::Routine, vs: Native::Vals(g.params)) → List<AsmLine> { start_lines(words_for(g, vs), home, len(data_of(g, vs)), start) }
+    fn lines_for(start: Nat, g: Native::Routine, vs: Native::Vals(g.params)) → List<AsmLine> { start_lines(words_for(g, vs), home, data_of(g, vs).len(), start) }
 
     // `code` has the function at `start`.
     fn call_of(code: List<u8>, start: Nat, g: Native::Routine, vs: Native::Vals(g.params)) → Program {
         let data := data_of(g, vs);
-        Program::mk(text_at(data), [Segment::mk(data_at, May::write, data), Segment::mk(text_at(data), May::run, append(Native::bytes_of_lines(lines_for(start, g, vs)), code))])
+        Program::mk(text_at(data), [Segment::mk(data_at, May::write, data), Segment::mk(text_at(data), May::run, Native::bytes_of_lines(lines_for(start, g, vs)) ++ code)])
     }
 
     // Everything is data and goes through registers, the processor can read the code, the buffers don't

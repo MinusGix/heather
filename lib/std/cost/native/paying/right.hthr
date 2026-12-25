@@ -119,13 +119,13 @@ namespace Native {
     }
 
     // The numbers from `n` on are those of the round.
-    theorem opened_mean(us: List<Ty>): ∀ env: Open(), ∀ n: ℕ, ∀ v: Vals(us), ∀ b: Open(), Agree(n + len(us), put_all(us)(env, n, v), b) → All_mean(b, us)(opened(us)(n), v) ∧ All_hold(b, bounds(us)(n)) {
+    theorem opened_mean(us: List<Ty>): ∀ env: Open(), ∀ n: ℕ, ∀ v: Vals(us), ∀ b: Open(), Agree(n + us.len(), put_all(us)(env, n, v), b) → All_mean(b, us)(opened(us)(n), v) ∧ All_hold(b, bounds(us)(n)) {
         match us {
             Nil => λ _ _ _ _ _ => ⟨(), ()⟩,
             Cons(t, rest) with (ih) => λ env n v b agree => {
                 let x := as_number(t)(v.fst);
                 let others := ih(put(env, n, x), Succ(n), v.snd, b, λ i small => agree(i, by omega));
-                have here: b(n) = x := (agree(n, (by omega: n < n + Succ(len(rest))))).trans((put_all_below(rest, put(env, n, x), Succ(n), v.snd, n, (by omega: n < Succ(n)))).trans(put_there(env, n, x)));
+                have here: b(n) = x := (agree(n, (by omega: n < n + Succ(rest.len())))).trans((put_all_below(rest, put(env, n, x), Succ(n), v.snd, n, (by omega: n < Succ(n)))).trans(put_there(env, n, x)));
                 have is: Worth(b, open_number(n), x) := {
                     rw(-here);
                     worth_open(b, n)
@@ -304,7 +304,7 @@ namespace Native {
                 let v0 := read(us, e)(start);
                 let mine := rules(n);
                 let next := seen.next;
-                let last := next + len(us);
+                let last := next + us.len();
                 let value := values_at(us, us, e, t, v0);
                 let Kept := λ(s: Vals(us))(t: ℕ) => All_kept(value(s, t), mine);
                 let Then := λ(x: Or<Vals(us), Left(outs)>)(t: ℕ) => match x {

@@ -17,7 +17,7 @@ namespace Parser<T> {
 
     // `body` gets the parser that it makes, for the parts inside. If it reads something before
     // each of them, there can't be more of them inside each other than there are items.
-    fn recursive<A>(body: Parser<T, A> → Parser<T, A>) → Parser<T, A> { Parser { run: λ text begin => (nested(body, len(begin.rest) + 1)).run(begin) } }
+    fn recursive<A>(body: Parser<T, A> → Parser<T, A>) → Parser<T, A> { Parser { run: λ text begin => (nested(body, begin.rest.len() + 1)).run(begin) } }
 
     // If `body` keeps a promise that its parts keep, so does the whole.
     theorem recursive_sound<A>({ body: Parser<T, A> → Parser<T, A> }, { spec: Spec(T, A) }, step: ∀ p: Parser<T, A>, p.Sound(spec) → body(p).Sound(spec)): recursive(body).Sound(spec) {

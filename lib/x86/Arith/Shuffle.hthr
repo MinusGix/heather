@@ -18,6 +18,7 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Init::Basic::{ List::map };
 
 namespace Shuffle {
     fn packBlock({ n: Nat }, sign: Sign, size: PackSize, a, b: Bits(n)) → Bits(n) { Bits::ofLanes(n, Size::bits(PackSize::narrow(size)), |i| Sign::saturate(Size::bits(PackSize::narrow(size)), Bits::toInt(Bits::lane(BitVec::append(b, a), Size::bits(PackSize::wide(size)), i)), sign)) }

@@ -26,6 +26,8 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::filter, List::foldl };
 
 theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
 
@@ -78,13 +80,13 @@ namespace Holding {
 
     // Somebody else's store waits.
     theorem others_enqueue({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), i: Agent<Fin(n)>, other: beq(i, Agent::processor(j)) == false, e: BufferEntry, avoid: Avoids(own, f, t, BufferEntry::bytes(e))): Holding(_, own, f, t, j, Memory::enqueue(m, i, e), mem) {
-        have all: AllAvoid(own, f, t, append(Table::get(m.buffer, i), [e])) = |x, held| match Member::split(Table::get(m.buffer, i), [e], held) {
+        have all: AllAvoid(own, f, t, Table::get(m.buffer, i) ++ [e]) = |x, held| match Member::split(Table::get(m.buffer, i), [e], held) {
             Inl(held) => h.others(i, other, x, held),
             Inr(held) => match Member::cases(held) {
                 Inl(here) => eq_subst_l(|x: BufferEntry| Avoids(own, f, t, BufferEntry::bytes(x)), here, avoid),
                 Inr(held) => Member::none(held)
             }
         };
-        changed(h, Memory::enqueue(m, i, e), unchanged(own, f, t, m.contents), other_key(m.buffer, i, append(Table::get(m.buffer, i), [e]), Agent::processor(j), Agent::turned(i, Agent::processor(j), other)), |a, k| others_set(h, i, append(Table::get(m.buffer, i), [e]), all, a, k), h.copies)
+        changed(h, Memory::enqueue(m, i, e), unchanged(own, f, t, m.contents), other_key(m.buffer, i, Table::get(m.buffer, i) ++ [e], Agent::processor(j), Agent::turned(i, Agent::processor(j), other)), |a, k| others_set(h, i, Table::get(m.buffer, i) ++ [e], all, a, k), h.copies)
     }
 }

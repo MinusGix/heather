@@ -16,7 +16,7 @@ fn small_0(x: u32) → u32 { x.rotr(7) ⊕ x.rotr(18) ⊕ (x >> 3) }
 
 fn small_1(x: u32) → u32 { x.rotr(17) ⊕ x.rotr(19) ⊕ (x >> 10) }
 
-fn schedule(words: List<u32>, room: 64 <= len(words)) → List<u32> {
+fn schedule(words: List<u32>, room: 64 <= words.len()) → List<u32> {
     let mut w = Buffer::mk(words, room);
     for i in (48: u64) {
         w[i + 16] := small_1(w[i + 14]) + w[i + 9] + small_0(w[i + 1]) + w[i];
@@ -24,7 +24,7 @@ fn schedule(words: List<u32>, room: 64 <= len(words)) → List<u32> {
     w.items
 }
 
-fn sha256_block(state, words, ks: List<u32>, p: 8 <= len(state), room: 64 <= len(words), q: 64 <= len(ks)) → List<u32> {
+fn sha256_block(state, words, ks: List<u32>, p: 8 <= state.len(), room: 64 <= words.len(), q: 64 <= ks.len()) → List<u32> {
     let mut w = Buffer::mk(words, room);
     for i in (48: u64) {
         w[i + 16] := small_1(w[i + 14]) + w[i + 9] + small_0(w[i + 1]) + w[i];

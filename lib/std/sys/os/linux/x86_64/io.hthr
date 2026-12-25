@@ -28,7 +28,7 @@ fn syscall_flags() → Flags { Flags::mk(false, false, false, false, false, fals
 // After a successful read: the bytes are stored at RSI, RAX holds their count,
 // and RIP is past the SYSCALL. RCX and R11 hold whatever the rule was given:
 // the rule quantifies over them, so a run can't depend on their values.
-fn linux_read_return<M>(io: LinuxIo<M>, state: MachineState<M>, bytes: List<BitVec(8)>, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, BitVec::ofNat(len(bytes)), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), bytes)) }
+fn linux_read_return<M>(io: LinuxIo<M>, state: MachineState<M>, bytes: List<BitVec(8)>, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, BitVec::ofNat(bytes.len()), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), bytes)) }
 
 // After a failed read: RAX holds the negated errno. Linux does not promise
 // the buffer was left alone, so `junk`, which the rule quantifies over, is
@@ -42,7 +42,7 @@ fn linux_write_return<M>(state: MachineState<M>, rax, rcx, r11: BitVec(64)) → 
 
 // What a write sends: every byte of `bytes` reads back at its place from
 // `buffer`, addresses counted by value.
-fn LinuxWritesFrom<M>(io: LinuxIo<M>, memory: M, buffer: BitVec(64), bytes: List<BitVec(8)>) → Sort { (i: Nat) → (byte: BitVec(8)) → nth(bytes, i) = Some(byte) → io.data.read(memory, BitVec::ofNat(BitVec::toNat(buffer) + i)) = Some(byte) }
+fn LinuxWritesFrom<M>(io: LinuxIo<M>, memory: M, buffer: BitVec(64), bytes: List<BitVec(8)>) → Sort { (i: Nat) → (byte: BitVec(8)) → bytes.get(i) = Some(byte) → io.data.read(memory, BitVec::ofNat(BitVec::toNat(buffer) + i)) = Some(byte) }
 
 // A NUL-terminated string read from `source`, with no NUL before its end:
 // the bytes are `path`, the NUL is not.
@@ -123,7 +123,7 @@ theorem linux_plus_back<M>(io: LinuxIo<M>, n: Nat, before, middle, after: Machin
 fn LinuxAsks<M>(io: LinuxIo<M>, at: MachineState<M>, c: LinuxCmd<Nat>) → Sort {
     match c {
         ReadCmd(fd, max) => And<(read_gpr(Rax, at.gprs) = BitVec::ofNat(0)), And<(read_gpr(Rdi, at.gprs) = fd), (BitVec::toNat(read_gpr(Rdx, at.gprs)) = max)>>,
-        WriteCmd(fd, bytes) => And<(read_gpr(Rax, at.gprs) = BitVec::ofNat(1)), And<(read_gpr(Rdi, at.gprs) = fd), And<(BitVec::toNat(read_gpr(Rdx, at.gprs)) = len(bytes)), LinuxWritesFrom(io, at.memory, read_gpr(Rsi, at.gprs), bytes)>>>,
+        WriteCmd(fd, bytes) => And<(read_gpr(Rax, at.gprs) = BitVec::ofNat(1)), And<(read_gpr(Rdi, at.gprs) = fd), And<(BitVec::toNat(read_gpr(Rdx, at.gprs)) = bytes.len()), LinuxWritesFrom(io, at.memory, read_gpr(Rsi, at.gprs), bytes)>>>,
         OpenCmd(path) => OpenRequest(io, at, path),
         CloseCmd(fd) => And<(read_gpr(Rax, at.gprs) = BitVec::ofNat(3)), (read_gpr(Rdi, at.gprs) = fd)>,
         StatCmd(target) => StatAsked(io, at, target),
@@ -153,14 +153,14 @@ fn LinuxLeaves(c: LinuxCmd<Nat>) → LinuxCmd::Resp(c) → List<BitVec(8)> → S
     match c {
         ReadCmd(_, max) => λ(r: ReadResult) junk => match r {
             ReadBytes(_) => junk = Nil,
-            ReadFailed(_) => len(junk) <= max,
+            ReadFailed(_) => junk.len() <= max,
         },
         WriteCmd(_, _) => λ _ junk => junk = Nil,
         OpenCmd(_) => λ _ junk => junk = Nil,
         CloseCmd(_) => λ _ junk => junk = Nil,
         StatCmd(_) => λ(r: StatResult) junk => match r {
             Stated(_) => junk = Nil,
-            StatFailed(_) => len(junk) <= stat_length(),
+            StatFailed(_) => junk.len() <= stat_length(),
         },
     }
 }

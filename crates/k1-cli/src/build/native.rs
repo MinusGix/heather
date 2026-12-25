@@ -823,7 +823,11 @@ fn once<const N: usize>(workspace: &Workspace, exports: &[Export<'_>], wanted: &
 }
 
 /// The name without its namespaces.
-pub(super) fn short(name: &str) -> &str { name.rsplit("::").next().unwrap() }
+pub(super) fn short(name: &str) -> &str {
+    // The types that a function is for have paths of their own, as in `RoomVec::pushed<std::core::u8>`.
+    let at = name.split('<').next().unwrap().rfind("::").map_or(0, |i| i + 2);
+    &name[at..]
+}
 
 /// Let the kernel check some declarations with the compiler at hand. `--timings` shows each question.
 fn ask<'c>(client: &'c Client<'_>, about: &str, source: &str) -> io::Result<Elaborated<'c>> {
@@ -840,7 +844,7 @@ pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[E
 fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>, questions: &dyn Fn(&Choice) -> Result<Questions, String>) -> Result<Made<'a>, String> {
     routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         if let Some(name) = wishes.without {
-            let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (len(rules) + 1) }}\n    fn all → Nat {{ 1 * (len((by rules: Native::Optimize::Rules())) + 1) }}\n", questions.rules)))?;
+            let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (rules.len() + 1) }}\n    fn all → Nat {{ 1 * ((by rules: Native::Optimize::Rules()).len() + 1) }}\n", questions.rules)))?;
             let last = trial.len() - 1;
             if text(&mut trial, last).map_err(io::Error::other)? == text(&mut trial, last - 1).map_err(io::Error::other)? { return Err(io::Error::other(format!("--without={name}: no rule has this name. `--report=NAME` prints the whole names of those that were used"))) }
         }

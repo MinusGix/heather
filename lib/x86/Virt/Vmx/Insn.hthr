@@ -46,6 +46,7 @@ import x86::Virt::Vmx::Entry;
 import x86::Virt::Vmx::Field;
 import x86::Virt::Vmx::Format;
 import x86::Virt::Vmx::Entry::{ VmxGuest::enter };
+import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
     fn update(x: VmxRoot, a: PAddr, v: Vmcs) → Sem(Unit) { Virt::setMode(VirtMode::vmxRoot(VmxRoot::hold(x, a, v))) }

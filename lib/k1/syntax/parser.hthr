@@ -461,10 +461,10 @@ fn readLed(next: ReadMode → List<Token> → TermRead, bp: Nat, lhs: STerm, ts:
         },
         ScopeToken => match peekToken(tail) {
             Word(n) => match lhs {
-                SName(prefix) => next(Led(bp, SName(append(prefix, append([58, 58], n)))), bumpToken(tail)),
+                SName(prefix) => next(Led(bp, SName(prefix ++ List::append([58, 58], n))), bumpToken(tail)),
                 _ => TermError,
             },
-            LtToken => match scanAngles(len(tail), bumpToken(tail), Nil, 0, Nil, true) {
+            LtToken => match scanAngles(tail.len(), bumpToken(tail), Nil, 0, Nil, true) {
                 NoAngles => TermError,
                 Angles(inner, rest) => finishAngles(next, bp, lhs, inner, rest),
             },
@@ -583,7 +583,7 @@ fn readTree(depth: Nat, mode: ReadMode, ts: List<Token>) → TermRead {
     }
 }
 
-fn parseExpr(ts: List<Token>) → TermRead { readTree(Succ(Succ(len(ts) + len(ts))), Pratt(0), ts) }
+fn parseExpr(ts: List<Token>) → TermRead { readTree(Succ(Succ(ts.len() + ts.len())), Pratt(0), ts) }
 
 inductive DeclRead {
     DeclError,
@@ -600,7 +600,7 @@ fn declAfter(p: TermRead, k: STerm → List<Token> → DeclRead) → DeclRead {
 fn readBody(proof: Bool, ts: List<Token>) → TermRead {
     let tail = bumpToken(ts);
     match peekToken(ts) {
-        LBrace => readTree(Succ(Succ(len(ts) + len(ts))), BlockBody, tail),
+        LBrace => readTree(Succ(Succ(ts.len() + ts.len())), BlockBody, tail),
         Assign => match proof {
             false => TermError,
             true => afterTerm(parseExpr(tail), |b: STerm, rest: List<Token>| match peekToken(rest) {
@@ -613,9 +613,9 @@ fn readBody(proof: Bool, ts: List<Token>) → TermRead {
 }
 
 fn readSignature(proof: Bool, n: List<Nat>, prefix: STerm → STerm, ts: List<Token>) → DeclRead {
-    declAfter(readParameters(readTree(Succ(Succ(len(ts) + len(ts)))), ts), |ps: STerm, mid: List<Token>| declAfter(match peekToken(mid) {
+    declAfter(readParameters(readTree(Succ(Succ(ts.len() + ts.len()))), ts), |ps: STerm, mid: List<Token>| declAfter(match peekToken(mid) {
         Colon => match proof {
-            true => readAnnotation(readTree(Succ(Succ(len(mid) + len(mid)))), bumpToken(mid), true),
+            true => readAnnotation(readTree(Succ(Succ(mid.len() + mid.len()))), bumpToken(mid), true),
             false => TermError,
         },
         Arrow => match proof {
@@ -630,7 +630,7 @@ fn readSignature(proof: Bool, n: List<Nat>, prefix: STerm → STerm, ts: List<To
 }
 
 fn readData(ctors, universe: Bool, build: STerm → STerm → SDecl, prefix: STerm → STerm, ts: List<Token>) → DeclRead {
-    let next = readTree(Succ(Succ(len(ts) + len(ts))));
+    let next = readTree(Succ(Succ(ts.len() + ts.len())));
     declAfter(readParameters(next, ts), |ps: STerm, mid: List<Token>| declAfter(match peekToken(mid) {
         Colon => match universe {
             true => parseExpr(bumpToken(mid)),
@@ -692,8 +692,8 @@ fn readGenerics(depth: Nat, ts: List<Token>, prefix: STerm → STerm, finish: (S
 fn readHeader(ts: List<Token>, finish: (STerm → STerm) → List<Token> → DeclRead) → DeclRead {
     let start = |fields: STerm| fields;
     match peekToken(ts) {
-        AdjacentLt => readGenerics(len(ts), bumpToken(ts), start, finish),
-        LtToken => readGenerics(len(ts), bumpToken(ts), start, finish),
+        AdjacentLt => readGenerics(ts.len(), bumpToken(ts), start, finish),
+        LtToken => readGenerics(ts.len(), bumpToken(ts), start, finish),
         _ => finish(start, ts),
     }
 }
@@ -759,9 +759,9 @@ fn dispatchDecl(next: List<Token> → DeclRead, ts: List<Token>) → DeclRead {
                     KInductive => readHeader(tail, readData(true, false, |_: STerm| SInductive(n))),
                     KStruct => readHeader(tail, readData(false, false, |_: STerm| SStruct(n))),
                     KCodata => readHeader(tail, readData(true, false, |_: STerm| SCodata(n))),
-                    KImport => readImport(len(tail), [n], tail),
+                    KImport => readImport(tail.len(), [n], tail),
                     KNamespace => match peekToken(tail) {
-                        LBrace => match readNamespace(len(tail), bumpToken(tail), next) {
+                        LBrace => match readNamespace(tail.len(), bumpToken(tail), next) {
                             DeclError => DeclError,
                             ReadDecl(d, rest) => ReadDecl(SNamespace(n, d), rest),
                         },
@@ -792,14 +792,14 @@ fn finishDecl(r: DeclRead) → Option<SDecl> {
     }
 }
 
-fn parseTokens(ts: List<Token>) → Option<SDecl> { finishDecl(readDecl(len(ts), ts)) }
+fn parseTokens(ts: List<Token>) → Option<SDecl> { finishDecl(readDecl(ts.len(), ts)) }
 
 fn parseItems(depth: Nat, ts: List<Token>) → Option<List<SDecl>> {
     match depth generalizing (ts) {
         Zero => None,
         Succ(_) with (next) => match ts {
             Nil => Some(Nil),
-            Cons(_, _) => match readDecl(len(ts), ts) {
+            Cons(_, _) => match readDecl(ts.len(), ts) {
                 DeclError => None,
                 ReadDecl(d, rest) => match next(rest) {
                     None => None,
@@ -814,7 +814,7 @@ fn parse(source: List<Nat>) → Option<SDecl> { parseTokens(lex(source)) }
 
 fn parse_file(source: List<Nat>) → Option<List<SDecl>> {
     let ts = lex(source);
-    parseItems(Succ(len(ts)), ts)
+    parseItems(Succ(ts.len()), ts)
 }
 
 theorem parsed_unique(result, a, b: Option<SDecl>, p: result == a, q: result == b): a == b { J(|v: Option<SDecl>, e: result == v| v == b, q, p) }
@@ -841,7 +841,7 @@ theorem parse_lambda(): parse([102, 110, 32, 102, 40, 41, 45, 62, 40, 120, 58, 7
 
 theorem finish_complete(r: DeclRead, d: SDecl, h: r == ReadDecl(d, Nil)): finishDecl(r) == Some(d) { cong<DeclRead, Option<SDecl>>(finishDecl, r, ReadDecl(d, Nil), h) }
 
-theorem parse_complete(ts: List<Token>, d: SDecl): readDecl(len(ts), ts) == ReadDecl(d, Nil) → finishDecl(readDecl(len(ts), ts)) == Some(d) { finish_complete(readDecl(len(ts), ts), d) }
+theorem parse_complete(ts: List<Token>, d: SDecl): readDecl(ts.len(), ts) == ReadDecl(d, Nil) → finishDecl(readDecl(ts.len(), ts)) == Some(d) { finish_complete(readDecl(ts.len(), ts), d) }
 
 theorem parse_grouped(): parseTokens([KFn, Word([102]), LParen, Word([120]), Comma, Word([121]), Colon, Word([65]), RParen, Arrow, Word([65]), LBrace, Word([120]), RBrace]) == Some(SFn([102], SField([120], SName([65]), SField([121], SName([65]), SEnd)), SName([65]), SName([120]))) { Refl() }
 

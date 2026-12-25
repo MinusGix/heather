@@ -15,13 +15,13 @@ fn guard_restore() → StackLoad { StackLoad::mk(Rbp, stack_byte(0)) }
 
 fn guard_floor(budget: Nat) → List<BitVec(8)> { canonical_block_bytes([MovRI(Rax, BitVec::ofNat(budget)), MovRR(Rbp, Rsp), SubRR(Rbp, Rax)]) }
 
-fn guard_back() → List<BitVec(8)> { append(StackLoad::bytes(guard_restore()), sysv_back()) }
+fn guard_back() → List<BitVec(8)> { StackLoad::bytes(guard_restore()) ++ sysv_back() }
 
-fn guard_head() → List<BitVec(8)> { append(sysv_open(), StackStore::bytes(guard_save())) }
+fn guard_head() → List<BitVec(8)> { sysv_open() ++ StackStore::bytes(guard_save()) }
 
 theorem guard_leave<M>(s: MachineState<M>, saved: BitVec(64)): StackLoad::after(guard_restore(), saved, s).gprs.rbp == saved { Refl() }
 
-theorem guard_head_size(): len(guard_head()) == 9 { Refl() }
+theorem guard_head_size(): guard_head().len() == 9 { Refl() }
 
 fn guard_moves(budget: Nat) → List<Instruction> { [MovRI(Rax, BitVec::ofNat(budget)), MovRR(Rbp, Rsp), SubRR(Rbp, Rax)] }
 

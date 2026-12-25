@@ -49,6 +49,7 @@ import x86::Decode::SimdField::{ SimdField::bf16Sae };
 import x86::Decode::SystemField::{ SystemField::modeSize };
 import x86::Encode::Field::{ Field::noEr, Field::opSize16or32 };
 import x86::Init::Basic::{ Option::map };
+import x86::Std::List::{ List::filter };
 
 namespace Carries {
     theorem sized({ f: Form }, { c: Ctx(f) }, { T: Slots }, { o: Operands }, k: Carries(_, c, T, o), s: List::contains(T, Slots::Slot::size) == true, w: List::contains(T, Slots::Slot::w) == true): Pair::<Ctx::h(c).w == o.w, Ctx::h(c).prefix66 == Option::any(|x| bne(beq(x, Size16To32::b16), beq(Mode::codeSize(c.d.mode), Size16Up::b16)), o.size)> { by ground(-Carries::at(k, Slots::Slot::size, s), -Carries::at(k, Slots::Slot::w, w), k.size(s), Form::head, Reads::plainSize, Slots::fields, Slots::keep, List::contains, List::any, Option::any, Option::isSome, Ctx::h) }
@@ -170,7 +171,7 @@ namespace Finds {
 
 namespace Puts {
     // A reader that may look at ModRM to learn what EVEX.b means.
-    theorem rounding<α>({ T: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, gs: List<PrefixField>, l: Only(T, o), k: PutsRule::setsOnly(o, gs) == true, n: List::contains(T, Slots::Slot::operand) == false, h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, m, p, a, Pos(phase = PutsPrefix::afterLength(f, p.phase), used = append(gs, p.used), imm = p.imm))): Puts<_>(T, m, a, o) { Puts(only = l, finds = Finds::of(_, gs, k, |f, c, p, x| (a, (PutsPrefix::afterLength(f, p.phase), (Refl(), (h(f, c, p, x), by ground(PutsPrefix::afterLength, PutsRule::afterModrm, Option::isSome, List::contains, List::any))))))) }
+    theorem rounding<α>({ T: Slots }, { o: Operands }, { m: DecodeM(α) }, { a: α }, gs: List<PrefixField>, l: Only(T, o), k: PutsRule::setsOnly(o, gs) == true, n: List::contains(T, Slots::Slot::operand) == false, h: (f: Form, c: Ctx(f), p: Pos) → Carries(_, c, T, o) → Reads<_>(_, c, m, p, a, Pos(phase = PutsPrefix::afterLength(f, p.phase), used = gs ++ p.used, imm = p.imm))): Puts<_>(T, m, a, o) { Puts(only = l, finds = Finds::of(_, gs, k, |f, c, p, x| (a, (PutsPrefix::afterLength(f, p.phase), (Refl(), (h(f, c, p, x), by ground(PutsPrefix::afterLength, PutsRule::afterModrm, Option::isSome, List::contains, List::any))))))) }
 
     theorem require(b: Bool): Puts<_>(Nil, DecodeM::require(b), (), Field::require(b)) {
         match b {

@@ -70,7 +70,7 @@ namespace Native {
             None => None,
             Some(xs) => match g {
                 None => None,
-                Some(ys) => Some(append(kept(λ y => ! among(xs, y), ys), xs)),
+                Some(ys) => Some(kept(λ y => ! among(xs, y), ys) ++ xs),
             },
         }
     }
@@ -124,7 +124,7 @@ namespace Native {
         }
     }
 
-    theorem among_append(xs, ys: List<Apart>, x: Apart): among(append(xs, ys), x) = true → among(xs, x) = true ∨ among(ys, x) = true {
+    theorem among_append(xs, ys: List<Apart>, x: Apart): among(xs ++ ys, x) = true → among(xs, x) = true ∨ among(ys, x) = true {
         match xs {
             Nil => λ h => Inr(h),
             Cons(y, xs) with (ih) => λ h => match Bool::or_true_split(same_fact(x, y), _, h) {

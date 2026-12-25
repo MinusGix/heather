@@ -116,7 +116,7 @@ namespace Follows {
         have first: From(cx, false, false, v, ShiftCount::masked(c, sz), |_| masked) = then(cx := cx, a := false, b := false, c := false, ShiftCount::read(c), |x| Sem::pure(mask(x)), Act::count(c), |x, _| Act::pure(mask(x)), count(cx, c), |x| pure(cx := cx, b := false, mask(x)))(v);
         covered_from(cx := cx, a := false, b := true, v, Shift::run(Shift::shift(op, sz, Ndd::inPlace(d), c, e)), long, goal, |u| covers(long(u)(v), goal(u)(v), Refl(), Refl(), |met| {
             let needs = each_append((Act::count(c)(v)).needs, (shiftDoes(op, sz, d, c, e, k, u)(v')).needs, met);
-            each_join(append((Act::count(c)(v)).needs, Nil), (shiftDoes(op, sz, d, c, e, k, u)(v')).needs, each_nil((Act::count(c)(v)).needs, needs.fst), needs.snd)
+            each_join((Act::count(c)(v)).needs ++ Nil, (shiftDoes(op, sz, d, c, e, k, u)(v')).needs, each_nil((Act::count(c)(v)).needs, needs.fst), needs.snd)
         }), step(cx := cx, a := false, b := false, c := true, ShiftCount::masked(c, sz), shiftBody(op, sz, d, c, e), masked, |k, u| shiftDoes(op, sz, d, c, e, k, u), v, first, shift_known(cx, op, sz, d, c, e, k, v', keeps)))
     }
 

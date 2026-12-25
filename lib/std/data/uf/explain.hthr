@@ -167,17 +167,17 @@ theorem ProofTree::cites_more<R>(t: ProofTree<R>, { given: List<UfEdge<R>> }, e:
     }
 }
 
-theorem List::read_new<A>(xs: List<A>, i: ℕ, x, other: A, inside: i < len(xs)): Option::unwrap_or(nth(update(xs, i, λ _ => x), i), other) = x {
+theorem List::read_new<A>(xs: List<A>, i: ℕ, x, other: A, inside: i < xs.len()): Option::unwrap_or(xs.update(i, λ _ => x).get(i), other) = x {
     rw(nth_update_here(xs, i, λ _ => x, at(xs, i, inside), at_nth(xs, i, inside)));
     Refl()
 }
 
-theorem List::read_old<A>(xs: List<A>, i: ℕ, x: A, { j: ℕ }, other: A, apart: ¬(j = i)): Option::unwrap_or(nth(update(xs, i, λ _ => x), j), other) = Option::unwrap_or(nth(xs, j), other) { by rw(nth_update_other(xs, i, λ _ => x, j, apart)) }
+theorem List::read_old<A>(xs: List<A>, i: ℕ, x: A, { j: ℕ }, other: A, apart: ¬(j = i)): Option::unwrap_or(xs.update(i, λ _ => x).get(j), other) = Option::unwrap_or(xs.get(j), other) { by rw(nth_update_other(xs, i, λ _ => x, j, apart)) }
 
 // What stays true of a union-find with its trees, if `given` are the links so far.
 struct UfImage::Right<R>(n: ℕ, v: UfImage<R>, given: List<UfEdge<R>>) {
     made: UnionFind::Made(n, v.forest),
-    trees: len(v.trees) = n,
+    trees: v.trees.len() = n,
     bridged: ∀ i: ℕ, i < n → ProofTree::Bridged(buf_proof(v, i)),
     cited: ∀ i: ℕ, i < n → ProofTree::Cites(buf_proof(v, i), given),
     // The tree of `i` has the elements of its class.
@@ -206,18 +206,18 @@ namespace UfImage<R> {
     {
         let new := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
         let place := uf_find(uf_union(v.forest, a, b), a);
-        have inside: place < len(v.trees) := {
+        have inside: place < v.trees.len() := {
             rw(right.trees);
             UnionFind::find_inside(UnionFind::Union(n, v.forest, right.made, a, b), in_a)
         };
-        cong(λ k => Option::unwrap_or(nth(update(v.trees, place, λ _ => new), k), UfLeaf(i)), _, _, together).trans(List::read_new(v.trees, place, new, UfLeaf(i), inside))
+        cong(λ k => Option::unwrap_or(v.trees.update(place, λ _ => new).get(k), UfLeaf(i)), _, _, together).trans(List::read_new(v.trees, place, new, UfLeaf(i), inside))
     }
 
     theorem proof_other({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given), { a, b, i: ℕ }, reason: R, apart: ¬(uf_find(uf_union(v.forest, a, b), i) = uf_find(uf_union(v.forest, a, b), a)), kept: uf_find(uf_union(v.forest, a, b), i) = uf_find(v.forest, i)):
         buf_proof(v.join(a, b, reason), i) = buf_proof(v, i)
     {
         let new := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
-        List::read_old(v.trees, uf_find(uf_union(v.forest, a, b), a), new, UfLeaf(i), apart).trans(cong(λ k => Option::unwrap_or(nth(v.trees, k), UfLeaf(i)), _, _, kept))
+        List::read_old(v.trees, uf_find(uf_union(v.forest, a, b), a), new, UfLeaf(i), apart).trans(cong(λ k => Option::unwrap_or(v.trees.get(k), UfLeaf(i)), _, _, kept))
     }
 
     theorem right_join({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given), { a, b: ℕ }, reason: R, in_a: a < n, in_b: b < n, apart: ¬(uf_find(v.forest, a) = uf_find(v.forest, b))): Right(n, v.join(a, b, reason), [UfEdge::mk(a, b, reason), ..given]) {
@@ -341,7 +341,7 @@ namespace UfImage<R> {
         }
     }
 
-    fn new(n: ℕ) → UfImage<R> { UfImage::mk(uf_new(n), map(count_from(0, n), λ i => UfLeaf(i))) }
+    fn new(n: ℕ) → UfImage<R> { UfImage::mk(uf_new(n), count_from(0, n).map(λ i => UfLeaf(i))) }
 
     theorem leaf_read(o: Option<ℕ>, i: ℕ, h: Option::unwrap_or(o, 0) = i): Option::unwrap_or(map_option(λ j => UfLeaf<R>(j), o), UfLeaf(i)) = UfLeaf(i) {
         match o generalizing (h) {
@@ -352,9 +352,9 @@ namespace UfImage<R> {
 
     theorem proof_new({ n, i: ℕ }, in_i: i < n): buf_proof(new<R>(n), i) = UfLeaf(i) {
         calc {
-            buf_proof(new<R>(n), i) = Option::unwrap_or(nth(map(count_from(0, n), λ j => UfLeaf<R>(j)), i), UfLeaf(i)) := cong(λ k => Option::unwrap_or(nth(map(count_from(0, n), λ j => UfLeaf<R>(j)), k), UfLeaf(i)), _, _, uf_new_find(n, i, in_i)),
-            = Option::unwrap_or(map_option(λ j => UfLeaf<R>(j), nth(count_from(0, n), i)), UfLeaf(i)) := by rw(nth_map(count_from(0, n), λ j => UfLeaf<R>(j), i)),
-            = UfLeaf(i) := leaf_read(nth(count_from(0, n), i), i, uf_count_index(0, n, i, in_i).trans(plus_zero_right(i))),
+            buf_proof(new<R>(n), i) = Option::unwrap_or(count_from(0, n).map(λ j => UfLeaf<R>(j)).get(i), UfLeaf(i)) := cong(λ k => Option::unwrap_or(count_from(0, n).map(λ j => UfLeaf<R>(j)).get(k), UfLeaf(i)), _, _, uf_new_find(n, i, in_i)),
+            = Option::unwrap_or(map_option(λ j => UfLeaf<R>(j), count_from(0, n).get(i)), UfLeaf(i)) := by rw(nth_map(count_from(0, n), λ j => UfLeaf<R>(j), i)),
+            = UfLeaf(i) := leaf_read(count_from(0, n).get(i), i, uf_count_index(0, n, i, in_i).trans(plus_zero_right(i))),
         }
     }
 
@@ -393,18 +393,18 @@ namespace UfImage<R> {
     }
 
     theorem proof_push_old({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given), { i: ℕ }, in_i: i < n): buf_proof(v.push(), i) = buf_proof(v, i) {
-        have low: uf_find(v.forest, i) < len(v.trees) := {
+        have low: uf_find(v.forest, i) < v.trees.len() := {
             rw(right.trees);
             UnionFind::find_inside(right.made, in_i)
         };
-        cong(λ k => Option::unwrap_or(nth(append(v.trees, [UfLeaf(v.forest.n)]), k), UfLeaf(i)), _, _, UnionFind::push_finds(right.made, in_i)).trans(cong(λ t => Option::unwrap_or(t, UfLeaf(i)), _, _, nth_append_lt(v.trees, [UfLeaf(v.forest.n)], _, low)))
+        cong(λ k => Option::unwrap_or((v.trees ++ [UfLeaf(v.forest.n)]).get(k), UfLeaf(i)), _, _, UnionFind::push_finds(right.made, in_i)).trans(cong(λ t => Option::unwrap_or(t, UfLeaf(i)), _, _, nth_append_lt(v.trees, [UfLeaf(v.forest.n)], _, low)))
     }
 
     theorem proof_push_new({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given)): buf_proof(v.push(), n) = UfLeaf(n) {
         have size: v.forest.n = n := (UnionFind::made_forest(right.made)).left;
         calc {
-            buf_proof(v.push(), n) = Option::unwrap_or(nth(append(v.trees, [UfLeaf(v.forest.n)]), n), UfLeaf(n)) := cong(λ k => Option::unwrap_or(nth(append(v.trees, [UfLeaf(v.forest.n)]), k), UfLeaf(n)), _, _, UnionFind::push_alone(right.made)),
-            = Option::unwrap_or(nth(append(v.trees, [UfLeaf(v.forest.n)]), len(v.trees)), UfLeaf(n)) := by rw(right.trees),
+            buf_proof(v.push(), n) = Option::unwrap_or((v.trees ++ [UfLeaf(v.forest.n)]).get(n), UfLeaf(n)) := cong(λ k => Option::unwrap_or((v.trees ++ [UfLeaf(v.forest.n)]).get(k), UfLeaf(n)), _, _, UnionFind::push_alone(right.made)),
+            = Option::unwrap_or((v.trees ++ [UfLeaf(v.forest.n)]).get(v.trees.len()), UfLeaf(n)) := by rw(right.trees),
             = UfLeaf(v.forest.n) := by rw(list_nth_snoc_here(v.trees, UfLeaf<R>(v.forest.n))),
             = UfLeaf(n) := by rw(size),
         }

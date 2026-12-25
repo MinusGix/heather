@@ -50,6 +50,7 @@ import x86::Thread::Machine::Words;
 import x86::Thread::Shows;
 import x86::Thread::Tree;
 import x86::Thread::View;
+import x86::Init::Basic::{ List::map };
 
 theorem lanes_seen({ w: Nat }, v: Bits(w), view: PAddr → Byte, loc: Loc, i: Nat, h: List::all(List::map(|x: Pair<PAddr, Nat>| (x.fst, Bits::lane(v, 8, x.snd)), List::zipIdxFrom(loc, i)), |x| beq(view(x.fst), x.snd)) == true): List::map(view, loc) == List::map(|k| Bits::lane(v, 8, k), List::range'(i, List::length(loc))) {
     match loc generalizing (i, h) {

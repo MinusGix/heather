@@ -236,17 +236,17 @@ namespace Places {
             Succ(j) with (ih) => {
                 let step_: (ps: Nat → Cell) → Cell → Option<Path()> → Option<Path()> = |ps, v, o| match strip(place_of(v), q) {
                     None => o,
-                    Some(rest) => on_side(was_lent(ps)(append(rest, [j])), Some(append(rest, [j])), o)
+                    Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), o)
                 };
                 let lent_: (x: Option<Path()>) → (match x {
                     None => inner(j, qs, q),
-                    Some(rest) => on_side(was_lent(ps)(append(rest, [j])), Some(append(rest, [j])), inner(j, qs, q))
+                    Some(rest) => on_side(was_lent(ps)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, q))
                 }) == match x {
                     None => inner(j, qs, q),
-                    Some(rest) => on_side(was_lent(qs)(append(rest, [j])), Some(append(rest, [j])), inner(j, qs, q))
+                    Some(rest) => on_side(was_lent(qs)(rest ++ [j]), Some(rest ++ [j]), inner(j, qs, q))
                 } = |x| match x {
                     None => Refl(),
-                    Some(rest) => mapped(|b: Bool| on_side(b, Some(append(rest, [j])), inner(j, qs, q)), was_lent_alike(h, append(rest, [j])))
+                    Some(rest) => mapped(|b: Bool| on_side(b, Some(rest ++ [j]), inner(j, qs, q)), was_lent_alike(h, rest ++ [j]))
                 };
                 mapped(|v: Cell| step_(ps, v, inner(j, ps, q)), h(j)).trans(mapped(step_(ps, qs(j)), ih).trans(lent_(_)))
             }

@@ -19,11 +19,11 @@ fn find(k: Nat, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.toNat() + 
 
 theorem find_is_there(k: Nat, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.toNat() + 1 < k): find(k, table, mask, key, fits) <= mask { Word::band_known(64, _, mask).right }
 
-fn count_words(xs, room: List<u64>, n, mask: u64, all: n.toNat() <= len(xs), fits: 2 * mask.toNat() + 1 < len(room)) → List<u64> {
-    let mut table = Buffer::mk(room, le_refl(len(room)));
+fn count_words(xs, room: List<u64>, n, mask: u64, all: n.toNat() <= xs.len(), fits: 2 * mask.toNat() + 1 < room.len()) → List<u64> {
+    let mut table = Buffer::mk(room, le_refl(room.len()));
     for i in n {
-        let place = find(len(room), table, mask, xs[i], fits);
-        have there: place <= mask := find_is_there(len(room), table, mask, xs[i], fits);
+        let place = find(room.len(), table, mask, xs[i], fits);
+        have there: place <= mask := find_is_there(room.len(), table, mask, xs[i], fits);
         table[2 * place] := xs[i];
         table[2 * place + 1] := table[2 * place + 1] + 1;
     }

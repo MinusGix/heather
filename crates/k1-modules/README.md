@@ -69,7 +69,8 @@ those changes which test runs, but both answer the same question.
 
 Operators, `0` and `1`, `-x`, `x⁻¹`, `xs[i]`, `x ^ n`, `for` and `U.get(u)` follow
 the same rule, also when two classes give them, or a class and a function such as
-`fn Matrix::mul as *`. Only a `designation` doesn't: it
+`fn Matrix::mul as *`. `xs ++ ys` is for the type of what it joins, so lists and texts both
+have it, and a type of your own gets it with `fn append as ++(a, b: T) → T`. Only a `designation` doesn't: it
 goes before all instances, [wherever it is from](../../issues/x86-import-changes-number-operators.md).
 The rule is in `crates/elab-v2-arena/src/instance.rs`, and for operators in `declared.rs`.
 

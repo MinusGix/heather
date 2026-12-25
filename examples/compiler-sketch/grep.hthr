@@ -15,7 +15,7 @@ fn any_bytes() → Regex { Regex::Star(Regex::Range(0, 255)) }
 
 fn anywhere(r: Regex) → Regex { Regex::Seq(any_bytes(), Regex::Seq(r, any_bytes())) }
 
-fn grep(r: Regex, text: Text) → List<Text> { filter(text.lines(), λ line => anywhere(r).matches(codes(line))) }
+fn grep(r: Regex, text: Text) → List<Text> { text.lines().filter(λ line => anywhere(r).matches(codes(line))) }
 
 // The pattern is somewhere in the line.
 fn Within(r: Regex, line: Text) → Sort { ∃ before, found, after: List<ℕ>, codes(line) = before ++ (found ++ after) ∧ r.Denotes(found) }

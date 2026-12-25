@@ -48,7 +48,7 @@ namespace Places {
             }
         }
 
-        theorem listed_after(xs, ys: List<Nat>, i: Nat): Listed(ys, i) → Listed(append(xs, ys), i) {
+        theorem listed_after(xs, ys: List<Nat>, i: Nat): Listed(ys, i) → Listed(xs ++ ys, i) {
             match xs {
                 Nil => |h| h,
                 Cons(_, _) with (ih) => |h| Inr(ih(h))
@@ -102,11 +102,11 @@ namespace Places {
                 Succ(m) with (ih) => |js| {
                     let go: (xs: List<Nat>) → not_yet(js, holders_all(k, t, js)) == xs → Closed(k, t, js, match xs {
                         Nil => js,
-                        Cons(x, xs) => reaching(k, t, m)(append(Cons(x, xs), js))
+                        Cons(x, xs) => reaching(k, t, m)(Cons(x, xs) ++ js)
                     }) = |xs| match xs {
                         Nil => |e| Closed::mk(|_, _, h| h, |j, i, low, h, no| no_new(js, _, i)(e, holder_all(k, t, i, low, js, j, no)(h))),
                         Cons(x, xs) => |_| {
-                            let C = ih(append(Cons(x, xs), js));
+                            let C = ih(Cons(x, xs) ++ js);
                             Closed::mk(|i, low, h| C.has_(i, low, listed_after(Cons(x, xs), js, i)(h)), C.closed)
                         }
                     };

@@ -21,6 +21,7 @@ import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
 
 namespace Stack {
     fn stackBits(r: Regs) → Nat { if Regs::in64BitMode(r) { 64 } else if Segment::big(r.ss) { 32 } else { 16 } }

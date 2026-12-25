@@ -22,9 +22,9 @@ namespace Native {
     // stays true, since no operation makes a buffer longer.
     fn small(t: Ty) → Val(t) → Sort {
         match t {
-            buffer(_) => |xs| len(xs) < pow(2, 64),
+            buffer(_) => |xs| xs.len() < pow(2, 64),
             owning(k) => match k {
-                block(_) => |xs| len(xs) < pow(2, 64),
+                block(_) => |xs| xs.len() < pow(2, 64),
                 _ => |_| Unit
             },
             _ => |_| Unit
@@ -220,7 +220,7 @@ namespace Native {
     }
 
     // A buffer that Linux filled is as long as before.
-    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → if_answered(small_left(LinuxCall::ways(LinuxCall::receive)), LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.fst)), h.snd.fst), ()))) }
+    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → if_answered(small_left(LinuxCall::ways(LinuxCall::receive)), LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, v.snd.fst.len()), h.snd.fst), ()))) }
 
     // Asked or not, the buffer is as long as before. The bytes go into a part that it has.
     theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → if_answered(small_left(LinuxCall::ways(LinuxCall::fetch)), LinuxCall::does(LinuxCall::fetch)(v)) {

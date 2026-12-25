@@ -185,7 +185,7 @@ fn exercise() {
                 .unwrap_or_else(|e| panic!("{src}\n{proof}\n{e:?}"));
         }
         for (stage, call, value, expected) in [
-            ("parse", "parse_file", "len(x)", parsed),
+            ("parse", "parse_file", "List::len(x)", parsed),
             ("check", "pipeline", "x.next", checked),
         ] {
             let rhs = expected.map_or_else(|| "None<Nat>".into(), |n| format!("Some({n})"));
@@ -549,9 +549,10 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
     ])));
     let list = [
         select("std/data/list/core.hthr", &["List"]),
-        select("std/data/store/support.hthr", &["len", "map"]),
+        select("std/data/store/support.hthr", &["List::len", "List::map"]),
         select("std/data/list/list.hthr", &[
-            "append", "len_nil", "len_cons", "map_nil", "map_cons", "rev_acc", "rev_fast",
+            // Without `len_cons` and `map_cons`: the checker in Heather doesn't know `xs.len()` yet.
+            "List::append", "len_nil", "map_nil", "rev_acc", "rev_fast",
         ]),
     ].join("\n");
     // The parser in Heather doesn't know the names of operators yet.

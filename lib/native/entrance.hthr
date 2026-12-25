@@ -159,7 +159,7 @@ namespace Native {
 
     // # What a call does
     // The memory with these words from `start` on.
-    fn Space::holding(s: Space, start: u64, xs: List<u64>) → Space { Space { words: put_window(s.words, start.toNat(), xs), linux: s.linux } }
+    fn Space::holding(s: Space, start: u64, xs: List<u64>) → Space { Space { words: s.words.put_window(start.toNat(), xs), linux: s.linux } }
 
     // The results as the caller gets them.
     fn values_out(s: Space, start: u64, us: List<Ty>) → Vals(us) → Vals(way_out(us)) {
@@ -195,7 +195,7 @@ namespace Native {
         match us {
             Nil => |_| Unit,
             Cons(u, _) with (rest) => match u {
-                buffer(_) => |v| Pair<len(v.fst) == n, rest(v.snd)>,
+                buffer(_) => |v| Pair<v.fst.len() == n, rest(v.snd)>,
                 _ => |v| rest(v.snd)
             }
         }

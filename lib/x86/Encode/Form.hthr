@@ -25,6 +25,7 @@ import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
 import x86::Syntax::Operand;
+import x86::Init::Basic::{ List::map };
 
 record Form {
     opcode: Nat,
@@ -217,7 +218,7 @@ namespace Form {
     // full width (2).
     fn bytes(least: Nat, d: Dialect, f: Form) → Option<List<Byte>> {
         Option::bind(operandBytes(least, d, f), |operands| {
-            let all = append(append(Prefixes::headBytes(head(d, f)), operands), f.operands.imm);
+            let all = (Prefixes::headBytes(head(d, f)) ++ operands) ++ f.operands.imm;
             {
                 let recorded = BitVec::append(Bits::zext(3, head(d, f).opcode), List::headD(operands, bv(0, 8)));
                 if valid(d, f) && Option::all(|x| beq(x, recorded), f.operands.recorded) && ble(List::length(all), Head::maxLength) { Some(all) } else { None }
@@ -230,11 +231,11 @@ namespace Form {
     fn map4(code: Nat, conditions: List<When>, parts: List<Operands>) → List<Form> { [Form(opcode = code, variant = Variant(encoding = Encoding::evex, conditions = Cons(When::lengthIn([Length::v128]), conditions), tuple = TupleType::unscaled), operands = Operands::join(parts))] }
 
     // A legacy opcode and its twin in map 4, with the same conditions.
-    fn withApx(code, moved: Nat, conditions: List<When>, parts: List<Operands>) → List<Form> { append(op(code, conditions, parts), map4(moved, conditions, parts)) }
+    fn withApx(code, moved: Nat, conditions: List<When>, parts: List<Operands>) → List<Form> { op(code, conditions, parts) ++ map4(moved, conditions, parts) }
 
     fn promoted(code: Nat, conditions: List<When>) → List<Operands> → List<Form> { map4(code, Cons(When::noRep, Cons(When::has(Feature::apxNciNddNf), conditions))) }
 
-    fn vectorIf(conditions: List<When>, p: MandatoryPrefix, code: Nat, encodings: List<Encodings>, parts: List<Operands>) → List<Form> { List::map(|v: Variant| Form(opcode = code, variant = v with { conditions = append(conditions, v.conditions) }, operands = Operands::join(parts)), List::flatMap(|e| e(p), encodings)) }
+    fn vectorIf(conditions: List<When>, p: MandatoryPrefix, code: Nat, encodings: List<Encodings>, parts: List<Operands>) → List<Form> { List::map(|v: Variant| Form(opcode = code, variant = v with { conditions = conditions ++ v.conditions }, operands = Operands::join(parts)), List::flatMap(|e| e(p), encodings)) }
 
     fn vector → MandatoryPrefix → Nat → List<Encodings> → List<Operands> → List<Form> { vectorIf(Nil) }
 

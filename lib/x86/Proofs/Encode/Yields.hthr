@@ -39,6 +39,7 @@ import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Encode::Field::{ Field::encoding };
 import x86::Init::Basic::{ Option::map };
+import x86::Std::List::{ List::drop, List::filter };
 
 // A head that was read, the variant it selected, and the next byte.
 record Seen {
@@ -487,7 +488,7 @@ namespace Granted {
 
 namespace Yields {
     // By hand.
-    theorem forall_append<α>({ P: α → Sort }, xs, ys: List<α>, f: (x: α) → Member<_>(x, xs) → P(x), g: (x: α) → Member<_>(x, ys) → P(x), x: α, m: Member<_>(x, append(xs, ys))): P(x) {
+    theorem forall_append<α>({ P: α → Sort }, xs, ys: List<α>, f: (x: α) → Member<_>(x, xs) → P(x), g: (x: α) → Member<_>(x, ys) → P(x), x: α, m: Member<_>(x, xs ++ ys)): P(x) {
         match Members::apart(xs, ys, m) {
             inl(k) => f(x, k),
             inr(k) => g(x, k)
@@ -632,7 +633,7 @@ namespace Ok {
         Path::then(Path::along(|o: Option<RmField>| Option::any(|r| RmField::isMemory(r), o), e), m)
     }
 
-    theorem merge_room(p, q, n, k: Nat, a, b: List<Byte>, x: Le(p + List::length(a), n), y: Le(q + List::length(b), k)): Le((p + q) + List::length(append(a, b)), n + k) {
+    theorem merge_room(p, q, n, k: Nat, a, b: List<Byte>, x: Le(p + List::length(a), n), y: Le(q + List::length(b), k)): Le((p + q) + List::length(a ++ b), n + k) {
         by ground(x, y, Feed::length_append(a, b))
     }
 

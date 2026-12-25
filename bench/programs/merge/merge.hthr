@@ -3,19 +3,19 @@ import std::word;
 import std::data::list::buffer;
 
 // What is left of `xs`, from place `i` on. `j` words of the other list are out already.
-fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: len(xs) + len(ys) <= k, small: Fits<u64>(k)) → Unit {
+fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: xs.len() + ys.len() <= k, small: Fits<u64>(k)) → Unit {
     let mut i = i;
-    while i.toNat() < len(xs) && j.toNat() <= len(ys) {
+    while i.toNat() < xs.len() && j.toNat() <= ys.len() {
         out[i + j] := xs[i];
         i := i + 1;
     }
 }
 
-fn merge(to, xs, ys: List<u32>, room: len(xs) + len(ys) <= len(to), small: Fits<u64>(len(to))) → List<u32> {
+fn merge(to, xs, ys: List<u32>, room: xs.len() + ys.len() <= to.len(), small: Fits<u64>(to.len())) → List<u32> {
     let mut out = Buffer::mk(to, room);
     let mut i: u64 = 0;
     let mut j: u64 = 0;
-    while i.toNat() < len(xs) && j.toNat() < len(ys) {
+    while i.toNat() < xs.len() && j.toNat() < ys.len() {
         if xs[i] <= ys[j] {
             out[i + j] := xs[i];
             i := i + 1;
@@ -24,7 +24,7 @@ fn merge(to, xs, ys: List<u32>, room: len(xs) + len(ys) <= len(to), small: Fits<
             j := j + 1;
         }
     }
-    copy_rest(len(xs) + len(ys), &mut out, xs, ys, i, j, by omega, by omega);
-    copy_rest(len(xs) + len(ys), &mut out, ys, xs, j, i, by omega, by omega);
+    copy_rest(xs.len() + ys.len(), &mut out, xs, ys, i, j, by omega, by omega);
+    copy_rest(xs.len() + ys.len(), &mut out, ys, xs, j, i, by omega, by omega);
     out.items
 }

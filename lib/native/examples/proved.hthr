@@ -12,7 +12,7 @@ fn low_byte(x: u64, h: x < 256) → u64 { x & 255 }
 fn low_byte::native → Native(low_byte) { by read }
 
 // The write at `i` doesn't touch place `j`, so what was read there before is still right.
-fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= len(xs), apart: i < j, fits: j < n) → Pair<u64, List<u64>> {
+fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= xs.len(), apart: i < j, fits: j < n) → Pair<u64, List<u64>> {
     let mut ys = Buffer::mk(xs, room);
     let before = ys[j];
     ys[i] := 1;
@@ -22,7 +22,7 @@ fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= len(xs), apart: i < j, f
 fn kept::native → Native(kept) { by read }
 
 // Work moves out of a loop only where it is allowed before it. The source proves that here.
-fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs), h: ¬(b == 0)) → u64 {
+fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= xs.len(), h: ¬(b == 0)) → u64 {
     let mut s: u64 = 0;
     for i in n {
         s := s * 31 + (xs[i] ⊕ BitVec::udiv(a, b)) * (xs[i] + i);
@@ -34,9 +34,9 @@ fn scaled_down::native → Native(scaled_down) { by read }
 
 // A test that a function makes for others isn't needed where the answer is proved.
 // `two` is said when the code asks for the length, and not before.
-fn first_or(xs: List<u64>, d: u64) → u64 { if some: 0 < len(xs) { xs[0] } else { d } }
+fn first_or(xs: List<u64>, d: u64) → u64 { if some: 0 < xs.len() { xs[0] } else { d } }
 
-fn first_of_two(xs: List<u64>, two: 2 <= len(xs)) → u64 { first_or(xs, 7) }
+fn first_of_two(xs: List<u64>, two: 2 <= xs.len()) → u64 { first_or(xs, 7) }
 
 fn first_of_two::native → Native(first_of_two) { by read }
 
@@ -68,10 +68,10 @@ fn free_bit::native → Native(free_bit) { by read }
 // Nothing is said that is plain without it. `fits` is always so, since no buffer is longer. And
 // a loop with a sum in its test has proofs like `i == i` in it, one for each word. With a fact in
 // the test, the optimizer wouldn't make a jump for each part of it.
-fn four_at_once(xs: List<u32>, fits: Fits<u64>(len(xs))) → u32 {
+fn four_at_once(xs: List<u32>, fits: Fits<u64>(xs.len())) → u32 {
     let mut t = 0;
     let mut i: u64 = 0;
-    while i.toNat() + 4 <= len(xs) {
+    while i.toNat() + 4 <= xs.len() {
         t := t + xs[i];
         i := i + 4;
     }

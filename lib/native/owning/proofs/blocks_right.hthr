@@ -74,7 +74,7 @@ namespace Native {
             theorem find_first<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: Nat, wide: Width, slots: List<Option<BitVec(bits(wide))>>, is: Table::get(vals, v) == Some(Value::mk(block_ty(wide), slots)), xs, ns: List<Nat>, ok_: find_all(now, Cons(v, xs)) == Found::ok(ns)): Found_first(wide, now, t, was, given, s.who, s.bs, v, xs, ns, slots) {
                 let f = both_ok(find_one(now, v), find_all(now, xs), ns, ok_);
                 let b = find_block(wide, slots, now.places(v))(Refl(), s.values(v, _, is), f.witness, f.proof.proof.fst.fst);
-                Found_first::mk(f.proof.witness, f.proof.proof.fst.snd, b.start, b.size, f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| append(a, f.proof.witness), b.is_)), b.placed, b.here)
+                Found_first::mk(f.proof.witness, f.proof.proof.fst.snd, b.start, b.size, f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| a ++ f.proof.witness, b.is_)), b.placed, b.here)
             }
 
             // One that is no block.
@@ -89,7 +89,7 @@ namespace Native {
             theorem find_next<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: Nat, x: Value, is: Table::get(vals, v) == Some(x), plain: is_block(x.ty) == false, xs, ns: List<Nat>, ok_: find_all(now, Cons(v, xs)) == Found::ok(ns)): Found_next(now, t, x, xs, ns) {
                 let f = both_ok(find_one(now, v), find_all(now, xs), ns, ok_);
                 let p = find_plain(plain, now.places(v))(s.values(v, x, is), f.witness, f.proof.proof.fst.fst);
-                Found_next::mk(p.witness, f.proof.witness, f.proof.proof.fst.snd, f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| append(a, f.proof.witness), p.proof.fst)), p.proof.snd)
+                Found_next::mk(p.witness, f.proof.witness, f.proof.proof.fst.snd, f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| a ++ f.proof.witness, p.proof.fst)), p.proof.snd)
             }
 
             // # Reading
@@ -134,7 +134,7 @@ namespace Native {
                     let now1 = at_value(ts.size, now);
                     let s1 = at_step(s, ts.size);
                     let slots = Native::look(e, xs.fst);
-                    let x: u64 = BitVec::ofNat(len(slots));
+                    let x: u64 = BitVec::ofNat(slots.len());
                     let can = if_done(is);
                     let f = with_found_ok(_, _, d, can.snd);
                     let first = find_first(s1, xs.fst.n, wide, slots, look_held(e, xs.fst), _, f.ns, f.found);
@@ -171,7 +171,7 @@ namespace Native {
                     have ns: f.ns == Cons(first.start, Cons(first.size, Cons(second.n, Cons(third.n, third.rest)))) = first.is_.trans(mapped(|r: List<Nat>| Cons(first.start, Cons(first.size, r)), second.is_.trans(mapped(|r: List<Nat>| Cons(second.n, r), third.is_))));
                     let gone = on1.gone(v, one_here(v));
                     let on = place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls);
-                    let next = |n: Nat, ns: List<Nat>| now_with(h.after, h.after.size + len(C.moving), Outline::from_on(h.after.size, len(C.moving)), Cons(n, h.after.ours), put_at(h.after.places, n, Where::block(Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1), wide)));
+                    let next = |n: Nat, ns: List<Nat>| now_with(h.after, h.after.size + C.moving.len(), Outline::from_on(h.after.size, C.moving.len()), Cons(n, h.after.ours), put_at(h.after.places, n, Where::block(Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1), wide)));
                     let went1 = carry(|ns: List<Nat>| on(next(ts.size, ns)) == Out::ok(c.inner), _, _, ns, c.went);
                     let went = carry(|n: Nat| on(next(n, [first.start, first.size])) == Out::ok(c.inner), _, _, (env_size(e)).symm, went1);
                     let own = ours_is(s1, v, wide, slots, look_held(e, xs.fst), gone.snd, first.start, first.size, wide, first.placed);
@@ -181,7 +181,7 @@ namespace Native {
                     };
                     let run = write_ends(C, D, A.K, wide, can.fst, s1, h.after, v, others, on1.things, on1.lent, |u, mine| ours_before(on1, u, mine), on1.size, on1.heap, |y, has_| lost_ours(s1, v, first.start, first.size, wide, first.placed, gone.snd, h.after, (mapped(|p: Nat → Where| p(v), on1.places)).trans(first.placed), gone.fst, mapped(|xs: List<Nat>| Places::has(xs, v), on1.lent), y, has_),
                         first.start, first.size, second.n, third.n, slots, own, i, x, second.there, third.there, fine, |u, m2, g, s2, stayed| after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, |_, no| false_elim(no), next(e.vals.size, [first.start, first.size]), c.inner, went, u, m2, g, s2, stayed));
-                    let code_of = |heap, ns: List<Nat>| call_then(write_routine(C, wide), append(Outline::from_on(0, len(C.steady)), append(heap, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(2), Places::at_or(ns, 0)(3)])), C.moving, c.inner);
+                    let code_of = |heap, ns: List<Nat>| call_then(write_routine(C, wide), Outline::from_on(0, C.steady.len()) ++ heap ++ [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(2), Places::at_or(ns, 0)(3)], C.moving, c.inner);
                     let code = (mapped(|heap: List<Nat>| code_of(heap, [first.start, first.size, second.n, third.n]), on1.heap)).symm.trans((mapped(|ns: List<Nat>| code_of(h.after.heap, ns), ns)).symm.trans(c.is_));
                     let q = Code::set(outs, ts, o, xs, rest);
                     carry(|d: Raw| Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, code, ends_as(run, loop_from_value(ts.size, fits)))

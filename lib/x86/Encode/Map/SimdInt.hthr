@@ -323,7 +323,7 @@ namespace SimdInt {
     // VDBPSADBW
     fn slidingSum(x: List<Operands>, y: SlidingSumOp) → List<Form> {
         match y {
-            mpsadbw => append(Form::vector(MandatoryPrefix::p66, 0x0F3A42, [Line::sinceSse41], x), Form::vector(MandatoryPrefix::pF3, 0x0F3A42, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::fullMem)], x)),
+            mpsadbw => Form::vector(MandatoryPrefix::p66, 0x0F3A42, [Line::sinceSse41], x) ++ Form::vector(MandatoryPrefix::pF3, 0x0F3A42, [Line::evexWhen(When::avx10v2, WBit::w0, TupleType::fullMem)], x),
             vdbpsadbw => Form::vector(MandatoryPrefix::p66, 0x0F3A42, [Line::evex([Feature::avx512bw], WBit::w0, TupleType::fullMem)], x)
         }
     }

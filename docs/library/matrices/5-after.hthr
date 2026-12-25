@@ -11,7 +11,7 @@
 
 // # What has to move first
 //
-// These belong into lib/std/data/list. Today they are `len(xs)`, `nth(xs, i)`, `map(xs, f)` and `range(n)`, without a
+// These belong into lib/std/data/list. Today they are `xs.len()`, `xs.get(i)`, `xs.map(f)` and `n.range()`, without a
 // namespace.
 export import std::algebra::ring::sums;
 export import std::algebra::ring::naturals;
@@ -22,12 +22,12 @@ export import std::num;
 export import std::tactic::ground;
 
 namespace List<A> {
-    fn len(xs: List<A>) → ℕ { std::data::store::support::len(xs) }
+    fn len(xs: List<A>) → ℕ { std::data::store::support::List::len(xs) }
 
     // The item at `i`, or `None` if the list is shorter. `xs[i]` is the item itself, and asks for a proof of `i < xs.len()`.
-    fn get(xs: List<A>, i: ℕ) → Option<A> { nth(xs, i) }
+    fn get(xs: List<A>, i: ℕ) → Option<A> { std::data::store::support::List::get(xs, i) }
 
-    fn map<B>(xs: List<A>, f: A → B) → List<B> { std::data::store::support::map(xs, f) }
+    fn map<B>(xs: List<A>, f: A → B) → List<B> { std::data::store::support::List::map(xs, f) }
 }
 
 // The numbers below `n`, from 0 on.

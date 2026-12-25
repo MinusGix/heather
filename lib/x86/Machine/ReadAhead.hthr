@@ -24,6 +24,8 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Std::Nat;
 import x86::Std::Option;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop, List::filter, List::foldl, List::take, List::zip };
 
 // Bytes read before the request for them.
 record EarlyRead {
@@ -81,7 +83,7 @@ namespace Bytes {
 
 namespace Mmu {
     // Where bytes at `la` may be read.
-    fn sources(m: Mmu, isRam: PAddr → Bool, r: Paging, la: Bits(64)) → List<Pair<Option<WalkPair>, PAddr>> { append(List::map(|x| (Some(x.fst), x.snd), Mmu::targets(isRam, r, m, la)), if r.inGuest && isRam(Bits::toNat(la)) { [(None, Bits::toNat(la))] } else { Nil }) }
+    fn sources(m: Mmu, isRam: PAddr → Bool, r: Paging, la: Bits(64)) → List<Pair<Option<WalkPair>, PAddr>> { List::map(|x| (Some(x.fst), x.snd), Mmu::targets(isRam, r, m, la)) ++ (if r.inGuest && isRam(Bits::toNat(la)) { [(None, Bits::toNat(la))] } else { Nil }) }
 }
 
 namespace ReadAhead {
@@ -151,12 +153,12 @@ namespace ReadAhead {
     fn pop(x: ReadAhead) → ReadAhead { x with { reads = List::drop(1, x.reads) } }
 
     // Add a read, which misses the newest `missed` marks.
-    fn push(x: ReadAhead, y: EarlyRead, missed: Nat) → ReadAhead { x with { reads = append(x.reads, [y with { bytes = Bytes::unmark(y.bytes, List::take(missed, x.marked)) }]) } }
+    fn push(x: ReadAhead, y: EarlyRead, missed: Nat) → ReadAhead { x with { reads = x.reads ++ [y with { bytes = Bytes::unmark(y.bytes, List::take(missed, x.marked)) }] } }
 
     // Note the flags that a walk sets.
     fn note(x: ReadAhead, y: MemEvent) → ReadAhead {
         match y {
-            walkUpdate(changes) => x with { marked = append(List::filter(|y| bne(y.new, y.old), changes), x.marked) },
+            walkUpdate(changes) => x with { marked = List::filter(|y| bne(y.new, y.old), changes) ++ x.marked },
             _ => x
         }
     }

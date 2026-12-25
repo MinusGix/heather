@@ -2,7 +2,7 @@
 import std::word;
 import std::data::list::buffer;
 
-fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u8> {
+fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len()) → List<u8> {
     let mut out = Buffer::mk(to, room);
     for i in n {
         out[i] := from[i];
@@ -11,10 +11,10 @@ fn copy_bytes(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.to
 }
 
 // The first `n` bytes come from `from`, and the rest stay as they were.
-theorem copy_bytes_copies(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from), k: Nat): let out = copy_bytes(to, from, n, room, fits); (k < n.toNat() → nth(out, k) == nth(from, k)) ∧ (n.toNat() <= k → nth(out, k) == nth(to, k)) {
+theorem copy_bytes_copies(to, from: List<u8>, n: u64, room: n.toNat() <= to.len(), fits: n.toNat() <= from.len(), k: Nat): let out = copy_bytes(to, from, n, room, fits); (k < n.toNat() → out.get(k) == from.get(k)) ∧ (n.toNat() <= k → out.get(k) == to.get(k)) {
     apply Loop::repeat_rule(copy_bytes::loop(to, from, n, room, fits), Refl(),
-        λ s => s.fst <= n ∧ (k < s.fst.toNat() → nth(s.snd.items, k) == nth(from, k)) ∧ (s.fst.toNat() <= k → nth(s.snd.items, k) == nth(to, k)),
-        λ out => (k < n.toNat() → nth(out.items, k) == nth(from, k)) ∧ (n.toNat() <= k → nth(out.items, k) == nth(to, k)),
+        λ s => s.fst <= n ∧ (k < s.fst.toNat() → s.snd.items.get(k) == from.get(k)) ∧ (s.fst.toNat() <= k → s.snd.items.get(k) == to.get(k)),
+        λ out => (k < n.toNat() → out.items.get(k) == from.get(k)) ∧ (n.toNat() <= k → out.items.get(k) == to.get(k)),
         s = (0, Buffer::mk(to, room)), start = ⟨by omega, λ h => false_elim(below_zero(k, h)), λ h => Refl()⟩);
     ?keeps := λ s more before => {
         have less: s.fst < n := more;

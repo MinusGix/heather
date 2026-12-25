@@ -16,12 +16,12 @@ theorem copy_readable<M>(data: ByteReadAccess<M>, spans: Spans, h: Heap, m: M, s
 
 // An injected heap already supplies a concrete byte at every plain,
 // defined source offset. Only pointer bytes and undefined gaps remain.
-theorem Injected::copy_plain<M>(data: ByteReadAccess<M>, spans: Spans, heap: Heap, m: M, inj: Injected<M>(data, spans, heap, m), b, j: Nat, inside: j < len(Heap::bytes(heap, b)), uncovered: covered(heap.shadow, b, j) == false, defined: Heap::undefined(heap, b, j) == false): BytePresent(data, m, Spans::byte(spans, b, j)) {
+theorem Injected::copy_plain<M>(data: ByteReadAccess<M>, spans: Spans, heap: Heap, m: M, inj: Injected<M>(data, spans, heap, m), b, j: Nat, inside: j < Heap::bytes(heap, b).len(), uncovered: covered(heap.shadow, b, j) == false, defined: Heap::undefined(heap, b, j) == false): BytePresent(data, m, Spans::byte(spans, b, j)) {
     let byte := nth_present(Heap::bytes(heap, b), j, inside);
     ⟨byte.witness, inj.bytes(b, j, inside, uncovered, defined).trans(byte.proof)⟩
 }
 
-theorem Injected::readable<M>(data: ByteReadAccess<M>, spans: Spans, h: Heap, m: M, src: Loc, n: Nat, inj: Injected<M>(data, spans, h, m), fits: src.offset + n <= len(Heap::bytes(h, src.block)), gaps: CopyGaps(data, spans, h, m, src, n), refs: (t: Nat) → t < n → covered(h.shadow, src.block, src.offset + t) == true → BytePresent(data, m, Spans::byte(spans, src.block, src.offset + t))): CopyReadable(data, spans, m, src, n) { copy_readable(data, spans, h, m, src, n, gaps, refs, λ t short => Injected::copy_plain(data, spans, h, m, inj, src.block, src.offset + t, span_offset_bound(src.offset, t, n, len(Heap::bytes(h, src.block)), short, fits))) }
+theorem Injected::readable<M>(data: ByteReadAccess<M>, spans: Spans, h: Heap, m: M, src: Loc, n: Nat, inj: Injected<M>(data, spans, h, m), fits: src.offset + n <= Heap::bytes(h, src.block).len(), gaps: CopyGaps(data, spans, h, m, src, n), refs: (t: Nat) → t < n → covered(h.shadow, src.block, src.offset + t) == true → BytePresent(data, m, Spans::byte(spans, src.block, src.offset + t))): CopyReadable(data, spans, m, src, n) { copy_readable(data, spans, h, m, src, n, gaps, refs, λ t short => Injected::copy_plain(data, spans, h, m, inj, src.block, src.offset + t, span_offset_bound(src.offset, t, n, Heap::bytes(h, src.block).len(), short, fits))) }
 
 theorem SpanCopy::readable<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: Nat, copy: SpanCopy<M>(data, spans, before, after, dst, src, n), reads: CopyReadable(data, spans, before, src, n)): CopyReadable(data, spans, after, dst, n) {
     λ t short => {

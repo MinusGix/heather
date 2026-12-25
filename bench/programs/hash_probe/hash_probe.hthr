@@ -5,7 +5,7 @@ import std::word;
 
 fn mixed(key: u64) → u64 { (key * 0x9e3779b97f4a7c15) >> 32 }
 
-fn hash_probe(keys: List<u64>, mask, key: u64, fits: mask.toNat() < len(keys)) → u64 {
+fn hash_probe(keys: List<u64>, mask, key: u64, fits: mask.toNat() < keys.len()) → u64 {
     let mut i = mixed(key) & mask;
     let mut tried = 0;
     while tried < mask && keys[i & mask] != key && keys[i & mask] != 0 {

@@ -188,7 +188,7 @@ namespace Native {
         // SSE2 has the instructions, and each step takes what is there.
         struct CanDo(takes: Nat, ts: List<Step>) {
             ok: recipe_ok(takes, ts)(0) = true,
-            some: 0 < len(ts)
+            some: 0 < ts.len()
         }
 
         // ## Shifts
@@ -220,7 +220,7 @@ namespace Native {
 
         fn Shifts(k: Shift, c: Nat, w: Width, ts: List<Step>) → Sort { Pair<CanDo(1, ts), LanesDo(ts, bits(w), λ u => shifted(k, u(0), c))> }
 
-        theorem byte_shift_right(k: Shift, c: Nat, can_: recipe_ok(1, shift_bytes(k, c))(0) = true, some: 0 < len(shift_bytes(k, c)), all: all_in_parts(2 * 8, shift_bytes(k, c)) = true, h: ByteShift(k, c)): Shifts(k, c, Width::w8, shift_bytes(k, c)) {
+        theorem byte_shift_right(k: Shift, c: Nat, can_: recipe_ok(1, shift_bytes(k, c))(0) = true, some: 0 < shift_bytes(k, c).len(), all: all_in_parts(2 * 8, shift_bytes(k, c)) = true, h: ByteShift(k, c)): Shifts(k, c, Width::w8, shift_bytes(k, c)) {
             (CanDo::mk(can_, some), by_halves(8, 1, _, Refl(), can_, all, _, λ u v e => cong_fn(λ(x: Bits(8)) => shifted(k, x, c), e(0)), λ u j small => match j {
                 Zero => (h(u)).fst,
                 Succ(j) => match j {

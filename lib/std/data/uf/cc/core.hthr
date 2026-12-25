@@ -74,11 +74,11 @@ fn cc_push_app<R>(s: IncrementalCC<R>, a, b: Nat) → Option<Pair<IncrementalCC<
     }
 }
 
-fn cc_move_rows(m: DataNatMap<List<Nat>>, loser, winner: Nat) → DataNatMap<List<Nat>> { nat_map_set(nat_map_set(m, loser, Nil), winner, append(cc_row(m, loser), cc_row(m, winner))) }
+fn cc_move_rows(m: DataNatMap<List<Nat>>, loser, winner: Nat) → DataNatMap<List<Nat>> { nat_map_set(nat_map_set(m, loser, Nil), winner, cc_row(m, loser) ++ cc_row(m, winner)) }
 
-fn cc_move_index(w: CCApart, loser, winner: Nat) → CCApart { CCApart::mk(cc_move_rows(w.rows, loser, winner), append(cc_row(w.rows, loser), w.pending)) }
+fn cc_move_index(w: CCApart, loser, winner: Nat) → CCApart { CCApart::mk(cc_move_rows(w.rows, loser, winner), cc_row(w.rows, loser) ++ w.pending) }
 
-fn cc_moved(t: CCTables, loser, winner: Nat) → CCTables { CCTables::mk(t.apps, cc_move_rows(t.uses, loser, winner), t.signatures, append(cc_row(t.uses, loser), t.pending), cc_move_index(t.apart, loser, winner)) }
+fn cc_moved(t: CCTables, loser, winner: Nat) → CCTables { CCTables::mk(t.apps, cc_move_rows(t.uses, loser, winner), t.signatures, cc_row(t.uses, loser) ++ t.pending, cc_move_index(t.apart, loser, winner)) }
 
 // A successful union redirects the losing representative's use lists.
 fn cc_after_union<R>(s: IncrementalCC<R>, a, b: Nat, g: BacktrackUnionFind<R>) → IncrementalCC<R> {
@@ -95,7 +95,7 @@ fn cc_join<R>(s: IncrementalCC<R>, a, b: Nat, reason: R) → IncrementalCC<R> {
     let v := s.forest.current;
     let g := uf_union(v.forest, a, b);
     let tree := UfBridge(buf_proof(v, a), UfEdge::mk(a, b, reason), buf_proof(v, b));
-    let trees := update(v.trees, uf_find(g, a), |old: ProofTree<R>| tree);
+    let trees := v.trees.update(uf_find(g, a), |old: ProofTree<R>| tree);
     cc_after_union(s, a, b, BacktrackUnionFind::mk(UfImage::mk(g, trees), s.forest.saved))
 }
 

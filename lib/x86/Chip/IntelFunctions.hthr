@@ -15,6 +15,8 @@ import x86::Init::Basic;
 import x86::State::Mxcsr;
 import x86::Std::List;
 import x86::Std::Nat;
+import x86::Init::Basic::{ List::map };
+import x86::Std::List::{ List::drop };
 
 namespace Ratio {
     fn long(x: Ratio) → Ratio { Ratio::round(RoundMode::towardZero, 67, x) }
