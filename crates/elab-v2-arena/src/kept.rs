@@ -69,6 +69,8 @@ pub(super) struct Found {
     /// stays. Each proves what it uses, and what the one before it `asked` for.
     searching: bool,
     asked: Vec<Claim>,
+    /// What a round didn't keep in the first round of guesses. It isn't guessed again.
+    wrong: Vec<Claim>,
     proved: Vec<Claim>,
     /// What the proofs of this try used, which claims each claim needs to be
     /// kept, and which a round doesn't keep.
@@ -124,8 +126,8 @@ impl Module {
         let around: Vec<_> = noted.iter().filter(|i| i.span.start < span.start || span.end < i.span.end).cloned().collect();
         let mut shown = noted;
         for farther in [false, true] {
-            let near = self.kept.get_mut().near.take();
-            *self.kept.get_mut() = Found { on: true, farther, searching: true, near, ..Found::default() };
+            let (near, wrong) = (self.kept.get_mut().near.take(), std::mem::take(&mut self.kept.get_mut().wrong));
+            *self.kept.get_mut() = Found { on: true, farther, searching: true, near, wrong, ..Found::default() };
             let mut over = false;
             for _ in 0..TRIES {
                 let found = self.kept.get_mut();
@@ -152,6 +154,7 @@ impl Module {
                             found.settled = true;
                             continue
                         }
+                        found.wrong.extend(&found.lost);
                         // The first error is solved if this one is after the loop, or about something else.
                         if behind || about { result = Err(e); }
                         if !behind && found.leave_out(false) { continue }
@@ -249,6 +252,7 @@ impl Found {
     /// nothing used. Whether to read the declaration again.
     fn leave_out(&mut self, whole: bool) -> bool {
         let before = self.loops.clone();
+        self.wrong.extend(&self.lost);
         self.used.retain(|x| !self.lost.contains(x));
         for (stmt, guesses) in &mut self.loops { guesses.retain(|&g| !self.lost.contains(&(*stmt, g))) }
         if !whole || self.settled { return self.loops != before }
@@ -409,6 +413,8 @@ impl Elab<'_, '_> {
             for &(_, other) in &claims { there |= self.a.alike(claim, other)? }
             if !there { claims.push((g, claim)) }
         }
+        // Only now, so that the same claim in another form isn't tried either.
+        claims.retain(|&(g, _)| !self.module.kept.borrow().wrong.contains(&(stmt, g)));
         self.ctx.truncate(outer);
         self.lets.truncate(lets);
         self.starts.truncate(starts);
@@ -601,9 +607,11 @@ impl Elab<'_, '_> {
                 }
                 found.needs.retain(|(a, b)| b.0 != k.stmt || !open.iter().any(|&i| *a == (k.stmt, k.guesses[i])));
             }
-            // Then the others, if they are few. So what comes after the loop knows which are true.
+            // What comes after the loop used something that isn't kept. So it has to know which of
+            // the others are, if they are few.
+            let missed = { let found = self.module.kept.borrow(); found.asked.iter().any(|x| x.0 == k.stmt && found.lost.contains(x)) };
             let more: Vec<_> = left.iter().copied().filter(|&i| !done[i]).collect();
-            if open.is_empty() && more.len() <= FEW { open = more; }
+            if open.is_empty() && missed && more.len() <= FEW { open = more; }
             if open.is_empty() {
                 self.nearly_kept(k)?;
                 let proved = left.into_iter().filter(|&i| done[i]).map(|i| (k.stmt, k.guesses[i]));
