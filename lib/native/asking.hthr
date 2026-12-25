@@ -75,8 +75,7 @@ namespace Native {
     theorem holds_times(
         k: ℕ, x: u64, m: ℕ,
         p: Holds_or_most(x, m),
-        some: leb(1, k) = true,
-        few: leb(Succ(k), pow(2, 64)) = true,
+        some: leb(1, k) = true, few: leb(Succ(k), pow(2, 64)) = true,
     ): Holds_or_most(times_places(k, x), k * m) {
         have some := le_of_leb(_, _, some);
         have few: k < pow(2, 64) := le_of_leb(_, _, few);
@@ -101,14 +100,15 @@ namespace Native {
                     by omega
                 }),
             }
-        } else { Inr(Refl()) }
+        } else {
+            Inr(Refl())
+        }
     }
 
     theorem holds_timed(
         k: ℕ, x: u64, m: ℕ,
         p: Holds_or_most(x, m),
-        some: leb(1, k) = true,
-        few: leb(Succ(k), pow(2, 64)) = true,
+        some: leb(1, k) = true, few: leb(Succ(k), pow(2, 64)) = true,
     ): Holds_or_most(times_places(k, x), m * k) {
         rw(mul_comm(m, k));
         holds_times(k, x, m, p, some, few)
@@ -120,7 +120,9 @@ namespace Native {
         q: Holds_or_most(y, n),
     ): Enough(first_places(x, y), second_places(x, y), m + n) {
         rw(first_places, second_places);
-        if large: x = most || y = most { Inr(by omega) } else {
+        if large: x = most || y = most {
+            Inr(by omega)
+        } else {
             match p {
                 Inl(p) => match q {
                     Inl(q) => Inl(by omega),
@@ -136,7 +138,9 @@ namespace Native {
 
     theorem enough_alone(x: u64, m: ℕ, p: Holds_or_most(x, m)): Enough(x, no_more_places(x), m) {
         rw(no_more_places);
-        if large: x = most { Inr(by omega) } else {
+        if large: x = most {
+            Inr(by omega)
+        } else {
             match p {
                 Inl(p) => Inl(by omega),
                 Inr(p) => false_elim(large(by omega)),
@@ -164,7 +168,10 @@ namespace Native {
     // **Code that computes `f`, or asks for more than a word can count.** `by read` makes it, as it makes `Native(f)`.
     fn Asking({ A: Sort }, f: A) → Sort(1) { AskingCode(A, f) }
 
-    theorem arrives({ A: Sort }, { f: A }, n: AskingCode(A, f), p: Program, h: LinkedAsking(A, f, n, p)): Implements(n.how)(f, λ v r => Arrives(p)(n.routine, v, r)) {
+    theorem arrives(
+        { A: Sort }, { f: A }, n: AskingCode(A, f), p: Program,
+        h: LinkedAsking(A, f, n, p),
+    ): Implements(n.how)(f, λ v r => Arrives(p)(n.routine, v, r)) {
         n.right(p, h.found, h.needs)
     }
 
@@ -186,7 +193,9 @@ namespace Native {
         }
     }
 
-    theorem since_none(w: Owning::InHeap::Outside, us: List<Ty>): no_things(us) = true → (v: Vals(us)) → Since_then(w, us)(v) {
+    theorem since_none(w: Owning::InHeap::Outside, us: List<Ty>):
+        no_things(us) = true → (v: Vals(us)) → Since_then(w, us)(v)
+    {
         match us {
             [] => λ _ _ => (),
             [u, .._] with (ih) => match u {
@@ -196,7 +205,9 @@ namespace Native {
         }
     }
 
-    theorem before_none(outs: Ways): gives_no_thing(outs) = true → (x: Left(outs)) → (w: Owning::InHeap::Outside) → Before(outs)(x)(w) {
+    theorem before_none(outs: Ways):
+        gives_no_thing(outs) = true → (x: Left(outs)) → (w: Owning::InHeap::Outside) → Before(outs)(x)(w)
+    {
         match outs {
             [] => λ _ _ _ => (),
             [us, ..rest] with (ih) => λ yes (x: Vals(us) ∨ Left(rest)) w => {
