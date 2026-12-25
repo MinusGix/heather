@@ -16,7 +16,7 @@ namespace Native {
             // Some of them work on a part of the memory, and are called through a second entrance. These have names of their own, and no
             // routine of the program may have one. The compiler doesn't make the last one: it asks Linux for more.
             fn entered → List<Native::Routine> {
-                [through(piece_take::native, [w, w]).outside(), through(piece_new::native, [w]).outside(), through(piece_give::native, [w, w, w]).outside(), asks_more.routine()]
+                [through(piece_take::native, changes_words(2)).outside(), through(piece_new::native, changes_words(1)).outside(), through(piece_give::native, changes_words(3)).outside(), asks_more.routine()]
             }
 
             // None of these names is one of a routine in the program.

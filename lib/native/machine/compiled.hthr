@@ -181,12 +181,12 @@ namespace Native {
     struct EntranceThere(own: Rights, base: Linear, o: Layout, parts: List<Part>, f: Routine, e: Entrance) {
         part: IsPart(parts, e.inside()),
         fine: e.fine(),
-        fits: Enters(o.conv(e.inside())),
+        regs: of_regs(o.conv(e.inside())),
         told: Told_right(e, o.sums(e.inside())),
         conv: o.conv(f) = o.conv(e.inside()),
         sums: o.sums(f) = entrance_summary(e),
         slots: o.slots(f) = o.slots(e.inside()),
-        there: Lines(own, after_bytes(base, o.start(f)), entrance_lines(e.item, jump_from(o.start(f), o.start(e.inside())))),
+        there: Lines(own, after_bytes(base, o.start(f)), entrance_lines(jump_from(o.start(f), o.start(e.inside())))),
     }
 
     // So is every routine of the program, and the code of the system calls that they make, and the
@@ -233,7 +233,7 @@ namespace Native {
             },
             λ f c found g in_ none not_call e is_ => {
                 let r := h.entrances(f, c, found, g, in_, none, not_call, e, is_);
-                EntranceThere::mk(r.part, r.fine, r.fits, r.told, r.conv, r.sums, r.slots, lines_more(own, q, _, _, r.there))
+                EntranceThere::mk(r.part, r.fine, r.regs, r.told, r.conv, r.sums, r.slots, lines_more(own, q, _, _, r.there))
             },
         )
     }
@@ -399,14 +399,15 @@ namespace Native {
                 let f := e.inside();
                 let t := there_(e, is_);
                 let found := t.part;
-                let r := through.witness;
-                let by_ := through.proof;
+                let starts := through.witness;
+                let r := through.proof.witness;
+                let by_ := through.proof.proof;
                 let low := λ(sound: Rights::Sound(own)) => {
                     let q := h.routines(f, found.witness, found.proof);
                     start_low(own, sound, base, _, _, _, q.code)
                 };
-                have goes: Goes(D, f.ways, Table::of_list(f.params), found.witness)(start(f.params, (vs.fst.run(e.item, vs.snd.fst, vs.snd.snd.fst), vs.snd.snd.snd)), r) :=
-                    eq_subst_r(λ(b: Option<Native::Code(f.ways, Table::of_list(f.params))>) => RunsOnce(D, f, b, (vs.fst.run(e.item, vs.snd.fst, vs.snd.snd.fst), vs.snd.snd.snd), r), found.proof, runs_next(p, depth)(f, _, r, by_.runs));
+                have goes: Goes(D, f.ways, Table::of_list(f.params), found.witness)(start(f.params, args_in(vs.fst, e.gets)(starts)), r) :=
+                    eq_subst_r(λ(b: Option<Native::Code(f.ways, Table::of_list(f.params))>) => RunsOnce(D, f, b, args_in(vs.fst, e.gets)(starts), r), found.proof, runs_next(p, depth)(f, _, r, by_.runs));
                 let serves :=
                     λ(q: Range) => ih(own.with_range(q), memory_more(own, q, base, o, plans, parts, h), f, found.witness, found.proof, _, r, goes).serves;
                 let at_ := after_bytes(base, o.start(g));
@@ -416,13 +417,13 @@ namespace Native {
                 CanCall::mk(
                     λ fr => {
                         have all: Here(o.conv(f), entrance_summary(e), o.slots(f), room) :=
-                            entrance_serves(own, D, o, room, base, at_, _, after_bytes(base, o.start(f)), e, t.fine, t.fits, t.told, t.there, entrance_goes(e.item, base, o.start(g), o.start(f)), low(fr.sound), vs, y, r, by_, serves);
+                            entrance_serves(own, D, o, room, base, at_, _, after_bytes(base, o.start(f)), e, t.fine, t.told, t.there, entrance_goes(base, o.start(g), o.start(f)), low(fr.sound), vs, y, starts, r, by_, serves);
                         have mine: Here(o.conv(g), o.sums(g), o.slots(g), room_in(o, parts, depth)(g)) :=
                             J(λ(v: Convention) _ => Here(v, o.sums(g), o.slots(g), room_in(o, parts, depth)(g)), J(λ(s: Summary) _ => Here(o.conv(f), s, o.slots(g), room_in(o, parts, depth)(g)), J(λ(n: ℕ) _ => Here(o.conv(f), entrance_summary(e), n, room_in(o, parts, depth)(g)), J(λ(k: ℕ) _ => Here(o.conv(f), entrance_summary(e), o.slots(f), k), all, same_room(o, parts, depth, g, f, callees_behind(parts, g, none, e, is_, found.witness, found.proof)).symm), t.slots.symm), t.sums.symm), t.conv.symm);
                         mine(fr)
                     },
                     λ sound => sound.low(at_, Inr((_, t.there.snd.fst.fst))),
-                    eq_subst_l(λ(v: Convention) => of_regs(v), t.conv, t.fits.regs),
+                    eq_subst_l(λ(v: Convention) => of_regs(v), t.conv, t.regs),
                 )
             },
             g,
@@ -629,52 +630,23 @@ namespace Native {
         entrance: (f: Routine) → native::given::Native::given(f) = None → (e: Entrance) → entrance_of(f) = Some(e) → conv(f) = conv(e.inside()),
     }
 
-    // A routine whose first argument is a buffer isn't a system call, and no entrance.
-    // `copy` takes a second one, and an entrance has only words there.
-    theorem inside_no_copy(item: Width, name: ℕ, rest: List<Ty>, ways: Ways, plain_: all_plain(rest)):
-        given_as(Some(Given::copy), Routine::mk(name, [Ty::buffer(item), ..rest], ways)) = None
-    {
-        match item {
-            w8 => match rest {
-                [] => Refl(),
-                [u, .._] => {
-                    have here := Bool::and_true_split(_, _, plain_).left;
-                    match u {
-                        word(_) => Refl(),
-                        bit => Refl(),
-                        buffer(_) => impossible_ft(here),
-                        thing(_) => impossible_ft(here),
-                        owning(_) => impossible_ft(here),
-                        lanes(_, _) => impossible_ft(here),
-                    }
-                },
-            },
-            w16 => Refl(),
-            w32 => Refl(),
-            w64 => Refl(),
-        }
-    }
-
-    theorem inside_no_call(
-        item: Width, name: ℕ, rest: List<Ty>, ways: Ways,
-        plain_: all_plain(rest),
-        o: Option<Given>,
-    ): given_as(o, Routine::mk(name, [Ty::buffer(item), ..rest], ways)) = None {
-        match o {
-            None => Refl(),
-            Some(c) =>
-                Given::each(λ c => given_as(Some(c), Routine::mk(name, [Ty::buffer(item), ..rest], ways)) = None, Refl(), Refl(), Refl(), inside_no_copy(item, name, rest, ways, plain_), Refl(), Refl(), Refl(), Refl(), c),
-        }
-    }
-
-    theorem inside_no_entrance(item: Width, name: ℕ, rest: List<Ty>, ways: Ways):
-        entrance_as(name, [Ty::buffer(item), ..rest], ways) = None
-    {
-        match rest {
+    // The routine behind an entrance takes no thing first, so it is no entrance itself.
+    theorem inside_no_entrance(
+        name: ℕ, gs: List<ComesAs>, ways: Ways,
+        through: all_go_through(gs),
+    ): entrance_as(name, inner_types(gs), ways) = None {
+        match gs {
             [] => Refl(),
-            [_, ..rest] => match rest {
-                [] => Refl(),
-                [_, .._] => Refl(),
+            [g, .._] => match g {
+                memory_part(_, _) => Refl(),
+                it_is(t) => match t {
+                    word(_) => Refl(),
+                    bit => Refl(),
+                    buffer(_) => Refl(),
+                    thing(_) => impossible_ft(through),
+                    owning(_) => impossible_ft(through),
+                    lanes(_, _) => impossible_ft(through),
+                },
             },
         }
     }
@@ -682,7 +654,7 @@ namespace Native {
     theorem usual_inside(e: Entrance, fine: e.fine()): usual_convention(e.inside()) = plain_convention(e.inside()) {
         let f := e.inside();
         have none: given_of(f) = None :=
-            not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(_, _, fine).left, _));
+            not_given(f, e.fine_name(fine));
         map_eq(
             λ(o: Option<Given>) => match o {
                 Some(c) => c.convention(),
@@ -701,7 +673,7 @@ namespace Native {
             },
             _,
             _,
-            inside_no_entrance(e.item, e.name, e.rest, e.ways),
+            inside_no_entrance(e.name, e.gets, e.ways, e.fine_gets(fine)),
         ))
     }
 
@@ -793,7 +765,7 @@ namespace Native {
                 let there := has_part(parts, i, t2.fst);
                 have start_: o.start(g) = entrance_start(es)(end + given_bytes(cs).length(), e) :=
                     by_part_other(parts, g, start_from(ms)(at_), start_outside(parts, end, g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _));
-                EntranceThere::mk(there, t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), knows.entrance(g, not_call, e, is_), by_part_other(parts, g, λ i => if_there(summaries(conv, parts).get(i), nothing_known), of_stranger(g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), Eq::trans(by_part_other(parts, g, λ _ => built_at(parts, ms, g).done.slots, slots_outside(parts, ms, g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), Eq::trans(by_part_found(parts, i, λ _ => built_at(parts, ms, i).done.slots, _, there.witness, there.proof), by_part_found(parts, i, λ _ => built_at(parts, ms, i).done.slots, _, there.witness, there.proof))), eq_subst_l(λ(n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(e.item, jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, es, e, among)(_, jumps_there)))
+                EntranceThere::mk(there, t1.fst, t3.fst, told_right(e, _, t3.snd), knows.entrance(g, not_call, e, is_), by_part_other(parts, g, λ i => if_there(summaries(conv, parts).get(i), nothing_known), of_stranger(g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), Eq::trans(by_part_other(parts, g, λ _ => built_at(parts, ms, g).done.slots, slots_outside(parts, ms, g), none).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), Eq::trans(by_part_found(parts, i, λ _ => built_at(parts, ms, i).done.slots, _, there.witness, there.proof), by_part_found(parts, i, λ _ => built_at(parts, ms, i).done.slots, _, there.witness, there.proof))), eq_subst_l(λ(n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, es, e, among)(_, jumps_there)))
             },
         )
     }

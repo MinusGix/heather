@@ -327,7 +327,9 @@ namespace Native {
                 let v := plain_convention(g);
                 have results: way(many_ways(ways_out(e.ways)), 1, 0) + most_words(ways_out(e.ways)) <= way(many_ways(ways_out(e.ways)), [0, ..v.results], v.results).len() :=
                     enough_with_way(_, _, _, le_trans(_, _, _, most_out(e.ways), enough_results(args_count(g), e.ways)));
-                way_true(_, _, _, leb_true(_, _, enough_places(args_count(g), e.ways))).trans(leb_true(_, _, results))
+                have places: args_count(e.outside()) <= v.args.len() :=
+                    eq_subst_l(λ(n: ℕ) => n <= v.args.len(), as_many_words(e.gets)(0).symm, enough_places(args_count(g), e.ways));
+                way_true(_, _, _, leb_true(_, _, places)).trans(leb_true(_, _, results))
             },
             f,
         )

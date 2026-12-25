@@ -21,3 +21,5 @@ The reader could write all of that. It sees `Space::see(s, start, n, there, f)` 
 **The program had to change for it.** An equation tells the reader what to call, and it can't match a function that is written out in the call. So the test got a name, `one_divides`.
 
 Done when `growing.hthr` has none of these by hand, and `one_divides` can be written out again in `print_primes_on`.
+
+**A call with several parts** is longer by hand: [parts_of_memory.hthr](../lib/native/examples/parts_of_memory.hthr) needs 40 lines for one that reads a part and writes two. The source is short: three `run`s go in, and two `with_run`s take what comes back. What the reader would have to find besides that is why the parts don't overlap. That is a fact about numbers for `omega`, or for a hypothesis.

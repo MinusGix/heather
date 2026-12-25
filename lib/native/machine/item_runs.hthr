@@ -152,26 +152,50 @@ namespace Native {
         )
     }
 
-    // A buffer of `n` items in room for `n` items begins where the room begins.
+    // A buffer of at least `n` items in room for `n` items begins where the room begins.
     theorem run_begins(
         w: Width, m: Bytewise, r: Range, n: ℕ,
         size: r.size = bytes_of(w) * n,
         some: 0 < n,
         few: bytes_of(w) * n < pow(2, 60),
         p: Bits(64), xs: List<BitVec(bits(w))>,
-        long: xs.len() = n,
+        long: n <= xs.len(),
         h: Lies(w, m, r, p, xs),
     ): p = r.start {
         have ⟨last_is, more_⟩ := Offsets::last_byte(bytes_of(w), n, some, item_some_bytes(w));
         have ⟨in_item, more_⟩ := more_;
         have ⟨last_low, some_⟩ := more_;
         have in_: ∀ i < n, ∀ j < bytes_of(w), Bits::toNat(p.add(BitVec::ofNat(bytes_of(w) * i)).add(BitVec::ofNat(j)).sub(r.start)) < bytes_of(w) * n :=
-            λ i low j small => eq_subst_l(λ(k: ℕ) => Bits::toNat(p.add(BitVec::ofNat(bytes_of(w) * i)).add(BitVec::ofNat(j)).sub(r.start)) < k, size, h.inside(i, eq_subst_r(λ(k: ℕ) => i < k, long, low), _, Range::at(p.add(BitVec::ofNat(bytes_of(w) * i)), bytes_of(w), j, small)));
+            λ i low j small => eq_subst_l(λ(k: ℕ) => Bits::toNat(p.add(BitVec::ofNat(bytes_of(w) * i)).add(BitVec::ofNat(j)).sub(r.start)) < k, size, h.inside(i, lt_of_lt_of_le(_, _, _, low, long), _, Range::at(p.add(BitVec::ofNat(bytes_of(w) * i)), bytes_of(w), j, small)));
         have first: Bits::toNat(p.sub(r.start)) < bytes_of(w) * n :=
             eq_subst_l(λ(a: Linear) => Bits::toNat(a.sub(r.start)) < bytes_of(w) * n, Eq::trans(Linear::plus_zero(_), Eq::trans(map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))), Linear::plus_zero(p))), in_(0, some, 0, item_some_bytes(w)));
         have last: Bits::toNat(p.add(BitVec::ofNat(Offsets::past(bytes_of(w) * n, 1))).sub(r.start)) < bytes_of(w) * n :=
             eq_subst_l(λ(a: Linear) => Bits::toNat(a.sub(r.start)) < bytes_of(w) * n, Eq::trans(Linear::plus_plus(p, bytes_of(w) * Offsets::past(n, 1), Offsets::past(bytes_of(w), 1)), map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, last_is)), in_(_, last_low, _, in_item));
         Offsets::no_slack_bytes(p, r.start, bytes_of(w) * n, some_, few, first, last)
+    }
+
+    // It has no more than these, since the next one would lie behind the room.
+    theorem no_longer(
+        w: Width, m: Bytewise, r: Range, n: ℕ,
+        size: r.size = bytes_of(w) * n,
+        few: bytes_of(w) * n < pow(2, 60),
+        p: Bits(64), xs: List<BitVec(bits(w))>,
+        long: n <= xs.len(),
+        h: Lies(w, m, r, p, xs),
+    ): xs.len() = n {
+        have not_more: n < xs.len() → Empty := λ more => {
+            have next: Bits::toNat(p.add(BitVec::ofNat(bytes_of(w) * n)).sub(r.start)) < bytes_of(w) * n :=
+                eq_subst_r(λ(k: ℕ) => Bits::toNat(p.add(BitVec::ofNat(bytes_of(w) * n)).sub(r.start)) < k, size, h.inside(n, more, _, Range::begins(p.add(BitVec::ofNat(bytes_of(w) * n)), bytes_of(w), item_some_bytes(w))));
+            match n generalizing (size, few, long, more, next) {
+                0 => Offsets::nothing_below(_, _, mul_zero(bytes_of(w)), next),
+                k + 1 => {
+                    have start: p = r.start :=
+                        run_begins(w, m, r, Succ(k), size, Offsets::some_more(k), few, p, xs, long, h);
+                    Offsets::not_behind(p, r.start, bytes_of(w) * Succ(k), start, few, next)
+                },
+            }
+        };
+        Offsets::same_length(xs.len(), n, long, not_more)
     }
 
     // A byte of item `i` that is in the run.
@@ -245,7 +269,7 @@ namespace Native {
                         have small: j < xs.len() := eq_subst_r(λ(k: ℕ) => j < k, long, small_);
                         have some: 0 < n := Offsets::some_words(j, n, small_);
                         have begin_: p = part_start(w, start) :=
-                            run_begins(w, m', the_part(w, start, n), n, Refl(), some, Offsets::in_space_60(_, _, ws.len(), Space::most, run_bytes(w, there), few, Offsets::small_space), p, xs, long, now);
+                            run_begins(w, m', the_part(w, start, n), n, Refl(), some, Offsets::in_space_60(_, _, ws.len(), Space::most, run_bytes(w, there), few, Offsets::small_space), p, xs, Offsets::at_least(_, _, long), now);
                         have at_: element(w, later_start, i).start = element(w, p, j).start :=
                             Eq::trans(map_eq(λ(k: ℕ) => element(w, later_start, k).start, _, _, split), Eq::trans(run_place(w, start, j).symm, map_eq(λ(q: Linear) => element(w, q, j).start, _, _, begin_.symm)));
                         Eq::trans(map_eq(λ(a: Linear) => m'.word(bits(w), bytes_of(w), a), _, _, at_), Eq::trans(now.words(j, small), Eq::trans(inside_put(w, xs)(ws, start, j, there_, small).symm, map_eq(item_nth(w, ys), _, _, split.symm))))

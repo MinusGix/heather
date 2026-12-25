@@ -252,4 +252,27 @@ namespace Offsets {
         have more := of_small(8 * k, by omega);
         by omega
     }
+
+    theorem nothing_below(x, n: ℕ, none: n = 0, h: x < n): Empty { by omega }
+
+    theorem some_more(k: ℕ): 0 < Succ(k) { by omega }
+
+    theorem not_behind(
+        p, q: u64, n: ℕ,
+        start: p = q,
+        small: n < pow(2, 60),
+        h: ((p + BitVec::ofNat(n)) - q).toNat() < n,
+    ): Empty {
+        have n_is := of_small(n, by omega);
+        by omega
+    }
+
+    theorem same_length(a, n: ℕ, low: n <= a, high: n < a → Empty): a = n {
+        match lt_or_ge(n, a) {
+            Or::Inl(more) => false_elim(high(more)),
+            Or::Inr(most) => by omega,
+        }
+    }
+
+    theorem at_least(a, n: ℕ, same: a = n): n <= a { by omega }
 }

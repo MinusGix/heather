@@ -944,15 +944,6 @@ namespace Native {
         }
     }
 
-    fn bytes_of(w: Width) → ℕ {
-        match w {
-            w8 => 1,
-            w16 => 2,
-            w32 => 4,
-            w64 => 8,
-        }
-    }
-
     theorem twice(x: Bits(64)): Act::scaled(x, Scale::x2) = BitVec::mul(BitVec::ofNat(2), x) { by bv_decide }
 
     theorem four_times(x: Bits(64)): Act::scaled(x, Scale::x4) = BitVec::mul(BitVec::ofNat(4), x) { by bv_decide }

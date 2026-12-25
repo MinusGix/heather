@@ -27,6 +27,15 @@ namespace Native {
         }
     }
 
+    fn bytes_of(w: Width) → ℕ {
+        match w {
+            w8 => 1,
+            w16 => 2,
+            w32 => 4,
+            w64 => 8,
+        }
+    }
+
     // What one lane has.
     inductive LaneTy {
         word(w: Width),

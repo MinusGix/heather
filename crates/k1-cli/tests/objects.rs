@@ -1538,6 +1538,53 @@ fn a_routine_for_bytes_works_on_packed_memory() {
     assert_eq!((out.status.code(), std::str::from_utf8(&out.stdout).unwrap()), (Some(0), &*right));
 }
 
+/// A routine reads one part of that memory and writes two others.
+const HALVES: &str = r#"import std::world;
+import std::world::tell;
+import std::memory::memory;
+import std::memory::memory::growing;
+import native::growing;
+import native::examples::primes::on_linux;
+import native::examples::packed_run;
+import native::examples::parts_of_memory;
+
+fn say(memory: Growing, out: &mut Output, start, n: u64) { out.number(BitVec::resize(one_by_one(memory, start, n), 64)); }
+
+fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    let mut enough := true;
+    for k in (12: u64) {
+        let n := 8 * k;
+        match memory.take(3 * k + 1) {
+            None => { enough := false; },
+            Some(b) => {
+                fill_block(&mut memory, b, 3 * n + 8);
+                halves_behind(&mut memory, b << 3, n);
+                say(memory, &mut out, b, n);
+                say(memory, &mut out, b + k, n);
+                say(memory, &mut out, b + 2 * k, n);
+                say(memory, &mut out, b + 3 * k, 8);
+            },
+        }
+    }
+    if enough { 0 } else { errors.out_of_memory() }
+}
+"#;
+
+#[test]
+fn a_routine_works_on_three_parts_of_that_memory() {
+    let at = Place::new("halves");
+    at.write("halves.hthr", HALVES);
+    at.beside(&["build", "halves.hthr"]);
+    let out = Command::new(at.0.join("halves")).output().unwrap();
+    // The bytes are `i * i + i / 8`. Behind the first `n` of them stand their halves, and then come the last 8 again.
+    let byte = |i: u64| (i * i + i / 8) as u8;
+    let right: String = (0..12).map(|k| 8 * k).flat_map(|n: u64| {
+        let all = |f: &dyn Fn(u64) -> u8| (0..n).fold(0, |c, i| c ^ f(i));
+        [all(&byte), all(&|i| byte(i) & 15), all(&|i| byte(i) >> 4), (3 * n..3 * n + 8).fold(0, |c, i| c ^ byte(i))]
+    }).map(|c| format!("{c}\n")).collect();
+    assert_eq!((out.status.code(), std::str::from_utf8(&out.stdout).unwrap()), (Some(0), &*right));
+}
+
 /// A program with a vector says nothing about memory, and gets it from Linux all the same.
 #[test]
 fn a_program_with_a_vector_gets_memory_by_itself() {

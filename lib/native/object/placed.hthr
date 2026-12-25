@@ -498,7 +498,7 @@ namespace Native {
             },
             _,
             _,
-            not_given(f, inside_no_call(e.item, e.name, e.rest, e.ways, Bool::and_true_split(_, _, fine).left, _)),
+            not_given(f, e.fine_name(fine)),
         ).trans(map_eq(
             λ(o: Option<Entrance>) => match o {
                 Some(e) => entrance(e),
@@ -506,7 +506,7 @@ namespace Native {
             },
             _,
             _,
-            inside_no_entrance(e.item, e.name, e.rest, e.ways),
+            inside_no_entrance(e.name, e.gets, e.ways, e.fine_gets(fine)),
         ))
     }
 
@@ -684,7 +684,7 @@ namespace Native {
                 let there_ := front_there(own, base, all, there).snd;
                 have lines: Lines(own, after_bytes(base, doors(all)), jumps(all)) :=
                     code_there(own, Target::usual, there_.offers, _, _, encoded_entrances(_, all.entrances)(_), tests.fst, there_.there);
-                EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, enters_right(_, t3.fst), told_right(e, _, t3.snd), conv, map_eq(λ(x: Option<Placed>) => sum_of(x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e, fine))), eq_subst_l(λ(n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(e.item, jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
+                EntranceThere::mk(still_part(t, routines(all), i, t2.fst), t1.fst, t3.fst, told_right(e, _, t3.snd), conv, map_eq(λ(x: Option<Placed>) => sum_of(x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _)), map_eq(λ(x: Option<Placed>) => slots_of(all, x, g), _, _, not_ours).trans(stranger_entrance(g, not_call, e, is_, _, _, _).trans(slots_behind(all, _, e, fine))), eq_subst_l(λ(n: ℕ) => Lines(own, after_bytes(base, n), entrance_lines(jump_from(n, o.start(i)))), start_, entrance_found(own, base, o.start, all.entrances, e, among)(_, lines)))
             },
         )
     }

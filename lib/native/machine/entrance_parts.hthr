@@ -1,0 +1,875 @@
+// A routine works on parts of the memory from Linux as its buffers (`native/entrance`). Here is what it finds, and
+// what the memory is afterwards.
+//
+//   seen           where the buffers are that the routine has, by their numbers
+//   seen_apart     one that changes has no byte in common with another one
+//   parts_given    if the caller has the memory, the addresses and the lengths, the routine has the buffers
+//   back_ranges    where those lie that come back
+//   memory_back    if these are there, the memory has the words that the caller expects
+//   label_comes    so the results of the routine are what the caller gets
+//
+// All of these go over the parameters, one after another. What is said of one part is in `item_runs`.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::num::nat;
+import std::memory::space;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Std::BitVec;
+import x86::Thread::Linux;
+import x86::Thread::Ranges;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::View;
+import x86::Thread::WideMemory;
+import native::table;
+import native::value;
+import native::code;
+import native::entrance;
+import native::item_parts;
+import self::convention;
+import self::entrances;
+import self::facts;
+import self::shows;
+import self::landed;
+import self::names;
+import self::renamed;
+import self::laid;
+import self::item_runs;
+import self::callee::{ Native::not_nowhere, Native::nowhere };
+import self::offsets;
+import self::select;
+
+namespace Native {
+    // ## Numbers
+
+    theorem no_overlap(
+        x, a, m, b, n: ℕ,
+        low: a <= x,
+        high: x < a + m,
+        low': b <= x,
+        high': x < b + n,
+        h: a + m <= b ∨ b + n <= a,
+    ): Empty {
+        by omega
+    }
+
+    theorem le_same_(i, j: ℕ, h: i = j): i <= j { by omega }
+
+    theorem below_too(i, j: ℕ, h: Succ(i) <= j): i <= j { by omega }
+
+    theorem not_below_itself(j, i: ℕ, is_: i = j, h: Succ(j) <= i): Empty { by omega }
+
+    theorem not_same_turned(i, j: ℕ, no: same(i, j) = false): same(j, i) = false {
+        not_true(_, λ yes => ne_of_same(i, j, no)(same_sound(_, _, yes).symm))
+    }
+
+    theorem both_the_same(a, b, j: ℕ, x: same(a, j) = true, y: same(b, j) = true): same(a, b) = true {
+        eq_subst_r(λ(b: ℕ) => same(a, b) = true, same_sound(_, _, x).trans(same_sound(_, _, y).symm), same_self(a))
+    }
+
+    theorem or_yes_left(a, b: Bool, h: a = true): (a || b) = true {
+        match a {
+            true => Refl(),
+            false => impossible_ft(h),
+        }
+    }
+
+    theorem or_yes_right(a, b: Bool, h: b = true): (a || b) = true {
+        match a {
+            true => Refl(),
+            false => h,
+        }
+    }
+
+    theorem first_one(P: Range → Sort, { t: Bool }, { x, y: Range }, here: t = true, h: P(x)): P(way(t, x, y)) {
+        eq_subst_l(P, way_true(t, x, y, here), h)
+    }
+
+    theorem among_rest(P: Range → Sort, { t: Bool }, { x, y: Range }, no: t = false, h: P(y)): P(way(t, x, y)) {
+        eq_subst_l(P, way_false(t, x, y, no), h)
+    }
+
+    theorem after_nothing(k: ℕ): k + 0 = k { by omega }
+
+    theorem one_fewer(m, n: ℕ, h: Succ(m) < Succ(n)): m < n { by omega }
+
+    theorem one_further(m, n: ℕ, h: m < n): Succ(m) < Succ(n) { by omega }
+
+    theorem zero_below(n: ℕ): 0 < Succ(n) { by omega }
+
+    // One of two is the first one, and the other one is among the rest.
+    theorem two_places(
+        a, b, x, y: Range, s, t: Bool,
+        here: s = true, no: t = false,
+        h: x.Apart(b),
+    ): way(s, x, a).Apart(way(t, y, b)) {
+        first_one(λ q => q.Apart(way(t, y, b)), here, among_rest(λ q => x.Apart(q), no, h))
+    }
+
+    theorem two_others(
+        a, b, x, y: Range, s, t: Bool,
+        no: s = false, no': t = false,
+        h: a.Apart(b),
+    ): way(s, x, a).Apart(way(t, y, b)) {
+        among_rest(λ q => q.Apart(way(t, y, b)), no, among_rest(λ q => a.Apart(q), no', h))
+    }
+
+    // ## Where the buffers are
+
+    theorem either_range(P: Range → Sort, b, e: Range, t: Bool, some: P(b), none: P(e)): P(way(t, b, e)) {
+        match t {
+            true => some,
+            false => none,
+        }
+    }
+
+    // The caller has the next buffer that goes through as number `k`, and the routine has the next one as number `j`.
+    fn seen(at_: ℕ → Range, gs: List<ComesAs>) → Vals(outer_types(gs)) → ℕ → ℕ → ℕ → Range {
+        match gs {
+            [] => λ _ _ _ _ => nowhere,
+            [g, .._] with (rest) => match g {
+                memory_part(w, _) => λ v k j i =>
+                    way(same(i, j), the_part(w, (v.fst: u64).toNat(), (v.snd.fst: u64).toNat()), rest(v.snd.snd)(k)(Succ(j))(i)),
+                it_is(t) => match t {
+                    buffer(_) => λ v k j i => way(same(i, j), at_(k), rest(v.snd)(Succ(k))(Succ(j))(i)),
+                    _ => λ v k j i => rest(v.snd)(k)(j)(i),
+                },
+            },
+        }
+    }
+
+    theorem part_inside(s: Space, w: Width, start, n: u64, there: s.has_run(w, start, n)):
+        the_part(w, start.toNat(), n.toNat()).Inside(space_range(s.words))
+    {
+        Range::part(later_start, 8 * s.words.len(), bytes_of(w) * start.toNat(), bytes_of(w) * n.toNat(), run_bytes(w, run_there(s, w, start, n)(there)))
+    }
+
+    // Every one of them is in the memory from Linux, or is one that the caller has.
+    theorem seen_is(at_: ℕ → Range, s: Space, gs: List<ComesAs>):
+        (v: Vals(outer_types(gs)))
+            → parts_there(s, gs)(v)
+            → (k, j, i: ℕ)
+            → seen(at_, gs)(v)(k)(j)(i).Inside(space_range(s.words)) ∨ ∃ m: ℕ, seen(at_, gs)(v)(k)(j)(i) = at_(m)
+    {
+        let Is := λ(q: Range) => q.Inside(space_range(s.words)) ∨ ∃ m: ℕ, q = at_(m);
+        match gs {
+            [] => λ _ _ _ _ _ => Inl(λ a bad => false_elim(not_nowhere(a, bad))),
+            [g, .._] with (ih) => match g {
+                memory_part(w, _) =>
+                    λ v h k j i => either_range(Is, _, _, same(i, j), Inl(part_inside(s, w, v.fst, v.snd.fst, h.fst.there)), ih(v.snd.snd, h.snd, k, Succ(j), i)),
+                it_is(t) => match t {
+                    buffer(_) =>
+                        λ v h k j i => either_range(Is, _, _, same(i, j), Inr(⟨k, Refl()⟩), ih(v.snd, h, Succ(k), Succ(j), i)),
+                    word(_) => λ v h k j i => ih(v.snd, h, k, j, i),
+                    bit => λ v h k j i => ih(v.snd, h, k, j, i),
+                    thing(_) => λ v h k j i => ih(v.snd, h, k, j, i),
+                    owning(_) => λ v h k j i => ih(v.snd, h, k, j, i),
+                    lanes(_, _) => λ v h k j i => ih(v.snd, h, k, j, i),
+                },
+            },
+        }
+    }
+
+    // ## They are apart
+
+    theorem parts_apart(
+        s: Space,
+        few: s.words.len() <= Space::most,
+        w: Width, i, m: u64,
+        a: s.has_run(w, i, m),
+        w': Width, j, n: u64,
+        b: s.has_run(w', j, n),
+        h: bytes_of(w) * i.toNat() + bytes_of(w) * m.toNat() <= bytes_of(w') * j.toNat() ∨ bytes_of(w') * j.toNat() + bytes_of(w') * n.toNat() <= bytes_of(w) * i.toNat(),
+    ): the_part(w, i.toNat(), m.toNat()).Apart(the_part(w', j.toNat(), n.toNat())) {
+        λ x in_ in_' => {
+            let ⟨from_a, to_a⟩ := Offsets::offset_in(x, later_start, _, _, Offsets::in_space(_, _, Space::most, run_bytes(w, run_there(s, w, i, m)(a)), few, Offsets::small_space), in_);
+            let ⟨from_b, to_b⟩ := Offsets::offset_in(x, later_start, _, _, Offsets::in_space(_, _, Space::most, run_bytes(w', run_there(s, w', j, n)(b)), few, Offsets::small_space), in_');
+            no_overlap(_, _, _, _, _, from_a, to_a, from_b, to_b, h)
+        }
+    }
+
+    // Those that change among the rest have larger numbers.
+    theorem changed_later(gs: List<ComesAs>): (j, i: ℕ) → within(i, changed_areas(gs)(j)) → j <= i {
+        match gs {
+            [] => λ _ _ no => impossible_ft(no),
+            [g, .._] with (ih) => match g {
+                memory_part(_, changed) => match changed {
+                    true => λ j i in_ => match bool_dec(same(j, i)) {
+                        Inl(yes) => le_same_(j, i, same_sound(_, _, yes)),
+                        Inr(no) => below_too(j, i, ih(Succ(j), i, way_false(_, _, _, no).symm.trans(in_))),
+                    },
+                    false => λ j i in_ => below_too(j, i, ih(Succ(j), i, in_)),
+                },
+                it_is(t) => match t {
+                    buffer(_) => λ j i in_ => below_too(j, i, ih(Succ(j), i, in_)),
+                    word(_) => λ j i in_ => ih(j, i, in_),
+                    bit => λ j i in_ => ih(j, i, in_),
+                    thing(_) => λ j i in_ => ih(j, i, in_),
+                    owning(_) => λ j i in_ => ih(j, i, in_),
+                    lanes(_, _) => λ j i in_ => ih(j, i, in_),
+                },
+            },
+        }
+    }
+
+    theorem not_the_next(gs: List<ComesAs>, j, i: ℕ, in_: within(i, changed_areas(gs)(Succ(j)))): same(i, j) = false {
+        not_true(_, λ yes => not_below_itself(j, i, same_sound(_, _, yes), changed_later(gs)(Succ(j), i, in_)))
+    }
+
+    // The part `x` and what comes after it, if `x` changes or the other one.
+    theorem apart_from_rest(
+        at_: ℕ → Range, s: Space,
+        few: s.words.len() <= Space::most,
+        far: ∀ m: ℕ, at_(m).Apart(later_range),
+        w: Width, start, n: u64,
+        there: s.has_run(w, start, n),
+        changes: Bool, gs: List<ComesAs>,
+    ):
+        (v: Vals(outer_types(gs)))
+            → parts_there(s, gs)(v)
+            → Apart_from(Bytes_of::mk(bytes_of(w) * start.toNat(), bytes_of(w) * n.toNat(), changes), parts_of(gs)(v))
+            → (k, j, i: ℕ)
+            → (changes = true ∨ within(i, changed_areas(gs)(j)) = true)
+            → the_part(w, start.toNat(), n.toNat()).Apart(seen(at_, gs)(v)(k)(j)(i))
+    {
+        let x := the_part(w, start.toNat(), n.toNat());
+        have to_buffer: ∀ m: ℕ, x.Apart(at_(m)) :=
+            λ m a in_ bad => far(m)(a, bad, words_inside(few, a, part_inside(s, w, start, n, there)(a, in_)));
+        match gs {
+            [] => λ _ _ _ _ _ _ _ a _ bad => not_nowhere(a, bad),
+            [g, ..gs] with (ih) => match g {
+                memory_part(w', changed) => λ v h apart k j i some => match bool_dec(same(i, j)) {
+                    Inl(here) => {
+                        have either_: (changes || changed) = true := match some {
+                            Inl(yes) => or_yes_left(_, _, yes),
+                            Inr(in_) => match changed generalizing (in_) {
+                                true => or_yes_right(_, _, Refl()),
+                                false => impossible_tf(here.symm.trans(not_the_next(gs, j, i, in_))),
+                            },
+                        };
+                        first_one(λ q => x.Apart(q), here, parts_apart(s, few, w, start, n, there, w', v.fst, v.snd.fst, h.fst.there, apart.fst(either_)))
+                    },
+                    Inr(no) => {
+                        have some': changes = true ∨ within(i, changed_areas(gs)(Succ(j))) = true := match some {
+                            Inl(yes) => Inl(yes),
+                            Inr(in_) => match changed generalizing (in_) {
+                                true => Inr(way_false(_, _, _, not_same_turned(i, j, no)).symm.trans(in_)),
+                                false => Inr(in_),
+                            },
+                        };
+                        among_rest(λ q => x.Apart(q), no, ih(v.snd.snd, h.snd, apart.snd, k, Succ(j), i, some'))
+                    },
+                },
+                it_is(t) => match t {
+                    buffer(_) => λ v h apart k j i some => match bool_dec(same(i, j)) {
+                        Inl(here) => first_one(λ q => x.Apart(q), here, to_buffer(k)),
+                        Inr(no) => among_rest(λ q => x.Apart(q), no, ih(v.snd, h, apart, Succ(k), Succ(j), i, some)),
+                    },
+                    word(_) => λ v h apart k j i some => ih(v.snd, h, apart, k, j, i, some),
+                    bit => λ v h apart k j i some => ih(v.snd, h, apart, k, j, i, some),
+                    thing(_) => λ v h apart k j i some => ih(v.snd, h, apart, k, j, i, some),
+                    owning(_) => λ v h apart k j i some => ih(v.snd, h, apart, k, j, i, some),
+                    lanes(_, _) => λ v h apart k j i some => ih(v.snd, h, apart, k, j, i, some),
+                },
+            },
+        }
+    }
+
+    // One that changes is in the memory from Linux.
+    theorem changed_inside(at_: ℕ → Range, s: Space, gs: List<ComesAs>):
+        (v: Vals(outer_types(gs)))
+            → parts_there(s, gs)(v)
+            → (k, j, i: ℕ)
+            → within(i, changed_areas(gs)(j)) = true
+            → seen(at_, gs)(v)(k)(j)(i).Inside(space_range(s.words))
+    {
+        match gs {
+            [] => λ _ _ _ _ _ no => impossible_ft(no),
+            [g, ..gs] with (ih) => match g {
+                memory_part(w, changed) => λ v h k j i in_ => match bool_dec(same(i, j)) {
+                    Inl(here) =>
+                        first_one(λ q => q.Inside(space_range(s.words)), here, part_inside(s, w, v.fst, v.snd.fst, h.fst.there)),
+                    Inr(no) => {
+                        have in_': within(i, changed_areas(gs)(Succ(j))) = true := match changed generalizing (in_) {
+                            true => way_false(_, _, _, not_same_turned(i, j, no)).symm.trans(in_),
+                            false => in_,
+                        };
+                        among_rest(λ q => q.Inside(space_range(s.words)), no, ih(v.snd.snd, h.snd, k, Succ(j), i, in_'))
+                    },
+                },
+                it_is(t) => match t {
+                    buffer(_) => λ v h k j i in_ =>
+                        among_rest(λ q => q.Inside(space_range(s.words)), not_the_next(gs, j, i, in_), ih(v.snd, h, Succ(k), Succ(j), i, in_)),
+                    word(_) => λ v h k j i in_ => ih(v.snd, h, k, j, i, in_),
+                    bit => λ v h k j i in_ => ih(v.snd, h, k, j, i, in_),
+                    thing(_) => λ v h k j i in_ => ih(v.snd, h, k, j, i, in_),
+                    owning(_) => λ v h k j i in_ => ih(v.snd, h, k, j, i, in_),
+                    lanes(_, _) => λ v h k j i in_ => ih(v.snd, h, k, j, i, in_),
+                },
+            },
+        }
+    }
+
+    // **One that changes has no byte in common with another one.**
+    theorem seen_apart(
+        at_: ℕ → Range, s: Space,
+        few: s.words.len() <= Space::most,
+        far: ∀ m: ℕ, at_(m).Apart(later_range),
+        gs: List<ComesAs>,
+    ):
+        (v: Vals(outer_types(gs)))
+            → parts_there(s, gs)(v)
+            → All_apart(parts_of(gs)(v))
+            → (k, j, a, b: ℕ)
+            → within(a, changed_areas(gs)(j)) = true
+            → same(a, b) = false
+            → seen(at_, gs)(v)(k)(j)(a).Apart(seen(at_, gs)(v)(k)(j)(b))
+    {
+        match gs {
+            [] => λ _ _ _ _ _ _ _ no => impossible_ft(no),
+            [g, ..gs] with (ih) => match g {
+                memory_part(w, changed) => λ v h apart k j a b in_ other => {
+                    let x := the_part(w, (v.fst: u64).toNat(), (v.snd.fst: u64).toNat());
+                    let rest := seen(at_, gs)(v.snd.snd)(k)(Succ(j));
+                    match bool_dec(same(a, j)) {
+                        Inl(here) => {
+                            have changes: changed = true := match changed generalizing (in_) {
+                                true => Refl(),
+                                false => impossible_tf(here.symm.trans(not_the_next(gs, j, a, in_))),
+                            };
+                            have not_b: same(b, j) = false :=
+                                not_true(_, λ yes => impossible_tf(both_the_same(a, b, j, here, yes).symm.trans(other)));
+                            two_places(rest(a), rest(b), x, x, same(a, j), same(b, j), here, not_b, apart_from_rest(at_, s, few, far, w, v.fst, v.snd.fst, h.fst.there, changed, gs)(v.snd.snd, h.snd, apart.fst, k, Succ(j), b, Inl(changes)))
+                        },
+                        Inr(no) => {
+                            have in_': within(a, changed_areas(gs)(Succ(j))) = true := match changed generalizing (in_) {
+                                true => way_false(_, _, _, not_same_turned(a, j, no)).symm.trans(in_),
+                                false => in_,
+                            };
+                            match bool_dec(same(b, j)) {
+                                Inl(here) =>
+                                    Range::swap(_, _, two_places(rest(b), rest(a), x, x, same(b, j), same(a, j), here, no, apart_from_rest(at_, s, few, far, w, v.fst, v.snd.fst, h.fst.there, changed, gs)(v.snd.snd, h.snd, apart.fst, k, Succ(j), a, Inr(in_')))),
+                                Inr(no') =>
+                                    two_others(rest(a), rest(b), x, x, same(a, j), same(b, j), no, no', ih(v.snd.snd, h.snd, apart.snd, k, Succ(j), a, b, in_', other)),
+                            }
+                        },
+                    }
+                },
+                it_is(t) => match t {
+                    buffer(_) => λ v h apart k j a b in_ other => {
+                        let rest := seen(at_, gs)(v.snd)(Succ(k))(Succ(j));
+                        have no: same(a, j) = false := not_the_next(gs, j, a, in_);
+                        match bool_dec(same(b, j)) {
+                            Inl(here) =>
+                                Range::swap(_, _, two_places(rest(b), rest(a), at_(k), at_(k), same(b, j), same(a, j), here, no, λ x in_b in_a => far(k)(x, in_b, words_inside(few, x, changed_inside(at_, s, gs)(v.snd, h, Succ(k), Succ(j), a, in_)(x, in_a))))),
+                            Inr(no') =>
+                                two_others(rest(a), rest(b), at_(k), at_(k), same(a, j), same(b, j), no, no', ih(v.snd, h, apart, Succ(k), Succ(j), a, b, in_, other)),
+                        }
+                    },
+                    word(_) => λ v h apart k j a b in_ other => ih(v.snd, h, apart, k, j, a, b, in_, other),
+                    bit => λ v h apart k j a b in_ other => ih(v.snd, h, apart, k, j, a, b, in_, other),
+                    thing(_) => λ v h apart k j a b in_ other => ih(v.snd, h, apart, k, j, a, b, in_, other),
+                    owning(_) => λ v h apart k j a b in_ other => ih(v.snd, h, apart, k, j, a, b, in_, other),
+                    lanes(_, _) => λ v h apart k j a b in_ other => ih(v.snd, h, apart, k, j, a, b, in_, other),
+                },
+            },
+        }
+    }
+
+    // ## What the routine has
+
+    theorem address_is(w: Width, start: u64): item_address(w, start) = part_start(w, start.toNat()) {
+        map_eq(λ(x: Bits(64)) => later_start.add(x), _, _, Eq::symm(times_number(bytes_of(w), start)))
+    }
+
+    theorem two_on(b: ℕ): (b + 1) + 1 = b + 2 { by omega }
+
+    // **The routine has its buffers.** `area` says where they are, in all numbers from `j` on.
+    theorem parts_given(
+        at_: ℕ → Range, space: Space,
+        few: space.words.len() <= Space::most,
+        s: Mach,
+        there: Lies(Width::w64, s.mem.bytes, space_range(space.words), later_start, space.words),
+        area: ℕ → Range, gs: List<ComesAs>,
+        through: all_go_through(gs),
+    ):
+        (v: Vals(outer_types(gs)))
+            → parts_there(space, gs)(v)
+            → (k, j, b: ℕ)
+            → (∀ i: ℕ, j <= i → area(i) = seen(at_, gs)(v)(k)(j)(i))
+            → ParamsAt(at_, outer_types(gs))(by_address(gs)(v))(b)(own_areas(outer_types(gs))(k))(s)
+            → ParamsAt(area, inner_types(gs))(args_in(space, gs)(v))(b)(own_areas(inner_types(gs))(j))(s)
+    {
+        match gs {
+            [] => λ _ _ _ _ _ _ _ => (),
+            [g, ..gs] with (ih) => match g {
+                memory_part(w, _) => λ v h k j b same_ given => {
+                    let start: u64 := v.fst;
+                    let count: u64 := v.snd.fst;
+                    let xs := items_of(w, space.words, start.toNat(), count.toNat());
+                    have run_: space.run(w, start, count) = xs := run_is(space, w, start, count)(h.fst.there);
+                    have here: area(j) = the_part(w, start.toNat(), count.toNat()) :=
+                        Eq::trans(same_(j, le_refl(j)), way_true(_, _, _, same_self(j)));
+                    have address: s.at(b) = part_start(w, start.toNat()) := Eq::trans(given.fst, address_is(w, start));
+                    have size: s.at(b + 1) = BitVec::ofNat(xs.len()) :=
+                        Eq::trans(given.snd.fst, Eq::trans(Eq::symm(BitVec::ofNat_toNat(count)), map_eq(λ(k: ℕ) => BitVec::ofNat(k), _, _, Eq::symm(items_long(w, space.words, start.toNat(), count.toNat())))));
+                    have lies: Lies(w, s.mem.bytes, the_part(w, start.toNat(), count.toNat()), part_start(w, start.toNat()), xs) :=
+                        run_lies(w, s.mem.bytes, space.words, start.toNat(), count.toNat(), run_there(space, w, start, count)(h.fst.there), few, there);
+                    have lies: Lies(w, s.mem.bytes, area(j), s.at(b), xs) :=
+                        eq_subst_l(λ(q: Range) => Lies(w, s.mem.bytes, q, s.at(b), xs), here, eq_subst_l(λ(p: Bits(64)) => Lies(w, s.mem.bytes, the_part(w, start.toNat(), count.toNat()), p, xs), address, lies));
+                    have shown: BufShows(area, w, Buf::mk(Arg::at_(b), Arg::at_(b + 1), j, 0), space.run(w, start, count), s) :=
+                        eq_subst_l(λ(xs: List<BitVec(bits(w))>) => BufShows(area, w, Buf::mk(Arg::at_(b), Arg::at_(b + 1), j, 0), xs, s), run_, BufShows::mk(size, lies));
+                    have next: ParamsAt(at_, outer_types(gs))(by_address(gs)(v.snd.snd))(b + 2)(own_areas(outer_types(gs))(k))(s) :=
+                        eq_subst_r(λ(b: ℕ) => ParamsAt(at_, outer_types(gs))(by_address(gs)(v.snd.snd))(b)(own_areas(outer_types(gs))(k))(s), two_on(b), given.snd.snd);
+                    (shown, ih(through)(v.snd.snd, h.snd, k, Succ(j), b + 2, λ i more => Eq::trans(same_(i, below_too(j, i, more)), way_false(_, _, _, not_true(_, λ yes => not_below_itself(j, i, same_sound(_, _, yes), more)))), next))
+                },
+                it_is(t) => {
+                    have two := Bool::and_true_split(_, _, through);
+                    match t {
+                        word(_) =>
+                            λ v h k j b same_ given => (given.fst, ih(two.right)(v.snd, h, k, j, b + 1, same_, given.snd)),
+                        bit =>
+                            λ v h k j b same_ given => (given.fst, ih(two.right)(v.snd, h, k, j, b + 1, same_, given.snd)),
+                        buffer(w) => λ v h k j b same_ given => {
+                            have here: area(j) = at_(k) :=
+                                Eq::trans(same_(j, le_refl(j)), way_true(_, _, _, same_self(j)));
+                            have lies: Lies(w, s.mem.bytes, area(j), s.at(b), v.fst) :=
+                                eq_subst_l(λ(q: Range) => Lies(w, s.mem.bytes, q, s.at(b), v.fst), here, given.fst.lies);
+                            (BufShows::mk(given.fst.size, lies), ih(two.right)(v.snd, h, Succ(k), Succ(j), b + 2, λ i more => Eq::trans(same_(i, below_too(j, i, more)), way_false(_, _, _, not_true(_, λ yes => not_below_itself(j, i, same_sound(_, _, yes), more)))), given.snd))
+                        },
+                        thing(_) => impossible_ft(two.left),
+                        owning(_) => impossible_ft(two.left),
+                        lanes(_, _) => impossible_ft(two.left),
+                    }
+                },
+            },
+        }
+    }
+
+    // ## Where those lie that come back
+
+    fn back_ranges(us: List<Ty>) → List<Goes_back> → List<Range> {
+        match us {
+            [] => λ _ => [],
+            [u, .._] with (rest) => match u {
+                buffer(w) => λ ps => match ps {
+                    [] => [],
+                    [p, ..ps] => [the_part(w, p.start.toNat(), p.count), ..rest(ps)],
+                },
+                _ => λ ps => rest(ps),
+            },
+        }
+    }
+
+    fn nth_range(qs: List<Range>) → ℕ → Range {
+        match qs {
+            [] => λ _ => nowhere,
+            [q, .._] with (rest) => λ m => match m {
+                0 => q,
+                m + 1 => rest(m),
+            },
+        }
+    }
+
+    theorem place_later(gs: List<ComesAs>):
+        (j, m: ℕ) → m < changed_areas(gs)(j).len() → j <= nth_place(changed_areas(gs)(j))(m)
+    {
+        match gs {
+            [] => λ _ m low => false_elim(below_zero(m, low)),
+            [g, ..gs] with (ih) => match g {
+                memory_part(_, changed) => match changed {
+                    true => λ j m low => match m {
+                        0 => le_refl(j),
+                        m + 1 => below_too(j, _, ih(Succ(j), m, one_fewer(m, _, low))),
+                    },
+                    false => λ j m low => below_too(j, _, ih(Succ(j), m, low)),
+                },
+                it_is(t) => match t {
+                    buffer(_) => λ j m low => below_too(j, _, ih(Succ(j), m, low)),
+                    word(_) => λ j m low => ih(j, m, low),
+                    bit => λ j m low => ih(j, m, low),
+                    thing(_) => λ j m low => ih(j, m, low),
+                    owning(_) => λ j m low => ih(j, m, low),
+                    lanes(_, _) => λ j m low => ih(j, m, low),
+                },
+            },
+        }
+    }
+
+    // Buffer `m` of those that come back is where the routine has the one with that number.
+    theorem seen_back(at_: ℕ → Range, gs: List<ComesAs>):
+        (v: Vals(outer_types(gs)))
+            → (k, j, m: ℕ)
+            → m < changed_areas(gs)(j).len()
+            → seen(at_, gs)(v)(k)(j)(nth_place(changed_areas(gs)(j))(m)) = nth_range(back_ranges(coming_back(gs))(going_back(gs)(v)))(m)
+    {
+        match gs {
+            [] => λ _ _ _ m low => false_elim(below_zero(m, low)),
+            [g, ..gs] with (ih) => {
+                have not_here: (j, m: ℕ) → m < changed_areas(gs)(Succ(j)).len() → same(nth_place(changed_areas(gs)(Succ(j)))(m), j) = false :=
+                    λ j m low => not_true(_, λ yes => not_below_itself(j, _, same_sound(_, _, yes), place_later(gs)(Succ(j), m, low)));
+                match g {
+                    memory_part(_, changed) => match changed {
+                        true => λ v k j m low => match m {
+                            0 => way_true(_, _, _, same_self(j)),
+                            m + 1 => {
+                                have low: m < changed_areas(gs)(Succ(j)).len() := one_fewer(m, _, low);
+                                Eq::trans(way_false(_, _, _, not_here(j, m, low)), ih(v.snd.snd, k, Succ(j), m, low))
+                            },
+                        },
+                        false =>
+                            λ v k j m low => Eq::trans(way_false(_, _, _, not_here(j, m, low)), ih(v.snd.snd, k, Succ(j), m, low)),
+                    },
+                    it_is(t) => match t {
+                        buffer(_) =>
+                            λ v k j m low => Eq::trans(way_false(_, _, _, not_here(j, m, low)), ih(v.snd, Succ(k), Succ(j), m, low)),
+                        word(_) => λ v k j m low => ih(v.snd, k, j, m, low),
+                        bit => λ v k j m low => ih(v.snd, k, j, m, low),
+                        thing(_) => λ v k j m low => ih(v.snd, k, j, m, low),
+                        owning(_) => λ v k j m low => ih(v.snd, k, j, m, low),
+                        lanes(_, _) => λ v k j m low => ih(v.snd, k, j, m, low),
+                    },
+                }
+            },
+        }
+    }
+
+    // There are as many.
+    theorem as_many_back(gs: List<ComesAs>):
+        (v: Vals(outer_types(gs)))
+            → (j: ℕ)
+            → back_ranges(coming_back(gs))(going_back(gs)(v)).len() = changed_areas(gs)(j).len()
+    {
+        match gs {
+            [] => λ _ _ => Refl(),
+            [g, .._] with (ih) => match g {
+                memory_part(_, changed) => match changed {
+                    true => λ v j => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(v.snd.snd, Succ(j))),
+                    false => λ v j => ih(v.snd.snd, Succ(j)),
+                },
+                it_is(t) => match t {
+                    buffer(_) => λ v j => ih(v.snd, Succ(j)),
+                    word(_) => λ v j => ih(v.snd, j),
+                    bit => λ v j => ih(v.snd, j),
+                    thing(_) => λ v j => ih(v.snd, j),
+                    owning(_) => λ v j => ih(v.snd, j),
+                    lanes(_, _) => λ v j => ih(v.snd, j),
+                },
+            },
+        }
+    }
+
+    // Each has a number.
+    theorem has_place(ns: List<ℕ>): (i: ℕ) → within(i, ns) = true → ∃ m: ℕ, m < ns.len() ∧ nth_place(ns)(m) = i {
+        match ns {
+            [] => λ _ no => impossible_ft(no),
+            [n, ..ns] with (ih) => λ i in_ => match bool_dec(same(n, i)) {
+                Inl(yes) => ⟨0, ⟨zero_below(_), same_sound(_, _, yes)⟩⟩,
+                Inr(no) => {
+                    have more := ih(i, Eq::trans(Eq::symm(way_false(_, _, _, no)), in_));
+                    ⟨Succ(more.witness), ⟨one_further(_, _, more.proof.left), more.proof.right⟩⟩
+                },
+            },
+        }
+    }
+
+    // ## What comes back
+
+    // Each place is there.
+    fn places_there(us: List<Ty>) → List<Goes_back> → ℕ → Sort {
+        match us {
+            [] => λ _ _ => Unit,
+            [u, .._] with (rest) => match u {
+                buffer(w) => λ ps n => match ps {
+                    [] => Unit,
+                    [p, ..ps] => (p.start.toNat() + p.count <= items_in(w, n)) × rest(ps, n),
+                },
+                _ => λ ps n => rest(ps, n),
+            },
+        }
+    }
+
+    theorem places_back(s: Space, gs: List<ComesAs>):
+        (v: Vals(outer_types(gs)))
+            → parts_there(s, gs)(v)
+            → places_there(coming_back(gs))(going_back(gs)(v))(s.words.len())
+    {
+        match gs {
+            [] => λ _ _ => (),
+            [g, .._] with (ih) => match g {
+                memory_part(w, changed) => match changed {
+                    true => λ v h => (run_there(s, w, v.fst, v.snd.fst)(h.fst.there), ih(v.snd.snd, h.snd)),
+                    false => λ v h => ih(v.snd.snd, h.snd),
+                },
+                it_is(_) => λ v h => ih(v.snd, h),
+            },
+        }
+    }
+
+    theorem back_inside(n: ℕ, us: List<Ty>):
+        (ps: List<Goes_back>)
+            → places_there(us)(ps)(n)
+            → (m: ℕ)
+            → nth_range(back_ranges(us)(ps))(m).Inside(Range::mk(later_start, 8 * n))
+    {
+        have none: nowhere.Inside(Range::mk(later_start, 8 * n)) := λ a bad => false_elim(not_nowhere(a, bad));
+        match us {
+            [] => λ _ _ _ => none,
+            [u, .._] with (ih) => match u {
+                buffer(w) => λ ps h m => match ps {
+                    [] => none,
+                    [p, ..ps] => match m {
+                        0 =>
+                            Range::part(later_start, 8 * n, bytes_of(w) * p.start.toNat(), bytes_of(w) * p.count, run_bytes(w, h.fst)),
+                        m + 1 => ih(ps, h.snd, m),
+                    },
+                },
+                word(_) => λ ps h m => ih(ps, h, m),
+                bit => λ ps h m => ih(ps, h, m),
+                thing(_) => λ ps h m => ih(ps, h, m),
+                owning(_) => λ ps h m => ih(ps, h, m),
+                lanes(_, _) => λ ps h m => ih(ps, h, m),
+            },
+        }
+    }
+
+    // `new` in this range, and `old` everywhere else.
+    fn mixed(r: Range, new, old: Bytewise) → Bytewise {
+        λ a => way(Linux::Fills::within(r.start, r.size, a), new(a), old(a))
+    }
+
+    theorem mixed_in(r: Range, new, old: Bytewise, a: Linear, h: r.Has(a)): mixed(r, new, old)(a) = new(a) {
+        way_true(_, _, _, leb_true(_, _, h))
+    }
+
+    theorem mixed_out(r: Range, new, old: Bytewise, a: Linear, h: r.Has(a) → Empty): mixed(r, new, old)(a) = old(a) {
+        way_false(_, _, _, not_true(_, λ yes => h(le_of_leb(_, _, yes))))
+    }
+
+    theorem shifted(few, m: ℕ): Succ(few) + m = few + Succ(m) { by omega }
+
+    // Each buffer among these is just as long as its part.
+    fn just_as_long(us: List<Ty>) → Vals(us) → List<Goes_back> → Sort {
+        match us {
+            [] => λ _ _ => Unit,
+            [u, .._] with (rest) => match u {
+                buffer(_) => λ v ps => match ps {
+                    [] => Unit,
+                    [p, ..ps] => (v.fst.len() = p.count) × rest(v.snd, ps),
+                },
+                _ => λ v ps => rest(v.snd, ps),
+            },
+        }
+    }
+
+    // They lie there, so they aren't longer.
+    theorem no_longer_there(area: ℕ → Range, t: Mach, all: ℕ, most: all <= Space::most, us: List<Ty>):
+        (vs: Vals(us))
+            → (ps: List<Goes_back>)
+            → (base, few: ℕ)
+            → places_there(us)(ps)(all)
+            → as_long(us)(vs, ps)
+            → (∀ m: ℕ, m < back_ranges(us)(ps).len() → area(few + m) = nth_range(back_ranges(us)(ps))(m))
+            → ParamsAt(area, us)(vs)(base)(own_areas(us)(few))(t)
+            → just_as_long(us)(vs, ps)
+    {
+        match us {
+            [] => λ _ _ _ _ _ _ _ _ => (),
+            [u, ..us] with (ih) => match u {
+                buffer(w) => λ vs ps base few there long at_ h => match ps {
+                    [] => (),
+                    [p, ..ps] => {
+                        have here: area(few) = the_part(w, p.start.toNat(), p.count) :=
+                            Eq::trans(map_eq(area, _, _, Eq::symm(after_nothing(few))), at_(0, zero_below(_)));
+                        have size: area(few).size = bytes_of(w) * p.count := map_eq(λ(q: Range) => q.size, _, _, here);
+                        have small :=
+                            Offsets::in_space_60(_, _, all, Space::most, run_bytes(w, there.fst), most, Offsets::small_space);
+                        (no_longer(w, t.mem.bytes, area(few), p.count, size, small, _, vs.fst, long.fst, h.fst.lies), ih(vs.snd, ps, base + 2, Succ(few), there.snd, long.snd, λ m low => Eq::trans(map_eq(area, _, _, shifted(few, m)), at_(Succ(m), one_further(_, _, low))), h.snd))
+                    },
+                },
+                word(_) => λ vs ps base few there long at_ h => ih(vs.snd, ps, _, few, there, long, at_, h.snd),
+                bit => λ vs ps base few there long at_ h => ih(vs.snd, ps, _, few, there, long, at_, h.snd),
+                thing(_) => λ vs ps base few there long at_ h => ih(vs.snd, ps, _, few, there, long, at_, h.snd),
+                owning(_) => λ vs ps base few there long at_ h => ih(vs.snd, ps, _, few, there, long, at_, h.snd),
+                lanes(_, _) => λ vs ps base few there long at_ h => ih(vs.snd, ps, _, few, there, long, at_, h.snd),
+            },
+        }
+    }
+
+    theorem back_long(us: List<Ty>):
+        (vs: Vals(us))
+            → (ps: List<Goes_back>)
+            → (s: Space)
+            → places_there(us)(ps)(s.words.len())
+            → just_as_long(us)(vs, ps)
+            → put_back(us)(vs, ps, s).words.len() = s.words.len() ∧ put_back(us)(vs, ps, s).linux = s.linux
+    {
+        match us {
+            [] => λ _ _ _ _ _ => ⟨Refl(), Refl()⟩,
+            [u, ..us] with (ih) => match u {
+                buffer(w) => λ vs ps s h long => match ps {
+                    [] => ⟨Refl(), Refl()⟩,
+                    [p, ..ps] => {
+                        let ys := put_items(w, s.words, p.start.toNat(), vs.fst);
+                        have is_ :=
+                            with_run_is(s, w, p.start)(vs.fst, eq_subst_l(λ(k: ℕ) => p.start.toNat() + k <= items_in(w, s.words.len()), long.fst, h.fst));
+                        have size: ys.len() = s.words.len() := put_items_long(w, vs.fst, s.words, p.start.toNat());
+                        have more :=
+                            ih(vs.snd, ps, Space { words: ys, linux: s.linux }, eq_subst_l(λ(n: ℕ) => places_there(us)(ps)(n), size, h.snd), long.snd);
+                        eq_subst_l(λ(t: Space) => put_back(us)(vs.snd, ps, t).words.len() = s.words.len() ∧ put_back(us)(vs.snd, ps, t).linux = s.linux, is_, ⟨more.left.trans(size), more.right⟩)
+                    },
+                },
+                word(_) => λ vs ps s h long => ih(vs.snd, ps, s, h, long),
+                bit => λ vs ps s h long => ih(vs.snd, ps, s, h, long),
+                thing(_) => λ vs ps s h long => ih(vs.snd, ps, s, h, long),
+                owning(_) => λ vs ps s h long => ih(vs.snd, ps, s, h, long),
+                lanes(_, _) => λ vs ps s h long => ih(vs.snd, ps, s, h, long),
+            },
+        }
+    }
+
+    // The parameters after `u`.
+    theorem next_params(area: ℕ → Range, u: Ty, us: List<Ty>, vs: Vals([u, ..us]), base: ℕ, areas: List<ℕ>, t: Mach):
+        ParamsAt(area, [u, ..us])(vs)(base)(areas)(t)
+            → ParamsAt(area, us)(vs.snd)(base + words_in(u))(later_areas(u, areas))(t)
+    {
+        λ h => h.snd
+    }
+
+    // **The memory has the words that the caller expects.** `old` is the memory with the words of `s`, and
+    // `new` has the buffers `vs`, each in its range. Everything else is as in `old`.
+    theorem memory_back(area: ℕ → Range, t: Mach, us: List<Ty>):
+        (vs: Vals(us))
+            → (ps: List<Goes_back>)
+            → (s: Space)
+            → (old: Bytewise)
+            → (base, few: ℕ)
+            → s.words.len() <= Space::most
+            → Lies(Width::w64, old, space_range(s.words), later_start, s.words)
+            → places_there(us)(ps)(s.words.len())
+            → just_as_long(us)(vs, ps)
+            → (∀ m: ℕ, m < back_ranges(us)(ps).len() → area(few + m) = nth_range(back_ranges(us)(ps))(m))
+            → ParamsAt(area, us)(vs)(base)(own_areas(us)(few))(t)
+            → (∀ a: Linear, later_range.Has(a) → (∀ m: ℕ, nth_range(back_ranges(us)(ps))(m).Has(a) → Empty) → t.mem.bytes(a) = old(a))
+            → Lies(Width::w64, t.mem.bytes, space_range(put_back(us)(vs, ps, s).words), later_start, put_back(us)(vs, ps, s).words)
+    {
+        let new := t.mem.bytes;
+        have ends: (s: Space) → (old: Bytewise) → s.words.len() <= Space::most → Lies(Width::w64, old, space_range(s.words), later_start, s.words) → (∀ a: Linear, later_range.Has(a) → (∀ m: ℕ, nowhere.Has(a) → Empty) → new(a) = old(a)) → Lies(Width::w64, new, space_range(s.words), later_start, s.words) :=
+            λ s old few lies same_ => lies_same(Width::w64, old, new, space_range(s.words), later_start, s.words, lies, λ a in_ => same_(a, words_inside(few, a, in_), λ _ bad => not_nowhere(a, bad)));
+        match us {
+            [] => λ _ _ s old _ _ most lies _ _ _ _ same_ => ends(s, old, most, lies, same_),
+            [u, ..us] with (ih) => match u {
+                buffer(w) => λ vs ps s old base few most lies there long at_ h same_ => match ps {
+                    [] => ends(s, old, most, lies, same_),
+                    [p, ..ps] => {
+                        let part := the_part(w, p.start.toNat(), p.count);
+                        let mix := mixed(part, new, old);
+                        let ys := put_items(w, s.words, p.start.toNat(), vs.fst);
+                        have here: area(few) = part :=
+                            Eq::trans(map_eq(area, _, _, Eq::symm(after_nothing(few))), at_(0, zero_below(_)));
+                        have now: Lies(w, new, part, t.at(base), vs.fst) :=
+                            eq_subst_r(λ(q: Range) => Lies(w, new, q, t.at(base), vs.fst), here, h.fst.lies);
+                        have now: Lies(w, mix, part, t.at(base), vs.fst) :=
+                            lies_same(w, new, mix, part, t.at(base), vs.fst, now, λ a in_ => mixed_in(part, new, old, a, in_));
+                        have next: Lies(Width::w64, mix, space_range(ys), later_start, ys) :=
+                            run_left(w, old, mix, s.words, p.start.toNat(), p.count, there.fst, most, lies, _, vs.fst, long.fst, now, λ a _ out => mixed_out(part, new, old, a, out));
+                        have size: ys.len() = s.words.len() := put_items_long(w, vs.fst, s.words, p.start.toNat());
+                        have is_ :=
+                            with_run_is(s, w, p.start)(vs.fst, eq_subst_l(λ(k: ℕ) => p.start.toNat() + k <= items_in(w, s.words.len()), long.fst, there.fst));
+                        have rest: Lies(Width::w64, new, space_range(put_back(us)(vs.snd, ps, Space { words: ys, linux: s.linux }).words), later_start, put_back(us)(vs.snd, ps, Space { words: ys, linux: s.linux }).words) :=
+                            ih(vs.snd, ps, Space { words: ys, linux: s.linux }, mix, base + 2, Succ(few), eq_subst_l(λ(n: ℕ) => n <= Space::most, size, most), next, eq_subst_l(λ(n: ℕ) => places_there(us)(ps)(n), size, there.snd), long.snd, λ m low => Eq::trans(map_eq(area, _, _, shifted(few, m)), at_(Succ(m), one_further(_, _, low))), h.snd, λ a later out => match bool_dec(Linux::Fills::within(part.start, part.size, a)) {
+                                Inl(yes) => Eq::symm(mixed_in(part, new, old, a, le_of_leb(_, _, yes))),
+                                Inr(no) => {
+                                    have not_here: part.Has(a) → Empty :=
+                                        λ in_ => impossible_tf(Eq::trans(Eq::symm(leb_true(_, _, in_)), no));
+                                    Eq::trans(
+                                        same_(a, later, λ m => match m {
+                                            0 => not_here,
+                                            m + 1 => out(m),
+                                        }),
+                                        Eq::symm(mixed_out(part, new, old, a, not_here)),
+                                    )
+                                },
+                            });
+                        eq_subst_l(λ(t: Space) => Lies(Width::w64, new, space_range(put_back(us)(vs.snd, ps, t).words), later_start, put_back(us)(vs.snd, ps, t).words), is_, rest)
+                    },
+                },
+                word(_) =>
+                    λ vs ps s old base few most lies there long at_ h same_ => ih(vs.snd, ps, s, old, _, few, most, lies, there, long, at_, h.snd, same_),
+                bit =>
+                    λ vs ps s old base few most lies there long at_ h same_ => ih(vs.snd, ps, s, old, _, few, most, lies, there, long, at_, h.snd, same_),
+                thing(_) =>
+                    λ vs ps s old base few most lies there long at_ h same_ => ih(vs.snd, ps, s, old, _, few, most, lies, there, long, at_, h.snd, same_),
+                owning(_) =>
+                    λ vs ps s old base few most lies there long at_ h same_ => ih(vs.snd, ps, s, old, _, few, most, lies, there, long, at_, h.snd, same_),
+                lanes(_, _) =>
+                    λ vs ps s old base few most lies there long at_ h same_ => ih(vs.snd, ps, s, old, _, few, most, lies, there, long, at_, h.snd, same_),
+            },
+        }
+    }
+
+    // ## The results of the routine, for the caller
+
+    theorem way_comes(
+        back: List<Ty>, area, area': ℕ → Range, ps: List<Goes_back>, space: Space, few, few': ℕ, t: Mach, us: List<Ty>,
+    ):
+        (vs: Vals(us))
+            → (base: ℕ)
+            → words_then(back, us)
+            → as_long(us)(vs, ps)
+            → (has_words(us) → (vs: Vals(back)) → (base: ℕ) → as_long(back)(vs, ps) → ParamsAt(area', back)(vs)(base)(own_areas(back)(few'))(t) → SpaceLies(area, put_back(back)(vs, ps, space), t.mem))
+            → ParamsAt(area', us)(vs)(base)(own_areas(us)(few'))(t)
+            → ParamsAt(area, way_out(us))(values_out(space, ps, us)(vs))(base)(own_areas(way_out(us))(few))(t)
+    {
+        match us {
+            [] => λ _ _ _ _ _ _ => (),
+            [u, ..us] with (ih) => match u {
+                word(_) => λ vs base fine long gives h => (h.fst, ih(vs.snd, base + 1, fine, long, gives, h.snd)),
+                bit => λ vs base fine long gives h => (h.fst, ih(vs.snd, base + 1, fine, long, gives, h.snd)),
+                buffer(w) => λ vs base fine long gives h => {
+                    let all: List<Ty> := [Ty::buffer(w), ..us];
+                    have is_: back = all := Eq::symm(same_from(same_all(same_ty, all)(back), fine));
+                    have gives': (vs: Vals(all)) → (base: ℕ) → as_long(all)(vs, ps) → ParamsAt(area', all)(vs)(base)(own_areas(all)(few'))(t) → SpaceLies(area, put_back(all)(vs, ps, space), t.mem) :=
+                        J(λ(us: List<Ty>) (_: back = us) => (vs: Vals(us)) → (base: ℕ) → as_long(us)(vs, ps) → ParamsAt(area', us)(vs)(base)(own_areas(us)(few'))(t) → SpaceLies(area, put_back(us)(vs, ps, space), t.mem), gives(Refl()), is_);
+                    ((Refl(), gives'(vs, base, long, h)), ())
+                },
+                thing(_) => λ _ _ fine _ _ _ => impossible_ft(fine),
+                owning(_) => λ _ _ fine _ _ _ => impossible_ft(fine),
+                lanes(_, _) => λ _ _ fine _ _ _ => impossible_ft(fine),
+            },
+        }
+    }
+
+    theorem label_comes(
+        back: List<Ty>, area, area': ℕ → Range, ps: List<Goes_back>, space: Space, few, few': ℕ, t: Mach, ways: Ways,
+    ):
+        (r: Left(ways))
+            → (l: ℕ)
+            → all_ways(back, ways)
+            → (has_words(nth_way(ways)(l)) → (vs: Vals(back)) → (base: ℕ) → as_long(back)(vs, ps) → ParamsAt(area', back)(vs)(base)(own_areas(back)(few'))(t) → SpaceLies(area, put_back(back)(vs, ps, space), t.mem))
+            → left_as_long(ps, ways)(r)
+            → AtLabel(area', ways)(r)(λ _ => Way::mk(0, few', []))(l)(t)
+            → AtLabel(area, ways_out(ways))(outcome_out(space, ps, ways)(r))(λ _ => Way::mk(0, few, []))(l)(t)
+    {
+        match ways {
+            [] => λ r _ _ _ _ _ => false_elim(r),
+            [us, ..rest] with (ih) => λ r l fine gives long h => {
+                have two := Bool::and_true_split(_, _, fine);
+                match l {
+                    0 => match r {
+                        Inl(v) =>
+                            way_comes(back, area, area', ps, space, few, few', t, us)(v, 0, two.left, long, gives, h),
+                        Inr(_) => h,
+                    },
+                    l + 1 => match r {
+                        Inl(_) => h,
+                        Inr(r) => ih(r, l, two.right, gives, long, h),
+                    },
+                }
+            },
+        }
+    }
+}

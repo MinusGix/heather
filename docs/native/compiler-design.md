@@ -2125,21 +2125,27 @@ This goes from `Thing::ask` to the bytes. The two answers and the output after t
 | | What it is | Where |
 | --- | --- | --- |
 | **Asking** | a third system call, `LinuxCall::more`. A program may only ask for whole words right behind those that it has. For any other request the call has no meaning, so no program with a theorem can make it | [`given`](../../lib/native/given.hthr), and the proof in `machine/given_right` and `machine/grown` |
-| **Using** | a routine that works on a buffer of words gets a **second entrance**, for a part of this memory | [`entrance`](../../lib/native/entrance.hthr), and the proof in `machine/entrance` |
+| **Using** | a routine that works on buffers gets a **second entrance**. There it takes parts of this memory for them | [`entrance`](../../lib/native/entrance.hthr), and the proof in `machine/entrance` and `machine/entrance_parts` |
 
-A caller says where the part begins and how many words it has, both as numbers. Two instructions make an address from the first, and jump:
+*Several parts at once since 2026-12-25.* For each parameter of the routine the entrance says how it comes:
 
-```
-take:                          works on a buffer: rdi has its address, rsi its length
-        …
-take, second entrance:         rdi has the number of the first word
-        movabs r11, 0x1000000000
-        lea    rdi, [r11+8*rdi]
-        jmp    take
-```
+| `ComesAs` | The caller has | The routine gets |
+| --- | --- | --- |
+| `memory_part(w8, false)` | an address in this memory, and a number of bytes | a buffer that it only reads |
+| `memory_part(w8, true)` | the same | a buffer that it changes. It comes back, and then the memory has other bytes there |
+| `it_is(t)` | a word, a bit, or a buffer that lies elsewhere, such as the page of a file | the same thing |
 
-It is the same code behind it, so a loop over such a part is as fast as over any buffer. The routine doesn't know where its buffer lies. All that it proved about buffers holds, since for as long as it runs the part *is* one: the thread has the right to this range, and to nothing else that it didn't have before
-(`Walk::on_part`). The routine takes the buffer first and then only words, and it may give the buffer back at the end of its results. An entrance is made for each routine that is called this way. It is 19 bytes long, and needs no stack.
+*Example:* [`halves`](../../lib/native/examples/parts_of_memory.hthr) reads one list and writes two others. `halves_run` is a call of it on three parts of the memory.
+
+The address is the first item's number times its width, plus the start of the memory. The caller works that out, since there it can be combined with what it did before. So the entrance itself is one jump of 5 bytes, and needs no stack.
+It is the same code behind it, so a loop over such a part is as fast as over any buffer. The routine doesn't know where its buffers lie. All that it proved about buffers holds, since for as long as it runs the parts *are* buffers: the thread has the right to this memory, and to nothing else that it didn't have before
+(`Walk::on_part`).
+
+A caller has to show three things (`ThroughAs`):
+
+- **Each part is there** (`Part_in`).
+- **A part that changes overlaps no other one** (`All_apart`). Two that are only read may.
+- **What comes back is at least as long as its part.** It can't be longer, and nobody has to show that: a buffer lies in its room, so the machine proof knows it (`no_longer`).
 
 **In the proofs,** the rights of a thread can grow (`Rights::having` in `lib/x86/Thread/More`): `World.given` has the ranges that Linux said yes to. Whatever holds with fewer rights holds with more, so nothing that was proved about code without memory changed.
 
@@ -2506,7 +2512,7 @@ and Linux puts new pages behind the old ones or refuses. So it takes no register
 
 | | For | Costs | State |
 | --- | --- | --- | --- |
-| **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on a part of this memory | `take`, `give`, moving a list, a loop over a list | two instructions and a jump, once for each call | **built.** `heather build` makes programs with it |
+| **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on parts of this memory | `take`, `give`, moving a list, a loop over a list | an address for each part and a jump, once for each call | **built.** `heather build` makes programs with it |
 | **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | **built.** [See below](#one-word-of-the-memory-from-linux) |
 
 **Items that aren't as wide as the heap's words** [lie packed in them](push-to-memory.md#blocks-of-u8-u16-and-u32).
@@ -2541,16 +2547,9 @@ These are the functions with which [`packed.hthr`](../../lib/native/owning/packe
 
 **A whole run of them is a buffer.** *Built (2026-12-25).* A routine that is written for a list of bytes works on a packed block in the memory from Linux, through its [second entrance](#more-memory-while-the-program-runs). *Example:* [`checked`](../../lib/native/examples/packed_run.hthr) goes over a `List<u8>`, 32 bytes a round in vector registers. Over 4,000 bytes of a packed block it takes 0.02 ns a byte, where a loop with `item_read` takes 0.63.
 
-```text
-checked, second entrance:      rdi has the number of the first byte, rsi how many there are
-        movabs r11, 0x1000000000
-        lea    rdi, [r11 + rdi]
-        jmp    checked
-```
-
 | | |
 | --- | --- |
-| **`Entrance` has a width** | an entrance for each width that is called. The routine behind it is the same |
+| **A part has a width** | an entrance for each width that is called. The routine behind it is the same |
 | **What the routine gets** | `items_of(w, words, start, n)`, the items from number `start` on ([`item_parts`](../../lib/native/item_parts.hthr)) |
 | **What it leaves** | `put_items(w, words, start, xs)`: one item written after another. So every law about one store holds for all of it |
 | **On the machine** | [`item_runs`](../../lib/native/machine/item_runs.hthr): the bytes of the run are a buffer with these items, and what is left there makes these words. A word of 64 bits is an item too, so there is one proof for all widths |
