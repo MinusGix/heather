@@ -99,7 +99,7 @@ namespace Native {
                             },
                             Inr(later) => {
                                 let s = set_on(H, o, ts.size, number_in(native::op::Native::takes(o), xs), ls, mine, now1, _, d, ok_.fst);
-                                on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, things_same(now1, s.next, e.vals, _, s.things, |k| no_thing_in(_, k)(op_no_thing(o)), right), n, w, later.snd, is_a, r, go.snd))
+                                on_before(grows_one(e.vals, _), rest(ls, s.next, s.c, s.went, _, things_same(now1, s.next, e.vals, _, s.things, |k| no_thing_in(_, k)(op_no_thing(o, not_poke(H, o, _, _, ls, mine, _, _, d)(ok_.fst))), right), n, w, later.snd, is_a, r, go.snd))
                             }
                         }
                     }),

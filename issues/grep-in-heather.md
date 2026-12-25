@@ -42,9 +42,9 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 ## Step 1, the program around the search
 
-*From "files, terminal and clock", 2026-12-24.* **The source is there, with its theorem:** [examples/world/hgrep.hthr](../examples/world/hgrep.hthr), `hgrep WORD FILE`. `hgrep_promises` says what the statuses 0, 1 and 2 mean, for a run on Linux.
+*From "files, terminal and clock", 2026-12-25.* **The source is there, with its theorem:** [examples/world/hgrep.hthr](../examples/world/hgrep.hthr), `hgrep WORD FILE`. `hgrep_promises` says what the statuses 0, 1 and 2 mean, for a run on Linux.
 
-- **The search is a value,** [`LineSearch(fits)`](../lib/std/text/search.hthr), with the equation of [text-search-design.md](../docs/library/text-search-design.md): the lines of a text that fit are the next one that it finds, and those of the rest. It gets many lines at a time ([`Blocks`](../lib/std/world/blocks.hthr)), so a fast one can jump. `LineSearch::word(word)` is the plain one, which tries every place.
+- **The search is a value,** [`LineSearch`](../lib/std/text/search.hthr), with the equation of [text-search-design.md](../docs/library/text-search-design.md): the lines of a text that fit are the next one that it finds, and those of the rest. It gets many lines at a time, so a fast one can jump. `LineSearch::word(word)` is the plain one, which tries every place.
 - **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends.
 - **0, 1 or 2:** `main` says which, and a program says which status an error has (`failed` in `Program`).
 

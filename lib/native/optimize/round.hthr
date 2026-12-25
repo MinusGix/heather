@@ -47,6 +47,8 @@ namespace Native {
                 match o {
                     load(_) => b with { loads = Succ(b.loads) },
                     store(_) => b with { stores = Succ(b.stores) },
+                    peek => b with { loads = Succ(b.loads) },
+                    poke => b with { stores = Succ(b.stores) },
                     _ => b
                 }
             }

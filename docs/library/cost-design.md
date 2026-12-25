@@ -157,14 +157,14 @@ theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ =>
 A loop that counts up needs none of this. The compiler's code shows what counts and up to what, so the whole proof is one line:
 
 ```heather
-theorem sort_time: sort::native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
+theorem sort_time: sort::native.time_le(operations, λ xs n _ => (17 * n.toNat() + 10) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
 ```
 
 | Program | At most | The proof |
 | --- | --- | --- |
 | `memcpy` | `4 * n + 1` | inferred |
 | `memchr` | `5 * n + 5` | inferred |
-| insertion sort | `(13 * n + 8) * n + 1` | inferred |
+| insertion sort | `(17 * n + 10) * n + 1` | inferred |
 | [the same, after the optimizer](../../lib/std/cost/native/optimized.hthr) | `(9 * n + 8) * n + 1` | inferred |
 | `lower_bound` | `9 * (log2(n) + 1) + 3` | 9 lines, and 9 for the idea: both halves are smaller |
 | [sieve](../../lib/std/cost/native/sieve.hthr), from the race | `(6 * log2(n) + 21) * n + 6` | by hand, with the sum `n/2 + n/3 + … <= n * (log2(n) + 1)` |
@@ -182,7 +182,7 @@ Until then one [asks for the number with arguments of one's own](../../lib/std/c
 1. **The time is a number computed from a run.** [`Goes`](../../lib/native/code.hthr) says that code goes from these values to that end. A proof of it has every value and every round in it, so [`time`](../../lib/std/cost/native/time.hthr) goes through the proof and adds up prices. It isn't a function of the arguments, so the theorem speaks of every run: `time_le` says that however the code gets to an end, it takes no longer.
 2. **The bill comes from the code alone.** [`dearest`](../../lib/std/cost/native/bill.hthr) computes "3 once, and 9 for a round". The rounds are put in at the very end. My first version put them in at once, and then a loop with two ways out had the bound `max(5 * n, 5 * n)`, which doesn't compute for a variable `n`. [`bound.hthr`](../../lib/std/cost/native/bound.hthr) proves that no run costs more than the bill, once for all code.
 3. **The rounds are those of the code's loop.** I looked for the link to the source's loop, and it can't be made from outside. The reader's proof says only that the results are the same, and a proof that is finished can't be taken apart in K1. The reader would have to hand out one more fact for each loop: that a round of the code goes where a round of the source goes. It has that inside. But nothing here needed it. The measure is the same one, about the same `lo` and `hi`. What one loses is that a theorem about `Loop::round_count` can't be used again.
-4. **After the optimizer** the same theorem holds for the new code: `code_time_le` takes any code. Insertion sort goes from 13 operations a round to 9. Only the bound is written down, and the kernel compares it with what it computes. An earlier version had what is left to show written out by hand, and [broke with the next change of the optimizer](../../issues/insertion-sort-time-out-of-steps.md).
+4. **After the optimizer** the same theorem holds for the new code: `code_time_le` takes any code. Insertion sort goes from 17 operations a round to 9. Only the bound is written down, and the kernel compares it with what it computes. An earlier version had what is left to show written out by hand, and [broke with the next change of the optimizer](../../issues/insertion-sort-time-out-of-steps.md).
    A theorem "the optimizer never makes a run longer" would be better, and isn't true as it stands: work that it moves in front of a loop is done even if the loop makes no round.
 5. **What counts up is found by going through the code once,** forwards, with [notes](../../lib/std/cost/native/notes.hthr): what is known if this bit is `true`, what this word is at most, which place it is one more than. `counted` computes the bound with it, and one theorem says that it is right for all code. So nothing is searched for, and no tactic is needed.
 6. **Rounds that differ are added up.** `rounds` counts each round as much as the dearest. `each` gives them growing numbers and says something about round `i` alone, and the bill has `∑ i < most, …`.
@@ -367,7 +367,7 @@ Each has a recommendation, and `operations` does it that way today, where it can
 **195. How does something grow if a word has 64 bits?** See `sort_constant` above.
 
 - *A textbook* lets a word grow with the input: it has at least `log₂ n` bits, so that it can hold a place in the list. For each input size that is another machine.
-- *(a)* Theorems about compiled code say the number. *Recommended.* `(13 * n + 8) * n + 1` means something for `n = 1000`, and "O(n²)" doesn't.
+- *(a)* Theorems about compiled code say the number. *Recommended.* `(17 * n + 10) * n + 1` means something for `n = 1000`, and "O(n²)" doesn't.
 - *(b)* The program is read once for each size of a word, and the theorem is about all of them. But then it's about programs that nobody runs, and the compiler has only words of 8, 16, 32 and 64 bits.
 
 **196. What does an addition of numbers of any size cost?** Take the millionth Fibonacci number, with a loop on ℕ: a million additions. But the result has 694,241 binary digits, or 10,848 words, and the numbers on the way are half as long. So about 5 billion words are added.

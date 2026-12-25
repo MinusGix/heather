@@ -73,5 +73,5 @@ namespace SearchTable {
     }
 
     // **So it is a search like any other,** for the lines that `d` accepts.
-    fn search<S: DecEq>({ d: Dfa<S> }, t: SearchTable(d)) → LineSearch(d.fits) { LineSearch { next: t.next, right: t.next_right } }
+    fn search<S: DecEq>({ d: Dfa<S> }, t: SearchTable(d)) → LineSearch { LineSearch { fits: d.fits, next: t.next, right: t.next_right } }
 }

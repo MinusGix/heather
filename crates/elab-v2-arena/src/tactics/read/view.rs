@@ -56,9 +56,9 @@ pub(super) struct Cases {
     pub extra: Vec<Src>,
 }
 
-/// What comes after a `let`: a body, whose innermost variable is the value.
-/// Before the end of a block, the value is written out instead, in the `let`s
-/// that follow and in the body.
+/// What comes after a `let`: a body, whose innermost variable is the value. In a
+/// block the value is written out instead, in the `let`s that follow and in the
+/// value of the block, which is then the body.
 #[derive(Clone, Copy)]
 struct Later { value: Option<(Local, Local)>, body: Local }
 
@@ -146,17 +146,17 @@ impl Reader<'_, '_, '_> {
     /// `(λ x: ty. body)(arg)` is `let x = arg; body`. What is there at run time is
     /// computed here, once. The rest is only written down.
     fn open(&mut self, lam: &Src, ty: Local, body: Local, arg: &Src, line: &mut Line) -> Result<Src> {
-        if let N::Unit(_) = self.t.el.a.get(ty) {
-            // The first `let`s of a block. The last is the next argument.
-            let mut arg = arg.clone();
-            while let Some((f, value, rest)) = self.t.el.a.earlier_let(arg.x) && let N::Lam(ty, _) = self.t.el.a.get(f) {
-                self.bound(&self.t.child(&arg, f), ty, &self.t.child(&arg, value), Later { value: Some((value, rest)), body }, line)?;
-                arg = self.t.child(&arg, rest);
-            }
-            if let N::Triv(_) = self.t.el.a.get(arg.x) { return Ok(self.t.bind(lam, body, arg.x)) }
-        }
         let x = self.bound(lam, ty, arg, Later { value: None, body }, line)?;
         Ok(self.t.bind(lam, body, x))
+    }
+
+    /// The `let`s of a block in their order, before its value `end`.
+    fn lets(&mut self, mut at: Src, end: Local, line: &mut Line) -> Result<()> {
+        while let Some((f, value, rest)) = self.t.el.a.a_let(at.x) && let N::Lam(ty, _) = self.t.el.a.get(f) {
+            self.bound(&self.t.child(&at, f), ty, &self.t.child(&at, value), Later { value: Some((value, rest)), body: end }, line)?;
+            at = self.t.child(&at, rest);
+        }
+        Ok(())
     }
 
     /// The value of a `let`, computed if it is there at run time.
@@ -171,20 +171,23 @@ impl Reader<'_, '_, '_> {
         // A choice that is only matched on, right away, needs no tag.
         if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
             let held = self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line)?;
-            return self.held(held.term)
+            let x = self.held(held.term)?;
+            self.has_facts(x, ty, &mut line.scope)?;
+            self.say_facts(line)?;
+            return Ok(x)
         }
         let x = self.t.term(arg)?;
+        self.has_facts(x, ty, &mut line.scope)?;
+        self.say_facts(line)?;
         let key = self.key(x)?;
         self.held(key)
     }
 
-    /// The values of a row of `let`s and then `body`, each with how many binders
-    /// are around it.
-    fn one_by_one(&self, mut lets: Local, body: Local) -> Vec<(Local, u32)> {
+    /// The values of a row of `let`s, and then what comes after them.
+    fn one_by_one(&self, mut lets: Local, end: Local) -> Vec<Local> {
         let mut out = vec![];
-        while let Some((_, value, rest)) = self.t.el.a.earlier_let(lets) { out.push((value, 0)); lets = rest; }
-        if !matches!(self.t.el.a.get(lets), N::Triv(_)) { out.push((lets, 0)); }
-        out.push((body, 1));
+        while let Some((_, value, rest)) = self.t.el.a.a_let(lets) { out.push(value); lets = rest; }
+        out.push(end);
         out
     }
 
@@ -193,30 +196,30 @@ impl Reader<'_, '_, '_> {
     fn matched_next(&mut self, later: Later) -> Result<bool> {
         let (value, all) = match later.value {
             Some((value, rest)) => (value, self.one_by_one(rest, later.body)),
-            None => (self.t.var(0)?, match self.t.el.a.get(later.body) {
-                N::App(f, lets) if let N::Lam(unit, body) = self.t.el.a.get(f) && let N::Unit(_) = self.t.el.a.get(unit) => self.one_by_one(lets, body),
-                _ => vec![(later.body, 0)],
+            None => (self.t.var(0)?, match self.t.el.a.block(later.body) {
+                Some((lets, end)) => self.one_by_one(lets, end),
+                None => vec![later.body],
             }),
         };
-        let (next, under) = all[0];
-        let (head, args) = self.t.el.a.head_args(next);
+        let (head, args) = self.t.el.a.head_args(all[0]);
         let N::Rec(id, _) = head else { return Ok(false) };
         let family = self.t.el.module.recursors[&id];
         let shape = &self.t.el.module.families[&family];
         let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
         let on = params + 1 + shape.constructor_count() + shape.indices;
-        if args.get(on) != Some(&self.t.shift(value, under as usize)?) { return Ok(false) }
+        if args.get(on) != Some(&value) { return Ok(false) }
         let mut seen = HashMap::default();
-        for (i, &x) in args.iter().enumerate() { if i != on && self.mentions(x, under, value, None, &mut seen)? { return Ok(false) } }
-        for &(x, under) in &all[1..] { if self.mentions(x, under, value, Some(all[0]), &mut seen)? { return Ok(false) } }
+        for (i, &x) in args.iter().enumerate() { if i != on && self.mentions(x, 0, value, None, &mut seen)? { return Ok(false) } }
+        for &x in &all[1..] { if self.mentions(x, 0, value, Some(all[0]), &mut seen)? { return Ok(false) } }
         Ok(true)
     }
 
-    /// Whether `x` has `value` in it, not counting copies of `known`.
-    fn mentions(&mut self, x: Local, under: u32, value: Local, known: Option<(Local, u32)>, seen: &mut HashMap<(Local, u32), bool>) -> Result<bool> {
+    /// Whether `x`, with `under` binders around it, has `value` in it, not counting
+    /// copies of `known`.
+    fn mentions(&mut self, x: Local, under: u32, value: Local, known: Option<Local>, seen: &mut HashMap<(Local, u32), bool>) -> Result<bool> {
         if x == self.t.shift(value, under as usize)? { return Ok(true) }
         if self.t.el.a.is_closed(x) && !self.t.el.a.is_closed(value) { return Ok(false) }
-        if let Some((y, at)) = known && under >= at && x == self.t.shift(y, (under - at) as usize)? { return Ok(false) }
+        if let Some(y) = known && x == self.t.shift(y, under as usize)? { return Ok(false) }
         if let Some(&found) = seen.get(&(x, under)) { return Ok(found) }
         self.t.el.a.tick(0)?;
         let mut kids = vec![];
@@ -260,6 +263,12 @@ impl Reader<'_, '_, '_> {
                         }
                     }
                     let Some(arg) = e.args.pop() else { let x = self.t.term(&head)?; return Ok(View::Opaque(x)) };
+                    // A block: its value, and the `let`s that come before that.
+                    if self.t.el.a.starts_block(head.x) && let Some(lets) = e.args.pop() {
+                        self.lets(lets, arg.x, line)?;
+                        e.head = arg;
+                        continue
+                    }
                     e.head = self.open(&head, ty, body, &arg, line)?;
                 }
                 N::Var(i) => {
@@ -412,7 +421,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// What an expression is known by, with its first argument last.
-    fn spelled(&mut self, e: &Exp) -> Result<Key> {
+    pub(super) fn spelled(&mut self, e: &Exp) -> Result<Key> {
         let mut x = self.t.term(&e.head)?;
         for a in e.args.iter().rev() { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
         self.key(x)
@@ -444,26 +453,44 @@ impl Reader<'_, '_, '_> {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
             if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
-            // A sum has a rule of its own, after those for numbers in words.
+            // For a sum there can be another rule, after those for numbers in words.
             let sums = rules.iter().any(|r| r.sums());
+            let mut in_words = None;
             let numbers = rules.iter().any(|r| matches!(r.does, forms::Does::Holds { .. }));
             let known = numbers && {
                 let mut m = self.t.term(&e.head)?;
                 for a in &args { let a = self.t.term(a)?; m = self.t.apply(m, &[a])?; }
                 self.is_known(m)?
             };
+            let missing = self.missing.len();
+            let mut chosen = None;
             for rule in rules {
                 if known { break }
-                if let Some(found) = self.applies(&rule, &args)? {
-                    if sums && !rule.sums() && !self.has_words(&rule, &found)? { continue }
-                    ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
-                    return Ok(Some(match rule.does {
-                        forms::Does::Op { .. } => View::Op(rule, found),
-                        forms::Does::Holds { .. } => View::Word(rule, found),
-                        forms::Does::Same { both: true, .. } => View::Held(self.first_of_both(rule, found, key, line)?),
-                        forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
-                    }))
+                let asks = self.classes(&rule);
+                if !asks.is_empty() && self.in_vain.iter().any(|(k, all, other)| *other && *k == key && *all == asks) { continue }
+                if self.barred.contains(&(rule.id, key)) { self.in_vain.push((key, asks, false)); continue }
+                let before = self.missing.len();
+                let found = self.applies(&rule, &args)?;
+                if self.missing.len() > before { self.in_vain.push((key, asks, false)); }
+                if let Some(found) = found {
+                    let passed = self.missing.split_off(missing);
+                    self.passed.extend(passed);
+                    if !rule.sums() && !self.has_words(&rule, &found)? {
+                        if !sums && in_words.is_none() { in_words = Some((rule, found)); }
+                        continue
+                    }
+                    chosen = Some((rule, found));
+                    break
                 }
+            }
+            if let Some((rule, found)) = chosen.or(in_words) {
+                ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
+                return Ok(Some(match rule.does {
+                    forms::Does::Op { .. } => View::Op(rule, found),
+                    forms::Does::Holds { .. } => View::Word(rule, found),
+                    forms::Does::Same { both: true, .. } => View::Held(self.first_of_both(rule, found, key, line)?),
+                    forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
+                }))
             }
         }
         if id == self.t.id("Lanes::all") && have == 3 {
@@ -486,7 +513,12 @@ impl Reader<'_, '_, '_> {
             if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
             let all = e.args.iter().rev().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
             let apart = if name == "Lanes::together" { None } else { self.apart(takes - 1, &all)? };
-            let (rule, found) = match apart { Some(found) => found, None => self.alone(name, &all)? };
+            let (rule, found) = match apart {
+                Some(found) => found,
+                // Nobody asked for lanes here. One by one, the plain loop is better.
+                None if self.for_speed && name != "Lanes::together" => return self.refuse(args[2], "no instruction does this with all lanes at once"),
+                None => self.alone(name, &all)?,
+            };
             return Ok(Some(View::Run(key, Run::Same(rule, found))))
         }
         // A loop that no theorem puts in another form.

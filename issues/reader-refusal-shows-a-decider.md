@@ -1,6 +1,6 @@
 ---
 title: A refusal of the reader shows Nat::le_decide where the source has n < 5
-status: open
+status: closed
 labels: [diagnostics,native]
 area: heather-in-heather
 created: 2026-12-24

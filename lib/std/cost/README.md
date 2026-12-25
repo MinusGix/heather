@@ -63,7 +63,7 @@ How many operations the compiled code does, for any function that `by read` can 
 **A loop that counts up needs no proof.** One writes the bound, and Heather computes it and compares:
 
 ```heather
-theorem sort_time: sort::native.time_le(operations, λ xs n _ => (13 * n.toNat() + 8) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
+theorem sort_time: sort::native.time_le(operations, λ xs n _ => (17 * n.toNat() + 10) * n.toNat() + 1) { sort::native.time_counted(Refl()) }
 ```
 
 It finds loops that go up in steps of 1, to anything known at the start, such as `n`, `len(xs)`, `n / 2`, `n * m` and `100`, or to the counter of the loop around it.
@@ -80,7 +80,7 @@ theorem which: Option::unwrap_or(up_to_half::native.counted(operations, up_to_ha
 theorem lower_bound_time: lower_bound::native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3)
 ```
 
-**The optimizer's code:** `time_le` is about the code as it is read. `code_time_le` takes any code, such as `sort::native.better()`, which is the code after the optimizer.
+**The optimizer's code:** `time_le` is about the code as it is read. That also has a comparison for each thing that the source proves and nothing tests, such as `i - k < n` in the sort. The optimizer learns from them and drops them. `code_time_le` takes any code, such as `sort::native.better()`, which is the code after the optimizer.
 
 **Another model:** `operations` is a value of `Prices`, and one can write others. `sort_comparisons` counts how often two bytes are compared. If the price depends on what came before, as with a cache, it is a `CostModel`, and the theorem says `cost_le`.
 

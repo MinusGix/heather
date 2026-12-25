@@ -213,7 +213,7 @@ namespace Native {
         let b := both_true(_, _, h);
         let areas := numbered(c.areas);
         let known' := numbered_known(c.areas, c.next, le_trans(_, _, _, means.all, first), known);
-        let stores := stores_fit(few, may, c.names, c.next, who, means);
+        let stores := stores_fit(few, may, c.names, c.next, who, first, means);
         CallFits::mk(λ i on small => stores.allowed(_, known'(i, small), each_through(few, may, c.names, areas, _, b.fst)(i, on)), λ i j on small small' no => means.differ(_, _, known'(i, small), known'(j, small'), only_there_right(c.names, _, areas)(i, each_apart(c.names, areas, _, b.snd)(i, on), j, small', no)), λ i j on small low_ out => stores.others(_, j, known'(i, small), low_, not_true(_, λ e => impossible_tf(Eq::trans(in_all_contacts(c.names, areas, i, j, e, _)(on), out)))), λ i low_ => map_eq(who, _, _, common_first(c.areas, i, low_)).trans(means.own_(i, lt_of_lt_of_le(_, _, _, low_, means.all))), own_after(len(c.areas)))
     }
 
