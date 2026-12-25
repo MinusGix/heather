@@ -9,12 +9,16 @@ use super::{program::{Lent, Program, Shape}, *};
 /// What such a program is made with, and what the proof is about.
 pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "owning", "program_on_linux"], &["native", "owning", "asked"]];
 
-/// The file of the library that a function needs for a block, and the one for a vector that becomes one.
-const BLOCK: [&str; 2] = ["std::memory::slots", vectors::VEC];
+/// The file of the library that a function needs for a block.
+const BLOCK: &str = "std::memory::slots";
 
-/// Whether the files of a program have blocks. If they do, the program can still do without.
+/// Whether the files of a program have blocks, or `main` has to do with a vector that becomes one. If they do, the program
+/// can still do without.
 pub(super) fn has_blocks(roots: &files::Roots, main: &Export<'_>) -> bool {
-    files::discover_all(&[main.entry.as_path()], roots.clone()).is_ok_and(|files| files.iter().any(|f| BLOCK.contains(&f.name.as_str())))
+    let Ok(mut files) = files::discover_all(&[main.entry.as_path()], roots.clone()) else { return false };
+    if files.iter().any(|f| f.name == BLOCK) { return true }
+    let own = main.entry.canonicalize().ok().and_then(|path| files.iter().find(|f| f.path == path)).map(|f| f.name.clone());
+    own.is_some_and(|own| vectors::copy(&mut files, &own, main.name).is_some())
 }
 
 /// The routines of the memory that the new code calls, and the one with the last words.
@@ -112,8 +116,6 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
     let smaller: Vec<&str> = SMALLER.iter().zip(&uses).filter(|(_, used)| **used).flat_map(|(of, _)| of.1).collect();
     let smaller = if smaller.is_empty() { vec![] } else { natives_of(questions, client, code, &smaller).map_err(|e| refuse(&e))? };
     for &c in needed[..4].iter().chain(&smaller) { code.reach(c, &mut heap) }
-    if let Some(&c) = olds.iter().find(|c| heap.contains(c)) { return Err(refuse(&format!("it has a vector, and it uses `{}` of the memory itself", short(&code.called[c].of)))) }
-
     let answer = ask_bytes("find who needs the memory", &format!("{list}{}    fn state → Nat {{ {HERE}::steps_outcome(uses, {HERE}::plans_of(olds), olds, [{}]) }}\n", written(&uses), parts(code, &heap)))?;
     let (states, places) = answer.split_at_checked(olds.len()).ok_or_else(|| refuse("the compiler gave no answer about its memory"))?;
     if let Some(k) = states.iter().position(|&state| state > 1) {
@@ -124,6 +126,7 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
     }
     // It imports vectors and has none. Then it is built like any other, without what was asked for here.
     if states.iter().all(|&state| state == 0) { code.called.truncate(before); return Ok(None) }
+    if let Some(&c) = olds.iter().find(|c| heap.contains(c)) { return Err(refuse(&format!("it has a vector, and it uses `{}` of the memory itself", short(&code.called[c].of)))) }
     let order: Vec<_> = places.iter().filter_map(|&at| heap.get(usize::from(at)).copied()).collect();
     if order.len() != places.len() || order.len() != heap.len() { return Err(refuse("the memory's own routines are others than the compiler expects")) }
     Ok(Some(Steps { olds, changed: states.iter().map(|&state| state == 1).collect(), heap: order, uses }))

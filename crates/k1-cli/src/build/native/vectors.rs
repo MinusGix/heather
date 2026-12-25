@@ -6,13 +6,14 @@
 //! `by through` proves that both are the same (docs/native/push-to-memory.md, "`Vec` in the source").
 //!
 //! Only what `main` needs is there, and only if a vector is in it. All else is shared with the module of the program. What
-//! is taken is found by its name. So it can be too much, and never matters for what is proved.
+//! is taken is found by its name, and nothing that is proved rests on it. If the copy can't be checked, the program is
+//! compiled as it is (`Questions::refused`): perhaps it only speaks of a vector in a proof.
 use super::*;
-use heather_syntax_v2::{Kind, Span, Surface};
-use std::collections::BTreeMap;
+use heather_syntax_v2::{Expr, Kind, Pattern, Span, Stmt, Surface};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The module of the vector that a program writes, and those that the copy and the proof use.
-pub(super) const VEC: &str = "std::memory::vec";
+const VEC: &str = "std::memory::vec";
 pub(super) const MORE: [&[&str]; 2] = [&["std", "memory", "vec", "raw"], &["std", "memory", "vec", "through"]];
 
 const COPIES: &str = "with_room";
@@ -23,40 +24,79 @@ fn copy_of(module: &str) -> String { format!("{COPIES}::{module}") }
 /// The module that was copied, if this is a copy.
 pub(super) fn written(name: &str) -> &str { name.strip_prefix(COPIES).and_then(|rest| rest.strip_prefix("::")).unwrap_or(name) }
 
-/// A declaration, with the names that others use it by, the words in front of the first one, and all the words in it.
-/// If it is `unnamed`, it is used without its name, as an instance is.
-struct Piece { file: usize, span: Span, names: Vec<String>, of: String, words: HashSet<String>, unnamed: bool }
+/// A declaration, with its whole names, and what it names itself: `said` in full or in part, and `asked` for as a field
+/// or a method. If it is `unnamed`, it is used without its name, as an instance is.
+struct Piece { file: usize, span: Span, names: Vec<String>, said: HashSet<String>, asked: HashSet<String>, has_vec: bool, unnamed: bool }
 
 /// The names in a part of a file.
 fn named<'a>(ast: &'a Ast<'_>, of: Span) -> impl Iterator<Item = Span> + 'a {
-    ast.tokens.iter().filter(move |t| t.kind == Kind::Ident && of.start <= t.span.start && t.span.end <= of.end).map(|t| t.span)
+    ast.tokens.iter().filter(move |t| t.kind == Kind::Ident && inside(t.span, of)).map(|t| t.span)
 }
+
+fn inside(s: Span, of: Span) -> bool { of.start <= s.start && s.end <= of.end }
+
+fn is_type(name: &str) -> bool { name.starts_with(char::is_uppercase) }
+
+/// Whether `name` can mean `whole`, which has all its namespaces.
+fn means(name: &str, whole: &str) -> bool { whole.strip_suffix(name).is_some_and(|rest| rest.is_empty() || rest.ends_with("::")) }
 
 /// The pieces of a file, which can be in namespaces.
 fn pieces(ast: &Ast<'_>, source: &str, file: usize) -> Vec<Piece> {
-    fn add(ast: &Ast<'_>, ids: &[DeclId], found: &mut Vec<DeclId>) {
-        for &id in ids { if let Item::Namespace(_, inner) = &ast[id].kind.item { add(ast, inner, found) } else { found.push(id) } }
+    fn add(ast: &Ast<'_>, ids: &[DeclId], scope: &str, found: &mut Vec<(DeclId, String)>) {
+        for &id in ids { if let Item::Namespace(n, inner) = &ast[id].kind.item { add(ast, inner, &format!("{scope}{}::", ast[n.kind]), found) } else { found.push((id, scope.to_owned())) } }
     }
     let mut ids = vec![];
-    add(ast, &ast.roots, &mut ids);
-    ids.into_iter().filter(|&id| !matches!(ast[id].kind.item, Item::Import(_))).map(|id| {
+    add(ast, &ast.roots, "", &mut ids);
+    ids.into_iter().filter(|(id, _)| !matches!(ast[*id].kind.item, Item::Import(_))).map(|(id, scope)| {
         let span = ast[id].span;
-        let mut names = vec![];
-        let mut open = vec![id];
+        let (mut heads, mut open, mut names, mut variables) = (vec![], vec![id], vec![], HashSet::default());
         let mut unnamed = ast[id].kind.instance;
         while let Some(id) = open.pop() {
-            match &ast[id].kind.item {
-                Item::Mutual(inner) => open.extend(inner),
-                Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, _) | Item::Struct(h, ..) | Item::Coinductive(h, ..) => names.push(h.name),
-                Item::Inductive(h, _, ctors) => names.extend([h.name].into_iter().chain(ctors.iter().map(|c| c.kind.name))),
+            let scope = format!("{scope}{}", heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| format!("{}::", ast[n.kind])).collect::<String>());
+            let (h, ctors) = match &ast[id].kind.item {
+                Item::Mutual(inner) => { open.extend(inner); continue }
+                Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, _) | Item::Struct(h, ..) | Item::Coinductive(h, ..) => (h, &[][..]),
+                Item::Inductive(h, _, ctors) => (h, &ctors[..]),
                 // `register omega f;` belongs to `f`.
-                _ => unnamed = true,
-            }
+                _ => { unnamed = true; continue }
+            };
+            let whole = format!("{scope}{}", ast[h.name.kind]);
+            names.extend(ctors.iter().map(|c| format!("{whole}::{}", ast[c.kind.name.kind])));
+            names.push(whole);
+            heads.push(h.name);
+            variables.extend(h.params.iter().map(|p| ast[p.kind.name.kind]));
         }
         // An operator is used by its sign.
-        unnamed |= ast.syntax.iter().any(|s| matches!(s, Surface::Alias(name, _) if names.contains(name)));
-        let of = heather_elab_v2_arena::Module::qualifier(ast, id).iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
-        Piece { file, span, of, names: names.iter().map(|n| ast[n.kind].to_owned()).collect(), words: named(ast, span).map(|span| source[span].to_owned()).collect(), unnamed }
+        unnamed |= ast.syntax.iter().any(|s| matches!(s, Surface::Alias(name, _) if heads.contains(name)));
+        let whole = |path: &[heather_syntax_v2::Name]| path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
+        let (mut said, mut asked) = (HashSet::default(), HashSet::default());
+        for p in ast.patterns.iter().filter(|p| inside(p.span, span)) {
+            let Pattern::Path(path, fields) = &p.kind else { continue };
+            match &path[..] {
+                [name] if fields.is_none() && !is_type(ast[name.kind]) => { variables.insert(ast[name.kind]); }
+                _ => { said.insert(whole(path)); }
+            }
+        }
+        for s in ast.stmts.iter().filter(|s| inside(s.span, span)) {
+            if let Stmt::Bind { name, .. } | Stmt::For { capture: name, .. } = &s.kind { variables.insert(ast[name.kind]); }
+        }
+        let exprs = || ast.exprs.iter().filter(|e| inside(e.span, span));
+        for e in exprs() {
+            match &e.kind {
+                Expr::Lambda(params, _) => variables.extend(params.iter().map(|p| ast[p.kind.name.kind])),
+                Expr::If { capture: Some(name), .. } => { variables.insert(ast[name.kind]); }
+                Expr::Match(_, names, ..) => variables.extend(names.iter().map(|n| ast[n.kind])),
+                Expr::Project(_, name) => { asked.insert(ast[name.kind].to_owned()); }
+                _ => {}
+            }
+        }
+        for e in exprs() {
+            if let Expr::Path(path) = &e.kind && let path = whole(path) && !variables.contains(path.as_str()) { said.insert(path); }
+        }
+        // `Two { v: v }` and `register omega f;` have no path in the tree.
+        let words: Vec<&str> = named(ast, span).map(|span| &source[span]).collect();
+        said.extend(words.iter().filter(|w| is_type(w) || names.is_empty()).map(|&w| w.to_owned()));
+        Piece { file, span, names, said, asked, has_vec: words.contains(&"Vec"), unnamed }
     }).collect()
 }
 
@@ -74,21 +114,32 @@ pub(super) fn copy(files: &mut Vec<files::Source>, module: &str, main: &str) -> 
     let candidates: Vec<usize> = (0..files.len()).filter(|&i| (i == from || seen[from].contains(&i)) && seen[i].contains(&vec) && !of_vec(i)).collect();
     let trees: BTreeMap<usize, Ast<'_>> = candidates.iter().map(|&i| (i, parse_file(&files[i].text))).collect();
     let all: Vec<Piece> = trees.iter().flat_map(|(&i, ast)| pieces(ast, &files[i].text, i)).collect();
-    let uses = |a: &Piece, b: &Piece| (a.file == b.file || seen[a.file].contains(&b.file)) && b.names.iter().any(|name| a.words.contains(name));
+    // A name that a file declares hides those that it imports.
+    let own: Vec<HashSet<&str>> = all.iter().map(|a| a.said.iter().map(String::as_str).filter(|name| all.iter().any(|b| a.file == b.file && b.names.iter().any(|whole| means(name, whole)))).collect()).collect();
+    let uses = |i: usize, j: usize| {
+        let (a, b) = (&all[i], &all[j]);
+        let near = a.file == b.file;
+        (near || seen[a.file].contains(&b.file)) && b.names.iter().any(|whole| {
+            a.said.iter().any(|name| means(name, whole) && (near || !own[i].contains(name.as_str()))) || whole.rsplit_once("::").is_some_and(|(_, last)| a.asked.contains(last))
+        })
+    };
+
+    let uses: Vec<Vec<usize>> = (0..all.len()).map(|i| (0..all.len()).filter(|&j| i != j && uses(i, j)).collect()).collect();
 
     // With a vector in it, or with something in it that has one.
-    let mut has: Vec<bool> = all.iter().map(|p| p.words.contains("Vec")).collect();
-    while let Some(i) = (0..all.len()).find(|&i| !has[i] && all.iter().zip(&has).any(|(b, &has)| has && uses(&all[i], b))) { has[i] = true }
-    let is_main = |p: &Piece| p.file == from && if p.of.is_empty() { p.names.iter().any(|name| name == main) } else { p.of == main };
-    let mut open: Vec<usize> = (0..all.len()).filter(|&i| is_main(&all[i])).collect();
+    let mut has: Vec<bool> = all.iter().map(|p| p.has_vec).collect();
+    while let Some(i) = (0..all.len()).find(|&i| !has[i] && uses[i].iter().any(|&j| has[j])) { has[i] = true }
+    let of_main = |whole: &String| whole.strip_prefix(main).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"));
+    let mut open: Vec<usize> = (0..all.len()).filter(|&i| all[i].file == from && all[i].names.iter().any(of_main)).collect();
     if !open.iter().any(|&i| has[i]) { return None }
-    let mut kept = HashSet::default();
-    while let Some(i) = open.pop() {
-        if !kept.insert(i) { continue }
-        open.extend((0..all.len()).filter(|&j| has[j] && (uses(&all[i], &all[j]) || all[j].unnamed && !all[j].names.is_empty())));
+    let mut kept: BTreeSet<usize> = BTreeSet::new();
+    while !open.is_empty() {
+        while let Some(i) = open.pop() { if kept.insert(i) { open.extend(uses[i].iter().filter(|&&j| has[j])); } }
+        // An instance or an operator beside them, and what says something about one of them.
+        let files: BTreeSet<usize> = kept.iter().map(|&i| all[i].file).collect();
+        let beside = |i: usize| if all[i].names.is_empty() { uses[i].iter().any(|j| kept.contains(j) && has[*j]) } else { all[i].unnamed && has[i] };
+        open.extend((0..all.len()).filter(|&i| !kept.contains(&i) && files.contains(&all[i].file) && beside(i)));
     }
-    // What says something about a piece goes with it.
-    for (i, p) in all.iter().enumerate() { if p.names.is_empty() && all.iter().enumerate().any(|(j, q)| kept.contains(&j) && has[j] && uses(p, q)) { kept.insert(i); } }
 
     let copied: BTreeMap<usize, Vec<&Piece>> = kept.iter().map(|&i| &all[i]).fold(BTreeMap::new(), |mut by, p| { by.entry(p.file).or_insert_with(Vec::new).push(p); by });
     let mut new = vec![];
