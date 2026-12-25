@@ -653,6 +653,15 @@ std::memory::vec::right::Lies::see
 std::memory::vec::right::VecAt::moved_new
 std::memory::vec::right::VecAt::moved_on
 std::memory::vec::right::VecAt::next_is
+std::memory::vec::room::items_ready
+std::memory::vec::room::moved_look
+std::memory::vec::room::new_view
+std::memory::vec::room::programs::square_in_room
+std::memory::vec::room::programs::square_same
+std::memory::vec::room::programs::squares_ask_once
+std::memory::vec::room::programs::squares_room
+std::memory::vec::room::programs::squares_same
+std::memory::vec::room::room_is_new
 # std::number: some compute with numbers. The others are `ring` on `Mod(n)`, and equations of functions (issues/small-kernel-opens-structures-first.md)
 std::number::barrett::barrett_computes
 std::number::chinese::sun_tzu

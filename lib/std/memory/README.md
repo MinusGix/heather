@@ -23,6 +23,7 @@ The last line is an equation of two tables, slot by slot. [examples.hthr](exampl
 | File | Its value | |
 | --- | --- | --- |
 | [vec.hthr](vec.hthr) | a list | grows at its end. How much room it has can't be seen: `Vec::with_room(100) = Vec::new` |
+| [vec/room.hthr](vec/room.hthr) | a block, its room and a length | the same vector as it lies in memory. The compiler takes it in place of `Vec`, and a program that cares about room can use it itself: `squares_ask_once` in [programs.hthr](vec/room/programs.hthr) |
 | [buffer.hthr](buffer.hthr) | a list with at most `n` items | `b.push(x)` takes a proof that there is room, which `omega` finds after `if b.len() < n` |
 | [slots.hthr](slots.hthr) | `n` slots, each written or not | written in any order. Reading one takes a proof that it was written, since nobody remembers |
 | [marked.hthr](marked.hthr) | the same | with a mark for each slot, so a program can ask |
