@@ -12,7 +12,7 @@ import std::world::terminal::{ ask };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
-import x86::Thread::Asking;
+import x86::Thread::Counted;
 import x86::Thread::Linux;
 import x86::Thread::Outside;
 import x86::Thread::Proceeds;

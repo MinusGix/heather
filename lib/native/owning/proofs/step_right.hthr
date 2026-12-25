@@ -72,7 +72,7 @@ namespace Native {
             }
 
             // # Code that the step doesn't change
-            theorem set_changes(o: Native::Op, rest: Bool): may_change(o, rest) == false → Pair<rest == false, (v: Vals(native::op::Native::takes(o))) → (n: Nat) → asks_here(o)(v)(n) → Empty> {
+            theorem set_changes(o: Native::Op, rest: Bool): may_change(o, rest) == false → Pair<rest == false, (v: Vals(native::op::Native::takes(o))) → (n: Wanted) → asks_here(o)(v)(n) → Empty> {
                 match o {
                     owning(o) => match o {
                         take_block(_) => |no| impossible_tf(no),
@@ -121,7 +121,7 @@ namespace Native {
                 }
             }
 
-            theorem never_asks(D: Does(), C: Comes(), plans: Plans(), quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → C(f, v, n, w) → Empty, outs: Ways(), ts: Scope(), c: Code(outs, ts)): changes(plans, outs, ts, c) == false → (e: Env(ts)) → (n: Nat) → (w: Outside()) → Asks(D, C, outs, ts, c)(e, n, w) → Empty {
+            theorem never_asks(D: Does(), C: Comes(), plans: Plans(), quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Wanted) → (w: Outside()) → C(f, v, n, w) → Empty, outs: Ways(), ts: Scope(), c: Code(outs, ts)): changes(plans, outs, ts, c) == false → (e: Env(ts)) → (n: Wanted) → (w: Outside()) → Asks(D, C, outs, ts, c)(e, n, w) → Empty {
                 match c {
                     jump(_, _, _, _, _) => |_, _, _, _, no| no,
                     set(outs, ts, o, xs, _) with (rest) => |no, e, n, w, a| {
@@ -153,7 +153,7 @@ namespace Native {
             // # Routines without a plan, for calls that go so deep
             struct Same_there(p, q: Program(), plans: Plans(), depth: Nat) {
                 same_: (f: Native::Routine) → plans(f.name) == None → is_door(f) == false → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → Returns(q)(f, v, x),
-                quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Nat) → (w: Outside()) → Asks_to(p, depth)(f, v, n, w) → Empty
+                quiet: (f: Native::Routine) → plans(f.name) == None → (v: Vals(f.params)) → (n: Wanted) → (w: Outside()) → Asks_to(p, depth)(f, v, n, w) → Empty
             }
 
             // What the step made of the code `c`, for a routine with this plan.
@@ -214,8 +214,8 @@ namespace Native {
                 match k {
                     none => Refl(),
                     same_value(z, old, new, _, plain, _) with (ih) => (mapped(|us: List<Ty>| Cons(z.ty, us), ih)).trans((mapped(|b: Bool| on_side(b, append([w64_, w64_], flat(types(old))), Cons(z.ty, flat(types(old)))), plain)).symm),
-                    block(_, _, _, _, _, _, _, _, _, _) with (ih) => mapped(|us: List<Ty>| Cons(w64_, Cons(w64_, us)), ih),
-                    no_places(_, _, _, _, _) with (ih) => mapped(|us: List<Ty>| Cons(w64_, Cons(w64_, us)), ih)
+                    block(_, _, _, _, _, _, _, _, _, _, _) with (ih) => mapped(|us: List<Ty>| Cons(w64_, Cons(w64_, us)), ih),
+                    no_places(_, _, _, _, _, _) with (ih) => mapped(|us: List<Ty>| Cons(w64_, Cons(w64_, us)), ih)
                 }
             }
 
@@ -352,7 +352,7 @@ namespace Native {
                     },
                     Succ(d) with (calls) => |f, takes, plan, v, gets, m, was, holds, new, blocks, k, apart| {
                         let sent = sent_blocks(true, f.params)(takes, blocks);
-                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → Or<Exists<Left(f.ways)>(|x| RunsOnce(RunsTo(p, d), f, b, v, x)), Exists<Nat>(|n| Exists<Outside()>(|w| Pair<pow(2, 64) <= n, Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w)>))> → Or<Exists<Left(f.ways)>(|x| Pair<RunsOnce(RunsTo(p, d), f, b, v, x), Came_back(C, Returns(q), K.is_, f, m, was, sent, new, x)>), Ran_out(C, Returns(q), K, Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v), f, m, was, sent, new)> = |b| match b {
+                        have by_side: (b: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == b → Or<Exists<Left(f.ways)>(|x| RunsOnce(RunsTo(p, d), f, b, v, x)), Exists<Wanted>(|n| Exists<Outside()>(|w| Pair<Beyond(n), Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v, n, w)>))> → Or<Exists<Left(f.ways)>(|x| Pair<RunsOnce(RunsTo(p, d), f, b, v, x), Came_back(C, Returns(q), K.is_, f, m, was, sent, new, x)>), Ran_out(C, Returns(q), K, Asks_once(RunsTo(p, d), Asks_to(p, d), f, b, v), f, m, was, sent, new)> = |b| match b {
                             None => |is, gets| match gets {
                                 Inl(x) => match x.proof {
                                     Inl(h) => Option::none_ne_some(takes, (step_.outside_(f, is, gives_some(f, given(f), v, x.witness, h))).fst.symm.trans(plan), _),

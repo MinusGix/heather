@@ -22,5 +22,6 @@ std::cost::processor::choices::Processor::either_wants_one_jump
 std::cost::processor::choices::Processor::from_which_guess
 std::cost::processor::choices::Processor::merge_wants_a_jump
 std::cost::processor::choices::Processor::search_wants_a_choice
+std::cost::processor::choices::Processor::what_it_decides
 std::cost::recurrence::the_table
 std::cost::union_find::UnionFind::eight_elements

@@ -1,0 +1,158 @@
+// Going through the code once, with what is known at each place, and with what was spent so far.
+//
+//     repeat (4 = 0, …)
+//         facts here: 0 <= i, i <= n, spent + 41 * 0 <= 0 + 41 * i
+//         9 := 4 < 1;  if 9
+//             facts here: i + 1 <= n
+//             …
+//             again with (29, …), and 29 is `i + 1`: do the rules follow, with `i + 1` for `i` and 40 more for `spent`?
+//
+// `troubles` has one entry for each rule that doesn't follow, with all that was known there. If there are
+// none, then each run is as the rules say (`walk_right`).
+//
+// A part of the code that is reached on several ways is looked at once for each. So no way has to know
+// less because of another one, and code with many `if`s one after the other takes long.
+import self::rules;
+import self::sums;
+import self::values;
+import std::core;
+import std::core::loop;
+import std::cost::native::notes;
+import std::cost::native::time;
+import std::num;
+import std::num::facts;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+
+namespace Native {
+    // What is known when a label is reached.
+    struct Seen {
+        facts: List<Sum>,
+        // All open numbers are below that.
+        next: ℕ,
+        spent: Sum
+    }
+
+    // A rule that doesn't follow: which one, of which loop, and what is known there. At the start of the loop, or for the next round.
+    inductive Trouble {
+        called,
+        broken(loop: ℕ, rule: ℕ, again: Bool, seen: Seen, at: Source → Option<Sum>)
+    }
+
+    fn check(loop: ℕ, again: Bool, seen: Seen, at: Source → Option<Sum>, rules: List<Rule>) → ℕ → List<Trouble> {
+        match rules {
+            Nil => λ _ => [],
+            Cons(r, _) with (rest) => λ n => if r.checked(seen.facts, at) { rest(Succ(n)) } else { Cons(broken(loop, n, again, seen, at), rest(Succ(n))) },
+        }
+    }
+
+    // For each label, what is wrong if it is reached like that.
+    fn Ahead(outs: Ways()) → Sort {
+        match outs {
+            Nil => Unit,
+            Cons(us, _) with (rest) => Pair<Each_known(us) → Seen → List<Trouble>, rest>,
+        }
+    }
+
+    fn reach(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Ahead(outs) → Each_known(us) → Seen → List<Trouble> {
+        match l {
+            here(_, _) => λ k => k.fst,
+            there(_, _, _, _) with (rest) => λ k => rest(k.snd),
+        }
+    }
+
+    // How many loops this code has. They are numbered in the order in which they are written.
+    fn loops_in(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ℕ {
+        match c {
+            jump(_, _, _, _, _) => 0,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => yes + no,
+            block(_, _, _, _, _) with (first, then) => first + then,
+            repeat(_, _, _, _, _) with (body) => Succ(body),
+            call(_, _, _, _, _) => 0,
+        }
+    }
+
+    // ## Open numbers
+    fn opened_one(t: Ty, n: ℕ) → Known {
+        match t {
+            word(_) => sum(open_number(n)),
+            buffer(_) => sum(open_number(n)),
+            _ => nothing,
+        }
+    }
+
+    // What its type says.
+    fn bounds_one(t: Ty, n: ℕ) → List<Sum> {
+        match t {
+            word(w) => [at_most_sum(just(0), open_number(n)), at_most_sum(plus_sum(open_number(n), just(1)), just(2 ^ bits(w)))],
+            buffer(_) => [at_most_sum(just(0), open_number(n))],
+            _ => [],
+        }
+    }
+
+    // The variables of a loop at the start of any round: numbers from `n` on.
+    fn opened(us: List<Ty>) → ℕ → Each_known(us) {
+        match us {
+            Nil => λ _ => (),
+            Cons(t, _) with (rest) => λ n => (opened_one(t, n), rest(Succ(n))),
+        }
+    }
+
+    fn bounds(us: List<Ty>) → ℕ → List<Sum> {
+        match us {
+            Nil => λ _ => [],
+            Cons(t, _) with (rest) => λ n => bounds_one(t, n) ++ rest(Succ(n)),
+        }
+    }
+
+    // ## The walk
+    fn spend(p: Sum, k: ℕ) → Sum {
+        match k {
+            0 => p,
+            _ + 1 => plus_sum(p, just(k)),
+        }
+    }
+
+    fn facts_after(known: Table<Known>, facts: List<Sum>, o: Op, { ts: Scope() }) → Places(ts, takes(o)) → List<Sum> {
+        match o {
+            known => λ xs => (known_at(known, xs.fst.n)).yes() ++ facts,
+            _ => λ _ => facts,
+        }
+    }
+
+    // One way of a branch. What can't be reached needs no look.
+    fn unless(never: Bool, xs: List<Trouble>) → List<Trouble> {
+        match never {
+            true => [],
+            false => xs,
+        }
+    }
+
+    fn head(us: List<Ty>, known: Table<Known>, seen: Seen, start: Each_known(us), rules: List<Rule>) → Seen {
+        let after = seen.next + len(us);
+        Seen { facts: facts_of(seen_at(us, us, known, seen.spent, start, opened(us)(seen.next), open_number(after)), rules) ++ (bounds(us)(seen.next) ++ seen.facts), next: Succ(after), spent: open_number(after) }
+    }
+
+    fn walk(p: Prices, rules: ℕ → List<Rule>, outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ℕ → Table<Known> → Seen → Ahead(outs) → List<Trouble> {
+        match c {
+            jump(outs, _, us, l, xs) => λ n known seen k => reach(outs, us, l)(k)(known_places(known, us)(xs))(seen),
+            set(_, _, o, xs, _) with (rest) => λ n known seen k => rest(n, Table::push(known, known_of(known, seen.facts, o)(xs)), Seen { facts: facts_after(known, seen.facts, o)(xs), next: seen.next, spent: spend(seen.spent, p.op(o)) }, k),
+            branch(outs, ts, c, a, _) with (yes, no) => λ n known seen k => {
+                let test = known_at(known, c.n);
+                let spent = spend(seen.spent, p.test);
+                unless(hopeless(test.yes()), yes(n, known, Seen { facts: test.yes() ++ seen.facts, next: seen.next, spent: spent }, k)) ++ unless(hopeless(test.no()), no(n + loops_in(outs, ts, a), known, Seen { facts: test.no() ++ seen.facts, next: seen.next, spent: spent }, k))
+            },
+            block(outs, ts, us, a, _) with (first, then) => λ n known seen k => first(n, known, seen, (λ ks later => then(n + loops_in(Cons(us, outs), ts, a), push_known(us)(known, ks), later, k), k)),
+            repeat(outs, ts, us, start, _) with (body) => λ n known seen k => {
+                let begin = known_places(known, us)(start);
+                let mine = rules(n);
+                check(n, false, seen, seen_at(us, us, known, seen.spent, begin, begin, seen.spent), mine)(0) ++ body(Succ(n), push_known(us)(known, opened(us)(seen.next)), head(us, known, seen, begin, mine), (λ ks later => check(n, true, later, seen_at(us, us, known, seen.spent, begin, ks, later.spent), mine)(0), k))
+            },
+            call(_, _, _, _, _) => λ _ _ _ _ => [called],
+        }
+    }
+}

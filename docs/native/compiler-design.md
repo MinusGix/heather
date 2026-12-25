@@ -1198,7 +1198,20 @@ In others they are worth a lot ([gains](../../bench/results/gains.md)).
 
 **What was dear is a rule that fits and says what is known.** `below_differs` says that `x == 7` is false if `x < 7`. In `json_scan` it was tried for hundreds of tests of which the graph knew that already, and each time it had to ask for `x < 7`. That was 16 of 95 million steps. Now a class that has only one value left tries no rules. The code is the same.
 
-*What is left to look at:* half of all steps are for registers and bytes. And subtracting small numbers, mostly to find a place in a `Table`, takes a third of the optimizer's steps. In `json_scan` that is 31,000 lookups with about seven subtractions of 25 steps each, and half of the lookups are `Graph::root`, which asks what class a number belongs to by now. Mostly that is the number itself.
+**Second, a visit looked at too much.** If something new is known about a class, the classes that are computed from it are visited. Such a class has about four forms, and each of them was worked out again, although most don't mention the class that has changed. Now a visit is told which one that is, and skips the others. The code is the same, to the byte:
+
+| Million steps, as one routine | `json_scan` | `lz4` | `interpreter` |
+| --- | --: | --: | --: |
+| The optimizer, before | 36.4 | 16.9 | 14.0 |
+| and after | 29.3 | 14.6 | 13.3 |
+| All of the proof, after | 67.0 | 48.5 | 36.9 |
+
+**Tried, and not worth it:**
+
+- *A table of its own for which class speaks for another* (`Graph::root`). Half of all lookups ask that, and such a table changes seldom, so the kernel could remember the answers. But it is asked about ever different classes. 1% fewer steps, for 120 lines.
+- *Another table.* A lookup in a `Table` of 600 values takes 180 to 1,000 steps, few for what is new, and up to ten subtractions. With blocks of eight in blocks of eight it is two divisions and some steps along a list, but one such step costs 37. That gives 460 to 1,000.
+
+*What is left to look at:* [registers and bytes](../../issues/native-registers-and-bytes-cost-half-the-proof.md), which are more than half of all steps by now.
 
 ### Labels
 
@@ -2392,11 +2405,10 @@ and Linux puts new pages behind the old ones or refuses. So it takes no register
 | **an entrance** ([`entrance`](../../lib/native/entrance.hthr)): a routine for buffers works on a part of this memory | `take`, `give`, moving a list, a loop over a list | two instructions and a jump, once for each call | **built.** `heather build` makes programs with it |
 | **one word in place** | `v[i]`, and a `push` that finds room | `mov rax, [r + 8*i]`, with the start in `r` | **built.** [See below](#one-word-of-the-memory-from-linux) |
 
-**Items that aren't as wide as the heap's words** don't work yet: `load(w8)` reads from a buffer of bytes, and the heap is one of `u64`. **How it will work, so that ownership can build packed blocks on it:**
+**Items that aren't as wide as the heap's words** [lie packed in them](push-to-memory.md#blocks-of-u8-u16-and-u32), and today's operations are enough for it: reading a byte is a load of the word and a shift. Writing one takes about 20 instructions, because the word is put together again. In the proofs these are `item_in` and `with_item` in [`packed.hthr`](../../lib/native/owning/packed.hthr). **What makes it fast:**
 
-- *The step stays as it is.* For a block of bytes it calls two routines of the heap, `byte_` and `set_byte_`, as it calls `word_` and `set_word_` for one of `u64`. They are [tiny](#tiny-routines), so a byte costs one load in a loop. What stands in them is machine code's part and can change without the step.
-- *What they mean is one function of the library,* for each width: the bytes of these words, lowest first (`little` and `words_of` in [`space`](../../lib/std/memory/space.hthr) go the other way). Two laws are enough for a block: what was written is read, and all other bytes of the same word stay. **These can be proved now, without any operation.**
-- *In a fixed room* the code is one new operation, a part of a buffer seen as words of another width. It does nothing on the machine, and `load` and `store` of that width follow.
+- *The step stays as it is.* What stands in the routines for one item is machine code's part, and they are [tiny](#tiny-routines), so a byte will cost one load or store in a loop.
+- *In a fixed room* the code is one new operation, a part of a buffer seen as words of another width. It does nothing on the machine, and its value is what the bytes say, lowest first. `load` and `store` of that width follow.
 - *In the memory from Linux* that doesn't help, since it is no buffer. There `peek` and `poke` get a width. The proof is the same but for the size of the range.
 
 ### One word of the memory from Linux

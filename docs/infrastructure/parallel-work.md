@@ -56,11 +56,13 @@ Next in line, each when its session says that it is ready:
 6. `List::map` and the others as methods, in one move, after 3 (editor session). Then the spelling pass over `lib/` by `scripts/respell` (notation).
 7. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
 8. Heather finds what a loop keeps (graph session, question 429).
-9. Rules for how `heather fmt` lays out a file, for Minus to choose from (style thread). Then `impl Write` and `test`, if Minus wants them (questions 432 and 433).
+9. `impl Write` and `test` (questions 432 and 433, notation session), and the layout of `heather fmt` as decided in 434 (style thread). Then the pass over all files, below.
 
 **The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
 
 What the others do now: the speed session looks at why `heather build` opens the whole library. The race measures. The kernels session finishes the Lean checker over `x86` and `native`. The numbers session makes `rw` say no without computing first.
+
+**One pass over all files comes when the open branches are in.** It takes everything together that touches nearly every file, so that it happens once: the old spellings and `()` (`scripts/respell`), `xs.map(f)` and its like, `impl Write`, `test`, and last the new layout of `heather fmt`. Everybody pushes and pauses for it. Branches that are still open afterwards run the same scripts over their own files and merge then.
 
 ## What starts next
 

@@ -6,7 +6,7 @@
 // this many operations. The bound is a function of the same arguments as `lower_bound`. The
 // last one is the proof that `n` isn't larger than the list.
 //
-// If all loops count up, the proof is `lower_bound::native.time_counted(Refl())`, or whatever the
+// If all loops count, the proof is `lower_bound::native.time_counted(Refl())`, or whatever the
 // function is (counting.hthr). This isn't so for `lower_bound`. Then one gives an `Account` for
 // these arguments, with what is left of each loop. [examples.hthr](examples.hthr) has both.
 //
@@ -17,14 +17,18 @@ import self::bill;
 import self::bound;
 import self::counting;
 import self::facts;
+import self::formula;
 import self::labels;
 import self::loops;
 import self::notes;
+import self::priced;
 import self::time;
 import std::core;
 import std::core::loop;
 import std::num;
 import std::num::facts;
+import std::data::list::list;
+import std::tactic::say;
 import std::word;
 import native::table;
 import native::value;
@@ -128,21 +132,21 @@ namespace Native {
         }
     }
 
-    // The number of the argument in place `n`.
-    fn numbers(us: List<Ty>) → Vals(us) → ℕ → ℕ {
-        match us {
-            Nil => λ _ _ => 0,
-            Cons(t, _) with (rest) => λ v n => match n {
-                0 => as_number(t)(v.fst),
-                m + 1 => rest(v.snd)(m),
-            },
+    fn formula_for(p: Prices, f: Routine, c: Body(f)) → Option<List<Term>> { formula(p, f.ways, Table::of_list(f.params), c, push_notes(f.params)(Table::empty(), arguments(f.params)(0))) }
+
+    fn counted_bound(p: Prices, f: Routine, c: Body(f), v: Vals(f.params)) → Option<ℕ> {
+        match formula_for(p, f, c) {
+            None => None,
+            Some(ts) => Some(sum_worth(numbers(f.params)(v), ts)),
         }
     }
 
-    fn counted_bound(p: Prices, f: Routine, c: Body(f), v: Vals(f.params)) → Option<ℕ> {
-        let args = numbers(f.params)(v);
-        let notes = push_notes(f.params)(Table::empty(), arguments(f.params)(0));
-        if_some(counts(args, f.ways, _, c)(notes, no_facts()), Some(dearest_way(p, f.ways, _, c)(says(args, f.ways, _, c)(End, done, notes, no_facts()))))
+    // What a wrong bound is told. `#5` is the argument in place 5.
+    fn NativeCode::found({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → List<Part<ℕ>> {
+        match formula_for(p, n.routine, c) {
+            None => [Part::text("a loop in this function doesn't count up or down in steps that the code shows. Say how many rounds are left of each, with time_by")],
+            Some(ts) => [Part::text("the bound that the code gives is ")] ++ say_sum(ts) ++ [Part::text(", where #0 is the first argument")],
+        }
     }
 
     theorem at_most_itself({ m, n: ℕ }, h: n = m): m <= n { by omega }
@@ -161,13 +165,19 @@ namespace Native {
     }
 
     theorem counted_account(p: Prices, f: Routine, c: Body(f), v: Vals(f.params), most: ℕ, is: counted_bound(p, f, c, v) = Some(most)): Account(p, f, c, v, most) {
-        let ⟨ok, bound⟩ := if_some_is(_, _, most, is);
-        Account {
-            says: says(numbers(f.params)(v), f.ways, _, c)(End, done, _, no_facts()), holds: λ D clock => counted(_, D, clock, f.ways, _, c)(End, done, _, _, _, _, noted_start(f.params, v), ok, λ _ _ => ()),
-            bound: {
-                rw(Option::some_inj(_, _, bound));
-                le_refl(_)
-            }
+        rw(counted_bound) in is;
+        match found: formula_for(p, f, c) generalizing (is) {
+            None => match Option::none_ne_some(most, is, Empty) {},
+            Some(ts) => {
+                let ⟨ok, same⟩ := formula_is(numbers(f.params)(v), p, f.ways, _, c, _, ts, found);
+                Account {
+                    says: says(numbers(f.params)(v), f.ways, _, c)(End, done, _, no_facts()), holds: λ D clock => counted(_, D, clock, f.ways, _, c)(End, done, _, _, _, _, noted_start(f.params, v), ok, λ _ _ => ()),
+                    bound: {
+                        rw(same, Option::some_inj(_, _, is));
+                        le_refl(_)
+                    }
+                }
+            },
         }
     }
 
@@ -199,11 +209,11 @@ namespace Native {
     // The bound of `n` for all arguments, or `None`.
     fn NativeCode::counted({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Prices, c: Body(n.routine)) → For(n.how, Option<ℕ>) { for_all(n.how)(counted_bound(p, n.routine, c)) }
 
-    theorem NativeCode::code_time_counted({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) }, is: n.counted(p, c) = some_for(n.how)(most)): n.code_time_le(p, c, most) {
+    theorem NativeCode::code_time_counted({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { c: Body(n.routine) }, { most: Bound(n.how) }, is: OrSay(n.counted(p, c) = some_for(n.how)(most), n.found(p, c))): n.code_time_le(p, c, most) {
         n.code_time_by(each_from(n.how)(most, _, _, λ v b is => counted_account(p, n.routine, c, v, b, is), each_is(n.how)(_, most, is)))
     }
 
-    theorem NativeCode::time_counted({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, is: n.counted(p, n.code) = some_for(n.how)(most)): n.time_le(p, most) { n.code_time_counted(is) }
+    theorem NativeCode::time_counted({ A: Sort }, { f: A }, n: NativeCode(A, f), { p: Prices }, { most: Bound(n.how) }, is: OrSay(n.counted(p, n.code) = some_for(n.how)(most), n.found(p, n.code))): n.time_le(p, most) { n.code_time_counted(is) }
 
     // ## Counting up
     // `n - i` is how many rounds are left of a loop that counts `i` up to `n`. The difference is

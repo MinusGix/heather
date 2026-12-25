@@ -84,7 +84,6 @@ std::crypto::sha2_lanes::Sha2::hash_by_four::loop_eq
 std::crypto::sha2_lanes::Sha2::hash_by_four_is
 std::crypto::sha2_lanes::Sha2::run_by_four::loop_eq
 std::crypto::sha2_lanes::Sha2::run_by_four_is
-std::crypto::sha2_lanes::Sha2::turn_is
 # std::crypto::sha2_schedule: SHA-2 by four, for the same reason as std::data::lanes
 std::crypto::sha2_schedule::Sha2::next_four_is
 std::crypto::sha2_schedule::Sha2::schedule_word
@@ -872,7 +871,6 @@ std::world::console::Screen::write_true
 std::world::console::cut_parts
 std::world::copy::copy_next
 std::world::copy_lines::Finds::print_next
-std::world::copy_lines::Finds::prints
 std::world::copy_lines::copy_lines::loop_is
 std::world::copy_lines::copy_lines::tells
 std::world::disk::LinuxDisk::read
@@ -882,13 +880,30 @@ std::world::disk::OpenedFile::less
 std::world::disk::StandardDisk::less
 std::world::disk::StandardDisk::opened
 std::world::disk::Thing::asked_less
-std::world::error::Error::told
+std::world::error::Error::known
 std::world::error::says_another
 std::world::error::says_missing
 std::world::error::says_number
 std::world::files::Files::finds
 std::world::input::StandardInput::end
 std::world::input::StandardInput::fewer
+std::world::line_disk::$instance
+std::world::line_disk::Filling::asks_once
+std::world::line_disk::Filling::less
+std::world::line_disk::Filling::receive
+std::world::line_disk::Filling::receive_shows
+std::world::line_disk::InSmallPages::no_room
+std::world::line_disk::InSmallPages::whole_lines
+std::world::line_disk::LineFile::ends
+std::world::line_disk::LineFile::next_fine
+std::world::line_disk::Text::full_newline
+std::world::line_disk::lines_end::loop
+std::world::line_disk::lines_end::loop_eq
+std::world::line_disk::lines_end_full
+std::world::line_disk::lines_end_inside
+std::world::line_disk::next_end_finds
+std::world::line_disk::next_end_next
+std::world::line_disk::next_shows
 std::world::lines::Lines::come
 std::world::lines::Lines::gather#agrees
 std::world::lines::Lines::gather_eq
