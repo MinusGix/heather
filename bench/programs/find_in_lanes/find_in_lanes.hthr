@@ -4,7 +4,7 @@ import std::data::lanes;
 
 // What it stands for.
 fn one_by_one(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
-    let mut i = 0;
+    let mut i := 0;
     while i < n && xs[i] != c {
         i := i + 1;
     }
@@ -12,12 +12,12 @@ fn one_by_one(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 
 }
 
 // Which of the 64 bytes from place `i` on are `c`.
-fn matches(xs: List<u8>, c: u8, i: Nat, there: i + 64 <= xs.len()) → Lanes<Bool, 64> { Lanes::each(λ x => x == c, Lanes::load(xs, i, 64, there)) }
+fn matches(xs: List<u8>, c: u8, i: ℕ, there: i + 64 <= xs.len()) → Lanes<Bool, 64> { Lanes::each(λ x => x = c, Lanes::load(xs, i, 64, there)) }
 
 // Goes over the blocks without `c`.
 fn skip(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
-    let mut i: u64 = 0;
-    while i.toNat() + 64 <= n.toNat() && ! Lanes::any(matches(xs, c, i.toNat(), by omega)) decreases n.toNat() - i.toNat() {
+    let mut i: u64 := 0;
+    while i.toNat() + 64 <= n.toNat() && ! matches(xs, c, i.toNat(), by omega).any() decreases n.toNat() - i.toNat() {
         i := i + 64;
     }
     i
@@ -25,9 +25,9 @@ fn skip(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
 
 // Then either the block at `i` has it, or fewer than 64 bytes are left.
 fn find_in_lanes(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
-    let mut i = skip(xs, n, c, fits);
+    let mut i := skip(xs, n, c, fits);
     if there: i.toNat() + 64 <= n.toNat() {
-        let found: u64 = Lanes::bits(matches(xs, c, i.toNat(), by omega));
+        let found: u64 := matches(xs, c, i.toNat(), by omega).bits();
         i + found.ctz()
     } else {
         while i < n && xs[i] != c {
@@ -39,7 +39,7 @@ fn find_in_lanes(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u
 
 // # It is the plain loop
 // Both stop at the first `c`, and there is only one.
-fn is(xs: List<u8>, m: Nat, c: u8, fits: m <= xs.len()) → (i: Nat) → i < m → Bool { λ i h => xs[i] == c }
+fn is(xs: List<u8>, m: ℕ, c: u8, fits: m <= xs.len()) → (i: ℕ) → i < m → Bool { λ i h => xs[i] == c }
 
 fn Found(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), i: u64) → Type { First(n.toNat(), is(xs, n.toNat(), c, fits), 0, i.toNat()) }
 
@@ -49,24 +49,24 @@ theorem one_by_one_finds(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(
     Loop::search_finds(by omega, is(xs, n.toNat(), c, fits), λ _ _ _ => Refl(), Found(xs, n, c, fits), λ _ found => found, 0, NoneBefore::start)
 }
 
-theorem rest_finds(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), i: u64, so_far: NotYet(xs, n, c, fits, i)): Found(xs, n, c, fits, Loop::run(find_in_lanes::loop(xs, n, c, fits), i)) {
+theorem rest_finds(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), i: u64, so_far: NotYet(xs, n, c, fits, i)): Found(xs, n, c, fits, find_in_lanes::loop(xs, n, c, fits).run(i)) {
     Loop::search_finds(by omega, is(xs, n.toNat(), c, fits), λ _ _ _ => Refl(), Found(xs, n, c, fits), λ _ found => found, i, so_far)
 }
 
-theorem gives(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()): Gives(64, n.toNat(), is(xs, n.toNat(), c, fits), λ i there => matches(xs, c, i, le_trans(_, _, _, there, fits))) { Gives::each(λ x => x == c, Gives::read(64, n.toNat(), xs)) }
+theorem gives(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()): Gives(64, n.toNat(), is(xs, n.toNat(), c, fits), λ i there => matches(xs, c, i, le_trans(_, _, _, there, fits))) { Gives::each(λ x => x = c, Gives::read(64, n.toNat(), xs)) }
 
 theorem skips(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()):
-    NotYet(xs, n, c, fits, skip(xs, n, c, fits)) ∧ (∀ there: (skip(xs, n, c, fits)).toNat() + 64 <= xs.len(), (skip(xs, n, c, fits)).toNat() + 64 <= n.toNat() → Lanes::any(matches(xs, c, (skip(xs, n, c, fits)).toNat(), there)) = true)
+    NotYet(xs, n, c, fits, skip(xs, n, c, fits)) ∧ (∀ there: (skip(xs, n, c, fits)).toNat() + 64 <= xs.len(), (skip(xs, n, c, fits)).toNat() + 64 <= n.toNat() → matches(xs, c, (skip(xs, n, c, fits)).toNat(), there).any())
 {
-    apply Loop::repeat_rule(skip::loop(xs, n, c, fits), Refl(), NotYet(xs, n, c, fits), λ i => NotYet(xs, n, c, fits, i) ∧ (∀ there: i.toNat() + 64 <= xs.len(), i.toNat() + 64 <= n.toNat() → Lanes::any(matches(xs, c, i.toNat(), there)) = true), start = NoneBefore::start);
+    apply Loop::repeat_rule(skip::loop(xs, n, c, fits), Refl(), NotYet(xs, n, c, fits), λ i => NotYet(xs, n, c, fits, i) ∧ (∀ there: i.toNat() + 64 <= xs.len(), i.toNat() + 64 <= n.toNat() → matches(xs, c, i.toNat(), there).any()), start = NoneBefore::start);
     ?keeps := λ i more so_far => {
-        have there: i.toNat() + 64 <= n.toNat() := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
+        have there: i.toNat() + 64 <= n.toNat() := Condition::yes(Nat::le_decide, Condition::also_left(_, _, more));
         have next: (i + 64).toNat() = i.toNat() + 64 := by omega;
         rw(next);
         NoneBefore::lanes(gives(xs, n, c, fits), so_far, there, data_flip_yes(_, Condition::also_right(_, _, more)))
     };
     ?done := λ i stop so_far => ⟨so_far, λ there inside => {
-        have ⟨_, no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide(), inside));
+        have ⟨_, no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide, inside));
         data_flip_no(_, no)
     }⟩;
 }
@@ -77,9 +77,9 @@ theorem find_in_lanes_finds(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.l
     if there: i.toNat() + 64 <= n.toNat() {
         let block := matches(xs, c, i.toNat(), by omega);
         let lane := Lanes::first_lane(block, by omega, some(_, there), m := 64);
-        have small: BitVec::trailing_zeros((Lanes::bits(block): u64)) < 64 := lane.there;
-        have place: (i + BitVec::ctz((Lanes::bits(block): u64))).toNat() = i.toNat() + BitVec::trailing_zeros((Lanes::bits(block): u64)) := {
-            have low: (BitVec::ctz((Lanes::bits(block): u64))).toNat() = BitVec::trailing_zeros((Lanes::bits(block): u64)) := BitVec::ctz_toNat(_);
+        have small: BitVec::trailing_zeros((block.bits(): u64)) < 64 := lane.there;
+        have place: (i + BitVec::ctz((block.bits(): u64))).toNat() = i.toNat() + BitVec::trailing_zeros((block.bits(): u64)) := {
+            have low: (BitVec::ctz((block.bits(): u64))).toNat() = BitVec::trailing_zeros((block.bits(): u64)) := BitVec::ctz_toNat(_);
             by omega
         };
         rw(place);
@@ -87,6 +87,6 @@ theorem find_in_lanes_finds(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.l
     } else { rest_finds(xs, n, c, fits, i, so_far) }
 }
 
-theorem find_in_lanes_is_the_loop(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()): find_in_lanes(xs, n, c, fits) == one_by_one(xs, n, c, fits) {
+theorem find_in_lanes_is_the_loop(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()): find_in_lanes(xs, n, c, fits) = one_by_one(xs, n, c, fits) {
     BitVec::toNat_inj(_, _, First::unique(_, _, find_in_lanes_finds(xs, n, c, fits), one_by_one_finds(xs, n, c, fits)))
 }

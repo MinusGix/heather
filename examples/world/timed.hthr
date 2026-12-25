@@ -9,7 +9,7 @@ import std::tactic::ground;
 
 // One thing has the clock and takes the copy. Otherwise one couldn't say that the time
 // is about the copying.
-fn timed_copy<M: Clock + Write, R: Read>(from: &mut R, on: &mut M) → Result<Nat, CopyError> {
+fn timed_copy<M: Clock + Write, R: Read>(from: &mut R, on: &mut M) → Result<ℕ, CopyError> {
     let start := on.now();
     copy(&mut from, &mut on)?;
     Ok(on.now() - start)
@@ -43,7 +43,7 @@ theorem two_seconds: {
 // # What the number says
 // Here each byte takes three nanoseconds.
 struct Slow {
-    time: Nat,
+    time: ℕ,
     text: Text,
 }
 
@@ -67,7 +67,7 @@ theorem copy_takes<R: Read>(from: R): ∀ on: Slow, {
     };
     Read::induct(Takes, λ from later on => {
         rw(copy_next(from, on), Read::all_next(from));
-        match R.next(from) generalizing (later) {
+        match R.next(from) {
             (None, _) => ⟨by ground(List::len), Refl()⟩,
             (Some(piece), after) => match piece {
                 Err(_) => ⟨by ground(List::len), Refl()⟩,
@@ -94,14 +94,14 @@ theorem says_what_it_took<R: Read>(from: R, on: Slow): {
     let begun := (Slow.now(on)).snd;
     let ⟨time, copied⟩ := (copy_takes(from))(begun);
     rw(timed_copy);
-    match copy(from, begun) generalizing (time, copied) {
-        (answer, (_, after)) => match (Read::all(from)).fst.trouble generalizing (copied) {
+    match copy(from, begun) {
+        (answer, (_, after)) => match (Read::all(from)).fst.trouble {
             Some(_) => by rw(copied),
             None => {
                 rw(copied);
                 have time: after.time = on.time + 3 * (Read::all(from)).fst.text.len() := time;
                 have took: after.time - on.time = 3 * (Read::all(from)).fst.text.len() := by omega;
-                map_eq(λ took => Ok<Nat, CopyError>(took), _, _, took)
+                map_eq(λ took => Ok<ℕ, CopyError>(took), _, _, took)
             },
         },
     }
@@ -121,7 +121,7 @@ theorem nothing_is_cut_off<R: Read, C: Clock, W: Write>(from: R, on: Beside<Forw
     have untouched: (copy(from, begun)).snd.snd.clock = begun.clock := copy_keeps(λ now => now.clock, λ _ _ => Refl(), from, begun);
     have start_is := (Forward::later(on.clock)).right;
     rw(timed_copy);
-    match copy(from, begun) generalizing (untouched) {
+    match copy(from, begun) {
         (Err(_), _) => (),
         (Ok(_), (_, after)) => {
             have ends := Forward::later(after.clock);

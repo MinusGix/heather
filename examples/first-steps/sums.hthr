@@ -1,18 +1,18 @@
 import std::num;
 
 // 0 + 1 + … + n.
-fn triangle(n: Nat) → Nat {
+fn triangle(n: ℕ) → ℕ {
     match n {
-        Zero => 0,
-        Succ(k) => triangle(k) + Succ(k),
+        0 => 0,
+        k + 1 => triangle(k) + Succ(k),
     }
 }
 
 // `ring` proves equations of sums and products, and may use the one in brackets: the same
 // claim for `k`.
-theorem triangle_closed(n: Nat): 2 * triangle(n) = n * (n + 1) {
+theorem triangle_closed(n: ℕ): 2 * triangle(n) = n * (n + 1) {
     match n {
-        Zero => by ring,
-        Succ(k) => by ring(triangle_closed(k)),
+        0 => by ring,
+        k + 1 => by ring(triangle_closed(k)),
     }
 }

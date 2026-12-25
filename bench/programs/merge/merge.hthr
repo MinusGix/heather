@@ -3,8 +3,8 @@ import std::word;
 import std::data::list::buffer;
 
 // What is left of `xs`, from place `i` on. `j` words of the other list are out already.
-fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: xs.len() + ys.len() <= k, small: Fits<u64>(k)) → Unit {
-    let mut i = i;
+fn copy_rest(k: ℕ, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: xs.len() + ys.len() <= k, small: Fits<u64>(k)) → Unit {
+    let mut i := i;
     while i.toNat() < xs.len() && j.toNat() <= ys.len() {
         out[i + j] := xs[i];
         i := i + 1;
@@ -12,9 +12,9 @@ fn copy_rest(k: Nat, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, roo
 }
 
 fn merge(to, xs, ys: List<u32>, room: xs.len() + ys.len() <= to.len(), small: Fits<u64>(to.len())) → List<u32> {
-    let mut out = Buffer::mk(to, room);
-    let mut i: u64 = 0;
-    let mut j: u64 = 0;
+    let mut out := Buffer::mk(to, room);
+    let mut i: u64 := 0;
+    let mut j: u64 := 0;
     while i.toNat() < xs.len() && j.toNat() < ys.len() {
         if xs[i] <= ys[j] {
             out[i + j] := xs[i];

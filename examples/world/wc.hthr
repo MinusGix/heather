@@ -6,18 +6,18 @@ import std::text::decimal;
 import std::tactic::ground;
 
 struct Counts {
-    lines: Nat,
-    words: Nat,
-    bytes: Nat,
+    lines: ℕ,
+    words: ℕ,
+    bytes: ℕ,
 }
 
 fn is_space(c: u8) → Bool { c == b' ' || c == b'\n' || c == b'\t' }
 
 // What was counted so far, and whether the last byte was inside a word.
 struct Seen {
-    lines: Nat,
-    words: Nat,
-    bytes: Nat,
+    lines: ℕ,
+    words: ℕ,
+    bytes: ℕ,
     inside: Bool,
 }
 
@@ -46,7 +46,7 @@ fn wc<R: Read>(input: &mut R) → Result<Counts, Error> {
         let t := piece?;
         seen.see(t);
     }
-    Ok(seen.counts)
+    Ok(seen.counts())
 }
 
 // A word may be cut in two where one piece ends and the next begins.
@@ -58,32 +58,32 @@ theorem poem: {
 // # What it counts
 fn starts_word(t: Text) → Bool {
     match t {
-        Nil => false,
-        Cons(c, _) => ! is_space(c),
+        [] => false,
+        [c, .._] => ! is_space(c),
     }
 }
 
 fn words(t: Text) → List<Text> {
     match t {
-        Nil => [],
-        Cons(c, rest) => if is_space(c) { words(rest) } else if starts_word(rest) { Text::onto(c, words(rest)) } else { Cons([c], words(rest)) },
+        [] => [],
+        [c, ..rest] => if is_space(c) { words(rest) } else if starts_word(rest) { Text::onto(c, words(rest)) } else { [[c], ..words(rest)] },
     }
 }
 
 theorem words_of_a_poem: words(b"Roses are red,\nviolets") = [b"Roses", b"are", b"red,", b"violets"] { Refl() }
 
 // How many words begin in `t`, where the first letters may belong to one that has begun.
-fn begun(t: Text, inside: Bool) → Nat {
+fn begun(t: Text, inside: Bool) → ℕ {
     match t {
-        Nil => 0,
-        Cons(c, rest) => if ! is_space(c) && ! inside { 1 + begun(rest, true) } else { begun(rest, ! is_space(c)) },
+        [] => 0,
+        [c, ..rest] => if ! is_space(c) && ! inside { 1 + begun(rest, true) } else { begun(rest, ! is_space(c)) },
     }
 }
 
 theorem len_onto(c: u8, ws: List<Text>, some: 0 < ws.len()): Text::onto(c, ws).len() = ws.len() {
     match ws {
-        Nil => by omega,
-        Cons(_, _) => Refl(),
+        [] => by omega,
+        [_, .._] => Refl(),
     }
 }
 
@@ -92,14 +92,14 @@ theorem begun_words(t: Text):
     ∧ begun(t, true) + (if starts_word(t) { 1 } else { 0 }) = words(t).len()
 {
     match t {
-        Nil => ⟨Refl(), Refl()⟩,
-        Cons(c, rest) => by ground(begun_words(rest), len_onto(c, words(rest))),
+        [] => ⟨Refl(), Refl()⟩,
+        [c, ..rest] => by ground(begun_words(rest), len_onto(c, words(rest))),
     }
 }
 
 fn counts(t: Text) → Counts { Counts { lines: t.count_if(λ c => c == b'\n'), words: words(t).len(), bytes: t.len() } }
 
-theorem see_counts(t: Text): (Seen::see(Seen::nothing, t)).counts = counts(t) {
+theorem see_counts(t: Text): (Seen::see(Seen::nothing, t)).counts() = counts(t) {
     // The counts, with what the bytes that are left will add.
     let same := Loop::each_same(Seen::see::loop, Refl(), λ rest seen => Counts { lines: seen.lines + rest.count_if(λ c => c == b'\n'), words: seen.words + begun(rest, seen.inside), bytes: seen.bytes + rest.len() }, λ c rest seen => by ground(is_space, List::len, begun, List::count_if), t, Seen::nothing);
     by ground(Seen::see, Seen::nothing, Seen::counts, counts, same, begun_words(t))
@@ -143,9 +143,9 @@ fn main<R: Read, W: Write, E: Write>(
 ) → Result<u8, Error>
 {
     match args {
-        Nil => {
+        [] => {
             let counts := wc(&mut input)?;
-            out.write(counts.text)?;
+            out.write(counts.text())?;
             Ok(0)
         },
         _ => {
@@ -169,20 +169,20 @@ theorem main_gives<R: Read, W: Write, E: Write>(input: R, out: W, errors: E): {
     let was := out;
     let read := (Read::all(input)).fst;
     let said := main([], &mut input, &mut out, &mut errors);
-    said = Ok(0) → read.trouble = None ∧ Given(was, (counts(read.text)).text, out, Ok(()))
+    said = Ok(0) → read.trouble = None ∧ Given(was, (counts(read.text)).text(), out, Ok(()))
 } {
     have counted := wc_counts(input);
     rw(main);
-    match wc(input) generalizing (counted) {
-        (answer, _) => match (Read::all(input)).fst.trouble generalizing (counted) {
+    match wc(input) {
+        (answer, _) => match (Read::all(input)).fst.trouble {
             Some(_) => {
                 rw(counted);
                 λ no => by ground(no)
             },
             None => {
                 rw(counted);
-                have given := Given::one(out, (counts((Read::all(input)).fst.text)).text);
-                match W.write(out, (counts((Read::all(input)).fst.text)).text) generalizing (given) {
+                have given := Given::one(out, (counts((Read::all(input)).fst.text)).text());
+                match W.write(out, (counts((Read::all(input)).fst.text)).text()) {
                     (Ok(_), _) => λ _ => ⟨Refl(), given⟩,
                     (Err(_), _) => λ no => by ground(no),
                 }
@@ -196,7 +196,7 @@ theorem wc_on_linux<R: Gives, W: TakesPart, E: Write>(input: R, out: W, errors: 
     let mut found := File { raw: out };
     let mut others := ();
     let status := run(started, b"wc", File { raw: input }, &mut found, &mut errors, &mut others);
-    status = 0 → W.sent(found.raw) = W.sent(out) ++ (counts(R.rest(input))).text
+    status = 0 → W.sent(found.raw) = W.sent(out) ++ (counts(R.rest(input))).text()
 } {
     let from := File { raw: input };
     let to := File { raw: out };

@@ -19,44 +19,44 @@ import self::raw_vec;
 // Those that are there.
 fn written<A>(xs: List<Option<A>>) → List<A> {
     match xs {
-        Nil => Nil,
-        Cons(x, _) with (rest) => match x {
+        [] => [],
+        [x, .._] with (rest) => match x {
             None => rest,
-            Some(x) => Cons(x, rest)
+            Some(x) => [x, ..rest]
         }
     }
 }
 
 theorem written_append<A>(xs, ys: List<Option<A>>): written(xs ++ ys) = written(xs) ++ written(ys) {
     match xs {
-        Nil => Refl(),
-        Cons(x, _) with (ih) => match x {
+        [] => Refl(),
+        [x, .._] with (ih) => match x {
             None => ih,
-            Some(x) => cong(λ rest => Cons(x, rest), _, _, ih)
+            Some(x) => cong(λ rest => [x, ..rest], _, _, ih)
         }
     }
 }
 
-theorem take_enough<A>(xs: List<A>): ∀ ys: List<A>, ∀ n: ℕ, n <= xs.len() → (xs ++ ys).take(n) = xs.take(n) {
+theorem take_enough<A>(xs: List<A>): ∀ ys: List<A>, ∀ n <= xs.len(), (xs ++ ys).take(n) = xs.take(n) {
     match xs {
-        Nil => λ ys n low => {
+        [] => λ ys n low => {
             have none: n = 0 := by omega;
             rw(none, take_zero(ys));
             Refl()
         },
-        Cons(x, xs) with (ih) => λ ys n low => match n {
-            Zero => Refl(),
-            Succ(n) => cong(λ rest => Cons(x, rest), _, _, ih(ys, n, by omega))
+        [x, ..xs] with (ih) => λ ys n low => match n {
+            0 => Refl(),
+            n + 1 => cong(λ rest => [x, ..rest], _, _, ih(ys, n, by omega))
         }
     }
 }
 
-theorem take_put<A>(xs: List<A>, x: A): ∀ n: ℕ, n < xs.len() → xs.replace(n, x).take(n + 1) = xs.take(n) ++ [x] {
+theorem take_put<A>(xs: List<A>, x: A): ∀ n < xs.len(), xs.replace(n, x).take(n + 1) = xs.take(n) ++ [x] {
     match xs {
-        Nil => λ n low => false_elim(by omega),
-        Cons(y, xs) with (ih) => λ n low => match n {
-            Zero => by ground(take_zero(xs)),
-            Succ(n) => cong(λ rest => Cons(y, rest), _, _, ih(n, by omega))
+        [] => λ n low => false_elim(by omega),
+        [y, ..xs] with (ih) => λ n low => match n {
+            0 => by ground(take_zero(xs)),
+            n + 1 => cong(λ rest => [y, ..rest], _, _, ih(n, by omega))
         }
     }
 }
@@ -67,39 +67,39 @@ namespace RawVec<A> {
 }
 
 theorem items_put<A>(v: RawVec<A>, x: A, free: v.len < v.room): v.put(x, free).items() = v.items() ++ [x] {
-    have size := v.slots.has_size();
+    have size := v.slots.has_size;
     have there: v.slots.slots.replace(v.len, Some(x)).take(v.len + 1) = v.slots.slots.take(v.len) ++ [Some(x)] := take_put(v.slots.slots, Some(x), v.len, by omega);
     trans(_, _, _, cong(λ xs => written(xs), _, _, there), written_append(v.slots.slots.take(v.len), [Some(x)]))
 }
 
 theorem items_ready<A>(v: RawVec<A>): v.ready().items() = v.items() {
     have fits := v.fits;
-    have size := v.slots.has_size();
+    have size := v.slots.has_size;
     if free: v.len < v.room {
         have same: v.ready() = v := Condition::taken(free);
-        cong(λ(w: RawVec<A>) => RawVec::items(w), _, _, same)
+        cong(λ(w: RawVec<A>) => w.items(), _, _, same)
     } else {
         have same: v.ready() = v.grow() := Condition::skipped(free);
-        trans(_, _, _, cong(λ(w: RawVec<A>) => RawVec::items(w), _, _, same), cong(λ xs => written(xs), _, _, take_enough(v.slots.slots, List::replicate(v.room + 4, None), v.len, by omega)))
+        trans(_, _, _, cong(λ(w: RawVec<A>) => w.items(), _, _, same), cong(λ xs => written(xs), _, _, take_enough(v.slots.slots, List::replicate(v.room + 4, None), v.len, by omega)))
     }
 }
 
 // **What a push does.** The room is gone from it.
-theorem items_push<A>(v: RawVec<A>, x: A): v.push(x).items() = v.items() ++ [x] { trans(_, _, _, items_put(v.ready(), x, v.ready_has_room()), cong(λ xs => xs ++ [x], _, _, items_ready(v))) }
+theorem items_push<A>(v: RawVec<A>, x: A): v.push(x).items() = v.items() ++ [x] { trans(_, _, _, items_put(v.ready(), x, v.ready_has_room), cong(λ xs => xs ++ [x], _, _, items_ready(v))) }
 
 // # Programs
 // `remember` and `turns` are written with `push`, and what is proved of them speaks of lists only.
 fn numbers_to(n: ℕ) → List<ℕ> {
     match n {
-        Zero => Nil,
-        Succ(k) with (before) => before ++ [k]
+        0 => [],
+        k + 1 with (before) => before ++ [k]
     }
 }
 
 fn squares_to(n: ℕ) → List<ℕ> {
     match n {
-        Zero => Nil,
-        Succ(k) with (before) => before ++ [k * k]
+        0 => [],
+        k + 1 with (before) => before ++ [k * k]
     }
 }
 
@@ -114,8 +114,8 @@ fn remember(n, k: ℕ) → ℕ {
     }
 }
 
-theorem no_items<A>(n: ℕ): RawVec::with_room<A>(n).items() = Nil {
-    have nothing: List::replicate(n, None<A>).take(0) = Nil := take_zero(_);
+theorem no_items<A>(n: ℕ): RawVec::with_room<A>(n).items() = [] {
+    have nothing: List::replicate(n, None<A>).take(0) = [] := take_zero(_);
     cong(λ xs => written(xs), _, _, nothing)
 }
 
@@ -139,17 +139,17 @@ fn Full<A>(v: RawVec<A>) → Sort { v.slots.slots.take(v.len) = somes(v.items())
 
 theorem somes_append<A>(xs, ys: List<A>): somes(xs ++ ys) = somes(xs) ++ somes(ys) {
     match xs {
-        Nil => Refl(),
-        Cons(x, _) with (ih) => cong(λ rest => Cons(Some(x), rest), _, _, ih)
+        [] => Refl(),
+        [x, .._] with (ih) => cong(λ rest => [Some(x), ..rest], _, _, ih)
     }
 }
 
-theorem slot_somes<A>(xs: List<A>): ∀ k: ℕ, List::slot(somes(xs), k) = xs.get(k) {
+theorem slot_somes<A>(xs: List<A>): ∀ k: ℕ, somes(xs).slot(k) = xs.get(k) {
     match xs {
-        Nil => λ _ => Refl(),
-        Cons(_, _) with (ih) => λ k => match k {
-            Zero => Refl(),
-            Succ(k) => ih(k)
+        [] => λ _ => Refl(),
+        [_, .._] with (ih) => λ k => match k {
+            0 => Refl(),
+            k + 1 => ih(k)
         }
     }
 }
@@ -158,7 +158,7 @@ fn RawVec::get<A>(self: RawVec<A>, k: ℕ) → Option<A> { if k < self.len { sel
 
 theorem ready_full<A>(v: RawVec<A>, full: Full(v)): Full(v.ready()) {
     have fits := v.fits;
-    have size := v.slots.has_size();
+    have size := v.slots.has_size;
     if free: v.len < v.room {
         full
     } else {
@@ -168,8 +168,8 @@ theorem ready_full<A>(v: RawVec<A>, full: Full(v)): Full(v.ready()) {
 }
 
 theorem push_full<A>(v: RawVec<A>, x: A, full: Full(v)): Full(v.push(x)) {
-    have size := v.ready().slots.has_size();
-    have free := v.ready_has_room();
+    have size := v.ready().slots.has_size;
+    have free := v.ready_has_room;
     have before: v.ready().slots.slots.take(v.ready().len) = somes(v.ready().items()) := ready_full(v, full);
     have there := take_put(v.ready().slots.slots, Some(x), v.ready().len, by omega);
     trans(_, _, _, there, trans(_, _, _, cong(λ xs => xs ++ [Some(x)], _, _, before), trans(_, _, _, sym(_, _, somes_append(v.ready().items(), [x])), cong(λ xs => somes(xs), _, _, sym(_, _, items_put(v.ready(), x, free))))))
@@ -177,8 +177,8 @@ theorem push_full<A>(v: RawVec<A>, x: A, full: Full(v)): Full(v.push(x)) {
 
 theorem get_items<A>(v: RawVec<A>, full: Full(v), k: ℕ): v.get(k) = v.items().get(k) {
     have fits := v.fits;
-    have size := v.slots.has_size();
-    have there: List::slot(v.slots.slots.take(v.len), k) = v.items().get(k) := trans(_, _, _, cong(λ xs => List::slot(xs, k), _, _, full), slot_somes(v.items(), k));
+    have size := v.slots.has_size;
+    have there: v.slots.slots.take(v.len).slot(k) = v.items().get(k) := trans(_, _, _, cong(λ xs => xs.slot(k), _, _, full), slot_somes(v.items(), k));
     have cut := take_append_drop(v.slots.slots, v.len);
     have long: v.slots.slots.take(v.len).len() = v.len := by ground(len_take);
     if low: k < v.len {
@@ -212,14 +212,14 @@ theorem both_taken<P, A, B>(d: Decide<P>, f: P → A, g: P → B, { a: A }, { b:
 }
 
 // **If each round fits, the loop does.** This is all that a rule needs in order to go through `for i in n`.
-theorem loop_fits<A, R>(k: KeptAs(A, R), n: ℕ, raw: (i: ℕ) → R → i < n → R, body: (i: ℕ) → A → i < n → A, round: ∀ i: ℕ, ∀ h: i < n, Fits(k, λ r => raw(i, r, h), λ a => body(i, a, h)), left: ℕ): ∀ i: ℕ, ∀ r: R, i + left = n → k.good(r) → k.good(Loop::run(Loop::count(n, raw), (i, r))) ∧ k.means(Loop::run(Loop::count(n, raw), (i, r))) = Loop::run(Loop::count(n, body), (i, k.means(r))) {
+theorem loop_fits<A, R>(k: KeptAs(A, R), n: ℕ, raw: (i: ℕ) → R → i < n → R, body: (i: ℕ) → A → i < n → A, round: ∀ i: ℕ, ∀ h: i < n, Fits(k, λ r => raw(i, r, h), λ a => body(i, a, h)), left: ℕ): ∀ i: ℕ, ∀ r: R, i + left = n → k.good(r) → k.good(Loop::count(n, raw).run((i, r))) ∧ k.means(Loop::count(n, raw).run((i, r))) = Loop::count(n, body).run((i, k.means(r))) {
     match left {
-        Zero => λ i r all ok => {
+        0 => λ i r all ok => {
             have over: ¬(i < n) := λ low => by omega;
             rw(Loop::count_done(n, raw, i, r, over), Loop::count_done(n, body, i, k.means(r), over));
             ⟨ok, Refl()⟩
         },
-        Succ(left) with (ih) => λ i r all ok => {
+        left + 1 with (ih) => λ i r all ok => {
             rw(Loop::count_unfold(n, raw, Loop::count(n, raw), Refl(), i, r), Loop::count_unfold(n, body, Loop::count(n, body), Refl(), i, k.means(r)));
             both_taken(Nat::le_decide(m = Succ(i), n = n), _, _, λ x y => k.good(x) ∧ k.means(x) = y, by omega, λ low => {
                 let ⟨good, same⟩ := round(i, low, r, ok);
@@ -259,7 +259,7 @@ fn remember_raw(n, k: ℕ) → Option<ℕ> {
 // Each line of this is one that a rule can write: the start, the round, the loop, and the last read.
 theorem remember_by_rule(n, k: ℕ): remember_raw(n, k) = remember_vec(n, k) {
     let ⟨full, same⟩ := loop_fits(in_block, n, _, _, λ i h => push_fits(i * i), n, 0, RawVec::with_room<ℕ>(0), by omega, Refl());
-    trans(_, _, _, get_items(_, full, k), cong(λ v => Vec::get(v, k), _, _, same))
+    trans(_, _, _, get_items(_, full, k), cong(λ v => v.get(k), _, _, same))
 }
 
 // Two that grow in turn.

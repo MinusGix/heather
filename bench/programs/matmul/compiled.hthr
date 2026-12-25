@@ -29,16 +29,16 @@ namespace Matmul {
 
     // What a call at `start` does: the product is in the caller's memory when it returns. Or it stops, if `to` has a byte in common with
     // `a` or `b`.
-    struct Computes(own: Rights, facts: Native::Facts, tables: List<u8>, stack: Option<Nat>, home, start: Linear, to, a, b: Matrix<u32, 32, 32>) {
+    struct Computes(own: Rights, facts: Native::Facts, tables: List<u8>, stack: Option<ℕ>, home, start: Linear, to, a, b: Matrix<u32, 32, 32>) {
         out: Matrix<u32, 32, 32>,
         // workaround: [[designation-hides-the-product-of-two-types]]. This is `a * b`.
         product: out = a.mul(b),
         returned: Elf::WithStack(stack, λ words => Native::Handles(own, facts.layout(tables), words, home, start, native.routine, (items(to), (items(a), (items(b), ()))), Inl((items(out), ())))),
     }
 
-    theorem compiled({ file, tables: List<u8> }, { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<Nat> }, exported: Elf::Exported(file, tables, b"matmul_32", native, facts, tested, stack),
+    theorem compiled({ file, tables: List<u8> }, { facts: Native::Facts }, { tested: List<Bool> }, { stack: Option<ℕ> }, exported: Elf::Exported(file, tables, b"matmul_32", native, facts, tested, stack),
         own: Rights, address: List<u8> → Linear, linked: Elf::Linked(file, own, address), to, a, b: Matrix<u32, 32, 32>):
-        Computes(own, facts, tables, stack, linked.code, address(b"matmul_32"), to, a, b)
+        Computes(own, facts, tables, stack, linked.code(), address(b"matmul_32"), to, a, b)
     {
         Computes { out: matmul_32(to, a, b), product: matmul_32::right(to, a, b), returned: exported(own, address, linked).serves(to, matrix_fits(to), a, matrix_fits(a), b, matrix_fits(b)) }
     }

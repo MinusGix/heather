@@ -151,45 +151,48 @@ fn walk_back(class: List<u8>, next: List<u16>, dead, start: u64, xs: List<u8>, f
 }
 
 // # What they answer
-// `t` goes where the automaton with the answers goes. Its first rows are for yes, no and the start.
-fn ByteTable::Walks<S>(t: ByteTable, d: Dfa<S>, sure: S → Option<Bool>) → Type { ByteTable::Made(t, d.to_answer(sure), [Yes, No, Going(d.start)]) }
+// The first rows are for yes and no, and then one for each state that a walk can start from.
+fn Answer::first_rows<S>(starts: List<S>) → List<Answer<S>> { [Yes, No, ..starts.map(λ s => Going(s))] }
 
-// The row to begin with. If the answer is known before any letter is read, no letter is read.
-fn Answer::row<S>(a: Answer<S>, width: ℕ) → ℕ {
+// `t` goes where the automaton with the answers goes.
+fn ByteTable::Walks<S>(t: ByteTable, d: Dfa<S>, sure: S → Option<Bool>, starts: List<S>) → Type { ByteTable::Made(t, d.to_answer(sure), Answer::first_rows(starts)) }
+
+// The row of `a` begins here.
+fn ByteTable::Walks::At<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { starts: List<S> }, right: t.Walks(d, sure, starts), row: u64, a: Answer<S>) → Type { t.Is(Answer::first_rows(starts) ++ right.more, row, a) }
+
+// The row to begin with for the start `k`. If the answer is known before any letter is read, no letter is read.
+fn Answer::row<S>(a: Answer<S>, k, width: ℕ) → ℕ {
     match a {
         Yes => 0,
         No => width,
-        Going(_) => width + width,
+        Going(_) => Succ(Succ(k)) * width,
     }
 }
 
 // The row is the one of `a`, and with the letters `left` it gives `answer`.
-fn Walking<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), row: u64, left: List<ℕ>, answer: Answer<S>) → Type {
-    ∃ a: Answer<S>, t.Is([Yes, No, Going(d.start), ..right.more], row, a) ∧ (left ++ [10]).foldl(d.to_answer(sure).step, a) = answer
-}
+fn Walking<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { starts: List<S> }, right: t.Walks(d, sure, starts), row: u64, left: List<ℕ>, answer: Answer<S>) → Type { ∃ a: Answer<S>, right.At(row, a) ∧ (left ++ [10]).foldl(d.to_answer(sure).step, a) = answer }
 
-theorem Answer::row_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), { dead, row: u64 }, second: dead.toNat() = t.width, { a: Answer<S> }, here: t.Is([Yes, No, Going(d.start), ..right.more], row, a)):
-    (row = 0 ↔ a = Yes) ∧ (dead.toNat() < row.toNat() ∨ a = Yes ∨ a = No)
-{
+theorem Answer::row_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { starts: List<S> }, right: t.Walks(d, sure, starts), { dead, row: u64 }, second: dead.toNat() = t.width, { a: Answer<S> }, here: right.At(row, a)): (row = 0 ↔ a = Yes) ∧ (dead.toNat() < row.toNat() ∨ a = Yes ∨ a = No) {
     have wide := right.wide;
     let ⟨i, there, place, _⟩ := here;
     match i {
         0 => ⟨⟨λ _ => (Option::some_inj(_, _, there)).symm, λ _ => BitVec::toNat_inj(row, 0, by omega)⟩, Inr(Inl((Option::some_inj(_, _, there)).symm))⟩,
-        Succ(0) => {
+        1 => {
             have no: a = No := (Option::some_inj(_, _, there)).symm;
             ⟨⟨λ zero => {
                 have none: row.toNat() = 0 := cong_fn(λ r => r.toNat(), zero);
                 false_elim(by omega)
             }, λ yes => by ground(yes, no)⟩, Inr(Inr(no))⟩
         },
-        j + 2 => {
+        Succ(Succ(j)) => {
             have far: Succ(Succ(j)) * t.width = j * t.width + t.width + t.width := by ring;
-            have some: ¬(a = Yes) := match j {
-                0 => λ yes => by ground(there, yes),
-                k + 1 => λ yes => {
-                    rw(yes) in there;
-                    right.fresh(Yes, nth_mem(right.more, k, Yes, there), Inl(Refl()))
+            have there: (starts.map(λ s => Going(s)) ++ right.more).get(j) = Some(a) := there;
+            have some: ¬(a = Yes) := λ yes => match Mem::append.mp(nth_mem(_, j, a, there)) {
+                Inl(m) => {
+                    let ⟨s, _, is⟩ := Mem::map.mp(m);
+                    by ground(is, yes)
                 },
+                Inr(m) => right.fresh(a, m, Inl(yes)),
             };
             ⟨⟨λ zero => {
                 have none: row.toNat() = 0 := cong_fn(λ r => r.toNat(), zero);
@@ -208,39 +211,41 @@ theorem known_cases<S>(sure: S → Option<Bool>, s: S): Answer::known(sure, s) =
     }
 }
 
-theorem walking_start<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), { start: u64 }, first: start.toNat() = (Answer::known(sure, d.start)).row(t.width), all: List<ℕ>):
-    Walking(right, start, all, (all ++ [10]).foldl(d.to_answer(sure).step, Answer::known(sure, d.start)))
-{
+// A row for the start `k` is there.
+theorem ByteTable::Walks::begin<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { starts: List<S> }, right: t.Walks(d, sure, starts), { k: ℕ }, few: k < 14, { s: S }, there: starts.get(k) = Some(s), { row: u64 }, is: row.toNat() = (Answer::known(sure, s)).row(k, t.width)): right.At(row, Answer::known(sure, s)) {
     have small := right.narrow;
-    match known_cases(sure, d.start) {
+    match known_cases(sure, s) {
         Inl(yes) => {
-            rw(yes) in first;
+            rw(yes) in is;
             rw(yes);
-            have first: start.toNat() = 0 := first;
-            ⟨Yes, ⟨0, Refl(), by omega, by omega⟩, Refl()⟩
+            have is: row.toNat() = 0 := is;
+            ⟨0, Refl(), by omega, by omega⟩
         },
         Inr(Inl(no)) => {
-            rw(no) in first;
+            rw(no) in is;
             rw(no);
-            have first: start.toNat() = t.width := first;
-            ⟨No, ⟨1, Refl(), by omega, by omega⟩, Refl()⟩
+            have is: row.toNat() = t.width := is;
+            ⟨1, Refl(), by omega, by omega⟩
         },
         Inr(Inr(going)) => {
-            rw(going) in first;
+            rw(going) in is;
             rw(going);
-            have first: start.toNat() = t.width + t.width := first;
-            ⟨Going(d.start), ⟨2, Refl(), by omega, by omega⟩, Refl()⟩
+            have is: row.toNat() = Succ(Succ(k)) * t.width := is;
+            have most: Succ(Succ(k)) * t.width <= 15 * 256 := Nat::mul_le((by omega: Succ(Succ(k)) <= 15), small);
+            have first := nth_map_some(starts, λ s => Going(s), k, s, there);
+            have less := nth_some_below(_, _, _, first);
+            ⟨Succ(Succ(k)), (nth_append_lt(starts.map(λ s => Going(s)), right.more, k, less)).trans(first), is, by omega⟩
         },
     }
 }
 
-theorem Walking::next<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { right: t.Walks(d, sure) }, { row: u64 }, { c: u8 }, { left: List<ℕ> }, { answer: Answer<S> }, h: Walking(right, row, [c.toNat(), ..left], answer)): Walking(right, ByteTable::step(t.class, t.next, row, c), left, answer) {
+theorem Walking::next<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { starts: List<S> }, { right: t.Walks(d, sure, starts) }, { row: u64 }, { c: u8 }, { left: List<ℕ> }, { answer: Answer<S> }, h: Walking(right, row, [c.toNat(), ..left], answer)): Walking(right, ByteTable::step(t.class, t.next, row, c), left, answer) {
     let ⟨a, here, ends⟩ := h;
     ⟨d.to_answer(sure).step(a, c.toNat()), ByteTable::step_is(right.right, here, c), ends⟩
 }
 
 // The loop is through when the answer is known or the line is read.
-theorem Walking::ends<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { right: t.Walks(d, sure) }, { dead, row: u64 }, second: dead.toNat() = t.width, { left: List<ℕ> }, { b: Bool }, h: Walking(right, row, left, Answer::is(b)), over: dead.toNat() < row.toNat() → left = []): walk_answer(t.class, t.next, dead, row) = b {
+theorem Walking::ends<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { starts: List<S> }, { right: t.Walks(d, sure, starts) }, { dead, row: u64 }, second: dead.toNat() = t.width, { left: List<ℕ> }, { b: Bool }, h: Walking(right, row, left, Answer::is(b)), over: dead.toNat() < row.toNat() → left = []): walk_answer(t.class, t.next, dead, row) = b {
     let ⟨a, here, ends⟩ := h;
     have yes: ∀ row: u64, ∀ x: Answer<S>, (row = 0 ↔ x = Yes) → x = Answer::is(b) → ((row == 0): Bool) = b := λ row x zero is => match b {
         true => by ground(zero, is, Answer::is),
@@ -256,7 +261,7 @@ theorem Walking::ends<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<B
     rw(walk_answer);
     if less: dead < row {
         rw(over(by omega)) in ends;
-        have next: t.Is([Yes, No, Going(d.start), ..right.more], ByteTable::step(t.class, t.next, row, 10), d.to_answer(sure).step(a, 10)) := ByteTable::step_is(right.right, here, 10);
+        have next: right.At(ByteTable::step(t.class, t.next, row, 10), d.to_answer(sure).step(a, 10)) := ByteTable::step_is(right.right, here, 10);
         yes(_, _, (Answer::row_is(right, second, next)).left, ends)
     } else {
         have ⟨zero, known⟩ := Answer::row_is(right, second, here);
@@ -287,17 +292,17 @@ theorem window_last({ xs: Text }, { from, i: ℕ }, after: from <= i, there: i <
 }
 
 // **Forwards, it says whether `d` accepts the rest of the line.**
-theorem walk_on_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), knows: d.Sure(sure), { dead, start: u64 }, second: dead.toNat() = t.width, first: start.toNat() = (Answer::known(sure, d.start)).row(t.width), xs: Text, n, from: u64, fits: n.toNat() <= xs.len(), inside: from.toNat() <= n.toNat()):
-    walk_on(t.class, t.next, dead, start, xs, n, from, fits) = d.run(this_line(Regex::byte_codes(xs.window(from.toNat(), n.toNat()))))
+theorem walk_on_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { starts: List<S> }, right: t.Walks(d, sure, starts), knows: d.Sure(sure), { dead, start: u64 }, second: dead.toNat() = t.width, { s: S }, first: right.At(start, Answer::known(sure, s)), xs: Text, n, from: u64, fits: n.toNat() <= xs.len(), inside: from.toNat() <= n.toNat()):
+    walk_on(t.class, t.next, dead, start, xs, n, from, fits) = d.run_from(s, this_line(Regex::byte_codes(xs.window(from.toNat(), n.toNat()))))
 {
     let line := Regex::byte_codes(xs.window(from.toNat(), n.toNat()));
-    have answers := (Dfa::answers(knows, line, Answer::known(sure, d.start))).trans(cong_fn(Answer::is, Answer::after_known(knows, d.start, _)));
-    have begin := walking_start(right, first, line);
+    have answers := (Dfa::answers(knows, line, Answer::known(sure, s))).trans(cong_fn(Answer::is, Answer::after_known(knows, s, _)));
+    have begin: Walking(right, start, line, (line ++ [10]).foldl(d.to_answer(sure).step, Answer::known(sure, s))) := ⟨_, first, Refl()⟩;
     rw(answers) in begin;
     rw(walk_on);
     apply Loop::repeat_rule(walk_on::loop(t.class, t.next, dead, start, xs, n, from, fits), Refl(),
-        λ(p: (row: u64, i: u64)) => p.i.toNat() <= n.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(p.i.toNat(), n.toNat())), Answer::is(d.run_from(d.start, this_line(line)))),
-        λ(p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(d.start, this_line(line)));
+        λ(p: (row: u64, i: u64)) => p.i.toNat() <= n.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(p.i.toNat(), n.toNat())), Answer::is(d.run_from(s, this_line(line)))),
+        λ(p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(s, this_line(line)));
     ?start := ⟨inside, begin⟩;
     ?keeps := λ p more so_far => {
         have ⟨inside, walking⟩ := so_far;
@@ -317,17 +322,17 @@ theorem walk_on_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool
 }
 
 // **Backwards, it says whether `d` accepts the letters before `at`, read from there to the start of the line.**
-theorem walk_back_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, right: t.Walks(d, sure), knows: d.Sure(sure), { dead, start: u64 }, second: dead.toNat() = t.width, first: start.toNat() = (Answer::known(sure, d.start)).row(t.width), xs: Text, from, at: u64, fits: at.toNat() <= xs.len(), inside: from.toNat() <= at.toNat()):
-    walk_back(t.class, t.next, dead, start, xs, from, at, fits) = d.run(this_line(Regex::byte_codes(xs.window(from.toNat(), at.toNat()).rev())))
+theorem walk_back_is<S>({ t: ByteTable }, { d: Dfa<S> }, { sure: S → Option<Bool> }, { starts: List<S> }, right: t.Walks(d, sure, starts), knows: d.Sure(sure), { dead, start: u64 }, second: dead.toNat() = t.width, { s: S }, first: right.At(start, Answer::known(sure, s)), xs: Text, from, at: u64, fits: at.toNat() <= xs.len(), inside: from.toNat() <= at.toNat()):
+    walk_back(t.class, t.next, dead, start, xs, from, at, fits) = d.run_from(s, this_line(Regex::byte_codes(xs.window(from.toNat(), at.toNat()).rev())))
 {
     let line := Regex::byte_codes(xs.window(from.toNat(), at.toNat()).rev());
-    have answers := (Dfa::answers(knows, line, Answer::known(sure, d.start))).trans(cong_fn(Answer::is, Answer::after_known(knows, d.start, _)));
-    have begin := walking_start(right, first, line);
+    have answers := (Dfa::answers(knows, line, Answer::known(sure, s))).trans(cong_fn(Answer::is, Answer::after_known(knows, s, _)));
+    have begin: Walking(right, start, line, (line ++ [10]).foldl(d.to_answer(sure).step, Answer::known(sure, s))) := ⟨_, first, Refl()⟩;
     rw(answers) in begin;
     rw(walk_back);
     apply Loop::repeat_rule(walk_back::loop(t.class, t.next, dead, start, xs, from, at, fits), Refl(),
-        λ(p: (row: u64, i: u64)) => from.toNat() <= p.i.toNat() ∧ p.i.toNat() <= at.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(from.toNat(), p.i.toNat()).rev()), Answer::is(d.run_from(d.start, this_line(line)))),
-        λ(p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(d.start, this_line(line)));
+        λ(p: (row: u64, i: u64)) => from.toNat() <= p.i.toNat() ∧ p.i.toNat() <= at.toNat() ∧ Walking(right, p.row, Regex::byte_codes(xs.window(from.toNat(), p.i.toNat()).rev()), Answer::is(d.run_from(s, this_line(line)))),
+        λ(p: (row: u64, i: u64)) => walk_answer(t.class, t.next, dead, p.row) = d.run_from(s, this_line(line)));
     ?start := ⟨inside, le_refl(_), begin⟩;
     ?keeps := λ p more so_far => {
         have ⟨after, before, walking⟩ := so_far;

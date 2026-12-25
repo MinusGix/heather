@@ -4,55 +4,66 @@
 import std::core;
 import std::loop;
 
-fn sum_to(n: Nat) → Nat {
-    var i = n;
-    var total = 0;
+fn sum_to(n: ℕ) → ℕ {
+    var i := n;
+    var total := 0;
     while 0 < i decreasing i {
-        total = total + i;
-        i = i - 1;
+        total := total + i;
+        i := i - 1;
     }
     total
 }
-theorem sum_to_four: sum_to(4) == 10 { Refl() }
+
+theorem sum_to_four: sum_to(4) = 10 { Refl() }
 
 // `sum_to::loop_eq(i, total)` says what one round does: it chooses by the test.
 // `Condition::taken(h)` picks the side where the test holds.
-theorem one_round(i, total: Nat, h: 0 < i):
-    Loop::run(sum_to::loop, (i, total)) == Loop::run(sum_to::loop, (i - 1, total + i)) {
+theorem one_round(i, total: ℕ, h: 0 < i):
+    sum_to::loop.run((i, total)) = sum_to::loop.run((i - 1, total + i))
+{
     chain(sum_to::loop_eq(i, total), Condition::taken(h))
 }
 
 // With that, a proof by induction works as for a recursive function.
-fn up_to(n: Nat) → Nat { match n { Zero => 0, Succ(k) with (below) => below + Succ(k) } }
-theorem sum_from(i: Nat):
-    (total: Nat) → (Loop::run(sum_to::loop, (i, total))).snd == total + up_to(i) {
+fn up_to(n: ℕ) → ℕ {
+    match n {
+        0 => 0,
+        k + 1 with (below) => below + Succ(k)
+    }
+}
+
+theorem sum_from(i: ℕ):
+    (total: ℕ) → (sum_to::loop.run((i, total))).snd = total + up_to(i)
+{
     match i {
-        Zero => λ total => by omega,
-        Succ(j) with (ih) => λ total => {
-            have round: Loop::run(sum_to::loop, (Succ(j), total)) == Loop::run(sum_to::loop, (j, total + Succ(j))) =
+        0 => λ total => by omega,
+        j + 1 with (ih) => λ total => {
+            have round: sum_to::loop.run((Succ(j), total)) = sum_to::loop.run((j, total + Succ(j))) :=
                 one_round(Succ(j), total, by omega);
-            have rest: Loop::run(sum_to::loop, (Succ(j), total)).total == total + Succ(j) + up_to(j) =
+            have rest: sum_to::loop.run((Succ(j), total)).total = total + Succ(j) + up_to(j) :=
                 by rw(round, ih(total + Succ(j)));
             chain(rest, by omega)
         }
     }
 }
-theorem sum_to_is_up_to(n: Nat): sum_to(n) == up_to(n) { chain(sum_from(n, 0), by omega) }
+
+theorem sum_to_is_up_to(n: ℕ): sum_to(n) = up_to(n) { chain(sum_from(n, 0), by omega) }
 
 // Often an invariant is enough, and there is no induction to write.
-fn move(n: Nat) → Nat {
-    var left = n;
-    var out = 0;
+fn move(n: ℕ) → ℕ {
+    var left := n;
+    var out := 0;
     while 0 < left decreasing left {
-        left = left - 1;
-        out = out + 1;
+        left := left - 1;
+        out := out + 1;
     }
     out
 }
-theorem move_all(n: Nat): move(n) == n {
+
+theorem move_all(n: ℕ): move(n) = n {
     rw(move);
     // What the loop keeps.
-    apply Loop::keeps(move::loop, λ now => now.left + now.out == n);
+    apply Loop::keeps(move::loop, λ now => now.left + now.out = n);
     // It is still true after a round.
     ?round := λ now more same => by omega;
     // It gives the result once the test fails.
@@ -61,26 +72,32 @@ theorem move_all(n: Nat): move(n) == n {
 
 // `Loop::keeps` is for every loop. For a `for` over a number, what it keeps also takes
 // the number of the round. This loop uses `n`, so it is `below::loop(n)`.
-fn below(n: Nat) → Nat {
-    var s = 0;
-    for i in n { s = s + i; }
+fn below(n: ℕ) → ℕ {
+    var s := 0;
+    for i in n {
+        s := s + i;
+    }
     s
 }
-theorem below_is(n: Nat): below(n) + n == up_to(n) {
+
+theorem below_is(n: ℕ): below(n) + n = up_to(n) {
     rw(below);
-    apply Loop::keeps(below::loop(n), λ i s => s + i == up_to(i));
+    apply Loop::keeps(below::loop(n), λ i s => s + i = up_to(i));
     λ i s h same => by omega
 }
 
 // For a `for` over a list, it takes the elements that are done.
-fn length(xs: List<Nat>) → Nat {
-    var out = 0;
-    for x in xs { out = out + 1; }
+fn length(xs: List<ℕ>) → ℕ {
+    var out := 0;
+    for x in xs {
+        out := out + 1;
+    }
     out
 }
-theorem length_is(xs: List<Nat>): length(xs) == xs.len() {
+
+theorem length_is(xs: List<ℕ>): length(xs) = xs.len() {
     rw(length);
-    apply Loop::keeps(length::loop, λ done out => out == done.len());
+    apply Loop::keeps(length::loop, λ done out => out = done.len());
     λ done x out same => {
         rw(len_append, same);
         Refl()
@@ -88,29 +105,35 @@ theorem length_is(xs: List<Nat>): length(xs) == xs.len() {
 }
 
 // A loop in a loop has a name of its own, `product::loop2`.
-fn product(n, m: Nat) → Nat {
-    var total = 0;
+fn product(n, m: ℕ) → ℕ {
+    var total := 0;
     for i in n {
-        for j in m { total = total + 1; }
+        for j in m {
+            total := total + 1;
+        }
     }
     total
 }
-theorem product_row(n, m, s: Nat): Loop::run(product::loop2(m), (0, s)) == s + m {
-    apply Loop::keeps(product::loop2(m), λ j t => t == s + j);
+
+theorem product_row(n, m, s: ℕ): product::loop2(m).run((0, s)) = s + m {
+    apply Loop::keeps(product::loop2(m), λ j t => t = s + j);
     λ j t h same => by omega
 }
 
 // A recursive function whose calls all come last does the same rounds as a
 // loop. It stays a recursive function, and its equation proves that it equals
 // the loop, so the rules for loops help with it too.
-fn tally(i, s: Nat) → Nat decreases i {
+fn tally(i, s: ℕ) → ℕ decreases i {
     if 0 < i { tally(i - 1, s + i) } else { s }
 }
-theorem one_less(i: Nat, h: 0 < i): i - 1 < i { by omega }
-fn tally_loop() → Loop<Pair<Nat, Nat>, Nat> {
-    Loop::repeat<Pair<Nat, Nat>, Nat>(λ s => s.fst, λ s => 0 < s.fst, λ s => Nat::le_decide(),
+
+theorem one_less(i: ℕ, h: 0 < i): i - 1 < i { by omega }
+
+fn tally_loop() → Loop<ℕ × ℕ, ℕ> {
+    Loop::repeat<ℕ × ℕ, ℕ>(λ s => s.fst, λ s => 0 < s.fst, λ s => Nat::le_decide,
         λ s h => (s.fst - 1, s.snd + s.fst), λ s h => one_less(s.fst, h), λ s => s.snd)
 }
-theorem tally_is_loop(i, s: Nat): tally(i, s) == Loop::run(tally_loop(), (i, s)) {
+
+theorem tally_is_loop(i, s: ℕ): tally(i, s) = tally_loop().run((i, s)) {
     Loop::repeat_unique(tally_loop(), Refl(), λ s => tally(s.fst, s.snd), λ s => tally_eq(s.fst, s.snd), (i, s))
 }
