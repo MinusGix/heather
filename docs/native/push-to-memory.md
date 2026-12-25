@@ -280,7 +280,7 @@ theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), 
 
 `room` is a number in ℕ in the type of the places, and it isn't stored: it is the size of the block. So `grow` can ask for twice as many without a condition. If that is more than a word can count, the program has run out there.
 
-**Ownership agrees: `ℕ`.** With `len: u64` the condition isn't only noise, `push` can't be written without it. The new vector needs the proof `fits` again, now for `len + 1`. In the source a room is a `ℕ` and grows as far as one likes, so nothing there says that `len + 1` doesn't start again at 0. The theorem that the word is `len` of the list would need the same condition. For the step it makes no difference: `take` gets its size as a word, and more than a word can count has run out already. So it is only the reader who has to say yes, to the one rule above.
+The step needs nothing for either choice. What would speak for a `ℕ` that is kept in a word is a program that has to carry this condition about, although it has no loop over a word to give it. That would be the case that question 32 in [the questions](../questions.md) waits for, and then it is written down there with the program.
 
 ### What isn't in it
 

@@ -1,5 +1,5 @@
 // `hgrep rose poem.txt`: the lines of a file with a word in them. The file may be larger than memory:
-// there is never more than a line and a piece of it at a time.
+// it is read in blocks of whole lines.
 //
 // It ends with 0 if there is such a line, with 1 if there is none, and with 2 if something went wrong.
 // `hgrep_promises`, at the end, says what each of them means.
@@ -7,17 +7,11 @@ import std::world;
 import std::world::pretend;
 import std::core::result;
 import std::data::list::mem;
+import std::text::search;
 import std::tactic::bv_decide;
 import std::tactic::ground;
 
 // # The search
-// How a line is searched is a value, and it brings the proof along that it finds what it should. So a
-// faster one can take its place, or one for a pattern. The program stays the same, and so does its promise.
-struct Search(Fits: Text → Sort) {
-    finds: Text → Bool,
-    right: ∀ line: Text, finds(line) = true ↔ Fits(line),
-}
-
 // The word is somewhere in the line.
 fn Has(word, line: Text) → Sort { ∃ before, after: Text, line = before ++ word ++ after }
 
@@ -101,31 +95,39 @@ theorem has_iff(word: Text): ∀ line: Text, has(word, line) = true ↔ Has(word
     }
 }
 
-fn Search::word(word: Text) → Search(Has(word)) { Search { finds: has(word), right: has_iff(word) } }
+// How the lines are found is a value. So a faster search can take the place of this one, or one for a pattern.
+// The program stays the same, and so does its promise.
+fn LineSearch::word(word: Text) → LineSearch(has(word)) { LineSearch::plain(has(word)) }
 
 // # The program
 // `some` says whether a line was printed.
-fn print_matches<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), lines: &mut R, out: &mut W, some: &mut Bool) → Result<Unit, CopyError> {
-    for line in &mut lines {
-        let line := line.map_err(CopyError::reading)?;
-        if search.finds(line) {
-            out.write(line).map_err(CopyError::writing)?;
-            some := true;
-        }
+fn print_lines<W: Write>({ fits: Text → Bool }, found: Finds(fits), out: &mut W, some: &mut Bool) → Result<Unit, Error> {
+    let mut found := found;
+    for line in &mut found {
+        out.write(line)?;
+        some := true;
     }
     Ok(())
 }
 
-fn grep<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), input: &mut R, out: &mut W) → Result<Bool, CopyError> {
-    let mut lines := Lines::new(input);
+fn print_matches<R: Read, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), blocks: &mut R, out: &mut W, some: &mut Bool) → Result<Unit, CopyError> {
+    for block in &mut blocks {
+        let block := block.map_err(CopyError::reading)?;
+        print_lines(search.lines(block), &mut out, &mut some).map_err(CopyError::writing)?;
+    }
+    Ok(())
+}
+
+fn grep<R: Read, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), input: &mut R, out: &mut W) → Result<Bool, CopyError> {
+    let mut blocks := Blocks::new(input);
     let mut some := false;
-    let printed := print_matches(search, &mut lines, &mut out, &mut some);
-    input := lines.inner;
+    let printed := print_matches(search, &mut blocks, &mut out, &mut some);
+    input := blocks.inner;
     printed?;
     Ok(some)
 }
 
-fn grep_file<Fits: Text → Sort, R: Read, D: Files<R>, W: Write>(search: Search(Fits), disk: &mut D, name: Text, out: &mut W) → Result<Bool, CopyError> {
+fn grep_file<R: Read, D: Files<R>, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), disk: &mut D, name: Text, out: &mut W) → Result<Bool, CopyError> {
     let mut file := disk.open(name).map_err(CopyError::reading)?;
     let some := grep(search, &mut file, &mut out);
     disk.close(file);
@@ -140,7 +142,7 @@ fn main<R: Read, D: Files<R>, O: Write, E: Write>(
 ) → Result<u8, Error>
 {
     match args {
-        [word, name] => match grep_file(Search::word(word), &mut disk, name, &mut out) {
+        [word, name] => match grep_file(LineSearch::word(word), &mut disk, name, &mut out) {
             Ok(true) => Ok(0),
             Ok(false) => Ok(1),
             Err(CopyError::reading(why)) => {
@@ -170,26 +172,11 @@ theorem poem: {
 theorem breaks_off: {
     let mut input := [Ok(b"a rose\nis a ro"), Ok(b"se"), Err(Error::missing)];
     let mut out := b"";
-    let answer := grep(Search::word(b"rose"), &mut input, &mut out);
+    let answer := grep(LineSearch::word(b"rose"), &mut input, &mut out);
     answer = Err(CopyError::reading(Error::missing)) ∧ out = b"a rose\n"
 } { ⟨Refl(), Refl()⟩ }
 
 // # What it does
-fn Search::lines<Fits: Text → Sort>(self: Search(Fits), all: List<Text>) → List<Text> { filter(all, self.finds) }
-
-theorem print_matches_next<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), lines: R, out: W, some: Bool): print_matches(search, lines, out, some) = match R.next(lines) {
-    (None, lines) => (Ok(()), (lines, (out, some))),
-    (Some(line), lines) => match line {
-        Err(why) => (Err(CopyError::reading(why)), (lines, (out, some))),
-        Ok(line) => if search.finds(line) {
-            match W.write(out, line) {
-                (Ok(_), out) => print_matches(search, lines, out, true),
-                (Err(why), out) => (Err(CopyError::writing(why)), (lines, (out, some))),
-            }
-        } else { print_matches(search, lines, out, some) },
-    },
-} { by ground(print_matches, print_matches::loop_eq) }
-
 fn is_some(lines: List<Text>) → Bool {
     match lines {
         [] => false,
@@ -197,43 +184,115 @@ fn is_some(lines: List<Text>) → Bool {
     }
 }
 
-theorem print_matches_tells<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), lines: R, out: W, some: Bool): {
+theorem print_lines_next<W: Write>({ fits: Text → Bool }, found: Finds(fits), out: W, some: Bool): print_lines(found, out, some) = match Finds::next(found) {
+    (None, _) => (Ok(()), (out, some)),
+    (Some(line), found) => match W.write(out, line) {
+        (Ok(_), out) => print_lines(found, out, true),
+        (Err(why), out) => (Err(why), (out, some)),
+    },
+} { by ground(print_lines, print_lines::loop_eq) }
+
+theorem print_lines_tells<W: Write>({ fits: Text → Bool }, found: Finds(fits), out: W, some: Bool): {
     let was := (out: out, some: some);
-    let pieces := coming(lines);
-    let found := search.lines(texts_of(pieces));
-    let printed := print_matches(search, &mut lines, &mut out, &mut some);
-    Copied(first_error(pieces), found.flatten(), was.out, out, printed) ∧ (printed = Ok(()) → some = (was.some || is_some(found)))
+    let lines := coming(found);
+    let printed := print_lines(found, &mut out, &mut some);
+    Given(was.out, lines.flatten(), out, printed) ∧ (printed = Ok(()) → some = (was.some || is_some(lines)))
 } {
-    let Tells := λ(lines: R) => ∀ out: W, ∀ some: Bool, {
-        let pieces := coming(lines);
-        let found := search.lines(texts_of(pieces));
-        let (printed, (_, (after, now))) := print_matches(search, lines, out, some);
-        Copied(first_error(pieces), found.flatten(), out, after, printed) ∧ (printed = Ok(()) → now = (some || is_some(found)))
+    let Tells := λ(found: Finds(fits)) => ∀ out: W, ∀ some: Bool, {
+        let lines := coming(found);
+        let (printed, (after, now)) := print_lines(found, out, some);
+        Given(out, lines.flatten(), after, printed) ∧ (printed = Ok(()) → now = (some || is_some(lines)))
     };
-    (Read::induct(Tells, λ lines later out some => {
-        rw(print_matches_next(search, lines, out, some), coming_next(lines));
-        match R.next(lines) generalizing (later) {
-            (None, _) => ⟨⟨Refl(), Given::nothing(out)⟩, λ _ => by ground(Search::lines, texts_of, filter, is_some)⟩,
-            (Some(line), lines) => match line {
-                Err(_) => ⟨⟨Refl(), Given::nothing(out)⟩, λ no => by ground(no)⟩,
-                Ok(line) => {
-                    rw(texts_of, Search::lines, filter);
-                    if search.finds(line) {
-                        have first := Given::one(out, line);
-                        match W.write(out, line) generalizing (first) {
-                            (Err(_), _) => ⟨Given::stop(first, _), λ no => by ground(no)⟩,
-                            (Ok(_), out) => {
-                                have rest := later(out, true);
-                                match print_matches(search, lines, out, true) generalizing (rest) {
-                                    (_, (_, (_, now))) => ⟨Copied::then(first, rest.left), λ fine => by ground(rest.right(fine), is_some)⟩,
-                                }
-                            },
+    (Source::induct(Tells, λ found later out some => {
+        rw(print_lines_next(found, out, some), Finds::coming_is(found));
+        match Finds::next(found) generalizing (later) {
+            (None, _) => ⟨Given::nothing(out), λ _ => by ground(is_some)⟩,
+            (Some(line), found) => {
+                have first := Given::one(out, line);
+                match W.write(out, line) generalizing (first) {
+                    (Err(_), _) => ⟨Given::stop(first, _), λ no => by ground(no)⟩,
+                    (Ok(_), out) => {
+                        have rest := later(out, true);
+                        match print_lines(found, out, true) generalizing (rest) {
+                            (_, (_, now)) => ⟨Given::then(first, rest.left), λ fine => by ground(rest.right(fine), is_some)⟩,
                         }
-                    } else { later(out, some) }
+                    },
+                }
+            },
+        }
+    }, found))(out, some)
+}
+
+theorem print_matches_next<R: Read, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), blocks: R, out: W, some: Bool): print_matches(search, blocks, out, some) = match R.next(blocks) {
+    (None, blocks) => (Ok(()), (blocks, (out, some))),
+    (Some(block), blocks) => match block {
+        Err(why) => (Err(CopyError::reading(why)), (blocks, (out, some))),
+        Ok(block) => match print_lines(search.lines(block), out, some) {
+            (Ok(_), (out, some)) => print_matches(search, blocks, out, some),
+            (Err(why), (out, some)) => (Err(CopyError::writing(why)), (blocks, (out, some))),
+        },
+    },
+} { by ground(print_matches, print_matches::loop_eq) }
+
+// The lines that fit in some texts, one text after the other.
+fn fitting_in(texts: List<Text>, fits: Text → Bool) → List<Text> { texts.flat_map(λ text => text.fitting(fits)) }
+
+theorem fitting_in_is(fits: Text → Bool, texts: List<Text>): fitting_in(texts, fits) = filter(texts.flat_map(Text::lines), fits) {
+    match texts {
+        [] => Refl(),
+        [text, ..rest] with (ih) => {
+            have parts: filter(text.lines() ++ rest.flat_map(Text::lines), fits) = text.fitting(fits) ++ filter(rest.flat_map(Text::lines), fits) := filter_append(_, _, _);
+            (cong(λ more => text.fitting(fits) ++ more, _, _, ih)).trans(parts.symm)
+        },
+    }
+}
+
+theorem is_some_append(a, b: List<Text>): is_some(a ++ b) = (is_some(a) || is_some(b)) {
+    match a {
+        [] => Refl(),
+        [_, .._] => Refl(),
+    }
+}
+
+theorem print_matches_tells<R: Read, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), blocks: R, out: W, some: Bool): {
+    let was := (out: out, some: some);
+    let pieces := coming(blocks);
+    let lines := fitting_in(texts_of(pieces), fits);
+    let printed := print_matches(search, &mut blocks, &mut out, &mut some);
+    Copied(first_error(pieces), lines.flatten(), was.out, out, printed) ∧ (printed = Ok(()) → some = (was.some || is_some(lines)))
+} {
+    let Tells := λ(blocks: R) => ∀ out: W, ∀ some: Bool, {
+        let pieces := coming(blocks);
+        let lines := fitting_in(texts_of(pieces), fits);
+        let (printed, (_, (after, now))) := print_matches(search, blocks, out, some);
+        Copied(first_error(pieces), lines.flatten(), out, after, printed) ∧ (printed = Ok(()) → now = (some || is_some(lines)))
+    };
+    (Read::induct(Tells, λ blocks later out some => {
+        rw(print_matches_next(search, blocks, out, some), coming_next(blocks));
+        match R.next(blocks) generalizing (later) {
+            (None, _) => ⟨⟨Refl(), Given::nothing(out)⟩, λ _ => by ground(fitting_in, texts_of, is_some)⟩,
+            (Some(block), blocks) => match block {
+                Err(_) => ⟨⟨Refl(), Given::nothing(out)⟩, λ no => by ground(no)⟩,
+                Ok(block) => {
+                    have first := print_lines_tells(search.lines(block), out, some);
+                    rw(Finds::come(search.lines(block))) in first;
+                    let here := block.fitting(fits);
+                    let more := fitting_in(texts_of(coming(blocks)), fits);
+                    have both: fitting_in(texts_of([Ok(block), ..coming(blocks)]), fits) = here ++ more := Refl();
+                    rw(both, List::flatten_append(here, more), is_some_append(here, more));
+                    match print_lines(search.lines(block), out, some) generalizing (first) {
+                        (Err(_), _) => ⟨Given::stop(first.left, _), λ no => by ground(no)⟩,
+                        (Ok(_), (out, some)) => {
+                            have rest := later(out, some);
+                            match print_matches(search, blocks, out, some) generalizing (rest) {
+                                (_, (_, (_, now))) => ⟨Copied::then(first.left, rest.left), λ fine => by ground(first.right(Refl()), rest.right(fine), Bool::or_assoc)⟩,
+                            }
+                        },
+                    }
                 },
             },
         }
-    }, lines))(out, some)
+    }, blocks))(out, some)
 }
 
 // The lines of a file, as far as it could be read.
@@ -249,8 +308,8 @@ theorem Found::all_lines(file: Found, whole: file.trouble = None): file.lines() 
 
 // What each answer means, for a text of which `trouble` says how it ended. `true` says that there is such a line.
 // After a trouble with reading, the lines until then have been written.
-fn Tells<Fits: Text → Sort, W: Write>(search: Search(Fits), trouble: Option<Error>, all: List<Text>, was, out: W, answer: Result<Bool, CopyError>) → Sort {
-    let found := search.lines(all);
+fn Tells<W: Write>(fits: Text → Bool, trouble: Option<Error>, all: List<Text>, was, out: W, answer: Result<Bool, CopyError>) → Sort {
+    let found := filter(all, fits);
     match answer {
         Ok(some) => trouble = None ∧ some = is_some(found) ∧ Given(was, found.flatten(), out, Ok(())),
         Err(CopyError::reading(why)) => trouble = Some(why) ∧ Given(was, found.flatten(), out, Ok(())),
@@ -258,33 +317,33 @@ fn Tells<Fits: Text → Sort, W: Write>(search: Search(Fits), trouble: Option<Er
     }
 }
 
-theorem grep_tells<Fits: Text → Sort, R: Read, W: Write>(search: Search(Fits), input: R, out: W): {
+theorem grep_tells<R: Read, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), input: R, out: W): {
     let read := (Read::all(input)).fst;
     let (answer, (_, after)) := grep(search, input, out);
-    Tells(search, read.trouble, read.lines(), out, after, answer)
+    Tells(fits, read.trouble, read.lines(), out, after, answer)
 } {
-    let ⟨lines, trouble⟩ := lines_come(input);
-    have tells := print_matches_tells(search, Lines::new(input), out, false);
-    rw(lines, trouble) in tells;
+    let ⟨lines, trouble⟩ := blocks_come(input);
+    have tells := print_matches_tells(search, Blocks::new(input), out, false);
+    rw(fitting_in_is(fits, _), lines, trouble) in tells;
     rw(grep);
-    match print_matches(search, Lines::new(input), out, false) generalizing (tells) {
+    match print_matches(search, Blocks::new(input), out, false) generalizing (tells) {
         (Ok(()), _) => ⟨tells.left.left, tells.right(Refl()), tells.left.right⟩,
         (Err(CopyError::reading(_)), _) => tells.left,
         (Err(CopyError::writing(_)), _) => tells.left,
     }
 }
 
-theorem grep_file_is<Fits: Text → Sort, R: Read, D: Files<R>, W: Write>(search: Search(Fits), disk: D, name: Text, out: W): grep_file(search, disk, name, out) = match D.open(disk, name) {
+theorem grep_file_is<R: Read, D: Files<R>, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), disk: D, name: Text, out: W): grep_file(search, disk, name, out) = match D.open(disk, name) {
     (Err(why), disk) => (Err(CopyError::reading(why)), (disk, out)),
     (Ok(file), disk) => match grep(search, file, out) {
         (some, (file, out)) => (some, (D.close(disk, file), out)),
     },
 } { by ground(grep_file) }
 
-theorem grep_file_tells<Fits: Text → Sort, R: Read, D: Files<R>, W: Write>(search: Search(Fits), disk: D, name: Text, out: W): {
+theorem grep_file_tells<R: Read, D: Files<R>, W: Write>({ fits: Text → Bool }, search: LineSearch(fits), disk: D, name: Text, out: W): {
     let file := (Files::find(disk, name)).fst;
     let (answer, (_, after)) := grep_file(search, disk, name, out);
-    Tells(search, file.trouble, file.lines(), out, after, answer)
+    Tells(fits, file.trouble, file.lines(), out, after, answer)
 } {
     rw(Files::find, grep_file_is);
     match D.open(disk, name) {
@@ -329,17 +388,17 @@ theorem main_gives<R: Read, D: Files<R>, O: Write, E: Write>(word, name: Text, o
     let said := main([word, name], &mut out, &mut errors, &mut disk);
     ∀ status: u8, status != 2 → said = Ok(status) → file.trouble = None ∧ status = verdict(lines) ∧ Given(was, lines.flatten(), out, Ok(()))
 } {
-    have tells := grep_file_tells(Search::word(word), disk, name, out);
+    have tells := grep_file_tells(LineSearch::word(word), disk, name, out);
     let file := (Files::find(disk, name)).fst;
     rw(main);
-    match grep_file(Search::word(word), disk, name, out) generalizing (tells) {
+    match grep_file(LineSearch::word(word), disk, name, out) generalizing (tells) {
         (Ok(some), _) => {
             let ⟨whole, is, given⟩ := tells;
             rw(Found::all_lines(file, whole)) in is;
             rw(Found::all_lines(file, whole)) in given;
             match some generalizing (is) {
-                true => λ status _ said => ⟨whole, by ground(said, is, verdict, Search::lines, Search::word), given⟩,
-                false => λ status _ said => ⟨whole, by ground(said, is, verdict, Search::lines, Search::word), given⟩,
+                true => λ status _ said => ⟨whole, by ground(said, is, verdict), given⟩,
+                false => λ status _ said => ⟨whole, by ground(said, is, verdict), given⟩,
             }
         },
         (Err(CopyError::reading(why)), _) => match E.write(errors, f"hgrep: {name}: {why}\n") {
@@ -356,14 +415,14 @@ theorem main_works<R: Read, D: Files<R>, O: Write, E: Write>(word, name: Text, o
     let lines := filter(file.text.lines(), has(word));
     file.trouble = None → Takes(out, lines.flatten()) → (main([word, name], out, errors, disk)).fst = Ok(verdict(lines))
 } {
-    have tells := grep_file_tells(Search::word(word), disk, name, out);
+    have tells := grep_file_tells(LineSearch::word(word), disk, name, out);
     let file := (Files::find(disk, name)).fst;
     λ whole room => {
         rw(main);
         rw(Found::all_lines(file, whole)) in tells;
-        match grep_file(Search::word(word), disk, name, out) generalizing (tells) {
-            (Ok(true), _) => by ground(tells.right.left, verdict, Search::lines, Search::word),
-            (Ok(false), _) => by ground(tells.right.left, verdict, Search::lines, Search::word),
+        match grep_file(LineSearch::word(word), disk, name, out) generalizing (tells) {
+            (Ok(true), _) => by ground(tells.right.left, verdict),
+            (Ok(false), _) => by ground(tells.right.left, verdict),
             (Err(CopyError::reading(_)), _) => by ground(tells.left, whole),
             (Err(CopyError::writing(_)), _) => false_elim(Given::refused(tells, room)),
         }

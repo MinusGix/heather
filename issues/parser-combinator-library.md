@@ -80,7 +80,7 @@ before closing its chosen implementation scope.
   [[stable-termination-obligation-names]]. The library is now ready to start.
 - 2026-09-14: User requests a design round before implementation, explicitly
   exploiting dependent types for composition and behavioral proofs. Proposal:
-  `docs/library/parser-combinator-library-design.md` — source-indexed cursors,
+  `docs/archive/parser-combinator-library-design.md` — source-indexed cursors,
   intrinsic forward movement, parser-indexed progress and semantic
   certificates, dependent bind, explicit commitment/backtracking semantics,
   pointwise observational laws, and guarded recursive builders. Signatures
