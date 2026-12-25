@@ -762,7 +762,7 @@ namespace Pattern {
     }
 
     test finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "a cat.")
-            ∧ finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "bobcat, cats") = false;
+        ∧ finds(Seq(At(WordEdge), Seq(word_cat, At(WordEdge))), "bobcat, cats") = false;
 
     // Only the empty line has its start where its end is.
     test finds(Seq(At(Start), At(End)), "") ∧ finds(Seq(At(Start), At(End)), " ") = false;

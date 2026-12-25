@@ -486,5 +486,5 @@ fn example_from_105<K: OrderedRing>() → BigO(example_steps::<K>, λ n => K.of_
 test example_from_1::<Int>().factor = 603 ∧ example_from_1::<Int>().start = 1;
 
 test OrderedRing::log2_below_n::<Int>().start(100) = 16384
-        ∧ OrderedRing::pow_below_two_pow::<Int>(2).start(100) = 4800
-        ∧ OrderedRing::two_pow_below_fact::<Int>().start(100) = 400;
+    ∧ OrderedRing::pow_below_two_pow::<Int>(2).start(100) = 4800
+    ∧ OrderedRing::two_pow_below_fact::<Int>().start(100) = 400;

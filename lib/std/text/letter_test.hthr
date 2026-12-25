@@ -64,11 +64,11 @@ namespace Marks {
 }
 
 test LetterTest::between(0xff, 48, 57).covers(λ b => 48 <= b && b <= 57) = true
-        ∧ LetterTest::between(0xff, 48, 57).holds(58) = false
-        ∧ LetterTest::between(0xff, 48, 57).holds(47) = false;
+    ∧ LetterTest::between(0xff, 48, 57).holds(58) = false
+    ∧ LetterTest::between(0xff, 48, 57).holds(47) = false;
 
 test LetterTest::between(0xdf, 67, 67).holds(67) = true
-        ∧ LetterTest::between(0xdf, 67, 67).holds(99) = true
-        ∧ LetterTest::between(0xdf, 67, 67).holds(68) = false;
+    ∧ LetterTest::between(0xdf, 67, 67).holds(99) = true
+    ∧ LetterTest::between(0xdf, 67, 67).holds(68) = false;
 
 test LetterTest::between(0xff, 0, 255).covers(λ _ => true) = true;

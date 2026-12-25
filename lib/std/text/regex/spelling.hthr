@@ -338,19 +338,19 @@ namespace Pattern {
     test of("^(?:cat|dog)s?$").finds("dogs") ∧ of("^(cat|dog)s?$").finds("cow") = false;
 
     test of("^[0-9]{2,3}$").finds("1") = false
-            ∧ of("^\\d{2,3}$").finds("123")
-            ∧ of("^\\d{2,3}$").finds("1234") = false
-            ∧ of("^\\d{2,}?$").finds("1234");
+        ∧ of("^\\d{2,3}$").finds("123")
+        ∧ of("^\\d{2,3}$").finds("1234") = false
+        ∧ of("^\\d{2,}?$").finds("1234");
 
     test of("^[^a-c]$").finds("b") = false
-            ∧ of("^[^a-c]$").finds("λ")
-            ∧ of("^[]a-]+$").finds("]-a")
-            ∧ of("^.$").finds("λ");
+        ∧ of("^[^a-c]$").finds("λ")
+        ∧ of("^[]a-]+$").finds("]-a")
+        ∧ of("^.$").finds("λ");
 
     test parse("(a") = None
-            ∧ parse("a)") = None
-            ∧ parse("*a") = None
-            ∧ parse("[a") = None
-            ∧ parse("a{3,2}") = None
-            ∧ parse("\\y") = None;
+        ∧ parse("a)") = None
+        ∧ parse("*a") = None
+        ∧ parse("[a") = None
+        ∧ parse("a{3,2}") = None
+        ∧ parse("\\y") = None;
 }
