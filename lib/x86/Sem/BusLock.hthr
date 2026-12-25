@@ -42,7 +42,9 @@ namespace BusLock {
 
     // `m` locates a locked access across lines. If it faults, a host may still learn of a bus lock.
     // SDM 3C 30.2.1.
-    fn lockingBus<α>(m: Sem(α)) → Sem(α) { m.beforeFault({ Sem::when((<- Sem::regs).virt.inGuest(), reportBusLock.maybe()) }) }
+    fn lockingBus<α>(m: Sem(α)) → Sem(α) {
+        m.beforeFault({ Sem::when((<- Sem::regs).virt.inGuest(), reportBusLock.maybe()) })
+    }
 
     // The result, and whether a bus lock has been noted.
     fn withLock<α>(m: Sem(α)) → Sem(α × Bool) { Sem::pure(((<- m), (<- Sem::regs).busLockDue)) }
@@ -57,10 +59,14 @@ namespace BusLock {
     fn parLocking<α, β>(x: Sem(α), y: Sem(β)) → Sem(α × β) { keepLocks(withLock(x).par(withLock(y))) }
 
     // As `parLocking`, for `inTurn`.
-    fn inTurnLocking<α, β>(d: Choice, x: Sem(α), y: Sem(β)) → Sem(α × β) { keepLocks(Order::inTurn(d, withLock(x), withLock(y))) }
+    fn inTurnLocking<α, β>(d: Choice, x: Sem(α), y: Sem(β)) → Sem(α × β) {
+        keepLocks(Order::inTurn(d, withLock(x), withLock(y)))
+    }
 
     // As `parLocking`, for `parModify`.
-    fn parModifyLocking(changes: List<Sem(Regs → Regs)>) → Sem(Unit) { Sem::forM(λ x => Sem::modifyRegs(λ r => x.fst(r) with { busLockDue = r.busLockDue || x.snd }), (<- Sem::parAll(List::map(withLock, changes)))) }
+    fn parModifyLocking(changes: List<Sem(Regs → Regs)>) → Sem(Unit) {
+        Sem::forM(λ x => Sem::modifyRegs(λ r => x.fst(r) with { busLockDue = r.busLockDue || x.snd }), (<- Sem::parAll(List::map(withLock, changes))))
+    }
 
     fn memoryControl → Bits(32) { bv(0x33, 32) }
 
@@ -71,7 +77,7 @@ namespace BusLock {
         Sem::when((<- Sem::quirk(Quirk::splitLockControl)) && (! (<- Sem::cpu).lacksMsr(memoryControl)), {
             match (<- Sem::askPlatform(PlatformReq::readMsr(memoryControl))) {
                 Some(control) => Sem::when(control.bit(splitLockDisable), Fault::alignmentFault),
-                None => Fault::alignmentFault.maybe()
+                None => Fault::alignmentFault.maybe(),
             }
         })
     }

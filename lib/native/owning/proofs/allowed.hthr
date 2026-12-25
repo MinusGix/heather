@@ -9,13 +9,16 @@ namespace Native {
             // Where a loop can be at the start of a round.
             inductive Reached(R: Places::State → Option<ℕ> → Places::State → Sort): Places::State → Places::State → Sort {
                 here(s: Places::State): Reached(R, s, s),
-                further(s, t, u: Places::State, one: R(s, None, t), rest: Reached(R, t, u)): Reached(R, s, u)
+                further(s, t, u: Places::State, one: R(s, None, t), rest: Reached(R, t, u)): Reached(R, s, u),
             }
 
-            theorem reached_on(R: Places::State → Option<ℕ> → Places::State → Sort, s, t, u: Places::State, h: Reached(R, s, t)): R(t, None, u) → Reached(R, s, u) {
+            theorem reached_on(
+                R: Places::State → Option<ℕ> → Places::State → Sort, s, t, u: Places::State,
+                h: Reached(R, s, t),
+            ): R(t, None, u) → Reached(R, s, u) {
                 match h {
                     here(s) => λ one => Reached::further(s, u, u, one, Reached::here(u)),
-                    further(s, t, _, one, _) with (ih) => λ last => Reached::further(s, t, u, one, ih(last))
+                    further(s, t, _, one, _) with (ih) => λ last => Reached::further(s, t, u, one, ih(last)),
                 }
             }
 
@@ -23,56 +26,85 @@ namespace Native {
             fn Ready(o: Places::Op, s: Places::State) → Sort {
                 match o {
                     same(_, r, _) => s.regs(r) = Places::Cell::none → Empty,
-                    _ => Unit
+                    _ => Unit,
                 }
             }
 
             // Wherever a run of `c` from `s` gets to, each copy is ready, and `In` holds at each call.
-            fn Allowed(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, c: Places::Code) → Places::State → Sort {
+            fn Allowed(
+                L: Places::Language(Places::State),
+                In: Places::Call → Places::State → Sort,
+                c: Places::Code,
+            ) → Places::State → Sort {
                 match c {
                     op(o) => λ s => Ready(o, s),
                     call(c) => λ s => In(c, s),
-                    seq(a, _) with (first, then) => λ s => first(s) × (t: Places::State) → Places::Runs(L, a)(s, None, t) → then(t),
-                    branch(r, _, _) with (yes, no) => λ s => (n: ℕ) → s.regs(r) = Places::Cell::num(n) → (same(n, 0) = false → yes(s)) × (same(n, 0) → no(s)),
+                    seq(a, _) with (first, then) =>
+                        λ s => first(s) × (t: Places::State) → Places::Runs(L, a)(s, None, t) → then(t),
+                    branch(r, _, _) with (yes, no) =>
+                        λ s => (n: ℕ) → s.regs(r) = Places::Cell::num(n) → (same(n, 0) = false → yes(s)) × (same(n, 0) → no(s)),
                     block(_) with (body) => body,
                     repeat(b) with (body) => λ s => (t: Places::State) → Reached(Places::Runs(L, b), s, t) → body(t),
-                    _ => λ _ => Unit
+                    _ => λ _ => Unit,
                 }
             }
 
             // Behind some steps, what comes next is allowed.
-            theorem allowed_then(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs: List<Places::Code>, c: Places::Code): (s, t: Places::State) → Allowed(L, In, one_after(xs ++ [c]))(s) → Through(L, xs)(s, t) → Allowed(L, In, c)(t) {
+            theorem allowed_then(
+                L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs: List<Places::Code>,
+                c: Places::Code,
+            ):
+                (s, t: Places::State)
+                    → Allowed(L, In, one_after(xs ++ [c]))(s)
+                    → Through(L, xs)(s, t)
+                    → Allowed(L, In, c)(t)
+            {
                 match xs {
                     [] => λ s t h e => Places::along(Allowed(L, In, c), e, h),
                     [d, ..xs] with (ih) => λ s t h run => match xs {
                         [] => ih(run.witness, t, h.snd(run.witness, run.proof.fst), run.proof.snd),
-                        [_, .._] => ih(run.witness, t, h.snd(run.witness, run.proof.fst), run.proof.snd)
-                    }
+                        [_, .._] => ih(run.witness, t, h.snd(run.witness, run.proof.fst), run.proof.snd),
+                    },
                 }
             }
 
             // The same for a list of steps.
-            fn All_allowed(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs: List<Places::Code>) → Places::State → Sort {
+            fn All_allowed(
+                L: Places::Language(Places::State),
+                In: Places::Call → Places::State → Sort,
+                xs: List<Places::Code>,
+            ) → Places::State → Sort {
                 match xs {
                     [] => λ _ => Unit,
-                    [c, .._] with (ih) => λ s => Allowed(L, In, c)(s) × (t: Places::State) → Places::Runs(L, c)(s, None, t) → ih(t)
+                    [c, .._] with (ih) =>
+                        λ s => Allowed(L, In, c)(s) × (t: Places::State) → Places::Runs(L, c)(s, None, t) → ih(t),
                 }
             }
 
-            theorem each_allowed(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs: List<Places::Code>): (s: Places::State) → Allowed(L, In, one_after(xs))(s) → All_allowed(L, In, xs)(s) {
+            theorem each_allowed(
+                L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs: List<Places::Code>,
+            ): (s: Places::State) → Allowed(L, In, one_after(xs))(s) → All_allowed(L, In, xs)(s) {
                 match xs {
                     [] => λ _ _ => (),
                     [c, ..xs] with (ih) => λ s h => match xs {
                         [] => (h, λ _ _ => ()),
-                        [_, .._] => (h.fst, λ t run => ih(t, h.snd(t, run)))
-                    }
+                        [_, .._] => (h.fst, λ t run => ih(t, h.snd(t, run))),
+                    },
                 }
             }
 
-            theorem allowed_on(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs, ys: List<Places::Code>): (s, t: Places::State) → All_allowed(L, In, xs ++ ys)(s) → Through(L, xs)(s, t) → All_allowed(L, In, ys)(t) {
+            theorem allowed_on(
+                L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, xs, ys: List<Places::Code>,
+            ):
+                (s, t: Places::State)
+                    → All_allowed(L, In, xs ++ ys)(s)
+                    → Through(L, xs)(s, t)
+                    → All_allowed(L, In, ys)(t)
+            {
                 match xs {
                     [] => λ s t h e => Places::along(All_allowed(L, In, ys), e, h),
-                    [_, .._] with (ih) => λ s t h run => ih(run.witness, t, h.snd(run.witness, run.proof.fst), run.proof.snd)
+                    [_, .._] with (ih) =>
+                        λ s t h run => ih(run.witness, t, h.snd(run.witness, run.proof.fst), run.proof.snd),
                 }
             }
 
@@ -81,22 +113,24 @@ namespace Native {
                 match c {
                     op(o) => match o {
                         same(_, _, _) => false,
-                        _ => true
+                        _ => true,
                     },
                     call(_) => false,
                     seq(_, _) with (first, then) => first && then,
                     branch(_, _, _) with (yes, no) => yes && no,
                     block(_) with (body) => body,
                     repeat(_) with (body) => body,
-                    _ => true
+                    _ => true,
                 }
             }
 
-            theorem nothing_asked(L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, c: Places::Code): asks_nothing(c) → (s: Places::State) → Allowed(L, In, c)(s) {
+            theorem nothing_asked(
+                L: Places::Language(Places::State), In: Places::Call → Places::State → Sort, c: Places::Code,
+            ): asks_nothing(c) → (s: Places::State) → Allowed(L, In, c)(s) {
                 match c {
                     op(o) => match o {
                         same(_, _, _) => λ h _ => impossible_ft(h),
-                        _ => λ _ _ => ()
+                        _ => λ _ _ => (),
                     },
                     call(_) => λ h _ => impossible_ft(h),
                     seq(_, _) with (first, then) => λ h s => {
@@ -109,7 +143,7 @@ namespace Native {
                     },
                     block(_) with (body) => body,
                     repeat(_) with (body) => λ h _ t _ => body(h, t),
-                    _ => λ _ _ => ()
+                    _ => λ _ _ => (),
                 }
             }
         }

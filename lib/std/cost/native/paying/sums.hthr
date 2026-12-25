@@ -25,14 +25,14 @@ namespace Native {
     struct Share {
         number: ℕ,
         plus: ℕ,
-        minus: ℕ
+        minus: ℕ,
     }
 
     // The newest number is the first.
     struct Balance {
         parts: List<Share>,
         plus: ℕ,
-        minus: ℕ
+        minus: ℕ,
     }
 
     fn Open → Sort { ℕ → ℕ }
@@ -62,6 +62,7 @@ namespace Native {
     fn Low(env: Open, p: Balance) → Sort { p.added(env) <= p.taken(env) }
 
     // ## Making sums
+
     fn just(k: ℕ) → Balance { Balance { parts: [], plus: k, minus: 0 } }
 
     fn open_number(n: ℕ) → Balance { Balance { parts: [Share { number: n, plus: 1, minus: 0 }], plus: 0, minus: 0 } }
@@ -124,10 +125,16 @@ namespace Native {
         }
     }
 
-    fn minus_sum(p, q: Balance) → Balance { plus_sum(p, Balance { parts: turned(q.parts), plus: q.minus, minus: q.plus }) }
+    fn minus_sum(p, q: Balance) → Balance {
+        plus_sum(p, Balance { parts: turned(q.parts), plus: q.minus, minus: q.plus })
+    }
 
     // ## They are worth what they should be
-    theorem if_any_is(env: Open, n, a, b: ℕ, xs: List<Share>): added_parts(env, if_any(n, a, b, xs)) = a * env(n) + added_parts(env, xs) ∧ taken_parts(env, if_any(n, a, b, xs)) = b * env(n) + taken_parts(env, xs) {
+
+    theorem if_any_is(env: Open, n, a, b: ℕ, xs: List<Share>):
+        added_parts(env, if_any(n, a, b, xs)) = a * env(n) + added_parts(env, xs)
+            ∧ taken_parts(env, if_any(n, a, b, xs)) = b * env(n) + taken_parts(env, xs)
+    {
         match a {
             0 => match b {
                 0 => ⟨by omega, by omega⟩,
@@ -141,17 +148,27 @@ namespace Native {
     theorem crossed_out(a, b, x: ℕ): (a - b) * x + b * x = (b - a) * x + a * x {
         calc {
             (a - b) * x + b * x = (a - b + b) * x := by ring,
-            = (b - a + a) * x := cong(λ k => k * x, _, _, (by omega: a - b + b = b - a + a)),
-            = (b - a) * x + a * x := by ring,
+            _ = (b - a + a) * x := cong(λ k => k * x, _, _, (by omega: a - b + b = b - a + a)),
+            _ = (b - a) * x + a * x := by ring,
         }
     }
 
     // The arithmetic of the next theorem, with a letter for each product.
-    theorem moved_in(x, y, i, j, a, b, p, t: ℕ, h: i + (b + t) = j + (a + p)): x + i + (b + (y + t)) = y + j + (a + (x + p)) { by omega }
+    theorem moved_in(
+        x, y, i, j, a, b, p, t: ℕ,
+        h: i + (b + t) = j + (a + p),
+    ): x + i + (b + (y + t)) = y + j + (a + (x + p)) {
+        by omega
+    }
 
     theorem put_first(x, y, a, b, p, t: ℕ): a + (x + p) + (b + (y + t)) = b + (y + t) + (a + (x + p)) { by omega }
 
-    theorem put_together(c, d, a, b, x, y, p, t: ℕ, h: c + (b + y) = d + (a + x)): c + p + (b + (y + t)) = d + t + (a + (x + p)) { by omega }
+    theorem put_together(
+        c, d, a, b, x, y, p, t: ℕ,
+        h: c + (b + y) = d + (a + x),
+    ): c + p + (b + (y + t)) = d + t + (a + (x + p)) {
+        by omega
+    }
 
     theorem insert_part_is(env: Open, n, a, b: ℕ, xs: List<Share>):
         added_parts(env, insert_part(n, a, b, xs)) + (b * env(n) + taken_parts(env, xs)) = taken_parts(env, insert_part(n, a, b, xs)) + (a * env(n) + added_parts(env, xs))
@@ -183,34 +200,49 @@ namespace Native {
         }
     }
 
-    theorem next_joined(i, j, a, b, p, t, q, u, r, v: ℕ, h: i + (b + t) = j + (a + p), g: p + (r + u) = t + (v + q)): i + (b + r + u) = j + (a + v + q) { by omega }
+    theorem next_joined(
+        i, j, a, b, p, t, q, u, r, v: ℕ,
+        h: i + (b + t) = j + (a + p),
+        g: p + (r + u) = t + (v + q),
+    ): i + (b + r + u) = j + (a + v + q) {
+        by omega
+    }
 
     theorem join_parts_is(env: Open, xs, ys: List<Share>):
         added_parts(env, join_parts(xs, ys)) + (taken_parts(env, xs) + taken_parts(env, ys)) = taken_parts(env, join_parts(xs, ys)) + (added_parts(env, xs) + added_parts(env, ys))
     {
         match xs {
             [] => by omega,
-            [x, ..rest] with (ih) => next_joined(_, _, _, _, _, _, _, _, _, _, insert_part_is(env, x.number, x.plus, x.minus, join_parts(rest, ys)), ih),
+            [x, ..rest] with (ih) =>
+                next_joined(_, _, _, _, _, _, _, _, _, _, insert_part_is(env, x.number, x.plus, x.minus, join_parts(rest, ys)), ih),
         }
     }
 
-    theorem times_parts_is(env: Open, k: ℕ, xs: List<Share>): added_parts(env, times_parts(k, xs)) = k * added_parts(env, xs) ∧ taken_parts(env, times_parts(k, xs)) = k * taken_parts(env, xs) {
+    theorem times_parts_is(env: Open, k: ℕ, xs: List<Share>):
+        added_parts(env, times_parts(k, xs)) = k * added_parts(env, xs)
+            ∧ taken_parts(env, times_parts(k, xs)) = k * taken_parts(env, xs)
+    {
         match xs {
             [] => ⟨by ring, by ring⟩,
             [x, ..rest] with (ih) => {
                 let ⟨f, g⟩ := ih;
-                ⟨{
-                    rw(times_parts, added_parts, f);
-                    by ring
-                }, {
-                    rw(times_parts, taken_parts, g);
-                    by ring
-                }⟩
+                ⟨
+                    {
+                        rw(times_parts, added_parts, f);
+                        by ring
+                    },
+                    {
+                        rw(times_parts, taken_parts, g);
+                        by ring
+                    },
+                ⟩
             },
         }
     }
 
-    theorem turned_is(env: Open, xs: List<Share>): added_parts(env, turned(xs)) = taken_parts(env, xs) ∧ taken_parts(env, turned(xs)) = added_parts(env, xs) {
+    theorem turned_is(env: Open, xs: List<Share>):
+        added_parts(env, turned(xs)) = taken_parts(env, xs) ∧ taken_parts(env, turned(xs)) = added_parts(env, xs)
+    {
         match xs {
             [] => ⟨Refl(), Refl()⟩,
             [x, ..rest] with (ih) => {
@@ -220,10 +252,18 @@ namespace Native {
         }
     }
 
-    theorem both_plus(i, j, x, y, s, t, a, b, c, d: ℕ, h: i + (s + t) = j + (x + y)): i + (a + b - (c + d)) + ((s + c) + (t + d)) = j + (c + d - (a + b)) + ((x + a) + (y + b)) { by omega }
+    theorem both_plus(i, j, x, y, s, t, a, b, c, d: ℕ, h: i + (s + t) = j + (x + y)):
+        i + (a + b - (c + d)) + ((s + c) + (t + d)) = j + (c + d - (a + b)) + ((x + a) + (y + b))
+    {
+        by omega
+    }
 
     // What is left out of a sum is left out on both sides.
-    theorem plus_sum_is(env: Open, p, q: Balance): (plus_sum(p, q)).added(env) + (p.taken(env) + q.taken(env)) = (plus_sum(p, q)).taken(env) + (p.added(env) + q.added(env)) { both_plus(_, _, _, _, _, _, _, _, _, _, join_parts_is(env, p.parts, q.parts)) }
+    theorem plus_sum_is(env: Open, p, q: Balance):
+        plus_sum(p, q).added(env) + (p.taken(env) + q.taken(env)) = plus_sum(p, q).taken(env) + (p.added(env) + q.added(env))
+    {
+        both_plus(_, _, _, _, _, _, _, _, _, _, join_parts_is(env, p.parts, q.parts))
+    }
 
     theorem worth_just(env: Open, k: ℕ): Worth(env, just(k), k) { by omega }
 
@@ -231,27 +271,48 @@ namespace Native {
 
     theorem worth_open(env: Open, n: ℕ): Worth(env, open_number(n), env(n)) { one_of(env(n)) }
 
-    theorem sums_plus(u, d, s, t, x, y, a, b: ℕ, h: u + (s + t) = d + (x + y), f: a + s = x, g: b + t = y): a + b + d = u { by omega }
+    theorem sums_plus(
+        u, d, s, t, x, y, a, b: ℕ,
+        h: u + (s + t) = d + (x + y),
+        f: a + s = x,
+        g: b + t = y,
+    ): a + b + d = u {
+        by omega
+    }
 
-    theorem worth_plus({ env: Open }, { p, q: Balance }, { a, b: ℕ }, h: Worth(env, p, a), g: Worth(env, q, b)): Worth(env, plus_sum(p, q), a + b) { sums_plus(_, _, _, _, _, _, a, b, plus_sum_is(env, p, q), h, g) }
+    theorem worth_plus(
+        { env: Open }, { p, q: Balance }, { a, b: ℕ },
+        h: Worth(env, p, a),
+        g: Worth(env, q, b),
+    ): Worth(env, plus_sum(p, q), a + b) {
+        sums_plus(_, _, _, _, _, _, a, b, plus_sum_is(env, p, q), h, g)
+    }
 
-    theorem times_sum_is(env: Open, k: ℕ, p: Balance): (times_sum(k, p)).added(env) = k * p.added(env) ∧ (times_sum(k, p)).taken(env) = k * p.taken(env) {
+    theorem times_sum_is(env: Open, k: ℕ, p: Balance):
+        times_sum(k, p).added(env) = k * p.added(env) ∧ times_sum(k, p).taken(env) = k * p.taken(env)
+    {
         match k {
             0 => ⟨by ring, by ring⟩,
             m + 1 => {
                 let ⟨f, g⟩ := times_parts_is(env, Succ(m), p.parts);
-                ⟨{
-                    rw(times_sum, Balance::added, f);
-                    (mul_add_distr(Succ(m), added_parts(env, p.parts), p.plus)).symm
-                }, {
-                    rw(times_sum, Balance::taken, g);
-                    (mul_add_distr(Succ(m), taken_parts(env, p.parts), p.minus)).symm
-                }⟩
+                ⟨
+                    {
+                        rw(times_sum, Balance::added, f);
+                        mul_add_distr(Succ(m), added_parts(env, p.parts), p.plus).symm
+                    },
+                    {
+                        rw(times_sum, Balance::taken, g);
+                        mul_add_distr(Succ(m), taken_parts(env, p.parts), p.minus).symm
+                    },
+                ⟩
             },
         }
     }
 
-    theorem worth_times({ env: Open }, k: ℕ, { p: Balance }, { a: ℕ }, h: Worth(env, p, a)): Worth(env, times_sum(k, p), k * a) {
+    theorem worth_times(
+        { env: Open }, k: ℕ, { p: Balance }, { a: ℕ },
+        h: Worth(env, p, a),
+    ): Worth(env, times_sum(k, p), k * a) {
         let ⟨f, g⟩ := times_sum_is(env, k, p);
         rw(f, g, -(mul_add_distr(k, a, p.taken(env))), h);
         Refl()
@@ -259,34 +320,84 @@ namespace Native {
 
     fn opposite(p: Balance) → Balance { Balance { parts: turned(p.parts), plus: p.minus, minus: p.plus } }
 
-    theorem opposite_is(env: Open, p: Balance): (opposite(p)).added(env) = p.taken(env) ∧ (opposite(p)).taken(env) = p.added(env) {
+    theorem opposite_is(env: Open, p: Balance):
+        opposite(p).added(env) = p.taken(env) ∧ opposite(p).taken(env) = p.added(env)
+    {
         let ⟨f, g⟩ := turned_is(env, p.parts);
         ⟨cong(λ k => k + p.minus, _, _, f), cong(λ k => k + p.plus, _, _, g)⟩
     }
 
     // `q` is taken away, and what it has taken away comes back.
-    theorem minus_sum_is(env: Open, p, q: Balance): (minus_sum(p, q)).added(env) + (p.taken(env) + q.added(env)) = (minus_sum(p, q)).taken(env) + (p.added(env) + q.taken(env)) {
+    theorem minus_sum_is(env: Open, p, q: Balance):
+        minus_sum(p, q).added(env) + (p.taken(env) + q.added(env)) = minus_sum(p, q).taken(env) + (p.added(env) + q.taken(env))
+    {
         let ⟨f, g⟩ := opposite_is(env, q);
         have sum := plus_sum_is(env, p, opposite(q));
         rw(f, g) in sum;
         sum
     }
 
-    theorem sums_minus(u, d, s, t, x, y, a, b: ℕ, h: u + (s + y) = d + (x + t), f: a + s = x, g: b + t = y, le: b <= a): a - b + d = u { by omega }
+    theorem sums_minus(
+        u, d, s, t, x, y, a, b: ℕ,
+        h: u + (s + y) = d + (x + t),
+        f: a + s = x,
+        g: b + t = y,
+        le: b <= a,
+    ): a - b + d = u {
+        by omega
+    }
 
-    theorem worth_minus({ env: Open }, { p, q: Balance }, { a, b: ℕ }, h: Worth(env, p, a), g: Worth(env, q, b), le: b <= a): Worth(env, minus_sum(p, q), a - b) { sums_minus(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, le) }
+    theorem worth_minus(
+        { env: Open }, { p, q: Balance }, { a, b: ℕ },
+        h: Worth(env, p, a),
+        g: Worth(env, q, b),
+        le: b <= a,
+    ): Worth(env, minus_sum(p, q), a - b) {
+        sums_minus(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, le)
+    }
 
     // ## Inequalities
+
     // `p <= q`, as a sum that isn't above 0.
     fn at_most_sum(p, q: Balance) → Balance { minus_sum(p, q) }
 
-    theorem low_when(u, d, s, t, x, y, a, b: ℕ, h: u + (s + y) = d + (x + t), f: a + s = x, g: b + t = y, le: a <= b): u <= d { by omega }
+    theorem low_when(
+        u, d, s, t, x, y, a, b: ℕ,
+        h: u + (s + y) = d + (x + t),
+        f: a + s = x,
+        g: b + t = y,
+        le: a <= b,
+    ): u <= d {
+        by omega
+    }
 
-    theorem when_low(u, d, s, t, x, y, a, b: ℕ, h: u + (s + y) = d + (x + t), f: a + s = x, g: b + t = y, le: u <= d): a <= b { by omega }
+    theorem when_low(
+        u, d, s, t, x, y, a, b: ℕ,
+        h: u + (s + y) = d + (x + t),
+        f: a + s = x,
+        g: b + t = y,
+        le: u <= d,
+    ): a <= b {
+        by omega
+    }
 
-    theorem at_most_holds({ env: Open }, { p, q: Balance }, { a, b: ℕ }, h: Worth(env, p, a), g: Worth(env, q, b), le: a <= b): Low(env, at_most_sum(p, q)) { low_when(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, le) }
+    theorem at_most_holds(
+        { env: Open }, { p, q: Balance }, { a, b: ℕ },
+        h: Worth(env, p, a),
+        g: Worth(env, q, b),
+        le: a <= b,
+    ): Low(env, at_most_sum(p, q)) {
+        low_when(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, le)
+    }
 
-    theorem at_most_says({ env: Open }, { p, q: Balance }, { a, b: ℕ }, h: Worth(env, p, a), g: Worth(env, q, b), low: Low(env, at_most_sum(p, q))): a <= b { when_low(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, low) }
+    theorem at_most_says(
+        { env: Open }, { p, q: Balance }, { a, b: ℕ },
+        h: Worth(env, p, a),
+        g: Worth(env, q, b),
+        low: Low(env, at_most_sum(p, q)),
+    ): a <= b {
+        when_low(_, _, _, _, _, _, a, b, minus_sum_is(env, p, q), h, g, low)
+    }
 
     fn All_hold(env: Open, facts: List<Balance>) → Sort {
         match facts {
@@ -296,6 +407,7 @@ namespace Native {
     }
 
     // ## Does it follow?
+
     // How often `f` has to be used and `p` be there, so that number `n` is gone from `p`. `None` if `f` has it on the
     // other side, or if its newest number is another one.
     fn factors(x: Share, f: Balance) → Option<ℕ × ℕ> {
@@ -348,7 +460,8 @@ namespace Native {
         match le_dec(a, b) {
             Inl(yes) => yes,
             Inr(no) => {
-                have larger: Succ(m) * (b + 1) <= Succ(m) * a := mul_le_mono(_, _, _, _, le_refl(Succ(m)), (by omega: b + 1 <= a));
+                have larger: Succ(m) * (b + 1) <= Succ(m) * a :=
+                    mul_le_mono(_, _, _, _, le_refl(Succ(m)), (by omega: b + 1 <= a));
                 have more: Succ(m) * (b + 1) = Succ(m) * b + Succ(m) := by ring;
                 by omega
             },
@@ -356,7 +469,11 @@ namespace Native {
     }
 
     // `(m + 1) * p = c * f + rest`, and neither `f` nor the rest is above 0.
-    theorem low_by(env: Open, m, c: ℕ, p, f: Balance, rest: Low(env, minus_sum(times_sum(Succ(m), p), times_sum(c, f))), fact: Low(env, f)): Low(env, p) {
+    theorem low_by(
+        env: Open, m, c: ℕ, p, f: Balance,
+        rest: Low(env, minus_sum(times_sum(Succ(m), p), times_sum(c, f))),
+        fact: Low(env, f),
+    ): Low(env, p) {
         let ⟨pa, pt⟩ := times_sum_is(env, Succ(m), p);
         let ⟨fa, ft⟩ := times_sum_is(env, c, f);
         have both := minus_sum_is(env, times_sum(Succ(m), p), times_sum(c, f));
@@ -364,7 +481,11 @@ namespace Native {
         smaller_part(m, _, _, low_from(_, _, _, _, _, _, both, rest, mul_le_mono(_, _, _, _, le_refl(c), fact)))
     }
 
-    theorem one_leads_right(env: Open, x: Share, p: Balance, asks: Balance → Bool, right: ∀ q: Balance, asks(q) → Low(env, q), facts: List<Balance>): All_hold(env, facts) → one_leads(x, p, asks, facts) → Low(env, p) {
+    theorem one_leads_right(
+        env: Open, x: Share, p: Balance, asks: Balance → Bool,
+        right: ∀ q: Balance, asks(q) → Low(env, q),
+        facts: List<Balance>,
+    ): All_hold(env, facts) → one_leads(x, p, asks, facts) → Low(env, p) {
         match facts {
             [] => λ _ no => impossible_ft(no),
             [f, ..rest] with (ih) => λ all h => match Bool::or_true_split(_, _, h) {
@@ -382,7 +503,9 @@ namespace Native {
 
     theorem plainly_low(a, b, p, m: ℕ, f: a = 0, g: b = 0, h: p <= m): a + p <= b + m { by omega }
 
-    theorem is_low_right(env: Open, steps: ℕ): ∀ facts: List<Balance>, ∀ p: Balance, All_hold(env, facts) → is_low(steps)(facts)(p) = true → Low(env, p) {
+    theorem is_low_right(env: Open, steps: ℕ):
+        ∀ facts: List<Balance>, ∀ p: Balance, All_hold(env, facts) → is_low(steps)(facts)(p) = true → Low(env, p)
+    {
         match steps {
             0 => λ _ _ _ no => impossible_ft(no),
             _ + 1 with (ih) => λ facts p all => {
@@ -398,5 +521,13 @@ namespace Native {
     // Does `p <= q` follow?
     fn follows(facts: List<Balance>, p, q: Balance) → Bool { is_low(12)(facts)(at_most_sum(p, q)) }
 
-    theorem follows_right({ env: Open }, facts: List<Balance>, { p, q: Balance }, { a, b: ℕ }, h: follows(facts, p, q), all: All_hold(env, facts), f: Worth(env, p, a), g: Worth(env, q, b)): a <= b { at_most_says(f, g, is_low_right(env, 12, facts, _, all, h)) }
+    theorem follows_right(
+        { env: Open }, facts: List<Balance>, { p, q: Balance }, { a, b: ℕ },
+        h: follows(facts, p, q),
+        all: All_hold(env, facts),
+        f: Worth(env, p, a),
+        g: Worth(env, q, b),
+    ): a <= b {
+        at_most_says(f, g, is_low_right(env, 12, facts, _, all, h))
+    }
 }

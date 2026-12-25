@@ -17,7 +17,8 @@ fn find_in_lanes::native → Native(find_in_lanes) { by read }
 theorem looks_at_each_byte_twice(k: ℕ): find_in_lanes::native.cost_le(Native::visits(k), λ xs n c _ => 2) {
     find_in_lanes::native.cost_by(λ xs _ n _ c _ _ D calls clock under from s => {
         let once := Native::to_come_once(k, 0);
-        let two := λ(spent: ℕ) => λ(i: u64) => λ(h: spent <= 1) => add_le_mono(spent, 1, _, 1, h, Native::to_come_once(k, i.toNat()));
+        let two :=
+            λ(spent: ℕ) => λ(i: u64) => λ(h: spent <= 1) => add_le_mono(spent, 1, _, 1, h, Native::to_come_once(k, i.toNat()));
         // while a block fits and has no `c`
         ⟨λ _ _ i => Native::to_come(k, i.toNat()), λ _ _ spent i so => ⟨
             λ fits => {
@@ -25,13 +26,13 @@ theorem looks_at_each_byte_twice(k: ℕ): find_in_lanes::native.cost_le(Native::
                 ⟨λ none => Native::round_goes_on(k, i.toNat(), (i + 64).toNat(), 64, Native::up_block(i, 64, n, fits), so), λ found => ⟨
                     λ again => Native::once_more(k, i.toNat(), 64, so_far),
                     λ rest => ⟨λ _ _ j => Native::to_come(k, j.toNat()), λ _ _ spent j so => ⟨
-                    λ inside => ⟨
-                    λ other => Native::round_goes_on(k, j.toNat(), (j + 1).toNat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
-                    λ found => le_trans(_, _, _, Native::round_leaves(k, j.toNat(), 1, so), two(_, i, so_far))
-                    ⟩,
-                    λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, two(_, i, so_far))⟩
-                    ⟩⟩
-                    ⟩⟩
+                        λ inside => ⟨
+                            λ other => Native::round_goes_on(k, j.toNat(), (j + 1).toNat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
+                            λ found => le_trans(_, _, _, Native::round_leaves(k, j.toNat(), 1, so), two(_, i, so_far)),
+                        ⟩,
+                        λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, two(_, i, so_far))⟩,
+                    ⟩⟩,
+                ⟩⟩
             },
             λ over => {
                 have so_far := Native::at_most_all(so, once);
@@ -39,14 +40,14 @@ theorem looks_at_each_byte_twice(k: ℕ): find_in_lanes::native.cost_le(Native::
                     λ again => Native::once_more(k, i.toNat(), 64, so_far),
                     // The last bytes, one by one.
                     λ rest => ⟨λ _ _ j => Native::to_come(k, j.toNat()), λ _ _ spent j so => ⟨
-                    λ inside => ⟨
-                    λ other => Native::round_goes_on(k, j.toNat(), (j + 1).toNat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
-                    λ found => le_trans(_, _, _, Native::round_leaves(k, j.toNat(), 1, so), two(_, i, so_far))
-                    ⟩,
-                    λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, two(_, i, so_far))⟩
-                    ⟩⟩
-                    ⟩⟩
-            }
+                        λ inside => ⟨
+                            λ other => Native::round_goes_on(k, j.toNat(), (j + 1).toNat(), 1, Native::up_one(j, n, Native::is_below(inside)), so),
+                            λ found => le_trans(_, _, _, Native::round_leaves(k, j.toNat(), 1, so), two(_, i, so_far)),
+                        ⟩,
+                        λ over => ⟨λ no => impossible_ft(no), λ _ => Native::at_most_all(so, two(_, i, so_far))⟩,
+                    ⟩⟩,
+                ⟩⟩
+            },
         ⟩⟩
     })
 }

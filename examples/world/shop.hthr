@@ -38,6 +38,7 @@ theorem log_is_full: {
 } { ⟨Refl(), Refl(), Refl()⟩ }
 
 // # Nothing is confirmed that isn't in the log
+
 fn has(did: Did, order: List<Did>) → Sort {
     match order {
         [] => Empty,
@@ -50,14 +51,18 @@ fn Honest(order: List<Did>) → Sort {
     match order {
         [] => Unit,
         [did, ..before] => match did {
-            Did::sent(text) => (∃ item: Text, text = f"Thank you for {item}" ∧ has(Did::logged(item), before)) ∧ Honest(before),
+            Did::sent(text) =>
+                (∃ item: Text, text = f"Thank you for {item}" ∧ has(Did::logged(item), before)) ∧ Honest(before),
             Did::logged(_) => Honest(before),
         },
     }
 }
 
 // Also if one of the two writes didn't work.
-theorem confirm_careful<L: Write, W: Write>(shop: Logged<L, W>, order: Text, h: Honest(shop.order)): Honest((confirm(shop, order)).snd.order) {
+theorem confirm_careful<L: Write, W: Write>(
+    shop: Logged<L, W>, order: Text,
+    h: Honest(shop.order),
+): Honest(confirm(shop, order).snd.order) {
     rw(confirm, Logged::note);
     match L.write(shop.log, order) {
         (Err(_), _) => h,
@@ -65,7 +70,9 @@ theorem confirm_careful<L: Write, W: Write>(shop: Logged<L, W>, order: Text, h: 
     }
 }
 
-theorem serve_next<R: Read, L: Write, W: Write>(orders: R, shop: Logged<L, W>): serve(orders, shop) = match R.next(orders) {
+theorem serve_next<R: Read, L: Write, W: Write>(
+    orders: R, shop: Logged<L, W>,
+): serve(orders, shop) = match R.next(orders) {
     (None, orders) => (Ok(()), (orders, shop)),
     (Some(order), orders) => match order {
         Err(why) => (Err(why), (orders, shop)),
@@ -74,24 +81,32 @@ theorem serve_next<R: Read, L: Write, W: Write>(orders: R, shop: Logged<L, W>): 
             (Err(why), shop) => (Err(why), (orders, shop)),
         },
     },
-} { by ground(serve, serve::loop_eq) }
+} {
+    by ground(serve, serve::loop_eq)
+}
 
-theorem serve_careful<R: Read, L: Write, W: Write>(orders: R, log: L, out: W): Honest((serve(orders, Logged::new(log, out))).snd.snd.order) {
-    let Careful := λ(orders: R) => ∀ shop: Logged<L, W>, Honest(shop.order) → Honest((serve(orders, shop)).snd.snd.order);
-    (Read::induct(Careful, λ orders later shop h => {
-        rw(serve_next(orders, shop));
-        match R.next(orders) {
-            (None, _) => h,
-            (Some(order), _) => match order {
-                Err(_) => h,
-                Ok(order) => {
-                    have careful := confirm_careful(shop, order, h);
-                    match confirm(shop, order) {
-                        (Err(_), _) => careful,
-                        (Ok(_), shop) => later(shop, careful),
-                    }
+theorem serve_careful<R: Read, L: Write, W: Write>(orders: R, log: L, out: W):
+    Honest(serve(orders, Logged::new(log, out)).snd.snd.order)
+{
+    let Careful := λ(orders: R) => ∀ shop: Logged<L, W>, Honest(shop.order) → Honest(serve(orders, shop).snd.snd.order);
+    (Read::induct(
+        Careful,
+        λ orders later shop h => {
+            rw(serve_next(orders, shop));
+            match R.next(orders) {
+                (None, _) => h,
+                (Some(order), _) => match order {
+                    Err(_) => h,
+                    Ok(order) => {
+                        have careful := confirm_careful(shop, order, h);
+                        match confirm(shop, order) {
+                            (Err(_), _) => careful,
+                            (Ok(_), shop) => later(shop, careful),
+                        }
+                    },
                 },
-            },
-        }
-    }, orders))(Logged::new(log, out), ())
+            }
+        },
+        orders,
+    ))(Logged::new(log, out), ())
 }

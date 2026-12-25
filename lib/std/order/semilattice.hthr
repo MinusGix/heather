@@ -48,15 +48,21 @@ namespace JoinSemilattice<K: JoinSemilattice> {
     }
 
     theorem join_assoc(x, y, z: K): K.join(K.join(x, y), z) ≈ K.join(x, K.join(y, z)) {
-        have right: K.join(K.join(x, y), z) <= K.join(x, K.join(y, z)) := K.join_le(join_mono(K.le_refl(x), K.le_join_left(y, z)), K.le_trans(K.le_join_right(y, z), K.le_join_right(x, _)));
-        have left: K.join(x, K.join(y, z)) <= K.join(K.join(x, y), z) := K.join_le(K.le_trans(K.le_join_left(x, y), K.le_join_left(_, z)), join_mono(K.le_join_right(x, y), K.le_refl(z)));
+        have right: K.join(K.join(x, y), z) <= K.join(x, K.join(y, z)) :=
+            K.join_le(join_mono(K.le_refl(x), K.le_join_left(y, z)), K.le_trans(K.le_join_right(y, z), K.le_join_right(x, _)));
+        have left: K.join(x, K.join(y, z)) <= K.join(K.join(x, y), z) :=
+            K.join_le(K.le_trans(K.le_join_left(x, y), K.le_join_left(_, z)), join_mono(K.le_join_right(x, y), K.le_refl(z)));
         K.le_antisymm(right, left)
     }
 
     // `x <= y` as an equation.
-    theorem join_eq_right({ x, y: K }, h: x <= y): K.join(x, y) ≈ y { K.le_antisymm(K.join_le(h, K.le_refl(y)), K.le_join_right(x, y)) }
+    theorem join_eq_right({ x, y: K }, h: x <= y): K.join(x, y) ≈ y {
+        K.le_antisymm(K.join_le(h, K.le_refl(y)), K.le_join_right(x, y))
+    }
 
-    theorem le_of_join_eq({ x, y: K }, h: K.join(x, y) ≈ y): x <= y { K.le_trans(K.le_join_left(x, y), K.le_of_same(h)) }
+    theorem le_of_join_eq({ x, y: K }, h: K.join(x, y) ≈ y): x <= y {
+        K.le_trans(K.le_join_left(x, y), K.le_of_same(h))
+    }
 
     theorem join_self(x: K): K.join(x, x) ≈ x { join_eq_right(K.le_refl(x)) }
 }
@@ -75,30 +81,44 @@ namespace MeetSemilattice<K: MeetSemilattice> {
     }
 
     theorem meet_assoc(x, y, z: K): K.meet(K.meet(x, y), z) ≈ K.meet(x, K.meet(y, z)) {
-        have right: K.meet(K.meet(x, y), z) <= K.meet(x, K.meet(y, z)) := K.le_meet(K.le_trans(K.meet_le_left(_, z), K.meet_le_left(x, y)), meet_mono(K.meet_le_right(x, y), K.le_refl(z)));
-        have left: K.meet(x, K.meet(y, z)) <= K.meet(K.meet(x, y), z) := K.le_meet(meet_mono(K.le_refl(x), K.meet_le_left(y, z)), K.le_trans(K.meet_le_right(x, _), K.meet_le_right(y, z)));
+        have right: K.meet(K.meet(x, y), z) <= K.meet(x, K.meet(y, z)) :=
+            K.le_meet(K.le_trans(K.meet_le_left(_, z), K.meet_le_left(x, y)), meet_mono(K.meet_le_right(x, y), K.le_refl(z)));
+        have left: K.meet(x, K.meet(y, z)) <= K.meet(K.meet(x, y), z) :=
+            K.le_meet(meet_mono(K.le_refl(x), K.meet_le_left(y, z)), K.le_trans(K.meet_le_right(x, _), K.meet_le_right(y, z)));
         K.le_antisymm(right, left)
     }
 
-    theorem meet_eq_left({ x, y: K }, h: x <= y): K.meet(x, y) ≈ x { K.le_antisymm(K.meet_le_left(x, y), K.le_meet(K.le_refl(x), h)) }
+    theorem meet_eq_left({ x, y: K }, h: x <= y): K.meet(x, y) ≈ x {
+        K.le_antisymm(K.meet_le_left(x, y), K.le_meet(K.le_refl(x), h))
+    }
 
-    theorem le_of_meet_eq({ x, y: K }, h: K.meet(x, y) ≈ x): x <= y { K.le_trans(K.le_of_same(K.symm(h)), K.meet_le_right(x, y)) }
+    theorem le_of_meet_eq({ x, y: K }, h: K.meet(x, y) ≈ x): x <= y {
+        K.le_trans(K.le_of_same(K.symm(h)), K.meet_le_right(x, y))
+    }
 
     theorem meet_self(x: K): K.meet(x, x) ≈ x { meet_eq_left(K.le_refl(x)) }
 }
 
 // # Both together
-theorem JoinSemilattice::meet_join<K: JoinSemilattice + MeetSemilattice>(x, y: K): K.meet(x, K.join(x, y)) ≈ x { K.meet_eq_left(K.le_join_left(x, y)) }
+
+theorem JoinSemilattice::meet_join<K: JoinSemilattice + MeetSemilattice>(x, y: K): K.meet(x, K.join(x, y)) ≈ x {
+    K.meet_eq_left(K.le_join_left(x, y))
+}
 
 theorem JoinSemilattice::join_meet<K: JoinSemilattice + MeetSemilattice>(x, y: K): K.join(x, K.meet(x, y)) ≈ x {
     K.trans(K.join_comm(x, K.meet(x, y)), K.join_eq_right(K.meet_le_left(x, y)))
 }
 
-theorem JoinSemilattice::bottom_join<K: JoinSemilattice + OrderBottom>(x: K): K.join(K.bottom, x) ≈ x { K.join_eq_right(K.bottom_le(x)) }
+theorem JoinSemilattice::bottom_join<K: JoinSemilattice + OrderBottom>(x: K): K.join(K.bottom, x) ≈ x {
+    K.join_eq_right(K.bottom_le(x))
+}
 
-theorem MeetSemilattice::top_meet<K: MeetSemilattice + OrderTop>(x: K): K.meet(x, K.top) ≈ x { K.meet_eq_left(K.le_top(x)) }
+theorem MeetSemilattice::top_meet<K: MeetSemilattice + OrderTop>(x: K): K.meet(x, K.top) ≈ x {
+    K.meet_eq_left(K.le_top(x))
+}
 
 // # Types that have them
+
 // The larger of two numbers is their join.
 instance<K: Order + Max> JoinSemilattice<K> {
     join := K.max,

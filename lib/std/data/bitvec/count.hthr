@@ -7,14 +7,14 @@ import std::num::nat;
 fn trailing_step(b: Bool, t: ℕ) → ℕ {
     match b {
         true => 0,
-        false => Succ(t)
+        false => Succ(t),
     }
 }
 
 fn length_step(b: Bool, t: ℕ) → ℕ {
     match t {
         0 => of_bit(b),
-        j + 1 => Succ(Succ(j))
+        j + 1 => Succ(Succ(j)),
     }
 }
 
@@ -23,14 +23,14 @@ fn leading_count(n, len: ℕ) → ℕ { sub(n, len) }
 theorem of_bit_le_one(b: Bool): of_bit(b) <= 1 {
     match b {
         true => le_refl(1),
-        false => nonneg(1)
+        false => nonneg(1),
     }
 }
 
 theorem trailing_step_le(b: Bool, t, k: ℕ, h: t <= k): trailing_step(b, t) <= Succ(k) {
     match b {
         true => nonneg(Succ(k)),
-        false => nat_lift_le(t, k, h)
+        false => nat_lift_le(t, k, h),
     }
 }
 
@@ -41,20 +41,22 @@ theorem length_step_le(b: Bool, t, k: ℕ): t <= k → length_step(b, t) <= Succ
     }
 }
 
-theorem ones_step_le(b: Bool, t, k: ℕ, h: t <= k): of_bit(b) + t <= Succ(k) { add_le_mono(of_bit(b), 1, t, k, of_bit_le_one(b), h) }
+theorem ones_step_le(b: Bool, t, k: ℕ, h: t <= k): of_bit(b) + t <= Succ(k) {
+    add_le_mono(of_bit(b), 1, t, k, of_bit_le_one(b), h)
+}
 
 namespace BitVec {
     fn trailing_zeros({ n: ℕ }, x: BitVec(n)) → ℕ {
         match x {
             BNil => 0,
-            BCons(_, b, _) with (ih) => trailing_step(b, ih)
+            BCons(_, b, _) with (ih) => trailing_step(b, ih),
         }
     }
 
     fn bit_length({ n: ℕ }, x: BitVec(n)) → ℕ {
         match x {
             BNil => 0,
-            BCons(_, b, _) with (ih) => length_step(b, ih)
+            BCons(_, b, _) with (ih) => length_step(b, ih),
         }
     }
 
@@ -63,7 +65,7 @@ namespace BitVec {
     fn count_ones({ n: ℕ }, x: BitVec(n)) → ℕ {
         match x {
             BNil => 0,
-            BCons(_, b, _) with (ih) => of_bit(b) + ih
+            BCons(_, b, _) with (ih) => of_bit(b) + ih,
         }
     }
 
@@ -75,11 +77,23 @@ namespace BitVec {
 
     theorem trailing_zeros_set(k: ℕ, x: BitVec(k)): BCons(k, true, x).trailing_zeros() = 0 { Refl() }
 
-    theorem trailing_zeros_clear(k: ℕ, x: BitVec(k)): BCons(k, false, x).trailing_zeros() = Succ(x.trailing_zeros()) { Refl() }
+    theorem trailing_zeros_clear(k: ℕ, x: BitVec(k)): BCons(k, false, x).trailing_zeros() = Succ(x.trailing_zeros()) {
+        Refl()
+    }
 
-    theorem bit_length_low(k: ℕ, x: BitVec(k), b: Bool, h: x.bit_length() = 0): BCons(k, b, x).bit_length() = of_bit(b) { nat_cong(length_step(b), x.bit_length(), 0, h) }
+    theorem bit_length_low(
+        k: ℕ, x: BitVec(k), b: Bool,
+        h: x.bit_length() = 0,
+    ): BCons(k, b, x).bit_length() = of_bit(b) {
+        nat_cong(length_step(b), x.bit_length(), 0, h)
+    }
 
-    theorem bit_length_high(k: ℕ, x: BitVec(k), b: Bool, i: ℕ, h: x.bit_length() = Succ(i)): BCons(k, b, x).bit_length() = Succ(Succ(i)) { nat_cong(length_step(b), x.bit_length(), Succ(i), h) }
+    theorem bit_length_high(
+        k: ℕ, x: BitVec(k), b: Bool, i: ℕ,
+        h: x.bit_length() = Succ(i),
+    ): BCons(k, b, x).bit_length() = Succ(Succ(i)) {
+        nat_cong(length_step(b), x.bit_length(), Succ(i), h)
+    }
 
     theorem trailing_zeros_le(n: ℕ, x: BitVec(n)): x.trailing_zeros() <= n {
         match x {
@@ -107,36 +121,46 @@ namespace BitVec {
     theorem trailing_zeros_zero(n: ℕ): zero(n := n).trailing_zeros() = n {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => nat_cong(λ(i: ℕ) => Succ(i), zero(n := k).trailing_zeros(), k, ih)
+            k + 1 with (ih) => nat_cong(λ(i: ℕ) => Succ(i), zero(n := k).trailing_zeros(), k, ih),
         }
     }
 
     theorem bit_length_zero(n: ℕ): zero(n := n).bit_length() = 0 {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => bit_length_low(k, zero(n := k), false, ih)
+            k + 1 with (ih) => bit_length_low(k, zero(n := k), false, ih),
         }
     }
 
-    theorem leading_zeros_zero(n: ℕ): zero(n := n).leading_zeros() = n { nat_cong(leading_count(n), zero(n := n).bit_length(), 0, bit_length_zero(n)) }
+    theorem leading_zeros_zero(n: ℕ): zero(n := n).leading_zeros() = n {
+        nat_cong(leading_count(n), zero(n := n).bit_length(), 0, bit_length_zero(n))
+    }
 
     theorem count_ones_zero(n: ℕ): zero(n := n).count_ones() = 0 {
         match n {
             0 => Refl(),
-            k + 1 with (ih) => ih
+            k + 1 with (ih) => ih,
         }
     }
 }
 
 // Every count fits in a word of the same width, even for the empty word.
 namespace BitVec {
-    theorem count_fits(n, c: ℕ, h: c <= n): ofNat(c, n := n).toNat() = c { toNat_ofNat(n, c, le_trans(Succ(c), Succ(n), bv_limit(n), nat_lift_le(c, n, h), lt_two_pow(n))) }
+    theorem count_fits(n, c: ℕ, h: c <= n): ofNat(c, n := n).toNat() = c {
+        toNat_ofNat(n, c, le_trans(Succ(c), Succ(n), bv_limit(n), nat_lift_le(c, n, h), lt_two_pow(n)))
+    }
 
-    theorem ctz_toNat({ n: ℕ }, x: BitVec(n)): x.ctz().toNat() = x.trailing_zeros() { count_fits(n, x.trailing_zeros(), trailing_zeros_le(n, x)) }
+    theorem ctz_toNat({ n: ℕ }, x: BitVec(n)): x.ctz().toNat() = x.trailing_zeros() {
+        count_fits(n, x.trailing_zeros(), trailing_zeros_le(n, x))
+    }
 
-    theorem clz_toNat({ n: ℕ }, x: BitVec(n)): x.clz().toNat() = x.leading_zeros() { count_fits(n, x.leading_zeros(), leading_zeros_le(x)) }
+    theorem clz_toNat({ n: ℕ }, x: BitVec(n)): x.clz().toNat() = x.leading_zeros() {
+        count_fits(n, x.leading_zeros(), leading_zeros_le(x))
+    }
 
-    theorem popcount_toNat({ n: ℕ }, x: BitVec(n)): x.popcount().toNat() = x.count_ones() { count_fits(n, x.count_ones(), count_ones_le(n, x)) }
+    theorem popcount_toNat({ n: ℕ }, x: BitVec(n)): x.popcount().toNat() = x.count_ones() {
+        count_fits(n, x.count_ones(), count_ones_le(n, x))
+    }
 }
 
 // One unit of fuel reads one low digit, ignoring higher digits when
@@ -184,11 +208,17 @@ namespace BitVec {
         }
     }
 
-    theorem trailing_zeros_toNat(n: ℕ, x: BitVec(n)): x.trailing_zeros() = trailing_zeros_in(n, x.toNat()) { nchain(nflip(map_eq(λ(v: BitVec(n)) => v.trailing_zeros(), ofNat(x.toNat(), n := n), x, ofNat_toNat(x))), trailing_zeros_ofNat(n, x.toNat())) }
+    theorem trailing_zeros_toNat(n: ℕ, x: BitVec(n)): x.trailing_zeros() = trailing_zeros_in(n, x.toNat()) {
+        nchain(nflip(map_eq(λ(v: BitVec(n)) => v.trailing_zeros(), ofNat(x.toNat(), n := n), x, ofNat_toNat(x))), trailing_zeros_ofNat(n, x.toNat()))
+    }
 
-    theorem bit_length_toNat(n: ℕ, x: BitVec(n)): x.bit_length() = bit_length_in(n, x.toNat()) { nchain(nflip(map_eq(λ(v: BitVec(n)) => v.bit_length(), ofNat(x.toNat(), n := n), x, ofNat_toNat(x))), bit_length_ofNat(n, x.toNat())) }
+    theorem bit_length_toNat(n: ℕ, x: BitVec(n)): x.bit_length() = bit_length_in(n, x.toNat()) {
+        nchain(nflip(map_eq(λ(v: BitVec(n)) => v.bit_length(), ofNat(x.toNat(), n := n), x, ofNat_toNat(x))), bit_length_ofNat(n, x.toNat()))
+    }
 
-    theorem count_ones_toNat(n: ℕ, x: BitVec(n)): x.count_ones() = count_ones_in(n, x.toNat()) { nchain(nflip(map_eq(λ(v: BitVec(n)) => v.count_ones(), ofNat(x.toNat(), n := n), x, ofNat_toNat(x))), count_ones_ofNat(n, x.toNat())) }
+    theorem count_ones_toNat(n: ℕ, x: BitVec(n)): x.count_ones() = count_ones_in(n, x.toNat()) {
+        nchain(nflip(map_eq(λ(v: BitVec(n)) => v.count_ones(), ofNat(x.toNat(), n := n), x, ofNat_toNat(x))), count_ones_ofNat(n, x.toNat()))
+    }
 
     theorem count_ones_zero_extend(n, extra: ℕ, x: BitVec(n)): zero_extend(extra, x).count_ones() = x.count_ones() {
         match x {
@@ -204,20 +234,24 @@ namespace BitVec {
         }
     }
 
-    theorem popcount_zero_extend(n, extra: ℕ, x: BitVec(n)): zero_extend(extra, x).popcount().toNat() = x.popcount().toNat() { nchain(popcount_toNat(zero_extend(extra, x)), nchain(count_ones_zero_extend(n, extra, x), nflip(popcount_toNat(x)))) }
+    theorem popcount_zero_extend(n, extra: ℕ, x: BitVec(n)):
+        zero_extend(extra, x).popcount().toNat() = x.popcount().toNat()
+    {
+        nchain(popcount_toNat(zero_extend(extra, x)), nchain(count_ones_zero_extend(n, extra, x), nflip(popcount_toNat(x))))
+    }
 }
 
 theorem bit_length_in_zero(fuel: ℕ): bit_length_in(fuel, 0) = 0 {
     match fuel {
         0 => Refl(),
-        k + 1 with (ih) => nunder(length_step(false), ih)
+        k + 1 with (ih) => nunder(length_step(false), ih),
     }
 }
 
 theorem count_ones_in_zero(fuel: ℕ): count_ones_in(fuel, 0) = 0 {
     match fuel {
         0 => Refl(),
-        k + 1 with (ih) => ih
+        k + 1 with (ih) => ih,
     }
 }
 
@@ -225,25 +259,27 @@ theorem count_ones_in_zero(fuel: ℕ): count_ones_in(fuel, 0) = 0 {
 theorem trailing_full(b: Bool, t, k: ℕ): trailing_step(b, t) = Succ(k) → b = false {
     match b {
         true => λ h => false_elim(succ_ne_zero(k, nflip(h))),
-        false => λ h => Refl()
+        false => λ h => Refl(),
     }
 }
 
 theorem length_empty(t: ℕ, b: Bool): length_step(b, t) = 0 → t = 0 {
     match t {
         0 => λ h => Refl(),
-        k + 1 => λ h => false_elim(succ_ne_zero(Succ(k), h))
+        k + 1 => λ h => false_elim(succ_ne_zero(Succ(k), h)),
     }
 }
 
 theorem digit_empty(b: Bool): of_bit(b) = 0 → b = false {
     match b {
         true => λ h => false_elim(succ_ne_zero(0, h)),
-        false => λ h => Refl()
+        false => λ h => Refl(),
     }
 }
 
-theorem leading_full(n, len: ℕ, bound: len <= n, h: sub(n, len) = n): len = 0 { nchain(nflip(sub_sub_self(n, len, bound)), nchain(nunder(sub(n), h), sub_self(n))) }
+theorem leading_full(n, len: ℕ, bound: len <= n, h: sub(n, len) = n): len = 0 {
+    nchain(nflip(sub_sub_self(n, len, bound)), nchain(nunder(sub(n), h), sub_self(n)))
+}
 
 theorem ones_empty(a, b: ℕ, h: a + b = 0): a = 0 { by omega }
 
@@ -269,18 +305,25 @@ namespace BitVec {
         }
     }
 
-    theorem eq_zero_of_leading_zeros({ n: ℕ }, x: BitVec(n), h: x.leading_zeros() = n): x = zero(n := n) { eq_zero_of_bit_length(n, x, leading_full(n, x.bit_length(), bit_length_le(n, x), h)) }
+    theorem eq_zero_of_leading_zeros({ n: ℕ }, x: BitVec(n), h: x.leading_zeros() = n): x = zero(n := n) {
+        eq_zero_of_bit_length(n, x, leading_full(n, x.bit_length(), bit_length_le(n, x), h))
+    }
 
     theorem eq_zero_of_count_ones_zero(n: ℕ, x: BitVec(n)): x.count_ones() = 0 → x = zero(n := n) {
         match x {
             BNil => λ h => Refl(),
-            BCons(k, b, t) with (ih) => λ h => cong_args(BCons(k), digit_empty(b, ones_empty(of_bit(b), t.count_ones(), h)), ih(ones_empty(t.count_ones(), of_bit(b), nchain(add_comm(t.count_ones(), of_bit(b)), h)))),
+            BCons(k, b, t) with (ih) =>
+                λ h => cong_args(BCons(k), digit_empty(b, ones_empty(of_bit(b), t.count_ones(), h)), ih(ones_empty(t.count_ones(), of_bit(b), nchain(add_comm(t.count_ones(), of_bit(b)), h)))),
         }
     }
 
-    theorem trailing_zeros_lt_of_ne_zero(n: ℕ, x: BitVec(n), nz: x = zero(n := n) → Empty): x.trailing_zeros() < n { lt_of_le_of_ne(x.trailing_zeros(), n, trailing_zeros_le(n, x), λ h => nz(eq_zero_of_trailing_zeros(n, x, h))) }
+    theorem trailing_zeros_lt_of_ne_zero(n: ℕ, x: BitVec(n), nz: x = zero(n := n) → Empty): x.trailing_zeros() < n {
+        lt_of_le_of_ne(x.trailing_zeros(), n, trailing_zeros_le(n, x), λ h => nz(eq_zero_of_trailing_zeros(n, x, h)))
+    }
 
-    theorem bit_length_pos_of_ne_zero(n: ℕ, x: BitVec(n), nz: x = zero(n := n) → Empty): 0 < x.bit_length() { lt_of_le_of_ne(0, x.bit_length(), nonneg(x.bit_length()), λ h => nz(eq_zero_of_bit_length(n, x, nflip(h)))) }
+    theorem bit_length_pos_of_ne_zero(n: ℕ, x: BitVec(n), nz: x = zero(n := n) → Empty): 0 < x.bit_length() {
+        lt_of_le_of_ne(0, x.bit_length(), nonneg(x.bit_length()), λ h => nz(eq_zero_of_bit_length(n, x, nflip(h))))
+    }
 
     theorem bit_at_trailing_zeros(n: ℕ, x: BitVec(n)): x.trailing_zeros() < n → x.bit_at(x.trailing_zeros()) {
         match x {

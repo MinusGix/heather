@@ -14,10 +14,12 @@ import self::read;
 import self::native;
 
 namespace Native {
-    theorem small_joined(us, ps: List<Ty>): (v: Vals(us)) → (w: Vals(ps)) → small_all(us)(v) → small_all(ps)(w) → small_all(us ++ ps)(joined(us, ps)(v, w)) {
+    theorem small_joined(us, ps: List<Ty>):
+        (v: Vals(us)) → (w: Vals(ps)) → small_all(us)(v) → small_all(ps)(w) → small_all(us ++ ps)(joined(us, ps)(v, w))
+    {
         match us {
             [] => λ _ _ _ h => h,
-            [_, .._] with (ih) => λ v w g h => (g.fst, ih(v.snd, w, g.snd, h))
+            [_, .._] with (ih) => λ v w g h => (g.fst, ih(v.snd, w, g.snd, h)),
         }
     }
 
@@ -26,61 +28,90 @@ namespace Native {
     // any argument, such as 12 for a struct with a field `low: n < 10`. `tested` has a bit for
     // each parameter. The arguments after a failed one are plain values, since the types of the
     // function don't have to make sense any more.
-    fn Fails.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)) → List<Bool> → (Vals(ps) → Sort(u)) → Sort(u) {
+    fn Fails.[u](
+        { A: Sort },
+        { ps: List<Ty> },
+        { ways: Ways },
+        how: Passing(A, ps, ways),
+    ) → List<Bool> → (Vals(ps) → Sort(u)) → Sort(u) {
         match how {
             takes(T, us, put, _, ps, _, _) with (rest) => λ tested K => match tested {
                 [] => (x: T) → small_all(us)(put(x)) → rest(x)([], λ v => K(joined(us, ps)(put(x), v))),
                 [b, ..tested] => match b {
-                    true => ((u: Vals(us)) → ¬(∃ x: T, put(x) = u) → (v: Vals(ps)) → small_all(us ++ ps)(joined(us, ps)(u, v)) → K(joined(us, ps)(u, v))) × (x: T) → small_all(us)(put(x)) → rest(x)(tested, λ v => K(joined(us, ps)(put(x), v))),
-                    false => (x: T) → small_all(us)(put(x)) → rest(x)(tested, λ v => K(joined(us, ps)(put(x), v)))
-                }
+                    true =>
+                        ((u: Vals(us)) → ¬(∃ x: T, put(x) = u) → (v: Vals(ps)) → small_all(us ++ ps)(joined(us, ps)(u, v)) → K(joined(us, ps)(u, v))) × (x: T) → small_all(us)(put(x)) → rest(x)(tested, λ v => K(joined(us, ps)(put(x), v))),
+                    false => (x: T) → small_all(us)(put(x)) → rest(x)(tested, λ v => K(joined(us, ps)(put(x), v))),
+                },
             },
             knows(T, _, ps, _, _) with (rest) => λ tested K => match tested {
                 [] => (x: T) → rest(x)([], K),
                 [b, ..tested] => match b {
                     true => (¬T → (v: Vals(ps)) → small_all(ps)(v) → K(v)) × (x: T) → rest(x)(tested, K),
-                    false => (x: T) → rest(x)(tested, K)
-                }
+                    false => (x: T) → rest(x)(tested, K),
+                },
             },
-            gives(_, _, _) => λ _ _ => Unit.[u]
+            gives(_, _, _) => λ _ _ => Unit.[u],
         }
     }
 
     // Nothing is claimed if nothing is tested.
-    theorem fails_never.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)): (K: Vals(ps) → Sort(u)) → Fails(how)([], K) {
+    theorem fails_never.[u](
+        { A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways),
+    ): (K: Vals(ps) → Sort(u)) → Fails(how)([], K) {
         match how {
             takes(T, us, put, B, ps, ways, _) with (rest) => λ K x _ => rest(x)(λ v => K(joined(us, ps)(put(x), v))),
             knows(T, B, ps, ways, _) with (rest) => λ K x => rest(x)(K),
-            gives(R, ways, out) => λ _ => ()
+            gives(R, ways, out) => λ _ => (),
         }
     }
 
-    theorem fails_each.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)): (tested: List<Bool>) → (K: Vals(ps) → Sort(u)) → (L: Vals(ps) → Sort(w)) → ((v: Vals(ps)) → small_all(ps)(v) → K(v) → L(v)) → Fails(how)(tested, K) → Fails(how)(tested, L) {
+    theorem fails_each.[u, w]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        (tested: List<Bool>)
+            → (K: Vals(ps) → Sort(u))
+            → (L: Vals(ps) → Sort(w))
+            → ((v: Vals(ps)) → small_all(ps)(v) → K(v) → L(v))
+            → Fails(how)(tested, K)
+            → Fails(how)(tested, L)
+    {
         match how {
             takes(T, us, put, B, ps, ways, _) with (rest) => λ tested K L each => match tested {
-                [] => λ h x small => rest(x)([], λ v => K(joined(us, ps)(put(x), v)), λ v => L(joined(us, ps)(put(x), v)), λ v more => each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small)),
+                [] =>
+                    λ h x small => rest(x)([], λ v => K(joined(us, ps)(put(x), v)), λ v => L(joined(us, ps)(put(x), v)), λ v more => each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small)),
                 [b, ..tested] => match b {
-                    true => λ h => (λ u no v small => each(joined(us, ps)(u, v), small, h.fst(u, no, v, small)), λ x small => rest(x)(tested, λ v => K(joined(us, ps)(put(x), v)), λ v => L(joined(us, ps)(put(x), v)), λ v more => each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h.snd(x, small))),
-                    false => λ h x small => rest(x)(tested, λ v => K(joined(us, ps)(put(x), v)), λ v => L(joined(us, ps)(put(x), v)), λ v more => each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small))
-                }
+                    true =>
+                        λ h => (λ u no v small => each(joined(us, ps)(u, v), small, h.fst(u, no, v, small)), λ x small => rest(x)(tested, λ v => K(joined(us, ps)(put(x), v)), λ v => L(joined(us, ps)(put(x), v)), λ v more => each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h.snd(x, small))),
+                    false =>
+                        λ h x small => rest(x)(tested, λ v => K(joined(us, ps)(put(x), v)), λ v => L(joined(us, ps)(put(x), v)), λ v more => each(joined(us, ps)(put(x), v), small_joined(us, ps, put(x), v, small, more)), h(x, small)),
+                },
             },
             knows(T, B, ps, ways, _) with (rest) => λ tested K L each => match tested {
                 [] => λ h x => rest(x)([], K, L, each, h(x)),
                 [b, ..tested] => match b {
-                    true => λ h => (λ no v small => each(v, small, h.fst(no, v, small)), λ x => rest(x)(tested, K, L, each, h.snd(x))),
-                    false => λ h x => rest(x)(tested, K, L, each, h(x))
-                }
+                    true =>
+                        λ h => (λ no v small => each(v, small, h.fst(no, v, small)), λ x => rest(x)(tested, K, L, each, h.snd(x))),
+                    false => λ h x => rest(x)(tested, K, L, each, h(x)),
+                },
             },
-            gives(R, ways, out) => λ _ _ _ _ _ => ()
+            gives(R, ways, out) => λ _ _ _ _ _ => (),
         }
     }
 
     // What holds of all calls, for a claim that follows from two others.
-    theorem implements_two.[u, w, z]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)): (f: A) → (K: Vals(ps) → Left(ways) → Sort(u)) → (L: Vals(ps) → Left(ways) → Sort(w)) → (M: Vals(ps) → Left(ways) → Sort(z)) → ((v: Vals(ps)) → (r: Left(ways)) → small_all(ps)(v) → K(v, r) → L(v, r) → M(v, r)) → Implements(how)(f, K) → Implements(how)(f, L) → Implements(how)(f, M) {
+    theorem implements_two.[u, w, z]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)):
+        (f: A)
+            → (K: Vals(ps) → Left(ways) → Sort(u))
+            → (L: Vals(ps) → Left(ways) → Sort(w))
+            → (M: Vals(ps) → Left(ways) → Sort(z))
+            → ((v: Vals(ps)) → (r: Left(ways)) → small_all(ps)(v) → K(v, r) → L(v, r) → M(v, r))
+            → Implements(how)(f, K)
+            → Implements(how)(f, L)
+            → Implements(how)(f, M)
+    {
         match how {
-            takes(T, us, put, B, ps, ways, _) with (rest) => λ f K L M each g h x small => rest(x)(f(x), λ v r => K(joined(us, ps)(put(x), v), r), λ v r => L(joined(us, ps)(put(x), v), r), λ v r => M(joined(us, ps)(put(x), v), r), λ v r more => each(joined(us, ps)(put(x), v), r, small_joined(us, ps, put(x), v, small, more)), g(x, small), h(x, small)),
+            takes(T, us, put, B, ps, ways, _) with (rest) =>
+                λ f K L M each g h x small => rest(x)(f(x), λ v r => K(joined(us, ps)(put(x), v), r), λ v r => L(joined(us, ps)(put(x), v), r), λ v r => M(joined(us, ps)(put(x), v), r), λ v r more => each(joined(us, ps)(put(x), v), r, small_joined(us, ps, put(x), v, small, more)), g(x, small), h(x, small)),
             knows(T, B, ps, ways, _) with (rest) => λ f K L M each g h x => rest(x)(f(x), K, L, M, each, g(x), h(x)),
-            gives(R, ways, out) => λ f K L M each g h => each((), out(f), (), g, h)
+            gives(R, ways, out) => λ f K L M each g h => each((), out(f), (), g, h),
         }
     }
 
@@ -93,15 +124,16 @@ namespace Native {
                 [] => (x: T) → small_all(us)(put(x)) → rest(x)([]),
                 [b, ..open] => match b {
                     true => ((v: Vals(us)) → ∃ x: T, put(x) = v) × (x: T) → small_all(us)(put(x)) → rest(x)(open),
-                    false => (x: T) → small_all(us)(put(x)) → rest(x)(open)
-                }
+                    false => (x: T) → small_all(us)(put(x)) → rest(x)(open),
+                },
             },
             knows(T, _, _, _, _) with (rest) => λ open => (x: T) → rest(x)(open),
-            gives(_, _, _) => λ _ => Unit
+            gives(_, _, _) => λ _ => Unit,
         }
     }
 
     // ## The guard
+
     // A routine that takes what `f` takes, and answers yes or no.
     fn guard_of(name: ℕ, f: Routine) → Routine { Routine::mk(name, f.params, [[Ty::bit]]) }
 
@@ -120,7 +152,7 @@ namespace Native {
         yes: Implements(n.how)(f, λ v _ => asks(v)),
         no: Fails(n.how)(tested, λ v => asks(v) == false),
         open: List<Bool>,
-        any: Open(n.how)(open)
+        any: Open(n.how)(open),
     }
 
     // How `read` puts the answers of several tests together. They are all yes if the whole
@@ -134,7 +166,7 @@ namespace Native {
     theorem not_yes(a: Bool, never: a = true → Empty): a = false {
         match a {
             true => ElimEmpty(λ _ => true = false, never(Refl())),
-            false => Refl()
+            false => Refl(),
         }
     }
 }

@@ -55,7 +55,9 @@ struct BacktrackUnionFind<R> {
     saved: List<UfImage<R>>,
 }
 
-fn buf_new<R>(n: ℕ) → BacktrackUnionFind<R> { BacktrackUnionFind::mk(UfImage::mk(uf_new(n), count_from(0, n).map(λ(x: ℕ) => UfLeaf<R>(x))), []) }
+fn buf_new<R>(n: ℕ) → BacktrackUnionFind<R> {
+    BacktrackUnionFind::mk(UfImage::mk(uf_new(n), count_from(0, n).map(λ(x: ℕ) => UfLeaf<R>(x))), [])
+}
 
 // One more element, which is alone. Its number is the size from before.
 fn UfImage::push<R>(v: UfImage<R>) → UfImage<R> { UfImage::mk(uf_push(v.forest).fst, v.trees ++ [UfLeaf(v.forest.n)]) }
@@ -90,7 +92,9 @@ fn buf_union<R>(u: BacktrackUnionFind<R>, a, b: ℕ, reason: R) → BacktrackUni
     }
 }
 
-fn buf_checkpoint<R>(u: BacktrackUnionFind<R>) → BacktrackUnionFind<R> { BacktrackUnionFind::mk(u.current, [u.current, ..u.saved]) }
+fn buf_checkpoint<R>(u: BacktrackUnionFind<R>) → BacktrackUnionFind<R> {
+    BacktrackUnionFind::mk(u.current, [u.current, ..u.saved])
+}
 
 fn buf_rollback<R>(u: BacktrackUnionFind<R>) → BacktrackUnionFind<R> {
     match u.saved {
@@ -153,7 +157,11 @@ theorem buf_rollback_saved<R>(u, v: BacktrackUnionFind<R>, h: v.saved = [u.curre
     }
 }
 
-theorem buf_undo<R>(u: BacktrackUnionFind<R>, links: List<UfEdge<R>>): buf_rollback(buf_unions(buf_checkpoint(u), links)) = u { buf_rollback_saved(u, _, buf_saved_unions(buf_checkpoint(u), links)) }
+theorem buf_undo<R>(u: BacktrackUnionFind<R>, links: List<UfEdge<R>>):
+    buf_rollback(buf_unions(buf_checkpoint(u), links)) = u
+{
+    buf_rollback_saved(u, _, buf_saved_unions(buf_checkpoint(u), links))
+}
 
 theorem buf_restore<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_checkpoint(u)) = u { Refl() }
 
@@ -161,4 +169,8 @@ theorem buf_restore_push<R>(u: BacktrackUnionFind<R>): buf_rollback(buf_push(buf
 
 theorem buf_commit_push<R>(u: BacktrackUnionFind<R>): buf_commit(buf_push(buf_checkpoint(u))) = buf_push(u) { Refl() }
 
-theorem buf_bridge_reverse<R>(r: R): uf_path(UfBridge(UfLeaf<R>(0), UfEdge::mk(0, 1, r), UfLeaf<R>(1)), 1, 0, []) = [UfStep::mk(UfEdge::mk(0, 1, r), false)] { Refl() }
+theorem buf_bridge_reverse<R>(r: R):
+    uf_path(UfBridge(UfLeaf<R>(0), UfEdge::mk(0, 1, r), UfLeaf<R>(1)), 1, 0, []) = [UfStep::mk(UfEdge::mk(0, 1, r), false)]
+{
+    Refl()
+}

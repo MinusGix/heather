@@ -20,5 +20,5 @@ inductive Part<A> {
     text(words: String),
     number(n: ℕ),
     entry(xs: List<A>, i: ℕ),
-    term(x: A)
+    term(x: A),
 }

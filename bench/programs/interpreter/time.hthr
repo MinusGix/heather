@@ -12,4 +12,8 @@ import std::word;
 
 fn interpreter::native → native::native::Native(interpreter) { by read }
 
-theorem interpreter_time: interpreter::native.time_le(Native::operations, λ code registers n steps _ _ => 32 * steps.toNat() + 3) { interpreter::native.time_counted(Refl()) }
+theorem interpreter_time:
+    interpreter::native.time_le(Native::operations, λ code registers n steps _ _ => 32 * steps.toNat() + 3)
+{
+    interpreter::native.time_counted(Refl())
+}

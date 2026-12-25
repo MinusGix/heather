@@ -9,7 +9,7 @@ import std::tactic::ground;
 struct LetterTest {
     mask: u8,
     shift: u8,
-    limit: u8
+    limit: u8,
 }
 
 namespace LetterTest {
@@ -25,9 +25,9 @@ namespace LetterTest {
     fn covers(t: LetterTest, f: ℕ → Bool) → Bool { (256).range().all(λ b => ! f(b) || t.holds(BitVec::ofNat(b))) }
 
     theorem covers_holds({ t: LetterTest }, { f: ℕ → Bool }, all: t.covers(f), x: u8, is: f(x.toNat())): t.holds(x) {
-        have here := (List::all_iff.mp(all))(x.toNat(), (List::mem_range(256, x.toNat())).mpr(x.toNat_lt_pow));
+        have here := (List::all_iff.mp(all))(x.toNat(), List::mem_range(256, x.toNat()).mpr(x.toNat_lt_pow));
         rw(is) in here;
-        (cong_fn(t.holds(), BitVec::ofNat_toNat(x))).symm.trans(here)
+        cong_fn(t.holds(), BitVec::ofNat_toNat(x)).symm.trans(here)
     }
 }
 
@@ -35,22 +35,48 @@ namespace LetterTest {
 struct Marks {
     one: LetterTest,
     two: LetterTest,
-    gap: u64
+    gap: u64,
 }
 
 namespace Marks {
     // The next place where both hold, or one of the last 64.
-    fn next(m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 { LetterPairs::next(xs, n, m.one.holds(), m.two.holds(), m.gap, from, fits) }
+    fn next(m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 {
+        LetterPairs::next(xs, n, m.one.holds(), m.two.holds(), m.gap, from, fits)
+    }
 
-    fn Shows(m: Marks, xs: List<u8>, i: ℕ) → Type { LetterPairs::Shows(xs, m.one.holds(), m.two.holds(), m.gap.toNat(), i) }
+    fn Shows(m: Marks, xs: List<u8>, i: ℕ) → Type {
+        LetterPairs::Shows(xs, m.one.holds(), m.two.holds(), m.gap.toNat(), i)
+    }
 
-    theorem next_after(m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()): from.toNat() <= (m.next(xs, n, from, fits)).toNat() { LetterPairs::next_after(xs, n, _, _, _, from, fits) }
+    theorem next_after(
+        m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(),
+    ): from.toNat() <= m.next(xs, n, from, fits).toNat() {
+        LetterPairs::next_after(xs, n, _, _, _, from, fits)
+    }
 
-    theorem next_stays(m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), k: ℕ, on: from.toNat() <= k, shows: m.Shows(xs, k)): (m.next(xs, n, from, fits)).toNat() <= k { LetterPairs::next_stays(xs, n, _, _, _, from, fits, k, on, shows) }
+    theorem next_stays(
+        m: Marks, xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len(), k: ℕ,
+        on: from.toNat() <= k,
+        shows: m.Shows(xs, k),
+    ): m.next(xs, n, from, fits).toNat() <= k {
+        LetterPairs::next_stays(xs, n, _, _, _, from, fits, k, on, shows)
+    }
 }
 
-theorem digits: (LetterTest::between(0xff, 48, 57)).covers(λ b => 48 <= b && b <= 57) = true ∧ (LetterTest::between(0xff, 48, 57)).holds(58) = false ∧ (LetterTest::between(0xff, 48, 57)).holds(47) = false { ⟨Refl(), Refl(), Refl()⟩ }
+theorem digits:
+    LetterTest::between(0xff, 48, 57).covers(λ b => 48 <= b && b <= 57) = true
+        ∧ LetterTest::between(0xff, 48, 57).holds(58) = false
+        ∧ LetterTest::between(0xff, 48, 57).holds(47) = false
+{
+    ⟨Refl(), Refl(), Refl()⟩
+}
 
-theorem any_case: (LetterTest::between(0xdf, 67, 67)).holds(67) = true ∧ (LetterTest::between(0xdf, 67, 67)).holds(99) = true ∧ (LetterTest::between(0xdf, 67, 67)).holds(68) = false { ⟨Refl(), Refl(), Refl()⟩ }
+theorem any_case:
+    LetterTest::between(0xdf, 67, 67).holds(67) = true
+        ∧ LetterTest::between(0xdf, 67, 67).holds(99) = true
+        ∧ LetterTest::between(0xdf, 67, 67).holds(68) = false
+{
+    ⟨Refl(), Refl(), Refl()⟩
+}
 
-theorem everything: (LetterTest::between(0xff, 0, 255)).covers(λ _ => true) = true { Refl() }
+theorem everything: LetterTest::between(0xff, 0, 255).covers(λ _ => true) = true { Refl() }

@@ -47,36 +47,54 @@ namespace Privileged {
     // WRMSRNS
     fn privilegedForms(x: Privileged) → List<Form> {
         match x {
-            sysret(sz) => Form::op(0x0F07, [When::only64], [Field::opSize32or64(sz)]) ++ Form::onlyIf(beq(sz, Size32Up::b32), Form::op(0x0F07, [When::amd, When::not64], [])),
+            sysret(sz) =>
+                Form::op(0x0F07, [When::only64], [Field::opSize32or64(sz)]) ++ Form::onlyIf(beq(sz, Size32Up::b32), Form::op(0x0F07, [When::amd, When::not64], [])),
             sysexit(sz) => Form::op(0x0F35, [When::has(Feature::sep)], [Field::opSize32or64(sz)]),
-            erets => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::modrm(0xCA), When::has(Feature::fred)], []),
-            eretu => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xCA), When::has(Feature::fred)], []),
+            erets =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::modrm(0xCA), When::has(Feature::fred)], []),
+            eretu =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xCA), When::has(Feature::fred)], []),
             swapgs => Form::op(0x0F01, [When::only64, When::modrm(0xF8)], []),
-            clac => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xCA), When::has(Feature::smap)], []),
-            stac => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xCB), When::has(Feature::smap)], []),
+            clac =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xCA), When::has(Feature::smap)], []),
+            stac =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xCB), When::has(Feature::smap)], []),
             hlt => Form::op(0xF4, [], []),
-            movToCr(cr, src) => Form::op(0x0F22, [], [SystemField::controlReg(cr), Field::rmGpr(src)]) ++ Form::op(0x0F22, [], [SystemField::lockedControlReg(cr), Field::rmGpr(src)]),
-            movFromCr(dst, cr) => Form::op(0x0F20, [], [Field::rmGpr(dst), SystemField::controlReg(cr)]) ++ Form::op(0x0F20, [], [Field::rmGpr(dst), SystemField::lockedControlReg(cr)]),
+            movToCr(cr, src) =>
+                Form::op(0x0F22, [], [SystemField::controlReg(cr), Field::rmGpr(src)]) ++ Form::op(0x0F22, [], [SystemField::lockedControlReg(cr), Field::rmGpr(src)]),
+            movFromCr(dst, cr) =>
+                Form::op(0x0F20, [], [Field::rmGpr(dst), SystemField::controlReg(cr)]) ++ Form::op(0x0F20, [], [Field::rmGpr(dst), SystemField::lockedControlReg(cr)]),
             movToDr(dr, src) => Form::op(0x0F23, [], [SystemField::debugReg(dr), Field::rmGpr(src)]),
             movFromDr(dst, dr) => Form::op(0x0F21, [], [Field::rmGpr(dst), SystemField::debugReg(dr)]),
             lmsw(src) => Form::op(0x0F01, [When::digit(6)], [Field::rm(src)]),
             clts => Form::op(0x0F06, [], []),
             rdmsr => Form::op(0x0F32, [], []),
             wrmsr => Form::op(0x0F30, [], []),
-            wrmsrns => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC6), When::has(Feature::wrmsrns)], []),
-            rdmsrlist => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::modrm(0xC6), When::has(Feature::msrlist)], []),
-            wrmsrlist => Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xC6), When::has(Feature::msrlist)], []),
-            rdmsrImm(dst, index) => Form::vectorIf([When::register, When::digit(0), When::only64], MandatoryPrefix::pF2, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], [Field::rmGpr(dst), Field::unsigned(index)]),
-            wrmsrnsImm(index, src) => Form::vectorIf([When::register, When::digit(0), When::only64], MandatoryPrefix::pF3, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], [Field::rmGpr(src), Field::unsigned(index)]),
-            lgdt(sz, src) => Form::op(0x0F01, [When::memory, When::digit(2)], [Field::tableOpSize(sz), Field::mem(src)]),
-            lidt(sz, src) => Form::op(0x0F01, [When::memory, When::digit(3)], [Field::tableOpSize(sz), Field::mem(src)]),
+            wrmsrns =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xC6), When::has(Feature::wrmsrns)], []),
+            rdmsrlist =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::modrm(0xC6), When::has(Feature::msrlist)], []),
+            wrmsrlist =>
+                Form::op(0x0F01, [When::only64, When::mandatory(MandatoryPrefix::pF3), When::modrm(0xC6), When::has(Feature::msrlist)], []),
+            rdmsrImm(dst, index) =>
+                Form::vectorIf([When::register, When::digit(0), When::only64], MandatoryPrefix::pF2, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], [Field::rmGpr(dst), Field::unsigned(index)]),
+            wrmsrnsImm(index, src) =>
+                Form::vectorIf([When::register, When::digit(0), When::only64], MandatoryPrefix::pF3, 0x07F6, [Line::vexOrApx([Feature::msrImm], WBit::wig)], [Field::rmGpr(src), Field::unsigned(index)]),
+            lgdt(sz, src) =>
+                Form::op(0x0F01, [When::memory, When::digit(2)], [Field::tableOpSize(sz), Field::mem(src)]),
+            lidt(sz, src) =>
+                Form::op(0x0F01, [When::memory, When::digit(3)], [Field::tableOpSize(sz), Field::mem(src)]),
             lldt(selector) => Form::op(0x0F00, [When::digit(2)], [Field::rm(selector)]),
             ltr(selector) => Form::op(0x0F00, [When::digit(3)], [Field::rm(selector)]),
-            lkgs(selector) => Form::op(0x0F00, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::digit(6), When::has(Feature::lkgs)], [Field::rm(selector)]),
+            lkgs(selector) =>
+                Form::op(0x0F00, [When::only64, When::mandatory(MandatoryPrefix::pF2), When::digit(6), When::has(Feature::lkgs)], [Field::rm(selector)]),
             invlpg(target) => Form::op(0x0F01, [When::memory, When::digit(7)], [Field::mem(target)]),
-            invlpga(asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDF), When::has(Feature::svm)], [Field::addressSize(asz)]),
-            invlpgb(asz) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xFE), When::has(Feature::invlpgb)], [Field::addressSize(asz)]),
-            tlbsync => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xFF), When::has(Feature::invlpgb)], []),
+            invlpga(asz) =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xDF), When::has(Feature::svm)], [Field::addressSize(asz)]),
+            invlpgb(asz) =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xFE), When::has(Feature::invlpgb)], [Field::addressSize(asz)]),
+            tlbsync =>
+                Form::op(0x0F01, [When::mandatory(MandatoryPrefix::np), When::modrm(0xFF), When::has(Feature::invlpgb)], []),
             invpcid(kind, descriptor) => {
                 let parts: List<Operands> := [Field::regGpr(kind), Field::mem(descriptor)];
                 Form::op(0x0F3882, [When::mandatory(MandatoryPrefix::p66), When::memory, When::has(Feature::invpcid)], parts) ++ Form::map4(0x04F2, [When::mandatory(MandatoryPrefix::pF3), When::memory, When::has(Feature::invpcid)], parts)
@@ -85,7 +103,8 @@ namespace Privileged {
             wbinvd => Form::op(0x0F09, [], []),
             wbnoinvd => Form::op(0x0F09, [When::mandatory(MandatoryPrefix::pF3), When::has(Feature::wbnoinvd)], []),
             repneWbinvd => Form::op(0x0F09, [When::mandatory(MandatoryPrefix::pF2), When::has(Feature::wbnoinvd)], []),
-            hreset => Form::op(0x0F3AF0, [When::mandatory(MandatoryPrefix::pF3), When::has(Feature::hreset)], [Field::inReg(RegField::plain(0)), Field::anyRegister, Field::imm8(bv(0, 8))])
+            hreset =>
+                Form::op(0x0F3AF0, [When::mandatory(MandatoryPrefix::pF3), When::has(Feature::hreset)], [Field::inReg(RegField::plain(0)), Field::anyRegister, Field::imm8(bv(0, 8))]),
         }
     }
 }

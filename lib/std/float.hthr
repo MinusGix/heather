@@ -30,7 +30,7 @@ fn e2m1_value(x: Float(e2m1()), q: Rat) → Bool {
     match x {
         FFin(f) => same_bool(fval(e2m1(), f), q),
         Inf(_, _) => false,
-        NaN(_) => false
+        NaN(_) => false,
     }
 }
 
@@ -40,8 +40,16 @@ theorem e2m1_half_step_away(): e2m1_value(round_h(e2m1(), NearestAway, 1, false)
 
 theorem e2m1_normal_tie(): e2m1_value(round_h(e2m1(), NearestEven, 3, false), rone()) { Refl() }
 
-theorem e2m1_negative_zero(): float_neg(e2m1(), round_exact(e2m1(), NearestEven, dzero(), true)) = FFin(fzero(e2m1(), false)) { Refl() }
+theorem e2m1_negative_zero():
+    float_neg(e2m1(), round_exact(e2m1(), NearestEven, dzero(), true)) = FFin(fzero(e2m1(), false))
+{
+    Refl()
+}
 
-theorem e2m1_sum(): e2m1_value(fadd(e2m1(), min_subnormal(e2m1()), min_subnormal(e2m1()), NearestEven), rone()) { Refl() }
+theorem e2m1_sum(): e2m1_value(fadd(e2m1(), min_subnormal(e2m1()), min_subnormal(e2m1()), NearestEven), rone()) {
+    Refl()
+}
 
-theorem dyadic_negative_floor(): same_bool(drat(dfloor_rat(Rat::mk(NegSucc(0), 2), 2)), Rat::mk(NegSucc(0), 1)) { Refl() }
+theorem dyadic_negative_floor(): same_bool(drat(dfloor_rat(Rat::mk(NegSucc(0), 2), 2)), Rat::mk(NegSucc(0), 1)) {
+    Refl()
+}

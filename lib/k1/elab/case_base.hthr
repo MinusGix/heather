@@ -4,7 +4,8 @@ import self::terms;
 // Non-variable scrutinees use a constant motive.
 fn abstract_local(t, x: Expr) → Expr {
     match x {
-        Var(k) => walk(t, λ(l: LevelExpr) => l, λ(d: ℕ, i: ℕ) => choose(same(i, plus(k, d)), Var(d), shift_var(1, d, i)), 0),
+        Var(k) =>
+            walk(t, λ(l: LevelExpr) => l, λ(d: ℕ, i: ℕ) => choose(same(i, plus(k, d)), Var(d), shift_var(1, d, i)), 0),
         _ => shift(t, 1, 0),
     }
 }
@@ -39,7 +40,7 @@ fn case_generalizing(s: LocalScope, x, ns: STerm) → Option<List<List<ℕ>>> {
             let ordered := case_order(s.locals, requested, []);
             let valid := match x {
                 SName(n) => name_index(ordered, n).is_none(),
-                _ => true
+                _ => true,
             };
             match both(valid, same(ordered.len(), requested.len())) {
                 true => Some(ordered),
@@ -53,7 +54,7 @@ fn case_generalizing(s: LocalScope, x, ns: STerm) → Option<List<List<ℕ>>> {
 // are retained for application after the major premise.
 struct CaseGoal {
     target: Expr,
-    actuals: Ctx
+    actuals: Ctx,
 }
 
 fn generalize_goal(s: LocalScope, names: List<List<ℕ>>, t: Expr) → Option<CaseGoal> {
@@ -63,7 +64,8 @@ fn generalize_goal(s: LocalScope, names: List<List<ℕ>>, t: Expr) → Option<Ca
             None => None,
             Some(i) => match ctx_lookup(s.ctx, i) {
                 Err(_) => None,
-                Ok(a) => rest.map(λ(g: CaseGoal) => CaseGoal::mk(Pi(a, abstract_local(g.target, Var(i))), CBind(Var(i), g.actuals))),
+                Ok(a) =>
+                    rest.map(λ(g: CaseGoal) => CaseGoal::mk(Pi(a, abstract_local(g.target, Var(i))), CBind(Var(i), g.actuals))),
             },
         },
     }
@@ -79,7 +81,7 @@ fn specialize_goal(g: CaseGoal, f: Expr) → Expr {
 
 struct CasePattern {
     head: List<ℕ>,
-    fields: List<List<ℕ>>
+    fields: List<List<ℕ>>,
 }
 
 fn case_pattern(p: STerm, acc: List<List<ℕ>>) → Option<CasePattern> {
@@ -97,7 +99,7 @@ fn case_pattern(p: STerm, acc: List<List<ℕ>>) → Option<CasePattern> {
 struct CaseArm {
     names: List<List<ℕ>>,
     body: STerm,
-    others: STerm
+    others: STerm,
 }
 
 fn case_fields(p: CasePattern, ih: STerm, fields, count: ℕ, nat_step: Bool) → Option<List<List<ℕ>>> {
@@ -127,21 +129,23 @@ fn take_case(arms: STerm, accepts_name: List<ℕ> → Bool, fields, count: ℕ, 
         SArm(p, body, rest) with (_, _, later) => {
             let pat := match p {
                 SWith(q, _) => q,
-                _ => p
+                _ => p,
             };
             let ih := match p {
                 SWith(_, ns) => ns,
-                _ => SEnd
+                _ => SEnd,
             };
             match case_pattern(pat, []) {
                 None => None,
                 Some(q) => match textEq(q.head, [95]) {
                     true => match SArm(p, body, rest) {
-                        SArm(SName(_), _, SEnd) => Some(CaseArm::mk(List::replicate(count, Nil<ℕ>), body, SArm(p, body, rest))),
+                        SArm(SName(_), _, SEnd) =>
+                            Some(CaseArm::mk(List::replicate(count, Nil<ℕ>), body, SArm(p, body, rest))),
                         _ => None,
                     },
                     false => match accepts_name(q.head) {
-                        true => case_fields(q, ih, fields, count, nat_step).map(λ(names: List<List<ℕ>>) => CaseArm::mk(names, body, rest)),
+                        true =>
+                            case_fields(q, ih, fields, count, nat_step).map(λ(names: List<List<ℕ>>) => CaseArm::mk(names, body, rest)),
                         false => later.map(λ(a: CaseArm) => a with { others = SArm(p, body, a.others) }),
                     },
                 },
@@ -155,7 +159,7 @@ fn cases_done(arms: STerm) → Bool {
     match arms {
         SEnd => true,
         SArm(SName(n), _, SEnd) => textEq(n, [95]),
-        _ => false
+        _ => false,
     }
 }
 
@@ -165,7 +169,7 @@ fn cases_done(arms: STerm) → Bool {
 fn case_beta(t: Expr) → Expr {
     match t {
         App(Lam(_, b), x) => subst(b, x),
-        _ => t
+        _ => t,
     }
 }
 
@@ -188,7 +192,8 @@ fn nat_cases(s: LocalScope, major, motive: Expr, arms: STerm, gens: List<List<�
                 false => None,
                 true => match case_body(s, gens, App(motive, EZero), base.body, go) {
                     None => None,
-                    Some(b) => case_body(s, step.names ++ gens, step_type(motive), step.body, go).map(λ(r: Expr) => ElimNat(motive, b, r, major)),
+                    Some(b) =>
+                        case_body(s, step.names ++ gens, step_type(motive), step.body, go).map(λ(r: Expr) => ElimNat(motive, b, r, major)),
                 },
             },
         },
@@ -198,7 +203,7 @@ fn nat_cases(s: LocalScope, major, motive: Expr, arms: STerm, gens: List<List<�
 fn minor_size(t: Expr) → ℕ {
     match t {
         Pi(_, _) with (_, rest) => Succ(rest),
-        _ => 0
+        _ => 0,
     }
 }
 

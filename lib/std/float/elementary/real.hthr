@@ -9,12 +9,14 @@ fn sin_box(q: Rat, p: ℕ) → DyadicInterval { series_enclose_auto(sin_series(q
 
 fn cos_box(q: Rat, p: ℕ) → DyadicInterval { series_enclose_auto(cos_series(q), p) }
 
-fn exp_enclose(x: CReal, n, p: ℕ) → DyadicInterval { interval_span(exp_box(rsub(x.at(n), inv_pow2(n)), p), exp_box(radd(x.at(n), inv_pow2(n)), p)) }
+fn exp_enclose(x: CReal, n, p: ℕ) → DyadicInterval {
+    interval_span(exp_box(rsub(x.at(n), inv_pow2(n)), p), exp_box(radd(x.at(n), inv_pow2(n)), p))
+}
 
 fn interval_pad(I: DyadicInterval, w: Dyadic) → DyadicInterval {
     match I {
         Bnd(lo, hi) => Bnd(dsub(lo, w), dadd(hi, w)),
-        Whole => Whole
+        Whole => Whole,
     }
 }
 
@@ -28,10 +30,12 @@ fn real_scaled(x: CReal, e: ℕ) → CReal { cmul(x, ofRat(inv_pow2(e))) }
 
 struct TrigBox {
     s: DyadicInterval,
-    c: DyadicInterval
+    c: DyadicInterval,
 }
 
-fn trig_double(b: TrigBox, p: ℕ) → TrigBox { TrigBox::mk(interval_add(interval_mul(b.s, b.c, p), interval_mul(b.c, b.s, p), p), interval_sub(interval_mul(b.c, b.c, p), interval_mul(b.s, b.s, p), p)) }
+fn trig_double(b: TrigBox, p: ℕ) → TrigBox {
+    TrigBox::mk(interval_add(interval_mul(b.s, b.c, p), interval_mul(b.c, b.s, p), p), interval_sub(interval_mul(b.c, b.c, p), interval_mul(b.s, b.s, p), p))
+}
 
 fn trig_reduced(x: CReal, e, m, n, p: ℕ) → TrigBox {
     match m generalizing (e) {
@@ -47,45 +51,77 @@ fn trig_at(x: CReal, n, p: ℕ) → TrigBox {
     trig_reduced(x, 0, k, n + (k + k) + 16, p + (k + k))
 }
 
-theorem interval_span_has(I, J: DyadicInterval, x, y, z: CReal, h: cLe(x, y), g: cLe(y, z)): interval_has_real(I, x) → interval_has_real(J, z) → interval_has_real(interval_span(I, J), y) {
+theorem interval_span_has(I, J: DyadicInterval, x, y, z: CReal, h: cLe(x, y), g: cLe(y, z)):
+    interval_has_real(I, x) → interval_has_real(J, z) → interval_has_real(interval_span(I, J), y)
+{
     match I {
         Whole => λ(p: Unit, q: interval_has_real(J, z)) => Triv,
         Bnd(a, b) => match J {
             Whole => λ(p: interval_has_real(Bnd(a, b), x), q: Unit) => Triv,
-            Bnd(c, d) => λ(p: interval_has_real(Bnd(a, b), x), q: interval_has_real(Bnd(c, d), z)) => ⟨cle_trans(ofRat(drat(a)), x, y, p.left, h), cle_trans(y, z, ofRat(drat(d)), g, q.right)⟩,
+            Bnd(c, d) =>
+                λ(p: interval_has_real(Bnd(a, b), x), q: interval_has_real(Bnd(c, d), z)) => ⟨cle_trans(ofRat(drat(a)), x, y, p.left, h), cle_trans(y, z, ofRat(drat(d)), g, q.right)⟩,
         },
     }
 }
 
-theorem shifted_lower(a, w: Dyadic, x: CReal, h: cLe(ofRat(drat(a)), x)): cLe(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w)))) {
+theorem shifted_lower(a, w: Dyadic, x: CReal, h: cLe(ofRat(drat(a)), x)):
+    cLe(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))))
+{
     let u := ofRat(drat(a));
     let v := ofRat(drat(w));
     let b := drat(dsub(a, w));
     let r := rsub(drat(a), drat(w));
-    let e := csame_trans(ofRat(b), ofRat(r), csub(u, v), ofRat_respects(b, r, drat_sub(a, w)), ofRat_sub(drat(a), drat(w)));
+    let e :=
+        csame_trans(ofRat(b), ofRat(r), csub(u, v), ofRat_respects(b, r, drat_sub(a, w)), ofRat_sub(drat(a), drat(w)));
     cle_trans(ofRat(b), csub(u, v), csub(x, v), e.left, cadd_le_mono_r(u, x, real_neg(v), h))
 }
 
-theorem shifted_upper(a, w: Dyadic, x: CReal, h: cLe(x, ofRat(drat(a)))): cLe(cadd(x, ofRat(drat(w))), ofRat(drat(dadd(a, w)))) {
+theorem shifted_upper(a, w: Dyadic, x: CReal, h: cLe(x, ofRat(drat(a)))):
+    cLe(cadd(x, ofRat(drat(w))), ofRat(drat(dadd(a, w))))
+{
     let u := ofRat(drat(a));
     let v := ofRat(drat(w));
     let b := drat(dadd(a, w));
     let r := radd(drat(a), drat(w));
-    let e := csame_trans(ofRat(b), ofRat(r), cadd(u, v), ofRat_respects(b, r, drat_add(a, w)), ofRat_add(drat(a), drat(w)));
+    let e :=
+        csame_trans(ofRat(b), ofRat(r), cadd(u, v), ofRat_respects(b, r, drat_add(a, w)), ofRat_add(drat(a), drat(w)));
     cle_trans(cadd(x, v), cadd(u, v), ofRat(b), cadd_le_mono_r(x, u, v, h), e.right)
 }
 
-theorem interval_pad_has(I: DyadicInterval, w: Dyadic, x, y: CReal, h: cLe(csub(x, ofRat(drat(w))), y), g: cLe(y, cadd(x, ofRat(drat(w))))): interval_has_real(I, x) → interval_has_real(interval_pad(I, w), y) {
+theorem interval_pad_has(
+    I: DyadicInterval, w: Dyadic, x, y: CReal,
+    h: cLe(csub(x, ofRat(drat(w))), y),
+    g: cLe(y, cadd(x, ofRat(drat(w)))),
+): interval_has_real(I, x) → interval_has_real(interval_pad(I, w), y) {
     match I {
         Whole => λ(p: Unit) => Triv,
-        Bnd(a, b) => λ(p: interval_has_real(Bnd(a, b), x)) => ⟨cle_trans(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))), y, shifted_lower(a, w, x, p.left), h), cle_trans(y, cadd(x, ofRat(drat(w))), ofRat(drat(dadd(b, w))), g, shifted_upper(b, w, x, p.right))⟩,
+        Bnd(a, b) =>
+            λ(p: interval_has_real(Bnd(a, b), x)) => ⟨cle_trans(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))), y, shifted_lower(a, w, x, p.left), h), cle_trans(y, cadd(x, ofRat(drat(w))), ofRat(drat(dadd(b, w))), g, shifted_upper(b, w, x, p.right))⟩,
     }
 }
 
 // Keep the interval multiplier abstract while certifying the enclosure.
 // The executable boxes use interval_mul, whose law is checked_mul().
-fn exp_rat_enclosed(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, law: MulEnclosure(op), q: Rat) → Enclosed { series_enclosed(op, law, exp_series(q)) }
+fn exp_rat_enclosed(
+    op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval,
+    law: MulEnclosure(op),
+    q: Rat,
+) → Enclosed {
+    series_enclosed(op, law, exp_series(q))
+}
 
-fn sin_rat_enclosed(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, law: MulEnclosure(op), q: Rat) → Enclosed { series_enclosed(op, law, sin_series(q)) }
+fn sin_rat_enclosed(
+    op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval,
+    law: MulEnclosure(op),
+    q: Rat,
+) → Enclosed {
+    series_enclosed(op, law, sin_series(q))
+}
 
-fn cos_rat_enclosed(op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval, law: MulEnclosure(op), q: Rat) → Enclosed { series_enclosed(op, law, cos_series(q)) }
+fn cos_rat_enclosed(
+    op: DyadicInterval → DyadicInterval → ℕ → DyadicInterval,
+    law: MulEnclosure(op),
+    q: Rat,
+) → Enclosed {
+    series_enclosed(op, law, cos_series(q))
+}

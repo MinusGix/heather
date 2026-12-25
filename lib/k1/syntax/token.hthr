@@ -54,13 +54,13 @@ fn textEq(a, b: List<ℕ>) → Bool {
     match a generalizing (b) {
         [] => match b {
             [] => true,
-            [_, .._] => false
+            [_, .._] => false,
         },
         [c, ..tail] with (ih) => match b {
             [] => false,
             [d, ..rest] => match same(c, d) {
                 false => false,
-                true => ih(rest)
+                true => ih(rest),
             },
         },
     }

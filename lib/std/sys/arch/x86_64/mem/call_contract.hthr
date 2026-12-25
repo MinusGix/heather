@@ -8,7 +8,7 @@ import std::data::bitvec::core;
 
 inductive Value {
     Word(word: BitVec(64)),
-    Ref(loc: Loc)
+    Ref(loc: Loc),
 }
 
 // A value as the machine holds it: a word as itself, a reference as its
@@ -16,14 +16,14 @@ inductive Value {
 fn Value::lower(value: Value, spans: Spans) → BitVec(64) {
     match value {
         Word(word) => word,
-        Ref(loc) => loc.address(spans)
+        Ref(loc) => loc.address(spans),
     }
 }
 
 fn lower_values(spans: Spans, values: List<Value>) → List<BitVec(64)> {
     match values {
         [] => [],
-        [v, ..rest] with (ih) => [v.lower(spans), ..ih]
+        [v, ..rest] with (ih) => [v.lower(spans), ..ih],
     }
 }
 
@@ -31,7 +31,7 @@ fn lower_values(spans: Spans, values: List<Value>) → List<BitVec(64)> {
 struct Answer {
     words: List<Value>,
     heap: Heap,
-    io: Io
+    io: Io,
 }
 
 // What a run comes to at some fuel: done with a value, exited with a status,
@@ -41,7 +41,7 @@ inductive Ran<T> {
     CallDone(value: T),
     CallExited(status: BitVec(64), io: Io),
     CallGoing(io: Io),
-    CallStuck(io: Io)
+    CallStuck(io: Io),
 }
 
 fn Ran::then<T, U>(r: Ran<T>, k: T → Ran<U>) → Ran<U> {
@@ -49,7 +49,7 @@ fn Ran::then<T, U>(r: Ran<T>, k: T → Ran<U>) → Ran<U> {
         CallDone(v) => k(v),
         CallExited(status, io) => CallExited(status, io),
         CallGoing(io) => CallGoing(io),
-        CallStuck(io) => CallStuck(io)
+        CallStuck(io) => CallStuck(io),
     }
 }
 
@@ -57,7 +57,7 @@ fn Ran::then<T, U>(r: Ran<T>, k: T → Ran<U>) → Ran<U> {
 fn Ran::of<T>(o: Option<T>, io: Io) → Ran<T> {
     match o {
         None => CallStuck(io),
-        Some(v) => CallDone(v)
+        Some(v) => CallDone(v),
     }
 }
 
@@ -66,7 +66,9 @@ fn Ran::of<T>(o: Option<T>, io: Io) → Ran<T> {
 fn X86Calls() → Sort { ℕ → List<Value> → Heap → Io → Ran<Answer> }
 
 // The world after one exchange.
-fn Io::exchanged(io: Io, cmd: LinuxCmd<ℕ>, answer: cmd.Resp()) → Io { Io::mk(io.world, [Exchange::mk(cmd, answer), ..io.past]) }
+fn Io::exchanged(io: Io, cmd: LinuxCmd<ℕ>, answer: cmd.Resp()) → Io {
+    Io::mk(io.world, [Exchange::mk(cmd, answer), ..io.past])
+}
 
 // The exchanges a run has made by where it is, stuck or not,
 fn Ran::past(r: Ran<Answer>) → List<Exchange> {
@@ -74,7 +76,7 @@ fn Ran::past(r: Ran<Answer>) → List<Exchange> {
         CallDone(a) => a.io.past,
         CallExited(_, io) => io.past,
         CallGoing(io) => io.past,
-        CallStuck(io) => io.past
+        CallStuck(io) => io.past,
     }
 }
 
@@ -84,7 +86,7 @@ fn history(r: Ran<Answer>) → Option<List<Exchange>> {
         CallDone(a) => Some(a.io.past),
         CallExited(_, io) => Some(io.past),
         CallGoing(io) => Some(io.past),
-        CallStuck(_) => None
+        CallStuck(_) => None,
     }
 }
 
@@ -94,7 +96,7 @@ fn stuck_after(r: Ran<Answer>) → Option<List<Exchange>> {
         CallDone(_) => None,
         CallExited(_, _) => None,
         CallGoing(_) => None,
-        CallStuck(io) => Some(io.past)
+        CallStuck(io) => Some(io.past),
     }
 }
 
@@ -103,15 +105,21 @@ fn Extends(later, earlier: List<Exchange>) → Sort { ∃ extra: List<Exchange>,
 
 theorem extends_refl(h: List<Exchange>): Extends(h, h) { ⟨Nil<Exchange>, rel_self(h)⟩ }
 
-theorem extends_trans(a, b, c: List<Exchange>, ab: Extends(a, b), bc: Extends(b, c)): Extends(a, c) { ⟨ab.witness ++ bc.witness, ab.proof.trans(cong_fn(λ(l: List<Exchange>) => ab.witness ++ l, bc.proof).trans(append_assoc(ab.witness, bc.witness, c).symm))⟩ }
+theorem extends_trans(a, b, c: List<Exchange>, ab: Extends(a, b), bc: Extends(b, c)): Extends(a, c) {
+    ⟨ab.witness ++ bc.witness, ab.proof.trans(cong_fn(λ(l: List<Exchange>) => ab.witness ++ l, bc.proof).trans(append_assoc(ab.witness, bc.witness, c).symm))⟩
+}
 
-theorem exchanged_len(io: Io, cmd: LinuxCmd<ℕ>, answer: cmd.Resp()): io.exchanged(cmd, answer).past.len() = Succ(io.past.len()) { Refl() }
+theorem exchanged_len(io: Io, cmd: LinuxCmd<ℕ>, answer: cmd.Resp()):
+    io.exchanged(cmd, answer).past.len() = Succ(io.past.len())
+{
+    Refl()
+}
 
 fn Io::Answerable(io: Io) → Sort { (past: List<Exchange>) → (c: LinuxCmd<ℕ>) → c.Answers(io.world(past, c)) }
 
 theorem lower_values_len(spans: Spans, vs: List<Value>): lower_values(spans, vs).len() = vs.len() {
     match vs {
         [] => Refl(),
-        [v, ..t] with (ih) => next_eq(ih)
+        [v, ..t] with (ih) => next_eq(ih),
     }
 }

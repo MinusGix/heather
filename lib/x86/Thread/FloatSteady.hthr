@@ -22,82 +22,126 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Thread::View;
 
-theorem FloatOp::steady(p: Precision, op: FloatOp, c: Mxcsr, old, x, y: Bits(p.format().width())): FloatOp::apply(p, op, c.settings(), old, x, y) = FloatOp::apply(p, op, c, old, x, y) {
+theorem FloatOp::steady(p: Precision, op: FloatOp, c: Mxcsr, old, x, y: Bits(p.format().width())):
+    FloatOp::apply(p, op, c.settings(), old, x, y) = FloatOp::apply(p, op, c, old, x, y)
+{
     match op {
-        _ => Refl()
+        _ => Refl(),
     }
 }
 
-theorem FloatArith::root_steady(p: Precision, c: Mxcsr, old, x, y: Bits(p.format().width())): FloatArith::squareRoot(p, c.settings(), old, x, y) = FloatArith::squareRoot(p, c, old, x, y) { Refl() }
+theorem FloatArith::root_steady(p: Precision, c: Mxcsr, old, x, y: Bits(p.format().width())):
+    FloatArith::squareRoot(p, c.settings(), old, x, y) = FloatArith::squareRoot(p, c, old, x, y)
+{
+    Refl()
+}
 
-theorem FloatUnaryOp::round_steady(g: RoundGrid, p: Precision, c: Mxcsr, old, x, y: Bits(p.format().width())): FloatUnaryOp::round(g).lane(p, false, c.settings(), old, x, y) = FloatUnaryOp::round(g).lane(p, false, c, old, x, y) { Refl() }
+theorem FloatUnaryOp::round_steady(g: RoundGrid, p: Precision, c: Mxcsr, old, x, y: Bits(p.format().width())):
+    FloatUnaryOp::round(g).lane(p, false, c.settings(), old, x, y) = FloatUnaryOp::round(g).lane(p, false, c, old, x, y)
+{
+    Refl()
+}
 
-theorem FmaOrder::steady(op: FmaOp, p: Precision, order: FmaOrder, c: Mxcsr, old, x, y: Bits(p.format().width())): FmaOrder::apply(op, p, order, c.settings(), old, x, y) = FmaOrder::apply(op, p, order, c, old, x, y) {
+theorem FmaOrder::steady(op: FmaOp, p: Precision, order: FmaOrder, c: Mxcsr, old, x, y: Bits(p.format().width())):
+    FmaOrder::apply(op, p, order, c.settings(), old, x, y) = FmaOrder::apply(op, p, order, c, old, x, y)
+{
     match order {
         _ => match op {
-            _ => Refl()
-        }
+            _ => Refl(),
+        },
     }
 }
 
-theorem FloatPredicate::steady(q: FloatPredicate, p: Precision, c: Mxcsr, old, x, y: Bits(p.format().width())): q.apply(p, c.settings(), old, x, y) = q.apply(p, c, old, x, y) { Refl() }
+theorem FloatPredicate::steady(
+    q: FloatPredicate, p: Precision, c: Mxcsr, old, x, y: Bits(p.format().width()),
+): q.apply(p, c.settings(), old, x, y) = q.apply(p, c, old, x, y) {
+    Refl()
+}
 
 theorem Rounding::steady(c: Mxcsr, y: Rounding): Rounding::apply(c, y).settings() = Rounding::apply(c.settings(), y) {
     match y {
-        _ => Refl()
+        _ => Refl(),
     }
 }
 
-theorem Precision::steady(c: Mxcsr, p: Precision): Precision::control(c.settings(), p) = Precision::control(c, p).settings() {
+theorem Precision::steady(c: Mxcsr, p: Precision):
+    Precision::control(c.settings(), p) = Precision::control(c, p).settings()
+{
     match p {
-        _ => Refl()
+        _ => Refl(),
     }
 }
 
-theorem Fraction::steady(c: Mxcsr, k: Fraction): Fraction::control(c.settings(), k) = Fraction::control(c, k).settings() {
+theorem Fraction::steady(c: Mxcsr, k: Fraction):
+    Fraction::control(c.settings(), k) = Fraction::control(c, k).settings()
+{
     match k {
-        _ => Refl()
+        _ => Refl(),
     }
 }
 
-theorem Ieee::convert_steady(source, target: FloatFormat, c: Mxcsr, x: Bits(source.width())): Ieee::convert(source, target, c.settings(), x) = Ieee::convert(source, target, c, x) { Refl() }
+theorem Ieee::convert_steady(source, target: FloatFormat, c: Mxcsr, x: Bits(source.width())):
+    Ieee::convert(source, target, c.settings(), x) = Ieee::convert(source, target, c, x)
+{
+    Refl()
+}
 
-theorem Ieee::of_int_steady(t: FloatFormat, c: Mxcsr, x: Int): Ieee::ofInt(t, c.settings(), x) = Ieee::ofInt(t, c, x) { Refl() }
+theorem Ieee::of_int_steady(t: FloatFormat, c: Mxcsr, x: Int): Ieee::ofInt(t, c.settings(), x) = Ieee::ofInt(t, c, x) {
+    Refl()
+}
 
 namespace Convert {
     // What a conversion takes from MXCSR: the source decides how denormals are read, and the target
     // how they are written.
-    fn between(src, dst: Precision, c: Mxcsr) → Mxcsr { Precision::control(c, src) with { flushToZero = (Precision::control(c, dst)).flushToZero } }
+    fn between(src, dst: Precision, c: Mxcsr) → Mxcsr {
+        Precision::control(c, src) with { flushToZero = Precision::control(c, dst).flushToZero }
+    }
 
-    theorem between_steady(src, dst: Precision, c: Mxcsr): between(src, dst, c.settings()) = between(src, dst, c).settings() {
+    theorem between_steady(src, dst: Precision, c: Mxcsr):
+        between(src, dst, c.settings()) = between(src, dst, c).settings()
+    {
         match src {
             _ => match dst {
-                _ => Refl()
-            }
+                _ => Refl(),
+            },
         }
     }
 
-    theorem float_steady({ n: ℕ }, src, dst: Precision, c: Mxcsr, x: Bits(n)): convertFloat(src, dst, c.settings(), x) = convertFloat(src, dst, c, x) {
+    theorem float_steady({ n: ℕ }, src, dst: Precision, c: Mxcsr, x: Bits(n)):
+        convertFloat(src, dst, c.settings(), x) = convertFloat(src, dst, c, x)
+    {
         let of := λ(d: Mxcsr) => Ieee::convert(src.format(), dst.format(), d, Bits::zext(src.format().width(), x));
         map_eq(of, _, _, between_steady(src, dst, c)).trans(Ieee::convert_steady(src.format(), dst.format(), between(src, dst, c), Bits::zext(src.format().width(), x)))
     }
 
-    theorem int_steady({ n: ℕ }, t: FloatFormat, c: Mxcsr, m: ℕ, x: Bits(n), sign: Sign): floatToInt(t, c.settings(), m, x, sign) = floatToInt(t, c, m, x, sign) {
+    theorem int_steady({ n: ℕ }, t: FloatFormat, c: Mxcsr, m: ℕ, x: Bits(n), sign: Sign):
+        floatToInt(t, c.settings(), m, x, sign) = floatToInt(t, c, m, x, sign)
+    {
         match sign {
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
-    theorem saturated_steady({ n: ℕ }, t: FloatFormat, c: Mxcsr, m: ℕ, x: Bits(n), sign: Sign): floatToSaturated(t, c.settings(), m, x, sign) = floatToSaturated(t, c, m, x, sign) { map_eq(λ(r: FloatResult(m)) => FloatResult(value = if r.raised.contains(FloatException::invalid) { sign.limit(m, Ieee::unpack(t, c, Bits::zext(t.width(), x))) } else { r.value }, raised = r.raised), _, _, int_steady(t, c, m, x, sign)) }
+    theorem saturated_steady({ n: ℕ }, t: FloatFormat, c: Mxcsr, m: ℕ, x: Bits(n), sign: Sign):
+        floatToSaturated(t, c.settings(), m, x, sign) = floatToSaturated(t, c, m, x, sign)
+    {
+        map_eq(λ(r: FloatResult(m)) => FloatResult(value = if r.raised.contains(FloatException::invalid) { sign.limit(m, Ieee::unpack(t, c, Bits::zext(t.width(), x))) } else { r.value }, raised = r.raised), _, _, int_steady(t, c, m, x, sign))
+    }
 }
 
-theorem Conversion::steady({ n: ℕ }, k: Conversion, c: Mxcsr, m: ℕ, x: Bits(n)): Conversion::apply(c.settings(), m, x, k) = Conversion::apply(c, m, x, k) {
-    let whole := λ(src: Precision, fraction: Fraction, c: Mxcsr) => Fraction::control(Precision::control(c, src), fraction);
-    have whole_steady: (src: Precision, fraction: Fraction) → whole(src, fraction, c.settings()) = whole(src, fraction, c).settings() := λ src fraction => map_eq(λ(c: Mxcsr) => Fraction::control(c, fraction), _, _, Precision::steady(c, src)).trans(Fraction::steady(Precision::control(c, src), fraction));
+theorem Conversion::steady({ n: ℕ }, k: Conversion, c: Mxcsr, m: ℕ, x: Bits(n)):
+    Conversion::apply(c.settings(), m, x, k) = Conversion::apply(c, m, x, k)
+{
+    let whole :=
+        λ(src: Precision, fraction: Fraction, c: Mxcsr) => Fraction::control(Precision::control(c, src), fraction);
+    have whole_steady: (src: Precision, fraction: Fraction) → whole(src, fraction, c.settings()) = whole(src, fraction, c).settings() :=
+        λ src fraction => map_eq(λ(c: Mxcsr) => Fraction::control(c, fraction), _, _, Precision::steady(c, src)).trans(Fraction::steady(Precision::control(c, src), fraction));
     match k {
-        float(src, dst) => map_eq(FloatResult::resize(m), _, _, Convert::float_steady(src.precision(), dst.precision(), c, x)),
+        float(src, dst) =>
+            map_eq(FloatResult::resize(m), _, _, Convert::float_steady(src.precision(), dst.precision(), c, x)),
         fromInt(sign, _, dst) => {
-            let last := λ(r: FloatResult(_)) => if List::contains((FloatResult::resize(m, r)).raised, FloatException::overflow) { (FloatResult::resize(m, r)) with { raised = [FloatException::inexact, ..(FloatResult::resize(m, r)).raised] } } else { FloatResult::resize(m, r) };
+            let last :=
+                λ(r: FloatResult(_)) => if List::contains(FloatResult::resize(m, r).raised, FloatException::overflow) { (FloatResult::resize(m, r)) with { raised = [FloatException::inexact, ..FloatResult::resize(m, r).raised] } } else { FloatResult::resize(m, r) };
             map_eq(last, _, _, Ieee::of_int_steady(dst.precision().format(), c, Sign::toInt(x, sign)))
         },
         toInt(fraction, src, sign, _) => {
@@ -108,6 +152,7 @@ theorem Conversion::steady({ n: ℕ }, k: Conversion, c: Mxcsr, m: ℕ, x: Bits(
             let p := src.precision();
             map_eq(λ(d: Mxcsr) => Convert::floatToSaturated(p.format(), d, m, x, sign), _, _, Fraction::steady(c, Fraction::truncated)).trans(Convert::saturated_steady(p.format(), Fraction::control(c, Fraction::truncated), m, x, sign))
         },
-        toByte(fraction, p, sign) => map_eq(FloatResult::resize(m), _, _, map_eq(λ(d: Mxcsr) => Convert::floatToSaturated(p.format(), d, 8, x, sign), _, _, whole_steady(p, fraction)).trans(Convert::saturated_steady(p.format(), whole(p, fraction, c), 8, x, sign)))
+        toByte(fraction, p, sign) =>
+            map_eq(FloatResult::resize(m), _, _, map_eq(λ(d: Mxcsr) => Convert::floatToSaturated(p.format(), d, 8, x, sign), _, _, whole_steady(p, fraction)).trans(Convert::saturated_steady(p.format(), whole(p, fraction, c), 8, x, sign))),
     }
 }

@@ -6,11 +6,15 @@ theorem eight_more(k: ℕ): mul(8, Succ(k)) = (mul(8, k) + 8) { mul_succ(8, k).t
 
 theorem over_one(k, m: ℕ): (k + Succ(m)) = (Succ(k) + m) { by omega }
 
-theorem one_down(k, m: ℕ, { n: ℕ }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, (Succ(k) + m)), n) { le_cast(mul(8, (k + Succ(m))), mul(8, (Succ(k) + m)), n, n, nat_cong(λ(v: ℕ) => mul(8, v), (k + Succ(m)), (Succ(k) + m), over_one(k, m)), Refl(), h) }
+theorem one_down(k, m: ℕ, { n: ℕ }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, (Succ(k) + m)), n) {
+    le_cast(mul(8, (k + Succ(m))), mul(8, (Succ(k) + m)), n, n, nat_cong(λ(v: ℕ) => mul(8, v), (k + Succ(m)), (Succ(k) + m), over_one(k, m)), Refl(), h)
+}
 
 theorem below_sum(k, m: ℕ): k <= (k + m) { by omega }
 
-theorem byte_within(k, m: ℕ, { n: ℕ }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, k), n) { le_trans(mul(8, k), mul(8, (k + Succ(m))), n, mul_le_mono_l(8, k, (k + Succ(m)), below_sum(k, Succ(m))), h) }
+theorem byte_within(k, m: ℕ, { n: ℕ }, h: Le(mul(8, (k + Succ(m))), n)): Le(mul(8, k), n) {
+    le_trans(mul(8, k), mul(8, (k + Succ(m))), n, mul_le_mono_l(8, k, (k + Succ(m)), below_sum(k, Succ(m))), h)
+}
 
 theorem pos256: 0 < 256 { by omega }
 
@@ -35,7 +39,14 @@ theorem eighth(a, x: ℕ, p: mod(a, 8) = 0, h: Le(a, x), i: Lt(x, a + 8)): div(x
 }
 
 // Two aligned entries that share a byte are the same.
-theorem same_entry(a, b, x: ℕ, p: mod(a, 8) = 0, q: mod(b, 8) = 0, h: Le(a, x), i: Lt(x, a + 8), j: Le(b, x), k: Lt(x, b + 8)): a = b {
+theorem same_entry(
+    a, b, x: ℕ,
+    p: mod(a, 8) = 0, q: mod(b, 8) = 0,
+    h: Le(a, x),
+    i: Lt(x, a + 8),
+    j: Le(b, x),
+    k: Lt(x, b + 8),
+): a = b {
     have same: div(a, 8) = div(b, 8) := Eq::trans(eighth(a, x, p, h, i), eighth(b, x, q, j, k));
     div_mul_of_dvd(a, 8, p).symm.trans(Eq::trans(by rw(same), div_mul_of_dvd(b, 8, q)))
 }
@@ -45,7 +56,7 @@ theorem from_zero(n: ℕ): 0 + n = n { by omega }
 theorem last_or_before(y, x: ℕ, h: Lt(y, x + 1)): Lt(y, x) ∨ y = x {
     match lt_or_ge(y, x) {
         Inl(below) => Inl(below),
-        Inr(above) => Inr(by omega)
+        Inr(above) => Inr(by omega),
     }
 }
 
@@ -58,7 +69,7 @@ theorem no_later({ x, u: ℕ }, h: x + 0 = u): x = u { by omega }
 theorem soon_or_later(x, u: ℕ, h: Lt(x, u)): x + 1 = u ∨ Lt(x + 1, u) {
     match lt_or_ge(x + 1, u) {
         Inl(later) => Inr(later),
-        Inr(soon) => Inl(by omega)
+        Inr(soon) => Inl(by omega),
     }
 }
 

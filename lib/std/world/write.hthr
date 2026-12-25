@@ -38,7 +38,10 @@ fn Arrived(there, all: Text, trouble: Option<Error>) → Sort {
     }
 }
 
-theorem Told::arrived({ there, all: Text }, { answer: Result<Unit, Error> }, told: Told(there, all, answer)): Arrived(there, all, answer.err()) {
+theorem Told::arrived(
+    { there, all: Text }, { answer: Result<Unit, Error> },
+    told: Told(there, all, answer),
+): Arrived(there, all, answer.err()) {
     match answer {
         Ok(_) => told,
         Err(_) => told,
@@ -63,16 +66,18 @@ instance Write<Text> { write := λ w t => (Ok(()), w ++ t) }
 instance Writes<Text> {
     text := λ w => w,
     adds := λ _ _ => Refl(),
-    nothing := λ w => by rw(append_nil(w))
+    nothing := λ w => by rw(append_nil(w)),
 }
 
 // # A program that prints
+
 fn greet<W: Write>(out: &mut W, name: Text) → Result<Unit, Error> { out.write(f"Hello, {name}!\n") }
 
 // In memory, one can look at what it does.
 theorem greets_ada: greet(b"", b"Ada") = (Ok(()), b"Hello, Ada!\n") { Refl() }
 
 // # What a program did with an output
+
 // It writes these one after the other, until one doesn't arrive.
 fn write_all<W: Write>(out: &mut W, pieces: List<Text>) → Result<Unit, Error> {
     match pieces {
@@ -88,14 +93,18 @@ fn write_all<W: Write>(out: &mut W, pieces: List<Text>) → Result<Unit, Error> 
 // that. But it is true or false all the same, since what a file will answer is part of its model. As a
 // condition of a theorem it says "if the disk doesn't get full", and `¬Takes(out, t)` says that
 // there was a text that it didn't take.
-fn Takes<W: Write>(out: W, t: Text) → Sort { ∀ pieces: List<Text>, pieces.flatten() = t → (write_all(out, pieces)).fst = Ok(()) }
+fn Takes<W: Write>(out: W, t: Text) → Sort {
+    ∀ pieces: List<Text>, pieces.flatten() = t → write_all(out, pieces).fst = Ok(())
+}
 
 // **What programs are put together from.** `was` was given `t` in some pieces, and was left alone after
 // the first trouble. `answer` says how that went.
-fn Given<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort { ∃ pieces: List<Text>, pieces.flatten() = t ∧ write_all(was, pieces) = (answer, out) }
+fn Given<W: Write>(was: W, t: Text, out: W, answer: Result<Unit, Error>) → Sort {
+    ∃ pieces: List<Text>, pieces.flatten() = t ∧ write_all(was, pieces) = (answer, out)
+}
 
 // In memory everything can be written.
-theorem all_there(out: Text, pieces: List<Text>): (write_all(out, pieces)).fst = Ok(()) {
+theorem all_there(out: Text, pieces: List<Text>): write_all(out, pieces).fst = Ok(()) {
     match pieces {
         [] => Refl(),
         [t, ..rest] => all_there(out ++ t, rest),
@@ -105,8 +114,12 @@ theorem all_there(out: Text, pieces: List<Text>): (write_all(out, pieces)).fst =
 theorem in_memory(out, t: Text): Takes(out, t) { λ pieces _ => all_there(out, pieces) }
 
 // # What follows from it
+
 // The pieces of two parts of a program: if the first ones arrived, then it goes on with the others.
-theorem goes_on<W: Write>(was, mid: W, first, second: List<Text>, wrote: write_all(was, first) = (Ok(()), mid)): write_all(was, first ++ second) = write_all(mid, second) {
+theorem goes_on<W: Write>(
+    was, mid: W, first, second: List<Text>,
+    wrote: write_all(was, first) = (Ok(()), mid),
+): write_all(was, first ++ second) = write_all(mid, second) {
     match first {
         [] => by ground(write_all, wrote),
         [t, ..rest] => match is: W.write(was, t) {
@@ -120,7 +133,10 @@ theorem goes_on<W: Write>(was, mid: W, first, second: List<Text>, wrote: write_a
 }
 
 // If one didn't, then nothing more is written.
-theorem stops<W: Write>(was, out: W, first, second: List<Text>, why: Error, wrote: write_all(was, first) = (Err(why), out)): write_all(was, first ++ second) = (Err(why), out) {
+theorem stops<W: Write>(
+    was, out: W, first, second: List<Text>, why: Error,
+    wrote: write_all(was, first) = (Err(why), out),
+): write_all(was, first ++ second) = (Err(why), out) {
     match first {
         [] => by ground(write_all, wrote),
         [t, ..rest] => match is: W.write(was, t) {
@@ -140,7 +156,7 @@ theorem all_told<W: Writes>(was: W, pieces: List<Text>): {
     match pieces {
         [] => append_nil(_).symm,
         [t, ..rest] => {
-            have first: Told(W.text((W.write(was, t)).snd), was.text() ++ t, (W.write(was, t)).fst) := W.adds(was, t);
+            have first: Told(W.text(W.write(was, t).snd), was.text() ++ t, W.write(was, t).fst) := W.adds(was, t);
             rw(write_all, List::flatten, -append_assoc(was.text(), t, rest.flatten()));
             match W.write(was, t) {
                 (Ok(_), after) => {
@@ -153,7 +169,10 @@ theorem all_told<W: Writes>(was: W, pieces: List<Text>): {
     }
 }
 
-theorem all_nothing<W: Writes>(w: W, pieces: List<Text>, empty: pieces.flatten() = b""): write_all(w, pieces) = (Ok(()), w) {
+theorem all_nothing<W: Writes>(
+    w: W, pieces: List<Text>,
+    empty: pieces.flatten() = b"",
+): write_all(w, pieces) = (Ok(()), w) {
     match pieces {
         [] => Refl(),
         [t, ..rest] => match t {
@@ -186,20 +205,31 @@ namespace Given {
     }
 
     // It went well, and then the next part of the program had its turn.
-    theorem then<W: Write>({ was, mid, out: W }, { s, t: Text }, { answer: Result<Unit, Error> }, first: Given(was, s, mid, Ok(())), second: Given(mid, t, out, answer)): Given(was, s ++ t, out, answer) {
+    theorem then<W: Write>(
+        { was, mid, out: W }, { s, t: Text }, { answer: Result<Unit, Error> },
+        first: Given(was, s, mid, Ok(())),
+        second: Given(mid, t, out, answer),
+    ): Given(was, s ++ t, out, answer) {
         let ⟨xs, cut, wrote⟩ := first;
         let ⟨ys, cut', wrote'⟩ := second;
         ⟨xs ++ ys, by rw(List::flatten_append(xs, ys), cut, cut'), by rw(goes_on(was, mid, xs, ys, wrote), wrote')⟩
     }
 
     // It didn't, so the rest of the program had none.
-    theorem stop<W: Write>({ was, out: W }, { s: Text }, { why: Error }, first: Given(was, s, out, Err(why)), t: Text): Given(was, s ++ t, out, Err(why)) {
+    theorem stop<W: Write>(
+        { was, out: W }, { s: Text }, { why: Error },
+        first: Given(was, s, out, Err(why)),
+        t: Text,
+    ): Given(was, s ++ t, out, Err(why)) {
         let ⟨xs, cut, wrote⟩ := first;
         ⟨xs ++ [t], by rw(List::flatten_snoc(xs, t), cut), stops(was, out, xs, [t], why, wrote)⟩
     }
 
     // **What is there afterwards.**
-    theorem tells<W: Writes>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Told(out.text(), was.text() ++ t, answer) {
+    theorem tells<W: Writes>(
+        { was, out: W }, { t: Text }, { answer: Result<Unit, Error> },
+        given: Given(was, t, out, answer),
+    ): Told(out.text(), was.text() ++ t, answer) {
         let ⟨pieces, cut, wrote⟩ := given;
         have told := all_told(was, pieces);
         rw(wrote, cut) in told;
@@ -207,14 +237,21 @@ namespace Given {
     }
 
     // **It works if the output takes it.** So an `Err` is never the program's own idea.
-    theorem works<W: Write>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer), room: Takes(was, t)): answer = Ok(()) {
+    theorem works<W: Write>(
+        { was, out: W }, { t: Text }, { answer: Result<Unit, Error> },
+        given: Given(was, t, out, answer),
+        room: Takes(was, t),
+    ): answer = Ok(()) {
         let ⟨pieces, cut, wrote⟩ := given;
-        have fine: (write_all(was, pieces)).fst = Ok(()) := room(pieces, cut);
+        have fine: write_all(was, pieces).fst = Ok(()) := room(pieces, cut);
         rw(wrote) in fine;
         fine
     }
 
-    theorem refused<W: Write>({ was, out: W }, { t: Text }, { why: Error }, given: Given(was, t, out, Err(why))): ¬Takes(was, t) {
+    theorem refused<W: Write>(
+        { was, out: W }, { t: Text }, { why: Error },
+        given: Given(was, t, out, Err(why)),
+    ): ¬Takes(was, t) {
         λ room => {
             have works: Err(why) = Ok(()) := works(given, room);
             by ground(works)
@@ -222,17 +259,25 @@ namespace Given {
     }
 
     // Who had nothing to write changed nothing.
-    theorem still<W: Writes>({ was, out: W }, { answer: Result<Unit, Error> }, given: Given(was, b"", out, answer)): out = was ∧ answer = Ok(()) {
+    theorem still<W: Writes>(
+        { was, out: W }, { answer: Result<Unit, Error> },
+        given: Given(was, b"", out, answer),
+    ): out = was ∧ answer = Ok(()) {
         let ⟨pieces, cut, wrote⟩ := given;
         rw(all_nothing(was, pieces, cut)) in wrote;
         by ground(wrote)
     }
 
     // And then there is room for what comes next.
-    theorem leaves<W: Write>({ was, mid: W }, { s, t: Text }, first: Given(was, s, mid, Ok(())), room: Takes(was, s ++ t)): Takes(mid, t) {
+    theorem leaves<W: Write>(
+        { was, mid: W }, { s, t: Text },
+        first: Given(was, s, mid, Ok(())),
+        room: Takes(was, s ++ t),
+    ): Takes(mid, t) {
         let ⟨xs, cut, wrote⟩ := first;
         λ ys cut' => {
-            have fine: (write_all(was, xs ++ ys)).fst = Ok(()) := room(xs ++ ys, by rw(List::flatten_append(xs, ys), cut, cut'));
+            have fine: write_all(was, xs ++ ys).fst = Ok(()) :=
+                room(xs ++ ys, by rw(List::flatten_append(xs, ys), cut, cut'));
             rw(goes_on(was, mid, xs, ys, wrote)) in fine;
             fine
         }
@@ -240,19 +285,39 @@ namespace Given {
 }
 
 // What an output was given is a beginning of `t`. Somebody else's trouble ended it.
-fn Began<W: Write>(was: W, t: Text, out: W) → Sort { ∃ s: Text, ∃ rest: Text, t = s ++ rest ∧ ∃ answer: Result<Unit, Error>, Given(was, s, out, answer) }
+fn Began<W: Write>(was: W, t: Text, out: W) → Sort {
+    ∃ s: Text, ∃ rest: Text, t = s ++ rest ∧ ∃ answer: Result<Unit, Error>, Given(was, s, out, answer)
+}
 
 namespace Began {
-    theorem whole<W: Write>({ was, out: W }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Began(was, t, out) { ⟨t, b"", append_nil(t), answer, given⟩ }
+    theorem whole<W: Write>(
+        { was, out: W }, { t: Text }, { answer: Result<Unit, Error> },
+        given: Given(was, t, out, answer),
+    ): Began(was, t, out) {
+        ⟨t, b"", append_nil(t), answer, given⟩
+    }
 
-    theorem all<W: Write>({ was, out: W }, { s: Text }, { answer: Result<Unit, Error> }, given: Given(was, s, out, answer), rest: Text): Began(was, s ++ rest, out) { ⟨s, rest, Refl(), answer, given⟩ }
+    theorem all<W: Write>(
+        { was, out: W }, { s: Text }, { answer: Result<Unit, Error> },
+        given: Given(was, s, out, answer),
+        rest: Text,
+    ): Began(was, s ++ rest, out) {
+        ⟨s, rest, Refl(), answer, given⟩
+    }
 
-    theorem then<W: Write>({ was, mid, out: W }, { s, t: Text }, first: Given(was, s, mid, Ok(())), began: Began(mid, t, out)): Began(was, s ++ t, out) {
+    theorem then<W: Write>(
+        { was, mid, out: W }, { s, t: Text },
+        first: Given(was, s, mid, Ok(())),
+        began: Began(mid, t, out),
+    ): Began(was, s ++ t, out) {
         let ⟨some, rest, cut, answer, given⟩ := began;
         ⟨s ++ some, rest, by rw(cut, append_assoc(s, some, rest)), answer, Given::then(first, given)⟩
     }
 
-    theorem tells<W: Writes>({ was, out: W }, { t: Text }, began: Began(was, t, out)): Begins(out.text(), was.text() ++ t) {
+    theorem tells<W: Writes>(
+        { was, out: W }, { t: Text },
+        began: Began(was, t, out),
+    ): Begins(out.text(), was.text() ++ t) {
         let ⟨some, rest, cut, answer, given⟩ := began;
         have told: Told(out.text(), was.text() ++ some, answer) := Given::tells(given);
         rw(cut, -append_assoc(was.text(), some, rest));
@@ -274,6 +339,7 @@ theorem greet_gives<W: Write>(out: W, name: Text): {
 } { Given::one(out, _) }
 
 // # A buffer
+
 // Small writes wait here until they fill a page, so trouble comes later than the write that it is
 // about. The write that empties the buffer tells it. From then on nothing more is taken, and each
 // write says so again, and `close` too. So whoever looks at what `close` says has missed nothing.
@@ -297,7 +363,7 @@ namespace Buffered {
         answer
     }
 
-    theorem send_waits<W: Write>(b: Buffered<W>, t: Text): (send(b, t)).snd.waiting = b.waiting { by ground(send) }
+    theorem send_waits<W: Write>(b: Buffered<W>, t: Text): send(b, t).snd.waiting = b.waiting { by ground(send) }
 
     fn flush<W: Write>(self: &mut Buffered<W>) → Result<Unit, Error> {
         let waiting := self.waiting;
@@ -373,7 +439,9 @@ namespace Buffered {
     // One page, for a buffer that has had no trouble.
     theorem write_next<W: Write>(inner: W, waiting, t: Text): {
         let room := page - waiting.len();
-        write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = if waiting.len() + t.len() < page { (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None }) } else {
+        write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = if waiting.len() + t.len() < page {
+            (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None })
+        } else {
             match W.write(inner, waiting ++ t.take(room)) {
                 (Ok(_), inner) => write(new(inner), t.drop(room)),
                 (Err(why), inner) => (Err(why), Buffered { inner: inner, waiting: b"", trouble: Some(why) }),
@@ -381,7 +449,9 @@ namespace Buffered {
         }
     } {
         rw(write_eq);
-        if waiting.len() + t.len() < page { Refl() } else {
+        if waiting.len() + t.len() < page {
+            Refl()
+        } else {
             rw(send);
             match W.write(inner, waiting ++ t.take(page - waiting.len())) {
                 (Ok(()), _) => Refl(),
@@ -390,14 +460,18 @@ namespace Buffered {
         }
     }
 
-    theorem cut_page(sent, waiting, t: Text, n: ℕ): (sent ++ waiting ++ t.take(n)) ++ t.drop(n) = (sent ++ waiting) ++ t {
+    theorem cut_page(sent, waiting, t: Text, n: ℕ):
+        (sent ++ waiting ++ t.take(n)) ++ t.drop(n) = (sent ++ waiting) ++ t
+    {
         have whole := take_append_drop(t, n);
         rw(append_assoc, append_assoc, append_assoc, whole);
         Refl()
     }
 
     // With what waits and what is written, both cut from one text or not.
-    theorem holds_pages<W: Write>(was: W, texts: Text × Text): ∀ inner: W, ∀ sent: Text, Given(was, sent, inner, Ok(())) → {
+    theorem holds_pages<W: Write>(
+        was: W, texts: Text × Text,
+    ): ∀ inner: W, ∀ sent: Text, Given(was, sent, inner, Ok(())) → {
         let mut after := Buffered { inner: inner, waiting: texts.fst, trouble: None };
         let answer := after.write(texts.snd);
         Holds(was, (sent ++ texts.fst) ++ texts.snd, after) ∧ answer.err() = after.trouble
@@ -407,32 +481,39 @@ namespace Buffered {
             Holds(was, (sent ++ texts.fst) ++ texts.snd, after) ∧ answer.err() = after.trouble
         };
         let size := λ(texts: Text × Text) => texts.fst.len() + texts.snd.len();
-        measure_induction(size, Goes, λ texts later inner sent given => {
-            let (waiting, t) := texts;
-            rw(write_next);
-            if short: waiting.len() + t.len() < page {
-                ⟨⟨sent, append_assoc(sent, waiting, t), given⟩, Refl()⟩
-            } else {
-                let room := page - waiting.len();
-                have both := Given::then(given, Given::one(inner, waiting ++ t.take(room)));
-                match W.write(inner, waiting ++ t.take(room)) {
-                    (Err(_), _) => {
-                        have stopped := Given::stop(both, t.drop(room));
-                        rw(cut_page) in stopped;
-                        ⟨⟨Refl(), stopped⟩, Refl()⟩
-                    },
-                    (Ok(_), after) => {
-                        have shorter: b"".len() + t.drop(room).len() < waiting.len() + t.len() := {
-                            rw(len_rest);
-                            shorter_by(_, _, short)
-                        };
-                        have rest := later((b"", t.drop(room)), shorter, after, _, both);
-                        rw(append_nil, cut_page) in rest;
-                        rest
-                    },
+        measure_induction(
+            size,
+            Goes,
+            λ texts later inner sent given => {
+                let (waiting, t) := texts;
+                rw(write_next);
+                if short: waiting.len() + t.len() < page {
+                    ⟨⟨sent, append_assoc(sent, waiting, t), given⟩, Refl()⟩
+                } else {
+                    let room := page - waiting.len();
+                    have both := Given::then(given, Given::one(inner, waiting ++ t.take(room)));
+                    match W.write(inner, waiting ++ t.take(room)) {
+                        (Err(_), _) => {
+                            have stopped := Given::stop(both, t.drop(room));
+                            rw(cut_page) in stopped;
+                            ⟨⟨Refl(), stopped⟩, Refl()⟩
+                        },
+                        (Ok(_), after) => {
+                            have shorter: b"".len() + t.drop(room).len() < waiting.len() + t.len() := {
+                                rw(len_rest);
+                                shorter_by(_, _, short)
+                            };
+                            have rest := later((b"", t.drop(room)), shorter, after, _, both);
+                            rw(append_nil, cut_page) in rest;
+                            rest
+                        },
+                    }
                 }
-            }
-        }, Succ(size(texts)), texts, below_next(size(texts)))
+            },
+            Succ(size(texts)),
+            texts,
+            below_next(size(texts)),
+        )
     }
 
     theorem holds_write<W: Write>({ was: W }, { t: Text }, b: Buffered<W>, holds: Holds(was, t, b), s: Text): {
@@ -457,8 +538,11 @@ namespace Buffered {
     }
 
     // # However a text is cut
+
     // What `waiting` already has, or what comes first: it makes no difference.
-    theorem waits_or_comes<W: Write>(inner: W, waiting, s, t: Text, short: waiting.len() + s.len() < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, s ++ t) = write(Buffered { inner: inner, waiting: waiting ++ s, trouble: None }, t) {
+    theorem waits_or_comes<W: Write>(inner: W, waiting, s, t: Text, short: waiting.len() + s.len() < page):
+        write(Buffered { inner: inner, waiting: waiting, trouble: None }, s ++ t) = write(Buffered { inner: inner, waiting: waiting ++ s, trouble: None }, t)
+    {
         have is_page: page = 4096 := Refl();
         rw(write_next(inner, waiting, s ++ t), write_next(inner, waiting ++ s, t));
         have both: (waiting ++ s).len() = waiting.len() + s.len() := len_append(waiting, s);
@@ -480,13 +564,18 @@ namespace Buffered {
     }
 
     // One that fits into the page.
-    theorem write_short<W: Write>(inner: W, waiting, t: Text, short: waiting.len() + t.len() < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None }) {
+    theorem write_short<W: Write>(inner: W, waiting, t: Text, short: waiting.len() + t.len() < page):
+        write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = (Ok(()), Buffered { inner: inner, waiting: waiting ++ t, trouble: None })
+    {
         rw(write_next(inner, waiting, t));
         if h: waiting.len() + t.len() < page { Refl() } else { false_elim(h(short)) }
     }
 
     // One that fills the page.
-    theorem write_full<W: Write>(inner: W, waiting, t: Text, full: ¬waiting.len() + t.len() < page): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = match W.write(inner, waiting ++ t.take(page - waiting.len())) {
+    theorem write_full<W: Write>(
+        inner: W, waiting, t: Text,
+        full: ¬waiting.len() + t.len() < page,
+    ): write(Buffered { inner: inner, waiting: waiting, trouble: None }, t) = match W.write(inner, waiting ++ t.take(page - waiting.len())) {
         (Ok(_), inner) => write(new(inner), t.drop(page - waiting.len())),
         (Err(why), inner) => (Err(why), Buffered { inner: inner, waiting: b"", trouble: Some(why) }),
     } {
@@ -499,65 +588,80 @@ namespace Buffered {
         write(b, t) = (Err(why), b)
     } { by rw(write_eq) }
 
-    theorem cuts_same<W: Write>(texts: Text × Text, t: Text): ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write((write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd)).snd, t) {
-        let Same := λ(texts: Text × Text) => ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write((write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd)).snd, t);
+    theorem cuts_same<W: Write>(texts: Text × Text, t: Text):
+        ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write(write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd).snd, t)
+    {
+        let Same :=
+            λ(texts: Text × Text) => ∀ inner: W, write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd ++ t) = write(write(Buffered { inner: inner, waiting: texts.fst, trouble: None }, texts.snd).snd, t);
         let size := λ(texts: Text × Text) => texts.fst.len() + texts.snd.len();
-        measure_induction(size, Same, λ texts later inner => {
-            let (waiting, s) := texts;
-            if short: waiting.len() + s.len() < page {
-                have one := write_next(inner, waiting, s);
-                have two := waits_or_comes(inner, waiting, s, t, short);
-                by ground(one, two, short)
-            } else {
-                let room := page - waiting.len();
-                have more: (s ++ t).len() = s.len() + t.len() := len_append(s, t);
-                have long: ¬waiting.len() + (s ++ t).len() < page := by omega;
-                have none: room - s.len() = 0 := by omega;
-                have first: (s ++ t).take(room) = s.take(room) := {
-                    have nothing: t.take(0) = b"" := match t {
-                        [] => Refl(),
-                        [_, .._] => Refl(),
+        measure_induction(
+            size,
+            Same,
+            λ texts later inner => {
+                let (waiting, s) := texts;
+                if short: waiting.len() + s.len() < page {
+                    have one := write_next(inner, waiting, s);
+                    have two := waits_or_comes(inner, waiting, s, t, short);
+                    by ground(one, two, short)
+                } else {
+                    let room := page - waiting.len();
+                    have more: (s ++ t).len() = s.len() + t.len() := len_append(s, t);
+                    have long: ¬waiting.len() + (s ++ t).len() < page := by omega;
+                    have none: room - s.len() = 0 := by omega;
+                    have first: (s ++ t).take(room) = s.take(room) := {
+                        have nothing: t.take(0) = b"" := match t {
+                            [] => Refl(),
+                            [_, .._] => Refl(),
+                        };
+                        rw(take_both(s, t, _), none, nothing);
+                        append_nil(_)
                     };
-                    rw(take_both(s, t, _), none, nothing);
-                    append_nil(_)
-                };
-                have rest: (s ++ t).drop(room) = s.drop(room) ++ t := {
-                    have all_of_it: t.drop(0) = t := match t {
-                        [] => Refl(),
-                        [_, .._] => Refl(),
+                    have rest: (s ++ t).drop(room) = s.drop(room) ++ t := {
+                        have all_of_it: t.drop(0) = t := match t {
+                            [] => Refl(),
+                            [_, .._] => Refl(),
+                        };
+                        rw(drop_both(s, t, _), none, all_of_it);
+                        Refl()
                     };
-                    rw(drop_both(s, t, _), none, all_of_it);
-                    Refl()
-                };
-                have one := write_full(inner, waiting, s, short);
-                have all := write_full(inner, waiting, s ++ t, long);
-                rw(first, rest) in all;
-                match W.write(inner, waiting ++ s.take(room)) generalizing (one, all) {
-                    (Err(why), after) => {
-                        rw(all, one);
-                        write_stopped(after, why, t).symm
-                    },
-                    (Ok(_), after) => {
-                        have go := later((b"", s.drop(room)), {
-                            rw(len_rest);
-                            shorter_by(_, _, short)
-                        }, after);
-                        rw(all, one);
-                        go
-                    },
+                    have one := write_full(inner, waiting, s, short);
+                    have all := write_full(inner, waiting, s ++ t, long);
+                    rw(first, rest) in all;
+                    match W.write(inner, waiting ++ s.take(room)) generalizing (one, all) {
+                        (Err(why), after) => {
+                            rw(all, one);
+                            write_stopped(after, why, t).symm
+                        },
+                        (Ok(_), after) => {
+                            have go := later(
+                                (b"", s.drop(room)),
+                                {
+                                    rw(len_rest);
+                                    shorter_by(_, _, short)
+                                },
+                                after,
+                            );
+                            rw(all, one);
+                            go
+                        },
+                    }
                 }
-            }
-        }, Succ(size(texts)), texts, below_next(size(texts)))
+            },
+            Succ(size(texts)),
+            texts,
+            below_next(size(texts)),
+        )
     }
 
     // **To write two texts is to write them joined.** The buffer is the same afterwards, and so is what it sent,
     // call by call. So a program may join texts, and the compiler needn't.
-    theorem write_append<W: Write>(b: Buffered<W>, s, t: Text): write(b, s ++ t) = write((write(b, s)).snd, t) {
+    theorem write_append<W: Write>(b: Buffered<W>, s, t: Text): write(b, s ++ t) = write(write(b, s).snd, t) {
         match b {
             { inner, waiting, trouble } => match trouble {
                 None => cuts_same((waiting, s), t, inner),
                 Some(why) => {
-                    have stopped: (∀ t: Text, write(Buffered { inner: inner, waiting: waiting, trouble: Some(why) }, t) = (Err(why), Buffered { inner: inner, waiting: waiting, trouble: Some(why) })) := λ t => by rw(write_eq);
+                    have stopped: (∀ t: Text, write(Buffered { inner: inner, waiting: waiting, trouble: Some(why) }, t) = (Err(why), Buffered { inner: inner, waiting: waiting, trouble: Some(why) })) :=
+                        λ t => by rw(write_eq);
                     rw(stopped(s ++ t), stopped(s), stopped(t));
                     Refl()
                 },
@@ -588,7 +692,12 @@ namespace Buffered {
         }
     }
 
-    theorem holds_more<W: Write>({ was: W }, { t: Text }, { b: Buffered<W> }, holds: Holds(was, t, b), some: b.trouble.is_some(), s: Text): Holds(was, t ++ s, b) {
+    theorem holds_more<W: Write>(
+        { was: W }, { t: Text }, { b: Buffered<W> },
+        holds: Holds(was, t, b),
+        some: b.trouble.is_some(),
+        s: Text,
+    ): Holds(was, t ++ s, b) {
         match b {
             { inner, waiting, trouble } => match trouble {
                 None => impossible_ft(some),
@@ -602,7 +711,12 @@ namespace Buffered {
         Refl()
     }
 
-    theorem holds_all<W: Write>({ was: W }, { t: Text }, b: Buffered<W>, holds: Holds(was, t, b), fine: b.trouble = None, pieces: List<Text>): {
+    theorem holds_all<W: Write>(
+        { was: W }, { t: Text }, b: Buffered<W>,
+        holds: Holds(was, t, b),
+        fine: b.trouble = None,
+        pieces: List<Text>,
+    ): {
         let (answer, after) := write_all(b, pieces);
         Holds(was, t ++ pieces.flatten(), after) ∧ answer.err() = after.trouble
     } {
@@ -624,26 +738,33 @@ namespace Buffered {
 
     // So a program that writes to a buffer writes to what is behind it. And if `close` says that all
     // is well, the program was never told anything else.
-    theorem given<W: Write>({ was: W }, { t: Text }, { b: Buffered<W> }, { answer: Result<Unit, Error> }, given: Given(new(was), t, b, answer)): {
+    theorem given<W: Write>(
+        { was: W }, { t: Text }, { b: Buffered<W> }, { answer: Result<Unit, Error> },
+        given: Given(new(was), t, b, answer),
+    ): {
         let (said, out) := b.close();
         ((said = Ok(())) → (answer = Ok(()))) ∧ Given(was, t, out, said)
     } {
         let ⟨pieces, cut, wrote⟩ := given;
         have all := holds_all(new(was), holds_new(was), Refl(), pieces);
         rw(wrote, cut) in all;
-        ⟨λ well => {
-            have told := all.right;
-            match answer {
-                Ok(_) => Refl(),
-                Err(_) => by ground(close, flush, send, Result::err, told, well),
-            }
-        }, hands_on(b, all.left)⟩
+        ⟨
+            λ well => {
+                have told := all.right;
+                match answer {
+                    Ok(_) => Refl(),
+                    Err(_) => by ground(close, flush, send, Result::err, told, well),
+                }
+            },
+            hands_on(b, all.left),
+        ⟩
     }
 
     // So a buffer has room for whatever the thing behind it has room for.
     theorem takes<W: Write>({ out: W }, { t: Text }, room: Takes(out, t)): Takes(new(out), t) {
         λ pieces cut => {
-            have wrote: Given(new(out), t, (write_all(new(out), pieces)).snd, (write_all(new(out), pieces)).fst) := ⟨pieces, cut, Refl()⟩;
+            have wrote: Given(new(out), t, write_all(new(out), pieces).snd, write_all(new(out), pieces).fst) :=
+                ⟨pieces, cut, Refl()⟩;
             let ⟨well, inner⟩ := given(wrote);
             well(Given::works(inner, room))
         }

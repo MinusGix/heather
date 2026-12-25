@@ -30,7 +30,7 @@ import native::code;
 namespace Native {
     struct Bill<L> {
         once: ℕ,
-        loops: L
+        loops: L,
     }
 
     // The entries for the loops in the code. A loop has the bill for a round that goes on, and the
@@ -58,13 +58,18 @@ namespace Native {
     }
 
     // The dearer one for each entry.
-    fn dearer_loops(outs: Ways, ts: Scope, c: Code(outs, ts)) → Loops(outs, ts, c) → Loops(outs, ts, c) → Loops(outs, ts, c) {
+    fn dearer_loops(
+        outs: Ways,
+        ts: Scope,
+        c: Code(outs, ts),
+    ) → Loops(outs, ts, c) → Loops(outs, ts, c) → Loops(outs, ts, c) {
         match c {
             jump(_, _, _, _, _) => λ x y => (),
             set(_, _, _, _, _) with (rest) => rest,
             branch(_, _, _, _, _) with (yes, no) => λ x y => (yes(x.fst, y.fst), no(x.snd, y.snd)),
             block(_, _, _, _, _) with (first, then) => λ x y => (first(x.fst, y.fst), then(x.snd, y.snd)),
-            repeat(_, _, _, _, _) with (body) => λ x y => (Bill { once: max(x.fst.once, y.fst.once), loops: body(x.fst.loops, y.fst.loops) }, body(x.snd, y.snd)),
+            repeat(_, _, _, _, _) with (body) =>
+                λ x y => (Bill { once: max(x.fst.once, y.fst.once), loops: body(x.fst.loops, y.fst.loops) }, body(x.snd, y.snd)),
             call(_, _, _, _, _) => λ x y => x || y,
         }
     }
@@ -82,6 +87,7 @@ namespace Native {
     }
 
     // ## With the rounds put in
+
     // `None` stands for nothing, so that a sum has no `0 +` in it.
     fn sum_of(a, b: Option<ℕ>) → Option<ℕ> {
         match a {
@@ -119,14 +125,21 @@ namespace Native {
         }
     }
 
-    fn worth(outs: Ways, ts: Scope, c: Code(outs, ts)) → ∀ K: Sort(1), Said(outs, ts, c)(K) → Loops(outs, ts, c) → Option<ℕ> {
+    fn worth(
+        outs: Ways,
+        ts: Scope,
+        c: Code(outs, ts),
+    ) → ∀ K: Sort(1), Said(outs, ts, c)(K) → Loops(outs, ts, c) → Option<ℕ> {
         match c {
             jump(_, _, _, _, _) => λ K m x => None,
             set(_, _, _, _, _) with (rest) => rest,
-            branch(outs, ts, _, a, b) with (yes, no) => λ K m x => sum_of(yes(Said(outs, ts, b)(K), m, x.fst), no(K, others(outs, ts, a)(_, m), x.snd)),
-            block(outs, ts, us, a, b) with (first, then) => λ K m x => sum_of(first(Said(outs, Table::push_all(us)(ts), b)(K), m, x.fst), then(K, others(_, _, a)(_, m), x.snd)),
+            branch(outs, ts, _, a, b) with (yes, no) =>
+                λ K m x => sum_of(yes(Said(outs, ts, b)(K), m, x.fst), no(K, others(outs, ts, a)(_, m), x.snd)),
+            block(outs, ts, us, a, b) with (first, then) =>
+                λ K m x => sum_of(first(Said(outs, Table::push_all(us)(ts), b)(K), m, x.fst), then(K, others(_, _, a)(_, m), x.snd)),
             repeat(outs, ts, us, _, b) with (body) => λ K m x => match m {
-                rounds(most, _, inner) => sum_of(rounds_worth(most, x.fst.once, body(K, inner, x.fst.loops)), body(K, inner, x.snd)),
+                rounds(most, _, inner) =>
+                    sum_of(rounds_worth(most, x.fst.once, body(K, inner, x.fst.loops)), body(K, inner, x.snd)),
                 each(most, _, inner, _) => {
                     let ts := Table::push_all(us)(ts);
                     Some(rounds_sum(most, x.fst.once, λ i => body(End, inner(i)), without_loops(_, ts, b)(x.snd), dearer_loops(_, ts, b), x.fst.loops, x.snd))
@@ -140,6 +153,7 @@ namespace Native {
     }
 
     // ## The dearest way
+
     fn dearer<L>(more: L → L → L, a, b: Option<Bill<L>>) → Option<Bill<L>> {
         match a {
             None => b,
@@ -192,9 +206,10 @@ namespace Native {
             set(_, _, o, _, _) with (rest) => λ n => on_top(p.op(o), rest(n)),
             branch(outs, ts, c, a, b) with (yes, no) => λ n => on_top(p.test, dearer(
                 dearer_loops(outs, ts, branch(outs, ts, c, a, b)),
-                both_bills(yes(n), Some(Bill { once: 0, loops: no_loops(outs, ts, b) })), both_bills(Some(Bill { once: 0, loops: no_loops(outs, ts, a) }), no(n))
+                both_bills(yes(n), Some(Bill { once: 0, loops: no_loops(outs, ts, b) })), both_bills(Some(Bill { once: 0, loops: no_loops(outs, ts, a) }), no(n)),
             )),
-            block(outs, ts, us, a, b) with (first, then) => λ n => dearer(dearer_loops(outs, ts, block(outs, ts, us, a, b)), both_bills(first(Succ(n)), Some(Bill { once: 0, loops: no_loops(_, _, b) })), both_bills(first(0), then(n))),
+            block(outs, ts, us, a, b) with (first, then) =>
+                λ n => dearer(dearer_loops(outs, ts, block(outs, ts, us, a, b)), both_bills(first(Succ(n)), Some(Bill { once: 0, loops: no_loops(_, _, b) })), both_bills(first(0), then(n))),
             repeat(_, _, _, _, b) with (body) => λ n => around(no_loops(_, _, b), body(0), body(Succ(n))),
             call(_, _, _, _, _) => λ n => Some(Bill { once: 0, loops: true }),
         }

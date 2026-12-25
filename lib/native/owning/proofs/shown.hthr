@@ -7,6 +7,7 @@ namespace Native {
     namespace Owning {
         namespace Outline {
             // # Values by number
+
             fn Values → Sort { ℕ → Option<Value> }
 
             fn held({ ts: Scope }, e: Env(ts)) → Values { e.vals.get() }
@@ -21,16 +22,16 @@ namespace Native {
                             place => v,
                             look => v,
                             owners => None,
-                            block(_) => None
+                            block(_) => None,
                         },
-                        _ => None
-                    }
+                        _ => None,
+                    },
                 }
             }
 
             theorem place_in_ref(r: Bool, v: Val(ref_ty(r))): place_in(Value::mk(ref_ty(r), v)) = at_ref(r)(v) {
                 match r {
-                    _ => Refl()
+                    _ => Refl(),
                 }
             }
 
@@ -38,7 +39,7 @@ namespace Native {
                 value: Value,
                 there: g(n) = Some(value),
                 is_: place_in(value) = p,
-                ref_: ∃ r: Bool, value.ty = ref_ty(r)
+                ref_: ∃ r: Bool, value.ty = ref_ty(r),
             }
 
             fn Places_at(g: Values, ns: List<ℕ>) → List<Place> → Sort {
@@ -46,8 +47,8 @@ namespace Native {
                     [] => λ ps => ps == Nil<Place>,
                     [n, .._] with (ih) => λ ps => match ps {
                         [] => Empty,
-                        [p, ..ps] => Place_at(g, n, p) × ih(ps)
-                    }
+                        [p, ..ps] => Place_at(g, n, p) × ih(ps),
+                    },
                 }
             }
 
@@ -56,11 +57,13 @@ namespace Native {
             fn loans_of(ps: List<Place>) → (ways: List<How>) → List<Loan> {
                 match ps {
                     [] => λ _ => [],
-                    [p, .._] with (ih) => λ ways => [Loan::mk(stays(Places::at_or(ways, How::write)(0)), p), ..ih(Places::Short::tail(ways))]
+                    [p, .._] with (ih) =>
+                        λ ways => [Loan::mk(stays(Places::at_or(ways, How::write)(0)), p), ..ih(Places::Short::tail(ways))],
                 }
             }
 
             // # What a register holds
+
             fn Kept(t: Ty) → Val(t) → Places::Cell → Sort {
                 match t {
                     word(w) => λ v c => c == Places::Cell::num(v.toNat()),
@@ -72,8 +75,8 @@ namespace Native {
                         place => λ p c => c == as_cell(p),
                         look => λ p c => c == as_cell(p),
                         owners => λ _ _ => Unit,
-                        block(_) => λ _ _ => Unit
-                    }
+                        block(_) => λ _ _ => Unit,
+                    },
                 }
             }
 
@@ -82,19 +85,23 @@ namespace Native {
                     good => Kept(v.ty)(v.val)(c),
                     own(j) => Kept(v.ty)(v.val)(c) × (place_in(v) = Some([j])),
                     named(j, x) => ∃ p: Place, Place_at(g, x, p) × (place_in(v) = p.map(λ _ => [j])),
-                    seen(refs, ways, o) => ∃ ps: List<Place>, ∃ was: Thing, Places_at(g, refs)(ps) × Owners_at(g, o, was) × (v = Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was))) × Lendable(loans_of(ps)(ways), was),
-                    back(refs) => ∃ ps: List<Place>, Places_at(g, refs)(ps) × (Goes(outward(loans_of(ps)([])), place_in(v)) → c = as_cell(place_in(v).bind(outward(loans_of(ps)([]))))),
-                    other => Unit
+                    seen(refs, ways, o) =>
+                        ∃ ps: List<Place>, ∃ was: Thing, Places_at(g, refs)(ps) × Owners_at(g, o, was) × (v = Value::mk(Ty::owning(Kind::owners), lent(loans_of(ps)(ways), was))) × Lendable(loans_of(ps)(ways), was),
+                    back(refs) =>
+                        ∃ ps: List<Place>, Places_at(g, refs)(ps) × (Goes(outward(loans_of(ps)([])), place_in(v)) → c = as_cell(place_in(v).bind(outward(loans_of(ps)([]))))),
+                    other => Unit,
                 }
             }
 
             // # What the tree holds
+
             fn Same_tree(t: Places::Tree, o: Thing) → Sort { (c: Places::Path) → t(c) = tree_of(o)(c) }
 
             fn Owned(now: Now, g: Values, t: Places::Tree) → Sort {
                 match now {
                     these(ns) => (n: ℕ) → Places::has(ns, n) → ∃ o: Thing, Owners_at(g, n, o) × Same_tree(t, o),
-                    away(refs, ways, was, left) => ∃ ps: List<Place>, ∃ l: Thing, Places_at(g, refs)(ps) × Owners_at(g, left, l) × (n: ℕ) → Places::has(was, n) → ∃ o: Thing, Owners_at(g, n, o) × (Fits(o, l, loans_of(ps)(ways), loans_of(ps)(ways))(0) → Same_tree(t, given_back(loans_of(ps)(ways), o, l)))
+                    away(refs, ways, was, left) =>
+                        ∃ ps: List<Place>, ∃ l: Thing, Places_at(g, refs)(ps) × Owners_at(g, left, l) × (n: ℕ) → Places::has(was, n) → ∃ o: Thing, Owners_at(g, n, o) × (Fits(o, l, loans_of(ps)(ways), loans_of(ps)(ways))(0) → Same_tree(t, given_back(loans_of(ps)(ways), o, l))),
                 }
             }
 
@@ -102,126 +109,199 @@ namespace Native {
                 as_many: a.is_.size = size,
                 no_more: (n: ℕ) → size <= n → g(n) = None<Value>,
                 values: (n: ℕ) → (v: Value) → g(n) = Some(v) → Right(is_at(a, n), v, g, s.regs(n)),
-                owners: Owned(a.now, g, s.tree)
+                owners: Owned(a.now, g, s.tree),
             }
 
             // # More values
-            theorem more_place({ g, h: Values }, m: More(g, h), n: ℕ, p: Place, a: Place_at(g, n, p)): Place_at(h, n, p) { Place_at::mk(a.value, m(n, a.value, a.there), a.is_, a.ref_) }
 
-            theorem more_places({ g, h: Values }, m: More(g, h), ns: List<ℕ>): (ps: List<Place>) → Places_at(g, ns)(ps) → Places_at(h, ns)(ps) {
+            theorem more_place(
+                { g, h: Values },
+                m: More(g, h),
+                n: ℕ, p: Place,
+                a: Place_at(g, n, p),
+            ): Place_at(h, n, p) {
+                Place_at::mk(a.value, m(n, a.value, a.there), a.is_, a.ref_)
+            }
+
+            theorem more_places({ g, h: Values }, m: More(g, h), ns: List<ℕ>):
+                (ps: List<Place>) → Places_at(g, ns)(ps) → Places_at(h, ns)(ps)
+            {
                 match ns {
                     [] => λ _ h => h,
                     [n, .._] with (ih) => λ ps => match ps {
                         [] => λ h => h,
-                        [p, ..ps] => λ a => (more_place(m, n, p, a.fst), ih(ps, a.snd))
-                    }
+                        [p, ..ps] => λ a => (more_place(m, n, p, a.fst), ih(ps, a.snd)),
+                    },
                 }
             }
 
-            theorem more_right({ g, h: Values }, m: More(g, h), i: Is, v: Value, c: Places::Cell): Right(i, v, g, c) → Right(i, v, h, c) {
+            theorem more_right(
+                { g, h: Values },
+                m: More(g, h),
+                i: Is, v: Value, c: Places::Cell,
+            ): Right(i, v, g, c) → Right(i, v, h, c) {
                 match i {
                     good => λ r => r,
                     own(_) => λ r => r,
                     named(_, x) => λ r => ⟨r.witness, (more_place(m, x, _, r.proof.fst), r.proof.snd)⟩,
-                    seen(refs, _, o) => λ r => ⟨r.witness, ⟨r.proof.witness, (more_places(m, refs)(_, r.proof.proof.fst), (m(o, _, r.proof.proof.snd.fst), r.proof.proof.snd.snd))⟩⟩,
+                    seen(refs, _, o) =>
+                        λ r => ⟨r.witness, ⟨r.proof.witness, (more_places(m, refs)(_, r.proof.proof.fst), (m(o, _, r.proof.proof.snd.fst), r.proof.proof.snd.snd))⟩⟩,
                     back(refs) => λ r => ⟨r.witness, (more_places(m, refs)(_, r.proof.fst), r.proof.snd)⟩,
-                    other => λ r => r
+                    other => λ r => r,
                 }
             }
 
-            theorem more_owned({ g, h: Values }, m: More(g, h), now: Now, t: Places::Tree): Owned(now, g, t) → Owned(now, h, t) {
+            theorem more_owned(
+                { g, h: Values },
+                m: More(g, h),
+                now: Now, t: Places::Tree,
+            ): Owned(now, g, t) → Owned(now, h, t) {
                 match now {
-                    these(ns) => λ r n in_ => ⟨(r(n, in_)).witness, (m(n, _, (r(n, in_)).proof.fst), (r(n, in_)).proof.snd)⟩,
+                    these(ns) => λ r n in_ => ⟨r(n, in_).witness, (m(n, _, r(n, in_).proof.fst), r(n, in_).proof.snd)⟩,
                     away(refs, _, _, left) => λ r => ⟨r.witness, ⟨r.proof.witness, (more_places(m, refs)(_, r.proof.proof.fst), (m(left, _, r.proof.proof.snd.fst), λ n in_ => {
                         let one := r.proof.proof.snd.snd(n, in_);
                         ⟨one.witness, (m(n, _, one.proof.fst), one.proof.snd)⟩
-                    }))⟩⟩
+                    }))⟩⟩,
                 }
             }
 
             // One value is there, whatever else is.
-            theorem one_value(g: Values, n: ℕ, { v, w: Value }, a: g(n) = Some(v), b: g(n) = Some(w)): v = w { Option::some_inj(_, _, Eq::trans(a, b)) }
+            theorem one_value(g: Values, n: ℕ, { v, w: Value }, a: g(n) = Some(v), b: g(n) = Some(w)): v = w {
+                Option::some_inj(_, _, Eq::trans(a, b))
+            }
 
-            theorem same_value_place(v, w: Value, p, q: Place, e: v = w, a: place_in(v) = p, b: place_in(w) = q): p = q { Eq::trans(a, Places::mapped(place_in, e).trans(b)) }
+            theorem same_value_place(
+                v, w: Value, p, q: Place,
+                e: v = w,
+                a: place_in(v) = p,
+                b: place_in(w) = q,
+            ): p = q {
+                Eq::trans(a, Places::mapped(place_in, e).trans(b))
+            }
 
-            theorem same_place(g: Values, n: ℕ, p, q: Place, a: Place_at(g, n, p), b: Place_at(g, n, q)): p = q { same_value_place(a.value, b.value, p, q, one_value(g, n, a.there, b.there), a.is_, b.is_) }
+            theorem same_place(g: Values, n: ℕ, p, q: Place, a: Place_at(g, n, p), b: Place_at(g, n, q)): p = q {
+                same_value_place(a.value, b.value, p, q, one_value(g, n, a.there, b.there), a.is_, b.is_)
+            }
 
-            theorem same_places({ g: Values }, ns: List<ℕ>): (ps, qs: List<Place>) → Places_at(g, ns)(ps) → Places_at(g, ns)(qs) → ps = qs {
+            theorem same_places({ g: Values }, ns: List<ℕ>):
+                (ps, qs: List<Place>) → Places_at(g, ns)(ps) → Places_at(g, ns)(qs) → ps = qs
+            {
                 match ns {
                     [] => λ _ _ a b => Eq::trans(a, b),
                     [_, .._] with (ih) => λ ps qs => match ps {
                         [] => λ a _ => false_elim(a),
                         [p, ..ps] => match qs {
                             [] => λ _ b => false_elim(b),
-                            [q, ..qs] => λ a b => cong_cons(p, q, ps, qs, same_place(g, _, p, q, a.fst, b.fst), ih(ps, qs, a.snd, b.snd))
-                        }
-                    }
+                            [q, ..qs] =>
+                                λ a b => cong_cons(p, q, ps, qs, same_place(g, _, p, q, a.fst, b.fst), ih(ps, qs, a.snd, b.snd)),
+                        },
+                    },
                 }
             }
 
             // ## The next value
+
             struct Next(g, h: Values, size: ℕ, v: Value) {
                 older: ∀ n < size, h(n) = g(n),
                 newest: h(size) = Some(v),
-                no_more: (n: ℕ) → size + 1 <= n → h(n) = None<Value>
+                no_more: (n: ℕ) → size + 1 <= n → h(n) = None<Value>,
             }
 
-            theorem below_size({ a: At }, { size: ℕ }, { g: Values }, { s: Places::State }, h: Shown(a, size, g, s), n: ℕ, v: Value, is_: g(n) = Some(v)): n < size {
+            theorem below_size(
+                { a: At }, { size: ℕ }, { g: Values }, { s: Places::State },
+                h: Shown(a, size, g, s),
+                n: ℕ, v: Value,
+                is_: g(n) = Some(v),
+            ): n < size {
                 match below_or_ge(n, size) {
                     Inl(low) => low,
-                    Inr(high) => Option::none_ne_some(v, Eq::trans(h.no_more(n, high), is_), _)
+                    Inr(high) => Option::none_ne_some(v, Eq::trans(h.no_more(n, high), is_), _),
                 }
             }
 
             theorem not_both(n, size: ℕ, low: n < size, high: size <= n): Empty { by omega }
 
-            theorem next_below({ g, h: Values }, { size: ℕ }, { v: Value }, x: Next(g, h, size, v), n: ℕ, w: Value, is_: h(n) = Some(w)): n < size + 1 {
+            theorem next_below(
+                { g, h: Values }, { size: ℕ }, { v: Value },
+                x: Next(g, h, size, v),
+                n: ℕ, w: Value,
+                is_: h(n) = Some(w),
+            ): n < size + 1 {
                 match below_or_ge(n, size + 1) {
                     Inl(low) => low,
-                    Inr(high) => Option::none_ne_some(w, Eq::trans(x.no_more(n, high), is_), _)
+                    Inr(high) => Option::none_ne_some(w, Eq::trans(x.no_more(n, high), is_), _),
                 }
             }
 
-            theorem next_more({ a: At }, { size: ℕ }, { g: Values }, { s: Places::State }, sh: Shown(a, size, g, s), { h: Values }, { v: Value }, x: Next(g, h, size, v)): More(g, h) { λ n w is_ => x.older(n, below_size(sh, n, w, is_)).trans(is_) }
+            theorem next_more(
+                { a: At }, { size: ℕ }, { g: Values }, { s: Places::State },
+                sh: Shown(a, size, g, s),
+                { h: Values }, { v: Value },
+                x: Next(g, h, size, v),
+            ): More(g, h) {
+                λ n w is_ => x.older(n, below_size(sh, n, w, is_)).trans(is_)
+            }
 
-            theorem is_older(a: At, now: Now, i: Is, n: ℕ, low: n < a.is_.size): is_at(At::mk(now, a.is_.push(i)), n) = is_at(a, n) {
-                Places::mapped(λ(o: Option<Is>) => match o {
-                    None => Is::other,
-                    Some(x) => x
-                }, Table::get_older(a.is_, i, n, low))
+            theorem is_older(a: At, now: Now, i: Is, n: ℕ, low: n < a.is_.size):
+                is_at(At::mk(now, a.is_.push(i)), n) = is_at(a, n)
+            {
+                Places::mapped(
+                    λ(o: Option<Is>) => match o {
+                        None => Is::other,
+                        Some(x) => x,
+                    },
+                    Table::get_older(a.is_, i, n, low),
+                )
             }
 
             theorem is_newest(a: At, now: Now, i: Is): is_at(At::mk(now, a.is_.push(i)), a.is_.size) = i {
-                Places::mapped(λ(o: Option<Is>) => match o {
-                    None => Is::other,
-                    Some(x) => x
-                }, Table::get_newest(a.is_, i))
+                Places::mapped(
+                    λ(o: Option<Is>) => match o {
+                        None => Is::other,
+                        Some(x) => x,
+                    },
+                    Table::get_newest(a.is_, i),
+                )
             }
 
             // The registers below `size` are as they were, and the one for the new value is right.
-            theorem shown_next({ a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State }, sh: Shown(a, size, g, s), v: Value, x: Next(g, h, size, v), now: Now, i: Is, t: Places::State, kept: ∀ n < size, t.regs(n) = s.regs(n), new: Right(i, v, h, t.regs(size)), owned: Owned(now, h, t.tree)): Shown(At::mk(now, a.is_.push(i)), size + 1, h, t) {
+            theorem shown_next(
+                { a: At }, { size: ℕ }, { g, h: Values }, { s: Places::State },
+                sh: Shown(a, size, g, s),
+                v: Value,
+                x: Next(g, h, size, v),
+                now: Now, i: Is, t: Places::State,
+                kept: ∀ n < size, t.regs(n) = s.regs(n),
+                new: Right(i, v, h, t.regs(size)),
+                owned: Owned(now, h, t.tree),
+            ): Shown(At::mk(now, a.is_.push(i)), size + 1, h, t) {
                 let more := next_more(sh, x);
-                Shown::mk(Places::mapped(λ(n: ℕ) => n + 1, sh.as_many), x.no_more, λ n w is_ => match below_or_ge(n, size) {
-                    Inl(low) => {
-                        have old := sh.values(n, w, Eq::trans(x.older(n, low), is_));
-                        rw(is_older(a, now, i, n, eq_subst_l(λ(m: ℕ) => n < m, sh.as_many, low)));
-                        rw(kept(n, low));
-                        more_right(more, _, w, _, old)
+                Shown::mk(
+                    Places::mapped(λ(n: ℕ) => n + 1, sh.as_many),
+                    x.no_more,
+                    λ n w is_ => match below_or_ge(n, size) {
+                        Inl(low) => {
+                            have old := sh.values(n, w, Eq::trans(x.older(n, low), is_));
+                            rw(is_older(a, now, i, n, eq_subst_l(λ(m: ℕ) => n < m, sh.as_many, low)));
+                            rw(kept(n, low));
+                            more_right(more, _, w, _, old)
+                        },
+                        Inr(high) => {
+                            have here: n = size := match split(n, size, next_below(x, n, w, is_)) {
+                                before(low) => false_elim(not_both(n, size, low, high)),
+                                last(e) => e,
+                            };
+                            rw(here) in is_;
+                            rw(here);
+                            rw(one_value(h, size, x.newest, is_).symm);
+                            rw(-sh.as_many);
+                            rw(is_newest(a, now, i));
+                            rw(sh.as_many);
+                            new
+                        },
                     },
-                    Inr(high) => {
-                        have here: n = size := match split(n, size, next_below(x, n, w, is_)) {
-                            before(low) => false_elim(not_both(n, size, low, high)),
-                            last(e) => e
-                        };
-                        rw(here) in is_;
-                        rw(here);
-                        rw(one_value(h, size, x.newest, is_).symm);
-                        rw(-sh.as_many);
-                        rw(is_newest(a, now, i));
-                        rw(sh.as_many);
-                        new
-                    }
-                }, owned)
+                    owned,
+                )
             }
         }
     }

@@ -38,174 +38,203 @@ import x86::Decode::Field::{ Field::er, Field::floatScalar, Field::floatSource, 
 
 namespace Map6 {
     fn row061x → List<Line> {
-        [Line::vector(MandatoryPrefix::np, 0x0613, [Line::evexScalar16], { // VCVTSH2SS
-            DecodeM::pure(Instr::simdConvert(SimdConvert::scalar(IeeePrecision::half, IeeePrecision::single, (<- Field::scalar(Field::floatScalar(Field::sae))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0613, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::half(2))], { // VCVTPH2PSX
-            DecodeM::pure(Instr::simdConvert(SimdConvert::packed(Conversion::float(IeeePrecision::half, IeeePrecision::single), (<- Field::unary(Field::floatSource(Field::sae))))))
-        })]
+        [
+            Line::vector(MandatoryPrefix::np, 0x0613, [Line::evexScalar16], { // VCVTSH2SS
+                DecodeM::pure(Instr::simdConvert(SimdConvert::scalar(IeeePrecision::half, IeeePrecision::single, (<- Field::scalar(Field::floatScalar(Field::sae))))))
+            }),
+            Line::vector(MandatoryPrefix::p66, 0x0613, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::half(2))], { // VCVTPH2PSX
+                DecodeM::pure(Instr::simdConvert(SimdConvert::packed(Conversion::float(IeeePrecision::half, IeeePrecision::single), (<- Field::unary(Field::floatSource(Field::sae))))))
+            }),
+        ]
     }
 
     fn row062x → List<Line> {
-        [Line::bfloat16Op(MandatoryPrefix::np, 0x062C, { // VSCALEFBF16
-            DecodeM::pure(Instr::simdMath(SimdMath::binaryPacked(FloatBinaryOp::scalef, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x062C, [Line::evex16], { // VSCALEFPH
-            DecodeM::pure(Instr::simdMath(SimdMath::binaryPacked(FloatBinaryOp::scalef, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x062D, [Line::evexScalar16], { // VSCALEFSH
-            DecodeM::pure(Instr::simdMath(SimdMath::binaryScalar(FloatBinaryOp::scalef, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        })]
+        [
+            Line::bfloat16Op(MandatoryPrefix::np, 0x062C, { // VSCALEFBF16
+                DecodeM::pure(Instr::simdMath(SimdMath::binaryPacked(FloatBinaryOp::scalef, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }),
+            Line::vector(MandatoryPrefix::p66, 0x062C, [Line::evex16], { // VSCALEFPH
+                DecodeM::pure(Instr::simdMath(SimdMath::binaryPacked(FloatBinaryOp::scalef, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x062D, [Line::evexScalar16], { // VSCALEFSH
+                DecodeM::pure(Instr::simdMath(SimdMath::binaryScalar(FloatBinaryOp::scalef, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }),
+        ]
     }
 
     fn row064x → List<Line> {
-        [Line::bfloat16Op(MandatoryPrefix::np, 0x0642, { // VGETEXPBF16
-            DecodeM::pure(Instr::simdMath(SimdMath::unaryPacked(FloatUnaryOp::getexp, Precision::bfloat16, (<- Field::unary(Field::floatSource(Field::sae))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0642, [Line::evex16], { // VGETEXPPH
-            DecodeM::pure(Instr::simdMath(SimdMath::unaryPacked(FloatUnaryOp::getexp, Precision::half, (<- Field::unary(Field::floatSource(Field::sae))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0643, [Line::evexScalar16], { // VGETEXPSH
-            DecodeM::pure(Instr::simdMath(SimdMath::unaryScalar(FloatUnaryOp::getexp, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::sae))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x064C, { // VRCPBF16
-            DecodeM::pure(Instr::simdMath(SimdMath::fineEstimatePacked(EstimateOp::rcp, Precision::bfloat16, (<- Field::unary(Field::vecSource)))))
-        }), Line::vector(MandatoryPrefix::p66, 0x064C, [Line::evex16], { // VRCPPH
-            DecodeM::pure(Instr::simdMath(SimdMath::fineEstimatePacked(EstimateOp::rcp, Precision::half, (<- Field::unary(Field::vecSource)))))
-        }), Line::vector(MandatoryPrefix::p66, 0x064D, [Line::evexScalar16], { // VRCPSH
-            DecodeM::pure(Instr::simdMath(SimdMath::fineEstimateScalar(EstimateOp::rcp, IeeePrecision::half, (<- Field::scalar(Field::vecMem)))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x064E, { // VRSQRTBF16
-            DecodeM::pure(Instr::simdMath(SimdMath::fineEstimatePacked(EstimateOp::rsqrt, Precision::bfloat16, (<- Field::unary(Field::vecSource)))))
-        }), Line::vector(MandatoryPrefix::p66, 0x064E, [Line::evex16], { // VRSQRTPH
-            DecodeM::pure(Instr::simdMath(SimdMath::fineEstimatePacked(EstimateOp::rsqrt, Precision::half, (<- Field::unary(Field::vecSource)))))
-        }), Line::vector(MandatoryPrefix::p66, 0x064F, [Line::evexScalar16], { // VRSQRTSH
-            DecodeM::pure(Instr::simdMath(SimdMath::fineEstimateScalar(EstimateOp::rsqrt, IeeePrecision::half, (<- Field::scalar(Field::vecMem)))))
-        })]
+        [
+            Line::bfloat16Op(MandatoryPrefix::np, 0x0642, { // VGETEXPBF16
+                DecodeM::pure(Instr::simdMath(SimdMath::unaryPacked(FloatUnaryOp::getexp, Precision::bfloat16, (<- Field::unary(Field::floatSource(Field::sae))))))
+            }),
+            Line::vector(MandatoryPrefix::p66, 0x0642, [Line::evex16], { // VGETEXPPH
+                DecodeM::pure(Instr::simdMath(SimdMath::unaryPacked(FloatUnaryOp::getexp, Precision::half, (<- Field::unary(Field::floatSource(Field::sae))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x0643, [Line::evexScalar16], { // VGETEXPSH
+                DecodeM::pure(Instr::simdMath(SimdMath::unaryScalar(FloatUnaryOp::getexp, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::sae))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x064C, { // VRCPBF16
+                DecodeM::pure(Instr::simdMath(SimdMath::fineEstimatePacked(EstimateOp::rcp, Precision::bfloat16, (<- Field::unary(Field::vecSource)))))
+            }), Line::vector(MandatoryPrefix::p66, 0x064C, [Line::evex16], { // VRCPPH
+                DecodeM::pure(Instr::simdMath(SimdMath::fineEstimatePacked(EstimateOp::rcp, Precision::half, (<- Field::unary(Field::vecSource)))))
+            }), Line::vector(MandatoryPrefix::p66, 0x064D, [Line::evexScalar16], { // VRCPSH
+                DecodeM::pure(Instr::simdMath(SimdMath::fineEstimateScalar(EstimateOp::rcp, IeeePrecision::half, (<- Field::scalar(Field::vecMem)))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x064E, { // VRSQRTBF16
+                DecodeM::pure(Instr::simdMath(SimdMath::fineEstimatePacked(EstimateOp::rsqrt, Precision::bfloat16, (<- Field::unary(Field::vecSource)))))
+            }), Line::vector(MandatoryPrefix::p66, 0x064E, [Line::evex16], { // VRSQRTPH
+                DecodeM::pure(Instr::simdMath(SimdMath::fineEstimatePacked(EstimateOp::rsqrt, Precision::half, (<- Field::unary(Field::vecSource)))))
+            }), Line::vector(MandatoryPrefix::p66, 0x064F, [Line::evexScalar16], { // VRSQRTSH
+                DecodeM::pure(Instr::simdMath(SimdMath::fineEstimateScalar(EstimateOp::rsqrt, IeeePrecision::half, (<- Field::scalar(Field::vecMem)))))
+            }),
+        ]
     }
 
     fn row065x → List<Line> {
-        [Line::vector(MandatoryPrefix::pF3, 0x0656, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], { // VFMADDCPH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::complexPacked(ComplexOp::vfmaddc, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::pF2, 0x0656, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], { // VFCMADDCPH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::complexPacked(ComplexOp::vfcmaddc, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x0657, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], { // VFMADDCSH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::complexScalar(ComplexOp::vfmaddc, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::vector(MandatoryPrefix::pF2, 0x0657, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], { // VFCMADDCSH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::complexScalar(ComplexOp::vfcmaddc, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        })]
+        [
+            Line::vector(MandatoryPrefix::pF3, 0x0656, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], { // VFMADDCPH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::complexPacked(ComplexOp::vfmaddc, (<- Field::packed(Field::floatSource(Field::er))))))
+            }),
+            Line::vector(MandatoryPrefix::pF2, 0x0656, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], { // VFCMADDCPH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::complexPacked(ComplexOp::vfcmaddc, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::pF3, 0x0657, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], { // VFMADDCSH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::complexScalar(ComplexOp::vfmaddc, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::vector(MandatoryPrefix::pF2, 0x0657, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], { // VFCMADDCSH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::complexScalar(ComplexOp::vfcmaddc, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }),
+        ]
     }
 
     fn row068x → List<Line> {
-        [Line::vector(MandatoryPrefix::np, 0x0680, [Line::evex256Up([Feature::avx512Bmm], WBit::w0, TupleType::fullMem)], { // VBMACOR16X16X16
-            DecodeM::pure(Instr::simdInt(SimdInt::vbmac(BitSum::or, (<- Field::unmasked))))
-        }), Line::vector(MandatoryPrefix::np, 0x0680, [Line::evex256Up([Feature::avx512Bmm], WBit::w1, TupleType::fullMem)], { // VBMACXOR16X16X16
-            DecodeM::pure(Instr::simdInt(SimdInt::vbmac(BitSum::xor, (<- Field::unmasked))))
-        }), Line::vector(MandatoryPrefix::np, 0x0681, [Line::evex([Feature::avx512Bmm], WBit::w0, TupleType::fullMem)], { // VBITREVB
-            DecodeM::pure(Instr::simdInt(SimdInt::unary(PackedUnaryOp::vbitrev, Size::b8, OrMmx::vec((<- Field::unary(Field::vecSource))))))
-        })]
+        [
+            Line::vector(MandatoryPrefix::np, 0x0680, [Line::evex256Up([Feature::avx512Bmm], WBit::w0, TupleType::fullMem)], { // VBMACOR16X16X16
+                DecodeM::pure(Instr::simdInt(SimdInt::vbmac(BitSum::or, (<- Field::unmasked))))
+            }),
+            Line::vector(MandatoryPrefix::np, 0x0680, [Line::evex256Up([Feature::avx512Bmm], WBit::w1, TupleType::fullMem)], { // VBMACXOR16X16X16
+                DecodeM::pure(Instr::simdInt(SimdInt::vbmac(BitSum::xor, (<- Field::unmasked))))
+            }), Line::vector(MandatoryPrefix::np, 0x0681, [Line::evex([Feature::avx512Bmm], WBit::w0, TupleType::fullMem)], { // VBITREVB
+                DecodeM::pure(Instr::simdInt(SimdInt::unary(PackedUnaryOp::vbitrev, Size::b8, OrMmx::vec((<- Field::unary(Field::vecSource))))))
+            }),
+        ]
     }
 
     fn row069x → List<Line> {
-        [Line::vector(MandatoryPrefix::p66, 0x0696, [Line::evex16], { // VFMADDSUB132PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmaddsub, FmaOrder::o132, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0697, [Line::evex16], { // VFMSUBADD132PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmsubadd, FmaOrder::o132, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x0698, { // VFMADD132BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o132, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0698, [Line::evex16], { // VFMADD132PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o132, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x0699, [Line::evexScalar16], { // VFMADD132SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmadd, FmaOrder::o132, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x069A, { // VFMSUB132BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o132, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x069A, [Line::evex16], { // VFMSUB132PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o132, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x069B, [Line::evexScalar16], { // VFMSUB132SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmsub, FmaOrder::o132, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x069C, { // VFNMADD132BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o132, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x069C, [Line::evex16], { // VFNMADD132PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o132, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x069D, [Line::evexScalar16], { // VFNMADD132SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmadd, FmaOrder::o132, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x069E, { // VFNMSUB132BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o132, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x069E, [Line::evex16], { // VFNMSUB132PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o132, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x069F, [Line::evexScalar16], { // VFNMSUB132SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmsub, FmaOrder::o132, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        })]
+        [
+            Line::vector(MandatoryPrefix::p66, 0x0696, [Line::evex16], { // VFMADDSUB132PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmaddsub, FmaOrder::o132, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }),
+            Line::vector(MandatoryPrefix::p66, 0x0697, [Line::evex16], { // VFMSUBADD132PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmsubadd, FmaOrder::o132, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x0698, { // VFMADD132BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o132, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x0698, [Line::evex16], { // VFMADD132PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o132, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x0699, [Line::evexScalar16], { // VFMADD132SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmadd, FmaOrder::o132, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x069A, { // VFMSUB132BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o132, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x069A, [Line::evex16], { // VFMSUB132PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o132, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x069B, [Line::evexScalar16], { // VFMSUB132SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmsub, FmaOrder::o132, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x069C, { // VFNMADD132BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o132, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x069C, [Line::evex16], { // VFNMADD132PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o132, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x069D, [Line::evexScalar16], { // VFNMADD132SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmadd, FmaOrder::o132, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x069E, { // VFNMSUB132BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o132, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x069E, [Line::evex16], { // VFNMSUB132PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o132, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x069F, [Line::evexScalar16], { // VFNMSUB132SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmsub, FmaOrder::o132, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }),
+        ]
     }
 
     fn row06Ax → List<Line> {
-        [Line::vector(MandatoryPrefix::p66, 0x06A6, [Line::evex16], { // VFMADDSUB213PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmaddsub, FmaOrder::o213, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06A7, [Line::evex16], { // VFMSUBADD213PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmsubadd, FmaOrder::o213, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x06A8, { // VFMADD213BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o213, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06A8, [Line::evex16], { // VFMADD213PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o213, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06A9, [Line::evexScalar16], { // VFMADD213SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmadd, FmaOrder::o213, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x06AA, { // VFMSUB213BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o213, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06AA, [Line::evex16], { // VFMSUB213PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o213, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06AB, [Line::evexScalar16], { // VFMSUB213SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmsub, FmaOrder::o213, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x06AC, { // VFNMADD213BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o213, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06AC, [Line::evex16], { // VFNMADD213PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o213, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06AD, [Line::evexScalar16], { // VFNMADD213SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmadd, FmaOrder::o213, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x06AE, { // VFNMSUB213BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o213, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06AE, [Line::evex16], { // VFNMSUB213PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o213, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06AF, [Line::evexScalar16], { // VFNMSUB213SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmsub, FmaOrder::o213, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        })]
+        [
+            Line::vector(MandatoryPrefix::p66, 0x06A6, [Line::evex16], { // VFMADDSUB213PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmaddsub, FmaOrder::o213, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }),
+            Line::vector(MandatoryPrefix::p66, 0x06A7, [Line::evex16], { // VFMSUBADD213PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmsubadd, FmaOrder::o213, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x06A8, { // VFMADD213BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o213, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06A8, [Line::evex16], { // VFMADD213PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o213, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06A9, [Line::evexScalar16], { // VFMADD213SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmadd, FmaOrder::o213, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x06AA, { // VFMSUB213BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o213, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06AA, [Line::evex16], { // VFMSUB213PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o213, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06AB, [Line::evexScalar16], { // VFMSUB213SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmsub, FmaOrder::o213, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x06AC, { // VFNMADD213BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o213, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06AC, [Line::evex16], { // VFNMADD213PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o213, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06AD, [Line::evexScalar16], { // VFNMADD213SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmadd, FmaOrder::o213, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x06AE, { // VFNMSUB213BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o213, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06AE, [Line::evex16], { // VFNMSUB213PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o213, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06AF, [Line::evexScalar16], { // VFNMSUB213SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmsub, FmaOrder::o213, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }),
+        ]
     }
 
     fn row06Bx → List<Line> {
-        [Line::vector(MandatoryPrefix::p66, 0x06B6, [Line::evex16], { // VFMADDSUB231PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmaddsub, FmaOrder::o231, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06B7, [Line::evex16], { // VFMSUBADD231PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmsubadd, FmaOrder::o231, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x06B8, { // VFMADD231BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o231, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06B8, [Line::evex16], { // VFMADD231PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o231, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06B9, [Line::evexScalar16], { // VFMADD231SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmadd, FmaOrder::o231, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x06BA, { // VFMSUB231BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o231, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06BA, [Line::evex16], { // VFMSUB231PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o231, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06BB, [Line::evexScalar16], { // VFMSUB231SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmsub, FmaOrder::o231, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x06BC, { // VFNMADD231BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o231, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06BC, [Line::evex16], { // VFNMADD231PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o231, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06BD, [Line::evexScalar16], { // VFNMADD231SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmadd, FmaOrder::o231, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::bfloat16Op(MandatoryPrefix::np, 0x06BE, { // VFNMSUB231BF16
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o231, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06BE, [Line::evex16], { // VFNMSUB231PH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o231, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::p66, 0x06BF, [Line::evexScalar16], { // VFNMSUB231SH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmsub, FmaOrder::o231, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        })]
+        [
+            Line::vector(MandatoryPrefix::p66, 0x06B6, [Line::evex16], { // VFMADDSUB231PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmaddsub, FmaOrder::o231, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }),
+            Line::vector(MandatoryPrefix::p66, 0x06B7, [Line::evex16], { // VFMSUBADD231PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaAlternating(AlternatingOp::fmsubadd, FmaOrder::o231, IeeePrecision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x06B8, { // VFMADD231BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o231, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06B8, [Line::evex16], { // VFMADD231PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmadd, FmaOrder::o231, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06B9, [Line::evexScalar16], { // VFMADD231SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmadd, FmaOrder::o231, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x06BA, { // VFMSUB231BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o231, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06BA, [Line::evex16], { // VFMSUB231PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fmsub, FmaOrder::o231, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06BB, [Line::evexScalar16], { // VFMSUB231SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fmsub, FmaOrder::o231, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x06BC, { // VFNMADD231BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o231, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06BC, [Line::evex16], { // VFNMADD231PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmadd, FmaOrder::o231, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06BD, [Line::evexScalar16], { // VFNMADD231SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmadd, FmaOrder::o231, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::bfloat16Op(MandatoryPrefix::np, 0x06BE, { // VFNMSUB231BF16
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o231, Precision::bfloat16, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06BE, [Line::evex16], { // VFNMSUB231PH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaPacked(FmaOp::fnmsub, FmaOrder::o231, Precision::half, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::p66, 0x06BF, [Line::evexScalar16], { // VFNMSUB231SH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::fmaScalar(FmaOp::fnmsub, FmaOrder::o231, IeeePrecision::half, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }),
+        ]
     }
 
     fn row06Dx → List<Line> {
-        [Line::vector(MandatoryPrefix::pF3, 0x06D6, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], { // VFMULCPH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::complexPacked(ComplexOp::vfmulc, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::pF2, 0x06D6, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], { // VFCMULCPH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::complexPacked(ComplexOp::vfcmulc, (<- Field::packed(Field::floatSource(Field::er))))))
-        }), Line::vector(MandatoryPrefix::pF3, 0x06D7, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], { // VFMULCSH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::complexScalar(ComplexOp::vfmulc, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        }), Line::vector(MandatoryPrefix::pF2, 0x06D7, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], { // VFCMULCSH
-            DecodeM::pure(Instr::simdFloat(SimdFloat::complexScalar(ComplexOp::vfcmulc, (<- Field::scalar(Field::floatScalar(Field::er))))))
-        })]
+        [
+            Line::vector(MandatoryPrefix::pF3, 0x06D6, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], { // VFMULCPH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::complexPacked(ComplexOp::vfmulc, (<- Field::packed(Field::floatSource(Field::er))))))
+            }),
+            Line::vector(MandatoryPrefix::pF2, 0x06D6, [Line::evex([Feature::avx512fp16], WBit::w0, TupleType::full(4))], { // VFCMULCPH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::complexPacked(ComplexOp::vfcmulc, (<- Field::packed(Field::floatSource(Field::er))))))
+            }), Line::vector(MandatoryPrefix::pF3, 0x06D7, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], { // VFMULCSH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::complexScalar(ComplexOp::vfmulc, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }), Line::vector(MandatoryPrefix::pF2, 0x06D7, [Line::evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(4))], { // VFCMULCSH
+                DecodeM::pure(Instr::simdFloat(SimdFloat::complexScalar(ComplexOp::vfcmulc, (<- Field::scalar(Field::floatScalar(Field::er))))))
+            }),
+        ]
     }
 
-    fn map6Lines → List<Line> { row061x ++ row062x ++ row064x ++ row065x ++ row068x ++ row069x ++ row06Ax ++ row06Bx ++ row06Dx }
+    fn map6Lines → List<Line> {
+        row061x ++ row062x ++ row064x ++ row065x ++ row068x ++ row069x ++ row06Ax ++ row06Bx ++ row06Dx
+    }
 }

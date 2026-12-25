@@ -16,12 +16,13 @@ import self::behind;
 namespace Places {
     namespace Short {
         // # What is known at one point
+
         // A name is never used for a second place. So a register has a new name each time that it is
         // written, and `now` says which one. The register-name 0 is never there. A register of which
         // nothing is known has that one.
         struct Known {
             rows: Rows,
-            now: List<ℕ>
+            now: List<ℕ>,
         }
 
         fn now(p: Known) → ℕ → ℕ { at_or(p.now, 0) }
@@ -37,7 +38,7 @@ namespace Places {
         fn tail<A>(xs: List<A>) → List<A> {
             match xs {
                 [] => [],
-                [_, ..xs] => xs
+                [_, ..xs] => xs,
             }
         }
 
@@ -45,11 +46,12 @@ namespace Places {
         fn set_at(n, r: ℕ) → List<ℕ> → List<ℕ> {
             match r {
                 0 => λ xs => [n, ..tail(xs)],
-                _ + 1 with (ih) => λ xs => [at_or(xs, 0)(0), ..ih(tail(xs))]
+                _ + 1 with (ih) => λ xs => [at_or(xs, 0)(0), ..ih(tail(xs))],
             }
         }
 
         // # Why it is refused
+
         inductive Why {
             // The place in this register may have moved, or nothing is known of it.
             stale(r: ℕ),
@@ -73,13 +75,13 @@ namespace Places {
             // The routine doesn't keep what `finish` says.
             promise,
             // What is known at the start of this loop didn't settle.
-            restless
+            restless,
         }
 
         fn first_of(a, b: Option<Why>) → Option<Why> {
             match a {
                 None => b,
-                Some(w) => Some(w)
+                Some(w) => Some(w),
             }
         }
 
@@ -89,7 +91,7 @@ namespace Places {
         fn first_why(why: ℕ → Option<Why>, rs: List<ℕ>) → Option<Why> {
             match rs {
                 [] => None,
-                [r, .._] with (ih) => first_of(why(r), ih)
+                [r, .._] with (ih) => first_of(why(r), ih),
             }
         }
 
@@ -97,14 +99,17 @@ namespace Places {
         fn is_stale(k: ℕ, p: Known, r: ℕ) → Option<Why> {
             match reg_row(k, p, r) {
                 gone(_) => Some(on_side(same(now(p)(r), 0), Why::stale(r), Why::ended(r))),
-                here(use_, _, _, _, _) => or_why(use_, Why::stale(r))
+                here(use_, _, _, _, _) => or_why(use_, Why::stale(r)),
             }
         }
 
         // The same, or it isn't its turn.
-        fn is_ended(k: ℕ, p: Known, r: ℕ) → Option<Why> { first_of(is_stale(k, p, r), or_why(is_mine(reg_row(k, p, r)), Why::ended(r))) }
+        fn is_ended(k: ℕ, p: Known, r: ℕ) → Option<Why> {
+            first_of(is_stale(k, p, r), or_why(is_mine(reg_row(k, p, r)), Why::ended(r)))
+        }
 
         // # One operation
+
         // `o` with a name for each register, and `new` for the one that it writes.
         fn as_names(n: ℕ → ℕ, new: ℕ, o: Op) → Op {
             match o {
@@ -117,7 +122,7 @@ namespace Places {
                 load_word(_, r) => Op::load_word(new, n(r)),
                 load_ref(_, r, far) => Op::load_ref(new, n(r), each(name_there(n), far)),
                 store_word(r, i) => Op::store_word(n(r), i),
-                store_ref(r, x) => Op::store_ref(n(r), n(x))
+                store_ref(r, x) => Op::store_ref(n(r), n(x)),
             }
         }
 
@@ -133,16 +138,18 @@ namespace Places {
                 load_word(d, _) => Some(d),
                 load_ref(d, _, _) => Some(d),
                 store_word(_, _) => None,
-                store_ref(_, _) => None
+                store_ref(_, _) => None,
             }
         }
 
-        fn do_op(k: ℕ, p: Known, o: Op) → Known { Known::mk(after_op(k, p.rows, as_names(now(p), unused(k, p), o)), from_arg(target(o), p.now, λ d => set_at(unused(k, p), d)(p.now))) }
+        fn do_op(k: ℕ, p: Known, o: Op) → Known {
+            Known::mk(after_op(k, p.rows, as_names(now(p), unused(k, p), o)), from_arg(target(o), p.now, λ d => set_at(unused(k, p), d)(p.now)))
+        }
 
         fn is_nil<A>(xs: List<A>) → Bool {
             match xs {
                 [] => true,
-                [_, .._] => false
+                [_, .._] => false,
             }
         }
 
@@ -153,12 +160,14 @@ namespace Places {
                 read => true,
                 behind => true,
                 unwritten => true,
-                _ => false
+                _ => false,
             }
         }
 
         // `*r` surely lies in no owner that is only for reading.
-        fn may_write(k: ℕ, ways: ℕ → Way, p: Known, r: ℕ) → Bool { ! only_reads(kind_now(k, p, r)) && every(k, λ j => ! is_fixed(ways(j)) || not_in(what(k, p), r, j)) }
+        fn may_write(k: ℕ, ways: ℕ → Way, p: Known, r: ℕ) → Bool {
+            ! only_reads(kind_now(k, p, r)) && every(k, λ j => ! is_fixed(ways(j)) || not_in(what(k, p), r, j))
+        }
 
         // May one take a reference like this to an owner that is there for `w`?
         fn no_lend(j: ℕ, way, w: Way) → Option<Why> {
@@ -168,16 +177,16 @@ namespace Places {
                     along => closed_,
                     behind => closed_,
                     unwritten => closed_,
-                    _ => None
+                    _ => None,
                 },
                 write => match w {
                     along => closed_,
                     behind => closed_,
                     unwritten => closed_,
                     read => Some(Why::constant(Name::root(j))),
-                    write => None
+                    write => None,
                 },
-                _ => None
+                _ => None,
             }
         }
 
@@ -187,27 +196,34 @@ namespace Places {
                 same(_, r, reads) => or_why(reads || ! only_reads(kind_now(k, p, r)), Why::constant(Name::reg(r))),
                 store_word(r, _) => or_why(may_write(k, ways, p, r), Why::constant(Name::reg(r))),
                 // `*r = x` uses `r` first. That may end `x`.
-                store_ref(r, x) => first_of(or_why(may_write(k, ways, p, r), Why::constant(Name::reg(r))), first_of(or_why(there(row_at(use_one(k, p.rows, up(k, now(p)(r)), Use::write), up(k, now(p)(x)))), Why::ended(x)), or_why(! is_nil(homes(k, near_of(reg_row(k, p, r)))), Why::stale(r)))),
-                _ => None
+                store_ref(r, x) =>
+                    first_of(or_why(may_write(k, ways, p, r), Why::constant(Name::reg(r))), first_of(or_why(there(row_at(use_one(k, p.rows, up(k, now(p)(r)), Use::write), up(k, now(p)(x)))), Why::ended(x)), or_why(! is_nil(homes(k, near_of(reg_row(k, p, r)))), Why::stale(r)))),
+                _ => None,
             }
         }
 
         // ## What a write ends besides
+
         // The registers with the places that `o` writes to.
         fn written(o: Op) → List<ℕ> {
             match o {
                 store_word(r, _) => [r],
                 store_ref(r, _) => [r],
-                _ => []
+                _ => [],
             }
         }
 
         // What is left before a write to the places in `rs`.
-        fn ahead(k: ℕ, p: Known, rs: List<ℕ>) → Known { Known::mk(end_looks(k, p.rows, each(λ r => up(k, now(p)(r)), rs)), p.now) }
+        fn ahead(k: ℕ, p: Known, rs: List<ℕ>) → Known {
+            Known::mk(end_looks(k, p.rows, each(λ r => up(k, now(p)(r)), rs)), p.now)
+        }
 
-        fn no_op(k: ℕ, ways: ℕ → Way, p: Known, o: Op) → Option<Why> { first_of(first_why(is_ended(k, p), needs(o)), not_now(k, ways, p, o)) }
+        fn no_op(k: ℕ, ways: ℕ → Way, p: Known, o: Op) → Option<Why> {
+            first_of(first_why(is_ended(k, p), needs(o)), not_now(k, ways, p, o))
+        }
 
         // # Calls
+
         // What a routine says of itself. It is lent `count` places, which it calls its owners.
         // `start` is what it may count on, and `finish` what is known when it is done. It
         // restructures nothing under an owner that is `steady`. `ways` says what an owner is there
@@ -220,7 +236,7 @@ namespace Places {
             finish: Known,
             // It is only for an empty cell, which holds no places. That is part of what a call of it
             // means. Only `fresh` says this.
-            empty: Bool
+            empty: Bool,
         }
 
         fn way_in(g: Signature) → ℕ → Way { at_or(g.ways, Way::write) }
@@ -240,22 +256,29 @@ namespace Places {
         fn results(g: Signature, back: List<ℕ × ℕ>) → ℕ → List<ℕ × ℕ> {
             match back {
                 [] => λ _ => [],
-                [b, .._] with (ih) => λ d => on_side(gives(g, b.snd), [(d, now(g.finish)(b.snd)), ..ih(Succ(d))], ih(d))
+                [b, .._] with (ih) =>
+                    λ d => on_side(gives(g, b.snd), [(d, now(g.finish)(b.snd)), ..ih(Succ(d))], ih(d)),
             }
         }
 
         fn names_back(g: Signature, back: List<ℕ × ℕ>, xs: List<ℕ>) → ℕ → List<ℕ> {
             match back {
                 [] => λ _ => xs,
-                [b, .._] with (ih) => λ d => on_side(gives(g, b.snd), set_at(d, b.fst)(ih(Succ(d))), set_at(0, b.fst)(ih(d)))
+                [b, .._] with (ih) =>
+                    λ d => on_side(gives(g, b.snd), set_at(d, b.fst)(ih(Succ(d))), set_at(0, b.fst)(ih(d))),
             }
         }
 
-        fn call_names(k: ℕ, p: Known, g: Signature, c: Call) → Call { Call::mk(c.routine, each(now(p), c.lent), c.slices, each(now(p), c.passed), results(g, c.back)(unused(k, p))) }
+        fn call_names(k: ℕ, p: Known, g: Signature, c: Call) → Call {
+            Call::mk(c.routine, each(now(p), c.lent), c.slices, each(now(p), c.passed), results(g, c.back)(unused(k, p)))
+        }
 
-        fn do_call(k: ℕ, p: Known, g: Signature, c: Call) → Known { Known::mk(after_call(k, p.rows, call_names(k, p, g, c), way_in(g), firm_of(g), g.finish.rows), names_back(g, c.back, p.now)(unused(k, p))) }
+        fn do_call(k: ℕ, p: Known, g: Signature, c: Call) → Known {
+            Known::mk(after_call(k, p.rows, call_names(k, p, g, c), way_in(g), firm_of(g), g.finish.rows), names_back(g, c.back, p.now)(unused(k, p)))
+        }
 
         // ## What the routine counts on
+
         // Does `f` say all that `a` says? `n` is the number of names in `a`.
         fn tells(k, n: ℕ, a, f: Facts, from: Name → Bool) → Bool {
             every(n, λ i => {
@@ -265,7 +288,9 @@ namespace Places {
         }
 
         // The row of a name of the registers.
-        fn row_named(k: ℕ, p: Known, x: Name) → Row { from_arg(number(k, name_there(now(p), x)), Row::gone(0), row_at(p.rows)) }
+        fn row_named(k: ℕ, p: Known, x: Name) → Row {
+            from_arg(number(k, name_there(now(p), x)), Row::gone(0), row_at(p.rows))
+        }
 
         fn names_in(k: ℕ, p: Known) → ℕ { k + p.now.len() }
 
@@ -273,7 +298,7 @@ namespace Places {
         fn from_itself(k: ℕ, p: Known, x: Name) → Bool {
             match row_named(k, p, x) {
                 gone(_) => true,
-                here(_, _, _, _, from) => ! missing(from, Source::name(x))
+                here(_, _, _, _, from) => ! missing(from, Source::name(x)),
             }
         }
 
@@ -282,26 +307,35 @@ namespace Places {
         fn keeps_kind(was, says: Kind) → Bool { le_bit(only_reads(was), only_reads(says)) }
 
         // What is stored around the place in `a` may be used, as references of the kind `says`.
-        fn may_around(k: ℕ, p: Known, says: Kind, a: ℕ) → Bool { all_of(homes(k, near_of(reg_row(k, p, a))), λ i => is_mine(row_at(p.rows, i)) && (not_twice(row_at(p.rows, i), i) && keeps_kind(kind_in(row_at(p.rows, i)), says))) }
+        fn may_around(k: ℕ, p: Known, says: Kind, a: ℕ) → Bool {
+            all_of(homes(k, near_of(reg_row(k, p, a))), λ i => is_mine(row_at(p.rows, i)) && (not_twice(row_at(p.rows, i), i) && keeps_kind(kind_in(row_at(p.rows, i)), says)))
+        }
 
-        fn lent_mine(k: ℕ, p: Known, g: Signature, c: Call) → Bool { every(count(c), λ j => ! is_mine(row_at(g.start.rows, j)) || from_arg(arg(c.lent, j), true, may_around(k, p, kind_in(row_at(g.start.rows, j))))) }
+        fn lent_mine(k: ℕ, p: Known, g: Signature, c: Call) → Bool {
+            every(count(c), λ j => ! is_mine(row_at(g.start.rows, j)) || from_arg(arg(c.lent, j), true, may_around(k, p, kind_in(row_at(g.start.rows, j)))))
+        }
 
-        fn gets(k: ℕ, p: Known, g: Signature, c: Call) → Bool { same(count(c), g.count) && (lent_mine(k, p, g, c) && tells(g.count, names_in(g.count, g.start), what(g.count, g.start), lifted(k, what(k, p), c), from_itself(g.count, g.start))) }
+        fn gets(k: ℕ, p: Known, g: Signature, c: Call) → Bool {
+            same(count(c), g.count) && (lent_mine(k, p, g, c) && tells(g.count, names_in(g.count, g.start), what(g.count, g.start), lifted(k, what(k, p), c), from_itself(g.count, g.start)))
+        }
 
         // ## What the caller asks
+
         // The first two in `xs` that aren't known to be apart. Two that are both for reading may be the
         // same place. `both` says so for `x` and each of `xs`.
         fn next_overlap(f: Facts, x: ℕ, xs: List<ℕ>) → (ℕ → Bool) → Option<Why> {
             match xs {
                 [] => λ _ => None,
-                [y, .._] with (ih) => λ both => first_of(or_why(both(0) || is_apart(f.know(Name::reg(x), Name::reg(y))) && is_apart(f.know(Name::reg(y), Name::reg(x))), Why::overlap(x, y)), ih(λ j => both(Succ(j))))
+                [y, .._] with (ih) =>
+                    λ both => first_of(or_why(both(0) || is_apart(f.know(Name::reg(x), Name::reg(y))) && is_apart(f.know(Name::reg(y), Name::reg(x))), Why::overlap(x, y)), ih(λ j => both(Succ(j)))),
             }
         }
 
         fn first_overlap(f: Facts, xs: List<ℕ>) → (ℕ → Bool) → Option<Why> {
             match xs {
                 [] => λ _ => None,
-                [x, ..xs] with (ih) => λ fixed => first_of(next_overlap(f, x, xs)(λ j => fixed(0) && fixed(Succ(j))), ih(λ j => fixed(Succ(j))))
+                [x, ..xs] with (ih) =>
+                    λ fixed => first_of(next_overlap(f, x, xs)(λ j => fixed(0) && fixed(Succ(j))), ih(λ j => fixed(Succ(j)))),
             }
         }
 
@@ -309,7 +343,8 @@ namespace Places {
         fn first_constant(k: ℕ, p: Known, xs: List<ℕ>) → (ℕ → Bool) → Option<Why> {
             match xs {
                 [] => λ _ => None,
-                [x, .._] with (ih) => λ fixed => first_of(or_why(fixed(0) || ! only_reads(kind_now(k, p, x)), Why::constant(Name::reg(x))), ih(λ j => fixed(Succ(j))))
+                [x, .._] with (ih) =>
+                    λ fixed => first_of(or_why(fixed(0) || ! only_reads(kind_now(k, p, x)), Why::constant(Name::reg(x))), ih(λ j => fixed(Succ(j)))),
             }
         }
 
@@ -317,14 +352,14 @@ namespace Places {
         fn next_twice(b: ℕ × ℕ, back: List<ℕ × ℕ>) → Option<Why> {
             match back {
                 [] => None,
-                [a, .._] with (ih) => first_of(or_why(! same(a.snd, b.snd), Why::overlap(b.fst, a.fst)), ih)
+                [a, .._] with (ih) => first_of(or_why(! same(a.snd, b.snd), Why::overlap(b.fst, a.fst)), ih),
             }
         }
 
         fn first_twice(back: List<ℕ × ℕ>) → Option<Why> {
             match back {
                 [] => None,
-                [b, ..back] with (ih) => first_of(next_twice(b, back), ih)
+                [b, ..back] with (ih) => first_of(next_twice(b, back), ih),
             }
         }
 
@@ -336,26 +371,34 @@ namespace Places {
             first_why(λ r => or_why(there(row_at(rows, n(r))), Why::ended(r)), sent_regs(c, how))
         }
 
-        fn no_call(k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, p: Known, g: Signature, c: Call) → Option<Why> { first_of(first_why(is_stale(k, p), c.lent ++ c.passed), first_of(first_overlap(what(k, p), c.lent)(fixed_in(g)), first_of(first_constant(k, p, c.lent)(fixed_in(g)), first_of(or_why(keeps_firm(k, what(k, p), c, fixed_in(g), λ j => is_fixed(ways(j))), Why::asks(c)), first_of(first_why(is_ended(k, p), sent_regs(c, way_in(g))), first_of(sent_ends(k, p, way_in(g), c), first_of(or_why(gets(k, p, g, c), Why::asks(c)), first_of(or_why(keeps_firm(k, what(k, p), c, firm_of(g), firm), Why::unsteady(c)), first_of(or_why(g.empty || goes_along(k, what(k, p), c), Why::escapes(c)), first_of(first_twice(c.back), first_constant(k, p, c.passed)(λ r => only_reads(kind_in(reg_row(g.count, g.start, r)))))))))))))) }
+        fn no_call(k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, p: Known, g: Signature, c: Call) → Option<Why> {
+            first_of(first_why(is_stale(k, p), c.lent ++ c.passed), first_of(first_overlap(what(k, p), c.lent)(fixed_in(g)), first_of(first_constant(k, p, c.lent)(fixed_in(g)), first_of(or_why(keeps_firm(k, what(k, p), c, fixed_in(g), λ j => is_fixed(ways(j))), Why::asks(c)), first_of(first_why(is_ended(k, p), sent_regs(c, way_in(g))), first_of(sent_ends(k, p, way_in(g), c), first_of(or_why(gets(k, p, g, c), Why::asks(c)), first_of(or_why(keeps_firm(k, what(k, p), c, firm_of(g), firm), Why::unsteady(c)), first_of(or_why(g.empty || goes_along(k, what(k, p), c), Why::escapes(c)), first_of(first_twice(c.back), first_constant(k, p, c.passed)(λ r => only_reads(kind_in(reg_row(g.count, g.start, r))))))))))))))
+        }
 
         // # Two ways that meet
+
         // `t` is what was known where the ways part. A register that has the same name from before in
         // both keeps it. If the names differ, it gets a new one. `wants` are registers that get a new
         // one in any case.
-        fn differs(k, old: ℕ, a, b: Rows, wants: Bool, x, y: ℕ) → Bool { (wants || (! same(x, y) || leb(old, up(k, x)))) && (there(row_at(a, up(k, x))) && there(row_at(b, up(k, y)))) }
+        fn differs(k, old: ℕ, a, b: Rows, wants: Bool, x, y: ℕ) → Bool {
+            (wants || (! same(x, y) || leb(old, up(k, x)))) && (there(row_at(a, up(k, x))) && there(row_at(b, up(k, y))))
+        }
 
         fn differ(k, old: ℕ, a, b: Rows, wants: ℕ → Bool, xs: List<ℕ>) → List<ℕ> → ℕ → List<ℕ × ℕ> {
             match xs {
                 [] => λ _ _ => [],
                 [x, .._] with (ih) => λ ys r => match ys {
                     [] => [],
-                    [y, ..ys] => on_side(differs(k, old, a, b, wants(r), x, y), [(up(k, x), up(k, y)), ..ih(ys, Succ(r))], ih(ys, Succ(r)))
-                }
+                    [y, ..ys] =>
+                        on_side(differs(k, old, a, b, wants(r), x, y), [(up(k, x), up(k, y)), ..ih(ys, Succ(r))], ih(ys, Succ(r))),
+                },
             }
         }
 
         // Is `z` what the two ways call `x` and `y`?
-        fn stands_for(k: ℕ, J: Joined, x, y, z: ℕ) → Bool { there(row_at(J.rows, up(k, z))) && (same(called(J.left, up(k, z)), up(k, x)) && same(called(J.right, up(k, z)), up(k, y))) }
+        fn stands_for(k: ℕ, J: Joined, x, y, z: ℕ) → Bool {
+            there(row_at(J.rows, up(k, z))) && (same(called(J.left, up(k, z)), up(k, x)) && same(called(J.right, up(k, z)), up(k, y)))
+        }
 
         // The register's name behind the two ways, or 0 if one of them has lost it. `next` is the next
         // of the new names.
@@ -368,8 +411,8 @@ namespace Places {
                         let new := differs(k, old, a, b, wants(r), x, y);
                         let z := on_side(new, next, x);
                         [on_side(stands_for(k, J, x, y, z), z, 0), ..ih(ys, Succ(r), on_side(new, Succ(next), next))]
-                    }
-                }
+                    },
+                },
             }
         }
 
@@ -377,47 +420,50 @@ namespace Places {
         fn live_names(k, n: ℕ, xs: List<ℕ>) → List<ℕ> {
             match xs {
                 [] => [],
-                [x, .._] with (ih) => on_side(same(x, 0) || leb(n, up(k, x)), ih, [up(k, x), ..ih])
+                [x, .._] with (ih) => on_side(same(x, 0) || leb(n, up(k, x)), ih, [up(k, x), ..ih]),
             }
         }
 
         fn join(k: ℕ, wants: ℕ → Bool, t, a, b: Known) → Known {
             let old := t.rows.size;
-            let J := ways_meet(k, t.rows, a.rows, b.rows, live_names(k, old, a.now), differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
+            let J :=
+                ways_meet(k, t.rows, a.rows, b.rows, live_names(k, old, a.now), differ(k, old, a.rows, b.rows, wants, a.now)(b.now, 0));
             Known::mk(J.rows, meet_names(k, old, a.rows, b.rows, wants, J, a.now)(b.now, 0, down(k)(old)))
         }
 
         // # What is still needed
+
         fn still_named(keep: List<Bool>) → List<ℕ> → List<ℕ> {
             match keep {
                 [] => λ _ => [],
                 [b, .._] with (ih) => λ xs => match xs {
                     [] => [],
-                    [x, ..xs] => [on_side(b, x, 0), ..ih(xs)]
-                }
+                    [x, ..xs] => [on_side(b, x, 0), ..ih(xs)],
+                },
             }
         }
 
         fn do_only(t: Known, keep: List<Bool>) → Known { Known::mk(t.rows, still_named(keep)(t.now)) }
 
         // # The code
+
         inductive Found {
             refused(why: Why),
             // What is known at the end, and behind each block around it. `None` if no run gets there.
-            ok(next: Option<Known>, leaves: List<Option<Known>>)
+            ok(next: Option<Known>, leaves: List<Option<Known>>),
         }
 
         fn unless(w: Option<Why>, r: Found) → Found {
             match w {
                 None => r,
-                Some(w) => Found::refused(w)
+                Some(w) => Found::refused(w),
             }
         }
 
         fn and_if(r: Found, more: Option<Known> → List<Option<Known>> → Found) → Found {
             match r {
                 refused(w) => Found::refused(w),
-                ok(n, xs) => more(n, xs)
+                ok(n, xs) => more(n, xs),
             }
         }
 
@@ -428,8 +474,8 @@ namespace Places {
                 None => b,
                 Some(x) => match b {
                     None => Some(x),
-                    Some(y) => Some(join(k, neither(), t, x, y))
-                }
+                    Some(y) => Some(join(k, neither(), t, x, y)),
+                },
             }
         }
 
@@ -438,30 +484,35 @@ namespace Places {
                 [] => ys,
                 [x, ..xs] with (ih) => match ys {
                     [] => [x, ..xs],
-                    [y, ..ys] => [join_exit(k, t, x, y), ..ih(ys)]
-                }
+                    [y, ..ys] => [join_exit(k, t, x, y), ..ih(ys)],
+                },
             }
         }
 
         fn only_there(l: ℕ, t: Known) → List<Option<Known>> {
             match l {
                 0 => [Some(t)],
-                _ + 1 with (ih) => [None, ..ih]
+                _ + 1 with (ih) => [None, ..ih],
             }
         }
 
         fn and_then(k: ℕ, t: Known, r: Found, then: Known → Found) → Found {
             and_if(r, λ n xs => match n {
                 None => Found::ok(None, xs),
-                Some(u) => and_if(then(u), λ o ys => Found::ok(o, join_exits(k, t, xs, ys)))
+                Some(u) => and_if(then(u), λ o ys => Found::ok(o, join_exits(k, t, xs, ys))),
             })
         }
 
-        fn either_way(k: ℕ, t: Known, a, b: Found) → Found { and_if(a, λ n xs => and_if(b, λ o ys => Found::ok(join_exit(k, t, n, o), join_exits(k, t, xs, ys)))) }
+        fn either_way(k: ℕ, t: Known, a, b: Found) → Found {
+            and_if(a, λ n xs => and_if(b, λ o ys => Found::ok(join_exit(k, t, n, o), join_exits(k, t, xs, ys))))
+        }
 
-        fn closed(k: ℕ, t: Known, r: Found) → Found { and_if(r, λ n xs => Found::ok(join_exit(k, t, n, at_or(xs, None)(0)), tail(xs))) }
+        fn closed(k: ℕ, t: Known, r: Found) → Found {
+            and_if(r, λ n xs => Found::ok(join_exit(k, t, n, at_or(xs, None)(0)), tail(xs)))
+        }
 
         // ## Loops
+
         // The registers that the code writes.
         fn writes(c: Code) → ℕ → Bool {
             match c {
@@ -471,19 +522,21 @@ namespace Places {
                 branch(_, _, _) with (a, b) => λ r => a(r) || b(r),
                 block(_) with (a) => a,
                 repeat(_) with (a) => a,
-                _ => λ _ => false
+                _ => λ _ => false,
             }
         }
 
         fn same_names(xs: List<ℕ>) → List<ℕ> → Bool {
             match xs {
                 [] => λ _ => true,
-                [x, .._] with (ih) => λ ys => (same(x, 0) || same(at_or(ys, 0)(0), x)) && ih(tail(ys))
+                [x, .._] with (ih) => λ ys => (same(x, 0) || same(at_or(ys, 0)(0), x)) && ih(tail(ys)),
             }
         }
 
         // Does `h` hold again, if `v` is what is known behind the loop's start and its end?
-        fn holds_again(k: ℕ, t, h, v: Known) → Bool { same_names(h.now)(v.now) && still(k, t.rows.size, h.rows.size, h.rows, v.rows, and_owners(k, live_names(k, h.rows.size, h.now))) }
+        fn holds_again(k: ℕ, t, h, v: Known) → Bool {
+            same_names(h.now)(v.now) && still(k, t.rows.size, h.rows.size, h.rows, v.rows, and_owners(k, live_names(k, h.rows.size, h.now)))
+        }
 
         // `t` is what is known before the loop, and `h` what may be known at the start of its body.
         // Either it holds again at the end, or the next one to try is what both have in common. Each
@@ -496,8 +549,8 @@ namespace Places {
                     Some(u) => {
                         let v := join(k, wants, t, h, u);
                         on_side(holds_again(k, t, h, v), Found::ok(None, xs), ih(v))
-                    }
-                })
+                    },
+                }),
             }
         }
 
@@ -511,7 +564,7 @@ namespace Places {
         fn all_owners(k: ℕ) → List<Source> {
             match k {
                 0 => [],
-                j + 1 with (ih) => [Source::own(j), ..ih]
+                j + 1 with (ih) => [Source::own(j), ..ih],
             }
         }
 
@@ -519,7 +572,9 @@ namespace Places {
 
         // Each round takes something from the names of the registers, twice at most for each, or
         // something from the rows.
-        fn tries(k: ℕ, t: Known) → ℕ { std::num::nat::mul(Succ(std::num::nat::mul(t.now.len(), 2)), Succ(rows_most(t.rows.size + t.now.len(), all_sources(k, t.rows).len()))) }
+        fn tries(k: ℕ, t: Known) → ℕ {
+            std::num::nat::mul(Succ(std::num::nat::mul(t.now.len(), 2)), Succ(rows_most(t.rows.size + t.now.len(), all_sources(k, t.rows).len())))
+        }
 
         fn flow(G: ℕ → Signature, k: ℕ, firm: ℕ → Bool, ways: ℕ → Way, c: Code) → Known → Found {
             match c {
@@ -538,30 +593,34 @@ namespace Places {
                 block(_) with (body) => λ t => closed(k, t, body(t)),
                 leave(l) => λ t => Found::ok(None, only_there(l, t)),
                 repeat(a) with (body) => λ t => settle(k, writes(a), t, body, tries(k, t))(join(k, writes(a), t, t, t)),
-                only(keep) => λ t => Found::ok(Some(do_only(t, keep)), [])
+                only(keep) => λ t => Found::ok(Some(do_only(t, keep)), []),
             }
         }
 
         // # A routine
+
         // What is known at its start. `holds` says for some of the owners what the places in them
         // have to do with the others, and `sent` the same for each place that is passed. Without that
         // they have nothing to do with each other.
         fn owners_hold(holds: List<ℕ × List<Near>>, t: Rows) → Rows {
             match holds {
                 [] => t,
-                [h, .._] with (ih) => set_row(ih, h.fst, true, true, Kind::writes, [Near::mk(h.fst, Says::mk(Know::apart, Know::apart, true, false, false)), ..h.snd], [Source::name(Name::root(h.fst))])
+                [h, .._] with (ih) =>
+                    set_row(ih, h.fst, true, true, Kind::writes, [Near::mk(h.fst, Says::mk(Know::apart, Know::apart, true, false, false)), ..h.snd], [Source::name(Name::root(h.fst))]),
             }
         }
 
         fn begins(k: ℕ, holds: List<ℕ × List<Near>>, sent: List<List<Near>>) → Known {
             let go: (sent: List<List<Near>>) → ℕ → Known → Known := λ sent => match sent {
                 [] => λ _ t => t,
-                [near, .._] with (ih) => λ r t => ih(Succ(r), Known::mk(enter(k, t.rows, Use::none, true, true, Kind::writes, near, [Source::name(Name::reg(r))]), t.now ++ [Succ(r)]))
+                [near, .._] with (ih) =>
+                    λ r t => ih(Succ(r), Known::mk(enter(k, t.rows, Use::none, true, true, Kind::writes, near, [Source::name(Name::reg(r))]), t.now ++ [Succ(r)])),
             };
             go(sent)(0, Known::mk(owners_hold(holds, start_rows(k)).push(Row::gone(k)), []))
         }
 
         // ## Variables of its own
+
         // They are the owners behind those that it is lent. So every number from there on moves up.
         fn moved_up(n, own, i: ℕ) → ℕ { on_side(leb(Succ(i), n), i, i + own) }
 
@@ -570,40 +629,50 @@ namespace Places {
         fn moved_row(n, own: ℕ, r: Row) → Row {
             match r {
                 gone(by) => Row::gone(moved_up(n, own, by)),
-                here(use_, mine, a, near, from) => Row::here(use_, mine, a, each(moved_near(n, own), near), from)
+                here(use_, mine, a, near, from) => Row::here(use_, mine, a, each(moved_near(n, own), near), from),
             }
         }
 
-        fn row_opened(n, own: ℕ, t: Rows, i: ℕ) → Row { on_side(leb(Succ(i), n), moved_row(n, own, row_at(t, i)), on_side(leb(Succ(i), n + own), owner_row(i), moved_row(n, own, row_at(t, i - own)))) }
+        fn row_opened(n, own: ℕ, t: Rows, i: ℕ) → Row {
+            on_side(leb(Succ(i), n), moved_row(n, own, row_at(t, i)), on_side(leb(Succ(i), n + own), owner_row(i), moved_row(n, own, row_at(t, i - own))))
+        }
 
         fn all_rows(f: ℕ → Row, m: ℕ) → Rows {
             match m {
                 0 => Native::Table::empty,
-                i + 1 with (ih) => ih.push(f(i))
+                i + 1 with (ih) => ih.push(f(i)),
             }
         }
 
         // What is known at the start of the code. The new owners hold no places.
-        fn opened(n, own: ℕ, p: Known) → Known { Known::mk(all_rows(row_opened(n, own, p.rows), p.rows.size + own), p.now) }
+        fn opened(n, own: ℕ, p: Known) → Known {
+            Known::mk(all_rows(row_opened(n, own, p.rows), p.rows.size + own), p.now)
+        }
 
         fn first_below(n: ℕ, why: ℕ → Option<Why>) → Option<Why> {
             match n {
                 0 => None,
-                i + 1 with (ih) => first_of(ih, why(i))
+                i + 1 with (ih) => first_of(ih, why(i)),
             }
         }
 
         // What the caller gets may not lie in one of them: no result, and nothing that is stored in
         // what was lent.
         fn stays_out(g: Signature, own: ℕ, t: Known, j: ℕ) → Option<Why> {
-            let test := λ(x: Name, asks: Bool) => or_why(! asks || (what(g.count + own, t)).not_from(x, Source::own(j)), Why::outlives(x, j));
+            let test :=
+                λ(x: Name, asks: Bool) => or_why(! asks || what(g.count + own, t).not_from(x, Source::own(j)), Why::outlives(x, j));
             first_of(first_below(g.finish.now.len(), λ r => test(Name::reg(r), gives(g, r))), first_below(g.count, λ i => test(Name::root(i), true)))
         }
 
-        fn left_behind(g: Signature, own: ℕ, t: Known) → Option<Why> { first_below(own, λ i => stays_out(g, own, t, g.count + i)) }
+        fn left_behind(g: Signature, own: ℕ, t: Known) → Option<Why> {
+            first_below(own, λ i => stays_out(g, own, t, g.count + i))
+        }
 
         // ## The end
-        fn is_from(k: ℕ, p: Known, x, y: Name) → Bool { from_arg(number(k, name_there(now(p), y)), false, λ j => (about(near_of(row_named(k, p, x)), j)).up) }
+
+        fn is_from(k: ℕ, p: Known, x, y: Name) → Bool {
+            from_arg(number(k, name_there(now(p), y)), false, λ j => about(near_of(row_named(k, p, x)), j).up)
+        }
 
         // Whose turn it is: what `a` has left, `b` has too. It was taken from no more, and
         // is an `&mut` only if it is one in `b`.
@@ -621,31 +690,40 @@ namespace Places {
         fn kept_from(k, h: ℕ, a, b: Known, x: Name) → Bool {
             match row_named(k, a, x) {
                 gone(_) => true,
-                here(_, _, _, _, from) => all_from(from, from_of(row_named(h, b, x)))
+                here(_, _, _, _, from) => all_from(from, from_of(row_named(h, b, x))),
             }
         }
 
-        fn keeps_word(g: Signature, own: ℕ, t: Known) → Bool { tells(g.count, names_in(g.count, g.finish), what(g.count, g.finish), what(g.count + own, t), kept_from(g.count, g.count + own, g.finish, t)) && turn_kept(g.count, g.count + own, names_in(g.count, g.finish), g.finish, t, λ x => x) }
+        fn keeps_word(g: Signature, own: ℕ, t: Known) → Bool {
+            tells(g.count, names_in(g.count, g.finish), what(g.count, g.finish), what(g.count + own, t), kept_from(g.count, g.count + own, g.finish, t)) && turn_kept(g.count, g.count + own, names_in(g.count, g.finish), g.finish, t, λ x => x)
+        }
 
         fn keeps_promise(g: Signature, own: ℕ, r: Found) → Found {
             and_if(r, λ n xs => match n {
                 None => Found::ok(None, xs),
-                Some(t) => unless(left_behind(g, own, t), on_side(keeps_word(g, own, t), Found::ok(Some(t), xs), Found::refused(Why::promise)))
+                Some(t) =>
+                    unless(left_behind(g, own, t), on_side(keeps_word(g, own, t), Found::ok(Some(t), xs), Found::refused(Why::promise))),
             })
         }
 
-        fn check_code(G: ℕ → Signature, g: Signature, own: ℕ, c: Code) → Found { keeps_promise(g, own, flow(G, g.count + own, firm_of(g), way_in(g), c)(opened(g.count, own, g.start))) }
+        fn check_code(G: ℕ → Signature, g: Signature, own: ℕ, c: Code) → Found {
+            keeps_promise(g, own, flow(G, g.count + own, firm_of(g), way_in(g), c)(opened(g.count, own, g.start)))
+        }
 
         // ## The two that are built in
+
         // `fresh` counts on nothing. `swap` may have any signature that passes `swap_fits`. This one is for
         // trees with no places in them.
-        fn fresh_sig() → Signature { Signature::mk(1, [], [], Known::mk(Native::Table::empty, []), begins(1, [], []), true) }
+        fn fresh_sig() → Signature {
+            Signature::mk(1, [], [], Known::mk(Native::Table::empty, []), begins(1, [], []), true)
+        }
 
         // Afterwards each of the two holds what one of them held before.
         fn from_both(p: Known, j: ℕ) → Known {
             match row_at(p.rows, j) {
                 gone(_) => p,
-                here(use_, mine, a, near, _) => Known::mk(p.rows.put(j, Row::here(use_, mine, a, near, [Source::name(Name::root(0)), Source::name(Name::root(1))])), p.now)
+                here(use_, mine, a, near, _) =>
+                    Known::mk(p.rows.put(j, Row::here(use_, mine, a, near, [Source::name(Name::root(0)), Source::name(Name::root(1))])), p.now),
             }
         }
 
@@ -670,25 +748,30 @@ namespace Places {
                 here(_, _, _, _, from) => {
                     let was := row_named(g.count, g.start, crossed_name(x));
                     there(was) && all_from(from, from_of(was))
-                }
+                },
             }
         }
 
-        fn swap_fits(g: Signature) → Bool { ! g.empty && leb(2, g.count) && (! firm_of(g)(0) && ! firm_of(g)(1) && (all_elsewhere(g.count, g.start) && (tells(g.count, names_in(g.count, g.finish), what(g.count, g.finish), crossed_facts(what(g.count, g.start)), crossed_from(g)) && turn_kept(g.count, g.count, names_in(g.count, g.finish), g.finish, g.start, crossed_name)))) }
+        fn swap_fits(g: Signature) → Bool {
+            ! g.empty && leb(2, g.count) && (! firm_of(g)(0) && ! firm_of(g)(1) && (all_elsewhere(g.count, g.start) && (tells(g.count, names_in(g.count, g.finish), what(g.count, g.finish), crossed_facts(what(g.count, g.start)), crossed_from(g)) && turn_kept(g.count, g.count, names_in(g.count, g.finish), g.finish, g.start, crossed_name))))
+        }
 
         // # Is it in order?
+
         // What a signature says is written by a person or a program. So it is checked once that the
         // rows fit together.
         fn know_same(a, b: Know) → Bool { le_know(a, b) && le_know(b, a) }
 
         fn bit_same(a, b: Bool) → Bool { le_bit(a, b) && le_bit(b, a) }
 
-        fn says_same(s, r: Says) → Bool { know_same(s.to, r.to) && (know_same(s.back, r.back) && (bit_same(s.up, r.up) && (bit_same(s.down, r.down) && bit_same(s.both, r.both)))) }
+        fn says_same(s, r: Says) → Bool {
+            know_same(s.to, r.to) && (know_same(s.back, r.back) && (bit_same(s.up, r.up) && (bit_same(s.down, r.down) && bit_same(s.both, r.both))))
+        }
 
         fn all_below(n: ℕ, xs: List<Near>) → Bool {
             match xs {
                 [] => true,
-                [e, .._] with (ih) => leb(Succ(e.who), n) && ih
+                [e, .._] with (ih) => leb(Succ(e.who), n) && ih,
             }
         }
 
@@ -700,22 +783,28 @@ namespace Places {
                     let own := about(near, i);
                     let it_ := own.up && (! own.down && know_same(own.back, own.to));
                     let alone := leb(Succ(i), k) || says_same(own, itself());
-                    let pairs := every(t.size, λ j => same(i, j) || (! there(row_at(t, j)) || says_same(about(near, j), flipped(about(near_of(row_at(t, j)), i)))));
+                    let pairs :=
+                        every(t.size, λ j => same(i, j) || (! there(row_at(t, j)) || says_same(about(near, j), flipped(about(near_of(row_at(t, j)), i)))));
                     all_below(t.size, near) && (it_ && (alone && pairs))
-                }
+                },
             }
         }
 
         fn row_good(k: ℕ, t: Rows, i: ℕ) → Bool { row_test(k, t, i, row_at(t, i)) }
 
-        fn name_good(k: ℕ, p: Known, r: ℕ) → Bool { leb(Succ(up(k, now(p)(r))), p.rows.size) && every(p.now.len(), λ q => same(r, q) || (same(now(p)(r), 0) || ! same(now(p)(r), now(p)(q)))) }
+        fn name_good(k: ℕ, p: Known, r: ℕ) → Bool {
+            leb(Succ(up(k, now(p)(r))), p.rows.size) && every(p.now.len(), λ q => same(r, q) || (same(now(p)(r), 0) || ! same(now(p)(r), now(p)(q))))
+        }
 
-        fn in_order(k: ℕ, p: Known) → Bool { leb(Succ(k), p.rows.size) && ! there(row_at(p.rows, k)) && (every(p.rows.size, row_good(k, p.rows)) && every(p.now.len(), name_good(k, p))) }
+        fn in_order(k: ℕ, p: Known) → Bool {
+            leb(Succ(k), p.rows.size) && ! there(row_at(p.rows, k)) && (every(p.rows.size, row_good(k, p.rows)) && every(p.now.len(), name_good(k, p)))
+        }
 
         // # Whole programs
+
         struct Program {
             sig: Signature,
-            body: Body
+            body: Body,
         }
 
         // `fresh` has the signature above, whatever is written there.
@@ -723,29 +812,30 @@ namespace Places {
             match p.body {
                 code(_, _) => p.sig,
                 fresh(_) => fresh_sig(),
-                swap => p.sig
+                swap => p.sig,
             }
         }
 
         fn sigs(P: ℕ → Program) → ℕ → Signature { λ i => sig_of(P(i)) }
 
-        fn routine_of(p: Program) → Routine { Routine::mk((sig_of(p)).count, (sig_of(p)).empty, p.body) }
+        fn routine_of(p: Program) → Routine { Routine::mk(sig_of(p).count, sig_of(p).empty, p.body) }
 
         fn routines(P: ℕ → Program) → ℕ → Routine { λ i => routine_of(P(i)) }
 
         fn is_ok(r: Found) → Bool {
             match r {
                 refused(_) => false,
-                ok(_, _) => true
+                ok(_, _) => true,
             }
         }
 
         // The whole check of one routine, with the signatures of all that it may call.
         fn passes_check(P: ℕ → Program, p: Program) → Bool {
             match p.body {
-                code(own, c) => in_order(p.sig.count, p.sig.start) && in_order(p.sig.count, p.sig.finish) && is_ok(check_code(sigs(P), p.sig, own, c)),
+                code(own, c) =>
+                    in_order(p.sig.count, p.sig.start) && in_order(p.sig.count, p.sig.finish) && is_ok(check_code(sigs(P), p.sig, own, c)),
                 fresh(_) => true,
-                swap => in_order(p.sig.count, p.sig.start) && in_order(p.sig.count, p.sig.finish) && swap_fits(p.sig)
+                swap => in_order(p.sig.count, p.sig.start) && in_order(p.sig.count, p.sig.finish) && swap_fits(p.sig),
             }
         }
     }

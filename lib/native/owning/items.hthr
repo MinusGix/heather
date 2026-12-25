@@ -5,13 +5,17 @@ import std::memory::memory;
 import self::heap_routines;
 import self::packed;
 
-fn items_take<M: Memory>(w: Native::Width, h: &mut M, a, b: u64) → Option<u64> { if a + b < a { None } else { block_take(&mut h, Native::Owning::InHeap::words_in(w, a + b), 0) } }
+fn items_take<M: Memory>(w: Native::Width, h: &mut M, a, b: u64) → Option<u64> {
+    if a + b < a { None } else { block_take(&mut h, Native::Owning::InHeap::words_in(w, a + b), 0) }
+}
 
 fn items_give<M: Memory>(w: Native::Width, h: &mut M, b, n: u64) {
     block_give(&mut h, b, Native::Owning::InHeap::words_in(w, n));
 }
 
-fn item_read<M: Memory>(w: Native::Width, h: M, b, i: u64) → BitVec(Native::bits(w)) { Native::Owning::InHeap::item_in(w, h.word(b, i >> Native::Owning::InHeap::word_shift(w)), i & Native::Owning::InHeap::last_in(w)) }
+fn item_read<M: Memory>(w: Native::Width, h: M, b, i: u64) → BitVec(Native::bits(w)) {
+    Native::Owning::InHeap::item_in(w, h.word(b, i >> Native::Owning::InHeap::word_shift(w)), i & Native::Owning::InHeap::last_in(w))
+}
 
 fn item_write<M: Memory>(w: Native::Width, h: &mut M, b, i: u64, x: BitVec(Native::bits(w))) {
     let at_ := i >> Native::Owning::InHeap::word_shift(w);

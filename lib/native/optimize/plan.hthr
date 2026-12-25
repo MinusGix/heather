@@ -19,7 +19,7 @@ namespace Native {
         // added before it, as if it stood behind them.
         struct Early {
             op: Op,
-            args: List<ℕ>
+            args: List<ℕ>,
         }
 
         // What a jump brings.
@@ -28,11 +28,11 @@ namespace Native {
             constant(v: ℕ),
             // A test of two parts that should get a jump each. `alone` is what either of them answers
             // alone: `false` for `a && b`.
-            test(alone: Bool)
+            test(alone: Bool),
         }
 
         struct Arrival {
-            values: List<Coming>
+            values: List<Coming>,
         }
 
         // How a test that is made of others is written. For `a && b` there can be a branch on `a` and
@@ -42,7 +42,7 @@ namespace Native {
             copies(yes, no: Bool),
             // There is a label in front of the side `yes`, or else `no`. `other` says whether the other
             // side may be written more than once.
-            label(yes, other: Bool)
+            label(yes, other: Bool),
         }
 
         inductive Plan {
@@ -61,18 +61,21 @@ namespace Native {
             // loop for each answer to the tests `splits`, which are among those. The new loop
             // carries `plus` too, and knows in each round those of `guesses` that seem to hold. `peel`
             // rounds stand before it, and one round of it is `turns` more than one of the old.
-            loop(us: List<Ty>, needs: List<ℕ>, early: List<Early>, splits: List<ℕ>, plus: More(us), guesses: List<Guess(us)>, peel, turns: ℕ, body: Plan)
+            loop(us: List<Ty>, needs: List<ℕ>, early: List<Early>, splits: List<ℕ>, plus: More(us), guesses: List<Guess(us)>, peel, turns: ℕ, body: Plan),
         }
 
         // ## Reading a plan
+
         // A proof that computes, since data is carried along it.
-        fn same_cons(t, u: Ty, ts, us: List<Ty>, p: t = u, q: ts = us) → [t, ..ts] = [u, ..us] { J(λ(u: Ty, _: t = u) => [t, ..ts] = [u, ..us], J(λ(us: List<Ty>, _: ts = us) => [t, ..ts] = [t, ..us], Refl(), q), p) }
+        fn same_cons(t, u: Ty, ts, us: List<Ty>, p: t = u, q: ts = us) → [t, ..ts] = [u, ..us] {
+            J(λ(u: Ty, _: t = u) => [t, ..ts] = [u, ..us], J(λ(us: List<Ty>, _: ts = us) => [t, ..ts] = [t, ..us], Refl(), q), p)
+        }
 
         fn same_tys(us: List<Ty>) → (vs: List<Ty>) → Option<(us = vs)> {
             match us {
                 [] => λ vs => match vs {
                     [] => Some(Refl()),
-                    [_, .._] => None
+                    [_, .._] => None,
                 },
                 [u, ..us] with (ih) => λ vs => match vs {
                     [] => None,
@@ -80,24 +83,24 @@ namespace Native {
                         None => None,
                         Some(p) => match ih(vs) {
                             None => None,
-                            Some(q) => Some(same_cons(u, v, us, vs, p, q))
-                        }
-                    }
-                }
+                            Some(q) => Some(same_cons(u, v, us, vs, p, q)),
+                        },
+                    },
+                },
             }
         }
 
         fn more_as(us, vs: List<Ty>, m: More(vs), q: Option<(vs = us)>) → More(us) {
             match q {
                 None => no_more(us),
-                Some(q) => carry(More, vs, us, q, m)
+                Some(q) => carry(More, vs, us, q, m),
             }
         }
 
         fn guesses_as(us, vs: List<Ty>, xs: List<Guess(vs)>, q: Option<(vs = us)>) → List<Guess(us)> {
             match q {
                 None => [],
-                Some(q) => carry(λ(us: List<Ty>) => List<Guess(us)>, vs, us, q, xs)
+                Some(q) => carry(λ(us: List<Ty>) => List<Guess(us)>, vs, us, q, xs),
             }
         }
 
@@ -105,7 +108,7 @@ namespace Native {
             fn is_inline(p: Plan) → Bool {
                 match p {
                     inline(_, _) => true,
-                    _ => false
+                    _ => false,
                 }
             }
 
@@ -116,7 +119,7 @@ namespace Native {
                     inline(a, _) => a,
                     label(_, _, a, _) => a,
                     loop(_, _, _, _, _, _, _, _, a) => a,
-                    simple => Plan::simple
+                    simple => Plan::simple,
                 }
             }
 
@@ -125,7 +128,7 @@ namespace Native {
                     sides(_, _, _, _, _, b) => b,
                     inline(_, b) => b,
                     label(_, _, _, b) => b,
-                    _ => Plan::simple
+                    _ => Plan::simple,
                 }
             }
 
@@ -134,21 +137,21 @@ namespace Native {
                     sides(ns, _, _, _, _, _) => ns,
                     label(ns, _, _, _) => ns,
                     loop(_, ns, _, _, _, _, _, _, _) => ns,
-                    _ => []
+                    _ => [],
                 }
             }
 
             fn known(p: Plan) → List<Arrival> {
                 match p {
                     label(_, ks, _, _) => ks,
-                    _ => []
+                    _ => [],
                 }
             }
 
             fn how(p: Plan) → Apart {
                 match p {
                     sides(_, _, _, how, _, _) => how,
-                    _ => Apart::copies(false, false)
+                    _ => Apart::copies(false, false),
                 }
             }
 
@@ -156,7 +159,7 @@ namespace Native {
                 match p {
                     loop(_, _, xs, _, _, _, _, _, _) => xs,
                     sides(_, xs, _, _, _, _) => xs,
-                    _ => []
+                    _ => [],
                 }
             }
 
@@ -164,21 +167,21 @@ namespace Native {
                 match p {
                     loop(_, _, _, ks, _, _, _, _, _) => ks,
                     sides(_, _, ks, _, _, _) => ks,
-                    _ => []
+                    _ => [],
                 }
             }
 
             fn carried(p: Plan, us: List<Ty>) → More(us) {
                 match p {
                     loop(vs, _, _, _, m, _, _, _, _) => more_as(us, vs, m, same_tys(vs)(us)),
-                    _ => no_more(us)
+                    _ => no_more(us),
                 }
             }
 
             fn guesses(p: Plan, us: List<Ty>) → List<Guess(us)> {
                 match p {
                     loop(vs, _, _, _, _, xs, _, _, _) => guesses_as(us, vs, xs, same_tys(vs)(us)),
-                    _ => []
+                    _ => [],
                 }
             }
 
@@ -191,21 +194,21 @@ namespace Native {
                     sides(ns, xs, ks, how, _, _) with (a, b) => Plan::sides(ns, xs, ks, how, a, b),
                     inline(_, _) with (a, b) => Plan::inline(a, b),
                     label(ns, ks, _, _) with (a, b) => Plan::label(ns, ks, a, b),
-                    loop(us, ns, xs, ks, m, _, n, k, _) with (a) => Plan::loop(us, ns, xs, ks, m, [], n, k, a)
+                    loop(us, ns, xs, ks, m, _, n, k, _) with (a) => Plan::loop(us, ns, xs, ks, m, [], n, k, a),
                 }
             }
 
             fn peel(p: Plan) → ℕ {
                 match p {
                     loop(_, _, _, _, _, _, n, _, _) => n,
-                    _ => 0
+                    _ => 0,
                 }
             }
 
             fn turns(p: Plan) → ℕ {
                 match p {
                     loop(_, _, _, _, _, _, _, n, _) => n,
-                    _ => 0
+                    _ => 0,
                 }
             }
         }

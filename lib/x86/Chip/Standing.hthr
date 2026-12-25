@@ -17,7 +17,7 @@ record Standing {
     intel: Policy,
     amd: Policy,
     neverOn: List<Chip>,
-    alwaysOn: List<Chip>
+    alwaysOn: List<Chip>,
 }
 
 namespace Standing {
@@ -121,7 +121,7 @@ namespace ChipResult {
             modeChange => Standing::onIntel with { neverOn = Standing::intelChips },
             leafBeyond => Standing::onBoth with { neverOn = Standing::kernelChips },
             realVerw => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
-            failedRandom => Standing::onAmd
+            failedRandom => Standing::onAmd,
         }
     }
 }
@@ -131,6 +131,7 @@ namespace Choice {
         match x {
             free(f) => f.standing(),
             // ## Store buffers
+
             partialForwarding => Standing::onBoth,
             nonTemporalStoresReorder => Standing::onBoth,
             stringStoresReorder => Standing::onBoth,
@@ -138,6 +139,7 @@ namespace Choice {
             markKeepsBuffer => Standing::onBoth with { neverOn = Standing::intelChips },
             postingKeepsBuffer => Standing::onBoth,
             // ## Page walks and cached translations
+
             walkSkipsBuffer => Standing::onBoth,
             faultSkipsBuffer => Standing::onAmd with { neverOn = [Chip::zen3, Chip::zen4, Chip::zen5] },
             markPassesStore => Standing::onBoth with { neverOn = Standing::intelChips },
@@ -147,11 +149,13 @@ namespace Choice {
             earlyWalkFault => Standing::onIntel,
             loadPassesWalk => Standing::onAmd,
             // ## Code fetched early
+
             staleCode => Standing::onBoth,
             patchUndefined => Standing::onIntel,
             staleOwnCode => Standing::onIntel with { neverOn = Standing::intelChips },
             streamedCodeMissed => Standing::onBoth,
             // ## Shootdowns and startup signals
+
             invlpgbPassesIssuer => Standing::onAmd,
             invlpgbSplits => Standing::onAmd,
             invlpgbPassesTarget => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
@@ -162,8 +166,10 @@ namespace Choice {
             startupUnordered => Standing::onBoth,
             startupLost => Standing::onBoth,
             // ## Tearing
+
             tearInLine => Standing::onAmd,
-            tearAligned16 => Standing::onBoth with { neverOn = (Standing::intelChips ++ [Chip::zen2]) ++ Standing::kernelAmdChips },
+            tearAligned16 =>
+                Standing::onBoth with { neverOn = (Standing::intelChips ++ [Chip::zen2]) ++ Standing::kernelAmdChips },
             tearUnpromised => Standing::onBoth,
             stringElementTears => Standing::onAmd with { neverOn = [Chip::zen1, Chip::zen2, Chip::zen4, Chip::zen5] },
             gatherElementTears => Standing::onBoth with { neverOn = Standing::everyChip },
@@ -172,6 +178,7 @@ namespace Choice {
             tearInsideWord => Standing::onBoth with { neverOn = Standing::everyChip },
             tearIntoBytes => Standing::onBoth with { neverOn = Standing::kernelChips },
             // ## Order and repeats of the accesses of one instruction
+
             accessesReorder => Standing::onBoth,
             loadsReorder => Standing::onBoth with { neverOn = Standing::intelChips },
             storesReorder => Standing::onBoth with { neverOn = Standing::kernelChips },
@@ -180,18 +187,22 @@ namespace Choice {
             scatterOverlapReorders => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             stringLoadsReorder => Standing::onBoth with { neverOn = Standing::intelChips },
             nonTemporalLoadsReorder => Standing::onAmd with { neverOn = Standing::amdChips },
-            repeatedLoads => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen1, Chip::zen2, Chip::zen3, Chip::zen4] },
+            repeatedLoads =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen1, Chip::zen2, Chip::zen3, Chip::zen4] },
             floatOperandReloaded => Standing::onBoth with { neverOn = [Chip::zen3, Chip::zen4, Chip::zen5] },
             wideStoresRepeat => Standing::onAmd with { neverOn = Standing::amdChips },
             maskedStoreRestarts => Standing::onAmd with { neverOn = [Chip::zen3, Chip::zen5] },
             // ## Late and repeated translations
+
             partialStoreOnFault => Standing::onBoth,
-            tornMoveTranslatesLate => Standing::onBoth with { neverOn = [Chip::iceLake, Chip::sapphireRapids, Chip::zen3] },
+            tornMoveTranslatesLate =>
+                Standing::onBoth with { neverOn = [Chip::iceLake, Chip::sapphireRapids, Chip::zen3] },
             tornLoadTranslatesLate => Standing::onBoth with { neverOn = Standing::kernelChips },
             rmwTranslatesTwice => Standing::onBoth with { neverOn = [Chip::zen3, Chip::zen4, Chip::zen5] },
             linesTranslatedApart => Standing::onBoth with { neverOn = [Chip::zen3, Chip::zen4, Chip::zen5] },
             pagesTranslatedTwice => Standing::onBoth,
             // ## What drains the buffer or serializes
+
             mfenceOrdersDataOnly => Standing::onIntel,
             clflushOrdersNothing => Standing::onAmd,
             cr8WriteKeepsBuffer => Standing::onBoth,
@@ -204,12 +215,14 @@ namespace Choice {
             pageFaultKeepsBuffer => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
             interruptKeepsPrefetch => Standing::onIntel,
             // ## Addresses and segments
+
             offsetCheckedBeforeBase => Standing::onAmd with { alwaysOn = Standing::kernelAmdChips },
             baseChecked64 => Standing::onAmd with { alwaysOn = [Chip::zen4, Chip::zen5] },
             baseChecked32 => Standing::onAmd,
             basedWrapFaults => Standing::onAmd with { neverOn = [Chip::zen5] },
             lastByteChecked => Standing::onBoth,
-            endFaultsFirst => Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4] },
+            endFaultsFirst =>
+                Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4] },
             nullSsRaisesGp => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             taggedSsRaisesGp => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             taggedPrefixesCount => Standing::onAmd with { neverOn = [Chip::zen4], alwaysOn = [Chip::zen5] },
@@ -222,28 +235,42 @@ namespace Choice {
             alignedWrapFaults => Standing::onAmd with { neverOn = [Chip::zen5], alwaysOn = [Chip::zen3, Chip::zen4] },
             evexMisreadsRsp => Standing::onAmd,
             // ## Alignment
-            segmentBeforeAlignment => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
-            endBeforeAlignment => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::kernelAmdChips },
-            firstLaneBeforeAlignment => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = [Chip::zen4, Chip::zen5] },
-            vectorAlignmentChecked => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
-            wideAlignmentChecked => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
-            maskedAlignmentChecked => Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen4, Chip::zen5] },
-            maskedWholeAligned => Standing::onBoth with { neverOn = [Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
+
+            segmentBeforeAlignment =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            endBeforeAlignment =>
+                Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::kernelAmdChips },
+            firstLaneBeforeAlignment =>
+                Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = [Chip::zen4, Chip::zen5] },
+            vectorAlignmentChecked =>
+                Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            wideAlignmentChecked =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            maskedAlignmentChecked =>
+                Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen4, Chip::zen5] },
+            maskedWholeAligned =>
+                Standing::onBoth with { neverOn = [Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
             maskmovAlignmentChecked => Standing::onBoth with { neverOn = Standing::kernelChips },
             idleMoveAligned => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen4, Chip::zen5] },
-            x87AreaAlignmentChecked => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
-            areaAlignmentChecked => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            x87AreaAlignmentChecked =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            areaAlignmentChecked =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
             cmpccxaddAligned => Standing::onBoth,
             movdir64bOffsetAligned => Standing::onBoth with { neverOn = Standing::fromSapphireRapids ++ [Chip::zen5] },
             movdir64bAlignmentFirst => Standing::onBoth with { neverOn = Standing::fromSapphireRapids ++ [Chip::zen5] },
             misalignedBusLock => Standing::onAmd with { neverOn = [Chip::zen5] },
             // ## Invalid and overlong instructions
+
             invalidLengthFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             evexReadAsBound => Standing::onBoth with { alwaysOn = [Chip::zen2, Chip::zen3] },
             udSkipsOperand => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::amdChips },
-            overlongFetchesOn => Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake] ++ Standing::kernelAmdChips },
-            overlongFetchesNext => Standing::onBoth with { neverOn = (Standing::kernelAmdChips ++ Standing::fromSapphireRapids) ++ [Chip::zen2] },
+            overlongFetchesOn =>
+                Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake] ++ Standing::kernelAmdChips },
+            overlongFetchesNext =>
+                Standing::onBoth with { neverOn = (Standing::kernelAmdChips ++ Standing::fromSapphireRapids) ++ [Chip::zen2] },
             // ## Reserved bits of an encoding
+
             scalarVexLength => Standing::onIntel with { neverOn = Standing::intelChips },
             pauseWithRexInvalid => Standing::onBoth with { neverOn = Standing::kernelChips },
             cmppsImmediate => Standing::onIntel with { neverOn = Standing::intelChips },
@@ -264,14 +291,18 @@ namespace Choice {
             msrImmediateW => Standing::onBoth,
             hresetOperand => Standing::onBoth,
             // ## Doubtful encodings that run
+
             systemPrefixIgnored => Standing::onAmd,
             kernelPrefixIgnored => Standing::onAmd with { alwaysOn = Standing::kernelAmdChips },
             waitPrefixIgnored => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             xcrPrefixIgnored => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             pkruPrefixIgnored => Standing::onAmd with { alwaysOn = Standing::kernelAmdChips },
-            clzeroPrefixIgnored => Standing::onAmd with { neverOn = [Chip::zen5], alwaysOn = [Chip::zen1, Chip::zen2, Chip::zen3, Chip::zen4] },
-            rdpruPrefixIgnored => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5], alwaysOn = [Chip::zen2, Chip::zen3] },
-            movbeTwoSizes => Standing::onIntel with { neverOn = [Chip::skylake, Chip::cascadeLake], alwaysOn = Standing::fromIceLake },
+            clzeroPrefixIgnored =>
+                Standing::onAmd with { neverOn = [Chip::zen5], alwaysOn = [Chip::zen1, Chip::zen2, Chip::zen3, Chip::zen4] },
+            rdpruPrefixIgnored =>
+                Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5], alwaysOn = [Chip::zen2, Chip::zen3] },
+            movbeTwoSizes =>
+                Standing::onIntel with { neverOn = [Chip::skylake, Chip::cascadeLake], alwaysOn = Standing::fromIceLake },
             lockedVerw => Standing::onAmd,
             lockedRmpupdate => Standing::onAmd,
             lockedCr8WithRex => Standing::onBoth with { neverOn = Standing::amdChips },
@@ -283,6 +314,7 @@ namespace Choice {
             skinitWithSvmLock => Standing::onBoth,
             tdcallInGuest => Standing::onIntel,
             // ## Integer instructions
+
             sarFreesOverflow => Standing::onBoth with { neverOn = Standing::everyChip },
             shiftByZeroSkipsStore => Standing::onBoth with { neverOn = Standing::everyChip },
             bitTestFreesZero => Standing::onAmd with { neverOn = Standing::amdChips },
@@ -296,46 +328,59 @@ namespace Choice {
             flagsBeforeStore => Standing::onIntel,
             prefetchwMarks => Standing::onAmd,
             // ## Stack and near calls
+
             narrowPopCarries => Standing::onBoth with { neverOn = Standing::kernelChips },
-            narrowStackCarries => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            narrowStackCarries =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
             popaSkipsSlot => Standing::onIntel with { neverOn = Standing::intelChips },
-            wordsPushedInOrder => Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            wordsPushedInOrder =>
+                Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
             badCallChecksStack => Standing::onBoth with { alwaysOn = Standing::kernelChips },
-            badCallPushes => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            badCallPushes =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
             lastBranchFaults => Standing::onAmd with { neverOn = [Chip::zen3, Chip::zen4] },
             aliasedCopyUndefined => Standing::onBoth with {
                 neverOn = [
                     // ## Strings and ports
-                    Chip::zen1, Chip::zen2, Chip::zen4
+
+                    Chip::zen1, Chip::zen2, Chip::zen4,
                 ]
             },
             repOutlivesCode => Standing::onBoth with { neverOn = Standing::fromIceLake },
-            repClearsUpper => Standing::onBoth with { neverOn = [Chip::zen2, Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
-            repLoadClearsUpper => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen4, Chip::zen5] },
+            repClearsUpper =>
+                Standing::onBoth with { neverOn = [Chip::zen2, Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
+            repLoadClearsUpper =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen4, Chip::zen5] },
             repPortClearsUpper => Standing::onBoth with { neverOn = [Chip::zen5] },
             repMovsRaisesGp => Standing::onAmd,
             repTargetFaultsFirst => Standing::onBoth with { neverOn = Standing::intelChips },
             repProbesTarget => Standing::onIntel,
-            cmpsChecksRdiFirst => Standing::onBoth with { neverOn = [Chip::zen5], alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4] },
-            repeCmpsbChecksRdiFirst => Standing::onBoth with { neverOn = [Chip::zen5], alwaysOn = Standing::intelChips ++ [Chip::zen2] },
+            cmpsChecksRdiFirst =>
+                Standing::onBoth with { neverOn = [Chip::zen5], alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4] },
+            repeCmpsbChecksRdiFirst =>
+                Standing::onBoth with { neverOn = [Chip::zen5], alwaysOn = Standing::intelChips ++ [Chip::zen2] },
             suspendShowsOldFlags => Standing::onBoth with { alwaysOn = Standing::intelChips },
-            stepShowsOldFlags => Standing::onBoth with { neverOn = [Chip::zen1, Chip::zen2, Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
+            stepShowsOldFlags =>
+                Standing::onBoth with { neverOn = [Chip::zen1, Chip::zen2, Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
             portOperandFirst => Standing::onAmd with { neverOn = Standing::amdChips },
             emptyPortRepIdle => Standing::onBoth with { neverOn = Standing::everyChip },
             highPortMapRefused => Standing::onBoth with { neverOn = Standing::kernelChips },
             vdppsHalvesApart => Standing::onAmd with {
                 neverOn = [
                     // ## Vector arithmetic
-                    Chip::zen1, Chip::zen4, Chip::zen5
+
+                    Chip::zen1, Chip::zen4, Chip::zen5,
                 ]
             },
             legacyFormRestarts => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             reduceKeepsDenormal => Standing::onIntel with { neverOn = Standing::intelChips },
             fixupNeverFaults => Standing::onIntel with { neverOn = Standing::intelChips },
-            scaleLosesUnderflow => Standing::onIntel with { neverOn = [Chip::cascadeLake, Chip::iceLake, Chip::sapphireRapids, Chip::emeraldRapids, Chip::graniteRapids] },
+            scaleLosesUnderflow =>
+                Standing::onIntel with { neverOn = [Chip::cascadeLake, Chip::iceLake, Chip::sapphireRapids, Chip::emeraldRapids, Chip::graniteRapids] },
             estimateOnlyBounded => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             halfEstimateFlushes => Standing::onAmd,
-            halfStoreFaultsFirst => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            halfStoreFaultsFirst =>
+                Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
             halfFaultFlagsFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             vcvt2ps2phxNeverFaults => Standing::onBoth,
             pcmpstrLengthNarrow => Standing::onAmd with { neverOn = Standing::amdChips },
@@ -343,10 +388,12 @@ namespace Choice {
             vmovddupReadsLess => Standing::onAmd with {
                 neverOn = [
                     // ## Partial and masked operands
-                    Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5
+
+                    Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5,
                 ]
             },
-            unpackReadsHalf => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::kernelAmdChips },
+            unpackReadsHalf =>
+                Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::kernelAmdChips },
             halfReadChecksWhole => Standing::onBoth with { alwaysOn = Standing::kernelAmdChips },
             wordShiftReadsAll => Standing::onIntel with { neverOn = Standing::intelChips },
             vcvt2ps2phxReadsAll => Standing::onBoth,
@@ -354,35 +401,49 @@ namespace Choice {
             maskedLaneFault => Standing::onAmd with { neverOn = Standing::amdChips },
             maskedTriedWhole => Standing::onBoth with { neverOn = Standing::intelChips },
             maskedMadeWhole => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen3, Chip::zen4] },
-            maskedFaultAnywhere => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
-            maskedRangeFirst => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
-            maskedStoreProbesEnds => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            maskedFaultAnywhere =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            maskedRangeFirst =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            maskedStoreProbesEnds =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
             compressStoresLanes => Standing::onAmd with { neverOn = [Chip::zen5], alwaysOn = [Chip::zen4] },
             maskmovChecksAll => Standing::onBoth with { neverOn = [Chip::zen3, Chip::zen4] },
-            maskmovHalvesChecked => Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
-            maskmovUpperFirst => Standing::onBoth with { neverOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
+            maskmovHalvesChecked =>
+                Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            maskmovUpperFirst =>
+                Standing::onBoth with { neverOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
             // ## Gathers, scatters and tile moves
+
             gatherDefersFault => Standing::onBoth,
             laterLanesTried => Standing::onBoth with { neverOn = Standing::intelChips },
             tileStopsForInterrupt => Standing::onIntel with { neverOn = Standing::fromSapphireRapids },
-            gatherClearsLowerMask => Standing::onBoth with { alwaysOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            gatherClearsLowerMask =>
+                Standing::onBoth with { alwaysOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
             gatherTidiesMask => Standing::onBoth with { neverOn = Standing::amdChips, alwaysOn = Standing::intelChips },
             gatherTidiesUsedMask => Standing::onBoth with { neverOn = Standing::everyChip },
             opmaskTidied => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen4, Chip::zen5] },
-            gatherClearsUnused => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            gatherClearsUnused =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
             gatherCutsMask => Standing::onBoth with { neverOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
-            vexGatherCutsResult => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
-            evexGatherCutsResult => Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen4, Chip::zen5] },
-            idleGatherCutsResult => Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            vexGatherCutsResult =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            evexGatherCutsResult =>
+                Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen4, Chip::zen5] },
+            idleGatherCutsResult =>
+                Standing::onBoth with { neverOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
             // ## Disabled state
+
             vexNeedsSse => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             evexNeedsSse => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             vexMxcsrIgnoresEm => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             vexMxcsrNeedsAvx => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             maskmovqNeedsSse => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             fxsaveWithoutSseFree => Standing::onBoth with { neverOn = Standing::kernelChips },
-            repeatCheckedLast => Standing::onBoth with { neverOn = Standing::fromSapphireRapids ++ Standing::kernelAmdChips },
+            repeatCheckedLast =>
+                Standing::onBoth with { neverOn = Standing::fromSapphireRapids ++ Standing::kernelAmdChips },
             // ## x87
+
             outsideDomainFree => Standing::onBoth with { neverOn = Standing::everyChip },
             identityUnderflows => Standing::onIntel with { neverOn = Standing::intelChips },
             partialQuotientFree => Standing::onIntel with { neverOn = Standing::intelChips },
@@ -392,28 +453,34 @@ namespace Choice {
             fcomiClearsC1 => Standing::onBoth with { neverOn = Standing::everyChip },
             stoppedCompareSilent => Standing::onBoth with { neverOn = Standing::everyChip },
             denormalLoadStops => Standing::onAmd with { neverOn = Standing::amdChips },
-            stoppedStoreChecked => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            stoppedStoreChecked =>
+                Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
             dataPointerLost => Standing::onBoth with { neverOn = Standing::everyChip },
             errorSignalFree => Standing::onBoth with { neverOn = Standing::kernelAmdChips },
             x87ErrorEndsDelay => Standing::onIntel,
             // ## MMX
+
             cvtpi2psEntersMmx => Standing::onBoth with { neverOn = Standing::everyChip },
             cvtpi2pdEntersMmx => Standing::onAmd with { neverOn = Standing::amdChips },
             mmxResetsTopFirst => Standing::onIntel,
             mmxFaultKeepsTop => Standing::onIntel with { neverOn = Standing::intelChips },
             maskmovqFaultKeepsX87 => Standing::onBoth with { neverOn = Standing::everyChip },
             // ## Save areas
+
             areaChecksFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             supervisorAreaChecksFree => Standing::onBoth,
             areaEndsChecked => Standing::onBoth with { alwaysOn = Standing::everyChip },
-            legacyAreaStartChecked => Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
-            areaStartChecked => Standing::onBoth with { neverOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
+            legacyAreaStartChecked =>
+                Standing::onBoth with { alwaysOn = Standing::intelChips ++ [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5] },
+            areaStartChecked =>
+                Standing::onBoth with { neverOn = [Chip::zen2, Chip::zen3, Chip::zen4, Chip::zen5], alwaysOn = Standing::intelChips },
             headerTailChecked => Standing::onBoth with { neverOn = Standing::kernelChips },
             mxcsrCheckFree => Standing::onBoth with { neverOn = Standing::kernelAmdChips ++ Standing::fromIceLake },
             savePaddingFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             xfdCheckedFirst => Standing::onBoth,
             areaFieldsJoined => Standing::onBoth,
-            faultResetsFields => Standing::onBoth with { neverOn = [Chip::iceLake, Chip::sapphireRapids, Chip::emeraldRapids, Chip::graniteRapids, Chip::zen4, Chip::zen5] },
+            faultResetsFields =>
+                Standing::onBoth with { neverOn = [Chip::iceLake, Chip::sapphireRapids, Chip::emeraldRapids, Chip::graniteRapids, Chip::zen4, Chip::zen5] },
             restoreClearsSelectors => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             restoreKeepsPointers => Standing::onAmd with { neverOn = Standing::amdChips },
             pointersWide => Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::zen3] },
@@ -421,13 +488,15 @@ namespace Choice {
             nullSelectorKeepsBase => Standing::onAmd with {
                 neverOn = [
                     // ## Descriptors and segment loads
+
                     Chip::zen2
                 ]
             },
             droppedSegmentKeepsBase => Standing::onAmd,
             selectorFillsSlot => Standing::onIntel with { neverOn = Standing::intelChips },
             kernelSelectorFillsSlot => Standing::onIntel with { neverOn = Standing::intelChips },
-            descriptorCheckedWhole => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            descriptorCheckedWhole =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
             markLocksBus => Standing::onBoth with { neverOn = [Chip::zen5] },
             nullLdtrRefused => Standing::onBoth with { neverOn = Standing::kernelChips },
             tableIndexWraps => Standing::onAmd with { alwaysOn = Standing::kernelAmdChips },
@@ -440,6 +509,7 @@ namespace Choice {
             systemChecksReorder => Standing::onBoth,
             errorCodeFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             // ## Changes of width
+
             upperHalvesLost => Standing::onBoth with { neverOn = Standing::everyChip },
             legacyUpperHalvesLost => Standing::onBoth with { neverOn = Standing::kernelChips },
             initUpperHalvesFree => Standing::onBoth with { neverOn = Standing::kernelChips },
@@ -450,17 +520,21 @@ namespace Choice {
             gateLoadsWideStack => Standing::onBoth with { neverOn = Standing::kernelChips },
             farTargetWhole => Standing::onIntel with { neverOn = Standing::intelChips },
             narrowTargetCanonical => Standing::onBoth with { neverOn = Standing::intelChips },
-            outerTargetCanonical => Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake], alwaysOn = Standing::fromIceLake },
+            outerTargetCanonical =>
+                Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake], alwaysOn = Standing::fromIceLake },
             // ## Far transfers
+
             farCallPushesFirst => Standing::onIntel with { neverOn = Standing::intelChips },
             gateTargetCheckedFirst => Standing::onBoth with { neverOn = Standing::kernelChips },
             gateRightsFree => Standing::onBoth with { neverOn = Standing::intelChips },
-            outerStackReadFirst => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::kernelAmdChips ++ [Chip::zen2] },
+            outerStackReadFirst =>
+                Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::kernelAmdChips ++ [Chip::zen2] },
             frameFaultsReorder => Standing::onBoth,
             releasedLengthCut => Standing::onIntel with { alwaysOn = Standing::intelChips },
             returnDropsNull => Standing::onBoth with { neverOn = Standing::kernelChips },
             returnDisablesNull => Standing::onIntel,
             // ## Delivery
+
             framePushedInOrder => Standing::onBoth with { alwaysOn = Standing::kernelChips },
             framePaddingFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             stackTopChecked => Standing::onBoth with { neverOn = Standing::kernelChips },
@@ -472,6 +546,7 @@ namespace Choice {
             nmiAfterSti => Standing::onBoth with { neverOn = Standing::kernelChips },
             fredDropsStiDelay => Standing::onIntel,
             // ## Tasks
+
             taskCheckedWhole => Standing::onBoth with { neverOn = Standing::kernelAmdChips },
             taskEffectsFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             taskSelectorFillsSlot => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
@@ -479,8 +554,10 @@ namespace Choice {
             narrowTaskRefused => Standing::onBoth,
             narrowTaskMapFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             // ## Virtual-8086 mode and virtual interrupts
+
             vipFaults => Standing::onBoth with { alwaysOn = Standing::kernelChips },
-            pviCoversV86 => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            pviCoversV86 =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
             vmeCoversProtectedMode => Standing::onBoth with { neverOn = Standing::kernelChips },
             vifPopfKeepsTf => Standing::onAmd with { alwaysOn = Standing::kernelAmdChips },
             vifIretKeepsTf => Standing::onIntel with { alwaysOn = Standing::intelChips },
@@ -491,29 +568,38 @@ namespace Choice {
             v86SlotsFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             v86IretClearsRf => Standing::onBoth with { neverOn = Standing::kernelChips },
             // ## Shadow stacks
+
             shadowOrderFree => Standing::onBoth with { neverOn = Standing::kernelChips },
             returnTargetCheckedFirst => Standing::onBoth with { neverOn = Standing::kernelAmdChips },
             shadowSavesWholeIp => Standing::onIntel with { alwaysOn = Standing::fromSapphireRapids },
             shadowFrameFirst => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
-            shadowFramePushedInOrder => Standing::onBoth with { alwaysOn = Standing::fromSapphireRapids ++ Standing::kernelAmdChips },
+            shadowFramePushedInOrder =>
+                Standing::onBoth with { alwaysOn = Standing::fromSapphireRapids ++ Standing::kernelAmdChips },
             shadowSlotCheckedFirst => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
-            shadowPaddedAlways => Standing::onBoth with { alwaysOn = Standing::fromSapphireRapids ++ Standing::kernelAmdChips },
+            shadowPaddedAlways =>
+                Standing::onBoth with { alwaysOn = Standing::fromSapphireRapids ++ Standing::kernelAmdChips },
             shadowReturnCut => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
             farShadowWhole => Standing::onIntel with { alwaysOn = Standing::fromSapphireRapids },
             highShadowOnReturn => Standing::onAmd,
             highShadowOnJump => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
-            tokenBlockChecked => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::fromSapphireRapids },
-            bareTokenBlockChecked => Standing::onBoth with { neverOn = Standing::fromSapphireRapids ++ Standing::kernelAmdChips },
+            tokenBlockChecked =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::fromSapphireRapids },
+            bareTokenBlockChecked =>
+                Standing::onBoth with { neverOn = Standing::fromSapphireRapids ++ Standing::kernelAmdChips },
             taskTokenBlockChecked => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
-            shadowAlignmentChecked => Standing::onBoth with { alwaysOn = Standing::fromSapphireRapids ++ [Chip::zen3, Chip::zen4] },
+            shadowAlignmentChecked =>
+                Standing::onBoth with { alwaysOn = Standing::fromSapphireRapids ++ [Chip::zen3, Chip::zen4] },
             wrssAlignedFirst => Standing::onBoth with { alwaysOn = Standing::fromSapphireRapids ++ [Chip::zen3] },
-            rstorsspAlignedFirst => Standing::onBoth with { neverOn = Standing::fromSapphireRapids, alwaysOn = [Chip::zen3] },
+            rstorsspAlignedFirst =>
+                Standing::onBoth with { neverOn = Standing::fromSapphireRapids, alwaysOn = [Chip::zen3] },
             wrussAlignedFirst => Standing::onBoth with { alwaysOn = Standing::fromSapphireRapids },
             clrssbsyAlignedFirst => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
             clrssbsyKeepsStack => Standing::onAmd with { neverOn = [Chip::zen5] },
-            saveprevsspChecksMode => Standing::onBoth with { neverOn = Standing::kernelAmdChips ++ Standing::fromSapphireRapids },
+            saveprevsspChecksMode =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips ++ Standing::fromSapphireRapids },
             rdsspIn8086Mode => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
             // ## Branch tracking and transactions
+
             directFarUntracked => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
             endbranchBeforeLength => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
             legacyMapIgnoresAc => Standing::onBoth with { neverOn = Standing::fromSapphireRapids },
@@ -522,6 +608,7 @@ namespace Choice {
             xbeginSkipsStep => Standing::onIntel with { alwaysOn = Standing::intelChips },
             lockElided => Standing::onIntel with { neverOn = Standing::fromIceLake },
             // ## Breakpoints
+
             debugTrapsInexact => Standing::onBoth,
             plainTrapsInexact => Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake] },
             systemTrapsInexact => Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake] },
@@ -529,14 +616,19 @@ namespace Choice {
             longCodeBreakpoint => Standing::onBoth with { neverOn = Standing::kernelChips },
             disabledPortBreakpoint => Standing::onBoth,
             trapReportFree => Standing::onBoth with { neverOn = Standing::fromIceLake ++ Standing::kernelAmdChips },
-            disabledSlotsReported => Standing::onIntel with { neverOn = Standing::fromIceLake, alwaysOn = [Chip::skylake, Chip::cascadeLake] },
-            nextBreakpointReported => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            disabledSlotsReported =>
+                Standing::onIntel with { neverOn = Standing::fromIceLake, alwaysOn = [Chip::skylake, Chip::cascadeLake] },
+            nextBreakpointReported =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
             oldHitsKept => Standing::onBoth with { neverOn = Standing::kernelChips },
-            int1KeepsHits => Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::kernelAmdChips },
+            int1KeepsHits =>
+                Standing::onBoth with { neverOn = Standing::intelChips, alwaysOn = Standing::kernelAmdChips },
             int1KeepsControls => Standing::onBoth with { neverOn = Standing::intelChips },
-            debugSetsBusLockBit => Standing::onBoth with { neverOn = [Chip::zen5], alwaysOn = Standing::fromSapphireRapids },
+            debugSetsBusLockBit =>
+                Standing::onBoth with { neverOn = [Chip::zen5], alwaysOn = Standing::fromSapphireRapids },
             debugBitsFree => Standing::onBoth with { neverOn = Standing::kernelAmdChips ++ [Chip::iceLake] },
             // ## Single steps, held traps and the resume flag
+
             untakenBranchTraps => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             untakenBranchTrapsIfHeld => Standing::onAmd,
             kernelBranchStepFree => Standing::onBoth with { neverOn = Standing::kernelChips },
@@ -550,18 +642,22 @@ namespace Choice {
             suspendKeepsRf => Standing::onAmd with { alwaysOn = [Chip::zen4, Chip::zen5] },
             portSuspendSetsRf => Standing::onAmd,
             faultClearsRf => Standing::onBoth with { neverOn = Standing::intelChips },
-            gdFaultClearsRf => Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
+            gdFaultClearsRf =>
+                Standing::onBoth with { neverOn = Standing::kernelAmdChips, alwaysOn = Standing::intelChips },
             // ## Control registers and paging modes
+
             cr0DropsUnused => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             cr3DropsUnused => Standing::onBoth with { neverOn = Standing::kernelChips },
             smswFreesUpperHalf => Standing::onIntel with { neverOn = Standing::intelChips },
             pdptesRefused => Standing::onBoth with { neverOn = Standing::intelChips },
-            writeProtectLoadsPdptes => Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake], alwaysOn = Standing::fromSapphireRapids },
+            writeProtectLoadsPdptes =>
+                Standing::onBoth with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake], alwaysOn = Standing::fromSapphireRapids },
             controlsKeepTlb => Standing::onBoth with { neverOn = Standing::kernelChips },
             keysKeepTlb => Standing::onBoth with { neverOn = Standing::kernelAmdChips },
             pagingSwitchNeedsIdentity => Standing::onBoth with { neverOn = Standing::kernelChips },
             la57Changes => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             // ## Other system instructions and registers
+
             syscallUnchecked => Standing::onAmd,
             sysenterCsNarrow => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             syscallMsrHalfCounts => Standing::onIntel with { neverOn = Standing::intelChips },
@@ -577,7 +673,8 @@ namespace Choice {
             initKeepsCr8 => Standing::onAmd with {
                 neverOn = [
                     // ## INIT and the APIC
-                    Chip::zen4, Chip::zen5
+
+                    Chip::zen4, Chip::zen5,
                 ]
             },
             initKeepsControls => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
@@ -591,6 +688,7 @@ namespace Choice {
             deadlineWriteInterrupts => Standing::onIntel,
             lastCountFree => Standing::onIntel,
             // ## Virtual machines
+
             entryKeepsBuffer => Standing::onBoth with { neverOn = Standing::kernelAmdChips },
             exitKeepsBuffer => Standing::onBoth with { neverOn = Standing::intelChips },
             guestSwitchKeepsPrefetch => Standing::onBoth,
@@ -600,7 +698,8 @@ namespace Choice {
             svmEffectsFree => Standing::onAmd with {
                 neverOn = [
                     // ## SVM entries
-                    Chip::zen3, Chip::zen4
+
+                    Chip::zen3, Chip::zen4,
                 ]
             },
             oddVmcb => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
@@ -614,6 +713,7 @@ namespace Choice {
             refusedVmrunLoadsFree => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             refusedVmrunKeepsCopy => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             // ## SVM intercepts and exits
+
             interceptOrder => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             debugAliasResolved => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             pauseCountLoose => Standing::onAmd,
@@ -630,6 +730,7 @@ namespace Choice {
             taskExitSetsRf => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             int1ExitKeepsRf => Standing::onAmd with { neverOn = Standing::kernelAmdChips },
             // ## Nested paging and AVIC
+
             invlpgaSparesNested => Standing::onAmd,
             controlsNeedFlush => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             writeProtectNeedsFlush => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
@@ -641,8 +742,10 @@ namespace Choice {
             oddAvic => Standing::onAmd with { neverOn = [Chip::zen4, Chip::zen5] },
             ipiIndexCountsCluster => Standing::onAmd with { neverOn = [Chip::zen4], alwaysOn = [Chip::zen5] },
             // ## VMX entries
+
             sizesAreHostState => Standing::onIntel with { neverOn = Standing::intelChips },
-            exitControlsNarrow => Standing::onIntel with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake, Chip::sapphireRapids, Chip::emeraldRapids], alwaysOn = [Chip::graniteRapids] },
+            exitControlsNarrow =>
+                Standing::onIntel with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake, Chip::sapphireRapids, Chip::emeraldRapids], alwaysOn = [Chip::graniteRapids] },
             guestRipWide => Standing::onIntel with { neverOn = Standing::fromIceLake },
             boundsBaseUnchecked => Standing::onIntel with { neverOn = Standing::intelChips },
             failedEntryLoads => Standing::onIntel with { neverOn = Standing::intelChips },
@@ -654,11 +757,13 @@ namespace Choice {
             injectedIntSteps => Standing::onIntel with { neverOn = Standing::intelChips },
             unclearedVmcsLingers => Standing::onIntel,
             // ## VMX exits
+
             exitBeforeDeviceFault => Standing::onIntel with { neverOn = Standing::intelChips },
             taskFaultsBeforeExit => Standing::onIntel with { neverOn = Standing::intelChips },
             exitsIgnoreInterruptShadow => Standing::onIntel with { neverOn = Standing::intelChips },
             parkedInitKept => Standing::onIntel with { neverOn = Standing::intelChips },
-            wbinvdHeedsRepne => Standing::onIntel with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake, Chip::graniteRapids], alwaysOn = [Chip::sapphireRapids, Chip::emeraldRapids] },
+            wbinvdHeedsRepne =>
+                Standing::onIntel with { neverOn = [Chip::skylake, Chip::cascadeLake, Chip::iceLake, Chip::graniteRapids], alwaysOn = [Chip::sapphireRapids, Chip::emeraldRapids] },
             inactiveControlsAct => Standing::onIntel with { neverOn = Standing::intelChips },
             vmxReportsFree => Standing::onIntel with { neverOn = Standing::intelChips },
             vmxOptionsReportFree => Standing::onIntel with { neverOn = Standing::intelChips },
@@ -667,6 +772,7 @@ namespace Choice {
             exitAddressNarrow => Standing::onIntel with { neverOn = Standing::intelChips },
             exitDropsHeldStep => Standing::onIntel with { neverOn = Standing::intelChips },
             // ## Timers in guests
+
             timerOfOneStalls => Standing::onIntel,
             timerLossFree => Standing::onIntel,
             timerFollowsCounter => Standing::onIntel,
@@ -676,12 +782,13 @@ namespace Choice {
             tscMsrUnscaled => Standing::onIntel with { neverOn = Standing::intelChips },
             scaledAdjustFree => Standing::onAmd with { neverOn = [Chip::zen5] },
             // ## EPT and the virtual APIC
+
             suppressIgnored => Standing::onIntel with { neverOn = Standing::fromSapphireRapids },
             apicPageMissed => Standing::onIntel with { neverOn = Standing::intelChips },
             virtualPprInPage => Standing::onIntel with { neverOn = Standing::intelChips },
             notificationHidesRequest => Standing::onIntel with { neverOn = Standing::fromSapphireRapids },
             apicExitsOptional => Standing::onIntel with { neverOn = Standing::intelChips },
-            virtualTprNarrow => Standing::onIntel with { neverOn = Standing::intelChips }
+            virtualTprNarrow => Standing::onIntel with { neverOn = Standing::intelChips },
         }
     }
 }
@@ -690,7 +797,7 @@ namespace Vendor {
     fn profile(x: Vendor) → Profile {
         match x {
             intel => λ d => d.standing().intel,
-            amd => λ d => d.standing().amd
+            amd => λ d => d.standing().amd,
         }
     }
 }
@@ -698,8 +805,9 @@ namespace Vendor {
 namespace Standing {
     fn settle(s: Standing, c: Chip, x: Policy) → Policy {
         match x {
-            may => if s.neverOn.contains(c) { Policy::never } else if s.alwaysOn.contains(c) { Policy::always } else { Policy::may },
-            _ => x
+            may =>
+                if s.neverOn.contains(c) { Policy::never } else if s.alwaysOn.contains(c) { Policy::always } else { Policy::may },
+            _ => x,
         }
     }
 }

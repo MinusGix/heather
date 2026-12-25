@@ -18,7 +18,7 @@ namespace Segment {
     fn usable(s: Segment) → Bool {
         match s.kind {
             unusable => false,
-            _ => true
+            _ => true,
         }
     }
 }
@@ -27,25 +27,33 @@ namespace Virt {
     fn kindBits(x: SegmentKind) → List<ℕ × Bool> {
         match x {
             unusable => [(7, false)],
-            codeSegment(size, readable, conforming) => [(1, readable), (2, conforming), (3, true), (4, true), (7, true), (13, beq(size, CodeSize::code64) || beq(size, CodeSize::reserved)), (14, beq(size, CodeSize::code32) || beq(size, CodeSize::reserved))],
-            dataSegment(big, writable, down) => [(1, writable), (2, down), (3, false), (4, true), (7, true), (14, big)]
+            codeSegment(size, readable, conforming) =>
+                [(1, readable), (2, conforming), (3, true), (4, true), (7, true), (13, beq(size, CodeSize::code64) || beq(size, CodeSize::reserved)), (14, beq(size, CodeSize::code32) || beq(size, CodeSize::reserved))],
+            dataSegment(big, writable, down) =>
+                [(1, writable), (2, down), (3, false), (4, true), (7, true), (14, big)],
         }
     }
 
     fn withoutLimit(rights: Bits(16)) → Bits(16) { rights.splice(8, bv(0, 4)) }
 
     // Bits 40 to 55 of a descriptor, without the limit.
-    fn rights(s: Segment) → Bits(16) { List::foldl(λ x b => x.setBit(b.fst, b.snd), withoutLimit(s.spareBits), kindBits(s.kind)).splice(5, s.dpl) }
+    fn rights(s: Segment) → Bits(16) {
+        List::foldl(λ x b => x.setBit(b.fst, b.snd), withoutLimit(s.spareBits), kindBits(s.kind)).splice(5, s.dpl)
+    }
 
     fn segment(selector, base, limit: Bits(64), rights: Bits(16), usable: Bool) → Segment {
         let d: Descriptor := Descriptor(bits = Bits::zext(64, rights) << 40);
         Segment(selector = Selector::ofBits(Bits::zext(16, selector)), base = base, limit = Bits::zext(32, limit), kind = if usable { d.kind() } else { SegmentKind::unusable }, dpl = d.dpl(), spareBits = if usable && (! d.isSystem()) { d.spareBits() } else { rights })
     }
 
-    fn system(s: Segment) → SystemSegment { SystemSegment(selector = s.selector, table = SystemTable(base = s.base, limit = s.limit), accessRights = s.spareBits) }
+    fn system(s: Segment) → SystemSegment {
+        SystemSegment(selector = s.selector, table = SystemTable(base = s.base, limit = s.limit), accessRights = s.spareBits)
+    }
 
     fn tableRights(s: SystemSegment) → Bits(16) { withoutLimit(s.accessRights) }
 
     // A loaded task is busy.
-    fn taskRights(t: Tss) → Bits(16) { tableRights(t.toSystemSegment).setBit(1, true).setBit(3, beq(t.size, Size16To32::b32)) }
+    fn taskRights(t: Tss) → Bits(16) {
+        tableRights(t.toSystemSegment).setBit(1, true).setBit(3, beq(t.size, Size16To32::b32))
+    }
 }

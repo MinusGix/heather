@@ -15,17 +15,22 @@ namespace Native {
     theorem buffer_or_none(P: Range → Sort, b, e: Range, t: Bool, some: P(b), none: P(e)): P(way(t, b, e)) {
         match t {
             true => some,
-            false => none
+            false => none,
         }
     }
 
-    theorem one_apart(b, d, e: Range, s, t: Bool, none_d: (a: Linear) → d.Has(a) → Empty, none_e: (a: Linear) → e.Has(a) → Empty, once: s = true → t = true → Empty): way(s, b, d).Apart(way(t, b, e)) {
+    theorem one_apart(
+        b, d, e: Range, s, t: Bool,
+        none_d: (a: Linear) → d.Has(a) → Empty,
+        none_e: (a: Linear) → e.Has(a) → Empty,
+        once: s = true → t = true → Empty,
+    ): way(s, b, d).Apart(way(t, b, e)) {
         match s {
             false => λ a in_ _ => none_d(a, in_),
             true => match t {
                 false => λ a _ in_ => none_e(a, in_),
-                true => false_elim(once(Refl(), Refl()))
-            }
+                true => false_elim(once(Refl(), Refl())),
+            },
         }
     }
 

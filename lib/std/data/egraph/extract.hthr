@@ -53,9 +53,16 @@ fn eg_offer_at<Op>(t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, o: Option
     }
 }
 
-fn eg_offer<Op>(t: DataNatMap<EChoice<Op>>, c: ℕ, x: EChoice<Op>) → DataNatMap<EChoice<Op>> { eg_offer_at(t, c, x, nat_map_get(t, c)) }
+fn eg_offer<Op>(t: DataNatMap<EChoice<Op>>, c: ℕ, x: EChoice<Op>) → DataNatMap<EChoice<Op>> {
+    eg_offer_at(t, c, x, nat_map_get(t, c))
+}
 
-fn eg_extract_step<Op, R>(i: ℕ, g: EGraph<Op, R>, w: Op → ℕ, prev, t: DataNatMap<EChoice<Op>>) → DataNatMap<EChoice<Op>> {
+fn eg_extract_step<Op, R>(
+    i: ℕ,
+    g: EGraph<Op, R>,
+    w: Op → ℕ,
+    prev, t: DataNatMap<EChoice<Op>>,
+) → DataNatMap<EChoice<Op>> {
     match eg_node(g, i) {
         None => t,
         Some(n) => match eg_extract_kids(n.kids, g, prev) {
@@ -65,7 +72,12 @@ fn eg_extract_step<Op, R>(i: ℕ, g: EGraph<Op, R>, w: Op → ℕ, prev, t: Data
     }
 }
 
-fn eg_extract_round<Op, R>(ids: List<ℕ>, g: EGraph<Op, R>, w: Op → ℕ, prev, t: DataNatMap<EChoice<Op>>) → DataNatMap<EChoice<Op>> {
+fn eg_extract_round<Op, R>(
+    ids: List<ℕ>,
+    g: EGraph<Op, R>,
+    w: Op → ℕ,
+    prev, t: DataNatMap<EChoice<Op>>,
+) → DataNatMap<EChoice<Op>> {
     match ids generalizing (t) {
         [] => t,
         [i, ..rest] with (ih) => ih(eg_extract_step(i, g, w, prev, t)),
@@ -79,8 +91,15 @@ fn eg_extract_table<Op, R>(depth: ℕ, g: EGraph<Op, R>, w: Op → ℕ) → Data
     }
 }
 
-fn eg_extract<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, root: ℕ) → Option<EChoice<Op>> { nat_map_get(eg_extract_table(eg_size(g), g, w), eg_find(g, root)) }
+fn eg_extract<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, root: ℕ) → Option<EChoice<Op>> {
+    nat_map_get(eg_extract_table(eg_size(g), g, w), eg_find(g, root))
+}
 
-theorem eg_extract_same<Op, R>(g: EGraph<Op, R>, w: Op → ℕ, u, v: ℕ, h: eg_find(g, u) = eg_find(g, v)): eg_extract(g, w, u) = eg_extract(g, w, v) { cong(nat_map_get(eg_extract_table(eg_size(g), g, w)), eg_find(g, u), eg_find(g, v), h) }
+theorem eg_extract_same<Op, R>(
+    g: EGraph<Op, R>, w: Op → ℕ, u, v: ℕ,
+    h: eg_find(g, u) = eg_find(g, v),
+): eg_extract(g, w, u) = eg_extract(g, w, v) {
+    cong(nat_map_get(eg_extract_table(eg_size(g), g, w)), eg_find(g, u), eg_find(g, v), h)
+}
 
 fn eg_choice_price<Op>(x: Option<EChoice<Op>>) → Option<ℕ> { x.map(λ(y: EChoice<Op>) => y.cost) }

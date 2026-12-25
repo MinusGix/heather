@@ -19,7 +19,11 @@ fn copy_pair_after<M>(writes: ByteWrites<M>, low, high: BitVec(64), s: MachineSt
 
 fn exact_state<M>(s: MachineState<M>) → MachineState<M> → Sort { λ(a: MachineState<M>) => a == s }
 
-theorem copy_pair_sources<M>(low, high: BitVec(64), s: MachineState<M>): word_load_after(copy_high_load, high, execute_block_normal(copy_bump(Rsi), word_load_after(copy_load, low, s))).memory = s.memory { Refl() }
+theorem copy_pair_sources<M>(low, high: BitVec(64), s: MachineState<M>):
+    word_load_after(copy_high_load, high, execute_block_normal(copy_bump(Rsi), word_load_after(copy_load, low, s))).memory = s.memory
+{
+    Refl()
+}
 
 fn copy_loaded(p: Prog) → Prog { p.then(Load(copy_load)) }
 

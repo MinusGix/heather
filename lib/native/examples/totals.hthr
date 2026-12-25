@@ -19,13 +19,14 @@ fn largest(xs: List<u32>) → u32 { xs.foldr(BitVec::word_umax(32), 0) }
 fn largest::native → Native(largest) { by read }
 
 // ## An operation of one's own
+
 // The bits that some byte has, or the bits that all of them have. Only an argument says which.
 fn joined(all: Bool, x, y: u8) → u8 { if all { x & y } else { x | y } }
 
 inst fn joined_monoid({ all: Bool }) → CommMonoid<u8>(joined(all)) {
     match all {
         true => BitVec::and_monoid,
-        false => BitVec::or_monoid
+        false => BitVec::or_monoid,
     }
 }
 

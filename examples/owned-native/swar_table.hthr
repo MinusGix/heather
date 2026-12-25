@@ -118,5 +118,7 @@ owned fn insert_key(ctrl: &mut List<u64>, keys: &mut List<u64>, key: u64) → u6
 // The meaning, by evaluation: key 3 stored in lane 5 of a one-group table
 // is found there, and an absent key is not.
 theorem find_lane5(): find_key([set_lane(0x8080808080808080, 5, key_tag(3))], [0, 0, 0, 0, 0, 3, 0, 0], 3) = 5 { refl }
+
 theorem find_absent(): find_key([0x8080808080808080], [0, 0, 0, 0, 0, 0, 0, 0], 3) = 8 { refl }
+
 theorem set_lane_5(): set_lane(0x8080808080808080, 5, 0x12) = 0x8080128080808080 { refl }

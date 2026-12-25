@@ -28,12 +28,13 @@ import self::words;
 namespace Native {
     namespace Bytes {
         // ## What a flow needs to have bytes
+
         // `n` is how many slots there are, and `top` is where the constants end.
         fn Step_there(n, top: ℕ) → PlaceStep → Sort {
             λ i => match i {
                 simple(i) => ins_ok(n, i),
                 call(_) => Unit,
-                address(d, k) => is_reg(d) × (k <= top)
+                address(d, k) => is_reg(d) × (k <= top),
             }
         }
 
@@ -43,83 +44,125 @@ namespace Native {
 
         // The constants whose addresses the word code takes.
         fn Words_there(top: ℕ, c: WordFlow) → Sort {
-            Flow_all(λ(i: WordStep) => match i {
-                address(_, k) => k <= top,
-                _ => Unit
-            }, λ(_: Ask) => Unit, c)
+            Flow_all(
+                λ(i: WordStep) => match i {
+                    address(_, k) => k <= top,
+                    _ => Unit,
+                },
+                λ(_: Ask) => Unit,
+                c,
+            )
         }
 
-        theorem run_there(n, top: ℕ, is_: List<Ins>, rest: PlaceFlow, h: Flow_there(n, top, rest)): all_ok(n, is_) → Flow_there(n, top, run_all(is_, rest)) {
+        theorem run_there(
+            n, top: ℕ, is_: List<Ins>, rest: PlaceFlow,
+            h: Flow_there(n, top, rest),
+        ): all_ok(n, is_) → Flow_there(n, top, run_all(is_, rest)) {
             match is_ {
                 [] => λ _ => h,
                 [_, .._] with (ih) => λ ok => {
                     let b := both_true(_, _, ok);
                     (b.fst, ih(b.snd))
-                }
+                },
             }
         }
 
         // ## With a plan
-        theorem made_there(n, top: ℕ, m: Made, rest: Done, ok: (made_then(n, m, rest)).ok, h: rest.ok → Flow_there(n, top, rest.code)): Flow_there(n, top, (made_then(n, m, rest)).code) {
+
+        theorem made_there(
+            n, top: ℕ, m: Made, rest: Done, ok: made_then(n, m, rest).ok,
+            h: rest.ok → Flow_there(n, top, rest.code),
+        ): Flow_there(n, top, made_then(n, m, rest).code) {
             let b := both_true(_, _, ok);
-            run_there(n, top, m.code, rest.code, h(b.snd), (both_true(_, _, b.fst)).snd)
+            run_there(n, top, m.code, rest.code, h(b.snd), both_true(_, _, b.fst).snd)
         }
 
-        theorem assign_there(n: ℕ, conv: Routine → Convention, top: ℕ, c: WordFlow): Words_there(top, c) → (p: Plan) → (ends: ℕ → Know) → (hs: Know) → (assign(n, conv, c)(p, ends, hs)).ok → Flow_there(n, top, (assign(n, conv, c)(p, ends, hs)).code) {
+        theorem assign_there(n: ℕ, conv: Routine → Convention, top: ℕ, c: WordFlow):
+            Words_there(top, c)
+                → (p: Plan)
+                → (ends: ℕ → Know)
+                → (hs: Know)
+                → assign(n, conv, c)(p, ends, hs).ok
+                → Flow_there(n, top, assign(n, conv, c)(p, ends, hs).code)
+        {
             match c {
                 go(l) => λ _ p ends hs => match p {
                     go(cs) => λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ _ => ()),
-                    _ => λ ok => impossible_ft(ok)
+                    _ => λ ok => impossible_ft(ok),
                 },
                 run(i, _) with (rest) => λ h p ends hs => match p {
                     run(cs, xs, d, p) => match i {
-                        simple(i) => λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => made_there(n, top, make(i, xs, d, (copies(cs)(hs)).know), _, ok, λ ok => rest(h.snd, p, ends, _, ok))),
-                        call(c) => λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => ((), rest(h.snd, p, ends, _, (both_true(_, _, ok)).snd))),
-                        address(j, k) => λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => (((both_true(_, _, ok)).fst, h.fst), rest(h.snd, p, ends, _, (both_true(_, _, ok)).snd)))
+                        simple(i) =>
+                            λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => made_there(n, top, make(i, xs, d, copies(cs)(hs).know), _, ok, λ ok => rest(h.snd, p, ends, _, ok))),
+                        call(c) =>
+                            λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => ((), rest(h.snd, p, ends, _, both_true(_, _, ok).snd))),
+                        address(j, k) =>
+                            λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => ((both_true(_, _, ok).fst, h.fst), rest(h.snd, p, ends, _, both_true(_, _, ok).snd))),
                     },
-                    _ => λ ok => impossible_ft(ok)
+                    _ => λ ok => impossible_ft(ok),
                 },
                 branch(q, _, _) with (yes, no) => λ h p ends hs => match p {
                     branch(cs, xs, a, b) => λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => {
                         let t := both_true(_, _, ok);
                         let both := both_true(_, _, t.snd);
-                        ((both_true(_, _, (both_true(_, _, t.fst)).snd)).snd, (yes(h.snd.fst, a, ends, _, both.fst), no(h.snd.snd, b, ends, _, both.snd)))
+                        (both_true(_, _, both_true(_, _, t.fst).snd).snd, (yes(h.snd.fst, a, ends, _, both.fst), no(h.snd.snd, b, ends, _, both.snd)))
                     }),
-                    _ => λ ok => impossible_ft(ok)
+                    _ => λ ok => impossible_ft(ok),
                 },
                 block(_, _) with (first, then) => λ h p ends hs => match p {
                     block(want, a, b) => λ ok => {
                         let both := both_true(_, _, ok);
                         (first(h.fst, a, _, hs, both.fst), then(h.snd, b, ends, want, both.snd))
                     },
-                    _ => λ ok => impossible_ft(ok)
+                    _ => λ ok => impossible_ft(ok),
                 },
                 repeat(_) with (body) => λ h p ends hs => match p {
-                    repeat(cs, want, p) => λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => body(h, p, _, want, (both_true(_, _, ok)).snd)),
-                    _ => λ ok => impossible_ft(ok)
-                }
+                    repeat(cs, want, p) =>
+                        λ ok => made_there(n, top, copies(cs)(hs), _, ok, λ ok => body(h, p, _, want, both_true(_, _, ok).snd)),
+                    _ => λ ok => impossible_ft(ok),
+                },
             }
         }
 
         // ## Without a plan
-        theorem fetch_there(up, m, n: ℕ, le: up + n <= m, hs: Know): regs_of(hs) → know_top(hs) <= n → all_ok(m, fetch(up, hs)) {
+
+        theorem fetch_there(up, m, n: ℕ, le: up + n <= m, hs: Know):
+            regs_of(hs) → know_top(hs) <= n → all_ok(m, fetch(up, hs))
+        {
             match hs {
                 [] => λ _ _ => Refl(),
                 [h, .._] with (ih) => λ regs top => {
                     let b := both_true(_, _, regs);
                     let t := larger_right(_, _, _, top);
-                    both_hold(_, _, both_hold(_, _, b.fst, slot_arg_ok(up, h.snd, m, n, le, t.fst)), ih((both_true(_, _, b.snd)).snd, t.snd))
-                }
+                    both_hold(_, _, both_hold(_, _, b.fst, slot_arg_ok(up, h.snd, m, n, le, t.fst)), ih(both_true(_, _, b.snd).snd, t.snd))
+                },
             }
         }
 
-        theorem operands_there(up, m, n: ℕ, le: up + n <= m, xs: List<Arg>, few: xs.len() <= 4, top: args_top(xs) <= n): all_ok(m, fetch(up, operands(xs)(0))) { fetch_there(up, m, n, le, operands(xs)(0), operands_regs(xs)(0, by omega), eq_subst_l(λ(k: ℕ) => k <= n, operands_top(xs)(0), top)) }
+        theorem operands_there(
+            up, m, n: ℕ,
+            le: up + n <= m,
+            xs: List<Arg>,
+            few: xs.len() <= 4,
+            top: args_top(xs) <= n,
+        ): all_ok(m, fetch(up, operands(xs)(0))) {
+            fetch_there(up, m, n, le, operands(xs)(0), operands_regs(xs)(0, by omega), eq_subst_l(λ(k: ℕ) => k <= n, operands_top(xs)(0), top))
+        }
 
         theorem one_there(m: ℕ, i: Ins, h: ins_ok(m, i)): all_ok(m, [i]) { both_hold(_, _, h, Refl()) }
 
-        theorem put_there(up, m, n, d, p: ℕ, le: up + n <= m, h: Succ(d) <= n, r: is_reg(p)): all_ok(m, [Ins::save(15 + (up + d), p)]) { one_there(m, _, save_ok(up, m, d, p, r, slot_room(up, d, n, m, h, le))) }
+        theorem put_there(
+            up, m, n, d, p: ℕ,
+            le: up + n <= m,
+            h: Succ(d) <= n,
+            r: is_reg(p),
+        ): all_ok(m, [Ins::save(15 + (up + d), p)]) {
+            one_there(m, _, save_ok(up, m, d, p, r, slot_room(up, d, n, m, h, le)))
+        }
 
-        theorem stash_there(up, m, n: ℕ, le: up + n <= m, ms: List<ℕ × Arg>): (k: ℕ) → up + (k + ms.len()) <= m → moves_top(ms) <= n → all_ok(m, stash(up, ms)(k)) {
+        theorem stash_there(up, m, n: ℕ, le: up + n <= m, ms: List<ℕ × Arg>):
+            (k: ℕ) → up + (k + ms.len()) <= m → moves_top(ms) <= n → all_ok(m, stash(up, ms)(k))
+        {
             match ms {
                 [] => λ _ _ _ => Refl(),
                 [x, ..ms] with (ih) => λ k room top => {
@@ -127,11 +170,18 @@ namespace Native {
                     let t := larger_right(_, _, _, top);
                     let o := larger_right(_, _, _, t.fst);
                     both_hold(_, _, both_hold(_, _, Refl(), slot_arg_ok(up, x.snd, m, n, le, o.snd)), both_hold(_, _, save_ok(up, m, k, 0, Refl(), by omega), ih(Succ(k), by omega, t.snd)))
-                }
+                },
             }
         }
 
-        theorem deliver_there(up, m, n, top: ℕ, le: up + n <= m, ms: List<ℕ × Arg>): (k: ℕ) → (rest: PlaceFlow) → up + (k + ms.len()) <= m → moves_top(ms) <= n → Flow_there(m, top, rest) → Flow_there(m, top, deliver(up, ms)(k, rest)) {
+        theorem deliver_there(up, m, n, top: ℕ, le: up + n <= m, ms: List<ℕ × Arg>):
+            (k: ℕ)
+                → (rest: PlaceFlow)
+                → up + (k + ms.len()) <= m
+                → moves_top(ms) <= n
+                → Flow_there(m, top, rest)
+                → Flow_there(m, top, deliver(up, ms)(k, rest))
+        {
             match ms {
                 [] => λ _ _ _ _ h => h,
                 [x, ..ms] with (ih) => λ k rest room small h => {
@@ -140,18 +190,23 @@ namespace Native {
                     let o := larger_right(_, _, _, t.fst);
                     have here: in_frame(m, 15 + (up + k)) := slot_in(up, m, Succ(k), k, le_refl(_), by omega);
                     ih(Succ(k), _, by omega, t.snd, run_there(m, top, _, rest, h, both_hold(_, _, both_hold(_, _, Refl(), here), put_there(up, m, n, x.fst, 0, le, o.fst, Refl()))))
-                }
+                },
             }
         }
 
         theorem two_there_(m: ℕ, o: VecTwo): all_ok(m, two_emit(two_real(o), o)) {
             match bool_dec(two_real(o)) {
                 Inl(e) => eq_subst_l(λ(b: Bool) => all_ok(m, two_emit(b, o)), e, one_there(m, _, e)),
-                Inr(e) => eq_subst_l(λ(b: Bool) => all_ok(m, two_emit(b, o)), e, Refl())
+                Inr(e) => eq_subst_l(λ(b: Bool) => all_ok(m, two_emit(b, o)), e, Refl()),
             }
         }
 
-        theorem vec_emit_there(up, m, n: ℕ, le: up + n <= m, o: VecOp, top: vec_top(o) <= n): all_ok(m, vec_emit(up, o)) {
+        theorem vec_emit_there(
+            up, m, n: ℕ,
+            le: up + n <= m,
+            o: VecOp,
+            top: vec_top(o) <= n,
+        ): all_ok(m, vec_emit(up, o)) {
             match o {
                 vec_two(o, x, y) => {
                     let b := larger_right(_, _, _, top);
@@ -159,11 +214,18 @@ namespace Native {
                 },
                 vec_shuffle(x, _) => both_hold(_, _, pair_room(up, n, m, x, le, top), Refl()),
                 vec_from(_) => Refl(),
-                vec_load(r) => one_there(m, _, index_reg_ok(r.index, 1, Refl()))
+                vec_load(r) => one_there(m, _, index_reg_ok(r.index, 1, Refl())),
             }
         }
 
-        theorem vec_there_(up, m, n, end: ℕ, le: up + n <= m, v: VecIns, top: vec_ins_top(v) <= n, rest: PlaceFlow, h: Flow_there(m, end, rest)): Flow_there(m, end, vec_in_slots(up, v, rest)) {
+        theorem vec_there_(
+            up, m, n, end: ℕ,
+            le: up + n <= m,
+            v: VecIns,
+            top: vec_ins_top(v) <= n,
+            rest: PlaceFlow,
+            h: Flow_there(m, end, rest),
+        ): Flow_there(m, end, vec_in_slots(up, v, rest)) {
             match v {
                 vec_def(d, o) => {
                     let b := larger_right(_, _, _, top);
@@ -180,53 +242,72 @@ namespace Native {
                 vec_store(r, x) => {
                     let b := larger_right(_, _, _, top);
                     run_there(m, end, _, _, run_there(m, end, [Ins::wide(Wide::wide_back(Xmm::x0, up + x)), Ins::wide(Wide::wide_store(ref_for(at_with(r, Arg::at_(0), Arg::at_(1))), Xmm::x0))], rest, h, both_hold(_, _, pair_room(up, n, m, x, le, b.fst), one_there(m, Ins::wide(Wide::wide_store(ref_for(at_with(r, Arg::at_(0), Arg::at_(1))), Xmm::x0)), index_reg_ok(r.index, 1, Refl())))), operands_there(up, m, n, le, at_args(r), few_index(r.base, r.index), b.snd))
-                }
+                },
             }
         }
 
-        theorem ins_there_(up, m, n, end: ℕ, i: WordIns, top: ins_top(i) <= n, room: up + (n + ins_more(i)) <= m, rest: PlaceFlow, h: Flow_there(m, end, rest)): Flow_there(m, end, ins_in_slots(up, n, i, rest)) {
+        theorem ins_there_(
+            up, m, n, end: ℕ, i: WordIns,
+            top: ins_top(i) <= n,
+            room: up + (n + ins_more(i)) <= m,
+            rest: PlaceFlow,
+            h: Flow_there(m, end, rest),
+        ): Flow_there(m, end, ins_in_slots(up, n, i, rest)) {
             have le: up + n <= m := by omega;
             match i {
                 def(d, o) => {
                     let a := larger_right(_, _, _, top);
                     run_there(m, end, _, _, run_there(m, end, _, _, run_there(m, end, _, rest, h, put_there(up, m, n, d, 0, le, a.fst, Refl())), emit_fine(m, o)), operands_there(up, m, n, le, op_args(o), few_operands(o), a.snd))
                 },
-                moves(ms) => run_there(m, end, _, _, deliver_there(up, m, n, end, le, ms)(n, rest, room, top, h), stash_there(up, m, n, le, ms)(n, room, top)),
-                store(size, a, x) => run_there(m, end, _, _, run_there(m, end, _, rest, h, one_there(m, _, index_reg_ok(a.index, 2, Refl()))), operands_there(up, m, n, le, [x, ..at_args(a)], few_stored(x, a.base, a.index), top)),
+                moves(ms) =>
+                    run_there(m, end, _, _, deliver_there(up, m, n, end, le, ms)(n, rest, room, top, h), stash_there(up, m, n, le, ms)(n, room, top)),
+                store(size, a, x) =>
+                    run_there(m, end, _, _, run_there(m, end, _, rest, h, one_there(m, _, index_reg_ok(a.index, 2, Refl()))), operands_there(up, m, n, le, [x, ..at_args(a)], few_stored(x, a.base, a.index), top)),
                 pair(p, rest_, d, x, y) => {
                     let a := larger_right(_, _, _, top);
                     run_there(m, end, _, _, run_there(m, end, _, _, run_there(m, end, _, rest, h, put_there(up, m, n, d, way(rest_, 2, 0), le, a.fst, reg_two(rest_))), one_there(m, _, both_hold(_, _, reg_in(m, 1, Refl()), Refl()))), operands_there(up, m, n, le, [x, y], le_of_leb(2, 4, Refl()), a.snd))
                 },
-                vector(v) => vec_there_(up, m, n, end, le, v, top, rest, h)
+                vector(v) => vec_there_(up, m, n, end, le, v, top, rest, h),
             }
         }
 
         // ## Calls and edges
-        theorem place_known(up, n, m, p: ℕ, h: usable(up, n, m, p), no: is_reg(p) = false): leb(15, p) × in_frame(m, p) {
-            have it: either(false, no_word(up, n, m, p)) := eq_subst_r(λ(b: Bool) => either(b, no_word(up, n, m, p)), no, h);
-            (leb_true(15, p, not_reg(p, no)), (both_true(_, _, it)).snd)
+
+        theorem place_known(
+            up, n, m, p: ℕ,
+            h: usable(up, n, m, p),
+            no: is_reg(p) = false,
+        ): leb(15, p) × in_frame(m, p) {
+            have it: either(false, no_word(up, n, m, p)) :=
+                eq_subst_r(λ(b: Bool) => either(b, no_word(up, n, m, p)), no, h);
+            (leb_true(15, p, not_reg(p, no)), both_true(_, _, it).snd)
         }
 
-        theorem bring_there(up, m, n: ℕ, le: up + n <= m, hs: Know): places_apart(up, n, m, places_in(hs)) → know_top(hs) <= n → all_ok(m, bring(up, hs)) {
+        theorem bring_there(up, m, n: ℕ, le: up + n <= m, hs: Know):
+            places_apart(up, n, m, places_in(hs)) → know_top(hs) <= n → all_ok(m, bring(up, hs))
+        {
             match hs {
                 [] => λ _ _ => Refl(),
                 [h, ..hs] with (ih) => λ ok top => {
                     let b := both_true(_, _, ok);
                     let t := larger_right(_, _, _, top);
                     have here: arg_ok(m, slot_arg(up, h.snd)) := slot_arg_ok(up, h.snd, m, n, le, t.fst);
-                    have later: all_ok(m, bring(up, hs)) := ih((both_true(_, _, b.snd)).snd, t.snd);
+                    have later: all_ok(m, bring(up, hs)) := ih(both_true(_, _, b.snd).snd, t.snd);
                     match bool_dec(is_reg(h.fst)) {
-                        Inl(e) => eq_subst_l(λ(b: Bool) => all_ok(m, way(b, [Ins::copy(h.fst, slot_arg(up, h.snd)), ..bring(up, hs)], [Ins::copy(0, slot_arg(up, h.snd)), Ins::save(h.fst, 0), ..bring(up, hs)])), e, both_hold(_, _, both_hold(_, _, e, here), later)),
+                        Inl(e) =>
+                            eq_subst_l(λ(b: Bool) => all_ok(m, way(b, [Ins::copy(h.fst, slot_arg(up, h.snd)), ..bring(up, hs)], [Ins::copy(0, slot_arg(up, h.snd)), Ins::save(h.fst, 0), ..bring(up, hs)])), e, both_hold(_, _, both_hold(_, _, e, here), later)),
                         Inr(e) => {
                             let p := place_known(up, n, m, h.fst, b.fst, e);
                             eq_subst_l(λ(b: Bool) => all_ok(m, way(b, [Ins::copy(h.fst, slot_arg(up, h.snd)), ..bring(up, hs)], [Ins::copy(0, slot_arg(up, h.snd)), Ins::save(h.fst, 0), ..bring(up, hs)])), e, both_hold(_, _, both_hold(_, _, Refl(), here), both_hold(_, _, both_hold(_, _, both_hold(_, _, p.fst, p.snd), Refl()), later)))
-                        }
+                        },
                     }
-                }
+                },
             }
         }
 
-        theorem take_there(up, m, all: ℕ, fits_: up + all <= m, ps: List<ℕ>): (n, k: ℕ) → can_take(up, all, m, ps) → k + n <= all → all_ok(m, take(up, ps)(n, k)) {
+        theorem take_there(up, m, all: ℕ, fits_: up + all <= m, ps: List<ℕ>):
+            (n, k: ℕ) → can_take(up, all, m, ps) → k + n <= all → all_ok(m, take(up, ps)(n, k))
+        {
             match ps {
                 [] => λ _ _ _ _ => Refl(),
                 [p, ..ps] with (ih) => λ n k ok room => match n {
@@ -234,33 +315,57 @@ namespace Native {
                     n + 1 => {
                         let b := both_true(_, _, ok);
                         have more: k + Succ(n) <= all := room;
-                        have later: all_ok(m, take(up, ps)(n, Succ(k))) := ih(n, Succ(k), (both_true(_, _, b.snd)).snd, by omega);
+                        have later: all_ok(m, take(up, ps)(n, Succ(k))) :=
+                            ih(n, Succ(k), both_true(_, _, b.snd).snd, by omega);
                         have room': up + Succ(k) <= m := by omega;
                         match bool_dec(is_reg(p)) {
-                            Inl(e) => eq_subst_l(λ(b: Bool) => all_ok(m, way(b, [Ins::save(15 + (up + k), p), ..take(up, ps)(n, Succ(k))], [Ins::copy(0, Arg::at_(p)), Ins::save(15 + (up + k), 0), ..take(up, ps)(n, Succ(k))])), e, both_hold(_, _, save_ok(up, m, k, p, e, room'), later)),
-                            Inr(e) => eq_subst_l(λ(b: Bool) => all_ok(m, way(b, [Ins::save(15 + (up + k), p), ..take(up, ps)(n, Succ(k))], [Ins::copy(0, Arg::at_(p)), Ins::save(15 + (up + k), 0), ..take(up, ps)(n, Succ(k))])), e, both_hold(_, _, both_hold(_, _, Refl(), (place_known(up, all, m, p, b.fst, e)).snd), both_hold(_, _, save_ok(up, m, k, 0, Refl(), room'), later)))
+                            Inl(e) =>
+                                eq_subst_l(λ(b: Bool) => all_ok(m, way(b, [Ins::save(15 + (up + k), p), ..take(up, ps)(n, Succ(k))], [Ins::copy(0, Arg::at_(p)), Ins::save(15 + (up + k), 0), ..take(up, ps)(n, Succ(k))])), e, both_hold(_, _, save_ok(up, m, k, p, e, room'), later)),
+                            Inr(e) =>
+                                eq_subst_l(λ(b: Bool) => all_ok(m, way(b, [Ins::save(15 + (up + k), p), ..take(up, ps)(n, Succ(k))], [Ins::copy(0, Arg::at_(p)), Ins::save(15 + (up + k), 0), ..take(up, ps)(n, Succ(k))])), e, both_hold(_, _, both_hold(_, _, Refl(), place_known(up, all, m, p, b.fst, e).snd), both_hold(_, _, save_ok(up, m, k, 0, Refl(), room'), later))),
                         }
-                    }
-                }
+                    },
+                },
             }
         }
 
-        theorem call_there_(up, m, n, end: ℕ, le: up + n <= m, conv: Routine → Convention, c: WordCall, top: call_top(c) <= n, ok: can_call(up, n, m, conv(c.c.f), c.c.f), rest: PlaceFlow, h: Flow_there(m, end, rest)): Flow_there(m, end, call_in_slots(up, conv, c, rest)) {
+        theorem call_there_(
+            up, m, n, end: ℕ,
+            le: up + n <= m,
+            conv: Routine → Convention, c: WordCall,
+            top: call_top(c) <= n,
+            ok: can_call(up, n, m, conv(c.c.f), c.c.f),
+            rest: PlaceFlow,
+            h: Flow_there(m, end, rest),
+        ): Flow_there(m, end, call_in_slots(up, conv, c, rest)) {
             let v := conv(c.c.f);
             let a := larger_right(_, _, _, top);
-            let places := both_true(_, _, (both_true(_, _, (both_true(_, _, ok)).snd)).snd);
+            let places := both_true(_, _, both_true(_, _, both_true(_, _, ok).snd).snd);
             run_there(m, end, _, _, ((), run_there(m, end, _, rest, h, take_there(up, m, n, le, result_places(v, c.c.f.ways))(results_count(c.c.f), c.d, places.snd, a.snd))), bring_there(up, m, n, le, from_word(v.args)(args_count(c.c.f))(c.base), from_word_apart(up, n, m, v.args)(_, _, places.fst), from_word_top(n, v.args)(_, _, a.fst)))
         }
 
         // ## Whole flows
-        theorem leaves_there(m: ℕ, to: ℕ → List<Ins>, h: (l: ℕ) → all_ok(m, to(l)), l: ℕ): all_ok(m, stay_inside(to)(l)) {
+
+        theorem leaves_there(
+            m: ℕ, to: ℕ → List<Ins>,
+            h: (l: ℕ) → all_ok(m, to(l)),
+            l: ℕ,
+        ): all_ok(m, stay_inside(to)(l)) {
             match l {
                 0 => Refl(),
-                l + 1 => h(l)
+                l + 1 => h(l),
             }
         }
 
-        theorem slots_there(up, m: ℕ, conv: Routine → Convention, n, end: ℕ, c: WordFlow): Words_there(end, c) → flow_top(c) <= n → up + (n + flow_more(c)) <= m → all_callable(up, n, m, conv, c) → (to: ℕ → List<Ins>) → ((l: ℕ) → all_ok(m, to(l))) → Flow_there(m, end, in_slots(up, conv, n, c)(to)) {
+        theorem slots_there(up, m: ℕ, conv: Routine → Convention, n, end: ℕ, c: WordFlow):
+            Words_there(end, c)
+                → flow_top(c) <= n
+                → up + (n + flow_more(c)) <= m
+                → all_callable(up, n, m, conv, c)
+                → (to: ℕ → List<Ins>)
+                → ((l: ℕ) → all_ok(m, to(l)))
+                → Flow_there(m, end, in_slots(up, conv, n, c)(to))
+        {
             match c {
                 go(l) => λ _ _ _ _ to h => run_there(m, end, to(l), _, (), h(l)),
                 run(i, _) with (rest) => λ words top room ok to h => {
@@ -275,7 +380,8 @@ namespace Native {
                     match i {
                         simple(i) => ins_there_(up, m, n, end, i, low_, more, _, later),
                         call(c) => call_there_(up, m, n, end, le, conv, c, low_, can, _, later),
-                        address(d, k) => ((Refl(), words.fst), run_there(m, end, _, _, later, put_there(up, m, n, d, 0, le, low_, Refl())))
+                        address(d, k) =>
+                            ((Refl(), words.fst), run_there(m, end, _, _, later, put_there(up, m, n, d, 0, le, low_, Refl()))),
                     }
                 },
                 branch(q, _, _) with (yes, no) => λ words top room ok to h => {
@@ -291,7 +397,8 @@ namespace Native {
                     let o := both_true(_, _, ok);
                     (first(words.fst, a.fst, fits_before(up, n, _, _, room, _, c.fst), o.fst, stay_inside(to), leaves_there(m, to, h)), then(words.snd, a.snd, fits_before(up, n, _, _, room, _, c.snd), o.snd, to, h))
                 },
-                repeat(_) with (body) => λ words top room ok to h => body(words, top, room, ok, stay_inside(to), leaves_there(m, to, h))
+                repeat(_) with (body) =>
+                    λ words top room ok to h => body(words, top, room, ok, stay_inside(to), leaves_there(m, to, h)),
             }
         }
     }

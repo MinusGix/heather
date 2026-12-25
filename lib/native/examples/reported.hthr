@@ -20,50 +20,69 @@ namespace Native {
         // The first rule brings a division, and the second replaces that one.
         theorem below_second_did: Optimize::Report::did(usual_rules, [b"x"], part(below_second::native)) = [
             b"`x / 1000000000` is `high_product((x >> 9), 38685626227668134) >> 12` by the rule `Native::Optimize::Reciprocal::high_rules`",
-            b"`x % 1000000000` is `x - (1000000000 * (x / 1000000000))` by the rule `Native::Optimize::Standard::rem_known`"
+            b"`x % 1000000000` is `x - (1000000000 * (x / 1000000000))` by the rule `Native::Optimize::Standard::rem_known`",
         ]
-        { Refl() }
+        {
+            Refl()
+        }
 
         // `hi <= n` is a part of the loop's test. It holds in each round, so it isn't tested.
         theorem search_plain_did: Optimize::Report::did(usual_rules, [b"xs", b"n", b"c"], part(search_plain::native)) = [
             b"`v5_2 <= n` holds at the start of each round",
             b"`v5_2 <= n` always holds",
-            b"`(v5_2 - v4_2) / 2` is `(v5_2 - v4_2) >> 1` by the rule `Native::Optimize::Standard::div_power`"
+            b"`(v5_2 - v4_2) / 2` is `(v5_2 - v4_2) >> 1` by the rule `Native::Optimize::Standard::div_power`",
         ]
-        { Refl() }
+        {
+            Refl()
+        }
 
         // With a choice, the optimizer doesn't see that any more.
         theorem search_did: Optimize::Report::did(usual_rules, [b"xs", b"n", b"c"], part(search::native)) = [
             b"`(v4_2 < v5_2) && (v5_2 <= n)` has a jump for each part",
             b"`xs[(v4_2 + ((_ - _) / 2))] < c` chooses between two words, and there is no jump",
-            b"`(v5_2 - v4_2) / 2` is `(v5_2 - v4_2) >> 1` by the rule `Native::Optimize::Standard::div_power`"
+            b"`(v5_2 - v4_2) / 2` is `(v5_2 - v4_2) >> 1` by the rule `Native::Optimize::Standard::div_power`",
         ]
-        { Refl() }
+        {
+            Refl()
+        }
 
         theorem scaled_did: Optimize::Report::did(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled::native)) = [
             b"`b == 0` is computed once, before the loop",
             b"`a / b` is computed once, before the loop",
-            b"`b == 0` is tested once, and there is a loop for each answer"
+            b"`b == 0` is tested once, and there is a loop for each answer",
         ]
-        { Refl() }
+        {
+            Refl()
+        }
 
         // The product `k * 32` isn't mentioned, since nothing needs it any more.
         // The hypothesis `j < 32` shouldn't be either (issues/report-counts-what-the-source-proves.md).
         theorem column_sum_did: Optimize::Report::did(usual_rules, [b"xs", b"j"], part(column_sum::native)) = [
             b"`j < 32` always holds",
-            b"`(v8_1 * 32) + j` goes from one round to the next, with a sum in each"
+            b"`(v8_1 * 32) + j` goes from one round to the next, with a sum in each",
         ]
-        { Refl() }
+        {
+            Refl()
+        }
 
         theorem four_products_did: Optimize::Report::did(usual_rules, [b"xs", b"ys"], part(four_products::native)) = [
             b"the loop has 4 rounds, which are written out"
         ]
-        { Refl() }
+        {
+            Refl()
+        }
 
         // ## Marks
-        // `search` has a mark and gets a choice. In `loaded` the mark changes nothing.
-        theorem search_mark: Optimize::Report::no_use(usual_rules, [b"xs", b"n", b"c"], part(search::native)) = [] { Refl() }
 
-        theorem loaded_mark: Optimize::Report::no_use(usual_rules, [b"xs", b"i", b"use"], part(loaded::native)) = [b"a test with a mark is still a jump, though the source says that nobody can guess it: an arm has a load, which is only allowed behind the test"] { Refl() }
+        // `search` has a mark and gets a choice. In `loaded` the mark changes nothing.
+        theorem search_mark: Optimize::Report::no_use(usual_rules, [b"xs", b"n", b"c"], part(search::native)) = [] {
+            Refl()
+        }
+
+        theorem loaded_mark:
+            Optimize::Report::no_use(usual_rules, [b"xs", b"i", b"use"], part(loaded::native)) = [b"a test with a mark is still a jump, though the source says that nobody can guess it: an arm has a load, which is only allowed behind the test"]
+        {
+            Refl()
+        }
     }
 }

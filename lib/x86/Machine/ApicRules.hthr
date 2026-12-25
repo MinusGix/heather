@@ -16,22 +16,23 @@ namespace Countdown {
     fn hasDeadline(x: Countdown) → Bool {
         match x {
             counting(_, _, _) => false,
-            deadline(time) => bne(time, bv(0, 64))
+            deadline(time) => bne(time, bv(0, 64)),
         }
     }
 
     fn expires(now: ℕ, y: Countdown) → Bool {
         match y {
             counting(_, _, current) => beq(current, bv(1, 32)),
-            deadline(time) => bne(time, bv(0, 64)) && ble(time.toNat(), now)
+            deadline(time) => bne(time, bv(0, 64)) && ble(time.toNat(), now),
         }
     }
 
     // One step of the timer's own clock, whose rate is not specified.
     fn step(c: Countdown, now: ℕ) → Countdown {
         match c {
-            counting(periodic, initial, current) => if beq(current, bv(0, 32)) { c } else { Countdown::counting(periodic, initial, if periodic && expires(now, c) { initial } else { current - bv(1, 32) }) },
-            deadline(_) => if expires(now, c) { Countdown::deadline(bv(0, 64)) } else { c }
+            counting(periodic, initial, current) =>
+                if beq(current, bv(0, 32)) { c } else { Countdown::counting(periodic, initial, if periodic && expires(now, c) { initial } else { current - bv(1, 32) }) },
+            deadline(_) => if expires(now, c) { Countdown::deadline(bv(0, 64)) } else { c },
         }
     }
 }
@@ -41,16 +42,20 @@ namespace Timer {
     fn silent(t: Timer) → Bool {
         match t.countdown {
             counting(_, _, current) => t.masked || beq(current, bv(0, 32)),
-            deadline(time) => t.masked || beq(time, bv(0, 64))
+            deadline(time) => t.masked || beq(time, bv(0, 64)),
         }
     }
 }
 
 namespace Apic {
     // The highest requested vector, if its class beats the one in service.
-    fn deliverable(a: Apic) → Option<Bits(8)> { Option::filter(λ vector => Option::all(λ busy => Apic::priorityClass(busy).ult(Apic::priorityClass(vector)), a.isr.highest()), a.irr.highest()) }
+    fn deliverable(a: Apic) → Option<Bits(8)> {
+        Option::filter(λ vector => Option::all(λ busy => Apic::priorityClass(busy).ult(Apic::priorityClass(vector)), a.isr.highest()), a.irr.highest())
+    }
 
-    fn request(a: Apic, vector: Bits(8), trigger: Trigger) → Apic { a with { irr = a.irr.setBit(vector.toNat(), true), tmr = a.tmr.setBit(vector.toNat(), beq(trigger, Trigger::level)), offered = Option::map(λ v => a.offered.setBit(v.toNat(), true), a.deliverable()).getD(a.offered) } }
+    fn request(a: Apic, vector: Bits(8), trigger: Trigger) → Apic {
+        a with { irr = a.irr.setBit(vector.toNat(), true), tmr = a.tmr.setBit(vector.toNat(), beq(trigger, Trigger::level)), offered = Option::map(λ v => a.offered.setBit(v.toNat(), true), a.deliverable()).getD(a.offered) }
+    }
 
     // Vectors below 16 name a source; any other counts as source 0.
     fn requestNmi(a: Apic, vector: Bits(8)) → Apic {
@@ -70,12 +75,14 @@ namespace Apic {
         }
     }
 
-    fn admit(a: Apic, vector: Bits(8), trigger: Trigger) → Apic { if Apic::legalVector(vector) { a.request(vector, trigger) } else { a.fail(ApicError::receivedIllegal) } }
+    fn admit(a: Apic, vector: Bits(8), trigger: Trigger) → Apic {
+        if Apic::legalVector(vector) { a.request(vector, trigger) } else { a.fail(ApicError::receivedIllegal) }
+    }
 
     fn admitTimer(a: Apic) → Apic {
         match a.timerPending {
             Some(vector) => (a with { timerPending = None }).admit(vector, Trigger::edge),
-            None => a
+            None => a,
         }
     }
 
@@ -88,7 +95,7 @@ namespace Apic {
             init => a with { initPending = true, sipiVector = None },
             sipi(page) => a with { sipiVector = Some(page) },
             timer => a.admitTimer(),
-            doorbell => a with { doorbell = true }
+            doorbell => a with { doorbell = true },
         }
     }
 
@@ -97,7 +104,9 @@ namespace Apic {
     fn raced(a: Apic) → Bool { a.priorityRaced && (a.deliverable().isSome() || beq(a.irr, bv(0, 256))) }
 
     // A pending NMI or startup signal stays. SDM 3A 13.4.7.3 and 13.12.5.
-    fn afterInit(a: Apic) → Apic { Apic::idle with { enabled = false, nmiPending = a.nmiPending, sipiVector = a.sipiVector, nmiSources = a.nmiSources, bsp = a.bsp, x2Mode = a.x2Mode, priorityReset = true, priorityRaced = a.priorityRaced || a.deliverable().isSome() } }
+    fn afterInit(a: Apic) → Apic {
+        Apic::idle with { enabled = false, nmiPending = a.nmiPending, sipiVector = a.sipiVector, nmiSources = a.nmiSources, bsp = a.bsp, x2Mode = a.x2Mode, priorityReset = true, priorityRaced = a.priorityRaced || a.deliverable().isSome() }
+    }
 
     fn dispatch(a: Apic, vector: Bits(8)) → Apic {
         let rest := a.irr.setBit(vector.toNat(), false);
@@ -109,13 +118,15 @@ namespace Apic {
     fn eoi(a: Apic) → Apic {
         match a.isr.highest() {
             Some(vector) => a with { isr = a.isr.setBit(vector.toNat(), false) },
-            None => a
+            None => a,
         }
     }
 
     // What the timer signals at its next step. The error interrupt for an illegal vector is left to
     // `Machine.Step.deviceInterrupt`.
-    fn timerSignal(a: Apic, now: ℕ) → Option<ApicSignal> { if Countdown::expires(now, a.timer.countdown) && (! a.timer.masked) && Apic::legalVector(a.timer.vector) { Some(ApicSignal::timer) } else { None } }
+    fn timerSignal(a: Apic, now: ℕ) → Option<ApicSignal> {
+        if Countdown::expires(now, a.timer.countdown) && (! a.timer.masked) && Apic::legalVector(a.timer.vector) { Some(ApicSignal::timer) } else { None }
+    }
 
     // At most one timer interrupt is on its way: it has arrived once the next sets out. SDM 3A 13.5.1,
     // APM 2 16.4.
@@ -129,11 +140,13 @@ namespace PreemptionTimer {
     fn step(now: ℕ, p: PreemptionTimer) → PreemptionTimer {
         match p {
             due(time) => if ble(time, now) { PreemptionTimer::expired } else { PreemptionTimer::due(time) },
-            _ => p
+            _ => p,
         }
     }
 }
 
 namespace Apic {
-    fn preemptionStep(a: Apic, time: ℕ) → Apic { a with { preemptionTimer = PreemptionTimer::step(time, a.preemptionTimer) } }
+    fn preemptionStep(a: Apic, time: ℕ) → Apic {
+        a with { preemptionTimer = PreemptionTimer::step(time, a.preemptionTimer) }
+    }
 }

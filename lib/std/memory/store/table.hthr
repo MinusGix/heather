@@ -38,7 +38,9 @@ namespace Rows({ n: u64 }) {
     fn read(r: Rows(n), i, h, k: u64) → Option<u64> {
         if low: i < n {
             value_for(r.home(i, low), r.key(i, low), r.value(i, low), h, k)
-        } else { None }
+        } else {
+            None
+        }
     }
 
     fn get(r: Rows(n), homes, k: u64) → Option<u64> {
@@ -57,7 +59,7 @@ namespace Rows({ n: u64 }) {
                 if low: i < n {
                     self.put(i, h, k, v, low);
                 }
-            }
+            },
         }
     }
 
@@ -69,7 +71,7 @@ namespace Rows({ n: u64 }) {
                 if low: i < n {
                     self.close_up(i, low);
                 }
-            }
+            },
         }
     }
 
@@ -114,39 +116,64 @@ namespace Rows({ n: u64 }) {
 }
 
 // # What the test for a place says
+
 // `x < y` for a home and a key, where homes count from 0.
-fn Earlier(there, key, h, k: u64) → Sort { there.toNat() - 1 < h.toNat() - 1 ∨ (there.toNat() - 1 = h.toNat() - 1 ∧ key.toNat() < k.toNat()) }
+fn Earlier(there, key, h, k: u64) → Sort {
+    there.toNat() - 1 < h.toNat() - 1 ∨ (there.toNat() - 1 = h.toNat() - 1 ∧ key.toNat() < k.toNat())
+}
 
-theorem earlier_home({ there, h: u64 }, some: ¬(there = 0), less: there < h): there.toNat() - 1 < h.toNat() - 1 { by omega }
+theorem earlier_home({ there, h: u64 }, some: ¬(there = 0), less: there < h): there.toNat() - 1 < h.toNat() - 1 {
+    by omega
+}
 
-theorem same_home({ there, h: u64 }, some: ¬(there = 0), home: ¬(h = 0), less: there.toNat() - 1 = h.toNat() - 1): there = h { by omega }
+theorem same_home(
+    { there, h: u64 },
+    some: ¬(there = 0), home: ¬(h = 0),
+    less: there.toNat() - 1 = h.toNat() - 1,
+): there = h {
+    by omega
+}
 
-theorem later_home({ there, h: u64 }, some: ¬(there = 0), not: ¬(there < h)): ¬(there.toNat() - 1 < h.toNat() - 1) { by omega }
+theorem later_home({ there, h: u64 }, some: ¬(there = 0), not: ¬(there < h)): ¬(there.toNat() - 1 < h.toNat() - 1) {
+    by omega
+}
 
-theorem before_says(there, key, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)): (is_before(there, key, h, k) ∧ Earlier(there, key, h, k)) ∨ (is_before(there, key, h, k) = false ∧ ¬Earlier(there, key, h, k)) {
+theorem before_says(there, key, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)):
+    (is_before(there, key, h, k) ∧ Earlier(there, key, h, k))
+        ∨ (is_before(there, key, h, k) = false ∧ ¬Earlier(there, key, h, k))
+{
     if here: there != 0 {
-        if less: there < h { Inl(⟨Refl(), Inl(earlier_home(some, less))⟩) } else {
+        if less: there < h {
+            Inl(⟨Refl(), Inl(earlier_home(some, less))⟩)
+        } else {
             if same: there == h {
-                if low: key < k { Inl(⟨Condition::on(low), Inr(⟨by rw(same), low⟩)⟩) } else {
+                if low: key < k {
+                    Inl(⟨Condition::on(low), Inr(⟨by rw(same), low⟩)⟩)
+                } else {
                     Inr(⟨Condition::off(low), λ e => match e {
                         Inl(before) => later_home(some, less, before),
-                        Inr(⟨_, before⟩) => low(before)
+                        Inr(⟨_, before⟩) => low(before),
                     }⟩)
                 }
             } else {
                 Inr(⟨Refl(), λ e => match e {
                     Inl(before) => later_home(some, less, before),
-                    Inr(⟨at, _⟩) => same(same_home(some, home, at))
+                    Inr(⟨at, _⟩) => same(same_home(some, home, at)),
                 }⟩)
             }
         }
-    } else { false_elim(here(some)) }
+    } else {
+        false_elim(here(some))
+    }
 }
 
 theorem zero_or_not(x: u64): x = 0 ∨ ¬(x = 0) { if h: x = 0 { Inl(h) } else { Inr(h) } }
 
 // What the program does with the slot that it found.
-theorem read_says(there, key, val, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)): (value_for(there, key, val, h, k) = Some(val) ∧ (h.toNat() - 1 = there.toNat() - 1 ∧ k = key)) ∨ (value_for(there, key, val, h, k) = None ∧ ¬(h.toNat() - 1 = there.toNat() - 1 ∧ k = key)) {
+theorem read_says(there, key, val, h, k: u64, some: ¬(there = 0), home: ¬(h = 0)):
+    (value_for(there, key, val, h, k) = Some(val) ∧ (h.toNat() - 1 = there.toNat() - 1 ∧ k = key))
+        ∨ (value_for(there, key, val, h, k) = None ∧ ¬(h.toNat() - 1 = there.toNat() - 1 ∧ k = key))
+{
     if both: there == h && key == k { Inl(⟨Refl(), by rw(both.left), both.right⟩) } else { Inr(⟨Refl(), λ same => both(⟨same_home(some, home, same.left), same.right⟩)⟩) }
 }
 
@@ -155,25 +182,39 @@ theorem not_home(key, val, h, k: u64, home: ¬(h = 0)): value_for(0, key, val, h
 }
 
 // # Numbers for the search
+
 theorem one_back(h: u64, some: ¬(h = 0)): (h - 1).toNat() = h.toNat() - 1 { by omega }
 
 theorem one_on({ i, n: u64 }, low: i < n): (i + 1).toNat() = i.toNat() + 1 { by omega }
 
-theorem still_going({ i, next, to_go, rest, all: ℕ }, step: next = i + 1, goes: to_go = Succ(rest), same: i + to_go = all): next + rest = all { by omega }
+theorem still_going(
+    { i, next, to_go, rest, all: ℕ },
+    step: next = i + 1,
+    goes: to_go = Succ(rest),
+    same: i + to_go = all,
+): next + rest = all {
+    by omega
+}
 
 theorem at_the_end({ i, to_go, all: ℕ }, none: to_go = 0, same: i + to_go = all): i = all { by omega }
 
 theorem remainder_next(x, y: u64, some: 0 < y.toNat()): (x % y + 1).toNat() = x.toNat() % y.toNat() + 1 {
-    have same: x.toNat() % y.toNat() = (x % y).toNat() := (BitVec::div_values(x, y, some)).right;
+    have same: x.toNat() % y.toNat() = (x % y).toNat() := BitVec::div_values(x, y, some).right;
     have less: (x % y).toNat() < y.toNat() := BitVec::urem_lt(x, y, some);
     by omega
 }
 
-theorem home_of_is(homes, k: u64, some: 0 < homes.toNat()): (home_of(homes, k)).toNat() = k.mix().toNat() % homes.toNat() + 1 { remainder_next(k.mix(), homes, some) }
+theorem home_of_is(homes, k: u64, some: 0 < homes.toNat()):
+    home_of(homes, k).toNat() = k.mix().toNat() % homes.toNat() + 1
+{
+    remainder_next(k.mix(), homes, some)
+}
 
 theorem not_zero({ h: u64 }, { x: ℕ }, is: h.toNat() = x + 1): ¬(h = 0) { λ no => by omega }
 
-theorem home_of_some(homes, k: u64, some: 0 < homes.toNat()): ¬(home_of(homes, k) = 0) { not_zero(home_of_is(homes, k, some)) }
+theorem home_of_some(homes, k: u64, some: 0 < homes.toNat()): ¬(home_of(homes, k) = 0) {
+    not_zero(home_of_is(homes, k, some))
+}
 
 theorem not_below({ i, n: u64 }, past: ¬(i < n)): n.toNat() <= i.toNat() { by omega }
 
@@ -182,18 +223,41 @@ theorem not_inside({ i, n: ℕ }, past: n <= i): ¬(i < n) { by omega }
 theorem below_or_not(i, n: u64): i < n ∨ ¬(i < n) { if h: i < n { Inl(h) } else { Inr(h) } }
 
 // # What the changes do to the slots
+
 namespace Rows({ n: u64 }) {
-    theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n): (Rows::write(r, i, Some(w), h, k, v)).slots() = r.slots().replace(i.toNat(), entry(h, k, v)) { Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().replace(i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low))) }
+    theorem write_there(r: Rows(n), i, w, h, k, v: u64, low: i < n):
+        Rows::write(r, i, Some(w), h, k, v).slots() = r.slots().replace(i.toNat(), entry(h, k, v))
+    {
+        Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().replace(i.toNat(), entry(h, k, v)), λ low => r.slots_put(i, h, k, v, low), λ no => false_elim(no(low)))
+    }
 
-    theorem write_past(r: Rows(n), i, w, h, k, v: u64, past: ¬(i < n)): Rows::write(r, i, Some(w), h, k, v) = r { if low: i < n { false_elim(past(low)) } else { Refl() } }
+    theorem write_past(r: Rows(n), i, w, h, k, v: u64, past: ¬(i < n)): Rows::write(r, i, Some(w), h, k, v) = r {
+        if low: i < n { false_elim(past(low)) } else { Refl() }
+    }
 
-    theorem remove_there(r: Rows(n), i, w: u64, low: i < n): (Rows::remove_at(r, i, Some(w))).slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat())) { Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat())), λ low => r.close_up_is(i, low), λ no => false_elim(no(low))) }
+    theorem remove_there(r: Rows(n), i, w: u64, low: i < n):
+        Rows::remove_at(r, i, Some(w)).slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat()))
+    {
+        Condition::if_rule(λ(after: Rows(n)) => after.slots() = r.slots().change_from(i.toNat(), λ t => t.close_here(at_home, i.toNat())), λ low => r.close_up_is(i, low), λ no => false_elim(no(low)))
+    }
 
-    theorem remove_past(r: Rows(n), i, w: u64, past: ¬(i < n)): Rows::remove_at(r, i, Some(w)) = r { if low: i < n { false_elim(past(low)) } else { Refl() } }
+    theorem remove_past(r: Rows(n), i, w: u64, past: ¬(i < n)): Rows::remove_at(r, i, Some(w)) = r {
+        if low: i < n { false_elim(past(low)) } else { Refl() }
+    }
 
-    theorem moves_some(r: Rows(n), homes: u64, { m: u64 }, from: Rows(m), i: u64, low: i < m, some: ¬(from.home(i, low) = 0)): Rows::move_one(r, homes, from, i, low) = (Rows::set(r, homes, from.key(i, low), from.value(i, low))).snd { if here: from.home(i, low) != 0 { Refl() } else { false_elim(here(some)) } }
+    theorem moves_some(
+        r: Rows(n), homes: u64, { m: u64 }, from: Rows(m), i: u64, low: i < m,
+        some: ¬(from.home(i, low) = 0),
+    ): Rows::move_one(r, homes, from, i, low) = Rows::set(r, homes, from.key(i, low), from.value(i, low)).snd {
+        if here: from.home(i, low) != 0 { Refl() } else { false_elim(here(some)) }
+    }
 
-    theorem moves_none(r: Rows(n), homes: u64, { m: u64 }, from: Rows(m), i: u64, low: i < m, none: from.home(i, low) = 0): Rows::move_one(r, homes, from, i, low) = r { if here: from.home(i, low) != 0 { false_elim(here(none)) } else { Refl() } }
+    theorem moves_none(
+        r: Rows(n), homes: u64, { m: u64 }, from: Rows(m), i: u64, low: i < m,
+        none: from.home(i, low) = 0,
+    ): Rows::move_one(r, homes, from, i, low) = r {
+        if here: from.home(i, low) != 0 { false_elim(here(none)) } else { Refl() }
+    }
 }
 
 theorem entry_none({ h: u64 }, k, v: u64, none: h = 0): entry(h, k, v) = None { Condition::taken(none) }

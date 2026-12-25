@@ -26,38 +26,49 @@ namespace Lanes({ n: Nat }) {
     // The upper half goes onto the lower one.
     fn halved<A>(op: A → A → A, x: Lanes<A, n + n>) → Lanes<A, n> { both(op, x.lower(), x.upper()) }
 
-    theorem together_halved<A>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, n + n>): together(op, laws.laws.monoid.unit, halved(op, x)) = together(op, laws.laws.monoid.unit, x) {
-        Eq::trans(CommMonoid::of_pairwise(laws, _, _, Eq::trans((x.lower()).full, (x.upper()).full)), CommMonoid::of_append(laws, x.items.take(n), x.items.drop(n)).symm.trans(cong_fn(laws.total(), take_append_drop(x.items, n))))
+    theorem together_halved<A>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, n + n>):
+        together(op, laws.laws.monoid.unit, halved(op, x)) = together(op, laws.laws.monoid.unit, x)
+    {
+        Eq::trans(CommMonoid::of_pairwise(laws, _, _, Eq::trans(x.lower().full, x.upper().full)), CommMonoid::of_append(laws, x.items.take(n), x.items.drop(n)).symm.trans(cong_fn(laws.total(), take_append_drop(x.items, n))))
     }
 
     // `n` items of a list and those after them.
-    theorem together_split<A>({ op: A → A → A }, laws: CommMonoid<A>(op), xs: List<A>, i: ℕ, there: i + n <= xs.len()): op(together(op, laws.laws.monoid.unit, load(xs, i, n, there)), laws.total(xs.drop(i + n))) = laws.total(xs.drop(i)) {
+    theorem together_split<A>({ op: A → A → A }, laws: CommMonoid<A>(op), xs: List<A>, i: ℕ, there: i + n <= xs.len()):
+        op(together(op, laws.laws.monoid.unit, load(xs, i, n, there)), laws.total(xs.drop(i + n))) = laws.total(xs.drop(i))
+    {
         cong_fn(λ ys => op(laws.total(xs.drop(i).take(n)), laws.total(ys)), drop_drop(xs, i, n).symm).trans(CommMonoid::of_append(laws, xs.drop(i).take(n), xs.drop(i).drop(n)).symm.trans(cong_fn(laws.total(), take_append_drop(xs.drop(i), n))))
     }
 
     // The next `n` items go onto the lanes so far.
-    theorem together_next<A>({ op: A → A → A }, laws: CommMonoid<A>(op), so_far: Lanes<A, n>, xs: List<A>, i: ℕ, there: i + n <= xs.len()):
+    theorem together_next<A>(
+        { op: A → A → A }, laws: CommMonoid<A>(op), so_far: Lanes<A, n>, xs: List<A>, i: ℕ, there: i + n <= xs.len(),
+    ):
         op(together(op, laws.laws.monoid.unit, both(op, so_far, load(xs, i, n, there))), laws.total(xs.drop(i + n))) = op(together(op, laws.laws.monoid.unit, so_far), laws.total(xs.drop(i)))
     {
         let next := load(xs, i, n, there);
         cong_fn(λ s => op(s, laws.total(xs.drop(i + n))), CommMonoid::of_pairwise(laws, so_far.items, next.items, so_far.full.trans(next.full.symm))).trans(laws.laws.monoid.assoc(_, _, _).trans(cong_fn(op(laws.total(so_far.items)), together_split(laws, xs, i, there))))
     }
 
-    theorem nth_lower<A>(x: Lanes<A, n + n>, j: ℕ, less: j < n): (x.lower()).items.get(j) = x.items.get(j) {
+    theorem nth_lower<A>(x: Lanes<A, n + n>, j: ℕ, less: j < n): x.lower().items.get(j) = x.items.get(j) {
         nth_take(x.items, n, j, {
             rw(lower_full(x));
             less
         })
     }
 
-    theorem nth_upper<A>(x: Lanes<A, n + n>, j: ℕ): (x.upper()).items.get(j) = x.items.get(n + j) { nth_from(x.items, n, j) }
+    theorem nth_upper<A>(x: Lanes<A, n + n>, j: ℕ): x.upper().items.get(j) = x.items.get(n + j) {
+        nth_from(x.items, n, j)
+    }
 }
 
 // One lane is what is left.
-theorem Lanes::together_one<A>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, 1>, a: A, first: x.items.get(0) = Some(a)): Lanes::together(op, laws.laws.monoid.unit, x) = a {
+theorem Lanes::together_one<A>(
+    { op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, 1>, a: A,
+    first: x.items.get(0) = Some(a),
+): Lanes::together(op, laws.laws.monoid.unit, x) = a {
     match x {
         Lanes::mk([b], _) => laws.laws.monoid.unit_r(b).trans(Option::some_inj(b, a, first)),
         Lanes::mk([], full) => false_elim(by omega),
-        Lanes::mk([_, _, .._], full) => false_elim(by omega)
+        Lanes::mk([_, _, .._], full) => false_elim(by omega),
     }
 }

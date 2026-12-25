@@ -24,21 +24,22 @@ import self::know;
 
 namespace Native {
     // ## Words one after another
+
     // The first `n` of these places hold the words from `k` on, one after another.
     fn from_word(ps: List<ℕ>) → ℕ → ℕ → Know {
         match ps {
             [] => λ _ _ => [],
             [p, .._] with (rest) => λ n k => match n {
                 0 => [],
-                n + 1 => [(p, Arg::at_(k)), ..rest(n, Succ(k))]
-            }
+                n + 1 => [(p, Arg::at_(k)), ..rest(n, Succ(k))],
+            },
         }
     }
 
     fn all_regs_(ps: List<ℕ>) → Bool {
         match ps {
             [] => true,
-            [p, .._] with (rest) => and_then(is_reg(p), rest)
+            [p, .._] with (rest) => and_then(is_reg(p), rest),
         }
     }
 
@@ -49,16 +50,16 @@ namespace Native {
                 let b := both_true(_, _, h);
                 λ i => match i {
                     0 => le_of_leb(_, _, b.fst),
-                    i + 1 => ih(b.snd, i)
+                    i + 1 => ih(b.snd, i),
                 }
-            }
+            },
         }
     }
 
     fn clear_of(p: ℕ, ps: List<ℕ>) → Bool {
         match ps {
             [] => true,
-            [q, .._] with (rest) => and_then(same(p, q).not(), rest)
+            [q, .._] with (rest) => and_then(same(p, q).not(), rest),
         }
     }
 
@@ -70,13 +71,16 @@ namespace Native {
 
     theorem first_below(n: ℕ): 0 < Succ(n) { by omega }
 
-    theorem from_word_known(ps: List<ℕ>, w, s: Mach): (n, k: ℕ) → (∀ i < n, s.at(nth_place(ps)(i)) = w.at(k + i)) → Known(from_word(ps)(n)(k), w, s) {
+    theorem from_word_known(ps: List<ℕ>, w, s: Mach):
+        (n, k: ℕ) → (∀ i < n, s.at(nth_place(ps)(i)) = w.at(k + i)) → Known(from_word(ps)(n)(k), w, s)
+    {
         match ps {
             [] => λ _ _ _ => (),
             [p, ..rest] with (ih) => λ n k h => match n {
                 0 => (),
-                n + 1 => (h(0, first_below(n)).trans(map_eq(w.at, _, _, no_step(k))), ih(n, Succ(k), λ i small => h(Succ(i), next_below(i, n, small)).trans(map_eq(w.at, _, _, step_over(k, i)))))
-            }
+                n + 1 =>
+                    (h(0, first_below(n)).trans(map_eq(w.at, _, _, no_step(k))), ih(n, Succ(k), λ i small => h(Succ(i), next_below(i, n, small)).trans(map_eq(w.at, _, _, step_over(k, i))))),
+            },
         }
     }
 
@@ -85,50 +89,72 @@ namespace Native {
     theorem less_both(n, m: ℕ, h: Succ(n) <= Succ(m)): n <= m { by omega }
 
     // The words from `k` on are in these places.
-    theorem from_word_gives(ps: List<ℕ>, w, s: Mach): (n, k: ℕ) → n <= ps.len() → Known(from_word(ps)(n)(k), w, s) → ∀ i < n, s.at(nth_place(ps)(i)) = w.at(k + i) {
+    theorem from_word_gives(ps: List<ℕ>, w, s: Mach):
+        (n, k: ℕ) → n <= ps.len() → Known(from_word(ps)(n)(k), w, s) → ∀ i < n, s.at(nth_place(ps)(i)) = w.at(k + i)
+    {
         match ps {
             [] => λ n k le h i small => false_elim(nothing_below(i, n, small, le)),
             [p, ..ps] with (ih) => λ n k le h i small => match n {
                 0 => false_elim(below_zero(i, small)),
                 n + 1 => match i {
                     0 => Eq::trans(h.fst, map_eq(w.at, _, _, no_step(k))),
-                    i + 1 => Eq::trans(ih(n, Succ(k), less_both(n, ps.len(), le), h.snd, i, below_pred(i, n, small)), map_eq(w.at, _, _, step_over(k, i)))
-                }
-            }
+                    i + 1 =>
+                        Eq::trans(ih(n, Succ(k), less_both(n, ps.len(), le), h.snd, i, below_pred(i, n, small)), map_eq(w.at, _, _, step_over(k, i))),
+                },
+            },
         }
     }
 
     // ## What is known after a call
+
     // The places that the callee keeps still have their words.
     fn survivors(v: Convention, d: ℕ, hs: Know) → Know {
         match hs {
             [] => [],
-            [h, .._] with (rest) => way(and_then(stays_put(v, h.fst), arg_below(h.snd, d)), [h, ..rest], rest)
+            [h, .._] with (rest) => way(and_then(stays_put(v, h.fst), arg_below(h.snd, d)), [h, ..rest], rest),
         }
     }
 
-    fn after_call(v: Convention, c: WordCall, hs: Know) → Know { from_word(result_places(v, c.c.f.ways))(results_count(c.c.f))(c.d) ++ survivors(v, c.d, hs) }
+    fn after_call(v: Convention, c: WordCall, hs: Know) → Know {
+        from_word(result_places(v, c.c.f.ways))(results_count(c.c.f))(c.d) ++ survivors(v, c.d, hs)
+    }
 
     // The arguments are where the callee wants them.
-    fn call_ok(n: ℕ, v: Convention, c: WordCall, hs: Know) → Bool { and_then(call_fits_in(n, v, c.c.f), all_in(from_word(v.args)(args_count(c.c.f))(c.base), hs)) }
+    fn call_ok(n: ℕ, v: Convention, c: WordCall, hs: Know) → Bool {
+        and_then(call_fits_in(n, v, c.c.f), all_in(from_word(v.args)(args_count(c.c.f))(c.base), hs))
+    }
 
     // The words after a call.
-    fn words_back(c: WordCall, s: Mach, ys: ℕ → Bits(64), m: Memory) → Mach { Mach::mk(λ k => way(leb(Succ(k), c.d), s.at(k), ys(sub(k, c.d))), m) }
+    fn words_back(c: WordCall, s: Mach, ys: ℕ → Bits(64), m: Memory) → Mach {
+        Mach::mk(λ k => way(leb(Succ(k), c.d), s.at(k), ys(sub(k, c.d))), m)
+    }
 
     theorem past_all(d, i: ℕ): d < Succ(d + i) { by omega }
 
     theorem back_from(d, i: ℕ): sub(d + i, d) = i { by omega }
 
-    theorem words_are_back(c: WordCall, s: Mach, ys: ℕ → Bits(64), m: Memory): WordsBack(c, s, ys, m, words_back(c, s, ys, m)) { WordsBack::mk(λ k small => map_eq(λ(b: Bool) => way(b, s.at(k), ys(sub(k, c.d))), _, _, leb_true(Succ(k), c.d, small)), λ i _ => map_eq(λ(b: Bool) => way(b, s.at(c.d + i), ys(sub(c.d + i, c.d))), _, _, leb_false(Succ(c.d + i), c.d, past_all(c.d, i))).trans(map_eq(ys, _, _, back_from(c.d, i))), Refl()) }
+    theorem words_are_back(
+        c: WordCall, s: Mach, ys: ℕ → Bits(64), m: Memory,
+    ): WordsBack(c, s, ys, m, words_back(c, s, ys, m)) {
+        WordsBack::mk(λ k small => map_eq(λ(b: Bool) => way(b, s.at(k), ys(sub(k, c.d))), _, _, leb_true(Succ(k), c.d, small)), λ i _ => map_eq(λ(b: Bool) => way(b, s.at(c.d + i), ys(sub(c.d + i, c.d))), _, _, leb_false(Succ(c.d + i), c.d, past_all(c.d, i))).trans(map_eq(ys, _, _, back_from(c.d, i))), Refl())
+    }
 
-    theorem arg_stays(a: Arg, d: ℕ, s, u: Mach, h: arg_below(a, d), g: ∀ k < d, u.at(k) = s.at(k)): arg_value(u, a) = arg_value(s, a) {
+    theorem arg_stays(
+        a: Arg, d: ℕ, s, u: Mach,
+        h: arg_below(a, d),
+        g: ∀ k < d, u.at(k) = s.at(k),
+    ): arg_value(u, a) = arg_value(s, a) {
         match a {
             at_(k) => g(k, le_of_leb(_, _, h)),
-            imm(_) => Refl()
+            imm(_) => Refl(),
         }
     }
 
-    theorem survivors_known(v: Convention, d: ℕ, hs: Know, w, s, u, t: Mach, k: Known(hs, w, s), words: ∀ k < d, u.at(k) = w.at(k), places_: (p: ℕ) → stays_put(v, p) → t.at(p) = s.at(p)): Known(survivors(v, d, hs), u, t) {
+    theorem survivors_known(
+        v: Convention, d: ℕ, hs: Know, w, s, u, t: Mach, k: Known(hs, w, s),
+        words: ∀ k < d, u.at(k) = w.at(k),
+        places_: (p: ℕ) → stays_put(v, p) → t.at(p) = s.at(p),
+    ): Known(survivors(v, d, hs), u, t) {
         match hs {
             [] => (),
             [h, ..hs] with (ih) => {
@@ -137,17 +163,17 @@ namespace Native {
                         let b := both_true(_, _, q);
                         (places_(h.fst, b.fst).trans(k.fst.trans(arg_stays(h.snd, d, w, u, b.snd, words).symm)), ih(k.snd))
                     },
-                    false => λ _ => ih(k.snd)
+                    false => λ _ => ih(k.snd),
                 };
                 on(_, Refl())
-            }
+            },
         }
     }
 
     theorem known_append(hs, gs: Know, w, s: Mach, h: Known(hs, w, s), g: Known(gs, w, s)): Known(hs ++ gs, w, s) {
         match hs {
             [] => g,
-            [_, .._] with (ih) => (h.fst, ih(h.snd))
+            [_, .._] with (ih) => (h.fst, ih(h.snd)),
         }
     }
 
@@ -155,20 +181,32 @@ namespace Native {
 
     // The words `w` and the places `s` agree before the call, and `after_call` says how
     // they agree afterwards.
-    theorem call_known(v: Convention, c: WordCall, hs: Know, w, s, t: Mach, ys: ℕ → Bits(64), m: Memory, k: Known(hs, w, s), back: PlacesBack(v, c.c, s, ys, m, t)): Known(after_call(v, c, hs), words_back(c, w, ys, m), t) {
+    theorem call_known(
+        v: Convention, c: WordCall, hs: Know, w, s, t: Mach, ys: ℕ → Bits(64), m: Memory,
+        k: Known(hs, w, s),
+        back: PlacesBack(v, c.c, s, ys, m, t),
+    ): Known(after_call(v, c, hs), words_back(c, w, ys, m), t) {
         let u := words_are_back(c, w, ys, m);
         known_append(_, _, _, t, from_word_known(result_places(v, c.c.f.ways), words_back(c, w, ys, m), t)(results_count(c.c.f), c.d, λ i small => back.results(i, small).trans(u.results(i, small).symm)), survivors_known(v, c.d, hs, w, s, _, t, k, u.others, back.others))
     }
 
     // If the word code may make the call, and then `Q` holds, the code with places may make
     // it as well.
-    theorem call_made(n: ℕ, K: Calls, v: Convention, c: WordCall, hs: Know, w, s: Mach, ok: call_ok(n, v, c, hs), k: Known(hs, w, s), mem: s.mem = w.mem, Q: Mach → Sort, h: word_call_runs(K, c, w, Q)): call_runs(n, K, v, c.c, s, λ t => ∃ u: Mach, Q(u) × Known(after_call(v, c, hs), u, t) × (t.mem = u.mem)) {
+    theorem call_made(
+        n: ℕ, K: Calls, v: Convention, c: WordCall, hs: Know, w, s: Mach,
+        ok: call_ok(n, v, c, hs),
+        k: Known(hs, w, s),
+        mem: s.mem = w.mem, Q: Mach → Sort,
+        h: word_call_runs(K, c, w, Q),
+    ): call_runs(n, K, v, c.c, s, λ t => ∃ u: Mach, Q(u) × Known(after_call(v, c, hs), u, t) × (t.mem = u.mem)) {
         let b := both_true(_, _, ok);
-        let f := fits_both(_, _, (both_true(_, _, b.fst)).snd);
+        let f := fits_both(_, _, both_true(_, _, b.fst).snd);
         let args := all_known(_, hs, w, s, k, b.snd);
         let xs := h.witness;
-        have there: (∀ i < args_count(c.c.f), s.at(nth_place(v.args)(i)) = xs(i)) := λ i small => from_word_gives(v.args, w, s)(args_count(c.c.f), c.base, le_of_leb(_, _, f.fst), args, i, small).trans(h.proof.fst(i, small));
-        let runs := K.weaken(c.c, xs, w.mem, _, λ ys m => (t: Mach) → PlacesBack(v, c.c, s, ys, m, t) → ∃ u: Mach, Q(u) × Known(after_call(v, c, hs), u, t) × (t.mem = u.mem), λ ys m g t back => ⟨words_back(c, w, ys, m), (g(_, words_are_back(c, w, ys, m)), (call_known(v, c, hs, w, s, t, ys, m, k, back), back.mem))⟩, h.proof.snd);
+        have there: (∀ i < args_count(c.c.f), s.at(nth_place(v.args)(i)) = xs(i)) :=
+            λ i small => from_word_gives(v.args, w, s)(args_count(c.c.f), c.base, le_of_leb(_, _, f.fst), args, i, small).trans(h.proof.fst(i, small));
+        let runs :=
+            K.weaken(c.c, xs, w.mem, _, λ ys m => (t: Mach) → PlacesBack(v, c.c, s, ys, m, t) → ∃ u: Mach, Q(u) × Known(after_call(v, c, hs), u, t) × (t.mem = u.mem), λ ys m g t back => ⟨words_back(c, w, ys, m), (g(_, words_are_back(c, w, ys, m)), (call_known(v, c, hs, w, s, t, ys, m, k, back), back.mem))⟩, h.proof.snd);
         (b.fst, ⟨xs, (there, eq_subst_l(λ(m: Memory) => K.Runs(c.c, xs, m)(λ ys m => (t: Mach) → PlacesBack(v, c.c, s, ys, m, t) → ∃ u: Mach, Q(u) × Known(after_call(v, c, hs), u, t) × (t.mem = u.mem)), mem, runs))⟩)
     }
 }

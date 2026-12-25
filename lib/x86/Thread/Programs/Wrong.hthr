@@ -42,9 +42,13 @@ import x86::Thread::Programs::RepMovs;
 
 namespace Wrong {
     // Only the return address may be read.
-    fn own → Rights { Rights::mk(reads = λ a => blt(Bits::toNat(a - bv(0x2000, 64)), 8), writes = λ _ => false, code = λ _ => None) }
+    fn own → Rights {
+        Rights::mk(reads = λ a => blt(Bits::toNat(a - bv(0x2000, 64)), 8), writes = λ _ => false, code = λ _ => None)
+    }
 
-    fn rest → Kept { Kept(fsBase = bv(0, 64), gsBase = bv(0, 64), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial) }
+    fn rest → Kept {
+        Kept(fsBase = bv(0, 64), gsBase = bv(0, 64), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial)
+    }
 
     fn zeros → Vecs {
         let y := Ymm::whole(bv(0, 256));
@@ -53,57 +57,79 @@ namespace Wrong {
 
     // A call with `n` bytes at 0x3000 and 0x4000. All memory is 0.
     fn before(n: ℕ) → View {
-        let gpr := Gprs(rax = bv(0, 64), rcx = bv(0, 64), rdx = bv(n, 64), rbx = bv(0, 64), rsp = bv(0x2000, 64), rbp = bv(0, 64), rsi = bv(0x4000, 64), rdi = bv(0x3000, 64), r8 = bv(0, 64), r9 = bv(0, 64), r10 = bv(0, 64), r11 = bv(0, 64), r12 = bv(0, 64), r13 = bv(0, 64), r14 = bv(0, 64), r15 = bv(0, 64));
+        let gpr :=
+            Gprs(rax = bv(0, 64), rcx = bv(0, 64), rdx = bv(n, 64), rbx = bv(0, 64), rsp = bv(0x2000, 64), rbp = bv(0, 64), rsi = bv(0x4000, 64), rdi = bv(0x3000, 64), r8 = bv(0, 64), r9 = bv(0, 64), r10 = bv(0, 64), r11 = bv(0, 64), r12 = bv(0, 64), r13 = bv(0, 64), r14 = bv(0, 64), r15 = bv(0, 64));
         View(gpr = gpr, flags = Flags::ofBits(bv(0, 64)), rip = bv(0x1000, 64), mem = λ _ => bv(0, 8), vec = zeros, kept = rest)
     }
 
-    theorem called(n: ℕ): Called(own, before(n)) { Called(readable = λ a at => Inl(leb_true(_, _, at)), lands = le_of_leb(_, _, Refl()), up = Refl()) }
+    theorem called(n: ℕ): Called(own, before(n)) {
+        Called(readable = λ a at => Inl(leb_true(_, _, at)), lands = le_of_leb(_, _, Refl()), up = Refl())
+    }
 
     // Reading past the return address isn't allowed.
     theorem unreadable(a: Linear, h: blt(Bits::toNat(a - bv(0x2000, 64)), 8) = false, g: own.Readable(a)): Empty {
         match g {
             Inl(x) => impossible_ft(Eq::trans(h, x)),
-            Inr(x) => impossible_ft(x)
+            Inr(x) => impossible_ft(x),
         }
     }
 
     // `memchr` without the assumption that its buffer may be read.
-    theorem no_buffer(claim: (own: Rights, base: Linear, v: View) → Called(own, v) → v.rip = base → Program::Leads(own, base, Memchr::code, [], Memchr::Done(v), 0, v)): Empty {
+    theorem no_buffer(
+        claim: (own: Rights, base: Linear, v: View) → Called(own, v) → v.rip = base → Program::Leads(own, base, Memchr::code, [], Memchr::Done(v), 0, v),
+    ): Empty {
         let path := claim(own, bv(0x1000, 64), before(1), called(1), Refl())(λ _ => Undefined::zeros);
-        unreadable(bv(0x3000, 64), Refl(), (path.snd(Refl())).fst(0, zero_below(0)))
+        unreadable(bv(0x3000, 64), Refl(), path.snd(Refl()).fst(0, zero_below(0)))
     }
 
     // `memchr` that goes on while RAX is at most RDX, not below it: JA in place of JE.
-    fn oneTooMany → Code { [asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0x48, 0x39, 0xD0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)), asm([0x77, 0x0B], Asm::jcc(Cond::above, bv(11, 64))), asm([0x40, 0x38, 0x34, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rsi)), asm([0x74, 0x08], Asm::jcc(Cond::equal, bv(8, 64))), asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)), asm([0xEB, 0xF0], Asm::jmp(Asm::back(16))), asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0xC3], Asm::ret), asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)), asm([0xC3], Asm::ret)] }
+    fn oneTooMany → Code {
+        [asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0x48, 0x39, 0xD0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)), asm([0x77, 0x0B], Asm::jcc(Cond::above, bv(11, 64))), asm([0x40, 0x38, 0x34, 0x07], Asm::cmpMem(Size::b8, Asm::index(Gpr::rdi, Gpr::rax, Scale::x1), Gpr::rsi)), asm([0x74, 0x08], Asm::jcc(Cond::equal, bv(8, 64))), asm([0x48, 0xFF, 0xC0], Asm::inc(Size::b64, Gpr::rax)), asm([0xEB, 0xF0], Asm::jmp(Asm::back(16))), asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), asm([0xC3], Asm::ret), asm([0x48, 0x01, 0xF8], Asm::alu(AluOp::add, Size::b64, Gpr::rax, Gpr::rdi)), asm([0xC3], Asm::ret)]
+    }
 
     // It is real code; only its behaviour is wrong.
-    theorem one_too_many_right: Code::AllRight(oneTooMany) { Code::decoded(oneTooMany, Refl(), λ _ _ => Refl(), λ _ _ => Refl()) }
+    theorem one_too_many_right: Code::AllRight(oneTooMany) {
+        Code::decoded(oneTooMany, Refl(), λ _ _ => Refl(), λ _ _ => Refl())
+    }
 
-    theorem one_too_many(claim: (own: Rights, base: Linear, v: View) → Memchr::Given(own, v) → v.rip = base → Program::Leads(own, base, oneTooMany, [], Memchr::Done(v), 0, v)): Empty {
-        let path := claim(own, bv(0x1000, 64), before(0), Memchr::Given(call = called(0), buffer = λ a at => false_elim(no_index(_, at))), Refl())(λ _ => Undefined::zeros);
-        unreadable(bv(0x3000, 64), Refl(), (path.snd(Refl())).fst(0, zero_below(0)))
+    theorem one_too_many(
+        claim: (own: Rights, base: Linear, v: View) → Memchr::Given(own, v) → v.rip = base → Program::Leads(own, base, oneTooMany, [], Memchr::Done(v), 0, v),
+    ): Empty {
+        let path :=
+            claim(own, bv(0x1000, 64), before(0), Memchr::Given(call = called(0), buffer = λ a at => false_elim(no_index(_, at))), Refl())(λ _ => Undefined::zeros);
+        unreadable(bv(0x3000, 64), Refl(), path.snd(Refl()).fst(0, zero_below(0)))
     }
 
     // `memcpy` that returns RSI, not RDI.
-    fn wrongRegister → Code { [asm([0x48, 0x89, 0xF0], Asm::mov(Size::b64, Gpr::rax, Gpr::rsi)), asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)), asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0x74, 0x0D], Asm::jcc(Cond::equal, bv(13, 64))), asm([0x44, 0x8A, 0x04, 0x0E], Asm::load(Size::b8, Gpr::r8, Asm::index(Gpr::rsi, Gpr::rcx, Scale::x1))), asm([0x44, 0x88, 0x04, 0x0F], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::r8)), asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)), asm([0xEB, 0xEE], Asm::jmp(Asm::back(18))), asm([0xC3], Asm::ret)] }
+    fn wrongRegister → Code {
+        [asm([0x48, 0x89, 0xF0], Asm::mov(Size::b64, Gpr::rax, Gpr::rsi)), asm([0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::rcx, Gpr::rcx)), asm([0x48, 0x39, 0xD1], Asm::cmp(Size::b64, Gpr::rcx, Gpr::rdx)), asm([0x74, 0x0D], Asm::jcc(Cond::equal, bv(13, 64))), asm([0x44, 0x8A, 0x04, 0x0E], Asm::load(Size::b8, Gpr::r8, Asm::index(Gpr::rsi, Gpr::rcx, Scale::x1))), asm([0x44, 0x88, 0x04, 0x0F], Asm::store(Size::b8, Asm::index(Gpr::rdi, Gpr::rcx, Scale::x1), Gpr::r8)), asm([0x48, 0xFF, 0xC1], Asm::inc(Size::b64, Gpr::rcx)), asm([0xEB, 0xEE], Asm::jmp(Asm::back(18))), asm([0xC3], Asm::ret)]
+    }
 
-    theorem wrong_register_right: Code::AllRight(wrongRegister) { Code::decoded(wrongRegister, Refl(), λ _ _ => Refl(), λ _ _ => Refl()) }
+    theorem wrong_register_right: Code::AllRight(wrongRegister) {
+        Code::decoded(wrongRegister, Refl(), λ _ _ => Refl(), λ _ _ => Refl())
+    }
 
     theorem different: beq(bv(0x4000, 64), bv(0x3000, 64)) = false { Refl() }
 
-    theorem wrong_register(claim: (own: Rights, base: Linear, v: View) → Memcpy::Given(own, v) → v.rip = base → Program::Leads(own, base, wrongRegister, [], Memcpy::Done(v), 0, v)): Empty {
-        let given := Memcpy::Given(call = called(0), reads = λ a at => false_elim(no_index(_, at)), writes = λ a at => false_elim(no_index(_, at)), apart = λ a _ at => no_index(_, at), below = λ a _ at => no_index(_, at));
+    theorem wrong_register(
+        claim: (own: Rights, base: Linear, v: View) → Memcpy::Given(own, v) → v.rip = base → Program::Leads(own, base, wrongRegister, [], Memcpy::Done(v), 0, v),
+    ): Empty {
+        let given :=
+            Memcpy::Given(call = called(0), reads = λ a at => false_elim(no_index(_, at)), writes = λ a at => false_elim(no_index(_, at)), apart = λ a _ at => no_index(_, at), below = λ a _ at => no_index(_, at));
         let path := claim(own, bv(0x1000, 64), before(0), given, Refl())(λ _ => Undefined::zeros);
-        let done := (path.fst(Refl())).snd.snd;
+        let done := path.fst(Refl()).snd.snd;
         impossible_ft(different.trans(map_eq(λ(x: Bits(64)) => beq(x, bv(0x3000, 64)), _, _, done.result)))
     }
 
     // A call with DF set, so that string instructions go down.
-    fn downwards → View { (before(0)) with { flags = (before(0)).flags with { df = true } } }
+    fn downwards → View { (before(0)) with { flags = before(0).flags with { df = true } } }
 
     // `memcpy` by REP MOVSB, without the assumption that DF is clear.
-    theorem no_direction(claim: (own: Rights, base: Linear, v: View) → own.Reads(v.top()) → Lt(v.returnTo().toNat(), pow(2, 47)) → v.gpr.rdx = bv(0, 64) → v.rip = base → Program::Leads(own, base, RepMovs::code, [], RepMovs::Done(v), 0, v)): Empty {
-        let path := claim(own, bv(0x1000, 64), downwards, (called(0)).readable, (called(0)).lands, Refl(), Refl())(λ _ => Undefined::zeros);
+    theorem no_direction(
+        claim: (own: Rights, base: Linear, v: View) → own.Reads(v.top()) → Lt(v.returnTo().toNat(), pow(2, 47)) → v.gpr.rdx = bv(0, 64) → v.rip = base → Program::Leads(own, base, RepMovs::code, [], RepMovs::Done(v), 0, v),
+    ): Empty {
+        let path :=
+            claim(own, bv(0x1000, 64), downwards, called(0).readable, called(0).lands, Refl(), Refl())(λ _ => Undefined::zeros);
         impossible_ft(path.fst)
     }
 }

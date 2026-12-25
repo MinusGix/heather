@@ -81,7 +81,7 @@ namespace Native {
         // Whether it gets its arguments, too. Linux has them on the stack.
         args: Bool,
         // A second row, of bytes. Only a program that has a first one has it.
-        behind: ℕ
+        behind: ℕ,
     }
 
     fn Room::none → Room { Room::mk(Width::w8, 0, false, 0) }
@@ -89,7 +89,7 @@ namespace Native {
     fn Room::second(r: Room) → ℕ {
         match r.count {
             0 => 0,
-            _ + 1 => r.behind
+            _ + 1 => r.behind,
         }
     }
 
@@ -107,19 +107,21 @@ namespace Native {
     fn second_start → Linear { BitVec::ofNat(second_at) }
 
     // ## In front of the call
+
     // The routine gets a row as a C function would: its address and its length are two arguments, for the first
     // row and then for the second.
     fn setup_second(r: Room) → List<Instr> {
         match r.behind {
             0 => [],
-            _ + 1 => [Asm::movImm(Size::b32, Gpr::rdx, second_at), Asm::movImm(Size::b32, Gpr::rcx, r.behind)]
+            _ + 1 => [Asm::movImm(Size::b32, Gpr::rdx, second_at), Asm::movImm(Size::b32, Gpr::rcx, r.behind)],
         }
     }
 
     fn setup(r: Room) → List<Instr> {
         match r.count {
             0 => [],
-            _ + 1 => [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, r.count)] ++ setup_second(r)
+            _ + 1 =>
+                [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, r.count)] ++ setup_second(r),
         }
     }
 
@@ -127,7 +129,7 @@ namespace Native {
     fn Passed(r: Room, w: View) → Sort {
         match r.count {
             0 => Unit,
-            _ + 1 => (w.gpr.rdi = room_start) × (w.gpr.rsi = BitVec::ofNat(r.count))
+            _ + 1 => (w.gpr.rdi = room_start) × (w.gpr.rsi = BitVec::ofNat(r.count)),
         }
     }
 
@@ -137,8 +139,8 @@ namespace Native {
             0 => Unit,
             _ + 1 => match r.behind {
                 0 => Unit,
-                _ + 1 => (w.gpr.rdx = second_start) × (w.gpr.rcx = BitVec::ofNat(r.behind))
-            }
+                _ + 1 => (w.gpr.rdx = second_start) × (w.gpr.rcx = BitVec::ofNat(r.behind)),
+            },
         }
     }
 
@@ -151,9 +153,9 @@ namespace Native {
                 0 => (w.gpr.rdi = w.gpr.rsp) × (w.gpr.rsi = w.gpr.rsp) × (w.gpr.rdx = bv(n, 64)),
                 _ + 1 => match r.behind {
                     0 => (w.gpr.rdx = w.gpr.rsp) × (w.gpr.rcx = w.gpr.rsp) × (w.gpr.r8 = bv(n, 64)),
-                    _ + 1 => (w.gpr.r8 = w.gpr.rsp) × (w.gpr.r9 = bv(n, 64))
-                }
-            }
+                    _ + 1 => (w.gpr.r8 = w.gpr.rsp) × (w.gpr.r9 = bv(n, 64)),
+                },
+            },
         }
     }
 
@@ -164,17 +166,19 @@ namespace Native {
         mem: w.mem = v.mem,
         passed: Passed(r, w),
         second: SecondPassed(r, w),
-        args: (n: ℕ) → ArgsPassed(r, v, n) → ArgsPassed(r, w, n)
+        args: (n: ℕ) → ArgsPassed(r, v, n) → ArgsPassed(r, w, n),
     }
 
-    theorem small_word(n: ℕ, small: n < pow(2, 32)): Bits::zext(64, BitVec::ofNat(n, n := 32)) = BitVec::ofNat(n) { map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, n, small)) }
+    theorem small_word(n: ℕ, small: n < pow(2, 32)): Bits::zext(64, BitVec::ofNat(n, n := 32)) = BitVec::ofNat(n) {
+        map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, BitVec::toNat_ofNat(32, n, small))
+    }
 
     // The registers of what comes behind the first row, and of the arguments behind both.
     struct SameBehind(v, w: View) {
         sp: w.gpr.rsp = v.gpr.rsp,
         mem: w.mem = v.mem,
         r8: w.gpr.r8 = v.gpr.r8,
-        r9: w.gpr.r9 = v.gpr.r9
+        r9: w.gpr.r9 = v.gpr.r9,
     }
 
     struct FirstSet(count: ℕ, v, w: View) {
@@ -182,7 +186,7 @@ namespace Native {
         rdi: w.gpr.rdi = room_start,
         rsi: w.gpr.rsi = BitVec::ofNat(count),
         rdx: w.gpr.rdx = v.gpr.rdx,
-        rcx: w.gpr.rcx = v.gpr.rcx
+        rcx: w.gpr.rcx = v.gpr.rcx,
     }
 
     struct SecondSet(start, n: ℕ, v, w: View) {
@@ -190,10 +194,20 @@ namespace Native {
         rdi: w.gpr.rdi = v.gpr.rdi,
         rsi: w.gpr.rsi = v.gpr.rsi,
         rdx: w.gpr.rdx = BitVec::ofNat(start),
-        rcx: w.gpr.rcx = BitVec::ofNat(n)
+        rcx: w.gpr.rcx = BitVec::ofNat(n),
     }
 
-    theorem first_runs(own: Rights, sound: Rights::Sound(own), count: ℕ, small: count < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)]))): Eventually(own, λ w => FirstSet(count, v, w) × (w.rip = past_lines(la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)]))), v) {
+    theorem first_runs(
+        own: Rights,
+        sound: Rights::Sound(own),
+        count: ℕ,
+        small: count < pow(2, 32),
+        v: View, la: Linear,
+        at_: v.rip = la,
+        there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)])),
+    ):
+        Eventually(own, λ w => FirstSet(count, v, w) × (w.rip = past_lines(la, lines_of([Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, count)]))), v)
+    {
         let i := Asm::movImm(Size::b32, Gpr::rdi, room_at);
         let j := Asm::movImm(Size::b32, Gpr::rsi, count);
         let one := two_parts(own, la, [i], [j], there);
@@ -201,7 +215,17 @@ namespace Native {
         Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), FirstSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), small_word(room_at, le_of_leb(_, _, Refl())), Refl(), Refl(), Refl()))), λ x h => line_does(own, sound, λ w => FirstSet(count, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), FirstSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, small_word(count, small), h.fst.rdx, h.fst.rcx))))
     }
 
-    theorem second_runs(own: Rights, sound: Rights::Sound(own), start, n: ℕ, at_most: start < pow(2, 32), small: n < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)]))): Eventually(own, λ w => SecondSet(start, n, v, w) × (w.rip = past_lines(la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)]))), v) {
+    theorem second_runs(
+        own: Rights,
+        sound: Rights::Sound(own),
+        start, n: ℕ,
+        at_most: start < pow(2, 32), small: n < pow(2, 32),
+        v: View, la: Linear,
+        at_: v.rip = la,
+        there: Lines(own, la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)])),
+    ):
+        Eventually(own, λ w => SecondSet(start, n, v, w) × (w.rip = past_lines(la, lines_of([Asm::movImm(Size::b32, Gpr::rdx, start), Asm::movImm(Size::b32, Gpr::rcx, n)]))), v)
+    {
         let i := Asm::movImm(Size::b32, Gpr::rdx, start);
         let j := Asm::movImm(Size::b32, Gpr::rcx, n);
         let one := two_parts(own, la, [i], [j], there);
@@ -209,53 +233,77 @@ namespace Native {
         Eventually::then(line_does(own, sound, P1, v, la, _, i, Refl(), at_, one.fst, λ u => ((), SecondSet::mk(SameBehind::mk(Refl(), Refl(), Refl(), Refl()), Refl(), Refl(), small_word(start, at_most), Refl()))), λ x h => line_does(own, sound, λ w => SecondSet(start, n, v, w), x, _, _, j, Refl(), h.snd, one.snd, λ u => ((), SecondSet::mk(SameBehind::mk(h.fst.same.sp, h.fst.same.mem, h.fst.same.r8, h.fst.same.r9), h.fst.rdi, h.fst.rsi, h.fst.rdx, small_word(n, small)))))
     }
 
-    theorem args_kept(width: Width, k: ℕ, args: Bool, count: ℕ, v, w: View, h: FirstSet(count, v, w), n: ℕ, a: ArgsPassed(Room::mk(width, Succ(k), args, 0), v, n)): ArgsPassed(Room::mk(width, Succ(k), args, 0), w, n) {
+    theorem args_kept(
+        width: Width, k: ℕ, args: Bool, count: ℕ, v, w: View,
+        h: FirstSet(count, v, w),
+        n: ℕ,
+        a: ArgsPassed(Room::mk(width, Succ(k), args, 0), v, n),
+    ): ArgsPassed(Room::mk(width, Succ(k), args, 0), w, n) {
         match args {
             false => (),
-            true => (h.rdx.trans(a.fst.trans(h.same.sp.symm)), (h.rcx.trans(a.snd.fst.trans(h.same.sp.symm)), h.same.r8.trans(a.snd.snd)))
+            true =>
+                (h.rdx.trans(a.fst.trans(h.same.sp.symm)), (h.rcx.trans(a.snd.fst.trans(h.same.sp.symm)), h.same.r8.trans(a.snd.snd))),
         }
     }
 
-    theorem args_kept_behind(width: Width, k, j: ℕ, args: Bool, v, w: View, h: SameBehind(v, w), n: ℕ, a: ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), v, n)): ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), w, n) {
+    theorem args_kept_behind(
+        width: Width, k, j: ℕ, args: Bool, v, w: View,
+        h: SameBehind(v, w),
+        n: ℕ,
+        a: ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), v, n),
+    ): ArgsPassed(Room::mk(width, Succ(k), args, Succ(j)), w, n) {
         match args {
             false => (),
-            true => (h.r8.trans(a.fst.trans(h.sp.symm)), h.r9.trans(a.snd))
+            true => (h.r8.trans(a.fst.trans(h.sp.symm)), h.r9.trans(a.snd)),
         }
     }
 
-    theorem SameBehind::then({ u, v, w: View }, g: SameBehind(u, v), h: SameBehind(v, w)): SameBehind(u, w) { SameBehind::mk(h.sp.trans(g.sp), h.mem.trans(g.mem), h.r8.trans(g.r8), h.r9.trans(g.r9)) }
+    theorem SameBehind::then({ u, v, w: View }, g: SameBehind(u, v), h: SameBehind(v, w)): SameBehind(u, w) {
+        SameBehind::mk(h.sp.trans(g.sp), h.mem.trans(g.mem), h.r8.trans(g.r8), h.r9.trans(g.r9))
+    }
 
-    theorem setup_runs(own: Rights, sound: Rights::Sound(own), r: Room, small: r.count < pow(2, 32), behind: r.second() < pow(2, 32), v: View, la: Linear, at_: v.rip = la, there: Lines(own, la, lines_of(setup(r)))): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
+    theorem setup_runs(
+        own: Rights,
+        sound: Rights::Sound(own),
+        r: Room,
+        small: r.count < pow(2, 32), behind: r.second() < pow(2, 32),
+        v: View, la: Linear,
+        at_: v.rip = la,
+        there: Lines(own, la, lines_of(setup(r))),
+    ): Eventually(own, λ w => WithRoom(r, v, w, past_lines(la, lines_of(setup(r)))), v) {
         match r {
             Room::mk(width, count, args, more) => match count {
                 0 => Eventually::now(v, WithRoom::mk(at_, Refl(), Refl(), (), (), λ _ h => h)),
                 n + 1 => match more {
-                    0 => Eventually::weaken(first_runs(own, sound, Succ(n), small, v, la, at_, there), λ w h => WithRoom::mk(h.snd, h.fst.same.sp, h.fst.same.mem, (h.fst.rdi, h.fst.rsi), (), args_kept(width, n, args, Succ(n), v, w, h.fst))),
+                    0 =>
+                        Eventually::weaken(first_runs(own, sound, Succ(n), small, v, la, at_, there), λ w h => WithRoom::mk(h.snd, h.fst.same.sp, h.fst.same.mem, (h.fst.rdi, h.fst.rsi), (), args_kept(width, n, args, Succ(n), v, w, h.fst))),
                     k + 1 => {
                         let r := Room::mk(width, Succ(n), args, Succ(k));
-                        let two := two_parts(own, la, [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, Succ(n))], setup_second(r), there);
+                        let two :=
+                            two_parts(own, la, [Asm::movImm(Size::b32, Gpr::rdi, room_at), Asm::movImm(Size::b32, Gpr::rsi, Succ(n))], setup_second(r), there);
                         Eventually::then(first_runs(own, sound, Succ(n), small, v, la, at_, two.fst), λ x h => Eventually::weaken(second_runs(own, sound, second_at, Succ(k), le_of_leb(_, _, Refl()), behind, x, _, h.snd, two.snd), λ w g => {
                             let same := SameBehind::then(h.fst.same, g.fst.same);
                             WithRoom::mk(g.snd, same.sp, same.mem, (g.fst.rdi.trans(h.fst.rdi), g.fst.rsi.trans(h.fst.rsi)), (g.fst.rdx, g.fst.rcx), args_kept_behind(width, n, k, args, v, w, same))
                         }))
-                    }
-                }
-            }
+                    },
+                },
+            },
         }
     }
 
     // ## What is in it
+
     fn items_at(w: Width, m: Bytewise, p: Linear, n: ℕ) → List<BitVec(bits(w))> {
         match n generalizing (p) {
             0 => [],
-            _ + 1 with (rest) => [m.word(bits(w), bytes_of(w), p), ..rest(p.add(BitVec::ofNat(bytes_of(w))))]
+            _ + 1 with (rest) => [m.word(bits(w), bytes_of(w), p), ..rest(p.add(BitVec::ofNat(bytes_of(w))))],
         }
     }
 
     theorem items_count(w: Width, m: Bytewise, p: Linear, n: ℕ): items_at(w, m, p, n).len() = n {
         match n generalizing (p) {
             0 => Refl(),
-            _ + 1 with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(_))
+            _ + 1 with (ih) => map_eq(λ(n: ℕ) => Succ(n), _, _, ih(_)),
         }
     }
 
@@ -265,22 +313,33 @@ namespace Native {
 
     theorem times_next(b, i: ℕ): b + b * i = b * Succ(i) { by ring }
 
-    theorem item_there(w: Width, m: Bytewise, n: ℕ): (p: Linear) → ∀ i < n, m.word(bits(w), bytes_of(w), (element(w, p, i)).start) = word_at(items_at(w, m, p, n), i) {
+    theorem item_there(w: Width, m: Bytewise, n: ℕ):
+        (p: Linear) → ∀ i < n, m.word(bits(w), bytes_of(w), element(w, p, i).start) = word_at(items_at(w, m, p, n), i)
+    {
         match n {
             0 => λ _ i low => false_elim(none_there(i, low)),
             n + 1 with (ih) => λ p i low => match i {
-                0 => map_eq(λ(a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
-                i + 1 => Eq::trans(map_eq(λ(a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, times_next(bytes_of(w), i)))), ih(_, i, one_down(low)))
-            }
+                0 =>
+                    map_eq(λ(a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, mul_zero(bytes_of(w))).trans(Linear::plus_zero(p))),
+                i + 1 =>
+                    Eq::trans(map_eq(λ(a: Linear) => m.word(bits(w), bytes_of(w), a), _, _, Linear::plus_plus(p, bytes_of(w), bytes_of(w) * i).trans(map_eq(λ(k: ℕ) => p.add(BitVec::ofNat(k)), _, _, times_next(bytes_of(w), i)))), ih(_, i, one_down(low))),
+            },
         }
     }
 
-    theorem lies_items(w: Width, m: Bytewise, p: Linear, n: ℕ, small: n * bytes_of(w) < pow(2, 64)): Lies(w, m, Range::mk(p, n * bytes_of(w)), p, items_at(w, m, p, n)) {
+    theorem lies_items(
+        w: Width, m: Bytewise, p: Linear, n: ℕ,
+        small: n * bytes_of(w) < pow(2, 64),
+    ): Lies(w, m, Range::mk(p, n * bytes_of(w)), p, items_at(w, m, p, n)) {
         have long := items_count(w, m, p, n);
         have swap: bytes_of(w) * n = n * bytes_of(w) := mul_comm(_, _);
-        Lies::mk({
-            rw(long, swap);
-            small
-        }, λ i low => item_in(w, p, n, i, eq_subst_r(λ(k: ℕ) => i < k, long, low)), λ i low => item_there(w, m, n)(p, i, eq_subst_r(λ(k: ℕ) => i < k, long, low)))
+        Lies::mk(
+            {
+                rw(long, swap);
+                small
+            },
+            λ i low => item_in(w, p, n, i, eq_subst_r(λ(k: ℕ) => i < k, long, low)),
+            λ i low => item_there(w, m, n)(p, i, eq_subst_r(λ(k: ℕ) => i < k, long, low)),
+        )
     }
 }

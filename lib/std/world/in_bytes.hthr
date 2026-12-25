@@ -18,7 +18,7 @@ import std::text::show;
 import std::word;
 
 struct InBytes<W> {
-    inner: W
+    inner: W,
 }
 
 namespace InBytes {
@@ -49,11 +49,13 @@ namespace InBytes {
         } := {
             rw(write, write::loop_eq(p, [c, ..t]));
             if some: 0 < [c, ..t].len() {
-                match (W.write(p.inner, [c, ..t].take(1))).fst {
+                match W.write(p.inner, [c, ..t].take(1)).fst {
                     Ok(_) => Refl(),
                     Err(_) => Refl(),
                 }
-            } else { false_elim(some(by omega)) }
+            } else {
+                false_elim(some(by omega))
+            }
         };
         rw(round, first, front);
         Refl()
@@ -76,9 +78,11 @@ namespace InBytes {
         }
     }
 
-    theorem write_pieces<W: Write>(p: InBytes<W>, pieces: List<Text>): write_all(p, pieces) = write(p, pieces.flatten()) {
+    theorem write_pieces<W: Write>(p: InBytes<W>, pieces: List<Text>):
+        write_all(p, pieces) = write(p, pieces.flatten())
+    {
         match pieces generalizing (p) {
-            [] => (write_none(p)).symm,
+            [] => write_none(p).symm,
             [t, ..rest] with (later) => {
                 have one: write_all(p, [t, ..rest]) = match write(p, t) {
                     (Ok(_), p) => write_all(p, rest),
@@ -94,13 +98,20 @@ namespace InBytes {
     }
 
     // So it doesn't matter in which pieces a text was written.
-    theorem given_is<W: Write>({ was, out: InBytes<W> }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): write(was, t) = (answer, out) {
+    theorem given_is<W: Write>(
+        { was, out: InBytes<W> }, { t: Text }, { answer: Result<Unit, Error> },
+        given: Given(was, t, out, answer),
+    ): write(was, t) = (answer, out) {
         let ⟨pieces, is, wrote⟩ := given;
         rw(-is, -write_pieces(was, pieces));
         wrote
     }
 
-    theorem says_error<W: Write>(p: InBytes<W>, why: Error): write(p, f"{why}") = write_error(p, why) { given_is(writes_error(p, why)) }
+    theorem says_error<W: Write>(p: InBytes<W>, why: Error): write(p, f"{why}") = write_error(p, why) {
+        given_is(writes_error(p, why))
+    }
 
-    theorem says_number<W: Write>(p: InBytes<W>, n: u64): write(p, f"{n}") = write_number(p, n) { given_is(writes_number(p, n)) }
+    theorem says_number<W: Write>(p: InBytes<W>, n: u64): write(p, f"{n}") = write_number(p, n) {
+        given_is(writes_number(p, n))
+    }
 }

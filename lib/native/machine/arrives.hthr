@@ -38,10 +38,12 @@ namespace Native {
     // answer. No instruction changes the second.
     struct Memory {
         bytes: Bytewise,
-        world: World
+        world: World,
     }
 
-    fn Memory::write({ w: ℕ }, m: Memory, n: ℕ, la: Linear, x: Bits(w)) → Memory { Memory::mk(m.bytes.write(n, la, x), m.world) }
+    fn Memory::write({ w: ℕ }, m: Memory, n: ℕ, la: Linear, x: Bits(w)) → Memory {
+        Memory::mk(m.bytes.write(n, la, x), m.world)
+    }
 
     // The name of a thing in the theorems about Linux.
     fn Lent::about(k: Lent) → About {
@@ -51,7 +53,7 @@ namespace Native {
             errors => About::errors,
             disk => About::disk,
             clock => About::clock,
-            memory => About::memory
+            memory => About::memory,
         }
     }
 
@@ -67,7 +69,7 @@ namespace Native {
         errors: o.numbers.file(BitVec::ofNat(2)) = Some(2),
         sorts: o.numbers.sorts = About::together,
         count: 3 <= o.numbers.count,
-        others: (x: Bits(64)) → 3 <= x.toNat() → About::together(o.numbers.file(x)) = About::disk
+        others: (x: Bits(64)) → 3 <= x.toNat() → About::together(o.numbers.file(x)) = About::disk,
     }
 
     theorem same_bits(x, y: Bits(64), h: beq(x, y)): x = y { BitVec::toNat_inj(x, y, same_sound(_, _, h)) }
@@ -75,7 +77,7 @@ namespace Native {
     theorem together_large(n: ℕ, h: 3 <= n): About::together(Some(n)) = About::disk {
         match n {
             _ + 3 => Refl(),
-            _ => false_elim(by omega)
+            _ => false_elim(by omega),
         }
     }
 
@@ -95,79 +97,118 @@ namespace Native {
                 map_eq(λ(n: Numbers) => n.file(BitVec::ofNat(2)), _, _, numbers).trans(stand.errors),
                 map_eq(λ(n: Numbers) => n.sorts, _, _, numbers).trans(stand.sorts),
                 J(λ(n: Numbers) _ => 3 <= n.count, stand.count, numbers.symm),
-                J(λ(n: Numbers) _ => (x: Bits(64)) → 3 <= x.toNat() → About::together(n.file(x)) = About::disk, stand.others, numbers.symm)
+                J(λ(n: Numbers) _ => (x: Bits(64)) → 3 <= x.toNat() → About::together(n.file(x)) = About::disk, stand.others, numbers.symm),
             )
         }
 
-        theorem about({ o: World }, stand: Standing(o), x: Bits(64), large: 3 <= x.toNat()): o.numbers.sorts(o.numbers.file(x)) = About::disk { map_eq(λ(sorts: Option<ℕ> → About) => sorts(o.numbers.file(x)), _, _, stand.sorts).trans(stand.others(x, large)) }
+        theorem about(
+            { o: World },
+            stand: Standing(o),
+            x: Bits(64),
+            large: 3 <= x.toNat(),
+        ): o.numbers.sorts(o.numbers.file(x)) = About::disk {
+            map_eq(λ(sorts: Option<ℕ> → About) => sorts(o.numbers.file(x)), _, _, stand.sorts).trans(stand.others(x, large))
+        }
 
-        theorem known({ o: World }, stand: Standing(o), x: Bits(64), { k: ℕ }, has: o.numbers.file(x) = Some(k)): o.numbers.sorts(o.numbers.file(x)) = About::together(Some(k)) { map_eq(o.numbers.sorts, _, _, has).trans(map_eq(λ(sorts: Option<ℕ> → About) => sorts(Some(k)), _, _, stand.sorts)) }
+        theorem known(
+            { o: World },
+            stand: Standing(o),
+            x: Bits(64), { k: ℕ },
+            has: o.numbers.file(x) = Some(k),
+        ): o.numbers.sorts(o.numbers.file(x)) = About::together(Some(k)) {
+            map_eq(o.numbers.sorts, _, _, has).trans(map_eq(λ(sorts: Option<ℕ> → About) => sorts(Some(k)), _, _, stand.sorts))
+        }
 
         // `x` has no file, so it isn't one of the first three.
-        theorem still(n: Numbers, x, y: Bits(64), new: Option<ℕ>, { k: ℕ }, has: n.file(y) = Some(k), free: n.file(x) = None): (if beq(y, x) { new } else { n.file(y) }) = Some(k) {
+        theorem still(
+            n: Numbers, x, y: Bits(64), new: Option<ℕ>, { k: ℕ },
+            has: n.file(y) = Some(k),
+            free: n.file(x) = None,
+        ): (if beq(y, x) { new } else { n.file(y) }) = Some(k) {
             match same_: beq(y, x) {
                 true => none_some(free.symm.trans(Eq::trans(map_eq(n.file, _, _, same_bits(y, x, same_)), has))),
-                false => has
+                false => has,
             }
         }
 
         // The numbers when the number `x` was given to one more file, and when Linux answered `got`.
-        fn with_file(n: Numbers, x: Bits(64)) → Numbers { Numbers { file: λ y => if beq(y, x) { Some(n.count) } else { n.file(y) }, count: Succ(n.count), sorts: n.sorts } }
+        fn with_file(n: Numbers, x: Bits(64)) → Numbers {
+            Numbers { file: λ y => if beq(y, x) { Some(n.count) } else { n.file(y) }, count: Succ(n.count), sorts: n.sorts }
+        }
 
         fn answered(n: Numbers, x: Bits(64), got: Answer<Bits(64)>) → Numbers {
             match got {
                 did(_) => with_file(n, x),
-                _ => n
+                _ => n,
             }
         }
 
         fn free_for(n: Numbers, x: Bits(64), got: Answer<Bits(64)>) → Sort {
             match got {
                 did(_) => n.file(x) = None,
-                _ => Unit
+                _ => Unit,
             }
         }
 
-        theorem with_more({ o: World }, x: Bits(64), stand: Standing(o), free: o.numbers.file(x) = None): Standing(o with { numbers = with_file(o.numbers, x) }) {
+        theorem with_more(
+            { o: World }, x: Bits(64),
+            stand: Standing(o),
+            free: o.numbers.file(x) = None,
+        ): Standing(o with { numbers = with_file(o.numbers, x) }) {
             let n := o.numbers;
             Standing::mk(still(n, x, _, _, stand.input, free), still(n, x, _, _, stand.output, free), still(n, x, _, _, stand.errors, free), stand.sorts, le_succ_r(3, n.count, stand.count), λ y large => {
                 let of := λ(b: Bool) => About::together(if b { Some(n.count) } else { n.file(y) });
                 match is: beq(y, x) {
                     true => Eq::trans(map_eq(of, _, _, is), together_large(n.count, stand.count)),
-                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large))
+                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large)),
                 }
             })
         }
 
-        theorem answers({ o: World }, x: Bits(64), got: Answer<Bits(64)>, stand: Standing(o), free: free_for(o.numbers, x, got)): Standing(o with { numbers = answered(o.numbers, x, got) }) {
+        theorem answers(
+            { o: World }, x: Bits(64), got: Answer<Bits(64)>,
+            stand: Standing(o),
+            free: free_for(o.numbers, x, got),
+        ): Standing(o with { numbers = answered(o.numbers, x, got) }) {
             match got {
                 did(_) => with_more(x, stand, free),
                 interrupted => stand,
-                failed(_) => stand
+                failed(_) => stand,
             }
         }
 
         // Linux gives a file that it opens a number that no open file has.
-        theorem opens({ o: World }, name: List<Byte>, i: About, stand: Standing(o), free: o.numbers.Free(Linux::Request::open(name), (Thing::ask(o.thing(i), Linux::Request::open(name))).fst)): Standing(o.ask(i, Linux::Request::open(name))) {
-            let x := ((Thing::ask(o.thing(i), Linux::Request::open(name))).fst).word;
+        theorem opens(
+            { o: World }, name: List<Byte>, i: About,
+            stand: Standing(o),
+            free: o.numbers.Free(Linux::Request::open(name), Thing::ask(o.thing(i), Linux::Request::open(name)).fst),
+        ): Standing(o.ask(i, Linux::Request::open(name))) {
+            let x := Thing::ask(o.thing(i), Linux::Request::open(name)).fst.word;
             Standing::same(Refl(), answers(x, Answer::of(x), stand, free))
         }
 
-        theorem closes({ o: World }, x: Bits(64), large: 3 <= x.toNat(), i: About, stand: Standing(o)): Standing(o.ask(i, Linux::Request::close(x))) {
+        theorem closes(
+            { o: World }, x: Bits(64),
+            large: 3 <= x.toNat(),
+            i: About,
+            stand: Standing(o),
+        ): Standing(o.ask(i, Linux::Request::close(x))) {
             have other: (k: ℕ) → (k < 3) → (beq((BitVec::ofNat(k): Bits(64)), x) = false) := λ k small => match same_: beq((BitVec::ofNat(k): Bits(64)), x) {
                 true => {
                     have is_: (BitVec::ofNat(k): Bits(64)) = x := same_bits(BitVec::ofNat(k), x, same_);
-                    have same_: k = x.toNat() := Eq::trans(BitVec::toNat_ofNat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl()))), map_eq(λ(x: Bits(64)) => x.toNat(), _, _, is_));
+                    have same_: k = x.toNat() :=
+                        Eq::trans(BitVec::toNat_ofNat(64, k, lt_trans(_, _, _, small, le_of_leb(4, pow(2, 64), Refl()))), map_eq(λ(x: Bits(64)) => x.toNat(), _, _, is_));
                     false_elim(by omega)
                 },
-                false => Refl()
+                false => Refl(),
             };
-            have kept: (k: ℕ) → (k < 3) → ((if beq((BitVec::ofNat(k): Bits(64)), x) { None } else { o.numbers.file(BitVec::ofNat(k)) }) = o.numbers.file(BitVec::ofNat(k))) := λ k small => map_eq(λ(b: Bool) => if b { None } else { o.numbers.file(BitVec::ofNat(k)) }, _, _, other(k, small));
+            have kept: (k: ℕ) → (k < 3) → ((if beq((BitVec::ofNat(k): Bits(64)), x) { None } else { o.numbers.file(BitVec::ofNat(k)) }) = o.numbers.file(BitVec::ofNat(k))) :=
+                λ k small => map_eq(λ(b: Bool) => if b { None } else { o.numbers.file(BitVec::ofNat(k)) }, _, _, other(k, small));
             Standing::mk(kept(0, le_of_leb(_, _, Refl())).trans(stand.input), kept(1, le_of_leb(_, _, Refl())).trans(stand.output), kept(2, le_of_leb(_, _, Refl())).trans(stand.errors), stand.sorts, stand.count, λ y large => {
                 let of := λ(b: Bool) => About::together(if b { None } else { o.numbers.file(y) });
                 match is: beq(y, x) {
                     true => map_eq(of, _, _, is),
-                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large))
+                    false => Eq::trans(map_eq(of, _, _, is), stand.others(y, large)),
                 }
             })
         }
@@ -183,58 +224,122 @@ namespace Native {
         // It is at a SYSCALL that comes back, and asks something of the thing `i`. That the
         // request is about this one may need that the files have their numbers, and then they
         // have them afterwards too.
-        asks_for(o: World, v: View, i: About, may: asks = true, call: Linux::Asks(o.may(own), v), back: call.known.call.returns, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(o.ask(i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, o.ask(i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v)
+        asks_for(o: World, v: View, i: About, may: asks = true, call: Linux::Asks(o.may(own), v), back: call.known.call.returns, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), Thing::ask(o.thing(i), Linux::request(v)).fst) → Standing(o.ask(i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, o.ask(i, Linux::request(v)), Linux::behind(v, call.known.call, Thing::ask(o.thing(i), Linux::request(v)).fst, u))): Walk(own, asks, Q, o, v),
     }
 
     namespace Walk {
         // Code that uses only what the thread had at the start.
-        theorem on_its_own({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, K: Views, some: Exists<View>(K), gets: Eventually(own, K, v), next: (w: View) → K(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v) { Walk::by_itself(o, v, K, some, Eventually::with_more(Rights::having_within(own, o.given), gets), next) }
+        theorem on_its_own(
+            { own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, K: Views,
+            some: Exists<View>(K),
+            gets: Eventually(own, K, v),
+            next: (w: View) → K(w) → Walk(own, asks, Q, o, w),
+        ): Walk(own, asks, Q, o, v) {
+            Walk::by_itself(o, v, K, some, Eventually::with_more(Rights::having_within(own, o.given), gets), next)
+        }
 
-        theorem calls({ own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, i: About, may: asks = true, call: Linux::Asks(own, v), back: call.known.call.returns, about: Standing(o) → o.numbers.about(Linux::request(v)) = i, stays: Standing(o) → o.numbers.Free(Linux::request(v), (Thing::ask(o.thing(i), Linux::request(v))).fst) → Standing(o.ask(i, Linux::request(v))), next: (u: Spoilt) → Walk(own, asks, Q, o.ask(i, Linux::request(v)), Linux::behind(v, call.known.call, (Thing::ask(o.thing(i), Linux::request(v))).fst, u))): Walk(own, asks, Q, o, v) { Walk::asks_for(o, v, i, may, Linux::Asks::with_more(Rights::having_within(own, o.given), call), back, about, stays, next) }
+        theorem calls(
+            { own: Rights }, { asks: Bool }, { Q: World → Views }, o: World, v: View, i: About,
+            may: asks = true,
+            call: Linux::Asks(own, v),
+            back: call.known.call.returns,
+            about: Standing(o) → o.numbers.about(Linux::request(v)) = i,
+            stays: Standing(o) → o.numbers.Free(Linux::request(v), Thing::ask(o.thing(i), Linux::request(v)).fst) → Standing(o.ask(i, Linux::request(v))),
+            next: (u: Spoilt) → Walk(own, asks, Q, o.ask(i, Linux::request(v)), Linux::behind(v, call.known.call, Thing::ask(o.thing(i), Linux::request(v)).fst, u)),
+        ): Walk(own, asks, Q, o, v) {
+            Walk::asks_for(o, v, i, may, Linux::Asks::with_more(Rights::having_within(own, o.given), call), back, about, stays, next)
+        }
 
-        theorem then({ own: Rights }, { asks: Bool }, { K, Q: World → Views }, { o: World }, { v: View }, first: Walk(own, asks, K, o, v), next: (o: World) → (w: View) → K(o)(w) → Walk(own, asks, Q, o, w)): Walk(own, asks, Q, o, v) {
+        theorem then(
+            { own: Rights }, { asks: Bool }, { K, Q: World → Views }, { o: World }, { v: View },
+            first: Walk(own, asks, K, o, v),
+            next: (o: World) → (w: View) → K(o)(w) → Walk(own, asks, Q, o, w),
+        ): Walk(own, asks, Q, o, v) {
             match first {
                 there(o, v, h) => next(o, v, h),
                 by_itself(o, v, K', some, gets, _) with (later) => Walk::by_itself(o, v, K', some, gets, later),
-                asks_for(o, v, i, may, call, back, about, stays, _) with (later) => Walk::asks_for(o, v, i, may, call, back, about, stays, later)
+                asks_for(o, v, i, may, call, back, about, stays, _) with (later) =>
+                    Walk::asks_for(o, v, i, may, call, back, about, stays, later),
             }
         }
 
         // The same world, said in another way.
-        theorem along({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o, p: World }, { v: View }, e: o = p, h: Walk(own, asks, Q, o, v)): Walk(own, asks, Q, p, v) { J(λ(p: World)(_: o = p) => Walk(own, asks, Q, p, v), h, e) }
+        theorem along(
+            { own: Rights }, { asks: Bool }, { Q: World → Views }, { o, p: World }, { v: View },
+            e: o = p,
+            h: Walk(own, asks, Q, o, v),
+        ): Walk(own, asks, Q, p, v) {
+            J(λ(p: World) (_: o = p) => Walk(own, asks, Q, p, v), h, e)
+        }
 
-        theorem silent({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, never: asks = false, h: Walk(own, asks, Q, o, v)): Eventually(o.may(own), Q(o), v) {
+        theorem silent(
+            { own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View },
+            never: asks = false,
+            h: Walk(own, asks, Q, o, v),
+        ): Eventually(o.may(own), Q(o), v) {
             match h {
                 there(o, v, h) => Eventually::now(v, h),
                 by_itself(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
-                asks_for(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may)))
+                asks_for(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may))),
             }
         }
     }
 
     // ## With the states of the compiler
+
     // Such a state has a world in it. The thread gets to a view and a state that are in `R`.
-    fn Arrives<S>(own: Rights, asks: Bool, world: S → World, R: S → Views, s: S, v: View) → Sort(1) { Walk(own, asks, λ o w => ∃ t: S, (world(t) = o) × R(t)(w), world(s), v) }
+    fn Arrives<S>(own: Rights, asks: Bool, world: S → World, R: S → Views, s: S, v: View) → Sort(1) {
+        Walk(own, asks, λ o w => ∃ t: S, (world(t) = o) × R(t)(w), world(s), v)
+    }
 
     namespace Arrives {
-        theorem now<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { R: S → Views }, s: S, v: View, h: R(s)(v)): Arrives(own, asks, world, R, s, v) { Walk::there(world(s), v, ⟨s, (Refl(), h)⟩) }
+        theorem now<S>(
+            { own: Rights }, { asks: Bool }, { world: S → World }, { R: S → Views }, s: S, v: View,
+            h: R(s)(v),
+        ): Arrives(own, asks, world, R, s, v) {
+            Walk::there(world(s), v, ⟨s, (Refl(), h)⟩)
+        }
 
         // What it does by itself leaves the world as it is.
-        theorem runs<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K: Views }, { R: S → Views }, s: S, v: View, some: Exists<View>(K), h: Eventually(own, K, v), next: (w: View) → K(w) → Arrives(own, asks, world, R, s, w)): Arrives(own, asks, world, R, s, v) { Walk::on_its_own(world(s), v, K, some, h, next) }
+        theorem runs<S>(
+            { own: Rights }, { asks: Bool }, { world: S → World }, { K: Views }, { R: S → Views }, s: S, v: View,
+            some: Exists<View>(K),
+            h: Eventually(own, K, v),
+            next: (w: View) → K(w) → Arrives(own, asks, world, R, s, w),
+        ): Arrives(own, asks, world, R, s, v) {
+            Walk::on_its_own(world(s), v, K, some, h, next)
+        }
 
-        theorem then<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K, R: S → Views }, s: S, v: View, h: Arrives(own, asks, world, K, s, v), next: (t: S) → (w: View) → K(t)(w) → Arrives(own, asks, world, R, t, w)): Arrives(own, asks, world, R, s, v) {
+        theorem then<S>(
+            { own: Rights }, { asks: Bool }, { world: S → World }, { K, R: S → Views }, s: S, v: View,
+            h: Arrives(own, asks, world, K, s, v),
+            next: (t: S) → (w: View) → K(t)(w) → Arrives(own, asks, world, R, t, w),
+        ): Arrives(own, asks, world, R, s, v) {
             Walk::then(h, λ o w g => match g {
-                ⟨t, g⟩ => Walk::along(g.fst, next(t, w, g.snd))
+                ⟨t, g⟩ => Walk::along(g.fst, next(t, w, g.snd)),
             })
         }
 
         // The same way, seen from states of another kind.
-        theorem as_<S, T>({ own: Rights }, { asks: Bool }, { world: S → World }, { world': T → World }, { K: S → Views }, { R: T → Views }, s: S, t: T, v: View, same_: world(s) = world'(t), h: Arrives(own, asks, world, K, s, v), all: (s: S) → (w: View) → K(s)(w) → ∃ t: T, (world'(t) = world(s)) × R(t)(w)): Arrives(own, asks, world', R, t, v) {
+        theorem as_<S, T>(
+            { own: Rights }, { asks: Bool }, { world: S → World }, { world': T → World }, { K: S → Views },
+            { R: T → Views }, s: S, t: T, v: View,
+            same_: world(s) = world'(t),
+            h: Arrives(own, asks, world, K, s, v),
+            all: (s: S) → (w: View) → K(s)(w) → ∃ t: T, (world'(t) = world(s)) × R(t)(w),
+        ): Arrives(own, asks, world', R, t, v) {
             Walk::along(same_, Walk::then(h, λ o w g => match g {
-                ⟨x, g⟩ => Walk::there(o, w, eq_subst_r(λ(o: World) => ∃ t: T, (world'(t) = o) × R(t)(w), g.fst, all(x, w, g.snd)))
+                ⟨x, g⟩ =>
+                    Walk::there(o, w, eq_subst_r(λ(o: World) => ∃ t: T, (world'(t) = o) × R(t)(w), g.fst, all(x, w, g.snd))),
             }))
         }
 
-        theorem weaken<S>({ own: Rights }, { asks: Bool }, { world: S → World }, { K, R: S → Views }, s: S, v: View, h: Arrives(own, asks, world, K, s, v), all: (t: S) → (w: View) → K(t)(w) → R(t)(w)): Arrives(own, asks, world, R, s, v) { Arrives::then(s, v, h, λ t w g => Arrives::now(t, w, all(t, w, g))) }
+        theorem weaken<S>(
+            { own: Rights }, { asks: Bool }, { world: S → World }, { K, R: S → Views }, s: S, v: View,
+            h: Arrives(own, asks, world, K, s, v),
+            all: (t: S) → (w: View) → K(t)(w) → R(t)(w),
+        ): Arrives(own, asks, world, R, s, v) {
+            Arrives::then(s, v, h, λ t w g => Arrives::now(t, w, all(t, w, g)))
+        }
     }
 }

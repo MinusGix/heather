@@ -17,22 +17,37 @@ namespace Galois<A: Preorder, B: Preorder>({ l: A → B }, { u: B → A }) {
     theorem upper_mono(g: Galois(l, u)): Monotone(u) { λ b b2 h => g(u(b), b2).mp(B.le_trans(g.counit(b), h)) }
 
     // `u ∘ l` only goes up, keeps the order, and does nothing the second time.
-    theorem closure_mono(g: Galois(l, u), { a, a2: A }, h: a <= a2): u(l(a)) <= u(l(a2)) { Galois::upper_mono(g)(l(a), l(a2), Galois::lower_mono(g)(a, a2, h)) }
+    theorem closure_mono(g: Galois(l, u), { a, a2: A }, h: a <= a2): u(l(a)) <= u(l(a2)) {
+        Galois::upper_mono(g)(l(a), l(a2), Galois::lower_mono(g)(a, a2, h))
+    }
 }
 
-theorem Galois::closure_twice<A: PartialOrder, B: Preorder>({ l: A → B }, { u: B → A }, g: Galois(l, u), a: A): u(l(u(l(a)))) ≈ u(l(a)) {
+theorem Galois::closure_twice<A: PartialOrder, B: Preorder>(
+    { l: A → B }, { u: B → A },
+    g: Galois(l, u),
+    a: A,
+): u(l(u(l(a)))) ≈ u(l(a)) {
     A.le_antisymm(Galois::upper_mono(g)(l(u(l(a))), l(a), g.counit(l(a))), g.unit(u(l(a))))
 }
 
-theorem Galois::lower_upper_lower<A: Preorder, B: PartialOrder>({ l: A → B }, { u: B → A }, g: Galois(l, u), a: A): l(u(l(a))) ≈ l(a) {
+theorem Galois::lower_upper_lower<A: Preorder, B: PartialOrder>(
+    { l: A → B }, { u: B → A },
+    g: Galois(l, u),
+    a: A,
+): l(u(l(a))) ≈ l(a) {
     B.le_antisymm(g.counit(l(a)), Galois::lower_mono(g)(a, u(l(a)), g.unit(a)))
 }
 
-theorem Galois::upper_lower_upper<A: PartialOrder, B: Preorder>({ l: A → B }, { u: B → A }, g: Galois(l, u), b: B): u(l(u(b))) ≈ u(b) {
+theorem Galois::upper_lower_upper<A: PartialOrder, B: Preorder>(
+    { l: A → B }, { u: B → A },
+    g: Galois(l, u),
+    b: B,
+): u(l(u(b))) ≈ u(b) {
     A.le_antisymm(Galois::upper_mono(g)(l(u(b)), b, g.counit(b)), g.unit(u(b)))
 }
 
 // # An analysis is right
+
 // The program goes from `x` to `f(x)`, and the analysis from `b` to `step(b)`. If each step
 // of the analysis covers the step of the program, and `b` doesn't grow any more, then `b` is
 // true after any number of steps. This only needs to know what `b` means.
@@ -48,15 +63,13 @@ theorem Galois::meaning_sound<A: Preorder, B: Preorder>(
     { x: A },
     start: x <= u(b),
     n: ℕ,
-): n.iterate(f, x) <= u(b)
-{
+): n.iterate(f, x) <= u(b) {
     Monotone::iterate_le(mono, start, A.le_trans(covers(b), meaning(step(b), b, stable)), n)
 }
 
 // The same with a best answer `l(a)`, and everything said on the side of the analysis.
 theorem Galois::analysis_sound<A: Preorder, B: Preorder>(
-    { l: A → B },
-    { u: B → A },
+    { l: A → B }, { u: B → A },
     g: Galois(l, u),
     { f: A → A },
     mono: Monotone(f),
@@ -67,7 +80,6 @@ theorem Galois::analysis_sound<A: Preorder, B: Preorder>(
     { x: A },
     start: l(x) <= b,
     n: ℕ,
-): l(n.iterate(f, x)) <= b
-{
+): l(n.iterate(f, x)) <= b {
     g(n.iterate(f, x), b).mpr(Galois::meaning_sound(Galois::upper_mono(g), mono, λ b => g(f(u(b)), step(b)).mp(covers(b)), stable, g(x, b).mp(start), n))
 }

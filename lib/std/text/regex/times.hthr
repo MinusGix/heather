@@ -20,16 +20,19 @@ namespace Pattern {
         }
     }
 
-    theorem or_goes(p, q: Pattern, a, b: Place): (p.or(q)).Goes(a, b) ↔ p.Goes(a, b) ∨ q.Goes(a, b) {
+    theorem or_goes(p, q: Pattern, a, b: Place): p.or(q).Goes(a, b) ↔ p.Goes(a, b) ∨ q.Goes(a, b) {
         match p {
             Plain(r) => match q {
-                Plain(s) => ⟨λ ⟨w, over, is⟩ => match is {
-                    Inl(is) => Inl(⟨w, over, is⟩),
-                    Inr(is) => Inr(⟨w, over, is⟩),
-                }, λ h => match h {
-                    Inl(⟨w, over, is⟩) => ⟨w, over, Inl(is)⟩,
-                    Inr(⟨w, over, is⟩) => ⟨w, over, Inr(is)⟩,
-                }⟩,
+                Plain(s) => ⟨
+                    λ ⟨w, over, is⟩ => match is {
+                        Inl(is) => Inl(⟨w, over, is⟩),
+                        Inr(is) => Inr(⟨w, over, is⟩),
+                    },
+                    λ h => match h {
+                        Inl(⟨w, over, is⟩) => ⟨w, over, Inl(is)⟩,
+                        Inr(⟨w, over, is⟩) => ⟨w, over, Inr(is)⟩,
+                    },
+                ⟩,
                 _ => Iff::refl,
             },
             _ => Iff::refl,
@@ -43,9 +46,11 @@ namespace Pattern {
         }
     }
 
-    theorem parts_go(r: Regex, parts: List<List<ℕ>>): (∀ w ∈ parts, r.Denotes(w)) → ∀ a, b: Place, a.Over(parts.flatten(), b) → (Plain(r)).Repeats(parts.len(), a, b) {
+    theorem parts_go(r: Regex, parts: List<List<ℕ>>):
+        (∀ w ∈ parts, r.Denotes(w)) → ∀ a, b: Place, a.Over(parts.flatten(), b) → Plain(r).Repeats(parts.len(), a, b)
+    {
         match parts {
-            [] => λ _ a b over => (over_none(over)).symm,
+            [] => λ _ a b over => over_none(over).symm,
             [w, ..rest] with (ih) => λ each a b over => {
                 let ⟨m, x, y⟩ := over_parts(w, rest.flatten(), over);
                 let ⟨is, others⟩ := List::each_cons.mp(each);
@@ -54,7 +59,9 @@ namespace Pattern {
         }
     }
 
-    theorem go_parts(r: Regex, n: ℕ): ∀ a, b: Place, (Plain(r)).Repeats(n, a, b) → ∃ parts: List<List<ℕ>>, a.Over(parts.flatten(), b) ∧ ∀ w ∈ parts, r.Denotes(w) {
+    theorem go_parts(r: Regex, n: ℕ):
+        ∀ a, b: Place, Plain(r).Repeats(n, a, b) → ∃ parts: List<List<ℕ>>, a.Over(parts.flatten(), b) ∧ ∀ w ∈ parts, r.Denotes(w)
+    {
         match n {
             0 => λ a b same => {
                 have same: a = b := same;
@@ -70,13 +77,16 @@ namespace Pattern {
 
     theorem many_goes(p: Pattern, a, b: Place): p.many().Goes(a, b) ↔ ∃ n: ℕ, p.Repeats(n, a, b) {
         match p {
-            Plain(r) => ⟨λ ⟨w, over, parts, whole, each⟩ => {
-                rw(whole) in over;
-                ⟨parts.len(), parts_go(r, parts, each, a, b, over)⟩
-            }, λ ⟨n, h⟩ => {
-                let ⟨parts, over, each⟩ := go_parts(r, n, a, b, h);
-                ⟨parts.flatten(), over, parts, Refl(), each⟩
-            }⟩,
+            Plain(r) => ⟨
+                λ ⟨w, over, parts, whole, each⟩ => {
+                    rw(whole) in over;
+                    ⟨parts.len(), parts_go(r, parts, each, a, b, over)⟩
+                },
+                λ ⟨n, h⟩ => {
+                    let ⟨parts, over, each⟩ := go_parts(r, n, a, b, h);
+                    ⟨parts.flatten(), over, parts, Refl(), each⟩
+                },
+            ⟩,
             _ => Iff::refl,
         }
     }
@@ -89,48 +99,59 @@ namespace Pattern {
         }
     }
 
-    theorem up_to_goes(p: Pattern, n: ℕ): ∀ a, b: Place, (p.up_to(n)).Goes(a, b) ↔ ∃ k <= n, p.Repeats(k, a, b) {
+    theorem up_to_goes(p: Pattern, n: ℕ): ∀ a, b: Place, p.up_to(n).Goes(a, b) ↔ ∃ k <= n, p.Repeats(k, a, b) {
         match n {
             0 => λ a b => eps_goes.trans(⟨λ same => ⟨0, le_refl(0), same⟩, λ ⟨k, few, h⟩ => {
                 have none: k = 0 := by omega;
                 rw(none) in h;
                 h
             }⟩),
-            n + 1 with (ih) => λ a b => ((Plain(Regex::Eps)).or_goes(p.seq(p.up_to(n)), a, b)).trans(⟨λ h => match h {
-                Inl(stay) => ⟨0, by omega, eps_goes.mp(stay)⟩,
-                Inr(h) => {
-                    let ⟨m, x, y⟩ := (p.seq_goes(p.up_to(n), a, b)).mp(h);
-                    let ⟨k, few, more⟩ := (ih(m, b)).mp(y);
-                    ⟨Succ(k), by omega, m, x, more⟩
+            n + 1 with (ih) => λ a b => Plain(Regex::Eps).or_goes(p.seq(p.up_to(n)), a, b).trans(⟨
+                λ h => match h {
+                    Inl(stay) => ⟨0, by omega, eps_goes.mp(stay)⟩,
+                    Inr(h) => {
+                        let ⟨m, x, y⟩ := p.seq_goes(p.up_to(n), a, b).mp(h);
+                        let ⟨k, few, more⟩ := ih(m, b).mp(y);
+                        ⟨Succ(k), by omega, m, x, more⟩
+                    },
                 },
-            }, λ ⟨k, few, h⟩ => match k {
-                0 => Inl(eps_goes.mpr(h)),
-                k + 1 => {
-                    let ⟨m, x, more⟩ := h;
-                    Inr((p.seq_goes(p.up_to(n), a, b)).mpr(⟨m, x, (ih(m, b)).mpr(⟨k, by omega, more⟩)⟩))
+                λ ⟨k, few, h⟩ => match k {
+                    0 => Inl(eps_goes.mpr(h)),
+                    k + 1 => {
+                        let ⟨m, x, more⟩ := h;
+                        Inr(p.seq_goes(p.up_to(n), a, b).mpr(⟨m, x, ih(m, b).mpr(⟨k, by omega, more⟩)⟩))
+                    },
                 },
-            }⟩),
+            ⟩),
         }
     }
 
-    theorem replicate_goes(p: Pattern, n: ℕ): ∀ a, b: Place, (row(List::replicate(n, p))).Goes(a, b) ↔ p.Repeats(n, a, b) {
+    theorem replicate_goes(p: Pattern, n: ℕ):
+        ∀ a, b: Place, row(List::replicate(n, p)).Goes(a, b) ↔ p.Repeats(n, a, b)
+    {
         match n {
             0 => λ _ _ => eps_goes,
-            n + 1 with (ih) => λ a b => row_goes.trans(⟨λ ⟨m, x, h⟩ => ⟨m, x, (ih(m, b)).mp(h)⟩, λ ⟨m, x, h⟩ => ⟨m, x, (ih(m, b)).mpr(h)⟩⟩),
+            n + 1 with (ih) =>
+                λ a b => row_goes.trans(⟨λ ⟨m, x, h⟩ => ⟨m, x, ih(m, b).mp(h)⟩, λ ⟨m, x, h⟩ => ⟨m, x, ih(m, b).mpr(h)⟩⟩),
         }
     }
 
     // `least` times, and then `q`, which is `p` some more times.
-    theorem more_goes(p, q: Pattern, least: ℕ, How: ℕ → Type, more: ∀ a, b: Place, q.Goes(a, b) ↔ ∃ k: ℕ, How(k) ∧ p.Repeats(k, a, b), a, b: Place):
-        (row(List::replicate(least, p) ++ [q])).Goes(a, b) ↔ ∃ k: ℕ, How(k) ∧ p.Repeats(least + k, a, b)
-    {
-        (rows_go(a, b)).trans(⟨λ ⟨m, x, y⟩ => {
-            let ⟨k, how, z⟩ := (more(m, b)).mp(row_one.mp(y));
-            ⟨k, how, StarN::append(p.Goes(), least, k, a, m, b, (p.replicate_goes(least, a, m)).mp(x), z)⟩
-        }, λ ⟨k, how, h⟩ => {
-            let ⟨m, x, y⟩ := StarN::split_forward(p.Goes(), least, k, a, b, h);
-            ⟨m, (p.replicate_goes(least, a, m)).mpr(x), row_one.mpr((more(m, b)).mpr(⟨k, how, y⟩))⟩
-        }⟩)
+    theorem more_goes(
+        p, q: Pattern, least: ℕ, How: ℕ → Type,
+        more: ∀ a, b: Place, q.Goes(a, b) ↔ ∃ k: ℕ, How(k) ∧ p.Repeats(k, a, b),
+        a, b: Place,
+    ): row(List::replicate(least, p) ++ [q]).Goes(a, b) ↔ ∃ k: ℕ, How(k) ∧ p.Repeats(least + k, a, b) {
+        rows_go(a, b).trans(⟨
+            λ ⟨m, x, y⟩ => {
+                let ⟨k, how, z⟩ := more(m, b).mp(row_one.mp(y));
+                ⟨k, how, StarN::append(p.Goes(), least, k, a, m, b, p.replicate_goes(least, a, m).mp(x), z)⟩
+            },
+            λ ⟨k, how, h⟩ => {
+                let ⟨m, x, y⟩ := StarN::split_forward(p.Goes(), least, k, a, b, h);
+                ⟨m, p.replicate_goes(least, a, m).mpr(x), row_one.mpr(more(m, b).mpr(⟨k, how, y⟩))⟩
+            },
+        ⟩)
     }
 
     // At least `least` times, and at most `most` times if there is a limit.
@@ -142,16 +163,20 @@ namespace Pattern {
         row(List::replicate(least, p) ++ [more])
     }
 
-    theorem at_least_goes(p: Pattern, least: ℕ, a, b: Place): (p.times(least, None)).Goes(a, b) ↔ ∃ n: ℕ, least <= n ∧ p.Repeats(n, a, b) {
-        (p.more_goes(p.many(), least, λ _ => Unit, λ a b => (p.many_goes(a, b)).trans(⟨λ ⟨k, h⟩ => ⟨k, (), h⟩, λ ⟨k, _, h⟩ => ⟨k, h⟩⟩), a, b)).trans(⟨λ ⟨k, _, h⟩ => ⟨least + k, by omega, h⟩, λ ⟨n, some, h⟩ => {
+    theorem at_least_goes(p: Pattern, least: ℕ, a, b: Place):
+        p.times(least, None).Goes(a, b) ↔ ∃ n: ℕ, least <= n ∧ p.Repeats(n, a, b)
+    {
+        p.more_goes(p.many(), least, λ _ => Unit, λ a b => p.many_goes(a, b).trans(⟨λ ⟨k, h⟩ => ⟨k, (), h⟩, λ ⟨k, _, h⟩ => ⟨k, h⟩⟩), a, b).trans(⟨λ ⟨k, _, h⟩ => ⟨least + k, by omega, h⟩, λ ⟨n, some, h⟩ => {
             have whole: least + (n - least) = n := by omega;
             rw(-whole) in h;
             ⟨n - least, (), h⟩
         }⟩)
     }
 
-    theorem between_goes(p: Pattern, least, most: ℕ, order: least <= most, a, b: Place): (p.times(least, Some(most))).Goes(a, b) ↔ ∃ n: ℕ, (least <= n ∧ n <= most) ∧ p.Repeats(n, a, b) {
-        (p.more_goes(p.up_to(most - least), least, λ k => k <= most - least, p.up_to_goes(most - least), a, b)).trans(⟨λ ⟨k, few, h⟩ => ⟨least + k, ⟨by omega, by omega⟩, h⟩, λ ⟨n, ⟨some, few⟩, h⟩ => {
+    theorem between_goes(p: Pattern, least, most: ℕ, order: least <= most, a, b: Place):
+        p.times(least, Some(most)).Goes(a, b) ↔ ∃ n: ℕ, (least <= n ∧ n <= most) ∧ p.Repeats(n, a, b)
+    {
+        p.more_goes(p.up_to(most - least), least, λ k => k <= most - least, p.up_to_goes(most - least), a, b).trans(⟨λ ⟨k, few, h⟩ => ⟨least + k, ⟨by omega, by omega⟩, h⟩, λ ⟨n, ⟨some, few⟩, h⟩ => {
             have whole: least + (n - least) = n := by omega;
             rw(-whole) in h;
             ⟨n - least, by omega, h⟩

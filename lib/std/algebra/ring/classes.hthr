@@ -10,23 +10,23 @@ export import std::num::below;
 import std::num::nat;
 
 class Zero<A> {
-    zero as 0: A
+    zero as 0: A,
 }
 
 class One<A> {
-    one as 1: A
+    one as 1: A,
 }
 
 class Add<A> {
-    add as +: A → A → A
+    add as +: A → A → A,
 }
 
 class Neg<A> {
-    neg as -: A → A
+    neg as -: A → A,
 }
 
 class Mul<A> {
-    mul as *: A → A → A
+    mul as *: A → A → A,
 }
 
 // A type where `≈` is `=`.
@@ -49,7 +49,7 @@ namespace AddCommMonoid<K: AddCommMonoid> {
     fn sum as ∑(n: ℕ, f: (i: ℕ) → i < n → K) → K {
         match n {
             0 => 0,
-            m + 1 with (before) => before(λ i low => f(i, wider(low))) + f(m, newest(m))
+            m + 1 with (before) => before(λ i low => f(i, wider(low))) + f(m, newest(m)),
         }
     }
 
@@ -97,21 +97,21 @@ namespace Semiring<K: Semiring> {
     fn pow as ^(x: K, n: ℕ) → K {
         match n {
             0 => 1,
-            m + 1 => pow(x, m) * x
+            m + 1 => pow(x, m) * x,
         }
     }
 
     fn prod as ∏(n: ℕ, f: (i: ℕ) → i < n → K) → K {
         match n {
             0 => 1,
-            m + 1 with (before) => before(λ i low => f(i, wider(low))) * f(m, newest(m))
+            m + 1 with (before) => before(λ i low => f(i, wider(low))) * f(m, newest(m)),
         }
     }
 
     theorem pow_congr({ x, y: K }, h: x ≈ y, n: ℕ): x ^ n ≈ y ^ n {
         match n {
             0 => K.refl(1),
-            _ + 1 with (ih) => K.mul_congr(ih, h)
+            _ + 1 with (ih) => K.mul_congr(ih, h),
         }
     }
 }
@@ -135,10 +135,10 @@ namespace Ring<K: Ring> {
     theorem eq_neg({ x, y: K }, h: x + y ≈ 0): y ≈ -x {
         calc {
             y ≈ 0 + y := K.symm(K.zero_add(y)),
-            ≈ (-x + x) + y := K.add_congr(K.symm(K.neg_add_cancel(x)), K.refl(y)),
-            ≈ -x + (x + y) := K.add_assoc(-x, x, y),
-            ≈ -x + 0 := K.add_congr(K.refl(-x), h),
-            ≈ -x := K.add_zero(-x),
+            _ ≈ (-x + x) + y := K.add_congr(K.symm(K.neg_add_cancel(x)), K.refl(y)),
+            _ ≈ -x + (x + y) := K.add_assoc(-x, x, y),
+            _ ≈ -x + 0 := K.add_congr(K.refl(-x), h),
+            _ ≈ -x := K.add_zero(-x),
         }
     }
 
@@ -157,24 +157,24 @@ namespace Ring<K: Ring> {
     theorem neg_add(x, y: K): -(x + y) ≈ -x + -y {
         K.symm(K.eq_neg(calc {
             (x + y) + (-x + -y) ≈ (x + -x) + (y + -y) := K.add_add_comm(x, y, -x, -y),
-            ≈ 0 + 0 := K.add_congr(K.add_neg(x), K.add_neg(y)),
-            ≈ 0 := K.zero_add(0),
+            _ ≈ 0 + 0 := K.add_congr(K.add_neg(x), K.add_neg(y)),
+            _ ≈ 0 := K.zero_add(0),
         }))
     }
 
     theorem neg_mul(x, y: K): -x * y ≈ -(x * y) {
         K.eq_neg(calc {
             x * y + -x * y ≈ (x + -x) * y := K.symm(K.add_mul(x, -x, y)),
-            ≈ 0 * y := K.mul_congr(K.add_neg(x), K.refl(y)),
-            ≈ 0 := K.zero_mul(y),
+            _ ≈ 0 * y := K.mul_congr(K.add_neg(x), K.refl(y)),
+            _ ≈ 0 := K.zero_mul(y),
         })
     }
 
     theorem mul_neg(x, y: K): x * -y ≈ -(x * y) {
         K.eq_neg(calc {
             x * y + x * -y ≈ x * (y + -y) := K.symm(K.mul_add(x, y, -y)),
-            ≈ x * 0 := K.mul_congr(K.refl(x), K.add_neg(y)),
-            ≈ 0 := K.mul_zero(x),
+            _ ≈ x * 0 := K.mul_congr(K.refl(x), K.add_neg(y)),
+            _ ≈ 0 := K.mul_zero(x),
         })
     }
 }

@@ -14,10 +14,14 @@ import self::shelves;
 struct Willing {}
 
 // Zeros in `k` pages from page `p` on.
-fn zeros(row: List<u64>, p, k: ℕ) → List<u64> { if fits: 512 * p + 512 * k <= row.len() { row.put_window(512 * p, List::replicate(512 * k, 0)) } else { row } }
+fn zeros(row: List<u64>, p, k: ℕ) → List<u64> {
+    if fits: 512 * p + 512 * k <= row.len() { row.put_window(512 * p, List::replicate(512 * k, 0)) } else { row }
+}
 
 // The first page of `page`, over page `q`.
-fn put_page(row: List<u64>, q: ℕ, page: List<u64>) → List<u64> { if fits: 512 * q + 512 <= row.len() ∧ page.len() = 512 { row.put_window(512 * q, page) } else { row } }
+fn put_page(row: List<u64>, q: ℕ, page: List<u64>) → List<u64> {
+    if fits: 512 * q + 512 <= row.len() ∧ page.len() = 512 { row.put_window(512 * q, page) } else { row }
+}
 
 theorem zeros_only(row: List<u64>, p, k: ℕ): OnlyPages(row, zeros(row, p, k), p, k) {
     if fits: 512 * p + 512 * k <= row.len() {
@@ -26,9 +30,11 @@ theorem zeros_only(row: List<u64>, p, k: ℕ): OnlyPages(row, zeros(row, p, k), 
         have room: 512 * p + page.len() <= row.len() := by omega;
         OnlyPages::mk(List::len_written(row, page, _, room), λ i out => List::written_other(row, page, _, i, room, match out {
             Inl(before) => Inl(before),
-            Inr(behind) => Inr(by omega)
+            Inr(behind) => Inr(by omega),
         }))
-    } else { OnlyPages::none(row, p, k) }
+    } else {
+        OnlyPages::none(row, p, k)
+    }
 }
 
 theorem put_page_only(row: List<u64>, q: ℕ, page: List<u64>): OnlyPages(row, put_page(row, q, page), q, 1) {
@@ -37,22 +43,30 @@ theorem put_page_only(row: List<u64>, q: ℕ, page: List<u64>): OnlyPages(row, p
         have room: 512 * q + page.len() <= row.len() := by omega;
         OnlyPages::mk(List::len_written(row, page, _, room), λ i out => List::written_other(row, page, _, i, room, match out {
             Inl(before) => Inl(before),
-            Inr(behind) => Inr(by omega)
+            Inr(behind) => Inr(by omega),
         }))
-    } else { OnlyPages::none(row, q, 1) }
+    } else {
+        OnlyPages::none(row, q, 1)
+    }
 }
 
 instance PageCalls<Willing> {
     move_page := λ l from p to q => (l, (zeros(from, p.toNat(), 1), put_page(to, q.toNat(), from.part(512 * p.toNat(), 512)))),
     fresh_pages := λ l row p k => (l, zeros(row, p.toNat(), k.toNat())),
     moved := λ _ from p to q => ⟨zeros_only(from, p.toNat(), 1), put_page_only(to, q.toNat(), _)⟩,
-    freshened := λ _ row p k => zeros_only(row, p.toNat(), k.toNat())
+    freshened := λ _ row p k => zeros_only(row, p.toNat(), k.toNat()),
 }
 
-fn move_page<L: PageCalls>(linux: L, from: List<u64>, p: u64, to: List<u64>, q: u64) → List<u64> × List<u64> { (L.move_page(linux, from, p, to, q)).snd }
+fn move_page<L: PageCalls>(linux: L, from: List<u64>, p: u64, to: List<u64>, q: u64) → List<u64> × List<u64> {
+    L.move_page(linux, from, p, to, q).snd
+}
 
 // A page of sevens goes behind a page of ones.
-theorem goes_along: move_page(Willing::mk(), List::replicate(512, 7), 0, List::replicate(1024, 1), 1) = (List::replicate(512, 0), List::replicate(512, 1) ++ List::replicate(512, 7)) { Refl() }
+theorem goes_along:
+    move_page(Willing::mk(), List::replicate(512, 7), 0, List::replicate(1024, 1), 1) = (List::replicate(512, 0), List::replicate(512, 1) ++ List::replicate(512, 7))
+{
+    Refl()
+}
 
 struct Refusing {}
 
@@ -60,5 +74,5 @@ instance PageCalls<Refusing> {
     move_page := λ l from _ to _ => (l, (from, to)),
     fresh_pages := λ l row _ _ => (l, row),
     moved := λ _ from p to q => ⟨OnlyPages::none(from, p.toNat(), 1), OnlyPages::none(to, q.toNat(), 1)⟩,
-    freshened := λ _ row p k => OnlyPages::none(row, p.toNat(), k.toNat())
+    freshened := λ _ row p k => OnlyPages::none(row, p.toNat(), k.toNat()),
 }

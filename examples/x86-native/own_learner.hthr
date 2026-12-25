@@ -29,9 +29,13 @@ import function_ir_replay;
 import function_ir_rule;
 import runtime;
 
-rule theorem mask_low(x: u64, k, high: Nat, small: x.within(0, high), fits: Succ(high) <= Nat::pow(2, k)): x & BitVec::ofNat(Nat::pow(2, k) - 1) = x {
+rule theorem mask_low(
+    x: u64, k, high: Nat,
+    small: x.within(0, high),
+    fits: Succ(high) <= Nat::pow(2, k),
+): x & BitVec::ofNat(Nat::pow(2, k) - 1) = x {
     let below: (x.toNat() < Nat::pow(2, k)) = Nat::le_trans(Succ(x.toNat()), Succ(high), Nat::pow(2, k), small.right, fits);
-    BitVec::toNat_inj(64, trans(cong_fn(λ (m: u64) => x.band(m).toNat(), sym(BitVec::low_mask_eq_ofNat(64, k))),
+    BitVec::toNat_inj(64, trans(cong_fn(λ(m: u64) => x.band(m).toNat(), sym(BitVec::low_mask_eq_ofNat(64, k))),
         trans(BitVec::toNat_band_low_mask(64, k, x), x.toNat().mod_of_lt(Nat::pow(2, k), below))))
 }
 
@@ -39,7 +43,10 @@ rule theorem mask_low(x: u64, k, high: Nat, small: x.within(0, high), fits: Succ
 fn mask_bits(mask, k, more: Nat) → Option<Nat> {
     match (Nat::pow(2, k) - 1).same(mask) {
         True => Some(k),
-        False => match more { Zero => None, Succ(less) => mask_bits(mask, Succ(k), less) },
+        False => match more {
+            Zero => None,
+            Succ(less) => mask_bits(mask, Succ(k), less),
+        },
     }
 }
 
@@ -48,7 +55,8 @@ fn mask_bits(mask, k, more: Nat) → Option<Nat> {
 // word and the constant's.
 register def mask_learner: Learner = Learner(λ had at => match at {
     BitAnd(_, o, x, c) => nat_map_get(had.made, c).and_then(λ made => match made {
-        Const(_, _, mask) => mask_bits(mask, 0, 64).and_then(λ k => Some(Proposed(mask_low_entry, [x, k, range_known(had.range, x).high, o, c]))),
+        Const(_, _, mask) =>
+            mask_bits(mask, 0, 64).and_then(λ k => Some(Proposed(mask_low_entry, [x, k, range_known(had.range, x).high, o, c]))),
         _ => None,
     }),
     _ => None,

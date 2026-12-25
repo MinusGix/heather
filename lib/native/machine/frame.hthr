@@ -42,6 +42,7 @@ import self::target;
 
 namespace Native {
     // ## Registers by number
+
     // Those that a function may change come first.
     fn reg(n: ℕ) → Gpr {
         match n {
@@ -60,35 +61,39 @@ namespace Native {
             12 => Gpr::r13,
             13 => Gpr::r14,
             14 => Gpr::r15,
-            _ => Gpr::rax
+            _ => Gpr::rax,
         }
     }
 
-    fn all_regs(g: Gprs) → List<Bits(64)> { [g.rax, g.rcx, g.rdx, g.rsi, g.rdi, g.r8, g.r9, g.r10, g.r11, g.rbx, g.rbp, g.r12, g.r13, g.r14, g.r15] }
+    fn all_regs(g: Gprs) → List<Bits(64)> {
+        [g.rax, g.rcx, g.rdx, g.rsi, g.rdi, g.r8, g.r9, g.r10, g.r11, g.rbx, g.rbp, g.r12, g.r13, g.r14, g.r15]
+    }
 
     fn set_nth<A>(xs: List<A>, x: A) → ℕ → List<A> {
         match xs {
             [] => λ _ => [],
             [y, ..ys] with (ih) => λ n => match n {
                 0 => [x, ..ys],
-                n + 1 => [y, ..ih(n)]
-            }
+                n + 1 => [y, ..ih(n)],
+            },
         }
     }
 
-    theorem nth_set<A>(xs: List<A>, x: A): (n, k: ℕ) → n < xs.len() → set_nth(xs, x)(n).get(k) = way(same(n, k), Some(x), xs.get(k)) {
+    theorem nth_set<A>(xs: List<A>, x: A):
+        (n, k: ℕ) → n < xs.len() → set_nth(xs, x)(n).get(k) = way(same(n, k), Some(x), xs.get(k))
+    {
         match xs {
             [] => λ n k h => false_elim(below_zero(n, h)),
             [y, ..ys] with (ih) => λ n k h => match n {
                 0 => match k {
                     0 => Refl(),
-                    k + 1 => Refl()
+                    k + 1 => Refl(),
                 },
                 n + 1 => match k {
                     0 => Refl(),
-                    k + 1 => ih(n, k, below_pred(n, ys.len(), h))
-                }
-            }
+                    k + 1 => ih(n, k, below_pred(n, ys.len(), h)),
+                },
+            },
         }
     }
 
@@ -96,7 +101,7 @@ namespace Native {
     fn ForEach(n: ℕ, P: ℕ → Sort) → Sort {
         match n generalizing (P) {
             0 => Unit,
-            n + 1 => P(0) × ForEach(n, λ k => P(Succ(k)))
+            n + 1 => P(0) × ForEach(n, λ k => P(Succ(k))),
         }
     }
 
@@ -105,21 +110,26 @@ namespace Native {
             0 => false_elim(below_zero(k, h)),
             n + 1 => match k {
                 0 => all.fst,
-                k + 1 => for_each(n, λ k => P(Succ(k)), all.snd, k, below_pred(k, n, h))
-            }
+                k + 1 => for_each(n, λ k => P(Succ(k)), all.snd, k, below_pred(k, n, h)),
+            },
         }
     }
 
-    theorem reg_get(g: Gprs, n: ℕ, h: n < 15): g.get(reg(n)) = all_regs(g).get(n) { for_each(15, λ n => g.get(reg(n)) = all_regs(g).get(n), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h) }
+    theorem reg_get(g: Gprs, n: ℕ, h: n < 15): g.get(reg(n)) = all_regs(g).get(n) {
+        for_each(15, λ n => g.get(reg(n)) = all_regs(g).get(n), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h)
+    }
 
-    theorem reg_set(g: Gprs, n: ℕ, x: Bits(64), h: n < 15): all_regs(g.set(reg(n), x)) = set_nth(all_regs(g), x)(n) { for_each(15, λ n => all_regs(g.set(reg(n), x)) = set_nth(all_regs(g), x)(n), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h) }
+    theorem reg_set(g: Gprs, n: ℕ, x: Bits(64), h: n < 15): all_regs(g.set(reg(n), x)) = set_nth(all_regs(g), x)(n) {
+        for_each(15, λ n => all_regs(g.set(reg(n), x)) = set_nth(all_regs(g), x)(n), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h)
+    }
 }
 
 namespace Native {
     // ## The machine's state, and the thread's
+
     struct Mach {
         at: ℕ → Bits(64),
-        mem: Memory
+        mem: Memory,
     }
 
     fn put(f: ℕ → Bits(64), l: ℕ, x: Bits(64)) → ℕ → Bits(64) { λ k => way(same(l, k), x, f(k)) }
@@ -146,7 +156,7 @@ namespace Native {
         // Whether the program may ask the outside for something.
         asks: Bool,
         // The direction flag, DF, when all this was called.
-        down: Bool
+        down: Bool,
     }
 
     // If DF was clear at the call, it still is. That's what C expects from a function that it
@@ -167,153 +177,276 @@ namespace Native {
         mem: (a: Linear) → (frame_range(f).Has(a) → Empty) → v.mem(a) = s.mem.bytes(a),
         kept: v.kept = f.kept,
         row: Second(s.at, v),
-        up: Still_up(f, v)
+        up: Still_up(f, v),
     }
 
     // ## What happens to a view when a register or a slot changes
-    theorem rsp_set(g: Gprs, n: ℕ, x: Bits(64), h: n < 15): (g.set(reg(n), x)).rsp = g.rsp { for_each(15, λ n => (g.set(reg(n), x)).rsp = g.rsp, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h) }
+
+    theorem rsp_set(g: Gprs, n: ℕ, x: Bits(64), h: n < 15): g.set(reg(n), x).rsp = g.rsp {
+        for_each(15, λ n => g.set(reg(n), x).rsp = g.rsp, (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))), n, h)
+    }
 
     theorem way_some<A>(b: Bool, x, y: A): way(b, Some(x), Some(y)) = Some(way(b, x, y)) {
         match b {
             true => Refl(),
-            false => Refl()
+            false => Refl(),
         }
     }
 
     theorem same_at(l, k: ℕ, b: Bool, p: same(l, k) = b, h: l = k → Empty): b = false {
         match b {
             true => false_elim(h(same_sound(l, k, p))),
-            false => Refl()
+            false => Refl(),
         }
     }
 
     theorem chosen_not(l, k: ℕ, h: l = k → Empty): same(l, k) = false { same_at(l, k, same(l, k), Refl(), h) }
 
-    theorem put_other(f: ℕ → Bits(64), l, k: ℕ, x: Bits(64), h: l = k → Empty): put(f, l, x)(k) = f(k) { map_eq(λ(b: Bool) => way(b, x, f(k)), _, false, chosen_not(l, k, h)) }
+    theorem put_other(f: ℕ → Bits(64), l, k: ℕ, x: Bits(64), h: l = k → Empty): put(f, l, x)(k) = f(k) {
+        map_eq(λ(b: Bool) => way(b, x, f(k)), _, false, chosen_not(l, k, h))
+    }
 
-    theorem put_same(f: ℕ → Bits(64), l: ℕ, x: Bits(64)): put(f, l, x)(l) = x { map_eq(λ(b: Bool) => way(b, x, f(l)), _, true, same_self(l)) }
+    theorem put_same(f: ℕ → Bits(64), l: ℕ, x: Bits(64)): put(f, l, x)(l) = x {
+        map_eq(λ(b: Bool) => way(b, x, f(l)), _, true, same_self(l))
+    }
 
     theorem reg_not_slot(l, j: ℕ, h: l < 15): l = 15 + j → Empty { by omega }
 
-    theorem holds_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: ℕ, below: l < 15): v.gpr.get(reg(l)) = Some(s.at(l)) { reg_get(v.gpr, l, below).trans(h.regs(l, below)) }
+    theorem holds_reg(
+        { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
+        h: Holds(own, f, s, v),
+        l: ℕ,
+        below: l < 15,
+    ): v.gpr.get(reg(l)) = Some(s.at(l)) {
+        reg_get(v.gpr, l, below).trans(h.regs(l, below))
+    }
 
     // A word in a register or a slot leaves the second row alone.
-    theorem row_elsewhere({ s: Mach }, { v, w: View }, h: Second(s.at, v), l: ℕ, below_: l < first_wide, x: Bits(64), same_: w.vec = v.vec): Second((s.set(l, x)).at, w) {
+    theorem row_elsewhere(
+        { s: Mach }, { v, w: View },
+        h: Second(s.at, v),
+        l: ℕ,
+        below_: l < first_wide,
+        x: Bits(64),
+        same_: w.vec = v.vec,
+    ): Second(s.set(l, x).at, w) {
         λ r => {
             let p := wide_place(r);
-            have low: put(s.at, l, x)(p) = s.at(p) := put_other(s.at, l, p, x, below_not(l, p, first_wide, below_, le_add_l(first_wide, 2 * r.number())));
-            have high: put(s.at, l, x)(Succ(p)) = s.at(Succ(p)) := put_other(s.at, l, Succ(p), x, below_not(l, Succ(p), first_wide, below_, next_wide(first_wide, 2 * r.number())));
+            have low: put(s.at, l, x)(p) = s.at(p) :=
+                put_other(s.at, l, p, x, below_not(l, p, first_wide, below_, le_add_l(first_wide, 2 * r.number())));
+            have high: put(s.at, l, x)(Succ(p)) = s.at(Succ(p)) :=
+                put_other(s.at, l, Succ(p), x, below_not(l, Succ(p), first_wide, below_, next_wide(first_wide, 2 * r.number())));
             eq_congr(cong_fn(TwoWords::joined, low), high).trans(h(r).trans(cong_fn(λ vec => vec.get(r).low(), same_.symm)))
         }
     }
 
     theorem reg_not_wide(l: ℕ, h: l < 15): l < pow(2, 32) { by omega }
 
-    theorem holds_set({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: ℕ, below: l < 15, x: Bits(64)): Holds(own, f, s.set(l, x), v with { gpr = v.gpr.set(reg(l), x) }) { Holds::mk(λ k g => map_eq(λ(xs: List<Bits(64)>) => xs.get(k), _, _, reg_set(v.gpr, l, x, below)).trans(nth_set(all_regs(v.gpr), x)(l, k, below).trans(map_eq(way(same(l, k), Some(x)), _, _, h.regs(k, g)).trans(way_some(same(l, k), x, s.at(k))))), rsp_set(v.gpr, l, x, below).trans(h.sp), λ j g => h.slots(j, g).trans(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)).symm), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up) }
+    theorem holds_set(
+        { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
+        h: Holds(own, f, s, v),
+        l: ℕ,
+        below: l < 15,
+        x: Bits(64),
+    ): Holds(own, f, s.set(l, x), v with { gpr = v.gpr.set(reg(l), x) }) {
+        Holds::mk(λ k g => map_eq(λ(xs: List<Bits(64)>) => xs.get(k), _, _, reg_set(v.gpr, l, x, below)).trans(nth_set(all_regs(v.gpr), x)(l, k, below).trans(map_eq(way(same(l, k), Some(x)), _, _, h.regs(k, g)).trans(way_some(same(l, k), x, s.at(k))))), rsp_set(v.gpr, l, x, below).trans(h.sp), λ j g => h.slots(j, g).trans(put_other(s.at, l, 15 + j, x, reg_not_slot(l, j, below)).symm), h.mem, h.kept, row_elsewhere(h.row, l, reg_not_wide(l, below), x, Refl()), h.up)
+    }
 }
 
 namespace Native {
     // ## Slots
+
     // How far an address is from the start of the routine's part of the stack.
     fn along_({ own: Rights }, f: Frame(own), a: Linear) → ℕ { Bits::toNat(a.sub(f.low)) }
 
     theorem same_far(u, j, i: ℕ): 8 * u + (8 * j + i) = 8 * (u + j) + i { by omega }
 
     // The same address, seen from the start of the slots and from the start of the part.
-    theorem from_low({ own: Rights }, f: Frame(own), j, i: ℕ): slot_at(f, j).add(BitVec::ofNat(i)) = f.low.add(BitVec::ofNat(8 * (f.under + j) + i)) { Linear::plus_plus(f.sp, 8 * j, i).trans(map_eq(λ(a: Linear) => a.add(BitVec::ofNat(8 * j + i)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i).trans(map_eq(λ(n: ℕ) => f.low.add(BitVec::ofNat(n)), _, _, same_far(f.under, j, i))))) }
+    theorem from_low({ own: Rights }, f: Frame(own), j, i: ℕ):
+        slot_at(f, j).add(BitVec::ofNat(i)) = f.low.add(BitVec::ofNat(8 * (f.under + j) + i))
+    {
+        Linear::plus_plus(f.sp, 8 * j, i).trans(map_eq(λ(a: Linear) => a.add(BitVec::ofNat(8 * j + i)), _, _, f.starts).trans(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i).trans(map_eq(λ(n: ℕ) => f.low.add(BitVec::ofNat(n)), _, _, same_far(f.under, j, i)))))
+    }
 
-    theorem slot_below(i, j, n, u, p, q: ℕ, i8: i < 8, h: j < n, small: 8 * (u + n) < p, up: p <= q): 8 * (u + j) + i < q { by omega }
+    theorem slot_below(
+        i, j, n, u, p, q: ℕ,
+        i8: i < 8,
+        h: j < n,
+        small: 8 * (u + n) < p,
+        up: p <= q,
+    ): 8 * (u + j) + i < q {
+        by omega
+    }
 
-    theorem slot_small(i, j, n, u: ℕ, i8: i < 8, h: j < n, small: 8 * (u + n) < pow(2, 31)): 8 * (u + j) + i < pow(2, 64) { slot_below(i, j, n, u, _, _, i8, h, small, le_of_leb(pow(2, 31), pow(2, 64), Refl())) }
+    theorem slot_small(
+        i, j, n, u: ℕ,
+        i8: i < 8,
+        h: j < n,
+        small: 8 * (u + n) < pow(2, 31),
+    ): 8 * (u + j) + i < pow(2, 64) {
+        slot_below(i, j, n, u, _, _, i8, h, small, le_of_leb(pow(2, 31), pow(2, 64), Refl()))
+    }
 
-    theorem in_slot({ own: Rights }, f: Frame(own), j: ℕ, h: j < f.slots, a: Linear, in_: Range::mk(slot_at(f, j), 8).Has(a)): along_(f, a) = 8 * (f.under + j) + Bits::toNat(a.sub(slot_at(f, j))) {
+    theorem in_slot(
+        { own: Rights }, f: Frame(own), j: ℕ,
+        h: j < f.slots,
+        a: Linear,
+        in_: Range::mk(slot_at(f, j), 8).Has(a),
+    ): along_(f, a) = 8 * (f.under + j) + Bits::toNat(a.sub(slot_at(f, j))) {
         let i := Bits::toNat(a.sub(slot_at(f, j)));
-        have a_is: f.low.add(BitVec::ofNat(8 * (f.under + j) + i)) = a := from_low(f, j, i).symm.trans(Linear::reach(slot_at(f, j), a));
+        have a_is: f.low.add(BitVec::ofNat(8 * (f.under + j) + i)) = a :=
+            from_low(f, j, i).symm.trans(Linear::reach(slot_at(f, j), a));
         Eq::trans(map_eq(λ(x: Linear) => Bits::toNat(x.sub(f.low)), _, _, a_is), Linear::between(f.low, 8 * (f.under + j) + i, slot_small(i, j, f.slots, f.under, in_, h, f.small)))
     }
 
     theorem slot_in_frame(i, j, n, u, o: ℕ, p: o = 8 * (u + j) + i, i8: i < 8, h: j < n): o < 8 * (u + n) { by omega }
 
-    theorem slots_differ(o, i, j, k, l, u: ℕ, p: o = 8 * (u + j) + i, q: o = 8 * (u + l) + k, i8: i < 8, k8: k < 8, no: j = l → Empty): Empty { by omega }
+    theorem slots_differ(
+        o, i, j, k, l, u: ℕ,
+        p: o = 8 * (u + j) + i,
+        q: o = 8 * (u + l) + k,
+        i8: i < 8, k8: k < 8,
+        no: j = l → Empty,
+    ): Empty {
+        by omega
+    }
 
-    theorem slot_inside({ own: Rights }, f: Frame(own), j: ℕ, h: j < f.slots): Range::mk(slot_at(f, j), 8).Inside(frame_range(f)) { λ a in_ => slot_in_frame(_, j, f.slots, f.under, _, in_slot(f, j, h, a, in_), in_, h) }
+    theorem slot_inside(
+        { own: Rights }, f: Frame(own), j: ℕ,
+        h: j < f.slots,
+    ): Range::mk(slot_at(f, j), 8).Inside(frame_range(f)) {
+        λ a in_ => slot_in_frame(_, j, f.slots, f.under, _, in_slot(f, j, h, a, in_), in_, h)
+    }
 
-    theorem slots_apart({ own: Rights }, f: Frame(own), j, k: ℕ, h: j < f.slots, g: k < f.slots, no: j = k → Empty): Range::mk(slot_at(f, j), 8).Apart(Range::mk(slot_at(f, k), 8)) { λ a x y => slots_differ(_, _, j, _, k, f.under, in_slot(f, j, h, a, x), in_slot(f, k, g, a, y), x, y, no) }
+    theorem slots_apart(
+        { own: Rights }, f: Frame(own), j, k: ℕ,
+        h: j < f.slots,
+        g: k < f.slots,
+        no: j = k → Empty,
+    ): Range::mk(slot_at(f, j), 8).Apart(Range::mk(slot_at(f, k), 8)) {
+        λ a x y => slots_differ(_, _, j, _, k, f.under, in_slot(f, j, h, a, x), in_slot(f, k, g, a, y), x, y, no)
+    }
 
     theorem not_has(m, n: ℕ, h: m < n → Empty): n < Succ(m) { below_next_le(n, m, le_of_not_lt(m, n, h)) }
 
     // ## Every state has a view
+
     // Memory with the first `n` slots in it.
     fn with_slots({ own: Rights }, f: Frame(own), s: Mach, n: ℕ) → Bytewise {
         match n {
             0 => s.mem.bytes,
-            n + 1 with (rest) => rest.write(8, slot_at(f, n), s.at(15 + n))
+            n + 1 with (rest) => rest.write(8, slot_at(f, n), s.at(15 + n)),
         }
     }
 
     theorem the_last(j, n: ℕ, h: j < Succ(n), g: n <= j): n = j { by omega }
 
-    theorem slots_out({ own: Rights }, f: Frame(own), s: Mach, a: Linear, out: frame_range(f).Has(a) → Empty, n: ℕ): n <= f.slots → (with_slots(f, s, n))(a) = s.mem.bytes(a) {
+    theorem slots_out(
+        { own: Rights }, f: Frame(own), s: Mach, a: Linear,
+        out: frame_range(f).Has(a) → Empty,
+        n: ℕ,
+    ): n <= f.slots → (with_slots(f, s, n))(a) = s.mem.bytes(a) {
         match n {
             0 => λ _ => Refl(),
-            n + 1 with (ih) => λ few => Bytewise::write_out(with_slots(f, s, n), 8, slot_at(f, n), s.at(15 + n), a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, n, few, a, in_))))).trans(ih(le_of_lt(n, f.slots, few)))
+            n + 1 with (ih) =>
+                λ few => Bytewise::write_out(with_slots(f, s, n), 8, slot_at(f, n), s.at(15 + n), a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, n, few, a, in_))))).trans(ih(le_of_lt(n, f.slots, few))),
         }
     }
 
-    theorem slots_in({ own: Rights }, f: Frame(own), s: Mach, n: ℕ): n <= f.slots → ∀ j < n, with_slots(f, s, n).word(64, 8, slot_at(f, j)) = s.at(15 + j) {
+    theorem slots_in({ own: Rights }, f: Frame(own), s: Mach, n: ℕ):
+        n <= f.slots → ∀ j < n, with_slots(f, s, n).word(64, 8, slot_at(f, j)) = s.at(15 + j)
+    {
         match n {
             0 => λ _ j no => false_elim(below_zero(j, no)),
             n + 1 with (ih) => λ few j below => {
                 let m := with_slots(f, s, n);
                 match lt_or_ge(j, n) {
-                    Inr(q) => J(λ(j: ℕ)(_: n = j) => m.write(8, slot_at(f, n), s.at(15 + n)).word(64, 8, slot_at(f, j)) = s.at(15 + j), Bytewise::word_kept(m, slot_at(f, n), s.at(15 + n)), the_last(j, n, below, q)),
-                    Inl(p) => Bytewise::same_word(_, m, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(m, 8, slot_at(f, n), s.at(15 + n), _, slots_apart(f, n, j, few, lt_trans(j, n, f.slots, p, few), λ is_ => lt_irrefl(n, eq_subst_r(λ(k: ℕ) => k < n, is_, p))))).trans(ih(le_of_lt(n, f.slots, few), j, p))
+                    Inr(q) =>
+                        J(λ(j: ℕ) (_: n = j) => m.write(8, slot_at(f, n), s.at(15 + n)).word(64, 8, slot_at(f, j)) = s.at(15 + j), Bytewise::word_kept(m, slot_at(f, n), s.at(15 + n)), the_last(j, n, below, q)),
+                    Inl(p) =>
+                        Bytewise::same_word(_, m, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(m, 8, slot_at(f, n), s.at(15 + n), _, slots_apart(f, n, j, few, lt_trans(j, n, f.slots, p, few), λ is_ => lt_irrefl(n, eq_subst_r(λ(k: ℕ) => k < n, is_, p))))).trans(ih(le_of_lt(n, f.slots, few), j, p)),
                 }
-            }
+            },
         }
     }
 
     theorem up_alike(f: Flags, c: Cond): Cond::holds(f with { df = false }, c) = Cond::holds(f, c) {
         match c {
-            _ => Refl()
+            _ => Refl(),
         }
     }
 
     // A thread can be in every state, at each address and whichever conditions hold. So what is
     // said of all views that show a state is said of some.
-    theorem has_view({ own: Rights }, f: Frame(own), s: Mach, v: View): ∃ w: View, Holds(own, f, s, w) × (w.rip = v.rip) × Alike(w.flags, v.flags) {
+    theorem has_view({ own: Rights }, f: Frame(own), s: Mach, v: View):
+        ∃ w: View, Holds(own, f, s, w) × (w.rip = v.rip) × Alike(w.flags, v.flags)
+    {
         let at_ := s.at;
-        let g := Gprs(rax = at_(0), rcx = at_(1), rdx = at_(2), rsi = at_(3), rdi = at_(4), r8 = at_(5), r9 = at_(6), r10 = at_(7), r11 = at_(8), rbx = at_(9), rbp = at_(10), r12 = at_(11), r13 = at_(12), r14 = at_(13), r15 = at_(14), rsp = f.sp);
-        let w := v with { gpr = g, vec = row_of(at_), mem = with_slots(f, s, f.slots), kept = f.kept, flags = v.flags with { df = false } };
-        have regs: (∀ l < 15, all_regs(g).get(l) = Some(at_(l))) := for_each(15, λ l => all_regs(g).get(l) = Some(at_(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))));
+        let g :=
+            Gprs(rax = at_(0), rcx = at_(1), rdx = at_(2), rsi = at_(3), rdi = at_(4), r8 = at_(5), r9 = at_(6), r10 = at_(7), r11 = at_(8), rbx = at_(9), rbp = at_(10), r12 = at_(11), r13 = at_(12), r14 = at_(13), r15 = at_(14), rsp = f.sp);
+        let w :=
+            v with { gpr = g, vec = row_of(at_), mem = with_slots(f, s, f.slots), kept = f.kept, flags = v.flags with { df = false } };
+        have regs: (∀ l < 15, all_regs(g).get(l) = Some(at_(l))) :=
+            for_each(15, λ l => all_regs(g).get(l) = Some(at_(l)), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ()))))))))))))))));
         ⟨w, (Holds::mk(regs, Refl(), slots_in(f, s, f.slots, le_refl(f.slots)), λ a out => slots_out(f, s, a, out, f.slots, le_refl(f.slots)), Refl(), row_shows(at_, w, Refl()), λ _ => Refl()), (Refl(), λ c => up_alike(v.flags, c)))⟩
     }
 
-    fn frame_shown({ own: Rights }, f: Frame(own)) → Shown<Mach>(own) { Shown::mk(λ s v => Holds(own, f, s, v), λ s v la h => Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row, h.up), λ s v => has_view(f, s, v), λ s => s.mem.world, f.asks) }
+    fn frame_shown({ own: Rights }, f: Frame(own)) → Shown<Mach>(own) {
+        Shown::mk(λ s v => Holds(own, f, s, v), λ s v la h => Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row, h.up), λ s v => has_view(f, s, v), λ s => s.mem.world, f.asks)
+    }
 
-    theorem holds_slot({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), j: ℕ, below: j < f.slots, x: Bits(64)): Holds(own, f, s.set(15 + j, x), v with { mem = v.mem.write(8, slot_at(f, j), x) }) {
+    theorem holds_slot(
+        { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
+        h: Holds(own, f, s, v),
+        j: ℕ,
+        below: j < f.slots,
+        x: Bits(64),
+    ): Holds(own, f, s.set(15 + j, x), v with { mem = v.mem.write(8, slot_at(f, j), x) }) {
         have slot: (∀ k < f.slots, (b: Bool) → same(j, k) = b → v.mem.write(8, slot_at(f, j), x).word(64, 8, slot_at(f, k)) = way(b, x, s.at(15 + k))) := λ k g b => match b {
-            true => λ p => eq_subst_r(λ(k: ℕ) => v.mem.write(8, slot_at(f, j), x).word(64, 8, slot_at(f, k)) = x, same_sound(j, k, p), Bytewise::word_kept(v.mem, slot_at(f, j), x)),
-            false => λ p => Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, k), Bytewise::write_elsewhere(v.mem, 8, slot_at(f, j), x, _, slots_apart(f, j, k, below, g, ne_of_same(j, k, p)))).trans(h.slots(k, g))
+            true =>
+                λ p => eq_subst_r(λ(k: ℕ) => v.mem.write(8, slot_at(f, j), x).word(64, 8, slot_at(f, k)) = x, same_sound(j, k, p), Bytewise::word_kept(v.mem, slot_at(f, j), x)),
+            false =>
+                λ p => Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, k), Bytewise::write_elsewhere(v.mem, 8, slot_at(f, j), x, _, slots_apart(f, j, k, below, g, ne_of_same(j, k, p)))).trans(h.slots(k, g)),
         };
-        have byte: ((a: Linear) → (frame_range(f).Has(a) → Empty) → v.mem.write(8, slot_at(f, j), x)(a) = s.mem.bytes(a)) := λ a out => Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))).trans(h.mem(a, out));
+        have byte: ((a: Linear) → (frame_range(f).Has(a) → Empty) → v.mem.write(8, slot_at(f, j), x)(a) = s.mem.bytes(a)) :=
+            λ a out => Bytewise::write_out(v.mem, 8, slot_at(f, j), x, a, leb_false(_, _, not_has(_, 8, λ in_ => out(slot_inside(f, j, below, a, in_))))).trans(h.mem(a, out));
         Holds::mk(λ l g => Eq::trans(h.regs(l, g), map_eq(λ(x: Bits(64)) => Some(x), _, _, put_other(s.at, 15 + j, l, x, λ p => reg_not_slot(l, j, g, p)))), h.sp, λ k g => slot(k, g, same(j, k), Refl()), byte, h.kept, row_elsewhere(h.row, 15 + j, slot_not_wide(j, f.slots, f.under, below, f.small), x, Refl()), h.up)
     }
 
     // ## The program's memory
+
     // These bytes are the program's: they aren't in the slots.
     fn Outside({ own: Rights }, f: Frame(own), r: Range) → Sort { frame_range(f).Apart(r) }
 
-    theorem read_outside({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), w, n: ℕ, la: Linear, out: Outside(f, Range::mk(la, n))): v.mem.word(w, n, la) = s.mem.bytes.word(w, n, la) { Bytewise::same_word(v.mem, s.mem.bytes, w, n, la, λ a in_ => h.mem(a, λ bad => out(a, bad, in_))) }
+    theorem read_outside(
+        { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
+        h: Holds(own, f, s, v),
+        w, n: ℕ, la: Linear,
+        out: Outside(f, Range::mk(la, n)),
+    ): v.mem.word(w, n, la) = s.mem.bytes.word(w, n, la) {
+        Bytewise::same_word(v.mem, s.mem.bytes, w, n, la, λ a in_ => h.mem(a, λ bad => out(a, bad, in_)))
+    }
 
-    theorem holds_store({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), { w: ℕ }, n: ℕ, la: Linear, x: Bits(w), out: Outside(f, Range::mk(la, n))): Holds(own, f, Mach::mk(s.at, s.mem.write(n, la, x)), v with { mem = v.mem.write(n, la, x) }) {
+    theorem holds_store(
+        { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
+        h: Holds(own, f, s, v),
+        { w: ℕ }, n: ℕ, la: Linear, x: Bits(w),
+        out: Outside(f, Range::mk(la, n)),
+    ): Holds(own, f, Mach::mk(s.at, s.mem.write(n, la, x)), v with { mem = v.mem.write(n, la, x) }) {
         have byte: ((a: Linear) → (b: Bool) → v.mem(a) = s.mem.bytes(a) → (if b { x.lane(8, Bits::toNat(a.sub(la))) } else { v.mem(a) }) = (if b { x.lane(8, Bits::toNat(a.sub(la))) } else { s.mem.bytes(a) })) := λ a b p => match b {
             true => Refl(),
-            false => p
+            false => p,
         };
         Holds::mk(h.regs, h.sp, λ j g => Bytewise::same_word(_, v.mem, 64, 8, slot_at(f, j), Bytewise::write_elsewhere(v.mem, n, la, x, _, λ a in_ at_ => out(a, slot_inside(f, j, g, a, at_), in_))).trans(h.slots(j, g)), λ a out => byte(a, _, h.mem(a, out)), h.kept, h.row, h.up)
     }
 
     // The other flags aren't part of the state.
-    theorem holds_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), x: Flags, up: f.down = false → x.df = false): Holds(own, f, s, v with { flags = x }) { Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row, up) }
+    theorem holds_flags(
+        { own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View },
+        h: Holds(own, f, s, v),
+        x: Flags,
+        up: f.down = false → x.df = false,
+    ): Holds(own, f, s, v with { flags = x }) {
+        Holds::mk(h.regs, h.sp, h.slots, h.mem, h.kept, h.row, up)
+    }
 }

@@ -22,7 +22,7 @@ theorem mem_coprimes(n, k: ℕ): Mem(k, coprimes(n)) ↔ k < n ∧ Coprime(k, n)
 }
 
 theorem totient_pos({ n: ℕ }, pos: 0 < n): 0 < totient(n) {
-    have one: Mem(1 % n, coprimes(n)) := (mem_coprimes(n, 1 % n)).mpr(⟨mod_lt(1, n, pos), ?coprime⟩);
+    have one: Mem(1 % n, coprimes(n)) := mem_coprimes(n, 1 % n).mpr(⟨mod_lt(1, n, pos), ?coprime⟩);
     len_pos_of_mem(_, _, one);
     ?coprime := Coprime::of(λ d left right => {
         have all: d ∣ 1 := Divides::of_mod(right, left);
@@ -53,14 +53,17 @@ namespace Mod {
         }
     }
 
-    theorem product_scale({ n: ℕ }, a: Mod(n), xs: List<Mod(n)>): product(xs.map(λ x => a * x)) = a ^ xs.len() * product(xs) {
+    theorem product_scale({ n: ℕ }, a: Mod(n), xs: List<Mod(n)>):
+        product(xs.map(λ x => a * x)) = a ^ xs.len() * product(xs)
+    {
         match xs {
             [] => {
                 have none: (1: Mod(n)) = a ^ 0 * 1 := by ring;
                 none
             },
             [x, ..rest] with (ih) => {
-                have step: a * x * product(rest.map(λ x => a * x)) = a ^ Succ(rest.len()) * (x * product(rest)) := by ring(ih);
+                have step: a * x * product(rest.map(λ x => a * x)) = a ^ Succ(rest.len()) * (x * product(rest)) :=
+                    by ring(ih);
                 step
             },
         }
@@ -68,7 +71,10 @@ namespace Mod {
 }
 
 namespace Invertible {
-    theorem product({ n: ℕ }, xs: List<Mod(n)>, h: ∀ x: Mod(n), Mem(x, xs) → Invertible(x)): Invertible(Mod::product(xs)) {
+    theorem product(
+        { n: ℕ }, xs: List<Mod(n)>,
+        h: ∀ x: Mod(n), Mem(x, xs) → Invertible(x),
+    ): Invertible(Mod::product(xs)) {
         match xs {
             [] => one,
             [x, ..rest] => mul(h(x, mem_head(x, rest)), product(rest, λ y m => h(y, mem_cons(y, x, rest, m)))),
@@ -87,19 +93,19 @@ theorem mem_units({ n: ℕ }, pos: 0 < n, x: Mod(n)): Mem(x, units(n)) ↔ Inver
     ?invertible := {
         have ⟨k, hk⟩ := mem_map_inv(coprimes(n), λ k => (↑k: Mod(n)), x, m);
         rw(-hk.snd);
-        Coprime::invertible(((mem_coprimes(n, k)).mp(hk.fst)).right)
+        Coprime::invertible(mem_coprimes(n, k).mp(hk.fst).right)
     };
     ?listed := {
         let k := x.remainder();
         have same: (↑k: Mod(n)) = x := Mod::of_nat_remainder(pos, x);
         rw(-same) in h;
-        have here: Mem(k, coprimes(n)) := (mem_coprimes(n, k)).mpr(⟨Mod::remainder_lt(pos, x), Invertible::coprime(h)⟩);
+        have here: Mem(k, coprimes(n)) := mem_coprimes(n, k).mpr(⟨Mod::remainder_lt(pos, x), Invertible::coprime(h)⟩);
         mem_move(_, x, units(n), same, mem_map(k, coprimes(n), λ k => (↑k: Mod(n)), here))
     };
 }
 
 theorem nodup_units(n: ℕ): NoDup(units(n)) {
-    have small: ∀ k: ℕ, Mem(k, coprimes(n)) → k < n := λ k m => ((mem_coprimes(n, k)).mp(m)).left;
+    have small: ∀ k: ℕ, Mem(k, coprimes(n)) → k < n := λ k m => mem_coprimes(n, k).mp(m).left;
     nodup_map_of(coprimes(n), _, λ i j l r same => Mod::same_number(small(i, l), small(j, r), same), nodup_coprimes(n))
 }
 
@@ -109,8 +115,9 @@ theorem euler_pos({ n: ℕ }, pos: 0 < n, { a: Mod(n) }, h: Invertible(a)): a ^ 
     let us := units(n);
     have here: ∀ x: Mod(n), Mem(x, us) ↔ Invertible(x) := mem_units(pos);
     have moved: Perm(Mod(n), us.map(λ x => a * x), us) := nodup_perm(_, _, ?distinct, nodup_units(n), ?into, ?onto);
-    have whole: Invertible(Mod::product(us)) := Invertible::product(us, λ x => (here(x)).mp);
-    have same: a ^ us.len() * Mod::product(us) = Mod::product(us) := by rw(-Mod::product_scale(a, us), Mod::product_perm(moved));
+    have whole: Invertible(Mod::product(us)) := Invertible::product(us, λ x => here(x).mp);
+    have same: a ^ us.len() * Mod::product(us) = Mod::product(us) :=
+        by rw(-Mod::product_scale(a, us), Mod::product_perm(moved));
     have one: a ^ us.len() = 1 := by ring(whole.proof, same);
     have length: us.len() = totient(n) := len_map(coprimes(n), _);
     rw(-length);
@@ -119,11 +126,11 @@ theorem euler_pos({ n: ℕ }, pos: 0 < n, { a: Mod(n) }, h: Invertible(a)): a ^ 
     ?into := λ y m => {
         have ⟨x, hx⟩ := mem_map_inv(us, _, y, m);
         rw(-hx.snd);
-        (here(a * x)).mpr(Invertible::mul(h, (here(x)).mp(hx.fst)))
+        here(a * x).mpr(Invertible::mul(h, here(x).mp(hx.fst)))
     };
     ?onto := λ y m => {
         have back: a * (h.witness * y) = y := by ring(h.proof);
-        have source: Mem(h.witness * y, us) := (here(_)).mpr(Invertible::mul(Invertible::inverse(h), (here(y)).mp(m)));
+        have source: Mem(h.witness * y, us) := here(_).mpr(Invertible::mul(Invertible::inverse(h), here(y).mp(m)));
         mem_move(_, y, _, back, mem_map(h.witness * y, us, λ x => a * x, source))
     };
 }
@@ -145,14 +152,15 @@ theorem totient_prime({ p: ℕ }, h: Prime(p)): totient(p) = p - 1 {
                 rw(gcd_comm(0, p), gcd_zero(p)) in one;
                 by omega
             };
-            have others: count_from(1, m).filter(λ k => gcd(k, p) = 1) = count_from(1, m) := filter_all(_, _, λ k here => decide_bit_of(Nat::eq_decide, ?apart));
+            have others: count_from(1, m).filter(λ k => gcd(k, p) = 1) = count_from(1, m) :=
+                filter_all(_, _, λ k here => decide_bit_of(Nat::eq_decide, ?apart));
             have parts: coprimes(p) = count_from(1, m).filter(λ k => gcd(k, p) = 1) := Condition::skipped(zero);
             calc {
                 totient(p) = count_from(1, m).len() := by rw(parts, others),
                 _ = m := len_count_from(1, m),
             };
             ?apart := {
-                have bounds: 1 <= k ∧ k < 1 + m := (mem_count_from(m, 1, k)).mp(here);
+                have bounds: 1 <= k ∧ k < 1 + m := mem_count_from(m, 1, k).mp(here);
                 h.coprime_below(by omega, by omega)
             };
         },
@@ -218,8 +226,7 @@ theorem Prime::pow_back_both(
     apart: ¬(p = q),
     once: k % ((p - 1) * (q - 1)) = 1,
     x: Mod(p * q),
-): x ^ k = x
-{
+): x ^ k = x {
     let u := p - 1;
     let v := q - 1;
     let a := x.remainder();

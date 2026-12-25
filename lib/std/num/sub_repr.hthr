@@ -20,9 +20,19 @@ struct SubRepr<C, M>(f: C → M, fits: M → Sort) {
     inj: ∀ a, b: C, f(a) = f(b) → a = b,
 }
 
-theorem of_model_to_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), x: C, ok: Squash(fits(f(x)))): r.of_model(f(x), ok) = x { r.inj(r.of_model(f(x), ok), x, r.section(f(x), ok)) }
+theorem of_model_to_model<C, M>(
+    f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), x: C, ok: Squash(fits(f(x))),
+): r.of_model(f(x), ok) = x {
+    r.inj(r.of_model(f(x), ok), x, r.section(f(x), ok))
+}
 
-theorem eq_iff_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), a, b: C): NumIff::<(a = b), f(a) = f(b)>() { ⟨map_eq(f, a, b), r.inj(a, b)⟩ }
+theorem eq_iff_model<C, M>(
+    f: C → M, fits: M → Sort,
+    r: SubRepr<C, M>(f, fits),
+    a, b: C,
+): NumIff::<(a = b), f(a) = f(b)>() {
+    ⟨map_eq(f, a, b), r.inj(a, b)⟩
+}
 
 theorem trans<A>(x, y, z: A, h: x = y, g: y = z): x = z {
     rw(-g);
@@ -39,7 +49,11 @@ fn project<M>(F: M → Sort, x: Restricted<M>(F)) → M { x.value }
 
 fn restrict<M>(F: M → Sort, x: M, h: Squash(F(x))) → Restricted<M>(F) { Restricted::mk(x, h) }
 
-theorem restrict_eq<M>(F: M → Sort, a, b: M, h: Squash(F(a)), e: a = b): ∀ q: Squash(F(b)), restrict(F, a, h) = restrict(F, b, q) { J(λ(v: M, p: a = v) => ∀ q: Squash(F(v)), restrict(F, a, h) = restrict(F, v, q), λ(q: Squash(F(a))) => Refl(), e) }
+theorem restrict_eq<M>(F: M → Sort, a, b: M, h: Squash(F(a)), e: a = b):
+    ∀ q: Squash(F(b)), restrict(F, a, h) = restrict(F, b, q)
+{
+    J(λ(v: M, p: a = v) => ∀ q: Squash(F(v)), restrict(F, a, h) = restrict(F, v, q), λ(q: Squash(F(a))) => Refl(), e)
+}
 
 theorem project_inj<M>(F: M → Sort, x, y: Restricted<M>(F)): x.value = y.value → x = y {
     match x {
@@ -49,13 +63,18 @@ theorem project_inj<M>(F: M → Sort, x, y: Restricted<M>(F)): x.value = y.value
     }
 }
 
-inst fn Restricted::dec_eq<M: DecEq>(implicit F: M → Sort) → DecEq<Restricted<M>(F)> { DecEq::along(project(F), project_inj(F)) }
+inst fn Restricted::dec_eq<M: DecEq>(implicit F: M → Sort) → DecEq<Restricted<M>(F)> {
+    DecEq::along(project(F), project_inj(F))
+}
 
 fn recover<P>(h: Squash(P), c: NumOr::<P, P → Empty>()) → P {
     match c {
         Inl(p) => p,
-        Inr(no) => ElimEmpty(λ(e: Empty) => P, UnsquashEmpty(ElimSquash(λ(z: Squash(P)) => Empty, λ(p: P) => Squash::mk(no(p)), h))),
+        Inr(no) =>
+            ElimEmpty(λ(e: Empty) => P, UnsquashEmpty(ElimSquash(λ(z: Squash(P)) => Empty, λ(p: P) => Squash::mk(no(p)), h))),
     }
 }
 
-fn range_repr<M>(F: M → Sort, dec: ∀ v: M, F(v) ∨ (F(v) → Empty)) → SubRepr<Restricted<M>(F), M>(project(F), F) { SubRepr::mk(λ(x: Restricted<M>(F)) => recover(x.valid, dec(x.value)), restrict(F), λ(x: M, h: Squash(F(x))) => Refl(x), project_inj(F)) }
+fn range_repr<M>(F: M → Sort, dec: ∀ v: M, F(v) ∨ (F(v) → Empty)) → SubRepr<Restricted<M>(F), M>(project(F), F) {
+    SubRepr::mk(λ(x: Restricted<M>(F)) => recover(x.valid, dec(x.value)), restrict(F), λ(x: M, h: Squash(F(x))) => Refl(x), project_inj(F))
+}

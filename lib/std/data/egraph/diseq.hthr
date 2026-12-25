@@ -3,7 +3,10 @@
 import self::analysis;
 import std::data::uf::constraints;
 
-fn eg_replay_diseqs<R, D>(es: List<EEdge<R>>, u: Constraints<EWhy<R>, D>) → Result<Result<Constraints<EWhy<R>, D>, UfConflict<EWhy<R>, D>>, EEdge<R>> {
+fn eg_replay_diseqs<R, D>(
+    es: List<EEdge<R>>,
+    u: Constraints<EWhy<R>, D>,
+) → Result<Result<Constraints<EWhy<R>, D>, UfConflict<EWhy<R>, D>>, EEdge<R>> {
     match es generalizing (u) {
         [] => Ok(Ok(u)),
         [e, ..rest] with (ih) => match eg_edge_inside(u.classes().state.forest, e) {
@@ -16,4 +19,9 @@ fn eg_replay_diseqs<R, D>(es: List<EEdge<R>>, u: Constraints<EWhy<R>, D>) → Re
     }
 }
 
-fn eg_check_diseqs<Op, R, D>(g: EGraph<Op, R>, u: Constraints<EWhy<R>, D>) → Result<Result<Constraints<EWhy<R>, D>, UfConflict<EWhy<R>, D>>, EEdge<R>> { eg_replay_diseqs(g.edges, u) }
+fn eg_check_diseqs<Op, R, D>(
+    g: EGraph<Op, R>,
+    u: Constraints<EWhy<R>, D>,
+) → Result<Result<Constraints<EWhy<R>, D>, UfConflict<EWhy<R>, D>>, EEdge<R>> {
+    eg_replay_diseqs(g.edges, u)
+}

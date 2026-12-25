@@ -5,7 +5,7 @@ import std::sys::arch::x86_64::isa::core;
 
 // Stores change only cells. The profile's proof survives every store.
 struct X86Profile {
-    relies: (BitVec(64) → MemPerm) → Sort
+    relies: (BitVec(64) → MemPerm) → Sort,
 }
 
 struct X86Memory(x: X86Profile) {
@@ -14,18 +14,24 @@ struct X86Memory(x: X86Profile) {
     relied: x.relies(perms),
 }
 
-fn X86Profile::perm(x: X86Profile, m: X86Memory(x), a: BitVec(64)) → MemPerm { leb(a.toNat() + 1, bv_limit(47)).select(m.perms(a), Perm::none()) }
+fn X86Profile::perm(x: X86Profile, m: X86Memory(x), a: BitVec(64)) → MemPerm {
+    leb(a.toNat() + 1, bv_limit(47)).select(m.perms(a), Perm::none())
+}
 
-fn X86Profile::at(x: X86Profile, m: X86Memory(x)) → Memory<BitVec(64), BitVec(8)> { Memory::mk(BitVec::space(64), m.cells, x.perm(m)) }
+fn X86Profile::at(x: X86Profile, m: X86Memory(x)) → Memory<BitVec(64), BitVec(8)> {
+    Memory::mk(BitVec::space(64), m.cells, x.perm(m))
+}
 
 fn X86Profile::read(x: X86Profile, m: X86Memory(x), a: BitVec(64)) → Option<BitVec(8)> {
     match x.at(m).read(a) {
         Ok(byte) => Some(byte),
-        Err(_) => None
+        Err(_) => None,
     }
 }
 
-fn X86Profile::store(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>) → X86Memory(x) { m with { cells = x.at(m).store(a, 0, bytes).cells } }
+fn X86Profile::store(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>) → X86Memory(x) {
+    m with { cells = x.at(m).store(a, 0, bytes).cells }
+}
 
 struct DataRegion {
     profile: X86Profile,
@@ -35,44 +41,86 @@ struct DataRegion {
     data: (perms: BitVec(64) → MemPerm) → profile.relies(perms) → ∀ i < size, perms(advance_rip(low, i)) = Perm::data(),
 }
 
-theorem x86_perm_below(n, limit: ℕ, p: MemPerm, ok: n <= limit): leb(n, limit).select(p, Perm::none()) = p { Bool::picked_true(leb(n, limit), p, Perm::none(), leb_true(n, limit, ok)) }
+theorem x86_perm_below(n, limit: ℕ, p: MemPerm, ok: n <= limit): leb(n, limit).select(p, Perm::none()) = p {
+    Bool::picked_true(leb(n, limit), p, Perm::none(), leb_true(n, limit, ok))
+}
 
-theorem X86Profile::store_outside(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, b: BitVec(64), outside: Memory::Outside(BitVec::space(64), a, 0, bytes.len(), b)): x.store(m, a, bytes).cells(b) = m.cells(b) { Memory::store_outside(x.at(m), a, 0, bytes, b, outside) }
+theorem X86Profile::store_outside(
+    x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, b: BitVec(64),
+    outside: Memory::Outside(BitVec::space(64), a, 0, bytes.len(), b),
+): x.store(m, a, bytes).cells(b) = m.cells(b) {
+    Memory::store_outside(x.at(m), a, 0, bytes, b, outside)
+}
 
-fn X86Profile::fetch(x: X86Profile) → X86FetchAccess<X86Memory(x)> { X86FetchAccess::mk<X86Memory(x)>(x.read(), λ(m: X86Memory(x), a: BitVec(64)) => x.perm(m, a).execute) }
+fn X86Profile::fetch(x: X86Profile) → X86FetchAccess<X86Memory(x)> {
+    X86FetchAccess::mk<X86Memory(x)>(x.read(), λ(m: X86Memory(x), a: BitVec(64)) => x.perm(m, a).execute)
+}
 
 fn X86Profile::data(x: X86Profile) → ByteReadAccess<X86Memory(x)> { ByteReadAccess::mk<X86Memory(x)>(x.read()) }
 
-fn X86Profile::writes(x: X86Profile) → ByteWrites<X86Memory(x)> { ByteWrites::mk<X86Memory(x)>(λ(m: X86Memory(x), a: BitVec(64), k: ℕ) => x.at(m).Allows(Perm::writes, a, k), x.store()) }
-
-// The store preserves the permissions relied on by the machine.
-theorem X86Profile::store_perm(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, b: BitVec(64)): x.perm(x.store(m, a, bytes), b) = x.perm(m, b) { Refl() }
-
-theorem X86Profile::store_readback(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, i: ℕ, c: BitVec(8), found: bytes.get(i) = Some(c), distinct: BitVec::space(64).Distinct(a, bytes.len())): x.store(m, a, bytes).cells(advance_rip(a, i)) = c { Memory::get_set_span_list(x.at(m), BitVec::space_laws(64), a, bytes, i, c, found, distinct) }
-
-theorem X86Profile::read_at(x: X86Profile, m: X86Memory(x), a: BitVec(64), readable: x.perm(m, a).read): x.read(m, a) = Some(m.cells(a)) {
-    let h := Memory::read_allowed(x.at(m), a, readable);
-    cong<Result<BitVec(8), Fault<BitVec(64)>>, Option<BitVec(8)>>(λ(r: Result<BitVec(8), Fault<BitVec(64)>>) => match r {
-        Ok(c) => Some(c),
-        Err(_) => None
-    }, x.at(m).read(a), Ok(m.cells(a)), h)
+fn X86Profile::writes(x: X86Profile) → ByteWrites<X86Memory(x)> {
+    ByteWrites::mk<X86Memory(x)>(λ(m: X86Memory(x), a: BitVec(64), k: ℕ) => x.at(m).Allows(Perm::writes, a, k), x.store())
 }
 
-theorem X86Profile::read_stored(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, i: ℕ, c: BitVec(8), found: bytes.get(i) = Some(c), distinct: BitVec::space(64).Distinct(a, bytes.len()), readable: x.perm(m, advance_rip(a, i)).read): x.read(x.store(m, a, bytes), advance_rip(a, i)) = Some(c) {
+// The store preserves the permissions relied on by the machine.
+theorem X86Profile::store_perm(
+    x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, b: BitVec(64),
+): x.perm(x.store(m, a, bytes), b) = x.perm(m, b) {
+    Refl()
+}
+
+theorem X86Profile::store_readback(
+    x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, i: ℕ, c: BitVec(8),
+    found: bytes.get(i) = Some(c),
+    distinct: BitVec::space(64).Distinct(a, bytes.len()),
+): x.store(m, a, bytes).cells(advance_rip(a, i)) = c {
+    Memory::get_set_span_list(x.at(m), BitVec::space_laws(64), a, bytes, i, c, found, distinct)
+}
+
+theorem X86Profile::read_at(
+    x: X86Profile, m: X86Memory(x), a: BitVec(64),
+    readable: x.perm(m, a).read,
+): x.read(m, a) = Some(m.cells(a)) {
+    let h := Memory::read_allowed(x.at(m), a, readable);
+    cong<Result<BitVec(8), Fault<BitVec(64)>>, Option<BitVec(8)>>(
+        λ(r: Result<BitVec(8), Fault<BitVec(64)>>) => match r {
+            Ok(c) => Some(c),
+            Err(_) => None,
+        },
+        x.at(m).read(a),
+        Ok(m.cells(a)),
+        h,
+    )
+}
+
+theorem X86Profile::read_stored(
+    x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, i: ℕ, c: BitVec(8),
+    found: bytes.get(i) = Some(c),
+    distinct: BitVec::space(64).Distinct(a, bytes.len()),
+    readable: x.perm(m, advance_rip(a, i)).read,
+): x.read(x.store(m, a, bytes), advance_rip(a, i)) = Some(c) {
     let stored := x.store(m, a, bytes);
     let target := advance_rip(a, i);
     X86Profile::read_at(x, stored, target, readable).trans(cong(Some<BitVec(8)>, stored.cells(target), c, X86Profile::store_readback(x, m, a, bytes, i, c, found, distinct)))
 }
 
-theorem X86Profile::read_outside(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, b: BitVec(64), outside: Memory::Outside(BitVec::space(64), a, 0, bytes.len(), b), readable: x.perm(m, b).read): x.read(x.store(m, a, bytes), b) = x.read(m, b) {
+theorem X86Profile::read_outside(
+    x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, b: BitVec(64),
+    outside: Memory::Outside(BitVec::space(64), a, 0, bytes.len(), b),
+    readable: x.perm(m, b).read,
+): x.read(x.store(m, a, bytes), b) = x.read(m, b) {
     let stored := x.store(m, a, bytes);
     X86Profile::read_at(x, stored, b, readable).trans(cong(Some<BitVec(8)>, stored.cells(b), m.cells(b), X86Profile::store_outside(x, m, a, bytes, b, outside)).trans(X86Profile::read_at(x, m, b, readable).symm))
 }
 
 theorem x86_no_offset(i: ℕ, h: i < 0): Empty { nat_succ_not_le_zero(i, h) }
 
-theorem X86Profile::writable_none(x: X86Profile, m: X86Memory(x), a: BitVec(64)): x.writes().writable(m, a, 0) { λ i h => false_elim(x86_no_offset(i, h)) }
+theorem X86Profile::writable_none(x: X86Profile, m: X86Memory(x), a: BitVec(64)): x.writes().writable(m, a, 0) {
+    λ i h => false_elim(x86_no_offset(i, h))
+}
 
 theorem X86Profile::store_none(x: X86Profile, m: X86Memory(x), a: BitVec(64)): x.store(m, a, []) = m { Refl() }
 
-theorem X86Profile::writes_empty(x: X86Profile): x.writes().EmptyRange() { λ m a => ⟨X86Profile::writable_none(x, m, a), X86Profile::store_none(x, m, a)⟩ }
+theorem X86Profile::writes_empty(x: X86Profile): x.writes().EmptyRange() {
+    λ m a => ⟨X86Profile::writable_none(x, m, a), X86Profile::store_none(x, m, a)⟩
+}

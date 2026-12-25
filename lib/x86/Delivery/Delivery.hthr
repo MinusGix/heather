@@ -39,7 +39,7 @@ namespace Delivery {
             wideV86 => Delivery::enterProtected(e),
             protected16 => Delivery::enterProtected(e),
             protected32 => Delivery::enterProtected(e),
-            _ => { if (<- Sem::regs).cr4.fred { Fred::enter(e) } else { Delivery::enterLong(e) } }
+            _ => { if (<- Sem::regs).cr4.fred { Fred::enter(e) } else { Delivery::enterLong(e) } },
         }
     }
 
@@ -52,14 +52,14 @@ namespace Delivery {
                 <- Sem::when(e.isDoubleFault(), Sem::stuck(Unmodelled::system).maybe());
                 Sem::raise(Exception::alignmentCheck(e.setsExt() && (<- Sem::anyBool)))
             },
-            _ => Sem::raise(fault)
+            _ => Sem::raise(fault),
         }
     }
 
     fn isDebug(x: Interrupt) → Bool {
         match x {
             exception(debug(_)) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -86,14 +86,14 @@ namespace Delivery {
                     Sem::persist(λ r => r with { cr2 = r.cr2.splice(57, tag) })
                 })
             },
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
     fn keepsBuffer(x: Interrupt) → Choice {
         match x {
             exception(pageFault(_, _, _)) => Choice::pageFaultKeepsBuffer,
-            _ => Choice::deliveryKeepsBuffer
+            _ => Choice::deliveryKeepsBuffer,
         }
     }
 
@@ -102,7 +102,8 @@ namespace Delivery {
     fn run(e: Interrupt) → Sem(Unit) {
         <- Breakpoint::reportDebug(e);
         <- forgetTag(e);
-        let dropped := Regs::trapDue((<- Sem::regs)) && (! (<- Sem::showsIf(Choice::heldTrapFree, Regs::trapDue((<- Sem::regs)))));
+        let dropped :=
+            Regs::trapDue((<- Sem::regs)) && (! (<- Sem::showsIf(Choice::heldTrapFree, Regs::trapDue((<- Sem::regs)))));
         <- Sem::persist(λ r => Breakpoint::resetDue(Regs::trapPending(r) && beq(r.interruptShadow, InterruptShadow::movSs) && (! dropped), r) with { interruptShadow = InterruptShadow::none, nmiBlocked = r.nmiBlocked || e.isNmi(), delivering = Some(e.exceptionClass()) });
         let drain := Sem::unlessShown(keepsBuffer(e), Access::fence(Fence::drain));
         <- drain;
@@ -118,7 +119,9 @@ namespace Delivery {
     }
 
     // An exit to a hypervisor may have left RF set. SDM 3C 30.3.3.
-    fn afterHiddenExit → Sem(Unit) { Sem::when((<- Sem::cpu).has(Feature::hypervisor), Progress::persistResumeFlag.maybe()) }
+    fn afterHiddenExit → Sem(Unit) {
+        Sem::when((<- Sem::cpu).has(Feature::hypervisor), Progress::persistResumeFlag.maybe())
+    }
 
     // Deliver the exception or a double fault, or shut down, which may set RF. SDM 3C 30.3.3.
     fn afterRaise(e: Exception) → Sem(Unit) {
@@ -129,7 +132,7 @@ namespace Delivery {
             None => {
                 <- Progress::persistResumeFlag.maybe();
                 Sem::stop(Stop::shutdown)
-            }
+            },
         }
     }
 }

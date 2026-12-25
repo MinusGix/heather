@@ -40,7 +40,10 @@ namespace OrderedField<K: OrderedField> {
     }
 
     // Two proofs give two terms, and the same number.
-    theorem inv_congr({ x, y: K }, { hx: x < 0 ∨ 0 < x }, { hy: y < 0 ∨ 0 < y }, same: x ≈ y): K.inv(x, hx) ≈ K.inv(y, hy) {
+    theorem inv_congr(
+        { x, y: K }, { hx: x < 0 ∨ 0 < x }, { hy: y < 0 ∨ 0 < y },
+        same: x ≈ y,
+    ): K.inv(x, hx) ≈ K.inv(y, hy) {
         by ring(K.mul_inv(x, hx), K.mul_inv(y, hy), same)
     }
 }

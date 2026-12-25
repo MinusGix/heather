@@ -11,28 +11,28 @@ namespace Sum {
     fn isLeft<A, B>(x: Sum<A, B>) → Bool {
         match x {
             inl(_) => true,
-            inr(_) => false
+            inr(_) => false,
         }
     }
 
     fn isRight<A, B>(x: Sum<A, B>) → Bool {
         match x {
             inl(_) => false,
-            inr(_) => true
+            inr(_) => true,
         }
     }
 
     fn getLeft_opt<A, B>(x: Sum<A, B>) → Option<A> {
         match x {
             inl(a) => Some(a),
-            inr(_) => None
+            inr(_) => None,
         }
     }
 
     fn getRight_opt<A, B>(x: Sum<A, B>) → Option<B> {
         match x {
             inl(_) => None,
-            inr(b) => Some(b)
+            inr(b) => Some(b),
         }
     }
 }

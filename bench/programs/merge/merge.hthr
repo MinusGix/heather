@@ -3,7 +3,14 @@ import std::word;
 import std::data::list::buffer;
 
 // What is left of `xs`, from place `i` on. `j` words of the other list are out already.
-fn copy_rest(k: ℕ, out: &mut Buffer(u32, k), xs, ys: List<u32>, i, j: u64, room: xs.len() + ys.len() <= k, small: Fits<u64>(k)) → Unit {
+fn copy_rest(
+    k: ℕ,
+    out: &mut Buffer(u32, k),
+    xs, ys: List<u32>,
+    i, j: u64,
+    room: xs.len() + ys.len() <= k,
+    small: Fits<u64>(k),
+) → Unit {
     let mut i := i;
     while i.toNat() < xs.len() && j.toNat() <= ys.len() {
         out[i + j] := xs[i];

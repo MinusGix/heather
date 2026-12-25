@@ -21,7 +21,7 @@ fn through_8(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u8) → Optio
             let y := fixed_read_8(4, h, at_, k);
             fixed_give_8(4, &mut h, at_, n);
             Some(y)
-        }
+        },
     }
 }
 
@@ -44,7 +44,7 @@ fn through_16(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u16) → Opt
             let y := fixed_read_16(4, h, at_, k);
             fixed_give_16(4, &mut h, at_, n);
             Some(y)
-        }
+        },
     }
 }
 
@@ -67,7 +67,7 @@ fn through_32(mem: List<u64>, long: mem.len() = 2048, n, k: u64, x: u32) → Opt
             let y := fixed_read_32(4, h, at_, k);
             fixed_give_32(4, &mut h, at_, n);
             Some(y)
-        }
+        },
     }
 }
 

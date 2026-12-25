@@ -10,11 +10,15 @@ fn find_byte(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len()) → u64 {
 }
 
 // Every place that holds `c` is at the answer or after it.
-theorem find_byte_first(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), k: ℕ, holds: xs.get(k) = Some(c)): find_byte(xs, n, c, fits).toNat() <= k {
+theorem find_byte_first(
+    xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= xs.len(), k: ℕ,
+    holds: xs.get(k) = Some(c),
+): find_byte(xs, n, c, fits).toNat() <= k {
     apply Loop::repeat_rule(find_byte::loop(xs, n, c, fits), Refl(), λ i => i.toNat() <= k, λ i => i.toNat() <= k, done = λ i stop before => before, start = by omega);
     ?keeps := λ i test before => {
         have less: i < n := Condition::yes(Nat::le_decide, Condition::also_left(_, _, test));
-        have other: ¬(xs[i] = c) := Condition::yes(Condition::not(BitVec::eq_decide), Condition::also_right(_, _, test));
+        have other: ¬(xs[i] = c) :=
+            Condition::yes(Condition::not(BitVec::eq_decide), Condition::also_right(_, _, test));
         have differs: ¬(i.toNat() = k) := λ same => other(at_of_nth(xs, i.toNat(), _, c, by rw(same, holds)));
         have next: (i + 1).toNat() = i.toNat() + 1 := by omega;
         by omega

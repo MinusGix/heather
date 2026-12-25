@@ -69,16 +69,17 @@ namespace Tty {
 instance Send<Tty> {
     send := Tty::send,
     signals := Tty::left,
-    less := Tty::fewer
+    less := Tty::fewer,
 }
 
 instance Receive<Tty> {
     receive := Tty::receive,
     left := Tty::left,
-    less := Tty::fewer_read
+    less := Tty::fewer_read,
 }
 
 // # What comes from it
+
 // One reads at most a buffer for each answer. So this is more than what still comes.
 namespace Tty {
     fn size(tty: Tty) → ℕ { tty.left() * Succ(In::room) }
@@ -88,7 +89,7 @@ namespace Tty {
     fn Fits(answer: Answer<List<Byte>>) → Sort {
         match answer {
             Answer::did(t) => t.len() <= In::room,
-            _ => Unit
+            _ => Unit,
         }
     }
 
@@ -101,7 +102,7 @@ namespace Tty {
                 if few: n <= In::room { le_trans(_, _, _, le_of_same(length), few) } else { () }
             },
             Answer::interrupted => (),
-            Answer::failed(_) => ()
+            Answer::failed(_) => (),
         }
     }
 
@@ -116,31 +117,31 @@ namespace Tty {
                     [] => le_refl(0),
                     [a, ..rest] => {
                         let from := Tty { number: number, thing: Thing { answers: [a, ..rest], asked: asked } };
-                        let after := (receive(from)).snd;
+                        let after := receive(from).snd;
                         let left := rest.length();
                         have any: (answer: Answer<List<Byte>>) → Fits(answer) → Received::Smaller(size, from, (answer, after)) := λ answer fits => match answer {
                             Answer::did(t) => match t {
                                 [] => fewer_answers(left),
-                                [_, .._] => one_less(left, fits)
+                                [_, .._] => one_less(left, fits),
                             },
                             Answer::interrupted => fewer_answers(left),
-                            Answer::failed(_) => fewer_answers(left)
+                            Answer::failed(_) => fewer_answers(left),
                         };
                         any(In::answer(a), fits(Answer::of(a.word), a))
-                    }
-                }
-            }
+                    },
+                },
+            },
         }
     }
 
-    theorem write_quiet(tty: Tty, t: List<Byte>): (send(tty, t)).snd.size() <= tty.size() {
+    theorem write_quiet(tty: Tty, t: List<Byte>): send(tty, t).snd.size() <= tty.size() {
         match tty {
             Tty::mk(_, thing) => match thing {
                 Thing::mk(answers, _) => match answers {
                     [] => le_refl(0),
-                    [_, ..rest] => fewer_answers(rest.length())
-                }
-            }
+                    [_, ..rest] => fewer_answers(rest.length()),
+                },
+            },
         }
     }
 }
@@ -158,9 +159,9 @@ instance<F: Receive> Receive<Counted<F>> {
             (Answer::did([]), _) => (),
             (Answer::did([_, .._]), _) => less,
             (Answer::interrupted, _) => less,
-            (Answer::failed(_), _) => ()
+            (Answer::failed(_), _) => (),
         }
-    }
+    },
 }
 
 instance Talk<Counted<Tty>> {
@@ -172,15 +173,18 @@ instance Talk<Counted<Tty>> {
             (Answer::did([]), _) => smaller,
             (Answer::did([_, .._]), _) => smaller,
             (Answer::interrupted, _) => smaller,
-            (Answer::failed(_), _) => smaller
+            (Answer::failed(_), _) => smaller,
         }
     },
-    quiet := λ c t => Tty::write_quiet(c.raw, t)
+    quiet := λ c t => Tty::write_quiet(c.raw, t),
 }
 
 // # An example
+
 namespace Tty {
-    fn opened(number: Bits(64), answers: List<Linux::Reply>) → File<Counted<Tty>> { File { raw: Counted { raw: Tty { number: number, thing: Thing { answers: answers, asked: [] } }, sent: [] } } }
+    fn opened(number: Bits(64), answers: List<Linux::Reply>) → File<Counted<Tty>> {
+        File { raw: Counted { raw: Tty { number: number, thing: Thing { answers: answers, asked: [] } }, sent: [] } }
+    }
 
     fn greet<T: Terminal, E, X>(terminal: &mut T, errors: &mut E, others: &mut X) → Result<u8, Error> {
         let name := ask(&mut terminal, b"Who is there? ")?;
@@ -190,7 +194,7 @@ namespace Tty {
                 terminal.write(b"Hello, ")?;
                 terminal.write(name)?;
                 Ok(0)
-            }
+            },
         }
     }
 

@@ -27,7 +27,7 @@ namespace Processor {
         readAhead: c.readAhead = None,
         guestTlb: c.guestTlb = GuestTlb::empty,
         virt: (c.regs.virt = Virt::initial) × (c.apic.preemptionTimer = PreemptionTimer::stopped),
-        timer: c.apic.timerPending = None
+        timer: c.apic.timerPending = None,
     }
 }
 
@@ -38,6 +38,6 @@ namespace Machine {
         processors: (i: Fin(n)) → Processor::Fresh(s.processors.get(i)),
         mem: s.mem = Memory::initial(s.mem.contents),
         inFlight: s.platform.inFlight = [],
-        shootdowns: s.platform.shootdowns = []
+        shootdowns: s.platform.shootdowns = [],
     }
 }

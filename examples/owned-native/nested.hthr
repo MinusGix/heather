@@ -23,7 +23,9 @@ owned fn sort_u64(xs: &mut List<u64>, n: u64) {
         let mut j: u64 = i;
         while 0 < j decreases j.toNat() {
             let prev = xs.nth((j - 1).toNat()).unwrap_or(0);
-            if prev <= key { break; }
+            if prev <= key {
+                break;
+            }
             xs[j.toNat()] := prev;
             j := j - 1;
         }
@@ -36,7 +38,9 @@ owned fn sort_u64(xs: &mut List<u64>, n: u64) {
 // the loop's exit, with no run-time content.
 owned fn count_up(n: u64) → u64 {
     let mut i: u64 = 0;
-    while i < n invariant i <= n decreases (n - i).toNat() { i := i + 1; }
+    while i < n invariant i <= n decreases (n - i).toNat() {
+        i := i + 1;
+    }
     i
 }
 

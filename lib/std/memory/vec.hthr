@@ -14,7 +14,7 @@
 import self::lists;
 
 struct Vec<A> {
-    items: List<A>
+    items: List<A>,
 }
 
 namespace Vec<A> {
@@ -58,15 +58,16 @@ namespace Vec<A> {
 // `v[i]` and `v[i] := x`. `omega` finds that `i` is in range.
 instance<A, I: Operator::Position> Operator::Index<Vec<A>, I, A> {
     within := λ v i => I.position(i) < v.len(),
-    get := λ v i h => at(v.items, I.position(i), h)
+    get := λ v i h => at(v.items, I.position(i), h),
 }
 
 instance<A, I: Operator::Position> Operator::Store<Vec<A>, I, A> {
     room := λ v i => I.position(i) < v.len(),
-    put := λ v i x h => Vec { items: put_at(v.items, I.position(i), x, h) }
+    put := λ v i x h => Vec { items: put_at(v.items, I.position(i), x, h) },
 }
 
 // # Room can't be seen
+
 theorem Vec::with_room_is_new<A>(n: ℕ): Vec::with_room(n) = Vec::new<A>() { Refl() }
 
 theorem Vec::reserve_keeps<A>(v: Vec<A>, n: ℕ): let was := v; v.reserve(n); v = was { Refl() }
@@ -74,9 +75,12 @@ theorem Vec::reserve_keeps<A>(v: Vec<A>, n: ℕ): let was := v; v.reserve(n); v 
 theorem Vec::ext<A>({ v, w: Vec<A> }, same: v.items = w.items): v = w { cong(Vec::mk, v.items, w.items, same) }
 
 // # What each operation does
+
 theorem Vec::len_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); v.len() = was.len() + 1 { len_append(v.items, [x]) }
 
-theorem Vec::get_push<A>(v: Vec<A>, x: A, i: ℕ): let was := v; v.push(x); v.get(i) = if i = was.len() { Some(x) } else { was.get(i) } { List::nth_append_last(v.items, x, i) }
+theorem Vec::get_push<A>(v: Vec<A>, x: A, i: ℕ): let was := v; v.push(x); v.get(i) = if i = was.len() { Some(x) } else { was.get(i) } {
+    List::nth_append_last(v.items, x, i)
+}
 
 // `pop` gives back what was pushed last, and leaves the vector from before.
 theorem Vec::pop_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); let last := v.pop(); last = Some(x) ∧ v = was {

@@ -48,23 +48,29 @@ fn cat<R: Read, D: Files<R>>(disk: &mut D, names: List<Text>, out: &mut Text, er
 }
 
 // # On a small disk
+
 fn disk → Disk { Disk { files: [(b"roses", b"Roses are red,\n"), (b"violets", b"violets are blue.\n")] } }
 
 // `lilies` isn't there, and the others are shown.
-theorem poem: cat(disk, [b"roses", b"lilies", b"violets"], b"", b"") = (false, (disk, (b"Roses are red,\nviolets are blue.\n", b"cat: lilies: no such file\n"))) { Refl() }
+theorem poem:
+    cat(disk, [b"roses", b"lilies", b"violets"], b"", b"") = (false, (disk, (b"Roses are red,\nviolets are blue.\n", b"cat: lilies: no such file\n")))
+{
+    Refl()
+}
 
 // # What it does
+
 // What there is to say about a file: what `open` found, and what came out of it.
 fn shown<R: Read>(file: Text × Result<R, Error>) → Text {
     match file.snd {
-        Ok(file) => (Read::all(file)).fst.text,
+        Ok(file) => Read::all(file).fst.text,
         Err(_) => b"",
     }
 }
 
 fn trouble<R: Read>(file: Text × Result<R, Error>) → Option<Error> {
     match file.snd {
-        Ok(file) => (Read::all(file)).fst.trouble,
+        Ok(file) => Read::all(file).fst.trouble,
         Err(why) => Some(why),
     }
 }
@@ -88,7 +94,7 @@ fn gives<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Result<R, Error> {
     let file := disk.open(name);
     match file {
         Ok(file) => {
-            disk.close((Read::all(file)).snd);
+            disk.close(Read::all(file).snd);
         },
         Err(_) => {},
     }
@@ -105,6 +111,7 @@ theorem one_does<R: Read, D: Files<R>>(disk: D, name: Text, out, errors: Text): 
 } { by ground(one, gives, well, shown, trouble, complaint, show, complain, append_nil) }
 
 // # The loop
+
 // Reads one file: what the name gives, and the disk after it.
 fn reads<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Text × Result<R, Error> { (name, gives(&mut disk, name)) }
 
@@ -112,13 +119,14 @@ fn reads<R: Read, D: Files<R>>(disk: &mut D, name: Text) → Text × Result<R, E
 theorem cat_does<R: Read, D: Files<R>>(disk: D, names: List<Text>, out, errors: Text): {
     let shows := out;
     let says := errors;
-    let files := (names.through(disk, reads<R, D>)).fst;
+    let files := names.through(disk, reads<R, D>).fst;
     let fine := cat(&mut disk, names, &mut out, &mut errors);
-    out = shows ++ (files.map(shown)).flatten() ∧ errors = says ++ (files.map(complaint)).flatten() ∧ fine = all_bit(files, well)
+    out = shows ++ files.map(shown).flatten() ∧ errors = says ++ files.map(complaint).flatten() ∧ fine = all_bit(files, well)
 } {
     rw(cat);
     apply Loop::reads(cat::loop<R, D>, λ now => now.disk, reads<R, D>, λ files now => match now {
-        (_, out_now, errors_now, fine) => out_now = out ++ (files.map(shown)).flatten() ∧ errors_now = errors ++ (files.map(complaint)).flatten() ∧ fine = all_bit(files, well)
+        (_, out_now, errors_now, fine) =>
+            out_now = out ++ files.map(shown).flatten() ∧ errors_now = errors ++ files.map(complaint).flatten() ∧ fine = all_bit(files, well),
     });
     ?start := ⟨flip(append_nil(out)), flip(append_nil(errors)), Refl()⟩;
     ?round := λ files name now so_far => match now {
@@ -126,7 +134,7 @@ theorem cat_does<R: Read, D: Files<R>>(disk: D, names: List<Text>, out, errors: 
             let ⟨shows, says, fine_is⟩ := so_far;
             rw(map_append, map_append, List::flatten_append, List::flatten_append, all_bit_append, -append_assoc(out, _, _), -append_assoc(errors, _, _), -shows, -says, -fine_is);
             by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, List::flatten, all_bit)
-        }
+        },
     };
     ?end := λ now _ all => all;
 }
@@ -135,9 +143,9 @@ theorem cat_does<R: Read, D: Files<R>>(disk: D, names: List<Text>, out, errors: 
 theorem cat_does_too<R: Read, D: Files<R>>(disk: D, names: List<Text>, out, errors: Text): {
     let shows := out;
     let says := errors;
-    let files := (names.through(disk, reads<R, D>)).fst;
+    let files := names.through(disk, reads<R, D>).fst;
     let fine := cat(&mut disk, names, &mut out, &mut errors);
-    out = shows ++ (files.map(shown)).flatten() ∧ errors = says ++ (files.map(complaint)).flatten() ∧ fine = all_bit(files, well)
+    out = shows ++ files.map(shown).flatten() ∧ errors = says ++ files.map(complaint).flatten() ∧ fine = all_bit(files, well)
 } {
     have ⟨_, all⟩ := Loop::each_keeping(cat::loop<R, D>, λ now => now.disk, reads<R, D>, names, (disk, out, errors, true), ?moves,
         Kept::and(Kept::adds(λ now => now.out, shown, ?out), Kept::and(Kept::adds(λ now => now.errors, complaint, ?errors), Kept::all(λ now => now.fine, well, Refl(), ?fine))));
@@ -149,6 +157,7 @@ theorem cat_does_too<R: Read, D: Files<R>>(disk: D, names: List<Text>, out, erro
 }
 
 // # What stays the same
+
 // If all went well, `errors` is the very same value as before, and not only a value with the same text.
 theorem one_is_quiet<R: Read, D: Files<R>>(disk: D, name: Text, out, errors: Text): {
     let was := errors;

@@ -38,42 +38,47 @@ import x86::Decode::SystemField::{ SystemField::stackPos, SystemField::x87Layout
 
 namespace X87Escape {
     // The x87 unit records the opcode of this instruction; it does not for control instructions.
-    fn x87Op(code: ℕ, conditions: List<When>, read: DecodeM(X87Numeric)) → Line { Line::op(code, conditions, { DecodeM::pure(Instr::x87(X87Instr::numeric((<- SystemField::x87Opcode), (<- read)))) }) }
+    fn x87Op(code: ℕ, conditions: List<When>, read: DecodeM(X87Numeric)) → Line {
+        Line::op(code, conditions, { DecodeM::pure(Instr::x87(X87Instr::numeric((<- SystemField::x87Opcode), (<- read)))) })
+    }
 
     fn rowD8 → List<Line> {
-        [x87Op(0xD8, [When::memory, When::digit(0)], { // FADD
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
-        }), x87Op(0xD8, [When::memory, When::digit(1)], { // FMUL
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
-        }), x87Op(0xD8, [When::memory, When::digit(2)], { // FCOM
-            DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::single, (<- DecodeM::mem)), Pop::keep))
-        }), x87Op(0xD8, [When::memory, When::digit(3)], { // FCOMP
-            DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::single, (<- DecodeM::mem)), Pop::pop))
-        }), x87Op(0xD8, [When::memory, When::digit(4)], { // FSUB
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
-        }), x87Op(0xD8, [When::memory, When::digit(5)], { // FSUBR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
-        }), x87Op(0xD8, [When::memory, When::digit(6)], { // FDIV
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
-        }), x87Op(0xD8, [When::memory, When::digit(7)], { // FDIVR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
-        }), x87Op(0xD8, [When::register, When::digit(0)], { // FADD
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xD8, [When::register, When::digit(1)], { // FMUL
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xD8, [When::register, When::digit(2)], { // FCOM
-            DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::keep))
-        }), x87Op(0xD8, [When::register, When::digit(3)], { // FCOMP
-            DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::pop))
-        }), x87Op(0xD8, [When::register, When::digit(4)], { // FSUB
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xD8, [When::register, When::digit(5)], { // FSUBR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xD8, [When::register, When::digit(6)], { // FDIV
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xD8, [When::register, When::digit(7)], { // FDIVR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::reg((<- SystemField::stackPos))))
-        })]
+        [
+            x87Op(0xD8, [When::memory, When::digit(0)], { // FADD
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
+            }),
+            x87Op(0xD8, [When::memory, When::digit(1)], { // FMUL
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
+            }), x87Op(0xD8, [When::memory, When::digit(2)], { // FCOM
+                DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::single, (<- DecodeM::mem)), Pop::keep))
+            }), x87Op(0xD8, [When::memory, When::digit(3)], { // FCOMP
+                DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::single, (<- DecodeM::mem)), Pop::pop))
+            }), x87Op(0xD8, [When::memory, When::digit(4)], { // FSUB
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
+            }), x87Op(0xD8, [When::memory, When::digit(5)], { // FSUBR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
+            }), x87Op(0xD8, [When::memory, When::digit(6)], { // FDIV
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
+            }), x87Op(0xD8, [When::memory, When::digit(7)], { // FDIVR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
+            }), x87Op(0xD8, [When::register, When::digit(0)], { // FADD
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xD8, [When::register, When::digit(1)], { // FMUL
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xD8, [When::register, When::digit(2)], { // FCOM
+                DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::keep))
+            }), x87Op(0xD8, [When::register, When::digit(3)], { // FCOMP
+                DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::pop))
+            }), x87Op(0xD8, [When::register, When::digit(4)], { // FSUB
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xD8, [When::register, When::digit(5)], { // FSUBR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xD8, [When::register, When::digit(6)], { // FDIV
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xD8, [When::register, When::digit(7)], { // FDIVR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::reg((<- SystemField::stackPos))))
+            }),
+        ]
     }
 
     // FNOP
@@ -105,56 +110,62 @@ namespace X87Escape {
     // FSIN
     // FCOS
     fn rowD9 → List<Line> {
-        [x87Op(0xD9, [When::memory, When::digit(0)], { // FLD
-            DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::short(ShortFormat::single), (<- DecodeM::mem))))
-        }), x87Op(0xD9, [When::memory, When::digit(2)], { // FST
-            DecodeM::pure(X87Numeric::fst(StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
-        }), x87Op(0xD9, [When::memory, When::digit(3)], { // FSTP
-            DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::short(ShortFormat::single), (<- DecodeM::mem))))
-        }), Line::op(0xD9, [When::memory, When::digit(4)], { // FLDENV
-            DecodeM::pure(Instr::x87(X87Instr::fldenv((<- SystemField::x87Layout), (<- DecodeM::mem))))
-        }), Line::op(0xD9, [When::memory, When::digit(5)], { // FLDCW
-            DecodeM::pure(Instr::x87(X87Instr::fldcw((<- DecodeM::mem))))
-        }), Line::op(0xD9, [When::memory, When::digit(6)], { // FNSTENV
-            DecodeM::pure(Instr::x87(X87Instr::fnstenv((<- SystemField::x87Layout), (<- DecodeM::mem))))
-        }), Line::op(0xD9, [When::memory, When::digit(7)], { // FNSTCW
-            DecodeM::pure(Instr::x87(X87Instr::fnstcw((<- DecodeM::mem))))
-        }), x87Op(0xD9, [When::register, When::digit(0)], { // FLD
-            DecodeM::pure(X87Numeric::fld(StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xD9, [When::register, When::digit(1)], { // FXCH
-            DecodeM::pure(X87Numeric::fxch((<- SystemField::stackPos)))
-        }), x87Op(0xD9, [When::modrm(0xD0)], DecodeM::pure(X87Numeric::fnop)), x87Op(0xD9, [When::register, When::digit(3)], { // FSTP
-            DecodeM::pure(X87Numeric::fstpnce((<- SystemField::stackPos)))
-        }), x87Op(0xD9, [When::modrm(0xE0)], DecodeM::pure(X87Numeric::fchs)), x87Op(0xD9, [When::modrm(0xE1)], DecodeM::pure(X87Numeric::fabs)), x87Op(0xD9, [When::modrm(0xE4)], DecodeM::pure(X87Numeric::ftst)), x87Op(0xD9, [When::modrm(0xE5)], DecodeM::pure(X87Numeric::fxam)), x87Op(0xD9, [When::modrm(0xE8)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fld1))), x87Op(0xD9, [When::modrm(0xE9)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldl2t))), x87Op(0xD9, [When::modrm(0xEA)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldl2e))), x87Op(0xD9, [When::modrm(0xEB)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldpi))), x87Op(0xD9, [When::modrm(0xEC)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldlg2))), x87Op(0xD9, [When::modrm(0xED)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldln2))), x87Op(0xD9, [When::modrm(0xEE)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldz))), x87Op(0xD9, [When::modrm(0xF0)], DecodeM::pure(X87Numeric::f2xm1)), x87Op(0xD9, [When::modrm(0xF1)], DecodeM::pure(X87Numeric::fyl2x)), x87Op(0xD9, [When::modrm(0xF2)], DecodeM::pure(X87Numeric::trigonometric(Trigonometric::fptan))), x87Op(0xD9, [When::modrm(0xF3)], DecodeM::pure(X87Numeric::fpatan)), x87Op(0xD9, [When::modrm(0xF4)], DecodeM::pure(X87Numeric::fxtract)), x87Op(0xD9, [When::modrm(0xF5)], DecodeM::pure(X87Numeric::fprem(FpremOp::fprem1))), x87Op(0xD9, [When::modrm(0xF6)], DecodeM::pure(X87Numeric::fdecstp)), x87Op(0xD9, [When::modrm(0xF7)], DecodeM::pure(X87Numeric::fincstp)), x87Op(0xD9, [When::modrm(0xF8)], DecodeM::pure(X87Numeric::fprem(FpremOp::fprem))), x87Op(0xD9, [When::modrm(0xF9)], DecodeM::pure(X87Numeric::fyl2xp1)), x87Op(0xD9, [When::modrm(0xFA)], DecodeM::pure(X87Numeric::fsqrt)), x87Op(0xD9, [When::modrm(0xFB)], DecodeM::pure(X87Numeric::trigonometric(Trigonometric::fsincos))), x87Op(0xD9, [When::modrm(0xFC)], DecodeM::pure(X87Numeric::frndint)), x87Op(0xD9, [When::modrm(0xFD)], DecodeM::pure(X87Numeric::fscale)), x87Op(0xD9, [When::modrm(0xFE)], DecodeM::pure(X87Numeric::trigonometric(Trigonometric::fsin))), x87Op(0xD9, [When::modrm(0xFF)], DecodeM::pure(X87Numeric::trigonometric(Trigonometric::fcos)))]
+        [
+            x87Op(0xD9, [When::memory, When::digit(0)], { // FLD
+                DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::short(ShortFormat::single), (<- DecodeM::mem))))
+            }),
+            x87Op(0xD9, [When::memory, When::digit(2)], { // FST
+                DecodeM::pure(X87Numeric::fst(StMem::mem(ShortFormat::single, (<- DecodeM::mem))))
+            }), x87Op(0xD9, [When::memory, When::digit(3)], { // FSTP
+                DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::short(ShortFormat::single), (<- DecodeM::mem))))
+            }), Line::op(0xD9, [When::memory, When::digit(4)], { // FLDENV
+                DecodeM::pure(Instr::x87(X87Instr::fldenv((<- SystemField::x87Layout), (<- DecodeM::mem))))
+            }), Line::op(0xD9, [When::memory, When::digit(5)], { // FLDCW
+                DecodeM::pure(Instr::x87(X87Instr::fldcw((<- DecodeM::mem))))
+            }), Line::op(0xD9, [When::memory, When::digit(6)], { // FNSTENV
+                DecodeM::pure(Instr::x87(X87Instr::fnstenv((<- SystemField::x87Layout), (<- DecodeM::mem))))
+            }), Line::op(0xD9, [When::memory, When::digit(7)], { // FNSTCW
+                DecodeM::pure(Instr::x87(X87Instr::fnstcw((<- DecodeM::mem))))
+            }), x87Op(0xD9, [When::register, When::digit(0)], { // FLD
+                DecodeM::pure(X87Numeric::fld(StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xD9, [When::register, When::digit(1)], { // FXCH
+                DecodeM::pure(X87Numeric::fxch((<- SystemField::stackPos)))
+            }), x87Op(0xD9, [When::modrm(0xD0)], DecodeM::pure(X87Numeric::fnop)), x87Op(0xD9, [When::register, When::digit(3)], { // FSTP
+                DecodeM::pure(X87Numeric::fstpnce((<- SystemField::stackPos)))
+            }), x87Op(0xD9, [When::modrm(0xE0)], DecodeM::pure(X87Numeric::fchs)), x87Op(0xD9, [When::modrm(0xE1)], DecodeM::pure(X87Numeric::fabs)), x87Op(0xD9, [When::modrm(0xE4)], DecodeM::pure(X87Numeric::ftst)), x87Op(0xD9, [When::modrm(0xE5)], DecodeM::pure(X87Numeric::fxam)), x87Op(0xD9, [When::modrm(0xE8)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fld1))), x87Op(0xD9, [When::modrm(0xE9)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldl2t))), x87Op(0xD9, [When::modrm(0xEA)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldl2e))), x87Op(0xD9, [When::modrm(0xEB)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldpi))), x87Op(0xD9, [When::modrm(0xEC)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldlg2))), x87Op(0xD9, [When::modrm(0xED)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldln2))), x87Op(0xD9, [When::modrm(0xEE)], DecodeM::pure(X87Numeric::fldConst(X87Constant::fldz))), x87Op(0xD9, [When::modrm(0xF0)], DecodeM::pure(X87Numeric::f2xm1)), x87Op(0xD9, [When::modrm(0xF1)], DecodeM::pure(X87Numeric::fyl2x)), x87Op(0xD9, [When::modrm(0xF2)], DecodeM::pure(X87Numeric::trigonometric(Trigonometric::fptan))), x87Op(0xD9, [When::modrm(0xF3)], DecodeM::pure(X87Numeric::fpatan)), x87Op(0xD9, [When::modrm(0xF4)], DecodeM::pure(X87Numeric::fxtract)), x87Op(0xD9, [When::modrm(0xF5)], DecodeM::pure(X87Numeric::fprem(FpremOp::fprem1))), x87Op(0xD9, [When::modrm(0xF6)], DecodeM::pure(X87Numeric::fdecstp)), x87Op(0xD9, [When::modrm(0xF7)], DecodeM::pure(X87Numeric::fincstp)), x87Op(0xD9, [When::modrm(0xF8)], DecodeM::pure(X87Numeric::fprem(FpremOp::fprem))), x87Op(0xD9, [When::modrm(0xF9)], DecodeM::pure(X87Numeric::fyl2xp1)), x87Op(0xD9, [When::modrm(0xFA)], DecodeM::pure(X87Numeric::fsqrt)), x87Op(0xD9, [When::modrm(0xFB)], DecodeM::pure(X87Numeric::trigonometric(Trigonometric::fsincos))), x87Op(0xD9, [When::modrm(0xFC)], DecodeM::pure(X87Numeric::frndint)), x87Op(0xD9, [When::modrm(0xFD)], DecodeM::pure(X87Numeric::fscale)), x87Op(0xD9, [When::modrm(0xFE)], DecodeM::pure(X87Numeric::trigonometric(Trigonometric::fsin))), x87Op(0xD9, [When::modrm(0xFF)], DecodeM::pure(X87Numeric::trigonometric(Trigonometric::fcos))),
+        ]
     }
 
     // FUCOMPP
     fn rowDA → List<Line> {
-        [x87Op(0xDA, [When::memory, When::digit(0)], { // FIADD
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
-        }), x87Op(0xDA, [When::memory, When::digit(1)], { // FIMUL
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
-        }), x87Op(0xDA, [When::memory, When::digit(2)], { // FICOM
-            DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::int32, (<- DecodeM::mem)), Pop::keep))
-        }), x87Op(0xDA, [When::memory, When::digit(3)], { // FICOMP
-            DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::int32, (<- DecodeM::mem)), Pop::pop))
-        }), x87Op(0xDA, [When::memory, When::digit(4)], { // FISUB
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
-        }), x87Op(0xDA, [When::memory, When::digit(5)], { // FISUBR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
-        }), x87Op(0xDA, [When::memory, When::digit(6)], { // FIDIV
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
-        }), x87Op(0xDA, [When::memory, When::digit(7)], { // FIDIVR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
-        }), x87Op(0xDA, [When::register, When::digit(0), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVB
-            DecodeM::pure(X87Numeric::fcmov(X87Cond::below, (<- SystemField::stackPos)))
-        }), x87Op(0xDA, [When::register, When::digit(1), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVE
-            DecodeM::pure(X87Numeric::fcmov(X87Cond::equal, (<- SystemField::stackPos)))
-        }), x87Op(0xDA, [When::register, When::digit(2), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVBE
-            DecodeM::pure(X87Numeric::fcmov(X87Cond::belowOrEqual, (<- SystemField::stackPos)))
-        }), x87Op(0xDA, [When::register, When::digit(3), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVU
-            DecodeM::pure(X87Numeric::fcmov(X87Cond::unordered, (<- SystemField::stackPos)))
-        }), x87Op(0xDA, [When::modrm(0xE9)], DecodeM::pure(X87Numeric::fcompp(CompareKind::quiet)))]
+        [
+            x87Op(0xDA, [When::memory, When::digit(0)], { // FIADD
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
+            }),
+            x87Op(0xDA, [When::memory, When::digit(1)], { // FIMUL
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
+            }), x87Op(0xDA, [When::memory, When::digit(2)], { // FICOM
+                DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::int32, (<- DecodeM::mem)), Pop::keep))
+            }), x87Op(0xDA, [When::memory, When::digit(3)], { // FICOMP
+                DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::int32, (<- DecodeM::mem)), Pop::pop))
+            }), x87Op(0xDA, [When::memory, When::digit(4)], { // FISUB
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
+            }), x87Op(0xDA, [When::memory, When::digit(5)], { // FISUBR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
+            }), x87Op(0xDA, [When::memory, When::digit(6)], { // FIDIV
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
+            }), x87Op(0xDA, [When::memory, When::digit(7)], { // FIDIVR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
+            }), x87Op(0xDA, [When::register, When::digit(0), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVB
+                DecodeM::pure(X87Numeric::fcmov(X87Cond::below, (<- SystemField::stackPos)))
+            }), x87Op(0xDA, [When::register, When::digit(1), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVE
+                DecodeM::pure(X87Numeric::fcmov(X87Cond::equal, (<- SystemField::stackPos)))
+            }), x87Op(0xDA, [When::register, When::digit(2), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVBE
+                DecodeM::pure(X87Numeric::fcmov(X87Cond::belowOrEqual, (<- SystemField::stackPos)))
+            }), x87Op(0xDA, [When::register, When::digit(3), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVU
+                DecodeM::pure(X87Numeric::fcmov(X87Cond::unordered, (<- SystemField::stackPos)))
+            }), x87Op(0xDA, [When::modrm(0xE9)], DecodeM::pure(X87Numeric::fcompp(CompareKind::quiet))),
+        ]
     }
 
     // FENI
@@ -163,165 +174,180 @@ namespace X87Escape {
     // FNINIT
     // FSETPM
     fn rowDB → List<Line> {
-        [x87Op(0xDB, [When::memory, When::digit(0)], { // FILD
-            DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::short(ShortFormat::int32), (<- DecodeM::mem))))
-        }), x87Op(0xDB, [When::memory, When::digit(1), When::has(Feature::sse3)], { // FISTTP
-            DecodeM::pure(X87Numeric::fisttp(Size16Up::b32, (<- DecodeM::mem)))
-        }), x87Op(0xDB, [When::memory, When::digit(2)], { // FIST
-            DecodeM::pure(X87Numeric::fst(StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
-        }), x87Op(0xDB, [When::memory, When::digit(3)], { // FISTP
-            DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::short(ShortFormat::int32), (<- DecodeM::mem))))
-        }), x87Op(0xDB, [When::memory, When::digit(5)], { // FLD
-            DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::extended, (<- DecodeM::mem))))
-        }), x87Op(0xDB, [When::memory, When::digit(7)], { // FSTP
-            DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::extended, (<- DecodeM::mem))))
-        }), x87Op(0xDB, [When::register, When::digit(0), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVNB
-            DecodeM::pure(X87Numeric::fcmov(X87Cond::notBelow, (<- SystemField::stackPos)))
-        }), x87Op(0xDB, [When::register, When::digit(1), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVNE
-            DecodeM::pure(X87Numeric::fcmov(X87Cond::notEqual, (<- SystemField::stackPos)))
-        }), x87Op(0xDB, [When::register, When::digit(2), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVNBE
-            DecodeM::pure(X87Numeric::fcmov(X87Cond::notBelowOrEqual, (<- SystemField::stackPos)))
-        }), x87Op(0xDB, [When::register, When::digit(3), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVNU
-            DecodeM::pure(X87Numeric::fcmov(X87Cond::notUnordered, (<- SystemField::stackPos)))
-        }), Line::op(0xDB, [When::modrm(0xE0)], DecodeM::pure(Instr::x87(X87Instr::feni))), Line::op(0xDB, [When::modrm(0xE1)], DecodeM::pure(Instr::x87(X87Instr::fdisi))), Line::op(0xDB, [When::modrm(0xE2)], DecodeM::pure(Instr::x87(X87Instr::fnclex))), Line::op(0xDB, [When::modrm(0xE3)], DecodeM::pure(Instr::x87(X87Instr::fninit))), Line::op(0xDB, [When::modrm(0xE4)], DecodeM::pure(Instr::x87(X87Instr::fsetpm))), x87Op(0xDB, [When::register, When::digit(5), When::has(Feature::cmov), When::has(Feature::fpu)], { // FUCOMI
-            DecodeM::pure(X87Numeric::fcomi(CompareKind::quiet, (<- SystemField::stackPos), Pop::keep))
-        }), x87Op(0xDB, [When::register, When::digit(6), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCOMI
-            DecodeM::pure(X87Numeric::fcomi(CompareKind::signaling, (<- SystemField::stackPos), Pop::keep))
-        })]
+        [
+            x87Op(0xDB, [When::memory, When::digit(0)], { // FILD
+                DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::short(ShortFormat::int32), (<- DecodeM::mem))))
+            }),
+            x87Op(0xDB, [When::memory, When::digit(1), When::has(Feature::sse3)], { // FISTTP
+                DecodeM::pure(X87Numeric::fisttp(Size16Up::b32, (<- DecodeM::mem)))
+            }), x87Op(0xDB, [When::memory, When::digit(2)], { // FIST
+                DecodeM::pure(X87Numeric::fst(StMem::mem(ShortFormat::int32, (<- DecodeM::mem))))
+            }), x87Op(0xDB, [When::memory, When::digit(3)], { // FISTP
+                DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::short(ShortFormat::int32), (<- DecodeM::mem))))
+            }), x87Op(0xDB, [When::memory, When::digit(5)], { // FLD
+                DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::extended, (<- DecodeM::mem))))
+            }), x87Op(0xDB, [When::memory, When::digit(7)], { // FSTP
+                DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::extended, (<- DecodeM::mem))))
+            }), x87Op(0xDB, [When::register, When::digit(0), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVNB
+                DecodeM::pure(X87Numeric::fcmov(X87Cond::notBelow, (<- SystemField::stackPos)))
+            }), x87Op(0xDB, [When::register, When::digit(1), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVNE
+                DecodeM::pure(X87Numeric::fcmov(X87Cond::notEqual, (<- SystemField::stackPos)))
+            }), x87Op(0xDB, [When::register, When::digit(2), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVNBE
+                DecodeM::pure(X87Numeric::fcmov(X87Cond::notBelowOrEqual, (<- SystemField::stackPos)))
+            }), x87Op(0xDB, [When::register, When::digit(3), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCMOVNU
+                DecodeM::pure(X87Numeric::fcmov(X87Cond::notUnordered, (<- SystemField::stackPos)))
+            }), Line::op(0xDB, [When::modrm(0xE0)], DecodeM::pure(Instr::x87(X87Instr::feni))), Line::op(0xDB, [When::modrm(0xE1)], DecodeM::pure(Instr::x87(X87Instr::fdisi))), Line::op(0xDB, [When::modrm(0xE2)], DecodeM::pure(Instr::x87(X87Instr::fnclex))), Line::op(0xDB, [When::modrm(0xE3)], DecodeM::pure(Instr::x87(X87Instr::fninit))), Line::op(0xDB, [When::modrm(0xE4)], DecodeM::pure(Instr::x87(X87Instr::fsetpm))), x87Op(0xDB, [When::register, When::digit(5), When::has(Feature::cmov), When::has(Feature::fpu)], { // FUCOMI
+                DecodeM::pure(X87Numeric::fcomi(CompareKind::quiet, (<- SystemField::stackPos), Pop::keep))
+            }), x87Op(0xDB, [When::register, When::digit(6), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCOMI
+                DecodeM::pure(X87Numeric::fcomi(CompareKind::signaling, (<- SystemField::stackPos), Pop::keep))
+            }),
+        ]
     }
 
     fn rowDC → List<Line> {
-        [x87Op(0xDC, [When::memory, When::digit(0)], { // FADD
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
-        }), x87Op(0xDC, [When::memory, When::digit(1)], { // FMUL
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
-        }), x87Op(0xDC, [When::memory, When::digit(2)], { // FCOM
-            DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::double, (<- DecodeM::mem)), Pop::keep))
-        }), x87Op(0xDC, [When::memory, When::digit(3)], { // FCOMP
-            DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::double, (<- DecodeM::mem)), Pop::pop))
-        }), x87Op(0xDC, [When::memory, When::digit(4)], { // FSUB
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
-        }), x87Op(0xDC, [When::memory, When::digit(5)], { // FSUBR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
-        }), x87Op(0xDC, [When::memory, When::digit(6)], { // FDIV
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
-        }), x87Op(0xDC, [When::memory, When::digit(7)], { // FDIVR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
-        }), x87Op(0xDC, [When::register, When::digit(0)], { // FADD
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fadd, (<- SystemField::stackPos), Pop::keep))
-        }), x87Op(0xDC, [When::register, When::digit(1)], { // FMUL
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fmul, (<- SystemField::stackPos), Pop::keep))
-        }), x87Op(0xDC, [When::register, When::digit(2)], { // FCOM
-            DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::keep))
-        }), x87Op(0xDC, [When::register, When::digit(3)], { // FCOMP
-            DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::pop))
-        }), x87Op(0xDC, [When::register, When::digit(4)], { // FSUBR
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fsubr, (<- SystemField::stackPos), Pop::keep))
-        }), x87Op(0xDC, [When::register, When::digit(5)], { // FSUB
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fsub, (<- SystemField::stackPos), Pop::keep))
-        }), x87Op(0xDC, [When::register, When::digit(6)], { // FDIVR
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fdivr, (<- SystemField::stackPos), Pop::keep))
-        }), x87Op(0xDC, [When::register, When::digit(7)], { // FDIV
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fdiv, (<- SystemField::stackPos), Pop::keep))
-        })]
+        [
+            x87Op(0xDC, [When::memory, When::digit(0)], { // FADD
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
+            }),
+            x87Op(0xDC, [When::memory, When::digit(1)], { // FMUL
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
+            }), x87Op(0xDC, [When::memory, When::digit(2)], { // FCOM
+                DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::double, (<- DecodeM::mem)), Pop::keep))
+            }), x87Op(0xDC, [When::memory, When::digit(3)], { // FCOMP
+                DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::double, (<- DecodeM::mem)), Pop::pop))
+            }), x87Op(0xDC, [When::memory, When::digit(4)], { // FSUB
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
+            }), x87Op(0xDC, [When::memory, When::digit(5)], { // FSUBR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
+            }), x87Op(0xDC, [When::memory, When::digit(6)], { // FDIV
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
+            }), x87Op(0xDC, [When::memory, When::digit(7)], { // FDIVR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
+            }), x87Op(0xDC, [When::register, When::digit(0)], { // FADD
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fadd, (<- SystemField::stackPos), Pop::keep))
+            }), x87Op(0xDC, [When::register, When::digit(1)], { // FMUL
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fmul, (<- SystemField::stackPos), Pop::keep))
+            }), x87Op(0xDC, [When::register, When::digit(2)], { // FCOM
+                DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::keep))
+            }), x87Op(0xDC, [When::register, When::digit(3)], { // FCOMP
+                DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::pop))
+            }), x87Op(0xDC, [When::register, When::digit(4)], { // FSUBR
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fsubr, (<- SystemField::stackPos), Pop::keep))
+            }), x87Op(0xDC, [When::register, When::digit(5)], { // FSUB
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fsub, (<- SystemField::stackPos), Pop::keep))
+            }), x87Op(0xDC, [When::register, When::digit(6)], { // FDIVR
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fdivr, (<- SystemField::stackPos), Pop::keep))
+            }), x87Op(0xDC, [When::register, When::digit(7)], { // FDIV
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fdiv, (<- SystemField::stackPos), Pop::keep))
+            }),
+        ]
     }
 
     fn rowDD → List<Line> {
-        [x87Op(0xDD, [When::memory, When::digit(0)], { // FLD
-            DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::short(ShortFormat::double), (<- DecodeM::mem))))
-        }), x87Op(0xDD, [When::memory, When::digit(1), When::has(Feature::sse3)], { // FISTTP
-            DecodeM::pure(X87Numeric::fisttp(Size16Up::b64, (<- DecodeM::mem)))
-        }), x87Op(0xDD, [When::memory, When::digit(2)], { // FST
-            DecodeM::pure(X87Numeric::fst(StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
-        }), x87Op(0xDD, [When::memory, When::digit(3)], { // FSTP
-            DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::short(ShortFormat::double), (<- DecodeM::mem))))
-        }), Line::op(0xDD, [When::memory, When::digit(4)], { // FRSTOR
-            DecodeM::pure(Instr::x87(X87Instr::frstor((<- SystemField::x87Layout), (<- DecodeM::mem))))
-        }), Line::op(0xDD, [When::memory, When::digit(6)], { // FNSAVE
-            DecodeM::pure(Instr::x87(X87Instr::fnsave((<- SystemField::x87Layout), (<- DecodeM::mem))))
-        }), Line::op(0xDD, [When::memory, When::digit(7)], { // FNSTSW
-            DecodeM::pure(Instr::x87(X87Instr::fnstsw(Some((<- DecodeM::mem)))))
-        }), x87Op(0xDD, [When::register, When::digit(0)], { // FFREE
-            DecodeM::pure(X87Numeric::ffree((<- SystemField::stackPos), Pop::keep))
-        }), x87Op(0xDD, [When::register, When::digit(1)], { // FXCH
-            DecodeM::pure(X87Numeric::fxch((<- SystemField::stackPos)))
-        }), x87Op(0xDD, [When::register, When::digit(2)], { // FST
-            DecodeM::pure(X87Numeric::fst(StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xDD, [When::register, When::digit(3)], { // FSTP
-            DecodeM::pure(X87Numeric::fstp(StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xDD, [When::register, When::digit(4)], { // FUCOM
-            DecodeM::pure(X87Numeric::fucom((<- SystemField::stackPos), Pop::keep))
-        }), x87Op(0xDD, [When::register, When::digit(5)], { // FUCOMP
-            DecodeM::pure(X87Numeric::fucom((<- SystemField::stackPos), Pop::pop))
-        })]
+        [
+            x87Op(0xDD, [When::memory, When::digit(0)], { // FLD
+                DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::short(ShortFormat::double), (<- DecodeM::mem))))
+            }),
+            x87Op(0xDD, [When::memory, When::digit(1), When::has(Feature::sse3)], { // FISTTP
+                DecodeM::pure(X87Numeric::fisttp(Size16Up::b64, (<- DecodeM::mem)))
+            }), x87Op(0xDD, [When::memory, When::digit(2)], { // FST
+                DecodeM::pure(X87Numeric::fst(StMem::mem(ShortFormat::double, (<- DecodeM::mem))))
+            }), x87Op(0xDD, [When::memory, When::digit(3)], { // FSTP
+                DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::short(ShortFormat::double), (<- DecodeM::mem))))
+            }), Line::op(0xDD, [When::memory, When::digit(4)], { // FRSTOR
+                DecodeM::pure(Instr::x87(X87Instr::frstor((<- SystemField::x87Layout), (<- DecodeM::mem))))
+            }), Line::op(0xDD, [When::memory, When::digit(6)], { // FNSAVE
+                DecodeM::pure(Instr::x87(X87Instr::fnsave((<- SystemField::x87Layout), (<- DecodeM::mem))))
+            }), Line::op(0xDD, [When::memory, When::digit(7)], { // FNSTSW
+                DecodeM::pure(Instr::x87(X87Instr::fnstsw(Some((<- DecodeM::mem)))))
+            }), x87Op(0xDD, [When::register, When::digit(0)], { // FFREE
+                DecodeM::pure(X87Numeric::ffree((<- SystemField::stackPos), Pop::keep))
+            }), x87Op(0xDD, [When::register, When::digit(1)], { // FXCH
+                DecodeM::pure(X87Numeric::fxch((<- SystemField::stackPos)))
+            }), x87Op(0xDD, [When::register, When::digit(2)], { // FST
+                DecodeM::pure(X87Numeric::fst(StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xDD, [When::register, When::digit(3)], { // FSTP
+                DecodeM::pure(X87Numeric::fstp(StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xDD, [When::register, When::digit(4)], { // FUCOM
+                DecodeM::pure(X87Numeric::fucom((<- SystemField::stackPos), Pop::keep))
+            }), x87Op(0xDD, [When::register, When::digit(5)], { // FUCOMP
+                DecodeM::pure(X87Numeric::fucom((<- SystemField::stackPos), Pop::pop))
+            }),
+        ]
     }
 
     // FCOMPP
     fn rowDE → List<Line> {
-        [x87Op(0xDE, [When::memory, When::digit(0)], { // FIADD
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
-        }), x87Op(0xDE, [When::memory, When::digit(1)], { // FIMUL
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
-        }), x87Op(0xDE, [When::memory, When::digit(2)], { // FICOM
-            DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::int16, (<- DecodeM::mem)), Pop::keep))
-        }), x87Op(0xDE, [When::memory, When::digit(3)], { // FICOMP
-            DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::int16, (<- DecodeM::mem)), Pop::pop))
-        }), x87Op(0xDE, [When::memory, When::digit(4)], { // FISUB
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
-        }), x87Op(0xDE, [When::memory, When::digit(5)], { // FISUBR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
-        }), x87Op(0xDE, [When::memory, When::digit(6)], { // FIDIV
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
-        }), x87Op(0xDE, [When::memory, When::digit(7)], { // FIDIVR
-            DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
-        }), x87Op(0xDE, [When::register, When::digit(0)], { // FADDP
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fadd, (<- SystemField::stackPos), Pop::pop))
-        }), x87Op(0xDE, [When::register, When::digit(1)], { // FMULP
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fmul, (<- SystemField::stackPos), Pop::pop))
-        }), x87Op(0xDE, [When::register, When::digit(2)], { // FCOMP
-            DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::pop))
-        }), x87Op(0xDE, [When::modrm(0xD9)], DecodeM::pure(X87Numeric::fcompp(CompareKind::signaling))), x87Op(0xDE, [When::register, When::digit(4)], { // FSUBRP
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fsubr, (<- SystemField::stackPos), Pop::pop))
-        }), x87Op(0xDE, [When::register, When::digit(5)], { // FSUBP
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fsub, (<- SystemField::stackPos), Pop::pop))
-        }), x87Op(0xDE, [When::register, When::digit(6)], { // FDIVRP
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fdivr, (<- SystemField::stackPos), Pop::pop))
-        }), x87Op(0xDE, [When::register, When::digit(7)], { // FDIVP
-            DecodeM::pure(X87Numeric::arithSti(X87Op::fdiv, (<- SystemField::stackPos), Pop::pop))
-        })]
+        [
+            x87Op(0xDE, [When::memory, When::digit(0)], { // FIADD
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fadd, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
+            }),
+            x87Op(0xDE, [When::memory, When::digit(1)], { // FIMUL
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fmul, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
+            }), x87Op(0xDE, [When::memory, When::digit(2)], { // FICOM
+                DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::int16, (<- DecodeM::mem)), Pop::keep))
+            }), x87Op(0xDE, [When::memory, When::digit(3)], { // FICOMP
+                DecodeM::pure(X87Numeric::fcom(StMem::mem(ShortFormat::int16, (<- DecodeM::mem)), Pop::pop))
+            }), x87Op(0xDE, [When::memory, When::digit(4)], { // FISUB
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsub, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
+            }), x87Op(0xDE, [When::memory, When::digit(5)], { // FISUBR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fsubr, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
+            }), x87Op(0xDE, [When::memory, When::digit(6)], { // FIDIV
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdiv, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
+            }), x87Op(0xDE, [When::memory, When::digit(7)], { // FIDIVR
+                DecodeM::pure(X87Numeric::arithSt0(X87Op::fdivr, StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
+            }), x87Op(0xDE, [When::register, When::digit(0)], { // FADDP
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fadd, (<- SystemField::stackPos), Pop::pop))
+            }), x87Op(0xDE, [When::register, When::digit(1)], { // FMULP
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fmul, (<- SystemField::stackPos), Pop::pop))
+            }), x87Op(0xDE, [When::register, When::digit(2)], { // FCOMP
+                DecodeM::pure(X87Numeric::fcom(StMem::reg((<- SystemField::stackPos)), Pop::pop))
+            }), x87Op(0xDE, [When::modrm(0xD9)], DecodeM::pure(X87Numeric::fcompp(CompareKind::signaling))), x87Op(0xDE, [When::register, When::digit(4)], { // FSUBRP
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fsubr, (<- SystemField::stackPos), Pop::pop))
+            }), x87Op(0xDE, [When::register, When::digit(5)], { // FSUBP
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fsub, (<- SystemField::stackPos), Pop::pop))
+            }), x87Op(0xDE, [When::register, When::digit(6)], { // FDIVRP
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fdivr, (<- SystemField::stackPos), Pop::pop))
+            }), x87Op(0xDE, [When::register, When::digit(7)], { // FDIVP
+                DecodeM::pure(X87Numeric::arithSti(X87Op::fdiv, (<- SystemField::stackPos), Pop::pop))
+            }),
+        ]
     }
 
     // FNSTSW
     fn rowDF → List<Line> {
-        [x87Op(0xDF, [When::memory, When::digit(0)], { // FILD
-            DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::short(ShortFormat::int16), (<- DecodeM::mem))))
-        }), x87Op(0xDF, [When::memory, When::digit(1), When::has(Feature::sse3)], { // FISTTP
-            DecodeM::pure(X87Numeric::fisttp(Size16Up::b16, (<- DecodeM::mem)))
-        }), x87Op(0xDF, [When::memory, When::digit(2)], { // FIST
-            DecodeM::pure(X87Numeric::fst(StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
-        }), x87Op(0xDF, [When::memory, When::digit(3)], { // FISTP
-            DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::short(ShortFormat::int16), (<- DecodeM::mem))))
-        }), x87Op(0xDF, [When::memory, When::digit(4)], { // FBLD
-            DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::bcd, (<- DecodeM::mem))))
-        }), x87Op(0xDF, [When::memory, When::digit(5)], { // FILD
-            DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::int64, (<- DecodeM::mem))))
-        }), x87Op(0xDF, [When::memory, When::digit(6)], { // FBSTP
-            DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::bcd, (<- DecodeM::mem))))
-        }), x87Op(0xDF, [When::memory, When::digit(7)], { // FISTP
-            DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::int64, (<- DecodeM::mem))))
-        }), x87Op(0xDF, [When::register, When::digit(0)], { // FFREEP
-            DecodeM::pure(X87Numeric::ffree((<- SystemField::stackPos), Pop::pop))
-        }), x87Op(0xDF, [When::register, When::digit(1)], { // FXCH
-            DecodeM::pure(X87Numeric::fxch((<- SystemField::stackPos)))
-        }), x87Op(0xDF, [When::register, When::digit(2)], { // FSTP
-            DecodeM::pure(X87Numeric::fstp(StMem::reg((<- SystemField::stackPos))))
-        }), x87Op(0xDF, [When::register, When::digit(3)], { // FSTP
-            DecodeM::pure(X87Numeric::fstp(StMem::reg((<- SystemField::stackPos))))
-        }), Line::op(0xDF, [When::modrm(0xE0)], DecodeM::pure(Instr::x87(X87Instr::fnstsw(None)))), x87Op(0xDF, [When::register, When::digit(5), When::has(Feature::cmov), When::has(Feature::fpu)], { // FUCOMIP
-            DecodeM::pure(X87Numeric::fcomi(CompareKind::quiet, (<- SystemField::stackPos), Pop::pop))
-        }), x87Op(0xDF, [When::register, When::digit(6), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCOMIP
-            DecodeM::pure(X87Numeric::fcomi(CompareKind::signaling, (<- SystemField::stackPos), Pop::pop))
-        })]
+        [
+            x87Op(0xDF, [When::memory, When::digit(0)], { // FILD
+                DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::short(ShortFormat::int16), (<- DecodeM::mem))))
+            }),
+            x87Op(0xDF, [When::memory, When::digit(1), When::has(Feature::sse3)], { // FISTTP
+                DecodeM::pure(X87Numeric::fisttp(Size16Up::b16, (<- DecodeM::mem)))
+            }), x87Op(0xDF, [When::memory, When::digit(2)], { // FIST
+                DecodeM::pure(X87Numeric::fst(StMem::mem(ShortFormat::int16, (<- DecodeM::mem))))
+            }), x87Op(0xDF, [When::memory, When::digit(3)], { // FISTP
+                DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::short(ShortFormat::int16), (<- DecodeM::mem))))
+            }), x87Op(0xDF, [When::memory, When::digit(4)], { // FBLD
+                DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::bcd, (<- DecodeM::mem))))
+            }), x87Op(0xDF, [When::memory, When::digit(5)], { // FILD
+                DecodeM::pure(X87Numeric::fld(StMem::mem(X87Format::int64, (<- DecodeM::mem))))
+            }), x87Op(0xDF, [When::memory, When::digit(6)], { // FBSTP
+                DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::bcd, (<- DecodeM::mem))))
+            }), x87Op(0xDF, [When::memory, When::digit(7)], { // FISTP
+                DecodeM::pure(X87Numeric::fstp(StMem::mem(X87Format::int64, (<- DecodeM::mem))))
+            }), x87Op(0xDF, [When::register, When::digit(0)], { // FFREEP
+                DecodeM::pure(X87Numeric::ffree((<- SystemField::stackPos), Pop::pop))
+            }), x87Op(0xDF, [When::register, When::digit(1)], { // FXCH
+                DecodeM::pure(X87Numeric::fxch((<- SystemField::stackPos)))
+            }), x87Op(0xDF, [When::register, When::digit(2)], { // FSTP
+                DecodeM::pure(X87Numeric::fstp(StMem::reg((<- SystemField::stackPos))))
+            }), x87Op(0xDF, [When::register, When::digit(3)], { // FSTP
+                DecodeM::pure(X87Numeric::fstp(StMem::reg((<- SystemField::stackPos))))
+            }), Line::op(0xDF, [When::modrm(0xE0)], DecodeM::pure(Instr::x87(X87Instr::fnstsw(None)))), x87Op(0xDF, [When::register, When::digit(5), When::has(Feature::cmov), When::has(Feature::fpu)], { // FUCOMIP
+                DecodeM::pure(X87Numeric::fcomi(CompareKind::quiet, (<- SystemField::stackPos), Pop::pop))
+            }), x87Op(0xDF, [When::register, When::digit(6), When::has(Feature::cmov), When::has(Feature::fpu)], { // FCOMIP
+                DecodeM::pure(X87Numeric::fcomi(CompareKind::signaling, (<- SystemField::stackPos), Pop::pop))
+            }),
+        ]
     }
 
     fn x87EscapeLines → List<Line> { rowD8 ++ rowD9 ++ rowDA ++ rowDB ++ rowDC ++ rowDD ++ rowDE ++ rowDF }

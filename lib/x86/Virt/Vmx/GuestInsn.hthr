@@ -66,7 +66,7 @@ namespace Instr {
             int1 => true,
             uiret => true,
             xbegin => true,
-            _ => false
+            _ => false,
         }
     }
 }
@@ -75,12 +75,14 @@ namespace VmxGuest {
     // MOV DR exits before any fault.
     fn beforePrivilege(g: VmxGuest, y: Privileged) → Sem(Unit) {
         match y {
-            movToDr(dr, src) => Sem::when(g.vmcs.has(VmxControl::movDrExiting), VmxGuest::exitWith(VmxExit::debugReg, ExitReport::move(dr.toNat(), 0, src))),
-            movFromDr(dst, dr) => Sem::when(g.vmcs.has(VmxControl::movDrExiting), VmxGuest::exitWith(VmxExit::debugReg, ExitReport::move(dr.toNat(), 1, dst))),
+            movToDr(dr, src) =>
+                Sem::when(g.vmcs.has(VmxControl::movDrExiting), VmxGuest::exitWith(VmxExit::debugReg, ExitReport::move(dr.toNat(), 0, src))),
+            movFromDr(dst, dr) =>
+                Sem::when(g.vmcs.has(VmxControl::movDrExiting), VmxGuest::exitWith(VmxExit::debugReg, ExitReport::move(dr.toNat(), 1, dst))),
             invpcid(_, _) => g.needing(VmxControl::enableInvpcid, Sem::pure(())),
             rdmsrlist => g.needing(VmxControl::enableMsrLists, Sem::pure(())),
             wrmsrlist => g.needing(VmxControl::enableMsrLists, Sem::pure(())),
-            _ => Sem::pure(())
+            _ => Sem::pure(()),
         }
     }
 
@@ -92,18 +94,25 @@ namespace VmxGuest {
 
     fn access(g: VmxGuest, y: Privileged) → SystemAccess {
         match y {
-            movToCr(cr, src) => SystemAccess::direct with { writeCr = g.writeCr(ExitReport::move(cr.number(), 0, src)) },
-            movFromCr(dst, cr) => SystemAccess::direct with { readCr = g.readCr(ExitReport::move(cr.number(), 1, dst)) },
-            lmsw(src) => SystemAccess::direct with { changeCr0 = λ f v => g.changeCr0(VmxGuest::lmswReport(v, src), f) },
-            clts => SystemAccess::direct with { changeCr0 = λ f _ => g.changeCr0(Sem::pure(ExitReport::value(bv(0x20, 64))), f) },
+            movToCr(cr, src) =>
+                SystemAccess::direct with { writeCr = g.writeCr(ExitReport::move(cr.number(), 0, src)) },
+            movFromCr(dst, cr) =>
+                SystemAccess::direct with { readCr = g.readCr(ExitReport::move(cr.number(), 1, dst)) },
+            lmsw(src) =>
+                SystemAccess::direct with { changeCr0 = λ f v => g.changeCr0(VmxGuest::lmswReport(v, src), f) },
+            clts =>
+                SystemAccess::direct with { changeCr0 = λ f _ => g.changeCr0(Sem::pure(ExitReport::value(bv(0x20, 64))), f) },
             rdmsr => SystemAccess::direct with { readMsr = g.readOrExit(VmxExit::rdmsr, ExitReport::nothing) },
             wrmsr => SystemAccess::direct with { writeMsr = g.writeOrExit(VmxExit::wrmsr, ExitReport::nothing) },
-            wrmsrns => SystemAccess::direct with { writeMsr = g.writeOrExit(VmxExit::wrmsr, ExitReport::value(bv(1, 64))) },
-            rdmsrImm(dst, n) => SystemAccess::direct with { readMsr = g.readOrExit(VmxExit::rdmsrImm, VmxGuest::namedMsr(n, dst)) },
-            wrmsrnsImm(n, src) => SystemAccess::direct with { writeMsr = g.writeOrExit(VmxExit::wrmsrnsImm, VmxGuest::namedMsr(n, src)) },
+            wrmsrns =>
+                SystemAccess::direct with { writeMsr = g.writeOrExit(VmxExit::wrmsr, ExitReport::value(bv(1, 64))) },
+            rdmsrImm(dst, n) =>
+                SystemAccess::direct with { readMsr = g.readOrExit(VmxExit::rdmsrImm, VmxGuest::namedMsr(n, dst)) },
+            wrmsrnsImm(n, src) =>
+                SystemAccess::direct with { writeMsr = g.writeOrExit(VmxExit::wrmsrnsImm, VmxGuest::namedMsr(n, src)) },
             rdmsrlist => SystemAccess::direct with { readMsr = g.readListed() },
             wrmsrlist => SystemAccess::direct with { writeMsr = g.writeListed() },
-            _ => SystemAccess::direct
+            _ => SystemAccess::direct,
         }
     }
 
@@ -114,7 +123,8 @@ namespace VmxGuest {
             match i {
                 erets => g.keepingNmiBlocked(run),
                 eretu => g.keepingNmiBlocked(run),
-                hlt => g.runUnless(haltOwingTraps, VmxControl::hltExiting, Sem::pure(()), VmxExit::hlt, Sem::pure(ExitReport::nothing)),
+                hlt =>
+                    g.runUnless(haltOwingTraps, VmxControl::hltExiting, Sem::pure(()), VmxExit::hlt, Sem::pure(ExitReport::nothing)),
                 rdmsrlist => {
                     <- g.requireBitmaps(VmxExit::rdmsrlist);
                     run
@@ -123,16 +133,23 @@ namespace VmxGuest {
                     <- g.requireBitmaps(VmxExit::wrmsrlist);
                     run
                 },
-                lgdt(size, a) => unlessOn(VmxControl::tableExiting, VmxExit::tableRegister, ExitReport::table(2, size, a)),
-                lidt(size, a) => unlessOn(VmxControl::tableExiting, VmxExit::tableRegister, ExitReport::table(3, size, a)),
-                lldt(x) => unlessOn(VmxControl::tableExiting, VmxExit::systemSegment, ExitReport::numbered(2, ExitReport::operand(x))),
-                ltr(x) => unlessOn(VmxControl::tableExiting, VmxExit::systemSegment, ExitReport::numbered(3, ExitReport::operand(x))),
+                lgdt(size, a) =>
+                    unlessOn(VmxControl::tableExiting, VmxExit::tableRegister, ExitReport::table(2, size, a)),
+                lidt(size, a) =>
+                    unlessOn(VmxControl::tableExiting, VmxExit::tableRegister, ExitReport::table(3, size, a)),
+                lldt(x) =>
+                    unlessOn(VmxControl::tableExiting, VmxExit::systemSegment, ExitReport::numbered(2, ExitReport::operand(x))),
+                ltr(x) =>
+                    unlessOn(VmxControl::tableExiting, VmxExit::systemSegment, ExitReport::numbered(3, ExitReport::operand(x))),
                 invlpg(a) => unlessOn(VmxControl::invlpgExiting, VmxExit::invlpg, ExitReport::page(a)),
-                invpcid(kind, a) => unlessOn(VmxControl::invlpgExiting, VmxExit::invpcid, ExitReport::second(kind, ExitReport::memory(a))),
+                invpcid(kind, a) =>
+                    unlessOn(VmxControl::invlpgExiting, VmxExit::invpcid, ExitReport::second(kind, ExitReport::memory(a))),
                 invd => VmxGuest::exitWith(VmxExit::invd, ExitReport::nothing),
                 wbinvd => unlessOn(VmxControl::wbinvdExiting, VmxExit::wbinvd, Sem::pure(ExitReport::nothing)),
-                wbnoinvd => unlessOn(VmxControl::wbinvdExiting, VmxExit::wbinvd, Sem::pure(ExitReport::value(bv(1, 64)))),
-                repneWbinvd => unlessOn(VmxControl::wbinvdExiting, VmxExit::wbinvd, { Sem::pure(ExitReport::value(Bits::ofBool(64, (<- Sem::shows(Choice::wbinvdHeedsRepne))))) }),
+                wbnoinvd =>
+                    unlessOn(VmxControl::wbinvdExiting, VmxExit::wbinvd, Sem::pure(ExitReport::value(bv(1, 64)))),
+                repneWbinvd =>
+                    unlessOn(VmxControl::wbinvdExiting, VmxExit::wbinvd, { Sem::pure(ExitReport::value(Bits::ofBool(64, (<- Sem::shows(Choice::wbinvdHeedsRepne))))) }),
                 sysret(_) => {
                     <- run;
                     g.mayDropNoted()
@@ -159,7 +176,7 @@ namespace VmxGuest {
                 wrmsr => run,
                 wrmsrns => run,
                 rdmsrImm(_, _) => run,
-                wrmsrnsImm(_, _) => run
+                wrmsrnsImm(_, _) => run,
             }
         }
     }
@@ -169,32 +186,42 @@ namespace VmxGuest {
         {
             let stored := unlessOn(VmxControl::tableExiting);
             {
-                let counted: ℕ → Sem(Unit) := λ code => Virt::withTsc(g.tsc(), unlessOn(VmxControl::rdtscExiting, Fault::requireTsc, code, Sem::pure(ExitReport::nothing)));
+                let counted: ℕ → Sem(Unit) :=
+                    λ code => Virt::withTsc(g.tsc(), unlessOn(VmxControl::rdtscExiting, Fault::requireTsc, code, Sem::pure(ExitReport::nothing)));
                 {
-                    let drawn: Size16Up → Gpr → Sem(ExitReport) := λ size dst => Sem::pure(ExitReport::nothing.adding([(InfoField::operandSize, OperandInfo::sizeNumber(size)), ..OperandInfo::register(InfoField::reg1, dst)]));
+                    let drawn: Size16Up → Gpr → Sem(ExitReport) :=
+                        λ size dst => Sem::pure(ExitReport::nothing.adding([(InfoField::operandSize, OperandInfo::sizeNumber(size)), ..OperandInfo::register(InfoField::reg1, dst)]));
                     match i {
-                        cpuid => VmxGuest::exitAfter(Virt::checksOf(Instr::system(i)), VmxExit::cpuid, Sem::pure(ExitReport::nothing)),
+                        cpuid =>
+                            VmxGuest::exitAfter(Virt::checksOf(Instr::system(i)), VmxExit::cpuid, Sem::pure(ExitReport::nothing)),
                         rdtsc => counted(VmxExit::rdtsc),
                         rdtscp => g.needing(VmxControl::enableRdtscp, counted(VmxExit::rdtscp)),
                         rdpid(_) => g.needing(VmxControl::enableRdtscp, i.run()),
-                        random(rdrand, size, dst) => unlessOn(VmxControl::rdrandExiting, Sem::pure(()), VmxExit::rdrand, drawn(size, dst)),
-                        random(rdseed, size, dst) => unlessOn(VmxControl::rdseedExiting, Sem::pure(()), VmxExit::rdseed, drawn(size, dst)),
+                        random(rdrand, size, dst) =>
+                            unlessOn(VmxControl::rdrandExiting, Sem::pure(()), VmxExit::rdrand, drawn(size, dst)),
+                        random(rdseed, size, dst) =>
+                            unlessOn(VmxControl::rdseedExiting, Sem::pure(()), VmxExit::rdseed, drawn(size, dst)),
                         smsw(dst) => {
                             <- SystemInstr::requireSmsw;
                             RegMem16::write(g.seen(ControlReg::cr0, (<- Sem::regs).cr0.toBits()), dst)
                         },
-                        sgdt(size, a) => stored(SystemInstr::checkUmip, VmxExit::tableRegister, ExitReport::table(0, size, a)),
-                        sidt(size, a) => stored(SystemInstr::checkUmip, VmxExit::tableRegister, ExitReport::table(1, size, a)),
-                        sldt(x) => stored(SystemInstr::selectorVisible, VmxExit::systemSegment, ExitReport::numbered(0, ExitReport::wordDest(x))),
-                        str(x) => stored(SystemInstr::selectorVisible, VmxExit::systemSegment, ExitReport::numbered(1, ExitReport::wordDest(x))),
-                        rdpmc => unlessOn(VmxControl::rdpmcExiting, SystemInstr::requirePmc, VmxExit::rdpmc, Sem::pure(ExitReport::nothing)),
+                        sgdt(size, a) =>
+                            stored(SystemInstr::checkUmip, VmxExit::tableRegister, ExitReport::table(0, size, a)),
+                        sidt(size, a) =>
+                            stored(SystemInstr::checkUmip, VmxExit::tableRegister, ExitReport::table(1, size, a)),
+                        sldt(x) =>
+                            stored(SystemInstr::selectorVisible, VmxExit::systemSegment, ExitReport::numbered(0, ExitReport::wordDest(x))),
+                        str(x) =>
+                            stored(SystemInstr::selectorVisible, VmxExit::systemSegment, ExitReport::numbered(1, ExitReport::wordDest(x))),
+                        rdpmc =>
+                            unlessOn(VmxControl::rdpmcExiting, SystemInstr::requirePmc, VmxExit::rdpmc, Sem::pure(ExitReport::nothing)),
                         urdmsr(dst, index) => g.readUserMsr(dst, index),
                         uwrmsr(index, src) => g.writeUserMsr(index, src),
                         rdpkru => i.run(),
                         wrpkru => i.run(),
                         rdpru => i.run(),
                         ptwrite(_, _) => i.run(),
-                        rsm => i.run()
+                        rsm => i.run(),
                     }
                 }
             }
@@ -232,7 +259,7 @@ namespace VmxGuest {
             jmpFar(_, _) => i.run(),
             callFar(_, _) => i.run(),
             retFar(_, _) => i.run(),
-            bound(_, _, _) => i.run()
+            bound(_, _, _) => i.run(),
         }
     }
 
@@ -265,29 +292,33 @@ namespace VmxGuest {
             }),
             enclv => Fault::ud,
             seamops => Fault::ud,
-            seamret => Fault::ud
+            seamret => Fault::ud,
         }
     }
 
     fn runWait(g: VmxGuest, i: WaitInstr) → Sem(Unit) {
         let unlessOn := g.runUnless(i.run());
         {
-            let timed: ℕ → Gpr → Sem(Unit) := λ code control => g.needing(VmxControl::enableUserWait, unlessOn(VmxControl::rdtscExiting, Fault::requireTsc, code, Sem::pure(ExitReport::nothing.adding(OperandInfo::register(InfoField::reg1, control)))));
+            let timed: ℕ → Gpr → Sem(Unit) :=
+                λ code control => g.needing(VmxControl::enableUserWait, unlessOn(VmxControl::rdtscExiting, Fault::requireTsc, code, Sem::pure(ExitReport::nothing.adding(OperandInfo::register(InfoField::reg1, control)))));
             match i {
-                monitor(_, _) => unlessOn(VmxControl::monitorExiting, WaitInstr::requireMonitor, VmxExit::monitor, Sem::pure(ExitReport::nothing)),
-                mwait => g.runUnless(g.execMwait(), VmxControl::mwaitExiting, WaitInstr::requireMonitor, VmxExit::mwait, VmxGuest::armed),
+                monitor(_, _) =>
+                    unlessOn(VmxControl::monitorExiting, WaitInstr::requireMonitor, VmxExit::monitor, Sem::pure(ExitReport::nothing)),
+                mwait =>
+                    g.runUnless(g.execMwait(), VmxControl::mwaitExiting, WaitInstr::requireMonitor, VmxExit::mwait, VmxGuest::armed),
                 umonitor(_, _, _) => g.needing(VmxControl::enableUserWait, i.run()),
                 tpause(control) => timed(VmxExit::tpause, control),
                 umwait(control) => timed(VmxExit::umwait, control),
                 monitorx(_, _) => i.run(),
-                mwaitx => i.run()
+                mwaitx => i.run(),
             }
         }
     }
 
     fn runConfidential(g: VmxGuest, i: Confidential) → Sem(Unit) {
         match i {
-            keyLocker(loadiwkey(first, second)) => g.runUnless(i.run(), VmxControl::loadiwkeyExiting, VmxGuest::requireLoadiwkey, VmxExit::loadiwkey, Sem::pure(ExitReport::nothing.adding([(InfoField::reg1, first.toNat()), (InfoField::reg2, second.toNat())]))),
+            keyLocker(loadiwkey(first, second)) =>
+                g.runUnless(i.run(), VmxControl::loadiwkeyExiting, VmxGuest::requireLoadiwkey, VmxExit::loadiwkey, Sem::pure(ExitReport::nothing.adding([(InfoField::reg1, first.toNat()), (InfoField::reg2, second.toNat())]))),
             encls => {
                 <- Fault::udIn8086Mode;
                 <- Confidential::udUnlessCpl0;
@@ -305,7 +336,7 @@ namespace VmxGuest {
             enclu => i.run(),
             snp(_) => i.run(),
             pvalidate(_, _) => i.run(),
-            keyLocker(_) => i.run()
+            keyLocker(_) => i.run(),
         }
     }
 
@@ -329,7 +360,7 @@ namespace VmxGuest {
             fxrstor(_, _) => Sem::pure(()),
             xsave(_, _, _) => Sem::pure(()),
             xrstor(_, _, _) => Sem::pure(()),
-            xgetbv => Sem::pure(())
+            xgetbv => Sem::pure(()),
         }
     }
 
@@ -360,7 +391,7 @@ namespace VmxGuest {
                 <- Fault::udIf(! (<- Sem::regs).cr4.uintr);
                 UintrInstr::execSenduipi(if g.vmcs.has(VmxControl::tprShadow) { g.notifyVirtually() } else { Upid::notify }, (<- Registers::gpr(index)))
             },
-            _ => i.dispatch()
+            _ => i.dispatch(),
         }
     }
 
@@ -393,7 +424,7 @@ namespace VmxGuest {
             arithmetic(_) => g.throughApic(VmxGuest::Operation::basic, g.altered(i)),
             shift(_) => g.throughApic(VmxGuest::Operation::basic, g.altered(i)),
             bitOps(_) => g.throughApic(VmxGuest::Operation::basic, g.altered(i)),
-            _ => g.throughApic(VmxGuest::Operation::numeric, g.altered(i))
+            _ => g.throughApic(VmxGuest::Operation::numeric, g.altered(i)),
         }
     }
 

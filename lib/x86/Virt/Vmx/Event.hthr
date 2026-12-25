@@ -57,7 +57,9 @@ import x86::Std::List::{ List::filter };
 namespace VmxGuest {
     // An instruction that enters or leaves the kernel may drop `noted`, or only its breakpoint hits.
     // FRED drops pending traps.
-    fn mayDropNoted(g: VmxGuest) → Sem(Unit) { if (<- Sem::regs).cr4.fred { (g with { noted = bv(0, 64), breakTrap = false }).persistGuest() } else { Sem::when(bne(g.noted, bv(0, 64)), Sem::maybe({ (g with { noted = (<- Sem::anyOf(bv(0, 64), [g.noted & (PendingDebug::hits.complement())])) }).persistGuest() })) } }
+    fn mayDropNoted(g: VmxGuest) → Sem(Unit) {
+        if (<- Sem::regs).cr4.fred { (g with { noted = bv(0, 64), breakTrap = false }).persistGuest() } else { Sem::when(bne(g.noted, bv(0, 64)), Sem::maybe({ (g with { noted = (<- Sem::anyOf(bv(0, 64), [g.noted & (PendingDebug::hits.complement())])) }).persistGuest() })) }
+    }
 
     // Before a debug exception.
     fn recallNoted(g: VmxGuest) → Sem(Unit) {
@@ -82,7 +84,9 @@ namespace VmxGuest {
     }
 
     // Whether an IRET that is cut short let NMIs in again.
-    fn unblocked(g: VmxGuest, during: Virt::ExitContext) → Sem(Bool) { if g.vmcs.iretKeepsBlocking() || during.event.isSome() { Virt::usualBit(false) } else { Sem::pure((<- Sem::startRegs).nmiBlocked && (! (<- Sem::regs).nmiBlocked)) } }
+    fn unblocked(g: VmxGuest, during: Virt::ExitContext) → Sem(Bool) {
+        if g.vmcs.iretKeepsBlocking() || during.event.isSome() { Virt::usualBit(false) } else { Sem::pure((<- Sem::startRegs).nmiBlocked && (! (<- Sem::regs).nmiBlocked)) }
+    }
 
     fn debugQualification(cause: DebugCause) → Sem(Bits(64)) {
         let r <- Sem::regs;
@@ -97,7 +101,7 @@ namespace VmxGuest {
             _ => {
                 <- Sem::modifyRegs(λ x => Exception::report(x, e));
                 Sem::pure(None)
-            }
+            },
         }
     }
 
@@ -142,7 +146,9 @@ namespace VmxGuest {
     }
 
     // Bit 12 tells of unblocked NMIs, and bit 16 that no instruction made the access.
-    fn marked(g: VmxGuest, during: Virt::ExitContext, info: Bits(64)) → Sem(Bits(64)) { Sem::pure(info.setBit(12, (<- g.unblocked(during))).setBit(16, during.userInterrupt)) }
+    fn marked(g: VmxGuest, during: Virt::ExitContext, info: Bits(64)) → Sem(Bits(64)) {
+        Sem::pure(info.setBit(12, (<- g.unblocked(during))).setBit(16, during.userInterrupt))
+    }
 
     fn exitOnAccess(g: VmxGuest, during: Virt::ExitContext, x: VmxExit) → Sem(Unit) {
         let pushed <- flagsAsPushed(during);
@@ -170,14 +176,17 @@ namespace VmxGuest {
 
     fn onViolation(g: VmxGuest, during: Virt::ExitContext, address: Bits(64), f: NestedFault) → Sem(Unit) {
         let acc := f.target.access;
-        let pushes := during.event.isSome() && beq(acc.kind, AccessKind::write) && bne(acc.privilege, Privilege::implicit_);
+        let pushes :=
+            during.event.isSome() && beq(acc.kind, AccessKind::write) && bne(acc.privilege, Privilege::implicit_);
         let info <- g.marked(during, (<- f.qualification(g.vmcs.get(Vmcs::eptPointer), (<- Sem::cpu).vmx.eptVpid(), g.vmcs.has(VmxControl::modeBasedExecute), if pushes { Some(false) } else { during.readsFirst })));
         let linear := f.linear((<- blurred(f, address)));
         <- Sem::when((<- g.converts(during, f)), { g.raiseVe(during, info, (<- VmxGuest::reportedAddress((<- Virt::orAny(linear)))), f.physical()) });
         g.exitOnAccess(during, VmxExit::qualified(VmxExit::eptViolation, info) with { linear = linear, details = [(Vmcs::guestPhysical, f.physical())] })
     }
 
-    fn usuallyZero(n: ℕ) → Sem(Bits(n)) { if (<- Sem::shows(Choice::vmxOptionsReportFree)) { Sem::anyBits(n) } else { Sem::pure(bv(0, n)) } }
+    fn usuallyZero(n: ℕ) → Sem(Bits(n)) {
+        if (<- Sem::shows(Choice::vmxOptionsReportFree)) { Sem::anyBits(n) } else { Sem::pure(bv(0, n)) }
+    }
 
     // A user interrupt's access may be reported as an instruction's. SDM 3C Table 30-6.
     fn accessType(during: Virt::ExitContext, x: GuestAccess) → Sem(ℕ) {
@@ -189,7 +198,9 @@ namespace VmxGuest {
     }
 
     // A write other than a plain store may have locked the bus.
-    fn mayHaveLocked(during: Virt::ExitContext, type: ℕ) → Sem(Virt::ExitContext) { if beq(type, 1) && during.readsFirst.getD(true) { Sem::anyOf(during, [during with { lockedBus = true }]) } else { Sem::pure(during) } }
+    fn mayHaveLocked(during: Virt::ExitContext, type: ℕ) → Sem(Virt::ExitContext) {
+        if beq(type, 1) && during.readsFirst.getD(true) { Sem::anyOf(during, [during with { lockedBus = true }]) } else { Sem::pure(during) }
+    }
 
     // Bit 16 may stay clear (Intel erratum SPR63).
     fn onApicAccess(g: VmxGuest, during: Virt::ExitContext, x: GuestAccess) → Sem(Unit) {
@@ -201,7 +212,8 @@ namespace VmxGuest {
     }
 
     fn timeoutExit(g: VmxGuest, during: Virt::ExitContext) → Sem(VmxExit) {
-        let info := (<- usuallyZero(64)).setBit(0, (<- Sem::shows(Choice::timeoutLosesGuest))).setBit(12, (<- g.unblocked(during)));
+        let info :=
+            (<- usuallyZero(64)).setBit(0, (<- Sem::shows(Choice::timeoutLosesGuest))).setBit(12, (<- g.unblocked(during)));
         Sem::pure(VmxExit::qualified(VmxExit::instructionTimeout, info) with { details = [(Vmcs::guestRflags, Format::withResumeFlag(Regs::rflags((<- Sem::regs)), (<- Sem::anyBool)))] })
     }
 
@@ -212,13 +224,15 @@ namespace VmxGuest {
 
     fn onNestedFault(g: VmxGuest, during: Virt::ExitContext, address: Bits(64), f: NestedFault) → Sem(Unit) {
         match f.cause {
-            misconfigured => g.exitOnAccess(during, VmxExit::plain(VmxExit::eptMisconfigured) with { details = [(Vmcs::guestPhysical, f.physical())] }),
-            logFull => { g.exitOnAccess(during, VmxExit::qualified(VmxExit::logFull, (<- g.marked(during, (<- usuallyZero(64)))))) },
+            misconfigured =>
+                g.exitOnAccess(during, VmxExit::plain(VmxExit::eptMisconfigured) with { details = [(Vmcs::guestPhysical, f.physical())] }),
+            logFull =>
+                { g.exitOnAccess(during, VmxExit::qualified(VmxExit::logFull, (<- g.marked(during, (<- usuallyZero(64)))))) },
             apicPage => g.onApicAccess(during, f.target),
             timedOut => g.onTimeout(during),
             notPresent => g.onViolation(during, address, f),
             permissions => g.onViolation(during, address, f),
-            misplaced => g.onViolation(during, address, f)
+            misplaced => g.onViolation(during, address, f),
         }
     }
 
@@ -233,7 +247,7 @@ namespace VmxGuest {
                 });
                 g.exitIfCaught(during, Exception::debug(DebugCause::singleStep))
             },
-            _ => g.exitIfCaught(during, e)
+            _ => g.exitIfCaught(during, e),
         }
     }
 
@@ -242,7 +256,7 @@ namespace VmxGuest {
             call => bv(0, 2),
             iret => bv(1, 2),
             jump => bv(2, 2),
-            gate => bv(3, 2)
+            gate => bv(3, 2),
         }
     }
 
@@ -272,8 +286,9 @@ namespace VmxGuest {
             virt(notify(exit(vmx(x)))) => g.exit(x, during),
             virt(notify(taskSwitch(x))) => g.taskExit(during, x),
             virt(notify(writesApic(_))) => Sem::when(during.apicWrite.isNone(), Virt::checkLeases),
-            rmw(lock, _, _) => Sem::when(during.apicWrite.isSome(), { Fault::stuckIf(g.vmcs.has(VmxControl::busLockExiting) || (<- BusLock::detectsBusLocks)) }),
-            _ => Sem::pure(())
+            rmw(lock, _, _) =>
+                Sem::when(during.apicWrite.isSome(), { Fault::stuckIf(g.vmcs.has(VmxControl::busLockExiting) || (<- BusLock::detectsBusLocks)) }),
+            _ => Sem::pure(()),
         }
     }
 
@@ -289,7 +304,8 @@ namespace VmxGuest {
     fn onDone(g: VmxGuest, during: Virt::ExitContext) → Sem(Unit) {
         <- (<- (<- g.awoken()).afterStep(during)).setGuest();
         let r <- Sem::regs;
-        let held := Regs::trapDue(r) && Option::any(λ x => Regs::notifiedBy(r, x.fst), during.event) && beq(g.savedActivity(r, during), ActivityState::halted.number());
+        let held :=
+            Regs::trapDue(r) && Option::any(λ x => Regs::notifiedBy(r, x.fst), during.event) && beq(g.savedActivity(r, during), ActivityState::halted.number());
         Sem::when(held, Progress::halt.maySkip())
     }
 
@@ -299,5 +315,7 @@ namespace VmxGuest {
         g.exit(VmxExit::plain(VmxExit::tripleFault) with { details = [(Vmcs::guestRip, frame.rip)] }, during with { event = None })
     }
 
-    fn signalWord(g: VmxGuest, e: Interrupt) → Sem(Option<Bits(64)>) { Sem::pure(Some((<- Virt::eventWord(e.kind(), e)).marked((<- g.unblocked(Virt::ExitContext_start(ActivityState::active))), false))) }
+    fn signalWord(g: VmxGuest, e: Interrupt) → Sem(Option<Bits(64)>) {
+        Sem::pure(Some((<- Virt::eventWord(e.kind(), e)).marked((<- g.unblocked(Virt::ExitContext_start(ActivityState::active))), false)))
+    }
 }

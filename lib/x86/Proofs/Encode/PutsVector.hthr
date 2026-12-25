@@ -42,149 +42,290 @@ import x86::Std::List::{ List::filter };
 namespace PutsVector {
     fn sourceSlots → Slots { [Slots::Slot::broadcast, ..Slots::rmSlots] }
 
-    fn unarySlots(T: Slots) → Slots { [Slots::Slot::length, Slots::Slot::mask, Slots::Slot::zeroing, Slots::Slot::reg, ..T] }
+    fn unarySlots(T: Slots) → Slots {
+        [Slots::Slot::length, Slots::Slot::mask, Slots::Slot::zeroing, Slots::Slot::reg, ..T]
+    }
 
-    fn scalarSlots(T: Slots) → Slots { [Slots::Slot::mask, Slots::Slot::zeroing, Slots::Slot::reg, Slots::Slot::vvvv, ..T] }
+    fn scalarSlots(T: Slots) → Slots {
+        [Slots::Slot::mask, Slots::Slot::zeroing, Slots::Slot::reg, Slots::Slot::vvvv, ..T]
+    }
 
     fn packedSlots(T: Slots) → Slots { [Slots::Slot::length, ..scalarSlots(T)] }
 }
 
 namespace Puts {
-    theorem mmxReg({ v: MReg }): Puts<_>(Slots::regSlots, Field::mmxReg, v, x86::Encode::Field::Field::mmxReg(v)) { Puts::map(_, Puts::regBits) }
+    theorem mmxReg({ v: MReg }): Puts<_>(Slots::regSlots, Field::mmxReg, v, x86::Encode::Field::Field::mmxReg(v)) {
+        Puts::map(_, Puts::regBits)
+    }
 
-    theorem maskReg({ v: KReg }): Puts<_>(Slots::regSlots, Field::maskReg, v, x86::Encode::Field::Field::maskReg(v)) { Puts::map(_, Puts::maskOrTileReg) }
+    theorem maskReg({ v: KReg }): Puts<_>(Slots::regSlots, Field::maskReg, v, x86::Encode::Field::Field::maskReg(v)) {
+        Puts::map(_, Puts::maskOrTileReg)
+    }
 
-    theorem tileReg({ v: TReg }): Puts<_>(Slots::regSlots, SimdField::tileReg, v, x86::Encode::SimdField::SimdField::tileReg(v)) { Puts::map(_, Puts::maskOrTileReg) }
+    theorem tileReg({ v: TReg }):
+        Puts<_>(Slots::regSlots, SimdField::tileReg, v, x86::Encode::SimdField::SimdField::tileReg(v))
+    {
+        Puts::map(_, Puts::maskOrTileReg)
+    }
 
-    theorem vvvvMask({ v: KReg }): Puts<_>([Slots::Slot::vvvv], Field::vvvvMask, v, x86::Encode::Field::Field::vvvvMask(v)) { Puts::map(_, Puts::vvvvBits) }
+    theorem vvvvMask({ v: KReg }):
+        Puts<_>([Slots::Slot::vvvv], Field::vvvvMask, v, x86::Encode::Field::Field::vvvvMask(v))
+    {
+        Puts::map(_, Puts::vvvvBits)
+    }
 
-    theorem vvvvTile({ v: TReg }): Puts<_>([Slots::Slot::vvvv], SimdField::vvvvTile, v, x86::Encode::SimdField::SimdField::vvvvTile(v)) { Puts::map(_, Puts::vvvvBits) }
+    theorem vvvvTile({ v: TReg }):
+        Puts<_>([Slots::Slot::vvvv], SimdField::vvvvTile, v, x86::Encode::SimdField::SimdField::vvvvTile(v))
+    {
+        Puts::map(_, Puts::vvvvBits)
+    }
 
-    theorem neededMask({ k: Writemask }): Puts<_>(Slots::maskSlots, SimdField::neededMask, k, x86::Encode::SimdField::SimdField::neededMask(k)) { Puts::then(_, Puts::mergeMask, λ _ _ _ _ => Reads::pure) }
+    theorem neededMask({ k: Writemask }):
+        Puts<_>(Slots::maskSlots, SimdField::neededMask, k, x86::Encode::SimdField::SimdField::neededMask(k))
+    {
+        Puts::then(_, Puts::mergeMask, λ _ _ _ _ => Reads::pure)
+    }
 
     theorem noEr({ r: Rounding }): Puts<_>([], Field::noEr, r, x86::Encode::Field::Field::noEr(r)) {
         match r {
             mxcsr => Puts::pure(Refl()),
-            _ => Puts::impossible(Refl())
+            _ => Puts::impossible(Refl()),
         }
     }
 
     theorem vecMem({ x: VecMem }): Puts<_>(Slots::rmSlots, Field::vecMem, x, x86::Encode::Field::Field::vecMem(x)) {
         match x {
             reg(_) => Steps::ifReg(_, Puts::one(Puts::map(VecMem::reg, Puts::vecRm)), Refl()),
-            mem(_) => Steps::ifMem(_, Puts::one(Puts::map(VecMem::mem, Puts::mem)), Refl())
+            mem(_) => Steps::ifMem(_, Puts::one(Puts::map(VecMem::mem, Puts::mem)), Refl()),
         }
     }
 
     theorem mmxMem({ x: MmxMem }): Puts<_>(Slots::rmSlots, Field::mmxMem, x, x86::Encode::Field::Field::mmxMem(x)) {
         match x {
             reg(_) => Steps::ifReg(_, Puts::one(Puts::map(_, Puts::rmBits)), Refl()),
-            mem(_) => Steps::ifMem(_, Puts::one(Puts::map(MmxMem::mem, Puts::mem)), Refl())
+            mem(_) => Steps::ifMem(_, Puts::one(Puts::map(MmxMem::mem, Puts::mem)), Refl()),
         }
     }
 
-    theorem vecSource({ x: VecSource }): Puts<_>(PutsVector::sourceSlots, Field::vecSource, x, x86::Encode::Field::Field::vecSource(x)) {
+    theorem vecSource({ x: VecSource }):
+        Puts<_>(PutsVector::sourceSlots, Field::vecSource, x, x86::Encode::Field::Field::vecSource(x))
+    {
         match x {
-            reg(_) => Steps::ifReg(Field::memOrBroadcast(VecSource::mem, VecSource::broadcast), Puts::one(Puts::map(VecSource::reg, Puts::vecRm)), Refl()),
+            reg(_) =>
+                Steps::ifReg(Field::memOrBroadcast(VecSource::mem, VecSource::broadcast), Puts::one(Puts::map(VecSource::reg, Puts::vecRm)), Refl()),
             mem(a) => Steps::ifMem(_, Puts::one(Puts::whole(VecSource::mem, VecSource::broadcast, a)), Refl()),
-            broadcast(a1) => Steps::ifMem(_, Puts::one(Puts::lane(VecSource::mem, VecSource::broadcast, a1)), Refl())
+            broadcast(a1) => Steps::ifMem(_, Puts::one(Puts::lane(VecSource::mem, VecSource::broadcast, a1)), Refl()),
         }
     }
 
-    theorem floatSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ PutsVector::sourceSlots), k₂: PutsRule::fitMem([[Slots::Slot::broadcast, ..Slots::memSlots]], T ++ PutsVector::sourceSlots), { x: FloatSource }): Puts<_>(T ++ PutsVector::sourceSlots, Field::floatSource(m), x, x86::Encode::Field::Field::floatSource(w, x)) {
+    theorem floatSource(
+        { T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands,
+        last: (a: Rounding) → Puts<_>(T, m, a, w(a)),
+        k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ PutsVector::sourceSlots),
+        k₂: PutsRule::fitMem([[Slots::Slot::broadcast, ..Slots::memSlots]], T ++ PutsVector::sourceSlots),
+        { x: FloatSource },
+    ): Puts<_>(T ++ PutsVector::sourceSlots, Field::floatSource(m), x, x86::Encode::Field::Field::floatSource(w, x)) {
         match x {
-            reg(rounding, _) => Steps::ifReg(Field::memOrBroadcast(FloatSource::mem, FloatSource::broadcast), Puts::next(_, last(rounding), Puts::next(_, Puts::vecRm, Steps::done)), k₁),
+            reg(rounding, _) =>
+                Steps::ifReg(Field::memOrBroadcast(FloatSource::mem, FloatSource::broadcast), Puts::next(_, last(rounding), Puts::next(_, Puts::vecRm, Steps::done)), k₁),
             mem(a1) => Steps::ifMem(_, Puts::one(Puts::whole(FloatSource::mem, FloatSource::broadcast, a1)), k₂),
-            broadcast(a2) => Steps::ifMem(_, Puts::one(Puts::lane(FloatSource::mem, FloatSource::broadcast, a2)), k₂)
+            broadcast(a2) => Steps::ifMem(_, Puts::one(Puts::lane(FloatSource::mem, FloatSource::broadcast, a2)), k₂),
         }
     }
 
-    theorem floatScalar({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots), k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots), { x: FloatScalar }): Puts<_>(T ++ Slots::rmSlots, Field::floatScalar(m), x, x86::Encode::Field::Field::floatScalar(w, x)) {
+    theorem floatScalar(
+        { T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands,
+        last: (a: Rounding) → Puts<_>(T, m, a, w(a)),
+        k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots),
+        k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots),
+        { x: FloatScalar },
+    ): Puts<_>(T ++ Slots::rmSlots, Field::floatScalar(m), x, x86::Encode::Field::Field::floatScalar(w, x)) {
         match x {
-            reg(rounding, _) => Steps::ifReg(_, Puts::next(_, last(rounding), Puts::next(_, Puts::vecRm, Steps::done)), k₁),
-            mem(_) => Steps::ifMem(_, Puts::one(Puts::map(FloatScalar::mem, Puts::mem)), k₂)
+            reg(rounding, _) =>
+                Steps::ifReg(_, Puts::next(_, last(rounding), Puts::next(_, Puts::vecRm, Steps::done)), k₁),
+            mem(_) => Steps::ifMem(_, Puts::one(Puts::map(FloatScalar::mem, Puts::mem)), k₂),
         }
     }
 
-    theorem scalarSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots), k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots), k₃: PutsRule::fit(Some(Encoding::legacy), [Slots::rmSlots], T ++ Slots::rmSlots), k₄: PutsRule::fit(Some(Encoding::vex), [Slots::rmSlots], T ++ Slots::rmSlots), k₅: PutsRule::fit(Some(Encoding::evex), [T ++ Slots::rmSlots], T ++ Slots::rmSlots), { x: ScalarSource }): Puts<_>(T ++ Slots::rmSlots, Field::scalarSource(m), x, x86::Encode::Field::Field::scalarSource(w, x)) {
+    theorem scalarSource(
+        { T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands,
+        last: (a: Rounding) → Puts<_>(T, m, a, w(a)),
+        k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots),
+        k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots),
+        k₃: PutsRule::fit(Some(Encoding::legacy), [Slots::rmSlots], T ++ Slots::rmSlots),
+        k₄: PutsRule::fit(Some(Encoding::vex), [Slots::rmSlots], T ++ Slots::rmSlots),
+        k₅: PutsRule::fit(Some(Encoding::evex), [T ++ Slots::rmSlots], T ++ Slots::rmSlots),
+        { x: ScalarSource },
+    ): Puts<_>(T ++ Slots::rmSlots, Field::scalarSource(m), x, x86::Encode::Field::Field::scalarSource(w, x)) {
         match x {
             legacy(_) => Steps::legacy(_, _, Puts::next(_, vecMem, Steps::done), k₃),
             vex(_) => Steps::vex(_, _, Puts::next(_, vecMem, Steps::done), k₄),
-            evex(_) => Steps::evex(_, _, Puts::next(_, floatScalar(w, last, k₁, k₂), Steps::done), k₅)
+            evex(_) => Steps::evex(_, _, Puts::next(_, floatScalar(w, last, k₁, k₂), Steps::done), k₅),
         }
     }
 
-    theorem form<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fit(Some(Encoding::legacy), [], [Slots::Slot::length, ..T]), k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length]], [Slots::Slot::length, ..T]), k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], T], [Slots::Slot::length, ..T]), { x: VecForm<α> }): Puts<_>([Slots::Slot::length, ..T], Field::form(m), x, x86::Encode::Field::Field::form(w, x)) {
+    theorem form<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Puts<_>(T, m, a, w(a)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [], [Slots::Slot::length, ..T]),
+        k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length]], [Slots::Slot::length, ..T]),
+        k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], T], [Slots::Slot::length, ..T]),
+        { x: VecForm<α> },
+    ): Puts<_>([Slots::Slot::length, ..T], Field::form(m), x, x86::Encode::Field::Field::form(w, x)) {
         match x {
             legacy => Steps::legacy(_, _, Steps::done, k₁),
             vex(_) => Steps::vex(DecodeM::pure(VecForm::legacy), _, Puts::next(_, Puts::vexLength, Steps::done), k₂),
-            evex(length, mask) => Steps::evex(DecodeM::pure(VecForm::legacy), _, Puts::next(_, Puts::length, Puts::next(_, last(mask), Steps::done)), k₃)
+            evex(length, mask) =>
+                Steps::evex(DecodeM::pure(VecForm::legacy), _, Puts::next(_, Puts::length, Puts::next(_, last(mask), Steps::done)), k₃),
         }
     }
 
-    theorem scalarForm<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fit(Some(Encoding::legacy), [], T), k₂: PutsRule::fit(Some(Encoding::vex), [], T), k₃: PutsRule::fit(Some(Encoding::evex), [T], T), { x: ScalarForm<α> }): Puts<_>(T, SimdField::scalarForm(m), x, x86::Encode::SimdField::SimdField::scalarForm(w, x)) {
+    theorem scalarForm<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Puts<_>(T, m, a, w(a)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [], T), k₂: PutsRule::fit(Some(Encoding::vex), [], T),
+        k₃: PutsRule::fit(Some(Encoding::evex), [T], T),
+        { x: ScalarForm<α> },
+    ): Puts<_>(T, SimdField::scalarForm(m), x, x86::Encode::SimdField::SimdField::scalarForm(w, x)) {
         match x {
             legacy => Steps::legacy(DecodeM::pure(ScalarForm::vex), _, Steps::done, k₁),
             vex => Steps::vex(DecodeM::pure(ScalarForm::legacy), _, Steps::done, k₂),
-            evex(mask) => Steps::evex(DecodeM::pure(ScalarForm::legacy), DecodeM::pure(ScalarForm::vex), Puts::next(_, last(mask), Steps::done), k₃)
+            evex(mask) =>
+                Steps::evex(DecodeM::pure(ScalarForm::legacy), DecodeM::pure(ScalarForm::vex), Puts::next(_, last(mask), Steps::done), k₃),
         }
     }
 
-    theorem unary<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::unarySlots(T)), k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length], Slots::regSlots, Slots::rmSlots], PutsVector::unarySlots(T)), k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, T], PutsVector::unarySlots(T)), { x: Unary<α> }): Puts<_>(PutsVector::unarySlots(T), Field::unary(m), x, x86::Encode::Field::Field::unary(w, x)) {
+    theorem unary<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Puts<_>(T, m, a, w(a)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::unarySlots(T)),
+        k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length], Slots::regSlots, Slots::rmSlots], PutsVector::unarySlots(T)),
+        k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, T], PutsVector::unarySlots(T)),
+        { x: Unary<α> },
+    ): Puts<_>(PutsVector::unarySlots(T), Field::unary(m), x, x86::Encode::Field::Field::unary(w, x)) {
         match x {
             legacy(dst, _) => Steps::legacy(_, _, Puts::next(_, Puts::vecReg, Puts::next(_, vecMem, Steps::done)), k₁),
-            vex(length, dst1, _) => Steps::vex(_, _, Puts::next(_, Puts::vexLength, Puts::next(_, Puts::vecReg, Puts::next(_, vecMem, Steps::done))), k₂),
-            evex(length1, masking, dst2, src) => Steps::evex(_, _, Puts::next(_, Puts::length, Puts::next(_, Puts::masking, Puts::next(_, Puts::vecReg, Puts::next(_, last(src), Steps::done)))), k₃)
+            vex(length, dst1, _) =>
+                Steps::vex(_, _, Puts::next(_, Puts::vexLength, Puts::next(_, Puts::vecReg, Puts::next(_, vecMem, Steps::done))), k₂),
+            evex(length1, masking, dst2, src) =>
+                Steps::evex(_, _, Puts::next(_, Puts::length, Puts::next(_, Puts::masking, Puts::next(_, Puts::vecReg, Puts::next(_, last(src), Steps::done)))), k₃),
         }
     }
 
     // By hand.
-    theorem packed<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::packedSlots(T)), k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length], Slots::regSlots, [Slots::Slot::vvvv], Slots::rmSlots], PutsVector::packedSlots(T)), k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T)), { x: Packed<α> }): Puts<_>(PutsVector::packedSlots(T), Field::packed(m), x, x86::Encode::Field::Field::packed(w, x)) {
+    theorem packed<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Puts<_>(T, m, a, w(a)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::packedSlots(T)),
+        k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length], Slots::regSlots, [Slots::Slot::vvvv], Slots::rmSlots], PutsVector::packedSlots(T)),
+        k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T)),
+        { x: Packed<α> },
+    ): Puts<_>(PutsVector::packedSlots(T), Field::packed(m), x, x86::Encode::Field::Field::packed(w, x)) {
         match x {
-            legacy(dst, right) => Steps::legacy(_, _, Puts::next(λ a => x86::Decode::Field::Field::vecMem.bind(λ b => DecodeM::pure(Packed::legacy(a, b))), Puts::vecReg, Puts::next(λ b => DecodeM::pure(Packed::legacy(dst, b)), vecMem, Steps::done)), k₁),
-            vex(l, dst, left, right) => Steps::vex(_, _, Puts::next(λ a => x86::Decode::Field::Field::vecReg.bind(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Packed::vex(a, b, c, d))))), Puts::vexLength, Puts::next(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Packed::vex(l, b, c, d)))), Puts::vecReg, Puts::next(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Packed::vex(l, dst, c, d))), Puts::vvvvVec, Puts::next(λ d => DecodeM::pure(Packed::vex(l, dst, left, d)), vecMem, Steps::done)))), k₂),
-            evex(l, k, dst, left, right) => Steps::evex(_, _, Puts::next(λ a => x86::Decode::Field::Field::masking.bind(λ b => x86::Decode::Field::Field::vecReg.bind(λ c => x86::Decode::Field::Field::vvvvVec.bind(λ d => m.bind(λ e => DecodeM::pure(Packed::evex(a, b, c, d, e)))))), Puts::length, Puts::next(λ b => x86::Decode::Field::Field::vecReg.bind(λ c => x86::Decode::Field::Field::vvvvVec.bind(λ d => m.bind(λ e => DecodeM::pure(Packed::evex(l, b, c, d, e))))), Puts::masking, Puts::next(λ c => x86::Decode::Field::Field::vvvvVec.bind(λ d => m.bind(λ e => DecodeM::pure(Packed::evex(l, k, c, d, e)))), Puts::vecReg, Puts::next(λ d => m.bind(λ e => DecodeM::pure(Packed::evex(l, k, dst, d, e))), Puts::vvvvVec, Puts::next(λ e => DecodeM::pure(Packed::evex(l, k, dst, left, e)), last(right), Steps::done))))), k₃)
+            legacy(dst, right) =>
+                Steps::legacy(_, _, Puts::next(λ a => x86::Decode::Field::Field::vecMem.bind(λ b => DecodeM::pure(Packed::legacy(a, b))), Puts::vecReg, Puts::next(λ b => DecodeM::pure(Packed::legacy(dst, b)), vecMem, Steps::done)), k₁),
+            vex(l, dst, left, right) =>
+                Steps::vex(_, _, Puts::next(λ a => x86::Decode::Field::Field::vecReg.bind(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Packed::vex(a, b, c, d))))), Puts::vexLength, Puts::next(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Packed::vex(l, b, c, d)))), Puts::vecReg, Puts::next(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Packed::vex(l, dst, c, d))), Puts::vvvvVec, Puts::next(λ d => DecodeM::pure(Packed::vex(l, dst, left, d)), vecMem, Steps::done)))), k₂),
+            evex(l, k, dst, left, right) =>
+                Steps::evex(_, _, Puts::next(λ a => x86::Decode::Field::Field::masking.bind(λ b => x86::Decode::Field::Field::vecReg.bind(λ c => x86::Decode::Field::Field::vvvvVec.bind(λ d => m.bind(λ e => DecodeM::pure(Packed::evex(a, b, c, d, e)))))), Puts::length, Puts::next(λ b => x86::Decode::Field::Field::vecReg.bind(λ c => x86::Decode::Field::Field::vvvvVec.bind(λ d => m.bind(λ e => DecodeM::pure(Packed::evex(l, b, c, d, e))))), Puts::masking, Puts::next(λ c => x86::Decode::Field::Field::vvvvVec.bind(λ d => m.bind(λ e => DecodeM::pure(Packed::evex(l, k, c, d, e)))), Puts::vecReg, Puts::next(λ d => m.bind(λ e => DecodeM::pure(Packed::evex(l, k, dst, d, e))), Puts::vvvvVec, Puts::next(λ e => DecodeM::pure(Packed::evex(l, k, dst, left, e)), last(right), Steps::done))))), k₃),
         }
     }
 
     // By hand.
-    theorem scalar<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::scalarSlots(T)), k₂: PutsRule::fit(Some(Encoding::vex), [Slots::regSlots, [Slots::Slot::vvvv], Slots::rmSlots], PutsVector::scalarSlots(T)), k₃: PutsRule::fit(Some(Encoding::evex), [Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::scalarSlots(T)), { x: Scalar<α> }): Puts<_>(PutsVector::scalarSlots(T), Field::scalar(m), x, x86::Encode::Field::Field::scalar(w, x)) {
+    theorem scalar<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Puts<_>(T, m, a, w(a)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::scalarSlots(T)),
+        k₂: PutsRule::fit(Some(Encoding::vex), [Slots::regSlots, [Slots::Slot::vvvv], Slots::rmSlots], PutsVector::scalarSlots(T)),
+        k₃: PutsRule::fit(Some(Encoding::evex), [Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::scalarSlots(T)),
+        { x: Scalar<α> },
+    ): Puts<_>(PutsVector::scalarSlots(T), Field::scalar(m), x, x86::Encode::Field::Field::scalar(w, x)) {
         match x {
-            legacy(dst, right) => Steps::legacy(_, _, Puts::next(λ b => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Scalar::legacy(b, d))), Puts::vecReg, Puts::next(λ d => DecodeM::pure(Scalar::legacy(dst, d)), vecMem, Steps::done)), k₁),
-            vex(dst, left, right) => Steps::vex(_, _, Puts::next(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Scalar::vex(b, c, d)))), Puts::vecReg, Puts::next(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Scalar::vex(dst, c, d))), Puts::vvvvVec, Puts::next(λ d => DecodeM::pure(Scalar::vex(dst, left, d)), vecMem, Steps::done))), k₂),
-            evex(k, dst, left, right) => Steps::evex(_, _, Puts::next(λ a => x86::Decode::Field::Field::vecReg.bind(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => m.bind(λ d => DecodeM::pure(Scalar::evex(a, b, c, d))))), Puts::masking, Puts::next(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => m.bind(λ d => DecodeM::pure(Scalar::evex(k, b, c, d)))), Puts::vecReg, Puts::next(λ c => m.bind(λ d => DecodeM::pure(Scalar::evex(k, dst, c, d))), Puts::vvvvVec, Puts::next(λ d => DecodeM::pure(Scalar::evex(k, dst, left, d)), last(right), Steps::done)))), k₃)
+            legacy(dst, right) =>
+                Steps::legacy(_, _, Puts::next(λ b => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Scalar::legacy(b, d))), Puts::vecReg, Puts::next(λ d => DecodeM::pure(Scalar::legacy(dst, d)), vecMem, Steps::done)), k₁),
+            vex(dst, left, right) =>
+                Steps::vex(_, _, Puts::next(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Scalar::vex(b, c, d)))), Puts::vecReg, Puts::next(λ c => x86::Decode::Field::Field::vecMem.bind(λ d => DecodeM::pure(Scalar::vex(dst, c, d))), Puts::vvvvVec, Puts::next(λ d => DecodeM::pure(Scalar::vex(dst, left, d)), vecMem, Steps::done))), k₂),
+            evex(k, dst, left, right) =>
+                Steps::evex(_, _, Puts::next(λ a => x86::Decode::Field::Field::vecReg.bind(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => m.bind(λ d => DecodeM::pure(Scalar::evex(a, b, c, d))))), Puts::masking, Puts::next(λ b => x86::Decode::Field::Field::vvvvVec.bind(λ c => m.bind(λ d => DecodeM::pure(Scalar::evex(k, b, c, d)))), Puts::vecReg, Puts::next(λ c => m.bind(λ d => DecodeM::pure(Scalar::evex(k, dst, c, d))), Puts::vvvvVec, Puts::next(λ d => DecodeM::pure(Scalar::evex(k, dst, left, d)), last(right), Steps::done)))), k₃),
         }
     }
 
-    theorem form_nothing({ x: VecForm<Unit> }): Puts<_>([Slots::Slot::length], Field::form(DecodeM::pure(())), x, x86::Encode::Field::Field::form(Field::nothing, x)) { form(_, λ _ => Puts::pure(Refl()), Refl(), Refl(), Refl()) }
+    theorem form_nothing({ x: VecForm<Unit> }):
+        Puts<_>([Slots::Slot::length], Field::form(DecodeM::pure(())), x, x86::Encode::Field::Field::form(Field::nothing, x))
+    {
+        form(_, λ _ => Puts::pure(Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem form_invalid<α>({ x: VecForm<α> }): Puts<_>([Slots::Slot::length], Field::form(DecodeM::invalid(α = α)), x, x86::Encode::Field::Field::form(Field::invalid(α = α), x)) { form(_, λ _ => Puts::impossible(Refl()), Refl(), Refl(), Refl()) }
+    theorem form_invalid<α>({ x: VecForm<α> }):
+        Puts<_>([Slots::Slot::length], Field::form(DecodeM::invalid(α = α)), x, x86::Encode::Field::Field::form(Field::invalid(α = α), x))
+    {
+        form(_, λ _ => Puts::impossible(Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem unary_invalid<α>({ x: Unary<α> }): Puts<_>(PutsVector::unarySlots(Slots::rmSlots), Field::unary(DecodeM::invalid(α = α)), x, x86::Encode::Field::Field::unary(Field::invalid(α = α), x)) { unary(_, λ _ => Puts::impossible(Refl()), Refl(), Refl(), Refl()) }
+    theorem unary_invalid<α>({ x: Unary<α> }):
+        Puts<_>(PutsVector::unarySlots(Slots::rmSlots), Field::unary(DecodeM::invalid(α = α)), x, x86::Encode::Field::Field::unary(Field::invalid(α = α), x))
+    {
+        unary(_, λ _ => Puts::impossible(Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem packed_invalid<α>({ x: Packed<α> }): Puts<_>(PutsVector::packedSlots(Slots::rmSlots), Field::packed(DecodeM::invalid(α = α)), x, x86::Encode::Field::Field::packed(Field::invalid(α = α), x)) { packed(_, λ _ => Puts::impossible(Refl()), Refl(), Refl(), Refl()) }
+    theorem packed_invalid<α>({ x: Packed<α> }):
+        Puts<_>(PutsVector::packedSlots(Slots::rmSlots), Field::packed(DecodeM::invalid(α = α)), x, x86::Encode::Field::Field::packed(Field::invalid(α = α), x))
+    {
+        packed(_, λ _ => Puts::impossible(Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem scalar_invalid<α>({ x: Scalar<α> }): Puts<_>(PutsVector::scalarSlots(Slots::rmSlots), Field::scalar(DecodeM::invalid(α = α)), x, x86::Encode::Field::Field::scalar(Field::invalid(α = α), x)) { scalar(_, λ _ => Puts::impossible(Refl()), Refl(), Refl(), Refl()) }
+    theorem scalar_invalid<α>({ x: Scalar<α> }):
+        Puts<_>(PutsVector::scalarSlots(Slots::rmSlots), Field::scalar(DecodeM::invalid(α = α)), x, x86::Encode::Field::Field::scalar(Field::invalid(α = α), x))
+    {
+        scalar(_, λ _ => Puts::impossible(Refl()), Refl(), Refl(), Refl())
+    }
 
-    theorem unmasked({ x: Unmasked }): Puts<_>([Slots::Slot::length, Slots::Slot::reg, Slots::Slot::vvvv, ..Slots::rmSlots], Field::unmasked, x, x86::Encode::Field::Field::unmasked(x)) {
+    theorem unmasked({ x: Unmasked }):
+        Puts<_>([Slots::Slot::length, Slots::Slot::reg, Slots::Slot::vvvv, ..Slots::rmSlots], Field::unmasked, x, x86::Encode::Field::Field::unmasked(x))
+    {
         match x {
-            legacy(dst, _) => Steps::legacy(_, _, Puts::next(_, Puts::vecReg, Puts::next(_, vecMem, Steps::done)), Refl()),
-            vex(length, dst1, left, _) => Steps::vex(_, _, Puts::next(_, Puts::vexLength, Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, vecMem, Steps::done)))), Refl()),
-            evex(length1, dst2, left1, _) => Steps::evex(_, _, Puts::next(_, Puts::length, Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, vecMem, Steps::done)))), Refl())
+            legacy(dst, _) =>
+                Steps::legacy(_, _, Puts::next(_, Puts::vecReg, Puts::next(_, vecMem, Steps::done)), Refl()),
+            vex(length, dst1, left, _) =>
+                Steps::vex(_, _, Puts::next(_, Puts::vexLength, Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, vecMem, Steps::done)))), Refl()),
+            evex(length1, dst2, left1, _) =>
+                Steps::evex(_, _, Puts::next(_, Puts::length, Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, vecMem, Steps::done)))), Refl()),
         }
     }
 
-    theorem vecDest({ x: VecDest }): Puts<_>(PutsVector::unarySlots(Slots::rmSlots), Field::vecDest, x, x86::Encode::Field::Field::vecDest(x)) {
+    theorem vecDest({ x: VecDest }):
+        Puts<_>(PutsVector::unarySlots(Slots::rmSlots), Field::vecDest, x, x86::Encode::Field::Field::vecDest(x))
+    {
         match x {
-            reg(form, dst, _) => Steps::ifReg(_, Puts::next(_, Puts::form(Field::masking, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, Steps::done))), Refl()),
-            mem(form1, dst1, _) => Steps::ifMem(_, Puts::next(_, form(Field::mergeMask, λ _ => Puts::mergeMask, Refl(), Refl(), Refl()), Puts::next(_, Puts::mem, Puts::next(_, Puts::vecReg, Steps::done))), Refl())
+            reg(form, dst, _) =>
+                Steps::ifReg(_, Puts::next(_, Puts::form(Field::masking, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, Steps::done))), Refl()),
+            mem(form1, dst1, _) =>
+                Steps::ifMem(_, Puts::next(_, form(Field::mergeMask, λ _ => Puts::mergeMask, Refl(), Refl(), Refl()), Puts::next(_, Puts::mem, Puts::next(_, Puts::vecReg, Steps::done))), Refl()),
         }
     }
 
-    theorem maskOperands<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, { x: MaskOperands<α> }, last: (a: α) → Puts<_>(T, m, a, w(a)), k: PutsRule::fit(None, [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T))): Puts<_>(PutsVector::packedSlots(T), Field::maskOperands(m), x, x86::Encode::Field::Field::maskOperands(w, x)) { Steps::to(Puts::next(_, Puts::length, Puts::next(_, Puts::mergeMask, Puts::next(_, maskReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, last(x.right), Steps::done))))), k) }
+    theorem maskOperands<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands, { x: MaskOperands<α> },
+        last: (a: α) → Puts<_>(T, m, a, w(a)),
+        k: PutsRule::fit(None, [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T)),
+    ): Puts<_>(PutsVector::packedSlots(T), Field::maskOperands(m), x, x86::Encode::Field::Field::maskOperands(w, x)) {
+        Steps::to(Puts::next(_, Puts::length, Puts::next(_, Puts::mergeMask, Puts::next(_, maskReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, last(x.right), Steps::done))))), k)
+    }
 
     // By hand.
-    theorem merged<α, β>({ T, D, S: Slots }, { m: DecodeM(α) }, w: α → Operands, { d: DecodeM(VReg) }, wd: VReg → Operands, { s: DecodeM(β) }, ws: β → Operands, mask: (a: α) → Puts<_>(T, m, a, w(a)), dst: (a1: VReg) → Puts<_>(D, d, a1, wd(a1)), src: (a2: β) → Puts<_>(S, s, a2, ws(a2)), k₁: PutsRule::fit(Some(Encoding::legacy), [D, S], ([Slots::Slot::vvvv, ..T] ++ D) ++ S), k₂: PutsRule::fit(Some(Encoding::vex), [D, [Slots::Slot::vvvv], S], ([Slots::Slot::vvvv, ..T] ++ D) ++ S), k₃: PutsRule::fit(Some(Encoding::evex), [T, D, [Slots::Slot::vvvv], S], ([Slots::Slot::vvvv, ..T] ++ D) ++ S), { x: Merged<α, β> }): Puts<_>(([Slots::Slot::vvvv, ..T] ++ D) ++ S, Field::merged(m, d, s), x, x86::Encode::Field::Field::merged(w, wd, ws, x)) {
+    theorem merged<α, β>(
+        { T, D, S: Slots }, { m: DecodeM(α) }, w: α → Operands, { d: DecodeM(VReg) }, wd: VReg → Operands,
+        { s: DecodeM(β) }, ws: β → Operands,
+        mask: (a: α) → Puts<_>(T, m, a, w(a)),
+        dst: (a1: VReg) → Puts<_>(D, d, a1, wd(a1)),
+        src: (a2: β) → Puts<_>(S, s, a2, ws(a2)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [D, S], ([Slots::Slot::vvvv, ..T] ++ D) ++ S),
+        k₂: PutsRule::fit(Some(Encoding::vex), [D, [Slots::Slot::vvvv], S], ([Slots::Slot::vvvv, ..T] ++ D) ++ S),
+        k₃: PutsRule::fit(Some(Encoding::evex), [T, D, [Slots::Slot::vvvv], S], ([Slots::Slot::vvvv, ..T] ++ D) ++ S),
+        { x: Merged<α, β> },
+    ):
+        Puts<_>(([Slots::Slot::vvvv, ..T] ++ D) ++ S, Field::merged(m, d, s), x, x86::Encode::Field::Field::merged(w, wd, ws, x))
+    {
         let vvvv := x86::Decode::Field::Field::vvvvVec;
         match x {
             legacy(dst1, src1) => Steps::legacy(_, _,
@@ -198,136 +339,250 @@ namespace Puts {
                 Puts::next(λ a => d.bind(λ b => vvvv.bind(λ c => s.bind(λ e => DecodeM::pure(Merged::evex(a, b, c, e))))), mask(mask1),
                     Puts::next(λ b => vvvv.bind(λ c => s.bind(λ e => DecodeM::pure(Merged::evex(mask1, b, c, e)))), dst(dst3),
                         Puts::next(λ c => s.bind(λ e => DecodeM::pure(Merged::evex(mask1, dst3, c, e))), Puts::vvvvVec,
-                            Puts::next(λ e => DecodeM::pure(Merged::evex(mask1, dst3, left1, e)), src(src3), Steps::done)))), k₃)
+                            Puts::next(λ e => DecodeM::pure(Merged::evex(mask1, dst3, left1, e)), src(src3), Steps::done)))), k₃),
         }
     }
 
-    theorem mergeInto<α>({ m: DecodeM(α) }, w: α → Operands, { x: Merged<Unit, α> }, last: (a: α) → Puts<_>(Slots::rmSlots, m, a, w(a))): Puts<_>([Slots::Slot::vvvv, ..Slots::regSlots] ++ Slots::rmSlots, Field::mergeInto(m), x, x86::Encode::Field::Field::mergeInto(w, x)) { merged(_, Field::vecReg, w, λ _ => Puts::pure(Refl()), λ _ => Puts::vecReg, last, Refl(), Refl(), Refl()) }
+    theorem mergeInto<α>(
+        { m: DecodeM(α) }, w: α → Operands, { x: Merged<Unit, α> },
+        last: (a: α) → Puts<_>(Slots::rmSlots, m, a, w(a)),
+    ):
+        Puts<_>([Slots::Slot::vvvv, ..Slots::regSlots] ++ Slots::rmSlots, Field::mergeInto(m), x, x86::Encode::Field::Field::mergeInto(w, x))
+    {
+        merged(_, Field::vecReg, w, λ _ => Puts::pure(Refl()), λ _ => Puts::vecReg, last, Refl(), Refl(), Refl())
+    }
 
-    theorem orMmx<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Puts<_>(T, m, a, w(a)), k: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], [Slots::Slot::split, ..T]), { x: OrMmx<α> }): Puts<_>([Slots::Slot::split, ..T], Field::orMmx(m), x, x86::Encode::Field::Field::orMmx(w, x)) {
+    theorem orMmx<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Puts<_>(T, m, a, w(a)),
+        k: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], [Slots::Slot::split, ..T]),
+        { x: OrMmx<α> },
+    ): Puts<_>([Slots::Slot::split, ..T], Field::orMmx(m), x, x86::Encode::Field::Field::orMmx(w, x)) {
         match x {
             mmx(dst, _) => Steps::mmx(_, Puts::next(_, mmxReg, Puts::next(_, mmxMem, Steps::done)), k),
-            vec(operands) => Puts::notMmx(_, Puts::last(Puts::map(OrMmx::vec, last(operands))))
+            vec(operands) => Puts::notMmx(_, Puts::last(Puts::map(OrMmx::vec, last(operands)))),
         }
     }
 
-    theorem shifted({ x: Shifted }): Puts<_>([Slots::Slot::split, Slots::Slot::length, Slots::Slot::mask, Slots::Slot::zeroing, Slots::Slot::vvvv, ..PutsVector::sourceSlots], SimdField::shifted, x, x86::Encode::SimdField::SimdField::shifted(x)) {
+    theorem shifted({ x: Shifted }):
+        Puts<_>([Slots::Slot::split, Slots::Slot::length, Slots::Slot::mask, Slots::Slot::zeroing, Slots::Slot::vvvv, ..PutsVector::sourceSlots], SimdField::shifted, x, x86::Encode::SimdField::SimdField::shifted(x))
+    {
         match x {
             mmx(_) => Steps::mmx(_, Puts::next(_, Puts::mmxRm, Steps::done), Refl()),
             legacy(_) => Puts::notMmx(_, Steps::legacy(_, _, Puts::next(_, Puts::vecRm, Steps::done), Refl())),
-            vex(length, dst, _) => Puts::notMmx(_, Steps::vex(_, _, Puts::next(_, Puts::vexLength, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::vecRm, Steps::done))), Refl())),
-            evex(length1, masking, dst1, _) => Puts::notMmx(_, Steps::evex(_, _, Puts::next(_, Puts::length, Puts::next(_, Puts::masking, Puts::next(_, Puts::vvvvVec, Puts::next(_, vecSource, Steps::done)))), Refl()))
+            vex(length, dst, _) =>
+                Puts::notMmx(_, Steps::vex(_, _, Puts::next(_, Puts::vexLength, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::vecRm, Steps::done))), Refl())),
+            evex(length1, masking, dst1, _) =>
+                Puts::notMmx(_, Steps::evex(_, _, Puts::next(_, Puts::length, Puts::next(_, Puts::masking, Puts::next(_, Puts::vvvvVec, Puts::next(_, vecSource, Steps::done)))), Refl())),
         }
     }
 
-    theorem shiftedUnmasked({ x: Shifted }): Puts<_>([Slots::Slot::length, Slots::Slot::vvvv, ..PutsVector::sourceSlots], SimdField::shiftedUnmasked, x, x86::Encode::SimdField::SimdField::shiftedUnmasked(x)) {
+    theorem shiftedUnmasked({ x: Shifted }):
+        Puts<_>([Slots::Slot::length, Slots::Slot::vvvv, ..PutsVector::sourceSlots], SimdField::shiftedUnmasked, x, x86::Encode::SimdField::SimdField::shiftedUnmasked(x))
+    {
         match x {
             mmx(_) => Puts::impossible(Refl()),
             legacy(_) => Steps::legacy(_, _, Puts::next(_, Puts::vecRm, Steps::done), Refl()),
-            vex(length, dst, _) => Steps::vex(_, _, Puts::next(_, Puts::vexLength, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::vecRm, Steps::done))), Refl()),
-            evex(length1, none, dst1, _) => Steps::evex(_, _, Puts::next(_, Puts::length, Puts::next(_, Puts::vvvvVec, Puts::next(_, vecSource, Steps::done))), Refl()),
+            vex(length, dst, _) =>
+                Steps::vex(_, _, Puts::next(_, Puts::vexLength, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::vecRm, Steps::done))), Refl()),
+            evex(length1, none, dst1, _) =>
+                Steps::evex(_, _, Puts::next(_, Puts::length, Puts::next(_, Puts::vvvvVec, Puts::next(_, vecSource, Steps::done))), Refl()),
             evex(_, merge(_), _, _) => Puts::impossible(Refl()),
-            evex(_, zero(_), _, _) => Puts::impossible(Refl())
+            evex(_, zero(_), _, _) => Puts::impossible(Refl()),
         }
     }
 
-    theorem gprToMask({ dst: KReg }, { src: Gpr }): Puts<_>([Slots::Slot::reg, ..Slots::inRmSlots], SimdField::gprToMask, MaskMove::fromGpr(dst, src), Operands::join([x86::Encode::Field::Field::maskReg(dst), Field::rmGpr(src)])) { Steps::to(Puts::next(_, maskReg, Puts::next(_, Puts::onlyGpr, Steps::done)), Refl()) }
+    theorem gprToMask({ dst: KReg }, { src: Gpr }):
+        Puts<_>([Slots::Slot::reg, ..Slots::inRmSlots], SimdField::gprToMask, MaskMove::fromGpr(dst, src), Operands::join([x86::Encode::Field::Field::maskReg(dst), Field::rmGpr(src)]))
+    {
+        Steps::to(Puts::next(_, maskReg, Puts::next(_, Puts::onlyGpr, Steps::done)), Refl())
+    }
 
-    theorem intoMask_copy({ dst, src: KReg }): Puts<_>([Slots::Slot::reg, ..Slots::inRmSlots], SimdField::intoMask, MaskMove::copy(dst, src), Operands::join([x86::Encode::Field::Field::maskReg(dst), Field::maskRm(src)])) { Steps::to(Puts::next(_, maskReg, Puts::one(Puts::last(Puts::orReg(MaskMove::fromMem(dst), Puts::map(MaskMove::copy(dst), Puts::maskRm))))), Refl()) }
+    theorem intoMask_copy({ dst, src: KReg }):
+        Puts<_>([Slots::Slot::reg, ..Slots::inRmSlots], SimdField::intoMask, MaskMove::copy(dst, src), Operands::join([x86::Encode::Field::Field::maskReg(dst), Field::maskRm(src)]))
+    {
+        Steps::to(Puts::next(_, maskReg, Puts::one(Puts::last(Puts::orReg(MaskMove::fromMem(dst), Puts::map(MaskMove::copy(dst), Puts::maskRm))))), Refl())
+    }
 
-    theorem intoMask_mem({ dst: KReg }, { src: Address }): Puts<_>([Slots::Slot::reg, ..Slots::memSlots], SimdField::intoMask, MaskMove::fromMem(dst, src), Operands::join([x86::Encode::Field::Field::maskReg(dst), Field::mem(src)])) { Steps::to(Puts::next(_, maskReg, Puts::one(Puts::last(Puts::orMem(_, MaskMove::fromMem(dst), src)))), Refl()) }
+    theorem intoMask_mem({ dst: KReg }, { src: Address }):
+        Puts<_>([Slots::Slot::reg, ..Slots::memSlots], SimdField::intoMask, MaskMove::fromMem(dst, src), Operands::join([x86::Encode::Field::Field::maskReg(dst), Field::mem(src)]))
+    {
+        Steps::to(Puts::next(_, maskReg, Puts::one(Puts::last(Puts::orMem(_, MaskMove::fromMem(dst), src)))), Refl())
+    }
 
-    theorem fromGprRounding({ r: Rounding }, s: Size32Up, p: IeeePrecision): Puts<_>([Slots::Slot::rounding, Slots::Slot::static], SimdField::fromGprRounding(s, p), r, x86::Encode::SimdField::SimdField::fromGprRounding(s, p, r)) {
+    theorem fromGprRounding({ r: Rounding }, s: Size32Up, p: IeeePrecision):
+        Puts<_>([Slots::Slot::rounding, Slots::Slot::static], SimdField::fromGprRounding(s, p), r, x86::Encode::SimdField::SimdField::fromGprRounding(s, p, r))
+    {
         match (s, p) {
             (b32, double) => Puts::widen(Puts::ignoredEr, Refl()),
-            (_, _) => Puts::er
+            (_, _) => Puts::er,
         }
     }
 
-    theorem fromGprRounding_none(s: Size32Up, p: IeeePrecision): Puts<_>([Slots::Slot::rounding, Slots::Slot::static], SimdField::fromGprRounding(s, p), Rounding::mxcsr, Operands::blank) {
+    theorem fromGprRounding_none(s: Size32Up, p: IeeePrecision):
+        Puts<_>([Slots::Slot::rounding, Slots::Slot::static], SimdField::fromGprRounding(s, p), Rounding::mxcsr, Operands::blank)
+    {
         match (s, p) {
             (b32, double) => Puts::widen(Puts::ignoredEr, Refl()),
-            (_, _) => Puts::er
+            (_, _) => Puts::er,
         }
     }
 
-    theorem convertFromGpr_plain({ g: Sign }, { p: IeeePrecision }, { s: Size32Up }, { x: Merged<Unit, GprMem> }): Puts<_>([Slots::Slot::w, Slots::Slot::rounding, Slots::Slot::static, Slots::Slot::reg, Slots::Slot::vvvv, ..Slots::rmSlots], SimdField::convertFromGpr(g, p), x86::Syntax::Simd::SimdConvert::fromGpr(g, s, p, x), Operands::join([Field::opSize32or64(s), x86::Encode::Field::Field::mergeInto(Field::gprMem, x)])) { Steps::to(Puts::next(_, Puts::opSize32or64, Puts::over(_, fromGprRounding_none(s, p), Puts::next(_, mergeInto(Field::gprMem, λ _ => Puts::gprMem), Steps::done))), Refl()) }
+    theorem convertFromGpr_plain({ g: Sign }, { p: IeeePrecision }, { s: Size32Up }, { x: Merged<Unit, GprMem> }):
+        Puts<_>([Slots::Slot::w, Slots::Slot::rounding, Slots::Slot::static, Slots::Slot::reg, Slots::Slot::vvvv, ..Slots::rmSlots], SimdField::convertFromGpr(g, p), x86::Syntax::Simd::SimdConvert::fromGpr(g, s, p, x), Operands::join([Field::opSize32or64(s), x86::Encode::Field::Field::mergeInto(Field::gprMem, x)]))
+    {
+        Steps::to(Puts::next(_, Puts::opSize32or64, Puts::over(_, fromGprRounding_none(s, p), Puts::next(_, mergeInto(Field::gprMem, λ _ => Puts::gprMem), Steps::done))), Refl())
+    }
 
-    theorem convertFromGpr_static({ g: Sign }, { p: IeeePrecision }, { s: Size32Up }, { r: RoundMode }, { dst, left: VReg }, { src: GprMem }): Puts<_>([Slots::Slot::w, Slots::Slot::rounding, Slots::Slot::static, Slots::Slot::reg, Slots::Slot::vvvv, ..Slots::inRmSlots], SimdField::convertFromGpr(g, p), SimdConvert::fromGprStatic(g, s, p, r, dst, left, src), Operands::join([
+    theorem convertFromGpr_static(
+        { g: Sign }, { p: IeeePrecision }, { s: Size32Up }, { r: RoundMode }, { dst, left: VReg }, { src: GprMem },
+    ): Puts<_>([Slots::Slot::w, Slots::Slot::rounding, Slots::Slot::static, Slots::Slot::reg, Slots::Slot::vvvv, ..Slots::inRmSlots], SimdField::convertFromGpr(g, p), SimdConvert::fromGprStatic(g, s, p, r, dst, left, src), Operands::join([
         Field::opSize32or64(s),
         x86::Encode::SimdField::SimdField::fromGprRounding(s, p, Rounding::static(r)),
         Field::vecReg(dst),
         Field::vvvvVec(left),
-        Field::vectorGpr(src)
+        Field::vectorGpr(src),
     ]))
-    { Steps::to(Puts::next(_, Puts::opSize32or64, Puts::next(_, fromGprRounding(s, p), Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::vectorGpr, Steps::done))))), Refl()) }
+    {
+        Steps::to(Puts::next(_, Puts::opSize32or64, Puts::next(_, fromGprRounding(s, p), Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::vectorGpr, Steps::done))))), Refl())
+    }
 }
 
 namespace PutsVector {
-    theorem mode<α>(g: Option<RoundMode> → α, r: Option<RoundMode>): PutsRule::Steps<_>([Slots::immSlots], Field::imm8.bind(λ x => DecodeM::pure(g(Field::modeIn(x)))), g(r), Operands::join([x86::Encode::Field::Field::imm8(Field::modeByte(r))])) { Puts::next(_, Puts::imm8, by ground(PutsConstant::modeIn_modeByte, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots, then = Steps::done)) }
+    theorem mode<α>(g: Option<RoundMode> → α, r: Option<RoundMode>):
+        PutsRule::Steps<_>([Slots::immSlots], Field::imm8.bind(λ x => DecodeM::pure(g(Field::modeIn(x)))), g(r), Operands::join([x86::Encode::Field::Field::imm8(Field::modeByte(r))]))
+    {
+        Puts::next(_, Puts::imm8, by ground(PutsConstant::modeIn_modeByte, PutsRule::seqs, PutsRule::chain, PutsRule::fit, PutsRule::fitReg, PutsRule::fitMem, Slots::seq, Slots::apart, Slots::widens, Slots::wellFormed, Slots::implies, Slots::fieldSlots, Operands::join, DecodeM::regOrMem, List::contains, List::all, List::any, Option::any, List::filter, Slots::immSlots, then = Steps::done))
+    }
 
     // A part that no reader reads.
-    theorem unread<α>({ T: Slots }, { Ts: List<Slots> }, { o, o': Operands }, { m: DecodeM(α) }, { a: α }, l: Only(T, o), k: (PutsRule::setsOnly(o, []) && (! T.contains(Slots::Slot::operand))) = true): PutsRule::Steps<_>(Ts, m, a, o') → PutsRule::Steps<_>([T, ..Ts], m, a, o.merge(o')) { Puts::next(λ _ => m, Puts::of(m = DecodeM::pure(()), λ x => x, [], l, by ground(Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, List::contains, List::any), λ _ _ _ _ => Reads::pure)) }
+    theorem unread<α>(
+        { T: Slots }, { Ts: List<Slots> }, { o, o': Operands }, { m: DecodeM(α) }, { a: α },
+        l: Only(T, o),
+        k: (PutsRule::setsOnly(o, []) && (! T.contains(Slots::Slot::operand))) = true,
+    ): PutsRule::Steps<_>(Ts, m, a, o') → PutsRule::Steps<_>([T, ..Ts], m, a, o.merge(o')) {
+        Puts::next(λ _ => m, Puts::of(m = DecodeM::pure(()), λ x => x, [], l, by ground(Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, List::contains, List::any), λ _ _ _ _ => Reads::pure))
+    }
 }
 
 namespace Puts {
-    theorem convertToHalves_plain({ x: VecDest }, { r: Option<RoundMode> }): Puts<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::rmSlots)], SimdField::convertToHalves, SimdConvert::vcvtps2ph(x, r), Operands::join([x86::Encode::Field::Field::vecDest(x), x86::Encode::Field::Field::imm8(Field::modeByte(r))])) { Steps::to(Puts::over(_, Puts::sae(r = Rounding::mxcsr), Puts::next(_, vecDest, PutsVector::mode(SimdConvert::vcvtps2ph(x), r))), Refl()) }
+    theorem convertToHalves_plain({ x: VecDest }, { r: Option<RoundMode> }):
+        Puts<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::rmSlots)], SimdField::convertToHalves, SimdConvert::vcvtps2ph(x, r), Operands::join([x86::Encode::Field::Field::vecDest(x), x86::Encode::Field::Field::imm8(Field::modeByte(r))]))
+    {
+        Steps::to(Puts::over(_, Puts::sae(r = Rounding::mxcsr), Puts::next(_, vecDest, PutsVector::mode(SimdConvert::vcvtps2ph(x), r))), Refl())
+    }
 
     // By hand.
-    theorem convertToHalves_sae({ k: Masking }, { dst, src: VReg }, { r: Option<RoundMode> }): Puts<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::inRmSlots)], SimdField::convertToHalves, SimdConvert::vcvtps2phSae(k, dst, src, r), Operands::join([
+    theorem convertToHalves_sae(
+        { k: Masking }, { dst, src: VReg }, { r: Option<RoundMode> },
+    ): Puts<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::inRmSlots)], SimdField::convertToHalves, SimdConvert::vcvtps2phSae(k, dst, src, r), Operands::join([
         Field::sae(Rounding::sae),
         Field::encoding(Encoding::evex),
         Field::length(Length::v512),
         Field::masking(k),
         Field::vecRm(dst),
         Field::vecReg(src),
-        x86::Encode::Field::Field::imm8(Field::modeByte(r))
+        x86::Encode::Field::Field::imm8(Field::modeByte(r)),
     ]))
-    { Steps::to(Puts::next(_, Puts::sae, PutsVector::unread(T = [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), PutsVector::unread(T = [Slots::Slot::length], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Puts::next(_, Puts::masking, Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, PutsVector::mode(SimdConvert::vcvtps2phSae(k, dst, src), r))))))), Refl()) }
+    {
+        Steps::to(Puts::next(_, Puts::sae, PutsVector::unread(T = [], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), PutsVector::unread(T = [Slots::Slot::length], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Puts::next(_, Puts::masking, Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, PutsVector::mode(SimdConvert::vcvtps2phSae(k, dst, src), r))))))), Refl())
+    }
 }
 
 namespace Twin {
-    theorem floatSource({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Twin<_>(T, m, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ PutsVector::sourceSlots), k₂: PutsRule::fitMem([[Slots::Slot::broadcast, ..Slots::memSlots]], T ++ PutsVector::sourceSlots), x: FloatSource): Twin<_>(T ++ PutsVector::sourceSlots, Field::floatSource(m), x86::Encode::Field::Field::floatSource(w, x)) {
+    theorem floatSource(
+        { T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands,
+        last: (a: Rounding) → Twin<_>(T, m, w(a)),
+        k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ PutsVector::sourceSlots),
+        k₂: PutsRule::fitMem([[Slots::Slot::broadcast, ..Slots::memSlots]], T ++ PutsVector::sourceSlots),
+        x: FloatSource,
+    ): Twin<_>(T ++ PutsVector::sourceSlots, Field::floatSource(m), x86::Encode::Field::Field::floatSource(w, x)) {
         match x {
-            reg(rounding, _) => Twins::ifReg(Field::memOrBroadcast(FloatSource::mem, FloatSource::broadcast), Twin::next(_, last(rounding), rounding, λ x1 => Puts::still(_, Puts::vecRm, Refl(), λ x2 => Twins::done(FloatSource::reg(x1, x2)))), k₁),
-            mem(a1) => Twins::ifMem(_, Twin::one(Twin::same(Puts::whole(FloatSource::mem, FloatSource::broadcast, a1), Refl())), k₂),
-            broadcast(a2) => Twins::ifMem(_, Twin::one(Twin::same(Puts::lane(FloatSource::mem, FloatSource::broadcast, a2), Refl())), k₂)
+            reg(rounding, _) =>
+                Twins::ifReg(Field::memOrBroadcast(FloatSource::mem, FloatSource::broadcast), Twin::next(_, last(rounding), rounding, λ x1 => Puts::still(_, Puts::vecRm, Refl(), λ x2 => Twins::done(FloatSource::reg(x1, x2)))), k₁),
+            mem(a1) =>
+                Twins::ifMem(_, Twin::one(Twin::same(Puts::whole(FloatSource::mem, FloatSource::broadcast, a1), Refl())), k₂),
+            broadcast(a2) =>
+                Twins::ifMem(_, Twin::one(Twin::same(Puts::lane(FloatSource::mem, FloatSource::broadcast, a2), Refl())), k₂),
         }
     }
 
-    theorem floatScalar({ T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands, last: (a: Rounding) → Twin<_>(T, m, w(a)), k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots), k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots), x: FloatScalar): Twin<_>(T ++ Slots::rmSlots, Field::floatScalar(m), x86::Encode::Field::Field::floatScalar(w, x)) {
+    theorem floatScalar(
+        { T: Slots }, { m: DecodeM(Rounding) }, w: Rounding → Operands,
+        last: (a: Rounding) → Twin<_>(T, m, w(a)),
+        k₁: PutsRule::fitReg([T, Slots::inRmSlots], T ++ Slots::rmSlots),
+        k₂: PutsRule::fitMem([Slots::memSlots], T ++ Slots::rmSlots),
+        x: FloatScalar,
+    ): Twin<_>(T ++ Slots::rmSlots, Field::floatScalar(m), x86::Encode::Field::Field::floatScalar(w, x)) {
         match x {
-            reg(rounding, _) => Twins::ifReg(_, Twin::next(_, last(rounding), rounding, λ x1 => Puts::still(_, Puts::vecRm, Refl(), λ x2 => Twins::done(FloatScalar::reg(x1, x2)))), k₁),
-            mem(_) => Twins::ifMem(_, Twin::one(Twin::same(Puts::map(FloatScalar::mem, Puts::mem), Refl())), k₂)
+            reg(rounding, _) =>
+                Twins::ifReg(_, Twin::next(_, last(rounding), rounding, λ x1 => Puts::still(_, Puts::vecRm, Refl(), λ x2 => Twins::done(FloatScalar::reg(x1, x2)))), k₁),
+            mem(_) => Twins::ifMem(_, Twin::one(Twin::same(Puts::map(FloatScalar::mem, Puts::mem), Refl())), k₂),
         }
     }
 
-    theorem unary<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Twin<_>(T, m, w(a)), k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::unarySlots(T)), k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length], Slots::regSlots, Slots::rmSlots], PutsVector::unarySlots(T)), k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, T], PutsVector::unarySlots(T)), x: Unary<α>): Twin<_>(PutsVector::unarySlots(T), Field::unary(m), x86::Encode::Field::Field::unary(w, x)) {
+    theorem unary<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Twin<_>(T, m, w(a)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::unarySlots(T)),
+        k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length], Slots::regSlots, Slots::rmSlots], PutsVector::unarySlots(T)),
+        k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, T], PutsVector::unarySlots(T)),
+        x: Unary<α>,
+    ): Twin<_>(PutsVector::unarySlots(T), Field::unary(m), x86::Encode::Field::Field::unary(w, x)) {
         match x {
-            legacy(_, _) => Twins::legacy(_, _, Puts::still(_, Puts::vecReg, Refl(), λ x1 => Puts::still(_, Puts::vecMem, Refl(), λ x2 => Twins::done(Unary::legacy(x1, x2)))), k₁),
-            vex(_, _, _) => Twins::vex(_, _, Twin::next(_, Twin::vexLength(_), VexLength::v128, λ x3 => Puts::still(_, Puts::vecReg, Refl(), λ x4 => Puts::still(_, Puts::vecMem, Refl(), λ x5 => Twins::done(Unary::vex(x3, x4, x5))))), k₂),
-            evex(_, _, _, src) => Twins::evex(_, _, Twin::next(_, Twin::length(_), Length::v128, λ x6 => Puts::still(_, Puts::masking, Refl(), λ x7 => Puts::still(_, Puts::vecReg, Refl(), λ x8 => Twin::next(_, last(src), src, λ x9 => Twins::done(Unary::evex(x6, x7, x8, x9)))))), k₃)
+            legacy(_, _) =>
+                Twins::legacy(_, _, Puts::still(_, Puts::vecReg, Refl(), λ x1 => Puts::still(_, Puts::vecMem, Refl(), λ x2 => Twins::done(Unary::legacy(x1, x2)))), k₁),
+            vex(_, _, _) =>
+                Twins::vex(_, _, Twin::next(_, Twin::vexLength(_), VexLength::v128, λ x3 => Puts::still(_, Puts::vecReg, Refl(), λ x4 => Puts::still(_, Puts::vecMem, Refl(), λ x5 => Twins::done(Unary::vex(x3, x4, x5))))), k₂),
+            evex(_, _, _, src) =>
+                Twins::evex(_, _, Twin::next(_, Twin::length(_), Length::v128, λ x6 => Puts::still(_, Puts::masking, Refl(), λ x7 => Puts::still(_, Puts::vecReg, Refl(), λ x8 => Twin::next(_, last(src), src, λ x9 => Twins::done(Unary::evex(x6, x7, x8, x9)))))), k₃),
         }
     }
 
     // By hand.
-    theorem packed<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Twin<_>(T, m, w(a)), k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::packedSlots(T)), k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length], Slots::regSlots, [Slots::Slot::vvvv], Slots::rmSlots], PutsVector::packedSlots(T)), k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T)), x: Packed<α>): Twin<_>(PutsVector::packedSlots(T), Field::packed(m), x86::Encode::Field::Field::packed(w, x)) {
+    theorem packed<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Twin<_>(T, m, w(a)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::packedSlots(T)),
+        k₂: PutsRule::fit(Some(Encoding::vex), [[Slots::Slot::length], Slots::regSlots, [Slots::Slot::vvvv], Slots::rmSlots], PutsVector::packedSlots(T)),
+        k₃: PutsRule::fit(Some(Encoding::evex), [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T)),
+        x: Packed<α>,
+    ): Twin<_>(PutsVector::packedSlots(T), Field::packed(m), x86::Encode::Field::Field::packed(w, x)) {
         match x {
-            legacy(dst, right) => Twins::legacy(_, _, Puts::still(_, Puts::vecReg(v = dst), Refl(), λ x1 => Puts::still(_, Puts::vecMem(x = right), Refl(), λ x2 => Twins::done(Packed::legacy(x1, x2)))), k₁),
-            vex(l, dst, left, right) => Twins::vex(_, _, Twin::next(_, Twin::vexLength(l), VexLength::v128, λ x3 => Puts::still(_, Puts::vecReg(v = dst), Refl(), λ x4 => Puts::still(_, Puts::vvvvVec(v = left), Refl(), λ x5 => Puts::still(_, Puts::vecMem(x = right), Refl(), λ x6 => Twins::done(Packed::vex(x3, x4, x5, x6)))))), k₂),
-            evex(l, k, dst, left, right) => Twins::evex(_, _, Twin::next(_, Twin::length(l), Length::v128, λ x7 => Puts::still(_, Puts::masking(k = k), Refl(), λ x8 => Puts::still(_, Puts::vecReg(v = dst), Refl(), λ x9 => Puts::still(_, Puts::vvvvVec(v = left), Refl(), λ x10 => Twin::next(_, last(right), right, λ x11 => Twins::done(Packed::evex(x7, x8, x9, x10, x11))))))), k₃)
+            legacy(dst, right) =>
+                Twins::legacy(_, _, Puts::still(_, Puts::vecReg(v = dst), Refl(), λ x1 => Puts::still(_, Puts::vecMem(x = right), Refl(), λ x2 => Twins::done(Packed::legacy(x1, x2)))), k₁),
+            vex(l, dst, left, right) =>
+                Twins::vex(_, _, Twin::next(_, Twin::vexLength(l), VexLength::v128, λ x3 => Puts::still(_, Puts::vecReg(v = dst), Refl(), λ x4 => Puts::still(_, Puts::vvvvVec(v = left), Refl(), λ x5 => Puts::still(_, Puts::vecMem(x = right), Refl(), λ x6 => Twins::done(Packed::vex(x3, x4, x5, x6)))))), k₂),
+            evex(l, k, dst, left, right) =>
+                Twins::evex(_, _, Twin::next(_, Twin::length(l), Length::v128, λ x7 => Puts::still(_, Puts::masking(k = k), Refl(), λ x8 => Puts::still(_, Puts::vecReg(v = dst), Refl(), λ x9 => Puts::still(_, Puts::vvvvVec(v = left), Refl(), λ x10 => Twin::next(_, last(right), right, λ x11 => Twins::done(Packed::evex(x7, x8, x9, x10, x11))))))), k₃),
         }
     }
 
-    theorem scalar<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, last: (a: α) → Twin<_>(T, m, w(a)), k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::scalarSlots(T)), k₂: PutsRule::fit(Some(Encoding::vex), [Slots::regSlots, [Slots::Slot::vvvv], Slots::rmSlots], PutsVector::scalarSlots(T)), k₃: PutsRule::fit(Some(Encoding::evex), [Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::scalarSlots(T)), x: Scalar<α>): Twin<_>(PutsVector::scalarSlots(T), Field::scalar(m), x86::Encode::Field::Field::scalar(w, x)) {
+    theorem scalar<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands,
+        last: (a: α) → Twin<_>(T, m, w(a)),
+        k₁: PutsRule::fit(Some(Encoding::legacy), [Slots::regSlots, Slots::rmSlots], PutsVector::scalarSlots(T)),
+        k₂: PutsRule::fit(Some(Encoding::vex), [Slots::regSlots, [Slots::Slot::vvvv], Slots::rmSlots], PutsVector::scalarSlots(T)),
+        k₃: PutsRule::fit(Some(Encoding::evex), [Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::scalarSlots(T)),
+        x: Scalar<α>,
+    ): Twin<_>(PutsVector::scalarSlots(T), Field::scalar(m), x86::Encode::Field::Field::scalar(w, x)) {
         match x {
-            legacy(_, _) => Twins::legacy(_, _, Puts::still(_, Puts::vecReg, Refl(), λ x1 => Puts::still(_, Puts::vecMem, Refl(), λ x2 => Twins::done(Scalar::legacy(x1, x2)))), k₁),
-            vex(_, _, _) => Twins::vex(_, _, Puts::still(_, Puts::vecReg, Refl(), λ x3 => Puts::still(_, Puts::vvvvVec, Refl(), λ x4 => Puts::still(_, Puts::vecMem, Refl(), λ x5 => Twins::done(Scalar::vex(x3, x4, x5))))), k₂),
-            evex(_, _, _, right) => Twins::evex(_, _, Puts::still(_, Puts::masking, Refl(), λ x6 => Puts::still(_, Puts::vecReg, Refl(), λ x7 => Puts::still(_, Puts::vvvvVec, Refl(), λ x8 => Twin::next(_, last(right), right, λ x9 => Twins::done(Scalar::evex(x6, x7, x8, x9)))))), k₃)
+            legacy(_, _) =>
+                Twins::legacy(_, _, Puts::still(_, Puts::vecReg, Refl(), λ x1 => Puts::still(_, Puts::vecMem, Refl(), λ x2 => Twins::done(Scalar::legacy(x1, x2)))), k₁),
+            vex(_, _, _) =>
+                Twins::vex(_, _, Puts::still(_, Puts::vecReg, Refl(), λ x3 => Puts::still(_, Puts::vvvvVec, Refl(), λ x4 => Puts::still(_, Puts::vecMem, Refl(), λ x5 => Twins::done(Scalar::vex(x3, x4, x5))))), k₂),
+            evex(_, _, _, right) =>
+                Twins::evex(_, _, Puts::still(_, Puts::masking, Refl(), λ x6 => Puts::still(_, Puts::vecReg, Refl(), λ x7 => Puts::still(_, Puts::vvvvVec, Refl(), λ x8 => Twin::next(_, last(right), right, λ x9 => Twins::done(Scalar::evex(x6, x7, x8, x9)))))), k₃),
         }
     }
 
-    theorem maskOperands<α>({ T: Slots }, { m: DecodeM(α) }, w: α → Operands, x: MaskOperands<α>, last: (a: α) → Twin<_>(T, m, w(a)), k: PutsRule::fit(None, [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T))): Twin<_>(PutsVector::packedSlots(T), Field::maskOperands(m), x86::Encode::Field::Field::maskOperands(w, x)) { Twins::to(Twin::next(_, Twin::length(_), Length::v128, λ x1 => Puts::still(_, Puts::mergeMask, Refl(), λ x2 => Puts::still(_, Puts::maskReg, Refl(), λ x3 => Puts::still(_, Puts::vvvvVec, Refl(), λ x4 => Twin::next(_, last(x.right), x.right, λ x5 => Twins::done(_)))))), k) }
+    theorem maskOperands<α>(
+        { T: Slots }, { m: DecodeM(α) }, w: α → Operands, x: MaskOperands<α>,
+        last: (a: α) → Twin<_>(T, m, w(a)),
+        k: PutsRule::fit(None, [[Slots::Slot::length], Slots::maskSlots, Slots::regSlots, [Slots::Slot::vvvv], T], PutsVector::packedSlots(T)),
+    ): Twin<_>(PutsVector::packedSlots(T), Field::maskOperands(m), x86::Encode::Field::Field::maskOperands(w, x)) {
+        Twins::to(Twin::next(_, Twin::length(_), Length::v128, λ x1 => Puts::still(_, Puts::mergeMask, Refl(), λ x2 => Puts::still(_, Puts::maskReg, Refl(), λ x3 => Puts::still(_, Puts::vvvvVec, Refl(), λ x4 => Twin::next(_, last(x.right), x.right, λ x5 => Twins::done(_)))))), k)
+    }
 }
 
 namespace PutsVector {
@@ -335,14 +590,14 @@ namespace PutsVector {
         match x {
             legacy => VecForm::legacy,
             vex(_) => VecForm::vex(VexLength::v128),
-            evex(_, k) => VecForm::evex(Length::v128, k)
+            evex(_, k) => VecForm::evex(Length::v128, k),
         }
     }
 
     fn shortened(x: VecDest) → VecDest {
         match x {
             reg(f, dst, src) => VecDest::reg(shortForm(f), dst, src),
-            mem(f, dst, src) => VecDest::mem(shortForm(f), dst, src)
+            mem(f, dst, src) => VecDest::mem(shortForm(f), dst, src),
         }
     }
 
@@ -354,42 +609,54 @@ namespace PutsVector {
             (legacy, b16) => Refl(),
             (vex(_), b16) => Refl(),
             (evex(_, _), b16) => Refl(),
-            (_, _) => Refl()
+            (_, _) => Refl(),
         }
     }
 
-    theorem relax_dest(x: VecDest, r: Option<RoundMode>): Reads::relax(Operands::join([x86::Encode::Field::Field::vecDest(x), x86::Encode::Field::Field::imm8(Field::modeByte(r))])) = Operands::join([x86::Encode::Field::Field::vecDest(shortened(x)), x86::Encode::Field::Field::imm8(Field::modeByte(r))]) {
+    theorem relax_dest(x: VecDest, r: Option<RoundMode>):
+        Reads::relax(Operands::join([x86::Encode::Field::Field::vecDest(x), x86::Encode::Field::Field::imm8(Field::modeByte(r))])) = Operands::join([x86::Encode::Field::Field::vecDest(shortened(x)), x86::Encode::Field::Field::imm8(Field::modeByte(r))])
+    {
         match x {
             reg(evex(_, none), _, _) => Refl(),
             reg(_, _, _) => Refl(),
-            mem(f, a, src) => relax_dest_go(a, src, r, f, a.addressSize)
+            mem(f, a, src) => relax_dest_go(a, src, r, f, a.addressSize),
         }
     }
 }
 
 namespace Twin {
     // By hand.
-    theorem convertToHalves_plain(x: VecDest, r: Option<RoundMode>): Twin<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::rmSlots)], SimdField::convertToHalves, Operands::join([x86::Encode::Field::Field::vecDest(x), x86::Encode::Field::Field::imm8(Field::modeByte(r))])) { Twin::other(Path::carry(Puts<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::rmSlots)], SimdField::convertToHalves, SimdConvert::vcvtps2ph(PutsVector::shortened(x), r)), Path::back(PutsVector::relax_dest(x, r)), Puts::convertToHalves_plain(x = PutsVector::shortened(x), r = r))) }
+    theorem convertToHalves_plain(x: VecDest, r: Option<RoundMode>):
+        Twin<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::rmSlots)], SimdField::convertToHalves, Operands::join([x86::Encode::Field::Field::vecDest(x), x86::Encode::Field::Field::imm8(Field::modeByte(r))]))
+    {
+        Twin::other(Path::carry(Puts<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::rmSlots)], SimdField::convertToHalves, SimdConvert::vcvtps2ph(PutsVector::shortened(x), r)), Path::back(PutsVector::relax_dest(x, r)), Puts::convertToHalves_plain(x = PutsVector::shortened(x), r = r)))
+    }
 }
 
 namespace PutsVector {
-    theorem to_register(f: VecForm<Masking>, dst, src: VReg, r: Option<RoundMode>): Puts<_>([Slots::Slot::rounding, Slots::Slot::imm, ..unarySlots(Slots::inRmSlots)], SimdField::convertToHalves, SimdConvert::vcvtps2ph(VecDest::reg(f, dst, src), r), Operands::join([x86::Encode::Field::Field::vecDest(VecDest::reg(f, dst, src)), x86::Encode::Field::Field::imm8(Field::modeByte(r))])) { Steps::to(Puts::over(_, Puts::sae(r = Rounding::mxcsr), Puts::next(_, Steps::ifReg(U = unarySlots(Slots::inRmSlots), _, Puts::next(_, Puts::form(Field::masking, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, Steps::done))), Refl()), mode(SimdConvert::vcvtps2ph(VecDest::reg(f, dst, src)), r))), Refl()) }
+    theorem to_register(f: VecForm<Masking>, dst, src: VReg, r: Option<RoundMode>):
+        Puts<_>([Slots::Slot::rounding, Slots::Slot::imm, ..unarySlots(Slots::inRmSlots)], SimdField::convertToHalves, SimdConvert::vcvtps2ph(VecDest::reg(f, dst, src), r), Operands::join([x86::Encode::Field::Field::vecDest(VecDest::reg(f, dst, src)), x86::Encode::Field::Field::imm8(Field::modeByte(r))]))
+    {
+        Steps::to(Puts::over(_, Puts::sae(r = Rounding::mxcsr), Puts::next(_, Steps::ifReg(U = unarySlots(Slots::inRmSlots), _, Puts::next(_, Puts::form(Field::masking, λ _ => Puts::masking, Refl(), Refl(), Refl()), Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, Steps::done))), Refl()), mode(SimdConvert::vcvtps2ph(VecDest::reg(f, dst, src)), r))), Refl())
+    }
 }
 
 namespace Twin {
-    theorem convertToHalves_sae(k: Masking, dst, src: VReg, r: Option<RoundMode>): Twin<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::inRmSlots)], SimdField::convertToHalves, Operands::join([
+    theorem convertToHalves_sae(
+        k: Masking, dst, src: VReg, r: Option<RoundMode>,
+    ): Twin<_>([Slots::Slot::rounding, Slots::Slot::imm, ..PutsVector::unarySlots(Slots::inRmSlots)], SimdField::convertToHalves, Operands::join([
         Field::sae(Rounding::sae),
         Field::encoding(Encoding::evex),
         Field::length(Length::v512),
         Field::masking(k),
         Field::vecRm(dst),
         Field::vecReg(src),
-        x86::Encode::Field::Field::imm8(Field::modeByte(r))
+        x86::Encode::Field::Field::imm8(Field::modeByte(r)),
     ]))
     {
         match k {
             none => Twin::other(PutsVector::to_register(VecForm::evex(Length::v128, Masking::none), dst, src, r)),
-            _ => Twin::other(PutsVector::to_register(VecForm::evex(Length::v128, k), dst, src, r))
+            _ => Twin::other(PutsVector::to_register(VecForm::evex(Length::v128, k), dst, src, r)),
         }
     }
 }

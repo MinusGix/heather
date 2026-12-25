@@ -5,10 +5,16 @@
 export import self::matrix;
 import std::core;
 
-fn Matrix::apply as *<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>) → Vector<K, m> { Vector::build(λ i row => ∑ k < n, A[i, k] * x[k]) }
+fn Matrix::apply as *<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>) → Vector<K, m> {
+    Vector::build(λ i row => ∑ k < n, A[i, k] * x[k])
+}
 
 namespace Matrix<K: Semiring>({ m, n: ℕ }) {
-    theorem apply_at({ A: Matrix<K, m, n> }, { x: Vector<K, n> }, { i: ℕ }, { row: i < m }): (A * x)[i] = ∑ k < n, A[i, k] * x[k] { Vector::build_at.trans(Refl()) }
+    theorem apply_at(
+        { A: Matrix<K, m, n> }, { x: Vector<K, n> }, { i: ℕ }, { row: i < m },
+    ): (A * x)[i] = ∑ k < n, A[i, k] * x[k] {
+        Vector::build_at.trans(Refl())
+    }
 
     theorem apply_congr({ A, A': Matrix<K, m, n> }, { x, x': Vector<K, n> }, h: A ≈ A', g: x ≈ x'): A * x ≈ A' * x' {
         λ i row => {
@@ -24,7 +30,11 @@ register rw Matrix::apply_congr;
 
 fn Vector::column<K>({ n: ℕ }, x: Vector<K, n>) → Matrix<K, n, 1> { Matrix::build(λ i _ row _ => x[i]) }
 
-theorem Vector::entry_of_column<K>({ n: ℕ }, { x: Vector<K, n> }, { i, j: ℕ }, { row: i < n }, { column: j < 1 }): (x.column())[i, j] = x[i] { Matrix::build_at }
+theorem Vector::entry_of_column<K>(
+    { n: ℕ }, { x: Vector<K, n> }, { i, j: ℕ }, { row: i < n }, { column: j < 1 },
+): (x.column())[i, j] = x[i] {
+    Matrix::build_at
+}
 
 theorem Vector::of_columns<K: Setoid>({ n: ℕ }, { x, y: Vector<K, n> }, h: x.column() ≈ y.column()): x ≈ y {
     λ i inside => {
@@ -43,12 +53,14 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
     }
 
     theorem apply_apply({ p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, x: Vector<K, p>): A * B * x ≈ A * (B * x) {
-        have same: (A * B * x).column() ≈ (A * (B * x)).column() := by rw(Matrix::apply_column, Matrix::apply_column, Matrix::apply_column, Matrix::mul_assoc);
+        have same: (A * B * x).column() ≈ (A * (B * x)).column() :=
+            by rw(Matrix::apply_column, Matrix::apply_column, Matrix::apply_column, Matrix::mul_assoc);
         Vector::of_columns(same)
     }
 
     theorem identity_apply(x: Vector<K, n>): Matrix::identity<K, n> * x ≈ x {
-        have same: (Matrix::identity<K, n> * x).column() ≈ x.column() := by rw(Matrix::apply_column, Matrix::identity_mul);
+        have same: (Matrix::identity<K, n> * x).column() ≈ x.column() :=
+            by rw(Matrix::apply_column, Matrix::identity_mul);
         Vector::of_columns(same)
     }
 
@@ -60,21 +72,28 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
     }
 }
 
-theorem Vector::dot_column<K: CommSemiring>({ n: ℕ }, { x, y: Vector<K, n> }): (x.column()ᵀ * y.column())[0, 0] ≈ x.dot(y) {
+theorem Vector::dot_column<K: CommSemiring>({ n: ℕ }, { x, y: Vector<K, n> }):
+    (x.column()ᵀ * y.column())[0, 0] ≈ x.dot(y)
+{
     rw(Vector::dot, Matrix::mul_at);
     K.sum_congr(n, λ k low => by rw(Matrix::transpose_at, Vector::entry_of_column, Vector::entry_of_column))
 }
 
 // Both sides are the one entry of `xᵀ * Aᵀ * y`.
-theorem Matrix::dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>): (A * x).dot(y) ≈ x.dot(Aᵀ * y) {
-    have same: (A * x).column()ᵀ * y.column() ≈ x.column()ᵀ * (Aᵀ * y).column() := by rw(Matrix::apply_column, Matrix::apply_column, Matrix::transpose_mul, Matrix::mul_assoc);
+theorem Matrix::dot_transpose<K: CommSemiring>(
+    { m, n: ℕ }, A: Matrix<K, m, n>, x: Vector<K, n>, y: Vector<K, m>,
+): (A * x).dot(y) ≈ x.dot(Aᵀ * y) {
+    have same: (A * x).column()ᵀ * y.column() ≈ x.column()ᵀ * (Aᵀ * y).column() :=
+        by rw(Matrix::apply_column, Matrix::apply_column, Matrix::transpose_mul, Matrix::mul_assoc);
     have entry := same(0, 0, by omega, by omega);
     rw(Vector::dot_column, Vector::dot_column) in entry;
     entry
 }
 
 // An entry of `Aᵀ * y` is a column of `A` times `y`.
-theorem Matrix::transpose_apply<K: CommSemiring>({ m, n: ℕ }, { A: Matrix<K, m, n> }, { y: Vector<K, m> }, { j: ℕ }, { inside: j < n }): (Aᵀ * y)[j] ≈ A.column(j).dot(y) {
+theorem Matrix::transpose_apply<K: CommSemiring>(
+    { m, n: ℕ }, { A: Matrix<K, m, n> }, { y: Vector<K, m> }, { j: ℕ }, { inside: j < n },
+): (Aᵀ * y)[j] ≈ A.column(j).dot(y) {
     rw(Matrix::apply_at);
     K.sum_congr(m, λ i row => by rw(Matrix::transpose_at, Matrix::column_at))
 }

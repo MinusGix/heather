@@ -52,27 +52,33 @@ theorem Read::all_next<R: Read>(from: R): Read::all(from) = match R.next(from) {
     (None, after) => (Reading { text: b"", trouble: None }, after),
     (Some(piece), after) => match piece {
         Err(why) => (Reading { text: b"", trouble: Some(why) }, after),
-        Ok(t) => ((Read::all(after)).fst.after(t), (Read::all(after)).snd),
+        Ok(t) => (Read::all(after).fst.after(t), Read::all(after).snd),
     },
 } {
     rw(Read::all_eq(from));
-    known_is(R.left, from, R.next(from), λ after => (Reading { text: b"", trouble: None }, after), λ piece after => match piece {
-        Err(why) => (Reading { text: b"", trouble: Some(why) }, after),
-        Ok(t) => ((Read::all(after)).fst.after(t), (Read::all(after)).snd),
-    }, R.less(from))
+    known_is(
+        R.left,
+        from,
+        R.next(from),
+        λ after => (Reading { text: b"", trouble: None }, after),
+        λ piece after => match piece {
+            Err(why) => (Reading { text: b"", trouble: Some(why) }, after),
+            Ok(t) => (Read::all(after).fst.after(t), Read::all(after).snd),
+        },
+        R.less(from),
+    )
 }
 
 // To prove something about every input, one may use it for what `next` leaves.
-theorem Read::induct<R: Read>(P: R → Sort, step: ∀ from: R, Then(P, R.next(from)) → P(from), from: R): P(from) { Source::induct(P, step, from) }
+theorem Read::induct<R: Read>(P: R → Sort, step: ∀ from: R, Then(P, R.next(from)) → P(from), from: R): P(from) {
+    Source::induct(P, step, from)
+}
 
 // **A program that sees one piece after another sees the whole text.** `runs` is its loop. It goes on with
 // what `sees` makes of a piece, and stops at an error. If it doesn't matter where a text is cut, then
 // what it has seen in the end is `all`.
 theorem Read::sees_all<R: Read, S, T>(
-    runs: R → S → T,
-    sees: S → Text → S,
-    ends: R → S → T,
-    breaks: R → Error → T,
+    runs: R → S → T, sees: S → Text → S, ends: R → S → T, breaks: R → Error → T,
     round: ∀ from: R, ∀ s: S, runs(from, s) = match R.next(from) {
         (None, after) => ends(after, s),
         (Some(piece), after) => match piece {
@@ -83,29 +89,32 @@ theorem Read::sees_all<R: Read, S, T>(
     nothing: ∀ s: S, sees(s, b"") = s,
     cut: ∀ s: S, ∀ a, b: Text, sees(s, a ++ b) = sees(sees(s, a), b),
     from: R,
-): ∀ s: S, runs(from, s) = match (Read::all(from)).fst.trouble {
-    None => ends((Read::all(from)).snd, sees(s, (Read::all(from)).fst.text)),
-    Some(why) => breaks((Read::all(from)).snd, why),
-}
-{
-    let Sees := λ(from: R) => ∀ s: S, runs(from, s) = match (Read::all(from)).fst.trouble {
-        None => ends((Read::all(from)).snd, sees(s, (Read::all(from)).fst.text)),
-        Some(why) => breaks((Read::all(from)).snd, why),
+): ∀ s: S, runs(from, s) = match Read::all(from).fst.trouble {
+    None => ends(Read::all(from).snd, sees(s, Read::all(from).fst.text)),
+    Some(why) => breaks(Read::all(from).snd, why),
+} {
+    let Sees := λ(from: R) => ∀ s: S, runs(from, s) = match Read::all(from).fst.trouble {
+        None => ends(Read::all(from).snd, sees(s, Read::all(from).fst.text)),
+        Some(why) => breaks(Read::all(from).snd, why),
     };
-    Source::induct(Sees, λ from later s => {
-        rw(round(from, s), Read::all_next(from));
-        match R.next(from) {
-            (None, after) => map_eq(λ s => ends(after, s), _, _, nothing(s).symm),
-            (Some(piece), after) => match piece {
-                Err(_) => Refl(),
-                Ok(t) => {
-                    have more := later(sees(s, t));
-                    rw(-cut(s, t, (Read::all(after)).fst.text)) in more;
-                    more
+    Source::induct(
+        Sees,
+        λ from later s => {
+            rw(round(from, s), Read::all_next(from));
+            match R.next(from) {
+                (None, after) => map_eq(λ s => ends(after, s), _, _, nothing(s).symm),
+                (Some(piece), after) => match piece {
+                    Err(_) => Refl(),
+                    Ok(t) => {
+                        have more := later(sees(s, t));
+                        rw(-cut(s, t, Read::all(after).fst.text)) in more;
+                        more
+                    },
                 },
-            },
-        }
-    }, from)
+            }
+        },
+        from,
+    )
 }
 
 // The same, from the list of all pieces that come: the texts before the first error, and that error.
@@ -129,23 +138,30 @@ fn first_error(pieces: List<Result<Text, Error>>) → Option<Error> {
     }
 }
 
-theorem Read::all_is<R: Read>(from: R): (Read::all(from)).fst = Reading { text: (texts_of(coming(from))).flatten(), trouble: first_error(coming(from)) } {
-    Read::induct(λ from => (Read::all(from)).fst = Reading { text: (texts_of(coming(from))).flatten(), trouble: first_error(coming(from)) }, λ from later => {
-        rw(Read::all_next(from), coming_next(from));
-        match R.next(from) {
-            (None, _) => Refl(),
-            (Some(piece), after) => match piece {
-                Err(_) => Refl(),
-                Ok(t) => {
-                    rw(later);
-                    Refl()
+theorem Read::all_is<R: Read>(from: R):
+    Read::all(from).fst = Reading { text: texts_of(coming(from)).flatten(), trouble: first_error(coming(from)) }
+{
+    Read::induct(
+        λ from => Read::all(from).fst = Reading { text: texts_of(coming(from)).flatten(), trouble: first_error(coming(from)) },
+        λ from later => {
+            rw(Read::all_next(from), coming_next(from));
+            match R.next(from) {
+                (None, _) => Refl(),
+                (Some(piece), after) => match piece {
+                    Err(_) => Refl(),
+                    Ok(t) => {
+                        rw(later);
+                        Refl()
+                    },
                 },
-            },
-        }
-    }, from)
+            }
+        },
+        from,
+    )
 }
 
 // # In memory
+
 // The pieces, one after the other. For a file that breaks off, one of them is an error.
 fn first<A>(pieces: &mut List<A>) → Option<A> {
     match pieces {
@@ -167,10 +183,11 @@ theorem first_less<A>(pieces: List<A>): Source::Less(λ ps => ps.len(), pieces, 
 instance Read<List<Result<Text, Error>>> {
     next := first,
     left := λ pieces => pieces.len(),
-    less := first_less
+    less := first_less,
 }
 
 // # Asking for one piece after another
+
 // This is how a file is read. A program doesn't see it: `Input` makes a `Read` of it.
 inductive Got {
     some(t: Text),
@@ -216,7 +233,9 @@ namespace Input {
     fn new<R>(from: R) → Input<R> { Input { inner: from, stopped: false } }
 
     fn next<R: Fetch>(self: &mut Input<R>) → Option<Result<Text, Error>> {
-        if self.stopped { None } else {
+        if self.stopped {
+            None
+        } else {
             match self.inner.fetch() {
                 Got::some(t) => Some(Ok(t)),
                 Got::end => {
@@ -242,13 +261,13 @@ namespace Input {
 instance<R: Fetch> Read<Input<R>> {
     next := Input::next,
     left := Input::left,
-    less := Input::less
+    less := Input::less,
 }
 
 // It read all of `t`, or a beginning and then there was trouble.
 fn Reading::Of(self: Reading, t: Text) → Sort { Arrived(self.text, t, self.trouble) }
 
-theorem Reading::of_after(read: Reading, { t: Text }, h: read.Of(t), first: Text): (read.after(first)).Of(first ++ t) {
+theorem Reading::of_after(read: Reading, { t: Text }, h: read.Of(t), first: Text): read.after(first).Of(first ++ t) {
     match read {
         { text, trouble } => match trouble {
             None => map_eq(λ t => first ++ t, _, _, h),
@@ -257,26 +276,35 @@ theorem Reading::of_after(read: Reading, { t: Text }, h: read.Of(t), first: Text
     }
 }
 
-theorem Input::next_is<R: Fetch>(from: Input<R>, fresh: from.stopped = false): Input::next(from) = match R.fetch(from.inner) {
+theorem Input::next_is<R: Fetch>(
+    from: Input<R>,
+    fresh: from.stopped = false,
+): Input::next(from) = match R.fetch(from.inner) {
     (Got::some(t), after) => (Some(Ok(t)), Input::new(after)),
     (Got::end, after) => (None, Input { inner: after, stopped: true }),
     (Got::failed(why), after) => (Some(Err(why)), Input { inner: after, stopped: true }),
-} { by ground(Input::next, Input::new) }
+} {
+    by ground(Input::next, Input::new)
+}
 
 // **What it gives is what the file still had:** all of it, or a beginning and the trouble.
-theorem Input::reads<R: Fetches>(file: R): (Read::all(Input::new(file))).fst.Of(R.rest(file)) {
-    let Tells := λ(from: Input<R>) => from.stopped = false → (Read::all(from)).fst.Of(R.rest(from.inner));
-    (Read::induct(Tells, λ from later fresh => {
-        have comes: Got::Comes(R.rest, from.inner, R.fetch(from.inner)) := R.comes(from.inner);
-        rw(Input::next_is(from, fresh)) in later;
-        rw(Read::all_next(from), Input::next_is(from, fresh));
-        match R.fetch(from.inner) {
-            (Got::some(t), after) => {
-                rw(comes);
-                Reading::of_after(_, later(Refl()), t)
-            },
-            (Got::end, _) => Eq::symm(comes),
-            (Got::failed(_), _) => Begins::none(R.rest(from.inner)),
-        }
-    }, Input::new(file)))(Refl())
+theorem Input::reads<R: Fetches>(file: R): Read::all(Input::new(file)).fst.Of(R.rest(file)) {
+    let Tells := λ(from: Input<R>) => from.stopped = false → Read::all(from).fst.Of(R.rest(from.inner));
+    (Read::induct(
+        Tells,
+        λ from later fresh => {
+            have comes: Got::Comes(R.rest, from.inner, R.fetch(from.inner)) := R.comes(from.inner);
+            rw(Input::next_is(from, fresh)) in later;
+            rw(Read::all_next(from), Input::next_is(from, fresh));
+            match R.fetch(from.inner) {
+                (Got::some(t), after) => {
+                    rw(comes);
+                    Reading::of_after(_, later(Refl()), t)
+                },
+                (Got::end, _) => Eq::symm(comes),
+                (Got::failed(_), _) => Begins::none(R.rest(from.inner)),
+            }
+        },
+        Input::new(file),
+    ))(Refl())
 }

@@ -44,7 +44,9 @@ namespace PlatformMsr {
 
     fn variableMtrrs → MsrRange { MsrRange(first = 0x200, last = 0x213) }
 
-    fn fixedMtrrs → List<MsrRange> { [MsrRange::one(0x250), MsrRange(first = 0x258, last = 0x259), MsrRange(first = 0x268, last = 0x26F)] }
+    fn fixedMtrrs → List<MsrRange> {
+        [MsrRange::one(0x250), MsrRange(first = 0x258, last = 0x259), MsrRange(first = 0x268, last = 0x26F)]
+    }
 
     fn mtrrDefType → ℕ { 0x2FF }
 
@@ -60,10 +62,13 @@ namespace PlatformMsr {
 
     // The registers that both vendors number alike. Changing a memory type range is not modelled.
     // Error logs that exist can be read and enabled, and their status cleared. SDM 3B 18.3, APM 2 9.3.
-    fn common → MsrTable { [(MsrRule::constant, [MsrRange::one(mtrrCap), MsrRange::one(mcgCap)]), (MsrRule::partlyKnown(bv(0, 64), bv(0, 64)), [variableMtrrs, MsrRange::one(mtrrDefType), ..fixedMtrrs]), (MsrRule::gauge(bv(0, 64)), [MsrRange::one(mperf), MsrRange::one(aperf), MsrRange::one(mcgStatus)] ++ mcBanks.each(4, 1)), (MsrRule::gauge(Masks::everyBit), mcBanks.each(4, 0)), (MsrRule::status, [mcBanks]), (MsrRule::command(bv(1, 64), bv(1, 64)), [MsrRange::one(flushCmd)]), (MsrRule::inert, [MsrRange::one(mcgCtl), lastBranchAndInt, qosCfg, MsrRange::one(qmEvtSel), MsrRange::one(pqrAssoc), qosMasks])] }
+    fn common → MsrTable {
+        [(MsrRule::constant, [MsrRange::one(mtrrCap), MsrRange::one(mcgCap)]), (MsrRule::partlyKnown(bv(0, 64), bv(0, 64)), [variableMtrrs, MsrRange::one(mtrrDefType), ..fixedMtrrs]), (MsrRule::gauge(bv(0, 64)), [MsrRange::one(mperf), MsrRange::one(aperf), MsrRange::one(mcgStatus)] ++ mcBanks.each(4, 1)), (MsrRule::gauge(Masks::everyBit), mcBanks.each(4, 0)), (MsrRule::status, [mcBanks]), (MsrRule::command(bv(1, 64), bv(1, 64)), [MsrRange::one(flushCmd)]), (MsrRule::inert, [MsrRange::one(mcgCtl), lastBranchAndInt, qosCfg, MsrRange::one(qmEvtSel), MsrRange::one(pqrAssoc), qosMasks])]
+    }
 
     fn listed(c: CpuModel, r: Regs, index: ℕ) → Option<MsrRule> {
-        let rows := common ++ (if c.hasQuirk(Quirk::amdRegisters) { AmdMsr::table(c.asReported(), r) } else { IntelMsr::table(c, r) });
+        let rows :=
+            common ++ (if c.hasQuirk(Quirk::amdRegisters) { AmdMsr::table(c.asReported(), r) } else { IntelMsr::table(c, r) });
         Option::map(λ x => x.fst, List::find_opt(λ row => row.snd.any(λ x => x.contains(index)), rows))
     }
 
@@ -89,10 +94,14 @@ namespace PlatformMsr {
         if c.describesVmx(index) { Sem::pure(c.vmx.capability(index.toNat())) } else { (<- described(index)).getD(MsrRule::inert).read((<- held(index))) }
     }
 
-    fn forgetSaveArea → Sem(Unit) { Sem::when((<- Sem::regs).virt.isBare(), Sem::modifyRegs(λ r => r with { virt = r.virt with { leases = [], saveAreaUnknown = false } })) }
+    fn forgetSaveArea → Sem(Unit) {
+        Sem::when((<- Sem::regs).virt.isBare(), Sem::modifyRegs(λ r => r with { virt = r.virt with { leases = [], saveAreaUnknown = false } }))
+    }
 
     // A page outside RAM may be refused as the save area.
-    fn checkSaveArea(v: Bits(64)) → Sem(Unit) { Fault::mayGpIf(bne(v, bv(0, 64)) && (! (<- Sem::ask(Req::virt(VirtReq::isRam(v.toNat())))))) }
+    fn checkSaveArea(v: Bits(64)) → Sem(Unit) {
+        Fault::mayGpIf(bne(v, bv(0, 64)) && (! (<- Sem::ask(Req::virt(VirtReq::isRam(v.toNat()))))))
+    }
 
     // Writing a register that is not described may have any effect. Enabling enclaves and
     // defining power states are not modelled.
@@ -106,7 +115,7 @@ namespace PlatformMsr {
                 <- Fault::stuckUnless(bne(index.toNat(), IntelMsr::featureControl) || (! IntelMsr::enablesEnclaves(v)));
                 Sem::when(beq(index.toNat(), AmdMsr::vmHsavePa), forgetSaveArea)
             },
-            None => Sem::stuck(Unmodelled::system)
+            None => Sem::stuck(Unmodelled::system),
         }
     }
 
@@ -116,7 +125,7 @@ namespace PlatformMsr {
         let c <- Sem::cpu;
         match Option::filter(λ _ => ! c.lacksMsr(index), (<- described(index))) {
             Some(rule) => { Sem::pure(Some((<- rule.observe((<- held(index)))))) },
-            None => Sem::pure(None)
+            None => Sem::pure(None),
         }
     }
 

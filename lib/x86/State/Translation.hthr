@@ -17,7 +17,7 @@ inductive AccessKind {
     write,
     execute,
     shadowRead,
-    shadowWrite
+    shadowWrite,
 }
 
 namespace AccessKind {
@@ -27,13 +27,13 @@ namespace AccessKind {
             write => 1,
             execute => 2,
             shadowRead => 3,
-            shadowWrite => 4
+            shadowWrite => 4,
         }
     }
 }
 
 instance DecidableEq<AccessKind> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 inductive Privilege {
@@ -41,7 +41,7 @@ inductive Privilege {
     // With the AC flag set, CR4.SMAP does not keep its data accesses from user pages.
     supervisor(ac: Bool),
     // A supervisor access the processor makes for itself, such as to a descriptor table.
-    implicit_
+    implicit_,
 }
 
 namespace Privilege {
@@ -50,20 +50,20 @@ namespace Privilege {
             (user, user) => true,
             (supervisor(x0), supervisor(y0)) => beq(x0, y0),
             (implicit_, implicit_) => true,
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<Privilege> {
-    beq := Privilege::same
+    beq := Privilege::same,
 }
 
 record Access {
     kind: AccessKind,
     privilege: Privilege,
     // The width at which the addresses of its bytes wrap.
-    width: Size32Up
+    width: Size32Up,
 }
 
 namespace Access {
@@ -71,7 +71,7 @@ namespace Access {
 }
 
 instance DecidableEq<Access> {
-    beq := Access::same
+    beq := Access::same,
 }
 
 namespace Access {
@@ -90,14 +90,14 @@ namespace Access {
 // An address to translate.
 inductive Lookup {
     linear(la: Bits(64), acc: Access),
-    physical(a: PAddr, kind: AccessKind)
+    physical(a: PAddr, kind: AccessKind),
 }
 
 namespace Lookup {
     fn linear_opt(x: Lookup) → Option<Bits(64) × Access> {
         match x {
             linear(la, acc) => Some((la, acc)),
-            physical(_, _) => None
+            physical(_, _) => None,
         }
     }
 }
@@ -111,7 +111,7 @@ inductive GuestAccessKind {
     // It holds an entry of the guest's page tables.
     table,
     // No linear address is involved.
-    direct
+    direct,
 }
 
 namespace GuestAccessKind {
@@ -121,13 +121,13 @@ namespace GuestAccessKind {
             (largePage, largePage) => true,
             (table, table) => true,
             (direct, direct) => true,
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<GuestAccessKind> {
-    beq := GuestAccessKind::same
+    beq := GuestAccessKind::same,
 }
 
 record GuestAccess {
@@ -135,15 +135,17 @@ record GuestAccess {
     access: Access,
     purpose: GuestAccessKind,
     // The memory type that the guest asks for, as a PAT value.
-    type: Byte
+    type: Byte,
 }
 
 namespace GuestAccess {
-    fn same(a, b: GuestAccess) → Bool { beq(a.address, b.address) && beq(a.access, b.access) && beq(a.purpose, b.purpose) && beq(a.type, b.type) }
+    fn same(a, b: GuestAccess) → Bool {
+        beq(a.address, b.address) && beq(a.access, b.access) && beq(a.purpose, b.purpose) && beq(a.type, b.type)
+    }
 }
 
 instance DecidableEq<GuestAccess> {
-    beq := GuestAccess::same
+    beq := GuestAccess::same,
 }
 
 inductive NestedFaultCause {
@@ -157,7 +159,7 @@ inductive NestedFaultCause {
     // The access is allowed, but is to the page of the guest's interrupt controller.
     apicPage,
     // The instruction has used up the time that the host allows.
-    timedOut
+    timedOut,
 }
 
 namespace NestedFaultCause {
@@ -169,13 +171,13 @@ namespace NestedFaultCause {
             logFull => 3,
             misplaced => 4,
             apicPage => 5,
-            timedOut => 6
+            timedOut => 6,
         }
     }
 }
 
 instance DecidableEq<NestedFaultCause> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // A refusal by the second page table. SDM 3C 30.2.1, APM 2 15.25.6.
@@ -190,15 +192,17 @@ record NestedFault {
     // The page is marked for the kernel's shadow stacks.
     shadow: Bool,
     // Bit 63 of the last entry read, if any.
-    suppressVe: Option<Bool>
+    suppressVe: Option<Bool>,
 }
 
 namespace NestedFault {
-    fn same(a, b: NestedFault) → Bool { beq(a.target, b.target) && beq(a.cause, b.cause) && beq(a.readable, b.readable) && beq(a.writable, b.writable) && beq(a.executable, b.executable) && beq(a.user, b.user) && beq(a.shadow, b.shadow) && beq(a.suppressVe, b.suppressVe) }
+    fn same(a, b: NestedFault) → Bool {
+        beq(a.target, b.target) && beq(a.cause, b.cause) && beq(a.readable, b.readable) && beq(a.writable, b.writable) && beq(a.executable, b.executable) && beq(a.user, b.user) && beq(a.shadow, b.shadow) && beq(a.suppressVe, b.suppressVe)
+    }
 }
 
 instance DecidableEq<NestedFault> {
-    beq := NestedFault::same
+    beq := NestedFault::same,
 }
 
 inductive PageFaultCause {
@@ -208,7 +212,7 @@ inductive PageFaultCause {
     protectionKey,
     notEnclave,
     // By the host's tables for a guest. It unwinds like a page fault and then exits.
-    nested(fault: NestedFault)
+    nested(fault: NestedFault),
 }
 
 namespace PageFaultCause {
@@ -220,26 +224,26 @@ namespace PageFaultCause {
             (protectionKey, protectionKey) => true,
             (notEnclave, notEnclave) => true,
             (nested(x0), nested(y0)) => beq(x0, y0),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<PageFaultCause> {
-    beq := PageFaultCause::same
+    beq := PageFaultCause::same,
 }
 
 inductive Translation {
     ok(a: PAddr),
     pageFault(cause: PageFaultCause),
-    unmodelled
+    unmodelled,
 }
 
 // A set of ASIDs, or on Intel VPIDs. The host has 0.
 inductive Asids {
     all,
     allButZero,
-    only(asid: Bits(32))
+    only(asid: Bits(32)),
 }
 
 namespace Asids {
@@ -248,13 +252,13 @@ namespace Asids {
             (all, all) => true,
             (allButZero, allButZero) => true,
             (only(x0), only(y0)) => beq(x0, y0),
-            (_, _) => false
+            (_, _) => false,
         }
     }
 }
 
 instance DecidableEq<Asids> {
-    beq := Asids::same
+    beq := Asids::same,
 }
 
 namespace Asids {
@@ -262,7 +266,7 @@ namespace Asids {
         match y {
             all => true,
             allButZero => bne(asid, bv(0, 32)),
-            only(x) => beq(x, asid)
+            only(x) => beq(x, asid),
         }
     }
 }
@@ -271,7 +275,7 @@ namespace Asids {
 inductive NestedReach {
     nothing,
     guestTables,
-    bothTables
+    bothTables,
 }
 
 namespace NestedReach {
@@ -279,13 +283,13 @@ namespace NestedReach {
         match x {
             nothing => 0,
             guestTables => 1,
-            bothTables => 2
+            bothTables => 2,
         }
     }
 }
 
 instance DecidableEq<NestedReach> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // What to drop in address spaces chosen by ASID. `none` matches everything.
@@ -298,15 +302,17 @@ record TlbFlush {
     // Whether 4 MiB pages go.
     widePages: Bool,
     asids: Asids,
-    nested: NestedReach
+    nested: NestedReach,
 }
 
 namespace TlbFlush {
-    fn same(a, b: TlbFlush) → Bool { beq(a.pages, b.pages) && beq(a.tables, b.tables) && beq(a.pcid, b.pcid) && beq(a.globals, b.globals) && beq(a.widePages, b.widePages) && beq(a.asids, b.asids) && beq(a.nested, b.nested) }
+    fn same(a, b: TlbFlush) → Bool {
+        beq(a.pages, b.pages) && beq(a.tables, b.tables) && beq(a.pcid, b.pcid) && beq(a.globals, b.globals) && beq(a.widePages, b.widePages) && beq(a.asids, b.asids) && beq(a.nested, b.nested)
+    }
 }
 
 instance DecidableEq<TlbFlush> {
-    beq := TlbFlush::same
+    beq := TlbFlush::same,
 }
 
 // A change to the cached translations.
@@ -336,5 +342,5 @@ inductive TlbOp {
     // controls and the APIC page that it enters with.
     vmEntry,
     // What is held does not refuse this use again.
-    settle(site: GuestUse)
+    settle(site: GuestUse),
 }

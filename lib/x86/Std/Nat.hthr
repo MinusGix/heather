@@ -2,27 +2,27 @@
 import x86::Init::Basic;
 
 instance Add<ℕ> {
-    add := add
+    add := add,
 }
 
 instance Sub<ℕ> {
-    sub := sub
+    sub := sub,
 }
 
 instance Mul<ℕ> {
-    mul := mul
+    mul := mul,
 }
 
 instance Div<ℕ> {
-    div := div
+    div := div,
 }
 
 instance Mod<ℕ> {
-    rem := mod
+    rem := mod,
 }
 
 instance DecidableEq<ℕ> {
-    beq := same
+    beq := same,
 }
 
 namespace Nat {
@@ -34,7 +34,8 @@ namespace Nat {
     fn log2Fuel(fuel, w, n: ℕ) → ℕ {
         match fuel {
             0 => 0,
-            f + 1 => if pow(2, w).ble(n) { w + log2Fuel(f, 2 * w, n / pow(2, w)) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } }
+            f + 1 =>
+                if pow(2, w).ble(n) { w + log2Fuel(f, 2 * w, n / pow(2, w)) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } },
         }
     }
 
@@ -47,7 +48,7 @@ namespace Nat {
             f + 1 => {
                 let next := (guess + n / guess) / 2;
                 if next.blt(guess) { sqrtFuel(f, n, next) } else { guess }
-            }
+            },
         }
     }
 
@@ -60,7 +61,7 @@ namespace Nat {
     fn xorFuel(fuel, a, b: ℕ) → ℕ {
         match fuel {
             0 => 0,
-            f + 1 => if (a + b).ble(0) { 0 } else { (a + b) % 2 + 2 * xorFuel(f, a / 2, b / 2) }
+            f + 1 => if (a + b).ble(0) { 0 } else { (a + b) % 2 + 2 * xorFuel(f, a / 2, b / 2) },
         }
     }
 

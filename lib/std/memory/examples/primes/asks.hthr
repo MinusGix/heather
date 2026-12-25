@@ -23,6 +23,7 @@ import self::in_room;
 import self::in_room::{ below_page };
 
 // # A list that grows
+
 // Its room is 0, 4, 8, 16 and so on, and each step after the first gives the old block back.
 theorem from_the_first(k: ℕ): blocks_taken(asked_from(k)) = k + 1 {
     match k {
@@ -30,7 +31,7 @@ theorem from_the_first(k: ℕ): blocks_taken(asked_from(k)) = k + 1 {
         k + 1 with (ih) => {
             have one: blocks_taken(asked_from(Succ(k))) = blocks_taken(asked_from(k)) + 1 := Refl();
             by omega
-        }
+        },
     }
 }
 
@@ -41,7 +42,7 @@ theorem one_block_each(step: ℕ): blocks_taken(asked(step)) = step {
             have all := from_the_first(k);
             have same: blocks_taken(asked(Succ(k))) = blocks_taken(asked_from(k)) := Refl();
             by omega
-        }
+        },
     }
 }
 
@@ -51,7 +52,7 @@ theorem doubled_more(k, d: ℕ): doubled(k) <= doubled(k + d) {
         d + 1 with (ih) => {
             have next: doubled(Succ(k + d)) = doubled(k + d) + doubled(k + d) := Refl();
             eq_subst_r(λ(n: ℕ) => doubled(k) <= doubled(n), (by omega: Succ(k + d) = k + Succ(d)), by omega)
-        }
+        },
     }
 }
 
@@ -63,8 +64,8 @@ theorem more_room({ a, b: ℕ }, less: a <= b): room_at(a) <= room_at(b) {
             b + 1 => {
                 have sum: b = a + (b - a) := by omega;
                 eq_subst_l(λ(n: ℕ) => doubled(a) <= doubled(n), sum, doubled_more(a, b - a))
-            }
-        }
+            },
+        },
     }
 }
 
@@ -78,39 +79,63 @@ theorem one_step_for({ n, a, b: ℕ }, tight: Tight(a, n), fits: n <= room_at(b)
                 have less := more_room((by omega: b <= a));
                 false_elim((by omega: Empty))
             },
-            Inr(upper) => upper
-        }
+            Inr(upper) => upper,
+        },
     }
 }
 
-theorem grown_so_often({ n, a, b: ℕ }, a_tight: Tight(a, n), a_fits: n <= room_at(a), b_tight: Tight(b, n), b_fits: n <= room_at(b)): a = b { le_antisym(_, _, one_step_for(a_tight, b_fits), one_step_for(b_tight, a_fits)) }
+theorem grown_so_often(
+    { n, a, b: ℕ },
+    a_tight: Tight(a, n),
+    a_fits: n <= room_at(a),
+    b_tight: Tight(b, n),
+    b_fits: n <= room_at(b),
+): a = b {
+    le_antisym(_, _, one_step_for(a_tight, b_fits), one_step_for(b_tight, a_fits))
+}
 
 // # The primes
-fn primes_below(limit: u64, out: Output) → List<u64> { (all_rounds(limit, out)).snd.items }
+
+fn primes_below(limit: u64, out: Output) → List<u64> { all_rounds(limit, out).snd.items }
 
 // What the memory was asked for is what a list asks for that grows to so many items.
 fn Asked_for(log: List<Ask>, n: ℕ) → Sort { ∃ step: ℕ, log = asked(step) ∧ Tight(step, n) ∧ n <= room_at(step) }
 
-theorem Along::memory_says<M: Remembers>({ m: M }, { h: Watched<M> }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool, a: Along(Watched::of(m), limit, out0, limit.toNat(), h, out, v, fine), yes: fine = true): Asked_for(h.log, primes_below(limit, out0).len()) {
+theorem Along::memory_says<M: Remembers>(
+    { m: M }, { h: Watched<M> }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool,
+    a: Along(Watched::of(m), limit, out0, limit.toNat(), h, out, v, fine),
+    yes: fine = true,
+): Asked_for(h.log, primes_below(limit, out0).len()) {
     match fine {
         false => none_or_some(cong(λ(b: Bool) => if b { Some(0) } else { None }, _, _, yes)),
         true => {
             let a: Going(Watched::of(m), limit, out0, limit.toNat(), h, out, v) := a;
-            have same: a.xs = primes_below(limit, out0) := cong(λ(all: Output × Vec<u64>) => all.snd.items, _, _, a.ends);
+            have same: a.xs = primes_below(limit, out0) :=
+                cong(λ(all: Output × Vec<u64>) => all.snd.items, _, _, a.ends);
             have noted: h.log = asked(a.lies.step) ++ [] := a.lies.now.noted;
             ⟨a.lies.step, noted.trans(append_nil(_)), eq_subst_r(λ(xs: List<u64>) => Tight(a.lies.step, xs.len()), same, a.lies.tight), eq_subst_r(λ(xs: List<u64>) => xs.len() <= room_at(a.lies.step), same, a.lies.fits)⟩
-        }
+        },
     }
 }
 
 // **In any memory: if all primes are printed, it was asked for 4 words, then for 8, for 16 and so on, until there is
 // room for all of them, and each block came back when the next one was there. Nothing else was asked.**
-theorem primes_ask_for<M: Remembers>({ m: M }, { bs: Contents }, now: M.Now(m, [], m, bs), limit: u64, out: Output, fine: (print_primes_on(Watched::of(m), out, limit)).fst): Asked_for((print_primes_on(Watched::of(m), out, limit)).snd.fst.log, primes_below(limit, out).len()) { Along::memory_says(_, rounds_right(Watched::begins(now), limit, out), fine) }
+theorem primes_ask_for<M: Remembers>(
+    { m: M }, { bs: Contents },
+    now: M.Now(m, [], m, bs),
+    limit: u64, out: Output,
+    fine: print_primes_on(Watched::of(m), out, limit).fst,
+): Asked_for(print_primes_on(Watched::of(m), out, limit).snd.fst.log, primes_below(limit, out).len()) {
+    Along::memory_says(_, rounds_right(Watched::begins(now), limit, out), fine)
+}
 
 // ## Below 500
+
 // There are 95 of them.
 // Which numbers are prime has nothing to do with what was printed before.
-theorem same_primes(limit: u64, k: ℕ): ∀ i: u64, ∀ xs: Vec<u64>, ∀ a, b: Output, i.toNat() + k = limit.toNat() → (print_primes::loop(limit).run((i, (a, xs)))).snd = (print_primes::loop(limit).run((i, (b, xs)))).snd {
+theorem same_primes(limit: u64, k: ℕ):
+    ∀ i: u64, ∀ xs: Vec<u64>, ∀ a, b: Output, i.toNat() + k = limit.toNat() → print_primes::loop(limit).run((i, (a, xs))).snd = print_primes::loop(limit).run((i, (b, xs))).snd
+{
     match k {
         0 => λ i xs a b last => {
             have over: ¬(i < limit) := λ no => by omega;
@@ -123,20 +148,24 @@ theorem same_primes(limit: u64, k: ℕ): ∀ i: u64, ∀ xs: Vec<u64>, ∀ a, b:
             rw(Loop::words_next(print_primes::loop(limit), Refl(), i, (a, xs), low), Loop::words_next(print_primes::loop(limit), Refl(), i, (b, xs), low));
             match on: 2 <= i && ! divided(xs, i) {
                 true => ih(i + 1, _, _, _, next),
-                false => ih(i + 1, _, _, _, next)
+                false => ih(i + 1, _, _, _, next),
             }
-        }
+        },
     }
 }
 
-theorem as_many_primes(limit: u64, a, b: Output): primes_below(limit, a).len() = primes_below(limit, b).len() { cong(λ(v: Vec<u64>) => v.items.len(), _, _, same_primes(limit, limit.toNat(), 0, Vec::mk([]), a, b, by omega)) }
+theorem as_many_primes(limit: u64, a, b: Output): primes_below(limit, a).len() = primes_below(limit, b).len() {
+    cong(λ(v: Vec<u64>) => v.items.len(), _, _, same_primes(limit, limit.toNat(), 0, Vec::mk([]), a, b, by omega))
+}
 
 fn no_output → Output { Output::mk(Thing { answers: [], asked: [] }) }
 
 // There are 95 of them.
 theorem counted: same(primes_below(500, no_output).len(), 95) { Eq::trans(Refl(), Refl()) }
 
-theorem ninety_five(out: Output): primes_below(500, out).len() = 95 { as_many_primes(500, out, no_output).trans(same_sound(_, _, counted)) }
+theorem ninety_five(out: Output): primes_below(500, out).len() = 95 {
+    as_many_primes(500, out, no_output).trans(same_sound(_, _, counted))
+}
 
 theorem six_steps({ log: List<Ask> }, { n: ℕ }, says: Asked_for(log, n), is: n = 95): log = asked(6) {
     have ⟨step, same, tight, fits⟩ := says;
@@ -147,22 +176,42 @@ theorem six_steps({ log: List<Ask> }, { n: ℕ }, says: Asked_for(log, n), is: n
 }
 
 // What it was asked for when there are 95 primes: 4 words first, and at the end 128, with 64 given back.
-fn asked_for_95 → List<Ask> { [Ask::gave(64), Ask::took(128), Ask::gave(32), Ask::took(64), Ask::gave(16), Ask::took(32), Ask::gave(8), Ask::took(16), Ask::gave(4), Ask::took(8), Ask::took(4)] }
+fn asked_for_95 → List<Ask> {
+    [Ask::gave(64), Ask::took(128), Ask::gave(32), Ask::took(64), Ask::gave(16), Ask::took(32), Ask::gave(8), Ask::took(16), Ask::gave(4), Ask::took(8), Ask::took(4)]
+}
 
 fn Asks_six_times<M: Memory>(m: M, limit: u64, out: Output) → Sort {
-    let log := (print_primes_on(Watched::of(m), out, limit)).snd.fst.log;
+    let log := print_primes_on(Watched::of(m), out, limit).snd.fst.log;
     log = asked_for_95 ∧ blocks_taken(log) = 6
 }
 
-theorem with_95<M: Remembers>({ m: M }, { bs: Contents }, now: M.Now(m, [], m, bs), limit: u64, out: Output, count: primes_below(limit, out).len() = 95, fine: (print_primes_on(Watched::of(m), out, limit)).fst): Asks_six_times(m, limit, out) {
+theorem with_95<M: Remembers>(
+    { m: M }, { bs: Contents },
+    now: M.Now(m, [], m, bs),
+    limit: u64, out: Output,
+    count: primes_below(limit, out).len() = 95,
+    fine: print_primes_on(Watched::of(m), out, limit).fst,
+): Asks_six_times(m, limit, out) {
     have is := six_steps(primes_ask_for(now, limit, out, fine), count);
     ⟨is, cong(blocks_taken, _, _, is).trans(one_block_each(6))⟩
 }
 
 // **For the primes below 500 it asks six times, in any memory,** if there is enough for all of them.
-theorem asks_six_times<M: Remembers>({ m: M }, { bs: Contents }, now: M.Now(m, [], m, bs), out: Output, fine: (print_primes_on(Watched::of(m), out, 500)).fst): Asks_six_times(m, 500, out) { with_95(now, 500, out, ninety_five(out), fine) }
+theorem asks_six_times<M: Remembers>(
+    { m: M }, { bs: Contents },
+    now: M.Now(m, [], m, bs),
+    out: Output,
+    fine: print_primes_on(Watched::of(m), out, 500).fst,
+): Asks_six_times(m, 500, out) {
+    with_95(now, 500, out, ninety_five(out), fine)
+}
 
-theorem room_with_95(mem: List<u64>, long: mem.len() = 8192, limit: u64, end: limit <= 500, out: Output, count: primes_below(limit, out).len() = 95): Asks_six_times(room(mem, long), limit, out) {
+theorem room_with_95(
+    mem: List<u64>, long: mem.len() = 8192, limit: u64,
+    end: limit <= 500,
+    out: Output,
+    count: primes_below(limit, out).len() = 95,
+): Asks_six_times(room(mem, long), limit, out) {
     have now := Fixed::begins(mem, room16(long), region16, small16);
     have ⟨fine, _⟩ := Prints::all(_, _, print_primes_right(Watched::begins(now), limit, out), λ why => {
         have ⟨_, more⟩ := why;
@@ -173,7 +222,16 @@ theorem room_with_95(mem: List<u64>, long: mem.len() = 8192, limit: u64, end: li
 }
 
 // In a room of 16 pages that is all there is to say, since there is always enough.
-theorem room_is_asked_six_times(mem: List<u64>, long: mem.len() = 8192, out: Output): Asks_six_times(room(mem, long), 500, out) { room_with_95(mem, long, 500, by omega, out, ninety_five(out)) }
+theorem room_is_asked_six_times(
+    mem: List<u64>, long: mem.len() = 8192, out: Output,
+): Asks_six_times(room(mem, long), 500, out) {
+    room_with_95(mem, long, 500, by omega, out, ninety_five(out))
+}
 
 // With the memory that asks Linux it is the same, if Linux gives what is needed.
-theorem linux_is_asked_six_times(linux: Thing, out: Output, fine: (print_primes_on(Watched::of(Growing::new(linux)), out, 500)).fst): Asks_six_times(Growing::new(linux), 500, out) { asks_six_times(Growing::begins(linux), out, fine) }
+theorem linux_is_asked_six_times(
+    linux: Thing, out: Output,
+    fine: print_primes_on(Watched::of(Growing::new(linux)), out, 500).fst,
+): Asks_six_times(Growing::new(linux), 500, out) {
+    asks_six_times(Growing::begins(linux), out, fine)
+}

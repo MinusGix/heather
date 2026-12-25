@@ -46,20 +46,29 @@ fn list_has<A>(d: DataDecEq<A>, s: List<A>, x: A) → Bool { list_member(s, x, d
 
 fn list_dec_set<A>(d: DataDecEq<A>) → DecSet<List<A>, A> { DecSet::mk(list_has(d), [], λ(x: A) => Refl()) }
 
-fn list_set_reflects<A>(d: DataDecEq<A>) → SetReflects<List<A>, A>(list_has(d), Mem<A>) { SetReflects::mk(λ(s: List<A>, x: A) => member_reflects(s, x, d)) }
+fn list_set_reflects<A>(d: DataDecEq<A>) → SetReflects<List<A>, A>(list_has(d), Mem<A>) {
+    SetReflects::mk(λ(s: List<A>, x: A) => member_reflects(s, x, d))
+}
 
-theorem set_any_step<A>(x: A, b: Bool, u, v: Option<A>, z: Bool, h: present(u) = either(present(v), z)): present(choose(b, Some(x), u)) = either(present(choose(b, Some(x), v)), z) {
+theorem set_any_step<A>(
+    x: A, b: Bool, u, v: Option<A>, z: Bool,
+    h: present(u) = either(present(v), z),
+): present(choose(b, Some(x), u)) = either(present(choose(b, Some(x), v)), z) {
     match b {
         true => Refl(),
         false => h,
     }
 }
 
-theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool): list_any_bit(xs ++ ys, p) = either(list_any_bit(xs, p), list_any_bit(ys, p)) {
+theorem set_any_append<A>(xs, ys: List<A>, p: A → Bool):
+    list_any_bit(xs ++ ys, p) = either(list_any_bit(xs, p), list_any_bit(ys, p))
+{
     match xs {
         [] => Refl(),
         [x, ..t] with (ih) => set_any_step(x, p(x), (t ++ ys).find(p), t.find(p), list_any_bit(ys, p), ih),
     }
 }
 
-fn list_set_union<A>(d: DataDecEq<A>) → SetUnion<List<A>, A>(list_has(d), List::append<A>) { SetUnion::mk(λ(xs: List<A>, ys: List<A>, x: A) => set_any_append(xs, ys, d.eq_bit(x))) }
+fn list_set_union<A>(d: DataDecEq<A>) → SetUnion<List<A>, A>(list_has(d), List::append<A>) {
+    SetUnion::mk(λ(xs: List<A>, ys: List<A>, x: A) => set_any_append(xs, ys, d.eq_bit(x)))
+}

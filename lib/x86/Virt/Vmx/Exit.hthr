@@ -51,12 +51,16 @@ import x86::Std::List::{ List::filter };
 
 namespace VmxRoot {
     // The lease is on a VMXON region or an active VMCS, and so outlasts the guest's run.
-    fn makes(x: VmxRoot, y: Lease) → Bool { [x.region, ..List::map(λ z => z.fst, x.active)].any(λ a => ble(a, y.start) && ble(y.start, a + 8)) }
+    fn makes(x: VmxRoot, y: Lease) → Bool {
+        [x.region, ..List::map(λ z => z.fst, x.active)].any(λ a => ble(a, y.start) && ble(y.start, a + 8))
+    }
 }
 
 namespace Exit {
     // An unusable segment with any limit.
-    fn anyUnusable(s: Selector, base: Bits(64)) → Sem(Segment) { Sem::pure(Segment::null((<- Sem::anyBits(2))) with { selector = s, base = base, limit = (<- Sem::anyBits(32)), spareBits = (<- Sem::anyBits(16)) }) }
+    fn anyUnusable(s: Selector, base: Bits(64)) → Sem(Segment) {
+        Sem::pure(Segment::null((<- Sem::anyBits(2))) with { selector = s, base = base, limit = (<- Sem::anyBits(32)), spareBits = (<- Sem::anyBits(16)) })
+    }
 }
 
 namespace VmxGuest {
@@ -84,8 +88,11 @@ namespace VmxGuest {
 
     fn loadHostData(v: Vmcs, seg: Seg) → Sem(Unit) {
         let s := selectorIn(v, Vmcs::hostSelector(seg));
-        let given := Option::map(v.get(), List::lookup(seg, [(Seg::fs, Vmcs::hostFsBase), (Seg::gs, Vmcs::hostGsBase)]));
-        if ! s.isNull() { SegmentLoad::setSegment(seg, Segment::flatData(s, Segment::ring0) with { base = given.getD(bv(0, 64)) }) } else {
+        let given :=
+            Option::map(v.get(), List::lookup(seg, [(Seg::fs, Vmcs::hostFsBase), (Seg::gs, Vmcs::hostGsBase)]));
+        if ! s.isNull() {
+            SegmentLoad::setSegment(seg, Segment::flatData(s, Segment::ring0) with { base = given.getD(bv(0, 64)) })
+        } else {
             let other := (<- Sem::cpu).signExtend((<- Sem::anyBits(64)));
             let x <- Exit::anyUnusable(s, Option::filter(λ _ => v.has(VmxControl::host64), given).getD(other));
             SegmentLoad::setSegment(seg, if beq(seg, Seg::ss) { x with { dpl = Segment::ring0 } } else { x })
@@ -102,7 +109,9 @@ namespace VmxGuest {
         Sem::when(bad.any(PageEntry::present), if same { fail.maybe() } else { fail })
     }
 
-    fn withLog(v: Vmcs) → Sem(Vmcs) { if v.has(VmxControl::pml) { Sem::pure(v.set(Vmcs::pmlIndex, (<- Virt::closeLog(v.get(Vmcs::pmlAddress), v.get(Vmcs::pmlIndex))))) } else { Sem::pure(v) } }
+    fn withLog(v: Vmcs) → Sem(Vmcs) {
+        if v.has(VmxControl::pml) { Sem::pure(v.set(Vmcs::pmlIndex, (<- Virt::closeLog(v.get(Vmcs::pmlAddress), v.get(Vmcs::pmlIndex))))) } else { Sem::pure(v) }
+    }
 
     // Also ends an entry that fails. SDM 3C 29.8.
     fn loadHost<α>(g: VmxGuest, saved: Vmcs) → Sem(α) {
@@ -128,7 +137,9 @@ namespace VmxGuest {
     fn savePpr(g: VmxGuest) → Sem(Unit) { g.apic().write(VirtualApic::ppr, Bits::zext(32, g.priority)) }
 
     // The guest's own write to the virtual APIC breaks no lease.
-    fn excuseWrite(g: VmxGuest, during: Virt::ExitContext) → Sem(Unit) { Sem::when(during.apicWrite.isSome(), Virt::release([g.apic()])) }
+    fn excuseWrite(g: VmxGuest, during: Virt::ExitContext) → Sem(Unit) {
+        Sem::when(during.apicWrite.isSome(), Virt::release([g.apic()]))
+    }
 
     // FRED 11.6.3 says that a delivery cut short changes no state, unlike SDM 3C 30.1. While stepping,
     // blocking by STI is not restored, as the exit need not save the pending step that goes with it.

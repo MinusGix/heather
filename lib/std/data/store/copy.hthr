@@ -3,7 +3,7 @@ import self::graph;
 // Specialize the runtime table to the single named record at index zero.
 inductive FieldCode {
     Count,
-    Owned
+    Owned,
 }
 
 struct RecInfo<A> {
@@ -16,16 +16,16 @@ struct RecInfo<A> {
 }
 
 struct Table<A> {
-    zero: RecInfo<A>
+    zero: RecInfo<A>,
 }
 
 inductive Code {
-    NamedZero
+    NamedZero,
 }
 
 struct Coded<A> {
     tys: Table<A>,
-    code: Code
+    code: Code,
 }
 
 struct Stored<A> {
@@ -38,17 +38,17 @@ struct Stored<A> {
 
 inductive Rep<A> {
     ByCode(c: Coded<A>),
-    Bytes(s: Stored<A>)
+    Bytes(s: Stored<A>),
 }
 
 struct Copy<A>(r: Rep<A>) {
     duplicate: A → A,
-    exact: (x: A) → duplicate(x) = x
+    exact: (x: A) → duplicate(x) = x,
 }
 
 struct DataExactClone<A> {
     clone: A → A,
-    clone_same: (x: A) → clone(x) = x
+    clone_same: (x: A) → clone(x) = x,
 }
 
 fn pack_key(k: Key) → ℕ × ℕ { (k.index, k.gen) }
@@ -70,19 +70,21 @@ fn rep() → Rep<Key> { ByCode(coded()) }
 fn plain(c: FieldCode) → Bool {
     match c {
         Count => true,
-        Owned => false
+        Owned => false,
     }
 }
 
 fn can_copy<A>(c: Coded<A>) → Bool {
     match c.code {
-        NamedZero => both(plain(c.tys.zero.first), plain(c.tys.zero.second))
+        NamedZero => both(plain(c.tys.zero.first), plain(c.tys.zero.second)),
     }
 }
 
 theorem copies(): can_copy(coded()) { Refl() }
 
-fn copy_code<A>(c: Coded<A>, ok: can_copy(c)) → Copy<A>(ByCode(c)) { Copy::mk(λ(a: A) => c.tys.zero.unpack(c.tys.zero.pack(a)), c.tys.zero.round) }
+fn copy_code<A>(c: Coded<A>, ok: can_copy(c)) → Copy<A>(ByCode(c)) {
+    Copy::mk(λ(a: A) => c.tys.zero.unpack(c.tys.zero.pack(a)), c.tys.zero.round)
+}
 
 fn key_copy() → Copy<Key>(rep()) { copy_code(coded(), copies) }
 
@@ -91,17 +93,17 @@ fn key_clone() → DataExactClone<Key> { DataExactClone::mk(key_copy().duplicate
 // Unlike the graph's lookup view, copying observes the backing slots.
 inductive Slot<V> {
     Live(generation: ℕ, value: V),
-    Free(generation: ℕ)
+    Free(generation: ℕ),
 }
 
 struct SlotStore<V> {
-    slots: List<Slot<V>>
+    slots: List<Slot<V>>,
 }
 
 fn free_slots<V>(n: ℕ) → List<Slot<V>> {
     match n {
         0 => [],
-        k + 1 with (ih) => [Free(0), ..ih]
+        k + 1 with (ih) => [Free(0), ..ih],
     }
 }
 
@@ -116,7 +118,9 @@ theorem free_length<V>(n: ℕ): capacity(frees<V>(n)) = n {
     }
 }
 
-theorem frees_inj<V>(x, y: ℕ, e: frees<V>(x) = frees<V>(y)): x = y { Eq::trans(free_length<V>(x), cong(capacity<V>, frees<V>(x), frees<V>(y), e).trans(free_length<V>(y))) }
+theorem frees_inj<V>(x, y: ℕ, e: frees<V>(x) = frees<V>(y)): x = y {
+    Eq::trans(free_length<V>(x), cong(capacity<V>, frees<V>(x), frees<V>(y), e).trans(free_length<V>(y)))
+}
 
 // Number fixed-width byte strings by bounded naturals. A decoder can
 // only reach finitely many capacities. Sum them to obtain an upper bound.
@@ -147,7 +151,9 @@ theorem cover_next(f: ℕ → ℕ, n: ℕ, b: Bound(shift(f), n), i: ℕ): i <= 
     }
 }
 
-fn extend_bound(f: ℕ → ℕ, n: ℕ, b: Bound(shift(f), n)) → Bound(f, Succ(n)) { Bound::mk(f(0) + b.high, cover_next(f, n, b)) }
+fn extend_bound(f: ℕ → ℕ, n: ℕ, b: Bound(shift(f), n)) → Bound(f, Succ(n)) {
+    Bound::mk(f(0) + b.high, cover_next(f, n, b))
+}
 
 fn bounded(n: ℕ, f: ℕ → ℕ) → Bound(f, n) {
     match n generalizing (f) {
@@ -160,7 +166,9 @@ theorem overflow(x, y: ℕ, h: x <= y, e: x = Succ(y)): Empty { by omega }
 
 fn sizes<V>(s: Stored<SlotStore<V>>, i: ℕ) → ℕ { capacity(s.read(i)) }
 
-theorem too_large<V>(s: Stored<SlotStore<V>>, b: Bound(sizes(s), s.limit)): Empty { overflow(sizes(s, s.write_code(frees<V>(Succ(b.high)))), b.high, b.covers(s.write_code(frees<V>(Succ(b.high))), s.sized(frees<V>(Succ(b.high)))), cong(capacity<V>, s.read(s.write_code(frees<V>(Succ(b.high)))), frees<V>(Succ(b.high)), s.round(frees<V>(Succ(b.high)))).trans(free_length<V>(Succ(b.high)))) }
+theorem too_large<V>(s: Stored<SlotStore<V>>, b: Bound(sizes(s), s.limit)): Empty {
+    overflow(sizes(s, s.write_code(frees<V>(Succ(b.high)))), b.high, b.covers(s.write_code(frees<V>(Succ(b.high))), s.sized(frees<V>(Succ(b.high)))), cong(capacity<V>, s.read(s.write_code(frees<V>(Succ(b.high)))), frees<V>(Succ(b.high)), s.round(frees<V>(Succ(b.high)))).trans(free_length<V>(Succ(b.high))))
+}
 
 theorem no_codec<V>(s: Stored<SlotStore<V>>): Empty { too_large(s, bounded(s.limit, sizes(s))) }
 
@@ -169,7 +177,7 @@ theorem not_copy_bytes<V>(s: Stored<SlotStore<V>>, c: Copy<SlotStore<V>>(Bytes(s
 fn clone_value<V>(c: DataExactClone<V>, s: Slot<V>) → Slot<V> {
     match s {
         Live(g, v) => Live(g, c.clone(v)),
-        Free(g) => Free(g)
+        Free(g) => Free(g),
     }
 }
 
@@ -180,12 +188,15 @@ theorem clone_value_eq<V>(c: DataExactClone<V>, s: Slot<V>): clone_value(c, s) =
     }
 }
 
-fn slot_clone<V>(c: DataExactClone<V>) → DataExactClone<Slot<V>> { DataExactClone::mk(clone_value(c), clone_value_eq(c)) }
+fn slot_clone<V>(c: DataExactClone<V>) → DataExactClone<Slot<V>> {
+    DataExactClone::mk(clone_value(c), clone_value_eq(c))
+}
 
 theorem clone_slots<V>(c: DataExactClone<V>, xs: List<Slot<V>>): xs.map(clone_value(c)) = xs {
     match xs {
         [] => Refl(),
-        [x, ..t] with (ih) => binary(λ(v: Slot<V>, l: List<Slot<V>>) => [v, ..l], clone_value(c, x), x, t.map(clone_value(c)), t, clone_value_eq(c, x), ih),
+        [x, ..t] with (ih) =>
+            binary(λ(v: Slot<V>, l: List<Slot<V>>) => [v, ..l], clone_value(c, x), x, t.map(clone_value(c)), t, clone_value_eq(c, x), ih),
     }
 }
 
@@ -193,8 +204,11 @@ fn clone_store<V>(c: DataExactClone<V>, s: SlotStore<V>) → SlotStore<V> { Slot
 
 theorem clone_store_eq<V>(c: DataExactClone<V>, s: SlotStore<V>): clone_store(c, s) = s {
     match s {
-        SlotStore::mk(xs) => cong(λ(l: List<Slot<V>>) => SlotStore::mk(l), xs.map(clone_value(c)), xs, clone_slots(c, xs)),
+        SlotStore::mk(xs) =>
+            cong(λ(l: List<Slot<V>>) => SlotStore::mk(l), xs.map(clone_value(c)), xs, clone_slots(c, xs)),
     }
 }
 
-fn store_clone<V>(c: DataExactClone<V>) → DataExactClone<SlotStore<V>> { DataExactClone::mk(clone_store(c), clone_store_eq(c)) }
+fn store_clone<V>(c: DataExactClone<V>) → DataExactClone<SlotStore<V>> {
+    DataExactClone::mk(clone_store(c), clone_store_eq(c))
+}

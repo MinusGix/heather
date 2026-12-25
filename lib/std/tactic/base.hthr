@@ -54,7 +54,9 @@ fn moved_watch() → Bool {
 }
 
 // Symbolic proofs exercise both public soundness theorems.
-theorem unsat_units(v: ℕ → Bool): all_true([[0], [1]], v) = false { cd_refuted([[0], [1]], [Step::mk(3, [], [1, 2])], Refl(), v) }
+theorem unsat_units(v: ℕ → Bool): all_true([[0], [1]], v) = false {
+    cd_refuted([[0], [1]], [Step::mk(3, [], [1, 2])], Refl(), v)
+}
 
 theorem excluded_middle(b: Bool): either(b, neg(b)) { sound([b], 1, BOr(BAtom(0), BNot(BAtom(0))), BLit(true), Refl()) }
 
@@ -92,7 +94,9 @@ fn witness() → Bool {
 // point to one node, so splitting them into two atoms would fail.
 fn symbols(i: ℕ) → Option<ℕ> { Some(i) }
 
-fn snapshot() → SnapInfo { SnapInfo::mk([SNode::mk(SLocal(0), [], 1), SNode::mk(SGlobal(4), [0, 0], 2), SNode::mk(SCtor(0, 0), [], 3), SNode::mk(SEq, [1, 2], 4)], [], 3) }
+fn snapshot() → SnapInfo {
+    SnapInfo::mk([SNode::mk(SLocal(0), [], 1), SNode::mk(SGlobal(4), [0, 0], 2), SNode::mk(SCtor(0, 0), [], 3), SNode::mk(SEq, [1, 2], 4)], [], 3)
+}
 
 fn reified_xor() → Bool {
     let kit := KitRefs::mk(14, 15, 16, 17);
@@ -125,7 +129,7 @@ fn different_captures() → Bool {
         Refused(_) => true,
         Accepted(o) => match o {
             None => false,
-            Some(_) => true
+            Some(_) => true,
         },
     }
 }
@@ -134,7 +138,11 @@ theorem no_requests_left(h: ℕ): within_requests(0, statement_view(0, h)) = fai
 
 theorem ordered_facts(): collect_facts([1, 2], λ(x: ℕ) => Pure([x, Succ(x)])) = Pure([1, 2, 2, 3]) { Refl() }
 
-theorem stop_early(): any_matches([0, 1], λ(i: ℕ) => choose(same(i, 0), Pure(true), fail<Bool>(InvalidProof))) = Pure(true) { Refl() }
+theorem stop_early():
+    any_matches([0, 1], λ(i: ℕ) => choose(same(i, 0), Pure(true), fail<Bool>(InvalidProof))) = Pure(true)
+{
+    Refl()
+}
 
 // The same contradiction in stages. Derive [2], keep just ids 3 and 4,
 // and finish using the learned unit. The final theorem is independent of
@@ -151,8 +159,21 @@ theorem staged_refutation(v: ℕ → Bool): all_true([[0], [1, 2], [3]], v) = fa
 
 theorem failed_program_never_returns<A>(reason: Failure, a: A, h: Returns(fail<A>(reason), a)): Empty { h.witness }
 
-theorem bounded_query_never_returns(ty: ℕ, result: StatementView, h: Returns(within_requests(0, statement_view(0, ty)), result)): Empty { failed_program_never_returns(RequestLimit, result, h) }
+theorem bounded_query_never_returns(
+    ty: ℕ, result: StatementView,
+    h: Returns(within_requests(0, statement_view(0, ty)), result),
+): Empty {
+    failed_program_never_returns(RequestLimit, result, h)
+}
 
-theorem frozen_spine_refused(): match_node(q_explicit(4, [q_any(), q_any()]), host(), snapshot(), 1) = Refused<Option<Captures>>(LiveRequired) { Refl() }
+theorem frozen_spine_refused():
+    match_node(q_explicit(4, [q_any(), q_any()]), host(), snapshot(), 1) = Refused<Option<Captures>>(LiveRequired)
+{
+    Refl()
+}
 
-theorem invalid_child_refused(): match_node(q_nat(0), host(), SnapInfo::mk([SNode::mk(SLit(0), [2], 1)], [], 0), 0) = Refused<Option<Captures>>(InvalidChild) { Refl() }
+theorem invalid_child_refused():
+    match_node(q_nat(0), host(), SnapInfo::mk([SNode::mk(SLit(0), [2], 1)], [], 0), 0) = Refused<Option<Captures>>(InvalidChild)
+{
+    Refl()
+}

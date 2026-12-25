@@ -69,7 +69,9 @@ namespace Bits {
     fn lane({ n: ℕ }, x: Bits(n), w, i: ℕ) → Bits(w) { x.slice(w * i, w) }
 
     // The word whose `w`-bit elements are `xs`, lowest first.
-    fn ofList(n: ℕ, { w: ℕ }, xs: List<Bits(w)>) → Bits(n) { ofNat(n, List::foldr(λ x v => x.toNat() + (pow(2, w) * v), 0, xs)) }
+    fn ofList(n: ℕ, { w: ℕ }, xs: List<Bits(w)>) → Bits(n) {
+        ofNat(n, List::foldr(λ x v => x.toNat() + (pow(2, w) * v), 0, xs))
+    }
 
     fn ofLanes(n, w: ℕ, f: ℕ → Bits(w)) → Bits(n) { ofList(n, List::map(f, List::range(n / w))) }
 
@@ -83,7 +85,9 @@ namespace Bits {
     fn onePositions({ n: ℕ }, x: Bits(n)) → List<ℕ> { List::filter(x.bit(), List::range(n)) }
 
     // Move the low bits of `x` to the positions set in `mask`.
-    fn pdep({ n: ℕ }, x, mask: Bits(n)) → Bits(n) { ofFlags(n, List::map(λ p => (p.fst, x.bit(p.snd)), mask.onePositions().zipIdx())) }
+    fn pdep({ n: ℕ }, x, mask: Bits(n)) → Bits(n) {
+        ofFlags(n, List::map(λ p => (p.fst, x.bit(p.snd)), mask.onePositions().zipIdx()))
+    }
 
     fn pext({ n: ℕ }, x, mask: Bits(n)) → Bits(n) { ofList(n, List::map(x.lane(1), mask.onePositions())) }
 }

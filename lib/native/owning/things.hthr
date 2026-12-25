@@ -14,11 +14,12 @@ import native::table;
 namespace Native {
     namespace Owning {
         // # Types
+
         // What one place of a block holds: a word of `n` bits, two of them side by side, or a block that belongs to it.
         inductive Item {
             word(n: ℕ),
             beside(a, b: Item),
-            block(of: Item)
+            block(of: Item),
         }
 
         // A block is a list of places. `None` is one that nobody has written yet.
@@ -26,7 +27,7 @@ namespace Native {
             match i {
                 word(n) => BitVec(n),
                 beside(_, _) with (a, b) => a × b,
-                block(_) with (held) => List<Option<held>>
+                block(_) with (held) => List<Option<held>>,
             }
         }
 
@@ -37,7 +38,7 @@ namespace Native {
             // All that the routine can reach. It is one value, and code only ever uses the newest one.
             owners,
             // Memory of one's own: so many places. Its value doesn't say where it lies.
-            block(of: Item)
+            block(of: Item),
         }
 
         // What lies in memory.
@@ -53,7 +54,7 @@ namespace Native {
             node(cells: Thing),
             // Cells side by side.
             end,
-            beside(cell, rest: Thing)
+            beside(cell, rest: Thing),
         }
 
         // `None` is `nowhere`: the place in an `Option<&mut A>` that is `None`.
@@ -64,7 +65,7 @@ namespace Native {
                 place => Place,
                 look => Place,
                 owners => Thing,
-                block(i) => List<Option<Held_item(i)>>
+                block(i) => List<Option<Held_item(i)>>,
             }
         }
 
@@ -72,24 +73,29 @@ namespace Native {
         fn at_bits(a, b: ℕ, p: Option<(a = b)>) → Option<Item::word(a) = Item::word(b)> {
             match p {
                 None => None,
-                Some(p) => Some(J(λ(x: ℕ, _: a = x) => Item::word(a) = Item::word(x), Refl(), p))
+                Some(p) => Some(J(λ(x: ℕ, _: a = x) => Item::word(a) = Item::word(x), Refl(), p)),
             }
         }
 
-        fn at_beside(a, b, c, d: Item, p: Option<(a = b)>, q: Option<(c = d)>) → Option<Item::beside(a, c) = Item::beside(b, d)> {
+        fn at_beside(
+            a, b, c, d: Item,
+            p: Option<(a = b)>,
+            q: Option<(c = d)>,
+        ) → Option<Item::beside(a, c) = Item::beside(b, d)> {
             match p {
                 None => None,
                 Some(p) => match q {
                     None => None,
-                    Some(q) => Some(J(λ(x: Item, _: a = x) => Item::beside(a, c) = Item::beside(x, d), J(λ(y: Item, _: c = y) => Item::beside(a, c) = Item::beside(a, y), Refl(), q), p))
-                }
+                    Some(q) =>
+                        Some(J(λ(x: Item, _: a = x) => Item::beside(a, c) = Item::beside(x, d), J(λ(y: Item, _: c = y) => Item::beside(a, c) = Item::beside(a, y), Refl(), q), p)),
+                },
             }
         }
 
         fn at_block(a, b: Item, p: Option<(a = b)>) → Option<Item::block(a) = Item::block(b)> {
             match p {
                 None => None,
-                Some(p) => Some(J(λ(x: Item, _: a = x) => Item::block(a) = Item::block(x), Refl(), p))
+                Some(p) => Some(J(λ(x: Item, _: a = x) => Item::block(a) = Item::block(x), Refl(), p)),
             }
         }
 
@@ -97,23 +103,23 @@ namespace Native {
             match a {
                 word(n) => λ b => match b {
                     word(m) => at_bits(n, m, same_count(n)(m)),
-                    _ => None
+                    _ => None,
                 },
                 beside(i, j) with (one, two) => λ b => match b {
                     beside(k, l) => at_beside(i, k, j, l, one(k), two(l)),
-                    _ => None
+                    _ => None,
                 },
                 block(i) with (same_) => λ b => match b {
                     block(j) => at_block(i, j, same_(j)),
-                    _ => None
-                }
+                    _ => None,
+                },
             }
         }
 
         fn at_own(a, b: Item, p: Option<(a = b)>) → Option<Kind::block(a) = Kind::block(b)> {
             match p {
                 None => None,
-                Some(p) => Some(J(λ(x: Item, _: a = x) => Kind::block(a) = Kind::block(x), Refl(), p))
+                Some(p) => Some(J(λ(x: Item, _: a = x) => Kind::block(a) = Kind::block(x), Refl(), p)),
             }
         }
 
@@ -121,20 +127,20 @@ namespace Native {
             match a {
                 place => match b {
                     place => Some(Refl()),
-                    _ => None
+                    _ => None,
                 },
                 look => match b {
                     look => Some(Refl()),
-                    _ => None
+                    _ => None,
                 },
                 owners => match b {
                     owners => Some(Refl()),
-                    _ => None
+                    _ => None,
                 },
                 block(i) => match b {
                     block(j) => at_own(i, j, same_item(i)(j)),
-                    _ => None
-                }
+                    _ => None,
+                },
             }
         }
 
@@ -145,25 +151,26 @@ namespace Native {
                     rw(same_item, one, two);
                     Refl()
                 },
-                block(i) with (ih) => Places::mapped(at_block(i, i), ih)
+                block(i) with (ih) => Places::mapped(at_block(i, i), ih),
             }
         }
 
         theorem same_kind_self(a: Kind): same_kind(a, a) = Some(Refl()) {
             match a {
                 block(i) => Places::mapped(at_own(i, i), same_item_self(i)),
-                _ => Refl()
+                _ => Refl(),
             }
         }
 
         // # Going to a place
+
         fn cell_at(t: Thing) → ℕ → Option<Thing> {
             match t {
                 beside(x, _) with (_, rest) => λ i => match i {
                     0 => Some(x),
-                    i + 1 => rest(i)
+                    i + 1 => rest(i),
                 },
-                _ => λ _ => None
+                _ => λ _ => None,
             }
         }
 
@@ -171,14 +178,14 @@ namespace Native {
             match t {
                 beside(x, more) with (_, rest) => λ i y => match i {
                     0 => Thing::beside(y, more),
-                    i + 1 => Thing::beside(x, rest(i, y))
+                    i + 1 => Thing::beside(x, rest(i, y)),
                 },
                 word(n, v) => λ _ _ => Thing::word(n, v),
                 ref(reads, to) => λ _ _ => Thing::ref(reads, to),
                 gap(n) => λ _ _ => Thing::gap(n),
                 empty => λ _ _ => Thing::empty,
                 node(x) => λ _ _ => Thing::node(x),
-                end => λ _ _ => Thing::end
+                end => λ _ _ => Thing::end,
             }
         }
 
@@ -186,28 +193,28 @@ namespace Native {
         fn go(t: Thing, i: ℕ) → Option<Thing> {
             match t {
                 node(cells) => cell_at(cells)(i),
-                _ => None
+                _ => None,
             }
         }
 
         fn change(t: Thing, i: ℕ, y: Thing) → Thing {
             match t {
                 node(cells) => Thing::node(with_cell(cells)(i, y)),
-                _ => t
+                _ => t,
             }
         }
 
         fn find(c: Places::Path) → Thing → Option<Thing> {
             match c {
                 [] => λ o => Some(o),
-                [i, .._] with (up) => λ o => up(o).bind(λ t => go(t, i))
+                [i, .._] with (up) => λ o => up(o).bind(λ t => go(t, i)),
             }
         }
 
         fn changed(o: Thing, i: ℕ, v: Thing, t: Option<Thing>, up: Thing → Thing → Thing) → Thing {
             match t {
                 None => o,
-                Some(t) => up(change(t, i, v), o)
+                Some(t) => up(change(t, i, v), o),
             }
         }
 
@@ -215,14 +222,14 @@ namespace Native {
         fn put(c: Places::Path) → Thing → Thing → Thing {
             match c {
                 [] => λ v _ => v,
-                [i, ..c] with (up) => λ v o => changed(o, i, v, find(c)(o), up)
+                [i, ..c] with (up) => λ v o => changed(o, i, v, find(c)(o), up),
             }
         }
 
         fn or_gap(t: Option<Thing>) → Thing {
             match t {
                 None => Thing::gap(0),
-                Some(t) => t
+                Some(t) => t,
             }
         }
 
@@ -233,11 +240,12 @@ namespace Native {
         fn with_thing(o: Thing, p: Place, v: Thing) → Thing {
             match p {
                 None => o,
-                Some(c) => put(c)(v, o)
+                Some(c) => put(c)(v, o),
             }
         }
 
         // # Sizes, in bytes
+
         fn size(t: Thing) → ℕ {
             match t {
                 word(n, _) => div(n, 8),
@@ -246,7 +254,7 @@ namespace Native {
                 empty => 8,
                 node(_) => 8,
                 end => 0,
-                beside(_, _) with (cell, rest) => cell + rest
+                beside(_, _) with (cell, rest) => cell + rest,
             }
         }
 
@@ -255,32 +263,33 @@ namespace Native {
             match cells {
                 beside(x, _) with (_, rest) => λ i => match i {
                     0 => 0,
-                    i + 1 => size(x) + rest(i)
+                    i + 1 => size(x) + rest(i),
                 },
-                _ => λ _ => 0
+                _ => λ _ => 0,
             }
         }
 
         fn starts(t: Thing, i: ℕ) → ℕ {
             match t {
                 node(cells) => before(cells)(i),
-                _ => 0
+                _ => 0,
             }
         }
 
         // # What a routine is lent
+
         // A routine sees each thing that it is lent as an owner of its own. So its places are renamed on
         // the way in, and back on the way out. On the machine all of this is nothing: the addresses are
         // the same.
         struct Loan {
             reads: Bool,
-            at: Place
+            at: Place,
         }
 
         fn or_place(p, q: Place) → Place {
             match p {
                 None => q,
-                Some(_) => p
+                Some(_) => p,
             }
         }
 
@@ -289,7 +298,8 @@ namespace Native {
         fn inward_from(ps: List<Loan>) → ℕ → Places::Path → Place {
             match ps {
                 [] => λ _ _ => None,
-                [p, .._] with (rest) => λ j c => or_place(rest(Succ(j), c), p.at.bind(λ at => Places::strip(at, c).map(λ further => further ++ [j])))
+                [p, .._] with (rest) =>
+                    λ j c => or_place(rest(Succ(j), c), p.at.bind(λ at => Places::strip(at, c).map(λ further => further ++ [j]))),
             }
         }
 
@@ -303,8 +313,8 @@ namespace Native {
                 [] => None,
                 [i, ..c] with (up) => match c {
                     [] => at_lent(ps.get(i)),
-                    [_, .._] => up.map(λ c => [i, ..c])
-                }
+                    [_, .._] => up.map(λ c => [i, ..c]),
+                },
             }
         }
 
@@ -316,14 +326,14 @@ namespace Native {
                 empty => Thing::empty,
                 node(_) with (cells) => Thing::node(cells),
                 end => Thing::end,
-                beside(_, _) with (cell, rest) => Thing::beside(cell, rest)
+                beside(_, _) with (cell, rest) => Thing::beside(cell, rest),
             }
         }
 
         fn lent_cells(f: Places::Path → Place, o: Thing, ps: List<Loan>) → Thing {
             match ps {
                 [] => Thing::end,
-                [p, .._] with (rest) => Thing::beside(renamed(f, there(o, p.at)), rest)
+                [p, .._] with (rest) => Thing::beside(renamed(f, there(o, p.at)), rest),
             }
         }
 
@@ -334,7 +344,8 @@ namespace Native {
         fn back(f: Places::Path → Place, now: Thing, ps: List<Loan>) → ℕ → Thing → Thing {
             match ps {
                 [] => λ _ o => o,
-                [p, .._] with (rest) => λ j o => rest(Succ(j), Places::on_side(p.reads, o, with_thing(o, p.at, renamed(f, there(now, Some([j]))))))
+                [p, .._] with (rest) =>
+                    λ j o => rest(Succ(j), Places::on_side(p.reads, o, with_thing(o, p.at, renamed(f, there(now, Some([j])))))),
             }
         }
 

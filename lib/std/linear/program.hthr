@@ -14,7 +14,12 @@ import std::word;
 
 // # Storing one entry
 
-theorem Matrix::same_place({ n, i, j, k, l: ℕ }, column: j < n, column': l < n, same: i * n + j = k * n + l): i = k ∧ j = l {
+theorem Matrix::same_place(
+    { n, i, j, k, l: ℕ },
+    column: j < n,
+    column': l < n,
+    same: i * n + j = k * n + l,
+): i = k ∧ j = l {
     have left := div_mod_unique(i * n + j, n, i, j, Refl(), column);
     have right := div_mod_unique(i * n + j, n, k, l, same, column');
     ⟨Eq::trans(left.left, right.left), Eq::trans(left.right, right.right)⟩
@@ -22,23 +27,37 @@ theorem Matrix::same_place({ n, i, j, k, l: ℕ }, column: j < n, column': l < n
 
 namespace Matrix<K>({ m, n: ℕ }) {
     // `A` with `x` in row `i` and column `j`
-    fn set(A: Matrix<K, m, n>, i, j: ℕ, x: K, row: ∥i < m∥ := by omega, column: ∥j < n∥ := by omega) → Matrix<K, m, n> { Matrix { items: A.items.set(i * n + j, x, place(row, column)) } }
+    fn set(A: Matrix<K, m, n>, i, j: ℕ, x: K, row: ∥i < m∥ := by omega, column: ∥j < n∥ := by omega) → Matrix<K, m, n> {
+        Matrix { items: A.items.set(i * n + j, x, place(row, column)) }
+    }
 
-    theorem set_here({ A: Matrix<K, m, n> }, { i, j, k, l: ℕ }, { x: K }, { row: i < m }, { column: j < n }, { row': k < m }, { column': l < n }, here: k = i ∧ l = j): (A.set(i, j, x))[k, l] = x {
+    theorem set_here(
+        { A: Matrix<K, m, n> }, { i, j, k, l: ℕ }, { x: K }, { row: i < m }, { column: j < n }, { row': k < m },
+        { column': l < n },
+        here: k = i ∧ l = j,
+    ): (A.set(i, j, x))[k, l] = x {
         have same: k * n + l = i * n + j := by rw(here.left, here.right);
         A.items.at_put_same(i * n + j, k * n + l, x, place(row', column'), same)
     }
 
-    theorem set_there({ A: Matrix<K, m, n> }, { i, j, k, l: ℕ }, { x: K }, { row: i < m }, { column: j < n }, { row': k < m }, { column': l < n }, other: ¬(k = i ∧ l = j)): (A.set(i, j, x))[k, l] = A[k, l] {
+    theorem set_there(
+        { A: Matrix<K, m, n> }, { i, j, k, l: ℕ }, { x: K }, { row: i < m }, { column: j < n }, { row': k < m },
+        { column': l < n },
+        other: ¬(k = i ∧ l = j),
+    ): (A.set(i, j, x))[k, l] = A[k, l] {
         A.items.at_put_other(i * n + j, k * n + l, x, place(row', column'), λ same => other(same_place(column', column, same)))
     }
 }
 
 // # Words that count
+
 //
 // `A[i, j]` and `A[i, j] := x` for two words. The place `i * n + j` is computed with words too, so the size of the matrix has to fit.
 
-theorem Matrix::word_place({ w, m, n: ℕ }, { i, j: BitVec(w) }, inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w): (i * BitVec::ofNat(n) + j).toNat() = i.toNat() * n + j.toNat() {
+theorem Matrix::word_place(
+    { w, m, n: ℕ }, { i, j: BitVec(w) },
+    inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w,
+): (i * BitVec::ofNat(n) + j).toNat() = i.toNat() * n + j.toNat() {
     let row := inside.left;
     let column := inside.right.left;
     let fits := inside.right.right;
@@ -53,69 +72,97 @@ theorem Matrix::word_place({ w, m, n: ℕ }, { i, j: BitVec(w) }, inside: i.toNa
     mod_of_lt(i.toNat() * n + j.toNat(), 2 ^ w, by omega)
 }
 
-theorem Matrix::word_inside({ w, m, n: ℕ }, { i, j: BitVec(w) }, inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w): (i * BitVec::ofNat(n) + j).toNat() < m * n {
+theorem Matrix::word_inside(
+    { w, m, n: ℕ }, { i, j: BitVec(w) },
+    inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w,
+): (i * BitVec::ofNat(n) + j).toNat() < m * n {
     rw(Matrix::word_place(inside));
     Matrix::place(inside.left, inside.right.left)
 }
 
-fn Matrix::word_entry<K>({ w, m, n: ℕ }, A: Matrix<K, m, n>, i, j: BitVec(w), inside: ∥i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w∥) → K {
+fn Matrix::word_entry<K>(
+    { w, m, n: ℕ },
+    A: Matrix<K, m, n>,
+    i, j: BitVec(w),
+    inside: ∥i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w∥,
+) → K {
     A.items.at((i * BitVec::ofNat(n) + j).toNat(), Matrix::word_inside(inside))
 }
 
 instance<K, m: ℕ, n: ℕ, w: ℕ> Operator::Index<Matrix<K, m, n>, BitVec(w) × BitVec(w), K> {
     within := λ A at => at.fst.toNat() < m ∧ at.snd.toNat() < n ∧ m * n < 2 ^ w,
-    get := λ A at inside => A.word_entry(at.fst, at.snd, inside)
+    get := λ A at inside => A.word_entry(at.fst, at.snd, inside),
 }
 
 instance<K, m: ℕ, n: ℕ, w: ℕ> Operator::Store<Matrix<K, m, n>, BitVec(w) × BitVec(w), K> {
     room := λ A at => at.fst.toNat() < m ∧ at.snd.toNat() < n ∧ m * n < 2 ^ w,
-    put := λ A at x inside => Matrix { items: A.items.set((at.fst * BitVec::ofNat(n) + at.snd).toNat(), x, Matrix::word_inside(inside)) }
+    put := λ A at x inside => Matrix { items: A.items.set((at.fst * BitVec::ofNat(n) + at.snd).toNat(), x, Matrix::word_inside(inside)) },
 }
 
 // Both are the entry that the words mean.
 namespace Matrix<K>({ w, m, n: ℕ }) {
-    theorem word_at(A: Matrix<K, m, n>, i, j: BitVec(w), { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }): A[i, j] = A[i.toNat(), j.toNat()] {
+    theorem word_at(
+        A: Matrix<K, m, n>, i, j: BitVec(w), { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w },
+    ): A[i, j] = A[i.toNat(), j.toNat()] {
         rw(Matrix::entry, word_place(inside));
         Refl()
     }
 
-    theorem word_set(A: Matrix<K, m, n>, i, j: BitVec(w), x: K, { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }): Matrix { items: A.items.set((i * BitVec::ofNat(n) + j).toNat(), x, word_inside(inside)) } = A.set(i.toNat(), j.toNat(), x, inside.left, inside.right.left) {
+    theorem word_set(
+        A: Matrix<K, m, n>, i, j: BitVec(w), x: K, { inside: i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w },
+    ):
+        Matrix { items: A.items.set((i * BitVec::ofNat(n) + j).toNat(), x, word_inside(inside)) } = A.set(i.toNat(), j.toNat(), x, inside.left, inside.right.left)
+    {
         rw(Matrix::set, word_place(inside));
         Refl()
     }
 }
 
 // # A loop that adds up
+
 //
 //     for k in n { total := total + value(k); }
-theorem Loop::sum_rule<K: AddCommMonoid>({ w, size: ℕ }, { n: BitVec(w) }, { value: (k: BitVec(w)) → k < n → K }, l: Loop<BitVec(w) × K, K>,
-    same: l = Loop::count_by(BitVec::op_count(n := w), n, λ k total low => total + value(k, low)), terms: (k: ℕ) → k < size → K,
-    each: ∀ k: BitVec(w), ∀ low: k < n, ∀ inside: k.toNat() < size, value(k, low) ≈ terms(k.toNat(), inside), all: n.toNat() = size := by omega): l.run((0, 0)) ≈ K.sum(size, terms)
-{
+theorem Loop::sum_rule<K: AddCommMonoid>(
+    { w, size: ℕ }, { n: BitVec(w) }, { value: (k: BitVec(w)) → k < n → K }, l: Loop<BitVec(w) × K, K>,
+    same: l = Loop::count_by(BitVec::op_count(n := w), n, λ k total low => total + value(k, low)),
+    terms: (k: ℕ) → k < size → K,
+    each: ∀ k: BitVec(w), ∀ low: k < n, ∀ inside: k.toNat() < size, value(k, low) ≈ terms(k.toNat(), inside),
+    all: n.toNat() = size := by omega,
+): l.run((0, 0)) ≈ K.sum(size, terms) {
     // It doesn't matter which proof a term gets.
-    have any: (∀ k: ℕ, ∀ low: k < size, ∀ low': k < size, terms(k, low) ≈ terms(k, low')) := λ k low low' => K.same_of_eq(same_term(terms, Refl()));
-    have sum := Loop::word_rule(l, same, λ c total => ∀ part: c <= size, total ≈ ∑ k < c, terms(k, (by omega: k < size)), ?next, 0, λ _ => K.refl(0));
+    have any: (∀ k: ℕ, ∀ low: k < size, ∀ low': k < size, terms(k, low) ≈ terms(k, low')) :=
+        λ k low low' => K.same_of_eq(same_term(terms, Refl()));
+    have sum :=
+        Loop::word_rule(l, same, λ c total => ∀ part: c <= size, total ≈ ∑ k < c, terms(k, (by omega: k < size)), ?next, 0, λ _ => K.refl(0));
     ?next := λ k total low before part => K.add_congr(K.trans(before(by omega), K.sum_congr(k.toNat(), λ c small => any(c, _, _))), K.trans(each(k, low, by omega), any(k.toNat(), _, _)));
     rw(all) in sum;
     K.trans(sum(le_refl(_)), K.sum_congr(size, λ k low => any(k, _, _)))
 }
 
 // # Two loops that write a matrix
+
 //
 //     for i in rows { for j in columns { out[i, j] := value(i, j); } }
 //
 // If each `value(i, j)` is the entry of `want`, then `want` is what they write. For the loops of `f`, give `f::loop(…)` and `Refl()`.
-theorem Matrix::fill_rule<K: Setoid>({ w, m, n: ℕ }, { rows, columns: BitVec(w) }, { value: (i, j: BitVec(w)) → i < rows → j < columns → K },
-    { inside: ∀ i, j: BitVec(w), i < rows → j < columns → i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w }, l: Loop<BitVec(w) × Matrix<K, m, n>, Matrix<K, m, n>>,
+theorem Matrix::fill_rule<K: Setoid>(
+    { w, m, n: ℕ }, { rows, columns: BitVec(w) }, { value: (i, j: BitVec(w)) → i < rows → j < columns → K },
+    { inside: ∀ i, j: BitVec(w), i < rows → j < columns → i.toNat() < m ∧ j.toNat() < n ∧ m * n < 2 ^ w },
+    l: Loop<BitVec(w) × Matrix<K, m, n>, Matrix<K, m, n>>,
     same: l = Loop::count_by(BitVec::op_count(n := w), rows, λ i out low => Loop::count_by(BitVec::op_count(n := w), columns, λ j out left => Matrix { items: out.items.set((i * BitVec::ofNat(n) + j).toNat(), value(i, j, low, left), Matrix::word_inside(inside(i, j, low, left))) }).run((0, out))),
-    want: Matrix<K, m, n>, values: ∀ i, j: BitVec(w), ∀ low: i < rows, ∀ left: j < columns, ∀ row: i.toNat() < m, ∀ column: j.toNat() < n, value(i, j, low, left) ≈ want[i.toNat(), j.toNat()],
-    out: Matrix<K, m, n>, all_rows: rows.toNat() = m := by omega, all_columns: columns.toNat() = n := by omega): l.run((0, out)) ≈ want
-{
+    want: Matrix<K, m, n>,
+    values: ∀ i, j: BitVec(w), ∀ low: i < rows, ∀ left: j < columns, ∀ row: i.toNat() < m, ∀ column: j.toNat() < n, value(i, j, low, left) ≈ want[i.toNat(), j.toNat()],
+    out: Matrix<K, m, n>,
+    all_rows: rows.toNat() = m := by omega,
+    all_columns: columns.toNat() = n := by omega,
+): l.run((0, out)) ≈ want {
     // The rows before `r` are written, and of row `r` the columns before `c`.
-    let Done: ℕ → ℕ → Matrix<K, m, n> → Sort := λ r c out => ∀ k, l: ℕ, ∀ row: k < m, ∀ column: l < n, k < r ∨ k = r ∧ l < c → out[k, l] ≈ want[k, l];
+    let Done: ℕ → ℕ → Matrix<K, m, n> → Sort :=
+        λ r c out => ∀ k, l: ℕ, ∀ row: k < m, ∀ column: l < n, k < r ∨ k = r ∧ l < c → out[k, l] ≈ want[k, l];
     have all := Loop::word_rule(l, same, λ r => Done(r, 0), ?row, out, λ k l row column less => false_elim(by omega));
     ?row := λ i out low before => {
-        have row := Loop::word_rule(Loop::count_by(BitVec::op_count(n := w), columns, λ j out left => Matrix { items: out.items.set((i * BitVec::ofNat(n) + j).toNat(), value(i, j, low, left), Matrix::word_inside(inside(i, j, low, left))) }), Refl(), Done(i.toNat()), ?entry, out, before);
+        have row :=
+            Loop::word_rule(Loop::count_by(BitVec::op_count(n := w), columns, λ j out left => Matrix { items: out.items.set((i * BitVec::ofNat(n) + j).toNat(), value(i, j, low, left), Matrix::word_inside(inside(i, j, low, left))) }), Refl(), Done(i.toNat()), ?entry, out, before);
         ?entry := λ j out left before k l row column less => {
             rw(Matrix::word_set);
             if here: k = i.toNat() ∧ l = j.toNat() {
@@ -129,11 +176,13 @@ theorem Matrix::fill_rule<K: Setoid>({ w, m, n: ℕ }, { rows, columns: BitVec(w
                         have apart: ¬(l = j.toNat()) := λ last => here(⟨same.left, last⟩);
                         have past := same.right;
                         Inr(⟨same.left, by omega⟩)
-                    }
+                    },
                 })
             }
         };
-        λ k l at_k at_l less => row(k, l, at_k, at_l, if above: k < i.toNat() { Inl(above) } else {
+        λ k l at_k at_l less => row(k, l, at_k, at_l, if above: k < i.toNat() {
+            Inl(above)
+        } else {
             have last: k < Succ(i.toNat()) := match less {
                 Inl(next) => next,
                 Inr(none) => false_elim(std::core::loop::below_zero(_, none.right)),
@@ -148,7 +197,13 @@ theorem Matrix::fill_rule<K: Setoid>({ w, m, n: ℕ }, { rows, columns: BitVec(w
 
 // Words can count the rows and the columns, and also the places in the matrices.
 theorem Matrix::sizes({ m, n, p: ℕ }, small: m < 2 ^ 32 ∧ n < 2 ^ 32 ∧ p < 2 ^ 32):
-(BitVec::ofNat(m): u64).toNat() = m ∧ (BitVec::ofNat(p): u64).toNat() = p ∧ (BitVec::ofNat(n): u64).toNat() = n ∧ m * n < 2 ^ 64 ∧ n * p < 2 ^ 64 ∧ m * p < 2 ^ 64 {
+    (BitVec::ofNat(m): u64).toNat() = m
+        ∧ (BitVec::ofNat(p): u64).toNat() = p
+        ∧ (BitVec::ofNat(n): u64).toNat() = n
+        ∧ m * n < 2 ^ 64
+        ∧ n * p < 2 ^ 64
+        ∧ m * p < 2 ^ 64
+{
     have word: (∀ k < 2 ^ 32, (BitVec::ofNat(k): u64).toNat() = k) := λ k low => BitVec::toNat_ofNat(64, k, by omega);
     have area: (∀ k, l: ℕ, k < 2 ^ 32 → l < 2 ^ 32 → k * l < 2 ^ 64) := λ k l low low' => {
         have most: k * l <= 2 ^ 32 * l := mul_le_mono_r(l, k, 2 ^ 32, by omega);
@@ -161,13 +216,19 @@ theorem Matrix::sizes({ m, n, p: ℕ }, small: m < 2 ^ 32 ∧ n < 2 ^ 32 ∧ p <
 }
 
 // The program for `a * b`. What was in `to` is lost. It asks for `0`, `+` and `*`, and for no laws.
-fn Matrix::mul_into<K: Zero + Add + Mul>({ m, n, p: ℕ }, to: Matrix<K, m, p>, a: Matrix<K, m, n>, b: Matrix<K, n, p>, small: m < 2 ^ 32 ∧ n < 2 ^ 32 ∧ p < 2 ^ 32 := by ground) → Matrix<K, m, p> {
+fn Matrix::mul_into<K: Zero + Add + Mul>(
+    { m, n, p: ℕ },
+    to: Matrix<K, m, p>,
+    a: Matrix<K, m, n>,
+    b: Matrix<K, n, p>,
+    small: m < 2 ^ 32 ∧ n < 2 ^ 32 ∧ p < 2 ^ 32 := by ground,
+) → Matrix<K, m, p> {
     have sizes := Matrix::sizes(small);
     let mut out := to;
-    for i in(BitVec::ofNat(m): u64) {
-        for j in(BitVec::ofNat(p): u64) {
+    for i in (BitVec::ofNat(m): u64) {
+        for j in (BitVec::ofNat(p): u64) {
             let mut total: K := 0;
-            for k in(BitVec::ofNat(n): u64) {
+            for k in (BitVec::ofNat(n): u64) {
                 total := total + a[i, k] * b[k, j];
             }
             out[i, j] := total;
@@ -176,13 +237,30 @@ fn Matrix::mul_into<K: Zero + Add + Mul>({ m, n, p: ℕ }, to: Matrix<K, m, p>, 
     out
 }
 
-theorem Matrix::mul_into_right<K: Semiring>({ m, n, p: ℕ }, to: Matrix<K, m, p>, a: Matrix<K, m, n>, b: Matrix<K, n, p>, small: m < 2 ^ 32 ∧ n < 2 ^ 32 ∧ p < 2 ^ 32): to.mul_into(a, b, small) ≈ a * b {
+theorem Matrix::mul_into_right<K: Semiring>(
+    { m, n, p: ℕ }, to: Matrix<K, m, p>, a: Matrix<K, m, n>, b: Matrix<K, n, p>,
+    small: m < 2 ^ 32 ∧ n < 2 ^ 32 ∧ p < 2 ^ 32,
+): to.mul_into(a, b, small) ≈ a * b {
     let sizes := Matrix::sizes(small);
-    Matrix::fill_rule(Matrix::mul_into::loop(a, b, sizes), Refl(), a * b, λ i j low left row column => {
-        rw(Matrix::mul_at);
-        Loop::sum_rule(Matrix::mul_into::loop3(a, b, sizes, i, low, j, left), Refl(), λ k small => a[i.toNat(), k] * b[k, j.toNat()], λ k small inside => {
-            rw(a.word_at(i, k), b.word_at(k, j));
-            K.refl(_)
-        }, sizes.right.right.left)
-    }, to, sizes.left, sizes.right.left)
+    Matrix::fill_rule(
+        Matrix::mul_into::loop(a, b, sizes),
+        Refl(),
+        a * b,
+        λ i j low left row column => {
+            rw(Matrix::mul_at);
+            Loop::sum_rule(
+                Matrix::mul_into::loop3(a, b, sizes, i, low, j, left),
+                Refl(),
+                λ k small => a[i.toNat(), k] * b[k, j.toNat()],
+                λ k small inside => {
+                    rw(a.word_at(i, k), b.word_at(k, j));
+                    K.refl(_)
+                },
+                sizes.right.right.left,
+            )
+        },
+        to,
+        sizes.left,
+        sizes.right.left,
+    )
 }

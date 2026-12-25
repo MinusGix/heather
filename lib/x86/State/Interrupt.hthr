@@ -18,14 +18,14 @@ import x86::Std::Nat;
 inductive ErrorIndex {
     none,
     segment(s: Selector),
-    gate(vector: Bits(8))
+    gate(vector: Bits(8)),
 }
 
 // What a protection fault reports. SDM 3A 7.13, APM 2 8.4.1.
 record ErrorCode {
     index: ErrorIndex,
     // Raised while delivering anything but a `software` interrupt.
-    external: Bool
+    external: Bool,
 }
 
 namespace ErrorCode {
@@ -35,7 +35,7 @@ namespace ErrorCode {
         Bits::ofBool(64, c.external) | (match c.index {
             none => bv(0, 64),
             segment(s) => Bits::zext(64, (s with { rpl = bv(0, 2) }).toBits()),
-            gate(vector) => Bits::zext(64, vector.append(bv(2, 3)))
+            gate(vector) => Bits::zext(64, vector.append(bv(2, 3))),
         })
     }
 }
@@ -46,7 +46,7 @@ inductive ControlFault {
     farReturn,
     endbranch,
     rstorssp,
-    setssbsy
+    setssbsy,
 }
 
 namespace ControlFault {
@@ -56,7 +56,7 @@ namespace ControlFault {
             farReturn => bv(2, 64),
             endbranch => bv(3, 64),
             rstorssp => bv(4, 64),
-            setssbsy => bv(5, 64)
+            setssbsy => bv(5, 64),
         }
     }
 }
@@ -68,7 +68,7 @@ inductive DebugCause {
     registerAccess,
     taskSwitch,
     int1,
-    code(hits: Bits(4))
+    code(hits: Bits(4)),
 }
 
 namespace DebugCause {
@@ -77,7 +77,7 @@ namespace DebugCause {
             singleStep => true,
             memory => true,
             taskSwitch => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -88,7 +88,7 @@ namespace DebugCause {
             taskSwitch => dr6 with { hits = others, bt = true },
             code(hits) => dr6 with { hits = others | hits },
             memory => dr6 with { hits = others },
-            int1 => dr6 with { hits = others }
+            int1 => dr6 with { hits = others },
         }
     }
 }
@@ -112,7 +112,7 @@ inductive Exception {
     simdError,
     // A refusal by the host's page tables that the guest handles. SDM 3C 28.5.8.
     virtualization,
-    controlProtection(cause: ControlFault)
+    controlProtection(cause: ControlFault),
 }
 
 namespace Exception {
@@ -134,7 +134,7 @@ namespace Exception {
             alignmentCheck(_) => bv(17, 8),
             simdError => bv(19, 8),
             virtualization => bv(20, 8),
-            controlProtection(_) => bv(21, 8)
+            controlProtection(_) => bv(21, 8),
         }
     }
 
@@ -145,7 +145,7 @@ namespace Exception {
             stackFault(c) => Exception::stackFault(c with { external = external }),
             generalProtection(c) => Exception::generalProtection(c with { external = external }),
             alignmentCheck(_) => Exception::alignmentCheck(external),
-            _ => e
+            _ => e,
         }
     }
 
@@ -154,7 +154,7 @@ namespace Exception {
         match e {
             invalidTss(c) => Exception::generalProtection(c with { index = ErrorIndex::none }),
             generalProtection(c) => Exception::generalProtection(c with { index = ErrorIndex::none }),
-            _ => e
+            _ => e,
         }
     }
 
@@ -162,21 +162,21 @@ namespace Exception {
     fn inTask(e: Exception) → Exception {
         match e {
             generalProtection(c) => Exception::invalidTss(c),
-            _ => e
+            _ => e,
         }
     }
 
     fn protectionIndex(x: Exception) → Option<ErrorIndex> {
         match x {
             generalProtection(c) => Some(c.index),
-            _ => None
+            _ => None,
         }
     }
 
     fn isNestedPageFault(x: Exception) → Bool {
         match x {
             pageFault(_, _, nested(_)) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -185,14 +185,16 @@ namespace Exception {
         match y {
             pageFault(address, _, _) => r with { cr2 = address },
             xfd(components) => r with { xfdErr = components },
-            _ => r
+            _ => r,
         }
     }
 }
 
 namespace ExceptionClass {
     // SDM 3A Table 7-4, APM 2 Table 8-2.
-    fn ofVector(vector: ℕ) → ExceptionClass { if [0, 10, 11, 12, 13, 21, 29, 30].contains(vector) { ExceptionClass::contributory } else if [14, 20].contains(vector) { ExceptionClass::pageFault } else if beq(vector, 8) { ExceptionClass::doubleFault } else { ExceptionClass::benign } }
+    fn ofVector(vector: ℕ) → ExceptionClass {
+        if [0, 10, 11, 12, 13, 21, 29, 30].contains(vector) { ExceptionClass::contributory } else if [14, 20].contains(vector) { ExceptionClass::pageFault } else if beq(vector, 8) { ExceptionClass::doubleFault } else { ExceptionClass::benign }
+    }
 }
 
 namespace Exception {
@@ -206,11 +208,13 @@ namespace Exception {
             (_, benign) => Some(e),
             (contributory, pageFault) => Some(e),
             (doubleFault, _) => None,
-            (_, _) => Some(Exception::doubleFault)
+            (_, _) => Some(Exception::doubleFault),
         }
     }
 
-    fn escalate(e: Exception, during: ExceptionClass) → Option<Exception> { e.escalate_match(during, e.exceptionClass()) }
+    fn escalate(e: Exception, during: ExceptionClass) → Option<Exception> {
+        e.escalate_match(during, e.exceptionClass())
+    }
 }
 
 inductive SoftwareKind {
@@ -219,7 +223,7 @@ inductive SoftwareKind {
     // INT3 and INTO.
     trap,
     // SYSCALL and SYSENTER, with FRED.
-    systemCall
+    systemCall,
 }
 
 // `int1` is what Intel calls a privileged software exception.
@@ -227,7 +231,7 @@ inductive InjectedKind {
     exception,
     int1,
     nmi,
-    software
+    software,
 }
 
 namespace InjectedKind {
@@ -236,13 +240,13 @@ namespace InjectedKind {
             exception => 0,
             int1 => 1,
             nmi => 2,
-            software => 3
+            software => 3,
         }
     }
 }
 
 instance DecidableEq<InjectedKind> {
-    beq := λ a b => beq(a.position(), b.position())
+    beq := λ a b => beq(a.position(), b.position()),
 }
 
 // An event that a host gives its guest. It changes no other register.
@@ -250,7 +254,7 @@ record Injected {
     kind: InjectedKind,
     vector: Bits(8),
     errorCode: Option<Bits(32)>,
-    exceptionClass: ExceptionClass
+    exceptionClass: ExceptionClass,
 }
 
 inductive Interrupt {
@@ -258,7 +262,7 @@ inductive Interrupt {
     software(kind: SoftwareKind, vector: Bits(8)),
     external(vector: Bits(8)),
     nmi(sources: Bits(16)),
-    injected(x: Injected)
+    injected(x: Injected),
 }
 
 namespace Interrupt {
@@ -268,7 +272,7 @@ namespace Interrupt {
             software(_, vector') => vector',
             external(vector') => vector',
             injected(x) => x.vector,
-            nmi(_) => bv(2, 8)
+            nmi(_) => bv(2, 8),
         }
     }
 
@@ -276,14 +280,14 @@ namespace Interrupt {
         match x {
             software(_, _) => true,
             injected(x) => beq(x.kind, InjectedKind::software),
-            _ => false
+            _ => false,
         }
     }
 
     fn isNmi(x: Interrupt) → Bool {
         match x {
             nmi(_) => true,
-            _ => false
+            _ => false,
         }
     }
 
@@ -293,7 +297,7 @@ namespace Interrupt {
             injected(x) => x.exceptionClass,
             software(_, _) => ExceptionClass::benign,
             external(_) => ExceptionClass::benign,
-            nmi(_) => ExceptionClass::benign
+            nmi(_) => ExceptionClass::benign,
         }
     }
 }
@@ -302,7 +306,7 @@ namespace Regs {
     fn notifiedBy(r: Regs, y: Interrupt) → Bool {
         match y {
             external(vector) => r.cr4.uintr && r.efer.lma && beq(vector, r.uintr.uinv),
-            _ => false
+            _ => false,
         }
     }
 }

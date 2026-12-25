@@ -52,7 +52,9 @@ fn first_or_clear(xs: &mut List<u8>, clear: Bool, some: 0 < xs.len()) → u8 {
     if clear {
         xs[0] := 0;
         1
-    } else { xs[0] }
+    } else {
+        xs[0]
+    }
 }
 
 fn first_or_clear::native → native::native::Native(first_or_clear) { by read }
@@ -73,142 +75,218 @@ namespace Native {
     // The compiler's tests passed for these.
     fn sum_only → List<Part> { [part(sum::native)] }
 
-    theorem sum_compiles: (compile_native(Target::usual, usual_rules, sum_only)).ok { Refl() }
+    theorem sum_compiles: compile_native(Target::usual, usual_rules, sum_only).ok { Refl() }
 
-    theorem memchr_compiles: (compile_native(Target::usual, usual_rules, [part(memchr::native)])).ok { Refl() }
+    theorem memchr_compiles: compile_native(Target::usual, usual_rules, [part(memchr::native)]).ok { Refl() }
 
-    theorem memcmp_compiles: (compile_native(Target::usual, usual_rules, [part(memcmp::native)])).ok { Refl() }
+    theorem memcmp_compiles: compile_native(Target::usual, usual_rules, [part(memcmp::native)]).ok { Refl() }
 
-    theorem memcpy_compiles: (compile_native(Target::usual, usual_rules, [part(memcpy::native)])).ok { Refl() }
+    theorem memcpy_compiles: compile_native(Target::usual, usual_rules, [part(memcpy::native)]).ok { Refl() }
 
     // `ys` is `xs` with another first word, and there is one place in memory for both. The
     // caller wants the first word of the old one too, so it is refused.
-    theorem first_replaced_refused: (compile_native(Target::usual, usual_rules, [part(first_replaced::native)])).ok = false { Refl() }
+    theorem first_replaced_refused:
+        compile_native(Target::usual, usual_rules, [part(first_replaced::native)]).ok = false
+    {
+        Refl()
+    }
 
     // Here nobody does: what was stored is known, so the store isn't needed.
-    theorem both_firsts_compiles: (compile_native(Target::usual, usual_rules, [part(both_firsts::native)])).ok { Refl() }
+    theorem both_firsts_compiles: compile_native(Target::usual, usual_rules, [part(both_firsts::native)]).ok { Refl() }
 
     // The old length is still right.
-    theorem first_and_length_compiles: (compile_native(Target::usual, usual_rules, [part(first_and_length::native)])).ok { Refl() }
+    theorem first_and_length_compiles: compile_native(Target::usual, usual_rules, [part(first_and_length::native)]).ok {
+        Refl()
+    }
 
     // The arm that doesn't store still has the buffer that it was given.
-    theorem first_or_clear_compiles: (compile_native(Target::usual, usual_rules, [part(first_or_clear::native)])).ok { Refl() }
+    theorem first_or_clear_compiles: compile_native(Target::usual, usual_rules, [part(first_or_clear::native)]).ok {
+        Refl()
+    }
 
     // The buffer is sorted in its place.
-    theorem sort_compiles: (compile_native(Target::usual, usual_rules, [part(sort::native)])).ok { Refl() }
+    theorem sort_compiles: compile_native(Target::usual, usual_rules, [part(sort::native)]).ok { Refl() }
 
-    theorem lower_bound_compiles: (compile_native(Target::usual, usual_rules, [part(lower_bound::native)])).ok { Refl() }
+    theorem lower_bound_compiles: compile_native(Target::usual, usual_rules, [part(lower_bound::native)]).ok { Refl() }
 
     // The arms that store are apart, so each still finds the buffer that it was given.
-    theorem planned_compiles: (compile_native(Target::usual, usual_rules, [part(planned::native)])).ok { Refl() }
+    theorem planned_compiles: compile_native(Target::usual, usual_rules, [part(planned::native)]).ok { Refl() }
 
     // Buffers that two calls change, one after the other.
-    theorem trade_first_compiles: (compile_native(Target::usual, usual_rules, [part(trade_first::native), part(put_first::native)])).ok { Refl() }
+    theorem trade_first_compiles:
+        compile_native(Target::usual, usual_rules, [part(trade_first::native), part(put_first::native)]).ok
+    {
+        Refl()
+    }
 
-    theorem fill_often_compiles: (compile_native(Target::usual, usual_rules, [part(fill_often::native), part(fill::native)])).ok { Eq::trans(Refl(), Refl()) }
+    theorem fill_often_compiles:
+        compile_native(Target::usual, usual_rules, [part(fill_often::native), part(fill::native)]).ok
+    {
+        Eq::trans(Refl(), Refl())
+    }
 
-    theorem fill_twice_compiles: (compile_native(Target::usual, usual_rules, [part(fill_twice::native)])).ok { Refl() }
+    theorem fill_twice_compiles: compile_native(Target::usual, usual_rules, [part(fill_twice::native)]).ok { Refl() }
 
     // Choices that are kept. The first is found before its buffer is changed.
-    theorem found_before_compiles: (compile_native(Target::usual, usual_rules, [part(found_before::native), part(find::native)])).ok { Refl() }
+    theorem found_before_compiles:
+        compile_native(Target::usual, usual_rules, [part(found_before::native), part(find::native)]).ok
+    {
+        Refl()
+    }
 
-    theorem find_twice_compiles: (compile_native(Target::usual, usual_rules, [part(find_twice::native), part(find::native)])).ok { Refl() }
+    theorem find_twice_compiles:
+        compile_native(Target::usual, usual_rules, [part(find_twice::native), part(find::native)]).ok
+    {
+        Refl()
+    }
 
-    theorem last_zero_compiles: (compile_native(Target::usual, usual_rules, [part(last_zero::native)])).ok { Refl() }
+    theorem last_zero_compiles: compile_native(Target::usual, usual_rules, [part(last_zero::native)]).ok { Refl() }
 
-    theorem turn_shape_compiles: (compile_native(Target::usual, usual_rules, [part(turn_shape::native)])).ok { Refl() }
+    theorem turn_shape_compiles: compile_native(Target::usual, usual_rules, [part(turn_shape::native)]).ok { Refl() }
 
-    theorem far_item_compiles: (compile_native(Target::usual, usual_rules, [part(far_item::native)])).ok { Refl() }
+    theorem far_item_compiles: compile_native(Target::usual, usual_rules, [part(far_item::native)]).ok { Refl() }
 
-    theorem far_store_compiles: (compile_native(Target::usual, usual_rules, [part(far_store::native)])).ok { Refl() }
+    theorem far_store_compiles: compile_native(Target::usual, usual_rules, [part(far_store::native)]).ok { Refl() }
 
-    theorem look_up_compiles: (compile_native(Target::usual, usual_rules, [part(look_up::native)])).ok { Refl() }
+    theorem look_up_compiles: compile_native(Target::usual, usual_rules, [part(look_up::native)]).ok { Refl() }
 
     // Narrow words, and several divisions. For one `Refl()` the last two take too many steps.
     // Two of them have the limit of a tactic's proof, which is ten times higher.
-    theorem quotient_8_compiles: (compile_native(Target::usual, usual_rules, [part(quotient_8::native)])).ok { Refl() }
+    theorem quotient_8_compiles: compile_native(Target::usual, usual_rules, [part(quotient_8::native)]).ok { Refl() }
 
-    theorem remainder_16_compiles: (compile_native(Target::usual, usual_rules, [part(remainder_16::native)])).ok { Refl() }
+    theorem remainder_16_compiles: compile_native(Target::usual, usual_rules, [part(remainder_16::native)]).ok {
+        Refl()
+    }
 
-    theorem divided_mix_compiles: (compile_native(Target::usual, usual_rules, [part(divided_mix::native)])).ok { Eq::trans(Refl(), Refl()) }
+    theorem divided_mix_compiles: compile_native(Target::usual, usual_rules, [part(divided_mix::native)]).ok {
+        Eq::trans(Refl(), Refl())
+    }
 
-    theorem divided_often_compiles: (compile_native(Target::usual, usual_rules, [part(divided_often::native)])).ok { Eq::trans(Refl(), Refl()) }
+    theorem divided_often_compiles: compile_native(Target::usual, usual_rules, [part(divided_often::native)]).ok {
+        Eq::trans(Refl(), Refl())
+    }
 
     // The base processors have no instruction that counts ones, and none for zeros that is right for the word 0.
-    theorem popcount_32_compiles: (compile_native(Target::usual, usual_rules, [part(popcount_32::native)])).ok { Refl() }
+    theorem popcount_32_compiles: compile_native(Target::usual, usual_rules, [part(popcount_32::native)]).ok { Refl() }
 
-    theorem clz_64_compiles: (compile_native(Target::usual, usual_rules, [part(clz_64::native)])).ok { Refl() }
+    theorem clz_64_compiles: compile_native(Target::usual, usual_rules, [part(clz_64::native)]).ok { Refl() }
 
-    theorem ctz_8_compiles: (compile_native(Target::usual, usual_rules, [part(ctz_8::native)])).ok { Refl() }
+    theorem ctz_8_compiles: compile_native(Target::usual, usual_rules, [part(ctz_8::native)]).ok { Refl() }
 
     // A table of constants lies after the code.
-    theorem table_compiles: (compile_native(Target::usual, usual_rules, [part(table::native)])).ok { Refl() }
+    theorem table_compiles: compile_native(Target::usual, usual_rules, [part(table::native)]).ok { Refl() }
 
-    theorem crc32_compiles: (compile_native(Target::usual, usual_rules, [part(crc32::native)])).ok { Refl() }
+    theorem crc32_compiles: compile_native(Target::usual, usual_rules, [part(crc32::native)]).ok { Refl() }
 
     // ## One routine
-    theorem sum_alone: no_recursion(compile_native(Target::usual, usual_rules, sum_only), sum_only, sum::native.routine) { Refl() }
+
+    theorem sum_alone:
+        no_recursion(compile_native(Target::usual, usual_rules, sum_only), sum_only, sum::native.routine)
+    {
+        Refl()
+    }
 
     theorem sum_room: room(compile_native(Target::usual, usual_rules, sum_only), 2)(sum::native.routine) = 0 { Refl() }
 
-    theorem sum_returns: Runs(sum::native, program_of(sum_only)) { runs(sum::native, program_of(sum_only), link(sum::native, program_of(sum_only), Refl(), ())) }
+    theorem sum_returns: Runs(sum::native, program_of(sum_only)) {
+        runs(sum::native, program_of(sum_only), link(sum::native, program_of(sum_only), Refl(), ()))
+    }
 
     // ## A call
+
     fn twice_parts → List<Part> { [part(twice::native), part(mix::native)] }
 
-    theorem twice_compiles: (compile_native(Target::usual, usual_rules, twice_parts)).ok { Refl() }
+    theorem twice_compiles: compile_native(Target::usual, usual_rules, twice_parts).ok { Refl() }
 
-    theorem twice_ends: no_recursion(compile_native(Target::usual, usual_rules, twice_parts), twice_parts, twice::native.routine) { Refl() }
+    theorem twice_ends:
+        no_recursion(compile_native(Target::usual, usual_rules, twice_parts), twice_parts, twice::native.routine)
+    {
+        Refl()
+    }
 
-    theorem twice_room: room(compile_native(Target::usual, usual_rules, twice_parts), 3)(twice::native.routine) = 0 { Refl() }
+    theorem twice_room: room(compile_native(Target::usual, usual_rules, twice_parts), 3)(twice::native.routine) = 0 {
+        Refl()
+    }
 
-    theorem twice_returns: Runs(twice::native, program_of(twice_parts)) { runs(twice::native, program_of(twice_parts), link(twice::native, program_of(twice_parts), Refl(), (link(mix::native, program_of(twice_parts), Refl(), ()), ()))) }
+    theorem twice_returns: Runs(twice::native, program_of(twice_parts)) {
+        runs(twice::native, program_of(twice_parts), link(twice::native, program_of(twice_parts), Refl(), (link(mix::native, program_of(twice_parts), Refl(), ()), ())))
+    }
 
     // ## Recursion
+
     fn fibonacci_only → List<Part> { [part(fibonacci::native)] }
 
-    theorem fibonacci_compiles: (compile_native(Target::usual, usual_rules, fibonacci_only)).ok { Refl() }
+    theorem fibonacci_compiles: compile_native(Target::usual, usual_rules, fibonacci_only).ok { Refl() }
 
     theorem three_more(d: ℕ): 3 + 3 * d = 3 * Succ(d) { by omega }
 
     // A routine with two slots that calls itself in one place, and calls nothing else.
-    theorem once_itself(calls: Routine → List<Routine>, slots: Routine → ℕ, f: Routine, once: calls(f) = [f], two: slots(f) = 2, depth: ℕ): room_below(calls, slots, depth)(f) = 3 * depth {
+    theorem once_itself(
+        calls: Routine → List<Routine>, slots: Routine → ℕ, f: Routine,
+        once: calls(f) = [f],
+        two: slots(f) = 2,
+        depth: ℕ,
+    ): room_below(calls, slots, depth)(f) = 3 * depth {
         match depth {
             0 => Refl(),
             depth + 1 with (ih) => {
                 let each := λ(g: Routine) => Succ(slots(g)) + room_below(calls, slots, depth)(g);
-                have here: each(f) = 3 + 3 * depth := map_eq(λ(n: ℕ) => Succ(n) + room_below(calls, slots, depth)(f), _, _, two).trans(map_eq(λ(n: ℕ) => 3 + n, _, _, ih));
+                have here: each(f) = 3 + 3 * depth :=
+                    map_eq(λ(n: ℕ) => Succ(n) + room_below(calls, slots, depth)(f), _, _, two).trans(map_eq(λ(n: ℕ) => 3 + n, _, _, ih));
                 map_eq(λ(gs: List<Routine>) => most(gs, each), _, _, once).trans(here.trans(three_more(depth)))
-            }
+            },
         }
     }
 
     // `fibonacci(n - 1) + fibonacci(n - 2)` has one call, and the other one is the next round of a loop.
     // Each level takes three words: two slots, and the address to return to.
-    theorem fibonacci_room(depth: ℕ): room(compile_native(Target::usual, usual_rules, fibonacci_only), depth)((fibonacci::native).routine) = 3 * depth { once_itself((compile_native(Target::usual, usual_rules, fibonacci_only)).calls, (compile_native(Target::usual, usual_rules, fibonacci_only)).layout.slots, (fibonacci::native).routine, Refl(), Refl(), depth) }
+    theorem fibonacci_room(depth: ℕ):
+        room(compile_native(Target::usual, usual_rules, fibonacci_only), depth)((fibonacci::native).routine) = 3 * depth
+    {
+        once_itself(compile_native(Target::usual, usual_rules, fibonacci_only).calls, compile_native(Target::usual, usual_rules, fibonacci_only).layout.slots, (fibonacci::native).routine, Refl(), Refl(), depth)
+    }
 }
 
 // The bytes for `sum`, called with a pointer in `rdi` and a length in `rsi`, come back
 // with the sum in `rax`. No stack is needed.
-theorem sum_right(xs: List<u8>, small: xs.len() < pow(2, 64)): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::sum_only), 0, sum::native.routine, (xs, ()), Inl((sum(xs), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::sum_only, sum::native.routine, ⟨_, Refl()⟩, 0, Native::sum_compiles, Native::sum_alone, Native::sum_room, (xs, ()), Inl((sum(xs), ())), Native::sum_returns(xs, (small, ()))) }
+theorem sum_right(xs: List<u8>, small: xs.len() < pow(2, 64)):
+    Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::sum_only), 0, sum::native.routine, (xs, ()), Inl((sum(xs), ())))
+{
+    Native::native_answers(Native::Target::usual, Native::usual_rules, Native::sum_only, sum::native.routine, ⟨_, Refl()⟩, 0, Native::sum_compiles, Native::sum_alone, Native::sum_room, (xs, ()), Inl((sum(xs), ())), Native::sum_returns(xs, (small, ())))
+}
 
 // `twice` calls `mix`. That is tiny, so its code stands in `twice`, and no stack is needed.
-theorem twice_right(a, b: u64): Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::twice_parts), 0, twice::native.routine, (a, (b, ())), Inl((twice(a, b), ()))) { Native::native_answers(Native::Target::usual, Native::usual_rules, Native::twice_parts, twice::native.routine, ⟨_, Refl()⟩, 0, Native::twice_compiles, Native::twice_ends, Native::twice_room, (a, (b, ())), Inl((twice(a, b), ())), Native::twice_returns(a, ((), ()), b, ((), ()))) }
+theorem twice_right(a, b: u64):
+    Native::Answers(Native::compile_native(Native::Target::usual, Native::usual_rules, Native::twice_parts), 0, twice::native.routine, (a, (b, ())), Inl((twice(a, b), ())))
+{
+    Native::native_answers(Native::Target::usual, Native::usual_rules, Native::twice_parts, twice::native.routine, ⟨_, Refl()⟩, 0, Native::twice_compiles, Native::twice_ends, Native::twice_room, (a, (b, ())), Inl((twice(a, b), ())), Native::twice_returns(a, ((), ()), b, ((), ())))
+}
 
 // ## Arguments on the stack
+
 // Eleven words: a buffer takes two. The last five are on the stack.
-fn picked(xs, ys, zs: List<u8>, a, b, c, d: u64, i: u64, hx: i.toNat() < xs.len(), hy: i.toNat() < ys.len(), hz: i.toNat() < zs.len()) → u64 { if a < b { xs[i].resize(64) + ys[i].resize(64) * c } else { zs[i].resize(64) * d } }
+fn picked(
+    xs, ys, zs: List<u8>,
+    a, b, c, d: u64,
+    i: u64,
+    hx: i.toNat() < xs.len(),
+    hy: i.toNat() < ys.len(),
+    hz: i.toNat() < zs.len(),
+) → u64 {
+    if a < b { xs[i].resize(64) + ys[i].resize(64) * c } else { zs[i].resize(64) * d }
+}
 
 fn picked::native → native::native::Native(picked) { by read }
 
 namespace Native {
-    theorem picked_compiles: (compile_native(Target::usual, usual_rules, [part(picked::native)])).ok { Refl() }
+    theorem picked_compiles: compile_native(Target::usual, usual_rules, [part(picked::native)]).ok { Refl() }
 }
 
 // ## Without a plan
+
 namespace Native {
     // No plan ever passes here, so each word is in a slot of its own.
     fn no_plan(x: Part, picked: Picked) → Planned { Planned::mk(0, Plan::lost) }
 
-    theorem mix_needs_no_plan: (compile_with(Target::usual, usual_convention, no_plan, [part(mix::native)])).ok { Refl() }
+    theorem mix_needs_no_plan: compile_with(Target::usual, usual_convention, no_plan, [part(mix::native)]).ok { Refl() }
 }

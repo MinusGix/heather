@@ -49,7 +49,7 @@ namespace Noted {
                     (Err(_), _) => ⟨Refl(), λ no => by ground(no)⟩,
                     (Ok(_), inner) => {
                         let ⟨same, some⟩ := ih(Noted { inner: inner, some: was.some || 0 < t.len() });
-                        ⟨same, λ fine => some(fine).trans((Bool::or_assoc(was.some, 0 < t.len(), 0 < rest.flatten().len())).trans(cong(λ more => was.some || more, _, _, some_of(t, rest.flatten()))))⟩
+                        ⟨same, λ fine => some(fine).trans(Bool::or_assoc(was.some, 0 < t.len(), 0 < rest.flatten().len()).trans(cong(λ more => was.some || more, _, _, some_of(t, rest.flatten()))))⟩
                     },
                 }
             },
@@ -57,7 +57,10 @@ namespace Noted {
     }
 
     // **What it was given, the output behind it was given.** And `some` says whether that was anything.
-    theorem given<W: Write>({ was, out: Noted<W> }, { t: Text }, { answer: Result<Unit, Error> }, given: Given(was, t, out, answer)): Given(was.inner, t, out.inner, answer) ∧ (answer = Ok(()) → out.some = (was.some || 0 < t.len())) {
+    theorem given<W: Write>(
+        { was, out: Noted<W> }, { t: Text }, { answer: Result<Unit, Error> },
+        given: Given(was, t, out, answer),
+    ): Given(was.inner, t, out.inner, answer) ∧ (answer = Ok(()) → out.some = (was.some || 0 < t.len())) {
         let ⟨pieces, cut, wrote⟩ := given;
         have all := Noted::all(pieces, was);
         rw(wrote, cut) in all;

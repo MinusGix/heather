@@ -4,7 +4,7 @@ import self::elementary::exp_law;
 fn pade_lead(n: ℕ) → Rat {
     match n {
         0 => rone(),
-        m + 1 with (ih) => rmul(ih, inv_succ(mul(4, m) + 5))
+        m + 1 with (ih) => rmul(ih, inv_succ(mul(4, m) + 5)),
     }
 }
 
@@ -25,7 +25,7 @@ fn pade_ratio(x: Rat, n, k: ℕ) → Rat { rmul(exp_ratio(x, k), pade_frac(n, k)
 fn pade_w(n, k: ℕ) → Rat {
     match k {
         0 => pade_lead(n),
-        j + 1 with (ih) => rmul(ih, pade_frac(n, j))
+        j + 1 with (ih) => rmul(ih, pade_frac(n, j)),
     }
 }
 
@@ -33,7 +33,7 @@ struct PadePair {
     p0: Rat,
     q0: Rat,
     p1: Rat,
-    q1: Rat
+    q1: Rat,
 }
 
 fn pade_step(r: PadePair, x: Rat, m: ℕ) → PadePair {
@@ -53,7 +53,7 @@ fn pade_pair(x: Rat, n: ℕ) → PadePair {
 fn pade_sign(x: Rat, n: ℕ) → Rat {
     match n {
         0 => x,
-        m + 1 with (ih) => rmul(rneg(rmul(x, x)), ih)
+        m + 1 with (ih) => rmul(rneg(rmul(x, x)), ih),
     }
 }
 
@@ -67,7 +67,7 @@ struct PadeInts {
     p0: Int,
     q0: Int,
     p1: Int,
-    q1: Int
+    q1: Int,
 }
 
 fn pade_int_step(r: PadeInts, u, v: Int, m: ℕ) → PadeInts {
@@ -97,14 +97,18 @@ fn pade_beta_ratio(r: Rat, k: ℕ) → Rat { rmul(r, inv_succ(mul(4, k) + 5)) }
 
 theorem pade_beta_far(t, k: ℕ, h: t <= k): t + t <= k + (k + (k + (k + 0))) + 5 { by omega }
 
-theorem pade_beta_small(r: Rat, k: ℕ, h: abs_ceil(r) <= k): rLe(pade_beta_ratio(r, k).abs(), inv_succ(1)) { ratio_bound(r, abs_ceil(r), mul(4, k) + 5, abs_le_abs_ceil(r), pade_beta_far(abs_ceil(r), k, h)) }
+theorem pade_beta_small(r: Rat, k: ℕ, h: abs_ceil(r) <= k): rLe(pade_beta_ratio(r, k).abs(), inv_succ(1)) {
+    ratio_bound(r, abs_ceil(r), mul(4, k) + 5, abs_le_abs_ceil(r), pade_beta_far(abs_ceil(r), k, h))
+}
 
 fn pade_beta(x, v: Rat) → Series {
     let a := rmul(v, rmul(x, x));
     Series::mk(rmul(x.abs(), pade_K(x)), pade_beta_ratio(a), abs_ceil(a), pade_beta_small(a))
 }
 
-fn ApartLattice(x: CReal, nu, dd: Rat) → Sort { ∀ g: Int, cLe(csub(x, ofRat(rmul(ofInt(g), nu))), ofRat(rneg(dd))) ∨ cLe(ofRat(dd), csub(x, ofRat(rmul(ofInt(g), nu)))) }
+fn ApartLattice(x: CReal, nu, dd: Rat) → Sort {
+    ∀ g: Int, cLe(csub(x, ofRat(rmul(ofInt(g), nu))), ofRat(rneg(dd))) ∨ cLe(ofRat(dd), csub(x, ofRat(rmul(ofInt(g), nu))))
+}
 
 theorem pade_frac_index(n, k: ℕ): Succ(n + k) <= Succ(n + n + k + 1) { by omega }
 
@@ -128,22 +132,29 @@ theorem pade_contract(a, b: Rat, g: NonNeg(b), h: rLe(b, rone())): rLe(rmul(a, b
     le_of_same_of_le(rmul(a, b).abs(), rmul(u, v), u, rabs_mul(a, b), le_of_le_of_same(rmul(u, v), rmul(u, rone()), u, rmul_le_mono_l(v, rone(), u, p, rabs_nonneg(a)), rmul_one(u)))
 }
 
-theorem pade_small(x: Rat, n, k: ℕ, h: abs_ceil(x) + abs_ceil(x) <= k): rLe(pade_ratio(x, n, k).abs(), inv_succ(1)) { rle_trans(pade_ratio(x, n, k).abs(), exp_ratio(x, k).abs(), inv_succ(1), pade_contract(exp_ratio(x, k), pade_frac(n, k), pade_frac_nonneg(n, k), pade_frac_le(n, k)), exp_small(x, k, h)) }
+theorem pade_small(x: Rat, n, k: ℕ, h: abs_ceil(x) + abs_ceil(x) <= k): rLe(pade_ratio(x, n, k).abs(), inv_succ(1)) {
+    rle_trans(pade_ratio(x, n, k).abs(), exp_ratio(x, k).abs(), inv_succ(1), pade_contract(exp_ratio(x, k), pade_frac(n, k), pade_frac_nonneg(n, k), pade_frac_le(n, k)), exp_small(x, k, h))
+}
 
-fn pade_rem_series(x: Rat, n: ℕ) → Series { Series::mk(pade_lead(n), pade_ratio(x, n), abs_ceil(x) + abs_ceil(x), pade_small(x, n)) }
+fn pade_rem_series(x: Rat, n: ℕ) → Series {
+    Series::mk(pade_lead(n), pade_ratio(x, n), abs_ceil(x) + abs_ceil(x), pade_small(x, n))
+}
 
 fn pade_rem(x: Rat, n: ℕ) → CReal { series_real(pade_rem_series(x, n)) }
 
 theorem pade_w_le(n, k: ℕ): rLe(pade_w(n, k).abs(), pade_lead(n)) {
     match k {
         0 => le_of_same(pade_lead(n).abs(), pade_lead(n), rabs_of_nonneg(pade_lead(n), pade_lead_nonneg(n))),
-        i + 1 with (ih) => rle_trans(pade_w(n, Succ(i)).abs(), pade_w(n, i).abs(), pade_lead(n), pade_contract(pade_w(n, i), pade_frac(n, i), pade_frac_nonneg(n, i), pade_frac_le(n, i)), ih),
+        i + 1 with (ih) =>
+            rle_trans(pade_w(n, Succ(i)).abs(), pade_w(n, i).abs(), pade_lead(n), pade_contract(pade_w(n, i), pade_frac(n, i), pade_frac_nonneg(n, i), pade_frac_le(n, i)), ih),
     }
 }
 
 // The remainder coefficients factor as a Taylor coefficient and a
 // contractive weight, so the exponential majorant works at every order.
-theorem pade_term_w(x: Rat, n, k: ℕ): rSame(series_term(pade_rem_series(x, n), k), rmul(series_term(exp_series(x), k), pade_w(n, k))) {
+theorem pade_term_w(x: Rat, n, k: ℕ):
+    rSame(series_term(pade_rem_series(x, n), k), rmul(series_term(exp_series(x), k), pade_w(n, k)))
+{
     match k {
         0 => same_sym(rmul(rone(), pade_lead(n)), pade_lead(n), rone_mul(pade_lead(n))),
         i + 1 with (ih) => {
@@ -166,7 +177,9 @@ theorem pade_lead_le(n: ℕ): rLe(pade_lead(n).abs(), rone()) {
     }
 }
 
-theorem pade_dom(x: Rat, n, k: ℕ): rLe(series_term(pade_rem_series(x, n), k).abs(), series_term(exp_series(x.abs()), k)) {
+theorem pade_dom(x: Rat, n, k: ℕ):
+    rLe(series_term(pade_rem_series(x, n), k).abs(), series_term(exp_series(x.abs()), k))
+{
     let a := series_term(exp_series(x), k);
     let b := series_term(exp_series(x.abs()), k);
     let t := series_term(pade_rem_series(x, n), k);
@@ -178,11 +191,15 @@ theorem pade_dom(x: Rat, n, k: ℕ): rLe(series_term(pade_rem_series(x, n), k).a
 
 // The first omitted term controls all later partial sums, uniformly
 // over the order of the approximant.
-theorem pade_sum_bound(x: Rat, n, k: ℕ, h: abs_ceil(x) + abs_ceil(x) <= k): rLe(series_sum(pade_rem_series(x, n), k).abs(), pade_K(x)) {
+theorem pade_sum_bound(x: Rat, n, k: ℕ, h: abs_ceil(x) + abs_ceil(x) <= k):
+    rLe(series_sum(pade_rem_series(x, n), k).abs(), pade_K(x))
+{
     let s := pade_rem_series(x, n);
     let t := exp_series(x.abs());
     let j := abs_ceil(x) + abs_ceil(x);
     rle_trans(series_sum(s, k).abs(), series_sum(t, k), pade_K(x), series_sum_dominated(s, t, pade_dom(x, n), k), le_add_of_dist(series_sum(t, k), series_sum(t, j), series_err(t, j), series_sum_close(t, j, k, le_refl(j), h)))
 }
 
-theorem pade_rem_coarse(x: Rat, n: ℕ): cLe(cabs(pade_rem(x, n)), ofRat(pade_K(x))) { cle_of_terms(cabs(pade_rem(x, n)), ofRat(pade_K(x)), λ(i: ℕ) => pade_sum_bound(x, n, series_index(pade_rem_series(x, n), i), series_index_start(pade_rem_series(x, n), i))) }
+theorem pade_rem_coarse(x: Rat, n: ℕ): cLe(cabs(pade_rem(x, n)), ofRat(pade_K(x))) {
+    cle_of_terms(cabs(pade_rem(x, n)), ofRat(pade_K(x)), λ(i: ℕ) => pade_sum_bound(x, n, series_index(pade_rem_series(x, n), i), series_index_start(pade_rem_series(x, n), i)))
+}

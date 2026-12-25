@@ -50,19 +50,60 @@ import x86::Std::List::{ List::take, List::zip };
 
 // Run with the registers `r` after the addresses `wrote` are written, `m` fills in memory from `want`,
 // keeps the registers, and gives a value for which `done` holds with the addresses written then.
-fn Does<α>(cx: Running, see: Seen, want: Bytewise, r: Regs, done: α → List<Linear> → Sort, m: Sem(α), wrote: List<Linear>) → Sort { Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), m(cx.env, r), wrote) }
-
-namespace Does {
-    theorem then<α, β>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { mid: α → List<Linear> → Sort }, { done: β → List<Linear> → Sort }, f: α → Sem(β), m: Sem(α), wrote: List<Linear>, first: Does(cx, see, want, r, mid, m, wrote), next: (a: α, wrote: List<Linear>) → mid(a, wrote) → Does(cx, see, want, r, done, f(a), wrote)): Does(cx, see, want, r, done, m.bind(f), wrote) { Prog::fills_then(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, λ p now k => eq_subst_r(λ(r': Regs) => Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), f(p.fst, cx.env, r'), now), k.snd, next(p.fst, now, k.fst))) }
-
-    theorem look<α, β>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { mid: α → Sort }, { done: β → List<Linear> → Sort }, f: α → Sem(β), m: Sem(α), wrote: List<Linear>, first: Sees(cx, see, r, mid, m), next: (a: α) → mid(a) → Does(cx, see, want, r, done, f(a), wrote)): Does(cx, see, want, r, done, m.bind(f), wrote) { Prog::fills_look(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, λ p k => eq_subst_r(λ(r': Regs) => Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), f(p.fst, cx.env, r'), wrote), k.snd, next(p.fst, k.fst))) }
-
-    theorem pure<α>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { done: α → List<Linear> → Sort }, a: α, wrote: List<Linear>, h: done(a, wrote)): Does(cx, see, want, r, done, Sem::pure(a), wrote) { (h, Refl()) }
-
-    theorem lift<α>({ cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { done: α → List<Linear> → Sort }, t: Prog<α>, wrote: List<Linear>, h: Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), done, t, wrote)): Does(cx, see, want, r, done, Sem::lift(t), wrote) { Prog::fills_then(λ a => Prog::ret((a, r)), t, wrote, h, λ _ _ k => (k, Refl())) }
+fn Does<α>(
+    cx: Running,
+    see: Seen,
+    want: Bytewise,
+    r: Regs,
+    done: α → List<Linear> → Sort,
+    m: Sem(α),
+    wrote: List<Linear>,
+) → Sort {
+    Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), m(cx.env, r), wrote)
 }
 
-theorem Sees::batched<α>({ cx: Running }, { see: Seen }, { r: Regs }, D: ℕ → α → Sort, plan: StringBatch, element: ℕ → Sem(α), each: (k: ℕ) → Lt(k, Succ(plan.ahead)) → Sees(cx, see, r, D(k), element(k))): Sees(cx, see, r, λ xs => Batched(D, plan.ahead, xs), StringInstr::batch(plan, element)) { Prog::looks_batch(own := cx.own, place := cx.frames.place(), see := see, fault := PageFault(cx.own), D, plan, element, cx.env, r, λ k l => Prog::looks_mono(λ _ h => h.fst, element(k, cx.env, r), each(k, l))) }
+namespace Does {
+    theorem then<α, β>(
+        { cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { mid: α → List<Linear> → Sort },
+        { done: β → List<Linear> → Sort }, f: α → Sem(β), m: Sem(α), wrote: List<Linear>,
+        first: Does(cx, see, want, r, mid, m, wrote),
+        next: (a: α, wrote: List<Linear>) → mid(a, wrote) → Does(cx, see, want, r, done, f(a), wrote),
+    ): Does(cx, see, want, r, done, m.bind(f), wrote) {
+        Prog::fills_then(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, λ p now k => eq_subst_r(λ(r': Regs) => Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), f(p.fst, cx.env, r'), now), k.snd, next(p.fst, now, k.fst)))
+    }
+
+    theorem look<α, β>(
+        { cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { mid: α → Sort },
+        { done: β → List<Linear> → Sort }, f: α → Sem(β), m: Sem(α), wrote: List<Linear>,
+        first: Sees(cx, see, r, mid, m),
+        next: (a: α) → mid(a) → Does(cx, see, want, r, done, f(a), wrote),
+    ): Does(cx, see, want, r, done, m.bind(f), wrote) {
+        Prog::fills_look(λ x => f(x.fst, cx.env, x.snd), m(cx.env, r), wrote, first, λ p k => eq_subst_r(λ(r': Regs) => Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), λ p wrote => done(p.fst, wrote) × (p.snd = r), f(p.fst, cx.env, r'), wrote), k.snd, next(p.fst, k.fst)))
+    }
+
+    theorem pure<α>(
+        { cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { done: α → List<Linear> → Sort }, a: α,
+        wrote: List<Linear>,
+        h: done(a, wrote),
+    ): Does(cx, see, want, r, done, Sem::pure(a), wrote) {
+        (h, Refl())
+    }
+
+    theorem lift<α>(
+        { cx: Running }, { see: Seen }, { want: Bytewise }, { r: Regs }, { done: α → List<Linear> → Sort }, t: Prog<α>,
+        wrote: List<Linear>,
+        h: Prog::Fills(Fill(own = cx.own, place = cx.frames.place(), see = see, want = want), PageFault(cx.own), done, t, wrote),
+    ): Does(cx, see, want, r, done, Sem::lift(t), wrote) {
+        Prog::fills_then(λ a => Prog::ret((a, r)), t, wrote, h, λ _ _ k => (k, Refl()))
+    }
+}
+
+theorem Sees::batched<α>(
+    { cx: Running }, { see: Seen }, { r: Regs }, D: ℕ → α → Sort, plan: StringBatch, element: ℕ → Sem(α),
+    each: (k: ℕ) → Lt(k, Succ(plan.ahead)) → Sees(cx, see, r, D(k), element(k)),
+): Sees(cx, see, r, λ xs => Batched(D, plan.ahead, xs), StringInstr::batch(plan, element)) {
+    Prog::looks_batch(own := cx.own, place := cx.frames.place(), see := see, fault := PageFault(cx.own), D, plan, element, cx.env, r, λ k l => Prog::looks_mono(λ _ h => h.fst, element(k, cx.env, r), each(k, l)))
+}
 
 namespace Strings {
     // The first `count` elements from where the registers `q` point may be copied or filled, and memory
@@ -70,24 +111,30 @@ namespace Strings {
     record Row(cx: Running, see: Seen, want: Bytewise, q: Regs, sz: Size, word: ℕ → Bits(sz.bits()), count: ℕ) {
         up: q.flags.df = false,
         to: (k: ℕ) → Lt(k, count) → Allows(cx.own, AccessKind::write, at(q, sz, Gpr::rdi, k), sz.bytes()),
-        wants: (k: ℕ) → Lt(k, count) → Prog::Wants(want, at(q, sz, Gpr::rdi, k), sz.bytes(), word(k))
+        wants: (k: ℕ) → Lt(k, count) → Prog::Wants(want, at(q, sz, Gpr::rdi, k), sz.bytes(), word(k)),
     }
 
     // The same move, as the model lists it.
-    fn Mine(cx: Running, see: Seen, q: Regs, sz: Size, word: ℕ → Bits(sz.bits()), k: ℕ, m: DataMove(sz.bits())) → Sort { Job::Move(_, job(q, sz, word), cx.own, cx.frames.place(), see, k, m) }
+    fn Mine(cx: Running, see: Seen, q: Regs, sz: Size, word: ℕ → Bits(sz.bits()), k: ℕ, m: DataMove(sz.bits())) → Sort {
+        Job::Move(_, job(q, sz, word), cx.own, cx.frames.place(), see, k, m)
+    }
 
     // `t` elements are done.
     record Did(cx: Running, q: Regs, sz: Size, plan: StringBatch, t: ℕ, wrote: List<Linear>) {
         most: Le(t, Succ(plan.ahead)),
         // None may be done only if the batch may be redone, and then not twice in a row.
         moved: Lt(0, t) ∨ plan.redo × (cx.env.start.systemFlags.rf = false),
-        written: (k: ℕ) → Lt(k, t) → Prog::Written(at(q, sz, Gpr::rdi, k), sz.bytes(), wrote)
+        written: (k: ℕ) → Lt(k, t) → Prog::Written(at(q, sz, Gpr::rdi, k), sz.bytes(), wrote),
     }
 
-    theorem moves_of({ cx: Running }, { see: Seen }, { q: Regs }, { sz: Size }, { word: ℕ → Bits(sz.bits()) }, i: ℕ, ms: List<DataMove(sz.bits())>, h: Indexed(Mine(cx, see, q, sz, word), i, ms)): job(q, sz, word).Moves(cx.own, cx.frames.place(), see, i, ms) {
+    theorem moves_of(
+        { cx: Running }, { see: Seen }, { q: Regs }, { sz: Size }, { word: ℕ → Bits(sz.bits()) }, i: ℕ,
+        ms: List<DataMove(sz.bits())>,
+        h: Indexed(Mine(cx, see, q, sz, word), i, ms),
+    ): job(q, sz, word).Moves(cx.own, cx.frames.place(), see, i, ms) {
         match ms {
             [] => (),
-            [m, ..rest] => (h.fst, moves_of(Succ(i), rest, h.snd))
+            [m, ..rest] => (h.fst, moves_of(Succ(i), rest, h.snd)),
         }
     }
 }
@@ -98,7 +145,9 @@ theorem one_back(n: ℕ, h: 0 < n): (n - 1) + 1 = n { one_back'(n, n - 1, le_add
 
 theorem at_most_plus(k, x: ℕ, h: k <= x): k + 1 <= x + 1 { by omega }
 
-theorem fewer_left(n, k: ℕ, h: 0 < n, g: k <= n - 1): 0 < n - k { le_sub_of_add_le(1, k, n, eq_subst_r(λ(x: ℕ) => Le(k + 1, x), one_back(n, h), at_most_plus(k, _, g))) }
+theorem fewer_left(n, k: ℕ, h: 0 < n, g: k <= n - 1): 0 < n - k {
+    le_sub_of_add_le(1, k, n, eq_subst_r(λ(x: ℕ) => Le(k + 1, x), one_back(n, h), at_most_plus(k, _, g)))
+}
 
 theorem none_left(n, k: ℕ, e: k = 0): n - k = n { eq_subst_r(λ(x: ℕ) => n - x = n, e.symm, Refl()) }
 
@@ -108,42 +157,58 @@ namespace List {
             0 => Refl(),
             n + 1 => match xs {
                 [] => false_elim(no_index(n, h)),
-                [x, ..rest] => map_eq(λ(n: ℕ) => Succ(n), _, _, length_take(n, rest, nat_lower_le(n, _, h)))
-            }
+                [x, ..rest] => map_eq(λ(n: ℕ) => Succ(n), _, _, length_take(n, rest, nat_lower_le(n, _, h))),
+            },
         }
     }
 }
 
 namespace Strings {
     // How many trailing elements are not counted.
-    theorem uncounted({ cx: Running }, { see: Seen }, { r: Regs }, { n: ℕ }, moves: List<DataMove(n)>): Sees(cx, see, r, λ k => Le(k, moves.length()) × (cx.env.start.systemFlags.rf → Le(k, moves.length() - 1)), StringInstr::uncounted(moves)) {
+    theorem uncounted({ cx: Running }, { see: Seen }, { r: Regs }, { n: ℕ }, moves: List<DataMove(n)>):
+        Sees(cx, see, r, λ k => Le(k, moves.length()) × (cx.env.start.systemFlags.rf → Le(k, moves.length() - 1)), StringInstr::uncounted(moves))
+    {
         let D := λ(k: ℕ) => Le(k, moves.length()) × (cx.env.start.systemFlags.rf → Le(k, moves.length() - 1));
         have some: (rf: Bool) → cx.env.start.systemFlags.rf = rf → Sees(cx, see, r, D, Sem::anyUpTo(if rf { moves.length() - 1 } else { moves.length() })) := λ rf => match rf {
-            true => λ _ => Sees::lift(Prog::anyUpTo(moves.length() - 1), Prog::looks_anyUpTo(done := D, moves.length() - 1, λ k le => (le_trans(k, _, _, le, sub_le(moves.length(), 1)), λ _ => le))),
-            false => λ e => Sees::lift(Prog::anyUpTo(moves.length()), Prog::looks_anyUpTo(done := D, moves.length(), λ k le => (le, λ on => impossible_tf(Eq::trans(on, e)))))
+            true =>
+                λ _ => Sees::lift(Prog::anyUpTo(moves.length() - 1), Prog::looks_anyUpTo(done := D, moves.length() - 1, λ k le => (le_trans(k, _, _, le, sub_le(moves.length(), 1)), λ _ => le))),
+            false =>
+                λ e => Sees::lift(Prog::anyUpTo(moves.length()), Prog::looks_anyUpTo(done := D, moves.length(), λ k le => (le, λ on => impossible_tf(Eq::trans(on, e))))),
         };
         have by_overlap: (b: Bool) → Sees(cx, see, r, D, if b { Sem::pure(0) } else { StringInstr::resumed.bind(λ rf => Sem::anyUpTo(if rf { moves.length() - 1 } else { moves.length() })) }) := λ b => match b {
             true => ((zero_at_most(_), λ _ => zero_at_most(_)), Refl()),
-            false => some(cx.env.start.systemFlags.rf, Refl())
+            false => some(cx.env.start.systemFlags.rf, Refl()),
         };
         by_overlap(Address::overlap(List::flatMap(λ(m: DataMove(n)) => StringInstr::sourceBytes(m.src), moves), List::flatMap(λ(x: DataMove(n)) => x.dst, moves)))
     }
 
-    theorem redone({ cx: Running }, { see: Seen }, { r: Regs }, { n: ℕ }, redo: Bool, moves: List<DataMove(n)>, some: Lt(0, moves.length())): Sees(cx, see, r, λ k => Lt(0, moves.length() - k) ∨ (redo = true) × (cx.env.start.systemFlags.rf = false), if redo { StringInstr::uncounted(moves) } else { Sem::pure(0) }) {
+    theorem redone(
+        { cx: Running }, { see: Seen }, { r: Regs }, { n: ℕ }, redo: Bool, moves: List<DataMove(n)>,
+        some: Lt(0, moves.length()),
+    ):
+        Sees(cx, see, r, λ k => Lt(0, moves.length() - k) ∨ (redo = true) × (cx.env.start.systemFlags.rf = false), if redo { StringInstr::uncounted(moves) } else { Sem::pure(0) })
+    {
         match redo {
-            true => Sees::mono(λ k h => match cx.env.start.systemFlags.rf.decide() {
-                Inl(on) => Inl(fewer_left(_, k, some, h.snd(on))),
-                Inr(off) => Inr((Refl(), off))
-            }, _, uncounted(moves)),
-            false => (Inl(some), Refl())
+            true => Sees::mono(
+                λ k h => match cx.env.start.systemFlags.rf.decide() {
+                    Inl(on) => Inl(fewer_left(_, k, some, h.snd(on))),
+                    Inr(off) => Inr((Refl(), off)),
+                },
+                _,
+                uncounted(moves),
+            ),
+            false => (Inl(some), Refl()),
         }
     }
 
     // How many trailing elements are given up.
-    theorem abandoned({ cx: Running }, { see: Seen }, { r: Regs }, s: StringInstr, plan: StringBatch, found: ℕ): Sees(cx, see, r, λ k => Le(k, found - 1), s.abandoned(plan, found)) {
+    theorem abandoned(
+        { cx: Running }, { see: Seen }, { r: Regs }, s: StringInstr, plan: StringBatch, found: ℕ,
+    ): Sees(cx, see, r, λ k => Le(k, found - 1), s.abandoned(plan, found)) {
         have by_test: (b: Bool) → Sees(cx, see, r, λ k => Le(k, found - 1), if b { Sem::pure(0) } else { Sem::anyUpTo(min(found - 1, Address::lineBytes / s.size.bytes())) }) := λ b => match b {
             true => (zero_at_most(_), Refl()),
-            false => Sees::lift(_, Prog::looks_anyUpTo(done := λ k => Le(k, found - 1), _, λ k le => le_trans(k, _, _, le, min_le_l(found - 1, _))))
+            false =>
+                Sees::lift(_, Prog::looks_anyUpTo(done := λ k => Le(k, found - 1), _, λ k le => le_trans(k, _, _, le, min_le_l(found - 1, _)))),
         };
         by_test(beq(plan.order, MoveOrder::inOrder) || blt(plan.ahead, found))
     }
@@ -152,16 +217,29 @@ namespace Strings {
 theorem before_all(k, t, n: ℕ, h: k < t, g: t <= n): k < n { by omega }
 
 namespace Strings {
-    theorem atomic({ cx: Running }, { see: Seen }, { r: Regs }, s: StringInstr): Sees(cx, see, r, λ _ => Unit, s.atomicity()) {
+    theorem atomic(
+        { cx: Running }, { see: Seen }, { r: Regs }, s: StringInstr,
+    ): Sees(cx, see, r, λ _ => Unit, s.atomicity()) {
         have by_test: (b: Bool) → Sees(cx, see, r, λ _ => Unit, if b { Sem::pure(Atomicity::ordinary) } else { Access::atomicUnless(Choice::stringElementTears) }) := λ b => match b {
             true => ((), Refl()),
-            false => λ _ => ((), Refl())
+            false => λ _ => ((), Refl()),
         };
         by_test(s.single() || beq(s.size, Size::b8))
     }
 
     // The elements found so far are stored, but for some at the end.
-    theorem stored({ cx: Running }, { see: Seen }, { want: Bytewise }, op: StringOp, sz: Size, q: Regs, word: ℕ → Bits(sz.bits()), count: ℕ, row: Row(cx, see, want, q, sz, word, count), plan: StringBatch, within: Le(Succ(plan.ahead), count), found: List<DataMove(sz.bits())>, h: Batched(Mine(cx, see, q, sz, word), plan.ahead, found), wrote: List<Linear>): Does(cx, see, want, Regs::asUser(q), λ t wrote => Did(cx, q, sz, plan, t, wrote), wide(op, sz).storeAll(plan, found), wrote) {
+    theorem stored(
+        { cx: Running }, { see: Seen }, { want: Bytewise }, op: StringOp, sz: Size, q: Regs, word: ℕ → Bits(sz.bits()),
+        count: ℕ,
+        row: Row(cx, see, want, q, sz, word, count),
+        plan: StringBatch,
+        within: Le(Succ(plan.ahead), count),
+        found: List<DataMove(sz.bits())>,
+        h: Batched(Mine(cx, see, q, sz, word), plan.ahead, found),
+        wrote: List<Linear>,
+    ):
+        Does(cx, see, want, Regs::asUser(q), λ t wrote => Did(cx, q, sz, plan, t, wrote), wide(op, sz).storeAll(plan, found), wrote)
+    {
         let user := Regs::asUser(q);
         let s := wide(op, sz);
         let many := found.length();
@@ -170,13 +248,18 @@ namespace Strings {
             let moves := List::take(many - k, found);
             have long: moves.length() = many - k := List::length_take(many - k, found, sub_le(many, k));
             have some: Lt(0, moves.length()) := eq_subst_r(λ(n: ℕ) => Lt(0, n), long, fewer_left(many, k, h.some, le));
-            have most: Le(moves.length(), Succ(plan.ahead)) := eq_subst_r(λ(n: ℕ) => Le(n, Succ(plan.ahead)), long, le_trans(many - k, many, _, sub_le(many, k), h.most));
-            have inside: (i: ℕ) → Lt(i, moves.length()) → Lt(i, count) := λ i l => before_all(i, _, count, l, le_trans(_, _, _, most, within));
+            have most: Le(moves.length(), Succ(plan.ahead)) :=
+                eq_subst_r(λ(n: ℕ) => Le(n, Succ(plan.ahead)), long, le_trans(many - k, many, _, sub_le(many, k), h.most));
+            have inside: (i: ℕ) → Lt(i, moves.length()) → Lt(i, count) :=
+                λ i l => before_all(i, _, count, l, le_trans(_, _, _, most, within));
             let f := Fill(own = cx.own, place = cx.frames.place(), see = see, want = want);
-            have lands: Job::Lands(_, job(q, sz, word), f, moves.length()) := Job::Lands(wide = eight_bytes(sz), writes = λ i l => (row.to(i, inside(i, l))).each, wants = λ i l => row.wants(i, inside(i, l)));
+            have lands: Job::Lands(_, job(q, sz, word), f, moves.length()) :=
+                Job::Lands(wide = eight_bytes(sz), writes = λ i l => row.to(i, inside(i, l)).each, wants = λ i l => row.wants(i, inside(i, l)));
             Does::look(_, s.atomicity(), wrote, atomic(s), λ atomicity _ => {
-                let Wrote := λ(_: Unit, wrote: List<Linear>) => (i: ℕ) → Lt(i, moves.length()) → Prog::Written(at(q, sz, Gpr::rdi, i), sz.bytes(), wrote);
-                have transferred: Does(cx, see, want, user, Wrote, Access::transfer(atomicity, s.storeKind(), plan.order, moves), wrote) := Does::lift(_, wrote, Prog::fills_transfer(f := f, fault := PageFault(cx.own), cx.env.cpu, atomicity, s.storeKind(), plan.order, job(q, sz, word), moves, lands, moves_of(0, moves, Indexed::take(many - k, 0, found, h.each)), wrote));
+                let Wrote :=
+                    λ(_: Unit, wrote: List<Linear>) => (i: ℕ) → Lt(i, moves.length()) → Prog::Written(at(q, sz, Gpr::rdi, i), sz.bytes(), wrote);
+                have transferred: Does(cx, see, want, user, Wrote, Access::transfer(atomicity, s.storeKind(), plan.order, moves), wrote) :=
+                    Does::lift(_, wrote, Prog::fills_transfer(f := f, fault := PageFault(cx.own), cx.env.cpu, atomicity, s.storeKind(), plan.order, job(q, sz, word), moves, lands, moves_of(0, moves, Indexed::take(many - k, 0, found, h.each)), wrote));
                 Does::then(_, Access::transfer(atomicity, s.storeKind(), plan.order, moves), wrote, transferred, λ _ now did => Does::look(_, if plan.redo { StringInstr::uncounted(moves) } else { Sem::pure(0) }, now, redone(plan.redo, moves, some), λ x m => Does::pure(done := D, moves.length() - x, now, Did(most = le_trans(_, _, _, sub_le(moves.length(), x), most), moved = m, written = λ i l => did(i, before_all(i, _, _, l, sub_le(moves.length(), x)))))))
             })
         })
@@ -184,20 +267,32 @@ namespace Strings {
 }
 
 // ## Copies whose sources are loaded before the targets are found
+
 namespace Strings {
     // A source, and the word loaded from it.
     record Loaded(cx: Running, see: Seen, q: Regs, sz: Size, word: ℕ → Bits(sz.bits()), k: ℕ, x: Loc × Bits(sz.bits())) {
         loc: x.fst = load(q, sz, cx, k),
         value: x.snd = word(k),
-        again: Job::Reads(_, job(q, sz, word), cx.own, see, k)
+        again: Job::Reads(_, job(q, sz, word), cx.own, see, k),
     }
 
     // Each source is the word that was loaded, or is loaded again.
-    fn loaded_from(w: ℕ, again: ℕ → Bool, i: ℕ, xs: List<Loc × Bits(w)>) → List<MoveSource(w)> { List::map(λ x => if again(x.snd) { MoveSource::memory(x.fst.fst) } else { MoveSource::value(x.fst.snd) }, xs.zipIdxFrom(i)) }
+    fn loaded_from(w: ℕ, again: ℕ → Bool, i: ℕ, xs: List<Loc × Bits(w)>) → List<MoveSource(w)> {
+        List::map(λ x => if again(x.snd) { MoveSource::memory(x.fst.fst) } else { MoveSource::value(x.fst.snd) }, xs.zipIdxFrom(i))
+    }
 
-    fn moved(w: ℕ, xs: List<MoveSource(w)>, ls: List<Loc>) → List<DataMove(w)> { List::map(λ x => DataMove(src = x.fst, dst = x.snd), xs.zip(ls)) }
+    fn moved(w: ℕ, xs: List<MoveSource(w)>, ls: List<Loc>) → List<DataMove(w)> {
+        List::map(λ x => DataMove(src = x.fst, dst = x.snd), xs.zip(ls))
+    }
 
-    theorem zipped({ cx: Running }, { see: Seen }, { q: Regs }, { sz: Size }, { word: ℕ → Bits(sz.bits()) }, again: ℕ → Bool, i: ℕ, xs: List<Loc × Bits(sz.bits())>, ls: List<Loc>, h: Indexed(λ k x => Loaded(cx, see, q, sz, word, k, x), i, xs), g: Indexed(λ k l => l = store(q, sz, cx, k), i, ls)): Indexed(Mine(cx, see, q, sz, word), i, moved(_, loaded_from(_, again, i, xs), ls)) × Le(moved(_, loaded_from(_, again, i, xs), ls).length(), ls.length()) {
+    theorem zipped(
+        { cx: Running }, { see: Seen }, { q: Regs }, { sz: Size }, { word: ℕ → Bits(sz.bits()) }, again: ℕ → Bool, i: ℕ,
+        xs: List<Loc × Bits(sz.bits())>, ls: List<Loc>,
+        h: Indexed(λ k x => Loaded(cx, see, q, sz, word, k, x), i, xs),
+        g: Indexed(λ k l => l = store(q, sz, cx, k), i, ls),
+    ):
+        Indexed(Mine(cx, see, q, sz, word), i, moved(_, loaded_from(_, again, i, xs), ls)) × Le(moved(_, loaded_from(_, again, i, xs), ls).length(), ls.length())
+    {
         match xs {
             [] => ((), zero_at_most(_)),
             [x, ..rest] => match ls {
@@ -206,38 +301,59 @@ namespace Strings {
                     let r := zipped(again, Succ(i), rest, more, h.snd, g.snd);
                     have first: (b: Bool) → Mine(cx, see, q, sz, word, i, DataMove(src = if b { MoveSource::memory(x.fst) } else { MoveSource::value(x.snd) }, dst = l)) := λ b => match b {
                         true => Job::Move(src = (h.fst.loc, h.fst.again), dst = g.fst),
-                        false => Job::Move(src = h.fst.value, dst = g.fst)
+                        false => Job::Move(src = h.fst.value, dst = g.fst),
                     };
                     ((first(again(i)), r.fst), nat_lift_le(_, _, r.snd))
-                }
-            }
+                },
+            },
         }
     }
 
-    theorem some_moved(w: ℕ, again: ℕ → Bool, xs: List<Loc × Bits(w)>, ls: List<Loc>, h: Le(1, xs.length()), g: Le(1, ls.length())): Le(1, moved(w, loaded_from(w, again, 0, xs), ls).length()) {
+    theorem some_moved(
+        w: ℕ, again: ℕ → Bool, xs: List<Loc × Bits(w)>, ls: List<Loc>,
+        h: Le(1, xs.length()), g: Le(1, ls.length()),
+    ): Le(1, moved(w, loaded_from(w, again, 0, xs), ls).length()) {
         match xs {
             [] => false_elim(no_index(0, h)),
             [x, ..rest] => match ls {
                 [] => false_elim(no_index(0, g)),
-                [l, ..more] => zero_below(_)
-            }
+                [l, ..more] => zero_below(_),
+            },
         }
     }
 
-    theorem load_copied({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, word: ℕ → Bits(sz.bits()), k: ℕ, h: Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), λ x => Loaded(cx, see, q, sz, word, k, x), wide(op, sz).loadCopied(seg, k)) {
+    theorem load_copied(
+        { cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg,
+        zero: Act::flat(seg),
+        q: Regs,
+        up: q.flags.df = false,
+        word: ℕ → Bits(sz.bits()), k: ℕ,
+        h: Copies(cx, see, q, op, sz, word, k),
+    ): Sees(cx, see, Regs::asUser(q), λ x => Loaded(cx, see, q, sz, word, k, x), wide(op, sz).loadCopied(seg, k)) {
         let s := wide(op, sz);
         let user := Regs::asUser(q);
         Sees::then(_, s.copySource(seg, k), Sees::copy_source(op, sz, seg, zero, q, up, k, h.from), λ loc at => Sees::then(_, s.atomicity(), atomic(s), λ atomicity _ => {
             let t := Physical::load(cx.env.cpu, atomicity, sz.bits(), loc);
-            have looked: Sees(cx, see, user, λ x => x = word(k), Sem::lift(t)) := Sees::lift(t, eq_subst_r(λ(l: Loc) => Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = word(k), Physical::load(cx.env.cpu, atomicity, sz.bits(), l)), at.symm, Prog::looks_mono(λ _ e => e.trans(h.source.same), _, Prog::looks_loadAs(own := cx.own, place := cx.frames.place(), see := see, fault := PageFault(cx.own), cx.env.cpu, atomicity, sz.bits(), sz.bytes(), Strings::at(q, sz, Gpr::rsi, k), eight_bytes(sz), h.source.may))));
+            have looked: Sees(cx, see, user, λ x => x = word(k), Sem::lift(t)) :=
+                Sees::lift(t, eq_subst_r(λ(l: Loc) => Prog::Looks(cx.own, cx.frames.place(), see, PageFault(cx.own), λ x => x = word(k), Physical::load(cx.env.cpu, atomicity, sz.bits(), l)), at.symm, Prog::looks_mono(λ _ e => e.trans(h.source.same), _, Prog::looks_loadAs(own := cx.own, place := cx.frames.place(), see := see, fault := PageFault(cx.own), cx.env.cpu, atomicity, sz.bits(), sz.bytes(), Strings::at(q, sz, Gpr::rsi, k), eight_bytes(sz), h.source.may))));
             Sees::then(_, Sem::lift(t), looked, λ x e => Sees::pure(done := λ x => Loaded(cx, see, q, sz, word, k, x), (loc, x), Loaded(loc = at, value = e, again = h.source)))
         }))
     }
 
-    theorem copy_loaded({ cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg, zero: Act::flat(seg), q: Regs, up: q.flags.df = false, word: ℕ → Bits(sz.bits()), plan: StringBatch, h: (k: ℕ) → Lt(k, Succ(plan.ahead)) → Copies(cx, see, q, op, sz, word, k)): Sees(cx, see, Regs::asUser(q), λ ms => Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), wide(op, sz).copyLoaded(plan, seg)) {
+    theorem copy_loaded(
+        { cx: Running }, { see: Seen }, op: StringOp, sz: Size, seg: Seg,
+        zero: Act::flat(seg),
+        q: Regs,
+        up: q.flags.df = false,
+        word: ℕ → Bits(sz.bits()), plan: StringBatch,
+        h: (k: ℕ) → Lt(k, Succ(plan.ahead)) → Copies(cx, see, q, op, sz, word, k),
+    ):
+        Sees(cx, see, Regs::asUser(q), λ ms => Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), wide(op, sz).copyLoaded(plan, seg))
+    {
         let s := wide(op, sz);
-        Sees::then(_, StringInstr::batch(plan, s.loadCopied(seg)), Sees::batched(λ k x => Loaded(cx, see, q, sz, word, k, x), plan, s.loadCopied(seg), λ k l => load_copied(op, sz, seg, zero, q, up, word, k, h(k, l))), λ loaded a => Sees::then(_, StringInstr::batch(plan, s.target(AccessKind::write)), Sees::batched(λ k l => l = store(q, sz, cx, k), plan, s.target(AccessKind::write), λ k l => Sees::target(op, sz, AccessKind::write, q, up, k, (h(k, l)).to)), λ targets b => {
-            let again := Address::overlap(List::flatMap(λ(x: Loc × Bits(sz.bits())) => x.fst, loaded), targets.flatten());
+        Sees::then(_, StringInstr::batch(plan, s.loadCopied(seg)), Sees::batched(λ k x => Loaded(cx, see, q, sz, word, k, x), plan, s.loadCopied(seg), λ k l => load_copied(op, sz, seg, zero, q, up, word, k, h(k, l))), λ loaded a => Sees::then(_, StringInstr::batch(plan, s.target(AccessKind::write)), Sees::batched(λ k l => l = store(q, sz, cx, k), plan, s.target(AccessKind::write), λ k l => Sees::target(op, sz, AccessKind::write, q, up, k, h(k, l).to)), λ targets b => {
+            let again :=
+                Address::overlap(List::flatMap(λ(x: Loc × Bits(sz.bits())) => x.fst, loaded), targets.flatten());
             let from_memory := λ(i: ℕ) => again && (plan.redo || bne(i, 0));
             let z := zipped(from_memory, 0, loaded, targets, a.each, b.each);
             Sees::pure(done := λ ms => Batched(Mine(cx, see, q, sz, word), plan.ahead, ms), moved(_, loaded_from(_, from_memory, 0, loaded), targets), Batched(each = z.fst, some = some_moved(_, from_memory, loaded, targets, a.some, b.some), most = le_trans(_, _, _, z.snd, b.most)))
@@ -246,35 +362,51 @@ namespace Strings {
 }
 
 // ## All forms
+
 namespace Strings {
     // The word that element `k` stores. `m` is memory at the start of the batch.
     fn word(op: StringOp, sz: Size, q: Regs, m: Bytewise) → ℕ → Bits(sz.bits()) {
         match op {
             movs(_, _) => λ k => m.word(sz.bits(), sz.bytes(), at(q, sz, Gpr::rsi, k)),
-            _ => λ _ => Bits::zext(sz.bits(), q.gpr.get(Gpr::rax))
+            _ => λ _ => Bits::zext(sz.bits(), q.gpr.get(Gpr::rax)),
         }
     }
 
     // What is needed where the elements come from.
     fn Given(cx: Running, see: Seen, q: Regs, op: StringOp, sz: Size, count: ℕ) → Sort {
         match op {
-            movs(seg, _) => Act::flat(seg) × (k: ℕ) → Lt(k, count) → Copies(cx, see, q, op, sz, word(op, sz, q, see.mem), k),
+            movs(seg, _) =>
+                Act::flat(seg) × (k: ℕ) → Lt(k, count) → Copies(cx, see, q, op, sz, word(op, sz, q, see.mem), k),
             stos(_) => Unit,
-            _ => Empty
+            _ => Empty,
         }
     }
 
-    theorem elements({ cx: Running }, { see: Seen }, { want: Bytewise }, apart: Frames::Apart(cx.own, cx.frames), op: StringOp, sz: Size, q: Regs, count: ℕ, given: Given(cx, see, q, op, sz, count), row: Row(cx, see, want, q, sz, word(op, sz, q, see.mem), count), plan: StringBatch, within: Le(Succ(plan.ahead), count), wrote: List<Linear>): Does(cx, see, want, Regs::asUser(q), λ t wrote => Did(cx, q, sz, plan, t, wrote), wide(op, sz).elements(plan), wrote) {
+    theorem elements(
+        { cx: Running }, { see: Seen }, { want: Bytewise },
+        apart: Frames::Apart(cx.own, cx.frames),
+        op: StringOp, sz: Size, q: Regs, count: ℕ,
+        given: Given(cx, see, q, op, sz, count),
+        row: Row(cx, see, want, q, sz, word(op, sz, q, see.mem), count),
+        plan: StringBatch,
+        within: Le(Succ(plan.ahead), count),
+        wrote: List<Linear>,
+    ):
+        Does(cx, see, want, Regs::asUser(q), λ t wrote => Did(cx, q, sz, plan, t, wrote), wide(op, sz).elements(plan), wrote)
+    {
         have inside: (k: ℕ) → Lt(k, Succ(plan.ahead)) → Lt(k, count) := λ k l => before_all(k, _, count, l, within);
         match op {
             movs(seg, t) => {
                 let op := StringOp::movs(seg, t);
                 let s := wide(op, sz);
                 let words := word(op, sz, q, see.mem);
-                let find: Sem(List<DataMove(sz.bits())>) := Sem::shows(Choice::accessesReorder).bind(λ b => if b { s.copyLoaded(plan, seg) } else { StringInstr::batch(plan, s.copy(seg)) });
+                let find: Sem(List<DataMove(sz.bits())>) :=
+                    Sem::shows(Choice::accessesReorder).bind(λ b => if b { s.copyLoaded(plan, seg) } else { StringInstr::batch(plan, s.copy(seg)) });
                 have found: Sees(cx, see, Regs::asUser(q), λ ms => Batched(Mine(cx, see, q, sz, words), plan.ahead, ms), find) := Sees::shown(Choice::accessesReorder, λ b => if b { s.copyLoaded(plan, seg) } else { StringInstr::batch(plan, s.copy(seg)) }, λ b => match b {
-                    true => copy_loaded(op, sz, seg, given.fst, q, row.up, words, plan, λ k l => given.snd(k, inside(k, l))),
-                    false => Sees::batched(Mine(cx, see, q, sz, words), plan, s.copy(seg), λ k l => Sees::copied(apart, t, sz, seg, given.fst, q, row.up, words, k, given.snd(k, inside(k, l))))
+                    true =>
+                        copy_loaded(op, sz, seg, given.fst, q, row.up, words, plan, λ k l => given.snd(k, inside(k, l))),
+                    false =>
+                        Sees::batched(Mine(cx, see, q, sz, words), plan, s.copy(seg), λ k l => Sees::copied(apart, t, sz, seg, given.fst, q, row.up, words, k, given.snd(k, inside(k, l)))),
                 });
                 Does::look(_, find, wrote, found, λ ms h => stored(op, sz, q, words, count, row, plan, within, ms, h, wrote))
             },
@@ -286,7 +418,7 @@ namespace Strings {
             },
             lods(_, _) => false_elim(given),
             cmps(_, _) => false_elim(given),
-            scas(_) => false_elim(given)
+            scas(_) => false_elim(given),
         }
     }
 }

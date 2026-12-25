@@ -17,7 +17,7 @@ theorem Nat::triangle_closed(self n: Nat): 2 * n.triangle() = n * (n + 1) {
         Zero => refl,
         Succ(k) => calc {
             2 * Succ(k).triangle() = 2 * (k.triangle() + Succ(k)) := refl,
-            = Succ(k) * (Succ(k) + 1) := ring(k.triangle_closed()),
+            _ = Succ(k) * (Succ(k) + 1) := ring(k.triangle_closed()),
         },
     }
 }

@@ -1,20 +1,38 @@
 // A price offer never changes an unrelated class in an extraction wave.
 import self::incremental_extract;
 
-theorem eg_other_if<Op>(t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ, ne: i = c → Empty, keep: Bool): nat_map_get(choose(keep, t, nat_map_set(t, i, x)), c) = nat_map_get(t, c) {
+theorem eg_other_if<Op>(
+    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
+    ne: i = c → Empty,
+    keep: Bool,
+): nat_map_get(choose(keep, t, nat_map_set(t, i, x)), c) = nat_map_get(t, c) {
     match keep {
         true => Refl(),
         false => nat_map_get_set_other(t, i, x, c, ne),
     }
 }
 
-theorem eg_offer_at_other<Op>(t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ, ne: i = c → Empty, o: Option<EChoice<Op>>): nat_map_get(eg_offer_at(t, i, x, o), c) = nat_map_get(t, c) {
+theorem eg_offer_at_other<Op>(
+    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
+    ne: i = c → Empty,
+    o: Option<EChoice<Op>>,
+): nat_map_get(eg_offer_at(t, i, x, o), c) = nat_map_get(t, c) {
     match o {
         None => nat_map_get_set_other(t, i, x, c, ne),
         Some(old) => eg_other_if(t, i, x, c, ne, leb(old.cost, x.cost)),
     }
 }
 
-theorem eg_offer_other<Op>(t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ, ne: i = c → Empty): nat_map_get(eg_offer(t, i, x), c) = nat_map_get(t, c) { eg_offer_at_other(t, i, x, c, ne, nat_map_get(t, i)) }
+theorem eg_offer_other<Op>(
+    t: DataNatMap<EChoice<Op>>, i: ℕ, x: EChoice<Op>, c: ℕ,
+    ne: i = c → Empty,
+): nat_map_get(eg_offer(t, i, x), c) = nat_map_get(t, c) {
+    eg_offer_at_other(t, i, x, c, ne, nat_map_get(t, i))
+}
 
-theorem eg_woken_uses_change<Op, R>(b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>, i: ℕ, h: Mem(i, eg_wake(b, ids, old, next))): eg_uses(b, eg_finds(b, ids).filter(eg_changed(old, next)), i) { eg_parent_uses(b, eg_finds(b, ids).filter(eg_changed(old, next)), i, h) }
+theorem eg_woken_uses_change<Op, R>(
+    b: EGraph<Op, R>, ids: List<ℕ>, old, next: DataNatMap<EChoice<Op>>, i: ℕ,
+    h: Mem(i, eg_wake(b, ids, old, next)),
+): eg_uses(b, eg_finds(b, ids).filter(eg_changed(old, next)), i) {
+    eg_parent_uses(b, eg_finds(b, ids).filter(eg_changed(old, next)), i, h)
+}

@@ -17,7 +17,7 @@ fn List::find<A: Compare>(xs: List<A>, x: A) → Option<Index(xs)> {
 fn replace<A: Compare>(xs: List<A>, x, y: A) → List<A> {
     match xs.find(x) {
         Some(i) => xs.set(i, y),
-        None => xs
+        None => xs,
     }
 }
 
@@ -31,15 +31,17 @@ fn grow_and_replace<A: Compare>(xs: List<A>, x, y, new: A) → List<A> {
             now := now.insert(now.first_gap(), new);
             now.set(i.follow(), y)
         },
-        None => xs
+        None => xs,
     }
 }
 
 theorem grows_and_replaces: grow_and_replace([4, 7, 9], 7, 1, 0) = [0, 4, 1, 9, 0] { Refl() }
 
 // What is there after both, for every place of the old list.
-theorem there_now<A>(xs: List<A>, i, j: Index(xs), y, new: A): (xs.set(i, y)).push(new)[(j.follow(): Index((xs.set(i, y)).push(new)))] = if j.at = i.at { y } else { xs[j] } {
-    j.followed(ys := (xs.set(i, y)).push(new))
+theorem there_now<A>(xs: List<A>, i, j: Index(xs), y, new: A):
+    xs.set(i, y).push(new)[(j.follow(): Index(xs.set(i, y).push(new)))] = if j.at = i.at { y } else { xs[j] }
+{
+    j.followed(ys := xs.set(i, y).push(new))
 }
 
 // `remove` takes one place away, so `follow` needs to know that `i` isn't that one. It finds this in the test.
@@ -56,6 +58,7 @@ fn unless_removed(from: List<ℕ>, i, k: Index(from)) → ℕ {
 theorem moves_back: unless_removed([4, 7, 9], [4, 7, 9].place(2), [4, 7, 9].place(0)) = 9 { Refl() }
 
 // # What still goes wrong
+
 // Nothing says `follow` here. The number is still inside, so this checks, and it reads the item before the one that `i` was for.
 // issues/an-index-reads-only-its-own-list.md has the repair.
 fn still_inside(xs: List<ℕ>, i: Index(xs)) → ℕ {
