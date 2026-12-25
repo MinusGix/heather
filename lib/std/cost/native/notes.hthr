@@ -3,7 +3,8 @@
 // Behind `i < n` one knows more than before, and the code tests a bit that may have been computed
 // long before that. So the bit has a note with what follows if it is `true`, and if it isn't. A
 // word has one with a number that it is at most, made of the arguments of the function (`Top`),
-// and with the place that it was one more than.
+// and with what links it to other places (`Links`): that it is one step further than the variable
+// of a loop, that it is the same number in a wider type, or the difference of two others.
 //
 // `Holds` says that a note is right for a number, and `Noted` that all notes are right for the
 // values that a run has there.
@@ -192,18 +193,40 @@ namespace Native {
     }
 
     // ## Notes
-    // `next` is for the new value of a variable that counts: it is one more than this place holds,
-    // and that is less than this number.
+    // The new value of a variable that counts. It is `far` more than place `from` holds, and at most
+    // `end`. Without an end it is `far` less.
+    struct Step {
+        from: ℕ,
+        far: ℕ,
+        end: Option<Top>
+    }
+
+    // `by` less than place `whole` holds, for words of so many bits. If that would be below 0, it wraps around.
+    struct Difference {
+        whole: ℕ,
+        less: ℕ,
+        bits: ℕ
+    }
+
+    struct Links {
+        next: Option<Step>,
+        // It is the number in this place, whose type has so many bits.
+        same: Option<Pair<ℕ, ℕ>>,
+        minus: Option<Difference>
+    }
+
+    fn no_links → Links { Links { next: None, same: None, minus: None } }
+
     struct Note {
         // What follows if it is `true`, and if it is `false`.
         yes: Facts(),
         no: Facts(),
         known: Option<ℕ>,
         most: Option<Top>,
-        next: Option<Pair<ℕ, Top>>
+        links: Links
     }
 
-    fn only_most(most: Option<Top>) → Note { Note { yes: no_facts(), no: no_facts(), known: None, most: most, next: None } }
+    fn only_most(most: Option<Top>) → Note { Note { yes: no_facts(), no: no_facts(), known: None, most: most, links: no_links() } }
 
     // What the notes are about: the numbers of the arguments, which places are in scope, and what
     // they hold.
@@ -213,13 +236,41 @@ namespace Native {
         holds: ℕ → Option<Number()>
     }
 
-    // The first holds less than the second, so one more than that still fits in a word.
-    fn Fact(V: View, x: Less()) → Sort { (V.inside(x.fst) ∧ V.inside(x.snd)) ∧ (∀ a, b: Number(), V.holds(x.fst) = Some(a) → V.holds(x.snd) = Some(b) → a.fst < b.fst ∧ b.fst < a.snd) }
+    // Both are words of one type, so what is at most the larger one still fits.
+    fn Fact(V: View, x: Apart) → Sort { (V.inside(x.low) ∧ V.inside(x.high)) ∧ (∀ a, b: Number(), V.holds(x.low) = Some(a) → V.holds(x.high) = Some(b) → a.fst + x.gap <= b.fst ∧ b.fst < a.snd) }
 
-    struct One_more(V: View, a: ℕ, x: Pair<ℕ, Top>) {
-        inside: V.inside(x.fst),
-        is: ∀ p: Number(), V.holds(x.fst) = Some(p) → a = p.fst + 1 ∧ p.fst < x.snd.worth(V.args)
+    // `a` is a step away from `p`, up to `end` or down.
+    fn Stepped(args: ℕ → ℕ, far, p, a: ℕ, end: Option<Top>) → Sort {
+        match end {
+            Some(end) => a = p + far ∧ a <= end.worth(args),
+            None => a + far = p,
+        }
     }
+
+    struct Steps_from(V: View, a: ℕ, x: Step) {
+        inside: V.inside(x.from),
+        some: 0 < x.far,
+        is: ∀ p: Number(), V.holds(x.from) = Some(p) → Stepped(V.args, x.far, p.fst, a, x.end)
+    }
+
+    struct Same_as(V: View, a: ℕ, x: Pair<ℕ, ℕ>) {
+        inside: V.inside(x.fst),
+        fits: a < 2 ^ x.snd,
+        is: ∀ p: Number(), V.holds(x.fst) = Some(p) → a = p.fst ∧ p.snd = 2 ^ x.snd
+    }
+
+    struct Left_of(V: View, a: ℕ, x: Difference) {
+        inside: V.inside(x.whole),
+        is: ∀ p: Number(), V.holds(x.whole) = Some(p) → p.fst < 2 ^ x.bits ∧ (x.less <= p.fst → a + x.less = p.fst)
+    }
+
+    struct Tied(V: View, l: Links, a: ℕ) {
+        next: ∀ x: Step, l.next = Some(x) → Steps_from(V, a, x),
+        same: ∀ x: Pair<ℕ, ℕ>, l.same = Some(x) → Same_as(V, a, x),
+        minus: ∀ x: Difference, l.minus = Some(x) → Left_of(V, a, x)
+    }
+
+    theorem not_tied({ V: View }, a: ℕ): Tied(V, no_links(), a) { Tied { next: λ x no => Option::none_ne_some(x, no, _), same: λ x no => Option::none_ne_some(x, no, _), minus: λ x no => Option::none_ne_some(x, no, _) } }
 
     // The note is right for the number `a`.
     struct Holds(V: View, note: Note, a: ℕ) {
@@ -227,11 +278,11 @@ namespace Native {
         no: a = 0 → All(Fact(V), note.no),
         known: ∀ k: ℕ, note.known = Some(k) → a = k,
         most: ∀ t: Top, note.most = Some(t) → a <= t.worth(V.args),
-        next: ∀ x: Pair<ℕ, Top>, note.next = Some(x) → One_more(V, a, x)
+        links: Tied(V, note.links, a)
     }
 
     theorem only_most_holds({ V: View }, most: Option<Top>, a: ℕ, h: ∀ t: Top, most = Some(t) → a <= t.worth(V.args)): Holds(V, only_most(most), a) {
-        Holds { yes: λ _ => all_none(), no: λ _ => all_none(), known: λ k no => Option::none_ne_some(k, no, _), most: h, next: λ x no => Option::none_ne_some(x, no, _) }
+        Holds { yes: λ _ => all_none(), no: λ _ => all_none(), known: λ k no => Option::none_ne_some(k, no, _), most: h, links: not_tied(a) }
     }
 
     theorem nothing_known({ V: View }, a: ℕ): Holds(V, only_most(None), a) { only_most_holds(None, a, λ t no => Option::none_ne_some(t, no, _)) }
@@ -243,30 +294,43 @@ namespace Native {
         holds: ∀ n: ℕ, V.inside(n) → ∀ p: Number(), W.holds(n) = Some(p) → V.holds(n) = Some(p)
     }
 
-    theorem fact_into({ V, W: View }, i: Into(V, W), x: Less(), h: Fact(V, x)): Fact(W, x) {
+    theorem fact_into({ V, W: View }, i: Into(V, W), x: Apart, h: Fact(V, x)): Fact(W, x) {
         let ⟨⟨a, b⟩, less⟩ := h;
         ⟨⟨i.inside(_, a), i.inside(_, b)⟩, λ p q at_p at_q => less(p, q, i.holds(_, a, p, at_p), i.holds(_, b, q, at_q))⟩
     }
 
-    theorem holds_into({ V, W: View }, i: Into(V, W), { note: Note }, { a: ℕ }, h: Holds(V, note, a)): Holds(W, note, a) {
-        Holds {
-            yes: λ is => all_map(fact_into(i), _, h.yes(is)), no: λ is => all_map(fact_into(i), _, h.no(is)), known: h.known, most: λ t is => le_trans(_, _, _, h.most(t, is), i.args(t)),
+    theorem stepped_into({ V, W: View }, i: Into(V, W), far, p, a: ℕ, end: Option<Top>, h: Stepped(V.args, far, p, a, end)): Stepped(W.args, far, p, a, end) {
+        match end generalizing (h) {
+            None => h,
+            Some(end) => ⟨h.left, le_trans(_, _, _, h.right, i.args(end))⟩,
+        }
+    }
+
+    theorem tied_into({ V, W: View }, i: Into(V, W), { l: Links }, { a: ℕ }, h: Tied(V, l, a)): Tied(W, l, a) {
+        Tied {
             next: λ x is => {
                 let old := h.next(x, is);
-                One_more {
-                    inside: i.inside(_, old.inside), is: λ p at => {
-                        let ⟨more, less⟩ := old.is(p, i.holds(_, old.inside, p, at));
-                        ⟨more, lt_of_lt_of_le(_, _, _, less, i.args(x.snd))⟩
-                    }
-                }
+                Steps_from { inside: i.inside(_, old.inside), some: old.some, is: λ p at => stepped_into(i, _, _, _, _, old.is(p, i.holds(_, old.inside, p, at))) }
+            },
+            same: λ x is => {
+                let old := h.same(x, is);
+                Same_as { inside: i.inside(_, old.inside), fits: old.fits, is: λ p at => old.is(p, i.holds(_, old.inside, p, at)) }
+            },
+            minus: λ x is => {
+                let old := h.minus(x, is);
+                Left_of { inside: i.inside(_, old.inside), is: λ p at => old.is(p, i.holds(_, old.inside, p, at)) }
             }
         }
     }
 
-    fn Note::and_also(note: Note, facts: Facts()) → Note { Note { yes: note.yes.together(facts), no: note.no.together(facts), known: note.known, most: note.most, next: note.next } }
+    theorem holds_into({ V, W: View }, i: Into(V, W), { note: Note }, { a: ℕ }, h: Holds(V, note, a)): Holds(W, note, a) {
+        Holds { yes: λ is => all_map(fact_into(i), _, h.yes(is)), no: λ is => all_map(fact_into(i), _, h.no(is)), known: h.known, most: λ t is => le_trans(_, _, _, h.most(t, is), i.args(t)), links: tied_into(i, h.links) }
+    }
+
+    fn Note::and_also(note: Note, facts: Facts()) → Note { Note { yes: note.yes.together(facts), no: note.no.together(facts), known: note.known, most: note.most, links: note.links } }
 
     theorem holds_and_also({ V: View }, note: Note, a: ℕ, facts: Facts(), h: Holds(V, note, a), g: All(Fact(V), facts)): Holds(V, note.and_also(facts), a) {
-        Holds { yes: λ is => all_together(_, _, _, h.yes(is), g), no: λ is => all_together(_, _, _, h.no(is), g), known: h.known, most: h.most, next: h.next }
+        Holds { yes: λ is => all_together(_, _, _, h.yes(is), g), no: λ is => all_together(_, _, _, h.no(is), g), known: h.known, most: h.most, links: h.links }
     }
 
     // What two notes both say.
@@ -307,26 +371,100 @@ namespace Native {
         }
     }
 
-    fn same_next(x, y: Pair<ℕ, Top>) → Bool { same(x.fst, y.fst) && same_top(x.snd)(y.snd) }
-
-    theorem same_next_is(x, y: Pair<ℕ, Top>, h: same_next(x, y) = true): x = y {
-        let both := Bool::and_true_split(_, _, h);
-        both_same(same_sound(_, _, both.left), same_top_is(_, _, both.right))
+    fn same_end(a, b: Option<Top>) → Bool {
+        match a {
+            None => match b {
+                None => true,
+                Some(_) => false,
+            },
+            Some(x) => match b {
+                None => false,
+                Some(y) => same_top(x)(y),
+            },
+        }
     }
 
-    fn Note::common(a, b: Note) → Note { Note { yes: a.yes.common(b.yes), no: a.no.common(b.no), known: common_of(same, a.known, b.known), most: common_of(same_top, a.most, b.most), next: common_of(same_next, a.next, b.next) } }
+    theorem same_end_is(a, b: Option<Top>): same_end(a, b) = true → a = b {
+        match a {
+            None => match b {
+                None => λ _ => Refl(),
+                Some(_) => λ no => impossible_ft(no),
+            },
+            Some(x) => match b {
+                None => λ no => impossible_ft(no),
+                Some(y) => λ h => mapped(λ x => Some(x), same_top_is(x, y, h)),
+            },
+        }
+    }
+
+    fn same_step(x, y: Step) → Bool { same(x.from, y.from) && same(x.far, y.far) && same_end(x.end, y.end) }
+
+    theorem same_step_is(x, y: Step, h: same_step(x, y) = true): x = y {
+        let ⟨both, end⟩ := Bool::and_true_split(_, _, h);
+        let ⟨from, far⟩ := Bool::and_true_split(_, _, both);
+        match (x, y) {
+            (Step::mk(a, b, c), Step::mk(d, e, f)) => {
+                have from: a = d := same_sound(_, _, from);
+                have far: b = e := same_sound(_, _, far);
+                have end: c = f := same_end_is(_, _, end);
+                rw(from, far, end);
+                Refl()
+            },
+        }
+    }
+
+    fn same_two(x, y: Pair<ℕ, ℕ>) → Bool { same(x.fst, y.fst) && same(x.snd, y.snd) }
+
+    theorem same_two_is(x, y: Pair<ℕ, ℕ>, h: same_two(x, y) = true): x = y {
+        let both := Bool::and_true_split(_, _, h);
+        both_same(same_sound(_, _, both.left), same_sound(_, _, both.right))
+    }
+
+    fn same_difference(x, y: Difference) → Bool { same(x.whole, y.whole) && same(x.less, y.less) && same(x.bits, y.bits) }
+
+    theorem same_difference_is(x, y: Difference, h: same_difference(x, y) = true): x = y {
+        let ⟨both, bits⟩ := Bool::and_true_split(_, _, h);
+        let ⟨whole, less⟩ := Bool::and_true_split(_, _, both);
+        match (x, y) {
+            (Difference::mk(a, b, c), Difference::mk(d, e, f)) => {
+                have whole: a = d := same_sound(_, _, whole);
+                have less: b = e := same_sound(_, _, less);
+                have bits: c = f := same_sound(_, _, bits);
+                rw(whole, less, bits);
+                Refl()
+            },
+        }
+    }
+
+    fn Links::common(a, b: Links) → Links { Links { next: common_of(same_step, a.next, b.next), same: common_of(same_two, a.same, b.same), minus: common_of(same_difference, a.minus, b.minus) } }
+
+    theorem tied_common_left({ V: View }, a, b: Links, n: ℕ, h: Tied(V, a, n)): Tied(V, a.common(b), n) {
+        Tied {
+            next: λ x is => h.next(x, (common_of_is(same_step, same_step_is, _, _, x, is)).left), same: λ x is => h.same(x, (common_of_is(same_two, same_two_is, _, _, x, is)).left),
+            minus: λ x is => h.minus(x, (common_of_is(same_difference, same_difference_is, _, _, x, is)).left)
+        }
+    }
+
+    theorem tied_common_right({ V: View }, a, b: Links, n: ℕ, h: Tied(V, b, n)): Tied(V, a.common(b), n) {
+        Tied {
+            next: λ x is => h.next(x, (common_of_is(same_step, same_step_is, _, _, x, is)).right), same: λ x is => h.same(x, (common_of_is(same_two, same_two_is, _, _, x, is)).right),
+            minus: λ x is => h.minus(x, (common_of_is(same_difference, same_difference_is, _, _, x, is)).right)
+        }
+    }
+
+    fn Note::common(a, b: Note) → Note { Note { yes: a.yes.common(b.yes), no: a.no.common(b.no), known: common_of(same, a.known, b.known), most: common_of(same_top, a.most, b.most), links: a.links.common(b.links) } }
 
     theorem holds_common_left({ V: View }, a, b: Note, n: ℕ, h: Holds(V, a, n)): Holds(V, a.common(b), n) {
         Holds {
             yes: λ is => common_left(_, _, _, h.yes(is)), no: λ is => common_left(_, _, _, h.no(is)), known: λ k is => h.known(k, (common_of_is(same, same_sound, _, _, k, is)).left),
-            most: λ t is => h.most(t, (common_of_is(same_top, same_top_is, _, _, t, is)).left), next: λ x is => h.next(x, (common_of_is(same_next, same_next_is, _, _, x, is)).left)
+            most: λ t is => h.most(t, (common_of_is(same_top, same_top_is, _, _, t, is)).left), links: tied_common_left(_, _, _, h.links)
         }
     }
 
     theorem holds_common_right({ V: View }, a, b: Note, n: ℕ, h: Holds(V, b, n)): Holds(V, a.common(b), n) {
         Holds {
             yes: λ is => common_right(_, _, _, h.yes(is)), no: λ is => common_right(_, _, _, h.no(is)), known: λ k is => h.known(k, (common_of_is(same, same_sound, _, _, k, is)).right),
-            most: λ t is => h.most(t, (common_of_is(same_top, same_top_is, _, _, t, is)).right), next: λ x is => h.next(x, (common_of_is(same_next, same_next_is, _, _, x, is)).right)
+            most: λ t is => h.most(t, (common_of_is(same_top, same_top_is, _, _, t, is)).right), links: tied_common_right(_, _, _, h.links)
         }
     }
 
