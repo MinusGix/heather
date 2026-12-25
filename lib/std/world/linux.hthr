@@ -137,18 +137,9 @@ theorem insist_rule<F, A>(
     P: F → Result<A, Error> × F → Sort,
     one: ∀ from: F, Insist(P, from, call(from)),
     from: F,
-): P(from, insist(left, call, less, from)) {
-    measure_induction(
-        left,
-        λ from => P(from, insist(left, call, less, from)),
-        λ from all => {
-            rw(insist);
-            insist_step(left, call, less, P, from, all, call(from), less(from), one(from))
-        },
-        Succ(left(from)),
-        from,
-        below_next(left(from)),
-    )
+): P(from, insist(left, call, less, from)) decreases left(from) {
+    rw(insist);
+    insist_step(left, call, less, P, from, λ later fewer => insist_rule(left, call, less, P, one, later), call(from), less(from), one(from))
 }
 
 theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.toNat() <= t.len()): t.drop(n.toNat()).len() < t.len() {
@@ -243,49 +234,27 @@ theorem File::sends_some<F: TakesPart>(file: F, t: Text): Asked(F.sent, t, file,
 
 theorem File::sends_all<F: TakesPart>(t: Text, file: F):
     Told(F.sent(File::send_all(file, t).snd), F.sent(file) ++ t, File::send_all(file, t).fst)
+    decreases t.len()
 {
-    measure_induction(
-        λ(t: Text) => t.len(),
-        λ t => ∀ file: F, Told(F.sent(File::send_all(file, t).snd), F.sent(file) ++ t, File::send_all(file, t).fst),
-        λ t shorter file => {
-            have asked := File::sends_some(file, t);
-            rw(File::send_all);
-            if empty: t = b"" {
-                rw(empty);
-                append_nil(F.sent(file)).symm
-            } else {
-                match File::send_some(file, t) {
-                    (answer, after) => match answer {
-                        Err(_) => ⟨t, {
-                            rw(asked);
-                            Refl()
-                        }⟩,
-                        Ok(n) => {
-                            have whole: F.sent(after) ++ t.drop(n.toNat()) = F.sent(file) ++ t := calc {
-                                F.sent(after) ++ t.drop(n.toNat()) = (F.sent(file) ++ t.take(n.toNat())) ++ t.drop(n.toNat()) := {
-                                    rw(asked);
-                                    Refl()
-                                },
-                                _ = F.sent(file) ++ t.take(n.toNat()) ++ t.drop(n.toNat()) := append_assoc(_, _, _),
-                                _ = F.sent(file) ++ t := by rw(take_append_drop(t, n.toNat())),
-                            };
-                            if some: 0 < n && n.toNat() <= t.len() {
-                                let rest := shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after);
-                                rw(whole) in rest;
-                                rest
-                            } else {
-                                ⟨t.drop(n.toNat()), whole.symm⟩
-                            }
-                        },
-                    },
+    have asked := File::sends_some(file, t);
+    rw(File::send_all);
+    if empty: t = b"" {
+        by ground(empty, append_nil)
+    } else {
+        match File::send_some(file, t) {
+            (Err(_), _) => ⟨t, by rw(asked)⟩,
+            (Ok(n), after) => {
+                have whole: F.sent(after) ++ t.drop(n.toNat()) = F.sent(file) ++ t :=
+                    by rw(asked, append_assoc, take_append_drop);
+                if some: 0 < n && n.toNat() <= t.len() {
+                    have shorter := drop_shorter(t, n, some);
+                    by ground(File::sends_all(t.drop(n.toNat()), after), whole)
+                } else {
+                    ⟨t.drop(n.toNat()), whole.symm⟩
                 }
-            }
-        },
-        Succ(t.len()),
-        t,
-        below_next(t.len()),
-        file,
-    )
+            },
+        }
+    }
 }
 
 instance<F: Send> Write<File<F>> {
@@ -376,18 +345,7 @@ theorem receives_less<F: Receive>(file: F): Got::Less(F.left, file, receive_some
             match F.receive(file) {
                 (Answer::did([]), _) => (),
                 (Answer::did([_, .._]), _) => less,
-                (Answer::interrupted, after) => λ last later => {
-                    have less: F.left(after) < F.left(file) := less;
-                    match Got::of(last) {
-                        (Got::some(_), end) => {
-                            have later: F.left(end) < F.left(after) := later;
-                            have both: F.left(end) < F.left(file) := by omega;
-                            both
-                        },
-                        (Got::end, _) => (),
-                        (Got::failed(_), _) => (),
-                    }
-                },
+                (Answer::interrupted, _) => λ last later => by ground(Got::Less, less, later),
                 (Answer::failed(_), _) => (),
             }
         },
@@ -406,14 +364,7 @@ theorem receives_next<F: Gives>(file: F): Got::Comes(F.rest, file, receive_some(
             match F.receive(file) {
                 (Answer::did([]), _) => gave,
                 (Answer::did([_, .._]), _) => gave,
-                (Answer::interrupted, after) => λ last later => {
-                    have same: F.rest(file) = F.rest(after) := gave;
-                    match Got::of(last) {
-                        (Got::some(_), _) => same.trans(later),
-                        (Got::end, _) => same.trans(later),
-                        (Got::failed(_), _) => (),
-                    }
-                },
+                (Answer::interrupted, _) => λ last later => by ground(Got::Comes, Gave, gave, later),
                 (Answer::failed(_), _) => (),
             }
         },
@@ -474,15 +425,7 @@ theorem TwoWay::smaller_later<F>(
     got: Got × F,
     h: TwoWay::Smaller(size, file, got),
 ): TwoWay::Smaller(size, before, got) {
-    match got {
-        (Got::some(t), after) => {
-            have h: t.len() + size(after) < size(file) := h;
-            have less: t.len() + size(after) < size(before) := by omega;
-            less
-        },
-        (Got::end, _) => le_trans(_, _, _, h, same),
-        (Got::failed(_), _) => le_trans(_, _, _, h, same),
-    }
+    by ground(TwoWay::Smaller, same, h)
 }
 
 namespace File {
@@ -542,28 +485,22 @@ namespace File {
         )
     }
 
-    theorem send_all_quiet<F: Talk>(t: Text, file: F): F.size(send_all(file, t).snd) <= F.size(file) {
-        measure_induction(
-            λ(t: Text) => t.len(),
-            λ t => ∀ file: F, F.size(send_all(file, t).snd) <= F.size(file),
-            λ t shorter file => {
-                have quiet := send_some_quiet(file, t);
-                rw(send_all);
-                if empty: t = b"" {
-                    le_refl(_)
+    theorem send_all_quiet<F: Talk>(t: Text, file: F): F.size(send_all(file, t).snd) <= F.size(file) decreases t.len() {
+        have quiet := send_some_quiet(file, t);
+        rw(send_all);
+        if t = b"" {
+            le_refl(_)
+        } else {
+            match send_some(file, t) {
+                (Err(_), _) => quiet,
+                (Ok(n), after) => if some: 0 < n && n.toNat() <= t.len() {
+                    have shorter := drop_shorter(t, n, some);
+                    send_all_quiet(t.drop(n.toNat()), after).trans(quiet)
                 } else {
-                    match send_some(file, t) {
-                        (Err(_), _) => quiet,
-                        (Ok(n), after) =>
-                            if some: 0 < n && n.toNat() <= t.len() { le_trans(_, _, _, shorter(t.drop(n.toNat()), drop_shorter(t, n, some), after), quiet) } else { quiet },
-                    }
-                }
-            },
-            Succ(t.len()),
-            t,
-            below_next(t.len()),
-            file,
-        )
+                    quiet
+                },
+            }
+        }
     }
 }
 
