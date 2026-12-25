@@ -24,9 +24,32 @@ namespace Native {
                 }
             }
 
-            theorem plain_gives(o: Native::Op): Or<Pair<All_numeric(Native::takes(o)), Numeric(Native::gives(o))>, Exists<Op>(|p| o == Native::Op::owning(p))> {
+            // Operations that this theorem covers: all but `swap`, which is a call in the outline (`swap_right`), and
+            // those that the outline refuses to use: `into`, and blocks and the memory of the heap, which come
+            // later.
+            fn Covered_here(o: Native::Op) → Sort {
                 match o {
+                    owning(o) => match o {
+                        swap => Empty,
+                        into(_, _) => Empty,
+                        take_block(_) => Empty,
+                        write_block(_) => Empty,
+                        read_block(_) => Empty,
+                        size_of_block(_) => Empty,
+                        part_of_block(_) => Empty,
+                        _ => Unit
+                    },
+                    peek => Empty,
+                    poke => Empty,
+                    _ => Unit
+                }
+            }
+
+            theorem plain_gives(o: Native::Op, covers: Covered_here(o)): Or<Pair<All_numeric(Native::takes(o)), Numeric(Native::gives(o))>, Exists<Op>(|p| o == Native::Op::owning(p))> {
+                match o generalizing (covers) {
                     owning(p) => Inr(⟨p, Refl()⟩),
+                    peek => false_elim(covers),
+                    poke => false_elim(covers),
                     lanes(n, k) => Inl((lanes_numeric(n, k), by ground)),
                     _ => Inl(by ground)
                 }
@@ -123,24 +146,6 @@ namespace Native {
                         far_here(n, p, g, held(e), same_, here, o, numbers(Native::takes(o))(xs), vs, read_args(e, Native::takes(o))(xs), goes.fst, _, later)
                     },
                     _ => |_, _, _, _, _, _| ()
-                }
-            }
-
-            // Operations that this theorem covers: all but `swap`, which is a call in the outline (`swap_right`), and
-            // those that the outline refuses to use: `into`, and blocks, which are in the heap by then.
-            fn Covered_here(o: Native::Op) → Sort {
-                match o {
-                    owning(o) => match o {
-                        swap => Empty,
-                        into(_, _) => Empty,
-                        take_block(_) => Empty,
-                        write_block(_) => Empty,
-                        read_block(_) => Empty,
-                        size_of_block(_) => Empty,
-                        part_of_block(_) => Empty,
-                        _ => Unit
-                    },
-                    _ => Unit
                 }
             }
 
@@ -313,6 +318,8 @@ namespace Native {
             theorem step_right({ L: Places::Language(Places::State) }, S: Speaks(L), { a: At }, { size: Nat }, { g, h: Values() }, { s: Places::State }, sh: Shown(a, size, g, s), o: Native::Op, far: List<Nat>, covers: Covered_here(o), ns: List<Nat>, vs: Vals(Native::takes(o)), args: Args(g, Native::takes(o))(ns, vs), fine: Native::Fine(o)(vs), x: Next(g, h, size, Value::mk(Native::gives(o), Native::compute(o)(vs))), far_: (p: Place()) → Ref_at(h, size, p) → Far_all(size, h, p, far), step: Step, e: step_of(o, a, size, far, ns) == Stepped::ok(step)): Follows(L, a, size, h, s, step) {
                 match o generalizing (covers, vs, args, fine, x, e) {
                     owning(o) => place_step_right(S, sh, o, far, covers, ns, vs, args, fine, x, far_, step, e),
+                    peek => false_elim(covers),
+                    poke => false_elim(covers),
                     lanes(n, k) => words_right(S, sh, _, lanes_numeric(n, k), by ground, ns, vs, args, x, step, e),
                     _ => words_right(S, sh, _, by ground, by ground, ns, vs, args, x, step, e)
                 }

@@ -4,6 +4,7 @@ import std::core;
 import std::num::nat;
 import native::native;
 import native::compile;
+import native::growing;
 import native::optimize::rounds;
 import native::optimize::tools;
 import self::again;
@@ -15,6 +16,7 @@ import self::crc32;
 import self::division;
 import self::guessing;
 import self::cases;
+import self::later_word;
 import self::loops;
 import self::many;
 import self::proved;
@@ -96,6 +98,13 @@ namespace Native {
 
         // `mix` is tiny, so `twice` has its code in place of the calls.
         theorem mix_stands_in_twice: calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(twice::native), part(mix::native)]), part(twice::native))).code) = Nil { Refl() }
+
+        // A word of the memory from Linux is read and written in place: the memory's own routines for it are tiny.
+        fn calls_with_memory({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { len(calls_in((Optimize::improved_part(Optimize::in_program(usual_rules, [part(n), part(growing_at::native), part(growing_put::native)]), part(n))).code)) }
+
+        theorem sum_block_calls_nothing: calls_with_memory(sum_block::native) = 0 { Refl() }
+
+        theorem fill_block_calls_nothing: calls_with_memory(fill_block::native) = 0 { Refl() }
 
         fn is_choice(o: Op) → Bool {
             match o {

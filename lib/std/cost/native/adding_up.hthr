@@ -30,6 +30,7 @@ import std::core;
 import std::core::loop;
 import std::cost::run;
 import std::num;
+import std::memory::space::{ Space::first };
 import std::num::facts;
 import std::word;
 import native::code;
@@ -65,6 +66,9 @@ namespace Native {
     fn touch(last: Option<ℕ>, line: ℕ) → Pair<Option<ℕ>, ℕ> { (Some(line), 4 + 196 * far(last, line)) }
 
     fn line_of(w: Width, from: ℕ → ℕ, i: u64) → ℕ { (from(0) + bytes(w) * i.toNat()) / 64 }
+
+    // The memory from Linux starts at the same address in every program.
+    fn line_of_memory(i: u64) → ℕ { (Space::first.toNat() + 8 * i.toNat()) / 64 }
 
     // The memory that an operation uses. Through a `&mut` nobody knows which line it is: a run has
     // the way from owner to owner there, and not an address. So each access is far away.
@@ -129,6 +133,8 @@ namespace Native {
         match o {
             load(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
             store(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
+            peek => λ v => one_line(line_of_memory(v.snd.fst)),
+            poke => λ v => one_line(line_of_memory(v.snd.fst)),
             owning(p) => λ _ => anywhere(accesses(p)),
             lanes(n, p) => λ _ => anywhere(lane_accesses(n, p)),
             word(_, _) => λ _ => no_memory,
@@ -174,6 +180,8 @@ namespace Native {
             op: λ o => match o {
                 load(_) => 200,
                 store(_) => 200,
+                peek => 200,
+                poke => 200,
                 owning(p) => 200 * accesses(p),
                 lanes(n, p) => 200 * lane_accesses(n, p),
                 _ => 0,
@@ -200,6 +208,8 @@ namespace Native {
             op: λ last o from => match o {
                 load(_) => λ v => touch_below(_, _),
                 store(_) => λ v => touch_below(_, _),
+                peek => λ v => touch_below(_, _),
+                poke => λ v => touch_below(_, _),
                 owning(p) => λ _ => le_refl(200 * accesses(p)),
                 lanes(n, p) => λ _ => le_refl(200 * lane_accesses(n, p)),
                 _ => λ _ => le_refl(0),

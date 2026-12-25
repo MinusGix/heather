@@ -591,6 +591,12 @@ impl Reader<'_, '_, '_> {
         let t = self.t.whnf(t)?;
         let (N::Global(id, _), args) = self.t.el.a.head_args(t) else { return Err(err("`read`: a rule's type isn't fixed")) };
         if id == self.t.id("Ty::bit") { return Ok(Ty::Bit) }
+        if id == self.t.id("Ty::thing") {
+            let which = self.t.whnf(args[0])?;
+            let (N::Global(which, _), _) = self.t.el.a.head_args(which) else { return Err(err("`read`: a rule's type isn't fixed")) };
+            let lent = [("Lent::output", Lent::Output), ("Lent::errors", Lent::Errors), ("Lent::input", Lent::Input), ("Lent::disk", Lent::Disk), ("Lent::memory", Lent::Memory)];
+            return lent.iter().find(|(name, _)| which == self.t.id(name)).map(|&(_, k)| Ty::Thing(k)).ok_or_else(|| err("`read`: a rule's type isn't fixed"))
+        }
         if id == self.t.id("Ty::lanes") {
             let lane = self.t.whnf(args[1])?;
             let (head, of) = self.t.el.a.head_args(lane);
