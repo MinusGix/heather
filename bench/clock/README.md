@@ -24,7 +24,7 @@ The race makes the programs and measures them, and `scripts/clock` runs each one
 | `scripts/clock --versions heather --without 40251f,402522 quicksort` | what if the instructions at these two places did nothing? `--why` shows the places |
 | `scripts/clock --small` | only the loop with the most rounds, in the [small model](../../lib/std/cost/processor.hthr) that Heather computes with |
 | `scripts/clock --size 1` | with data for the second cache |
-| `scripts/clock --measure` | the [short loops](snippets.txt), on this processor and in the model |
+| `scripts/clock --measure` | the [short loops](../../profiles/loops.txt), on this processor and in the model |
 | `scripts/clock --write` | everything, into [results.md](results.md) |
 
 `scripts/clock --versions heather,choice` also takes machine code that `scripts/race --with choice=…` measured before.
@@ -39,7 +39,7 @@ For each instruction, in order:
 4. **It takes its time.** A load asks three caches with their real sizes, and what lies in a row is fetched early.
 5. **A jump is guessed** from the 34, 66 and 194 jumps before it. After a wrong guess nothing more comes in until the jump is done, and 14 cycles longer.
 
-This is in [clock.rs](clock.rs), about 430 lines. `scripts/clock` says for each instruction what it reads, writes and needs. The numbers are in [golden_cove.toml](golden_cove.toml).
+This is in [clock.rs](clock.rs), about 430 lines. `scripts/clock` says for each instruction what it reads, writes and needs. The numbers are in [golden_cove.toml](../../profiles/golden_cove.toml).
 
 ## Where the numbers are from
 
@@ -52,10 +52,15 @@ Measured, a wrong guess costs 20 or 21 cycles in all. The other 6 are jumps afte
 
 A table is a start and no more. LLVM's says that an address with a scale, `[b + i*4]`, takes one cycle, and it takes two.
 
-## Adding another processor
+## Another processor
 
-Copy `golden_cove.toml`, run `scripts/race` and `scripts/clock --measure --processor NAME` on that machine, and correct a number wherever the last column says something. The short loops come first, since each is about one number.
-Never correct a number for one program of the race.
+```bash
+scripts/clock --here
+```
+
+This measures the processor that it runs on (`heather processor`, [how](../../profiles/README.md)), runs the race once, and compares the model with it: with the measured profile, with the one of a processor like it, and with the usual one. All of it is in one file at the end, `target/clock/here.txt`, and takes about half an hour.
+
+`scripts/clock --processor FILE` takes any profile. If a loop differs (`--measure`), one number of the profile is wrong, since each loop is about one. Never correct a number for one program of the race.
 
 ## Where it is wrong
 

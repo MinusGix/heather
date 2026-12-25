@@ -1,6 +1,6 @@
 // What `by ground(…)` says about tests on Booleans and numbers.
 //
-// The tactic proves goals without quantifiers: it evaluates, rewrites with the
+// The tactic proves goals that follow from what is known: it evaluates, rewrites with the
 // equations at hand and splits on the values that a computation waits for. See
 // `docs/tactics/ground-design.md`.
 import std::core::bool;

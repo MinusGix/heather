@@ -38,7 +38,7 @@ const REFUSED: &[(&str, &str)] = &[
     // The length of an array is a part of its type.
     ("fn f(v: [u8; 4]) → u8 { v[4] }", "nothing here shows that this position is in range: unproved: 4 < 4\n"),
     ("fn f<n: ℕ>(v: [u8; n], i: ℕ) → u8 { v.at(i) }", "`v.at` needs `i < n`. Nothing in scope proves it, nor does `by omega`:\n"),
-    ("def v: [ℕ; 4] := Array::of([1, 2, 3]);", "`Array::of` needs `List::len([1, 2, 3]) == 4`. Nothing in scope proves it, nor does `by omega`:\n"),
+    ("def v: [ℕ; 4] := Array::of([1, 2, 3]);", "`Array::of` needs `[1, 2, 3].len() == 4`. Nothing in scope proves it, nor does `by omega`:\n"),
     ("fn f<n: ℕ>(v: [u8; n]) → [u8; n] { v.push(0) }", "expected: [u8; n]\n   found: [u8; n + 1]\n"),
     // In a loop the variables have their names. Here `i` could start above `n`.
     ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= xs.len()) → u8 { let mut i = 0; let mut t = 0; while i != n { t := xs[i]; i := i + 2; } t }",

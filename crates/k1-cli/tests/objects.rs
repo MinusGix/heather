@@ -530,7 +530,7 @@ fn preconditions_are_tested_before_anything_else() {
         "c: 3 <= ys.len(); to has no byte in common with xs or ys\n",
         "\n  entry: what is passed for R is of type Rows<2, 3, u32>; inside: i.toNat() < R.items.len()\n",
         // One proof of two isn't enough, and the output names the other.
-        "; what is passed for k is of type Known (not tested: the field `all`: this proposition has no `Decide` instance"] {
+        "; what is passed for k is of type Known (not tested: the field `all`: `read` can't make code for `k.2`"] {
         assert!(said.contains(part), "{part}\n{said}");
     }
     at.write("caller.c", TESTED_CALLER);
@@ -1744,6 +1744,28 @@ fn main(args: List<Text>, out: &mut Output) → Result<u8, Error> {
     at.beside(&["build", "copies.hthr"]);
     for (args, status, said) in [(&["a", "bc"][..], 0, "a to bc"), (&["", ""], 0, " to "), (&["a"], 1, "a"), (&[], 2, ""), (&["a", "b", "c"], 2, "")] {
         let out = Command::new(at.0.join("copies")).args(args).output().unwrap();
+        assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
+    }
+    // The rest can be gone through, as a pattern names it or as `drop` gives it.
+    at.write("rest.hthr", "import std::world;
+
+fn main<O: Write>(args: List<Text>, out: &mut O) → Result<u8, Error> {
+    match args {
+        [word, ..names] => {
+            for name in names {
+                out.write(word)?;
+                out.write(name)?;
+            }
+            for name in args.drop(2) { out.write(name)?; }
+            Ok(0)
+        },
+        _ => Ok(2),
+    }
+}
+");
+    at.beside(&["build", "rest.hthr"]);
+    for (args, status, said) in [(&["-", "a", "bc", ""][..], 0, "-a-bc-bc"), (&["-", "a"], 0, "-a"), (&["-"], 0, ""), (&[], 2, "")] {
+        let out = Command::new(at.0.join("rest")).args(args).output().unwrap();
         assert_eq!((out.status.code(), &*String::from_utf8_lossy(&out.stdout)), (Some(status), said), "{args:?}");
     }
 }
