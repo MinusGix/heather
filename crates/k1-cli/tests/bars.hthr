@@ -4,6 +4,7 @@ import std::data;
 import std::num;
 import std::num::int::ring;
 import std::tactic::ground;
+import std::word;
 
 theorem equation(n: ℕ, f: (k: ℕ) → ∥k < n∥ → ℕ, k: ℕ, p, q: ∥k < n∥): f(k, p) = f(k, q) { Refl() }
 
@@ -273,3 +274,22 @@ theorem tests_over(xs: List<ℕ>, a, b, i: ℕ, fits: b <= xs.len(), h: 0 < a, l
 theorem same_after_all(a: ℕ, h: ¬(a != 10)): Some(a) = Some(10) { by ground(h) }
 
 theorem after_a_test(a: ℕ): (if a != 10 { 10 } else { a }) = 10 { by ground }
+
+// `i - 1` is in range by a proof that makes a case distinction on `i`. That one isn't the goal's.
+theorem one_back(xs: List<u8>, i: u64, inside: i.toNat() < xs.len(), some: 0 < i.toNat(), over: ¬((0 < i && xs[i - 1] != 10: Bool) = true)):
+    xs.get((i - 1).toNat()) = Some(10)
+{
+    by ground(over, some, at_nth)
+}
+
+// Here `(i - 1).toNat()` gets another name, below the test that the proof uses.
+theorem one_back_by_another_name(
+    xs: List<u8>, i: u64, inside: i.toNat() < xs.len(), some: 0 < i.toNat(),
+    over: ¬((0 < i && xs[i - 1] != 10: Bool) = true),
+    place: (i - 1).toNat() = i.toNat() - 1,
+): xs.get(i.toNat() - 1) = Some(10) {
+    by ground(over, place, some, at_nth)
+}
+
+// What a sum or a difference of words holds, if it fits.
+theorem word_sums(i, n: u64, less: i < n, some: 0 < i): (i + 1).toNat() = i.toNat() + 1 ∧ (i - 1).toNat() < n.toNat() { by ground(less, some) }

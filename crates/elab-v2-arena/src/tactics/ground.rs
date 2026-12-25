@@ -33,8 +33,8 @@ const DEEP: usize = 3;
 const LEMMAS: &[&str] = &[
     "Ground::and_right", "Ground::apart", "Ground::at_most", "Ground::bit", "Ground::both", "Ground::differ",
     "Ground::distinct", "Ground::divided", "Ground::last", "Ground::more", "Ground::neither",
-    "Ground::not_false", "Ground::not_true", "Ground::or_right", "Ground::positive",
-    "Ground::rest", "Ground::same_after_all", "Ground::word_apart", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
+    "Ground::not_false", "Ground::not_true", "Ground::one_more", "Ground::or_right", "Ground::positive",
+    "Ground::rest", "Ground::same_after_all", "Ground::word_apart", "Word::difference_fits", "Word::literal_value", "Word::sum_fits", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
     "DecidableEq", "mul_comm", "BitVec::toNat_inj", "BitVec::toNat_lt_pow", "BitVec::toNat_ofNat_mod",
     "std::num::nat::div_div", "std::num::nat::div_mod_eq_mod_div", "std::num::nat::div_mod_unique",
     "std::num::nat::mod_mul_mod", "std::num::nat::sub_add_cancel", "std::num::nat::sub_le",
@@ -954,6 +954,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// to wait until it is no longer below the binder.
     fn has_fixed_proof(&mut self, x: Local, part: Local) -> Result<bool> {
         let Some(p) = self.proof_below_binder(x) else { return Ok(false) };
+        // A proof can have it in another form, which nothing would replace.
+        if !matches!(self.el.a.get(part), N::Meta(_)) { return self.occurs(if let N::MkSquash(..) = self.el.a.get(p) { p } else { x }, part) }
         if let Some(&b) = self.fixed.get(&(x, part)) { return Ok(b) }
         let found = self.has_fixed_part(p, part)?;
         self.fixed.insert((x, part), found);

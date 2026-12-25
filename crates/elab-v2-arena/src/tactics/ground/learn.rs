@@ -541,10 +541,33 @@ impl Ground<'_, '_, '_> {
             }
         }
         if let Some(e) = self.told_value(s, x)? { return Ok(Some(e)) }
+        if let Some(e) = self.past_sum(x)? { return Ok(Some(e)) }
         if let Some(e) = self.number_of_word(x)? { return Ok(Some(e)) }
         if let Some(e) = self.digits(s, x)? { return Ok(Some(e)) }
         if !self.rules.is_empty() && let Some(e) = self.rule_at(s, x)? { return Ok(Some(e)) }
         Ok(None)
+    }
+
+    /// `x` where a match in it waits for `n + 1`, which is `Succ(n)`.
+    fn past_sum(&mut self, x: Local) -> Result<Option<Equation>> {
+        let Some(sum) = self.waiting(x)? else { return Ok(None) };
+        let (N::Global(id, _), args) = self.el.a.head_args(sum) else { return Ok(None) };
+        let (Some(Known::Plus), &[a, b]) = (self.known.get(&id), &args[..]) else { return Ok(None) };
+        let less = match self.el.a.get(b) {
+            N::Lit(n) if n > 0 => self.el.a.put(N::Lit(n - 1))?,
+            N::Succ(b) => b,
+            _ => return Ok(None),
+        };
+        let Some(ty) = self.type_of(x)? else { return Ok(None) };
+        let nat = self.el.a.put(N::Nat)?;
+        let rest = self.operation(Known::Plus, &[a, less])?;
+        let more = self.el.a.put(N::Succ(rest))?;
+        let path = self.call("Ground::one_more", &[a, less])?;
+        let right = self.swapped_along(x, sum, more, nat, path)?;
+        if right == x { return Ok(None) }
+        let motive = self.motive_of(nat, sum, |g, y, path| { let there = g.swapped_along(x, sum, y, nat, path)?; g.equal(ty, x, there) })?;
+        let same = self.el.a.put(N::Refl(ty, x))?;
+        Ok(Some(Equation { ty, left: x, right: self.value(right)?, proof: self.el.a.put(N::J(motive, same, path))? }))
     }
 
     /// `if h: c` for a `c` with a known value. The proof of that is `h`.
@@ -1233,7 +1256,8 @@ impl Ground<'_, '_, '_> {
             match h {
                 // The cases of a stuck match aren't evaluated yet.
                 N::Rec(id, _) if let Some((at, _)) = self.recursion(id) && at < args.len() => todo.extend(&args[at..]),
-                _ => todo.extend(self.el.a.get(x).children()),
+                // No case of what a proof in bars waits for says anything.
+                _ => todo.extend(self.telling(x)?),
             }
             let Some(mut t) = self.waiting(x)? else { continue };
             // Nobody asked to look into a function that isn't listed.

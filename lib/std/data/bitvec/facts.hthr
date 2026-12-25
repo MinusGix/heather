@@ -121,6 +121,34 @@ namespace Word {
         difference_known((x - y).toNat(), pow(2, n), x.toNat(), y.toNat(), overflow_weight(n, x.borrow_out(y, false)), x.borrow_out(y, false), BitVec::toNat_lt_pow(x - y), BitVec::toNat_sub_bits(x, y, false), Refl())
     }
 
+    // The same for `ground`, which asks first whether it fits. `k` is what `y` holds, since a
+    // literal has the number and not its bits.
+    theorem sum_fits(
+        n: ℕ, x, y: BitVec(n), k: ℕ,
+        is: k = y.toNat(),
+        h: x.toNat() + k < pow(2, n),
+    ): x.add_bits(y, false).toNat() = x.toNat() + k {
+        rw(is);
+        rw(is) in h;
+        match add_known(n, x, y) {
+            Inl(fits) => fits.right,
+            Inr(over) => false_elim(lt_irrefl(_, lt_of_lt_of_le(_, _, _, h, over.left))),
+        }
+    }
+
+    theorem difference_fits(
+        n: ℕ, x, y: BitVec(n), k: ℕ,
+        is: k = y.toNat(),
+        h: k <= x.toNat(),
+    ): x.sub_bits(y, false).toNat() + k = x.toNat() {
+        rw(is);
+        rw(is) in h;
+        match sub_known(n, x, y) {
+            Inl(fits) => fits.right,
+            Inr(less) => false_elim(lt_irrefl(_, lt_of_lt_of_le(_, _, _, less.left, h))),
+        }
+    }
+
     theorem mul_known(n: ℕ, x, y: BitVec(n)):
         x.toNat() * y.toNat() < pow(2, n) ∧ (x * y).toNat() = x.toNat() * y.toNat() ∨ pow(2, n) <= x.toNat() * y.toNat()
     {
