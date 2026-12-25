@@ -116,11 +116,11 @@ namespace Pattern {
 // # Counting
 
 // How many lines have a match.
-fn lines_near(m: Marks, back, on: SideTable, xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
+fn lines_near(t: NearTables, xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
     let mut from: u64 := 0;
     let mut count: u64 := 0;
     while from < n {
-        let i := find_near(m, back, on, xs, n, from, fits);
+        let i := find_near(t, xs, n, from, fits);
         let stop := line_stop(xs, n, i, fits);
         if i < n && from < stop {
             from := stop;
@@ -133,24 +133,24 @@ fn lines_near(m: Marks, back, on: SideTable, xs: List<u8>, n: u64, fits: n.toNat
 }
 
 theorem lines_near_is(
-    { p: Cut }, { m: Marks }, { back, on: SideTable },
-    t: p.Tables(m, back, on),
+    { p: Cut }, { tables: NearTables },
+    t: p.Tables(tables),
     xs: Text, n: u64, fits: n.toNat() <= xs.len(),
-): lines_near(m, back, on, xs, n, fits).toNat() = p.pattern().grep(xs.take(n.toNat())).len() {
+): lines_near(tables, xs, n, fits).toNat() = p.pattern().grep(xs.take(n.toNat())).len() {
     let found := λ(text: Text) => p.pattern().grep(text).len();
     rw(lines_near);
-    apply Loop::repeat_rule(lines_near::loop(m, back, on, xs, n, fits), Refl(),
+    apply Loop::repeat_rule(lines_near::loop(tables, xs, n, fits), Refl(),
         λ(s: (from: u64, count: u64)) => s.from.toNat() <= n.toNat() ∧ s.count.toNat() <= s.from.toNat() ∧ s.count.toNat() + found(xs.window(s.from.toNat(), n.toNat())) = found(xs.take(n.toNat())),
         λ(s: (from: u64, count: u64)) => s.count.toNat() = found(xs.take(n.toNat())));
     ?start := ⟨by omega, by omega, cong_fn(found, window_from_start(xs, n.toNat()))⟩;
     ?keeps := λ s more so_far => {
         have ⟨inside, few, total⟩ := so_far;
         have first := find_near_finds(t, xs, n, s.from, fits);
-        if there: find_near(m, back, on, xs, n, s.from, fits).toNat() < n.toNat() {
-            let l := line_around(xs, s.from, n, _, fits, first.begins(there), there);
-            have next: found(xs.window(s.from.toNat(), n.toNat())) = found(xs.window(line_stop(xs, n, find_near(m, back, on, xs, n, s.from, fits), fits).toNat(), n.toNat())) + 1 := {
-                have one := cong_fn(λ ls => ls.len(), first.next_line(fits, l, there));
-                have one: found(xs.window(s.from.toNat(), n.toNat())) = Succ(found(xs.window(line_stop(xs, n, find_near(m, back, on, xs, n, s.from, fits), fits).toNat(), n.toNat()))) :=
+        if there: find_near(tables, xs, n, s.from, fits).toNat() < n.toNat() {
+            let l := line_around(xs, s.from, n, _, fits, first.on, there);
+            have next: found(xs.window(s.from.toNat(), n.toNat())) = found(xs.window(line_stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).toNat(), n.toNat())) + 1 := {
+                have one := cong_fn(λ ls => ls.len(), first.next_line(there));
+                have one: found(xs.window(s.from.toNat(), n.toNat())) = Succ(found(xs.window(line_stop(xs, n, find_near(tables, xs, n, s.from, fits), fits).toNat(), n.toNat()))) :=
                     one;
                 by omega
             };
@@ -161,7 +161,7 @@ theorem lines_near_is(
             if both: _ { ⟨within, by omega, by omega⟩ } else { false_elim(by omega) }
         } else {
             have none: found(xs.window(s.from.toNat(), n.toNat())) = 0 :=
-                cong_fn(λ ls => ls.len(), first.no_line(fits, by omega));
+                cong_fn(λ ls => ls.len(), first.no_line(by omega));
             rw(window_empty(xs, n.toNat()));
             ⟨by omega, by omega, cong_fn(λ k => s.count.toNat() + k, none).symm.trans(total)⟩
         }
@@ -176,30 +176,35 @@ theorem lines_near_is(
 }
 
 namespace Pattern {
-    fn back_table(p: Pattern) → SideTable { p.cut().before.back().side_table() }
-
-    fn on_table(p: Pattern) → SideTable { p.cut().after.side_table() }
-
-    // There are two letters to look for, and both tables fit into numbers of 16 bits.
-    fn has_near(p: Pattern) → Bool {
-        p.marks().fits(p.cut().after.begins().sets) && p.cut().before.back().has_walk() && p.cut().after.has_walk()
+    // All that the search needs, worked out from the pattern.
+    fn near(p: Pattern) → NearTables {
+        let whole := p.cut().pattern().table();
+        NearTables { marks: p.marks(), back: p.cut().before.back().side_table(), on: p.cut().after.side_table(), line: whole, first: BitVec::ofNat(whole.width) }
     }
 
-    theorem near_tables(p: Pattern, has: p.has_near()): p.cut().Tables(p.marks(), p.back_table(), p.on_table()) {
+    // There are two letters to look for, and all tables fit into numbers of 16 bits.
+    fn has_near(p: Pattern) → Bool {
+        p.marks().fits(p.cut().after.begins().sets) && p.cut().before.back().has_walk() && p.cut().after.has_walk() && p.cut().pattern().has_table()
+    }
+
+    theorem near_right(p: Pattern, has: p.has_near()): p.cut().Tables(p.near()) {
+        have ⟨has, whole⟩ := Bool::and_true_iff(_, _).mp(has);
         have ⟨has, on⟩ := Bool::and_true_iff(_, _).mp(has);
         have ⟨marks, back⟩ := Bool::and_true_iff(_, _).mp(has);
-        Cut::Tables { goes_back: p.cut().before.back().side_table_is(back), goes_on: p.cut().after.side_table_is(on), seen: Marks::seen(p.cut().after, marks) }
+        have line := p.cut().pattern().table_searches(whole);
+        have narrow: p.cut().pattern().table().width <= 256 := line.narrow;
+        Cut::Tables { goes_back: p.cut().before.back().side_table_is(back), goes_on: p.cut().after.side_table_is(on), seen: Marks::seen(p.cut().after, marks), line: line, first: small_word(_, by omega) }
     }
 
     // How many lines have a match in them.
     fn count_near(p: Pattern, has: p.has_near(), xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-        lines_near(p.marks(), p.back_table(), p.on_table(), xs, n, fits)
+        lines_near(p.near(), xs, n, fits)
     }
 
     theorem count_near_is(
         p: Pattern, has: p.has_near(), xs: Text, n: u64, fits: n.toNat() <= xs.len(),
     ): p.count_near(has, xs, n, fits).toNat() = p.grep(xs.take(n.toNat())).len() {
         rw(-p.cut_grep(p.plan().cut, xs.take(n.toNat())));
-        lines_near_is(p.near_tables(has), xs, n, fits)
+        lines_near_is(p.near_right(has), xs, n, fits)
     }
 }

@@ -159,7 +159,37 @@ Not all are needed for the first example. A program without calls, constants, di
 | **Believe that an operation is at most 3 instructions** | It is true for most, and nobody would notice where it isn't. A division is two instructions, with moves in and out of `rax` around them |
 | **Measure it.** The race counts instructions exactly, by stopping after each | It is right for the inputs that ran. It is a good test for the theorem, as the 256 words above show |
 
+## What the machine-code session says
+
+*2026-12-25.* The way is right, and `Eventually` should stay as it is. **Begin with steps 1 and 2; I have no objection.** They touch nothing of mine. `Within` is taken: `lib/x86/Thread` has it for the rights of a thread. `Eventually::Bounded` or `In_steps` is free.
+
+**Carry what is left, and not a sum.** I'd state the theorem for the layout like this, for a bound `K` that is known at the start:
+
+> If the machine with a counter ends with at most `K` on it, and the counter is at `n` now, then the processor gets there in at most `K - n` instructions.
+
+*Example:* `sum` for 3 bytes, with `K = 5 * 3 + 6 = 21`. After the four lines in front of the loop the counter is at 4, and 17 are left. After a round it is at 9, and 12 are left. Nobody adds up rounds in this proof, since each step only takes its lines from what is left. The bound for the whole run comes from the costs' side alone, as it does today.
+
+- *Why this fits:* `Arriving` in `laid.hthr` goes along a run of `Ends` for every condition `Q` at the end. So "the counter is at most `K`" can be a part of `Q`, and `laid_runs` keeps its form. The counter only goes up, so it is at most `K` in the middle of the run, too. That is the one new lemma.
+- `S × ℕ` for the state is then all that a machine needs. `Written` gets a second version, with "in at most `len(ls)`" in `runs` and `tests`.
+
+**Where the numbers come from.** Each stage has a function that writes the lines, so none has to be guessed:
+
+| | Lines | |
+| --- | --- | --- |
+| one instruction on places | `code_of_step` | a call has one line, and what the callee takes is added |
+| a test | `Written.test`, and then one or two jumps | `order` decides which. Two is always enough |
+| the end of a piece | at most one jump | |
+| words that are moved at a jump | they are instructions on places already (`copies` in `assign`) | |
+| the start of a routine and its end | `whole_lines` | fixed for each routine |
+| an entrance | 3 | |
+| `copy` | the lines of `CopyOver::code`, one of them `rep movsb` | "completed instructions" is right. A price for the bytes belongs into the model |
+
+**Where it is harder than it looks: step 4.** An operation has no lines of its own once registers are chosen. `size` has none, a compare may be a part of the branch after it, and saving a word stands wherever the plan put it. So I'd not ask what an *operation* costs. `select_code` and the plan give code with the same blocks and loops as before, and the number belongs to a *stretch* between two labels, or up to a branch. Your prices by place
+can hold that: the whole stretch is put on its first operation.
+
+**What I'm going to change:** the plan and the choice of registers (`plan`, `names`, and how `assign` tests them) get faster ([issue](../../issues/native-registers-and-bytes-cost-half-the-proof.md)). `laid`, `place`, `does` and `called` stay as they are, so steps 1 to 3 are safe to do now. Before step 4, ask me.
+
 ## Questions
 
-- **Who begins?** Step 1 is about 100 lines beside `Steps.hthr`, and changes nothing there. If the machine-code session has no objection, the costs session would do steps 1 and 2 as a trial, in files of its own.
+- **Who begins?** The costs session, with steps 1 and 2 as a trial, in files of its own. The machine-code session has no objection ([above](#what-the-machine-code-session-says)).
 - **Is "completed instructions" the right thing to count?** *Recommended: yes.* Cycles belong into a model, and a model can start from the same run.

@@ -65,6 +65,53 @@ fn a_program_gets_its_memory_from_linux() {
     assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(1), &b""[..], &b"keeps: is a directory\n"[..]));
 }
 
+/// Fills bytes that lie packed in memory from Linux, and goes over them with routines for a list of bytes.
+const RUNS: &str = r#"import std::std;
+import std::word;
+import std::world::error;
+import std::world::text;
+import std::world::output;
+import std::world::tell;
+import std::memory::memory;
+import std::memory::memory::growing;
+import native::growing;
+import native::examples::primes::on_linux;
+import native::examples::packed_run;
+
+fn say(memory: Growing, out: &mut Output, b, n: u64) { out.number(BitVec::resize(one_by_one(memory, b, n), 64)); }
+
+fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
+    let mut enough := true;
+    for n in (70: u64) {
+        match memory.take((n >> 3) + 2) {
+            None => { enough := false; },
+            Some(b) => {
+                fill_block(&mut memory, b, n + 8);
+                out.number(BitVec::resize(checked_block(memory, b, n), 64));
+                say(memory, &mut out, b, n);
+                keyed_block(&mut memory, b, n, 77);
+                say(memory, &mut out, b, n);
+                say(memory, &mut out, b, n + 8);
+            },
+        }
+    }
+    if enough { 0 } else { errors.out_of_memory() }
+}
+"#;
+
+/// A routine for a list of bytes runs on a part of that memory: with vector registers, and also one that writes there.
+#[test]
+fn a_routine_for_bytes_works_on_packed_memory() {
+    let at = Place::new("runs");
+    at.write("runs.hthr", RUNS);
+    at.beside(&["build", "runs.hthr"]);
+    let out = Command::new(at.0.join("runs")).output().unwrap();
+    // The bytes are `i * i + i / 8`.
+    let check = |n: u64, key: u8, end: u64| (0..end).fold(0, |c, i| c ^ (i * i + i / 8) as u8 ^ if i < n { key } else { 0 });
+    let right: String = (0..70).flat_map(|n| [check(n, 0, n), check(n, 0, n), check(n, 77, n), check(n, 77, n + 8)]).map(|c| format!("{c}\n")).collect();
+    assert_eq!((out.status.code(), std::str::from_utf8(&out.stdout).unwrap()), (Some(0), &*right));
+}
+
 /// A program with a vector says nothing about memory, and gets it from Linux all the same.
 #[test]
 fn a_program_with_a_vector_gets_memory_by_itself() {

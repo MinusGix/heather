@@ -1,10 +1,14 @@
-// The second entrance of a routine that works on a buffer of words. Through it, it works on a part
-// of the memory that Linux has given to the program so far.
+// The second entrance of a routine that works on a buffer. Through it, it works on a part of the
+// memory that Linux has given to the program so far.
 //
 //     fn sum(ws: Buffer, x: u64) → u64
 //
 //     sum(ws, x)                          // a pointer and a length
 //     memory.see(start, n, …, λ ws => sum(ws, x))      // the first word of the part, and how many
+//
+// The buffer may also have items of 1, 2 or 4 bytes, which lie packed in the words of the memory
+// (`item_parts`). Then the first number and the count are those of items: from byte `start` on, `n`
+// bytes. So a loop over a list of bytes runs over a packed block, also with vector registers.
 //
 // It is the same code. In front of it, two instructions turn the number of the first word into an
 // address, and then the thread jumps to `sum`. So no routine has to know where its buffer lies, and
@@ -33,6 +37,7 @@ import self::value;
 import self::scope;
 import self::op;
 import self::code;
+import self::item_parts::{ Native::in_whole_words, Native::items_in, Native::items_of, Native::put_items, Native::put_items_long, Native::whole_items, Native::whole_put_items };
 
 namespace Native {
     fn a_word → Ty { Ty::word(Width::w64) }
@@ -57,29 +62,33 @@ namespace Native {
         }
     }
 
-    // Words, and the buffer at the end if there is one.
-    fn words_then(us: List<Ty>) → Bool {
+    fn is_same<A>(o: Option<A>) → Bool {
+        match o {
+            None => false,
+            Some(_) => true,
+        }
+    }
+
+    // Words, and a buffer of such items at the end if there is one.
+    fn words_then(item: Width, us: List<Ty>) → Bool {
         match us {
             [] => true,
             [u, ..us] with (rest) => match u {
                 word(_) => rest,
                 bit => rest,
-                buffer(w) => match w {
-                    w64 => match us {
-                        [] => true,
-                        [_, .._] => false,
-                    },
-                    _ => false,
+                buffer(w) => is_same(same_width(item, w)) && match us {
+                    [] => true,
+                    [_, .._] => false,
                 },
                 _ => false,
             },
         }
     }
 
-    fn all_ways(ways: Ways) → Bool {
+    fn all_ways(item: Width, ways: Ways) → Bool {
         match ways {
             [] => true,
-            [us, .._] with (rest) => words_then(us) && rest,
+            [us, .._] with (rest) => words_then(item, us) && rest,
         }
     }
 
@@ -102,20 +111,20 @@ namespace Native {
     }
 
     // And the other way round.
-    fn way_in(us: List<Ty>) → List<Ty> {
+    fn way_in(item: Width, us: List<Ty>) → List<Ty> {
         match us {
             [] => [],
             [u, .._] with (rest) => match u {
-                thing(_) => [the_words],
+                thing(_) => [Ty::buffer(item)],
                 _ => [u, ..rest],
             },
         }
     }
 
-    fn ways_in(ways: Ways) → Ways {
+    fn ways_in(item: Width, ways: Ways) → Ways {
         match ways {
             [] => [],
-            [us, .._] with (rest) => [way_in(us), ..rest],
+            [us, .._] with (rest) => [way_in(item, us), ..rest],
         }
     }
 
@@ -136,22 +145,45 @@ namespace Native {
         }
     }
 
-    // The routine `name` takes a buffer of words and `rest`, and returns by `ways`.
+    // Each width has names of its own for its entrances. Those of routines are below 2^64.
+    fn door_of(item: Width) → ℕ {
+        match item {
+            w64 => pow(2, 64),
+            w8 => 0x2_0000_0000_0000_0000,
+            w16 => 0x3_0000_0000_0000_0000,
+            w32 => 0x4_0000_0000_0000_0000,
+        }
+    }
+
+    fn door_width(name: ℕ) → Width {
+        match leb(door_of(Width::w32), name) {
+            true => Width::w32,
+            false => match leb(door_of(Width::w16), name) {
+                true => Width::w16,
+                false => match leb(door_of(Width::w8), name) {
+                    true => Width::w8,
+                    false => Width::w64,
+                },
+            },
+        }
+    }
+
+    // The routine `name` takes a buffer with items of width `item`, and `rest`, and returns by `ways`.
     struct Entrance {
+        item: Width,
         name: ℕ,
         rest: List<Ty>,
         ways: Ways,
     }
 
     namespace Entrance {
-        fn inside(e: Entrance) → Routine { Routine::mk(e.name, [the_words, ..e.rest], e.ways) }
+        fn inside(e: Entrance) → Routine { Routine::mk(e.name, [Ty::buffer(e.item), ..e.rest], e.ways) }
 
         fn params(e: Entrance) → List<Ty> { [the_memory, a_word, a_word, ..e.rest] }
 
-        // The names of routines are below 2^64.
-        fn outside(e: Entrance) → Routine { Routine::mk(pow(2, 64) + e.name, e.params(), ways_out(e.ways)) }
+        fn outside(e: Entrance) → Routine { Routine::mk(door_of(e.item) + e.name, e.params(), ways_out(e.ways)) }
 
-        fn fine(e: Entrance) → Bool { all_plain(e.rest) && all_ways(e.ways) }
+        fn fine(e: Entrance) → Bool { all_plain(e.rest) && all_ways(e.item, e.ways) }
 
         // The buffer comes back on some way. If it doesn't, the routine only reads it.
         fn changes(e: Entrance) → Bool { gives_words(e.ways) }
@@ -164,16 +196,76 @@ namespace Native {
         Space { words: s.words.put_window(start.toNat(), xs), linux: s.linux }
     }
 
+    // The same with items of another width. They are counted from the start of the memory.
+    fn Space::has_run(s: Space, item: Width, start, n: u64) → Sort {
+        match item {
+            w64 => s.Has(start, n),
+            _ => start.toNat() + n.toNat() <= items_in(item, s.words.len()),
+        }
+    }
+
+    fn Space::run(s: Space, item: Width, start, n: u64) → List<BitVec(bits(item))> {
+        match item {
+            w64 => s.part(start, n),
+            w8 => items_of(Width::w8, s.words, start.toNat(), n.toNat()),
+            w16 => items_of(Width::w16, s.words, start.toNat(), n.toNat()),
+            w32 => items_of(Width::w32, s.words, start.toNat(), n.toNat()),
+        }
+    }
+
+    fn Space::with_run(s: Space, item: Width, start: u64) → List<BitVec(bits(item))> → Space {
+        match item {
+            w64 => λ xs => s.holding(start, xs),
+            w8 => λ xs => Space { words: put_items(Width::w8, s.words, start.toNat(), xs), linux: s.linux },
+            w16 => λ xs => Space { words: put_items(Width::w16, s.words, start.toNat(), xs), linux: s.linux },
+            w32 => λ xs => Space { words: put_items(Width::w32, s.words, start.toNat(), xs), linux: s.linux },
+        }
+    }
+
+    // A word is an item too, so one statement does for all widths.
+    theorem run_there(s: Space, item: Width, start, n: u64):
+        s.has_run(item, start, n) → start.toNat() + n.toNat() <= items_in(item, s.words.len())
+    {
+        match item {
+            w64 =>
+                λ there => eq_subst_r(λ(k: ℕ) => start.toNat() + n.toNat() <= k, in_whole_words(s.words.len()), there),
+            w8 => λ there => there,
+            w16 => λ there => there,
+            w32 => λ there => there,
+        }
+    }
+
+    theorem run_is(s: Space, item: Width, start, n: u64):
+        s.has_run(item, start, n) → s.run(item, start, n) = items_of(item, s.words, start.toNat(), n.toNat())
+    {
+        match item {
+            w64 => λ there => whole_items(s.words, start.toNat(), n.toNat(), there).symm,
+            w8 => λ _ => Refl(),
+            w16 => λ _ => Refl(),
+            w32 => λ _ => Refl(),
+        }
+    }
+
+    theorem with_run_is(s: Space, item: Width, start: u64):
+        (xs: List<BitVec(bits(item))>)
+            → start.toNat() + xs.len() <= items_in(item, s.words.len())
+            → s.with_run(item, start)(xs) = Space { words: put_items(item, s.words, start.toNat(), xs), linux: s.linux }
+    {
+        match item {
+            w64 =>
+                λ xs there => cong(λ(ws: List<u64>) => Space { words: ws, linux: s.linux }, _, _, whole_put_items(s.words, start.toNat(), xs, eq_subst_l(λ(k: ℕ) => start.toNat() + xs.len() <= k, in_whole_words(s.words.len()), there)).symm),
+            w8 => λ _ _ => Refl(),
+            w16 => λ _ _ => Refl(),
+            w32 => λ _ _ => Refl(),
+        }
+    }
+
     // The results as the caller gets them.
     fn values_out(s: Space, start: u64, us: List<Ty>) → Vals(us) → Vals(way_out(us)) {
         match us {
             [] => λ v => v,
             [u, .._] with (rest) => match u {
-                buffer(w) => match w {
-                    w64 => λ v => (s.holding(start, v.fst), ()),
-                    // This doesn't happen.
-                    _ => λ _ => (s, ()),
-                },
+                buffer(w) => λ v => (s.with_run(w, start)(v.fst), ()),
                 word(_) => λ v => (v.fst, rest(v.snd)),
                 bit => λ v => (v.fst, rest(v.snd)),
                 thing(_) => λ v => (v.fst, rest(v.snd)),
@@ -216,8 +308,8 @@ namespace Native {
 
     // The part is there, the routine returns `r` for it, and the caller gets `x`.
     struct ThroughAs(D: Does, e: Entrance, v: Vals(e.params()), x: Left(ways_out(e.ways)), r: Left(e.ways)) {
-        there: v.fst.Has(v.snd.fst, v.snd.snd.fst),
-        runs: D(e.inside(), (v.fst.part(v.snd.fst, v.snd.snd.fst), v.snd.snd.snd), r),
+        there: v.fst.has_run(e.item, v.snd.fst, v.snd.snd.fst),
+        runs: D(e.inside(), (v.fst.run(e.item, v.snd.fst, v.snd.snd.fst), v.snd.snd.snd), r),
         long: left_as_long((v.snd.snd.fst: u64).toNat(), e.ways)(r),
         is_: outcome_out(v.fst, v.snd.fst, e.ways)(r) = x,
     }
@@ -244,10 +336,14 @@ namespace Native {
         }
     }
 
+    fn entrance_in(item: Width, name: ℕ, rest, params: List<Ty>, ways: Ways) → Option<Entrance> {
+        as_entrance(Entrance::mk(item, sub(name, door_of(item)), rest, ways_in(item, ways)), name, params, ways)
+    }
+
     fn entrance_as(name: ℕ, params: List<Ty>, ways: Ways) → Option<Entrance> {
         match params {
             [t, u, v, ..rest] => match t {
-                thing(_) => as_entrance(Entrance::mk(sub(name, pow(2, 64)), rest, ways_in(ways)), name, params, ways),
+                thing(_) => entrance_in(door_width(name), name, rest, params, ways),
                 _ => None,
             },
             _ => None,

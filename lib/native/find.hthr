@@ -2,6 +2,9 @@
 // machine code is about calls of them, and not about all of their code again. For `\btheorem\b` it takes a tenth of the time.
 import std::text::find_word;
 import std::text::letter_test;
+import std::text::lines;
+import std::text::regex::near;
+import std::text::regex::search;
 import std::text::regex::walk;
 import self::forms;
 import self::native;
@@ -22,3 +25,27 @@ register native walk_on::native;
 fn walk_back::native → Native(walk_back) { by read }
 
 register native walk_back::native;
+
+fn line_start::native → Native(line_start) { by read }
+
+register native line_start::native;
+
+fn line_stop::native → Native(line_stop) { by read }
+
+register native line_stop::native;
+
+fn find_line::native → Native(find_line) { by read }
+
+register native find_line::native;
+
+fn line_has::native → Native(line_has) { by read }
+
+register native line_has::native;
+
+fn few_walks::native → Native(few_walks) { by read }
+
+register native few_walks::native;
+
+fn find_near::native → Native(find_near) { by read }
+
+register native find_near::native;

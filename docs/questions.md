@@ -9,6 +9,8 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 25 December
 
+252: `Index(xs)` is [in the library](library/index-design.md), for lists. `ys[i]` is refused if `i` belongs to another list, and `i.follow()` is the same place there.
+
 168: `fn main::failed() → u8 { 2 }` beside `main` says which status an error has. "I do think it'd also work as just an enum with repr of u8 if we supported that": [an issue](../issues/enum-as-a-word.md) keeps that.
 
 432: `out: &mut impl Write`, as in Rust. "Makes it much nicer."
@@ -56,9 +58,7 @@ The proof has to say once that `f(x)` is the body of `f`. Two *calls* are compar
 
 With (a) the reader still has to say its equation for any number, which is my part. [The issue](../issues/constant-in-main-is-computed-by-the-kernel.md) has the details.
 
-### New: a type for a place in a list
-
-#### 252. Does `Index(xs)` go into the library, and is `ys[i]` refused for another list?
+### 252. Does `Index(xs)` go into the library, and is `ys[i]` refused for another list?
 
 `Index(xs)` is a number that is known to be inside `xs`. `find` can give one, and `xs[i]` then needs no test. [The trial](library/index-design.md) has three programs, and all of it checks. When the list changes, `i.follow()` is the same place in the new one:
 
@@ -267,6 +267,7 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
 | **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Each had its own type | Yes. [Both have them](../lib/std/graph/README.md) since 2026-12-24, and it can go back | |
+| **205** | Heather finds what a loop keeps, as in 429. May it also try `i <= max(from, n)`? In `let mut i := from; while i < n { i := i + 1; }` a round doesn't keep `i <= n`, since `from` can be larger. So `xs[i - 1]` after the loop needed a test `i <= n` that is always true | Yes. [It does](tactics/proofs-that-follow-the-program-design.md#11-what-a-loop-keeps-found-by-heather) since 2026-12-25, only where the plain bounds aren't enough, and it can go back: commits `cfe87fd09` and `3707fa119` | |
 | **66** | May a file say that something must be refused? `failing "only when both sides compute" { theorem wrong: 1 = 2 { Refl() } }` | Yes, after a check reports every error | |
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **419** | `f(a = b)` gives the parameter `a` a value. A proposition as an argument is `f((a = b))`. Is that fine? | Yes. The message says so when one forgets it | |

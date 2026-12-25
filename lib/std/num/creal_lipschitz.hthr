@@ -6,13 +6,13 @@ struct CReal as ℝ {
     regular: (m, n: ℕ) → rLe(rsub(at(m), at(n)).abs(), radd(inv_pow2(m), inv_pow2(n))),
 }
 
-struct Gap(x, y: ℕ → Rat) {
+struct CReal::Gap(x, y: ℕ → Rat) {
     k: ℕ,
     start: ℕ,
     persists: (n: ℕ) → start <= n → rLe(radd(x(n), inv_succ(k)), y(n)),
 }
 
-fn real_le(x, y: ℕ → Rat) → Sort { Gap(y, x) → Empty }
+fn real_le(x, y: ℕ → Rat) → Sort { CReal::Gap(y, x) → Empty }
 
 fn distance_bound(x, y: CReal, radius: Rat) → Sort {
     real_le(λ(n: ℕ) => rneg(radius), λ(n: ℕ) => rsub(x.at(Succ(n)), y.at(Succ(n)))) ∧ real_le(λ(n: ℕ) => rsub(x.at(Succ(n)), y.at(Succ(n))), λ(n: ℕ) => radius)
@@ -97,7 +97,7 @@ theorem upper_sample(x, y: CReal, r: Rat, h: Upper(x, y, r), m, n: ℕ):
 {
     let a := rsub(x.at(m), y.at(n));
     let e := errsum(m, n);
-    le_of_le_add_inv_succ(a, radd(r, e), λ(k: ℕ) => rle_of_not_lt(radd(radd(r, e), inv_succ(k)), a, λ(bad: rLt(radd(radd(r, e), inv_succ(k)), a)) => h(Gap::mk(finer(k), finer(finer(k)), λ(j: ℕ, p: finer(finer(k)) <= j) => reserve_gap(a, delta(x, y, j), r, e, errsum(Succ(j), Succ(j)), inv_succ(finer(k)), inv_succ(k), compare_sample(x, y, m, n, Succ(j)), tail_error(finer(k), Succ(j), le_succ_r(finer(finer(k)), j, p)), inv_succ_half(k), rle_of_lt(radd(radd(r, e), inv_succ(k)), a, bad))))))
+    le_of_le_add_inv_succ(a, radd(r, e), λ(k: ℕ) => rle_of_not_lt(radd(radd(r, e), inv_succ(k)), a, λ(bad: rLt(radd(radd(r, e), inv_succ(k)), a)) => h(CReal::Gap::mk(finer(k), finer(finer(k)), λ(j: ℕ, p: finer(finer(k)) <= j) => reserve_gap(a, delta(x, y, j), r, e, errsum(Succ(j), Succ(j)), inv_succ(finer(k)), inv_succ(k), compare_sample(x, y, m, n, Succ(j)), tail_error(finer(k), Succ(j), le_succ_r(finer(finer(k)), j, p)), inv_succ_half(k), rle_of_lt(radd(radd(r, e), inv_succ(k)), a, bad))))))
 }
 
 theorem reverse_gap(a, b, r, u: Rat, h: rLe(radd(r, u), rsub(b, a))): rLe(radd(rsub(a, b), u), rneg(r)) {
@@ -106,7 +106,7 @@ theorem reverse_gap(a, b, r, u: Rat, h: rLe(radd(r, u), rsub(b, a))): rLe(radd(r
 
 theorem bound_samples(x, y: CReal, r: Rat, h: distance_bound(x, y, r)): Near(x, y, r) {
     let back: Upper(y, x, r) :=
-        λ(w: Gap(fixed(r), delta(y, x))) => h.left(Gap::mk(w.k, w.start, λ(j: ℕ, p: w.start <= j) => reverse_gap(x.at(Succ(j)), y.at(Succ(j)), r, inv_succ(w.k), w.persists(j, p))));
+        λ(w: CReal::Gap(fixed(r), delta(y, x))) => h.left(CReal::Gap::mk(w.k, w.start, λ(j: ℕ, p: w.start <= j) => reverse_gap(x.at(Succ(j)), y.at(Succ(j)), r, inv_succ(w.k), w.persists(j, p))));
     λ(m, n: ℕ) => abs_le(rsub(x.at(m), y.at(n)), radd(r, errsum(m, n)), le_of_le_of_same(rneg(radd(r, errsum(m, n))), rneg(rsub(y.at(n), x.at(m))), rsub(x.at(m), y.at(n)), neg_le(rsub(y.at(n), x.at(m)), radd(r, errsum(m, n)), le_of_le_of_same(rsub(y.at(n), x.at(m)), radd(r, errsum(n, m)), radd(r, errsum(m, n)), upper_sample(y, x, r, back, n, m), radd_respects(r, r, errsum(n, m), errsum(m, n), same_refl(r), radd_comm(inv_pow2(n), inv_pow2(m))))), neg_sub(y.at(n), x.at(m))), upper_sample(x, y, r, h.right, m, n))
 }
 
@@ -134,12 +134,12 @@ theorem lower_conflict(
     gap_conflict(rneg(d), r, t, k, rle_trans(rneg(d), d.abs(), radd(r, t), rneg_le_abs(d), h), small, le_of_same_of_le(radd(r, inv_succ(k)), radd(rneg(rneg(r)), inv_succ(k)), rneg(d), radd_respects(r, rneg(rneg(r)), inv_succ(k), inv_succ(k), same_sym(rneg(rneg(r)), r, rneg_neg(r)), same_refl(inv_succ(k))), neg_gap(d, rneg(r), inv_succ(k), p)))
 }
 
-theorem reject_lower(x, y: CReal, r: Rat, h: Near(x, y, r), w: Gap(delta(x, y), fixed(rneg(r)))): Empty {
+theorem reject_lower(x, y: CReal, r: Rat, h: Near(x, y, r), w: CReal::Gap(delta(x, y), fixed(rneg(r)))): Empty {
     let i := tail_index(w.k, w.start);
     lower_conflict(delta(x, y, i), r, errsum(Succ(i), Succ(i)), w.k, h(Succ(i), Succ(i)), tail_small(w.k, w.start), w.persists(i, le_add_l(w.start, finer(finer(w.k)))))
 }
 
-theorem reject_upper(x, y: CReal, r: Rat, h: Near(x, y, r), w: Gap(fixed(r), delta(x, y))): Empty {
+theorem reject_upper(x, y: CReal, r: Rat, h: Near(x, y, r), w: CReal::Gap(fixed(r), delta(x, y))): Empty {
     let i := tail_index(w.k, w.start);
     let d := delta(x, y, i);
     let t := errsum(Succ(i), Succ(i));
@@ -278,8 +278,8 @@ theorem sub_to_sum(a, b, e: Rat, h: rLe(rsub(a, b), e)): rLe(a, radd(b, e)) {
     le_of_same_of_le(a, radd(rsub(a, b), b), radd(b, e), same_sym(radd(rsub(a, b), b), a, rsub_add_cancel(a, b)), le_of_le_of_same(radd(rsub(a, b), b), radd(e, b), radd(b, e), radd_le_mono_r(rsub(a, b), e, b, h), radd_comm(e, b)))
 }
 
-theorem upper_from_order(x, y: CReal, h: real_le(x.at, y.at), w: Gap(fixed(rzero()), delta(x, y))): Empty {
-    h(Gap::mk(w.k, Succ(w.start), λ(j: ℕ, p: Succ(w.start) <= j) => le_of_le_of_same(radd(y.at(j), inv_succ(w.k)), radd(y.at(j), rsub(x.at(j), y.at(j))), x.at(j), radd_le_mono_l(inv_succ(w.k), rsub(x.at(j), y.at(j)), y.at(j), le_of_same_of_le(inv_succ(w.k), radd(rzero(), inv_succ(w.k)), rsub(x.at(j), y.at(j)), same_sym(radd(rzero(), inv_succ(w.k)), inv_succ(w.k), rzero_add(inv_succ(w.k))), J(λ(i: ℕ, e: Succ(j.pred()) = i) => rLe(radd(rzero(), inv_succ(w.k)), rsub(x.at(i), y.at(i))), w.persists(j.pred(), pred_mono(Succ(w.start), j, p)), pred_recover(j, le_trans(1, Succ(w.start), j, nat_lift_le(0, w.start, nonneg(w.start)), p))))), add_sub_self(y.at(j), x.at(j)))))
+theorem upper_from_order(x, y: CReal, h: real_le(x.at, y.at), w: CReal::Gap(fixed(rzero()), delta(x, y))): Empty {
+    h(CReal::Gap::mk(w.k, Succ(w.start), λ(j: ℕ, p: Succ(w.start) <= j) => le_of_le_of_same(radd(y.at(j), inv_succ(w.k)), radd(y.at(j), rsub(x.at(j), y.at(j))), x.at(j), radd_le_mono_l(inv_succ(w.k), rsub(x.at(j), y.at(j)), y.at(j), le_of_same_of_le(inv_succ(w.k), radd(rzero(), inv_succ(w.k)), rsub(x.at(j), y.at(j)), same_sym(radd(rzero(), inv_succ(w.k)), inv_succ(w.k), rzero_add(inv_succ(w.k))), J(λ(i: ℕ, e: Succ(j.pred()) = i) => rLe(radd(rzero(), inv_succ(w.k)), rsub(x.at(i), y.at(i))), w.persists(j.pred(), pred_mono(Succ(w.start), j, p)), pred_recover(j, le_trans(1, Succ(w.start), j, nat_lift_le(0, w.start, nonneg(w.start)), p))))), add_sub_self(y.at(j), x.at(j)))))
 }
 
 theorem order_sample(x, y: CReal, h: real_le(x.at, y.at), m, n: ℕ): rLe(x.at(m), radd(y.at(n), errsum(m, n))) {
@@ -292,7 +292,7 @@ struct RealSame(x, y: CReal) {
     right: real_le(y.at, x.at),
 }
 
-theorem order_of_zero(x, y: CReal, h: Near(x, y, rzero()), w: Gap(y.at, x.at)): Empty {
+theorem order_of_zero(x, y: CReal, h: Near(x, y, rzero()), w: CReal::Gap(y.at, x.at)): Empty {
     let j := tail_index(w.k, w.start);
     let e := errsum(j, j);
     let p := le_of_le_of_same(rsub(x.at(j), y.at(j)).abs(), radd(rzero(), e), e, h(j, j), rzero_add(e));

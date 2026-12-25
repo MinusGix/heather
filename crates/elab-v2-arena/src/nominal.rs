@@ -3316,7 +3316,7 @@ impl Elab<'_, '_> {
                 self.defer(dom)?
             } else if let Some(default) = default {
                 let default = self.a.import(self.module, default, ls, d)?;
-                self.a.apply(default, &values)?
+                self.a.default_after(default, &values)?
             } else {
                 return Err(tactics::err(format!("missing required field `{field}`")));
             };

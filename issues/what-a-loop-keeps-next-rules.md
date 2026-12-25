@@ -10,15 +10,17 @@ updated: 2026-12-25
 
 Heather finds `x <= b` and `x < b` for a variable `x` of a loop and something that stays the same ([[what-a-loop-keeps-is-found]]). Read on 2026-12-25: all loops in `lib/native/text.hthr` and `lib/std/text/`, and those of Kruskal's algorithm. What is still tested or asked for only because of a proof has three shapes.
 
-**1. A bound that is only reached by moving.** `find_line` and `answer` in `lib/std/text/regex/search.hthr` test `i <= n` after the loop.
+**1. A bound that is only reached by moving.** Built on 2026-12-25. `find_line` in `lib/std/text/regex/search.hthr` tests `i <= n` after the loop.
 
 ```heather
-let mut i = from;
+let mut i := from;
 while i < n && xs[i] != 10 { i := i + 1; }
-if from < i { xs[i - 1] } else { 0 }          // refused: "counterexample to (i - 1).toNat() < xs.len()"
+if from < i { xs[i - 1] } else { 0 }
 ```
 
-`i <= n` isn't true at the start, since `from` can be larger. What each round keeps is `i <= max(from, n)`. With the start in it, such a claim is always true at the start, so nothing has to be asked of the function. The rule would be: where `x <= b` fails at the start, guess `x <= max(start, b)`, and `min(start, b) <= x` for the other direction.
+`i <= n` isn't true at the start, since `from` can be larger. Each round keeps `i <= max(from, n)`, which is always true at the start. This checks now.
+
+**`find_line` still has its test.** Without it the function checks, and so does all of `search.hthr` if `answer` gets `kept: i.toNat() <= max(from.toNat(), n.toNat())` in place of the test, 14 lines changed. But `bench/search/parts.hthr` has two theorems about the loop from any state `(row, i)`, and they would need the claim as a hypothesis. The session that works on the search decides, since it measures with that loop. Checking `find_line` takes 2.4 seconds then, and 0.2 now, more than half of it for the ordinary tries before the search ([[omega-reads-the-proofs-in-a-term]]).
 
 **2. A count against the number of the round.** `count < m` in Kruskal's algorithm (twice).
 
@@ -37,4 +39,4 @@ Two tests in the same file aren't needed today: `if both: 0 < rest.len() && 0 < 
 
 ## Done when
 
-`find_line` has no `i <= n` and `kruskal` no `count < m`, with the machine code as good as now.
+`kruskal` has no `count < m`, with the machine code as good as now, and somebody has decided about `i <= n` in `find_line`.

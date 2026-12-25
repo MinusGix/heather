@@ -171,8 +171,8 @@ theorem sort_time: sort::native.time_le(operations, λ xs n _ => 17 * n.toNat() 
 | [`twice`](../../lib/std/cost/native/calling.hthr), which calls `mix` two times | `9` | 12 lines, with the theorem about `mix` |
 | [`fibonacci`](../../lib/std/cost/native/calling.hthr), which calls itself | `10 * fib(n + 1) - 6` | a recurrence |
 
-**What is inferred by counting** (`time_counted`): a `while` or `for` that goes up to anything that is known at the start or below something that is: `n`, `len(xs)`, `n / 2`, `n * m`, `100`, or the counter of the loop around it. It may go in steps, and different ones: with 1 or 2 in a round there are at most `n` rounds, and with 64 at most `n / 64`. Or it goes down. The test may have `&&` and `||` in it, and be computed before.
-**What is inferred by [paying](#loops-that-share-a-way)** (`time_paid`): loops where an inner one goes on from where the outer one is, loops with two counters of which one moves, and steps whose length only the run knows.
+**What is inferred by counting:** a `while` or `for` that goes up to anything that is known at the start or below something that is: `n`, `len(xs)`, `n / 2`, `n * m`, `100`, or the counter of the loop around it. It may go in steps, and different ones: with 1 or 2 in a round there are at most `n` rounds, and with 64 at most `n / 64`. Or it goes down. The test may have `&&` and `||` in it, and be computed before.
+**What is inferred by [paying](#loops-that-share-a-way):** loops where an inner one goes on from where the outer one is, loops with two counters of which one moves, and steps whose length only the run knows.
 **What isn't:** loops that halve what is left, and loops around a call.
 
 **A wrong number is told the right one:** "the bound that the code gives is `4 * #0 + 2`, where `#0` is the first argument".
@@ -272,7 +272,7 @@ theorem find_byte_time: find_byte::native.time_le(operations, λ xs n c fits => 
 
 At the end, the variable of the loop is what comes back. So the bound may speak of it, in place of `n`. That a run gives back what `find_byte` says is what `Native(find_byte)` is about, so the bound is a function of the arguments as always.
 
-**When which?** Counting multiplies: rounds times rounds, as in `9 * n * n`. Paying only adds up, and finds no products. Both take one line, so one tries the first and then the second.
+**One name for both.** Counting multiplies: rounds times rounds, as in `9 * n * n`. Paying only adds up, and finds no products. `time_counted` tries the first and then the second, so nobody has to know which one it is.
 
 ## Several cost models
 

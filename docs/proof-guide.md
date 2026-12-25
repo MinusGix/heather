@@ -231,7 +231,7 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 - With `hf: Deriv(d, f, p)`, `hf.add(hg)` is `Deriv::add(hf, hg)`, also when `Deriv` only stands
   for a `∀` or an `∧`. The value before the dot fills the first parameter that is about `Deriv`.
   Leave `()` out when there is nothing in it: `hf.neg`.
-- A function that is called has its `()`, `xs.len()`, and a proof or a field has none. `heather check` warns where it is
+- A function that is called has its `()`, `xs.len()`, and a proof or a field has none. `heather check` refuses it where it is
   otherwise: "`len` is a function: write `xs.len()`". `fn origin → Point` has no `()` in its declaration, so `origin` is
   how to use it.
 - `∀ i < n, P(i)` is `∀ i: ℕ, i < n → P(i)`, and `∃ i < n, P(i)` is `∃ i: ℕ, i < n ∧ P(i)`, or `∃ i: ℕ, ∃ inside: i < n, P(i)` if `P(i)` uses the proof: the same terms, so a proof is `λ i inside => …` or `⟨i, inside, h⟩`. `<=` and
@@ -431,7 +431,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   and with what the tests in the loop compare, and keeps the claims that the program needs. A `?goal` in the loop shows them. `omega` knows them
   after the loop, and in `?round` and `?end` of a proof. A message says `It would follow if each round of the loop kept …` if a round breaks one.
   What your theorem needs, say in its own claim: the program could stop needing it. Only `<=` and `<` between a variable and something that stays the same
-  is found. For the length of a list that you write to, use `Buffer(A, n)`.
+  is found, also `i <= max(from, n)` for a loop that starts at any `from`. For the length of a list that you write to, use `Buffer(A, n)`.
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.

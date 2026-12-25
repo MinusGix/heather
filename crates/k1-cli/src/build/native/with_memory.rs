@@ -66,8 +66,8 @@ pub(super) fn make(questions: &Questions, client: &Client<'_>, main: &Export<'_>
     questions.compile(client, exports, code, all)?;
 
     let whole = format!("{rules}\n{}    // The program: all its routines, and what Linux lends it.
-    fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled) }}\n\n", routines(code), rules = questions.rules);
-    let mut trial = ask(client, "compile the program", &questions.question(&format!("{whole}    fn outcome → Nat {{ whole.outcome }}\n")))?;
+    fn whole → Native::Standalone {{ there.program(Native::routines(all), all.compiled()) }}\n\n", routines(code), rules = questions.rules);
+    let mut trial = ask(client, "compile the program", &questions.question(&format!("{whole}    fn outcome → Nat {{ whole.outcome() }}\n")))?;
     let last = trial.len() - 1;
     let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
         [1, file @ ..] if !file.is_empty() => file.to_vec(),
@@ -142,7 +142,7 @@ fn definitions(steps: &Steps, shape: &Shape, code: &Code, start: u64) -> String 
     fn olds → List<Native::Part> {{ [{}] }}
 
     // Which of them need the memory. That is only a proposal, and the step says whether it is good.
-    fn plans → {HERE}::Plans() {{ {HERE}::plans_of(olds) }}
+    fn plans → {HERE}::Plans {{ {HERE}::plans_of(olds) }}
 
     // These are what the step makes of those that do.
 {news}    // Where the program starts: the new `main` gets the memory, and all else that Linux lends.
@@ -171,9 +171,9 @@ fn proof(head: &str, whole: &str, main: &Compiled<'_>, shape: &Shape, code: &Cod
     // With only an output, the promise is one in the words of the source.
     let (says, kept) = if shape.lent[..] == [Lent::Output, Lent::Errors] {
         (format!("AllOrOutOfMemory({HERE}::told(source(words, o)), {HERE}::told_on(r), ∃ n: u64, Linux_refused({HERE}::memory_of(o), n))"),
-            format!("whole.keeps_less({HERE}::keeps_on_linux(all.compiled, tests, source, source_does), λ words o r kept => {HERE}::all_or_refused(source(words, o), {HERE}::memory_of(o), r, kept))"))
+            format!("whole.keeps_less({HERE}::keeps_on_linux(all.compiled(), tests, source, source_does), λ words o r kept => {HERE}::all_or_refused(source(words, o), {HERE}::memory_of(o), r, kept))"))
     } else {
-        (format!("{HERE}::Ends_on(there.ks, there.at_, {HERE}::memory_of(o), Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled, tests, source, source_does)"))
+        (format!("{HERE}::Ends_on(there.ks, there.at_, {HERE}::memory_of(o), Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
     };
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
@@ -181,9 +181,9 @@ fn proof(head: &str, whole: &str, main: &Compiled<'_>, shape: &Shape, code: &Cod
 namespace Proof {{
 {whole}    // # What the source says
     // It is a program too, for which there is always memory.
-    fn old → Native::Standalone {{ there.old(olds, all.compiled) }}
+    fn old → Native::Standalone {{ there.old(olds, all.compiled()) }}
 
-    fn program → Native::Program() {{ Native::program_of(olds) }}
+    fn program → Native::Program {{ Native::program_of(olds) }}
 
 {links}{source}
     // # What the program does
@@ -194,15 +194,15 @@ namespace Proof {{
 
     // **It does what the source says, or Linux gave no more memory.** Then it stopped early: what it had written is a beginning of that,
     // and after it come `out of memory` and the status 71. `r` is the status, the memory and the things of the program at its end.
-    fn promise → whole.Promise {{ λ words o r => {says} }}
+    fn promise → whole.Promise() {{ λ words o r => {says} }}
 
     theorem keeps: whole.Keeps(promise) {{ {kept} }}
 
     // The compiler makes this code.
-{each}    // `whole.code` is `all.compiled`. Said by itself, nothing begins to work out what the tests give.
-    theorem tested(ok: whole.code.ok = true): all.compiled.ok = true {{ ok }}
+{each}    // `whole.code` is `all.compiled()`. Said by itself, nothing begins to work out what the tests give.
+    theorem tested(ok: whole.code.ok = true): all.compiled().ok = true {{ ok }}
 
-    theorem right: whole.Right {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
+    theorem right: whole.Right() {{ λ ok => Native::pieces_compile(rules, all, {made}, tested(ok)) }}
 
     fn file → List<u8> {{ {} }}
 

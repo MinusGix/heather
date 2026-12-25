@@ -1,6 +1,6 @@
 ---
 title: Fast code in proofs about the processor
-reviewed: 2026-12-24
+reviewed: 2026-12-25
 ---
 ## Done when
 The compiler can use any instruction that makes ordinary code fast, and a proof about it is as easy as one about ADD.
@@ -15,6 +15,15 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 - **Every function on one word compiles for lanes.** What SSE2 has no instruction for is a short list of steps, a recipe, or goes one lane at a time. `lib/native/examples/lanes.hthr` has 33 functions that a test compares with C.
 - **Six programs from source use the vector registers,** and each has its proof. `checksum`, `sum_in_lanes` and `dot_in_lanes` are one line with the library's loop, and so is each proof. `find_in_lanes` looks for a byte, 64 in a round, and `xor_into` writes. In the first cache they take 0.17, 0.42, 0.76, 0.06 and 0.07 cycles for an item, where the plain loop from gcc `-O2` takes 1.40, 1.44, 1.54, 0.99 and 1.60. They are about as fast as rustc's, and take 0.9 to 1.5 times as long as gcc's `-O3` with AVX2.
 - `find_word` gives the first place of a word in a text, with proof. It takes 0.16 cycles a byte where `memmem` of the C library takes 0.41.
+- **A pattern is searched by two of its letters, and the table runs only around the places where both stand.** `Pattern::of("\\btheorem\\b").utf8().search(…)` is a search like the one for a word, with the theorem that it copies the lines with a match and no others. Whole programs from Heather, proved from the system calls to the bytes, on 78 MB of source text, one thread, output to a file in memory, medians of 25 runs in turns on 8253a9e96, with the lines of `rg` 16.0.0 (`-j1 -a --no-unicode`):
+
+  | Pattern | ours | `rg` |
+  |---|---|---|
+  | `\btheorem\b` | 42 ms | 35 ms |
+  | `[0-9]+\.[0-9]+` | 31 ms | 59 ms |
+  | `[A-Z][0-9][A-Z]` | 29 ms | 160 ms |
+
+  `rg` builds its tables when it starts, and ours are built by the compiler. [The page about searching](../docs/library/text-search-design.md) says how it works.
 - With `claude/style-d71c8c` 4710abf4 merged in (fefd7de9): all of `lib/` checks without axioms (1,669 files), and so do the three sketch folders in `examples/`.
 - With `claude/next` c350ae33 merged in: `lib/std`, `lib/x86` and `lib/native` check without axioms (1,558 files), and the static checks and the tests of the reader, the object files, the race, the documents and the elaborator pass. In the race 28 of 28 programs compile and give C's answers. Of its 38 forms, 35 have the same bytes as with that `claude/next`, each side built by its own compiler. `sum_in_lanes` is new, and `kruskal` on lists and `add_big` are refused by both with the same text. The elaborator changed in `crates/elab-v2-arena/src/lib.rs`, `solve.rs`, `tactics/read.rs` and `tactics/read/`.
 - The full test passed on 24 December at 65ce59ed, with `master` 6d0eed69 merged in: 1,204 passed, 0 failed, 17 ignored, 120 of 120 test programs. That commit has the second row of registers with ten instructions, values of 128 bits in the word code, plans that put them in the vector registers, and `Lanes<A, n>` under its new name. Of the 30 forms in the race, 29 have the same bytes as with that `master`, and `add_big` is refused by both with the same text.
@@ -22,7 +31,7 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 ## Remaining
 - No locked forms, AVX-512, x87, FS or GS. [[x86-view-more-instructions]] has the list.
 - Lanes that don't fill whole registers are refused, and a lane whose place isn't known ([[lanes-that-are-refused]]). [The five steps](../docs/native/vectors-in-the-source.md#which-files-change) are done. After them come [the equations in the reader](../docs/native/vectors-in-the-source.md#recommendation), so that a plain loop gets vectors. The library has them (`lib/std/data/lanes/word.hthr`).
-- Patterns that run: [the design](../docs/library/text-search-design.md) with questions 164 and 165. Next is a table of bytes for any `Dfa`, which depends on neither. [[grep-in-heather]] has the steps.
+- Patterns that run ([the design](../docs/library/text-search-design.md), [[grep-in-heather]] has the steps). Next: a line in which the two letters stand often, but which has no match, still costs time with the square of its length. Then the table alone for patterns whose letters are common, several words at once, Unicode for `\w`, and a pattern that is an argument of the program.
 - A proof can't change how floating point rounds, or say which floating-point flags were raised.
 - If a proof compares two long vector values in the wrong form, the kernel computes them bit by bit and runs out of steps ([[k1-projection-against-a-slice]]). Stating the fact for any function avoids it.
 

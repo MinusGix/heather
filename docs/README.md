@@ -63,7 +63,7 @@ Proofs, library and tests:
 - [Proofs that follow the program](tactics/proofs-that-follow-the-program-design.md): facts that are carried through loops, compared in four ways on `cat`, `checksum`, binary search and union-find. And how Heather finds what a loop keeps.
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
 - [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`. [Counting in a function that calls itself](library/counting-design.md) compares four ways to do that without writing the program twice.
-- [`Index(xs)`](library/index-design.md): a place in a list, a matrix or a map as a value, and what happens to it when the list changes. A trial, with a question for Minus.
+- [`Index(xs)`](library/index-design.md): a place in a list as a value, what happens to it when the list changes, and where it helps.
 - [Matrices](library/matrices-design.md): the function for proofs and the rows for programs, sizes in the type, and what the language lacks for them.
 - [Searching text for a pattern](library/text-search-design.md): what `^`, `$` and `\b` mean, a table of bytes for any automaton, and a search with vector registers, with one theorem for all of them.
 - [The parser of Heather in Heather](library/parser-in-heather-plan.md): a plan in three passes, one theorem for the tree, and how it lies in memory. The lexer is there.
