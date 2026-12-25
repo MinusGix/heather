@@ -8,6 +8,7 @@ mod help;
 mod library;
 mod lsp;
 mod new;
+mod owned;
 mod processor;
 mod project;
 mod replay;
@@ -153,6 +154,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             let args = Args::parse(rest, CHECK.0, CHECK.1).map_err(usage)?;
             check::run(&args, args.get("--wire-out"))
         }
+        "owned" => owned::run(&Args::parse(rest, &["--library"], &["--cache"]).map_err(usage)?),
         "lsp" => {
             let args = Args::parse(rest, &["--worker", "--supervised"], &["--memory-gib", "--timeout-secs", "--cache"]).map_err(usage)?;
             lsp::run(&args)

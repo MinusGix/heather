@@ -213,6 +213,21 @@ rests on one. Those proofs are not independently checked.",
         text: "heather parse <file.hthr>",
     },
     Page {
+        name: "owned",
+        summary: "A trial: which functions use a value after somebody else got its memory",
+        text: "heather owned <file|dir>... --cache <dir> [--library]
+
+This is no rule of the language, and nothing depends on it. If a value is
+changed or given away under one name, it reports each use under another name
+after that. Then the machine needs a second block, or a copy.
+
+  --cache <dir>  Where checked modules are kept
+  --library      Also show what it finds in the functions behind these files,
+                 and what each of them does with its arguments
+
+See docs/language/ownership-in-the-source.md.",
+    },
+    Page {
         name: "gc",
         summary: "Remove unused registry files from a cache",
         text: "heather gc <cache-dir> [--dry-run]
