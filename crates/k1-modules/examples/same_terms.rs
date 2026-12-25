@@ -18,7 +18,11 @@ struct Terms {
     /// The two modules that are compared. One can be a copy with another name.
     own: [String; 2],
     names: HashMap<(String, String), u32>,
-    reduced: HashMap<(usize, Expr), Expr>,
+    /// Each term that was made, once. So equal ones are the same allocation, and comparing two is quick. Without this,
+    /// two that share many parts are compared again for each way to such a part.
+    made: HashSet<Expr>,
+    /// By the allocation of the old term, which lives as long as its build.
+    reduced: HashMap<(usize, *const Node), Expr>,
     put: HashMap<(Expr, Expr, u32), Expr>,
     shifted: HashMap<(Expr, u32, u32), Expr>,
 }
@@ -27,9 +31,16 @@ type Error = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, heather_k1::Error>;
 
 impl Terms {
+    fn once(&mut self, e: Expr) -> Expr {
+        if let Some(x) = self.made.get(&e) { return x.clone() }
+        self.made.insert(e.clone());
+        e
+    }
+
     /// The term with every λ applied, and one number for each name.
     fn reduce(&mut self, of: usize, slots: &dyn Fn(u32) -> (String, String), e: &Expr) -> Result<Expr> {
-        if let Some(x) = self.reduced.get(&(of, e.clone())) { return Ok(x.clone()) }
+        let key = (of, &**e as *const Node);
+        if let Some(x) = self.reduced.get(&key) { return Ok(x.clone()) }
         let node = e.map(self, |t, x, _| t.reduce(of, slots, x), |_, l| Ok(l.clone()))?;
         let result = match node {
             Node::Const(id, ls) => {
@@ -42,21 +53,23 @@ impl Terms {
             Node::App(f, x) => self.apply(f, x)?,
             other => other.expr(),
         };
-        self.reduced.insert((of, e.clone()), result.clone());
+        let result = self.once(result);
+        self.reduced.insert(key, result.clone());
         Ok(result)
     }
 
     fn apply(&mut self, f: Expr, x: Expr) -> Result<Expr> {
         if let Node::Lam(_, body) = &*f { return self.instantiate(&body.clone(), &x, 0) }
-        Ok(Node::App(f, x).expr())
+        Ok(self.once(Node::App(f, x).expr()))
     }
 
     fn shift(&mut self, e: &Expr, by: u32, under: u32) -> Result<Expr> {
         if by == 0 || e.loose_bvars() <= under as u64 { return Ok(e.clone()) }
-        if let Node::Var(i) = **e { return Ok(Node::Var(i + by).expr()) }
+        if let Node::Var(i) = **e { return Ok(self.once(Node::Var(i + by).expr())) }
         let key = (e.clone(), by, under);
         if let Some(x) = self.shifted.get(&key) { return Ok(x.clone()) }
         let result = e.map(self, |t, x, d| t.shift(x, by, under + d), |_, l| Ok(l.clone()))?.expr();
+        let result = self.once(result);
         self.shifted.insert(key, result.clone());
         Ok(result)
     }
@@ -64,13 +77,14 @@ impl Terms {
     /// `e` with `x` for the variable `at`, where a λ that is applied by that is reduced too.
     fn instantiate(&mut self, e: &Expr, x: &Expr, at: u32) -> Result<Expr> {
         if e.loose_bvars() <= at as u64 { return Ok(e.clone()) }
-        if let Node::Var(i) = **e { return if i == at { self.shift(x, at, 0) } else { Ok(Node::Var(i - 1).expr()) } }
+        if let Node::Var(i) = **e { return if i == at { self.shift(x, at, 0) } else { Ok(self.once(Node::Var(i - 1).expr())) } }
         let key = (e.clone(), x.clone(), at);
         if let Some(y) = self.put.get(&key) { return Ok(y.clone()) }
         let result = match e.map(self, |t, y, d| t.instantiate(y, x, at + d), |_, l| Ok(l.clone()))? {
             Node::App(f, y) => self.apply(f, y)?,
             other => other.expr(),
         };
+        let result = self.once(result);
         self.put.insert(key, result.clone());
         Ok(result)
     }
