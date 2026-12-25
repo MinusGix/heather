@@ -796,9 +796,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     /// The words and buffers in a struct of structs. `None` if it has a part of another kind,
-    /// such as the functions of an instance.
+    /// such as the functions of an instance, or a block of memory.
     fn known_parts(&mut self, ty: Local, x: Local) -> Result<Option<Vec<(Local, Ty)>>> {
-        if let Some(t) = self.machine(ty)? { return Ok((!t.has_lanes()).then(|| vec![(x, t)])) }
+        if let Some(t) = self.machine(ty)? { return Ok(matches!(t, Ty::Bit | Ty::Word(_) | Ty::Buffer(_)).then(|| vec![(x, t)])) }
         if self.kept(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(None) }
         let ty = self.t.whnf(ty)?;
         if matches!(self.t.el.a.get(ty), N::Pi(..)) && self.speaks(ty, false)?.is_some() { return Ok(None) }
