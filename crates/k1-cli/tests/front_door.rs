@@ -30,7 +30,7 @@ struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
-        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "examples/loops-sketch", "examples/world", "examples/mathematics", "book/src/examples", "web/worlds"] {
+        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/index-sketch", "examples/tactics-sketch", "examples/loops-sketch", "examples/world", "examples/mathematics", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
@@ -87,9 +87,10 @@ fn commands(text: &str) -> Vec<(String, String)> {
     found
 }
 
-// Times differ between runs and the cache line depends on earlier commands.
+// Times differ between runs. The cache line depends on earlier commands, and the
+// note about the compiler on whether another test has checked it.
 fn stable(output: &str) -> String {
-    let lines = output.lines().filter(|l| !l.starts_with("cache: "));
+    let lines = output.lines().filter(|l| !l.starts_with("cache: ") && !l.starts_with("Checking the compiler, "));
     lines.map(|l| match l.rfind(" (") {
         Some(i) if l.ends_with(" ms)") => format!("{}\n", &l[..i]),
         _ => format!("{l}\n"),
@@ -139,7 +140,7 @@ fn working_examples_check() {
         assert!(ok || output.starts_with(&format!("{file}:")), "{output}");
     }
     // These import each other, so imports start in their own folder. Every file is checked, also in folders below.
-    for folder in ["examples/tactics-sketch", "examples/loops-sketch", "examples/compiler-sketch"] {
+    for folder in ["examples/tactics-sketch", "examples/loops-sketch", "examples/index-sketch", "examples/compiler-sketch"] {
         let (ok, output) = checkout.run(&format!("target/release/heather check --cache target/k1-cache --deny-axioms {folder}"));
         assert!(ok, "{output}");
     }

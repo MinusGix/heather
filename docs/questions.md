@@ -54,6 +54,23 @@ Lean has this as `example`, also without a name.
 - (b) `test theorem name: …`, a theorem that isn't exported.
 - (c) A folder of its own for them, as was planned for the old toolchain. Then they no longer stand beside what they explain.
 
+#### 252. Does `Index(xs)` go into the library, and is `ys[i]` refused for another list?
+
+`Index(xs)` is a number that is known to be inside `xs`. `find` can give one, and `xs[i]` then needs no test. [The trial](library/index-design.md) has three programs, and all of it checks. When the list changes, `i.follow()` is the same place in the new one:
+
+```heather
+let now := xs.insert(xs.first_gap(), 0);
+now[i]                                      // still inside, but another item. Checks today
+let j: Index(now) := i.follow();
+now[j]                                      // the same item as xs[i]
+```
+
+- (a) Into the library, for lists first, and `now[i]` is refused. That needs one line in the elaborator. *Recommended:* without it the type promises more than it keeps.
+- (b) Into the library as it is.
+- (c) It stays a sketch.
+
+For maps, `Key(m)` would be a second name for the same type: a key that is in `m`. *Recommended.*
+
 #### 434. How is code laid out?
 
 `heather fmt` keeps every line break that an author made and never makes one, so one theorem has a line for each parameter, and the next is 190 characters long. [Eight rules to choose from](library/layout-design.md), each with code from a real file as it is and as it would be. All are built and wait for the choice, and for a moment in which `lib/` can be written again.

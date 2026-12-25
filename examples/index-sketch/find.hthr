@@ -1,0 +1,53 @@
+// The first program: find an item, and change it, also after the list has grown.
+import index;
+import std::std;
+import std::finite::compare;
+import std::tactic::ground;
+
+// The answer can be used at once. There is no test at `xs[i]`, and nobody has to say that `i` is inside.
+fn List::find<A: Compare>(xs: List<A>, x: A) → Option<Index(xs)> {
+    for i in len(xs) {
+        if xs[i] = x {
+            return Some(xs.place(i));
+        }
+    }
+    None
+}
+
+fn replace<A: Compare>(xs: List<A>, x, y: A) → List<A> {
+    match xs.find(x) {
+        Some(i) => xs.set(i, y),
+        None => xs
+    }
+}
+
+theorem replaces: replace([4, 7, 9], 7, 1) = [4, 1, 9] { Refl() }
+
+// The list grows between the search and the change. `i` is a place in `xs`, and `set` wants one in the new list.
+fn grow_and_replace<A: Compare>(xs: List<A>, x, y, new: A) → List<A> {
+    match xs.find(x) {
+        Some(i) => {
+            let mut now := xs.push(new);
+            now := now.insert(now.first_gap(), new);
+            now.set(i.follow(), y)
+        },
+        None => xs
+    }
+}
+
+theorem grows_and_replaces: grow_and_replace([4, 7, 9], 7, 1, 0) = [0, 4, 1, 9, 0] { Refl() }
+
+// What is there after both, for every place of the old list.
+theorem there_now<A>(xs: List<A>, i, j: Index(xs), y, new: A): (xs.set(i, y)).push(new)[(j.follow(): Index((xs.set(i, y)).push(new)))] = if j.at = i.at { y } else { xs[j] } {
+    j.followed(ys := (xs.set(i, y)).push(new))
+}
+
+// # What still goes wrong
+// Nothing says `follow` here. The number is still inside, so this checks, and it reads the item before the one that `i` was for.
+// issues/an-index-reads-only-its-own-list.md has the repair.
+fn still_inside(xs: List<ℕ>, i: Index(xs)) → ℕ {
+    let now := xs.insert(xs.first_gap(), 0);
+    now[i]
+}
+
+theorem another_item: still_inside([4, 7, 9], [4, 7, 9].place(1)) = 4 { Refl() }
