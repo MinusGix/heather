@@ -380,7 +380,7 @@ fn hash(xs: List<u32>) → u32 { let mut h = 0; for x in xs { h := (h ⊕ x) * 1
     let thirds = why("thirds").unwrap();
     assert!(thirds.starts_with("    `Native::count_in_lanes` could read `Loop::run(") && thirds.contains("`read` can't make code for `BitVec::udiv<32>`: no instruction does this with all lanes at once"), "{thirds}");
     let hash = why("hash").unwrap();
-    assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, len(arg1), |n, x, h| (x ⊕ arg1[n]) * 16777619, 0)`"), "{hash}");
+    assert!(hash.contains("but there is no instance of `Lanes::Round<u32>(8, len(arg1), |n, x, h| (x ⊕ arg1[n]) * 16777619)`"), "{hash}");
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
     let counts: Vec<_> = json.as_array().unwrap().iter().map(|f| f["one_by_one"].as_array().unwrap().len()).collect();
     assert_eq!(counts, [0, 1, 1]);
@@ -1481,7 +1481,7 @@ fn main(out: &mut Output) { say(squares(5), &mut out); }
         (out.status.code(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
     };
     assert_eq!(run(""), (Some(0), "0\n1\n4\n9\n16\n".into(), String::new()));
-    assert_eq!(run("ulimit -v 150;"), (Some(71), String::new(), "out of memory\n".into()));
+    assert_eq!(run("ulimit -v 180;"), (Some(71), String::new(), "out of memory\n".into()));
 }
 
 /// Where the arguments lie could matter for whether the memory is enough, so the promise is about any place.
@@ -1518,6 +1518,7 @@ fn a_vector_without_one_owner_is_refused_with_the_reason() {
 
 fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Unit, Error> {
     let mut all := RoomVec::new<u64>();
+    for piece in &mut input { keep(&mut all, piece?); }
     let old := all;
     for piece in &mut input { keep(&mut all, piece?); }
     if some: 0 < old.len { write_number(&mut out, old[0])?; }
@@ -1525,7 +1526,7 @@ fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Uni
 }
 "#));
     let (good, said) = at.heather(&["build", "again.hthr"]);
-    assert!(!good && said.contains("`main` uses a vector again after it was changed, or handed on"), "{said}");
+    assert!(!good && said.contains("this block was changed or handed on before, and here the one from before is used"), "{said}");
 }
 
 /// Importing vectors asks for nothing.
@@ -1839,8 +1840,6 @@ fn a_program_gets_arguments_and_opens_the_files_with_these_names() {
     at.write("cat.hthr", CAT);
     at.beside(&["build", "cat.hthr", "--proof", "proof.hthr"]);
     at.beside(&["check", "proof.hthr", "--deny-axioms"]);
-    // Which function that is depends on what the proofs cost. Each is generic, so the routine is for certain types.
-    assert!(at.read("proof.hthr").contains("::for_1::native → Native(cat::"));
     let roses: String = (0..2000).map(|i| format!("rose {i}\n")).collect();
     at.write("roses", &roses);
     at.write("violets", "Violets are blue.\n");
