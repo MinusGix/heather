@@ -18,10 +18,14 @@ Every function on words, buffers, and structs and choices of them is read, with 
 - What stops reading in lib/std, by how often: `cargo run --release -p heather-k1-bench --example survey`, under `scripts/capped`. What is left there is nearly all for proofs.
 
 - With `import native::vectors;` a plain `for` loop does several places in a round, in the vector registers: totals, and buffers that are written place by place. [plain_loops.hthr](../lib/native/examples/plain_loops.hthr) has theorems about which ones, and `heather build --report` says why another one stays as it is.
+  A loop where no instruction does a step for all lanes stays plain, such as `total + x / 3`.
 - A hypothesis counts by itself: whatever is proved in scope and can be tested is known to the optimizer.
+- `Slots<u64, n>` is a block of memory: `Slots::new`, `s[i] := x` and `s.get(i, h)` are one operation each. What only reads a block comes before what changes it, wherever it is in the source. [own_blocks.hthr](../lib/native/examples/own_blocks.hthr) has theorems about how many blocks there are, and [own_vector.hthr](../lib/native/examples/own_vector.hthr) is a vector that grows.
 
 ## Remaining
 - Loops with lanes that count with a word, and those that add up wider words: [[native-plain-loops-in-lanes]].
+- `heather build` refuses a function with a block, since what it makes has no heap yet. The theorem for that is there: [one theorem for a whole program](../docs/native/push-to-memory.md).
+- An old block that is read with a proof from one arm only, after the block was changed. The reader refuses that, and the source has to read it first.
 - Tests with a product of two words, `i * width + j < n`: [[native-reader-product-of-two-words]]. That needs the upper half of a multiplication as an operation.
 - `heather build` stops at about 100 operations, because the kernel runs the compiler for its proof, and that takes a million steps for each.
 - [[native-reader-dependent-arms]] waits for a program that needs it.
