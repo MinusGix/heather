@@ -28,12 +28,12 @@ const REFUSED: &[(&str, &[&str])] = &[
     (SEARCH!("have low: m < hi := ?here;", "m"),
         &["unsolved hole `?here`\n", "\ngoal: (lo + hi) / 2 < hi\n", "\n  the loop keeps: lo <= hi ∧ hi <= xs.len()\n"]),
     // In a proof about the loop, only what the program needs, and nothing of how it's stored.
-    (concat!(SEARCH!("", "m"), "theorem t(xs: List<u32>, key: u32): search(xs, key) <= xs.len() {
+    (concat!(SEARCH!("", "m"), "theorem t(xs: List<u32>, key: u32): search(xs, key) <= 7 {
             rw(search);
             apply Loop::keeps(search::loop(xs, key), λ now => now.lo <= now.hi);
             ?round := λ now more so_far => { ?goal };
         }"),
-        &["\n  ?end: (x: (lo: Nat, hi: Nat)) -> ¬(x.lo < x.hi) -> x.lo <= x.hi -> x.lo <= xs.len()\n",
+        &["\n  ?end: (x: (lo: Nat, hi: Nat)) -> ¬(x.lo < x.hi) -> x.lo <= x.hi -> x.lo <= 7\n",
           "\n  now: (lo: Nat, hi: Nat), and the loop keeps now.hi <= xs.len()\n", "\n  more: now.lo < now.hi\n"]),
     // A start that doesn't have it.
     (concat!(SEARCH!("", "m"), "theorem t(xs: List<u32>, key: u32): Loop::run(search::loop(xs, key), (0, xs.len() + 1)) = (0, 0) { ?p }"),
