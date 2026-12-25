@@ -9,6 +9,10 @@
 //! doesn't keep then goes too, until nothing changes. In the end only those
 //! are left that a proof used, and what keeps them.
 //!
+//! If that isn't enough, there is a second round with bounds that have the start
+//! in them. `let mut i := from; while i < n { … }` keeps `i <= max(from, n)`,
+//! since `from` can be larger than `n`.
+//!
 //! The state of such a loop is the library's `Loop::KeptState`, the variables with a
 //! proof of the claims about them. So the claims go wherever the state goes:
 //! `now.lo` still is a variable of the loop, and `omega` knows what is kept.
@@ -17,6 +21,7 @@ use loops::{Head, State};
 
 const LOOP: &str = "std::core::loop";
 const LOGIC: &str = "std::core::logic";
+const NAT: &str = "std::num::nat";
 /// The type of such a state. After it come its constructor and its fields.
 const KEPT: &str = "Loop::KeptState";
 const MAKE: u32 = 1;
@@ -28,6 +33,8 @@ pub(super) const AGAIN: &str = "what a loop keeps isn't settled yet";
 const TRIES: usize = 24;
 /// How many comparisons one loop starts with.
 const GUESSES: usize = 120;
+/// How many claims are proved although nothing in the loop needs them.
+const FEW: usize = 4;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Bound {
@@ -35,6 +42,9 @@ enum Bound {
     Start,
     /// This expression, where the loop begins.
     Side(Index),
+    /// The same, or the start if that is farther: `max(from, n)`, or `min` for a
+    /// bound from below. That is always true at the start.
+    Farther(Index),
 }
 
 /// `x <= b`, `x < b`, `b <= x` or `b < x`.
@@ -48,6 +58,8 @@ type Claim = (s::StmtId, Guess);
 #[derive(Default)]
 pub(super) struct Found {
     on: bool,
+    /// Whether the bounds with the start in them are guessed too.
+    farther: bool,
     loops: Vec<(s::StmtId, Vec<Guess>)>,
     /// The same with those that nothing used, if these were left out.
     all: Option<Vec<(s::StmtId, Vec<Guess>)>>,
@@ -63,8 +75,9 @@ pub(super) struct Found {
     used: Vec<Claim>,
     needs: Vec<(Claim, Claim)>,
     lost: Vec<Claim>,
-    /// The first claim that a proof used and that a round doesn't keep, in words.
-    near: Option<String>,
+    /// A claim that a proof used and that a round doesn't keep, in words. One about
+    /// a bound says more than one about where the variable starts, which is `true` here.
+    near: Option<(bool, String)>,
     /// How many loops with guesses are around the place that is read.
     open: usize,
 }
@@ -105,43 +118,56 @@ impl Module {
         let unproved = |e: &Error| ["counterexample to ", "omega: unproved"].iter().any(|t| e.message.contains(t));
         if self.kept.borrow().on || original.resource || !unproved(&original) || !has_loop(ast, root)
             || self.library(LOOP, KEPT).is_none() { return Err(original) }
-        *self.kept.get_mut() = Found { on: true, searching: true, ..Found::default() };
         let mut result = Err(original);
         // The editor shows the last try, and nothing of what was only guessed.
         let (noted, span) = (self.info.get_mut().clone(), ast[root].span);
         let around: Vec<_> = noted.iter().filter(|i| i.span.start < span.start || span.end < i.span.end).cloned().collect();
-        let mut solved = false;
-        for _ in 0..TRIES {
-            self.info.get_mut().clone_from(&around);
-            let found = self.kept.get_mut();
-            (found.used, found.needs, found.lost, found.proved, found.open) = (vec![], vec![], vec![], vec![], 0);
-            let found = self.item(ast, root, accept, scratch)
-                .or_else(|e| if e.message == AGAIN { Err(e) } else { self.retry_tactics(ast, root, accept, scratch, e) });
-            match found {
-                Ok(()) => { (result, solved) = (Ok(()), true); break }
-                Err(e) if e.message == AGAIN => {}
-                Err(e) if e.wants_more() => { result = Err(e); break }
-                // A proof can fail without something that it didn't use.
-                Err(e) => {
-                    let found = self.kept.get_mut();
-                    if found.leave_out(false) { continue }
-                    let behind = found.open == 0 && found.loops.iter().any(|l| !l.1.is_empty());
-                    if behind && unproved(&e) && std::mem::take(&mut found.searching) {
-                        // Only what is proved can be in a message.
-                        found.settled = true;
-                        continue
-                    }
-                    let Some(all) = found.all.take() else {
-                        // The first error is solved if this is after the loop, or about something else.
-                        if behind || !unproved(&e) && !e.resource { (result, solved) = (Err(e), true); }
-                        break
-                    };
+        let mut shown = noted;
+        for farther in [false, true] {
+            let near = self.kept.get_mut().near.take();
+            *self.kept.get_mut() = Found { on: true, farther, searching: true, near, ..Found::default() };
+            let mut over = false;
+            for _ in 0..TRIES {
+                let found = self.kept.get_mut();
+                if !found.loops.is_empty() && found.loops.iter().all(|l| l.1.is_empty()) {
+                    // Without any claim it fails as it did.
+                    let Some(all) = found.all.take() else { break };
                     (found.loops, found.settled) = (all, true);
                 }
+                (found.used, found.needs, found.lost, found.proved, found.open) = (vec![], vec![], vec![], vec![], 0);
+                self.info.get_mut().clone_from(&around);
+                let found = self.item(ast, root, accept, scratch)
+                    .or_else(|e| if e.message == AGAIN { Err(e) } else { self.retry_tactics(ast, root, accept, scratch, e) });
+                match found {
+                    Ok(()) => { (result, over) = (Ok(()), true); shown.clone_from(self.info.get_mut()); break }
+                    Err(e) if e.message == AGAIN => {}
+                    Err(e) if e.wants_more() => { (result, over) = (Err(e), true); break }
+                    Err(e) => {
+                        let found = self.kept.get_mut();
+                        let behind = found.open == 0 && found.loops.iter().any(|l| !l.1.is_empty());
+                        let about = !unproved(&e) && !e.resource;
+                        if about && std::mem::take(&mut found.searching) {
+                            // Something else is wrong. Only what is proved can be shown there.
+                            found.leave_out(false);
+                            found.settled = true;
+                            continue
+                        }
+                        // The first error is solved if this one is after the loop, or about something else.
+                        if behind || about { result = Err(e); }
+                        if !behind && found.leave_out(false) { continue }
+                        // A proof can fail without something that it didn't use.
+                        let Some(all) = found.all.take() else {
+                            if about { shown.clone_from(self.info.get_mut()); over = true; }
+                            break
+                        };
+                        (found.loops, found.settled) = (all, true);
+                    }
+                }
             }
+            if over { break }
         }
-        if !solved { *self.info.get_mut() = noted; }
-        if let (Err(e), Some(claim)) = (&mut result, self.kept.get_mut().near.take()) && unproved(e) {
+        *self.info.get_mut() = shown;
+        if let (Err(e), Some((_, claim))) = (&mut result, self.kept.get_mut().near.take()) && unproved(e) {
             let more = format!("\nIt would follow if each round of the loop kept `{claim}`, which is true at the start");
             if let Some(shown) = &mut e.shown { *shown = format!("{shown}{more}").into() }
             e.message += &more;
@@ -158,6 +184,40 @@ impl Module {
 fn has_loop(ast: &s::Ast<'_>, root: s::DeclId) -> bool {
     let Item::Fn(_, _, body) = &ast[root].kind.item else { return false };
     condition::statements(ast, vec![*body]).into_iter().any(|id| condition::is_loop(ast, id))
+}
+
+/// `i`, if this is `i` or `i.toNat()`.
+fn alone(ast: &s::Ast<'_>, mut i: Index) -> Option<SymId> {
+    loop {
+        match &ast[i].kind {
+            X::Path(path) => return if let [name] = path.as_slice() { Some(name.kind) } else { None },
+            X::Group(x) => i = *x,
+            X::Call(f, args) if args.is_empty() => i = *f,
+            X::Project(x, f) if ast[f.kind] == "toNat" => i = *x,
+            _ => return None,
+        }
+    }
+}
+
+/// The variables that a test compares with something, and whether they are
+/// below it: `i` and `n` for `i < n`.
+fn meets(ast: &s::Ast<'_>, test: Index, out: &mut Vec<(SymId, Index, bool)>) {
+    let mut todo = vec![test];
+    while let Some(i) = todo.pop() {
+        match ast[i].kind {
+            X::Group(x) | X::Unary(_, x) => todo.push(x),
+            X::Binary(op @ (Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge | Binary::Ne), a, b) => {
+                let (up, down) = (matches!(op, Binary::Lt | Binary::Le | Binary::Ne), matches!(op, Binary::Gt | Binary::Ge | Binary::Ne));
+                for (x, other, up, down) in [(a, b, up, down), (b, a, down, up)] {
+                    let Some(name) = alone(ast, x) else { continue };
+                    if up { out.push((name, other, true)) }
+                    if down { out.push((name, other, false)) }
+                }
+            }
+            X::Binary(_, a, b) => todo.extend([b, a]),
+            _ => {}
+        }
+    }
 }
 
 /// What a test compares, and the names in that.
@@ -180,6 +240,9 @@ fn sides(ast: &s::Ast<'_>, test: Index, out: &mut Vec<Index>) {
 }
 
 impl Found {
+    /// Whether a claim that isn't kept is better than the one found for the message.
+    fn tells_more(&self, start: bool) -> bool { self.near.as_ref().is_none_or(|near| near.0 && !start) }
+
     fn guesses(&mut self, stmt: s::StmtId) -> Option<&mut Vec<Guess>> { self.loops.iter_mut().find(|l| l.0 == stmt).map(|l| &mut l.1) }
 
     /// Leave out what isn't kept, and after the whole declaration also what
@@ -226,8 +289,8 @@ impl Elab<'_, '_> {
         Err(e)
     }
 
-    /// The comparisons to begin with.
-    fn guesses(&self, stmt: s::StmtId, head: Head, body: Index, slots: usize) -> Vec<Guess> {
+    /// The comparisons to begin with, for the variables with these names.
+    fn guesses(&self, stmt: s::StmtId, head: Head, body: Index, names: &[Option<SymId>]) -> Vec<Guess> {
         let (mut tests, mut bounds) = (vec![], vec![]);
         match (head, &self.ast[stmt].kind) {
             (Head::While(cond, _), _) => tests.push(cond),
@@ -239,12 +302,18 @@ impl Elab<'_, '_> {
             if let X::If { cond, .. } = self.ast[i].kind { tests.push(cond) }
             condition::parts(self.ast, i, &mut todo, &mut stmts);
         }
-        for test in tests { sides(self.ast, test, &mut bounds) }
+        let mut met = vec![];
+        for test in tests {
+            sides(self.ast, test, &mut bounds);
+            if self.module.kept.borrow().farther { meets(self.ast, test, &mut met) }
+        }
         let mut out = vec![];
-        for var in 0..slots {
+        for (var, name) in names.iter().enumerate() {
             for bound in std::iter::once(Bound::Start).chain(bounds.iter().map(|&i| Bound::Side(i))) {
                 for (below, strict) in [(true, false), (true, true), (false, false), (false, true)] { out.push(Guess { var, bound, strict, below }) }
             }
+            // A variable that moves until it meets the bound of its test.
+            for &(own, i, below) in &met { if Some(own) == *name { out.push(Guess { var, bound: Bound::Farther(i), strict: false, below }) } }
         }
         out
     }
@@ -255,20 +324,29 @@ impl Elab<'_, '_> {
         let (x, ty) = self.read_slot(input[g.var])?;
         let (b, of) = match g.bound {
             Bound::Start => (self.read_slot(slots[g.var])?.0, ty),
-            Bound::Side(i) if self.only_numbers(i) => (self.check(i, ty, d)?, ty),
-            Bound::Side(i) => self.infer(i, d)?,
+            Bound::Side(i) | Bound::Farther(i) if self.only_numbers(i) => (self.check(i, ty, d)?, ty),
+            Bound::Side(i) | Bound::Farther(i) => self.infer(i, d)?,
         };
         self.resolve_known()?;
         let (b, of) = (self.a.zonk(b)?, self.a.zonk(of)?);
         ensure(!self.a.depends_on(b, (input.len() - 1 - g.var) as u32, 0)?, "this compares a variable with itself")?;
-        let mut sides = [(x, ty), (b, of)];
+        let farther = matches!(g.bound, Bound::Farther(_));
+        let start = if farther { let start = self.read_slot(slots[g.var])?.0; self.a.zonk(start)? } else { x };
+        let mut sides = [(x, ty), (b, of), (start, ty)];
         let (same, numbers) = (self.tried(|el| el.equate(ty, of))?.is_ok(), [self.is_nat(ty, d)?, self.is_nat(of, d)?]);
         ensure(same || numbers.contains(&true), "these are words of different widths")?;
-        for (s, number) in sides.iter_mut().zip(numbers) {
+        for (s, number) in sides.iter_mut().zip([numbers[0], numbers[1], numbers[0]]) {
             if number { continue }
             // Only what has a position is a number for `omega`.
             let n = self.operator_at("Position", "position", s.1, &[s.0], d)?.ok_or("this isn't a number")?;
-            if !same { *s = (n, E::NAT) }
+            if !same || farther { *s = (n, E::NAT) }
+        }
+        if farther {
+            ensure(g.below || !self.is_literal_zero(start) && !self.is_literal_zero(b), "this is always true")?;
+            for i in 0..input.len() { ensure(!self.a.depends_on(b, i as u32, 0)?, "this bound moves too")?; }
+            let id = self.module.library(NAT, if g.below { "max" } else { "min" }).ok_or("`max` isn't there")?;
+            let f = self.a.put(Global(id, 0))?;
+            sides[1] = (self.a.apply(f, &[sides[2].0, sides[1].0])?, E::NAT);
         }
         let carrier = if self.is_nat(sides[0].1, d)? { E::NAT } else { sides[0].1 };
         let [low, high] = if g.below { [sides[0].0, sides[1].0] } else { [sides[1].0, sides[0].0] };
@@ -303,7 +381,7 @@ impl Elab<'_, '_> {
     pub(super) fn keeping(&mut self, stmt: s::StmtId, head: Head, body: Index, slots: &[usize], plain: E, d: usize) -> Result<Option<(Keeping, E)>> {
         if !self.module.kept.borrow().on || slots.is_empty() { return Ok(None) }
         let guesses = self.module.kept.borrow_mut().guesses(stmt).cloned();
-        let guesses = guesses.unwrap_or_else(|| self.guesses(stmt, head, body, slots.len()));
+        let guesses = guesses.unwrap_or_else(|| self.guesses(stmt, head, body, &slots.iter().map(|&i| self.lets[i].0).collect::<Vec<_>>()));
         let (outer, lets, starts) = (self.ctx.len(), self.lets.len(), self.starts.len());
         let mut state = State { slots: vec![], ty: plain, kept: None };
         let mut values = vec![];
@@ -338,6 +416,8 @@ impl Elab<'_, '_> {
         let (mut start, mut missed) = (vec![], None);
         self.one_try = true;
         for (g, claim) in claims {
+            // `max(from, n)` is only of use if `i <= n` isn't true.
+            if let Bound::Farther(i) = g.bound && k.guesses.contains(&Guess { bound: Bound::Side(i), ..g }) { continue }
             // `x < b` isn't true if `x <= b` isn't.
             if g.strict && missed == Some(Guess { strict: false, ..g }) { continue }
             let goal = self.a.apply(claim, &values)?;
@@ -521,6 +601,9 @@ impl Elab<'_, '_> {
                 }
                 found.needs.retain(|(a, b)| b.0 != k.stmt || !open.iter().any(|&i| *a == (k.stmt, k.guesses[i])));
             }
+            // Then the others, if they are few. So what comes after the loop knows which are true.
+            let more: Vec<_> = left.iter().copied().filter(|&i| !done[i]).collect();
+            if open.is_empty() && more.len() <= FEW { open = more; }
             if open.is_empty() {
                 self.nearly_kept(k)?;
                 let proved = left.into_iter().filter(|&i| done[i]).map(|i| (k.stmt, k.guesses[i]));
@@ -555,21 +638,18 @@ impl Elab<'_, '_> {
         Ok((place, self.claims_for(k, &vars)?))
     }
 
-    /// Remember a claim that a proof used and that a round doesn't keep. That a
-    /// variable stays below the `0` where it starts is no help to anyone.
+    /// Remember a claim that a proof used and that a round doesn't keep.
     fn nearly_kept(&mut self, k: &Keeping) -> Result<()> {
-        if self.module.kept.borrow().near.is_some() { return Ok(()) }
         for i in 0..k.guesses.len() {
-            let of = (k.stmt, k.guesses[i]);
-            let found = self.module.kept.borrow();
-            if !found.lost.contains(&of) || !found.used.contains(&of) { continue }
-            drop(found);
+            let (of, start) = ((k.stmt, k.guesses[i]), k.guesses[i].bound == Bound::Start);
+            {
+                let found = self.module.kept.borrow();
+                if !found.lost.contains(&of) || !found.used.contains(&of) || !found.tells_more(start) { continue }
+            }
             let claim = self.claims_before(k)?.1[i];
-            // The two sides come last. Before them can be a type.
-            if of.1.bound == Bound::Start && self.a.head_args(claim).1.iter().rev().take(2).any(|&x| self.is_literal(x)) { continue }
+            if self.says_little(of.1, claim) { continue }
             let text = self.format_local(claim, self.ctx.len());
-            self.module.kept.borrow_mut().near = Some(text);
-            break
+            self.module.kept.borrow_mut().near = Some((start, text));
         }
         Ok(())
     }
@@ -643,7 +723,7 @@ impl Elab<'_, '_> {
     /// Prove a goal behind loops that kept something. The result of a loop is a
     /// large term, and all that is known of it is its claim. So `prove` sees a
     /// variable in its place, and the facts that mention it as they are about that.
-    pub(super) fn with_after(&mut self, goal: E, d: usize, prove: impl FnOnce(&mut Self, E) -> Result<E>) -> Result<Option<E>> {
+    pub(super) fn with_after(&mut self, goal: E, d: usize, mut prove: impl FnMut(&mut Self, E) -> Result<E>) -> Result<Option<E>> {
         let (outer, mut loops) = (self.ctx.len(), vec![]);
         for i in 0..self.after.len() {
             let mut same = self.after[i].ctx.len() <= outer;
@@ -687,7 +767,7 @@ impl Elab<'_, '_> {
             if let Some(name) = x.5 { self.starts.push((outer + i, name)) } else { self.results.push(outer + i) }
         }
         self.ctx.extend(types.into_iter().map(|ty| (None, ty)));
-        let mut proofs = vec![];
+        let (mut proofs, mut lost) = (vec![], vec![]);
         let result = (|| {
             for (i, (_, _, _, stmt, guesses, _)) in loops.into_iter().enumerate() {
                 let ty = self.ctx[outer + i].1;
@@ -695,11 +775,23 @@ impl Elab<'_, '_> {
                 let ty = self.a.shift(ty, by)?;
                 let state = self.a.kept_state_type(self.module, ty).ok_or("expected the state of a loop")?;
                 let x = self.a.put(Var(by - 1))?;
-                let (proof, claim) = self.kept_fact(x, state)?;
-                self.kept_at.push(Known { at: self.ctx.len(), stmt, guesses });
-                let claim = self.a.shift(claim, proofs.len() as u32)?;
-                self.ctx.push((None, claim));
-                proofs.push(proof);
+                let mut whole = self.kept_fact(x, state)?;
+                for (i, &guess) in guesses.iter().enumerate() {
+                    let mut one = whole;
+                    if i + 1 < guesses.len() {
+                        let [first, more] = self.a.head_args(whole.1).1[..] else { return Err("expected what a loop keeps".into()) };
+                        one = (self.a.projection(self.module, whole.0, whole.1, "left")?.0, first);
+                        whole = (self.a.projection(self.module, whole.0, whole.1, "right")?.0, more);
+                    }
+                    if self.module.kept.borrow().lost.contains(&(stmt, guess)) {
+                        lost.push((guess, one.1));
+                        continue
+                    }
+                    self.kept_at.push(Known { at: self.ctx.len(), stmt, guesses: vec![guess] });
+                    let claim = self.a.shift(one.1, proofs.len() as u32)?;
+                    self.ctx.push((None, claim));
+                    proofs.push(one.0);
+                }
             }
             for (proof, ty) in facts {
                 let ty = without(self, &states, ty)?;
@@ -709,7 +801,13 @@ impl Elab<'_, '_> {
             }
             let goal = without(self, &states, goal)?;
             let goal = self.a.shift(goal, proofs.len() as u32)?;
-            let proof = prove(self, goal)?;
+            let proof = match prove(self, goal) {
+                Ok(proof) => proof,
+                Err(e) => {
+                    if !e.is_resource_error() && !e.wants_more() && !self.guessing_kept { self.nearly_after(&lost, proofs.len() as u32, goal, &mut prove)?; }
+                    return Err(e)
+                }
+            };
             self.note_kept(proof)?;
             self.a.zonk(proof)
         })();
@@ -725,6 +823,38 @@ impl Elab<'_, '_> {
         }
         for &state in states.iter().rev() { x = self.a.sub(x, state)?; }
         Ok(Some(x))
+    }
+
+    /// Nothing that the loops keep proves this goal. Look whether something
+    /// would that they don't keep, to say it in the message.
+    fn nearly_after(&mut self, lost: &[(Guess, E)], by: u32, goal: E, prove: &mut dyn FnMut(&mut Self, E) -> Result<E>) -> Result<()> {
+        for start in [false, true] {
+            if !self.module.kept.borrow().tells_more(start) { return Ok(()) }
+            let some: Vec<_> = lost.iter().filter(|(g, claim)| (g.bound == Bound::Start) == start && !self.says_little(*g, *claim)).map(|x| x.1).collect();
+            let (at, n) = (self.ctx.len(), some.len());
+            if n == 0 { continue }
+            for (i, claim) in some.into_iter().enumerate() {
+                let claim = self.a.shift(claim, by + i as u32)?;
+                self.ctx.push((None, claim));
+            }
+            let goal = self.a.shift(goal, n as u32)?;
+            if let Ok(proof) = self.tried(|el| prove(el, goal))? {
+                for i in 0..n {
+                    if !self.a.depends_on(proof, (n - 1 - i) as u32, 0)? { continue }
+                    let text = self.format_local(self.ctx[at + i].1, at + i);
+                    self.module.kept.borrow_mut().near = Some((start, text));
+                    break
+                }
+            }
+            self.ctx.truncate(at);
+        }
+        Ok(())
+    }
+
+    /// That a variable stays below the `0` where it starts is no help to anyone.
+    fn says_little(&self, g: Guess, claim: E) -> bool {
+        // The two sides come last. Before them can be a type.
+        g.bound == Bound::Start && self.a.head_args(claim).1.iter().rev().take(2).any(|&x| self.is_literal(x))
     }
 
     /// Remember which claims about the loops around this place a proof uses.

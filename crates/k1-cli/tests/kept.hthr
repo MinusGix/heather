@@ -133,6 +133,37 @@ fn doubled(cap: u64) → u64 {
     i
 }
 
+// `from` can be above `n`, so a round doesn't keep `i <= n`. It keeps `i <= max(from, n)`.
+fn last_byte(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u8 {
+    let mut i := from;
+    while i < n && xs[i] != 10 {
+        i := i + 1;
+    }
+    if from < i { xs[i - 1] } else { 0 }
+}
+
+fn last_of(xs: List<ℕ>, from: ℕ) → ℕ {
+    let mut i := from;
+    while i < xs.len() { i := i + 1; }
+    if from < i { xs[i - 1] } else { 0 }
+}
+
+theorem last_of_stops(xs: List<ℕ>, from: ℕ): Loop::run(last_of::loop(xs, from), from) <= max(from, xs.len()) {
+    apply Loop::keeps(last_of::loop(xs, from), λ i => 0 = 0);
+    ?round := λ i more so_far => Refl();
+    ?end := λ i over so_far => by omega;
+}
+
+// Down to `low`, or not at all if `from` is below it.
+fn first_byte(xs: List<u8>, low, from: ℕ, fits: from <= xs.len()) → u8 {
+    let mut i := from;
+    while low < i { i := i - 1; }
+    if low <= i { if i < from { return xs[i]; } }
+    let mut j := from;
+    while j != low && low < j { j := j - 1; }
+    if from <= low { 0 } else { xs[max(from, low) - 1] }
+}
+
 // Nothing around the loop is a variable here.
 fn seven() → u32 {
     let xs: List<u32> := [1, 2, 4];
