@@ -58,28 +58,35 @@ impl Elab<'_, '_> {
         let goal = self.a.whnf(self.module, goal, d)?;
         let N::Id(_, raw, plain) = self.a.get(goal) else { return Err(err("`through` proves that two programs give the same")) };
         self.a.fuel = crate::CERTIFICATE_GAS;
-        let proof = Through { el: &mut *self, d, known: HashMap::default(), partners: HashMap::default(), lowers: HashMap::default(), tidy: HashMap::default(), rows: HashMap::default(), depth: 0 }.same(raw, plain)?;
+        let proof = Through { el: &mut *self, d, found: vec![Found::default()], partners: HashMap::default(), tidy: HashMap::default(), rows: HashMap::default(), depth: 0 }.same(raw, plain)?;
         let proof = self.a.zonk(proof)?;
         Ok(proof)
     }
 }
 
+#[derive(Default)]
+struct Found {
+    /// Equations that were proved.
+    known: HashMap<(Local, Local), Local>,
+    /// `Lower<S>(down, s)` is what a round of a `while` with a way out goes on with. This is the one of the other program.
+    lowers: HashMap<Local, Local>,
+}
+
 struct Through<'e, 'a, 'b> {
     el: &'e mut Elab<'a, 'b>,
     d: usize,
-    /// Equations that were proved, by the size of the context.
-    known: HashMap<(usize, Local, Local), Local>,
+    /// What was found out about the terms here, and before that for each variable less. A term with variables means something else
+    /// under other ones, so this goes when they go.
+    found: Vec<Found>,
     /// The types of the program that have a second one with room, by that one.
     partners: HashMap<u32, u32>,
-    /// `Lower<S>(down, s)` is what a round of a `while` with a way out goes on with. This is the one of the other program, by
-    /// how many variables there are and this one.
-    lowers: HashMap<(usize, Local), Local>,
     tidy: HashMap<Local, Local>,
     rows: HashMap<Vec<L>, u32>,
     depth: usize,
 }
 
 impl Through<'_, '_, '_> {
+    fn here(&mut self) -> &mut Found { self.found.last_mut().expect("one for each variable, and one more") }
     fn put(&mut self, x: N) -> Result<Local> { self.el.a.put(x) }
     fn var(&mut self, i: u32) -> Result<Local> { self.put(N::Var(i)) }
     fn shift(&mut self, x: Local, by: u32) -> Result<Local> { self.el.a.shift(x, by) }
@@ -164,7 +171,7 @@ impl Through<'_, '_, '_> {
         if self.is(head, LOOP, "Lower") {
             // If it is the same in both programs, there is nothing to do.
             let own = self.tidy(ty)?;
-            let Some(&plain) = self.lowers.get(&(self.el.ctx.len(), own)) else { return Ok(None) };
+            let Some(&plain) = self.here().lowers.get(&own) else { return Ok(None) };
             let to = self.el.a.head_args(plain).1;
             let (m, _) = self.function(args[0])?;
             let seen = self.made(THROUGH, "Lower::seen", &[args[0], to[0], args[1], args[2], to[1], to[2], m])?;
@@ -263,7 +270,9 @@ impl Through<'_, '_, '_> {
     /// Something in the scope of one more variable.
     fn under<T>(&mut self, ty: Local, run: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.el.ctx.push((None, ty));
+        self.found.push(Found::default());
         let out = run(self);
+        self.found.pop();
         self.el.ctx.pop();
         out
     }
@@ -346,13 +355,13 @@ impl Through<'_, '_, '_> {
     /// A proof that `raw`, as it is seen, is `plain`.
     fn same(&mut self, raw: Local, plain: Local) -> Result<Local> {
         let (raw, plain) = (self.tidy(raw)?, self.tidy(plain)?);
-        let key = (self.el.ctx.len(), raw, plain);
-        if let Some(&proof) = self.known.get(&key) { return Ok(proof) }
+        let key = (raw, plain);
+        if let Some(&proof) = self.here().known.get(&key) { return Ok(proof) }
         self.depth += 1;
         if self.depth > 400 { return Err(self.stuck("this goes too deep", raw, plain)) }
         let proof = self.find(raw, plain)?;
         self.depth -= 1;
-        self.known.insert(key, proof);
+        self.here().known.insert(key, proof);
         Ok(proof)
     }
 
@@ -365,7 +374,7 @@ impl Through<'_, '_, '_> {
         let ((one, a), (other, b)) = (self.el.a.head_args(raw), self.el.a.head_args(plain));
         if self.is(one, LOOP, "Lower") && self.is(other, LOOP, "Lower") {
             let raw = self.tidy(raw)?;
-            self.lowers.insert((self.el.ctx.len(), raw), plain);
+            self.here().lowers.insert(raw, plain);
         }
         if let (N::Global(i, _), N::Global(j, _)) = (one, other) { self.pair(i, j); }
         for (x, y) in a.into_iter().zip(b) { self.pair_types(x, y)?; }
