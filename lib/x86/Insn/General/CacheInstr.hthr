@@ -27,27 +27,27 @@ import x86::Syntax::Operand;
 
 namespace CacheInstr {
     // The translation a store would make, without its faults.
-    fn touchForWrite(a: Address) → Sem(Unit) { Sem::void(Sem::toOption(ReadWrite::locateMem(a, 1, AccessKind::write))) }
+    fn touchForWrite(a: Address) → Sem(Unit) { ReadWrite::locateMem(a, 1, AccessKind::write).toOption().void() }
 
     // A byte load's checks and breakpoints, but execute-only code passes in CS, and may pass in
     // another segment register, where only a host can put it.
     fn checkLine(a: Address) → Sem(Unit) {
         let r <- Sem::regs;
-        let s = Regs::segment(r, a.seg);
-        let code = beq(a.seg, Seg::cs) || (<- Sem::anyBoolIf((! Regs::in64BitMode(r)) && Segment::isCode(s) && (! Segment::readable(s))));
+        let s := Regs::segment(r, a.seg);
+        let code := beq(a.seg, Seg::cs) || (<- Sem::anyBoolIf((! Regs::in64BitMode(r)) && s.isCode() && (! s.readable())));
         let la <- Access::linearAddress(a.seg, (<- ReadWrite::effectiveAddress(a)), 1, if code { AccessKind::execute } else { AccessKind::read });
         <- Access::checkLass(a.seg, la, 1, AccessKind::read);
-        <- Sem::void(Access::translateLinear(la, AccessKind::read));
+        <- Access::translateLinear(la, AccessKind::read).void();
         Breakpoint::watchAsRead(la)
     }
 
     // A page fault names the start of the line, or the addressed byte under `clzeroFaultsInLine`.
     fn execClzero(seg: Seg, offset: Bits(64)) → Sem(Unit) {
         let la <- Access::linearAddress(seg, offset, 1, AccessKind::write);
-        let inLine = la & bv(63, 64);
-        <- Sem::whenShownIf(Choice::clzeroFaultsInLine, bne(inLine, bv(0, 64)), Sem::void(Access::locate(seg, offset, 1, AccessKind::write)));
-        let whole = Sem::void(Access::linearAddress(seg, Size32Up::wrap(Regs::addressWidth((<- Sem::regs)), offset - inLine), 64, AccessKind::write));
-        <- if Regs::in64BitMode((<- Sem::regs)) { Sem::maybe(whole) } else { whole };
+        let inLine := la & bv(63, 64);
+        <- Sem::whenShownIf(Choice::clzeroFaultsInLine, bne(inLine, bv(0, 64)), Access::locate(seg, offset, 1, AccessKind::write).void());
+        let whole := Access::linearAddress(seg, Regs::addressWidth((<- Sem::regs)).wrap(offset - inLine), 64, AccessKind::write).void();
+        <- if Regs::in64BitMode((<- Sem::regs)) { whole.maybe() } else { whole };
         Access::storeAs(Atomicity::nonTemporal, StoreKind::nonTemporal, (<- Access::locatePages(la - inLine, 64, AccessKind::write)), bv(0, 512))
     }
 
@@ -74,7 +74,7 @@ namespace CacheInstr {
             },
             clflushopt(a) => checkLine(a),
             clwb(a) => checkLine(a),
-            clzero(seg, addressSize) => { execClzero(seg, Bits::zext(64, (<- ReadWrite::readGpr(Size16Up::size(addressSize), Gpr::rax)))) }
+            clzero(seg, addressSize) => { execClzero(seg, Bits::zext(64, (<- ReadWrite::readGpr(addressSize.size(), Gpr::rax)))) }
         }
     }
 }

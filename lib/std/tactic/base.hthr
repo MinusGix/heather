@@ -5,11 +5,11 @@ export import self::sat::bool_taut;
 export import self::sat::cdcl_bool;
 
 fn units() → Bool {
-    let cs: List<List<Nat>> := [[0], [1]];
+    let cs: List<List<ℕ>> := [[0], [1]];
     check(formula_of(cs), cd_refutation(cs, 1, 3))
 }
 
-theorem unit_conflict(): units() == true = Refl();
+theorem unit_conflict(): units() { Refl() }
 
 // A decision on variable 0 makes both binary clauses unit with opposite
 // signs. Resolving them learns [1] and jumps to level zero.
@@ -43,9 +43,9 @@ fn budget_exhausted() → Bool {
     }
 }
 
-fn wrong_hint() → Bool { check(formula_of([[0], [1]]), [Step::mk(3, Nil, [1, 1])]) }
+fn wrong_hint() → Bool { check(formula_of([[0], [1]]), [Step::mk(3, [], [1, 1])]) }
 
-fn forward_chain() → Bool { check(formula_of([[0], [1, 2], [3]]), [Step::mk(4, Nil, [1, 2, 3])]) }
+fn forward_chain() → Bool { check(formula_of([[0], [1, 2], [3]]), [Step::mk(4, [], [1, 2, 3])]) }
 
 fn moved_watch() → Bool {
     let w := watch_insert(empty_watch(), 1, [0, 2, 4]);
@@ -54,15 +54,15 @@ fn moved_watch() → Bool {
 }
 
 // Symbolic proofs exercise both public soundness theorems.
-theorem unsat_units(v: Nat → Bool): all_true([[0], [1]], v) == false { cd_refuted([[0], [1]], [Step::mk(3, Nil, [1, 2])], Refl(), v) }
+theorem unsat_units(v: ℕ → Bool): all_true([[0], [1]], v) = false { cd_refuted([[0], [1]], [Step::mk(3, [], [1, 2])], Refl(), v) }
 
-theorem excluded_middle(b: Bool): either(b, neg(b)) == true { sound([b], 1, BOr(BAtom(0), BNot(BAtom(0))), BLit(true), Refl()) }
+theorem excluded_middle(b: Bool): either(b, neg(b)) { sound([b], 1, BOr(BAtom(0), BNot(BAtom(0))), BLit(true), Refl()) }
 
 fn distribute() → Bool {
     let x := BAtom(0);
     let y := BAtom(1);
     let z := BAtom(2);
-    bool_check(3, bool_env(Nil), BAnd(x, BOr(y, z)), BOr(BAnd(x, y), BAnd(x, z)))
+    bool_check(3, bool_env([]), BAnd(x, BOr(y, z)), BOr(BAnd(x, y), BAnd(x, z)))
 }
 
 fn parity() → Bool {
@@ -70,19 +70,19 @@ fn parity() → Bool {
     let y := BAtom(1);
     let z := BAtom(2);
     let w := BAtom(3);
-    bool_check(4, bool_env(Nil), BXor(BXor(x, y), BXor(z, w)), BXor(w, BXor(z, BXor(y, x))))
+    bool_check(4, bool_env([]), BXor(BXor(x, y), BXor(z, w)), BXor(w, BXor(z, BXor(y, x))))
 }
 
 fn non_equivalent() → Bool {
     let x := BAtom(0);
     let y := BAtom(1);
-    bool_check(2, bool_env(Nil), BAnd(x, y), BOr(x, y))
+    bool_check(2, bool_env([]), BAnd(x, y), BOr(x, y))
 }
 
 fn witness() → Bool {
     let l := BAnd(BAtom(0), BAtom(1));
     let r := BOr(BAtom(0), BAtom(1));
-    match refute(2, bool_env(Nil), l, r) {
+    match refute(2, bool_env([]), l, r) {
         None => false,
         Some(w) => xor(eval(l, w), eval(r, w)),
     }
@@ -90,13 +90,13 @@ fn witness() → Bool {
 
 // Synthetic host inputs for x XOR x = false. Both occurrences of x
 // point to one node, so splitting them into two atoms would fail.
-fn symbols(i: Nat) → Option<Nat> { Some(i) }
+fn symbols(i: ℕ) → Option<ℕ> { Some(i) }
 
-fn snapshot() → SnapInfo { SnapInfo::mk([SNode::mk(SLocal(0), Nil, 1), SNode::mk(SGlobal(4), [0, 0], 2), SNode::mk(SCtor(0, 0), Nil, 3), SNode::mk(SEq, [1, 2], 4)], Nil, 3) }
+fn snapshot() → SnapInfo { SnapInfo::mk([SNode::mk(SLocal(0), [], 1), SNode::mk(SGlobal(4), [0, 0], 2), SNode::mk(SCtor(0, 0), [], 3), SNode::mk(SEq, [1, 2], 4)], [], 3) }
 
 fn reified_xor() → Bool {
     let kit := KitRefs::mk(14, 15, 16, 17);
-    match bool_taut(snapshot(), kit, bool_refs(symbols), |h: Nat| Some(SGlobal(0))) {
+    match bool_taut(snapshot(), kit, bool_refs(symbols), λ(h: ℕ) => Some(SGlobal(0))) {
         Proposed(_) => true,
         Counterexample(_) => false,
         NotEquation => false,
@@ -107,7 +107,7 @@ fn reified_xor() → Bool {
     }
 }
 
-fn host() → QuoteHost { QuoteHost::mk(|i: Nat| SNode::mk(SOpaque, Nil, i), vacant<Spine>, same, symbols) }
+fn host() → QuoteHost { QuoteHost::mk(λ(i: ℕ) => SNode::mk(SOpaque, [], i), vacant<Spine>, same, symbols) }
 
 fn captured_twice() → Bool {
     let pat := q_global(4, [q_bind(0), q_bind(0)]);
@@ -130,29 +130,29 @@ fn different_captures() → Bool {
     }
 }
 
-theorem no_requests_left(h: Nat): within_requests(0, statement_view(0, h)) == fail<StatementView>(RequestLimit) = Refl();
+theorem no_requests_left(h: ℕ): within_requests(0, statement_view(0, h)) = fail<StatementView>(RequestLimit) { Refl() }
 
-theorem ordered_facts(): collect_facts([1, 2], |x: Nat| Pure([x, Succ(x)])) == Pure([1, 2, 2, 3]) = Refl();
+theorem ordered_facts(): collect_facts([1, 2], λ(x: ℕ) => Pure([x, Succ(x)])) = Pure([1, 2, 2, 3]) { Refl() }
 
-theorem stop_early(): any_matches([0, 1], |i: Nat| choose(same(i, 0), Pure(true), fail<Bool>(InvalidProof))) == Pure(true) = Refl();
+theorem stop_early(): any_matches([0, 1], λ(i: ℕ) => choose(same(i, 0), Pure(true), fail<Bool>(InvalidProof))) = Pure(true) { Refl() }
 
 // The same contradiction in stages. Derive [2], keep just ids 3 and 4,
 // and finish using the learned unit. The final theorem is independent of
 // the concrete representation of intermediate assignments.
-theorem staged_refutation(v: Nat → Bool): all_true([[0], [1, 2], [3]], v) == false {
-    let cs: List<List<Nat>> := [[0], [1, 2], [3]];
+theorem staged_refutation(v: ℕ → Bool): all_true([[0], [1, 2], [3]], v) = false {
+    let cs: List<List<ℕ>> := [[0], [1, 2], [3]];
     let f := formula_of(cs);
     let prefix := [Step::mk(4, [2], [1, 2])];
     let g := keep(add_all(f, prefix), [3, 4], cert_map_empty());
-    let done := reaches_done(g, [Step::mk(5, Nil, [4, 3])], Refl());
-    let proof := reaches_keep(f, prefix, [3, 4], g, Nil, Refl(), Refl(), done);
-    reaches_refutes(cs, reaches_build(1, cert_map_empty(), cs, f, Nil, Refl(), proof), v)
+    let done := reaches_done(g, [Step::mk(5, [], [4, 3])], Refl());
+    let proof := reaches_keep(f, prefix, [3, 4], g, [], Refl(), Refl(), done);
+    reaches_refutes(cs, reaches_build(1, cert_map_empty(), cs, f, [], Refl(), proof), v)
 }
 
 theorem failed_program_never_returns<A>(reason: Failure, a: A, h: Returns(fail<A>(reason), a)): Empty { h.witness }
 
-theorem bounded_query_never_returns(ty: Nat, result: StatementView, h: Returns(within_requests(0, statement_view(0, ty)), result)): Empty { failed_program_never_returns(RequestLimit, result, h) }
+theorem bounded_query_never_returns(ty: ℕ, result: StatementView, h: Returns(within_requests(0, statement_view(0, ty)), result)): Empty { failed_program_never_returns(RequestLimit, result, h) }
 
-theorem frozen_spine_refused(): match_node(q_explicit(4, [q_any(), q_any()]), host(), snapshot(), 1) == Refused<Option<Captures>>(LiveRequired) = Refl();
+theorem frozen_spine_refused(): match_node(q_explicit(4, [q_any(), q_any()]), host(), snapshot(), 1) = Refused<Option<Captures>>(LiveRequired) { Refl() }
 
-theorem invalid_child_refused(): match_node(q_nat(0), host(), SnapInfo::mk([SNode::mk(SLit(0), [2], 1)], Nil, 0), 0) == Refused<Option<Captures>>(InvalidChild) = Refl();
+theorem invalid_child_refused(): match_node(q_nat(0), host(), SnapInfo::mk([SNode::mk(SLit(0), [2], 1)], [], 0), 0) = Refused<Option<Captures>>(InvalidChild) { Refl() }

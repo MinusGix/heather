@@ -34,18 +34,18 @@ import x86::Syntax::General;
 namespace FlagInstr {
     fn flagForms(x: FlagInstr) → List<Form> {
         match x {
-            clc => Form::op(0xF8, Nil, Nil),
-            stc => Form::op(0xF9, Nil, Nil),
-            cmc => Form::op(0xF5, Nil, Nil),
-            cld => Form::op(0xFC, Nil, Nil),
-            std => Form::op(0xFD, Nil, Nil),
-            cli => Form::op(0xFA, Nil, Nil),
-            sti => Form::op(0xFB, Nil, Nil),
-            lahf => Form::op(0x9F, [When::has(Feature::lahf)], Nil) ++ Form::op(0x9F, [When::not64], Nil),
-            sahf => Form::op(0x9E, [When::has(Feature::lahf)], Nil) ++ Form::op(0x9E, [When::not64], Nil),
-            salc => Form::op(0xD6, [When::not64], Nil),
-            pushf(sz) => Form::op(0x9C, Nil, [Field::stackOpSize(sz)]),
-            popf(sz) => Form::op(0x9D, Nil, [Field::stackOpSize(sz)])
+            clc => Form::op(0xF8, [], []),
+            stc => Form::op(0xF9, [], []),
+            cmc => Form::op(0xF5, [], []),
+            cld => Form::op(0xFC, [], []),
+            std => Form::op(0xFD, [], []),
+            cli => Form::op(0xFA, [], []),
+            sti => Form::op(0xFB, [], []),
+            lahf => Form::op(0x9F, [When::has(Feature::lahf)], []) ++ Form::op(0x9F, [When::not64], []),
+            sahf => Form::op(0x9E, [When::has(Feature::lahf)], []) ++ Form::op(0x9E, [When::not64], []),
+            salc => Form::op(0xD6, [When::not64], []),
+            pushf(sz) => Form::op(0x9C, [], [Field::stackOpSize(sz)]),
+            popf(sz) => Form::op(0x9D, [], [Field::stackOpSize(sz)])
         }
     }
 }

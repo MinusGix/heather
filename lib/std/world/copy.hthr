@@ -55,7 +55,7 @@ fn Outcome<W: Write>(trouble: Option<Error>, shown: Text, was, out: W, answer: R
 
 // Something was written, and then the rest had its turn.
 theorem Outcome::then<W: Write>({ was, mid, out: W }, { s, t: Text }, { trouble: Option<Error> }, { answer: Result<Unit, CopyError> }, first: Given(was, s, mid, Ok(())), later: Outcome(trouble, t, mid, out, answer)): Outcome(trouble, s ++ t, was, out, answer) {
-    match answer generalizing (later) {
+    match answer {
         Ok(_) => ⟨later.left, Given::then(first, later.right)⟩,
         Err(CopyError::reading(_)) => ⟨later.left, Given::then(first, later.right)⟩,
         Err(CopyError::writing(_)) => Given::then(first, later),
@@ -97,13 +97,13 @@ namespace EachPiece {
         };
         (Read::induct(Tells, λ from later to => {
             rw(loop.round(from, to), coming_next(from));
-            match R.next(from) generalizing (later) {
+            match R.next(from) {
                 (None, _) => ⟨Refl(), Given::nothing(to)⟩,
                 (Some(piece), _) => match piece {
                     Err(_) => ⟨Refl(), Given::nothing(to)⟩,
                     Ok(t) => {
                         have first := loop.prints(to, t);
-                        match loop.print(to, t) generalizing (first) {
+                        match loop.print(to, t) {
                             (Err(_), _) => Given::stop(first, _),
                             (Ok(_), to) => Outcome::then(first, later(to)),
                         }
@@ -127,7 +127,7 @@ namespace EachPiece {
         };
         (Read::induct(Drains, λ from later to => {
             rw(loop.round(from, to), Read::all_next(from));
-            match R.next(from) generalizing (later) {
+            match R.next(from) {
                 (None, _) => Refl(),
                 (Some(piece), _) => match piece {
                     Err(_) => Refl(),
@@ -144,13 +144,13 @@ namespace EachPiece {
     theorem keeps<R: Read, W: Write, B>(loop: EachPiece<R, W>, seen: W → B, same: ∀ to: W, ∀ t: Text, seen((loop.print(to, t)).snd) = seen(to), from: R, to: W): seen((loop.run(from, to)).snd.snd) = seen(to) {
         (Read::induct(λ(from: R) => ∀ to: W, seen((loop.run(from, to)).snd.snd) = seen(to), λ from later to => {
             rw(loop.round(from, to));
-            match R.next(from) generalizing (later) {
+            match R.next(from) {
                 (None, _) => Refl(),
                 (Some(piece), _) => match piece {
                     Err(_) => Refl(),
                     Ok(t) => {
                         have kept := same(to, t);
-                        match loop.print(to, t) generalizing (kept) {
+                        match loop.print(to, t) {
                             (Err(_), _) => kept,
                             (Ok(_), to) => later(to).trans(kept),
                         }

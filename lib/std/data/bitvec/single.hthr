@@ -29,31 +29,31 @@ theorem and_not_same(b: Bool, i, j: ℕ): both(b, neg(same(i, j))) = (if i = j {
 }
 
 namespace BitVec {
-    fn with_bit({ n: ℕ }, w: BitVec(n), j: ℕ) → BitVec(n) { bor(w, single_bit(n, j)) }
+    fn with_bit({ n: ℕ }, w: BitVec(n), j: ℕ) → BitVec(n) { w.bor(single_bit(n, j)) }
 
-    fn without_bit({ n: ℕ }, w: BitVec(n), j: ℕ) → BitVec(n) { band(w, complement(single_bit(n, j))) }
+    fn without_bit({ n: ℕ }, w: BitVec(n), j: ℕ) → BitVec(n) { w.band(single_bit(n, j).complement()) }
 
-    theorem bit_at_with_bit({ n: ℕ }, w: BitVec(n), j, i: ℕ, h: j < n): bit_at(with_bit(w, j), i) = (if i = j { true } else { bit_at(w, i) }) {
+    theorem bit_at_with_bit({ n: ℕ }, w: BitVec(n), j, i: ℕ, h: j < n): w.with_bit(j).bit_at(i) = (if i = j { true } else { w.bit_at(i) }) {
         if inside: i < n {
-            have single: bit_at(single_bit(n, j), i) = same(i, j) := bit_at_tabulate(n, λ v => same(v, j), i, inside);
-            have parts: bit_at(with_bit(w, j), i) = either(bit_at(w, i), bit_at(single_bit(n, j), i)) := bit_at_bor(n, w, single_bit(n, j), i);
+            have single: single_bit(n, j).bit_at(i) = same(i, j) := bit_at_tabulate(n, λ v => same(v, j), i, inside);
+            have parts: w.with_bit(j).bit_at(i) = either(w.bit_at(i), single_bit(n, j).bit_at(i)) := bit_at_bor(n, w, single_bit(n, j), i);
             rw(parts, single);
-            or_same(bit_at(w, i), i, j)
+            or_same(w.bit_at(i), i, j)
         } else {
             have other: ¬(i = j) := by omega;
-            rw(bit_at_ge(n, with_bit(w, j), i, by omega), bit_at_ge(n, w, i, by omega));
+            rw(bit_at_ge(n, w.with_bit(j), i, by omega), bit_at_ge(n, w, i, by omega));
             by ground(other)
         }
     }
 
-    theorem bit_at_without_bit({ n: ℕ }, w: BitVec(n), j, i: ℕ): bit_at(without_bit(w, j), i) = (if i = j { false } else { bit_at(w, i) }) {
+    theorem bit_at_without_bit({ n: ℕ }, w: BitVec(n), j, i: ℕ): w.without_bit(j).bit_at(i) = (if i = j { false } else { w.bit_at(i) }) {
         if inside: i < n {
-            have single: bit_at(single_bit(n, j), i) = same(i, j) := bit_at_tabulate(n, λ v => same(v, j), i, inside);
-            have parts: bit_at(without_bit(w, j), i) = both(bit_at(w, i), bit_at(complement(single_bit(n, j)), i)) := bit_at_band(n, w, complement(single_bit(n, j)), i);
+            have single: single_bit(n, j).bit_at(i) = same(i, j) := bit_at_tabulate(n, λ v => same(v, j), i, inside);
+            have parts: w.without_bit(j).bit_at(i) = both(w.bit_at(i), single_bit(n, j).complement().bit_at(i)) := bit_at_band(n, w, single_bit(n, j).complement(), i);
             rw(parts, bit_at_complement(n, single_bit(n, j), i, inside), single);
-            and_not_same(bit_at(w, i), i, j)
+            and_not_same(w.bit_at(i), i, j)
         } else {
-            rw(bit_at_ge(n, without_bit(w, j), i, by omega), bit_at_ge(n, w, i, by omega));
+            rw(bit_at_ge(n, w.without_bit(j), i, by omega), bit_at_ge(n, w, i, by omega));
             by ground
         }
     }
@@ -63,61 +63,61 @@ namespace BitVec {
 fn FirstFrom(p: ℕ → Bool, x: ℕ, found: Option<ℕ>) → Sort {
     match found {
         None => ∀ z: ℕ, x <= z → p(z) = false,
-        Some(y) => p(y) = true ∧ x <= y ∧ (∀ z: ℕ, x <= z → p(z) = true → y <= z),
+        Some(y) => p(y) ∧ x <= y ∧ (∀ z: ℕ, x <= z → p(z) → y <= z),
     }
 }
 
 // The same downwards.
 fn LastTo(p: ℕ → Bool, x: ℕ, found: Option<ℕ>) → Sort {
     match found {
-        None => ∀ z: ℕ, z <= x → p(z) = false,
-        Some(y) => p(y) = true ∧ y <= x ∧ (∀ z: ℕ, z <= x → p(z) = true → z <= y),
+        None => ∀ z <= x, p(z) = false,
+        Some(y) => p(y) ∧ y <= x ∧ (∀ z <= x, p(z) → z <= y),
     }
 }
 
-theorem both_leb(b: Bool, x, y: ℕ): both(b, leb(x, y)) = true ↔ b = true ∧ x <= y { by ground }
+theorem both_leb(b: Bool, x, y: ℕ): both(b, leb(x, y)) ↔ b = true ∧ x <= y { by ground }
 
 namespace BitVec {
     // The first bit of a word that is set, from `j` on. It looks at the word once.
     fn first_from({ n: ℕ }, w: BitVec(n), j: ℕ) → Option<ℕ> {
-        let rest := trailing_zeros(band(w, mask_ge(n, j)));
+        let rest := w.band(mask_ge(n, j)).trailing_zeros();
         if rest < n { Some(rest) } else { None }
     }
 
     fn last_to({ n: ℕ }, w: BitVec(n), j: ℕ) → Option<ℕ> {
-        match bit_length(band(w, mask_le(n, j))) {
+        match w.band(mask_le(n, j)).bit_length() {
             0 => None,
             k + 1 => Some(k),
         }
     }
 
-    theorem bit_at_from({ n: ℕ }, w: BitVec(n), j, i: ℕ): bit_at(band(w, mask_ge(n, j)), i) = both(bit_at(w, i), leb(j, i)) {
+    theorem bit_at_from({ n: ℕ }, w: BitVec(n), j, i: ℕ): w.band(mask_ge(n, j)).bit_at(i) = both(w.bit_at(i), leb(j, i)) {
         if h: i < n {
-            have mask: bit_at(mask_ge(n, j), i) = leb(j, i) := bit_at_tabulate(n, leb(j), i, h);
+            have mask: mask_ge(n, j).bit_at(i) = leb(j, i) := bit_at_tabulate(n, leb(j), i, h);
             by rw(bit_at_band(n, w, mask_ge(n, j), i), mask)
         } else {
-            by rw(bit_at_ge(n, w, i, by omega), bit_at_ge(n, band(w, mask_ge(n, j)), i, by omega))
+            by rw(bit_at_ge(n, w, i, by omega), bit_at_ge(n, w.band(mask_ge(n, j)), i, by omega))
         }
     }
 
-    theorem bit_at_to({ n: ℕ }, w: BitVec(n), j, i: ℕ): bit_at(band(w, mask_le(n, j)), i) = both(bit_at(w, i), leb(i, j)) {
+    theorem bit_at_to({ n: ℕ }, w: BitVec(n), j, i: ℕ): w.band(mask_le(n, j)).bit_at(i) = both(w.bit_at(i), leb(i, j)) {
         if h: i < n {
-            have mask: bit_at(mask_le(n, j), i) = leb(i, j) := bit_at_tabulate(n, λ v => leb(v, j), i, h);
+            have mask: mask_le(n, j).bit_at(i) = leb(i, j) := bit_at_tabulate(n, λ v => leb(v, j), i, h);
             by rw(bit_at_band(n, w, mask_le(n, j), i), mask)
         } else {
-            by rw(bit_at_ge(n, w, i, by omega), bit_at_ge(n, band(w, mask_le(n, j)), i, by omega))
+            by rw(bit_at_ge(n, w, i, by omega), bit_at_ge(n, w.band(mask_le(n, j)), i, by omega))
         }
     }
 
-    theorem no_bits({ n: ℕ }, { w: BitVec(n) }, none: bit_length(w) = 0, i: ℕ): bit_at(w, i) = false { by rw(eq_zero_of_bit_length(n, w, none), bit_at_zero(n, i)) }
+    theorem no_bits({ n: ℕ }, { w: BitVec(n) }, none: w.bit_length() = 0, i: ℕ): w.bit_at(i) = false { by rw(eq_zero_of_bit_length(n, w, none), bit_at_zero(n, i)) }
 
-    theorem bit_at_last({ n: ℕ }, w: BitVec(n), k: ℕ): bit_length(w) = Succ(k) → bit_at(w, k) = true ∧ (∀ i: ℕ, bit_at(w, i) = true → i <= k) {
+    theorem bit_at_last({ n: ℕ }, w: BitVec(n), k: ℕ): w.bit_length() = Succ(k) → w.bit_at(k) ∧ (∀ i: ℕ, w.bit_at(i) → i <= k) {
         match w generalizing (k) {
             BNil => λ h => {
                 have none: 0 = Succ(k) := h;
                 match (by omega: Empty) {}
             },
-            BCons(m, b, t) with (ih) => match rest: bit_length(t) {
+            BCons(m, b, t) with (ih) => match rest: t.bit_length() {
                 0 => λ h => {
                     have only: of_bit(b) = Succ(k) := by ground(h, rest);
                     match b {
@@ -153,27 +153,27 @@ namespace BitVec {
         }
     }
 
-    theorem first_from_first({ n: ℕ }, w: BitVec(n), j: ℕ): FirstFrom(bit_at(w), j, first_from(w, j)) {
-        let rest := band(w, mask_ge(n, j));
-        have bits: (∀ i: ℕ, bit_at(rest, i) = both(bit_at(w, i), leb(j, i))) := bit_at_from(w, j);
-        if h: trailing_zeros(rest) < n {
-            let y := trailing_zeros(rest);
-            let ⟨there, late⟩ := (both_leb(bit_at(w, y), j, y)).mp(by rw(-bits(y), bit_at_trailing_zeros(n, rest, h)));
+    theorem first_from_first({ n: ℕ }, w: BitVec(n), j: ℕ): FirstFrom(w.bit_at(), j, w.first_from(j)) {
+        let rest := w.band(mask_ge(n, j));
+        have bits: (∀ i: ℕ, rest.bit_at(i) = both(w.bit_at(i), leb(j, i))) := bit_at_from(w, j);
+        if h: rest.trailing_zeros() < n {
+            let y := rest.trailing_zeros();
+            let ⟨there, late⟩ := (both_leb(w.bit_at(y), j, y)).mp(by rw(-bits(y), bit_at_trailing_zeros(n, rest, h)));
             ⟨there, late, λ z le there => trailing_zeros_le_of_bit_true(n, rest, z, by ground(bits(z), le, there))⟩
         } else { λ z le => if inside: z < n { by ground(bits(z), bit_at_under_trailing_zeros(n, rest, z, by omega), le) } else { bit_at_ge(n, w, z, by omega) } }
     }
 
-    theorem last_to_last({ n: ℕ }, w: BitVec(n), j: ℕ): LastTo(bit_at(w), j, last_to(w, j)) {
-        let rest := band(w, mask_le(n, j));
-        have bits: (∀ i: ℕ, bit_at(rest, i) = both(bit_at(w, i), leb(i, j))) := bit_at_to(w, j);
-        match long: bit_length(rest) {
+    theorem last_to_last({ n: ℕ }, w: BitVec(n), j: ℕ): LastTo(w.bit_at(), j, w.last_to(j)) {
+        let rest := w.band(mask_le(n, j));
+        have bits: (∀ i: ℕ, rest.bit_at(i) = both(w.bit_at(i), leb(i, j))) := bit_at_to(w, j);
+        match long: rest.bit_length() {
             0 => λ z le => {
-                have none: bit_at(rest, z) = false := no_bits(long, z);
+                have none: rest.bit_at(z) = false := no_bits(long, z);
                 by ground(bits(z), none, le)
             },
             y + 1 => {
                 let ⟨set, above⟩ := bit_at_last(rest, y, long);
-                let ⟨there, early⟩ := (both_leb(bit_at(w, y), y, j)).mp(bits(y).symm.trans(set));
+                let ⟨there, early⟩ := (both_leb(w.bit_at(y), y, j)).mp(bits(y).symm.trans(set));
                 ⟨there, early, λ z le there => above(z, by ground(bits(z), le, there))⟩
             },
         }

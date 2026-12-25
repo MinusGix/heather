@@ -23,7 +23,7 @@ theorem Prime::one_ne_zero({ p: ℕ }, h: Prime(p)): ¬((1: Mod(p)) = 0) {
 // `x / y` work in `Mod(7)`.
 fn Mod::field({ p: ℕ }, h: Prime(p)) → Field<Mod(p)> {
     Field {
-        inv: λ x _ => x.inverse,
+        inv: λ x _ => x.inverse(),
         mul_inv: λ x other => Mod::mul_inverse(h.pos, h.invertible(other)),
         one_ne_zero: h.one_ne_zero,
     }
@@ -37,7 +37,7 @@ fn Mod::decidable_field({ p: ℕ }, h: Prime(p)) → DecidableField<Mod(p)> {
         one_ne_zero: h.one_ne_zero,
         inverse: λ x => match (Mod::decide: Decide<x = 0>).dec {
             Inl(zero) => Inl(zero),
-            Inr(other) => Inr(⟨x.inverse, Mod::mul_inverse(h.pos, h.invertible(other))⟩),
+            Inr(other) => Inr(⟨x.inverse(), Mod::mul_inverse(h.pos, h.invertible(other))⟩),
         },
         short: λ x => ⟨x, Refl()⟩,
     }

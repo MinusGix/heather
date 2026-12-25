@@ -28,13 +28,13 @@ inductive FredMsr {
 }
 
 namespace FredMsr {
-    fn ofIndex(index: Bits(32)) → Option<FredMsr> { if beq(index & (BitVec::complement(bv(3, 32))), bv(0x1CC, 32)) { Some(FredMsr::rsp(Bits::slice(index, 0, 2))) } else { List::lookup(index, [(bv(0x1D0, 32), FredMsr::stklvls), (bv(0x1D1, 32), FredMsr::ssp1), (bv(0x1D2, 32), FredMsr::ssp2), (bv(0x1D3, 32), FredMsr::ssp3), (bv(0x1D4, 32), FredMsr::config)]) } }
+    fn ofIndex(index: Bits(32)) → Option<FredMsr> { if beq(index & (bv(3, 32).complement()), bv(0x1CC, 32)) { Some(FredMsr::rsp(index.slice(0, 2))) } else { List::lookup(index, [(bv(0x1D0, 32), FredMsr::stklvls), (bv(0x1D1, 32), FredMsr::ssp1), (bv(0x1D2, 32), FredMsr::ssp2), (bv(0x1D3, 32), FredMsr::ssp3), (bv(0x1D4, 32), FredMsr::config)]) } }
 
     fn read(f: Fred, y: FredMsr) → Bits(64) {
         match y {
-            config => FredConfig::toBits(f.config),
+            config => f.config.toBits(),
             stklvls => f.stklvls,
-            rsp(level) => Table::get(f.rsp, level),
+            rsp(level) => f.rsp.get(level),
             ssp1 => f.ssp1,
             ssp2 => f.ssp2,
             ssp3 => f.ssp3
@@ -43,12 +43,12 @@ namespace FredMsr {
 
     fn valid(c: CpuModel, v: Bits(64), z: FredMsr) → Bool {
         match z {
-            config => CpuModel::canonical(c, v) && beq(FredConfig::toBits(FredConfig::ofBits(v)), v),
+            config => c.canonical(v) && beq(FredConfig::ofBits(v).toBits(), v),
             stklvls => true,
-            rsp(_) => CpuModel::canonical(c, v) && beq(Bits::slice(v, 0, 6), bv(0, 6)),
-            ssp1 => CpuModel::canonical(c, v) && beq(Bits::slice(v, 0, 3), bv(0, 3)),
-            ssp2 => CpuModel::canonical(c, v) && beq(Bits::slice(v, 0, 3), bv(0, 3)),
-            ssp3 => CpuModel::canonical(c, v) && beq(Bits::slice(v, 0, 3), bv(0, 3))
+            rsp(_) => c.canonical(v) && beq(v.slice(0, 6), bv(0, 6)),
+            ssp1 => c.canonical(v) && beq(v.slice(0, 3), bv(0, 3)),
+            ssp2 => c.canonical(v) && beq(v.slice(0, 3), bv(0, 3)),
+            ssp3 => c.canonical(v) && beq(v.slice(0, 3), bv(0, 3))
         }
     }
 
@@ -56,7 +56,7 @@ namespace FredMsr {
         match z {
             config => f with { config = FredConfig::ofBits(v) },
             stklvls => f with { stklvls = v },
-            rsp(level) => f with { rsp = Table::set(f.rsp, level, v) },
+            rsp(level) => f with { rsp = f.rsp.set(level, v) },
             ssp1 => f with { ssp1 = v },
             ssp2 => f with { ssp2 = v },
             ssp3 => f with { ssp3 = v }
@@ -66,8 +66,8 @@ namespace FredMsr {
     fn write(reg: FredMsr, v: Bits(64)) → Sem(Unit) {
         <- Fault::stuckUnless((<- Sem::quirk(Quirk::fredDocumented)));
         <- Fault::gpIf(! valid((<- Sem::cpu), v, reg));
-        Sem::modifyRegs(FredDelivery::setFred(|f| assign(v, f, reg)))
+        Sem::modifyRegs(FredDelivery::setFred(λ f => assign(v, f, reg)))
     }
 
-    fn spec(reg: FredMsr) → MsrSpec { MsrSpec::serializing(|x| CpuModel::has(x, Feature::fred), |r| Sem::pure(read(r.fred, reg)), write(reg)) }
+    fn spec(reg: FredMsr) → MsrSpec { MsrSpec::serializing(λ x => x.has(Feature::fred), λ r => Sem::pure(read(r.fred, reg)), reg.write()) }
 }

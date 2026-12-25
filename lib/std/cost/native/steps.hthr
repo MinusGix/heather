@@ -31,7 +31,7 @@ import native::op;
 
 namespace Native {
     // ## What is known of a result
-    fn note_of_bit(yes, no: Facts()) → Note { Note { yes: yes, no: no, known: None, most: None, links: no_links() } }
+    fn note_of_bit(yes, no: Facts) → Note { Note { yes: yes, no: no, known: None, most: None, links: no_links } }
 
     // At most `f(a, b)`, if both are known.
     fn both_tops(f: Top → Top → Top, a, b: Option<Top>) → Option<Top> {
@@ -88,8 +88,8 @@ namespace Native {
     // One of `xs` says that place `n` is at most another one, and `most` how much that can be.
     fn first_top(most: ℕ → Option<Top>, n: ℕ, xs: List<Apart>) → Option<Top> {
         match xs {
-            Nil => None,
-            Cons(x, _) with (rest) => either_top(if_some(same(x.low, n), most(x.high)), rest),
+            [] => None,
+            [x, .._] with (rest) => either_top(if_some(same(x.low, n), most(x.high)), rest),
         }
     }
 
@@ -102,7 +102,7 @@ namespace Native {
         }
     }
 
-    fn at_most_known(notes: Table<Note>, facts: Facts(), n: ℕ) → Option<Top> {
+    fn at_most_known(notes: Table<Note>, facts: Facts, n: ℕ) → Option<Top> {
         match facts {
             None => None,
             Some(xs) => highest(notes, xs, xs.len())(n),
@@ -127,8 +127,8 @@ namespace Native {
     // One of `xs` says that place `n` holds at least `d`: it is above a number that is known.
     fn enough(notes: Table<Note>, xs: List<Apart>, n, d: ℕ) → Bool {
         match xs {
-            Nil => false,
-            Cons(x, _) with (rest) => same(x.high, n) && at_least(plus_gap((note_at(notes, x.low)).known, x.gap), d) || rest,
+            [] => false,
+            [x, .._] with (rest) => same(x.high, n) && at_least(plus_gap((note_at(notes, x.low)).known, x.gap), d) || rest,
         }
     }
 
@@ -146,13 +146,13 @@ namespace Native {
 
     fn first_room(notes: Table<Note>, all: List<Apart>, bits, d, n: ℕ, xs: List<Apart>) → Option<Top> {
         match xs {
-            Nil => None,
-            Cons(x, _) with (rest) => either_top(if_some(same(x.low, n), top_after(notes, all, bits, d, x.high, x.gap)), rest),
+            [] => None,
+            [x, .._] with (rest) => either_top(if_some(same(x.low, n), top_after(notes, all, bits, d, x.high, x.gap)), rest),
         }
     }
 
     // What `d` more than place `n` holds is at most, for words of so many bits.
-    fn room(notes: Table<Note>, facts: Facts(), bits, d, n: ℕ) → Option<Top> {
+    fn room(notes: Table<Note>, facts: Facts, bits, d, n: ℕ) → Option<Top> {
         match facts {
             None => None,
             Some(xs) => first_room(notes, xs, bits, d, n, xs),
@@ -176,7 +176,7 @@ namespace Native {
         }
     }
 
-    fn enough_here(notes: Table<Note>, facts: Facts(), n, d: ℕ) → Bool {
+    fn enough_here(notes: Table<Note>, facts: Facts, n, d: ℕ) → Bool {
         match facts {
             None => false,
             Some(xs) => enough(notes, xs, n, d),
@@ -191,33 +191,33 @@ namespace Native {
     }
 
     // What links `x + y` to `x`, if `y` is known. `2 ^ bits - 1` more is 1 less.
-    fn links_of_sum(notes: Table<Note>, facts: Facts(), bits, x: ℕ, known: Option<ℕ>) → Links {
+    fn links_of_sum(notes: Table<Note>, facts: Facts, bits, x: ℕ, known: Option<ℕ>) → Links {
         match known {
-            None => no_links(),
+            None => no_links,
             Some(d) => Links { next: either_step(step_up(x, d, room(notes, facts, bits, d, x)), step_down(x, 2 ^ bits - d, enough_here(notes, facts, x, 2 ^ bits - d))), same: None, minus: Some(Difference { whole: x, less: 2 ^ bits - d, bits: bits }) },
         }
     }
 
-    fn note_of_sum(notes: Table<Note>, facts: Facts(), bits, x, y: ℕ) → Note {
-        let a = note_at(notes, x);
-        let b = note_at(notes, y);
-        Note { yes: no_facts(), no: no_facts(), known: None, most: both_tops(plus_top, a.most, b.most), links: links_of_sum(notes, facts, bits, x, b.known) }
+    fn note_of_sum(notes: Table<Note>, facts: Facts, bits, x, y: ℕ) → Note {
+        let a := note_at(notes, x);
+        let b := note_at(notes, y);
+        Note { yes: no_facts, no: no_facts, known: None, most: both_tops(plus_top, a.most, b.most), links: links_of_sum(notes, facts, bits, x, b.known) }
     }
 
-    fn links_of_difference(notes: Table<Note>, facts: Facts(), bits, x: ℕ, known: Option<ℕ>) → Links {
+    fn links_of_difference(notes: Table<Note>, facts: Facts, bits, x: ℕ, known: Option<ℕ>) → Links {
         match known {
-            None => no_links(),
+            None => no_links,
             Some(d) => Links { next: step_down(x, d, enough_here(notes, facts, x, d)), same: None, minus: Some(Difference { whole: x, less: d, bits: bits }) },
         }
     }
 
-    fn note_of_difference(notes: Table<Note>, facts: Facts(), bits, x, y: ℕ) → Note { Note { yes: no_facts(), no: no_facts(), known: None, most: None, links: links_of_difference(notes, facts, bits, x, (note_at(notes, y)).known) } }
+    fn note_of_difference(notes: Table<Note>, facts: Facts, bits, x, y: ℕ) → Note { Note { yes: no_facts, no: no_facts, known: None, most: None, links: links_of_difference(notes, facts, bits, x, (note_at(notes, y)).known) } }
 
     // The place with the same number, before it was made wider, and the bits of its type.
-    fn original(notes: Table<Note>, n, bits: ℕ) → Pair<ℕ, ℕ> { Option::unwrap_or((note_at(notes, n)).links.same, (n, bits)) }
+    fn original(notes: Table<Note>, n, bits: ℕ) → ℕ × ℕ { (note_at(notes, n)).links.same.unwrap_or((n, bits)) }
 
     // A fact about two words, or about what they were before, if both had the same type then.
-    fn fact_about(x, y: ℕ, a, b: Pair<ℕ, ℕ>, gap: ℕ) → Apart {
+    fn fact_about(x, y: ℕ, a, b: ℕ × ℕ, gap: ℕ) → Apart {
         match same(a.snd, b.snd) {
             true => Apart { low: a.fst, high: b.fst, gap: gap },
             false => Apart { low: x, high: y, gap: gap },
@@ -225,8 +225,8 @@ namespace Native {
     }
 
     fn note_of_compare(notes: Table<Note>, bits, x, y: ℕ, k: Compare) → Note {
-        let a = original(notes, x, bits);
-        let b = original(notes, y, bits);
+        let a := original(notes, x, bits);
+        let b := original(notes, y, bits);
         match k {
             below => note_of_bit(Some([fact_about(x, y, a, b, 1)]), Some([fact_about(y, x, b, a, 0)])),
             at_most => note_of_bit(Some([fact_about(x, y, a, b, 0)]), Some([fact_about(y, x, b, a, 1)])),
@@ -235,9 +235,9 @@ namespace Native {
     }
 
     fn note_of_wider(notes: Table<Note>, v, w, x: ℕ) → Note {
-        let a = note_at(notes, x);
+        let a := note_at(notes, x);
         match leb(v, w) {
-            true => Note { yes: no_facts(), no: no_facts(), known: a.known, most: a.most, links: Links { next: None, same: Some(original(notes, x, v)), minus: None } },
+            true => Note { yes: no_facts, no: no_facts, known: a.known, most: a.most, links: Links { next: None, same: Some(original(notes, x, v)), minus: None } },
             false => only_most(a.most),
         }
     }
@@ -281,12 +281,12 @@ namespace Native {
         }
     }
 
-    fn note_of(notes: Table<Note>, facts: Facts(), o: Op, { ts: Scope() }) → Places(ts, takes(o)) → Note {
+    fn note_of(notes: Table<Note>, facts: Facts, o: Op, { ts: Scope }) → Places(ts, takes(o)) → Note {
         match o {
-            word(_, v) => λ _ => Note { yes: no_facts(), no: no_facts(), known: Some(v.toNat()), most: Some(literal(v.toNat())), links: no_links() },
+            word(_, v) => λ _ => Note { yes: no_facts, no: no_facts, known: Some(v.toNat()), most: Some(literal(v.toNat())), links: no_links },
             flag(b) => λ _ => match b {
-                true => note_of_bit(no_facts(), None),
-                false => note_of_bit(None, no_facts()),
+                true => note_of_bit(no_facts, None),
+                false => note_of_bit(None, no_facts),
             },
             arith(k, w) => λ xs => match k {
                 plus => note_of_sum(notes, facts, bits(w), xs.fst.n, xs.snd.fst.n),
@@ -308,7 +308,7 @@ namespace Native {
             resize(v, w) => λ xs => note_of_wider(notes, bits(v), bits(w), xs.fst.n),
             select(_) => λ xs => (note_at(notes, xs.snd.fst.n)).common(note_at(notes, xs.snd.snd.fst.n)),
             invert => λ xs => {
-                let x = note_at(notes, xs.fst.n);
+                let x := note_at(notes, xs.fst.n);
                 note_of_bit(x.no, x.yes)
             },
             size(_) => λ xs => only_most((note_at(notes, xs.fst.n)).most),
@@ -318,17 +318,17 @@ namespace Native {
         }
     }
 
-    theorem no_more({ ts: Scope() }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, t), a: ℕ, le: a <= as_number(t)(look(e, x))):
+    theorem no_more({ ts: Scope }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, t), a: ℕ, le: a <= as_number(t)(look(e, x))):
         Holds(seen(args, e), only_most((note_at(notes, x.n)).most), a)
     {
         only_most_holds(_, _, λ u is => le_trans(_, _, _, le, (note_holds(e, h, x)).most(u, is)))
     }
 
-    theorem of_bit({ V: View }, yes, no: Facts(), n: ℕ, f: 0 < n → All(Fact(V), yes), g: n = 0 → All(Fact(V), no)): Holds(V, note_of_bit(yes, no), n) {
+    theorem of_bit({ V: View }, yes, no: Facts, n: ℕ, f: 0 < n → All(Fact(V), yes), g: n = 0 → All(Fact(V), no)): Holds(V, note_of_bit(yes, no), n) {
         Holds { yes: f, no: g, known: λ k no => Option::none_ne_some(k, no, _), most: λ t no => Option::none_ne_some(t, no, _), links: not_tied(n) }
     }
 
-    theorem bit_holds({ V: View }, yes, no: Facts(), b: Bool, f: b = true → All(Fact(V), yes), g: b = false → All(Fact(V), no)): Holds(V, note_of_bit(yes, no), as_number(Ty::bit)(b)) {
+    theorem bit_holds({ V: View }, yes, no: Facts, b: Bool, f: b = true → All(Fact(V), yes), g: b = false → All(Fact(V), no)): Holds(V, note_of_bit(yes, no), as_number(Ty::bit)(b)) {
         match b {
             true => of_bit(yes, no, 1, λ _ => f(Refl()), λ no => false_elim(succ_ne_zero(0, no))),
             false => of_bit(yes, no, 0, λ no => false_elim(below_zero(0, no)), λ _ => g(Refl())),
@@ -341,16 +341,16 @@ namespace Native {
 
     theorem logic_holds({ V: View }, k: Logic, a, b: Note, x, y: Bool, h: Holds(V, a, as_number(Ty::bit)(x)), g: Holds(V, b, as_number(Ty::bit)(y))): Holds(V, note_of_logic(k, a, b), as_number(Ty::bit)(logic_of(k, x, y))) {
         match k {
-            and => match x generalizing (h) {
-                true => match y generalizing (g) {
+            and => match x {
+                true => match y {
                     true => bit_holds(_, _, true, λ _ => all_together(_, _, _, when_true(a, h), when_true(b, g)), λ no => impossible_tf(no)),
                     false => bit_holds(_, _, false, λ no => impossible_ft(no), λ _ => common_right(_, _, _, when_false(b, g))),
                 },
                 false => bit_holds(_, _, false, λ no => impossible_ft(no), λ _ => common_left(_, _, _, when_false(a, h))),
             },
-            or => match x generalizing (h) {
+            or => match x {
                 true => bit_holds(_, _, true, λ _ => common_left(_, _, _, when_true(a, h)), λ no => impossible_tf(no)),
-                false => match y generalizing (g) {
+                false => match y {
                     true => bit_holds(_, _, true, λ _ => common_right(_, _, _, when_true(b, g)), λ no => impossible_tf(no)),
                     false => bit_holds(_, _, false, λ no => impossible_ft(no), λ _ => all_together(_, _, _, when_false(a, h), when_false(b, g))),
                 },
@@ -359,8 +359,8 @@ namespace Native {
         }
     }
 
-    theorem not_holds({ V: View }, note: Note, b: Bool, h: Holds(V, note, as_number(Ty::bit)(b))): Holds(V, note_of_bit(note.no, note.yes), as_number(Ty::bit)(Bool::not(b))) {
-        match b generalizing (h) {
+    theorem not_holds({ V: View }, note: Note, b: Bool, h: Holds(V, note, as_number(Ty::bit)(b))): Holds(V, note_of_bit(note.no, note.yes), as_number(Ty::bit)(! b)) {
+        match b {
             true => bit_holds(_, _, false, λ no => impossible_ft(no), λ _ => h.yes(le_refl(1))),
             false => bit_holds(_, _, true, λ _ => h.no(Refl()), λ no => impossible_tf(no)),
         }
@@ -371,14 +371,14 @@ namespace Native {
         le_refl(_)
     }
 
-    theorem some_number(v: Option<Value>, has: Has(v)): ∃ a: Number(), number_held(v) = Some(a) {
-        match v generalizing (has) {
+    theorem some_number(v: Option<Value>, has: Has(v)): ∃ a: Number, number_held(v) = Some(a) {
+        match v {
             None => match has {},
             Some(v) => ⟨number(v.ty, v.val), Refl()⟩,
         }
     }
 
-    theorem held_there({ ts: Scope() }, e: Env(ts), n: ℕ, there: n < ts.size): ∃ a: Number(), held(e, n) = Some(a) {
+    theorem held_there({ ts: Scope }, e: Env(ts), n: ℕ, there: n < ts.size): ∃ a: Number, held(e, n) = Some(a) {
         have there: n < e.vals.size := {
             rw(env_size(e));
             there
@@ -387,7 +387,7 @@ namespace Native {
     }
 
     // ## Facts from a test
-    theorem original_is({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w))): Same_as(seen(args, e), (look(e, x)).toNat(), original(notes, x.n, bits(w))) {
+    theorem original_is({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w))): Same_as(seen(args, e), (look(e, x)).toNat(), original(notes, x.n, bits(w))) {
         let note := note_holds(e, h, x);
         rw(original);
         match is: (note_at(notes, x.n)).links.same {
@@ -401,7 +401,7 @@ namespace Native {
         }
     }
 
-    theorem fact_holds({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w)), gap: ℕ, less: (look(e, x)).toNat() + gap <= (look(e, y)).toNat()):
+    theorem fact_holds({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w)), gap: ℕ, less: (look(e, x)).toNat() + gap <= (look(e, y)).toNat()):
         Fact(seen(args, e), fact_about(x.n, y.n, original(notes, x.n, bits(w)), original(notes, y.n, bits(w)), gap))
     {
         let a := original_is(e, h, x);
@@ -428,14 +428,14 @@ namespace Native {
         }
     }
 
-    theorem in_more({ P: Apart → Sort }, { x: Apart }, { xs: List<Apart> }, all: All(P, Some(Cons(x, xs)))): All(P, Some(xs)) { λ y is => all(y, (Bool::or_true_iff(_, _)).mpr(Inr(is))) }
+    theorem in_more({ P: Apart → Sort }, { x: Apart }, { xs: List<Apart> }, all: All(P, Some([x, ..xs]))): All(P, Some(xs)) { λ y is => all(y, (Bool::or_true_iff(_, _)).mpr(Inr(is))) }
 
-    theorem in_front({ P: Apart → Sort }, { x: Apart }, { xs: List<Apart> }, all: All(P, Some(Cons(x, xs)))): P(x) { all(x, (Bool::or_true_iff(_, _)).mpr(Inl(same_fact_self(x)))) }
+    theorem in_front({ P: Apart → Sort }, { x: Apart }, { xs: List<Apart> }, all: All(P, Some([x, ..xs]))): P(x) { all(x, (Bool::or_true_iff(_, _)).mpr(Inl(same_fact_self(x)))) }
 
-    theorem first_top_is(most: ℕ → Option<Top>, n: ℕ, xs: List<Apart>, t: Top): first_top(most, n, xs) = Some(t) → ∃ x: Apart, among(xs, x) = true ∧ x.low = n ∧ most(x.high) = Some(t) {
+    theorem first_top_is(most: ℕ → Option<Top>, n: ℕ, xs: List<Apart>, t: Top): first_top(most, n, xs) = Some(t) → ∃ x: Apart, among(xs, x) ∧ x.low = n ∧ most(x.high) = Some(t) {
         match xs {
-            Nil => λ no => Option::none_ne_some(t, no, _),
-            Cons(x, xs) with (ih) => λ h => match either_top_is(_, _, t, h) {
+            [] => λ no => Option::none_ne_some(t, no, _),
+            [x, ..xs] with (ih) => λ h => match either_top_is(_, _, t, h) {
                 Inl(here) => {
                     let ⟨is, top⟩ := if_some_is(_, _, t, here);
                     ⟨x, ⟨(Bool::or_true_iff(_, _)).mpr(Inl(same_fact_self(x))), ⟨same_sound(_, _, is), top⟩⟩⟩
@@ -448,8 +448,8 @@ namespace Native {
         }
     }
 
-    theorem highest_right({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), xs: List<Apart>, all: All(Fact(seen(args, e)), Some(xs)), steps: ℕ):
-        ∀ n: ℕ, ∀ a: Number(), ∀ t: Top, held(e, n) = Some(a) → highest(notes, xs, steps)(n) = Some(t) → a.fst <= t.worth(args)
+    theorem highest_right({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), xs: List<Apart>, all: All(Fact(seen(args, e)), Some(xs)), steps: ℕ):
+        ∀ n: ℕ, ∀ a: Number, ∀ t: Top, held(e, n) = Some(a) → highest(notes, xs, steps)(n) = Some(t) → a.fst <= t.worth(args)
     {
         match steps {
             0 => λ n a t at top => (note_at_holds(e, h, n, a, at)).most(t, top),
@@ -466,25 +466,25 @@ namespace Native {
         }
     }
 
-    theorem at_most_known_right({ ts: Scope() }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, t)): ∀ u: Top, at_most_known(notes, facts, x.n) = Some(u) → as_number(t)(look(e, x)) <= u.worth(args) {
-        match facts generalizing (h) {
+    theorem at_most_known_right({ ts: Scope }, { t: Ty }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, t)): ∀ u: Top, at_most_known(notes, facts, x.n) = Some(u) → as_number(t)(look(e, x)) <= u.worth(args) {
+        match facts {
             None => λ u no => Option::none_ne_some(u, no, _),
             Some(xs) => λ u is => highest_right(e, h, xs, h.facts, _, x.n, _, u, held_look(e, x), is),
         }
     }
 
     // ## Enough, and room
-    theorem at_least_is(k: Option<ℕ>, gap, d: ℕ): at_least(plus_gap(k, gap), d) = true → ∃ i: ℕ, k = Some(i) ∧ d <= i + gap {
+    theorem at_least_is(k: Option<ℕ>, gap, d: ℕ): at_least(plus_gap(k, gap), d) → ∃ i: ℕ, k = Some(i) ∧ d <= i + gap {
         match k {
             None => λ no => impossible_ft(no),
             Some(i) => λ is => ⟨i, ⟨Refl(), le_of_leb(_, _, is)⟩⟩,
         }
     }
 
-    theorem enough_is({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), n, d: ℕ, a: Number(), at: held(e, n) = Some(a), xs: List<Apart>): All(Fact(seen(args, e)), Some(xs)) → enough(notes, xs, n, d) = true → d <= a.fst {
+    theorem enough_is({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), n, d: ℕ, a: Number, at: held(e, n) = Some(a), xs: List<Apart>): All(Fact(seen(args, e)), Some(xs)) → enough(notes, xs, n, d) → d <= a.fst {
         match xs {
-            Nil => λ _ no => impossible_ft(no),
-            Cons(x, xs) with (ih) => λ all is => match Bool::or_true_split(_, _, is) {
+            [] => λ _ no => impossible_ft(no),
+            [x, ..xs] with (ih) => λ all is => match Bool::or_true_split(_, _, is) {
                 Inr(later) => ih(in_more(all), later),
                 Inl(here) => {
                     let ⟨is_n, some⟩ := Bool::and_true_split(_, _, here);
@@ -501,18 +501,18 @@ namespace Native {
 
     // `p` is what the variable holds. The number that it is below is in place `n`.
     theorem top_after_right(
-        { ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), xs: List<Apart>, all: All(Fact(seen(args, e)), Some(xs)), bits, d, n, gap: ℕ, b: Number(), at: held(e, n) = Some(b),
+        { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), xs: List<Apart>, all: All(Fact(seen(args, e)), Some(xs)), bits, d, n, gap: ℕ, b: Number, at: held(e, n) = Some(b),
         p: ℕ, below: p + gap <= b.fst, small: b.fst < 2 ^ bits, t: Top, is: top_after(notes, xs, bits, d, n, gap) = Some(t)
     ): p + d <= t.worth(args) ∧ p + d < 2 ^ bits
     {
         rw(top_after) in is;
-        match near: leb(d, gap) generalizing (is) {
+        match near: leb(d, gap) {
             true => {
                 have near: d <= gap := le_of_leb(_, _, near);
                 have top := highest_right(e, h, xs, all, _, n, b, t, at, is);
                 ⟨by omega, by omega⟩
             },
-            false => match links: (note_at(notes, n)).links.minus generalizing (is) {
+            false => match links: (note_at(notes, n)).links.minus {
                 None => Option::none_ne_some(t, is, _),
                 Some(m) => {
                     let ⟨ok, top⟩ := if_some_is(_, _, t, is);
@@ -533,13 +533,13 @@ namespace Native {
     }
 
     theorem first_room_right(
-        { ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), whole: List<Apart>, all: All(Fact(seen(args, e)), Some(whole)), bits, d, n: ℕ, a: Number(), at: held(e, n) = Some(a), word: a.snd = 2 ^ bits, t: Top,
+        { ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), whole: List<Apart>, all: All(Fact(seen(args, e)), Some(whole)), bits, d, n: ℕ, a: Number, at: held(e, n) = Some(a), word: a.snd = 2 ^ bits, t: Top,
         xs: List<Apart>
     ): All(Fact(seen(args, e)), Some(xs)) → first_room(notes, whole, bits, d, n, xs) = Some(t) → a.fst + d <= t.worth(args) ∧ a.fst + d < 2 ^ bits
     {
         match xs {
-            Nil => λ _ no => Option::none_ne_some(t, no, _),
-            Cons(x, xs) with (ih) => λ these is => match either_top_is(_, _, t, is) {
+            [] => λ _ no => Option::none_ne_some(t, no, _),
+            [x, ..xs] with (ih) => λ these is => match either_top_is(_, _, t, is) {
                 Inr(later) => ih(in_more(these), later),
                 Inl(here) => {
                     let ⟨is_n, top⟩ := if_some_is(_, _, t, here);
@@ -553,15 +553,15 @@ namespace Native {
         }
     }
 
-    theorem room_right({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w)), d: ℕ): ∀ t: Top, room(notes, facts, bits(w), d, x.n) = Some(t) → (look(e, x)).toNat() + d <= t.worth(args) ∧ (look(e, x)).toNat() + d < 2 ^ bits(w) {
-        match facts generalizing (h) {
+    theorem room_right({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w)), d: ℕ): ∀ t: Top, room(notes, facts, bits(w), d, x.n) = Some(t) → (look(e, x)).toNat() + d <= t.worth(args) ∧ (look(e, x)).toNat() + d < 2 ^ bits(w) {
+        match facts {
             None => λ t no => Option::none_ne_some(t, no, _),
             Some(xs) => λ t is => first_room_right(e, h, xs, h.facts, bits(w), d, x.n, _, held_look(e, x), Refl(), t, xs, h.facts, is),
         }
     }
 
-    theorem enough_here_is({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w)), d: ℕ): enough_here(notes, facts, x.n, d) = true → d <= (look(e, x)).toNat() {
-        match facts generalizing (h) {
+    theorem enough_here_is({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w)), d: ℕ): enough_here(notes, facts, x.n, d) → d <= (look(e, x)).toNat() {
+        match facts {
             None => λ no => impossible_ft(no),
             Some(xs) => enough_is(e, h, x.n, d, _, held_look(e, x), xs, h.facts),
         }
@@ -603,7 +603,7 @@ namespace Native {
 
     theorem back({ n: ℕ }, x, y: BitVec(n), some: y.toNat() <= x.toNat()): (x - y).toNat() + y.toNat() = x.toNat() { by omega }
 
-    theorem no_same({ V: View }, a: ℕ): ∀ x: Pair<ℕ, ℕ>, None = Some(x) → Same_as(V, a, x) { λ x no => Option::none_ne_some(x, no, _) }
+    theorem no_same({ V: View }, a: ℕ): ∀ x: ℕ × ℕ, None = Some(x) → Same_as(V, a, x) { λ x no => Option::none_ne_some(x, no, _) }
 
     // `x + y` for a `y` that is `d` below `2 ^ n`.
     theorem around({ n: ℕ }, x, y: BitVec(n), d: ℕ, is: d = 2 ^ n - y.toNat(), some: d <= x.toNat()): (x + y).toNat() + d = x.toNat() {
@@ -622,7 +622,7 @@ namespace Native {
     }
 
     // A step from `x` to `a`.
-    theorem up_right({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w)), d, a: ℕ, sum: (look(e, x)).toNat() + d < 2 ^ bits(w) → a = (look(e, x)).toNat() + d):
+    theorem up_right({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w)), d, a: ℕ, sum: (look(e, x)).toNat() + d < 2 ^ bits(w) → a = (look(e, x)).toNat() + d):
         ∀ z: Step, step_up(x.n, d, room(notes, facts, bits(w), d, x.n)) = Some(z) → Steps_from(seen(args, e), a, z)
     {
         λ z step => {
@@ -638,7 +638,7 @@ namespace Native {
         }
     }
 
-    theorem down_right({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w)), d, a: ℕ, left: d <= (look(e, x)).toNat() → a + d = (look(e, x)).toNat()):
+    theorem down_right({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(w)), d, a: ℕ, left: d <= (look(e, x)).toNat() → a + d = (look(e, x)).toNat()):
         ∀ z: Step, step_down(x.n, d, enough_here(notes, facts, x.n, d)) = Some(z) → Steps_from(seen(args, e), a, z)
     {
         λ z step => {
@@ -654,7 +654,7 @@ namespace Native {
         }
     }
 
-    theorem left_right({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, e: Env(ts), x: Place(ts, Ty::word(w)), d, a: ℕ, left: d <= (look(e, x)).toNat() → a + d = (look(e, x)).toNat()): Left_of(seen(args, e), a, Difference { whole: x.n, less: d, bits: bits(w) }) {
+    theorem left_right({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, e: Env(ts), x: Place(ts, Ty::word(w)), d, a: ℕ, left: d <= (look(e, x)).toNat() → a + d = (look(e, x)).toNat()): Left_of(seen(args, e), a, Difference { whole: x.n, less: d, bits: bits(w) }) {
         Left_of {
             inside: place_below(x), is: λ p at => {
                 rw(-(Option::some_inj(_, _, held_look(e, x).symm.trans(at))));
@@ -670,10 +670,10 @@ namespace Native {
         }
     }
 
-    theorem sum_tied({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w)), known: Option<ℕ>, is: ∀ d: ℕ, known = Some(d) → (look(e, y)).toNat() = d):
+    theorem sum_tied({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w)), known: Option<ℕ>, is: ∀ d: ℕ, known = Some(d) → (look(e, y)).toNat() = d):
         Tied(seen(args, e), links_of_sum(notes, facts, bits(w), x.n, known), (look(e, x) + look(e, y)).toNat())
     {
-        match known generalizing (is) {
+        match known {
             None => not_tied(_),
             Some(d) => {
                 have far: (look(e, y)).toNat() = d := is(d, Refl());
@@ -696,11 +696,11 @@ namespace Native {
         }
     }
 
-    theorem sum_holds({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w))): Holds(seen(args, e), note_of_sum(notes, facts, bits(w), x.n, y.n), (look(e, x) + look(e, y)).toNat()) {
+    theorem sum_holds({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w))): Holds(seen(args, e), note_of_sum(notes, facts, bits(w), x.n, y.n), (look(e, x) + look(e, y)).toNat()) {
         let a := note_holds(e, h, x);
         let b := note_holds(e, h, y);
         Holds {
-            yes: λ _ => all_none(), no: λ _ => all_none(), known: λ k no => Option::none_ne_some(k, no, _), most: λ t is => {
+            yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(k, no, _), most: λ t is => {
                 let ⟨u, ⟨v, ⟨one, ⟨two, sum⟩⟩⟩⟩ := both_tops_are(_, _, _, t, is);
                 rw(sum);
                 le_trans(_, _, _, sum_at_most(look(e, x), look(e, y)), add_le_mono(_, _, _, _, a.most(u, one), b.most(v, two)))
@@ -708,10 +708,10 @@ namespace Native {
         }
     }
 
-    theorem difference_tied({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w)), known: Option<ℕ>, is: ∀ d: ℕ, known = Some(d) → (look(e, y)).toNat() = d):
+    theorem difference_tied({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w)), known: Option<ℕ>, is: ∀ d: ℕ, known = Some(d) → (look(e, y)).toNat() = d):
         Tied(seen(args, e), links_of_difference(notes, facts, bits(w), x.n, known), (look(e, x) - look(e, y)).toNat())
     {
-        match known generalizing (is) {
+        match known {
             None => not_tied(_),
             Some(d) => {
                 have far: (look(e, y)).toNat() = d := is(d, Refl());
@@ -730,8 +730,8 @@ namespace Native {
         }
     }
 
-    theorem difference_holds({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w))): Holds(seen(args, e), note_of_difference(notes, facts, bits(w), x.n, y.n), (look(e, x) - look(e, y)).toNat()) {
-        Holds { yes: λ _ => all_none(), no: λ _ => all_none(), known: λ k no => Option::none_ne_some(k, no, _), most: λ t no => Option::none_ne_some(t, no, _), links: difference_tied(e, h, x, y, _, (note_holds(e, h, y)).known) }
+    theorem difference_holds({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w))): Holds(seen(args, e), note_of_difference(notes, facts, bits(w), x.n, y.n), (look(e, x) - look(e, y)).toNat()) {
+        Holds { yes: λ _ => all_none, no: λ _ => all_none, known: λ k no => Option::none_ne_some(k, no, _), most: λ t no => Option::none_ne_some(t, no, _), links: difference_tied(e, h, x, y, _, (note_holds(e, h, y)).known) }
     }
 
     theorem one_apart(a, b: ℕ, h: Succ(a) <= b): a + 1 <= b { by omega }
@@ -742,7 +742,7 @@ namespace Native {
 
     theorem not_at_most(a, b: ℕ, h: ¬(a <= b)): b + 1 <= a { by omega }
 
-    theorem compare_holds({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w)), k: Compare):
+    theorem compare_holds({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w)), k: Compare):
         Holds(seen(args, e), note_of_compare(notes, bits(w), x.n, y.n, k), as_number(Ty::bit)(compute(compare(k, w))((look(e, x), (look(e, y), ())))))
     {
         match k {
@@ -752,15 +752,15 @@ namespace Native {
         }
     }
 
-    theorem wider_holds({ ts: Scope() }, { args: ℕ → ℕ }, { v: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(v)), w: ℕ): Holds(seen(args, e), note_of_wider(notes, bits(v), w, x.n), (BitVec::resize(look(e, x), w)).toNat()) {
+    theorem wider_holds({ ts: Scope }, { args: ℕ → ℕ }, { v: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x: Place(ts, Ty::word(v)), w: ℕ): Holds(seen(args, e), note_of_wider(notes, bits(v), w, x.n), (look(e, x).resize(w)).toNat()) {
         let note := note_holds(e, h, x);
         rw(note_of_wider);
         match is: leb(bits(v), w) {
             true => {
-                have same_number: (BitVec::resize(look(e, x), w)).toNat() = (look(e, x)).toNat() := BitVec::resize_toNat(bits(v), w, le_of_leb(_, _, is), look(e, x));
+                have same_number: (look(e, x).resize(w)).toNat() = (look(e, x)).toNat() := BitVec::resize_toNat(bits(v), w, le_of_leb(_, _, is), look(e, x));
                 rw(same_number);
                 Holds {
-                    yes: λ _ => all_none(), no: λ _ => all_none(), known: note.known, most: note.most, links: Tied {
+                    yes: λ _ => all_none, no: λ _ => all_none, known: note.known, most: note.most, links: Tied {
                         next: λ z no => Option::none_ne_some(z, no, _), same: λ z here => {
                             rw(-(Option::some_inj(_, _, here)));
                             original_is(e, h, x)
@@ -772,7 +772,7 @@ namespace Native {
         }
     }
 
-    theorem product_holds({ ts: Scope() }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w))):
+    theorem product_holds({ ts: Scope }, { args: ℕ → ℕ }, { w: Width }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w))):
         Holds(seen(args, e), only_most(both_tops(times_top, (note_at(notes, x.n)).most, (note_at(notes, y.n)).most)), (look(e, x) * look(e, y)).toNat())
     {
         only_most_holds(_, _, λ t is => {
@@ -783,7 +783,7 @@ namespace Native {
     }
 
     // One of the two.
-    theorem select_holds({ V: View }, b: Bool, m, n: Note, { t: Ty }, x, y: Val(t), h: Holds(V, m, as_number(t)(x)), g: Holds(V, n, as_number(t)(y))): Holds(V, m.common(n), as_number(t)(Bool::select(b, x, y))) {
+    theorem select_holds({ V: View }, b: Bool, m, n: Note, { t: Ty }, x, y: Val(t), h: Holds(V, m, as_number(t)(x)), g: Holds(V, n, as_number(t)(y))): Holds(V, m.common(n), as_number(t)(b.select(x, y))) {
         match b {
             true => holds_common_left(_, _, _, h),
             false => holds_common_right(_, _, _, g),
@@ -814,7 +814,7 @@ namespace Native {
         }
     }
 
-    theorem quotient_holds({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, { w: Width }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w))):
+    theorem quotient_holds({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, { w: Width }, e: Env(ts), h: Noted(ts, args, notes, facts, e), x, y: Place(ts, Ty::word(w))):
         Holds(seen(args, e), only_most(most_over((note_at(notes, x.n)).most, (note_at(notes, y.n)).known)), (look(e, x) / look(e, y)).toNat())
     {
         only_most_holds(_, _, λ u is => {
@@ -853,17 +853,17 @@ namespace Native {
         }
     }
 
-    theorem note_of_holds({ ts: Scope() }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts() }, e: Env(ts), h: Noted(ts, args, notes, facts, e), o: Op): ∀ xs: Places(ts, takes(o)), Holds(seen(args, e), note_of(notes, facts, o, xs), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) {
+    theorem note_of_holds({ ts: Scope }, { args: ℕ → ℕ }, { notes: Table<Note> }, { facts: Facts }, e: Env(ts), h: Noted(ts, args, notes, facts, e), o: Op): ∀ xs: Places(ts, takes(o)), Holds(seen(args, e), note_of(notes, facts, o, xs), as_number(gives(o))(compute(o)(read(takes(o), e)(xs)))) {
         match o {
             word(_, v) => λ _ => Holds {
-                yes: λ _ => all_none(), no: λ _ => all_none(), known: λ k is => Option::some_inj(_, _, is), most: λ t is => {
+                yes: λ _ => all_none, no: λ _ => all_none, known: λ k is => Option::some_inj(_, _, is), most: λ t is => {
                     rw(-(Option::some_inj(_, _, is)));
                     le_refl(_)
                 }, links: not_tied(_)
             },
             flag(b) => λ _ => match b {
-                true => bit_holds(no_facts(), None, true, λ _ => all_none(), λ no => impossible_tf(no)),
-                false => bit_holds(None, no_facts(), false, λ no => impossible_ft(no), λ _ => all_none()),
+                true => bit_holds(no_facts, None, true, λ _ => all_none, λ no => impossible_tf(no)),
+                false => bit_holds(None, no_facts, false, λ no => impossible_ft(no), λ _ => all_none),
             },
             arith(k, w) => λ xs => match k {
                 plus => sum_holds(e, h, xs.fst, xs.snd.fst),

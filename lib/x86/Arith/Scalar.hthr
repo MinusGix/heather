@@ -19,7 +19,7 @@ import x86::Syntax::Operand;
 import x86::Std::List::{ List::filter };
 
 namespace AluOp {
-    fn apply({ n: Nat }, a, b: Bits(n), z: AluOp) → Bits(n) {
+    fn apply({ n: ℕ }, a, b: Bits(n), z: AluOp) → Bits(n) {
         match z {
             add => a + b,
             sub => a - b,
@@ -31,7 +31,7 @@ namespace AluOp {
 }
 
 namespace CarryOp {
-    fn apply({ n: Nat }, carry: Bool, a, b: Bits(n), u: CarryOp) → Bits(n) {
+    fn apply({ n: ℕ }, carry: Bool, a, b: Bits(n), u: CarryOp) → Bits(n) {
         match u {
             adc => a + b + Bits::ofBool(n, carry),
             sbb => a - b - Bits::ofBool(n, carry)
@@ -40,17 +40,17 @@ namespace CarryOp {
 }
 
 namespace UnaryOp {
-    fn apply({ n: Nat }, a: Bits(n), y: UnaryOp) → Bits(n) {
+    fn apply({ n: ℕ }, a: Bits(n), y: UnaryOp) → Bits(n) {
         match y {
             inc => a + bv(1, n),
             dec => a - bv(1, n),
-            neg => BitVec::neg(a)
+            neg => a.neg()
         }
     }
 }
 
 namespace Adjusted {
-    fn apply({ n: Nat }, a, correction: Bits(n), z: Adjusted) → Bits(n) {
+    fn apply({ n: ℕ }, a, correction: Bits(n), z: Adjusted) → Bits(n) {
         match z {
             sum => a + correction,
             difference => a - correction
@@ -60,7 +60,7 @@ namespace Adjusted {
 
 namespace Scalar {
     // How many low bits of a shift count are used.
-    fn countBits(x: Size) → Nat {
+    fn countBits(x: Size) → ℕ {
         match x {
             b64 => 6,
             _ => 5
@@ -69,11 +69,11 @@ namespace Scalar {
 }
 
 namespace ShiftOp {
-    fn apply({ n: Nat }, a: Bits(n), k: Nat, z: ShiftOp) → Bits(n) {
+    fn apply({ n: ℕ }, a: Bits(n), k: ℕ, z: ShiftOp) → Bits(n) {
         match z {
             shl => a << min(k, n),
             shr => a >> k,
-            sar => Bits::sshiftRight(a, k),
+            sar => a.sshiftRight(k),
             rol => (a << (k % n)) | (a >>(n - (k % n))),
             ror => (a >>(k % n)) | (a << (n - (k % n)))
         }
@@ -91,13 +91,13 @@ namespace PlainShift {
 }
 
 namespace ShiftOp {
-    fn carry({ n: Nat }, a, x: Bits(n), k: Nat, x': ShiftOp) → Bool {
+    fn carry({ n: ℕ }, a, x: Bits(n), k: ℕ, x': ShiftOp) → Bool {
         match x' {
-            shl => ble(k, n) && Bits::bit(a, n - k),
-            shr => Bits::bit(a, k - 1),
-            sar => Bits::bit(a, min(k - 1, n - 1)),
-            rol => Bits::bit(x, 0),
-            ror => Bits::msb(x)
+            shl => ble(k, n) && a.bit(n - k),
+            shr => a.bit(k - 1),
+            sar => a.bit(min(k - 1, n - 1)),
+            rol => x.bit(0),
+            ror => x.msb()
         }
     }
 }
@@ -140,80 +140,80 @@ namespace Adjusted {
 
 namespace Direction {
     // The carry rotates as the top bit of a wider word.
-    fn rotateWithCarry({ n: Nat }, carry: Bool, a: Bits(n), k: Nat, u: Direction) → Bits(1 + n) {
+    fn rotateWithCarry({ n: ℕ }, carry: Bool, a: Bits(n), k: ℕ, u: Direction) → Bits(1 + n) {
         match u {
-            left => ShiftOp::apply(BitVec::append(Bits::ofBool(1, carry), a), k, ShiftOp::rol),
-            right => ShiftOp::apply(BitVec::append(Bits::ofBool(1, carry), a), k, ShiftOp::ror)
+            left => ShiftOp::apply(Bits::ofBool(1, carry).append(a), k, ShiftOp::rol),
+            right => ShiftOp::apply(Bits::ofBool(1, carry).append(a), k, ShiftOp::ror)
         }
     }
 
     // Shift `a` by `k ≤ n`, filling from `b`.
-    fn shiftIn({ n: Nat }, a, b: Bits(n), k: Nat, u: Direction) → Bits(n) {
+    fn shiftIn({ n: ℕ }, a, b: Bits(n), k: ℕ, u: Direction) → Bits(n) {
         match u {
-            left => Bits::slice(BitVec::append(a, b), n - k, n),
-            right => Bits::slice(BitVec::append(b, a), k, n)
+            left => Bits::slice(a.append(b), n - k, n),
+            right => Bits::slice(b.append(a), k, n)
         }
     }
 
-    fn lastOut({ n: Nat }, a: Bits(n), k: Nat, z: Direction) → Bool {
+    fn lastOut({ n: ℕ }, a: Bits(n), k: ℕ, z: Direction) → Bool {
         match z {
-            left => Bits::bit(a, n - k),
-            right => Bits::bit(a, k - 1)
+            left => a.bit(n - k),
+            right => a.bit(k - 1)
         }
     }
 }
 
 namespace Sign {
-    fn extend({ n: Nat }, m: Nat, x: Bits(n), z: Sign) → Bits(m) {
+    fn extend({ n: ℕ }, m: ℕ, x: Bits(n), z: Sign) → Bits(m) {
         match z {
             unsigned => Bits::zext(m, x),
             signed => Bits::sext(m, x)
         }
     }
 
-    fn toInt({ n: Nat }, x: Bits(n), y: Sign) → Int {
+    fn toInt({ n: ℕ }, x: Bits(n), y: Sign) → Int {
         match y {
-            unsigned => OfNat(Bits::toNat(x)),
-            signed => Bits::toInt(x)
+            unsigned => OfNat(x.toNat()),
+            signed => x.toInt()
         }
     }
 
-    fn negative({ n: Nat }, x: Bits(n), y: Sign) → Bool {
+    fn negative({ n: ℕ }, x: Bits(n), y: Sign) → Bool {
         match y {
             unsigned => false,
-            signed => Bits::msb(x)
+            signed => x.msb()
         }
     }
 
     // `x` does not fit in `m` bits.
-    fn overflows({ n: Nat }, sign: Sign, m: Nat, x: Bits(n)) → Bool { bne(extend(n, Bits::zext(m, x), sign), x) }
+    fn overflows({ n: ℕ }, sign: Sign, m: ℕ, x: Bits(n)) → Bool { bne(extend(n, Bits::zext(m, x), sign), x) }
 
-    fn product({ n: Nat }, sign: Sign, a, b: Bits(n)) → Bits(2 * n) { extend(2 * n, a, sign) * extend(2 * n, b, sign) }
+    fn product({ n: ℕ }, sign: Sign, a, b: Bits(n)) → Bits(2 * n) { extend(2 * n, a, sign) * extend(2 * n, b, sign) }
 }
 
 namespace Scalar {
-    fn negateIf({ n: Nat }, b: Bool, x: Bits(n)) → Bits(n) { if b { BitVec::neg(x) } else { x } }
+    fn negateIf({ n: ℕ }, b: Bool, x: Bits(n)) → Bits(n) { if b { x.neg() } else { x } }
 }
 
 namespace Sign {
-    fn magnitude({ n: Nat }, sign: Sign, m: Nat, x: Bits(n)) → Bits(m) { Scalar::negateIf(negative(x, sign), extend(m, x, sign)) }
+    fn magnitude({ n: ℕ }, sign: Sign, m: ℕ, x: Bits(n)) → Bits(m) { Scalar::negateIf(negative(x, sign), extend(m, x, sign)) }
 }
 
 namespace Scalar {
     // PF is the even parity of bits 0 to 7.
-    fn resultFlags({ n: Nat }, x: Bits(n), f: Flags) → Flags { f with { zf = beq(x, bv(0, n)), sf = Bits::msb(x), pf = beq(List::length(List::filter(Bits::bit(x), List::range(8))) % 2, 0) } }
+    fn resultFlags({ n: ℕ }, x: Bits(n), f: Flags) → Flags { f with { zf = beq(x, bv(0, n)), sf = x.msb(), pf = beq(List::filter(x.bit(), List::range(8)).length() % 2, 0) } }
 
     // Flags after `x = a + b`, with or without a carry in.
-    fn addFlags({ n: Nat }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb((a & b) | ((a | b) & (BitVec::complement(x)))), af = Bits::bit(a ⊕ b ⊕ x, 4), of = Bits::msb((a ⊕ x) & (b ⊕ x)) } }
+    fn addFlags({ n: ℕ }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb((a & b) | ((a | b) & (x.complement()))), af = (a ⊕ b ⊕ x).bit(4), of = ((a ⊕ x) & (b ⊕ x)).msb() } }
 
     // Flags after `x = a - b`, with or without a borrow in.
-    fn subFlags({ n: Nat }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & x)), af = Bits::bit(a ⊕ b ⊕ x, 4), of = Bits::msb((a ⊕ b) & (a ⊕ x)) } }
+    fn subFlags({ n: ℕ }, a, b, x: Bits(n), f: Flags) → Flags { resultFlags(x, f) with { cf = Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & x)), af = (a ⊕ b ⊕ x).bit(4), of = ((a ⊕ b) & (a ⊕ x)).msb() } }
 
-    fn compareFlags({ n: Nat }, a, b: Bits(n)) → Flags → Flags { subFlags(a, b, a - b) }
+    fn compareFlags({ n: ℕ }, a, b: Bits(n)) → Flags → Flags { subFlags(a, b, a - b) }
 }
 
 namespace CarryOp {
-    fn flags({ n: Nat }, a, b, x: Bits(n), f: Flags, v: CarryOp) → Flags {
+    fn flags({ n: ℕ }, a, b, x: Bits(n), f: Flags, v: CarryOp) → Flags {
         match v {
             adc => Scalar::addFlags(a, b, x, f),
             sbb => Scalar::subFlags(a, b, x, f)
@@ -238,7 +238,7 @@ namespace AdxOp {
 }
 
 namespace UnaryOp {
-    fn flags({ n: Nat }, a, x: Bits(n), f: Flags, u: UnaryOp) → Flags {
+    fn flags({ n: ℕ }, a, x: Bits(n), f: Flags, u: UnaryOp) → Flags {
         match u {
             inc => Scalar::addFlags(a, bv(1, n), x, f) with { cf = f.cf },
             dec => Scalar::subFlags(a, bv(1, n), x, f) with { cf = f.cf },
@@ -292,7 +292,7 @@ namespace LoopOp {
 
 namespace Half {
     // How many bits come before the first set bit, counting from this end.
-    fn zeros({ n: Nat }, x: Bits(n), y: Half) → Nat {
+    fn zeros({ n: ℕ }, x: Bits(n), y: Half) → ℕ {
         match y {
             low => Lanes::trailingZeros(x),
             high => Lanes::leadingZeros(x)
@@ -301,15 +301,15 @@ namespace Half {
 }
 
 namespace BlsOp {
-    fn apply({ n: Nat }, x: Bits(n), y: BlsOp) → Bits(n) {
+    fn apply({ n: ℕ }, x: Bits(n), y: BlsOp) → Bits(n) {
         match y {
-            blsi => x & BitVec::neg(x),
+            blsi => x & x.neg(),
             blsmsk => x ⊕ (x - bv(1, n)),
             blsr => x & (x - bv(1, n))
         }
     }
 
-    fn carry({ n: Nat }, x: Bits(n), y: BlsOp) → Bool {
+    fn carry({ n: ℕ }, x: Bits(n), y: BlsOp) → Bool {
         match y {
             blsi => bne(x, bv(0, n)),
             blsmsk => beq(x, bv(0, n)),
@@ -319,24 +319,24 @@ namespace BlsOp {
 }
 
 namespace Scalar {
-    fn lowBits({ n: Nat }, x: Bits(n), count: Nat) → Bits(n) { Bits::zext(n, Bits::zext(count, x)) }
+    fn lowBits({ n: ℕ }, x: Bits(n), count: ℕ) → Bits(n) { Bits::zext(n, Bits::zext(count, x)) }
 }
 
 namespace BtOp {
-    fn apply({ n: Nat }, a: Bits(n), k: Nat, z: BtOp) → Bits(n) {
+    fn apply({ n: ℕ }, a: Bits(n), k: ℕ, z: BtOp) → Bits(n) {
         match z {
-            bts => Bits::setBit(a, k, true),
-            btr => Bits::setBit(a, k, false),
-            btc => Bits::setBit(a, k, ! Bits::bit(a, k))
+            bts => a.setBit(k, true),
+            btr => a.setBit(k, false),
+            btc => a.setBit(k, ! a.bit(k))
         }
     }
 }
 
 namespace Half {
-    fn firstSet({ n: Nat }, x: Bits(n), y: Half) → Nat {
+    fn firstSet({ n: ℕ }, x: Bits(n), y: Half) → ℕ {
         match y {
             low => Lanes::trailingZeros(x),
-            high => Nat::log2(Bits::toNat(x))
+            high => x.toNat().log2()
         }
     }
 }

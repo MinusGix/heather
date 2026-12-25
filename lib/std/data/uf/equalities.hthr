@@ -25,7 +25,7 @@ struct Equalities<R> {
 }
 
 namespace Equalities<R> {
-    fn new(n: ℕ) → Equalities<R> { Equalities { state: UfImage::new(n), given: Nil, right: Squash::mk(UfImage::right_new(n)) } }
+    fn new(n: ℕ) → Equalities<R> { Equalities { state: UfImage::new(n), given: [], right: Squash::mk(UfImage::right_new(n)) } }
 
     fn size(s: Equalities<R>) → ℕ { s.state.forest.n }
 
@@ -70,7 +70,7 @@ namespace Equalities<R> {
 }
 
 namespace Equalities<R> {
-    theorem given_new(n: ℕ): (new<R>(n)).given = Nil { Refl() }
+    theorem given_new(n: ℕ): (new<R>(n)).given = [] { Refl() }
 
     theorem size_new(n: ℕ): (new<R>(n)).size() = n { Refl() }
 
@@ -100,10 +100,10 @@ namespace Equalities<R> {
     theorem add_adds(s: Equalities<R>, { a, b: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size()): s.add(a, b, reason).given = [UfEdge::mk(a, b, reason), ..s.given] ∧ s.add(a, b, reason).size() = s.size() { add_at_adds(s, reason, in_a, in_b, _, _) }
 
     // Numbers are the same exactly if they have one root.
-    theorem equal_iff(s: Equalities<R>, { a, b: ℕ }, in_a: a < s.size(), in_b: b < s.size()): s.equal(a, b) = true ↔ s.root(a) = s.root(b) { UnionFind::connected_iff(s.state.forest, in_a, in_b) }
+    theorem equal_iff(s: Equalities<R>, { a, b: ℕ }, in_a: a < s.size(), in_b: b < s.size()): s.equal(a, b) ↔ s.root(a) = s.root(b) { UnionFind::connected_iff(s.state.forest, in_a, in_b) }
 
     // Only numbers inside are equal.
-    theorem equal_inside(s: Equalities<R>, { a, b: ℕ }, h: s.equal(a, b) = true): a < s.size() ∧ b < s.size() { UnionFind::connected_inside(s.state.forest, h) }
+    theorem equal_inside(s: Equalities<R>, { a, b: ℕ }, h: s.equal(a, b)): a < s.size() ∧ b < s.size() { UnionFind::connected_inside(s.state.forest, h) }
 
     theorem equal_outside(s: Equalities<R>, a: ℕ, { b: ℕ }, outside: s.size() <= b): s.equal(a, b) = false {
         match uf_cases(s.equal(a, b)) {
@@ -147,7 +147,7 @@ namespace Equalities<R> {
     theorem add_is_link(s: Equalities<R>, { a, b: ℕ }, reason: R, in_a: a < s.size(), in_b: b < s.size()): {
         ∃ in_a: a < s.size(), ∃ in_b: b < s.size(), s.add(a, b, reason) = s.link(a, b, reason, in_a, in_b, eq_dec(_, _))
     } {
-        have at: ∀ i: ℕ, i < s.size() → ∃ h: i < s.size(), side(i, s.size()) = Inl(h) := λ i inside => match side(i, s.size()) {
+        have at: ∀ i < s.size(), ∃ h: i < s.size(), side(i, s.size()) = Inl(h) := λ i inside => match side(i, s.size()) {
             Inl(h) => ⟨h, Refl()⟩,
             Inr(outside) => match lt_irrefl(_, lt_of_lt_of_le(_, _, _, inside, outside)) {},
         };
@@ -207,7 +207,7 @@ namespace Equalities<R> {
     }
 
     // If two numbers are equal, there is an explanation, and else there is none.
-    theorem explain_some(s: Equalities<R>, { a, b: ℕ }, h: s.equal(a, b) = true): ∃ path: List<UfStep<R>>, s.explain(a, b) = Some(path) { ⟨_, UfImage::explain_some(h)⟩ }
+    theorem explain_some(s: Equalities<R>, { a, b: ℕ }, h: s.equal(a, b)): ∃ path: List<UfStep<R>>, s.explain(a, b) = Some(path) { ⟨_, UfImage::explain_some(h)⟩ }
 
     theorem explain_none(s: Equalities<R>, { a, b: ℕ }, h: s.equal(a, b) = false): s.explain(a, b) = None { UfImage::explain_none(h) }
 
@@ -218,7 +218,7 @@ namespace Equalities<R> {
     theorem explain_given(s: Equalities<R>, { a, b: ℕ }, { path: List<UfStep<R>> }, h: s.explain(a, b) = Some(path)): ∥OfLinks(path, s.given)∥ { squash_map(s.right, λ r => (UfImage::explain_right(r, h)).right) }
 
     // Each equality that was added holds.
-    theorem given_equal(s: Equalities<R>, e: UfEdge<R>, m: Mem(e, s.given)): s.equal(e.a, e.b) = true {
+    theorem given_equal(s: Equalities<R>, e: UfEdge<R>, m: Mem(e, s.given)): s.equal(e.a, e.b) {
         s.by_right(λ r => {
             let ⟨in_a, in_b, same⟩ := r.links(e, m);
             (s.equal_iff(in_a, in_b)).mpr(same)
@@ -226,7 +226,7 @@ namespace Equalities<R> {
     }
 
     // Whatever walk there is over them, its ends are equal.
-    theorem walk_equal(s: Equalities<R>, path: List<UfStep<R>>, { a, b: ℕ }, in_a: a < s.size(), walk: Walk(path, a, b), given: OfLinks(path, s.given)): s.equal(a, b) = true {
+    theorem walk_equal(s: Equalities<R>, path: List<UfStep<R>>, { a, b: ℕ }, in_a: a < s.size(), walk: Walk(path, a, b), given: OfLinks(path, s.given)): s.equal(a, b) {
         Squash::recover_with(squash_map(s.right, λ r => {
             let ⟨in_b, same⟩ := UfImage::walk_together(r, path, in_a, walk, given);
             (equal_iff(s, in_a, in_b)).mpr(same)
@@ -237,7 +237,7 @@ namespace Equalities<R> {
     }
 
     // If each equality that was added holds for the values, so does each that follows.
-    theorem equal_values<A: Compare>(s: Equalities<R>, value: ℕ → A, all: ∀ e: UfEdge<R>, Mem(e, s.given) → value(e.a) = value(e.b), { a, b: ℕ }, h: s.equal(a, b) = true): value(a) = value(b) {
+    theorem equal_values<A: Compare>(s: Equalities<R>, value: ℕ → A, all: ∀ e: UfEdge<R>, Mem(e, s.given) → value(e.a) = value(e.b), { a, b: ℕ }, h: s.equal(a, b)): value(a) = value(b) {
         Squash::recover_with(squash_map(s.right, λ r => UfImage::explain_values(r, value, all, UfImage::explain_some(h))), (A.eq_decide(value(a), value(b))).dec)
     }
 }

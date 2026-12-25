@@ -11,7 +11,7 @@ import x86::Std::Nat;
 
 // What an exit reports. `none` is a value the manual leaves open.
 record VmxExit {
-    code: Nat,
+    code: ℕ,
     qualification: Option<Bits(64)>,
     linear: Option<Bits(64)>,
     // The event that exits, with its error code in the upper half.
@@ -22,151 +22,151 @@ record VmxExit {
 }
 
 namespace VmxExit {
-    fn plain(code: Nat) → VmxExit { VmxExit(code = code, qualification = None, linear = None, event = None, nextRip = None, details = Nil) }
+    fn plain(code: ℕ) → VmxExit { VmxExit(code = code, qualification = None, linear = None, event = None, nextRip = None, details = []) }
 
-    fn qualified(code: Nat, info: Bits(64)) → VmxExit { plain(code) with { qualification = Some(info) } }
+    fn qualified(code: ℕ, info: Bits(64)) → VmxExit { plain(code) with { qualification = Some(info) } }
 
-    fn exception → Nat { 0 }
+    fn exception → ℕ { 0 }
 
-    fn interrupt → Nat { 1 }
+    fn interrupt → ℕ { 1 }
 
-    fn tripleFault → Nat { 2 }
+    fn tripleFault → ℕ { 2 }
 
-    fn init → Nat { 3 }
+    fn init → ℕ { 3 }
 
-    fn sipi → Nat { 4 }
+    fn sipi → ℕ { 4 }
 
-    fn interruptWindow → Nat { 7 }
+    fn interruptWindow → ℕ { 7 }
 
-    fn nmiWindow → Nat { 8 }
+    fn nmiWindow → ℕ { 8 }
 
-    fn taskSwitch → Nat { 9 }
+    fn taskSwitch → ℕ { 9 }
 
-    fn cpuid → Nat { 10 }
+    fn cpuid → ℕ { 10 }
 
-    fn getsec → Nat { 11 }
+    fn getsec → ℕ { 11 }
 
-    fn hlt → Nat { 12 }
+    fn hlt → ℕ { 12 }
 
-    fn invd → Nat { 13 }
+    fn invd → ℕ { 13 }
 
-    fn invlpg → Nat { 14 }
+    fn invlpg → ℕ { 14 }
 
-    fn rdpmc → Nat { 15 }
+    fn rdpmc → ℕ { 15 }
 
-    fn rdtsc → Nat { 16 }
+    fn rdtsc → ℕ { 16 }
 
-    fn vmcall → Nat { 18 }
+    fn vmcall → ℕ { 18 }
 
-    fn vmclear → Nat { 19 }
+    fn vmclear → ℕ { 19 }
 
-    fn vmlaunch → Nat { 20 }
+    fn vmlaunch → ℕ { 20 }
 
-    fn vmptrld → Nat { 21 }
+    fn vmptrld → ℕ { 21 }
 
-    fn vmptrst → Nat { 22 }
+    fn vmptrst → ℕ { 22 }
 
-    fn vmread → Nat { 23 }
+    fn vmread → ℕ { 23 }
 
-    fn vmresume → Nat { 24 }
+    fn vmresume → ℕ { 24 }
 
-    fn vmwrite → Nat { 25 }
+    fn vmwrite → ℕ { 25 }
 
-    fn vmxoff → Nat { 26 }
+    fn vmxoff → ℕ { 26 }
 
-    fn vmxon → Nat { 27 }
+    fn vmxon → ℕ { 27 }
 
-    fn controlReg → Nat { 28 }
+    fn controlReg → ℕ { 28 }
 
-    fn debugReg → Nat { 29 }
+    fn debugReg → ℕ { 29 }
 
-    fn io → Nat { 30 }
+    fn io → ℕ { 30 }
 
-    fn rdmsr → Nat { 31 }
+    fn rdmsr → ℕ { 31 }
 
-    fn wrmsr → Nat { 32 }
+    fn wrmsr → ℕ { 32 }
 
-    fn invalidGuest → Nat { 33 }
+    fn invalidGuest → ℕ { 33 }
 
-    fn msrLoading → Nat { 34 }
+    fn msrLoading → ℕ { 34 }
 
-    fn mwait → Nat { 36 }
+    fn mwait → ℕ { 36 }
 
-    fn monitorTrap → Nat { 37 }
+    fn monitorTrap → ℕ { 37 }
 
-    fn monitor → Nat { 39 }
+    fn monitor → ℕ { 39 }
 
-    fn pause → Nat { 40 }
+    fn pause → ℕ { 40 }
 
-    fn tprThreshold → Nat { 43 }
+    fn tprThreshold → ℕ { 43 }
 
-    fn apicAccess → Nat { 44 }
+    fn apicAccess → ℕ { 44 }
 
-    fn virtualizedEoi → Nat { 45 }
+    fn virtualizedEoi → ℕ { 45 }
 
-    fn tableRegister → Nat { 46 }
+    fn tableRegister → ℕ { 46 }
 
-    fn systemSegment → Nat { 47 }
+    fn systemSegment → ℕ { 47 }
 
-    fn eptViolation → Nat { 48 }
+    fn eptViolation → ℕ { 48 }
 
-    fn eptMisconfigured → Nat { 49 }
+    fn eptMisconfigured → ℕ { 49 }
 
-    fn invept → Nat { 50 }
+    fn invept → ℕ { 50 }
 
-    fn rdtscp → Nat { 51 }
+    fn rdtscp → ℕ { 51 }
 
-    fn preemption → Nat { 52 }
+    fn preemption → ℕ { 52 }
 
-    fn invvpid → Nat { 53 }
+    fn invvpid → ℕ { 53 }
 
-    fn wbinvd → Nat { 54 }
+    fn wbinvd → ℕ { 54 }
 
-    fn xsetbv → Nat { 55 }
+    fn xsetbv → ℕ { 55 }
 
-    fn apicWrite → Nat { 56 }
+    fn apicWrite → ℕ { 56 }
 
-    fn rdrand → Nat { 57 }
+    fn rdrand → ℕ { 57 }
 
-    fn invpcid → Nat { 58 }
+    fn invpcid → ℕ { 58 }
 
-    fn vmfunc → Nat { 59 }
+    fn vmfunc → ℕ { 59 }
 
-    fn encls → Nat { 60 }
+    fn encls → ℕ { 60 }
 
-    fn rdseed → Nat { 61 }
+    fn rdseed → ℕ { 61 }
 
-    fn logFull → Nat { 62 }
+    fn logFull → ℕ { 62 }
 
-    fn xsaves → Nat { 63 }
+    fn xsaves → ℕ { 63 }
 
-    fn xrstors → Nat { 64 }
+    fn xrstors → ℕ { 64 }
 
-    fn pconfig → Nat { 65 }
+    fn pconfig → ℕ { 65 }
 
-    fn umwait → Nat { 67 }
+    fn umwait → ℕ { 67 }
 
-    fn tpause → Nat { 68 }
+    fn tpause → ℕ { 68 }
 
-    fn loadiwkey → Nat { 69 }
+    fn loadiwkey → ℕ { 69 }
 
-    fn busLock → Nat { 74 }
+    fn busLock → ℕ { 74 }
 
-    fn instructionTimeout → Nat { 75 }
+    fn instructionTimeout → ℕ { 75 }
 
-    fn seamcall → Nat { 76 }
+    fn seamcall → ℕ { 76 }
 
-    fn tdcall → Nat { 77 }
+    fn tdcall → ℕ { 77 }
 
-    fn rdmsrlist → Nat { 78 }
+    fn rdmsrlist → ℕ { 78 }
 
-    fn wrmsrlist → Nat { 79 }
+    fn wrmsrlist → ℕ { 79 }
 
-    fn urdmsr → Nat { 80 }
+    fn urdmsr → ℕ { 80 }
 
-    fn uwrmsr → Nat { 81 }
+    fn uwrmsr → ℕ { 81 }
 
-    fn rdmsrImm → Nat { 84 }
+    fn rdmsrImm → ℕ { 84 }
 
-    fn wrmsrnsImm → Nat { 85 }
+    fn wrmsrnsImm → ℕ { 85 }
 }

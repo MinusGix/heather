@@ -7,11 +7,11 @@ namespace Native {
         namespace Squares {
             // Its status is 0 if number 7 of ten squares is 49. `n` is the number of the output, and then come the errors, 10, 7, the square, 49,
             // and whether it is that. With the arguments of the command line `n` is 2, since they are two values.
-            fn main_raw(n: Nat) → Raw {
-                let ends = |status, x: Nat| steps([(Native::Op::word(Width::w8, BitVec::ofNat(status)), Nil)], Raw::jump(x, [n + 4, n, n + 1]));
-                let end_ = |status: Nat| steps([(Native::Op::word(Width::w8, BitVec::ofNat(status)), Nil)], Raw::jump(0, [n + 7, n, n + 1]));
-                let same_ = steps([Blocks::let_(49), Blocks::equals(n + 4, n + 5)], Raw::branch(n + 6, end_(0), end_(1)));
-                steps([Blocks::let_(10), Blocks::let_(7)], Raw::block([W], Raw::block(Nil, Raw::call(square_is, [n + 2, n + 3], [0, 1]), ends(2, 1)), same_))
+            fn main_raw(n: ℕ) → Raw {
+                let ends := λ(status, x: ℕ) => steps([(Native::Op::word(Width::w8, BitVec::ofNat(status)), [])], Raw::jump(x, [n + 4, n, n + 1]));
+                let end_ := λ(status: ℕ) => steps([(Native::Op::word(Width::w8, BitVec::ofNat(status)), [])], Raw::jump(0, [n + 7, n, n + 1]));
+                let same_ := steps([Blocks::let_(49), Blocks::equals(n + 4, n + 5)], Raw::branch(n + 6, end_(0), end_(1)));
+                steps([Blocks::let_(10), Blocks::let_(7)], Raw::block([W], Raw::block([], Raw::call(square_is, [n + 2, n + 3], [0, 1]), ends(2, 1)), same_))
             }
 
             fn main_is_ → Native::Routine { InHeap::main_is(140, false, [Lent::output, Lent::errors]) }
@@ -20,7 +20,7 @@ namespace Native {
 
             theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::write::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
 
-            fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
+            fn plans → InHeap::Plans { InHeap::plans_of(olds) }
 
             // Four pages.
             fn there → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, false, 4, InHeap::Uses::mk(false, false, false)) }
@@ -48,7 +48,7 @@ namespace Native {
 
             fn there_args → InHeap::Main_there { InHeap::Main_there::mk(140, 141, [Lent::output, Lent::errors], 1, true, 4, InHeap::Uses::mk(false, false, false)) }
 
-            fn plans_args → InHeap::Plans() { InHeap::plans_of(olds_args) }
+            fn plans_args → InHeap::Plans { InHeap::plans_of(olds_args) }
 
             theorem passes_args: InHeap::Passes(there_args, plans_args, olds_args) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words_args, Refl(), InHeap::plans_small(olds_args, Refl())) }
 
@@ -57,7 +57,7 @@ namespace Native {
             fn old_main_args → InHeap::Old_main(there_args, plans_args, olds_args, 2047) { InHeap::Old_main::mk(passes_args, Refl(), by omega, by omega, λ _ => main_does, λ _ o from stack _ _ => main_args_runs(o, from, stack)) }
 
             // Whatever the command line is, and whatever else is on the stack.
-            theorem starts_with_args(code: Compiled, o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, 2048, true), texts)): Exists<Vals(back_types(true, [Lent::output, Lent::errors]))>(|r| Pair<Returns(program_of(InHeap::memory_parts(there_args, plans_args, olds_args)))((InHeap::program_with(there_args, plans_args, olds_args, 2047, code)).routine, main_given(Room::mk(Width::w64, 2048, true), [Lent::output, Lent::errors], filled, o), Inl(r)), InHeap::Ends_so(there_args, Inl(main_does(o)), r, InHeap::Room_short(there_args, olds_args, args_given(true, [Lent::output, Lent::errors], filled.from, filled.stack, o)))>) { InHeap::starts_in_memory(code, old_main_args, o, texts, filled) }
+            theorem starts_with_args(code: Compiled, o: World, texts: List<Text>, filled: Filled(Room::mk(Width::w64, 2048, true), texts)): ∃ r: Vals(back_types(true, [Lent::output, Lent::errors])), Returns(program_of(InHeap::memory_parts(there_args, plans_args, olds_args)))((InHeap::program_with(there_args, plans_args, olds_args, 2047, code)).routine(), main_given(Room::mk(Width::w64, 2048, true), [Lent::output, Lent::errors], filled, o), Inl(r)) × InHeap::Ends_so(there_args, Inl(main_does(o)), r, InHeap::Room_short(there_args, olds_args, args_given(true, [Lent::output, Lent::errors], filled.from, filled.stack, o))) { InHeap::starts_in_memory(code, old_main_args, o, texts, filled) }
         }
     }
 }

@@ -15,7 +15,7 @@ import x86::State::Regs;
 namespace Progress {
     // The delay after STI or a load of SS may last until the next instruction is finished.
     fn unfinishedShadow → Sem(InterruptShadow) {
-        let start = (<- Sem::startRegs).interruptShadow;
+        let start := (<- Sem::startRegs).interruptShadow;
         if beq(start, InterruptShadow::none) { Sem::pure(InterruptShadow::none) } else { Sem::anyOf(InterruptShadow::none, [start]) }
     }
 
@@ -23,14 +23,14 @@ namespace Progress {
     fn commitProgress → Sem(Unit) {
         let r <- Sem::regs;
         let shadow <- unfinishedShadow;
-        Sem::ask(Req::persist(|saved| r with { rip = saved.rip, interruptShadow = shadow, systemFlags = r.systemFlags with { rf = saved.systemFlags.rf } }))
+        Sem::ask(Req::persist(λ saved => r with { rip = saved.rip, interruptShadow = shadow, systemFlags = r.systemFlags with { rf = saved.systemFlags.rf } }))
     }
 
     // Point the working registers at the same instruction again.
     fn restart → Sem(Unit) {
         let start <- Sem::startRegs;
         let shadow <- unfinishedShadow;
-        Sem::modifyRegs(|r| r with { rip = start.rip, interruptShadow = shadow })
+        Sem::modifyRegs(λ r => r with { rip = start.rip, interruptShadow = shadow })
     }
 
     fn halt → Sem(Unit) {
@@ -47,16 +47,16 @@ namespace Progress {
     // stepping, `stopsStepped` decides.
     fn unlessTrapped(stopsStepped: Sem(Bool), m: Sem(Unit)) → Sem(Unit) {
         let r <- Sem::regs;
-        let untouched = if Regs::stepsInstructions(r) { stopsStepped } else { Sem::pure(true) };
+        let untouched := if Regs::stepsInstructions(r) { stopsStepped } else { Sem::pure(true) };
         Sem::when(! Regs::trapDue(r), { Sem::when((<- if Regs::trapPending(r) { Sem::anyBool } else { untouched }), m) })
     }
 
-    fn setResumeFlag → Sem(Unit) { Registers::setSystemFlags(|f| f with { rf = true }) }
+    fn setResumeFlag → Sem(Unit) { Registers::setSystemFlags(λ f => f with { rf = true }) }
 
-    fn clearResumeFlag → Sem(Unit) { Registers::setSystemFlags(|f| f with { rf = false }) }
+    fn clearResumeFlag → Sem(Unit) { Registers::setSystemFlags(λ f => f with { rf = false }) }
 
     // Set RF, also for a fault or exit that follows.
-    fn persistResumeFlag → Sem(Unit) { Sem::persist(|r| r with { systemFlags = r.systemFlags with { rf = true } }) }
+    fn persistResumeFlag → Sem(Unit) { Sem::persist(λ r => r with { systemFlags = r.systemFlags with { rf = true } }) }
 
     // Stop an instruction that is partly done, to run it again. RF is set (SDM 3B 20.3.1.1, APM 2
     // 3.1.6), or on AMD may stay clear.

@@ -29,7 +29,7 @@ namespace Fault {
     fn gpIf(violated: Bool) → Sem(Unit) { Sem::raiseIf(violated, Exception::generalProtection(ErrorCode::zero)) }
 
     // For values the manuals neither clearly allow nor clearly refuse.
-    fn mayGpIf(doubtful: Bool) → Sem(Unit) { Sem::when(doubtful, Sem::maybe(gp)) }
+    fn mayGpIf(doubtful: Bool) → Sem(Unit) { Sem::when(doubtful, gp.maybe()) }
 
     fn requireCpl0 → Sem(Unit) { gpIf(bne((<- Sem::regs).cpl, Segment::ring0)) }
 
@@ -42,7 +42,7 @@ namespace Fault {
     fn udIn8086Mode → Sem(Unit) { udIf(Regs::in8086Mode((<- Sem::regs))) }
 
     // Under a hypervisor outside the model, user code may fault on privilege before #UD.
-    fn mayRequireCpl0 → Sem(Unit) { Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor), Sem::maybe(requireCpl0)) }
+    fn mayRequireCpl0 → Sem(Unit) { Sem::when((<- Sem::cpu).has(Feature::hypervisor), requireCpl0.maybe()) }
 
     fn udWithoutVm → Sem(Unit) {
         <- mayRequireCpl0;
@@ -50,13 +50,13 @@ namespace Fault {
     }
 
     // A hypervisor may pass on the exit of an instruction that it hides.
-    fn udUnlessHidden → Sem(Unit) { if CpuModel::has((<- Sem::cpu), Feature::hypervisor) { Sem::maybe(udWithoutVm) } else { ud } }
+    fn udUnlessHidden → Sem(Unit) { if (<- Sem::cpu).has(Feature::hypervisor) { udWithoutVm.maybe() } else { ud } }
 
     // Under a hypervisor the real EFER.SVME is set, so a kernel need not fault where SVM is off.
     // What it does instead is not modelled.
     fn checkHiddenSvm → Sem(Unit) {
         let r <- Sem::regs;
-        Sem::when(CpuModel::has((<- Sem::cpu), Feature::hypervisor) && beq(r.cpl, Segment::ring0) && (! r.efer.svme), Sem::maybe(Sem::stuck(Unmodelled::system)))
+        Sem::when((<- Sem::cpu).has(Feature::hypervisor) && beq(r.cpl, Segment::ring0) && (! r.efer.svme), Sem::stuck(Unmodelled::system).maybe())
     }
 
     fn orStuck<α>(x: Option<α>) → Sem(α) {
@@ -67,13 +67,13 @@ namespace Fault {
     }
 
     fn requireCanonical(v: Bits(64)) → Sem(Bits(64)) {
-        <- gpIf(! CpuModel::canonical((<- Sem::cpu), v));
+        <- gpIf(! (<- Sem::cpu).canonical(v));
         Sem::pure(v)
     }
 
     // Fault if XFD disables one of the state components `needed`. SDM 1 13.14.
     fn checkXfd(needed: Bits(64)) → Sem(Unit) {
-        let disabled = needed & (<- Sem::regs).xfd;
+        let disabled := needed & (<- Sem::regs).xfd;
         Sem::raiseIf(bne(disabled, bv(0, 64)), Exception::xfd(disabled))
     }
 }

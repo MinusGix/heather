@@ -26,9 +26,9 @@ import x86::Std::Nat;
 import x86::Syntax::General;
 
 namespace Branch {
-    fn relativeTarget(size: Size, offset: Bits(64)) → Sem(Bits(Size::bits(size))) { Sem::pure(Bits::zext(Size::bits(size), (<- Sem::regs).rip + offset)) }
+    fn relativeTarget(size: Size, offset: Bits(64)) → Sem(Bits(size.bits())) { Sem::pure(Bits::zext(size.bits(), (<- Sem::regs).rip + offset)) }
 
-    fn jumpTo(size: Size, target: Bits(Size::bits(size))) → Sem(Unit) { Stack::jump(Bits::zext(64, target)) }
+    fn jumpTo(size: Size, target: Bits(size.bits())) → Sem(Unit) { Stack::jump(Bits::zext(64, target)) }
 
     fn jumpIf(taken: Bool, size: Size, offset: Bits(64)) → Sem(Unit) {
         let r <- Sem::regs;
@@ -39,61 +39,61 @@ namespace Branch {
     }
 
     // A 16-bit address takes 32 bits of shadow stack.
-    fn shadowBits(size: Size) → Nat { max(32, Size::bits(size)) }
+    fn shadowBits(size: Size) → ℕ { max(32, size.bits()) }
 
     // `guard` runs before the ordinary push, perhaps after the push to the shadow stack.
     fn pushReturn(size: Size, shadowed: Bool, guard: Sem(Unit)) → Sem(Unit) {
         let r <- Sem::regs;
-        let next = Bits::zext(Size::bits(size), r.rip);
-        let slot = Bits::ofNat(64, shadowBits(size) / 8);
+        let next := Bits::zext(size.bits(), r.rip);
+        let slot := Bits::ofNat(64, shadowBits(size) / 8);
         if shadowed && Regs::shadowActive(r) {
-            let push: Sem(Unit) = {
+            let push: Sem(Unit) := {
                 <- guard;
-                Access::store((<- Stack::stackSlot(Size::bits(size), 1)), next)
+                Access::store((<- Stack::stackSlot(size.bits(), 1)), next)
             };
-            let saved = if (<- Sem::showsIf(Choice::shadowSavesWholeIp, beq(size, Size::b16))) { r.rip } else { Bits::zext(64, next) };
-            let shadow = ControlFlow::storeShadow(r.ssp - slot, Bits::zext(shadowBits(size), saved));
+            let saved := if (<- Sem::showsIf(Choice::shadowSavesWholeIp, beq(size, Size::b16))) { r.rip } else { Bits::zext(64, next) };
+            let shadow := ControlFlow::storeShadow(r.ssp - slot, Bits::zext(shadowBits(size), saved));
             let early <- Sem::quirk(Quirk::shadowPushedFirst);
-            <- Sem::void(Sem::parAllUnder(Choice::shadowOrderFree, if early { [shadow, push] } else { [push, shadow] }));
-            <- Stack::moveStack(BitVec::neg(Bits::ofNat(64, Size::bytes(size))));
-            ControlFlow::addSsp(BitVec::neg(slot))
+            <- Sem::parAllUnder(Choice::shadowOrderFree, if early { [shadow, push] } else { [push, shadow] }).void();
+            <- Stack::moveStack(Bits::ofNat(64, size.bytes()).neg());
+            ControlFlow::addSsp(slot.neg())
         } else {
             <- guard;
             Stack::pushValue(next)
         }
     }
 
-    fn popReturn(size: Size) → Sem(Bits(Size::bits(size))) {
+    fn popReturn(size: Size) → Sem(Bits(size.bits())) {
         let r <- Sem::regs;
         if Regs::shadowActive(r) {
-            let top: Sem(Bits(Size::bits(size))) = {
-                let target <- Access::load(Size::bits(size), (<- Access::locate(Seg::ss, (<- Stack::stackOffset(bv(0, 64))), Size::bytes(size), AccessKind::read)));
+            let top: Sem(Bits(size.bits())) := {
+                let target <- Access::load(size.bits(), (<- Access::locate(Seg::ss, (<- Stack::stackOffset(bv(0, 64))), size.bytes(), AccessKind::read)));
                 <- Sem::whenShown(Choice::returnTargetCheckedFirst, Stack::checkTarget(Bits::zext(64, target)));
                 Sem::pure(target)
             };
             let pair <- Order::inTurn(Choice::shadowOrderFree, top, ControlFlow::loadShadow(shadowBits(size), r.ssp));
             <- Sem::raiseIf(bne(Bits::zext(shadowBits(size), pair.fst), pair.snd), Exception::controlProtection(ControlFault::nearReturn));
-            <- Stack::moveStack(Bits::ofNat(64, Size::bytes(size)));
+            <- Stack::moveStack(Bits::ofNat(64, size.bytes()));
             <- ControlFlow::addSsp(Bits::ofNat(64, shadowBits(size) / 8));
             Sem::pure(pair.fst)
-        } else { Stack::popValue(Size::bits(size)) }
+        } else { Stack::popValue(size.bits()) }
     }
 
     // Outside 64-bit mode a fault after the push may pop the shadow stack, even if the call pushed
     // nothing there.
     fn popAtFault(size: Size, check: Sem(Unit)) → Sem(Unit) {
         let r <- Sem::regs;
-        Sem::when(Regs::shadowActive(r) && (! Regs::in64BitMode(r)), Sem::beforeFault(check, Sem::maybe({
+        Sem::when(Regs::shadowActive(r) && (! Regs::in64BitMode(r)), check.beforeFault(Sem::maybe({
             <- ControlFlow::addSsp(Bits::ofNat(64, shadowBits(size) / 8));
-            let ssp = (<- Sem::regs).ssp;
-            Sem::persist(|s| s with { ssp = ssp })
+            let ssp := (<- Sem::regs).ssp;
+            Sem::persist(λ s => s with { ssp = ssp })
         })))
     }
 
     // A bad target faults before or after the push, or once the stack slot is checked.
-    fn callTo(size: Size, target: Bits(Size::bits(size)), shadowed: Bool) → Sem(Unit) {
-        let check = Stack::checkTarget(Bits::zext(64, target));
-        let early = Sem::beforeFault(check, Sem::whenShown(Choice::badCallChecksStack, Sem::void(Stack::stackSlot(Size::bits(size), 1))));
+    fn callTo(size: Size, target: Bits(size.bits()), shadowed: Bool) → Sem(Unit) {
+        let check := Stack::checkTarget(Bits::zext(64, target));
+        let early := check.beforeFault(Sem::whenShown(Choice::badCallChecksStack, Stack::stackSlot(size.bits(), 1).void()));
         <- pushReturn(size, shadowed, Sem::unlessShown(Choice::badCallPushes, early));
         <- popAtFault(size, check);
         jumpTo(size, target)
@@ -118,8 +118,8 @@ namespace Branch {
     fn taken(x: Branch) → Sem(Bool) {
         match x {
             jcc(cond, _, _) => { Sem::pure(Cond::holds((<- Sem::regs).flags, cond)) },
-            jrcxz(counter, _, _) => { Sem::pure(beq(Bits::toNat((<- ReadWrite::readGpr(Size16Up::size(counter), Gpr::rcx))), 0)) },
-            loop(op, counter, _, _) => { Sem::pure(bne(Bits::toNat((<- ReadWrite::readGpr(Size16Up::size(counter), Gpr::rcx))), 0) && LoopOp::continues((<- Sem::regs).flags, op)) },
+            jrcxz(counter, _, _) => { Sem::pure(beq((<- ReadWrite::readGpr(counter.size(), Gpr::rcx)).toNat(), 0)) },
+            loop(op, counter, _, _) => { Sem::pure(bne((<- ReadWrite::readGpr(counter.size(), Gpr::rcx)).toNat(), 0) && LoopOp::continues((<- Sem::regs).flags, op)) },
             jmp(_, _) => Sem::pure(true),
             jmpabs(_) => Sem::pure(true),
             jmpIndirect(_, _, _) => Sem::pure(true),
@@ -131,26 +131,26 @@ namespace Branch {
 
     fn run(i: Branch) → Sem(Unit) {
         match i {
-            jcc(_, size, offset) => { jumpIf((<- taken(i)), Size16Up::size(size), offset) },
-            jrcxz(_, size, offset) => { jumpIf((<- taken(i)), Size16Up::size(size), offset) },
+            jcc(_, size, offset) => { jumpIf((<- i.taken()), size.size(), offset) },
+            jrcxz(_, size, offset) => { jumpIf((<- i.taken()), size.size(), offset) },
             loop(_, counter, size, offset) => {
-                <- ReadWrite::writeGpr(Size16Up::size(counter), Gpr::rcx, (<- ReadWrite::readGpr(Size16Up::size(counter), Gpr::rcx)) - bv(1, Size16Up::bits(counter)));
-                jumpIf((<- taken(i)), Size16Up::size(size), offset)
+                <- ReadWrite::writeGpr(counter.size(), Gpr::rcx, (<- ReadWrite::readGpr(counter.size(), Gpr::rcx)) - bv(1, counter.bits()));
+                jumpIf((<- i.taken()), size.size(), offset)
             },
-            jmp(size, offset) => { jumpTo(Size16Up::size(size), (<- relativeTarget(Size16Up::size(size), offset))) },
+            jmp(size, offset) => { jumpTo(size.size(), (<- relativeTarget(size.size(), offset))) },
             jmpabs(target) => Stack::jump(target),
             jmpIndirect(tracking, size, target) => {
-                <- jumpTo(Size16Up::size(size), (<- RegMem::read(target)));
-                Tracking::apply(tracking)
+                <- jumpTo(size.size(), (<- target.read()));
+                tracking.apply()
             },
             // A CALL to the next instruction, used to read RIP, leaves the shadow stack alone.
-            call(size, offset) => { callTo(Size16Up::size(size), (<- relativeTarget(Size16Up::size(size), offset)), bne(offset, bv(0, 64))) },
+            call(size, offset) => { callTo(size.size(), (<- relativeTarget(size.size(), offset)), bne(offset, bv(0, 64))) },
             callIndirect(tracking, size, target) => {
-                <- callTo(Size16Up::size(size), (<- RegMem::read(target)), true);
-                Tracking::apply(tracking)
+                <- callTo(size.size(), (<- target.read()), true);
+                tracking.apply()
             },
             ret(size, popBytes) => {
-                <- jumpTo(Size16Up::size(size), (<- popReturn(Size16Up::size(size))));
+                <- jumpTo(size.size(), (<- popReturn(size.size())));
                 Stack::moveStack(Bits::zext(64, popBytes))
             }
         }

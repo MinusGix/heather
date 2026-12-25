@@ -46,14 +46,14 @@ register rw IsSup::congr;
 
 // The limit of `xs` is the least upper bound of what stays below `xs` from some
 // place on.
-fn EventuallyBelow<K: OrderedField>(xs: Nat → K, y: K) → Sort { Eventually(λ n => y <= xs(n)) }
+fn EventuallyBelow<K: OrderedField>(xs: ℕ → K, y: K) → Sort { Eventually(λ n => y <= xs(n)) }
 
 namespace EventuallyBelow<K: OrderedField>({ xs: Nat → K }, { d: K }, { n: Nat }) {
-    theorem member(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → |xs(i) - xs(j)| <= d): EventuallyBelow(xs, xs(m) - d) {
+    theorem member(m: ℕ, hm: n <= m, near: ∀ i, j: ℕ, n <= i → n <= j → |xs(i) - xs(j)| <= d): EventuallyBelow(xs, xs(m) - d) {
         ⟨n, λ i hi => by linarith(near(i, m, hi, hm))⟩
     }
 
-    theorem bound(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → |xs(i) - xs(j)| <= d): UpperBound(EventuallyBelow(xs), xs(m) + d) {
+    theorem bound(m: ℕ, hm: n <= m, near: ∀ i, j: ℕ, n <= i → n <= j → |xs(i) - xs(j)| <= d): UpperBound(EventuallyBelow(xs), xs(m) + d) {
         λ y below => {
             let ⟨j, low⟩ := below;
             by linarith(low(n + j, by omega), near(n + j, m, by omega, hm))
@@ -61,7 +61,7 @@ namespace EventuallyBelow<K: OrderedField>({ xs: Nat → K }, { d: K }, { n: Nat
     }
 }
 
-theorem EventuallyBelow::located<K: OrderedField>({ xs: Nat → K }, h: CauchySeq(xs)): UpperLocated(EventuallyBelow(xs)) {
+theorem EventuallyBelow::located<K: OrderedField>({ xs: ℕ → K }, h: CauchySeq(xs)): UpperLocated(EventuallyBelow(xs)) {
     λ a b ab => {
         // A quarter of the gap on each side of one member.
         let d := (b - a) / 4;

@@ -66,8 +66,8 @@ namespace IncrementalCC {
 
     theorem history_batch<R>(ids: List<ℕ>, derive: CCCong → R, s: IncrementalCC<R>): cc_history(cc_batch(ids, derive, s)) = cc_history(s) {
         match ids generalizing (s) {
-            Nil => Refl(),
-            Cons(i, rest) with (ih) => ih(cc_visit(s, derive, i)).trans(history_visit(s, derive, i)),
+            [] => Refl(),
+            [i, ..rest] with (ih) => ih(cc_visit(s, derive, i)).trans(history_visit(s, derive, i)),
         }
     }
 
@@ -75,15 +75,15 @@ namespace IncrementalCC {
         match fuel generalizing (s) {
             0 => Refl(),
             k + 1 with (ih) => match s.tables.pending {
-                Nil => Refl(),
-                Cons(_, _) => ih(cc_round(s, derive)).trans(history_batch(s.tables.pending, derive, _)),
+                [] => Refl(),
+                [_, .._] => ih(cc_round(s, derive)).trans(history_batch(s.tables.pending, derive, _)),
             },
         }
     }
 
     theorem history_close<R>(s: IncrementalCC<R>, derive: CCCong → R): cc_history(cc_close(s, derive)) = cc_history(s) { history_rounds(Succ(s.uf().n), derive, s) }
 
-    theorem app_inside<R>(s: IncrementalCC<R>, a, b: ℕ, inside: both(uf_inside(s.uf(), a), uf_inside(s.uf(), b)) = true): ∃ u: IncrementalCC<R>, cc_push_app(s, a, b) = Some((u, s.uf().n)) ∧ cc_history(u) = cc_history(s) {
+    theorem app_inside<R>(s: IncrementalCC<R>, a, b: ℕ, inside: both(uf_inside(s.uf(), a), uf_inside(s.uf(), b))): ∃ u: IncrementalCC<R>, cc_push_app(s, a, b) = Some((u, s.uf().n)) ∧ cc_history(u) = cc_history(s) {
         let f := s.uf();
         ⟨IncrementalCC::mk(buf_push(s.forest), cc_register(s.tables, f.n, CCApp::mk(a, b), uf_find(f, a), uf_find(f, b)), s.saved), by ground(cc_push_app, inside), Refl()⟩
     }
@@ -93,7 +93,7 @@ namespace IncrementalCC {
             true => {
                 let ⟨u, made_u, same⟩ := app_inside(s, a, b, inside);
                 have one: (u, s.uf().n) = (t, i) := Option::some_inj(_, _, Eq::trans(made_u, made));
-                have first: u = t := cong(λ(p: Pair<IncrementalCC<R>, ℕ>) => p.fst, _, _, one);
+                have first: u = t := cong(λ(p: IncrementalCC<R> × ℕ) => p.fst, _, _, one);
                 rw(-first);
                 same
             },
@@ -105,11 +105,11 @@ namespace IncrementalCC {
     }
 
     theorem history_commit<R>({ s, t: IncrementalCC<R> }, h: cc_history(t) = cc_history(cc_checkpoint(s))): cc_history(cc_commit(t)) = cc_history(s) {
-        match t generalizing (h) {
-            IncrementalCC::mk(forest, tables, saved) => match forest generalizing (h) {
+        match t {
+            IncrementalCC::mk(forest, tables, saved) => match forest {
                 BacktrackUnionFind::mk(now, before) => {
-                    have images: before = Cons(s.forest.current, s.forest.saved) := cong(λ(p: Pair<List<UfImage<R>>, List<CCTables>>) => p.fst, _, _, h);
-                    have rows: saved = Cons(s.tables, s.saved) := cong(λ(p: Pair<List<UfImage<R>>, List<CCTables>>) => p.snd, _, _, h);
+                    have images: before = [s.forest.current, ..s.forest.saved] := cong(λ(p: List<UfImage<R>> × List<CCTables>) => p.fst, _, _, h);
+                    have rows: saved = [s.tables, ..s.saved] := cong(λ(p: List<UfImage<R>> × List<CCTables>) => p.snd, _, _, h);
                     rw(images, rows);
                     Refl()
                 },

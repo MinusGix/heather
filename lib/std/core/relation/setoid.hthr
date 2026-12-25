@@ -33,7 +33,7 @@ fn Setoid::eq<A> → Setoid<A> {
 // Two statements are the same if each follows from the other. With this, `rw(Mem::append)` goes
 // along `↔`: below `∧`, `∨`, `¬`, `→`, `∀`, `∃`, `↔` and `∥…∥`.
 inst fn Setoid::statements → Setoid<Sort> {
-    Setoid { same: λ P Q => P ↔ Q, refl: λ P => iff_refl(), symm: λ P Q h => iff_sym(h), trans: λ P Q R h g => iff_trans(h, g) }
+    Setoid { same: λ P Q => P ↔ Q, refl: λ P => Iff::refl, symm: λ P Q h => h.symm, trans: λ P Q R h g => h.trans(g) }
 }
 
 register rw iff_and_congr;

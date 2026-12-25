@@ -1,7 +1,7 @@
 import self::frame;
 import std::order::order;
 
-fn Opens::down_meet<P>(le_p: P → P → Sort, u, v: Opens<P>) → Opens<P> { Opens::mk(λ a => And<Exists<P>(λ b => And<u.has(b), le_p(a, b)>), Exists<P>(λ d => And<v.has(d), le_p(a, d)>)>) }
+fn Opens::down_meet<P>(le_p: P → P → Sort, u, v: Opens<P>) → Opens<P> { Opens::mk(λ a => (∃ b: P, u.has(b) ∧ le_p(a, b)) ∧ ∃ d: P, v.has(d) ∧ le_p(a, d)) }
 
 struct FormalTopology(P: Sort, le_p: P → P → Sort, cov: P → Opens<P> → Sort) {
     cov_refl: (a: P, u: Opens<P>) → u.has(a) → cov(a, u),
@@ -16,9 +16,9 @@ fn FormalTopology::frame<P>(le_p: P → P → Sort, cov: P → Opens<P> → Sort
 
 fn FormalTopology::basic<P>(le_p: P → P → Sort, a: P) → Opens<P> { Opens::mk(λ b => le_p(b, a)) }
 
-theorem FormalTopology::sup_basic<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), cov: P → Opens<P> → Sort, t: FormalTopology(P, le_p, cov), u: Opens<P>): And<FormalTopology::Le(cov, u, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness))), FormalTopology::Le(cov, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness)), u)> { ⟨λ a h => t.cov_refl(a, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness)), ⟨⟨a, h⟩, pr.rel_refl(a)⟩), λ b e => t.cov_left(b, e.witness.witness, u, e.proof, t.cov_refl(e.witness.witness, u, e.witness.proof))⟩ }
+theorem FormalTopology::sup_basic<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), cov: P → Opens<P> → Sort, t: FormalTopology(P, le_p, cov), u: Opens<P>): FormalTopology::Le(cov, u, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness))) ∧ FormalTopology::Le(cov, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness)), u) { ⟨λ a h => t.cov_refl(a, Opens::sup(Exists<P>(u.has), λ e => FormalTopology::basic(le_p, e.witness)), ⟨⟨a, h⟩, pr.rel_refl(a)⟩), λ b e => t.cov_left(b, e.witness.witness, u, e.proof, t.cov_refl(e.witness.witness, u, e.witness.proof))⟩ }
 
-fn Opens::Below<P>(le_p: P → P → Sort, a: P, u: Opens<P>) → Sort { Exists<P>(λ b => And<u.has(b), le_p(a, b)>) }
+fn Opens::Below<P>(le_p: P → P → Sort, a: P, u: Opens<P>) → Sort { ∃ b: P, u.has(b) ∧ le_p(a, b) }
 
 fn FormalTopology::alexandrov<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p)) → FormalTopology(P, le_p, λ a u => Opens::Below(le_p, a, u)) { FormalTopology::mk(λ a u h => ⟨a, h, pr.rel_refl(a)⟩, λ a u v h k => ⟨(k(h.witness, h.proof.left)).witness, (k(h.witness, h.proof.left)).proof.left, pr.rel_trans(a, h.witness, (k(h.witness, h.proof.left)).witness, h.proof.right, (k(h.witness, h.proof.left)).proof.right)⟩, λ a b u hab h => ⟨h.witness, h.proof.left, pr.rel_trans(a, b, h.witness, hab, h.proof.right)⟩, λ a u v hu hv => ⟨a, ⟨hu, hv⟩, pr.rel_refl(a)⟩) }
 
@@ -38,7 +38,7 @@ fn Cover::trans<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a) �
     }
 }
 
-fn Cover::Localised<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a) → Opens<P>) → Sort { (a, b: P, k: C(a)) → le_p(b, a) → Exists<C(b)>(λ k2 => (x: P) → (ax(b, k2)).has(x) → And<le_p(x, b), Exists<P>(λ y => And<(ax(a, k)).has(y), le_p(x, y)>)>) }
+fn Cover::Localised<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a) → Opens<P>) → Sort { (a, b: P, k: C(a)) → le_p(b, a) → ∃ k2: C(b), (x: P) → (ax(b, k2)).has(x) → le_p(x, b) ∧ ∃ y: P, (ax(a, k)).has(y) ∧ le_p(x, y) }
 
 fn cover_here<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a) → Opens<P>, u: Opens<P>, d: P, h: u.has(d)) → Cover(P, le_p, C, ax, u, d) { Here(d, h) }
 
@@ -64,7 +64,7 @@ fn FormalTopology::of_axioms<P>(le_p: P → P → Sort, pr: Relation::Preorder<P
 
 fn FormalTopology::inductive_frame<P>(le_p: P → P → Sort, pr: Relation::Preorder<P>(le_p), C: P → Sort, ax: (a: P) → C(a) → Opens<P>, loc: Cover::Localised(le_p, C, ax)) → LocaleFrame<Opens<P>>(λ u v => FormalTopology::Le(λ a w => Cover(P, le_p, C, ax, w, a), u, v), λ u v => Opens::down_meet(le_p, u, v), Opens::sup<P>) { FormalTopology::frame(le_p, λ a u => Cover(P, le_p, C, ax, u, a), FormalTopology::of_axioms(le_p, pr, C, ax, loc)) }
 
-fn Cover::LocalAxiom<P>(le_p: P → P → Sort, C: P → Sort, a: P) → Sort { Exists<P>(λ b => And<le_p(a, b), C(b)>) }
+fn Cover::LocalAxiom<P>(le_p: P → P → Sort, C: P → Sort, a: P) → Sort { ∃ b: P, le_p(a, b) ∧ C(b) }
 
 fn Cover::local<P>(le_p: P → P → Sort, C: P → Sort, ax: (a: P) → C(a) → Opens<P>, a: P, k: Cover::LocalAxiom(le_p, C, a)) → Opens<P> { Opens::down_meet(le_p, FormalTopology::basic(le_p, a), ax(k.witness, k.proof.right)) }
 

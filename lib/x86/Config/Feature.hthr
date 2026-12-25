@@ -22,7 +22,7 @@ inductive CpuidReg {
 }
 
 namespace CpuidReg {
-    fn position(x: CpuidReg) → Nat {
+    fn position(x: CpuidReg) → ℕ {
         match x {
             eax => 0,
             ebx => 1,
@@ -33,7 +33,7 @@ namespace CpuidReg {
 }
 
 instance DecidableEq<CpuidReg> {
-    beq := |a, b| beq(CpuidReg::position(a), CpuidReg::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace CpuidResult {
@@ -49,10 +49,10 @@ namespace CpuidResult {
 
 // A feature is the CPUID bit that reports it.
 record Feature {
-    leaf: Nat,
-    subleaf: Nat,
+    leaf: ℕ,
+    subleaf: ℕ,
     reg: CpuidReg,
-    bit: Nat
+    bit: ℕ
 }
 
 namespace Feature {
@@ -556,10 +556,10 @@ namespace Feature {
 namespace CpuidResult {
     fn without(r: CpuidResult, f: Feature) → CpuidResult {
         match f.reg {
-            eax => r with { eax = Bits::setBit(r.eax, f.bit, false) },
-            ebx => r with { ebx = Bits::setBit(r.ebx, f.bit, false) },
-            ecx => r with { ecx = Bits::setBit(r.ecx, f.bit, false) },
-            edx => r with { edx = Bits::setBit(r.edx, f.bit, false) }
+            eax => r with { eax = r.eax.setBit(f.bit, false) },
+            ebx => r with { ebx = r.ebx.setBit(f.bit, false) },
+            ecx => r with { ecx = r.ecx.setBit(f.bit, false) },
+            edx => r with { edx = r.edx.setBit(f.bit, false) }
         }
     }
 }

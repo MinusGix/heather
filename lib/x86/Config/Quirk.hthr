@@ -347,8 +347,8 @@ namespace Quirk {
 
 namespace CpuModel {
     // By the vendor alone. `Sem.quirk` also heeds `liftedBy`.
-    fn hasQuirk(c: CpuModel, q: Quirk) → Bool { beq(c.vendor, Quirk::vendor(q)) }
+    fn hasQuirk(c: CpuModel, q: Quirk) → Bool { beq(c.vendor, q.vendor()) }
 
     // AMD processors without CLWB may run FMA4 although CPUID hides it.
-    fn hidesFma4(c: CpuModel) → Bool { hasQuirk(c, Quirk::amdEncodings) && (! CpuModel::has(c, Feature::clwb)) }
+    fn hidesFma4(c: CpuModel) → Bool { c.hasQuirk(Quirk::amdEncodings) && (! c.has(Feature::clwb)) }
 }

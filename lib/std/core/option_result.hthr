@@ -14,7 +14,7 @@ fn Option::ok_or<A, E>(o: Option<A>, e: E) → Result<A, E> {
 }
 
 // Its value is the `Option`'s.
-theorem Option::ok_or_some<A, E>(v: A, e: E): Option::ok_or(Some(v), e) = Ok<A, E>(v) { Refl() }
+theorem Option::ok_or_some<A, E>(v: A, e: E): Some(v).ok_or(e) = Ok<A, E>(v) { Refl() }
 
 theorem Option::ok_or_none<A, E>(e: E): Option::ok_or(None<A>, e) = Err<A, E>(e) { Refl() }
 

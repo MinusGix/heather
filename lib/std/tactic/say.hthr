@@ -18,7 +18,7 @@ fn OrSay<A: Sort>(P: Sort, why: A) → Sort { P }
 // `entry(xs, i)` shows what was written for unknown `i`.
 inductive Part<A> {
     text(words: String),
-    number(n: Nat),
-    entry(xs: List<A>, i: Nat),
+    number(n: ℕ),
+    entry(xs: List<A>, i: ℕ),
     term(x: A)
 }

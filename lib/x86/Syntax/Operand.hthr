@@ -23,7 +23,7 @@ inductive Scale {
 }
 
 namespace Scale {
-    fn shift(x: Scale) → Nat {
+    fn shift(x: Scale) → ℕ {
         match x {
             x1 => 0,
             x2 => 1,
@@ -82,13 +82,13 @@ inductive RegMem(sz: Size) {
 
 inductive RegImm(sz: Size) {
     reg(r: Reg(sz)),
-    imm(v: Bits(Size::bits(sz)))
+    imm(v: Bits(sz.bits()))
 }
 
 inductive RegMemImm(sz: Size) {
     reg(r: Reg(sz)),
     mem(a: Address),
-    imm(v: Bits(Size::bits(sz)))
+    imm(v: Bits(sz.bits()))
 }
 
 // Two operands, at most one of them in memory.
@@ -104,7 +104,7 @@ inductive Lock {
 }
 
 namespace Lock {
-    fn position(x: Lock) → Nat {
+    fn position(x: Lock) → ℕ {
         match x {
             unlocked => 0,
             locked => 1
@@ -113,7 +113,7 @@ namespace Lock {
 }
 
 instance DecidableEq<Lock> {
-    beq := |a, b| beq(Lock::position(a), Lock::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // An operand that is read and then written.
@@ -164,7 +164,7 @@ inductive Rep {
 }
 
 namespace Rep {
-    fn position(x: Rep) → Nat {
+    fn position(x: Rep) → ℕ {
         match x {
             none => 0,
             rep => 1,
@@ -174,7 +174,7 @@ namespace Rep {
 }
 
 instance DecidableEq<Rep> {
-    beq := |a, b| beq(Rep::position(a), Rep::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // Below and above compare unsigned numbers; less and greater compare signed ones. In order: O, NO,
@@ -206,7 +206,7 @@ inductive Encoding {
 }
 
 namespace Encoding {
-    fn position(x: Encoding) → Nat {
+    fn position(x: Encoding) → ℕ {
         match x {
             legacy => 0,
             vex => 1,
@@ -216,7 +216,7 @@ namespace Encoding {
 }
 
 instance DecidableEq<Encoding> {
-    beq := |a, b| beq(Encoding::position(a), Encoding::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 inductive VexLength {
@@ -231,7 +231,7 @@ inductive Length {
 }
 
 namespace Length {
-    fn position(x: Length) → Nat {
+    fn position(x: Length) → ℕ {
         match x {
             v128 => 0,
             v256 => 1,
@@ -241,12 +241,12 @@ namespace Length {
 }
 
 instance DecidableEq<Length> {
-    beq := |a, b| beq(Length::position(a), Length::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Length {
     // The value of VEX.L or EVEX.L'L.
-    fn code(x: Length) → Nat {
+    fn code(x: Length) → ℕ {
         match x {
             v128 => 0,
             v256 => 1,
@@ -411,7 +411,7 @@ inductive Alignment {
 }
 
 namespace Alignment {
-    fn position(x: Alignment) → Nat {
+    fn position(x: Alignment) → ℕ {
         match x {
             unaligned => 0,
             aligned => 1
@@ -420,5 +420,5 @@ namespace Alignment {
 }
 
 instance DecidableEq<Alignment> {
-    beq := |a, b| beq(Alignment::position(a), Alignment::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }

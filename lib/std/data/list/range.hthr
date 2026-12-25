@@ -7,7 +7,7 @@ namespace List {
     theorem mem_range(n, p: ℕ): Mem(p, n.range()) ↔ p < n {
         match n {
             0 => ⟨λ nowhere => match nowhere {}, λ h => match (by omega: Empty) {}⟩,
-            Succ(k) with (ih) => ⟨λ there => match mem_append(k.range(), [0 + k], p, there) {
+            k + 1 with (ih) => ⟨λ there => match mem_append(k.range(), [0 + k], p, there) {
                 Inl(there) => {
                     have small := ih.mp(there);
                     by omega
@@ -21,7 +21,7 @@ namespace List {
     theorem nodup_range(n: ℕ): NoDup(n.range()) {
         match n {
             0 => Triv,
-            Succ(k) with (ih) => nodup_append(k.range(), [0 + k], λ p there last => match last {
+            k + 1 with (ih) => nodup_append(k.range(), [0 + k], λ p there last => match last {
                 Inl(last) => {
                     have small := (mem_range(k, p)).mp(there);
                     by omega

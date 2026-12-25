@@ -4,7 +4,7 @@ import std::algebra::short;
 import std::core::relation::props;
 import std::num::nat;
 
-inst fn Nat::semiring → Semiring<Nat> {
+inst fn Nat::semiring → Semiring<ℕ> {
     Semiring {
         zero: 0,
         one: 1,
@@ -32,8 +32,8 @@ inst fn Nat::semiring → Semiring<Nat> {
     }
 }
 
-instance CommSemiring<Nat> { mul_comm := mul_comm }
+instance CommSemiring<ℕ> { mul_comm := mul_comm }
 
-inst fn Nat::short → Short<Nat> { Short { short: λ n => ⟨n, Refl()⟩ } }
+inst fn Nat::short → Short<ℕ> { Short { short: λ n => ⟨n, Refl()⟩ } }
 
-instance Discrete<Nat> { eq_of_same := λ m n h => h }
+instance Discrete<ℕ> { eq_of_same := λ m n h => h }

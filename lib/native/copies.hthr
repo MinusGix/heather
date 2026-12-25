@@ -19,13 +19,13 @@ namespace Native {
     // are far larger, and the ones below 16 are for routines without code in this language.
     fn copy_routine → Routine { Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]) }
 
-    fn copy_code → Code(copy_routine.ways, Table::of_list(copy_routine.params)) { Code::call(copy_routine.ways, Table::of_list(copy_routine.params), Given::routine(Given::copy), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(_, _), ())) }
+    fn copy_code → Code(copy_routine.ways, Table::of_list(copy_routine.params)) { Code::call(copy_routine.ways, Table::of_list(copy_routine.params), Given::copy.routine(), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), ())), (In::here(_, _), ())) }
 
     fn copy_over::native → Native(copy_over) {
-        let bytes = |xs: List<u8>| (xs, ());
-        let one = [Ty::buffer(Width::w8)];
-        NativeCode::mk(Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]), Passing::takes(List<u8>, one, bytes, _, _, _, |_| Passing::takes(List<u8>, one, bytes, _, _, _, |_| Passing::gives(List<u8>, [one], |r| Inl((r, ()))))), copy_code, |p| Leaves(p, Given::copy),
-            |p, found, h| |to, _, from, _| returns_right(p, copy_routine, copy_code, found, (to, (from, ())), Inl((copied(to, from), ())), ⟨Inl((copied(to, from), ())), (given_returns(Given::copy, p, h, (to, (from, ())), _, Refl()), Refl())⟩))
+        let bytes := λ(xs: List<u8>) => (xs, ());
+        let one := [Ty::buffer(Width::w8)];
+        NativeCode::mk(Routine::mk(16, [Ty::buffer(Width::w8), Ty::buffer(Width::w8)], [[Ty::buffer(Width::w8)]]), Passing::takes(List<u8>, one, bytes, _, _, _, λ _ => Passing::takes(List<u8>, one, bytes, _, _, _, λ _ => Passing::gives(List<u8>, [one], λ r => Inl((r, ()))))), copy_code, λ p => Leaves(p, Given::copy),
+            λ p found h => λ to _ from _ => returns_right(p, copy_routine, copy_code, found, (to, (from, ())), Inl((copied(to, from), ())), ⟨Inl((copied(to, from), ())), (given_returns(Given::copy, p, h, (to, (from, ())), _, Refl()), Refl())⟩))
     }
 
     register native copy_over::native;

@@ -35,11 +35,11 @@ import x86::Encode::GeneralField::{ GeneralField::rep, GeneralField::times };
 namespace StringInstr {
     fn stringOp(sizes: List<Operands>, y: StringOp) → List<Form> {
         match y {
-            movs(s, n) => Form::op(0xA4, Nil, Cons(Field::dataSeg(s), Cons(GeneralField::times(n), sizes))),
-            stos(n) => Form::op(0xAA, Nil, Cons(GeneralField::times(n), sizes)),
-            lods(s, n) => Form::op(0xAC, Nil, Cons(Field::dataSeg(s), Cons(GeneralField::times(n), sizes))),
-            cmps(s, r) => Form::op(0xA6, Nil, Cons(Field::dataSeg(s), Cons(GeneralField::rep(r), sizes))),
-            scas(r) => Form::op(0xAE, Nil, Cons(GeneralField::rep(r), sizes))
+            movs(s, n) => Form::op(0xA4, [], [Field::dataSeg(s), GeneralField::times(n), ..sizes]),
+            stos(n) => Form::op(0xAA, [], [GeneralField::times(n), ..sizes]),
+            lods(s, n) => Form::op(0xAC, [], [Field::dataSeg(s), GeneralField::times(n), ..sizes]),
+            cmps(s, r) => Form::op(0xA6, [], [Field::dataSeg(s), GeneralField::rep(r), ..sizes]),
+            scas(r) => Form::op(0xAE, [], [GeneralField::rep(r), ..sizes])
         }
     }
 

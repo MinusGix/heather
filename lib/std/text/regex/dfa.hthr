@@ -29,7 +29,7 @@ namespace Dfa {
     theorem run_complement<S>(d: Dfa<S>, w: List<ℕ>): d.complement().run(w) = ! d.run(w) { Refl() }
 
     // Both at once. `op` says how their answers make one.
-    fn product<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool) → Dfa<Pair<S, T>> {
+    fn product<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool) → Dfa<S × T> {
         Dfa {
             start: (a.start, b.start),
             step: λ p c => (a.step(p.fst, c), b.step(p.snd, c)),
@@ -46,9 +46,9 @@ namespace Dfa {
 
     theorem run_product<S, T>(a: Dfa<S>, b: Dfa<T>, op: Bool → Bool → Bool, w: List<ℕ>): a.product(b, op).run(w) = op(a.run(w), b.run(w)) { run_product_from(a, b, op, w, a.start, b.start) }
 
-    fn both<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<Pair<S, T>> { a.product(b, Bool::and) }
+    fn both<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<S × T> { a.product(b, Bool::and) }
 
-    fn either<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<Pair<S, T>> { a.product(b, Bool::or) }
+    fn either<S, T>(a: Dfa<S>, b: Dfa<T>) → Dfa<S × T> { a.product(b, Bool::or) }
 
     theorem run_both<S, T>(a: Dfa<S>, b: Dfa<T>, w: List<ℕ>): a.both(b).run(w) = (a.run(w) && b.run(w)) { run_product(a, b, Bool::and, w) }
 

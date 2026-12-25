@@ -20,40 +20,40 @@ namespace Started {
 
     fn stack → Stack { Stack { low: 0x7FFF_FF00_0000, below: 0x8000, above: 96 } }
 
-    fn word(x: Nat) → List<Byte> { Bits::toBytes(bv(x, 64)) }
+    fn word(x: ℕ) → List<Byte> { Bits::toBytes(bv(x, 64)) }
 
     // From RSP on: how many words, where they are, a zero, where the setting is, a zero, and then the texts.
     fn above → List<Byte> {
-        let start := stack.top;
+        let start := stack.top();
         word(3) ++ word(start + 64) ++ word(start + 72) ++ word(start + 74) ++ word(0) ++ word(start + 77) ++ word(0) ++ word(0) ++ b"./hello\0a\0bc\0HOME=/\0"
     }
 
     fn mem(la: Linear) → Byte {
         match (Hello::program.image).at(la) {
             Some((_, b)) => b,
-            None => List::getD(above, Bits::toNat(la) - stack.top, bv(0, 8))
+            None => above.getD(la.toNat() - stack.top(), bv(0, 8))
         }
     }
 
-    fn view(v: View) → View { v with { rip = bv(0x4000B0, 64), gpr = v.gpr with { rsp = bv(stack.top, 64) }, mem = mem } }
+    fn view(v: View) → View { v with { rip = bv(0x4000B0, 64), gpr = v.gpr with { rsp = bv(stack.top(), 64) }, mem = mem } }
 
-    fn own → Rights { stack.given }
+    fn own → Rights { stack.given() }
 
     theorem from_file(la: Linear, use: Use, b: Byte, here: (Hello::program.image).at(la) = Some((use, b))): mem(la) = b {
         rw(mem, here);
         Refl()
     }
 
-    theorem moved({ i, n, end: Nat }, top: Nat, h: i + n <= end): (top + i) + n <= top + end { by omega }
+    theorem moved({ i, n, end: ℕ }, top: ℕ, h: i + n <= end): (top + i) + n <= top + end { by omega }
 
-    theorem reads(i, n: Nat, fits: ble(i + n, 96) = true): Rights::Reads(own, Range(start = bv(stack.top + i, 64), size = n)) { stack.given_reads(le_of_leb(_, _, Refl()), stack.top + i, n, from_start(stack.top, i), moved(stack.top, le_of_leb(_, _, fits))) }
+    theorem reads(i, n: ℕ, fits: ble(i + n, 96)): own.Reads(Range(start = bv(stack.top() + i, 64), size = n)) { stack.given_reads(le_of_leb(_, _, Refl()), stack.top() + i, n, from_start(stack.top(), i), moved(stack.top(), le_of_leb(_, _, fits))) }
 
-    theorem word_at(i, x: Nat, fits: ble(i + 8, 96) = true, is: Bytewise::word(mem, 64, 8, bv(stack.top + i, 64)) = bv(x, 64)): Linux::Word(own, mem, bv(stack.top + i, 64), bv(x, 64)) { Linux::Word(may = reads(i, 8, fits), is = is) }
+    theorem word_at(i, x: ℕ, fits: ble(i + 8, 96), is: Bytewise::word(mem, 64, 8, bv(stack.top() + i, 64)) = bv(x, 64)): Linux::Word(own, mem, bv(stack.top() + i, 64), bv(x, 64)) { Linux::Word(may = reads(i, 8, fits), is = is) }
 
-    theorem text_at(i: Nat, t: List<Byte>, fits: ble(i + List::length(t ++ [bv(0, 8)]), 96) = true, is: Linux::bytes(mem, bv(stack.top + i, 64), List::length(t ++ [bv(0, 8)])) = t ++ [bv(0, 8)], whole: List::any(t, λ b => beq(b, bv(0, 8))) = false): Linux::Marked(own, mem, bv(stack.top + i, 64), t) { Linux::Marked(there = Linux::Text::read(own, mem, _, _, _, reads(i, _, fits), is), whole = whole) }
+    theorem text_at(i: ℕ, t: List<Byte>, fits: ble(i + (t ++ [bv(0, 8)]).length(), 96), is: Linux::bytes(mem, bv(stack.top() + i, 64), (t ++ [bv(0, 8)]).length()) = t ++ [bv(0, 8)], whole: t.any(λ b => beq(b, bv(0, 8))) = false): Linux::Marked(own, mem, bv(stack.top() + i, 64), t) { Linux::Marked(there = Linux::Text::read(own, mem, _, _, _, reads(i, _, fits), is), whole = whole) }
 
     theorem begins(v: View): Linux::Begins(Hello::program, command, stack, view(v)) {
-        let top := stack.top;
+        let top := stack.top();
         Linux::Begins(
             entry = Refl(), parts = from_file, apart = Image::apart(_, stack, Refl()), ends = le_of_leb(_, _, Refl()), high = le_of_leb(_, _, Refl()), enough = le_of_leb(_, _, Refl()), top = Refl(), even = Refl(),
             count = word_at(0, 3, Refl(), Refl()),

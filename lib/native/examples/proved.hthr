@@ -12,9 +12,9 @@ fn low_byte(x: u64, h: x < 256) → u64 { x & 255 }
 fn low_byte::native → Native(low_byte) { by read }
 
 // The write at `i` doesn't touch place `j`, so what was read there before is still right.
-fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= xs.len(), apart: i < j, fits: j < n) → Pair<u64, List<u64>> {
-    let mut ys = Buffer::mk(xs, room);
-    let before = ys[j];
+fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= xs.len(), apart: i < j, fits: j < n) → u64 × List<u64> {
+    let mut ys := Buffer::mk(xs, room);
+    let before := ys[j];
     ys[i] := 1;
     (before + ys[j], ys.items)
 }
@@ -22,10 +22,10 @@ fn kept(xs: List<u64>, n, i, j: u64, room: n.toNat() <= xs.len(), apart: i < j, 
 fn kept::native → Native(kept) { by read }
 
 // Work moves out of a loop only where it is allowed before it. The source proves that here.
-fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= xs.len(), h: ¬(b == 0)) → u64 {
-    let mut s: u64 = 0;
+fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= xs.len(), h: ¬(b = 0)) → u64 {
+    let mut s: u64 := 0;
     for i in n {
-        s := s * 31 + (xs[i] ⊕ BitVec::udiv(a, b)) * (xs[i] + i);
+        s := s * 31 + (xs[i] ⊕ a.udiv(b)) * (xs[i] + i);
     }
     s
 }
@@ -56,7 +56,7 @@ fn both_bytes(a, b: Byte) → u64 {
 fn both_bytes::native → Native(both_bytes) { by read }
 
 // What can't be tested with a few operations isn't said, and is no reason to refuse a function.
-fn all_below(x: u64, m: Nat, each: ∀ y: u64, y < x → y < 256, up: x.toNat() < m) → u64 { x & 255 }
+fn all_below(x: u64, m: ℕ, each: ∀ y: u64, y < x → y < 256, up: x.toNat() < m) → u64 { x & 255 }
 
 fn all_below::native → Native(all_below) { by read }
 
@@ -69,8 +69,8 @@ fn free_bit::native → Native(free_bit) { by read }
 // a loop with a sum in its test has proofs like `i == i` in it, one for each word. With a fact in
 // the test, the optimizer wouldn't make a jump for each part of it.
 fn four_at_once(xs: List<u32>, fits: Fits<u64>(xs.len())) → u32 {
-    let mut t = 0;
-    let mut i: u64 = 0;
+    let mut t := 0;
+    let mut i: u64 := 0;
     while i.toNat() + 4 <= xs.len() {
         t := t + xs[i];
         i := i + 4;
@@ -95,7 +95,7 @@ fn halvings::native → Native(halvings) { by read }
 
 namespace Native {
     // How many facts are said in the code.
-    fn facts_in({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Nat {
+    fn facts_in({ outs: Ways }, { ts: Scope }, c: Code(outs, ts)) → ℕ {
         match c {
             jump(_, _, _, _, _) => 0,
             set(_, _, o, _, _) with (rest) => (match o {
@@ -109,13 +109,13 @@ namespace Native {
         }
     }
 
-    fn facts_said({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { facts_in(n.code) }
+    fn facts_said({ A: Sort }, { f: A }, n: NativeCode(A, f)) → ℕ { facts_in(n.code) }
 }
 
-theorem low_byte_says: Native::facts_said(low_byte::native()) = 1 { Refl() }
+theorem low_byte_says: Native::facts_said(low_byte::native) = 1 { Refl() }
 
-theorem kept_says: Native::facts_said(kept::native()) = 3 { Refl() }
+theorem kept_says: Native::facts_said(kept::native) = 3 { Refl() }
 
-theorem four_at_once_says: Native::facts_said(four_at_once::native()) = 0 { Refl() }
+theorem four_at_once_says: Native::facts_said(four_at_once::native) = 0 { Refl() }
 
-theorem halvings_says: Native::facts_said(halvings::native()) = 0 { Refl() }
+theorem halvings_says: Native::facts_said(halvings::native) = 0 { Refl() }

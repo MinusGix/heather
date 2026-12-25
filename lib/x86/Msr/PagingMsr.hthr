@@ -27,7 +27,7 @@ import x86::Std::Nat;
 
 namespace Efer {
     // Bits that exist only with a feature.
-    fn optional → List<Pair<Nat, Feature>> { [(11, Feature::nx), (12, Feature::svm), (14, Feature::fastFxsave), (15, Feature::tce), (17, Feature::mcommit), (18, Feature::interruptibleWbinvd), (20, Feature::upperAddressIgnore), (21, Feature::automaticIbrs), (24, Feature::enhancedTlbi)] }
+    fn optional → List<ℕ × Feature> { [(11, Feature::nx), (12, Feature::svm), (14, Feature::fastFxsave), (15, Feature::tce), (17, Feature::mcommit), (18, Feature::interruptibleWbinvd), (20, Feature::upperAddressIgnore), (21, Feature::automaticIbrs), (24, Feature::enhancedTlbi)] }
 
     // SCE, LME and LMA.
     fn basic → Bits(64) { bv(0x501, 64) }
@@ -36,8 +36,8 @@ namespace Efer {
     fn unused → Bits(64) { bv(0xFE, 64) }
 
     fn implemented(c: CpuModel) → Bits(64) {
-        let lmsle = CpuModel::hasQuirk(c, Quirk::extendedEfer) && (! CpuModel::has(c, Feature::noLongModeLimits));
-        Bits::setBit(basic | CpuModel::bitsFor(c, optional), 13, lmsle)
+        let lmsle := c.hasQuirk(Quirk::extendedEfer) && (! c.has(Feature::noLongModeLimits));
+        (basic | c.bitsFor(optional)).setBit(13, lmsle)
     }
 }
 
@@ -52,20 +52,20 @@ namespace PagingMsr {
 
     fn implemented(c: CpuModel, y: PagingMsr) → Bool {
         match y {
-            pkrs => CpuModel::has(c, Feature::pks),
+            pkrs => c.has(Feature::pks),
             _ => true
         }
     }
 
     fn read(r: Regs, y: PagingMsr) → Bits(64) {
         match y {
-            efer => Efer::toBits(r.efer),
+            efer => r.efer.toBits(),
             pat => r.pat,
             pkrs => Bits::zext(64, r.pkrs)
         }
     }
 
-    fn validPat(v: Bits(64)) → Bool { List::all(Bits::toBytes(v), List::contains([bv(0, 8), bv(1, 8), bv(4, 8), bv(5, 8), bv(6, 8), bv(7, 8)])) }
+    fn validPat(v: Bits(64)) → Bool { v.toBytes().all([bv(0, 8), bv(1, 8), bv(4, 8), bv(5, 8), bv(6, 8), bv(7, 8)].contains()) }
 
     fn changeControls(change: Regs → Regs) → Sem(Unit) {
         <- Sem::persist(change);
@@ -78,15 +78,15 @@ namespace PagingMsr {
         let r <- Sem::regs;
         let c <- Sem::cpu;
         let kept <- Masks::dropUnused(v, Efer::unused);
-        <- Fault::gpIf(! Bits::subsetOf(kept, Efer::implemented(c)));
-        <- Fault::mayGpIf(! Bits::subsetOf(kept, Efer::implemented(CpuModel::asReported(c))));
+        <- Fault::gpIf(! kept.subsetOf(Efer::implemented(c)));
+        <- Fault::mayGpIf(! kept.subsetOf(Efer::implemented(c.asReported())));
         let x <- Fault::orStuck(Efer::ofBits(kept));
-        <- Sem::when(x.nxe && (! r.efer.nxe), { Fault::gpIf((<- MsrSwitch::applies(MsrSwitch::noExecuteOff))) });
-        <- Sem::when(x.svme, { Fault::gpIf((<- MsrSwitch::applies(MsrSwitch::svmDisabled))) });
-        <- Fault::gpIf((bne(x.lme, r.efer.lme) && r.cr0.pg) || (bne(x.lma, r.efer.lma) && CpuModel::hasQuirk(c, Quirk::extendedEfer)));
-        <- changeControls(|s| s with { efer = x with { lma = r.efer.lma } });
+        <- Sem::when(x.nxe && (! r.efer.nxe), { Fault::gpIf((<- MsrSwitch::noExecuteOff.applies())) });
+        <- Sem::when(x.svme, { Fault::gpIf((<- MsrSwitch::svmDisabled.applies())) });
+        <- Fault::gpIf((bne(x.lme, r.efer.lme) && r.cr0.pg) || (bne(x.lma, r.efer.lma) && c.hasQuirk(Quirk::extendedEfer)));
+        <- changeControls(λ s => s with { efer = x with { lma = r.efer.lma } });
         Sem::when(bne(x.nxe, r.efer.nxe), Sem::unlessShownBare(Choice::controlsKeepTlb, {
-            <- Sem::when(CpuModel::hasQuirk(c, Quirk::extendedEfer), Access::fence(Fence::drain));
+            <- Sem::when(c.hasQuirk(Quirk::extendedEfer), Access::fence(Fence::drain));
             Sem::ask(Req::changeTlb(TlbOp::dropAll))
         }))
     }
@@ -96,11 +96,11 @@ namespace PagingMsr {
             efer => setEfer(v),
             pat => {
                 <- Fault::gpIf(! validPat(v));
-                changeControls(|r| r with { pat = v })
+                changeControls(λ r => r with { pat = v })
             },
             pkrs => {
                 <- Fault::gpIf(bne(v & Masks::high32, bv(0, 64)));
-                Sem::modifyRegs(|r| r with { pkrs = Bits::zext(32, v) })
+                Sem::modifyRegs(λ r => r with { pkrs = Bits::zext(32, v) })
             }
         }
     }
@@ -112,5 +112,5 @@ namespace PagingMsr {
         }
     }
 
-    fn spec(reg: PagingMsr) → MsrSpec { MsrSpec(implemented = |x| implemented(x, reg), read = |r| Sem::pure(read(r, reg)), write = write(reg), needsX2Mode = false, afterWrite = afterWrite(reg)) }
+    fn spec(reg: PagingMsr) → MsrSpec { MsrSpec(implemented = λ x => implemented(x, reg), read = λ r => Sem::pure(read(r, reg)), write = reg.write(), needsX2Mode = false, afterWrite = reg.afterWrite()) }
 }

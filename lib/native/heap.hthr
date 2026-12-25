@@ -67,7 +67,7 @@ fn heap_run::native → Native(heap_run) { by read }
 
 register native heap_run::native;
 
-theorem calls_run(count: u64, h: Pages(count), k: u64): Pages::run(h, k) = heap_run(count, h, k) { Refl() }
+theorem calls_run(count: u64, h: Pages(count), k: u64): h.run(k) = heap_run(count, h, k) { Refl() }
 
 register native calls_run;
 

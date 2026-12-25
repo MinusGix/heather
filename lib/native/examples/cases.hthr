@@ -34,7 +34,7 @@ fn calculate::native → Native(calculate) { by read }
 // Many numbers in one test. There is no jump for each of them, and one question first halves the work.
 // The place of the first byte that ends a word.
 fn word_end(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut i: u64 = 0;
+    let mut i: u64 := 0;
     while i < n && ! (xs[i] == 32 || xs[i] == 10 || xs[i] == 13 || xs[i] == 9 || xs[i] == 44 || xs[i] == 58 || xs[i] == 93 || xs[i] == 125) {
         i := i + 1;
     }

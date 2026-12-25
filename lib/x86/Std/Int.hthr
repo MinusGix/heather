@@ -7,19 +7,19 @@ import std::num::int;
 namespace Int {
     fn ble(a, b: Int) → Bool {
         match (a, b) {
-            (OfNat(m), OfNat(n)) => Nat::ble(m, n),
+            (OfNat(m), OfNat(n)) => m.ble(n),
             (OfNat(m), NegSucc(n)) => false,
             (NegSucc(m), OfNat(n)) => true,
-            (NegSucc(m), NegSucc(n)) => Nat::ble(n, m)
+            (NegSucc(m), NegSucc(n)) => n.ble(m)
         }
     }
 
-    fn blt(a, b: Int) → Bool { ! ble(b, a) }
+    fn blt(a, b: Int) → Bool { ! b.ble(a) }
 
-    fn neg_of_nat(n: Nat) → Int {
+    fn neg_of_nat(n: ℕ) → Int {
         match n {
-            Zero => OfNat(0),
-            Succ(k) => NegSucc(k)
+            0 => OfNat(0),
+            k + 1 => NegSucc(k)
         }
     }
 }

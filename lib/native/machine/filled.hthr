@@ -28,51 +28,51 @@ import self::shows;
 
 namespace Native {
     // ## The whole buffer
-    theorem byte_word(m: Bytewise, a: Linear): Bytewise::word(m, 8, 1, a) = m(a) { BitVec::ext_bit_at(8, Bytewise::word(m, 8, 1, a), m(a), λ i small => x86::Thread::WideMemory::Bytewise::word_bit(m, 8, 1, a, 0, i, small, small, le_of_leb(1, 1, Refl())).trans(map_eq(λ(a: Linear) => Bits::bit(m(a), i), _, _, Linear::plus_zero(a)))) }
+    theorem byte_word(m: Bytewise, a: Linear): m.word(8, 1, a) = m(a) { BitVec::ext_bit_at(8, m.word(8, 1, a), m(a), λ i small => x86::Thread::WideMemory::Bytewise::word_bit(m, 8, 1, a, 0, i, small, small, le_of_leb(1, 1, Refl())).trans(map_eq(λ(a: Linear) => m(a).bit(i), _, _, Linear::plus_zero(a)))) }
 
-    theorem one_each(n, m: Nat, h: 1 * n < m): n < m { by omega }
+    theorem one_each(n, m: ℕ, h: 1 * n < m): n < m { by omega }
 
     // The bytes that Linux laid over the buffer are what `Linux::in_buffer` says.
-    theorem filled_at(bytes: List<Byte>, n, k: Nat, h: k < n): word_at(Linux::in_buffer(bytes, n), k) = List::getD(bytes, k, BitVec::ofNat(0)) {
+    theorem filled_at(bytes: List<Byte>, n, k: ℕ, h: k < n): word_at(Linux::in_buffer(bytes, n), k) = bytes.getD(k, BitVec::ofNat(0)) {
         match n generalizing (bytes, k, h) {
-            Zero => false_elim(below_zero(k, h)),
-            Succ(n) with (rest) => match bytes {
-                Nil => match k generalizing (h) {
-                    Zero => Refl(),
-                    Succ(k) => rest(Nil, k, below_pred(k, n, h))
+            0 => false_elim(below_zero(k, h)),
+            n + 1 with (rest) => match bytes {
+                [] => match k {
+                    0 => Refl(),
+                    k + 1 => rest([], k, below_pred(k, n, h))
                 },
-                Cons(_, bytes) => match k generalizing (h) {
-                    Zero => Refl(),
-                    Succ(k) => rest(bytes, k, below_pred(k, n, h))
+                [_, ..bytes] => match k {
+                    0 => Refl(),
+                    k + 1 => rest(bytes, k, below_pred(k, n, h))
                 }
             }
         }
     }
 
     // Byte `i` of those that Linux put at `p`.
-    theorem laid_at(m: Bytewise, p: Bits(64), n: Nat, bytes: List<Byte>, i: Nat, small: n < pow(2, 64), low: i < n): Bytewise::word(Linux::overlay(m, p, n, bytes), 8, 1, BitVec::add(p, BitVec::ofNat(i))) = word_at(Linux::in_buffer(bytes, n), i) {
+    theorem laid_at(m: Bytewise, p: Bits(64), n: ℕ, bytes: List<Byte>, i: ℕ, small: n < pow(2, 64), low: i < n): Bytewise::word(Linux::overlay(m, p, n, bytes), 8, 1, BitVec::add(p, BitVec::ofNat(i))) = word_at(Linux::in_buffer(bytes, n), i) {
         let a := BitVec::add(p, BitVec::ofNat(i));
         let all := Linux::overlay(m, p, n, bytes);
-        have within_: Linux::Fills::within(p, n, a) = true := leb_true(_, _, Range::at(p, n, i, low));
+        have within_: Linux::Fills::within(p, n, a) := leb_true(_, _, Range::at(p, n, i, low));
         have place: Bits::toNat(BitVec::sub(a, p)) = i := map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, Linux::offset(p, BitVec::ofNat(i))).trans(BitVec::toNat_ofNat(64, i, lt_trans(i, n, pow(2, 64), low, small)));
-        byte_word(all, a).trans(map_eq(λ(b: Bool) => if b { List::getD(bytes, Bits::toNat(BitVec::sub(a, p)), BitVec::ofNat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ(k: Nat) => List::getD(bytes, k, BitVec::ofNat(0)), _, _, place).trans(filled_at(bytes, n, i, low).symm)))
+        byte_word(all, a).trans(map_eq(λ(b: Bool) => if b { List::getD(bytes, Bits::toNat(BitVec::sub(a, p)), BitVec::ofNat(0)) } else { m(a) }, _, _, within_).trans(map_eq(λ(k: ℕ) => List::getD(bytes, k, BitVec::ofNat(0)), _, _, place).trans(filled_at(bytes, n, i, low).symm)))
     }
 
     // An item of one byte stands at its number.
-    theorem byte_item(p: Bits(64), i: Nat): (element(Width::w8, p, i)).start = BitVec::add(p, BitVec::ofNat(i)) { map_eq(λ(n: Nat) => BitVec::add(p, BitVec::ofNat(n)), _, _, (by omega: 1 * i = i)) }
+    theorem byte_item(p: Bits(64), i: ℕ): (element(Width::w8, p, i)).start = p.add(BitVec::ofNat(i)) { map_eq(λ(n: ℕ) => p.add(BitVec::ofNat(n)), _, _, (by omega: 1 * i = i)) }
 
     theorem lies_filled(m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(8)>, bytes: List<Byte>, h: Lies(Width::w8, m, r, p, xs)): Lies(Width::w8, Linux::overlay(m, p, xs.len(), bytes), r, p, Linux::in_buffer(bytes, xs.len())) {
         have long := Linux::in_buffer_length(bytes, xs.len());
-        Lies::mk(eq_subst_l(λ(n: Nat) => 1 * n < pow(2, 64), long, h.small), λ i low => h.inside(i, eq_subst_r(λ(n: Nat) => i < n, long, low)), λ i low => {
-            have here: i < xs.len() := eq_subst_r(λ(n: Nat) => i < n, long, low);
-            map_eq(λ(a: Linear) => Bytewise::word(Linux::overlay(m, p, xs.len(), bytes), 8, 1, a), _, _, byte_item(p, i)).trans(laid_at(m, p, xs.len(), bytes, i, one_each(_, _, h.small), here))
+        Lies::mk(eq_subst_l(λ(n: ℕ) => 1 * n < pow(2, 64), long, h.small), λ i low => h.inside(i, eq_subst_r(λ(n: ℕ) => i < n, long, low)), λ i low => {
+            have here: i < xs.len() := eq_subst_r(λ(n: ℕ) => i < n, long, low);
+            map_eq(λ(a: Linear) => Linux::overlay(m, p, xs.len(), bytes).word(8, 1, a), _, _, byte_item(p, i)).trans(laid_at(m, p, xs.len(), bytes, i, one_each(_, _, h.small), here))
         })
     }
 
-    theorem overlay_outside(m: Bytewise, p: Linear, n: Nat, bytes: List<Byte>, a: Linear, no: Range::Has(Range::mk(p, n), a) → Empty): Linux::overlay(m, p, n, bytes)(a) = m(a) {
+    theorem overlay_outside(m: Bytewise, p: Linear, n: ℕ, bytes: List<Byte>, a: Linear, no: Range::mk(p, n).Has(a) → Empty): Linux::overlay(m, p, n, bytes)(a) = m(a) {
         match in_: Linux::Fills::within(p, n, a) {
             true => false_elim(no(le_of_leb(_, _, in_))),
-            false => map_eq(λ(b: Bool) => if b { List::getD(bytes, Bits::toNat(BitVec::sub(a, p)), BitVec::ofNat(0)) } else { m(a) }, _, _, in_)
+            false => map_eq(λ(b: Bool) => if b { bytes.getD(Bits::toNat(a.sub(p)), BitVec::ofNat(0)) } else { m(a) }, _, _, in_)
         }
     }
 
@@ -80,24 +80,24 @@ namespace Native {
     theorem same_distance(p, a, b: Bits(64)): (p + a) - (p + b) = a - b { by bv_decide }
 
     // The bytes went into the part, and the buffer is as `Linux::in_part` says.
-    theorem lies_part(m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(8)>, at_, most: Nat, bytes: List<Byte>, h: Lies(Width::w8, m, r, p, xs), fits: at_ + most <= xs.len()): Lies(Width::w8, Linux::overlay(m, BitVec::add(p, BitVec::ofNat(at_)), most, bytes), r, p, Linux::in_part(xs, at_, most, bytes)) {
-        let q := BitVec::add(p, BitVec::ofNat(at_));
+    theorem lies_part(m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(8)>, at_, most: ℕ, bytes: List<Byte>, h: Lies(Width::w8, m, r, p, xs), fits: at_ + most <= xs.len()): Lies(Width::w8, Linux::overlay(m, p.add(BitVec::ofNat(at_)), most, bytes), r, p, Linux::in_part(xs, at_, most, bytes)) {
+        let q := p.add(BitVec::ofNat(at_));
         let all := Linux::overlay(m, q, most, bytes);
         have long := Linux::in_part_length(xs, at_, most, bytes, fits);
         have size: Linux::in_buffer(bytes, most).len() = most := Linux::in_buffer_length(bytes, most);
-        Lies::mk(eq_subst_l(λ(n: Nat) => 1 * n < pow(2, 64), long, h.small), λ i low => h.inside(i, eq_subst_r(λ(n: Nat) => i < n, long, low)), λ i low => {
-            have here: i < xs.len() := eq_subst_r(λ(n: Nat) => i < n, long, low);
+        Lies::mk(eq_subst_l(λ(n: ℕ) => 1 * n < pow(2, 64), long, h.small), λ i low => h.inside(i, eq_subst_r(λ(n: ℕ) => i < n, long, low)), λ i low => {
+            have here: i < xs.len() := eq_subst_r(λ(n: ℕ) => i < n, long, low);
             have small: xs.len() < 2 ^ 64 := one_each(_, _, h.small);
             have starts: at_ <= xs.len() := by omega;
             let a := (element(Width::w8, p, i)).start;
             // Outside of the part everything is as it was.
-            have still: (Range::Has(Range::mk(q, most), a) → Empty) → Linux::in_part(xs, at_, most, bytes).get(i) = xs.get(i) → Bytewise::word(all, 8, 1, a) = word_at(Linux::in_part(xs, at_, most, bytes), i) := λ out same_ => {
-                have one: Bytewise::word(all, 8, 1, a) = Bytewise::word(m, 8, 1, a) := byte_word(all, a).trans(overlay_outside(m, q, most, bytes, a, out).trans(byte_word(m, a).symm));
+            have still: (Range::mk(q, most).Has(a) → Empty) → Linux::in_part(xs, at_, most, bytes).get(i) = xs.get(i) → all.word(8, 1, a) = word_at(Linux::in_part(xs, at_, most, bytes), i) := λ out same_ => {
+                have one: all.word(8, 1, a) = m.word(8, 1, a) := byte_word(all, a).trans(overlay_outside(m, q, most, bytes, a, out).trans(byte_word(m, a).symm));
                 one.trans(h.words(i, here).trans(map_eq(λ(o: Option<BitVec(8)>) => or_zero(o), _, _, same_.symm)))
             };
-            have away: most <= ((BitVec::ofNat(i): Bits(64)) - BitVec::ofNat(at_)).toNat() → Range::Has(Range::mk(q, most), a) → Empty := λ far in_ => {
-                have apart: BitVec::sub(a, q) = BitVec::sub(BitVec::ofNat(i), BitVec::ofNat(at_)) := map_eq(λ(a: Linear) => BitVec::sub(a, q), _, _, byte_item(p, i)).trans(same_distance(p, BitVec::ofNat(i), BitVec::ofNat(at_)));
-                have near: ((BitVec::ofNat(i): Bits(64)) - BitVec::ofNat(at_)).toNat() < most := eq_subst_r(λ(x: Bits(64)) => Bits::toNat(x) < most, apart, in_);
+            have away: most <= ((BitVec::ofNat(i): Bits(64)) - BitVec::ofNat(at_)).toNat() → Range::mk(q, most).Has(a) → Empty := λ far in_ => {
+                have apart: a.sub(q) = BitVec::sub(BitVec::ofNat(i), BitVec::ofNat(at_)) := map_eq(λ(a: Linear) => a.sub(q), _, _, byte_item(p, i)).trans(same_distance(p, BitVec::ofNat(i), BitVec::ofNat(at_)));
+                have near: ((BitVec::ofNat(i): Bits(64)) - BitVec::ofNat(at_)).toNat() < most := eq_subst_r(λ(x: Bits(64)) => x.toNat() < most, apart, in_);
                 lt_irrefl(_, lt_of_lt_of_le(_, _, _, near, far))
             };
             match lt_or_ge(i, at_) {
@@ -107,11 +107,11 @@ namespace Native {
                         let j := Offsets::past(i, at_);
                         have is_: i = at_ + j := Offsets::past_is(i, at_, upper);
                         have low: j < most := by omega;
-                        have place: a = BitVec::add(q, BitVec::ofNat(j)) := byte_item(p, i).trans(map_eq(λ(n: Nat) => BitVec::add(p, BitVec::ofNat(n)), _, _, is_).trans(Linear::plus_plus(p, at_, j).symm));
-                        have value: word_at(Linux::in_buffer(bytes, most), j) = word_at(Linux::in_part(xs, at_, most, bytes), i) := map_eq(λ(o: Option<BitVec(8)>) => or_zero(o), _, _, (nth_put_window(xs, at_, Linux::in_buffer(bytes, most), j, starts, eq_subst_r(λ(n: Nat) => j < n, size, low))).symm.trans(map_eq(λ(n: Nat) => Linux::in_part(xs, at_, most, bytes).get(n), _, _, is_.symm)));
-                        map_eq(λ(a: Linear) => Bytewise::word(all, 8, 1, a), _, _, place).trans(laid_at(m, q, most, bytes, j, by omega, low).trans(value))
+                        have place: a = q.add(BitVec::ofNat(j)) := byte_item(p, i).trans(map_eq(λ(n: ℕ) => p.add(BitVec::ofNat(n)), _, _, is_).trans(Linear::plus_plus(p, at_, j).symm));
+                        have value: word_at(Linux::in_buffer(bytes, most), j) = word_at(Linux::in_part(xs, at_, most, bytes), i) := map_eq(λ(o: Option<BitVec(8)>) => or_zero(o), _, _, (nth_put_window(xs, at_, Linux::in_buffer(bytes, most), j, starts, eq_subst_r(λ(n: ℕ) => j < n, size, low))).symm.trans(map_eq(λ(n: ℕ) => Linux::in_part(xs, at_, most, bytes).get(n), _, _, is_.symm)));
+                        map_eq(λ(a: Linear) => all.word(8, 1, a), _, _, place).trans(laid_at(m, q, most, bytes, j, by omega, low).trans(value))
                     },
-                    Inr(past) => still(away(far_behind(i, at_, most, xs.len(), small, here, past)), nth_put_window_after(xs, at_, _, i, starts, eq_subst_r(λ(n: Nat) => at_ + n <= i, size, past))),
+                    Inr(past) => still(away(far_behind(i, at_, most, xs.len(), small, here, past)), nth_put_window_after(xs, at_, _, i, starts, eq_subst_r(λ(n: ℕ) => at_ + n <= i, size, past))),
                 },
             }
         })

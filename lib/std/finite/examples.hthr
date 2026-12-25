@@ -89,7 +89,7 @@ namespace Heap<A: Compare> {
         }
     }
 
-    theorem below_top({ x, y: A }, { c, d: Heap<A> }, le: x <= y, h: Ordered(node(c, y, d))): Below(x, node(c, y, d).items()) {
+    theorem below_top({ x, y: A }, { c, d: Heap<A> }, le: x <= y, h: node(c, y, d).Ordered()): Below(x, node(c, y, d).items()) {
         let ⟨left, right, _, _⟩ := h;
         have top: Below(x, Multiset::single(y)) := λ a there => {
             have same: a = y := by ground(Multiset::count_single(y, a), A.eq_bit(a, y));
@@ -99,7 +99,7 @@ namespace Heap<A: Compare> {
         below_add(top, below_add(λ a m => A.le_trans(le, left(a, m)), λ a m => A.le_trans(le, right(a, m))))
     }
 
-    theorem ordered_merge(h: Heap<A>): ∀ k: Heap<A>, Ordered(h) → Ordered(k) → Ordered(h.merge(k)) {
+    theorem ordered_merge(h: Heap<A>): ∀ k: Heap<A>, h.Ordered() → k.Ordered() → h.merge(k).Ordered() {
         match h {
             leaf => λ k _ ok => ok,
             node(a, x, b) with (_, into_b) => λ k => match k {
@@ -127,7 +127,7 @@ namespace Heap<A: Compare> {
 
     theorem items_insert(h: Heap<A>, x: A): h.insert(x).items() = Multiset::single(x) + h.items() { items_merge(node(leaf, x, leaf), h) }
 
-    fn pop(h: Heap<A>) → Option<Pair<A, Heap<A>>> {
+    fn pop(h: Heap<A>) → Option<A × Heap<A>> {
         match h {
             leaf => None,
             node(l, x, r) => Some((x, l.merge(r)))
@@ -135,8 +135,8 @@ namespace Heap<A: Compare> {
     }
 
     // `pop` takes a least element out, and leaves the others.
-    theorem pop_least({ l, r: Heap<A> }, { x: A }, h: Ordered(node(l, x, r))):
-        node(l, x, r).items() = Multiset::single(x) + l.merge(r).items() ∧ Below(x, node(l, x, r).items()) ∧ Ordered(l.merge(r))
+    theorem pop_least({ l, r: Heap<A> }, { x: A }, h: node(l, x, r).Ordered()):
+        node(l, x, r).items() = Multiset::single(x) + l.merge(r).items() ∧ Below(x, node(l, x, r).items()) ∧ l.merge(r).Ordered()
     {
         let ⟨_, _, left, right⟩ := h;
         ⟨by rw(items_merge(l, r)), below_top(A.le_refl(x), h), ordered_merge(l, r, left, right)⟩
@@ -172,7 +172,7 @@ namespace Tree<K: Compare, V> {
         }
     }
 
-    theorem get_eq(t: Tree<K, V>, a: K): Ordered(t) → t.get(a) = t.map().get(a) {
+    theorem get_eq(t: Tree<K, V>, a: K): t.Ordered() → t.get(a) = t.map().get(a) {
         match t {
             leaf => λ _ => Refl(),
             node(l, k, v, r) with (left, right) => λ h => {
@@ -196,7 +196,7 @@ namespace Tree<K: Compare, V> {
     }
 
     // Inserting into the tree is inserting into the map.
-    theorem map_insert(t: Tree<K, V>, a: K, w: V): Ordered(t) → t.insert(a, w).map() = t.map().insert(a, w) {
+    theorem map_insert(t: Tree<K, V>, a: K, w: V): t.Ordered() → t.insert(a, w).map() = t.map().insert(a, w) {
         match t {
             leaf => λ _ => Refl(),
             node(l, k, v, r) with (left, right) => λ h => {
@@ -226,7 +226,7 @@ namespace Tree<K: Compare, V> {
     }
 
     // And the tree stays in order.
-    theorem ordered_insert(t: Tree<K, V>, a: K, w: V): Ordered(t) → Ordered(t.insert(a, w)) {
+    theorem ordered_insert(t: Tree<K, V>, a: K, w: V): t.Ordered() → t.insert(a, w).Ordered() {
         match t {
             leaf => λ _ => ⟨λ _ _ => Refl(), λ _ _ => Refl(), Triv, Triv⟩,
             node(l, k, v, r) with (left, right) => λ h => {

@@ -199,7 +199,7 @@ namespace Regex {
     }
 
     theorem in_line_iff(r: Regex, w: List<ℕ>): r.in_line().run(w) ↔ r.Within(w) {
-        have steps := r.in_line().residual(Goes(r), goes_end(r), goes_iff(r), w, Some([r]));
+        have steps := r.in_line().residual(r.Goes(), goes_end(r), goes_iff(r), w, Some([r]));
         steps.trans(iff_or_congr(⟨λ h => {
             let ⟨q, m, begins⟩ := h;
             by ground(m, begins)

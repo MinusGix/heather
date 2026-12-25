@@ -21,7 +21,7 @@ inductive Trigger {
 }
 
 namespace Trigger {
-    fn position(x: Trigger) → Nat {
+    fn position(x: Trigger) → ℕ {
         match x {
             edge => 0,
             level => 1
@@ -30,7 +30,7 @@ namespace Trigger {
 }
 
 instance DecidableEq<Trigger> {
-    beq := |a, b| beq(Trigger::position(a), Trigger::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 inductive ApicSignal {
@@ -92,14 +92,14 @@ inductive Destination {
 
 namespace Apic {
     // A cluster number above one member bit.
-    fn logicalId(apicId: Bits(32)) → Bits(32) { BitVec::append(Bits::slice(apicId, 4, 16), bv(1, 16) << Bits::field(apicId, 0, 4)) }
+    fn logicalId(apicId: Bits(32)) → Bits(32) { apicId.slice(4, 16).append(bv(1, 16) << apicId.field(0, 4)) }
 }
 
 namespace Destination {
     fn includes(apicId: Bits(32), y: Destination) → Bool {
         match y {
             one(i) => beq(i, apicId),
-            cluster(d) => beq(Bits::slice(d, 16, 16), Bits::slice(apicId, 4, 16)) && Bits::bit(d, Bits::field(apicId, 0, 4)),
+            cluster(d) => beq(d.slice(16, 16), apicId.slice(4, 16)) && d.bit(apicId.field(0, 4)),
             all => true,
             allBut(i) => bne(i, apicId)
         }
@@ -126,7 +126,7 @@ record Timer {
 inductive PreemptionTimer {
     stopped,
     expired,
-    due(time: Nat)
+    due(time: ℕ)
 }
 
 namespace PreemptionTimer {
@@ -194,7 +194,7 @@ inductive DeliveryMode {
 }
 
 namespace DeliveryMode {
-    fn position(x: DeliveryMode) → Nat {
+    fn position(x: DeliveryMode) → ℕ {
         match x {
             fixed => 0,
             lowest => 1,
@@ -209,12 +209,12 @@ namespace DeliveryMode {
 }
 
 instance DecidableEq<DeliveryMode> {
-    beq := |a, b| beq(DeliveryMode::position(a), DeliveryMode::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace DeliveryMode {
     // Bits 8 to 10 of a command or of the entry for a source.
-    fn of({ n: Nat }, x: Bits(n)) → DeliveryMode { List::getD([DeliveryMode::fixed, DeliveryMode::lowest, DeliveryMode::smi, DeliveryMode::reserved, DeliveryMode::nmi, DeliveryMode::init, DeliveryMode::sipi, DeliveryMode::extInt], Bits::field(x, 8, 3), DeliveryMode::reserved) }
+    fn of({ n: ℕ }, x: Bits(n)) → DeliveryMode { [DeliveryMode::fixed, DeliveryMode::lowest, DeliveryMode::smi, DeliveryMode::reserved, DeliveryMode::nmi, DeliveryMode::init, DeliveryMode::sipi, DeliveryMode::extInt].getD(x.field(8, 3), DeliveryMode::reserved) }
 
     fn toBits(x: DeliveryMode) → Bits(3) {
         match x {
@@ -242,11 +242,11 @@ record LvtEntry {
 
 namespace LvtEntry {
     fn toBits(e: LvtEntry) → Bits(64) {
-        let switches = Bits::ofFlags(64, [(13, e.activeLow), (15, e.levelSensed), (16, e.masked)]);
-        Bits::splice(Bits::splice(switches, 0, e.vector), 8, DeliveryMode::toBits(e.mode))
+        let switches := Bits::ofFlags(64, [(13, e.activeLow), (15, e.levelSensed), (16, e.masked)]);
+        switches.splice(0, e.vector).splice(8, e.mode.toBits())
     }
 
-    fn ofBits(x: Bits(64)) → LvtEntry { LvtEntry(vector = Bits::slice(x, 0, 8), mode = DeliveryMode::of(x), masked = Bits::bit(x, 16), activeLow = Bits::bit(x, 13), levelSensed = Bits::bit(x, 15)) }
+    fn ofBits(x: Bits(64)) → LvtEntry { LvtEntry(vector = x.slice(0, 8), mode = DeliveryMode::of(x), masked = x.bit(16), activeLow = x.bit(13), levelSensed = x.bit(15)) }
 
     fn initial → LvtEntry { LvtEntry(vector = bv(0, 8), mode = DeliveryMode::fixed, masked = true, activeLow = false, levelSensed = false) }
 }
@@ -260,7 +260,7 @@ inductive ApicError {
 
 namespace ApicError {
     // The position in the error register.
-    fn bit(x: ApicError) → Nat {
+    fn bit(x: ApicError) → ℕ {
         match x {
             notAccepted => 2,
             lowestRefused => 4,
@@ -273,11 +273,11 @@ namespace ApicError {
 fn VectorSet → Sort { Bits(256) }
 
 namespace VectorSet {
-    fn highest(x: VectorSet) → Option<Bits(8)> { if beq(x, bv(0, 256)) { None } else { Some(Bits::ofNat(8, Nat::log2(Bits::toNat(x)))) } }
+    fn highest(x: VectorSet) → Option<Bits(8)> { if beq(x, bv(0, 256)) { None } else { Some(Bits::ofNat(8, x.toNat().log2())) } }
 }
 
 namespace Apic {
-    fn priorityClass(vector: Bits(8)) → Bits(4) { Bits::slice(vector, 4, 4) }
+    fn priorityClass(vector: Bits(8)) → Bits(4) { vector.slice(4, 4) }
 
     // The controller refuses the lowest class.
     fn legalVector(vector: Bits(8)) → Bool { bne(priorityClass(vector), bv(0, 4)) }

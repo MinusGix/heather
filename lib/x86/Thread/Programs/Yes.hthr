@@ -64,31 +64,31 @@ namespace Yes {
     // Of these, each asked to write "y\n".
     fn Only(asked: List<Linux::Request>) → Sort {
         match asked {
-            Nil => Unit,
-            Cons(r, _) with (Rest) => Pair<r = write, Rest>
+            [] => Unit,
+            [r, .._] with (Rest) => (r = write) × Rest
         }
     }
 
     theorem once_more(asked: List<Linux::Request>, only: Only(asked)): Only(asked ++ [write]) {
-        match asked generalizing (only) {
-            Nil => (Refl(), ()),
-            Cons(_, _) with (later) => (only.fst, later(only.snd))
+        match asked {
+            [] => (Refl(), ()),
+            [_, .._] with (later) => (only.fst, later(only.snd))
         }
     }
 
     theorem the_last(asked: List<Linux::Request>, r: Linux::Request, only: Only(asked ++ [r])): r = write {
-        match asked generalizing (only) {
-            Nil => only.fst,
-            Cons(_, _) with (later) => later(only.snd)
+        match asked {
+            [] => only.fst,
+            [_, .._] with (later) => later(only.snd)
         }
     }
 
     // It never asked anything else of any thing.
     fn Always(o: World) → Sort { (i: About) → Only((o.thing(i)).asked) }
 
-    theorem always_more(o: World, always: Always(o)): Always(World::ask(o, About::output, write)) {
+    theorem always_more(o: World, always: Always(o)): Always(o.ask(About::output, write)) {
         λ i => {
-            have one: (b: Bool) → Only((o.thing(i)).asked ++ (if b { [write] } else { Nil })) := λ b => match b {
+            have one: (b: Bool) → Only((o.thing(i)).asked ++ (if b { [write] } else { [] })) := λ b => match b {
                 true => once_more(_, always(i)),
                 false => eq_subst_l(Only, append_nil(_), always(i))
             };
@@ -120,27 +120,27 @@ namespace Yes {
         ready: Ready(own, base, w.gpr.rdi, w.gpr.rsi, w.gpr.rdx, w.mem),
     }
 
-    theorem first({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base, there: Linux::Text(own, v.mem, base + bv(26, 64), text)): Eventually(Rights::using(own, features), Asking(own, base), v) {
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = Refl(), rsi = map_eq(λ(a: Linear) => a + bv(14, 64), _, _, Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 14)), rdx = Refl(), text = there)))
+    theorem first({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, start: v.rip = base, there: Linux::Text(own, v.mem, base + bv(26, 64), text)): Eventually(own.using(features), Asking(own, base), v) {
+        Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = Refl(), rsi = map_eq(λ(a: Linear) => a + bv(14, 64), _, _, Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 14)), rdx = Refl(), text = there)))
     }
 
-    theorem again({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, h: Back(own, base, v)): Eventually(Rights::using(own, features), Asking(own, base), v) {
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base), 24, v, h.rip, λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = h.ready.rdi, rsi = h.ready.rsi, rdx = h.ready.rdx, text = h.ready.text)))
+    theorem again({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, h: Back(own, base, v)): Eventually(own.using(features), Asking(own, base), v) {
+        Program::run(own := own.using(features), base := base, lines := code, p, [22], Asking(own, base), 24, v, h.rip, λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = h.ready.rdi, rsi = h.ready.rsi, rdx = h.ready.rdx, text = h.ready.text)))
     }
 
     // From a SYSCALL on, whatever the answers are. An answer changes nothing that matters.
-    theorem round({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), left: List<Linux::Reply>, o: World, numbers: o.numbers = Numbers::start(About::apart), is: (o.thing(About::output)).answers = left, always: Always(o), w: View, a: Asking(own, base, w)): Proceeds(Rights::using(own, features), λ _ _ => Empty, Always, o, w) {
-        let mine := Rights::using(own, features);
+    theorem round({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), left: List<Linux::Reply>, o: World, numbers: o.numbers = Numbers::start(About::apart), is: (o.thing(About::output)).answers = left, always: Always(o), w: View, a: Asking(own, base, w)): Proceeds(own.using(features), λ _ _ => Empty, Always, o, w) {
+        let mine := own.using(features);
         have writing: (w: View) → Asking(own, base, w) → Linux::Writing(mine, w, bv(1, 64), text) := λ w a => {
             let r := a.ready;
-            have here: SysCall::Here(mine, w) := eq_subst_l(λ(a: Linear) => Rights::Holds(mine, a, SysCall::bytes), a.rip, (Code::placed_from(mine, base, code, 22, p.placed)).fst);
-            Linux::Writing(here = here, number = a.rax, file = r.rdi, size = map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, r.rdx), text = eq_subst_l(λ(a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text))
+            have here: SysCall::Here(mine, w) := eq_subst_l(λ(a: Linear) => mine.Holds(a, SysCall::bytes), a.rip, (Code::placed_from(mine, base, code, 22, p.placed)).fst);
+            Linux::Writing(here = here, number = a.rax, file = r.rdi, size = map_eq(λ(x: Bits(64)) => x.toNat(), _, _, r.rdx), text = eq_subst_l(λ(a: Linear) => Linux::Text(own, w.mem, a, text), r.rsi, r.text))
         };
         have about: (o: World) → (o.numbers = Numbers::start(About::apart)) → (o.numbers.about(write) = About::output) := λ o same => map_eq(λ(n: Numbers) => n.about(write), _, _, same);
         match left generalizing (o, numbers, is, always, w, a) {
-            Nil => Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),
-            Cons(answer, left) with (later) => Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ x _ _ u => {
-                let after := World::ask(o, About::output, write);
+            [] => Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),
+            [answer, ..left] with (later) => Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ x _ _ u => {
+                let after := o.ask(About::output, write);
                 let w' := Linux::behind(w, Linux::Service::write, x, u);
                 have rip: w'.rip = base + bv(24, 64) := map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip).trans(Linear::plus_plus(base, 22, 2));
                 Proceeds::runs(after, w', Asking(own, base), again(p, w', Back(rip = rip, ready = a.ready)), later(after, numbers, World::takes_one(o.thing(About::output), write, answer, left, is), always_more(o, always)))
@@ -151,7 +151,7 @@ namespace Yes {
     theorem says(h: History, fresh: World::Fresh(h), s: Sight, follows: World::Follows(About::apart, λ _ o => Always(o), h, s)): Says(h, s) {
         let r := Linux::Sight::request(s);
         let j := (World::numbers(About::apart, h)).about(r);
-        have asked := eq_subst_r(Only, World::so_far(About::apart, h, fresh, λ _ => Nil, j, r, j), follows(λ _ => Nil, Refl(), j));
+        have asked := eq_subst_r(Only, World::so_far(About::apart, h, fresh, λ _ => [], j, r, j), follows(λ _ => [], Refl(), j));
         rw(World::mine_same(j, r)) in asked;
         the_last(_, r, asked)
     }
@@ -159,7 +159,7 @@ namespace Yes {
     // As a file: one part, with the code and then the text. It comes right after the headers.
     fn program → Executable {
         Executable {
-            image: Image { entry: 0x4000B0, parts: [Part { start: 0x4000B0, use: Use::run, bytes: Code::bytes(code) ++ text }] },
+            image: Image { entry: 0x4000B0, parts: [Part { start: 0x4000B0, use: Use::run, bytes: code.bytes() ++ text }] },
             features: features,
             room: 0,
         }
@@ -167,11 +167,11 @@ namespace Yes {
 
     // **On the full machine:** Linux started the program, with whatever arguments. Then, however many calls it has
     // made, it gets to the next one, and that asks to write "y\n" to the output.
-    theorem on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, yes: Process(n, cfg, program, command), { calls: History }, { u: Nat }, did: yes.Did(calls, u)): yes.Next(Says, calls, u) {
+    theorem on_machine({ n: ℕ }, { cfg: Config(n) }, { command: Command }, yes: Process(n, cfg, program, command), { calls: History }, { u: ℕ }, did: yes.Did(calls, u)): yes.Next(Says, calls, u) {
         AsksNext::allow(says(calls, yes.numbers(calls, u, did)), yes.follows(Refl(), λ stack v begins answers => {
             let own := program.rights(stack);
             let start := World::start(About::apart, answers);
-            have p: Program(Rights::using(own, features), v.rip, code) := begins.code(Refl(), code, right, text, Inl(Refl()));
+            have p: Program(own.using(features), v.rip, code) := begins.code(Refl(), code, right, text, Inl(Refl()));
             Proceeds::runs(start, v, Asking(own, v.rip), first(p, v, Refl(), begins.after_code(Refl(), code, text, Inl(Refl()))), round(p, answers(About::output), start, Refl(), Refl(), λ _ => ()))
         }, did))
     }

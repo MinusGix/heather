@@ -32,7 +32,7 @@ inductive Xmm {
 }
 
 namespace Xmm {
-    fn number(x: Xmm) → Nat {
+    fn number(x: Xmm) → ℕ {
         match x {
             x0 => 0,
             x1 => 1,
@@ -54,9 +54,9 @@ namespace Xmm {
     }
 
     // How instructions name it.
-    fn reg(x: Xmm) → VReg { bv(number(x), 5) }
+    fn reg(x: Xmm) → VReg { bv(x.number(), 5) }
 
-    fn at(n: Nat) → Option<Xmm> {
+    fn at(n: ℕ) → Option<Xmm> {
         match n {
             0 => Some(x0),
             1 => Some(x1),
@@ -78,16 +78,16 @@ namespace Xmm {
         }
     }
 
-    fn of(v: VReg) → Option<Xmm> { at(Bits::toNat(v)) }
+    fn of(v: VReg) → Option<Xmm> { at(v.toNat()) }
 
-    fn Is(o: Option<Xmm>, n: Nat) → Sort {
+    fn Is(o: Option<Xmm>, n: ℕ) → Sort {
         match o {
-            Some(x) => number(x) == n,
+            Some(x) => x.number() = n,
             None => Unit
         }
     }
 
-    theorem at_is(n: Nat): Is(at(n), n) {
+    theorem at_is(n: ℕ): Is(at(n), n) {
         match n {
             0 => Refl(),
             1 => Refl(),
@@ -109,11 +109,11 @@ namespace Xmm {
         }
     }
 
-    theorem number_of(r: VReg, x: Xmm, h: of(r) == Some(x)): number(x) == Bits::toNat(r) { eq_subst_r(|o: Option<Xmm>| Is(o, Bits::toNat(r)), h, at_is(Bits::toNat(r))) }
+    theorem number_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.number() = r.toNat() { eq_subst_r(λ(o: Option<Xmm>) => Is(o, r.toNat()), h, at_is(r.toNat())) }
 
-    theorem reg_of(r: VReg, x: Xmm, h: of(r) == Some(x)): reg(x) == r { map_eq(|n: Nat| bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::ofNat_toNat(r)) }
+    theorem reg_of(r: VReg, x: Xmm, h: of(r) = Some(x)): x.reg() = r { map_eq(λ(n: ℕ) => bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::ofNat_toNat(r)) }
 
-    theorem reg_eq(k, x: Xmm): beq(reg(k), reg(x)) == beq(number(k), number(x)) {
+    theorem reg_eq(k, x: Xmm): beq(k.reg(), x.reg()) = beq(k.number(), x.number()) {
         match x {
             _ => match k {
                 _ => Refl()
@@ -133,7 +133,7 @@ namespace Ymm {
     fn bits(y: Ymm) → Bits(256) {
         match y {
             whole(x) => x,
-            halves(low, high) => BitVec::append(high, low)
+            halves(low, high) => high.append(low)
         }
     }
 
@@ -145,14 +145,14 @@ namespace Ymm {
     }
 
     // The register's XMM half.
-    fn low(y: Ymm) → Bits(128) { of(y, |x| Bits::zext(128, x), |low, _| low) }
+    fn low(y: Ymm) → Bits(128) { y.of(λ x => Bits::zext(128, x), λ low _ => low) }
 
-    fn high(y: Ymm) → Bits(128) { of(y, |x| Bits::slice(x, 128, 128), |_, high| high) }
+    fn high(y: Ymm) → Bits(128) { y.of(λ x => x.slice(128, 128), λ _ high => high) }
 
     // With any function in the place of `Bits::slice`, the kernel need not look at bits.
-    theorem of_whole<A>(x: Bits(256), whole': Bits(256) → A, halves': Bits(128) → Bits(128) → A): of(whole(x), whole', halves') == whole'(x) { Refl() }
+    theorem of_whole<A>(x: Bits(256), whole': Bits(256) → A, halves': Bits(128) → Bits(128) → A): whole(x).of(whole', halves') = whole'(x) { Refl() }
 
-    theorem high_whole(x: Bits(256)): high(whole(x)) == Bits::slice(x, 128, 128) { of_whole(x, |x| Bits::slice(x, 128, 128), |_, high| high) }
+    theorem high_whole(x: Bits(256)): whole(x).high() = x.slice(128, 128) { of_whole(x, λ x => x.slice(128, 128), λ _ high => high) }
 }
 
 record Vecs {
@@ -217,7 +217,7 @@ namespace Vecs {
         }
     }
 
-    theorem get_set(v: Vecs, x: Xmm, y: Ymm, k: Xmm): get(set(v, x, y), k) == (if beq(Xmm::number(k), Xmm::number(x)) { y } else { get(v, k) }) {
+    theorem get_set(v: Vecs, x: Xmm, y: Ymm, k: Xmm): v.set(x, y).get(k) = (if beq(k.number(), x.number()) { y } else { v.get(k) }) {
         match x {
             _ => match k {
                 _ => Refl()
@@ -227,7 +227,7 @@ namespace Vecs {
 
     // The registers of the machine have these values. The view says nothing about the bits from 256 on
     // and about XMM16 to XMM31, which only AVX-512 can name.
-    fn Are(r: Table<VReg, Bits(512)>, v: Vecs) → Sort { (x: Xmm) → Bits::zext(256, Table::get(r, Xmm::reg(x))) == Ymm::bits(get(v, x)) }
+    fn Are(r: Table<VReg, Bits(512)>, v: Vecs) → Sort { (x: Xmm) → Bits::zext(256, r.get(x.reg())) = v.get(x).bits() }
 }
 
 // The registers side by side. It is not a record, so a `match` on it computes it.
@@ -290,7 +290,7 @@ namespace VecState {
         }
     }
 
-    theorem get_of(s: VecState, x: Xmm): get(s, x) == Vecs::get(vecs(s), x) {
+    theorem get_of(s: VecState, x: Xmm): s.get(x) = s.vecs().get(x) {
         match s {
             VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y15') => match x {
                 _ => Refl()
@@ -298,7 +298,7 @@ namespace VecState {
         }
     }
 
-    theorem set_of(s: VecState, x: Xmm, y: Ymm): vecs(set(s, x, y)) == Vecs::set(vecs(s), x, y) {
+    theorem set_of(s: VecState, x: Xmm, y: Ymm): s.set(x, y).vecs() = s.vecs().set(x, y) {
         match s {
             VecState::mk(y0', y1', y2', y3', y4', y5', y6', y7', y8', y9', y10', y11', y12', y13', y14', y15') => match x {
                 _ => Refl()

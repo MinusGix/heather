@@ -7,18 +7,18 @@ import std::core::condition;
 import std::tactic::ground;
 
 // How often `a` occurs in a list.
-fn List::count<A: Compare>(xs: List<A>, a: A) → Nat {
+fn List::count<A: Compare>(xs: List<A>, a: A) → ℕ {
     match xs {
-        Nil => 0,
-        Cons(x, t) with (ih) => (if a = x { 1 } else { 0 }) + ih
+        [] => 0,
+        [x, ..t] with (ih) => (if a = x { 1 } else { 0 }) + ih
     }
 }
 
 namespace List<A: Compare> {
     theorem mem_iff_count(xs: List<A>, a: A): a ∈ xs ↔ 0 < xs.count(a) {
         match xs {
-            Nil => by ground(),
-            Cons(x, t) with (ih) => by ground(ih, A.eq_bit(a, x))
+            [] => by ground(),
+            [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x))
         }
     }
 
@@ -26,15 +26,15 @@ namespace List<A: Compare> {
 
     theorem count_append(xs, ys: List<A>, a: A): (xs ++ ys).count(a) = xs.count(a) + ys.count(a) {
         match xs {
-            Nil => Refl(),
-            Cons(x, t) with (ih) => by ground(ih)
+            [] => Refl(),
+            [x, ..t] with (ih) => by ground(ih)
         }
     }
 
     theorem count_filter(xs: List<A>, p: A → Bool, a: A): xs.filter(p).count(a) = (if p(a) { xs.count(a) } else { 0 }) {
         match xs {
-            Nil => by ground(),
-            Cons(x, t) with (ih) => by ground(ih, A.eq_bit(a, x))
+            [] => by ground(),
+            [x, ..t] with (ih) => by ground(ih, A.eq_bit(a, x))
         }
     }
 
@@ -52,31 +52,31 @@ namespace List<A: Compare> {
 // for each element of `ys`.
 fn List::remove<A: Compare>(xs: List<A>, x: A) → List<A> {
     match xs {
-        Nil => Nil,
-        Cons(y, t) with (ih) => if x = y { t } else { [y, ..ih] }
+        [] => [],
+        [y, ..t] with (ih) => if x = y { t } else { [y, ..ih] }
     }
 }
 
 fn List::remove_each<A: Compare>(xs, ys: List<A>) → List<A> {
     match ys {
-        Nil => xs,
-        Cons(y, t) with (ih) => ih.remove(y)
+        [] => xs,
+        [y, ..t] with (ih) => ih.remove(y)
     }
 }
 
 namespace List<A: Compare> {
     theorem count_remove(xs: List<A>, x, a: A): xs.remove(x).count(a) = xs.count(a) - (if a = x { 1 } else { 0 }) {
         match xs {
-            Nil => by ground(),
-            Cons(y, t) with (ih) => by ground(List::remove, ih, A.eq_bit(a, x), A.eq_bit(a, y), A.eq_bit(x, y))
+            [] => by ground(),
+            [y, ..t] with (ih) => by ground(List::remove, ih, A.eq_bit(a, x), A.eq_bit(a, y), A.eq_bit(x, y))
         }
     }
 
     theorem count_remove_each(xs, ys: List<A>, a: A): xs.remove_each(ys).count(a) = xs.count(a) - ys.count(a) {
         match ys {
-            Nil => by omega,
-            Cons(y, t) with (ih) => {
-                have both: (∀ c, m, n: Nat, c - m - n = c - (n + m)) := λ c m n => by omega;
+            [] => by omega,
+            [y, ..t] with (ih) => {
+                have both: (∀ c, m, n: ℕ, c - m - n = c - (n + m)) := λ c m n => by omega;
                 rw(count_remove(xs.remove_each(t), y, a), ih);
                 both(_, _, _)
             }
@@ -100,10 +100,10 @@ namespace Sorted<A: Compare> {
 
     theorem unique(xs, ys: List<A>): Sorted(xs) → Sorted(ys) → (∀ a: A, xs.count(a) = ys.count(a)) → xs = ys {
         match (xs, ys) {
-            (Nil, Nil) => λ _ _ _ => Refl(),
-            (Nil, Cons(y, t)) => λ _ _ same => by ground(same(y), List::count_self(y, t)),
-            (Cons(x, s), Nil) => λ _ _ same => by ground(same(x), List::count_self(x, s)),
-            (Cons(x, s), Cons(y, t)) => λ hx hy same => {
+            ([], []) => λ _ _ _ => Refl(),
+            ([], [y, ..t]) => λ _ _ same => by ground(same(y), List::count_self(y, t)),
+            ([x, ..s], []) => λ _ _ same => by ground(same(x), List::count_self(x, s)),
+            ([x, ..s], [y, ..t]) => λ hx hy same => {
                 have x_in: x ∈ [y, ..t] := List::mem_iff_count([y, ..t], x).mpr(by ground(same(x), List::count_self(x, s)));
                 have y_in: y ∈ [x, ..s] := List::mem_iff_count([x, ..s], y).mpr(by ground(same(y), List::count_self(y, t)));
                 have e: x = y := A.eq_of_le(head_le(hx, y_in), head_le(hy, x_in));
@@ -118,30 +118,30 @@ namespace Sorted<A: Compare> {
 // Puts `x` in front of the first element that is not below it.
 fn List::insert<A: Compare>(xs: List<A>, x: A) → List<A> {
     match xs {
-        Nil => [x],
-        Cons(y, t) with (ih) => if x <= y { [x, y, ..t] } else { [y, ..ih] }
+        [] => [x],
+        [y, ..t] with (ih) => if x <= y { [x, y, ..t] } else { [y, ..ih] }
     }
 }
 
 fn List::sort<A: Compare>(xs: List<A>) → List<A> {
     match xs {
-        Nil => Nil,
-        Cons(x, t) with (ih) => ih.insert(x)
+        [] => [],
+        [x, ..t] with (ih) => ih.insert(x)
     }
 }
 
 namespace List<A: Compare> {
     theorem count_insert(xs: List<A>, x, a: A): xs.insert(x).count(a) = [x, ..xs].count(a) {
         match xs {
-            Nil => Refl(),
-            Cons(y, t) with (ih) => by ground(List::insert, ih)
+            [] => Refl(),
+            [y, ..t] with (ih) => by ground(List::insert, ih)
         }
     }
 
     theorem mem_insert(xs: List<A>, x, a: A): a ∈ xs.insert(x) → a = x ∨ a ∈ xs {
         match xs {
-            Nil => λ h => h,
-            Cons(y, t) with (ih) => by ground(List::insert, ih)
+            [] => λ h => h,
+            [y, ..t] with (ih) => by ground(List::insert, ih)
         }
     }
 
@@ -151,8 +151,8 @@ namespace List<A: Compare> {
 
     theorem sorted_insert(xs: List<A>, x: A): Sorted(xs) → Sorted(xs.insert(x)) {
         match xs {
-            Nil => λ h => ⟨λ y none => match none {}, Triv⟩,
-            Cons(y, t) with (ih) => λ h => match A.le_or_lt(x, y) {
+            [] => λ h => ⟨λ y none => match none {}, Triv⟩,
+            [y, ..t] with (ih) => λ h => match A.le_or_lt(x, y) {
                 Inl(le) => {
                     rw(insert_le(le, t));
                     ⟨λ z m => A.le_trans(le, Sorted::head_le(h, m)), h⟩
@@ -173,8 +173,8 @@ namespace List<A: Compare> {
 
     theorem count_sort(xs: List<A>, a: A): xs.sort().count(a) = xs.count(a) {
         match xs {
-            Nil => Refl(),
-            Cons(x, t) with (ih) => {
+            [] => Refl(),
+            [x, ..t] with (ih) => {
                 rw(count_insert(t.sort(), x));
                 by ground(ih)
             }
@@ -183,15 +183,15 @@ namespace List<A: Compare> {
 
     theorem sorted_sort(xs: List<A>): Sorted(xs.sort()) {
         match xs {
-            Nil => Triv,
-            Cons(x, t) with (ih) => sorted_insert(t.sort(), x, ih)
+            [] => Triv,
+            [x, ..t] with (ih) => sorted_insert(t.sort(), x, ih)
         }
     }
 
     theorem perm_insert(xs: List<A>, x: A): Perm(A, [x, ..xs], xs.insert(x)) {
         match xs {
-            Nil => perm_refl([x]),
-            Cons(y, t) with (ih) => match A.le_or_lt(x, y) {
+            [] => perm_refl([x]),
+            [y, ..t] with (ih) => match A.le_or_lt(x, y) {
                 Inl(le) => {
                     rw(insert_le(le, t));
                     perm_refl([x, y, ..t])
@@ -206,8 +206,8 @@ namespace List<A: Compare> {
 
     theorem perm_sort(xs: List<A>): Perm(A, xs, xs.sort()) {
         match xs {
-            Nil => PNil,
-            Cons(x, t) with (ih) => PTrans([x, ..t], [x, ..t.sort()], t.sort().insert(x), PCons(x, t, t.sort(), ih), perm_insert(t.sort(), x))
+            [] => PNil,
+            [x, ..t] with (ih) => PTrans([x, ..t], [x, ..t.sort()], t.sort().insert(x), PCons(x, t, t.sort(), ih), perm_insert(t.sort(), x))
         }
     }
 
@@ -236,10 +236,10 @@ namespace List<A: Compare> {
 
     fn eq_dec(xs, ys: List<A>) → xs = ys ∨ ¬(xs = ys) {
         match (xs, ys) {
-            (Nil, Nil) => Inl(Refl()),
-            (Nil, Cons(y, t)) => Inr(λ e => by ground()),
-            (Cons(x, s), Nil) => Inr(λ e => by ground()),
-            (Cons(x, s), Cons(y, t)) => match (A.eq_decide(x, y).dec, eq_dec(s, t)) {
+            ([], []) => Inl(Refl()),
+            ([], [y, ..t]) => Inr(λ e => by ground()),
+            ([x, ..s], []) => Inr(λ e => by ground()),
+            ([x, ..s], [y, ..t]) => match (A.eq_decide(x, y).dec, eq_dec(s, t)) {
                 (Inl(e), Inl(h)) => Inl(by rw(e, h)),
                 (Inr(no), _) => Inr(λ h => by ground()),
                 (_, Inr(no)) => Inr(λ h => by ground()),

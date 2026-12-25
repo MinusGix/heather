@@ -47,8 +47,8 @@ namespace EntryPoint {
 
 namespace Isa {
     // Stuck on encodings outside `subset`. Guests and their hosts use the cycle of `Virt/Cycle`.
-    fn isaWithin(subset: InstrSet) → Isa { |cpu, r, entry| if Regs::runsPlainly(r) { Sem::run(EntryPoint::run(Cycle::cycleWithin(subset), entry), cpu, r) } else if Virt::inGuest(r.virt) { Sem::run(Virt::asGuest(EntryPoint::run(Virt::cycleWithin(subset)), entry), cpu, Regs::before(r, entry)) } else { Sem::run(EntryPoint::run(Virt::cycleWithin(subset), entry), cpu, Regs::before(r, entry)) } }
+    fn isaWithin(subset: InstrSet) → Isa { λ cpu r entry => if Regs::runsPlainly(r) { EntryPoint::run(Cycle::cycleWithin(subset), entry).run(cpu, r) } else if r.virt.inGuest() { Virt::asGuest(EntryPoint::run(Virt::cycleWithin(subset)), entry).run(cpu, Regs::before(r, entry)) } else { EntryPoint::run(Virt::cycleWithin(subset), entry).run(cpu, Regs::before(r, entry)) } }
 
     // Every modelled instruction.
-    fn x86Isa → Isa { isaWithin(|_, _, _| true) }
+    fn x86Isa → Isa { isaWithin(λ _ _ _ => true) }
 }

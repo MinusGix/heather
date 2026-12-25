@@ -62,120 +62,120 @@ import x86::Thread::Recipe;
 import x86::Thread::Insn::Recipes;
 
 namespace Follows {
-    theorem set_nat(cx: Running, sz: Size, dst: Gpr, k: Nat, c: FlagChange, e: FlagEffect): Follows(cx, false, false, Sem::bind(BitOps::writeNat(sz, dst, k), |_| FlagEffect::write(c, e)), |u| Act::bind(Act::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), k)), |_| Act::effect(u.flags, c, e))) { then(cx := cx, a := false, b := false, c := false, BitOps::writeNat(sz, dst, k), |_| FlagEffect::write(c, e), Act::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), k)), |_, u| Act::effect(u.flags, c, e), write_gpr(cx := cx, b := false, sz, dst, Bits::ofNat(Size::bits(sz), k)), |_| effect(cx := cx, b := false, c, e)) }
+    theorem set_nat(cx: Running, sz: Size, dst: Gpr, k: ℕ, c: FlagChange, e: FlagEffect): Follows(cx, false, false, BitOps::writeNat(sz, dst, k).bind(λ _ => FlagEffect::write(c, e)), λ u => Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), k)).bind(λ _ => Act::effect(u.flags, c, e))) { then(cx := cx, a := false, b := false, c := false, BitOps::writeNat(sz, dst, k), λ _ => FlagEffect::write(c, e), Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), k)), λ _ u => Act::effect(u.flags, c, e), write_gpr(cx := cx, b := false, sz, dst, Bits::ofNat(sz.bits(), k)), λ _ => effect(cx := cx, b := false, c, e)) }
 
-    theorem count_zeros(cx: Running, start: Half, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size)), e: FlagEffect): Follows(cx, false, false, BitOps::run(BitOps::countZeros(start, size, dst, src, e)), |u| Act::bitOps(u, BitOps::countZeros(start, size, dst, src, e))) {
-        let sz = Size16Up::size(size);
-        let change = |x: Bits(Size::bits(sz))| FlagChange::leaving(|f: Flags| f with { cf = beq(Bits::toNat(x), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
-        then(cx := cx, a := false, b := false, c := false, RegMem::read(src), |x| Sem::bind(BitOps::writeNat(sz, dst, Half::zeros(x, start)), |_| FlagEffect::write(change(x), e)), Act::readRegMem(src), |x, u| Act::bind(Act::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), Half::zeros(x, start))), |_| Act::effect(u.flags, change(x), e)), read_reg_mem(cx, src), |x| set_nat(cx, sz, dst, Half::zeros(x, start), change(x), e))
+    theorem count_zeros(cx: Running, start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size()), e: FlagEffect): Follows(cx, false, false, BitOps::countZeros(start, size, dst, src, e).run(), λ u => Act::bitOps(u, BitOps::countZeros(start, size, dst, src, e))) {
+        let sz := size.size();
+        let change := λ(x: Bits(sz.bits())) => FlagChange::leaving(λ(f: Flags) => f with { cf = beq(x.toNat(), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
+        then(cx := cx, a := false, b := false, c := false, src.read(), λ x => BitOps::writeNat(sz, dst, Half::zeros(x, start)).bind(λ _ => FlagEffect::write(change(x), e)), Act::readRegMem(src), λ x u => Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), Half::zeros(x, start))).bind(λ _ => Act::effect(u.flags, change(x), e)), read_reg_mem(cx, src), λ x => set_nat(cx, sz, dst, Half::zeros(x, start), change(x), e))
     }
 
-    theorem popcnt(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size)), e: FlagEffect): Follows(cx, false, false, BitOps::run(BitOps::popcnt(size, dst, src, e)), |u| Act::bitOps(u, BitOps::popcnt(size, dst, src, e))) {
-        let sz = Size16Up::size(size);
-        let change = |x: Bits(Size::bits(sz))| FlagChange::exact(Flags::only(Flag::zf, beq(Bits::toNat(x), 0)));
-        let count = |x: Bits(Size::bits(sz))| List::length(Bits::onePositions(x));
-        then(cx := cx, a := false, b := false, c := false, RegMem::read(src), |x| Sem::bind(BitOps::writeNat(sz, dst, count(x)), |_| FlagEffect::write(change(x), e)), Act::readRegMem(src), |x, u| Act::bind(Act::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), count(x))), |_| Act::effect(u.flags, change(x), e)), read_reg_mem(cx, src), |x| set_nat(cx, sz, dst, count(x), change(x), e))
+    theorem popcnt(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(size.size()), e: FlagEffect): Follows(cx, false, false, BitOps::popcnt(size, dst, src, e).run(), λ u => Act::bitOps(u, BitOps::popcnt(size, dst, src, e))) {
+        let sz := size.size();
+        let change := λ(x: Bits(sz.bits())) => FlagChange::exact(Flags::only(Flag::zf, beq(x.toNat(), 0)));
+        let count := λ(x: Bits(sz.bits())) => x.onePositions().length();
+        then(cx := cx, a := false, b := false, c := false, src.read(), λ x => BitOps::writeNat(sz, dst, count(x)).bind(λ _ => FlagEffect::write(change(x), e)), Act::readRegMem(src), λ x u => Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), count(x))).bind(λ _ => Act::effect(u.flags, change(x), e)), read_reg_mem(cx, src), λ x => set_nat(cx, sz, dst, count(x), change(x), e))
     }
 
-    theorem setcc(cx: Running, cond: Cond, dst: RegMem(Size::b8)): Follows(cx, false, true, BitOps::run(BitOps::setcc(cond, dst)), |u| Act::bitOps(u, BitOps::setcc(cond, dst))) { |v| with_flags(cx := cx, a := false, c := true, |f| RegMem::write(dst, Bits::ofBool(8, Cond::holds(f, cond))), |f, _| Act::writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond))), v, write_reg_mem(cx, dst, Bits::ofBool(8, Cond::holds(v.flags, cond)))(v)) }
+    theorem setcc(cx: Running, cond: Cond, dst: RegMem(Size::b8)): Follows(cx, false, true, BitOps::setcc(cond, dst).run(), λ u => Act::bitOps(u, BitOps::setcc(cond, dst))) { λ v => with_flags(cx := cx, a := false, c := true, λ f => dst.write(Bits::ofBool(8, Cond::holds(f, cond))), λ f _ => Act::writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond))), v, write_reg_mem(cx, dst, Bits::ofBool(8, Cond::holds(v.flags, cond)))(v)) }
 
     // Two parts that may each leave something undefined: the first only `free`, the second only flags.
-    theorem then_two<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Bool → Act(α), y: α → Flags → Act(β), first: Follows(cx, a, b, code, |u| x(u.free)), next: (r: α) → Follows(cx, b, c, f(r), |u| y(r, u.flags))): Follows(cx, a, c, Sem::bind(code, f), |u| Act::bind(x(u.free), |r| y(r, u.flags))) {
-        |v, p, s, m, w, same, clean, met| Prog::runs_bind(|r| f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, |r, s', m', h| {
-            let g = h.snd;
-            let k = h.fst.free;
-            have needs: (u: Undefined) → Meets(cx.own, y(r.fst, u.flags, x(k)(v).view).needs) = |u| eq_subst_r(|a: α| Meets(cx.own, y(a, u.flags, x(k)(v).view).needs), g.value, each_append((x(k)(v)).needs, _, met(Undefined(flags = u.flags, free = k))).snd);
-            Prog::runs_mono(own := cx.own, |z, s'', m'', i| (Undefined(flags = i.fst.flags, free = k), joined(x(k), |r, u| y(r, u.flags), v, r.fst, g.value, i.fst, z, s'', m'', i.snd)), |e, s'', m'', i| i, f(r.fst, cx.env, r.snd), s', m', next(r.fst, (x(k)(v)).view, r.snd, s', m', g.regs, g.mem, g.clean, needs))
-        }, |e, s', m', h| h, code(cx.env, p), s, m, first(v, p, s, m, w, same, clean, |u| each_append((x(u.free)(v)).needs, _, met(u)).fst)))
+    theorem then_two<α, β>({ cx: Running }, { a, b, c: Bool }, code: Sem(α), f: α → Sem(β), x: Bool → Act(α), y: α → Flags → Act(β), first: Follows(cx, a, b, code, λ u => x(u.free)), next: (r: α) → Follows(cx, b, c, f(r), λ u => y(r, u.flags))): Follows(cx, a, c, code.bind(f), λ u => x(u.free).bind(λ r => y(r, u.flags))) {
+        λ v p s m w same clean met => Prog::runs_bind(λ r => f(r.fst, cx.env, r.snd), code(cx.env, p), s, m, Prog::runs_mono(own := cx.own, λ r s' m' h => {
+            let g := h.snd;
+            let k := h.fst.free;
+            have needs: (u: Undefined) → Meets(cx.own, y(r.fst, u.flags, x(k)(v).view).needs) := λ u => eq_subst_r(λ(a: α) => Meets(cx.own, y(a, u.flags, x(k)(v).view).needs), g.value, each_append((x(k)(v)).needs, _, met(Undefined(flags = u.flags, free = k))).snd);
+            Prog::runs_mono(own := cx.own, λ z s'' m'' i => (Undefined(flags = i.fst.flags, free = k), joined(x(k), λ r u => y(r, u.flags), v, r.fst, g.value, i.fst, z, s'', m'', i.snd)), λ e s'' m'' i => i, f(r.fst, cx.env, r.snd), s', m', next(r.fst, (x(k)(v)).view, r.snd, s', m', g.regs, g.mem, g.clean, needs))
+        }, λ e s' m' h => h, code(cx.env, p), s, m, first(v, p, s, m, w, same, clean, λ u => each_append((x(u.free)(v)).needs, _, met(u)).fst)))
     }
 
     // The flags after BSF or BSR: only ZF is defined.
-    fn scanned(empty: Bool, own: Flags) → Act(Unit) { Act::setFlags(|f| own with { zf = empty, df = f.df }) }
+    fn scanned(empty: Bool, own: Flags) → Act(Unit) { Act::setFlags(λ f => own with { zf = empty, df = f.df }) }
 
-    theorem scan_flags({ cx: Running }, { b: Bool }, r: ChipResult, { n: Nat }, x: Bits(n)): Follows(cx, b, b, BitOps::setScanFlags(r, x), |u| scanned(beq(Bits::toNat(x), 0), u.flags)) {
-        let e = beq(Bits::toNat(x), 0);
-        let some = [Flag::cf, Flag::pf, Flag::af, Flag::sf, Flag::of];
-        let first = |f: Flags| Flags::set(f, e, Flag::zf);
-        let last = Sem::bind(Registers::setOnlyFlag(Flag::zf, e), |_| Registers::undefine(r, [x], [Flag::pf]));
-        let rest = Sem::bind(Sem::quirk(Quirk::scanFreesFlags), |c| if c { Registers::undefine(r, [x], some) } else { Sem::unlessShown(Choice::scanKeepsFlags, last) });
-        |v| {
-            let v' = v with { flags = first(v.flags) };
-            let goal = |u: Undefined| scanned(e, u.flags);
-            have all: From(cx, b, b, v', Registers::undefine(r, [x], some), goal) = covered_from(cx := cx, a := b, b := b, v', Registers::undefine(r, [x], some), |u| Act::setFlags(Act::undefined(u.flags, some)), goal, |u| covers(Act::setFlags(Act::undefined(u.flags, some))(v'), scanned(e, u.flags)(v'), Refl(), Refl(), |_| ()), undefine(cx := cx, b := b, r, [x], some)(v'));
-            have kept: From(cx, b, b, v', Sem::pure(()), goal) = picked(cx := cx, a := b, b := b, v', Sem::pure(()), |_| Act::pure(()), goal, |_| Undefined(flags = v'.flags, free = false), |_| covers(Act::pure(())(v'), scanned(e, v'.flags)(v'), Refl(), Refl(), |_| ()), pure(cx := cx, b := b, ())(v'));
-            let only = |u: Undefined, f: Flags| Act::undefined(u.flags, [Flag::pf], Flags::only(Flag::zf, e, f));
-            have cleared: From(cx, b, b, v', last, goal) = picked(cx := cx, a := b, b := b, v', last, |u| Act::setFlags(only(u)), goal, |u| Undefined(flags = only(u, v'.flags), free = false), |u| covers(Act::setFlags(only(u))(v'), scanned(e, only(u, v'.flags))(v'), Refl(), Refl(), |_| ()), set_flags_twice(cx := cx, b := b, β := Unit, Registers::setOnlyFlag(Flag::zf, e), |u| Act::undefined(u.flags, [Flag::pf]), Flags::only(Flag::zf, e), set_flags(cx := cx, b := b, Flags::only(Flag::zf, e)), Registers::undefine(r, [x], [Flag::pf]), undefine(cx := cx, b := b, r, [x], [Flag::pf]))(v'));
-            have either: From(cx, b, b, v', Sem::unlessShown(Choice::scanKeepsFlags, last), goal) = shown(cx := cx, a := b, b := b, Choice::scanKeepsFlags, |c| Sem::when(! c, last), goal, v', |c| match c {
+    theorem scan_flags({ cx: Running }, { b: Bool }, r: ChipResult, { n: ℕ }, x: Bits(n)): Follows(cx, b, b, BitOps::setScanFlags(r, x), λ u => scanned(beq(x.toNat(), 0), u.flags)) {
+        let e := beq(x.toNat(), 0);
+        let some := [Flag::cf, Flag::pf, Flag::af, Flag::sf, Flag::of];
+        let first := λ(f: Flags) => f.set(e, Flag::zf);
+        let last := Registers::setOnlyFlag(Flag::zf, e).bind(λ _ => Registers::undefine(r, [x], [Flag::pf]));
+        let rest := Sem::quirk(Quirk::scanFreesFlags).bind(λ c => if c { Registers::undefine(r, [x], some) } else { Sem::unlessShown(Choice::scanKeepsFlags, last) });
+        λ v => {
+            let v' := v with { flags = first(v.flags) };
+            let goal := λ(u: Undefined) => scanned(e, u.flags);
+            have all: From(cx, b, b, v', Registers::undefine(r, [x], some), goal) := covered_from(cx := cx, a := b, b := b, v', Registers::undefine(r, [x], some), λ u => Act::setFlags(Act::undefined(u.flags, some)), goal, λ u => covers(Act::setFlags(Act::undefined(u.flags, some))(v'), scanned(e, u.flags)(v'), Refl(), Refl(), λ _ => ()), undefine(cx := cx, b := b, r, [x], some)(v'));
+            have kept: From(cx, b, b, v', Sem::pure(()), goal) := picked(cx := cx, a := b, b := b, v', Sem::pure(()), λ _ => Act::pure(()), goal, λ _ => Undefined(flags = v'.flags, free = false), λ _ => covers(Act::pure(())(v'), scanned(e, v'.flags)(v'), Refl(), Refl(), λ _ => ()), pure(cx := cx, b := b, ())(v'));
+            let only := λ(u: Undefined, f: Flags) => Act::undefined(u.flags, [Flag::pf], Flags::only(Flag::zf, e, f));
+            have cleared: From(cx, b, b, v', last, goal) := picked(cx := cx, a := b, b := b, v', last, λ u => Act::setFlags(only(u)), goal, λ u => Undefined(flags = only(u, v'.flags), free = false), λ u => covers(Act::setFlags(only(u))(v'), scanned(e, only(u, v'.flags))(v'), Refl(), Refl(), λ _ => ()), set_flags_twice(cx := cx, b := b, β := Unit, Registers::setOnlyFlag(Flag::zf, e), λ u => Act::undefined(u.flags, [Flag::pf]), Flags::only(Flag::zf, e), set_flags(cx := cx, b := b, Flags::only(Flag::zf, e)), Registers::undefine(r, [x], [Flag::pf]), undefine(cx := cx, b := b, r, [x], [Flag::pf]))(v'));
+            have either: From(cx, b, b, v', Sem::unlessShown(Choice::scanKeepsFlags, last), goal) := shown(cx := cx, a := b, b := b, Choice::scanKeepsFlags, λ c => Sem::when(! c, last), goal, v', λ c => match c {
                 true => kept,
                 false => cleared
             });
-            have next: From(cx, b, b, v', rest, goal) = quirk(cx := cx, a := b, b := b, Quirk::scanFreesFlags, |c| if c { Registers::undefine(r, [x], some) } else { Sem::unlessShown(Choice::scanKeepsFlags, last) }, goal, v', |c| match c {
+            have next: From(cx, b, b, v', rest, goal) := quirk(cx := cx, a := b, b := b, Quirk::scanFreesFlags, λ c => if c { Registers::undefine(r, [x], some) } else { Sem::unlessShown(Choice::scanKeepsFlags, last) }, goal, v', λ c => match c {
                 true => all,
                 false => either
             });
-            let long = |u: Undefined| Act::bind(Act::setFlags(first), |_| goal(u));
-            covered_from(cx := cx, a := b, b := b, v, Sem::bind(Registers::setFlag(Flag::zf, e), |_| rest), long, goal, |u| covers(long(u)(v), goal(u)(v), Refl(), Refl(), |_| ()), step(cx := cx, a := b, b := b, c := b, Registers::setFlag(Flag::zf, e), |_| rest, Act::setFlags(first), |_, u| goal(u), v, set_flags(cx := cx, b := b, first)(v), next))
+            let long := λ(u: Undefined) => Act::setFlags(first).bind(λ _ => goal(u));
+            covered_from(cx := cx, a := b, b := b, v, Registers::setFlag(Flag::zf, e).bind(λ _ => rest), long, goal, λ u => covers(long(u)(v), goal(u)(v), Refl(), Refl(), λ _ => ()), step(cx := cx, a := b, b := b, c := b, Registers::setFlag(Flag::zf, e), λ _ => rest, Act::setFlags(first), λ _ u => goal(u), v, set_flags(cx := cx, b := b, first)(v), next))
         }
     }
 
     // What a scan writes, where `free` tells whether a scan of zero clears the upper half.
-    fn scanWrite(free: Bool, sz: Size, dst: Gpr, k: Nat, empty: Bool) → Act(Unit) { Act::bind(Act::readGpr(sz, dst), |old| if empty { if free && beq(sz, Size::b32) { Act::writeGpr(sz, dst, old) } else { Act::pure(()) } } else { Act::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), k)) }) }
+    fn scanWrite(free: Bool, sz: Size, dst: Gpr, k: ℕ, empty: Bool) → Act(Unit) { Act::readGpr(sz, dst).bind(λ old => if empty { if free && beq(sz, Size::b32) { Act::writeGpr(sz, dst, old) } else { Act::pure(()) } } else { Act::writeGpr(sz, dst, Bits::ofNat(sz.bits(), k)) }) }
 
-    theorem scan_clear(cx: Running, sz: Size, dst: Gpr, c: Bool, old: Bits(Size::bits(sz))): Follows(cx, false, false, Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, c, ReadWrite::writeGpr(sz, dst, old)), |u| if u.free && c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) }) {
-        let write = ReadWrite::writeGpr(sz, dst, old);
-        let at = |free: Bool| Undefined(flags = Undefined::some.flags, free = free);
-        let does = |c: Bool| |u: Undefined| if u.free && c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) };
-        have not: (c: Bool) → Follows(cx, false, false, Sem::pure(()), does(c)) = |c, v| picked(cx := cx, a := false, b := false, v, Sem::pure(()), |_| Act::pure(()), does(c), |_| at(false), |_| covers(Act::pure(())(v), does(c)(at(false))(v), Refl(), Refl(), |met| met), pure(cx := cx, b := false, ())(v));
+    theorem scan_clear(cx: Running, sz: Size, dst: Gpr, c: Bool, old: Bits(sz.bits())): Follows(cx, false, false, Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, c, ReadWrite::writeGpr(sz, dst, old)), λ u => if u.free && c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) }) {
+        let write := ReadWrite::writeGpr(sz, dst, old);
+        let at := λ(free: Bool) => Undefined(flags = Undefined::some.flags, free = free);
+        let does := λ(c: Bool) => λ(u: Undefined) => if u.free && c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) };
+        have not: (c: Bool) → Follows(cx, false, false, Sem::pure(()), does(c)) := λ c v => picked(cx := cx, a := false, b := false, v, Sem::pure(()), λ _ => Act::pure(()), does(c), λ _ => at(false), λ _ => covers(Act::pure(())(v), does(c)(at(false))(v), Refl(), Refl(), λ met => met), pure(cx := cx, b := false, ())(v));
         match c {
-            true => |v| shown(cx := cx, a := false, b := false, Choice::zeroScanClearsUpperHalf, |s| Sem::when(s, write), does(true), v, |s| match s {
-                true => picked(cx := cx, a := false, b := false, v, write, |_| Act::writeGpr(sz, dst, old), does(true), |_| at(true), |_| covers(Act::writeGpr(sz, dst, old)(v), does(true)(at(true))(v), Refl(), Refl(), |met| met), write_gpr(cx := cx, b := false, sz, dst, old)(v)),
+            true => λ v => shown(cx := cx, a := false, b := false, Choice::zeroScanClearsUpperHalf, λ s => Sem::when(s, write), does(true), v, λ s => match s {
+                true => picked(cx := cx, a := false, b := false, v, write, λ _ => Act::writeGpr(sz, dst, old), does(true), λ _ => at(true), λ _ => covers(Act::writeGpr(sz, dst, old)(v), does(true)(at(true))(v), Refl(), Refl(), λ met => met), write_gpr(cx := cx, b := false, sz, dst, old)(v)),
                 false => not(true, v)
             }),
             false => not(false)
         }
     }
 
-    theorem scan_write(cx: Running, sz: Size, dst: Gpr, k: Nat, empty: Bool): Follows(cx, false, false, Sem::bind(ReadWrite::readGpr(sz, dst), |old| if empty { Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, beq(sz, Size::b32), ReadWrite::writeGpr(sz, dst, old)) } else { ReadWrite::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), k)) }), |u| scanWrite(u.free, sz, dst, k, empty)) {
-        let n = Size::bits(sz);
-        let clear = |old: Bits(n)| Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, beq(sz, Size::b32), ReadWrite::writeGpr(sz, dst, old));
-        let cleared = |old: Bits(n), u: Undefined| if u.free && beq(sz, Size::b32) { Act::writeGpr(sz, dst, old) } else { Act::pure(()) };
+    theorem scan_write(cx: Running, sz: Size, dst: Gpr, k: ℕ, empty: Bool): Follows(cx, false, false, ReadWrite::readGpr(sz, dst).bind(λ old => if empty { Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, beq(sz, Size::b32), ReadWrite::writeGpr(sz, dst, old)) } else { ReadWrite::writeGpr(sz, dst, Bits::ofNat(sz.bits(), k)) }), λ u => scanWrite(u.free, sz, dst, k, empty)) {
+        let n := sz.bits();
+        let clear := λ(old: Bits(n)) => Sem::whenShownIf(Choice::zeroScanClearsUpperHalf, beq(sz, Size::b32), ReadWrite::writeGpr(sz, dst, old));
+        let cleared := λ(old: Bits(n), u: Undefined) => if u.free && beq(sz, Size::b32) { Act::writeGpr(sz, dst, old) } else { Act::pure(()) };
         match empty {
-            true => then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), clear, Act::readGpr(sz, dst), cleared, read_gpr(cx := cx, b := false, sz, dst), |old| scan_clear(cx, sz, dst, beq(sz, Size::b32), old)),
-            false => then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), |_| ReadWrite::writeGpr(sz, dst, Bits::ofNat(n, k)), Act::readGpr(sz, dst), |_, _| Act::writeGpr(sz, dst, Bits::ofNat(n, k)), read_gpr(cx := cx, b := false, sz, dst), |_| write_gpr(cx := cx, b := false, sz, dst, Bits::ofNat(n, k)))
+            true => then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), clear, Act::readGpr(sz, dst), cleared, read_gpr(cx := cx, b := false, sz, dst), λ old => scan_clear(cx, sz, dst, beq(sz, Size::b32), old)),
+            false => then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), λ _ => ReadWrite::writeGpr(sz, dst, Bits::ofNat(n, k)), Act::readGpr(sz, dst), λ _ _ => Act::writeGpr(sz, dst, Bits::ofNat(n, k)), read_gpr(cx := cx, b := false, sz, dst), λ _ => write_gpr(cx := cx, b := false, sz, dst, Bits::ofNat(n, k)))
         }
     }
 
-    theorem regroup({ own: Rights }, xs, ys: List<Need>, h: Meets(own, xs ++ ys ++ Nil)): Meets(own, xs ++ ys) {
-        let s = each_append(xs, ys ++ Nil, h);
-        each_join(xs, ys, s.fst, each_append(ys, Nil, s.snd).fst)
+    theorem regroup({ own: Rights }, xs, ys: List<Need>, h: Meets(own, xs ++ ys ++ [])): Meets(own, xs ++ ys) {
+        let s := each_append(xs, ys ++ [], h);
+        each_join(xs, ys, s.fst, each_append(ys, [], s.snd).fst)
     }
 
-    theorem scan(cx: Running, start: Half, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size))): Follows(cx, false, false, BitOps::run(BitOps::scan(start, size, dst, src)), |u| Act::bitOps(u, BitOps::scan(start, size, dst, src))) {
-        let sz = Size16Up::size(size);
-        let n = Size::bits(sz);
-        let r = Half::pick(ChipResult::bsf, ChipResult::bsr, start);
-        let empty = |x: Bits(n)| beq(Bits::toNat(x), 0);
-        let does = |x: Bits(n), u: Undefined| Act::bind(scanWrite(u.free, sz, dst, Half::firstSet(x, start), empty(x)), |_| scanned(empty(x), u.flags));
-        let long = |u: Undefined| Act::bind(Act::readRegMem(src), |x| does(x, u));
-        let goal = |u: Undefined| Act::bitOps(u, BitOps::scan(start, size, dst, src));
-        have h: Follows(cx, false, false, BitOps::run(BitOps::scan(start, size, dst, src)), long) = then(cx := cx, a := false, b := false, c := false, RegMem::read(src), |x| Sem::bind(BitOps::writeIndex(start, sz, dst, x), |_| BitOps::setScanFlags(r, x)), Act::readRegMem(src), does, read_reg_mem(cx, src), |x| then_two(cx := cx, a := false, b := false, c := false, BitOps::writeIndex(start, sz, dst, x), |_| BitOps::setScanFlags(r, x), |free| scanWrite(free, sz, dst, Half::firstSet(x, start), empty(x)), |_, own| scanned(empty(x), own), scan_write(cx, sz, dst, Half::firstSet(x, start), empty(x)), |_| scan_flags(cx := cx, b := false, r, x)));
-        covered(cx := cx, a := false, b := false, BitOps::run(BitOps::scan(start, size, dst, src)), long, goal, |u, v| covers(long(u)(v), goal(u)(v), Refl(), Refl(), |met| {
-            let v1 = (Act::readRegMem(src)(v)).view;
-            let x = (Act::readRegMem(src)(v)).value;
-            let reads = (Act::readGpr(sz, dst)(v1)).needs;
-            let s = each_append((Act::readRegMem(src)(v)).needs, _, met);
+    theorem scan(cx: Running, start: Half, size: Size16Up, dst: Gpr, src: RegMem(size.size())): Follows(cx, false, false, BitOps::scan(start, size, dst, src).run(), λ u => Act::bitOps(u, BitOps::scan(start, size, dst, src))) {
+        let sz := size.size();
+        let n := sz.bits();
+        let r := Half::pick(ChipResult::bsf, ChipResult::bsr, start);
+        let empty := λ(x: Bits(n)) => beq(x.toNat(), 0);
+        let does := λ(x: Bits(n), u: Undefined) => scanWrite(u.free, sz, dst, Half::firstSet(x, start), empty(x)).bind(λ _ => scanned(empty(x), u.flags));
+        let long := λ(u: Undefined) => Act::readRegMem(src).bind(λ x => does(x, u));
+        let goal := λ(u: Undefined) => Act::bitOps(u, BitOps::scan(start, size, dst, src));
+        have h: Follows(cx, false, false, BitOps::scan(start, size, dst, src).run(), long) := then(cx := cx, a := false, b := false, c := false, src.read(), λ x => BitOps::writeIndex(start, sz, dst, x).bind(λ _ => BitOps::setScanFlags(r, x)), Act::readRegMem(src), does, read_reg_mem(cx, src), λ x => then_two(cx := cx, a := false, b := false, c := false, BitOps::writeIndex(start, sz, dst, x), λ _ => BitOps::setScanFlags(r, x), λ free => scanWrite(free, sz, dst, Half::firstSet(x, start), empty(x)), λ _ own => scanned(empty(x), own), scan_write(cx, sz, dst, Half::firstSet(x, start), empty(x)), λ _ => scan_flags(cx := cx, b := false, r, x)));
+        covered(cx := cx, a := false, b := false, BitOps::scan(start, size, dst, src).run(), long, goal, λ u v => covers(long(u)(v), goal(u)(v), Refl(), Refl(), λ met => {
+            let v1 := (Act::readRegMem(src)(v)).view;
+            let x := (Act::readRegMem(src)(v)).value;
+            let reads := (Act::readGpr(sz, dst)(v1)).needs;
+            let s := each_append((Act::readRegMem(src)(v)).needs, _, met);
             each_join((Act::readRegMem(src)(v)).needs, _, s.fst, each_nil((scanWrite(u.free, sz, dst, Half::firstSet(x, start), empty(x))(v1)).needs, regroup(reads, _, s.snd)))
         }), h)
     }
 
-    theorem bit_ops(cx: Running, i: BitOps, v: View, keeps: Stays(cx, Instr::savesFlags(Instr::bitOps(i)), Instr::tears(Instr::bitOps(i)), |u| Act::bitOps(u, i), v)): From(cx, false, true, v, BitOps::run(i), |u| Act::bitOps(u, i)) {
-        have loads: (i: BitOps) → Follows(cx, false, false, BitOps::run(i), |u| Act::bitOps(u, i)) → From(cx, false, true, v, BitOps::run(i), |u| Act::bitOps(u, i)) = |i, h| later(cx := cx, a := false, code := BitOps::run(i), x := |u| Act::bitOps(u, i), h)(v);
-        match i generalizing (keeps) {
+    theorem bit_ops(cx: Running, i: BitOps, v: View, keeps: Stays(cx, Instr::bitOps(i).savesFlags(), Instr::bitOps(i).tears(), λ u => Act::bitOps(u, i), v)): From(cx, false, true, v, i.run(), λ u => Act::bitOps(u, i)) {
+        have loads: (i: BitOps) → Follows(cx, false, false, i.run(), λ u => Act::bitOps(u, i)) → From(cx, false, true, v, i.run(), λ u => Act::bitOps(u, i)) := λ i h => later(cx := cx, a := false, code := i.run(), x := λ u => Act::bitOps(u, i), h)(v);
+        match i {
             scan(start, size, dst, src) => loads(BitOps::scan(start, size, dst, src), scan(cx, start, size, dst, src)),
             countZeros(start, size, dst, src, e) => loads(BitOps::countZeros(start, size, dst, src, e), count_zeros(cx, start, size, dst, src, e)),
             popcnt(size, dst, src, e) => loads(BitOps::popcnt(size, dst, src, e), popcnt(cx, size, dst, src, e)),
             setcc(cond, dst) => setcc(cx, cond, dst)(v),
-            _ => described(cx, BitOps::run(i), BitOps::recipe(i), BitOps::recipe_runs(i), Instr::recipe_fits(Instr::bitOps(i)), v, keeps)
+            _ => described(cx, i.run(), i.recipe(), BitOps::recipe_runs(i), Instr::recipe_fits(Instr::bitOps(i)), v, keeps)
         }
     }
 }

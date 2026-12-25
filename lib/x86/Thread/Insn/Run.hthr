@@ -81,11 +81,11 @@ namespace Instr {
 }
 
 namespace Follows {
-    theorem arithmetic(cx: Running, i: Arithmetic, v: View, keeps: Stays(cx, Instr::savesFlags(Instr::arithmetic(i)), Instr::tears(Instr::arithmetic(i)), |u| Act::arithmetic(u, i), v)): From(cx, false, true, v, Arithmetic::run(i), |u| Act::arithmetic(u, i)) {
-        have other: (i: Arithmetic) → From(cx, false, true, v, Arithmetic::run(i), |_| Act::never(())) = |i| never(cx := cx, a := false, b := true, Arithmetic::run(i), ())(v);
-        have loads: (i: Arithmetic) → Follows(cx, false, false, Arithmetic::run(i), |u| Act::arithmetic(u, i)) → From(cx, false, true, v, Arithmetic::run(i), |u| Act::arithmetic(u, i)) = |i, h| later(cx := cx, a := false, code := Arithmetic::run(i), x := |u| Act::arithmetic(u, i), h)(v);
-        match i generalizing (keeps) {
-            alu(op, sz, d, e) => match d generalizing (keeps) {
+    theorem arithmetic(cx: Running, i: Arithmetic, v: View, keeps: Stays(cx, Instr::arithmetic(i).savesFlags(), Instr::arithmetic(i).tears(), λ u => Act::arithmetic(u, i), v)): From(cx, false, true, v, i.run(), λ u => Act::arithmetic(u, i)) {
+        have other: (i: Arithmetic) → From(cx, false, true, v, i.run(), λ _ => Act::never(())) := λ i => never(cx := cx, a := false, b := true, i.run(), ())(v);
+        have loads: (i: Arithmetic) → Follows(cx, false, false, i.run(), λ u => Act::arithmetic(u, i)) → From(cx, false, true, v, i.run(), λ u => Act::arithmetic(u, i)) := λ i h => later(cx := cx, a := false, code := i.run(), x := λ u => Act::arithmetic(u, i), h)(v);
+        match i {
+            alu(op, sz, d, e) => match d {
                 inPlace(p) => alu(cx, op, sz, p, e, v, keeps.flags(Refl())),
                 into(dst, p) => other(Arithmetic::alu(op, sz, Ndd::into(dst, p), e))
             },
@@ -93,7 +93,7 @@ namespace Follows {
                 inPlace(p) => with_carry(cx, op, sz, p)(v),
                 into(dst, p) => other(Arithmetic::withCarry(op, sz, Ndd::into(dst, p)))
             },
-            unary(op, sz, d, e) => match d generalizing (keeps) {
+            unary(op, sz, d, e) => match d {
                 inPlace(d) => unary(cx, op, sz, d, e, v, keeps.flags(Refl())),
                 into(dst, p) => other(Arithmetic::unary(op, sz, Ndd::into(dst, p), e))
             },
@@ -110,22 +110,22 @@ namespace Follows {
             },
             imulImm(size, dst, src, k, e) => loads(Arithmetic::imulImm(size, dst, src, k, e), imul_imm(cx, size, dst, src, k, e)),
             div(sign, sz, src, e) => loads(Arithmetic::div(sign, sz, src, e), div(cx, sign, sz, src, e)),
-            _ => described(cx, Arithmetic::run(i), Arithmetic::recipe(i), Arithmetic::recipe_runs(i), Instr::recipe_fits(Instr::arithmetic(i)), v, keeps)
+            _ => described(cx, i.run(), i.recipe(), Arithmetic::recipe_runs(i), Instr::recipe_fits(Instr::arithmetic(i)), v, keeps)
         }
     }
 
-    theorem run(cx: Running, i: Instr, v: View, whole: Instr::resumes(i) == false, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::dispatch(i), |u| Act::run(u, i)) {
-        match i generalizing (whole, keeps) {
+    theorem run(cx: Running, i: Instr, v: View, whole: i.resumes() = false, keeps: Stays(cx, i.savesFlags(), i.tears(), λ u => Act::run(u, i), v)): From(cx, false, true, v, i.dispatch(), λ u => Act::run(u, i)) {
+        match i {
             move(i) => move(cx, i, v, keeps),
             stack(i) => stack(cx, i)(v),
             arithmetic(i) => arithmetic(cx, i, v, keeps),
             shift(i) => shift(cx, i, v, keeps),
             bitOps(i) => bit_ops(cx, i, v, keeps),
             branch(i) => branch(cx, i)(v),
-            exchange(i) => described(cx, Exchange::run(i), Exchange::recipe(i), Exchange::recipe_runs(i), Instr::recipe_fits(Instr::exchange(i)), v, keeps),
-            flag(i) => described(cx, FlagInstr::run(i), FlagInstr::recipe(i), FlagInstr::recipe_runs(i), Instr::recipe_fits(Instr::flag(i)), v, keeps),
+            exchange(i) => described(cx, i.run(), i.recipe(), Exchange::recipe_runs(i), Instr::recipe_fits(Instr::exchange(i)), v, keeps),
+            flag(i) => described(cx, i.run(), i.recipe(), FlagInstr::recipe_runs(i), Instr::recipe_fits(Instr::flag(i)), v, keeps),
             string(_) => impossible_tf(whole),
-            _ => dispatched(cx, Instr::unit(i), Instr::exec(i), Instr::recipe(i), Instr::recipe_runs(i), Instr::recipe_fits(i), v, keeps)
+            _ => dispatched(cx, i.unit(), i.exec(), i.recipe(), Instr::recipe_runs(i), Instr::recipe_fits(i), v, keeps)
         }
     }
 }

@@ -36,15 +36,15 @@ import x86::Encode::Field::{ Field::regGpr, Field::rmGpr };
 namespace CetInstr {
     fn cetForms(x: CetInstr) → List<Form> {
         match x {
-            endbr32 => Form::op(0x0F1E, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFB)], Nil),
-            endbr64 => Form::op(0x0F1E, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFA)], Nil),
+            endbr32 => Form::op(0x0F1E, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFB)], []),
+            endbr64 => Form::op(0x0F1E, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xFA)], []),
             rdssp(sz, dst) => Form::op(0x0F1E, [When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(1)], [Field::opSize32or64(sz), Field::rmGpr(dst)]),
             incssp(sz, count) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::pF3), When::register, When::digit(5), When::has(Feature::cetSs)], [Field::opSize32or64(sz), Field::rmGpr(count)]),
             rstorssp(token) => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::memory, When::digit(5), When::has(Feature::cetSs)], [Field::mem(token)]),
-            saveprevssp => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEA), When::has(Feature::cetSs)], Nil),
+            saveprevssp => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xEA), When::has(Feature::cetSs)], []),
             wrss(sz, dst, src) => Form::withApx(0x0F38F6, 0x0466, [When::mandatory(MandatoryPrefix::np), When::memory, When::has(Feature::cetSs)], [Field::opSize32or64(sz), Field::mem(dst), Field::regGpr(src)]),
             wruss(sz, dst, src) => Form::withApx(0x0F38F5, 0x0465, [When::mandatory(MandatoryPrefix::p66), When::memory, When::has(Feature::cetSs)], [Field::opSize32or64(sz), Field::mem(dst), Field::regGpr(src)]),
-            setssbsy => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xE8), When::has(Feature::cetSs)], Nil),
+            setssbsy => Form::op(0x0F01, [When::mandatory(MandatoryPrefix::pF3), When::modrm(0xE8), When::has(Feature::cetSs)], []),
             clrssbsy(token) => Form::op(0x0FAE, [When::mandatory(MandatoryPrefix::pF3), When::memory, When::digit(6), When::has(Feature::cetSs)], [Field::mem(token)])
         }
     }

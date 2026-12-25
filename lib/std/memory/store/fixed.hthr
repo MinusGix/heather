@@ -20,13 +20,13 @@ import self::server;
 
 // # Counting the pages
 // How many pages the table asks for at most, on its way to the size after `level`.
-fn pages_at(level: Nat) → Nat { new_pages(λ _ => 0, in_pages(growing(level))) }
+fn pages_at(level: ℕ) → ℕ { new_pages(λ _ => 0, in_pages(growing(level))) }
 
 // Each size asks for what the one before asked for, and more.
-theorem pages_on(level, more: Nat): pages_at(level) <= pages_at(more + level) {
+theorem pages_on(level, more: ℕ): pages_at(level) <= pages_at(more + level) {
     match more {
-        Zero => le_refl(_),
-        Succ(more) with (ih) => le_trans(_, _, _, ih, {
+        0 => le_refl(_),
+        more + 1 with (ih) => le_trans(_, _, _, ih, {
             have longer := new_pages_longer(λ _ => 0, in_pages(growing(more + level)), in_pages([Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]));
             eq_subst_r(λ(log: List<Ask>) => pages_at(more + level) <= new_pages(λ _ => 0, log), in_pages_both(growing(more + level), [Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]), longer)
         })
@@ -37,42 +37,42 @@ theorem pages_on(level, more: Nat): pages_at(level) <= pages_at(more + level) {
 // the small ones at the beginning.
 theorem last_step: pages_at(10) <= 130 { le_of_leb(_, _, Refl()) }
 
-theorem up_to({ level: Nat }, low: level < 11): (10 - level) + level = 10 { by omega }
+theorem up_to({ level: ℕ }, low: level < 11): (10 - level) + level = 10 { by omega }
 
-theorem small_enough(level: Nat, low: level < 11): pages_at(level) <= 130 { le_trans(_, _, _, pages_on(level, 10 - level), eq_subst_l(λ(l: Nat) => pages_at(l) <= 130, up_to(low), last_step)) }
+theorem small_enough(level: ℕ, low: level < 11): pages_at(level) <= 130 { le_trans(_, _, _, pages_on(level, 10 - level), eq_subst_l(λ(l: ℕ) => pages_at(l) <= 130, up_to(low), last_step)) }
 
 theorem own_pages: table_pages(256) = 5 { by omega }
 
-theorem not_all({ need, own: Nat }, short: 256 < own + need, own_is: own = 5, small: need <= 130): Empty { by omega }
+theorem not_all({ need, own: ℕ }, short: 256 < own + need, own_is: own = 5, small: need <= 130): Empty { by omega }
 
-theorem power_some(level: Nat): 1 <= power(level) {
+theorem power_some(level: ℕ): 1 <= power(level) {
     match level {
-        Zero => le_refl(_),
-        Succ(_) with (ih) => by omega
+        0 => le_refl(_),
+        _ + 1 with (ih) => by omega
     }
 }
 
-theorem below_twice({ a, b: Nat }, less: a <= b): a <= b + b { by omega }
+theorem below_twice({ a, b: ℕ }, less: a <= b): a <= b + b { by omega }
 
-theorem power_from(level, more: Nat): power(level) <= power(more + level) {
+theorem power_from(level, more: ℕ): power(level) <= power(more + level) {
     match more {
-        Zero => le_refl(_),
-        Succ(more) with (ih) => below_twice(ih)
+        0 => le_refl(_),
+        more + 1 with (ih) => below_twice(ih)
     }
 }
 
-theorem above({ level: Nat }, not: ¬(level < 11)): (level - 11) + 11 = level { by omega }
+theorem above({ level: ℕ }, not: ¬(level < 11)): (level - 11) + 11 = level { by omega }
 
-theorem power_large({ level: Nat }, not: ¬(level < 11)): 2048 <= power(level) { eq_subst_r(λ(l: Nat) => 2048 <= power(l), above(not), power_from(11, level - 11)) }
+theorem power_large({ level: ℕ }, not: ¬(level < 11)): 2048 <= power(level) { eq_subst_r(λ(l: ℕ) => 2048 <= power(l), above(not), power_from(11, level - 11)) }
 
-theorem power_small({ level: Nat }, low: level < 11): power(level) <= 1024 { le_trans(_, _, _, power_from(level, 10 - level), eq_subst_l(λ(l: Nat) => power(l) <= 1024, up_to(low), le_of_leb(_, _, Refl()))) }
+theorem power_small({ level: ℕ }, low: level < 11): power(level) <= 1024 { le_trans(_, _, _, power_from(level, 10 - level), eq_subst_l(λ(l: ℕ) => power(l) <= 1024, up_to(low), le_of_leb(_, _, Refl()))) }
 
-theorem entries({ size, q, room, p: Nat }, full: room = size, is: room = 3 * q, level: q = p, large: 2048 <= p): 6144 <= size { by omega }
+theorem entries({ size, q, room, p: ℕ }, full: room = size, is: room = 3 * q, level: q = p, large: 2048 <= p): 6144 <= size { by omega }
 
 // # The room
-theorem pages256: BitVec::toNat(BitVec::ofNat<64>(256)) = 256 { by omega }
+theorem pages256: BitVec::ofNat<64>(256).toNat() = 256 { by omega }
 
-theorem words256({ n: Nat }, is: n = 256): 131072 = 512 * n { by omega }
+theorem words256({ n: ℕ }, is: n = 256): 131072 = 512 * n { by omega }
 
 theorem region256: Region(256) {
     have product: (512 * 256: u64) = 131072 := Refl();
@@ -86,7 +86,7 @@ namespace Store<M: Moves>({ s0: State<M, 256> }) {
     theorem full_only(s: Store(heap(256), s0), new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)), enough: 256 <= M.most, stuck: s.Stuck()): 6144 <= s.map().size() {
         if low: s.good.level < 11 {
             false_elim(match s.stuck_little(limit(256), stuck) {
-                Inl(long) => long(small_fits(eq_subst_l(λ(n: Nat) => n <= 1024, s.good.size, power_small(low)))),
+                Inl(long) => long(small_fits(eq_subst_l(λ(n: ℕ) => n <= 1024, s.good.size, power_small(low)))),
                 Inr(little) => {
                     have short: s0.Short(growing(s.good.level)) := s0.short_of(enough, little);
                     have less: 256 < table_pages(256) + pages_at(s.good.level) := new(growing(s.good.level), short);
@@ -94,7 +94,7 @@ namespace Store<M: Moves>({ s0: State<M, 256> }) {
                 }
             })
         } else {
-            entries(stuck.left, s.good.fits.room(), s.good.size, power_large(low))
+            entries(stuck.left, s.good.fits.room, s.good.size, power_large(low))
         }
     }
 }
@@ -106,7 +106,7 @@ fn new_heap<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.
 // The first block is never refused.
 theorem never_refused<M: Moves>(s0: State<M, 256>, new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)), enough: 256 <= M.most): ¬(s0.Refused(21)) {
     λ why => {
-        have little := State::refused_little(s0, Nil, s0, Heard::begins, 21, why);
+        have little := State::refused_little(s0, [], s0, Heard::begins, 21, why);
         have short: s0.Short([Ask::took(21)]) := s0.short_of(enough, little);
         not_all(new([Ask::took(21)], short), own_pages, le_of_leb(_, _, Refl()))
     }
@@ -131,7 +131,7 @@ theorem new_room<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= w
 
 // Answers the requests one after the other, with all of its memory in `words`. At the end it
 // gives its block back.
-fn server<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>) → Pair<List<Reply>, State<M, 256>> {
+fn server<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>) → List<Reply> × State<M, 256> {
     let s0 := new_heap(words, room, mover, begins, none);
     let mut s := begin(s0, never_refused(s0, new_room(words, room, mover, begins, none), enough));
     let replies := s.serve(requests);
@@ -142,7 +142,7 @@ theorem served_from<M: Moves>(s0: State<M, 256>, s: Store(heap(256), s0), empty:
 
 // Every reply is what a finite map says. A new key is refused only when there are 6144 entries
 // or more. And at the end the heap has every block back.
-theorem server_right<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>): (∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, (server(words, room, mover, begins, none, enough, requests)).fst, last)) ∧ (∀ b: Nat, (server(words, room, mover, begins, none, enough, requests)).snd.block(b) = (new_heap(words, room, mover, begins, none)).block(b)) {
+theorem server_right<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= words.len(), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>): (∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, (server(words, room, mover, begins, none, enough, requests)).fst, last)) ∧ (∀ b: ℕ, (server(words, room, mover, begins, none, enough, requests)).snd.block(b) = (new_heap(words, room, mover, begins, none)).block(b)) {
     let s0 := new_heap(words, room, mover, begins, none);
     let s := begin(s0, never_refused(s0, new_room(words, room, mover, begins, none), enough));
     have empty: s.map() = FinMap::empty := begins_empty(s0, never_refused(s0, new_room(words, room, mover, begins, none), enough));

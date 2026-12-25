@@ -33,29 +33,29 @@ import x86::Syntax::System;
 namespace CpuModel {
     // The aligned line of the smallest size in CPUID leaf 5, or one byte. SDM 3A 11.10.5.
     fn monitorLine(c: CpuModel, a: PAddr) → Loc {
-        let size = max(1, Bits::field(c.cpuid(5, 0).eax, 0, 16));
+        let size := max(1, c.cpuid(5, 0).eax.field(0, 16));
         List::range'(a - (a % size), size)
     }
 }
 
 namespace WaitInstr {
     fn requireMonitor → Sem(Unit) {
-        <- Fault::udIf((<- MsrSwitch::applies(MsrSwitch::noMonitor)));
+        <- Fault::udIf((<- MsrSwitch::noMonitor.applies()));
         Sem::when(bne((<- Sem::regs).cpl, Segment::ring0), {
-            <- Fault::udIf((<- MsrSwitch::applies(MsrSwitch::kernelOnlyMonitor)));
+            <- Fault::udIf((<- MsrSwitch::kernelOnlyMonitor.applies()));
             Fault::udIf(! (<- Sem::shows(Choice::userMonitor)))
         })
     }
 
     // A hypervisor may skip MONITOR or MWAIT and the checks of its operands.
-    fn skippedByHost → Sem(Bool) { Sem::anyBoolIf(CpuModel::has((<- Sem::cpu), Feature::hypervisor)) }
+    fn skippedByHost → Sem(Bool) { Sem::anyBoolIf((<- Sem::cpu).has(Feature::hypervisor)) }
 
     fn upperRcxSet → Sem(Bool) { Sem::pure(Regs::in64BitMode((<- Sem::regs)) && bne((<- Registers::gpr(Gpr::rcx)) & Masks::high32, bv(0, 64))) }
 
     fn monitorOperand(seg: Seg, addressSize: Size16Up, address: Gpr) → Sem(Loc) {
         let r <- Sem::regs;
-        let offset = Bits::zext(64, (<- ReadWrite::readGpr(Size16Up::size(addressSize), address)));
-        if (<- Sem::showsIf(Choice::monitorWatchesCode, beq(seg, Seg::cs) && (! Regs::in64BitMode(r)) && (! Segment::readable(r.cs)))) {
+        let offset := Bits::zext(64, (<- ReadWrite::readGpr(addressSize.size(), address)));
+        if (<- Sem::showsIf(Choice::monitorWatchesCode, beq(seg, Seg::cs) && (! Regs::in64BitMode(r)) && (! r.cs.readable()))) {
             let la <- Access::linearAddress(seg, offset, 1, AccessKind::execute);
             <- Access::checkLass(seg, la, 1, AccessKind::read);
             Access::locatePages(la, 1, AccessKind::read)
@@ -63,21 +63,21 @@ namespace WaitInstr {
     }
 
     // The check may be skipped, since MSR 123H can turn UMONITOR off. SDM 4 Table 2-2.
-    fn userMonitorOperand(seg: Seg, addressSize: Size16Up, address: Gpr) → Sem(Unit) { Sem::maybe(Sem::void(monitorOperand(seg, addressSize, address))) }
+    fn userMonitorOperand(seg: Seg, addressSize: Size16Up, address: Gpr) → Sem(Unit) { monitorOperand(seg, addressSize, address).void().maybe() }
 
     // MONITOR and MONITORX. The old watch ends in a step of its own, so that a new watch on the same
     // line starts afresh.
     fn armMonitor(seg: Seg, addressSize: Size16Up) → Sem(Unit) {
         if (<- skippedByHost) {
             <- Access::orderLoads;
-            Registers::setMonitored(Nil)
+            Registers::setMonitored([])
         } else {
             <- Fault::gpIf(bne((<- ReadWrite::readGpr(Size::b32, Gpr::rcx)), bv(0, 32)));
             <- Fault::gpIf((<- upperRcxSet) && (<- Sem::quirk(Quirk::monitorChecksRcx)));
             let loc <- monitorOperand(seg, addressSize, Gpr::rax);
             <- Access::orderLoads;
-            <- Sem::persist(|r| r with { monitored = Nil });
-            Registers::setMonitored(List::flatMap(CpuModel::monitorLine((<- Sem::cpu)), loc))
+            <- Sem::persist(λ r => r with { monitored = [] });
+            Registers::setMonitored(List::flatMap((<- Sem::cpu).monitorLine(), loc))
         }
     }
 }
@@ -86,19 +86,19 @@ namespace WaitInstr {
 fn WaitOptions → Sort { Bits(32) }
 
 namespace WaitOptions {
-    fn breaksWhenMasked(x: WaitOptions) → Bool { Bits::bit(x, 0) }
+    fn breaksWhenMasked(x: WaitOptions) → Bool { x.bit(0) }
 
     // Only MWAITX has a timer.
-    fn timed(x: WaitOptions) → Bool { Bits::bit(x, 1) }
+    fn timed(x: WaitOptions) → Bool { x.bit(1) }
 
-    fn monitorless(x: WaitOptions) → Bool { Bits::bit(x, 2) }
+    fn monitorless(x: WaitOptions) → Bool { x.bit(2) }
 }
 
 namespace WaitInstr {
     // Each option needs a feature.
-    fn waitOptions(known: List<Pair<Nat, Feature>>) → Sem(WaitOptions) {
+    fn waitOptions(known: List<ℕ × Feature>) → Sem(WaitOptions) {
         let options <- ReadWrite::readGpr(Size::b32, Gpr::rcx);
-        <- Fault::gpIf(! Bits::subsetOf(Bits::zext(64, options), CpuModel::bitsFor((<- Sem::cpu), known)));
+        <- Fault::gpIf(! Bits::zext(64, options).subsetOf((<- Sem::cpu).bitsFor(known)));
         <- Sem::when((<- upperRcxSet), Sem::unlessShown(Choice::mwaitIgnoresUpperRcx, Fault::gp));
         Sem::pure(options)
     }
@@ -112,7 +112,7 @@ namespace WaitInstr {
         Sem::when(Regs::trapPending((<- Sem::regs)), {
             Sem::when((<- skipsDebug), {
                 let shadow <- Sem::anyOf(InterruptShadow::movSs, [InterruptShadow::none]);
-                Sem::modifyRegs(|r| r with { interruptShadow = shadow })
+                Sem::modifyRegs(λ r => r with { interruptShadow = shadow })
             })
         })
     }
@@ -120,9 +120,9 @@ namespace WaitInstr {
     // No wait begins while a trap is put off.
     fn untimedWait(options: WaitOptions) → Sem(Unit) {
         let r <- Sem::regs;
-        let waits = ((! List::isEmpty(r.monitored)) || WaitOptions::monitorless(options)) && bne(r.interruptShadow, InterruptShadow::movSs);
-        <- Sem::when(WaitOptions::monitorless(options), Registers::setMonitored(Nil));
-        Sem::when(waits, Progress::unlessTrapped(Sem::shows(Choice::steppedWaitStops), Progress::wait(WaitOptions::breaksWhenMasked(options))))
+        let waits := ((! r.monitored.isEmpty()) || options.monitorless()) && bne(r.interruptShadow, InterruptShadow::movSs);
+        <- Sem::when(options.monitorless(), Registers::setMonitored([]));
+        Sem::when(waits, Progress::unlessTrapped(Sem::shows(Choice::steppedWaitStops), Progress::wait(options.breaksWhenMasked())))
     }
 
     fn userWait(control: Gpr) → Sem(Unit) {
@@ -140,13 +140,13 @@ namespace WaitInstr {
             monitorx(seg, addressSize) => armMonitor(seg, addressSize),
             umonitor(seg, addressSize, address) => {
                 <- userMonitorOperand(seg, addressSize, address);
-                Registers::setMonitored(Nil)
+                Registers::setMonitored([])
             },
             mwait => {
                 <- requireMonitor;
                 Sem::when(! (<- skippedByHost), {
                     let options <- waitOptions([(0, Feature::maskedWake), (2, Feature::monitorlessWait)]);
-                    <- Fault::gpIf((! WaitOptions::monitorless(options)) && (! CpuModel::has((<- Sem::cpu), Feature::monitor)));
+                    <- Fault::gpIf((! options.monitorless()) && (! (<- Sem::cpu).has(Feature::monitor)));
                     <- maySkipDebug;
                     untimedWait(options)
                 })
@@ -154,7 +154,7 @@ namespace WaitInstr {
             mwaitx => {
                 let options <- waitOptions([(0, Feature::maskedWake), (1, Feature::monitorx)]);
                 <- maySkipDebug;
-                Sem::when((! WaitOptions::timed(options)) || beq((<- ReadWrite::readGpr(Size::b32, Gpr::rbx)), bv(0, 32)), untimedWait(options))
+                Sem::when((! options.timed()) || beq((<- ReadWrite::readGpr(Size::b32, Gpr::rbx)), bv(0, 32)), untimedWait(options))
             },
             tpause(control) => userWait(control),
             umwait(control) => userWait(control)

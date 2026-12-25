@@ -41,11 +41,11 @@ import x86::Encode::Field::{ Field::vecReg };
 import x86::Encode::SimdField::{ SimdField::evexTileRm, SimdField::rowInImm, SimdField::rowInReg, SimdField::tileAddress, SimdField::tileReg, SimdField::tileRm, SimdField::vvvvTile };
 
 namespace Amx {
-    fn tileOp(p: MandatoryPrefix, code: Nat, needs: List<Feature>) → List<Operands> → List<Form> { Form::vectorIf([When::only64], p, code, [Line::vex128(needs, WBit::w0)]) }
+    fn tileOp(p: MandatoryPrefix, code: ℕ, needs: List<Feature>) → List<Operands> → List<Form> { Form::vectorIf([When::only64], p, code, [Line::vex128(needs, WBit::w0)]) }
 
-    fn tileMove(p: MandatoryPrefix, code: Nat, f: Feature) → List<Operands> → List<Form> { Form::vectorIf([When::only64, When::memory], p, code, [Line::vexOrApx([f], WBit::w0)]) }
+    fn tileMove(p: MandatoryPrefix, code: ℕ, f: Feature) → List<Operands> → List<Form> { Form::vectorIf([When::only64, When::memory], p, code, [Line::vexOrApx([f], WBit::w0)]) }
 
-    fn rowOp(p: MandatoryPrefix, code: Nat) → List<Operands> → List<Form> { Form::vectorIf([When::only64], p, code, [Line::evex512([Feature::amxAvx512], WBit::w0, TupleType::fullMem)]) }
+    fn rowOp(p: MandatoryPrefix, code: ℕ) → List<Operands> → List<Form> { Form::vectorIf([When::only64], p, code, [Line::evex512([Feature::amxAvx512], WBit::w0, TupleType::fullMem)]) }
 
     // TDPBUUD
     // TDPBUSD
@@ -118,7 +118,7 @@ namespace Amx {
         match x {
             ldtilecfg(src) => Form::vectorIf([When::digit(0), When::only64, When::memory], MandatoryPrefix::np, 0x0F3849, [Line::vexOrApx([Feature::amxTile], WBit::w0)], [Field::mem(src)]),
             sttilecfg(dst) => Form::vectorIf([When::digit(0), When::only64, When::memory], MandatoryPrefix::p66, 0x0F3849, [Line::vexOrApx([Feature::amxTile], WBit::w0)], [Field::mem(dst)]),
-            tilerelease => Form::vectorIf([When::modrm(0xC0), When::only64], MandatoryPrefix::np, 0x0F3849, [Line::vex128([Feature::amxTile], WBit::w0)], Nil),
+            tilerelease => Form::vectorIf([When::modrm(0xC0), When::only64], MandatoryPrefix::np, 0x0F3849, [Line::vex128([Feature::amxTile], WBit::w0)], []),
             tilezero(dst) => Form::vectorIf([When::register, When::only64], MandatoryPrefix::pF2, 0x0F3849, [Line::vex128([Feature::amxTile], WBit::w0)], [Field::anyRegister, SimdField::tileReg(dst)]),
             tileloadd(none, dst, src) => tileMove(MandatoryPrefix::pF2, 0x0F384B, Feature::amxTile, [SimdField::tileReg(dst), SimdField::tileAddress(src)]),
             tileloadd(t1, dst, src) => tileMove(MandatoryPrefix::p66, 0x0F384B, Feature::amxTile, [SimdField::tileReg(dst), SimdField::tileAddress(src)]),

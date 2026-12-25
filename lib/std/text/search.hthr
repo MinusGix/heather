@@ -50,12 +50,12 @@ namespace Finds {
     } { by ground(next) }
 
     // With each line there is one less to come.
-    fn left({ search: LineSearch }, self: Finds(search)) → Nat { self.text.fitting(search.fits).len() }
+    fn left({ search: LineSearch }, self: Finds(search)) → ℕ { self.text.fitting(search.fits).len() }
 
     theorem less({ search: LineSearch }, from: Finds(search)): Source::Less(left, from, next(from)) {
         have right := search.right(from.text);
         rw(next);
-        match search.next(from.text) generalizing (right) {
+        match search.next(from.text) {
             None => (),
             Some((_, _)) => by ground(left, right, List::len),
         }
@@ -81,7 +81,7 @@ theorem Finds::come({ search: LineSearch }, from: Finds(search)): coming(from) =
         rw(coming_next(from), right);
         rw(next) in later;
         rw(next);
-        match search.next(from.text) generalizing (later) {
+        match search.next(from.text) {
             None => Refl(),
             Some((line, _)) => by rw(later),
         }
