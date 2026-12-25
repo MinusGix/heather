@@ -1,0 +1,18 @@
+// The search of the library for the patterns of the race: two letters of the pattern with vector registers, and two short
+// walks where both are right. `next_line_near` says that it finds the next line with a match.
+import std::text::regex::near_tables;
+import std::text::regex::spelling;
+import native::find;
+
+fn number → Pattern { Pattern::of("[0-9]+\\.[0-9]+").utf8() }
+
+fn alone → Pattern { Pattern::of("\\btheorem\\b").utf8() }
+
+fn code → Pattern { Pattern::of("[A-Z][0-9][A-Z]").utf8() }
+
+// A place in the next line with a match, or `n`.
+fn near_number(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 { find_near(number.marks(), number.back_table(), number.on_table(), xs, n, from, fits) }
+
+fn near_alone(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 { find_near(alone.marks(), alone.back_table(), alone.on_table(), xs, n, from, fits) }
+
+fn near_code(xs: List<u8>, n, from: u64, fits: n.toNat() <= xs.len()) → u64 { find_near(code.marks(), code.back_table(), code.on_table(), xs, n, from, fits) }
