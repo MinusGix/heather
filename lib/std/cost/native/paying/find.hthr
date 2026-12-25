@@ -31,9 +31,9 @@ import native::code;
 namespace Native {
     // ## Where the walk stops
     struct Stop {
-        begin: Option<Source → Option<Sum>>,
-        facts: List<Sum>,
-        at: Source → Option<Sum>
+        begin: Option<Source → Option<Balance>>,
+        facts: List<Balance>,
+        at: Source → Option<Balance>
     }
 
     fn stops_of(loop: ℕ, ts: List<Trouble>) → List<Stop> {
@@ -56,8 +56,8 @@ namespace Native {
         }
     }
 
-    fn walk_from_start(p: Prices, f: Routine, c: Body(f), rules: ℕ → List<Rule>, k: Ahead(f.ways)) → List<Trouble> {
-        walk(p, rules, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, k)
+    fn walk_from_start(p: Prices, f: Routine, c: Body(f), rules: ℕ → List<Rule>, loops: ℕ → Bool, k: Ahead(f.ways)) → List<Trouble> {
+        walk(p, rules, loops, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, k)
     }
 
     // ## Who pays
@@ -68,24 +68,27 @@ namespace Native {
         each: ℕ
     }
 
-    // The least factor in between that is enough. `span` is halved each time.
-    fn least(enough: ℕ → Bool, rounds: ℕ) → ℕ → ℕ → ℕ {
+    // The kernel works out a number in a list again each time that it is asked for. If that number takes a search, it is
+    // searched for in every round. So the search hands on to `k` what it has found, and doesn't give it back.
+    //
+    // The least factor above `low` that is enough, if `low + span` is. `span` is halved each time.
+    fn least<A>(enough: ℕ → Bool, k: ℕ → A, rounds: ℕ) → ℕ → ℕ → A {
         match rounds {
-            0 => λ low span => low + span,
+            0 => λ low span => k(low + span),
             _ + 1 with (later) => λ low span => {
                 let half = span / 2;
-                if leb(span, 1) { low + span } else { if enough(low + half) { later(low, half) } else { later(low + half, span - half) } }
+                if leb(span, 1) { k(low + span) } else { if enough(low + half) { later(low, half) } else { later(low + half, span - half) } }
             },
         }
     }
 
-    // What each step of `gain` has to pay for `cost`.
-    fn price(facts: List<Sum>, cost, gain: Sum) → Option<ℕ> {
+    // What each step of `gain` has to pay for `cost`, if `w` is known to be needed for other rounds. `no` if nothing is enough.
+    fn price<A>(facts: List<Balance>, cost, gain: Balance, w: ℕ, no: A, k: ℕ → A) → A {
         let enough = λ(w: ℕ) => follows(facts, cost, times_sum(w, gain));
-        if follows(facts, just(1), gain) && enough(4096) { Some(least(enough, 13)(0, 4096)) } else { None }
+        if follows(facts, just(1), gain) && enough(4096) { if enough(w) { k(w) } else { least(enough, k, 13)(w, 4096 - w) } } else { no }
     }
 
-    fn between(a, b: Option<Sum>) → Option<Sum> {
+    fn between(a, b: Option<Balance>) → Option<Balance> {
         match a {
             None => None,
             Some(p) => match b {
@@ -95,81 +98,71 @@ namespace Native {
         }
     }
 
-    fn price_between(facts: List<Sum>, cost, gain: Option<Sum>) → Option<ℕ> {
+    fn price_between<A>(facts: List<Balance>, cost, gain: Option<Balance>, w: ℕ, no: A, k: ℕ → A) → A {
         match cost {
-            None => None,
+            None => no,
             Some(c) => match gain {
-                None => None,
-                Some(g) => price(facts, c, g),
+                None => no,
+                Some(g) => price(facts, c, g, w, no, k),
             },
         }
     }
 
-    // What this variable has to pay for this round.
-    fn Stop::price(s: Stop, k: ℕ, up: Bool) → Option<ℕ> {
+    // What this variable has to pay for this round, or `w` if that is more.
+    fn Stop::price<A>(s: Stop, var: ℕ, up: Bool, w: ℕ, no: A, k: ℕ → A) → A {
         match s.begin {
-            None => Some(0),
+            None => k(w),
             Some(before) => {
-                let old = before(now(k));
-                let new = s.at(now(k));
-                price_between(s.facts, between(before(spent), s.at(spent)), if up { between(old, new) } else { between(new, old) })
+                let old = before(now(var));
+                let new = s.at(now(var));
+                price_between(s.facts, between(before(spent), s.at(spent)), if up { between(old, new) } else { between(new, old) }, w, no, k)
             },
         }
     }
 
     // One for all rounds.
-    fn price_of_all(stops: List<Stop>, k: ℕ, up: Bool) → Option<ℕ> {
+    fn price_of_all<A>(var: ℕ, up: Bool, no: A, k: ℕ → A, stops: List<Stop>) → ℕ → A {
         match stops {
-            Nil => Some(0),
-            Cons(s, _) with (rest) => match rest {
-                None => None,
-                Some(w) => match s.price(k, up) {
-                    None => None,
-                    Some(v) => Some(if leb(w, v) { v } else { w }),
-                },
-            },
+            Nil => k,
+            Cons(s, _) with (rest) => λ w => s.price(var, up, w, no, rest),
         }
     }
 
-    fn payer_from(price: ℕ → Bool → Option<ℕ>, vars: List<ℕ>) → Option<Payer> {
+    // The first variable that can. It isn't `w` alone that is handed on, but who pays it.
+    fn payer_from<A>(price: ℕ → Bool → A → (ℕ → A) → A, no: A, k: Payer → A, vars: List<ℕ>) → A {
         match vars {
-            Nil => None,
-            Cons(k, _) with (rest) => match price(k, true) {
-                Some(w) => Some(Payer { who: k, up: true, each: w }),
-                None => match price(k, false) {
-                    Some(w) => Some(Payer { who: k, up: false, each: w }),
-                    None => rest,
-                },
-            },
+            Nil => no,
+            Cons(n, _) with (rest) => price(n, true, price(n, false, rest, λ w => k(Payer { who: n, up: false, each: w })), λ w => k(Payer { who: n, up: true, each: w })),
+        }
+    }
+
+    fn paid_so_far(payers: List<Payer>, n: ℕ) → ℕ {
+        match payers {
+            Nil => 0,
+            Cons(x, _) with (rest) => if same(x.who, n) { x.each } else { rest },
         }
     }
 
     fn with_payer(x: Payer, payers: List<Payer>) → List<Payer> {
         match payers {
             Nil => [x],
-            Cons(y, others) with (rest) => if same(x.who, y.who) { Cons(Payer { who: y.who, up: y.up, each: if leb(x.each, y.each) { y.each } else { x.each } }, others) } else { Cons(y, rest) },
+            Cons(y, others) with (rest) => if same(x.who, y.who) { Cons(x, others) } else { Cons(y, rest) },
         }
     }
 
     // Each round by the first variable that can.
-    fn payers_of_each(vars: List<ℕ>, stops: List<Stop>) → List<Payer> {
+    fn payers_of_each<A>(vars: List<ℕ>, no: A, k: List<Payer> → A, stops: List<Stop>) → List<Payer> → A {
         match stops {
-            Nil => [],
-            Cons(s, _) with (rest) => match s.begin {
-                None => rest,
-                Some(_) => match payer_from(s.price, vars) {
-                    None => rest,
-                    Some(x) => with_payer(x, rest),
-                },
+            Nil => k,
+            Cons(s, _) with (rest) => λ payers => match s.begin {
+                None => rest(payers),
+                Some(_) => payer_from(λ n up no k => s.price(n, up, paid_so_far(payers, n), no, k), no, λ x => rest(with_payer(x, payers)), vars),
             },
         }
     }
 
-    fn payers_of(vars: List<ℕ>, stops: List<Stop>) → List<Payer> {
-        match payer_from(price_of_all(stops), vars) {
-            Some(x) => [x],
-            None => payers_of_each(vars, stops),
-        }
+    fn payers_of<A>(vars: List<ℕ>, stops: List<Stop>, no: A, k: List<Payer> → A) → A {
+        payer_from(λ n up no k => price_of_all(n, up, no, k, stops)(0), payers_of_each(vars, no, k, stops)([]), λ x => k([x]), vars)
     }
 
     // ## Their rules
@@ -195,7 +188,7 @@ namespace Native {
         }
     }
 
-    fn is_open(p: Option<Sum>) → Bool {
+    fn is_open(p: Option<Balance>) → Bool {
         match p {
             None => false,
             Some(p) => match p.parts {
@@ -233,30 +226,31 @@ namespace Native {
         }
     }
 
-    // The rules for loop `n`, if those of the loops in it are known.
-    fn rules_found(p: Prices, f: Routine, c: Body(f), n: ℕ, inner: ℕ → List<Rule>) → List<Rule> {
-        let stops = stops_of(n, walk_from_start(p, f, c, λ i => if same(i, n) { [stop_here()] } else { inner(i) }, quiet(f.ways)));
-        let payers = payers_of(up_to(8), stops);
-        match payers {
-            Nil => [],
-            Cons(_, _) => Cons(pay_rule(payers), rules_for(stops, up_to(24), payers)),
+    // Now the list itself is there, with who pays in it, and is made only once.
+    fn all_made<A, B>(xs: List<A>, k: List<A> → B) → B {
+        match xs generalizing (k) {
+            Nil => k([]),
+            Cons(x, _) with (rest) => rest(λ xs => k(Cons(x, xs))),
         }
     }
 
+    // The rules for loop `n`, if those of the loops in it are known.
+    fn rules_found<A>(p: Prices, f: Routine, c: Body(f), n: ℕ, inner: ℕ → List<Rule>, k: List<Rule> → A) → A {
+        let stops = stops_of(n, walk_from_start(p, f, c, λ i => if same(i, n) { [stop_here()] } else { inner(i) }, λ i => same(i, n), quiet(f.ways)));
+        payers_of([0, 1, 2, 3, 4, 5, 6, 7], stops, k([]), λ payers => all_made(rules_for(stops, up_to(24), payers), λ rules => k(Cons(pay_rule(payers), rules))))
+    }
+
     // The last loop first. `found` are the rules of loop `n` and those after it.
-    fn all_rules(p: Prices, f: Routine, c: Body(f), loops: ℕ) → List<List<Rule>> → List<List<Rule>> {
+    fn all_rules<A>(p: Prices, f: Routine, c: Body(f), loops: ℕ, k: List<List<Rule>> → A) → List<List<Rule>> → A {
         match loops {
-            0 => λ found => found,
-            n + 1 with (earlier) => λ found => {
-                let own = rules_found(p, f, c, n, λ i => Option::unwrap_or(nth(found, i - Succ(n)), []));
-                earlier(Cons(own, found))
-            },
+            0 => λ found => k(found),
+            n + 1 with (earlier) => λ found => rules_found(p, f, c, n, λ i => Option::unwrap_or(nth(found, i - Succ(n)), []), λ own => earlier(Cons(own, found))),
         }
     }
 
     // ## The bound
     // `p` is at most this, without the newest number in it.
-    fn without_newest(p, f: Sum) → Option<Sum> {
+    fn without_newest(p, f: Balance) → Option<Balance> {
         match p.parts {
             Nil => None,
             Cons(x, _) => match factors(x, f) {
@@ -267,9 +261,9 @@ namespace Native {
     }
 
     // The smaller one: fewer in all, if each open number is 1.
-    fn size_of(p: Sum) → ℕ { added_parts(λ _ => 1, p.parts) + p.plus }
+    fn size_of(p: Balance) → ℕ { added_parts(λ _ => 1, p.parts) + p.plus }
 
-    fn smaller(a, b: Option<Sum>) → Option<Sum> {
+    fn smaller(a, b: Option<Balance>) → Option<Balance> {
         match a {
             None => b,
             Some(p) => match b {
@@ -279,7 +273,7 @@ namespace Native {
         }
     }
 
-    fn best_of(p: Sum, climb: Sum → Option<Sum>, facts: List<Sum>) → Option<Sum> {
+    fn best_of(p: Balance, climb: Balance → Option<Balance>, facts: List<Balance>) → Option<Balance> {
         match facts {
             Nil => None,
             Cons(f, _) with (rest) => match without_newest(p, f) {
@@ -290,7 +284,7 @@ namespace Native {
     }
 
     // `p` is at most this sum of the first `m` numbers.
-    fn climbed(m, rounds: ℕ) → List<Sum> → Sum → Option<Sum> {
+    fn climbed(m, rounds: ℕ) → List<Balance> → Balance → Option<Balance> {
         match rounds {
             0 => λ _ _ => None,
             _ + 1 with (later) => λ facts p => match p.parts {
@@ -301,7 +295,7 @@ namespace Native {
     }
 
     // Facts such as "it fits in a word" are no help here.
-    fn useful(facts: List<Sum>) → List<Sum> {
+    fn useful(facts: List<Balance>) → List<Balance> {
         match facts {
             Nil => [],
             Cons(f, _) with (rest) => if leb(f.minus, 2 ^ 16) { Cons(f, rest) } else { rest },
@@ -328,13 +322,13 @@ namespace Native {
     }
 
     // As much of each argument as any of them has.
-    fn all_covered(p, q: Sum, m: ℕ) → Sum {
+    fn all_covered(p, q: Balance, m: ℕ) → Balance {
         let a = p.parts;
         let b = q.parts;
-        Sum { parts: covered_parts(up_to(m), a, b), plus: larger_of(p.plus - p.minus, q.plus - q.minus), minus: 0 }
+        Balance { parts: covered_parts(up_to(m), a, b), plus: larger_of(p.plus - p.minus, q.plus - q.minus), minus: 0 }
     }
 
-    fn bound_of(m: ℕ, stops: List<Stop>) → Option<Sum> {
+    fn bound_of(m: ℕ, stops: List<Stop>) → Option<Balance> {
         match stops {
             Nil => Some(just(0)),
             Cons(s, _) with (rest) => match rest {
@@ -358,7 +352,7 @@ namespace Native {
         }
     }
 
-    fn as_terms(p: Sum) → List<Term> {
+    fn as_terms(p: Balance) → List<Term> {
         argument_terms(p.parts) ++ (match p.plus {
             0 => [],
             k => [Term { times: k, of: [] }],
@@ -375,10 +369,9 @@ namespace Native {
 
     fn plan_for(p: Prices, f: Routine, c: Body(f)) → Option<Plan> {
         let loops = loops_in(f.ways, Table::of_list(f.params), c);
-        let rules = all_rules(p, f, c, loops)([]);
-        match bound_of(len(f.params), stops_of(loops, walk_from_start(p, f, c, λ n => Option::unwrap_or(nth(rules, n), []), stop_at_end(f.params, loops, f.ways)))) {
+        all_rules(p, f, c, loops, λ rules => match bound_of(len(f.params), stops_of(loops, walk_from_start(p, f, c, λ n => Option::unwrap_or(nth(rules, n), []), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
             None => None,
             Some(b) => Some(Plan { rules: rules, bound: as_terms(b) }),
-        }
+        })([])
     }
 }

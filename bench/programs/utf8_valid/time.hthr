@@ -1,0 +1,12 @@
+import self::utf8_valid;
+import native::forms;
+import native::native;
+import std::cost::native::function;
+import std::cost::native::paying::function;
+import std::cost::native::time;
+import std::num;
+import std::word;
+
+fn utf8_valid::native → native::native::Native(utf8_valid::utf8_valid) { by read }
+
+theorem utf8_valid_time: utf8_valid::native.time_le(Native::operations, λ xs n _ => 37 * n.toNat() + 1) { utf8_valid::native.time_paid(Refl()) }

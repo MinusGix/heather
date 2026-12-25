@@ -163,7 +163,7 @@ namespace Native {
     }
 
     fn problems(p: Prices, f: Routine, c: Body(f), answers: Bool, plan: Plan) → List<Trouble> {
-        walk(p, rules_of(plan), f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, at_the_end(f.params, answers, plan.bound, f.ways))
+        walk(p, rules_of(plan), all_loops, f.ways, Table::of_list(f.params), c)(0, push_known(f.params)(Table::empty(), opened(f.params)(0)), Seen { facts: bounds(f.params)(0), next: len(f.params), spent: just(0) }, at_the_end(f.params, answers, plan.bound, f.ways))
     }
 
     // What `args` has to be for this way out.
