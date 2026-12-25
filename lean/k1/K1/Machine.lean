@@ -157,6 +157,15 @@ theorem look_up (h : Good D H (.mk G (.Var i) A u s)) (g : s.get? i = some (x, n
   subst this
   exact ⟨good, l, l ▸ types, by rw [Clo.read, Clo.e, Clo.env, Expr.put, inst_var]; exact same⟩
 
+/-- A closed term needs no context. -/
+theorem alone (cl : D.Closed) (h : Good D H (.mk G e A u s)) (he : e.looseBvars = 0) (hA : A.looseBvars = 0) (d : Direct D [] e A)
+    (t : HasType D [] A (.Sort u)) : Result D H (.mk G e A u s) (.mk [] e A u .top) := by
+  have same (x : Expr) (h : x.looseBvars = 0) : x.put s.read = x.put Env.top.read := by
+    rw [Expr.put, Expr.put, inst_closed _ x 0 (by omega), inst_closed _ x 0 (by omega)]
+  refine ⟨.mk .closed d t, rfl, ?_, ?_⟩
+  · show Conv D H _ (A.put Env.top.read) (A.put s.read); rw [← same A hA]; exact .nil (h.typed cl)
+  · show Conv D H _ (e.put s.read) (e.put Env.top.read); rw [← same e he]; exact .nil (.direct (h.direct cl))
+
 /-- A call. The body of `v` gets one more variable, which stands for the argument. -/
 theorem enter {Gv : Ctx} {ev Tv A' B' Sa F : Expr} {uv ua uF : Level} {sv : Env} (cl : D.Closed)
     (h : Good D H (.mk G (.App f a) (B.subst [a]) u s))
@@ -198,6 +207,97 @@ theorem wrap {T t R : Expr} (ha : Direct D H t R) (q : Conv D H (.Sort u) R T) :
 /-! ## A computed target
 
 For `match x { … }`, `x` computes to a closure `v` of its own. Its variables are put in front of the others, and the target is then the term of `v`. -/
+
+theorem push_puts {x : Expr} (h : Direct D H x A) : Puts D (push x .Var) (A :: H) H := by
+  intro i B l
+  cases i with
+  | zero => cases l; rw [put_shift, Expr.shift_zero, put_var]; exact h
+  | succ i => rw [put_shift, put_var]; exact .var l
+
+theorem subst_put (B x : Expr) : B.subst [x] = B.put (push x .Var) := by
+  have := inst_subst .Var B x
+  rw [show inst .Var x = x from put_var x, show inst .Var (B.subst [x]) = _ from put_var _] at this
+  exact this
+
+def next : Raw.Env := fun i => .Var (i+1)
+
+theorem next_eq (e : Expr) : e.shift 1 0 = e.put next := by
+  have := inst_shift .Var e 1 0
+  rw [show inst .Var _ = _ from put_var _] at this
+  exact this
+
+theorem next_puts : Puts D next H (X :: H) := by
+  intro i A l
+  rw [← next_eq, shift_shift]
+  exact .var (i := i+1) l
+
+theorem next_back (e x : Expr) : (e.put next).put (push x .Var) = e := by
+  have a := inst_shift .Var e 1 0
+  rw [show inst .Var _ = _ from put_var _] at a
+  have b := inst_shift (push x .Var) e 1 0
+  rw [a] at b
+  exact b.trans (put_var e)
+
+/-- A family of types at two arguments that are equal. -/
+theorem family {x y : Expr} (cl : D.Closed) (tA : HasType D H A (.Sort ua)) (tB : HasType D (A :: H) B (.Sort u)) (hx : Direct D H x A) (hy : Direct D H y A)
+    (q : Conv D H A x y) : Conv D H (.Sort u) (B.subst [x]) (B.subst [y]) := by
+  have l : HasType D H (.Lam A B) (.Pi A (.Sort u)) := .direct (.lam tA tB)
+  have at' {z} (h : Direct D H z A) : HasType D H (B.subst [z]) (.Sort u) := by
+    rw [subst_put]; exact ((Conv.nil tB).put cl (push_puts h)).left
+  have app {z} (h : Direct D H z A) : HasType D H (.App (.Lam A B) z) (.Sort u) := .direct (.app l (.direct h))
+  exact ((Conv.single (app hx) (at' hx) (.compute .beta)).symm.trans (.single (app hx) (app hy) (.app (.nil l) q))).trans
+    (.single (app hy) (at' hy) (.compute .beta))
+
+/-- `f t` has the type of `f x` when `x` and `t` are equal, also if `t` itself has another type at first. -/
+theorem app_typed {f x t : Expr} (cl : D.Closed) (hf : Has D H (ua.max u) (.Pi A B) f) (tA : HasType D H A (.Sort ua)) (tB : HasType D (A :: H) B (.Sort u))
+    (hx : Direct D H x A) (ht : Has D H ua A t) (q : Conv D H A x t) : HasType D H (.App f t) (B.subst [x]) := by
+  obtain ⟨A', dt, a⟩ := ht
+  let F := Expr.Lam A B
+  let I := Expr.Lam A (.Var 0)
+  let E := Expr.App (F.put next) (.App (I.put next) (.Var 0))
+  have tF : HasType D H F (.Pi A (.Sort u)) := .direct (.lam tA tB)
+  have tI : HasType D H I (.Pi A (A.put next)) := by
+    rw [← next_eq]
+    exact .direct (.lam tA (.direct (.var (G := A :: H) (i := 0) rfl)))
+  have upF {X} := ((Conv.nil tF).put cl (next_puts (X := X))).left
+  have upI {X} := ((Conv.nil tI).put cl (next_puts (X := X))).left
+  have eA (z) : (inst next (A.put next) 1).subst [z] = A.put next := by
+    rw [show (inst next (A.put next) 1).subst [z] = _ from inst_body next (A.put next) z 0]
+    have a := inst_shift .Var A 1 0
+    rw [show inst .Var _ = _ from put_var _] at a
+    have b := inst_shift (push z next) A 1 0
+    rw [a] at b
+    exact b
+  -- the coerced variable, over any type that is equal to `A`
+  have co {X} (v : HasType D (X :: H) (.Var 0) (A.put next)) : Direct D (X :: H) (.App (I.put next) (.Var 0)) (A.put next) :=
+    eA (.Var 0) ▸ .app upI v
+  have sE {X} (v : HasType D (X :: H) (.Var 0) (A.put next)) : HasType D (X :: H) E (.Sort u) := .direct (.app upF (.direct (co v)))
+  have var {X} : Direct D (X :: H) (.Var 0) (X.put next) := by
+    rw [← next_eq]
+    exact .var (G := X :: H) (i := 0) rfl
+  have v0 := var (X := A)
+  have v0' : HasType D (A' :: H) (.Var 0) (A.put next) := .change var (a.put cl next_puts)
+  have back (e : Expr) : (inst next e 1).subst [.Var 0] = e := by
+    rw [show (inst next e 1).subst [.Var 0] = _ from inst_body next e (.Var 0) 0, show push (.Var 0) next = .Var from funext fun i => by cases i <;> rfl]
+    exact put_var e
+  have same : Conv D (A :: H) (.Sort u) B E := by
+    have s₁ : Conv D (A :: H) (A.put next) (.Var 0) (.App (I.put next) (.Var 0)) :=
+      (Conv.single (.direct (co (.direct v0))) (.direct v0) (.compute (by exact Step.beta (b := .Var 0)))).symm
+    have s₂ : Conv D (A :: H) (.Sort u) (.App (F.put next) (.Var 0)) B :=
+      .single (.direct (.app upF (.direct v0))) tB (.compute (by have := Step.beta (D := D) (A := A.put next) (b := inst next B 1) (x := .Var 0); rw [back] at this; exact this))
+    exact s₂.symm.trans (.single (.direct (.app upF (.direct v0))) (sE (.direct v0)) (.app (.nil upF) s₁))
+  have pi : Conv D H (.Sort (ua.max u)) (.Pi A B) (.Pi A' E) :=
+    .single (.direct (.pi tA tB)) (.direct (.pi a.left (sE v0'))) (.pi a.symm same)
+  have d : Direct D H (.App f t) (E.subst [t]) := .app (hf.to pi).typed (.direct dt)
+  have w := wrap dt a
+  have eE : E.subst [t] = .App F (.App I t) := by
+    rw [subst_put]
+    show Expr.App ((F.put next).put _) (.App ((I.put next).put _) ((Expr.Var 0).put _)) = _
+    rw [next_back, next_back, show (Expr.Var 0).put (push t .Var) = t from inst_var _ 0]
+  rw [eE] at d
+  have c₁ : Conv D H (.Sort u) (.App F (.App I t)) (B.subst [.App I t]) :=
+    .single (.direct (.app tF (.direct w.1))) (by rw [subst_put]; exact ((Conv.nil tB).put cl (push_puts w.1)).left) (.compute .beta)
+  exact .change d (c₁.trans (family cl tA tB w.1 hx (w.2.trans q.symm)))
 
 def Env.size : Env → Nat
   | .top => 0
@@ -271,22 +371,63 @@ theorem Loose.good (l : Loose D H K r t) (h : Fits D H G s) (d : Direct D (K ++ 
 theorem Loose.term_eq (l : Loose D H K r t) (s : Env) : t.put (r.append s).read = t.put r.read := put_front _ _ _ (l.size ▸ l.term)
 theorem Loose.shift_eq (l : Loose D H K r t) (s : Env) (e : Expr) : (e.shift K.length 0).put (r.append s).read = e.put s.read := l.size ▸ put_back r s e
 
-/-- A recursor or projection with its last argument computed. -/
-theorem graft_app {f A B : Expr} (cl : D.Closed) (h : Good D H (.mk (A :: G) (fresh f) B u (.cons x n c s))) (tf : HasType D G f (.Pi A B))
-    (rt : Result D H c (.mk K t Tt ut r)) (l : Loose D H K r t)
-    (d : Direct D (K ++ G) (.App (f.shift K.length 0) t) T) (dT : HasType D (K ++ G) T (.Sort u))
-    (out : Conv D H (.Sort u) (T.put (r.append s).read) (B.put (push x.get s.read))) :
-    Result D H (.mk (A :: G) (fresh f) B u (.cons x n c s)) (.mk (K ++ G) (.App (f.shift K.length 0) t) T u (r.append s)) := by
-  have h' := h
-  cases h with | mk fits _ _ =>
-  cases fits with | cons fs good dx ex types =>
-  refine link cl h' (l.good fs d dT) rfl out ?_
-  have q := ex.trans (cast rt.same (good.has cl) (rt.has cl) types)
-  have p : Conv D H ((Expr.Pi A B).put s.read) (f.put s.read) (f.put s.read) := (Conv.nil tf).put cl fs.puts
-  have e := Edge.app p q
-  show Edge D H (B.put (push x.get s.read)) ((fresh f).put (push x.get s.read)) (.App ((f.shift K.length 0).put (r.append s).read) (t.put (r.append s).read))
-  rw [l.term_eq, l.shift_eq, Expr.put, Expr.put, inst_fresh, ← inst_body]
-  exact e
+/-- What a recursor or projection takes, after its last argument was computed. -/
+theorem received {A : Expr} (cl : D.Closed) (hf : Fits D H (A :: G) (.cons x n c s)) (rt : Result D H c (.mk K t Tt ut r)) :
+    Conv D H (A.put s.read) x.get (t.put r.read) := by
+  cases hf with | cons fs good dx ex types =>
+  exact ex.trans (cast rt.same (good.has cl) (rt.has cl) types)
+
+theorem received_has {A : Expr} (cl : D.Closed) (hf : Fits D H (A :: G) (.cons x n c s)) (rt : Result D H c v) : Has D H c.u (A.put s.read) v.read := by
+  cases hf with | cons _ _ _ _ types => exact (rt.has cl).to types
+
+/-- A recursor or projection with its last argument computed, and one step after that. In the context `K'`, `f'` and `t'` stand for the
+same as `f` and `t` in theirs. Only the result `z` needs a type there. -/
+theorem graft_app {K' : Ctx} {f f' t' z A B : Expr} {r' : Env} {ua : Level} (cl : D.Closed) (h : Good D H (.mk (A :: G) (fresh f) B u (.cons x n c s)))
+    (tf : Has D G (ua.max u) (.Pi A B) f) (tA : HasType D G A (.Sort ua)) (tB : HasType D (A :: G) B (.Sort u))
+    (rt : Result D H c (.mk K t Tt ut r)) (fits' : Fits D H K' r') (ef : f'.put r'.read = f.put s.read)
+    (et : Conv D H (A.put s.read) (t.put r.read) (t'.put r'.read)) (lt : Has D H ua (A.put s.read) (t'.put r'.read))
+    (st : Step D (.App f' t') z) (d : Direct D K' z T) (dT : HasType D K' T (.Sort u)) (out : Conv D H (.Sort u) (T.put r'.read) (B.put (push x.get s.read))) :
+    Result D H (.mk (A :: G) (fresh f) B u (.cons x n c s)) (.mk K' z T u r') := by
+  have hv : Good D H (.mk K' z T u r') := .mk fits' d dT
+  have hd := h.direct cl
+  have all : Fits D H (A :: G) (.cons x n c s) := match h with | .mk f _ _ => f
+  have q := (received cl all rt).trans et
+  have fs := match all with | .cons f _ _ _ _ => f.puts
+  have dx := match all with | .cons _ _ d _ _ => d
+  have p : Conv D H ((Expr.Pi A B).put s.read) (f.put s.read) (f.put s.read) := (Conv.nil tf.typed).put cl fs
+  have hf : Has D H (ua.max u) ((Expr.Pi A B).put s.read) (f.put s.read) := by
+    obtain ⟨F, a, b⟩ := tf
+    exact ⟨_, (Good.mk (match all with | .cons f _ _ _ _ => f) a b.left).direct cl, b.put cl fs⟩
+  have tB' : HasType D (A.put s.read :: H) (inst s.read B 1) (.Sort u) := by
+    have := ((Conv.nil tB).put cl ((K1.puts cl).under fs)).left
+    rwa [show B.put (lifted s.read) = inst s.read B 1 from one s.read B] at this
+  have mid : HasType D H _ ((inst s.read B 1).subst [x.get]) := app_typed cl hf ((Conv.nil tA).put cl fs).left tB' dx lt q
+  have e : Edge D H ((inst s.read B 1).subst [x.get]) _ _ := Edge.app p q
+  have body : (inst s.read B 1).subst [x.get] = B.put (push x.get s.read) := inst_body s.read B x.get
+  rw [body] at mid e
+  have first : Conv D H (B.put (push x.get s.read)) ((fresh f).put (push x.get s.read)) (.App (f.put s.read) (t'.put r'.read)) := by
+    refine .single (.direct hd) mid ?_
+    rw [show (fresh f).put (push x.get s.read) = .App (f.put s.read) x.get from inst_fresh s.read f x.get]; exact e
+  have second : Step D (.App (f.put s.read) (t'.put r'.read)) (z.put r'.read) := by rw [← ef]; exact st.put cl _
+  exact ⟨hv, rfl, out, first.trans (.single mid (.change (hv.direct cl) out) (.compute second))⟩
+
+theorem put_past {s s' : Env} {k : Nat} (h : ∀ i, s'.read (i + k) = s.read i) (e : Expr) : (e.shift k 0).put s'.read = e.put s.read := by
+  rw [Expr.put, inst_shift]; congr 1; funext i; exact h i
+
+/-- An entry of a context where its type is spelled in another way. -/
+theorem Fits.other {A A' : Expr} (cl : D.Closed) (h : Fits D H (A :: K) (.cons x n c r)) (f : Fits D H G s) (q : Conv D H (.Sort c.u) (A.put r.read) (A'.put s.read)) :
+    Fits D H (A' :: G) (.cons ⟨fun _ => .App (.Lam (A'.put s.read) (.Var 0)) x.get⟩ n c s) := by
+  cases h with | cons fs good dx ex types =>
+  have w := wrap dx q
+  exact .cons f good w.1 (w.2.trans (.single (.change dx q) (.change (good.direct cl) (types.trans q)) (.change q ex))) (types.trans q)
+
+theorem Fits.sort {A : Expr} (h : Fits D H (A :: K) (.cons x n c r)) : HasType D H (A.put r.read) (.Sort c.u) := by
+  cases h with | cons _ _ _ _ types => exact types.right
+
+/-- How many parameters two globals start with that are the same. -/
+def common : Expr → Expr → Nat
+  | .Pi A B, .Pi C E => if A = C then common B E + 1 else 0
+  | _, _ => 0
 
 theorem graft_nat {m b z k F Sk : Expr} {uk : Level} (cl : D.Closed) (h : Good D H (.mk G (.ElimNat m b z k) (.App m k) u s))
     (tm : HasType D G m F) (tb : HasType D G b (.App m .Zero)) (tz : HasType D G z (natStep m))
@@ -304,18 +445,28 @@ theorem graft_nat {m b z k F Sk : Expr} {uk : Level} (cl : D.Closed) (h : Good D
   rw [inst_natStep] at c
   exact .elimNat ((Conv.nil tm).put cl fs.puts) ((Conv.nil tb).put cl fs.puts) c q
 
-theorem graft_path {m b k F Sk A y z : Expr} {uk : Level} (cl : D.Closed) (h : Good D H (.mk G (.J m b k) (.App (.App m z) k) u s))
-    (tm : HasType D G m F) (tb : HasType D G b (.App (.App m y) (.Refl A y)))
-    (hk : Good D H (.mk G k Sk uk s)) (path : Conv D G (.Sort uk) Sk (.Id A y z)) (rt : Result D H (.mk G k Sk uk s) (.mk K t Tt ut r)) (l : Loose D H K r t)
-    (d : Direct D (K ++ G) (.J (m.shift K.length 0) (b.shift K.length 0) t) T) (dT : HasType D (K ++ G) T (.Sort u))
-    (out : Conv D H (.Sort u) (T.put (r.append s).read) ((Expr.App (.App m z) k).put s.read)) :
-    Result D H (.mk G (.J m b k) (.App (.App m z) k) u s) (.mk (K ++ G) (.J (m.shift K.length 0) (b.shift K.length 0) t) T u (r.append s)) := by
+/-- `J m b (refl x)` is `b`. -/
+theorem path_step {m b k F Sk Tb A y z w Z : Expr} {uk v : Level} (cl : D.Closed) (h : Good D H (.mk G (.J m b k) (.App (.App m z) k) u s))
+    (tm : HasType D G m F) (scope : HasType D (.Id (A.shift 1 0) (y.shift 1 0) (.Var 0) :: A :: G) (fresh (fresh m)) (.Sort v))
+    (tb : HasType D G b (.App (.App m y) (.Refl A y)))
+    (hk : Good D H (.mk G k Sk uk s)) (path : Conv D G (.Sort uk) Sk (.Id A y z)) (rt : Result D H (.mk G k Sk uk s) (.mk K (.Refl Z w) Tt ut r))
+    (mid : Conv D H (.Sort u) (.App ((Expr.App m z).put s.read) ((Expr.Refl Z w).put r.read)) ((Expr.App (.App m z) k).put s.read))
+    (d : Direct D G b Tb) (dT : HasType D G Tb (.Sort u)) (out : Conv D H (.Sort u) (Tb.put s.read) ((Expr.App (.App m z) k).put s.read)) :
+    Result D H (.mk G (.J m b k) (.App (.App m z) k) u s) (.mk G b Tb u s) := by
   have fs := match h with | .mk f _ _ => f
-  refine link cl h (l.good fs d dT) rfl out ?_
   have q := cast rt.same (hk.has cl) (rt.has cl) (path.put cl fs.puts)
-  show Edge D H _ _ (.J ((m.shift K.length 0).put (r.append s).read) ((b.shift K.length 0).put (r.append s).read) (t.put (r.append s).read))
-  rw [l.term_eq, l.shift_eq, l.shift_eq]
-  exact .j ((Conv.nil tm).put cl fs.puts) q ((Conv.nil tb).put cl fs.puts)
+  have hv : Good D H (.mk G b Tb u s) := .mk fs d dT
+  have m' : HasType D _ _ (.Sort _) := ((Conv.nil scope).put cl ((K1.puts cl).under ((K1.puts cl).under fs.puts))).left
+  rw [inst_freshen, inst_freshen] at m'
+  change HasType D (.Id ((Expr.shift _ 1 0).put (lifted s.read)) ((Expr.shift _ 1 0).put (lifted s.read)) (.Var 0) :: _) _ _ at m'
+  rw [inst_under, inst_under] at m'
+  have b' : HasType D H (b.put s.read) _ := ((Conv.nil tb).put cl fs.puts).left
+  have dj : Direct D H (.J (m.put s.read) (b.put s.read) ((Expr.Refl Z w).put r.read)) _ := .j (A := A.put s.read) (x := y.put s.read) (y := z.put s.read) q.right .intro m' b'
+  have e : Edge D H (.App (.App (m.put s.read) (z.put s.read)) (k.put s.read)) (.J (m.put s.read) (b.put s.read) (k.put s.read)) (.J (m.put s.read) (b.put s.read) ((Expr.Refl Z w).put r.read)) :=
+    .j ((Conv.nil tm).put cl fs.puts) q (.nil b')
+  have second : Conv D H ((Expr.App (.App m z) k).put s.read) (.J (m.put s.read) (b.put s.read) ((Expr.Refl Z w).put r.read)) (b.put s.read) :=
+    .single (.change dj mid) (.change (hv.direct cl) out) (.compute .j)
+  exact ⟨hv, rfl, out, (Conv.single (.direct (h.direct cl)) (.change dj mid) e).trans second⟩
 
 theorem graft_fst {p Sp A B : Expr} {up : Level} (cl : D.Closed) (h : Good D H (.mk G (.Fst p) A u s))
     (hp : Good D H (.mk G p Sp up s)) (pair : Conv D G (.Sort up) Sp (.Sigma A B)) (rt : Result D H (.mk G p Sp up s) (.mk K t Tt ut r))
@@ -364,7 +515,7 @@ structure Call (D : Signature) (G : Ctx) (f a : Expr) where
 /-- A function with its domain and range. -/
 structure Fn (D : Signature) (G : Ctx) (e : Expr) where
   (A B : Expr) (ua u : Level)
-  type : HasType D G e (.Pi A B)
+  has : Has D G (ua.max u) (.Pi A B) e
   sortA : HasType D G A (.Sort ua)
   sortB : HasType D (A :: G) B (.Sort u)
 

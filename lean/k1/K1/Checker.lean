@@ -1,5 +1,5 @@
 import K1.Thin
-import K1.Machine
+import K1.Grow
 import Std.Data.DHashMap
 import Std.Data.HashSet
 
@@ -28,6 +28,12 @@ inductive Stop where
   /-- The steps were used up. -/
   | late
 
+/-- What is known from earlier declarations. -/
+structure Older (D : Signature) where
+  call : (k : Ctx × Expr × Expr) → Option (Machine.Call D k.1 k.2.1 k.2.2) := fun _ => none
+  fn : (k : Ctx × Expr) → Option (Machine.Fn D k.1 k.2) := fun _ => none
+  red : (k : Ctx × Expr × Expr × Level) → Option (Machine.Red D k.1 k.2.1 k.2.2.1 k.2.2.2) := fun _ => none
+
 /-- What is known already about the signature `D`. -/
 structure Memo (D : Signature) where
   steps : Nat
@@ -54,6 +60,7 @@ structure Memo (D : Signature) where
   calls : DHashMap (Ctx × Expr × Expr) fun k => Machine.Call D k.1 k.2.1 k.2.2 := {}
   fns : DHashMap (Ctx × Expr) fun k => Machine.Fn D k.1 k.2 := {}
   full : HashMap Nat (Machine.Full D) := {}
+  older : Older D := {}
   next : Nat := 0
   reds : DHashMap (Ctx × Expr × Expr × Level) fun k => Option (Machine.Red D k.1 k.2.1 k.2.2.1 k.2.2.2) := {}
 
@@ -633,6 +640,9 @@ partial def agree (H : Ctx) {u : Level} {X Y : Expr} (hX : HasType D H X (.Sort 
 
 partial def callAt (G : Ctx) (f a : Expr) : M D (Machine.Call D G f a) := do
   if let some r := (← get).calls.get? (G, f, a) then return r
+  if let some r := (← get).older.call (G, f, a) then
+    modify fun m => { m with calls := m.calls.insert (G, f, a) r }
+    return r
   let ⟨F, hF⟩ ← infer G f
   let ⟨uF, tF⟩ ← formation G F
   let ⟨P, p⟩ ← whnf G (.Sort uF) F tF
@@ -650,16 +660,26 @@ partial def callAt (G : Ctx) (f a : Expr) : M D (Machine.Call D G f a) := do
 
 partial def fnAt (G : Ctx) (e : Expr) : M D (Machine.Fn D G e) := do
   if let some r := (← get).fns.get? (G, e) then return r
-  let ⟨.Pi A B, h⟩ ← view G e | refuse "not a function"
+  if let some r := (← get).older.fn (G, e) then
+    modify fun m => { m with fns := m.fns.insert (G, e) r }
+    return r
+  let ⟨T, d⟩ ← infer G e
+  let ⟨w, tT⟩ ← formation G T
+  let ⟨.Pi A B, p⟩ ← whnf G (.Sort w) T tT | refuse "not a function"
   let ⟨ua, tA⟩ ← formation G A
   let ⟨u, tB⟩ ← formation (A :: G) B
-  let r : Machine.Fn D G e := ⟨A, B, ua, u, h, tA, tB⟩
-  modify fun m => { m with fns := m.fns.insert (G, e) r }
-  return r
+  if eq : w = ua.max u then
+    let r : Machine.Fn D G e := ⟨A, B, ua, u, ⟨T, d, eq ▸ p⟩, tA, tB⟩
+    modify fun m => { m with fns := m.fns.insert (G, e) r }
+    return r
+  else refuse "another universe"
 
 /-- One step from a term, whatever its variables stand for. -/
 partial def redAt (G : Ctx) (e A : Expr) (u : Level) (hA : HasType D G A (.Sort u)) : M D (Option (Machine.Red D G e A u)) := do
   if let some r := (← get).reds.get? (G, e, A, u) then return r
+  if let some r := (← get).older.red (G, e, A, u) then
+    modify fun m => { m with reds := m.reds.insert (G, e, A, u) (some r) }
+    return some r
   let r ← match (contract D e).orElse fun _ => unfold? D e with
     | none => pure none
     | some ⟨t, st⟩ => do
@@ -723,6 +743,15 @@ partial def eval (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D
         else refuse "another universe"
       | none => return ⟨_, .refl cl h⟩
     | .Const i ls, h =>
+      -- A constant leaves the context where it is used.
+      if G != [] then
+        if closed : (Expr.Const i ls).looseBvars = 0 ∧ A.looseBvars = 0 then
+          let ⟨B, d⟩ ← infer [] (.Const i ls)
+          if eq : B = A then
+            let ⟨t⟩ ← verify [] A (.Sort u)
+            have r := Machine.alone cl h closed.1 closed.2 (eq ▸ d) t
+            let ⟨v, p⟩ ← eval cl H _ r.good
+            return ⟨v, r.trans cl p⟩
       if (← special i ls).isSome then return ⟨_, .refl cl h⟩
       reduce cl H _ h
     | .App f a, h =>
@@ -745,8 +774,8 @@ partial def eval (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D
           have fn : Machine.Fits D H (q.A :: Gv) (.cons x n c sv) := .cons fv ra.good dx ex (lc.symm ▸ types)
           have sortB : HasType D (q.A :: Gv) q.B (.Sort k.u) := us.2 ▸ q.sortB
           let ⟨out⟩ ← agree H ((Conv.nil sortB).put cl fn.puts).left ((Conv.nil k.sort).put cl fits.puts).left
-          have r := Machine.enter cl h good k.pi rf ha k.dom ra q.type sortB types dx ex out
-          let ⟨v, p⟩ ← applied cl H n ev sv r.good q.type
+          have r := Machine.enter cl h good k.pi rf ha k.dom ra q.has.typed sortB types dx ex out
+          let ⟨v, p⟩ ← applied cl H n ev sv r.good (us.1 ▸ us.2 ▸ q.has) (us.1 ▸ q.sortA) sortB
           return ⟨v, eq.1 ▸ eq.2 ▸ r.trans cl p⟩
         else refuse "another universe"
       else refuse "another type"
@@ -839,23 +868,26 @@ partial def eval (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D
         have h : Machine.Good D H (.mk G (.J m b k) (.App (.App m z) k) u s) := eq ▸ h
         let ⟨_, tm⟩ ← infer G m
         let ⟨tb⟩ ← verify G b (.App (.App m y) (.Refl Y y))
+        let ⟨_, scope⟩ ← formation (.Id (Y.shift 1 0) (y.shift 1 0) (.Var 0) :: Y :: G) (fresh (fresh m))
         have good : Machine.Good D H (.mk G k Sk uk s) := .mk fits hk tk
-        let ⟨⟨K, t, Tt, ut, r⟩, rt⟩ ← eval cl H _ good
-        unless t matches .Refl .. do return ⟨_, .refl cl h₀⟩
-        let some l := loose rt.good | return ⟨_, .refl cl h₀⟩
-        let n := K.length
-        let ⟨T, d⟩ ← infer (K ++ G) (.J (m.shift n 0) (b.shift n 0) t)
-        let ⟨dT⟩ ← verify (K ++ G) T (.Sort u)
-        let ⟨out⟩ ← agree H ((Conv.nil dT).put cl (l.down.fits.append l.down.size l.down.tele fits).puts).left (h.typed cl)
-        have r := Machine.graft_path cl h (.direct tm) tb good path rt l.down d dT out
-        let ⟨v, p⟩ ← reduce cl H _ r.good
-        return ⟨v, eq ▸ r.trans cl p⟩
+        let ⟨v, rt⟩ ← eval cl H _ good
+        match v, rt with
+        | .mk _ (.Refl Z w) _ _ r, rt =>
+          let ⟨mid⟩ ← sameTerm H (.Sort u) (.App ((Expr.App m z).put s.read) ((Expr.Refl Z w).put r.read)) ((Expr.App (.App m z) k).put s.read)
+          let ⟨Tb, d⟩ ← infer G b
+          let ⟨dT⟩ ← verify G Tb (.Sort u)
+          let ⟨out⟩ ← agree H ((Conv.nil dT).put cl fits.puts).left (h.typed cl)
+          have r := Machine.path_step cl h (.direct tm) scope tb good path rt mid d dT out
+          let ⟨v, p⟩ ← eval cl H _ r.good
+          return ⟨v, eq ▸ r.trans cl p⟩
+        | _, _ => return ⟨_, .refl cl h₀⟩
       else refuse "another type"
     | _, h => return ⟨_, .refl cl h⟩
 
 /-- `f` with one more argument, which is the newest variable. Its value has the number `n`. -/
-partial def applied (cl : D.Closed) (H : Ctx) {G : Ctx} {A B : Expr} {u : Level} {x : Thunk Expr} {c : Machine.Clo} (n : Nat) (f : Expr) (s : Machine.Env)
-    (h : Machine.Good D H (.mk (A :: G) (fresh f) B u (.cons x n c s))) (tf : HasType D G f (.Pi A B)) :
+partial def applied (cl : D.Closed) (H : Ctx) {G : Ctx} {A B : Expr} {u ua : Level} {x : Thunk Expr} {c : Machine.Clo} (n : Nat) (f : Expr) (s : Machine.Env)
+    (h : Machine.Good D H (.mk (A :: G) (fresh f) B u (.cons x n c s))) (tf : Machine.Has D G (ua.max u) (.Pi A B) f)
+    (tA : HasType D G A (.Sort ua)) (tB : HasType D (A :: G) B (.Sort u)) :
     M D { v // Machine.Result D H (.mk (A :: G) (fresh f) B u (.cons x n c s)) v } := do
   if f matches .Lam .. then return ← reduce cl H _ h
   let (.Const i ls, args) := f.spine | return ⟨_, .refl cl h⟩
@@ -872,15 +904,49 @@ partial def applied (cl : D.Closed) (H : Ctx) {G : Ctx} {A B : Expr} {u : Level}
   let ⟨v, rt⟩ ← spelled cl H v rt
   match v, rt with
   | .mk K t Tt ut r, rt =>
-    let some l := loose rt.good | return ⟨_, .refl cl h⟩
-    let e := Expr.App (f.shift K.length 0) t
-    if (contract D e).isNone then return ⟨_, .refl cl h⟩
-    let ⟨T, d⟩ ← infer (K ++ G) e
-    let ⟨dT⟩ ← verify (K ++ G) T (.Sort u)
-    let ⟨out⟩ ← agree H ((Conv.nil dT).put cl (l.down.fits.append l.down.size l.down.tele fits).puts).left (h.typed cl)
-    have r := Machine.graft_app cl h tf rt l.down d dT out
-    let ⟨v, p⟩ ← reduce cl H _ r.good
-    return ⟨v, r.trans cl p⟩
+    let (.Const j js, cargs) := t.spine | return ⟨_, .refl cl h⟩
+    if cargs.length != K.length then return ⟨_, .refl cl h⟩
+    let params := min args.length (min K.length (Machine.common (D.typeAt i ls) (D.typeAt j js)))
+    let k := K.length - params
+    let d := G.length - params
+    let ⟨(K', r'), fits'⟩ ← refit cl H fits d k K r rt.good.fits
+    let t' := t.shift d k
+    let f' := f.shift k 0
+    let some ⟨z, st⟩ := contract D (.App f' t') | return ⟨_, .refl cl h⟩
+    have all : Machine.Fits D H (A :: G) (.cons x n c s) := h.fits
+    if cu : c.u = ua then
+      have lt := cu ▸ Machine.received_has cl all rt
+      let ⟨same⟩ ← (if et : t'.put r'.read = t.put r.read then pure ⟨by rw [et]; exact ⟨.nil lt.typed, lt⟩⟩
+        else do
+          let ⟨Q, dQ⟩ ← infer K' t'
+          let ⟨tQ⟩ ← verify K' Q (.Sort ua)
+          let ⟨p⟩ ← agree H ((Conv.nil tQ).put cl fits'.1.puts).left ((Conv.nil tA).put cl fits.puts).left
+          have lt' : Machine.Has D H ua (A.put s.read) (t'.put r'.read) := ⟨_, (K1.puts cl).direct cl fits'.1.puts dQ, p⟩
+          let ⟨e⟩ ← same H _ _ _ lt.typed lt'.typed
+          pure ⟨e, lt'⟩ : M D (PLift (Conv D H (A.put s.read) (t.put r.read) (t'.put r'.read) ∧ Machine.Has D H ua (A.put s.read) (t'.put r'.read))))
+      let ⟨T, d⟩ ← infer K' z
+      let ⟨dT⟩ ← verify K' T (.Sort u)
+      let ⟨out⟩ ← agree H ((Conv.nil dT).put cl fits'.1.puts).left (h.typed cl)
+      have r := Machine.graft_app cl h tf tA tB rt fits'.1 (Machine.put_past fits'.2 f) same.1 same.2 st d dT out
+      let ⟨v, p⟩ ← eval cl H _ r.good
+      return ⟨v, r.trans cl p⟩
+    else return ⟨_, .refl cl h⟩
+
+/-- The newest `k` entries of a constructor's list, in front of `G`. They are its fields. Its parameters are the oldest entries of both
+lists, `d` places farther out in `G`. -/
+partial def refit (cl : D.Closed) (H : Ctx) {G : Ctx} {s : Machine.Env} (hs : Machine.Fits D H G s) (d k : Nat) (K : Ctx) (r : Machine.Env)
+    (h : Machine.Fits D H K r) : M D { p : Ctx × Machine.Env // Machine.Fits D H p.1 p.2 ∧ ∀ i, p.2.read (i + k) = s.read i } := do
+  match k, K, r, h with
+  | 0, _, _, _ => return ⟨(G, s), hs, fun _ => rfl⟩
+  | k+1, A :: K, .cons x n c r, h =>
+    let ⟨(G', s'), f⟩ ← refit cl H hs d k K r (match h with | .cons f _ _ _ _ => f)
+    if eq : (A.shift d k).put s'.read = A.put r.read then
+      return ⟨(A.shift d k :: G', .cons x n c s'), match h with | .cons _ g dx ex t => .cons f.1 g (eq ▸ dx) (eq ▸ ex) (eq ▸ t), f.2⟩
+    else
+      let ⟨tA⟩ ← verify G' (A.shift d k) (.Sort c.u)
+      let ⟨q⟩ ← agree H h.sort ((Conv.nil tA).put cl f.1.puts).left
+      return ⟨(A.shift d k :: G', _), h.other cl f.1 q, f.2⟩
+  | _, _, _, _ => refuse "not a constructor"
 
 /-- A closed term that the closure `c` is equal to. -/
 partial def reading (cl : D.Closed) (H : Ctx) (c : Machine.Clo) (h : Machine.Good D H c) (R t : Expr) (p : Conv D H R c.read t) :
@@ -978,6 +1044,21 @@ where
       entries G s fs (one :: rest)
     | [], .top, _ => return some rest
     | _, _, _ => return none
+
+/-- The value of a term by the machine. It has the type by construction. -/
+partial def machined (G : Ctx) (T e : Expr) (_ : HasType D G e T) : M D (Option { t // Conv D G T e t }) := do
+  let some ⟨cl⟩ := (← get).closed | return none
+  let ⟨A, d⟩ ← infer G e
+  let ⟨u, tA⟩ ← formation G A
+  let ⟨u', tT⟩ ← formation G T
+  if eq : u' = u then
+    let ⟨q⟩ ← agree G tA (eq ▸ tT)
+    have good : Machine.Good D G (.mk G e A u .top) := .mk .base d tA
+    let ⟨v, r⟩ ← eval cl G _ good
+    return some ⟨v.read, by
+      have := Machine.cast r.same (good.has cl) (r.has cl) (by rw [show (Machine.Clo.mk G e A u .top).type = A from Machine.put_var A]; exact q)
+      rwa [show (Machine.Clo.mk G e A u .top).read = e from Machine.put_var e] at this⟩
+  else return none
 
 /-- Whether two terms compute to the same data. -/
 partial def computed (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D G b T) : M D (Option (PLift (Conv D G T a b))) := do
@@ -1266,13 +1347,16 @@ partial def quick (i : Nat) : M D (Option (Count.Quick D i)) := do
 
 /-- Unfold definitions too. -/
 partial def whnf (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
+  if e matches .Pi .. | .Sort _ | .Sigma .. | .Lam .. | .Nat | .NatLit _ | .Zero | .Succ _ | .Id .. | .Unit _ | .Pair .. | .Refl .. then return ⟨e, .nil h⟩
   if let some r := (← get).heads.get? (G, T, e) then return r
   let r ← if let some (⟨c⟩, t) ← short G (T.free ||| e.free) then do
       let ⟨h⟩ ← verify t.ctx (t.down e) (t.down T)
       let ⟨_, p⟩ ← whnf t.ctx _ _ h
       pure ⟨_, t.becomes c p⟩
     else do
-      let ⟨t, p⟩ ← force G T e h
+      let ⟨t, p⟩ ← match ← (if G.isEmpty then attempt (machined G T e h) else return none) with
+        | some (some r) => pure r
+        | _ => force G T e h
       if let some r ← opened G t then
         let ⟨r, q⟩ ← retype G p.right r
         pure ⟨r, p.trans q⟩
@@ -1348,7 +1432,7 @@ partial def compareAt (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasT
   | .SEq .. => return ⟨.single ha hb .seqProof⟩
   | .Squash _ => return ⟨.single ha hb .packed⟩
   | T =>
-    if (head T).isSome || T matches .Nat then
+    if G.isEmpty && ((head T).isSome || T matches .Nat) then
       if let some (some p) ← attempt (computed G T a b ha hb) then return p
     let ⟨x, p⟩ ← force G T a ha
     let ⟨y, q⟩ ← force G T b hb

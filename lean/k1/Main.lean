@@ -20,24 +20,37 @@ def main (args : List String) : IO UInt32 := do
   let data ← IO.FS.readBinFile path
   let ds ← IO.ofExcept (Read.file data)
   if (Write.file ds).data != data.data then throw <| .userError "written again, these declarations give another file"
+  -- The sorts in data types come first, so that all declarations are fixed for what follows.
   let mut dev : (d : Dev) × Tidy d.signature := ⟨#[], some ⟨closed_empty⟩⟩
+  let mut filled : Array Decl := #[]
+  let mut unfilled : Array (Option Stop) := #[]
+  for d in ds do
+    let r := d.fill budget dev.1 dev.2
+    let x := match r with | .ok x => x | .error _ => d
+    filled := filled.push x
+    unfilled := unfilled.push (match r with | .ok _ => none | .error e => some e)
+    let tidy := dev.2.add x
+    dev := ⟨dev.1.add x, tidy⟩
+  let mut run := Run.start filled
   let mut count := 0
   let mut refused := 0
   let mut late := 0
-  for d in ds do
-    let start ← IO.monoMsNow
-    let filled := d.fill budget dev.1 dev.2
-    let d := match filled with | .ok d => d | .error _ => d
+  for _ in filled do
     if count % parts = part then
-      let result := do let _ ← filled; accept budget dev.1 dev.2 d
+      let start ← IO.monoMsNow
+      let mut result : Except Stop Unit := .ok ()
+      if h : run.n < filled.size then
+        let (r, next) := run.check budget h
+        result := r.map fun _ => ()
+        run := next
+      if let some (some e) := unfilled[count]? then result := .error e
       match result with
-      | .ok ⟨_⟩ => pure ()
-      | .error (.refused why) => refused := refused + 1; say s!"{count} (global {dev.1.size}) refused: {why}"
-      | .error .late => late := late + 1; say s!"{count} (global {dev.1.size}) needs more steps"
+      | .ok _ => pure ()
+      | .error (.refused why) => refused := refused + 1; say s!"{count} (global {run.dev.size}) refused: {why}"
+      | .error .late => late := late + 1; say s!"{count} (global {run.dev.size}) needs more steps"
       let time := (← IO.monoMsNow) - start
-      if time > 5000 then say s!"{count} (global {dev.1.size}) took {time} ms"
-    let tidy := dev.2.add d
-    dev := ⟨dev.1.add d, tidy⟩
+      if time > 5000 then say s!"{count} (global {run.dev.size}) took {time} ms"
+    if h : run.n < filled.size then run := run.next h
     count := count + 1
-  say s!"{count} declarations, {dev.1.size} globals. Part {part} of {parts}: {refused} refused, {late} not finished, all others accepted"
+  say s!"{count} declarations, {run.dev.size} globals. Part {part} of {parts}: {refused} refused, {late} not finished, all others accepted"
   return if refused + late = 0 then 0 else 1
