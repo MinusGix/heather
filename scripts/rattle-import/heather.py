@@ -1635,6 +1635,11 @@ class Emitter:
         # Heather's library has one too, which proofs see through the tactics.
         if "Proofs" in self.module.split(".") and any(re.search(r"(?<![\w:])Option::map\b", text) for _, text in blocks):
             self.chosen["Option::map"] = "x86::Init::Basic"
+        # And these, with the list first: `List::map(xs, f)`.
+        for home, names in (("x86::Init::Basic", ("map", "foldr")), ("x86::Std::List", ("drop", "filter", "foldl", "take", "zip"))):
+            for name in names:
+                if me != home and home in self.imports and any(re.search(rf"(?<![\w:])List::{name}\b", text) for _, text in blocks):
+                    self.chosen[f"List::{name}"] = home
         for home in sorted(set(self.chosen.values())):
             names = ", ".join(sorted(p for p, h in self.chosen.items() if h == home))
             imports.append(f"import {home}::{{{names}}};")

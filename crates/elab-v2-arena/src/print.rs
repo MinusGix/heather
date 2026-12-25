@@ -963,6 +963,8 @@ impl<'a> Printer<'a> {
         // A statement that is read again has to mean the same whatever is imported.
         if self.full || self.statement || self.m.built_by(id).is_some() || self.m.observations.contains_key(&id) { return None }
         let (&(first, _), rest) = shown.split_first()?;
+        // `v.push(x)` would change `v`.
+        if self.m.lends.get(&id).is_some_and(|l| l.lent(first)) { return None }
         let name = self.name(id)?;
         let (owner, method) = name.rsplit_once("::")?;
         let signature = self.signature(id)?;
@@ -1018,8 +1020,13 @@ impl<'a> Printer<'a> {
         let levels = self.at_levels(id, ls, args.len(), known);
         if let Shown::Some(parts) = &shown && levels.is_empty() && let Some(text) = self.by_dot(id, args, parts) { return text }
         let name = self.global(id) + &levels;
+        // A function that takes nothing is called too: `start()`, `empty<A>()`.
+        let end = match &shown {
+            Shown::Some(rest) | Shown::Angles(_, rest) if rest.is_empty() && self.m.called.get(&id) == Some(&Called::With(0)) => "()",
+            _ => "",
+        };
         match shown {
-            Shown::Some(shown) => self.applied(name, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
+            Shown::Some(shown) => self.applied(name + end, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
             Shown::All => self.applied(format!("@{name}"), &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()),
             Shown::Angles(n, rest) => {
                 let types: Vec<_> = args[..n].iter().map(|&x| self.term(x, 0, true)).collect();
@@ -1027,7 +1034,7 @@ impl<'a> Printer<'a> {
                 // Without `::` the parser takes only a list of plain types.
                 let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>×".contains(c);
                 let open = if types.replace(" -> ", "").replace(", ", "").replace(" × ", "").replace("; ", "").chars().all(plain) { "<" } else { "::<" };
-                self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
+                self.applied(format!("{name}{open}{types}>{end}"), &rest.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>())
             }
         }
     }
