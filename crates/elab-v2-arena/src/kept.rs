@@ -709,14 +709,30 @@ impl Elab<'_, '_> {
         Ok(now.0)
     }
 
-    /// What is true because a loop kept it, about each state in scope.
-    pub(super) fn kept_facts(&mut self) -> Result<Vec<(E, E)>> {
+    /// What is true because a loop kept it, about each state in scope and each
+    /// one that the goal or a fact mentions, as `f::loop(n).run(start).i`.
+    pub(super) fn kept_facts(&mut self, goal: E) -> Result<Vec<(E, E)>> {
         let (mut out, n) = (vec![], self.ctx.len());
+        if self.module.library(LOOP, KEPT).is_none() { return Ok(out) }
+        let (mut todo, mut seen) = (vec![self.a.zonk(goal)?], heather_k1::hash::HashSet::default());
         for i in 0..n {
             let ty = self.a.shift(self.ctx[i].1, (n - i) as u32)?;
-            let Some(state) = self.a.kept_state_type(self.module, ty) else { continue };
+            let Some(state) = self.a.kept_state_type(self.module, ty) else { todo.push(self.a.zonk(ty)?); continue };
             let x = self.a.put(Var((n - 1 - i) as u32))?;
             out.push(self.kept_fact(x, state)?);
+        }
+        while let Some(x) = todo.pop() {
+            self.a.tick(0)?;
+            // Under a binder a state can depend on its variable.
+            if !seen.insert(x) || matches!(self.a.get(x), Lam(..) | Pi(..) | Sigma(..)) { continue }
+            if let (Global(id, levels), args) = self.a.head_args(x) && let [plain, family, state] = args[..]
+                && let Some(&(of, _)) = self.module.observations.get(&id) && id == of + NOW && self.module.families[&of].owner == KEPT
+                && !matches!(self.a.get(state), Var(_))
+            {
+                out.push(self.kept_fact(state, KeptType { id: of, levels, plain, family })?);
+                continue
+            }
+            todo.extend(self.a.get(x).children());
         }
         Ok(out)
     }
