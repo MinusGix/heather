@@ -59,7 +59,7 @@ namespace Native {
     // **From `out.send(b"Hello!\n")` to the machine.** Linux started the file with whatever
     // arguments, and gives whatever answers. Then the program asks it to write "Hello!\n" to
     // the output, and after that for its end. It gets to both.
-    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(hello_program.plan(hello_main, command.args)), calls, u) { hello_program.on_machine(Standalone::in_one_right(_, _, _, _, _, _, _), hello_main, hello_does, hello_ok, started, did) }
+    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(hello_program.plan(hello_main, command.words)), calls, u) { hello_program.on_machine(Standalone::in_one_right(_, _, _, _, _, _, _), hello_main, hello_does, hello_ok, started, did) }
 
     // This is all that it asks for, if these are the answers.
     theorem hello_asks(args: List<Text>, answers: About → List<Linux::Reply>): hello_program.plan(hello_main, args).asks(answers, About::output) = [Linux::Request::write(1, b"Hello!\n")] { World::asks_one(World::start(About::together, answers).thing(About::output), Linux::Request::write(1, b"Hello!\n")) }
