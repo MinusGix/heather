@@ -1,9 +1,9 @@
 // How many lines have the word `cat` in them, as `grep -cw cat` says. `cats` is another word.
 import std::text::regex::near_tables;
+import std::text::regex::spelling;
 import native::find;
 
-// `\bcat\b`
-fn cat → Pattern { Seq(At(WordEdge), Seq(Plain(Regex::literal(Regex::byte_codes(b"cat"))), At(WordEdge))) }
+fn cat → Pattern { Pattern::of("\\bcat\\b").utf8() }
 
 // The search looks for `cat` at 64 places in a round. Where it is, two automata look at the letters around it. The compiler finds
 // the word in the pattern, and makes their tables.

@@ -1,0 +1,285 @@
+// A pattern in its usual spelling, as `grep -E` and `rg` read it:
+//
+//     Pattern::of("\\b(cat|dog)s?\\b")
+//     Pattern::of("^\\s*[0-9]{2,5}$")
+//
+// What it can have: `.`, `[a-z_]`, `[^a-z]`, `\d \w \s` and `\D \W \S`, `\b` and `\B`, `^` and `$`, `|`, `( )` and `(?: )`, `* + ?`
+// and `{2}`, `{2,}`, `{2,5}`. A `\` before another sign takes its meaning away. `*?` and its like say which match is meant, and
+// not which lines, so the last `?` changes nothing. Characters are those of Unicode, and `\d \w \s` those of ASCII.
+import self::core;
+import self::parts;
+import self::times;
+import self::pattern;
+import self::within;
+import self::utf8;
+import std::data::list::flatten;
+import std::tactic::ground;
+import std::tactic::say;
+import std::text::string;
+
+namespace Pattern {
+    // The same for a text in UTF-8, where a character has several bytes.
+    fn utf8(p: Pattern) → Pattern {
+        match p {
+            Plain(r) => Plain(r.utf8()),
+            At(_) => p,
+            Seq(p, q) => p.utf8().seq(q.utf8()),
+            Alt(p, q) => p.utf8().or(q.utf8()),
+            Star(p) => p.utf8().many(),
+        }
+    }
+}
+
+// # From the spelling to its marks
+namespace Spelling {
+    inductive Mark {
+        One(p: Pattern),
+        Opens,
+        Closes,
+        Or,
+        Times(least: ℕ, most: Option<ℕ>),
+    }
+
+    // What was read, and what comes after it.
+    struct Read<A>(cs: List<ℕ>) {
+        got: A,
+        rest: List<ℕ>,
+        shorter: rest.len() < cs.len(),
+    }
+
+    fn digits → List<Regex::Span()> { [('0'.code, '9'.code)] }
+
+    fn spaces → List<Regex::Span()> { [(9, 13), (32, 32)] }
+
+    // All characters without these.
+    fn all_but(spans: List<Regex::Span()>) → List<Regex::Span()> { spans.foldl(λ left gone => (left.map(Regex::without(gone))).flatten(), [(0, 0x10ffff)]) }
+
+    fn is_letter(c: ℕ) → Bool { word_letters.any(λ r => r.lo <= c && c <= r.hi) && c != '_'.code }
+
+    // `\d` and the others that stand for a class.
+    fn class_named(c: ℕ) → Option<List<Regex::Span()>> { if c == 'd'.code { Some(digits) } else if c == 'D'.code { Some(all_but(digits)) } else if c == 'w'.code { Some(word_letters) } else if c == 'W'.code { Some(all_but(word_letters)) } else if c == 's'.code { Some(spaces) } else if c == 'S'.code { Some(all_but(spaces)) } else { None } }
+
+    // `\n`, `\.` and the others that stand for one character.
+    fn escaped(c: ℕ) → Option<ℕ> { if c == 'n'.code { Some(10) } else if c == 't'.code { Some(9) } else if c == 'r'.code { Some(13) } else if is_letter(c) { None } else { Some(c) } }
+
+    // What comes after a `\`.
+    fn after_backslash(c: ℕ) → Option<Pattern> {
+        if c == 'b'.code { Some(At(WordEdge)) } else if c == 'B'.code { Some(At(NoWordEdge)) } else {
+            match class_named(c) {
+                Some(spans) => Some(Plain(Regex::in_class(spans))),
+                None => (escaped(c)).map(λ c => Plain(Regex::one(c))),
+            }
+        }
+    }
+
+    // The same, for a spelling with more in front.
+    fn Read::after<A>({ cs, more: List<ℕ> }, r: Read<A>(cs), longer: cs.len() < more.len()) → Read<A>(more) { Read { got: r.got, rest: r.rest, shorter: lt_trans(_, _, _, r.shorter, longer) } }
+
+    // One character of a class.
+    fn char_in_class(cs: List<ℕ>) → Option<Read<ℕ>(cs)> {
+        match cs {
+            [] => None,
+            [c, ..rest] => if c != '\\'.code { Some(Read { got: c, rest: rest, shorter: by omega }) } else {
+                match rest {
+                    [] => None,
+                    [c, ..rest] => (escaped(c)).map(λ c => Read { got: c, rest: rest, shorter: by omega }),
+                }
+            },
+        }
+    }
+
+    // `\d` and its like in a class.
+    fn named_in_class(cs: List<ℕ>) → Option<Read<List<Regex::Span()>>(cs)> {
+        match cs {
+            [c, d, ..rest] => if c == '\\'.code { (class_named(d)).map(λ spans => Read { got: spans, rest: rest, shorter: by omega }) } else { None },
+            _ => None,
+        }
+    }
+
+    // The rest of a class, up to its `]`. In front of the `]` a `-` is a character.
+    fn class(cs: List<ℕ>, spans: List<Regex::Span()>) → Option<Read<List<Regex::Span()>>(cs)> decreases cs.len() {
+        match cs {
+            [] => None,
+            [c, ..others] => if c == ']'.code { Some(Read { got: spans, rest: others, shorter: by omega }) } else {
+                match named_in_class([c, ..others]) {
+                    Some(⟨more, rest, fewer⟩) => (class(rest, more ++ spans)).map(λ r => r.after(fewer)),
+                    None => match char_in_class([c, ..others]) {
+                        None => None,
+                        Some(⟨lo, rest, fewer⟩) => match Regex::range_end(rest) {
+                            Some(⟨hi, rest, fewer2⟩) => (class(rest, [(lo, hi), ..spans])).map(λ r => r.after(by omega)),
+                            None => (class(rest, [(lo, lo), ..spans])).map(λ r => r.after(fewer)),
+                        },
+                    },
+                }
+            },
+        }
+    }
+
+    fn first_in_class(cs: List<ℕ>) → Option<Read<List<Regex::Span()>>(cs)> {
+        match cs {
+            [c, ..rest] => if c == ']'.code { (class(rest, [(c, c)])).map(λ r => r.after(by omega)) } else { class([c, ..rest], []) },
+            [] => None,
+        }
+    }
+
+    // A `[` with what comes after it. `[^` is the opposite, and a `]` that comes first is a character.
+    fn whole_class(cs: List<ℕ>) → Option<Read<List<Regex::Span()>>(cs)> {
+        match cs {
+            [c, ..rest] => if c == '^'.code { (first_in_class(rest)).map(λ ⟨spans, rest, fewer⟩ => Read { got: all_but(spans), rest: rest, shorter: by omega }) } else { first_in_class([c, ..rest]) },
+            [] => None,
+        }
+    }
+
+    fn digits_after(cs: List<ℕ>, before: ℕ) → Option<Read<ℕ>(cs)> {
+        match cs {
+            [] => None,
+            [c, ..rest] => if '0'.code <= c && c <= '9'.code {
+                let n := 10 * before + (c - '0'.code);
+                match digits_after(rest, n) {
+                    None => Some(Read { got: n, rest: rest, shorter: by omega }),
+                    Some(r) => Some(r.after(by omega)),
+                }
+            } else { None },
+        }
+    }
+
+    // The digits at the start, as a number.
+    fn number(cs: List<ℕ>) → Option<Read<ℕ>(cs)> { digits_after(cs, 0) }
+
+    fn closing(cs: List<ℕ>) → Option<Read<Unit>(cs)> {
+        match cs {
+            [c, ..rest] => if c == '}'.code { Some(Read { got: (), rest: rest, shorter: by omega }) } else { None },
+            [] => None,
+        }
+    }
+
+    // `2}`, `2,}` and `2,5}`.
+    fn count(cs: List<ℕ>) → Option<Read<Mark>(cs)> {
+        match number(cs) {
+            None => None,
+            Some(⟨least, rest, fewer⟩) => match rest {
+                [] => None,
+                [c, ..more] => if c == '}'.code { Some(Read { got: Times(least, Some(least)), rest: more, shorter: by omega }) } else if c == ','.code {
+                    match number(more) {
+                        None => (closing(more)).map(λ ⟨_, rest, fewer⟩ => Read { got: Times(least, None), rest: rest, shorter: by omega }),
+                        Some(⟨most, last, fewer2⟩) => if most < least { None } else { (closing(last)).map(λ ⟨_, rest, fewer⟩ => Read { got: Times(least, Some(most)), rest: rest, shorter: by omega }) },
+                    }
+                } else { None },
+            },
+        }
+    }
+
+    // What a `*`, `+`, `?` or `{` says, without the `?` that can come after it.
+    fn without_lazy({ cs: List<ℕ> }, r: Read<Mark>(cs)) → Read<Mark>(cs) {
+        match r {
+            ⟨mark, rest, fewer⟩ => match rest {
+                [c, ..more] => if c == '?'.code { Read { got: mark, rest: more, shorter: by omega } } else { Read { got: mark, rest: [c, ..more], shorter: fewer } },
+                [] => Read { got: mark, rest: [], shorter: fewer },
+            },
+        }
+    }
+
+    // The next mark.
+    fn mark(cs: List<ℕ>) → Option<Read<Mark>(cs)> {
+        match cs {
+            [] => None,
+            [c, ..rest] => {
+                let is := λ(m: Mark) => (Read { got: m, rest: rest, shorter: by omega }
+                : Read<Mark>([c, ..rest]));
+                if c == '\\'.code {
+                    match rest {
+                        [] => None,
+                        [d, ..more] => (after_backslash(d)).map(λ p => Read { got: One(p), rest: more, shorter: by omega }),
+                    }
+                } else if c == '['.code { (whole_class(rest)).map(λ ⟨spans, rest, fewer⟩ => Read { got: One(Plain(Regex::in_class(spans))), rest: rest, shorter: by omega }) } else if c == '('.code {
+                    match rest {
+                        [q, d, ..more] => if q != '?'.code { Some(Read { got: Opens, rest: [q, d, ..more], shorter: by omega }) } else if d == ':'.code { Some(Read { got: Opens, rest: more, shorter: by omega }) } else { None },
+                        _ => None,
+                    }
+                } else if c == ')'.code { Some(is(Closes)) } else if c == '|'.code { Some(is(Or)) } else if c == '*'.code { Some(without_lazy(is(Times(0, None)))) } else if c == '+'.code { Some(without_lazy(is(Times(1, None)))) } else if c == '?'.code { Some(without_lazy(is(Times(0, Some(1))))) } else if c == '{'.code { (count(rest)).map(λ r => without_lazy(r.after(by omega))) } else if c == '^'.code { Some(is(One(At(Start)))) } else if c == '$'.code { Some(is(One(At(End)))) } else if c == '.'.code { Some(is(One(Plain(Regex::in_class(all_but([(10, 10)])))))) } else { Some(is(One(Plain(Regex::one(c))))) }
+            },
+        }
+    }
+
+    fn marks(cs: List<ℕ>) → Option<List<Mark>> decreases cs.len() {
+        match cs {
+            [] => Some([]),
+            [c, ..more] => match mark([c, ..more]) {
+                None => None,
+                Some(⟨m, rest, fewer⟩) => (marks(rest)).map(λ ms => [m, ..ms]),
+            },
+        }
+    }
+}
+
+// # From the marks to the pattern
+namespace Spelling {
+    // What was read since the last `(`: the branches that a `|` has ended, and the parts of the one that is being read. The last
+    // comes first.
+    struct Group {
+        branches: List<Pattern>,
+        parts: List<Pattern>,
+    }
+
+    namespace Group {
+        fn new → Group { Group { branches: [], parts: [] } }
+
+        fn then(g: Group, p: Pattern) → Group { Group { branches: g.branches, parts: [p, ..g.parts] } }
+
+        fn next_branch(g: Group) → Group { Group { branches: [Pattern::row(g.parts.rev()), ..g.branches], parts: [] } }
+
+        fn closed(g: Group) → Pattern { g.branches.foldl(λ later p => p.or(later), Pattern::row(g.parts.rev())) }
+
+        // How often the part before it comes. There has to be one.
+        fn times(g: Group, least: ℕ, most: Option<ℕ>) → Option<Group> {
+            match g.parts {
+                [] => None,
+                [p, ..before] => Some(Group { branches: g.branches, parts: [p.times(least, most), ..before] }),
+            }
+        }
+    }
+
+    // `outside` has what each `(` that is still open came after.
+    fn pattern(ms: List<Mark>, now: Group, outside: List<Group>) → Option<Pattern> {
+        match ms {
+            [] => match outside {
+                [] => Some(now.closed()),
+                [_, .._] => None,
+            },
+            [One(p), ..rest] => pattern(rest, now.then(p), outside),
+            [Or, ..rest] => pattern(rest, now.next_branch(), outside),
+            [Opens, ..rest] => pattern(rest, Group::new, [now, ..outside]),
+            [Closes, ..rest] => match outside {
+                [] => None,
+                [before, ..outside] => pattern(rest, before.then(now.closed()), outside),
+            },
+            [Times(least, most), ..rest] => match now.times(least, most) {
+                None => None,
+                Some(now) => pattern(rest, now, outside),
+            },
+        }
+    }
+}
+
+namespace Pattern {
+    fn parse_codes(cs: List<ℕ>) → Option<Pattern> { Spelling::pattern(Spelling::marks(cs)?, Spelling::Group::new, []) }
+
+    fn parse(s: String) → Option<Pattern> { parse_codes(Regex::codes(s)) }
+
+    // **The pattern with this spelling, which is checked where it is written.**
+    fn of(s: String, h: OrSay(parse(s).is_some(), (s, " isn't a pattern")) := by compute) → Pattern { parse(s).unwrap_or(Plain(Regex::NoMatch)) }
+
+    theorem a_word: of("\\bcat\\b").utf8().around() = Around { before: At(WordEdge), word: b"cat", after: At(WordEdge) } { Refl() }
+
+    theorem edges: (of("\\bcat\\b")).finds("a cat.") = true ∧ (of("\\bcat\\b")).finds("cats") = false ∧ (of("cat\\B")).finds("cats") = true { ⟨Refl(), Refl(), Refl()⟩ }
+
+    theorem ends: (of("^cat$")).finds("cat") = true ∧ (of("^cat$")).finds("a cat") = false ∧ (of("^$")).finds("") = true { ⟨Refl(), Refl(), Refl()⟩ }
+
+    theorem groups: (of("^(?:cat|dog)s?$")).finds("dogs") = true ∧ (of("^(cat|dog)s?$")).finds("cow") = false { ⟨Refl(), Refl()⟩ }
+
+    theorem counts: (of("^[0-9]{2,3}$")).finds("1") = false ∧ (of("^\\d{2,3}$")).finds("123") = true ∧ (of("^\\d{2,3}$")).finds("1234") = false ∧ (of("^\\d{2,}?$")).finds("1234") = true { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
+
+    theorem classes: (of("^[^a-c]$")).finds("b") = false ∧ (of("^[^a-c]$")).finds("λ") = true ∧ (of("^[]a-]+$")).finds("]-a") = true ∧ (of("^.$")).finds("λ") = true { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
+
+    theorem unfinished: parse("(a") = None ∧ parse("a)") = None ∧ parse("*a") = None ∧ parse("[a") = None ∧ parse("a{3,2}") = None ∧ parse("\\y") = None { ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩ }
+}
