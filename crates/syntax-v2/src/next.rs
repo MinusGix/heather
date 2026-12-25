@@ -1,8 +1,7 @@
-//! The next layout: rules that are agreed or proposed, and that change files of `lib/`.
+//! Where lines break, as docs/library/layout-design.md says.
 //!
-//! `heather fmt` doesn't follow them yet, since `lib/` has to be written again in the same
-//! change. Each can be tried alone: `cargo run --example next -- RULES OUT FILE…`.
-//! docs/library/layout-design.md shows them on real files.
+//! `heather fmt` follows all of these rules. Each can be tried alone:
+//! `cargo run --example next -- RULES OUT FILE…`.
 use super::*;
 use crate::fmt::{self, Layout};
 use crate::hash::{HashMap, HashSet};
@@ -10,7 +9,7 @@ use Kind::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rules {
-    /// What today's layout does wrongly: the lines of `⟨ … ⟩`, of a claim with a `let` before it, and of a
+    /// What the layout before these did wrongly: the lines of `⟨ … ⟩`, of a claim with a `let` before it, and of a
     /// list after a comment, `for i in (n: T)`, `λ n (h: P)`, and the `{` after a claim with a block.
     pub mends: bool,
     /// A comma after the last item if each has a line of its own, and none otherwise.

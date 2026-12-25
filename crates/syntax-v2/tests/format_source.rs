@@ -281,10 +281,9 @@ fn every_calculation_step_has_a_line() {
     }
 }
 
-/// The values in a text are written as they are elsewhere, and stay on one line.
-/// What `heather fmt` doesn't write yet. See docs/library/layout-design.md.
+/// Each rule of docs/library/layout-design.md.
 #[test]
-fn the_next_layout() {
+fn the_layout() {
     let all = |source: &str| {
         let once = format_by(source, &Rules::ALL).unwrap();
         assert_eq!(format_by(&once, &Rules::ALL).unwrap(), once);
@@ -459,7 +458,7 @@ fn sum() → ℕ {
 
 /// `..t` is the last thing in a list, so no comma comes after it.
 #[test]
-fn the_next_layout_of_what_is_left() {
+fn what_is_left_has_no_comma() {
     let source = "fn a(high: Bool, t: List<ℕ>) → List<ℕ> {\n    [\n        match high {\n            true => 1,\n            false => 2,\n        }, 3, ..t]\n}\n";
     let once = format_by(source, &Rules::ALL).unwrap();
     assert!(once.contains("..t\n") || once.contains("..t]"), "{once}");
@@ -492,6 +491,7 @@ fn library_round_trip() {
     }
 }
 
+/// The values in a text are written as they are elsewhere, and stay on one line.
 #[test]
 fn values_in_a_text() {
     let long = "a_long_name + another_long_name + ".repeat(5);
