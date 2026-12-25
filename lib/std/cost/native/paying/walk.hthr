@@ -118,9 +118,18 @@ namespace Native {
         }
     }
 
+    fn short(k: Known) → List<Balance> {
+        match k {
+            sum(p) => [at_most_sum(plus_sum(p, just(1)), just(2 ^ 64))],
+            _ => [],
+        }
+    }
+
     fn facts_after(known: Table<Known>, facts: List<Balance>, o: Op, { ts: Scope() }) → Places(ts, takes(o)) → List<Balance> {
         match o {
             known => λ xs => (known_at(known, xs.fst.n)).yes() ++ facts,
+            // No run asks for the size of a list that is too long for a word.
+            size(_) => λ xs => short(known_at(known, xs.fst.n)) ++ facts,
             _ => λ _ => facts,
         }
     }

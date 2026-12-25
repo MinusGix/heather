@@ -240,11 +240,23 @@ namespace Native {
         payers_of([0, 1, 2, 3, 4, 5, 6, 7], stops, k([]), λ payers => all_made(rules_for(stops, up_to(24), payers), λ rules => k(Cons(pay_rule(payers), rules))))
     }
 
-    // The last loop first. `found` are the rules of loop `n` and those after it.
-    fn all_rules<A>(p: Prices, f: Routine, c: Body(f), loops: ℕ, k: List<List<Rule>> → A) → List<List<Rule>> → A {
+    // The loops in the order in which they end: those inside of another before it, and otherwise as they are written. So
+    // it is known how far the loops before one have come, and what those in it need.
+    fn in_order(outs: Ways(), ts: Scope(), c: Code(outs, ts)) → ℕ → List<ℕ> {
+        match c {
+            jump(_, _, _, _, _) => λ _ => [],
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(outs, ts, _, a, _) with (yes, no) => λ n => yes(n) ++ no(n + loops_in(outs, ts, a)),
+            block(outs, ts, us, a, _) with (first, then) => λ n => first(n) ++ then(n + loops_in(Cons(us, outs), ts, a)),
+            repeat(_, _, _, _, _) with (body) => λ n => body(Succ(n)) ++ [n],
+            call(_, _, _, _, _) => λ _ => [],
+        }
+    }
+
+    fn all_rules<A>(p: Prices, f: Routine, c: Body(f), k: List<Pair<ℕ, List<Rule>>> → A, loops: List<ℕ>) → List<Pair<ℕ, List<Rule>>> → A {
         match loops {
-            0 => λ found => k(found),
-            n + 1 with (earlier) => λ found => rules_found(p, f, c, n, λ i => Option::unwrap_or(nth(found, i - Succ(n)), []), λ own => earlier(Cons(own, found))),
+            Nil => k,
+            Cons(n, _) with (later) => λ found => rules_found(p, f, c, n, rules_for_loop(found), λ own => later(Cons((n, own), found))),
         }
     }
 
@@ -368,10 +380,11 @@ namespace Native {
     }
 
     fn plan_for(p: Prices, f: Routine, c: Body(f)) → Option<Plan> {
-        let loops = loops_in(f.ways, Table::of_list(f.params), c);
-        all_rules(p, f, c, loops, λ rules => match bound_of(len(f.params), stops_of(loops, walk_from_start(p, f, c, λ n => Option::unwrap_or(nth(rules, n), []), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
+        let ts = Table::of_list(f.params);
+        let loops = loops_in(f.ways, ts, c);
+        all_rules(p, f, c, λ rules => match bound_of(len(f.params), stops_of(loops, walk_from_start(p, f, c, rules_for_loop(rules), λ _ => false, stop_at_end(f.params, loops, f.ways)))) {
             None => None,
             Some(b) => Some(Plan { rules: rules, bound: as_terms(b) }),
-        })([])
+        }, in_order(f.ways, ts, c)(0))([])
     }
 }

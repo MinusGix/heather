@@ -175,6 +175,14 @@ namespace Native {
         }
     }
 
+    theorem short_holds({ env: Open() }, k: Known, a: ℕ, h: k.means(env, a), less: a < 2 ^ 64): All_hold(env, short(k)) {
+        match k {
+            sum(p) => ⟨at_most_holds(worth_plus(h, worth_just(env, 1)), worth_just(env, 2 ^ 64), below_limit(a, _, less)), ()⟩,
+            test(_, _) => (),
+            nothing => (),
+        }
+    }
+
     theorem facts_after_hold({ env: Open() }, { ts: Scope() }, { e: Env(ts) }, { known: Table<Known> }, { facts: List<Balance> }, h: Knows(ts, env, known, e), all: All_hold(env, facts), o: Op): ∀ xs: Places(ts, takes(o)), Fine(o)(read(takes(o), e)(xs)) → All_hold(env, facts_after(known, facts, o)(xs)) {
         match o {
             known => λ xs fine => {
@@ -183,6 +191,7 @@ namespace Native {
                 rw(on) in means;
                 together_hold(env, _, _, when_yes(_, means), all)
             },
+            size(_) => λ xs fine => together_hold(env, _, _, short_holds(_, _, knows_look(h, xs.fst), fine), all),
             _ => λ _ _ => all,
         }
     }

@@ -1,3 +1,7 @@
+// How long one pass of bubble sort takes: at most `9 * n` operations for `n` words.
+//
+// The loop goes up to `n - 1`, and `n` isn't 0. The function asks for that, and the code has it as a fact
+// that the source proves (`known`). So it is known that `n - 1` is one less, and doesn't wrap around.
 import self::bubble_pass;
 import native::forms;
 import native::native;
@@ -7,6 +11,6 @@ import std::cost::native::time;
 import std::num;
 import std::word;
 
-fn bubble_pass::native → native::native::Native(bubble_pass::bubble_pass) { by read }
+fn bubble_pass::native → native::native::Native(bubble_pass) { by read }
 
 theorem bubble_pass_time: bubble_pass::native.time_le(Native::operations, λ xs n _ _ => 9 * n.toNat()) { bubble_pass::native.time_paid(Refl()) }

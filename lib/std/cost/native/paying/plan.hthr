@@ -29,12 +29,20 @@ import native::read;
 import native::native;
 
 namespace Native {
+    // The rules have the number of their loop.
     struct Plan {
-        rules: List<List<Rule>>,
+        rules: List<Pair<ℕ, List<Rule>>>,
         bound: List<Term>
     }
 
-    fn rules_of(plan: Plan, n: ℕ) → List<Rule> { Option::unwrap_or(nth(plan.rules, n), []) }
+    fn rules_for_loop(rules: List<Pair<ℕ, List<Rule>>>, n: ℕ) → List<Rule> {
+        match rules {
+            Nil => [],
+            Cons(x, _) with (rest) => if same(x.fst, n) { x.snd } else { rest },
+        }
+    }
+
+    fn rules_of(plan: Plan, n: ℕ) → List<Rule> { rules_for_loop(plan.rules, n) }
 
     // ## The bound as a rule
     // The first `m` numbers are the arguments, and then comes the answer, if it may be used.
