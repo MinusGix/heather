@@ -173,7 +173,7 @@ impl Reader<'_, '_, '_> {
         // What a pattern binds and nobody uses has no code.
         if later.value.is_none() && !self.is_used(later.body)? && self.runs(ty)? { return self.t.term(arg) }
         // A choice that is only matched on, right away, needs no tag.
-        if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
+        if self.runs(ty)? && !(self.kept(ty)?.is_some() && self.matched_next(later)?) && !self.known_later(arg, line)? {
             let before = if matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { Some(self.before(line)) } else { None };
             match (self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line), before) {
                 (Ok(held), _) => {
@@ -193,6 +193,24 @@ impl Reader<'_, '_, '_> {
         self.say_facts(line)?;
         let key = self.key(x)?;
         self.held(key)
+    }
+
+    /// Whether this is a field of a struct that nothing can hold and that is made on more than one way, such as the disk in
+    /// `(file or error, disk)`. What comes next asks which way it is, and then the field is known without a place for both ways.
+    /// And it may have the same thing in it as another field, such as the disk that a file takes with it. Worked out here, that
+    /// thing would be used twice.
+    fn known_later(&mut self, arg: &Src, line: &mut Line) -> Result<bool> {
+        let x = self.t.term(arg)?;
+        let (h, args) = self.t.el.a.head_args(x);
+        let N::Global(id, ls) = h else { return Ok(false) };
+        let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) else { return Ok(false) };
+        let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
+        if args.len() != params + 1 || !self.t.el.module.families[&of_struct].eta || of_struct == self.lanes { return Ok(false) }
+        let ty = self.t.put(N::Global(of_struct, ls))?;
+        let ty = self.t.apply(ty, &args[..params])?;
+        if !self.is_nowhere(ty)? { return Ok(false) }
+        let on = self.t.src(args[params]);
+        Ok(matches!(self.view(Exp { head: on, args: vec![] }, line)?, View::Run(_, Run::Cases(cases)) if cases.extra.is_empty()))
     }
 
     /// Whether the body of a function needs its argument when it runs. A match on the rest of a list doesn't: it asks for
@@ -509,7 +527,7 @@ impl Reader<'_, '_, '_> {
             };
             let missing = self.missing.len();
             let mut chosen = None;
-            for rule in rules {
+            for (i, rule) in rules.iter().cloned().enumerate() {
                 if known { break }
                 let asks = self.classes(&rule);
                 if !asks.is_empty() && self.in_vain.iter().any(|(k, all, other)| *other && *k == key && *all == asks) { continue }
@@ -520,6 +538,7 @@ impl Reader<'_, '_, '_> {
                 if let Some(found) = found {
                     let passed = self.missing.split_off(missing);
                     self.passed.extend(passed);
+                    if (self.is_for_a_routine(&rule) || self.fits_later(&rules[i + 1..], &args)?) && !self.has_place(&rule, &found, line)? { continue }
                     if !rule.sums() && !self.has_words(&rule, &found)? {
                         if !sums && in_words.is_none() { in_words = Some((rule, found)); }
                         continue
@@ -578,6 +597,8 @@ impl Reader<'_, '_, '_> {
             if have < given.len() || !self.same_types(&given, e)? { continue }
             let key = self.spelled(e)?;
             if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
+            // A routine takes a text by its place. Without one the function is opened, and that is code of its own for this text.
+            if self.lacks_place(id, e, line)? { break }
             Self::take(e, given.len());
             let args = Self::take(e, have - given.len());
             let f = self.t.put(N::Global(id, ls))?;
@@ -707,10 +728,14 @@ impl Reader<'_, '_, '_> {
         }
         if matches!(self.machine(item)?, Some(Ty::Word(_))) {
             if from == 0 {
-                match self.reading(on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line))? {
-                    View::Make { .. } => return Ok(None),
-                    View::Held(held) => xs = self.held(held.term)?,
-                    _ => {}
+                let before = self.before(line);
+                match self.reading(on, |me| me.view(Exp { head: on.clone(), args: vec![] }, line)) {
+                    Ok(View::Make { .. }) => return Ok(None),
+                    Ok(View::Held(held)) => xs = self.held(held.term)?,
+                    Ok(_) => {}
+                    // It has no place in the memory, but equations that say how long it is and what is in it.
+                    Err(e) if !e.resource && self.has_length(item, xs)? => self.take_back(before, line),
+                    Err(e) => return Err(e),
                 }
                 // A list that is written out is taken apart here, and not when the program runs.
                 if self.t.el.a.is_closed(xs) { return Ok(None) }
@@ -748,7 +773,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// Whether a word holds the length of this list, though no register holds the list.
-    fn has_length(&mut self, item: Local, xs: Local) -> Result<bool> {
+    pub(super) fn has_length(&mut self, item: Local, xs: Local) -> Result<bool> {
         let len = self.t.known("List::len")?;
         let args = [self.t.src(item), self.t.src(xs)];
         for rule in self.rules.get(&len).cloned().unwrap_or_default() {

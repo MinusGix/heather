@@ -7,13 +7,31 @@ import std::data::store::support::{ List::map };
 namespace Native {
     namespace Owning {
         namespace InHeap {
-            // 0: the routine stays as it is. 1: it gets the memory. 2: the step refuses it.
+            // Why the step has no code for a routine. 2 is for a type that doesn't fit, or a routine that touches a heap without a plan.
+            fn why_not(u: Uses, G: Plans, x: Part, takes: List<Bool>) → ℕ {
+                match routine(growing_code_of(u), G, x.f, takes, x.code) {
+                    ok(_) => 2,
+                    no(why) => match why {
+                        gone(_, _, _) => 3,
+                        only_lent(_, _) => 4,
+                        two_of_a_kind => 5,
+                        other_heap => 6,
+                        other_items(_) => 7,
+                        not_yet => 8,
+                    },
+                }
+            }
+
+            // 0: the routine stays as it is. 1: it gets the memory. From 2 on: the step refuses it.
             fn step_state(u: Uses, G: Plans, x: Part) → ℕ {
                 let plan := G(x.f.name);
                 if can_step(u, G, x, plan) {
                     if plan.is_some() { 1 } else { 0 }
                 } else {
-                    2
+                    match plan {
+                        None => 2,
+                        Some(takes) => why_not(u, G, x, takes),
+                    }
                 }
             }
 

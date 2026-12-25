@@ -1,0 +1,66 @@
+// The routines of a program that goes through folders: the paths that wait, and a path that is opened, printed or complained about.
+import std::core::result;
+import std::memory::vec::room;
+import std::memory::vec::text;
+import std::word;
+import std::world::disk;
+import std::world::each_file;
+import std::world::error;
+import std::world::folder;
+import std::world::in_bytes;
+import std::world::input;
+import std::world::linux;
+import std::world::output;
+import std::world::paged;
+import std::world::paths;
+import std::world::write;
+import self::files;
+import self::forms;
+import self::growing;
+import self::heap;
+import self::in_bytes;
+import self::native;
+import self::native::{ Native };
+import self::paged;
+import self::room_vec;
+import self::routines;
+import self::slots;
+import self::vec_text;
+
+fn Paths::size_at::native → Native(Paths::size_at) { by read }
+
+register native Paths::size_at::native;
+
+fn Paths::add_text::native → Native(Paths::add_text) { by read }
+
+register native Paths::add_text::native;
+
+fn Paths::add_folder::native → Native(Paths::add_folder) { by read }
+
+register native Paths::add_folder::native;
+
+fn Paths::add_entry::native → Native(Paths::add_entry) { by read }
+
+register native Paths::add_entry::native;
+
+fn Paths::add_row::native → Native(Paths::add_row) { by read }
+
+register native Paths::add_row::native;
+
+fn Paths::add_rows::native → Native(Paths::add_rows<Input<File<OpenedFolder>>>) { by read }
+
+register native Paths::add_rows::native;
+
+fn Paths::open::native → Native(Paths::open<Input<File<OpenedFolder>>, StandardDisk>) { by read }
+
+register native Paths::open::native;
+
+fn Paths::open_or_tell::native → Native(Paths::open_or_tell<Input<File<OpenedFolder>>, StandardDisk, InBytes<Errors>>) {
+    by read
+}
+
+register native Paths::open_or_tell::native;
+
+fn Paths::done::native → Native(Paths::done<InBytes<Errors>>) { by read }
+
+register native Paths::done::native;

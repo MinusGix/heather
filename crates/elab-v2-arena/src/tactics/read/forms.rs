@@ -482,6 +482,45 @@ impl Reader<'_, '_, '_> {
 
     // Use.
 
+    /// Whether this is an equation that puts the call of a routine in the place of a function, such as `out.write(t) = Output::fill(out, t)`.
+    pub(super) fn is_for_a_routine(&self, rule: &Rule) -> bool {
+        let Does::Same { f, .. } = rule.does else { return false };
+        matches!(self.t.el.a.head_args(f).0, N::Global(id, _) if self.natives.contains_key(&id))
+    }
+
+    /// Whether one of these rules is about such arguments, too.
+    pub(super) fn fits_later(&mut self, rules: &[Rc<Rule>], args: &[Src]) -> Result<bool> {
+        for rule in rules { if !rule.sums() && self.applies(rule, args)?.is_some() { return Ok(true) } }
+        Ok(false)
+    }
+
+    /// Whether the lists that a rule needs have a place in the memory. A part of a vector as a text has none, and there are rules
+    /// of its own for it.
+    pub(super) fn has_place(&mut self, rule: &Rule, found: &Found, line: &mut Line) -> Result<bool> {
+        for (i, binder) in rule.binders.iter().enumerate() {
+            let Some(src) = &found[i] else { continue };
+            // An equation can be about a text without a place, unless it leads to a routine.
+            let equation = matches!(rule.does, Does::Same { .. }) && !rule.binders.iter().any(|b| matches!(b.kind, Kind::Small { of } if of == i));
+            if equation && !self.is_for_a_routine(rule) { continue }
+            let env = self.filled(&found[..i]);
+            let ty = self.t.term(&Src { x: binder.ty, ..env })?;
+            if !matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { continue }
+            if equation {
+                let list = self.t.whnf(ty)?;
+                let (item, xs) = (self.t.el.a.head_args(list).1[0], self.t.term(src)?);
+                let xs = self.t.without_name(xs)?;
+                if !self.has_length(item, xs)? { continue }
+            }
+            let before = self.before(line);
+            match self.value(&Exp { head: src.clone(), args: vec![] }, ty, line) {
+                Ok(_) => {}
+                Err(e) if !e.resource => { self.take_back(before, line); return Ok(false) }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(true)
+    }
+
     /// Read what a rule needs, and give each of its parameters.
     fn fill(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<Filled> {
         let count = rule.binders.len();

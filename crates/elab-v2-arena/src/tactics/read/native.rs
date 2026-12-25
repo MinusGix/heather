@@ -60,6 +60,30 @@ impl Reader<'_, '_, '_> {
         self.t.copy(ty)
     }
 
+    /// Whether an argument of this call is a text that has a length and bytes, but no place in the memory, such as a part of a vector.
+    pub(super) fn lacks_place(&mut self, id: u32, e: &Exp, line: &mut Line) -> Result<bool> {
+        let mut ty = self.type_of(id)?;
+        for x in e.args.iter().rev() {
+            let N::Pi(a, b) = self.t.whnf(ty).map(|ty| self.t.el.a.get(ty))? else { break };
+            let y = self.t.term(x)?;
+            if matches!(self.machine(a)?, Some(Ty::Buffer(_))) {
+                let list = self.t.whnf(a)?;
+                let item = self.t.el.a.head_args(list).1[0];
+                let xs = self.t.without_name(y)?;
+                if self.has_length(item, xs)? {
+                    let before = self.before(line);
+                    match self.value(&Exp { head: x.clone(), args: vec![] }, a, line) {
+                        Ok(_) => {}
+                        Err(e) if !e.resource => { self.take_back(before, line); return Ok(true) }
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+            ty = self.t.sub(b, y)?;
+        }
+        Ok(false)
+    }
+
     /// Refuse a function that is only for proofs.
     pub(super) fn not_spec(&mut self, id: u32) -> Result<()> {
         if !self.t.el.module.registrations.spec.contains(&id) { return Ok(()) }

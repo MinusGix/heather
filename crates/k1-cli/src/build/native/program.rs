@@ -8,6 +8,8 @@ const PROGRAM: [&[&str]; 16] = [&["native", "arguments"], &["std", "world", "rea
 const MEMORY: &[&str] = &["native", "growing"];
 /// What it needs too, if its files come in whole lines: the disk, and how a search goes through a text.
 const LINES: [&[&str]; 2] = [&["std", "world", "line_disk"], &["native", "lines"]];
+/// The ones for a program that goes through folders.
+const PATHS: [&[&str]; 2] = [&["std", "world", "paths"], &["native", "paths"]];
 /// The bytes that an input or a file can hold at a time (`zero_input` in lib/native/lent.hthr).
 const PAGE: usize = 1 << 16;
 /// If they come in whole lines, a line has to fit (`zero_lines`).
@@ -199,7 +201,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
-    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().chain(vectors::MORE).filter(|_| blocks)).collect();
+    let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(["WholeLines", "LineDisk"].iter().any(|name| source.contains(name)).then_some(LINES).into_iter().flatten()).chain(source.contains("Paths").then_some(PATHS).into_iter().flatten()).chain(with_memory::MEMORY.into_iter().chain(vectors::MORE).filter(|_| blocks)).collect();
     let [file, proof] = once(workspace, exports, &format!("program {keep_proof}"), |choice| Questions::new(roots, exports, keep_proof, &modules, None, choice),
         |questions| anew(workspace, main, questions, blocks).map(|made| [made.file, made.proof.into()]))?;
     Ok(Program { file, proof: String::from_utf8(proof).map_err(|_| "what the cache has of this program isn't text")? })

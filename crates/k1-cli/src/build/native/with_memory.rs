@@ -120,7 +120,15 @@ fn steps(questions: &Questions, client: &Client<'_>, main: &Export<'_>, function
         // The last one is `main`, which has a name of its own here.
         let name = if k + 1 == olds.len() { main.name } else { short(&code.called[olds[k]].of).split('<').next().unwrap() };
         // The reader follows each block, so the second one is a mistake of ours.
-        return Err(refuse(&format!("`{name}` does something with a vector that the step for the memory doesn't take. That is a gap in Heather, and worth an issue")))
+        // `why_not` in lib/native/owning/asked.hthr.
+        let why = match states[k] {
+            3 => "it uses a vector, an output or a disk from before it was changed",
+            4 => "it changes a vector that it is only lent for reading",
+            5 => "it holds two outputs or two disks where the memory could run out, an old one and a new one",
+            8 => "it does this with a vector, or with what the program is lent, in a way that isn't built yet",
+            _ => "the step for the memory has no code for it",
+        };
+        return Err(refuse(&format!("`{name}` has a vector, and {why}. That is a gap in Heather, and worth an issue")))
     }
     // It imports vectors and has none. Then it is built like any other, without what was asked for here.
     if states.iter().all(|&state| state == 0) { code.called.truncate(before); return Ok(None) }
