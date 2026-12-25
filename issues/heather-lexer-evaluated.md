@@ -18,6 +18,8 @@ updated: 2026-12-25
 - [A test](../crates/k1-cli/tests/lexer.rs) compares the compiled lexer with the Rust one: all `.hthr` files, every character of Unicode, 1,000 random texts
 - [Twice as fast as the Rust one](../bench/lexer/README.md)
 
+What comes next is the parser: [a plan](../docs/library/parser-in-heather-plan.md).
+
 What is still missing:
 
 - `lex` answers `None` where more than 64 values and braces are open in one line. No theorem says that this is the only reason
