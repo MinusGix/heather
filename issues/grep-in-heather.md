@@ -42,9 +42,10 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 
 ## Step 1, the program around the search
 
-*From "files, terminal and clock", 2026-12-24.* **The source is there, with its theorem:** [examples/world/hgrep.hthr](../examples/world/hgrep.hthr), `hgrep WORD FILE`. `hgrep_promises` says what the statuses 0, 1 and 2 mean, for a run on Linux.
+*From "files, terminal and clock", 2026-12-25.* **The source is there, with its theorem:** [examples/world/hgrep.hthr](../examples/world/hgrep.hthr), `hgrep WORD FILE`. `hgrep_promises` says what the statuses 0, 1 and 2 mean, for a run on Linux.
 
-- **The search is a value,** `Search(Fits)`, with the proof that it finds the lines that fit. `Search::word(word)` is the plain one, which tries every place. *For the session of the x86 instructions:* a faster one is one more function that gives a `Search(Has(word))`. A pattern `r` is a `Search(Within(r))`, and `grep_iff` of the sketch has its proof already.
+- **The search is a value,** [`LineSearch`](../lib/std/text/search.hthr), with the equation of [text-search-design.md](../docs/library/text-search-design.md): the lines of a text that fit are the next one that it finds, and those of the rest. It gets many lines at a time, so a fast one can jump. `LineSearch::word(word)` is the plain one, which tries every place.
+- **The search with a table fits,** without a change to the program or its promise: [`SearchTable::search`](../lib/std/text/regex/line_search.hthr) makes a `LineSearch` of `find_line`, by `next_line`. `find_word` can come the same way, once it says where the line of the word begins and ends.
 - **0, 1 or 2:** `main` says which, and a program says which status an error has (`failed` in `Program`).
 
 **To compile it,** it needs things to read from and write to that code can have, and a proof for each that it is what the plain one is:
@@ -53,11 +54,11 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 | --- | --- | --- | --- |
 | **output** | `Buffered` | `Paged`, a page and a count | `Paged::same` is proved |
 | **file** | `Folder` | `StandardDisk` | compiles, one file at a time |
-| **lines** | `Lines`, which joins the end of one piece with the beginning of the next | a page for the line. Bytes go into it until the newline | to do, with a theorem as `Paged::same` |
+| **lines** | `Blocks`, which joins the end of one piece with the beginning of the next | one page: what is left of a line moves to its beginning, and the next piece is read behind it | to do, with a theorem as `Paged::same` |
 | **status for an error** | `failed: 2` | 1 for every program (`Errors::status` in `lib/std/world/tell.hthr`) | to do |
 
-- **A line that doesn't fit into its page is an error,** `line too long`, with status 2. The theorem says so already: 0 and 1 mean that every line was looked at.
-- **It needs three pages,** for the file, the line and the output, and a program has one today (`Native::Room`). They could be blocks of the class `Memory` instead, once a program can lend that.
+- **A line that doesn't fit into the page is an error,** `line too long`, with status 2. The theorem says so already: 0 and 1 mean that every line was looked at.
+- **It needs two pages,** for the blocks and the output, and a program has one today (`Native::Room`). They could be blocks of the class `Memory` instead, once a program can lend that.
 
 ## Done when
 

@@ -7,7 +7,7 @@ created: 2026-12-24
 updated: 2026-12-24
 ---
 
-Both in `recognize_sound` in [parse.hthr](../examples/compiler-sketch/parse.hthr), where the goal is `∃ x: T, before = [x, ..after] ∧ pick(x) = Some(a)`, and `Cursor::next_rest(here): c.next.rest = more`:
+Both in `recognize_sound` in [primitives.hthr](../lib/std/parse/primitives.hthr), where the goal is `∃ x: T, before = [x, ..after] ∧ pick(x) = Some(a)`, and `Cursor::next_rest(here): c.next.rest = more`:
 
 ```heather
 Some(_) => ⟨x, { rw(Cursor::next_rest(here)); Refl() }, picked⟩      // checks

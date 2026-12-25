@@ -1,10 +1,10 @@
 ---
 title: A comparison that waits for a `_` is never made, so only the kernel refuses a wrong proof
-status: open
+status: closed
 labels: [elaborator, diagnostics]
 area: language
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 The elaborator takes `on(7, 0) == 0` as a proof of `on(5, m) == 0`:
@@ -63,3 +63,21 @@ theorem refused(on: Two → Nat, Q: Nat → Sort, first: (s: Two → Nat) → ((
 ## Where it came from
 
 `goes_since` in `lib/native/owning/proofs/things_go_on.hthr` has five arms that call `first_since`. In the one for `repeat` the step has to be written out, because of the second case. With `_` there, only the kernel noticed, because of the first. See also [the place of an error from the kernel](default-kernel-failure-reported-at-declaration.md).
+
+## Done
+
+- **The first case** is refused at `is`, as its neighbour is:
+
+  ```
+  error: type mismatch
+      first(_, |is| fives(_, is))
+                             ^^
+  expected: on(5, ?1) == 0
+     found: on(7, 0) == 0
+  ```
+
+  It was the elaborator that refused it, and not the kernel. The comparison that waited was made once `?s` was known, but nobody knew by then what it was about, so the error came without a place at the start of the declaration. A comparison that waits now keeps its expression and both types.
+- **There was one place where a comparison was left to the kernel** and nobody was told: between the parts of a proof, when the last `_` in it gets filled. That is on purpose, since the kernel makes it anyway. It is noted down now, so that a refusal leads to a second reading that compares everything.
+- **The second case** checks since a call is read again from the goal (b64cb87f4).
+
+The test is `a_type_that_had_to_wait_is_reported_where_it_is_used` in `crates/k1-cli/tests/diagnostics.rs`.

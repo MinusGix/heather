@@ -160,13 +160,13 @@ namespace Native {
                 some: 1 <= BitVec::toNat(m.pages),
                 few: BitVec::toNat(m.pages) <= pow(2, 32),
                 main: List<Text> → World → Vals(back_types(true, m.ks)),
-                ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → len(stack) < pow(2, 64) → (m.args == true → arguments(from, stack) == texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o)))
+                ran: (texts: List<Text>) → (o: World) → (from: u64) → (stack: List<u8>) → len(stack) < pow(2, 64) → (m.args == true → Arguments::words(from, stack) == texts) → Returns(program_of(olds))(main_is(m.main, m.args, m.ks), args_given(m.args, m.ks, from, stack, o), Inl(main(texts, o)))
             }
 
             // What the new program returns for this stack.
             fn New_returns(m: Main_there, G: Plans(), olds: List<Part>, k: Nat, x: Vals(back_types(true, m.ks)), o: World, from: u64, stack: List<u8>, r: Vals(back_types(true, m.ks))) → Sort { Pair<Returns(program_of(memory_parts(m, G, olds)))(start_is(m.name, m.args, m.ks), (replicate(Succ(k), 0), args_given(m.args, m.ks, from, stack, o)), Inl(r)), Ends_so(m, Inl(x), r, Room_short(m, olds, args_given(m.args, m.ks, from, stack, o)))> }
 
-            theorem runs_with_zeros({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, h: Old_main(m, G, olds, k), texts: List<Text>, o: World, from: u64, stack: List<u8>, low: len(stack) < pow(2, 64), has_: m.args == true → arguments(from, stack) == texts): Exists<Vals(back_types(true, m.ks))>(New_returns(m, G, olds, k, h.main(texts, o), o, from, stack)) { runs_in_memory(m, G, olds, h.passes, replicate(Succ(k), 0), (len_replicate(Succ(k), (0: u64))).trans(h.room), h.some, h.few, args_given(m.args, m.ks, from, stack, o), Inl(h.main(texts, o)), h.ran(texts, o, from, stack, low, has_)) }
+            theorem runs_with_zeros({ m: Main_there }, { G: Plans() }, { olds: List<Part> }, { k: Nat }, h: Old_main(m, G, olds, k), texts: List<Text>, o: World, from: u64, stack: List<u8>, low: len(stack) < pow(2, 64), has_: m.args == true → Arguments::words(from, stack) == texts): Exists<Vals(back_types(true, m.ks))>(New_returns(m, G, olds, k, h.main(texts, o), o, from, stack)) { runs_in_memory(m, G, olds, h.passes, replicate(Succ(k), 0), (len_replicate(Succ(k), (0: u64))).trans(h.room), h.some, h.few, args_given(m.args, m.ks, from, stack, o), Inl(h.main(texts, o)), h.ran(texts, o, from, stack, low, has_)) }
 
             // **Whatever Linux puts into memory, the program returns what `main` does, or it ends early.** With `args`, whether it runs out may
             // depend on more of the stack than the texts, as far as anybody has proved. So this says only that there is such a result.

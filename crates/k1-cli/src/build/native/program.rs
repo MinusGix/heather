@@ -54,9 +54,9 @@ fn class_of(param: &str) -> Option<&str> {
 fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, ty)| matches!(ty.split_once('<'), Some(("List", "Text>" | "List<u8>>")))) }
 
 /// How `main` is called, and what comes back. `args` is the place of the arguments among its parameters.
-/// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` is lent
-/// for that. So more can be lent than the first `own` things, which `main` takes itself.
-/// If it is `quiet`, it says no status, and the program that needs one says 0.
+/// If it `fails`, it returns a `Result`. This is what `errors` makes a status of it with, and `errors` and the name
+/// of the program are there for that. So more can be lent than the first `own` things, which `main` takes itself.
+/// If it is `quiet`, it says no status, and a program that needs one says 0.
 pub(super) struct Shape { pub args: Option<usize>, pub lent: Vec<Lent>, own: usize, status: bool, quiet: bool, fails: Option<&'static str> }
 
 impl Shape {
@@ -64,15 +64,18 @@ impl Shape {
     fn page(&self) -> usize { if self.lent.iter().any(|k| k.has_page()) { PAGE } else { 0 } }
     /// The same as Heather writes it.
     pub(super) fn room(&self) -> String {
-        match (self.page(), self.args.is_some()) { (0, false) => "Native::Room::none".into(), (count, args) => format!("Native::Room::mk(Native::Width::w8, {count}, {args})") }
+        match (self.page(), self.asks_words()) { (0, false) => "Native::Room::none".into(), (count, words) => format!("Native::Room::mk(Native::Width::w8, {count}, {words})") }
     }
+    /// Whether it needs something that it was started with: its arguments, or its name for an `Err`.
+    fn asks_words(&self) -> bool { self.args.is_some() || self.fails.is_some() }
     /// Whether Linux starts a function of its own, and not `main`.
-    fn is_wrapped(&self) -> bool { self.quiet || self.own < self.lent.len() || self.page() > 0 || self.args.is_some() || self.fails.is_some() || self.lent.contains(&Lent::Memory) }
+    fn is_wrapped(&self) -> bool { self.quiet || self.own < self.lent.len() || self.page() > 0 || self.asks_words() || self.lent.contains(&Lent::Memory) }
     /// What `started` gets in front of all that `main` is lent.
-    fn first(&self, page: &str, args: &str) -> String {
-        let page = if self.page() > 0 { format!("{page}, ") } else { String::new() };
-        if self.args.is_some() { page + args + ", " } else { page }
+    fn first(&self, page: &str, name: &str, args: &str) -> String {
+        [(self.page() > 0, page), (self.fails.is_some(), name), (self.args.is_some(), args)].into_iter().filter(|x| x.0).map(|x| format!("{}, ", x.1)).collect()
     }
+    /// The same if `words` are all that it was started with.
+    fn first_of(&self, page: &str, words: &str) -> String { self.first(page, &format!("Arguments::first({words})"), &format!("Arguments::rest({words})")) }
 
     /// What Linux starts. That is `main` itself, if nothing needs a page, it has no memory, takes no arguments and it
     /// can't fail. Else the input or the disk gets the page first, which is zeros, as all memory of a program at its start.
@@ -100,16 +103,16 @@ impl Shape {
             _ => k.names().1.to_owned(),
         }));
         // A call that changes nothing has to be given a name.
-        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(answer)") } else if self.quiet && self.own == 0 { format!("let _ := {call};\n        let status: u8 := 0") } else if self.quiet { format!("{call};\n        let status: u8 := 0") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let call = if let Some(status) = self.fails { format!("let answer := {call};\n        let status := errors.{status}(name, answer)") } else if self.quiet && self.own == 0 { format!("let _ := {call};\n        let status: u8 := 0") } else if self.quiet { format!("{call};\n        let status: u8 := 0") } else if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
         let back = nested(back, "(", ")", "()");
         let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
         let names: String = self.lent.iter().map(|k| if *k == Lent::Memory { "memory, none" } else { k.names().1 }).collect::<Vec<_>>().join(", ");
         let started = format!("    // `main` with all that it gets.
-    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "args: List<List<u8>>")));
-        if self.args.is_none() { return (started, "started".into()) }
-        (format!("{started}    // The arguments are on the stack, which begins at `from`.
+    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}\n\n", list(self.first("page: List<u8>", "name: List<u8>", "args: List<List<u8>>")));
+        if !self.asks_words() { return (started, "started".into()) }
+        (format!("{started}    // The name and the arguments are on the stack, which begins at `from`.
     fn start({}) → {result} {{ started({}{names}) }}\n\n",
-            list(self.first("page: List<u8>", "from: u64, stack: List<u8>")), self.first("page", "arguments(from, stack)")).replace(", )", ")"), "start".into())
+            list(format!("{}from: u64, stack: List<u8>, ", if self.page() > 0 { "page: List<u8>, " } else { "" })), self.first("page", "Arguments::name(from, stack)", "arguments(from, stack)")).replace(", )", ")"), "start".into())
     }
 }
 
@@ -124,20 +127,6 @@ impl Shape {
             format!("({at}{}, ", if matches!(lent, None | Some(Lent::Memory)) { "" } else { ".thing" })
         }).collect();
         format!("{back}(){}", ")".repeat(count))
-    }
-
-    /// What a program with memory from Linux says of the `main` of its source, for the things of the world `o`: what `main` returns, and
-    /// why its code returns that. `runs` is `Native::runs` for it.
-    pub(super) fn old_main(&self, runs: &str) -> (String, String) {
-        let list = |first: &str, small: &str| [first.to_owned()].into_iter().filter(|x| !x.is_empty()).chain(self.lent.iter().map(|k| k.passed(small))).collect::<Vec<_>>().join(", ");
-        let returned = |first: &str| format!("{{
-            let after := started({});
-            {}
-        }}", list(first, ""), self.back());
-        if self.page() == 0 { return (returned(""), format!("λ o => {runs}({})", list("", ", ((), ())"))) }
-        let (main, page) = (returned("page"), PAGE - 1);
-        let ran = format!("λ o => Native::Owning::InHeap::ran_with_page(program, there.main, there.ks, {page}, Refl(), Native::lent_from(o, there.ks), λ page => {main}, λ page small => {runs}({}))", list("page, (small, ())", ", ((), ())"));
-        (returned(&format!("Native::Owning::InHeap::first_page({page})")), ran)
     }
 }
 
@@ -164,8 +153,8 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
     let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
     let blocks = with_memory::has_blocks(roots, main);
     let modules: Vec<_> = PROGRAM.into_iter().chain(source.contains("Growing").then_some(MEMORY)).chain(with_memory::MEMORY.into_iter().filter(|_| blocks)).collect();
-    let questions = |chosen: &[routines::Chosen]| Questions::new(roots, exports, keep_proof, &modules, None, chosen);
-    routines::choosing(questions, |questions| questions.ask(workspace, |client| {
+    let questions = |choice: &Choice| Questions::new(roots, exports, keep_proof, &modules, None, choice);
+    routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
         let (mut function, shape) = questions.main(client, main, &questions.modules[0], &mut code, blocks)?;
@@ -239,61 +228,65 @@ impl Questions {
         let shape = Shape { args, lent, own, status: status || blocks, quiet: blocks && !status, fails };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n")))
-            .map_err(|e| { let why = self.unread(module, said(e)); refuse(&if blocks && shape.args.is_some() { format!("{}.\nWithout it: {why}", with_memory::NO_ARGS) } else { why }) })?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&self.unread(module, said(e))))?;
         let last = trial.len() - 1;
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
-        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default() };
+        let main = Compiled { name: "main", before, after: String::new(), path, signature, params: vec![], ways: vec![], number, remarks: vec![], calls, guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
     }
 }
 
-/// The module that says what the file is.
-fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
+/// What `main` in Heather says of a program, `whole`, and why its routine does that: a function of this `name` and a theorem.
+pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &str, does: &str) -> String {
     let given: Vec<_> = shape.lent.iter().map(|k| k.passed("")).collect();
     let back = shape.back();
     let wrapped = shape.is_wrapped();
-    let call = |page: &str, args: &str| {
-        if wrapped { return format!("started({}{})", shape.first(page, args), given.join(", ")).replace(", )", ")") }
+    let call = |page: &str, words: &str| {
+        if wrapped { return format!("started({}{})", shape.first_of(page, words), given.join(", ")).replace(", )", ")") }
         if given.is_empty() { main.path.clone() } else { format!("{}({})", main.path, given.join(", ")) }
     };
     let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
     let mut passed = vec![];
     if shape.page() > 0 { passed.push("m.xs, (Native::page_small(m.xs, m.long), ())".to_owned()) }
-    if shape.args.is_some() { passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned()) }
+    if shape.asks_words() { passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned()) }
     passed.extend(shape.lent.iter().map(|k| k.passed(", ((), ())")));
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
-    // What the routine gives, if `main` gets this page and these arguments.
-    let gives = |page: &str, args: &str| format!("Native::Returns(program)(whole.routine, Native::main_given(whole.room, whole.lent, m, o), Inl({{
+    // What the routine gives, if `main` gets this page and was started with these words.
+    let gives = |page: &str, words: &str| format!("Native::Returns(program)({whole}.routine, Native::main_given({whole}.room, {whole}.lent, m, o), Inl({{
             let after := {};
             {back}
-        }}))", call(page, args));
+        }}))", call(page, words));
     let zeros = "Native::zero_page";
     // The page is zeros at first.
     let mut returns = runs;
-    if shape.page() > 0 { returns = format!("Native::along(λ(page: List<u8>) => {}, m.zeros, {returns})", gives("page", "arguments(m.from, m.stack)")) }
-    // And what is on the stack are the arguments.
-    if shape.args.is_some() { returns = format!("Native::along(λ(args: List<List<u8>>) => {}, m.has, {returns})", gives(zeros, "args")) }
-    let (returns, call) = (format!("λ o {} {} => {returns}", if shape.args.is_some() { "args" } else { "_" }, if wrapped { "m" } else { "_" }), call(zeros, "args"));
-    let args = if shape.args.is_some() { "args" } else { "_" };
+    if shape.page() > 0 { returns = format!("Native::along(λ(page: List<u8>) => {}, m.zeros, {returns})", gives("page", "Arguments::words(m.from, m.stack)")) }
+    // And what is on the stack are the words.
+    if shape.asks_words() { returns = format!("Native::along(λ(words: List<List<u8>>) => {}, m.has, {returns})", gives(zeros, "words")) }
+    let words = if shape.asks_words() { "words" } else { "_" };
+    let (returns, call) = (format!("λ o {words} {} => {returns}", if wrapped { "m" } else { "_" }), call(zeros, "words"));
+    format!("
+    // The status that `main` returns, and how the things of the program are then. `words` are its name and its arguments.
+    fn {name} → {whole}.Main {{
+        λ {words} o => {{
+            let after := {call};
+            {back}
+        }}
+    }}
+
+    theorem {does}: {whole}.Does({name}) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, {returns}) }}
+")
+}
+
+/// The module that says what the file is.
+fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, file: &[u8]) -> String {
     let (each, made) = made(code, true);
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
 {head}
 namespace Proof {{
 {definitions}    fn program → Native::Program() {{ Native::program_of(whole.parts) }}
-{}
-    // The status that `main` returns, and how the things of the program are then.
-    fn main → whole.Main {{
-        λ {args} o => {{
-            let after := {call};
-            {back}
-        }}
-    }}
-
-    theorem does: whole.Does(main) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, {returns}) }}
-
+{}{}
     // The compiler makes this code.
 {each}    // `whole.code` is `all.compiled`. Said by itself, nothing begins to work out what the tests give.
     theorem tested(ok: whole.code.ok = true): all.compiled.ok = true {{ ok }}
@@ -308,5 +301,5 @@ namespace Proof {{
     // Whoever starts the file gets what `main` says.
     theorem made: whole.Made(main, file) {{ whole.made(right, main, does, file, passes) }}
 }}
-", links(code), literal(file))
+", links(code), said_of(main, shape, "whole", "main", "does"), literal(file))
 }

@@ -124,7 +124,10 @@ impl Elab<'_, '_> {
         if !self.unfilled.is_empty() {
             for group in self.groups()? { stuck |= !matches!(self.fill(&group, false)?, Found::One); }
         }
-        if self.a.open_count() != 0 { self.a.match_waiting(self.module)?; }
+        if self.a.open_count() != 0 && let Err(e) = self.a.match_waiting(self.module) {
+            let about = self.a.failed.take().filter(|_| e.message == "type mismatch" && self.module.tells_all());
+            return Err(match about { Some(about) => self.mismatch_at(e, &about), None => e })
+        }
         if stuck {
             for group in self.groups()? {
                 match self.fill(&group, false)? {
@@ -296,6 +299,9 @@ impl Elab<'_, '_> {
         *self.ctx = x.ctx.clone();
         let known = if !x.tactic.as_deref().is_some_and(tactics::reads_scope) && self.is_statement(x)? { self.known_names(x)? } else { vec![] };
         let goal = self.a.zonk(x.ty)?;
+        // What an instance says is there to be read. To compare it as it is
+        // would unfold the instance, which can have a whole loop in it.
+        let goal = self.a.stated(self.module, goal, 0)?;
         let mut fits = false;
         // The same relation first. Another name for it is only looked through
         // when the statement is known in full.

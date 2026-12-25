@@ -84,6 +84,9 @@ The three columns are about the same, and the limit in `library.rs` is down agai
   faster, but it still grows, since the statement alone is opened in the same way (eight factors: more than 13 million). Only the change in the kernel ends the growth.
   Cheaper normal forms ([[ring-certificate-kernel-cost]]) don't help here: the same 522 proofs of the group `std` are unfinished with and without them.
 - 2026-12-24: The heap in `lib/std/memory/heap` has 134 more. There the reason is another one: [[small-kernel-opens-numbers-under-succ]].
+- 2026-12-24: The same happens to types. `rigid_inner` works out both sides before it looks whether they are written the same, and the type of `UfImage(u)` or `CCEffect(s, t, …)` is a large structure. Arguments and the ends of
+  equations have the shortcut already (`same_argument`). It matters more since a block is `(λ x: T. λ _: Unit. x)(value)(lets)`: the value is compared with `T`, and then `T` with what is expected. `cc_rounds_effect`, `union_keeps`
+  and `safe_call_bind` take twice the steps for that, and don't finish in 5 million any more.
 - 2026-12-24: Kruskal's algorithm on the graphs of `lib/std/graph` has 19, and 5 about the old one are gone, so the limit is 1122. 5 of the 19 compute the example with four towns. With 100 million steps 9 of the other 14 finish.
   These don't: `spanning_forest_spans`, `total_forest`, `spanning_forest_least` and `spanning_forest_size` in [kruskal.hthr](../lib/std/graph/kruskal.hthr), and `ways_right` in [ways.hthr](../lib/std/graph/ways.hthr). They use
   theorems about `f.graph(nodes)` for `g.spanning_forest()`, which unfolds to it, and a graph is a structure of sets of pairs. The theorem about lists that they rest on, `Link::take_least`, finishes. Two things helped:

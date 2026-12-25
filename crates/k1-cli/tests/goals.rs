@@ -9,6 +9,12 @@ fn proofs_name_and_change_their_goals() {
     assert!(ok, "{text}");
 }
 
+#[test]
+fn rw_goes_along_iff() {
+    let (ok, text) = check("iff", &[include_str!("iff.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
 /// An induction, as a theorem.
 macro_rules! BY_STEPS { () => { "theorem by_steps({ n: Nat }, { Q: Nat → Sort }, zero: Q(0), next: ∀ m: Nat, Q(m) → Q(Succ(m))): Q(n) { match n { Zero => zero, Succ(m) with (ih) => next(m, ih) } }\n" } }
 
@@ -86,11 +92,20 @@ const REFUSED: &[(&str, &[&str])] = &[
     // `rw` has to find what it changes, and a reason for `≈`.
     ("theorem t(a, b, c: Nat, h: a = b, p: b < c): b < c { rw(h); p }", &["rw found no `a` in the goal\n", "\n  b < c\n"]),
     ("theorem t(a, b, c: Nat, h: a = b, p: b < c): b < c { rw(h) in p; p }", &["rw found no `a` in this hypothesis\n", "\n  b < c\n"]),
-    ("theorem t(a, b, c: Nat, h: a < b, p: b < c): b < c { rw(h); p }", &["rw takes proofs of `=` and `≈`, and this proves `a < b`"]),
+    ("theorem t(a, b, c: Nat, h: a < b, p: b < c): b < c { rw(h); p }", &["rw takes proofs of `=`, `≈` and `↔`, and this proves `a < b`"]),
     ("theorem t<K: Order>(f: K → K, a, b, c: K, h: a ≈ b, p: f(b) <= c): f(a) <= c { rw(h); p }",
         &["rw can't change `a` to `b` in `f(a)`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`"]),
     ("theorem t<A: Setoid, B: Setoid>(f: A → B → A, a, b: A, c: B, h: a ≈ b): f(a, c) ≈ f(b, c) { rw(h); A.refl(_) }",
         &["rw can't change `a` to `b` in `f(a, c)`: no theorem says that this respects `≈`."]),
+    // Along `↔`, a statement that nothing says enough about, and a rule for `++` where none is.
+    ("theorem t(P, Q: Sort, R: Sort → Sort, h: P ↔ Q, r: R(Q)): R(P) { rw(h); r }",
+        &["rw can't change `P` to `Q` in `R(P)`: no theorem says that this respects `≈`."]),
+    ("theorem t<K: Order>(f: K → Nat, a, b, c: K, h: a ≈ b, p: b <= c ∧ f(b) = 0): a <= c ∧ f(a) = 0 { rw(h); p }",
+        &["rw can't change `a` to `b` in `f(a) == 0`: no theorem says that this respects `≈`."]),
+    ("import std::data::list::mem;\ntheorem t<A>(ys: List<A>, P: Sort, x: A, h: x ∈ ys ∧ P): x ∈ ys ∧ P { rw(Mem::append); h }",
+        &["rw found no `_ ∈ _ ++ _` in the goal\n", "\n  x ∈ ys ∧ P\n"]),
+    ("import std::data::list::mem;\ntheorem t<A>(ys: List<A>, P: A → Sort, h: ∀ x ∈ ys, P(x)): ∀ x ∈ ys, P(x) { rw(Mem::append); h }",
+        &["rw found no `_ ∈ _ ++ _` in the goal\n", "\n  ∀ x ∈ ys, P(x)\n"]),
     ("register rw Order::le_of_lt;", &["`Order::le_of_lt` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values"]),
     ("register rw Order::le_congruent;", &["unknown register target"]),
     ("theorem t(a, b: Nat, h: a = b, p: b < 3): a < 4 { let q := { rw(h); p }; by omega }", &["`rw` works on a goal, and nothing here says what to prove"]),

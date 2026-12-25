@@ -4,7 +4,7 @@
 //
 //     new_part_of     what a routine becomes: it gets the memory, if it needs one
 //     On_linux        what is tested of a program, one line for each routine
-//     does_on_linux   then the new program does what `main` says, or Linux refused, and it says `out of memory`
+//     keeps_on_linux  then the new program does what `main` says, or Linux refused, and it says `out of memory`
 //
 // `program_in_memory` is the same for a room of a fixed size.
 // docs/native/push-to-memory.md
@@ -12,6 +12,7 @@ import std::world::tell;
 import self::start_on_linux;
 import self::program_in_memory;
 import native::whole;
+import native::promised;
 
 namespace Native {
     namespace Owning {
@@ -193,68 +194,28 @@ namespace Native {
             { start_on_right(program_of(olds), parts, G, step_on_linux(t), m.main, m.name, m.front, m.ks, m.at_, has_start(t), t.plan, bare_front(m.room), linux, before, lent, x, ran) }
 
             // # The program that Linux starts
-            // `code` is what the compiler made of its routines.
+            // The program of the source, as if there were always memory. And the one that Linux starts: `code` is what the compiler made of
+            // its routines.
+            fn Main_on::old(m: Main_on, olds: List<Part>, code: Compiled) → Standalone { Standalone { parts: olds, code: code, name: m.main, room: m.room, lent: m.ks, status: true } }
+
             fn Main_on::program(m: Main_on, parts: List<Part>, code: Compiled) → Standalone { Standalone { parts: parts, code: code, name: m.name, room: m.room, lent: with_memory(m.ks), status: true } }
 
             // What Linux will answer to requests for memory.
             fn memory_of(o: World) → std::world::thing::Thing { o.thing(Lent::about(Lent::memory)) }
 
-            // What is in front if there are no arguments: the page, and at the start it is zeros.
-            fn front_zeros(r: Room) → Vals(front_of(r)) {
-                match r {
-                    Room::mk(w, count, args) => match count {
-                        Zero => match args {
-                            true => (0, (Nil, ())),
-                            false => ()
+            // `runs_on_linux` for all that a program can find when it starts. For each kind of room both sides are written the same.
+            theorem in_room(p, q: Program(), main, name: ℕ, ks: List<Lent>, at_: ℕ, r: Room, go: ∀ linux: std::world::thing::Thing, ∀ before: Vals(front_of(r)), ∀ lent: Vals(lent_types(ks)), ∀ x: Left([back_types(true, ks)]), Returns(p)(main_behind(main, front_of(r), ks), mine(front_of(r), ks, before, lent), x) → ∃ y: Back_on(ks), Returns(q)(start_on(name, front_of(r), ks), given_on(front_of(r), ks, linux, before, lent), Inl(y)) ∧ Ends_on(ks, at_, linux, x, y), { words: List<Text> }, m: Filled(r, words), o: World, x: Left([back_types(true, ks)]), ran: Returns(p)(main_routine(main, r, ks, true), main_given(r, ks, m, o), x)):
+                ∃ y: Back_on(ks), Returns(q)(main_routine(name, r, with_memory(ks), true), main_given(r, with_memory(ks), m, o), Inl(y)) ∧ Ends_on(ks, at_, memory_of(o), x, y)
+            {
+                match r generalizing (go, m, ran) {
+                    Room::mk(_, count, args) => match count generalizing (go, m, ran) {
+                        Zero => match args generalizing (go, m, ran) {
+                            false => go(memory_of(o), (), lent_from(o, ks), x, ran),
+                            true => go(memory_of(o), (m.from, (m.stack, ())), lent_from(o, ks), x, ran),
                         },
-                        Succ(n) => match args {
-                            true => (replicate(Succ(n), 0), (0, (Nil, ()))),
-                            false => (replicate(Succ(n), 0), ())
-                        },
-                    }
-                }
-            }
-
-            // The page of a program that has one, and that it fits in memory.
-            fn first_page(count: ℕ) → List<u8> { (front_zeros(Room::mk(Width::w8, Succ(count), false))).fst }
-
-            theorem first_page_small(count: ℕ, few: leb(Succ(Succ(count)), pow(2, 64)) = true): len(first_page(count)) < pow(2, 64) {
-                have long: len(first_page(count)) = Succ(count) := len_replicate(Succ(count), (0: u8));
-                eq_subst_l(λ(n: ℕ) => n < pow(2, 64), long.symm, le_of_leb(_, _, few))
-            }
-
-            // What `main` returns for any page, it returns for the first one. Said for any `count`, nobody goes through its zeros.
-            theorem ran_with_page(p: Program(), name: ℕ, ks: List<Lent>, count: ℕ, few: leb(Succ(Succ(count)), pow(2, 64)) = true, lent: Vals(lent_types(ks)), x: List<u8> → Vals(back_types(true, ks)), go: ∀ page: List<u8>, len(page) < pow(2, 64) → Returns(p)(Native::Routine::mk(name, Cons(Ty::buffer(Width::w8), lent_types(ks)), [back_types(true, ks)]), (page, lent), Inl(x(page)))): {
-                let room := Room::mk(Width::w8, Succ(count), false);
-                Returns(p)(main_behind(name, front_of(room), ks), mine(front_of(room), ks, front_zeros(room), lent), Inl(x(first_page(count))))
-            } { go(first_page(count), first_page_small(count, few)) }
-
-            // What the old `main` does with the things of the program. It takes no arguments of the command line.
-            struct Says(m: Main_on, olds: List<Part>) {
-                no_args: m.room.args = false,
-                main: World → Vals(back_types(true, m.ks)),
-                ran: ∀ o: World, Returns(program_of(olds))(main_behind(m.main, m.front, m.ks), mine(m.front, m.ks, front_zeros(m.room), lent_from(o, m.ks)), Inl(main(o)))
-            }
-
-            theorem runs_from({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, t: On_linux(m, G, olds, parts), says: Says(m, olds), o: World): ∃ r: Back_on(m.ks), Returns(program_of(parts))(m.routine, given_on(m.front, m.ks, memory_of(o), front_zeros(m.room), lent_from(o, m.ks)), Inl(r)) ∧ Ends_on(m.ks, m.at_, memory_of(o), Inl(says.main(o)), r) { runs_on_linux(t, memory_of(o), front_zeros(m.room), lent_from(o, m.ks), Inl(says.main(o)), says.ran(o)) }
-
-            // What the new program does. It is a function of the things of the program.
-            fn main_on_linux({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, code: Compiled, t: On_linux(m, G, olds, parts), says: Says(m, olds)) → (m.program(parts, code)).Main { λ _ o => (runs_from(t, says, o)).witness }
-
-            // **It is what the old `main` does, or Linux refused.**
-            theorem main_on_linux_ends({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, code: Compiled, t: On_linux(m, G, olds, parts), says: Says(m, olds), args: List<Text>, o: World): Ends_on(m.ks, m.at_, memory_of(o), Inl(says.main(o)), main_on_linux(code, t, says)(args, o)) { (runs_from(t, says, o)).proof.right }
-
-            // For each kind of room, the program gets just what `runs_from` is about.
-            theorem same_start(r: Room, no_args: r.args = false, name: ℕ, ks: List<Lent>, p: Program(), { texts: List<Text> }, filled: Filled(r, texts), o: World, x: Back_on(ks), does_: Returns(p)(start_on(name, front_of(r), ks), given_on(front_of(r), ks, memory_of(o), front_zeros(r), lent_from(o, ks)), Inl(x))): Returns(p)(main_routine(name, r, with_memory(ks), true), main_given(r, with_memory(ks), filled, o), Inl(x)) {
-                match r generalizing (no_args, filled, does_) {
-                    Room::mk(w, count, args) => match args generalizing (no_args, filled, does_) {
-                        true => impossible_tf(no_args),
-                        false => match count generalizing (filled, does_) {
-                            Zero => does_,
-                            Succ(n) => {
-                                let f := main_routine(name, Room::mk(w, Succ(n), false), with_memory(ks), true);
-                                carry(λ(xs: List<BitVec(bits(w))>) => Returns(p)(f, (xs, lent_from(o, with_memory(ks))), Inl(x)), _, _, filled.zeros.symm, does_)
-                            },
+                        Succ(_) => match args generalizing (go, m, ran) {
+                            false => go(memory_of(o), (m.xs, ()), lent_from(o, ks), x, ran),
+                            true => go(memory_of(o), (m.xs, (m.from, (m.stack, ()))), lent_from(o, ks), x, ran),
                         },
                     }
                 }
@@ -275,11 +236,14 @@ namespace Native {
                 }
             }
 
-            // **And the program that Linux starts does that.** From here on it is a program as any other: `Standalone::made` says what its file
-            // does.
-            theorem does_on_linux({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, code: Compiled, t: On_linux(m, G, olds, parts), says: Says(m, olds)): (m.program(parts, code)).Does(main_on_linux(code, t, says)) {
+            // **The promise: the program does what `main` says, or Linux refused.** `main` is what the source says about the words that the
+            // program was started with, and about its things.
+            fn Main_on::promise(m: Main_on, { olds, parts: List<Part> }, code: Compiled, main: (m.old(olds, code)).Main) → (m.program(parts, code)).Promise { λ words o r => Ends_on(m.ks, m.at_, memory_of(o), Inl(main(words, o)), r) }
+
+            // **And it keeps that,** with any arguments and wherever they lie. `Standalone::made_so` says it about the file.
+            theorem keeps_on_linux({ m: Main_on }, { G: Plans() }, { olds, parts: List<Part> }, code: Compiled, t: On_linux(m, G, olds, parts), main: (m.old(olds, code)).Main, does: (m.old(olds, code)).Does(main)): (m.program(parts, code)).Keeps(m.promise(code, main)) {
                 let there: IsPart(parts, m.routine) := ⟨got(m.code, t.can_start), found_part(parts, m.part(t.can_start))(t.own, t.start_at, t.start)⟩;
-                Standalone::Does::mk(same_part(m.room, m.name, m.ks, parts, there), λ o _ filled => same_start(m.room, says.no_args, m.name, m.ks, program_of(parts), filled, o, _, (runs_from(t, says, o)).proof.left))
+                Standalone::Keeps::mk(same_part(m.room, m.name, m.ks, parts, there), λ o words filled => in_room(program_of(olds), program_of(parts), m.main, m.name, m.ks, m.at_, m.room, λ linux before lent x ran => runs_on_linux(t, linux, before, lent, x, ran), filled, o, Inl(main(words, o)), does.returns(o, words, filled)))
             }
 
             // # With an output and errors

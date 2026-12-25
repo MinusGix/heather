@@ -104,29 +104,34 @@ fn main(input: &mut Input<File<StandardInput>>, out: &mut Output) → Result<Uni
 }
 ```
 
-`heather build` does the rest. The file has 10,477 bytes.
+`heather build` does the rest. The file has 11,008 bytes.
 
 | | |
 | --- | --- |
 | two million numbers | the same as `tac` prints |
 | 20,000 numbers | five requests to Linux |
 | at most 9 MB for it, and two million numbers | `out of memory`, status 71. It has printed nothing, since it was still reading |
-| an input that breaks off | `is a directory`, status 1 |
+| an input that breaks off | `./last_first: is a directory`, status 1 |
 
-**What is proved about the file** is one sentence (`ends` and `made` in what `--proof` writes): *it does what `main` says, or Linux refused to give more memory. Then everything that it wrote is a beginning of what `main` says, and after that come `out of memory` and the status 71.* There is no third case: a program can't run out for another reason ([`only_refused`](../../lib/native/owning/start_on_linux.hthr)).
+**What is proved about the file** is one sentence (`made` in what `--proof` writes):
+
+> Whatever Linux answers, there is a result that keeps this promise, and the program asks Linux for what the result says: *it is what `main` returns. Or Linux refused to give more memory, and then everything that the program wrote is a beginning of what `main` says, and after that come `out of memory` and the status 71.*
+
+There is no third case: a program can't run out for another reason ([`only_refused`](../../lib/native/owning/start_on_linux.hthr)). For a program with only an output, the promise is `AllOrOutOfMemory(…)` in the words of the source.
+
+*Why "there is a result", and not "it returns this"?* Whether the memory is enough could depend on more than the words that the program was started with, such as the place where they lie. Nobody has proved that it doesn't, and nobody needs it: [`promised.hthr`](../../lib/native/promised.hthr) says what a program does that keeps a promise. So a program with a vector can take arguments, an input or a disk like any other.
 
 **What happens on the way:**
 
 1. The reader makes code of each function. A vector is a block of places there, and nobody says where it lies.
 2. The build asks which routines have blocks, and puts the memory into these ([`new_part_of`](../../lib/native/owning/program_on_linux.hthr)). The others stay as they are.
-3. It adds the 36 routines of the memory, and a start that lends it to `main` and has the last words.
+3. It adds the 32 routines of the memory, and a start that lends it to `main` and has the last words.
 
 **What is refused, and what doesn't work yet:**
 
 | | |
 | --- | --- |
 | The old vector is used after a `push`: `let old := all; all.push(1); old[0]` | refused. Its places have one owner, and after the `push` it isn't there any more |
-| The program takes the arguments of the command line | not yet. The proof would have to say that it doesn't matter where they lie. `starts_in_memory` has the way around that, and then `Standalone` has to say "some result that keeps the promise" |
 | The items are something else than words | not yet: `RoomVec<u8>` and a vector of vectors |
 | `main` computes for long with a number that stands in the source: `squares(1000)` | [can't be compiled](../../issues/constant-in-main-is-computed-by-the-kernel.md), with or without a vector. The kernel computes it too while it checks the proof |
 | `Vec` in the place of `RoomVec` | the [rule](push-to-memory.md#one-program-all-the-way) for that is the reader's |

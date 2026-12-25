@@ -11,7 +11,7 @@ use heather_k1::{Decl, Fuel};
 use heather_k1_modules::{Client, Elaborated};
 use heather_syntax_v2::{Ast, DeclId, Item, parse_file};
 use heather_trace as trace;
-use routines::{Chosen, Stuck};
+use routines::{Choice, Stuck};
 use std::cell::{Cell, RefCell};
 
 /// What the compiler assumes about the processor.
@@ -103,6 +103,8 @@ pub(crate) struct Compiled<'a> {
     pub ways: Vec<(String, Vec<Type>)>,
     /// The number of its routine, which is the same for all native code of this function.
     number: Option<u64>,
+    /// What the reader says about its loops.
+    remarks: Vec<String>,
     /// The native code that it calls itself, by its place in [`Code::called`].
     calls: Vec<usize>,
     guard: Option<Guard>,
@@ -240,8 +242,10 @@ struct Questions {
     rules: String,
     /// What the compiler is made of, with what these import.
     compiler: Vec<String>,
-    /// The functions that this build made routines, in the module that says so.
-    chosen: Vec<Chosen>,
+    /// The whole names of what is compiled.
+    exports: Vec<String>,
+    /// The functions that this build made routines, which are in a module of their own.
+    choice: Choice,
     /// Whether all files are right.
     opened: Cell<bool>,
     /// Why there is no code, if another routine could help.
@@ -252,7 +256,7 @@ struct Questions {
 fn importable(name: &str) -> bool { name.split("::").all(valid) && parse_file(&format!("import {name};")).errors.is_empty() }
 
 impl Questions {
-    fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, chosen: &[Chosen]) -> Result<Self, String> {
+    fn new(roots: &files::Roots, exports: &[Export<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice) -> Result<Self, String> {
         let library = || LIBRARY.iter().chain(more);
         let modules = library()
             .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
@@ -289,10 +293,10 @@ impl Questions {
         // A file with `register native` can have code that these functions call, and
         // the optimizer uses each `rule theorem`.
         for f in &files { if ["register native", "rule theorem"].iter().any(|s| f.text.contains(s)) && importable(&f.name) && !imports.contains(&f.name) { imports.push(f.name.clone()) } }
-        if !chosen.is_empty() {
+        if !choice.chosen.is_empty() {
             let mut own = imports.clone();
             own.insert(0, "native::native".into());
-            let text = format!("import native::native::{{ Native }};\n{}\n{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>(), routines::declarations(chosen));
+            let text = format!("import native::native::{{ Native }};\n{}\n{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>(), routines::declarations(&choice.chosen));
             files.push(files::Source { path: routines::MODULE.into(), text, name: routines::MODULE.into(), imports: own, library: false, refused: vec![] });
             imports.push(routines::MODULE.into());
         }
@@ -300,7 +304,8 @@ impl Questions {
         let head = format!("import native::native::{{ Native }};\n{}{}", if guards { "import native::guard::{ Guard };\n" } else { "" }, imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
         imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
         files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, refused: vec![] });
-        Ok(Self { files, modules, unnamed, head, rules: rules(without), compiler, chosen: chosen.to_vec(), opened: Cell::new(false), stuck: RefCell::new(None) })
+        let exports = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
+        Ok(Self { files, modules, unnamed, head, rules: rules(without), compiler, exports, choice: choice.clone(), opened: Cell::new(false), stuck: RefCell::new(None) })
     }
 
     /// The name of a declaration as someone knows it who wrote its file.
@@ -331,8 +336,8 @@ impl Questions {
 
     /// A proof that needs no module of this build: what was chosen is in it.
     fn alone(&self, proof: String) -> String {
-        if self.chosen.is_empty() { return proof }
-        let chosen = format!("\n// These functions have routines of their own, since all in one would be too much for a proof.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.chosen));
+        if self.choice.chosen.is_empty() { return proof }
+        let chosen = format!("\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen));
         proof.replacen(&routines::import(), &chosen, 1)
     }
 
@@ -343,11 +348,13 @@ impl Questions {
         why
     }
 
-    /// A routine of this export is too much for one proof.
-    fn too_large(&self, code: &Code, routine: &Routine, export: &Export<'_>) {
-        let path = code.called.iter().find(|c| c.part() == routine.part).map_or_else(|| format!("{}::{}", self.modules[routine.of], export.name), |c| c.of.clone());
-        *self.stuck.borrow_mut() = Some(Stuck::TooLarge(path));
+    /// The function that this is the routine of.
+    fn whose(&self, code: &Code, routine: &Routine) -> String {
+        code.called.iter().find(|c| c.part() == routine.part).map_or_else(|| self.exports[routine.of].clone(), |c| c.of.clone())
     }
+
+    /// This routine is too much for one proof.
+    fn too_large(&self, code: &Code, routine: &Routine) { *self.stuck.borrow_mut() = Some(Stuck::TooLarge(self.whose(code, routine))); }
 
     /// The signature and the parameters of a function, as its file has them.
     fn source(&self, export: &Export<'_>, module: &str) -> io::Result<(String, Vec<(String, String)>)> {
@@ -380,7 +387,7 @@ impl Questions {
             return Err(refuse("it is too long: what the reader makes of it is nested more deeply than a proof may be.\nSplit the function into shorter ones"))
         }
         let odd = || refuse("the reader's answer isn't code");
-        let calls = code.callees(&mut trial, 0, NEEDS).ok_or_else(odd)?;
+        let (calls, remarks) = (code.callees(&mut trial, 0, NEEDS).ok_or_else(odd)?, trial.remarks());
         let number = trial.body(0).and_then(number);
         let (tested, open) = trial.body(1).and_then(|guard| Some((bits(&trial, guard, TESTED)?, bits(&trial, guard, OPEN)?))).ok_or_else(odd)?;
         let guard = if tested.contains(&true) { Some(Guard { tested: tested.clone(), calls: code.callees(&mut trial, 1, GUARD_NEEDS).ok_or_else(odd)? }) } else { None };
@@ -396,12 +403,13 @@ impl Questions {
             let proofs = if tested.next() == Some(true) { Proofs::Tested } else if open { Proofs::None } else { Proofs::Assumed(String::new()) };
             Param { name, text, passed, proofs }
         }).collect::<Vec<_>>();
+        let names: String = params.iter().enumerate().map(|(i, p)| if p.name == "_" { format!(", arg{}", i + 1) } else { format!(", {}", p.name) }).collect();
         for (i, p) in params.iter_mut().enumerate() {
             let Proofs::Assumed(reason) = &mut p.proofs else { continue };
-            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}) }}\n"))).err();
+            let why = ask(client, "read a precondition", &self.question(&format!("    fn code → Native({path}) {{ by read }}\n    fn guard → Guard(code) {{ by read({i}{names}) }}\n"))).err();
             if let Some(e) = why { let e = said(e); *reason = e.rsplit_once("error: ").map_or(e.as_str(), |(_, why)| why).lines().next().unwrap_or_default().to_owned(); }
         }
-        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, calls, guard, separate: None, answer: Answer::default() })
+        Ok(Compiled { name: short(export.name), before: String::new(), after: String::new(), path, signature, params, ways: shape.ways, number, remarks, calls, guard, separate: None, answer: Answer::default() })
     }
 
     /// The source of a question.
@@ -412,11 +420,11 @@ impl Questions {
         // Each question has only the function that it is about, or it would be read once for every other one.
         let mut all: Vec<_> = functions.iter().map(|f| {
             let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
-            self.report(client, code, &natives(f, code), About { path: &f.path, part: &f.part(), names: &f.value_names(), params: &params })
+            self.report(client, code, &natives(f, code), About { path: &f.path, part: &f.part(), names: &f.value_names(), params: &params }).map(|mut report| { report.remarks.clone_from(&f.remarks); report })
         }).collect();
         // Nobody asked for the names of these parameters. The source has them where a place is found.
         for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, "", About { path: &c.of, part: &c.part(), names: "[]", params: &[] }).map(|mut r| {
-            r.routine = self.chosen.iter().find(|f| f.path == c.of).map(|f| f.why.clone());
+            r.routine = self.choice.chosen.iter().find(|f| f.path == c.of).map(|f| f.why.clone());
             r
         })) } }
         all
@@ -467,10 +475,14 @@ impl Questions {
         for (i, mut routine) in routines.into_iter().enumerate() {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
             let (answer, steps) = text_within(&mut trial, first + i, STEPS).map_err(|e| {
-                if e == too_long(THIS) { self.too_large(code, &routine, &exports[routine.of]) }
+                if e == too_long(THIS) { self.too_large(code, &routine) }
                 refuse(&e)
             })?;
             routine.steps = steps;
+            if !routine.guard && let Some(stuck) = self.better(&self.whose(code, &routine), steps) {
+                *self.stuck.borrow_mut() = Some(stuck);
+                return Err(refuse("another choice of its routines could be better"))
+            }
             match &answer[..] {
                 [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
                 [1, rest @ ..] => routine.fill(rest),
@@ -628,7 +640,7 @@ impl Code {
         let e = e.to_string();
         match self.routines.iter().max_by_key(|r| r.code.len()) {
             Some(r) if e.contains("ran out of steps") => {
-                questions.too_large(self, r, &exports[r.of]);
+                questions.too_large(self, r);
                 refusal(&exports[r.of], &too_long(&format!("`{}` with {} bytes of code", r.name, r.code.len())))
             }
             _ => io::Error::other(format!("the kernel doesn't accept the proof about this code, which is a mistake in Heather:\n{e}")),
@@ -664,8 +676,8 @@ fn ask<'c>(client: &'c Client<'_>, about: &str, source: &str) -> io::Result<Elab
 /// check the proof about it.
 pub(crate) fn make<'a>(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'a>], wishes: Wishes<'_>, call: Option<Call<'_>>) -> Result<Made<'a>, String> {
     let library: Vec<_> = OBJECT.iter().chain(wishes.report.then_some(&REPORT)).copied().collect();
-    let questions = |chosen: &[Chosen]| Questions::new(roots, exports, wishes.keep_proof, &library, wishes.without, chosen);
-    routines::choosing(questions, |questions| questions.ask(workspace, |client| {
+    let questions = |choice: &Choice| Questions::new(roots, exports, wishes.keep_proof, &library, wishes.without, choice);
+    routines::choosing(&workspace.own, questions, |questions| questions.ask(workspace, |client| {
         if let Some(name) = wishes.without {
             let mut trial = ask(client, "find the rule", &questions.question(&format!("{}    fn fewer → Nat {{ 1 * (len(rules) + 1) }}\n    fn all → Nat {{ 1 * (len((by rules: Native::Optimize::Rules())) + 1) }}\n", questions.rules)))?;
             let last = trial.len() - 1;
