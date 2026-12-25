@@ -38,7 +38,7 @@ Compiler:
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
 - [Instructions in the one-thread view](native/x86-instructions.md) lists what proofs about machine code can use, and how to add an instruction. [Vectors](native/x86-vectors.md) says how XMM and YMM registers look there.
 - [Vectors in the source](native/vectors-in-the-source.md): how a loop over single bytes becomes one over 32 at a time, on x86-64 and on ARM. The library has the loops and their theorems, the compiler part is a proposal.
-- [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md).
+- [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md). [The race for searching](../bench/search/README.md) is beside `rg` and `grep`.
 
 Language:
 

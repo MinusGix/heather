@@ -26,6 +26,9 @@ The first larger program. It needs nearly everything that is being built: argume
 | The loop of an automaton | `bench/programs/automaton`: as fast as gcc's, about 7 cycles a byte. Its table comes from C, and no theorem says which pattern it is for |
 | The compiler before K1 | had matchers with proofs, `lib/std/text/regex/matcher.hthr` and `native.hthr` in `legacy-final-2026-12`, with `docs/native/regex-benchmarks.md` against RE2 |
 
+**Measured beside `rg`** ([the race for searching](../bench/search/README.md), 2026-12-25). In a frame of C that reads and prints, `find_word` takes 0.6 to 1.1 times as long as `rg` on Heather's files, English text and a log. With the table for every byte, a pattern takes 1.1 to 6 times as long.
+A word first and then the table takes 1.5 times for `\btheorem\b`. [What would help most](../bench/what-would-help.md#searching-beside-ripgrep) has the five next steps with what each is worth, and the first is steps 1 and 3 of section 4 in the design.
+
 **Missing in patterns:** `.`, `^`, `$`, `\d`, `\w`, `\b`, `[^a]`, `{2,5}`, and `-i`. A `.` stands for itself today.
 
 The design for patterns, steps 2 and 3, is [text-search-design.md](../docs/library/text-search-design.md), with the functions in [search.hthr](../examples/compiler-sketch/search.hthr).
@@ -57,7 +60,7 @@ What had to be written otherwise than one wanted, goes on a list as in [what-wou
 | **lines** | `Blocks`, which joins the end of one piece with the beginning of the next | one page: what is left of a line moves to its beginning, and the next piece is read behind it | to do, with a theorem as `Paged::same` |
 | **status for an error** | `failed: 2` | 1 for every program (`Errors::status` in `lib/std/world/tell.hthr`) | to do |
 
-- **A line that doesn't fit into the page is an error,** `line too long`, with status 2. The theorem says so already: 0 and 1 mean that every line was looked at.
+- **A line that doesn't fit into the page is an error,** `line too long`, with status 2. Heather's own repository has 86 lines with more than 4 KB, so [this can't stay](a-line-that-is-longer-than-the-page.md). The theorem says so already: 0 and 1 mean that every line was looked at.
 - **It needs two pages,** for the blocks and the output, and a program has one today (`Native::Room`). They could be blocks of the class `Memory` instead, once a program can lend that.
 
 ## Done when
