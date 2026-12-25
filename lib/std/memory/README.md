@@ -23,8 +23,8 @@ The last line is an equation of two tables, slot by slot. [examples.hthr](exampl
 | File | Its value | |
 | --- | --- | --- |
 | [vec.hthr](vec.hthr) | a list | grows at its end. How much room it has can't be seen: `Vec::with_room(100) = Vec::new` |
-| [vec/room.hthr](vec/room.hthr) | a block, its room and a length | the same vector as it lies in memory. The compiler takes it in place of `Vec`, and a program that cares about room can use it itself: `squares_ask_once` in [programs.hthr](vec/room/programs.hthr) |
-| [vec/raw.hthr](vec/raw.hthr) | `RawVec<A>`: the same with its length and its room in ℕ. Each method does what the one of `Vec` does, without a condition (`view_push` and one for each other method). It will stand in the place of a `Vec` in a compiled program ([the plan](../../../docs/native/push-to-memory.md#vec-in-the-source)) |
+| [vec/room.hthr](vec/room.hthr) | a block, its room and a length | the same vector as it lies in memory, and what a compiled program writes today. Whoever cares about room can speak of it: `squares_ask_once` in [programs.hthr](vec/room/programs.hthr) |
+| [vec/raw.hthr](vec/raw.hthr) | the same with its length and its room in ℕ | each method does what the one of `Vec` does, without a condition: `view_push`, and one for each other method. It will stand in the place of a `Vec` in a compiled program ([the plan](../../../docs/native/push-to-memory.md#vec-in-the-source)) |
 | [buffer.hthr](buffer.hthr) | a list with at most `n` items | `b.push(x)` takes a proof that there is room, which `omega` finds after `if b.len() < n` |
 | [slots.hthr](slots.hthr) | `n` slots, each written or not | written in any order. Reading one takes a proof that it was written, since nobody remembers |
 | [marked.hthr](marked.hthr) | the same | with a mark for each slot, so a program can ask |
