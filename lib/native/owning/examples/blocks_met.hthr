@@ -73,8 +73,8 @@ namespace Native {
             theorem code_gives_600(q: Program(), h: InHeap::Has_heap(q)): InHeap::Heap_does(Returns(q), fixed_steady(4), fixed_moving(count = 4), InHeap::take_routine(H_), heap_, [InHeap::word_value(600), InHeap::word_value(0)], [InHeap::bit_value(true), InHeap::word_value(512)], (block_take(heap_, 600, 0)).snd) ∧ ∃ ws: List<u64>, len(ws) = InHeap::both_(600, 0) ∧ HasBlocks(heap_, (block_take(heap_, 600, 0)).snd, InHeap::with_block(no_blocks, (512: u64).toNat(), Some(ws))) { code_takes_some(heap_, H_, Returns(q), fixed_steady(4), fixed_moving(count = 4), Refl(), λ _ => Refl(), λ(m: Fixed(4)) => FixedFits(m), fixed_do(4, q, InHeap::has_fixed_block_take(q, h), InHeap::has_fixed_block_give(q, h), InHeap::has_fixed_word(q, h), InHeap::has_fixed_set_word(q, h)), heap_, no_blocks, new_heap_, 600, 0, by omega, 512, gives_600) }
 
             // # The step was made
-            // A number that asks the world outside is one of seven, and no routine here has one of these.
-            theorem outside_of(plans: InHeap::Plans(), q: Program(), one: plans(1) = None ∧ plans(2) = None ∧ plans(3) = None ∧ plans(4) = None ∧ plans(5) = None ∧ plans(6) = None ∧ plans(7) = None, none: ∀ us: List<Ty>, ∀ ws: Ways(), q(Native::Routine::mk(1, us, ws)) = None ∧ q(Native::Routine::mk(2, us, ws)) = None ∧ q(Native::Routine::mk(3, us, ws)) = None ∧ q(Native::Routine::mk(4, us, ws)) = None ∧ q(Native::Routine::mk(5, us, ws)) = None ∧ q(Native::Routine::mk(6, us, ws)) = None ∧ q(Native::Routine::mk(7, us, ws)) = None): (f: Native::Routine) → Option::IsSome(given(f)) → Pair<plans(f.name) == None, q(f) == None> {
+            // A number that asks the world outside is one of eight, and no routine here has one of these.
+            theorem outside_of(plans: InHeap::Plans(), q: Program(), one: plans(1) = None ∧ plans(2) = None ∧ plans(3) = None ∧ plans(4) = None ∧ plans(5) = None ∧ plans(6) = None ∧ plans(7) = None ∧ plans(8) = None, none: ∀ us: List<Ty>, ∀ ws: Ways(), q(Native::Routine::mk(1, us, ws)) = None ∧ q(Native::Routine::mk(2, us, ws)) = None ∧ q(Native::Routine::mk(3, us, ws)) = None ∧ q(Native::Routine::mk(4, us, ws)) = None ∧ q(Native::Routine::mk(5, us, ws)) = None ∧ q(Native::Routine::mk(6, us, ws)) = None ∧ q(Native::Routine::mk(7, us, ws)) = None ∧ q(Native::Routine::mk(8, us, ws)) = None): (f: Native::Routine) → Option::IsSome(given(f)) → Pair<plans(f.name) == None, q(f) == None> {
                 λ f => match f {
                     mk(n, us, ws) => match n {
                         0 => λ no => false_elim(no),
@@ -84,8 +84,9 @@ namespace Native {
                         4 => λ _ => (one.right.right.right.left, (none(us, ws)).right.right.right.left),
                         5 => λ _ => (one.right.right.right.right.left, (none(us, ws)).right.right.right.right.left),
                         6 => λ _ => (one.right.right.right.right.right.left, (none(us, ws)).right.right.right.right.right.left),
-                        7 => λ _ => (one.right.right.right.right.right.right, (none(us, ws)).right.right.right.right.right.right),
-                        _ + 8 => λ no => false_elim(no)
+                        7 => λ _ => (one.right.right.right.right.right.right.left, (none(us, ws)).right.right.right.right.right.right.left),
+                        8 => λ _ => (one.right.right.right.right.right.right.right, (none(us, ws)).right.right.right.right.right.right.right),
+                        _ + 9 => λ no => false_elim(no)
                     }
                 }
             }
@@ -125,7 +126,7 @@ namespace Native {
                                 Whole::with_each(in_step, Program::empty, waits_is, first_code(waits_part, ()), waits_in, λ _ d no => Option::none_ne_some(d, no, _))))))
             }
 
-            fn step_parts → InHeap::Step_of(H_, before(parts), after(parts), plans) { InHeap::Step_of::mk(each_part, λ f _ some => outside_of(plans, after(parts), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some)) }
+            fn step_parts → InHeap::Step_of(H_, before(parts), after(parts), plans) { InHeap::Step_of::mk(each_part, λ f _ some => outside_of(plans, after(parts), ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans(parts, Refl())) }
 
             // # What the statement says of them
             fn w_(x: u64) → Value { InHeap::word_value(x) }
@@ -182,7 +183,17 @@ namespace Native {
                                                 Whole::with_each(in_step2, Program::empty, waits_is, first_code(waits_part, ()), waits_in2, λ _ d no => Option::none_ne_some(d, no, _))))))))))
             }
 
-            fn step_printing → InHeap::Step_of(H_, before2, after2, plans2) { InHeap::Step_of::mk(each_part2, λ f _ some => outside_of(plans2, after2, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some)) }
+            theorem small_plans2: (n: Nat) → (takes: List<Bool>) → plans2(n) = Some(takes) → leb(pow(2, 64), n) = false {
+                λ n takes => {
+                    have by_side: (b: Bool) → same(n, 107) = b → on_side(b, Some(Nil), plans(n)) = Some(takes) → leb(pow(2, 64), n) = false := λ b => match b {
+                        true => λ is _ => carry(λ(n: Nat) => leb(pow(2, 64), n) = false, _, _, (same_sound(_, _, is)).symm, Refl()),
+                        false => λ _ => small_plans(parts, Refl())(n, takes)
+                    };
+                    by_side(_, Refl())
+                }
+            }
+
+            fn step_printing → InHeap::Step_of(H_, before2, after2, plans2) { InHeap::Step_of::mk(each_part2, λ f _ some => outside_of(plans2, after2, ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, λ us ws => ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩, f, some), small_plans2) }
 
             // The primes below 12. What the program returns is its output, with what it has printed.
             fn primes_args → Vals(primes_is.params) { (output_, (12, ())) }

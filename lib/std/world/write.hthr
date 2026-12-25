@@ -18,7 +18,7 @@ import std::core::option_result;
 import std::text::show;
 import std::tactic::ground;
 
-class Write<W> {
+class Write<W: Type> {
     write: &mut W → Text → Result<Unit, Error>,
 }
 

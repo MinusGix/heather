@@ -369,6 +369,12 @@ impl Module {
             .or_else(|| self.names.get(name).filter(|&id| self.origin(id).is_none()))
     }
 
+    /// Whether this slot is that declaration. Unlike [Self::library] it asks no import for
+    /// anything, so it can be used while those are loaded.
+    pub(super) fn is_library(&self, id: u32, home: &str, name: &str) -> bool {
+        self.names.imported(home, name) == Some(id) || self.names.peek(name) == Some(id) && self.origin(id).is_none()
+    }
+
     /// Whether the source spelling can refer to this slot, given a type that
     /// already determines which declaration is meant.
     pub(super) fn denotes(&self, name: &str, id: u32) -> bool {

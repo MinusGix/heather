@@ -2,6 +2,7 @@
 // expression makes code that computes the whole.
 // docs/native/compiler-design.md, section 7, explains how they are used.
 import std::core;
+import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
@@ -195,11 +196,33 @@ namespace Native {
         }
     }
 
+    // `P` holds of what is there, if something is.
+    fn if_answered<A>(P: A → Sort, o: Option<A>) → Sort {
+        match o {
+            None => Unit,
+            Some(x) => P(x)
+        }
+    }
+
+    // The memory of a program is no buffer.
+    theorem small_grown(s: Space, start, size: BitVec(64), b: Bool, x: Left(LinuxCall::ways(LinuxCall::more))): if_answered(small_left(LinuxCall::ways(LinuxCall::more)), match b {
+        true => Some(x),
+        false => None
+    }) {
+        match b {
+            true => match x {
+                Inl(_) => ((), ((), ())),
+                Inr(no) => ()
+            },
+            false => ()
+        }
+    }
+
     // A buffer that Linux filled is as long as before.
-    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.fst)), h.snd.fst), ()))) }
+    theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → if_answered(small_left(LinuxCall::ways(LinuxCall::receive)), LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.fst)), h.snd.fst), ()))) }
 
     // Asked or not, the buffer is as long as before.
-    theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → small_left(LinuxCall::ways(LinuxCall::fetch))(LinuxCall::does(LinuxCall::fetch)(v)) {
+    theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → small_left(LinuxCall::ways(LinuxCall::fetch))(LinuxCall::done(LinuxCall::fetch)(v)) {
         |h| match LinuxCall::allowed(LinuxCall::fetch)(v) {
             true => ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.snd.fst)), h.snd.snd.fst), ()))),
             false => ((), ((), (h.snd.snd.fst, ())))
@@ -217,25 +240,64 @@ namespace Native {
     }
 
     // The answer of a system call is a word, and a copy is as long as before.
-    theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
+    theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Option<Left(f.ways)>>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
         match d {
             None => |_, no| false_elim(no),
-            Some(d) => |is, p| along(small_left(f.ways), p, given_each(|f, d| (v: Vals(f.params)) → small_all(f.params)(v) → small_left(f.ways)(d(v)), |c| match c {
+            Some(d) => |is, p| along(if_answered(small_left(f.ways)), p, given_each(|f, d| (v: Vals(f.params)) → small_all(f.params)(v) → if_answered(small_left(f.ways), d(v)), |c| match c {
                 Given::asks(k) => match k {
                     LinuxCall::write(_) => |_, _| ((), ((), ())),
                     LinuxCall::receive => |v| small_received(v),
                     LinuxCall::open => |v, _| small_word(LinuxCall::open, LinuxCall::allowed(LinuxCall::open)(v), _, _, ((), ((), ())), ((), ((), ()))),
                     LinuxCall::fetch => |v| small_fetched(v),
-                    LinuxCall::close => |v, _| small_word(LinuxCall::close, LinuxCall::allowed(LinuxCall::close)(v), _, _, ((), ((), ())), ((), ((), ())))
+                    LinuxCall::close => |v, _| small_word(LinuxCall::close, LinuxCall::allowed(LinuxCall::close)(v), _, _, ((), ((), ())), ((), ((), ()))),
+                    LinuxCall::more => |v, _| small_grown(v.fst, v.snd.fst, v.snd.snd.fst, _, _)
                 },
                 Given::copy => |v, h| (along(|n: Nat| n < pow(2, 64), copied_length(v.fst, v.snd.fst).symm, h.fst), ())
             }, f, d, is, v, h))
         }
     }
 
+    // What an entrance gives back has no buffer in it, and no block.
+    theorem small_way_out(us: List<Ty>, ok: words_then(us) == true): (v: Vals(way_out(us))) → small_all(way_out(us))(v) {
+        match us {
+            Nil => |_| (),
+            Cons(u, _) with (ih) => match u {
+                buffer(_) => |_| ((), ()),
+                word(_) => |v| ((), ih(ok)(v.snd)),
+                bit => |v| ((), ih(ok)(v.snd)),
+                thing(_) => impossible_ft(ok),
+                owning(_) => impossible_ft(ok),
+                lanes(_, _) => impossible_ft(ok)
+            }
+        }
+    }
+
+    theorem small_ways_out(ways: Ways(), ok: all_ways(ways) == true): (x: Left(ways_out(ways))) → small_left(ways_out(ways))(x) {
+        match ways {
+            Nil => |_| (),
+            Cons(us, rest) with (ih) => |x: Or<Vals(way_out(us)), Left(ways_out(rest))>| {
+                let both = Bool::and_true_split(_, _, ok);
+                match x {
+                    Inl(v) => small_way_out(us, both.left)(v),
+                    Inr(y) => ih(both.right)(y)
+                }
+            }
+        }
+    }
+
+    theorem small_opens(D: Does(), f: Routine, v: Vals(f.params), x: Left(f.ways), h: Opens(D, f, v, x)): small_left(f.ways)(x) {
+        opens_each(D, |f, _, x| small_left(f.ways)(x), |e, name, is_, _, x, _| {
+            let t = entrance_types(name, Entrance::params(e), ways_out(e.ways), e, is_);
+            small_ways_out(e.ways, (Bool::and_true_split(_, _, t.fine)).right)(x)
+        }, f)(v, x, h)
+    }
+
     theorem small_once(D: Does(), keeps: Keeps(D), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways), h: small_all(f.params)(v)): RunsOnce(D, f, body, v, x) → small_left(f.ways)(x) {
         match body {
-            None => small_gives(f, v, x, _, h, Refl()),
+            None => |r| match r {
+                Inl(gives) => small_gives(f, v, x, _, h, Refl())(gives),
+                Inr(opens) => small_opens(D, f, v, x, opens.snd)
+            },
             Some(c) => small_goes(D, keeps, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, small_start(f.params, v, h))
         }
     }

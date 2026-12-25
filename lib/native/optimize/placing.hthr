@@ -17,6 +17,7 @@ import native::value;
 import native::scope;
 import native::op;
 import native::code;
+import native::entrance;
 import native::code::{ Native::Does };
 import native::move;
 import native::program;
@@ -149,7 +150,10 @@ namespace Native {
                     let D := RunsTo(p, depth);
                     let E := RunsTo(placed_all(b, p), depth);
                     let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(placed_in(b, f.ways, Table::of_list(f.params)), o), v, x) := λ o => match o {
-                        None => λ h => h,
+                        None => λ h => match h {
+                            Inl(gives) => Inl(gives),
+                            Inr(opens) => Inr((opens.fst, opens_within(D, E, ih, f, v, x)(opens.snd)))
+                        },
                         Some(c) => placed_in_goes(D, E, ih, b, bodies_right(b, p, placed_all(b, p), ours, depth, ih), f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
                     };
                     go(_)

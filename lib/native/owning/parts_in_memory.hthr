@@ -129,7 +129,7 @@ namespace Native {
             }
 
             // The numbers of the routines that nobody compiles, such as the one that asks Linux to write.
-            fn asked_numbers → List<Nat> { [1, 2, 3, 4, 5, 6, 7] }
+            fn asked_numbers → List<Nat> { [1, 2, 3, 4, 5, 6, 7, 8] }
 
             // None of these has a plan, or a routine in the new program.
             fn stay_outside(G: Plans(), news: List<Part>, ns: List<Nat>) → Bool {
@@ -186,7 +186,8 @@ namespace Native {
                         5 => |_| Refl(),
                         6 => |_| Refl(),
                         7 => |_| Refl(),
-                        _ + 8 => |no| false_elim(no)
+                        8 => |_| Refl(),
+                        _ + 9 => |no| false_elim(no)
                     }
                 }
             }
@@ -228,8 +229,11 @@ namespace Native {
                 }
             }
 
+            // No name with a plan is that of a second entrance (lib/native/entrance.hthr).
+            fn Small_names(G: Plans()) → Sort { (n: Nat) → (takes: List<Bool>) → G(n) == Some(takes) → leb(pow(2, 64), n) == false }
+
             // **So the new program is one that the step made.**
-            theorem step_of_parts(C: Heap_code, G: Plans(), more, olds: List<Part>, yes: fits(C, G, more, olds) == true): Step_of(C, program_of(olds), program_of(with_heap_parts(C, G, more, olds)), G) {
+            theorem step_of_parts(C: Heap_code, G: Plans(), more, olds: List<Part>, yes: fits(C, G, more, olds) == true, names: Small_names(G)): Step_of(C, program_of(olds), program_of(with_heap_parts(C, G, more, olds)), G) {
                 let news = with_heap_parts(C, G, more, olds);
                 let q = program_of(news);
                 let a = and_both(all_new(C, G, olds), _, yes);
@@ -241,7 +245,7 @@ namespace Native {
                 }, |f, _, some| {
                     let o = outside_there(G, news, f.name, asked_numbers)(b.snd, asked_outside(f)(some));
                     (o.fst, not_there(news, f)(o.snd))
-                })
+                }, names)
             }
         }
     }

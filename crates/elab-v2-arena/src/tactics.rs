@@ -51,7 +51,7 @@ fn mentions(t: &E, depth: u32) -> bool {
 /// scope before it computes in it, and pays for that with the same steps.
 pub(super) fn needed_scope(domains: &[E], terms: &[&E]) -> Vec<E> {
     // `i` variables of `t` are bound in it, and the first `len` of `keep` are in scope.
-    fn mark(t: &E, i: usize, len: usize, keep: &mut [bool], seen: &mut std::collections::HashSet<(E, usize)>) {
+    fn mark(t: &E, i: usize, len: usize, keep: &mut [bool], seen: &mut heather_k1::hash::HashSet<(E, usize)>) {
         if t.loose_bvars() <= i as u64 { return }
         if let Var(x) = **t {
             if let Some(level) = (len + i).checked_sub(x as usize + 1) { keep[level] = true }

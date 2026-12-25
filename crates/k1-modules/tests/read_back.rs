@@ -14,6 +14,10 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
 
 type Found = BTreeMap<String, (String, Option<String>)>;
 
+/// One test at a time, and each with all cores. A thread reserves 128 MiB for its stack, so
+/// six tests with 16 threads each would need all of the 12 GiB that `scripts/test` allows.
+static TURN: Mutex<()> = Mutex::new(());
+
 /// Each statement of the files, with what its text says instead.
 fn read_back(root: &Path, dir: &str) -> Found {
     let mut paths = vec![];
@@ -24,6 +28,7 @@ fn read_back(root: &Path, dir: &str) -> Found {
 }
 
 fn statements(files: &[files::Source], dir: &str) -> Found {
+    let _turn = TURN.lock().unwrap_or_else(|failed| failed.into_inner());
     let build = build_files(&Path::new(ROOT).join("target/k1-cache"), files).unwrap();
     let statements = build.statements().unwrap();
     // `READ_BACK_ONLY=std::num` looks at part of the library.
