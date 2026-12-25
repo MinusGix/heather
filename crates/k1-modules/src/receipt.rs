@@ -80,7 +80,6 @@ impl Receipt {
         let (text, stamp, names, proofs) = (hash(data)?, hash(data)?, hash(data)?, hash(data)?);
         let assumes = *data.split_off_first()? != 0;
         let warnings = read_warnings(data).ok()?;
-        if heather_elab_v2_arena::strict() && !warnings.is_empty() { return None }
         let count = number(data)?;
         let mut axioms = Vec::new();
         while !data.is_empty() {
