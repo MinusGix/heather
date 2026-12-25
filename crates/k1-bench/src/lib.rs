@@ -68,6 +68,10 @@ pub const CASES: &[Case] = &[
         join(n, "\n", |i| format!("axiom C{0}(A: Sort): Sort;\ninst axiom d{i}(inst p: C{i}(Nat)): C{0}(Nat);", i + 1)))),
     case("sum of numbers", 10, |n| format!("fn sum(x: Nat) → Nat {{ {} }}", join(n, " + ", |_| "x".into()))),
     Case { import: "std/algebra/ordered_ring.hthr", ..case("rw inside a sum", 4, |n| format!("theorem swap<K: OrderedRing>({{ x, y, z: K }}, h: x ≈ y, p: y{0} <= z): x{0} <= z {{ rw(h); p }}", " + z * z".repeat(n))) },
+    Case { import: "std/data/vec/build.hthr", ..case("rw past other places", 4, |n| format!("fn double(x: [ℕ; 4]) → [ℕ; 4] {{ Array::build(λ i low => x[i] + x[i]) }}
+fn next(x: [ℕ; 4]) → [ℕ; 4] {{ Array::build(λ i low => x[i] + 1) }}
+theorem next_at({{ x: [ℕ; 4] }}, {{ i: ℕ }}, {{ low: i < 4 }}): (next(x))[i] = x[i] + 1 {{ Array::build_at }}
+theorem past(x: [ℕ; 4], i: ℕ, low: i < 4): {0}(next(x))[i] = {0}(x[i] + 1) {{ rw(next_at); Refl() }}", (0..n).map(|i| format!("({}x{})[i] + ", "double(".repeat(i + 1), ")".repeat(i + 1))).collect::<String>())) },
     Case { import: "std/algebra/ordered_ring.hthr", ..case("signs in a sum", 4, |n| format!("theorem small<K: OrderedRing>({{ e: K }}, h: 0 < e): 0 < {} {{ by positivity }}", join(n, " + ", |i| format!("e * (e + {i})")))) },
     Case { import: "std/algebra/field.hthr", issue: Some(("small-kernel-opens-structures-first", &[2])), ..case("signs of quotients", 4, |n| format!("theorem small<F: OrderedField>({{ e: F }}, h: 0 < e): 0 < e{} {{ by positivity }}", " / 2".repeat(n))) },
     case("rw", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ by rw({}) }}",

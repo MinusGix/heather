@@ -182,7 +182,7 @@ impl Elab<'_, '_> {
             Ok(proof) => return self.a.proof(self.module, &proof, &mut Default::default(), d),
             Err(e) => e,
         };
-        if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, d)? { return Ok(proof) }
+        if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, failed.message == crate::solve::OPEN, d)? { return Ok(proof) }
         if name != "omega" || failed.is_resource_error() { return Err(failed) }
         // What was proved with a name before can be what is missing.
         let facts = self.claims_in_scope(d)?;

@@ -301,8 +301,9 @@ hypothesis: `q` is the new one from there on.
 
 - `h` proves `a = b` or `a ≈ b`, or something whose name stands for that. `-h` goes from `b` to `a`.
 - **Every** `a` becomes `b`, also under a `∀` or a `λ`.
-- `h: ∀ n, f(n) = n` first settles on one `n`: the first place that fits, reading from the
-  outside in and from the left. Then every place with that `n` changes. `h(3)` settles it by hand.
+- `h: ∀ n, f(n) = n` first settles on one `n`: the first place that is written like `f(_)`, reading from the
+  outside in and from the left. Then every place with that `n` changes. `h(3)` settles it by hand. If it is written
+  nowhere, the first place that is the same after a function in it is opened does.
 - Several rules go one after the other: `rw(h, -g)`.
 - If `a` isn't in the goal as written, `rw` looks at what the names in it stand for: first the whole
   goal, such as `Convex(d)`, and then each side of it. `rw(-len_map(xs, f))` changes `card(a) <= n`, where

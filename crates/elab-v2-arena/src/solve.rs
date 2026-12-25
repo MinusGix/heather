@@ -3,6 +3,8 @@ use super::{Module, Result, ensure};
 use Node::*;
 
 pub(crate) const UNSOLVED: &str = "unsolved implicit";
+/// A term for the kernel has a hole, or a universe that isn't known.
+pub(crate) const OPEN: &str = "tactic needs a fully resolved goal and rules";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct ExprId(u32);
@@ -69,7 +71,7 @@ macro_rules! nodes {
                         }
                         K::Const(i, ls)
                     }
-                    Meta(_) => return Err("tactic needs a fully resolved goal and rules".into()),
+                    Meta(_) => return Err(OPEN.into()),
                     $($atom => K::$atom,)*
                     $($level(l) => K::$level(self.levels.tactic_level(l)?),)*
                     $($tag($($x),+) => K::$tag($(child($x, $bind)),+),)*
