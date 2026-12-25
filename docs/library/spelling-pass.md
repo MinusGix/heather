@@ -43,6 +43,9 @@ scripts/respell $FILES && target/release/heather fmt --write $FILES
 
 ## What it did to a copy
 
+On `lib/` of d574007cd with `std/text`, on 4 cores, on 2026-12-25: `std`, `k1`, `native` and `x86` took 55 minutes, without `receivers`. 1598 of 1780 files change, in 20 rounds, and nothing has an error or is another term at the end. The first round takes half of the time, and its files are checked side by side.
+Below is the trial before.
+
 On `lib/` of b001d6708 without `std/text`, on 2 of 4 cores, with the full suite beside it:
 
 | Part | Files changed | Time | What was left as it was |
