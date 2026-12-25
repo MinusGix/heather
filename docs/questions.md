@@ -118,6 +118,29 @@ The compiler refuses the piece if it asks for memory after its first change. So 
 Read: [the import, written three ways](native/memory-design.md#a-sixth-program-an-import-that-touches-five-tables).
 Waits: nothing before the compiler's part of the memory work.
 
+#### 107. May a `while` count in ℕ, now that `v.len()` is in ℕ? (32 again, with what is new)
+
+You said on 24 December that numbers in ℕ [wait](native/numbers-in-words.md) until a real program asks for them. This is one: it sorts a `Vec` while it reads.
+
+```heather
+for x in xs {
+    all.push(x);
+    let mut j := all.len() - 1;
+    while 0 < j && j < all.len() decreasing j {
+        …                                     // changes all[j] and all[j - 1], if they are the wrong way round
+        j := j - 1;
+    }
+}
+```
+
+`all.len()` is in ℕ, so `j` is, too, and the compiler refuses the program: "a loop changes this number, … and nothing says how large it gets. Take a word for it". With `let mut j: u64 := BitVec::ofNat(all.len() - 1)` it goes, and then each place is written `all[j.toNat()]`.
+
+*Recommended:* yes, with the rules of [that page](native/numbers-in-words.md#the-rules-if-we-want-it). A number may be in ℕ if each round keeps it below 2^64, given what is in memory and what the loop has tested. Here `j - 1` is below `j`. `omega` finds such a reason or it doesn't, and then the program is refused as today. So nothing gets slower in silence, and a sum such as `total := total + x.toNat()` stays refused.
+
+*Decided against:* `v.len()` as a `u64` in the source. Then `Vec` would need a proof at each `push` that there are fewer than 2^64 items.
+
+*It holds up* only programs that walk through a `Vec` with a `while`. `for i in v.len()` is compiled today.
+
 #### 93. Traits on references
 
 `fn sum<A: Add>(xs: List<A>)`, called with `A` as `&mut u64`, where `add` writes through its argument. `sum` doesn't know that it changes anything.
@@ -175,7 +198,7 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 | **480** | A check could ask for a copy where a program keeps a value whose memory it has changed: `let old := a; a[0] := 5; (a, old)`. [Tried on 2139 functions](language/ownership-in-the-source.md): in the benchmarks, `last_first`, `hgrep` and `hlex` nothing would have to change. Is it an error, or a note of `heather build`? | An error, but only for functions that are compiled. A proof may use a value as often as it likes. First the library needs an operation that takes an item out of a list. Until then `heather owned FILE` only prints | |
 | **481** | `xs.get(i)` gives a part of `xs`. May that be a view into `xs`, without a word in the signature, if the items are lists themselves? The view ends when `xs` is changed, and using it after that is refused. | Yes. I had recommended the opposite in [§6](language/ownership-k1-design.md#a-plain-parameter-whichever-fits). 55 functions of the library need it, among them the hash table | |
 | **482** | After `let mut out := Buffer::mk(to, …)` and writing into `out`, may one still ask for `to.len()`? | Yes. It is a number that is known, and two benchmarks do it | |
-| **106** | A plain loop such as `for i in m { out[i] := out[i] ⊕ key; }` changes eight places in a round if the file has `import native::vectors;`. Should every program get that without the import? Such a loop becomes up to three: large steps, one smaller step, and the rest one by one | Keep the import for now, so that whoever wants small code gets it. Leave it out once [what isn't found yet](../issues/native-plain-loops-in-lanes.md) is found. The answer is always the same, and a loop that can't be read this way stays as it is | |
+| **106** | A plain loop such as `for i in m { out[i] := out[i] ⊕ key; }` changes eight places in a round if the file has `import native::vectors;`. Should every program get that without the import? Such a loop becomes up to three: large steps, one smaller step, and the rest one by one | **Yes, now.** What wasn't found before is found since 25 December: an `if` in the loop, bytes in a wider total, the largest item. [Measured](../issues/native-plain-loops-in-lanes.md#log): 1.5 to 10 times as fast from 200 items on, and up to a third slower for 15 items. The one bad case is the smallest of 40 bytes, 1.9 times as slow, and it can be fixed. The answer is always the same, and a loop that can't be read this way stays as it is. What it costs is code, and half a second for each such loop when it is compiled. Whoever wants small code would then say so | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |

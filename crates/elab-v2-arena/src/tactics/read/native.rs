@@ -804,7 +804,7 @@ impl Reader<'_, '_, '_> {
         let of = [p, dest.ways, ts, routine, places, routes, env, given, x, r];
         let proof = if stops {
             let claim = self.claim(dest, value)?;
-            let up = self.claimed_after(&returns, x, claim, dest, value, result, &line.scope)?;
+            let up = self.claimed_after(&returns, x, dest, value, result, &line.scope)?;
             self.t.call("or_call", &[&of[..], &[claim, is, does, to, up]].concat())?
         } else { self.t.call("read_call", &[&of[..], &[is, does, to]].concat())? };
         self.done_or(stops, code, proof, value, dest)

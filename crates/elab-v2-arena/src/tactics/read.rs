@@ -411,16 +411,20 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     /// The number that a term computes to, if it is a small one.
     fn literal(&mut self, n: Local) -> Result<Option<u64>> {
+        if let Some(found) = self.counted_up(n)? { return Ok(found) }
+        Ok(self.near(n, Self::computed)?.flatten())
+    }
+
+    /// The same if the kernel can tell: nothing inside for a number that no word holds.
+    fn counted_up(&mut self, n: Local) -> Result<Option<Option<u64>>> {
         // The length of a table can take millions of steps. The kernel is fast, and it
         // works out both sides of a product before it gives an answer.
-        if matches!(self.t.el.a.get(n), N::App(..) | N::Global(..) | N::Succ(..)) && self.t.el.a.is_closed(n)
-            && let Some(times) = self.t.el.state().omega.as_ref().map(|laws| laws.mul)
-        {
-            let (times, one) = (self.t.global_id(times)?, self.t.put(N::Lit(1))?);
-            let product = self.t.apply(times, &[n, one])?;
-            if let Some(k) = self.t.el.a.ask_head(self.t.el.module, product)? && let N::Lit(k) = self.t.el.a.get(k) { return Ok(Some(k)) }
-        }
-        Ok(self.near(n, Self::computed)?.flatten())
+        if !matches!(self.t.el.a.get(n), N::App(..) | N::Global(..) | N::Succ(..)) || !self.t.el.a.is_closed(n) { return Ok(None) }
+        let Some(times) = self.t.el.state().omega.as_ref().map(|laws| laws.mul) else { return Ok(None) };
+        let (times, one) = (self.t.global_id(times)?, self.t.put(N::Lit(1))?);
+        let product = self.t.apply(times, &[n, one])?;
+        let Some(k) = self.t.el.a.ask_head(self.t.el.module, product)? else { return Ok(None) };
+        Ok(match self.t.el.a.get(k) { N::Lit(k) => Some(Some(k)), N::Big(_) => Some(None), _ => None })
     }
 
     /// What a term computes to, or itself if that isn't near by.
@@ -1945,7 +1949,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let claim = self.t.at(claim)?;
             let claim = self.t.apply(claim, &[on, same])?;
             let left = self.t.at(first.left)?;
-            let (q, up) = if first.stops { (self.claim(&to, on)?, self.adds_after(&to, dest, on, on_ty, ty, x, same)?) } else { (claim, self.same_claim(claim)?) };
+            let (q, up) = if first.stops { (self.claim(&to, on)?, self.adds_after(&to, dest, [on, on_ty, ty, same], x)?) } else { (claim, self.same_claim(claim)?) };
             proof = self.or(first.stops, [p, to.ways, ts, first.code, env, left], q, proof)?;
             claims = Some((q, claim, up));
         }

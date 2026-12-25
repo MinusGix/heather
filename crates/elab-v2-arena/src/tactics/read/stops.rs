@@ -205,8 +205,7 @@ impl Reader<'_, '_, '_> {
 
     /// The claim after a call of a routine that stops, and that is lent nothing: the things are as they are here.
     /// `λ w before. …`, from what the routine says.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn claimed_after(&mut self, returns: &Dest, gives: Local, _claim: Local, dest: &Dest, x: Local, ty: Local, scope: &Scope) -> Result<Local> {
+    pub(super) fn claimed_after(&mut self, returns: &Dest, gives: Local, dest: &Dest, x: Local, ty: Local, scope: &Scope) -> Result<Local> {
         let here = self.claimed_here(dest, x, ty, scope)?;
         let outside = self.t.global("Owning::InHeap::Outside")?;
         self.t.ctx.push(outside);

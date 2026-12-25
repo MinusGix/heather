@@ -254,10 +254,10 @@ impl Reader<'_, '_, '_> {
     }
 
     /// An instance of this class, over the variables in scope, or why there is none. The code is right
-    /// without it, so nothing that ends the search ends the reading. That can be two that fit, or that
-    /// it takes too long. And the answer is the same whichever way the declaration around this is
-    /// elaborated.
-    fn instance(&mut self, class: Local) -> Result<std::result::Result<Local, String>> { self.searched(class, |el| el.algebra_instance(class)) }
+    /// without it, so nothing that ends the search ends the reading, such as that it takes too long. If two
+    /// fit, any will do, since each is a proof. So the search ends with the first one. And the answer is the
+    /// same whichever way the declaration around this is elaborated.
+    fn instance(&mut self, class: Local) -> Result<std::result::Result<Local, String>> { self.searched(class, |el| el.any_instance(class)) }
 
     pub(super) fn searched(&mut self, class: Local, find: impl FnOnce(&mut Elab) -> Result<Local>) -> Result<std::result::Result<Local, String>> {
         let ctx = self.t.ctx.iter().map(|&ty| (None, ty)).collect();
@@ -911,9 +911,14 @@ impl Reader<'_, '_, '_> {
             Some(_) => return self.refuse(x, "a sum of numbers that are only known when the program runs can be larger than every word. Add words, and use `toNat` for what is said about them"),
             None => {}
         }
-        // The length of a list that is known, such as a table, is counted at once.
-        let of_list = matches!(self.t.el.a.head_args(x).0, N::Global(id, _) if Some(id) == self.t.el.module.counts_lists());
-        let view = if of_list && self.is_known(x)? { View::Number(x) } else { self.view(Exp { head: m.clone(), args: vec![] }, line)? };
+        // A number without variables, such as `2^64` or the length of a table, is counted at once. Opened step by step, it could
+        // be so many ones.
+        let counted = if self.t.el.a.is_closed(x) { self.counted_up(x)? } else { None };
+        let view = match counted {
+            Some(None) => return self.refuse(x, "no word holds this number"),
+            Some(Some(_)) => View::Number(x),
+            None => self.view(Exp { head: m.clone(), args: vec![] }, line)?,
+        };
         Ok(match view {
             View::ToNat(n, x) => {
                 let Some(w) = self.width(n)? else { return self.refuse(n, "a word of this width has no register") };
@@ -953,6 +958,8 @@ impl Reader<'_, '_, '_> {
             _ => {
                 let x = self.t.term(m)?;
                 if let Some(of) = self.counted_in(x) {
+                    // The state of a loop, and a pair that somebody wrote.
+                    if of == "Pair" { return self.refuse(x, "a loop changes this number, or it comes in a pair, and nothing says how large it gets. Take a word for it, such as `let mut i: u64 := 0`, or let `for i in n` count") }
                     return self.refuse(x, &format!("nothing in `{of}` says how large this number is. If the struct has a proof of it, such as `n <= xs.len()`, a word holds the number"))
                 }
                 return self.refuse(x, "no word holds this number, and there is no form for it. Compute with words, and use `toNat` for what is said about them")

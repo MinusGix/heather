@@ -315,6 +315,14 @@ impl Elab<'_, '_> {
     // arguments in the pending queue until ordinary elaboration resolves them.
     pub(super) fn algebra_instance(&mut self, ty: E) -> Result<E> { self.instance_from(ty).map(|found| found.0) }
 
+    /// The first instance that fits, though another one could give something else. That is for whoever only wants to have one,
+    /// and can check for themselves what it says.
+    pub(super) fn any_instance(&mut self, ty: E) -> Result<E> {
+        let search = Search::new(self.ctx, &self.locals);
+        search.asking.set(true);
+        search.run(self.module, self.a, ty)
+    }
+
     /// The same, with the instances that it is made of.
     pub(super) fn instance_from(&mut self, ty: E) -> Result<(E, Vec<u32>)> {
         let mut alike = vec![];

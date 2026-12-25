@@ -34,6 +34,17 @@ namespace Native {
 
     register native count_in_lanes;
 
+    // With more places in a round, if what `Count` says can't be read: bytes that are added up in a `u64`. The equations are tried in
+    // the order in which they stand here.
+    theorem count_in_more<S>(
+        inst c: Lanes::More<S>, w: Width, m: ℕ, { one: (i: ℕ) → S → i < m → S }, { s: S }, x: BitVec(bits(w)),
+        p: x.toNat() = m, inst r: Lanes::Round(c.count, m, one),
+    ): Loop::count(m, one).run((0, s)) = r.body(s).run(c.some, word_small(w, x, m, p)) {
+        Loop::count_widened(c.some, word_small(w, x, m, p), r.body(s))
+    }
+
+    register native count_in_more;
+
     // The same where the loop counts with a word: `for i in m` for `m: u64`.
     theorem word_in_lanes<S>(
         inst c: Lanes::Count<S>, w: Width, x: BitVec(bits(w)),
@@ -47,4 +58,16 @@ namespace Native {
     }
 
     register native word_in_lanes;
+
+    theorem word_in_more<S>(
+        inst c: Lanes::More<S>, w: Width, x: BitVec(bits(w)),
+        { body: (i: BitVec(bits(w))) → S → i.toNat() < x.toNat() → S }, { s: S },
+        inst r: Lanes::Round(c.count, x.toNat(), λ i s h => body(BitVec::ofNat(i), s, eq_subst_l(λ k => k < x.toNat(), Lanes::word_number(x, i, h), h))),
+    ):
+        Loop::count_by(BitVec::op_count, x, body).run((BitVec::ofNat(0), s)) = r.body(s).run(c.some, word_small(w, x, x.toNat(), Refl()))
+    {
+        Loop::word_is_count(x, body, s).trans(Loop::count_widened(c.some, word_small(w, x, x.toNat(), Refl()), r.body(s)))
+    }
+
+    register native word_in_more;
 }

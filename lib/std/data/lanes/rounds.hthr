@@ -102,6 +102,24 @@ theorem one_by_one_on<S, B>(
     )
 }
 
+// If `f` sees each step of `one` as one of `other`, it sees all of them so.
+theorem one_by_one_seen<S, T>(
+    n: ℕ, one: (j: ℕ) → j < n → S → S, other: (j: ℕ) → j < n → T → T, f: S → T,
+    same: ∀ j: ℕ, ∀ less: j < n, ∀ s: S, f(one(j, less, s)) = other(j, less, f(s)),
+    s: S,
+): f(one_by_one(n, one, s)) = one_by_one(n, other, f(s)) {
+    match n {
+        0 => Refl(),
+        n + 1 with (before) =>
+            same(n, below_next(n), _).trans(cong_fn(other(n, below_next(n)), before(λ j less => one(j, earlier(less)), λ j less => other(j, earlier(less)), λ j less => same(j, earlier(less))))),
+    }
+}
+
+// The first `m` places of a buffer that has more.
+fn Buffer::first<A>({ m, k: ℕ }, b: Buffer(A, k), fits: m <= k) → Buffer(A, m) {
+    Buffer::mk(b.items, le_trans(m, k, _, fits, b.room))
+}
+
 // # What a round can do
 
 // The variables of a loop are a pair of the kernel, `Sigma`.
@@ -183,6 +201,25 @@ namespace Rounds({ n, m: Nat }) {
         Rounds(n, m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), λ i there out => Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, there)), there), λ(out: Buffer(A, m)) => out)
     {
         λ i there out => Written::unique(there, Lanes::write_round(gives, out, i, there), one_by_one_rule(n, _, λ j b => Written(m, value, i, i + j, out, b), λ j less b so_far => Written::up_to(by omega, Written::then(by omega, by omega, so_far, Written::one(b, i + j))), out, Written::up_to(by omega, Written::none(i, out))))
+    }
+
+    // The same if `out` has more places than the loop has rounds.
+    theorem write_in<A>(
+        { k: ℕ }, fits: m <= k, { value: (i: ℕ) → i < m → A → A },
+        { block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<A, n> },
+        gives: Lanes::GivesNew(n, m, value, block),
+    ):
+        Rounds(n, m, λ i out h => Buffer::set(k, out, i, value(i, h, Buffer::get(k, out, i, lt_of_lt_of_le(_, _, _, h, fits))), lt_of_lt_of_le(_, _, _, h, fits)), λ i there out => Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, le_trans(_, _, _, there, fits))), le_trans(_, _, _, there, fits)), λ(out: Buffer(A, k)) => out)
+    {
+        λ i there out => {
+            let one :=
+                λ(j: ℕ) (less: j < n) (out: Buffer(A, k)) => Buffer::set(k, out, i + j, value(i + j, Lanes::in_block(there, less), Buffer::get(k, out, i + j, lt_of_lt_of_le(_, _, _, Lanes::in_block(there, less), fits))), lt_of_lt_of_le(_, _, _, Lanes::in_block(there, less), fits));
+            let after :=
+                Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, le_trans(_, _, _, there, fits))), le_trans(_, _, _, there, fits));
+            have in_first: after.items = one_by_one(n, one, out).items :=
+                cong_fn(λ(b: Buffer(A, m)) => b.items, write(gives)(i, there, out.first(fits)).trans(one_by_one_seen(n, one, _, λ out => out.first(fits), λ j less s => Buffer::same_items(one(j, less, s).first(fits), Refl(), _), out).symm));
+            Buffer::same_items(after, in_first, _)
+        }
     }
 }
 
@@ -432,6 +469,18 @@ namespace Widened({ n, m: Nat }) {
         out: Buffer(A, m),
     ) → Widened(n, m, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), out) {
         Widened::mk(Buffer(A, m), λ i there out => Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, there)), there), λ out => out, Rounds::write(gives), out, Refl())
+    }
+
+    // The same for a buffer with more places than rounds.
+    fn change_in<A>(
+        { k: ℕ },
+        fits: m <= k,
+        value: (i: ℕ) → i < m → A → A,
+        { block: (i: ℕ) → i + n <= m → Lanes<A, n> → Lanes<A, n> },
+        gives: Lanes::GivesNew(n, m, value, block),
+        out: Buffer(A, k),
+    ) → Widened(n, m, λ i out h => Buffer::set(k, out, i, value(i, h, Buffer::get(k, out, i, lt_of_lt_of_le(_, _, _, h, fits))), lt_of_lt_of_le(_, _, _, h, fits)), out) {
+        Widened::mk(Buffer(A, k), λ i there out => Lanes::store(out, i, block(i, there, Lanes::present(n, out, i, le_trans(_, _, _, there, fits))), le_trans(_, _, _, there, fits)), λ out => out, Rounds::write_in(fits, gives), out, Refl())
     }
 
     // `out[i] := value(i)`
