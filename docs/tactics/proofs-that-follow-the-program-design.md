@@ -567,7 +567,7 @@ while lo < hi {
 1. What isn't true at the start goes. Usually fewer than ten are left.
 2. The function is read again, and the rest is assumed in the body. The proofs there say what they used.
 3. Only what was used has to be kept, and what those proofs use in turn. What a round breaks goes, and what had used it gets another proof.
-4. The function is read a second time, with just the claims that are needed. In nearly all cases that is one for each loop.
+4. The function is read a second time, with just the claims that are needed, and without one that follows from the others. In nearly all cases that is one for each loop. For `partition` in quicksort it is `i <= j ∧ j < hi`.
 
 If something *after* the loop needs a claim, or a loop around it does, step 2 runs once more with that claim on the list. There is no order of loops to choose: all loops of a function are guessed about at once.
 
@@ -575,7 +575,7 @@ If something *after* the loop needs a claim, or a loop around it does, step 2 ru
 
 The claim has to be a part of the loop's state, with its proof, since `xs[m]` in the body has that proof in it. So the state of such a loop is a record of the library, `Loop::KeptState(λ now => now.hi <= len(xs))`, with the variables and the proof. Nobody has to know:
 
-- **`now` is still the variables.** `now.lo`, `let (lo, hi) := now;`, and `f(now)` for a function of the pair work as before. All proofs about the changed programs stayed as they were, except for two in `lower_bound` that had taken `hi <= n` out of the test, and got shorter.
+- **`now` is still the variables.** `now.lo`, `let (lo, hi) := now;`, and `f(now)` for a function of the pair work as before. Proofs about the changed programs stayed as they were. Where one had taken `hi <= n` out of the test, or had an `if` to open, it got shorter.
 - **The other way works too.** `(0, len(xs))` is a state where one is expected, and `omega` proves the claim for it.
 - **`omega` knows the claim** in `?round` and `?end` of `Loop::keeps`, and after the loop.
 - **It is shown** where a goal is shown:
@@ -604,16 +604,16 @@ The claim has to be a part of the loop's state, with its proof, since `xs[m]` in
 
 | | Found | Gone from the programs |
 | --- | --- | --- |
-| Tests of loops | 18 of 21. The others need something that the function has to ask for: `x < n` in `root` (twice), `j <= len(ys)` in `copy_rest` | 10. Five in [`lib/native/examples`](../../lib/native/examples/loops.hthr) stay, since they are there to show what the optimizer does with such a test. In the sieve of the race the compiler makes better code with `j < n` ([issue](../../issues/compiler-sees-what-a-loop-keeps.md)). In the [sieve with its running time](../../lib/std/cost/native/sieve.hthr) the theorem is about machine code, where only a test tells it |
-| `if`s that always pass | 9 of 11. `count < m` in Kruskal's algorithm (twice) follows from `count <= i`, and `i` is the number of the round, which isn't in the state | 8. The ninth is in the sieve with its running time |
+| Tests of loops | 18 of 21. The others need something that the function has to ask for: `x < n` in `root` (twice), `j <= len(ys)` in `copy_rest` | 13. Five in [`lib/native/examples`](../../lib/native/examples/loops.hthr) stay, since they are there to show what the optimizer does with such a test |
+| `if`s that always pass | 9 of 11. `count < m` in Kruskal's algorithm (twice) follows from `count <= i`, and `i` is the number of the round, which isn't in the state | 9 |
 
-`wanders` in the same file has a test `hi <= n` that looks like the others and that a round breaks. It isn't found, as it should be.
+`wanders` in `loops.hthr` has a test `hi <= n` that looks like the others and that a round breaks. It isn't found, as it should be.
 
 ### What it costs
 
 - **Nothing for a program that checks without it.**
 - **Time to check, where it is needed.** The function is read about twice more: once with all guesses, and once with the claims that are needed. That is at most three times the work (`lower_bound` and `sieve` in `bench/programs`), and for `quicksort`, `heapsort` and `kruskal` about a sixth more. The trial had guessed less, since it counted the `omega` calls and not how long one takes in a body with terms such as `a[j]` ([issue](../../issues/omega-reads-the-proofs-in-a-term.md)). A program with a real mistake pays the first of the two before its error comes.
-- **Nothing at run time.** The claim is a proof, and `by read` leaves it out. Of the eight programs in `bench/programs` that lost a test, `lower_bound`, `heapsort` and `kruskal_lists` have the same machine code as before, since [the optimizer](../../lib/native/optimize/holding.hthr) had dropped it already. `quicksort`, `insertion_sort`, `levenshtein` and `add_big_to` are shorter. The sieve is the exception above.
+- **Nothing at run time.** The claim is a proof. The compiler's reader [says it in the code](../../crates/elab-v2-arena/src/tactics/read/facts.rs) as something `known`, which makes no instruction. So the optimizer still knows `j < n` in the sieve, and computes `n - i` once and not `n - j` in each round. And a theorem about running time gets the claim, as [the one about the sieve](../../lib/std/cost/native/sieve.hthr) does. Of the eight programs in `bench/programs` that lost a test, `lower_bound`, `heapsort` and `kruskal_lists` have the same machine code as before, since the optimizer had dropped the test already, and the other five are shorter.
 
 ### What is left over
 

@@ -346,6 +346,8 @@ impl Elab<'_, '_> {
             } else { missed = Some(g) }
         }
         self.one_try = false;
+        let last = { let found = self.module.kept.borrow(); !found.searching && !found.settled };
+        if last && k.guesses.len() > 1 { self.leave_out_implied(&mut k, &mut start, &state, d)?; }
         {
             let mut found = self.module.kept.borrow_mut();
             if let Some(old) = found.guesses(stmt) { old.clone_from(&k.guesses) } else { found.loops.push((stmt, k.guesses.clone())) }
@@ -365,6 +367,42 @@ impl Elab<'_, '_> {
         let family_ty = self.a.put(Pi(plain, claims))?;
         k.ty = self.library_call(LOOP, KEPT, &[(plain, sort), (k.family, family_ty)], true)?.0;
         Ok(Some((k, self.joined_proofs(&start)?.0)))
+    }
+
+    /// `0 < i` says nothing beside `2 <= i`. Of claims that follow from each other
+    /// the first one stays.
+    fn leave_out_implied(&mut self, k: &mut Keeping, start: &mut Vec<(E, E)>, state: &State, d: usize) -> Result<()> {
+        let (lets, starts, all) = (self.lets.len(), self.starts.len(), k.guesses.clone());
+        self.enter(state, k.outer)?;
+        let vars = (0..state.slots.len()).rev().map(|i| self.a.put(Var(i as u32))).collect::<Result<Vec<_>>>()?;
+        let mut claims = self.claims_for(k, &vars)?;
+        for i in (0..claims.len()).rev() {
+            if claims.len() == 1 { break }
+            let claim = claims.remove(i);
+            let others = self.joined_claims(&claims)?;
+            self.ctx.push((None, others));
+            let goal = self.a.shift(claim, 1)?;
+            let used = self.module.kept.borrow().used.len();
+            let proof = self.tried(|el| el.by_call("omega", &[], goal, d));
+            self.module.kept.borrow_mut().used.truncate(used);
+            self.ctx.pop();
+            match proof? {
+                Ok(_) => { k.guesses.remove(i); k.claims.remove(i); start.remove(i); }
+                Err(e) if e.wants_more() => return Err(e),
+                Err(_) => claims.insert(i, claim),
+            }
+        }
+        self.ctx.truncate(k.outer);
+        self.lets.truncate(lets);
+        self.starts.truncate(starts);
+        if k.guesses.len() < all.len() {
+            // A proof could still need one of them as it is.
+            let found = &mut *self.module.kept.borrow_mut();
+            let before = found.loops.clone();
+            let with = found.all.get_or_insert(before).iter_mut().find(|l| l.0 == k.stmt);
+            if let Some((_, guesses)) = with && !all.iter().all(|g| guesses.contains(g)) { *guesses = all; }
+        }
+        Ok(())
     }
 
     /// Prove a claim for a state, and remember which other claims that uses.
