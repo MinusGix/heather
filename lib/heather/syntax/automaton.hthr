@@ -34,23 +34,26 @@ namespace Automaton {
     // The state with this number, or some other list if there is none.
     fn state(i: u8) → Rules(ℕ) { (nth(states(), i.toNat())).unwrap_or(start(false)) }
 
-    // From a state with these rules, each letter leads where the row says for its column.
-    fn row_is_right(rules: Rules(ℕ), columns: List<String>, row: List<u8>) → Bool {
+    // Whether `leads(c, to)` holds for each letter `c` of each column, where `to` is what the row has for the column.
+    fn row_fits(leads: ℕ → u8 → Bool, columns: List<String>, row: List<u8>) → Bool {
         match columns generalizing (row) {
             [] => true,
             [letters, ..columns] with (ih) => match row {
                 [] => false,
-                [to, ..row] => (Regex::codes(letters)).all(λ c => Rules::after(rules, c) == state(to)) && ih(row),
+                [to, ..row] => (Regex::codes(letters)).all(λ c => leads(c, to)) && ih(row),
             },
         }
     }
+
+    // From a state with these rules, each letter leads where the row says for its column.
+    fn row_is_right(rules: Rules(ℕ), row: List<u8>) → Bool { row_fits(λ c to => Rules::after(rules, c) == state(to), columns(), row) }
 
     fn rows_are_right(states: List<Rules(ℕ)>, rows: List<List<u8>>) → Bool {
         match states generalizing (rows) {
             [] => true,
             [rules, ..states] with (ih) => match rows {
                 [] => false,
-                [row, ..rows] => row_is_right(rules, columns(), row) && ih(rows),
+                [row, ..rows] => row_is_right(rules, row) && ih(rows),
             },
         }
     }
@@ -58,45 +61,54 @@ namespace Automaton {
     // Twelve rows at a time. All of them would be too much for one proof.
     fn part_is_right(k: ℕ) → Bool { rows_are_right(take(drop(states(), 12 * k), 12), drop(rows(), 12 * k)) }
 
-    theorem part_0: part_is_right(0) { Refl() }
+    fn PartsBelow(n: ℕ) → Sort {
+        match n {
+            0 => Unit,
+            Succ(k) => PartsBelow(k) ∧ part_is_right(k),
+        }
+    }
 
-    theorem part_1: part_is_right(1) { Refl() }
+    theorem parts_0: PartsBelow(0) { () }
 
-    theorem part_2: part_is_right(2) { Refl() }
+    theorem parts_1: PartsBelow(1) { ⟨parts_0, Refl()⟩ }
 
-    theorem part_3: part_is_right(3) { Refl() }
+    theorem parts_2: PartsBelow(2) { ⟨parts_1, Refl()⟩ }
 
-    theorem part_4: part_is_right(4) { Refl() }
+    theorem parts_3: PartsBelow(3) { ⟨parts_2, Refl()⟩ }
 
-    theorem part_5: part_is_right(5) { Refl() }
+    theorem parts_4: PartsBelow(4) { ⟨parts_3, Refl()⟩ }
 
-    theorem part_6: part_is_right(6) { Refl() }
+    theorem parts_5: PartsBelow(5) { ⟨parts_4, Refl()⟩ }
 
-    theorem part_7: part_is_right(7) { Refl() }
+    theorem parts_6: PartsBelow(6) { ⟨parts_5, Refl()⟩ }
 
-    theorem part_8: part_is_right(8) { Refl() }
+    theorem parts_7: PartsBelow(7) { ⟨parts_6, Refl()⟩ }
 
-    theorem part_9: part_is_right(9) { Refl() }
+    theorem parts_8: PartsBelow(8) { ⟨parts_7, Refl()⟩ }
 
-    theorem part_10: part_is_right(10) { Refl() }
+    theorem parts_9: PartsBelow(9) { ⟨parts_8, Refl()⟩ }
 
-    theorem part_11: part_is_right(11) { Refl() }
+    theorem parts_10: PartsBelow(10) { ⟨parts_9, Refl()⟩ }
 
-    theorem part_12: part_is_right(12) { Refl() }
+    theorem parts_11: PartsBelow(11) { ⟨parts_10, Refl()⟩ }
 
-    theorem part_13: part_is_right(13) { Refl() }
+    theorem parts_12: PartsBelow(12) { ⟨parts_11, Refl()⟩ }
 
-    theorem part_14: part_is_right(14) { Refl() }
+    theorem parts_13: PartsBelow(13) { ⟨parts_12, Refl()⟩ }
 
-    theorem part_15: part_is_right(15) { Refl() }
+    theorem parts_14: PartsBelow(14) { ⟨parts_13, Refl()⟩ }
 
-    theorem part_16: part_is_right(16) { Refl() }
+    theorem parts_15: PartsBelow(15) { ⟨parts_14, Refl()⟩ }
 
-    theorem part_17: part_is_right(17) { Refl() }
+    theorem parts_16: PartsBelow(16) { ⟨parts_15, Refl()⟩ }
 
-    theorem part_18: part_is_right(18) { Refl() }
+    theorem parts_17: PartsBelow(17) { ⟨parts_16, Refl()⟩ }
 
-    theorem part_19: part_is_right(19) { Refl() }
+    theorem parts_18: PartsBelow(18) { ⟨parts_17, Refl()⟩ }
 
-    theorem part_20: part_is_right(20) { Refl() }
+    theorem parts_19: PartsBelow(19) { ⟨parts_18, Refl()⟩ }
+
+    theorem parts_20: PartsBelow(20) { ⟨parts_19, Refl()⟩ }
+
+    theorem parts_21: PartsBelow(21) { ⟨parts_20, Refl()⟩ }
 }

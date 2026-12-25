@@ -1,0 +1,380 @@
+// Each step in the table is a step of the rules.
+import std::data::list::mem;
+import std::data::list::window;
+import std::tactic::bv_decide;
+import std::tactic::ground;
+import self::automaton;
+import self::machine;
+
+namespace Automaton {
+    // # From the parts to every row
+    theorem part_below(n: ℕ): PartsBelow(n) → ∀ k < n, part_is_right(k) {
+        match n {
+            0 => λ _ k small => false_elim(by omega),
+            Succ(n) => λ ⟨before, last⟩ k small => if here: k = n {
+                rw(here);
+                last
+            } else { part_below(n, before, k, by omega) },
+        }
+    }
+
+    theorem row_of(states: List<Rules(ℕ)>): ∀ rows: List<List<u8>>, rows_are_right(states, rows) → ∀ i: ℕ, ∀ rules: Rules(ℕ), nth(states, i) = Some(rules) → ∃ row: List<u8>, nth(rows, i) = Some(row) ∧ row_is_right(rules, row) {
+        match states {
+            [] => λ _ _ i _ here => match i {
+                _ => by ground(here)
+            },
+            [first, ..states] => λ rows right i rules here => match rows {
+                [] => impossible(right),
+                [row, ..rows] => {
+                    have ⟨one, later⟩ := Bool::and_true_iff(_, _).mp(right);
+                    match i {
+                        0 => ⟨row, Refl(), by ground(one, here)⟩,
+                        Succ(i) => row_of(states, rows, later, i, rules, here),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem number_of_states: len(states()) = 242 { Refl() }
+
+    theorem row_is(s: ℕ, { rules: Rules(ℕ) }, here: nth(states(), s) = Some(rules)): ∃ row: List<u8>, nth(rows(), s) = Some(row) ∧ row_is_right(rules, row) {
+        have small := nth_some_below(_, _, _, here);
+        rw(number_of_states) in small;
+        have whole: 12 * (s / 12) + s % 12 = s := by omega;
+        have place: nth(take(drop(states(), 12 * (s / 12)), 12), s % 12) = Some(rules) := {
+            rw(nth_of_take(drop(states(), 12 * (s / 12)), 12, s % 12, by omega), nth_from(states(), 12 * (s / 12), s % 12), whole);
+            here
+        };
+        have ⟨row, there, right⟩ := row_of(_, _, part_below(21, parts_21, s / 12, by omega), _, _, place);
+        rw(nth_from(rows(), 12 * (s / 12), s % 12), whole) in there;
+        ⟨row, there, right⟩
+    }
+
+    theorem row_fits::at(leads: ℕ → u8 → Bool, groups: List<String>, line: List<u8>, fits: row_fits(leads, groups, line), k: ℕ, group: String, here: nth(groups, k) = Some(group), c: ℕ, there: c ∈ Regex::codes(group)): ∃ to: u8, nth(line, k) = Some(to) ∧ leads(c, to) {
+        match groups generalizing (line, fits, k, here) {
+            [] => match k {
+                _ => by ground(here)
+            },
+            [first, ..groups] => match line {
+                [] => impossible(fits),
+                [to, ..line] => {
+                    have ⟨one, later⟩ := Bool::and_true_iff(_, _).mp(fits);
+                    match k {
+                        0 => {
+                            have same: first = group := by ground(here);
+                            rw(same) in one;
+                            ⟨to, Refl(), List::all_iff.mp(one, c, there)⟩
+                        },
+                        Succ(k) => row_fits::at(leads, groups, line, later, k, group, here, c, there),
+                    }
+                },
+            },
+        }
+    }
+
+    // # The columns
+    // The column that `column` has for a letter is one of `columns`, and has this letter.
+    fn column_is_right(a: ℕ) → Bool {
+        match (nth(letters(), a), nth(column(), a)) {
+            (Some(c), Some(k)) => k.toNat() < 64 && match nth(columns(), k.toNat()) {
+                Some(letters) => (Regex::codes(letters)).any(λ d => d == c),
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    theorem columns_are_right: List::all(List::tabulate(149, λ a => a), column_is_right) { Refl() }
+
+    theorem column_is(a: ℕ, small: a < 149): ∃ c: ℕ, ∃ k: u8, ∃ letters: String, nth(Automaton::letters(), a) = Some(c) ∧ nth(column(), a) = Some(k) ∧ k.toNat() < 64 ∧ nth(columns(), k.toNat()) = Some(letters) ∧ c ∈ Regex::codes(letters) {
+        have right := List::all_iff.mp(columns_are_right, a, nth_mem(_, a, a, List::nth_tabulate(149, λ a => a, a, small)));
+        rw(column_is_right) in right;
+        match first: nth(Automaton::letters(), a) {
+            None => impossible(right),
+            Some(c) => match second: nth(column(), a) {
+                None => impossible(right),
+                Some(k) => {
+                    have ⟨inside, some⟩ := Bool::and_true_iff(_, _).mp(right);
+                    have inside: k.toNat() < 64 := std::num::nat::le_of_leb(_, _, inside);
+                    match third: nth(columns(), k.toNat()) {
+                        None => impossible(some),
+                        Some(letters) => {
+                            have ⟨d, there, same⟩ := List::any_iff.mp(some);
+                            rw(std::num::nat::same_sound(d, c, same)) in there;
+                            ⟨c, k, letters, Refl(), Refl(), inside, third, there⟩
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    // # One step
+    // What a byte says about what was read.
+    fn Is(state: u8, rules: Rules(ℕ)) → Sort { nth(states(), state.toNat()) = Some(rules) }
+
+    theorem Is::of_state({ i: u8 }, { rules: Rules(ℕ) }, small: i.toNat() < 242, is: state(i) = rules): Is(i, rules) {
+        have inside: i.toNat() < len(states()) := {
+            rw(number_of_states);
+            small
+        };
+        have ⟨found, there⟩ := nth_present(states(), i.toNat(), inside);
+        rw(state, there) in is;
+        there.trans(cong(λ r => Some(r), _, _, is))
+    }
+
+    theorem rows_have_64: rows().all(λ row => len(row) == 64 && row.all(λ to => to.toNat() < 242)) { Refl() }
+
+    theorem nth_flatten<A>({ size: ℕ }, rows: List<List<A>>, each: ∀ row ∈ rows, len(row) = size, i: ℕ, row: List<A>, here: nth(rows, i) = Some(row), k: ℕ, inside: k < size): nth(rows.flatten(), i * size + k) = nth(row, k) {
+        match rows generalizing (i, here, each) {
+            [] => match i {
+                _ => by ground(here)
+            },
+            [first, ..rows] => {
+                have length := each(first, Inl(Refl()));
+                match i {
+                    0 => {
+                        have same: first = row := by ground(here);
+                        have place: 0 * size + k = k := by omega;
+                        rw(place, -same);
+                        nth_append_lt(first, rows.flatten(), k, by omega)
+                    },
+                    Succ(i) => {
+                        have place: Succ(i) * size + k = len(first) + (i * size + k) := {
+                            rw(length);
+                            by ring
+                        };
+                        rw(place);
+                        nth_append_r(first, rows.flatten(), i * size + k).trans(nth_flatten(rows, λ row there => each(row, Inr(there)), i, row, here, k, inside))
+                    },
+                }
+            },
+        }
+    }
+
+    // What a table has at a place.
+    theorem table_at<A>({ n: ℕ }, table: Buffer(A, n), i: ℕ, inside: i < n, { x: A }, there: nth(table.items, i) = Some(x)): table[i] = x { Option::some_inj(_, _, (at_nth(table.items, i, Buffer::within(n, table, i, inside))).symm.trans(there)) }
+
+    theorem place_is(s, k: u8, small: k.toNat() < 64): (s.resize(64) << 6 | (k & 63).resize(64): u64).toNat() = s.toNat() * 64 + k.toNat() {
+        have small: k < 64 := by omega;
+        have sum: (s.resize(64) << 6 | (k & 63).resize(64): u64) = s.resize(64) * 64 + k.resize(64) := by bv_decide;
+        rw(sum);
+        by omega
+    }
+
+    theorem number_of_letters: len(letters()) = 149 { Refl() }
+
+    // With one more letter, the table goes where the rules go.
+    theorem step_is({ s: u8 }, { rules: Rules(ℕ) }, here: Is(s, rules), { a: u8 }, { c: ℕ }, letter: nth(Automaton::letters(), a.toNat()) = Some(c)): Is(step(s, a), Rules::after(rules, c)) {
+        have small := nth_some_below(_, _, _, letter);
+        rw(number_of_letters) in small;
+        have ⟨d, k, group, letter2, column, inside, found, there⟩ := column_is(a.toNat(), small);
+        have same: d = c := Option::some_inj(_, _, letter2.symm.trans(letter));
+        rw(same) in there;
+        have ⟨row, row_there, right⟩ := row_is(s.toNat(), here);
+        rw(row_is_right) in right;
+        have ⟨to, leads, is⟩ := row_fits::at(_, _, _, right, k.toNat(), group, found, c, there);
+        have ⟨length, each⟩ := Bool::and_true_iff(_, _).mp(List::all_iff.mp(rows_have_64, row, nth_mem(_, _, _, row_there)));
+        have goes: step(s, a) = to := {
+            rw(step);
+            rw(table_at(column_table(), a.toNat(), _, column));
+            have low: (s.resize(64) << 6 | (k & 63).resize(64): u64) < 16384 := by bv_decide;
+            table_at(row_table(), _, low, {
+                have lengths: ∀ row ∈ rows(), len(row) = 64 := λ row there => std::num::nat::same_sound(_, _, (Bool::and_true_iff(_, _).mp(List::all_iff.mp(rows_have_64, row, there))).left);
+                rw(place_is(s, k, inside));
+                (nth_flatten(rows(), lengths, s.toNat(), row, row_there, k.toNat(), inside)).trans(leads)
+            })
+        };
+        rw(goes);
+        Is::of_state(std::num::nat::le_of_leb(_, _, List::all_iff.mp(each, to, nth_mem(_, _, _, leads))), (Condition::yes(DecEq::decides, is)).symm)
+    }
+
+    // # The first character
+    // A `}` that may end a value leads to state 238. For all others it doesn't matter whether one may end.
+    fn first_is_right(a: ℕ) → Bool {
+        match (nth(letters(), a), nth(first(), a)) {
+            (Some(c), Some(to)) => to.toNat() < 242 && Rules::after(start(false), c) == state(to) && (a == 125 || Rules::after(start(true), c) == Rules::after(start(false), c)),
+            _ => false,
+        }
+    }
+
+    fn firsts_are_right(from: ℕ) → Bool { List::all(List::tabulate(30, λ i => from + i), λ a => 149 <= a || first_is_right(a)) }
+
+    theorem firsts_0: firsts_are_right(0) { Refl() }
+
+    theorem firsts_30: firsts_are_right(30) { Refl() }
+
+    theorem firsts_60: firsts_are_right(60) { Refl() }
+
+    theorem firsts_90: firsts_are_right(90) { Refl() }
+
+    theorem firsts_120: firsts_are_right(120) { Refl() }
+
+    theorem firsts_are_right::at({ from: ℕ }, right: firsts_are_right(from), a: ℕ, low: from <= a, high: a < from + 30, small: a < 149): first_is_right(a) {
+        have there := nth_mem(_, a - from, _, List::nth_tabulate(30, λ i => from + i, a - from, by omega));
+        have one := List::all_iff.mp(right, _, there);
+        have same: from + (a - from) = a := by omega;
+        rw(same) in one;
+        match Bool::or_true_iff(_, _).mp(one) {
+            Inl(far) => {
+                have far := std::num::nat::le_of_leb(_, _, far);
+                false_elim(by omega)
+            },
+            Inr(right) => right,
+        }
+    }
+
+    theorem first_is(a: ℕ, small: a < 149): first_is_right(a) {
+        if h: a < 30 { firsts_are_right::at(firsts_0, a, by omega, by omega, small) } else if h: a < 60 { firsts_are_right::at(firsts_30, a, by omega, by omega, small) } else if h: a < 90 { firsts_are_right::at(firsts_60, a, by omega, by omega, small) } else if h: a < 120 { firsts_are_right::at(firsts_90, a, by omega, by omega, small) } else { firsts_are_right::at(firsts_120, a, by omega, by omega, small) }
+    }
+
+    theorem behind_is_right: Rules::after(start(true), 125) = state(238) { Refl() }
+
+    // # The ends
+    // Whether this is the rule that can end in a state, or 96.
+    fn last_fits(rules: Rules(ℕ), rule: u8) → Bool {
+        match Rules::ends(rules) {
+            None => rule == 96,
+            Some(r) => rule.toNat() == r && r < 96,
+        }
+    }
+
+    fn lasts_fit(states: List<Rules(ℕ)>, last: List<u8>) → Bool {
+        match states generalizing (last) {
+            [] => true,
+            [rules, ..states] with (ih) => match last {
+                [] => false,
+                [rule, ..last] => last_fits(rules, rule) && ih(last),
+            },
+        }
+    }
+
+    theorem lasts_are_right: lasts_fit(states(), last()) { Refl() }
+
+    theorem lasts_fit::at(all: List<Rules(ℕ)>, rules: List<u8>, fit: lasts_fit(all, rules), i: ℕ, now: Rules(ℕ), here: nth(all, i) = Some(now)): ∃ rule: u8, nth(rules, i) = Some(rule) ∧ last_fits(now, rule) {
+        match all generalizing (rules, fit, i, here) {
+            [] => match i {
+                _ => by ground(here)
+            },
+            [_, ..all] => match rules {
+                [] => impossible(fit),
+                [rule, ..rules] => {
+                    have ⟨one, later⟩ := Bool::and_true_iff(_, _).mp(fit);
+                    match i {
+                        0 => {
+                            have same := Option::some_inj(_, _, here);
+                            rw(-same);
+                            ⟨rule, Refl(), one⟩
+                        },
+                        Succ(i) => lasts_fit::at(all, rules, later, i, now, here),
+                    }
+                },
+            },
+        }
+    }
+
+    // The rule that `last_table` has for a state is the first one that can end there.
+    fn Ends(now: Rules(ℕ), rule: u8) → Sort {
+        match Rules::ends(now) {
+            None => rule = 96,
+            Some(r) => rule.toNat() = r ∧ rule != 96,
+        }
+    }
+
+    theorem last_is({ s: u8 }, { now: Rules(ℕ) }, here: Is(s, now)): Ends(now, last_table()[s]) {
+        have ⟨rule, there, fits⟩ := lasts_fit::at(_, _, lasts_are_right, s.toNat(), now, here);
+        rw(table_at(last_table(), s.toNat(), _, there));
+        rw(last_fits) in fits;
+        match Rules::ends(now) {
+            None => Condition::yes(DecEq::decides, fits),
+            Some(r) => {
+                have ⟨same, small⟩ := Bool::and_true_iff(_, _).mp(fits);
+                have same := std::num::nat::same_sound(_, _, same);
+                have small := std::num::nat::le_of_leb(_, _, small);
+                ⟨same, λ no => by omega⟩
+            },
+        }
+    }
+
+    // Only in the first state nothing can come.
+    fn more_can_come(states: List<Rules(ℕ)>) → Bool { drop(states, 1).all(λ rules => rules != []) }
+
+    theorem more_come: more_can_come(states()) { Refl() }
+
+    theorem over_iff({ s: u8 }, { now: Rules(ℕ) }, here: Is(s, now)): s = 0 ↔ now = [] {
+        match place: s.toNat() {
+            0 => {
+                have here: nth(states(), s.toNat()) = Some(now) := here;
+                rw(place) in here;
+                have none: now = [] := (Option::some_inj(_, _, (Refl(): nth(states(), 0) = Some([])).symm.trans(here))).symm;
+                ⟨λ _ => none, λ _ => by omega⟩
+            },
+            Succ(i) => {
+                have here: nth(states(), s.toNat()) = Some(now) := here;
+                have at_1: nth(drop(states(), 1), i) = Some(now) := {
+                    have same: 1 + i = s.toNat() := by omega;
+                    rw(nth_from(states(), 1, i), same);
+                    here
+                };
+                have some: now != [] := Condition::yes(Condition::not(DecEq::decides), List::all_iff.mp(more_come, now, nth_mem(_, _, _, at_1)));
+                ⟨λ no => by omega, λ no => false_elim(some(no))⟩
+            },
+        }
+    }
+
+    // # Numbers and kinds
+    fn kind_at(rule: ℕ) → Kind {
+        match nth(rules(), rule) {
+            None => Other,
+            Some((kind, _)) => kind,
+        }
+    }
+
+    theorem start_is(ends_value: Bool): Kind::table(ends_value) = map(start(ends_value), λ (rule, texts) => (kind_at(rule), texts)) {
+        match ends_value {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    // What `piece` begins with.
+    theorem begins_with({ a: u8 }, { c: ℕ }, letter: nth(letters(), a.toNat()) = Some(c), ends_value: Bool): Is(if ends_value && a = 125 { 238 } else { first_table()[a] }, Rules::after(start(ends_value), c)) {
+        have small := nth_some_below(_, _, _, letter);
+        rw(number_of_letters) in small;
+        have right := first_is(a.toNat(), small);
+        rw(first_is_right, letter) in right;
+        match there: nth(first(), a.toNat()) {
+            None => impossible(right),
+            Some(to) => {
+                have ⟨known, same⟩ := Bool::and_true_iff(_, _).mp(right);
+                have ⟨low, goes⟩ := Bool::and_true_iff(_, _).mp(known);
+                have usual: Is(first_table()[a], Rules::after(start(false), c)) := {
+                    rw(table_at(first_table(), a.toNat(), _, there));
+                    Is::of_state(std::num::nat::le_of_leb(_, _, low), (Condition::yes(DecEq::decides, goes)).symm)
+                };
+                match ends_value {
+                    false => usual,
+                    true => if brace: a = 125 {
+                        rw(brace) in letter;
+                        have is: c = 125 := (Option::some_inj(_, _, (Refl(): nth(letters(), 125) = Some(125)).symm.trans(letter))).symm;
+                        rw(is, brace);
+                        Is::of_state(by omega, behind_is_right.symm)
+                    } else {
+                        match Bool::or_true_iff(_, _).mp(same) {
+                            Inl(is) => {
+                                have is: a.toNat() = 125 := std::num::nat::same_sound(_, _, is);
+                                false_elim(brace(by omega))
+                            },
+                            Inr(is) => {
+                                have is: Rules::after(start(true), c) = Rules::after(start(false), c) := Condition::yes(DecEq::decides, is);
+                                rw(is);
+                                usual
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+}
