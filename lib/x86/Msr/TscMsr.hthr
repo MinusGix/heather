@@ -31,12 +31,12 @@ namespace TscMsr {
         }
     }
 
-    fn ofIndex(x: Bits(32)) → Option<TscMsr> { List::find_opt(|y| beq(index(y), x), [TscMsr::tsc, TscMsr::tscAdjust]) }
+    fn ofIndex(x: Bits(32)) → Option<TscMsr> { List::find_opt(λ y => beq(y.index(), x), [TscMsr::tsc, TscMsr::tscAdjust]) }
 
     fn implemented(c: CpuModel, y: TscMsr) → Bool {
         match y {
             tsc => true,
-            tscAdjust => CpuModel::has(c, Feature::tscAdjust)
+            tscAdjust => c.has(Feature::tscAdjust)
         }
     }
 
@@ -49,10 +49,10 @@ namespace TscMsr {
 
     // Changing the counter while a timer deadline is set is not modelled.
     fn write(reg: TscMsr, v: Bits(64)) → Sem(Unit) {
-        let change = v - (<- read(reg));
-        <- Fault::stuckUnless(beq(change, bv(0, 64)) || (! Countdown::hasDeadline((<- Sem::ask(Req::readApic)).timer.countdown)));
-        Sem::modifyRegs(|r| r with { tscAdjust = r.tscAdjust + change })
+        let change := v - (<- reg.read());
+        <- Fault::stuckUnless(beq(change, bv(0, 64)) || (! (<- Sem::ask(Req::readApic)).timer.countdown.hasDeadline()));
+        Sem::modifyRegs(λ r => r with { tscAdjust = r.tscAdjust + change })
     }
 
-    fn spec(reg: TscMsr) → MsrSpec { MsrSpec::serializing(|x| implemented(x, reg), |_| read(reg), write(reg)) }
+    fn spec(reg: TscMsr) → MsrSpec { MsrSpec::serializing(λ x => implemented(x, reg), λ _ => reg.read(), reg.write()) }
 }

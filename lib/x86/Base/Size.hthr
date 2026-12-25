@@ -14,7 +14,7 @@ inductive Size {
 }
 
 namespace Size {
-    fn position(x: Size) → Nat {
+    fn position(x: Size) → ℕ {
         match x {
             b8 => 0,
             b16 => 1,
@@ -25,7 +25,7 @@ namespace Size {
 }
 
 instance DecidableEq<Size> {
-    beq := |a, b| beq(Size::position(a), Size::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 inductive Size16Up {
@@ -35,7 +35,7 @@ inductive Size16Up {
 }
 
 namespace Size16Up {
-    fn position(x: Size16Up) → Nat {
+    fn position(x: Size16Up) → ℕ {
         match x {
             b16 => 0,
             b32 => 1,
@@ -45,7 +45,7 @@ namespace Size16Up {
 }
 
 instance DecidableEq<Size16Up> {
-    beq := |a, b| beq(Size16Up::position(a), Size16Up::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 inductive Size32Up {
@@ -54,7 +54,7 @@ inductive Size32Up {
 }
 
 namespace Size32Up {
-    fn position(x: Size32Up) → Nat {
+    fn position(x: Size32Up) → ℕ {
         match x {
             b32 => 0,
             b64 => 1
@@ -63,7 +63,7 @@ namespace Size32Up {
 }
 
 instance DecidableEq<Size32Up> {
-    beq := |a, b| beq(Size32Up::position(a), Size32Up::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 inductive Size32Down {
@@ -83,7 +83,7 @@ inductive Size16To32 {
 }
 
 namespace Size16To32 {
-    fn position(x: Size16To32) → Nat {
+    fn position(x: Size16To32) → ℕ {
         match x {
             b16 => 0,
             b32 => 1
@@ -92,11 +92,11 @@ namespace Size16To32 {
 }
 
 instance DecidableEq<Size16To32> {
-    beq := |a, b| beq(Size16To32::position(a), Size16To32::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 namespace Size {
-    fn bits(x: Size) → Nat {
+    fn bits(x: Size) → ℕ {
         match x {
             b8 => 8,
             b16 => 16,
@@ -126,11 +126,11 @@ namespace Size32Up {
 }
 
 namespace Size16Up {
-    fn bits(s: Size16Up) → Nat { Size::bits(size(s)) }
+    fn bits(s: Size16Up) → ℕ { s.size().bits() }
 }
 
 namespace Size32Up {
-    fn bits(s: Size32Up) → Nat { Size::bits(size(s)) }
+    fn bits(s: Size32Up) → ℕ { s.size().bits() }
 }
 
 namespace Size32Down {
@@ -162,15 +162,15 @@ namespace Size16To32 {
 }
 
 namespace Size {
-    fn bytes(sz: Size) → Nat { bits(sz) / 8 }
+    fn bytes(sz: Size) → ℕ { sz.bits() / 8 }
 }
 
 namespace Size16Up {
-    fn bytes(s: Size16Up) → Nat { Size::bytes(size(s)) }
+    fn bytes(s: Size16Up) → ℕ { s.size().bytes() }
 }
 
 namespace Size32Up {
-    fn bytes(s: Size32Up) → Nat { Size::bytes(size(s)) }
+    fn bytes(s: Size32Up) → ℕ { s.size().bytes() }
 
     fn embed(x: Size32Up) → Size16Up {
         match x {

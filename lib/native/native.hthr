@@ -16,28 +16,28 @@ namespace Native {
     // ## How a function is called
     fn joined(us, ps: List<Ty>) → Vals(us) → Vals(ps) → Vals(us ++ ps) {
         match us {
-            Nil => |_, w| w,
-            Cons(_, _) with (ih) => |v, w| (v.fst, ih(v.snd, w))
+            [] => λ _ w => w,
+            [_, .._] with (ih) => λ v w => (v.fst, ih(v.snd, w))
         }
     }
 
     // How a function of this type becomes a routine: how each argument goes in, and
     // in which way and with what values each result comes back.
-    inductive Passing: (A: Sort) → List<Ty> → Ways() → Sort(1) {
+    inductive Passing: (A: Sort) → List<Ty> → Ways → Sort(1) {
         // The argument is passed as these values.
-        takes(T: Sort, us: List<Ty>, put: T → Vals(us), B: T → Sort, ps: List<Ty>, ways: Ways(), rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), us ++ ps, ways),
+        takes(T: Sort, us: List<Ty>, put: T → Vals(us), B: T → Sort, ps: List<Ty>, ways: Ways, rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), us ++ ps, ways),
         // The argument is there for the proofs only, so nothing is passed.
-        knows(T: Sort, B: T → Sort, ps: List<Ty>, ways: Ways(), rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), ps, ways),
-        gives(R: Sort, ways: Ways(), out: R → Left(ways)): Passing(R, Nil, ways)
+        knows(T: Sort, B: T → Sort, ps: List<Ty>, ways: Ways, rest: (x: T) → Passing(B(x), ps, ways)): Passing((x: T) → B(x), ps, ways),
+        gives(R: Sort, ways: Ways, out: R → Left(ways)): Passing(R, [], ways)
     }
 
     // `K` holds of the values that go in and come out, for all arguments. So with
     // `Returns` for `K` this says that the routine computes `f`.
-    fn Implements.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways() }, how: Passing(A, ps, ways)) → A → (Vals(ps) → Left(ways) → Sort(u)) → Sort(u) {
+    fn Implements.[u]({ A: Sort }, { ps: List<Ty> }, { ways: Ways }, how: Passing(A, ps, ways)) → A → (Vals(ps) → Left(ways) → Sort(u)) → Sort(u) {
         match how {
-            takes(T, us, put, B, ps, ways, _) with (rest) => |f, K| (x: T) → small_all(us)(put(x)) → rest(x)(f(x), |v, r| K(joined(us, ps)(put(x), v), r)),
-            knows(T, B, ps, ways, _) with (rest) => |f, K| (x: T) → rest(x)(f(x), K),
-            gives(R, ways, out) => |f, K| K((), out(f))
+            takes(T, us, put, B, ps, ways, _) with (rest) => λ f K => (x: T) → small_all(us)(put(x)) → rest(x)(f(x), λ v r => K(joined(us, ps)(put(x), v), r)),
+            knows(T, B, ps, ways, _) with (rest) => λ f K => (x: T) → rest(x)(f(x), K),
+            gives(R, ways, out) => λ f K => K((), out(f))
         }
     }
 
@@ -47,14 +47,14 @@ namespace Native {
         routine: Routine,
         how: Passing(A, routine.params, routine.ways),
         code: Code(routine.ways, Table::of_list(routine.params)),
-        needs: Program() → Sort,
-        right: (p: Program()) → p(routine) == Some(code) → needs(p) → Implements(how)(f, |v, r| Returns(p)(routine, v, r))
+        needs: Program → Sort,
+        right: (p: Program) → p(routine) = Some(code) → needs(p) → Implements(how)(f, λ v r => Returns(p)(routine, v, r))
     }
 
     // `p` has this code, and all that it needs. The `needs` of code are a `Linked`
     // for each function that it calls.
-    struct LinkedCode(A: Sort, f: A, n: NativeCode(A, f), p: Program()) {
-        found: p(n.routine) == Some(n.code),
+    struct LinkedCode(A: Sort, f: A, n: NativeCode(A, f), p: Program) {
+        found: p(n.routine) = Some(n.code),
         needs: n.needs(p)
     }
 }
@@ -63,32 +63,32 @@ namespace Native {
 fn Native({ A: Sort }, f: A) → Sort(1) { Native::NativeCode(A, f) }
 
 // `p` has this code, and all that it needs.
-fn Linked({ A: Sort }, { f: A }, n: Native(f), p: Native::Program()) → Sort { Native::LinkedCode(A, f, n, p) }
+fn Linked({ A: Sort }, { f: A }, n: Native(f), p: Native::Program) → Sort { Native::LinkedCode(A, f, n, p) }
 
 namespace Native {
-    theorem native_right(p: Program(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: p(f) == Some(c), v: Vals(f.params), x: Left(f.ways), s: small_all(f.params)(v), h: Reads(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x)): Returns(p)(f, v, x) { returns_right(p, f, c, found, v, x, h(small_start(f.params, v, s))) }
+    theorem native_right(p: Program, f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: p(f) = Some(c), v: Vals(f.params), x: Left(f.ways), s: small_all(f.params)(v), h: Reads(p, f.ways, Table::of_list(f.params), c, start(f.params, v), x)): Returns(p)(f, v, x) { returns_right(p, f, c, found, v, x, h(small_start(f.params, v, s))) }
 
     // ## A program of given routines
     // Each comparison computes to `Refl()` for equal things, so code that is
     // carried along one isn't stuck, and `p(routine) == Some(code)` is `Refl()` for a
     // program that is written out.
-    fn moved(a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, c: Code(u, Table::of_list(a))) → Option<Code(w, Table::of_list(b))> {
+    fn moved(a, b: List<Ty>, u, w: Ways, p: Option<(a = b)>, q: Option<(u = w)>, c: Code(u, Table::of_list(a))) → Option<Code(w, Table::of_list(b))> {
         match p {
             None => None,
             Some(p) => match q {
                 None => None,
-                Some(q) => Some(carry(|w: Ways()| Code(w, Table::of_list(b)), u, w, q, carry(|a: List<Ty>| Code(u, Table::of_list(a)), a, b, p, c)))
+                Some(q) => Some(carry(λ(w: Ways) => Code(w, Table::of_list(b)), u, w, q, carry(λ(a: List<Ty>) => Code(u, Table::of_list(a)), a, b, p, c)))
             }
         }
     }
 
     namespace Program {
-        fn empty → Program() { |_| None }
+        fn empty → Program { λ _ => None }
 
         // `p` with one more routine. It takes the place of one that `p` has under
         // the same name and with the same types.
-        fn with (p: Program(), r: Routine, c: Code(r.ways, Table::of_list(r.params))) → Program() {
-            |f| match same(r.name, f.name) {
+        fn with (p: Program, r: Routine, c: Code(r.ways, Table::of_list(r.params))) → Program {
+            λ f => match same(r.name, f.name) {
                 false => p(f),
                 true => match moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c) {
                     None => p(f),
@@ -97,16 +97,16 @@ namespace Native {
             }
         }
 
-        fn with_native({ A: Sort }, { f: A }, p: Program(), n: NativeCode(A, f)) → Program() { with (p, n.routine, n.code) }
+        fn with_native({ A: Sort }, { f: A }, p: Program, n: NativeCode(A, f)) → Program { with (p, n.routine, n.code) }
     }
 
     // The routine in `p` gives what the function gives. For concrete arguments
     // this computes to `Returns(p)(routine, …)`.
-    fn Runs({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program()) → Sort { Implements(n.how)(f, |v, r| Returns(p)(n.routine, v, r)) }
+    fn Runs({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program) → Sort { Implements(n.how)(f, λ v r => Returns(p)(n.routine, v, r)) }
 
     // For a program that is written out, `found` is `Refl()`. `needs` is `()` for
     // code that calls nothing, and otherwise pairs of `link`s, ended by `()`.
-    theorem link({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program(), found: p(n.routine) == Some(n.code), needs: n.needs(p)): Linked(n, p) { LinkedCode::mk(found, needs) }
+    theorem link({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program, found: p(n.routine) = Some(n.code), needs: n.needs(p)): Linked(n, p) { LinkedCode::mk(found, needs) }
 
-    theorem runs({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program(), h: Linked(n, p)): Runs(n, p) { n.right(p, h.found, h.needs) }
+    theorem runs({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program, h: Linked(n, p)): Runs(n, p) { n.right(p, h.found, h.needs) }
 }

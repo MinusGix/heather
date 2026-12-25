@@ -11,12 +11,12 @@ fn id_trans.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)) → NatTr
 
 // Two commuting squares sharing the edge g give the outer rectangle.
 theorem paste_squares.[v](D: Category.[v], a, b, c, d, e, t: D.obj, f: D.hom(a, b), g: D.hom(c, d), h: D.hom(e, t), i: D.hom(a, c), j: D.hom(b, d), k: D.hom(c, e), l: D.hom(d, t), p: D.eqv(a, d, D.comp(a, b, d, f, j), D.comp(a, c, d, i, g)), q: D.eqv(c, t, D.comp(c, d, t, g, l), D.comp(c, e, t, k, h))): D.eqv(a, t, D.comp(a, b, t, f, D.comp(b, d, t, j, l)), D.comp(a, e, t, D.comp(a, c, e, i, k), h)) {
-    let fj = D.comp(a, b, d, f, j);
-    let ig = D.comp(a, c, d, i, g);
-    let gl = D.comp(c, d, t, g, l);
-    let kh = D.comp(c, e, t, k, h);
-    let src = D.comp(a, b, t, f, D.comp(b, d, t, j, l));
-    let dst = D.comp(a, e, t, D.comp(a, c, e, i, k), h);
+    let fj := D.comp(a, b, d, f, j);
+    let ig := D.comp(a, c, d, i, g);
+    let gl := D.comp(c, d, t, g, l);
+    let kh := D.comp(c, e, t, k, h);
+    let src := D.comp(a, b, t, f, D.comp(b, d, t, j, l));
+    let dst := D.comp(a, e, t, D.comp(a, c, e, i, k), h);
     D.htrans(a, t, src, D.comp(a, d, t, fj, l), dst, D.hsym(a, t, D.comp(a, d, t, fj, l), src, D.assoc(a, b, d, t, f, j, l)), D.htrans(a, t, D.comp(a, d, t, fj, l), D.comp(a, d, t, ig, l), dst, D.resp(a, d, t, fj, ig, l, l, p, D.hrefl(d, t, l)), D.htrans(a, t, D.comp(a, d, t, ig, l), D.comp(a, c, t, i, gl), dst, D.assoc(a, c, d, t, i, g, l), D.htrans(a, t, D.comp(a, c, t, i, gl), D.comp(a, c, t, i, kh), dst, D.resp(a, c, t, i, i, gl, kh, D.hrefl(a, c, i), q), D.hsym(a, t, dst, D.comp(a, c, t, i, kh), D.assoc(a, c, e, t, i, k, h))))))
 }
 
@@ -27,10 +27,10 @@ fn Fun.[v](C: Category.[0], D: Category.[v]) → Category.[v] { Category::mk(Fun
 
 // Applying H to a commuting square uses both directions of fcomp.
 theorem map_square.[v, w](D: Category.[v], E: Category.[w], H: Functor(D, E), x, y, z, t: D.obj, f: D.hom(x, y), g: D.hom(y, t), h: D.hom(x, z), k: D.hom(z, t), p: D.eqv(x, t, D.comp(x, y, t, f, g), D.comp(x, z, t, h, k))): E.eqv(H.fobj(x), H.fobj(t), E.comp(H.fobj(x), H.fobj(y), H.fobj(t), H.fmap(x, y, f), H.fmap(y, t, g)), E.comp(H.fobj(x), H.fobj(z), H.fobj(t), H.fmap(x, z, h), H.fmap(z, t, k))) {
-    let a = E.comp(H.fobj(x), H.fobj(y), H.fobj(t), H.fmap(x, y, f), H.fmap(y, t, g));
-    let b = H.fmap(x, t, D.comp(x, y, t, f, g));
-    let c = H.fmap(x, t, D.comp(x, z, t, h, k));
-    let d = E.comp(H.fobj(x), H.fobj(z), H.fobj(t), H.fmap(x, z, h), H.fmap(z, t, k));
+    let a := E.comp(H.fobj(x), H.fobj(y), H.fobj(t), H.fmap(x, y, f), H.fmap(y, t, g));
+    let b := H.fmap(x, t, D.comp(x, y, t, f, g));
+    let c := H.fmap(x, t, D.comp(x, z, t, h, k));
+    let d := E.comp(H.fobj(x), H.fobj(z), H.fobj(t), H.fmap(x, z, h), H.fmap(z, t, k));
     E.htrans(H.fobj(x), H.fobj(t), a, b, d, E.hsym(H.fobj(x), H.fobj(t), b, a, H.fcomp(x, y, t, f, g)), E.htrans(H.fobj(x), H.fobj(t), b, c, d, H.fresp(x, t, D.comp(x, y, t, f, g), D.comp(x, z, t, h, k), p), H.fcomp(x, z, t, h, k)))
 }
 
@@ -43,39 +43,39 @@ fn hcomp.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], F, G: Func
 
 // Reassociate a four-arrow composite to expose its central pair.
 theorem middle_pair.[w](E: Category.[w], a, b, c, d, e: E.obj, f: E.hom(a, b), g: E.hom(b, c), h: E.hom(c, d), k: E.hom(d, e)): E.eqv(a, e, E.comp(a, c, e, E.comp(a, b, c, f, g), E.comp(c, d, e, h, k)), E.comp(a, b, e, f, E.comp(b, d, e, E.comp(b, c, d, g, h), k))) {
-    let gh = E.comp(b, c, d, g, h);
-    let hk = E.comp(c, d, e, h, k);
-    let l = E.comp(b, c, e, g, hk);
-    let r = E.comp(b, d, e, gh, k);
+    let gh := E.comp(b, c, d, g, h);
+    let hk := E.comp(c, d, e, h, k);
+    let l := E.comp(b, c, e, g, hk);
+    let r := E.comp(b, d, e, gh, k);
     E.htrans(a, e, E.comp(a, c, e, E.comp(a, b, c, f, g), hk), E.comp(a, b, e, f, l), E.comp(a, b, e, f, r), E.assoc(a, b, c, e, f, g, hk), E.resp(a, b, e, f, f, l, r, E.hrefl(a, b, f), E.hsym(b, e, r, l, E.assoc(b, c, d, e, g, h, k))))
 }
 
 // Replace the central pair using a commuting square. The outer
 // arrows stay fixed throughout.
 theorem middle_square.[w](E: Category.[w], a, b, c, t, d, e: E.obj, f: E.hom(a, b), g: E.hom(b, c), h: E.hom(c, d), i: E.hom(b, t), j: E.hom(t, d), k: E.hom(d, e), p: E.eqv(b, d, E.comp(b, t, d, i, j), E.comp(b, c, d, g, h))): E.eqv(a, e, E.comp(a, c, e, E.comp(a, b, c, f, g), E.comp(c, d, e, h, k)), E.comp(a, t, e, E.comp(a, b, t, f, i), E.comp(t, d, e, j, k))) {
-    let gh = E.comp(b, c, d, g, h);
-    let ij = E.comp(b, t, d, i, j);
-    let l = E.comp(b, d, e, gh, k);
-    let r = E.comp(b, d, e, ij, k);
-    let s = E.comp(a, c, e, E.comp(a, b, c, f, g), E.comp(c, d, e, h, k));
-    let z = E.comp(a, t, e, E.comp(a, b, t, f, i), E.comp(t, d, e, j, k));
+    let gh := E.comp(b, c, d, g, h);
+    let ij := E.comp(b, t, d, i, j);
+    let l := E.comp(b, d, e, gh, k);
+    let r := E.comp(b, d, e, ij, k);
+    let s := E.comp(a, c, e, E.comp(a, b, c, f, g), E.comp(c, d, e, h, k));
+    let z := E.comp(a, t, e, E.comp(a, b, t, f, i), E.comp(t, d, e, j, k));
     E.htrans(a, e, s, E.comp(a, b, e, f, l), z, middle_pair(E, a, b, c, d, e, f, g, h, k), E.htrans(a, e, E.comp(a, b, e, f, l), E.comp(a, b, e, f, r), z, E.resp(a, b, e, f, f, l, r, E.hrefl(a, b, f), E.resp(b, d, e, gh, ij, k, k, E.hsym(b, d, ij, gh, p), E.hrefl(d, e, k))), E.hsym(a, e, z, E.comp(a, b, e, f, r), middle_pair(E, a, b, t, d, e, f, i, j, k))))
 }
 
 theorem interchange.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], F, G, L: Functor(C, D), H, K, M: Functor(D, E), a: NatTrans(C, D, F, G), a2: NatTrans(C, D, G, L), b: NatTrans(D, E, H, K), b2: NatTrans(D, E, K, M)): TransEq(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, L, M), vcomp(C, E, comp_functor(C, D, E, F, H), comp_functor(C, D, E, G, K), comp_functor(C, D, E, L, M), hcomp(C, D, E, F, G, H, K, a, b), hcomp(C, D, E, G, L, K, M, a2, b2)), hcomp(C, D, E, F, L, H, M, vcomp(C, D, F, G, L, a, a2), vcomp(D, E, H, K, M, b, b2))) {
     λ x => {
-        let y = F.fobj(x);
-        let z = G.fobj(x);
-        let t = L.fobj(x);
-        let f = H.fmap(y, z, a.app(x));
-        let g = b.app(z);
-        let h = K.fmap(z, t, a2.app(x));
-        let i = H.fmap(z, t, a2.app(x));
-        let j = b.app(t);
-        let k = b2.app(t);
-        let fi = E.comp(H.fobj(y), H.fobj(z), H.fobj(t), f, i);
-        let jk = E.comp(H.fobj(t), K.fobj(t), M.fobj(t), j, k);
-        let m = H.fmap(y, t, D.comp(y, z, t, a.app(x), a2.app(x)));
+        let y := F.fobj(x);
+        let z := G.fobj(x);
+        let t := L.fobj(x);
+        let f := H.fmap(y, z, a.app(x));
+        let g := b.app(z);
+        let h := K.fmap(z, t, a2.app(x));
+        let i := H.fmap(z, t, a2.app(x));
+        let j := b.app(t);
+        let k := b2.app(t);
+        let fi := E.comp(H.fobj(y), H.fobj(z), H.fobj(t), f, i);
+        let jk := E.comp(H.fobj(t), K.fobj(t), M.fobj(t), j, k);
+        let m := H.fmap(y, t, D.comp(y, z, t, a.app(x), a2.app(x)));
         E.htrans(H.fobj(y), M.fobj(t), E.comp(H.fobj(y), K.fobj(z), M.fobj(t), E.comp(H.fobj(y), H.fobj(z), K.fobj(z), f, g), E.comp(K.fobj(z), K.fobj(t), M.fobj(t), h, k)), E.comp(H.fobj(y), H.fobj(t), M.fobj(t), fi, jk), E.comp(H.fobj(y), H.fobj(t), M.fobj(t), m, jk), middle_square(E, H.fobj(y), H.fobj(z), K.fobj(z), H.fobj(t), K.fobj(t), M.fobj(t), f, g, h, i, j, k, b.natural(z, t, a2.app(x))), E.resp(H.fobj(y), H.fobj(t), M.fobj(t), fi, m, jk, jk, E.hsym(H.fobj(y), H.fobj(t), m, fi, H.fcomp(y, z, t, a.app(x), a2.app(x))), E.hrefl(H.fobj(t), M.fobj(t), jk)))
     }
 }

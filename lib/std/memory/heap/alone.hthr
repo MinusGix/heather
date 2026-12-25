@@ -8,13 +8,13 @@ import self::state;
 
 struct Alone(count: u64) {}
 
-theorem none_asked({ k: Nat }, some: 1 <= k, no: 0 + k <= 0): Empty { by omega }
+theorem none_asked({ k: ℕ }, some: 1 <= k, no: 0 + k <= 0): Empty { by omega }
 
-theorem none_held(i: Nat, no: i < 0): Empty { by omega }
+theorem none_held(i: ℕ, no: i < 0): Empty { by omega }
 
 theorem no_words: 0 = 512 * 0 { by omega }
 
-theorem no_room(n: Nat, room: n <= 512 * 0): n = 0 { by omega }
+theorem no_room(n: ℕ, room: n <= 512 * 0): n = 0 { by omega }
 
 instance({ count: u64 }) Mover<Alone(count)> {
     most := 0,
@@ -26,16 +26,16 @@ instance({ count: u64 }) Mover<Alone(count)> {
     long_back := λ _ _ _ _ _ => Refl()
 }
 
-theorem nothing_fits(xs: List<u64>, none: xs.len() = 0): xs = Nil {
+theorem nothing_fits(xs: List<u64>, none: xs.len() = 0): xs = [] {
     match xs {
-        Nil => Refl(),
-        Cons(_, _) => false_elim(succ_ne_zero(_, none))
+        [] => Refl(),
+        [_, .._] => false_elim(succ_ne_zero(_, none))
     }
 }
 
-fn Alone::nothing(count: u64) → Places { Places::mk(512 * count.toNat(), λ _ => 0, λ _ => Nil, 0) }
+fn Alone::nothing(count: u64) → Places { Places::mk(512 * count.toNat(), λ _ => 0, λ _ => [], 0) }
 
-theorem Alone::unchanged(count: u64, b: Nat): SameSize(Alone::nothing(count), Alone::nothing(count), b) { SameSize::mk(Besides::mk(Refl(), λ _ _ => Refl(), λ _ _ => Refl()), Refl()) }
+theorem Alone::unchanged(count: u64, b: ℕ): SameSize(Alone::nothing(count), Alone::nothing(count), b) { SameSize::mk(Besides::mk(Refl(), λ _ _ => Refl(), λ _ _ => Refl()), Refl()) }
 
 instance({ count: u64 }) Moves<Alone(count)> {
     seen := λ _ => Alone::nothing(count),

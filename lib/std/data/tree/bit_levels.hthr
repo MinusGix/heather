@@ -23,7 +23,7 @@ inductive BitLevels {
 namespace BitLevels {
     fn word(ws: List<u64>, i: ℕ) → u64 { or_pad(ws.get(i), 0) }
 
-    fn occupied(w: u64) → Bool { present(BitVec::first_from(w, 0)) }
+    fn occupied(w: u64) → Bool { present(w.first_from(0)) }
 }
 
 namespace BitLevels {
@@ -60,12 +60,12 @@ namespace BitLevels {
 
     fn next_ge(l: BitLevels, x: ℕ) → Option<ℕ> {
         match l generalizing (x) {
-            top(w) => BitVec::first_from(w, x),
-            level(ws, _) with (ih) => match BitVec::first_from(word(ws, x / 64), x % 64) {
+            top(w) => w.first_from(x),
+            level(ws, _) with (ih) => match word(ws, x / 64).first_from(x % 64) {
                 Some(j) => Some(64 * (x / 64) + j),
                 None => match ih(x / 64 + 1) {
                     None => None,
-                    Some(i) => (BitVec::first_from(word(ws, i), 0)).map(λ j => 64 * i + j),
+                    Some(i) => (word(ws, i).first_from(0)).map(λ j => 64 * i + j),
                 },
             },
         }
@@ -73,14 +73,14 @@ namespace BitLevels {
 
     fn prev_le(l: BitLevels, x: ℕ) → Option<ℕ> {
         match l generalizing (x) {
-            top(w) => BitVec::last_to(w, x),
-            level(ws, _) with (ih) => match BitVec::last_to(word(ws, x / 64), x % 64) {
+            top(w) => w.last_to(x),
+            level(ws, _) with (ih) => match word(ws, x / 64).last_to(x % 64) {
                 Some(j) => Some(64 * (x / 64) + j),
                 None => match x / 64 {
                     0 => None,
                     k + 1 => match ih(k) {
                         None => None,
-                        Some(i) => (BitVec::last_to(word(ws, i), 63)).map(λ j => 64 * i + j),
+                        Some(i) => (word(ws, i).last_to(63)).map(λ j => 64 * i + j),
                     },
                 },
             },
@@ -94,30 +94,30 @@ namespace BitLevels {
         }
     }
 
-    theorem recover(l: BitLevels): Squash(Sums(l)) → Sums(l) {
+    theorem recover(l: BitLevels): Squash(l.Sums()) → l.Sums() {
         match l {
             top(_) => λ _ => Triv,
             level(ws, above) with (ih) => λ q => ⟨
                 ih(squash_map(q, λ h => h.left)),
                 Squash::recover_with(squash_map(q, λ h => h.right.left), le_dec(ws.len(), above.room())),
-                λ i => Squash::recover_with(squash_map(q, λ h => h.right.right(i)), Bool::eq_dec(above.has(i), occupied(word(ws, i)))),
+                λ i => Squash::recover_with(squash_map(q, λ h => h.right.right(i)), above.has(i).eq_dec(occupied(word(ws, i)))),
                 ⟩,
         }
     }
 }
 
 namespace BitLevels {
-    theorem bit_occupied({ w: u64 }, { j: ℕ }, set: w.bit_at(j) = true): occupied(w) = true {
-        have first: FirstFrom(w.bit_at, 0, BitVec::first_from(w, 0)) := BitVec::first_from_first(w, 0);
-        match found: BitVec::first_from(w, 0) {
+    theorem bit_occupied({ w: u64 }, { j: ℕ }, set: w.bit_at(j)): occupied(w) {
+        have first: FirstFrom(w.bit_at, 0, w.first_from(0)) := BitVec::first_from_first(w, 0);
+        match found: w.first_from(0) {
             None => by ground(first(j, by omega), set),
             Some(_) => by ground(occupied, found),
         }
     }
 
-    theorem occupied_bit({ w: u64 }, some: occupied(w) = true): ∃ j: ℕ, w.bit_at(j) = true {
-        have first: FirstFrom(w.bit_at, 0, BitVec::first_from(w, 0)) := BitVec::first_from_first(w, 0);
-        match found: BitVec::first_from(w, 0) {
+    theorem occupied_bit({ w: u64 }, some: occupied(w)): ∃ j: ℕ, w.bit_at(j) {
+        have first: FirstFrom(w.bit_at, 0, w.first_from(0)) := BitVec::first_from_first(w, 0);
+        match found: w.first_from(0) {
             None => by ground(occupied, found, some),
             Some(j) => ⟨j, first.left⟩,
         }
@@ -176,7 +176,7 @@ namespace BitLevels {
         }
     }
 
-    theorem occupied_without({ w: u64 }, { j: ℕ }, some: occupied(w.without_bit(j)) = true): occupied(w) = true {
+    theorem occupied_without({ w: u64 }, { j: ℕ }, some: occupied(w.without_bit(j))): occupied(w) {
         let ⟨i, set⟩ := occupied_bit(some);
         rw(BitVec::bit_at_without_bit(w, j, i)) in set;
         bit_occupied(j := i, by ground(set))
@@ -239,7 +239,7 @@ namespace BitLevels {
         }
     }
 
-    theorem sums_insert(l: BitLevels, x: ℕ): Sums(l) → x < l.room() → Sums(l.insert(x)) {
+    theorem sums_insert(l: BitLevels, x: ℕ): l.Sums() → x < l.room() → l.insert(x).Sums() {
         match l generalizing (x) {
             top(_) => λ _ _ => Triv,
             level(ws, above) with (ih) => λ sums h => {
@@ -248,7 +248,7 @@ namespace BitLevels {
                 have inside: x / 64 < ws.len() := by omega;
                 have up: x / 64 < above.room() := by omega;
                 let new := (word(ws, x / 64)).with_bit(x % 64);
-                have some: occupied(new) = true := bit_occupied(j := x % 64, {
+                have some: occupied(new) := bit_occupied(j := x % 64, {
                     rw(BitVec::bit_at_with_bit(word(ws, x / 64), x % 64, x % 64, place_small(x)));
                     by ground
                 });
@@ -263,7 +263,7 @@ namespace BitLevels {
         }
     }
 
-    theorem sums_remove(l: BitLevels, x: ℕ): Sums(l) → Sums(l.remove(x)) {
+    theorem sums_remove(l: BitLevels, x: ℕ): l.Sums() → l.remove(x).Sums() {
         match l generalizing (x) {
             top(_) => λ _ => Triv,
             level(ws, above) with (ih) => λ sums => {
@@ -296,7 +296,7 @@ namespace BitLevels {
     }
 
     // A number that is there marks its word on the level above.
-    theorem has_above({ ws: List<u64> }, { above: BitLevels }, agree: ∀ i: ℕ, above.has(i) = occupied(word(ws, i)), { z: ℕ }, there: (level(ws, above)).has(z) = true): above.has(z / 64) = true { agree(z / 64).trans(bit_occupied(there)) }
+    theorem has_above({ ws: List<u64> }, { above: BitLevels }, agree: ∀ i: ℕ, above.has(i) = occupied(word(ws, i)), { z: ℕ }, there: (level(ws, above)).has(z)): above.has(z / 64) { agree(z / 64).trans(bit_occupied(there)) }
 
     theorem has_in(ws: List<u64>, above: BitLevels, { z, i: ℕ }, w: z / 64 = i): (level(ws, above)).has(z) = (word(ws, i)).bit_at(z % 64) { by rw(w) }
 
@@ -305,14 +305,14 @@ namespace BitLevels {
         by rw(at, place_word(i, j, h), place_bit(i, j, h))
     }
 
-    theorem next_ge_first(l: BitLevels, x: ℕ): Sums(l) → FirstFrom(l.has, x, l.next_ge(x)) {
+    theorem next_ge_first(l: BitLevels, x: ℕ): l.Sums() → FirstFrom(l.has, x, l.next_ge(x)) {
         match l generalizing (x) {
             top(w) => λ _ => BitVec::first_from_first(w, x),
             level(ws, above) with (ih) => λ sums => {
                 let ⟨rest, _, agree⟩ := sums;
-                have here: FirstFrom((word(ws, x / 64)).bit_at, x % 64, BitVec::first_from(word(ws, x / 64), x % 64)) := BitVec::first_from_first(_, _);
+                have here: FirstFrom((word(ws, x / 64)).bit_at, x % 64, word(ws, x / 64).first_from(x % 64)) := BitVec::first_from_first(_, _);
                 have there: FirstFrom(above.has, x / 64 + 1, above.next_ge(x / 64 + 1)) := ih(x / 64 + 1, rest);
-                match BitVec::first_from(word(ws, x / 64), x % 64) {
+                match word(ws, x / 64).first_from(x % 64) {
                     Some(j) => {
                         let ⟨set, late, least⟩ := here;
                         have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
@@ -333,9 +333,9 @@ namespace BitLevels {
                         },
                         Some(i) => {
                             let ⟨some, after, least⟩ := there;
-                            have full: occupied(word(ws, i)) = true := Eq::trans(agree(i), some);
-                            have low: FirstFrom((word(ws, i)).bit_at, 0, BitVec::first_from(word(ws, i), 0)) := BitVec::first_from_first(_, _);
-                            match BitVec::first_from(word(ws, i), 0) {
+                            have full: occupied(word(ws, i)) := Eq::trans(agree(i), some);
+                            have low: FirstFrom((word(ws, i)).bit_at, 0, word(ws, i).first_from(0)) := BitVec::first_from_first(_, _);
+                            match word(ws, i).first_from(0) {
                                 None => {
                                     let ⟨j, set⟩ := occupied_bit(full);
                                     impossible_ft(Eq::trans(low(j, by omega), set))
@@ -366,13 +366,13 @@ namespace BitLevels {
         }
     }
 
-    theorem prev_le_last(l: BitLevels, x: ℕ): Sums(l) → LastTo(l.has, x, l.prev_le(x)) {
+    theorem prev_le_last(l: BitLevels, x: ℕ): l.Sums() → LastTo(l.has, x, l.prev_le(x)) {
         match l generalizing (x) {
             top(w) => λ _ => BitVec::last_to_last(w, x),
             level(ws, above) with (ih) => λ sums => {
                 let ⟨rest, _, agree⟩ := sums;
-                have here: LastTo((word(ws, x / 64)).bit_at, x % 64, BitVec::last_to(word(ws, x / 64), x % 64)) := BitVec::last_to_last(_, _);
-                match BitVec::last_to(word(ws, x / 64), x % 64) {
+                have here: LastTo((word(ws, x / 64)).bit_at, x % 64, word(ws, x / 64).last_to(x % 64)) := BitVec::last_to_last(_, _);
+                match word(ws, x / 64).last_to(x % 64) {
                     Some(j) => {
                         let ⟨set, early, most⟩ := here;
                         have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);
@@ -388,7 +388,7 @@ namespace BitLevels {
                         }⟩
                     },
                     None => {
-                        have not_here: (∀ z: ℕ, z <= x → z / 64 = x / 64 → (level(ws, above)).has(z) = false) := λ z le w => has_in(ws, above, w).trans(here(z % 64, by omega));
+                        have not_here: (∀ z <= x, z / 64 = x / 64 → (level(ws, above)).has(z) = false) := λ z le w => has_in(ws, above, w).trans(here(z % 64, by omega));
                         match block: x / 64 {
                             0 => λ z le => not_here(z, le, by omega),
                             k + 1 => {
@@ -399,9 +399,9 @@ namespace BitLevels {
                                     },
                                     Some(i) => {
                                         let ⟨some, before, most⟩ := there;
-                                        have full: occupied(word(ws, i)) = true := Eq::trans(agree(i), some);
-                                        have high: LastTo((word(ws, i)).bit_at, 63, BitVec::last_to(word(ws, i), 63)) := BitVec::last_to_last(_, _);
-                                        match BitVec::last_to(word(ws, i), 63) {
+                                        have full: occupied(word(ws, i)) := Eq::trans(agree(i), some);
+                                        have high: LastTo((word(ws, i)).bit_at, 63, word(ws, i).last_to(63)) := BitVec::last_to_last(_, _);
+                                        match word(ws, i).last_to(63) {
                                             None => {
                                                 let ⟨j, set⟩ := occupied_bit(full);
                                                 have small: j < 64 := BitVec::bit_at_lt_of_true(64, _, j, set);

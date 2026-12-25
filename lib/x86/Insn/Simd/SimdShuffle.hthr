@@ -34,20 +34,20 @@ import x86::Std::List::{ List::filter, List::take };
 namespace SimdShuffle {
     fn readBroadcast(s: VecShape::Shape, y: VecSource) → Sem(Bits(Shape::bits(s))) {
         match y {
-            reg(v) => { Sem::pure(Shuffle::replicate(Shape::bits(s), (<- VecOperand::readVec(Size::bits(s.lane), v)))) },
+            reg(v) => { Sem::pure(Shuffle::replicate(Shape::bits(s), (<- VecOperand::readVec(s.lane.bits(), v)))) },
             mem(a) => { VecMemory::loadBroadcast(Shape::bits(s), s.lane, a, s.masking, (<- VecMemory::activeLanes(s))) },
             broadcast(a) => { VecMemory::loadBroadcast(Shape::bits(s), s.lane, a, s.masking, (<- VecMemory::activeLanes(s))) }
         }
     }
 
     // `m` bits to be replicated. A lane is read if one of its copies is active.
-    fn loadGroup(s: VecShape::Shape, m: Nat, a: Address) → Sem(Bits(m)) {
+    fn loadGroup(s: VecShape::Shape, m: ℕ, a: Address) → Sem(Bits(m)) {
         match s.masking {
             none => VecMemory::loadUnmasked(Atomicity::ordinary, m, a),
             _ => {
-                let count = m / Size::bits(s.lane);
-                let used = List::map(|x| x % count, (<- VecMemory::activeLanes(s)));
-                let lanes = List::filter(List::contains(used), List::range(count));
+                let count := m / s.lane.bits();
+                let used := List::map(λ x => x % count, (<- VecMemory::activeLanes(s)));
+                let lanes := List::filter(used.contains(), List::range(count));
                 <- VecMemory::touchEnds(m, a, AccessKind::read);
                 let a <- VecMemory::opmaskBase(a);
                 <- VecMemory::checkMaskedAlignment(m, s.lane, a, AccessKind::read, lanes);
@@ -56,32 +56,32 @@ namespace SimdShuffle {
         }
     }
 
-    fn touchGroup(m: Nat, a: Address, z: Masking) → Sem(Unit) {
+    fn touchGroup(m: ℕ, a: Address, z: Masking) → Sem(Unit) {
         match z {
             none => Sem::pure(()),
             _ => VecMemory::touchMasked(m, a, AccessKind::read)
         }
     }
 
-    fn readCopies(s: VecShape::Shape, m: Nat, z: VecMem) → Sem(Bits(Shape::bits(s))) {
+    fn readCopies(s: VecShape::Shape, m: ℕ, z: VecMem) → Sem(Bits(Shape::bits(s))) {
         match z {
             reg(v) => { Sem::pure(Shuffle::replicate(Shape::bits(s), (<- VecOperand::readVec(m, v)))) },
             mem(a) => {
                 <- touchGroup(m, a, s.masking);
                 if (<- Sem::shows(Choice::repeatedLoads)) {
-                    let once <- Sem::detach(loadGroup(s, m, a));
-                    let copies <- Sem::lift(Prog::interleaveAll(List::map(|_| once, List::range(Shape::bits(s) / m))));
+                    let once <- loadGroup(s, m, a).detach();
+                    let copies <- Sem::lift(Prog::interleaveAll(List::map(λ _ => once, List::range(Shape::bits(s) / m))));
                     Sem::pure(Bits::ofList(Shape::bits(s), copies))
                 } else { Sem::pure(Shuffle::replicate(Shape::bits(s), (<- loadGroup(s, m, a)))) }
             }
         }
     }
 
-    fn broadcastGroup(s: VecShape::Shape, m: Nat, dst: VReg, src: VecMem) → Sem(Unit) { VecOperand::writeLanes(s, dst, (<- readCopies(s, m, src))) }
+    fn broadcastGroup(s: VecShape::Shape, m: ℕ, dst: VReg, src: VecMem) → Sem(Unit) { VecOperand::writeLanes(s, dst, (<- readCopies(s, m, src))) }
 
     // As many lanes from the start of memory as the mask has active lanes.
-    fn firstLanes(s: VecShape::Shape, a: Address, kind: AccessKind) → Sem(List<Nat>) {
-        let lanes = List::range(List::length((<- VecMemory::activeLanes(s))));
+    fn firstLanes(s: VecShape::Shape, a: Address, kind: AccessKind) → Sem(List<ℕ>) {
+        let lanes := List::range((<- VecMemory::activeLanes(s)).length());
         <- VecMemory::checkMaskedAlignment(Shape::bits(s), s.lane, a, kind, lanes);
         Sem::pure(lanes)
     }
@@ -98,29 +98,29 @@ namespace SimdShuffle {
         }
     }
 
-    fn storeCompressed({ n: Nat }, s: VecShape::Shape, dst: Address, x: Bits(n)) → Sem(Unit) {
+    fn storeCompressed({ n: ℕ }, s: VecShape::Shape, dst: Address, x: Bits(n)) → Sem(Unit) {
         <- VecMemory::touchUnder(Choice::maskedMadeWhole, Shape::bits(s), dst, AccessKind::write);
         let dst <- VecMemory::opmaskBase(dst);
-        VecMemory::storeLanes(s.lane, dst, (<- firstLanes(s, dst, AccessKind::write)), Shuffle::compressLanes(Size::bits(s.lane), (<- VecMemory::activeLanes(s)), bv(0, n), x))
+        VecMemory::storeLanes(s.lane, dst, (<- firstLanes(s, dst, AccessKind::write)), Shuffle::compressLanes(s.lane.bits(), (<- VecMemory::activeLanes(s)), bv(0, n), x))
     }
 
     // A 512-bit compress of bytes may store up to 32 of its first bytes and then start over.
-    fn storeFirstHalf({ n: Nat }, s: VecShape::Shape, dst: Address, x: Bits(n)) → Sem(Unit) {
+    fn storeFirstHalf({ n: ℕ }, s: VecShape::Shape, dst: Address, x: Bits(n)) → Sem(Unit) {
         Sem::whenShownIf(Choice::repeatedStores, beq(Shape::bits(s), 512) && beq(s.lane, Size::b8), {
             let active <- VecMemory::activeLanes(s);
-            let lanes = List::range(List::length(active));
+            let lanes := List::range(active.length());
             Sem::when((<- VecMemory::succeeds(VecMemory::lanePieces(Size::b8, dst, AccessKind::write, lanes))), {
-                let early = List::take(32 - (<- Sem::anyUpTo(31)), lanes);
+                let early := List::take(32 - (<- Sem::anyUpTo(31)), lanes);
                 VecMemory::storeChecked(StoreKind::plain, Size::b8, dst, Shuffle::compressLanes(8, active, bv(0, n), x), early)
             })
         })
     }
 
-    fn writeCompressed({ n: Nat }, s: VecShape::Shape, x: Bits(n), z: VecDest, masking: Masking) → Sem(Unit) {
+    fn writeCompressed({ n: ℕ }, s: VecShape::Shape, x: Bits(n), z: VecDest, masking: Masking) → Sem(Unit) {
         match (z, masking) {
             (reg(_, dst, _), _) => {
                 let rest <- VecOperand::inactiveLanes(n, dst, masking);
-                VecOperand::writeVec(s.encoding, dst, Shuffle::compressLanes(Size::bits(s.lane), (<- VecMemory::activeLanes(s)), rest, x))
+                VecOperand::writeVec(s.encoding, dst, Shuffle::compressLanes(s.lane.bits(), (<- VecMemory::activeLanes(s)), rest, x))
             },
             (mem(_, dst, _), none) => {
                 <- storeFirstHalf(s, dst, x);
@@ -136,55 +136,55 @@ namespace SimdShuffle {
     // PSLLDQ PSRLDQ
     fn run(x: SimdShuffle) → Sem(Unit) {
         match x {
-            pack(sign, size, v) => OrMmx::run(Packed::operands(|x| x, PackSize::narrow(size)), Shape::allLanesOf(PackSize::wide(size)), |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::packBlock(sign, size)), v),
+            pack(sign, size, v) => OrMmx::run(Packed::operands(λ x => x, size.narrow()), Shape::allLanesOf(size.wide()), λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::packBlock(sign, size)), v),
             unpck(low, lane, mmx(dst, mem(a))) => {
                 let x <- MmxOperand::loadForMmx(ReadWrite::readMem(Size::b32, a));
-                MmxOperand::writeMmx(dst, Shuffle::unpackBlock(Half::low, Lane::bits(lane), (<- MmxOperand::readMmx(dst)), Bits::zext(64, x)))
+                MmxOperand::writeMmx(dst, Shuffle::unpackBlock(Half::low, lane.bits(), (<- MmxOperand::readMmx(dst)), Bits::zext(64, x)))
             },
-            unpck(low, lane, vec(legacy(dst, mem(a)))) => VecOperand::runOnLowHalf(dst, a, Shuffle::unpackBlock(Half::low, Lane::bits(lane))),
-            unpck(half, lane, v) => OrMmx::run(Packed::operands(|x| x, Lane::size(lane)), Shape::noFaultSuppression, |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, Lane::bits(lane))), v),
-            shuffle(op, v, control) => OrMmx::run(Unary::operands(|x| x, ShuffleOp::lane(op)), Shape::noFaultSuppression, |_, _, _, x| ShuffleOp::apply(control, x, op), v),
-            shufp(lane, v, control) => Operands::run(Packed::operands(|x| x, Size32Up::size(lane), v), Shape::noFaultSuppression, |_, _| Shuffle::shuffleGroups(Size32Up::bits(lane), 128 / Size32Up::bits(lane), control)),
-            vshuf(lane, v, control) => Operands::run(Packed::operands(|x| x, Lane32Up::size(lane), v), Shape::noFaultSuppression, |n, _| Shuffle::shuffleGroups(128, n / 128, control)),
-            vperm2(_, dst, left, right, control) => VecOperand::runAt(Encoding::vex, Length::v256, dst, left, right, |_| Shuffle::chooseBlocks(control)),
-            pshufb(v) => OrMmx::run(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, |_, _| Shuffle::shuffleBytes, v),
-            vpermil(lane, v) => Operands::run(Packed::operands(|x| x, Size32Up::size(lane), v), Shape::noFaultSuppression, |_, _, a, b| Shuffle::pickInBlocks(a, b, lane)),
-            vperm(op, lane, v) => Operands::run(Packed::operands(|x| x, Lane::size(lane), v), Shape::noFaultSuppression, |_, old, a, b| VpermOp::apply(Lane::bits(lane), old, a, b, op)),
-            vpmultishiftqb(v) => Operands::run(Packed::operands(|x| x, Size::b8, v), Shape::allLanesOf(Size::b64), |_, _| Lanes::zipLanes(64, Shuffle::bytesAt)),
+            unpck(low, lane, vec(legacy(dst, mem(a)))) => VecOperand::runOnLowHalf(dst, a, Shuffle::unpackBlock(Half::low, lane.bits())),
+            unpck(half, lane, v) => OrMmx::run(Packed::operands(λ x => x, lane.size()), Shape::noFaultSuppression, λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::unpackBlock(half, lane.bits())), v),
+            shuffle(op, v, control) => OrMmx::run(Unary::operands(λ x => x, op.lane()), Shape::noFaultSuppression, λ _ _ _ x => ShuffleOp::apply(control, x, op), v),
+            shufp(lane, v, control) => Operands::run(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ _ _ => Shuffle::shuffleGroups(lane.bits(), 128 / lane.bits(), control)),
+            vshuf(lane, v, control) => Operands::run(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ n _ => Shuffle::shuffleGroups(128, n / 128, control)),
+            vperm2(_, dst, left, right, control) => VecOperand::runAt(Encoding::vex, Length::v256, dst, left, right, λ _ => Shuffle::chooseBlocks(control)),
+            pshufb(v) => OrMmx::run(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, λ _ _ => Shuffle::shuffleBytes, v),
+            vpermil(lane, v) => Operands::run(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ _ _ a b => Shuffle::pickInBlocks(a, b, lane)),
+            vperm(op, lane, v) => Operands::run(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ _ old a b => VpermOp::apply(lane.bits(), old, a, b, op)),
+            vpmultishiftqb(v) => Operands::run(Packed::operands(λ x => x, Size::b8, v), Shape::allLanesOf(Size::b64), λ _ _ => Lanes::zipLanes(64, Shuffle::bytesAt)),
             vpshufbitqmb(v) => {
-                let pair <- VecOperand::readPair(MaskOperands::shape(Size::b8, v), v.left, VecMem::source(v.right));
-                VecOperand::writeBits(MaskOperands::shape(Size::b8, v), v.dst, |i| Bits::bit(Bits::lane(pair.fst, 64, i / 8), Bits::field(pair.snd, 8 * i, 6)))
+                let pair <- VecOperand::readPair(MaskOperands::shape(Size::b8, v), v.left, v.right.source());
+                VecOperand::writeBits(MaskOperands::shape(Size::b8, v), v.dst, λ i => pair.fst.lane(64, i / 8).bit(pair.snd.field(8 * i, 6)))
             },
-            palignr(v, count) => OrMmx::run(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, |n, _| Lanes::zipLanes(Lanes::blockBits(n), Shuffle::alignRight(8 * Bits::toNat(count))), v),
-            valign(lane, v, count) => Operands::run(Packed::operands(|x| x, Size32Up::size(lane), v), Shape::noFaultSuppression, |n, _| Shuffle::alignRight((Size32Up::bits(lane) * Bits::toNat(count)) % n)),
-            shiftBytes(direction, v, count) => OrMmx::run(Unary::operands(|x| x, Size::b8), Shape::noFaultSuppression, |n, _, _| Lanes::mapLanes(Lanes::blockBits(n), |x| Direction::shift(x, 8 * Bits::toNat(count), direction)), Shifted::embed(v)),
-            blend(lane, v, control) => Operands::run(Packed::operands(Bottom::elim, Lane::size(lane), v), Shape::faultSuppression, |_, _| Shuffle::blendLanes(Lane::bits(lane), |i| Bits::bit(control, i % 8))),
+            palignr(v, count) => OrMmx::run(Packed::operands(VecMem::source, Size::b8), Shape::noFaultSuppression, λ n _ => Lanes::zipLanes(Lanes::blockBits(n), Shuffle::alignRight(8 * count.toNat())), v),
+            valign(lane, v, count) => Operands::run(Packed::operands(λ x => x, lane.size(), v), Shape::noFaultSuppression, λ n _ => Shuffle::alignRight((lane.bits() * count.toNat()) % n)),
+            shiftBytes(direction, v, count) => OrMmx::run(Unary::operands(λ x => x, Size::b8), Shape::noFaultSuppression, λ n _ _ => Lanes::mapLanes(Lanes::blockBits(n), λ x => Direction::shift(x, 8 * count.toNat(), direction)), v.embed()),
+            blend(lane, v, control) => Operands::run(Packed::operands(Bottom::elim, lane.size(), v), Shape::faultSuppression, λ _ _ => Shuffle::blendLanes(lane.bits(), λ i => control.bit(i % 8))),
             blendv(lane, v) => {
-                let signs <- VecOperand::readVec(256, SignBlend::selector(v));
-                Operands::run(Unmasked::operands(SignBlend::sources(v)), Shape::faultSuppression, |_, _| Shuffle::blendLanes(Size::bits(lane), Shuffle::laneSign(Size::bits(lane), signs)))
+                let signs <- VecOperand::readVec(256, v.selector());
+                Operands::run(v.sources().operands(), Shape::faultSuppression, λ _ _ => Shuffle::blendLanes(lane.bits(), Shuffle::laneSign(lane.bits(), signs)))
             },
             vblendm(lane, operands) => {
-                let v = Packed::operands(|x| x, Lane::size(lane), operands);
+                let v := Packed::operands(λ x => x, lane.size(), operands);
                 let right <- VecOperand::readSource(v.shape, Shape::bits(v.shape), v.right);
                 let left <- VecOperand::inactiveLanes(Shape::bits(v.shape), v.left, v.shape.masking);
                 let active <- VecMemory::activeLanes(v.shape);
-                VecOperand::writeVec(v.shape.encoding, v.dst, Shuffle::blendLanes(Lane::bits(lane), List::contains(active), left, right))
+                VecOperand::writeVec(v.shape.encoding, v.dst, Shuffle::blendLanes(lane.bits(), active.contains(), left, right))
             },
             vbroadcast(lane, operands) => {
-                let v = Unary::operands(VecMem::source, Lane::size(lane), operands);
+                let v := Unary::operands(VecMem::source, lane.size(), operands);
                 VecOperand::writeLanes(v.shape, v.dst, (<- readBroadcast(v.shape, v.right)))
             },
-            vpbroadcastGpr(lane, length, masking, dst, src) => { VecOperand::writeLanes(VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking), dst, Shuffle::replicate(Length::bits(length), (<- GprMem::read(lane, src)))) },
+            vpbroadcastGpr(lane, length, masking, dst, src) => { VecOperand::writeLanes(VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane, masking = masking), dst, Shuffle::replicate(length.bits(), (<- GprMem::read(lane, src)))) },
             vbroadcast32x2(_, length, masking, dst, src) => broadcastGroup(VecShape::Shape(encoding = Encoding::evex, length = length, lane = Size::b32, masking = masking), 64, dst, src),
-            vbroadcastBlock(lane, block, form, dst, src) => broadcastGroup(VecForm::shape(|x| x, Lane32Up::size(lane), form), Length::bits(VexLength::length(block)), dst, VecMem::mem(src)),
+            vbroadcastBlock(lane, block, form, dst, src) => broadcastGroup(VecForm::shape(λ x => x, lane.size(), form), block.length().bits(), dst, VecMem::mem(src)),
             vcompress(lane, v) => {
-                let s = VecDest::shape(Lane::size(lane), v);
-                writeCompressed(s, (<- VecOperand::readVec(Shape::bits(s), VecDest::src(v))), v, s.masking)
+                let s := VecDest::shape(lane.size(), v);
+                writeCompressed(s, (<- VecOperand::readVec(Shape::bits(s), v.src())), v, s.masking)
             },
             vexpand(lane, length, masking, dst, src) => {
-                let s: VecShape::Shape = VecShape::Shape(encoding = Encoding::evex, length = length, lane = Lane::size(lane), masking = masking);
+                let s: VecShape::Shape := VecShape::Shape(encoding = Encoding::evex, length = length, lane = lane.size(), masking = masking);
                 let x <- readCompressed(s, src, masking);
-                VecOperand::writeLanes(s, dst, Shuffle::expandLanes(Lane::bits(lane), (<- VecMemory::activeLanes(s)), x))
+                VecOperand::writeLanes(s, dst, Shuffle::expandLanes(lane.bits(), (<- VecMemory::activeLanes(s)), x))
             }
         }
     }

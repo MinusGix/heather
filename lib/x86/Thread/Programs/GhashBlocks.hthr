@@ -95,38 +95,38 @@ namespace GhashBlocks {
 
     theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
 
-    fn load(m: Bytewise, la: Linear) → Bits(128) { Bytewise::word(m, 128, 16, la) }
+    fn load(m: Bytewise, la: Linear) → Bits(128) { m.word(128, 16, la) }
 
-    fn blocks(v: View) → Nat { Bits::toNat(v.gpr.rcx) }
+    fn blocks(v: View) → ℕ { v.gpr.rcx.toNat() }
 
     fn key(v: View) → Bits(128) { load(v.mem, v.gpr.rsi) }
 
     fn target(v: View) → Range { Range::mk(v.gpr.rdi, 16) }
 
-    fn block(v: View, i: Nat) → Range { Range::mk(v.gpr.rdx + bv(16 * i, 64), 16) }
+    fn block(v: View, i: ℕ) → Range { Range::mk(v.gpr.rdx + bv(16 * i, 64), 16) }
 
     // The hash after `n` blocks from `la` on, if it was `y` before.
-    fn hash(v: View, la: Linear, n: Nat, y: Bits(128)) → Bits(128) { Ghash::hashed(λ a => Gcm::reduced(a, key(v)), v.mem, la, n, y) }
+    fn hash(v: View, la: Linear, n: ℕ, y: Bits(128)) → Bits(128) { Ghash::hashed(λ a => Gcm::reduced(a, key(v)), v.mem, la, n, y) }
 
     record Given(own: Rights, v: View) {
         call: Called(own, v),
         some: 0 < blocks(v),
-        state: Rights::Writes(own, target(v)),
-        key: Rights::Reads(own, Range::mk(v.gpr.rsi, 16)),
-        folding: Rights::Reads(own, Range::mk(v.gpr.rsi + bv(16, 64), 16)),
-        order: Rights::Reads(own, Range::mk(v.gpr.rsi + bv(32, 64), 16)),
+        state: own.Writes(target(v)),
+        key: own.Reads(Range::mk(v.gpr.rsi, 16)),
+        folding: own.Reads(Range::mk(v.gpr.rsi + bv(16, 64), 16)),
+        order: own.Reads(Range::mk(v.gpr.rsi + bv(32, 64), 16)),
         // What lies there besides the key.
-        fold: Gcm::half(load(v.mem, v.gpr.rsi + bv(16, 64)), 0) == Gcm::folding,
-        turn: load(v.mem, v.gpr.rsi + bv(32, 64)) == Ghash::mask,
-        blocks: ∀ i: Nat, i < blocks(v) → Rights::Reads(own, block(v, i)),
+        fold: Gcm::half(load(v.mem, v.gpr.rsi + bv(16, 64)), 0) = Gcm::folding,
+        turn: load(v.mem, v.gpr.rsi + bv(32, 64)) = Ghash::mask,
+        blocks: ∀ i < blocks(v), own.Reads(block(v, i)),
         // The return address isn't written over.
-        below: Range::Apart(target(v), View::top(v))
+        below: target(v).Apart(v.top())
     }
 
     record Done(v, w: View) {
         returned: HasReturned(v, w),
-        hash: load(w.mem, v.gpr.rdi) == hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)),
-        rest: ∀ a: Linear, (Range::Has(target(v), a) → Empty) → w.mem(a) == v.mem(a)
+        hash: load(w.mem, v.gpr.rdi) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)),
+        rest: ∀ a: Linear, (target(v).Has(a) → Empty) → w.mem(a) = v.mem(a)
     }
 
     // ## One round
@@ -143,24 +143,24 @@ namespace GhashBlocks {
 
     fn turned(y, b, k, c, order: Bits(128)) → Bits(128) { product(Quad::xored(y, BigEndian::shuffled(b, order)), k, c) }
 
-    theorem folded_is(old, left, a, c: Bits(128), fold: Gcm::half(c, 0) == Gcm::folding): folded(old, left, a, c) == Gcm::folded(a) {
+    theorem folded_is(old, left, a, c: Bits(128), fold: Gcm::half(c, 0) = Gcm::folding): folded(old, left, a, c) = Gcm::folded(a) {
         Quad::xored_is(_, _).trans(eq_congr(cong_fn(BitVec::bxor, Ghash::turned_over_is(old, left, a)), Ghash::multiplied_is(Half::low, Half::low, a, c).trans(cong_fn(Gcm::carryless(Gcm::half(a, 0)), fold))))
     }
 
-    theorem product_is(x, k, c: Bits(128), fold: Gcm::half(c, 0) == Gcm::folding): product(x, k, c) == Gcm::reduced(x, k) {
+    theorem product_is(x, k, c: Bits(128), fold: Gcm::half(c, 0) = Gcm::folding): product(x, k, c) = Gcm::reduced(x, k) {
         let low := Ghash::multiplied(Half::low, Half::low, x, k);
         let other := Ghash::multiplied(Half::low, Half::high, x, k);
         let middle := Quad::xored(Ghash::multiplied(Half::high, Half::low, x, k), other);
         let once := folded(other, other, low, c);
-        have sum: ∀ a, b, a', b': Bits(128), a == a' → b == b' → Quad::xored(a, b) == a' ⊕ b' := λ a b a' b' e g => Quad::xored_is(a, b).trans(eq_congr(cong_fn(BitVec::bxor, e), g));
+        have sum: ∀ a, b, a', b': Bits(128), a = a' → b = b' → Quad::xored(a, b) = a' ⊕ b' := λ a b a' b' e g => Quad::xored_is(a, b).trans(eq_congr(cong_fn(BitVec::bxor, e), g));
         let middle_is := sum(_, _, _, _, Ghash::multiplied_is(Half::high, Half::low, x, k), Ghash::multiplied_is(Half::low, Half::high, x, k));
         let once_is := folded_is(other, other, low, c, fold).trans(cong_fn(Gcm::folded, Ghash::multiplied_is(Half::low, Half::low, x, k)));
         let twice_is := folded_is(once, once, Quad::xored(middle, once), c, fold).trans(cong_fn(Gcm::folded, sum(_, _, _, _, middle_is, once_is)));
         sum(_, _, _, _, Ghash::multiplied_is(Half::high, Half::high, x, k), twice_is)
     }
 
-    theorem turned_is(y, b, k, c, order: Bits(128), fold: Gcm::half(c, 0) == Gcm::folding, turn: order == Ghash::mask): turned(y, b, k, c, order) == Gcm::reduced(y ⊕ Ghash::reversed(b), k) {
-        have added: Quad::xored(y, BigEndian::shuffled(b, order)) == y ⊕ Ghash::reversed(b) := Quad::xored_is(_, _).trans(cong_fn(BitVec::bxor(y), BigEndian::shuffled_is(b, order).trans(cong_fn(Shuffle::shuffleBytes(b), turn))));
+    theorem turned_is(y, b, k, c, order: Bits(128), fold: Gcm::half(c, 0) = Gcm::folding, turn: order = Ghash::mask): turned(y, b, k, c, order) = Gcm::reduced(y ⊕ Ghash::reversed(b), k) {
+        have added: Quad::xored(y, BigEndian::shuffled(b, order)) = y ⊕ Ghash::reversed(b) := Quad::xored_is(_, _).trans(cong_fn(y.bxor(), BigEndian::shuffled_is(b, order).trans(cong_fn(Shuffle::shuffleBytes(b), turn))));
         product_is(_, k, c, fold).trans(cong_fn(λ a => Gcm::reduced(a, k), added))
     }
 
@@ -180,7 +180,7 @@ namespace GhashBlocks {
     }
 
     // The upper halves of the registers stay as they are.
-    fn over(y: Ymm, low: Bits(128)) → Ymm { Ymm::halves(low, Ymm::high(y)) }
+    fn over(y: Ymm, low: Bits(128)) → Ymm { Ymm::halves(low, y.high()) }
 
     fn head(v: View, base: Linear, s: Mess) → View {
         v with {
@@ -192,70 +192,70 @@ namespace GhashBlocks {
     }
 
     // At the head of the loop `i` blocks are done, and `k + 1` are left.
-    record Turning(v: View, base: Linear, k: Nat, w: View) {
-        i: Nat,
+    record Turning(v: View, base: Linear, k: ℕ, w: View) {
+        i: ℕ,
         s: Mess,
-        left: Succ(i) + k == blocks(v),
-        count: s.rax == bv(i, 64),
-        place: s.rdx == v.gpr.rdx + bv(16 * i, 64),
-        key: s.low1 == key(v),
-        fold: s.low2 == load(v.mem, v.gpr.rsi + bv(16, 64)),
-        order: s.low6 == load(v.mem, v.gpr.rsi + bv(32, 64)),
-        hash: hash(v, s.rdx, Succ(k), s.low0) == hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)),
-        at: w == head(v, base, s),
-        up: s.flags.df == false
+        left: Succ(i) + k = blocks(v),
+        count: s.rax = bv(i, 64),
+        place: s.rdx = v.gpr.rdx + bv(16 * i, 64),
+        key: s.low1 = key(v),
+        fold: s.low2 = load(v.mem, v.gpr.rsi + bv(16, 64)),
+        order: s.low6 = load(v.mem, v.gpr.rsi + bv(32, 64)),
+        hash: hash(v, s.rdx, Succ(k), s.low0) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)),
+        at: w = head(v, base, s),
+        up: s.flags.df = false
     }
 
-    theorem first({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Turning(v, base, sub(blocks(v), 1)), v) {
+    theorem first({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own.using(features), Turning(v, base, sub(blocks(v), 1)), v) {
         have some: 0 < blocks(v) := g.some;
-        have all: Succ(0) + sub(blocks(v), 1) == blocks(v) := by omega;
-        have whole: blocks(v) == Succ(sub(blocks(v), 1)) := by omega;
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [20], Turning(v, base, sub(blocks(v), 1)), 0, v, Eq::trans(start, Linear::plus_zero(base)), |us|
-            (Rights::reading(v.gpr.rdi, 16, |a, at| Inr(g.state(a, at))), (Rights::reading(v.gpr.rsi, 16, g.key), (Rights::reading(v.gpr.rsi + bv(16, 64), 16, g.folding), (Rights::reading(v.gpr.rsi + bv(32, 64), 16, g.order),
+        have all: Succ(0) + sub(blocks(v), 1) = blocks(v) := by omega;
+        have whole: blocks(v) = Succ(sub(blocks(v), 1)) := by omega;
+        Program::run(own := own.using(features), base := base, lines := code, p, [20], Turning(v, base, sub(blocks(v), 1)), 0, v, Eq::trans(start, Linear::plus_zero(base)), λ us =>
+            (Rights::reading(v.gpr.rdi, 16, λ a at => Inr(g.state(a, at))), (Rights::reading(v.gpr.rsi, 16, g.key), (Rights::reading(v.gpr.rsi + bv(16, 64), 16, g.folding), (Rights::reading(v.gpr.rsi + bv(32, 64), 16, g.order),
                 Turning(i = 0, s = _, left = all, count = Bits::cleared(v.gpr.rax), place = Linear::plus_zero(v.gpr.rdx), key = Refl(), fold = Refl(), order = Refl(), hash = cong_fn(λ n => hash(v, v.gpr.rdx, n, load(v.mem, v.gpr.rdi)), whole.symm), at = Refl(), up = Eq::trans(Refl(), g.call.up)))))))
     }
 
-    fn after(v: View, x: Bits(128)) → Bytewise { Bytewise::write(v.mem, 16, v.gpr.rdi, x) }
+    fn after(v: View, x: Bits(128)) → Bytewise { v.mem.write(16, v.gpr.rdi, x) }
 
-    theorem next_place(p: Linear, i: Nat): p + bv(16 * i, 64) + bv(16, 64) == p + bv(16 * Succ(i), 64) { Eq::trans(Linear::plus_plus(p, 16 * i, 16), cong_fn(λ k => p + bv(k, 64), by omega)) }
+    theorem next_place(p: Linear, i: ℕ): p + bv(16 * i, 64) + bv(16, 64) = p + bv(16 * Succ(i), 64) { Eq::trans(Linear::plus_plus(p, 16 * i, 16), cong_fn(λ k => p + bv(k, 64), by omega)) }
 
-    theorem turn({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), k: Nat, w: View, h: Turning(v, base, k, w)): Eventually(Rights::using(own, features), Eventually::Around(Turning(v, base), Done(v), k), head(v, base, h.s)) {
+    theorem turn({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, g: Given(own, v), k: ℕ, w: View, h: Turning(v, base, k, w)): Eventually(own.using(features), Eventually::Around(Turning(v, base), Done(v), k), head(v, base, h.s)) {
         let s := h.s;
         let i := h.i;
-        have left: Succ(i) + k == blocks(v) := h.left;
-        have readable: Rights::Reads(own, Range::mk(s.rdx, 16)) := eq_subst_r(|p: Linear| Rights::Reads(own, Range::mk(p, 16)), h.place, g.blocks(i, by omega));
-        have counted: s.rax + bv(1, 64) == bv(Succ(i), 64) := cong_fn(λ x => x + bv(1, 64), h.count).trans(Bits::count_up(i));
+        have left: Succ(i) + k = blocks(v) := h.left;
+        have readable: own.Reads(Range::mk(s.rdx, 16)) := eq_subst_r(λ(p: Linear) => own.Reads(Range::mk(p, 16)), h.place, g.blocks(i, by omega));
+        have counted: s.rax + bv(1, 64) = bv(Succ(i), 64) := cong_fn(λ x => x + bv(1, 64), h.count).trans(Bits::count_up(i));
         let b := load(v.mem, s.rdx);
         let x := turned(s.low0, b, s.low1, s.low2, s.low6);
-        have value: x == Gcm::reduced(s.low0 ⊕ Ghash::reversed(b), key(v)) := turned_is(s.low0, b, s.low1, s.low2, s.low6, cong_fn(λ c => Gcm::half(c, 0), h.fold).trans(g.fold), h.order.trans(g.turn)).trans(cong_fn(Gcm::reduced(s.low0 ⊕ Ghash::reversed(b)), h.key));
-        have back: Bytewise::word(after(v, x), 64, 8, v.gpr.rsp) == View::returnTo(v) := Bytewise::same_word(after(v, x), v.mem, 64, 8, v.gpr.rsp, Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, View::top(v), g.below));
-        have stored: load(after(v, x), v.gpr.rdi) == x := Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(16, pow(2, 64), Refl()));
+        have value: x = Gcm::reduced(s.low0 ⊕ Ghash::reversed(b), key(v)) := turned_is(s.low0, b, s.low1, s.low2, s.low6, cong_fn(λ c => Gcm::half(c, 0), h.fold).trans(g.fold), h.order.trans(g.turn)).trans(cong_fn(Gcm::reduced(s.low0 ⊕ Ghash::reversed(b)), h.key));
+        have back: after(v, x).word(64, 8, v.gpr.rsp) = v.returnTo() := Bytewise::same_word(after(v, x), v.mem, 64, 8, v.gpr.rsp, Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, v.top(), g.below));
+        have stored: load(after(v, x), v.gpr.rdi) = x := Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(16, pow(2, 64), Refl()));
         // One block less, with the hash one further.
-        have on: hash(v, s.rdx + bv(16, 64), k, x) == hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) := cong_fn(hash(v, s.rdx + bv(16, 64), k), value).trans(h.hash);
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [20], Eventually::Around(Turning(v, base), Done(v), k), 20, head(v, base, s), Refl(), |us| (Rights::reading(s.rdx, 16, readable), (|more| {
-            have some: Succ(i) < blocks(v) := turns_left(Succ(i), k, blocks(v), left, |e| Compare::unequal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, true, more), counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::ofNat_toNat(v.gpr.rcx)))));
-            have one_less: Succ(sub(k, 1)) == k := by omega;
+        have on: hash(v, s.rdx + bv(16, 64), k, x) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) := cong_fn(hash(v, s.rdx + bv(16, 64), k), value).trans(h.hash);
+        Program::run(own := own.using(features), base := base, lines := code, p, [20], Eventually::Around(Turning(v, base), Done(v), k), 20, head(v, base, s), Refl(), λ us => (Rights::reading(s.rdx, 16, readable), (λ more => {
+            have some: Succ(i) < blocks(v) := turns_left(Succ(i), k, blocks(v), left, λ e => Compare::unequal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, true, more), counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::ofNat_toNat(v.gpr.rcx)))));
+            have one_less: Succ(sub(k, 1)) = k := by omega;
             Eventually::Around::turned(k - 1, turn_down(Succ(i), k, blocks(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, blocks(v), left, some), count = counted, place = cong_fn(λ p => p + bv(16, 64), h.place).trans(next_place(v.gpr.rdx, i)), key = h.key, fold = h.fold, order = h.order, hash = cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), one_less).trans(on), at = Refl(), up = Eq::trans(Refl(), h.up)))
-        }, |end| {
-            have all: Succ(i) == blocks(v) := Bits::counted(Succ(i), v.gpr.rcx, by omega, Eq::trans(counted, Compare::equal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, false, end))));
-            have none: k == 0 := by omega;
-            have value: load(after(v, x), v.gpr.rdi) == hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) := stored.trans(cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), none).symm.trans(on));
-            (Rights::writing(v.gpr.rdi, 16, |a, at| g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), back, g.call.lands),
-                Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), h.up)), hash = value, rest = |a, no| Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
+        }, λ end => {
+            have all: Succ(i) = blocks(v) := Bits::counted(Succ(i), v.gpr.rcx, by omega, Eq::trans(counted, Compare::equal(s.rax + bv(1, 64), v.gpr.rcx, Compare::negated(_, false, end))));
+            have none: k = 0 := by omega;
+            have value: load(after(v, x), v.gpr.rdi) = hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) := stored.trans(cong_fn(λ n => hash(v, s.rdx + bv(16, 64), n, x), none).symm.trans(on));
+            (Rights::writing(v.gpr.rdi, 16, λ a at => g.state(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), back, g.call.lands),
+                Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), h.up)), hash = value, rest = λ a no => Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, Range::mk(a, 1), λ b at here => no(eq_subst_r(λ(b: Linear) => target(v).Has(b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
         })))
     }
 
     // From its first byte the code returns, with the hash after all blocks in the place of the one before them.
-    theorem works({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Given(own, v), start: v.rip == base): Eventually(Rights::using(own, features), Done(v), v) {
-        let mine = Rights::using(own, features);
-        let Inv = Turning(v, base);
-        let Q = Done(v);
-        Eventually::then(own := mine, P := Inv(sub(blocks(v), 1)), Q := Q, v := v, first(p, v, g, start), |w, h| Eventually::loop(own := mine, Inv, Q := Q, |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), h.at, turn(p, v, g, k, w, h)), sub(blocks(v), 1), w, h))
+    theorem works({ own: Rights }, { base: Linear }, p: Program(own.using(features), base, code), v: View, g: Given(own, v), start: v.rip = base): Eventually(own.using(features), Done(v), v) {
+        let mine := own.using(features);
+        let Inv := Turning(v, base);
+        let Q := Done(v);
+        Eventually::then(own := mine, P := Inv(sub(blocks(v), 1)), Q := Q, v := v, first(p, v, g, start), λ w h => Eventually::loop(own := mine, Inv, Q := Q, λ k w h => Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), h.at, turn(p, v, g, k, w, h)), sub(blocks(v), 1), w, h))
     }
 
     // ## In the words of the standard
     // If it starts at 0 and the key is ready, that is GHASH of the bytes in memory.
-    theorem hashes(v: View, h: Bits(128), ready: key(v) == Gcm::up(h), start: load(v.mem, v.gpr.rdi) == 0): hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) == Gcm::ghash(h, BigEndian::bytes(v.mem, v.gpr.rdx, mul(16, blocks(v)))) {
+    theorem hashes(v: View, h: Bits(128), ready: key(v) = Gcm::up(h), start: load(v.mem, v.gpr.rdi) = 0): hash(v, v.gpr.rdx, blocks(v), load(v.mem, v.gpr.rdi)) = Gcm::ghash(h, BigEndian::bytes(v.mem, v.gpr.rdx, mul(16, blocks(v)))) {
         cong_fn(hash(v, v.gpr.rdx, blocks(v)), start).trans(Ghash::ghash_is(v.mem, v.gpr.rdx, blocks(v), key(v), h, ready))
     }
 }

@@ -12,61 +12,61 @@ namespace Native {
     // ## Labels
     // A label is a place in the list of ways out, counted from the inside.
     inductive In<A>: List<A> → A → Sort {
-        here(ts: List<A>, t: A): In(Cons(t, ts), t),
-        there(ts: List<A>, t, u: A, x: In(ts, t)): In(Cons(u, ts), t)
+        here(ts: List<A>, t: A): In([t, ..ts], t),
+        there(ts: List<A>, t, u: A, x: In(ts, t)): In([u, ..ts], t)
     }
 
     fn Ways → Sort { List<List<Ty>> }
 
     // A label of `outs` for each label of `os`.
-    fn Routes(outs, os: Ways()) → Sort {
+    fn Routes(outs, os: Ways) → Sort {
         match os {
-            Nil => Unit,
-            Cons(o, _) with (ih) => Pair<In<List<Ty>>(outs, o), ih>
+            [] => Unit,
+            [o, .._] with (ih) => In<List<Ty>>(outs, o) × ih
         }
     }
 
     // A routine that code can call: a number for its name, what goes in, and the
     // ways it returns. Its code is not known here.
     struct Routine {
-        name: Nat,
+        name: ℕ,
         params: List<Ty>,
-        ways: Ways()
+        ways: Ways
     }
 
     // ## Code
     // `outs` are the ways to leave, each with the types it wants. `ts` is in scope.
-    inductive Code: Ways() → Scope() → Sort {
+    inductive Code: Ways → Scope → Sort {
         // Leave to a label.
-        jump(outs: Ways(), ts: Scope(), us: List<Ty>, l: In<List<Ty>>(outs, us), xs: Places(ts, us)): Code(outs, ts),
+        jump(outs: Ways, ts: Scope, us: List<Ty>, l: In<List<Ty>>(outs, us), xs: Places(ts, us)): Code(outs, ts),
         // Name the result of an operation, and go on.
-        set(outs: Ways(), ts: Scope(), o: Op, xs: Places(ts, takes(o)), rest: Code(outs, Table::push(ts, gives(o)))): Code(outs, ts),
+        set(outs: Ways, ts: Scope, o: Op, xs: Places(ts, takes(o)), rest: Code(outs, ts.push(gives(o)))): Code(outs, ts),
         // Two ways on.
-        branch(outs: Ways(), ts: Scope(), c: Place(ts, Ty::bit), yes, no: Code(outs, ts)): Code(outs, ts),
+        branch(outs: Ways, ts: Scope, c: Place(ts, Ty::bit), yes, no: Code(outs, ts)): Code(outs, ts),
         // Do the first part, and go on with the second when it jumps to the new label.
-        block(outs: Ways(), ts: Scope(), us: List<Ty>, first: Code(Cons(us, outs), ts), then: Code(outs, Table::push_all(us)(ts))): Code(outs, ts),
+        block(outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts), then: Code(outs, Table::push_all(us)(ts))): Code(outs, ts),
         // A loop. A jump to the new label is the next round.
-        repeat(outs: Ways(), ts: Scope(), us: List<Ty>, start: Places(ts, us), body: Code(Cons(us, outs), Table::push_all(us)(ts))): Code(outs, ts),
+        repeat(outs: Ways, ts: Scope, us: List<Ty>, start: Places(ts, us), body: Code([us, ..outs], Table::push_all(us)(ts))): Code(outs, ts),
         // Run a routine, and leave to a label for each way that it can return.
-        call(outs: Ways(), ts: Scope(), f: Routine, xs: Places(ts, f.params), ls: Routes(outs, f.ways)): Code(outs, ts)
+        call(outs: Ways, ts: Scope, f: Routine, xs: Places(ts, f.params), ls: Routes(outs, f.ways)): Code(outs, ts)
     }
 
     // Where control went, and with what.
-    fn Left(outs: Ways()) → Sort {
+    fn Left(outs: Ways) → Sort {
         match outs {
-            Nil => Empty,
-            Cons(us, _) with (ih) => Or::<Vals(us), ih>
+            [] => Empty,
+            [us, .._] with (ih) => Vals(us) ∨ ih
         }
     }
 
-    fn leave(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Vals(us) → Left(outs) {
+    fn leave(outs: Ways, us: List<Ty>, l: In<List<Ty>>(outs, us)) → Vals(us) → Left(outs) {
         match l {
-            here(_, _) => |v| Inl(v),
-            there(_, _, _, _) with (ih) => |v| Inr(ih(v))
+            here(_, _) => λ v => Inl(v),
+            there(_, _, _, _) with (ih) => λ v => Inr(ih(v))
         }
     }
 
-    fn follow(outs: Ways(), us: List<Ty>, os: Ways(), l: In<List<Ty>>(outs, us), further: Left(os) → Left(outs), x: Or<Vals(us), Left(os)>) → Left(outs) {
+    fn follow(outs: Ways, us: List<Ty>, os: Ways, l: In<List<Ty>>(outs, us), further: Left(os) → Left(outs), x: Vals(us) ∨ Left(os)) → Left(outs) {
         match x {
             Inl(v) => leave(outs, us, l)(v),
             Inr(y) => further(y)
@@ -74,15 +74,15 @@ namespace Native {
     }
 
     // The same way out, seen from where the labels lead.
-    fn route(outs, os: Ways()) → Routes(outs, os) → Left(os) → Left(outs) {
+    fn route(outs, os: Ways) → Routes(outs, os) → Left(os) → Left(outs) {
         match os {
-            Nil => |_, x| false_elim(x),
-            Cons(o, rest) with (ih) => |ls, x| follow(outs, o, rest, ls.fst, ih(ls.snd), x)
+            [] => λ _ x => false_elim(x),
+            [o, ..rest] with (ih) => λ ls x => follow(outs, o, rest, ls.fst, ih(ls.snd), x)
         }
     }
 
     // The rounds of a loop, one after another until it is left.
-    inductive Rounds<S, R>(round: S → Or<S, R> → Sort): S → R → Sort {
+    inductive Rounds<S, R>(round: S → S ∨ R → Sort): S → R → Sort {
         last(s: S, r: R, h: round(s, Inr(r))): Rounds(round, s, r),
         next(s, t: S, r: R, h: round(s, Inl(t)), rest: Rounds(round, t, r)): Rounds(round, s, r)
     }
@@ -94,10 +94,10 @@ namespace Native {
         }
     }
 
-    fn After<V, R>(x: Or<V, R>, then: V → Sort, r: R) → Sort {
+    fn After<V, R>(x: V ∨ R, then: V → Sort, r: R) → Sort {
         match x {
             Inl(v) => then(v),
-            Inr(y) => y == r
+            Inr(y) => y = r
         }
     }
 
@@ -105,49 +105,49 @@ namespace Native {
     fn Does → Sort(1) { (f: Routine) → Vals(f.params) → Left(f.ways) → Sort }
 
     // Starting with these values, the code leaves in this way.
-    fn Goes(D: Does(), outs: Ways(), ts: Scope(), c: Code(outs, ts)) → Env(ts) → Left(outs) → Sort {
+    fn Goes(D: Does, outs: Ways, ts: Scope, c: Code(outs, ts)) → Env(ts) → Left(outs) → Sort {
         match c {
-            jump(outs, ts, us, l, xs) => |e, r| leave(outs, us, l)(read(us, e)(xs)) == r,
-            set(outs, ts, o, xs, _) with (rest) => |e, r| Pair<Fine(o)(read(takes(o), e)(xs)), rest(push(e, compute(o)(read(takes(o), e)(xs))), r)>,
-            branch(outs, ts, c, _, _) with (yes, no) => |e, r| Taken(look(e, c), yes(e, r), no(e, r)),
-            block(outs, ts, us, _, _) with (first, then) => |e, r| Exists<Or::<Vals(us), Left(outs)>>(|x| Pair<first(e, x), After(x, |v| then(push_vals(us)(ts, e, v), r), r)>),
-            repeat(outs, ts, us, begin_, _) with (body) => |e, r| Rounds::<Vals(us), Left(outs)>(|s, x| body(push_vals(us)(ts, e, s), x), read(us, e)(begin_), r),
-            call(outs, ts, f, xs, ls) => |e, r| Exists<Left(f.ways)>(|x| Pair<D(f, read(f.params, e)(xs), x), route(outs, f.ways)(ls, x) == r>)
+            jump(outs, ts, us, l, xs) => λ e r => leave(outs, us, l)(read(us, e)(xs)) == r,
+            set(outs, ts, o, xs, _) with (rest) => λ e r => Fine(o)(read(takes(o), e)(xs)) × rest(push(e, compute(o)(read(takes(o), e)(xs))), r),
+            branch(outs, ts, c, _, _) with (yes, no) => λ e r => Taken(look(e, c), yes(e, r), no(e, r)),
+            block(outs, ts, us, _, _) with (first, then) => λ e r => ∃ x: Vals(us) ∨ Left(outs), first(e, x) × After(x, λ v => then(push_vals(us)(ts, e, v), r), r),
+            repeat(outs, ts, us, begin_, _) with (body) => λ e r => Rounds::<Vals(us), Left(outs)>(λ s x => body(push_vals(us)(ts, e, s), x), read(us, e)(begin_), r),
+            call(outs, ts, f, xs, ls) => λ e r => ∃ x: Left(f.ways), D(f, read(f.params, e)(xs), x) × (route(outs, f.ways)(ls, x) = r)
         }
     }
 
     // ## Code leaves in one way only
-    theorem along<A>(P: A → Sort, { a, b: A }, p: a == b, h: P(a)): P(b) { eq_subst_l(P, p, h) }
+    theorem along<A>(P: A → Sort, { a, b: A }, p: a = b, h: P(a)): P(b) { eq_subst_l(P, p, h) }
 
     // The first round, and what follows it.
-    theorem first_round<S, R>(round: S → Or<S, R> → Sort, s: S, r: R, h: Rounds<S, R>(round, s, r)): Or::<round(s, Inr(r)), Exists<S>(|t| Pair<round(s, Inl(t)), Rounds<S, R>(round, t, r)>)> {
+    theorem first_round<S, R>(round: S → S ∨ R → Sort, s: S, r: R, h: Rounds<S, R>(round, s, r)): round(s, Inr(r)) ∨ ∃ t: S, round(s, Inl(t)) × Rounds<S, R>(round, t, r) {
         match h {
             last(s, r, h) => Inl(h),
             next(s, t, r, h, rest) => Inr(⟨t, (h, rest)⟩)
         }
     }
 
-    theorem rounds_agree<S, R>(round: S → Or<S, R> → Sort, one: (s: S) → (x, y: Or<S, R>) → round(s, x) → round(s, y) → x == y, s: S, r: R, h: Rounds<S, R>(round, s, r)): (q: R) → Rounds<S, R>(round, s, q) → r == q {
+    theorem rounds_agree<S, R>(round: S → S ∨ R → Sort, one: (s: S) → (x, y: S ∨ R) → round(s, x) → round(s, y) → x = y, s: S, r: R, h: Rounds<S, R>(round, s, r)): (q: R) → Rounds<S, R>(round, s, q) → r = q {
         match h {
-            last(s, r, h) => |q, g| match first_round(round, s, q, g) {
+            last(s, r, h) => λ q g => match first_round(round, s, q, g) {
                 Inl(g) => Or::inr_inj<S, R>(r, q, one(s, Inr(r), Inr(q), h, g)),
                 Inr(g) => false_elim(Or::inl_ne_inr<S, R>(g.witness, r)(one(s, Inr(r), Inl(g.witness), h, g.proof.fst)))
             },
-            next(s, t, r, h, rest) with (ih) => |q, g| match first_round(round, s, q, g) {
+            next(s, t, r, h, rest) with (ih) => λ q g => match first_round(round, s, q, g) {
                 Inl(g) => false_elim(Or::inl_ne_inr<S, R>(t, q)(one(s, Inl(t), Inr(q), h, g))),
-                Inr(g) => ih(q, along(|v| Rounds<S, R>(round, v, q), Or::inl_inj<S, R>(t, g.witness, one(s, Inl(t), Inl(g.witness), h, g.proof.fst)).symm, g.proof.snd))
+                Inr(g) => ih(q, along(λ v => Rounds<S, R>(round, v, q), Or::inl_inj<S, R>(t, g.witness, one(s, Inl(t), Inl(g.witness), h, g.proof.fst)).symm, g.proof.snd))
             }
         }
     }
 
-    theorem after_agree<V, R>(then: V → R → Sort, one: (v: V) → (r, q: R) → then(v, r) → then(v, q) → r == q, x: Or<V, R>, r, q: R): After(x, |v| then(v, r), r) → After(x, |v| then(v, q), q) → r == q {
+    theorem after_agree<V, R>(then: V → R → Sort, one: (v: V) → (r, q: R) → then(v, r) → then(v, q) → r = q, x: V ∨ R, r, q: R): After(x, λ v => then(v, r), r) → After(x, λ v => then(v, q), q) → r = q {
         match x {
             Inl(v) => one(v, r, q),
-            Inr(y) => |h, g| Eq::trans(h, g)
+            Inr(y) => λ h g => Eq::trans(h, g)
         }
     }
 
-    theorem taken_agree<R>(c: Bool, r, q: R, yes, no: R → Sort, a: yes(r) → yes(q) → r == q, b: no(r) → no(q) → r == q): Taken(c, yes(r), no(r)) → Taken(c, yes(q), no(q)) → r == q {
+    theorem taken_agree<R>(c: Bool, r, q: R, yes, no: R → Sort, a: yes(r) → yes(q) → r = q, b: no(r) → no(q) → r = q): Taken(c, yes(r), no(r)) → Taken(c, yes(q), no(q)) → r = q {
         match c {
             true => a,
             false => b
@@ -155,19 +155,19 @@ namespace Native {
     }
 
     // Each routine returns in one way.
-    fn OneWay(D: Does()) → Sort { (f: Routine) → (v: Vals(f.params)) → (x, y: Left(f.ways)) → D(f, v, x) → D(f, v, y) → x == y }
+    fn OneWay(D: Does) → Sort { (f: Routine) → (v: Vals(f.params)) → (x, y: Left(f.ways)) → D(f, v, x) → D(f, v, y) → x = y }
 
-    theorem one_way(D: Does(), one: OneWay(D), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r, q: Left(outs)) → Goes(D, outs, ts, c)(e, r) → Goes(D, outs, ts, c)(e, q) → r == q {
+    theorem one_way(D: Does, one: OneWay(D), outs: Ways, ts: Scope, c: Code(outs, ts)): (e: Env(ts)) → (r, q: Left(outs)) → Goes(D, outs, ts, c)(e, r) → Goes(D, outs, ts, c)(e, q) → r = q {
         match c {
-            jump(outs, ts, us, l, xs) => |e, r, q, h, g| Eq::trans(h, g),
-            set(outs, ts, o, xs, _) with (rest) => |e, r, q, h, g| rest(push(e, compute(o)(read(takes(o), e)(xs))), r, q, h.snd, g.snd),
-            branch(outs, ts, c, a, b) with (yes, no) => |e, r, q| taken_agree(look(e, c), r, q, |r| Goes(D, outs, ts, a)(e, r), |r| Goes(D, outs, ts, b)(e, r), yes(e, r, q), no(e, r, q)),
-            block(outs, ts, us, a, b) with (first, then) => |e, r, q, h, g| {
-                let here = first(e, h.witness, g.witness, h.proof.fst, g.proof.fst);
-                after_agree(|v, r| Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), |v| then(push_vals(us)(ts, e, v)), g.witness, r, q)(along(|x| After(x, |v| Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), r), here, h.proof.snd), g.proof.snd)
+            jump(outs, ts, us, l, xs) => λ e r q h g => Eq::trans(h, g),
+            set(outs, ts, o, xs, _) with (rest) => λ e r q h g => rest(push(e, compute(o)(read(takes(o), e)(xs))), r, q, h.snd, g.snd),
+            branch(outs, ts, c, a, b) with (yes, no) => λ e r q => taken_agree(look(e, c), r, q, λ r => Goes(D, outs, ts, a)(e, r), λ r => Goes(D, outs, ts, b)(e, r), yes(e, r, q), no(e, r, q)),
+            block(outs, ts, us, a, b) with (first, then) => λ e r q h g => {
+                let here := first(e, h.witness, g.witness, h.proof.fst, g.proof.fst);
+                after_agree(λ v r => Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), λ v => then(push_vals(us)(ts, e, v)), g.witness, r, q)(along(λ x => After(x, λ v => Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), r), here, h.proof.snd), g.proof.snd)
             },
-            repeat(outs, ts, us, begin_, b) with (body) => |e, r, q, h, g| rounds_agree<Vals(us), Left(outs)>(|s, x| Goes(D, Cons(us, outs), Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), |s| body(push_vals(us)(ts, e, s)), read(us, e)(begin_), r, h, q, g),
-            call(outs, ts, f, xs, ls) => |e, r, q, h, g| Eq::trans(h.proof.snd, mapped(route(outs, f.ways)(ls), one(f, _, h.witness, g.witness, h.proof.fst, g.proof.fst)).trans(g.proof.snd))
+            repeat(outs, ts, us, begin_, b) with (body) => λ e r q h g => rounds_agree<Vals(us), Left(outs)>(λ s x => Goes(D, [us, ..outs], Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), λ s => body(push_vals(us)(ts, e, s)), read(us, e)(begin_), r, h, q, g),
+            call(outs, ts, f, xs, ls) => λ e r q h g => Eq::trans(h.proof.snd, mapped(route(outs, f.ways)(ls), one(f, _, h.witness, g.witness, h.proof.fst, g.proof.fst)).trans(g.proof.snd))
         }
     }
 }

@@ -30,7 +30,7 @@ inductive WBit {
 }
 
 namespace WBit {
-    fn position(x: WBit) → Nat {
+    fn position(x: WBit) → ℕ {
         match x {
             wig => 0,
             w0 => 1,
@@ -42,7 +42,7 @@ namespace WBit {
 }
 
 instance DecidableEq<WBit> {
-    beq := |a, b| beq(WBit::position(a), WBit::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 inductive When {
@@ -56,9 +56,9 @@ inductive When {
     noRex2,
     apx,
     // The `reg` field extends the opcode.
-    digit(n: Nat),
+    digit(n: ℕ),
     // The whole ModRM byte extends the opcode.
-    modrm(byte: Nat),
+    modrm(byte: ℕ),
     register,
     memory,
     only64,
@@ -122,27 +122,27 @@ namespace WBit {
 namespace When {
     fn holds(x: When) → DecodeM(Bool) {
         match x {
-            mandatory(p) => { DecodeM::pure(beq(Head::mandatory((<- DecodeM::head)), p)) },
+            mandatory(p) => { DecodeM::pure(beq((<- DecodeM::head).mandatory(), p)) },
             noRep => { DecodeM::pure(beq((<- DecodeM::head).rep, Rep::none)) },
-            w(bit) => WBit::holds(bit),
+            w(bit) => bit.holds(),
             rexB => { DecodeM::pure(bne((<- DecodeM::head).b, 0)) },
             locked => { DecodeM::pure((<- DecodeM::head).lock) },
             rex2 => { DecodeM::pure((<- DecodeM::head).rex2) },
             noRex2 => { DecodeM::pure(! (<- DecodeM::head).rex2) },
-            apx => { DecodeM::pure(Dialect::apx((<- DecodeM::dialect))) },
+            apx => { DecodeM::pure((<- DecodeM::dialect).apx()) },
             digit(n) => { DecodeM::pure(beq(Head::regOf((<- DecodeM::modrm)), n)) },
-            modrm(byte) => { DecodeM::pure(beq(Bits::toNat((<- DecodeM::modrm)), byte)) },
+            modrm(byte) => { DecodeM::pure(beq((<- DecodeM::modrm).toNat(), byte)) },
             register => DecodeM::isRegister,
             memory => { DecodeM::pure(! (<- DecodeM::isRegister)) },
             only64 => DecodeM::in64BitMode,
             not64 => { DecodeM::pure(! (<- DecodeM::in64BitMode)) },
-            lengthIn(lengths) => { DecodeM::pure(List::contains(List::map(Length::code, lengths), (<- DecodeM::lengthCode))) },
+            lengthIn(lengths) => { DecodeM::pure(List::map(Length::code, lengths).contains((<- DecodeM::lengthCode))) },
             has(f) => DecodeM::has(f),
             hasUnless512(f) => { DecodeM::pure(beq((<- DecodeM::lengthCode), 2) || (<- DecodeM::has(f))) },
-            avx10v2 => { DecodeM::pure(ble(2, CpuModel::avx10Version((<- DecodeM::dialect).cpu))) },
+            avx10v2 => { DecodeM::pure(ble(2, (<- DecodeM::dialect).cpu.avx10Version())) },
             avx10Aux => {
-                let cpu = (<- DecodeM::dialect).cpu;
-                DecodeM::pure(ble(2, CpuModel::avx10Version(cpu)) || (CpuModel::has(cpu, Feature::avx10) && CpuModel::has(cpu, Feature::avx10Aux)))
+                let cpu := (<- DecodeM::dialect).cpu;
+                DecodeM::pure(ble(2, cpu.avx10Version()) || (cpu.has(Feature::avx10) && cpu.has(Feature::avx10Aux)))
             },
             amd => DecodeM::amd,
             intel => { DecodeM::pure(! (<- DecodeM::amd)) }
@@ -159,14 +159,14 @@ record Variant {
 
 // The `count` opcodes from `first`, their encodings and how their operands are read.
 record Line {
-    first: Nat,
-    count: Nat,
+    first: ℕ,
+    count: ℕ,
     variants: List<Variant>,
     read: DecodeM(Instr)
 }
 
 namespace Line {
-    fn given(conditions: List<When>, l: Line) → Line { l with { variants = List::map(|v: Variant| v with { conditions = conditions ++ v.conditions }, l.variants) } }
+    fn given(conditions: List<When>, l: Line) → Line { l with { variants = List::map(λ(v: Variant) => v with { conditions = conditions ++ v.conditions }, l.variants) } }
 
     // A line that only some processors accept, or that the manuals leave open.
     fn lenient(d: Choice, l: Line) → Line {
@@ -188,33 +188,33 @@ namespace Line {
         }
     }
 
-    fn ops(first, count: Nat, conditions: List<When>, read: DecodeM(Instr)) → Line { Line(first = first, count = count, variants = [Variant(encoding = Encoding::legacy, conditions = conditions, tuple = TupleType::unscaled)], read = read) }
+    fn ops(first, count: ℕ, conditions: List<When>, read: DecodeM(Instr)) → Line { Line(first = first, count = count, variants = [Variant(encoding = Encoding::legacy, conditions = conditions, tuple = TupleType::unscaled)], read = read) }
 
-    fn op(code: Nat) → List<When> → DecodeM(Instr) → Line { ops(code, 1) }
+    fn op(code: ℕ) → List<When> → DecodeM(Instr) → Line { ops(code, 1) }
 
     // Legacy instructions in EVEX map 4. APX 3.1.5.
-    fn map4(first, count: Nat, conditions: List<When>, read: DecodeM(Instr)) → Line { Line(first = first, count = count, variants = [Variant(encoding = Encoding::evex, conditions = Cons(When::lengthIn([Length::v128]), conditions), tuple = TupleType::unscaled)], read = read) }
+    fn map4(first, count: ℕ, conditions: List<When>, read: DecodeM(Instr)) → Line { Line(first = first, count = count, variants = [Variant(encoding = Encoding::evex, conditions = [When::lengthIn([Length::v128]), ..conditions], tuple = TupleType::unscaled)], read = read) }
 
     // The form in map 4 of a one-byte or 0F opcode. It takes no F2 or F3.
-    fn promoted(first, count: Nat, conditions: List<When>) → DecodeM(Instr) → Line { map4(first, count, Cons(When::noRep, Cons(When::has(Feature::apxNciNddNf), conditions))) }
+    fn promoted(first, count: ℕ, conditions: List<When>) → DecodeM(Instr) → Line { map4(first, count, [When::noRep, When::has(Feature::apxNciNddNf), ..conditions]) }
 }
 
 fn Encodings → Sort { MandatoryPrefix → List<Variant> }
 
 namespace Line {
-    fn vectors(p: MandatoryPrefix, first, count: Nat, encodings: List<Encodings>, read: DecodeM(Instr)) → Line { Line(first = first, count = count, variants = List::flatMap(|e| e(p), encodings), read = read) }
+    fn vectors(p: MandatoryPrefix, first, count: ℕ, encodings: List<Encodings>, read: DecodeM(Instr)) → Line { Line(first = first, count = count, variants = List::flatMap(λ e => e(p), encodings), read = read) }
 
-    fn vector(p: MandatoryPrefix, code: Nat) → List<Encodings> → DecodeM(Instr) → Line { vectors(p, code, 1) }
+    fn vector(p: MandatoryPrefix, code: ℕ) → List<Encodings> → DecodeM(Instr) → Line { vectors(p, code, 1) }
 
-    fn variant(e: Encoding, lengths: List<Length>, needs: List<Feature>, bit: WBit, t: TupleType) → Encodings { |p| [Variant(encoding = e, conditions = [When::mandatory(p), When::w(bit), When::lengthIn(lengths)] ++ List::map(When::has, needs), tuple = t)] }
+    fn variant(e: Encoding, lengths: List<Length>, needs: List<Feature>, bit: WBit, t: TupleType) → Encodings { λ p => [Variant(encoding = e, conditions = [When::mandatory(p), When::w(bit), When::lengthIn(lengths)] ++ List::map(When::has, needs), tuple = t)] }
 
     fn sse(needs: List<Feature>) → Encodings { variant(Encoding::legacy, [Length::v128], needs, WBit::wig, TupleType::unscaled) }
 
     // The MMX form has no prefix, whatever the line says.
-    fn mmx(needs: List<Feature>) → Encodings { |_| sse(needs, MandatoryPrefix::np) }
+    fn mmx(needs: List<Feature>) → Encodings { λ _ => sse(needs, MandatoryPrefix::np) }
 
     // The MMX forms that came with SSE need it or AMD's extensions to MMX. APM 5 PAVGB.
-    fn mmxOfSse → Encodings { |p| mmx([Feature::sse], p) ++ mmx([Feature::mmxExt], p) }
+    fn mmxOfSse → Encodings { λ p => mmx([Feature::sse], p) ++ mmx([Feature::mmxExt], p) }
 
     fn vex128(needs: List<Feature>, bit: WBit) → Encodings { variant(Encoding::vex, [Length::v128], needs, bit, TupleType::unscaled) }
 
@@ -223,15 +223,15 @@ namespace Line {
     fn vex(needs: List<Feature>, bit: WBit) → Encodings { variant(Encoding::vex, [Length::v128, Length::v256], needs, bit, TupleType::unscaled) }
 
     // AVX at 128 bits, AVX2 at 256.
-    fn vexInt(bit: WBit) → Encodings { |p| vex128([Feature::avx], bit, p) ++ vex256([Feature::avx2], bit, p) }
+    fn vexInt(bit: WBit) → Encodings { λ p => vex128([Feature::avx], bit, p) ++ vex256([Feature::avx2], bit, p) }
 
-    fn needing(c: When, e: Encodings) → Encodings { |p| List::map(|v: Variant| v with { conditions = v.conditions ++ [c] }, e(p)) }
+    fn needing(c: When, e: Encodings) → Encodings { λ p => List::map(λ(v: Variant) => v with { conditions = v.conditions ++ [c] }, e(p)) }
 
     // A VEX instruction that APX also encodes with EVEX.
-    fn vexOrApx(needs: List<Feature>, bit: WBit) → Encodings { |p| vex128(needs, bit, p) ++ needing(When::apx, variant(Encoding::evex, [Length::v128], needs, bit, TupleType::unscaled), p) }
+    fn vexOrApx(needs: List<Feature>, bit: WBit) → Encodings { λ p => vex128(needs, bit, p) ++ needing(When::apx, variant(Encoding::evex, [Length::v128], needs, bit, TupleType::unscaled), p) }
 
     // Needs AVX-512F as well.
-    fn evexAt(lengths: List<Length>, needs: List<Feature>) → WBit → TupleType → Encodings { variant(Encoding::evex, lengths, Cons(Feature::avx512f, needs)) }
+    fn evexAt(lengths: List<Length>, needs: List<Feature>) → WBit → TupleType → Encodings { variant(Encoding::evex, lengths, [Feature::avx512f, ..needs]) }
 
     fn evex128 → List<Feature> → WBit → TupleType → Encodings { evexAt([Length::v128]) }
 
@@ -241,7 +241,7 @@ namespace Line {
 
     fn withVl → Encodings → Encodings { needing(When::hasUnless512(Feature::avx512vl)) }
 
-    fn evexWhen(c: When, bit: WBit, t: TupleType) → Encodings { needing(c, variant(Encoding::evex, [Length::v128, Length::v256, Length::v512], Nil, bit, t)) }
+    fn evexWhen(c: When, bit: WBit, t: TupleType) → Encodings { needing(c, variant(Encoding::evex, [Length::v128, Length::v256, Length::v512], [], bit, t)) }
 
     fn evex(needs: List<Feature>, bit: WBit, t: TupleType) → Encodings { withVl(evexAt([Length::v128, Length::v256, Length::v512], needs, bit, t)) }
 
@@ -255,31 +255,31 @@ namespace Line {
 
     fn evex16 → Encodings { evex([Feature::avx512fp16], WBit::w0, TupleType::full(2)) }
 
-    fn evex32 → Encodings { evex(Nil, WBit::w0, TupleType::full(4)) }
+    fn evex32 → Encodings { evex([], WBit::w0, TupleType::full(4)) }
 
-    fn evex64 → Encodings { evex(Nil, WBit::w1, TupleType::full(8)) }
+    fn evex64 → Encodings { evex([], WBit::w1, TupleType::full(8)) }
 
     fn evexScalar16 → Encodings { evexScalar([Feature::avx512fp16], WBit::w0, TupleType::bytes(2)) }
 
-    fn evexScalar32 → Encodings { evexScalar(Nil, WBit::w0, TupleType::bytes(4)) }
+    fn evexScalar32 → Encodings { evexScalar([], WBit::w0, TupleType::bytes(4)) }
 
-    fn evexScalar64 → Encodings { evexScalar(Nil, WBit::w1, TupleType::bytes(8)) }
+    fn evexScalar64 → Encodings { evexScalar([], WBit::w1, TupleType::bytes(8)) }
 
     // A BF16 instruction of AVX10.2. It has no embedded rounding.
-    fn bfloat16Op(p: MandatoryPrefix, code: Nat, read: DecodeM(Instr)) → Line {
+    fn bfloat16Op(p: MandatoryPrefix, code: ℕ, read: DecodeM(Instr)) → Line {
         vector(p, code, [evexWhen(When::avx10v2, WBit::w0, TupleType::full(2))], {
             <- DecodeM::require(! (<- DecodeM::hasEmbeddedRounding));
             read
         })
     }
 
-    fn sinceMmx → Encodings { |p| (mmx([Feature::mmx], p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
+    fn sinceMmx → Encodings { λ p => (mmx([Feature::mmx], p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
 
-    fn sinceSse1 → Encodings { |p| (mmxOfSse(p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
+    fn sinceSse1 → Encodings { λ p => (mmxOfSse(p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
 
-    fn sinceSse2 → Encodings { |p| (mmx([Feature::mmx, Feature::sse2], p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
+    fn sinceSse2 → Encodings { λ p => (mmx([Feature::mmx, Feature::sse2], p) ++ sse([Feature::sse2], p)) ++ vexInt(WBit::wig, p) }
 
-    fn sinceSsse3 → Encodings { |p| (mmx([Feature::mmx, Feature::ssse3], p) ++ sse([Feature::ssse3], p)) ++ vexInt(WBit::wig, p) }
+    fn sinceSsse3 → Encodings { λ p => (mmx([Feature::mmx, Feature::ssse3], p) ++ sse([Feature::ssse3], p)) ++ vexInt(WBit::wig, p) }
 
-    fn sinceSse41 → Encodings { |p| sse([Feature::sse41], p) ++ vexInt(WBit::wig, p) }
+    fn sinceSse41 → Encodings { λ p => sse([Feature::sse41], p) ++ vexInt(WBit::wig, p) }
 }

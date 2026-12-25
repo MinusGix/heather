@@ -36,51 +36,51 @@ import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Follow;
 import x86::Thread::Leads;
 
-fn Undefined::first(u: Undefined, us: Nat → Undefined) → Nat → Undefined {
-    |k| match k {
-        Zero => u,
-        Succ(k) => us(k)
+fn Undefined::first(u: Undefined, us: ℕ → Undefined) → ℕ → Undefined {
+    λ k => match k {
+        0 => u,
+        k + 1 => us(k)
     }
 }
 
 namespace Path {
-    theorem line(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, stops: List<Nat>, Q: Views, More: (Nat → Undefined) → Nat → Code → View → Sort, more: Rest(own, base, Q, More), end: Nat, rest: Code, v: View, l: AsmLine, a: Around(own, base, lines, end, rest, v, l), h: (u: Undefined, us: Nat → Undefined) → Step(own, lines, stops, base, Q, More(us), Instr::flow(l.instr), AsmLine::after(l, v, u), end, rest, v)): Eventually(own, Q, v) {
-        let zeros: Nat → Undefined = |_| Undefined::zeros;
-        match l generalizing (a, h) {
-            AsmLine::mk(bytes, i) => match i generalizing (a, h) {
-                branch(b) => match b generalizing (a, h) {
+    theorem line(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, stops: List<ℕ>, Q: Views, More: (ℕ → Undefined) → ℕ → Code → View → Sort, more: Rest(own, base, Q, More), end: ℕ, rest: Code, v: View, l: AsmLine, a: Around(own, base, lines, end, rest, v, l), h: (u: Undefined, us: ℕ → Undefined) → Step(own, lines, stops, base, Q, More(us), l.instr.flow(), l.after(v, u), end, rest, v)): Eventually(own, Q, v) {
+        let zeros: ℕ → Undefined := λ _ => Undefined::zeros;
+        match l {
+            AsmLine::mk(bytes, i) => match i {
+                branch(b) => match b {
                     jcc(cond, size, by') => match size generalizing (by', a, h) {
-                        b64 => when(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, cond, by', a, |us| h(Undefined::zeros, us)),
-                        _ => away(own := own, sound, Q := Q, v, _, a.here, |u| h(u, zeros))
+                        b64 => when(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, cond, by', a, λ us => h(Undefined::zeros, us)),
+                        _ => away(own := own, sound, Q := Q, v, _, a.here, λ u => h(u, zeros))
                     },
                     jmp(size, by') => match size generalizing (by', a, h) {
-                        b64 => to(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, by', a, |us| h(Undefined::zeros, us)),
-                        _ => away(own := own, sound, Q := Q, v, _, a.here, |u| h(u, zeros))
+                        b64 => to(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, by', a, λ us => h(Undefined::zeros, us)),
+                        _ => away(own := own, sound, Q := Q, v, _, a.here, λ u => h(u, zeros))
                     },
                     call(size, by') => match size generalizing (by', a, h) {
-                        b64 => call(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, by', a, |us| h(Undefined::zeros, us)),
-                        _ => away(own := own, sound, Q := Q, v, _, a.here, |u| h(u, zeros))
+                        b64 => call(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, by', a, λ us => h(Undefined::zeros, us)),
+                        _ => away(own := own, sound, Q := Q, v, _, a.here, λ u => h(u, zeros))
                     },
-                    _ => away(own := own, sound, Q := Q, v, _, a.here, |u| h(u, zeros))
+                    _ => away(own := own, sound, Q := Q, v, _, a.here, λ u => h(u, zeros))
                 },
                 _ => on(own, sound, base, lines, stops, Q, More, more, end, rest, v, _, a, Refl(), h)
             }
         }
     }
 
-    theorem leads(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, whole: Code::Set(own, base, 0, lines), stops: List<Nat>, Q: Views, fuel, k: Nat, rest: List<AsmLine>, w: View, here: w.rip == base + bv(k, 64), set: Code::Set(own, base, k, rest), h: (us: Nat → Undefined) → Leads(own, lines, stops, base, Q, fuel, us, k, rest, w)): Eventually(own, Q, w) {
-        match fuel generalizing (k, rest, w, here, set, h) {
-            Zero => Eventually::now(w, h(|_| Undefined::zeros)),
-            Succ(fuel) => match rest generalizing (set, h) {
-                Nil => Eventually::now(w, h(|_| Undefined::zeros)),
-                Cons(l, rest) => {
-                    let n = AsmLine::size(l);
-                    let More = |us: Nat → Undefined, to: Nat, rest: Code, w: View| Leads(own, lines, stops, base, Q, fuel, us, to, rest, w);
-                    have more: Rest(own, base, Q, More) = |to, rest, w, here, set, h| leads(own, sound, base, lines, whole, stops, Q, fuel, to, rest, w, here, set, h);
-                    have placed: Code::Placed(own, base + bv(k + n, 64), rest) = eq_subst_r(|a: Linear| Code::Placed(own, a, rest), Linear::plus_plus(base, k, n), set.placed.snd);
-                    have held: Rights::Holds(own, w.rip, l.bytes) = eq_subst_r(|a: Linear| Rights::Holds(own, a, l.bytes), here, set.placed.fst);
-                    have ends: w.rip + bv(n, 64) == base + bv(k + n, 64) = map_eq(|a: Linear| a + bv(n, 64), _, _, here).trans(Linear::plus_plus(base, k, n));
-                    line(own, sound, base, lines, stops, Q, More, more, k + n, rest, w, l, Around::mk(whole, Code::Set::mk(set.right.snd, placed), AsmLine::HereWith::mk(set.right.fst, held), ends), |u, us| h(Undefined::first(u, us)))
+    theorem leads(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, whole: Code::Set(own, base, 0, lines), stops: List<ℕ>, Q: Views, fuel, k: ℕ, rest: List<AsmLine>, w: View, here: w.rip = base + bv(k, 64), set: Code::Set(own, base, k, rest), h: (us: ℕ → Undefined) → Leads(own, lines, stops, base, Q, fuel, us, k, rest, w)): Eventually(own, Q, w) {
+        match fuel {
+            0 => Eventually::now(w, h(λ _ => Undefined::zeros)),
+            fuel + 1 => match rest {
+                [] => Eventually::now(w, h(λ _ => Undefined::zeros)),
+                [l, ..rest] => {
+                    let n := l.size();
+                    let More := λ(us: ℕ → Undefined, to: ℕ, rest: Code, w: View) => Leads(own, lines, stops, base, Q, fuel, us, to, rest, w);
+                    have more: Rest(own, base, Q, More) := λ to rest w here set h => leads(own, sound, base, lines, whole, stops, Q, fuel, to, rest, w, here, set, h);
+                    have placed: Code::Placed(own, base + bv(k + n, 64), rest) := eq_subst_r(λ(a: Linear) => Code::Placed(own, a, rest), Linear::plus_plus(base, k, n), set.placed.snd);
+                    have held: own.Holds(w.rip, l.bytes) := eq_subst_r(λ(a: Linear) => own.Holds(a, l.bytes), here, set.placed.fst);
+                    have ends: w.rip + bv(n, 64) = base + bv(k + n, 64) := map_eq(λ(a: Linear) => a + bv(n, 64), _, _, here).trans(Linear::plus_plus(base, k, n));
+                    line(own, sound, base, lines, stops, Q, More, more, k + n, rest, w, l, Around::mk(whole, Code::Set::mk(set.right.snd, placed), AsmLine::HereWith::mk(set.right.fst, held), ends), λ u us => h(u.first(us)))
                 }
             }
         }
@@ -96,16 +96,16 @@ record Program(own: Rights, base: Linear, lines: Code) {
 
 namespace Program {
     // What to show to get from the place `k` bytes in to `Q`, stopping at each place in `stops`.
-    fn Leads(own: Rights, base: Linear, lines: Code, stops: List<Nat>, Q: Views, k: Nat, v: View) → Sort { (us: Nat → Undefined) → Path::Asks(own, lines, stops, base, Q, List::length(lines), us, Nil, k, Code::from(lines, k), State::of(v)) }
+    fn Leads(own: Rights, base: Linear, lines: Code, stops: List<ℕ>, Q: Views, k: ℕ, v: View) → Sort { (us: ℕ → Undefined) → Path::Asks(own, lines, stops, base, Q, lines.length(), us, [], k, lines.from(k), State::of(v)) }
 
-    theorem run({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), stops: List<Nat>, Q: Views, k: Nat, v: View, here: v.rip == base + bv(k, 64), h: Leads(own, base, lines, stops, Q, k, v)): Eventually(own, Q, v) {
-        let whole: Code::Set(own, base, 0, lines) = Code::Set::mk(p.right, eq_subst_r(|a: Linear| Code::Placed(own, a, lines), Linear::plus_zero(base), p.placed));
-        Path::leads(own, p.sound, base, lines, whole, stops, Q, List::length(lines), k, Code::from(lines, k), v, here, Code::Set::mk(Code::right_from(own.features, lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), |us| eq_subst_r(|v: View| Path::Leads(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, List::length(lines), k, Code::from(lines, k), State::of(v), h, us)))
+    theorem run({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), stops: List<ℕ>, Q: Views, k: ℕ, v: View, here: v.rip = base + bv(k, 64), h: Leads(own, base, lines, stops, Q, k, v)): Eventually(own, Q, v) {
+        let whole: Code::Set(own, base, 0, lines) := Code::Set::mk(p.right, eq_subst_r(λ(a: Linear) => Code::Placed(own, a, lines), Linear::plus_zero(base), p.placed));
+        Path::leads(own, p.sound, base, lines, whole, stops, Q, lines.length(), k, lines.from(k), v, here, Code::Set::mk(Code::right_from(own.features, lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), λ us => eq_subst_r(λ(v: View) => Path::Leads(own, lines, stops, base, Q, lines.length(), us, k, lines.from(k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, lines.length(), k, lines.from(k), State::of(v), h, us)))
     }
 }
 
 // Every place in the program where an instruction starts can be jumped to.
-theorem Program::lands({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), k: Nat, some: Meets(own, Path::landing(base + bv(k, 64), Code::from(lines, k)))): Lt(Bits::toNat(base + bv(k, 64)), pow(2, 47)) { Code::lands(own, p.sound, base + bv(k, 64), Code::from(lines, k), Code::placed_from(own, base, lines, k, p.placed), Code::right_from(own.features, lines, k, p.right), some) }
+theorem Program::lands({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), k: ℕ, some: Meets(own, Path::landing(base + bv(k, 64), lines.from(k)))): Lt(Bits::toNat(base + bv(k, 64)), pow(2, 47)) { Code::lands(own, p.sound, base + bv(k, 64), lines.from(k), Code::placed_from(own, base, lines, k, p.placed), Code::right_from(own.features, lines, k, p.right), some) }
 
 // The same for its first instruction.
-theorem Program::begins({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), some: Meets(own, Path::landing(base + bv(0, 64), Code::from(lines, 0)))): Lt(Bits::toNat(base), pow(2, 47)) { eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some)) }
+theorem Program::begins({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), some: Meets(own, Path::landing(base + bv(0, 64), lines.from(0)))): Lt(base.toNat(), pow(2, 47)) { eq_subst_r(λ(a: Linear) => Lt(a.toNat(), pow(2, 47)), Linear::plus_zero(base), Program::lands(p, 0, some)) }

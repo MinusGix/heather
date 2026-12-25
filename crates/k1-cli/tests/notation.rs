@@ -37,7 +37,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("struct Bits { bit: ℕ }\nfn Bits::prod as ∏(n: ℕ, f: ℕ → Bits) → Bits { f(n) }\nfn t(xs: List<Bits>) → Bits { ∏ i < xs.len(), xs[i] }",
         "Write `if i < xs.len() { … } else { 1 }`\n"),
     ("fn t<K: Semiring>(xs: List<K>) → K { ∑ i <= xs.len(), xs[i] }",
-        ":2:57: error: nothing here shows that this position is in range: counterexample to i < xs.len() [xs.len() = 0, i = 0]\n"),
+        ":2:58: error: nothing here shows that this position is in range: counterexample to i < xs.len() [xs.len() = 0, i = 0]\n"),
     ("theorem t<K: Order>(n: Nat, f: Nat → K): ∑ i < n, f(i) ≈ f(0) { by ring }",
         "`∑` needs a type with an instance of `AddCommMonoid`, and `K` has none here\n"),
     ("theorem t(x: Rat): x ⊕ 3 = x { Refl() }",

@@ -113,7 +113,7 @@ namespace RegexTable {
         }
     }
 
-    fn row_is_right(T: RegexTable, row: Row) → Bool { row.accept == row.expr.nullable() && row.expr.is_cut_by(T.cuts) && List::all([0, ..T.cuts], T.leads_right(row)) }
+    fn row_is_right(T: RegexTable, row: Row) → Bool { row.accept == row.expr.nullable() && row.expr.is_cut_by(T.cuts) && [0, ..T.cuts].all(T.leads_right(row)) }
 
     fn check(T: RegexTable, r: Regex) → Bool { T.is_for(0, r.simplify()) && T.rows.all(T.row_is_right) }
 
@@ -161,7 +161,7 @@ namespace RegexTable {
             Some(row) => {
                 have right := List::all_iff.mp(right, row, nth_mem(T.rows, s, row, there));
                 let ⟨p, member, _, same⟩ := Regex::class_has(T.cuts, c);
-                have each: List::all([0, ..T.cuts], T.leads_right(row)) := by ground(right, row_is_right);
+                have each: [0, ..T.cuts].all(T.leads_right(row)) := by ground(right, row_is_right);
                 have leads := List::all_iff.mp(each, p, member);
                 have as_well: row.expr.deriv_simp(p) = row.expr.deriv_simp(c) := row.expr.deriv_simp_class(same, by ground(right, row_is_right));
                 have goes: T.is_for(T.next(s, c), row.expr.deriv_simp(c)) := {
@@ -200,19 +200,19 @@ namespace Regex {
             },
             Seq(a, b) => λ cuts => b.with_cuts(a.with_cuts(cuts)),
             Alt(a, b) => λ cuts => b.with_cuts(a.with_cuts(cuts)),
-            Star(s) => s.with_cuts,
+            Star(s) => s.with_cuts(),
             _ => λ cuts => cuts,
         }
     }
 
     // One character of each class, in the order of the classes.
-    fn samples(cuts: List<ℕ>) → List<ℕ> { (cuts.len() + 1).range().map(λ k => [0, ..cuts].find(λ p => class_of(cuts, p) == k).unwrap_or(0)) }
+    fn samples(cuts: List<ℕ>) → List<ℕ> { (cuts.len() + 1).range().map(λ k => [0, ..cuts].find(λ p => class_of(cuts, p) = k).unwrap_or(0)) }
 
     // All states that can be reached, each once. Those before `i` were followed already.
     fn states(samples: List<ℕ>, fuel: ℕ) → List<Regex> → ℕ → List<Regex> {
         match fuel {
             0 => λ known _ => known,
-            Succ(fuel) => λ known i => match known.get(i) {
+            fuel + 1 => λ known i => match known.get(i) {
                 None => known,
                 Some(r) => {
                     let known := samples.foldl(λ known p => {

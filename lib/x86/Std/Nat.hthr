@@ -1,68 +1,68 @@
 // The operators on numbers, over Heather's own `Nat`. This file is ours.
 import x86::Init::Basic;
 
-instance Add<Nat> {
+instance Add<ℕ> {
     add := add
 }
 
-instance Sub<Nat> {
+instance Sub<ℕ> {
     sub := sub
 }
 
-instance Mul<Nat> {
+instance Mul<ℕ> {
     mul := mul
 }
 
-instance Div<Nat> {
+instance Div<ℕ> {
     div := div
 }
 
-instance Mod<Nat> {
+instance Mod<ℕ> {
     rem := mod
 }
 
-instance DecidableEq<Nat> {
+instance DecidableEq<ℕ> {
     beq := same
 }
 
 namespace Nat {
-    fn ble(a, b: Nat) → Bool { leb(a, b) }
+    fn ble(a, b: ℕ) → Bool { leb(a, b) }
 
-    fn blt(a, b: Nat) → Bool { leb(Succ(a), b) }
+    fn blt(a, b: ℕ) → Bool { leb(Succ(a), b) }
 
     // `w` grows while 2^w fits, so this takes few steps.
-    fn log2Fuel(fuel, w, n: Nat) → Nat {
+    fn log2Fuel(fuel, w, n: ℕ) → ℕ {
         match fuel {
-            Zero => 0,
-            Succ(f) => if ble(pow(2, w), n) { w + log2Fuel(f, 2 * w, n / pow(2, w)) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } }
+            0 => 0,
+            f + 1 => if pow(2, w).ble(n) { w + log2Fuel(f, 2 * w, n / pow(2, w)) } else { if ble(2, w) { log2Fuel(f, w / 2, n) } else { 0 } }
         }
     }
 
-    fn log2(n: Nat) → Nat { log2Fuel(n, 1, n) }
+    fn log2(n: ℕ) → ℕ { n.log2Fuel(1, n) }
 
     // Newton's method, from a guess that is not too small.
-    fn sqrtFuel(fuel, n, guess: Nat) → Nat {
+    fn sqrtFuel(fuel, n, guess: ℕ) → ℕ {
         match fuel {
-            Zero => guess,
-            Succ(f) => {
-                let next = (guess + n / guess) / 2;
-                if blt(next, guess) { sqrtFuel(f, n, next) } else { guess }
+            0 => guess,
+            f + 1 => {
+                let next := (guess + n / guess) / 2;
+                if next.blt(guess) { sqrtFuel(f, n, next) } else { guess }
             }
         }
     }
 
-    fn sqrt(n: Nat) → Nat {
-        let guess = pow(2, Succ(log2(n) / 2));
-        sqrtFuel(guess, n, guess)
+    fn sqrt(n: ℕ) → ℕ {
+        let guess := pow(2, Succ(n.log2() / 2));
+        guess.sqrtFuel(n, guess)
     }
 
     // One bit at a time, as long as either number has bits left.
-    fn xorFuel(fuel, a, b: Nat) → Nat {
+    fn xorFuel(fuel, a, b: ℕ) → ℕ {
         match fuel {
-            Zero => 0,
-            Succ(f) => if ble(a + b, 0) { 0 } else { (a + b) % 2 + 2 * xorFuel(f, a / 2, b / 2) }
+            0 => 0,
+            f + 1 => if (a + b).ble(0) { 0 } else { (a + b) % 2 + 2 * xorFuel(f, a / 2, b / 2) }
         }
     }
 
-    fn xor(a, b: Nat) → Nat { xorFuel(a + b, a, b) }
+    fn xor(a, b: ℕ) → ℕ { (a + b).xorFuel(a, b) }
 }

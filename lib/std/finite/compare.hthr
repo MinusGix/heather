@@ -126,7 +126,7 @@ fn Compare::of<A: Order>(compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x) → Co
 }
 
 // The order of the numbers, which `omega` knows.
-instance Order<Nat> {
+instance Order<ℕ> {
     lt := λ m n => m < n,
     le := λ m n => m <= n,
     lt_congr := λ m m2 n n2 h g k => {
@@ -154,7 +154,7 @@ instance Order<Nat> {
     le_antisymm := le_antisym,
 }
 
-instance Compare<Nat> {
+instance Compare<ℕ> {
     le_decide := λ m n => Nat::le_decide,
     eq_decide := λ m n => Nat::eq_decide,
     compare := λ m n => if lt: m < n { Inl(lt) } else {

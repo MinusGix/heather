@@ -28,31 +28,31 @@ namespace Elf {
     // ## Rows of numbers
     // All tables of the format are rows of numbers of fixed widths. The lowest byte comes first.
     // Each of these gives what it read, and the rest of the file.
-    fn read_number(width: Nat) → List<u8> → Option<Pair<Nat, List<u8>>> {
+    fn read_number(width: ℕ) → List<u8> → Option<ℕ × List<u8>> {
         match width {
-            Zero => λ file => Some((0, file)),
-            Succ(_) with (upper) => λ file => match file {
-                Nil => None,
-                Cons(b, file) => {
+            0 => λ file => Some((0, file)),
+            _ + 1 with (upper) => λ file => match file {
+                [] => None,
+                [b, ..file] => {
                     let x <- upper(file);
-                    Some((mul(x.fst, 256) + BitVec::toNat(b), x.snd))
+                    Some((mul(x.fst, 256) + b.toNat(), x.snd))
                 }
             }
         }
     }
 
     // One number for each width.
-    fn Row(widths: List<Nat>) → Sort {
+    fn Row(widths: List<ℕ>) → Sort {
         match widths {
-            Nil => Unit,
-            Cons(_, _) with (rest) => Pair<Nat, rest>
+            [] => Unit,
+            [_, .._] with (rest) => ℕ × rest
         }
     }
 
-    fn read_row(widths: List<Nat>) → List<u8> → Option<Pair<Row(widths), List<u8>>> {
+    fn read_row(widths: List<ℕ>) → List<u8> → Option<Row(widths) × List<u8>> {
         match widths {
-            Nil => λ file => Some(((), file)),
-            Cons(w, _) with (more) => λ file => {
+            [] => λ file => Some(((), file)),
+            [w, .._] with (more) => λ file => {
                 let x <- read_number(w)(file);
                 let y <- more(x.snd);
                 Some(((x.fst, y.fst), y.snd))
@@ -60,29 +60,29 @@ namespace Elf {
         }
     }
 
-    fn read_rows(widths: List<Nat>, count: Nat) → List<u8> → Option<List<Row(widths)>> {
+    fn read_rows(widths: List<ℕ>, count: ℕ) → List<u8> → Option<List<Row(widths)>> {
         match count {
-            Zero => λ _ => Some(Nil),
-            Succ(_) with (more) => λ file => {
+            0 => λ _ => Some([]),
+            _ + 1 with (more) => λ file => {
                 let x <- read_row(widths)(file);
                 let rows <- more(x.snd);
-                Some(Cons(x.fst, rows))
+                Some([x.fst, ..rows])
             }
         }
     }
 
-    fn all_zero(widths: List<Nat>) → Row(widths) → Bool {
+    fn all_zero(widths: List<ℕ>) → Row(widths) → Bool {
         match widths {
-            Nil => λ _ => true,
-            Cons(_, _) with (rest) => λ row => same(row.fst, 0) && rest(row.snd)
+            [] => λ _ => true,
+            [_, .._] with (rest) => λ row => same(row.fst, 0) && rest(row.snd)
         }
     }
 
     // Number 0 of a table stands for "none", and its row has only zeros. The others follow.
-    fn after_none(widths: List<Nat>, rows: List<Row(widths)>) → Option<List<Row(widths)>> {
+    fn after_none(widths: List<ℕ>, rows: List<Row(widths)>) → Option<List<Row(widths)>> {
         match rows {
-            Nil => None,
-            Cons(r, more) => {
+            [] => None,
+            [r, ..more] => {
                 <- check(all_zero(widths)(r));
                 Some(more)
             }
@@ -94,22 +94,22 @@ namespace Elf {
     // system's rules with padding | type, machine, version | entry, segments, sections (as places
     // in the file) | flags | sizes and counts: header, segment row, segments, section row,
     // sections | which section has the names of the sections.
-    fn header_widths → List<Nat> { [4, 1, 1, 1, 9, 2, 2, 4, 8, 8, 8, 4, 2, 2, 2, 2, 2, 2] }
+    fn header_widths → List<ℕ> { [4, 1, 1, 1, 9, 2, 2, 4, 8, 8, 8, 4, 2, 2, 2, 2, 2, 2] }
 
     // name (a place in the names), kind, flags, address, place in the file, size, link, info,
     // alignment, size of a row
-    fn section_widths → List<Nat> { [4, 4, 8, 8, 8, 8, 4, 4, 8, 8] }
+    fn section_widths → List<ℕ> { [4, 4, 8, 8, 8, 8, 4, 4, 8, 8] }
 
     // name (a place in the names), binding and type, visibility, section, value, size
-    fn symbol_widths → List<Nat> { [4, 1, 1, 2, 8, 8] }
+    fn symbol_widths → List<ℕ> { [4, 1, 1, 2, 8, 8] }
 
     // What differs between two object files for x86-64.
     struct Header {
         // Where the table of sections is in the file, and how many rows it has.
-        sections: Nat,
-        count: Nat,
+        sections: ℕ,
+        count: ℕ,
         // The section that has the names of the sections.
-        names: Nat
+        names: ℕ
     }
 
     // 64 bits, lowest byte first, version 1, System V. A relocatable file for x86-64, without
@@ -130,7 +130,7 @@ namespace Elf {
         names
     }
 
-    fn kind_of(n: Nat) → Option<Kind> {
+    fn kind_of(n: ℕ) → Option<Kind> {
         match n {
             1 => Some(Kind::bytes),
             2 => Some(Kind::symbols),
@@ -148,7 +148,7 @@ namespace Elf {
     }
 
     // 2 is "in memory" and 4 "may be run".
-    fn use_of(flags: Nat) → Option<Use> {
+    fn use_of(flags: ℕ) → Option<Use> {
         match flags {
             0 => Some(Use::none),
             6 => Some(Use::code),
@@ -158,18 +158,18 @@ namespace Elf {
 
     // One row of the table, with the bytes that it speaks of.
     struct Part {
-        name: Nat,
+        name: ℕ,
         kind: Kind,
         use_: Use,
-        link: Nat,
-        info: Nat,
-        align: Nat,
-        row: Nat,
+        link: ℕ,
+        info: ℕ,
+        align: ℕ,
+        row: ℕ,
         content: List<u8>
     }
 
     // `size` bytes from a place on.
-    fn slice(file: List<u8>, at_, size: Nat) → Option<List<u8>> {
+    fn slice(file: List<u8>, at_, size: ℕ) → Option<List<u8>> {
         <- check(leb(at_ + size, file.len()));
         Some(file.drop(at_).take(size))
     }
@@ -186,25 +186,25 @@ namespace Elf {
 
     // No byte of the file belongs to two sections. Here they also have to be in order, each
     // after the end of the one before.
-    fn read_parts(file: List<u8>, rows: List<Row(section_widths)>) → Nat → Option<List<Part>> {
+    fn read_parts(file: List<u8>, rows: List<Row(section_widths)>) → ℕ → Option<List<Part>> {
         match rows {
-            Nil => λ _ => Some(Nil),
-            Cons(row, _) with (more) => λ end => {
+            [] => λ _ => Some([]),
+            [row, .._] with (more) => λ end => {
                 let at_ := row.snd.snd.snd.snd.fst;
                 let size := row.snd.snd.snd.snd.snd.fst;
                 <- check(leb(end, at_));
                 let part <- read_part(file, row);
                 let parts <- more(at_ + size);
-                Some(Cons(part, parts))
+                Some([part, ..parts])
             }
         }
     }
 
     // What a number in the file means, when 0 is "none".
-    fn numbered<A>(xs: List<A>, k: Nat) → Option<A> {
+    fn numbered<A>(xs: List<A>, k: ℕ) → Option<A> {
         match k {
-            Zero => None,
-            Succ(j) => xs.get(j)
+            0 => None,
+            j + 1 => xs.get(j)
         }
     }
 
@@ -212,15 +212,15 @@ namespace Elf {
     // A name goes from its place to the next zero.
     fn read_name(names: List<u8>) → Option<List<u8>> {
         match names {
-            Nil => None,
-            Cons(b, _) with (rest) => if same(BitVec::toNat(b), 0) { Some(Nil) } else {
+            [] => None,
+            [b, .._] with (rest) => if same(b.toNat(), 0) { Some([]) } else {
                 let name <- rest;
-                Some(Cons(b, name))
+                Some([b, ..name])
             }
         }
     }
 
-    fn names_in(parts: List<Part>, k: Nat) → Option<List<u8>> {
+    fn names_in(parts: List<Part>, k: ℕ) → Option<List<u8>> {
         let part <- numbered(parts, k);
         match part.kind {
             names => Some(part.content),
@@ -244,9 +244,9 @@ namespace Elf {
     struct Symbol {
         name: List<u8>,
         what: What,
-        section: Nat,
-        value: Nat,
-        size: Nat
+        section: ℕ,
+        value: ℕ,
+        size: ℕ
     }
 
     struct Object {
@@ -260,17 +260,17 @@ namespace Elf {
 
     fn read_sections(names: List<u8>, parts: List<Part>) → Option<List<Section>> {
         match parts {
-            Nil => Some(Nil),
-            Cons(part, _) with (more) => {
+            [] => Some([]),
+            [part, .._] with (more) => {
                 let name <- read_name(names.drop(part.name));
                 let sections <- more;
-                Some(Cons(Section::mk(name, part.use_, part.content), sections))
+                Some([Section::mk(name, part.use_, part.content), ..sections])
             }
         }
     }
 
     // 1 is data and 2 a function. It is 16 more for a symbol that other files can use.
-    fn what_of(shared: Bool, n: Nat) → Option<What> {
+    fn what_of(shared: Bool, n: ℕ) → Option<What> {
         match shared {
             false => match n {
                 1 => Some(What::data),
@@ -297,70 +297,70 @@ namespace Elf {
 
     fn read_symbols(shared: Bool, names: List<u8>, parts: List<Part>, rows: List<Row(symbol_widths)>) → Option<List<Symbol>> {
         match rows {
-            Nil => Some(Nil),
-            Cons(row, _) with (more) => {
+            [] => Some([]),
+            [row, .._] with (more) => {
                 let symbol <- read_symbol(shared, names, parts, row);
                 let symbols <- more;
-                Some(Cons(symbol, symbols))
+                Some([symbol, ..symbols])
             }
         }
     }
 
     fn same_name(xs: List<u8>) → List<u8> → Bool {
         match xs {
-            Nil => λ ys => match ys {
-                Nil => true,
-                Cons(_, _) => false
+            [] => λ ys => match ys {
+                [] => true,
+                [_, .._] => false
             },
-            Cons(x, _) with (rest) => λ ys => match ys {
-                Nil => false,
-                Cons(y, ys) => same(BitVec::toNat(x), BitVec::toNat(y)) && rest(ys)
+            [x, .._] with (rest) => λ ys => match ys {
+                [] => false,
+                [y, ..ys] => same(x.toNat(), y.toNat()) && rest(ys)
             }
         }
     }
 
     fn is_among(name: List<u8>, names: List<List<u8>>) → Bool {
         match names {
-            Nil => false,
-            Cons(other, _) with (rest) => same_name(name)(other) || rest
+            [] => false,
+            [other, .._] with (rest) => same_name(name)(other) || rest
         }
     }
 
     fn all_differ(names: List<List<u8>>) → Bool {
         match names {
-            Nil => true,
-            Cons(name, names) with (rest) => ! is_among(name, names) && rest
+            [] => true,
+            [name, ..names] with (rest) => ! is_among(name, names) && rest
         }
     }
 
     fn symbol_tables(parts: List<Part>) → List<Part> {
         match parts {
-            Nil => Nil,
-            Cons(part, _) with (rest) => match part.kind {
-                symbols => Cons(part, rest),
+            [] => [],
+            [part, .._] with (rest) => match part.kind {
+                symbols => [part, ..rest],
                 _ => rest
             }
         }
     }
 
     // A count without number 0.
-    fn without_none(k: Nat) → Option<Nat> {
+    fn without_none(k: ℕ) → Option<ℕ> {
         match k {
-            Zero => None,
-            Succ(n) => Some(n)
+            0 => None,
+            n + 1 => Some(n)
         }
     }
 
     fn only<A>(xs: List<A>) → Option<A> {
         match xs {
-            Cons(x, Nil) => Some(x),
+            [x] => Some(x),
             _ => None
         }
     }
 
     // The symbols that other files can't use come first, and `info` counts them together with
     // number 0, "none". The others all have different names.
-    fn read_table(parts: List<Part>, table: Part) → Option<Pair<List<Symbol>, List<Symbol>>> {
+    fn read_table(parts: List<Part>, table: Part) → Option<List<Symbol> × List<Symbol>> {
         <- check(same(table.row, 24) && same(mod(table.content.len(), 24), 0));
         let names <- names_in(parts, table.link);
         let rows <- read_rows(symbol_widths, div(table.content.len(), 24))(table.content);
@@ -373,7 +373,7 @@ namespace Elf {
         Some((inside, symbols))
     }
 
-    fn read_object(names: Nat, parts: List<Part>) → Option<Object> {
+    fn read_object(names: ℕ, parts: List<Part>) → Option<Object> {
         let names <- names_in(parts, names);
         let sections <- read_sections(names, parts);
         let table <- only(symbol_tables(parts));

@@ -18,7 +18,7 @@ theorem HasDeriv::nonneg_right<K: OrderedField + Archimedean>(
 theorem HasDeriv::pow<K: OrderedField + Archimedean>(n: ℕ): HasDeriv<K>(λ x => x ^ Succ(n), λ x => K.of_nat(Succ(n)) * x ^ n) {
     match n {
         0 => HasDeriv::id.congr(λ x => by ring, λ x => by ring),
-        Succ(m) with (ih) => ih.mul(HasDeriv::id).congr(λ x => K.refl(_), λ x => by ring),
+        m + 1 with (ih) => ih.mul(HasDeriv::id).congr(λ x => K.refl(_), λ x => by ring),
     }
 }
 

@@ -181,7 +181,7 @@ theorem iff_trans<P, Q, R>(h1: Iff<P, Q>, h2: Iff<Q, R>): Iff<P, R> { Iff::mk(mp
 
 // The same by the names to use. `h.symm` and `h.trans(g)` are these too.
 namespace Iff {
-    theorem refl<P>(): Iff<P, P> { iff_refl() }
+    theorem refl<P>(): Iff<P, P> { iff_refl }
 
     theorem symm<P, Q>(h: Iff<P, Q>): Iff<Q, P> { iff_sym(h) }
 

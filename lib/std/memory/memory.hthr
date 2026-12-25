@@ -36,17 +36,17 @@ class Memory<M> {
 
 // # What it promises
 // What the block at each place holds, or `None` where no block begins.
-fn Contents → Type { Nat → Option<List<u64>> }
+fn Contents → Type { ℕ → Option<List<u64>> }
 
 // The same, but for the block at `b`.
-fn Contents::with (bs: Contents, b: Nat, now: Option<List<u64>>) → Contents { λ c => if same(c, b) { now } else { bs(c) } }
+fn Contents::with (bs: Contents, b: ℕ, now: Option<List<u64>>) → Contents { λ c => if same(c, b) { now } else { bs(c) } }
 
-theorem Contents::here(bs: Contents, b: Nat, now: Option<List<u64>>): (bs.with (b, now))(b) = now { cong(λ(t: Bool) => if t { now } else { bs(b) }, _, _, same_self(b)) }
+theorem Contents::here(bs: Contents, b: ℕ, now: Option<List<u64>>): (bs.with (b, now))(b) = now { cong(λ(t: Bool) => if t { now } else { bs(b) }, _, _, same_self(b)) }
 
-theorem Contents::other(bs: Contents, b: Nat, now: Option<List<u64>>, { c: Nat }, not: ¬(c = b)): (bs.with (b, now))(c) = bs(c) { cong(λ(t: Bool) => if t { now } else { bs(c) }, _, _, not_true(_, λ e => not(same_sound(c, b, e)))) }
+theorem Contents::other(bs: Contents, b: ℕ, now: Option<List<u64>>, { c: ℕ }, not: ¬(c = b)): (bs.with (b, now))(c) = bs(c) { cong(λ(t: Bool) => if t { now } else { bs(c) }, _, _, not_true(_, λ e => not(same_sound(c, b, e)))) }
 
 // The answer to "may I have `n` words?". What a new block holds, nobody says.
-struct NewBlock(After: Contents → Type, bs: Contents, n, b: Nat) {
+struct NewBlock(After: Contents → Type, bs: Contents, n, b: ℕ) {
     found: List<u64>,
     long: found.len() = n,
     free: bs(b) = None,
@@ -59,10 +59,10 @@ struct NoBlock(Same: Type, Why: Sort) {
     why: Why
 }
 
-fn Takes<M>(Now: List<Ask> → M → Contents → Type, Short: List<Ask> → Sort, log: List<Ask>, bs: Contents, n: Nat, r: Option<u64>, after: M) → Type {
+fn Takes<M>(Now: List<Ask> → M → Contents → Type, Short: List<Ask> → Sort, log: List<Ask>, bs: Contents, n: ℕ, r: Option<u64>, after: M) → Type {
     match r {
-        None => NoBlock(Now(log, after, bs), Short(Cons(Ask::took(n), log))),
-        Some(b) => NewBlock(Now(Cons(Ask::took(n), log), after), bs, n, b.toNat())
+        None => NoBlock(Now(log, after, bs), Short([Ask::took(n), ..log])),
+        Some(b) => NewBlock(Now([Ask::took(n), ..log], after), bs, n, b.toNat())
     }
 }
 
@@ -75,22 +75,22 @@ class Remembers<M: Memory> {
     Short: M → List<Ask> → Sort,
     // After a no, all blocks are as before.
     taken: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ n: u64, Takes(Now(s), Short(s), log, bs, n.toNat(), (M.take(m, n)).fst, (M.take(m, n)).snd),
-    given: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b, n: u64, ∀ ws: List<u64>, bs(b.toNat()) = Some(ws) → ws.len() = n.toNat() → Now(s, Cons(Ask::gave(n.toNat()), log), M.give(m, b, n), bs.with (b.toNat(), None)),
+    given: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b, n: u64, ∀ ws: List<u64>, bs(b.toNat()) = Some(ws) → ws.len() = n.toNat() → Now(s, [Ask::gave(n.toNat()), ..log], M.give(m, b, n), bs.with (b.toNat(), None)),
     read: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b, i: u64, ∀ ws: List<u64>, bs(b.toNat()) = Some(ws) → i.toNat() < ws.len() → ws.get(i.toNat()) = Some(M.word(m, b, i)),
     written: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b, i, x: u64, ∀ ws: List<u64>, bs(b.toNat()) = Some(ws) → ∀ low: i.toNat() < ws.len(), Now(s, log, M.set_word(m, b, i, x), bs.with (b.toNat(), Some(put_at(ws, i.toNat(), x, low)))),
     seen: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b, n: u64, ∀ ws: List<u64>, bs(b.toNat()) = Some(ws) → n.toNat() <= ws.len() → ∀ R: Type, ∀ f: List<u64> → R, M.see(R, m, b, n, f) = f(ws.take(n.toNat())),
-    nothing: ∀ m: M, ∀ b: u64, ∀ R: Type, ∀ f: List<u64> → R, M.see(R, m, b, 0, f) = f(Nil),
+    nothing: ∀ m: M, ∀ b: u64, ∀ R: Type, ∀ f: List<u64> → R, M.see(R, m, b, 0, f) = f([]),
     // No block is so large that its size doesn't fit in a word when it is doubled.
-    bound: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b: Nat, ∀ ws: List<u64>, bs(b) = Some(ws) → ws.len() + ws.len() < pow(2, 64)
+    bound: ∀ s: M, ∀ log: List<Ask>, ∀ m: M, ∀ bs: Contents, Now(s, log, m, bs) → ∀ b: ℕ, ∀ ws: List<u64>, bs(b) = Some(ws) → ws.len() + ws.len() < pow(2, 64)
 }
 
 // `h` is what became of the memory `s` when a program used it. `log` says what it took and gave back.
 inductive Became<M: Memory>(s: M): List<Ask> → M → Sort {
-    begins: Became(s, Nil, s),
-    took(log: List<Ask>, h: M, n, b: u64, before: Became(s, log, h), yes: (M.take(h, n)).fst = Some(b)): Became(s, Cons(Ask::took(n.toNat()), log), (M.take(h, n)).snd),
+    begins: Became(s, [], s),
+    took(log: List<Ask>, h: M, n, b: u64, before: Became(s, log, h), yes: (M.take(h, n)).fst = Some(b)): Became(s, [Ask::took(n.toNat()), ..log], (M.take(h, n)).snd),
     // A no can change it too: it may have asked somebody.
     refused(log: List<Ask>, h: M, n: u64, before: Became(s, log, h), no: (M.take(h, n)).fst = None): Became(s, log, (M.take(h, n)).snd),
-    gave(log: List<Ask>, h: M, b, n: u64, before: Became(s, log, h)): Became(s, Cons(Ask::gave(n.toNat()), log), M.give(h, b, n)),
+    gave(log: List<Ask>, h: M, b, n: u64, before: Became(s, log, h)): Became(s, [Ask::gave(n.toNat()), ..log], M.give(h, b, n)),
     wrote(log: List<Ask>, h: M, b, i, x: u64, before: Became(s, log, h)): Became(s, log, M.set_word(h, b, i, x))
 }
 
@@ -103,19 +103,19 @@ fn copy_words<M: Memory>(h: &mut M, from, to, n: u64) {
 }
 
 // `n` words are copied from the block that holds `old` to the one at `to`.
-struct Copied<M: Remembers>(s: M, log: List<Ask>, bs: Contents, to: Nat, old: List<u64>, size, n: Nat, m: M) {
+struct Copied<M: Remembers>(s: M, log: List<Ask>, bs: Contents, to: ℕ, old: List<u64>, size, n: ℕ, m: M) {
     cs: Contents,
     now: M.Now(s, log, m, cs),
     ws: List<u64>,
     here: cs(to) = Some(ws),
     long: ws.len() = size,
     first: ws.take(n) = old.take(n),
-    others: ∀ c: Nat, ¬(c = to) → cs(c) = bs(c)
+    others: ∀ c: ℕ, ¬(c = to) → cs(c) = bs(c)
 }
 
-theorem copied_next<M: Remembers>({ s: M }, { log: List<Ask> }, { bs: Contents }, { from, to, i: u64 }, { old: List<u64> }, { size: Nat }, { m: M }, c: Copied(s, log, bs, to.toNat(), old, size, i.toNat(), m), had: bs(from.toNat()) = Some(old), apart: ¬(from.toNat() = to.toNat()), in_old: i.toNat() < old.len(), in_new: i.toNat() < size): Copied(s, log, bs, to.toNat(), old, size, Succ(i.toNat()), M.set_word(m, to, i, M.word(m, from, i))) {
+theorem copied_next<M: Remembers>({ s: M }, { log: List<Ask> }, { bs: Contents }, { from, to, i: u64 }, { old: List<u64> }, { size: ℕ }, { m: M }, c: Copied(s, log, bs, to.toNat(), old, size, i.toNat(), m), had: bs(from.toNat()) = Some(old), apart: ¬(from.toNat() = to.toNat()), in_old: i.toNat() < old.len(), in_new: i.toNat() < size): Copied(s, log, bs, to.toNat(), old, size, Succ(i.toNat()), M.set_word(m, to, i, M.word(m, from, i))) {
     let x := M.word(m, from, i);
-    have low: i.toNat() < c.ws.len() := eq_subst_l(λ(n: Nat) => i.toNat() < n, c.long, in_new);
+    have low: i.toNat() < c.ws.len() := eq_subst_l(λ(n: ℕ) => i.toNat() < n, c.long, in_new);
     let ws := put_at(c.ws, i.toNat(), x, low);
     have read: old.get(i.toNat()) = Some(x) := M.read(s, log, m, c.cs, c.now, from, i, old, c.others(_, apart).trans(had), in_old);
     Copied {

@@ -40,7 +40,7 @@ import x86::Encode::Field::{ Field::imm8, Field::maskReg, Field::maskRm, Field::
 
 namespace Opmask {
     // The prefix and W give the size. `word` is the feature of the 16-bit form.
-    fn maskSizes(code: Nat, e: List<Feature> → WBit → Encodings, word: Feature, x: List<Operands>, v: Size) → List<Form> {
+    fn maskSizes(code: ℕ, e: List<Feature> → WBit → Encodings, word: Feature, x: List<Operands>, v: Size) → List<Form> {
         match v {
             b8 => Form::vector(MandatoryPrefix::p66, code, [e([Feature::avx512dq], WBit::w0)], x),
             b16 => Form::vector(MandatoryPrefix::np, code, [e([word], WBit::w0)], x),
@@ -49,7 +49,7 @@ namespace Opmask {
         }
     }
 
-    fn maskGprSizes(code: Nat, x: List<Operands>, z: Size) → List<Form> {
+    fn maskGprSizes(code: ℕ, x: List<Operands>, z: Size) → List<Form> {
         match z {
             b8 => Form::vector(MandatoryPrefix::p66, code, [Line::vexOrApx([Feature::avx512dq], WBit::w0)], x),
             b16 => Form::vector(MandatoryPrefix::np, code, [Line::vexOrApx([Feature::avx512f], WBit::w0)], x),

@@ -26,7 +26,7 @@ import x86::Std::Option;
 record NestedWalk {
     owner: NestedOwner,
     level: PageLevel,
-    tag: Nat,
+    tag: ℕ,
     permissions: Permissions,
     readable: Bool,
     result: WalkResult,
@@ -40,25 +40,25 @@ record NestedWalk {
 }
 
 namespace NestedWalk {
-    fn start(owner: NestedOwner, level: PageLevel, found: WalkResult) → NestedWalk { NestedWalk(owner = owner, level = level, tag = 0, permissions = Permissions(writable = true, user = true, executable = true, accessed = true, writableAbove = true), readable = true, result = found, last = bv(0, 64), settled = Nil, readerAsid = bv(0, 32), apicPage = None) }
+    fn start(owner: NestedOwner, level: PageLevel, found: WalkResult) → NestedWalk { NestedWalk(owner = owner, level = level, tag = 0, permissions = Permissions(writable = true, user = true, executable = true, accessed = true, writableAbove = true), readable = true, result = found, last = bv(0, 64), settled = [], readerAsid = bv(0, 32), apicPage = None) }
 
     fn rootOf(r: Paging, s: GuestSpace, z: NestedPaging) → NestedWalk {
         match z {
             ept(root, c) => start(NestedOwner::ept(root, c), if c.fiveLevels { PageLevel::pml5 } else { PageLevel::pml4 }, WalkResult::table(PhysFrame(base = root, type = 0, writeBack = c.writeBack))),
             npt(cr3, c) => {
-                let w = Walk::root(HostPaging::view(s.host, r) with { cr3 = Cr3::ofBits(cr3) });
+                let w := Walk::root(s.host.view(r) with { cr3 = Cr3::ofBits(cr3) });
                 start(NestedOwner::npt(s.asid, c, s.host), w.level, w.result)
             }
         }
     }
 
     // The walk that has read nothing, if there is a second table.
-    fn root(r: Paging) → Option<NestedWalk> { Option::bind(Paging::space(r), |s| Option::map(rootOf(r, s), s.nested)) }
+    fn root(r: Paging) → Option<NestedWalk> { r.space().bind(λ s => Option::map(rootOf(r, s), s.nested)) }
 
-    fn shift(w: NestedWalk) → Nat {
+    fn shift(w: NestedWalk) → ℕ {
         match w.result {
-            table(_) => PageLevel::shift(w.level) + PageLevel::indexBits(w.level),
-            _ => PageLevel::shift(w.level)
+            table(_) => w.level.shift() + w.level.indexBits(),
+            _ => w.level.shift()
         }
     }
 
@@ -69,41 +69,41 @@ namespace NestedWalk {
         }
     }
 
-    fn covers(w: NestedWalk, a: PAddr) → Bool { beq(w.tag, a / pow(2, shift(w))) }
+    fn covers(w: NestedWalk, a: PAddr) → Bool { beq(w.tag, a / pow(2, w.shift())) }
 
-    fn entryAddress(w: NestedWalk, table: PhysFrame, a: PAddr) → PAddr { table.base + (PageLevel::entryBytes(w.level) * ((a / pow(2, PageLevel::shift(w.level))) % pow(2, PageLevel::indexBits(w.level)))) }
+    fn entryAddress(w: NestedWalk, table: PhysFrame, a: PAddr) → PAddr { table.base + (w.level.entryBytes() * ((a / pow(2, w.level.shift())) % pow(2, w.level.indexBits()))) }
 
-    fn entry(w: NestedWalk, table: PhysFrame, a: PAddr) → Loc { List::range'(entryAddress(w, table, a), PageLevel::entryBytes(w.level)) }
+    fn entry(w: NestedWalk, table: PhysFrame, a: PAddr) → Loc { List::range'(w.entryAddress(table, a), w.level.entryBytes()) }
 
-    fn follow(w: NestedWalk, cpu: CpuModel, r: Paging, e: PageEntry) → Pair<PageLevel, WalkResult> {
+    fn follow(w: NestedWalk, cpu: CpuModel, r: Paging, e: PageEntry) → PageLevel × WalkResult {
         match w.owner {
-            ept(_, c) => EptControls::follow(c, cpu, w.level, e),
-            npt(_, _, host) => if PageEntry::setsReservedAddress(e, cpu) { (w.level, WalkResult::failed(true)) } else { PageEntry::follow(e, cpu, HostPaging::view(host, r), w.level) }
+            ept(_, c) => c.follow(cpu, w.level, e),
+            npt(_, _, host) => if e.setsReservedAddress(cpu) { (w.level, WalkResult::failed(true)) } else { e.follow(cpu, host.view(r), w.level) }
         }
     }
 
     fn meet(w: NestedWalk, e: PageEntry) → Permissions {
         match w.owner {
-            ept(_, c) => EptControls::meet(c, e, w.permissions),
-            npt(_, _, _) => Permissions::meet(w.permissions, e, w.level)
+            ept(_, c) => c.meet(e, w.permissions),
+            npt(_, _, _) => w.permissions.meet(e, w.level)
         }
     }
 
     fn next(w: NestedWalk, cpu: CpuModel, r: Paging, a: PAddr, e: PageEntry) → NestedWalk {
-        let x = PageEntry::trim(e, w.level);
-        NestedWalk(owner = w.owner, tag = a / pow(2, PageLevel::shift(w.level)), permissions = meet(w, x), last = x, readable = w.readable && NestedOwner::readable(x, w.owner), settled = w.settled, readerAsid = Paging::asid(r), apicPage = Paging::apicPage(r), level = follow(w, cpu, r, x).fst, result = follow(w, cpu, r, x).snd)
+        let x := e.trim(w.level);
+        NestedWalk(owner = w.owner, tag = a / pow(2, w.level.shift()), permissions = w.meet(x), last = x, readable = w.readable && NestedOwner::readable(x, w.owner), settled = w.settled, readerAsid = r.asid(), apicPage = r.apicPage(), level = w.follow(cpu, r, x).fst, result = w.follow(cpu, r, x).snd)
     }
 
     fn accessed(w: NestedWalk) → NestedWalk { w with { permissions = w.permissions with { accessed = true } } }
 
-    fn dirtied(w: NestedWalk, page: Page) → NestedWalk { accessed(w) with { result = WalkResult::page(page with { dirty = true }) } }
+    fn dirtied(w: NestedWalk, page: Page) → NestedWalk { w.accessed() with { result = WalkResult::page(page with { dirty = true }) } }
 
     // File the walk under `o` if that only turns EPT's flags off, which needs no flush.
     // SDM 3C 31.4.3.4.
     fn adopted(w: NestedWalk, o: NestedOwner) → NestedWalk {
-        if beq(w.owner, o) || bne(NestedOwner::withoutAccessedDirty(w.owner), o) { w } else {
+        if beq(w.owner, o) || bne(w.owner.withoutAccessedDirty(), o) { w } else {
             match w.result {
-                page(page) => dirtied(w, page) with { owner = o },
+                page(page) => w.dirtied(page) with { owner = o },
                 _ => w with { owner = o }
             }
         }
@@ -117,11 +117,11 @@ namespace NestedWalk {
     }
 
     fn shadow(w: NestedWalk) → Bool {
-        checksShadow(w) && (match w.owner {
+        w.checksShadow() && (match w.owner {
             ept(_, _) => EptEntry::shadowStack(w.last),
             npt(_, _, _) => {
-                let leaf = beq(w.level, PageLevel::pt) || (PageEntry::large(w.last) && List::contains([PageLevel::pd, PageLevel::pdpt], w.level));
-                leaf && PageEntry::noExecute(w.last) && (! PageEntry::user(w.last))
+                let leaf := beq(w.level, PageLevel::pt) || (w.last.large() && [PageLevel::pd, PageLevel::pdpt].contains(w.level));
+                leaf && w.last.noExecute() && (! w.last.user())
             }
         })
     }
@@ -146,70 +146,70 @@ namespace NestedWalk {
     fn allowsFetch(w: NestedWalk, userPage, userMode: Bool) → Bool {
         match w.owner {
             ept(_, c) => if c.modeBased && userPage { w.permissions.user } else { w.permissions.executable },
-            npt(_, c, _) => w.permissions.executable && allowsRead(w) && (! (c.gmet && w.permissions.user && (! userMode)))
+            npt(_, c, _) => w.permissions.executable && w.allowsRead() && (! (c.gmet && w.permissions.user && (! userMode)))
         }
     }
 
     fn takesFlags(w: NestedWalk) → Bool {
         match w.owner {
-            ept(_, c) => w.permissions.writableAbove && EptControls::takesFlags(c, w.level, w.last),
+            ept(_, c) => w.permissions.writableAbove && c.takesFlags(w.level, w.last),
             npt(_, _, _) => false
         }
     }
 
     // SDM 3C 31.3.3.2, APM 2 15.25.7, 15.25.13 and 15.25.14.
-    fn permits(w: NestedWalk, x: GuestAccess) → Bool { if Access::isFetch(x.access) { allowsFetch(w, userPage(x.purpose), Access::isUser(x.access)) } else if Access::isShadow(x.access) && (! Access::isUser(x.access)) && checksShadow(w) { w.readable && w.permissions.writableAbove && shadow(w) } else { allowsRead(w) && (w.permissions.writable || (! Access::stores(x.access)) || (GuestAccessKind::isTable(x.purpose) && takesFlags(w))) } }
+    fn permits(w: NestedWalk, x: GuestAccess) → Bool { if x.access.isFetch() { w.allowsFetch(userPage(x.purpose), x.access.isUser()) } else if x.access.isShadow() && (! x.access.isUser()) && w.checksShadow() { w.readable && w.permissions.writableAbove && w.shadow() } else { w.allowsRead() && (w.permissions.writable || (! x.access.stores()) || (x.purpose.isTable() && w.takesFlags())) } }
 
-    fn target(w: NestedWalk, page: Page, a: PAddr) → PAddr { page.base + (a % pow(2, PageLevel::shift(w.level))) }
+    fn target(w: NestedWalk, page: Page, a: PAddr) → PAddr { page.base + (a % pow(2, w.level.shift())) }
 
     fn endsOn(w: NestedWalk, apic: Option<ApicPage>, a: PAddr) → Bool {
         match w.result {
-            page(page) => beq(apic, Some(ApicPage::host(target(w, page, a) / Address::pageBytes))),
+            page(page) => beq(apic, Some(ApicPage::host(w.target(page, a) / Address::pageBytes))),
             _ => false
         }
     }
 
     // A guest's table on a small APIC-access page is never read. SDM 3C 32.4.6.1.
-    fn tableOnApic(w: NestedWalk, x: GuestAccess) → Bool { GuestAccessKind::isTable(x.purpose) && beq(w.level, PageLevel::pt) && endsOn(w, w.apicPage, x.address) }
+    fn tableOnApic(w: NestedWalk, x: GuestAccess) → Bool { x.purpose.isTable() && beq(w.level, PageLevel::pt) && w.endsOn(w.apicPage, x.address) }
 
-    fn allows(w: NestedWalk, x: GuestAccess) → Bool { permits(w, x) && (! tableOnApic(w, x)) }
+    fn allows(w: NestedWalk, x: GuestAccess) → Bool { w.permits(x) && (! w.tableOnApic(x)) }
 
     // The access may mark the page dirty. Under ROGPT that holds for a guest's table even if it is
     // read-only.
     fn setsDirty(w: NestedWalk, x: GuestAccess) → Bool {
-        permits(w, x) || (match w.owner {
+        w.permits(x) || (match w.owner {
             ept(_, _) => false,
-            npt(_, c, _) => c.rogpt && GuestAccessKind::isTable(x.purpose) && allowsRead(w)
+            npt(_, c, _) => c.rogpt && x.purpose.isTable() && w.allowsRead()
         })
     }
 
-    fn settle(w: NestedWalk, site: GuestUse) → NestedWalk { if covers(w, site.frame * Address::pageBytes) { w with { settled = Cons(site, w.settled) } } else { w } }
+    fn settle(w: NestedWalk, site: GuestUse) → NestedWalk { if w.covers(site.frame * Address::pageBytes) { w with { settled = [site, ..w.settled] } } else { w } }
 
     // A violation does not recur (SDM 3C 31.4.3.4), yet what the walk allows may still be cached.
     fn faultCause(w: NestedWalk, x: GuestAccess, site: GuestUse) → Option<NestedFaultCause> {
-        if List::contains(w.settled, site) { None } else {
+        if w.settled.contains(site) { None } else {
             match w.result {
                 table(_) => None,
                 failed(reserved) => Some(if reserved { NestedFaultCause::misconfigured } else { NestedFaultCause::notPresent }),
-                page(_) => if allows(w, x) { None } else { Some(if permits(w, x) { NestedFaultCause::apicPage } else { NestedFaultCause::permissions }) }
+                page(_) => if w.allows(x) { None } else { Some(if w.permits(x) { NestedFaultCause::apicPage } else { NestedFaultCause::permissions }) }
             }
         }
     }
 
     fn lacksFlag(w: NestedWalk, x: GuestAccess) → Bool {
         match w.result {
-            table(_) => NestedOwner::isEpt(w.owner) && (! w.permissions.accessed),
-            page(page) => (NestedOwner::isEpt(w.owner) && (! w.permissions.accessed)) || (Access::stores(x.access) && (! page.dirty)),
+            table(_) => w.owner.isEpt() && (! w.permissions.accessed),
+            page(page) => (w.owner.isEpt() && (! w.permissions.accessed)) || (x.access.stores() && (! page.dirty)),
             failed(_) => false
         }
     }
 
-    fn fault(w: NestedWalk, x: GuestAccess, cause: NestedFaultCause) → Translation { Translation::pageFault(PageFaultCause::nested(NestedFault(target = x, cause = cause, shadow = shadow(w), suppressVe = Some(Bits::msb(w.last)), readable = w.readable, writable = w.permissions.writable, executable = w.permissions.executable, user = w.permissions.user))) }
+    fn fault(w: NestedWalk, x: GuestAccess, cause: NestedFaultCause) → Translation { Translation::pageFault(PageFaultCause::nested(NestedFault(target = x, cause = cause, shadow = w.shadow(), suppressVe = Some(w.last.msb()), readable = w.readable, writable = w.permissions.writable, executable = w.permissions.executable, user = w.permissions.user))) }
 
     // The page that the walk lets the access use now.
     fn serves(w: NestedWalk, x: GuestAccess) → Option<Page> {
         match w.result {
-            page(page) => if w.permissions.accessed && allows(w, x) && (page.dirty || (! Access::stores(x.access))) { Some(page) } else { None },
+            page(page) => if w.permissions.accessed && w.allows(x) && (page.dirty || (! x.access.stores())) { Some(page) } else { None },
             _ => None
         }
     }
@@ -221,13 +221,13 @@ namespace NestedWalk {
         }
     }
 
-    fn missesApic(w: NestedWalk, r: Paging) → Bool { bne(w.level, PageLevel::pt) || (bne(w.apicPage, Paging::apicPage(r)) && ((beq(w.readerAsid, Paging::asid(r)) && bne(Paging::asid(r), bv(0, 32))) || Option::any(|x| x.sharesMisses, Paging::space(r)))) }
+    fn missesApic(w: NestedWalk, r: Paging) → Bool { bne(w.level, PageLevel::pt) || (bne(w.apicPage, r.apicPage()) && ((beq(w.readerAsid, r.asid()) && bne(r.asid(), bv(0, 32))) || Option::any(λ x => x.sharesMisses, r.space()))) }
 
     // The answer for a page that the walk `serves`. Large pages and older walks miss Intel's
     // APIC-access page. SDM 3C 31.3.7.2 and 32.4.5, APM 2 15.25.8, AMD erratum 1308.
     fn address(w: NestedWalk, page: Page, isRam: PAddr → Bool, r: Paging, x: GuestAccess) → Translation {
-        let a = target(w, page, x.address);
-        if Paging::onApicAccessPage(r, a) && (! missesApic(w, r)) { fault(w, x, NestedFaultCause::apicPage) } else if ! isRam(a) { Translation::unmodelled } else if List::any([Paging::apicPage(r), w.apicPage], Option::any(ApicPage::redirects(x))) { fault(w, x, if beq(w.apicPage, Paging::apicPage(r)) { NestedFaultCause::apicPage } else { NestedFaultCause::misplaced }) } else if (! r.cr0.cd) && page.writeBack && (beq(x.type, Walk::writeBackType) || ignoresPat(w)) { Translation::ok(a) } else { Translation::unmodelled }
+        let a := w.target(page, x.address);
+        if r.onApicAccessPage(a) && (! w.missesApic(r)) { w.fault(x, NestedFaultCause::apicPage) } else if ! isRam(a) { Translation::unmodelled } else if [r.apicPage(), w.apicPage].any(Option::any(ApicPage::redirects(x))) { w.fault(x, if beq(w.apicPage, r.apicPage()) { NestedFaultCause::apicPage } else { NestedFaultCause::misplaced }) } else if (! r.cr0.cd) && page.writeBack && (beq(x.type, Walk::writeBackType) || w.ignoresPat()) { Translation::ok(a) } else { Translation::unmodelled }
     }
 
     // An address too wide for the table. SDM 3C 31.3.2.
@@ -237,7 +237,7 @@ namespace NestedWalk {
     // or its kernel.
     fn source(w: NestedWalk, a: PAddr) → Option<PAddr> {
         match w.result {
-            page(page) => if (allowsFetch(w, true, true) || allowsFetch(w, false, false)) && ble(page.base, a) && blt(a, page.base + pow(2, PageLevel::shift(w.level))) { Some((w.tag * pow(2, PageLevel::shift(w.level))) + (a - page.base)) } else { None },
+            page(page) => if (w.allowsFetch(true, true) || w.allowsFetch(false, false)) && ble(page.base, a) && blt(a, page.base + pow(2, w.level.shift())) { Some((w.tag * pow(2, w.level.shift())) + (a - page.base)) } else { None },
             _ => None
         }
     }
@@ -246,12 +246,12 @@ namespace NestedWalk {
     // SDM 3C 31.4.3, APM 2 15.16.1.
     fn droppedBy_match(w: NestedWalk, x: TlbOp, y: NestedOwner) → Bool {
         match (x, y) {
-            (dropFailedWalks, _) => failed(w) || (! w.permissions.accessed),
-            (invept(root), ept(own, _)) => Option::all(|x'| beq(x', own), root),
-            (flush(f), npt(asid, _, _)) => Asids::has(asid, f.asids) && beq(f.nested, NestedReach::bothTables) && f.globals && Option::isNone(f.pages) && Option::isNone(f.tables) && Option::isNone(f.pcid),
+            (dropFailedWalks, _) => w.failed() || (! w.permissions.accessed),
+            (invept(root), ept(own, _)) => Option::all(λ x' => beq(x', own), root),
+            (flush(f), npt(asid, _, _)) => Asids::has(asid, f.asids) && beq(f.nested, NestedReach::bothTables) && f.globals && f.pages.isNone() && f.tables.isNone() && f.pcid.isNone(),
             (_, _) => false
         }
     }
 
-    fn droppedBy(w: NestedWalk, v: TlbOp) → Bool { droppedBy_match(w, v, w.owner) }
+    fn droppedBy(w: NestedWalk, v: TlbOp) → Bool { w.droppedBy_match(v, w.owner) }
 }

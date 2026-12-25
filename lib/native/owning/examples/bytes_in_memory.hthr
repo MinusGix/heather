@@ -6,7 +6,7 @@ import native::owning::fixed_code;
 // Each fills `n` items with `x + i`, reads number `k`, and gives the block back.
 fn fill_8(h: &mut Fixed(4), at_, n: u64, x: u8) {
     for i in n {
-        fixed_write_8(4, &mut h, at_, i, x + BitVec::resize(i, 8));
+        fixed_write_8(4, &mut h, at_, i, x + i.resize(8));
     }
 }
 
@@ -29,7 +29,7 @@ fn through_8::native → Native::NativeCode(_, through_8) { by read }
 
 fn fill_16(h: &mut Fixed(4), at_, n: u64, x: u16) {
     for i in n {
-        fixed_write_16(4, &mut h, at_, i, x + BitVec::resize(i, 16));
+        fixed_write_16(4, &mut h, at_, i, x + i.resize(16));
     }
 }
 
@@ -52,7 +52,7 @@ fn through_16::native → Native::NativeCode(_, through_16) { by read }
 
 fn fill_32(h: &mut Fixed(4), at_, n: u64, x: u32) {
     for i in n {
-        fixed_write_32(4, &mut h, at_, i, x + BitVec::resize(i, 32));
+        fixed_write_32(4, &mut h, at_, i, x + i.resize(32));
     }
 }
 

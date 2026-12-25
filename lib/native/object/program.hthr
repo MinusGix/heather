@@ -40,7 +40,7 @@ namespace Native {
     fn Contents::compiled(all: Contents) → Compiled {
         let o := layout_in(true, all);
         Compiled {
-            ok: and_then(laid_out(o, all.placed)(all.front.len()), and_then(below_far_(code_of(all).len()), doors_fit(o, all))),
+            ok: and_then(laid_out(o, all.placed)(all.front().len()), and_then(below_far_(code_of(all).len()), doors_fit(o, all))),
             target: Target::usual,
             bytes: code_of(all),
             layout: o,
@@ -48,27 +48,27 @@ namespace Native {
         }
     }
 
-    theorem sum_below(a, n, p, q, top: Nat, low: a < p, small: Succ(n) <= q, big: p + q <= top): a + n < top { by omega }
+    theorem sum_below(a, n, p, q, top: ℕ, low: a < p, small: Succ(n) <= q, big: p + q <= top): a + n < top { by omega }
 
-    theorem far_below(n, p, q: Nat, h: Succ(n) <= p, g: p <= q): n < q { by omega }
+    theorem far_below(n, p, q: ℕ, h: Succ(n) <= p, g: p <= q): n < q { by omega }
 
     // Where a short code ends, if it begins low and doesn't end high.
-    theorem ends_low(la: Linear, n: Nat, low: Low(la), small: Succ(n) <= pow(2, 31), end: Low(after_bytes(la, n))): BitVec::toNat(la) + n < pow(2, 47) {
+    theorem ends_low(la: Linear, n: ℕ, low: Low(la), small: Succ(n) <= pow(2, 31), end: Low(after_bytes(la, n))): BitVec::toNat(la) + n < pow(2, 47) {
         have few: n < pow(2, 64) := far_below(n, _, _, small, le_of_leb(pow(2, 31), pow(2, 64), Refl()));
-        have sum: BitVec::toNat(after_bytes(la, n)) = BitVec::toNat(la) + n := BitVec::toNat_add_mod(la, BitVec::ofNat(n)).trans(map_eq(λ(m: Nat) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(pow(2, 47) + pow(2, 31), pow(2, 64), Refl())))));
-        eq_subst_r(λ(k: Nat) => k < pow(2, 47), sum, end)
+        have sum: BitVec::toNat(after_bytes(la, n)) = BitVec::toNat(la) + n := BitVec::toNat_add_mod(la, BitVec::ofNat(n)).trans(map_eq(λ(m: ℕ) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, few)).trans(mod_of_lt(_, _, sum_below(_, n, _, _, _, low, small, le_of_leb(pow(2, 47) + pow(2, 31), pow(2, 64), Refl())))));
+        eq_subst_r(λ(k: ℕ) => k < pow(2, 47), sum, end)
     }
 
     // **A program in pieces.** If the compiler makes the bytes of each routine, and they lie one after another,
     // all together are code for the program.
-    theorem pieces_compile(rules: Optimize::Rules(), all: Contents, each: AllMade(Optimize::in_program(rules, routines(all)), all.given, all.entrances, layout_in(true, all), all.placed), ok: (all.compiled).ok = true): Compiles(all.compiled, routines(all)) {
+    theorem pieces_compile(rules: Optimize::Rules, all: Contents, each: AllMade(Optimize::in_program(rules, routines(all)), all.given, all.entrances, layout_in(true, all), all.placed), ok: (all.compiled()).ok): Compiles(all.compiled(), routines(all)) {
         let o := layout_in(true, all);
         let parts := routines(all);
         let t := both_true(_, _, ok);
         let more := both_true(_, _, t.snd);
         Compiles::mk(TablesFirst::mk((given_bytes(all.given) ++ bytes_of_lines(jumps(all))) ++ codes(all.placed), append_assoc(_, _, _)), λ f found none vs r goes own base sound h => {
             have low: Low(base) := low_before(own, sound, base, code_of(all), h.there, h.low);
-            have there: Elf::Loaded(own, base, code_of(all)) := Elf::Loaded::mk(h.offers, h.there, ends_low(base, _, low, le_of_leb(_, _, more.fst), eq_subst_r(λ(n: Nat) => Low(after_bytes(base, n)), Elf::length_same(code_of(all)), h.low)));
+            have there: Elf::Loaded(own, base, code_of(all)) := Elf::Loaded::mk(h.offers, h.there, ends_low(base, _, low, le_of_leb(_, _, more.fst), eq_subst_r(λ(n: ℕ) => Low(after_bytes(base, n)), Elf::length_same(code_of(all)), h.low)));
             answers_there(own, base, o, parts, file_answers(own, base, all, FileFits::mk(rules, each, t.fst, more.snd), there), f, found, none, vs, r, goes)
         })
     }

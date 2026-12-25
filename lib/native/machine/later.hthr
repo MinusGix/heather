@@ -30,17 +30,17 @@ namespace Native {
     fn later_start → Linear { Space::first }
 
     // Linux has given this byte.
-    fn Came_later(o: World, a: Linear) → Sort { List::any(o.given, λ r => Linux::Fills::within(r.start, r.size, a)) = true }
+    fn Came_later(o: World, a: Linear) → Sort { o.given.any(λ r => Linux::Fills::within(r.start, r.size, a)) }
 
-    theorem any_later<A>(P: A → Bool, xs, ys: List<A>, h: List::any(ys, P) = true): List::any(xs ++ ys, P) = true {
+    theorem any_later<A>(P: A → Bool, xs, ys: List<A>, h: ys.any(P)): (xs ++ ys).any(P) {
         match xs {
-            Nil => h,
-            Cons(x, _) with (rest) => Rights::or_right(P(x), _, rest)
+            [] => h,
+            [x, .._] with (rest) => Rights::or_right(P(x), _, rest)
         }
     }
 
     // Whatever a program asks for, the memory that came before is still there.
-    theorem Came_later::still(o: World, i: About, r: Linux::Request, a: Linear, had: Came_later(o, a)): Came_later(World::ask(o, i, r), a) { any_later(_, Linux::gained(r, ((Thing::ask(o.thing(i), r)).fst).word), o.given, had) }
+    theorem Came_later::still(o: World, i: About, r: Linux::Request, a: Linear, had: Came_later(o, a)): Came_later(o.ask(i, r), a) { any_later(_, Linux::gained(r, ((Thing::ask(o.thing(i), r)).fst).word), o.given, had) }
 
     // ## One range more
     theorem or_false(a: Bool): (a || false) = a {
@@ -55,7 +55,7 @@ namespace Native {
     theorem middle_last(c, b, d: Bool, h: d = true): ((c || d) || b) = true { by ground(h) }
 
     theorem or_moves(a, b, c, d: Bool, h: a = true → (c || b) = true, x: (a || d) = true): ((c || d) || b) = true {
-        match a generalizing (h, x) {
+        match a {
             true => middle_in(c, b, d, h(Refl())),
             false => middle_last(c, b, d, x)
         }
@@ -68,18 +68,18 @@ namespace Native {
     // The range that comes first may as well come last.
     theorem range_last({ own: Rights }, r: Range, more: List<Range>): Rights::Within((own.with_range(r)).having(more), (own.having(more)).with_range(r)) {
         match more {
-            Nil => Rights::within_self(_),
-            Cons(q, _) with (ih) => Rights::Within::mk(ih.reads, λ a w => or_moves(_, _, _, _, ih.writes(a), w), ih.code, ih.features)
+            [] => Rights::within_self(_),
+            [q, .._] with (ih) => Rights::Within::mk(ih.reads, λ a w => or_moves(_, _, _, _, ih.writes(a), w), ih.code, ih.features)
         }
     }
 
     // Linux has given all of `r`.
-    fn All_came(o: World, r: Range) → Sort { (a: Linear) → Range::Has(r, a) → Came_later(o, a) }
+    fn All_came(o: World, r: Range) → Sort { (a: Linear) → r.Has(a) → Came_later(o, a) }
 
-    theorem came_writes({ own: Rights }, more: List<Range>, a: Linear, h: List::any(more, λ r => Linux::Fills::within(r.start, r.size, a)) = true): (own.having(more)).writes(a) = true {
-        match more generalizing (h) {
-            Nil => false_elim(impossible_ft(h)),
-            Cons(r, rest) with (ih) => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
+    theorem came_writes({ own: Rights }, more: List<Range>, a: Linear, h: more.any(λ r => Linux::Fills::within(r.start, r.size, a))): (own.having(more)).writes(a) {
+        match more {
+            [] => false_elim(impossible_ft(h)),
+            [r, ..rest] with (ih) => match bool_dec(Linux::Fills::within(r.start, r.size, a)) {
                 Inl(yes) => Rights::or_right(_, _, yes),
                 Inr(no) => Rights::or_left(_, _, ih(or_rest(_, _, no, h)))
             }
@@ -95,7 +95,7 @@ namespace Native {
         }, last.code, last.features)
     }
 
-    theorem part_sound({ own: Rights }, r: Range, sound: Rights::Sound(own), low: (a: Linear) → Range::Has(r, a) → Bits::toNat(a) < pow(2, 47), clear: (a: Linear) → Range::Has(r, a) → own.code(a) = None): Rights::Sound(own.with_range(r)) {
+    theorem part_sound({ own: Rights }, r: Range, sound: Rights::Sound(own), low: (a: Linear) → r.Has(a) → a.toNat() < pow(2, 47), clear: (a: Linear) → r.Has(a) → own.code(a) = None): Rights::Sound(own.with_range(r)) {
         Rights::Sound(low = λ la owned => match owned {
             Inl(readable) => match readable {
                 Inl(reads) => sound.low(la, Inl(Inl(reads))),

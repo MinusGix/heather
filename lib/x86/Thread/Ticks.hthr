@@ -29,11 +29,11 @@ struct Ticks {
 namespace Ticks {
     // CLOCK_MONOTONIC. Nobody can set it, and it doesn't go back. It counts from some moment, stands still while
     // the machine sleeps, and Linux corrects its speed: only the difference of two times means something.
-    fn steady(answers: List<Linux::Reply>) → Ticks { Ticks { number: bv(1, 64), thing: Thing { answers: answers, asked: Nil } } }
+    fn steady(answers: List<Linux::Reply>) → Ticks { Ticks { number: bv(1, 64), thing: Thing { answers: answers, asked: [] } } }
 
     // The seconds and then the nanoseconds, as Linux leaves them in the buffer.
     fn moment(a: Linux::Reply) → Moment {
-        let word := λ(from: Nat) => Bits::toNat(Bits::ofBytes(64, a.text(16).drop(from).take(8)));
+        let word := λ(from: ℕ) => Bits::ofBytes(64, a.text(16).drop(from).take(8)).toNat();
         Moment { seconds: word(0), nanoseconds: word(8) }
     }
 
@@ -59,43 +59,43 @@ namespace World {
 
 // # In memory
 // A thread that finds the text `t` finds `n` bytes of it in a span.
-theorem Linux::Text::spans({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, n: Nat, h: Linux::Text(own, mem, start, t), fits: n <= List::length(t)): List::map(mem, Linear::span(start, n)) = t.take(n) {
+theorem Linux::Text::spans({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, n: ℕ, h: Linux::Text(own, mem, start, t), fits: n <= t.length()): List::map(mem, start.span(n)) = t.take(n) {
     match n generalizing (start, t, h, fits) {
-        Zero => take_zero(t),
-        Succ(n) with (rest) => match t generalizing (h, fits) {
-            Nil => false_elim(by omega),
-            Cons(b, t) => {
+        0 => take_zero(t),
+        n + 1 with (rest) => match t {
+            [] => false_elim(by omega),
+            [b, ..t] => {
                 have later: List::map(mem, Linear::span(start + bv(1, 64), n)) = t.take(n) := rest(start + bv(1, 64), t, h.snd, by omega);
-                map_eq(λ(x: Byte) => Cons(x, List::map(mem, Linear::span(start + bv(1, 64), n))), _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
+                map_eq(λ(x: Byte) => [x, ..List::map(mem, Linear::span(start + bv(1, 64), n))], _, _, h.fst.snd).trans(map_eq(Cons(b), _, _, later))
             }
         }
     }
 }
 
-theorem Linux::Text::part({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: Nat, h: Linux::Text(own, mem, start, t)): Linux::Text(own, mem, start + bv(k, 64), t.drop(k)) {
+theorem Linux::Text::part({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: ℕ, h: Linux::Text(own, mem, start, t)): Linux::Text(own, mem, start + bv(k, 64), t.drop(k)) {
     match k generalizing (start, t, h) {
-        Zero => {
+        0 => {
             rw(drop_zero(t), Linear::plus_zero(start));
             h
         },
-        Succ(k) with (rest) => match t generalizing (h) {
-            Nil => (),
-            Cons(_, t) => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, t.drop(k)), Linear::step(start, k), rest(start + bv(1, 64), t, h.snd))
+        k + 1 with (rest) => match t {
+            [] => (),
+            [_, ..t] => eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, t.drop(k)), Linear::step(start, k), rest(start + bv(1, 64), t, h.snd))
         }
     }
 }
 
-theorem left_after(t: List<Byte>, k, n: Nat, fits: k + n <= List::length(t)): n <= List::length(t.drop(k)) {
+theorem left_after(t: List<Byte>, k, n: ℕ, fits: k + n <= t.length()): n <= t.drop(k).length() {
     match k generalizing (t, fits) {
-        Zero => {
+        0 => {
             rw(drop_zero(t));
-            have fits: 0 + n <= List::length(t) := fits;
+            have fits: 0 + n <= t.length() := fits;
             by omega
         },
-        Succ(k) with (rest) => match t generalizing (fits) {
-            Nil => false_elim(by omega),
-            Cons(_, t) => {
-                have fits: Succ(k) + n <= Succ(List::length(t)) := fits;
+        k + 1 with (rest) => match t {
+            [] => false_elim(by omega),
+            [_, ..t] => {
+                have fits: Succ(k) + n <= Succ(t.length()) := fits;
                 rest(t, by omega)
             }
         }
@@ -104,21 +104,21 @@ theorem left_after(t: List<Byte>, k, n: Nat, fits: k + n <= List::length(t)): n 
 
 namespace Linux {
     // The word at place `k` of a text in memory.
-    theorem Text::word({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: Nat, h: Text(own, mem, start, t), fits: k + 8 <= List::length(t)): Bytewise::word(mem, 64, 8, start + bv(k, 64)) = Bits::ofBytes(64, t.drop(k).take(8)) { map_eq(Bits::ofBytes(64), _, _, Text::spans(start + bv(k, 64), t.drop(k), 8, Text::part(start, t, k, h), left_after(t, k, 8, fits))) }
+    theorem Text::word({ own: Rights }, { mem: Bytewise }, start: Linear, t: List<Byte>, k: ℕ, h: Text(own, mem, start, t), fits: k + 8 <= t.length()): mem.word(64, 8, start + bv(k, 64)) = Bits::ofBytes(64, t.drop(k).take(8)) { map_eq(Bits::ofBytes(64), _, _, Text::spans(start + bv(k, 64), t.drop(k), 8, Text::part(start, t, k, h), left_after(t, k, 8, fits))) }
 
     // After the call the two words in the buffer are the time that `Ticks::tell` gives.
     theorem Timing::words({ own: Rights }, { v: View }, { clock: Bits(64) }, h: Timing(own, v, clock), a: Reply, u: Spoilt): {
         let mem := (behind(v, Service::time, a, u)).mem;
         let time := Ticks::moment(a);
-        Bits::toNat(Bytewise::word(mem, 64, 8, v.gpr.rsi)) = time.seconds ∧ Bits::toNat(Bytewise::word(mem, 64, 8, v.gpr.rsi + bv(8, 64))) = time.nanoseconds
+        mem.word(64, 8, v.gpr.rsi).toNat() = time.seconds ∧ mem.word(64, 8, v.gpr.rsi + bv(8, 64)).toNat() = time.nanoseconds
     } {
         let t := a.text(16);
         have there := Timing::told(h, a, u);
-        have long: List::length(t) = 16 := firsts_length(a.bytes, 16);
+        have long: t.length() = 16 := firsts_length(a.bytes, 16);
         have first := Text::word(v.gpr.rsi, t, 0, there, by omega);
         have second := Text::word(v.gpr.rsi, t, 8, there, by omega);
         rw(Linear::plus_zero(v.gpr.rsi)) in first;
-        ⟨map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, first), map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, second)⟩
+        ⟨map_eq(λ(x: Bits(64)) => x.toNat(), _, _, first), map_eq(λ(x: Bits(64)) => x.toNat(), _, _, second)⟩
     }
 }
 

@@ -104,134 +104,134 @@ import x86::Decode::SystemField::{ SystemField::controlReg, SystemField::debugRe
 import x86::Std::List::{ List::filter };
 
 namespace Portable {
-    theorem long_eq_long(m: Mode): Mode::is64Bit(m) == beq(Mode::codeSize(m), Size16Up::b64) {
+    theorem long_eq_long(m: Mode): m.is64Bit() = beq(m.codeSize(), Size16Up::b64) {
         match m {
             long64 => Refl(),
             _ => Refl()
         }
     }
 
-    theorem long_eq(d, c: Dialect, e: Mode::codeSize(d.mode) == Mode::codeSize(c.mode)): Dialect::is64Bit(d) == Dialect::is64Bit(c) { by ground(long_eq_long(d.mode), e, long_eq_long(c.mode), Dialect::is64Bit, Mode::is64Bit, Mode::codeSize) }
+    theorem long_eq(d, c: Dialect, e: d.mode.codeSize() = c.mode.codeSize()): d.is64Bit() = c.is64Bit() { by ground(long_eq_long(d.mode), e, long_eq_long(c.mode), Dialect::is64Bit, Mode::is64Bit, Mode::codeSize) }
 
-    fn anyVendor(f: Form) → Bool { List::all(f.variant.conditions, |x| bne(x, When::intel)) }
+    fn anyVendor(f: Form) → Bool { f.variant.conditions.all(λ x => bne(x, When::intel)) }
 }
 
 namespace Form {
     // The form does not ask for Intel.
-    fn Neutral(f: Form) → Sort { Pair::<Portable::anyVendor(f) == true, Sigma(|E: Slots| List::all(f.operands.needs, Need::steady(E)) == true)> }
+    fn Neutral(f: Form) → Sort { Portable::anyVendor(f) × Sigma(λ(E: Slots) => f.operands.needs.all(Need::steady(E))) }
 }
 
-fn Vendors(d, c: Dialect, P: Sort) → Sort { Sum::<d.cpu.vendor == c.cpu.vendor, Pair::<c.cpu.vendor == Vendor::intel, P>> }
+fn Vendors(d, c: Dialect, P: Sort) → Sort { Sum::<d.cpu.vendor = c.cpu.vendor, (c.cpu.vendor = Vendor::intel) × P> }
 
 record Above(f: Form, d, c: Dialect) {
     more: Dialect::Extends(d, c),
-    vendor: Vendors(d, c, Form::Neutral(f)),
-    segments: Sum::<d.allSegments == c.allSegments, Pair::<c.allSegments == false, f.operands.noTrack == false>>
+    vendor: Vendors(d, c, f.Neutral()),
+    segments: Sum::<d.allSegments = c.allSegments, (c.allSegments = false) × (f.operands.noTrack = false)>
 }
 
 namespace Portable {
-    theorem weaken<A, B, P, Q>(g: P → Q, y: Sum::<A, Pair::<B, P>>): Sum::<A, Pair::<B, Q>> {
+    theorem weaken<A, B, P, Q>(g: P → Q, y: Sum::<A, B × P>): Sum::<A, B × Q> {
         match y {
             inl(a) => Sum::inl(a),
             inr(x) => Sum::inr((x.fst, g(x.snd)))
         }
     }
 
-    theorem not_intel(x: When, e: Slots::stable(x) == true): bne(x, When::intel) == true {
-        match x generalizing (e) {
+    theorem not_intel(x: When, e: Slots::stable(x)): bne(x, When::intel) {
+        match x {
             intel => by ground(e, Slots::stable),
             _ => Refl()
         }
     }
 
-    theorem both(a, b, x, y: Bool): (a == true → x == true) → (b == true → y == true) → (a && b) == true → (x && y) == true { by ground() }
+    theorem both(a, b, x, y: Bool): (a = true → x = true) → (b = true → y = true) → (a && b) = true → (x && y) = true { by ground() }
 
-    theorem kept(a, x, b: Bool): (a == true → x == true) → (a && b) == true → (x && b) == true { by ground() }
+    theorem kept(a, x, b: Bool): (a = true → x = true) → (a && b) = true → (x && b) = true { by ground() }
 
-    theorem all_both<α>(p, q, r: α → Bool, l: List<α>, h: (x: α) → p(x) == true → q(x) == true → r(x) == true, a: List::all(l, p) == true, b: List::all(l, q) == true): List::all(l, r) == true {
-        match l generalizing (a, b) {
-            Nil => Refl(),
-            Cons(x, l) => by ground(h(x), |z: List::all(l, p) == true, z': List::all(l, q) == true| all_both(p, q, r, l, h, z, z'), List::all)
+    theorem all_both<α>(p, q, r: α → Bool, l: List<α>, h: (x: α) → p(x) → q(x) → r(x), a: l.all(p), b: l.all(q)): l.all(r) {
+        match l {
+            [] => Refl(),
+            [x, ..l] => by ground(h(x), λ(z: l.all(p), z': l.all(q)) => all_both(p, q, r, l, h, z, z'), List::all)
         }
     }
 
-    theorem all_more<α>(p, r: α → Bool, l: List<α>, h: (x: α) → p(x) == true → r(x) == true, a: List::all(l, p) == true): List::all(l, r) == true { all_both(p, p, r, l, |x, e, _| h(x, e), a, a) }
+    theorem all_more<α>(p, r: α → Bool, l: List<α>, h: (x: α) → p(x) → r(x), a: l.all(p)): l.all(r) { all_both(p, p, r, l, λ x e _ => h(x, e), a, a) }
 
-    theorem option_more<α>(p, r: α → Bool, o: Option<α>, h: (x: α) → p(x) == true → r(x) == true, a: Option::all(p, o) == true): Option::all(r, o) == true {
-        match o generalizing (a) {
+    theorem option_more<α>(p, r: α → Bool, o: Option<α>, h: (x: α) → p(x) → r(x), a: Option::all(p, o)): Option::all(r, o) {
+        match o {
             None => Refl(),
             Some(x) => h(x, a)
         }
     }
 
     // By hand.
-    theorem of_all<α>(p: α → Bool, x: α, l: List<α>, u: Member<_>(x, l), a: List::all(l, p) == true): p(x) == true { Members::all(p, u, a) }
+    theorem of_all<α>(p: α → Bool, x: α, l: List<α>, u: Member<_>(x, l), a: l.all(p)): p(x) { Members::all(p, u, a) }
 
     // By hand.
-    theorem of_cons<α>(a, x: α, l: List<α>, u: Member<_>(a, Cons(x, l))): Sum::<a == x, Member<_>(a, l)> { Members::parts(u) }
+    theorem of_cons<α>(a, x: α, l: List<α>, u: Member<_>(a, [x, ..l])): Sum::<(a = x), Member<_>(a, l)> { Members::parts(u) }
 
-    theorem of_filter<α>(p: α → Bool, x: α, l: List<α>, m: Member<_>(x, List::filter(p, l))): Pair::<Member<_>(x, l), p(x) == true> {
-        match l generalizing (m) {
-            Nil => by ground(m, List::filter),
-            Cons(y, l) => {
-                let later: Member<_>(x, List::filter(p, l)) → Pair::<Member<_>(x, Cons(y, l)), p(x) == true> = |k| (Member::tail(_, _, of_filter(p, x, l, k).fst), of_filter(p, x, l, k).snd);
-                Basics::by_cases(p(y), |e| match of_cons(x, y, _, by ground(e, m, List::filter)) {
+    theorem of_filter<α>(p: α → Bool, x: α, l: List<α>, m: Member<_>(x, List::filter(p, l))): Member<_>(x, l) × p(x) {
+        match l {
+            [] => by ground(m, List::filter),
+            [y, ..l] => {
+                let later: Member<_>(x, List::filter(p, l)) → Member<_>(x, [y, ..l]) × p(x) := λ k => (Member::tail(_, _, of_filter(p, x, l, k).fst), of_filter(p, x, l, k).snd);
+                Basics::by_cases(p(y), λ e => match of_cons(x, y, _, by ground(e, m, List::filter)) {
                     inl(s) => by ground(s, then = (Member::head(_), e)),
                     inr(k) => later(k)
-                }, |e| later(by ground(e, m, List::filter)))
+                }, λ e => later(by ground(e, m, List::filter)))
             }
         }
     }
 
     // By hand.
-    theorem in_filter<α>(p: α → Bool, { x: α }, { l: List<α> }, y: Member<_>(x, l), e: p(x) == true): Member<_>(x, List::filter(p, l)) { Members::filter(p, y, e) }
+    theorem in_filter<α>(p: α → Bool, { x: α }, { l: List<α> }, y: Member<_>(x, l), e: p(x)): Member<_>(x, List::filter(p, l)) { Members::filter(p, y, e) }
 
     // By hand.
-    theorem in_contains<α>(inst i: DecidableEq<α>, inst i_law: LawfulEq<α>, { x: α }, { l: List<α> }, x': Member<_>(x, l)): List::contains(l, x) == true { Members::contains(x') }
+    theorem in_contains<α>(inst i: DecidableEq<α>, inst i_law: LawfulEq<α>, { x: α }, { l: List<α> }, x': Member<_>(x, l)): l.contains(x) { Members::contains(x') }
 
     // The last element, if the others pass the test and this one does not.
-    theorem last<α>(p: α → Bool, x, y: α, l: List<α>, m: Member<_>(x, l ++ [y]), a: List::all(l, p) == true, n: p(x) == false): x == y {
-        match l generalizing (m, a) {
-            Nil => match of_cons(x, y, Nil, m) {
+    theorem last<α>(p: α → Bool, x, y: α, l: List<α>, m: Member<_>(x, l ++ [y]), a: l.all(p), n: p(x) = false): x = y {
+        match l {
+            [] => match of_cons(x, y, [], m) {
                 inl(s) => s,
                 inr(k) => by ground(k, List::all)
             },
-            Cons(z, l) => match of_cons(x, z, _, m) {
+            [z, ..l] => match of_cons(x, z, _, m) {
                 inl(s) => by ground(Basics::and_left(p(z), _, a), List::all),
                 inr(k) => last(p, x, y, l, k, Basics::and_right(_, _, a), n)
             }
         }
     }
 
-    theorem of_contains<α>(inst i: DecidableEq<α>, inst i_law: LawfulEq<α>, x: α, l: List<α>, e: List::contains(l, x) == true): Member<_>(x, l) {
-        match l generalizing (e) {
-            Nil => by ground(e, List::contains, List::any),
-            Cons(y, l) => {
-                let later = |z: List::contains(l, x) == true| of_contains(x, l, z);
-                Basics::by_cases(beq(x, y), |s| by ground(-Basics::eq_of_beq(x, y, s), Member::head(_), List::contains, List::any), |s| Member::tail(_, _, later(by ground(s, e, List::contains, List::any))))
+    theorem of_contains<α>(inst i: DecidableEq<α>, inst i_law: LawfulEq<α>, x: α, l: List<α>, e: l.contains(x)): Member<_>(x, l) {
+        match l {
+            [] => by ground(e, List::contains, List::any),
+            [y, ..l] => {
+                let later := λ(z: l.contains(x)) => of_contains(x, l, z);
+                Basics::by_cases(beq(x, y), λ s => by ground(-Basics::eq_of_beq(x, y, s), Member::head(_), List::contains, List::any), λ s => Member::tail(_, _, later(by ground(s, e, List::contains, List::any))))
             }
         }
     }
 
-    theorem of_kept<α>(p: α → Bool, o: Option<α>, x: α, e: Option::filter(p, o) == Some(x)): Pair::<o == Some(x), p(x) == true> {
-        match o generalizing (e) {
+    theorem of_kept<α>(p: α → Bool, o: Option<α>, x: α, e: Option::filter(p, o) = Some(x)): (o = Some(x)) × p(x) {
+        match o {
             None => by ground(Option::filter),
-            Some(y) => Basics::by_cases(p(y), |s| {
-                let k = by ground(s, Option::filter, at = e);
+            Some(y) => Basics::by_cases(p(y), λ s => {
+                let k := by ground(s, Option::filter, at = e);
                 (k, by ground(k, Option::filter))
-            }, |s| by ground(s, e, Option::filter))
+            }, λ s => by ground(s, e, Option::filter))
         }
     }
 
-    theorem of_filterMap<α, β>(f: α → Option<β>, y: β, l: List<α>, m: Member<_>(y, List::filterMap(f, l))): Sigma(|x: α| Pair::<Member<_>(x, l), f(x) == Some(y)>) {
-        match l generalizing (m) {
-            Nil => by ground(m, List::filterMap),
-            Cons(x, l) => {
-                let later: Member<_>(y, List::filterMap(f, l)) → Sigma(|z: α| Pair::<Member<_>(z, Cons(x, l)), f(z) == Some(y)>) = |k| {
-                    let r = of_filterMap(f, y, l, k);
+    theorem of_filterMap<α, β>(f: α → Option<β>, y: β, l: List<α>, m: Member<_>(y, List::filterMap(f, l))): Sigma(λ(x: α) => Member<_>(x, l) × (f(x) = Some(y))) {
+        match l {
+            [] => by ground(m, List::filterMap),
+            [x, ..l] => {
+                let later: Member<_>(y, List::filterMap(f, l)) → Sigma(λ(z: α) => Member<_>(z, [x, ..l]) × (f(z) = Some(y))) := λ k => {
+                    let r := of_filterMap(f, y, l, k);
                     (r.fst, (Member::tail(_, _, r.snd.fst), r.snd.snd))
                 };
-                Basics::by_option(f(x), |e| later(by ground(e, m, List::filterMap)), |z, e| match of_cons(y, z, _, by ground(e, m, List::filterMap)) {
+                Basics::by_option(f(x), λ e => later(by ground(e, m, List::filterMap)), λ z e => match of_cons(y, z, _, by ground(e, m, List::filterMap)) {
                     inl(s) => (x, (Member::head(_), by ground(List::filterMap))),
                     inr(k) => later(k)
                 })
@@ -239,14 +239,14 @@ namespace Portable {
         }
     }
 
-    theorem in_filterMap<α, β>(f: α → Option<β>, y: β, x: α, l: List<α>, m: Member<_>(x, l), e: f(x) == Some(y)): Member<_>(y, List::filterMap(f, l)) {
-        match l generalizing (m) {
-            Nil => by ground(m, List::filterMap),
-            Cons(z, l) => match of_cons(x, z, l, m) {
+    theorem in_filterMap<α, β>(f: α → Option<β>, y: β, x: α, l: List<α>, m: Member<_>(x, l), e: f(x) = Some(y)): Member<_>(y, List::filterMap(f, l)) {
+        match l {
+            [] => by ground(m, List::filterMap),
+            [z, ..l] => match of_cons(x, z, l, m) {
                 inl(s) => by ground(-s, e, Member::head(_), List::filterMap),
                 inr(k) => {
-                    let later = in_filterMap(f, y, x, l, k, e);
-                    Basics::by_option(f(z), |n| by ground(n, later, List::filterMap), |w, n| by ground(n, Member::tail(_, _, later), List::filterMap))
+                    let later := in_filterMap(f, y, x, l, k, e);
+                    Basics::by_option(f(z), λ n => by ground(n, later, List::filterMap), λ w n => by ground(n, Member::tail(_, _, later), List::filterMap))
                 }
             }
         }
@@ -254,20 +254,20 @@ namespace Portable {
 }
 
 namespace Above {
-    theorem long({ f: Form }, { d, c: Dialect }, a: Above(f, d, c)): Dialect::is64Bit(d) == Dialect::is64Bit(c) { Portable::long_eq(d, c, a.more.codeSize) }
+    theorem long({ f: Form }, { d, c: Dialect }, a: Above(f, d, c)): d.is64Bit() = c.is64Bit() { Portable::long_eq(d, c, a.more.codeSize) }
 
-    theorem head({ f: Form }, { d, c: Dialect }, a: Above(f, d, c)): Form::head(d, f) == Form::head(c, f) {
+    theorem head({ f: Form }, { d, c: Dialect }, a: Above(f, d, c)): Form::head(d, f) = Form::head(c, f) {
         match a.segments {
             inl(e) => by ground(a.more.codeSize, long(a), e, Form::head, Option::any, List::any, List::contains, Option::isSome),
             inr(e) => by ground(a.more.codeSize, e.snd, Form::head, Option::any, List::any, List::contains, Option::isSome)
         }
     }
 
-    theorem apx({ f: Form }, { d, c: Dialect }, a: Above(f, d, c)): Dialect::apx(c) == true → Dialect::apx(d) == true { by ground(a.more.features(Feature::apx), a.more.apx, long(a), Dialect::apx) }
+    theorem apx({ f: Form }, { d, c: Dialect }, a: Above(f, d, c)): c.apx() → d.apx() { by ground(a.more.features(Feature::apx), a.more.apx, long(a), Dialect::apx) }
 
-    theorem version({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), e: ble(2, CpuModel::avx10Version(c.cpu)) == true): ble(2, CpuModel::avx10Version(d.cpu)) == true { Native::leb_iff(2, _).snd(by ground(Native::leb_iff(2, CpuModel::avx10Version(c.cpu)).fst(e), a.more.avx10)) }
+    theorem version({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), e: ble(2, c.cpu.avx10Version())): ble(2, d.cpu.avx10Version()) { Native::leb_iff(2, _).snd(by ground(Native::leb_iff(2, c.cpu.avx10Version()).fst(e), a.more.avx10)) }
 
-    theorem w({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), w: Bool, b: WBit): Form::wAllows(d, w, b) == Form::wAllows(c, w, b) {
+    theorem w({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), w: Bool, b: WBit): Form::wAllows(d, w, b) = Form::wAllows(c, w, b) {
         match b {
             size32 => by ground(long(a), Form::wAllows),
             size64 => by ground(long(a), Form::wAllows),
@@ -275,7 +275,7 @@ namespace Above {
         }
     }
 
-    theorem meets({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), x: When, y: Vendors(d, c, bne(x, When::intel) == true), e: Form::meets(c, f, x) == true): Form::meets(d, f, x) == true {
+    theorem meets({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), x: When, y: Vendors(d, c, bne(x, When::intel)), e: Form::meets(c, f, x)): Form::meets(d, f, x) {
         match (x, y) {
             (w(b), _) => by ground(head(a), w(a), e, Form::meets, CpuModel::hasQuirk, Quirk::vendor, List::contains, List::any),
             (apx, _) => apx(a, e),
@@ -298,14 +298,14 @@ namespace Above {
         }
     }
 
-    theorem grants({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), E: Slots, n: Need, k: Vendors(d, c, Need::steady(E, n) == true), l: Need::lasts(n) == true, e: Form::grants(c, f, n) == true): Form::grants(d, f, n) == true {
-        match n generalizing (k, l, e) {
+    theorem grants({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), E: Slots, n: Need, k: Vendors(d, c, Need::steady(E, n)), l: n.lasts(), e: Form::grants(c, f, n)): Form::grants(d, f, n) {
+        match n {
             holds(x) => meets(a, x, Portable::weaken(Portable::not_intel(x), k), e),
             fails(x) => by ground(l, Form::grants, Need::lasts, Need::steady, List::contains, List::any, Option::isNone),
             either(x, y) => {
-                let p = meets(a, x, Portable::weaken(|s| Portable::not_intel(x, Basics::and_left(_, _, s)), k));
+                let p := meets(a, x, Portable::weaken(λ s => Portable::not_intel(x, Basics::and_left(_, _, s)), k));
                 {
-                    let q = meets(a, y, Portable::weaken(|s| Portable::not_intel(y, Basics::and_right(_, _, s)), k));
+                    let q := meets(a, y, Portable::weaken(λ s => Portable::not_intel(y, Basics::and_right(_, _, s)), k));
                     by ground(p, q, Form::grants, Need::lasts, Need::steady, List::contains, List::any, Option::isNone)
                 }
             },
@@ -316,39 +316,39 @@ namespace Above {
         }
     }
 
-    theorem conditions({ f: Form }, { d, c: Dialect }, a: Above(f, d, c)): List::all(f.variant.conditions, Form::meets(c, f)) == true → List::all(f.variant.conditions, Form::meets(d, f)) == true {
+    theorem conditions({ f: Form }, { d, c: Dialect }, a: Above(f, d, c)): f.variant.conditions.all(Form::meets(c, f)) → f.variant.conditions.all(Form::meets(d, f)) {
         match a.vendor {
-            inl(s) => Portable::all_more(_, _, f.variant.conditions, |x| meets(a, x, Sum::inl(s))),
-            inr(s) => Portable::all_both(_, _, _, f.variant.conditions, |x, k| meets(a, x, Sum::inr((s.fst, k))), s.snd.fst)
+            inl(s) => Portable::all_more(_, _, f.variant.conditions, λ x => meets(a, x, Sum::inl(s))),
+            inr(s) => Portable::all_both(_, _, _, f.variant.conditions, λ x k => meets(a, x, Sum::inr((s.fst, k))), s.snd.fst)
         }
     }
 
     // By hand.
-    theorem needs_by({ f: Form }, { d, c: Dialect }, p: Need → Bool, h: (n: Need) → p(n) == true → Need::lasts(n) == true → Form::grants(c, f, n) == true → Form::grants(d, f, n) == true, s: List::all(f.operands.needs, p) == true, l: List::all(f.operands.needs, Need::lasts) == true): List::all(f.operands.needs, Form::grants(c, f)) == true → List::all(f.operands.needs, Form::grants(d, f)) == true {
-        Portable::all_both(|n| p(n) && Need::lasts(n), Form::grants(c, f), Form::grants(d, f), f.operands.needs, |n, k| h(n, Basics::and_left(_, _, k), Basics::and_right(_, _, k)), Portable::all_both(p, Need::lasts, |n| p(n) && Need::lasts(n), f.operands.needs, |n, x, y| by ground(x, y), s, l))
+    theorem needs_by({ f: Form }, { d, c: Dialect }, p: Need → Bool, h: (n: Need) → p(n) → n.lasts() → Form::grants(c, f, n) → Form::grants(d, f, n), s: f.operands.needs.all(p), l: f.operands.needs.all(Need::lasts)): f.operands.needs.all(Form::grants(c, f)) → f.operands.needs.all(Form::grants(d, f)) {
+        Portable::all_both(λ n => p(n) && n.lasts(), Form::grants(c, f), Form::grants(d, f), f.operands.needs, λ n k => h(n, Basics::and_left(_, _, k), Basics::and_right(_, _, k)), Portable::all_both(p, Need::lasts, λ n => p(n) && n.lasts(), f.operands.needs, λ n x y => by ground(x, y), s, l))
     }
 
-    theorem needs({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), l: List::all(f.operands.needs, Need::lasts) == true): List::all(f.operands.needs, Form::grants(c, f)) == true → List::all(f.operands.needs, Form::grants(d, f)) == true {
+    theorem needs({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), l: f.operands.needs.all(Need::lasts)): f.operands.needs.all(Form::grants(c, f)) → f.operands.needs.all(Form::grants(d, f)) {
         match a.vendor {
-            inl(s) => Portable::all_both(Need::lasts, Form::grants(c, f), Form::grants(d, f), f.operands.needs, |n| grants(a, Nil, n, Sum::inl(s)), l),
-            inr(s) => needs_by(Need::steady(s.snd.snd.fst), |n, k| grants(a, s.snd.snd.fst, n, Sum::inr((s.fst, k))), s.snd.snd.snd, l)
+            inl(s) => Portable::all_both(Need::lasts, Form::grants(c, f), Form::grants(d, f), f.operands.needs, λ n => grants(a, [], n, Sum::inl(s)), l),
+            inr(s) => needs_by(Need::steady(s.snd.snd.fst), λ n k => grants(a, s.snd.snd.fst, n, Sum::inr((s.fst, k))), s.snd.snd.snd, l)
         }
     }
 
-    theorem fits({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), h: Head, r: RegField, e: RegField::fits(c, h, r) == true): RegField::fits(d, h, r) == true {
-        match r generalizing (e) {
+    theorem fits({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), h: Head, r: RegField, e: RegField::fits(c, h, r)): RegField::fits(d, h, r) {
+        match r {
             gpr(n) => by ground(apx(a), RegField::fits),
             _ => e
         }
     }
 
-    theorem escape({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), h: Head): Prefixes::escapeValid(c, h) == true → Prefixes::escapeValid(d, h) == true { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, apx(a), a.more.features(Feature::avx512f), long(a), a.more.vex, Prefixes::escapeValid, Bits::toNat) }
+    theorem escape({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), h: Head): Prefixes::escapeValid(c, h) → Prefixes::escapeValid(d, h) { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, apx(a), a.more.features(Feature::avx512f), long(a), a.more.vex, Prefixes::escapeValid, Bits::toNat) }
 
-    theorem headValid({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), h: Head): Prefixes::headValid(c, h) == true → Prefixes::headValid(d, h) == true { by ground(long(a), escape(a, h), a.segments, Prefixes::headValid) }
+    theorem headValid({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), h: Head): Prefixes::headValid(c, h) → Prefixes::headValid(d, h) { by ground(long(a), escape(a, h), a.segments, Prefixes::headValid) }
 
-    theorem valid({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), l: List::all(f.operands.needs, Need::lasts) == true): Form::valid(c, f) == true → Form::valid(d, f) == true {
-        let h = Form::head(c, f);
-        by ground(head(a), Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all, then = Portable::kept(_, _, _, Portable::kept(_, _, _, Portable::kept(_, _, _, Portable::both(_, _, _, _, Portable::both(_, _, _, _, Portable::both(_, _, _, _, Portable::both(_, _, _, _, headValid(a, h), conditions(a)), needs(a, l)), Portable::all_more(RegField::fits(c, h), RegField::fits(d, h), [Form::reg(f), RmField::register(Form::rm(f)), Form::vvvv(f)], fits(a, h))), Portable::option_more(RegField::fits(c, h), RegField::fits(d, h), RmField::vectorIndex(Form::rm(f)), fits(a, h)))))))
+    theorem valid({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), l: f.operands.needs.all(Need::lasts)): Form::valid(c, f) → Form::valid(d, f) {
+        let h := Form::head(c, f);
+        by ground(head(a), Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all, then = Portable::kept(_, _, _, Portable::kept(_, _, _, Portable::kept(_, _, _, Portable::both(_, _, _, _, Portable::both(_, _, _, _, Portable::both(_, _, _, _, Portable::both(_, _, _, _, headValid(a, h), conditions(a)), needs(a, l)), Portable::all_more(RegField::fits(c, h), RegField::fits(d, h), [f.reg(), f.rm().register(), f.vvvv()], fits(a, h))), Portable::option_more(RegField::fits(c, h), RegField::fits(d, h), f.rm().vectorIndex(), fits(a, h)))))))
     }
 }
 
@@ -358,21 +358,21 @@ namespace Portable {
 
     theorem in_right<α>({ x: α }, xs: List<α>, { ys: List<α> }, m: Member<_>(x, ys)): Member<_>(x, xs ++ ys) {
         match xs {
-            Nil => m,
-            Cons(_, xs) => Member::tail(_, _, in_right(xs, m))
+            [] => m,
+            [_, ..xs] => Member::tail(_, _, in_right(xs, m))
         }
     }
 
     // By hand.
     theorem of_append<α>({ x: α }, xs, ys: List<α>, m: Member<_>(x, xs ++ ys)): Sum::<Member<_>(x, xs), Member<_>(x, ys)> { Members::apart(xs, ys, m) }
 
-    theorem of_flatMap<α, β>(g: α → List<β>, y: β, xs: List<α>, m: Member<_>(y, List::flatMap(g, xs))): Sigma(|x: α| Pair::<Member<_>(x, xs), Member<_>(y, g(x))>) {
-        match xs generalizing (m) {
-            Nil => by ground(m, List::flatMap, List::flatten),
-            Cons(x, xs) => match of_append(g(x), _, m) {
+    theorem of_flatMap<α, β>(g: α → List<β>, y: β, xs: List<α>, m: Member<_>(y, List::flatMap(g, xs))): Sigma(λ(x: α) => Member<_>(x, xs) × Member<_>(y, g(x))) {
+        match xs {
+            [] => by ground(m, List::flatMap, List::flatten),
+            [x, ..xs] => match of_append(g(x), _, m) {
                 inl(a) => (x, (Member::head(_), a)),
                 inr(a) => {
-                    let pair = of_flatMap(g, y, xs, a);
+                    let pair := of_flatMap(g, y, xs, a);
                     (pair.fst, (Member::tail(_, _, pair.snd.fst), pair.snd.snd))
                 }
             }
@@ -382,22 +382,22 @@ namespace Portable {
     // By hand.
     theorem in_flatMap<α, β>(g: α → List<β>, y: β, { x: α }, { xs: List<α> }, z: Member<_>(x, xs), m: Member<_>(y, g(x))): Member<_>(y, List::flatMap(g, xs)) { Members::flat(g, y, z, m) }
 
-    theorem valid_of_bytes(w: Nat, c: Dialect, f: Form, bs: List<Byte>, e: Form::bytes(w, c, f) == Some(bs)): Form::valid(c, f) == true { Basics::by_cases(Form::valid(c, f), |v| v, |v| Basics::by_option(Form::operandBytes(w, c, f), |n| by ground(n, e, Form::bytes, Option::bind, Option::all, List::length), |x, n| by ground(n, v, e, Form::bytes, Option::bind, Option::all, List::length))) }
+    theorem valid_of_bytes(w: ℕ, c: Dialect, f: Form, bs: List<Byte>, e: Form::bytes(w, c, f) = Some(bs)): Form::valid(c, f) { Basics::by_cases(Form::valid(c, f), λ v => v, λ v => Basics::by_option(Form::operandBytes(w, c, f), λ n => by ground(n, e, Form::bytes, Option::bind, Option::all, List::length), λ x n => by ground(n, v, e, Form::bytes, Option::bind, Option::all, List::length))) }
 
-    theorem same_head(d, c: Dialect, f: Form, mode: Mode::codeSize(d.mode) == Mode::codeSize(c.mode)): Prefixes::headBytes(Form::head(d, f)) == Prefixes::headBytes(Form::head(c, f)) { Basics::by_cases(f.operands.noTrack, |n| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, mode, n, Form::head, Prefixes::headBytes, Prefixes::addressPrefixes, Prefixes::escape, Prefixes::legacyPrefixes, Prefixes::legacyEscape, Prefixes::vexEscape, Prefixes::evexEscape, Prefixes::wrxb, Prefixes::notRxb, Prefixes::vvvvByte, Bits::toNat, List::ofOption, Option::any, List::any, List::contains, Option::isSome), |n| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, mode, n, Form::head, Prefixes::headBytes, Prefixes::addressPrefixes, Prefixes::escape, Prefixes::legacyPrefixes, Prefixes::legacyEscape, Prefixes::vexEscape, Prefixes::evexEscape, Prefixes::wrxb, Prefixes::notRxb, Prefixes::vvvvByte, Bits::toNat, List::ofOption, Option::any, List::any, List::contains, Option::isSome)) }
+    theorem same_head(d, c: Dialect, f: Form, mode: d.mode.codeSize() = c.mode.codeSize()): Prefixes::headBytes(Form::head(d, f)) = Prefixes::headBytes(Form::head(c, f)) { Basics::by_cases(f.operands.noTrack, λ n => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, mode, n, Form::head, Prefixes::headBytes, Prefixes::addressPrefixes, Prefixes::escape, Prefixes::legacyPrefixes, Prefixes::legacyEscape, Prefixes::vexEscape, Prefixes::evexEscape, Prefixes::wrxb, Prefixes::notRxb, Prefixes::vvvvByte, Bits::toNat, List::ofOption, Option::any, List::any, List::contains, Option::isSome), λ n => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, mode, n, Form::head, Prefixes::headBytes, Prefixes::addressPrefixes, Prefixes::escape, Prefixes::legacyPrefixes, Prefixes::legacyEscape, Prefixes::vexEscape, Prefixes::evexEscape, Prefixes::wrxb, Prefixes::notRxb, Prefixes::vvvvByte, Bits::toNat, List::ofOption, Option::any, List::any, List::contains, Option::isSome)) }
 
     // By hand.
     // Only the address size depends on the dialect.
-    theorem same_writing(w: Nat, d, c: Dialect, f: Form, sib: Bool): Form::writing(w, d, f, sib) == Form::writing(w, c, f, sib) { Refl() }
+    theorem same_writing(w: ℕ, d, c: Dialect, f: Form, sib: Bool): Form::writing(w, d, f, sib) = Form::writing(w, c, f, sib) { Refl() }
 
-    theorem same_operands(w: Nat, d, c: Dialect, f: Form, mode: Mode::codeSize(d.mode) == Mode::codeSize(c.mode)): Form::operandBytes(w, d, f) == Form::operandBytes(w, c, f) { by ground(mode, long_eq(d, c, mode), same_writing(w, d, c, f), Form::operandBytes) }
+    theorem same_operands(w: ℕ, d, c: Dialect, f: Form, mode: d.mode.codeSize() = c.mode.codeSize()): Form::operandBytes(w, d, f) = Form::operandBytes(w, c, f) { by ground(mode, long_eq(d, c, mode), same_writing(w, d, c, f), Form::operandBytes) }
 
-    theorem same_opcode(d: Dialect, c: Dialect, f: Form): Form::head(d, f).opcode == Form::head(c, f).opcode { Refl() }
+    theorem same_opcode(d: Dialect, c: Dialect, f: Form): Form::head(d, f).opcode = Form::head(c, f).opcode { Refl() }
 
-    theorem bytes_of_valid(w: Nat, d, c: Dialect, f: Form, bs: List<Byte>, mode: Mode::codeSize(d.mode) == Mode::codeSize(c.mode), v: Form::valid(d, f) == true, e: Form::bytes(w, c, f) == Some(bs)): Form::bytes(w, d, f) == Some(bs) { by ground(v, same_head(d, c, f, mode), same_operands(w, d, c, f, mode), same_opcode(d, c, f), valid_of_bytes(w, c, f, bs, e), e, Form::bytes, Option::bind, Option::all, List::length) }
+    theorem bytes_of_valid(w: ℕ, d, c: Dialect, f: Form, bs: List<Byte>, mode: d.mode.codeSize() = c.mode.codeSize(), v: Form::valid(d, f), e: Form::bytes(w, c, f) = Some(bs)): Form::bytes(w, d, f) = Some(bs) { by ground(v, same_head(d, c, f, mode), same_operands(w, d, c, f, mode), same_opcode(d, c, f), valid_of_bytes(w, c, f, bs, e), e, Form::bytes, Option::bind, Option::all, List::length) }
 
-    theorem lastingNeeds({ d, c: Dialect }, w: Nat, b: Dialect, f: Form, i: Instr, bs: List<Byte>, a: Above(f, d, c), m: Member<_>(f, Portable::lastingForms(i)), v: Form::valid(c, f) == true, mode: Mode::codeSize(d.mode) == Mode::codeSize(b.mode), e: Form::bytes(w, b, f) == Some(bs)): Member<_>(bs, List::filterMap(Form::bytes(w, d), Encoder::forms(i))) {
-        let k = of_filter(|x: Form| List::all(x.operands.needs, Need::lasts), f, Encoder::forms(i), m);
+    theorem lastingNeeds({ d, c: Dialect }, w: ℕ, b: Dialect, f: Form, i: Instr, bs: List<Byte>, a: Above(f, d, c), m: Member<_>(f, Portable::lastingForms(i)), v: Form::valid(c, f), mode: d.mode.codeSize() = b.mode.codeSize(), e: Form::bytes(w, b, f) = Some(bs)): Member<_>(bs, List::filterMap(Form::bytes(w, d), Encoder::forms(i))) {
+        let k := of_filter(λ(x: Form) => x.operands.needs.all(Need::lasts), f, Encoder::forms(i), m);
         in_filterMap(Form::bytes(w, d), bs, f, Encoder::forms(i), k.fst, bytes_of_valid(w, d, b, f, bs, mode, Above::valid(a, k.snd, v), e))
     }
 
@@ -412,8 +412,8 @@ namespace Portable {
         }
     }
 
-    theorem above_variation(d, base: Dialect, x: Dialect::Extends(d, base)): Sigma(|c: Dialect| Pair::<Member<_>(c, Portable::variations(base)), (f: Form) → Above(f, d, c)>) {
-        (vary(base, d.cpu.vendor, d.allSegments), (listed(base, d.cpu.vendor, d.allSegments), |_| Above(more = Dialect::Extends(
+    theorem above_variation(d, base: Dialect, x: Dialect::Extends(d, base)): Sigma(λ(c: Dialect) => Member<_>(c, Portable::variations(base)) × (f: Form) → Above(f, d, c)) {
+        (vary(base, d.cpu.vendor, d.allSegments), (listed(base, d.cpu.vendor, d.allSegments), λ _ => Above(more = Dialect::Extends(
             codeSize = x.codeSize,
             vex = x.vex,
             features = x.features,
@@ -423,21 +423,21 @@ namespace Portable {
     }
 
     theorem encodings_of_portable({ d, base: Dialect }, i: Instr, bs: List<Byte>, x: Dialect::Extends(d, base), m: Member<_>(bs, Portable::portableEncodings(base, i))): Member<_>(bs, Encoder::encodings(d, i)) {
-        let pair = of_flatMap(|w| List::filterMap(Portable::portableBytes(base, i, w), Portable::lastingForms(i)), bs, [0, 1, 2], m);
+        let pair := of_flatMap(λ w => List::filterMap(Portable::portableBytes(base, i, w), Portable::lastingForms(i)), bs, [0, 1, 2], m);
         {
-            let allows = |f: Form, bytes: List<Byte>, c: Dialect| Form::valid(c, f) || List::contains(List::filterMap(Form::bytes(pair.fst, c), Portable::lastingForms(i)), bytes);
+            let allows := λ(f: Form, bytes: List<Byte>, c: Dialect) => Form::valid(c, f) || List::filterMap(Form::bytes(pair.fst, c), Portable::lastingForms(i)).contains(bytes);
             {
-                let test = |f: Form, bytes: List<Byte>| List::all(Portable::variations(base), allows(f, bytes));
+                let test := λ(f: Form, bytes: List<Byte>) => Portable::variations(base).all(allows(f, bytes));
                 {
-                    let f = of_filterMap(|g| Option::filter(test(g), Form::bytes(pair.fst, base, g)), bs, Portable::lastingForms(i), pair.snd.snd);
+                    let f := of_filterMap(λ g => Option::filter(test(g), Form::bytes(pair.fst, base, g)), bs, Portable::lastingForms(i), pair.snd.snd);
                     {
-                        let e = of_kept(test(f.fst), Form::bytes(pair.fst, base, f.fst), bs, f.snd.snd);
+                        let e := of_kept(test(f.fst), Form::bytes(pair.fst, base, f.fst), bs, f.snd.snd);
                         {
-                            let c = above_variation(d, base, x);
+                            let c := above_variation(d, base, x);
                             {
-                                let k = of_all(allows(f.fst, bs), c.fst, Portable::variations(base), c.snd.fst, e.snd);
-                                in_flatMap(|w| List::filterMap(Form::bytes(w, d), Encoder::forms(i)), bs, pair.snd.fst, Basics::by_cases(Form::valid(c.fst, f.fst), |v| lastingNeeds(pair.fst, base, f.fst, i, bs, c.snd.snd(_), f.snd.fst, v, x.codeSize, e.fst), |v| {
-                                    let g = of_filterMap(Form::bytes(pair.fst, c.fst), bs, Portable::lastingForms(i), of_contains(bs, _, by ground(v, k, Portable::portableEncodings, Portable::portableBytes, Encoder::encodings, Encoder::everyWidth, List::flatMap, List::filterMap, List::flatten, Option::filter, List::all, List::contains, List::any)));
+                                let k := of_all(allows(f.fst, bs), c.fst, Portable::variations(base), c.snd.fst, e.snd);
+                                in_flatMap(λ w => List::filterMap(Form::bytes(w, d), Encoder::forms(i)), bs, pair.snd.fst, Basics::by_cases(Form::valid(c.fst, f.fst), λ v => lastingNeeds(pair.fst, base, f.fst, i, bs, c.snd.snd(_), f.snd.fst, v, x.codeSize, e.fst), λ v => {
+                                    let g := of_filterMap(Form::bytes(pair.fst, c.fst), bs, Portable::lastingForms(i), of_contains(bs, _, by ground(v, k, Portable::portableEncodings, Portable::portableBytes, Encoder::encodings, Encoder::everyWidth, List::flatMap, List::filterMap, List::flatten, Option::filter, List::all, List::contains, List::any)));
                                     lastingNeeds(pair.fst, c.fst, g.fst, i, bs, c.snd.snd(_), g.snd.fst, valid_of_bytes(pair.fst, c.fst, g.fst, bs, g.snd.snd), c.snd.snd(g.fst).more.codeSize, g.snd.snd)
                                 }))
                             }
@@ -451,38 +451,38 @@ namespace Portable {
     fn extends_vary(base: Dialect, v, w: Vendor, s, t: Bool) → Dialect::Extends(vary(base, v, s), vary(base, w, t)) {
         Dialect::Extends(
             codeSize = Refl(),
-            vex = |k| k,
-            features = |_, k| k,
+            vex = λ k => k,
+            features = λ _ k => k,
             avx10 = by ground(CpuModel::has, CpuModel::avx10Version, vary),
-            apx = |k| k
+            apx = λ k => k
         )
     }
 }
 
-fn Lasts(f: Form) → Sort { List::all(f.operands.needs, Need::lasts) == true }
+fn Lasts(f: Form) → Sort { f.operands.needs.all(Need::lasts) }
 
-fn Everywhere(base: Dialect, i: Instr) → Sort { Sigma(|bs: List<Byte>| (v: Vendor, s: Bool) → Sigma(|f: Form| Pair::<Member<_>(f, Encoder::forms(i)), Pair::<Lasts(f), Form::bytes(0, Portable::vary(base, v, s), f) == Some(bs)>>)) }
+fn Everywhere(base: Dialect, i: Instr) → Sort { Sigma(λ(bs: List<Byte>) => (v: Vendor, s: Bool) → Sigma(λ(f: Form) => Member<_>(f, Encoder::forms(i)) × Lasts(f) × (Form::bytes(0, Portable::vary(base, v, s), f) = Some(bs)))) }
 
 namespace Everywhere {
-    theorem portable(base: Dialect, i: Instr, pair2: Everywhere(base, i)): Sigma(|f: Form| Pair::<Member<_>(f, Portable::lastingForms(i)), Option::isSome(Portable::portableBytes(base, i, 0, f)) == true>) {
-        let pair = pair2;
+    theorem portable(base: Dialect, i: Instr, pair2: Everywhere(base, i)): Sigma(λ(f: Form) => Member<_>(f, Portable::lastingForms(i)) × Portable::portableBytes(base, i, 0, f).isSome()) {
+        let pair := pair2;
         {
-            let lasting: (f: Form) → Member<_>(f, Encoder::forms(i)) → Lasts(f) → Member<_>(f, Portable::lastingForms(i)) = |f| Portable::in_filter(|x: Form| List::all(x.operands.needs, Need::lasts));
+            let lasting: (f: Form) → Member<_>(f, Encoder::forms(i)) → Lasts(f) → Member<_>(f, Portable::lastingForms(i)) := λ f => Portable::in_filter(λ(x: Form) => x.operands.needs.all(Need::lasts));
             {
-                let at = |v: Vendor, s: Bool| {
-                    let pair' = pair.snd(v, s);
+                let at := λ(v: Vendor, s: Bool) => {
+                    let pair' := pair.snd(v, s);
                     Portable::in_contains(Portable::in_filterMap(Form::bytes(0, Portable::vary(base, v, s)), pair.fst, pair'.fst, _, lasting(pair'.fst, pair'.snd.fst, pair'.snd.snd.fst), pair'.snd.snd.snd))
                 };
                 {
-                    let pair' = pair.snd(base.cpu.vendor, base.allSegments);
+                    let pair' := pair.snd(base.cpu.vendor, base.allSegments);
                     {
-                        let e: Form::bytes(0, base, pair'.fst) == Some(pair.fst) = pair'.snd.snd.snd;
+                        let e: Form::bytes(0, base, pair'.fst) = Some(pair.fst) := pair'.snd.snd.snd;
                         {
-                            let allows = |c: Dialect| Form::valid(c, pair'.fst) || List::contains(List::filterMap(Form::bytes(0, c), Portable::lastingForms(i)), pair.fst);
+                            let allows := λ(c: Dialect) => Form::valid(c, pair'.fst) || List::filterMap(Form::bytes(0, c), Portable::lastingForms(i)).contains(pair.fst);
                             {
-                                let each: (v: Vendor, s: Bool) → allows(Portable::vary(base, v, s)) == true = |v, s| by ground(at(v, s), Basics::or_true(_), Portable::portableBytes, Option::filter, List::all, List::contains, List::filterMap, List::any, Option::isSome, Portable::vary);
+                                let each: (v: Vendor, s: Bool) → allows(Portable::vary(base, v, s)) := λ v s => by ground(at(v, s), Basics::or_true(_), Portable::portableBytes, Option::filter, List::all, List::contains, List::filterMap, List::any, Option::isSome, Portable::vary);
                                 {
-                                    let all: List::all(Portable::variations(base), allows) == true = by ground(each(intel, false), each(intel, true), each(amd, false), each(amd, true), Portable::portableBytes, Option::filter, List::all, List::contains, List::filterMap, List::any, Option::isSome, Portable::vary, Portable::variations, List::flatMap, List::flatten);
+                                    let all: Portable::variations(base).all(allows) := by ground(each(intel, false), each(intel, true), each(amd, false), each(amd, true), Portable::portableBytes, Option::filter, List::all, List::contains, List::filterMap, List::any, Option::isSome, Portable::vary, Portable::variations, List::flatMap, List::flatten);
                                     (pair'.fst, (lasting(pair'.fst, pair'.snd.fst, pair'.snd.snd.fst), by ground(e, all, Portable::portableBytes, Option::filter, List::all, List::contains, List::filterMap, List::any, Option::isSome, Portable::vary)))
                                 }
                             }
@@ -495,34 +495,34 @@ namespace Everywhere {
 }
 
 namespace Portable {
-    theorem needs_of_valid(c: Dialect, f: Form, v: Form::valid(c, f) == true): List::all(f.operands.needs, Form::grants(c, f)) == true { by ground(Form::valid, List::all, Option::all) }
+    theorem needs_of_valid(c: Dialect, f: Form, v: Form::valid(c, f)): f.operands.needs.all(Form::grants(c, f)) { by ground(Form::valid, List::all, Option::all) }
 }
 
 namespace Only {
     // By hand.
-    theorem steady({ E: Slots }, f: Form, l: Only(E, f.operands), c: Dialect, v: Form::valid(c, f) == true): List::all(f.operands.needs, Need::steady(E)) == true {
-        let g = Portable::needs_of_valid(c, f, v);
-        let n = Reads::granted(c, f, f.operands.needs, |x, m| Portable::of_all(Form::grants(c, f), x, _, m, g));
-        let k: Slots::marked(E, f.operands) == true = Path::carry(|b: Bool| (b || Slots::marked(E, f.operands)) == true, n, l.marked);
+    theorem steady({ E: Slots }, f: Form, l: Only(E, f.operands), c: Dialect, v: Form::valid(c, f)): f.operands.needs.all(Need::steady(E)) {
+        let g := Portable::needs_of_valid(c, f, v);
+        let n := Reads::granted(c, f, f.operands.needs, λ x m => Portable::of_all(Form::grants(c, f), x, _, m, g));
+        let k: E.marked(f.operands) := Path::carry(λ(b: Bool) => (b || E.marked(f.operands)) = true, n, l.marked);
         by ground(k, Slots::marked)
     }
 
-    theorem lasts({ E: Slots }, f: Form, l: Only(E, f.operands), c: Dialect, v: Form::valid(c, f) == true, k: (! List::contains(E, Slots::Slot::fails)) == true): Lasts(f) {
-        Portable::all_more(Need::steady(E), Need::lasts, f.operands.needs, |case| match case {
+    theorem lasts({ E: Slots }, f: Form, l: Only(E, f.operands), c: Dialect, v: Form::valid(c, f), k: (! E.contains(Slots::Slot::fails)) = true): Lasts(f) {
+        Portable::all_more(Need::steady(E), Need::lasts, f.operands.needs, λ case => match case {
             fails(_) => by ground(Need::steady, Need::lasts, List::contains, List::any, List::all),
-            _ => |_| Refl()
+            _ => λ _ => Refl()
         }, steady(f, l, c, v))
     }
 }
 
 namespace Portable {
     // Intel with few segments allows the least.
-    theorem spread({ E: Slots }, f: Form, l: Only(E, f.operands), base: Dialect, bs: List<Byte>, k: ((! List::contains(E, Slots::Slot::fails)) && (! List::contains(E, Slots::Slot::noTrack))) == true, n: anyVendor(f) == true, e: Form::bytes(0, vary(base, Vendor::intel, false), f) == Some(bs), v: Vendor, s: Bool): Pair::<Lasts(f), Form::bytes(0, vary(base, v, s), f) == Some(bs)> {
-        let valid = valid_of_bytes(0, _, f, bs, e);
+    theorem spread({ E: Slots }, f: Form, l: Only(E, f.operands), base: Dialect, bs: List<Byte>, k: ((! E.contains(Slots::Slot::fails)) && (! E.contains(Slots::Slot::noTrack))) = true, n: anyVendor(f), e: Form::bytes(0, vary(base, Vendor::intel, false), f) = Some(bs), v: Vendor, s: Bool): Lasts(f) × (Form::bytes(0, vary(base, v, s), f) = Some(bs)) {
+        let valid := valid_of_bytes(0, _, f, bs, e);
         {
-            let lasts = Only::lasts(f, l, _, valid, Basics::and_left(_, _, k));
+            let lasts := Only::lasts(f, l, _, valid, Basics::and_left(_, _, k));
             {
-                let a: Above(f, vary(base, v, s), vary(base, Vendor::intel, false)) = Above(more = extends_vary(base, v, Vendor::intel, s, false), vendor = Sum::inr((Refl(), (n, (E, Only::steady(f, l, _, valid))))), segments = Sum::inr((Refl(), by ground(Only::out(l, Slots::Slot::noTrack, by ground(Slots::fields, Slots::keep, Operands::blank, List::contains, List::any, anyVendor, vary, List::all)), Slots::fields, Slots::keep, Operands::blank, List::contains, List::any, anyVendor, vary, List::all))));
+                let a: Above(f, vary(base, v, s), vary(base, Vendor::intel, false)) := Above(more = extends_vary(base, v, Vendor::intel, s, false), vendor = Sum::inr((Refl(), (n, (E, Only::steady(f, l, _, valid))))), segments = Sum::inr((Refl(), by ground(Only::out(l, Slots::Slot::noTrack, by ground(Slots::fields, Slots::keep, Operands::blank, List::contains, List::any, anyVendor, vary, List::all)), Slots::fields, Slots::keep, Operands::blank, List::contains, List::any, anyVendor, vary, List::all))));
                 (lasts, bytes_of_valid(0, vary(base, v, s), _, f, bs, Refl(), Above::valid(a, lasts, valid), e))
             }
         }
@@ -530,15 +530,15 @@ namespace Portable {
 }
 
 namespace Everywhere {
-    theorem of({ E: Slots }, f: Form, l: Only(E, f.operands), base: Dialect, i: Instr, bs: List<Byte>, m: Member<_>(f, Encoder::forms(i)), k: ((! List::contains(E, Slots::Slot::fails)) && (! List::contains(E, Slots::Slot::noTrack))) == true, n: Portable::anyVendor(f) == true, e: Form::bytes(0, Portable::vary(base, Vendor::intel, false), f) == Some(bs)): Everywhere(base, i) {
-        (bs, |v, s| {
-            let x = Portable::spread(f, l, base, bs, k, n, e, v, s);
+    theorem of({ E: Slots }, f: Form, l: Only(E, f.operands), base: Dialect, i: Instr, bs: List<Byte>, m: Member<_>(f, Encoder::forms(i)), k: ((! E.contains(Slots::Slot::fails)) && (! E.contains(Slots::Slot::noTrack))) = true, n: Portable::anyVendor(f), e: Form::bytes(0, Portable::vary(base, Vendor::intel, false), f) = Some(bs)): Everywhere(base, i) {
+        (bs, λ v s => {
+            let x := Portable::spread(f, l, base, bs, k, n, e, v, s);
             (f, (m, (x.fst, x.snd)))
         })
     }
 }
 
-fn Written(d: Dialect, i: Instr) → Sort { Sigma(|f: Form| Pair::<Member<_>(f, Encoder::forms(i)), Sigma(|bs: List<Byte>| Form::bytes(0, d, f) == Some(bs))>) }
+fn Written(d: Dialect, i: Instr) → Sort { Sigma(λ(f: Form) => Member<_>(f, Encoder::forms(i)) × Sigma(λ(bs: List<Byte>) => Form::bytes(0, d, f) = Some(bs))) }
 
 // Each extension has a form.
 fn Somewhere(base: Dialect, i: Instr) → Sort { (d: Dialect) → Dialect::Extends(d, base) → Written(d, i) }
@@ -548,14 +548,14 @@ namespace Portable {
 }
 
 namespace Somewhere {
-    theorem single(base: Dialect, i: Instr, g: Form, h: Somewhere(base, i), one: Encoder::forms(i) == [g], slots: (f: Form) → Member<_>(f, Encoder::forms(i)) → Sigma(|E: Slots| Pair::<Only(E, f.operands), (! List::contains(E, Slots::Slot::fails)) == true>)): Everywhere(base, i) {
-        let is = |x: Form, m: Member<_>(x, Encoder::forms(i))| Portable::last(|_| false, x, g, Nil, by ground(one, m, List::contains, Portable::vary, List::all, List::any), Refl(), Refl());
+    theorem single(base: Dialect, i: Instr, g: Form, h: Somewhere(base, i), one: Encoder::forms(i) = [g], slots: (f: Form) → Member<_>(f, Encoder::forms(i)) → Sigma(λ(E: Slots) => Only(E, f.operands) × ((! E.contains(Slots::Slot::fails)) = true))): Everywhere(base, i) {
+        let is := λ(x: Form, m: Member<_>(x, Encoder::forms(i))) => Portable::last(λ _ => false, x, g, [], by ground(one, m, List::contains, Portable::vary, List::all, List::any), Refl(), Refl());
         {
-            let pair = Portable::varied(base, i, h, Vendor::intel, false);
+            let pair := Portable::varied(base, i, h, Vendor::intel, false);
             {
-                let pair' = slots(pair.fst, pair.snd.fst);
-                (pair.snd.snd.fst, |v, s| {
-                    let pair'' = Portable::varied(base, i, h, v, s);
+                let pair' := slots(pair.fst, pair.snd.fst);
+                (pair.snd.snd.fst, λ v s => {
+                    let pair'' := Portable::varied(base, i, h, v, s);
                     (pair.fst, (pair.snd.fst, (Only::lasts(pair.fst, pair'.snd.fst, _, Portable::valid_of_bytes(0, _, pair.fst, pair.snd.snd.fst, pair.snd.snd.snd), pair'.snd.snd), Portable::bytes_of_valid(0, Portable::vary(base, v, s), _, pair.fst, pair.snd.snd.fst, Refl(), by ground(is(pair.fst, pair.snd.fst), -is(pair''.fst, pair''.snd.fst), List::contains, Portable::vary, List::all, List::any, then = Portable::valid_of_bytes(0, _, pair''.fst, pair''.snd.snd.fst, pair''.snd.snd.snd)), pair.snd.snd.snd))))
                 })
             }
@@ -564,37 +564,37 @@ namespace Somewhere {
 
     // By hand.
     // `base` as an Intel processor that has `g` too.
-    fn fuller(base: Dialect, g: Feature) → Dialect { base with { cpu = base.cpu with { vendor = Vendor::intel, features = |x| beq(x, g) || CpuModel::has(base.cpu, x) }, allSegments = false } }
+    fn fuller(base: Dialect, g: Feature) → Dialect { base with { cpu = base.cpu with { vendor = Vendor::intel, features = λ x => beq(x, g) || base.cpu.has(x) }, allSegments = false } }
 
-    theorem fuller_has(a, b: Bool, k: b == true): (a || b) == true {
+    theorem fuller_has(a, b: Bool, k: b = true): (a || b) = true {
         match a {
             true => Refl(),
             false => k
         }
     }
 
-    theorem fuller_extends(base: Dialect, g: Feature, same: CpuModel::avx10Version(base.cpu) == CpuModel::avx10Version(fuller(base, g).cpu)): Dialect::Extends(fuller(base, g), base) {
-        let least: Le(CpuModel::avx10Version(base.cpu), CpuModel::avx10Version(fuller(base, g).cpu)) = Path::carry(|n: Nat| Le(CpuModel::avx10Version(base.cpu), n), same, by ground());
-        Dialect::Extends(codeSize = Refl(), vex = |k| k, features = |f, k| fuller_has(beq(f, g), CpuModel::has(base.cpu, f), k), avx10 = least, apx = |k| k)
+    theorem fuller_extends(base: Dialect, g: Feature, same: base.cpu.avx10Version() = fuller(base, g).cpu.avx10Version()): Dialect::Extends(fuller(base, g), base) {
+        let least: Le(base.cpu.avx10Version(), fuller(base, g).cpu.avx10Version()) := Path::carry(λ(n: ℕ) => Le(base.cpu.avx10Version(), n), same, by ground());
+        Dialect::Extends(codeSize = Refl(), vex = λ k => k, features = λ f k => fuller_has(beq(f, g), base.cpu.has(f), k), avx10 = least, apx = λ k => k)
     }
 
     // A form that `d` has is one whose needs it grants.
-    theorem fuller_grants(d: Dialect, { f, g: Form }, s: f == g, { bs: List<Byte> }, e: Form::bytes(0, d, f) == Some(bs)): List::all(g.operands.needs, Form::grants(d, g)) == true {
-        Path::carry(|x: Form| List::all(x.operands.needs, Form::grants(d, x)) == true, s, Portable::needs_of_valid(d, f, Portable::valid_of_bytes(0, d, f, bs, e)))
+    theorem fuller_grants(d: Dialect, { f, g: Form }, s: f = g, { bs: List<Byte> }, e: Form::bytes(0, d, f) = Some(bs)): g.operands.needs.all(Form::grants(d, g)) {
+        Path::carry(λ(x: Form) => x.operands.needs.all(Form::grants(d, x)), s, Portable::needs_of_valid(d, f, Portable::valid_of_bytes(0, d, f, bs, e)))
     }
 
     theorem skinit(base: Dialect, h: Somewhere(base, Instr::svm(SvmOp::skinit))): Everywhere(base, Instr::svm(SvmOp::skinit)) {
-        let d = fuller(base, Feature::svmLock);
-        let x = h(d, fuller_extends(base, Feature::svmLock, Refl()));
+        let d := fuller(base, Feature::svmLock);
+        let x := h(d, fuller_extends(base, Feature::svmLock, Refl()));
         match Portable::of_cons(x.fst, _, _, x.snd.fst) {
             inl(s) => {
-                let l = Path::carry(|g: Form| Only(Nil, g.operands), Path::back(s), Only::blank);
-                let n = Path::carry(|g: Form| Portable::anyVendor(g) == true, Path::back(s), Refl());
-                let same = Path::carry(|g: Form| Form::bytes(0, Portable::vary(base, Vendor::intel, false), g) == Form::bytes(0, d, g), Path::back(s), Refl());
-                Everywhere::of(E = Nil, x.fst, l, base, _, x.snd.snd.fst, x.snd.fst, Refl(), n, Path::then(same, x.snd.snd.snd))
+                let l := Path::carry(λ(g: Form) => Only([], g.operands), Path::back(s), Only::blank);
+                let n := Path::carry(λ(g: Form) => Portable::anyVendor(g), Path::back(s), Refl());
+                let same := Path::carry(λ(g: Form) => Form::bytes(0, Portable::vary(base, Vendor::intel, false), g) = Form::bytes(0, d, g), Path::back(s), Refl());
+                Everywhere::of(E = [], x.fst, l, base, _, x.snd.snd.fst, x.snd.fst, Refl(), n, Path::then(same, x.snd.snd.snd))
             },
             inr(k) => {
-                let s = Portable::last(|_| false, x.fst, _, Nil, k, Refl(), Refl());
+                let s := Portable::last(λ _ => false, x.fst, _, [], k, Refl(), Refl());
                 false_elim(Ground::differ(fuller_grants(d, s, x.snd.snd.snd)))
             }
         }
@@ -602,12 +602,12 @@ namespace Somewhere {
 
     // By hand.
     theorem tdcall(base: Dialect, h: Somewhere(base, Instr::confidential(Confidential::tdcall))): Everywhere(base, Instr::confidential(Confidential::tdcall)) {
-        let d = fuller(base, Feature::hypervisor);
-        let x = h(d, fuller_extends(base, Feature::hypervisor, Refl()));
+        let d := fuller(base, Feature::hypervisor);
+        let x := h(d, fuller_extends(base, Feature::hypervisor, Refl()));
         match Portable::of_cons(x.fst, _, _, x.snd.fst) {
             inl(s) => false_elim(Ground::differ(fuller_grants(d, s, x.snd.snd.snd))),
             inr(k) => {
-                let s = Portable::last(|_| false, x.fst, _, Nil, k, Refl(), Refl());
+                let s := Portable::last(λ _ => false, x.fst, _, [], k, Refl(), Refl());
                 false_elim(Ground::differ(fuller_grants(d, s, x.snd.snd.snd)))
             }
         }
@@ -617,40 +617,40 @@ namespace Somewhere {
 namespace Portable {
     fn wordForm(cs: List<When>, o: Operands) → Form { Form(opcode = 0x63, variant = Variant(encoding = Encoding::legacy, conditions = cs ++ [When::only64, When::w(WBit::w0), When::memory], tuple = TupleType::unscaled), operands = o) }
 
-    theorem same_word(base: Dialect, s: Bool, o: Operands): Pair::<Form::bytes(0, vary(base, Vendor::intel, s), wordForm([When::intel], o)) == Form::bytes(0, vary(base, Vendor::intel, s), wordForm(Nil, o)), Form::bytes(0, vary(base, Vendor::amd, s), wordForm([When::amd], o)) == Form::bytes(0, vary(base, Vendor::amd, s), wordForm(Nil, o))> { (Refl(), Refl()) }
+    theorem same_word(base: Dialect, s: Bool, o: Operands): (Form::bytes(0, vary(base, Vendor::intel, s), wordForm([When::intel], o)) = Form::bytes(0, vary(base, Vendor::intel, s), wordForm([], o))) × (Form::bytes(0, vary(base, Vendor::amd, s), wordForm([When::amd], o)) = Form::bytes(0, vary(base, Vendor::amd, s), wordForm([], o))) { (Refl(), Refl()) }
 }
 
 namespace Everywhere {
     // The two vendors' forms of MOVSXD have the same bytes.
-    theorem twins({ E: Slots }, base: Dialect, i: Instr, bs: List<Byte>, o: Operands, m: Member<_>(Portable::wordForm([When::intel], o), Encoder::forms(i)), n: Member<_>(Portable::wordForm([When::amd], o), Encoder::forms(i)), l: Only(E, o), k: ((! List::contains(E, Slots::Slot::fails)) && (! List::contains(E, Slots::Slot::noTrack))) == true, e: Form::bytes(0, Portable::vary(base, Vendor::intel, false), Portable::wordForm([When::intel], o)) == Some(bs)): Everywhere(base, i) {
-        let all = Portable::spread(Portable::wordForm(Nil, o), l, base, bs, k, Refl(), by ground(Portable::same_word(base, false, o).fst, e, Portable::wordForm, List::contains, Portable::vary, List::all, List::any, TupleType::unscaled));
-        (bs, |case| match case {
-            intel => |s| (_, (m, (all(intel, s).fst, by ground(Portable::same_word(base, s, o).fst, all(intel, s).snd, Portable::wordForm, List::contains, Portable::vary, List::all, List::any, TupleType::unscaled)))),
-            amd => |s| (_, (n, (all(amd, s).fst, by ground(Portable::same_word(base, s, o).snd, all(amd, s).snd, Portable::wordForm, List::contains, Portable::vary, List::all, List::any, TupleType::unscaled))))
+    theorem twins({ E: Slots }, base: Dialect, i: Instr, bs: List<Byte>, o: Operands, m: Member<_>(Portable::wordForm([When::intel], o), Encoder::forms(i)), n: Member<_>(Portable::wordForm([When::amd], o), Encoder::forms(i)), l: Only(E, o), k: ((! E.contains(Slots::Slot::fails)) && (! E.contains(Slots::Slot::noTrack))) = true, e: Form::bytes(0, Portable::vary(base, Vendor::intel, false), Portable::wordForm([When::intel], o)) = Some(bs)): Everywhere(base, i) {
+        let all := Portable::spread(Portable::wordForm([], o), l, base, bs, k, Refl(), by ground(Portable::same_word(base, false, o).fst, e, Portable::wordForm, List::contains, Portable::vary, List::all, List::any, TupleType::unscaled));
+        (bs, λ case => match case {
+            intel => λ s => (_, (m, (all(intel, s).fst, by ground(Portable::same_word(base, s, o).fst, all(intel, s).snd, Portable::wordForm, List::contains, Portable::vary, List::all, List::any, TupleType::unscaled)))),
+            amd => λ s => (_, (n, (all(amd, s).fst, by ground(Portable::same_word(base, s, o).snd, all(amd, s).snd, Portable::wordForm, List::contains, Portable::vary, List::all, List::any, TupleType::unscaled))))
         })
     }
 }
 
 namespace Portable {
-    theorem neutral_onlyIf(b: Bool, fs: List<Form>, e: List::all(fs, anyVendor) == true): List::all(Form::onlyIf(b, fs), anyVendor) == true {
+    theorem neutral_onlyIf(b: Bool, fs: List<Form>, e: fs.all(anyVendor)): Form::onlyIf(b, fs).all(anyVendor) {
         match b {
             false => Refl(),
             true => e
         }
     }
 
-    theorem neutral_extendRax(sz: Size16Up, dst: Gpr, half: Size, src: RegMem(half)): List::all(Move::extendRax(sz, dst, half, src), anyVendor) == true {
+    theorem neutral_extendRax(sz: Size16Up, dst: Gpr, half: Size, src: RegMem(half)): Move::extendRax(sz, dst, half, src).all(anyVendor) {
         match src {
             reg(low(half', _)) => neutral_onlyIf(_, _, Refl()),
             _ => Refl()
         }
     }
 
-    fn movsx(sz: Size16Up, dst: Gpr, half: Size32Down, src: RegMem(Size32Down::size(half))) → Instr { Instr::move(x86::Syntax::General::Move::extend(Sign::signed, sz, dst, half, src)) }
+    fn movsx(sz: Size16Up, dst: Gpr, half: Size32Down, src: RegMem(half.size())) → Instr { Instr::move(x86::Syntax::General::Move::extend(Sign::signed, sz, dst, half, src)) }
 }
 
 // With 16 bits on both sides, what AMD allows Intel allows.
-fn Narrow(base: Dialect, dst: Gpr, src: RegMem(Size32Down::size(Size32Down::b16))) → Sort { Sigma(|a: Form| Sigma(|b: Form| Sigma(|o: Operands| Pair::<Encoder::forms(Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src)) == [a, b, Portable::wordForm([When::intel], o)], Pair::<Portable::anyVendor(a) == true, Pair::<Portable::anyVendor(b) == true, Pair::<Form::bytes(0, Portable::vary(base, Vendor::intel, false), a) == Form::bytes(0, Portable::vary(base, Vendor::amd, false), a), Form::bytes(0, Portable::vary(base, Vendor::intel, false), b) == Form::bytes(0, Portable::vary(base, Vendor::amd, false), b)>>>>))) }
+fn Narrow(base: Dialect, dst: Gpr, src: RegMem(Size32Down::b16.size())) → Sort { Sigma(λ(a: Form) => Sigma(λ(b: Form) => Sigma(λ(o: Operands) => (Encoder::forms(Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src)) = [a, b, Portable::wordForm([When::intel], o)]) × Portable::anyVendor(a) × Portable::anyVendor(b) × (Form::bytes(0, Portable::vary(base, Vendor::intel, false), a) = Form::bytes(0, Portable::vary(base, Vendor::amd, false), a)) × (Form::bytes(0, Portable::vary(base, Vendor::intel, false), b) = Form::bytes(0, Portable::vary(base, Vendor::amd, false), b))))) }
 
 namespace Portable {
     theorem narrow_sized(base: Dialect, dst: Gpr, a: Address, s: Size16Up): Narrow(base, dst, RegMem::mem(a with { addressSize = s })) {
@@ -660,7 +660,7 @@ namespace Portable {
         }
     }
 
-    theorem narrow(base: Dialect, dst: Gpr, src: RegMem(Size32Down::size(Size32Down::b16))): Narrow(base, dst, src) {
+    theorem narrow(base: Dialect, dst: Gpr, src: RegMem(Size32Down::b16.size())): Narrow(base, dst, src) {
         match src {
             reg(low(_, _)) => (_, (_, (_, (Refl(), (Refl(), (Refl(), (Refl(), Refl()))))))),
             mem(a) => narrow_sized(base, dst, a, a.addressSize)
@@ -669,20 +669,20 @@ namespace Portable {
 }
 
 namespace Somewhere {
-    theorem narrow_invalid(base: Dialect, o: Operands): Form::valid(Portable::vary(base, Vendor::amd, false), Portable::wordForm([When::intel], o)) == true → false == true { by ground(Sound::portable, List::contains, List::all, List::any, Form::valid, Form::meets, CpuModel::hasQuirk, Quirk::vendor, Option::all) }
+    theorem narrow_invalid(base: Dialect, o: Operands): Form::valid(Portable::vary(base, Vendor::amd, false), Portable::wordForm([When::intel], o)) → false = true { by ground(Sound::portable, List::contains, List::all, List::any, Form::valid, Form::meets, CpuModel::hasQuirk, Quirk::vendor, Option::all) }
 
-    theorem narrow(base: Dialect, dst: Gpr, src: RegMem(Size32Down::size(Size32Down::b16)), good: Good(Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src), Encoder::forms(Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src))), h: Somewhere(base, Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src))): Everywhere(base, Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src)) {
-        let pair = Portable::varied(base, _, h, Vendor::amd, false);
+    theorem narrow(base: Dialect, dst: Gpr, src: RegMem(Size32Down::b16.size()), good: Good(Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src), Encoder::forms(Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src))), h: Somewhere(base, Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src))): Everywhere(base, Portable::movsx(Size16Up::b16, dst, Size32Down::b16, src)) {
+        let pair := Portable::varied(base, _, h, Vendor::amd, false);
         {
-            let pair' = good.slots(pair.fst, pair.snd.fst);
+            let pair' := good.slots(pair.fst, pair.snd.fst);
             {
-                let pair'' = Portable::narrow(base, dst, src);
-                match Portable::of_cons(pair.fst, pair''.fst, _, Path::carry(|x| Member<_>(pair.fst, x), pair''.snd.snd.snd.fst, pair.snd.fst)) {
+                let pair'' := Portable::narrow(base, dst, src);
+                match Portable::of_cons(pair.fst, pair''.fst, _, Path::carry(λ x => Member<_>(pair.fst, x), pair''.snd.snd.snd.fst, pair.snd.fst)) {
                     inl(s) => Everywhere::of(pair.fst, pair'.snd.fst, base, _, pair.snd.snd.fst, pair.snd.fst, pair'.snd.snd, by ground(s, then = pair''.snd.snd.snd.snd.fst), Path::then(by ground(s, then = pair''.snd.snd.snd.snd.snd.snd.fst), pair.snd.snd.snd)),
                     inr(n) => match Portable::of_cons(pair.fst, pair''.snd.fst, _, n) {
                         inl(s) => Everywhere::of(pair.fst, pair'.snd.fst, base, _, pair.snd.snd.fst, pair.snd.fst, pair'.snd.snd, by ground(s, then = pair''.snd.snd.snd.snd.snd.fst), Path::then(by ground(s, then = pair''.snd.snd.snd.snd.snd.snd.snd), pair.snd.snd.snd)),
                         inr(n) => {
-                            let s = Portable::last(|_| false, pair.fst, _, Nil, n, Refl(), Refl());
+                            let s := Portable::last(λ _ => false, pair.fst, _, [], n, Refl(), Refl());
                             by ground(narrow_invalid(base, pair''.snd.snd.fst, by ground(s, Portable::valid_of_bytes(0, _, pair.fst, pair.snd.snd.fst, pair.snd.snd.snd), Sound::portable, List::contains, List::all, List::any, Size32Down::size, Portable::movsx, Portable::vary, Portable::wordForm, TupleType::unscaled)), Sound::portable, List::contains, List::all, List::any, Size32Down::size, Portable::movsx, Portable::vary, Portable::wordForm, TupleType::unscaled)
                         }
                     }
@@ -693,7 +693,7 @@ namespace Somewhere {
 }
 
 namespace Portable {
-    theorem intel_only(base: Dialect, sz: Size16Up, dst: Gpr, half: Size32Down, src: RegMem(Size32Down::size(half)), good: Good(movsx(sz, dst, half, src), Encoder::forms(movsx(sz, dst, half, src))), h: Somewhere(base, movsx(sz, dst, half, src)), f: Form, m: Member<_>(f, x86::Encode::Map::Move::Move::extend(sz, [x86::Encode::Field::Field::regGpr(dst), x86::Encode::Field::Field::rm(src)], Sign::signed, half)), n: anyVendor(f) == false, twin: (o: Operands) → f == wordForm([When::intel], o) → Member<_>(wordForm([When::amd], o), x86::Encode::Map::Move::Move::extend(sz, [x86::Encode::Field::Field::regGpr(dst), x86::Encode::Field::Field::rm(src)], Sign::signed, half)) → Everywhere(base, movsx(sz, dst, half, src))): Everywhere(base, movsx(sz, dst, half, src)) {
+    theorem intel_only(base: Dialect, sz: Size16Up, dst: Gpr, half: Size32Down, src: RegMem(half.size()), good: Good(movsx(sz, dst, half, src), Encoder::forms(movsx(sz, dst, half, src))), h: Somewhere(base, movsx(sz, dst, half, src)), f: Form, m: Member<_>(f, x86::Encode::Map::Move::Move::extend(sz, [x86::Encode::Field::Field::regGpr(dst), x86::Encode::Field::Field::rm(src)], Sign::signed, half)), n: anyVendor(f) = false, twin: (o: Operands) → f = wordForm([When::intel], o) → Member<_>(wordForm([When::amd], o), x86::Encode::Map::Move::Move::extend(sz, [x86::Encode::Field::Field::regGpr(dst), x86::Encode::Field::Field::rm(src)], Sign::signed, half)) → Everywhere(base, movsx(sz, dst, half, src))): Everywhere(base, movsx(sz, dst, half, src)) {
         match (sz, half) {
             (b16, b16) => Somewhere::narrow(base, dst, src, good, h),
             (b32, b32) => twin(_, last(anyVendor, f, _, [_, _], m, Refl(), n), Member::head(_)),
@@ -705,31 +705,31 @@ namespace Portable {
 
 namespace Somewhere {
     // By hand.
-    theorem extend(base: Dialect, sz: Size16Up, dst: Gpr, half: Size32Down, src: RegMem(Size32Down::size(half)), good: Good(Portable::movsx(sz, dst, half, src), Encoder::forms(Portable::movsx(sz, dst, half, src))), h: Somewhere(base, Portable::movsx(sz, dst, half, src))): Everywhere(base, Portable::movsx(sz, dst, half, src)) {
-        let i = Portable::movsx(sz, dst, half, src);
-        let x = Portable::varied(base, i, h, Vendor::intel, false);
-        let y = good.slots(x.fst, x.snd.fst);
-        Basics::by_cases(Portable::anyVendor(x.fst), |n| Everywhere::of(x.fst, y.snd.fst, base, i, x.snd.snd.fst, x.snd.fst, y.snd.snd, n, x.snd.snd.snd), |n| match Portable::of_append(Move::extendRax(sz, dst, _, src), _, x.snd.fst) {
+    theorem extend(base: Dialect, sz: Size16Up, dst: Gpr, half: Size32Down, src: RegMem(half.size()), good: Good(Portable::movsx(sz, dst, half, src), Encoder::forms(Portable::movsx(sz, dst, half, src))), h: Somewhere(base, Portable::movsx(sz, dst, half, src))): Everywhere(base, Portable::movsx(sz, dst, half, src)) {
+        let i := Portable::movsx(sz, dst, half, src);
+        let x := Portable::varied(base, i, h, Vendor::intel, false);
+        let y := good.slots(x.fst, x.snd.fst);
+        Basics::by_cases(Portable::anyVendor(x.fst), λ n => Everywhere::of(x.fst, y.snd.fst, base, i, x.snd.snd.fst, x.snd.fst, y.snd.snd, n, x.snd.snd.snd), λ n => match Portable::of_append(Move::extendRax(sz, dst, _, src), _, x.snd.fst) {
             inl(u) => false_elim(Ground::differ(Path::then(Path::back(n), Portable::of_all(Portable::anyVendor, x.fst, _, u, Portable::neutral_extendRax(sz, dst, _, src))))),
-            inr(u) => Portable::intel_only(base, sz, dst, half, src, good, h, x.fst, u, n, |o, s, t| {
-                let m = Path::carry(|g: Form| Member<_>(g, Encoder::forms(i)), s, x.snd.fst);
-                let l = Path::carry(|g: Form| Only(y.fst, g.operands), s, y.snd.fst);
-                let e = Path::carry(|g: Form| Form::bytes(0, Portable::vary(base, Vendor::intel, false), g) == Some(x.snd.snd.fst), s, x.snd.snd.snd);
+            inr(u) => Portable::intel_only(base, sz, dst, half, src, good, h, x.fst, u, n, λ o s t => {
+                let m := Path::carry(λ(g: Form) => Member<_>(g, Encoder::forms(i)), s, x.snd.fst);
+                let l := Path::carry(λ(g: Form) => Only(y.fst, g.operands), s, y.snd.fst);
+                let e := Path::carry(λ(g: Form) => Form::bytes(0, Portable::vary(base, Vendor::intel, false), g) = Some(x.snd.snd.fst), s, x.snd.snd.snd);
                 Everywhere::twins(base, i, x.snd.snd.fst, o, m, Portable::in_right(_, t), l, y.snd.snd, e)
             })
         })
     }
 
     theorem usual(base: Dialect, i: Instr, h: Somewhere(base, i), slots: (f: Form) → Member<_>(f, Encoder::forms(i)) → Slotted(Instr::move(Move::nop), f)): Everywhere(base, i) {
-        let pair = Portable::varied(base, i, h, Vendor::intel, false);
+        let pair := Portable::varied(base, i, h, Vendor::intel, false);
         {
-            let pair' = slots(pair.fst, pair.snd.fst);
+            let pair' := slots(pair.fst, pair.snd.fst);
             Everywhere::of(pair.fst, pair'.snd.fst, base, i, pair.snd.snd.fst, pair.snd.fst, Basics::and_left(_, _, pair'.snd.snd), Basics::and_right(_, _, pair'.snd.snd), pair.snd.snd.snd)
         }
     }
 
     theorem everywhere(base: Dialect, i: Instr, good: Good(i, Encoder::forms(i)), h: Somewhere(base, i)): Everywhere(base, i) {
-        match i generalizing (good, h) {
+        match i {
             svm(skinit) => skinit(base, h),
             confidential(tdcall) => tdcall(base, h),
             branch(jmpIndirect(t, s, x)) => single(base, Instr::branch(Branch::jmpIndirect(t, s, x)), _, h, Refl(), good.slots),
@@ -739,5 +739,5 @@ namespace Somewhere {
         }
     }
 
-    theorem portable(base: Dialect, i: Instr, good: Good(i, Encoder::forms(i)), h: Somewhere(base, i)): Sigma(|f: Form| Pair::<Member<_>(f, Portable::lastingForms(i)), Option::isSome(Portable::portableBytes(base, i, 0, f)) == true>) { Everywhere::portable(base, i, everywhere(base, i, good, h)) }
+    theorem portable(base: Dialect, i: Instr, good: Good(i, Encoder::forms(i)), h: Somewhere(base, i)): Sigma(λ(f: Form) => Member<_>(f, Portable::lastingForms(i)) × Portable::portableBytes(base, i, 0, f).isSome()) { Everywhere::portable(base, i, everywhere(base, i, good, h)) }
 }

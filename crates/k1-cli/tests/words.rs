@@ -20,7 +20,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(x: u8) → u8 { x + 256 }", ":2:24: error: 256 is too large for `u8`: the largest is 255\n"),
     ("fn f(x: u8) → Bool { 300 == x }", ":2:22: error: 300 is too large for `u8`: the largest is 255\n"),
     ("fn f → Option<u8> { Some(256) }", ":2:26: error: 256 is too large for `u8`: the largest is 255\n"),
-    ("fn f(xs: List<u8>, h: 2 < xs.len()) → List<u8> { let mut ys = xs; ys[2] := 700; ys }", ":2:75: error: 700 is too large for `u8`"),
+    ("fn f(xs: List<u8>, h: 2 < xs.len()) → List<u8> { let mut ys = xs; ys[2] := 700; ys }", ":2:76: error: 700 is too large for `u8`"),
     ("fn f(n: Nat, x: BitVec(n)) → BitVec(n) { x + 5 }", "whether 5 fits in `BitVec(n)` depends on the size, which isn't known here"),
     // Nothing is converted without being asked for.
     ("fn f(x: u8, y: u16) → u8 { x + y }", "expected: u8\n   found: u16\n"),

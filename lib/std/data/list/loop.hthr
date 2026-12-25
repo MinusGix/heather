@@ -6,40 +6,40 @@ import self::core;
 import self::list;
 import self::words;
 
-theorem drop_all<A>(xs: List<A>, i: Nat): ¬(i < xs.len()) → xs.drop(i) == Nil<A> {
+theorem drop_all<A>(xs: List<A>, i: ℕ): ¬(i < xs.len()) → xs.drop(i) = Nil<A> {
     match xs generalizing (i) {
-        Nil => λ n => Refl(),
-        Cons(x, rest) with (ih) => match i {
-            Zero => λ n => false_elim(n(le_of_leb(1, Succ(rest.len()), Refl()))),
-            Succ(j) => λ n => ih(j, λ h => n(lift_le(Succ(j), rest.len(), h)))
+        [] => λ n => Refl(),
+        [x, ..rest] with (ih) => match i {
+            0 => λ n => false_elim(n(le_of_leb(1, Succ(rest.len()), Refl()))),
+            j + 1 => λ n => ih(j, λ h => n(lift_le(Succ(j), rest.len(), h)))
         }
     }
 }
 
-theorem drop_here<A>(xs: List<A>, i: Nat): (h: i < xs.len()) → xs.drop(i) == Cons(at(xs, i, h), xs.drop(Succ(i))) {
+theorem drop_here<A>(xs: List<A>, i: ℕ): (h: i < xs.len()) → xs.drop(i) = [at(xs, i, h), ..xs.drop(Succ(i))] {
     match xs generalizing (i) {
-        Nil => λ h => false_elim(below_zero(i, h)),
-        Cons(x, rest) with (ih) => match i {
-            Zero => λ h => J(λ r e => Cons(x, rest) == Cons(x, r), Refl(), drop_zero(rest).symm),
-            Succ(j) => λ h => ih(j, below_tail(j, rest.len(), h))
+        [] => λ h => false_elim(below_zero(i, h)),
+        [x, ..rest] with (ih) => match i {
+            0 => λ h => J(λ r e => [x, ..rest] = [x, ..r], Refl(), drop_zero(rest).symm),
+            j + 1 => λ h => ih(j, below_tail(j, rest.len(), h))
         }
     }
 }
 
-theorem each_step<A, S>(body: A → S → S, xs: List<A>, i: Nat, s: S, h: i < xs.len()): Loop::run(Loop::each(body), (xs.drop(i), s)) == Loop::run(Loop::each(body), (xs.drop(i + 1), body(at(xs, i, h), s))) { Eq::trans(J(λ r e => Loop::run(Loop::each(body), (xs.drop(i), s)) == Loop::run(Loop::each(body), (r, s)), Refl(), drop_here(xs, i, h)), Loop::each_unfold(body, Loop::each(body), Refl(), at(xs, i, h), xs.drop(Succ(i)), s).trans(J(λ k e => Loop::run(Loop::each(body), (xs.drop(Succ(i)), body(at(xs, i, h), s))) == Loop::run(Loop::each(body), (xs.drop(k), body(at(xs, i, h), s))), Refl(), next_number(i).symm))) }
+theorem each_step<A, S>(body: A → S → S, xs: List<A>, i: ℕ, s: S, h: i < xs.len()): Loop::each(body).run((xs.drop(i), s)) = Loop::each(body).run((xs.drop(i + 1), body(at(xs, i, h), s))) { Eq::trans(J(λ r e => Loop::each(body).run((xs.drop(i), s)) = Loop::each(body).run((r, s)), Refl(), drop_here(xs, i, h)), Loop::each_unfold(body, Loop::each(body), Refl(), at(xs, i, h), xs.drop(Succ(i)), s).trans(J(λ k e => Loop::each(body).run((xs.drop(Succ(i)), body(at(xs, i, h), s))) = Loop::each(body).run((xs.drop(k), body(at(xs, i, h), s))), Refl(), next_number(i).symm))) }
 
-theorem each_ends<A, S>(body: A → S → S, xs: List<A>, i: Nat, s: S, n: ¬(i < xs.len())): Loop::run(Loop::each(body), (xs.drop(i), s)) == s { J(λ r e => Loop::run(Loop::each(body), (r, s)) == s, Loop::each_done(body, s), drop_all(xs, i, n).symm) }
+theorem each_ends<A, S>(body: A → S → S, xs: List<A>, i: ℕ, s: S, n: ¬(i < xs.len())): Loop::each(body).run((xs.drop(i), s)) = s { J(λ r e => Loop::each(body).run((r, s)) = s, Loop::each_done(body, s), drop_all(xs, i, n).symm) }
 
-theorem each_from<A, S>(body: A → S → S, xs: List<A>, i: Nat, s: S): Loop::run(Loop::each(body), (xs.drop(i), s)) == Loop::run(Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)), (i, s)) { Loop::repeat_is<Pair<Nat, S>, S>(λ s => sub(xs.len(), s.fst), λ s => s.fst < xs.len(), λ s => Nat::le_decide(), λ s h => (s.fst + 1, body(at(xs, s.fst, h), s.snd)), λ s h => count_less(s.fst, xs.len(), h), λ s => s.snd, λ p => Loop::run(Loop::each(body), (xs.drop(p.fst), p.snd)), λ p => Condition::choose_is(Nat::le_decide(m = Succ(p.fst), n = xs.len()), λ h => Loop::run(Loop::each(body), (xs.drop(p.fst + 1), body(at(xs, p.fst, h), p.snd))), p.snd, _, λ h => each_step(body, xs, p.fst, p.snd, h), λ n => each_ends(body, xs, p.fst, p.snd, n)), (i, s)) }
+theorem each_from<A, S>(body: A → S → S, xs: List<A>, i: ℕ, s: S): Loop::each(body).run((xs.drop(i), s)) = Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)).run((i, s)) { Loop::repeat_is<ℕ × S, S>(λ s => sub(xs.len(), s.fst), λ s => s.fst < xs.len(), λ s => Nat::le_decide, λ s h => (s.fst + 1, body(at(xs, s.fst, h), s.snd)), λ s h => count_less(s.fst, xs.len(), h), λ s => s.snd, λ p => Loop::each(body).run((xs.drop(p.fst), p.snd)), λ p => Condition::choose_is(Nat::le_decide(m = Succ(p.fst), n = xs.len()), λ h => Loop::each(body).run((xs.drop(p.fst + 1), body(at(xs, p.fst, h), p.snd))), p.snd, _, λ h => each_step(body, xs, p.fst, p.snd, h), λ n => each_ends(body, xs, p.fst, p.snd, n)), (i, s)) }
 
-theorem Loop::each_is_count<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::run(Loop::each(body), (xs, s)) == Loop::run(Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)), (0, s)) { J(λ r e => Loop::run(Loop::each(body), (r, s)) == Loop::run(Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)), (0, s)), each_from(body, xs, 0, s), drop_zero(xs)) }
+theorem Loop::each_is_count<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::each(body).run((xs, s)) = Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)).run((0, s)) { J(λ r e => Loop::each(body).run((r, s)) = Loop::count(xs.len(), λ i s h => body(at(xs, i, h), s)).run((0, s)), each_from(body, xs, 0, s), drop_zero(xs)) }
 
 // The same for a loop that `return`, `e?` or `break` can end early.
-theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, i: ℕ, s: S): Loop::run(Loop::each_until(body, result), (xs.drop(i), s)) = Loop::run(Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result), (i, s)) {
+theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, i: ℕ, s: S): Loop::each_until(body, result).run((xs.drop(i), s)) = Loop::run(Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result), (i, s)) {
     let l := Loop::each_until(body, result);
     let next := λ(p: ℕ × S, h: p.fst < xs.len()) => Loop::next_count(xs.len(), p.fst, p.snd, h);
-    Loop::repeat_until_is<ℕ × S, R>(λ s => sub(xs.len(), s.fst), λ s => s.fst < xs.len(), λ s => Nat::le_decide(), λ s h => Leaving::map(body(at(xs, s.fst, h), s.snd), next(s, h)), λ s => result(s.snd),
-        λ p => Loop::run(l, (xs.drop(p.fst), p.snd)),
+    Loop::repeat_until_is<ℕ × S, R>(λ s => sub(xs.len(), s.fst), λ s => s.fst < xs.len(), λ s => Nat::le_decide, λ s h => body(at(xs, s.fst, h), s.snd).map(next(s, h)), λ s => result(s.snd),
+        λ p => l.run((xs.drop(p.fst), p.snd)),
         λ p => Condition::choose_is(Nat::le_decide(m = Succ(p.fst), n = xs.len()), _, _, _,
             λ h => {
                 rw(drop_here(xs, p.fst, h), Leaving::then_map, -next_number(p.fst));
@@ -51,6 +51,6 @@ theorem each_until_from<A, S, R>(body: A → S → Leaving<S, R>, result: S → 
             }), (i, s))
 }
 
-theorem Loop::each_until_is_count<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, s: S): Loop::run(Loop::each_until(body, result), (xs, s)) = Loop::run(Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result), (0, s)) {
-    J(λ rest _ => Loop::run(Loop::each_until(body, result), (rest, s)) = Loop::run(Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result), (0, s)), each_until_from(body, result, xs, 0, s), drop_zero(xs))
+theorem Loop::each_until_is_count<A, S, R>(body: A → S → Leaving<S, R>, result: S → R, xs: List<A>, s: S): Loop::each_until(body, result).run((xs, s)) = Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result).run((0, s)) {
+    J(λ rest _ => Loop::each_until(body, result).run((rest, s)) = Loop::count_until(xs.len(), λ i s h => body(xs[i], s), result).run((0, s)), each_until_from(body, result, xs, 0, s), drop_zero(xs))
 }

@@ -6,26 +6,26 @@ import std::core::bool;
 
 // A borrow into the low end subtracts one without constructing a literal.
 // At bit i the mask ~x & (x - 1) records whether all bits through i are clear.
-fn zero_mask({ n: Nat }, x: BitVec(n), c: Bool) → BitVec(n) { BitVec::band(BitVec::complement(x), BitVec::sub_bits(x, BitVec::zero(n := n), c)) }
+fn zero_mask({ n: ℕ }, x: BitVec(n), c: Bool) → BitVec(n) { x.complement().band(x.sub_bits(BitVec::zero(n := n), c)) }
 
-fn zero_prefix({ n: Nat }, x: BitVec(n), i: Nat) → Bool {
+fn zero_prefix({ n: ℕ }, x: BitVec(n), i: ℕ) → Bool {
     match x generalizing (i) {
         BNil => true,
         BCons(k, b, t) with (ih) => match i {
-            Zero => Bool::not(b),
-            Succ(j) => Bool::and(Bool::not(b), ih(j)),
+            0 => ! b,
+            j + 1 => ! b && ih(j),
         },
     }
 }
 
-theorem zero_mask_head(b, c: Bool): Bool::and(Bool::not(b), BitVec::sum_bit(b, false, c)) == Bool::and(c, Bool::not(b)) {
+theorem zero_mask_head(b, c: Bool): (! b && BitVec::sum_bit(b, false, c)) = (c && ! b) {
     match b {
         true => Bool::and_false_r(c),
         false => Bool::and_true_r(c)
     }
 }
 
-theorem zero_mask_borrow(b, c, q: Bool): Bool::and(BitVec::borrow_next(b, false, c), q) == Bool::and(c, Bool::and(Bool::not(b), q)) {
+theorem zero_mask_borrow(b, c, q: Bool): (BitVec::borrow_next(b, false, c) && q) = (c && (! b && q)) {
     match b {
         false => match c {
             false => Refl(),
@@ -38,46 +38,46 @@ theorem zero_mask_borrow(b, c, q: Bool): Bool::and(BitVec::borrow_next(b, false,
     }
 }
 
-theorem zero_mask_bit(n: Nat, x: BitVec(n), c: Bool, i: Nat): i < n → BitVec::bit_at(zero_mask(x, c), i) == Bool::and(c, zero_prefix(x, i)) {
+theorem zero_mask_bit(n: ℕ, x: BitVec(n), c: Bool, i: ℕ): i < n → zero_mask(x, c).bit_at(i) = (c && zero_prefix(x, i)) {
     match x generalizing (c, i) {
         BNil => λ h => false_elim(nat_succ_not_le_zero(i, h)),
         BCons(k, b, t) with (ih) => match i {
-            Zero => λ h => zero_mask_head(b, c),
-            Succ(j) => λ h => {
-                let d = BitVec::borrow_next(b, false, c);
+            0 => λ h => zero_mask_head(b, c),
+            j + 1 => λ h => {
+                let d := BitVec::borrow_next(b, false, c);
                 ih(d, j, nat_lower_le(Succ(j), k, h)).trans(zero_mask_borrow(b, c, zero_prefix(t, j)))
             },
         },
     }
 }
 
-fn zero_bit_for(k: Nat, y: BitVec(Succ(k))) → BitVec(Succ(k)) { BitVec::shift_right(zero_mask(y, true), k) }
+fn zero_bit_for(k: ℕ, y: BitVec(Succ(k))) → BitVec(Succ(k)) { zero_mask(y, true).shift_right(k) }
 
 fn zero_bit(y: BitVec(64)) → BitVec(64) { zero_bit_for(63, y) }
 
-theorem zero_bit_cases(k: Nat, y: BitVec(Succ(k))): BitVec::bit_at(zero_bit_for(k, y), 0) == zero_prefix(y, k) { BitVec::low_bit_shift_right(Succ(k), zero_mask(y, true), k).trans(zero_mask_bit(Succ(k), y, true, k, le_refl(Succ(k)))) }
+theorem zero_bit_cases(k: ℕ, y: BitVec(Succ(k))): zero_bit_for(k, y).bit_at(0) = zero_prefix(y, k) { BitVec::low_bit_shift_right(Succ(k), zero_mask(y, true), k).trans(zero_mask_bit(Succ(k), y, true, k, le_refl(Succ(k)))) }
 
-theorem zero_prefix_zero(k: Nat): zero_prefix(BitVec::zero(n := Succ(k)), k) == true {
+theorem zero_prefix_zero(k: ℕ): zero_prefix(BitVec::zero(n := Succ(k)), k) {
     match k {
-        Zero => Refl(),
-        Succ(j) with (ih) => ih
+        0 => Refl(),
+        j + 1 with (ih) => ih
     }
 }
 
-theorem zero_bit_at_zero(k: Nat): BitVec::bit_at(zero_bit_for(k, BitVec::zero(n := Succ(k))), 0) == true {
-    let z = BitVec::zero(n := Succ(k));
+theorem zero_bit_at_zero(k: ℕ): zero_bit_for(k, BitVec::zero(n := Succ(k))).bit_at(0) {
+    let z := BitVec::zero(n := Succ(k));
     zero_bit_cases(k, z).trans(zero_prefix_zero(k))
 }
 
 namespace BitVec {
-    theorem zero_of_bor_zero(n: Nat, x, y: BitVec(n)): bor(x, y) == zero(n := n) → x == zero(n := n) {
+    theorem zero_of_bor_zero(n: ℕ, x, y: BitVec(n)): x.bor(y) = zero(n := n) → x = zero(n := n) {
         match x generalizing (y) {
             BNil => λ e => Refl(),
             BCons(k, b, t) with (ih) => λ e => {
-                let z = zero(n := Succ(k));
-                let h = map_eq(|v: BitVec(Succ(k))| head_bit(v), bor(BCons(k, b, t), y), z, e);
-                let p = map_eq(|v: BitVec(Succ(k))| tail_bits(v), bor(BCons(k, b, t), y), z, e);
-                cong_args(BCons(k), Bool::or_false_split(b, head_bit(y), h).left, ih(tail_bits(y), p))
+                let z := zero(n := Succ(k));
+                let h := map_eq(λ(v: BitVec(Succ(k))) => v.head_bit(), BCons(k, b, t).bor(y), z, e);
+                let p := map_eq(λ(v: BitVec(Succ(k))) => v.tail_bits(), BCons(k, b, t).bor(y), z, e);
+                cong_args(BCons(k), Bool::or_false_split(b, y.head_bit(), h).left, ih(y.tail_bits(), p))
             },
         }
     }
@@ -85,58 +85,58 @@ namespace BitVec {
 
 // A divisor ORed with the mask's top bit can never be zero. If it
 // were, both inputs would be zero, contradicting the set bit at zero.
-theorem guarded_nonzero(k: Nat, y: BitVec(Succ(k)), h: BitVec::bor(y, zero_bit_for(k, y)) == BitVec::zero(n := Succ(k))): Empty {
-    let z = BitVec::zero(n := Succ(k));
-    let b = zero_bit_for(k, y);
-    let yz = BitVec::zero_of_bor_zero(Succ(k), y, b, h);
-    let bz = BitVec::zero_of_bor_zero(Succ(k), b, y, BitVec::bor_comm(b, y).trans(h));
-    let v = zero_bit_for(k, z);
-    let p = map_eq(zero_bit_for(k), z, y, yz).trans(bz);
-    impossible_tf(Eq::trans(zero_bit_at_zero(k), map_eq(|x: BitVec(Succ(k))| BitVec::bit_at(x, 0), v, z, p)))
+theorem guarded_nonzero(k: ℕ, y: BitVec(Succ(k)), h: y.bor(zero_bit_for(k, y)) = BitVec::zero(n := Succ(k))): Empty {
+    let z := BitVec::zero(n := Succ(k));
+    let b := zero_bit_for(k, y);
+    let yz := BitVec::zero_of_bor_zero(Succ(k), y, b, h);
+    let bz := BitVec::zero_of_bor_zero(Succ(k), b, y, BitVec::bor_comm(b, y).trans(h));
+    let v := zero_bit_for(k, z);
+    let p := map_eq(zero_bit_for(k), z, y, yz).trans(bz);
+    impossible_tf(Eq::trans(zero_bit_at_zero(k), map_eq(λ(x: BitVec(Succ(k))) => x.bit_at(0), v, z, p)))
 }
 
-theorem zero_width_forced(n: Nat, x: BitVec(n)): n == 0 → x == BitVec::zero(n := n) {
+theorem zero_width_forced(n: ℕ, x: BitVec(n)): n = 0 → x = BitVec::zero(n := n) {
     match x {
         BNil => λ h => Refl(),
         BCons(k, b, t) => λ h => false_elim(succ_ne_zero(k, h)),
     }
 }
 
-theorem zero_prefix_full(n: Nat, x: BitVec(n), i: Nat): Succ(i) == n → zero_prefix(x, i) == true → x == BitVec::zero(n := n) {
+theorem zero_prefix_full(n: ℕ, x: BitVec(n), i: ℕ): Succ(i) = n → zero_prefix(x, i) → x = BitVec::zero(n := n) {
     match x generalizing (i) {
         BNil => λ h p => Refl(),
         BCons(k, b, t) with (ih) => match i {
-            Zero => λ h p => cong_args(BCons(k), Bool::not_true_split(b, p), zero_width_forced(k, t, nflip(succ_inj(0, k, h)))),
-            Succ(j) => λ h p => {
-                let parts = Bool::and_true_split(Bool::not(b), zero_prefix(t, j), p);
+            0 => λ h p => cong_args(BCons(k), Bool::not_true_split(b, p), zero_width_forced(k, t, nflip(succ_inj(0, k, h)))),
+            j + 1 => λ h p => {
+                let parts := Bool::and_true_split(! b, zero_prefix(t, j), p);
                 cong_args(BCons(k), Bool::not_true_split(b, parts.left), ih(j, succ_inj(Succ(j), k, h), parts.right))
             },
         },
     }
 }
 
-theorem zero_mask_above(k, j: Nat): Succ(k) <= k + Succ(j) { by omega }
+theorem zero_mask_above(k, j: ℕ): Succ(k) <= k + Succ(j) { by omega }
 
-theorem zero_mask_high_bits(k: Nat, y: BitVec(Succ(k)), j: Nat): BitVec::bit_at(zero_bit_for(k, y), Succ(j)) == false {
-    let z = zero_mask(y, true);
+theorem zero_mask_high_bits(k: ℕ, y: BitVec(Succ(k)), j: ℕ): zero_bit_for(k, y).bit_at(Succ(j)) = false {
+    let z := zero_mask(y, true);
     BitVec::bit_at_shift_right(Succ(k), z, k, Succ(j)).trans(BitVec::bit_at_ge(Succ(k), z, k + Succ(j), zero_mask_above(k, j)))
 }
 
 // The guard changes only a zero divisor. Nonzero input kills the low
 // bit of the mask and shifting past the word clears every higher bit.
-theorem zero_bit_at_nz(k: Nat, y: BitVec(Succ(k)), nz: ¬(y == BitVec::zero(n := Succ(k))), i: Nat): BitVec::bit_at(zero_bit_for(k, y), i) == false {
+theorem zero_bit_at_nz(k: ℕ, y: BitVec(Succ(k)), nz: ¬(y = BitVec::zero(n := Succ(k))), i: ℕ): zero_bit_for(k, y).bit_at(i) = false {
     match i {
-        Zero => zero_bit_cases(k, y).trans(eq_false_of_not_is_true(zero_prefix(y, k), λ t => nz(zero_prefix_full(Succ(k), y, k, Refl(), eq_true_of_is_true(zero_prefix(y, k), t))))),
-        Succ(j) => zero_mask_high_bits(k, y, j),
+        0 => zero_bit_cases(k, y).trans(eq_false_of_not_is_true(zero_prefix(y, k), λ t => nz(zero_prefix_full(Succ(k), y, k, Refl(), eq_true_of_is_true(zero_prefix(y, k), t))))),
+        j + 1 => zero_mask_high_bits(k, y, j),
     }
 }
 
-theorem zero_bit_of_nz(k: Nat, y: BitVec(Succ(k)), nz: ¬(y == BitVec::zero(n := Succ(k)))): zero_bit_for(k, y) == BitVec::zero(n := Succ(k)) {
-    let z = BitVec::zero(n := Succ(k));
+theorem zero_bit_of_nz(k: ℕ, y: BitVec(Succ(k)), nz: ¬(y = BitVec::zero(n := Succ(k)))): zero_bit_for(k, y) = BitVec::zero(n := Succ(k)) {
+    let z := BitVec::zero(n := Succ(k));
     BitVec::ext_bit_at(Succ(k), zero_bit_for(k, y), z, λ i h => zero_bit_at_nz(k, y, nz, i).trans(BitVec::bit_at_zero(Succ(k), i).symm))
 }
 
-theorem guarded_unchanged(k: Nat, y: BitVec(Succ(k)), nz: ¬(y == BitVec::zero(n := Succ(k)))): BitVec::bor(y, zero_bit_for(k, y)) == y {
-    let z = BitVec::zero(n := Succ(k));
-    map_eq(|v: BitVec(Succ(k))| BitVec::bor(y, v), zero_bit_for(k, y), z, zero_bit_of_nz(k, y, nz)).trans(BitVec::bor_zero_r(Succ(k), y))
+theorem guarded_unchanged(k: ℕ, y: BitVec(Succ(k)), nz: ¬(y = BitVec::zero(n := Succ(k)))): y.bor(zero_bit_for(k, y)) = y {
+    let z := BitVec::zero(n := Succ(k));
+    map_eq(λ(v: BitVec(Succ(k))) => y.bor(v), zero_bit_for(k, y), z, zero_bit_of_nz(k, y, nz)).trans(BitVec::bor_zero_r(Succ(k), y))
 }

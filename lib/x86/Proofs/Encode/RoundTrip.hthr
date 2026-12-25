@@ -91,89 +91,89 @@ namespace RoundTrip {
     theorem allLines: Every(Covers(Encoder::forms), Decoder::lines) { Every::append(Every::append(Every::append(Every::append(Every::append(Every::append(Every::append(Every::append(OneByte::encodes_oneByteLines, X87Escape::encodes_x87EscapeLines), Map0F::encodes_map0FLines), Map0F38::encodes_map0F38Lines), Map0F3A::encodes_map0F3ALines), Map4::encodes_map4Lines), Map5::encodes_map5Lines), Map6::encodes_map6Lines), Map7::encodes_map7Lines) }
 
     // By hand.
-    theorem least_mem(all: List<List<Byte>>, bs: List<Byte>, e: Encoder::leastBytes(all) == Some(bs)): Member<_>(bs, all) {
-        match all generalizing (bs, e) {
-            Nil => by ground(e, Encoder::leastBytes),
-            Cons(x, rest) => {
-                let here: x == bs → Member<_>(bs, Cons(x, rest)) = |s| Path::carry(|z| Member<_>(z, Cons(x, rest)), s, Member::head(_));
+    theorem least_mem(all: List<List<Byte>>, bs: List<Byte>, e: Encoder::leastBytes(all) = Some(bs)): Member<_>(bs, all) {
+        match all {
+            [] => by ground(e, Encoder::leastBytes),
+            [x, ..rest] => {
+                let here: x = bs → Member<_>(bs, [x, ..rest]) := λ s => Path::carry(λ z => Member<_>(z, [x, ..rest]), s, Member::head(_));
                 Basics::by_option(Encoder::leastBytes(rest),
-                    |k| here(by ground(e, k, Encoder::leastBytes, Option::filter, List::length)),
-                    |y, k| Basics::by_cases(blt(List::length(y), List::length(x)),
-                        |b| {
-                            let s: y == bs = by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length);
-                            Member::tail(_, _, Path::carry(|z| Member<_>(z, rest), s, least_mem(rest, y, k)))
+                    λ k => here(by ground(e, k, Encoder::leastBytes, Option::filter, List::length)),
+                    λ y k => Basics::by_cases(blt(y.length(), x.length()),
+                        λ b => {
+                            let s: y = bs := by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length);
+                            Member::tail(_, _, Path::carry(λ z => Member<_>(z, rest), s, least_mem(rest, y, k)))
                         },
-                        |b| here(by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length))))
+                        λ b => here(by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length))))
             }
         }
     }
 
     // By hand.
-    theorem least_some({ bs: List<Byte> }, { all: List<List<Byte>> }, x: Member<_>(bs, all)): Sigma(|x: List<Byte>| Encoder::leastBytes(all) == Some(x)) {
-        match all generalizing (x) {
-            Nil => match Members::parts(x) {},
-            Cons(y, ys) => (_, Refl())
+    theorem least_some({ bs: List<Byte> }, { all: List<List<Byte>> }, x: Member<_>(bs, all)): Sigma(λ(x: List<Byte>) => Encoder::leastBytes(all) = Some(x)) {
+        match all {
+            [] => match Members::parts(x) {},
+            [y, ..ys] => (_, Refl())
         }
     }
 
-    theorem best_mem(write: Nat → Form → Option<List<Byte>>, fs: List<Form>, bs: List<Byte>, e: Encoder::best(write(0), fs) == Some(bs)): Member<_>(bs, Encoder::everyWidth(write, fs)) {
-        let usual = List::filter(|f| ! Form::unusual(f), fs);
-        Portable::in_left(_, Basics::by_option(Encoder::leastBytes(List::filterMap(write(0), usual)), |n| least_mem(_, bs, by ground(n, e, Encoder::best, Encoder::everyWidth, List::flatMap, List::filterMap, List::flatten, Option::or, List::filter)), |x, n| {
-            let pair = Portable::of_filterMap(write(0), bs, usual, least_mem(_, bs, by ground(n, e, Encoder::best, Encoder::everyWidth, List::flatMap, List::filterMap, List::flatten, Option::or, List::filter)));
+    theorem best_mem(write: ℕ → Form → Option<List<Byte>>, fs: List<Form>, bs: List<Byte>, e: Encoder::best(write(0), fs) = Some(bs)): Member<_>(bs, Encoder::everyWidth(write, fs)) {
+        let usual := List::filter(λ f => ! f.unusual(), fs);
+        Portable::in_left(_, Basics::by_option(Encoder::leastBytes(List::filterMap(write(0), usual)), λ n => least_mem(_, bs, by ground(n, e, Encoder::best, Encoder::everyWidth, List::flatMap, List::filterMap, List::flatten, Option::or, List::filter)), λ x n => {
+            let pair := Portable::of_filterMap(write(0), bs, usual, least_mem(_, bs, by ground(n, e, Encoder::best, Encoder::everyWidth, List::flatMap, List::filterMap, List::flatten, Option::or, List::filter)));
             Portable::in_filterMap(write(0), bs, pair.fst, fs, Portable::of_filter(_, pair.fst, fs, pair.snd.fst).fst, pair.snd.snd)
         }))
     }
 
     // By hand.
-    theorem best_some_first(a, b: Option<List<Byte>>, x: List<Byte>, h: b == Some(x)): Sigma(|bs: List<Byte>| Option::or(a, b) == Some(bs)) {
+    theorem best_some_first(a, b: Option<List<Byte>>, x: List<Byte>, h: b = Some(x)): Sigma(λ(bs: List<Byte>) => a.or(b) = Some(bs)) {
         match a {
             Some(y) => (y, Refl()),
             None => (x, h)
         }
     }
 
-    theorem best_some_have<A>(o: Option<A>, k: Option::isSome(o) == true): Sigma(|a: A| o == Some(a)) {
-        match o generalizing (k) {
+    theorem best_some_have<A>(o: Option<A>, k: o.isSome()): Sigma(λ(a: A) => o = Some(a)) {
+        match o {
             Some(a) => (a, Refl()),
             None => false_elim(Ground::differ(k))
         }
     }
 
-    theorem best_some(write: Form → Option<List<Byte>>, fs: List<Form>, f: Form, m: Member<_>(f, fs), k: Option::isSome(write(f)) == true): Sigma(|bs: List<Byte>| Encoder::best(write, fs) == Some(bs)) {
-        let one = best_some_have(write(f), k);
-        let all = least_some(Portable::in_filterMap(write, one.fst, f, fs, m, one.snd));
+    theorem best_some(write: Form → Option<List<Byte>>, fs: List<Form>, f: Form, m: Member<_>(f, fs), k: write(f).isSome()): Sigma(λ(bs: List<Byte>) => Encoder::best(write, fs) = Some(bs)) {
+        let one := best_some_have(write(f), k);
+        let all := least_some(Portable::in_filterMap(write, one.fst, f, fs, m, one.snd));
         best_some_first(_, _, all.fst, all.snd)
     }
 
-    theorem encodingsDecode(d: Dialect, i: Instr, bytes: List<Byte>, m: Member<_>(bytes, Encoder::encodings(d, i))): Encodable::decodeBytes(d, bytes) == Some(i) {
-        let pair = Portable::of_flatMap(|n| List::filterMap(Form::bytes(n, d), Encoder::forms(i)), bytes, [0, 1, 2], m);
+    theorem encodingsDecode(d: Dialect, i: Instr, bytes: List<Byte>, m: Member<_>(bytes, Encoder::encodings(d, i))): Encodable::decodeBytes(d, bytes) = Some(i) {
+        let pair := Portable::of_flatMap(λ n => List::filterMap(Form::bytes(n, d), Encoder::forms(i)), bytes, [0, 1, 2], m);
         {
-            let pair' = Portable::of_filterMap(Form::bytes(pair.fst, d), bytes, Encoder::forms(i), pair.snd.snd);
+            let pair' := Portable::of_filterMap(Form::bytes(pair.fst, d), bytes, Encoder::forms(i), pair.snd.snd);
             allForms(i).all(pair'.fst, pair'.snd.fst, pair.fst, d, bytes, pair'.snd.snd)
         }
     }
 
-    theorem encodeDecodes(d: Dialect, i: Instr, bytes: List<Byte>, e: Encoder::encode(d, i) == Some(bytes)): Encodable::decodeBytes(d, bytes) == Some(i) { encodingsDecode(d, i, bytes, best_mem(|n| Form::bytes(n, d), _, bytes, e)) }
+    theorem encodeDecodes(d: Dialect, i: Instr, bytes: List<Byte>, e: Encoder::encode(d, i) = Some(bytes)): Encodable::decodeBytes(d, bytes) = Some(i) { encodingsDecode(d, i, bytes, best_mem(λ n => Form::bytes(n, d), _, bytes, e)) }
 
-    theorem encodeComplete(d: Dialect, i: Instr, pair2: Instr::Encodable(d, i)): Sigma(|bytes: List<Byte>| Encoder::encode(d, i) == Some(bytes)) {
-        let pair = pair2;
+    theorem encodeComplete(d: Dialect, i: Instr, pair2: Instr::Encodable(d, i)): Sigma(λ(bytes: List<Byte>) => Encoder::encode(d, i) = Some(bytes)) {
+        let pair := pair2;
         {
-            let pair' = Complete::complete_of(d, pair.fst, allLines, pair.snd);
+            let pair' := Complete::complete_of(d, pair.fst, allLines, pair.snd);
             best_some(_, _, pair'.fst, pair'.snd.fst, pair'.snd.snd)
         }
     }
 
-    theorem portableEncodingsDecode(base, d: Dialect, i: Instr, bytes: List<Byte>, x: Dialect::Extends(d, base), m: Member<_>(bytes, Portable::portableEncodings(base, i))): Encodable::decodeBytes(d, bytes) == Some(i) { encodingsDecode(d, i, bytes, Portable::encodings_of_portable(i, bytes, x, m)) }
+    theorem portableEncodingsDecode(base, d: Dialect, i: Instr, bytes: List<Byte>, x: Dialect::Extends(d, base), m: Member<_>(bytes, Portable::portableEncodings(base, i))): Encodable::decodeBytes(d, bytes) = Some(i) { encodingsDecode(d, i, bytes, Portable::encodings_of_portable(i, bytes, x, m)) }
 
-    theorem encodePortablyDecodes(base, d: Dialect, i: Instr, bytes: List<Byte>, x: Dialect::Extends(d, base), e: Portable::encodePortably(base, i) == Some(bytes)): Encodable::decodeBytes(d, bytes) == Some(i) { portableEncodingsDecode(base, d, i, bytes, x, best_mem(Portable::portableBytes(base, i), _, bytes, e)) }
+    theorem encodePortablyDecodes(base, d: Dialect, i: Instr, bytes: List<Byte>, x: Dialect::Extends(d, base), e: Portable::encodePortably(base, i) = Some(bytes)): Encodable::decodeBytes(d, bytes) = Some(i) { portableEncodingsDecode(base, d, i, bytes, x, best_mem(Portable::portableBytes(base, i), _, bytes, e)) }
 
-    theorem encodePortablyComplete(base: Dialect, i: Instr, h: (d: Dialect) → Dialect::Extends(d, base) → Instr::Encodable(d, i)): Sigma(|bytes: List<Byte>| Pair::<Member<_>(bytes, Portable::portableEncodings(base, i)), Portable::encodePortably(base, i) == Some(bytes)>) {
-        let pair = Somewhere::portable(base, i, allForms(i), |d, x| {
-            let pair = Complete::complete_of(d, h(d, x).fst, allLines, h(d, x).snd);
-            Basics::by_option(Form::bytes(0, d, pair.fst), |n| by ground(n, pair.snd.snd, Portable::encodePortably, Portable::portableEncodings), |bs, s| (pair.fst, (pair.snd.fst, (bs, s))))
+    theorem encodePortablyComplete(base: Dialect, i: Instr, h: (d: Dialect) → Dialect::Extends(d, base) → Instr::Encodable(d, i)): Sigma(λ(bytes: List<Byte>) => Member<_>(bytes, Portable::portableEncodings(base, i)) × (Portable::encodePortably(base, i) = Some(bytes))) {
+        let pair := Somewhere::portable(base, i, allForms(i), λ d x => {
+            let pair := Complete::complete_of(d, h(d, x).fst, allLines, h(d, x).snd);
+            Basics::by_option(Form::bytes(0, d, pair.fst), λ n => by ground(n, pair.snd.snd, Portable::encodePortably, Portable::portableEncodings), λ bs s => (pair.fst, (pair.snd.fst, (bs, s))))
         });
         {
-            let pair' = best_some(_, _, pair.fst, pair.snd.fst, pair.snd.snd);
+            let pair' := best_some(_, _, pair.fst, pair.snd.fst, pair.snd.snd);
             (pair'.fst, (best_mem(Portable::portableBytes(base, i), _, pair'.fst, pair'.snd), pair'.snd))
         }
     }

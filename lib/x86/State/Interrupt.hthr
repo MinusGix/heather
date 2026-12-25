@@ -34,8 +34,8 @@ namespace ErrorCode {
     fn toBits(c: ErrorCode) → Bits(64) {
         Bits::ofBool(64, c.external) | (match c.index {
             none => bv(0, 64),
-            segment(s) => Bits::zext(64, Selector::toBits(s with { rpl = bv(0, 2) })),
-            gate(vector) => Bits::zext(64, BitVec::append(vector, bv(2, 3)))
+            segment(s) => Bits::zext(64, (s with { rpl = bv(0, 2) }).toBits()),
+            gate(vector) => Bits::zext(64, vector.append(bv(2, 3)))
         })
     }
 }
@@ -192,11 +192,11 @@ namespace Exception {
 
 namespace ExceptionClass {
     // SDM 3A Table 7-4, APM 2 Table 8-2.
-    fn ofVector(vector: Nat) → ExceptionClass { if List::contains([0, 10, 11, 12, 13, 21, 29, 30], vector) { ExceptionClass::contributory } else if List::contains([14, 20], vector) { ExceptionClass::pageFault } else if beq(vector, 8) { ExceptionClass::doubleFault } else { ExceptionClass::benign } }
+    fn ofVector(vector: ℕ) → ExceptionClass { if [0, 10, 11, 12, 13, 21, 29, 30].contains(vector) { ExceptionClass::contributory } else if [14, 20].contains(vector) { ExceptionClass::pageFault } else if beq(vector, 8) { ExceptionClass::doubleFault } else { ExceptionClass::benign } }
 }
 
 namespace Exception {
-    fn exceptionClass(e: Exception) → ExceptionClass { ExceptionClass::ofVector(Bits::toNat(vector(e))) }
+    fn exceptionClass(e: Exception) → ExceptionClass { ExceptionClass::ofVector(e.vector().toNat()) }
 
     // What to deliver when `e` is raised during a delivery of the given class; `none` shuts the
     // processor down. SDM 3A 7.15 (vector 8), APM 2 8.2.9.
@@ -210,7 +210,7 @@ namespace Exception {
         }
     }
 
-    fn escalate(e: Exception, during: ExceptionClass) → Option<Exception> { escalate_match(e, during, exceptionClass(e)) }
+    fn escalate(e: Exception, during: ExceptionClass) → Option<Exception> { e.escalate_match(during, e.exceptionClass()) }
 }
 
 inductive SoftwareKind {
@@ -231,7 +231,7 @@ inductive InjectedKind {
 }
 
 namespace InjectedKind {
-    fn position(x: InjectedKind) → Nat {
+    fn position(x: InjectedKind) → ℕ {
         match x {
             exception => 0,
             int1 => 1,
@@ -242,7 +242,7 @@ namespace InjectedKind {
 }
 
 instance DecidableEq<InjectedKind> {
-    beq := |a, b| beq(InjectedKind::position(a), InjectedKind::position(b))
+    beq := λ a b => beq(a.position(), b.position())
 }
 
 // An event that a host gives its guest. It changes no other register.
@@ -264,7 +264,7 @@ inductive Interrupt {
 namespace Interrupt {
     fn vector(x: Interrupt) → Bits(8) {
         match x {
-            exception(e) => Exception::vector(e),
+            exception(e) => e.vector(),
             software(_, vector') => vector',
             external(vector') => vector',
             injected(x) => x.vector,
@@ -289,7 +289,7 @@ namespace Interrupt {
 
     fn exceptionClass(x: Interrupt) → ExceptionClass {
         match x {
-            exception(e) => Exception::exceptionClass(e),
+            exception(e) => e.exceptionClass(),
             injected(x) => x.exceptionClass,
             software(_, _) => ExceptionClass::benign,
             external(_) => ExceptionClass::benign,

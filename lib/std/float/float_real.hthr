@@ -2,16 +2,16 @@ import self::round::real;
 
 fn finite_real(F: Format, a: Finite(F)) → CReal { ofRat(fval(F, a)) }
 
-theorem finite_real_respects(F: Format, a, b: Finite(F), h: fSame(F, a, b)): RealSame(finite_real(F, a), finite_real(F, b)) = ofRat_respects(fval(F, a), fval(F, b), h);
+theorem finite_real_respects(F: Format, a, b: Finite(F), h: fSame(F, a, b)): RealSame(finite_real(F, a), finite_real(F, b)) { ofRat_respects(fval(F, a), fval(F, b), h) }
 
-theorem finite_real_inj(F: Format, a, b: Finite(F), h: RealSame(finite_real(F, a), finite_real(F, b))): fSame(F, a, b) = ofRat_inj(fval(F, a), fval(F, b), h);
+theorem finite_real_inj(F: Format, a, b: Finite(F), h: RealSame(finite_real(F, a), finite_real(F, b))): fSame(F, a, b) { ofRat_inj(fval(F, a), fval(F, b), h) }
 
-theorem finite_real_le(F: Format, a, b: Finite(F), h: fLe(F, a, b)): cLe(finite_real(F, a), finite_real(F, b)) = ofRat_le(fval(F, a), fval(F, b), h);
+theorem finite_real_le(F: Format, a, b: Finite(F), h: fLe(F, a, b)): cLe(finite_real(F, a), finite_real(F, b)) { ofRat_le(fval(F, a), fval(F, b), h) }
 
-theorem finite_real_lt(F: Format, a, b: Finite(F), h: fLt(F, a, b)): cLt(finite_real(F, a), finite_real(F, b)) = ofRat_lt(fval(F, a), fval(F, b), h);
+theorem finite_real_lt(F: Format, a, b: Finite(F), h: fLt(F, a, b)): cLt(finite_real(F, a), finite_real(F, b)) { ofRat_lt(fval(F, a), fval(F, b), h) }
 
-theorem finite_real_add(F: Format, a, b: Finite(F)): RealSame(ofRat(radd(fval(F, a), fval(F, b))), cadd(finite_real(F, a), finite_real(F, b))) = ofRat_add(fval(F, a), fval(F, b));
+theorem finite_real_add(F: Format, a, b: Finite(F)): RealSame(ofRat(radd(fval(F, a), fval(F, b))), cadd(finite_real(F, a), finite_real(F, b))) { ofRat_add(fval(F, a), fval(F, b)) }
 
-theorem finite_real_sub(F: Format, a, b: Finite(F)): RealSame(ofRat(rsub(fval(F, a), fval(F, b))), csub(finite_real(F, a), finite_real(F, b))) = ofRat_sub(fval(F, a), fval(F, b));
+theorem finite_real_sub(F: Format, a, b: Finite(F)): RealSame(ofRat(rsub(fval(F, a), fval(F, b))), csub(finite_real(F, a), finite_real(F, b))) { ofRat_sub(fval(F, a), fval(F, b)) }
 
-theorem finite_real_mul(F: Format, a, b: Finite(F)): RealSame(ofRat(rmul(fval(F, a), fval(F, b))), cmul(finite_real(F, a), finite_real(F, b))) = ofRat_mul(fval(F, a), fval(F, b));
+theorem finite_real_mul(F: Format, a, b: Finite(F)): RealSame(ofRat(rmul(fval(F, a), fval(F, b))), cmul(finite_real(F, a), finite_real(F, b))) { ofRat_mul(fval(F, a), fval(F, b)) }

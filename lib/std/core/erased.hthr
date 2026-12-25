@@ -20,4 +20,4 @@ struct Erased<A> {
 
 // The value a function threads unchanged, as erased state is: a method
 // that keeps its generation returns the one it was given.
-theorem Erased::eta<A>(g: Erased<A>): Erased::mk(g.value) = g = Refl();
+theorem Erased::eta<A>(g: Erased<A>): Erased::mk(g.value) = g { Refl() }

@@ -13,7 +13,7 @@ import std::tactic::ground;
 
 struct Graph<V: Compare> {
     nodes: FinSet<V>,
-    edges: FinSet<Pair<V, V>>,
+    edges: FinSet<V × V>,
     inside: ∥edges ⊆ nodes.product(nodes)∥,
 }
 

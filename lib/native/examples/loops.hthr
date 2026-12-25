@@ -8,7 +8,7 @@ import native::forms;
 
 // `a * b + 7` is the same in every round.
 fn fill_sum(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut s: u64 = 0;
+    let mut s: u64 := 0;
     for i in n {
         s := s + xs[i] * (a * b + 7);
     }
@@ -19,10 +19,10 @@ fn fill_sum::native → Native(fill_sum) { by read }
 
 // A table with rows of `w` words. Where a row starts is the same while going through it.
 fn table_sum(xs: List<u64>, h, w: u64) → u64 {
-    let mut s: u64 = 0;
+    let mut s: u64 := 0;
     for y in h {
         for x in w {
-            let k: u64 = y * w + x;
+            let k: u64 := y * w + x;
             if k < 1000 {
                 s := s + k;
             }
@@ -34,9 +34,9 @@ fn table_sum(xs: List<u64>, h, w: u64) → u64 {
 fn table_sum::native → Native(table_sum) { by read }
 
 // Two entries change places, and then the first is read again: it doesn't have to be loaded.
-fn swapped(xs: List<u64>, n, i: u64, room: n.toNat() <= xs.len(), fits: i.toNat() + 1 < n.toNat()) → Pair<u64, List<u64>> {
-    let mut b = Buffer::mk(xs, room);
-    let x = b[i];
+fn swapped(xs: List<u64>, n, i: u64, room: n.toNat() <= xs.len(), fits: i.toNat() + 1 < n.toNat()) → u64 × List<u64> {
+    let mut b := Buffer::mk(xs, room);
+    let x := b[i];
     b[i] := b[i + 1];
     b[i + 1] := x;
     (b[i] + b[i + 1], b.items)
@@ -47,9 +47,9 @@ fn swapped::native → Native(swapped) { by read }
 // A division by a word gives a constant for 0, so there is a test in each round. The answer is
 // always the same, so there is a loop for each of the two, and the division is before one of them.
 fn scaled(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut s: u64 = 0;
+    let mut s: u64 := 0;
     for i in n {
-        s := s + (xs[i] ⊕ BitVec::udiv(a, b));
+        s := s + (xs[i] ⊕ a.udiv(b));
     }
     s
 }
@@ -59,11 +59,11 @@ fn scaled::native → Native(scaled) { by read }
 // The same with more work in a round. That is too much to have it twice, so the test and the
 // division stay.
 fn scaled_hashes(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut s: u64 = 0;
+    let mut s: u64 := 0;
     for i in n {
-        let x: u64 = xs[i] ⊕ BitVec::udiv(a, b);
-        let y: u64 = (x ⊕ (x >> 30)) * 13787848793156543929;
-        let z: u64 = (y ⊕ (y >> 27)) * 10723151780598845931;
+        let x: u64 := xs[i] ⊕ a.udiv(b);
+        let y: u64 := (x ⊕ (x >> 30)) * 13787848793156543929;
+        let z: u64 := (y ⊕ (y >> 27)) * 10723151780598845931;
         s := (s ⊕ z ⊕ (z >> 31)) * 5 + (z >> 3) + (y >> 7) + (x >> 11);
     }
     s
@@ -73,9 +73,9 @@ fn scaled_hashes::native → Native(scaled_hashes) { by read }
 
 // `+ 0` goes away, and `* 8` is a shift.
 fn get(xs: List<u8>, i: u64, h: i.toNat() + 1 < xs.len()) → u64 {
-    let a = xs[i].as_u64();
-    let b = xs[i + 1].as_u64();
-    let c = xs[i].as_u64();
+    let a := xs[i].as_u64();
+    let b := xs[i + 1].as_u64();
+    let c := xs[i].as_u64();
     (a + 0) * 8 + b + c
 }
 
@@ -83,7 +83,7 @@ fn get::native → Native(get) { by read }
 
 // Four rounds, which is known here. They stand one after the other.
 fn four_products(xs, ys: List<u64>, a: 4 <= xs.len(), b: 4 <= ys.len()) → u64 {
-    let mut s: u64 = 0;
+    let mut s: u64 := 0;
     for i in 4 {
         s := s + xs[i] * ys[i];
     }
@@ -94,7 +94,7 @@ fn four_products::native → Native(four_products) { by read }
 
 // A column of a matrix with 32 columns. The loop carries `k * 32 + j`, which goes up by 32.
 fn column_sum(xs: List<u32>, j: u64, p: 1024 <= xs.len(), left: j < 32) → u32 {
-    let mut s = 0;
+    let mut s := 0;
     for k in(32: u64) {
         s := s + xs[k * 32 + j];
     }
@@ -106,8 +106,8 @@ fn column_sum::native → Native(column_sum) { by read }
 // The number that the digits at the start of a text stand for. A test that fails leaves the
 // loop at once, though the program works out the answer for `&&` first and then asks for it.
 fn leading_number(xs: List<u8>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut i = 0;
-    let mut a = 0;
+    let mut i := 0;
+    let mut a := 0;
     while i < n && xs[i] - 48 < 10 {
         a := a * 10 + (xs[i] - 48).resize(64);
         i := i + 1;
@@ -137,9 +137,9 @@ fn character_width::native → Native(character_width) { by read }
 
 // Two places come closer from both ends. `hi <= n` holds at the start, and each round keeps it.
 fn both_ends(xs: List<u64>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut lo: u64 = 0;
-    let mut hi: u64 = n;
-    let mut s: u64 = 0;
+    let mut lo: u64 := 0;
+    let mut hi: u64 := n;
+    let mut s: u64 := 0;
     while lo < hi && hi <= n {
         s := s + (xs[lo] ⊕ xs[hi - 1]);
         lo := lo + 1;
@@ -152,8 +152,8 @@ fn both_ends::native → Native(both_ends) { by read }
 
 // Here `hi <= n` holds at the start too, but a round doesn't keep it. So the test stays.
 fn wanders(xs: List<u64>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut lo: u64 = 0;
-    let mut hi: u64 = n;
+    let mut lo: u64 := 0;
+    let mut hi: u64 := n;
     while lo < n && hi <= n {
         hi := xs[lo];
         lo := lo + 1;
@@ -167,9 +167,9 @@ fn wanders::native → Native(wanders) { by read }
 // that `j + step` doesn't wrap around. It is `j < n - step`, and the right side of that is the
 // same in every round. Then `j < n` is known in each round, and `0 < step` was known before.
 fn mark_every(xs: List<u8>, n, step: u64, fits: n.toNat() <= xs.len()) → List<u8> {
-    let mut a = Buffer::mk(xs, fits);
+    let mut a := Buffer::mk(xs, fits);
     if 0 < step && step < n {
-        let mut j = step;
+        let mut j := step;
         while j < n && 0 < step && step < n - j {
             a[j] := 1;
             j := j + step;
@@ -183,8 +183,8 @@ fn mark_every::native → Native(mark_every) { by read }
 // Two places that go up, `i` never past `j`. So `lo <= i` and `i <= j` hold in each round, and only
 // `j < hi - 1` is tested. The words below `c` are counted by `i`.
 fn count_below(xs: List<u32>, lo, hi: u64, c: u32, fits: hi.toNat() <= xs.len(), some: lo < hi) → u64 {
-    let mut i = lo;
-    let mut j = lo;
+    let mut i := lo;
+    let mut j := lo;
     while lo <= i && i <= j && j < hi - 1 {
         if xs[j] < c {
             i := i + 1;
@@ -198,8 +198,8 @@ fn count_below::native → Native(count_below) { by read }
 
 // `16 <= n` is the same in each round, so it is tested once, before the loop.
 fn every_sixteenth(xs: List<u64>, n: u64, fits: n.toNat() <= xs.len()) → u64 {
-    let mut s: u64 = 0;
-    let mut i: u64 = 0;
+    let mut s: u64 := 0;
+    let mut i: u64 := 0;
     while 16 <= n && i <= n - 16 {
         s := s + xs[i];
         i := i + 16;

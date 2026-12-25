@@ -36,27 +36,27 @@ namespace Virt {
     // While GIF is clear, no breakpoint is enabled until the instruction starts to run. Under a
     // hypervisor the flag may be a virtual one, which does not do that.
     fn muteBreakpoints → Sem(Unit) {
-        let mute: Sem(Unit) = {
+        let mute: Sem(Unit) := {
             <- Sem::persist(Breakpoint::setDue(PendingBreakpoint::no));
-            Sem::modifyRegs(|r| r with { debug = r.debug with { dr7 = Dr7::ofBits(bv(0, 64)) } })
+            Sem::modifyRegs(λ r => r with { debug = r.debug with { dr7 = Dr7::ofBits(bv(0, 64)) } })
         };
-        Sem::when(Regs::mutesBreakpoints((<- Sem::regs)), { if CpuModel::has((<- Sem::cpu), Feature::hypervisor) { Sem::maybe(mute) } else { mute } })
+        Sem::when(Regs::mutesBreakpoints((<- Sem::regs)), { if (<- Sem::cpu).has(Feature::hypervisor) { mute.maybe() } else { mute } })
     }
 
     fn onHost(i: Instr) → Sem(Unit) {
         match i {
-            vmx(op) => VmxOp::exec(op),
-            svm(op) => SvmOp::exec(op),
-            _ => { if Virt::isBare((<- Sem::regs).virt) { Virt::onSvmHost(i) } else { VmxRoot::dispatch(i) } }
+            vmx(op) => op.exec(),
+            svm(op) => op.exec(),
+            _ => { if (<- Sem::regs).virt.isBare() { Virt::onSvmHost(i) } else { VmxRoot::dispatch(i) } }
         }
     }
 
     // The meaning of an instruction where the processor does not run plainly.
     fn run(i: Instr) → Sem(Unit) {
         let start <- Sem::startRegs;
-        <- Sem::when(Regs::mutesBreakpoints(start), Sem::modifyRegs(|r| r with { debug = start.debug }));
+        <- Sem::when(Regs::mutesBreakpoints(start), Sem::modifyRegs(λ r => r with { debug = start.debug }));
         <- Sem::when(! Instr::isBranchTarget((<- Sem::regs), i), ControlFlow::checkEndbranch);
-        <- Virt::followingBranches(i, Virt::byGuest(|x| VmxGuest::run(x, i), |x| SvmGuest::run(x, i), onHost(i)));
+        <- Virt::followingBranches(i, Virt::byGuest(λ x => x.run(i), λ x => x.run(i), onHost(i)));
         Sem::when(start.efer.svme && bne(start.cpl, (<- Sem::regs).cpl) && (! Instr::switchedTask(start, (<- Sem::regs), i)), Sem::forM(Vmcb::afterReturn, [Seg::es, Seg::ds, Seg::fs, Seg::gs]))
     }
 
@@ -75,8 +75,8 @@ namespace Virt {
 
     // Run `m` with the current registers as its initial ones.
     fn afresh(m: Sem(Unit)) → Sem(Unit) {
-        let result <- Sem::lift(Sem::run(m, (<- Sem::cpu), (<- Sem::regs)));
-        Sem::modifyRegs(|_| result)
+        let result <- Sem::lift(m.run((<- Sem::cpu), (<- Sem::regs)));
+        Sem::modifyRegs(λ _ => result)
     }
 
     // A guest does what `run` says, under supervision. A diverted event goes to `arrive` instead.

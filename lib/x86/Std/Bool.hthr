@@ -9,7 +9,7 @@ import x86::Init::Basic;
 import x86::Std::Nat;
 
 namespace Bool {
-    fn toNat(x: Bool) → Nat {
+    fn toNat(x: Bool) → ℕ {
         match x {
             false => 0,
             true => 1

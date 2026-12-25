@@ -15,37 +15,37 @@ namespace Ground {
         }
     }
 
-    theorem differ(h: false == true): Empty { J(|b: Bool, e: false == b| IsFalse(b), (), h) }
+    theorem differ(h: false = true): Empty { J(λ(b: Bool, e: false = b) => IsFalse(b), (), h) }
 
-    theorem both(a, b: Bool, h: Bool::and(a, b) == true): And<a == true, b == true> {
-        match a generalizing (h) {
+    theorem both(a, b: Bool, h: (a && b) = true): a = true ∧ b = true {
+        match a {
             true => ⟨Refl(), h⟩,
             false => ⟨h, false_elim(differ(h))⟩
         }
     }
 
-    theorem neither(a, b: Bool, h: Bool::or(a, b) == false): And<a == false, b == false> {
-        match a generalizing (h) {
+    theorem neither(a, b: Bool, h: (a || b) = false): a = false ∧ b = false {
+        match a {
             false => ⟨Refl(), h⟩,
             true => ⟨h, false_elim(differ(h))⟩
         }
     }
 
-    theorem not_true(a: Bool, h: Bool::not(a) == true): a == false {
-        match a generalizing (h) {
+    theorem not_true(a: Bool, h: ! a = true): a = false {
+        match a {
             false => Refl(),
             true => h
         }
     }
 
-    theorem not_false(a: Bool, h: Bool::not(a) == false): a == true {
-        match a generalizing (h) {
+    theorem not_false(a: Bool, h: ! a = false): a = true {
+        match a {
             true => Refl(),
             false => h
         }
     }
 
-    theorem or_right(a, b: Bool): Bool::or(a, b) == Bool::or(b, a) {
+    theorem or_right(a, b: Bool): (a || b) = (b || a) {
         match a {
             true => match b {
                 true => Refl(),
@@ -58,7 +58,7 @@ namespace Ground {
         }
     }
 
-    theorem and_right(a, b: Bool): Bool::and(a, b) == Bool::and(b, a) {
+    theorem and_right(a, b: Bool): (a && b) = (b && a) {
         match a {
             true => match b {
                 true => Refl(),
@@ -71,49 +71,49 @@ namespace Ground {
         }
     }
 
-    theorem apart(a, b: Nat, e: a == b, h: same(a, b) == false): Empty { ne_of_same(a, b, h, e) }
+    theorem apart(a, b: ℕ, e: a = b, h: same(a, b) = false): Empty { ne_of_same(a, b, h, e) }
 
-    theorem at_most(a, b: Nat, h: leb(a, b) == true): a <= b { le_of_leb(a, b, h) }
+    theorem at_most(a, b: ℕ, h: leb(a, b)): a <= b { le_of_leb(a, b, h) }
 
-    theorem more(a, b: Nat, h: leb(a, b) == false): b < a {
+    theorem more(a, b: ℕ, h: leb(a, b) = false): b < a {
         match lt_or_ge(b, a) {
             Inl(p) => p,
             Inr(p) => false_elim(not_le_of_leb(a, b, h, p))
         }
     }
 
-    theorem positive(k: Nat): 0 < Succ(k) { by omega }
+    theorem positive(k: ℕ): 0 < Succ(k) { by omega }
 
     // A small number is one of a few.
-    theorem highest(x, k: Nat, h: x < Succ(k), p: k <= x): x == k { by omega }
+    theorem highest(x, k: ℕ, h: x < Succ(k), p: k <= x): x = k { by omega }
 
-    theorem none(x: Nat, h: x < 1): x == 0 { by omega }
+    theorem none(x: ℕ, h: x < 1): x = 0 { by omega }
 
-    theorem last(x, k: Nat, h: x < Succ(k)): Or<x < k, x == k> {
+    theorem last(x, k: ℕ, h: x < Succ(k)): x < k ∨ x = k {
         match lt_or_ge(x, k) {
             Inl(p) => Inl(p),
             Inr(p) => Inr(highest(x, k, h, p))
         }
     }
 
-    theorem bit(x: Nat, h: x < 2): Or<x == 0, x == 1> {
+    theorem bit(x: ℕ, h: x < 2): x = 0 ∨ x = 1 {
         match last(x, 1, h) {
             Inl(p) => Inl(none(x, p)),
             Inr(p) => Inr(p)
         }
     }
 
-    theorem zero_left(a: Nat): 0 + a == a { by omega }
+    theorem zero_left(a: ℕ): 0 + a = a { by omega }
 
-    theorem zero_right(a: Nat): a + 0 == a { by omega }
+    theorem zero_right(a: ℕ): a + 0 = a { by omega }
 
-    theorem turned(a, b: Nat): a * b == b * a { by ring }
+    theorem turned(a, b: ℕ): a * b = b * a { by ring }
 
-    theorem divided_step(x, y, r, n: Nat, h: x + r == n, e: x == y): y + r == n { by omega }
+    theorem divided_step(x, y, r, n: ℕ, h: x + r = n, e: x = y): y + r = n { by omega }
 
-    theorem divided(n, d: Nat): mul(d, div(n, d)) + mod(n, d) == n { divided_step(mul(div(n, d), d), mul(d, div(n, d)), mod(n, d), n, div_mul_add_mod(n, d), mul_comm(div(n, d), d)) }
+    theorem divided(n, d: ℕ): mul(d, div(n, d)) + mod(n, d) = n { divided_step(mul(div(n, d), d), mul(d, div(n, d)), mod(n, d), n, div_mul_add_mod(n, d), mul_comm(div(n, d), d)) }
 
-    theorem rest(n, k: Nat): mod(n, Succ(k)) < Succ(k) { mod_lt(n, Succ(k), by omega) }
+    theorem rest(n, k: ℕ): mod(n, Succ(k)) < Succ(k) { mod_lt(n, Succ(k), by omega) }
 
-    theorem distinct(a, b: Nat, h: same(a, b) == false): a == b → Empty { |e| apart(a, b, e, h) }
+    theorem distinct(a, b: ℕ, h: same(a, b) = false): a = b → Empty { λ e => apart(a, b, e, h) }
 }
