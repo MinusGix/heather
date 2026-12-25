@@ -37,6 +37,25 @@ goes on with the recommendation, since it can be undone later. Look there only f
 428: a function says in its signature what it tests, [`<A: Order + Decidable(<)>`](../examples/compiler-sketch/asks_for_a_test.hthr), with one notion for every relation. The nightly check of the kernels runs every night. 203: programs are [written for every kind of number](library/cost-design.md#one-program-for-every-kind-of-number) where it helps, and not everywhere. 158 and 159, [errors in programs](language/outside-world-design.md): `cat: no space left` and status 1 if `main` returns an error, and half a line before an error isn't given to the loop. 194 to 199, [what a program costs](library/cost-design.md#several-cost-models): the guard and the complexity of a method are two things, and the rest goes on as recommended. 104: the fast kernel may remember what a call computes by the variables that it mentions. It has no word for ownership, so nothing changes there. 421 to 427: [proofs that follow the program](tactics/proofs-that-follow-the-program-design.md#10-questions) are built as designed. 103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
+### New: a loop with a number in the source
+
+#### 169. May the kernels see that a call is its own body, without computing it?
+
+This program can't be compiled:
+
+```heather
+fn main(out: &mut impl Write) → Result<Unit, Error> { out.write(f"{sum_to(3000)}\n") }
+```
+
+`sum_to(5)` works, and so does a number that comes from the arguments. With 3000 in the source, the kernel works out the whole sum while it checks the proof, and gives up. It is what somebody tries first, such as "the primes below 500".
+
+The proof has to say once that `f(x)` is the body of `f`. Two *calls* are compared by what they are given, which is quick. A call and a body are both worked out to the end.
+
+- (a) A kernel first unfolds the call, and looks whether it is letter for letter the other side. *Recommended.* It can only say "yes" earlier, and only for terms that are the same after unfolding a definition, which every kernel does anyway. A "no" changes nothing. It is about ten lines in `k1-arena`, and the small kernel and Lean need it only if they are to check such programs too. I haven't tried it, since it is a kernel.
+- (b) No change. Then such programs are refused, and the message should say why: "write the number as an argument".
+
+With (a) the reader still has to say its equation for any number, which is my part. [The issue](../issues/constant-in-main-is-computed-by-the-kernel.md) has the details.
+
 ### New: a type for a place in a list
 
 #### 252. Does `Index(xs)` go into the library, and is `ys[i]` refused for another list?
