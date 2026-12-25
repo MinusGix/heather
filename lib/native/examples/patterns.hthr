@@ -98,7 +98,7 @@ fn product_or_hash(xs: List<u64>) → u64 {
     match xs {
         [a, b] => a * b,
         _ => {
-            let mut hash: u64 = 7;
+            let mut hash: u64 := 7;
             for x in xs {
                 hash := hash * 31 + x;
             }
@@ -116,7 +116,7 @@ fn sum_or_hash(a, b, c, d: Option<u64>, xs: List<u64>) → u64 {
     match (a, b, c, d) {
         (Some(x), Some(y), Some(z), Some(w)) => x + y + z + w,
         _ => {
-            let mut hash: u64 = 7;
+            let mut hash: u64 := 7;
             for x in xs {
                 hash := hash * 31 + x;
             }
