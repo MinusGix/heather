@@ -5,7 +5,7 @@ labels: [k1,native,library]
 area: heather-in-heather
 milestone: [native-compiler]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 ```heather
@@ -32,14 +32,21 @@ theorem Buffered::write_append<W: Write>(b: Buffered<W>, s, t: Text): write(b, s
 
 1. ~~`Buffered` sends full pages, and the equation.~~ Done, and no program's proof changed.
 2. ~~A page that code can have, with the same equation.~~ Done: [`Paged`](../lib/std/world/paged.hthr) is a page and how many bytes of it are used. `Paged::same` says that it is `Buffered`, call by call, so whatever is proved for that holds here. The compiler reads it, a byte at a time.
-3. The equation for `f"…"`. `Paged::write_append` is registered, and `out.write(name ++ why)` compiles for two texts that are there. **Not yet** with a constant or with more parts:
-
-   ```text
-   to.write(b"x" ++ name)            `read` can't make code for `Cons(b'x', name)`: this builds a buffer or word one piece at a time
-   to.write(name ++ b": " ++ why)    the same for `Cons(b' ', why)`
-   ```
-
-   The rule fits, and then the reader wants each text that the rule names as a value before it uses the other side (`fill` in `crates/elab-v2-arena/src/tactics/read/forms.rs`). For this rule they are only handed on. And where a pattern has `a ++ b`, `fit` opens `b"x" ++ name` until it is a `Cons`.
+3. ~~The equation for `f"…"`.~~ Done, with any number of parts, constants, errors and numbers: an equation can be about a text that has no place. The errors have it without a page: [`InBytes`](../lib/std/world/in_bytes.hthr) gives each byte to Linux by itself.
 4. A second page for a program: `Native::Room` has one, and an input or a disk takes it.
 
-**Done when** `examples/world/cat.hthr` compiles with its `errors.write(f"…")?`, up to the arguments.
+`examples/world/cat.hthr` and `hgrep.hthr` compile as they stand (2026-12-25).
+
+**What a page is worth:** `last_first` of the memory session prints two million numbers in 42 seconds, and 38 of them are Linux's, since each number and each newline is a call. `hgrep` makes 6,400 calls for 3 MB. So each program with an `Output` should get one, and not only those that ask.
+
+**Where the page can lie,** looked at on 2026-12-25:
+
+| | For | Against |
+| --- | --- | --- |
+| a second room at the start (`Native::Room`) | no call of Linux, nothing can fail, and `Paged` works as it is | a third area beside the room and the stack, in about twelve functions of `machine/main.hthr`. And a seventh word for the arguments, where six come in registers: the address of the stack comes twice today (`from`, and the buffer) |
+| a part of the memory from Linux | the same memory for the page of a line that is too long | words of 64 bits today, no bytes, and no `write` from there. Linux can refuse |
+| one room, cut in two | the start stays as it is | two parts of a buffer have one version, so a change to one makes the other old |
+
+*Recommended:* the first. It is what `main` of every program needs, whatever happens to the heap.
+
+**Done when** `out.write` in a loop, with `out: &mut Output` or any `W: Write`, makes one call for each 4096 bytes, and `last_first` takes less than a second.

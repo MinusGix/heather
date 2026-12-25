@@ -337,11 +337,18 @@ impl Questions {
         proof.replacen(&routines::import(), &chosen, 1)
     }
 
-    /// What the reader says if there is no code. If a function calls itself, a routine helps.
+    /// What the reader says if there is no code. If a function calls itself, a routine helps, and if reading takes too
+    /// much, one for a part of it does.
     fn unread(&self, client: &Client<'_>, module: &str, before: &str, path: &str, why: String) -> String {
         let name = why.split_once("can't make code for `").and_then(|(_, rest)| rest.split_once("`: this function calls itself"));
-        if let Some((name, _)) = name {
-            *self.stuck.borrow_mut() = Some(Stuck::CallsItself(name.to_owned(), module.to_owned()));
+        let stuck = match name {
+            Some((name, _)) => Some(Stuck::CallsItself(name.to_owned(), module.to_owned())),
+            // The function that Linux starts isn't one of the source.
+            None if why.contains("exceeded its limit (fuel)") => Some(Stuck::TooLarge(self.exports.iter().find(|e| *e == path).unwrap_or(&self.exports[0]).clone())),
+            None => None,
+        };
+        if stuck.is_some() {
+            *self.stuck.borrow_mut() = stuck;
             if let Ok(trial) = ask(client, "find the types of its calls", &self.question(&format!("{before}    fn types → {path} = {path} {{ Refl() }}\n"))) { self.learn(&trial, trial.len() - 1) }
         }
         why

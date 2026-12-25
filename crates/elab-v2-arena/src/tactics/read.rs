@@ -201,6 +201,8 @@ impl Elab<'_, '_> {
         };
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
+        // A `main` is read with all that it calls, in one piece. `cat` takes 10 million steps.
+        self.a.levels.raise(2 * crate::GAS as usize);
         let goal = self.a.zonk(goal)?;
         let (native, guard, args) = {
             let mut t = Terms::new(self, d)?;
