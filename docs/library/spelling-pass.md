@@ -8,6 +8,8 @@ by folder afterwards.
 
 ## How to run it
 
+**Take be9144655 or later.** Before that, the script doesn't end on `GhashBlocks`, `MemchrAvx`, `Sha256Blocks` and `Sha256Rounds` in `x86/Thread/Programs`, because it compared equal parts of a term again and again.
+
 Build the tools first. Don't build while the script runs, since it starts them again and again:
 
 ```bash
