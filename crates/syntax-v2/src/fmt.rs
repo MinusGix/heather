@@ -1036,6 +1036,10 @@ fn format(source: &str, rules: &Rules, width: Option<(usize, bool)>) -> Result<S
         }).collect::<Vec<_>>()
     };
     if *rules != Rules::NOW {
+        if rules.joins { next::join_heads(&ast, source, &mut layout); }
+        // How long the line of a head is depends on what is open in it.
+        spread(source, tokens, &mut layout, rules);
+        while next::open_more(&ast, rules, &mut layout) { spread(source, tokens, &mut layout, rules); }
         if rules.chains { next::break_chains(&ast, &mut layout); }
         if rules.bodies || rules.heads.is_some() || rules.claims.is_some() || rules.width.is_some() {
             let flat = flat(&layout);

@@ -32,6 +32,7 @@ Compiler:
 - [Numbers in ℕ, kept in words](native/numbers-in-words.md): whether a function may use ℕ for its own places and counts, and what the compiler would do with them. Decided: we wait. One page.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
 - [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
+- [How many instructions the machine code runs](native/counting-instructions-design.md): a plan for a theorem that takes a bound for operations to one for the bytes, with one example from start to end.
 - [A model of the processor](native/processor-model-design.md): how the compiler can know whether a jump or a choice is faster, what a theorem about cycles would say, how far the model is from the processor, and where it is wrong.
 - [ARM](native/arm-design.md): a proposal for where the model of the processor comes from, what of the compiler stays the same, and how to test without an ARM machine. One page.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
@@ -39,7 +40,7 @@ Compiler:
 - [Instructions in the one-thread view](native/x86-instructions.md) lists what proofs about machine code can use, and how to add an instruction. [Vectors](native/x86-vectors.md) says how XMM and YMM registers look there.
 - [From `Vec` to memory: the answer of the reader](native/push-to-memory-reader.md): what the way from `v.push(x)` to a block of memory needs in the reader, and four changes to the proposal.
 - [Vectors in the source](native/vectors-in-the-source.md): how a loop over single bytes becomes one over 32 at a time, on x86-64 and on ARM. The library has the loops and their theorems, the compiler part is a proposal.
-- [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md).
+- [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md). [The race for searching](../bench/search/README.md) is beside `rg` and `grep`.
 
 Language:
 
@@ -59,7 +60,7 @@ Proofs, library and tests:
 
 - [The proof guide](proof-guide.md): how to write proofs today, with the tactics (read before writing proofs).
 - [Tactics written in Heather](metaprogramming/tactics-in-heather-design.md): a tactic is a step or a solver, how the elaborator reads a goal for it, the order of work, and what 30 long proofs of the library need.
-- [Proofs that follow the program](tactics/proofs-that-follow-the-program-design.md): facts that are carried through loops, compared in four ways on `cat`, `checksum`, binary search and union-find.
+- [Proofs that follow the program](tactics/proofs-that-follow-the-program-design.md): facts that are carried through loops, compared in four ways on `cat`, `checksum`, binary search and union-find. And how Heather finds what a loop keeps.
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
 - [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`. [Counting in a function that calls itself](library/counting-design.md) compares four ways to do that without writing the program twice.
 - [`Index(xs)`](library/index-design.md): a place in a list, a matrix or a map as a value, and what happens to it when the list changes. A trial, with a question for Minus.

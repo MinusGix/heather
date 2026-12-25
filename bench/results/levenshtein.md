@@ -1,6 +1,6 @@
 # levenshtein: choosing the least of three, and a row that is read and written
 
-2026-12-24 23:34 UTC, commit 227e91c1b  
+2026-12-25 01:23 UTC, commit 6254266ab  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,8 +10,8 @@ Cycles for one entry: the middle of four places for the code, and from the best 
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 128 | 4.65 (4.64–4.65) | 6.58 (6.31–6.61) | 6.57 (6.56–6.58) | 3.22 (3.12–3.52) |
-| 1,024 | 5.00 (5.00–5.01) | 7.04 (7.00–7.05) | 7.03 (6.94–7.06) | 3.51 (3.40–3.90) |
+| 128 | 4.64 (4.63–4.65) | 6.58 (6.57–6.60) | 6.52 (6.48–6.58) | 3.21 (3.12–3.43) |
+| 1,024 | 4.99 (4.93–5.01) | 7.04 (6.97–7.04) | 6.99 (6.71–7.05) | 3.54 (3.41–3.89) |
 | instructions | 18.58 | 15.49 | 15.39 | 15.94 |
 | bytes of code | 649 | 175 | 431 | 438 |
 

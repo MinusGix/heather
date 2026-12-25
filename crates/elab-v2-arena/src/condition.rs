@@ -52,7 +52,7 @@ impl Module {
                 "Nat::le_decide", "Nat::eq_decide"][..]),
             (&["&&"], &["Condition::also", "Condition::also_left", "Condition::also_right", "Condition::is_false"]),
             (&["||"], &["Condition::unless", "Condition::unless_left", "Condition::unless_right", "Condition::is_false"]),
-            (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named"]),
+            (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named", "Loop::KeptState", "Loop::KeptState::mk", "And", "And::mk"]),
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk", "Pair::Named"]),
@@ -821,7 +821,7 @@ impl Elab<'_, '_> {
     }
 
     /// Prove a goal that chooses by `c`. Each arm gets the goal with its choice.
-    fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<SymId>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
+    pub(super) fn chosen_in(&mut self, c: &Condition, goal: E, name: Option<SymId>, body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E> {
         let outer = self.ctx.len();
         let mut arms = [E::NAT; 2];
         for (x, yes) in arms.iter_mut().zip([true, false]) {
@@ -984,7 +984,7 @@ impl Elab<'_, '_> {
     }
 
     /// The outermost condition that a term chooses by.
-    fn choice_in(&mut self, x: E) -> Result<Option<Condition>> {
+    pub(super) fn choice_in(&mut self, x: E) -> Result<Option<Condition>> {
         let mut bits = vec![];
         let (mut todo, mut seen) = (vec![x], heather_k1::hash::HashSet::default());
         while let Some(x) = todo.pop() {

@@ -25,8 +25,8 @@ fn memchr(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → Option<u6
 
 fn memchr::native → Native(memchr) { by read }
 
-// The first place in a sorted table that isn't below `c`. The test says
-// `hi <= n` in each round, since nothing else keeps it for `omega`.
+// The first place in a sorted table that isn't below `c`. Without `hi <= n` in the test this checks
+// too: Heather finds that each round keeps it. Here it shows that the optimizer drops such a test.
 fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
     let mut lo = 0;
     let mut hi = n;
