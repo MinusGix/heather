@@ -271,3 +271,65 @@ namespace last_first {
         say(all, &mut out)
     }
 }
+
+// A struct with vectors in it, inside of another one, which a method changes.
+// theorem structs(xs: List<u64>): main(xs)
+namespace structs {
+    struct Inner {
+        v: Vec<u64>,
+        n: ℕ,
+    }
+
+    struct Outer {
+        left: Inner,
+        right: Inner,
+        turn: Bool,
+    }
+
+    fn Outer::add(self: &mut Outer, x: u64) {
+        if self.turn {
+            self.left.v.push(x);
+        } else {
+            self.right.v.push(x);
+            self.right.n := self.right.n + 1;
+        }
+        self.turn := ! self.turn;
+    }
+
+    fn main(xs: List<u64>) → ℕ × ℕ {
+        let empty := Inner { v: Vec::new<u64>(), n: 0 };
+        let mut o := Outer { left: empty, right: Inner { v: Vec::with_room<u64>(3), n: 1 }, turn: true };
+        for x in xs {
+            o.add(x);
+        }
+        (o.left.v.len(), o.right.n)
+    }
+}
+
+// The same with parameters, and as the result of something that can fail.
+// theorem named(xs: List<u64>): main(xs)
+namespace named {
+    struct Named<A>(limit: ℕ) {
+        v: Vec<A>,
+        small: u64,
+    }
+
+    fn made(xs: List<u64>) → Result<Named<u64>(5), u64> {
+        let mut t: Named<u64>(5) := Named { v: Vec::new<u64>(), small: 0 };
+        for x in xs {
+            if x = 0 {
+                return Err(t.small);
+            }
+            t.v.push(x);
+            t.small := t.small + x;
+        }
+        Ok(t)
+    }
+
+    fn main(xs: List<u64>) → ℕ {
+        match made(xs) {
+            Ok(t) => t.v.len(),
+            Err(e) => e.toNat(),
+        }
+    }
+}

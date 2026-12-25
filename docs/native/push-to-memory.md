@@ -310,7 +310,7 @@ What is left is a larger block that no word can count. There `take` has run out,
 theorem main_same(input: Input<File<StandardInput>>, out: Output): with_room::main(input, out) = main(input, out) { by through }
 ```
 
-`with_room` has the text of the program, with `RawVec` for each `Vec`. Nobody says anything about the other functions of the program, or about its loops. **The tactic goes over both programs side by side,** and at each point it knows how a value of the one is seen in the other: a vector by its `view`, a pair by its two parts, an `Option` by what is in it.
+`with_room` has the text of the program, with `RawVec` for each `Vec`. Nobody says anything about the other functions of the program, or about its loops. **The tactic goes over both programs side by side,** and at each point it knows how a value of the one is seen in the other: a vector by its `view`, a pair by its two parts, an `Option` by what is in it, a struct of the program by its fields.
 
 | In the program | The proof about it |
 | --- | --- |
@@ -320,9 +320,9 @@ theorem main_same(input: Input<File<StandardInput>>, out: Output): with_room::ma
 | `all.len() - 1 - i` | the places where the two differ, one after the other |
 | a call | the same for its body |
 
-So the proof has the shape of the program, and nothing in it is rewritten. The [test](../../crates/k1-cli/tests/through.rs) has [fourteen programs](../../crates/k1-cli/tests/through.hthr), such as `last_first` and a sort that swaps, and some pairs that differ. The message shows both sides at the place where they do.
+So the proof has the shape of the program, and nothing in it is rewritten. The [test](../../crates/k1-cli/tests/through.rs) has [sixteen programs](../../crates/k1-cli/tests/through.hthr), such as `last_first` and a sort that swaps, and some pairs that differ. The message shows both sides at the place where they do.
 
-**What it doesn't know yet:** a vector in a struct of the program, if a loop carries that; a function that calls itself with a vector that has changed; `while` with a `break`; and vectors of vectors.
+**What it doesn't know yet:** a struct that has a proof about its vector; a type with cases that has a vector in one; a function that calls itself with a vector that has changed; `while` with a `break`; and vectors of vectors.
 
 *Decided against:*
 
